@@ -9,7 +9,7 @@ import { api } from "./api.js";
 import { toast } from "./components.js";
 import { t } from "./i18n.js";
 import {
-  freshNotices, noticeAction, noticeItems, noticeKeys, noticePrefs, noticeText, unseenById,
+  clearsOnView, freshNotices, noticeAction, noticeItems, noticeKeys, noticePrefs, noticeText, unseenById,
 } from "./session-notices-model.js";
 
 /** Fired on `window` after the notices changed ({detail: ctx.S.sessionNotices}). */
@@ -29,7 +29,7 @@ const seenSent = new Set(); // "<id>@<at>" marks already posted
 const projectKey = (ctx) => String(ctx.S.project?.id || "");
 
 function empty() {
-  return { project: "", items: [], unseen: new Map(), prefs: { done: true, error: true }, loaded: false };
+  return { project: "", items: [], unseen: new Map(), prefs: { done: true, error: true, waiting: true }, loaded: false };
 }
 
 /** The current notices ({items, unseen: Map id -> outcome, prefs}). */
@@ -101,7 +101,10 @@ export function startSessionNotices(ctx) {
   schedule();
 }
 
-/** Marks a session seen (it was opened): the bubble and its mark go away. */
+/**
+ * Marks a session seen (it was opened, or its questions marked handled):
+ * the bubble and its mark go away.
+ */
 export function markSessionSeen(ctx, id) {
   const state = sessionNotices(ctx);
   const item = state.items.find((entry) => entry.id === id);
@@ -118,13 +121,15 @@ export function markSessionSeen(ctx, id) {
 
 /**
  * The session view tells which session is on screen (null when it closes);
- * one that waits unseen is marked seen while the page has focus.
+ * one that finished unseen is marked seen while the page has focus.  One
+ * waiting on the person keeps its mark until they answer or mark it handled.
  */
 export function viewSession(ctx, id) {
   viewing = id || "";
   if (!viewing) return;
   const page = pageState();
-  if (page.visible && page.focused && sessionNotices(ctx).unseen.has(viewing)) markSessionSeen(ctx, viewing);
+  const item = sessionNotices(ctx).items.find((entry) => entry.id === viewing);
+  if (page.visible && page.focused && clearsOnView(item)) markSessionSeen(ctx, viewing);
 }
 
 /** A session whose turn just ended on screen: reload so the mark can clear. */

@@ -35,11 +35,27 @@ var Templates = []Template{
 		ID: "stalled-lines", Name: "停滞研究线提醒", NameEN: "Stalled lines summary", Mode: "apply",
 		Spec: Spec{Kind: "daily", At: "09:00", TZOffset: 480},
 		Prompt: "汇总停滞的研究线。\n" +
-			"1. 调用 branch_status，找出 status 为 stalled 的研究线（有待处理事项，但 3 天没有活动）。\n" +
+			"1. 调用 branch_status，找出 own_status 为 stalled 的研究线（自身有待处理事项，但 3 天没有活动）。status 把子线也算在内，子线停滞时上级也是 stalled，上级不必重复列出。\n" +
 			"2. 如果没有停滞的研究线，不要创建任何节点，只回复“没有停滞的研究线”。\n" +
 			"3. 如果有，创建一个决策节点（create_unit，type decision，status open），标题“停滞的研究线：<日期>”，正文按研究线列出：研究线名、待处理事项（用 get_unit 读标题）、最近活动时间，并给出选项：继续推进 / 暂停 / 关闭这条研究线。\n" +
 			"4. 不修改其他节点。",
 	},
+}
+
+// InboxTemplate is the id of the template that sorts the owner's Inbox
+// (the server runs it with the Inbox tools, not the project tools).
+const InboxTemplate = "inbox-triage"
+
+func init() {
+	Templates = append(Templates, Template{
+		ID: InboxTemplate, Name: "整理 Inbox", NameEN: "Sort the Inbox", Mode: "suggest",
+		Spec: Spec{Kind: "hours", Every: 6, TZOffset: 480},
+		Prompt: "整理我的 Inbox：为每条待处理的条目找到合适的工程。\n" +
+			"1. 用 inbox_items 读取待处理条目，用 list_projects 读取我能写入的工程及其研究线和专题。\n" +
+			"2. 对每条条目，用 search_project 在最可能的工程里找合适的上级节点（任务、问题或专题）。\n" +
+			"3. 每条条目调用一次 propose_filing：工程、上级（可空）、研究线标签（可空）、节点类型、标题、交给哪个智能体（可空）、把握（0 到 1）和一句理由。\n" +
+			"4. 拿不准时给出最可能的工程并把把握写低。建议出现在 Inbox 里，由我接受或修改。",
+	})
 }
 
 // TemplateByID returns a template.

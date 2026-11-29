@@ -99,12 +99,15 @@ test("itemBranches dedupes and ignores junk", () => {
 test("Home and Review share one layout choice per person and project", async () => {
   const src = await readFile(new URL("../../ark_studio/web/js/views/review.js", import.meta.url), "utf8");
   const home = await readFile(new URL("../../ark_studio/web/js/views/overview.js", import.meta.url), "utf8");
-  for (const text of [src, home]) {
-    assert.match(text, /storedNeedsLayout\(ctx\)/);
-    assert.match(text, /needsLayoutToggle\(ctx,/);
-    assert.match(text, /groupNeedsTree\(items, branchesData\(ctx\)\?\.items \|\| \[\]\)/);
-    assert.match(text, /lineTreeSections\(ctx, tree,/);
-  }
+  const center = await readFile(new URL("../../ark_studio/web/js/home-center.js", import.meta.url), "utf8");
+  // Review shows Home's message center panel (one layout choice, one line tree).
+  assert.match(src, /homeCenterPanel\(ctx, \{/);
+  assert.match(home, /homeCenterPanel\(ctx/);
+  assert.match(center, /groupNeedsTree\(wrapped, branchesData\(ctx\)\?\.items \|\| \[\]\)/);
+  assert.match(center, /lineTreeSections\(ctx, tree, \{/);
+  // The legacy Needs you panel keeps its own switch.
+  assert.match(home, /storedNeedsLayout\(ctx\)/);
+  assert.match(home, /needsLayoutToggle\(ctx,/);
 });
 
 test("Review by line: selecting a group selects its units, the rest stays", () => {
@@ -208,7 +211,8 @@ test("Home and Review fold with the shared toolbar, keys and palette", async () 
   const ui = await readFile(new URL("../../ark_studio/web/js/needs-ui.js", import.meta.url), "utf8");
   assert.match(ui, /FOLD_ACTIONS/);
   assert.match(ui, /matchChord\(event, foldSpecs\(\)/);
-  for (const file of ["views/review.js", "views/overview.js"]) {
+  // Home and Review: home-center.js; the legacy Needs you panel: overview.js.
+  for (const file of ["home-center.js", "views/overview.js"]) {
     const src = await readFile(new URL(`../../ark_studio/web/js/${file}`, import.meta.url), "utf8");
     assert.match(src, /lineFoldBar\(ctx, tree,/);
     assert.match(src, /registerLineTree\(wrap, ctx, tree,/);

@@ -7,7 +7,8 @@ import test from "node:test";
 import vm from "node:vm";
 
 import {
-  freshNotices, noticeAction, noticeBubble, noticeItems, noticeKeys, noticePrefs, noticeText, unseenById,
+  agentQuestionEntries, clearsOnView, freshNotices, noticeAction, noticeBubble, noticeItems, noticeKeys, noticePrefs,
+  noticeText, unseenById,
 } from "../../ark_studio/web/js/session-notices-model.js";
 
 async function loadSessionModel() {
@@ -25,6 +26,8 @@ const zh = {
   "session.notice.error": "{name} 出错停止：{reason}",
   "session.notice.error_title": "{name} 出错停止",
   "session.notice.error_unknown": "未知错误",
+  "session.notice.waiting": "{name} 等你回复：{question}",
+  "session.notice.waiting_title": "{name} 等你回复",
 };
 const t = (key, vars = {}) => (zh[key] || key).replace(/\{(\w+)\}/g, (_, k) => vars[k] ?? "");
 
@@ -66,23 +69,87 @@ test("the CSS gives each state its colour", async () => {
 });
 
 test("bubbles: hidden without notices, orange for finished, red once one failed", () => {
-  assert.deepEqual(noticeBubble([]), { n: 0, errors: 0, done: 0, state: "none", text: "0" });
+  assert.deepEqual(noticeBubble([]), { n: 0, errors: 0, waiting: 0, done: 0, state: "none", text: "0" });
   const items = noticeItems({ items: [
     { id: "s_a", title: "WM-HOI", outcome: "done", at: "2026-11-26T10:00:00+00:00" },
     { id: "s_b", title: "SandBox", outcome: "done", at: "2026-11-26T10:01:00+00:00" },
     { id: "s_x", outcome: "odd" }, { outcome: "done" }, null,
   ] });
   assert.equal(items.length, 2, "unknown outcomes and rows without an id are dropped");
-  assert.deepEqual(noticeBubble(items), { n: 2, errors: 0, done: 2, state: "new", text: "2" });
+  assert.deepEqual(noticeBubble(items), { n: 2, errors: 0, waiting: 0, done: 2, state: "new", text: "2" });
   const withError = [...items, { id: "s_c", title: "Survey", outcome: "error", at: "2026-11-26T10:02:00+00:00", reason: "API Error" }];
-  assert.deepEqual(noticeBubble(withError), { n: 3, errors: 1, done: 2, state: "error", text: "3" });
+  assert.deepEqual(noticeBubble(withError), { n: 3, errors: 1, waiting: 0, done: 2, state: "error", text: "3" });
   assert.equal(noticeBubble(Array.from({ length: 120 }, (_, i) => ({ id: `s_${i}`, outcome: "done" }))).text, "99+");
   const unseen = unseenById(withError);
   assert.equal(unseen.get("s_a"), "done");
   assert.equal(unseen.get("s_c"), "error");
   assert.equal(unseen.has("s_zz"), false);
-  assert.deepEqual(noticePrefs({}), { done: true, error: true }, "both switches default on");
-  assert.deepEqual(noticePrefs({ prefs: { done: false } }), { done: false, error: true });
+  assert.deepEqual(noticePrefs({}), { done: true, error: true, waiting: true }, "every switch defaults on");
+  assert.deepEqual(noticePrefs({ prefs: { done: false } }), { done: false, error: true, waiting: true });
+  assert.deepEqual(noticePrefs({ prefs: { waiting: false } }), { done: true, error: true, waiting: false });
+});
+
+test("waiting on you: amber dot, counted in the bubble, kept when viewed, own switch and text", async () => {
+  const stream = { id: "s", status: "idle", capabilities: { stream_input: true },
+    turn_end: { at: "2026-11-28T10:00:00+00:00", outcome: "waiting", reason: "should I release it?" } };
+  assert.equal(model.finishOutcome(stream), "waiting");
+  assert.equal(model.shownStatus(stream), "waiting");
+  assert.equal(model.shownStatus({ ...stream, status: "stopped", exit_code: 0 }), "waiting", "one-shot turn");
+  assert.equal(model.shownStatus({ ...stream, status: "running", turn_state: "running" }), "running", "answered: a new turn runs");
+  const css = await read("ark_studio/web/css/app.css");
+  assert.match(css, /\.sw-dot\.waiting\{background:var\(--amber\)/);
+  assert.match(css, /\.sw-unseen-dot\.waiting\{background:var\(--amber\)/);
+  for (const lang of ["en", "zh"]) {
+    const text = await read(`ark_studio/web/js/i18n-${lang}.js`);
+    for (const key of ["tasks.status.waiting", "session.notice.waiting", "session.notice.waiting_title", "session.notice.unseen_waiting",
+      "settings.notify.waiting", "settings.notify.waiting_hint", "needs.agent_q.title", "needs.agent_q.decisions"]) {
+      assert.ok(text.includes(`"${key}"`), `${lang} ${key}`);
+    }
+  }
+  assert.match(await read("ark_studio/web/js/i18n-zh.js"), /"settings\.notify\.waiting": "等待回复提醒"/);
+  assert.match(await read("ark_studio/web/js/i18n-zh.js"), /"tasks\.status\.waiting": "等你回复"/);
+
+  const items = noticeItems({ items: [
+    { id: "s_w", title: "WM-HOI", outcome: "waiting", at: "2", reason: "Q-0005: 4 questions",
+      questions: ["2.1.10: should I release it?", "", "merge the duplicate folder?"], decisions: [{ uid: "D-0012", title: "Release?", open: true }, { title: "no uid" }] },
+    { id: "s_d", title: "Done", outcome: "done", at: "1" },
+  ] });
+  assert.deepEqual(items[0].questions, ["2.1.10: should I release it?", "merge the duplicate folder?"]);
+  assert.deepEqual(items[0].decisions, [{ uid: "D-0012", title: "Release?", open: true }]);
+  assert.equal(items[1].questions, undefined, "only waiting items carry questions");
+  assert.deepEqual(noticeBubble(items), { n: 2, errors: 0, waiting: 1, done: 1, state: "new", text: "2" });
+  assert.equal(unseenById(items).get("s_w"), "waiting");
+
+  assert.equal(clearsOnView(items[0]), false, "viewing does not clear a question");
+  assert.equal(clearsOnView(items[1]), true);
+  assert.equal(noticeAction(items[0], { viewing: "s_w" }), "", "on screen: neither notified nor marked");
+  assert.equal(noticeAction(items[0], { focused: false }), "system");
+  assert.equal(noticeAction(items[0], { prefs: { done: true, error: true, waiting: false } }), "", "waiting alerts off");
+  assert.equal(noticeAction(items[0], { prefs: { done: false, error: true, waiting: true } }), "toast", "own switch");
+  assert.deepEqual(noticeText(items[0], t), { title: "WM-HOI 等你回复", body: "2.1.10: should I release it?",
+    line: "WM-HOI 等你回复：2.1.10: should I release it?" });
+  assert.equal(noticeText({ id: "s_x", outcome: "waiting", reason: "ok?" }, t).line, "s_x 等你回复：ok?");
+});
+
+test("Home item model: agent questions, linked decisions instead of repeated questions", () => {
+  const items = noticeItems({ items: [
+    { id: "s_a", title: "WM-HOI", outcome: "waiting", at: "3", reason: "r", questions: ["q1?", "q2?", "q3?", "q4?", "q5?", "q6?"] },
+    { id: "s_b", title: "", outcome: "waiting", at: "2", reason: "only the reason?" },
+    { id: "s_c", title: "Linked", outcome: "waiting", at: "1", questions: ["q?"],
+      decisions: [{ uid: "D-0001", title: "A", open: true }, { uid: "D-0002", title: "B", open: false }] },
+    { id: "s_d", title: "Answered", outcome: "waiting", at: "1", questions: ["still asks?"],
+      decisions: [{ uid: "D-0003", title: "C", open: false }] },
+    { id: "s_e", title: "Done", outcome: "done", at: "1" },
+  ] });
+  const entries = agentQuestionEntries(items);
+  assert.deepEqual(entries.map((e) => e.id), ["s_a", "s_b", "s_c", "s_d"], "only waiting sessions");
+  assert.deepEqual(entries[0].questions, ["q1?", "q2?", "q3?", "q4?", "q5?"], "up to five lines");
+  assert.equal(entries[1].title, "s_b");
+  assert.deepEqual(entries[1].questions, ["only the reason?"]);
+  assert.deepEqual(entries[2].questions, [], "open decisions are listed as cards: not repeated");
+  assert.deepEqual(entries[2].decisions.map((d) => d.uid), ["D-0001"]);
+  assert.deepEqual(entries[3].questions, ["still asks?"], "decisions already answered: the questions show");
+  assert.deepEqual(entries[3].decisions, []);
 });
 
 test("only new finishes notify; the first reply of a project only records", () => {
@@ -122,5 +189,7 @@ test("the desktop app may show them: command, permission and bridge", async () =
   assert.ok((await read("ark_studio/desktop/src-tauri/build.rs")).includes('"show_notification"'));
   assert.match(await read("ark_studio/desktop/src-tauri/src/shell.js"), /notify: function \(title, body\)/);
   const sw = await read("ark_studio/web/sw.js");
-  for (const f of ["session-notices.js", "session-notices-model.js", "session-notices-panel.js"]) assert.ok(sw.includes(`./js/${f}`), f);
+  for (const f of ["session-notices.js", "session-notices-model.js", "session-notices-panel.js", "agent-questions-ui.js"]) {
+    assert.ok(sw.includes(`./js/${f}`), f);
+  }
 });

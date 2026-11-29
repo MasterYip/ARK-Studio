@@ -97,6 +97,7 @@ async function loadDom({ mermaid, failImport = false } = {}) {
     "./rich-html.js": { sanitizeRichHtml: () => null },
     "./markdown.js": { markdownTokens: () => [], markdownInlineTokens: () => [] },
     "./graph-core.js": { TYPE_COLORS: {}, typeColor: () => "#000" },
+    "./dark-soft.js": { displayColor: (color) => color },
   };
   const source = await readFile(new URL("dom.js", WEB), "utf8");
   const dom = new vm.SourceTextModule(source, {

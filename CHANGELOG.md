@@ -6,6 +6,112 @@ Notable changes to ARK Studio are recorded here. The format follows
 
 ## [Unreleased]
 
+## [2.1.10] - 2026-11-29
+
+### Added
+
+- Home is the message center: everything that waits for you in the project,
+  by research line or by kind. Decisions are decided in the row; reviews
+  show the review note with Accept / Send back; unread replies and
+  @mentions, units assigned to you, and agent sessions that finished,
+  failed, wait for approval or ask you something each get an answer box in
+  place. j / k, Enter and Ctrl+Enter move and act. The project summary,
+  agents and hosts, GPU, deadlines and activity sit beside it.
+- My Board (top bar and project picker): the same panel for every project
+  with something for you, one section per project, without switching
+  projects. Projects and research lines fold, remembered per person.
+- Research › Review uses the same panel and adds checkboxes, select all and
+  a bulk bar: Accept, Send back and Comment for decisions and reviews, Mark
+  read and Clear for replies, mentions and assignments. Review › History
+  also lists the replies, mentions and assignments you dealt with. Needs you
+  has "Mark all read".
+- Comments: bodies render as Markdown (links, code, math, diagrams, [[UID]]
+  references), long ones start folded, and every comment has Reply. A reply
+  to a person's comment waits for them in Needs you.
+- @mentions: "@username" in a comment notifies that project member. Comment,
+  reply and note boxes have an @ picker for the project's members.
+- Agent sessions that end with a question for you show as "waiting on you"
+  (amber), with the questions, or the decisions the agent filed, on Home,
+  the boards and in phone notifications. Agents file open questions as
+  decisions with options in one call (`POST /api/agent/v1/ask`).
+- Drafts: reply, comment, review and session boxes keep their text until it
+  is sent (per project, for up to two weeks).
+- Inbox: items pushed from other tools and scripts land in your personal
+  Inbox, outside any project. The Assistant proposes a project, parent, line
+  and agent for each; you accept, edit or reject, and sure proposals are
+  filed automatically (threshold adjustable, or off). Push tokens are
+  created in Settings › Agent access and can only create Inbox items. See
+  docs/agents/inbox.md.
+- Setup check: Home › Connect your agent offers an "ARK & dependency config"
+  prompt. An external coding agent checks this machine (agent CLIs and their
+  sign-in, git, node, ssh, rg, ffmpeg, network and proxy, updates, the
+  Assistant key), fixes what it can and lists what is still not ready.
+  Settings › Overview shows the same checks with hints. Local users and
+  organization admins see it, and only when something needs attention.
+- Desktop: "Update and restart" shows a progress bar with size, percent and
+  speed, then "Installing…", or the error with Retry.
+- Graphs: an Activity mode for the Force graph (2D and 3D, also on topic
+  pages) fades nodes by their recent activity, with source, minimum opacity,
+  decay and a 1 to 30 day window. The filter panel's Time › Activity hides
+  nodes below an activity threshold.
+- Topics: Ctrl/Cmd+click or Shift+click several research lines for one
+  combined view (long press on a touch screen); the address keeps the
+  selection.
+- Topics side bar: every line row shows its status and last activity.
+  Right-click a line to copy its name or tag, rename or move it, open it or
+  add it to the combined view.
+- Dark mode: softer graph, type, status and accent colours that keep a
+  readable contrast (Settings › Appearance › Softer colours in dark mode, on
+  by default).
+
+### Changed
+
+- Execute: the Board tab is now Tasks. Task columns wrap with the page
+  instead of scrolling sideways, and the overall board folds projects and
+  lines like Needs you.
+- Sessions: starting, continuing or sending input to a session needs write
+  access to the project; viewers keep the read-only views. A session's read
+  token ends with the session.
+- Sessions with sign-in: each member's sessions run under their own Linux
+  account. When that account cannot be used, the launch is refused instead
+  of running under the server's account. Settings › Admin can turn
+  per-member accounts off.
+- Research lines: a parent line's status and last activity include its
+  sub-lines; it is done only when nothing below it is open.
+- Home, the boards and Review grow with the page instead of scrolling inside
+  it; long lists fold behind "Show more". The page has no scrollbar at the
+  window's right edge.
+- Linux desktop: windows ask WebKitGTK for hardware acceleration (GPU
+  rendering, WebGL, 2D canvas). On GPUs that show blank windows, Settings ›
+  Window › Turn off hardware acceleration, or `ARK_WEBKIT_SOFTWARE=1`,
+  renders on the CPU.
+- Graphs: the Force layout settles in the same time when frames are slow
+  (CPU rendering, HiDPI screens).
+- Project menu: the open project is the highlighted card instead of a
+  separate Current row. The top bar's refresh sits left of the inbox.
+
+### Fixed
+
+- Desktop on Ubuntu: "Back to this computer" and the restart after an update
+  no longer stop at the "belongs to the desktop app" page.
+- Reply notices: one line each and only unread ones. Open scrolls to the
+  reply and keeps it in view while the details panel finishes loading;
+  "Review this" anchors and review group links do the same.
+- A reply still reaches you when its author resolves your comment in the
+  same step.
+- Read @mentions no longer come back as unread.
+- Replying to a running session from Home works and keeps the session's
+  access.
+- Adding a comment in the details panel no longer redraws the page under it.
+  Accept, Send back and Mark decided clear the comment draft, and a sent
+  answer empties every copy of its box.
+- Inline math follows Pandoc's dollar rule, so prices stay text.
+- Sign-in page: no module error in the browser console.
+- Topics page: "Topic list" opens the side bar list.
+- Lines: a plain click after picking several lines clears the selection.
+- Note boxes on Home and the boards fit their text: they no longer grow on
+  focus or show a resize handle.
+
 ## [2.1.9] - 2026-11-27
 
 ### Added

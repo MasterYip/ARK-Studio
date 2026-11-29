@@ -15,7 +15,8 @@ import { locateCamera } from "./locate-map-model.js";
 import { authenticatedUrl } from "./api.js";
 import { applyRepulsion } from "./graph-force.js";
 import {
-  stepForce, forceSettleStep, FORCE_SETTLE, forceNodeRadius, drawForceNode, focusNeighborhood, arrowSize, addArrowhead, arrowInset,
+  displayColor, darkSoftActive,
+  stepForce, forceSettleStep, forceTicksForFrame, FORCE_SETTLE, forceNodeRadius, drawForceNode, focusNeighborhood, arrowSize, addArrowhead, arrowInset,
   paintArrowheads, arrowResolver, normalizeArrowSettings, ARROW_HEADS, graphDeleteTarget,
 } from "./graph-core.js";
 import {
@@ -424,6 +425,7 @@ export class GraphView {
     this._bind();
     if (this.modeReadBtn) this.setMode(this.mode, { persist: false });
     if (!this.opts.compact) { this._syncEdgeFilter(); this._syncNodeTools(); }
+    if (this.activityBtn) this._loadActivity();
     this._resize();
     if (this.layout === "force" && this._saved3D()) {
       // After the caller's first setData (same task), so 3D starts with data.
@@ -490,6 +492,17 @@ export class GraphView {
     }
   }
 
+  // ---- Activity mode (graph-activity.js, Force 2D and 3D) ------------------
+  // Loaded on demand for graphs of project units (opts.activity).
+  _loadActivity() {
+    import("./graph-activity.js").then(({ attachActivity }) => {
+      if (this._destroyed || this._activity) return;
+      this._activity = attachActivity(this);
+      this._activity.layoutChanged();
+      this._draw();
+    }).catch((err) => this.opts.onError?.(err));
+  }
+
   _build() {
     clear(this.host);
     this.host.classList.add("graph-host-inner");
@@ -548,6 +561,12 @@ export class GraphView {
         class: "graph-edge-filter-btn hidden", title: t("graph.visible_connections"),
         "aria-label": t("graph.visible_connections"), onclick: () => this._toggleEdgeFilter(),
       }, icon("link", "sm")),
+      this.activityBtn = this.opts.activity && !this.opts.backdrop
+        ? h("button", {
+          class: "graph-activity-btn hidden", type: "button", "aria-pressed": "false", "aria-expanded": "false",
+          title: t("graph.activity.title"), "aria-label": t("graph.activity.title"),
+          onclick: () => this._activity?.toggleMenu(),
+        }, icon("activity", "sm")) : null,
       h("span", { class: "sep" }),
       h("button", { title: t("graph.zoom_in"), "aria-label": t("graph.zoom_in"), onclick: () => this.zoomBy(1.2) }, icon("zoomIn", "sm")),
       h("button", { title: t("graph.zoom_out"), "aria-label": t("graph.zoom_out"), onclick: () => this.zoomBy(1 / 1.2) }, icon("zoomOut", "sm")),
@@ -988,13 +1007,15 @@ export class GraphView {
         t("graph.help.note_backspace"),
         t("graph.help.note_labels"),
         t("graph.help.note_gesture"),
-        this.view3dBtn && !this._view3d && this.layout === "force" ? ` ${t("graph.help.note_3d")}` : null));
+        this.view3dBtn && !this._view3d && this.layout === "force" ? ` ${t("graph.help.note_3d")}` : null,
+        this.activityBtn && this.layout === "force" ? ` ${t("graph.help.note_activity")}` : null));
   }
 
   _toggleEdgeFilter(force = null) {
     if (!this.edgeFilterEl || !["mind", "node", "timeline", "force"].includes(this.layout)) return;
     const show = force === null ? this.edgeFilterEl.classList.contains("hidden") : Boolean(force);
     if (show) this._renderEdgeFilter();
+    if (show) this._activity?.toggleMenu(false);
     this.edgeFilterEl.classList.toggle("hidden", !show);
     this.tools?.querySelector(".graph-edge-filter-btn")?.setAttribute("aria-expanded", String(show));
   }
@@ -1052,6 +1073,7 @@ export class GraphView {
   }
 
   _syncEdgeFilter() {
+    this._activity?.layoutChanged();
     const supported = ["mind", "node", "timeline", "force"].includes(this.layout);
     this.tools?.querySelector(".graph-edge-filter-btn")?.classList.toggle("hidden", !supported);
     if (!supported && this.edgeFilterEl) {
@@ -1194,7 +1216,7 @@ export class GraphView {
     const result = timelineLayout(
       this.nodes.map((node) => ({ id: node.id, w: node.w || NODE_W, h: node.h || NODE_H, tags: node.tags,
         start_at: node.start_at, created_at: node.created_at, updated_at: node.updated_at })),
-      this._shownEdges(), { linePrefix: this._linePrefix() });
+      this._shownEdges(), { linePrefix: this._linePrefix(), lines: this.opts.timelineLines?.() || null });
     // Centred on the Force gravity centre, like the other layouts.
     const box = layoutBox(this.nodes.map((node) => ({ ...result.positions.get(node.id), w: node.w || NODE_W, h: node.h || NODE_H })));
     let dx = box ? -box.cx : 0, dy = box ? -box.cy : 0;
@@ -2077,6 +2099,7 @@ export class GraphView {
   setData(nodes, edges, { selected = null, layout = null, preserveCamera = false, animate = false, warm = !animate, remote = false } = {}) {
     if (remote) preserveCamera = true;
     this._tally("setData");
+    this._activity?.dataChanged();
     // Same nodes and links as shown (an assignee, a date, a title, a status
     // changed): update in place.  No relayout, no refit, no reheat; the
     // camera and every position stay (graph-change.js).
@@ -2312,6 +2335,7 @@ export class GraphView {
   _patchNode(node, next, { kind, fields }) {
     if (!node || !next) return;
     assignNodeData(node, next);
+    this._activity?.dataChanged();
     if (kind !== "visual") return;
     this._dataGen = (this._dataGen || 0) + 1;
     node._cardMemo = null;
@@ -2366,7 +2390,13 @@ export class GraphView {
       lane: get("--lane", "#161d27"),
       card: get("--card", "#171f2b"),
     };
-    pal.key = `${pal.ink}${pal.sub}${pal.bg}${pal.accent}${pal.card}`;
+    // Dark mode, softer colours on (dark-soft.js): dimmer edges, a dark halo
+    // around marker glyphs instead of a white one, and the selection ring
+    // set off by a gap in the background colour instead of by brightness.
+    pal.soft = darkSoftActive();
+    pal.halo = pal.soft ? withAlpha(pal.bg, 0.9) : "rgba(255,255,255,.94)";
+    pal.edge = pal.soft ? 0.2 : 0.28;
+    pal.key = `${pal.ink}${pal.sub}${pal.bg}${pal.accent}${pal.card}${pal.soft ? 1 : 0}`;
     return pal;
   }
 
@@ -2717,7 +2747,8 @@ export class GraphView {
     if (!this._remoteStart) this._held = null;
     if (this.running || this._view3d) return;
     this.running = true;
-    const step = () => {
+    this._forceFrameAt = 0;
+    const step = (now) => {
       if (!this.running) return;
       // A decorative backdrop (Home header) does no work nobody sees: off
       // the page, in a hidden tab or under a dialog it parks and wakes on
@@ -2732,10 +2763,21 @@ export class GraphView {
       // number of ticks; scene tiles wait for the same signal (`running`).
       let verdict = "stop";
       if (this.layout === "force") {
-        const motion = this._physics();
-        this.alpha *= 0.985;
-        verdict = forceSettleStep(this._settle, motion, this.opts.backdrop ? 1 : this.zoom, this.alpha, Boolean(this.drag?.node));
-        this._lastSettle = { ...this._settle, verdict, mean: motion.mean, max: motion.max, zoom: this.zoom };
+        // Slow frames (a canvas rasterized on the CPU: WebKitGTK without GPU,
+        // HiDPI) run a few more ticks before the one draw, so settling takes
+        // about the same wall time as at 60 fps (forceTicksForFrame).  A drag
+        // keeps one tick per frame: the pointer must not wait for physics.
+        const ticks = this.drag?.node ? 1 : forceTicksForFrame(this._forceFrameAt ? now - this._forceFrameAt : 0, this._forceTickMs || 0);
+        this._forceFrameAt = now;
+        for (let i = 0; i < ticks && (i === 0 || verdict === "run"); i++) {
+          const tickStart = performance.now();
+          const motion = this._physics();
+          const tickMs = performance.now() - tickStart;
+          this._forceTickMs = this._forceTickMs ? this._forceTickMs * 0.8 + tickMs * 0.2 : tickMs;
+          this.alpha *= 0.985;
+          verdict = forceSettleStep(this._settle, motion, this.opts.backdrop ? 1 : this.zoom, this.alpha, Boolean(this.drag?.node));
+          this._lastSettle = { ...this._settle, verdict, mean: motion.mean, max: motion.max, zoom: this.zoom };
+        }
         this._draw();
       }
       if (verdict === "run") {
@@ -2855,6 +2897,12 @@ export class GraphView {
     const focused = focusNeighborhood(this.edges, focusSeeds, this.visibleRelations);
     const markerSettings = getMindSettings();
     const pal = this._palette();
+    // Activity mode: per-node opacities (computed once per change, see graph-activity.js).
+    const activity = this._activity?.prepare() ? this._activity : null;
+    const fadeOf = (node) => (activity ? activity.nodeAlpha(node, {
+      selected: this.selectedNodes.has(node.id) || focused?.has(node.id),
+      hovered: node.id === this.hover?.id, searched: this.rings?.has(node.id),
+    }) : 1);
 
     // Edges first.  Honour the same visibility set used by Mind/Node.
     // Arrowheads are batched into one path per tone.  Like labels they have a
@@ -2882,7 +2930,9 @@ export class GraphView {
       const active = hovered || selected || (focusId && (edge.source === focusId || edge.target === focusId))
         || this.selectedNodes?.has(edge.source) || this.selectedNodes?.has(edge.target);
       const dim = focused && !active;
-      const color = hovered || selected ? pal.accent : active ? withAlpha(pal.accent, 0.85) : dim ? withAlpha(pal.sub, 0.12) : withAlpha(pal.sub, 0.28);
+      // Activity mode: a quiet link fades with its more active end.
+      const fade = activity && !active && !dim ? activity.edgeAlpha(a, b) : 1;
+      const color = hovered || selected ? pal.accent : active ? withAlpha(pal.accent, 0.85) : dim ? withAlpha(pal.sub, 0.12) : withAlpha(pal.sub, pal.edge * fade);
       const width = hovered ? 2.6 : selected ? 2.4 : active ? 1.6 : 1;
       const key = `${color}:${width}`;
       if (!edgePaths.has(key)) edgePaths.set(key, { path: new Path2D(), color, width });
@@ -2901,7 +2951,7 @@ export class GraphView {
         const size = arrowSize(width, tr.z, style.size);
         if (len > rimA + rimB + size * (style.start && style.end ? 2.4 : 1.2) + 2) {
           const ux = dx / len, uy = dy / len;
-          const tips = arrowTips[hovered || selected ? 0 : active ? 1 : dim ? 2 : 3];
+          const tips = arrowTips[hovered || selected ? 0 : active ? 1 : dim || fade < 0.5 ? 2 : 3];
           const head = ARROW_HEADS.indexOf(style.head);
           if (style.end) tips.push(bx - ux * rimB, by - uy * rimB, ux, uy, size, head);
           if (style.start) tips.push(ax + ux * rimA, ay + uy * rimA, -ux, -uy, size, head);
@@ -2963,7 +3013,7 @@ export class GraphView {
       ctx.globalAlpha = Math.max(0, ghost._opacity || 0) * 0.7;
       ctx.beginPath();
       ctx.arc(gx, gy, gr, 0, Math.PI * 2);
-      ctx.fillStyle = ghost.customColor || typeColor(ghost.type);
+      ctx.fillStyle = nodeColor(ghost);
       ctx.fill();
     }
     ctx.globalAlpha = 1;
@@ -2974,9 +3024,9 @@ export class GraphView {
       if (!this.opts.backdrop && (sx < -60 || sy < -60 || sx > this.width + 60 || sy > this.height + 60)) continue;
       const r = this._nodeRadius(node, tr.z);
       const dim = focused && !focused.has(node.id);
-      const color = node.customColor || typeColor(node.type);
+      const color = nodeColor(node);
       const appear = Number.isFinite(node._appear) ? node._appear : 1;
-      ctx.globalAlpha = (dim ? 0.22 : node.context ? 0.45 : 1) * appear;
+      ctx.globalAlpha = (dim ? 0.22 : node.context ? 0.45 : 1) * appear * fadeOf(node);
       const sprite = this._nodeSprite(node, r, color, pal.bg);
       ctx.drawImage(sprite.canvas, sx - sprite.size / 2, sy - sprite.size / 2, sprite.size, sprite.size);
       if (node.type === "topic") {
@@ -3006,11 +3056,11 @@ export class GraphView {
         ctx.textBaseline = "middle";
         ctx.font = `700 ${markerSize}px system-ui, 'Segoe UI Symbol'`;
         ctx.lineJoin = "round";
-        ctx.strokeStyle = "rgba(255,255,255,.94)";
+        ctx.strokeStyle = pal.halo;
         ctx.lineWidth = Math.max(1, markerSize * 0.15);
         for (const spot of arc) {
           ctx.strokeText(spot.marker.glyph, spot.x, spot.y);
-          ctx.fillStyle = spot.marker.color;
+          ctx.fillStyle = displayColor(spot.marker.color);
           ctx.fillText(spot.marker.glyph, spot.x, spot.y);
         }
         ctx.restore();
@@ -3024,6 +3074,10 @@ export class GraphView {
         ctx.restore();
       }
       if (this.selectedNodes.has(node.id)) {
+        if (pal.soft) {
+          ctx.beginPath(); ctx.arc(sx, sy, r + 2.5, 0, Math.PI * 2);
+          ctx.strokeStyle = pal.bg; ctx.lineWidth = 2.6; ctx.stroke();
+        }
         ctx.beginPath(); ctx.arc(sx, sy, r + (node.id === this.selected ? 5 : 4), 0, Math.PI * 2);
         ctx.strokeStyle = pal.accent; ctx.lineWidth = node.id === this.selected ? 2.4 : 2; ctx.stroke();
       }
@@ -3051,6 +3105,8 @@ export class GraphView {
   _drawForceLabels(ctx, tr, focused, pal) {
     if (!this.showLabels) return;
     {
+      // Activity mode: a label fades with its node (focus labels stay opaque).
+      const activity = this._activity?.prepare() ? this._activity : null;
       const labels = [];
       const focusedSet = focused || new Set();
       for (const node of this.nodes) {
@@ -3111,7 +3167,7 @@ export class GraphView {
         boxes.push(box);
         // Hover and click keep the same quiet label: no background, no bold,
         // just black text with a thin contrast halo. Selection is shown by the ring.
-        ctx.globalAlpha = item.dim ? 0.2 : 1;
+        ctx.globalAlpha = (item.dim ? 0.2 : 1) * (activity && !item.must ? activity.nodeAlpha(node, { searched: this.rings?.has(node.id) }) : 1);
         if (item.hovered || item.selected) {
           ctx.save();
           ctx.lineJoin = "round";
@@ -3192,7 +3248,7 @@ export class GraphView {
     return [sum, this._dataGen || 0, this.selected, sel, rings, this.hover?.id ?? "", this.hoverEdge?.id ?? "", this.selectedEdge?.id ?? "",
       this.showLabels ? 1 : 0, [...this.visibleRelations].join(","), pal.key, displaySig(),
       this._arrowGeneration(), this._reverseCache?.overrides ? JSON.stringify(this._reverseCache.overrides) : "",
-      this.width, this.height].join("|");
+      this._activity?.signature() || "", this.width, this.height].join("|");
   }
 
   // The node graph: routes (positions, sizes, bends, shown edges) and every
@@ -3838,7 +3894,7 @@ export class GraphView {
   // The static card in world units with its top-left corner at (0, 0).
   _paintCard(ctx, node, kind, pal, markerSettings) {
     const { w, h, titleBox, pinnedBox, thumbs } = this._cardGeometry(node);
-    const color = node.customColor || typeColor(node.type);
+    const color = nodeColor(node);
     if (kind === "node" && node.type === "topic") {
       // A nested topic reads as a stack of cards.
       for (const offset of [8, 4]) {
@@ -3875,7 +3931,7 @@ export class GraphView {
       ctx.textBaseline = "middle";
       ctx.font = `700 ${markerFont}px system-ui, 'Segoe UI Symbol'`;
       ctx.lineJoin = "round";
-      ctx.strokeStyle = "rgba(255,255,255,.94)";
+      ctx.strokeStyle = pal.halo;
       ctx.lineWidth = Math.max(0.4, markerFont * 0.15);
       const statusFill = statusColor(node.status);
       ctx.beginPath();
@@ -3886,7 +3942,7 @@ export class GraphView {
       marks.forEach((marker, index) => {
         const mx = firstX + (index + 1) * markerGap;
         ctx.strokeText(marker.glyph, mx, markerY);
-        ctx.fillStyle = marker.color;
+        ctx.fillStyle = displayColor(marker.color);
         ctx.fillText(marker.glyph, mx, markerY);
       });
       ctx.restore();
@@ -6550,6 +6606,8 @@ export class GraphView {
 
   destroy() {
     this._destroyed = true;
+    this._activity?.destroy();
+    this._activity = null;
     this._view3d?.destroy();
     this._view3d = null;
     if (this._resumeCanvas) {
@@ -6637,6 +6695,11 @@ function roundRect(ctx, x, y, w, hgt, r) {
   ctx.arcTo(x, y + hgt, x, y, rr);
   ctx.arcTo(x, y, x + w, y, rr);
   ctx.closePath();
+}
+
+// A node's fill: its custom colour or its type colour, softened in dark mode.
+function nodeColor(node) {
+  return node.customColor ? displayColor(node.customColor) : typeColor(node.type);
 }
 
 function withAlpha(color, alpha) {

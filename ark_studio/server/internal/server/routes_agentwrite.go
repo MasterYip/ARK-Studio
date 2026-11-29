@@ -81,6 +81,9 @@ func (c *reqCtx) agentWrite(path string, body *pyjson.Object, actor string) erro
 	if path == agentSchedulesPath { // Go only (routes_schedules.go)
 		return c.schedulesPost(body)
 	}
+	if path == agentAskPath { // Go only (routes_agentask.go)
+		return c.agentAsk(s, body, actor, c.who(p))
+	}
 	if m := reAgentHistoryRaw.FindStringSubmatch(path); m != nil {
 		return c.nodeHistoryWrite(m[1], m[2], body, actor)
 	}

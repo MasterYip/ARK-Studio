@@ -55,3 +55,37 @@ test("authorKind and authorName", () => {
   assert.equal(m.authorName({ author: "alice" }), "alice");
   assert.ok(m.USER_KINDS.includes("sent_back"));
 });
+
+test("isLongComment folds many characters or many lines", () => {
+  assert.equal(m.isLongComment("short"), false);
+  assert.equal(m.isLongComment("x".repeat(m.LONG_COMMENT_CHARS + 1)), true);
+  assert.equal(m.isLongComment(Array.from({ length: m.LONG_COMMENT_LINES + 1 }, () => "a").join("\n")), true);
+  assert.equal(m.isLongComment(null), false);
+});
+
+test("replyPayload threads under the comment it answers", () => {
+  assert.deepEqual({ ...m.replyPayload({ id: 7 }, "  **yes**  ") }, { body: "**yes**", kind: "comment", reply_to: 7 });
+  assert.equal(m.replyPayload({ id: 7 }, "   "), null);
+  assert.equal(m.replyPayload({}, "text"), null);
+  // An agent's comment is answered the same way (the server routes it to the agent).
+  assert.equal(m.replyPayload({ id: 3, kind: "agent_reply", author: "agent:codex" }, "ok").reply_to, 3);
+});
+
+test("plainExcerpt flattens Markdown to one line", () => {
+  assert.equal(m.plainExcerpt("Is the **baseline** fixed for [[X-0001]]?\n\n- rerun `--seed 3`"), "Is the baseline fixed for X-0001? rerun --seed 3");
+  assert.equal(m.plainExcerpt("see [the doc](https://example.org)\n```\ncode\n```"), "see the doc");
+  assert.equal(m.plainExcerpt("x".repeat(20), 10), `${"x".repeat(9)}…`);
+});
+
+test("replyNotice is one line: who, node, flattened start of the reply", () => {
+  const n = m.replyNotice({ author: "ana", author_name: "Ana Lin", uid: "T-1", title: "Loader",
+    body: "Yes, see `run-12`:\n\n- seed **3** fixed\n- curves attached ".repeat(5) });
+  assert.equal(n.who, "Ana Lin");
+  assert.equal(n.uid, "T-1");
+  assert.equal(n.excerpt.includes("\n"), false);
+  assert.equal(n.excerpt.includes("**"), false);
+  assert.ok(n.excerpt.length <= 90 && n.excerpt.endsWith("…"));
+  const a = m.replyNotice({ author: "agent:codex", body: "done" });
+  assert.equal(a.who, "codex");
+  assert.equal(a.agent, true);
+});

@@ -5,7 +5,7 @@
 // The shell list is intentionally explicit.  A Python test compares it with the
 // files under web/js so a new module cannot silently be missing from offline
 // mode.  Bump CACHE_VERSION whenever the shell changes.
-const CACHE_VERSION = "ark-shell-v366";
+const CACHE_VERSION = "ark-shell-v408";
 const SHELL_ASSETS = [
   "./vendor/dompurify/purify.es.js",
   "./vendor/marked/marked.esm.js",
@@ -63,6 +63,7 @@ const SHELL_ASSETS = [
   "./js/pull-to-sync.js",
   "./js/cache-panel.js",
   "./js/appearance.js",
+  "./js/dark-soft.js",
   "./js/appearance-panel.js",
   "./js/assistant-composer.js",
   "./js/gpu-note.js",
@@ -89,6 +90,7 @@ const SHELL_ASSETS = [
   "./js/profile.js",
   "./js/users.js",
   "./js/comments.js",
+  "./js/comment-reveal.js",
   "./js/comments-model.js",
   "./js/components.js",
   "./js/context-menu.js",
@@ -101,6 +103,7 @@ const SHELL_ASSETS = [
   "./js/update-state.js",
   "./js/about.js",
   "./js/dom.js",
+  "./js/drafts.js",
   "./js/editor-model.js",
   "./js/editor-layout.js",
   "./js/breadcrumb-model.js",
@@ -129,6 +132,9 @@ const SHELL_ASSETS = [
   "./js/presence-ui.js",
   "./js/graph-filter.js",
   "./js/graph-force.js",
+  "./js/activity-data.js",
+  "./js/graph-activity.js",
+  "./js/graph-activity-model.js",
   "./js/graph3d.js",
   "./js/graph3d-force.js",
   "./js/graph3d-model.js",
@@ -177,6 +183,7 @@ const SHELL_ASSETS = [
   "./js/rich-model.js",
   "./js/session-context-model.js",
   "./js/setup-review-model.js",
+  "./js/setup-health-model.js",
   "./js/setup-devices-model.js",
   "./js/location-size-model.js",
   "./js/location-size.js",
@@ -191,6 +198,7 @@ const SHELL_ASSETS = [
   "./js/session-notices.js",
   "./js/session-notices-model.js",
   "./js/session-notices-panel.js",
+  "./js/agent-questions-ui.js",
   "./js/gpu-model.js",
   "./js/session-workspace.js",
   "./js/session-sidebar.js",
@@ -214,6 +222,14 @@ const SHELL_ASSETS = [
   "./js/unit-edit.js",
   "./js/unit-menu.js",
   "./js/import-ark.js",
+  "./js/board-model.js",
+  "./js/board-ui.js",
+  "./js/show-more.js",
+  "./js/home-flags.js",
+  "./js/home-center.js",
+  "./js/home-center-model.js",
+  "./js/mention-model.js",
+  "./js/mention-picker.js",
   "./js/import-ark-model.js",
   "./js/project-move.js",
   "./js/project-move-model.js",
@@ -245,12 +261,16 @@ const SHELL_ASSETS = [
   "./js/project-storage-model.js",
   "./js/project-storage-panel.js",
   "./js/views/agent-tokens.js",
+  "./js/views/inbox-tokens.js",
+  "./js/inbox-model.js",
+  "./js/inbox.js",
   "./js/views/agent-rules-panel.js",
   "./js/views/trash-panel.js",
   "./js/views/chat.js",
   "./js/views/distribution.js",
   "./js/views/editor.js",
   "./js/views/editor-panels.js",
+  "./js/views/myboard.js",
   "./js/views/ideas.js",
   "./js/views/map.js",
   "./js/views/node-editor.js",
@@ -264,6 +284,7 @@ const SHELL_ASSETS = [
   "./js/views/settings.js",
   "./js/views/mobile-tunnel-panel.js",
   "./js/views/setup-relocate.js",
+  "./js/views/setup-health.js",
   "./js/views/setup-resources.js",
   "./js/views/tasks.js",
   "./js/views/topics.js",
@@ -512,6 +533,10 @@ self.addEventListener("fetch", (event) => {
   }
   if (isApiRequest(url)) return;
   if (url.pathname === new URL("./login", BASE).pathname || url.pathname === new URL("./logout", BASE).pathname) return;
+  // The desktop app's one-time sign-in (/__ark_desktop/...) goes straight to
+  // the server: fetched here, its cookie was lost on WebKitGTK and the window
+  // showed the "belongs to the desktop app" page.
+  if (url.pathname.startsWith("/__ark_desktop/")) return;
   if (request.mode === "navigate") {
     event.respondWith(networkFirstNavigation(request, event));
     return;

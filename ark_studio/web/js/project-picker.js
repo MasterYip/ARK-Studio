@@ -18,6 +18,7 @@ import { api } from "./api.js";
 import { openContextMenu } from "./context-menu.js";
 import { currentUsername, displayName, userAvatar, userColor } from "./users.js";
 import { presenceInitials } from "./presence-model.js";
+import { boardPickerEntry } from "./board-ui.js";
 import {
   arrangeProjects, createProjectPrefsStore, togglePinned, toggleHidden, setOnlyMine, gridMove, columnsFromTops,
   refreshedProjectRows, cardPeopleText, reviewBadge,
@@ -110,7 +111,7 @@ export function projectPicker(ctx, { beforeOpen = null, label = "" } = {}) {
   });
   const toolbar = h("div", { class: "project-picker-toolbar", hidden: true },
     h("label", { class: "filter-check project-only-mine" }, onlyMine, h("span", null, t("project.picker.only_mine"))));
-  const el = h("div", { class: "project-picker-body" }, toolbar, grid, hiddenSection,
+  const el = h("div", { class: "project-picker-body" }, boardPickerEntry(() => beforeOpen?.(null)), toolbar, grid, hiddenSection,
     h("div", { class: "project-picker-hint" }, t("project.picker.hint")));
   let projects = [];
   let shown = [], hidden = [];

@@ -33,6 +33,27 @@ func (a *App) sessionAgentToken(actor, sessionID, access string) (string, string
 	return a.Org.CreateSessionToken(context.Background(), actor, sessionID, scope, sessionTokenTTL)
 }
 
+// revokeEndedSessionTokens revokes the agent tokens of every session that
+// is not running, at start (D-0043): runs that ended while ARK was down, or
+// before revocation on end existed, keep no live token.
+func (a *App) revokeEndedSessionTokens() int {
+	if a.Sessions == nil || a.Org == nil {
+		return 0
+	}
+	n := 0
+	for _, s := range a.Sessions.Sessions() {
+		if a.Sessions.IsActive(s) {
+			continue
+		}
+		ids := a.Sessions.TakeAgentTokenIDs(s)
+		for _, id := range ids {
+			_ = a.Org.RevokeTokenID(context.Background(), id)
+		}
+		n += len(ids)
+	}
+	return n
+}
+
 func (a *App) revokeSessionTokens(s *sessions.Session) {
 	if a.Sessions == nil || a.Org == nil {
 		return

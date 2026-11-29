@@ -110,6 +110,38 @@ type branchInfo struct {
 	last                          string
 	sessions                      map[string]string // session id -> last write
 	topic                         *pyjson.Object
+	// The subtree (this line and every line below it), each unit and review
+	// group counted once: what the status goes by (rollUp).
+	subUnits, subOpen, subPending int64
+	subLast                       string
+	subStalled                    bool // a line in the subtree is stalled by its own numbers
+}
+
+// lineAncestry is the tags of a line and the lines above it ("p:a/b/c" ->
+// "p:a/b/c", "p:a/b", "p:a").
+func lineAncestry(prefix, tag string) []string {
+	name := branchName(prefix, tag)
+	out := []string{tag}
+	for p := lineParent(name); p != ""; p = lineParent(p) {
+		out = append(out, prefix+":"+p)
+	}
+	return out
+}
+
+// subtreeLines is every known line a unit with these tags counts for: its
+// lines and the lines above them, once each.
+func subtreeLines(prefix string, tags []string, lines map[string]*branchInfo) []*branchInfo {
+	var out []*branchInfo
+	seen := map[string]bool{}
+	for _, tag := range tags {
+		for _, a := range lineAncestry(prefix, tag) {
+			if l := lines[a]; l != nil && !seen[a] {
+				seen[a] = true
+				out = append(out, l)
+			}
+		}
+	}
+	return out
 }
 
 type branchEntry struct {
@@ -253,6 +285,15 @@ func (s *Store) branchList(ctx context.Context) (*pyjson.Object, error) {
 					l.decisions++
 				}
 			}
+			for _, l := range subtreeLines(prefix, tags[id], lines) {
+				l.subUnits++
+				if !IsClosedStatus(r.Str("status")) {
+					l.subOpen++
+				}
+				if pending {
+					l.subPending++
+				}
+			}
 			if pending {
 				needs.Set(r.Str("uid"), branchNames(prefix, tags[id]))
 			}
@@ -297,6 +338,9 @@ func (s *Store) branchList(ctx context.Context) (*pyjson.Object, error) {
 					for _, tag := range groupTags[gid] {
 						lines[tag].reviews++
 					}
+					for _, l := range subtreeLines(prefix, groupTags[gid], lines) {
+						l.subPending++
+					}
 				} else {
 					untagged++
 				}
@@ -311,6 +355,7 @@ func (s *Store) branchList(ctx context.Context) (*pyjson.Object, error) {
 				l.topic = topic
 			}
 		}
+		rollUp(prefix, lines, now)
 		list := make([]*branchInfo, 0, len(lines))
 		for _, l := range lines {
 			list = append(list, l)
@@ -358,6 +403,39 @@ func BranchStatus(open, pending int64, last string, now time.Time) string {
 	return "quiet"
 }
 
+// rollUp adds each line's last activity and own stalled state to the lines
+// above it (the counts are added per unit in branchList).
+func rollUp(prefix string, lines map[string]*branchInfo, now time.Time) {
+	for _, l := range lines {
+		if l.subLast == "" || l.last > l.subLast {
+			l.subLast = l.last
+		}
+	}
+	for _, l := range lines {
+		stalled := BranchStatus(l.open, l.reviews+l.decisions, l.last, now) == "stalled"
+		for _, a := range lineAncestry(prefix, l.tag)[1:] {
+			if up := lines[a]; up != nil {
+				if l.last > up.subLast {
+					up.subLast = l.last
+				}
+				up.subStalled = up.subStalled || stalled
+			}
+		}
+		l.subStalled = l.subStalled || stalled
+	}
+}
+
+// subtreeStatus is BranchStatus over a line and the lines below it: done
+// only when nothing in the subtree is open or waiting, stalled when any line
+// in it is stalled (or the subtree as a whole is).
+func (l *branchInfo) subtreeStatus(now time.Time) string {
+	status := BranchStatus(l.subOpen, l.subPending, l.subLast, now)
+	if status != "done" && l.subStalled {
+		return "stalled"
+	}
+	return status
+}
+
 func parseActivityTime(s string) (time.Time, bool) {
 	if s == "" {
 		return time.Time{}, false
@@ -390,19 +468,26 @@ func (l *branchInfo) object(now time.Time) *pyjson.Object {
 		}
 		recent = append(recent, s.id)
 	}
-	var last any
-	if l.last != "" {
-		last = l.last
+	orNil := func(s string) any {
+		if s == "" {
+			return nil
+		}
+		return s
 	}
 	var topic any
 	if l.topic != nil {
 		topic = l.topic
 	}
-	status := BranchStatus(l.open, pending, l.last, now)
+	// open / pending / last_activity / status cover the line and the lines
+	// below it (a parent is done only when its whole subtree is); the own_*
+	// fields are the line's own units.  units stays the line's own size.
+	own := BranchStatus(l.open, pending, l.last, now)
+	status := l.subtreeStatus(now)
 	return pyjson.NewObject("tag", l.tag, "name", l.name, "parent", lineParent(l.name), "depth", int64(strings.Count(l.name, "/")),
-		"units", l.units, "open", l.open,
-		"pending", pending, "reviews", l.reviews, "decisions", l.decisions, "last_activity", last,
-		"status", status, "stalled", status == "stalled", "sessions", recent, "session_count", int64(len(sessions)),
+		"units", l.units, "subtree_units", l.subUnits, "open", l.subOpen, "own_open", l.open,
+		"pending", l.subPending, "own_pending", pending, "reviews", l.reviews, "decisions", l.decisions,
+		"last_activity", orNil(l.subLast), "own_last_activity", orNil(l.last),
+		"status", status, "own_status", own, "stalled", status == "stalled", "sessions", recent, "session_count", int64(len(sessions)),
 		"topic", topic, "ref", branchRef(l.topic, l.tag))
 }
 
@@ -494,17 +579,60 @@ func (s *Store) BranchTag(name string) string {
 // line below it ("hoi" shows "hoi/pilot"), rule {"tag_trees": [tag]}; exact
 // shows only the line itself, rule {"tags": [tag]}.
 func (s *Store) BranchTopic(ctx context.Context, name string, full, exact bool) (*pyjson.Object, error) {
-	tag := s.BranchTag(name)
-	if tag == "" {
-		return nil, storeErr("not a line: %s", pyjson.Repr(name))
-	}
+	return s.BranchTopics(ctx, []string{name}, full, exact)
+}
+
+// BranchTopicsMax is how many lines one combined page takes.
+const BranchTopicsMax = 24
+
+// BranchTopics is BranchTopic for several lines at once (the combined view
+// of a multi-selection): the members are the union of the lines' units
+// (each with the lines below it unless exact) and the links between them.
+// One line gives exactly BranchTopic's page.  With several the topic's
+// "uid" is the tags joined by a space (a tag holds no whitespace), "title"
+// the names joined by " + ", "branch" is "" and "branches" lists the names.
+// Repeated names count once.
+func (s *Store) BranchTopics(ctx context.Context, names []string, full, exact bool) (*pyjson.Object, error) {
 	prefix := s.BranchPrefix()
-	rule := pyjson.NewObject("tag_trees", []any{tag})
-	if exact {
-		rule = pyjson.NewObject("tags", []any{tag})
+	var tags []any
+	var tagNames, lineNames []string
+	seen := map[string]bool{}
+	for _, name := range names {
+		tag := s.BranchTag(name)
+		if tag == "" {
+			return nil, storeErr("not a line: %s", pyjson.Repr(name))
+		}
+		if seen[tag] {
+			continue
+		}
+		seen[tag] = true
+		tags = append(tags, tag)
+		tagNames = append(tagNames, tag)
+		lineNames = append(lineNames, branchName(prefix, tag))
 	}
-	meta := pyjson.NewObject("branch", branchName(prefix, tag), "virtual", true, "descendants", !exact,
+	if len(tags) == 0 {
+		return nil, storeErr("no line given")
+	}
+	if len(tags) > BranchTopicsMax {
+		return nil, storeErr("at most %d lines at once", BranchTopicsMax)
+	}
+	rule := pyjson.NewObject("tag_trees", tags)
+	if exact {
+		rule = pyjson.NewObject("tags", tags)
+	}
+	uid, title, branch := tagNames[0], lineNames[0], lineNames[0]
+	if len(tags) > 1 {
+		uid, title, branch = strings.Join(tagNames, " "), strings.Join(lineNames, " + "), ""
+	}
+	branches := make([]any, len(lineNames))
+	for i, n := range lineNames {
+		branches[i] = n
+	}
+	meta := pyjson.NewObject("branch", branch, "virtual", true, "descendants", !exact,
 		"subgraph", pyjson.NewObject("rule", rule))
+	if len(tags) > 1 {
+		meta.Set("branches", branches)
+	}
 	row := sqlitedb.Row{Cols: []string{"id", "meta_json"}, Vals: []any{int64(0), string(pyjson.Dumps(meta))}}
 	var out *pyjson.Object
 	err := s.read(ctx, func(q sqlitedb.Querier) error {
@@ -525,9 +653,12 @@ func (s *Store) BranchTopic(ctx context.Context, name string, full, exact bool) 
 		if last != "" {
 			updated = last
 		}
-		topic := pyjson.NewObject("id", nil, "uid", tag, "type", "topic", "title", branchName(prefix, tag), "body", "",
+		topic := pyjson.NewObject("id", nil, "uid", uid, "type", "topic", "title", title, "body", "",
 			"status", "open", "importance", "p2", "meta", meta, "tags", []any{}, "archived", false,
-			"updated_at", updated, "created_at", nil, "virtual", true, "branch", branchName(prefix, tag))
+			"updated_at", updated, "created_at", nil, "virtual", true, "branch", branch)
+		if len(tags) > 1 {
+			topic.Set("branches", branches)
+		}
 		out, err = s.topicPayload(ctx, q, row, topic, full)
 		return err
 	})

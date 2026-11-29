@@ -22,8 +22,10 @@ import {
 } from "../topic-model.js";
 import { branchTopicEntries, lineLabel } from "../needs-model.js";
 import { topicsExplorer, topicTitle, DEFAULT_TITLES, TOPICS_VIEW } from "../topic-explorer.js";
-import { shellActive, revealView } from "../workbench.js";
-import { outlineRows, foldCommand, ancestorKeys, lineAssociations } from "../topic-explorer-model.js";
+import { shellActive, revealView, showView } from "../workbench.js";
+import {
+  outlineRows, foldCommand, ancestorKeys, lineAssociations, isCombinedRef, lineRefs, combinedRef, laneLines,
+} from "../topic-explorer-model.js";
 import { openLineRename } from "./settings-lines.js";
 
 const SELECTED_KEY = "ark.topic.selected.v1";
@@ -64,8 +66,13 @@ export function renderTopics(host, ctx, { defaultKey = null } = {}) {
     lineOf: new Map(), topicOfLine: new Map(), linesOfTopic: new Map() };
   const lineTopic = (line) => ({ uid: line.tag || line.ref, title: line.name, virtual: true, branch: line.name, updated_at: line.last,
     member_count: line.units, preview: { members: [], edges: [] }, line });
+  // Several lines at once (a multi-selection in the Topics view): their
+  // combined view, one virtual topic whose uid is the tags joined by spaces.
+  const combinedTopic = (ref) => ({ uid: ref, title: lineRefs(ref).map((tag) => tag.slice(tag.indexOf(":") + 1)).join(" + "),
+    virtual: true, combined: true });
   const known = (ref) => topics.find((topic) => topic.uid === ref || String(topic.id) === String(ref))
-    || lines.map(lineTopic).find((topic) => topic.uid === ref);
+    || lines.map(lineTopic).find((topic) => topic.uid === ref)
+    || (isCombinedRef(ref) ? combinedTopic(String(ref).trim()) : undefined);
   const explorer = topicsExplorer(ctx);
   state.explorer = explorer;
   // Without the workbench shell the view is a drawer on this page.
@@ -75,7 +82,9 @@ export function renderTopics(host, ctx, { defaultKey = null } = {}) {
       h("h1", { class: "topic-page-title", title: t("plan.topic.subtitle") }, icon("layers", "sm"), t("plan.topic.title")),
       h("div", { class: "head-actions" },
         search,
-        h("button", { class: "ghost-btn", onclick: () => ctx.openAssistant() }, icon("check", "sm"), t("assistant.title")),
+        // Opens the Topics view in the side bar (the topic list).
+        classic ? null : h("button", { class: "ghost-btn", "data-topic-list": "1", onclick: () => showView(TOPICS_VIEW, true) },
+          icon("layers", "sm"), t("topic.open_list")),
         h("button", { class: "primary-btn", "data-topic-new": "1", onclick: () => openNewTopic(ctx) }, icon("plus", "sm"), t("topic.new")),
         classic ? explorer.drawerButton() : null)),
     h("div", { class: "topic-layout" }, mainHost),
@@ -120,6 +129,13 @@ export function renderTopics(host, ctx, { defaultKey = null } = {}) {
       S.topicTrail = [];
       if (row.line) open(lineTopic(row.line));
       else open({ uid: row.ref, title: row.key, virtual: true });
+    },
+    // Several lines (tags): their combined view; one tag opens that line.
+    openLines: (refs) => {
+      const ref = combinedRef(refs);
+      if (!ref) return;
+      S.topicTrail = [];
+      open(known(ref) || { uid: ref, virtual: true });
     },
     applyFilters: (options) => {
       search.value = S.filters.q || "";
@@ -295,10 +311,13 @@ async function openTopicMain(ctx, host, ref, state, { reuse = false } = {}) {
   // A line's topic (automatic, or stored with the line's tag as its rule):
   // adding and removing nodes edits their line tag; an automatic topic keeps
   // no layout of its own.
-  const lineTag = topic.virtual ? topic.uid : state.lineOf?.get(topic.uid) || "";
+  // Several lines shown together: read-only as to membership (a node's
+  // line tags are edited on a single line).
+  const combined = Boolean(topic.virtual && isCombinedRef(topic.uid));
+  const lineTag = combined ? "" : topic.virtual ? topic.uid : state.lineOf?.get(topic.uid) || "";
   // The other side of a line/topic association: the line view links its
   // topic, a topic links its lines.
-  const linkedTopic = topic.virtual ? state.topicOfLine?.get(topic.uid) || null : null;
+  const linkedTopic = topic.virtual && !combined ? state.topicOfLine?.get(topic.uid) || null : null;
   const linkedLines = topic.virtual ? [] : state.linesOfTopic?.get(topic.uid) || [];
   const linkedLine = linkedLines[0] || null;
   const design = async (body, { quiet = false } = {}) => {
@@ -310,6 +329,10 @@ async function openTopicMain(ctx, host, ref, state, { reuse = false } = {}) {
         state.data = next;
         if (!quiet) paint(next);
         return next;
+      }
+      if (combined && (body.add || body.remove || body.restore)) {
+        ctx.toast(t("branch.combined_readonly"), "err");
+        return null;
       }
       if (topic.virtual) return state.data;
       next = await api.designTopic(topic.id, body);
@@ -348,7 +371,7 @@ async function openTopicMain(ctx, host, ref, state, { reuse = false } = {}) {
     }),
     counts,
     h("div", { class: "spacer" }),
-    h("button", { class: "btn sm", "data-topic-add": "1", title: lineTag ? t("branch.add_hint", { tag: lineTag }) : undefined,
+    combined ? null : h("button", { class: "btn sm", "data-topic-add": "1", title: lineTag ? t("branch.add_hint", { tag: lineTag }) : undefined,
       onclick: () => openMemberPicker(ctx, state.data, (ids) => design({ add: ids })) },
     icon("plus", "sm"), lineTag ? t("branch.add_nodes") : t("topic.add_nodes")),
     autoLayoutBtn);
@@ -361,11 +384,13 @@ async function openTopicMain(ctx, host, ref, state, { reuse = false } = {}) {
         h("span", { class: "muted" }, "›")) : null,
       h("div", { class: "topic-title-row" },
         h("i", { class: "topic-glyph", style: { background: typeColor("topic") } }, icon("layers", "sm")),
-        topic.virtual
+        combined
+          ? h("h2", { class: "topic-title line", title: t("branch.combined_hint") }, t("branch.combined_title", { n: lineRefs(topic.uid).length }))
+          : topic.virtual
           ? h("h2", { class: "topic-title line", title: t("branch.auto_hint") }, topicTitle(topic))
           : h("h2", { class: "topic-title", dataset: { unitRef: topic.uid }, title: t("topic.title_hint"),
             onclick: (event) => ctx.openUnit(topic.uid, { x: event.clientX, y: event.clientY }) }, topicTitle(topic)),
-        h("span", { class: "uid" }, topic.uid),
+        combined ? combinedChips(ctx, topic.uid) : h("span", { class: "uid" }, topic.uid),
         topic.virtual ? h("span", { class: "topic-auto-badge", title: t("branch.auto_hint") }, t("branch.auto"))
           : linkedLine ? h("button", {
             class: "topic-line-badge link", type: "button", dataset: { topicLine: linkedLine.name },
@@ -382,7 +407,7 @@ async function openTopicMain(ctx, host, ref, state, { reuse = false } = {}) {
           title: t("branch.open_topic_hint", { title: linkedTopic.title || linkedTopic.uid }),
           onclick: () => ctx.openTopic(linkedTopic.uid),
         }, icon("layers", "sm"), t("branch.open_topic")) : null,
-        topic.virtual && !linkedTopic ? h("button", {
+        topic.virtual && !linkedTopic && !combined ? h("button", {
           class: "btn sm", type: "button", title: t("branch.pin_hint"),
           onclick: () => pinLine(ctx, topic, Boolean(S.lineExact)),
         }, icon("plus", "sm"), t("branch.pin")) : null,
@@ -425,10 +450,17 @@ async function openTopicMain(ctx, host, ref, state, { reuse = false } = {}) {
         autoLayoutBtn?.classList.toggle("hidden", !["node", "mind"].includes(next));
       },
       persistLayout: false,
+      // Timeline: each picked line keeps its own lane in a combined view.
+      timelineLines: () => laneLines(topic.uid),
       cameraKey: `${ctx.S.project?.id || ""}:topic:${topic.uid}`,
       edgeFilterKey: `ark.edgeFilter.v1:topic:${topic.uid}`,
       showSteps: true,
       edgeLabels: true,
+      // Activity mode (Force, 2D and 3D), with the same per-user settings as
+      // the project graph: members are project units, so the project's
+      // /api/graph/activity reply matches them by id (lines, combined views
+      // and auto line topics alike).
+      activity: true,
       isInspectorOpen: () => Boolean(S.inspectorPane !== false || S.drawerOpen),
       nodeLayoutStore: {
         load: () => layoutFromMembers(state.data.members),
@@ -470,7 +502,7 @@ async function openTopicMain(ctx, host, ref, state, { reuse = false } = {}) {
       },
       onAddOrphan: async (world = {}) => {
         const created = await api.createUnit({ type: "note", title: t("mind.new_node"), status: "open", importance: "p2", origin: "topic",
-          ...(lineTag ? { tags: [lineTag] } : {}) });
+          ...(lineTag || combined ? { tags: [lineTag || lineRefs(topic.uid)[0]] } : {}) });
         if (!topic.virtual) await api.designTopic(topic.id, { add: [{ unit: created.unit.id, x: world.x, y: world.y }] });
         return { unit: created.unit, link: null, parentId: null, orphan: true, world };
       },
@@ -486,14 +518,14 @@ async function openTopicMain(ctx, host, ref, state, { reuse = false } = {}) {
       // Del / "Remove from topic" keeps the node in the project (undoable);
       // "Delete node" moves it to the recycle bin, as on the Map.
       deleteMenuItems: (nodes, { edit, removeSelected }) => [
-        { label: lineTag ? t("branch.remove_from") : t("topic.remove_from"), icon: "x", onClick: edit(() => removeSelected()) },
+        combined ? null : { label: lineTag ? t("branch.remove_from") : t("topic.remove_from"), icon: "x", onClick: edit(() => removeSelected()) },
         {
           label: t("topic.delete_node"), icon: "trash",
           onClick: edit(async () => {
             if (await base.onDelete?.(nodes)) ctx.topicPage?.reload();
           }),
         },
-      ],
+      ].filter(Boolean),
     });
     ctx.trackGraph(graph);
     state.graph = graph;
@@ -568,6 +600,26 @@ async function openTopicMain(ctx, host, ref, state, { reuse = false } = {}) {
   }
   await state.applyFilters();
   if (state.graph && !data.members.length) state.graph.emptyEl?.classList.remove("hidden");
+}
+
+// The lines of a combined view as chips: the name opens that line alone,
+// the × takes it out of the view (one left: that line's own view).
+function combinedChips(ctx, ref) {
+  const tags = lineRefs(ref);
+  return h("span", { class: "topic-line-chips", dataset: { lineChips: String(tags.length) } },
+    ...tags.map((tag) => {
+      const name = tag.slice(tag.indexOf(":") + 1);
+      return h("span", { class: "chip topic-line-chip", dataset: { lineChip: tag } },
+        h("button", {
+          class: "linklike", type: "button", title: t("branch.combined_open", { name }),
+          onclick: () => ctx.openTopic(tag),
+        }, icon("git", "sm"), name),
+        h("button", {
+          class: "icon-btn xs", type: "button", title: t("branch.combined_remove", { name }), "aria-label": t("branch.combined_remove", { name }),
+          dataset: { lineChipRemove: tag },
+          onclick: () => ctx.openTopic(combinedRef(tags.filter((other) => other !== tag))),
+        }, icon("x", "sm")));
+    }));
 }
 
 // The head shows the topic's body only when it is short plain text that

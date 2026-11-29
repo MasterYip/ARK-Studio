@@ -24,6 +24,7 @@ import (
 	"strings"
 	"time"
 
+	"arkstudio/go/internal/compat/pytext"
 	"arkstudio/go/internal/sqlitedb"
 )
 
@@ -46,6 +47,14 @@ type NeedsCard struct {
 	Items              []NeedsMark
 	Kind, Ref, RefType string
 	Title              string
+	// For the message board (server/myboard.go): the ref unit's lines of
+	// work ("branch:" tags without the prefix), a plain excerpt of its body
+	// and its own assignee; a decision also the start of its body (Body,
+	// for the quick picks of its options).
+	Lines    []string
+	Excerpt  string
+	Body     string
+	Assignee string
 }
 
 // NeedsCards lists the Needs you cards of the database, groups first.
@@ -130,6 +139,45 @@ func NeedsCards(ctx context.Context, q sqlitedb.Querier) ([]NeedsCard, error) {
 		}
 		cards = append(cards, NeedsCard{Kind: kind, Ref: rows[i].Str("uid"), RefType: rows[i].Str("type"),
 			Title: rows[i].Str("title"), Items: []NeedsMark{marks[i]}})
+	}
+	return withCardDetails(ctx, q, cards, rows)
+}
+
+// withCardDetails fills Lines, Excerpt and Assignee of the unit cards from
+// rows (the Needs you units) and one query of their "branch:" tags.
+func withCardDetails(ctx context.Context, q sqlitedb.Querier, cards []NeedsCard, rows []sqlitedb.Row) ([]NeedsCard, error) {
+	byUID := map[string]sqlitedb.Row{}
+	ids := make([]int64, 0, len(rows))
+	for _, r := range rows {
+		byUID[r.Str("uid")] = r
+		ids = append(ids, r.Int("id"))
+	}
+	lines := map[int64][]string{}
+	if len(ids) > 0 {
+		tags, err := groupRows(ctx, q, "SELECT unit_id, tag FROM unit_tags WHERE tag LIKE 'branch:%' AND unit_id IN ({marks}) ORDER BY tag",
+			sqlitedb.Args(ids))
+		if err != nil {
+			return nil, err
+		}
+		for _, t := range tags {
+			lines[t.Int("unit_id")] = append(lines[t.Int("unit_id")], strings.TrimPrefix(t.Str("tag"), "branch:"))
+		}
+	}
+	for i := range cards {
+		r, ok := byUID[cards[i].Ref]
+		if !ok {
+			continue
+		}
+		cards[i].Lines = lines[r.Int("id")]
+		cards[i].Excerpt = pytext.Excerpt(pytext.NoteLineRe.ReplaceAllString(r.Str("body"), ""), 600)
+		cards[i].Assignee, _ = r.Get("assignee").(string)
+		if cards[i].Kind == "decision" {
+			if body := []rune(r.Str("body")); len(body) > 2000 {
+				cards[i].Body = string(body[:2000])
+			} else {
+				cards[i].Body = string(body)
+			}
+		}
 	}
 	return cards, nil
 }
@@ -262,10 +310,11 @@ func CardMarks(cards []NeedsCard) map[string]string {
 	return out
 }
 
-// ValidNeedsKey: a seen-mark key as NeedsCards and AssignedCards write them.
+// ValidNeedsKey: a seen-mark key as NeedsCards, AssignedCards and
+// ReplyCards write them.
 func ValidNeedsKey(key string) bool {
 	if len(key) > 120 {
 		return false
 	}
-	return ((strings.HasPrefix(key, "u:") || strings.HasPrefix(key, "a:")) && len(key) > 2) || (strings.HasPrefix(key, "rg:"+ReviewGroupPrefix) && len(key) > 3+len(ReviewGroupPrefix))
+	return IsReplyKey(key) || ((strings.HasPrefix(key, "u:") || strings.HasPrefix(key, "a:")) && len(key) > 2) || (strings.HasPrefix(key, "rg:"+ReviewGroupPrefix) && len(key) > 3+len(ReviewGroupPrefix))
 }

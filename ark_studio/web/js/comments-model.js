@@ -60,3 +60,46 @@ export function authorName(comment = {}) {
   if (author.startsWith("agent:")) return author.slice(6);
   return author;
 }
+
+/** Long comments start folded ("展开"): many characters or many lines. */
+export const LONG_COMMENT_CHARS = 600;
+export const LONG_COMMENT_LINES = 10;
+export function isLongComment(body = "") {
+  const text = String(body || "");
+  return text.length > LONG_COMMENT_CHARS || text.split("\n").length > LONG_COMMENT_LINES;
+}
+
+/** The body of a reply sent from the comment box: trimmed, with reply_to. */
+export function replyPayload(comment = {}, text = "") {
+  const body = String(text || "").trim();
+  if (!body || comment.id == null) return null;
+  return { body, kind: "comment", reply_to: comment.id };
+}
+
+/** A one-line plain-text excerpt of Markdown (for "Your comment: …" quotes). */
+export function plainExcerpt(markdown = "", max = 140) {
+  const text = String(markdown || "")
+    .replace(/```[\s\S]*?(```|$)/g, " ")
+    .replace(/\[\[([^\]]+)\]\]/g, "$1")
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/^\s{0,3}(#{1,6}\s+|[-*+]\s+|\d+[.)]\s+|>\s?)/gm, "")
+    .replace(/(\*\*|__|\*|_|~~|`)/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+}
+
+/**
+ * A reply notice as one line (Needs you): who replied, on which node, and
+ * the start of the reply flattened to one line.
+ */
+export function replyNotice(reply = {}, max = 90) {
+  const author = String(reply.author || "");
+  return {
+    who: reply.author_name || (author.startsWith("agent:") ? author.slice(6) : author),
+    agent: author.startsWith("agent:"),
+    uid: reply.uid || "",
+    title: reply.title || "",
+    excerpt: plainExcerpt(reply.body || "", max),
+  };
+}

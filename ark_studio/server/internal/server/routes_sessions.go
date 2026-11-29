@@ -9,6 +9,7 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"regexp"
 	"strconv"
@@ -418,18 +419,15 @@ func (c *reqCtx) sessionHooks() *sessions.Hooks {
 		},
 		AgentConfig:  func(actor string) (*pyjson.Object, error) { return c.agentConfigFor(actor) },
 		AssistantKey: func(actor string) (string, error) { return c.assistantKeyFor(actor) },
-		LinuxAccount: func(actor string) string {
-			if actor == "" {
-				actor = c.actor()
+		LinuxAccount: func(actor string) (string, error) {
+			// Fails closed (session_isolation.go): a lookup error refuses
+			// the launch instead of running as the server account.
+			account, err := c.linuxAccountHook(actor)
+			var api *ApiError
+			if errors.As(err, &api) {
+				return "", &sessions.Error{Message: api.Message, Status: api.Status, Code: api.Code}
 			}
-			if actor == "" {
-				return ""
-			}
-			name, err := c.app.Org.SelectedLinuxAccount(c.ctx, actor)
-			if err != nil {
-				return ""
-			}
-			return name
+			return account, err
 		},
 	}
 }
@@ -479,10 +477,21 @@ func (c *reqCtx) guardSessionAccess(id, level string) error {
 	if !sessions.CanView(owner, shared, user, admin) {
 		return errNotAccessible
 	}
+	if level != "read" && c.tokenBelow(level) {
+		return apiErr(403, fmt.Sprintf("This agent token cannot %s agent sessions; it needs %s scope.", "change", level), "AGENT_TOKEN_SCOPE")
+	}
 	if level != "read" && !sessions.CanManage(owner, user, admin) {
 		return apiErr(403, "Only the session's creator or a project admin can change it.", "SESSION_NOT_OWNER")
 	}
 	return nil
+}
+
+// canManageSession reports whether the viewer is the session's creator or a
+// project admin (who may see its read token).
+func (c *reqCtx) canManageSession(s *sessions.Session) bool {
+	owner, _ := c.app.Sessions.Owner(s)
+	user, admin, err := c.sessionViewer()
+	return err == nil && sessions.CanManage(owner, user, admin)
 }
 
 // filterSessionListing is Handler._filter_session_listing.
@@ -543,7 +552,8 @@ func (c *reqCtx) sessionsGet(path string) error {
 		for i, p := range presets {
 			list[i] = p
 		}
-		c.ok(pyjson.NewObject("presets", list, "personal_config_required", pyjson.Truthy(eff.Value("personal_config_required"))))
+		c.ok(pyjson.NewObject("presets", list, "personal_config_required", pyjson.Truthy(eff.Value("personal_config_required")),
+			"launch", c.sessionLaunchState()))
 		return nil
 	case "/api/agent-sessions/groups":
 		return c.okErr(c.filterSessionGroupsFull(m.Groups()))
@@ -559,7 +569,11 @@ func (c *reqCtx) sessionsGet(path string) error {
 		if err != nil {
 			return err
 		}
-		c.ok(pyjson.NewObject("session", m.Public(s, true)))
+		payload := m.Public(s, true)
+		if !c.canManageSession(s) {
+			payload.Delete("read_token") // only its creator or a project admin (D-0043)
+		}
+		c.ok(pyjson.NewObject("session", payload))
 		return nil
 	}
 	if g := reSessLogs.FindStringSubmatch(path); g != nil {
@@ -645,7 +659,7 @@ func (c *reqCtx) sessionsPost(path string, body *pyjson.Object, actor string) (b
 	m := c.app.Sessions
 	h := c.sessionHooks()
 	if path == "/api/agent-sessions" {
-		p, err := c.require("read")
+		p, err := c.requireSessionLaunch() // write access and a Linux account (session_isolation.go)
 		if err != nil {
 			return true, err
 		}
@@ -666,8 +680,10 @@ func (c *reqCtx) sessionsPost(path string, body *pyjson.Object, actor string) (b
 		return true, nil
 	}
 	write := func(id string) error { return c.guardSessionAccess(id, "write") }
+	// Routes that run or feed the session's process (session_isolation.go).
+	feed := c.guardSessionFeed
 	if g := reSessInput.FindStringSubmatch(path); g != nil {
-		if err := write(g[1]); err != nil {
+		if err := feed(g[1]); err != nil {
 			return true, err
 		}
 		s, err := m.SendInput(h, g[1], bodyText(body, "text", "message"), body.Value("context"))
@@ -678,7 +694,7 @@ func (c *reqCtx) sessionsPost(path string, body *pyjson.Object, actor string) (b
 		return true, nil
 	}
 	if g := reSessContinue.FindStringSubmatch(path); g != nil {
-		if err := write(g[1]); err != nil {
+		if err := feed(g[1]); err != nil {
 			return true, err
 		}
 		s, err := m.ContinueSession(h, g[1], bodyText(body, "text", "message"), sessions.ContinueOptions{
@@ -691,7 +707,7 @@ func (c *reqCtx) sessionsPost(path string, body *pyjson.Object, actor string) (b
 		return true, nil
 	}
 	if g := reSessSteerPost.FindStringSubmatch(path); g != nil {
-		if err := write(g[1]); err != nil {
+		if err := feed(g[1]); err != nil {
 			return true, err
 		}
 		res, err := m.Steer(h, g[1], bodyText(body, "text", "message"), body.Value("context"))
@@ -720,13 +736,13 @@ func (c *reqCtx) sessionsPost(path string, body *pyjson.Object, actor string) (b
 		if err := c.rejectTaskReadToken("decide approvals"); err != nil {
 			return true, err
 		}
-		if err := write(g[1]); err != nil {
+		if err := feed(g[1]); err != nil {
 			return true, err
 		}
 		return true, c.okErr(m.DecideApproval(g[1], g[2], bodyText(body, "decision", "action"), bodyText(body, "message"), actor))
 	}
 	if g := reSessFork.FindStringSubmatch(path); g != nil {
-		if err := write(g[1]); err != nil {
+		if err := feed(g[1]); err != nil {
 			return true, err
 		}
 		s, err := m.ForkSession(h, g[1], body, c.hostBaseURL(), c.actor())
@@ -754,7 +770,11 @@ func (c *reqCtx) sessionsPost(path string, body *pyjson.Object, actor string) (b
 		return true, c.okErr(m.ValidateContext(h, g[1], attachments))
 	}
 	if g := reSteer.FindStringSubmatch(path); g != nil {
-		if err := write(g[1]); err != nil {
+		guard := write
+		if strOrEmpty(body.Value("action")) == "send_now" {
+			guard = feed
+		}
+		if err := guard(g[1]); err != nil {
 			return true, err
 		}
 		if strOrEmpty(body.Value("action")) == "send_now" {
@@ -794,7 +814,7 @@ func (c *reqCtx) sessionsPost(path string, body *pyjson.Object, actor string) (b
 		return true, nil
 	}
 	if g := reSessRelaunch.FindStringSubmatch(path); g != nil {
-		if err := write(g[1]); err != nil {
+		if err := feed(g[1]); err != nil {
 			return true, err
 		}
 		s, err := m.Relaunch(h, g[1], c.hostBaseURL(), c.actor())

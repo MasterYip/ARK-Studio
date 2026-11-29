@@ -412,59 +412,14 @@ func (h Handlers) TaskPost(c api.Ctx, path string) (bool, error) {
 	if path != "/api/task-agent/v1/gpu/jobs" && cancel == nil {
 		return false, nil
 	}
-	s, err := c.RequireTaskAgent()
-	if err != nil {
+	if _, err := c.RequireTaskAgent(); err != nil {
 		return true, err
 	}
-	if pyjson.Str(orStrAny(s.Meta.Value("access_mode"))) != "full_access" {
-		return true, api.Err(403, "GPU queue dispatch requires a full-access task session.", "GPU_QUEUE_PERMISSION")
-	}
-	c.BindTaskSession(s)
-	if cancel != nil {
-		if _, err := c.Require("write"); err != nil {
-			return true, err
-		}
-		if _, err := h.taskJob(s, cancel[1]); err != nil {
-			return true, err
-		}
-		job, err := h.Svc().QueueCancel(cancel[1])
-		if err != nil {
-			return true, Err(err)
-		}
-		c.OK(pyjson.NewObject("job", job))
-		return true, nil
-	}
-	body, err := c.ReadJSON()
-	if err != nil {
-		return true, err
-	}
-	if _, err := c.Require("write"); err != nil {
-		return true, err
-	}
-	project := taskRef(s)
-	if project == "" {
-		p, err := c.Require("read")
-		if err != nil {
-			return true, err
-		}
-		project = p.ID()
-	}
-	task := api.StrOr(s.Meta.Value("task_ref"))
-	if task == "" {
-		task = api.StrOr(body.Value("task"))
-	}
-	sc := gpudom.Unscoped()
-	if h.ScopeByID != nil {
-		if sc, err = h.ScopeByID(project); err != nil {
-			return true, err
-		}
-	}
-	// The task session is authenticated: its own end-of-job wake-up.
-	job, err := h.Svc().QueueSubmitWake(sc, body, api.StrOr(s.Meta.Value("actor")), project, s.ID, task,
-		gpudom.Wake{Session: s.ID})
-	if err != nil {
-		return true, Err(err)
-	}
-	c.OK(pyjson.NewObject("job", job))
-	return true, nil
+	// A session's read token only reads (D-0043, 2026-11-28): it never
+	// submits or cancels GPU jobs, whatever the session's access mode.
+	// Full-access sessions use their write-scoped agent token on
+	// /api/agent/v1/gpu/jobs (ARK-TASK.md says so).
+	return true, api.Err(403, "A session read token cannot submit or cancel GPU jobs. Use the session's write token: "+
+		"POST /api/agent/v1/gpu/jobs with Authorization: Bearer $ARK_AGENT_TOKEN and X-ARK-Project: $ARK_PROJECT "+
+		"(full-access sessions only).", "GPU_WRITE_TOKEN_REQUIRED")
 }

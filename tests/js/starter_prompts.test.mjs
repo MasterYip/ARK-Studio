@@ -30,7 +30,10 @@ const byId = (id) => prompts.STARTER_PROMPTS.find((item) => item.id === id);
 const SETUP = byId("setup").sections;
 const TEAM = byId("team").sections;
 const P = { ...SHARED, ...SETUP };
-const SECTIONS = [["shared", SHARED], ["setup", SETUP], ["team", TEAM],
+const ARK_CONFIG = prompts.ARK_CONFIG_PROMPT;
+const SECTIONS = [["shared", SHARED], ["ark-config", { ...ARK_CONFIG.sections, head: ARK_CONFIG.head, headServer: ARK_CONFIG.headServer,
+  meta: [ARK_CONFIG.title, ARK_CONFIG.titleServer, ARK_CONFIG.desc] }],
+  ["setup", SETUP], ["team", TEAM],
   ...prompts.LIBRARY_PROMPTS.map((item) => [item.id, { ...item.sections, meta: [item.title, item.desc] }])];
 
 // Every line pair of the shared part, both prompts and the session block.
@@ -119,7 +122,7 @@ test("steps, rules and options line up between the languages", () => {
       assert.deepEqual(markers("zh"), markers("en"), `${prefix}.${part}`);
     }
   }
-  assert.deepEqual(P.rules.map((line) => marker(line.en)).filter(Boolean), ["C1.", "C2.", "C3.", "C4.", "C5.", "C6.", "G1.", "C7.", "C8.", "C9.", "C10.", "C11.", "P1.", "P2.", "P3.", "P4.", "P5."]);
+  assert.deepEqual(P.rules.map((line) => marker(line.en)).filter(Boolean), ["C1.", "C2.", "C3.", "C4.", "C5.", "C6.", "G1.", "C7.", "C8.", "C9.", "C10.", "C11.", "C12.", "P1.", "P2.", "P3.", "P4.", "P5."]);
   assert.deepEqual(P.setup.map((line) => marker(line.en)).filter(Boolean), ["1.", "2.", "3.", "4.", "5."]);
   assert.equal(P.next.filter((line) => marker(line.en) === "-").length, 5);
   assert.deepEqual(TEAM.context.map((line) => marker(line.en)).filter(Boolean), ["1.", "2.", "3.", "4.", "5."]);
@@ -353,4 +356,37 @@ test("composed rules from the server replace the defaults; the rest of the promp
   }
   assert.deepEqual(prompts.ruleLines(null, "en"), P.rules.map((line) => line.en));
   assert.deepEqual(prompts.ruleLines({ lines: { en: [] } }, "en"), P.rules.map((line) => line.en));
+});
+
+test("ARK & dependency config: token and status checks, no core rules, a summary at the end", () => {
+  assert.ok(!prompts.STARTER_PROMPTS.some((p) => p.id === "ark-config"));
+  assert.ok(!prompts.DEFAULT_PINS.includes("ark-config"));
+  const renderArk = (lang, token, mode = "local") => prompts.libraryPromptText(prompts.arkConfigEntry(mode), PROJECT,
+    { url: "http://ark:9", token, sessionId: "ark-ses-abcdefghij", lang });
+  assert.match(renderArk("en", "", "server"), /^You are setting up the ARK server and its dependencies/);
+  assert.match(renderArk("zh", "", "server"), /^你要在 ARK 服务器所在的机器上配置好 ARK 服务器及其依赖/);
+  for (const lang of ["en", "zh"]) {
+    for (const token of ["", "arka_secret"]) {
+      const text = renderArk(lang, token);
+      assert.match(text, lang === "en" ? /^You are setting up ARK on this machine/ : /^你要在这台机器上把 ARK 配置好/);
+      assert.match(text, /ARK(?:：|: )http:\/\/ark:9 {2}·/);
+      assert.match(text, /X-ARK-Project: prj_1/);
+      assert.match(text, /GET http:\/\/ark:9\/api\/agent\/v1\/setup\/status/);
+      assert.match(text, /\/api\/agent\/v1\/setup\/status\?refresh=1/);
+      for (const id of ["agent_cli", "cli.*", "tool.*", "network", "updates", "assistant_key", "project_setup", "not_ready", "fix_by"]) {
+        assert.ok(text.includes(id), `${lang}: ${id}`);
+      }
+      // Machine setup records no work: no core rules, no session block, no docs detour.
+      assert.doesNotMatch(text, /CORE RULES|核心规则|ark-ses-abcdefghij|\/api\/agent\/v1\/docs/);
+      assert.doesNotMatch(text, /\{\{|\}\}/);
+      const lines = text.trimEnd().split("\n");
+      assert.match(lines.at(-1), lang === "en" ? /^END: GET \/api\/agent\/v1\/setup\/status once more/ : /^最后：再 GET \/api\/agent\/v1\/setup\/status 一次/);
+      if (token) assert.match(text, /arka_secret/);
+      else assert.doesNotMatch(text, /arka_/);
+    }
+    assert.equal(renderArk(lang, "").split("\n").length, renderArk("en", "").split("\n").length);
+  }
+  // Keys are never asked for or written down.
+  assert.match(renderArk("en", ""), /Never ask me to paste a key or password/);
+  assert.equal(prompts.STARTER_PROMPTS[0].title.zh, "配置此项目");
 });

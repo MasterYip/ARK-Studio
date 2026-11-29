@@ -14,7 +14,9 @@ const markdown = new Marked({ gfm: true, breaks: true }, {
     {
       name: "arkMath", level: "inline", start: (source) => source.indexOf("$"),
       tokenizer(source) {
-        const match = /^\$([^$\n]+)\$/.exec(source);
+        // Pandoc's rule: no space inside the dollars and no digit after the
+        // closing one, so prices ("$0.44 … $15") stay text.
+        const match = /^\$(?!\s)([^$\n]*?[^\s$])\$(?!\d)/.exec(source) || /^\$([^\s$])\$(?!\d)/.exec(source);
         if (match) return { type: "arkMath", raw: match[0], text: match[1] };
       },
     },

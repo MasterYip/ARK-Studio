@@ -121,6 +121,10 @@ func (a *App) tunnelAllowed(r *http.Request) bool {
 	if tunnelPublic(path, r.Method, a.Auth != nil) {
 		return true
 	}
+	// The Inbox push API checks its own token and limits (routes_inbox.go).
+	if strings.HasPrefix(path, inboxPushPrefix) {
+		return true
+	}
 	token := strings.TrimSpace(r.Header.Get("X-ARK-Mobile-Token"))
 	if token == "" && read {
 		token = strings.TrimSpace(r.URL.Query().Get("mobile_token"))

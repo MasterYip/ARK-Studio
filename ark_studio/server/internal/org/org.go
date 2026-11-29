@@ -174,6 +174,9 @@ func Open(path string, readers int) (*Manager, error) {
 	if err == nil {
 		err = db.Exec(starterSecretSchema) // Go only (starter_tokens.go)
 	}
+	if err == nil {
+		err = db.Exec(inboxSchema) // Go only (inbox.go)
+	}
 	if err != nil {
 		db.Close()
 		return nil, err

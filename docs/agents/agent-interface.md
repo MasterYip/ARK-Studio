@@ -457,6 +457,38 @@ The writes need write scope, show in activity as `link.delete` /
 any other write. Removing a `part_of` link detaches the child from its parent;
 the child stays in the project.
 
+### Asking the person
+
+An agent that ends its turn while it waits on the person puts every open
+question in ARK as an open decision, so it appears in **Needs you** instead
+of only in the chat. `POST /api/agent/v1/ask` does it in one call:
+
+```
+POST /api/agent/v1/ask
+{"task": "T-0057",
+ "questions": [{"title": "Release 2.1.10?",
+                "context": "The gate passed on prod; the changelog is ready.",
+                "options": ["Release now", "Wait for the next batch"]}]}
+→ {"decisions": [{"uid": "D-0012", "title": "Release 2.1.10?"}],
+   "line": "Waiting on you: D-0012"}
+```
+
+Each question becomes a `decision` unit with status `open`, its body the
+context and an `## Options` list (Needs you shows the options as one-click
+choices), linked `part_of` and `derived_from` the task. Up to 10 questions
+of at most 8 options each; `title` is required. End your last message with
+`line` (or the uids in your own words): for sessions ARK launched, the
+session list then shows the session as **Waiting on you** and points to
+those decisions instead of repeating the questions. The same can be done
+with `POST /api/agent/v1/units` and `POST /api/agent/v1/links`.
+
+For sessions ARK runs, ARK also reads the end of the last message of each
+turn: a section headed like "Waiting on you", "Still open", "Open
+questions" or "待你决定", or question lines in the last paragraph, mark the
+session as waiting (amber) rather than finished, count it in Needs you and
+notify the person. That reading is a fallback; external agents (sessions
+ARK does not run) are only seen through the decisions they create.
+
 ### Project palette
 
 The project palette is one shared colour contract for the ARK UI, canvas and

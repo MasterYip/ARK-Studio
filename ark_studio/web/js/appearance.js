@@ -1,4 +1,6 @@
 // One token source for native themes, project palettes and reading preferences.
+import { darkSoftPref, setDarkSoftActive, setDarkSoftPref, softTokens } from "./dark-soft.js";
+
 const HEX = /^#[0-9a-f]{6}$/i;
 const STORAGE_KEY = "ark.display";
 let palette = null;
@@ -18,9 +20,13 @@ function readDisplay() {
   catch { return normalizeDisplay(); }
 }
 
-export function displayPrefs() { return { ...display }; }
+// dark_soft (softer colours in dark mode) is a device preference kept next
+// to the account's display prefs; the server's display object only has
+// font_scale and high_contrast.
+export function displayPrefs() { return { ...display, dark_soft: darkSoftPref() }; }
 
 export function setDisplayPrefs(patch, { announce = true } = {}) {
+  if (typeof patch?.dark_soft === "boolean") setDarkSoftPref(patch.dark_soft);
   display = normalizeDisplay({ ...display, ...patch });
   try { localStorage.setItem(STORAGE_KEY, JSON.stringify(display)); } catch { /* private browsing */ }
   applyAppearance();
@@ -92,14 +98,14 @@ let appliedFor = "";
 export function applyProjectPalette(value) {
   palette = value;
   const root = typeof document !== "undefined" ? document.documentElement : null;
-  const key = JSON.stringify([palette || null, root?.dataset.theme || "", display]);
+  const key = JSON.stringify([palette || null, root?.dataset.theme || "", display, darkSoftPref()]);
   if (key === appliedFor) return;
   applyAppearance();
 }
 
 export function applyAppearance() {
   const root = document.documentElement;
-  appliedFor = JSON.stringify([palette || null, root.dataset.theme || "", display]);
+  appliedFor = JSON.stringify([palette || null, root.dataset.theme || "", display, darkSoftPref()]);
   const mode = root.dataset.theme === "dark" ? "dark" : "light";
   for (const key of applied) root.style.removeProperty(key);
   applied = new Set();
@@ -122,6 +128,16 @@ export function applyAppearance() {
       for (const key of ["--line", "--line-soft", "--input-border"]) tokens[key] = readable(get(key), surfaces, 3);
     }
   }
+  // Dark mode, softer colours: the one transform (dark-soft.js) over the
+  // final tokens, whether they came from a project palette or the native
+  // theme.  High contrast wins over it.
+  const soft = mode === "dark" && darkSoftPref() && !display.high_contrast;
+  const style = getComputedStyle(root);
+  const current = key => tokens[key] || style.getPropertyValue(key).trim() || "";
+  const surfaces = [current("--bg"), current("--card")].filter(v => HEX.test(v));
+  setDarkSoftActive(soft, surfaces);
+  root.dataset.darkSoft = soft ? "on" : "off";
+  if (soft) Object.assign(tokens, softTokens(current, surfaces, readable));
   for (const [key, value] of Object.entries(tokens)) {
     if (value) { root.style.setProperty(key, value); applied.add(key); }
   }

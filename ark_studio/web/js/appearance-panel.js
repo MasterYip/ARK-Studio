@@ -20,6 +20,8 @@ export function appearancePanel() {
   });
   const high = h("input", { type: "checkbox", checked: prefs.high_contrast,
     onchange: () => setDisplayPrefs({ high_contrast: high.checked }) });
+  const soft = h("input", { type: "checkbox", checked: prefs.dark_soft,
+    onchange: () => setDisplayPrefs({ dark_soft: soft.checked }) });
   const value = h("output", { class: "mono", for: "appearance-font-scale" }, `${Math.round(prefs.font_scale * 100)}%`);
   const range = h("input", { id: "appearance-font-scale", type: "range", min: 100, max: 150, step: 5,
     value: Math.round(prefs.font_scale * 100), "aria-label": t("settings.display.font_scale"),
@@ -31,6 +33,8 @@ export function appearancePanel() {
     h("div", { class: "panel-head" }, h("h3", null, t("settings.display.title"))),
     h("label", { class: "field" }, h("span", null, t("profile.theme")), theme),
     h("label", { class: "display-toggle" }, high, h("span", null, t("settings.display.high_contrast"))),
+    h("label", { class: "display-toggle", title: t("settings.display.dark_soft_hint") }, soft,
+      h("span", null, t("settings.display.dark_soft"))),
     h("div", { class: "display-scale" },
       h("label", { for: "appearance-font-scale" }, t("settings.display.font_scale")), range, value),
     h("div", { class: "display-sample" },
@@ -39,7 +43,7 @@ export function appearancePanel() {
       h("span", { class: "muted" }, t("settings.palette.line"))),
     h("div", { class: "settings-actions" }, h("button", { class: "ghost-btn", type: "button",
       onclick: () => {
-        high.checked = false; range.value = "100"; value.value = "100%";
-        setDisplayPrefs({ font_scale: 1, high_contrast: false });
+        high.checked = false; soft.checked = true; range.value = "100"; value.value = "100%";
+        setDisplayPrefs({ font_scale: 1, high_contrast: false, dark_soft: true });
       } }, icon("refresh", "sm"), t("action.reset"))));
 }

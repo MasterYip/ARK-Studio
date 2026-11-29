@@ -19,6 +19,7 @@ export function renderAdminPanel(ctx) {
   const usersHost = h("div", { class: "stack" });
   const teamsHost = h("div", { class: "stack" });
   const grantsHost = h("div", { class: "stack" });
+  const isolationHost = h("div", { class: "stack" });
   const projectSelect = h("select", { class: "select" });
 
   const row = (...children) => h("div", {
@@ -298,13 +299,53 @@ export function renderAdminPanel(ctx) {
       }, icon("plus", "sm"), t("admin.grant")))));
   }
 
+  // Agent sessions and Linux accounts (D-0043/D-0044): the switch, who runs
+  // as the server account, and who cannot start sessions yet.
+  function renderIsolation(data) {
+    clear(isolationHost);
+    if (!data) return;
+    const members = data.members || [];
+    const serverCount = Number(data.server_account_count || 0);
+    const blockedCount = Number(data.blocked_count || 0);
+    const toggle = h("input", {
+      type: "checkbox", checked: Boolean(data.enforced), "data-session-isolation": "",
+      onchange: () => run(() => api.saveSessionIsolation({ enforced: toggle.checked })),
+    });
+    const memberRow = (member) => {
+      const runsAs = member.runs_as === "linux"
+        ? pill(t("admin.isolation.runs_linux", { account: member.linux_account }), "ok")
+        : member.runs_as === "blocked"
+          ? pill(t("admin.isolation.runs_blocked"), "warn")
+          : pill(t("admin.isolation.runs_server"), "");
+      const reason = member.reason && member.runs_as === "server"
+        ? h("span", { class: "muted", style: { fontSize: "11px" } }, t(`admin.isolation.reason.${member.reason}`)) : null;
+      const canMap = member.role !== "owner" && member.runs_as !== "linux";
+      const mapButton = canMap ? h("button", {
+        class: "ghost-btn sm", type: "button",
+        onclick: () => run(() => api.saveSessionIsolation({ username: member.username, server_account: !member.server_account })),
+      }, t(member.server_account ? "admin.isolation.unmap" : "admin.isolation.map")) : null;
+      return row(userBadge(member.username), runsAs, reason, mapButton);
+    };
+    isolationHost.append(h("section", { class: "panel settings-panel", "data-admin-isolation": "" },
+      h("div", { class: "panel-head" }, h("h3", null, t("admin.isolation.title"))),
+      h("label", { class: "row tight" }, toggle, h("span", null, t("admin.isolation.enforce"))),
+      h("p", { class: "settings-lead" }, t("admin.isolation.enforce_hint")),
+      serverCount ? h("div", { class: "settings-note" }, icon("alert", "sm"),
+        h("div", null, t("admin.isolation.server_warning", { count: serverCount }))) : null,
+      blockedCount ? h("div", { class: "settings-note" }, icon("alert", "sm"),
+        h("div", null, t("admin.isolation.blocked_note", { count: blockedCount }))) : null,
+      ...members.map(memberRow)));
+  }
+
   async function loadAll() {
     status.textContent = t("admin.loading");
     try {
-      const [overview, usersData, teamsData, environment] = await Promise.all([
+      const [overview, usersData, teamsData, environment, isolation] = await Promise.all([
         api.orgOverview(), api.orgUsers(), api.orgTeams(),
         api.personalEnvironment().catch(() => null),
+        api.sessionIsolation().catch(() => null),
       ]);
+      renderIsolation(isolation?.isolation || null);
       state.org = overview;
       state.users = usersData.users || [];
       upsertUsers(state.users);
@@ -337,7 +378,7 @@ export function renderAdminPanel(ctx) {
       h("p", { class: "settings-lead" }, t("admin.hint")),
       h("div", { class: "settings-note" }, icon("shield", "sm"),
         h("div", null, t("admin.guard_hint")))),
-    errorNote, nav, usersHost, teamsHost, grantsHost);
+    errorNote, isolationHost, nav, usersHost, teamsHost, grantsHost);
   selectSection("users");
   loadAll();
   return root;

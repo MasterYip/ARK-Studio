@@ -104,6 +104,9 @@ var (
 
 // doGet is Handler.do_GET.
 func (c *reqCtx) doGet() error {
+	if strings.HasPrefix(c.path, inboxPushPrefix) { // push-token only (routes_inbox.go)
+		return c.inboxPush()
+	}
 	if err := c.checkHost(); err != nil {
 		return err
 	}
@@ -357,6 +360,9 @@ func (c *reqCtx) unknownOrNotPorted() error {
 
 // doPost is Handler.do_POST for the ported routes.
 func (c *reqCtx) doPost() error {
+	if strings.HasPrefix(c.path, inboxPushPrefix) { // push-token only (routes_inbox.go)
+		return c.inboxPush()
+	}
 	if err := c.checkHost(); err != nil {
 		return err
 	}
@@ -475,6 +481,9 @@ var (
 // doPatchDelete is do_PATCH / do_DELETE in Python's branch order; branches
 // not ported yet answer 501.
 func (c *reqCtx) doPatchDelete() error {
+	if strings.HasPrefix(c.path, inboxPushPrefix) { // push-token only (routes_inbox.go)
+		return c.inboxPush()
+	}
 	if err := c.checkHost(); err != nil {
 		return err
 	}

@@ -21,6 +21,7 @@
     "allow-open-log",
     "allow-stop-local",
     "allow-check-update",
+    "allow-update-progress",
     "allow-open-releases",
     "allow-desktop-context",
     "allow-go-local-home",

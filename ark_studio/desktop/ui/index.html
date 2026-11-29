@@ -99,6 +99,12 @@
         <input id="close-to-tray" type="checkbox">
         <span data-i18n="settings.close_to_tray">Keep running in the tray when the window is closed</span>
       </label>
+      <label id="webkit-software-row" class="check hidden">
+        <input id="webkit-software" type="checkbox">
+        <span data-i18n="settings.webkit_software">Turn off hardware acceleration (Linux)</span>
+      </label>
+      <small id="webkit-hint" class="hint hidden" data-i18n="settings.webkit_software_hint">Only if windows stay blank or flicker: graphs then draw on the CPU and run slower.</small>
+      <p id="webkit-note" class="hint hidden"></p>
     </section>
 
     <section id="sec-proxy" class="card" aria-labelledby="proxy-title">
@@ -150,6 +156,10 @@
         <span id="about-version" class="badge"></span>
       </div>
       <p id="update-text" class="lead hidden" role="status"></p>
+      <div id="update-progress" class="update-progress hidden">
+        <div id="update-progress-bar" class="update-progress-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100"><span id="update-progress-fill" class="update-progress-fill"></span></div>
+        <div class="update-progress-meta"><span id="update-progress-size"></span><span id="update-progress-speed"></span></div>
+      </div>
       <div class="row">
         <button type="button" id="install-update" class="btn primary hidden" data-i18n="about.install">Update and restart</button>
         <button type="button" id="download-update" class="btn primary hidden" data-i18n="about.download">Download</button>

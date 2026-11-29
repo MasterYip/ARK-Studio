@@ -15,6 +15,12 @@ document.documentElement.dataset.lang = getLang();
 // The "recent" time filter's choices (days); 14 matches Home's 14-day chart.
 export const RECENT_DAYS = [1, 3, 7, 14, 30];
 
+/** Time filter modes of the rail (components.js timeFilterControl). */
+export const TIME_MODES = ["all", "timeline", "recent", "overdue", "activity"];
+// Same values as graph-activity-model.js ACTIVITY_FILTER (state.js stays
+// free of that import for the filter tests' module fixture).
+const ACTIVITY_MIN_INITIAL = 0.3;
+
 export const S = {
   booted: false,
   loading: false,
@@ -27,6 +33,7 @@ export const S = {
   nextActions: [],
   needsYou: [],
   needsAssigned: [], // GET /api/needs/assigned (needs-ui.js refreshAssigned)
+  needsReplies: [], // GET /api/needs/replies (needs-ui.js refreshReplies)
   dueTasks: [],
   sort: "updated",
   updatedAt: null,
@@ -103,6 +110,8 @@ export function emptyFilters() {
     from: "",
     to: "",
     minLinks: 0,
+    // Time > Activity: hide nodes whose activity score (0..1) is below this.
+    activityMin: ACTIVITY_MIN_INITIAL,
     roots: false,
     context: false,
     assignees: [],
@@ -143,16 +152,30 @@ export function normalizeFilters(raw = {}) {
   out.from = dateTime(raw.from);
   out.to = dateTime(raw.to);
   const timeMode = String(raw.timeMode ?? raw.time_mode ?? "").toLowerCase();
-  out.timeMode = ["all", "timeline", "recent", "overdue"].includes(timeMode)
+  out.timeMode = TIME_MODES.includes(timeMode)
     ? timeMode
     : (out.from || out.to ? "timeline" : "all");
   const recentDays = Number(raw.recentDays ?? raw.recent_days ?? 7);
   out.recentDays = RECENT_DAYS.includes(recentDays) ? recentDays : 7;
   out.minLinks = minLinksValue(raw.minLinks ?? raw.min_links);
+  const activityMin = raw.activityMin ?? raw.activity_min;
+  out.activityMin = activityMin === undefined || activityMin === null || activityMin === ""
+    ? ACTIVITY_MIN_INITIAL : activityMinValue(activityMin);
   out.roots = Boolean(raw.roots ?? raw.top_level ?? raw.topLevel);
   out.context = Boolean(raw.context ?? raw.linked_context ?? raw.linkedContext);
   out.assignees = normalizeAssigneeValues(raw.assignees ?? raw.assignee);
   return out;
+}
+
+/** Activity threshold: 0..1 in 0.05 steps, 0 = off. */
+export function activityMinValue(value) {
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? Math.round(Math.min(1, n) * 20) / 20 : 0;
+}
+
+/** True when Time > Activity hides something (applied in the browser). */
+export function activityFilterOn(filters) {
+  return filters?.timeMode === "activity" && activityMinValue(filters.activityMin) > 0;
 }
 
 /** Min. links (in + out edges per node): a whole number >= 0, 0 = off. */
@@ -375,6 +398,7 @@ export function activeFilterCount(filters = S.filters) {
     + (filters.timeMode === "overdue" ? 1 : 0)
     + (filters.time && filters.timeMode === "all" ? 1 : 0)
     + (minLinksValue(filters.minLinks) ? 1 : 0)
+    + (activityFilterOn(filters) ? 1 : 0)
     + (filters.roots ? 1 : 0) + (filters.context ? 1 : 0)
     + (filters.assignees?.length || 0);
 }
@@ -393,6 +417,7 @@ export function filtersToParams(filters = S.filters, extra = {}) {
   if (filters.roots) params.roots = "1";
   // Applied in the browser (GraphFilterIndex); the server ignores it.
   if (minLinksValue(filters.minLinks)) params.min_links = minLinksValue(filters.minLinks);
+  if (activityFilterOn(filters)) params.activity_min = activityMinValue(filters.activityMin);
   if (filters.assignees?.length) params.assignee = filters.assignees;
   if (filters.timeMode === "timeline") {
     if (filters.from) params.from = filters.from;

@@ -5,6 +5,7 @@
 // patched into a keyed conversation column; the UI never pretends to have
 // token-level streaming and shows the honest session state.
 
+import { keepDraft, dropDraft } from "./drafts.js";
 import { h, clear, richText, emptyState, fmtDateTime, relativeTime, copyText, download, highlightCode } from "./dom.js";
 import { t, locale, localizeServer } from "./i18n.js";
 import { icon } from "./icons.js";
@@ -26,7 +27,7 @@ import {
   sessionSupportsApproval, steerMoveOrder,
   blockSignature, liveActivity, threadBlocks, sessionPhase, shownStatus, busyWork, busyReason, pendingSteerItems, toolCommand, toolGroupSummary, toolKind, toolPaths,
   CUSTOM_MODEL_VALUE, defaultModelOption, modelEfforts, modelOptionLabel as modelOptionLabelEn, modelOptions,
-  modelPickerGroups, modelSourceSummary, sessionHeaderModel, headerStateKey, sessionInfoFacts,
+  modelPickerGroups, modelSourceSummary, sessionHeaderModel, headerStateKey, sessionInfoFacts, sessionLaunchBlock,
 } from "./session-model.js";
 import {
   sessionStream, attachSessionContext, sendSessionMessage, stopAgentSession, sendQueuedNow, fullToolItem, sessionImages, toolImage,
@@ -381,18 +382,19 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
     side.classList.add("sw-docked-part");
     ctx.sessionPage?.mount({ list: rail, props: side });
   }
-  const resizer = h("div", {
+  // Docked, the conversation fills the page: no height grip, no stored height.
+  const resizer = docked ? null : h("div", {
     class: "sw-resizer", role: "separator", "aria-orientation": "horizontal",
     title: t("session.resize_hint"),
   }, h("span", { class: "sw-resizer-grip" }));
   const wrap = h("div", { class: "sw-shell" }, root, resizer, mobileScrim, relatedNode);
-  const storedHeight = Number(localStorage.getItem("ark.sessionWorkspaceHeight") || 0);
+  const storedHeight = docked ? 0 : Number(localStorage.getItem("ark.sessionWorkspaceHeight") || 0);
   if (storedHeight >= 360) root.style.height = `${storedHeight}px`;
-  resizer.addEventListener("dblclick", () => {
+  resizer?.addEventListener("dblclick", () => {
     root.style.height = "";
     localStorage.removeItem("ark.sessionWorkspaceHeight");
   });
-  resizer.addEventListener("pointerdown", (event) => {
+  resizer?.addEventListener("pointerdown", (event) => {
     event.preventDefault();
     const startY = event.clientY;
     const startH = root.getBoundingClientRect().height;
@@ -1255,7 +1257,7 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
   function shownStatusOf(session) {
     if (!session) return "";
     const status = shownStatus(session);
-    if (status === "idle" || (status === "done" && isActiveSession(session))) return ""; // waiting for the person
+    if (status === "idle" || status === "waiting" || (status === "done" && isActiveSession(session))) return ""; // waiting for the person
     return status === "running" ? "running" : status === "errored" ? "failed" : "completed";
   }
 
@@ -1953,6 +1955,7 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
       presets = data.presets || [];
       presetsError = presetsError && !presets.length ? presetsError : "";
       S.sessionPresets = presets;
+      S.sessionLaunch = data.launch || null;
     } catch (err) {
       presets = [];
       presetsError = err.message;
@@ -2279,8 +2282,10 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
     if (!presetsLoaded) loadPresets();
     const mode = composerMode(session);
     const choices = choicesFor(session);
+    const block = sessionLaunchBlock({ permission: S.session?.project_permission, local: Boolean(S.session?.local),
+      launch: S.sessionLaunch }, withT);
     const signature = [
-      session.id, session.status, mode.mode, presetsLoaded, presetsError, presetsLoading,
+      session.id, session.status, mode.mode, block?.code || "", presetsLoaded, presetsError, presetsLoading,
       (session.steer_queue || []).map((item) => `${item.id}:${item.status}:${String(item.text || "").slice(0, 16)}`).join(","),
       (session.approvals?.items || []).map((item) => `${item.id}:${item.status}`).join(","),
       contextItemsFor(session).map((item) => item.id).join(","),
@@ -2292,6 +2297,12 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
     if (signature === composerSignature) return;
     composerSignature = signature;
     clear(composerHost);
+    if (block) {
+      // Viewers, and members the server will not run sessions for (D-0043/D-0044).
+      composerHost.appendChild(h("div", { class: "sw-composer-disabled", title: block.message, "data-launch-blocked": block.code },
+        icon("shield", "sm"), block.message));
+      return;
+    }
     if (!mode.canSend) {
       composerHost.appendChild(h("div", { class: "sw-composer-disabled" },
         icon("clock", "sm"), mode.hint || t("session.composer.cannot_continue")));
@@ -2408,6 +2419,9 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
         ? t(mode.channel === "stdin" ? "tasks.thread.steer_placeholder" : "tasks.thread.queue_placeholder", { provider: providerName })
         : t("tasks.thread.work_with", { provider: providerName }),
     });
+    // Same draft as the Home card's answer box (drafts.js): kept across reloads.
+    keepDraft(input, `board:session::${session.id}`);
+    draftBySession[session.id] = input.value;
     composerInput = input;
     const autoGrow = () => {
       input.style.height = "auto";
@@ -2463,6 +2477,7 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
         }
         if (payload) patchSessionPayload(payload);
         draftBySession[session.id] = "";
+        dropDraft(input);
         input.value = "";
         stickToBottom = true;
         clearContext(session);

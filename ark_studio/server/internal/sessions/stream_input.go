@@ -251,8 +251,11 @@ func (m *Manager) observeStreamLine(s *Session, line string) {
 	} else if interrupted { // the person stopped the turn: nothing to report
 		s.Meta.Delete("turn_end")
 	} else {
-		outcome, reason := resultOutcome(obj) // finish.go
-		setTurnEndLocked(s, outcome, reason)
+		if outcome, reason := resultOutcome(obj); outcome == "done" { // finish.go
+			setTurnEndDoneLocked(s, strOr(obj.Value("result")))
+		} else {
+			setTurnEndLocked(s, outcome, reason)
+		}
 	}
 	m.saveLocked(s)
 	m.mu.Unlock()

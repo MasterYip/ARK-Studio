@@ -1360,8 +1360,14 @@ func (m *Manager) ContinueSession(h *Hooks, id, text string, o ContinueOptions) 
 	if err := checkPrompt("the message", text); err != nil {
 		return nil, err
 	}
-	overrides := !isNoneOrEmpty(o.Platform) || !isNoneOrEmpty(o.Model) || !isNoneOrEmpty(o.Effort) || !isNoneOrEmpty(o.AccessMode)
 	if m.IsActive(s) {
+		// Values equal to the session's own are not a change.
+		m.mu.Lock()
+		changes := func(v any, key string) bool {
+			return !isNoneOrEmpty(v) && pytext.Strip(strOr(v)) != strOr(s.Meta.Value(key))
+		}
+		overrides := changes(o.Platform, "platform") || changes(o.Model, "model") || changes(o.Effort, "effort") || changes(o.AccessMode, "access_mode")
+		m.mu.Unlock()
 		if overrides {
 			return nil, serr("stop the running session before changing provider or access", 409, "")
 		}
@@ -1505,6 +1511,12 @@ func (m *Manager) ContinueSession(h *Hooks, id, text string, o ContinueOptions) 
 	projectRef := objOr(deepCopy(meta.Value("project")))
 	apiBase := strOr(objOr(meta.Value("api")).Value("base"))
 	readToken := strOr(meta.Value("read_token"))
+	if readToken == "" {
+		// The previous run's token was revoked when it ended: a fresh one.
+		readToken = newReadToken()
+		meta.Set("read_token", readToken)
+	}
+	meta.Set("read_token_issued_at", NowISO())
 	m.mu.Unlock()
 	workspace := s.Workspace()
 	artifacts := filepath.Join(workspace, "artifacts")

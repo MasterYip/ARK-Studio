@@ -109,9 +109,10 @@ test('Home start panel: one preview dialog, one token flow, responsive', { skip:
         const baseline = await page.evaluate(() => window.__keydown());
         await page.evaluate(() => { window.__long = []; });
 
-        // One compact setup element, two cards, nothing stacked under them.
+        // One compact setup element, the two pinned cards (the ARK config card
+        // depends on this machine), nothing stacked under them.
         const panel = await page.evaluate(() => ({
-          cards: document.querySelectorAll('.start-card').length,
+          cards: document.querySelectorAll('.start-card:not(.start-card-ark-config)').length,
           setup: document.querySelectorAll('.start-status > *').length,
           notes: document.querySelectorAll('.start-panel .notice, .start-foot, .start-rules, .start-session').length,
         }));

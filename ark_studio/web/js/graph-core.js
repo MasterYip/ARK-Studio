@@ -1,4 +1,8 @@
 import { drawStatusIcon } from "./icons.js";
+import { displayColor, darkSoftActive } from "./dark-soft.js";
+
+// The Force and Mind renderers take the dark-mode colour transform from here.
+export { displayColor, darkSoftActive };
 
 // Public, data-free primitives shared by the Force map and entry background.
 export const TYPE_COLORS = {
@@ -8,7 +12,8 @@ export const TYPE_COLORS = {
   resource: "#4ade80", agent: "#facc15", host: "#a3a3a3", production: "#e879f9",
   outreach: "#f87171", decision: "#fcd34d", source: "#7dd3fc", note: "#cbd5e1",
 };
-export function typeColor(type) { return TYPE_COLORS[type] || "#94a3b8"; }
+// Softened in dark mode when the setting is on (dark-soft.js).
+export function typeColor(type) { return displayColor(TYPE_COLORS[type] || "#94a3b8"); }
 
 export const GRAPH_DEFAULTS = {
   repulsion: 3286.0639999999985,
@@ -224,6 +229,23 @@ export function forceSettleStep(state, motion, zoom, alpha, held = false, rule =
   return "run";
 }
 
+// Force ticks for one animation frame.  Settling is counted in ticks, so a
+// canvas that takes 40-100 ms per frame (rasterized on the CPU) would take
+// 3-6x longer to settle than at 60 fps.  A slow frame runs the ticks it
+// missed (at most `maxTicks`), as long as the extra physics stays within
+// `budgetMs` (6 ms: a fixed cap, so the extra physics never feeds back into
+// ever slower frames); a 60 fps frame runs exactly one.  `frameMs`: time since the
+// last frame (0 for the first); `tickMs`: recent cost of one tick.
+export const FORCE_CATCHUP = Object.freeze({ frameMs: 1000 / 60, maxTicks: 4, budgetMs: 6 });
+
+export function forceTicksForFrame(frameMs, tickMs, rule = FORCE_CATCHUP) {
+  if (!(frameMs > 0) || !Number.isFinite(frameMs)) return 1;
+  const missed = Math.min(rule.maxTicks, Math.round(frameMs / rule.frameMs)) - 1;
+  if (missed <= 0) return 1;
+  const affordable = tickMs > 0 ? Math.floor(rule.budgetMs / tickMs) : missed;
+  return 1 + Math.max(0, Math.min(missed, affordable));
+}
+
 // The Home header's decorative graph: at most `limit` nodes (the best
 // connected; ties keep server order) and the links among them.  Every node of
 // a large project would run a full force layout behind the header for
@@ -260,7 +282,7 @@ export function drawForceNode(ctx, node, x, y, radius, color, background) {
   }
   if (node.for_me) {
     ctx.beginPath(); ctx.arc(x, y, radius + 2.5, 0, Math.PI * 2);
-    ctx.strokeStyle = "#fbbf24"; ctx.lineWidth = 2; ctx.stroke();
+    ctx.strokeStyle = displayColor("#fbbf24"); ctx.lineWidth = 2; ctx.stroke();
   }
 }
 

@@ -117,12 +117,18 @@ func (c *reqCtx) guardProjectScope() error {
 	}
 	// Go-only desktop-link routes check their own access (routes_desktop.go).
 	// The notification feed covers the person's projects (notifications.go).
-	if path == desktopLinkPath || path == mobile.DesktopProjectsPath || path == notificationsPath {
+	// So does the message board (myboard.go): it checks each project itself.
+	if path == desktopLinkPath || path == mobile.DesktopProjectsPath || path == notificationsPath || path == meBoardPath {
 		return nil
 	}
 	// The prompt library checks per scope: a person's own prompts and pins
 	// need read access, the project's need an admin (routes_prompts.go).
 	if path == promptsPath {
+		return nil
+	}
+	// The Inbox is the person's, across projects (routes_inbox.go checks
+	// write access to the project an item is filed into).
+	if path == inboxPath || strings.HasPrefix(path, inboxPath+"/") || path == inboxTokensPath || strings.HasPrefix(path, inboxTokenDelBase) {
 		return nil
 	}
 	// A pairing is the person's, not the project's: creating a code needs
@@ -154,6 +160,9 @@ func (c *reqCtx) guardProjectScope() error {
 		return err
 	}
 	_, err := c.require(level)
+	if err != nil && level == "write" && isSessionFeedPath(path) {
+		err = asWriteRequired(err) // session_isolation.go: say what is missing
+	}
 	return err
 }
 

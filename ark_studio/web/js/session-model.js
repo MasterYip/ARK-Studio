@@ -21,6 +21,7 @@ const EN_TEXT = {
   "session.untitled": "Untitled session",
   "session.new_title": "New session · {provider}",
   "session.file_fallback": "file",
+  "session.launch.read_only": "Starting or steering an agent session needs write access to this project.",
   "session.composer.hint_stdin": "Running — this message is queued as a steer and written to the process stdin.",
   "session.composer.hint_next_turn": "Running — this one-shot agent cannot read stdin; the steer waits for the next continue.",
   "session.composer.hint_continue": "The process is stopped. Continue starts one more turn with the original prompt plus this message.",
@@ -333,6 +334,21 @@ export function fileViewKind(path = "", mime = "") {
   if (/\.(md|markdown|mdx)$/i.test(path)) return "markdown";
   if (fileLanguage(path)) return "code";
   return "text";
+}
+
+// ------------------------------------------------------------ launch block
+// Whether this person may start or steer agent sessions here (D-0043/D-0044):
+// the server's "launch" block of GET /api/agent-sessions/presets, or a
+// read-only project grant before that loads.  null = allowed; otherwise
+// { code, message } for the disabled Run button and composer.
+export function sessionLaunchBlock({ permission = "", local = false, launch = null } = {}, { t = enText } = {}) {
+  if (launch && launch.allowed === false) {
+    return { code: launch.code || "", message: launch.message || t("session.launch.read_only") };
+  }
+  if (!local && permission === "read") {
+    return { code: "SESSION_WRITE_REQUIRED", message: t("session.launch.read_only") };
+  }
+  return null;
 }
 
 // ------------------------------------------------------------ composer state
@@ -658,18 +674,24 @@ export function busyWork(session, activity = null) {
 
 /**
  * How the session's last main turn ended (the server's turn_end,
- * sessions/finish.go): "done", "error" or "" (none, or the person stopped it).
+ * sessions/finish.go): "done", "waiting" (ended cleanly, but the last message
+ * asks the person something; sessions/waiting.go), "error" or "" (none, or
+ * the person stopped it).
  */
 export function finishOutcome(session) {
   const outcome = session?.turn_end?.outcome;
-  return outcome === "done" || outcome === "error" ? outcome : "";
+  return outcome === "done" || outcome === "error" || outcome === "waiting" ? outcome : "";
 }
+
+const finishedStatus = (outcome) => (outcome === "error" ? "errored" : outcome === "waiting" ? "waiting" : "done");
 
 /**
  * The status a badge shows: running while a turn runs or, between turns,
  * while sub-agents or background tasks run; done (green) when the main
- * turn ended cleanly and the agent waits for the person; errored when it
- * failed; a session that has ended otherwise shows how (stopped, closed).
+ * turn ended cleanly and the agent waits for the person; waiting (amber,
+ * "Waiting on you") when it ended cleanly but asks the person something;
+ * errored when it failed; a session that has ended otherwise shows how
+ * (stopped, closed).
  */
 export function shownStatus(session, activity = null) {
   const phase = sessionPhase(session);
@@ -678,9 +700,9 @@ export function shownStatus(session, activity = null) {
   if (phase === "waiting") {
     const busy = busyWork(session, activity);
     if (busy.subagents + busy.background) return "running";
-    return outcome === "error" ? "errored" : "done";
+    return finishedStatus(outcome);
   }
-  if (session?.status === "stopped" && !session.closed && outcome) return outcome === "error" ? "errored" : "done";
+  if (session?.status === "stopped" && !session.closed && outcome) return finishedStatus(outcome);
   return session?.status || "stopped";
 }
 

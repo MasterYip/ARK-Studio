@@ -72,7 +72,7 @@ func TestHealthAndIssuedTokens(t *testing.T) {
 
 func TestClaimIsOneTimeAndSetsCookie(t *testing.T) {
 	g, now := newGate(t)
-	claim := "/__ark_desktop/claim?t=" + url.QueryEscape(SignClaim("s3cret", *now, "n1")) + "&next=" + url.QueryEscape("/#/graph")
+	claim := ClaimPath + "?t=" + url.QueryEscape(SignClaim("s3cret", *now, "n1")) + "&next=" + url.QueryEscape("/#/graph")
 	rec := do(g, httptest.NewRequest("GET", claim, nil))
 	if rec.Code != 303 || rec.Header().Get("Location") != "/#/graph" {
 		t.Fatalf("claim: %d %q", rec.Code, rec.Header().Get("Location"))
@@ -214,5 +214,82 @@ func TestRefusalReasons(t *testing.T) {
 	req.Header.Set("Accept-Language", "zh-CN")
 	if rec := do(g, req); rec.Code != 403 || !strings.Contains(rec.Body.String(), "在浏览器中打开") {
 		t.Fatalf("claim page: %d %q", rec.Code, rec.Body.String())
+	}
+}
+
+// Ubuntu desktop (2026-11-28): a claim address opened again by the window
+// (a reload while the address bar still showed it, a second navigation)
+// was refused as used and the window showed the "belongs to the desktop
+// app" page. With the window's cookie it now goes on to next; without the
+// cookie a used, stale or forged claim is still refused.
+func TestUsedClaimWithCookieGoesOn(t *testing.T) {
+	g, now := newGate(t)
+	claim := ClaimPath + "?t=" + url.QueryEscape(SignClaim("s3cret", *now, "r1")) + "&next=" + url.QueryEscape("/settings?x=1")
+	rec := do(g, localReq("GET", claim))
+	if rec.Code != 303 {
+		t.Fatalf("first claim: %d", rec.Code)
+	}
+	cookie := rec.Result().Cookies()[0]
+	req := localReq("GET", claim)
+	req.AddCookie(cookie)
+	if rec := do(g, req); rec.Code != 303 || rec.Header().Get("Location") != "/settings?x=1" {
+		t.Fatalf("used claim with the cookie: %d %q", rec.Code, rec.Header().Get("Location"))
+	}
+	stale := ClaimPath + "?t=" + url.QueryEscape(SignClaim("s3cret", now.Add(-time.Hour), "r2")) + "&next=" + url.QueryEscape("//evil.example")
+	req = localReq("GET", stale)
+	req.AddCookie(cookie)
+	if rec := do(g, req); rec.Code != 303 || rec.Header().Get("Location") != "/" {
+		t.Fatalf("stale claim with the cookie: %d %q", rec.Code, rec.Header().Get("Location"))
+	}
+	for _, c := range []*http.Cookie{nil, {Name: cookie.Name, Value: "forged"}, {Name: "ark_desktop_1", Value: cookie.Value}} {
+		req := localReq("GET", claim)
+		if c != nil {
+			req.AddCookie(c)
+		}
+		if rec := do(g, req); rec.Code != 403 || len(rec.Result().Cookies()) != 0 {
+			t.Fatalf("used claim with cookie %v: %d", c, rec.Code)
+		}
+	}
+}
+
+// The not-app page offers "open again" only to the app's own window: the
+// button is hidden and shown by a script that needs the desktop shell's
+// hub; the not-local page has no such button.
+func TestNotAppPageOffersAppRecovery(t *testing.T) {
+	g, _ := newGate(t)
+	body := do(g, localReq("GET", "/")).Body.String()
+	for _, want := range []string{`id="ark-desktop-retry" hidden`, "window.__ARK_DESKTOP__", "h.reclaim", `indexOf("/__ark_desktop/")`, "Open again in this window"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("not-app page lacks %q: %s", want, body)
+		}
+	}
+	req := localReq("GET", "/")
+	req.Header.Set("Accept-Language", "zh-CN")
+	if body := do(g, req).Body.String(); !strings.Contains(body, "在此窗口重新打开") {
+		t.Fatalf("zh page: %s", body)
+	}
+	req = localReq("GET", "/")
+	req.Header.Set("Via", "1.1 proxy")
+	if body := do(g, req).Body.String(); strings.Contains(body, "ark-desktop-retry") {
+		t.Fatalf("not-local page must not offer it: %s", body)
+	}
+}
+
+// The desktop app (sidecar.rs) signs the same claim: a fixed vector both
+// sides test. The 2.1.x claim path is still accepted.
+func TestClaimVectorAndLegacyPath(t *testing.T) {
+	if got := SignClaim("s3cret", time.Unix(1_800_000_000, 0), "n1"); got != "1800000000.n1.975e85d08f55d7b764ffbc99bbf3f18c514188d90aeef0412b46996eb324de52" {
+		t.Fatalf("vector: %s", got)
+	}
+	if !strings.Contains(ClaimPath, "/api/") || strings.HasPrefix(ClaimPath, "/api/") {
+		t.Fatalf("the claim must bypass the service worker and still get the HTML refusal: %s", ClaimPath)
+	}
+	g, now := newGate(t)
+	rec := do(g, localReq("GET", LegacyClaimPath+"?t="+url.QueryEscape(SignClaim("s3cret", *now, "l1"))+"&next=%2F"))
+	if rec.Code != 303 || len(rec.Result().Cookies()) != 1 {
+		t.Fatalf("legacy claim: %d", rec.Code)
+	}
+	if rec := do(g, localReq("GET", ClaimPath+"?t=1.n.bad")); rec.Code != 403 || !strings.Contains(rec.Header().Get("Content-Type"), "text/html") {
+		t.Fatalf("refused claim: %d %s", rec.Code, rec.Header().Get("Content-Type"))
 	}
 }

@@ -71,7 +71,7 @@ Go-only, for the ARK Studio desktop app (`ark_studio/desktop/`): with `ARK_DESKT
 set (environment only; removed from the process environment at start so
 children never see it) `serve` puts `internal/desktopgate` in front of the
 app. On the loopback port it then admits only requests carrying the desktop
-cookie (set by the one-time HMAC-signed `/__ark_desktop/claim?t=...` URL the
+cookie (set by the one-time HMAC-signed `/__ark_desktop/api/claim?t=...` URL the
 app opens), requests with a server-issued agent or task read token, and
 `GET /api/health`; everything else gets 401. With the variable set the server
 also shuts down gracefully when its stdin reaches EOF (the app quit or died).

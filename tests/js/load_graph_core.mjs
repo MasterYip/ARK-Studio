@@ -6,8 +6,10 @@ export async function loadGraphCore(context) {
   await icons.link(() => { throw new Error("Icons must remain dependency-free"); });
   const arrows = new vm.SourceTextModule(await readFile(new URL("../../ark_studio/web/js/arrows.js", import.meta.url), "utf8"), { context });
   await arrows.link(() => { throw new Error("Arrow settings must remain dependency-free"); });
+  const darkSoft = new vm.SourceTextModule(await readFile(new URL("../../ark_studio/web/js/dark-soft.js", import.meta.url), "utf8"), { context });
+  await darkSoft.link(() => { throw new Error("dark-soft.js must remain dependency-free"); });
   const core = new vm.SourceTextModule(await readFile(new URL("../../ark_studio/web/js/graph-core.js", import.meta.url), "utf8"), { context });
-  await core.link((specifier) => (specifier === "./arrows.js" ? arrows : icons));
+  await core.link((specifier) => (specifier === "./arrows.js" ? arrows : specifier === "./dark-soft.js" ? darkSoft : icons));
   await core.evaluate();
   return core;
 }

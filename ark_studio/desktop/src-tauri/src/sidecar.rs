@@ -234,9 +234,68 @@ pub fn start(root: &Path, preferred: u16, fallback: u16, proxy_env: &[(&str, Opt
     })
 }
 
+/// The sidecar's origin. Always the 127.0.0.1 name (never `localhost`): the
+/// window's cookie belongs to the host name the claim was opened on.
+pub fn origin(port: u16) -> String {
+    format!("http://127.0.0.1:{port}")
+}
+
+/// The claim path of the server's desktop gate (desktopgate.ClaimPath). It
+/// contains "/api/", so the web app's service worker never handles it: on
+/// WebKitGTK the cookie of a claim fetched by the service worker was lost.
+pub const CLAIM_PATH: &str = "/__ark_desktop/api/claim";
+/// The claim path of 2.1.x (desktopgate.LegacyClaimPath).
+const LEGACY_CLAIM_PATH: &str = "/__ark_desktop/claim";
+
+/// The one-time claim URL for `next` (a path on the server; anything else
+/// becomes "/"), made at unix time `ts` with `nonce` (see
+/// desktopgate.SignClaim).
+pub fn claim_url(port: u16, secret: &str, next: &str, ts: u64, nonce: &str) -> String {
+    let payload = format!("{ts}.{nonce}");
+    let mut mac = Hmac::<Sha256>::new_from_slice(secret.as_bytes()).expect("hmac key");
+    mac.update(format!("claim:{payload}").as_bytes());
+    let sig = hex::encode(mac.finalize().into_bytes());
+    let next = if next.starts_with('/') && !next.starts_with("//") && !next.starts_with("/\\") { next } else { "/" };
+    let next: String = url::form_urlencoded::byte_serialize(next.as_bytes()).collect();
+    format!("{}{CLAIM_PATH}?t={payload}.{sig}&next={next}", origin(port))
+}
+
+/// Whether `url` is a page of the sidecar on `port`, under any loopback name.
+pub fn is_local(url: &url::Url, port: u16) -> bool {
+    url.scheme() == "http"
+        && url.port_or_known_default() == Some(port)
+        && matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"))
+}
+
+/// The path a sidecar page stands for: its own path, query and fragment, or
+/// for a claim address the claim's `next` (a claim never wraps a claim).
+pub fn local_next(url: &url::Url) -> String {
+    if url.path() == CLAIM_PATH || url.path() == LEGACY_CLAIM_PATH {
+        return url.query_pairs().find(|(k, _)| k == "next").map(|(_, v)| v.into_owned()).unwrap_or_else(|| "/".into());
+    }
+    let mut next = url.path().to_string();
+    if let Some(q) = url.query() {
+        next = format!("{next}?{q}");
+    }
+    if let Some(f) = url.fragment() {
+        next = format!("{next}#{f}");
+    }
+    next
+}
+
+/// Where the main window goes for `url`: a page of the sidecar on `port`
+/// (any loopback name, a claim address included) becomes a fresh claim on
+/// 127.0.0.1 for the same path (`claim` mints it); other addresses are kept.
+pub fn via_claim(url: &url::Url, port: u16, claim: impl FnOnce(&str) -> String) -> url::Url {
+    if !is_local(url, port) {
+        return url.clone();
+    }
+    url::Url::parse(&claim(&local_next(url))).unwrap_or_else(|_| url.clone())
+}
+
 impl Sidecar {
     pub fn origin(&self) -> String {
-        format!("http://127.0.0.1:{}", self.port)
+        origin(self.port)
     }
 
     pub fn alive(&mut self) -> bool {
@@ -270,14 +329,7 @@ impl Sidecar {
     /// opens `next` (a path on the server).
     pub fn claim_url(&self, next: &str) -> String {
         let ts = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-        let nonce = random_hex(12);
-        let payload = format!("{ts}.{nonce}");
-        let mut mac = Hmac::<Sha256>::new_from_slice(self.secret.as_bytes()).expect("hmac key");
-        mac.update(format!("claim:{payload}").as_bytes());
-        let sig = hex::encode(mac.finalize().into_bytes());
-        let next = if next.starts_with('/') && !next.starts_with("//") { next } else { "/" };
-        let next: String = url::form_urlencoded::byte_serialize(next.as_bytes()).collect();
-        format!("{}/__ark_desktop/claim?t={payload}.{sig}&next={next}", self.origin())
+        claim_url(self.port, &self.secret, next, ts, &random_hex(12))
     }
 
     /// Graceful stop (stdin EOF), then kill after the grace period.
@@ -493,7 +545,46 @@ mod win {
 
 #[cfg(test)]
 mod tests {
-    use super::pick_port;
+    use super::*;
+    use url::Url;
+
+    #[test]
+    fn claim_urls_match_the_server_gate() {
+        // desktopgate.SignClaim("s3cret", time.Unix(1800000000, 0), "n1")
+        let u = claim_url(18890, "s3cret", "/#/graph", 1_800_000_000, "n1");
+        assert_eq!(
+            u,
+            "http://127.0.0.1:18890/__ark_desktop/api/claim?t=1800000000.n1.975e85d08f55d7b764ffbc99bbf3f18c514188d90aeef0412b46996eb324de52&next=%2F%23%2Fgraph"
+        );
+        for bad in ["https://evil.example", "//evil.example", "/\\evil", ""] {
+            assert!(claim_url(1, "k", bad, 1, "n").ends_with("&next=%2F"), "{bad}");
+        }
+    }
+
+    #[test]
+    fn local_pages_always_go_through_a_fresh_claim_on_127_0_0_1() {
+        let mint = |next: &str| claim_url(18890, "k", next, 7, "fresh");
+        let go = |u: &str| via_claim(&Url::parse(u).unwrap(), 18890, mint).to_string();
+        let claim_of = |next: &str| mint(next);
+        // a plain local page, under every loopback name: a claim on 127.0.0.1
+        assert_eq!(go("http://127.0.0.1:18890/"), claim_of("/"));
+        assert_eq!(go("http://localhost:18890/settings?tab=a#x"), claim_of("/settings?tab=a#x"));
+        assert_eq!(go("http://[::1]:18890/p"), claim_of("/p"));
+        // a claim address (used or not): a fresh claim for its next, never nested
+        let old = claim_url(18890, "k", "/units", 1, "old");
+        assert_eq!(go(&old), claim_of("/units"));
+        assert!(go(&old).starts_with("http://127.0.0.1:18890/__ark_desktop/api/claim?t=7.fresh."));
+        let legacy = old.replace(CLAIM_PATH, LEGACY_CLAIM_PATH);
+        assert_eq!(go(&legacy), claim_of("/units"));
+        // the service worker of every web version skips paths with "/api/"
+        assert!(CLAIM_PATH.contains("/api/") && !CLAIM_PATH.starts_with("/api/"));
+        // other servers, other ports and the bundled pages are kept
+        for keep in ["https://ark.example.com/", "http://127.0.0.1:18891/", "tauri://localhost/offline.html?kind=starting", "http://tauri.localhost/index.html"] {
+            assert_eq!(go(keep), Url::parse(keep).unwrap().to_string(), "{keep}");
+        }
+        // the origin the app grants and compares is the same 127.0.0.1 name
+        assert_eq!(origin(18890), Url::parse(&claim_of("/")).unwrap().origin().ascii_serialization());
+    }
 
     #[test]
     fn port_choice_keeps_the_origin_stable() {

@@ -32,6 +32,10 @@ package server
 //             nodes", with by / by_name (who assigned them).  Read once the
 //             person opened the unit or the item was shown in Needs you
 //             (seen keys a:<uid>); read-only members get them too.
+//   reply     replies by someone else (a person or an agent) to the
+//             person's comments that they have not read (store/replies.go;
+//             seen keys c:<id>, read once the unit was opened), with by /
+//             by_name (who replied); read-only members get them too
 //   approval  pending approval requests of the person's agent sessions
 //             (high priority)
 //   session_error  the person's sessions whose main turn failed, or that ARK
@@ -40,9 +44,12 @@ package server
 //   session_done   the person's sessions whose main turn ended cleanly and
 //             that wait for them (sessionItems; sessions from before
 //             turn_end: ended normally, low)
-//   Both only until the person opens the session (session_notices.go) and
+//   session_waiting  the person's sessions whose main turn ended cleanly
+//             but whose last message asks them something (sessions/
+//             waiting.go; high); body "等你回复：<first question>"
+//   All three only until the person opens the session (session_notices.go) and
 //   only while their switches in Settings › Personal are on.
-// Agents' progress, comments and the person's own actions (assigning
+// Agents' progress, other comments and the person's own actions (assigning
 // yourself included) are not items.
 //
 // Cost: the cached Needs you cards per project (needsCardsFor) and one pass
@@ -250,6 +257,33 @@ func assignedItems(p notifyProject, cards []store.AssignedCard, seen store.Needs
 	return out
 }
 
+// replyItems are the reply items of one project: replies to the person's
+// comments they have not read.
+func replyItems(p notifyProject, cards []store.ReplyCard, seen store.NeedsSeen, user string,
+	nameOf func(string) string) []notifyItem {
+	var out []notifyItem
+	unread := store.NeedsSeen{Items: seen.Items}
+	for _, r := range store.RepliesTo(cards, user, seen) {
+		if !unread.ItemNew(r.Mark()) {
+			continue
+		}
+		name := r.Author
+		if a, ok := strings.CutPrefix(r.Author, "agent:"); ok {
+			name = a
+		} else {
+			name = nameOf(r.Author)
+		}
+		title := r.Title
+		if title == "" {
+			title = r.UID
+		}
+		out = append(out, notifyItem{id: "reply:" + p.id + ":" + strconv.FormatInt(r.ID, 10), kind: "reply",
+			priority: "default", title: title, body: name + ": " + excerptText(r.Body, 160), by: r.Author, byName: name,
+			project: p, link: unitLink(p, "unit", r.UID, r.Type), at: store.ParseTime(r.Since), count: 1})
+	}
+	return out
+}
+
 // sessionItems are the approval and session items of the projects.  A
 // session with a turn_end (sessions/finish.go) notifies once per finish
 // while its owner has not opened it (session_notices.go unseenFinishes),
@@ -287,6 +321,9 @@ func sessionItems(alerts []sessions.Alert, unseen map[string]sessions.Finish, fi
 			if f.Outcome == "error" && prefs.Error {
 				out = append(out, notifyItem{id: "session_error:" + a.ID + ":" + f.At, kind: "session_error",
 					priority: "high", title: title, body: f.Reason, project: p, link: link, at: at, count: 1})
+			} else if f.Outcome == "waiting" && prefs.Waiting {
+				out = append(out, notifyItem{id: "session_waiting:" + a.ID + ":" + f.At, kind: "session_waiting",
+					priority: "high", title: title, body: waitingBody(f), project: p, link: link, at: at, count: 1})
 			} else if f.Outcome == "done" && prefs.Done {
 				out = append(out, notifyItem{id: "session_done:" + a.ID + ":" + f.At, kind: "session_done",
 					priority: "default", title: title, project: p, link: link, at: at, count: 1})
@@ -311,6 +348,15 @@ func sessionItems(alerts []sessions.Alert, unseen map[string]sessions.Finish, fi
 		}
 	}
 	return out
+}
+
+// waitingBody is the text of a session_waiting item.
+func waitingBody(f sessions.Finish) string {
+	q := f.Reason
+	if len(f.Questions) > 0 {
+		q = f.Questions[0]
+	}
+	return "等你回复：" + q
 }
 
 func firstNonEmpty(values ...string) string {
@@ -367,6 +413,7 @@ func (c *reqCtx) getNotifications() error {
 						lists[i] = cardItems(p, e.cards, seen[p.id], user, auth)
 					}
 					lists[i] = append(lists[i], assignedItems(p, e.assigned, seen[p.id], user, c.displayNameOf)...)
+					lists[i] = append(lists[i], replyItems(p, e.replies, seen[p.id], user, c.displayNameOf)...)
 				}
 			}()
 		}
@@ -382,7 +429,7 @@ func (c *reqCtx) getNotifications() error {
 		}
 	}
 	if c.app.Sessions != nil {
-		seen, prefs := map[string]string{}, org.SessionNotifyPrefs{Done: true, Error: true}
+		seen, prefs := map[string]string{}, org.SessionNotifyPrefs{Done: true, Error: true, Waiting: true}
 		if c.app.Org != nil {
 			if seen, prefs, err = c.app.Org.SessionSeen(c.ctx, user); err != nil {
 				return err
@@ -419,7 +466,7 @@ func (c *reqCtx) getNotifications() error {
 		list = append(list, pyjson.NewObject("id", it.id, "project", pyjson.NewObject("id", it.project.id, "name", it.project.name),
 			"kind", it.kind, "priority", it.priority, "title", it.title, "body", it.body, "deep_link", it.link,
 			"created_at", created, "count", int64(it.count)))
-		if it.kind == "assigned" {
+		if it.kind == "assigned" || it.kind == "reply" {
 			list[len(list)-1].(*pyjson.Object).Set("by", it.by).Set("by_name", it.byName)
 		}
 	}

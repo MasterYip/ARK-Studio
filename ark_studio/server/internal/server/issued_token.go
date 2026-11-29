@@ -4,6 +4,8 @@ import (
 	"crypto/subtle"
 	"net/http"
 	"strings"
+
+	"arkstudio/go/internal/org"
 )
 
 // IssuedToken reports whether token is one this server handed out itself and
@@ -27,6 +29,15 @@ func (a *App) IssuedToken(r *http.Request, token string) bool {
 	}
 	if a.Sessions != nil && a.Sessions.ForReadToken(token) != nil {
 		return true
+	}
+	// An Inbox push token passes the gate for the push API only
+	// (routes_inbox.go authenticates it again and allows nothing else).
+	if strings.HasPrefix(token, org.InboxTokenPrefix) {
+		if a.Org == nil || !strings.HasPrefix(r.URL.Path, inboxPushPrefix) {
+			return false
+		}
+		_, ok, err := a.Org.AuthenticateInboxToken(r.Context(), token, a.Auth != nil)
+		return err == nil && ok
 	}
 	if !strings.HasPrefix(token, "arka_") || a.Org == nil {
 		return false

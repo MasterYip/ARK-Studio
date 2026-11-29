@@ -364,9 +364,11 @@ Read scope permits inspection; submission and cancellation require write scope
 and the account's current project write grant. No browser password or helper
 login session is needed.
 
-Task-session tokens use `/api/task-agent/v1/gpu/jobs`. Their writes require
-`full_access` and a current project write grant; another task cannot cancel a
-job it does not own. The ordinary project API still uses the browser's selected
+Task-session read tokens use `/api/task-agent/v1/gpu/jobs` to list and read
+their own session's jobs only; they cannot submit or cancel
+(`403 GPU_WRITE_TOKEN_REQUIRED`). A full-access session submits and cancels
+with its write-scoped `ARK_AGENT_TOKEN` on `/api/agent/v1/gpu/jobs`, which also
+needs the person's current project write grant. The ordinary project API still uses the browser's selected
 project. An explicitly enabled queue resumes during ARK startup without a GUI
 request. Queue status reports `worker_started` and any `worker_error`.
 

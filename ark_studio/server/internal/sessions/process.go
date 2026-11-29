@@ -374,6 +374,11 @@ func (m *Manager) finish(s *Session, code *int) {
 	// one (a new session started in that window would use the rejected
 	// flags again).
 	rejected := (code == nil || *code != 0) && m.stderrRejectsStream(s)
+	// The last answer, for "waiting on you" (waiting.go); read before m.mu.
+	lastText := ""
+	if code != nil && *code == 0 {
+		lastText = lastAssistantText(s)
+	}
 	m.mu.Lock()
 	if !activeStatuses[strOr(s.Meta.Value("status"))] {
 		m.mu.Unlock()
@@ -429,8 +434,9 @@ func (m *Manager) finish(s *Session, code *int) {
 	case geminiFailed != "": // exit code 0 after a failed result
 		setTurnEndLocked(s, "error", geminiFailed)
 	case !isStream(s) || turnWas != "waiting":
-		setTurnEndLocked(s, "done", "")
+		setTurnEndDoneLocked(s, lastText)
 	}
+	revokeReadTokenLocked(s)
 	m.saveLocked(s)
 	m.mu.Unlock()
 	m.guardAfterTurn(s)

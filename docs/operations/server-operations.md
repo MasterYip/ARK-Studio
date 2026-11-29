@@ -118,7 +118,7 @@ links must survive proxy and machine restarts.
 | --- | --- | --- |
 | `/api/gpu/jobs` | Signed-in browser or permitted paired-device session | Current project read/write grant |
 | `/api/agent/v1/gpu/jobs` | Personal agent bearer token | Token scope capped by current account/project grant |
-| `/api/task-agent/v1/gpu/jobs` | Task-session token | Bound project/session; submission and cancellation also require `full_access` and current write permission |
+| `/api/task-agent/v1/gpu/jobs` | Task-session read token | Bound project/session; list and read only. Submission and cancellation use `/api/agent/v1/gpu/jobs` with the session's write token |
 | Legacy agent API | Server token plus account session in account mode | Current account/project grant |
 
 Agents can submit, list, inspect, read logs and cancel GPU jobs directly with

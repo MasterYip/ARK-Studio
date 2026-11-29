@@ -39,7 +39,12 @@ parts if your tools limit output, but do not stop at the first part.
    refuses `review` from an agent without it (422 `REVIEW_NOTE_REQUIRED`).
    A question is a `decision` node left open. Do not leave it only in chat, a comment or a
    body, and never set a `review` node to `done` yourself: the user accepts
-   or sends it back.
+   or sends it back. Before you end a turn while you wait on the user, put
+   every open question in ARK, one open decision per question with the
+   context in one or two lines and an `## Options` list, `part_of` the task
+   (`POST /api/agent/v1/ask` does this in one call, see
+   agent-interface.md "Asking the person"), and list the decision uids in
+   your last message.
 4. **One result, one node.** `type: "experiment"` or `"artifact"`, status
    `review`, `part_of` and `derived_from` the task, its media attached to it
    and embedded beside the claim it supports.

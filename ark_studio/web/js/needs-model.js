@@ -301,6 +301,34 @@ export function reviewHash(view) {
   return reviewView(view) === "history" ? "#/research/review/history" : "#/research/review";
 }
 
+// The Review page's kind chips (as Home's message center): all, decisions,
+// reviews (review groups count as reviews).
+export const REVIEW_KINDS = ["decision", "review"]; // i18n-ignore: kind ids, labels come from t()
+
+export function normalizeReviewKind(value) {
+  return REVIEW_KINDS.includes(value) ? value : "all";
+}
+
+/** The items of one kind ("all": every item). */
+export function filterReviewKind(items = [], kind = "all") {
+  const k = normalizeReviewKind(kind);
+  return k === "all" ? items : items.filter((item) => needsKind(item) === k);
+}
+
+/** `{ all, new, decision, decision_new, review, review_new }` for the chips; `isNew(item)` marks unseen. */
+export function reviewKindCounts(items = [], isNew = () => false) {
+  const out = { all: 0, new: 0 };
+  for (const k of REVIEW_KINDS) { out[k] = 0; out[`${k}_new`] = 0; }
+  for (const item of items) {
+    const k = needsKind(item);
+    const fresh = Boolean(isNew(item));
+    out.all += 1;
+    out[k] += 1;
+    if (fresh) { out.new += 1; out[`${k}_new`] += 1; }
+  }
+  return out;
+}
+
 // ------------------------------------------------------ review grouping
 // Fallback for deliveries that put several units up for review one by one
 // (agents should submit a review group instead, store/reviewgroups.go).
@@ -529,10 +557,49 @@ export function needsSeenBody(entries = [], shown = entries.length, { filtered =
 /**
  * A unit the inspector opened counts as seen while it waits in Needs you,
  * or while it is one of the units assigned to the person (`assigned`, the
- * assignedEntries list; the server reads its assignment notice too).
+ * assignedEntries list; the server reads its assignment notice too), or
+ * carries a reply to their comment (`replies`, GET /api/needs/replies).
  */
-export function needsUnitKey(unit = {}, assigned = []) {
-  return unit?.uid && (inNeedsYou(unit) || isAssigned(assigned, unit.uid)) ? `u:${unit.uid}` : "";
+export function needsUnitKey(unit = {}, assigned = [], replies = []) {
+  return unit?.uid && (inNeedsYou(unit) || isAssigned(assigned, unit.uid) || hasReplyOn(replies, unit.uid)) ? `u:${unit.uid}` : "";
+}
+
+// ------------------------------------------------------- replies to me
+// Replies by people or agents to the person's comments (GET
+// /api/needs/replies, server: store/replies.go).  Read once the unit was
+// opened; they leave the list when the person answers on the thread,
+// resolves it or clears them (POST /api/needs/seen {clear: ["c:<id>"]}).
+
+/** Whether one of the replies is on unit uid. */
+export function hasReplyOn(replies = [], uid = "") {
+  return Boolean(uid) && (Array.isArray(replies) ? replies : []).some((r) => r?.uid === uid);
+}
+
+/** The replies with those on uid read; the same array when nothing changes. */
+export function markRepliesRead(replies = [], uid = "") {
+  const list = Array.isArray(replies) ? replies : [];
+  if (!uid || !list.some((r) => r?.uid === uid && r.new)) return replies;
+  return list.map((r) => (r?.uid === uid ? { ...r, new: false } : r));
+}
+
+/** The replies without the one with this key. */
+export function dropReply(replies = [], key = "") {
+  return (Array.isArray(replies) ? replies : []).filter((r) => r?.key !== key);
+}
+
+/** The replies Needs you lists: only unread ones (a read notice leaves the list). */
+export function visibleReplies(replies = []) {
+  return (Array.isArray(replies) ? replies : []).filter((r) => r?.new);
+}
+
+/** The replies with one marked read (key) or unread again (`fresh`). */
+export function setReplyRead(replies = [], key = "", read = true) {
+  return (Array.isArray(replies) ? replies : []).map((r) => (r?.key === key ? { ...r, new: !read } : r));
+}
+
+/** Unread replies (for the Home badge colour). */
+export function unreadReplies(replies = []) {
+  return (Array.isArray(replies) ? replies : []).filter((r) => r?.new).length;
 }
 
 // ------------------------------------------------------- assigned to me
@@ -656,7 +723,7 @@ export function branchTopicEntries(infos = []) {
     // "rule": the topic's rule is the tag (adding a node tags it); "tag": a
     // topic that carries the tag and keeps its own members.
     via: b.topic ? b.topic.via || "rule" : "",
-    units: Number(b.units) || 0, pending: Number(b.pending) || 0, status: branchStatus(b),
+    units: Number(b.units) || 0, subtree: Number(b.subtree_units) || 0, pending: Number(b.pending) || 0, status: branchStatus(b),
     last: b.last_activity || "",
   })).sort((a, b) => Number(b.auto) - Number(a.auto) || String(b.last).localeCompare(String(a.last)) || a.name.localeCompare(b.name));
 }
@@ -870,4 +937,52 @@ export function openedKeys(unit = {}, needsYou = []) {
     if (item?.kind === "review_group" && (item.members || []).some((m) => m?.uid === unit.uid)) keys.push(needsSeenKey(item));
   }
   return keys.filter(Boolean);
+}
+
+// ------------------------------------------------------ review history
+// Research › Review › History: decisions and reviews with an outcome (the
+// needs: tags of units) and the replies, mentions and assignments the person
+// dealt with (GET /api/needs/history), one list, newest first.
+export const HISTORY_KINDS = ["decision", "review", "assigned", "reply"]; // i18n-ignore: kind ids, labels come from t()
+
+/** One History entry from a unit with a needs: outcome. */
+export function historyFromUnit(unit = {}) {
+  const value = needsValueOf(unit.tags);
+  return {
+    kind: unit.type === "decision" ? "decision" : "review", key: `u:${unit.uid}`, uid: unit.uid, title: unit.title || "",
+    type: unit.type || "", state: value, at: unit.updated_at || "", who: unit.assignee_effective || unit.assignee || "",
+    assignee_effective: unit.assignee_effective || unit.assignee || "",
+    branches: (unit.tags || []).filter((tag) => typeof tag === "string" && tag.startsWith("branch:")).map((tag) => tag.slice(7)),
+  };
+}
+
+/** One History entry from GET /api/needs/history (mentions are replies with sub "mention"). */
+export function historyFromNotice(item = {}) {
+  return {
+    kind: item.kind === "assigned" ? "assigned" : "reply", sub: item.kind === "mention" ? "mention" : "",
+    key: item.key || "", uid: item.uid || "", title: item.title || "", type: item.type || "", state: item.state || "",
+    at: item.at || item.since || "", who: item.who || "", whoName: item.who_name || item.who || "", body: item.body || "",
+    assignee_effective: "", branches: Array.isArray(item.lines) ? item.lines : [],
+  };
+}
+
+/** Both lists as one, newest first. */
+export function mergeHistory(units = [], notices = []) {
+  return [...units.map(historyFromUnit), ...notices.map(historyFromNotice)]
+    .sort((a, b) => String(b.at).localeCompare(String(a.at)));
+}
+
+/** Counts for the kind chips: `{ all, <kind>, mention }`. */
+export function historyCounts(entries = []) {
+  const out = { all: entries.length, mention: 0 };
+  for (const k of HISTORY_KINDS) out[k] = 0;
+  for (const e of entries) {
+    out[e.kind] = (out[e.kind] || 0) + 1;
+    if (e.sub === "mention") out.mention += 1;
+  }
+  return out;
+}
+
+export function normalizeHistoryKind(value) {
+  return HISTORY_KINDS.includes(value) ? value : "all";
 }

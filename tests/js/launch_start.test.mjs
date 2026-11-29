@@ -51,7 +51,7 @@ test("options: the prompt library, pinned first, then built-ins, custom prompts 
   assert.equal(options.find((o) => o.id === "continue").unit, true);
   assert.equal(options.find((o) => o.id === "plan-idea").title, "规划想法");
   // Default pins when none were chosen.
-  assert.deepEqual(D.startOptions(entries, L.effectivePins(null)).slice(0, 2).map((o) => o.id), P.DEFAULT_PINS);
+  assert.deepEqual(D.startOptions(entries, L.effectivePins(null)).slice(0, P.DEFAULT_PINS.length).map((o) => o.id), P.DEFAULT_PINS);
 });
 
 test("default: setup when missing, continue with a task, else the remembered choice, else free", () => {

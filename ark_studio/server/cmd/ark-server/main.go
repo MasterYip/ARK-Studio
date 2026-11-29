@@ -198,6 +198,7 @@ func serve(o *options) (int, error) {
 		app.StartMobileTunnel()                                     // Go only: Settings › Mobile › Cloudflare Tunnel
 		app.StartSessionNudge(context.Background(), 30*time.Second) // Go only: wake idle ARK-launched agents (T-0053)
 		app.StartSchedules(context.Background(), time.Minute)       // Go only: scheduled Assistant tasks
+		app.StartInboxTriage(context.Background(), 10*time.Minute)  // Go only: Inbox proposals for pending items
 	}
 	var handler http.Handler = app
 	if desktopSecret != "" {

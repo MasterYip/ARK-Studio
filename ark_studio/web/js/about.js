@@ -8,7 +8,10 @@
 import { h, relativeTime } from "./dom.js";
 import { t } from "./i18n.js";
 import { icon } from "./icons.js";
-import { aboutState, aboutStatus, appHasProxySetting, hasUpdate, inDesktopApp, updatedNotice } from "./desktop-update-model.js";
+import {
+  aboutState, aboutStatus, appHasProxySetting, hasUpdate, inDesktopApp, progressBusy, progressView, updatedNotice,
+} from "./desktop-update-model.js";
+import { updateProgressBar, watchUpdateProgress } from "./desktop-update.js";
 import { announceUpdate, appUpdateHub, latestUpdate, onUpdate, publishUpdate, refreshUpdate } from "./update-state.js";
 
 /** The release version the ARK server put in this page (empty for development builds). */
@@ -64,7 +67,8 @@ export function updatedNoticeCard(info, hub, { onClose = null } = {}) {
 /**
  * Settings › About › Updates.  Local page of the app: version, install type,
  * last check, Check for updates, Update and restart (Download for the
- * portable build), the automatic check.  Remote page in the app: the app's
+ * portable build), the automatic check, the download progress while the app
+ * updates (on remote pages too).  Remote page in the app: the app's
  * and the server's version and the way to the app's settings.  Browser: the
  * server's version.
  */
@@ -75,8 +79,17 @@ export function aboutUpdateBlock() {
   let busy = false;
   let checked = false;
   let message = null; // [key, params, isError] after an action
+  let progress = null; // the app's update download (updateProgress())
+  const progressSlot = h("div", { class: "about-update-progress" });
+  const drawProgress = () => {
+    const bar = updateProgressBar(progressView(progress));
+    progressSlot.replaceChildren(...(bar ? [bar] : []));
+  };
   const render = () => {
     const state = currentState();
+    const view = progressView(progress);
+    const running = progressBusy(progress);
+    const failed = view?.phase === "failed" || message?.[0] === "about.update.install_failed";
     const server = serverVersion();
     const rows = [
       h("dt", null, t(state.kind === "desktop" ? "about.app_version" : "about.server_version")),
@@ -94,9 +107,10 @@ export function aboutUpdateBlock() {
             state.lastCheck ? relativeTime(new Date(state.lastCheck).toISOString()) : t("about.never_checked")));
       }
     }
-    const status = message || aboutStatus(state, { checked });
+    const status = (running ? [...view.label, false] : null) || message
+      || (view?.phase === "failed" ? [...view.label, true] : null) || aboutStatus(state, { checked });
     const statusLine = h("p", {
-      class: `about-update-status${message?.[2] ? " is-error" : ""}${state.available ? " is-new" : ""}`,
+      class: `about-update-status${status?.[2] ? " is-error" : ""}${state.available ? " is-new" : ""}`,
       role: "status", "aria-live": "polite", hidden: status ? undefined : true,
     }, status ? t(status[0], status[1]) : "");
     const actions = [];
@@ -105,15 +119,15 @@ export function aboutUpdateBlock() {
     if (state.kind === "desktop" && role === "local" && state.enabled && hub) {
       if (typeof hub.checkUpdate === "function") {
         actions.push(h("button", {
-          class: "btn sm", type: "button", "data-about-check": "", disabled: busy || undefined,
+          class: "btn sm", type: "button", "data-about-check": "", disabled: busy || running || undefined,
           onclick: () => check(),
         }, icon("refresh", "sm"), t("about.check")));
       }
       if (state.action === "install") {
         actions.push(h("button", {
-          class: "btn sm primary", type: "button", "data-about-install": "", disabled: busy || undefined,
+          class: "btn sm primary", type: "button", "data-about-install": "", disabled: busy || running || undefined,
           onclick: () => install(),
-        }, icon("download", "sm"), t("about.install")));
+        }, icon(failed ? "refresh" : "download", "sm"), t(failed ? "about.update.retry" : "about.install")));
       } else if (state.action === "download") {
         actions.push(h("button", {
           class: "btn sm primary", type: "button", "data-about-download": "",
@@ -151,10 +165,12 @@ export function aboutUpdateBlock() {
       h("h3", { class: "about-update-title" }, t("about.updates")),
       h("dl", { class: "settings-about-details about-update-details" }, rows),
       statusLine,
+      progressSlot,
       actions.length ? h("div", { class: "settings-actions about-update-actions" }, actions) : null,
       ...toggles,
       state.kind === "server" ? h("p", { class: "muted small about-update-note" }, t("about.update.server")) : null,
     ].filter(Boolean));
+    drawProgress();
   };
   const fail = (key) => (err) => {
     message = [key, { error: String(err?.message || err) }, true];
@@ -194,6 +210,14 @@ export function aboutUpdateBlock() {
     if (!found) return;
     ({ hub, role } = found);
     follow(box, render);
+    let seen = false;
+    const stop = watchUpdateProgress(hub, (next) => {
+      if (!box.isConnected) { if (seen) stop(); return; }
+      seen = true;
+      const phaseChanged = next.phase !== (progress?.phase || "idle");
+      progress = next;
+      if (phaseChanged) render(); else drawProgress();
+    });
     render();
     refreshUpdate(hub);
   }).catch(() => { /* browser */ });

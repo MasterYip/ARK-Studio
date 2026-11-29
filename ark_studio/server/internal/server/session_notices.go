@@ -7,13 +7,20 @@ package server
 //   GET  /api/agent-sessions/notices   the current project's unseen finishes
 //   POST /api/agent-sessions/notices   {"seen": ["s_..."]} marks sessions seen
 //                                      (their current finish); {"prefs":
-//                                      {"done": bool, "error": bool}} saves
-//                                      the notification switches
+//                                      {"done": bool, "error": bool,
+//                                      "waiting": bool}} saves the
+//                                      notification switches
 //
-// Both answer {items: [{id, title, outcome, at, reason}], done, errors,
-// prefs: {done, error}}.  A finish is a session's turn_end (sessions/
-// finish.go): the main conversation's turn ended cleanly ("done") or failed
-// ("error").  It counts for the session's owner while no new turn runs,
+// Both answer {items: [{id, title, outcome, at, reason[, questions,
+// decisions]}], done, errors, waiting, prefs: {done, error, waiting}}.  A
+// finish is a session's turn_end (sessions/finish.go): the main
+// conversation's turn ended cleanly ("done"), ended cleanly but its last
+// message asks the person something ("waiting", sessions/waiting.go), or
+// failed ("error").  A waiting item carries questions (up to 5 lines read
+// from that message; reason is the first) and decisions: [{uid, title,
+// open}], the decision units of this project the message names (D-…; the
+// agent rule asks agents to put each question there), so a client can say
+// "2 decisions already in Needs you" instead of repeating them.  It counts for the session's owner while no new turn runs,
 // until they open the session (org/sessionseen.go keeps what they saw per
 // person, so every device agrees).  The phone feed (notifications.go) reads
 // the same finishes and seen marks.
@@ -68,23 +75,58 @@ func unseenFinishes(all []sessions.Finish, projectID, user string, auth bool, se
 }
 
 // sessionNoticesPayload is the reply of both routes.
-func sessionNoticesPayload(list []sessions.Finish, prefs org.SessionNotifyPrefs) *pyjson.Object {
+// decide looks up a decision uid of the project (nil: none such).
+func sessionNoticesPayload(list []sessions.Finish, prefs org.SessionNotifyPrefs, decide func(uid string) *pyjson.Object) *pyjson.Object {
 	items := []any{}
-	done, errs := 0, 0
+	done, errs, waiting := 0, 0, 0
 	for _, f := range list {
-		if f.Outcome == "error" {
+		switch f.Outcome {
+		case "error":
 			errs++
-		} else {
+		case "waiting":
+			waiting++
+		default:
 			done++
 		}
-		items = append(items, pyjson.NewObject("id", f.ID, "title", f.Title, "outcome", f.Outcome, "at", f.At,
-			"reason", f.Reason))
+		item := pyjson.NewObject("id", f.ID, "title", f.Title, "outcome", f.Outcome, "at", f.At, "reason", f.Reason)
+		if f.Outcome == "waiting" {
+			qs, ds := []any{}, []any{}
+			for _, q := range f.Questions {
+				qs = append(qs, q)
+			}
+			for _, uid := range f.Decisions {
+				if decide == nil {
+					break
+				}
+				if d := decide(uid); d != nil {
+					ds = append(ds, d)
+				}
+			}
+			item.Set("questions", qs).Set("decisions", ds)
+		}
+		items = append(items, item)
 	}
-	return pyjson.NewObject("items", items, "done", int64(done), "errors", int64(errs),
-		"prefs", pyjson.NewObject("done", prefs.Done, "error", prefs.Error))
+	return pyjson.NewObject("items", items, "done", int64(done), "errors", int64(errs), "waiting", int64(waiting),
+		"prefs", pyjson.NewObject("done", prefs.Done, "error", prefs.Error, "waiting", prefs.Waiting))
 }
 
-func (c *reqCtx) sessionNotices(projectID string) (*pyjson.Object, error) {
+// decisionLookup finds the decision units a waiting message names in the
+// project's store: {uid, title, open}.
+func (c *reqCtx) decisionLookup(st *store.Store) func(string) *pyjson.Object {
+	if st == nil {
+		return nil
+	}
+	return func(uid string) *pyjson.Object {
+		u, err := st.GetUnit(c.ctx, uid)
+		if err != nil || u == nil || pyjson.Str(u.Value("type")) != "decision" {
+			return nil
+		}
+		return pyjson.NewObject("uid", pyjson.Str(u.Value("uid")), "title", pyjson.Str(u.Value("title")),
+			"open", store.IsOpenDecision("decision", pyjson.Str(u.Value("status"))) && !pyjson.Truthy(u.Value("archived")))
+	}
+}
+
+func (c *reqCtx) sessionNotices(projectID string, st *store.Store) (*pyjson.Object, error) {
 	user := c.actor()
 	seen, prefs, err := c.app.Org.SessionSeen(c.ctx, user)
 	if err != nil {
@@ -94,7 +136,7 @@ func (c *reqCtx) sessionNotices(projectID string) (*pyjson.Object, error) {
 	if c.app.Sessions != nil {
 		all = c.app.Sessions.Finishes()
 	}
-	return sessionNoticesPayload(unseenFinishes(all, projectID, user, c.app.Auth != nil, seen), prefs), nil
+	return sessionNoticesPayload(unseenFinishes(all, projectID, user, c.app.Auth != nil, seen), prefs, c.decisionLookup(st)), nil
 }
 
 // getSessionNotices answers GET /api/agent-sessions/notices.
@@ -103,7 +145,7 @@ func (c *reqCtx) getSessionNotices() error {
 	if err != nil {
 		return err
 	}
-	out, err := c.sessionNotices(p.ID())
+	out, err := c.sessionNotices(p.ID(), p.Store)
 	if err == nil {
 		c.ok(out)
 	}
@@ -163,11 +205,14 @@ func (c *reqCtx) postSessionNotices() error {
 		if v, ok := raw.Value("error").(bool); ok {
 			prefs.Error = v
 		}
+		if v, ok := raw.Value("waiting").(bool); ok {
+			prefs.Waiting = v
+		}
 		if err := c.app.Org.SetSessionNotifyPrefs(c.ctx, user, prefs, now); err != nil {
 			return err
 		}
 	}
-	out, err := c.sessionNotices(p.ID())
+	out, err := c.sessionNotices(p.ID(), p.Store)
 	if err == nil {
 		c.ok(out)
 	}

@@ -3,6 +3,8 @@ import {
   configureClientCache, clearClientData, clientCache, prefetchUnits, prefetchRoute, qs,
   startEarlyGet, adoptBootRequests, prefetchProject, dropProjectPrefetch, checkConnectivity, syncState,
 } from "./api.js";
+import { homeIsBoard } from "./home-flags.js";
+import "./mention-picker.js"; // @ member picker in comment, reply and note boxes
 import { liveSync } from "./live-sync.js";
 import { loadPresence, setPresenceEnabled } from "./presence.js";
 import { installSyncStatus, markFirstRender } from "./sync-status.js";
@@ -10,7 +12,7 @@ import { installSyncNow, requestSync, syncTopButton } from "./sync-now.js";
 import { installPullToSync } from "./pull-to-sync.js";
 import { cacheRoute, prefetchPlan, slowConnection } from "./client-cache-model.js";
 import { UNIT_SAVED_EVENT, offerReviewNote, syncUnitLocally } from "./unit-edit.js";
-import { S, setTab, persistFilters, resetFilters, saveFiltersAsDefault, clearFilterDefault, setLanguage, toggleTheme, activeFilterCount, filtersActive, filtersToParams, baseTypes, routeKey, PLAN_SUBS, emptyFilters, toggleTypeFilter, toggleStatusFilter, toggleImportanceFilter, RECENT_DAYS, minLinksValue } from "./state.js";
+import { S, setTab, persistFilters, resetFilters, saveFiltersAsDefault, clearFilterDefault, setLanguage, toggleTheme, activeFilterCount, filtersActive, filtersToParams, baseTypes, routeKey, PLAN_SUBS, emptyFilters, toggleTypeFilter, toggleStatusFilter, toggleImportanceFilter, RECENT_DAYS, minLinksValue, TIME_MODES, activityFilterOn, activityMinValue } from "./state.js";
 import { applyProjectPalette } from "./appearance.js";
 import { appearanceOverrides, resolveAppearance, APPEARANCE_CHANGED } from "./appearance-overrides.js";
 import { t, getLang } from "./i18n.js";
@@ -41,7 +43,7 @@ import { renderEditor, editorExplorerVisible, setExplorerVisible, EXPLORER_CHANG
   revealActiveFile, editorAutoReveal, setEditorAutoReveal, editorPaletteCommands,
   workspaceFilesChanged, focusEditorSearch } from "./editor-entry.js";
 import { keyFromRoute } from "./editor-model.js";
-import { assignedCount, assignedEntries, needsCount, unseenCount } from "./needs-model.js";
+import { assignedCount, assignedEntries, needsCount, unreadReplies, unseenCount } from "./needs-model.js";
 import { installUnitContextMenu, openUnitInEditor } from "./unit-menu.js";
 import { projectMoveCommands } from "./project-move.js";
 import { focusLocated, isLocateShortcut, setLocateContext, syncRevealNotice } from "./locate-map.js";
@@ -53,13 +55,17 @@ import {
 } from "./project-state-model.js";
 import { desktopHub } from "./desktop-hub-model.js";
 import { otherProjectsNew, withReviewBadge } from "./project-picker-model.js";
-import { REVIEW_SEEN, refreshAssigned, needsPaletteCommands, needsNewKeys } from "./needs-ui.js";
+import { NEEDS_CHANGED, REVIEW_SEEN, refreshAssigned, needsPaletteCommands, needsNewKeys } from "./needs-ui.js";
+import { boardButton } from "./board-ui.js";
 import { refreshSessionNotices, sessionNotices, startSessionNotices } from "./session-notices.js";
+import { agentQuestions, watchAgentQuestions } from "./agent-questions-ui.js";
 import { noticeBubble } from "./session-notices-model.js";
 import { getMindSettings, setActiveGraphDisplay } from "./mind-settings.js";
 import { setMarkerGroups } from "./markers.js";
 import { createMindNodeStore } from "./mind-node-state.js";
 import { GraphFilterIndex, linkCounts } from "./graph-filter.js";
+import { activitySettings, loadActivityData } from "./activity-data.js";
+import { activityAgeDays, activityScores, currentActivity } from "./graph-activity-model.js";
 import { mountGuidance } from "./guidance.js";
 import { maybeShowWelcome } from "./views/welcome.js";
 import { startReloadGuard, safeUrl, reopenTarget } from "./reload-guard.js";
@@ -92,10 +98,15 @@ import { reviewHash, reviewView } from "./needs-model.js";
 import { parseJoinHash, openJoinDialog } from "./invites.js";
 import { aboutActivityButton } from "./about.js";
 import { watchUpdates } from "./update-state.js";
+import { draftProjectFrom } from "./drafts.js";
 import { settingsTarget } from "./settings-tabs.js";
 import { settingsNeedsRepaint, settingsViewKey } from "./settings-sync-model.js";
 import { rememberMode } from "./read-edit-mode.js";
 import { installStandby, refreshStandby, standbyChip } from "./standby.js";
+import { inboxButton, openInbox } from "./inbox.js";
+
+// Drafts (reply / comment / review boxes) are kept per open project.
+draftProjectFrom(() => S.project?.id || "");
 
 // Inside the ARK Studio desktop app (borderless window): top bar = title bar.
 installDesktopShell();
@@ -133,7 +144,7 @@ const WORKSPACES = [
 ];
 
 const WORKSPACE_TABS = {
-  home: ["overview"],
+  home: ["overview", "myboard"],
   research: ["ideas", "plan", "review"],
   map: ["map"],
   execute: ["tasks"],
@@ -164,6 +175,7 @@ const EXECUTE_VIEW_ALIASES = { board: "board", runs: "sessions", sessions: "sess
 
 function workspaceHashForRoute(tab = S.tab, sub = S.sub) {
   if (tab === "overview") return "#/home";
+  if (tab === "myboard") return "#/myboard";
   if (tab === "ideas") return "#/research/idea";
   if (tab === "plan") return `#/research/${PLAN_SUBS.includes(sub) ? sub : "story"}`;
   if (tab === "review") return reviewHash(S.reviewView);
@@ -201,7 +213,8 @@ function navigateWorkspace(workspace, detail = null) {
   } else if (workspace === "map") tab = "map";
   else if (workspace === "execute") {
     tab = "tasks";
-    taskView = EXECUTE_VIEW_ALIASES[detail] || "board";
+    // Plain Execute opens Runs first when Home is the message center (home-flags.js).
+    taskView = EXECUTE_VIEW_ALIASES[detail] || (homeIsBoard() ? "sessions" : "board");
   } else if (workspace === "output") {
     tab = detail === "distribution" ? "distribution" : "production";
   } else if (workspace === "assistant") tab = "chat";
@@ -388,9 +401,28 @@ const ctx = {
     applyFiltersIncremental();
   },
   setTimeMode: (mode) => {
-    S.filters.timeMode = ["all", "timeline", "recent", "overdue"].includes(mode) ? mode : "all";
+    S.filters.timeMode = TIME_MODES.includes(mode) ? mode : "all";
+    if (S.filters.timeMode === "activity") ensureActivityData();
     paintFiltersNow();
     applyFiltersIncremental();
+  },
+  // Time > Activity slider: like Min. links, live drags filter without
+  // rebuilding the rail; the release repaints it.  Resolves once applied.
+  setActivityMin: (value, { live = false } = {}) => {
+    const next = activityMinValue(value);
+    if (next === activityMinValue(S.filters.activityMin) && live) return Promise.resolve();
+    S.filters.activityMin = next;
+    S.filters.timeMode = "activity";
+    if (live) persistFilters();
+    else paintFiltersNow();
+    return applyFiltersIncremental({ repaintRail: !live });
+  },
+  // The rail's note under the slider: the settings it scores with and the
+  // age a threshold stands for (null when the source has no single age).
+  ensureActivityData: () => ensureActivityData(),
+  activityFilterInfo: (value) => {
+    const settings = activitySettings();
+    return { settings, ageDays: activityAgeDays(value, settings) };
   },
   setRecentDays: (days) => {
     S.filters.recentDays = RECENT_DAYS.includes(Number(days)) ? Number(days) : 7;
@@ -535,7 +567,7 @@ const ctx = {
   },
   applyBootstrap: (data, reset = false) => applyBootstrap(data, reset),
   switchProject: (project, options) => switchProject(project, options),
-  applyProject: (data) => applyProject(data),
+  applyProject: (data, opts) => applyProject(data, opts),
   applySettings: (data) => applySettings(data),
   applyPalette: (palette) => applyProjectPalette(palette),
   applyAppearance: () => applyEffectiveAppearance(),
@@ -787,6 +819,16 @@ window.addEventListener("ark:cache-updated", (event) => {
 
 // The server answers again after an outage: catch up on what changed.
 window.addEventListener("ark:reconnected", () => scheduleRefresh());
+// Time > Activity: new activity data or changed activity settings (the
+// graph's Activity menu) re-score the nodes.
+window.addEventListener("ark:activity-data", () => {
+  if (S.filters.timeMode === "activity") applyFiltersIncremental();
+});
+window.addEventListener("ark:activity-settings", () => {
+  if (S.filters.timeMode !== "activity") return;
+  ensureActivityData();
+  applyFiltersIncremental();
+});
 
 // This account lost access to the project the tab showed (grant revoked or
 // project removed): its cache is gone; show what the server serves now.
@@ -1578,6 +1620,11 @@ function refreshProjectList({ force = false } = {}) {
 
 document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshProjectList(); });
 startSessionNotices(ctx);
+// Sessions waiting on the person are part of Needs you (agent-questions-ui.js).
+watchAgentQuestions(ctx, () => {
+  document.dispatchEvent(new CustomEvent(NEEDS_CHANGED, { detail: { ctx } }));
+  syncNeedsBadge();
+});
 setInterval(() => refreshProjectList({ force: true }), PROJECTS_REFRESH_MS);
 // POST /api/needs/seen answered with this project's new counts (needs-ui.js).
 window.addEventListener(PROJECTS_LISTED, () => syncReviewDot());
@@ -1705,7 +1752,9 @@ async function finishRestore(project, plan) {
   }
 }
 
-function applyProject(data) {
+// render: false updates the counts and the top bar only (a comment in the
+// open details panel must not redraw the page under it).
+function applyProject(data, { render = true } = {}) {
   if (data.summary) S.project = { ...S.project, ...data.summary };
   applyEffectiveAppearance();
   S.stats = data.stats || S.stats;
@@ -1714,7 +1763,7 @@ function applyProject(data) {
   S.needsYou = data.needs_you || S.needsYou;
   refreshAssigned(ctx);
   syncTopbar();
-  renderRoute({ keepScroll: true });
+  if (render) renderRoute({ keepScroll: true });
 }
 
 // Mind card widths and pinned images: per project for this person.
@@ -1785,6 +1834,8 @@ function parseHash() {
   if (workspace === "home") {
     return { tab: "overview", sub: "story", workspace: "home" };
   }
+  // The person's board across projects (views/myboard.js).
+  if (workspace === "myboard") return { tab: "myboard", sub: "story", workspace: "home" };
   if (workspace === "research") {
     const view = parts[1] || "story";
     if (view === "idea" || view === "capture") return { tab: "ideas", sub: "story", workspace };
@@ -1799,7 +1850,8 @@ function parseHash() {
   if (workspace === "map") return { tab: "map", sub: "story", workspace: "map" };
   if (workspace === "execute") {
     if (parts[1] === "files") return { tab: "editor", sub: "story", workspace: "editor", editorKey: "" };
-    const view = EXECUTE_VIEW_ALIASES[parts[1]] || "board";
+    // Home is the message center (home-flags.js): Execute opens Runs first.
+    const view = EXECUTE_VIEW_ALIASES[parts[1]] || (homeIsBoard() ? "sessions" : "board");
     return { tab: "tasks", sub: "story", taskView: view, workspace };
   }
   if (workspace === "output") {
@@ -2075,6 +2127,7 @@ function renderCurrentOnly() {
 function renderCurrentView(host) {
   switch (S.tab) {
     case "overview": return renderOverview(host, ctx);
+    case "myboard": return lazyView(host, () => import("./views/myboard.js"), "renderMyBoard");
     case "ideas": return lazyView(host, VIEW_MODULES.ideas, "renderIdeas");
     case "plan": return lazyView(host, VIEW_MODULES.plan, "renderPlan");
     case "review": return lazyView(host, VIEW_MODULES.review, "renderReview");
@@ -2241,23 +2294,31 @@ async function loadRouteData({ fresh = false } = {}) {
       return index;
     }).catch(() => null)
     : Promise.resolve(null);
+  // Time > Activity scores with the project's activity data (browser only).
+  const activityReady = activityFilterOn(S.filters)
+    ? loadActivityData(activitySettings().days).catch(() => null) : Promise.resolve(null);
   const [unitsData, graphData, sessionData, listIndex] = await Promise.all([
     api.units({ ...params, slim: S.tab === "production" ? 0 : 1 }, opts),
     needsGraph ? api.graphSnapshot(opts).then(async (snapshot) => {
       graphIndex = await graphIndexFor(snapshot);
+      await activityReady;
       return graphIndex.filter(withMapReveal(graphQuery), S.session?.user || "");
     }).catch(() => api.graph(graphQuery)) : Promise.resolve(null),
     S.tab === "tasks"
       ? api.agentSessions().catch(() => ({ sessions: [] }))
       : Promise.resolve(null),
     linkIndex,
+    activityReady,
   ]);
   graphIndex ||= listIndex;
   // The server does not know Min. links: apply it here, but keep the full
   // reply as the local base so lowering the slider brings units back.
   const minLinks = minLinksValue(S.filters.minLinks);
-  const shownUnits = minLinks && graphIndex
-    ? unitsData.items.filter((unit) => graphIndex.degreeOf(unit.id) >= minLinks)
+  const activityMin = activityFilterOn(S.filters) ? activityMinValue(S.filters.activityMin) : 0;
+  const activityOf = activityMin ? activityScoreLookup(graphIndex, unitsData.items) : null;
+  const shownUnits = (minLinks && graphIndex) || activityOf
+    ? unitsData.items.filter((unit) => (!minLinks || !graphIndex || graphIndex.degreeOf(unit.id) >= minLinks)
+      && (!activityOf || activityOf(unit.id) >= activityMin - 1e-9))
     : unitsData.items;
   const total = shownUnits === unitsData.items ? unitsData.total
     : (graphData && Number.isFinite(graphData.total) ? graphData.total : shownUnits.length);
@@ -2307,10 +2368,33 @@ function currentGraphQuery() {
   };
 }
 
-// Min. links is applied in the browser, so with it on the server's counts
-// would include nodes the slider hides: count over the snapshot instead.
+// Min. links and Time > Activity are applied in the browser, so with either
+// on the server's counts would include nodes they hide: count over the
+// snapshot instead.
+function browserOnlyFilters(filters = S.filters) {
+  return Boolean(minLinksValue(filters.minLinks) || activityFilterOn(filters));
+}
+
+// Activity score by unit id: the snapshot index's (whole project, same as
+// the graph) when there is one, else over `nodes`.
+function activityScoreLookup(index, nodes) {
+  if (index) {
+    const scores = index.activityScores();
+    return (id) => scores.get(id) ?? 0;
+  }
+  const { data, settings } = currentActivity();
+  const scores = activityScores(nodes || [], data, settings);
+  return (id) => scores.get(id) ?? 0;
+}
+
+// Time > Activity needs the project's activity data: fetch it (cached for a
+// minute); a reply that changes the scores re-applies the filters.
+function ensureActivityData() {
+  loadActivityData(activitySettings().days).catch(() => { /* offline: timestamps still score */ });
+}
+
 function linkAwareFacets(index, query, fallback) {
-  if (!index || !minLinksValue(S.filters.minLinks)) return fallback;
+  if (!index || !browserOnlyFilters()) return fallback;
   const local = index.facets(query, S.session?.user || "", { linkTypes: baseTypes(S.tab, S.sub) });
   // The snapshot has no time extent for undated projects; keep the server's.
   return { ...local, time: fallback?.time || local.time };
@@ -2367,6 +2451,8 @@ function locallyFilterGraph(base, filters) {
   const minLinks = minLinksValue(filters.minLinks);
   const ownCounts = minLinks && !S.graphIndex ? linkCounts(base.edges || []) : null;
   const linksOf = (id) => (ownCounts ? ownCounts.get(id) || 0 : S.graphIndex?.degreeOf(id) || 0);
+  const activityMin = activityFilterOn(filters) ? activityMinValue(filters.activityMin) : 0;
+  const activityOf = activityMin ? activityScoreLookup(S.graphIndex, nodes) : null;
   const since = filters.timeMode === "recent"
     ? new Date(Date.now() - (Number(filters.recentDays) || 7) * 86400000).toISOString()
     : "";
@@ -2381,6 +2467,7 @@ function locallyFilterGraph(base, filters) {
     }
     if (filters.roots && (node.parents || []).length) return false;
     if (minLinks && linksOf(node.id) < minLinks) return false;
+    if (activityOf && activityOf(node.id) < activityMin - 1e-9) return false;
     if (!assigneeMatches(node, filters.assignees, S.session?.user || "")) return false;
     if (filters.timeMode === "timeline") {
       const from = Date.parse(filters.from || "");
@@ -2479,7 +2566,7 @@ async function applyFiltersIncremental({ silent = false, repaintRail = true, rem
     const data = S.graphIndex.filter(query, S.session?.user || "", { all: true });
     S.units = data.nodes;
     S.total = data.total;
-    if (repaintRail && minLinksValue(S.filters.minLinks)) {
+    if (repaintRail && browserOnlyFilters()) {
       S.facets = linkAwareFacets(S.graphIndex, query, S.facets);
       const rail = document.querySelector(".rail");
       if (rail) renderFilterRail(rail, ctx);
@@ -2506,8 +2593,8 @@ async function applyFiltersIncremental({ silent = false, repaintRail = true, rem
     if (repaintRail) {
       // Facets are secondary UI: coalesce rapid changes and never delay nodes.
       filterFacetTimer = setTimeout(async () => {
-        if (minLinksValue(S.filters.minLinks)) {
-          // The server cannot count with Min. links; the snapshot can.
+        if (browserOnlyFilters()) {
+          // The server cannot count with Min. links or Activity; the snapshot can.
           S.facets = linkAwareFacets(S.graphIndex, query, S.facets);
           const rail = document.querySelector(".rail");
           if (rail) renderFilterRail(rail, ctx);
@@ -2689,7 +2776,7 @@ function openAppMenu({ trigger = document.activeElement, projects = false } = {}
 }
 
 function projectMenuSheet(act, close) {
-  const current = S.project || {};
+  // The open project is the highlighted card (no separate "Current" row).
   // Cards in picker order (pins, then the person's own activity); refreshed
   // in the background with cards keeping their places, so a click in
   // progress stays on its project.
@@ -2708,12 +2795,6 @@ function projectMenuSheet(act, close) {
         class: "icon-btn", type: "button", title: t("action.close"), "aria-label": t("action.close"),
         onclick: () => close(),
       }, icon("x", "sm"))),
-    h("div", { class: "app-menu-current" },
-      h("span", { class: `project-dot ${current.demo ? "demo" : ""}`.trim() }),
-      h("div", { class: "app-menu-current-copy" },
-        h("small", null, t("project.current")),
-        h("b", null, current.name || t("common.project")),
-        h("span", { class: "app-menu-path", title: current.path || "" }, current.path || "—"))),
     withDesktopGroups(list, { close: () => close({ restore: false }), toast, modal: openModal }),
     // Two actions only: create a project, or open another one (the list
     // above already switches between the known ones).
@@ -2725,7 +2806,11 @@ function projectMenuSheet(act, close) {
       h("button", {
         class: "btn ghost", type: "button", "data-menu-action": "open-project",
         onclick: act(() => { closeInspector(ctx); openProjectModal(ctx, "open"); }),
-      }, icon("folder", "sm"), t("project.open_other"))));
+      }, icon("folder", "sm"), t("project.open_other")),
+      h("button", {
+        class: "btn ghost", type: "button", "data-menu-action": "inbox",
+        onclick: act(() => openInbox(ctx)),
+      }, icon("inbox", "sm"), t("inbox.title"))));
 }
 
 function mobileMenuSheet(act) {
@@ -2743,6 +2828,7 @@ function mobileMenuSheet(act) {
     h("div", { class: "mobile-menu-actions" },
       h("button", { class: "btn ghost", onclick: act(() => openCreateUnit(ctx, {})) }, icon("plus", "sm"), t("action.new_node")),
       h("button", { class: "btn ghost", onclick: act(() => openProjectModal(ctx)) }, icon("folder", "sm"), t("app.mobile.project")),
+      h("button", { class: "btn ghost", onclick: act(() => openInbox(ctx)) }, icon("inbox", "sm"), t("inbox.title")),
       h("button", {
         class: "btn ghost",
         onclick: act(() => {
@@ -2830,8 +2916,12 @@ function workspaceSubtabs(workspace) {
   } else if (workspace === "execute") {
     const active = EXECUTE_VIEW_ALIASES[S.taskView] || "board";
     // GPU and Resources are everyday tools for this team: always shown
-    // (the advanced switch only folds rarely used views).
-    for (const [id, label] of [["board", t("view.board")], ["runs", t("app.subtab.runs")], ["gpu", "GPU"], ["resources", t("resources.tab")]]) {
+    // (the advanced switch only folds rarely used views).  With Home as the
+    // message center (home-flags.js) Runs comes first and the Board (task
+    // columns) second.
+    const board = ["board", t("view.board")], runs = ["runs", t("app.subtab.runs")];
+    const views = [...(homeIsBoard() ? [runs, board] : [board, runs]), ["gpu", "GPU"], ["resources", t("resources.tab")]];
+    for (const [id, label] of views) {
       add(label, active === (EXECUTE_VIEW_ALIASES[id] || id),
         () => navigateWorkspace("execute", id), { "data-workspace-view": id });
     }
@@ -3013,10 +3103,10 @@ function renderTopbar() {
   tabs.appendChild(mainTabs);
   for (const [id, label, iconName] of WORKSPACES) {
     mainTabs.appendChild(h("button", {
-      class: `tab ${workspaceForTab(S.tab) === id ? "active" : ""}`.trim(),
+      class: `tab ${topTabWorkspace() === id ? "active" : ""}`.trim(),
       "data-workspace": id,
       onclick: () => navigateWorkspace(id),
-      "aria-current": workspaceForTab(S.tab) === id ? "page" : undefined,
+      "aria-current": topTabWorkspace() === id ? "page" : undefined,
       title: t(label),
     },
       h("span", { class: "tab-label" }, t(label)),
@@ -3052,7 +3142,7 @@ function renderTopbar() {
   sync.classList.add("top-ctl");
   const account = accountMenuButton(ctx);
   account?.classList.add("top-ctl");
-  // Left to right: search, sync, Assistant, layout, theme, language.  On the
+  // Left to right: search, sync, inbox, board, Assistant, layout, theme, language.  On the
   // desktop workbench Settings and the account sit at the bottom of the
   // activity bar; without it (narrower windows) they end the top bar, and
   // phones reach Settings from the bottom tab bar.
@@ -3060,12 +3150,14 @@ function renderTopbar() {
     h("button", { class: "search-btn top-ctl", type: "button", onclick: () => openPalette(), title: searchTitle() },
       icon("search"), h("span", null, t("action.search")),
       h("span", { class: "kbd palette-kbd", hidden: !getShortcut("palette") }, shortcutLabel(getShortcut("palette")))),
+    sync,
+    inboxButton(ctx),
+    S.session?.local ? null : syncBoardButton(boardButton()),
     h("button", {
       class: `icon-btn top-ctl mobile-filter-btn ${["ideas", "plan", "map"].includes(S.tab) ? "" : "hidden"}`.trim(),
       type: "button", title: t("action.filters"), "aria-label": t("action.filters"),
       onclick: () => setFilterOverlay(!S.railOpen),
     }, icon("filter")),
-    sync,
     workspaceButton("assistant", "assistant-top-btn top-ctl", `${t("nav.assistant")} (${formatShortcut(getShortcut("chat"))})`),
     layoutToggles,
     h("button", {
@@ -3144,10 +3236,13 @@ function syncWorkspaceButtons() {
 
 // Count of items waiting on the user, shown on the Home tab.
 function needsBadge() {
-  const n = needsCount(S.needsYou) + assignedCount(assignedEntries(S.needsAssigned || [], S.needsYou));
+  const questions = agentQuestions(ctx).length;
+  const n = needsCount(S.needsYou) + assignedCount(assignedEntries(S.needsAssigned || [], S.needsYou)) + unreadReplies(S.needsReplies)
+    + questions;
   // Orange while something waits that was not opened yet, grey otherwise.
   const unseen = unseenCount(S.needsYou || [], needsNewKeys(ctx))
-    + assignedEntries(S.needsAssigned || [], S.needsYou).reduce((k, e) => k + (e.units || []).filter((u) => u.new).length, 0);
+    + assignedEntries(S.needsAssigned || [], S.needsYou).reduce((k, e) => k + (e.units || []).filter((u) => u.new).length, 0)
+    + unreadReplies(S.needsReplies) + questions;
   return h("span", {
     class: `tab-badge needs-badge ${unseen ? "" : "seen"}`.trim(), hidden: n ? undefined : true,
     title: `${t("needs.title")}: ${n}`, "aria-label": `${t("needs.title")}: ${n}`,
@@ -3454,6 +3549,20 @@ function leftPanel() {
 window.addEventListener(EXPLORER_CHANGED, () => syncTopbar());
 window.addEventListener(WORKBENCH_CHANGED, () => syncTopbar());
 
+// The board across projects lives under Home but has its own top bar button:
+// while it is open that button is highlighted, not the Home tab.
+function topTabWorkspace() {
+  return S.tab === "myboard" ? "" : workspaceForTab(S.tab);
+}
+
+function syncBoardButton(button) {
+  const active = S.tab === "myboard";
+  button.classList.toggle("active", active);
+  if (active) button.setAttribute("aria-current", "page");
+  else button.removeAttribute("aria-current");
+  return button;
+}
+
 function syncTopbar() {
   if (!topbar.firstElementChild) {
     renderTopbar();
@@ -3461,8 +3570,10 @@ function syncTopbar() {
   }
   syncNeedsBadge();
   syncSessionBubbles();
-  const activeWorkspace = workspaceForTab(S.tab);
+  const activeWorkspace = topTabWorkspace();
   syncWorkspaceButtons();
+  const board = topbar.querySelector(".board-top-btn");
+  if (board) syncBoardButton(board);
   for (const button of topbar.querySelectorAll(".tab[data-workspace]")) {
     const active = button.dataset.workspace === activeWorkspace;
     button.classList.toggle("active", active);

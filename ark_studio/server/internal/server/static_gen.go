@@ -71,7 +71,7 @@ var setupTemplates = map[string]string{
 }
 
 // Paths from server.py (LOGIN_ASSETS, PUBLIC_AUTH_PATHS, GLOBAL_API_*).
-var loginAssets = set("/brand/ark-lockup-loading-dark.svg", "/brand/ark-lockup-loading.svg", "/brand/ark-mark.svg", "/brand/icon-180.png", "/css/login.css", "/css/startup.css", "/favicon.svg", "/js/arrows.js", "/js/graph-core.js", "/js/icons.js", "/js/login.js", "/js/startup-force.js", "/js/startup-graph.js", "/login")
+var loginAssets = set("/brand/ark-lockup-loading-dark.svg", "/brand/ark-lockup-loading.svg", "/brand/ark-mark.svg", "/brand/icon-180.png", "/css/login.css", "/css/startup.css", "/favicon.svg", "/js/arrows.js", "/js/dark-soft.js", "/js/graph-core.js", "/js/icons.js", "/js/login.js", "/js/startup-force.js", "/js/startup-graph.js", "/login")
 var publicAuthPaths = set("/api/auth/logout", "/api/auth/session", "/api/health", "/api/mobile/login", "/api/mobile/pair/claim", "/api/mobile/session", "/download/ARK-Studio-android.apk", "/download/ARK-Studio-webapp.apk", "/download/ark.apk", "/login", "/logout")
 var globalAPIPaths = set("/api/agent/v1/whoami", "/api/assistant/config", "/api/assistant/config/test", "/api/auth/logout", "/api/auth/session", "/api/bootstrap", "/api/health", "/api/me", "/api/me/avatar", "/api/me/password", "/api/personal/settings", "/api/projects", "/api/projects/open", "/api/providers", "/api/providers/refresh", "/api/settings/effective")
 

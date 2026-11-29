@@ -22,6 +22,8 @@ var GoOnlyRoutes = append([]PortedRoute{
 	needsSeenGoOnly[0],      // project_reviews.go
 	needsSeenGoOnly[1],      // project_reviews.go
 	needsSeenGoOnly[2],      // project_reviews.go
+	needsSeenGoOnly[3],      // project_reviews.go (replies)
+	meBoardGoOnly[0],        // myboard.go
 	notificationsGoOnly[0],  // notifications.go
 	sessionNoticesGoOnly[0], // session_notices.go
 	sessionNoticesGoOnly[1],
@@ -45,8 +47,10 @@ var GoOnlyRoutes = append([]PortedRoute{
 	scheduleRoutesGoOnly[2],
 	mobileGoOnly[1], // routes_mobile.go (device merge and stale devices)
 	mobileGoOnly[2],
+	graphActivityGoOnly[0], // routes_graphactivity.go
+	agentAskGoOnly[0],      // routes_agentask.go
 }, append(append(append(append(desktopRoutesGoOnly, presenceRoutesGoOnly...), append(supportRoutesGoOnly, sessionStartGoOnly...)...), // routes_desktop.go, routes_presence.go, routes_support.go
-	agentWatchGoOnly...), append(append(append(append(trashRoutesGoOnly, agentRulesGoOnly...), inviteRoutesGoOnly...), mediaThumbGoOnly...), append(append(append(append(append(reviewRoutesGoOnly, importArkGoOnly...), projectMoveGoOnly...), agentLinksGoOnly...), batchRoutesGoOnly...), append(append(append(storageRoutesGoOnly, resourcesRoutesGoOnly...), promptsGoOnly...), taskSpaceGoOnly...)...)...)...)...) // routes_agentwatch.go, routes_trash.go, routes_agentrules.go, routes_invites.go, media_thumb.go, routes_reviews.go, routes_importark.go, routes_agentlinks.go, routes_batch.go, routes_storage.go, routes_resources.go, routes_projectmove.go, routes_taskspace.go
+	agentWatchGoOnly...), append(append(append(append(trashRoutesGoOnly, agentRulesGoOnly...), inviteRoutesGoOnly...), mediaThumbGoOnly...), append(append(append(append(append(reviewRoutesGoOnly, importArkGoOnly...), projectMoveGoOnly...), agentLinksGoOnly...), batchRoutesGoOnly...), append(append(append(append(storageRoutesGoOnly, sessionIsolationGoOnly...), resourcesRoutesGoOnly...), promptsGoOnly...), append(taskSpaceGoOnly, setupStatusGoOnly...)...)...)...)...)...) // routes_agentwatch.go, routes_trash.go, routes_agentrules.go, routes_invites.go, media_thumb.go, routes_reviews.go, routes_importark.go, routes_agentlinks.go, routes_batch.go, routes_storage.go, routes_resources.go, routes_projectmove.go, routes_taskspace.go, routes_setupstatus.go
 
 const markdownType = apidocs.MarkdownType
 

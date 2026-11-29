@@ -128,7 +128,10 @@ type Hooks struct {
 	Worktree     func(ref string) (*pyjson.Object, error)
 	AgentConfig  func(actor string) (*pyjson.Object, error)
 	AssistantKey func(actor string) (string, error)
-	LinuxAccount func(actor string) string
+	// LinuxAccount is the Linux account the next process of actor's session
+	// runs under ("" = the server's own account). An error refuses the
+	// launch: a session never falls back to the server account (D-0043).
+	LinuxAccount func(actor string) (string, error)
 	// AgentToken issues the agent token for one session run (T-0053): the
 	// secret for ARK_AGENT_TOKEN and its id for revocation; "" = none.
 	AgentToken func(actor, sessionID, access string) (secret, id string, err error)
@@ -204,9 +207,11 @@ func writeJSON(path string, data *pyjson.Object) error {
 		return err
 	}
 	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, textfile.Encode(string(pyjson.DumpsIndent(data, 2))+"\n"), 0o644); err != nil {
+	// meta.json holds the session's read token: owner-only (D-0043).
+	if err := os.WriteFile(tmp, textfile.Encode(string(pyjson.DumpsIndent(data, 2))+"\n"), 0o600); err != nil {
 		return err
 	}
+	_ = os.Chmod(tmp, 0o600) // a stale .tmp keeps its old mode
 	return os.Rename(tmp, path)
 }
 
@@ -256,6 +261,14 @@ func Open(root string) (*Manager, error) {
 				// a turn was cut off (finish.go)
 				meta.Set("turn_end", pyjson.NewObject("at", now, "outcome", "error", "reason", restartNotice))
 			}
+			if err := writeJSON(filepath.Join(folder, "meta.json"), meta); err != nil {
+				return nil, err
+			}
+		}
+		if !activeStatuses[strOr(meta.Value("status"))] && strOr(meta.Value("read_token")) != "" {
+			// An ended session's read token is revoked (readtoken.go); a
+			// continued run gets a fresh one.
+			meta.Delete("read_token")
 			if err := writeJSON(filepath.Join(folder, "meta.json"), meta); err != nil {
 				return nil, err
 			}
@@ -336,6 +349,9 @@ func (m *Manager) ForReadToken(token string) *Session {
 		stored := strOr(s.Meta.Value("read_token"))
 		m.mu.Unlock()
 		if stored != "" && subtle.ConstantTimeCompare([]byte(stored), []byte(token)) == 1 {
+			if !m.readTokenLive(s) {
+				return nil // the session ended or idled out (readtoken.go)
+			}
 			return s
 		}
 	}

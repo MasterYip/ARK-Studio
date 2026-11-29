@@ -20,6 +20,19 @@ package server
 //                        units: [{uid, title, type, status, key, since, new}]}]}
 //                        Units in review or open decisions are left out: they
 //                        are in Needs you already.  Read members get theirs too.
+//   GET  /api/needs/replies  replies to the person's comments in the current
+//                        project that still wait for them (store/replies.go):
+//                        {items: [{key, id, uid, title, type, author,
+//                        author_name, body, parent: {id, body}, at, new}]}.
+//                        Read once the unit was opened ({items: ["u:T-12"]}
+//                        reads its replies too), cleared with {clear: ["c:<id>"]}.
+//   GET  /api/needs/history  what of that the person dealt with (History tab of
+//                        Research › Review, store/needshistory.go): {items:
+//                        [{kind (reply | mention | assigned), key, id, uid,
+//                        title, type, status, who, who_name, body, since,
+//                        state (answered | resolved | done | read | cleared),
+//                        at, lines}]}, newest handled first.  Per person;
+//                        what still waits for them is left out.
 //
 // What counts as a card and as new: store/needscards.go; what the person has
 // seen: org/reviewseen.go (server-side, so every device agrees).  Read-only
@@ -37,6 +50,7 @@ import (
 	"database/sql"
 	"net/url"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -53,17 +67,23 @@ const (
 	needsSeenPath     = "/api/needs/seen"
 	needsAssignedPath = "/api/needs/assigned"
 	needsNewPath      = "/api/needs/new"
+	needsRepliesPath  = "/api/needs/replies"
+	needsHistoryPath  = "/api/needs/history"
+	needsHistoryMax   = 200  // entries of each kind
 	needsCardsMaxKeep = 1024 // databases whose cards are cached
 	needsSeenMaxItems = 200  // keys in one POST
 )
 
 var needsSeenGoOnly = []PortedRoute{{"goonly:exact:" + needsSeenPath, "POST"},
-	{"goonly:exact:" + needsAssignedPath, "GET,HEAD"}, {"goonly:exact:" + needsNewPath, "GET,HEAD"}}
+	{"goonly:exact:" + needsAssignedPath, "GET,HEAD"}, {"goonly:exact:" + needsNewPath, "GET,HEAD"},
+	{"goonly:exact:" + needsRepliesPath, "GET,HEAD"}, {"goonly:exact:" + needsHistoryPath, "GET,HEAD"}}
 
 type needsCardsEntry struct {
 	sig      string
 	cards    []store.NeedsCard
 	assigned []store.AssignedCard // every person's; AssignedTo picks one
+	replies  []store.ReplyCard    // every person's; RepliesTo picks one
+	lines    map[string][]string  // uid -> lines of work (store.BranchLines)
 }
 
 // projectNeedsCards caches the cards per database; the zero value is ready.
@@ -88,14 +108,20 @@ func (n *projectNeedsCards) put(db string, e needsCardsEntry) {
 	n.entries[db] = e
 }
 
-// readNeeds runs store.NeedsCards and store.AssignedCards.
+// readNeeds runs store.NeedsCards, store.AssignedCards and store.ReplyCards.
 func readNeeds(ctx context.Context, q sqlitedb.Querier) (needsCardsEntry, error) {
 	var e needsCardsEntry
 	var err error
 	if e.cards, err = store.NeedsCards(ctx, q); err != nil {
 		return e, err
 	}
-	e.assigned, err = store.AssignedCards(ctx, q)
+	if e.assigned, err = store.AssignedCards(ctx, q); err != nil {
+		return e, err
+	}
+	if e.replies, err = store.ReplyCards(ctx, q); err != nil {
+		return e, err
+	}
+	e.lines, err = store.BranchLines(ctx, q)
 	return e, err
 }
 
@@ -169,6 +195,19 @@ func newAssigned(cards []store.AssignedCard, user string, seen store.NeedsSeen) 
 	return fresh, total
 }
 
+// newReplies counts the replies waiting for the person that they have not
+// read.  Needs you lists only unread reply notices, so both figures are
+// that count.
+func newReplies(cards []store.ReplyCard, user string, seen store.NeedsSeen) (fresh, total int) {
+	unread := store.NeedsSeen{Items: seen.Items}
+	for _, r := range store.RepliesTo(cards, user, seen) {
+		if unread.ItemNew(r.Mark()) {
+			fresh++
+		}
+	}
+	return fresh, fresh
+}
+
 // mayReview: the listed permission lets the person decide reviews.
 func mayReview(permission any) bool {
 	return org.PermissionRank[pyjson.Str(permission)] >= org.PermissionRank["write"]
@@ -211,6 +250,9 @@ func (c *reqCtx) withNewReviews(projects []any) {
 					r.ok = true
 				}
 				if fresh, total := newAssigned(e.assigned, user, mine); total > 0 {
+					r.fresh, r.total, r.ok = r.fresh+fresh, r.total+total, true
+				}
+				if fresh, total := newReplies(e.replies, user, mine); total > 0 {
 					r.fresh, r.total, r.ok = r.fresh+fresh, r.total+total, true
 				}
 				results[i] = r
@@ -299,14 +341,22 @@ func (c *reqCtx) postNeedsSeen() error {
 			keep[m.Key] = true
 		}
 	}
+	for _, r := range store.RepliesTo(e.replies, user, store.NeedsSeen{}) {
+		current[r.Key()] = r.Since
+		keep[r.Key()] = true
+	}
 	items := map[string]string{}
 	for _, key := range keys {
 		if since, ok := current[key]; ok {
 			items[key] = since // keys no longer in Needs you are left out
 		}
-		// Opening a unit also reads the notice of its assignment.
-		if a := "a:" + strings.TrimPrefix(key, "u:"); strings.HasPrefix(key, "u:") && keep[a] {
-			items[a] = current[a]
+		// Opening a unit also reads the notice of its assignment.  Replies
+		// and mentions on it are read only with their own key (the notice
+		// clicked or marked read), so they stay listed until then.
+		if uid, ok := strings.CutPrefix(key, "u:"); ok {
+			if a := "a:" + uid; keep[a] {
+				items[a] = current[a]
+			}
 		}
 	}
 	// Opened in the node details: the only thing that makes an item seen for
@@ -327,15 +377,22 @@ func (c *reqCtx) postNeedsSeen() error {
 		return err
 	}
 	if len(unopened) > 0 {
-		forget := make([]string, len(unopened))
-		for i, k := range unopened {
-			forget[i] = store.OpenedPrefix + k
+		forget := make([]string, 0, len(unopened))
+		for _, k := range unopened {
+			forget = append(forget, store.OpenedPrefix+k)
+			if store.IsReplyKey(k) { // a reply is read with its own key (store/replies.go)
+				forget = append(forget, k)
+			}
 		}
 		if err := c.app.Org.ForgetReviewItems(c.ctx, user, id, forget); err != nil {
 			return err
 		}
 	}
-	if err := c.app.Org.ForgetAssignments(c.ctx, user, id, store.AssignedKeys(e.assigned, user)); err != nil {
+	held := store.AssignedKeys(e.assigned, user)
+	for k := range store.ReplyKeys(e.replies, user) {
+		held[k] = true
+	}
+	if err := c.app.Org.ForgetAssignments(c.ctx, user, id, held); err != nil {
 		return err
 	}
 	seen, err := c.app.Org.ReviewSeen(c.ctx, user)
@@ -347,7 +404,8 @@ func (c *reqCtx) postNeedsSeen() error {
 		fresh, total = store.NewCards(e.cards, org.Viewer(seen, id, user, c.app.Org.HighlightOthers(c.ctx, user)))
 	}
 	af, at := newAssigned(e.assigned, user, seen[id])
-	c.ok(pyjson.NewObject("review_new", int64(fresh+af), "review_total", int64(total+at), "new_keys", newKeysOf(e, review, org.Viewer(seen, id, user, c.app.Org.HighlightOthers(c.ctx, user)))))
+	rf, rt := newReplies(e.replies, user, seen[id])
+	c.ok(pyjson.NewObject("review_new", int64(fresh+af+rf), "review_total", int64(total+at+rt), "new_keys", newKeysOf(e, review, org.Viewer(seen, id, user, c.app.Org.HighlightOthers(c.ctx, user)))))
 	return nil
 }
 
@@ -420,7 +478,7 @@ func needsKeys(body *pyjson.Object, field string) ([]string, error) {
 	for _, v := range raw {
 		key, ok := v.(string)
 		if !ok || !store.ValidNeedsKey(key) {
-			return nil, apiErr(400, field+" must be Needs you keys (u:<uid>, a:<uid> or rg:RG-<n>)", "")
+			return nil, apiErr(400, field+" must be Needs you keys (u:<uid>, a:<uid>, c:<id> or rg:RG-<n>)", "")
 		}
 		keys = append(keys, key)
 	}
@@ -472,4 +530,149 @@ func (c *reqCtx) getNeedsAssigned() error {
 	}
 	c.ok(pyjson.NewObject("items", items))
 	return nil
+}
+
+// getNeedsReplies answers GET /api/needs/replies for the current project.
+func (c *reqCtx) getNeedsReplies() error {
+	p, err := c.require("read")
+	if err != nil {
+		return err
+	}
+	user := c.actor()
+	items := []any{}
+	if user == "" {
+		c.ok(pyjson.NewObject("items", items))
+		return nil
+	}
+	e, ok := c.app.needsFor(c.ctx, p.Path)
+	if !ok {
+		if err := p.Store.DB.Read(c.ctx, func(q sqlitedb.Querier) error {
+			var err error
+			e, err = readNeeds(c.ctx, q)
+			return err
+		}); err != nil {
+			return err
+		}
+	}
+	var seen store.NeedsSeen
+	if c.app.Org != nil {
+		all, err := c.app.Org.ReviewSeen(c.ctx, user)
+		if err != nil {
+			return err
+		}
+		seen = all[p.ID()]
+	}
+	items = replyEntries(store.RepliesTo(e.replies, user, seen), seen, c.displayNameOf)
+	c.ok(pyjson.NewObject("items", items))
+	return nil
+}
+
+// getNeedsHistory answers GET /api/needs/history for the current project.
+func (c *reqCtx) getNeedsHistory() error {
+	p, err := c.require("read")
+	if err != nil {
+		return err
+	}
+	user := c.actor()
+	items := []any{}
+	if user == "" {
+		c.ok(pyjson.NewObject("items", items))
+		return nil
+	}
+	var entries []store.HistoryEntry
+	var lines map[string][]string
+	if err := p.Store.DB.Read(c.ctx, func(q sqlitedb.Querier) error {
+		var err error
+		if entries, err = store.NeedsHistory(c.ctx, q, user, needsHistoryMax); err != nil {
+			return err
+		}
+		lines, err = store.BranchLines(c.ctx, q)
+		return err
+	}); err != nil {
+		return err
+	}
+	times := map[string]string{}
+	if c.app.Org != nil {
+		if times, err = c.app.Org.ReviewSeenTimes(c.ctx, user, p.ID()); err != nil {
+			return err
+		}
+	}
+	type row struct {
+		at  string
+		obj *pyjson.Object
+	}
+	rows := make([]row, 0, len(entries))
+	for _, e := range entries {
+		state, at := historyState(e, times)
+		if state == "" {
+			continue // still waits for the person
+		}
+		who := e.Who
+		name := c.displayNameOf(who)
+		if a, ok := strings.CutPrefix(who, "agent:"); ok {
+			name = a
+		}
+		rows = append(rows, row{at, pyjson.NewObject("kind", e.Kind, "key", e.Key, "id", e.ID, "uid", e.UID, "title", e.Title,
+			"type", e.Type, "status", e.Status, "who", who, "who_name", name, "body", excerptText(e.Body, 240),
+			"since", e.Since, "state", state, "at", at, "lines", boardStrings(lines[e.UID]))})
+	}
+	sort.SliceStable(rows, func(i, j int) bool { return rows[i].at > rows[j].at })
+	for _, r := range rows {
+		items = append(items, r.obj)
+	}
+	c.ok(pyjson.NewObject("items", items))
+	return nil
+}
+
+// historyState is how the person dealt with e and when ("" = not yet):
+// the database's state first, else cleared or (replies, mentions) read,
+// from their seen marks for this arrival (a later reply or assignment is
+// a new one).
+func historyState(e store.HistoryEntry, times map[string]string) (string, string) {
+	if e.State != "" {
+		return e.State, e.At
+	}
+	if at, ok := times[store.ClearedPrefix+e.Key]; ok && at >= e.Since {
+		return "cleared", at
+	}
+	if e.Kind != "assigned" {
+		if at, ok := times[e.Key]; ok && at >= e.Since {
+			return "read", at
+		}
+	}
+	return "", ""
+}
+
+// replyEntries are the JSON entries of replies and mentions (GET
+// /api/needs/replies): kind "reply" (answers the person's comment, parent
+// set) or "mention" ("@name" in the comment, parent id 0).
+func replyEntries(replies []store.ReplyCard, seen store.NeedsSeen, nameOf func(string) string) []any {
+	unread := store.NeedsSeen{Items: seen.Items}
+	items := make([]any, 0, len(replies))
+	for _, r := range replies {
+		name := r.Author
+		if a, ok := strings.CutPrefix(r.Author, "agent:"); ok {
+			name = a
+		} else {
+			name = nameOf(r.Author)
+		}
+		kind := "reply"
+		if r.Mention {
+			kind = "mention"
+		}
+		items = append(items, pyjson.NewObject("key", r.Key(), "kind", kind, "id", r.ID, "uid", r.UID, "title", r.Title, "type", r.Type,
+			"author", r.Author, "author_name", name, "body", r.Body,
+			"parent", pyjson.NewObject("id", r.ParentID, "body", excerptText(r.ParentBody, 240)),
+			"at", r.Since, "new", unread.ItemNew(r.Mark())))
+	}
+	return items
+}
+
+// excerptText is text cut to n runes with an ellipsis.
+func excerptText(text string, n int) string {
+	r := []rune(strings.TrimSpace(text))
+	if len(r) <= n {
+		return string(r)
+	}
+	return string(r[:n]) + "…"
 }

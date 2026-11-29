@@ -11,11 +11,15 @@ import (
 // "finished" bubbles of Execute › Runs and the finish notifications
 // (server/session_notices.go, server/notifications.go).
 //
-//   meta.turn_end  {at, outcome, reason}: outcome "done" (the main
-//                  conversation's turn ended cleanly and the agent waits for
-//                  the person) or "error" (the turn or the process failed;
-//                  reason is a short text).  nil when the person stopped the
-//                  turn, and on sessions from before this field.
+//   meta.turn_end  {at, outcome, reason[, questions, decisions]}: outcome
+//                  "done" (the main conversation's turn ended cleanly and the
+//                  agent waits for the person), "waiting" (it ended cleanly
+//                  but the last message asks the person something:
+//                  questions are up to 5 lines read from it, decisions the
+//                  D- uids it names; waiting.go) or "error" (the turn or the
+//                  process failed; reason is a short text).  nil when the
+//                  person stopped the turn, and on sessions from before this
+//                  field.
 //
 // Only the main conversation counts: results of sub-agents (a
 // parent_tool_use_id) never set it, and child sessions an agent started
@@ -26,8 +30,10 @@ const turnEndReasonMax = 160
 // Finish is one session as the finished bubbles and notifications see it.
 type Finish struct {
 	ID, Title, ProjectID, Owner string
-	// Outcome is "done" or "error" (empty: nothing to report).
+	// Outcome is "done", "waiting" or "error" (empty: nothing to report).
 	Outcome, At, Reason string
+	// Questions and Decisions of a "waiting" finish (waiting.go).
+	Questions, Decisions []string
 	// Main: the person's own conversation (not a session an agent started).
 	Main bool
 	// Busy: a turn runs now (the last finish is no longer news).
@@ -43,6 +49,20 @@ func setTurnEndLocked(s *Session, outcome, reason string) {
 		reason = pytext.Strip(reason[:i])
 	}
 	s.Meta.Set("turn_end", pyjson.NewObject("at", NowISO(), "outcome", outcome, "reason", limit(reason, turnEndReasonMax)))
+}
+
+// setTurnEndDoneLocked records a clean turn end: "waiting" when the last
+// assistant message asks the person something (waiting.go), else "done".
+func setTurnEndDoneLocked(s *Session, lastText string) {
+	w := WaitingOn(lastText)
+	if w == nil {
+		setTurnEndLocked(s, "done", "")
+		return
+	}
+	setTurnEndLocked(s, "waiting", w.Questions[0])
+	if te, ok := s.Meta.Value("turn_end").(*pyjson.Object); ok {
+		te.Set("questions", strList(w.Questions)).Set("decisions", strList(w.Decisions))
+	}
 }
 
 // resultOutcome reads a stream `result` event: "done", or "error" with a
@@ -71,12 +91,17 @@ func finishOf(id string, meta *pyjson.Object, status, raw string) Finish {
 	f.Busy = activeStatuses[raw] && !waiting
 	if te, ok := meta.Value("turn_end").(*pyjson.Object); ok {
 		f.Outcome, f.At, f.Reason = strOr(te.Value("outcome")), strOr(te.Value("at")), strOr(te.Value("reason"))
-		if f.Outcome != "done" && f.Outcome != "error" {
+		switch f.Outcome {
+		case "done", "error":
+		case "waiting":
+			f.Questions, f.Decisions = stringsOf(te.Value("questions")), stringsOf(te.Value("decisions"))
+		default:
 			f.Outcome = ""
 		}
 	}
-	if status == "errored" && f.Outcome == "done" { // ended badly after a clean turn
+	if status == "errored" && (f.Outcome == "done" || f.Outcome == "waiting") { // ended badly after a clean turn
 		f.Outcome, f.At, f.Reason = "error", strOr(meta.Value("ended_at")), strOr(meta.Value("error"))
+		f.Questions, f.Decisions = nil, nil
 	}
 	return f
 }

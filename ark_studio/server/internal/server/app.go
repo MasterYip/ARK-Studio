@@ -109,6 +109,8 @@ type App struct {
 	invites  inviteLimiter // public invite routes (routes_invites.go, Go only)
 	// Phones through a Cloudflare Tunnel (mobile_tunnel.go, Go only).
 	cfTunnel mobileTunnel
+	// The Inbox: push limits and triage timers (routes_inbox.go, Go only).
+	inbox inboxState
 }
 
 // NewApp is App.__init__ for the ported subset.
@@ -169,6 +171,9 @@ func NewApp(cfg Config, authMgr *auth.Manager) (*App, error) {
 		return nil, fmt.Errorf("agent sessions: %w", err)
 	}
 	a.Sessions.Relay = a.Sessions.Relay && cfg.SessionRelay
+	// Sessions whose last turn ended before the waiting check: read once in
+	// the background, so an older "Still open" answer also reaches the person.
+	go a.Sessions.RecheckWaiting(14*24*time.Hour, time.Now())
 	presets, err := providers.DefaultPresets()
 	if err != nil {
 		return nil, fmt.Errorf("task presets: %w", err)
@@ -249,6 +254,9 @@ func NewApp(cfg Config, authMgr *auth.Manager) (*App, error) {
 	// Agent sessions the previous server left running (relay.go).
 	if attached, ended := a.Sessions.Resume(); attached+ended > 0 {
 		fmt.Fprintf(os.Stderr, "agent sessions: %d re-attached, %d ended while the server was down\n", attached, ended)
+	}
+	if n := a.revokeEndedSessionTokens(); n > 0 {
+		fmt.Fprintf(os.Stderr, "agent sessions: revoked %d agent tokens of ended sessions\n", n)
 	}
 	return a, nil
 }

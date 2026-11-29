@@ -1,4 +1,5 @@
 import { assigneeMatches } from "./filter-store.js";
+import { activityFilterValue, activityScores, currentActivity } from "./graph-activity-model.js";
 
 const asciiFold = (text) => String(text || "").replace(/[A-Z]/g, (c) => c.toLowerCase());
 const values = (value) => Array.isArray(value) ? value : String(value || "").split(",").filter(Boolean);
@@ -99,7 +100,24 @@ export class GraphFilterIndex {
     row.search[0] = asciiFold(row.node.title);
     if (typeof unit.body === "string" && row.search[2] != null) row.search[2] = asciiFold(unit.body);
     this.orders.clear();
+    this._activityGen = (this._activityGen || 0) + 1;
     return true;
+  }
+
+  /**
+   * Activity score (0..1) of every node of the index, from the current
+   * activity data and settings (graph-activity-model.js).  Kept while the
+   * data, the settings and the minute stay the same, so the facet passes
+   * of one filter change share it.
+   */
+  activityScores(now = Date.now()) {
+    const { data, settings } = currentActivity();
+    const key = `${JSON.stringify(settings)}|${Math.floor(now / 60000)}|${this.rows.length}`;
+    const memo = this._activityMemo;
+    if (memo && memo.data === data && memo.key === key && memo.gen === this._activityGen) return memo.scores;
+    const scores = activityScores(this.rows.map((row) => row.node), data, settings, now);
+    this._activityMemo = { data, key, gen: this._activityGen, scores };
+    return scores;
   }
 
   /** Links of a node (in + out) in the whole snapshot. */
@@ -225,6 +243,9 @@ export class GraphFilterIndex {
     const activity = this.activityTime;
     const assignees = values(query.assignee || query.assignees);
     const minLinks = minLinksOf(query.min_links ?? query.minLinks);
+    // Time > Activity (browser only, like Min. links): score >= threshold.
+    const activityMin = activityFilterValue(query.activity_min);
+    const scores = activityMin ? this.activityScores() : null;
     const matches = ({ node: n, tags, namespaces: ownNamespaces, search }) => {
       if (enabled(query.types_none)) return false;
       if ((types.size || origins.size) && !types.has(n.type) && !origins.has(n.origin)) return false;
@@ -241,6 +262,7 @@ export class GraphFilterIndex {
       if (query.created_since && n.created_at < query.created_since) return false;
       if (query.updated_since && n.updated_at < query.updated_since) return false;
       if (minLinks && this.degreeOf(n.id) < minLinks) return false;
+      if (scores && (scores.get(n.id) ?? 0) < activityMin - 1e-9) return false;
       if (enabled(query.overdue) && !(n.end_at && n.end_at < today && !["done", "abandoned", "archived"].includes(n.status))) return false;
       for (const ns of namespaces) {
         const wanted = groups.get(ns);

@@ -150,6 +150,24 @@ ROUTES = {
     # Table unit_aliases (statediff GO_ONLY_TABLES); plans and journals in <project>/moves/.
     "goonly:prefix:/api/project-move/": "split / merge projects: clusters, move plans, approve / reject (a person), apply, undo",
     "goonly:prefix:/api/agent/v1/project-move/": "agent: clusters, propose move plans, apply an approved plan, undo",
+    # ark_studio/server/internal/server/routes_inbox.go, inbox_triage.go, ark_studio/server/internal/org/inbox.go
+    # (tests org/inbox_test.go, internal/server/routes_inbox_test.go).  Tables inbox_tokens, inbox_items,
+    # inbox_prefs in org.sqlite3.  The push API takes only an Inbox push token (arki_...).
+    "goonly:exact:/api/inbox/v1/ping": "Inbox push token: check the token (label, account, limits)",
+    "goonly:exact:/api/inbox/v1/items": "Inbox push token: create an Inbox item (idempotent by idempotency_key / source_ref)",
+    r"goonly:regex:^/api/inbox/v1/items/([^/]+)$": "Inbox push token: status of an item the same token created",
+    "goonly:exact:/api/inbox": "the person's Inbox: items, counts, settings, projects (GET); add an item by hand (POST)",
+    "goonly:exact:/api/inbox/count": "open and unseen Inbox items (top bar)",
+    "goonly:exact:/api/inbox/seen": "mark open Inbox items seen",
+    "goonly:exact:/api/inbox/triage": "ask the Assistant for filing proposals now",
+    "goonly:exact:/api/inbox/prefs": "Inbox auto-apply settings",
+    "goonly:exact:/api/inbox/accept": "accept several proposals at once",
+    r"goonly:regex:^/api/inbox/items/([^/]+)/(accept|reject|reopen|delete|triage)$": "one Inbox item: file, reject, reopen, delete, sort again",
+    "goonly:exact:/api/personal/inbox-tokens": "Inbox push tokens: list (GET), create (POST; shown once)",
+    r"goonly:regex:^/api/personal/inbox-tokens/([^/]+)$": "revoke an Inbox push token (DELETE)",
+    # ark_studio/server/internal/server/routes_graphactivity.go, ark_studio/server/internal/store/graphactivity.go
+    # (test internal/store/graphactivity_test.go)
+    "goonly:exact:/api/graph/activity": "force graph activity mode: last activity time and recent activity count per live unit",
 }
 
 # Go-only query parameter (no reply difference on any replayed request: the

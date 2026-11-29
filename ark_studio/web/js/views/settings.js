@@ -41,6 +41,7 @@ import { renderAdminPanel } from "../admin-panel.js";
 import { renderMembersPanel, renderInviteSignupSetting } from "../invites.js";
 import { canManageInvites } from "../invites-model.js";
 import { agentTokensPanel, legacyServerTokenPanel } from "./agent-tokens.js";
+import { inboxTokensPanel } from "./inbox-tokens.js";
 import { trashPanel } from "./trash-panel.js";
 import { agentRulesPanel } from "./agent-rules-panel.js";
 import { mobileTunnelPanel } from "./mobile-tunnel-panel.js";
@@ -64,6 +65,7 @@ import { cachePanel } from "../cache-panel.js";
 import { pluginsPanel } from "../plugins-panel.js";
 import { projectStoragePanel } from "../project-storage-panel.js";
 import { aboutOverviewCard, aboutUpdateBlock, appOverviewCard, appSettingsPanel, settingsScopeLine } from "../about.js";
+import { setupHealthCard } from "./setup-health.js";
 import { inDesktopApp } from "../desktop-update-model.js";
 
 const FIELDS = [
@@ -3200,6 +3202,7 @@ export function renderSettings(host, ctx) {
       t(desktopApp ? "settings.overview.where_app" : "settings.overview.where_browser")),
     desktopApp ? appOverviewCard(() => jump("app")) : null,
     aboutOverviewCard(() => jump("about")),
+    setupHealthCard(ctx),
     h("div", { class: "settings-overview-scopes" },
       scopeCard("folder", t("settings.scope_project"), t("settings.overview.project"), t("settings.overview.project_eg")),
       scopeCard("user", t("settings.scope_personal"), t("settings.overview.personal"), t("settings.overview.personal_eg")),
@@ -3271,7 +3274,7 @@ export function renderSettings(host, ctx) {
     assistant: [assistantPanel],
     personalAgents: [personalAgentsPanel],
     personalAgentRules: [agentRulesPanel(ctx, "personal")],
-    agentAccess: [agentTokensPanel(ctx)],
+    agentAccess: [agentTokensPanel(ctx), inboxTokensPanel()],
     plugins: [pluginsPanel(ctx)],
     about: [aboutPanel],
     app: desktopApp ? [appSettingsPanel()] : [],

@@ -206,3 +206,73 @@ func TestSessionNoticesPerUser(t *testing.T) {
 		t.Errorf("bad seen: %d %s", r.code, r.raw)
 	}
 }
+
+// A turn that ended cleanly but asks the person something (sessions/
+// waiting.go): counted as waiting, with its questions and the decision
+// units it names; its own switch mutes the phone item.
+func TestSessionNoticesWaiting(t *testing.T) {
+	app, team := authDesktopApp(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	pinned := now
+	clock.SetReplay(&pinned)
+	t.Cleanup(func() { clock.SetReplay(nil) })
+	h := sessionCookie(app, "owner")
+	h["X-ARK-Project"] = team
+	r := mustOK(t, gpuCall(t, app, "POST", "/api/units", map[string]any{"type": "decision", "title": "Release 2.1.10?",
+		"status": "open"}, h), "create decision")
+	uid := r.body["unit"].(map[string]any)["uid"].(string)
+	root := filepath.Join(filepath.Dir(app.Root), "sessions")
+	at := clock.Format(now.Add(-time.Minute))
+	writeSession(t, root, "s_ownerwait1", map[string]any{"title": "WM-HOI", "actor": "owner",
+		"project": map[string]any{"id": team, "name": "Team"}, "status": "stopped", "exit_code": 0, "ended_at": at,
+		"turn_end": map[string]any{"at": at, "outcome": "waiting", "reason": "should I release 2.1.10?",
+			"questions": []any{"should I release 2.1.10?", "merge the duplicate folder?"},
+			"decisions": []any{uid, "D-9999"}}})
+	mgr, err := sessions.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.Sessions = mgr
+	read := func() map[string]any {
+		t.Helper()
+		return mustOK(t, gpuCall(t, app, "GET", sessionNoticesPath, nil, h), "notices").body
+	}
+	got := read()
+	items := got["items"].([]any)
+	if got["waiting"] != float64(1) || got["done"] != float64(0) || len(items) != 1 {
+		t.Fatalf("notices: %v", got)
+	}
+	item := items[0].(map[string]any)
+	ds := item["decisions"].([]any)
+	if item["outcome"] != "waiting" || len(item["questions"].([]any)) != 2 || len(ds) != 1 ||
+		ds[0].(map[string]any)["uid"] != uid || ds[0].(map[string]any)["open"] != true {
+		t.Fatalf("waiting item: %v", item)
+	}
+	if prefs := got["prefs"].(map[string]any); prefs["waiting"] != true {
+		t.Fatalf("prefs: %v", prefs)
+	}
+	// The phone: high priority, the first question.
+	f := readFeed(t, app, "", sessionCookie(app, "owner"))
+	found := false
+	for _, it := range f.Items {
+		if it.Kind == "session_waiting" {
+			found = it.Body == "等你回复：should I release 2.1.10?" && it.Title == "WM-HOI"
+		}
+	}
+	if !found {
+		t.Fatalf("feed: %+v", f.Items)
+	}
+	// Its own switch, per person.
+	mustOK(t, gpuCall(t, app, "POST", sessionNoticesPath, map[string]any{"prefs": map[string]any{"waiting": false}}, h), "prefs")
+	if k := kinds(readFeed(t, app, "", sessionCookie(app, "owner")).Items); k["session_waiting"] != 0 {
+		t.Fatalf("waiting switched off: %v", k)
+	}
+	if got := read(); got["prefs"].(map[string]any)["waiting"] != false || got["prefs"].(map[string]any)["done"] != true {
+		t.Fatalf("prefs after: %v", got["prefs"])
+	}
+	// Marked handled: gone.
+	mustOK(t, gpuCall(t, app, "POST", sessionNoticesPath, map[string]any{"seen": []any{"s_ownerwait1"}}, h), "seen")
+	if got := read(); got["waiting"] != float64(0) {
+		t.Fatalf("after seen: %v", got)
+	}
+}

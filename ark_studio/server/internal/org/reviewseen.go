@@ -12,9 +12,11 @@ package org
 //                   later, with the item's since at that time ("a:<uid>" an
 //                   assignment, store/assignments.go)
 //   item "x:a:<uid>" an assignment the person cleared from Needs you, with
-//                   its since then
-// The watermark does not cover assignments (they are read one by one), so
-// it leaves the "a:" and "x:a:" rows alone; ForgetAssignments drops them once
+//                   its since then ("c:<id>" / "x:c:<id>": a reply to the
+//                   person's comment, store/replies.go, read or cleared;
+//                   "m:<id>" / "x:m:<id>" the same for a mention)
+// The watermark does not cover assignments, replies or mentions (they are
+// read one by one), so it leaves the "a:", "c:", "m:" and "x:" rows alone; ForgetAssignments drops them once
 // the assignment is gone.
 // Opening the list moves the watermark and drops the item rows it covers,
 // so the table holds at most one row per open item per person.
@@ -65,6 +67,21 @@ func (m *Manager) ReviewSeen(ctx context.Context, username string) (map[string]s
 	return out, nil
 }
 
+// ReviewSeenTimes is when username marked each item of the project
+// (item -> seen_at): when a reply was read or an assignment cleared.
+func (m *Manager) ReviewSeenTimes(ctx context.Context, username, projectID string) (map[string]string, error) {
+	rows, err := m.rows(ctx, "SELECT item, seen_at FROM review_seen WHERE username=? AND project_id=? AND item<>?",
+		strings.ToLower(username), projectID, reviewSeenWatermark)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]string, len(rows))
+	for _, r := range rows {
+		out[r.Str("item")] = r.Str("seen_at")
+	}
+	return out, nil
+}
+
 // MarkReviewListSeen moves username's watermark of the project to at and
 // forgets the item marks it covers.
 func (m *Manager) MarkReviewListSeen(ctx context.Context, username, projectID, at string) error {
@@ -75,9 +92,10 @@ func (m *Manager) MarkReviewListSeen(ctx context.Context, username, projectID, a
 			"WHERE excluded.since >= review_seen.since", user, projectID, reviewSeenWatermark, at, at); err != nil {
 			return err
 		}
+		// Assignments, replies and mentions are read one by one: the watermark leaves their marks.
 		_, err := q.ExecContext(ctx, "DELETE FROM review_seen WHERE username=? AND project_id=? AND item<>? AND since<>'' AND since<? "+
-			"AND item NOT LIKE ? AND item NOT LIKE ? AND item NOT LIKE ?", user, projectID, reviewSeenWatermark, at, store.ClearedPrefix+"%", "a:%",
-			store.OpenedPrefix+"%")
+			"AND item NOT LIKE ? AND item NOT LIKE ? AND item NOT LIKE ? AND item NOT LIKE ? AND item NOT LIKE ?", user, projectID, reviewSeenWatermark, at,
+			store.ClearedPrefix+"%", "a:%", "c:%", "m:%", store.OpenedPrefix+"%")
 		return err
 	}, nil)
 }
@@ -102,11 +120,12 @@ func (m *Manager) MarkReviewItemsSeen(ctx context.Context, username, projectID s
 }
 
 // ForgetAssignments drops username's read and cleared marks of assignments
-// of the project that are not in keep (the assignments still open).
+// and replies ("a:", "c:") of the project that are not in keep (the ones
+// still open).
 func (m *Manager) ForgetAssignments(ctx context.Context, username, projectID string, keep map[string]bool) error {
 	user := strings.ToLower(username)
-	rows, err := m.rows(ctx, "SELECT item FROM review_seen WHERE username=? AND project_id=? AND (item LIKE ? OR item LIKE ?)",
-		user, projectID, store.ClearedPrefix+"%", "a:%")
+	rows, err := m.rows(ctx, "SELECT item FROM review_seen WHERE username=? AND project_id=? AND (item LIKE ? OR item LIKE ? OR item LIKE ? OR item LIKE ?)",
+		user, projectID, store.ClearedPrefix+"%", "a:%", "c:%", "m:%")
 	if err != nil {
 		return err
 	}

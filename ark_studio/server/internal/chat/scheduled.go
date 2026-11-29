@@ -32,6 +32,11 @@ type ScheduledRequest struct {
 	MaxWrites    int   // writes (or proposals)
 	MaxTokens    int64 // total tokens the provider reports (0: no cap)
 	Extra        []ExtraTool
+	// ExtraOnly offers only the Extra tools (no project tools), and System
+	// replaces the system prompt: a run that is not about one project, such
+	// as the Inbox triage (Go only, 2026-11-28).
+	ExtraOnly bool
+	System    string
 }
 
 // ScheduledResult is what a run did.
@@ -52,6 +57,9 @@ var scheduledReadTools = map[string]bool{"get_context": true, "search_units": tr
 var scheduledWriteTools = map[string]bool{"create_unit": true, "update_unit": true, "link_units": true}
 
 func (e *Env) scheduledSystemPrompt(req ScheduledRequest) string {
+	if req.System != "" {
+		return req.System + "\n\nTask:\n" + req.Prompt
+	}
 	lines := []string{
 		"You are the ARK Studio Assistant running the scheduled task \"" + req.Name + "\" on the ARK project " + e.ProjectName + ". Nobody is watching: work only from the task below and the tools.",
 		"Read the project with the read tools before you change anything. Do not invent UIDs, units or links.",
@@ -95,6 +103,9 @@ func (e *Env) ScheduledRun(req ScheduledRequest) (*ScheduledResult, error) {
 	extra := map[string]ExtraTool{}
 	var tools []any
 	for _, spec := range toolSpecs() {
+		if req.ExtraOnly {
+			break
+		}
 		name := pyjson.Str(spec.(*pyjson.Object).Value("function").(*pyjson.Object).Value("name"))
 		if scheduledReadTools[name] || scheduledWriteTools[name] {
 			tools = append(tools, spec)
@@ -195,8 +206,10 @@ func (e *Env) ScheduledRun(req ScheduledRequest) (*ScheduledResult, error) {
 func (e *Env) scheduledTool(req ScheduledRequest, res *ScheduledResult, extra map[string]ExtraTool, name string, args *pyjson.Object,
 	writes, refs *int, known map[string]bool) (*pyjson.Object, error) {
 	t, isExtra := extra[name]
-	isWrite := scheduledWriteTools[name] || (isExtra && t.Write)
+	isWrite := (scheduledWriteTools[name] && !req.ExtraOnly) || (isExtra && t.Write)
 	switch {
+	case scheduledReadTools[name] && req.ExtraOnly:
+		return pyjson.NewObject("error", "Unknown tool: "+name), nil
 	case scheduledReadTools[name]:
 		res.Reads++
 		out, _, err := e.executeTool(name, args)

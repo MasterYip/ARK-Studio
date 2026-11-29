@@ -72,6 +72,7 @@ test("API/auth routes bypass shell caches; redirected login HTML is never stored
   assert.equal(await w.request("./api/bootstrap"), undefined);
   assert.equal(await w.request("./login", "document", "navigate"), undefined);
   assert.equal(await w.request("./logout", "document", "navigate"), undefined);
+  assert.equal(await w.request("/__ark_desktop/claim?t=1.n.s&next=%2F", "document", "navigate"), undefined);
   assert.equal(w.calls, 0);
   const login = new Response('<input name="csrf" value="secret">', { headers: { "Content-Type": "text/html" } });
   Object.defineProperty(login, "redirected", { value: true });

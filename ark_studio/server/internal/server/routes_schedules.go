@@ -283,6 +283,13 @@ func (a *App) executeSchedule(ctx context.Context, p *project.Project, t schedul
 	if perm != "admin" {
 		return nil, fmt.Errorf("%s is no longer an admin of this project; an admin must save the task again", t.Owner)
 	}
+	if t.Template == schedules.InboxTemplate { // the owner's Inbox, not this project (inbox_triage.go)
+		userID, err := a.Org.UserIDFor(ctx, t.Owner)
+		if err != nil || userID == "" {
+			return nil, fmt.Errorf("the account %s is not available", t.Owner)
+		}
+		return a.triageInbox(ctx, userID, nil, t.Prompt)
+	}
 	summary, err := p.Summary()
 	if err != nil {
 		return nil, err
@@ -379,7 +386,7 @@ func scheduleTools(ctx context.Context, st *store.Store, actor string, who store
 	}
 	str := pyjson.NewObject("type", "string")
 	return []chat.ExtraTool{
-		{Name: "branch_status", Spec: spec("branch_status", "List the project's lines of work (line tags such as branch:<name>; the tag namespace is prefix): size, open units, waiting items, last activity, status (active, quiet, stalled, done) and their topic.", pyjson.NewObject()),
+		{Name: "branch_status", Spec: spec("branch_status", "List the project's lines of work (line tags such as branch:<name>; the tag namespace is prefix): size, open units, waiting items, last activity, status (active, quiet, stalled, done) and their topic. open, pending, last_activity and status cover the line and every line below it (a parent is done only when its whole subtree is); own_open, own_pending, own_last_activity and own_status are the line's own units.", pyjson.NewObject()),
 			Run: func(*pyjson.Object) (*pyjson.Object, error) { return st.Branches(ctx) }},
 		{Name: "suggest_line_tags", Spec: spec("suggest_line_tags", "Line tags proposed for units without one, from part_of links: inherit (the nearest tagged ancestor's tags) and new_lines (an untagged goal with several units below it). Read only.", pyjson.NewObject()),
 			Run: func(*pyjson.Object) (*pyjson.Object, error) {

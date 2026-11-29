@@ -1,10 +1,9 @@
-import { h, clear, statusColor, impDot, tagChip, fmtDate, relativeTime, dueState, avatarFor } from "../dom.js";
+import { h, clear, statusColor, impDot, fmtDate, relativeTime, dueState } from "../dom.js";
 import { t, statusLabel, getLang } from "../i18n.js";
 import { icon } from "../icons.js";
 import { GanttView, ganttControls } from "../gantt.js";
 import { viewToggle, openLinkModal, openDispatchModal, typeLegend, openModal, confirmDialog, canRunWithAgent } from "../components.js";
 import { gpuRegistrationNote, openSetupResources } from "../gpu-note.js";
-import { sortUnits } from "./ideas.js";
 import { renderSessionWorkspace } from "../session-workspace.js";
 import { shellActive } from "../workbench.js";
 import { sessionStream } from "../session-stream.js";
@@ -15,7 +14,7 @@ import { gpuOwnership, occupiedView, loadOccupiedOnly, saveOccupiedOnly } from "
 import { resourcesGraphPanel } from "../resources-view.js";
 import { openServer, connectionStore } from "../resource-open.js";
 import { advancedEnabled } from "../advanced.js";
-import { modelOptions, modelEfforts } from "../session-model.js";
+import { modelOptions, modelEfforts, sessionLaunchBlock } from "../session-model.js";
 import {
   launchProviders, disabledProviders, providerCapabilities, modelChoices, defaultEffort, effortChoices, accessChoices, agentChoices,
   loadLaunchDefaults, saveLaunchDefaults, initialChoice, taskOptions, parseTaskValue, contextTask, autoTitle,
@@ -26,6 +25,11 @@ import { libraryEntries, effectivePins, entryTitle } from "../prompt-library-mod
 import { sessionStartText, promptLang } from "../starter-prompts.js";
 import { assigneeChip } from "../assignee.js";
 import { supportDeck } from "../support-panel.js";
+import { messageBoard } from "../board-ui.js";
+import { appendFolded } from "../show-more.js";
+import { homeIsBoard } from "../home-flags.js";
+import { lineLabel } from "../needs-model.js";
+import { TASK_COLUMNS, DONE_RECENT_DAYS, childrenIndex, latestNote, taskBoard, taskLanes, taskProgress, unitLine } from "../board-model.js";
 
 const COLUMNS = ["inbox", "open", "active", "review", "blocked", "done"];
 const SESSION_ACTIVE = ["starting", "running", "idle", "stopping"];
@@ -452,12 +456,18 @@ export async function dispatchTaskSession(ctx, unit) {
   }
   const uid = unit.uid || unit.id;
   try {
-    const [data, presets, worktreeData, user] = await Promise.all([
+    const [data, presetData, worktreeData, user] = await Promise.all([
       api.dispatch(uid),
-      api.sessionPresets().then((value) => value.presets || []).catch(() => []),
+      api.sessionPresets().catch(() => ({})),
       api.worktrees().catch(() => null),
       launchUser(),
     ]);
+    const presets = presetData.presets || [];
+    const block = launchBlockFor(ctx, presetData.launch);
+    if (block) {
+      ctx.toast(block.message, "err");
+      return;
+    }
     const { providers, modelsFor, effortsFor } = launchCatalog(presets);
     const real = providers.filter((preset) => !preset.demo && preset.id !== "shell");
     if (!real.length) {
@@ -504,6 +514,7 @@ export async function openLaunchSession(ctx, prefill = {}) {
   let effective = null;
   let user = "";
   let promptsData = null;
+  let launchState = null;
   try {
     const [presetData, worktreeResult, effectiveData, who, library] = await Promise.all([
       api.sessionPresets(),
@@ -514,6 +525,7 @@ export async function openLaunchSession(ctx, prefill = {}) {
     ]);
     promptsData = library;
     presets = presetData.presets || [];
+    launchState = presetData.launch || null;
     worktreeData = worktreeResult;
     effective = effectiveData;
     user = who;
@@ -794,7 +806,10 @@ export async function openLaunchSession(ctx, prefill = {}) {
       agentField,
       extraField));
 
+  const block = launchBlockFor(ctx, launchState);
   const body = h("div", { class: "launch-form" },
+    block ? h("div", { class: "full launch-inline-notice", "data-launch-blocked": block.code }, icon("shield", "sm"),
+      h("span", null, block.message)) : null,
     setupNote
       ? h("div", { class: "full launch-inline-notice", "data-launch-personal": "" }, icon("alert", "sm"),
         h("span", null, setupNote),
@@ -822,6 +837,7 @@ export async function openLaunchSession(ctx, prefill = {}) {
   const launchAction = {
     label: t("tasks.launch_start"),
     primary: true,
+    disabled: Boolean(block),
     onClick: async () => {
       const platform = platformSelect.value;
       const model = chosenModel();
@@ -889,67 +905,164 @@ export async function openLaunchSession(ctx, prefill = {}) {
       launchAction,
     ],
   });
+  if (block && launchAction._btn) launchAction._btn.title = block.message;
 }
 
+// Whether this person may start sessions here (session-model.js).
+function launchBlockFor(ctx, launch) {
+  return sessionLaunchBlock({ permission: ctx.S.session?.project_permission, local: Boolean(ctx.S.session?.local), launch },
+    { t });
+}
+
+// Execute › Board: the message board of the project (what waits for you),
+// then the tasks in five columns (or one lane per research line) with
+// counts, each card showing its progress, line and latest update.
+// Pure parts: board-model.js (taskBoard, taskLanes, taskProgress).
+const LANES_KEY = "ark.boardLanes";
+const COLUMN_STATUS = { todo: "open", active: "active", review: "review", blocked: "blocked", done: "done" };
+
+const TASK_FOLD_AT = 12; // cards per column before "Show more" (columns grow with the page)
+
+/** A column body that grows with the page, long ones folded (no inner scroll). */
+function foldedBody(cls, nodes, key, tail = null) {
+  const body = h("div", { class: cls });
+  appendFolded(body, nodes, { limit: TASK_FOLD_AT, key });
+  if (tail) body.append(tail);
+  return body;
+}
+
+function columnLabel(id) { return id === "todo" ? t("board.col.todo") : statusLabel(id); }
+
 function boardView(ctx, S, tasks) {
-  const board = h("div", { class: "board" });
-  for (const status of COLUMNS) {
-    const items = sortUnits(tasks.filter((u) => u.status === status), "importance");
-    const col = h("div", { class: "board-col", dataset: { status } });
-    const head = h("div", { class: "board-head" },
-      h("span", { class: "dot", style: { background: statusColor(status) } }),
-      h("span", { class: "t" }, statusLabel(status)),
-      h("span", { class: "n" }, items.length));
-    const body = h("div", { class: "board-body" });
-    if (!items.length) body.appendChild(h("div", { class: "task-empty" }, t("tasks.empty")));
-    for (const unit of items) body.appendChild(taskCard(ctx, unit));
-    col.append(head, body);
-    col.addEventListener("dragover", (e) => { e.preventDefault(); col.classList.add("drag-over"); });
-    col.addEventListener("dragleave", () => col.classList.remove("drag-over"));
-    col.addEventListener("drop", async (e) => {
-      e.preventDefault(); col.classList.remove("drag-over");
-      const uid = e.dataTransfer.getData("text/plain");
-      if (!uid) return;
-      const unit = tasks.find((x) => x.uid === uid);
-      if (!unit || unit.status === status) return;
-      try {
-        await ctx.moveTask(unit, status);
-      } catch (err) { ctx.toast(err.message, "err"); }
-    });
-    board.appendChild(col);
-  }
+  const project = S.project?.id || "";
+  let lanesOn = false;
+  try { lanesOn = localStorage.getItem(LANES_KEY) === "1"; } catch { /* storage unavailable */ }
+  const page = h("div", { class: "board-page" });
+  // With Home as the message center (home-flags.js) the messages live on
+  // Home; the Board keeps the task columns.
+  const messages = homeIsBoard() ? null : h("details", { class: "board-fold mb-fold", open: true },
+    h("summary", null, icon("overview", "sm"), h("span", null, t("mb.title")), h("span", { class: "muted board-fold-hint" }, t("mb.hint"))),
+    messageBoard(ctx, { project, title: t("mb.title_project") }));
+  const taskHost = h("div", { class: "board-tasks" });
+  const paintTasks = () => {
+    clear(taskHost);
+    const model = taskBoard(tasks);
+    const kids = childrenIndex(S.units || []);
+    const total = Math.max(1, model.total);
+    taskHost.append(
+      h("div", { class: "board-summary" },
+        h("div", { class: "board-summary-head" },
+          h("span", { class: "board-summary-title" }, icon("tasks", "sm"), t("board.tasks"), h("b", null, String(model.total))),
+          h("span", { class: "board-summary-done" }, t("board.done_share", { n: model.byStatus.done, pct: Math.round((model.byStatus.done / total) * 100) })),
+          h("div", { class: "segmented board-mode", role: "group", "aria-label": t("board.layout") },
+            ...[["status", false], ["line", true]].map(([id, on]) => h("button", {
+              class: `seg-btn${lanesOn === on ? " on" : ""}`, type: "button", "aria-pressed": String(lanesOn === on),
+              onclick: () => { lanesOn = on; try { localStorage.setItem(LANES_KEY, on ? "1" : "0"); } catch { /* ignore */ } paintTasks(); },
+            }, t(`board.layout.${id}`))))),
+        h("div", { class: "board-bar", role: "img", "aria-label": TASK_COLUMNS.map((c) => `${columnLabel(c.id)} ${model.byStatus[c.id]}`).join(", ") },
+          TASK_COLUMNS.map((c) => model.byStatus[c.id] ? h("span", {
+            class: `board-bar-seg col-${c.id}`, style: { flexGrow: String(model.byStatus[c.id]) },
+            title: `${columnLabel(c.id)} ${model.byStatus[c.id]}`,
+          }, String(model.byStatus[c.id])) : null)),
+        h("div", { class: "board-legend" }, TASK_COLUMNS.map((c) => h("span", { class: `board-legend-item col-${c.id}` },
+          h("i"), columnLabel(c.id), h("b", null, String(model.byStatus[c.id])))))),
+      lanesOn ? lanesView(ctx, model, kids, tasks) : columnsView(ctx, model, kids, tasks));
+  };
+  paintTasks();
   // Workspace support: live sessions and agents, hosts, library and
   // deadlines (support-panel.js, GET /api/project/support).
   const meta = h("span", { class: "task-support-meta" }, t("support.loading"));
-  const support = h("details", { class: "task-support", open: true },
+  const support = h("details", { class: "task-support", open: false },
     h("summary", null,
       h("span", null, icon("layers", "sm"), ` ${t("tasks.support.title")}`),
       meta),
     supportDeck(ctx, { onMeta: (text) => { meta.textContent = text; } }));
-  return h("div", null, board, support);
+  page.append(...[messages, taskHost, support].filter(Boolean));
+  return page;
 }
 
-function taskCard(ctx, unit) {
+function dropTarget(ctx, el, status, tasks) {
+  el.addEventListener("dragover", (e) => { e.preventDefault(); el.classList.add("drag-over"); });
+  el.addEventListener("dragleave", () => el.classList.remove("drag-over"));
+  el.addEventListener("drop", async (e) => {
+    e.preventDefault(); el.classList.remove("drag-over");
+    const uid = e.dataTransfer.getData("text/plain");
+    const unit = uid && tasks.find((x) => x.uid === uid);
+    if (!unit || unit.status === status) return;
+    try { await ctx.moveTask(unit, status); } catch (err) { ctx.toast(err.message, "err"); }
+  });
+}
+
+function columnsView(ctx, model, kids, tasks) {
+  const board = h("div", { class: "board board-v2" });
+  for (const col of model.columns) {
+    const el = h("div", { class: `board-col col-${col.id}`, dataset: { status: COLUMN_STATUS[col.id] } },
+      h("div", { class: "board-head" },
+        h("span", { class: "dot", style: { background: statusColor(COLUMN_STATUS[col.id]) } }),
+        h("span", { class: "t" }, columnLabel(col.id)),
+        h("span", { class: "n" }, col.count)),
+      foldedBody("board-body", col.items.length ? col.items.map((u) => taskCard(ctx, u, kids)) : [h("div", { class: "task-empty" }, t("tasks.empty"))],
+        `col|${col.id}`, col.id === "done" && model.hiddenDone ? h("div", { class: "board-older muted" }, t("board.done_older", { n: model.hiddenDone, days: DONE_RECENT_DAYS })) : null));
+    dropTarget(ctx, el, COLUMN_STATUS[col.id], tasks);
+    board.appendChild(el);
+  }
+  return board;
+}
+
+function lanesView(ctx, model, kids, tasks) {
+  const lanes = taskLanes(model);
+  const grid = h("div", { class: "board-lanes" },
+    h("div", { class: "board-lane-row board-lane-heads" }, h("div", { class: "board-lane-name" }),
+      model.columns.map((c) => h("div", { class: `board-lane-colhead col-${c.id}` },
+        h("span", { class: "dot", style: { background: statusColor(COLUMN_STATUS[c.id]) } }), columnLabel(c.id), h("b", null, String(c.count))))));
+  if (!lanes.length) grid.appendChild(h("div", { class: "task-empty" }, t("tasks.empty_all")));
+  for (const lane of lanes) {
+    const pct = lane.total ? Math.round((lane.done / lane.total) * 100) : 0;
+    grid.appendChild(h("div", { class: "board-lane-row", dataset: { line: lane.line } },
+      h("div", { class: "board-lane-name" },
+        h("span", { class: "board-lane-title", title: lane.line || t("mb.no_line") }, icon("git", "sm"), lane.line ? lineLabel(lane.line) : t("mb.no_line")),
+        h("span", { class: "board-lane-stat" }, t("board.lane_done", { done: lane.done, total: lane.total })),
+        h("span", { class: "board-progress" }, h("i", { style: { width: `${pct}%` } }))),
+      lane.columns.map((c) => {
+        const cell = h("div", { class: `board-lane-cell col-${c.id}`, dataset: { status: COLUMN_STATUS[c.id] } });
+        appendFolded(cell, c.items.map((u) => taskCard(ctx, u, kids, { compact: true })), { limit: 4, key: `lane|${lane.line}|${c.id}` });
+        dropTarget(ctx, cell, COLUMN_STATUS[c.id], tasks);
+        return cell;
+      })));
+  }
+  return grid;
+}
+
+function taskCard(ctx, unit, kids = new Map(), { compact = false } = {}) {
   const due = dueState(unit);
+  const progress = taskProgress(unit, kids);
+  const line = unitLine(unit);
+  const note = latestNote(unit);
   const card = h("article", {
-    class: "task-card", draggable: "true",
-    dataset: { uid: unit.uid, unitRef: unit.uid },
+    class: `task-card task-card-v2${compact ? " compact" : ""}`, draggable: "true",
+    dataset: { uid: unit.uid, unitRef: unit.uid, status: unit.status },
+    tabindex: "0",
     onclick: (e) => { if (!e.target.closest("button")) ctx.openUnit(unit.uid); },
+    onkeydown: (e) => { if (e.key === "Enter" && e.target === e.currentTarget) ctx.openUnit(unit.uid); },
     ondragstart: (e) => { e.dataTransfer.setData("text/plain", unit.uid); e.dataTransfer.effectAllowed = "move"; card.classList.add("dragging"); },
     ondragend: () => card.classList.remove("dragging"),
   },
-    h("div", { class: "row", style: { justifyContent: "space-between", gap: "4px" } },
+    h("div", { class: "task-card-top" },
       h("span", { class: "uid" }, unit.uid),
-      h("span", { class: "row tight" }, assigneeChip(unit), impDot(unit.importance))),
+      line && !compact ? h("span", { class: "task-line", title: lineLabel(line) }, icon("git", "sm"), lineLabel(line).split(" › ").pop()) : null,
+      h("span", { class: "row tight task-card-who" }, assigneeChip(unit), impDot(unit.importance))),
     h("div", { class: "t" }, unit.title),
+    h("div", { class: `task-progress mode-${progress.mode}`, title: progress.mode === "children"
+      ? t("board.progress_children", { done: progress.done, total: progress.total })
+      : t("board.progress_steps", { step: statusLabel(unit.status) }) },
+    h("span", { class: "board-progress" }, h("i", { style: { width: `${Math.round(progress.ratio * 100)}%` } })),
+    progress.mode === "children" ? h("span", { class: "task-progress-text" }, `${progress.done}/${progress.total}`) : null),
+    !compact && note ? h("div", { class: "task-note", title: note }, note) : null,
     h("div", { class: "m" },
+      unit.updated_at ? h("span", { class: "task-updated", title: fmtDate(unit.updated_at) }, icon("clock", "sm"), " ", relativeTime(unit.updated_at)) : null,
       unit.end_at ? h("span", { class: due === "overdue" ? "overdue" : "" }, icon("calendar", "sm"), " ", fmtDate(unit.end_at)) : null,
-      unit.out_count + unit.in_count ? h("span", null, icon("link", "sm"), " ", unit.out_count + unit.in_count) : null,
-      h("span", { class: "right" }, unit.assignees?.length ? h("span", { class: "assignees" }, unit.assignees.map((a) => avatarFor(a))) : h("span", { class: "muted" }, t("common.unassigned")))),
-    (unit.tags || []).filter((tag) => /^(phase|risk|gate|gpu|task):/.test(tag)).slice(0, 2).length
-      ? h("div", { class: "tags" }, (unit.tags || []).filter((tag) => /^(phase|risk|gate|gpu|task):/.test(tag)).slice(0, 2).map((tag) => tagChip(tag)))
-      : null,
-    canRunWithAgent(unit) ? h("div", { class: "row", style: { marginTop: "6px" } },
+      unit.comments_open ? h("span", { class: "task-open-comments", title: t("comments.open_count", { n: unit.comments_open }) }, icon("message", "sm"), " ", unit.comments_open) : null),
+    !compact && canRunWithAgent(unit) ? h("div", { class: "row", style: { marginTop: "6px" } },
       h("button", { class: "btn sm ghost", "data-run-with-agent": "", onclick: (e) => { e.stopPropagation(); (ctx.dispatchTaskSession ? ctx.dispatchTaskSession(unit) : openDispatchModal(ctx, unit)); } }, t("tasks.dispatch"))) : null);
   return card;
 }

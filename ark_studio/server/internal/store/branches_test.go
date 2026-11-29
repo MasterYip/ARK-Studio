@@ -149,6 +149,63 @@ func TestBranchesStalledAndDone(t *testing.T) {
 	}
 }
 
+// A line's status covers its sub-lines: a parent whose own units are closed
+// is not done while a sub-line has open work, it is stalled when a sub-line
+// is, and its last activity is the newest in the subtree.  Sub-lines keep
+// their own status; own_* keep the line's own numbers.
+func TestBranchesRollUp(t *testing.T) {
+	st := reviewStore(t)
+	start := time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
+	pinClock(t, start)
+	mkUnit(t, st, pyjson.NewObject("type", "task", "title", "Parent", "status", "done", "tags", []any{"branch:wm"}), "user")
+	mkUnit(t, st, pyjson.NewObject("type", "task", "title", "Closed tree", "status", "done", "tags", []any{"branch:old"}), "user")
+	mkUnit(t, st, pyjson.NewObject("type", "task", "title", "Closed leaf", "status", "done", "tags", []any{"branch:old/leaf"}), "user")
+	mkUnit(t, st, pyjson.NewObject("type", "task", "title", "Stall root", "status", "active", "tags", []any{"branch:s"}), "user")
+	mkUnit(t, st, pyjson.NewObject("type", "task", "title", "Waiting", "status", "review", "tags", []any{"branch:s/wait"}), "user")
+	pinClock(t, start.Add(time.Hour))
+	mkUnit(t, st, pyjson.NewObject("type", "task", "title", "Open child", "status", "active", "tags", []any{"branch:wm/gcrl"}), "user")
+	pinClock(t, start.Add(2*time.Hour))
+	// Carries both the parent and a sub-line tag: counted once in the subtree.
+	mkUnit(t, st, pyjson.NewObject("type", "task", "title", "Done child", "status", "done", "tags", []any{"branch:wm/plan", "branch:wm"}), "user")
+	pinClock(t, start.Add(3*time.Hour))
+	data := listBranches(t, st)
+	wm, gcrl, plan := branchByName(t, data, "wm"), branchByName(t, data, "wm/gcrl"), branchByName(t, data, "wm/plan")
+	if wm.Value("status") != "active" || wm.Value("own_status") != "done" || wm.Value("open") != int64(1) || wm.Value("own_open") != int64(0) {
+		t.Fatalf("parent with an open sub-line: %v", wm)
+	}
+	if wm.Value("units") != int64(2) || wm.Value("subtree_units") != int64(3) {
+		t.Fatalf("parent sizes: %v", wm)
+	}
+	if gcrl.Value("status") != "active" || plan.Value("status") != "done" || plan.Value("own_status") != "done" {
+		t.Fatalf("sub-lines keep their own status: %v / %v", gcrl, plan)
+	}
+	wmLast, _ := wm.Value("last_activity").(string)
+	gcrlLast, _ := gcrl.Value("last_activity").(string)
+	if wmLast == "" || wmLast < gcrlLast || wmLast != plan.Value("last_activity") {
+		t.Fatalf("parent last activity %q, gcrl %q, plan %v", wmLast, gcrlLast, plan.Value("last_activity"))
+	}
+	if own, _ := wm.Value("own_last_activity").(string); own == "" || own > wmLast {
+		t.Fatalf("own last activity %q vs %q", own, wmLast)
+	}
+	if b := branchByName(t, data, "old"); b.Value("status") != "done" || b.Value("open") != int64(0) {
+		t.Fatalf("closed subtree: %v", b)
+	}
+	// Four days on, with fresh work on another sub-line: the waiting
+	// sub-line is stalled, and so is its parent.
+	pinClock(t, start.Add(4*24*time.Hour))
+	mkUnit(t, st, pyjson.NewObject("type", "task", "title", "Fresh", "status", "active", "tags", []any{"branch:s/fresh"}), "user")
+	data = listBranches(t, st)
+	if b := branchByName(t, data, "s/wait"); b.Value("status") != "stalled" {
+		t.Fatalf("waiting sub-line: %v", b)
+	}
+	if b := branchByName(t, data, "s/fresh"); b.Value("status") != "active" {
+		t.Fatalf("fresh sub-line: %v", b)
+	}
+	if b := branchByName(t, data, "s"); b.Value("status") != "stalled" || b.Value("stalled") != true || b.Value("own_status") != "active" || b.Value("pending") != int64(1) || b.Value("own_pending") != int64(0) {
+		t.Fatalf("parent of a stalled sub-line: %v", b)
+	}
+}
+
 // A stored topic whose rule is exactly the line's tag shows the line; the
 // virtual topic page lists the tagged units.
 func TestBranchTopicMapping(t *testing.T) {
@@ -450,4 +507,65 @@ func lineTopicUID(line *pyjson.Object) string {
 		return pyjson.Str(tp.Value("uid"))
 	}
 	return ""
+}
+
+// The combined page of several lines (a multi-selection in the Topics
+// view): the union of their units with the lines below them, the links
+// between those units, and one line still gives BranchTopic's page.
+func TestBranchTopicsUnion(t *testing.T) {
+	st := reviewStore(t)
+	ctx := context.Background()
+	hoi := mkUnit(t, st, pyjson.NewObject("type", "task", "title", "HOI", "tags", []any{"branch:hoi"}), "user")
+	pilot := mkUnit(t, st, pyjson.NewObject("type", "task", "title", "Pilot", "tags", []any{"branch:hoi/pilot"}, "links", partOf(hoi)), "user")
+	robot := mkUnit(t, st, pyjson.NewObject("type", "task", "title", "Robot", "tags", []any{"branch:robot"}), "user")
+	// A merge: a unit on both lines, linked to each side.
+	merge := mkUnit(t, st, pyjson.NewObject("type", "decision", "title", "Merge", "tags", []any{"branch:robot", "branch:hoi/pilot"},
+		"links", []any{pyjson.NewObject("target", pilot, "relation", "derived_from"), pyjson.NewObject("target", robot, "relation", "derived_from")}), "user")
+	other := mkUnit(t, st, pyjson.NewObject("type", "task", "title", "Other", "tags", []any{"branch:other"}, "links", partOf(robot)), "user")
+
+	uids := func(page *pyjson.Object) []string {
+		var out []string
+		for _, m := range page.Value("members").([]*pyjson.Object) {
+			out = append(out, pyjson.Str(m.Value("uid")))
+		}
+		return out
+	}
+	page, err := st.BranchTopics(ctx, []string{"hoi", "robot", "hoi"}, false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := uids(page); !reflect.DeepEqual(got, []string{hoi, pilot, robot, merge}) {
+		t.Fatalf("union with sub-lines: %v (other %s stays out)", got, other)
+	}
+	// part_of pilot->hoi, merge->pilot, merge->robot; other->robot is not shown.
+	if edges := page.Value("edges").([]*pyjson.Object); len(edges) != 3 {
+		t.Fatalf("links between the lines: %v", edges)
+	}
+	topic := page.Value("topic").(*pyjson.Object)
+	if topic.Value("uid") != "branch:hoi branch:robot" || topic.Value("title") != "hoi + robot" || topic.Value("virtual") != true ||
+		topic.Value("branch") != "" || !reflect.DeepEqual(topic.Value("branches"), []any{"hoi", "robot"}) {
+		t.Fatalf("combined topic: %v", topic)
+	}
+	// Only the lines themselves: hoi/pilot drops out, merge stays through robot.
+	page, err = st.BranchTopics(ctx, []string{"hoi", "robot"}, false, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := uids(page); !reflect.DeepEqual(got, []string{hoi, robot, merge}) {
+		t.Fatalf("exact union: %v", got)
+	}
+	// One line: the single page.
+	one, err := st.BranchTopics(ctx, []string{"robot"}, false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if one.Value("topic").(*pyjson.Object).Value("uid") != "branch:robot" || one.Value("topic").(*pyjson.Object).Value("branch") != "robot" {
+		t.Fatalf("one line: %v", one.Value("topic"))
+	}
+	if _, err := st.BranchTopics(ctx, []string{"hoi", "bad tag"}, false, false); err == nil {
+		t.Fatal("a bad name among several is refused")
+	}
+	if _, err := st.BranchTopics(ctx, nil, false, false); err == nil {
+		t.Fatal("no line")
+	}
 }

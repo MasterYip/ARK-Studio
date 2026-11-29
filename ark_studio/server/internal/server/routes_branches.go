@@ -18,7 +18,9 @@ package server
 //                                       line and the lines below it (write
 //                                       access; units limits it, for undo)
 //   GET /api/project/branch-topic       a line as a topic page that is not
-//       ?name=<name>[&full=1]           stored (the Topic payload)
+//       ?name=<name>[&full=1]           stored (the Topic payload); name
+//                                       repeated: the lines' combined page
+//                                       (store.BranchTopics)
 //
 // Read access.  Answers are kept per project revision (store/branches.go).
 
@@ -108,11 +110,17 @@ func (c *reqCtx) branchTopicGet() error {
 	if err != nil {
 		return err
 	}
-	name := c.query.First("name", "")
-	if strings.TrimSpace(name) == "" {
+	// A line name may hold a comma, so several lines repeat "name".
+	var names []string
+	for _, name := range c.query["name"] {
+		if strings.TrimSpace(name) != "" {
+			names = append(names, name)
+		}
+	}
+	if len(names) == 0 {
 		return apiErr(400, "name is required", "")
 	}
-	out, err := p.Store.BranchTopic(c.ctx, name, c.qTrue("full"), c.qTrue("exact"))
+	out, err := p.Store.BranchTopics(c.ctx, names, c.qTrue("full"), c.qTrue("exact"))
 	if err != nil {
 		return err
 	}

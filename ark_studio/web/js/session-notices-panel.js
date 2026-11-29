@@ -1,5 +1,6 @@
 // Settings › Personal › Session alerts: the person's switches for "a session
-// finished" and "a session stopped with an error" (saved on the server per
+// finished", "a session stopped with an error" and "a session waits on your
+// answer" (saved on the server per
 // person, so the web page, the desktop app and the phone app follow them),
 // and the browser's permission for system notifications.
 import { h, clear } from "./dom.js";
@@ -63,5 +64,6 @@ export function sessionNoticesPanel(ctx) {
     h("p", { class: "muted small" }, t("settings.notify.lead")),
     toggle("done"),
     toggle("error"),
+    toggle("waiting"),
     browserLine);
 }

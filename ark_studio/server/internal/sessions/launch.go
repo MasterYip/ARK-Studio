@@ -289,7 +289,7 @@ func (m *Manager) Start(h *Hooks, body *pyjson.Object, baseURL, actor string) (*
 		}
 	}
 	projectRef := pyjson.NewObject("id", project.Value("id"), "name", project.Value("name"), "path", project.Value("path"))
-	readToken := rnd.URLSafe("sessions", 24)
+	readToken := newReadToken()
 	apiBase := "/api/task-agent/v1"
 	if baseURL != "" {
 		apiBase = strings.TrimRight(baseURL, "/") + "/api/task-agent/v1"
@@ -349,7 +349,7 @@ func (m *Manager) Start(h *Hooks, body *pyjson.Object, baseURL, actor string) (*
 		"status", "starting", "cwd", cwdLabel, "worktree", wtCopy, "allow_shared_worktree", allow,
 		"created_at", now, "started_at", nil, "last_activity_at", now, "ended_at", nil, "exit_code", nil,
 		"pid", nil, "error", "", "notice", "", "project", projectRef,
-		"followup", pyjson.Truthy(preset.Value("followup")), "prompt", prompt, "read_token", readToken,
+		"followup", pyjson.Truthy(preset.Value("followup")), "prompt", prompt, "read_token", readToken, "read_token_issued_at", now,
 		"api", apiObject(apiBase),
 		"read_env", pyjson.NewObject("ARK_PROJECT_PATH", projectRef.Value("path"), "ARK_TASK_PROJECT", projectRef.Value("path"),
 			"ARK_TASK_CONTEXT", "workspace/ark-context.json", "ARK_READ_TOKEN", "read-only session token",
@@ -462,8 +462,10 @@ func (m *Manager) failSpawn(s *Session, message string) {
 	m.mu.Lock()
 	s.Meta.Set("status", "errored").Set("error", message).Set("ended_at", NowISO())
 	setTurnEndLocked(s, "error", message)
+	revokeReadTokenLocked(s)
 	m.saveLocked(s)
 	m.mu.Unlock()
+	m.notify(s, "finish") // revokes the run's agent token if one was issued
 }
 
 // spawn is SessionManager._spawn.
@@ -637,7 +639,14 @@ func (m *Manager) spawn(h *Hooks, s *Session, preset *pyjson.Object, prompt, cwd
 	m.mu.Unlock()
 	selected := ""
 	if h != nil && h.LinuxAccount != nil {
-		selected = pytext.Strip(h.LinuxAccount(actor))
+		account, err := h.LinuxAccount(actor)
+		if err != nil {
+			se := serr(err.Error(), 409, "LINUX_ACCOUNT_UNAVAILABLE")
+			errors.As(err, &se)
+			m.failSpawn(s, se.Message)
+			return se
+		}
+		selected = pytext.Strip(account)
 	}
 	if previous != "" && selected != previous {
 		msg := "the assigned Linux account '" + previous + "' is no longer selected or assigned; relaunch after an admin reassigns it"
@@ -1073,14 +1082,16 @@ func (m *Manager) contract(sessionID string, preset, project *pyjson.Object, tas
 			"Do not choose a GPU with `nvidia-smi` and do not SSH to a GPU host yourself.",
 			"Describe the job and let the queue allocate it:",
 			"```http",
-			"POST /api/task-agent/v1/gpu/jobs",
-			"X-ARK-Read-Token: $ARK_READ_TOKEN",
+			"POST $ARK_URL/api/agent/v1/gpu/jobs",
+			"Authorization: Bearer $ARK_AGENT_TOKEN",
+			"X-ARK-Project: $ARK_PROJECT",
 			"Content-Type: application/json",
 			"```",
-			"Example body: `{\"job\":\"train\",\"project\":\"ark\",\"gpu_count\":1,`",
+			"The read token cannot submit or cancel GPU jobs; use the write token above.",
+			"Example body: `{\"job\":\"train\",\"session\":\"$ARK_SESSION_ID\",\"gpu_count\":1,`",
 			"`\"min_free_memory_mb\":12000,\"command\":\"python train.py\",`",
 			"`\"work_dir\":\"/absolute/path/on/the/gpu/host\"}`.",
-			"Poll `GET /api/task-agent/v1/gpu/jobs/<id>` and read its logs.",
+			"Poll `GET /api/agent/v1/gpu/jobs/<id>` (or `/api/task-agent/v1/gpu/jobs/<id>` with the read token) and read its logs.",
 			"The queue handles GPU selection, path mapping, environment setup and SSH launch.\n")
 	}
 	if hasWorktree {

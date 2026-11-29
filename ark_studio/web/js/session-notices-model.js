@@ -4,33 +4,50 @@
 // so tests/js/session_notices.test.mjs covers it; the runtime is
 // session-notices.js.
 //
-// A notice is {id, title, outcome: "done" | "error", at, reason}: the main
-// conversation's turn ended cleanly (the agent waits for the person) or
-// failed.  It stays until the person opens the session.
+// A notice is {id, title, outcome: "done" | "waiting" | "error", at, reason,
+// questions, decisions}: the main conversation's turn ended cleanly (the
+// agent waits for the person), ended cleanly but its last message asks the
+// person something (questions: up to 5 lines, decisions: [{uid, title,
+// open}] the decision units it names; server sessions/waiting.go), or
+// failed.  Done and error notices stay until the person opens the session;
+// a waiting one stays until they answer (a new turn) or mark it handled.
+
+const OUTCOMES = new Set(["done", "waiting", "error"]);
 
 /** The notices of a reply, cleaned: known outcomes and ids only. */
 export function noticeItems(data) {
   const items = Array.isArray(data?.items) ? data.items : [];
-  return items.filter((item) => item && typeof item.id === "string" && item.id
-    && (item.outcome === "done" || item.outcome === "error"))
-    .map((item) => ({ id: item.id, title: String(item.title || ""), outcome: item.outcome, at: String(item.at || ""),
-      reason: String(item.reason || "") }));
+  return items.filter((item) => item && typeof item.id === "string" && item.id && OUTCOMES.has(item.outcome))
+    .map((item) => {
+      const out = { id: item.id, title: String(item.title || ""), outcome: item.outcome, at: String(item.at || ""),
+        reason: String(item.reason || "") };
+      if (item.outcome === "waiting") {
+        out.questions = (Array.isArray(item.questions) ? item.questions : []).map(String).filter(Boolean).slice(0, 5);
+        out.decisions = (Array.isArray(item.decisions) ? item.decisions : [])
+          .filter((d) => d && typeof d.uid === "string" && d.uid)
+          .map((d) => ({ uid: d.uid, title: String(d.title || ""), open: d.open !== false }));
+      }
+      return out;
+    });
 }
 
-/** The notification switches (both on unless turned off). */
+/** The notification switches (all on unless turned off). */
 export function noticePrefs(data) {
   const prefs = data?.prefs || {};
-  return { done: prefs.done !== false, error: prefs.error !== false };
+  return { done: prefs.done !== false, error: prefs.error !== false, waiting: prefs.waiting !== false };
 }
 
 /**
  * The count bubble of Execute and Runs: hidden without notices, red while a
- * failed session waits, orange otherwise.
+ * failed session waits, orange otherwise (a session waiting on the person
+ * counts like a finished one).
  */
 export function noticeBubble(items = []) {
   const errors = items.filter((item) => item.outcome === "error").length;
+  const waiting = items.filter((item) => item.outcome === "waiting").length;
   const n = items.length;
-  return { n, errors, done: n - errors, state: !n ? "none" : errors ? "error" : "new", text: n > 99 ? "99+" : String(n) };
+  return { n, errors, waiting, done: n - errors - waiting, state: !n ? "none" : errors ? "error" : "new",
+    text: n > 99 ? "99+" : String(n) };
 }
 
 /** id -> outcome of the unseen sessions (the list's marks). */
@@ -54,19 +71,30 @@ export function noticeKeys(items = []) {
 }
 
 /**
- * What to do with a fresh notice: "seen" when the person is looking at that
- * session (mark it, no notification), "" when their switch is off, else
- * "toast" while the page has focus and "system" when it does not.
+ * Whether opening the session clears its notice: yes for done and error;
+ * a waiting one stays until the person answers or marks it handled.
  */
-export function noticeAction(item, { prefs = { done: true, error: true }, viewing = "", visible = true, focused = true } = {}) {
-  if (viewing && viewing === item.id && visible && focused) return "seen";
-  if (!(item.outcome === "error" ? prefs.error : prefs.done)) return "";
+export function clearsOnView(item) {
+  return !!item && item.outcome !== "waiting";
+}
+
+/**
+ * What to do with a fresh notice: "seen" when the person is looking at that
+ * session (mark it, no notification; a waiting one is only not notified),
+ * "" when their switch is off, else "toast" while the page has focus and
+ * "system" when it does not.
+ */
+export function noticeAction(item, { prefs = { done: true, error: true, waiting: true }, viewing = "", visible = true, focused = true } = {}) {
+  if (viewing && viewing === item.id && visible && focused) return clearsOnView(item) ? "seen" : "";
+  const on = item.outcome === "error" ? prefs.error : item.outcome === "waiting" ? prefs.waiting !== false : prefs.done;
+  if (!on) return "";
   return visible && focused ? "toast" : "system";
 }
 
 /**
  * The notification text: {title, body, line} ("WM-HOI 已完成一轮，等待你回复",
- * "WM-HOI 出错停止：API Error: 529"); line is the one-line toast.
+ * "WM-HOI 等你回复：要发布 2.1.10 吗？", "WM-HOI 出错停止：API Error: 529");
+ * line is the one-line toast.
  */
 export function noticeText(item, t) {
   const name = item.title || item.id;
@@ -74,6 +102,27 @@ export function noticeText(item, t) {
     const reason = item.reason || t("session.notice.error_unknown");
     return { title: t("session.notice.error_title", { name }), body: reason, line: t("session.notice.error", { name, reason }) };
   }
+  if (item.outcome === "waiting") {
+    const question = item.questions?.[0] || item.reason || "";
+    return { title: t("session.notice.waiting_title", { name }), body: question, line: t("session.notice.waiting", { name, question }) };
+  }
   const line = t("session.notice.done", { name });
   return { title: line, body: "", line };
+}
+
+/**
+ * A waiting session as a Home "Needs you" item (kind "agent question"):
+ * {id, title, at, questions (up to 5 lines), decisions: the open decision
+ * units it names, which Needs you already lists, so the item only counts
+ * them instead of repeating the questions}.
+ */
+export function agentQuestionEntries(items = []) {
+  return items.filter((item) => item?.outcome === "waiting").map((item) => {
+    const open = (item.decisions || []).filter((d) => d.open);
+    return {
+      id: item.id, title: item.title || item.id, at: item.at,
+      questions: open.length ? [] : (item.questions?.length ? item.questions : [item.reason].filter(Boolean)).slice(0, 5),
+      decisions: open,
+    };
+  });
 }

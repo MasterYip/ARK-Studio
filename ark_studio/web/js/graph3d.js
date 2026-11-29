@@ -47,9 +47,9 @@ const TICK_BUDGET_MS = 7;
 const CLICK_SLOP = 4; // px between press and release that still count as a click
 
 const NODE_VERT = `
-attribute vec3 aPos; attribute float aSize; attribute float aCell; attribute float aState;
+attribute vec3 aPos; attribute float aSize; attribute float aCell; attribute float aState; attribute float aFade;
 uniform float uCols; uniform float uFogNear; uniform float uFogFar;
-varying vec2 vUv; varying vec2 vLocal; varying float vFog; varying float vState;
+varying vec2 vUv; varying vec2 vLocal; varying float vFog; varying float vState; varying float vFade;
 void main() {
   vec4 mv = modelViewMatrix * vec4(aPos, 1.0);
   float grow = aState > 3.5 ? 1.3 : aState > 2.5 ? 1.2 : 1.0;
@@ -60,11 +60,12 @@ void main() {
   vLocal = uv * 2.0 - 1.0;
   vFog = smoothstep(uFogNear, uFogFar, -mv.z);
   vState = aState;
+  vFade = aFade;
 }`;
 
 const NODE_FRAG = `
 uniform sampler2D uAtlas; uniform vec3 uFogColor; uniform vec3 uAccent; uniform vec3 uInk;
-varying vec2 vUv; varying vec2 vLocal; varying float vFog; varying float vState;
+varying vec2 vUv; varying vec2 vLocal; varying float vFog; varying float vState; varying float vFade;
 void main() {
   vec4 c = texture2D(uAtlas, vUv);
   float r = length(vLocal);
@@ -76,6 +77,7 @@ void main() {
   if (c.a < 0.03) discard;
   vec3 col = c.rgb;
   if (vState > 0.5 && vState < 1.5) col = mix(col, uFogColor, 0.7);
+  col = mix(col, uFogColor, 1.0 - vFade);
   col = mix(col, uFogColor, vFog * 0.88);
   gl_FragColor = vec4(col, c.a);
 }`;
@@ -294,6 +296,8 @@ export class Graph3DView {
     };
     this.aPos = attr("aPos", 3); this.aSize = attr("aSize", 1); this.aCell = attr("aCell", 1);
     this.aState = attr("aState", 1);
+    this.aFade = attr("aFade", 1);
+    this.aFade.array.fill(1);
     geometry.instanceCount = n;
     this.nodeMesh = new THREE.Mesh(geometry, this.nodeMaterial);
     this.nodeMesh.frustumCulled = false;
@@ -503,6 +507,15 @@ export class Graph3DView {
     this.states = nodeStates(this.sim.ids, g.edges, { selected, hover, relations: g.visibleRelations });
     for (let i = 0; i < this.sim.n; i++) this.aState.array[i] = this.states[i];
     this.aState.needsUpdate = true;
+    // Activity mode (graph-activity.js): quiet nodes fade into the background;
+    // hovered, selected and focused ones (state >= 2) stay opaque.
+    const activity = g._activity?.prepare() ? g._activity : null;
+    const fades = this.aFade.array;
+    for (let i = 0; i < this.sim.n; i++) {
+      const node = this.nodes[i];
+      fades[i] = activity && node ? activity.nodeAlpha(node, { selected: this.states[i] >= 2, searched: g.rings?.has(node.id) }) : 1;
+    }
+    this.aFade.needsUpdate = true;
     // Links: like the 2D Force map, neutral, the focused ones in the accent.
     const sub = rgb(this.pal?.sub), accent = rgb(this.pal?.accent);
     const focused = this.states.some((s) => s > 0);
@@ -511,7 +524,8 @@ export class Graph3DView {
       const sa = this.states[links[l]], sb = this.states[links[l + 1]];
       const active = focused && (sa >= 3 || sb >= 3);
       const col = active ? accent : sub;
-      const alpha = active ? 0.9 : focused ? 0.1 : 0.34;
+      const base = active ? 0.9 : focused ? 0.1 : this.pal?.soft ? 0.24 : 0.34;
+      const alpha = activity && !active && !focused ? base * Math.max(fades[links[l]], fades[links[l + 1]]) : base;
       c[k] = c[k + 4] = col[0]; c[k + 1] = c[k + 5] = col[1]; c[k + 2] = c[k + 6] = col[2]; c[k + 3] = c[k + 7] = alpha;
     }
     this.eColor.needsUpdate = true;
@@ -628,7 +642,8 @@ export class Graph3DView {
       sprite.center.set(0.5, -(sim.r[i] * this.settings.nodeSize * 1.05) / hgt);
       sprite.position.set(sim.x[i], sim.y[i], sim.z[i]);
       const dim = this.states?.[i] === 1 ? 0.35 : 1;
-      sprite.material.opacity = pick.alpha * dim;
+      const fade = pick.forced ? 1 : this.aFade?.array[i] ?? 1;
+      sprite.material.opacity = pick.alpha * dim * fade;
       // Hovered and selected labels (and the hovered node's neighbours) stay
       // readable in front of other nodes.
       const front = Boolean(pick.forced);

@@ -59,6 +59,68 @@ try { tabProject = sessionStorage.getItem(TAB_PROJECT_KEY) || ""; } catch { /* s
 
 export function tabProjectId() { return tabProject; }
 
+/**
+ * A request for another project than the tab's (the message board acts on
+ * every project of the person without opening it): the same request with
+ * X-ARK-Project set to `project`.
+ */
+export function projectRequest(project, path, options = {}) {
+  return request(path, { noCache: true, ...options, headers: { ...(options.headers || {}), "X-ARK-Project": project } });
+}
+
+/**
+ * The calls Needs you makes (list, unseen marks, lines, reviews, comments),
+ * on `project` instead of the tab's: the board across projects shows each
+ * project's Needs you with the same rows and actions.  The view's ctx
+ * carries it as `ctx.api` (apiFor).
+ */
+export function projectApi(project) {
+  const call = (path, options = {}) => projectRequest(project, path, options);
+  const u = (id) => encodeURIComponent(id);
+  return {
+    // Previews load from the tab's project unless the URL names one.
+    project: () => call("/api/project").then((data) => ({ ...data, needs_you: scopeMediaUrls(data?.needs_you || [], project) })),
+    branches: () => call("/api/project/branches"),
+    needsNew: () => call("/api/needs/new"),
+    needsAssigned: () => call("/api/needs/assigned"),
+    needsReplies: () => call("/api/needs/replies"),
+    needsHistory: () => call("/api/needs/history"),
+    markNeedsSeen: (body) => call("/api/needs/seen", { method: "POST", body, write: false }),
+    unit: (id) => call(`/api/units/${u(id)}`),
+    updateUnit: (id, body) => call(`/api/units/${u(id)}`, { method: "PATCH", body }),
+    unitReview: (id) => call(`/api/units/${u(id)}/review`),
+    addComment: (id, body) => call(`/api/units/${u(id)}/comments`, { method: "POST", body }),
+    decideReviewGroup: (id, body) => call(`/api/reviews/${u(id)}/decide`, { method: "POST", body }),
+    reviewGroupComment: (id, body) => call(`/api/reviews/${u(id)}/comments`, { method: "POST", body }),
+    schedules: () => call("/api/project/schedules"),
+  };
+}
+
+const MEDIA_URL_KEYS = ["raw_url", "thumb_url", "poster_url"]; // i18n-ignore: field names
+
+/**
+ * A copy of `value` whose server media URLs ("/api/..." in raw_url,
+ * thumb_url, poster_url) name `project` (?ark_project=), so previews of
+ * another project load from it (authenticatedUrl keeps a named project).
+ */
+export function scopeMediaUrls(value, project) {
+  if (!project) return value;
+  if (Array.isArray(value)) return value.map((v) => scopeMediaUrls(v, project));
+  if (!value || typeof value !== "object") return value;
+  const out = {};
+  for (const [key, v] of Object.entries(value)) {
+    if (MEDIA_URL_KEYS.includes(key) && typeof v === "string" && v.startsWith("/api/") && !/[?&]ark_project=/.test(v)) {
+      out[key] = `${v}${v.includes("?") ? "&" : "?"}ark_project=${encodeURIComponent(project)}`;
+    } else out[key] = scopeMediaUrls(v, project);
+  }
+  return out;
+}
+
+/** The API of a view: its project's (ctx.api, projectApi) or the tab's. */
+export function apiFor(ctx) {
+  return ctx?.api || api;
+}
+
 export function setTabProject(id) {
   tabProject = String(id || "");
   clientCache.project = tabProject;
@@ -718,6 +780,7 @@ export const api = {
   schedulesPost: (body) => request("/api/project/schedules", { method: "POST", body }),
   scheduleTranscript: (run) => request(`/api/project/schedules/transcript${qs({ run })}`, { noCache: true }),
   branchSuggest: (query = {}) => request(`/api/project/branches/suggest${qs(query)}`, { noCache: true }),
+  // name: one line, or a list of lines (their combined page).
   branchTopic: (name, { full = false, exact = false } = {}) => request(`/api/project/branch-topic${qs({ name, ...(full ? { full: 1 } : {}), ...(exact ? { exact: 1 } : {}) })}`),
   renameLine: (body) => request("/api/project/branches/rename", { method: "POST", body }),
   projects: () => request("/api/projects"),
@@ -728,6 +791,12 @@ export const api = {
   needsNew: () => request("/api/needs/new", { noCache: true }),
   // Units others assigned to the person in this project (Needs you › Assigned to me).
   needsAssigned: () => request("/api/needs/assigned"),
+  // Replies to the person's comments in this project (Needs you › Replies to my comments).
+  needsReplies: () => request("/api/needs/replies"),
+  needsHistory: () => request("/api/needs/history", { noCache: true }),
+  // The person's message board across projects (myboard.go); `project` limits it to one.
+  meBoard: ({ project = "", fresh = false } = {}) => request(`/api/me/board${qs({ project: project || undefined, fresh: fresh ? 1 : undefined })}`,
+    { noCache: true }),
   updateProject: (body) => request("/api/project", { method: "PATCH", body }),
   deleteProject: (body) => request("/api/project", { method: "DELETE", body }),
   updateSettings: (body) => request("/api/project/settings", { method: "PATCH", body }),
@@ -760,6 +829,8 @@ export const api = {
   revokeLinuxAccount: (userId, account) => request(
     `/api/org/users/${encodeURIComponent(userId)}/linux-accounts/${encodeURIComponent(account)}`,
     { method: "DELETE" }),
+  sessionIsolation: () => request("/api/org/session-isolation"),
+  saveSessionIsolation: (body) => request("/api/org/session-isolation", { method: "POST", body }),
   personalEnvironment: () => request("/api/personal/settings?scope=environment"),
   savePersonalEnvironment: (body) => request(
     "/api/personal/settings?scope=environment", { method: "POST", body }),
@@ -799,6 +870,8 @@ export const api = {
 
   skills: () => request("/api/skills"),
   setupState: () => request("/api/skills/setup/state"),
+  // ARK health check (Settings › Overview); refresh probes the agent CLIs again.
+  setupStatus: (refresh = false) => request(`/api/setup/status${refresh ? "?refresh=1" : ""}`),
   setupConfirm: (body) => request("/api/skills/setup/confirm", { method: "POST", body }),
   // Multi-user setup (docs/operations/multi-user-setup.md): resource, remove, location,
   // host, propose, verify, request-access, draft.
@@ -858,6 +931,7 @@ export const api = {
   resolveComment: (id, commentId, resolved = true) => request(
     `/api/units/${encodeURIComponent(id)}/comments/${encodeURIComponent(commentId)}/resolve`, { method: "POST", body: { resolved } }),
   graph: (params = {}) => request(`/api/graph${qs(params)}`),
+  graphActivity: (days = 7) => request(`/api/graph/activity${qs({ days })}`),
   // Lite snapshot: no node bodies (most of the bytes); graphBodies() adds them
   // for text filtering.  Both revalidate through GET /api/changes.
   graphSnapshot: (options = {}) => request("/api/graph/snapshot?bodies=0", options),
@@ -870,8 +944,10 @@ export const api = {
   topics: () => request("/api/topics"),
   // A ref "branch:<name>" (unit ids never hold ":") is a line without a stored topic.
   // exact: a line's own units only (default: with the lines below it).
+  // A line's tag opens the line view; several tags joined by spaces (a
+  // multi-selection of lines) open their combined view in one request.
   topic: (id, { full = false, exact = false } = {}) => (/^[^:\s]+:\S/.test(String(id))
-    ? api.branchTopic(String(id).slice(String(id).indexOf(":") + 1), { full, exact })
+    ? api.branchTopic(String(id).trim().split(/\s+/).map((tag) => tag.slice(tag.indexOf(":") + 1)), { full, exact })
     : request(`/api/units/${encodeURIComponent(id)}/members${full ? "?full=1" : ""}`)),
   addTopicMembers: (id, members) => request(`/api/units/${encodeURIComponent(id)}/members`, { method: "POST", body: { add: members } }),
   designTopic: (id, body) => request(`/api/units/${encodeURIComponent(id)}/members`, { method: "PATCH", body }),
@@ -965,6 +1041,18 @@ export const api = {
   // Home starter-prompt token: mode copy | new | peek | cleanup (org/starter_tokens.go).
   starterToken: (body) => request("/api/personal/agent-tokens", { method: "POST", body: { purpose: "starter", ...body } }),
   revokeAgentToken: (id) => request(`/api/personal/agent-tokens/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  // The Inbox (inbox.js, views/inbox-tokens.js; server routes_inbox.go).
+  inbox: (params = {}) => request(`/api/inbox${qs(params)}`, { noCache: true }),
+  inboxCount: () => request("/api/inbox/count", { noCache: true }),
+  inboxAdd: (body) => request("/api/inbox", { method: "POST", body }),
+  inboxSeen: () => request("/api/inbox/seen", { method: "POST", body: {} }),
+  inboxTriage: () => request("/api/inbox/triage", { method: "POST", body: {} }),
+  inboxPrefs: (body) => request("/api/inbox/prefs", { method: "POST", body }),
+  inboxAcceptMany: (ids) => request("/api/inbox/accept", { method: "POST", body: { ids } }),
+  inboxItem: (id, op, body = {}) => request(`/api/inbox/items/${encodeURIComponent(id)}/${op}`, { method: "POST", body }),
+  inboxTokens: () => request("/api/personal/inbox-tokens", { noCache: true }),
+  createInboxToken: (body) => request("/api/personal/inbox-tokens", { method: "POST", body }),
+  revokeInboxToken: (id) => request(`/api/personal/inbox-tokens/${encodeURIComponent(id)}`, { method: "DELETE" }),
 
   gpuStatus: () => request("/api/gpu/status"),
   gpuServers: () => request("/api/gpu/servers"),

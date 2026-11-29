@@ -65,12 +65,14 @@ mod servers;
 mod settings;
 mod sidecar;
 mod tray_popup;
+mod update_progress;
+mod webkit;
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 use tauri::ipc::CapabilityBuilder;
@@ -138,6 +140,8 @@ const SERVER_PERMISSIONS: &[&str] = &[
     // app's own settings at a section (Settings > App on any ARK page).
     "allow-update-state",
     "allow-dismiss-update",
+    // The download progress of "Update and restart" (About, the notice).
+    "allow-update-progress",
     "allow-open-app-settings",
 ];
 /// The desktop hub: only the local ARK page (and the bundled pages).
@@ -158,6 +162,8 @@ const LOCAL_PERMISSIONS: &[&str] = &[
     "allow-dismiss-update-notice",
     // Settings > Project storage location: the native folder picker.
     "allow-choose-project-folder",
+    // The gate's "not the app" page in the window: a fresh claim (shell.js).
+    "allow-reclaim-local",
 ];
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -190,6 +196,8 @@ struct AppState {
     notice: Mutex<Option<Value>>,
     /// Page downloads of this run (downloads.rs).
     downloads: downloads::Downloads,
+    /// The download of "Update and restart" (update_progress.rs).
+    update_progress: Mutex<update_progress::Progress>,
 }
 
 struct TrayItems {
@@ -419,9 +427,12 @@ fn base_builder<'a>(app: &'a AppHandle, label: &'a str, url: WebviewUrl) -> Webv
     builder
 }
 
-/// WebKitGTK: Settings › Proxy for the windows' shared network settings.
-fn apply_proxy(app: &AppHandle, w: &WebviewWindow) {
-    proxy::apply_webview(w, &settings_snapshot(app).proxy);
+/// WebKitGTK: Settings › Proxy for the windows' shared network settings,
+/// and GPU rendering (webkit.rs).
+fn apply_webview_settings(app: &AppHandle, w: &WebviewWindow) {
+    let s = settings_snapshot(app);
+    proxy::apply_webview(w, &s.proxy);
+    webkit::apply(w, webkit::current(s.webkit_software));
 }
 
 fn settings_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
@@ -441,7 +452,7 @@ fn settings_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     #[cfg(target_os = "macos")]
     let builder = builder.inner_size(600.0, 780.0).min_inner_size(480.0, 440.0);
     let w = builder.build()?;
-    apply_proxy(app, &w);
+    apply_webview_settings(app, &w);
     Ok(w)
 }
 
@@ -462,13 +473,7 @@ fn main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
                 let st = state(&handle);
                 let guard = st.sidecar.lock().unwrap();
                 match guard.as_ref() {
-                    Some(s) if url.origin().ascii_serialization() == s.origin() => {
-                        let mut path = url.path().to_string();
-                        if let Some(q) = url.query() {
-                            path = format!("{path}?{q}");
-                        }
-                        Url::parse(&s.claim_url(&path)).ok()
-                    }
+                    Some(s) if sidecar::is_local(&url, s.port) => Url::parse(&s.claim_url(&sidecar::local_next(&url))).ok(),
                     _ => Some(url.clone()),
                 }
             };
@@ -482,7 +487,7 @@ fn main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     #[cfg(windows)]
     let builder = builder.shadow(true);
     let w = builder.build()?;
-    apply_proxy(app, &w);
+    apply_webview_settings(app, &w);
     #[cfg(windows)]
     hide_frame_border(&w);
     Ok(w)
@@ -720,8 +725,28 @@ fn hide_frame_border(w: &WebviewWindow) {
     }
 }
 
-/// Shows `url` in the main window and hides Settings.
+/// Where the main window goes for `url`: a page of the running local server
+/// (`local`: its port) only through a fresh claim on 127.0.0.1, so the window
+/// always arrives with its cookie (sidecar::via_claim); anything else as is.
+fn main_target(url: Url, local: Option<u16>, claim: impl FnOnce(&str) -> String) -> Url {
+    match local {
+        Some(port) => sidecar::via_claim(&url, port, claim),
+        None => url,
+    }
+}
+
+/// Shows `url` in the main window and hides Settings. Every navigation of the
+/// main window to the local server passes here and goes through a claim.
 fn open_main(app: &AppHandle, url: Url) {
+    let url = {
+        let st = state(app);
+        let mut guard = st.sidecar.lock().unwrap();
+        let alive = guard.as_mut().is_some_and(|s| s.alive());
+        match guard.as_ref().filter(|_| alive) {
+            Some(s) => main_target(url, Some(s.port), |next| s.claim_url(next)),
+            None => url,
+        }
+    };
     match main_window(app) {
         Ok(w) => {
             let _ = w.navigate(url);
@@ -867,7 +892,7 @@ fn start_local(app: &AppHandle, root: PathBuf, port: u16) -> Result<Value, Strin
 /// The local Home: at once when the server runs, else after starting it
 /// (with the "Starting ARK…" page meanwhile).
 fn go_local(app: &AppHandle) {
-    go_local_at(app, "/");
+    go_local_at(app, STARTUP_PATH);
 }
 
 /// The local ARK at `next` (a path of the local server, e.g. its Settings).
@@ -1010,6 +1035,7 @@ fn get_state(app: AppHandle) -> Value {
     json!({
         "version": app.package_info().version.to_string(),
         "platform": platform(),
+        "webkit": webkit::status(s.webkit_software),
         "settings": s,
         "servers": servers_json(&app, &s.remote_history),
         "defaultRoot": paths::default_root(),
@@ -1142,6 +1168,13 @@ fn save_settings(app: AppHandle, patch: Value) -> Result<Value, String> {
     if let Some(v) = patch.get("autoUpdateCheck").and_then(Value::as_bool) {
         s.auto_update_check = v;
     }
+    let webkit_changed = match patch.get("webkitSoftware").and_then(Value::as_bool) {
+        Some(v) if v != s.webkit_software => {
+            s.webkit_software = v;
+            true
+        }
+        _ => false,
+    };
     let proxy_changed = match patch.get("proxy") {
         Some(p) => {
             let cfg = proxy::ProxyConfig::from_value(p)?;
@@ -1154,10 +1187,10 @@ fn save_settings(app: AppHandle, patch: Value) -> Result<Value, String> {
     s.save()?;
     let out = serde_json::to_value(&*s).unwrap_or(Value::Null);
     drop(s);
-    if proxy_changed {
+    if proxy_changed || webkit_changed {
         // WebKitGTK follows at once; WebView2 and the local server at the next start.
         for w in app.webview_windows().values() {
-            apply_proxy(&app, w);
+            apply_webview_settings(&app, w);
         }
     }
     Ok(out)
@@ -1372,9 +1405,50 @@ async fn check_update(app: AppHandle, install: bool) -> Result<Value, String> {
     if install && !self_install(install_kind()) {
         return Err("This copy of ARK Studio cannot install updates itself. Download the new version instead.".into());
     }
-    let update = fetch_update(&app).await?;
+    {
+        let st = state(&app);
+        let mut progress = st.update_progress.lock().unwrap();
+        if progress.busy() {
+            return Err(if system_zh() { "更新已在下载。".into() } else { "The update is already downloading.".into() });
+        }
+        // Taken at once, so a second "Update" from another page waits.
+        if install { progress.start("", Instant::now()) } else { progress.reset() }
+    }
+    if install {
+        tell_update_progress(&app);
+    }
+    let update = match fetch_update(&app).await {
+        Ok(update) => update,
+        Err(e) if install => return Err(update_failed(&app, e)),
+        Err(e) => return Err(e),
+    };
+    if install && update.is_none() {
+        state(&app).update_progress.lock().unwrap().clear();
+        tell_update_progress(&app);
+    }
     if let (true, Some(update)) = (install, update) {
-        let bytes = update.download(|_, _| {}, || {}).await.map_err(|e| e.to_string())?;
+        state(&app).update_progress.lock().unwrap().start(&update.version, Instant::now());
+        tell_update_progress(&app);
+        let on_chunk = {
+            let app = app.clone();
+            move |len: usize, total: Option<u64>| {
+                let due = state(&app).update_progress.lock().unwrap().chunk(len, total, Instant::now());
+                if due {
+                    tell_update_progress(&app);
+                }
+            }
+        };
+        let on_finish = {
+            let app = app.clone();
+            move || {
+                state(&app).update_progress.lock().unwrap().installing();
+                tell_update_progress(&app);
+            }
+        };
+        let bytes = match update.download(on_chunk, on_finish).await {
+            Ok(bytes) => bytes,
+            Err(e) => return Err(update_failed(&app, e.to_string())),
+        };
         // The installer replaces ark-server too: stop it first.
         state(&app).quitting.store(true, Ordering::SeqCst);
         let handle = app.clone();
@@ -1385,11 +1459,36 @@ async fn check_update(app: AppHandle, install: bool) -> Result<Value, String> {
             if *state(&app).current.lock().unwrap() == Current::Local {
                 off_main(&app, go_local);
             }
-            return Err(e.to_string());
+            return Err(update_failed(&app, e.to_string()));
         }
         app.restart();
     }
     Ok(update_info(&app))
+}
+
+/// The download of "Update and restart" now (a page opened mid-download):
+/// {phase: "idle" | "downloading" | "installing" | "failed", version,
+/// downloaded, total (null while unknown), speed (bytes/s), error}.
+#[tauri::command]
+fn update_progress(app: AppHandle) -> Value {
+    state(&app).update_progress.lock().unwrap().snapshot()
+}
+
+/// Every page of the app hears about the update download (shell.js
+/// `__ARK_UPDATE_PROGRESS__`, then the page's "ark:desktop-update-progress").
+fn tell_update_progress(app: &AppHandle) {
+    let snapshot = state(app).update_progress.lock().unwrap().snapshot();
+    let script = format!("window.__ARK_UPDATE_PROGRESS__&&window.__ARK_UPDATE_PROGRESS__({snapshot})");
+    for window in app.webview_windows().values() {
+        let _ = window.eval(script.as_str());
+    }
+}
+
+/// Records a failed download or install and tells the pages; the error to return.
+fn update_failed(app: &AppHandle, error: String) -> String {
+    state(app).update_progress.lock().unwrap().failed(&error);
+    tell_update_progress(app);
+    error
 }
 
 /// Settings > About on the local ARK page: "Check for updates when ARK
@@ -1517,6 +1616,31 @@ async fn go_local_home(app: AppHandle, webview: tauri::Webview) -> Result<(), St
     }
     let handle = app.clone();
     tauri::async_runtime::spawn_blocking(move || go_local(&handle)).await.map_err(|e| e.to_string())
+}
+
+/// The gate's "not the app" page in the main window (shell.js retries once
+/// by itself, then offers a button): the local ARK at `next` again, through
+/// a fresh claim. Only the page of the running local server may ask.
+#[tauri::command]
+async fn reclaim_local(app: AppHandle, webview: tauri::Webview, next: Option<String>) -> Result<(), String> {
+    if !matches!(caller(&app, &webview), Caller::Local) || webview.label() != MAIN {
+        return Err("Only the local ARK page of ARK Studio may use this.".into());
+    }
+    let next = reclaim_next(next.as_deref());
+    let handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || go_local_at(&handle, &next)).await.map_err(|e| e.to_string())
+}
+
+/// The path `reclaim_local` reopens: a path of the local server, never a
+/// claim address (that is "/"), "/" for anything else.
+fn reclaim_next(next: Option<&str>) -> String {
+    let next = next.unwrap_or("/");
+    let ok = next.starts_with('/') && !next.starts_with("//") && !next.starts_with("/\\") && !next.starts_with("/__ark_desktop/");
+    if ok {
+        next.to_string()
+    } else {
+        "/".into()
+    }
 }
 
 // ---------------------------------------------------------------- desktop hub
@@ -2264,10 +2388,14 @@ fn spawn_monitor(app: AppHandle) {
     });
 }
 
+/// The path every start opens (also the relaunch after an update): the
+/// local Home, through a claim (go_local); no saved address is restored.
+const STARTUP_PATH: &str = "/";
+
 /// Every start opens the local Home (the one default page): the local server
 /// starts in the background with the saved folder and port.
 fn startup(app: AppHandle) {
-    go_local(&app);
+    go_local_at(&app, STARTUP_PATH);
 }
 
 /// Links of servers that are no longer saved (desktop.json edited by hand)
@@ -2305,6 +2433,7 @@ pub fn run() {
     // sidecar; read before any thread exists.
     let settings = Settings::load();
     proxy::apply_env(&settings.proxy);
+    webkit::log_startup(settings.webkit_software);
     // HTTPS to remote servers (reqwest over rustls) needs a crypto provider.
     let _ = rustls::crypto::ring::default_provider().install_default();
     // First start: create the default project folder (next to the app for
@@ -2359,6 +2488,7 @@ pub fn run() {
             open_releases,
             desktop_context,
             go_local_home,
+            reclaim_local,
             desktop_servers,
             server_status,
             open_server,
@@ -2369,6 +2499,7 @@ pub fn run() {
             unlink_server,
             open_local_path,
             update_state,
+            update_progress,
             set_update_auto_check,
             dismiss_update,
             dismiss_update_notice,
@@ -2443,6 +2574,45 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Ubuntu (2026-11-28): "back to this computer" and the restart after an
+    // update ended on the gate's "belongs to the desktop app" page. Every
+    // way of the main window to the local server goes through a fresh claim.
+    #[test]
+    fn main_window_reaches_the_local_server_only_through_a_claim() {
+        let mint = |next: &str| sidecar::claim_url(18890, "k", next, 9, "n");
+        let go = |u: &str, local: Option<u16>| main_target(Url::parse(u).unwrap(), local, mint).to_string();
+        // a direct local address (a reload, a deep link, localhost instead of 127.0.0.1)
+        assert_eq!(go("http://127.0.0.1:18890/", Some(18890)), mint("/"));
+        assert_eq!(go("http://localhost:18890/#/units/u1", Some(18890)), mint("/#/units/u1"));
+        // the claim go_local builds is replaced by a fresh one for the same next
+        assert_eq!(go(&sidecar::claim_url(18890, "k", "/settings", 1, "old"), Some(18890)), mint("/settings"));
+        // remote servers and the bundled pages are untouched
+        for keep in ["https://ark.example.com/p/1", "tauri://localhost/offline.html?kind=starting"] {
+            assert_eq!(go(keep, Some(18890)), Url::parse(keep).unwrap().to_string());
+        }
+        // no running local server: nothing to claim (the status page shows)
+        assert_eq!(go("http://127.0.0.1:18890/", None), "http://127.0.0.1:18890/");
+        // every claim is on 127.0.0.1, the origin the app grants its capabilities to
+        assert!(mint("/").starts_with(&format!("{}/", sidecar::origin(18890))));
+    }
+
+    #[test]
+    fn start_and_update_relaunch_open_the_local_home_by_claim() {
+        assert_eq!(STARTUP_PATH, "/");
+        let start = sidecar::claim_url(18890, "fresh-secret", STARTUP_PATH, 9, "n");
+        assert!(start.starts_with("http://127.0.0.1:18890/__ark_desktop/api/claim?t=9.n."));
+        assert!(start.ends_with("&next=%2F"));
+    }
+
+    #[test]
+    fn reclaim_reopens_a_local_path_only() {
+        assert_eq!(reclaim_next(None), "/");
+        assert_eq!(reclaim_next(Some("/settings?x=1#a")), "/settings?x=1#a");
+        for bad in ["https://evil.example/", "//evil.example", "/\\evil", "", "/__ark_desktop/api/claim?t=1"] {
+            assert_eq!(reclaim_next(Some(bad)), "/", "{bad}");
+        }
+    }
 
     #[test]
     fn updater_key_prefers_the_build_variable_then_the_config() {

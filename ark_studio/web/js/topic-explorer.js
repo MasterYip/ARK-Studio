@@ -4,12 +4,16 @@
 // Outline.  Without the workbench shell (narrow windows, phones) the same
 // element is a drawer on the Research › Topics page.  One instance per app;
 // the topic page feeds it the open topic (views/topics.js).  Sections and
-// folds are kept in topic-explorer-model.js.
-import { h, clear, typeColor } from "./dom.js";
+// folds are kept in topic-explorer-model.js.  Ctrl/Cmd+click (Shift+click: a
+// range; a long press on a touch screen) picks several lines, and the page
+// shows their combined view.
+import { h, clear, typeColor, relativeTime, fmtDateTime, copyText } from "./dom.js";
 import { api } from "./api.js";
 import { t, typeLabel, statusLabel } from "./i18n.js";
 import { icon } from "./icons.js";
 import { branchBadge } from "./needs-ui.js";
+import { openContextMenu } from "./context-menu.js";
+import { toast } from "./components.js";
 import { branchTopicEntries } from "./needs-model.js";
 import { outlineMove, outlineDrop, dropPosition, foldChord } from "./topic-model.js";
 import { openNewTopic } from "./topic-actions.js";
@@ -17,7 +21,8 @@ import { shellActive, isViewDisplayed } from "./workbench.js";
 import {
   EXPLORER_KEY, parseExplorer, sections as model,
   topicTree, lineTree, visibleRows, searchRows, ancestorKeys, outlineRows, foldCommand,
-  lineRowRef, lineAssociations, rowActive,
+  lineRowRef, lineAssociations, rowActive, lineRowMeta, lineMenuItems,
+  isCombinedRef, lineRefs, combinedRef, toggleLineSelection, rangeLineSelection, selectionBase, rowSelected,
 } from "./topic-explorer-model.js";
 
 const OUTLINE_FOLD_KEY = "ark.topic.tree.fold.v1";
@@ -78,6 +83,12 @@ function createExplorer(ctx) {
   let outlineFocus = null; // unit id the per-row fold commands act on
   let selectedUid = "";
   let armed = null;
+  // Several lines picked (their tags, in picking order); empty: one line or
+  // a topic is open as usual.
+  let multi = [];
+  let anchor = "";          // where Shift+click ranges start
+  let touchSelect = false;  // a long press started picking on a touch screen
+  let shownLineRefs = [];   // the line rows as painted, for Shift+click
   const folded = { topics: new Set(state.folded.topics), lines: new Set(state.folded.lines) };
 
   const save = () => {
@@ -114,6 +125,8 @@ function createExplorer(ctx) {
     titleOf: topicTitle,
     openTopic: (topic) => { if (page()?.openPicked) page().openPicked(topic); else ctx.openTopic(topic.uid); afterPick(); },
     openLine: (row) => { if (page()?.openLine) page().openLine(row); else ctx.openTopic(row.ref); afterPick(); },
+    // Several lines: the drawer stays open while picking.
+    openLines: (refs) => { if (page()?.openLines) page().openLines(refs); else ctx.openTopic(combinedRef(refs)); },
     newTopic: () => openNewTopic(ctx),
     lineSettings: () => ctx.openSettingsAt?.("lines"),
     drill: (unit) => outline?.drill?.(unit),
@@ -243,7 +256,7 @@ function createExplorer(ctx) {
   }
 
   // --------------------------------------------------------------- rows
-  function treeRow({ depth, hasChildren, open, on, onFold, onClick, iconEl, name, count, extra = [], data = {}, title }) {
+  function treeRow({ depth, hasChildren, open, on, onFold, onClick, iconEl, name, count, extra = [], data = {}, title, picked = false, after = null }) {
     const chevron = hasChildren
       ? h("span", {
         class: "topic-ex-chevron", role: "presentation",
@@ -251,7 +264,7 @@ function createExplorer(ctx) {
       }, icon(open ? "chevron" : "chevronRight", "sm"))
       : h("span", { class: "ed-tree-spacer" });
     return h("button", {
-      class: `ed-tree-row topic-ex-row ${on ? "on" : ""}`.trim(), type: "button", role: "treeitem",
+      class: ["ed-tree-row", "topic-ex-row", on ? "on" : "", picked ? "picked" : ""].filter(Boolean).join(" "), type: "button", role: "treeitem",
       "aria-level": String(depth + 1), "aria-selected": on ? "true" : "false",
       ...(hasChildren ? { "aria-expanded": open ? "true" : "false" } : {}),
       style: { paddingLeft: `${4 + depth * 12}px` }, dataset: data, title,
@@ -261,7 +274,7 @@ function createExplorer(ctx) {
         else if (event.key === "ArrowLeft" && hasChildren && open) { event.preventDefault(); onFold(); }
         else if (event.key === "ArrowDown" || event.key === "ArrowUp") { event.preventDefault(); moveFocus(event.target, event.key === "ArrowDown" ? 1 : -1); }
       },
-    }, chevron, iconEl, h("span", { class: "name" }, name), ...extra,
+    }, chevron, iconEl, h("span", { class: "name" }, name), ...extra, after,
     count != null ? h("span", { class: "topic-ex-count" }, String(count)) : null);
   }
 
@@ -326,7 +339,11 @@ function createExplorer(ctx) {
 
   function paintLines() {
     const host = bodies.lines;
+    // Picking lines repaints the list: keep its scroll position.
+    const scroller = host.closest(".ed-sec-body, .topic-ex-body") || host;
+    const keep = [scroller, host].map((el) => [el, el.scrollTop]);
     clear(host);
+    requestAnimationFrame(() => { for (const [el, top] of keep) if (el.scrollTop !== top) el.scrollTop = top; });
     const all = lineTree(lines);
     sectionCount("lines", lines.length);
     const section = wrap.querySelector('[data-sec="lines"]');
@@ -335,18 +352,30 @@ function createExplorer(ctx) {
       return;
     }
     section?.classList.remove("empty");
+    // Desktop: the highlighted rows show the selection, no header that
+    // would push the list down. Touch picking keeps its bar to end it.
+    if (touchSelect) host.append(selectionBar());
     const searching = Boolean(query.trim());
     const rows = searching ? searchRows(all, query, (row) => row.key) : visibleRows(all, folded.lines);
+    shownLineRefs = rows.map((row) => lineRowRef(row, lines));
     if (!rows.length) { host.append(h("div", { class: "ed-tree-note" }, t("common.no_results"))); return; }
+    const coarse = typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
+    const hint = t(coarse ? "topic.ex.multi_hint_touch" : "topic.ex.multi_hint");
     for (const row of rows) {
       const line = row.line;
       const ref = lineRowRef(row, lines);
       const open = searching || !folded.lines.has(row.key);
       const topic = line?.topic || null;
-      host.append(treeRow({
-        depth: row.depth, hasChildren: row.children > 0, open, on: rowActive("lines", row, activeRef, lines),
+      const picked = multi.length > 0 && rowSelected(row, multi, lines);
+      const meta = lineRowMeta(row);
+      const item = treeRow({
+        depth: row.depth, hasChildren: row.children > 0, open, picked,
+        on: multi.length ? picked : rowActive("lines", row, activeRef, lines),
         onFold: () => toggleFold("lines", row.key),
-        onClick: () => hooks.openLine({ ...row, ref }),
+        onClick: (event) => {
+          if (item.dataset.longPressed) { delete item.dataset.longPressed; return; }
+          pickLine({ ...row, ref }, event);
+        },
         iconEl: icon("git", "sm"),
         name: row.label,
         count: row.count,
@@ -354,12 +383,137 @@ function createExplorer(ctx) {
           topic ? linkChip(t("topic.ex.pinned"), t("topic.ex.linked_topic", { title: topic.title || topic.uid }),
             () => hooks.openTopic(topics.find((item) => item.uid === topic.uid) || { uid: topic.uid, title: topic.title }),
             { lineTopic: topic.uid }) : null,
-          line ? branchBadge(line.status === "active" ? null : { status: line.status }) : null,
+          meta.badge ? branchBadge({ status: meta.badge }) : null,
         ],
+        // The rolled-up last activity; it gives way first when the row is narrow.
+        after: meta.last ? h("span", { class: "topic-ex-last", title: t("topic.ex.last_activity", { at: fmtDateTime(meta.last) }), dataset: { lineLast: meta.last } },
+          h("span", null, relativeTime(meta.last))) : null,
         data: { key: row.key, lineRow: row.key, lineRef: ref },
-        title: line ? `${line.tag || ref} · ${t("topic.members_n", { n: line.units })}` : ref,
-      }));
+        title: `${line ? `${line.tag || ref} · ${t("topic.members_n", { n: line.units })}` : ref}\n${hint}`,
+      });
+      lineMenu(item, row, ref);
+      longPress(item, () => {
+        touchSelect = true;
+        anchor = ref;
+        applySelection(toggleLineSelection(selectionBase(multi, activeRef), ref));
+      });
+      host.append(item);
     }
+  }
+
+  // Right-click on a line row (desktop only: on a touch screen the long
+  // press already picks lines).
+  function lineMenu(item, row, ref) {
+    let touch = false;
+    item.addEventListener("pointerdown", (event) => { touch = event.pointerType !== "mouse"; });
+    item.addEventListener("contextmenu", (event) => {
+      if (touch || event.pointerType === "touch" || event.pointerType === "pen") return;
+      event.preventDefault();
+      const canRename = Boolean(S.session?.local) || ["write", "admin"].includes(S.session?.project_permission);
+      const openRefs = multi.length ? multi : lineRefs(activeRef);
+      const run = {
+        "copy-name": () => copyNow(row.key),
+        "copy-tag": () => copyNow(ref),
+        rename: async () => {
+          const { openLineRename } = await import("./views/settings-lines.js");
+          openLineRename(ctx, row.key, () => { S.branches = null; load({ force: true }); });
+        },
+        open: () => pickLine({ ...row, ref }, null),
+        combine: () => { anchor = ref; applySelection(toggleLineSelection(selectionBase(multi, activeRef), ref)); },
+      };
+      const items = lineMenuItems(row, { ref, canRename, openRefs }).map((entry) => (entry.separator ? entry : {
+        ...entry, label: t(entry.label), title: entry.title ? t(entry.title) : undefined, onClick: run[entry.id],
+      }));
+      openContextMenu({ x: event.clientX, y: event.clientY, items, returnFocus: item });
+    });
+  }
+
+  async function copyNow(text) {
+    try { await copyText(text); toast(t("toast.copied"), "ok"); } catch (err) { toast(err.message, "err"); }
+  }
+
+  // "N lines selected" with a button that goes back to one line.
+  function selectionBar() {
+    return h("div", { class: "topic-ex-picked", dataset: { linePicked: String(multi.length) } },
+      icon("git", "sm"),
+      h("span", { class: "topic-ex-picked-label" }, t("topic.ex.selected_n", { n: multi.length })),
+      h("span", { class: "spacer" }),
+      h("button", {
+        class: "icon-btn", type: "button", title: t("topic.ex.clear_selection"), "aria-label": t("topic.ex.clear_selection"),
+        dataset: { linePickedClear: "1" }, onclick: (event) => { event.stopPropagation(); clearSelection(); },
+      }, icon("x", "sm")));
+  }
+
+  // A line row's click: plain opens the line, Ctrl/Cmd adds or removes it
+  // from the selection, Shift adds the range from the last picked row.
+  // While a long press has started picking, a tap toggles too.
+  function pickLine(row, event) {
+    const ref = row.ref;
+    if (event?.shiftKey) {
+      const from = anchor || lineRefs(activeRef)[0] || "";
+      applySelection(rangeLineSelection(shownLineRefs, from, ref, selectionBase(multi, activeRef)));
+      return;
+    }
+    if (event?.ctrlKey || event?.metaKey || touchSelect) {
+      anchor = ref;
+      applySelection(toggleLineSelection(selectionBase(multi, activeRef), ref));
+      return;
+    }
+    // A plain click ends a multi-selection: repaint, or the picked rows keep
+    // their blue edge (setActive sees no change once multi is cleared here).
+    const hadPicked = multi.length > 0 || touchSelect;
+    multi = [];
+    touchSelect = false;
+    anchor = ref;
+    if (hadPicked) paintLines();
+    hooks.openLine(row);
+  }
+
+  // Two or more lines open their combined view, one opens that line; none
+  // keeps what is open.
+  function applySelection(next) {
+    multi = next;
+    if (!next.length) touchSelect = false;
+    if (next.length >= 2) hooks.openLines(next);
+    else if (next.length === 1) openOneLine(next[0]);
+    paintLines();
+  }
+
+  function openOneLine(ref) {
+    const row = lineTree(lines).find((item) => lineRowRef(item, lines) === ref);
+    const pick = row ? { ...row, ref } : { key: ref.slice(ref.indexOf(":") + 1), line: null, ref };
+    if (page()?.openLine) page().openLine(pick); else ctx.openTopic(ref);
+  }
+
+  function clearSelection() {
+    const first = isCombinedRef(activeRef) ? lineRefs(activeRef)[0] : "";
+    multi = [];
+    touchSelect = false;
+    if (first) openOneLine(first);
+    paintLines();
+  }
+
+  // A long press (touch, pen) on a row; the click that follows is skipped.
+  function longPress(row, onPress) {
+    let timer = null, start = null;
+    const stop = () => { clearTimeout(timer); timer = null; };
+    row.addEventListener("pointerdown", (event) => {
+      if (event.pointerType === "mouse") return;
+      start = { x: event.clientX, y: event.clientY };
+      stop();
+      timer = setTimeout(() => {
+        timer = null;
+        row.dataset.longPressed = "1";
+        navigator.vibrate?.(10);
+        onPress();
+      }, 500);
+    });
+    row.addEventListener("pointermove", (event) => {
+      if (timer && start && Math.hypot(event.clientX - start.x, event.clientY - start.y) > 10) stop();
+    });
+    row.addEventListener("pointerup", stop);
+    row.addEventListener("pointercancel", stop);
+    row.addEventListener("contextmenu", (event) => { if (row.dataset.longPressed || timer) event.preventDefault(); });
   }
 
   // A badge on a row that opens the other side of a line/topic association
@@ -587,7 +741,7 @@ function createExplorer(ctx) {
   function revealActive() {
     for (const kind of ["topics", "lines"]) {
       const rows = kind === "topics" ? topicTree(topics) : lineTree(lines);
-      const row = rows.find((item) => rowActive(kind, item, activeRef, lines));
+      const row = rows.find((item) => (kind === "lines" && multi.length ? rowSelected(item, multi, lines) : rowActive(kind, item, activeRef, lines)));
       if (!row) continue;
       const up = ancestorKeys(rows, row.key);
       if (up.some((key) => folded[kind].has(key))) {
@@ -650,7 +804,8 @@ function createExplorer(ctx) {
 
   function markActive() {
     for (const row of el.querySelectorAll("[data-topic-row], [data-line-row]")) {
-      const on = (row.dataset.topicRow || row.dataset.lineRef) === activeRef;
+      const on = multi.length && row.dataset.lineRow ? multi.includes(row.dataset.lineRef)
+        : (row.dataset.topicRow || row.dataset.lineRef) === activeRef;
       row.classList.toggle("on", on);
       row.setAttribute("aria-selected", on ? "true" : "false");
     }
@@ -671,7 +826,13 @@ function createExplorer(ctx) {
     setTopics,
     setActive(ref) {
       activeRef = ref || "";
-      markActive();
+      // A combined view lights up each of its lines; anything else ends the
+      // selection (after a long press picking goes on with one line open).
+      const picked = isCombinedRef(activeRef) || touchSelect ? lineRefs(activeRef) : [];
+      const changed = picked.join(" ") !== multi.join(" ");
+      multi = picked;
+      if (!multi.length) touchSelect = false;
+      if (changed) paintLines(); else markActive();
       revealActive();
     },
     setOutline(next) {

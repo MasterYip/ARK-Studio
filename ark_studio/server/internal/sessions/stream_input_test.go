@@ -143,6 +143,10 @@ func fakeClaude() {
 			result("success")
 			continue
 		}
+		if rest, ok := strings.CutPrefix(text, "ask: "); ok { // the turn's answer asks the person
+			out(map[string]any{"type": "result", "subtype": "success", "result": "Done.\n\n" + rest, "is_error": false})
+			continue
+		}
 		if !strings.HasPrefix(text, "slow") {
 			result("success")
 			continue

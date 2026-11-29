@@ -1,6 +1,6 @@
 // Research › Review (#/research/review): everything that needs you on one
-// page, with the Home panel's filters, a checkbox per row and actions on the
-// selection; History (#/research/review/history) lists the nodes that needed
+// page, Home's message center panel (every kind) with a checkbox per
+// decision and review and actions on the selection; History (#/research/review/history) lists the nodes that needed
 // you before and what came of them.  Rows, filters and dialogs are shared
 // with Home (needs-ui.js); the pure parts are in needs-model.js.
 import { h, clear, fmtDateTime, relativeTime } from "../dom.js";
@@ -9,19 +9,16 @@ import { icon } from "../icons.js";
 import { openModal, toast } from "../components.js";
 import { api } from "../api.js";
 import {
-  filterNeeds, needsFacets, needsFilterActive, needsHistoryTags, needsOutcomeTags, needsValueOf, normalizeNeedsFilter,
-  pruneSelection, reviewView, selectAll, selectedItems, selectionState, sortMineFirst, splitForReview, unitItems, groupNeeds,
-  groupNeedsTree, itemBranches, treeItems,
+  needsHistoryTags, needsOutcomeTags, pruneSelection, reviewView, selectAll, selectedItems, selectionState,
+  splitForReview, unitItems, filterNeeds, needsFacets, needsFilterActive, HISTORY_KINDS, mergeHistory, historyCounts,
+  normalizeHistoryKind,
 } from "../needs-model.js";
+import { homeCenterPanel, kindChip } from "../home-center.js";
 import {
-  NEEDS_CHANGED, applyToEach, closeNeedsFilters, needsEntryCard, needsFilterBar, needsFilterFor, needsProjectKey, saveNeedsFilter,
-  watchNeedsSeen, branchesData, refreshBranches, storedNeedsLayout, needsLayoutToggle, lineTreeSections,
-  countBubbleEl, needsNewKeys, refreshNeedsNew,
-  lineFoldBar, registerLineTree,
+  NEEDS_CHANGED, applyToEach, needsProjectKey, countBubbleEl, needsNewKeys, refreshNeedsNew, refreshAssigned,
+  needsFilterBar, needsFilterFor, saveNeedsFilter, stripMd, markNoticesRead, clearNotices,
 } from "../needs-ui.js";
-import { currentUsername } from "../users.js";
 import { assigneeChip } from "../assignee.js";
-import { fillProgressively } from "../progressive-list.js";
 
 // The selection survives redraws (a filter change, an accept elsewhere) but
 // only for items still listed; it is per project.
@@ -30,7 +27,8 @@ let mounted = null; // { host, ctx } of the page on screen
 
 export function renderReview(host, ctx) {
   mounted = { host, ctx };
-  shownRows = 0;
+  // Assignments and replies are listed here too: read them fresh.
+  refreshAssigned(ctx);
   draw(host, ctx);
 }
 
@@ -58,7 +56,16 @@ function draw(host, ctx) {
           tab("history", t("review.history"))))));
   host.appendChild(page);
   if (view === "history") historyView(page, ctx);
-  else waitingView(page, ctx, all, projectKey);
+  else {
+    waitingView(page, ctx);
+    // The tab counts what the panel lists (every kind), as its own bubble does.
+    const bubble = page.querySelector(".review-board .hc-head .needs-count");
+    const tabN = page.querySelector('[data-review-view="waiting"] .review-tab-n');
+    if (bubble && tabN) {
+      tabN.textContent = bubble.textContent;
+      tabN.classList.toggle("new", !bubble.classList.contains("seen"));
+    }
+  }
 }
 
 // Redraw after an action here or on another page of this tab.
@@ -71,142 +78,117 @@ document.addEventListener(NEEDS_CHANGED, () => {
 });
 
 // ------------------------------------------------------------- waiting
-function waitingView(page, ctx, all, projectKey) {
-  const sorted = sortMineFirst(all, currentUsername());
-  const filter = needsFilterFor(ctx, projectKey);
-  const items = filterNeeds(sorted, filter);
-  // Review groups are decided on their own card, not through the selection.
-  const units = unitItems(items);
-  // Rows hidden by a filter leave the selection: actions apply to what is shown.
-  selection.uids = pruneSelection(selection.uids, units);
+// Home's message center panel (home-center.js), every kind it shows:
+// decisions, reviews, replies and mentions, units assigned to you, agent
+// sessions waiting on you, with the same chips, filters, line tree, folds
+// and rows (note box in place, drafts kept).  The Review page adds a
+// checkbox per decision and review, select all, a box per line, and the
+// bulk bar for the selection.
+function waitingView(page, ctx) {
   const redraw = () => draw(mounted?.host || page.parentElement, ctx);
-  const setFilter = (next) => { saveNeedsFilter(ctx, projectKey, next); redraw(); };
-  if (!sorted.length) {
-    page.appendChild(h("div", { class: "empty review-empty" },
-      icon("check"), h("b", null, t("needs.empty")), h("span", { class: "muted" }, t("review.empty_hint")),
-      h("button", { class: "link", type: "button", onclick: () => ctx.navigateWorkspace("research", "review/history") },
-        t("review.show_history"))));
-    return;
-  }
-  const state = selectionState(selection.uids, units);
-  const allBox = h("input", {
-    type: "checkbox", class: "review-select-all", checked: state.all, disabled: !items.length,
-    "aria-label": t("review.select_all_n", { n: items.length }),
-    onchange: (event) => {
-      selection.uids = selectAll(selection.uids, units, event.target.checked);
-      redraw();
-      document.querySelector(".review-select-all")?.focus();
-    },
-  });
-  allBox.indeterminate = state.some;
-  // By line or one list: the same switch and choice as Home's Needs you.
-  const hasLines = sorted.some((item) => itemBranches(item).length);
-  if (hasLines) refreshBranches(ctx);
-  const byLine = hasLines && storedNeedsLayout(ctx) === "branch" && items.some((item) => itemBranches(item).length);
-  page.appendChild(h("div", { class: "review-toolbar" },
-    h("label", { class: "review-all" }, allBox, h("span", null, t("needs.bulk_all"))),
-    h("span", { class: "muted review-shown", dataset: { shown: String(items.length), total: String(sorted.length) } },
-      needsFilterActive(filter) ? t("needs.filter.shown", { n: items.length, total: sorted.length }) : t("review.count", { n: items.length })),
-    needsFilterBar(needsFacets(sorted), filter, setFilter, { foldKey: `needs:${projectKey}` }),
-    hasLines ? needsLayoutToggle(ctx, redraw) : null));
-  const chosen = selectedItems(selection.uids, units);
-  if (chosen.length) page.appendChild(bulkBar(ctx, chosen, redraw));
-  if (!items.length) {
-    page.appendChild(h("div", { class: "empty review-empty" }, t("needs.filter.empty"),
-      h("button", { class: "link needs-filter-clear", type: "button",
-        onclick: () => { closeNeedsFilters(); setFilter(normalizeNeedsFilter({})); } }, t("filters.clear"))));
-    return;
-  }
+  let units = [];
   const select = {
     has: (uid) => selection.uids.has(uid),
     onChange: (uids, on) => {
       for (const uid of uids) if (on) selection.uids.add(uid); else selection.uids.delete(uid);
       redraw();
       // The page is redrawn: keep focus on the box that was toggled.
-      document.querySelector(`.review-list .needs-row[data-unit-ref="${CSS.escape(uids[0])}"] .needs-select`)?.focus();
+      const ref = CSS.escape(uids[0]);
+      document.querySelector(`.review-board .needs-row[data-unit-ref="${ref}"] .needs-select, .review-board .hc-item[data-key="${ref}"] > .hc-select`)?.focus();
     },
   };
-  if (byLine) {
-    // A tree of lines (needs-model.js groupNeedsTree, as on Home):
-    // stalled lines first, "No line" last; an item on two lines shows once.
-    const wrap = h("div", { class: "needs-branches review-list review-branches" });
-    page.appendChild(wrap);
-    stopRows?.();
-    stopRows = null;
-    const all = [];
-    const tree = groupNeedsTree(items, branchesData(ctx)?.items || []);
-    const cards = (section) => {
-      const entries = groupNeeds(section.items);
-      all.push(...entries);
-      return h("div", { class: "needs-list" }, entries.map((entry) => needsEntryCard(ctx, entry, {
-        select, ...(entry.kind === "item" ? { lines: section.extra[entry.item.uid] || [], plus: true } : {}),
-      })));
-    };
-    // A group's box selects its units and those of the lines below it.
-    const headExtra = (node, head) => {
-      const groupUnits = unitItems(treeItems(node));
+  const panel = homeCenterPanel(ctx, {
+    inReview: true,
+    select,
+    // Select all: the decisions, reviews, replies and assignments shown
+    // (review groups are decided on their own card).
+    barLead: (shown) => {
+      units = unitItems(shown);
+      // Rows hidden by a filter leave the selection: actions apply to what is shown.
+      selection.uids = pruneSelection(selection.uids, units);
+      const state = selectionState(selection.uids, units);
+      const allBox = h("input", {
+        type: "checkbox", class: "review-select-all", checked: state.all, disabled: !units.length,
+        "aria-label": t("review.select_all_n", { n: units.length }),
+        onchange: (event) => {
+          selection.uids = selectAll(selection.uids, units, event.target.checked);
+          redraw();
+          document.querySelector(".review-select-all")?.focus();
+        },
+      });
+      allBox.indeterminate = state.some;
+      return h("label", { class: "review-all" }, allBox, h("span", null, t("needs.bulk_all")));
+    },
+    afterTools: () => {
+      const chosen = selectedItems(selection.uids, units);
+      return chosen.length ? bulkBar(ctx, chosen, redraw) : null;
+    },
+    // A line's box selects what the line and the lines below it list.
+    headExtra: (items, head) => {
+      const groupUnits = unitItems(items);
       const groupState = selectionState(selection.uids, groupUnits);
+      const name = head.querySelector(".needs-branch-name")?.textContent || t("needs.branch.none");
       const groupBox = h("input", {
         type: "checkbox", class: "review-select-group", checked: groupState.all, disabled: !groupUnits.length,
-        "aria-label": t("review.select_group", { name: node.name || t("needs.branch.none") }),
+        "aria-label": t("review.select_group", { name }),
         onchange: (event) => { selection.uids = selectAll(selection.uids, groupUnits, event.target.checked); redraw(); },
       });
       groupBox.indeterminate = groupState.some;
       head.prepend(groupBox);
-    };
-    wrap.append(lineFoldBar(ctx, tree, redraw), ...lineTreeSections(ctx, tree, { cards, headExtra, rerender: redraw }));
-    registerLineTree(wrap, ctx, tree, redraw);
-    watchNeedsSeen(ctx, wrap, null, all, { filtered: needsFilterActive(filter), shownCount: () => all.length });
-    return;
-  }
-  // Built as the list is scrolled (progressive-list.js); a redraw keeps as
-  // many rows as were shown.
-  const list = h("div", { class: "needs-list review-list" });
-  page.appendChild(list);
-  stopRows?.();
-  // One card per item, per delivery of several units, per review group.
-  stopRows = fillProgressively(list, groupNeeds(items), (entry) => needsEntryCard(ctx, entry, { select }), { initial: REVIEW_ROWS, chunk: REVIEW_ROWS, previous: shownRows, onCount: (n) => { shownRows = n; } });
-  watchNeedsSeen(ctx, list, list, groupNeeds(items), { filtered: needsFilterActive(filter) });
+    },
+  });
+  page.appendChild(panel);
 }
 
-const REVIEW_ROWS = 25;
-let shownRows = 0;
-let stopRows = null;
-
-// Sticky bar over the list while something is selected.
+// Sticky bar over the list while something is selected.  Accept / Send
+// back take the reviews (decisions each need their own answer), Comment the
+// decisions and reviews; Mark read / Clear the replies, mentions and
+// assignments (one request, needs-ui.js markNoticesRead / clearNotices).
 function bulkBar(ctx, chosen, redraw) {
-  const { reviews, decisions } = splitForReview(chosen);
+  const notices = chosen.filter((item) => item.kind === "notice");
+  const units = chosen.filter((item) => item.kind !== "notice");
+  const { reviews, decisions } = splitForReview(units);
   const clearSelection = () => { selection.uids = new Set(); redraw(); };
   const skipped = decisions.length && reviews.length
     ? h("span", { class: "review-skip", dataset: { skipped: String(decisions.length) } },
       t("review.skip_decisions", { n: decisions.length }))
     : null;
   const onlyDecisions = !reviews.length;
+  const keys = notices.map((item) => item.uid);
   return h("div", { class: "review-bulk", role: "region", "aria-label": t("review.selection") },
     h("b", { class: "review-bulk-n", "aria-live": "polite" }, t("needs.bulk_selected", { n: chosen.length })),
     skipped,
     h("span", { class: "review-bulk-actions" },
-      h("button", {
+      units.length ? h("button", {
         class: "btn sm primary", type: "button", disabled: onlyDecisions, dataset: { bulk: "accept" },
         title: onlyDecisions ? t("review.only_decisions") : undefined,
         onclick: () => acceptSelected(ctx, reviews, decisions, clearSelection),
-      }, icon("check", "sm"), t("needs.accept")),
-      h("button", {
+      }, icon("check", "sm"), t("needs.accept")) : null,
+      units.length ? h("button", {
         class: "btn sm", type: "button", disabled: onlyDecisions, dataset: { bulk: "send-back" },
         title: onlyDecisions ? t("review.only_decisions") : undefined,
         onclick: () => sendBackSelected(ctx, reviews, decisions, clearSelection),
-      }, icon("arrowLeft", "sm"), t("needs.send_back")),
-      h("button", {
+      }, icon("arrowLeft", "sm"), t("needs.send_back")) : null,
+      units.length ? h("button", {
         class: "btn sm", type: "button", dataset: { bulk: "comment" },
-        onclick: () => commentSelected(ctx, chosen, clearSelection),
-      }, icon("message", "sm"), t("needs.comment")),
+        onclick: () => commentSelected(ctx, units, clearSelection),
+      }, icon("message", "sm"), t("needs.comment")) : null,
+      notices.length ? h("button", {
+        class: `btn sm${units.length ? "" : " primary"}`, type: "button", dataset: { bulk: "read" },
+        title: t("needs.read_selected_title"),
+        onclick: () => { selection.uids = new Set(); markNoticesRead(ctx, keys); },
+      }, icon("check", "sm"), t("needs.read_selected", { n: notices.length })) : null,
+      notices.length ? h("button", {
+        class: "btn sm", type: "button", dataset: { bulk: "dismiss" }, title: t("needs.clear_selected_title"),
+        onclick: () => { selection.uids = new Set(); clearNotices(ctx, keys); },
+      }, t("needs.clear_selected", { n: notices.length })) : null,
       h("button", { class: "link review-clear", type: "button", dataset: { bulk: "clear" }, onclick: clearSelection },
         t("review.clear"))));
 }
 
 // One dialog for Accept / Send back / Comment on the selection.
 function selectionDialog({ title, hint, label, required, action, onRun }) {
-  const input = h("textarea", { class: "textarea", style: { minHeight: "72px" }, placeholder: label, "aria-label": label });
+  const input = h("textarea", { class: "textarea", style: { minHeight: "72px" }, placeholder: label, "aria-label": label, "data-mentions": "" });
   openModal({
     title,
     body: h("div", { class: "review-dialog" },
@@ -265,45 +247,83 @@ function commentSelected(ctx, items, done) {
 }
 
 // ------------------------------------------------------------- history
-// Nodes whose needs: tag records an outcome (accepted, sent back, decided,
-// dismissed), newest first.  The same set, with the ones still waiting, is
-// one click away on the Map.
+// What needed you and what came of it, newest first: decisions and reviews
+// with an outcome (the needs: tags; the same set, with the ones still
+// waiting, is one click away on the Map), and the replies, mentions and
+// assignments you dealt with (GET /api/needs/history: answered, resolved,
+// read, cleared, done).  Kind chips as on the waiting list; the type,
+// assignee and line filters are kept apart from it.
 const HISTORY_LIMIT = 200;
+const HISTORY_KIND_PREF = "ark.reviewHistoryKind";
+
+function storedHistoryKind() {
+  try { return normalizeHistoryKind(localStorage.getItem(HISTORY_KIND_PREF) || ""); } catch { return "all"; }
+}
 
 function historyView(page, ctx) {
   const openMap = h("button", { class: "link review-open-map", type: "button",
     onclick: () => ctx.navigate("map", null, { tags: needsHistoryTags() }) }, icon("map", "sm"), t("review.open_map"));
-  const list = h("div", { class: "review-history" }, h("div", { class: "loading" }, h("span", { class: "spinner" }), t("action.loading")));
+  const body = h("div", { class: "review-history-body" }, h("div", { class: "loading" }, h("span", { class: "spinner" }), t("action.loading")));
   page.appendChild(h("section", { class: "panel review-history-panel" },
     h("div", { class: "panel-head" }, h("h3", null, t("review.history")), openMap),
-    list));
-  api.units({ tags: needsOutcomeTags(), limit: HISTORY_LIMIT, slim: 1, sort: "updated" }).then((data) => {
-    if (!list.isConnected) return;
+    body));
+  Promise.all([
+    api.units({ tags: needsOutcomeTags(), limit: HISTORY_LIMIT, slim: 1, sort: "updated" }),
+    api.needsHistory().catch(() => ({ items: [] })), // an older server: decisions and reviews only
+  ]).then(([data, notices]) => {
+    if (!body.isConnected) return;
     const units = data?.items || data?.units || [];
-    clear(list);
-    if (!units.length) {
-      list.appendChild(h("div", { class: "empty sm" }, t("review.history_empty")));
-      return;
-    }
-    list.append(...units.map((unit) => historyRow(ctx, unit)));
+    const entries = mergeHistory(units, notices?.items || []);
     const total = Number(data?.total || units.length);
-    if (total > units.length) {
-      list.appendChild(h("div", { class: "muted review-history-more" }, t("review.history_more", { n: units.length, total })));
-    }
+    const paint = () => {
+      clear(body);
+      if (!entries.length) { body.appendChild(h("div", { class: "empty sm" }, t("review.history_empty"))); return; }
+      const projectKey = `${needsProjectKey(ctx)}|history`;
+      const filter = needsFilterFor(ctx, projectKey);
+      const filtered = filterNeeds(entries, filter);
+      const kind = storedHistoryKind();
+      const shown = kind === "all" ? filtered : filtered.filter((e) => e.kind === kind);
+      const counts = historyCounts(filtered);
+      const facets = needsFacets(entries);
+      facets.kind = []; // the chips choose the kind
+      body.append(
+        h("div", { class: "hc-bar" },
+          h("div", { class: "hc-chips", role: "toolbar", "aria-label": t("mb.filter") },
+            ["all", ...HISTORY_KINDS].map((k) => kindChip(k, counts, kind, (next) => { // i18n-ignore: kind ids
+              try { localStorage.setItem(HISTORY_KIND_PREF, next); } catch { /* storage unavailable */ }
+              paint();
+            })))),
+        h("div", { class: "hc-tools" }, needsFilterBar(facets, filter, (next) => { saveNeedsFilter(ctx, projectKey, next); paint(); },
+          { foldKey: `history:${projectKey}` })));
+      const list = h("div", { class: "review-history" });
+      body.appendChild(list);
+      if (!shown.length) list.appendChild(h("div", { class: "empty sm" }, needsFilterActive(filter) ? t("needs.filter.empty") : t("review.history_kind_empty")));
+      else list.append(...shown.map((e) => historyRow(ctx, e)));
+      if (total > units.length) {
+        body.appendChild(h("div", { class: "muted review-history-more" }, t("review.history_more", { n: units.length, total })));
+      }
+    };
+    paint();
   }).catch((err) => {
-    if (!list.isConnected) return;
-    clear(list);
-    list.appendChild(h("div", { class: "empty sm" }, t("error.load"), " ", err.message));
+    if (!body.isConnected) return;
+    clear(body);
+    body.appendChild(h("div", { class: "empty sm" }, t("error.load"), " ", err.message));
   });
 }
 
-function historyRow(ctx, unit) {
-  const value = needsValueOf(unit.tags);
-  return h("div", { class: "review-history-row", dataset: { unitRef: unit.uid, needs: value } },
-    value ? h("span", { class: `needs-chip outcome-${value}` }, t(`needs.value.${value}`)) : null,
-    h("button", { class: "needs-title", type: "button", title: `${unit.uid} · ${unit.title}`, onclick: () => ctx.openUnit(unit.uid) },
-      h("span", { class: "needs-uid" }, unit.uid), " ", unit.title),
-    h("span", { class: "review-history-type muted" }, typeLabel(unit.type)),
-    assigneeChip(unit),
-    h("span", { class: "needs-age", title: fmtDateTime(unit.updated_at) }, relativeTime(unit.updated_at)));
+function historyRow(ctx, e) {
+  const outcome = e.kind === "decision" || e.kind === "review";
+  const stateLabel = outcome ? (e.state ? t(`needs.value.${e.state}`) : "") : t(`review.hstate.${e.state}`);
+  const who = outcome ? null
+    : e.kind === "assigned" ? t("mb.assigned_by", { who: e.whoName })
+      : e.sub === "mention" ? t("mb.mention_by", { who: e.whoName }) : t("mb.reply_by", { who: e.whoName });
+  return h("div", { class: `review-history-row kind-${e.kind}`, dataset: { unitRef: e.uid, kind: e.kind, key: e.key, state: e.state } },
+    h("span", { class: `needs-chip hc-kind-chip kind-${e.kind}` }, e.sub === "mention" ? t("mb.badge.mention") : t(`mb.kind.${e.kind}`)),
+    stateLabel ? h("span", { class: `needs-chip outcome-${e.state}` }, stateLabel) : null,
+    h("button", { class: "needs-title", type: "button", title: `${e.uid} · ${e.title}`, onclick: () => ctx.openUnit(e.uid) },
+      h("span", { class: "needs-uid" }, e.uid), " ", e.title),
+    e.body ? h("span", { class: "review-history-body-text muted", title: e.body }, stripMd(e.body)) : null,
+    who ? h("span", { class: "review-history-who muted" }, who) : h("span", { class: "review-history-type muted" }, typeLabel(e.type)),
+    outcome ? assigneeChip({ assignee_effective: e.assignee_effective, assignee: e.assignee_effective }) : null,
+    h("span", { class: "needs-age", title: fmtDateTime(e.at) }, relativeTime(e.at)));
 }

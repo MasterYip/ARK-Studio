@@ -1,0 +1,436 @@
+package server
+
+// Go only: the person's message board across projects.
+//
+//   GET /api/me/board[?project=<id>][&fresh=1]
+//
+// answers {generated_at, scope, projects: [...], totals: {total, new}}.
+// Each project is {id, name, may_review, counts: {total, new, decision,
+// review, reply, session, assigned}, groups: {decision, review, reply,
+// session, assigned}}; without ?project only projects with something in
+// them are listed, those with new items first.  An item carries `new`
+// (the person has not opened it yet, the per-person seen store of
+// project_reviews.go / session_notices.go) and what the board needs to act
+// on it without opening the project:
+//   decision  {key, keys, uid, type, title, excerpt, body, lines, assignee, by, since, new}
+//   review    {key, keys, kind (review | auto_group | review_group), uid,
+//              type, title, excerpt, lines, assignee, by, since, count, new}
+//   reply     replies to the person's comments (replyEntries)
+//   session   the person's agent sessions waiting for them:
+//             {id, state (approval | error | waiting | done), title, at, reason,
+//              preview: {text, prompt}, approvals: [{id, tool, description}],
+//              platform, model, effort, access_mode, new; questions when
+//              waiting: the lines its last message asks, sessions/waiting.go,
+//              and decisions: [{uid, title, open}] it names (open ones are
+//              already listed as decisions)}
+//   assigned  units others assigned to the person (one per unit)
+// Replies, sessions and assignments carry the `lines` of their unit.
+//
+// Permissions are those of GET /api/notifications: the person's projects
+// (notifyProjects), reviews and decisions only where they may write,
+// sessions only their own.  Cost: the cached Needs you cards per project
+// (needsFor), one pass over the session list and a cached transcript tail
+// per waiting session; replies are kept for boardCacheTTL per person and
+// query unless fresh=1 (the board asks fresh after an action).
+
+import (
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"arkstudio/go/internal/compat/pyjson"
+	"arkstudio/go/internal/org"
+	"arkstudio/go/internal/platform/clock"
+	"arkstudio/go/internal/sessions"
+	"arkstudio/go/internal/store"
+)
+
+const (
+	meBoardPath      = "/api/me/board"
+	boardCacheTTL    = 4 * time.Second
+	boardSessionDays = 7
+	boardPreviewMax  = 6000 // the end of the last answer (excerptTail): its conclusion and questions
+	boardGroupMax    = 60
+)
+
+var meBoardGoOnly = []PortedRoute{{"goonly:exact:" + meBoardPath, "GET,HEAD"}}
+
+type boardCacheEntry struct {
+	at   time.Time
+	body *pyjson.Object
+}
+
+var boardCache = struct {
+	mu      sync.Mutex
+	entries map[string]boardCacheEntry
+}{entries: map[string]boardCacheEntry{}}
+
+func boardCached(key string, now time.Time) *pyjson.Object {
+	boardCache.mu.Lock()
+	defer boardCache.mu.Unlock()
+	if e, ok := boardCache.entries[key]; ok && now.Sub(e.at) < boardCacheTTL {
+		return e.body
+	}
+	return nil
+}
+
+func boardStore(key string, now time.Time, body *pyjson.Object) {
+	boardCache.mu.Lock()
+	defer boardCache.mu.Unlock()
+	if len(boardCache.entries) > 256 {
+		boardCache.entries = map[string]boardCacheEntry{}
+	}
+	boardCache.entries[key] = boardCacheEntry{at: now, body: body}
+}
+
+type boardProject struct {
+	p      notifyProject
+	groups map[string][]any
+	news   map[string]int
+	latest time.Time
+}
+
+var boardKinds = []string{"decision", "review", "reply", "session", "assigned"}
+
+func newBoardProject(p notifyProject) *boardProject {
+	ip := &boardProject{p: p, groups: map[string][]any{}, news: map[string]int{}}
+	for _, k := range boardKinds {
+		ip.groups[k] = []any{}
+	}
+	return ip
+}
+
+func (ip *boardProject) add(kind string, item *pyjson.Object, fresh bool, at time.Time) {
+	if len(ip.groups[kind]) >= boardGroupMax {
+		return
+	}
+	ip.groups[kind] = append(ip.groups[kind], item)
+	if fresh {
+		ip.news[kind]++
+	}
+	if at.After(ip.latest) {
+		ip.latest = at
+	}
+}
+
+func (ip *boardProject) total() int {
+	n := 0
+	for _, k := range boardKinds {
+		n += len(ip.groups[k])
+	}
+	return n
+}
+
+func (ip *boardProject) fresh() int {
+	n := 0
+	for _, k := range boardKinds {
+		n += ip.news[k]
+	}
+	return n
+}
+
+func boardStrings(values []string) []any {
+	out := make([]any, 0, len(values))
+	for _, v := range values {
+		out = append(out, v)
+	}
+	return out
+}
+
+// boardCards adds the decision and review cards of one project.
+func boardCards(ip *boardProject, cards []store.NeedsCard, seen store.NeedsSeen, user string, auth bool) {
+	for _, card := range cards {
+		var at time.Time
+		keys := make([]any, 0, len(card.Items))
+		fresh, by := false, ""
+		for _, m := range card.Items {
+			keys = append(keys, m.Key)
+			if seen.Pending(m) && !(auth && ownOrElsewhere(card.Kind, m, user)) {
+				fresh = true
+			}
+			if t := store.ParseTime(m.Since); t.After(at) {
+				at, by = t, m.By
+			}
+		}
+		title := card.Title
+		if title == "" {
+			title = card.Ref
+		}
+		var since any
+		if !at.IsZero() {
+			since = store.MarkTimeOf(at)
+		}
+		item := pyjson.NewObject("key", keys[0], "keys", keys, "kind", card.Kind, "uid", card.Ref, "type", card.RefType,
+			"title", title, "excerpt", card.Excerpt, "lines", boardStrings(card.Lines), "assignee", card.Assignee, "by", by,
+			"since", since, "count", int64(len(card.Items)), "new", fresh)
+		kind := "review"
+		if card.Kind == "decision" {
+			kind = "decision"
+			item.Set("body", card.Body)
+		}
+		ip.add(kind, item, fresh, at)
+	}
+}
+
+// boardAssigned adds one item per unit assigned to the person.
+func boardAssigned(ip *boardProject, cards []store.AssignedCard, seen store.NeedsSeen, user string, nameOf func(string) string, lines map[string][]string) {
+	unread := store.NeedsSeen{Items: seen.Items}
+	for _, card := range store.AssignedTo(cards, user, seen) {
+		for _, u := range card.Units {
+			m := store.NeedsMark{Key: u.Key(), Since: u.Since}
+			fresh := unread.ItemNew(m)
+			ip.add("assigned", pyjson.NewObject("key", u.Key(), "uid", u.UID, "type", u.Type, "title", u.Title, "status", u.Status,
+				"by", card.By, "by_name", nameOf(card.By), "since", u.Since, "new", fresh, "lines", boardStrings(lines[u.UID])), fresh, store.ParseTime(u.Since))
+		}
+	}
+}
+
+// boardDecisions are the decisions a waiting session names: {uid, title,
+// open}; open ones wait in Needs you (and on the board) as decisions.
+func boardDecisions(cards []store.NeedsCard, uids []string) []any {
+	out := []any{}
+	for _, uid := range uids {
+		item := pyjson.NewObject("uid", uid, "title", "", "open", false)
+		for _, card := range cards {
+			if card.Kind == "decision" && strings.EqualFold(card.Ref, uid) {
+				item.Set("title", card.Title).Set("open", true)
+				break
+			}
+		}
+		out = append(out, item)
+	}
+	return out
+}
+
+// sessionPreview is the last answer of a session and the message it answered.
+func (c *reqCtx) sessionPreview(id string) *pyjson.Object {
+	out := pyjson.NewObject("text", "", "prompt", "")
+	if c.app.Sessions == nil {
+		return out
+	}
+	data, err := c.app.Sessions.TranscriptPage(id, sessions.TranscriptOptions{Tail: 16})
+	if err != nil || data == nil {
+		return out
+	}
+	items, _ := data.Value("items").([]any)
+	text, prompt := "", ""
+	for i := len(items) - 1; i >= 0; i-- {
+		it, ok := items[i].(*pyjson.Object)
+		if !ok || pyjson.Str(it.Value("type")) != "message" {
+			continue
+		}
+		role, body := pyjson.Str(it.Value("role")), strings.TrimSpace(pyjson.Str(it.Value("text")))
+		if body == "" {
+			continue
+		}
+		if role == "assistant" && text == "" && prompt == "" {
+			text = body
+		} else if role == "user" && prompt == "" {
+			prompt = body
+			break
+		}
+	}
+	return out.Set("text", excerptTail(text, boardPreviewMax)).Set("prompt", excerptText(prompt, 240))
+}
+
+// boardSessions adds the person's sessions that wait for them.
+func (c *reqCtx) boardSessions(byID map[string]*boardProject, user string, auth bool, now time.Time) error {
+	if c.app.Sessions == nil {
+		return nil
+	}
+	seen := map[string]string{}
+	if c.app.Org != nil {
+		var err error
+		if seen, _, err = c.app.Org.SessionSeen(c.ctx, user); err != nil {
+			return err
+		}
+	}
+	all := c.app.Sessions.Finishes()
+	unseen := map[string]sessions.Finish{}
+	for _, f := range unseenFinishes(all, "", user, auth, seen) {
+		if finishWithin(f, now, boardSessionDays*24*time.Hour) {
+			unseen[f.ID] = f
+		}
+	}
+	for _, a := range c.app.Sessions.Alerts() {
+		ip, ok := byID[a.ProjectID]
+		if !ok || (auth && !sameActor(a.Owner, user)) {
+			continue
+		}
+		state, reason, at := "", "", time.Time{}
+		approvals := []any{}
+		for _, ap := range a.Approvals {
+			body := ap.Description
+			if body == "" {
+				body = strings.TrimSpace(ap.Tool + " " + firstNonEmpty(ap.Command, ap.Path))
+			}
+			approvals = append(approvals, pyjson.NewObject("id", ap.ID, "tool", ap.Tool, "description", body))
+			if t := store.ParseTime(ap.RequestedAt); t.After(at) {
+				at = t
+			}
+		}
+		if len(approvals) > 0 {
+			state = "approval"
+		}
+		var questions []any
+		var decisionUIDs []string
+		if f, ok := unseen[a.ID]; ok && len(approvals) == 0 {
+			state, reason, at = f.Outcome, f.Reason, store.ParseTime(f.At)
+			for _, q := range f.Questions { // a "waiting" finish (sessions/waiting.go)
+				questions = append(questions, q)
+			}
+			decisionUIDs = f.Decisions
+		}
+		if state == "" {
+			continue
+		}
+		title := a.Title
+		if title == "" {
+			title = a.ID
+		}
+		item := pyjson.NewObject("id", a.ID, "key", "s:"+a.ID, "state", state, "title", title, "reason", reason,
+			"at", store.MarkTimeOf(at), "approvals", approvals, "preview", c.sessionPreview(a.ID), "new", true)
+		if questions != nil {
+			item.Set("questions", questions)
+		}
+		if s, err := c.app.Sessions.Get(a.ID); err == nil {
+			for _, k := range []string{"platform", "model", "effort", "access_mode", "task_ref"} {
+				item.Set(k, pyjson.Str(c.app.Sessions.MetaValue(s, k)))
+			}
+			if ip.p.path != "" {
+				if e, ok := c.app.needsFor(c.ctx, ip.p.path); ok {
+					if ref := pyjson.Str(item.Value("task_ref")); ref != "" {
+						item.Set("lines", boardStrings(e.lines[ref]))
+					}
+					if len(decisionUIDs) > 0 {
+						item.Set("decisions", boardDecisions(e.cards, decisionUIDs))
+					}
+				}
+			}
+		}
+		ip.add("session", item, true, at)
+	}
+	return nil
+}
+
+// getMeBoard answers GET /api/me/board.
+func (c *reqCtx) getMeBoard() error {
+	user := c.actor()
+	auth := c.app.Auth != nil
+	if auth && user == "" {
+		return apiErr(401, "Sign in with the ARK account to continue.", "AUTH_REQUIRED")
+	}
+	only := strings.TrimSpace(c.query.First("project", ""))
+	now := clock.Now().UTC()
+	key := strings.ToLower(user) + "\x00" + only
+	if c.query.First("fresh", "") == "" {
+		if body := boardCached(key, now); body != nil {
+			c.ok(body)
+			return nil
+		}
+	}
+	projects, scope, err := c.notifyProjects()
+	if err != nil {
+		return err
+	}
+	var list []*boardProject
+	byID := map[string]*boardProject{}
+	for _, p := range projects {
+		if only != "" && p.id != only {
+			continue
+		}
+		ip := newBoardProject(p)
+		list = append(list, ip)
+		byID[p.id] = ip
+	}
+	if only != "" && len(list) == 0 {
+		return apiErr(404, "Project not found or not shared with you.", "PROJECT_NOT_FOUND")
+	}
+	if c.app.Org != nil {
+		seen, err := c.app.Org.ReviewSeen(c.ctx, user)
+		if err != nil {
+			return err
+		}
+		others := c.app.Org.HighlightOthers(c.ctx, user)
+		jobs := make(chan *boardProject)
+		var wg sync.WaitGroup
+		for w := 0; w < min(activityWorkers, max(1, len(list))); w++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for ip := range jobs {
+					e, ok := c.app.needsFor(c.ctx, ip.p.path)
+					if !ok {
+						continue
+					}
+					mine := org.Viewer(seen, ip.p.id, user, others)
+					if ip.p.review {
+						boardCards(ip, e.cards, mine, user, auth)
+					}
+					replies := store.RepliesTo(e.replies, user, mine)
+					for i, entry := range replyEntries(replies, mine, c.displayNameOf) {
+						item := entry.(*pyjson.Object)
+						item.Set("lines", boardStrings(e.lines[replies[i].UID]))
+						ip.add("reply", item, item.Value("new") == true, store.ParseTime(replies[i].Since))
+					}
+					boardAssigned(ip, e.assigned, mine, user, c.displayNameOf, e.lines)
+				}
+			}()
+		}
+		for _, ip := range list {
+			if ip.p.path != "" {
+				jobs <- ip
+			}
+		}
+		close(jobs)
+		wg.Wait()
+	}
+	if err := c.boardSessions(byID, user, auth, now); err != nil {
+		return err
+	}
+	if only == "" {
+		kept := list[:0]
+		for _, ip := range list {
+			if ip.total() > 0 {
+				kept = append(kept, ip)
+			}
+		}
+		list = kept
+		sort.SliceStable(list, func(i, j int) bool {
+			if (list[i].fresh() > 0) != (list[j].fresh() > 0) {
+				return list[i].fresh() > 0
+			}
+			return list[i].latest.After(list[j].latest)
+		})
+	}
+	out := []any{}
+	total, fresh := 0, 0
+	for _, ip := range list {
+		counts := pyjson.NewObject("total", int64(ip.total()), "new", int64(ip.fresh()))
+		groups := pyjson.NewObject()
+		for _, k := range boardKinds {
+			counts.Set(k, int64(len(ip.groups[k])))
+			groups.Set(k, ip.groups[k])
+		}
+		total += ip.total()
+		fresh += ip.fresh()
+		out = append(out, pyjson.NewObject("id", ip.p.id, "name", ip.p.name, "may_review", ip.p.review,
+			"counts", counts, "groups", groups))
+	}
+	body := pyjson.NewObject("generated_at", store.MarkTimeOf(now), "scope", scope, "projects", out,
+		"totals", pyjson.NewObject("total", int64(total), "new", int64(fresh)))
+	boardStore(key, now, body)
+	c.ok(body)
+	return nil
+}
+
+// excerptTail keeps the end of a long text ("…" + the last n runes): an
+// agent's answer ends with its conclusion and open questions.
+func excerptTail(text string, n int) string {
+	r := []rune(strings.TrimSpace(text))
+	if len(r) <= n {
+		return string(r)
+	}
+	return "…" + strings.TrimLeft(string(r[len(r)-n:]), " \n")
+}

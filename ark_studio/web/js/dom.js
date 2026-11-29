@@ -7,6 +7,7 @@ import { vizBlock } from "./viz.js";
 import { sanitizeRichHtml } from "./rich-html.js";
 import { markdownTokens, markdownInlineTokens } from "./markdown.js";
 
+import { displayColor } from "./dark-soft.js";
 import { TYPE_COLORS as FORCE_TYPE_COLORS, typeColor as graphTypeColor } from "./graph-core.js";
 export const TYPE_COLORS = FORCE_TYPE_COLORS;
 export function typeColor(type) { return graphTypeColor(type); }
@@ -16,8 +17,8 @@ export const STATUS_COLORS = {
 };
 export const IMP_COLORS = { p0: "#ef4444", p1: "#f59e0b", p2: "#3b82f6", p3: "#64748b" };
 
-export function statusColor(status) { return STATUS_COLORS[status] || "#94a3b8"; }
-export function impColor(imp) { return IMP_COLORS[imp] || "#94a3b8"; }
+export function statusColor(status) { return displayColor(STATUS_COLORS[status] || "#94a3b8"); }
+export function impColor(imp) { return displayColor(IMP_COLORS[imp] || "#94a3b8"); }
 
 export function h(tag, props, ...children) {
   const el = document.createElement(tag);

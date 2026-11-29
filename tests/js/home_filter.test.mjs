@@ -184,8 +184,9 @@ test("Home and Review stay fast on large projects (source checks)", async () => 
   assert.match(ui, /"data-src": `\$\{src\}#t=0\.1`/);
   assert.doesNotMatch(ui, /h\("video", \{\s*src:/);
   assert.match(ui, /media\.thumb_url : media\.poster_url/);
-  // Review: progressive rows.
-  assert.match(await read("js/views/review.js"), /fillProgressively\(list, groupNeeds\(items\),/);
+  // Review: Home's panel, whose rows are built when shown.
+  assert.match(await read("js/views/review.js"), /homeCenterPanel\(ctx, \{/);
+  assert.match(await read("js/home-center.js"), /appendFoldedLazy\(list, renderEntries\(/);
   // No megabyte graph snapshot on Home: not prefetched for big projects, not
   // loaded by the Local graph panel without a selected node.
   const app = await read("js/app.js");

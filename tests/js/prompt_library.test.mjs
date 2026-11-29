@@ -46,12 +46,14 @@ test("the library has the starter prompts and the built-in jobs, in both languag
     assert.ok(item.id === "setup" || item.id === "team" || lines <= 8, `${item.id}: ${lines} lines`);
   }
   assert.deepEqual(P.DEFAULT_PINS, ["setup", "team"]);
+  // The ARK config prompt is shown on its own (operators, not ready), never in the library.
+  assert.ok(!ids.includes("ark-config"));
 });
 
 test("every library prompt carries the shared part and the core rules", () => {
   const rules = { version: "r-test0001", lines: { en: ["CORE RULES (rules r-test0001): x", "C1. y"], zh: ["核心规则（规则 r-test0001）：x", "C1. y"] } };
   for (const lang of ["en", "zh"]) {
-    for (const item of P.BUILTIN_PROMPTS) {
+    for (const item of P.BUILTIN_PROMPTS.filter((p) => p.rules !== false)) {
       const text = P.libraryPromptText(item, PROJECT, { url: "http://ark:9", token: "arka_t", sessionId: "ark-ses-abcdefghij", lang, rules });
       assert.ok(text.includes("arka_t") && text.includes("r-test0001") && text.includes("/api/agent/v1/docs"), `${item.id} ${lang}`);
       assert.ok(text.indexOf("r-test0001") < text.indexOf(P.pickLine(Object.values(item.sections)[0][0], lang).slice(0, 5)), item.id);
@@ -82,7 +84,11 @@ test("custom prompts: placeholders filled, other braces kept, rules first", () =
   assert.ok(text.indexOf("CORE RULES") < text.indexOf("TASK (Weekly digest)"));
   assert.match(P.libraryPromptText(mine, PROJECT, { lang: "zh" }), /任务（Weekly digest）：\n[\s\S]*look at <任务 ID>/);
   assert.deepEqual(L.unknownPlaceholders("a {project} {when} {when} {unit}"), ["when"]);
-  assert.equal(L.entryTitle(P.BUILTIN_PROMPTS[0], "zh"), "配置当前环境");
+  assert.equal(L.entryTitle(P.BUILTIN_PROMPTS[0], "zh"), "配置此项目");
+  assert.equal(L.entryTitle(P.BUILTIN_PROMPTS[0], "en"), "Set up this project");
+  assert.equal(L.entryTitle(P.arkConfigEntry("local"), "zh"), "ARK 与依赖配置");
+  assert.equal(L.entryTitle(P.arkConfigEntry("server"), "zh"), "ARK 服务器与依赖配置");
+  assert.equal(L.entryTitle(P.arkConfigEntry("server"), "en"), "ARK server & dependency config");
   assert.equal(L.entryTitle(mine, "zh"), "Weekly digest");
 });
 
@@ -95,6 +101,8 @@ test("pins: defaults, order, toggle, prune, limit", () => {
   pins = L.movePin(pins, "cp-0000aaaa", -1);
   assert.deepEqual(pins, ["setup", "cp-0000aaaa", "team"]);
   assert.deepEqual(L.movePin(pins, "setup", -1), pins, "first stays first");
+  // A pin saved for the ARK config prompt earlier is skipped.
+  assert.deepEqual(L.pinnedEntries(["ark-config", "team"], entries).map((e) => e.id), ["team"]);
   pins = L.togglePin(pins, "setup");
   assert.deepEqual(L.pinnedEntries(pins, entries).map((e) => e.id), ["cp-0000aaaa", "team"]);
   assert.deepEqual(L.pinnedEntries(["gone", "team"], entries).map((e) => e.id), ["team"]);

@@ -128,7 +128,14 @@ test("an unchanged project palette is not re-applied on every refresh", async ()
   const module = new vm.SourceTextModule(
     await readFile(new URL("../../ark_studio/web/js/appearance.js", import.meta.url), "utf8"), { context },
   );
-  await module.link(() => { throw new Error("appearance.js has no imports"); });
+  const darkSoft = new vm.SourceTextModule(
+    await readFile(new URL("../../ark_studio/web/js/dark-soft.js", import.meta.url), "utf8"), { context },
+  );
+  await darkSoft.link(() => { throw new Error("dark-soft.js has no imports"); });
+  await module.link((specifier) => {
+    if (specifier === "./dark-soft.js") return darkSoft;
+    throw new Error(`appearance.js imports only dark-soft.js, not ${specifier}`);
+  });
   await module.evaluate();
   const { applyProjectPalette } = module.namespace;
   const palette = { enabled: true, background: "#101222", surface: "#1c1f36", text: "#ecebff", muted: "#a5a3c4", line: "#303456", accent: "#6366f1" };

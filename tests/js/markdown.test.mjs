@@ -71,3 +71,10 @@ test("a bare task: path is a link; a word ending in task: is not", () => {
   const linked = markdownInlineTokens("[Task folder](task:20261124_T-0117/)").find((t) => t.type === "link");
   assert.equal(linked.href, "task:20261124_T-0117/");
 });
+
+test("prices stay text; real inline math still parses", () => {
+  const math = (s) => JSON.parse(JSON.stringify(markdownInlineTokens(s).filter((t) => t.type === "arkMath").map((t) => t.text)));
+  assert.deepEqual(math("its first policy for $0.44 and scored 0/6, capped at $15."), []);
+  assert.deepEqual(math("costs $5 and $10 total"), []);
+  assert.deepEqual(math("where $x^2 + y$ and $n$ hold"), ["x^2 + y", "n"]);
+});

@@ -136,3 +136,22 @@ test("part_of orders only when the dates agree", () => {
   const same = layout([node("parent", day(1, 9)), node("child", day(1, 9))], [link("child", "parent", "part_of")], { closeMs: 0 });
   assert.ok(xs(same, "child") < xs(same, "parent"));
 });
+
+test("combined view of several lines: each picked line keeps its own lane", () => {
+  // "shared" is on robot, hoi/pilot and a bigger unpicked line "misc".
+  const nodes = [
+    node(1, day(1), ["branch:hoi"]),
+    node(2, day(2), ["branch:hoi/pilot"]),
+    node(3, day(3), ["branch:robot"]),
+    node(4, day(4), ["branch:misc", "branch:robot"]),
+    node(5, day(5), ["branch:misc"]),
+    node(6, day(6), ["branch:misc"]),
+  ];
+  const plain = layout(nodes, [link(4, 2), link(4, 3)]);
+  assert.equal(lane(plain, 4), "line:misc");
+  const picked = layout(nodes, [link(4, 2), link(4, 3)], { lines: ["hoi", "robot"] });
+  assert.equal(lane(picked, 4), "line:robot", "a picked line wins over a bigger unpicked one");
+  assert.equal(lane(picked, 2), "line:hoi/pilot", "a sub-line keeps its lane under its picked line");
+  assert.equal(lane(picked, 5), "line:misc", "a node on no picked line keeps its own");
+  same(picked.lanes.map((item) => item.key), ["line:hoi", "line:hoi/pilot", "line:robot", "line:misc"]);
+});

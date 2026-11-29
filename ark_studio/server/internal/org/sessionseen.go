@@ -9,6 +9,7 @@ package org
 //   item "s:<session id>"  value = the turn_end.at the person has seen
 //   item "pref:done"       value "0" turns off "session finished" notifications
 //   item "pref:error"      value "0" turns off "session failed" notifications
+//   item "pref:waiting"    value "0" turns off "session waits on you" notifications
 // tests/python/contract/statediff.py GO_ONLY_TABLES leaves the table out of
 // the Python/Go state comparison.
 
@@ -29,13 +30,13 @@ const sessionSeenSchema = `CREATE TABLE IF NOT EXISTS session_seen(
 
 // SessionNotifyPrefs are a person's session notification switches.
 type SessionNotifyPrefs struct {
-	Done, Error bool
+	Done, Error, Waiting bool
 }
 
 // SessionSeen is what username has seen: the seen turn_end.at by session id,
 // and their notification switches (both on unless turned off).
 func (m *Manager) SessionSeen(ctx context.Context, username string) (map[string]string, SessionNotifyPrefs, error) {
-	prefs := SessionNotifyPrefs{Done: true, Error: true}
+	prefs := SessionNotifyPrefs{Done: true, Error: true, Waiting: true}
 	rows, err := m.rows(ctx, "SELECT item, value FROM session_seen WHERE username=?", strings.ToLower(username))
 	if err != nil {
 		return nil, prefs, err
@@ -50,6 +51,8 @@ func (m *Manager) SessionSeen(ctx context.Context, username string) (map[string]
 			prefs.Done = value != "0"
 		case item == "pref:error":
 			prefs.Error = value != "0"
+		case item == "pref:waiting":
+			prefs.Waiting = value != "0"
 		}
 	}
 	return seen, prefs, nil
@@ -76,7 +79,8 @@ func (m *Manager) SetSessionNotifyPrefs(ctx context.Context, username string, pr
 	}
 	user := strings.ToLower(username)
 	return m.DB.Write(ctx, func(q sqlitedb.Querier) error {
-		for item, value := range map[string]string{"pref:done": flag(prefs.Done), "pref:error": flag(prefs.Error)} {
+		for item, value := range map[string]string{"pref:done": flag(prefs.Done), "pref:error": flag(prefs.Error),
+			"pref:waiting": flag(prefs.Waiting)} {
 			if _, err := q.ExecContext(ctx, "INSERT INTO session_seen(username,item,value,updated_at) VALUES(?,?,?,?) "+
 				"ON CONFLICT(username,item) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at",
 				user, item, value, now); err != nil {

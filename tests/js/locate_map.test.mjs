@@ -101,7 +101,9 @@ test("the camera centres the node and zooms in to a readable level, never out", 
 });
 
 test("the graph filter shows a located node the filters or the node limit hide, and says why", async () => {
-  const filter = await load("graph-filter.js", { "./filter-store.js": { assigneeMatches: () => true } });
+  const activity = await load("graph-activity-model.js");
+  const filter = await load("graph-filter.js", { "./filter-store.js": { assigneeMatches: () => true } },
+    new Map([["./graph-activity-model.js", activity]]));
   const { GraphFilterIndex } = filter.namespace;
   const node = (id, extra = {}) => ({ id, uid: `N-${id}`, title: `Node ${id}`, type: "claim", status: "open",
     importance: "p2", created_at: "2026-01-01", updated_at: `2026-01-${String(30 - id).padStart(2, "0")}`, tags: [], ...extra });

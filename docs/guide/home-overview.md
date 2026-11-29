@@ -144,11 +144,27 @@ keyboard handler left behind.
 
 ### The starter prompts
 
-Home offers **two** starter prompts, each with one copy action
+Home offers **two** starter prompts, each with one copy action, and for
+the people who run ARK a third card while their machine needs attention
 (ark_studio/web/js/starter-prompts.js).  They follow the interface language (English or
 Chinese; one {en, zh} pair per line, so both versions keep the same steps).
 
-- **Set up this environment** (`setup`): once per machine or new repository.
+- **ARK & dependency config** (`ark-config`; on a server with sign-in
+  **ARK server & dependency config**): shown first, only in local mode or
+  to an organization admin or owner, and only while
+  `GET /api/setup/status` reports something on the machine not ready (the
+  project setup aside).  The endpoint itself answers only those people;
+  everyone else, project admins included, gets 403 `SETUP_STATUS_ADMIN`.
+  The agent reads `GET /api/agent/v1/setup/status` (agent CLIs installed
+  and signed in, git, node, ssh, rg, ffmpeg, network and proxy, updates,
+  the Assistant key, the project setup), lists the fixes it would run and
+  waits for a go-ahead, leaves sign-ins, the proxy setting, updates and keys
+  to the person, re-checks after each fix (`?refresh=1` probes the CLIs
+  again) and ends with what is still not ready.  It carries the token lines
+  but no core rules and no session block, and it is not in the prompt
+  library.  Settings › Overview shows the same checks to the same people,
+  with a Copy button while something is not ready.
+- **Set up this project** (`setup`): once per project and machine.
   The agent runs the setup flow, waits for the human to confirm in ARK (it
   never confirms), verifies, then explains how to use ARK and offers five
   example requests ("Plan this idea: ...", "Start a research team on ...",

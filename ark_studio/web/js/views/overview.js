@@ -1,4 +1,5 @@
 import { h, clear, fmtDate, fmtDateTime, relativeTime, percent } from "../dom.js";
+import { appendFolded } from "../show-more.js";
 import { t, getLang, logLabel, statusLabel, typeLabel } from "../i18n.js";
 import { icon } from "../icons.js";
 import { actorLabel, openModal, toast } from "../components.js";
@@ -9,12 +10,15 @@ import {
 } from "../needs-model.js";
 import {
   NEEDS_CHANGED, bulkAcceptDialog, closeNeedsFilters, needsEntryCard, needsFilterBar, needsFilterFor, needsProjectKey, saveNeedsFilter,
-  watchNeedsSeen, assignedSection, branchesData, refreshBranches,
+  watchNeedsSeen, assignedSection, repliesSection, branchesData, refreshBranches,
   refreshScheduleFailing, scheduleFailingRows, storedNeedsLayout, needsLayoutToggle, lineTreeSections,
   countBubbleEl, needsNewKeys, refreshNeedsNew,
   lineFoldBar, registerLineTree,
 } from "../needs-ui.js";
 import { currentUsername, displayName, userAvatar } from "../users.js";
+import { agentQuestionsSection } from "../agent-questions-ui.js";
+import { homeIsBoard } from "../home-flags.js";
+import { homeCenterPanel } from "../home-center.js";
 import { startPanel, setupNeedsRow } from "./onboarding.js";
 import { homeSupportCard, homeDeadlines } from "../support-panel.js";
 import {
@@ -48,8 +52,10 @@ export function renderOverview(host, ctx) {
     startPanel(ctx),
     // New projects: the getting-started steps, under Connect your agent.
     checklistPanel(ctx, ov),
+    // What waits for you leads (the message center when home-flags.js is
+    // on), in the same grid and breakpoints as before.
     h("div", { class: "ov-grid" },
-      needsYouPanel(ctx, S.needsYou || []),
+      needsPanel(ctx),
       h("div", { class: "ov-side" },
         pipelinePanel(ctx, ov),
         teamPanel(ctx, ov)),
@@ -603,11 +609,12 @@ function activityPanel(ctx, ov) {
     groups.get(key).push(item);
   }
   const list = h("div", { class: "ov-feed" });
+  const rowsEl = [];
   for (const [day, rows] of groups) {
-    list.appendChild(h("div", { class: "ov-feed-day" }, dayLabel(day)));
+    rowsEl.push(h("div", { class: "ov-feed-day" }, dayLabel(day)));
     for (const item of rows) {
       const ref = item.unit_uid;
-      list.appendChild(h(ref ? "button" : "div", {
+      rowsEl.push(h(ref ? "button" : "div", {
         class: "ov-feed-row", type: ref ? "button" : undefined, dataset: ref ? { unitRef: ref } : {},
         title: fmtDateTime(item.at),
         onclick: ref ? () => ctx.openUnit(ref) : undefined,
@@ -619,6 +626,8 @@ function activityPanel(ctx, ov) {
           item.unit_title ? ` ${item.unit_title}` : "")));
     }
   }
+  // Grows with the page; the older rows fold (no inner scroll, T-0165).
+  appendFolded(list, rowsEl, { limit: 8, key: "home-activity" });
   panel.appendChild(list);
   return panel;
 }
@@ -673,6 +682,19 @@ function editProject(ctx) {
 // Units waiting on the human (server: Store.needs_you): `review` = finished,
 // waiting to be accepted; open `decision` = a question only the user answers.
 // The row, filters and dialogs are shared with Research › Review (needs-ui.js).
+// The panel Home shows for what waits for you: the message center, or the
+// classic Needs you list when home-flags.js is off.
+function needsPanel(ctx) {
+  if (!homeIsBoard()) return needsYouPanel(ctx, ctx.S.needsYou || []);
+  refreshScheduleFailing(ctx);
+  return homeCenterPanel(ctx, {
+    lead: [
+      setupNeedsRow({ onShown: () => {}, onChange: () => ctx.refresh?.() }),
+      scheduleFailingRows(ctx),
+    ],
+  });
+}
+
 function needsYouPanel(ctx, all) {
   const projectKey = needsProjectKey(ctx);
   needsRowFresh = needsNewKeys(ctx);
@@ -741,6 +763,12 @@ function needsYouPanel(ctx, all) {
   // Units others assigned to the person, before what waits for review.
   const assigned = assignedSection(ctx);
   if (assigned) panel.appendChild(assigned);
+  // Replies to the person's comments.
+  const replies = repliesSection(ctx);
+  if (replies) panel.appendChild(replies);
+  // Sessions that finished a turn with questions for the person.
+  const questions = agentQuestionsSection(ctx);
+  if (questions) panel.appendChild(questions);
   const setFilter = (next) => {
     saveNeedsFilter(ctx, projectKey, next);
     panel.replaceWith(needsYouPanel(ctx, all));
@@ -748,7 +776,7 @@ function needsYouPanel(ctx, all) {
   if (sorted.length) panel.appendChild(needsFilterBar(facets, filter, setFilter, { foldKey: `needs:${projectKey}` }));
   if (!items.length) {
     if (!sorted.length) watchNeedsSeen(ctx, panel, null, [], { filtered: false });
-    if (assigned && !sorted.length) return panel;
+    if ((assigned || replies || questions) && !sorted.length) return panel;
     panel.appendChild(h("div", { class: "empty sm" }, sorted.length ? t("needs.filter.empty") : t("needs.empty"),
       sorted.length ? h("button", { class: "link needs-filter-clear", type: "button",
         onclick: () => { closeNeedsFilters(); setFilter(normalizeNeedsFilter({})); } }, t("filters.clear")) : null));
@@ -900,18 +928,24 @@ function pruneNeedsRows(projectKey, entries, extraOf = () => null) {
 // After an accept / send back / comment: redraw only this panel, keeping the
 // row the user was looking at in place (no route change, no jump).
 document.addEventListener(NEEDS_CHANGED, (event) => {
-  const panel = document.querySelector(".needs-panel");
+  // Home's own panel only: Research › Review and the board across projects
+  // (a project's ctx with `base`) draw theirs.
+  const panel = document.querySelector(".ov-grid > .needs-panel");
   const ctx = event.detail?.ctx;
-  if (!panel || !ctx) return;
-  const anchors = [...panel.querySelectorAll(".needs-row:not([hidden])")].map((row) => ({
-    ref: row.dataset.unitRef, top: row.getBoundingClientRect().top, bottom: row.getBoundingClientRect().bottom,
+  if (!panel || !ctx || ctx.base) return;
+  const ROWS = ".hc-item, .needs-row:not([hidden])";
+  const refOf = (row) => row.dataset.key || row.dataset.unitRef;
+  const focusKey = document.activeElement?.closest?.(".hc-item")?.dataset.key || "";
+  const anchors = [...panel.querySelectorAll(ROWS)].map((row) => ({
+    ref: refOf(row), top: row.getBoundingClientRect().top, bottom: row.getBoundingClientRect().bottom,
   })).filter((row) => row.bottom > 58 && row.top < innerHeight);
-  const replacement = needsYouPanel(ctx, ctx.S.needsYou);
+  const replacement = needsPanel(ctx);
   panel.replaceWith(replacement);
-  const rows = [...replacement.querySelectorAll(".needs-row:not([hidden])")];
-  const anchor = anchors.find((item) => rows.some((row) => row.dataset.unitRef === item.ref));
+  if (focusKey) replacement.querySelector(`.hc-item[data-key="${CSS.escape(focusKey)}"]`)?.focus({ preventScroll: true });
+  const rows = [...replacement.querySelectorAll(ROWS)].map((row) => Object.assign(row, { _ref: refOf(row) }));
+  const anchor = anchors.find((item) => rows.some((row) => row._ref === item.ref));
   if (anchor) {
-    const row = rows.find((item) => item.dataset.unitRef === anchor.ref);
+    const row = rows.find((item) => item._ref === anchor.ref);
     window.scrollBy({ top: row.getBoundingClientRect().top - anchor.top, behavior: "instant" });
   }
 });

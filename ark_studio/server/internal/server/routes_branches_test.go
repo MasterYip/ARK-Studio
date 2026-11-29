@@ -33,6 +33,15 @@ func TestBranchRoutesPermissions(t *testing.T) {
 		len(page.body["members"].([]any)) != 1 {
 		t.Fatalf("branch topic: %d %s", page.code, page.raw)
 	}
+	// Several lines: name repeated (a name may hold a comma).
+	if r := gpuCall(t, app, "POST", "/api/units", map[string]any{"type": "task", "title": "Survey",
+		"tags": []any{"branch:a,b"}}, owner); r.code != 200 {
+		t.Fatalf("create: %d %s", r.code, r.raw)
+	}
+	if page := gpuCall(t, app, "GET", branchTopicPath+"?name=pilot&name=a%2Cb", nil, vic); page.code != 200 ||
+		len(page.body["members"].([]any)) != 2 || page.body["topic"].(map[string]any)["uid"] != "branch:pilot branch:a,b" {
+		t.Fatalf("combined lines: %d %s", page.code, page.raw)
+	}
 	if page := gpuCall(t, app, "GET", branchTopicPath, nil, vic); page.code != 400 {
 		t.Fatalf("branch topic without a name: %d %s", page.code, page.raw)
 	}

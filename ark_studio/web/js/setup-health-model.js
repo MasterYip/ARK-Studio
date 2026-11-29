@@ -1,0 +1,88 @@
+// The ARK health check (GET /api/setup/status) for Settings › Overview,
+// without DOM: which i18n keys name each check and its fix hint, its tone,
+// and the summary line.  The server's English label, detail and fix stay
+// the fallback for checks this module does not know.
+
+// Checks named by the UI dictionaries; agent CLIs (cli.*) and programs
+// (tool.*) keep the server's label, which is a product or program name.
+const LABEL_KEYS = {
+  agent_cli: "setup.health.agent_cli",
+  network: "setup.health.network",
+  updates: "setup.health.updates",
+  assistant_key: "setup.health.assistant_key",
+  project_setup: "setup.health.project_setup",
+};
+
+// Fix hints by check and state; "*" is any failing state.
+const FIX_KEYS = {
+  agent_cli: { missing: "setup.health.fix.agent_cli_missing", unauthenticated: "setup.health.fix.agent_cli_login" },
+  network: { "*": "setup.health.fix.network" },
+  updates: { "*": "setup.health.fix.updates" },
+  assistant_key: { "*": "setup.health.fix.assistant_key" },
+  project_setup: { proposed: "setup.health.fix.project_proposed", "*": "setup.health.fix.project_setup" },
+  cli: { missing: "setup.health.fix.cli_missing", unauthenticated: "setup.health.fix.cli_login", "*": "setup.health.fix.cli_check" },
+  tool: { "*": "setup.health.fix.tool" },
+};
+
+/** The family of a check id: "cli.claude" -> "cli", "network" -> "network". */
+export function checkFamily(id) {
+  const s = String(id || "");
+  return s.startsWith("cli.") ? "cli" : s.startsWith("tool.") ? "tool" : s;
+}
+
+/**
+ * One row per check: {id, ok, level, tone, labelKey | label, fixKey,
+ * fixVars, fix, detail}.  tone: "ok", "warn" (required or recommended and
+ * failing) or "" (optional and failing).
+ */
+export function healthRows(status) {
+  const checks = Array.isArray(status?.checks) ? status.checks : [];
+  return checks.map((c) => {
+    const family = checkFamily(c.id);
+    const ok = c.ok === true;
+    const fixes = FIX_KEYS[family] || {};
+    return {
+      id: String(c.id || ""),
+      ok,
+      level: c.level || "optional",
+      tone: ok ? "ok" : c.level === "optional" ? "" : "warn",
+      labelKey: LABEL_KEYS[c.id] || "",
+      label: String(c.label || c.id || ""),
+      fixKey: ok ? "" : fixes[c.state] || fixes["*"] || "",
+      fixVars: { name: String(c.label || "") },
+      fix: ok ? "" : String(c.fix || ""),
+      detail: String(c.detail || ""),
+    };
+  });
+}
+
+/** {ready, failing, total}: failing counts required and recommended checks. */
+export function healthSummary(status) {
+  const rows = healthRows(status);
+  return {
+    ready: status?.ready === true,
+    failing: rows.filter((r) => r.tone === "warn").length,
+    total: rows.length,
+  };
+}
+
+/** Rows in display order: failing required/recommended first, then the rest as sent. */
+export function orderedRows(status) {
+  const rows = healthRows(status);
+  return [...rows.filter((r) => r.tone === "warn"), ...rows.filter((r) => r.tone !== "warn")];
+}
+
+/** Ids of not-ready checks that belong to the machine (project_setup has
+ * its own prompt). */
+export function machineNotReady(status) {
+  const ids = Array.isArray(status?.not_ready) ? status.not_ready : [];
+  return ids.filter((id) => id !== "project_setup");
+}
+
+/** Whether the ARK config prompt is offered: the check answered (only for
+ * local mode and organization admins) and something on the machine is not
+ * ready. */
+export function offerArkConfig(status) {
+  if (!status || !Array.isArray(status.checks)) return false;
+  return status.ready === false || machineNotReady(status).length > 0;
+}

@@ -118,7 +118,8 @@ test('Home of a 10k-node project: no long task, lazy needs rows, no video elemen
 
     // Show all: 20 more rows, more as the list is scrolled; still no long task.
     const mark = await page.evaluate(() => performance.now());
-    await page.click('.needs-toggle');
+    // Classic Needs you: "Show all"; the message center: "Show more" of the list.
+    await page.locator('.needs-toggle, .hc-panel .show-more').first().click();
     await page.waitForTimeout(500);
     const rowsAfter = await page.evaluate(() => document.querySelectorAll('.needs-row').length);
     assert.ok(rowsAfter > 4 && rowsAfter <= 4 + 40, `rows after Show all: ${rowsAfter}`);

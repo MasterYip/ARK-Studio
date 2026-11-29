@@ -5,8 +5,26 @@ import { test } from "node:test";
 import vm from "node:vm";
 import { loadGraphChange, loadGraphCore } from "./load_graph_core.mjs";
 
-async function fixture(nodeTransitions = true) {
-  const context = vm.createContext({ performance, localStorage: { setItem() {} } });
+// The context is deterministic: Math.random is seeded (Force start
+// positions are random), and a camera glide (fit({ animate: true }) when a
+// filter leaves the view empty) completes at once, as with reduced motion.
+// Without both, a test whose new node happened to land off screen started a
+// real glide and failed on the missing `window`.
+async function fixture(nodeTransitions = true, { random = null } = {}) {
+  const context = vm.createContext({
+    performance, localStorage: { setItem() {} },
+    window: { matchMedia: () => ({ matches: true }) },
+    requestAnimationFrame: () => 0, cancelAnimationFrame() {},
+  });
+  vm.runInContext(`Math.random = ${random ? `() => ${Number(random)}` : `(() => {
+    let seed = 0x9e3779b9;
+    return () => {
+      seed = (seed + 0x6d2b79f5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  })()`};`, context);
   const core = await loadGraphCore(context);
   const graphChange = await loadGraphChange(context);
   const viewportModel = new vm.SourceTextModule(
@@ -140,6 +158,16 @@ test("disabling node transitions retains immediate filtering without force warm-
   graph.setData([{ id: 2 }], [], { animate: true, preserveCamera: true });
   assert.equal(graph._ghosts.length, 0);
   assert.equal(graph.nodes[0]._appear ?? 1, 1);
+});
+
+test("a filter whose new nodes all start off screen glides to them", async () => {
+  // Every start position at the edge of the random spread: off screen at
+  // the zoom the single-node fit chose.
+  const graph = await fixture(true, { random: 0.99 });
+  graph.setData([{ id: 1, x: 0, y: 0 }], [], { warm: false });
+  graph.setData([{ id: 2 }], [], { preserveCamera: true, warm: false });
+  assert.equal(graph.viewChecks.at(-1), "fit");
+  assert.equal(graph._viewportAction(), "keep", "the new node is on screen after the glide");
 });
 
 test("the Home backdrop never scales a small graph past its cap", async () => {

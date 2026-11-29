@@ -3,11 +3,16 @@
 import { t, applyI18n } from "./i18n.js";
 import { unreachableMessage } from "./connect-model.js";
 import { bypassText, platformNote, proxyConfig, proxyPatch, restartNeeded } from "./proxy-model.js";
+import { progressBusy, progressThrottle, progressView, updateProgress } from "./update-progress-model.js";
 
 const invoke = (cmd, args = {}) => window.__TAURI_INTERNALS__.invoke(cmd, args);
 const $ = (id) => document.getElementById(id);
 
 let state = null;
+// The download of "Update and restart" (update_progress command and the
+// shell's "ark:desktop-update-progress" events).
+let progress = null;
+let installFailed = false;
 
 function showStatus(prefix, text, { busy = false, error = false, log = "", openAnyway = false, showLog = false } = {}) {
   const box = $(`${prefix}-status`);
@@ -195,11 +200,23 @@ function renderAbout(message = "", { busy = false, error = false } = {}) {
   const u = state.update || {};
   const on = !!u.enabled;
   const available = on ? u.available : null;
+  const view = progressView(progress);
+  const running = progressBusy(progress);
+  if (running) {
+    message = t(view.label[0], view.label[1]);
+    busy = true;
+    error = false;
+  } else if (!message && view?.phase === "failed") {
+    message = t(view.label[0], view.label[1]);
+    error = true;
+  }
+  const retry = installFailed || view?.phase === "failed";
   $("about-version").textContent = t("about.version", { version: state.version });
   $("check-update").classList.toggle("hidden", !on);
   $("auto-check-row").classList.toggle("hidden", !on);
   $("auto-check").checked = !!u.autoCheck;
-  $("install-update").classList.toggle("hidden", !(available && u.selfInstall));
+  $("install-update").classList.toggle("hidden", !((available && u.selfInstall) || (running && on)));
+  $("install-update").textContent = t(retry && !running ? "about.retry" : "about.install");
   $("download-update").classList.toggle("hidden", !(available && !u.selfInstall));
   for (const id of ["check-update", "install-update", "download-update"]) $(id).disabled = busy;
   let text = message;
@@ -208,6 +225,39 @@ function renderAbout(message = "", { busy = false, error = false } = {}) {
   p.textContent = text;
   p.classList.toggle("hidden", !text);
   p.classList.toggle("is-error", error);
+  renderProgress(view);
+}
+
+// The bar under the status line: size, percent and speed while downloading,
+// a moving bar while the size is unknown, full while installing.
+function renderProgress(view = progressView(progress)) {
+  const box = $("update-progress");
+  const show = !!view && view.phase !== "failed";
+  box.classList.toggle("hidden", !show);
+  if (!show) return;
+  const bar = $("update-progress-bar");
+  const known = view.percent !== null;
+  bar.classList.toggle("is-indeterminate", !known);
+  if (known) bar.setAttribute("aria-valuenow", String(view.percent));
+  else bar.removeAttribute("aria-valuenow");
+  bar.setAttribute("aria-label", t(view.label[0], view.label[1]));
+  $("update-progress-fill").style.width = known ? `${view.percent}%` : "";
+  $("update-progress-size").textContent = view.size;
+  $("update-progress-speed").textContent = view.speed;
+}
+
+function watchProgress() {
+  const throttle = progressThrottle();
+  const take = (raw) => {
+    if (!throttle.due(raw)) return;
+    const next = updateProgress(raw);
+    const phaseChanged = next.phase !== (progress?.phase || "idle");
+    progress = next;
+    if (phaseChanged) renderAbout(); else renderProgress();
+  };
+  window.addEventListener("ark:desktop-update-progress", (event) => take(event.detail));
+  // Opened mid-download: the state so far.
+  invoke("update_progress").then(take, () => {});
 }
 
 async function checkUpdate() {
@@ -221,12 +271,14 @@ async function checkUpdate() {
 }
 
 async function installUpdate() {
+  installFailed = false;
   renderAbout(t("about.installing"), { busy: true });
   try {
     // On success ARK Studio restarts into the new version.
     state.update = await invoke("check_update", { install: true });
     renderAbout(state.update.available ? "" : t("about.up_to_date"));
   } catch (err) {
+    installFailed = true;
     renderAbout(t("about.install_failed", { error: splitError(err).message }), { error: true });
   }
 }
@@ -283,6 +335,18 @@ async function saveProxy(event) {
   }
 }
 
+// Settings › Window: hardware acceleration switch (Linux / WebKitGTK only).
+function renderWebkit() {
+  const w = state.webkit || {};
+  for (const id of ["webkit-software-row", "webkit-hint"]) $(id).classList.toggle("hidden", !w.supported);
+  $("webkit-software").checked = !!state.settings.webkitSoftware;
+  $("webkit-software").disabled = !!w.envForced;
+  const note = !w.supported ? "" : w.envForced ? t("settings.webkit_env_forced")
+    : w.slowEnv?.length ? t("settings.webkit_slow_env", { names: w.slowEnv.join(", ") }) : "";
+  $("webkit-note").textContent = note;
+  $("webkit-note").classList.toggle("hidden", !note);
+}
+
 async function init() {
   applyI18n();
   state = await invoke("get_state");
@@ -292,6 +356,7 @@ async function init() {
   $("local-root").placeholder = state.defaultRoot;
   $("local-port").value = s.localPort || state.defaultPort;
   $("close-to-tray").checked = !!s.closeToTray;
+  renderWebkit();
   $("git-missing").classList.toggle("hidden", state.gitFound);
   $("server-missing").classList.toggle("hidden", state.serverFound);
   $("start-local").disabled = !state.serverFound;
@@ -304,6 +369,7 @@ async function init() {
     $("layout-note").classList.remove("hidden");
   }
   renderAbout();
+  watchProgress();
   renderLocalState();
   renderServers();
   renderRoots();
@@ -324,6 +390,9 @@ async function init() {
   });
   $("use-default").addEventListener("click", () => { $("local-root").value = state.defaultRoot; });
   $("close-to-tray").addEventListener("change", (e) => invoke("save_settings", { patch: { closeToTray: e.target.checked } }));
+  $("webkit-software").addEventListener("change", async (e) => {
+    state.settings = await invoke("save_settings", { patch: { webkitSoftware: e.target.checked } });
+  });
   for (const id of ["show-log", "open-log"]) {
     $(id).addEventListener("click", () => invoke("open_log").catch((err) => showStatus("local", splitError(err).message, { error: true })));
   }

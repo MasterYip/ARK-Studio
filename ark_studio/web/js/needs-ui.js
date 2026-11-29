@@ -2,17 +2,19 @@
 // Research › Review page (views/review.js): the item row, the category
 // filter bar, and the dialogs that accept, send back, decide or comment.
 // The pure parts live in needs-model.js.
-import { h, fmtDate, fmtDateTime, relativeTime, richText, typeColor } from "./dom.js";
+import { h, fmtDate, fmtDateTime, relativeTime, richText, typeColor, autoGrowTextarea } from "./dom.js";
 import { t, typeLabel } from "./i18n.js";
+import { keepDraft, dropDraft } from "./drafts.js";
 import { icon } from "./icons.js";
 import { openModal, toast } from "./components.js";
-import { api, authenticatedUrl, mediaUrl } from "./api.js";
+import { appendFolded } from "./show-more.js";
+import { apiFor, authenticatedUrl, mediaUrl } from "./api.js";
 import { openMediaLightbox } from "./image-viewer.js";
 import { attachImageContextMenu } from "./image-copy.js";
 import {
   borrowedSources, decisionOptions, groupExplain, groupNeeds, needsFilterActive, needsKind, needsLightboxItems,
   normalizeNeedsFilter, previewKind, runBatch, setNeedsGroupAll, toggleNeedsValue, NEEDS_FILTER_GROUPS,
-  needsSeenBody, assignedClearKeys, assignedEntries, dropAssigned, branchStatus, needsLayout, needsLayoutKey,
+  needsSeenBody, assignedClearKeys, assignedEntries, dropAssigned, dropReply, setReplyRead, visibleReplies, branchStatus, needsLayout, needsLayoutKey,
   lineLabel, foldTree, foldCommandOf, treeDepth, unseenCount, countBubble, treeItems,
   cardKeys, cardUnseen,
 } from "./needs-model.js";
@@ -20,7 +22,9 @@ import { FOLD_ACTIONS, getShortcut, matchChord, shortcutLabel } from "./shortcut
 import {
   anchorLabel, anchorUnit, resolveHeadingAnchor, changeSummary, changesText, clockLabel, diffBlocks, keyNumber, noteParts, reviewCardText,
 } from "./review-model.js";
-import { authorName, threadComments } from "./comments-model.js";
+import { authorName, plainExcerpt, replyNotice, replyPayload, threadComments } from "./comments-model.js";
+import { commentBody } from "./comments.js";
+import { revealComment, revealElement } from "./comment-reveal.js";
 import { currentUsername, displayName } from "./users.js";
 import { assigneeChip } from "./assignee.js";
 import { attachChipGroupMenu } from "./filter-chip-menu.js";
@@ -50,7 +54,7 @@ export function markNeedsSeen(ctx, body) {
   const last = lastSeen.get(project);
   if (last?.sent === sent && Date.now() - last.at < SEEN_REPEAT_MS) return;
   lastSeen.set(project, { sent, at: Date.now() });
-  api.markNeedsSeen(body).then((counts) => {
+  apiFor(ctx).markNeedsSeen(body).then((counts) => {
     if (Array.isArray(counts?.new_keys)) setNeedsNew(ctx, counts.new_keys);
     window.dispatchEvent(new CustomEvent(REVIEW_SEEN, { detail: { project, counts } }));
   }).catch(() => { lastSeen.delete(project); /* read-only member or offline: no badge to clear */ });
@@ -77,15 +81,17 @@ function setNeedsNew(ctx, keys) {
   }
 }
 
-let newRequest = null;
+// In-flight requests per project (the board across projects reads several).
+const newRequests = new Map();
 /** Reloads the unseen keys (after the list changed). */
 export function refreshNeedsNew(ctx) {
-  if (newRequest) return newRequest;
   const project = needsProjectKey(ctx);
-  newRequest = api.needsNew().then((data) => {
+  if (newRequests.has(project)) return newRequests.get(project);
+  const request = apiFor(ctx).needsNew().then((data) => {
     if (project === needsProjectKey(ctx) && Array.isArray(data?.new_keys)) setNeedsNew(ctx, data.new_keys);
-  }).catch(() => { /* older server or offline: bubbles stay orange */ }).finally(() => { newRequest = null; });
-  return newRequest;
+  }).catch(() => { /* older server or offline: bubbles stay orange */ }).finally(() => { newRequests.delete(project); });
+  newRequests.set(project, request);
+  return request;
 }
 
 /**
@@ -96,7 +102,7 @@ export function refreshNeedsNew(ctx) {
 export async function setOpened(ctx, keys = [], opened = true) {
   if (!keys.length) return;
   try {
-    const counts = await api.markNeedsSeen(opened ? { items: keys, opened: keys } : { unopened: keys });
+    const counts = await apiFor(ctx).markNeedsSeen(opened ? { items: keys, opened: keys } : { unopened: keys });
     if (Array.isArray(counts?.new_keys)) setNeedsNew(ctx, counts.new_keys);
     window.dispatchEvent(new CustomEvent(REVIEW_SEEN, { detail: { project: ctx.S.project?.id || "", counts } }));
   } catch (err) { toast(err.message, "err"); }
@@ -171,7 +177,7 @@ export async function refreshNeeds(ctx) {
   refreshAssigned(ctx);
   refreshNeedsNew(ctx);
   try {
-    const data = await api.project();
+    const data = await apiFor(ctx).project();
     ctx.S.needsYou = data.needs_you || [];
     if (data.summary && ctx.S.project) ctx.S.project = { ...ctx.S.project, ...data.summary };
     document.dispatchEvent(new CustomEvent(NEEDS_CHANGED, { detail: { ctx } }));
@@ -183,15 +189,17 @@ export async function refreshNeeds(ctx) {
 // Units others assigned to the person (needs-model.js assignedEntries).
 // ctx.S.needsAssigned keeps the server's list; views show assignedEntries of
 // it against the current Needs you list.
-let assignedRequest = 0;
+const assignedRequests = new Map(); // project -> request number
 
-/** Reloads the person's assigned units, then redraws Needs you and the badge. */
+/** Reloads the person's assigned units (and replies), then redraws Needs you and the badge. */
 export async function refreshAssigned(ctx) {
+  refreshReplies(ctx);
   const project = ctx.S.project?.id || "";
-  const request = ++assignedRequest;
+  const request = (assignedRequests.get(project) || 0) + 1;
+  assignedRequests.set(project, request);
   let items = [];
-  try { items = (await api.needsAssigned())?.items || []; } catch { return; /* offline or signed out: keep the list */ }
-  if (request !== assignedRequest || project !== (ctx.S.project?.id || "")) return;
+  try { items = (await apiFor(ctx).needsAssigned())?.items || []; } catch { return; /* offline or signed out: keep the list */ }
+  if (request !== assignedRequests.get(project) || project !== (ctx.S.project?.id || "")) return;
   if (JSON.stringify(items) === JSON.stringify(ctx.S.needsAssigned || [])) return;
   ctx.S.needsAssigned = items;
   document.dispatchEvent(new CustomEvent(NEEDS_CHANGED, { detail: { ctx } }));
@@ -206,7 +214,7 @@ export function clearAssigned(ctx, entry) {
   document.dispatchEvent(new CustomEvent(NEEDS_CHANGED, { detail: { ctx } }));
   ctx.syncNeedsBadge?.();
   const project = ctx.S.project?.id || "";
-  api.markNeedsSeen({ clear: keys }).then((counts) => {
+  apiFor(ctx).markNeedsSeen({ clear: keys }).then((counts) => {
     window.dispatchEvent(new CustomEvent(REVIEW_SEEN, { detail: { project, counts } }));
   }).catch((err) => { toast(err.message, "err"); refreshAssigned(ctx); });
 }
@@ -234,6 +242,204 @@ export function assignedSection(ctx) {
     h("div", { class: "needs-assigned-title", title: t("needs.assigned.hint") }, t("needs.assigned.title"),
       h("span", { class: "needs-count" }, String(entries.reduce((n, e) => n + e.units.length, 0)))),
     entries.map(row));
+}
+
+// ------------------------------------------------------- replies to me
+// Replies to the person's comments (needs-model.js hasReplyOn and friends).
+const repliesRequests = new Map(); // project -> request number
+
+/** Reloads the replies to the person's comments, then redraws Needs you and the badge. */
+export async function refreshReplies(ctx) {
+  const project = ctx.S.project?.id || "";
+  const request = (repliesRequests.get(project) || 0) + 1;
+  repliesRequests.set(project, request);
+  let items = [];
+  try { items = (await apiFor(ctx).needsReplies())?.items || []; } catch { return; /* older server, offline or signed out */ }
+  if (request !== repliesRequests.get(project) || project !== (ctx.S.project?.id || "")) return;
+  if (JSON.stringify(items) === JSON.stringify(ctx.S.needsReplies || [])) return;
+  ctx.S.needsReplies = items;
+  document.dispatchEvent(new CustomEvent(NEEDS_CHANGED, { detail: { ctx } }));
+  ctx.syncNeedsBadge?.();
+}
+
+function setRepliesNow(ctx, list) {
+  ctx.S.needsReplies = list;
+  document.dispatchEvent(new CustomEvent(NEEDS_CHANGED, { detail: { ctx } }));
+  ctx.syncNeedsBadge?.();
+}
+
+function dropReplyNow(ctx, key) { setRepliesNow(ctx, dropReply(ctx.S.needsReplies || [], key)); }
+
+/** Clears one reply from Needs you (it does not come back). */
+export function clearReply(ctx, reply) {
+  if (!reply?.key) return;
+  dropReplyNow(ctx, reply.key);
+  const project = ctx.S.project?.id || "";
+  apiFor(ctx).markNeedsSeen({ clear: [reply.key] }).then((counts) => {
+    window.dispatchEvent(new CustomEvent(REVIEW_SEEN, { detail: { project, counts } }));
+  }).catch((err) => { toast(err.message, "err"); refreshReplies(ctx); });
+}
+
+/** Marks a reply notice read or unread again (the person's seen store); read ones leave the list. */
+export async function setReplyReadState(ctx, reply, read = true, { undo = false } = {}) {
+  if (!reply?.key) return;
+  setRepliesNow(ctx, setReplyRead(ctx.S.needsReplies || [], reply.key, read));
+  const project = ctx.S.project?.id || "";
+  try {
+    const counts = await apiFor(ctx).markNeedsSeen(read ? { items: [reply.key] } : { unopened: [reply.key] });
+    window.dispatchEvent(new CustomEvent(REVIEW_SEEN, { detail: { project, counts } }));
+    if (undo) {
+      toast(t("needs.replies.read_done"), "ok", {
+        action: { label: t("needs.replies.mark_unread"), onClick: () => setReplyReadState(ctx, reply, false) },
+        duration: 6000,
+      });
+    }
+  } catch (err) { toast(err.message, "err"); refreshReplies(ctx); }
+}
+
+// Several notices at once (the Review page's selection, "Mark all read"):
+// one POST /api/needs/seen per 200 keys (the server's limit), the lists
+// updated at once.  Replies ("c:", "m:") read leave Needs you; assignments
+// ("a:") read stay without their dot; cleared, both leave.
+const SEEN_BATCH = 200;
+
+async function postSeen(ctx, field, keys) {
+  let counts = null;
+  for (let i = 0; i < keys.length; i += SEEN_BATCH) {
+    counts = await apiFor(ctx).markNeedsSeen({ [field]: keys.slice(i, i + SEEN_BATCH) });
+  }
+  window.dispatchEvent(new CustomEvent(REVIEW_SEEN, { detail: { project: ctx.S.project?.id || "", counts } }));
+}
+
+function noticeKeys(keys = []) {
+  const set = new Set(keys);
+  return { set, uids: new Set(keys.filter((k) => k.startsWith("a:")).map((k) => k.slice(2))) };
+}
+
+/** Marks these reply, mention and assignment notices read. */
+export async function markNoticesRead(ctx, keys = []) {
+  if (!keys.length) return;
+  const { set, uids } = noticeKeys(keys);
+  ctx.S.needsReplies = (ctx.S.needsReplies || []).map((r) => (set.has(r?.key) ? { ...r, new: false } : r));
+  ctx.S.needsAssigned = (ctx.S.needsAssigned || []).map((b) => ({ ...b, units: (b.units || []).map((u) => (uids.has(u.uid) ? { ...u, new: false } : u)) }));
+  document.dispatchEvent(new CustomEvent(NEEDS_CHANGED, { detail: { ctx } }));
+  ctx.syncNeedsBadge?.();
+  try {
+    await postSeen(ctx, "items", keys);
+    toast(t("needs.read_n", { n: keys.length }), "ok");
+  } catch (err) { toast(err.message, "err"); }
+  refreshAssigned(ctx);
+}
+
+/** Clears these notices from Needs you (they come back with a new reply or assignment). */
+export async function clearNotices(ctx, keys = []) {
+  if (!keys.length) return;
+  const { set, uids } = noticeKeys(keys);
+  ctx.S.needsReplies = (ctx.S.needsReplies || []).filter((r) => !set.has(r?.key));
+  ctx.S.needsAssigned = (ctx.S.needsAssigned || []).map((b) => ({ ...b, units: (b.units || []).filter((u) => !uids.has(u.uid)) }))
+    .filter((b) => (b.units || []).length);
+  document.dispatchEvent(new CustomEvent(NEEDS_CHANGED, { detail: { ctx } }));
+  ctx.syncNeedsBadge?.();
+  try {
+    await postSeen(ctx, "clear", keys);
+    toast(t("needs.cleared_n", { n: keys.length }), "ok");
+  } catch (err) { toast(err.message, "err"); }
+  refreshAssigned(ctx);
+}
+
+/** "Open": reads the notice, opens the node and scrolls its comments to the reply. */
+export async function openReply(ctx, reply) {
+  setReplyReadState(ctx, reply, true);
+  await ctx.openUnit(reply.uid);
+  revealComment(reply.id);
+}
+
+/**
+ * One reply notice as a single line: who replied, on which node, the start
+ * of the reply, then Open / Reply / Mark read.  A click on the line opens
+ * it like Open; Reply answers on the thread below the line.
+ */
+export function replyRow(ctx, reply) {
+  const n = replyNotice(reply);
+  const who = displayName(reply.author) && !n.agent ? displayName(reply.author) : n.who;
+  const wrap = h("div", { class: `needs-reply-row${reply.kind === "mention" ? " mention" : ""}`, dataset: { replyKey: reply.key, unitRef: reply.uid } });
+  let box = null;
+  const closeBox = () => { box?.remove(); box = null; };
+  const openBox = () => {
+    if (box) { box.querySelector("textarea")?.focus(); return; }
+    const area = h("textarea", { class: "textarea comments-input comment-reply-input", rows: "2",
+      placeholder: t("comments.reply_placeholder", { name: who }), "aria-label": t("comments.reply_to", { name: who }) });
+    keepDraft(area, `board:reply:${reply.uid || ""}:${reply.id ?? reply.key ?? ""}`, ctx.S.project?.id || "");
+    const send = h("button", { class: "btn sm primary", type: "button", dataset: { replyAction: "send" } }, icon("send", "sm"), t("comments.reply_send"));
+    const submit = async () => {
+      const payload = replyPayload(reply, area.value);
+      if (!payload) { area.focus(); return; }
+      send.disabled = true;
+      try {
+        await apiFor(ctx).addComment(reply.uid, payload);
+        dropDraft(area);
+        toast(t("needs.replies.sent"), "ok");
+        closeBox();
+        dropReplyNow(ctx, reply.key);
+        refreshReplies(ctx);
+      } catch (err) { toast(err.message, "err"); send.disabled = false; }
+    };
+    send.addEventListener("click", submit);
+    area.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); submit(); }
+      if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); closeBox(); }
+    });
+    box = h("div", { class: "comment-reply-box" }, area,
+      h("div", { class: "comment-reply-actions" }, h("span", { class: "muted comments-hint" }, t("comments.reply_hint")),
+        h("button", { class: "btn sm ghost", type: "button", onclick: closeBox }, t("action.cancel")), send));
+    wrap.appendChild(box);
+    area.focus();
+  };
+  const stop = (fn) => (event) => { event.stopPropagation(); fn(); };
+  const line = h("div", {
+    class: "needs-reply-line", role: "button", tabindex: "0", title: plainExcerpt(reply.body, 400),
+    onclick: () => openReply(ctx, reply),
+    onkeydown: (event) => { if (event.key === "Enter" && event.target === event.currentTarget) { event.preventDefault(); openReply(ctx, reply); } },
+  },
+    h("span", { class: "needs-unseen-dot", "aria-hidden": "true" }),
+    h("span", { class: "needs-reply-text" },
+      h("b", { class: `needs-reply-who${n.agent ? " agent" : ""}` }, n.agent ? icon("cpu", "sm") : null, who),
+      h("span", { class: "needs-reply-verb" }, reply.kind === "mention" ? t("needs.replies.mention_verb") : t("needs.replies.verb")),
+      h("span", { class: "needs-uid" }, n.uid),
+      n.title ? h("span", { class: "needs-reply-title" }, n.title) : null,
+      n.excerpt ? h("span", { class: "needs-reply-excerpt" }, n.excerpt) : null),
+    reply.at ? h("time", { class: "needs-age", title: fmtDateTime(reply.at) }, relativeTime(reply.at)) : null,
+    h("span", { class: "needs-reply-actions" },
+      h("button", { class: "link", type: "button", dataset: { replyAction: "open" }, onclick: stop(() => openReply(ctx, reply)) }, t("needs.replies.open")),
+      h("button", { class: "link", type: "button", dataset: { replyAction: "reply" }, onclick: stop(openBox) }, t("needs.replies.reply")),
+      h("button", { class: "link", type: "button", title: t("needs.replies.read_title"), dataset: { replyAction: "read" },
+        onclick: stop(() => setReplyReadState(ctx, reply, true, { undo: true })) }, t("needs.replies.mark_read"))));
+  wrap.appendChild(line);
+  return wrap;
+}
+
+const REPLIES_FOLD = "ark.needsRepliesOpen:";
+
+/** The "Replies to my comments" block of Needs you (unread notices only, foldable), or null. */
+export function repliesSection(ctx) {
+  const replies = visibleReplies(ctx.S.needsReplies || []);
+  if (!replies.length) return null;
+  const key = REPLIES_FOLD + needsProjectKey(ctx);
+  let open = true;
+  try { open = localStorage.getItem(key) !== "0"; } catch { /* storage unavailable */ }
+  const list = h("div", { class: "needs-reply-list", hidden: !open }, replies.map((reply) => replyRow(ctx, reply)));
+  const chevron = h("span", { class: "needs-replies-chevron" }, icon(open ? "chevron" : "chevronRight", "sm"));
+  const head = h("button", {
+    class: "needs-assigned-title needs-replies-head", type: "button", title: t("needs.replies.hint"), "aria-expanded": String(open),
+    onclick: () => {
+      open = !open;
+      try { localStorage.setItem(key, open ? "1" : "0"); } catch { /* storage unavailable */ }
+      list.hidden = !open;
+      head.setAttribute("aria-expanded", String(open));
+      chevron.replaceChildren(icon(open ? "chevron" : "chevronRight", "sm"));
+    },
+  }, chevron, t("needs.replies.title"), h("span", { class: "needs-count" }, String(replies.length)));
+  return h("div", { class: "needs-assigned needs-replies", "aria-label": t("needs.replies.title") }, head, list);
 }
 
 // ------------------------------------------------------------- filters
@@ -324,7 +530,7 @@ export function needsFilterBar(facets, filter, onChange, { foldKey = "needs" } =
     const counted = group === "branch" ? values.filter((item) => !item.value || item.exact !== 0) : values;
     const hidden = (filter[group] || []).filter((value) => counted.some((item) => item.value === value));
     const shown = counted.length - hidden.length;
-    const apply = (next) => { openGroup = group; onChange(next); };
+    const apply = (next) => { openGroup = `${foldKey}|${group}`; onChange(next); };
     const allToggle = h("input", {
       type: "checkbox", checked: hidden.length === 0,
       "aria-label": `${t("filters.all")} ${groupLabel[group]}`,
@@ -354,7 +560,7 @@ export function needsFilterBar(facets, filter, onChange, { foldKey = "needs" } =
     }));
     const details = h("details", {
       class: `needs-filter ${hidden.length ? "active" : ""}`.trim(), dataset: { group },
-      open: openGroup === group ? true : undefined,
+      open: openGroup === `${foldKey}|${group}` ? true : undefined,
     },
     h("summary", null, h("span", null, groupLabel[group]),
       h("b", null, hidden.length ? `${shown}/${counted.length}` : t("filters.all")), icon("chevron", "sm")),
@@ -363,13 +569,13 @@ export function needsFilterBar(facets, filter, onChange, { foldKey = "needs" } =
         : [h("label", { class: "type-all-toggle" }, allToggle, t("filters.all")), chips]));
     details.addEventListener("toggle", () => {
       if (details.open) {
-        openGroup = group;
+        openGroup = `${foldKey}|${group}`;
         // Keep the drop-down on screen: open it leftwards near the right edge.
         const pop = details.querySelector(".needs-filter-pop");
         pop.classList.remove("align-end");
         if (pop.getBoundingClientRect().right > document.documentElement.clientWidth - 8) pop.classList.add("align-end");
         bar.querySelectorAll("details[open]").forEach((other) => { if (other !== details) other.open = false; });
-      } else if (openGroup === group) openGroup = "";
+      } else if (openGroup === `${foldKey}|${group}`) openGroup = "";
     });
     bar.appendChild(details);
   }
@@ -399,14 +605,14 @@ document.addEventListener("keydown", (event) => {
 // media thumbnails, then actions.  "Comment" leaves a note the agent reads
 // without changing the status.  `select` adds a leading checkbox:
 // `{ checked, onChange(checked) }`.
-export function needsRow(ctx, item, { select = null, lines = [], plus = false } = {}) {
+export function needsRow(ctx, item, { select = null, lines = [], plus = false, inline = false } = {}) {
   const kind = needsKind(item);
   // Opens the unit, at the first place the review note points to in it.
   const first = (item.review_anchors || []).find((a) => a.ok !== false && a.kind === "heading" && (!a.unit || a.unit === item.uid));
   const open = () => (first ? revealAnchor(ctx, first, item.uid) : ctx.openUnit(item.uid));
   const comment = h("button", { class: "btn sm ghost", type: "button", onclick: () => commentUnit(ctx, item) },
     icon("message", "sm"), t("needs.comment"));
-  const actions = kind === "decision"
+  const actions = inline ? [inlineComposer(ctx, item, kind, open)] : kind === "decision"
     ? [
       h("button", { class: "btn sm primary", type: "button", onclick: () => decideUnit(ctx, item) }, icon("check", "sm"), t("needs.decide")),
       comment,
@@ -464,6 +670,73 @@ export function needsRow(ctx, item, { select = null, lines = [], plus = false } 
         h("div", { class: "needs-actions" }, actions)))), keys);
 }
 
+// Decide / accept / send back in the row itself (Home's message center):
+// a one-line note that grows on focus, the decision's options as quick
+// picks, Ctrl+Enter for the main action.  Same writes as the dialogs
+// (a comment of kind decided / accepted / sent_back, then the status).
+const decisionBodies = new Map(); // uid|updated_at -> options, so a redraw does not ask again
+
+export function inlineComposer(ctx, item, kind, open) {
+  const decision = kind === "decision";
+  const label = decision ? t("mb.decide_placeholder") : t("mb.review_placeholder");
+  const note = h("textarea", { class: "textarea needs-inline-input", rows: "1", placeholder: label, "aria-label": label });
+  keepDraft(note, `note:${kind}:${item.uid}`, ctx.S.project?.id || "");
+  // The box fits its text (one line when empty); focus does not resize it.
+  autoGrowTextarea(note, { max: 320 });
+  const picks = h("div", { class: "needs-inline-options", hidden: true });
+  if (decision) {
+    const key = `${item.uid}|${item.updated_at || ""}`;
+    const show = (options) => {
+      picks.replaceChildren(...options.slice(0, 6).map((o) => h("button", {
+        class: "needs-inline-option", type: "button", title: o,
+        onclick: () => { note.value = o; note.dispatchEvent(new Event("input")); note.focus(); },
+      }, o)));
+      picks.hidden = !options.length;
+    };
+    if (decisionBodies.has(key)) show(decisionBodies.get(key));
+    else {
+      apiFor(ctx).unit(item.uid).then((data) => {
+        const options = decisionOptions(data?.unit?.body || "");
+        decisionBodies.set(key, options);
+        show(options);
+      }).catch(() => { /* quick picks are optional */ });
+    }
+  }
+  const run = (fn) => async () => {
+    const buttons = [...wrap.querySelectorAll("button")];
+    buttons.forEach((b) => { b.disabled = true; });
+    try { await fn(); } catch (err) { toast(err.message, "err"); } finally { buttons.forEach((b) => { b.disabled = false; }); }
+  };
+  const write = async (commentKind, status, done, { required = false } = {}) => {
+    const text = note.value.trim();
+    if (required && !text) { toast(decision ? t("hc.decide_required") : t("needs.reason_required"), "err"); note.focus(); return; }
+    if (text) await apiFor(ctx).addComment(item.uid, { body: text, kind: commentKind });
+    if (status) await apiFor(ctx).updateUnit(item.uid, { status });
+    dropDraft(note);
+    toast(t(done, { uid: item.uid }), "ok");
+    refreshNeeds(ctx);
+  };
+  const primary = decision
+    ? () => write("decided", "done", "needs.decided", { required: true })
+    : () => write("accepted", "done", "needs.accepted");
+  note.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); run(primary)(); }
+    if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); note.blur(); note.closest(".hc-item")?.focus(); }
+  });
+  const btn = (text, fn, { cls = "ghost", iconName = "", action = "" } = {}) => h("button", {
+    class: `btn sm ${cls}`, type: "button", dataset: { inlineAction: action }, onclick: run(fn),
+  }, iconName ? icon(iconName, "sm") : null, text);
+  const wrap = h("div", { class: "needs-inline" }, picks, note, h("div", { class: "needs-inline-actions" },
+    decision
+      ? btn(t("needs.decide"), primary, { cls: "primary", iconName: "check", action: "decide" })
+      : btn(t("needs.accept"), primary, { cls: "primary", iconName: "check", action: "accept" }),
+    decision ? null : btn(t("needs.send_back"), () => write("sent_back", "active", "needs.sent_back", { required: true }), { iconName: "arrowLeft", action: "send-back" }),
+    btn(t("needs.comment"), () => write("comment", null, "needs.commented", { required: true }), { iconName: "message", action: "comment" }),
+    btn(t("needs.open"), async () => open(), { action: "open" }),
+    h("span", { class: "needs-inline-hint muted" }, t("hc.submit_hint"))));
+  return wrap;
+}
+
 export function stripMd(text) {
   return String(text || "")
     .replace(/```[\s\S]*?```/g, " ")
@@ -474,8 +747,7 @@ export function stripMd(text) {
     .replace(/\s+/g, " ").trim();
 }
 
-// Every preview, newest first, in one horizontal strip.  The mouse wheel
-// scrolls it sideways; clicking a thumbnail opens the media lightbox the
+// Every preview, newest first, in one horizontal strip.  Clicking a thumbnail opens the media lightbox the
 // graph uses for card thumbnails (zoomable images, video player, prev/next
 // across every preview of the card, borrowed ones included, in strip order).
 // Images show the server's small thumbnail (thumb_url), videos their poster
@@ -490,18 +762,25 @@ function needsStrip(ctx, item, media) {
     index, title: item.title || item.uid || "", srcOf: mediaUrl,
   });
   const strip = h("div", { class: "needs-media" }, media.map((m, index) => needsThumb(ctx, m, index, preview)));
-  strip.addEventListener("wheel", (event) => {
-    if (strip.scrollWidth <= strip.clientWidth + 1) return; // nothing to scroll: page scrolls
-    const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
-    if (!delta) return;
-    const max = strip.scrollWidth - strip.clientWidth;
-    // At either end, let the page scroll on instead of trapping the wheel.
-    if ((delta < 0 && strip.scrollLeft <= 0) || (delta > 0 && strip.scrollLeft >= max - 1)) return;
-    event.preventDefault();
-    strip.scrollLeft = Math.max(0, Math.min(max, strip.scrollLeft + delta));
-  }, { passive: false });
+  strip.addEventListener("wheel", (event) => stripWheel(strip, event), { passive: false });
   for (const video of strip.querySelectorAll("video[data-src]")) observeVideo(video);
   return strip;
+}
+
+/**
+ * The mouse wheel scrolls a preview strip sideways while it can move; at
+ * either end the wheel goes back to the page, so a strip never traps it.
+ * Returns true when the strip took the wheel.
+ */
+export function stripWheel(strip, event) {
+  if (event.ctrlKey || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return false;
+  const max = strip.scrollWidth - strip.clientWidth;
+  if (max <= 1) return false;
+  const step = event.deltaMode === 1 ? event.deltaY * 16 : event.deltaMode === 2 ? event.deltaY * strip.clientWidth : event.deltaY;
+  if ((step < 0 && strip.scrollLeft <= 0) || (step > 0 && strip.scrollLeft >= max - 1)) return false;
+  event.preventDefault();
+  strip.scrollLeft = Math.max(0, Math.min(max, strip.scrollLeft + step));
+  return true;
 }
 
 // One observer for every lazy video on the page (root: the viewport, so a
@@ -580,19 +859,19 @@ function needsThumb(ctx, media, index, preview) {
 // decided / accepted) and, except a plain comment, then sets the status.
 // Comments are their own entries on the node, so agents rewriting the body
 // cannot lose them; agents read the unresolved ones before they resume.
-async function earlierComments(item) {
-  try { return (await api.unit(item.uid)).unit?.comments || []; } catch { return []; }
+async function earlierComments(ctx, item) {
+  try { return (await apiFor(ctx).unit(item.uid)).unit?.comments || []; } catch { return []; }
 }
 
 export function noteDialog(ctx, item, {
   title, action, label, kind, status, done, options = [], history = [], placeholder = "", optional = false, initial = "", onDone = null,
 }) {
-  const input = h("textarea", { class: "textarea", style: { minHeight: "72px" }, placeholder: placeholder || label, "aria-label": label });
+  const input = h("textarea", { class: "textarea", style: { minHeight: "72px" }, placeholder: placeholder || label, "aria-label": label, "data-mentions": "" });
   input.value = initial;
   const threads = threadComments(history).slice(-5);
   const line = (c) => h("div", { class: `needs-history-item kind-${c.kind}${c.resolved ? " resolved" : ""}` },
     h("b", null, `${t(`comments.kind.${c.kind}`)} · ${displayName(authorName(c)) || t(`comments.author.${c.kind === "agent_reply" ? "agent" : "user"}`)} · ${fmtDate(c.created_at)}`),
-    " ", c.body);
+    commentBody(c.body));
   const past = threads.length ? h("div", { class: "needs-history" },
     h("div", { class: "muted" }, t("needs.previous_notes")),
     threads.map((thread) => h("div", { class: "needs-history-thread" },
@@ -615,8 +894,8 @@ export function noteDialog(ctx, item, {
           const text = input.value.trim();
           if (!text && !optional) { toast(t("needs.reason_required"), "err"); input.focus(); return false; }
           try {
-            if (text) await api.addComment(item.uid, { body: text, kind });
-            if (status) await api.updateUnit(item.uid, { status });
+            if (text) await apiFor(ctx).addComment(item.uid, { body: text, kind });
+            if (status) await apiFor(ctx).updateUnit(item.uid, { status });
             toast(t(done, { uid: item.uid }), "ok");
           } catch (err) { toast(err.message, "err"); return false; }
           onDone?.();
@@ -631,7 +910,7 @@ export function noteDialog(ctx, item, {
 export async function acceptUnit(ctx, item, { initial = "", onDone = null } = {}) {
   noteDialog(ctx, item, {
     title: t("needs.accept_title", { uid: item.uid }), action: t("needs.accept"), label: t("needs.accept_note"),
-    kind: "accepted", status: "done", done: "needs.accepted", optional: true, history: await earlierComments(item),
+    kind: "accepted", status: "done", done: "needs.accepted", optional: true, history: await earlierComments(ctx, item),
     initial, onDone,
   });
 }
@@ -639,14 +918,14 @@ export async function acceptUnit(ctx, item, { initial = "", onDone = null } = {}
 export async function sendBackUnit(ctx, item, { initial = "", onDone = null } = {}) {
   noteDialog(ctx, item, {
     title: t("needs.send_back_title", { uid: item.uid }), action: t("needs.send_back"), label: t("needs.send_back_reason"),
-    kind: "sent_back", status: "active", done: "needs.sent_back", history: await earlierComments(item),
+    kind: "sent_back", status: "active", done: "needs.sent_back", history: await earlierComments(ctx, item),
     initial, onDone,
   });
 }
 
 export async function decideUnit(ctx, item) {
   let unit = null;
-  try { unit = (await api.unit(item.uid)).unit; } catch { /* quick picks are optional */ }
+  try { unit = (await apiFor(ctx).unit(item.uid)).unit; } catch { /* quick picks are optional */ }
   noteDialog(ctx, item, {
     title: t("needs.decide_title", { uid: item.uid }), action: t("needs.decide"), label: t("needs.decide_answer"),
     kind: "decided", status: "done", done: "needs.decided", options: decisionOptions(unit?.body),
@@ -658,7 +937,7 @@ export async function decideUnit(ctx, item) {
 export async function commentUnit(ctx, item) {
   noteDialog(ctx, item, {
     title: t("needs.comment_title", { uid: item.uid }), action: t("needs.comment_save"), label: t("needs.comment_label"),
-    kind: "comment", status: null, done: "needs.commented", history: await earlierComments(item),
+    kind: "comment", status: null, done: "needs.commented", history: await earlierComments(ctx, item),
     placeholder: t("needs.comment_placeholder"),
   });
 }
@@ -671,14 +950,14 @@ export async function commentUnit(ctx, item) {
  */
 export async function applyToEach(ctx, items, { note = "", kind = "comment", status = null, doneKey, failedKey }) {
   const result = await runBatch(items, async (item) => {
-    if (note) await api.addComment(item.uid, { body: note, kind });
-    if (status) await api.updateUnit(item.uid, { status });
+    if (note) await apiFor(ctx).addComment(item.uid, { body: note, kind });
+    if (status) await apiFor(ctx).updateUnit(item.uid, { status });
   });
   const { done, failed } = result;
   const undo = status && done.length ? {
     label: t("home.start.undo"),
     onClick: async () => {
-      await runBatch(done, (item) => api.updateUnit(item.uid, { status: item.status || "review" }));
+      await runBatch(done, (item) => apiFor(ctx).updateUnit(item.uid, { status: item.status || "review" }));
       refreshNeeds(ctx);
     },
   } : null;
@@ -807,7 +1086,7 @@ function changesToggle(ctx, item) {
       loaded = true;
       panel.append(h("div", { class: "loading" }, h("span", { class: "spinner" }), t("action.loading")));
       try {
-        const info = await api.unitReview(item.uid);
+        const info = await apiFor(ctx).unitReview(item.uid);
         clearEl(panel);
         panel.append(diffView(ctx, info));
       } catch (err) {
@@ -824,12 +1103,13 @@ function changesToggle(ctx, item) {
 export function diffView(ctx, info) {
   const blocks = diffBlocks(info?.diff?.hunks);
   const media = (info?.media_new || []).filter((m) => previewKind(m));
-  const body = h("div", { class: "review-diff" }, blocks.map((block) => {
+  const body = h("div", { class: "review-diff" });
+  appendFolded(body, blocks.map((block) => {
     if (block.op === "skip") return h("div", { class: "review-diff-skip" }, t("review_req.unchanged_lines", { n: block.n }));
     if (block.op === "add") return h("div", { class: "review-diff-add" }, richText(block.text));
     if (block.op === "del") return h("div", { class: "review-diff-del" }, block.text);
     return h("div", { class: "review-diff-same" }, block.text);
-  }));
+  }), { limit: 40 }); // a long diff folds instead of scrolling inside the page
   if (!blocks.length) body.append(h("div", { class: "empty sm" }, t("review_req.no_text_changes")));
   return h("div", { class: "review-diff-wrap" }, body,
     media.length ? h("div", { class: "review-diff-media" },
@@ -865,12 +1145,9 @@ export async function revealAnchor(ctx, anchor, selfUid = "") {
     if (target) toast(t("review_req.anchor_nearest", { heading: hit.text || hit.id }));
   }
   if (!target) { toast(t("review_req.anchor_missing"), "err"); return; }
-  for (let el = target.parentElement; el; el = el.parentElement) if (el.tagName === "DETAILS") el.open = true;
-  target.scrollIntoView({ block: "center", behavior: "smooth" });
-  target.classList.remove("anchor-flash");
-  void target.offsetWidth;
-  target.classList.add("anchor-flash");
-  setTimeout(() => target.classList.remove("anchor-flash"), 2000);
+  // Kept under the panel's top while images and diagrams above it load.
+  const slug = target.dataset.anchor;
+  revealElement(() => all().find((el) => el.dataset.anchor === slug) || target, { flashClass: "anchor-flash", flashMs: 2000 });
 }
 
 function openMediaAnchor(anchor) {
@@ -905,14 +1182,14 @@ export function needsCards(ctx, items, { select = null } = {}) {
 }
 
 /** The card for one groupNeeds() entry. */
-export function needsEntryCard(ctx, entry, { select = null, lines = null, plus = false } = {}) {
+export function needsEntryCard(ctx, entry, { select = null, lines = null, plus = false, inline = false } = {}) {
   if (entry.kind === "group") return deliveryCard(ctx, entry, { select });
   if (entry.item.kind === "review_group") return reviewGroupCard(ctx, entry.item);
   // `lines`: the line chips to show (default: the item's own lines).
   const shown = lines || (Array.isArray(entry.item.branches) ? entry.item.branches : []);
   return needsRow(ctx, entry.item, select ? {
-    lines: shown, plus, select: { checked: select.has(entry.item.uid), onChange: (on) => select.onChange([entry.item.uid], on) },
-  } : { lines: shown, plus });
+    lines: shown, plus, inline, select: { checked: select.has(entry.item.uid), onChange: (on) => select.onChange([entry.item.uid], on) },
+  } : { lines: shown, plus, inline });
 }
 
 // One compact row per member: uid, the claim, its headline number, the
@@ -1110,7 +1387,7 @@ function reviewGroupDialog(ctx, group, accept) {
           const members = {};
           back.forEach((m) => { members[m.uid] = "send_back"; });
           try {
-            const out = await api.decideReviewGroup(group.id, { action: accept ? "accept" : "send_back", note: text, members });
+            const out = await apiFor(ctx).decideReviewGroup(group.id, { action: accept ? "accept" : "send_back", note: text, members });
             toast(out?.closed ? t("review_req.group_closed", { title: group.title }) : t("review_req.group_decided", { title: group.title }), "ok");
           } catch (err) { toast(err.message, "err"); return false; }
           refreshNeeds(ctx);
@@ -1137,7 +1414,7 @@ function reviewGroupComment(ctx, group) {
           const text = input.value.trim();
           if (!text) { toast(t("needs.reason_required"), "err"); input.focus(); return false; }
           try {
-            await api.reviewGroupComment(group.id, { body: text });
+            await apiFor(ctx).reviewGroupComment(group.id, { body: text });
             toast(t("needs.commented", { uid: group.id }), "ok");
           } catch (err) { toast(err.message, "err"); return false; }
           refreshNeeds(ctx);
@@ -1152,19 +1429,13 @@ function reviewGroupComment(ctx, group) {
 // anchors, previous round, changes since the last review, and the note's
 // editor (a person can say what to look at too).
 // Research › Review with the group's card in view.
-async function revealGroupCard(ctx, id) {
+function revealGroupCard(ctx, id) {
   ctx.navigateWorkspace?.("research", "review");
-  for (let i = 0; i < 40; i++) {
-    const card = document.querySelector(`.review-list [data-review-group="${CSS.escape(id)}"]`);
-    if (card) {
-      card.scrollIntoView({ block: "center", behavior: "smooth" });
-      card.classList.add("anchor-flash");
-      card.dataset.anchor = id;
-      setTimeout(() => card.classList.remove("anchor-flash"), 2000);
-      return;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
+  return revealElement(() => {
+    const el = document.querySelector(`.review-list [data-review-group="${CSS.escape(id)}"]`);
+    if (el) el.dataset.anchor = id;
+    return el;
+  }, { flashClass: "anchor-flash", flashMs: 2000, waitMs: 4000 });
 }
 
 export function reviewPanel(ctx, unit) {
@@ -1172,7 +1443,7 @@ export function reviewPanel(ctx, unit) {
   const host = h("section", { class: "read-section review-panel", dataset: { unit: unit.uid } },
     h("h4", null, t("review_req.panel_title")),
     h("div", { class: "loading" }, h("span", { class: "spinner" }), t("action.loading")));
-  api.unitReview(unit.uid).then((info) => {
+  apiFor(ctx).unitReview(unit.uid).then((info) => {
     if (!info.in_review) {
       if (!(info.groups || []).length) { host.remove(); return; }
       host.replaceChildren(h("h4", null, t("review_req.panel_title")));
@@ -1227,7 +1498,7 @@ function editNoteDialog(ctx, unit, info) {
         label: t("action.save"), primary: true,
         onClick: async () => {
           try {
-            const out = await api.updateUnit(unit.uid, { review_note: input.value.trim() });
+            const out = await apiFor(ctx).updateUnit(unit.uid, { review_note: input.value.trim() });
             const warnings = (out?.review_warnings || []).filter((w) => !w.approx);
             if (warnings.length) toast(t("review_req.anchor_warnings", { n: warnings.length, first: warnings[0].anchor }), "err", { duration: 6000 });
             else toast(t("review_req.note_saved"), "ok");
@@ -1245,7 +1516,7 @@ function editNoteDialog(ctx, unit, info) {
 // items carry their line names; GET /api/project/branches says how each
 // line is doing.  ctx.S.branches = { project, at, data } (the last answer).
 const BRANCHES_FRESH_MS = 15000;
-let branchesRequest = null;
+const branchesRequests = new Map(); // project -> in-flight request
 
 /** The project's lines (the cached answer, or null while none was read). */
 export function branchesData(ctx) {
@@ -1260,16 +1531,18 @@ export function branchesData(ctx) {
 export function refreshBranches(ctx, { force = false } = {}) {
   const project = needsProjectKey(ctx);
   const cached = ctx.S.branches;
-  if (!force && cached?.project === project && Date.now() - cached.at < BRANCHES_FRESH_MS) return branchesRequest;
-  if (branchesRequest && !force) return branchesRequest;
-  branchesRequest = api.branches().then((data) => {
+  const pending = branchesRequests.get(project) || null;
+  if (!force && cached?.project === project && Date.now() - cached.at < BRANCHES_FRESH_MS) return pending;
+  if (pending && !force) return pending;
+  const request = apiFor(ctx).branches().then((data) => {
     if (project !== needsProjectKey(ctx)) return;
     const changed = JSON.stringify(data) !== JSON.stringify(ctx.S.branches?.data);
     ctx.S.branches = { project, at: Date.now(), data };
     if (changed) document.dispatchEvent(new CustomEvent(NEEDS_CHANGED, { detail: { ctx } }));
   }).catch(() => { /* offline or an older server: Needs you stays as it is */ })
-    .finally(() => { branchesRequest = null; });
-  return branchesRequest;
+    .finally(() => { if (branchesRequests.get(project) === request) branchesRequests.delete(project); });
+  branchesRequests.set(project, request);
+  return request;
 }
 
 /** Small chips naming lines (Needs you rows; "+name" in grouped lists). */
@@ -1387,8 +1660,10 @@ export function lineFoldBar(ctx, tree, rerender) {
   const depth = Math.min(3, treeDepth(tree));
   const run = (command) => runLineFold(ctx, tree, command, rerender);
   return h("div", { class: "needs-fold-bar", role: "group", "aria-label": t("needs.fold.label"), title: t("needs.fold.keys") },
-    h("button", { class: "btn sm ghost", type: "button", "data-fold": "unfold", onclick: () => run({ cmd: "unfoldAll" }) }, icon("arrowDown", "sm"), t("topic.unfold_all")),
-    h("button", { class: "btn sm ghost", type: "button", "data-fold": "fold", onclick: () => run({ cmd: "foldAll" }) }, icon("arrowRight", "sm"), t("topic.fold_all")),
+    h("button", { class: "btn sm ghost", type: "button", "data-fold": "unfold", title: t("topic.unfold_all"), "aria-label": t("topic.unfold_all"),
+      onclick: () => run({ cmd: "unfoldAll" }) }, icon("arrowDown", "sm"), h("span", { class: "fold-label" }, t("topic.unfold_all"))),
+    h("button", { class: "btn sm ghost", type: "button", "data-fold": "fold", title: t("topic.fold_all"), "aria-label": t("topic.fold_all"),
+      onclick: () => run({ cmd: "foldAll" }) }, icon("arrowRight", "sm"), h("span", { class: "fold-label" }, t("topic.fold_all"))),
     ...Array.from({ length: depth > 1 ? depth : 0 }, (_, i) => h("button", {
       class: "btn sm ghost", type: "button", dataset: { foldLevel: String(i + 1) }, title: t("topic.fold_level_hint", { n: i + 1 }),
       onclick: () => run({ cmd: "showLevel", level: i + 1 }),
@@ -1502,21 +1777,23 @@ export function needsLayoutToggle(ctx, onChange) {
 // ------------------------------------------------- scheduled tasks
 // Failed scheduled Assistant tasks (GET /api/project/schedules "failing")
 // lead Needs you; ctx.S.scheduleFailing = { project, at, items }.
-let schedulesRequest = null;
+const schedulesRequests = new Map(); // project -> in-flight request
 
 export function refreshScheduleFailing(ctx) {
   const project = needsProjectKey(ctx);
   const cached = ctx.S.scheduleFailing;
-  if ((cached?.project === project && Date.now() - cached.at < 60000) || schedulesRequest) return schedulesRequest;
-  schedulesRequest = api.schedules().then((data) => {
+  const pending = schedulesRequests.get(project) || null;
+  if ((cached?.project === project && Date.now() - cached.at < 60000) || pending) return pending;
+  const request = apiFor(ctx).schedules().then((data) => {
     if (project !== needsProjectKey(ctx)) return;
     const items = data.failing || [];
     const changed = JSON.stringify(items) !== JSON.stringify(ctx.S.scheduleFailing?.items || []);
     ctx.S.scheduleFailing = { project, at: Date.now(), items };
     if (changed) document.dispatchEvent(new CustomEvent(NEEDS_CHANGED, { detail: { ctx } }));
   }).catch(() => { ctx.S.scheduleFailing = { project, at: Date.now(), items: [] }; })
-    .finally(() => { schedulesRequest = null; });
-  return schedulesRequest;
+    .finally(() => { schedulesRequests.delete(project); });
+  schedulesRequests.set(project, request);
+  return request;
 }
 
 /** The rows of failed scheduled tasks for Needs you (null when none). */

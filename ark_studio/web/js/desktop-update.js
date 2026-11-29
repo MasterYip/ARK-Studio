@@ -10,14 +10,16 @@
 //   older), when the server's release version is newer than the app: "ARK
 //   Studio 2.x.y is available" with the steps to update and the GitHub
 //   release page.
+// Also the download progress of "Update and restart" (watchUpdateProgress,
+// updateProgressBar; used by Settings › About in about.js).
 // Models: desktop-update-model.js; shared update state: update-state.js.
 import { h } from "./dom.js";
 import { t } from "./i18n.js";
 import { icon } from "./icons.js";
 import { toast } from "./components.js";
 import {
-  loadDismissed, OLD_APP_DISMISS_KEY, oldAppNotice, releaseUrl, saveDismissed, serverNotice, shellShowsUpdates,
-  updateBanner,
+  loadDismissed, OLD_APP_DISMISS_KEY, oldAppNotice, progressThrottle, releaseUrl, saveDismissed, serverNotice,
+  shellShowsUpdates, updateBanner, updateProgress,
 } from "./desktop-update-model.js";
 import { appUpdateHub, latestUpdate, onUpdate, refreshUpdate, watchUpdates } from "./update-state.js";
 import { serverVersion, updatedNoticeCard } from "./about.js";
@@ -131,4 +133,47 @@ function availableBanner(hub, banner, onClose) {
     later.disabled = false;
   };
   return box;
+}
+
+// ------------------------------------------------ update download progress
+
+export const PROGRESS_EVENT = "ark:desktop-update-progress";
+
+/**
+ * Calls `fn(progress)` (updateProgress() shape) with the app's update
+ * download now and on every report; returns the stop function.  Does
+ * nothing in a browser or in an app that does not report progress.
+ */
+export function watchUpdateProgress(hub, fn, win = globalThis.window) {
+  if (!win?.addEventListener || typeof hub?.updateProgress !== "function") return () => {};
+  const throttle = progressThrottle();
+  let stopped = false;
+  const deliver = (raw) => {
+    if (!stopped && throttle.due(raw)) fn(updateProgress(raw));
+  };
+  const onEvent = (event) => deliver(event?.detail);
+  win.addEventListener(PROGRESS_EVENT, onEvent);
+  // A page opened mid-download: the state so far.
+  Promise.resolve().then(() => hub.updateProgress()).then(deliver, () => {});
+  return () => {
+    stopped = true;
+    win.removeEventListener(PROGRESS_EVENT, onEvent);
+  };
+}
+
+/** The bar for a progressView(); null when there is nothing to show. */
+export function updateProgressBar(view) {
+  if (!view || view.phase === "failed") return null;
+  const known = view.percent !== null;
+  const bar = h("div", {
+    class: `update-progress-bar${known ? "" : " is-indeterminate"}`, role: "progressbar",
+    "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": known ? String(view.percent) : undefined,
+    "aria-label": t(view.label[0], view.label[1]),
+  }, h("span", { class: "update-progress-fill", style: known ? { width: `${view.percent}%` } : undefined }));
+  const meta = view.size || view.speed
+    ? h("div", { class: "update-progress-meta" },
+      h("span", { "data-update-progress-size": "" }, view.size),
+      view.speed ? h("span", { "data-update-progress-speed": "" }, view.speed) : null)
+    : null;
+  return h("div", { class: "update-progress", "data-update-progress": view.phase }, bar, meta);
 }

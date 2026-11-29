@@ -108,14 +108,48 @@ export function lineTree(lines = []) {
     }
     return sum;
   };
-  return sorted.map((name) => {
+  const rows = sorted.map((name) => {
     const line = byName.get(name) || null;
     const parent = name.includes("/") ? name.slice(0, name.lastIndexOf("/")) : null;
     return {
       key: name, depth: name.split("/").length - 1, parent, children: childCount.get(name) || 0,
-      label: name.split("/").at(-1), line, count: total(name),
+      // The subtree size from the server counts a node with several of these
+      // tags once, like the line view; the sum is the fallback.
+      label: name.split("/").at(-1), line, count: line?.subtree || total(name),
+      // The server rolls status and last activity up over the line and the
+      // lines below it; a path-only row combines its child rows.
+      status: line ? line.status || "active" : "", last: line ? line.last || "" : "",
     };
   });
+  for (const row of [...rows].reverse()) {
+    if (row.line) continue;
+    const kids = rows.filter((other) => other.parent === row.key);
+    row.status = combineLineStatus(kids.map((kid) => kid.status));
+    row.last = kids.reduce((a, kid) => (kid.last > a ? kid.last : a), "");
+  }
+  return rows;
+}
+
+/**
+ * The status of lines taken together (a path-only row, from its child rows):
+ * stalled if any is, done only if all are, otherwise active if any is.
+ */
+export function combineLineStatus(list = []) {
+  const all = list.filter(Boolean);
+  if (!all.length) return "active";
+  if (all.includes("stalled")) return "stalled";
+  if (all.every((status) => status === "done")) return "done";
+  return all.includes("active") ? "active" : "quiet";
+}
+
+/**
+ * What a line row shows besides its name: `badge` the status when it is
+ * not plain active (done / stalled / quiet), `last` the rolled-up last
+ * activity ("" when unknown).
+ */
+export function lineRowMeta(row) {
+  const status = row?.status || "active";
+  return { badge: status === "active" ? null : status, last: row?.last || "" };
 }
 
 // ------------------------------------------------------- lines and topics
@@ -157,6 +191,84 @@ export function lineAssociations(lines = []) {
 export function rowActive(kind, row, activeRef, lines = []) {
   if (!activeRef || !row) return false;
   return kind === "lines" ? lineRowRef(row, lines) === activeRef : row.key === activeRef;
+}
+
+// ------------------------------------------------------ several lines
+// Ctrl/Cmd+click (or a long press on a phone) picks several lines; the page
+// then shows their combined view: one ref, the tags joined by spaces (a tag
+// holds no whitespace), which is also what the URL carries.  The server's
+// combined page (GET /api/project/branch-topic with name repeated) uses the
+// same ref as its topic uid.
+
+/** Whether a ref names several lines (their combined view). */
+export function isCombinedRef(ref) {
+  return /\S\s+\S/.test(String(ref || "").trim());
+}
+
+/** The line tags a ref names: one for a line, several for a combined view. */
+export function lineRefs(ref) {
+  const out = [];
+  for (const part of String(ref || "").trim().split(/\s+/)) {
+    if (part.includes(":") && !out.includes(part)) out.push(part);
+  }
+  return out;
+}
+
+/** The ref of a set of lines: "" for none, the tag for one, else the tags in order joined by a space. */
+export function combinedRef(refs = []) {
+  const out = [];
+  for (const ref of refs || []) {
+    const tag = String(ref || "").trim();
+    if (tag && !/\s/.test(tag) && !out.includes(tag)) out.push(tag);
+  }
+  return out.join(" ");
+}
+
+/** Ctrl/Cmd+click: the selection with `ref` added or taken out (the order of picking is kept). */
+export function toggleLineSelection(selected = [], ref) {
+  const list = (selected || []).filter(Boolean);
+  if (!ref) return list;
+  return list.includes(ref) ? list.filter((item) => item !== ref) : [...list, ref];
+}
+
+/**
+ * Shift+click: the lines from `anchor` to `ref` in the order the rows show
+ * (`rowRefs`), added to `selected`.  Without an anchor among the rows only
+ * `ref` is added.
+ */
+export function rangeLineSelection(rowRefs = [], anchor, ref, selected = []) {
+  const at = rowRefs.indexOf(ref);
+  const from = rowRefs.indexOf(anchor);
+  const pick = at < 0 ? [] : from < 0 ? [ref] : rowRefs.slice(Math.min(at, from), Math.max(at, from) + 1);
+  const out = (selected || []).filter(Boolean);
+  for (const item of pick) if (!out.includes(item)) out.push(item);
+  return out;
+}
+
+/**
+ * Where a multi-selection starts: the lines of the open ref (a combined
+ * view, or the single open line), else nothing.
+ */
+export function selectionBase(selected = [], activeRef = "") {
+  if (selected?.length) return [...selected];
+  return lineRefs(activeRef);
+}
+
+/**
+ * Whether a line row is part of the selection: a combined view lights up
+ * each of its lines.
+ */
+export function rowSelected(row, selected = [], lines = []) {
+  return Boolean(row) && (selected || []).includes(lineRowRef(row, lines));
+}
+
+/**
+ * The line names a timeline graph gives lanes to in a combined view (the
+ * names behind each tag), or null outside one.
+ */
+export function laneLines(ref) {
+  if (!isCombinedRef(ref)) return null;
+  return lineRefs(ref).map((tag) => tag.slice(tag.indexOf(":") + 1));
 }
 
 /** Rows shown under the fold state: descendants of a folded row are hidden. */
@@ -245,4 +357,31 @@ export function foldCommand(rows = [], folded = new Set(), command = {}, { folda
     default: return next;
   }
   return new Set([...next].filter((key) => can.has(key)));
+}
+
+// ------------------------------------------------------- line row menu
+// Right-click on a line row: copy its path or tag, rename / move it (people
+// who may write; the server moves the lines below it along), open it, or add
+// it to the combined view of the open lines.
+
+/**
+ * The menu of a line row: `[{ id, label (i18n key), icon, disabled?, hint?,
+ * copy? } | { separator: true }]`.  `ref` is the row's tag (lineRowRef),
+ * `canRename` whether the person may write, `openRefs` the lines open now.
+ */
+export function lineMenuItems(row, { ref = "", canRename = false, openRefs = [] } = {}) {
+  const name = String(row?.key || "");
+  const tag = String(ref || "");
+  const open = Array.isArray(openRefs) ? openRefs : [];
+  const shown = open.includes(tag);
+  return [
+    { id: "copy-name", label: "topic.ex.menu.copy_name", icon: "copy", copy: name, hint: name },
+    { id: "copy-tag", label: "topic.ex.menu.copy_tag", icon: "copy", copy: tag, hint: tag },
+    { separator: true },
+    { id: "rename", label: "lines.rename", icon: "edit", disabled: !canRename || !name,
+      ...(canRename ? {} : { title: "topic.ex.menu.rename_denied" }) },
+    { separator: true },
+    { id: "open", label: "topic.ex.menu.open", icon: "external" },
+    { id: "combine", label: "topic.ex.menu.combine", icon: "layers", disabled: !open.length || shown },
+  ];
 }

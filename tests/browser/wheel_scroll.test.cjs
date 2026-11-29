@@ -32,7 +32,7 @@ const PAGE = `<!doctype html><html lang="en" data-theme="light"><head>
 <main id="app" style="margin:0 380px 0 240px"><div class="page home-page" id="page">
   <div id="g" style="width:100%;height:260px;position:relative"></div>
   <div class="settings-content">${filler(150)}</div>
-  <div class="board-col" style="max-height:300px;min-height:0"><div class="board-body" id="board">${filler(60, 'task-card')}</div></div>
+  <div class="board-col" style="min-height:0"><div class="board-body" id="board">${filler(60, 'task-card')}</div></div>
   ${filler(60)}</div></main>
 <aside class="drawer" id="drawer" style="position:fixed;right:0;top:var(--topbar);bottom:0;width:360px;display:flex;flex-direction:column">
   <div class="drawer-body" id="inspector">${filler(200)}</div>
@@ -116,7 +116,15 @@ for (const engine of ['chromium', 'webkit']) {
       assert.ok((await offsets(null)).top > 0, 'page scrolls under the wheel');
       await page.evaluate(() => { document.scrollingElement.scrollTop = 0; });
 
-      for (const selector of ['#inspector', '#board', '#thread', '.wb-search-results']) {
+      // Board columns grow with the page (no inner scroll, T-0165): the wheel
+      // over them scrolls the page.
+      await page.evaluate(() => { document.scrollingElement.scrollTop = 0; document.querySelector('#board').scrollIntoView({ block: 'start' }); });
+      const pageTop = (await offsets(null)).top;
+      await wheelAt('#board', 0, 200);
+      assert.ok((await offsets(null)).top > pageTop, 'the wheel over a board column scrolls the page');
+      await page.evaluate(() => { document.scrollingElement.scrollTop = 0; });
+
+      for (const selector of ['#inspector', '#thread', '.wb-search-results']) {
         await page.evaluate((s) => document.querySelector(s).scrollIntoView({ block: 'nearest' }), selector);
         await wheelAt(selector, 0, 200);
         assert.ok((await offsets(selector)).top > 0, `${selector} scrolls under the wheel`);

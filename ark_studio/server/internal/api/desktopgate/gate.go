@@ -10,7 +10,7 @@
 //
 //   - requests carrying the desktop cookie, which a browser obtains by opening
 //     a one-time claim URL the app signs with the secret
-//     (/__ark_desktop/claim?t=<unix>.<nonce>.<hex hmac>&next=/path);
+//     (/__ark_desktop/api/claim?t=<unix>.<nonce>.<hex hmac>&next=/path);
 //   - requests with a token the server itself issued and would accept (agent
 //     write token, task read tokens, valid personal arka_ tokens including
 //     the per-run tokens of sessions ARK launches), so agent CLIs started by
@@ -39,8 +39,15 @@ import (
 // EnvSecret names the environment variable carrying the shared secret.
 const EnvSecret = "ARK_DESKTOP_SECRET"
 
-// ClaimPath is the one-time sign-in URL path.
-const ClaimPath = "/__ark_desktop/claim"
+// ClaimPath is the one-time sign-in URL path. It contains "/api/" so that
+// no version of the web app's service worker (web/sw.js skips every path
+// with "/api/") handles the claim: on WebKitGTK (Linux) the cookie of a
+// claim fetched by the service worker was not kept, and the window landed
+// on the "belongs to the desktop app" page (2026-11-28).
+const ClaimPath = "/__ark_desktop/api/claim"
+
+// LegacyClaimPath is the claim path of ARK Studio 2.1.x and older.
+const LegacyClaimPath = "/__ark_desktop/claim"
 
 // claimMaxAge bounds how old (or how far in the future) a claim may be.
 const claimMaxAge = 120 * time.Second
@@ -112,7 +119,7 @@ func Owner(r *http.Request) bool {
 }
 
 func (g *Gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path == ClaimPath {
+	if r.URL.Path == ClaimPath || r.URL.Path == LegacyClaimPath {
 		g.claim(w, r)
 		return
 	}
@@ -227,6 +234,14 @@ func (g *Gate) allowed(r *http.Request) bool {
 }
 
 func (g *Gate) claim(w http.ResponseWriter, r *http.Request) {
+	// The window already holds the cookie (a reload of a claim address, or
+	// a claim that was opened twice): nothing to sign in, go on to next.
+	// Without the cookie a used, stale or forged claim is still refused.
+	if g.owner(r) {
+		w.Header().Set("Cache-Control", "no-store")
+		http.Redirect(w, r, claimNext(r), http.StatusSeeOther)
+		return
+	}
 	parts := strings.Split(r.URL.Query().Get("t"), ".")
 	ok := len(parts) == 3 && parts[1] != "" && len(parts[1]) <= 64
 	var issued time.Time
@@ -244,14 +259,20 @@ func (g *Gate) claim(w http.ResponseWriter, r *http.Request) {
 		g.deny(w, r, http.StatusForbidden)
 		return
 	}
-	next := r.URL.Query().Get("next")
-	if !strings.HasPrefix(next, "/") || strings.HasPrefix(next, "//") || strings.HasPrefix(next, "/\\") {
-		next = "/"
-	}
+	next := claimNext(r)
 	http.SetCookie(w, &http.Cookie{Name: g.cookieName, Value: g.cookieVal, Path: "/",
 		HttpOnly: true, SameSite: http.SameSiteLaxMode})
 	w.Header().Set("Cache-Control", "no-store")
 	http.Redirect(w, r, next, http.StatusSeeOther)
+}
+
+// claimNext is the claim's next= path on this server ("/" for anything else).
+func claimNext(r *http.Request) string {
+	next := r.URL.Query().Get("next")
+	if !strings.HasPrefix(next, "/") || strings.HasPrefix(next, "//") || strings.HasPrefix(next, "/\\") {
+		return "/"
+	}
+	return next
 }
 
 // useNonce records a claim nonce; false if it was used before.
@@ -274,7 +295,7 @@ func (g *Gate) useNonce(nonce string) bool {
 // deniedPage is the refusal page: it names the reason in plain words (the
 // address is outside the service range, or the server belongs to the app).
 func deniedPage(reason string, zh bool) string {
-	lang, title, body, hint := "en", "", "", ""
+	lang, title, body, hint, retry := "en", "", "", "", ""
 	switch {
 	case reason == ReasonNotLocal && zh:
 		lang = "zh-CN"
@@ -290,16 +311,31 @@ func deniedPage(reason string, zh bool) string {
 		title = "这台 ARK 服务器属于 ARK Studio 桌面端"
 		body = "它只接受桌面端自己的窗口。要在浏览器中使用，请在 ARK Studio 托盘菜单中选择<b>在浏览器中打开</b>。"
 		hint = "如果这就是 ARK Studio 的窗口，并且开着代理，请让本机地址（localhost、127.0.0.1）不经过代理。"
+		retry = "在此窗口重新打开"
 	default:
 		title = "This ARK server belongs to the ARK Studio desktop app"
 		body = "It only accepts the app's own window. To use it in a web browser, choose <b>Open in browser</b> in the ARK Studio tray menu."
 		hint = "If this is the ARK Studio window and a proxy is on, let local addresses (localhost, 127.0.0.1) bypass it."
+		retry = "Open again in this window"
+	}
+	// In the app's own window (the desktop shell defines __ARK_DESKTOP__)
+	// the page offers a fresh sign-in through the app; a plain browser has
+	// no such object and sees no button.
+	again := ""
+	if retry != "" {
+		again = `<p id="ark-desktop-retry" hidden><button type="button">` + retry + `</button></p>
+<script>(function(){var d=window.__ARK_DESKTOP__,h=d&&d.hub,p=document.getElementById("ark-desktop-retry");
+if(!h||!p)return;var l=location,n=l.pathname+l.search+l.hash;
+if(l.pathname.indexOf("/__ark_desktop/")===0)n=new URLSearchParams(l.search).get("next")||"/";
+p.hidden=false;p.querySelector("button").onclick=function(){
+Promise.resolve(h.reclaim?h.reclaim(n):h.goLocal()).catch(function(){});};})();</script>`
 	}
 	return `<!doctype html><html lang="` + lang + `"><head><meta charset="utf-8"><title>ARK Studio</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>body{font:15px/1.5 system-ui,sans-serif;margin:0;display:grid;place-items:center;min-height:100vh;background:#f6f6f4;color:#24262b}
 main{max-width:30rem;padding:2rem}h1{font-size:1.2rem}.hint{font-size:.85rem;opacity:.75}
+button{font:inherit;padding:.45rem 1rem;border-radius:6px;border:1px solid currentColor;background:none;color:inherit;cursor:pointer}
 @media(prefers-color-scheme:dark){body{background:#0f141c;color:#e6e8ec}}</style></head>
 <body><main data-reason="` + reason + `"><h1>` + title + `</h1>
-<p>` + body + `</p><p class="hint">` + hint + `</p></main></body></html>`
+<p>` + body + `</p><p class="hint">` + hint + `</p>` + again + `</main></body></html>`
 }

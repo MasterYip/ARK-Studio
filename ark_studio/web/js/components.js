@@ -1042,8 +1042,9 @@ function minLinksSection(state, ctx, facets, base) {
 }
 
 function timeFilterControl(state, ctx, facets) {
-  const mode = ["all", "timeline", "recent", "overdue"].includes(state.filters.timeMode)
-    ? state.filters.timeMode : "all";
+  // Activity needs the app's activity data (app.js setActivityMin).
+  const modes = ["all", "timeline", "recent", "overdue", ...(ctx.setActivityMin ? ["activity"] : [])];
+  const mode = modes.includes(state.filters.timeMode) ? state.filters.timeMode : "all";
   const modeButton = (key, label) => h("button", {
     type: "button", class: `time-mode-btn ${mode === key ? "on" : ""}`.trim(),
     "aria-pressed": String(mode === key),
@@ -1053,7 +1054,8 @@ function timeFilterControl(state, ctx, facets) {
     modeButton("all", t("filters.time_mode.all")),
     modeButton("timeline", t("filters.time_mode.timeline")),
     modeButton("recent", t("filters.time_mode.recent")),
-    modeButton("overdue", t("filters.time_mode.overdue")));
+    modeButton("overdue", t("filters.time_mode.overdue")),
+    ctx.setActivityMin ? modeButton("activity", t("filters.time_mode.activity")) : null);
   let body;
   if (mode === "timeline") {
     body = timeRangeControl(state, ctx, facets);
@@ -1069,10 +1071,69 @@ function timeFilterControl(state, ctx, facets) {
       }, days === 1 ? t("filters.one_day") : `${days} ${t("filters.days")}`)));
   } else if (mode === "overdue") {
     body = h("div", { class: "time-range-empty" }, t("filters.overdue_hint"));
+  } else if (mode === "activity") {
+    body = activityFilterControl(state, ctx);
   } else {
     body = h("div", { class: "time-range-empty" }, t("filters.all_time"));
   }
   return h("div", { class: "time-filter" }, head, body);
+}
+
+// Time > Activity: hide nodes whose activity score (0..1, the graph's
+// Activity model and settings) is below the slider's value.
+function activityFilterControl(state, ctx) {
+  ctx.ensureActivityData?.();
+  const raw = Number(state.filters.activityMin);
+  const value = Number.isFinite(raw) ? Math.min(1, Math.max(0, raw)) : 0;
+  const fmt = (v) => v.toFixed(2);
+  const valueLabel = h("div", { class: "activity-filter-value" });
+  const ageLabel = h("div", { class: "activity-filter-age" });
+  const input = h("input", {
+    type: "range", class: "min-links-input activity-filter-input", min: "0", max: "1", step: "0.05", value: String(value),
+    "aria-label": t("filters.time_mode.activity"), dataset: { focusKey: "activity-min" },
+  });
+  const paint = (v, n = state.total) => {
+    const count = Number.isFinite(Number(n)) ? Number(n) : 0;
+    valueLabel.textContent = v > 0 ? t("filters.activity_value", { v: fmt(v), n: count }) : t("filters.activity_off", { n: count });
+    input.style.setProperty("--fill", `${v * 100}%`);
+    input.setAttribute("aria-valuetext", valueLabel.textContent);
+    const age = v > 0 ? ctx.activityFilterInfo?.(v)?.ageDays : null;
+    ageLabel.textContent = age === null || age === undefined ? ""
+      : age <= 0 ? t("filters.activity_now")
+        : t("filters.activity_age", { n: age >= 10 ? Math.round(age) : age });
+    ageLabel.classList.toggle("hidden", !ageLabel.textContent);
+  };
+  let timer = 0;
+  let last = 0;
+  const apply = (v, live) => Promise.resolve(ctx.setActivityMin(v, { live }))
+    .then(() => { if (live && Number(input.value) === v) paint(v, S.total); })
+    .catch(() => {});
+  input.addEventListener("input", () => {
+    const v = Number(input.value) || 0;
+    paint(v);
+    clearTimeout(timer);
+    // Throttled like Min. links: paint now, filter at most every 50 ms.
+    const run = () => { last = performance.now(); apply(v, true); };
+    if (performance.now() - last >= 50) run();
+    else timer = setTimeout(run, 50);
+  });
+  input.addEventListener("change", () => {
+    clearTimeout(timer);
+    apply(Number(input.value) || 0, false);
+  });
+  paint(value);
+  const settings = ctx.activityFilterInfo?.(value)?.settings;
+  const basis = settings ? t("filters.activity_basis", {
+    source: t(settings.source === "count" ? "graph.activity.source_count" : "graph.activity.source_last"),
+    curve: t(`graph.activity.curve_${settings.curve}`),
+    days: t(settings.days === 1 ? "graph.activity.day_one" : "graph.activity.day_n", { n: settings.days }),
+  }) : "";
+  return h("div", { class: "activity-filter" },
+    valueLabel,
+    h("div", { class: "min-links-row" }, input),
+    h("div", { class: "min-links-scale activity-filter-scale" }, h("span", null, "0"), h("span", null, "1")),
+    ageLabel,
+    basis ? h("div", { class: "activity-filter-basis" }, basis) : null);
 }
 
 function timeRangeControl(state, ctx, facets) {

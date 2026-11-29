@@ -11,7 +11,7 @@ import { draftFromUnit, mediaKinds } from "./node-model.js";
 import { assigneePicker, assigneeLabel } from "./assignee.js";
 import { commentsSection } from "./comments.js";
 import { NEEDS_CHANGED, acceptUnit, reviewPanel, sendBackUnit, markNeedsSeen, markOpened } from "./needs-ui.js";
-import { markAssignedRead, needsUnitKey, openedKeys } from "./needs-model.js";
+import { markAssignedRead, markRepliesRead, needsUnitKey, openedKeys } from "./needs-model.js";
 import { canDecideReview } from "./review-model.js";
 import { openNodeHistory } from "./node-history.js";
 import { openContextMenu } from "./context-menu.js";
@@ -150,14 +150,18 @@ export async function openInspector(ctx, ref, anchor = null, options = {}) {
   ctx.S.drawerOpen = true;
   // Opened in the node details: the only thing that makes a Needs you item seen.
   const opened = openedKeys(unit, ctx.S.needsYou || []);
-  const seenKey = needsUnitKey(unit, ctx.S.needsAssigned);
+  const seenKey = needsUnitKey(unit, ctx.S.needsAssigned, ctx.S.needsReplies);
   if (opened.length) markOpened(ctx, opened);
   else if (seenKey) markNeedsSeen(ctx, { items: [seenKey] });
   // Opening an assigned unit reads its notice (the server does the same).
   const assigned = markAssignedRead(ctx.S.needsAssigned || [], unit.uid);
-  if (assigned !== ctx.S.needsAssigned && JSON.stringify(assigned) !== JSON.stringify(ctx.S.needsAssigned || [])) {
+  const replies = markRepliesRead(ctx.S.needsReplies || [], unit.uid);
+  if ((assigned !== ctx.S.needsAssigned && JSON.stringify(assigned) !== JSON.stringify(ctx.S.needsAssigned || []))
+    || replies !== (ctx.S.needsReplies || [])) {
     ctx.S.needsAssigned = assigned;
+    ctx.S.needsReplies = replies;
     document.dispatchEvent(new CustomEvent(NEEDS_CHANGED, { detail: { ctx } }));
+    ctx.syncNeedsBadge?.();
   }
   ctx.S.drawerAnchor = anchor || null;
   const isPhone = typeof window.matchMedia === "function"

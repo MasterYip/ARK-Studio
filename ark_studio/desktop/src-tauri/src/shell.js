@@ -113,6 +113,9 @@
         // {role: "local" | "remote" | "bundled", version, server?}
         context: function () { return invoke("desktop_context"); },
         goLocal: function () { return invoke("go_local_home"); },
+        // The local server's "not the app" page: open `next` again through
+        // a fresh claim (the page's own button; shell.js once by itself).
+        reclaim: function (next) { return invoke("reclaim_local", { next: next ? String(next) : null }); },
         servers: function () { return invoke("desktop_servers"); },
         // Updates: update() {current, available, selfInstall, enabled,
         // autoCheck, lastCheck, dismissed, notice} on every ARK page;
@@ -122,8 +125,12 @@
         // endpoint; installUpdate downloads, installs and restarts like
         // Settings > About; setAutoCheck(on) turns the automatic check on or
         // off; dismissUpdateNotice() closes "updated to"; openReleases(version)
-        // opens the release page (portable builds).
+        // opens the release page (portable builds). updateProgress() is the
+        // download of "Update and restart" now ({phase, version, downloaded,
+        // total, speed, error}); every report after that arrives as an
+        // "ark:desktop-update-progress" event on window (detail: the same).
         update: function () { return invoke("update_state"); },
+        updateProgress: function () { return invoke("update_progress"); },
         dismissUpdate: function (version) { return invoke("dismiss_update", { version: String(version || "") }); },
         dismissUpdateNotice: function () { return invoke("dismiss_update_notice"); },
         openAppSettings: function (view) { return invoke("open_app_settings", { view: view ? String(view) : null }); },
@@ -421,6 +428,14 @@
   }
   Object.defineProperty(window, "__ARK_DOWNLOAD_EVENT__", { value: downloadEvent });
 
+  // Update download progress from the app (lib.rs tell_update_progress).
+  Object.defineProperty(window, "__ARK_UPDATE_PROGRESS__", {
+    value: function (progress) {
+      var detail = progress && typeof progress === "object" ? progress : null;
+      try { window.dispatchEvent(new CustomEvent("ark:desktop-update-progress", { detail: detail })); } catch (e) { /* old engine */ }
+    }
+  });
+
   // Update notice. The version to offer, or "" (pure: tests/js).
   // update-notice:begin
   function updateNoticeVersion(info) {
@@ -437,8 +452,8 @@
     return lang ? lang === "zh" : /^zh\b/i.test(navigator.language || "");
   };
   var NOTICE_TEXT = {
-    zh: { title: "ARK Studio {v} 可用", update: "更新", later: "稍后", installing: "正在下载更新，安装完成后 ARK Studio 会自动重启。", failed: "更新未能安装：" },
-    en: { title: "ARK Studio {v} is available", update: "Update", later: "Later", installing: "Downloading the update. ARK Studio restarts when it is installed.", failed: "The update was not installed: " }
+    zh: { title: "ARK Studio {v} 可用", update: "更新", later: "稍后", installing: "正在下载更新，安装完成后 ARK Studio 会自动重启。", installingNow: "正在安装…", failed: "更新未能安装：" },
+    en: { title: "ARK Studio {v} is available", update: "Update", later: "Later", installing: "Downloading the update. ARK Studio restarts when it is installed.", installingNow: "Installing…", failed: "The update was not installed: " }
   };
   function noticeStyle() {
     if (document.getElementById("ark-update-notice-style")) return;
@@ -505,11 +520,22 @@
       update.disabled = true;
       later.disabled = true;
       status.textContent = text.installing;
+      var onProgress = function (event) {
+        var p = event.detail || {};
+        if (p.phase === "installing") status.textContent = text.installingNow;
+        else if (p.phase === "downloading" && p.total > 0) {
+          status.textContent = text.installing + " " + Math.min(100, Math.floor((p.downloaded / p.total) * 100)) + "%";
+        }
+      };
+      window.addEventListener("ark:desktop-update-progress", onProgress);
+      var done = function () { window.removeEventListener("ark:desktop-update-progress", onProgress); };
       invoke("check_update", { install: true }).then(function () {
+        done();
         status.textContent = "";
         update.disabled = false;
         later.disabled = false;
       }, function (err) {
+        done();
         status.textContent = text.failed + String((err && err.message) || err);
         update.disabled = false;
         later.disabled = false;
@@ -543,7 +569,33 @@
     }, function () {});
   }
 
+  // The local server's gate refused the main window ("belongs to the desktop
+  // app", main[data-reason=not_app]): the window lost its cookie. Ask the app
+  // for a fresh claim once; a second refusal within a minute stays on the
+  // page (its "Open again" button is still there), so this never loops.
+  var RECLAIM_KEY = "ark-desktop-reclaim-at";
+  // reclaim:begin
+  // The path to reopen through a fresh claim, or "" (not the main window, not
+  // the refusal page, or already retried in the last minute).
+  function reclaimTarget(label, notApp, loc, last, now) {
+    if (label !== "main" || !notApp || now - (Number(last) || 0) < 60000) return "";
+    if (loc.pathname.indexOf("/__ark_desktop/") === 0) return new URLSearchParams(loc.search).get("next") || "/";
+    return loc.pathname + loc.search + loc.hash;
+  }
+  // reclaim:end
+  function reclaimOnce() {
+    var notApp = !!document.querySelector('main[data-reason="not_app"]');
+    try {
+      var now = Date.now();
+      var next = reclaimTarget(CFG.label, notApp, location, sessionStorage.getItem(RECLAIM_KEY), now);
+      if (!next) return;
+      sessionStorage.setItem(RECLAIM_KEY, String(now));
+      invoke("reclaim_local", { next: next }).catch(function () {});
+    } catch (e) { /* no storage: no automatic retry (the page's button stays) */ }
+  }
+
   function ready() {
+    reclaimOnce();
     mark();
     if (!document.documentElement.hasAttribute("data-desktop-shell")) fallbackRegions();
     controls();

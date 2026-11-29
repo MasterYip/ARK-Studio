@@ -452,7 +452,8 @@ function packBlocks(blocks, nodes, waypoints, aspect) {
 //            in one column (up to `maxStack`); a node always sits right of
 //            its inputs.
 //   lanes    one per line tag (`<prefix>:<path>`); sub-lines follow their
-//            parent.  A node with several lines joins the biggest one.
+//            parent.  A node with several lines joins the biggest one
+//            (among `options.lines` first, in a combined view).
 //            Untagged nodes take the line of their nearest part_of ancestor,
 //            else go to one lane of their own; when they are the majority,
 //            they are grouped by part_of root instead.
@@ -616,7 +617,17 @@ export function timelineLayout(nodes, edges, options = {}) {
   order.forEach((i, r) => { rank[i] = r; });
 
   // ---- lanes
-  const own = nodes.map((node) => nodeLines(node, prefix));
+  // A combined view of several lines (options.lines): a node's lane is one
+  // of those lines (or a line below one) when it carries one, so each picked
+  // line keeps its own lane and the nodes they share show where they merge.
+  const picked = Array.isArray(options.lines) && options.lines.length ? options.lines : null;
+  const inPicked = (name) => picked.some((line) => name === line || name.startsWith(`${line}/`));
+  const own = nodes.map((node) => {
+    const lines = nodeLines(node, prefix);
+    if (!picked) return lines;
+    const mine = lines.filter(inPicked);
+    return mine.length ? mine : lines;
+  });
   const lineSize = new Map();
   for (const lines of own) for (const name of lines) lineSize.set(name, (lineSize.get(name) || 0) + 1);
   const line = new Array(n).fill(undefined);

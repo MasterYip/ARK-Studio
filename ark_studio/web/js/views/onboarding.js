@@ -9,7 +9,8 @@ import { copyPromptWithToken } from "./agent-tokens.js";
 import { openModal, toast } from "../components.js";
 import { openSetupReview } from "./setup-resources.js";
 import { newArkSessionId } from "../session-context-model.js";
-import { BUILTIN_PROMPTS, promptLang, libraryPromptText } from "../starter-prompts.js";
+import { BUILTIN_PROMPTS, promptLang, libraryPromptText, arkConfigEntry } from "../starter-prompts.js";
+import { offerArkConfig } from "../setup-health-model.js";
 import { libraryEntries, pinnedEntries, entryTitle, entryDesc, prunePins } from "../prompt-library-model.js";
 import { openPromptLibrary } from "./prompt-library.js";
 import { needsReview, needsConfirm } from "../setup-review-model.js";
@@ -90,20 +91,23 @@ export function openPromptPreview(idOrEntry, project, { onCopy, unit = "", user 
   const sessionId = newArkSessionId();
   const text = entryPromptText(item, project, { sessionId, unit, user });
   const label = entryTitle(item, promptLang(getLang()));
+  const withSession = item.session !== false;
   if (previewDialog?.isOpen()) {
-    previewDialog.show(id, text, sessionId, label);
+    previewDialog.show(id, text, sessionId, label, withSession);
     return previewDialog;
   }
   const title = h("span");
   const session = h("code");
+  const hint = h("p", { class: "muted start-preview-hint" });
+  const sessionRow = h("div", { class: "start-session muted" }, icon("layers", "sm"), h("span", null, t("start.session_id")), session);
   const pre = h("pre", { class: "start-preview", "data-start-preview-text": "" });
   let current = id;
   const dialog = openModal({
     title: "",
     wide: true,
     body: h("div", { class: "start-preview-body" },
-      h("p", { class: "muted start-preview-hint" }, t("start.preview_hint")),
-      h("div", { class: "start-session muted" }, icon("layers", "sm"), h("span", null, t("start.session_id")), session),
+      hint,
+      sessionRow,
       pre),
     actions: [
       { spacer: true },
@@ -118,8 +122,10 @@ export function openPromptPreview(idOrEntry, project, { onCopy, unit = "", user 
   const handle = {
     isOpen: () => dialog.backdrop.isConnected,
     close: () => dialog.close(false),
-    show(nextId, nextText, nextSession, nextTitle) {
+    show(nextId, nextText, nextSession, nextTitle, nextWithSession = true) {
       current = nextId;
+      sessionRow.hidden = !nextWithSession;
+      hint.textContent = t(nextWithSession ? "start.preview_hint" : "start.preview_hint_machine");
       dialog.modal.dataset.prompt = nextId;
       title.textContent = nextTitle;
       session.textContent = nextSession;
@@ -127,7 +133,7 @@ export function openPromptPreview(idOrEntry, project, { onCopy, unit = "", user 
       pre.scrollTop = 0;
     },
   };
-  handle.show(id, text, sessionId, label);
+  handle.show(id, text, sessionId, label, withSession);
   previewDialog = handle;
   return handle;
 }
@@ -213,21 +219,26 @@ export function startPanel(ctx) {
     },
   };
   const cards = h("div", { class: "start-grid start-grid-two" });
+  const card = (item) => h("div", { class: `start-card start-card-${item.id}`, "data-prompt": item.id },
+    h("div", { class: "start-card-head" },
+      h("span", { class: "start-ic" }, icon(item.icon || "pen", "sm")),
+      h("b", null, entryTitle(item, lang))),
+    h("p", { class: "start-desc" }, entryDesc(item, lang)),
+    h("div", { class: "start-actions" },
+      h("button", { class: "btn sm primary", type: "button", "data-copy-token": item.id, onclick: () => copyEntry(item) },
+        icon("copy", "sm"), t("start.copy")),
+      h("button", { class: "btn sm ghost", type: "button", "data-start-preview": item.id, onclick: () => previewEntry(item) },
+        t("start.preview"))));
+  // The ARK config card comes first, only for the people who run ARK (the
+  // check answers only local mode and organization admins) and only while
+  // something on the machine is not ready.
+  let arkStatus = null;
   const renderCards = () => {
     clear(cards);
-    for (const item of pinnedEntries(lib.pins, libraryEntries(lib.state || {}))) {
-      cards.appendChild(h("div", { class: `start-card start-card-${item.id}`, "data-prompt": item.id },
-        h("div", { class: "start-card-head" },
-          h("span", { class: "start-ic" }, icon(item.icon || "pen", "sm")),
-          h("b", null, entryTitle(item, lang))),
-        h("p", { class: "start-desc" }, entryDesc(item, lang)),
-        h("div", { class: "start-actions" },
-          h("button", { class: "btn sm primary", type: "button", "data-copy-token": item.id, onclick: () => copyEntry(item) },
-            icon("copy", "sm"), t("start.copy")),
-          h("button", { class: "btn sm ghost", type: "button", "data-start-preview": item.id, onclick: () => previewEntry(item) },
-            t("start.preview")))));
-    }
-    if (!cards.childElementCount) cards.appendChild(h("p", { class: "muted start-none" }, t("prompts.none_pinned")));
+    if (offerArkConfig(arkStatus)) cards.appendChild(card(arkConfigEntry(arkStatus.mode)));
+    const pinned = pinnedEntries(lib.pins, libraryEntries(lib.state || {}));
+    for (const item of pinned) cards.appendChild(card(item));
+    if (!pinned.length) cards.appendChild(h("p", { class: "muted start-none" }, t("prompts.none_pinned")));
   };
   renderCards();
   const more = h("div", { class: "start-more" },
@@ -240,6 +251,9 @@ export function startPanel(ctx) {
     renderCards();
     lib.rerender?.();
   }).catch(() => { lib.offline = true; });
+  if (!project.demo) {
+    api.setupStatus().then((reply) => { arkStatus = reply; renderCards(); }).catch(() => { /* not an operator, or an older server */ });
+  }
 
   const renderStatus = () => {
     clear(status);

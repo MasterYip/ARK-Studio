@@ -148,3 +148,23 @@ test("graphDeleteTarget: Delete/Backspace act on the selected link, nodes only w
   assert.equal(target({ ...base, key: "Enter", selectedEdge: edge }), null);
   assert.equal(target(), null);
 });
+
+test("slow frames run the force ticks they missed, within a time budget", async () => {
+  const { forceTicksForFrame, FORCE_CATCHUP } = (await loadGraphCore(vm.createContext({}))).namespace;
+  // 60 fps, the first frame and nonsense intervals: one tick.
+  for (const frame of [0, 8, 16.7, 20, NaN, -5]) assert.equal(forceTicksForFrame(frame, 1), 1, String(frame));
+  // 30 fps: two ticks; 40-60 ms: three; slower: capped at maxTicks.
+  assert.equal(forceTicksForFrame(33, 0.5), 2);
+  assert.equal(forceTicksForFrame(44, 0.5), 3);
+  assert.equal(forceTicksForFrame(170, 0.5), FORCE_CATCHUP.maxTicks);
+  assert.equal(forceTicksForFrame(Infinity, 0.5), 1);
+  // Expensive ticks: only what fits in budgetMs (6 ms) is added, however
+  // slow the frame (no feedback into slower frames).
+  assert.equal(FORCE_CATCHUP.budgetMs, 6);
+  assert.equal(forceTicksForFrame(44, 5.4), 2);
+  assert.equal(forceTicksForFrame(170, 3), 3);
+  assert.equal(forceTicksForFrame(170, 2), 4);
+  assert.equal(forceTicksForFrame(250, 7), 1);
+  // No tick cost known yet: the missed ticks, capped.
+  assert.equal(forceTicksForFrame(50, 0), 3);
+});

@@ -156,6 +156,8 @@ func init() {
 		exact(inviteSettingsPath, (*reqCtx).inviteSettingsGet),
 		// Go only (routes_storage.go: where new projects are stored).
 		exact(projectStoragePath, (*reqCtx).projectStorageGet),
+		// Go only (session_isolation.go: Linux accounts of agent sessions).
+		exact(sessionIsolationPath, (*reqCtx).sessionIsolationGet),
 		sub(func(c *reqCtx, _ string) (bool, error) {
 			ok, err := c.apiGetViews()
 			return ok || err != nil, err
@@ -176,6 +178,8 @@ func init() {
 		exact("/api/search/nodes", (*reqCtx).searchNodes, PortedRoute{"exact:/api/search/nodes", "GET,HEAD"}),
 		exact("/api/revision", (*reqCtx).getRevision, PortedRoute{"exact:/api/revision", "GET,HEAD"}),
 		exact("/api/units", (*reqCtx).getUnits, PortedRoute{"exact:/api/units", "GET,HEAD"}),
+		// Go only (routes_graphactivity.go; ids in GoOnlyRoutes).
+		exact(graphActivityPath, (*reqCtx).getGraphActivity),
 		exact("/api/graph/snapshot", (*reqCtx).getGraphSnapshot, PortedRoute{"exact:/api/graph/snapshot", "GET,HEAD"}),
 		exact("/api/graph", (*reqCtx).getGraph, PortedRoute{"exact:/api/graph", "GET,HEAD"}),
 		exact("/api/timeline", (*reqCtx).getTimeline, PortedRoute{"exact:/api/timeline", "GET,HEAD"}),
@@ -191,6 +195,10 @@ func init() {
 		// Go only (project_reviews.go; ids in GoOnlyRoutes).
 		exact(needsAssignedPath, (*reqCtx).getNeedsAssigned),
 		exact(needsNewPath, (*reqCtx).getNeedsNew),
+		exact(needsRepliesPath, (*reqCtx).getNeedsReplies),
+		exact(needsHistoryPath, (*reqCtx).getNeedsHistory),
+		// Go only (myboard.go; ids in GoOnlyRoutes).
+		exact(meBoardPath, (*reqCtx).getMeBoard),
 		// Go only (routes_importark.go, T-0070: import from another ARK project).
 		when(isImportArkPath, (*reqCtx).importArkGet),
 		// Go only (routes_reviews.go; ids in GoOnlyRoutes).
@@ -205,6 +213,10 @@ func init() {
 			PortedRoute{"exact:/api/mobile/pairs", "GET,HEAD"},
 			PortedRoute{"exact:/api/mobile/session/projects", "GET,HEAD"},
 			PortedRoute{"exact:/api/mobile/session", "GET,HEAD"}),
+		// Go only (routes_inbox.go: the person's Inbox and push tokens).
+		exact(inboxPath, (*reqCtx).inboxGet),
+		exact(inboxCountPath, (*reqCtx).inboxCountGet),
+		exact(inboxTokensPath, (*reqCtx).inboxTokensGet),
 		exact("/api/personal/agent-tokens", (*reqCtx).personalTokensGet, PortedRoute{"exact:/api/personal/agent-tokens", "GET,HEAD"}),
 		exact("/api/activity", (*reqCtx).getActivity, PortedRoute{"exact:/api/activity", "GET,HEAD"}),
 		// Go only (routes_agentwatch.go; ids in GoOnlyRoutes).
@@ -213,6 +225,8 @@ func init() {
 		exact(agentRulesPath, (*reqCtx).agentRules),
 		// Go only (routes_taskspace.go: this device's task space and paths).
 		exact(setupPathsPath, (*reqCtx).setupPathsGet),
+		// Go only (routes_setupstatus.go: the first-run health check).
+		exact(setupStatusPath, (*reqCtx).setupStatusGet),
 		// Go only (routes_prompts.go: the Home prompt library).
 		exact(promptsPath, (*reqCtx).prompts),
 		sub((*reqCtx).providersGet,
@@ -237,6 +251,9 @@ func init() {
 		exact("/api/chat/stream", (*reqCtx).chatStream),
 	}
 	postRoutes = []route{
+		// Go only (routes_inbox.go: the person's Inbox and push tokens).
+		exact(inboxTokensPath, (*reqCtx).inboxTokensPost),
+		when(func(p string) bool { return p == inboxPath || strings.HasPrefix(p, inboxPath+"/") }, (*reqCtx).inboxPost),
 		// Go only (routes_desktop.go; ids in GoOnlyRoutes).
 		exact(desktopLinkPath, func(c *reqCtx) error { return c.desktopLink(c.body) }),
 		exact(mobile.DesktopProjectsPath, func(c *reqCtx) error { return c.desktopProjectsPost(c.body) }),
@@ -262,6 +279,7 @@ func init() {
 		exact(inviteSettingsPath, func(c *reqCtx) error { return c.inviteSettingsPost() }),
 		// Go only (routes_storage.go).
 		exact(projectStoragePath, (*reqCtx).projectStoragePost),
+		exact(sessionIsolationPath, (*reqCtx).sessionIsolationPost),
 		// Go only (routes_schedules.go).
 		exact(schedulesPath, func(c *reqCtx) error { return c.schedulesPost(c.body) }),
 		exact(branchRenamePath, func(c *reqCtx) error { return c.branchRenamePost(c.body) }),
@@ -340,6 +358,7 @@ func init() {
 		exact("/api/mobile/session", (*reqCtx).mobileDelete, PortedRoute{"exact:/api/mobile/session", "DELETE"}),
 	}
 	deleteBeforeProject = []route{
+		match(reInboxTokenDel, (*reqCtx).inboxTokenDelete), // Go only (routes_inbox.go)
 		sub((*reqCtx).orgDelete),
 		exact("/api/project", func(c *reqCtx) error {
 			body, err := c.readJSON()

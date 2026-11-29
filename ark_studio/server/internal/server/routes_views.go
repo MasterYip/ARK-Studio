@@ -546,6 +546,9 @@ func (c *reqCtx) agentGet() (bool, error) {
 	if path == agentSetupPathsPath { // Go only (routes_taskspace.go)
 		return true, c.setupPathsGet()
 	}
+	if path == agentSetupStatusPath { // Go only (routes_setupstatus.go)
+		return true, c.setupStatusGet()
+	}
 	if path == agentRulesAgentPath { // Go only (routes_agentrules.go)
 		return true, c.agentRulesGet(p)
 	}

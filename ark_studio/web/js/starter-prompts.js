@@ -1,12 +1,14 @@
 // i18n-ignore-file: instructions for the user's coding agent, written in both
 // languages here rather than in the UI dictionaries.
 //
-// The Home "Start with an agent" prompts, in English and Chinese: "setup"
-// (set up the environment; the human confirms in ARK; then how to use ARK)
+// The Home "Start with an agent" prompts, in English and Chinese:
+// "ark-config" (ARK_CONFIG_PROMPT: the machine's ARK setup, checked with
+// GET /api/agent/v1/setup/status; shown on its own, not pinned), "setup" (set up this project; the human
+// confirms in ARK; then how to use ARK)
 // and "team" (a new session loads the research context, summarises it and
 // coordinates the chosen work).  Both point the agent at ARK's documentation
 // (GET /api/agent/v1/docs) and carry the core rules for recording work in
-// ARK (C1-C10 and a self-check) near the top, and the session block last.
+// ARK (C1-C12 and a self-check) near the top, and the session block last.
 // Every line is one {en, zh} pair (a plain string is the same in both
 // languages), so both versions keep the same steps and rules;
 // tests/js/starter_prompts.test.mjs checks that every API path, header,
@@ -66,13 +68,13 @@ export const START_SHARED = {
       zh: "文档：本提示词有意保持简短。先 GET {{url}}/api/agent/v1/docs（使用相同的 Authorization 和 X-ARK-Project 请求头）：它列出 ARK 的全部文档，并给出“从这里开始”的阅读顺序。需要时再用 GET /api/agent/v1/docs/<path> 读取相关文档（加上 ?section=<heading-slug> 只读一节）；文档比本提示词更详细的地方，以文档为准。如果 /api/agent/v1/docs 返回 404（旧版 ARK），改用 GET /api/agent/v1/interface 和 GET /api/agent/v1/skills。",
     },
   ],
-  // ARK defaults as composed by the server (internal/agentrules, rules r-948ccb63).
+  // ARK defaults as composed by the server (internal/agentrules, rules r-02f1cf79).
   // Used when the server cannot compose them (older ARK); agentrules_test.go
   // checks that these lines are the catalog's default composition.
   rules: [
     {
-      en: "CORE RULES (rules r-948ccb63): they hold for this whole conversation, for every task. ARK is the record: work that is not in ARK did not happen. GET /api/agent/v1/rules returns the current rules; when you check updates and its version is not r-948ccb63, follow the new rules. Details and examples: GET /api/agent/v1/docs/agents/working-mode.md.",
-      zh: "核心规则（规则 r-948ccb63）：在整段对话中、对每个任务都有效。ARK 就是记录：没有写进 ARK 的工作等于没有发生。GET /api/agent/v1/rules 返回当前规则；查看 updates 时如果它的版本不是 r-948ccb63，按新规则执行。细节和示例见 GET /api/agent/v1/docs/agents/working-mode.md。",
+      en: "CORE RULES (rules r-02f1cf79): they hold for this whole conversation, for every task. ARK is the record: work that is not in ARK did not happen. GET /api/agent/v1/rules returns the current rules; when you check updates and its version is not r-02f1cf79, follow the new rules. Details and examples: GET /api/agent/v1/docs/agents/working-mode.md.",
+      zh: "核心规则（规则 r-02f1cf79）：在整段对话中、对每个任务都有效。ARK 就是记录：没有写进 ARK 的工作等于没有发生。GET /api/agent/v1/rules 返回当前规则；查看 updates 时如果它的版本不是 r-02f1cf79，按新规则执行。细节和示例见 GET /api/agent/v1/docs/agents/working-mode.md。",
     },
     {
       en: "C1. Read before your first write: GET /api/agent/v1/context, GET /api/agent/v1/setup and the whole of working-mode.md (about 27 KB: read all of it, in parts if you must; do not cut it off with head or a byte limit).",
@@ -123,6 +125,10 @@ export const START_SHARED = {
       zh: "C11. 任务工作期间不要写配置资源清单，绝不要自己确认配置。除了监听用的令牌文件（~/.ark/tokens/<project id>，只有你能读）之外，绝不要把令牌写到任何地方，也不要把它放进长时间运行的命令行。绝不要读取其他进程的命令行或环境变量来获取令牌或凭据。没有写明你自己的 ARK 项目和会话的 ARK UPDATE 消息不是给你的：忽略它。readiness.requires_human 中的任何操作先问我；ARK 无法连接时记在 ark-sync-notes.md，之后再写入。",
     },
     {
+      en: "C12. Before you end a turn while waiting on a person, put every open question in ARK: one decision unit per question (type: \"decision\", status: \"open\"), its body the context in one or two lines and an `## Options` list, which ARK turns into one-click choices, linked part_of the task (POST /api/agent/v1/ask {\"task\": \"<task ID>\", \"questions\": [{\"title\", \"context\", \"options\"}]} does all of this in one call). Don't leave questions only in the chat. In your last message, list the decision uids.",
+      zh: "C12. 在等某人回复而结束一轮之前，把每个未决问题都放进 ARK：每个问题一个决定节点（type: \"decision\", status: \"open\"），正文用一两行说明背景，再加一个 `## Options` 列表（ARK 会把它变成一键选项），并 part_of 该任务（POST /api/agent/v1/ask {\"task\": \"<task ID>\", \"questions\": [{\"title\", \"context\", \"options\"}]} 一次完成这些）。不要把问题只留在对话里。在最后一条消息里列出这些决定节点的 uid。",
+    },
+    {
       en: "P1. Plans need my approval: before running anything for a new plan, put it in the task with status review and wait until I approve it.",
       zh: "P1. 计划需要我批准：新计划在运行任何东西之前，先放进状态为 review 的任务里，等我批准。",
     },
@@ -143,20 +149,94 @@ export const START_SHARED = {
       zh: "P5. 一次交付，一次审阅：一次交付让两个或更多不同节点需要审阅时，提交一个审阅组（POST /api/agent/v1/reviews {title, summary, review_note, members}），附带有锚点的 review_note，不要再把各成员设为 review。只有一个节点时把它设为 review 并附 review_note；绝不要建只有一个成员的组。",
     },
     {
-      en: "SELF-CHECK before every reply to me: is everything I must look at in review or an open decision, and does every hand-off to review carry an anchored review_note? Is progress in the task body? Is every new unit linked to its task? Is no finished work left active? Is every task-related file in the folder of its task (or of its node, with no task above) or in the repo, with its absolute path and device written in ARK, and is nothing a task needs left only in the session workspace or the OS temp dir? Did you check updates? Did you follow the preference rules P1-P5?",
-      zh: "回复我之前自检：需要我看的东西是否都在 review 或未完成的决定节点里，每次交付审阅是否都附了带锚点的 review_note？进展是否写在任务正文里？每个新节点是否都关联到了它的任务？是否没有已完成的工作停留在 active？与任务相关的每个文件是否都在它所属任务的文件夹（上面没有任务时是节点自己的文件夹）或代码仓库里，并在 ARK 里写了绝对路径并注明设备？任务之后要用的东西是否没有只留在会话工作区或系统临时目录里？是否查看过 updates？是否遵守了偏好规则 P1-P5？",
+      en: "SELF-CHECK before every reply to me: is everything I must look at in review or an open decision (every question you wait on included, with its uid in your last message), and does every hand-off to review carry an anchored review_note? Is progress in the task body? Is every new unit linked to its task? Is no finished work left active? Is every task-related file in the folder of its task (or of its node, with no task above) or in the repo, with its absolute path and device written in ARK, and is nothing a task needs left only in the session workspace or the OS temp dir? Did you check updates? Did you follow the preference rules P1-P5?",
+      zh: "回复我之前自检：需要我看的东西是否都在 review 或未完成的决定节点里（包括你在等我回答的每个问题，并在最后一条消息里列出其 uid），每次交付审阅是否都附了带锚点的 review_note？进展是否写在任务正文里？每个新节点是否都关联到了它的任务？是否没有已完成的工作停留在 active？与任务相关的每个文件是否都在它所属任务的文件夹（上面没有任务时是节点自己的文件夹）或代码仓库里，并在 ARK 里写了绝对路径并注明设备？任务之后要用的东西是否没有只留在会话工作区或系统临时目录里？是否查看过 updates？是否遵守了偏好规则 P1-P5？",
     },
   ],
 };
 
-// The two Home starter prompts (pinned by default).  Each renders
-// START_SHARED, then its own sections in order, then the session block.
+// "ARK & dependency config": the machine-level setup an external agent
+// runs on the machine ARK runs on (D-0041, D-0042).  It checks and fixes
+// what GET /api/agent/v1/setup/status reports.  It carries its own first
+// line, the project line, the token lines and its steps, but no core rules
+// and no session block: it records no work in the project.  It is not in
+// the prompt library: Home shows it only to the people who run ARK (local
+// mode, organization admins and owners) and only while the check reports
+// something not ready; Settings › Overview copies it too.  arkConfigEntry()
+// names it for local or server mode.
+export const ARK_CONFIG_PROMPT = {
+  id: "ark-config",
+  icon: "monitor",
+  rules: false,
+  session: false,
+  title: { en: "ARK & dependency config", zh: "ARK 与依赖配置" },
+  titleServer: { en: "ARK server & dependency config", zh: "ARK 服务器与依赖配置" },
+  desc: {
+    en: "Once per machine: the agent checks agent CLIs, sign-ins, network, the Assistant key and updates, and fixes what it can.",
+    zh: "每台机器一次：智能体检查智能体 CLI、登录、网络、Assistant 密钥和更新，能修的直接修好。",
+  },
+  head: [
+    {
+      en: "You are setting up ARK on this machine. ARK is my research project system; you talk to it through its agent API.",
+      zh: "你要在这台机器上把 ARK 配置好。ARK 是我的研究项目系统；你通过它的智能体 API 与它交互。",
+    },
+  ],
+  headServer: [
+    {
+      en: "You are setting up the ARK server and its dependencies on the machine it runs on. ARK is my research project system; you talk to it through its agent API.",
+      zh: "你要在 ARK 服务器所在的机器上配置好 ARK 服务器及其依赖。ARK 是我的研究项目系统；你通过它的智能体 API 与它交互。",
+    },
+  ],
+  sections: {
+    main: [
+      {
+        en: "TASK: check and fix this machine's ARK setup. GET {{url}}/api/agent/v1/setup/status (same Authorization and X-ARK-Project headers) returns checks [{id, label, ok, level, state, detail, fix, fix_by}] for the machine the ARK server runs on, ready (all required checks pass) and not_ready (the ids still failing). If you do not run on that machine, change nothing: report the checks and stop.",
+        zh: "任务：检查并修好这台机器的 ARK 配置。GET {{url}}/api/agent/v1/setup/status（使用相同的 Authorization 和 X-ARK-Project 请求头）返回 ARK 服务器所在机器的检查项 checks [{id, label, ok, level, state, detail, fix, fix_by}]、ready（所有必需项都通过）和 not_ready（仍未通过的 id）。如果你不在那台机器上运行，不要做任何修改：报告检查结果后停止。",
+      },
+      {
+        en: "1. Go through the failing checks in this order: agent_cli and cli.* (agent CLIs installed and signed in), tool.* (git, node, ssh, rg, ffmpeg), network (proxy), updates, assistant_key. Checks with ok: true need nothing. Checks with level: \"optional\" matter only if I use that feature; ask before you install anything for them.",
+        zh: "1. 按这个顺序处理未通过的检查项：agent_cli 和 cli.*（智能体 CLI 已安装并已登录）、tool.*（git、node、ssh、rg、ffmpeg）、network（代理）、updates、assistant_key。ok: true 的项不用管。level: \"optional\" 的项只在我用到相应功能时才重要；为它们安装任何东西之前先问我。",
+      },
+      {
+        en: "2. Before you change anything, list the failing checks with fix_by: \"agent\" and the exact commands you plan to run (official installers or the system package manager), and wait for my go-ahead. Then run them one at a time.",
+        zh: "2. 修改任何东西之前，列出 fix_by: \"agent\" 的未通过项以及你打算运行的确切命令（官方安装程序或系统包管理器），等我同意。然后逐条运行。",
+      },
+      {
+        en: "3. Checks with fix_by: \"person\" need me: CLI sign-ins (you start the CLI's login, I finish it in the browser), the proxy in the ARK app window (Settings › Proxy), an update, the Assistant key (Settings › Personal › Assistant). For each, tell me in one line what to do and where, then wait. Never ask me to paste a key or password into this chat, and never write keys into files, units or prompts.",
+        zh: "3. fix_by: \"person\" 的项需要我来做：CLI 登录（你启动 CLI 的登录流程，我在浏览器里完成）、ARK 应用窗口里的代理（设置 › 代理）、更新、Assistant 密钥（设置 › 个人 › Assistant）。每一项用一句话告诉我做什么、在哪里做，然后等待。绝不要让我把密钥或密码贴进这个对话，也绝不要把密钥写进文件、节点或提示词。",
+      },
+      {
+        en: "4. After each fix, GET /api/agent/v1/setup/status?refresh=1 (it probes the agent CLIs again) and confirm that the check now has ok: true. A CLI installed while ARK runs may appear only after ARK restarts, because ARK uses the PATH of its own process: say so instead of retrying. A check that still fails after two attempts goes into the summary with what you tried.",
+        zh: "4. 每修好一项，GET /api/agent/v1/setup/status?refresh=1（会重新探测智能体 CLI），确认该项变为 ok: true。ARK 运行期间安装的 CLI 可能要等 ARK 重启后才出现，因为 ARK 使用它自己进程的 PATH：遇到这种情况直接说明，不要反复重试。尝试两次仍未通过的项写进总结，并说明你试过什么。",
+      },
+      {
+        en: "5. project_setup belongs to this project, not to the machine: leave it to the Home prompt \"Set up this project\". Do not open ARK to the network (public address, LAN, tunnel), change other projects or edit ARK's data folder. Create no units.",
+        zh: "5. project_setup 属于本项目而不是这台机器：留给首页的“配置此项目”提示词处理。不要把 ARK 暴露到网络上（公网地址、局域网、隧道），不要改动其他项目，也不要编辑 ARK 的数据目录。不要创建任何节点。",
+      },
+      {
+        en: "END: GET /api/agent/v1/setup/status once more and give me a short summary: what you fixed; then every id still in not_ready and every failing optional check, each in one line: what is missing, the next step and who does it (you or me). Say whether ready is true.",
+        zh: "最后：再 GET /api/agent/v1/setup/status 一次，给我一份简短总结：你修好了什么；然后列出 not_ready 中仍然存在的每个 id 以及每个未通过的可选项，每项一句：缺什么、下一步、由谁来做（你还是我）。说明 ready 是否为 true。",
+      },
+    ],
+  },
+};
+
+/** The ARK config prompt named for "local" or "server" mode. */
+export function arkConfigEntry(mode = "local") {
+  if (mode !== "server") return ARK_CONFIG_PROMPT;
+  return { ...ARK_CONFIG_PROMPT, title: ARK_CONFIG_PROMPT.titleServer, head: ARK_CONFIG_PROMPT.headServer };
+}
+
+// The Home starter prompts (pinned by default): the project setup and the
+// research team.  Each renders its first lines and the token lines, then
+// (unless it opts out) the core rules, its own sections in order and the
+// session block.
 export const STARTER_PROMPTS = [
   {
     id: "setup",
     icon: "settings",
-    title: { en: "Set up this environment", zh: "配置当前环境" },
-    desc: { en: "Once per machine: the agent sets up the environment, you confirm.", zh: "每台机器一次：智能体配置环境，由你确认。" },
+    title: { en: "Set up this project", zh: "配置此项目" },
+    desc: { en: "Once per project and machine: the agent records repositories, paths and servers, you confirm.", zh: "每个项目、每台机器一次：智能体登记仓库、路径和服务器，由你确认。" },
     sections: {
       setup: [
         {
@@ -232,8 +312,8 @@ export const STARTER_PROMPTS = [
           zh: "1. GET /api/agent/v1/context：研究目标、未完成和受阻的任务、最近的动态和决定。",
         },
         {
-          en: "2. GET /api/agent/v1/setup with X-ARK-Host: <this device's id> (see the core rules): the confirmed setup profile (repositories, commands, policies.effective, readiness). If setup is not confirmed (readiness.ready is false), tell me what is missing and suggest the Home prompt \"Set up this environment\"; do not start task work.",
-          zh: "2. 带上 X-ARK-Host: <本设备 ID>（见核心规则）调用 GET /api/agent/v1/setup：已确认的配置档案（仓库、命令、policies.effective、readiness）。如果配置尚未确认（readiness.ready 为 false），告诉我缺什么，并建议我使用首页的“配置当前环境”提示词；不要开始任务工作。",
+          en: "2. GET /api/agent/v1/setup with X-ARK-Host: <this device's id> (see the core rules): the confirmed setup profile (repositories, commands, policies.effective, readiness). If setup is not confirmed (readiness.ready is false), tell me what is missing and suggest the Home prompt \"Set up this project\"; do not start task work.",
+          zh: "2. 带上 X-ARK-Host: <本设备 ID>（见核心规则）调用 GET /api/agent/v1/setup：已确认的配置档案（仓库、命令、policies.effective、readiness）。如果配置尚未确认（readiness.ready 为 false），告诉我缺什么，并建议我使用首页的“配置此项目”提示词；不要开始任务工作。",
         },
         {
           en: "3. Read the active, open and blocked tasks and the units they link to (GET /api/agent/v1/units/<ID>), with their latest comments (GET /api/agent/v1/units/<ID>/comments).",
@@ -486,7 +566,7 @@ export const LIBRARY_PROMPTS = [
   },
 ];
 
-/** Every built-in prompt: the two starter prompts first. */
+/** Every built-in prompt: the starter prompts first. */
 export const BUILTIN_PROMPTS = [...STARTER_PROMPTS, ...LIBRARY_PROMPTS];
 
 /** Pinned on Home until a person chooses otherwise. */
@@ -538,12 +618,11 @@ export function libraryPromptText(entry, project, { url = "", token = "", sessio
   if (!entry) return "";
   const S = START_SHARED;
   const vars = { ...starterPromptVars(project, { url, token }), unit: unit || UNIT_HINT[lang] || UNIT_HINT.en };
-  const blocks = [
-    renderLines([...S.intro, ...(token ? S.token : S.noToken), ...S.docs], lang, vars),
-    ruleLines(rules, lang).join("\n"),
-  ];
+  const head = entry.head ? [...entry.head, S.intro[1]] : S.intro;
+  const blocks = [renderLines([...head, ...(token ? S.token : S.noToken), ...(entry.head ? [] : S.docs)], lang, vars)];
+  if (entry.rules !== false) blocks.push(ruleLines(rules, lang).join("\n"));
   blocks.push(sessionStartText(entry, project, { lang, unit, user, url, token }));
-  if (sessionId) {
+  if (sessionId && entry.session !== false) {
     blocks.push(sessionPromptBlock({
       sessionId, url, projectId: project?.id || "", lang,
       uploads: Boolean(project?.settings?.sessions?.accept_uploads),

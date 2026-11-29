@@ -26,7 +26,7 @@ import { closeDeleteItems } from "./session-menu.js";
 import { readImages, releaseImages, imageTray, bindImageInput, imagePicker, turnImages } from "./session-images.js";
 import {
   threadBlocks, blockSignature, liveActivity, isActiveSession, shownStatus, busyReason, pendingSteerItems, toolGroupSummary, modelOptions,
-  composerMode as composerModeEn, sessionTitle as sessionTitleEn,
+  composerMode as composerModeEn, sessionTitle as sessionTitleEn, sessionLaunchBlock,
 } from "./session-model.js";
 import { createActivityChips } from "./session-activity.js";
 import { blockKeyFor } from "./session-activity-model.js";
@@ -751,7 +751,13 @@ export function createSessionSidebar(ctx) {
     if (presets || presetsLoading) return;
     presetsLoading = true;
     try {
-      presets = ctx.S.sessionPresets?.length ? ctx.S.sessionPresets : (await api.sessionPresets()).presets || [];
+      if (ctx.S.sessionPresets?.length) {
+        presets = ctx.S.sessionPresets;
+      } else {
+        const data = await api.sessionPresets();
+        presets = data.presets || [];
+        ctx.S.sessionLaunch = data.launch || null;
+      }
     } catch {
       presets = [];
     } finally {
@@ -798,14 +804,24 @@ export function createSessionSidebar(ctx) {
     }, icon("settings", "sm")));
   }
 
+  // Viewers and members the server will not run sessions for: disabled up
+  // front with the reason, instead of failing after a click (D-0043/D-0044).
+  function launchBlock() {
+    return sessionLaunchBlock({ permission: ctx.S.session?.project_permission, local: Boolean(ctx.S.session?.local),
+      launch: ctx.S.sessionLaunch }, withT);
+  }
+
   function paintSend() {
     const action = composerAction(current(), { hasContent: Boolean(input.value.trim() || attached().length || images().length) });
     const stop = action === "stop";
+    const block = stop ? null : launchBlock();
+    input.disabled = Boolean(block);
+    if (block) input.placeholder = block.message;
     const label = stop ? t("tasks.stop") : action === "steer" ? t("tasks.thread.send_steer") : t("tasks.thread.send");
     sendButton.classList.toggle("stop", stop);
     sendButton.classList.toggle("empty", action === "none");
-    sendButton.disabled = busy;
-    sendButton.title = `${label} · ${t(composerHintKey(turnRunning(current())))}`;
+    sendButton.disabled = busy || Boolean(block);
+    sendButton.title = block ? block.message : `${label} · ${t(composerHintKey(turnRunning(current())))}`;
     sendButton.setAttribute("aria-label", label);
     clear(sendButton);
     sendButton.appendChild(busy ? h("span", { class: "spinner" }) : icon(stop ? "stop" : "arrowUp", "sm"));
@@ -865,7 +881,7 @@ export function createSessionSidebar(ctx) {
   function paintComposer(force = false) {
     const session = current();
     const signature = [
-      selectedId, session?.status || "", busy, pickerOpen, Boolean(presets), choice.platform,
+      selectedId, session?.status || "", busy, pickerOpen, Boolean(presets), choice.platform, launchBlock()?.code || "",
       images().map((image) => image.id).join(","),
       (session?.steer_queue || []).map((item) => `${item.id}:${item.status}`).join(","),
       attached().map((item) => item.id).join(","), candidates().map((item) => item.uid).join(","),

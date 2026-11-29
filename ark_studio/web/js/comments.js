@@ -3,15 +3,19 @@
 // Store.comments), so an agent rewriting the body cannot lose them.  People
 // add comments here or from Home "Needs you"; agents answer with
 // `agent_reply` comments that show threaded under the comment they answer.
+// Anyone may answer any comment ("Reply": reply_to); the server tells the
+// comment's author (an agent's session, or the person's Needs you).
+// Bodies are Markdown (dom.js richText); long ones start folded.
 // Nothing is deleted: a comment is resolved or reopened.
 
-import { h, clear, fmtDateTime, relativeTime } from "./dom.js";
+import { h, clear, fmtDateTime, relativeTime, richText, autoGrowTextarea } from "./dom.js";
 import { t } from "./i18n.js";
+import { keepDraft, dropDraft } from "./drafts.js";
 import { icon } from "./icons.js";
 import { api } from "./api.js";
 import { toast } from "./components.js";
-import { authorKind, authorName, openUserCount, threadComments } from "./comments-model.js";
-import { userAvatar, userName } from "./users.js";
+import { authorKind, authorName, isLongComment, openUserCount, replyPayload, threadComments } from "./comments-model.js";
+import { displayName, userAvatar, userName } from "./users.js";
 
 /**
  * @param {object} unit  unit payload with `comments` (GET /api/units/<id>)
@@ -29,6 +33,7 @@ export function commentsSection(unit, {
     class: "textarea comments-input", rows: "2",
     placeholder: t("comments.placeholder"), "aria-label": t("comments.add"),
   });
+  keepDraft(input, `comment:${unit.id}`);
   const addBtn = h("button", { class: "btn sm primary", type: "button", dataset: { commentAction: "add" } }, icon("message", "sm"), t("comments.add"));
 
   const changed = (fresh) => {
@@ -36,9 +41,10 @@ export function commentsSection(unit, {
     unit.comments = fresh;
     paint();
     onChange?.(fresh);
-    // Home "Needs you" shows unresolved counts; keep it in step.
+    // Home "Needs you" shows unresolved counts; keep them in step without
+    // redrawing the page under the open panel.
     if (ctx?.applyProject && (ctx.S?.needsYou || []).some((item) => item.id === unit.id)) {
-      api.project().then((data) => ctx.applyProject(data)).catch(() => {});
+      api.project().then((data) => ctx.applyProject(data, { render: false })).catch(() => {});
     }
   };
 
@@ -48,6 +54,7 @@ export function commentsSection(unit, {
     addBtn.disabled = true;
     try {
       const data = await api.addComment(unit.id, { body: text, kind: "comment" });
+      dropDraft(input);
       input.value = "";
       changed(data.comments || []);
       toast(t("comments.added"), "ok");
@@ -62,6 +69,52 @@ export function commentsSection(unit, {
     if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); submit(); }
   });
 
+  // One reply box at a time, under the thread it answers.
+  let replying = null; // { id, box }
+  const closeReply = () => { replying?.box.remove(); replying = null; };
+  const openReply = (comment, threadEl) => {
+    if (replying?.id === comment.id) { replying.box.querySelector("textarea")?.focus(); return; }
+    closeReply();
+    const who = commentAuthorLabel(comment);
+    const area = h("textarea", {
+      class: "textarea comments-input comment-reply-input", rows: "2",
+      placeholder: t("comments.reply_placeholder", { name: who }), "aria-label": t("comments.reply_to", { name: who }),
+    });
+    keepDraft(area, `reply:${unit.id}:${comment.id}`);
+    const send = h("button", { class: "btn sm primary", type: "button", dataset: { commentAction: "send-reply" } },
+      icon("send", "sm"), t("comments.reply_send"));
+    const cancel = h("button", { class: "btn sm ghost", type: "button", onclick: closeReply }, t("action.cancel"));
+    const submitReply = async () => {
+      const payload = replyPayload(comment, area.value);
+      if (!payload) { area.focus(); return; }
+      send.disabled = true;
+      try {
+        const data = await api.addComment(unit.id, payload);
+        dropDraft(area);
+        replying = null;
+        changed(data.comments || []);
+        toast(t("comments.replied"), "ok");
+      } catch (err) {
+        toast(err.message, "err");
+        send.disabled = false;
+      }
+    };
+    send.addEventListener("click", submitReply);
+    area.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); submitReply(); }
+      if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); closeReply(); }
+    });
+    const box = h("div", { class: "comment-reply-box", dataset: { replyTo: String(comment.id) } },
+      h("div", { class: "comment-reply-to muted" }, icon("reply", "sm"), t("comments.reply_to", { name: who })),
+      area,
+      h("div", { class: "comment-reply-actions" },
+        h("span", { class: "muted comments-hint" }, t("comments.reply_hint")), cancel, send));
+    threadEl.appendChild(box);
+    replying = { id: comment.id, box };
+    autoGrowTextarea(area, { max: 320 });
+    area.focus();
+  };
+
   const toggle = async (comment, button) => {
     button.disabled = true;
     try {
@@ -73,7 +126,7 @@ export function commentsSection(unit, {
     }
   };
 
-  const item = (comment, reply = false) => {
+  const item = (comment, reply = false, threadEl = null) => {
     const who = authorKind(comment);
     const open = who === "user" && !comment.resolved;
     const name = authorName(comment);
@@ -82,6 +135,28 @@ export function commentsSection(unit, {
       title: comment.resolved ? t("comments.reopen_hint") : t("comments.resolve_hint"),
       onclick: (event) => toggle(comment, event.currentTarget),
     }, icon(comment.resolved ? "refresh" : "check", "sm"), comment.resolved ? t("comments.reopen") : t("comments.resolve")) : null;
+    // A reply to the person's comment they already read: Mark unread brings
+    // its notice back to Needs you.
+    const notice = (ctx?.S?.needsReplies || []).find((r) => r.id === comment.id);
+    const unreadBtn = notice && !notice.new ? h("button", {
+      class: "btn sm ghost comment-unread", type: "button", title: t("needs.replies.unread_title"), dataset: { commentAction: "unread" },
+      onclick: async (event) => {
+        const button = event.currentTarget;
+        button.disabled = true;
+        try {
+          await api.markNeedsSeen({ unopened: [notice.key] });
+          ctx.S.needsReplies = (ctx.S.needsReplies || []).map((r) => (r.key === notice.key ? { ...r, new: true } : r));
+          document.dispatchEvent(new CustomEvent("ark:needs-changed", { detail: { ctx } }));
+          ctx.syncNeedsBadge?.();
+          button.remove();
+        } catch (err) { toast(err.message, "err"); button.disabled = false; }
+      },
+    }, icon("eye", "sm"), t("needs.replies.mark_unread")) : null;
+    const replyBtn = threadEl ? h("button", {
+      class: "btn sm ghost comment-reply", type: "button", title: t("comments.reply_hint_title"),
+      dataset: { commentAction: "reply" },
+      onclick: () => openReply(comment, threadEl),
+    }, icon("reply", "sm"), t("comments.reply")) : null;
     return h("article", {
       class: `comment author-${who} kind-${comment.kind}${open ? " open" : ""}${comment.resolved ? " resolved" : ""}${reply ? " reply" : ""}`,
       dataset: { commentId: comment.id, kind: comment.kind },
@@ -96,8 +171,8 @@ export function commentsSection(unit, {
         h("span", { class: `comment-kind kind-${comment.kind}` }, t(`comments.kind.${comment.kind}`)),
         comment.resolved ? h("span", { class: "comment-state", title: fmtDateTime(comment.resolved_at) }, t("comments.resolved")) : null,
         h("time", { class: "comment-time", title: fmtDateTime(comment.created_at) }, relativeTime(comment.created_at)),
-        resolveBtn),
-      h("div", { class: "comment-body" }, comment.body));
+        unreadBtn, replyBtn, resolveBtn),
+      commentBody(comment.body));
   };
 
   const paint = () => {
@@ -111,10 +186,12 @@ export function commentsSection(unit, {
       list.appendChild(h("p", { class: "muted comments-empty" }, t("comments.empty")));
       return;
     }
+    replying = null; // a redraw (a write) closes the reply box
     for (const thread of threads) {
-      list.appendChild(h("div", { class: "comment-thread" },
-        item(thread.comment),
-        thread.replies.length ? h("div", { class: "comment-replies" }, thread.replies.map((r) => item(r, true))) : null));
+      const threadEl = h("div", { class: "comment-thread", dataset: { threadId: String(thread.comment.id) } });
+      threadEl.append(item(thread.comment, false, threadEl),
+        thread.replies.length ? h("div", { class: "comment-replies" }, thread.replies.map((r) => item(r, true, threadEl))) : "");
+      list.appendChild(threadEl);
     }
   };
   paint();
@@ -130,7 +207,36 @@ export function commentsSection(unit, {
       // comment (`review`: { accept(text, clear), sendBack(text, clear) }).
       h("div", { class: "comments-actions", dataset: review ? { reviewActions: unit.uid } : {} },
         decideButton(unit, review, input, addBtn, changed),
-        ...commentActionButtons(review, addBtn, () => input.value.trim(), () => { input.value = ""; }))));
+        // Accept / Send back reopen the panel: the draft goes too, or the new
+        // box would bring the text back.
+        ...commentActionButtons(review, addBtn, () => input.value.trim(), () => dropDraft(input)))));
+}
+
+/** Who wrote the comment, as the reply box names them. */
+function commentAuthorLabel(comment) {
+  const who = authorKind(comment);
+  const name = authorName(comment);
+  if (!name || name === "user" || name === "agent") return t(`comments.author.${who}`);
+  return who === "user" ? displayName(name) || name : name;
+}
+
+/**
+ * A comment body as Markdown ([[UID]] refs, links, code, math, diagrams;
+ * sanitised like every rich text).  A long one starts folded with
+ * "Show more" under it.
+ */
+export function commentBody(body = "", { cls = "comment-body" } = {}) {
+  const content = richText(body || "");
+  const wrap = h("div", { class: `${cls} rich-wrap` }, content);
+  if (!isLongComment(body)) return wrap;
+  wrap.classList.add("folded");
+  const more = h("button", { class: "link comment-more", type: "button", "aria-expanded": "false" }, t("comments.show_more"));
+  more.addEventListener("click", () => {
+    const folded = wrap.classList.toggle("folded");
+    more.textContent = folded ? t("comments.show_more") : t("comments.show_less");
+    more.setAttribute("aria-expanded", folded ? "false" : "true");
+  });
+  return h("div", { class: "comment-body-frame" }, wrap, more);
 }
 
 /**
@@ -150,7 +256,7 @@ function decideButton(unit, review, input, addBtn, changed) {
       if (text) comments = (await api.addComment(unit.id, { body: text, kind: "decided" })).comments || comments;
       await api.updateUnit(unit.id, { status: "done" });
       unit.status = "done";
-      input.value = "";
+      dropDraft(input);
       button.remove();
       addBtn.classList.add("primary");
       changed(comments);

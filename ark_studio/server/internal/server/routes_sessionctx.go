@@ -470,6 +470,11 @@ func (c *reqCtx) sessionContextsPost(path string, body *pyjson.Object) (bool, er
 		return true, apiErr(403, "Only the session's creator or a project admin can change it.", "SESSION_NOT_OWNER")
 	}
 	h := c.sessionHooks()
+	// Continuing runs a process: write access and a Linux account
+	// (session_isolation.go), for a resumed and a seeded session alike.
+	if _, err := c.requireSessionLaunch(); err != nil {
+		return true, err
+	}
 	if resumable && canManage && (mode == "auto" || mode == "resume") && !pyjson.Truthy(body.Value("platform")) {
 		if text == "" {
 			return true, apiErr(400, "a message is required to continue", "SESSION_TEXT_REQUIRED")

@@ -50,6 +50,9 @@ pub struct Settings {
     pub dismissed_update: String,
     /// Settings › Proxy (proxy.rs): system (default), direct or custom.
     pub proxy: crate::proxy::ProxyConfig,
+    /// Linux: render the windows on the CPU (webkit.rs; for GPUs that show
+    /// blank windows with acceleration on). Default off.
+    pub webkit_software: bool,
     /// Not stored: there was no `desktop.json` (a fresh install).
     #[serde(skip)]
     pub fresh: bool,
@@ -83,6 +86,7 @@ impl Default for Settings {
             notified_update: String::new(),
             dismissed_update: String::new(),
             proxy: crate::proxy::ProxyConfig::default(),
+            webkit_software: false,
             fresh: false,
             mode: String::new(),
             remote_url: String::new(),
@@ -370,5 +374,14 @@ mod tests {
         // written back under the same names
         let out = serde_json::to_string(&off).unwrap();
         assert!(out.contains("\"autoUpdateCheck\":false") && out.contains("\"lastUpdateCheck\":5"));
+    }
+
+    #[test]
+    fn webkit_software_defaults_off_and_round_trips() {
+        let s = Settings::parse(br#"{"settingsVersion":2}"#).unwrap();
+        assert!(!s.webkit_software);
+        let on = Settings::parse(br#"{"settingsVersion":2,"webkitSoftware":true}"#).unwrap();
+        assert!(on.webkit_software);
+        assert!(serde_json::to_string(&on).unwrap().contains("\"webkitSoftware\":true"));
     }
 }
