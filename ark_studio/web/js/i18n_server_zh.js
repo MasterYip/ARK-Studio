@@ -2,6 +2,7 @@
 export const SERVER_ZH = {
   "server.error.SETUP_RESOURCES_FULL": "登记的资源过多，请先移除不再使用的条目",
   "server.error.SETUP_LOCATIONS_FULL": "登记的位置过多，请先移除不再使用的条目",
+  "server.error.AUTH_ACCOUNT_NOT_SIGNED_IN": "该账号在此浏览器上已不再登录，请重新登录。",
   // ---- informational text
   // provider probe (arkstudio/providers.py)
   "server.provider.not_on_path": "在 PATH 中未找到 {program}。",

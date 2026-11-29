@@ -349,9 +349,19 @@ func (c *reqCtx) getComments(m []string) error {
 	return nil
 }
 
+// removedRoutes are Python contract routes ark-server dropped on purpose.  They
+// answer 404 like any unknown path (tests/python/contract/go_only.py FIXES
+// lists the divergence for the parity tools).
+var removedRoutes = map[string]string{
+	// D-0050: the server agent token is no longer revealed over HTTP; agents use
+	// personal agent tokens (Settings > Personal > Access tokens).  The token
+	// itself still authenticates (handler.go agentToken).
+	"exact:/api/agent/token": "D-0050",
+}
+
 func (c *reqCtx) unknownOrNotPorted() error {
 	method := c.r.Method
-	if _, ok := contractMatch(method, c.path); ok {
+	if id, ok := contractMatch(method, c.path); ok && removedRoutes[id] == "" {
 		c.notPorted()
 		return nil
 	}

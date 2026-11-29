@@ -1,4 +1,4 @@
-import { sessionNoticesPanel } from "../session-notices-panel.js";
+import { sessionNoticesPanel, systemNotificationsPanel } from "../session-notices-panel.js";
 import { h, clear, fmtDate, relativeTime, copyText } from "../dom.js";
 import { t, hasKey, localizeServer } from "../i18n.js";
 
@@ -16,7 +16,7 @@ import { pwaSnapshot, pwaStatusRow, promptInstall } from "../mobile-ui.js";
 import { GraphView, arrowGlyph } from "../graph.js";
 import {
   ARROW_HEADS, ARROW_PLACEMENTS, ARROW_SIZE_RANGE, ARROW_SIZE_PRESETS,
-  defaultArrowSettings, normalizeArrowSettings, resolveArrowStyle, relationReversed, REVERSED_BY_DEFAULT,
+  normalizeArrowSettings, resolveArrowStyle, relationReversed, REVERSED_BY_DEFAULT,
 } from "../arrows.js";
 import {
   GRAPH_DEFAULTS, GRAPH_RANGES, controlToRaw, rawToControl,
@@ -40,23 +40,30 @@ import { renderProvidersPanel, renderWorktreesPanel } from "../providers-panel.j
 import { renderAdminPanel } from "../admin-panel.js";
 import { renderMembersPanel, renderInviteSignupSetting } from "../invites.js";
 import { canManageInvites } from "../invites-model.js";
-import { agentTokensPanel, legacyServerTokenPanel } from "./agent-tokens.js";
+import { agentTokensPanel } from "./agent-tokens.js";
 import { inboxTokensPanel } from "./inbox-tokens.js";
 import { trashPanel } from "./trash-panel.js";
 import { agentRulesPanel } from "./agent-rules-panel.js";
+import {
+  AGENT_ENV_DEFAULT, projectListed, projectPayload, personalListed, addable,
+} from "../agent-list-model.js";
 import { mobileTunnelPanel } from "./mobile-tunnel-panel.js";
 import { setupResourcesPanels } from "./setup-resources.js";
-import { renderProfilePanels, saveAppearanceOverride, highlightOthersReviews, saveHighlightOthersReviews } from "../profile.js";
+import { renderProfilePanels, saveAppearanceOverride, highlightOthersReviews, saveHighlightOthersReviews, syncedToAccount } from "../profile.js";
 import { refreshNeeds } from "../needs-ui.js";
 import { appearanceOverrides, APPEARANCE_CHANGED } from "../appearance-overrides.js";
 import { homeFilterPanel } from "../home-filter-ui.js";
-import { SETTINGS_TABS, DEFAULT_SETTINGS_TAB, GRAPH_SECTION, resolveSettingsTab } from "../settings-tabs.js";
+import {
+  SETTINGS_TABS, DEFAULT_SETTINGS_TAB, GRAPH_SECTION, resolveSettingsTab, settingsLink, settingsTabScope,
+  visibleScopes, visibleSections, defaultView, searchTerms, matchesSearch,
+  SECTION_POLICY,
+} from "../settings-tabs.js";
+import { serverAssistantPanel, serverEnvironmentPanel } from "./server-settings.js";
 import { markerSettingsPanel } from "./settings-markers.js";
 import { linesPanel, schedulesPanel } from "./settings-lines.js";
 import { appearancePanel } from "../appearance-panel.js";
 import { paletteMode } from "../appearance.js";
 import { applyAppearance } from "../appearance.js";
-import { advancedEnabled, setAdvancedEnabled } from "../advanced.js";
 import { agentMessagesEnabled, setAgentMessagesEnabled } from "../agent-messages.js";
 import { getLang } from "../i18n.js";
 import { themePref } from "../profile.js";
@@ -241,6 +248,9 @@ function arrowControls({ getDraft, onChange, relations = ARROW_RELATIONS }) {
   return { elements, sync, inputs };
 }
 
+// The icon of each Settings scope (settings-tabs.js SETTINGS_SCOPES), Common and About.
+const SCOPE_ICON = { home: "home", personal: "user", project: "folder", admin: "shield", device: "monitor", about: "info" };
+
 // The pairing code Settings › Mobile made last, per project (kept across
 // repaints of the page so a repaint does not create another one).
 const autoPairings = new Map();
@@ -249,56 +259,14 @@ export function renderSettings(host, ctx) {
   const guidedVisit = Boolean(ctx.guidance?.active);
   clear(host);
   const project = ctx.S.project || {};
-  let saved = normalizeGraphPhysics(project.settings?.graph);
-  let draft = { ...saved };
-  // Line ends are saved together with the physics (one Save/Discard/Reset).
-  let savedArrows = cloneArrows(project.settings?.arrows);
-  let arrowDraft = cloneArrows(savedArrows);
-  let dirty = false;
   let preview = null;
   let previewData = { nodes: [], edges: [] };
   const syncing = { active: false };
+  // Set once the navigation exists; helpers called while the panels are
+  // built wait for it.
+  let shellReady = false;
 
   const page = h("div", { class: "page" });
-  // Physics and line ends save together through the tab save bar.
-  async function saveGraph() {
-    try {
-      const data = await api.updateSettings({ graph: draft, arrows: arrowDraft });
-      ctx.applySettings(data);
-      saved = normalizeGraphPhysics(data.settings?.graph || draft);
-      savedArrows = cloneArrows(data.settings?.arrows || arrowDraft);
-      // The preview shows project values even when this person overrides them.
-      preview?.setPhysics(draft);
-      preview?.setArrows(arrowDraft);
-      ctx.toast(t("settings.saved"), "ok");
-      await ctx.refresh();
-      return true;
-    } catch (err) {
-      ctx.toast(err.message, "err");
-      return false;
-    }
-  }
-  function discardGraph() {
-    draft = { ...saved };
-    arrowDraft = cloneArrows(savedArrows);
-    syncAll();
-    preview?.setPhysics(draft);
-    preview?.setArrows(arrowDraft);
-  }
-  const resetBtn = h("button", {
-    class: "ghost-btn sm", type: "button", "data-graph-reset": "",
-    title: t("settings.reset_hint"),
-    onclick: () => {
-      draft = { ...GRAPH_DEFAULTS };
-      arrowDraft = defaultArrowSettings();
-      markDirty();
-      syncAll();
-      preview?.setPhysics(draft);
-      preview?.setArrows(arrowDraft);
-    },
-  }, icon("refresh", "sm"), t("settings.reset"));
-  const markDirty = () => setDirty("graph");
-
   // ------------------------------------------------------------ save bar
   // One place to save per tab: panels that need an explicit save register a
   // source; editing one shows a sticky bar at the top of the tab content with
@@ -370,31 +338,17 @@ export function renderSettings(host, ctx) {
     }
   };
   window.addEventListener("keydown", onSaveKey);
-  registerSave("graph", { section: "graph", label: t("settings.graph_physics"), save: saveGraph, discard: discardGraph });
-
-  const rows = [];
-  const syncAll = () => {
-    syncing.active = true;
-    for (const row of rows) row.sync();
-    projectArrows?.sync();
-    syncing.active = false;
-  };
-  let projectArrows = null;
 
   const authSession = ctx.S.session || {};
   const demoProject = Boolean(ctx.S.project?.demo || ctx.S.project?.id === "ark-demo");
-  // The page header is identical on every tab: eyebrow, title and (below)
-  // the scope bar.  Tab-specific actions live in the tab content.
-  const pageEyebrow = h("div", { class: "eyebrow" },
-    `${t("nav.settings")} · ${t("settings.project_scope")}`);
-  // Whose settings these are: this server's; inside the desktop app the
-  // app's own settings are one click away (Settings › App).
+  // Local mode: everyone counts as an organization admin.
+  const isOrgAdmin = Boolean(ctx.S.session?.is_admin ||
+    ctx.S.session?.role === "owner" || ctx.S.session?.local);
+  const hasProject = Boolean(ctx.S.project?.id);
+  // Inside the desktop app the app's own settings are one click away
+  // (This device › App).
   const desktopApp = inDesktopApp();
-  page.appendChild(h("div", { class: "page-head settings-page-head" },
-    h("div", null,
-      pageEyebrow,
-      h("h1", { class: "page-title" }, t("settings.title")),
-      settingsScopeLine(() => jump("app")))));
+  page.classList.add("settings-page");
 
   const grid = h("div", { class: "settings-grid" });
 
@@ -509,37 +463,6 @@ export function renderSettings(host, ctx) {
     list.push({ sync, inputs: [toggle, by, ...sliders.map((item) => item.range)] });
     return [section];
   }
-  const projectPhysicsNote = h("div", { class: "settings-note hidden", "data-override-note": "graph" });
-  const physicsPanel = h("section", { class: "panel settings-panel" },
-    h("div", { class: "panel-head" },
-      h("h3", null, t("settings.graph_physics")),
-      resetBtn),
-    projectPhysicsNote,
-    ...physicsRows({
-      getDraft: () => draft,
-      onChange: () => { markDirty(); preview?.setPhysics(draft); },
-      list: rows,
-    }));
-
-  physicsPanel.appendChild(h("div", { class: "settings-note" },
-    icon("info", "sm"),
-    h("div", null,
-      h("b", null, t("settings.info_hub_note_title")), " ",
-      t("settings.info_hub_note"))));
-
-  // ------------------------------------------------------------ line ends
-  const projectArrowsNote = h("div", { class: "settings-note hidden", "data-override-note": "arrows" });
-  projectArrows = arrowControls({
-    getDraft: () => arrowDraft,
-    onChange: () => { markDirty(); preview?.setArrows(arrowDraft); },
-  });
-  const arrowsPanel = h("section", { class: "panel settings-panel", "data-arrows-panel": "" },
-    h("div", { class: "panel-head" },
-      h("h3", null, t("settings.arrows.title"))),
-    h("p", { class: "settings-lead" }, t("settings.arrows.lead")),
-    projectArrowsNote,
-    ...projectArrows.elements);
-
   // ------------------------------------------------------------ shortcuts
   const shortcutEditors = SHORTCUT_ACTIONS.map((action) => {
     const button = h("button", { class: "shortcut-capture", type: "button", dataset: { shortcut: action.id } },
@@ -607,44 +530,38 @@ export function renderSettings(host, ctx) {
 
   const shortcutList = h("div", { class: "stack" }, ...shortcutEditors);
 
-  // Values kept only in this browser (not shared with the project) carry one
-  // badge style; everything else follows the scope picked above the tabs.
+  // Panels of This device are kept by this browser; the scope heading says
+  // so once, the few panels that need it repeat it on their title line.
   const browserBadge = () => h("span", { class: "pill scope-badge", title: t("settings.browser_scope_hint") },
     t("settings.browser_scope"));
-
-  // ------------------------------------------------------------ InfoHub source
-  const hubPathInput = h("input", {
-    class: "input", value: ctx.S.infoHubPath || "",
-    placeholder: "…/info-hub/data/hub.db", // i18n-ignore: file path
-  });
-  const saveHubPath = () => {
-    const value = hubPathInput.value.trim();
-    ctx.S.infoHubPath = value;
-    try {
-      if (value) localStorage.setItem("ark.infoHubPath", value);
-      else localStorage.removeItem("ark.infoHubPath");
-    } catch { /* storage may be unavailable */ }
-    ctx.toast(t(value ? "settings.infohub.saved" : "settings.infohub.cleared"), "ok");
-    return true;
-  };
-  const hubPathClear = h("button", { class: "ghost-btn" }, t("settings.infohub.auto_detect"));
-  hubPathClear.addEventListener("click", () => {
-    hubPathInput.value = "";
-    ctx.S.infoHubPath = "";
-    try { localStorage.removeItem("ark.infoHubPath"); } catch { /* ignore */ }
-    setDirty("infohub", false);
-    ctx.toast(t("settings.infohub.auto_restored"), "ok");
-  });
-  const hubPanel = h("section", { class: "panel settings-panel" },
-    h("div", { class: "panel-head" },
-      h("h3", null, t("settings.infohub.title")),
-      browserBadge()),
-    h("p", { class: "settings-lead" },
-      t("settings.infohub.lead")),
-    h("div", { class: "field" }, h("label", null, t("settings.infohub.db_path")), hubPathInput),
-    h("div", { class: "assistant-api-actions" }, hubPathClear));
-  registerSave("infohub", { section: "infohubSource", label: t("settings.infohub.title"), save: saveHubPath,
-    discard: () => { hubPathInput.value = ctx.S.infoHubPath || ""; }, root: hubPathInput });
+  // What stays on this device (plugin code, the SSH helper's fields).
+  const deviceBadge = (key) => h("span", { class: "pill scope-badge local-only", "data-on-device": "",
+    title: t("settings.on_device.hint") }, icon("monitor", "sm"), t(key));
+  // Personal settings this browser keeps while there is no account to save to.
+  const localOnlyBadge = () => h("span", { class: "pill scope-badge local-only", "data-local-only": "",
+    title: t("settings.local_only_hint") }, icon("monitor", "sm"), t("settings.local_only"));
+  // The host shown for "your account on this server".
+  const serverName = () => (ctx.S.session?.local ? t("app.this_computer") : (location.host || ""));
+  // A section says what its page header does not: that this browser keeps
+  // it, that an admin set it, that it is your own value, or how far a
+  // personal value reaches.  Sections a person cannot change are not shown
+  // (settings-tabs.js visibleSections), so there is no permission note.
+  function markSection(section, id, tab, view) {
+    const pills = [];
+    if (id === "plugins") pills.push(deviceBadge("settings.on_device.installed"));
+    if (SECTION_POLICY[id]) {
+      pills.push(h("span", { class: "pill scope-badge policy", "data-section-policy": "", title: t("settings.policy.admin_set_hint") },
+        icon("shield", "sm"), t("settings.policy.admin_set")));
+    }
+    if (view === "mine") {
+      pills.push(h("span", { class: "pill scope-badge mine", "data-section-mine": "", title: t("settings.view.mine_hint") },
+        icon("user", "sm"), t("settings.view.mine")));
+    }
+    if (!pills.length) return;
+    const head = section.querySelector(".panel-head");
+    if (head) head.append(h("span", { class: "settings-section-pills" }, ...pills));
+    else section.prepend(h("div", { class: "settings-section-pills standalone" }, ...pills));
+  }
 
   // ------------------------------------------------------------ remote project
   const storeValue = (key) => { try { return localStorage.getItem(key) || ""; } catch { return ""; } };
@@ -713,7 +630,7 @@ export function renderSettings(host, ctx) {
   const remotePanel = h("section", { class: "panel settings-panel" },
     h("div", { class: "panel-head" },
       h("h3", null, t("settings.remote.title")),
-      browserBadge()),
+      deviceBadge("settings.on_device.saved")),
     h("p", { class: "settings-lead" },
       t("settings.remote.lead")),
     remoteFold.el,
@@ -779,19 +696,14 @@ export function renderSettings(host, ctx) {
   const mobilePairsHost = h("div", { class: "stack", style: { gap: "6px" } });
   const mobileError = h("div", { class: "settings-lead" });
   const mobileAccountBox = h("div", { class: "stack", style: { gap: "5px" } });
-  let tunnelHost = "";
-  let tunnelPort = "";
-  try {
-    tunnelHost = localStorage.getItem("ark.mobile.tunnelHost") || "";
-    tunnelPort = localStorage.getItem("ark.mobile.tunnelPort") || "";
-  } catch { /* storage unavailable */ }
-
+  // Loopback + SSH forward only: where the phone reaches the tunnel, typed
+  // for each pairing (not kept; D-0055 removed the saved copy).
   const tunnelHostInput = h("input", {
-    class: "input", value: tunnelHost, placeholder: t("settings.mobile.tunnel_host_placeholder"),
+    class: "input", placeholder: t("settings.mobile.tunnel_host_placeholder"),
     autocapitalize: "off", autocorrect: "off", spellcheck: "false",
   });
   const tunnelPortInput = h("input", {
-    class: "input", inputmode: "numeric", value: tunnelPort, placeholder: "8891",
+    class: "input", inputmode: "numeric", placeholder: "8891",
   });
   const mobileTunnelFields = h("div", { class: "assistant-api-grid mobile-tunnel-fields", style: { marginTop: "8px" } },
     h("div", { class: "field" }, h("label", null, t("settings.mobile.tunnel_host")), tunnelHostInput),
@@ -823,14 +735,8 @@ export function renderSettings(host, ctx) {
   const tunnelCopyBtn = h("button", { class: "btn sm ghost", type: "button", disabled: true },
     icon("copy", "sm"), t("settings.mobile.copy_ssh"));
 
-  function saveTunnelPrefs() {
-    try {
-      localStorage.setItem("ark.mobile.tunnelHost", tunnelHostInput.value.trim());
-      localStorage.setItem("ark.mobile.tunnelPort", tunnelPortInput.value.trim());
-    } catch { /* storage unavailable */ }
-  }
-  tunnelHostInput.addEventListener("input", () => { saveTunnelPrefs(); syncGenerateState(); });
-  tunnelPortInput.addEventListener("input", () => { saveTunnelPrefs(); syncGenerateState(); });
+  tunnelHostInput.addEventListener("input", () => syncGenerateState());
+  tunnelPortInput.addEventListener("input", () => syncGenerateState());
 
   function syncGenerateState() {
     const connection = mobileState.connection;
@@ -1243,7 +1149,6 @@ export function renderSettings(host, ctx) {
       mobileMode),
     h("p", { class: "settings-lead" },
       t("settings.mobile.lead")),
-    tunnelPanel.el,
     mobileAccountBox,
     mobileTunnelFields,
     h("div", { class: "assistant-api-grid", style: { marginTop: "8px" } },
@@ -1271,15 +1176,24 @@ export function renderSettings(host, ctx) {
       h("div", null,
         h("b", null, t("settings.mobile.security_boundary_label")),
         t("settings.mobile.security_boundary"))));
-  if (!pairedDevice) {
-    loadMobile();
-    tunnelPanel.refresh();
+  if (!pairedDevice) loadMobile();
+  // Settings › Server › Cloudflare tunnel: one per server, set in the
+  // window of the computer ARK runs on (the panel hides itself elsewhere).
+  const tunnelElsewhere = h("div", { class: "settings-note", "data-tunnel-elsewhere": "" }, icon("info", "sm"),
+    h("div", null, t("settings.tunnel.local_only")));
+  const tunnelSection = h("section", { class: "panel settings-panel", "data-tunnel-section": "" },
+    h("div", { class: "panel-head" }, h("h3", null, t("settings.tunnel.title"))),
+    tunnelElsewhere, tunnelPanel.el);
+  if (isOrgAdmin && !pairedDevice) {
+    tunnelPanel.refresh().finally(() => {
+      tunnelElsewhere.hidden = !tunnelPanel.el.classList.contains("hidden");
+    });
   }
 
   // ------------------------------------------------------------ editor
   // How files open in the Editor (this browser): view first, reveal in Explorer.
   const editorPrefsPanel = h("section", { class: "panel settings-panel", "data-editor-prefs": "" },
-    h("div", { class: "panel-head" }, h("h3", null, t("settings.editor.title")), browserBadge()),
+    h("div", { class: "panel-head" }, h("h3", null, t("settings.editor.title")), syncedToAccount() ? null : localOnlyBadge()),
     h("label", { class: "display-toggle" },
       h("input", { type: "checkbox", checked: viewFirstEnabled(), "data-view-first": "1",
         onchange: (event) => setViewFirst(event.target.checked) }),
@@ -1293,13 +1207,13 @@ export function renderSettings(host, ctx) {
   const shortcutPanel = h("section", { class: "panel settings-panel" },
     h("div", { class: "panel-head" },
       h("h3", null, t("settings.shortcuts")),
-      browserBadge()),
+      // Shortcuts follow the account; without one they stay in this browser.
+      h("span", { class: "row tight" }, syncedToAccount() ? null : localOnlyBadge(),
+        h("button", {
+          class: "ghost-btn sm", type: "button", "data-shortcuts-reset": "",
+          onclick: () => { resetShortcuts(); ctx.refresh(); },
+        }, icon("refresh", "sm"), t("settings.reset_shortcuts")))),
     shortcutList,
-    h("div", { class: "assistant-api-actions" },
-      h("button", {
-        class: "ghost-btn sm",
-        onclick: () => { resetShortcuts(); ctx.refresh(); },
-      }, icon("refresh", "sm"), t("settings.reset_shortcuts"))),
     h("div", { class: "shortcut-readonly" },
       h("div", { class: "shortcut-help-row" },
         h("span", null, t("settings.mind_keys")),
@@ -1407,7 +1321,7 @@ export function renderSettings(host, ctx) {
   const tagShortcutPanel = h("section", { class: "panel settings-panel" },
     h("div", { class: "panel-head" },
       h("h3", null, t("settings.tag_shortcuts.title")),
-      browserBadge()),
+      syncedToAccount() ? null : localOnlyBadge()),
     h("p", { class: "settings-lead" },
       t("settings.tag_shortcuts.lead")),
     h("div", { class: "field-row" },
@@ -1415,58 +1329,6 @@ export function renderSettings(host, ctx) {
       h("div", { class: "field" }, h("label", null, t("settings.tag_shortcuts.shortcut")),
         h("div", { class: "row tight" }, tagCaptureBtn, tagAddBtn))),
     tagList);
-
-  // ------------------------------------------------- graph display (project)
-  // Settings › Appearance › Graphs: one small tab per graph type (General,
-  // Force & node, Mind, Local graph).  These are the project defaults, saved
-  // for everyone through the Save bar; a person's own value (Personal ›
-  // Appearance & input › My graphs) wins for them, setting by setting.
-  const savedProjectDisplay = () => normalizeGraphDisplay(ctx.S.project?.settings?.graph_display);
-  let projectDisplayDraft = savedProjectDisplay();
-  const projectDisplayRows = {};
-  const projectDisplayPanels = {};
-  const syncProjectDisplay = () => {
-    syncing.active = true;
-    for (const rows of Object.values(projectDisplayRows)) rows.sync();
-    syncing.active = false;
-  };
-  for (const tab of GRAPH_SETTING_TABS) {
-    projectDisplayRows[tab] = graphDisplayRows({
-      tab,
-      value: (key) => resolveGraphDisplay(projectDisplayDraft, {}).values[tab][key],
-      onChange: (key, value) => {
-        projectDisplayDraft = setGraphDisplayValue(projectDisplayDraft, tab, key, value);
-        setDirty("graph-display");
-      },
-    });
-    const reset = h("button", {
-      class: "ghost-btn sm", type: "button", "data-graph-tab-reset": tab, title: t("settings.graphs.reset_tab_defaults_hint"),
-      onclick: () => {
-        projectDisplayDraft = clearGraphDisplayTab(projectDisplayDraft, tab);
-        syncProjectDisplay();
-        setDirty("graph-display");
-      },
-    }, icon("refresh", "sm"), t("settings.reset"));
-    projectDisplayPanels[tab] = graphDisplayPanel({ tab, rows: projectDisplayRows[tab], actions: reset });
-  }
-  async function saveProjectDisplay() {
-    try {
-      const data = await api.updateSettings({ graph_display: projectDisplayDraft });
-      ctx.applySettings(data);
-      projectDisplayDraft = savedProjectDisplay();
-      syncProjectDisplay();
-      ctx.toast(t("settings.saved"), "ok");
-      return true;
-    } catch (err) {
-      ctx.toast(err.message, "err");
-      return false;
-    }
-  }
-  registerSave("graph-display", { section: GRAPH_SECTION, label: t("settings.graphs.display_label"),
-    save: saveProjectDisplay,
-    discard: () => { projectDisplayDraft = savedProjectDisplay(); syncProjectDisplay(); } });
-  syncProjectDisplay();
-  const projectDisplayNote = h("div", { class: "settings-note hidden", "data-override-note": "graph_display" });
 
   const shortcutGuideRow = (keys, text) => h("div", { class: "shortcut-guide-row" },
     h("kbd", null, keys), h("span", null, text));
@@ -1548,10 +1410,7 @@ export function renderSettings(host, ctx) {
       h("div", { class: "settings-project-meta" },
         h("span", { class: "pill" }, `${t("common.updated")} ${relativeTime(project.updated)}`),
         h("span", { class: "pill" }, t("settings.travels"))),
-      h("p", { class: "settings-project-note" }, t("settings.travels_hint"))),
-    foldSection({ id: "project-json", title: t("settings.saved_values"), className: "settings-json",
-      summary: "project.json · graph", // i18n-ignore: file and key names
-      body: h("pre", { class: "code-box" }, JSON.stringify({ graph: saved }, null, 2)) }).el);
+      h("p", { class: "settings-project-note" }, t("settings.travels_hint"))));
 
   // ------------------------------------------------------------ assistant API
   const apiBaseInput = h("input", { class: "input", placeholder: "https://tokenhub.tencentmaas.com/v1" });
@@ -2030,25 +1889,23 @@ export function renderSettings(host, ctx) {
     gpuHint,
     h("div", { class: "assistant-api-actions" }, gpuProbeBtn, gpuProbeMsg),
     h("div", { class: "settings-fold-stack" }, ...Object.values(gpuFolds).map((fold) => fold.el)));
-  loadGpu();
+  if (isOrgAdmin) loadGpu();
 
-  const providersPanel = renderProvidersPanel();
+  const providersPanel = isOrgAdmin ? renderProvidersPanel() : null;
   const worktreesPanel = renderWorktreesPanel();
 
   // ------------------------------------------------ per-user / per-project agents
-  const AGENT_ENV_DEFAULT = {
-    claude: "ANTHROPIC_API_KEY", codex: "OPENAI_API_KEY", dsh: "TENCENTHUB_API_KEY",
-    gemini: "GEMINI_API_KEY", cursor: "CURSOR_API_KEY",
-  };
-  const AGENT_IDS = ["dsh", "claude", "codex", "opencode", "cursor", "gemini"];
+  // One compact row per agent in use; "Add agent" lists the others.  Being
+  // listed is being enabled (agent-list-model.js has the mapping).
   let effectiveSettings = null;
-  let agentRows = [];
-  const personalAgentsList = h("div", { class: "stack" });
-  const projectAgentsList = h("div", { class: "stack" });
-  const personalAgentsStatus = h("span", { class: "settings-status" });
-  const projectAgentsStatus = h("span", { class: "settings-status" });
+  let installed = null; // provider id -> true/false from the server's scan
+  const personalAgentsList = h("div", { class: "agent-list", "data-agent-list": "personal" });
+  const projectAgentsList = h("div", { class: "agent-list", "data-agent-list": "project" });
   const personalAgentsNote = h("div", { class: "settings-note" });
-  const projectAgentsNote = h("div", { class: "settings-note" });
+  // Project rows: id -> input of credential variable names.
+  let projectRows = new Map();
+  // Personal rows: id -> { command, envInputs, envNames }.
+  let personalRows = new Map();
 
   const sourcePill = (source) => {
     const known = ["personal", "project", "global", "none"];
@@ -2056,91 +1913,114 @@ export function renderSettings(host, ctx) {
     return h("span", { class: `pill ${key === "none" ? "warn" : ""}`.trim() },
       `${t("settings.inherited")}: ${t("settings.source_" + key)}`);
   };
-
   function providerMeta(id) {
     return (effectiveSettings?.agents?.providers || []).find((item) => item.id === id) || {};
   }
+  const agentLabel = (id) => providerMeta(id).label || id;
+  api.providers().then((data) => {
+    installed = Object.fromEntries((data.providers || []).map((item) => [item.id, Boolean(item.installed)]));
+    if (effectiveSettings) renderAgentEditors();
+  }).catch(() => { installed = null; });
 
-  function renderAgentEditors() {
-    agentRows = [];
-    clear(personalAgentsList);
+  // "+ Add agent": a small menu of the agents not listed yet.
+  function addAgentButton(listed, onAdd) {
+    const menu = h("div", { class: "agent-add-menu", role: "menu", hidden: true });
+    const button = h("button", { class: "ghost-btn sm", type: "button", "data-add-agent": "",
+      "aria-haspopup": "menu", disabled: demoProject || !addable(listed).length,
+      onclick: (event) => {
+        event.stopPropagation();
+        clear(menu);
+        for (const id of addable(listed)) {
+          const found = installed ? installed[id] : null;
+          menu.appendChild(h("button", { class: "agent-add-item", type: "button", role: "menuitem", "data-add-agent-id": id,
+            onclick: () => { menu.hidden = true; onAdd(id); } },
+          h("b", null, agentLabel(id)),
+          found === null ? null : h("span", { class: `pill ${found ? "ok" : ""}`.trim() },
+            t(found ? "providers.meta.install_found" : "providers.meta.install_missing"))));
+        }
+        menu.hidden = !menu.hidden;
+        if (!menu.hidden) {
+          const close = (e) => { if (!menu.contains(e.target)) { menu.hidden = true; document.removeEventListener("click", close, true); } };
+          setTimeout(() => document.addEventListener("click", close, true));
+        }
+      } }, icon("plus", "sm"), t("settings.agents.add"));
+    return h("div", { class: "agent-add" }, button, menu);
+  }
+  const removeButton = (id, onRemove) => h("button", { class: "icon-btn sm agent-remove", type: "button",
+    "data-remove-agent": id, title: t("settings.agents.remove", { name: agentLabel(id) }),
+    "aria-label": t("settings.agents.remove", { name: agentLabel(id) }), disabled: demoProject, onclick: onRemove }, icon("x", "sm"));
+
+  function renderProjectAgents(listed) {
     clear(projectAgentsList);
-    const personalProviders = effectiveSettings?.personal?.agents?.providers || {};
-    const projectProviders = effectiveSettings?.project_settings?.agents?.providers || {};
-    for (const id of AGENT_IDS) {
-      const meta = providerMeta(id);
-      const personal = personalProviders[id] || {};
-      const project = projectProviders[id] || {};
-      // ---- personal editor
-      const personalCommand = h("input", {
-        class: "input",
-        placeholder: t("settings.inherit_placeholder") + (meta.command ? ` · ${meta.command.join(" ")}` : ""),
-        value: demoProject ? "" : (Array.isArray(personal.command)
-          ? personal.command.join(" ") : (personal.command || "")),
+    const providers = effectiveSettings?.project_settings?.agents?.providers || {};
+    const next = new Map();
+    for (const id of listed) {
+      const saved = providers[id]?.env_names;
+      const input = projectRows.get(id) || h("input", {
+        class: "input sm", "data-agent-env": id, "aria-label": `${agentLabel(id)} · ${t("settings.credential")}`,
+        value: demoProject ? "" : (saved?.length ? saved.join(", ") : (AGENT_ENV_DEFAULT[id] || "")),
+        placeholder: AGENT_ENV_DEFAULT[id] || "ENV_NAME", // i18n-ignore: env var names
         disabled: demoProject,
       });
-      const personalEnabled = h("input", { type: "checkbox" });
-      personalEnabled.checked = !demoProject && personal.enabled !== false;
-      personalEnabled.disabled = demoProject;
-      const envNames = personal.env_names?.length
-        ? personal.env_names
-        : [AGENT_ENV_DEFAULT[id]].filter(Boolean);
-      const envInputs = envNames.map((name) => ({
-        name,
-        input: h("input", {
-          class: "input", type: "password", autocomplete: "new-password",
-          placeholder: `${name} · ${personal.env_hints?.[name] || t("settings.credential")}`,
-        }),
-      }));
-      const personalEnvHost = h("div", { class: "stack" },
-        ...envInputs.map((item) => h("div", { class: "field" },
-          h("label", null, item.name), item.input)));
-      const resetBtn = h("button", {
-        class: "ghost-btn sm", type: "button", disabled: demoProject,
-        title: t("settings.agent_override.clear_hint"),
-        onclick: async () => {
-          // Saved immediately (unlike Graph physics' draft reset), so confirm first.
-          const ok = await confirmDialog(t("settings.agent_override.clear_confirm", { name: meta.label || id }),
+      next.set(id, input);
+      projectAgentsList.appendChild(h("div", { class: "agent-row", "data-agent-row": id },
+        h("span", { class: "agent-name" }, agentLabel(id)),
+        h("label", { class: "agent-field" }, h("span", null, t("settings.agents.env")), input),
+        removeButton(id, () => { renderProjectAgents(listed.filter((item) => item !== id)); setDirty("projectAgents"); })));
+    }
+    projectRows = next;
+    if (!listed.length) projectAgentsList.appendChild(h("p", { class: "agent-empty" }, t("settings.agents.empty_project")));
+    projectAgentsList.appendChild(addAgentButton(listed, (id) => { renderProjectAgents([...listed, id]); setDirty("projectAgents"); }));
+  }
+
+  function renderPersonalAgents(listed) {
+    clear(personalAgentsList);
+    const providers = effectiveSettings?.personal?.agents?.providers || {};
+    const next = new Map();
+    for (const id of listed) {
+      const meta = providerMeta(id);
+      const personal = providers[id] || {};
+      const kept = personalRows.get(id);
+      const envNames = kept?.envNames || (personal.env_names?.length ? personal.env_names : [AGENT_ENV_DEFAULT[id]].filter(Boolean));
+      const command = kept?.command || h("input", {
+        class: "input sm", "data-agent-command": id, "aria-label": `${agentLabel(id)} · ${t("settings.command")}`,
+        placeholder: t("settings.inherit_placeholder") + (meta.command ? ` · ${meta.command.join(" ")}` : ""),
+        value: demoProject ? "" : (Array.isArray(personal.command) ? personal.command.join(" ") : (personal.command || "")),
+        disabled: demoProject,
+      });
+      const envInputs = kept?.envInputs || envNames.map((name) => ({ name, input: h("input", {
+        class: "input sm", type: "password", autocomplete: "new-password", "data-agent-secret": name,
+        "aria-label": name, placeholder: `${name} · ${personal.env_hints?.[name] || t("settings.credential")}`,
+        disabled: demoProject }) }));
+      next.set(id, { command, envInputs, envNames, enabled: personal.enabled !== false });
+      const savedHere = personalListed({ [id]: personal }, [id]).length > 0;
+      personalAgentsList.appendChild(h("div", { class: "agent-row personal", "data-agent-row": id },
+        h("span", { class: "agent-name" }, agentLabel(id), sourcePill(meta.command_source)),
+        h("label", { class: "agent-field" }, h("span", null, t("settings.command")), command),
+        ...envInputs.map((item) => h("label", { class: "agent-field" }, h("span", null, item.name), item.input)),
+        removeButton(id, async () => {
+          if (!savedHere) { personalRows.delete(id); renderPersonalAgents(listed.filter((item) => item !== id)); return; }
+          const ok = await confirmDialog(t("settings.agent_override.clear_confirm", { name: agentLabel(id) }),
             { title: t("settings.agent_override.clear"), confirmLabel: t("settings.agent_override.clear") });
           if (!ok) return;
           try {
-            await api.savePersonalSettings("agents", {
-              providers: { [id]: { command: "", clear_env: envNames } },
-            });
+            await api.savePersonalSettings("agents", { providers: { [id]: { command: "", clear_env: envNames } } });
+            personalRows.delete(id);
             ctx.toast(t("settings.personal_saved"), "ok");
             await loadEffective();
           } catch (err) { ctx.toast(err.message, "err"); }
-        },
-      }, icon("refresh", "sm"), t("settings.agent_override.clear"));
-      personalAgentsList.appendChild(h("section", { class: "panel settings-panel" },
-        h("div", { class: "panel-head" },
-          h("h3", null, meta.label || id), h("div", { class: "row tight" },
-            sourcePill(meta.command_source), resetBtn)),
-        h("div", { class: "assistant-api-grid" },
-          h("div", { class: "field full" }, h("label", null, t("settings.command")), personalCommand),
-          h("div", { class: "field" }, h("label", null, t("settings.gpu.enabled")), personalEnabled),
-          h("div", { class: "field full" }, h("label", null, t("settings.credential")), personalEnvHost))));
-      agentRows.push({ id, mode: "personal", command: personalCommand,
-                       enabled: personalEnabled, envInputs, envNames, meta });
-      // ---- project editor: credential variable names only.  Commands are
-      // personal settings by design (a project admin must not gain RCE).
-      const projectEnv = h("input", {
-        class: "input", value: demoProject ? "" : (project.env_names || []).join(", "),
-        placeholder: AGENT_ENV_DEFAULT[id] || "ENV_NAME_1, ENV_NAME_2", // i18n-ignore: env var names
-        disabled: demoProject,
-      });
-      const projectEnabled = h("input", { type: "checkbox" });
-      projectEnabled.checked = !demoProject && project.enabled !== false;
-      projectEnabled.disabled = demoProject;
-      projectAgentsList.appendChild(h("section", { class: "panel settings-panel" },
-        h("div", { class: "panel-head" },
-          h("h3", null, meta.label || id)),
-        h("div", { class: "assistant-api-grid" },
-          h("div", { class: "field full" }, h("label", null, t("settings.credential")), projectEnv),
-          h("div", { class: "field" }, h("label", null, t("settings.gpu.enabled")), projectEnabled))));
-      agentRows.push({ id, mode: "project",
-                       enabled: projectEnabled, envNames: projectEnv, meta });
+        })));
     }
+    personalRows = next;
+    if (!listed.length) personalAgentsList.appendChild(h("p", { class: "agent-empty" }, t("settings.agents.empty_personal")));
+    personalAgentsList.appendChild(addAgentButton(listed, (id) => { renderPersonalAgents([...listed, id]); setDirty("personalAgents"); }));
+  }
+
+  function renderAgentEditors() {
+    projectRows = new Map();
+    personalRows = new Map();
+    renderProjectAgents(projectListed(effectiveSettings?.project_settings?.agents?.providers || {}));
+    renderPersonalAgents(personalListed(effectiveSettings?.personal?.agents?.providers || {}));
     clear(personalAgentsNote);
     if (demoProject) {
       personalAgentsNote.append(icon("shield", "sm"), h("div", null,
@@ -2150,22 +2030,6 @@ export function renderSettings(host, ctx) {
       personalAgentsNote.append(icon("alert", "sm"), h("div", null,
         h("b", null, t("common.sentence_lead", { text: t("settings.personal_config_required") })),
         t("settings.personal_config_required_hint")));
-    } else {
-      personalAgentsNote.append(icon("shield", "sm"), h("div", null,
-        h("b", null, t("common.label_lead", { text: t("settings.inherited") })),
-        (effectiveSettings?.agents?.providers || [])
-          .filter((item) => item.overridden || item.project_configured)
-          .map((item) => `${item.id} (${item.command_source})`).join(", ")
-        || t("settings.source_global")));
-    }
-    clear(projectAgentsNote);
-    if (demoProject) {
-      projectAgentsNote.append(icon("shield", "sm"), h("div", null,
-        h("b", null, t("common.sentence_lead", { text: t("tasks.demo_disabled_title") })),
-        t("tasks.demo_disabled")));
-    } else {
-      projectAgentsNote.append(icon("shield", "sm"), h("div", null,
-        h("b", null, t("settings.project_agents_hint"))));
     }
   }
 
@@ -2185,13 +2049,12 @@ export function renderSettings(host, ctx) {
       return;
     }
     const providers = {};
-    for (const row of agentRows.filter((item) => item.mode === "personal")) {
-      const command = row.command.value.trim();
+    for (const [id, row] of personalRows) {
       const env = {};
       for (const item of row.envInputs) {
         if (item.input.value.trim()) env[item.name] = item.input.value.trim();
       }
-      providers[row.id] = { command, enabled: row.enabled.checked, env };
+      providers[id] = { command: row.command.value.trim(), enabled: row.enabled, env };
     }
     try {
       await api.savePersonalSettings("agents", { providers });
@@ -2206,18 +2069,9 @@ export function renderSettings(host, ctx) {
       ctx.toast(t("tasks.demo_disabled"), "info");
       return;
     }
-    const providers = {};
-    for (const row of agentRows.filter((item) => item.mode === "project")) {
-      const names = String(row.envNames?.value || "")
-        .split(",").map((name) => name.trim()).filter(Boolean);
-      // An empty credential field still carries "enabled": dropping the row
-      // whenever no names were typed lost an unticked box on every save.
-      providers[row.id] = names.length || !row.enabled.checked
-        ? { env_names: names, enabled: row.enabled.checked }
-        : null;
-    }
+    const rows = Object.fromEntries([...projectRows].map(([id, input]) => [id, input.value]));
     try {
-      await api.updateSettings({ agents: { providers } });
+      await api.updateSettings({ agents: { providers: projectPayload(rows) } });
       ctx.toast(t("settings.saved"), "ok");
       ctx.refresh();
       await loadEffective();
@@ -2225,21 +2079,18 @@ export function renderSettings(host, ctx) {
     } catch (err) { ctx.toast(err.message, "err"); return false; }
   }
 
-  const personalAgentsPanel = h("div", { class: "stack" },
-    h("section", { class: "panel settings-panel" },
-      h("div", { class: "panel-head" },
-        h("h3", null, t("settings.personal_agents")), personalAgentsStatus),
-      h("p", { class: "settings-lead" }, t("settings.personal_agents_hint")),
-      personalAgentsNote),
+  const personalAgentsPanel = h("section", { class: "panel settings-panel", "data-personal-agents": "" },
+    h("div", { class: "panel-head" }, h("h3", null, t("settings.personal_agents"))),
+    h("p", { class: "settings-lead" }, t("settings.personal_agents_hint")),
+    personalAgentsNote,
     personalAgentsList);
   registerSave("personalAgents", { section: "personalAgents", label: t("settings.personal_agents"),
     save: savePersonalAgents, discard: () => renderAgentEditors(), root: personalAgentsList });
 
-  const projectAgentsPanel = h("div", { class: "stack" },
-    h("section", { class: "panel settings-panel" },
-      h("div", { class: "panel-head" },
-        h("h3", null, t("settings.project_agents")), projectAgentsStatus),
-      projectAgentsNote),
+  const projectAgentsPanel = h("section", { class: "panel settings-panel", "data-project-agents": "" },
+    h("div", { class: "panel-head" }, h("h3", null, t("settings.project_agents"))),
+    h("p", { class: "settings-hint-line" }, icon("shield", "sm"),
+      t(demoProject ? "tasks.demo_disabled" : "settings.project_agents_hint")),
     projectAgentsList);
   registerSave("projectAgents", { section: "projectAgents", label: t("settings.project_agents"),
     save: saveProjectAgents, discard: () => renderAgentEditors(), root: projectAgentsList });
@@ -2275,6 +2126,7 @@ export function renderSettings(host, ctx) {
       h("div", { class: "field full" }, h("label", null, t("settings.credential")), paEnv));
   const projectAssistantPanel = h("section", { class: "panel settings-panel" },
     h("div", { class: "panel-head" }, h("h3", null, t("settings.project_assistant"))),
+    h("div", { class: "settings-note" }, icon("info", "sm"), h("div", null, t("settings.project_assistant_key_note"))),
     projectAssistantForm);
   registerSave("projectAssistant", { section: "projectAssistant", label: t("settings.project_assistant"),
     save: saveProjectAssistant, root: projectAssistantForm,
@@ -2310,14 +2162,7 @@ export function renderSettings(host, ctx) {
             try { await api.logout(); } catch { /* cookie may already be gone */ }
             location.replace("./login");
           },
-        }, icon("external", "sm"), t("settings.sign_out")),
-        h("button", {
-          class: "ghost-btn", type: "button",
-          onclick: async () => {
-            try { await api.logout(); } catch { /* cookie may already be gone */ }
-            location.replace("./login");
-          },
-        }, icon("user", "sm"), t("settings.switch_account")))
+        }, icon("external", "sm"), t("settings.sign_out")))
       : null,
     !sessionInfo.local && sessionInfo.authenticated
       ? h("div", { class: "settings-note" }, icon("info", "sm"),
@@ -2413,8 +2258,6 @@ export function renderSettings(host, ctx) {
     save: saveLinuxAccount, discard: () => renderLinuxAccount(), root: linuxSelect });
   loadLinuxAccount();
 
-  const isOrgAdmin = Boolean(ctx.S.session?.is_admin ||
-    ctx.S.session?.role === "owner" || ctx.S.session?.local);
   const adminPanel = isOrgAdmin ? renderAdminPanel(ctx) : null;
 
   const deleteProjectName = h("input", {
@@ -2731,11 +2574,13 @@ export function renderSettings(host, ctx) {
       h("div", { class: "panel-head" }, h("h3", null, title), pill),
       lead ? h("p", { class: "settings-lead" }, lead) : null,
       before,
-      h("div", { class: "field" }, h("label", null, t("settings.palette.saved")),
+      // The saved-theme library belongs to a project; the interface theme
+      // (personal) starts from the presets.
+      personal ? null : h("div", { class: "field" }, h("label", null, t("settings.palette.saved")),
         h("div", { class: "palette-library-row" }, savedSelect, savedDelete)),
-      modeTabs,
       h("label", { class: "shortcut-row palette-enabled-row" },
         h("span", { class: "physics-name" }, enabledLabel), paletteEnabled),
+      modeTabs,
       h("div", { class: "field" }, h("label", null, t("settings.palette.preset")), palettePreset),
       paletteGrid,
       personal ? null : h("div", { class: "palette-library-row" }, savedName, saveNamed));
@@ -2760,28 +2605,6 @@ export function renderSettings(host, ctx) {
       },
     };
   }
-  const projectPaletteNote = h("div", { class: "settings-note hidden", "data-override-note": "palette" });
-  const projectPaletteEditor = buildPaletteEditor({
-    value: ctx.S.project?.settings?.palette,
-    title: t("settings.palette.title"),
-    pill: null,
-    lead: "",
-    enabledLabel: t("settings.palette.enabled"),
-    before: projectPaletteNote,
-    onSave: async (draft) => {
-      const data = await api.updateSettings({ palette: draft });
-      ctx.applySettings(data);
-      ctx.toast(t("settings.saved"), "ok");
-    },
-  });
-  const palettePanel = projectPaletteEditor.panel;
-  registerSave("palette", { section: "appearance", label: t("settings.palette.title"),
-    save: projectPaletteEditor.save, root: palettePanel,
-    discard: () => {
-      projectPaletteEditor.load(ctx.S.project?.settings?.palette);
-      ctx.applyAppearance?.();
-    } });
-
   const aboutLink = (label, path, glyph = "external") => h("a", {
     class: "ghost-btn", href: `https://github.com/MasterYip${path}`,
     target: "_blank", rel: "noopener noreferrer",
@@ -2808,6 +2631,7 @@ export function renderSettings(host, ctx) {
       h("dd", null, aboutLink("AGPL-3.0", "/ARK-Studio/blob/main/LICENSE", "book")),
       build ? [h("dt", null, t("about.build")), h("dd", null, h("code", null, build))] : null),
     aboutUpdateBlock(),
+    aboutAffiliations(),
     h("div", { class: "settings-about-links" },
       aboutLink(t("about.repository"), "/ARK-Studio", "git"),
       aboutLink(t("about.latest_release"), "/ARK-Studio/releases/latest", "download"),
@@ -2834,48 +2658,31 @@ export function renderSettings(host, ctx) {
       h("span", { class: "muted" }, t("settings.export.sessions_hint"))),
     h("div", { class: "settings-actions" }, exportLink));
 
-  // ------------------------------------------- personal appearance overrides
-  // Settings > Personal reuses the palette editor and physics rows above.
-  // Resolution is project -> person per group: a saved override wins for this
-  // person in every project; "Use project setting" clears it again.  These
-  // controls only ever write the account profile, never project.json.
+  // ------------------------------------------- your interface theme and graphs
+  // Personal › Appearance (interface theme) and Personal › Graphs.  These are
+  // the person's settings (N-0004 second round), saved to the account and
+  // used in every project; an old project palette or graph value only fills
+  // in what the person has not set (appearance-overrides.js).  Nothing here
+  // writes project.json.
   const projectAppearance = () => ctx.S.project?.settings || {};
   const savedOverride = (group) => appearanceOverrides()[group] || null;
-  const overrideModes = {
-    palette: savedOverride("palette") ? "personal" : "project",
-    graph: savedOverride("graph") ? "personal" : "project",
-    arrows: savedOverride("arrows") ? "personal" : "project",
-  };
+  // Each group is the person's own value once saved; until then the editor
+  // shows what applies now (the open project's old value, or ARK's
+  // default).  "Reset" removes the saved value again.
   function overrideBar(group) {
     const status = h("span", { class: "pill", "data-override-status": group });
-    const choice = (mode, label) => h("button", {
-      class: "seg-btn", type: "button", "data-override-choice": mode,
-      onclick: () => (mode === "project" ? useProjectValue(group) : startOverride(group)),
-    }, label);
-    const projectBtn = choice("project", t("settings.override.use_project"));
-    const mineBtn = choice("personal", t("settings.override.override_mine"));
     const reset = h("button", {
       class: "ghost-btn sm", type: "button", "data-override-reset": group,
       title: t("settings.override.reset_hint"),
       onclick: () => useProjectValue(group),
     }, icon("refresh", "sm"), t("settings.override.reset"));
-    const el = h("div", { class: "settings-override-bar", "data-override-group": group },
-      h("div", { class: "segmented", role: "group", "aria-label": t("settings.override.choice_label") },
-        projectBtn, mineBtn),
-      reset);
     const sync = () => {
-      const mode = overrideModes[group];
       const saved = Boolean(savedOverride(group));
-      for (const [button, active] of [[projectBtn, mode === "project"], [mineBtn, mode === "personal"]]) {
-        button.classList.toggle("on", active);
-        button.setAttribute("aria-pressed", String(active));
-      }
-      status.className = saved ? "pill ok" : mode === "personal" ? "pill warn" : "pill";
-      status.textContent = t(saved ? "settings.override.status_personal"
-        : mode === "personal" ? "settings.override.status_unsaved" : "settings.override.status_project");
+      status.className = saved ? "pill ok" : "pill";
+      status.textContent = t(saved ? "settings.override.status_personal" : "settings.override.status_project");
       reset.hidden = !saved;
     };
-    return { el, status, sync };
+    return { el: null, status, reset, sync };
   }
 
   const paletteBar = overrideBar("palette");
@@ -2883,10 +2690,9 @@ export function renderSettings(host, ctx) {
     value: savedOverride("palette") || projectAppearance().palette,
     personal: true,
     title: t("settings.override.palette_title"),
-    pill: paletteBar.status,
+    pill: h("span", { class: "row tight" }, paletteBar.status, paletteBar.reset),
     lead: t("settings.override.palette_lead"),
     enabledLabel: t("settings.override.palette_enabled"),
-    before: paletteBar.el,
     onSave: async (value) => {
       await saveAppearanceOverride({ palette: { enabled: value.enabled, light: value.light, dark: value.dark } });
       ctx.toast(t("settings.override.saved"), "ok");
@@ -2904,14 +2710,14 @@ export function renderSettings(host, ctx) {
     } catch (err) { ctx.toast(err.message, "err"); return false; }
   };
   const personalGraphPanel = h("section", { class: "panel settings-panel", "data-graph-override": "" },
-    h("div", { class: "panel-head" }, h("h3", null, t("settings.override.graph_title")), graphBar.status),
+    h("div", { class: "panel-head" }, h("h3", null, t("settings.override.graph_title")),
+      h("span", { class: "row tight" }, graphBar.status, graphBar.reset)),
     h("p", { class: "settings-lead" }, t("settings.override.graph_lead")),
-    graphBar.el,
-    ...physicsRows({ getDraft: () => personalGraphDraft, onChange: () => {}, list: personalGraphRows }));
+    ...physicsRows({ getDraft: () => personalGraphDraft, onChange: () => preview?.setPhysics(personalGraphDraft), list: personalGraphRows }));
 
   const arrowsBar = overrideBar("arrows");
   let personalArrowsDraft = cloneArrows(savedOverride("arrows") || projectAppearance().arrows);
-  const personalArrows = arrowControls({ getDraft: () => personalArrowsDraft, onChange: () => {} });
+  const personalArrows = arrowControls({ getDraft: () => personalArrowsDraft, onChange: () => preview?.setArrows(personalArrowsDraft) });
   const savePersonalArrows = async () => {
     try {
       await saveAppearanceOverride({ arrows: cloneArrows(personalArrowsDraft) });
@@ -2920,9 +2726,9 @@ export function renderSettings(host, ctx) {
     } catch (err) { ctx.toast(err.message, "err"); return false; }
   };
   const personalArrowsPanel = h("section", { class: "panel settings-panel", "data-arrows-override": "" },
-    h("div", { class: "panel-head" }, h("h3", null, t("settings.override.arrows_title")), arrowsBar.status),
+    h("div", { class: "panel-head" }, h("h3", null, t("settings.override.arrows_title")),
+      h("span", { class: "row tight" }, arrowsBar.status, arrowsBar.reset)),
     h("p", { class: "settings-lead" }, t("settings.override.arrows_lead")),
-    arrowsBar.el,
     ...personalArrows.elements);
 
   const overrideEditors = {
@@ -2930,17 +2736,13 @@ export function renderSettings(host, ctx) {
       load: (value) => {
         personalArrowsDraft = cloneArrows(value);
         personalArrows.sync();
-      },
-      lock: (locked) => {
-        for (const input of personalArrows.inputs) input.disabled = locked;
-        personalArrowsPanel.classList.toggle("settings-inherited", locked);
+        preview?.setArrows(personalArrowsDraft);
       },
       project: () => projectAppearance().arrows,
       bar: arrowsBar,
     },
     palette: {
       load: (value) => personalPaletteEditor.load(value),
-      lock: (locked) => personalPaletteEditor.setLocked(locked),
       project: () => projectAppearance().palette,
       bar: paletteBar,
     },
@@ -2950,10 +2752,7 @@ export function renderSettings(host, ctx) {
         syncing.active = true;
         for (const row of personalGraphRows) row.sync();
         syncing.active = false;
-      },
-      lock: (locked) => {
-        for (const row of personalGraphRows) for (const input of row.inputs) input.disabled = locked;
-        personalGraphPanel.classList.toggle("settings-inherited", locked);
+        preview?.setPhysics(personalGraphDraft);
       },
       project: () => projectAppearance().graph,
       bar: graphBar,
@@ -2961,9 +2760,9 @@ export function renderSettings(host, ctx) {
   };
   const overrideSourceId = (group) => `override-${group}`;
 
-  // Graph display overrides are per setting (graph-display.js): a changed
-  // control becomes this person's value, the others keep following the
-  // project.  Each row and each tab can go back to the project default.
+  // Graph display is per setting (graph-display.js): a changed control is
+  // saved as this person's value, the others keep the default.  Each row and
+  // each tab can go back to the default.
   const savedDisplayOverride = () => normalizeGraphDisplay(appearanceOverrides().graph_display);
   let personalDisplayDraft = savedDisplayOverride();
   const personalDisplay = () => resolveGraphDisplay(projectAppearance().graph_display, personalDisplayDraft);
@@ -3016,17 +2815,10 @@ export function renderSettings(host, ctx) {
       return true;
     } catch (err) { ctx.toast(err.message, "err"); return false; }
   }
-  registerSave(displaySourceId, { section: "graphOverride", label: t("settings.graphs.my_title"),
+  registerSave(displaySourceId, { section: GRAPH_SECTION, label: t("settings.graphs.display_label"),
     save: savePersonalDisplay,
     discard: () => { personalDisplayDraft = savedDisplayOverride(); syncPersonalDisplay(); } });
   syncPersonalDisplay();
-  function startOverride(group) {
-    overrideModes[group] = "personal";
-    overrideEditors[group].lock(false);
-    overrideEditors[group].bar.sync();
-    // Choosing "Override for me" is itself an unsaved change.
-    if (!savedOverride(group)) setDirty(overrideSourceId(group));
-  }
   async function useProjectValue(group) {
     if (savedOverride(group)) {
       try {
@@ -3034,72 +2826,37 @@ export function renderSettings(host, ctx) {
         ctx.toast(t("settings.override.cleared"), "ok");
       } catch (err) { ctx.toast(err.message, "err"); return; }
     }
-    overrideModes[group] = "project";
     const editor = overrideEditors[group];
     editor.load(editor.project());
-    editor.lock(true);
     editor.bar.sync();
     setDirty(overrideSourceId(group), false);
     ctx.applyAppearance?.();
   }
-  // Discarding returns to the saved override, or to the inherited value.
+  // Discarding returns to the saved value, or to what applies without one.
   function discardOverride(group) {
-    const saved = savedOverride(group);
-    overrideModes[group] = saved ? "personal" : "project";
     const editor = overrideEditors[group];
-    editor.load(saved || editor.project());
-    editor.lock(!saved);
+    editor.load(savedOverride(group) || editor.project());
     editor.bar.sync();
     ctx.applyAppearance?.();
   }
   for (const [group, label, save, root, section] of [
-    ["palette", t("settings.override.palette_title"), personalPaletteEditor.save, personalPaletteEditor.panel, "appearanceOverride"],
-    ["graph", t("settings.override.graph_title"), savePersonalGraph, personalGraphPanel, "graphOverride"],
-    ["arrows", t("settings.override.arrows_title"), savePersonalArrows, personalArrowsPanel, "graphOverride"],
+    ["palette", t("settings.override.palette_title"), personalPaletteEditor.save, personalPaletteEditor.panel, "uiTheme"],
+    ["graph", t("settings.override.graph_title"), savePersonalGraph, personalGraphPanel, GRAPH_SECTION],
+    ["arrows", t("settings.override.arrows_title"), savePersonalArrows, personalArrowsPanel, GRAPH_SECTION],
   ]) {
     registerSave(overrideSourceId(group), { section, label, save, root,
       discard: () => discardOverride(group) });
   }
   overrideEditors.graph.load(personalGraphDraft);
-  for (const [group, editor] of Object.entries(overrideEditors)) {
-    editor.lock(overrideModes[group] !== "personal");
-    editor.bar.sync();
-  }
-
-  // The project editors say when this person's own view is overridden.
-  const openPersonalOverride = (group) => {
-    selectScope("personal");
-    selectTab("display", group === "palette" ? "appearanceOverride" : "graphOverride");
-    if (group === "graph") personalGraphTabs.select("force");
-    else if (group === "arrows") personalGraphTabs.select("general");
-  };
-  const syncProjectOverrideNotes = () => {
-    for (const [group, note, key] of [["palette", projectPaletteNote, "settings.override.project_note_palette"],
-      ["graph", projectPhysicsNote, "settings.override.project_note_graph"],
-      ["arrows", projectArrowsNote, "settings.override.project_note_arrows"],
-      ["graph_display", projectDisplayNote, "settings.override.project_note_graph_display"]]) {
-      const active = Boolean(savedOverride(group));
-      note.classList.toggle("hidden", !active);
-      clear(note);
-      if (active) {
-        note.append(icon("user", "sm"), h("div", null, t(key), " ",
-          h("button", { class: "btn sm ghost", type: "button", "data-open-override": group, onclick: () => openPersonalOverride(group) },
-            t("settings.override.open_mine"))));
-      }
-    }
-  };
-  syncProjectOverrideNotes();
+  for (const editor of Object.values(overrideEditors)) editor.bar.sync();
   const onOverridesChanged = () => {
     if (!page.isConnected) { window.removeEventListener(APPEARANCE_CHANGED, onOverridesChanged); return; }
-    syncProjectOverrideNotes();
     for (const editor of Object.values(overrideEditors)) editor.bar.sync();
     if (!saveSources.get(displaySourceId)?.dirty) personalDisplayDraft = savedDisplayOverride();
     syncPersonalDisplay();
-    preview?.setPhysics(draft);
   };
   window.addEventListener(APPEARANCE_CHANGED, onOverridesChanged);
-  const appearanceOverridePanels = [personalPaletteEditor.panel];
-  // Personal › Appearance & input › My graphs: the same tabs as the project's.
+  // Personal › Graphs: one tab per graph type, the live preview beside them.
   const personalGraphPanes = {
     general: h("div", { class: "stack" }, personalArrowsPanel, personalDisplayPanels.general),
     force: h("div", { class: "stack" }, personalGraphPanel, personalDisplayPanels.force),
@@ -3107,51 +2864,23 @@ export function renderSettings(host, ctx) {
     local: h("div", { class: "stack" }, personalDisplayPanels.local),
   };
   const personalGraphTabs = graphTabStrip({ panes: personalGraphPanes, idPrefix: "my-graphs" });
-  const graphOverridePanels = [
+  const graphLayout = h("div", { class: "stack settings-graphs" },
     h("section", { class: "panel settings-panel settings-graphs-head", "data-graphs": "personal" },
       h("div", { class: "panel-head" }, h("h3", null, t("settings.graphs.my_title"))),
       h("p", { class: "settings-lead" }, t("settings.graphs.my_lead")),
       personalGraphTabs.el),
-    ...Object.values(personalGraphPanes),
-  ];
+    h("div", { class: "settings-graph-layout" },
+      h("div", { class: "stack settings-graph-controls" }, ...Object.values(personalGraphPanes)),
+      h("div", { class: "stack settings-graph-preview" }, previewPanel)));
 
   const guidancePanel = h("section", { class: "panel settings-panel", "data-guidance-settings": "" },
-    h("div", { class: "panel-head" }, h("h3", null, t("tour.title"))),
+    h("div", { class: "panel-head" }, h("h3", null, t("tour.title")), syncedToAccount() ? null : localOnlyBadge()),
     h("p", { class: "settings-lead" }, t("tour.loop.settings_hint")),
     h("div", { class: "head-actions" },
       h("button", { class: "btn primary", type: "button", "data-restart-guidance": "",
         onclick: () => ctx.guidance?.start({ restart: true }) }, icon("refresh", "sm"), t("tour.restart")),
       h("button", { class: "btn", type: "button", "data-resume-guidance": "",
         onclick: () => ctx.guidance?.start() }, icon("play", "sm"), t("tour.resume"))));
-  // Project › Appearance › Graphs: the tab strip, the tab's panels and the
-  // live preview beside them.
-  const projectGraphPanes = {
-    general: h("div", { class: "stack" }, arrowsPanel, projectDisplayPanels.general),
-    force: h("div", { class: "stack" }, physicsPanel, projectDisplayPanels.force),
-    mind: h("div", { class: "stack" }, projectDisplayPanels.mind),
-    local: h("div", { class: "stack" }, projectDisplayPanels.local),
-  };
-  const projectGraphTabs = graphTabStrip({ panes: projectGraphPanes, idPrefix: "project-graphs" });
-  const graphLayout = h("div", { class: "stack settings-graphs" },
-    h("section", { class: "panel settings-panel settings-graphs-head", "data-graphs": "project" },
-      h("div", { class: "panel-head" }, h("h3", null, t("settings.graphs.title"))),
-      h("p", { class: "settings-lead" }, t("settings.graphs.lead")),
-      projectDisplayNote,
-      projectGraphTabs.el),
-    h("div", { class: "settings-graph-layout" },
-      h("div", { class: "stack settings-graph-controls" }, ...Object.values(projectGraphPanes)),
-      h("div", { class: "stack settings-graph-preview" }, previewPanel)));
-  // Open a graph tab from elsewhere (the old location's pointer).
-  function openGraphs(scope, tab) {
-    selectScope(scope);
-    if (scope === "project") {
-      selectTab("appearance", GRAPH_SECTION);
-      projectGraphTabs.select(tab);
-    } else {
-      selectTab("display", "graphOverride");
-      personalGraphTabs.select(tab);
-    }
-  }
   // Section ids are the tab ids used before the regrouping; settings-tabs.js
   // maps them onto the tabs below so old deep links still land on the panel.
   // The profile card keeps its own save logic; Settings drives it from the bar.
@@ -3165,60 +2894,45 @@ export function renderSettings(host, ctx) {
       if (event.target.closest(".profile-swatches button, button")) setDirty("profile");
     });
   }
-  // ------------------------------------------------------------ advanced switch
-  const advancedBox = h("input", { type: "checkbox", checked: advancedEnabled(),
-    "data-advanced-toggle": "1", onchange: () => setAdvancedEnabled(advancedBox.checked) });
-  const advancedPanel = h("section", { class: "panel settings-panel", "data-advanced-settings": "" },
-    h("div", { class: "panel-head" }, h("h3", null, t("settings.advanced.title")), browserBadge()),
-    h("p", { class: "settings-lead" }, t("settings.advanced.lead")),
-    h("label", { class: "display-toggle" }, advancedBox, h("span", null, t("settings.advanced.toggle"))),
-    // Experimental (T-0044): Message agent on Home and in the node menu; off by default.
+  // ------------------------------------------------------------ experiments
+  // Every feature is always shown; what is left here is opt-in and kept in
+  // this browser.  Message agent (T-0044) on Home and in the node menu.
+  const experimentalPanel = h("section", { class: "panel settings-panel", "data-experimental-settings": "" },
+    h("div", { class: "panel-head" }, h("h3", null, t("settings.experimental.title")), syncedToAccount() ? null : localOnlyBadge()),
     h("label", { class: "display-toggle" },
       h("input", { type: "checkbox", checked: agentMessagesEnabled(), "data-agent-messages-toggle": "1",
         onchange: (event) => setAgentMessagesEnabled(event.target.checked) }),
       h("span", null, t("settings.advanced.messages"))),
     h("p", { class: "muted small" }, t("settings.advanced.messages_hint")));
 
-  // ------------------------------------------------------------ overview
-  // First screen: where each kind of setting lives, and shortcuts to the
-  // few that people look for first.  Each shortcut opens its own section.
+  // ------------------------------------------------------------ common
+  // The landing page: the few things people look for first, one click each.
   const jump = (id) => {
     const resolved = resolveSettingsTab(id);
     if (!resolved) return;
-    selectScope(tabs.find((tab) => tab.id === resolved.tab)?.scope || "personal", "");
-    selectTab(resolved.tab, resolved.section || id);
+    selectTab(resolved.tab, resolved.section || "", resolved.view || "");
   };
   const themeName = () => t(`profile.theme_${themePref()}`);
-  const overviewShortcut = (id, iconName, label, value) => h("button", {
-    class: "settings-overview-link", type: "button", "data-settings-jump": id, onclick: () => jump(id),
-  }, icon(iconName, "sm"), h("span", null, h("b", null, label), value ? h("small", null, value) : null), icon("chevronRight", "sm"));
-  const scopeCard = (iconName, title, body, example) => h("div", { class: "settings-overview-scope" },
-    h("div", { class: "settings-overview-scope-head" }, icon(iconName, "sm"), h("b", null, title)),
-    h("p", null, body), h("small", null, example));
-  const overviewPanel = h("section", { class: "panel settings-panel settings-overview", "data-settings-overview": "" },
-    h("div", { class: "panel-head" }, h("h3", null, t("settings.overview.title"))),
-    h("p", { class: "settings-lead" }, t("settings.overview.lead")),
-    h("p", { class: "settings-lead settings-overview-where" },
-      t(desktopApp ? "settings.overview.where_app" : "settings.overview.where_browser")),
-    desktopApp ? appOverviewCard(() => jump("app")) : null,
-    aboutOverviewCard(() => jump("about")),
-    setupHealthCard(ctx),
-    h("div", { class: "settings-overview-scopes" },
-      scopeCard("folder", t("settings.scope_project"), t("settings.overview.project"), t("settings.overview.project_eg")),
-      scopeCard("user", t("settings.scope_personal"), t("settings.overview.personal"), t("settings.overview.personal_eg")),
-      scopeCard("monitor", t("settings.browser_scope"), t("settings.overview.browser"), t("settings.overview.browser_eg"))),
-    h("div", { class: "settings-sub" }, t("settings.overview.shortcuts")),
-    h("div", { class: "settings-overview-links" },
-      overviewShortcut("agentAccess", "key", t("settings.overview.agent_access"), t("settings.overview.agent_access_hint")),
-      overviewShortcut("display", "globe", t("settings.overview.language_theme"),
+  const commonLink = (id, iconName, label, value) => h("button", {
+    class: "settings-common-link", type: "button", "data-settings-jump": id, onclick: () => jump(id),
+  }, icon(iconName, "sm"), h("span", { class: "settings-common-copy" }, h("b", null, label), value ? h("small", null, value) : null),
+  icon("chevronRight", "sm"));
+  const canInvite = hasProject && canManageInvites(ctx.S.session, ctx.S.project);
+  const commonPanel = h("section", { class: "panel settings-panel settings-common", "data-settings-common": "" },
+    h("div", { class: "settings-common-list" },
+      commonLink("display", "sun", t("settings.overview.language_theme"),
         `${getLang() === "zh" ? "中文" : "English"} · ${themeName()}`), // i18n-ignore: language names shown in their own language
-      overviewShortcut("graph", "graph", t("settings.graphs.title"), t("settings.overview.graphs_hint")),
-      overviewShortcut("advanced", "layers", t("settings.advanced.toggle"),
-        t(advancedEnabled() ? "settings.overview.on" : "settings.overview.off")),
-      overviewShortcut("plugins", "puzzle", t("plugins.title"), t("plugins.hint")),
-      overviewShortcut("trash", "trash", t("trash.title"), t("trash.hint")),
-      isOrgAdmin ? overviewShortcut("storage", "folder", t("storage.title"), t("settings.tab.storage_hint")) : null,
-      overviewShortcut("guidance", "play", t("tour.title"), t("settings.overview.guide_hint"))));
+      hasProject ? commonLink("assistant", "sparkles", t("settings.common.assistant"), t("settings.common.assistant_hint")) : null,
+      canInvite ? commonLink("members", "user", t("settings.common.invite"), t("settings.common.invite_hint")) : null,
+      isOrgAdmin ? commonLink("health", "activity", t("settings.tab.health"), t("settings.tab.health_hint")) : null,
+      commonLink("mobile", "smartphone", t("settings.common.mobile"), t("settings.tab.mobile_hint")),
+      commonLink("agentAccess", "key", t("settings.overview.agent_access"), t("settings.overview.agent_access_hint")),
+      commonLink("shortcuts", "command", t("settings.shortcuts"), t("settings.common.shortcuts_hint")),
+      hasProject && visibleSections(["trash"], ctx.S.session).length ? commonLink("trash", "trash", t("trash.title"), t("trash.hint")) : null,
+      commonLink("guidance", "play", t("tour.title"), t("settings.overview.guide_hint")),
+      // App and About close the same list, as rows like the others.
+      desktopApp ? appOverviewCard(() => jump("app")) : null,
+      aboutOverviewCard(() => jump("about"))));
 
   // Needs you: others' review items count as new too (prefs, server side).
   function othersReviewsPanel(ctx) {
@@ -3238,191 +2952,255 @@ export function renderSettings(host, ctx) {
       h("p", { class: "muted small" }, t("needs.others.hint")));
   }
 
+  const projectOnly = (panels) => (hasProject ? panels : []);
+  const operator = (panels) => (isOrgAdmin ? panels : []);
   const sectionPanels = {
-    appearance: [palettePanel],
-    graph: [graphLayout],
-    markers: [markerSettingsPanel(ctx, { registerSave, setDirty,
-      readOnly: !ctx.S.session?.local && ctx.S.session?.project_permission !== "admin" })],
-    lines: ctx.S.project?.id ? [linesPanel(ctx)] : [],
-    schedules: ctx.S.project?.id ? [schedulesPanel(ctx)] : [],
-    projectAgents: [projectAgentsPanel],
-    agentRules: [agentRulesPanel(ctx, "project")],
-    projectAssistant: [projectAssistantPanel],
-    providers: [providersPanel, worktreesPanel],
-    skills: [skillsPanel],
-    setupResources: setupResourcesPanels(ctx),
-    gpu: [gpuPanel],
-    remote: [remotePanel],
-    mobile: [mobilePanel],
-    sessionUploads: [sessionUploadsPanel],
-    data: [exportPanel, infoPanel],
-    blackbox: [blackboxPanel],
-    trash: [trashPanel(ctx)],
-    deleteProject: !demoProject && ctx.S.session?.project_permission === "admin" ? [deleteProjectPanel] : [],
+    common: [commonPanel],
+    // Personal
     profile: profilePanels,
-    account: [accountPanel, cachePanel()],
-    notifications: ctx.S.project?.id && !ctx.S.project?.demo ? [sessionNoticesPanel(ctx)] : [],
+    account: [accountPanel],
     environment: [linuxPanel],
-    display: [appearancePanel(), ...(ctx.S.project?.id ? [homeFilterPanel(ctx)] : []), othersReviewsPanel(ctx)],
-    advanced: [advancedPanel],
-    overview: [overviewPanel],
-    infohubSource: [hubPanel],
-    appearanceOverride: appearanceOverridePanels,
-    graphOverride: graphOverridePanels,
+    display: [appearancePanel()],
+    uiTheme: [personalPaletteEditor.panel],
+    homeFilter: projectOnly([homeFilterPanel(ctx)]),
+    graph: [graphLayout],
     shortcuts: [editorPrefsPanel, shortcutPanel, shortcutGuidePanel, tagShortcutPanel],
     guidance: [guidancePanel],
-    assistant: [assistantPanel],
-    personalAgents: [personalAgentsPanel],
-    personalAgentRules: [agentRulesPanel(ctx, "personal")],
-    agentAccess: [agentTokensPanel(ctx), inboxTokensPanel()],
+    experimental: [experimentalPanel],
     plugins: [pluginsPanel(ctx)],
-    about: [aboutPanel],
-    app: desktopApp ? [appSettingsPanel()] : [],
-    projectStorage: isOrgAdmin ? [projectStoragePanel(ctx)] : [],
-    admin: isOrgAdmin ? [adminPanel, ...(ctx.S.session?.local ? [] : [renderInviteSignupSetting(ctx)]), legacyServerTokenPanel()] : [],
+    notifications: [sessionNoticesPanel(ctx)],
+    othersReviews: [othersReviewsPanel(ctx)],
+    agentAccess: [agentTokensPanel(ctx), inboxTokensPanel()],
+    mobile: [mobilePanel],
+    // Project (the "Just me" view of a page holds this person's values)
+    markers: projectOnly([markerSettingsPanel(ctx, { registerSave, setDirty,
+      readOnly: !ctx.S.session?.local && ctx.S.session?.project_permission !== "admin" })]),
+    lines: projectOnly([linesPanel(ctx)]),
+    schedules: projectOnly([schedulesPanel(ctx)]),
+    projectAgents: projectOnly([projectAgentsPanel]),
+    agentRules: projectOnly([agentRulesPanel(ctx, "project")]),
+    projectAssistant: projectOnly([projectAssistantPanel]),
+    skills: projectOnly([skillsPanel]),
+    worktrees: projectOnly([worktreesPanel]),
+    assistant: projectOnly([assistantPanel]),
+    personalAgents: projectOnly([personalAgentsPanel]),
+    personalAgentRules: projectOnly([agentRulesPanel(ctx, "personal")]),
+    setupResources: projectOnly(setupResourcesPanels(ctx)),
+    data: projectOnly([exportPanel, infoPanel]),
+    sessionUploads: projectOnly([sessionUploadsPanel]),
+    blackbox: projectOnly([blackboxPanel]),
+    deleteProject: !demoProject && ctx.S.session?.project_permission === "admin" ? projectOnly([deleteProjectPanel]) : [],
+    trash: projectOnly([trashPanel(ctx)]),
     // Invite links need accounts: project admins on a server with sign-in.
-    members: canManageInvites(ctx.S.session, ctx.S.project) ? [renderMembersPanel(ctx)] : [],
+    members: projectOnly(canInvite ? [renderMembersPanel(ctx)] : []),
+    // Admin: organization
+    admin: operator([adminPanel]),
+    // Invite sign-up: the server lets only the owner change it.
+    inviteSignup: !ctx.S.session?.local && ctx.S.session?.role === "owner" ? [renderInviteSignupSetting(ctx)] : [],
+    projectStorage: operator([projectStoragePanel(ctx)]),
+    // Admin: server
+    health: operator([h("section", { class: "panel settings-panel settings-health-panel" }, setupHealthCard(ctx))]),
+    serverEnv: operator([serverEnvironmentPanel()]),
+    globalAssistant: operator([serverAssistantPanel()]),
+    providers: operator([providersPanel]),
+    gpu: operator([gpuPanel]),
+    tunnel: operator([tunnelSection]),
+    // This device
+    app: desktopApp ? [appSettingsPanel()] : [],
+    notifyPermission: [systemNotificationsPanel()],
+    cache: [cachePanel()],
+    remote: [remotePanel],
+    about: [aboutPanel],
   };
   const tabMeta = {
-    overview: { label: t("settings.tab.overview"), icon: "info", hint: t("settings.tab.overview_hint") },
-    browser: { label: t("settings.browser_scope"), icon: "monitor", hint: t("settings.tab.browser_hint") },
-    appearance: { label: t("settings.tab.appearance"), icon: "palette", hint: t("settings.tab.appearance_hint") },
-    lines: { label: t("lines.title"), icon: "route", hint: t("lines.tab_hint") },
+    common: { label: t("settings.tab.common"), icon: "home", hint: t("settings.tab.common_hint") },
+    profile: { label: t("settings.tab.profile"), icon: "user", hint: t("settings.tab.profile_hint") },
+    display: { label: t("settings.tab.display"), icon: "sun", hint: t("settings.tab.display_hint") },
+    notifications: { label: t("settings.tab.notifications"), icon: "inbox", hint: t("settings.tab.notifications_hint") },
+    tokens: { label: t("settings.tab.tokens"), icon: "key", hint: t("settings.tab.tokens_hint") },
+    mobile: { label: t("settings.tab.mobile"), icon: "smartphone", hint: t("settings.tab.mobile_hint") },
+    graphs: { label: t("settings.tab.graphs"), icon: "graph", hint: t("settings.tab.graphs_hint") },
+    lines: { label: t("settings.tab.lines"), icon: "route", hint: t("lines.tab_hint") },
     schedules: { label: t("schedule.title"), icon: "clock", hint: t("schedule.tab_hint") },
     agents: { label: t("settings.tab.agents"), icon: "cpu", hint: t("settings.tab.agents_hint") },
-    resources: { label: t("settings.tab.resources"), icon: "settings", hint: t("settings.tab.resources_hint") },
-    access: { label: t("settings.tab.access"), icon: "smartphone", hint: t("settings.tab.access_hint") },
     data: { label: t("settings.tab.data"), icon: "database", hint: t("settings.tab.data_group_hint") },
     trash: { label: t("trash.title"), icon: "trash", hint: t("trash.hint") },
     members: { label: t("settings.tab.members"), icon: "user", hint: t("settings.tab.members_hint") },
-    profile: { label: t("settings.tab.profile"), icon: "user", hint: t("settings.tab.profile_hint") },
-    display: { label: t("settings.tab.display"), icon: "sun", hint: t("settings.tab.display_hint") },
-    personalAI: { label: t("settings.tab.personal_ai"), icon: "sparkles", hint: t("settings.tab.personal_ai_hint") },
-    plugins: { label: t("plugins.title"), icon: "puzzle", hint: t("plugins.hint") },
-    about: { label: t("about.title"), icon: "info", hint: t("about.hint") },
-    app: { label: t("app.title"), icon: "monitor", hint: t("app.hint") },
+    resources: { label: t("settings.tab.resources"), icon: "settings", hint: t("settings.tab.resources_hint") },
+    admin: { label: t("settings.tab.admin"), icon: "shield", hint: t("settings.tab.admin_hint") },
     storage: { label: t("settings.tab.storage"), icon: "folder", hint: t("settings.tab.storage_hint") },
-    admin: { label: t("settings.scope_admin"), icon: "shield", hint: t("settings.scope_admin_hint") },
+    health: { label: t("settings.tab.health"), icon: "activity", hint: t("settings.tab.health_hint") },
+    providers: { label: t("settings.tab.providers"), icon: "terminal", hint: t("settings.tab.providers_hint") },
+    gpu: { label: t("settings.gpu.title"), icon: "cpu", hint: t("settings.tab.gpu_hint") },
+    tunnel: { label: t("settings.tunnel.title"), icon: "link", hint: t("settings.tab.tunnel_hint") },
+    app: { label: t("app.title"), icon: "monitor", hint: t("app.hint") },
+    input: { label: t("settings.tab.input"), icon: "command", hint: t("settings.tab.input_hint") },
+    plugins: { label: t("plugins.title"), icon: "puzzle", hint: t("plugins.hint") },
+    browser: { label: t("settings.browser_scope"), icon: "globe", hint: t("settings.tab.browser_hint") },
+    about: { label: t("about.title"), icon: "info", hint: t("about.hint") },
   };
+  const scopes = visibleScopes({ hasProject, orgAdmin: isOrgAdmin });
   const tabs = SETTINGS_TABS
-    .map((tab) => ({ ...tab, ...tabMeta[tab.id], sections: tab.sections.filter((id) => sectionPanels[id]?.length) }))
-    .filter((tab) => tab.sections.length);
+    .filter((tab) => tab.scope === "home" || tab.scope === "about" || scopes.includes(tab.scope))
+    .map((tab) => ({ ...tab, ...tabMeta[tab.id],
+      // Only what this person may change (and what has panels here).
+      sections: visibleSections(tab.sections, ctx.S.session).filter((id) => sectionPanels[id]?.length),
+      mine: (tab.mine || []).filter((id) => sectionPanels[id]?.length) }))
+    // Categories without panels are dropped, so a browser never lists App.
+    .filter((tab) => tab.sections.length || tab.mine.length);
   const graphTab = tabs.find((tab) => tab.sections.includes(GRAPH_SECTION))?.id;
-  // Top-level scope: shared project settings vs this person's own settings vs
-  // organization administration (visible to owner/admin only).
-  const scopes = isOrgAdmin ? ["overview", "project", "personal", "admin"]
-    : ["overview", "project", "personal"];
-  const scopeLabels = {
-    overview: t("settings.tab.overview"),
-    project: t("settings.scope_project"),
-    personal: t("settings.scope_personal"),
-    admin: t("settings.scope_admin"),
-  };
-  const scopeNotes = {
-    overview: t("settings.tab.overview_hint"),
-    project: t("settings.scope_project_hint"),
-    personal: t("settings.scope_personal_hint"),
-    admin: t("settings.scope_admin_hint"),
-  };
-  let activeScope = "overview";
-  let requestedScope = "";
-  try {
-    const savedScope = localStorage.getItem("ark.settingsScope");
-    if (savedScope && scopes.includes(savedScope)) activeScope = savedScope;
-  } catch { /* storage unavailable */ }
-  try {
-    requestedScope = new URLSearchParams(location.search).get("scope")
-      || new URLSearchParams(String(location.hash).split("?")[1] || "").get("scope")
-      || "";
-    if (requestedScope && scopes.includes(requestedScope)) activeScope = requestedScope;
-  } catch { /* malformed hash */ }
-  const scopeBar = h("div", { class: "settings-scope", role: "tablist",
-    "aria-label": t("settings.scope_aria") });
-  const scopeButtons = new Map();
-  for (const scope of scopes) {
-    const button = h("button", {
-      class: "settings-scope-btn", type: "button", role: "tab",
-      "data-settings-scope": scope,
-      onclick: () => selectScope(scope),
-      title: scopeNotes[scope] || "",
-    }, icon(scope === "project" ? "folder" : scope === "admin" ? "shield" : scope === "overview" ? "info" : "user", "sm"),
-      h("span", null, scopeLabels[scope]));
-    scopeButtons.set(scope, button);
-    scopeBar.appendChild(button);
-  }
-  const scopeNote = h("span", { class: "settings-scope-note" });
-  scopeBar.appendChild(scopeNote);
-  if (!ctx.S.session?.local && ctx.S.session?.project_permission !== "admin") {
-    scopeNote.append(h("span", { class: "pill warn" }, t("settings.project_admin_required")));
-  }
+  const scopeLabel = (scope) => t(`settings.scope.${scope}.label`);
+  const projectName = project.name || t("common.untitled");
+
+  // ------------------------------------------------------------ shell
+  // Left: search, Common, then each scope as a heading with its categories,
+  // About at the bottom.  Right: the category page (where it applies, title,
+  // one line on what it holds, the project / "Just me" switch) and its
+  // sections.  Typing in the search box shows every matching section of
+  // every category instead.
   const shell = h("div", { class: "settings-shell" });
   const nav = h("aside", { class: "settings-nav", "aria-label": t("settings.sections_aria") });
   const content = h("div", { class: "settings-content" });
   const tabButtons = new Map();
-  // Old section ids (?settings=mobile, a remembered "gpu") open the tab that
-  // now holds the section and scroll that section into view.
-  let activeTab = DEFAULT_SETTINGS_TAB;
-  let revealId = "";
-  const pickTab = (id) => {
-    const resolved = resolveSettingsTab(id);
-    if (!resolved || !tabs.some((tab) => tab.id === resolved.tab)) return false;
-    activeTab = resolved.tab;
-    revealId = resolved.section;
-    return true;
-  };
-  try { pickTab(localStorage.getItem("ark.settingsTab")); } catch { /* ignore */ }
-  let requestedTab = false;
-  try {
-    const requested = new URLSearchParams(location.search).get("settings")
-      || new URLSearchParams(String(location.hash).split("?")[1] || "").get("settings");
-    if (requested && !pickTab(requested)) { activeTab = DEFAULT_SETTINGS_TAB; revealId = ""; }
-    requestedTab = Boolean(requested);
-  } catch { /* ignore */ }
-  const activeTabDef = tabs.find((tab) => tab.id === activeTab);
-  if (activeTabDef) activeScope = activeTabDef.scope;
-  // A scope deep-link must win over the last tab remembered from another
-  // scope, not over a tab the same link names (?scope=personal&settings=about
-  // from before About moved to the top level still opens About).
-  if (requestedScope && scopes.includes(requestedScope) && !requestedTab
-      && activeTabDef?.scope !== requestedScope) {
-    activeScope = requestedScope;
-    const firstForScope = tabs.find((tab) => tab.scope === requestedScope);
-    if (firstForScope) activeTab = firstForScope.id;
-    revealId = "";
-  }
+  const tabCounts = new Map();
   const panes = new Map();
   const sectionEls = new Map();
-  const navGroups = [];
-  for (const tab of tabs) {
-    // Advanced tabs sit under one heading per scope, after the everyday ones.
-    if (tab.advanced && !navGroups.some((group) => group.dataset.settingsScope === tab.scope)) {
-      const group = h("div", { class: "settings-nav-group", "data-settings-scope": tab.scope }, t("settings.advanced_group"));
-      navGroups.push(group);
-      nav.appendChild(group);
-    }
+  const viewSwitches = new Map();
+  const activeViews = new Map();
+  const searchInput = h("input", { class: "input settings-search-input", type: "search", "data-settings-search": "",
+    placeholder: t("settings.search.placeholder"), "aria-label": t("settings.search.placeholder"), autocomplete: "off" });
+  const searchEmpty = h("div", { class: "empty settings-search-empty", hidden: true });
+  nav.append(h("div", { class: "settings-search" }, icon("search", "sm"), searchInput));
+  // Common and About stand alone and keep their icon; the categories of a
+  // scope sit indented under its heading, text only.
+  const navItem = (tab, { withIcon = false } = {}) => {
+    const count = h("span", { class: "settings-nav-count", hidden: true });
     const button = h("button", {
-      class: "settings-nav-item", type: "button", "data-settings-tab": tab.id,
-      "data-settings-scope": tab.scope,
-      onclick: () => selectTab(tab.id),
-    },
-      icon(tab.icon, "sm"),
-      h("span", { class: "settings-nav-copy" },
-        h("b", null, tab.label),
-        h("small", null, tab.hint)));
+      class: "settings-nav-item", type: "button", "data-settings-tab": tab.id, "data-settings-scope": tab.scope,
+      title: tab.hint, onclick: () => { clearSearch(); selectTab(tab.id); },
+    }, withIcon ? icon(tab.icon, "sm") : null, h("span", { class: "settings-nav-label" }, tab.label), count);
     tabButtons.set(tab.id, button);
-    nav.appendChild(button);
-    const paneBody = h("div", { class: "stack" }, tab.sections.map((id) => {
+    tabCounts.set(tab.id, count);
+    return button;
+  };
+  // Scope headings fold their categories (open by default); the choice is
+  // kept in this browser.  The group of the open category always unfolds.
+  const FOLD_KEY = "ark.settingsNavFolded";
+  let foldState = {};
+  try { foldState = JSON.parse(localStorage.getItem(FOLD_KEY) || "{}") || {}; } catch { foldState = {}; }
+  if (Array.isArray(foldState) || typeof foldState !== "object") foldState = {};
+  const isFolded = (key) => foldState[key] === true;
+  const navGroups = new Map();
+  const shownFolded = (key) => Boolean(navGroups.get(key)?.section.classList.contains("folded"));
+  const foldGroup = (key, fold, remember = true) => {
+    const group = navGroups.get(key);
+    if (!group) return;
+    group.section.classList.toggle("folded", fold);
+    group.toggle.setAttribute("aria-expanded", fold ? "false" : "true");
+    group.toggle.title = t(fold ? "settings.nav.expand" : "settings.nav.collapse");
+    if (!remember) return;
+    foldState[key] = fold;
+    try { localStorage.setItem(FOLD_KEY, JSON.stringify(foldState)); } catch { /* storage unavailable */ }
+  };
+  for (const tab of tabs.filter((item) => item.scope === "home")) nav.appendChild(navItem(tab, { withIcon: true }));
+  for (const scope of scopes) {
+    const inScope = tabs.filter((tab) => tab.scope === scope);
+    if (!inScope.length) continue;
+    const toggle = h("button", { class: "settings-nav-group", type: "button", "aria-expanded": "true",
+      "data-settings-group": scope, onclick: () => foldGroup(scope, !shownFolded(scope)) },
+    icon(SCOPE_ICON[scope], "sm"),
+    h("span", { class: "settings-nav-group-label", title: t(`settings.scope.${scope}.applies`) }, scopeLabel(scope),
+      scope === "project" ? h("span", { class: "settings-nav-project" }, ` · ${projectName}`) : null),
+    h("span", { class: "settings-nav-chevron" }, icon("chevron", "sm")));
+    const items = h("div", { class: "settings-nav-items" });
+    const section = h("div", { class: "settings-nav-section", "data-settings-scope": scope }, toggle, items);
+    navGroups.set(scope, { section, toggle });
+    for (const tab of inScope) items.appendChild(navItem(tab));
+    nav.appendChild(section);
+  }
+  for (const key of navGroups.keys()) foldGroup(key, isFolded(key), false);
+  // The nav scrolls on its own: at its top or bottom the wheel stops there
+  // instead of scrolling the page (CSS overscroll-behavior does this where
+  // supported; WebKit builds without it need this).
+  nav.addEventListener("wheel", (event) => {
+    if (event.ctrlKey || nav.scrollHeight <= nav.clientHeight + 1) return;
+    const atTop = event.deltaY < 0 && nav.scrollTop <= 0;
+    const atBottom = event.deltaY > 0 && nav.scrollTop + nav.clientHeight >= nav.scrollHeight - 1;
+    if (atTop || atBottom) event.preventDefault();
+  }, { passive: false });
+  const navFoot = h("div", { class: "settings-nav-foot" });
+  for (const tab of tabs.filter((item) => item.scope === "about")) navFoot.appendChild(navItem(tab, { withIcon: true }));
+  navFoot.appendChild(settingsScopeLine(() => jump("app")));
+  nav.appendChild(navFoot);
+
+  // What a scope applies to, in the page header.
+  const crumbText = (tab) => {
+    if (tab.scope === "project") return `${scopeLabel("project")} · ${projectName}`;
+    if (tab.scope === "personal") return `${scopeLabel("personal")} · ${serverName()}`;
+    if (tab.scope === "home" || tab.scope === "about") return t("nav.settings");
+    return scopeLabel(tab.scope);
+  };
+  // The project / "Just me" switch of a page with both views.
+  function viewSwitch(tab) {
+    const button = (view, label, hint) => h("button", {
+      class: "settings-view-btn", type: "button", role: "tab", "data-settings-view": view, title: hint,
+      onclick: () => setView(tab.id, view),
+    }, h("b", null, label), h("small", null, hint));
+    const projectBtn = button("project", t("settings.view.project"), t("settings.view.project_hint"));
+    const mineBtn = button("mine", t("settings.view.mine"), t("settings.view.mine_hint"));
+    // Which value wins, said once for both views.
+    const note = h("p", { class: "settings-view-note", "data-settings-order": "" }, icon("layers", "sm"), t("settings.view.order"));
+    const el = h("div", { class: "settings-views" },
+      h("div", { class: "settings-view-tabs", role: "tablist", "aria-label": t("settings.view.label") }, projectBtn, mineBtn),
+      note);
+    const sync = () => {
+      const view = activeViews.get(tab.id);
+      for (const [btn, key] of [[projectBtn, "project"], [mineBtn, "mine"]]) {
+        btn.classList.toggle("active", view === key);
+        btn.setAttribute("aria-selected", view === key ? "true" : "false");
+      }
+    };
+    return { el, sync };
+  }
+  for (const tab of tabs) {
+    const hasViews = tab.sections.length > 0 && tab.mine.length > 0;
+    if (hasViews) activeViews.set(tab.id, defaultView(ctx.S.session));
+    const head = h("header", { class: "settings-page-head" },
+      h("div", { class: "settings-crumb" }, icon(SCOPE_ICON[tab.scope] || "settings", "sm"), crumbText(tab)),
+      h("div", { class: "settings-title-row" }, h("h1", { class: "settings-title" }, tab.label)),
+      h("p", { class: "settings-desc" }, tab.hint));
+    if (hasViews) {
+      const control = viewSwitch(tab);
+      viewSwitches.set(tab.id, control);
+      head.appendChild(control.el);
+    }
+    const sectionList = [...tab.sections.map((id) => [id, "project"]), ...tab.mine.map((id) => [id, "mine"])];
+    const paneBody = h("div", { class: "stack settings-pane-body" }, sectionList.map(([id, view]) => {
       const section = h("div", {
         class: id === GRAPH_SECTION ? "settings-section" : "stack settings-section",
-        "data-settings-section": id,
+        "data-settings-section": id, "data-settings-view": view,
       }, ...sectionPanels[id]);
+      markSection(section, id, tab, view);
       sectionEls.set(id, section);
       return section;
     }));
-    const pane = h("div", { class: "settings-tab-pane" }, paneBody);
+    const pane = h("div", { class: "settings-tab-pane", "data-settings-pane": tab.id }, head, paneBody);
     panes.set(tab.id, pane);
     content.appendChild(pane);
   }
+  content.appendChild(searchEmpty);
+
+  function setView(tabId, view) {
+    if (!viewSwitches.has(tabId)) return;
+    activeViews.set(tabId, view === "mine" ? "mine" : "project");
+    viewSwitches.get(tabId).sync();
+    const pane = panes.get(tabId);
+    for (const section of pane.querySelectorAll("[data-settings-view]")) {
+      if (section.classList.contains("settings-section")) section.classList.toggle("view-hidden", section.dataset.settingsView !== activeViews.get(tabId));
+    }
+    if (tabId === graphTab && activeViews.get(tabId) === "project") requestAnimationFrame(() => preview?._resize?.());
+  }
+
   // Panels above the target load asynchronously and grow; keep the target in
   // place until they settle or the user starts scrolling on their own.
   let stopReveal = null;
@@ -3448,66 +3226,118 @@ export function renderSettings(host, ctx) {
     observer.observe(content);
     stopReveal = stop;
   }
-  function selectTab(id, reveal = "") {
+  let activeTab = DEFAULT_SETTINGS_TAB;
+  function selectTab(id, reveal = "", view = "") {
     stopReveal?.();
     activeTab = tabs.some((tab) => tab.id === id) ? id
       : (tabs.find((tab) => tab.id === DEFAULT_SETTINGS_TAB) || tabs[0]).id;
+    if (view) setView(activeTab, view);
     syncSaveBar();
     for (const [key, button] of tabButtons) {
       const active = key === activeTab;
       button.classList.toggle("active", active);
-      button.setAttribute("aria-current", active ? "page" : undefined);
+      if (active) button.setAttribute("aria-current", "page");
+      else button.removeAttribute("aria-current");
       if (active) {
-        // Deep links (?settings=mobile) and the horizontal phone nav should
-        // bring the active section into view without scrolling the page.
+        // The horizontal phone nav brings the active category into view
+        // without scrolling the page.
         requestAnimationFrame(() => {
-          const navEl = button.parentElement;
-          if (navEl && navEl.scrollWidth > navEl.clientWidth) {
-            navEl.scrollTo({
-              left: button.offsetLeft - navEl.clientWidth / 2 + button.clientWidth / 2,
-              behavior: "auto",
-            });
+          if (nav.scrollWidth > nav.clientWidth + 4) {
+            nav.scrollTo({ left: button.offsetLeft - nav.clientWidth / 2 + button.clientWidth / 2, behavior: "auto" });
           }
         });
       }
     }
     for (const [key, pane] of panes) pane.classList.toggle("hidden", key !== activeTab);
-    try { localStorage.setItem("ark.settingsTab", activeTab); } catch { /* ignore */ }
+    const openTab = tabs.find((tab) => tab.id === activeTab);
+    if (openTab && shownFolded(openTab.scope)) foldGroup(openTab.scope, false, false);
+    try {
+      localStorage.setItem("ark.settingsTab", activeTab);
+      localStorage.setItem("ark.settingsScope", settingsTabScope(activeTab));
+    } catch { /* ignore */ }
     if (activeTab === tabOfSection("mobile")) maybeAutoPair();
     if (activeTab === graphTab) requestAnimationFrame(() => preview?._resize?.());
     if (reveal && panes.get(activeTab)?.contains(sectionEls.get(reveal))) revealSection(reveal);
   }
-  function selectScope(scope, reveal = "") {
-    activeScope = scopes.includes(scope) ? scope : "overview";
-    pageEyebrow.textContent = `${t("nav.settings")} · ${scopeLabels[activeScope]}`;
-    for (const [key, button] of scopeButtons) {
-      const active = key === activeScope;
-      button.classList.toggle("active", active);
-      button.setAttribute("aria-selected", active ? "true" : "false");
+
+  // ------------------------------------------------------------ search
+  // Matches the category name and description and everything a section
+  // shows (titles, descriptions, labels, options), in the current language.
+  const tabOf = new Map(tabs.flatMap((tab) => [...tab.sections, ...tab.mine].map((id) => [id, tab])));
+  function runSearch() {
+    const terms = searchTerms(searchInput.value);
+    const searching = terms.length > 0;
+    content.classList.toggle("searching", searching);
+    nav.classList.toggle("searching", searching);
+    if (!searching) {
+      for (const section of sectionEls.values()) section.classList.remove("search-hidden");
+      for (const count of tabCounts.values()) count.hidden = true;
+      for (const button of tabButtons.values()) button.classList.remove("search-miss");
+      searchEmpty.hidden = true;
+      selectTab(activeTab);
+      return;
     }
-    for (const [key, button] of tabButtons) {
-      button.classList.toggle("hidden", tabs.find((tab) => tab.id === key)?.scope !== activeScope);
+    let total = 0;
+    const perTab = new Map();
+    for (const [id, section] of sectionEls) {
+      const tab = tabOf.get(id);
+      const scopeText = tab.scope === "home" || tab.scope === "about" ? "" : scopeLabel(tab.scope);
+      const text = `${scopeText} ${tab.label} ${tab.hint} ${section.textContent}`;
+      const hit = matchesSearch(text, terms);
+      section.classList.toggle("search-hidden", !hit);
+      if (hit) { perTab.set(tab.id, (perTab.get(tab.id) || 0) + 1); total += 1; }
     }
-    for (const group of navGroups) group.classList.toggle("hidden", group.dataset.settingsScope !== activeScope);
-    clear(scopeNote);
-    if (activeScope === "project"
-        && !ctx.S.session?.local
-        && ctx.S.session?.project_permission !== "admin") {
-      scopeNote.append(h("span", { class: "pill warn" },
-        t("settings.project_admin_required")));
+    for (const [key, pane] of panes) pane.classList.toggle("hidden", !perTab.get(key) || key === "common");
+    for (const [key, count] of tabCounts) {
+      const n = key === "common" ? 0 : perTab.get(key) || 0;
+      count.hidden = !n;
+      count.textContent = String(n);
+      tabButtons.get(key)?.classList.toggle("search-miss", !n);
     }
-    const inScope = tabs.filter((tab) => tab.scope === activeScope);
-    if (!inScope.some((tab) => tab.id === activeTab)) selectTab(inScope[0].id);
-    else selectTab(activeTab, reveal);
-    try { localStorage.setItem("ark.settingsScope", activeScope); } catch { /* ignore */ }
+    total -= perTab.get("common") || 0;
+    searchEmpty.hidden = total > 0;
+    searchEmpty.textContent = t("settings.search.none", { query: searchInput.value.trim() });
+  }
+  function clearSearch() {
+    if (!searchInput.value) return;
+    searchInput.value = "";
+    runSearch();
+  }
+  searchInput.addEventListener("input", runSearch);
+  searchInput.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && searchInput.value) { event.preventDefault(); event.stopPropagation(); clearSearch(); }
+  });
+
+  // ------------------------------------------------------------ start
+  // Old section ids (?settings=mobile, a remembered "gpu") open the category
+  // that holds the section now, in the right view, scrolled to the section.
+  let revealId = "";
+  let startView = "";
+  const pickTab = (id) => {
+    const resolved = resolveSettingsTab(id);
+    if (!resolved || !tabs.some((tab) => tab.id === resolved.tab)) return false;
+    activeTab = resolved.tab;
+    revealId = resolved.section;
+    startView = resolved.view || "";
+    return true;
+  };
+  const link = settingsLink(location.search, location.hash);
+  try { pickTab(localStorage.getItem("ark.settingsTab")); } catch { /* ignore */ }
+  // ?settings=<id> or #/settings/<id> (older ids included).
+  if (link.id && !pickTab(link.id)) { activeTab = DEFAULT_SETTINGS_TAB; revealId = ""; startView = ""; }
+  // A scope link without an id (?scope=admin) opens that scope's first
+  // category unless the remembered one is already in it.
+  if (link.scope && !link.id && settingsTabScope(activeTab) !== link.scope) {
+    const first = tabs.find((tab) => tab.scope === link.scope);
+    if (first) { activeTab = first.id; revealId = ""; startView = ""; }
   }
   content.prepend(saveBar);
   shell.append(nav, content);
-  page.appendChild(scopeBar);
   page.appendChild(shell);
-  selectScope(activeScope, revealId);
+  for (const tabId of viewSwitches.keys()) setView(tabId, activeViews.get(tabId));
+  shellReady = true;
+  selectTab(activeTab, revealId, startView);
   host.appendChild(page);
-  syncAll();
   loadEffective();
   // A change from elsewhere repaints this page only when the data it was
   // built from changed and nothing is unsaved (settings-sync-model.js).
@@ -3530,8 +3360,8 @@ export function renderSettings(host, ctx) {
         return;
       }
       preview = new GraphView(previewHost, {
-        physics: draft,
-        arrows: arrowDraft,
+        physics: personalGraphDraft,
+        arrows: personalArrowsDraft,
         persistLayout: false,
         onSelect: (node, dbl, event) => { if (node?.uid) ctx.openUnit(node.uid, event ? { x: event.clientX, y: event.clientY } : null); },
       });
@@ -3605,4 +3435,28 @@ function androidAppsBox(onLoad = null) {
   const all = { native: { available: true } };
   api.mobileApps().then((data) => { render(data.apps); onLoad?.(all); }).catch(() => { render(null); onLoad?.(all); });
   return box;
+}
+
+// Settings › About: the institutions behind ARK (same logos as the website).
+const AFFILIATIONS = [
+  { key: "rp", logo: "roboparty", url: "https://lab.roboparty.com/", ar: "1320/254", h: 22 },
+  { key: "hit", logo: "hit", url: "https://www.hit.edu.cn/", ar: "2914/678", h: 26 },
+  { key: "sii", logo: "sii", url: "https://www.sii.edu.cn/", ar: "285.364/80", h: 26 },
+  { key: "sftr", logo: "sftr", url: "", ar: "262.1774/96.8297", h: 17 },
+];
+
+function aboutAffiliations() {
+  return h("div", { class: "settings-about-affil", "data-about-affiliations": "" },
+    h("h4", null, t("about.affiliations")),
+    h("ul", null, AFFILIATIONS.map((a) => {
+      const name = t(`about.af.${a.key}`);
+      const logo = h("span", {
+        class: "affil-logo", "aria-hidden": "true",
+        style: { "--ar": a.ar, "--h": `${a.h}px`, WebkitMaskImage: `url(./brand/logos/${a.logo}.svg)`, maskImage: `url(./brand/logos/${a.logo}.svg)` },
+      });
+      const inner = [logo, h("span", { class: "affil-name" }, name)];
+      return h("li", null, a.url
+        ? h("a", { class: "affil-card", href: a.url, target: "_blank", rel: "noopener noreferrer", title: name }, ...inner)
+        : h("div", { class: "affil-card", role: "img", "aria-label": name }, ...inner));
+    })));
 }

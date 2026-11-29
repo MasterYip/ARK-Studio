@@ -18,7 +18,11 @@ async function fixture() {
   );
   await store.link(() => { throw new Error("filter-store must stay dependency-free"); });
   await module.link((specifier) => (specifier === "./filter-store.js" ? store : specifier === "./appearance.js"
-    ? new vm.SyntheticModule(["applyAppearance"], function () { this.setExport("applyAppearance", () => {}); }, { context })
+    ? new vm.SyntheticModule(["applyAppearance", "readThemePref", "resolveTheme"], function () {
+      this.setExport("applyAppearance", () => {});
+      this.setExport("readThemePref", () => null);
+      this.setExport("resolveTheme", () => "light");
+    }, { context })
     : new vm.SyntheticModule(["getLang", "setLang"], function () {
     this.setExport("getLang", () => "en");
     this.setExport("setLang", (lang) => lang);

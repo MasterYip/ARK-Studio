@@ -168,3 +168,31 @@ test("slow frames run the force ticks they missed, within a time budget", async 
   // No tick cost known yet: the missed ticks, capped.
   assert.equal(forceTicksForFrame(50, 0), 3);
 });
+
+test("a canvas counts as slow after six slow moving frames in a row, and stays so", async () => {
+  const { slowCanvas, SLOW_CANVAS } = (await loadGraphCore(vm.createContext({}))).namespace;
+  assert.equal(SLOW_CANVAS.frameMs, 34);
+  const state = {};
+  for (let i = 0; i < 5; i++) assert.equal(slowCanvas(state, 80), false);
+  // A fast frame resets the run; nonsense intervals neither count nor reset.
+  assert.equal(slowCanvas(state, 16.7), false);
+  for (let i = 0; i < 5; i++) assert.equal(slowCanvas(state, 50), false);
+  assert.equal(slowCanvas(state, NaN), false);
+  assert.equal(slowCanvas(state, 0), false);
+  assert.equal(slowCanvas(state, 50), true);
+  assert.equal(slowCanvas(state, 16.7), true);
+});
+
+test("thin links keep their ink: one device pixel at a proportionally higher alpha", async () => {
+  const { thinLink } = (await loadGraphCore(vm.createContext({}))).namespace;
+  // Fast canvases, 1x screens and wider (active) links are unchanged.
+  assert.deepEqual({ ...thinLink(1, 0.28, 2, false) }, { width: 1, alpha: 0.28 });
+  assert.deepEqual({ ...thinLink(1, 0.28, 1, true) }, { width: 1, alpha: 0.28 });
+  assert.deepEqual({ ...thinLink(1, 0.28, 1.2, true) }, { width: 1, alpha: 0.28 });
+  assert.deepEqual({ ...thinLink(1.6, 0.85, 2, true) }, { width: 1.6, alpha: 0.85 });
+  const thin = thinLink(1, 0.28, 2, true);
+  assert.equal(thin.width, 0.5);
+  assert.ok(Math.abs(thin.alpha - 0.56) < 1e-9);
+  assert.ok(Math.abs(thin.width * thin.alpha - 0.28) < 1e-9);
+  assert.equal(thinLink(1, 0.6, 2.5, true).alpha, 1);
+});

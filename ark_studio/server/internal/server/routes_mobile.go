@@ -828,8 +828,6 @@ func (c *reqCtx) guardMobile() error {
 			return nil
 		}
 		switch {
-		case path == "/api/agent/token":
-			return apiErr(403, "The desktop agent token is never exposed to paired phones.", "MOBILE_SECRET_BLOCKED")
 		case path == "/api/open":
 			return apiErr(403, "A paired phone cannot open files or applications on the host.", "MOBILE_HOST_ACTION_BLOCKED")
 		case path == "/api/projects/open":

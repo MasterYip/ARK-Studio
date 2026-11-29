@@ -27,7 +27,8 @@ test("only open items with a known project can be accepted as proposed", () => {
 
 test("the edit form starts from the proposal and sends only changes", () => {
   const d = M.draftFor(items[0]);
-  assert.deepEqual(d, { project: "prj_a", parent: "T-0001", line: "branch:slam", type: "task", title: "Read LIO-SAM", agent: "mine" });
+  assert.deepEqual(d, { project: "prj_a", parent: "T-0001", line: "branch:slam", type: "task", title: "Read LIO-SAM", agent: "mine",
+    session: "", provider: "" });
   assert.deepEqual(M.acceptBody(items[0], d), {});
   assert.deepEqual(M.acceptBody(items[0], { ...d, parent: "", title: " Read it " }), { parent: "", title: "Read it" });
   const plain = M.draftFor(items[3]);
@@ -55,4 +56,63 @@ test("source names and counts", () => {
   assert.equal(M.sourceName("custom"), "custom");
   assert.equal(M.sourceName(""), "API");
   assert.deepEqual(M.sourceCounts(items), { infohub: 2, wechat: 1, api: 1 });
+});
+
+test("confidence as a percent and the threshold slider", () => {
+  assert.equal(M.confidencePercent(0.72), 72);
+  assert.equal(M.confidencePercent(0.855), 86);
+  assert.equal(M.confidencePercent(1.4), 100);
+  assert.equal(M.confidencePercent(-1), 0);
+  assert.equal(M.confidencePercent(undefined), null);
+  assert.equal(M.confidencePercent("x"), null);
+  assert.deepEqual(M.THRESHOLD, { min: 40, max: 100, step: 5, default: 85 });
+  assert.equal(M.thresholdPercent(0.85), 85);
+  assert.equal(M.thresholdPercent(0.4), 40);
+  assert.equal(M.thresholdPercent(1), 100);
+  assert.equal(M.thresholdPercent("60"), 60);
+  assert.equal(M.thresholdPercent(0.2), 40); // the slider starts at 40%
+  assert.equal(M.thresholdPercent(0.83), 85); // steps of 5
+  assert.equal(M.thresholdPercent(undefined), 85);
+});
+
+test("what auto-apply does with a proposal", () => {
+  const on = { auto_apply: true, threshold: 0.85 };
+  assert.equal(M.autoOutcome({ confidence: 0.9, by: "assistant" }, on), "auto");
+  assert.equal(M.autoOutcome({ confidence: 0.85, by: "assistant" }, on), "auto");
+  assert.equal(M.autoOutcome({ confidence: 0.72, by: "assistant" }, on), "below");
+  assert.equal(M.autoOutcome({ confidence: 0.72, by: "assistant" }, { auto_apply: true, threshold: 0.7 }), "auto");
+  assert.equal(M.autoOutcome({ confidence: 0.99, by: "heuristic" }, on), "rule");
+  assert.equal(M.autoOutcome({ confidence: 0.99, by: "assistant" }, { auto_apply: false, threshold: 0.4 }), "off");
+  assert.equal(M.autoOutcome(null, on), "");
+});
+
+test("sessions of a project and the proposed session", () => {
+  const sessions = [
+    { id: "s_old00001", project: "prj_a", title: "Old", status: "stopped", active: false, last_activity_at: "2026-11-27T00:00:00Z" },
+    { id: "s_run00001", project: "prj_a", title: "SandBox", platform: "claude", platform_label: "Claude Code", status: "running", active: true, last_activity_at: "2026-11-26T00:00:00Z" },
+    { id: "s_oth00001", project: "prj_b", title: "Other", status: "idle", active: true },
+  ];
+  assert.deepEqual(M.sessionsFor(sessions, "prj_a").map((s) => s.id), ["s_run00001", "s_old00001"]);
+  assert.deepEqual(M.sessionsFor(sessions, "prj_c"), []);
+  const live = M.proposedSession({ session: "s_run00001", session_title: "stale title", session_status: "idle" }, sessions);
+  assert.equal(live.title, "SandBox");
+  assert.equal(live.status, "running");
+  assert.equal(live.platform_label, "Claude Code");
+  assert.equal(live.gone, false);
+  const gone = M.proposedSession({ session: "s_gone0001", session_title: "Closed one", session_platform: "codex" }, sessions);
+  assert.equal(gone.title, "Closed one");
+  assert.equal(gone.gone, true);
+  assert.equal(M.proposedSession({ session: "new" }, sessions), null);
+  assert.equal(M.proposedSession({}, sessions), null);
+});
+
+test("the session field in the accept form", () => {
+  const item = { ...items[0], proposal: { ...items[0].proposal, session: "s_run00001" } };
+  const d = M.draftFor(item);
+  assert.equal(d.session, "s_run00001");
+  assert.deepEqual(M.acceptBody(item, d), {});
+  // Another session, a new one with a provider, or none.
+  assert.deepEqual(M.acceptBody(item, { ...d, session: "s_old00001" }), { session: "s_old00001" });
+  assert.deepEqual(M.acceptBody(item, { ...d, session: "new", provider: "codex" }), { session: "new", provider: "codex" });
+  assert.deepEqual(M.acceptBody(item, { ...d, session: "" }), { session: "" });
 });

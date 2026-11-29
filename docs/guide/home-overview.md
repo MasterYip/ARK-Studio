@@ -287,12 +287,17 @@ split.
 
 ## Home shows (large projects)
 
-The header graph draws the nodes of the person's **Home shows** filter for
-the project: the newest N nodes by update time (200 / 500 / 1,000 / 2,000 /
-all; default 500), optionally only some types and statuses and only nodes
-updated in the last 7 / 30 / 90 days.  The filter is saved on the account
-(`prefs.home_filter[project id]`, `PATCH /api/me`; `null` restores the
-default) and applied by the server, so `graph` holds only those nodes:
+The header graph draws the nodes of the person's **Home shows** filter, one
+setting for every project: the newest N nodes by update time (200 / 500 /
+1,000 / 2,000 / all; default 500), optionally only some types and statuses
+and only nodes updated in the last 7 / 30 / 90 days.  A type or status a
+project does not have matches nothing there.  The filter is saved on the
+account (`prefs.home_filter = {limit, types, statuses, days}`,
+`PATCH /api/me`; `null` restores the default).  It used to be saved per
+project (`{project id: filter}`): the server still reads that shape (the
+project's entry, else the first) and the client converts it once, keeping
+the entry of the open project.  The server applies the filter, so `graph`
+holds only those nodes:
 
 ```
 graph: {nodes: [{id, type, status, degree}] newest first, edges, total, matched, limit,

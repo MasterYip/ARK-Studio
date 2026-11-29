@@ -390,3 +390,22 @@ test("ARK & dependency config: token and status checks, no core rules, a summary
   assert.match(renderArk("en", ""), /Never ask me to paste a key or password/);
   assert.equal(prompts.STARTER_PROMPTS[0].title.zh, "配置此项目");
 });
+
+test("prompts without a token point to a personal token, never the server token", () => {
+  // GET /api/agent/token is gone (D-0050): agents use personal agent tokens.
+  for (const lang of ["en", "zh"]) {
+    const text = SHARED.noToken.map((line) => line[lang]).join("\n");
+    assert.match(text, lang === "en" ? /Settings → Personal → Access tokens/ : /设置 → 个人 → 访问令牌/);
+    assert.doesNotMatch(text, /\.agent-token|legacy|server token|旧版|服务器令牌|\/api\/agent\/token/i);
+  }
+  for (const [name, section] of SECTIONS) {
+    for (const lines of Object.values(section)) {
+      for (const line of Array.isArray(lines) ? lines : [lines]) {
+        for (const value of Object.values(line || {})) {
+          if (typeof value !== "string") continue;
+          assert.doesNotMatch(value, /\.agent-token|\/api\/agent\/token\b|legacy server token|旧版服务器令牌/, name);
+        }
+      }
+    }
+  }
+});

@@ -6,12 +6,7 @@
 // remembered choice.  Edit actions that switch to Edit on their own (paste,
 // context-menu edits) keep Edit for the current visit only, so the next start
 // is in Read again.
-//
-// "ark.graphMode" held the mode until 2026-11-22; implicit switches wrote it
-// too, so a stored "edit" may not be the person's choice.  It is dropped and
-// everyone starts in Read once.
 export const MODE_KEY = "ark.readEditMode";
-export const LEGACY_MODE_KEY = "ark.graphMode";
 
 function browserStorage() {
   try { return globalThis.localStorage || null; } catch { return null; }
@@ -23,10 +18,7 @@ export function normalizeMode(mode) {
 
 /** The remembered choice: "edit" only when the person picked Edit. */
 export function savedMode(storage = browserStorage()) {
-  try {
-    storage?.removeItem?.(LEGACY_MODE_KEY);
-    return normalizeMode(storage?.getItem?.(MODE_KEY));
-  } catch { return "read"; }
+  try { return normalizeMode(storage?.getItem?.(MODE_KEY)); } catch { return "read"; }
 }
 
 /** Remember an explicit Read / Edit choice. */

@@ -2117,7 +2117,7 @@
   }
 
   .mobile-chat-page .chat-bubble .rich {
-    font-size: 0.90625rem;
+    font-size: calc(0.90625rem * var(--text-zoom,1));
     line-height: 1.68;
   }
 
@@ -2145,7 +2145,7 @@
 
   .mobile-session-page .sw-msg-body,
   .mobile-session-page .sw-msg-body .rich {
-    font-size: 0.90625rem;
+    font-size: calc(0.90625rem * var(--text-zoom,1));
     line-height: 1.7;
   }
 
@@ -2386,7 +2386,7 @@ html[data-theme="dark"] .btn.primary {
   .ed-statusbar > span:nth-child(n+4):not(.ed-status-cursor) { display: none; }
   .ed-markdown { padding: 16px 16px 40px; }
   .ed-empty { margin-top: 3vh; padding: 16px; }
-  .ed-code { font-size: 0.75rem; }
+  .ed-code { font-size: calc(0.75rem * var(--text-zoom,1)); }
 }
 
 /* Home "Needs you" panel on phones: one column, bigger touch targets. */
@@ -2404,7 +2404,7 @@ html[data-theme="dark"] .btn.primary {
   /* Comments: bigger touch targets, the hint above the button. */
   .comment-resolve.btn.sm { height: 28px; padding: 0 10px; font-size: 0.71875rem; }
   .comment-body { font-size: 0.8125rem; }
-  .comments-input { font-size: 0.875rem; }
+  .comments-input { font-size: calc(0.875rem * var(--text-zoom,1)); }
   .comments-actions .btn { height: 34px; justify-content: center; }
 }
 

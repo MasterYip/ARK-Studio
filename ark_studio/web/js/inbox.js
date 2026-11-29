@@ -1,7 +1,8 @@
 // The Inbox: things pushed to ARK from outside (InfoHub, chat, scripts) wait
 // here, outside any project, until the person files them.  The Assistant
-// proposes a project, parent node, line and agent for each; the person
-// accepts, edits or rejects (server: routes_inbox.go, inbox_triage.go).
+// proposes a project, parent node, line and agent session for each; the
+// person accepts, edits or rejects, and an accepted item is sent into that
+// session (server: routes_inbox.go, inbox_triage.go, inbox_deliver.go).
 // Opened from the top-bar button, the project menu and ?inbox=<id> links.
 import { h, clear, relativeTime, fmtDate } from "./dom.js";
 import { t } from "./i18n.js";
@@ -10,7 +11,8 @@ import { api } from "./api.js";
 import { openModal, toast } from "./components.js";
 import {
   INBOX_GROUPS, FILE_TYPES, sourceName, isOpen, filterItems, acceptable, draftFor, acceptBody,
-  confidenceLevel, badgeText, linkedItem,
+  confidenceLevel, confidencePercent, thresholdPercent, autoOutcome, sessionsFor, proposedSession, THRESHOLD,
+  badgeText, linkedItem,
 } from "./inbox-model.js";
 
 // ------------------------------------------------------------ top-bar button
@@ -76,6 +78,11 @@ export function openInbox(ctx, { focus = "" } = {}) {
   const body = h("div", { class: "inbox-view" }, notice, toolbar, list, prefsRow);
 
   const projectName = (id) => state.data?.projects?.find((p) => p.id === id)?.name || id || "";
+  const sessionDetail = (s) => {
+    const bits = [s.platform_label || s.platform, s.status ? t(`tasks.status.${s.status}`) : ""].filter(Boolean);
+    return bits.join(t("inbox.session.sep"));
+  };
+  const providerLabel = (id) => (id ? (id === "claude" ? "Claude Code" : id) : ""); // i18n-ignore: product name
   const agentLabel = (value) => {
     if (!value) return t("inbox.agent.none");
     if (value === "mine") return t("inbox.agent.mine");
@@ -136,25 +143,40 @@ export function openInbox(ctx, { focus = "" } = {}) {
     }
   }
 
+  let thresholdTimer = null;
   function renderPrefs() {
     clear(prefsRow);
     const prefs = state.data?.prefs || {};
+    const pct = thresholdPercent(prefs.threshold);
     const auto = h("input", { type: "checkbox", checked: prefs.auto_apply ? true : undefined,
-      onchange: () => savePrefs({ auto_apply: auto.checked }) });
-    const threshold = h("select", { class: "select sm", disabled: prefs.auto_apply ? undefined : true,
-      onchange: (e) => savePrefs({ threshold: Number(e.target.value) }) },
-    ...[0.8, 0.85, 0.9, 0.95].map((v) => option(String(v), `${Math.round(v * 100)}%`, Math.abs((prefs.threshold || 0.85) - v) < 0.001)));
+      onchange: () => savePrefs({ auto_apply: auto.checked }, true) });
+    const value = h("span", { class: "inbox-threshold-value" }, `${pct}%`);
+    const hint = h("span", { class: "muted inbox-prefs-hint" }, t(prefs.auto_apply ? "inbox.auto_hint_on" : "inbox.auto_hint_off", { pct }));
+    const slider = h("input", {
+      type: "range", class: "inbox-threshold-range", min: THRESHOLD.min, max: THRESHOLD.max, step: THRESHOLD.step, value: pct,
+      disabled: prefs.auto_apply ? undefined : true, "aria-label": t("inbox.auto_threshold"),
+      oninput: () => {
+        const next = thresholdPercent(slider.value);
+        value.textContent = `${next}%`;
+        hint.textContent = t("inbox.auto_hint_on", { pct: next });
+        if (state.data?.prefs) state.data.prefs.threshold = next / 100;
+        if (!state.editing) renderList(); // the cards' markers follow the slider
+        clearTimeout(thresholdTimer);
+        thresholdTimer = setTimeout(() => savePrefs({ threshold: next / 100 }, false), 500);
+      },
+    });
     prefsRow.append(
       h("label", { class: "filter-check" }, auto, h("span", null, t("inbox.auto_apply"))),
-      h("label", { class: "inbox-threshold" }, h("span", { class: "muted" }, t("inbox.auto_threshold")), threshold),
-      h("span", { class: "muted inbox-prefs-hint" }, t("inbox.auto_hint")));
+      h("label", { class: `inbox-threshold ${prefs.auto_apply ? "" : "off"}`.trim() },
+        h("span", { class: "muted" }, t("inbox.auto_threshold")), slider, value),
+      hint);
   }
 
-  async function savePrefs(patch) {
+  async function savePrefs(patch, repaint) {
     try {
       const data = await api.inboxPrefs({ ...(state.data?.prefs || {}), ...patch });
       state.data.prefs = data.prefs;
-      renderPrefs();
+      if (repaint) { renderPrefs(); renderList(); }
       toast(t("inbox.prefs_saved"), "ok");
     } catch (err) { toast(err.message, "err"); }
   }
@@ -198,11 +220,26 @@ export function openInbox(ctx, { focus = "" } = {}) {
     return h("div", { class: "inbox-meta" }, ...bits);
   }
 
+  function deliveryText(d) {
+    if (!d || !d.mode || d.mode === "none") return d?.message ? t("inbox.delivered.message", { target: agentLabel(d.message) }) : "";
+    const title = d.session_title || d.session || "";
+    let text = "";
+    if (d.status === "sent") text = t(d.how === "start" ? "inbox.delivered.new" : "inbox.delivered.session", { title });
+    else if (d.status === "queued") text = t("inbox.delivered.queued", { title });
+    else if (d.status === "skipped") text = t("inbox.delivered.skipped");
+    else text = t("inbox.delivered.failed", { error: d.error || "" });
+    if (d.message) text += ` ${t("inbox.delivered.message", { target: agentLabel(d.message) })}`;
+    return text;
+  }
+
   function proposalBox(item) {
     const p = item.proposal;
     if (item.status === "filed") {
+      const sent = deliveryText(item.delivery);
+      const failed = item.delivery && (item.delivery.status === "failed" || item.delivery.status === "skipped");
       return h("div", { class: "inbox-proposal filed" }, icon("check", "sm"),
-        h("span", null, t("inbox.filed_as", { uid: item.filed_uid || "", project: item.filed_project_name || item.filed_project || "" })));
+        h("span", null, t("inbox.filed_as", { uid: item.filed_uid || "", project: item.filed_project_name || item.filed_project || "" })),
+        sent ? h("span", { class: failed ? "inbox-delivery warn" : "inbox-delivery" }, sent) : null);
     }
     if (item.status === "rejected") {
       return h("div", { class: "inbox-proposal rejected" }, icon("ban", "sm"), h("span", null, t("inbox.rejected")));
@@ -216,12 +253,32 @@ export function openInbox(ctx, { focus = "" } = {}) {
     if (p.parent) parts.push(h("span", null, " › ", h("code", null, p.parent), p.parent_title ? ` ${p.parent_title}` : ""));
     if (p.line) parts.push(h("span", { class: "pill sm" }, p.line_name || p.line));
     parts.push(h("span", { class: "pill sm" }, t(`type.${p.type}`) || p.type));
-    if (p.agent) parts.push(h("span", { class: "pill sm" }, icon("cpu", "sm"), agentLabel(p.agent)));
+    const sess = proposedSession(p, state.data?.sessions);
+    if (sess) {
+      const detail = sess.gone ? t("inbox.session.gone") : sessionDetail(sess);
+      parts.push(h("span", { class: `pill sm inbox-session ${sess.gone ? "gone" : ""}`.trim(), title: sess.id }, icon("terminal", "sm"),
+        t("inbox.session.to", { title: sess.title }), detail ? h("span", { class: "muted" }, ` (${detail})`) : null));
+    } else if (p.session === "new") {
+      parts.push(h("span", { class: "pill sm inbox-session" }, icon("terminal", "sm"),
+        t("inbox.session.new_with", { provider: providerLabel(p.provider) || t("inbox.session.default_provider") })));
+    } else if (p.agent) {
+      parts.push(h("span", { class: "pill sm" }, icon("cpu", "sm"), agentLabel(p.agent)));
+    }
+    const pct = confidencePercent(p.confidence);
+    const outcome = autoOutcome(p, state.data?.prefs);
+    const threshold = thresholdPercent(state.data?.prefs?.threshold);
+    const marker = {
+      auto: () => t(p.session === "new" ? "inbox.marker.auto_new" : (sess || p.agent ? "inbox.marker.auto_send" : "inbox.marker.auto"), { pct: threshold }),
+      below: () => t("inbox.marker.below", { pct: threshold }),
+      rule: () => t("inbox.marker.rule"),
+    }[outcome];
     return h("div", { class: "inbox-proposal" },
       h("div", { class: "inbox-proposal-main" }, icon("sparkles", "sm"), ...parts),
       h("div", { class: "inbox-proposal-why muted" },
-        h("span", { class: `pill sm conf-${level}` }, t(`inbox.conf.${level}`)),
-        p.by === "heuristic" ? h("span", null, t("inbox.by_heuristic")) : null,
+        h("span", { class: `pill sm conf-${level}`, title: t("inbox.conf.title") },
+          pct === null ? t(`inbox.conf.${level}`) : t("inbox.conf.with_pct", { level: t(`inbox.conf.${level}`), pct })),
+        marker ? h("span", { class: `inbox-marker ${outcome}` }, marker()) : null,
+        p.by === "heuristic" && outcome !== "rule" ? h("span", null, t("inbox.by_heuristic")) : null,
         p.reason ? h("span", null, p.reason) : null));
   }
 
@@ -237,16 +294,38 @@ export function openInbox(ctx, { focus = "" } = {}) {
     const agents = state.data?.agents || [];
     const agent = h("select", { class: "select" }, option("", t("inbox.agent.none"), !d.agent),
       ...agents.map((a) => option(a.value, a.value === "mine" ? t("inbox.agent.mine") : a.label, a.value === d.agent)));
+    const session = h("select", { class: "select", "data-field": "session" });
+    const providers = state.data?.providers || [];
+    const provider = h("select", { class: "select", "data-field": "provider" },
+      ...providers.map((id) => option(id, providerLabel(id), id === (d.provider || providers[0]))));
+    const providerField = h("div", { class: "field" }, h("label", null, t("inbox.edit.provider")), provider);
+    const fillSessions = (keep) => {
+      const pid = project.value;
+      const list = sessionsFor(state.data?.sessions, pid);
+      const canLaunch = !!projects.find((p) => p.id === pid)?.can_launch;
+      const want = list.some((s) => s.id === keep) || (keep === "new" && canLaunch) ? keep : "";
+      clear(session);
+      session.append(option("", t("inbox.session.none"), !want),
+        ...list.map((s) => option(s.id, `${s.title || s.id} (${sessionDetail(s)})`, s.id === want)));
+      if (canLaunch) session.append(option("new", t("inbox.session.new"), want === "new"));
+      session.value = want;
+      providerField.hidden = session.value !== "new" || !providers.length;
+    };
+    fillSessions(d.session);
+    project.addEventListener("change", () => fillSessions(session.value));
+    session.addEventListener("change", () => { providerField.hidden = session.value !== "new" || !providers.length; });
     const field = (label, el) => h("div", { class: "field" }, h("label", null, label), el);
     return h("div", { class: "inbox-edit" },
       h("div", { class: "inbox-edit-grid" },
         field(t("inbox.edit.project"), project), field(t("inbox.edit.type"), type),
         field(t("inbox.edit.parent"), parent), field(t("inbox.edit.line"), line),
-        field(t("inbox.edit.title"), title), field(t("inbox.edit.agent"), agent)),
+        field(t("inbox.edit.title"), title), field(t("inbox.edit.session"), session), providerField,
+        field(t("inbox.edit.agent"), agent)),
       h("div", { class: "inbox-edit-actions" },
         h("button", { class: "btn ghost sm", type: "button", onclick: () => { state.editing = ""; renderList(); } }, t("action.cancel")),
         h("button", { class: "btn primary sm", type: "button", onclick: () => accept(item, acceptBody(item, {
           project: project.value, parent: parent.value, line: line.value, type: type.value, title: title.value, agent: agent.value,
+          session: session.value, provider: session.value === "new" ? provider.value : d.provider,
         })) }, icon("check", "sm"), t("inbox.edit.accept"))));
   }
 
@@ -280,7 +359,9 @@ export function openInbox(ctx, { focus = "" } = {}) {
   async function accept(item, body) {
     try {
       const data = await api.inboxItem(item.id, "accept", body);
-      toast(t("inbox.accepted", { uid: data.unit?.uid || "", project: projectName(data.unit?.project) }), "ok");
+      const sent = deliveryText(data.unit?.delivery);
+      const bad = ["failed", "skipped"].includes(data.unit?.delivery?.status);
+      toast(t("inbox.accepted", { uid: data.unit?.uid || "", project: projectName(data.unit?.project) }) + (sent ? ` ${sent}` : ""), bad ? "warn" : "ok");
       state.editing = "";
       await load();
     } catch (err) { toast(err.message, "err"); }

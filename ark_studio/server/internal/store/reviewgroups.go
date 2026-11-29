@@ -760,7 +760,7 @@ func (s *Store) groupObject(ctx context.Context, q sqlitedb.Querier, g sqlitedb.
 		d := reviewDiff(m.Str("base_body"), m.Str("body"))
 		newMedia := int64(0)
 		for _, mid := range mediaIDs[m.Int("unit_id")] {
-			if mid > m.Int("base_media") {
+			if mid > roundMediaFrom(m.Str("base_kind"), m.Int("base_media")) {
 				newMedia++
 			}
 		}
@@ -778,7 +778,7 @@ func (s *Store) groupObject(ctx context.Context, q sqlitedb.Querier, g sqlitedb.
 		media := pv[m.Int("unit_id")].media
 		for _, x := range media {
 			if o, ok := x.(*pyjson.Object); ok && o.Value("from") == nil {
-				if mid, ok := o.Value("id").(int64); ok && mid > m.Int("base_media") {
+				if mid, ok := o.Value("id").(int64); ok && mid > roundMediaFrom(m.Str("base_kind"), m.Int("base_media")) {
 					o.Set("new", true)
 				}
 			}

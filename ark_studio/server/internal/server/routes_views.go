@@ -20,7 +20,6 @@ import (
 
 // viewsPorted are the contract routes this file answers (router.go registers them).
 var viewsPorted = []PortedRoute{
-	{"exact:/api/agent/token", "GET,HEAD"},
 	{"exact:/api/agent/v1/context", "GET,HEAD"},
 	{"exact:/api/agent/v1/export", "GET,HEAD"},
 	{"exact:/api/agent/v1/insights", "GET,HEAD"},
@@ -252,14 +251,6 @@ func (c *reqCtx) apiGetViews() (bool, error) {
 			c.ok(pyjson.NewObject("insights", items))
 		}
 		return true, err
-	case "/api/agent/token":
-		if c.app.Auth != nil {
-			if _, err := c.require("admin"); err != nil {
-				return true, err
-			}
-		}
-		c.ok(pyjson.NewObject("token", c.app.AgentToken()))
-		return true, nil
 	case "/api/skills":
 		c.okEncoded([]byte(staticJSON["skills_catalog"]))
 		return true, nil

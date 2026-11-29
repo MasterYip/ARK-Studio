@@ -1,5 +1,5 @@
 // Run: node --experimental-vm-modules --test tests/js/setup_health.test.mjs
-// Settings › Overview: the ARK health check (GET /api/setup/status) rows,
+// Settings › Server: the ARK health check (GET /api/setup/status) rows,
 // their i18n keys in both languages, the summary, and the Copy of the
 // "ARK & dependency config" prompt.
 import assert from "node:assert/strict";
@@ -46,7 +46,10 @@ test("rows: tone, i18n keys, server text for unknown checks", () => {
   assert.equal(by["cli.codex"].tone, "ok");
   assert.equal(by["cli.codex"].fixKey, "");
   assert.equal(by["tool.ffmpeg"].fixKey, "setup.health.fix.tool");
-  assert.equal(by.network.fixKey, "setup.health.fix.network");
+  // The proxy is set in the app window on a desktop, in the service on a server.
+  assert.equal(by.network.fixKey, "setup.health.fix.network_local");
+  assert.equal(M.healthRows({ ...STATUS, mode: "server" }).find((r) => r.id === "network").fixKey,
+    "setup.health.fix.network_server");
   assert.equal(by.project_setup.fixKey, "setup.health.fix.project_proposed");
   assert.equal(by.future_check.fixKey, "");
   assert.equal(by.future_check.fix, "Server fix text");
@@ -96,10 +99,27 @@ test("the card checks, refreshes and copies the ARK & dependency config prompt",
   assert.match(home, /if \(offerArkConfig\(arkStatus\)\) cards\.appendChild\(card\(arkConfigEntry\(arkStatus\.mode\)\)\)/);
   assert.match(view, /"data-health-copy": ""/);
   assert.match(view, /"data-health-refresh": "", onclick: \(\) => load\(true\)/);
+  // Settings › Server › ARK & dependencies, for operators only; the card
+  // leaves out the person's key and the project's setup.
   const settings = await read("js/views/settings.js");
-  assert.match(settings, /aboutOverviewCard\(\(\) => jump\("about"\)\),\n\s*setupHealthCard\(ctx\),/);
+  assert.match(settings, /health: operator\(\[h\("section", \{ class: "panel settings-panel settings-health-panel" \}, setupHealthCard\(ctx\)\)\]\)/);
+  assert.match(view, /render\(serverStatus\(await api\.setupStatus\(refresh\)\)\)/);
   const api = await read("js/api.js");
   assert.match(api, /setupStatus: \(refresh = false\) => request\(`\/api\/setup\/status\$\{refresh \? "\?refresh=1" : ""\}`\)/);
   const sw = await read("sw.js");
   for (const file of ["./js/setup-health-model.js", "./js/views/setup-health.js"]) assert.ok(sw.includes(`"${file}"`), file);
+});
+
+test("Settings › Server checks only the server machine", () => {
+  const server = M.serverStatus(STATUS);
+  assert.deepEqual(server.checks.map((c) => c.id).filter((id) => ["assistant_key", "project_setup"].includes(id)), []);
+  assert.equal(server.checks.length, STATUS.checks.length - 2);
+  assert.ok(!server.not_ready.includes("project_setup") && !server.not_ready.includes("assistant_key"));
+  assert.equal(server.ready, false, "agent_cli is required and failing");
+  const onlyProject = { ready: false, mode: "server", not_ready: ["project_setup"], checks: [
+    { id: "agent_cli", ok: true, level: "required" }, { id: "project_setup", ok: false, level: "required" }] };
+  assert.equal(M.serverStatus(onlyProject).ready, true);
+  assert.equal(M.offerArkConfig(M.serverStatus(onlyProject)), false);
+  assert.equal(M.serverStatus(null), null);
+  assert.deepEqual([...M.NOT_SERVER_CHECKS], ["assistant_key", "project_setup"]);
 });

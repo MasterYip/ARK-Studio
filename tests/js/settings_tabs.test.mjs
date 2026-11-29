@@ -2,99 +2,213 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-  SETTINGS_TABS, DEFAULT_SETTINGS_TAB, GRAPH_SECTION, resolveSettingsTab, settingsTabScope, settingsTarget,
+  SETTINGS_SCOPES, SETTINGS_TABS, DEFAULT_SETTINGS_TAB, GRAPH_SECTION, SECTION_PERMISSION, OVERRIDE_GROUPS,
+  resolveSettingsTab, settingsTabScope, settingsTarget, normalizeSettingsScope, sectionScope, settingsLink,
+  visibleScopes, sectionPermission, visibleSections, tabSections, tabHasViews, sectionView, defaultView,
+  overriddenGroups, searchTerms, matchesSearch,
 } from "../../ark_studio/web/js/settings-tabs.js";
 
-// Section ids used as Settings tab ids before the regrouping, with the scope
-// each lived in.  Every one must still resolve, and keep its scope.
-const LEGACY = {
-  appearance: "project", graph: "project", projectAgents: "project", projectAssistant: "project",
-  setupResources: "project", skills: "project", providers: "project", data: "project",
-  blackbox: "project", mobile: "project", gpu: "project", deleteProject: "project",
-  // Remote access is stored in this browser: it moved to Personal › This browser.
-  remote: "personal",
-  profile: "personal", display: "personal", guidance: "personal", assistant: "personal",
-  personalAgents: "personal", account: "personal", agentAccess: "personal", environment: "personal",
-  // About moved from Personal to the top level, next to the overview.
-  shortcuts: "personal", about: "overview", admin: "admin",
-};
+const ids = (scope) => SETTINGS_TABS.filter((tab) => tab.scope === scope).map((tab) => tab.id);
+const allSections = () => SETTINGS_TABS.flatMap((tab) => [...tab.sections, ...(tab.mine || [])]);
 
-test("settings are grouped into a few tabs per scope", () => {
-  const count = (scope) => SETTINGS_TABS.filter((tab) => tab.scope === scope).length;
-  assert.deepEqual(SETTINGS_TABS.map((tab) => tab.id),
-    ["overview", "app", "about", "appearance", "lines", "schedules", "agents", "data", "trash", "members", "resources", "access", "profile", "display", "personalAI", "plugins", "browser", "storage", "admin"]);
-  assert.equal(count("overview"), 3);
-  assert.equal(count("project"), 9);
-  assert.equal(count("personal"), 5);
-  assert.equal(count("admin"), 2);
-  // Settings opens on the overview; Resources and Access are listed as Advanced.
-  assert.equal(DEFAULT_SETTINGS_TAB, "overview");
-  assert.deepEqual(SETTINGS_TABS.filter((tab) => tab.advanced).map((tab) => tab.id), ["resources", "access"]);
-  const sections = SETTINGS_TABS.flatMap((tab) => tab.sections);
-  assert.equal(new Set(sections).size, sections.length, "each section lives in exactly one tab");
-  // Sections added after the regrouping (no legacy tab id).
-  assert.deepEqual([...sections].sort(), [...Object.keys(LEGACY), "appearanceOverride", "sessionUploads",
-    "overview", "advanced", "infohubSource", "graphOverride", "plugins", "trash",
-    "agentRules", "personalAgentRules", "members", "projectStorage", "app", "markers", "lines", "schedules",
-    "notifications"].sort());
-  // Session alerts (session-notices-panel.js) sit with the profile and account.
-  assert.deepEqual(resolveSettingsTab("notifications"), { tab: "profile", section: "notifications" });
-  // Browser-local settings no longer sit under the Project scope.
-  assert.equal(settingsTabScope(resolveSettingsTab("infohubSource").tab), "personal");
-  assert.equal(resolveSettingsTab("sessionUploads").tab, "access");
-  assert.equal(SETTINGS_TABS.find((tab) => tab.sections.includes(GRAPH_SECTION)).id, "appearance");
+// N-0004: four scopes (Personal, Project, Admin, This device), Common above
+// them and About below.
+test("settings are grouped into four scopes", () => {
+  assert.deepEqual(SETTINGS_SCOPES, ["personal", "project", "admin", "device"]);
+  assert.deepEqual(ids("home"), ["common"]);
+  assert.deepEqual(ids("personal"), ["profile", "display", "graphs", "notifications", "input", "plugins", "tokens", "mobile"]);
+  assert.deepEqual(ids("project"), ["lines", "schedules", "agents", "data", "trash", "members", "resources"]);
+  assert.deepEqual(ids("admin"), ["admin", "storage", "health", "providers", "gpu", "tunnel"]);
+  assert.deepEqual(ids("device"), ["app", "browser"]);
+  assert.deepEqual(ids("about"), ["about"]);
+  assert.equal(DEFAULT_SETTINGS_TAB, "common");
+  for (const tab of SETTINGS_TABS) {
+    assert.ok([...SETTINGS_SCOPES, "home", "about"].includes(tab.scope), tab.id);
+  }
+  const sections = allSections();
+  assert.equal(new Set(sections).size, sections.length, "each setting is defined in exactly one place");
+  assert.equal(SETTINGS_TABS.find((tab) => tab.sections.includes(GRAPH_SECTION)).id, "graphs");
   assert.equal(SETTINGS_TABS.find((tab) => tab.id === "data").sections.at(-1), "deleteProject");
-  // The recycle bin is its own project tab.
-  assert.deepEqual(resolveSettingsTab("trash"), { tab: "trash", section: "" });
-  assert.equal(settingsTabScope("trash"), "project");
-  // Members and invite links (project admins) are their own project tab.
-  assert.deepEqual(resolveSettingsTab("members"), { tab: "members", section: "" });
-  assert.equal(settingsTabScope("members"), "project");
 });
 
-test("every old settings id maps to its new tab, keeps its scope and names the section to reveal", () => {
-  const expected = {
-    appearance: ["appearance", ""], graph: ["appearance", "graph"],
-    projectAgents: ["agents", ""], projectAssistant: ["agents", "projectAssistant"],
-    providers: ["agents", "providers"], skills: ["agents", "skills"],
-    setupResources: ["resources", ""], gpu: ["resources", "gpu"], remote: ["browser", "remote"],
-    mobile: ["access", ""], data: ["data", ""], blackbox: ["data", "blackbox"],
-    deleteProject: ["data", "deleteProject"], profile: ["profile", ""], account: ["profile", "account"],
-    environment: ["profile", "environment"], display: ["display", ""], shortcuts: ["display", "shortcuts"],
-    guidance: ["display", "guidance"], assistant: ["personalAI", ""],
-    personalAgents: ["personalAI", "personalAgents"], agentAccess: ["personalAI", "agentAccess"],
-    about: ["about", ""], admin: ["admin", ""],
+test("each setting sits in the scope it applies to", () => {
+  const where = {
+    common: "home", about: "about",
+    // Personal: the account on this server.
+    profile: "personal", account: "personal", environment: "personal", display: "personal", homeFilter: "personal",
+    uiTheme: "personal", graph: "personal", notifications: "personal", othersReviews: "personal", agentAccess: "personal",
+    mobile: "personal", shortcuts: "personal", guidance: "personal", experimental: "personal", plugins: "personal",
+    // Project, including the "Just me" view of shared settings.
+    markers: "project", lines: "project", schedules: "project", projectAgents: "project",
+    agentRules: "project", projectAssistant: "project", skills: "project", worktrees: "project",
+    assistant: "project", personalAgents: "project", personalAgentRules: "project",
+    data: "project", sessionUploads: "project", blackbox: "project", deleteProject: "project",
+    trash: "project", members: "project", setupResources: "project",
+    // Admin: organization and server.
+    admin: "admin", inviteSignup: "admin", projectStorage: "admin", health: "admin", serverEnv: "admin",
+    globalAssistant: "admin", providers: "admin", gpu: "admin", tunnel: "admin",
+    // This device.
+    app: "device", notifyPermission: "device", cache: "device", remote: "device",
   };
-  for (const [id, scope] of Object.entries(LEGACY)) {
-    const [tab, section] = expected[id];
-    assert.deepEqual(resolveSettingsTab(id), { tab, section }, id);
-    assert.equal(settingsTabScope(tab), scope, `${id} keeps the ${scope} scope`);
+  for (const [section, scope] of Object.entries(where)) assert.equal(sectionScope(section), scope, section);
+  assert.deepEqual(Object.keys(where).sort(), allSections().sort());
+});
+
+test("only Agents & AI has a Just me view, and it is shown on the project page", () => {
+  assert.deepEqual(SETTINGS_TABS.filter((tab) => tab.mine).map((tab) => tab.id), ["agents"]);
+  assert.ok(tabHasViews("agents"));
+  assert.ok(!tabHasViews("graphs"));
+  assert.ok(!tabHasViews("display"));
+  assert.ok(!tabHasViews("nope"));
+  assert.deepEqual(tabSections("agents"),
+    ["projectAgents", "agentRules", "projectAssistant", "skills", "worktrees", "assistant", "personalAgents", "personalAgentRules"]);
+  assert.deepEqual(tabSections("nope"), []);
+  for (const id of ["assistant", "personalAgents", "personalAgentRules"]) assert.equal(sectionView(id), "mine", id);
+  for (const id of ["uiTheme", "graph", "projectAgents", "display", "appearanceOverride", "nope", ""]) {
+    assert.equal(sectionView(id), "project", id);
+  }
+  // No personal page repeats a project setting.
+  const personal = SETTINGS_TABS.filter((tab) => tab.scope === "personal").flatMap((tab) => tab.sections);
+  for (const id of ["appearanceOverride", "graphOverride", "assistant", "personalAgents", "personalAgentRules"]) {
+    assert.ok(!personal.includes(id), id);
+  }
+  assert.deepEqual(OVERRIDE_GROUPS, ["palette", "graph", "arrows", "graph_display"]);
+});
+
+test("people who cannot change the project start on their own values", () => {
+  assert.equal(defaultView({ project_permission: "admin" }), "project");
+  assert.equal(defaultView({ project_permission: "write" }), "mine");
+  assert.equal(defaultView({ project_permission: "read" }), "mine");
+  assert.equal(defaultView({}), "mine");
+  assert.equal(defaultView({ local: true }), "project");
+  assert.equal(defaultView(null), "project");
+});
+
+test("which appearance groups a person set for themselves", () => {
+  assert.deepEqual(overriddenGroups(null), []);
+  assert.deepEqual(overriddenGroups({}), []);
+  assert.deepEqual(overriddenGroups({ palette: { enabled: true }, graph: null, graph_display: {} }), ["palette"]);
+  assert.deepEqual(overriddenGroups({ graph_display: { mind: { x: 1 } }, arrows: { head: "open" }, graph: { gravity: 1 } }),
+    ["graph", "arrows", "graph_display"]);
+  assert.deepEqual(overriddenGroups({ palette: "x", other: { a: 1 } }), []);
+});
+
+test("old settings links and remembered tabs open the new places", () => {
+  // Ids from T-0185 and before -> [tab, section, view, scope].
+  const old = {
+    overview: ["common", "", "", "home"], about: ["about", "", "", "about"], app: ["app", "", "", "device"],
+    // Project › Appearance is gone: the palette is the interface theme and
+    // graphs are personal; node markers sit with lines of work.
+    appearance: ["display", "uiTheme", "", "personal"], graph: ["graphs", "", "", "personal"],
+    markers: ["lines", "markers", "", "project"], lines: ["lines", "", "", "project"],
+    schedules: ["schedules", "", "", "project"], agents: ["agents", "", "", "project"],
+    projectAgents: ["agents", "", "", "project"], agentRules: ["agents", "agentRules", "", "project"],
+    projectAssistant: ["agents", "projectAssistant", "", "project"], skills: ["agents", "skills", "", "project"],
+    data: ["data", "", "", "project"], blackbox: ["data", "blackbox", "", "project"],
+    deleteProject: ["data", "deleteProject", "", "project"], trash: ["trash", "", "", "project"],
+    members: ["members", "", "", "project"], resources: ["resources", "", "", "project"],
+    setupResources: ["resources", "", "", "project"], sessionUploads: ["data", "sessionUploads", "", "project"],
+    appearanceOverride: ["display", "uiTheme", "", "personal"],
+    graphOverride: ["graphs", "", "", "personal"], myOverrides: ["display", "", "", "personal"],
+    personalAI: ["agents", "", "mine", "project"], assistant: ["agents", "", "mine", "project"],
+    personalAgents: ["agents", "personalAgents", "mine", "project"],
+    personalAgentRules: ["agents", "personalAgentRules", "mine", "project"],
+    // Personal.
+    access: ["mobile", "", "", "personal"], mobile: ["mobile", "", "", "personal"],
+    profile: ["profile", "", "", "personal"], account: ["profile", "account", "", "personal"],
+    environment: ["profile", "environment", "", "personal"],
+    notifications: ["notifications", "", "", "personal"], display: ["display", "", "", "personal"],
+    agentAccess: ["tokens", "", "", "personal"], browserTheme: ["display", "", "", "personal"],
+    // Admin (Organization and Server before).
+    admin: ["admin", "", "", "admin"], storage: ["storage", "", "", "admin"],
+    projectStorage: ["storage", "", "", "admin"], health: ["health", "", "", "admin"],
+    serverEnv: ["health", "serverEnv", "", "admin"], providers: ["providers", "", "", "admin"],
+    gpu: ["gpu", "", "", "admin"], tunnel: ["tunnel", "", "", "admin"],
+    serverAssistant: ["health", "globalAssistant", "", "admin"], globalAssistant: ["health", "globalAssistant", "", "admin"],
+    // This device.
+    shortcuts: ["input", "", "", "personal"], guidance: ["input", "guidance", "", "personal"],
+    advanced: ["input", "experimental", "", "personal"], experimental: ["input", "experimental", "", "personal"],
+    plugins: ["plugins", "", "", "personal"],
+    browser: ["browser", "", "", "device"],
+    remote: ["browser", "remote", "", "device"],
+  };
+  for (const [id, [tab, section, view, scope]] of Object.entries(old)) {
+    assert.deepEqual(settingsTarget(id), { tab, section, view, scope }, id);
+  }
+  for (const id of ["", null, undefined, "nope", "constructor", "__proto__", "hasOwnProperty"]) {
+    assert.equal(resolveSettingsTab(id), null, String(id));
+  }
+  for (const tab of SETTINGS_TABS) assert.equal(resolveSettingsTab(tab.id).tab, tab.id);
+  assert.equal(settingsTabScope("nope"), "");
+});
+
+test("remembered and linked scopes: Organization and Server are now Admin", () => {
+  for (const scope of SETTINGS_SCOPES) assert.equal(normalizeSettingsScope(scope), scope);
+  assert.equal(normalizeSettingsScope("org"), "admin");
+  assert.equal(normalizeSettingsScope("server"), "admin");
+  assert.equal(normalizeSettingsScope("admin"), "admin");
+  assert.equal(normalizeSettingsScope("overview"), "personal");
+  for (const bad of ["", null, "nope", "__proto__", "constructor", "home", "about"]) {
+    assert.equal(normalizeSettingsScope(bad), "", String(bad));
   }
 });
 
-test("new tab ids resolve to themselves and unknown ids are rejected", () => {
-  for (const tab of SETTINGS_TABS) assert.equal(resolveSettingsTab(tab.id).tab, tab.id);
-  assert.deepEqual(resolveSettingsTab("agents"), { tab: "agents", section: "" });
-  assert.deepEqual(resolveSettingsTab("personalAI"), { tab: "personalAI", section: "" });
-  // "resources" was the merged Resources & access tab; it keeps naming Resources.
-  assert.deepEqual(resolveSettingsTab("resources"), { tab: "resources", section: "" });
-  assert.deepEqual(resolveSettingsTab("access"), { tab: "access", section: "" });
-  assert.deepEqual(resolveSettingsTab("appearanceOverride"), { tab: "display", section: "appearanceOverride" });
-  // T-0036: graph settings by graph type; personal overrides sit next to
-  // the personal palette, and the old browser-only place keeps a pointer.
-  assert.deepEqual(resolveSettingsTab("graphOverride"), { tab: "display", section: "graphOverride" });
-  assert.deepEqual(resolveSettingsTab("graph"), { tab: "appearance", section: "graph" });
-  for (const id of ["", null, undefined, "nope", "constructor", "__proto__"]) assert.equal(resolveSettingsTab(id), null);
+test("settings links: ?settings=, ?scope= and #/settings/<id>", () => {
+  assert.deepEqual(settingsLink("", "#/settings/gpu"), { id: "gpu", scope: "" });
+  assert.deepEqual(settingsLink("", "#/settings/mobile?x=1"), { id: "mobile", scope: "" });
+  assert.deepEqual(settingsLink("", "#/settings?settings=access&scope=org"), { id: "access", scope: "admin" });
+  assert.deepEqual(settingsLink("?settings=remote", "#/settings"), { id: "remote", scope: "" });
+  assert.deepEqual(settingsLink("?scope=server", "#/settings"), { id: "", scope: "admin" });
+  assert.deepEqual(settingsLink("", "#/settings/%E0%A4%A"), { id: "", scope: "" });
+  assert.deepEqual(settingsLink("", "#/home"), { id: "", scope: "" });
+  assert.deepEqual(settingsLink(undefined, undefined), { id: "", scope: "" });
+  assert.deepEqual(settingsTarget(settingsLink("", "#/settings/personalAgents").id),
+    { tab: "agents", section: "personalAgents", view: "mine", scope: "project" });
 });
 
-test("About is a top-level page next to the overview; old links and remembered tabs open it there", () => {
-  assert.deepEqual(SETTINGS_TABS.filter((tab) => tab.scope === "overview").map((tab) => tab.id), ["overview", "app", "about"]);
-  // App: the desktop app's own settings (the view drops it outside the app).
-  assert.deepEqual(settingsTarget("app"), { tab: "app", section: "", scope: "overview" });
-  assert.equal(SETTINGS_TABS.some((tab) => tab.scope === "personal" && tab.sections.includes("about")), false);
-  // ?settings=about and a remembered ark.settingsTab "about" (from Personal).
-  assert.deepEqual(resolveSettingsTab("about"), { tab: "about", section: "" });
-  assert.deepEqual(settingsTarget("about"), { tab: "about", section: "", scope: "overview" });
-  assert.deepEqual(settingsTarget("shortcuts"), { tab: "display", section: "shortcuts", scope: "personal" });
-  assert.equal(settingsTarget("nope"), null);
+test("which scopes a session sees", () => {
+  assert.deepEqual(visibleScopes({ hasProject: true, orgAdmin: false }), ["personal", "project", "device"]);
+  assert.deepEqual(visibleScopes({ hasProject: false, orgAdmin: false }), ["personal", "device"]);
+  assert.deepEqual(visibleScopes({ hasProject: true, orgAdmin: true }), SETTINGS_SCOPES);
+  assert.deepEqual(visibleScopes({ hasProject: false, orgAdmin: true }), ["personal", "admin", "device"]);
+});
+
+test("project settings a person cannot change are hidden", () => {
+  assert.equal(SECTION_PERMISSION.lines, "write");
+  assert.equal(SECTION_PERMISSION.trash, "write");
+  for (const id of ["markers", "schedules", "projectAgents", "agentRules",
+    "projectAssistant", "sessionUploads", "blackbox", "deleteProject", "members"]) {
+    assert.equal(SECTION_PERMISSION[id], "admin", id);
+  }
+  for (const id of ["setupResources", "data", "skills", "assistant", "personalAgents", "appearanceOverride"]) {
+    assert.equal(SECTION_PERMISSION[id], undefined, id);
+  }
+  for (const id of Object.keys(SECTION_PERMISSION)) assert.equal(sectionScope(id), "project", id);
+  const writer = { project_permission: "write" };
+  assert.deepEqual(sectionPermission("lines", writer), { need: "write", ok: true });
+  assert.deepEqual(sectionPermission("markers", writer), { need: "admin", ok: false });
+  assert.deepEqual(sectionPermission("trash", { project_permission: "read" }), { need: "write", ok: false });
+  assert.equal(sectionPermission("data", writer), null);
+  assert.equal(sectionPermission("markers", { local: true }), null);
+  assert.equal(sectionPermission("markers", null), null);
+  // Settings a person cannot change are not shown at all.
+  const all = ["lines", "markers", "trash", "schedules", "projectAgents", "skills", "data", "members"];
+  assert.deepEqual(visibleSections(all, { project_permission: "read" }), ["skills", "data"]);
+  assert.deepEqual(visibleSections(all, writer), ["lines", "trash", "skills", "data"]);
+  assert.deepEqual(visibleSections(all, { project_permission: "admin" }), all);
+  assert.deepEqual(visibleSections(all, { local: true }), all);
+  assert.deepEqual(visibleSections(["assistant", "personalAgents", "display"], { project_permission: "read" }),
+    ["assistant", "personalAgents", "display"]);
+  assert.deepEqual(visibleSections(null, writer), []);
+});
+
+test("search matches every term, case-insensitive", () => {
+  assert.deepEqual(searchTerms("  GPU  server "), ["gpu", "server"]);
+  assert.deepEqual(searchTerms(""), []);
+  assert.deepEqual(searchTerms(null), []);
+  assert.ok(matchesSearch("GPU servers this server can use", searchTerms("gpu SERVER")));
+  assert.ok(!matchesSearch("GPU servers", searchTerms("gpu tunnel")));
+  assert.ok(matchesSearch("项目 外观 配色方案", searchTerms("配色")));
+  assert.ok(matchesSearch("anything", []));
+  assert.ok(!matchesSearch(null, ["x"]));
 });

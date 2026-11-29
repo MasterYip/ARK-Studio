@@ -132,3 +132,24 @@ export function estimateTokens(text) {
   const cjk = (s.match(/[　-鿿＀-￯]/g) || []).length;
   return Math.ceil((s.length - cjk) / 4 + cjk);
 }
+
+/**
+ * What a composed rule text contains, for the collapsed summary: numbered
+ * rule ids grouped by their letter ("C1".."C12" -> {prefix: "C", from: 1,
+ * to: 12, count: 12}) in order of appearance, plus the number of lines.
+ */
+export function ruleOutline(lines) {
+  const groups = new Map();
+  for (const line of lines || []) {
+    const match = /^\s*([A-Z])(\d{1,3})[.:：、)\s]/.exec(String(line));
+    if (!match) continue;
+    const [, prefix, digits] = match;
+    const n = Number(digits);
+    const group = groups.get(prefix) || { prefix, from: n, to: n, count: 0 };
+    group.from = Math.min(group.from, n);
+    group.to = Math.max(group.to, n);
+    group.count += 1;
+    groups.set(prefix, group);
+  }
+  return { groups: [...groups.values()], lines: (lines || []).length };
+}

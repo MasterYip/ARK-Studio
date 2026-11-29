@@ -23,3 +23,9 @@ test("session preview: clamped only while folded, end visible", () => {
 test("docked session pane has no height grip", () => {
   assert.match(ws, /const resizer = docked \? null :/);
 });
+
+test("continuing a finished session clears its answer box", () => {
+  const m = src.match(/const next = input\(t\("mb\.continue_placeholder"\)\);[^]*?onDone\(m\);/);
+  assert.ok(m, "continue block");
+  assert.match(m[0], /sent\(\);/);
+});

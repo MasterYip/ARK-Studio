@@ -3,8 +3,8 @@ package server
 // Session nudges (Go only, T-0053): wiring of internal/sessionnudge.  A
 // session ARK launched that is idle gets one input turn listing people's
 // replies in ARK since its last look.  People's replies always reach the
-// sessions ARK launched (T-0109): settings.sessions.nudge_idle is still
-// accepted from older clients but no longer read.
+// sessions ARK launched (T-0109); settings.sessions.nudge_idle is accepted
+// from older clients and dropped (D-0055).
 
 import (
 	"context"

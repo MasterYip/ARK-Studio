@@ -13,7 +13,26 @@ pub const UPDATE_CHECK_INTERVAL: u64 = 12 * 60 * 60;
 
 /// Version of the `desktop.json` layout. 2: no connection chooser; the app
 /// always starts the local server and the remote servers are a saved list.
+/// Version 1 files still load: their chooser fields (`mode`, `remoteUrl`,
+/// `autoConnect`, `closeToTrayChosen`) are ignored as unknown fields.
 pub const SETTINGS_VERSION: u32 = 2;
+
+/// Page zoom levels of Ctrl+= / Ctrl+- (as in the browsers).
+pub const ZOOM_LEVELS: &[f64] = &[0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0];
+
+/// The page zoom after `op`: "in" / "out" (the next level), "reset" (100 %),
+/// anything else the current level (kept within the levels' range).
+pub fn zoom_step(current: f64, op: &str) -> f64 {
+    let first = ZOOM_LEVELS[0];
+    let last = ZOOM_LEVELS[ZOOM_LEVELS.len() - 1];
+    let current = if current.is_finite() { current.clamp(first, last) } else { 1.0 };
+    match op {
+        "in" => ZOOM_LEVELS.iter().copied().find(|z| *z > current + 0.001).unwrap_or(last),
+        "out" => ZOOM_LEVELS.iter().rev().copied().find(|z| *z < current - 0.001).unwrap_or(first),
+        "reset" => 1.0,
+        _ => current,
+    }
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -33,10 +52,6 @@ pub struct Settings {
     pub local_open_roots: Vec<String>,
     /// Closing a window hides it to the tray instead of quitting (default).
     pub close_to_tray: bool,
-    /// The user set `close_to_tray` in Settings. Files written before the
-    /// default became "on" stored `false` without anyone choosing it, so an
-    /// unchosen value is read as the default.
-    pub close_to_tray_chosen: bool,
     /// Check for updates at start and every 12 hours while running (default on).
     pub auto_update_check: bool,
     /// When the last update check succeeded (Unix seconds; 0: never).
@@ -50,22 +65,26 @@ pub struct Settings {
     pub dismissed_update: String,
     /// Settings › Proxy (proxy.rs): system (default), direct or custom.
     pub proxy: crate::proxy::ProxyConfig,
-    /// Linux: render the windows on the CPU (webkit.rs; for GPUs that show
-    /// blank windows with acceleration on). Default off.
+    /// Linux: Settings › Window › Hardware acceleration (webkit.rs):
+    /// "auto" (default; also empty), "on" or "off".
+    pub webkit_accel: String,
+    /// Linux: the watchdog saw the main window stop drawing and turned
+    /// acceleration off for Auto (webkit.rs). Cleared when the person picks
+    /// a mode in Settings.
+    pub webkit_fallback: bool,
+    /// Linux: the main window's WebGL ran on a software renderer (llvmpipe):
+    /// Auto renders on the CPU (webkit.rs). Cleared with `webkit_fallback`.
+    pub webkit_soft_gl: bool,
+    /// 2.1.10's "Turn off hardware acceleration" switch: read to migrate to
+    /// `webkit_accel` "off", never written.
+    #[serde(skip_serializing)]
     pub webkit_software: bool,
+    /// Page zoom per window label ("main", "settings"); missing: 100 %.
+    /// Ctrl+= / Ctrl+- / Ctrl+0 and Ctrl+wheel (shell.js, `page_zoom`).
+    pub page_zoom: std::collections::BTreeMap<String, f64>,
     /// Not stored: there was no `desktop.json` (a fresh install).
     #[serde(skip)]
     pub fresh: bool,
-    /// Version 1 (connection chooser): "local" / "remote" / "". Read for the
-    /// migration only, never written.
-    #[serde(skip_serializing)]
-    pub mode: String,
-    /// Version 1: the last remote address. Read for the migration only.
-    #[serde(skip_serializing)]
-    pub remote_url: String,
-    /// Version 1: "open this choice automatically". Read for the migration only.
-    #[serde(skip_serializing)]
-    pub auto_connect: bool,
 }
 
 impl Default for Settings {
@@ -79,18 +98,18 @@ impl Default for Settings {
             remote_history: Vec::new(),
             local_open_roots: Vec::new(),
             close_to_tray: true,
-            close_to_tray_chosen: false,
             auto_update_check: true,
             last_update_check: 0,
             last_seen_version: String::new(),
             notified_update: String::new(),
             dismissed_update: String::new(),
             proxy: crate::proxy::ProxyConfig::default(),
+            webkit_accel: String::new(),
+            webkit_fallback: false,
+            webkit_soft_gl: false,
             webkit_software: false,
+            page_zoom: std::collections::BTreeMap::new(),
             fresh: false,
-            mode: String::new(),
-            remote_url: String::new(),
-            auto_connect: false,
         }
     }
 }
@@ -108,28 +127,20 @@ impl Settings {
             })
     }
 
-    /// Parses `desktop.json`; an unchosen close-to-tray falls back to on,
-    /// and an older file is migrated (`migrate`).
+    /// Parses `desktop.json` (`migrate` brings an older file up to date).
     pub fn parse(raw: &[u8]) -> Option<Settings> {
         let mut s: Settings = serde_json::from_slice(raw).ok()?;
-        if !s.close_to_tray_chosen {
-            s.close_to_tray = true;
-        }
         s.migrate();
         Some(s)
     }
 
-    /// Version 1 to 2: the chooser's last remote address joins the saved
-    /// servers (first, as the most recent); "mode" and "open automatically"
-    /// are dropped (the app always opens the local Home). Saved addresses
-    /// are normalized and de-duplicated; unusable ones are dropped.
+    /// Brings a file up to `SETTINGS_VERSION`. A version 1 file was written
+    /// while close-to-tray still defaulted to off, so its stored value is
+    /// read as the new default (on). Saved addresses are normalized and
+    /// de-duplicated; unusable ones are dropped.
     pub fn migrate(&mut self) {
         if self.settings_version < 2 {
-            let last = self.remote_url.trim().to_string();
-            if !last.is_empty() {
-                self.remote_history.retain(|u| u.trim() != last);
-                self.remote_history.insert(0, last);
-            }
+            self.close_to_tray = true;
         }
         let mut seen = Vec::new();
         for raw in std::mem::take(&mut self.remote_history) {
@@ -142,9 +153,10 @@ impl Settings {
         }
         seen.truncate(HISTORY_MAX);
         self.remote_history = seen;
-        self.mode.clear();
-        self.remote_url.clear();
-        self.auto_connect = false;
+        if self.webkit_software && self.webkit_accel.trim().is_empty() {
+            self.webkit_accel = "off".into();
+        }
+        self.webkit_software = false;
         self.settings_version = SETTINGS_VERSION;
     }
 
@@ -155,6 +167,11 @@ impl Settings {
         let body = serde_json::to_vec_pretty(self).map_err(|e| e.to_string())?;
         std::fs::write(&tmp, body).map_err(|e| e.to_string())?;
         std::fs::rename(&tmp, &file).map_err(|e| e.to_string())
+    }
+
+    /// What earlier runs learned about rendering (webkit.rs, Auto).
+    pub fn webkit_learned(&self) -> crate::webkit::Learned {
+        crate::webkit::Learned { fallback: self.webkit_fallback, soft_gl: self.webkit_soft_gl }
     }
 
     pub fn root(&self) -> std::path::PathBuf {
@@ -270,14 +287,18 @@ mod tests {
     }
 
     #[test]
-    fn close_to_tray_defaults_on_unless_chosen() {
+    fn close_to_tray_defaults_on_and_keeps_a_choice() {
         assert!(Settings::default().close_to_tray);
-        // written by an older version: false was the default, not a choice
-        assert!(Settings::parse(br#"{"mode":"local","closeToTray":false}"#).unwrap().close_to_tray);
         assert!(Settings::parse(br#"{}"#).unwrap().close_to_tray);
-        // an explicit choice in the chooser is kept
-        assert!(!Settings::parse(br#"{"closeToTray":false,"closeToTrayChosen":true}"#).unwrap().close_to_tray);
-        assert!(Settings::parse(br#"{"closeToTray":true,"closeToTrayChosen":true}"#).unwrap().close_to_tray);
+        // version 1 files stored false while that was still the default
+        assert!(Settings::parse(br#"{"mode":"local","closeToTray":false}"#).unwrap().close_to_tray);
+        assert!(Settings::parse(br#"{"closeToTray":false,"closeToTrayChosen":true}"#).unwrap().close_to_tray);
+        // a version 2 file keeps the value as stored
+        let off = Settings::parse(br#"{"settingsVersion":2,"closeToTray":false,"closeToTrayChosen":false}"#).unwrap();
+        assert!(!off.close_to_tray);
+        assert!(Settings::parse(br#"{"settingsVersion":2,"closeToTray":true}"#).unwrap().close_to_tray);
+        let out = serde_json::to_string(&off).unwrap();
+        assert!(out.contains("\"closeToTray\":false") && !out.contains("closeToTrayChosen"), "{out}");
     }
 
     #[test]
@@ -293,30 +314,30 @@ mod tests {
     }
 
     #[test]
-    fn version_1_files_migrate_to_the_saved_server_list() {
+    fn version_1_files_still_load_and_drop_the_chooser_fields() {
         let raw = br#"{"mode":"remote","remoteUrl":"https://b.example/","remoteHistory":["https://a.example/","https://b.example/"],
             "autoConnect":true,"localRoot":"D:/ark","localPort":18999,"localOpenRoots":["D:/data"],"closeToTray":false,"closeToTrayChosen":true}"#;
         let s = Settings::parse(raw).unwrap();
         assert_eq!(s.settings_version, SETTINGS_VERSION);
-        assert_eq!(s.remote_history, vec!["https://b.example/", "https://a.example/"]);
+        assert_eq!(s.remote_history, vec!["https://a.example/", "https://b.example/"]);
         assert_eq!(s.local_root, "D:/ark");
         assert_eq!(s.local_port, 18999);
         assert_eq!(s.local_open_roots, vec!["D:/data"]);
-        assert!(!s.close_to_tray);
-        assert!(!s.auto_connect && s.mode.is_empty() && s.remote_url.is_empty());
-        // the dropped chooser fields are not written back
+        assert!(s.close_to_tray);
+        // the chooser fields are not written back
         let out = serde_json::to_string(&s).unwrap();
         let top: serde_json::Value = serde_json::from_str(&out).unwrap();
-        assert!(top.get("autoConnect").is_none() && top.get("mode").is_none() && top.get("remoteUrl").is_none());
+        for key in ["autoConnect", "mode", "remoteUrl", "closeToTrayChosen"] {
+            assert!(top.get(key).is_none(), "{key} in {out}");
+        }
         assert!(out.contains("\"settingsVersion\":2"));
     }
 
     #[test]
-    fn migration_normalizes_and_dedupes_saved_servers() {
-        let raw = br#"{"remoteUrl":"ark.example.com","remoteHistory":["https://ark.example.com/","javascript:x","http://h:1/a"]}"#;
+    fn saved_servers_are_normalized_and_deduped() {
+        let raw = br#"{"remoteUrl":"ark.example.com","remoteHistory":["https://ark.example.com/","javascript:x","http://h:1/a","ark.example.com"]}"#;
         let s = Settings::parse(raw).unwrap();
         assert_eq!(s.remote_history, vec!["https://ark.example.com/", "http://h:1/a/"]);
-        // a version 2 file keeps its order and ignores a stray remoteUrl
         let s = Settings::parse(br#"{"settingsVersion":2,"remoteUrl":"https://x/","remoteHistory":["https://y/"]}"#).unwrap();
         assert_eq!(s.remote_history, vec!["https://y/"]);
         // a fresh install has nothing to migrate
@@ -377,11 +398,35 @@ mod tests {
     }
 
     #[test]
-    fn webkit_software_defaults_off_and_round_trips() {
+    fn webkit_accel_defaults_to_auto_and_migrates_the_old_switch() {
         let s = Settings::parse(br#"{"settingsVersion":2}"#).unwrap();
-        assert!(!s.webkit_software);
-        let on = Settings::parse(br#"{"settingsVersion":2,"webkitSoftware":true}"#).unwrap();
-        assert!(on.webkit_software);
-        assert!(serde_json::to_string(&on).unwrap().contains("\"webkitSoftware\":true"));
+        assert_eq!(s.webkit_accel, "");
+        assert!(!s.webkit_fallback);
+        // 2.1.10's "turn off hardware acceleration" becomes "off".
+        let old = Settings::parse(br#"{"settingsVersion":2,"webkitSoftware":true}"#).unwrap();
+        assert_eq!(old.webkit_accel, "off");
+        let out = serde_json::to_string(&old).unwrap();
+        assert!(out.contains("\"webkitAccel\":\"off\"") && !out.contains("webkitSoftware"));
+        // A mode chosen since then is kept.
+        let chosen = Settings::parse(br#"{"settingsVersion":2,"webkitSoftware":true,"webkitAccel":"on"}"#).unwrap();
+        assert_eq!(chosen.webkit_accel, "on");
+        let fell = Settings::parse(br#"{"settingsVersion":2,"webkitFallback":true}"#).unwrap();
+        assert!(fell.webkit_fallback);
+    }
+
+    #[test]
+    fn page_zoom_steps() {
+        assert_eq!(zoom_step(1.0, "in"), 1.1);
+        assert_eq!(zoom_step(1.0, "out"), 0.9);
+        assert_eq!(zoom_step(1.25, "reset"), 1.0);
+        assert_eq!(zoom_step(3.0, "in"), 3.0);
+        assert_eq!(zoom_step(0.5, "out"), 0.5);
+        assert_eq!(zoom_step(1.2, "in"), 1.25);
+        assert_eq!(zoom_step(1.2, "out"), 1.1);
+        assert_eq!(zoom_step(f64::NAN, "apply"), 1.0);
+        assert_eq!(zoom_step(9.0, "apply"), 3.0);
+        let s = Settings::parse(br#"{"settingsVersion":2,"pageZoom":{"main":1.25}}"#).unwrap();
+        assert_eq!(s.page_zoom.get("main"), Some(&1.25));
+        assert!(Settings::parse(b"{}").unwrap().page_zoom.is_empty());
     }
 }

@@ -1,74 +1,254 @@
-// Settings navigation model: which sections each Settings tab stacks, and how
-// the section ids used before the regrouping (deep links ?settings=<id>,
-// localStorage ark.settingsTab, guidance steps) resolve to a tab + section.
-// Pure data so tests can check it without a DOM.
+// Settings navigation model: the four scopes (where a setting applies and who
+// may change it), the categories of each and their sections, which settings
+// have a "Just me" layer, and how ids used before (deep links
+// ?settings=<id> or #/settings/<id>, localStorage ark.settingsTab /
+// ark.settingsScope) resolve to a category, section and view.  Pure data so
+// tests can check it without a DOM.
+//
+//   personal — your account on this server (every device you sign in on);
+//   project  — the open project, shared with everyone who has access;
+//   admin    — the organization and the machine ARK runs on (org admins,
+//              everyone in local mode);
+//   device   — this browser, or the desktop app on this computer.
+// Two entries are not scopes: "common" (the few things people look for
+// first, the landing page) above the four, and About ARK Studio below them.
+export const SETTINGS_SCOPES = ["personal", "project", "admin", "device"];
 
-// Scopes: "overview" is the first screen (what lives where, plus shortcuts),
-// App (the ARK Studio desktop app's own settings; only inside the app) and
-// About ARK Studio (version, updates, links; it used to sit under Personal:
-// old links and remembered tabs open it here);
-// "project" is shared with every collaborator; "personal" follows your
-// account, except the "browser" tab, which is stored only in this browser.
-// Graph display settings live under Appearance by graph type (T-0036): the
-// project defaults in the "graph" section, a person's overrides in
-// "graphOverride".  Node marker groups (project) are the "markers" section.
-// Tabs marked `advanced` are listed under an "Advanced" heading.
+// Each setting is defined once.  Settings cascade server -> project ->
+// person; only the few that really need more than one layer have one.  A
+// category with `mine` sections has two views: "project" (the project's
+// value, shared) and "mine" (your own value on top of it, for every project
+// on this server).  Graph display settings
+// live under Appearance by graph type (T-0036).  
 export const SETTINGS_TABS = [
-  { id: "overview", scope: "overview", sections: ["overview"] },
-  { id: "app", scope: "overview", sections: ["app"] },
-  { id: "about", scope: "overview", sections: ["about"] },
-  { id: "appearance", scope: "project", sections: ["appearance", "graph", "markers"] },
-  // Lines of work (branch:<name> tags) and scheduled Assistant tasks.
-  { id: "lines", scope: "project", sections: ["lines"] },
+  { id: "common", scope: "home", sections: ["common"] },
+  // Personal
+  { id: "profile", scope: "personal", sections: ["profile", "account", "environment"] },
+  // Appearance and graphs are yours (N-0004 second round): a project's old
+  // palette and graph values only fill in what you have not set.
+  { id: "display", scope: "personal", sections: ["display", "uiTheme", "homeFilter"] },
+  { id: "graphs", scope: "personal", sections: ["graph"] },
+  { id: "notifications", scope: "personal", sections: ["notifications", "othersReviews"] },
+  { id: "input", scope: "personal", sections: ["shortcuts", "guidance", "experimental"] },
+  { id: "plugins", scope: "personal", sections: ["plugins"] },
+  { id: "tokens", scope: "personal", sections: ["agentAccess"] },
+  { id: "mobile", scope: "personal", sections: ["mobile"] },
+  // Project
+  { id: "lines", scope: "project", sections: ["lines", "markers"] },
   { id: "schedules", scope: "project", sections: ["schedules"] },
-  { id: "agents", scope: "project", sections: ["projectAgents", "agentRules", "projectAssistant", "providers", "skills"] },
-  { id: "data", scope: "project", sections: ["data", "blackbox", "deleteProject"] },
+  { id: "agents", scope: "project", sections: ["projectAgents", "agentRules", "projectAssistant", "skills", "worktrees"],
+    mine: ["assistant", "personalAgents", "personalAgentRules"] },
+  { id: "data", scope: "project", sections: ["data", "sessionUploads", "blackbox", "deleteProject"] },
   { id: "trash", scope: "project", sections: ["trash"] },
   { id: "members", scope: "project", sections: ["members"] },
-  { id: "resources", scope: "project", advanced: true, sections: ["setupResources", "gpu"] },
-  { id: "access", scope: "project", advanced: true, sections: ["mobile", "sessionUploads"] },
-  { id: "profile", scope: "personal", sections: ["profile", "account", "notifications", "environment"] },
-  { id: "display", scope: "personal", sections: ["display", "advanced", "appearanceOverride", "graphOverride", "shortcuts", "guidance"] },
-  { id: "personalAI", scope: "personal", sections: ["assistant", "personalAgents", "personalAgentRules", "agentAccess"] },
-  { id: "plugins", scope: "personal", sections: ["plugins"] },
-  { id: "browser", scope: "personal", sections: ["infohubSource", "remote"] },
+  { id: "resources", scope: "project", sections: ["setupResources"] },
+  // Admin: organization, then server
+  { id: "admin", scope: "admin", sections: ["admin", "inviteSignup"] },
   { id: "storage", scope: "admin", sections: ["projectStorage"] },
-  { id: "admin", scope: "admin", sections: ["admin"] },
+  // Server status: the dependency check and the read-only server values.
+  { id: "health", scope: "admin", sections: ["health", "serverEnv", "globalAssistant"] },
+  { id: "providers", scope: "admin", sections: ["providers"] },
+  { id: "gpu", scope: "admin", sections: ["gpu"] },
+  { id: "tunnel", scope: "admin", sections: ["tunnel"] },
+  // This device
+  { id: "app", scope: "device", sections: ["app"] },
+  { id: "browser", scope: "device", sections: ["notifyPermission", "cache", "remote"] },
+  // Below the scopes
+  { id: "about", scope: "about", sections: ["about"] },
 ];
 
-export const DEFAULT_SETTINGS_TAB = "overview";
+export const DEFAULT_SETTINGS_TAB = "common";
 
 // The section that owns the graph Save/Discard/Reset controls.
 export const GRAPH_SECTION = "graph";
 
-const SECTION_TAB = new Map(SETTINGS_TABS.flatMap((tab) => tab.sections.map((section) => [section, tab.id])));
+// Ids that no longer exist, and the id they open now.  "access" held pairing
+// (Personal › Phone) and session uploads; "overview" was the first screen
+// (now Common); T-0185 had "personalAI" (now Project › Agents › Just me),
+// "serverAssistant" (now part of Server status) and "browserTheme" (the
+// theme is a personal setting).
+const LEGACY_IDS = {
+  access: "mobile", setup: "setupResources", overview: DEFAULT_SETTINGS_TAB,
+  personalAI: "assistant", serverAssistant: "globalAssistant", browserTheme: "display",
+  // Project › Appearance is gone: the palette is your interface theme and
+  // graphs are yours (Personal), node markers sit with lines of work.
+  appearance: "uiTheme", appearanceOverride: "uiTheme", graphOverride: "graph", myOverrides: "display",
+  // The "show advanced features" switch is gone; its panel keeps the experiments.
+  advanced: "experimental",
+};
+
+// Scope ids used before: Organization and Server are now Admin; the old
+// Overview screen opens Personal.
+const LEGACY_SCOPES = { org: "admin", server: "admin", overview: "personal" };
+
+// What a project section needs to be changed (the server's check), shown
+// in the page header instead of one note for the whole scope.  Sections not
+// listed can be used by everyone who can open the project.  "mine" sections
+// never need a project permission.
+export const SECTION_PERMISSION = {
+  markers: "admin", lines: "write", schedules: "admin",
+  projectAgents: "admin", agentRules: "admin", projectAssistant: "admin", worktrees: "admin",
+  sessionUploads: "admin", blackbox: "admin", deleteProject: "admin",
+  trash: "write", members: "admin",
+};
+
+// Sections an admin policy sets for everyone (D-0053: no policies yet; the
+// row shows "Set by your admin" for any section listed here).
+export const SECTION_POLICY = {};
+
+// The personal appearance groups (appearance-overrides.js) a person can set
+// for themselves on top of the project.
+export const OVERRIDE_GROUPS = ["palette", "graph", "arrows", "graph_display"];
+
+const sectionsOf = (tab) => [...tab.sections, ...(tab.mine || [])];
+const SECTION_TAB = new Map(SETTINGS_TABS.flatMap((tab) => sectionsOf(tab).map((section) => [section, tab.id])));
+const MINE_SECTIONS = new Set(SETTINGS_TABS.flatMap((tab) => tab.mine || []));
 const TAB_IDS = new Set(SETTINGS_TABS.map((tab) => tab.id));
+const own = (map, key) => Object.prototype.hasOwnProperty.call(map, key);
+
+/** Every section of a category, both views. */
+export function tabSections(id) {
+  const tab = SETTINGS_TABS.find((item) => item.id === id);
+  return tab ? sectionsOf(tab) : [];
+}
+
+/** True when a category has a "Just me" view. */
+export function tabHasViews(id) {
+  return Boolean(SETTINGS_TABS.find((item) => item.id === id)?.mine?.length);
+}
+
+/** "mine" for a section of a "Just me" view, otherwise "project". */
+export function sectionView(section) {
+  return MINE_SECTIONS.has(String(section || "")) ? "mine" : "project";
+}
 
 /**
- * Resolve a requested id (new tab id or a pre-regrouping section id) to
- * `{ tab, section }`.  `section` is set when the id named a section that is
- * not the first one of its tab, so the caller can scroll it into view.
+ * Resolve a requested id (category id, section id or an older id) to
+ * `{ tab, section, view }`.  `section` is set when the id named a section
+ * that is not the first one shown, so the caller can scroll it into view;
+ * `view` is "mine" when the id named a "Just me" section, else "".
  * Unknown ids resolve to `null`.
  */
 export function resolveSettingsTab(id) {
-  const key = String(id || "");
+  let key = String(id || "");
   if (!key) return null;
+  if (own(LEGACY_IDS, key)) key = LEGACY_IDS[key];
   const tabId = SECTION_TAB.get(key) || (TAB_IDS.has(key) ? key : "");
   if (!tabId) return null;
   const tab = SETTINGS_TABS.find((item) => item.id === tabId);
-  const section = SECTION_TAB.has(key) && tab.sections[0] !== key ? key : "";
-  return { tab: tabId, section };
+  const view = MINE_SECTIONS.has(key) ? "mine" : "";
+  const first = view ? tab.mine[0] : tab.sections[0];
+  const section = SECTION_TAB.has(key) && first !== key ? key : "";
+  return { tab: tabId, section, view };
 }
 
 export function settingsTabScope(id) {
   return SETTINGS_TABS.find((tab) => tab.id === id)?.scope || "";
 }
 
+/** A scope id, older names mapped ("org"/"server" -> "admin"); "" when unknown. */
+export function normalizeSettingsScope(scope) {
+  const key = String(scope || "");
+  const mapped = own(LEGACY_SCOPES, key) ? LEGACY_SCOPES[key] : key;
+  return SETTINGS_SCOPES.includes(mapped) ? mapped : "";
+}
+
+/** The scope a section belongs to ("" when unknown). */
+export function sectionScope(section) {
+  return settingsTabScope(SECTION_TAB.get(String(section || "")) || "");
+}
+
 /**
- * Where to open Settings for `id` (a tab or section id): `{ tab, scope, section }`
- * for ark.settingsTab / ark.settingsScope, or null for unknown ids.
+ * Where to open Settings for `id` (a category or section id):
+ * `{ tab, scope, section, view }` for ark.settingsTab / ark.settingsScope,
+ * or null for unknown ids.
  */
 export function settingsTarget(id) {
   const resolved = resolveSettingsTab(id);
   return resolved ? { ...resolved, scope: settingsTabScope(resolved.tab) } : null;
+}
+
+/**
+ * What a Settings link asks for: `{ id, scope }` from `?settings=<id>` and
+ * `?scope=<scope>` (in the query or after the hash) or `#/settings/<id>`.
+ * Values are returned as given (scope normalised); the caller resolves them.
+ */
+export function settingsLink(search = "", hash = "") {
+  const query = (text) => {
+    try { return new URLSearchParams(text); } catch { return new URLSearchParams(); }
+  };
+  const [path, hashQuery = ""] = String(hash || "").split("?");
+  const fromSearch = query(String(search || ""));
+  const fromHash = query(hashQuery);
+  const segment = /^#?\/?settings\/([^/?#]+)/.exec(path)?.[1] || "";
+  let pathId = "";
+  try { pathId = decodeURIComponent(segment); } catch { pathId = ""; }
+  return {
+    id: fromSearch.get("settings") || fromHash.get("settings") || pathId || "",
+    scope: normalizeSettingsScope(fromSearch.get("scope") || fromHash.get("scope") || ""),
+  };
+}
+
+/**
+ * The scopes a session sees: Project needs an open project; Admin needs an
+ * organization admin or owner (everyone in local mode).
+ */
+export function visibleScopes({ hasProject = true, orgAdmin = false } = {}) {
+  return SETTINGS_SCOPES.filter((scope) => (scope === "project" ? hasProject
+    : scope === "admin" ? orgAdmin : true));
+}
+
+/**
+ * The permission note of a project section for this session:
+ * `{ need, ok }` (need: "admin" | "write"), or null when the section has no
+ * requirement or the session is local (everyone may change everything).
+ */
+export function sectionPermission(section, session) {
+  const need = SECTION_PERMISSION[section];
+  if (!need || !session || session.local) return null;
+  const rank = { read: 1, write: 2, admin: 3 };
+  return { need, ok: (rank[session.project_permission] || 0) >= rank[need] };
+}
+
+/**
+ * The sections of `sections` this session may change.  Settings a person
+ * cannot change are not shown at all (no read-only view, no permission
+ * note); the server still rejects such writes.
+ */
+export function visibleSections(sections, session) {
+  return (sections || []).filter((section) => {
+    const need = sectionPermission(section, session);
+    return !need || need.ok;
+  });
+}
+
+/**
+ * The view a category with "Just me" opens in: people who cannot change the
+ * project's values start on their own; everyone else on the project.
+ */
+export function defaultView(session) {
+  if (!session || session.local) return "project";
+  return session.project_permission === "admin" ? "project" : "mine";
+}
+
+/** The appearance groups this person set for themselves (non-empty values). */
+export function overriddenGroups(overrides) {
+  const value = overrides || {};
+  return OVERRIDE_GROUPS.filter((group) => {
+    const item = value[group];
+    if (!item || typeof item !== "object") return false;
+    return Object.keys(item).length > 0;
+  });
+}
+
+/** Lower-cased search terms of a query ("" -> []). */
+export function searchTerms(query) {
+  return String(query || "").toLowerCase().split(/\s+/).filter(Boolean);
+}
+
+/** True when `text` contains every term (case-insensitive). */
+export function matchesSearch(text, terms) {
+  if (!terms.length) return true;
+  const haystack = String(text || "").toLowerCase();
+  return terms.every((term) => haystack.includes(term));
 }

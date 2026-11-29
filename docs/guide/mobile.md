@@ -551,8 +551,7 @@ ends up in the login URL or Referer.
   person's own pairings on every project.
 - `read_only` allows `GET`/`HEAD`; any `POST`, `PATCH` or `DELETE` from that token
   returns `403 MOBILE_READ_ONLY`.
-- `full` allows writes, but never exposes the desktop agent token
-  (`/api/agent/token` → `403 MOBILE_SECRET_BLOCKED`) and never lets the phone
+- `full` allows writes, but never lets the phone
   open host files/apps (`/api/open` → `403 MOBILE_HOST_ACTION_BLOCKED`).
 - Revoking a pairing immediately invalidates every mobile session token issued
   from it. Restarting ARK forgets all pairings and sessions (in-memory store).

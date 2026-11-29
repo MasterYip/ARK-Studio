@@ -121,15 +121,15 @@ test("activity bar: an About button (info icon, update dot) above Settings and t
   assert.match(css, /\.update-dot\[hidden\]\{display:none\}/);
 });
 
-test("Settings: the overview carries the About card; About holds the update block", async () => {
+test("Settings: Common carries the About card; About holds the update block", async () => {
   const settings = await readFile(new URL("js/views/settings.js", web), "utf8");
-  const overview = settings.slice(settings.indexOf("const overviewPanel = h("));
-  assert.match(overview.slice(0, 600), /aboutOverviewCard\(\(\) => jump\("about"\)\)/);
+  const common = settings.slice(settings.indexOf("const commonPanel = h("));
+  assert.match(common.slice(0, 2600), /aboutOverviewCard\(\(\) => jump\("about"\)\)/);
   const about = settings.slice(settings.indexOf("const aboutPanel = h("), settings.indexOf("// Stored agent session transcripts"));
   assert.match(about, /aboutUpdateBlock\(\)/);
   assert.match(about, /AGPL-3\.0/);
-  // An explicit ?settings= tab wins over a ?scope= from an older link.
-  assert.match(settings, /requestedScope && scopes\.includes\(requestedScope\) && !requestedTab/);
+  // An explicit ?settings= id wins over a ?scope= from an older link.
+  assert.match(settings, /if \(link\.scope && !link\.id && settingsTabScope\(activeTab\) !== link\.scope\)/);
 });
 
 test("About strings exist in English and Chinese", async () => {

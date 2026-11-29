@@ -29,21 +29,23 @@ export function appearancePanel() {
       value.value = `${range.value}%`;
       setDisplayPrefs({ font_scale: Number(range.value) / 100 });
     } });
+  const reset = h("button", { class: "ghost-btn sm", type: "button", "data-display-reset": "",
+    onclick: () => {
+      high.checked = false; soft.checked = true; range.value = "100"; value.value = "100%";
+      setDisplayPrefs({ font_scale: 1, high_contrast: false, dark_soft: true });
+    } }, icon("refresh", "sm"), t("action.reset"));
+  // One row per setting: name left, control right; on/off settings put the
+  // box before the name.
   return h("section", { class: "panel settings-panel", "data-display-settings": "" },
-    h("div", { class: "panel-head" }, h("h3", null, t("settings.display.title"))),
-    h("label", { class: "field" }, h("span", null, t("profile.theme")), theme),
+    h("div", { class: "panel-head" }, h("h3", null, t("settings.display.title")), reset),
+    h("label", { class: "display-row" }, h("span", { class: "physics-name" }, t("profile.theme")), theme),
     h("label", { class: "display-toggle" }, high, h("span", null, t("settings.display.high_contrast"))),
     h("label", { class: "display-toggle", title: t("settings.display.dark_soft_hint") }, soft,
       h("span", null, t("settings.display.dark_soft"))),
     h("div", { class: "display-scale" },
-      h("label", { for: "appearance-font-scale" }, t("settings.display.font_scale")), range, value),
+      h("label", { class: "physics-name", for: "appearance-font-scale" }, t("settings.display.font_scale")), range, value),
     h("div", { class: "display-sample" },
       h("strong", null, t("settings.display.sample")),
       h("span", { class: "sub" }, t("settings.palette.muted")),
-      h("span", { class: "muted" }, t("settings.palette.line"))),
-    h("div", { class: "settings-actions" }, h("button", { class: "ghost-btn", type: "button",
-      onclick: () => {
-        high.checked = false; soft.checked = true; range.value = "100"; value.value = "100%";
-        setDisplayPrefs({ font_scale: 1, high_contrast: false, dark_soft: true });
-      } }, icon("refresh", "sm"), t("action.reset"))));
+      h("span", { class: "muted" }, t("settings.palette.line"))));
 }

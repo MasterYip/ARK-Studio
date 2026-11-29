@@ -1,4 +1,4 @@
-// Settings › Overview: the ARK health check (GET /api/setup/status) as a
+// Settings › Server: the ARK health check (GET /api/setup/status) as a
 // compact list, Check again, and Copy of the "ARK & dependency config"
 // prompt that an external agent runs to fix what is not ready (shown only
 // while something is).  The check answers only local mode and
@@ -9,7 +9,7 @@ import { t } from "../i18n.js";
 import { icon } from "../icons.js";
 import { api } from "../api.js";
 import { arkConfigEntry } from "../starter-prompts.js";
-import { orderedRows, healthSummary, offerArkConfig } from "../setup-health-model.js";
+import { orderedRows, healthSummary, offerArkConfig, serverStatus } from "../setup-health-model.js";
 import { copyPromptWithToken } from "./agent-tokens.js";
 import { entryPromptText } from "./onboarding.js";
 
@@ -65,7 +65,9 @@ export function setupHealthCard(ctx) {
     busy = true;
     again.disabled = true;
     try {
-      render(await api.setupStatus(refresh));
+      // Only the machine: the Assistant key and the project setup have
+      // their own places (Personal › Assistant, Project › Resources).
+      render(serverStatus(await api.setupStatus(refresh)));
     } catch {
       card.hidden = true; // not an operator of this ARK, or an older server
     } finally {

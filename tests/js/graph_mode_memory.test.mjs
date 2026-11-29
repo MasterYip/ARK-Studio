@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 
 import {
-  LEGACY_MODE_KEY, MODE_KEY, inspectorReadOnly, rememberMode, savedMode,
+  MODE_KEY, inspectorReadOnly, rememberMode, savedMode,
 } from "../../ark_studio/web/js/read-edit-mode.js";
 
 const web = new URL("../../ark_studio/web/js/", import.meta.url);
@@ -35,10 +35,9 @@ test("a saved Edit choice opens in Edit; Read is remembered too", () => {
   assert.equal(inspectorReadOnly({ saved: savedMode(storage) }), true);
 });
 
-test("the old key (also written by edit actions) is dropped: Read once", () => {
-  const storage = memoryStorage({ [LEGACY_MODE_KEY]: "edit" });
+test("the retired ark.graphMode key is not read", () => {
+  const storage = memoryStorage({ "ark.graphMode": "edit" });
   assert.equal(savedMode(storage), "read");
-  assert.equal(storage.has(LEGACY_MODE_KEY), false);
 });
 
 test("this visit's mode and an explicit request win over the saved choice", () => {

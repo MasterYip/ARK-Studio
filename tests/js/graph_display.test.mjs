@@ -7,13 +7,13 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 import {
-  GRAPH_DISPLAY_TABS, GRAPH_DISPLAY_DEFAULTS, GRAPH_STORAGE_CLASSES, LEGACY_MIND_KEY, normalizeGraphDisplay,
-  resolveGraphDisplay, setGraphDisplayValue, clearGraphDisplayTab, toMindSettings, legacyMindOverride, migrateLegacyMind,
+  GRAPH_DISPLAY_TABS, GRAPH_DISPLAY_DEFAULTS, GRAPH_STORAGE_CLASSES, normalizeGraphDisplay,
+  resolveGraphDisplay, setGraphDisplayValue, clearGraphDisplayTab, toMindSettings,
 } from "../../ark_studio/web/js/graph-display.js";
 import { resolveAppearance, mergeOverrides } from "../../ark_studio/web/js/appearance-overrides.js";
 import {
   adoptLegacy, createMindNodeStore, toServerEntry, fromServerEntry, normalizeMindNodeState,
-  LEGACY_WIDTHS_KEY, LEGACY_PINNED_KEY, RETIRED_KEYS,
+  LEGACY_WIDTHS_KEY, LEGACY_PINNED_KEY,
 } from "../../ark_studio/web/js/mind-node-state.js";
 import { loadLocalOptions, storableOptions } from "../../ark_studio/web/js/local-graph-model.js";
 
@@ -24,12 +24,12 @@ const OLD_MIND_KEYS = ["align", "autoLayout", "markerScale", "markerGap", "marke
   "showMindImages", "nodeTransitions"];
 
 test("classification: every old browser setting has a home", () => {
-  const legacy = GRAPH_DISPLAY_TABS.flatMap((tab) => tab.fields.filter((f) => f.legacy).map((f) => f.legacy));
-  assert.deepEqual([...legacy].sort(), [...OLD_MIND_KEYS].sort(), "each ark.mind.v1 value maps to one display setting");
-  assert.equal(GRAPH_STORAGE_CLASSES[LEGACY_MIND_KEY].category, "a");
+  assert.equal(GRAPH_STORAGE_CLASSES["ark.mind.v1"].category, "a");
   assert.equal(GRAPH_STORAGE_CLASSES[LEGACY_WIDTHS_KEY].category, "b");
   assert.equal(GRAPH_STORAGE_CLASSES[LEGACY_PINNED_KEY].category, "b");
-  for (const key of RETIRED_KEYS) assert.equal(GRAPH_STORAGE_CLASSES[key].category, "retired", key);
+  for (const key of ["ark.mindImageSizes", "ark.mindPinnedMedia", "ark.graphMode"]) {
+    assert.equal(GRAPH_STORAGE_CLASSES[key].category, "retired", key);
+  }
   for (const key of ["ark.graphHeight", "ark.infoHubPath", "ark.remote*"]) assert.equal(GRAPH_STORAGE_CLASSES[key].category, "c", key);
   for (const entry of Object.values(GRAPH_STORAGE_CLASSES)) assert.ok(["a", "b", "c", "retired"].includes(entry.category));
   // The camelCase view keeps the old names, so graph.js reads the same fields.
@@ -112,34 +112,6 @@ test("reset to project default: per setting and per tab", () => {
   assert.deepEqual(mergeOverrides({}, { graph_display: mine }), { graph_display: mine });
 });
 
-test("migration keeps only what the person changed", () => {
-  // setMindSettings always wrote the full record.
-  const raw = JSON.stringify({ align: "center", autoLayout: true, markerScale: 1.35, markerGap: 1.2, markerArc: 0.4,
-    mindMarkerScale: 0.7, showMindImages: false, nodeTransitions: true });
-  assert.deepEqual(legacyMindOverride(raw), {
-    force: { marker_gap: 1.2 }, mind: { align: "center", show_images: false },
-  });
-  // Clamped like the old reader; junk and defaults give nothing.
-  assert.deepEqual(legacyMindOverride(JSON.stringify({ markerScale: 9, align: "weird" })), { force: { marker_scale: 2.5 } });
-  assert.deepEqual(legacyMindOverride("not json"), {});
-  assert.deepEqual(legacyMindOverride(JSON.stringify(toMindSettings(GRAPH_DISPLAY_DEFAULTS))), {});
-});
-
-test("migration: the account wins, and the look does not change", () => {
-  const raw = JSON.stringify({ align: "center", showMindImages: false, nodeTransitions: false });
-  const account = { mind: { align: "left" } };
-  const { override, changed } = migrateLegacyMind(raw, account);
-  assert.equal(changed, true);
-  assert.deepEqual(override, { general: { transitions: false }, mind: { align: "left", show_images: false } });
-  // Nothing new: no save needed.
-  assert.equal(migrateLegacyMind(JSON.stringify({ align: "left" }), account).changed, false);
-  // Before the move no project had defaults, so the migrated look equals the old one.
-  const before = toMindSettings(resolveGraphDisplay(null, legacyMindOverride(raw)).values);
-  assert.equal(before.align, "center");
-  assert.equal(before.showMindImages, false);
-  assert.equal(before.nodeTransitions, false);
-});
-
 test("Mind node state: server shape, bounds and lazy adoption of the old maps", () => {
   const state = normalizeMindNodeState({
     widths: { "U-1": 240.4, "U-2": 20, "": 300 },
@@ -160,10 +132,9 @@ test("Mind node state: server shape, bounds and lazy adoption of the old maps", 
   assert.deepEqual(moved.legacy, { widths: {}, pinned: {} });
 });
 
-test("Mind node store: per project, saved once per change, old keys cleaned up", async () => {
+test("Mind node store: per project, saved once per change", async () => {
   const storage = new Map([
     [LEGACY_WIDTHS_KEY, JSON.stringify({ "U-1": 300, "U-2": 200 })],
-    ["ark.mindImageSizes", "{}"], ["ark.mindPinnedMedia", "[]"],
   ]);
   const local = { getItem: (k) => storage.get(k) ?? null, setItem: (k, v) => storage.set(k, v), removeItem: (k) => storage.delete(k) };
   const saved = [];
@@ -173,7 +144,6 @@ test("Mind node store: per project, saved once per change, old keys cleaned up",
     projectId: () => project, loadEntry: (id) => server[id] || null,
     saveEntry: (id, value) => saved.push([id, value]), storage: local, delay: 0,
   });
-  for (const key of RETIRED_KEYS) assert.equal(storage.has(key), false, key);
   // p1 shows U-1 only: it is adopted, U-2 waits for its project.
   assert.deepEqual(store.get(["U-1"]).widths, { "U-1": 300 });
   assert.deepEqual(JSON.parse(storage.get(LEGACY_WIDTHS_KEY)), { "U-2": 200 });
@@ -200,19 +170,20 @@ test("Mind node store: per project, saved once per change, old keys cleaned up",
 });
 
 test("Local graph: the default depth applies until a depth is picked", () => {
-  // Old records stored depth 2 (the old default) always: that reads as not chosen.
-  let loaded = loadLocalOptions(null, JSON.stringify({ depth: 2, layout: "mind" }), null, 3);
-  assert.equal(loaded.options.depth, 3);
-  assert.equal(loaded.depthChosen, false);
-  assert.equal(loaded.options.layout, "mind");
-  loaded = loadLocalOptions(null, JSON.stringify({ depth: 1 }), null, 3);
-  assert.equal(loaded.options.depth, 1);
-  assert.equal(loaded.depthChosen, true);
+  let loaded = loadLocalOptions(null, 3);
+  assert.deepEqual([loaded.options.depth, loaded.depthChosen], [3, false]);
+  loaded = loadLocalOptions(JSON.stringify({ layout: "mind" }), 3);
+  assert.deepEqual([loaded.options.depth, loaded.options.layout, loaded.depthChosen], [3, "mind", false]);
+  loaded = loadLocalOptions(JSON.stringify({ depth: 1 }), 3);
+  assert.deepEqual([loaded.options.depth, loaded.depthChosen], [1, true]);
+  // a depth equal to the default reads as not chosen
+  assert.equal(loadLocalOptions(JSON.stringify({ depth: 3 }), 3).depthChosen, false);
+  assert.equal(loadLocalOptions("not json", 2).options.depth, 2);
   // v3 stores depth only when chosen.
   assert.equal("depth" in storableOptions({ depth: 3, direction: "both" }, false), false);
   assert.equal(storableOptions({ depth: 1 }, true).depth, 1);
-  loaded = loadLocalOptions(JSON.stringify({ direction: "out" }), JSON.stringify({ depth: 1 }), null, 2);
+  loaded = loadLocalOptions(JSON.stringify({ direction: "out" }), 2);
   assert.deepEqual([loaded.options.depth, loaded.options.direction, loaded.depthChosen], [2, "out", false]);
-  loaded = loadLocalOptions(JSON.stringify({ depth: 3 }), null, null, 2);
+  loaded = loadLocalOptions(JSON.stringify({ depth: 3 }), 2);
   assert.deepEqual([loaded.options.depth, loaded.depthChosen], [3, true]);
 });

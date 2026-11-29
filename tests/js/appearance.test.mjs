@@ -8,11 +8,11 @@ const palettes = [
   { background: "#f6f5fb", surface: "#ffffff", text: "#24213b", muted: "#625c7b", line: "#dcd8eb", accent: "#4f46e5" },
 ];
 
-test("old dark palettes only override dark mode; paired palettes switch independently", () => {
-  const legacy = { enabled: true, ...palettes[0] };
-  assert.equal(paletteMode(legacy), "dark");
-  assert.equal(resolvePalette(legacy, "light"), null);
-  assert.equal(resolvePalette(legacy, "dark"), legacy);
+test("paired palettes switch independently; flat colours are not read (the server converts them)", () => {
+  const flat = { enabled: true, ...palettes[0] };
+  assert.equal(paletteMode(flat), "dark");
+  assert.equal(resolvePalette(flat, "light"), null);
+  assert.equal(resolvePalette(flat, "dark"), null);
   const paired = { enabled: true, dark: palettes[0], light: palettes[1] };
   assert.equal(resolvePalette(paired, "light"), palettes[1]);
   assert.equal(resolvePalette(paired, "dark"), palettes[0]);

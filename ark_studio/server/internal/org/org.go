@@ -177,6 +177,9 @@ func Open(path string, readers int) (*Manager, error) {
 	if err == nil {
 		err = db.Exec(inboxSchema) // Go only (inbox.go)
 	}
+	if err == nil {
+		err = migrateInbox(ctx, db)
+	}
 	if err != nil {
 		db.Close()
 		return nil, err

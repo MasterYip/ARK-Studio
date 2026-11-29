@@ -57,6 +57,8 @@ export function draftFor(item) {
     type: p.type || KIND_TO_TYPE[item?.kind] || "note",
     title: p.title || item?.title || "",
     agent: p.agent || "",
+    session: p.session || "",
+    provider: p.provider || "",
   };
 }
 
@@ -71,6 +73,57 @@ export function acceptBody(item, draft) {
   }
   if (!base.project && draft?.project) out.project = String(draft.project).trim();
   return out;
+}
+
+/** Confidence 0–1 as a whole percent (null when unknown). */
+export function confidencePercent(value) {
+  if (value === null || value === undefined || value === "") return null;
+  const n = Number(value);
+  if (!Number.isFinite(n)) return null;
+  return Math.round(Math.max(0, Math.min(1, n)) * 100);
+}
+
+/** The auto-apply threshold slider: 40% to 100% in steps of 5. */
+export const THRESHOLD = { min: 40, max: 100, step: 5, default: 85 };
+
+/** A threshold (0–1 or a percent) as a slider percent. */
+export function thresholdPercent(value) {
+  let n = Number(value);
+  if (!Number.isFinite(n) || n <= 0) return THRESHOLD.default;
+  if (n <= 1) n *= 100;
+  n = Math.round(n / THRESHOLD.step) * THRESHOLD.step;
+  return Math.max(THRESHOLD.min, Math.min(THRESHOLD.max, n));
+}
+
+/** What happens to a proposal under the person's settings:
+ *  "rule" a word match (never automatic), "off" auto-apply is off,
+ *  "auto" at or above the threshold (filed and sent), "below" below it. */
+export function autoOutcome(proposal, prefs) {
+  if (!proposal) return "";
+  if (proposal.by === "heuristic") return "rule";
+  if (!prefs?.auto_apply) return "off";
+  const pct = confidencePercent(proposal.confidence);
+  return pct !== null && pct >= thresholdPercent(prefs.threshold) ? "auto" : "below";
+}
+
+/** The sessions of one project, running ones first, then by last activity. */
+export function sessionsFor(sessions, project) {
+  return (sessions || []).filter((s) => s && s.project === project)
+    .sort((a, b) => (b.active ? 1 : 0) - (a.active ? 1 : 0)
+      || String(b.last_activity_at || "").localeCompare(String(a.last_activity_at || "")));
+}
+
+/** The session a proposal names, with its live state from the list when
+ *  it is still there: {id, title, platform, platform_label, status} or null. */
+export function proposedSession(proposal, sessions) {
+  const id = proposal?.session;
+  if (!id || id === "new") return null;
+  const live = (sessions || []).find((s) => s.id === id);
+  return {
+    id, title: live?.title || proposal.session_title || id, platform: live?.platform || proposal.session_platform || "",
+    platform_label: live?.platform_label || proposal.session_platform_label || "", status: live?.status || proposal.session_status || "",
+    gone: !live,
+  };
 }
 
 /** Confidence as a level for the pill: high, medium or low. */

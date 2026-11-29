@@ -22,8 +22,9 @@ const ReadOnlyCode = "STANDBY_READ_ONLY"
 
 const readOnlyMessage = "standby (read-only): this server is a copy of the primary; changes are turned off"
 
-// readOnlyAllowed are the writes a standby still accepts: signing in and out.
-var readOnlyAllowed = set("/login", "/logout", "/api/auth/logout")
+// readOnlyAllowed are the writes a standby still accepts: signing in and out
+// and switching between signed-in accounts.
+var readOnlyAllowed = set("/login", "/logout", "/api/auth/logout", authSwitchPath)
 
 // refuseStandbyWrite answers a write on a read-only server and reports
 // whether it did.

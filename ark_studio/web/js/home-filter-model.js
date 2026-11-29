@@ -1,5 +1,9 @@
-// "Home shows": which nodes the Home header graph draws in one project, per
-// person (account prefs.home_filter[project id], settings/homefilter.go).
+// "Home shows": which nodes the Home header graph draws, one personal
+// setting for every project (account prefs.home_filter, settings/homefilter.go;
+// a type or status a project does not have matches nothing there).  It used
+// to be saved per project ({project id: filter}); homeFilterMigration and
+// migrateLocalHomeFilter turn that into the one filter, keeping the entry of
+// the project that is open.
 // The server applies it to GET /api/project/overview, so a large project's
 // Home fetches only the nodes it draws: the `limit` most recently updated
 // (0 = all) of the chosen types and statuses (empty = any), updated in the
@@ -60,10 +64,92 @@ export function homeFilterEntry(filter) {
   return homeFilterIsDefault(value) ? null : value;
 }
 
-/** The filter saved for a project in an account's prefs (default when none). */
-export function homeFilterFromPrefs(prefs, projectId) {
-  const entry = prefs?.home_filter?.[projectId];
+const FIELDS = ["limit", "types", "statuses", "days"];
+const isObject = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+
+/** Whether a stored prefs.home_filter is the old {project id: filter} map. */
+export function isHomeFilterMap(value) {
+  if (!isObject(value)) return false;
+  return Object.keys(value).some((key) => !FIELDS.includes(key) || isObject(value[key]));
+}
+
+/** One entry of an old per-project map: the project's own, else the first by id. */
+export function legacyHomeFilterEntry(map, projectId) {
+  if (!isObject(map)) return null;
+  if (projectId && isObject(map[projectId])) return map[projectId];
+  const first = Object.keys(map).sort().find((key) => isObject(map[key]));
+  return first === undefined ? null : map[first];
+}
+
+/** The filter in an account's prefs (default when none), in either shape. */
+export function homeFilterFromPrefs(prefs, projectId = "") {
+  const stored = prefs?.home_filter;
+  if (!isObject(stored)) return defaultHomeFilter();
+  const entry = isHomeFilterMap(stored) ? legacyHomeFilterEntry(stored, projectId) : stored;
   return entry ? normalizeHomeFilter(entry) : defaultHomeFilter();
+}
+
+/**
+ * When an account still has the old per-project map: `{ value }`, the
+ * prefs.home_filter to save instead (the open project's entry, else the
+ * first; null = the default).  Null when there is nothing to convert.
+ */
+export function homeFilterMigration(prefs, projectId = "") {
+  const stored = prefs?.home_filter;
+  if (!isHomeFilterMap(stored)) return null;
+  return { value: homeFilterEntry(homeFilterFromPrefs(prefs, projectId)) };
+}
+
+// This browser's copy (no account that can save): one key; the old one key
+// per project ("ark.homeFilter:<project id>") is converted once.
+export const HOME_FILTER_KEY = "ark.homeFilter";
+const OLD_HOME_FILTER_PREFIX = "ark.homeFilter:";
+
+function storageKeys(storage) {
+  const keys = [];
+  try {
+    const n = Number(storage?.length) || 0;
+    for (let i = 0; i < n; i += 1) {
+      const key = storage.key(i);
+      if (typeof key === "string") keys.push(key);
+    }
+  } catch { /* storage unavailable */ }
+  return keys;
+}
+
+/**
+ * Convert the old per-project browser copies into the one key (once): the
+ * open project's copy, else the first by project id, then drop the old keys.
+ */
+export function migrateLocalHomeFilter(storage, projectId = "") {
+  try {
+    const old = storageKeys(storage).filter((key) => key.startsWith(OLD_HOME_FILTER_PREFIX)).sort();
+    if (!old.length) return;
+    if (storage.getItem(HOME_FILTER_KEY) === null) {
+      const own = OLD_HOME_FILTER_PREFIX + projectId;
+      const pick = projectId && old.includes(own) ? own : old[0];
+      let entry = null;
+      try { entry = homeFilterEntry(JSON.parse(storage.getItem(pick))); } catch { /* unreadable: default */ }
+      if (entry) storage.setItem(HOME_FILTER_KEY, JSON.stringify(entry));
+    }
+    for (const key of old) storage.removeItem(key);
+  } catch { /* storage unavailable */ }
+}
+
+/** This browser's filter, or null when it has none. */
+export function readLocalHomeFilter(storage) {
+  try {
+    const raw = storage?.getItem(HOME_FILTER_KEY);
+    return raw ? normalizeHomeFilter(JSON.parse(raw)) : null;
+  } catch { return null; }
+}
+
+export function writeLocalHomeFilter(storage, filter) {
+  const entry = homeFilterEntry(filter);
+  try {
+    if (entry) storage?.setItem(HOME_FILTER_KEY, JSON.stringify(entry));
+    else storage?.removeItem(HOME_FILTER_KEY);
+  } catch { /* storage unavailable */ }
 }
 
 /** Query parameters that ask the overview for this filter explicitly. */

@@ -24,9 +24,8 @@ test("Settings › App and the app pointers only inside the desktop app", async 
   assert.match(settings, /app: desktopApp \? \[appSettingsPanel\(\)\] : \[\]/);
   assert.match(settings, /desktopApp \? appOverviewCard\(\(\) => jump\("app"\)\) : null/);
   assert.match(settings, /settingsScopeLine\(\(\) => jump\("app"\)\)/);
-  assert.match(settings, /t\(desktopApp \? "settings\.overview\.where_app" : "settings\.overview\.where_browser"\)/);
   // Tabs without panels are dropped, so a browser never lists App.
-  assert.match(settings, /\.filter\(\(tab\) => tab\.sections\.length\)/);
+  assert.match(settings, /\.filter\(\(tab\) => tab\.sections\.length \|\| tab\.mine\.length\)/);
   const about = await read("ark_studio/web/js/about.js");
   assert.match(about, /inDesktopApp\(\) \? h\("button", \{ class: "settings-where-app"/);
 });
@@ -128,7 +127,9 @@ test("strings for the app/server split in English and Chinese", async () => {
     assert.match(en, re, `en ${key}`);
     assert.match(zh, re, `zh ${key}`);
   }
-  assert.match(zh, /"app\.server_settings": "此服务器的设置（\{server\}）"/);
+  // The page holds settings of this device, the account, the project and the
+  // server: the line names the server, not "this server's settings".
+  assert.match(zh, /"app\.server_settings": "服务器：\{server\}"/);
   assert.match(zh, /"app\.app_settings_link": "此应用的设置"/);
   assert.match(zh, /"app\.updated\.title": "ARK Studio 已更新到 \{version\}"/);
   assert.match(zh, /"app\.updated\.all": "查看全部更新内容"/);

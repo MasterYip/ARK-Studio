@@ -4,12 +4,21 @@ import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import vm from "node:vm";
 
-async function loadModel() {
-  const source = await readFile(new URL("../../ark_studio/web/js/editor-model.js", import.meta.url), "utf8");
-  const module = new vm.SourceTextModule(source, { identifier: "editor-model.js" });
-  await module.link(() => { throw new Error("editor-model must stay dependency-free"); });
+// editor-model.js may import only synced-switches.js, itself dependency-free.
+async function loadPure(name, allowed = {}) {
+  const source = await readFile(new URL(`../../ark_studio/web/js/${name}`, import.meta.url), "utf8");
+  const module = new vm.SourceTextModule(source, { identifier: name });
+  await module.link((specifier) => {
+    if (allowed[specifier]) return allowed[specifier];
+    throw new Error(`${name} must stay dependency-free (got ${specifier})`);
+  });
   await module.evaluate();
-  return module.namespace;
+  return module;
+}
+
+async function loadModel() {
+  const switches = await loadPure("synced-switches.js");
+  return (await loadPure("editor-model.js", { "./synced-switches.js": switches })).namespace;
 }
 
 const m = await loadModel();

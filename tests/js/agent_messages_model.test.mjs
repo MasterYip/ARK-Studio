@@ -7,10 +7,10 @@ import * as M from "../../ark_studio/web/js/agent-messages-model.js";
 const store = (value) => ({ getItem: (key) => (key === M.AGENT_MESSAGES_KEY ? value : null) });
 
 test("the switch is off unless set", () => {
-  assert.equal(M.messagesEnabledIn(store(null)), false);
+  assert.equal(M.messagesEnabledIn(store(null)), true);
   assert.equal(M.messagesEnabledIn(store("0")), false);
   assert.equal(M.messagesEnabledIn(store("1")), true);
-  assert.equal(M.messagesEnabledIn({ getItem: () => { throw new Error("blocked"); } }), false);
+  assert.equal(M.messagesEnabledIn({ getItem: () => { throw new Error("blocked"); } }), true);
 });
 
 test("targets: mine, running sessions of this project (linked first), live tokens", () => {

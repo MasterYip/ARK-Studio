@@ -30,8 +30,10 @@ async function stateFixture(storage = memoryStorage()) {
   const module = new vm.SourceTextModule(await readFile(new URL("../../ark_studio/web/js/state.js", import.meta.url), "utf8"), { context });
   await module.link((specifier) => {
     if (specifier === "./filter-store.js") return store;
-    if (specifier === "./appearance.js") return new vm.SyntheticModule(["applyAppearance"], function () {
+    if (specifier === "./appearance.js") return new vm.SyntheticModule(["applyAppearance", "readThemePref", "resolveTheme"], function () {
       this.setExport("applyAppearance", () => {});
+      this.setExport("readThemePref", () => null);
+      this.setExport("resolveTheme", () => "light");
     }, { context });
     return new vm.SyntheticModule(["getLang", "setLang"], function () {
       this.setExport("getLang", () => "en");

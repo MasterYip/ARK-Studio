@@ -149,3 +149,6 @@ code { font: 0.75rem ui-monospace, Consolas, monospace; overflow-wrap: anywhere;
   border: 2px solid var(--accent); border-right-color: transparent; animation: spin .8s linear infinite;
 }
 .lead.is-error { color: var(--err); }
+/* Settings › Window › Hardware acceleration (Linux). */
+#webkit-accel-row .check { font-weight: 400; }
+#webkit-accel-row p.hint { margin: 0; }

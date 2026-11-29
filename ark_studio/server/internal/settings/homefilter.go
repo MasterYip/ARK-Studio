@@ -6,8 +6,10 @@ import (
 	"arkstudio/go/internal/compat/pyjson"
 )
 
-// prefs.home_filter = {project_id: {"limit", "types", "statuses", "days"}}:
-// which nodes one person's Home graph shows in a project.  "limit" keeps the
+// prefs.home_filter = {"limit", "types", "statuses", "days"}: which nodes
+// one person's Home graph shows, the same in every project.  (It used to be
+// one filter per project, {project_id: filter}; that shape is still read,
+// see HomeFilterFor, and converted on the next save.)  "limit" keeps the
 // most recently updated nodes (0 = all of them), "types" / "statuses" keep
 // only those values (empty = any), "days" only nodes updated in that many
 // days (0 = any time).  The overview applies it on the server, so a large
@@ -31,7 +33,7 @@ const (
 	maxHomeFilterValueLen = 64
 )
 
-// HomeFilter is one project's Home graph filter.
+// HomeFilter is a person's Home graph filter.
 type HomeFilter struct {
 	Limit    int64
 	Types    []string
@@ -96,14 +98,14 @@ func homeValues(v any) ([]string, bool) {
 	return out, true
 }
 
-// ParseHomeFilter cleans one project's entry; strict refuses any invalid
+// ParseHomeFilter cleans one filter; strict refuses any invalid
 // part, lenient falls back to the default for it.
 func ParseHomeFilter(value any, strict bool) (HomeFilter, error) {
 	f := DefaultHomeFilter()
 	v, ok := value.(*pyjson.Object)
 	if !ok || (strict && !onlyKeys(v, "limit", "types", "statuses", "days")) {
 		if strict {
-			return f, homeFilterErr("a project entry has limit, types, statuses and days")
+			return f, homeFilterErr("the filter has limit, types, statuses and days")
 		}
 		return f, nil
 	}
@@ -138,12 +140,60 @@ func ParseHomeFilter(value any, strict bool) (HomeFilter, error) {
 	return f, nil
 }
 
-// HomeFilterPrefs cleans a stored prefs.home_filter (lenient read path).
+// homeFilterFields are the members of one filter.
+var homeFilterFields = []string{"limit", "types", "statuses", "days"}
+
+// IsHomeFilterMap reports whether a stored or patched prefs.home_filter is
+// the old per-project map ({project_id: filter}) rather than one filter: a
+// filter has only the filter members and none of them is an object.
+func IsHomeFilterMap(value any) bool {
+	v, ok := value.(*pyjson.Object)
+	if !ok {
+		return false
+	}
+	if !onlyKeys(v, homeFilterFields...) {
+		return true
+	}
+	for _, k := range v.Keys() {
+		if _, isObj := v.Value(k).(*pyjson.Object); isObj {
+			return true
+		}
+	}
+	return false
+}
+
+// legacyHomeFilterEntry picks one entry of an old per-project map: the
+// project's own, else the first valid one in key order (nil when none).
+func legacyHomeFilterEntry(all *pyjson.Object, projectID string) *pyjson.Object {
+	if entry, ok := all.Value(projectID).(*pyjson.Object); ok && projectID != "" {
+		return entry
+	}
+	keys := append([]string(nil), all.Keys()...)
+	sort.Strings(keys)
+	for _, pid := range keys {
+		if entry, ok := all.Value(pid).(*pyjson.Object); ok && validProjectID(pid) {
+			return entry
+		}
+	}
+	return nil
+}
+
+// HomeFilterPrefs cleans a stored prefs.home_filter for GET /api/me
+// (lenient).  The one filter comes back in full; an old per-project map is
+// returned cleaned in its old shape, so the client can keep the entry of the
+// project it has open (home-filter-model.js) and save that as the filter.
 func HomeFilterPrefs(value any) *pyjson.Object {
 	out := pyjson.NewObject()
 	v, ok := value.(*pyjson.Object)
 	if !ok {
 		return out
+	}
+	if !IsHomeFilterMap(v) {
+		if v.Len() == 0 {
+			return out
+		}
+		f, _ := ParseHomeFilter(v, false)
+		return f.Object()
 	}
 	for _, pid := range v.Keys() {
 		if !validProjectID(pid) {
@@ -161,54 +211,73 @@ func HomeFilterPrefs(value any) *pyjson.Object {
 	return out
 }
 
-// HomeFilterFor is the filter a person chose for a project (the default
-// when none).
+// HomeFilterFor is the filter a person's Home graph uses in a project: the
+// one prefs.home_filter (the same in every project).  An old per-project
+// map not converted yet gives the project's entry, else the first one.
+// Types or statuses a project does not have simply match nothing there.
 func HomeFilterFor(prefs *pyjson.Object, projectID string) HomeFilter {
 	if prefs == nil {
 		return DefaultHomeFilter()
 	}
-	all, ok := prefs.Value("home_filter").(*pyjson.Object)
+	stored, ok := prefs.Value("home_filter").(*pyjson.Object)
 	if !ok {
 		return DefaultHomeFilter()
 	}
-	entry, ok := all.Value(projectID).(*pyjson.Object)
-	if !ok {
-		return DefaultHomeFilter()
+	if IsHomeFilterMap(stored) {
+		stored = legacyHomeFilterEntry(stored, projectID)
+		if stored == nil {
+			return DefaultHomeFilter()
+		}
 	}
-	f, _ := ParseHomeFilter(entry, false)
+	f, _ := ParseHomeFilter(stored, false)
 	return f
 }
 
-// UpdateHomeFilter applies a PATCH /api/me prefs.home_filter patch
-// {project_id: entry | null}: an entry replaces that project's filter (and
-// makes it the most recent), null restores the default.  The oldest
-// projects are dropped beyond the limit.
-func UpdateHomeFilter(base, patch any) (*pyjson.Object, error) {
+// UpdateHomeFilter validates a PATCH /api/me prefs.home_filter value and
+// returns what to store: the one filter, or nil for the default (the key
+// is then removed).  An old client's per-project patch ({project_id:
+// filter | null}) is still accepted: its first filter becomes the one
+// filter, all-null restores the default.  Only the new shape is written.
+func UpdateHomeFilter(patch any) (*pyjson.Object, error) {
 	p, ok := patch.(*pyjson.Object)
 	if !ok {
-		return nil, homeFilterErr("expected an object keyed by project id")
+		return nil, homeFilterErr("expected an object with limit, types, statuses and days")
 	}
-	if p.Len() > maxHomeFilterProjects {
-		return nil, homeFilterErr("too many projects in one update")
-	}
-	merged := HomeFilterPrefs(base)
-	for _, pid := range p.Keys() {
-		if !validProjectID(pid) {
-			return nil, homeFilterErr("invalid project id")
+	if IsHomeFilterMap(p) {
+		if p.Len() > maxHomeFilterProjects {
+			return nil, homeFilterErr("too many projects in one update")
 		}
-		merged.Delete(pid)
-		raw := p.Value(pid)
-		if raw == nil {
-			continue
+		var entry any
+		for _, pid := range p.Keys() {
+			if !validProjectID(pid) {
+				return nil, homeFilterErr("invalid project id")
+			}
+			raw := p.Value(pid)
+			if raw == nil {
+				continue
+			}
+			if _, err := ParseHomeFilter(raw, true); err != nil {
+				return nil, err
+			}
+			if entry == nil {
+				entry = raw
+			}
 		}
-		f, err := ParseHomeFilter(raw, true)
-		if err != nil {
-			return nil, err
+		if entry == nil {
+			return nil, nil
 		}
-		merged.Set(pid, f.Object())
+		p = entry.(*pyjson.Object)
 	}
-	for merged.Len() > maxHomeFilterProjects {
-		merged.Delete(merged.Keys()[0])
+	f, err := ParseHomeFilter(p, true)
+	if err != nil {
+		return nil, err
 	}
-	return merged, nil
+	if f.isDefault() {
+		return nil, nil
+	}
+	return f.Object(), nil
+}
+
+func (f HomeFilter) isDefault() bool {
+	return f.Limit == DefaultHomeLimit && len(f.Types) == 0 && len(f.Statuses) == 0 && f.Days == 0
 }

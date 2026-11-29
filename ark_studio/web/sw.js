@@ -5,7 +5,7 @@
 // The shell list is intentionally explicit.  A Python test compares it with the
 // files under web/js so a new module cannot silently be missing from offline
 // mode.  Bump CACHE_VERSION whenever the shell changes.
-const CACHE_VERSION = "ark-shell-v408";
+const CACHE_VERSION = "ark-shell-v428";
 const SHELL_ASSETS = [
   "./vendor/dompurify/purify.es.js",
   "./vendor/marked/marked.esm.js",
@@ -26,6 +26,10 @@ const SHELL_ASSETS = [
   "./brand/ark-lockup-loading-dark.svg",
   "./brand/ark-lockup-corner.svg",
   "./brand/ark-lockup-corner-dark.svg",
+  "./brand/logos/roboparty.svg",
+  "./brand/logos/hit.svg",
+  "./brand/logos/sii.svg",
+  "./brand/logos/sftr.svg",
   "./brand/ark-mark.png",
   "./brand/icon-180.png",
   "./brand/icon-192.png",
@@ -100,11 +104,13 @@ const SHELL_ASSETS = [
   "./js/desktop-update.js",
   "./js/desktop-update-model.js",
   "./js/download-link.js",
+  "./js/media-fallback.js",
   "./js/update-state.js",
   "./js/about.js",
   "./js/dom.js",
   "./js/drafts.js",
   "./js/editor-model.js",
+  "./js/synced-switches.js",
   "./js/editor-layout.js",
   "./js/breadcrumb-model.js",
   "./js/outline-model.js",
@@ -215,6 +221,8 @@ const SHELL_ASSETS = [
   "./js/shortcuts.js",
   "./js/skills-panel.js",
   "./js/state.js",
+  "./js/text-zoom.js",
+  "./js/text-zoom-model.js",
   "./js/topic-actions.js",
   "./js/topic-explorer-model.js",
   "./js/topic-explorer.js",
@@ -263,8 +271,10 @@ const SHELL_ASSETS = [
   "./js/views/agent-tokens.js",
   "./js/views/inbox-tokens.js",
   "./js/inbox-model.js",
+  "./js/task-handoff-model.js",
   "./js/inbox.js",
   "./js/views/agent-rules-panel.js",
+  "./js/agent-list-model.js",
   "./js/views/trash-panel.js",
   "./js/views/chat.js",
   "./js/views/distribution.js",
@@ -285,6 +295,7 @@ const SHELL_ASSETS = [
   "./js/views/mobile-tunnel-panel.js",
   "./js/views/setup-relocate.js",
   "./js/views/setup-health.js",
+  "./js/views/server-settings.js",
   "./js/views/setup-resources.js",
   "./js/views/tasks.js",
   "./js/views/topics.js",

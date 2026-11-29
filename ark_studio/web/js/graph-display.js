@@ -7,32 +7,26 @@
 //   -> the built-in default below.
 // Both stored layers are sparse {tab: {key: value}}; the server
 // (ark_studio/server/internal/settings/graphdisplay.go) keeps the same table.
-//
-// Before T-0036 these values lived in this browser only (localStorage
-// "ark.mind.v1", camelCase); `legacy` names the old key so the first load
-// can move a person's look into their account (migrateLegacyMind).
 
-export const LEGACY_MIND_KEY = "ark.mind.v1";
-export const LEGACY_MIND_DONE_KEY = "ark.mind.v1.migrated";
 
 // Tabs in display order.  "general" holds what applies to every graph type;
 // physics and line ends (separate groups, see appearance-overrides.js) are
 // shown in the Force and General tabs too.
 export const GRAPH_DISPLAY_TABS = [
   { id: "general", fields: [
-    { key: "transitions", kind: "bool", default: true, legacy: "nodeTransitions" },
+    { key: "transitions", kind: "bool", default: true },
     { key: "agent_presence", kind: "bool", default: true },
   ] },
   { id: "force", fields: [
-    { key: "marker_scale", kind: "number", min: 0.5, max: 2.5, step: 0.05, default: 1.35, legacy: "markerScale" },
-    { key: "marker_gap", kind: "number", min: 0, max: 2, step: 0.05, default: 0.55, legacy: "markerGap" },
-    { key: "marker_arc", kind: "number", min: 0.1, max: 1, step: 0.01, default: 0.4, legacy: "markerArc" },
+    { key: "marker_scale", kind: "number", min: 0.5, max: 2.5, step: 0.05, default: 1.35 },
+    { key: "marker_gap", kind: "number", min: 0, max: 2, step: 0.05, default: 0.55 },
+    { key: "marker_arc", kind: "number", min: 0.1, max: 1, step: 0.01, default: 0.4 },
   ] },
   { id: "mind", fields: [
-    { key: "align", kind: "choice", choices: ["left", "center"], default: "left", legacy: "align" },
-    { key: "auto_layout", kind: "bool", default: true, legacy: "autoLayout" },
-    { key: "marker_scale", kind: "number", min: 0.3, max: 2, step: 0.05, default: 0.7, legacy: "mindMarkerScale" },
-    { key: "show_images", kind: "bool", default: true, legacy: "showMindImages" },
+    { key: "align", kind: "choice", choices: ["left", "center"], default: "left" },
+    { key: "auto_layout", kind: "bool", default: true },
+    { key: "marker_scale", kind: "number", min: 0.3, max: 2, step: 0.05, default: 0.7 },
+    { key: "show_images", kind: "bool", default: true },
     { key: "image_size", kind: "int", min: 80, max: 620, step: 10, default: 260 },
   ] },
   { id: "local", fields: [
@@ -151,61 +145,6 @@ export function toMindSettings(values) {
   };
 }
 
-// ------------------------------------------------------------ migration
-
-/**
- * The person's old browser-only values (the raw "ark.mind.v1" text) as a
- * sparse override.  Only values that differ from the built-in default are
- * kept: until now no project could set a default, so a value equal to the
- * default looked the same as "not set", and keeping it would pin the
- * person to it once their project picks a default.  Numbers are clamped the
- * way the old settings code clamped them.
- */
-export function legacyMindOverride(raw) {
-  let parsed;
-  try { parsed = typeof raw === "string" ? JSON.parse(raw) : raw; } catch { return {}; }
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
-  let out = {};
-  for (const tab of GRAPH_DISPLAY_TABS) {
-    for (const field of tab.fields) {
-      if (!field.legacy || !(field.legacy in parsed)) continue;
-      let value = parsed[field.legacy];
-      if (field.kind === "number") {
-        const n = Number(value);
-        if (!Number.isFinite(n)) continue;
-        value = Math.round(Math.max(field.min, Math.min(field.max, n)) * 1000) / 1000;
-      } else if (field.kind === "bool") {
-        // The old reader treated anything but `false` as on.
-        value = value !== false;
-      } else if (field.kind === "choice") {
-        value = field.choices.includes(value) ? value : field.default;
-      }
-      if (value === field.default) continue;
-      out = setGraphDisplayValue(out, tab.id, field.key, value);
-    }
-  }
-  return out;
-}
-
-/**
- * Merge the old browser values into the person's saved override: a setting
- * the account already has wins (another device migrated first, or the
- * person chose it since).  `changed` says whether anything new was added.
- */
-export function migrateLegacyMind(raw, current) {
-  const base = normalizeGraphDisplay(current);
-  let next = base;
-  let changed = false;
-  for (const [tab, values] of Object.entries(legacyMindOverride(raw))) {
-    for (const [key, value] of Object.entries(values)) {
-      if (base[tab]?.[key] !== undefined) continue;
-      next = setGraphDisplayValue(next, tab, key, value);
-      changed = true;
-    }
-  }
-  return { override: next, changed };
-}
-
 // ------------------------------------------------------- classification
 
 // Every browser-storage key a graph setting or graph state used before
@@ -213,7 +152,7 @@ export function migrateLegacyMind(raw, current) {
 //   a: display preference -> Appearance › Graphs (project default + personal override)
 //   b: per-node / per-view state -> per project for the person, or local when transient
 //   c: device-specific -> stays in this browser
-//   retired: never written any more; removed on first load
+//   retired: no longer written or read
 export const GRAPH_STORAGE_CLASSES = {
   "ark.mind.v1": { category: "a", store: "settings.graph_display + prefs.appearance.graph_display" },
   "ark.mindWidths": { category: "b", store: "prefs.mind_layout[project].widths" },
@@ -227,9 +166,9 @@ export const GRAPH_STORAGE_CLASSES = {
   "ark.readEditMode": { category: "b", store: "localStorage (read/edit mode, all layouts and Node details)" },
   "ark.edgeFilter.v1:*": { category: "b", store: "localStorage (relation filter per view)" },
   "ark.nodeGraph.v1:*": { category: "b", store: "localStorage (node-graph positions per view)" },
-  "ark.localGraph.v2": { category: "b", store: "localStorage (Local graph toolbar choices)" },
+  "ark.localGraph.v3": { category: "b", store: "localStorage (Local graph toolbar choices)" },
   "ark.resourcesGraph.*": { category: "b", store: "localStorage (Resources graph filters and positions)" },
   "ark.graphHeight": { category: "c", store: "localStorage (panel height on this screen)" },
-  "ark.infoHubPath": { category: "c", store: "localStorage (path on this machine)" },
+  "ark.infoHubPath": { category: "c", store: "localStorage (dataset path the server opens)" },
   "ark.remote*": { category: "c", store: "localStorage (SSH tunnel from this machine)" },
 };

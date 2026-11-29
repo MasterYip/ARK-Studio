@@ -54,6 +54,9 @@ fn main() {
             "tray_menu_ready",
             "tray_menu_action",
             "restart_app",
+            "page_zoom",
+            "webview_heartbeat",
+            "webview_renderer",
         ]),
     ))
     .expect("failed to run tauri-build");

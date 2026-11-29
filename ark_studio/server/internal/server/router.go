@@ -217,6 +217,7 @@ func init() {
 		exact(inboxPath, (*reqCtx).inboxGet),
 		exact(inboxCountPath, (*reqCtx).inboxCountGet),
 		exact(inboxTokensPath, (*reqCtx).inboxTokensGet),
+		exact(taskHandoffPath, (*reqCtx).taskHandoff), // Go only (routes_taskhandoff.go)
 		exact("/api/personal/agent-tokens", (*reqCtx).personalTokensGet, PortedRoute{"exact:/api/personal/agent-tokens", "GET,HEAD"}),
 		exact("/api/activity", (*reqCtx).getActivity, PortedRoute{"exact:/api/activity", "GET,HEAD"}),
 		// Go only (routes_agentwatch.go; ids in GoOnlyRoutes).
@@ -227,6 +228,8 @@ func init() {
 		exact(setupPathsPath, (*reqCtx).setupPathsGet),
 		// Go only (routes_setupstatus.go: the first-run health check).
 		exact(setupStatusPath, (*reqCtx).setupStatusGet),
+		// Go only (routes_serversettings.go: Settings › Server, read-only).
+		exact(serverSettingsPath, (*reqCtx).serverSettingsGet),
 		// Go only (routes_prompts.go: the Home prompt library).
 		exact(promptsPath, (*reqCtx).prompts),
 		sub((*reqCtx).providersGet,
@@ -253,6 +256,7 @@ func init() {
 	postRoutes = []route{
 		// Go only (routes_inbox.go: the person's Inbox and push tokens).
 		exact(inboxTokensPath, (*reqCtx).inboxTokensPost),
+		exact(taskHandoffPath, (*reqCtx).taskHandoff), // Go only (routes_taskhandoff.go)
 		when(func(p string) bool { return p == inboxPath || strings.HasPrefix(p, inboxPath+"/") }, (*reqCtx).inboxPost),
 		// Go only (routes_desktop.go; ids in GoOnlyRoutes).
 		exact(desktopLinkPath, func(c *reqCtx) error { return c.desktopLink(c.body) }),

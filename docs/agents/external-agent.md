@@ -172,10 +172,11 @@ notice). Assigning your own user notifies nobody. Start with
 `GET /api/agent/v1/whoami` to learn the user, scope and reachable projects.
 Never write the token into files, units or reports.
 
-The shared server token in `runtime/projects/.agent-token` is the legacy,
-admin-only credential. It still works (attributed `agent:api`), but prefer a
-personal token. Task-session read tokens are deliberately read-only and must
-not be used by an external coordinator.
+Use a personal token (Settings › Personal › Agent access). The shared server
+token in `runtime/projects/.agent-token` is the legacy, admin-only credential
+ARK keeps for its own processes; the web UI and the HTTP API no longer reveal
+it, and agents should not look for it. Task-session read tokens are
+deliberately read-only and must not be used by an external coordinator.
 
 ## Session id and optional transcript upload
 
@@ -295,14 +296,26 @@ A project admin's agent sets the namespace with
 ### Scheduled Assistant tasks
 
 Project admins set up scheduled tasks in Settings › Scheduled tasks: a fixed
-prompt the built-in Assistant runs daily, weekly or every few hours as the
-admin who saved it. Its writes appear in the activity log as
-`assistant:schedule:<id>`; in suggest mode it changes nothing and files its
-suggestions as one artifact in review. `GET /api/agent/v1/schedules` lists the
-tasks, their last runs and the failing ones; an agent with admin access saves,
-deletes or starts one with `POST /api/agent/v1/schedules`
-(`{"action": "save", "task": {...}}`, `{"action": "delete", "id"}`,
-`{"action": "run", "id"}`).
+prompt the built-in Assistant runs daily, weekly or every few hours. A task
+runs with the project Assistant, never with a personal key: the model comes
+from Settings › Agents & AI › Assistant (project), then the server's global
+settings, and the key only from the environment variable the project names
+there (`api_key_env`). The variable must be on the server's allowlist
+(`ARK_PROJECT_ASSISTANT_KEY_ENVS`, or the built-in list of provider key names)
+and set in the server environment. Its writes appear in the activity log as
+`assistant:schedule:<id>` and are not assigned to anyone; `owner` on a task
+is only the admin who saved it last. In suggest mode a task changes nothing
+and files its suggestions as one artifact in review.
+
+Without a usable project key, saving a task that is on, or starting one,
+fails with `409` and code `SCHEDULE_NEEDS_PROJECT_KEY`; tasks that are already
+on do not run until the key is there. `GET /api/agent/v1/schedules` lists the
+tasks (a task that waits for the key has `"blocked": "no_project_key"`), their
+last runs, the failing ones and `project_key`
+(`{"ready", "reason": "no_env" | "not_allowed" | "unset", "env"}`); an agent
+with admin access saves, deletes or starts one with
+`POST /api/agent/v1/schedules` (`{"action": "save", "task": {...}}`,
+`{"action": "delete", "id"}`, `{"action": "run", "id"}`).
 
 ### Topics
 

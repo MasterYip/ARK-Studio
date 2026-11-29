@@ -1,7 +1,9 @@
 package sessions
 
 import (
+	"sort"
 	"strings"
+	"time"
 
 	"arkstudio/go/internal/compat/pyjson"
 )
@@ -36,3 +38,54 @@ func (m *Manager) Visible(projectID, user string, admin bool) []IDStatus {
 }
 
 func displayOnly(status, _ string) string { return status }
+
+// Candidate is a session the Inbox may hand an item to (server
+// inbox_triage.go): what the person and the model see of it.
+type Candidate struct {
+	ID, Title, Platform, PlatformLabel, Status, Owner, TaskRef string
+	Shared, Closed, Active, Stream                             bool
+	LastActivity                                               time.Time
+	Units                                                      []string // task_ref and linked units
+}
+
+// Candidates are the sessions of projectID, newest activity first.
+func (m *Manager) Candidates(projectID string) []Candidate {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	labels := map[string]string{}
+	for _, p := range m.Presets {
+		labels[pyjson.Str(p.Value("id"))] = pyjson.Str(p.Value("label"))
+	}
+	var out []Candidate
+	for _, id := range m.order {
+		s := m.sessions[id]
+		meta := s.Meta
+		if strOr(objOr(meta.Value("project")).Value("id")) != projectID {
+			continue
+		}
+		status, _ := m.displayStatus(meta)
+		c := Candidate{ID: pyjson.Str(or(meta.Value("id"), id)), Title: strOr(meta.Value("title")),
+			Platform: strOr(meta.Value("platform")), Status: status, Owner: strOr(meta.Value("actor")),
+			TaskRef: strOr(meta.Value("task_ref")), Shared: pyjson.Truthy(meta.Value("shared")),
+			Closed: pyjson.Truthy(meta.Value("closed")), Active: m.isActiveLocked(s), Stream: isStream(s)}
+		c.PlatformLabel = labels[c.Platform]
+		if t, ok := parseISO(meta.Value("last_activity_at")); ok {
+			c.LastActivity = t
+		} else if t, ok := parseISO(meta.Value("created_at")); ok {
+			c.LastActivity = t
+		}
+		if c.TaskRef != "" {
+			c.Units = append(c.Units, c.TaskRef)
+		}
+		if l, ok := meta.Value("linked_units").([]any); ok {
+			for _, u := range l {
+				if s := strOr(u); s != "" && s != c.TaskRef {
+					c.Units = append(c.Units, s)
+				}
+			}
+		}
+		out = append(out, c)
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].LastActivity.After(out[j].LastActivity) })
+	return out
+}

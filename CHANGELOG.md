@@ -6,6 +6,72 @@ Notable changes to ARK Studio are recorded here. The format follows
 
 ## [Unreleased]
 
+## [2.1.11] - 2026-11-30
+
+### Added
+
+- Settings, redesigned: Personal, Project, Admin and This device, each with
+  its categories, plus search across everything and a Common page. Every
+  setting has one place, each page says where it applies, and only settings
+  you may change are shown. Old links and remembered tabs open the new
+  places.
+- Account switching: the avatar menu lists the accounts signed in on this
+  browser and switches with one click. Add account signs in another without
+  signing out (up to five); Sign out of all accounts is there too.
+- Run with agent: hand a task to one of your open sessions in the project
+  (best match first), or start a new session, with or without choosing its
+  settings.
+- Inbox: cards show the confidence as a percent and what automatic filing
+  will do with it; the threshold is a 40 to 100 % slider. The Assistant can
+  also propose one of your sessions, or a new one, and accepting an item
+  sends the filed node into that session.
+- Desktop: page zoom with Ctrl/Cmd + = / - / 0 and Ctrl+wheel, remembered
+  per window.
+- Ctrl+wheel (or a trackpad pinch) over Markdown, the editor, node bodies
+  and comment boxes scales their text (70 to 200 %); Ctrl+0 there resets it.
+- Videos the app cannot decode show a note and "Open in system player"; on
+  Linux the note names the packages to install. Video attachments show their
+  first frame with a play mark.
+- Ideas › Import: clicking a source node shows its details with Import this
+  node / with child nodes. InfoHub is always offered as a source, and its
+  dataset path is set in the Import view's filters.
+- About: the current one-line description and the affiliation logos.
+
+### Changed
+
+- Linux desktop: Settings › Window › Hardware acceleration is Automatic
+  (default), On or Off. Automatic uses a compatible mode with NVIDIA drivers
+  and renders on the CPU in virtual machines or when only software OpenGL is
+  available. If the window stops drawing, the app restarts once on the CPU
+  and tells you. The 2.1.10 "turn off" switch carries over as Off.
+- Linux desktop: the .deb recommends the GStreamer decoders that H.264
+  videos need, so they play after a normal install.
+- Graphs: the Force graph draws faster on CPU-rendered canvases (Linux
+  desktop, HiDPI screens).
+- Scheduled tasks run with the project's Assistant key and model instead of
+  the personal key of whoever saved them last. Without a project key they
+  wait, and Settings links to the place to set it.
+- Every feature is always shown: the "Show advanced features" switch is
+  gone. Message agent (experimental) is on by default and can still be
+  turned off.
+- Editor preferences, the Message agent switch and the Home filter follow
+  your account across browsers; the Home filter is one setting for all
+  projects.
+- Search: a hit in a comment or a node's body opens the details at that
+  comment or paragraph.
+
+### Removed
+
+- The legacy server token endpoint (`GET /api/agent/token`) and its Settings
+  panel. Agents use personal agent tokens.
+
+### Fixed
+
+- Review: media submitted with a node's first review round is marked new.
+- Home: Continue on a finished session clears its answer box.
+- Topics: "No topics yet" shows only when there are none.
+- Agent rules panel: no stray "null".
+
 ## [2.1.10] - 2026-11-29
 
 ### Added

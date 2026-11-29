@@ -186,3 +186,19 @@ export function highlightSegments(text, ranges = []) {
   if (at < line.length || !out.length) out.push({ text: line.slice(at), hit: false });
   return out;
 }
+
+/**
+ * The text to look for in the rendered body for a body hit: the hit with a
+ * little context, Markdown marks removed, lower case, single spaces.
+ */
+export function bodyMatchKey(match) {
+  const text = String(match?.text || "");
+  const [start = 0, end = 0] = match?.ranges?.[0] || [];
+  if (end <= start) return "";
+  const strip = (part) => part.replace(/[*_`~#>|\[\]]/g, "").replace(/\s+/g, " ");
+  const hit = strip(text.slice(start, end)).trim();
+  if (!hit) return "";
+  const before = strip(text.slice(Math.max(0, start - 12), start)).replace(/^\S*\s/, "");
+  const after = strip(text.slice(end, end + 12)).replace(/\s\S*$/, "");
+  return `${before}${hit}${after}`.trim().toLowerCase().replace(/^[-+*]\s+/, "").replace(/^\d+[.)]\s+/, "");
+}

@@ -16,7 +16,7 @@ import { authenticatedUrl } from "./api.js";
 import { applyRepulsion } from "./graph-force.js";
 import {
   displayColor, darkSoftActive,
-  stepForce, forceSettleStep, forceTicksForFrame, FORCE_SETTLE, forceNodeRadius, drawForceNode, focusNeighborhood, arrowSize, addArrowhead, arrowInset,
+  stepForce, forceSettleStep, forceTicksForFrame, slowCanvas, thinLink, FORCE_SETTLE, forceNodeRadius, drawForceNode, focusNeighborhood, arrowSize, addArrowhead, arrowInset,
   paintArrowheads, arrowResolver, normalizeArrowSettings, ARROW_HEADS, graphDeleteTarget,
 } from "./graph-core.js";
 import {
@@ -65,6 +65,17 @@ export function seedGraphCameras(cameras = {}) {
 }
 let ACTIVE_PHYSICS = normalizeGraphPhysics(GRAPH_DEFAULTS);
 let GRAPH_SEQ = 0;
+// Moving Force frames of this browser (slowCanvas): once slow, links are
+// drawn thin (thinLink).  Remembered, so the next visit starts thin instead
+// of changing the links' look a moment after the graph opens.
+const CANVAS_SPEED_KEY = "ark.graph.slowCanvas";
+const CANVAS_SPEED = { run: 0, slow: (() => { try { return globalThis.localStorage?.getItem(CANVAS_SPEED_KEY) === "1"; } catch { return false; } })() };
+function noteFrame(frameMs) {
+  if (CANVAS_SPEED.slow) return;
+  if (slowCanvas(CANVAS_SPEED, frameMs)) {
+    try { globalThis.localStorage?.setItem(CANVAS_SPEED_KEY, "1"); } catch { /* private mode */ }
+  }
+}
 let GRAPH_CLIPBOARD = null;
 const ALL_RELATIONS = [
   "part_of", "derived_from", "supports", "contradicts", "depends_on", "blocks",
@@ -2040,7 +2051,7 @@ export class GraphView {
     // The host's content box, floored to whole device pixels, so the canvas
     // never comes out larger than its container (no overflow, no scrollbar
     // that would change the width and resize it back: a feedback loop).
-    const dpr = Math.min(2.5, window.devicePixelRatio || 1);
+    const dpr = this._dpr();
     const style = getComputedStyle(this.host);
     const rect = this.host.getBoundingClientRect();
     const px = (name) => parseFloat(style[name]) || 0;
@@ -2767,8 +2778,11 @@ export class GraphView {
         // HiDPI) run a few more ticks before the one draw, so settling takes
         // about the same wall time as at 60 fps (forceTicksForFrame).  A drag
         // keeps one tick per frame: the pointer must not wait for physics.
-        const ticks = this.drag?.node ? 1 : forceTicksForFrame(this._forceFrameAt ? now - this._forceFrameAt : 0, this._forceTickMs || 0);
+        const frameMs = this._forceFrameAt ? now - this._forceFrameAt : 0;
+        const ticks = this.drag?.node ? 1 : forceTicksForFrame(frameMs, this._forceTickMs || 0);
         this._forceFrameAt = now;
+        // A hidden page's frame gap is not the canvas's speed.
+        if (!document.hidden) noteFrame(frameMs);
         for (let i = 0; i < ticks && (i === 0 || verdict === "run"); i++) {
           const tickStart = performance.now();
           const motion = this._physics();
@@ -2917,6 +2931,7 @@ export class GraphView {
     const cull = !this.opts.backdrop;
     const margin = 40, maxX = w + margin, maxY = hgt + margin;
     const quietArrows = !this.opts.backdrop && tr.z >= 0.3;
+    const linkDpr = this.opts.backdrop ? 1 : this._dpr();
     for (const edge of this._shownEdges()) {
       if (!this.visibleRelations.has(edge.relation)) continue;
       const a = this.byId.get(edge.source), b = this.byId.get(edge.target);
@@ -2932,8 +2947,11 @@ export class GraphView {
       const dim = focused && !active;
       // Activity mode: a quiet link fades with its more active end.
       const fade = activity && !active && !dim ? activity.edgeAlpha(a, b) : 1;
-      const color = hovered || selected ? pal.accent : active ? withAlpha(pal.accent, 0.85) : dim ? withAlpha(pal.sub, 0.12) : withAlpha(pal.sub, pal.edge * fade);
-      const width = hovered ? 2.6 : selected ? 2.4 : active ? 1.6 : 1;
+      // Plain links on a slow canvas: one device pixel, same ink (thinLink).
+      const plain = hovered || selected || active ? null : thinLink(1, dim ? 0.12 : pal.edge * fade, linkDpr, CANVAS_SPEED.slow);
+      const color = hovered || selected ? pal.accent : active ? withAlpha(pal.accent, 0.85) : withAlpha(pal.sub, plain.alpha);
+      const nominal = hovered ? 2.6 : selected ? 2.4 : active ? 1.6 : 1;
+      const width = plain ? plain.width : nominal;
       const key = `${color}:${width}`;
       if (!edgePaths.has(key)) edgePaths.set(key, { path: new Path2D(), color, width });
       const path = edgePaths.get(key).path;
@@ -2948,7 +2966,7 @@ export class GraphView {
           : b.type === "topic" || b.status === "blocked" ? 4.5 : 1.5);
         const rimA = this._nodeRadius(a, tr.z) + (this.selectedNodes.has(a.id) ? 6.5
           : a.type === "topic" || a.status === "blocked" ? 4.5 : 1.5);
-        const size = arrowSize(width, tr.z, style.size);
+        const size = arrowSize(nominal, tr.z, style.size);
         if (len > rimA + rimB + size * (style.start && style.end ? 2.4 : 1.2) + 2) {
           const ux = dx / len, uy = dy / len;
           const tips = arrowTips[hovered || selected ? 0 : active ? 1 : dim || fade < 0.5 ? 2 : 3];
@@ -3019,6 +3037,8 @@ export class GraphView {
     ctx.globalAlpha = 1;
 
     // Nodes.
+    const spriteDpr = this._dpr();
+    const snap = !this.opts.backdrop;
     for (const node of this.nodes) {
       const sx = node.x * tr.z + tr.x, sy = node.y * tr.z + tr.y;
       if (!this.opts.backdrop && (sx < -60 || sy < -60 || sx > this.width + 60 || sy > this.height + 60)) continue;
@@ -3028,7 +3048,16 @@ export class GraphView {
       const appear = Number.isFinite(node._appear) ? node._appear : 1;
       ctx.globalAlpha = (dim ? 0.22 : node.context ? 0.45 : 1) * appear * fadeOf(node);
       const sprite = this._nodeSprite(node, r, color, pal.bg);
-      ctx.drawImage(sprite.canvas, sx - sprite.size / 2, sy - sprite.size / 2, sprite.size, sprite.size);
+      if (snap) {
+        // Whole device pixels at the bitmap's own size: a plain copy. A
+        // fractional position or scale makes CPU canvases (WebKitGTK)
+        // filter every node, the largest cost of a moving frame there.
+        const side = sprite.canvas.width / spriteDpr;
+        ctx.drawImage(sprite.canvas, Math.round((sx - sprite.size / 2) * spriteDpr) / spriteDpr,
+          Math.round((sy - sprite.size / 2) * spriteDpr) / spriteDpr, side, side);
+      } else {
+        ctx.drawImage(sprite.canvas, sx - sprite.size / 2, sy - sprite.size / 2, sprite.size, sprite.size);
+      }
       if (node.type === "topic") {
         ctx.beginPath();
         ctx.arc(sx, sy, r + 3.5, 0, Math.PI * 2);
@@ -3267,7 +3296,7 @@ export class GraphView {
       hidden, this.selected, sel, rings, this.hover?.id ?? "", this.hoverEdge?.id ?? "", this.selectedEdge?.id ?? "",
       [...this.visibleRelations].join(","), pal.key, displaySig(), this.opts.showSteps ? 1 : 0, this.mode,
       this._arrowGeneration(), this._reverseCache?.overrides ? JSON.stringify(this._reverseCache.overrides) : "",
-      this.width, this.height].join("|");
+      this.width, this.height, CANVAS_SPEED.slow ? 1 : 0].join("|");
   }
 
   _drawSceneTiles() {
@@ -3449,7 +3478,7 @@ export class GraphView {
 
   _nodeSprite(node, radius, color, background) {
     const r = Math.round(radius * 4) / 4;
-    const dpr = Math.min(2.5, window.devicePixelRatio || 1);
+    const dpr = this._dpr();
     const key = `${r}:${color}:${background}:${node.status}:${!!node.for_me}:${dpr}`;
     const cache = this._nodeSprites ||= new Map();
     if (cache.has(key)) return cache.get(key);

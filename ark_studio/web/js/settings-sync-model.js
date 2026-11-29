@@ -13,7 +13,6 @@ export function settingsViewKey(S = {}) {
     project: [project.id || "", project.name || "", project.path || "", Boolean(project.demo), project.settings || null],
     session: [session.user || "", session.role || "", Boolean(session.is_admin), Boolean(session.local),
       session.project_permission || ""],
-    infoHubPath: S.infoHubPath || "",
     theme: S.theme || "",
     palettePresets: S.palettePresets || null,
   });

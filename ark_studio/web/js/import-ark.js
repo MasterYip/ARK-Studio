@@ -4,17 +4,17 @@
 // under it; the second filter tab holds ARK's own filters for the source.
 // Server: /api/import-ark/{graph,unit,preview,apply} (routes_importark.go).
 
-import { h, clear, richText, typeBadge, statusPill } from "./dom.js";
+import { h, clear, richText, typeBadge, statusPill, fmtDateTime } from "./dom.js";
 import { api } from "./api.js";
 import { t, getLang } from "./i18n.js";
 import { icon } from "./icons.js";
 import { GraphView } from "./graph.js";
-import { openModal, toast, renderFilterRail } from "./components.js";
+import { toast, renderFilterRail } from "./components.js";
 import { emptyFilters, normalizeFilters, toggleTypeFilter, toggleStatusFilter, toggleImportanceFilter, RECENT_DAYS, baseTypes } from "./state.js";
 import {
-  INFOHUB_SOURCE, importSources, pickImportSource, isArkSource, importGraphParams, importRequest, importSummaryRows, markImported,
+  importSources, pickImportSource, isArkSource, importGraphParams, importRequest, markImported,
 } from "./import-ark-model.js";
-import { advancedEnabled } from "./advanced.js";
+import { placeFloating } from "./inspector.js";
 import { applyRailGroup } from "./filter-group-model.js";
 
 const SOURCE_KEY = "ark.importSource";
@@ -25,7 +25,7 @@ function savedSource(projectId) {
 
 // The source list and the chosen source, kept on S.
 export function syncImportSource(S) {
-  const sources = importSources(S.projects, S.project?.id, { infohub: advancedEnabled() || S.importSource === INFOHUB_SOURCE });
+  const sources = importSources(S.projects, S.project?.id);
   S.importSources = sources;
   S.importSource = pickImportSource(S.importSource || savedSource(S.project?.id), sources);
   S.importSourceName = sources.find((s) => s.id === S.importSource)?.name || "";
@@ -40,43 +40,55 @@ export function setImportSource(ctx, id) {
   S.importFilters = emptyFilters();
   S.importData = null;
   S.filterTab = "infohub";
+  closeSourceCard();
   ctx.refresh();
 }
 
 export function importSourceSelect(ctx) {
   const S = ctx.S;
+  const options = () => (S.importSources || []).map((s) => h("option", { value: s.id, selected: s.id === S.importSource ? true : undefined }, s.name));
   const select = h("select", {
     class: "select import-source", "aria-label": t("import_ark.source"),
     onchange: (event) => setImportSource(ctx, event.target.value),
-  }, ...(S.importSources || []).map((s) => h("option", { value: s.id, selected: s.id === S.importSource ? true : undefined }, s.name)));
+  }, ...options());
   select.value = S.importSource || "";
+  // The project list can arrive after the pane was drawn: offer what it has now.
+  const sync = () => {
+    const before = (S.importSources || []).map((s) => s.id).join();
+    syncImportSource(S);
+    if ((S.importSources || []).map((s) => s.id).join() === before) return;
+    select.replaceChildren(...options());
+    select.value = S.importSource || "";
+  };
+  select.addEventListener("pointerdown", sync);
+  select.addEventListener("focus", sync);
   return select;
 }
 
 // ------------------------------------------------------------------ pane
+// The head both Import panes (and this project's pane beside them) share:
+// row 1 the title or source picker and the node count, row 2 a short note
+// and, on the source side, the import controls.  Same height everywhere, so
+// the graph toolbars below line up.
+export function splitPaneHead({ title, count = null, extra = null, note = "", noteTitle = "", actions = null }) {
+  return h("div", { class: "ideas-pane-head split-pane-head" },
+    h("div", { class: "split-pane-row" },
+      h("div", { class: "ideas-pane-title" }, title), extra,
+      count != null ? h("span", { class: "split-pane-count" }, count) : null),
+    h("div", { class: "split-pane-row" },
+      h("div", { class: "ideas-pane-sub", title: noteTitle || note }, note), actions));
+}
+
 export function arkImportPane(ctx, S, getRightGraph) {
   const project = S.importSource;
   const host = h("div", { class: "graph-host ideas-graph" });
-  const count = h("span", { class: "pill" }, "—");
+  const count = h("span", null, "—");
   const importedNote = h("span", { class: "import-ark-imported", hidden: true });
-  const children = h("input", {
-    type: "checkbox", checked: S.importWithChildren ? true : undefined,
-    onchange: (event) => { S.importWithChildren = event.target.checked; },
-  });
-  // Head: the source picker and the count; below, the note and the import
-  // controls (the pane is half the page wide).
   const pane = h("section", { class: "ideas-pane infohub-pane import-ark-pane", "data-import-source": project },
-    h("div", { class: "ideas-pane-head import-ark-head" },
-      h("div", { class: "import-ark-row" },
-        h("div", { class: "ideas-pane-title" }, importSourceSelect(ctx)), importedNote, count),
-      h("div", { class: "import-ark-row" },
-        h("div", { class: "ideas-pane-sub", title: t("import_ark.pane_note") }, t("import_ark.pane_note")),
-        h("div", { class: "import-ark-actions" },
-          h("label", { class: "import-children" }, children, h("span", null, t("import_ark.with_children"))),
-          h("button", {
-            class: "btn sm", type: "button", "data-import-filtered": "",
-            onclick: () => openImportPreview(ctx, (S.importData?.nodes || []).filter((n) => !n.context).map((n) => n.uid)),
-          }, icon("download", "sm"), t("import_ark.import_shown"))))),
+    splitPaneHead({
+      title: importSourceSelect(ctx), count, extra: importedNote,
+      note: t("import_ark.hint"), noteTitle: t("import_ark.pane_note"),
+    }),
     host);
   const graph = new GraphView(host, {
     cameraKey: `import-ark:${project}`,
@@ -85,7 +97,12 @@ export function arkImportPane(ctx, S, getRightGraph) {
     externalDrag: true,
     readOnly: true,
     foreign: true, // node ids of another project: no hover prefetch here
-    onSelect: (node) => { if (node) openSourceUnit(ctx, project, node.uid, node.importedAs); },
+    // A click (or double-click) shows the node; importing is a drag, the
+    // card's Import button or Import shown.
+    onSelect: (node, dbl, event) => {
+      if (node) openSourceCard(ctx, project, node, event ? { x: event.clientX, y: event.clientY } : null);
+      else closeSourceCard();
+    },
     onExternalDrop: (nodes, event) => dropImport(ctx, project, nodes, event, getRightGraph()),
   });
   ctx.trackGraph(graph);
@@ -100,7 +117,7 @@ export function arkImportPane(ctx, S, getRightGraph) {
       S.importData = { ...data, nodes: marked.nodes };
       S.importFacets = data.facets || {};
       clear(count);
-      count.append(`${data.nodes.length}`);
+      count.append(t("import_ark.count", { n: data.nodes.length }));
       importedNote.hidden = !marked.count;
       importedNote.textContent = marked.count ? t("import_ark.imported_n", { n: marked.count }) : "";
       graph.setData(marked.nodes, data.edges, { selected: null, layout: "force", preserveCamera });
@@ -119,10 +136,12 @@ export function arkImportPane(ctx, S, getRightGraph) {
 async function dropImport(ctx, project, sourceNodes, event, right) {
   const nodes = (Array.isArray(sourceNodes) ? sourceNodes : [sourceNodes]).filter(Boolean);
   if (!nodes.length || !right) return;
-  const withChildren = Boolean(ctx.S.importWithChildren);
+  closeSourceCard();
+  // A drag copies the dragged nodes only; the card's "Import with child
+  // nodes" takes a subtree.
   let result;
   try {
-    result = await api.importArkApply(importRequest({ project, uids: nodes.map((n) => n.uid), withChildren, lang: getLang() }));
+    result = await api.importArkApply(importRequest({ project, uids: nodes.map((n) => n.uid), lang: getLang() }));
   } catch (err) { toast(err.message, "err"); return; }
   const rect = right.canvas.getBoundingClientRect();
   const base = right._world(event.clientX - rect.left, event.clientY - rect.top);
@@ -142,73 +161,98 @@ async function dropImport(ctx, project, sourceNodes, event, right) {
       link ? { ...link, source: unit.id, target: target.id, relation: "part_of" } : null);
   }
   toast(result.imported ? t("import_ark.done", { n: result.imported, skipped: result.skipped || 0 }) : t("import_ark.already"), "ok");
-  if (withChildren || (result.imported || 0) > nodes.length) ctx.refresh();
+  if ((result.imported || 0) > nodes.length) ctx.refresh();
+  ctx.updateArkImportGraph?.(); // grey the source nodes that now have a copy
 }
 
-// A source node: read-only preview with Import buttons.  Its [[refs]] point
-// into the source project.
-async function openSourceUnit(ctx, project, uid, importedAs = "") {
+// ------------------------------------------------------------------ card
+// A source node's details: a floating read-only card, like a node preview
+// elsewhere, with the data of the source project.  Its [[refs]] point into
+// the source project.  Nothing is imported until a button is pressed.
+let sourceCard = null;
+let sourceCardCleanup = null;
+let sourceCardVersion = 0;
+
+export function closeSourceCard() {
+  sourceCardVersion += 1;
+  sourceCardCleanup?.();
+  sourceCardCleanup = null;
+  sourceCard?.remove();
+  sourceCard = null;
+}
+
+export async function openSourceCard(ctx, project, node, point = null) {
+  closeSourceCard();
+  const mine = sourceCardVersion;
+  const body = h("div", { class: "drawer-body import-source-body" },
+    h("p", { class: "unit-ref-message", role: "status" }, t("refs.loading")));
+  const title = h("div", { class: "drawer-title-static" }, node.title || node.uid);
+  const card = h("aside", {
+    class: "drawer floating import-source-card", role: "complementary", "aria-label": t("import_ark.card_aria"),
+    "data-source-uid": node.uid,
+  },
+  h("div", { class: "drawer-head" }, title, h("span", { class: "spacer" }),
+    h("button", {
+      class: "icon-btn", type: "button", title: t("action.close"), "aria-label": t("action.close"), onclick: () => closeSourceCard(),
+    }, icon("x", "sm"))),
+  body);
+  sourceCard = card;
+  (document.getElementById("overlay-root") || document.body).appendChild(card);
+  placeFloating(card, point);
+  const onDown = (event) => {
+    // A press on the source graph may pick another node (onSelect replaces the card).
+    if (!sourceCard || sourceCard.contains(event.target) || event.target.closest?.(".import-ark-pane .graph-host")) return;
+    closeSourceCard();
+  };
+  const onKey = (event) => { if (event.key === "Escape" && sourceCard) { event.stopPropagation(); closeSourceCard(); } };
+  document.addEventListener("pointerdown", onDown, true);
+  document.addEventListener("keydown", onKey, true);
+  sourceCardCleanup = () => {
+    document.removeEventListener("pointerdown", onDown, true);
+    document.removeEventListener("keydown", onKey, true);
+  };
   let data;
-  try { data = await api.importArkUnit(project, uid); } catch (err) { toast(err.message, "err"); return; }
-  const unit = data.unit;
-  const body = richText(unit.body || "");
-  for (const link of body.querySelectorAll?.("a.rich-unit-link[data-unit-ref]") || []) {
+  try { data = await api.importArkUnit(project, node.uid); } catch (err) {
+    if (mine !== sourceCardVersion) return;
+    body.querySelector(".unit-ref-message").textContent = err.message;
+    return;
+  }
+  if (mine !== sourceCardVersion) return;
+  const unit = data.unit || {};
+  const rich = richText(unit.body || "");
+  for (const link of rich.querySelectorAll?.("a.rich-unit-link[data-unit-ref]") || []) {
     if (!link.dataset.unitRef.includes("/")) link.dataset.unitRef = `${project}/${link.dataset.unitRef}`;
   }
-  const run = (withChildren) => async (event, close) => {
-    close(true);
-    await importNow(ctx, project, [uid], withChildren);
+  const importedAs = node.importedAs || "";
+  const tags = (unit.tags || []).filter((tag) => !/^(type|status|importance):/.test(tag));
+  title.textContent = unit.title || node.title || node.uid;
+  clear(body);
+  body.append(
+    h("div", { class: "row tight import-source-meta" }, typeBadge(unit.type), h("code", null, unit.uid || node.uid), statusPill(unit.status),
+      h("span", { class: "muted" }, t("import_ark.from", { name: data.project?.name || project })),
+      importedAs ? h("span", { class: "pill" }, t("import_ark.imported_as", { uid: importedAs })) : null),
+    tags.length ? h("div", { class: "import-source-tags" }, ...tags.slice(0, 24).map((tag) => h("span", { class: "pill" }, tag))) : "",
+    unit.updated_at ? h("div", { class: "muted import-source-date" }, `${t("inspector.updated")}: ${fmtDateTime(unit.updated_at)}`) : "",
+    unit.body ? h("div", { class: "rich" }, rich) : h("p", { class: "muted" }, t("import_ark.no_body")));
+  const run = (withChildren) => async () => {
+    closeSourceCard();
+    await importNow(ctx, project, [node.uid], withChildren);
   };
-  openModal({
-    title: unit.title, wide: true,
-    body: h("div", { class: "import-ark-unit" },
-      h("div", { class: "row tight" }, typeBadge(unit.type), h("code", null, unit.uid), statusPill(unit.status),
-        h("span", { class: "muted" }, t("import_ark.from", { name: data.project?.name || project })),
-        importedAs ? h("span", { class: "pill" }, t("import_ark.imported_as", { uid: importedAs })) : null),
-      h("div", { class: "rich" }, body)),
-    actions: [
-      { label: t("action.close"), ghost: true }, { spacer: true },
-      { label: t("import_ark.import_with_children"), close: false, onClick: run(true) },
-      { label: t("import_ark.import_one"), primary: true, close: false, onClick: run(false) },
-    ],
-  });
+  card.appendChild(h("div", { class: "drawer-foot" },
+    h("span", { class: "muted import-source-foot-note" }, t("import_ark.card_note")),
+    h("span", { class: "spacer" }),
+    h("button", { class: "btn sm ghost", type: "button", "data-import-with-children": "", onclick: run(true) }, t("import_ark.import_with_children")),
+    h("button", { class: "btn sm primary", type: "button", "data-import-one": "", onclick: run(false) },
+      icon("download", "sm"), t("import_ark.import_this"))));
 }
 
 async function importNow(ctx, project, uids, withChildren) {
   try {
     const result = await api.importArkApply(importRequest({ project, uids, withChildren, lang: getLang() }));
     toast(result.imported ? t("import_ark.done", { n: result.imported, skipped: result.skipped || 0 }) : t("import_ark.already"), "ok");
-    ctx.refresh();
+    await ctx.refresh();
+    ctx.updateArkImportGraph?.();
   } catch (err) { toast(err.message, "err"); }
-}
-
-// "Import shown…": preview what the current filters show, then import.
-export async function openImportPreview(ctx, uids) {
-  const S = ctx.S;
-  const project = S.importSource;
-  if (!uids.length) { toast(t("import_ark.nothing"), "err"); return; }
-  const withChildren = Boolean(S.importWithChildren);
-  let summary;
-  try {
-    summary = await api.importArkPreview(importRequest({ project, uids, withChildren, lang: getLang() }));
-  } catch (err) { toast(err.message, "err"); return; }
-  const list = (summary.units || []).slice(0, 100);
-  openModal({
-    title: t("import_ark.preview_title", { name: S.importSourceName || project }), wide: true,
-    body: h("div", { class: "import-ark-preview" },
-      h("ul", null, ...importSummaryRows(summary).map(([key, params]) => h("li", null, t(key, params)))),
-      h("details", { open: list.length <= 12 }, h("summary", null, t("import_ark.list", { n: (summary.units || []).length })),
-        h("ul", { class: "import-ark-list" }, ...list.map((u) => h("li", { class: u.skipped ? "muted" : "" },
-          typeBadge(u.type), ` ${u.uid}${u.new_uid && u.new_uid !== u.uid ? ` → ${u.new_uid}` : ""} · ${u.title}`,
-          u.skipped ? ` (${t("import_ark.skipped")})` : ""))))),
-    actions: [
-      { label: t("action.cancel"), ghost: true }, { spacer: true },
-      {
-        label: t("import_ark.import"), primary: true, disabled: !summary.unit_count, close: false,
-        onClick: async (event, close) => { close(true); await importNow(ctx, project, uids, withChildren); },
-      },
-    ],
-  });
 }
 
 // ------------------------------------------------------------------ rail

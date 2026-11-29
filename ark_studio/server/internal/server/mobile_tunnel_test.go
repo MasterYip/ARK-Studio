@@ -144,7 +144,7 @@ func TestTunnelRefusesUnpairedRequests(t *testing.T) {
 	}
 	spoof := map[string]string{"X-Forwarded-For": "127.0.0.1", "X-Real-Ip": "127.0.0.1", "Forwarded": "for=127.0.0.1"}
 	for _, path := range []string{"/api/projects", "/api/bootstrap", "/api/units", "/api/mobile/pairs",
-		"/api/mobile/pairs/pending", "/api/agent/token", "/api/mobile/tunnel", "/api/mobile/connection",
+		"/api/mobile/pairs/pending", "/api/mobile/tunnel", "/api/mobile/connection",
 		"/api/personal/agent-tokens", "/api/agent/v1/units"} {
 		for _, h := range []map[string]string{nil, spoof} {
 			if r := viaCF(t, app, "GET", path, nil, h); r.code != 401 {
@@ -221,7 +221,7 @@ func TestTunnelPairingWithConfirmation(t *testing.T) {
 	}
 	for _, c := range []struct{ method, path string }{
 		{"POST", "/api/mobile/pair"}, {"GET", "/api/mobile/pairs/pending"}, {"GET", "/api/mobile/tunnel"},
-		{"POST", "/api/mobile/tunnel"}, {"GET", "/api/agent/token"}, {"POST", "/api/mobile/pairs/pending/x/confirm"},
+		{"POST", "/api/mobile/tunnel"}, {"POST", "/api/mobile/pairs/pending/x/confirm"},
 	} {
 		var body any
 		if c.method == "POST" {

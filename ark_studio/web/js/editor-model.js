@@ -1,7 +1,9 @@
 // Pure state helpers for the Editor workspace (VS Code style file tabs).
+import { SYNCED_SWITCHES, switchOn, writeSwitch } from "./synced-switches.js";
 //
-// Deliberately DOM-free and dependency-free so Node's test runner can import
-// it in isolation (tests/js/editor_model.test.mjs).  Every operation returns a new
+// Deliberately DOM-free (its only import, synced-switches.js, is pure too)
+// so Node's test runner can import it in isolation
+// (tests/js/editor_model.test.mjs).  Every operation returns a new
 // state object; callers own persistence and rendering.
 //
 // A tab entry:
@@ -499,15 +501,16 @@ export function csvDelimiter(name, text = "") {
 // ------------------------------------------------------------- view first
 // Files open for reading (rendered Markdown and HTML, viewers, read-only
 // code); editing is one click or Ctrl+E away and stays on for that tab
-// while it is open.  Settings › Appearance & input can turn this off.
-export const VIEW_FIRST_KEY = "ark.editor.viewFirst";
+// while it is open.  Settings can turn this off; the choice follows the
+// account (prefs.editor.view_first) with this browser as the cache.
+export const VIEW_FIRST_KEY = SYNCED_SWITCHES.editor.view_first;
 
 export function viewFirstEnabled(storage = globalThis.localStorage) {
-  try { return storage?.getItem(VIEW_FIRST_KEY) !== "0"; } catch { return true; }
+  return switchOn(VIEW_FIRST_KEY, storage);
 }
 
 export function setViewFirst(on, storage = globalThis.localStorage) {
-  try { storage?.setItem(VIEW_FIRST_KEY, on ? "1" : "0"); } catch { /* storage unavailable */ }
+  writeSwitch("editor", "view_first", on, storage);
 }
 
 /**

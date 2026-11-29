@@ -68,6 +68,8 @@ const MODS = ["Ctrl", "Alt", "Shift", "Meta"];
 const RESERVED = new Set([
   "Ctrl+J", "Ctrl+Shift+J", "Ctrl+L", "Ctrl+T", "Ctrl+W", "Ctrl+F",
   "Ctrl+S", "Ctrl+D", "Ctrl+R", "Alt+F4", "F5", "F12",
+  // Page zoom (browser, and the desktop app's shell).
+  "Ctrl+=", "Ctrl+-", "Ctrl+0", "Ctrl+Shift+=", "Ctrl+Shift+-", "Meta+=", "Meta+-", "Meta+0", "Meta+Shift+=",
 ]);
 
 // Browser keys that are normally reserved but mean exactly this action inside
@@ -100,16 +102,63 @@ function announce() {
   try { window.dispatchEvent(new CustomEvent(SHORTCUTS_CHANGED)); } catch { /* no window */ }
 }
 
+// ------------------------------------------------- account copy (D-0055)
+// A signed-in account keeps the shortcuts in prefs.shortcuts
+// ({actions: {name: keys}, tags: {tag: keys}}, only what differs from the
+// defaults); profile.js adopts it at sign-in (adoptShortcutPrefs) and saves
+// every change (onShortcutsChange).  This browser's storage stays the cache
+// and the only copy without an account.
+let syncHook = null;
+
+/** profile.js: `fn(shortcutPrefs())` runs after every change. */
+export function onShortcutsChange(fn) { syncHook = typeof fn === "function" ? fn : null; }
+
+/** The account form of this browser's shortcuts. */
+export function shortcutPrefs() {
+  const shortcuts = getShortcuts();
+  const actions = Object.fromEntries(Object.keys(DEFAULT_SHORTCUTS)
+    .filter((name) => typeof shortcuts[name] === "string" && shortcuts[name] !== DEFAULT_SHORTCUTS[name])
+    .map((name) => [name, shortcuts[name]]));
+  return { actions, tags: getTagShortcuts() };
+}
+
+/** Whether this browser has any shortcut that differs from the defaults. */
+export function hasCustomShortcuts() {
+  const { actions, tags } = shortcutPrefs();
+  return Object.keys(actions).length > 0 || Object.keys(tags).length > 0;
+}
+
+/** Replace this browser's shortcuts with the account copy (no echo back). */
+export function adoptShortcutPrefs(value) {
+  const src = value && typeof value === "object" ? value : {};
+  const actions = src.actions && typeof src.actions === "object" && !Array.isArray(src.actions)
+    ? Object.fromEntries(Object.entries(src.actions).filter(([name, spec]) => name in DEFAULT_SHORTCUTS && typeof spec === "string"))
+    : {};
+  const tags = src.tags && typeof src.tags === "object" && !Array.isArray(src.tags) ? src.tags : {};
+  try {
+    if (Object.keys(actions).length) localStorage.setItem(STORAGE_KEY, JSON.stringify(actions));
+    else localStorage.removeItem(STORAGE_KEY);
+    if (Object.keys(tags).length) localStorage.setItem(TAG_STORAGE_KEY, JSON.stringify(tags));
+    else localStorage.removeItem(TAG_STORAGE_KEY);
+  } catch { /* storage unavailable */ }
+  announce();
+}
+
+function changed() {
+  announce();
+  try { syncHook?.(shortcutPrefs()); } catch { /* saved locally either way */ }
+}
+
 export function setShortcut(name, spec) {
   const shortcuts = { ...getShortcuts(), [name]: spec };
   localStorage.setItem(STORAGE_KEY, JSON.stringify(shortcuts));
-  announce();
+  changed();
   return shortcuts;
 }
 
 export function resetShortcuts() {
   localStorage.removeItem(STORAGE_KEY);
-  announce();
+  changed();
   return { ...DEFAULT_SHORTCUTS };
 }
 
@@ -130,6 +179,7 @@ export function setTagShortcut(tag, spec) {
   if (!value) throw new Error("Tag is required");
   const next = { ...getTagShortcuts(), [value]: spec };
   localStorage.setItem(TAG_STORAGE_KEY, JSON.stringify(next));
+  changed();
   return next;
 }
 
@@ -137,6 +187,7 @@ export function removeTagShortcut(tag) {
   const next = { ...getTagShortcuts() };
   delete next[tag];
   localStorage.setItem(TAG_STORAGE_KEY, JSON.stringify(next));
+  changed();
   return next;
 }
 

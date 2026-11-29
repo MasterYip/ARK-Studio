@@ -30,8 +30,10 @@ async function loadIn(url) {
   loaded.set(url.href, module);
   await module.link((specifier, parent) => {
     // As in filter_store.test: no theme or language machinery.
-    if (specifier === "./appearance.js") return new vm.SyntheticModule(["applyAppearance"], function () {
+    if (specifier === "./appearance.js") return new vm.SyntheticModule(["applyAppearance", "readThemePref", "resolveTheme"], function () {
       this.setExport("applyAppearance", () => {});
+      this.setExport("readThemePref", () => null);
+      this.setExport("resolveTheme", () => "light");
     }, { context: browser });
     if (specifier === "./i18n.js") return new vm.SyntheticModule(["getLang", "setLang"], function () {
       this.setExport("getLang", () => "en");
@@ -45,8 +47,8 @@ const model = await loadIn(new URL("../../ark_studio/web/js/import-ark-model.js"
 await model.evaluate();
 const stateModule = await loadIn(new URL("../../ark_studio/web/js/state.js", import.meta.url));
 const {
-  INFOHUB_SOURCE, importSources, pickImportSource, isArkSource, importGraphParams, importRequest, importSummaryRows, parseCrossRef,
-  markImported, IMPORTED_COLOR,
+  INFOHUB_SOURCE, importSources, pickImportSource, isArkSource, importGraphParams, importRequest, parseCrossRef,
+  markImported, IMPORTED_COLOR, INFOHUB_PATH_KEY, readInfoHubPath, rememberInfoHubPath,
 } = model.namespace;
 const { emptyFilters } = stateModule.namespace;
 // Values from the vm realm compare by JSON (another realm's Array and Object).
@@ -55,10 +57,11 @@ const markdown = await load(new URL("../../ark_studio/web/js/markdown.js", impor
 await markdown.evaluate();
 const { markdownInlineTokens } = markdown.namespace;
 
-test("source picker: InfoHub first when shown, other projects, no demo or current", () => {
+test("source picker: InfoHub always first, then other projects, no demo or current", () => {
   const projects = [{ id: "prj_a", name: "A" }, { id: "prj_b", name: "B" }, { id: "ark-demo", name: "Demo", demo: true }];
   same(importSources(projects, "prj_a").map((s) => s.id), [INFOHUB_SOURCE, "prj_b"]);
-  same(importSources(projects, "prj_a", { infohub: false }).map((s) => s.id), ["prj_b"]);
+  // InfoHub is offered even with no other project (it used to need "Show advanced features").
+  same(importSources([], "prj_a").map((s) => [s.id, s.name, s.kind]), [[INFOHUB_SOURCE, "InfoHub", "infohub"]]);
   const sources = importSources(projects, "prj_a");
   assert.equal(pickImportSource("prj_b", sources), "prj_b");
   assert.equal(pickImportSource("prj_gone", sources), INFOHUB_SOURCE);
@@ -85,14 +88,58 @@ test("ARK filters map onto the source graph request", () => {
   assert.equal(p.context, "1");
 });
 
-test("request body and preview rows", () => {
+test("request body", () => {
   same(importRequest({ project: "prj_b", uids: ["I-0001", "I-0001", "", "T-0002"], withChildren: 1, lang: "zh" }),
     { project: "prj_b", units: ["I-0001", "T-0002"], with_children: true, lang: "zh" });
-  const keys = (s) => importSummaryRows(s).map((r) => r[0]);
-  same(keys({ unit_count: 2 }), ["import_ark.sum_units", "import_ark.sum_keep"]);
-  same(keys({ unit_count: 2, renumbered: 2, links: 1, media: 1, bytes: 2048, skipped: 1, files_missing: 1 }),
-    ["import_ark.sum_units", "import_ark.sum_renumber", "import_ark.sum_links", "import_ark.sum_media", "import_ark.sum_skipped", "import_ark.sum_missing"]);
-  assert.equal(importSummaryRows({ media: 1, bytes: 2048 })[2][1].size, "2.0 KB");
+  same(importRequest({ project: "prj_b", uids: ["I-0001"] }), { project: "prj_b", units: ["I-0001"], with_children: false, lang: "en" });
+});
+
+test("InfoHub dataset path: remembered in this browser, empty means auto-detect", () => {
+  const data = new Map();
+  const storage = { getItem: (k) => (data.has(k) ? data.get(k) : null), setItem: (k, v) => data.set(k, String(v)), removeItem: (k) => data.delete(k) };
+  assert.equal(INFOHUB_PATH_KEY, "ark.infoHubPath", "the key existing browsers already use");
+  assert.equal(readInfoHubPath(storage), "");
+  assert.equal(rememberInfoHubPath(storage, "  D:/ark "), "D:/ark");
+  assert.equal(data.get("ark.infoHubPath"), "D:/ark");
+  assert.equal(readInfoHubPath(storage), "D:/ark");
+  assert.equal(rememberInfoHubPath(storage, ""), "");
+  assert.equal(data.has("ark.infoHubPath"), false);
+  const broken = { getItem() { throw new Error("denied"); }, setItem() { throw new Error("denied"); }, removeItem() { throw new Error("denied"); } };
+  assert.equal(readInfoHubPath(broken), "");
+  assert.equal(rememberInfoHubPath(broken, "x"), "x");
+});
+
+test("a click on a source node shows its details and does not import", async () => {
+  const src = await readFile(new URL("../../ark_studio/web/js/import-ark.js", import.meta.url), "utf8");
+  const select = /onSelect: \(node, dbl, event\) => \{([\s\S]*?)\n    \},/.exec(src);
+  assert.ok(select, "the source graph has an onSelect handler");
+  assert.match(select[1], /openSourceCard\(/);
+  assert.doesNotMatch(select[1], /import(Now|ArkApply)|dropImport/);
+  // The card imports only from its buttons.
+  const card = src.slice(src.indexOf("export async function openSourceCard"), src.indexOf("async function importNow("));
+  assert.ok(card.length > 200);
+  const calls = [...card.matchAll(/importNow\(/g)].length;
+  assert.equal(calls, 1, "one import call, inside the buttons' handler");
+  assert.match(card, /const run = \(withChildren\) => async \(\) => \{\s*closeSourceCard\(\);\s*await importNow\(/);
+  assert.doesNotMatch(card, /importArkApply/);
+  // No bulk import controls in the pane head.
+  assert.doesNotMatch(src, /data-import-filtered|importWithChildren|openImportPreview/);
+  // A drag copies the dragged nodes only.
+  const drop = src.slice(src.indexOf("async function dropImport"), src.indexOf("// ------------------------------------------------------------------ card"));
+  assert.match(drop, /importRequest\(\{ project, uids: nodes\.map\(\(n\) => n\.uid\), lang: getLang\(\) \}\)/);
+});
+
+test("InfoHub's dataset path is set in the Import filters, not in Settings", async () => {
+  const read = (rel) => readFile(new URL(`../../ark_studio/web/js/${rel}`, import.meta.url), "utf8");
+  const [settings, tabs, components] = await Promise.all([read("views/settings.js"), read("settings-tabs.js"), read("components.js")]);
+  assert.doesNotMatch(settings, /infoHubPath|settings\.infohub\./);
+  assert.doesNotMatch(tabs, /infohubSource/);
+  assert.match(components, /function infoHubPathField\(/);
+  assert.match(components, /rememberInfoHubPath\(/);
+  for (const key of ["filters.infohub.path_server", "filters.infohub.path_local", "filters.infohub.path_auto", "import_ark.import_this", "import_ark.hint"]) {
+    assert.ok(EN[key] && ZH[key], key);
+  }
+  assert.ok(!Object.keys(EN).some((k) => k.startsWith("settings.infohub.")));
 });
 
 test("cross-project references parse and render as references", () => {
@@ -104,7 +151,7 @@ test("cross-project references parse and render as references", () => {
 
 test("every import string exists in English and Chinese", () => {
   const keys = Object.keys(EN).filter((k) => k.startsWith("import_ark.")).concat("refs.other_project", "ideas.import_toggle_title");
-  assert.ok(keys.length > 20);
+  assert.ok(keys.length > 10);
   for (const key of keys) assert.ok(ZH[key], `missing zh: ${key}`);
   for (const key of Object.keys(ZH).filter((k) => k.startsWith("import_ark."))) assert.ok(EN[key], `missing en: ${key}`);
   assert.equal(ZH["ideas.import"], "导入");

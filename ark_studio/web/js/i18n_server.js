@@ -10,6 +10,7 @@
 export const SERVER_EN = {
   "server.error.SETUP_RESOURCES_FULL": "too many setup resources; remove unused entries first",
   "server.error.SETUP_LOCATIONS_FULL": "too many setup locations; remove unused entries first",
+  "server.error.AUTH_ACCOUNT_NOT_SIGNED_IN": "That account is not signed in on this browser any more. Sign in again.",
   // ---- informational text
   // provider probe (arkstudio/providers.py)
   "server.provider.not_on_path": "{program} was not found on PATH.",

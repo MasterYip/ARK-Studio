@@ -21,6 +21,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"math"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -81,6 +82,31 @@ CREATE TABLE IF NOT EXISTS inbox_prefs(
   threshold REAL NOT NULL DEFAULT 0.85,
   updated_at TEXT NOT NULL
 );`
+
+// inboxColumns are added to an older inbox_items table.
+var inboxColumns = [][2]string{{"delivery_json", "TEXT"}}
+
+// migrateInbox adds the columns of newer versions to inbox_items.
+func migrateInbox(ctx context.Context, db *sqlitedb.DB) error {
+	return db.Write(ctx, func(q sqlitedb.Querier) error {
+		rows, err := sqlitedb.Query(ctx, q, "PRAGMA table_info(inbox_items)")
+		if err != nil {
+			return err
+		}
+		have := map[string]bool{}
+		for _, r := range rows {
+			have[r.Str("name")] = true
+		}
+		for _, col := range inboxColumns {
+			if !have[col[0]] {
+				if _, err := q.ExecContext(ctx, "ALTER TABLE inbox_items ADD COLUMN "+col[0]+" "+col[1]); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}, nil)
+}
 
 // InboxTokenPrefix marks an Inbox push token.
 const InboxTokenPrefix = "arki_"
@@ -520,6 +546,13 @@ func (m *Manager) FileInboxItem(ctx context.Context, userID, id, projectID, uid,
 	return n > 0, err
 }
 
+// SetInboxDelivery records where a filed item was sent (a session, a new
+// session or an ARK message), shown with the filed item.
+func (m *Manager) SetInboxDelivery(ctx context.Context, userID, id string, delivery *pyjson.Object) error {
+	return m.exec(ctx, "UPDATE inbox_items SET delivery_json=?, updated_at=? WHERE id=? AND user_id=?",
+		string(pyjson.Dumps(delivery)), clock.UTCNow(), id, userID)
+}
+
 // RejectInboxItem rejects an open item.
 func (m *Manager) RejectInboxItem(ctx context.Context, userID, id, by, note string) (bool, error) {
 	now := clock.UTCNow()
@@ -544,6 +577,13 @@ func (m *Manager) DeleteInboxItem(ctx context.Context, userID, id string) (bool,
 	return n > 0, err
 }
 
+// InboxMinThreshold is the lowest auto-apply threshold (the slider starts
+// at 40%); InboxDefaultThreshold is the default.
+const (
+	InboxMinThreshold     = 0.4
+	InboxDefaultThreshold = 0.85
+)
+
 // InboxPrefs are a person's triage settings.
 type InboxPrefs struct {
 	AutoApply bool    `json:"auto_apply"`
@@ -555,20 +595,21 @@ type InboxPrefs struct {
 func (m *Manager) GetInboxPrefs(ctx context.Context, userID string) (InboxPrefs, error) {
 	row, ok, err := m.row(ctx, "SELECT * FROM inbox_prefs WHERE user_id=?", userID)
 	if err != nil || !ok {
-		return InboxPrefs{AutoApply: true, Threshold: 0.85}, err
+		return InboxPrefs{AutoApply: true, Threshold: InboxDefaultThreshold}, err
 	}
 	th, _ := row.Get("threshold").(float64)
-	if th <= 0 || th > 1 {
-		th = 0.85
+	if th < InboxMinThreshold || th > 1 {
+		th = InboxDefaultThreshold
 	}
 	return InboxPrefs{AutoApply: row.Int("auto_apply") == 1, Threshold: th}, nil
 }
 
 // SetInboxPrefs saves a person's settings.
 func (m *Manager) SetInboxPrefs(ctx context.Context, userID string, p InboxPrefs) error {
-	if p.Threshold < 0.5 || p.Threshold > 1 {
-		return inboxErr(400, "threshold must be between 0.5 and 1", "INBOX_INVALID")
+	if p.Threshold != p.Threshold || p.Threshold < InboxMinThreshold || p.Threshold > 1 {
+		return inboxErr(400, "threshold must be between 0.4 and 1", "INBOX_INVALID")
 	}
+	p.Threshold = math.Round(p.Threshold*100) / 100
 	auto := 0
 	if p.AutoApply {
 		auto = 1

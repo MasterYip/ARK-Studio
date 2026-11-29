@@ -30,6 +30,8 @@ import { appendFolded } from "../show-more.js";
 import { homeIsBoard } from "../home-flags.js";
 import { lineLabel } from "../needs-model.js";
 import { TASK_COLUMNS, DONE_RECENT_DAYS, childrenIndex, latestNote, taskBoard, taskLanes, taskProgress, unitLine } from "../board-model.js";
+import { openContextMenu } from "../context-menu.js";
+import { handoffEntries, skipMenu, handoffToast } from "../task-handoff-model.js";
 
 const COLUMNS = ["inbox", "open", "active", "review", "blocked", "done"];
 const SESSION_ACTIVE = ["starting", "running", "idle", "stopping"];
@@ -446,14 +448,62 @@ function openPersonalAgents(ctx, section = "personalAgents") {
   ctx.navigate("settings");
 }
 
-// "Run with agent" on a task: starts at once with what this person last
-// chose in the dialog for this project (provider, model, reasoning, access,
-// worktree), else the first real provider with its defaults.
-export async function dispatchTaskSession(ctx, unit) {
+// "Run with agent" on a task: a menu next to the button offers the person's
+// open sessions in this project (best match first: the task's own or its
+// line's, then the most recent) and a new session.  A session gets the task
+// at once (POST /api/task-handoff: steer a running one, continue a resting
+// one); without open sessions a new session starts as before.
+export async function dispatchTaskSession(ctx, unit, anchor = null) {
   if (ctx.S.project?.demo || ctx.S.project?.id === "ark-demo") {
     ctx.toast(t("tasks.demo_disabled"), "info");
     return;
   }
+  const uid = unit.uid || unit.id;
+  const data = await api.taskHandoffs(uid).catch(() => null);
+  const sessions = data?.sessions || [];
+  if (skipMenu(sessions)) { await startTaskSession(ctx, unit); return; }
+  const rect = anchor?.getBoundingClientRect?.();
+  const run = {
+    session: (entry) => handTaskTo(ctx, uid, entry.id),
+    new: () => startTaskSession(ctx, unit),
+    new_dialog: () => openLaunchSession(ctx, { task: uid }),
+  };
+  const items = [{ heading: t("tasks.handoff.existing") }];
+  for (const entry of handoffEntries(sessions, t)) {
+    if (entry.kind === "new") items.push({ separator: true });
+    items.push({
+      id: entry.kind === "session" ? `session:${entry.id}` : entry.kind, label: entry.label, hint: entry.hint || undefined,
+      icon: entry.kind === "session" ? (entry.suggested ? "sparkles" : "terminal") : "plus",
+      onClick: () => run[entry.kind](entry),
+    });
+  }
+  openContextMenu({
+    x: rect ? rect.left : window.innerWidth / 2 - 120, y: rect ? rect.bottom + 4 : window.innerHeight / 3,
+    items, className: "task-handoff-menu", returnFocus: anchor,
+  });
+}
+
+async function handTaskTo(ctx, uid, sessionId) {
+  try {
+    const data = await api.taskHandoff(uid, sessionId);
+    ctx.toast(handoffToast(data.handoff, t), "ok", {
+      duration: 6000,
+      action: { label: t("tasks.handoff.open"), onClick: () => {
+        ctx.S.selectedSessionId = sessionId;
+        ctx.S.sessionThreadMode = "thread";
+        if (ctx.navigateWorkspace) ctx.navigateWorkspace("execute", "sessions");
+        else { ctx.S.taskView = "sessions"; ctx.refresh?.(); }
+      } },
+    });
+  } catch (err) {
+    ctx.toast(err.message, "err");
+  }
+}
+
+// A new session for the task: starts at once with what this person last
+// chose in the dialog for this project (provider, model, reasoning, access,
+// worktree), else the first real provider with its defaults.
+async function startTaskSession(ctx, unit) {
   const uid = unit.uid || unit.id;
   try {
     const [data, presetData, worktreeData, user] = await Promise.all([
@@ -1063,7 +1113,7 @@ function taskCard(ctx, unit, kids = new Map(), { compact = false } = {}) {
       unit.end_at ? h("span", { class: due === "overdue" ? "overdue" : "" }, icon("calendar", "sm"), " ", fmtDate(unit.end_at)) : null,
       unit.comments_open ? h("span", { class: "task-open-comments", title: t("comments.open_count", { n: unit.comments_open }) }, icon("message", "sm"), " ", unit.comments_open) : null),
     !compact && canRunWithAgent(unit) ? h("div", { class: "row", style: { marginTop: "6px" } },
-      h("button", { class: "btn sm ghost", "data-run-with-agent": "", onclick: (e) => { e.stopPropagation(); (ctx.dispatchTaskSession ? ctx.dispatchTaskSession(unit) : openDispatchModal(ctx, unit)); } }, t("tasks.dispatch"))) : null);
+      h("button", { class: "btn sm ghost", "data-run-with-agent": "", "aria-haspopup": "menu", onclick: (e) => { e.stopPropagation(); (ctx.dispatchTaskSession ? ctx.dispatchTaskSession(unit, e.currentTarget) : openDispatchModal(ctx, unit)); } }, t("tasks.dispatch"))) : null);
   return card;
 }
 

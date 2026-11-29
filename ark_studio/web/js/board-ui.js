@@ -376,6 +376,7 @@ export function messageCard(ctx, m, { onDone = () => {}, onOpenProject = null, s
         if (!value) { next.focus(); return; }
         await act.continueSession(item.id, value, item);
         await api.markSessionsSeen([item.id]).catch(() => {});
+        sent();
         toast(t("mb.continued"), "ok");
         onDone(m);
       };

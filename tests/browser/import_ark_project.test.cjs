@@ -2,10 +2,11 @@
 //   ARK_TEST_SERVER=ark_studio/server/ark-server.exe node --test tests/browser/import_ark_project.test.cjs
 //   (ARK_TEST_BROWSER=<path to Chrome/Edge> to pick a browser, ARK_TEST_SHOTS=<dir> for the screenshots)
 // Ideas › Import from another ARK project: the Import button opens the
-// source pane, the source picker offers the other project, the filter tab
-// holds ARK's filters for that project (a type chip narrows the source
-// graph), "Import shown…" previews and copies into this project with the
-// provenance line; the source is unchanged.  English and Chinese.
+// source pane, the source picker offers InfoHub and the other project, the
+// filter tab holds ARK's filters for that project (a type chip narrows the
+// source graph); a click on a source node shows its details and imports
+// nothing, the card's "Import this node" copies it into this project with
+// the provenance line; the source is unchanged.  English and Chinese.
 const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');
 const { mkdtempSync, rmSync } = require('node:fs');
@@ -35,6 +36,22 @@ async function until(fn, what, ms = 20000) {
     await new Promise((r) => setTimeout(r, 150));
   }
 }
+
+// The count in a pane head: "5 nodes" / "5 个节点".
+const countOf = (text) => Number((/\d+/.exec(text || '') || [-1])[0]);
+
+// Screen position of a node of the graph inside `selector` (the app's own
+// GraphView instances, as locate_in_map.test does).
+const nodeAt = (page, selector, uid) => page.evaluate(async ({ selector, uid }) => {
+  const url = performance.getEntriesByType('resource').map((e) => e.name).find((n) => /\/js\/graph\.js(\?|$)/.test(n)) || '/js/graph.js';
+  const { liveGraphs } = await import(url);
+  const host = document.querySelector(selector);
+  const graph = liveGraphs().find((g) => g.host?.isConnected && host?.contains(g.host));
+  const node = graph?.nodes.find((n) => n.uid === uid);
+  if (!node || !Number.isFinite(node.x)) return null;
+  const s = graph._screen(node), rect = graph.canvas.getBoundingClientRect();
+  return s.x > 10 && s.y > 70 && s.x < graph.width - 10 && s.y < graph.height - 10 ? { x: rect.left + s.x, y: rect.top + s.y } : null;
+}, { selector, uid });
 
 async function api(base, method, route, body, project) {
   const headers = { Origin: base };
@@ -96,10 +113,12 @@ test('ideas: import from another ARK project', { skip: !chromium || !SERVER, tim
       await button.waitFor({ timeout: 30000 });
       assert.equal((await button.textContent()).trim(), lang === 'zh' ? '导入' : 'Import');
       await button.click();
-      const pane = page.locator('.import-ark-pane');
-      await pane.waitFor({ timeout: 15000 });
-      let select = pane.locator('select.import-source');
-      assert.ok((await select.locator('option').allTextContents()).includes('Tokenizer notes'));
+      let select = page.locator('.ideas-split select.import-source').first();
+      await select.waitFor({ timeout: 15000 });
+      await select.focus(); // refreshes the list if the projects arrived after the pane
+      const offered = await select.locator('option').allTextContents();
+      assert.ok(offered.includes('Tokenizer notes'));
+      assert.equal(offered[0], 'InfoHub', `${lang}: InfoHub is a source (with advanced features off)`);
       // The second round also offers the first round's project: pick the source.
       if (await select.inputValue() !== srcId) {
         await select.selectOption(srcId);
@@ -107,9 +126,9 @@ test('ideas: import from another ARK project', { skip: !chromium || !SERVER, tim
         select = page.locator('.import-ark-pane select.import-source');
       }
       assert.equal(await select.inputValue(), srcId);
-      const pill = page.locator('.import-ark-pane .ideas-pane-head .pill');
-      await until(async () => /^[1-9]/.test((await pill.textContent()) || ''), 'the source graph');
-      const countAll = Number(await pill.textContent());
+      const pill = page.locator('.import-ark-pane .split-pane-count');
+      await until(async () => countOf(await pill.textContent()) > 0, 'the source graph');
+      const countAll = countOf(await pill.textContent());
       assert.equal(countAll, 4, `${lang}: three units and the Start here note`);
       // The second filter tab is the source with ARK's filters (open the
       // Filters view of the side bar first).
@@ -124,28 +143,37 @@ test('ideas: import from another ARK project', { skip: !chromium || !SERVER, tim
         if (await ideaChip.count() && await ideaChip.isVisible()) {
           await page.screenshot({ path: path.join(shots, `import-filters-${lang}.png`) });
           await ideaChip.click();
-          await until(async () => /^[0-9]+$/.test((await pill.textContent()) || '') && (await pill.textContent()) !== '4', 'the filtered graph');
+          await until(async () => countOf(await pill.textContent()) >= 0 && countOf(await pill.textContent()) !== 4, 'the filtered graph');
+          await ideaChip.click();
+          await until(async () => countOf(await pill.textContent()) === 4, 'the whole source graph again');
         }
       }
       await page.screenshot({ path: path.join(shots, `import-pane-${lang}.png`) });
-      const shownBefore = Number(await page.locator('.import-ark-pane .ideas-pane-head .pill').textContent());
-      // Import what is shown, with the preview first.
-      await page.locator('.import-ark-pane [data-import-filtered]').click();
-      const modal = page.locator('.modal');
-      await modal.waitFor();
-      const text = await modal.textContent();
-      assert.match(text, lang === 'zh' ? /复制 \d+ 个节点到本项目/ : /nodes are copied into this project/);
-      await page.screenshot({ path: path.join(shots, `import-preview-${lang}.png`) });
-      await modal.locator('.btn.primary').click();
-      await until(async () => (await page.locator('.modal').count()) === 0, 'the preview to close');
+      const shownBefore = countOf(await page.locator('.import-ark-pane .split-pane-count').textContent());
+      // A click on a source node shows its details; nothing is imported.
+      const imported = async () => (await api(base, 'GET', '/api/units?limit=50', null, targetId)).items.filter((u) => u.origin === 'ark-import').length;
+      const at = await until(async () => nodeAt(page, '.import-ark-pane', a), 'the source node on screen').then(() => nodeAt(page, '.import-ark-pane', a));
+      await page.mouse.click(at.x, at.y);
+      const card = page.locator('.import-source-card');
+      await card.locator('[data-import-one]').waitFor({ timeout: 10000 });
+      assert.match(await card.textContent(), /Try a unigram tokenizer/);
+      assert.match(await card.textContent(), /Compare with BPE/);
+      await page.waitForTimeout(600);
+      assert.equal(await imported(), 0, `${lang}: a click imports nothing`);
+      assert.equal(await page.locator('.import-ark-pane [data-import-filtered], .import-ark-pane .import-children').count(), 0, `${lang}: no bulk import controls`);
+      await page.screenshot({ path: path.join(shots, `import-card-${lang}.png`) });
+      // The card's Import button copies the node.
+      await card.locator('[data-import-one]').click();
+      await until(async () => (await imported()) === 1, 'the import from the card');
+      assert.equal(await page.locator('.import-source-card').count(), 0, `${lang}: the card closes`);
       // Each pane shows its own project: the left still the source (as
       // before, the copies greyed), the right this project, named in its title.
       await until(async () => !(await page.locator('.import-ark-imported').first().isHidden()), 'the imported marker');
-      assert.equal(Number(await page.locator('.import-ark-pane .ideas-pane-head .pill').textContent()), shownBefore, `${lang}: source pane`);
+      assert.equal(countOf(await page.locator('.import-ark-pane .split-pane-count').textContent()), shownBefore, `${lang}: source pane`);
       const rightTitle = (await page.locator('.ark-pane .ideas-pane-title').textContent()).trim();
       assert.equal(rightTitle, lang === 'zh' ? `本项目：Lab ${lang}` : `This project: Lab ${lang}`);
       const targetIdeas = (await api(base, 'GET', '/api/graph?types=idea&limit=700', null, targetId)).nodes.length;
-      await until(async () => Number((await page.locator('.ark-pane .ideas-pane-head .pill').textContent()) || -1) === targetIdeas,
+      await until(async () => countOf(await page.locator('.ark-pane .split-pane-count').textContent()) === targetIdeas,
         'the target pane count');
       // The copies are here, with their provenance.
       let items = [];

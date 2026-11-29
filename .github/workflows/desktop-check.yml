@@ -5,6 +5,11 @@ name: Desktop check
 
 on:
   workflow_dispatch:
+    inputs:
+      graph_base:
+        description: "Graph frame times: also measure this ref (e.g. origin/main) for comparison"
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -35,3 +40,72 @@ jobs:
       - name: Desktop unit tests
         working-directory: ark_studio/desktop/src-tauri
         run: cargo test --lib
+
+  # WebKitGTK plays <video> through GStreamer. With only what libwebkit2gtk
+  # pulls in (plugins base/good/gl) an H.264 .mp4 does not play; with the
+  # decoders the .deb recommends (tauri.conf.json bundle.linux.deb) it does.
+  webkit-media:
+    name: WebKitGTK video playback (Linux)
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: WebKitGTK without the H.264 decoders
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gir1.2-webkit2-4.1 python3-gi xvfb ffmpeg gstreamer1.0-tools gstreamer1.0-plugins-base-apps \
+            gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-gl
+          sudo apt-get purge -y gstreamer1.0-libav gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly || true
+          dpkg -l | grep -E 'gstreamer1\.0-(libav|plugins|gl)' || true
+      - name: Sample H.264 video
+        run: ffmpeg -loglevel error -f lavfi -i testsrc=size=320x240:rate=25 -t 4 -c:v libx264 -pix_fmt yuv420p -movflags +faststart "$RUNNER_TEMP/sample.mp4"
+      - name: Without the decoders the video fails
+        env: { WEBKIT_DISABLE_COMPOSITING_MODE: "1" }
+        run: |
+          rm -rf ~/.cache/gstreamer-1.0
+          gst-inspect-1.0 avdec_h264 >/dev/null 2>&1 && echo "avdec_h264 present" || echo "avdec_h264 missing"
+          gst-discoverer-1.0 "$RUNNER_TEMP/sample.mp4" || true
+          xvfb-run -a python3 scripts/dev/webkit_media_probe.py "$RUNNER_TEMP/sample.mp4" fails
+      - name: With the recommended packages it plays
+        env: { WEBKIT_DISABLE_COMPOSITING_MODE: "1" }
+        run: |
+          pkgs=$(node -e 'const c=require("./ark_studio/desktop/src-tauri/tauri.conf.json");console.log(c.bundle.linux.deb.recommends.join(" "))')
+          echo "recommends: $pkgs"
+          sudo apt-get install -y $pkgs
+          rm -rf ~/.cache/gstreamer-1.0
+          gst-inspect-1.0 avdec_h264 >/dev/null && echo "avdec_h264 present"
+          gst-discoverer-1.0 "$RUNNER_TEMP/sample.mp4"
+          xvfb-run -a python3 scripts/dev/webkit_media_probe.py "$RUNNER_TEMP/sample.mp4" plays
+
+  # Force graph frame times in real WebKitGTK without a GPU (Xvfb): the case
+  # that is slow on Linux. Reports only; compares with `graph_base` if given.
+  webkit-graph:
+    name: WebKitGTK force graph frame times (Linux)
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: WebKitGTK
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gir1.2-webkit2-4.1 python3-gi xvfb fonts-noto-cjk
+      - name: Base version
+        if: inputs.graph_base != ''
+        env: { BASE: "${{ inputs.graph_base }}" }
+        run: |
+          git worktree add "$RUNNER_TEMP/base" "$BASE"
+      - name: Frame times
+        env: { HAS_BASE: "${{ inputs.graph_base != '' }}" }
+        run: |
+          probe() { xvfb-run -a -s "-screen 0 2600x1700x24" python3 scripts/dev/webkit_graph_probe.py "$@"; }
+          for scale in 1 2; do
+            export GDK_SCALE=$scale
+            if [ "$HAS_BASE" = "true" ]; then
+              echo "== base, GDK_SCALE=$scale"
+              probe "$RUNNER_TEMP/base/ark_studio/web" 10 90 400
+            fi
+            echo "== this commit, GDK_SCALE=$scale"
+            probe ark_studio/web 10 90 400
+            echo "== this commit, GDK_SCALE=$scale, no compositing (Off)"
+            ARK_PROBE_POLICY=never WEBKIT_DISABLE_COMPOSITING_MODE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1 probe ark_studio/web 10 90 400
+          done

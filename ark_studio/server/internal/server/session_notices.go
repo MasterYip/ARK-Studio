@@ -32,6 +32,7 @@ import (
 	"arkstudio/go/internal/compat/pyjson"
 	"arkstudio/go/internal/org"
 	"arkstudio/go/internal/platform/clock"
+	"arkstudio/go/internal/project"
 	"arkstudio/go/internal/sessions"
 	"arkstudio/go/internal/store"
 )
@@ -139,10 +140,30 @@ func (c *reqCtx) sessionNotices(projectID string, st *store.Store) (*pyjson.Obje
 	return sessionNoticesPayload(unseenFinishes(all, projectID, user, c.app.Auth != nil, seen), prefs, c.decisionLookup(st)), nil
 }
 
+// noticesProject is the project whose finishes the notices list.  Without
+// an open project (an account with no project yet) the switches still load
+// and save, so Settings › Personal shows them; the list is then empty.
+func (c *reqCtx) noticesProject() (*project.Project, error) {
+	if cur, err := c.currentProject(); err == nil && cur == nil {
+		if c.app.Auth != nil && c.actor() == "" {
+			return nil, apiErr(401, "Sign in with the ARK account to continue.", "AUTH_REQUIRED")
+		}
+		return nil, nil
+	}
+	return c.require("read")
+}
+
 // getSessionNotices answers GET /api/agent-sessions/notices.
 func (c *reqCtx) getSessionNotices() error {
-	p, err := c.require("read")
+	p, err := c.noticesProject()
 	if err != nil {
+		return err
+	}
+	if p == nil {
+		_, prefs, err := c.app.Org.SessionSeen(c.ctx, c.actor())
+		if err == nil {
+			c.ok(sessionNoticesPayload(nil, prefs, nil))
+		}
 		return err
 	}
 	out, err := c.sessionNotices(p.ID(), p.Store)
@@ -154,7 +175,7 @@ func (c *reqCtx) getSessionNotices() error {
 
 // postSessionNotices answers POST /api/agent-sessions/notices.
 func (c *reqCtx) postSessionNotices() error {
-	p, err := c.require("read") // only the person's own marks
+	p, err := c.noticesProject() // only the person's own marks
 	if err != nil {
 		return err
 	}
@@ -167,7 +188,7 @@ func (c *reqCtx) postSessionNotices() error {
 		body = pyjson.NewObject()
 	}
 	now := clock.Format(clock.Now().UTC())
-	if raw := body.Value("seen"); raw != nil {
+	if raw := body.Value("seen"); raw != nil && p != nil {
 		ids, ok := raw.([]any)
 		if !ok || len(ids) > sessionSeenMax {
 			return apiErr(400, "seen must be a list of session ids", "")
@@ -211,6 +232,13 @@ func (c *reqCtx) postSessionNotices() error {
 		if err := c.app.Org.SetSessionNotifyPrefs(c.ctx, user, prefs, now); err != nil {
 			return err
 		}
+	}
+	if p == nil {
+		_, prefs, err := c.app.Org.SessionSeen(c.ctx, user)
+		if err == nil {
+			c.ok(sessionNoticesPayload(nil, prefs, nil))
+		}
+		return err
 	}
 	out, err := c.sessionNotices(p.ID(), p.Store)
 	if err == nil {

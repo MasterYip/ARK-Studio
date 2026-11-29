@@ -9,8 +9,6 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
-	"math"
-	"math/big"
 	"regexp"
 	"sort"
 	"strings"
@@ -107,7 +105,7 @@ func (m *Manager) PersonalSettingsPublic(ctx context.Context, username, scope st
 	}
 	if scope == "assistant" {
 		values := pyjson.NewObject()
-		for _, k := range []string{"base_url", "model", "reasoning_effort", "timeout"} {
+		for _, k := range []string{"base_url", "model", "reasoning_effort"} {
 			if v := internal.Value(k); !emptyish(v) {
 				values.Set(k, v)
 			}
@@ -222,7 +220,8 @@ func hasSpace(s string) bool {
 
 func invalid(msg string) error { return &Error{400, msg, "INVALID_SETTINGS"} }
 
-// cleanAssistantPatch is OrgManager._clean_assistant_patch.
+// cleanAssistantPatch is OrgManager._clean_assistant_patch.  timeout is
+// accepted from older clients and dropped (D-0055: server setting only).
 func cleanAssistantPatch(patch *pyjson.Object) (*pyjson.Object, error) {
 	allowed := map[string]bool{"base_url": true, "model": true, "reasoning_effort": true, "timeout": true,
 		"api_key": true, "clear_key": true}
@@ -262,71 +261,7 @@ func cleanAssistantPatch(patch *pyjson.Object) (*pyjson.Object, error) {
 		}
 		clean.Set("reasoning_effort", effort)
 	}
-	if patch.Has("timeout") {
-		v := patch.Value("timeout")
-		if emptyish(v) {
-			clean.Set("timeout", nil)
-		} else {
-			n, ok, err := pyIntArg(v)
-			if err != nil {
-				return nil, err
-			}
-			if !ok {
-				return nil, invalid("timeout must be a number")
-			}
-			if n.Cmp(big.NewInt(5)) < 0 || n.Cmp(big.NewInt(300)) > 0 {
-				return nil, invalid("timeout must be between 5 and 300 seconds")
-			}
-			clean.Set("timeout", n.Int64())
-		}
-	}
 	return clean, nil
-}
-
-// pyIntArg is int(v) for a JSON value: ok=false for TypeError/ValueError;
-// an OverflowError (float infinity) is returned as an internal error.
-func pyIntArg(v any) (*big.Int, bool, error) {
-	switch x := v.(type) {
-	case bool:
-		if x {
-			return big.NewInt(1), true, nil
-		}
-		return big.NewInt(0), true, nil
-	case int64:
-		return big.NewInt(x), true, nil
-	case *big.Int:
-		return x, true, nil
-	case float64:
-		if x != x {
-			return nil, false, nil
-		}
-		if math.IsInf(x, 0) {
-			return nil, false, &internalErr{"cannot convert float infinity to integer"}
-		}
-		f := new(big.Float).SetFloat64(x)
-		n, _ := f.Int(nil)
-		return n, true, nil
-	case string:
-		n, err := pytext.Int(x)
-		if err != nil {
-			if b, ok := bigIntText(x); ok {
-				return b, true, nil
-			}
-			return nil, false, nil
-		}
-		return big.NewInt(n), true, nil
-	}
-	return nil, false, nil
-}
-
-// bigIntText parses an ASCII decimal integer too large for int64.
-func bigIntText(s string) (*big.Int, bool) {
-	t := strings.ReplaceAll(pytext.Strip(s), "_", "")
-	if t == "" || strings.Contains(s, "__") || strings.HasPrefix(pytext.Strip(s), "_") || strings.HasSuffix(pytext.Strip(s), "_") {
-		return nil, false
-	}
-	b, ok := new(big.Int).SetString(t, 10)
-	return b, ok
 }
 
 type internalErr struct{ msg string }
@@ -368,7 +303,7 @@ func (m *Manager) SavePersonalAssistant(ctx context.Context, username string, bo
 		return nil, invalid("api_key is too long")
 	}
 	data := pyjson.NewObject()
-	for _, k := range []string{"base_url", "model", "reasoning_effort", "timeout"} {
+	for _, k := range []string{"base_url", "model", "reasoning_effort"} {
 		if v := current.Value(k); !emptyish(v) {
 			data.Set(k, v)
 		}

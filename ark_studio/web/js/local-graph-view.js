@@ -32,7 +32,7 @@ import { GraphView, getActiveGraphArrows } from "./graph.js";
 import { getMindSettings } from "./mind-settings.js";
 import { relationReversed } from "./arrows.js";
 import {
-  LOCAL_GRAPH_STORE_KEY, LOCAL_GRAPH_STORE_KEY_V1, LOCAL_GRAPH_STORE_KEY_V3, loadLocalOptions, storableOptions, LOCAL_GRAPH_CAP, LOCAL_LAYOUTS, normalizeOptions, neighbourhood, mindInput, relationsIn, typesIn, centerFor,
+  LOCAL_GRAPH_STORE_KEY_V3, RETIRED_LOCAL_GRAPH_KEYS, loadLocalOptions, storableOptions, LOCAL_GRAPH_CAP, LOCAL_LAYOUTS, normalizeOptions, neighbourhood, mindInput, relationsIn, typesIn, centerFor,
   pushCenterHistory, centerRings, createTapClassifier, localGraphClickAction,
 } from "./local-graph-model.js";
 
@@ -43,8 +43,8 @@ const defaultDepth = () => getMindSettings().localDepth || 2;
 
 function storedOptions() {
   try {
-    return loadLocalOptions(localStorage.getItem(LOCAL_GRAPH_STORE_KEY_V3), localStorage.getItem(LOCAL_GRAPH_STORE_KEY),
-      localStorage.getItem(LOCAL_GRAPH_STORE_KEY_V1), defaultDepth());
+    for (const key of RETIRED_LOCAL_GRAPH_KEYS) localStorage.removeItem(key);
+    return loadLocalOptions(localStorage.getItem(LOCAL_GRAPH_STORE_KEY_V3), defaultDepth());
   } catch { return { options: normalizeOptions({}, defaultDepth()), depthChosen: false }; }
 }
 

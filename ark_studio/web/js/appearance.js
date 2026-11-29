@@ -55,9 +55,10 @@ export function readable(color, surfaces, minimum = 4.5) {
   return target;
 }
 
+/** The colours of `value` ({enabled, light, dark}) for `mode`, or null. */
 export function resolvePalette(value, mode) {
   if (!value?.enabled) return null;
-  const colors = value[mode] || (paletteMode(value) === mode ? value : null);
+  const colors = value[mode];
   return colors && Object.values(colors).filter(v => typeof v === "string" && HEX.test(v)).length ? colors : null;
 }
 
@@ -143,4 +144,50 @@ export function applyAppearance() {
   }
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta) meta.content = getComputedStyle(root).getPropertyValue("--bg").trim() || (mode === "dark" ? "#0f141c" : "#f5f6f8");
+}
+
+// ------------------------------------------------------ theme preference
+// "system", "light" or "dark".  A signed-in account's prefs.theme is the
+// source of truth (profile.js); this browser keeps one copy,
+// "ark.themePref", for the pages before sign-in and the first paint.  The
+// light/dark theme in use is derived from it at runtime.  startup-graph.js
+// (a classic script, the first one on every page) repeats readThemePref
+// inline.
+
+export const THEME_PREF_KEY = "ark.themePref";
+export const THEME_PREFS = ["system", "light", "dark"];
+// Copies kept by earlier versions (resolved light/dark): read when
+// THEME_PREF_KEY is missing, then removed.
+export const OLD_THEME_KEYS = ["ark.loginTheme", "ark.theme"];
+
+/** The stored preference, or null when this browser has none. */
+export function readThemePref(storage) {
+  try {
+    let pref = storage?.getItem(THEME_PREF_KEY);
+    if (!THEME_PREFS.includes(pref)) {
+      pref = null;
+      for (const key of OLD_THEME_KEYS) {
+        const old = storage?.getItem(key);
+        if (!pref && (old === "light" || old === "dark")) pref = old;
+      }
+      if (pref) storage.setItem(THEME_PREF_KEY, pref);
+    }
+    for (const key of OLD_THEME_KEYS) storage?.removeItem(key);
+    return pref;
+  } catch { return null; }
+}
+
+export function writeThemePref(storage, pref) {
+  const value = THEME_PREFS.includes(pref) ? pref : "light";
+  try { storage?.setItem(THEME_PREF_KEY, value); } catch { /* storage unavailable */ }
+  return value;
+}
+
+export function systemPrefersDark() {
+  try { return Boolean(globalThis.matchMedia?.("(prefers-color-scheme: dark)")?.matches); } catch { return false; }
+}
+
+/** The light/dark theme for a preference (no preference: light). */
+export function resolveTheme(pref, prefersDark = systemPrefersDark()) {
+  return pref === "dark" || (pref === "system" && prefersDark) ? "dark" : "light";
 }

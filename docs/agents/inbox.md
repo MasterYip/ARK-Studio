@@ -152,7 +152,7 @@ push({"title": "Read the LIO-SAM paper", "kind": "task", "source": "infohub",
 3. The person accepts, edits or rejects the proposal. Automatic filing is on by default: model proposals at or above the confidence threshold (0.85) are filed without asking; the person can turn it off or change the threshold in the Inbox.
 4. Accepting creates the node in the project with `origin: inbox`, the source link as `source_ref`, "via Inbox (InfoHub)" as source title and a short source line in the body, linked `part_of` its parent. If an agent was chosen, ARK sends that agent a message about the new node. The item becomes `filed`, and the status endpoint shows it.
 
-The built-in scheduled task **整理 Inbox** (Settings › Scheduled tasks) sorts items again on a schedule. Pending items are also retried about every ten minutes.
+The built-in scheduled task **整理 Inbox** (Settings › Scheduled tasks) sorts the Inbox of the admin who saved it again on a schedule, with the project's Assistant key like every scheduled task (see [Scheduled Assistant tasks](external-agent.md#scheduled-assistant-tasks)). Pending items are also retried about every ten minutes.
 
 ## Mapping InfoHub cards and messages
 

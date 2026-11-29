@@ -708,9 +708,68 @@ func (m *Manager) grantTeam(ctx context.Context, body *pyjson.Object) (sqlitedb.
 	return m.teamByName(ctx, strArg(body.Value("team")))
 }
 
+// grantActor is who changes a project's grants and through which door:
+// an organization admin or owner (Settings › Organization, any grant) or a
+// project admin of that project (Settings › Project › Members, D-0048).
+type grantActor struct {
+	perm     string // the actor's own permission on the project
+	orgAdmin bool
+}
+
+func (g grantActor) via() string {
+	if g.orgAdmin {
+		return "org_admin"
+	}
+	return "project_admin"
+}
+
+// grantGuard admits project admins of projectID; org admins and owners
+// have admin on every project.
+func (m *Manager) grantGuard(ctx context.Context, actor, projectID string) (grantActor, error) {
+	perm, err := m.RequireProjectPermission(ctx, actor, projectID, "admin")
+	if err != nil {
+		return grantActor{}, err
+	}
+	role, ok, err := m.RoleFor(ctx, actor)
+	if err != nil {
+		return grantActor{}, err
+	}
+	rank, known := RoleRank[role]
+	return grantActor{perm: perm, orgAdmin: ok && known && rank >= RoleRank["admin"]}, nil
+}
+
+// checkPermission: a project admin who is not an org admin grants at most
+// their own permission.
+func (g grantActor) checkPermission(permission string) error {
+	if g.orgAdmin || PermissionRank[permission] <= PermissionRank[g.perm] {
+		return nil
+	}
+	return orgErr(403, "you can grant at most your own access ("+g.perm+")", "GRANT_ABOVE_OWN")
+}
+
+// checkGrantUser: a project admin who is not an org admin leaves their own grant
+// and the grants of org admins and owners to an org admin.
+func (m *Manager) checkGrantUser(ctx context.Context, g grantActor, actor string, user sqlitedb.Row) error {
+	if g.orgAdmin {
+		return nil
+	}
+	if strings.EqualFold(user.Str("username"), pytext.Strip(actor)) {
+		return orgErr(403, "ask an organization admin to change your own access", "GRANT_SELF")
+	}
+	role, has, err := m.membershipRole(ctx, user.Str("id"))
+	if err != nil {
+		return err
+	}
+	if rank, known := RoleRank[role]; has && known && rank >= RoleRank["admin"] {
+		return orgErr(403, "only an organization admin can change the access of an organization admin or owner", "GRANT_ORG_ADMIN")
+	}
+	return nil
+}
+
 // GrantProject is OrgManager.grant_project.
 func (m *Manager) GrantProject(ctx context.Context, actor, projectID string, body *pyjson.Object) (*pyjson.Object, error) {
-	if _, err := m.RequireProjectPermission(ctx, actor, projectID, "admin"); err != nil {
+	guard, err := m.grantGuard(ctx, actor, projectID)
+	if err != nil {
 		return nil, err
 	}
 	permArg := body.Value("permission")
@@ -719,6 +778,9 @@ func (m *Manager) GrantProject(ctx context.Context, actor, projectID string, bod
 	}
 	permission, err := ValidatePermission(permArg)
 	if err != nil {
+		return nil, err
+	}
+	if err := guard.checkPermission(permission); err != nil {
 		return nil, err
 	}
 	actorID := m.userIDFor(ctx, actor)
@@ -741,7 +803,7 @@ func (m *Manager) GrantProject(ctx context.Context, actor, projectID string, bod
 			projectID, team.Str("id"), permission, actorID, clock.UTCNow()); err != nil {
 			return nil, err
 		}
-		if err := m.Log(ctx, actorID, "project.grant.team", projectID, pyjson.NewObject("team", team.Get("name"), "permission", permission)); err != nil {
+		if err := m.Log(ctx, actorID, "project.grant.team", projectID, pyjson.NewObject("team", team.Get("name"), "permission", permission, "via", guard.via())); err != nil {
 			return nil, err
 		}
 		return pyjson.NewObject("project_id", projectID, "team_id", team.Get("id"), "permission", permission, "team", team.Get("name")), nil
@@ -758,10 +820,13 @@ func (m *Manager) GrantProject(ctx context.Context, actor, projectID string, bod
 	} else if !has {
 		return nil, orgErr(400, "the user is not an organization member", "USER_NOT_MEMBER")
 	}
+	if err := m.checkGrantUser(ctx, guard, actor, user); err != nil {
+		return nil, err
+	}
 	if err := m.SetProjectGrant(ctx, projectID, user.Str("id"), permission, actorID); err != nil {
 		return nil, err
 	}
-	if err := m.Log(ctx, actorID, "project.grant.user", projectID, pyjson.NewObject("user", user.Get("username"), "permission", permission)); err != nil {
+	if err := m.Log(ctx, actorID, "project.grant.user", projectID, pyjson.NewObject("user", user.Get("username"), "permission", permission, "via", guard.via())); err != nil {
 		return nil, err
 	}
 	return pyjson.NewObject("project_id", projectID, "user_id", user.Get("id"), "permission", permission, "user", user.Get("username")), nil
@@ -769,7 +834,8 @@ func (m *Manager) GrantProject(ctx context.Context, actor, projectID string, bod
 
 // RevokeProject is OrgManager.revoke_project.
 func (m *Manager) RevokeProject(ctx context.Context, actor, projectID string, body *pyjson.Object) (*pyjson.Object, error) {
-	if _, err := m.RequireProjectPermission(ctx, actor, projectID, "admin"); err != nil {
+	guard, err := m.grantGuard(ctx, actor, projectID)
+	if err != nil {
 		return nil, err
 	}
 	actorID := m.userIDFor(ctx, actor)
@@ -785,7 +851,7 @@ func (m *Manager) RevokeProject(ctx context.Context, actor, projectID string, bo
 		if err != nil {
 			return nil, err
 		}
-		if err := m.Log(ctx, actorID, "project.revoke.team", projectID, pyjson.NewObject("team", team.Get("name"))); err != nil {
+		if err := m.Log(ctx, actorID, "project.revoke.team", projectID, pyjson.NewObject("team", team.Get("name"), "via", guard.via())); err != nil {
 			return nil, err
 		}
 		return pyjson.NewObject("revoked", n > 0, "team", team.Get("name")), nil
@@ -797,11 +863,14 @@ func (m *Manager) RevokeProject(ctx context.Context, actor, projectID string, bo
 	if !ok {
 		return nil, orgErr(404, "user not found", "USER_NOT_FOUND")
 	}
+	if err := m.checkGrantUser(ctx, guard, actor, user); err != nil {
+		return nil, err
+	}
 	n, err := m.execCount(ctx, "DELETE FROM project_grants WHERE project_id=? AND user_id=?", projectID, user.Str("id"))
 	if err != nil {
 		return nil, err
 	}
-	if err := m.Log(ctx, actorID, "project.revoke.user", projectID, pyjson.NewObject("user", user.Get("username"))); err != nil {
+	if err := m.Log(ctx, actorID, "project.revoke.user", projectID, pyjson.NewObject("user", user.Get("username"), "via", guard.via())); err != nil {
 		return nil, err
 	}
 	return pyjson.NewObject("revoked", n > 0, "user", user.Get("username")), nil
@@ -1033,17 +1102,19 @@ func (m *Manager) UpdateProfile(ctx context.Context, username string, body *pyjs
 			}
 		}
 		if prefs.Has("home_filter") {
-			// Go-only: what Home's graph shows per project ({project_id:
-			// {limit, types, statuses, days} | null}); null clears them all.
-			filters, err := settings.UpdateHomeFilter(merged.Value("home_filter"), prefs.Value("home_filter"))
-			if prefs.Value("home_filter") == nil {
-				filters, err = pyjson.NewObject(), nil
+			// Go-only: what Home's graph shows, one filter for every
+			// project ({limit, types, statuses, days}); null or the default
+			// clears it.  An old per-project patch is converted.
+			var filter *pyjson.Object
+			var err error
+			if prefs.Value("home_filter") != nil {
+				filter, err = settings.UpdateHomeFilter(prefs.Value("home_filter"))
 			}
 			if err != nil {
 				return nil, orgErr(400, err.Error(), "PROFILE_INVALID")
 			}
-			if filters.Len() > 0 {
-				merged.Set("home_filter", filters)
+			if filter != nil {
+				merged.Set("home_filter", filter)
 			} else {
 				merged.Delete("home_filter")
 			}
@@ -1072,10 +1143,32 @@ func (m *Manager) UpdateProfile(ctx context.Context, username string, body *pyjs
 				return nil, orgErr(400, "highlight_others_reviews must be true or false", "PROFILE_INVALID")
 			}
 		}
+		// Go-only (D-0055): keyboard shortcuts, the guided tour's
+		// progress, editor preferences and experimental switches follow
+		// the account; the value replaces the stored one, null clears it.
+		for _, sync := range []struct {
+			key   string
+			clean func(any) (*pyjson.Object, error)
+		}{{"shortcuts", settings.ShortcutPrefs}, {"guidance", settings.GuidancePrefs},
+			{"editor", settings.EditorPrefs}, {"experiments", settings.ExperimentPrefs}} {
+			if !prefs.Has(sync.key) {
+				continue
+			}
+			if prefs.Value(sync.key) == nil {
+				merged.Delete(sync.key)
+				continue
+			}
+			value, err := sync.clean(prefs.Value(sync.key))
+			if err != nil {
+				return nil, orgErr(400, err.Error(), "PROFILE_INVALID")
+			}
+			merged.Set(sync.key, value)
+		}
 		var extra []string
 		for _, k := range prefs.Keys() {
 			if k != "lang" && k != "theme" && k != "display" && k != "appearance" && k != "workbench" && k != "projects" &&
-				k != "mind_layout" && k != "home_filter" && k != "seen_version" && k != "highlight_others_reviews" {
+				k != "mind_layout" && k != "home_filter" && k != "seen_version" && k != "highlight_others_reviews" &&
+				k != "shortcuts" && k != "guidance" && k != "editor" && k != "experiments" {
 				extra = append(extra, k)
 			}
 		}

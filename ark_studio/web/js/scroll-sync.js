@@ -9,24 +9,26 @@
 // Scroll handling runs once per animation frame; a view moved by the sync
 // ignores its own echoed scroll for a short window.  Preview size changes
 // (images, diagrams) re-apply the leading view's line.  "Sync scroll" is a
-// per-browser preference (on by default).  Independently of it, each
+// personal preference (on by default) that follows the account
+// (prefs.editor.sync_scroll; synced-switches.js).  Independently of it, each
 // group remembers the line it showed per document so switching between
 // Source and Preview keeps the place.
 
 import { normalizeAnchors, positionForLine, lineForPosition, blockLineFor, lineTops } from "./scroll-sync-model.js";
+import { SYNCED_SWITCHES, switchOn, writeSwitch } from "./synced-switches.js";
 
-const PREF_KEY = "ark.editor.syncScroll";
+const PREF_KEY = SYNCED_SWITCHES.editor.sync_scroll;
 const ECHO_MS = 180;
 const surfaces = new Set();
 const lastLead = new Map();     // doc -> { surface, line }
 const remembered = new Map();   // `${doc}|${group}` -> line
 
 export function syncScrollEnabled() {
-  try { return localStorage.getItem(PREF_KEY) !== "0"; } catch { return true; }
+  return switchOn(PREF_KEY);
 }
 
 export function setSyncScroll(on) {
-  try { localStorage.setItem(PREF_KEY, on ? "1" : "0"); } catch { /* storage disabled */ }
+  writeSwitch("editor", "sync_scroll", on);
 }
 
 const alive = (surface) => {
@@ -149,7 +151,7 @@ export function textareaAnchors(textarea) {
   if (!wraps) return [{ line: 1, top: padTop }, { line: count + 1, top: padTop + count * lineHeight }];
   const width = textarea.clientWidth;
   const cached = mirrors.get(textarea);
-  if (cached && cached.text === text && cached.width === width) return cached.anchors;
+  if (cached && cached.text === text && cached.width === width && cached.font === style.fontSize) return cached.anchors;
   const mirror = document.createElement("div");
   for (const prop of ["fontFamily", "fontSize", "fontWeight", "lineHeight", "letterSpacing", "tabSize", "paddingLeft", "paddingRight", "paddingTop", "wordSpacing"]) {
     mirror.style[prop] = style[prop];
@@ -168,7 +170,7 @@ export function textareaAnchors(textarea) {
   const { tops, end } = lineTops(rows.map((row) => row.getBoundingClientRect().height), padTop);
   mirror.remove();
   const anchors = normalizeAnchors(tops.map((top, i) => ({ line: i + 1, top })), { line: count + 1, top: end });
-  mirrors.set(textarea, { text, width, anchors });
+  mirrors.set(textarea, { text, width, font: style.fontSize, anchors });
   return anchors;
 }
 

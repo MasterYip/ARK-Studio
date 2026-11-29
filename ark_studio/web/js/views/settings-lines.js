@@ -2,8 +2,9 @@
 // default "branch") and "Suggest line tags" (GET /api/project/branches/suggest,
 // read only; rows are applied with POST /api/units/batch only when the
 // person confirms).  Settings › Scheduled tasks (project): fixed prompts the
-// built-in Assistant runs on a schedule as the admin who saved them
-// (GET/POST /api/project/schedules; server internal/schedules).
+// built-in Assistant runs on a schedule with the project Assistant key
+// (GET/POST /api/project/schedules; server internal/schedules).  Without a
+// project key, tasks cannot be switched on and saved tasks that are on wait.
 import { h, clear, fmtDateTime, relativeTime } from "../dom.js";
 import { t, getLang } from "../i18n.js";
 import { icon } from "../icons.js";
@@ -11,11 +12,14 @@ import { api } from "../api.js";
 import { openModal, toast, confirmDialog } from "../components.js";
 import {
   validPrefix, suggestionRows, applyBatches, scheduleLabel, taskFromForm, formFor, runStatus, browserOffset, SCHEDULE_KINDS,
+  projectKeyState, enableToggle, taskBlocked,
 } from "../schedules-model.js";
 import { lineLabel, validLinePath, branchTopicEntries } from "../needs-model.js";
 
 export const LINES_SECTION = "lines";
 export const SCHEDULES_SECTION = "schedules";
+// Settings › Agents & AI › Assistant (project), where the key variable is named.
+export const PROJECT_ASSISTANT_SECTION = "projectAssistant";
 
 const canWrite = (ctx) => Boolean(ctx.S.session?.local) || ["write", "admin"].includes(ctx.S.session?.project_permission);
 const isAdmin = (ctx) => Boolean(ctx.S.session?.local) || ctx.S.session?.project_permission === "admin";
@@ -136,14 +140,16 @@ function paintSchedules(ctx, host, data, reload) {
     host.appendChild(h("div", { class: "schedule-failing", role: "alert" }, icon("alert", "sm"),
       data.failing.map((f) => h("span", null, t("schedule.failed_line", { name: f.name, error: f.error || "" })))));
   }
+  const key = projectKeyState(data.project_key);
+  if (!key.ready) host.appendChild(projectKeyNotice(ctx, key));
   const templates = data.templates || [];
   if (edit) {
     host.appendChild(h("div", { class: "row tight schedule-new" },
       h("span", { class: "muted" }, t("schedule.new_from")),
       ...templates.map((tpl) => h("button", { class: "btn sm", type: "button", dataset: { template: tpl.id },
-        onclick: () => editTask(ctx, { ...tpl, name: getLang() === "zh" ? tpl.name : tpl.name_en }, post) },
+        onclick: () => editTask(ctx, { ...tpl, name: getLang() === "zh" ? tpl.name : tpl.name_en }, post, data.project_key) },
       icon("plus", "sm"), getLang() === "zh" ? tpl.name : tpl.name_en)),
-      h("button", { class: "btn sm ghost", type: "button", onclick: () => editTask(ctx, {}, post) }, icon("plus", "sm"), t("schedule.blank"))));
+      h("button", { class: "btn sm ghost", type: "button", onclick: () => editTask(ctx, {}, post, data.project_key) }, icon("plus", "sm"), t("schedule.blank"))));
   } else {
     host.appendChild(h("p", { class: "muted small" }, t("schedule.admin_only")));
   }
@@ -151,24 +157,27 @@ function paintSchedules(ctx, host, data, reload) {
   if (!tasks.length) host.appendChild(h("div", { class: "empty sm" }, t("schedule.none")));
   for (const task of tasks) {
     const status = runStatus(task.state);
-    host.appendChild(h("article", { class: `schedule-row ${task.enabled ? "" : "off"}`.trim(), dataset: { schedule: task.id } },
+    const blocked = taskBlocked(task);
+    host.appendChild(h("article", { class: `schedule-row ${task.enabled && !blocked ? "" : "off"}`.trim(), dataset: { schedule: task.id } },
       h("div", { class: "schedule-main" },
         h("div", { class: "schedule-line" },
           h("b", null, task.name),
           h("span", { class: `schedule-mode mode-${task.mode}` }, t(`schedule.mode.${task.mode}`)),
           task.enabled ? null : h("span", { class: "muted" }, t("schedule.disabled")),
-          statusPill(status)),
+          blocked ? h("span", { class: "schedule-status status-blocked", "data-schedule-blocked": "" }, t("schedule.status.blocked")) : statusPill(status)),
         h("div", { class: "muted small" },
           scheduleLabel(task.schedule, t), " · ",
-          task.enabled ? t("schedule.next", { at: fmtDateTime(task.next_at) }) : "",
+          task.enabled && !blocked ? t("schedule.next", { at: fmtDateTime(task.next_at) }) : "",
           task.state?.last_run_at ? ` · ${t("schedule.last", { age: relativeTime(task.state.last_run_at) })}` : "",
-          ` · ${t("schedule.runs_as", { owner: task.owner })}`),
+          task.owner ? ` · ${t("schedule.saved_by", { owner: task.owner })}` : ""),
+        blocked ? h("div", { class: "schedule-error" }, t(key.hint, { env: key.env })) : null,
         status === "failed" ? h("div", { class: "schedule-error" }, task.state.last_error || "") : null),
       edit ? h("div", { class: "schedule-actions" },
-        h("button", { class: "btn sm", type: "button", disabled: status === "running" ? true : undefined,
+        h("button", { class: "btn sm", type: "button", disabled: status === "running" || !key.ready ? true : undefined,
+          title: key.ready ? undefined : t(key.hint, { env: key.env }),
           onclick: async () => { if (await post({ action: "run", id: task.id })) toast(t("schedule.started", { name: task.name }), "ok"); setTimeout(reload, 4000); } },
         icon("play", "sm"), t("schedule.run_now")),
-        h("button", { class: "btn sm ghost", type: "button", onclick: () => editTask(ctx, task, post) }, t("action.edit")),
+        h("button", { class: "btn sm ghost", type: "button", onclick: () => editTask(ctx, task, post, data.project_key) }, t("action.edit")),
         h("button", { class: "btn sm ghost", type: "button",
           onclick: async () => { if (await confirmDialog(t("schedule.delete_confirm", { name: task.name }), { danger: true })) post({ action: "delete", id: task.id }); } },
         icon("trash", "sm"))) : null));
@@ -204,8 +213,21 @@ async function showTranscript(run) {
   });
 }
 
-function editTask(ctx, source, post) {
+// Why tasks cannot be switched on, with the way to Project › Agents ›
+// Assistant (project).  `onOpen` runs before the jump (closes a dialog).
+export function projectKeyNotice(ctx, key, onOpen = null) {
+  return h("div", { class: "schedule-key-notice", role: "status", "data-schedule-key": key.reason },
+    icon("alert", "sm"),
+    h("span", null, t(key.hint, { env: key.env }), " ", t("schedule.needs_key.admin")),
+    h("button", { class: "linklike", type: "button", "data-open-project-assistant": "",
+      onclick: () => { onOpen?.(); ctx.openSettingsAt?.(PROJECT_ASSISTANT_SECTION); } }, t("schedule.open_project_assistant")));
+}
+
+function editTask(ctx, source, post, projectKey) {
   const form = formFor(source, browserOffset());
+  const toggle = enableToggle(projectKey, form.enabled);
+  form.enabled = toggle.checked;
+  let modal = null;
   const field = (label, control, hint = "") => h("label", { class: "schedule-field" }, h("span", null, label), control,
     hint ? h("small", { class: "muted" }, hint) : null);
   const input = (key, attrs = {}) => {
@@ -231,7 +253,8 @@ function editTask(ctx, source, post) {
     }
   };
   paintKind();
-  const enabled = h("input", { type: "checkbox", checked: form.enabled });
+  const enabled = h("input", { type: "checkbox", checked: toggle.checked ? true : undefined, disabled: toggle.disabled ? true : undefined,
+    "data-schedule-enabled": "" });
   enabled.addEventListener("change", () => { form.enabled = enabled.checked; });
   const body = h("div", { class: "schedule-form" },
     field(t("schedule.name"), input("name", { maxlength: "80" })),
@@ -243,8 +266,9 @@ function editTask(ctx, source, post) {
       field(t("schedule.max_writes"), input("max_writes", { type: "number", min: "1", max: "100", placeholder: "20", style: { width: "90px" } })),
       field(t("schedule.max_tokens"), input("max_tokens", { type: "number", min: "1000", max: "400000", placeholder: "60000", style: { width: "110px" } }))),
     h("label", { class: "row tight" }, enabled, t("schedule.enabled")),
+    toggle.disabled ? projectKeyNotice(ctx, projectKeyState(projectKey), () => modal?.close(false)) : null,
     h("p", { class: "muted small" }, t("schedule.owner_hint")));
-  openModal({
+  modal = openModal({
     title: form.id ? t("schedule.edit_title") : t("schedule.new_title"), body, wide: true,
     actions: [
       { label: t("action.cancel"), ghost: true },

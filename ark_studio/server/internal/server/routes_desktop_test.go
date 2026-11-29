@@ -158,7 +158,6 @@ func TestDesktopLinkScopeIsMinimal(t *testing.T) {
 		{"GET", "/api/me"},
 		{"GET", "/api/org"},
 		{"GET", "/api/mobile/session/projects"},
-		{"GET", "/api/agent/token"},
 		{"POST", "/api/projects"},
 		{"POST", "/api/projects/open"},
 		{"POST", "/api/units"},

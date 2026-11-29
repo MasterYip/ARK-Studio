@@ -21,11 +21,15 @@ func (c *reqCtx) handleAuthGet() (bool, error) {
 	case "/logout":
 		var headers headerList
 		if c.app.Auth != nil {
-			headers = headerList{{"Set-Cookie", c.app.Auth.ClearCookieHeader(c.secure())}}
-			c.app.Auth.Revoke(auth.ParseCookie(c.header("Cookie"), auth.CookieName))
+			var err error
+			if headers, _, _, err = c.signOutCookies(false); err != nil {
+				return true, err
+			}
 		}
 		c.redirect(c.externalPrefix(), 303, headers)
 		return true, nil
+	case authAccountsPath: // Go only (authswitch.go)
+		return true, c.authAccountsGet()
 	case "/api/auth/session":
 		session, err := c.authSession()
 		if err != nil {
@@ -45,7 +49,9 @@ func (c *reqCtx) handleAuthGet() (bool, error) {
 		if strings.HasSuffix(strings.TrimRight(next, "/"), "/login") {
 			next = c.externalPrefix()
 		}
-		if session != nil {
+		// ?add=1 (the account menu's Add account) signs in another account
+		// while this one stays signed in (authswitch.go).
+		if session != nil && c.query.First("add", "") != "1" {
 			c.redirect(next, 303, nil)
 			return true, nil
 		}
@@ -133,14 +139,34 @@ func (c *reqCtx) handleAuthPost() (bool, error) {
 		if !c.sameOrigin() {
 			return true, apiErr(403, "Cross-origin sign-out is rejected", "AUTH_CSRF")
 		}
-		c.drainBody()
+		// {"all": true} signs out every account of this browser; otherwise
+		// the next signed-in account (if any) becomes active (authswitch.go).
+		all := false
+		if strings.HasPrefix(strings.ToLower(pytext.Strip(c.header("Content-Type"))), "application/json") {
+			body, err := c.readLoginForm()
+			if err != nil {
+				return true, err
+			}
+			all = body["all"] != ""
+		} else {
+			c.drainBody()
+		}
 		revoked := false
 		var headers headerList
+		var next string
 		if c.app.Auth != nil {
-			revoked = c.app.Auth.Revoke(auth.ParseCookie(c.header("Cookie"), auth.CookieName))
-			headers = headerList{{"Set-Cookie", c.app.Auth.ClearCookieHeader(c.secure())}}
+			var err error
+			if headers, revoked, next, err = c.signOutCookies(all); err != nil {
+				return true, err
+			}
 		}
-		c.sendJSON(200, pyjson.NewObject("ok", true, "logged_out", revoked), headers)
+		result := pyjson.NewObject("ok", true, "logged_out", revoked)
+		if next != "" {
+			// Go only: another signed-in account is active now (authswitch.go).
+			// Absent otherwise, so the answer stays the Python one.
+			result.Set("user", next)
+		}
+		c.sendJSON(200, result, headers)
 		return true, nil
 	case "/logout":
 		if !c.sameOrigin() {
@@ -148,12 +174,21 @@ func (c *reqCtx) handleAuthPost() (bool, error) {
 		}
 		c.drainBody()
 		var headers headerList
+		target := c.externalPrefix() + "login"
 		if c.app.Auth != nil {
-			c.app.Auth.Revoke(auth.ParseCookie(c.header("Cookie"), auth.CookieName))
-			headers = headerList{{"Set-Cookie", c.app.Auth.ClearCookieHeader(c.secure())}}
+			var user string
+			var err error
+			if headers, _, user, err = c.signOutCookies(false); err != nil {
+				return true, err
+			}
+			if user != "" {
+				target = c.externalPrefix()
+			}
 		}
-		c.redirect(c.externalPrefix()+"login", 303, headers)
+		c.redirect(target, 303, headers)
 		return true, nil
+	case authSwitchPath: // Go only (authswitch.go)
+		return true, c.authSwitchPost()
 	case "/login":
 	default:
 		return false, nil
@@ -175,7 +210,7 @@ func (c *reqCtx) handleAuthPost() (bool, error) {
 		return true, c.renderLogin(403, "The sign-in form expired or was not opened from this server. Reload and try again.", next, username, 0)
 	}
 	remember := strings.ToLower(body["remember"])
-	token, _, err := c.app.Auth.Login(c.ctx, username, body["password"], c.clientIP(),
+	token, session, err := c.app.Auth.Login(c.ctx, username, body["password"], c.clientIP(),
 		remember == "1" || remember == "on" || remember == "true" || remember == "yes")
 	if err != nil {
 		if ae, ok := err.(*auth.Error); ok {
@@ -190,7 +225,11 @@ func (c *reqCtx) handleAuthPost() (bool, error) {
 	if strings.HasSuffix(strings.TrimRight(next, "/"), "/login") {
 		next = c.externalPrefix()
 	}
-	c.redirect(next, 303, headerList{{"Set-Cookie", c.app.Auth.CookieHeader(token, c.secure())}})
+	cookies, err := c.loginCookies(token, session)
+	if err != nil {
+		return true, err
+	}
+	c.redirect(next, 303, cookies)
 	return true, nil
 }
 

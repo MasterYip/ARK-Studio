@@ -6,7 +6,7 @@ import { GraphView } from "../graph.js";
 import { mindGraphOptions, preferredGraphLayout } from "../mind.js";
 import { attachGraphHeight, unitCard, viewToggle } from "../components.js";
 import { openInfoHubPreview, closeInfoHubPreview } from "../infohub-panel.js";
-import { syncImportSource, importSourceSelect, arkImportPane } from "../import-ark.js";
+import { syncImportSource, importSourceSelect, arkImportPane, closeSourceCard, splitPaneHead } from "../import-ark.js";
 import { isArkSource } from "../import-ark-model.js";
 
 const KIND_COLORS = {topic: "#3b82f6", todo: "#ef4444", event: "#a855f7", decision: "#f59e0b",
@@ -16,10 +16,11 @@ export function renderIdeas(host, ctx) {
   const S = ctx.S;
   ctx.updateInfoHubGraph = null;
   closeInfoHubPreview();
+  closeSourceCard();
   clear(host);
   const ideas = S.units || [];
   const imported = ideas.filter((u) => u.origin === "infohub").length;
-  // Import sources: InfoHub (advanced) and the person's other projects.
+  // Import sources: InfoHub and the person's other projects.
   const sources = syncImportSource(S);
   const page = h("div", { class: "page" },
     h("div", { class: "page-head" },
@@ -136,11 +137,6 @@ function ideasGraphSplit(ctx, S) {
   return attachGraphHeight(h("div", { class: "ideas-graph-wrap" }, split), ctx, ".ideas-split");
 }
 
-function paneHead(title, note, badge) {
-  return h("div", { class: "ideas-pane-head" },
-    h("div", null, h("div", { class: "ideas-pane-title" }, title), h("div", { class: "ideas-pane-sub" }, note)),
-    badge ? h("span", { class: "pill" }, badge) : null);
-}
 
 function ideasArkPane(ctx, S, onReady) {
   const panel = graphPanel(ctx, S, onReady);
@@ -149,8 +145,10 @@ function ideasArkPane(ctx, S, onReady) {
   return h("section", { class: "ideas-pane ark-pane" },
     // Beside an import source, name this project so the two panes cannot be
     // mistaken for each other.
-    paneHead(S.infoHubGraphVisible && S.project?.name ? t("ideas.pane.this_project", { name: S.project.name }) : t("ideas.pane.ark_title"),
-      t("ideas.pane.ark_note"), `${S.total ?? S.units.length}`),
+    splitPaneHead({
+      title: S.infoHubGraphVisible && S.project?.name ? t("ideas.pane.this_project", { name: S.project.name }) : t("ideas.pane.ark_title"),
+      note: t("ideas.pane.ark_note"), count: t("import_ark.count", { n: S.total ?? S.units.length }),
+    }),
     panel);
 }
 
@@ -158,9 +156,10 @@ function ideasInfoHubPane(ctx, S, getRightGraph) {
   const host = h("div", { class: "graph-host ideas-graph" });
   const status = h("span", { class: "ih-graph-status" }, "—");
   const legend = h("div", { class: "ih-graph-legend" });
-  const head = paneHead(t("ideas.pane.infohub_title"), t("ideas.pane.infohub_note"), status);
-  // More than one source: the title becomes the source picker.
-  if ((S.importSources || []).length > 1) head.querySelector(".ideas-pane-title")?.replaceChildren(importSourceSelect(ctx));
+  const head = splitPaneHead({
+    title: importSourceSelect(ctx),
+    note: t("ideas.pane.infohub_note"), count: status,
+  });
   const pane = h("section", { class: "ideas-pane infohub-pane" }, head, host);
   const graph = new GraphView(host, {
     cameraKey: "infohub:graph",
@@ -233,12 +232,12 @@ function ideasInfoHubPane(ctx, S, getRightGraph) {
         limit: 1000,
       });
       if (version !== loadVersion) return;
-      S.infoHubPath = data.path;
-      try { if (data.path) localStorage.setItem("ark.infoHubPath", data.path); } catch { /* ignore */ }
+      // The path in use (S.infoHubPath stays what was typed; empty = auto-detect).
+      S.infoHubResolvedPath = data.path || "";
       S.infoHubData = data;
       if (data.max_days) S.infoHubMaxDays = data.max_days;
       clear(status);
-      status.append(`${data.nodes.length}`);
+      status.append(t("import_ark.count", { n: data.nodes.length }));
       clear(legend);
       const counts = new Map();
       for (const node of data.nodes) counts.set(node.kind, (counts.get(node.kind) || 0) + 1);

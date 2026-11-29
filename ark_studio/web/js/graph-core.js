@@ -246,6 +246,29 @@ export function forceTicksForFrame(frameMs, tickMs, rule = FORCE_CATCHUP) {
   return 1 + Math.max(0, Math.min(missed, affordable));
 }
 
+// A canvas rasterized on the CPU (WebKitGTK without a GPU canvas) pays for
+// every row a stroked path crosses, twice over at devicePixelRatio 2: the
+// thin links of a moving Force graph are the largest part of such a frame.
+// `slowCanvas` notes moving frames; after `frames` in a row over `frameMs`
+// the canvas counts as slow (it stays so).  `thinLink` then draws a 1 px link
+// as a one-device-pixel line with the alpha raised by the same factor (the
+// same amount of ink), which CPU canvases draw at a fraction of the cost.
+export const SLOW_CANVAS = Object.freeze({ frameMs: 34, frames: 6 });
+
+export function slowCanvas(state, frameMs, rule = SLOW_CANVAS) {
+  if (state.slow) return true;
+  if (!(frameMs > 0) || !Number.isFinite(frameMs)) return false;
+  state.run = frameMs > rule.frameMs ? (state.run || 0) + 1 : 0;
+  if (state.run >= rule.frames) state.slow = true;
+  return Boolean(state.slow);
+}
+
+/** Width and alpha for a link of `width` CSS px at `alpha` (see slowCanvas). */
+export function thinLink(width, alpha, dpr, slow) {
+  if (!slow || width !== 1 || !(dpr > 1.2)) return { width, alpha };
+  return { width: 1 / dpr, alpha: Math.min(1, alpha * dpr) };
+}
+
 // The Home header's decorative graph: at most `limit` nodes (the best
 // connected; ties keep server order) and the links among them.  Every node of
 // a large project would run a full force layout behind the header for

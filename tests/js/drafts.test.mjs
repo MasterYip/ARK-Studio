@@ -10,7 +10,7 @@ globalThis.localStorage = {
   key: (i) => [...store.keys()][i] ?? null,
   get length() { return store.size; },
 };
-const { keepDraft, dropDraft, draftText } = await import("../../ark_studio/web/js/drafts.js");
+const { keepDraft, dropDraft, draftText, draftOwnerFrom } = await import("../../ark_studio/web/js/drafts.js");
 
 function box(value = "") {
   const handlers = {};
@@ -64,4 +64,21 @@ test("sending empties the box and any redrawn copy of it", () => {
   fresh.fire("blur");
   assert.equal(draftText("note:review:T-9", "prj_a"), "");
   delete globalThis.document;
+});
+
+test("drafts are per account: a switched-to account never sees another's text", () => {
+  let owner = "alice";
+  draftOwnerFrom(() => owner);
+  try {
+    const a = keepDraft(box(), "board:reply:T-9:1", "prj_a");
+    a.value = "alice's answer";
+    a.fire("blur");
+    owner = "bob";
+    assert.equal(draftText("board:reply:T-9:1", "prj_a"), "");
+    assert.equal(keepDraft(box(), "board:reply:T-9:1", "prj_a").value, "");
+    owner = "alice";
+    assert.equal(draftText("board:reply:T-9:1", "prj_a"), "alice's answer");
+  } finally {
+    draftOwnerFrom(() => "");
+  }
 });

@@ -16,13 +16,26 @@ const LABEL_KEYS = {
 // Fix hints by check and state; "*" is any failing state.
 const FIX_KEYS = {
   agent_cli: { missing: "setup.health.fix.agent_cli_missing", unauthenticated: "setup.health.fix.agent_cli_login" },
-  network: { "*": "setup.health.fix.network" },
   updates: { "*": "setup.health.fix.updates" },
   assistant_key: { "*": "setup.health.fix.assistant_key" },
   project_setup: { proposed: "setup.health.fix.project_proposed", "*": "setup.health.fix.project_setup" },
   cli: { missing: "setup.health.fix.cli_missing", unauthenticated: "setup.health.fix.cli_login", "*": "setup.health.fix.cli_check" },
   tool: { "*": "setup.health.fix.tool" },
 };
+
+// Checks about a person or a project rather than the machine: Settings ›
+// Server leaves them out (the key shows in Personal › Assistant, the project
+// setup in Project › Resources).
+export const NOT_SERVER_CHECKS = ["assistant_key", "project_setup"];
+
+/** The status with only the checks about the server machine. */
+export function serverStatus(status) {
+  if (!status || !Array.isArray(status.checks)) return status;
+  const checks = status.checks.filter((c) => !NOT_SERVER_CHECKS.includes(c.id));
+  const notReady = (Array.isArray(status.not_ready) ? status.not_ready : []).filter((id) => !NOT_SERVER_CHECKS.includes(id));
+  return { ...status, checks, not_ready: notReady,
+    ready: !checks.some((c) => c.ok !== true && c.level === "required") };
+}
 
 /** The family of a check id: "cli.claude" -> "cli", "network" -> "network". */
 export function checkFamily(id) {
@@ -40,7 +53,9 @@ export function healthRows(status) {
   return checks.map((c) => {
     const family = checkFamily(c.id);
     const ok = c.ok === true;
-    const fixes = FIX_KEYS[family] || {};
+    // The proxy is set in a different place on a desktop and on a server.
+    const fixes = family === "network" ? { "*": status?.mode === "server" ? "setup.health.fix.network_server" : "setup.health.fix.network_local" }
+      : FIX_KEYS[family] || {};
     return {
       id: String(c.id || ""),
       ok,

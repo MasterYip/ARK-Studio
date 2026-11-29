@@ -594,6 +594,137 @@
     } catch (e) { /* no storage: no automatic retry (the page's button stays) */ }
   }
 
+  // Page zoom (the webviews have no zoom keys of their own): Ctrl+= / Ctrl+-
+  // / Ctrl+0 (Cmd on macOS; main row or numpad) and Ctrl+wheel or a trackpad
+  // pinch, unless the page used the key or wheel itself (the graph's wheel
+  // zoom, the ARK pages' text size over the editor and Markdown). The app
+  // remembers the level per window and applies it on every page load.
+  // page-zoom:begin
+  function pageZoomKey(e, mac) {
+    var mod = mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+    if (!mod || e.altKey) return "";
+    var k = e.key, c = e.code;
+    if (k === "=" || k === "+" || c === "Equal" || c === "NumpadAdd") return "in";
+    if (k === "-" || k === "_" || c === "Minus" || c === "NumpadSubtract") return "out";
+    if (k === "0" || c === "Digit0" || c === "Numpad0") return "reset";
+    return "";
+  }
+  // Ctrl+wheel distance (px) per zoom level: one wheel notch, or a pinch.
+  var ZOOM_WHEEL_STEP = 60;
+  function pageZoomWheel(acc, e) {
+    var unit = e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 800 : 1;
+    acc += (Number(e.deltaY) || 0) * unit;
+    if (acc <= -ZOOM_WHEEL_STEP) return { acc: 0, op: "in" };
+    if (acc >= ZOOM_WHEEL_STEP) return { acc: 0, op: "out" };
+    return { acc: acc, op: "" };
+  }
+  // page-zoom:end
+  var zoomBusy = false;
+  var zoomAcc = 0;
+  function setPageZoom(op) {
+    if (zoomBusy) return;
+    zoomBusy = true;
+    invoke("page_zoom", { op: op }).then(function () { zoomBusy = false; }, function () { zoomBusy = false; });
+  }
+  function pageZoom() {
+    var mac = CFG.platform === "macos";
+    window.addEventListener("keydown", function (e) {
+      if (e.defaultPrevented) return;
+      var op = pageZoomKey(e, mac);
+      if (!op) return;
+      e.preventDefault();
+      setPageZoom(op);
+    });
+    window.addEventListener("wheel", function (e) {
+      if (!e.ctrlKey || e.defaultPrevented) return;
+      e.preventDefault();
+      var r = pageZoomWheel(zoomAcc, e);
+      zoomAcc = r.acc;
+      if (r.op) setPageZoom(r.op);
+    }, { passive: false });
+    invoke("page_zoom", { op: "apply" }).catch(function () {});
+  }
+  pageZoom();
+
+  // Linux, hardware acceleration Auto (webkit.rs): a frame every 2 s tells
+  // the app's watchdog the page still draws. A hung page or a stuck GPU
+  // compositor stops both the timer's frame and the report. alert / confirm /
+  // prompt block the page on purpose: the watchdog waits for them.
+  function heartbeat() {
+    if (!CFG.heartbeat) return;
+    var beat = function (pause) { invoke("webview_heartbeat", { pause: !!pause }).catch(function () {}); };
+    setInterval(function () {
+      if (document.visibilityState !== "hidden") requestAnimationFrame(function () { beat(false); });
+    }, 2000);
+    ["alert", "confirm", "prompt"].forEach(function (name) {
+      var original = window[name];
+      if (typeof original !== "function") return;
+      window[name] = function () {
+        beat(true);
+        try { return original.apply(window, arguments); } finally { beat(false); }
+      };
+    });
+  }
+  heartbeat();
+
+  // Linux, Auto on the GPU (webkit.rs): is WebGL (and with it WebKitGTK's
+  // compositor) running on a software rasterizer? WebKitGTK reports a masked
+  // renderer name, so a short timed draw decides (glSpeed). Once per page
+  // origin and session, a few seconds after the page opened.
+  // Time for 8 full draws of a 512 px square with a 24-step sin/cos shader,
+  // after a warm-up draw (compile): about 1 ms on a GPU, far more on a
+  // software rasterizer (llvmpipe). null without WebGL.
+  function glSpeed() {
+    var canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 512;
+    var gl = canvas.getContext("webgl", { antialias: false, depth: false, stencil: false });
+    if (!gl) return null;
+    var shader = function (type, src) { var s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); return s; };
+    var prog = gl.createProgram();
+    gl.attachShader(prog, shader(gl.VERTEX_SHADER, "attribute vec2 p;void main(){gl_Position=vec4(p,0.0,1.0);}"));
+    gl.attachShader(prog, shader(gl.FRAGMENT_SHADER, "precision mediump float;uniform float k;void main(){vec2 q=gl_FragCoord.xy*0.01;float a=k;for(int i=0;i<24;i++){a+=sin(q.x+a)*cos(q.y-a);}gl_FragColor=vec4(fract(a),0.0,0.0,1.0);}"));
+    gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return null;
+    gl.useProgram(prog);
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+    var at = gl.getAttribLocation(prog, "p");
+    gl.enableVertexAttribArray(at);
+    gl.vertexAttribPointer(at, 2, gl.FLOAT, false, 0, 0);
+    var k = gl.getUniformLocation(prog, "k");
+    var px = new Uint8Array(4);
+    var draw = function (n) {
+      for (var i = 0; i < n; i++) { gl.uniform1f(k, i * 0.37); gl.drawArrays(gl.TRIANGLES, 0, 3); }
+      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    };
+    draw(1);
+    var start = performance.now();
+    draw(8);
+    var ms = performance.now() - start;
+    var lose = gl.getExtension("WEBGL_lose_context");
+    if (lose) lose.loseContext();
+    return Math.round(ms * 10) / 10;
+  }
+  function glProbe() {
+    if (!CFG.glProbe) return;
+    try { if (sessionStorage.getItem("ark.desktop.glProbe")) return; } catch (e) { /* storage off: probe anyway */ }
+    setTimeout(function () {
+      if (document.visibilityState === "hidden") return;
+      var renderer = "", ms = null;
+      try {
+        ms = glSpeed();
+        var gl = document.createElement("canvas").getContext("webgl");
+        var ext = gl && gl.getExtension("WEBGL_debug_renderer_info");
+        renderer = gl ? String(gl.getParameter(ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER) || "") : "";
+        var lose = gl && gl.getExtension("WEBGL_lose_context");
+        if (lose) lose.loseContext();
+      } catch (e) { /* no WebGL: nothing to report */ }
+      try { sessionStorage.setItem("ark.desktop.glProbe", "1"); } catch (e) { /* ignore */ }
+      if (ms != null || renderer) invoke("webview_renderer", { renderer: renderer, glMs: ms }).catch(function () {});
+    }, 3000);
+  }
+  glProbe();
+
   function ready() {
     reclaimOnce();
     mark();

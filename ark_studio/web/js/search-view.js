@@ -13,6 +13,8 @@
 import { h, clear, typeColor } from "./dom.js";
 import { t } from "./i18n.js";
 import { icon } from "./icons.js";
+import { revealComment, revealElement } from "./comment-reveal.js";
+import { bodyMatchKey } from "./search-model.js";
 import { api } from "./api.js";
 import { openModal, toast } from "./components.js";
 import { isLocateShortcut, locateUnit } from "./locate-map.js";
@@ -261,7 +263,10 @@ export function createSearchPanel(ctx, { onReplaced = null } = {}) {
       return;
     }
     const { item, match } = row;
-    if (item.kind === "node") ctx.openUnit?.(item.uid || item.id);
+    if (item.kind === "node") {
+      ctx.openUnit?.(item.uid || item.id);
+      revealNodeMatch(match);
+    }
     else ctx.openInEditor?.({ kind: "ws", path: item.path }, { preview: true, line: match.line });
   }
 
@@ -454,4 +459,37 @@ export function createSearchPanel(ctx, { onReplaced = null } = {}) {
     step,
     hasResults: () => rows.some((row) => row.type === "match"),
   };
+}
+
+// A node result opens the node details at the hit: the comment it is in, or
+// the paragraph (or textarea line) of the body that holds it.
+function revealNodeMatch(match) {
+  if (!match) return;
+  if (match.field === "comment" && match.comment_id != null) {
+    revealComment(match.comment_id);
+    return;
+  }
+  if (match.field !== "body") return;
+  const key = bodyMatchKey(match);
+  if (!key) return;
+  revealElement(() => findBodyMatch(match, key));
+}
+
+function findBodyMatch(match, key) {
+  const panel = document.querySelector(".drawer:not(.inspector-empty)");
+  if (!panel) return null;
+  const flat = (text) => String(text || "").replace(/\s+/g, " ").toLowerCase();
+  const blocks = panel.querySelectorAll(".read-body :is(p, li, h1, h2, h3, h4, h5, h6, pre, td, blockquote)");
+  for (const el of blocks) {
+    if (flat(el.textContent).includes(key)) return el;
+  }
+  const input = panel.querySelector("textarea.inspector-body-input");
+  if (input) {
+    const lines = String(input.value).split("\n");
+    const at = Math.max(0, Math.min(lines.length - 1, (match.line || 1) - 1));
+    const lineHeight = parseFloat(getComputedStyle(input).lineHeight) || 18;
+    input.scrollTop = Math.max(0, at * lineHeight - input.clientHeight / 3);
+    return input;
+  }
+  return null;
 }

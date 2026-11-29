@@ -38,7 +38,7 @@ model.
 ```text
 runtime/
   projects/                 project folders (<name>.ark/), ignored by git
-    .agent-token            generated write token, never commit it
+    .agent-token            server token for ARK's own processes, never commit it
   agent-sessions/           private task-session workspaces, ignored by git
     <session-id>/
       meta.json
@@ -189,29 +189,25 @@ OS is configured to use.
 
 ## Use ARK as a third-party integration
 
-The same HTTP server is the integration surface. Read the write token from the
-terminal that printed it or from `runtime/projects/.agent-token` (do not commit
-that file):
+The same HTTP server is the integration surface. Create a personal agent
+token in ARK under Settings › Personal › Agent access and keep it out of files
+you commit. The token acts as you, with your project permissions; in account
+mode, name the project with `X-ARK-Project`:
 
 ```sh
-TOKEN=$(cat runtime/projects/.agent-token)
+TOKEN=...   # your personal agent token
+PROJECT=... # project id; GET /api/agent/v1/whoami lists yours
 
 # Project context for an external agent
-curl -s http://127.0.0.1:8890/api/agent/v1/context \
-  -H "Authorization: Bearer $TOKEN"
+curl -s http://127.0.0.1:8890/api/agent/v1/context   -H "Authorization: Bearer $TOKEN" -H "X-ARK-Project: $PROJECT"
 
 # Create a unit through the same write path the UI uses
-curl -s -X POST http://127.0.0.1:8890/api/agent/v1/units \
-  -H "Authorization: Bearer $TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{"title":"From another app","type":"note"}'
-
-# Hand a project file to the OS default application
-curl -s -X POST http://127.0.0.1:8890/api/open \
-  -H "Authorization: Bearer $TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{"path":"assets/figure.pdf"}'
+curl -s -X POST http://127.0.0.1:8890/api/agent/v1/units   -H "Authorization: Bearer $TOKEN" -H "X-ARK-Project: $PROJECT"   -H "Content-Type: application/json"   -d '{"title":"From another app","type":"note"}'
 ```
+
+Handing a project file to the OS default application (`POST /api/open`) is
+not part of the agent API; agent tokens are refused there. Use the open
+action in ARK instead.
 
 Task sessions get a separate, read-only token in `ARK_READ_TOKEN`:
 

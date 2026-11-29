@@ -1,10 +1,10 @@
 import { getLang, setLang } from "./i18n.js";
 import { createFilterStore, normalizeAssigneeValues } from "./filter-store.js";
-import { applyAppearance } from "./appearance.js";
+import { applyAppearance, readThemePref, resolveTheme } from "./appearance.js";
 
 const queryTheme = new URLSearchParams(location.search).get("theme");
-const storedTheme = queryTheme || localStorage.getItem("ark.theme");
-const theme = storedTheme === "dark" ? "dark" : "light";
+const theme = queryTheme ? (queryTheme === "dark" ? "dark" : "light")
+  : resolveTheme(readThemePref(globalThis.localStorage));
 export const FILTER_MODEL_VERSION = 3;
 
 document.documentElement.dataset.theme = theme;
@@ -338,7 +338,7 @@ function syncAndroidTheme() {
 }
 
 // Theme/language changes are announced so profile.js can persist them to the
-// signed-in account (localStorage stays the fast-path fallback).
+// signed-in account and keep this browser's copy (appearance.js readThemePref).
 function announcePref(detail) {
   try { window.dispatchEvent(new CustomEvent("ark:pref-change", { detail })); } catch { /* non-browser */ }
 }
@@ -346,7 +346,6 @@ function announcePref(detail) {
 export function setTheme(theme, { announce = true } = {}) {
   S.theme = theme === "light" ? "light" : "dark";
   document.documentElement.dataset.theme = S.theme;
-  localStorage.setItem("ark.theme", S.theme);
   applyAppearance();
   syncAndroidTheme();
   if (announce) announcePref({ theme: S.theme });

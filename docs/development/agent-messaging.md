@@ -2,9 +2,9 @@
 
 Status: experimental, T-0044. The update feed (`GET /api/agent/v1/updates`,
 `ark-server agent watch`) is a regular feature; sending messages to agents is
-a prototype behind a switch that is off by default
-(Settings > Advanced > "Experimental: message agents", stored in the
-browser).
+a prototype behind a switch that is on by default
+(Settings > Advanced > "Experimental: message agents", saved on the account
+as `prefs.experiments.agent_messages`, cached in the browser).
 
 This page covers how a person reaches an agent from ARK: what works today,
 how it is built, the options for agents ARK did not start, and the security

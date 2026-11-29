@@ -157,7 +157,9 @@ X-ARK-Project: <project id>             # account mode: which project to use
 - The **server token** in `runtime/projects/.agent-token` is the legacy,
   admin-only credential. It still works exactly as before (in account mode it
   also needs the signed-in session) and its writes are attributed
-  `agent:api`, not to a person.
+  `agent:api`, not to a person. Neither the web UI nor the HTTP API reveals
+  it. Agents use a personal token (Settings › Personal › Agent access)
+  instead.
 - Agent tokens access `/api/agent/v1/...` according to their read/write scope;
   the server token also covers `/api/skills/agent-team/tasks`. Personal tokens
   additionally unlock the explicit media-upload and skill-task routes, and

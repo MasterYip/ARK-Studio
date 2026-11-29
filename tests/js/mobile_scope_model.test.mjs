@@ -28,7 +28,7 @@ test("phoneMayCall follows the server's rules", () => {
     assert.equal(phoneMayCall(route, method), true, `${method} ${route}`);
   }
   for (const [route, method] of [["/api/settings/effective", "GET"], ["/api/providers", "GET"], ["/api/personal/agent-tokens", "GET"],
-    ["/api/org/users", "GET"], ["/api/projects", "POST"], ["/api/me/password", "POST"], ["/api/agent/token", "GET"],
+    ["/api/org/users", "GET"], ["/api/projects", "POST"], ["/api/me/password", "POST"],
     ["/api/open", "POST"], ["/api/users/bob/avatar", "POST"], ["/api/projectsx", "GET"], ["/api/remote/info", "GET"]]) {
     assert.equal(phoneMayCall(route, method), false, `${method} ${route}`);
   }

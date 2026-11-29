@@ -30,7 +30,7 @@ export function phoneMayCall(path, method = "GET") {
   const verb = String(method || "GET").toUpperCase();
   const read = verb === "GET" || verb === "HEAD";
   if (ALWAYS.includes(route)) return true;
-  if (route === "/api/agent/token" || route === "/api/open" || route === "/api/me/password") return false;
+  if (route === "/api/open" || route === "/api/me/password") return false;
   if (route === "/api/me" || route === "/api/me/avatar") return true;
   if (AVATAR.test(route)) return read;
   if (PHONE_GETS.includes(route)) return read;

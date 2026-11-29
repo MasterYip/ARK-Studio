@@ -20,6 +20,7 @@ import { h, clear, copyText, fmtDate, relativeTime, typeColor, typeBadge, slug }
 import { fileUrlToPath, isLoopbackHost, isLikelyLocalPath, localOpenRoute, taskPathsFor } from "./rich-model.js";
 import { desktopDeviceId } from "./location-size.js";
 import { exportFileName, installDownloadLinks, saveDownload, setDownloadText } from "./download-link.js";
+import { installMediaFallback } from "./media-fallback.js";
 import { icon } from "./icons.js";
 import {
   MOBILE_PRIMARY_TABS, MOBILE_SECONDARY_TABS, parsePairHash,
@@ -90,6 +91,7 @@ import {
 } from "./profile.js";
 import { trackActivationPoint } from "./floating-position.js";
 import { installDesktopShell } from "./desktop-shell.js";
+import { installTextZoom } from "./text-zoom.js";
 import { withDesktopGroups, applyDesktopQuery, confirmLinkDesktop } from "./desktop-hub.js";
 import { advancedEnabled, ADVANCED_CHANGED } from "./advanced.js";
 import { liveProjectPicker, initProjectPrefs, withKnownActivity, PROJECTS_LISTED } from "./project-picker.js";
@@ -98,15 +100,17 @@ import { reviewHash, reviewView } from "./needs-model.js";
 import { parseJoinHash, openJoinDialog } from "./invites.js";
 import { aboutActivityButton } from "./about.js";
 import { watchUpdates } from "./update-state.js";
-import { draftProjectFrom } from "./drafts.js";
+import { draftOwnerFrom, draftProjectFrom } from "./drafts.js";
 import { settingsTarget } from "./settings-tabs.js";
 import { settingsNeedsRepaint, settingsViewKey } from "./settings-sync-model.js";
 import { rememberMode } from "./read-edit-mode.js";
 import { installStandby, refreshStandby, standbyChip } from "./standby.js";
 import { inboxButton, openInbox } from "./inbox.js";
 
-// Drafts (reply / comment / review boxes) are kept per open project.
+// Drafts (reply / comment / review boxes) are kept per signed-in account
+// (several can be signed in on one browser) and open project.
 draftProjectFrom(() => S.project?.id || "");
+draftOwnerFrom(() => (S.session?.local ? "" : S.session?.user || ""));
 
 // Inside the ARK Studio desktop app (borderless window): top bar = title bar.
 installDesktopShell();
@@ -378,7 +382,7 @@ const ctx = {
     }
   },
   openDispatch: (unit) => openDispatchModal(ctx, unit),
-  dispatchTaskSession: (unit) => loadTasks().then((view) => view.dispatchTaskSession(ctx, unit)).catch((err) => toast(err.message, "err")),
+  dispatchTaskSession: (unit, anchor) => loadTasks().then((view) => view.dispatchTaskSession(ctx, unit, anchor)).catch((err) => toast(err.message, "err")),
   openSessionLaunch: (prefill) => loadTasks().then((view) => view.openLaunchSession(ctx, prefill)).catch((err) => toast(err.message, "err")),
   openSettingsAt: (id) => openSettingsAt(id),
   openProject: () => openProjectModal(ctx, "open"),
@@ -712,7 +716,7 @@ async function refreshFromRemote({ manual = false } = {}) {
     applyBootstrap(boot);
     if (projectId !== S.project?.id) return true;
     const graphView = S.view === "graph" || S.view === "split";
-    const targets = graphs.filter((graph) => graph.clipboardSource !== "infohub");
+    const targets = graphs.filter(isProjectGraph);
     if (graphView && ["ideas", "map", "plan"].includes(S.tab) && targets.length && S.tab !== "plan") {
       const snapshot = await api.graphSnapshot().catch(() => null);
       if (interrupted()) return false;
@@ -782,6 +786,7 @@ installPullToSync(appRoot, requestSync, () => Boolean(S.project) && !showingPair
 // Downloads in the desktop app: the save dialog and a progress card (download-link.js).
 setDownloadText(t);
 installDownloadLinks();
+installMediaFallback({ t });
 
 // Data changed through this tab (a reassignment, a removed link, an archived
 // node): bring the visible view up to date.  A Map/Ideas graph is never
@@ -791,7 +796,7 @@ installDownloadLinks();
 // move; the camera stays.  Other views re-render as before.
 async function refreshData() {
   const graphView = (S.view === "graph" || S.view === "split") && ["ideas", "map"].includes(S.tab)
-    && graphs.some((graph) => graph.clipboardSource !== "infohub");
+    && graphs.some(isProjectGraph);
   if (!graphView) return renderRoute({ keepScroll: true });
   const routeSeq = loadSeq, projectId = S.project?.id;
   const snapshot = await api.graphSnapshot({ fresh: true }).catch(() => null);
@@ -1404,6 +1409,8 @@ async function bootWorkbench() {
   // Advanced features shown/hidden: sub-tabs and page panels change.
   window.addEventListener(ADVANCED_CHANGED, () => { renderTopbar(); if (S.tab !== "settings") renderRoute({ keepScroll: true }); });
   window.addEventListener("keydown", onKeyDown);
+  // Ctrl+wheel over the editor and Markdown text: its text size (text-zoom.js).
+  installTextZoom();
   // The palette key (Ctrl+P by default) is also the browser's Print: claim it
   // before any other handler can stop the event, so Print never opens.
   window.addEventListener("keydown", (event) => {
@@ -1733,7 +1740,7 @@ async function finishRestore(project, plan) {
       // A unit deleted meanwhile just stays closed (quiet: no error toast).
       await ctx.openUnit(plan.unit.ref, null, { quiet: true, forceFloating: plan.unit.floating || undefined });
       if (!current()) return;
-      if (S.detail?.id != null) for (const graph of graphs) if (graph.byId?.has(S.detail.id)) graph.setSelected(S.detail.id);
+      if (S.detail?.id != null) for (const graph of graphs) if (isProjectGraph(graph) && graph.byId?.has(S.detail.id)) graph.setSelected(S.detail.id);
     }
     // Lists fill in as their data arrives: try a few times.
     for (const wait of [0, 200, 800]) {
@@ -1827,7 +1834,8 @@ function offerReopen() {
 
 // -------------------------------------------------------------------- route
 function parseHash() {
-  const raw = (location.hash || "").replace(/^#\/?/, "").trim();
+  // A query after the route (#/settings?settings=gpu) is read by the view.
+  const raw = (location.hash || "").replace(/^#\/?/, "").split("?")[0].trim();
   if (!raw) return { tab: "overview", sub: "story", workspace: "home" };
   const parts = raw.split("/");
   const workspace = parts[0];
@@ -2517,12 +2525,18 @@ function locallyFilterGraph(base, filters) {
   return { nodes: outNodes, edges: outEdges };
 }
 
+// Graphs that show this project's data.  An Import source (InfoHub or
+// another project, opts.foreign) keeps its own nodes on a refresh.
+function isProjectGraph(graph) {
+  return graph.clipboardSource !== "infohub" && !graph.opts?.foreign;
+}
+
 // `remote`: data from another device/user: keep the camera and positions
 // (GraphView.setData's remote mode); never fit.  Otherwise the camera stays
 // while it still shows nodes and glides to them when it shows none
 // (GraphView._keepNodesInView).
 function paintGraphData(data, { preserveCamera = true, animate = false, warm = !animate, remote = false } = {}) {
-  const targets = graphs.filter((graph) => graph.clipboardSource !== "infohub");
+  const targets = graphs.filter(isProjectGraph);
   for (const graph of targets) {
     const selected = [...graph.selectedNodes][0] || null;
     graph.setData(data.nodes, data.edges, {
@@ -2555,7 +2569,7 @@ async function applyFiltersIncremental({ silent = false, repaintRail = true, rem
     return;
   }
   const graphView = S.view === "graph" || S.view === "split";
-  const targets = graphs.filter((graph) => graph.clipboardSource !== "infohub");
+  const targets = graphs.filter(isProjectGraph);
   const graphTarget = graphView && ["ideas", "map", "plan"].includes(S.tab) && targets.length;
   if (S.graphIndex && !S.graphIndex.hasBodies && S.filters.q) {
     await api.graphBodies().then((bodies) => S.graphIndex?.attachBodies(bodies)).catch(() => {});
@@ -3207,8 +3221,10 @@ function openSettingsAt(id) {
     localStorage.setItem("ark.settingsTab", target.section || target.tab);
   } catch { /* storage unavailable */ }
   if (S.tab !== "settings") { navigateWorkspace("settings"); return; }
-  // A #/settings?settings=… link would win over the stored tab.
-  if (String(location.hash).includes("?")) history.replaceState(history.state, "", `${location.pathname}${location.search}#/settings`);
+  // A #/settings?settings=… or #/settings/<id> link would win over the stored tab.
+  if (String(location.hash).includes("?") || /^#\/?settings\/./.test(location.hash)) {
+    history.replaceState(history.state, "", `${location.pathname}${location.search}#/settings`);
+  }
   renderRoute({ keepScroll: false });
 }
 

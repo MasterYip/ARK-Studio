@@ -170,7 +170,8 @@ func Prefs(r sqlitedb.Row) *pyjson.Object {
 	if layout := settings.MindLayoutPrefs(data.Value("mind_layout")); layout.Len() > 0 {
 		out.Set("mind_layout", layout)
 	}
-	// Go-only: what Home's graph shows per project.
+	// Go-only: what Home's graph shows (one filter; an old per-project map
+	// is returned as it is until the client converts it).
 	if filters := settings.HomeFilterPrefs(data.Value("home_filter")); filters.Len() > 0 {
 		out.Set("home_filter", filters)
 	}
@@ -181,6 +182,24 @@ func Prefs(r sqlitedb.Row) *pyjson.Object {
 	// Go-only: others' review items count as new too.
 	if data.Value("highlight_others_reviews") == true {
 		out.Set("highlight_others_reviews", true)
+	}
+	// Go-only (D-0055): keyboard shortcuts and the guided tour's progress.
+	if data.Has("shortcuts") {
+		if v, err := settings.ShortcutPrefs(data.Value("shortcuts")); err == nil {
+			out.Set("shortcuts", v)
+		}
+	}
+	if data.Has("guidance") {
+		if v, err := settings.GuidancePrefs(data.Value("guidance")); err == nil {
+			out.Set("guidance", v)
+		}
+	}
+	// Editor preferences and experimental switches (syncprefs.go).
+	if v := settings.EditorPrefsLenient(data.Value("editor")); v != nil {
+		out.Set("editor", v)
+	}
+	if v := settings.ExperimentPrefsLenient(data.Value("experiments")); v != nil {
+		out.Set("experiments", v)
 	}
 	return out
 }

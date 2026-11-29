@@ -40,8 +40,8 @@ import (
 	"arkstudio/go/internal/platform/clock"
 	"arkstudio/go/internal/project"
 	"arkstudio/go/internal/secretredact"
+	"arkstudio/go/internal/sessions"
 	"arkstudio/go/internal/sqlitedb"
-	"arkstudio/go/internal/store"
 )
 
 const (
@@ -398,7 +398,7 @@ func inboxItemPublic(r sqlitedb.Row, names map[string]string, tokens map[string]
 		"channel", r.Str("channel"), "sender", r.Str("sender"), "due_at", r.Get("due_at"), "tags", jsonList(r.Str("tags_json")),
 		"status", r.Str("status"), "project", nilIfEmpty(r.Str("project_id")), "project_name", names[r.Str("project_id")],
 		"proposal", proposal, "filed_project", nilIfEmpty(r.Str("filed_project")), "filed_project_name", names[r.Str("filed_project")],
-		"filed_uid", nilIfEmpty(r.Str("filed_uid")), "via", tokens[r.Str("token_id")], "note", r.Str("note"),
+		"filed_uid", nilIfEmpty(r.Str("filed_uid")), "delivery", jsonObj(r.Str("delivery_json")), "via", tokens[r.Str("token_id")], "note", r.Str("note"),
 		"received_at", r.Get("received_at"), "updated_at", r.Get("updated_at"), "decided_at", r.Get("decided_at"),
 		"seen", r.Get("seen_at") != nil)
 }
@@ -426,9 +426,14 @@ func (c *reqCtx) inboxGet() error {
 	projects := c.app.inboxProjects(c.ctx, user)
 	names := map[string]string{}
 	plist := []any{}
+	provs := c.app.inboxProviders()
 	for _, p := range projects {
 		names[p.ID] = p.Name
-		plist = append(plist, pyjson.NewObject("id", p.ID, "name", p.Name))
+		plist = append(plist, pyjson.NewObject("id", p.ID, "name", p.Name, "can_launch", c.app.inboxCanLaunch(c.ctx, user, p.ID, provs)))
+	}
+	provList := []any{}
+	for _, id := range provs {
+		provList = append(provList, id)
 	}
 	tokens := map[string]string{}
 	if list, err := c.app.Org.ListInboxTokens(c.ctx, user); err == nil {
@@ -458,7 +463,7 @@ func (c *reqCtx) inboxGet() error {
 		srcList = append(srcList, s)
 	}
 	c.ok(pyjson.NewObject("items", items, "open", open, "unseen", unseen, "projects", plist, "sources", srcList,
-		"agents", c.app.inboxAgentOptions(c.ctx, user),
+		"agents", c.app.inboxAgentOptions(c.ctx, user), "sessions", c.app.inboxSessionList(c.ctx, user, projects), "providers", provList,
 		"prefs", pyjson.NewObject("auto_apply", prefs.AutoApply, "threshold", prefs.Threshold),
 		"model", c.app.inboxHasModel(c.ctx, user)))
 	return nil
@@ -546,10 +551,13 @@ func (c *reqCtx) inboxPost(path string) error {
 			prefs.AutoApply = v
 		}
 		switch v := c.body.Value("threshold").(type) {
+		case nil:
 		case float64:
 			prefs.Threshold = v
 		case int64:
 			prefs.Threshold = float64(v)
+		default:
+			return apiErr(400, "threshold must be a number between 0.4 and 1", "INBOX_INVALID")
 		}
 		if err := o.SetInboxPrefs(c.ctx, userID, prefs); err != nil {
 			return err
@@ -566,7 +574,7 @@ func (c *reqCtx) inboxPost(path string) error {
 		for _, v := range ids {
 			id, _ := v.(string)
 			res := pyjson.NewObject("id", id)
-			unit, err := c.app.inboxAccept(c.ctx, user, userID, id, pyjson.NewObject(), user)
+			unit, err := c.app.inboxAccept(c.ctx, user, userID, id, pyjson.NewObject(), user, c.r.Host)
 			if err != nil {
 				msg := err.Error()
 				if ae, ok := err.(*ApiError); ok {
@@ -597,7 +605,7 @@ func (c *reqCtx) inboxPost(path string) error {
 	var done bool
 	switch op {
 	case "accept":
-		unit, err := c.app.inboxAccept(c.ctx, user, userID, id, c.body, user)
+		unit, err := c.app.inboxAccept(c.ctx, user, userID, id, c.body, user, c.r.Host)
 		if err != nil {
 			return err
 		}
@@ -697,9 +705,11 @@ var inboxAgentRe = regexp.MustCompile(`\A(mine|label:.{1,80}|token:tok_[0-9a-f]{
 
 // inboxAccept files an open item: it creates the unit in the chosen
 // project (the request's fields override the proposal), links it under
-// the parent, optionally hands it to an agent, and marks the item filed.
-// by is who decided ("assistant:inbox" for auto-apply).
-func (a *App) inboxAccept(ctx context.Context, user, userID, id string, choice *pyjson.Object, by string) (*pyjson.Object, error) {
+// the parent, marks the item filed and sends it to the chosen session (or
+// an ARK message to the agent target; inbox_deliver.go).  by is who
+// decided ("assistant:inbox" for auto-apply); host is the request's (""
+// for automatic filing).
+func (a *App) inboxAccept(ctx context.Context, user, userID, id string, choice *pyjson.Object, by, host string) (*pyjson.Object, error) {
 	a.inbox.acceptMu.Lock()
 	defer a.inbox.acceptMu.Unlock()
 	row, ok, err := a.Org.InboxItem(ctx, userID, id)
@@ -752,6 +762,18 @@ func (a *App) inboxAccept(ctx context.Context, user, userID, id string, choice *
 	if agent != "" && !inboxAgentRe.MatchString(agent) {
 		return nil, apiErr(400, "agent must be mine, label:<label> or token:<id>", "INBOX_INVALID")
 	}
+	session, provider := pick("session"), pick("provider")
+	if session != "" && session != inboxNewSession {
+		if !sessions.IDRe.MatchString(session) {
+			return nil, apiErr(400, "session must be a session id, new or empty", "INBOX_INVALID")
+		}
+		// A session the person picked must be theirs in this project; the
+		// proposal's may have gone since (the delivery records that and
+		// leaves an ARK message instead).
+		if _, ok := a.inboxFindSession(ctx, user, projectID, session); !ok && choice != nil && choice.Has("session") {
+			return nil, apiErr(400, "That session is not one of yours in this project, or it is closed.", "INBOX_SESSION_INVALID")
+		}
+	}
 	if parent != "" {
 		if _, err := p.Store.GetUnit(ctx, parent); err != nil {
 			return nil, apiErr(400, "The parent node "+parent+" is not in that project.", "INBOX_INVALID")
@@ -787,14 +809,17 @@ func (a *App) inboxAccept(ctx context.Context, user, userID, id string, choice *
 		return nil, err
 	}
 	uid := pyjson.Str(unit.Value("uid"))
-	if agent != "" {
-		_, _ = p.Store.CreateMessage(ctx, store.MessageInput{Sender: user, Owner: user, Target: agent, Unit: uid,
-			Body: "New from the Inbox: " + uid + " " + title + ". Please pick it up.", Actor: "human:" + user})
-	}
 	if _, err := a.Org.FileInboxItem(ctx, userID, id, projectID, uid, by); err != nil {
 		return nil, err
 	}
-	unit.Set("project", projectID)
+	delivery := a.inboxDeliver(ctx, p, user, inboxDelivery{session: session, provider: provider, agent: agent,
+		host: host, auto: by == "assistant:inbox"}, uid, title, body, row, label)
+	if err := a.Org.SetInboxDelivery(ctx, userID, id, delivery); err == nil && pyjson.Str(delivery.Value("mode")) != "none" {
+		_ = a.Org.Log(ctx, userID, "inbox.deliver", projectID, pyjson.NewObject("item", id, "uid", uid, "by", by,
+			"mode", delivery.Value("mode"), "session", delivery.Value("session"), "status", delivery.Value("status"),
+			"message", delivery.Value("message")))
+	}
+	unit.Set("project", projectID).Set("delivery", delivery)
 	return unit, nil
 }
 

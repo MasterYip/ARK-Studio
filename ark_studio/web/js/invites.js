@@ -7,6 +7,7 @@ import { userBadge } from "./users.js";
 import {
   INVITE_PERMISSIONS, INVITE_EXPIRY_DAYS, INVITE_MAX_USES, INVITE_DEFAULTS,
   permissionKey, maxUsesKey, expiryKey, inviteSummaryParts, sortInvites, joinModel,
+  grantRowRules, grantablePermissions, grantCandidates,
 } from "./invites-model.js";
 
 // Project invite links: Settings › Project › Members (project admins) and
@@ -39,7 +40,7 @@ function selectOf(values, selected, label) {
   }, label(value))));
 }
 
-/** Settings › Project › Members: who has access and the invite links. */
+/** Settings › Project › Members: who has access, their grants and the invite links. */
 export function renderMembersPanel(ctx) {
   const projectId = ctx.S.project?.id || "";
   const root = h("div", { class: "stack", "data-members-panel": "" });
@@ -129,24 +130,99 @@ export function renderMembersPanel(ctx) {
     renderSignupNote();
   }
 
-  async function loadMembers() {
+  // Who has access, and (D-0048) the project's grants: a project admin
+  // changes them here, an organization admin here or in Settings ›
+  // Organization.  The server checks every change again (org/admin.go).
+  const session = ctx.S.session || {};
+  function renderGrants(detail) {
     clear(membersHost);
+    const grants = detail?.grants || [];
+    const teams = detail?.team_grants || [];
+    const members = detail?.members || [];
+    const roleOf = new Map(members.map((member) => [String(member.username || "").toLowerCase(), member.role]));
+    const allowed = grantablePermissions(session);
+    const change = async (body, revoke = false) => {
+      try {
+        const data = revoke ? await api.revokeProjectGrant(projectId, body) : await api.grantProject(projectId, body);
+        renderGrants(data.project);
+        ctx.toast(t(revoke ? "members.grant.revoked" : "members.grant.saved"), "ok");
+      } catch (err) {
+        ctx.toast(err.message, "err");
+        loadMembers();
+      }
+    };
+    const permSelect = (current, onChange, disabled) => {
+      const values = allowed.includes(current) ? allowed : [...allowed, current];
+      const select = selectOf(values, current, permissionLabel);
+      select.disabled = disabled;
+      select.classList.add("sm");
+      select.setAttribute("aria-label", t("invite.access"));
+      select.addEventListener("change", () => onChange(select.value));
+      return select;
+    };
+    const row = (...children) => h("div", { class: "row tight members-grant-row",
+      style: { alignItems: "center", padding: "4px 0", gap: "8px" } }, ...children);
+    if (!grants.length && !teams.length) membersHost.append(h("div", { class: "empty sm" }, t("admin.none")));
+    for (const grant of grants) {
+      const role = roleOf.get(String(grant.username || "").toLowerCase()) || "";
+      const rules = grantRowRules(session, grant.username, role);
+      const revoke = h("button", { class: "ghost-btn sm", type: "button", disabled: !rules.editable,
+        "data-grant-revoke": grant.username,
+        onclick: async () => {
+          if (!await confirmDialog(t("members.grant.revoke_confirm", { name: grant.display_name || grant.username }),
+            { title: t("admin.revoke"), confirmLabel: t("admin.revoke"), danger: true })) return;
+          change({ user: grant.username }, true);
+        } }, icon("trash", "sm"), t("admin.revoke"));
+      membersHost.append(row(
+        h("span", { class: "members-grant-who" }, userBadge(grant.username, { size: "xs", showUsername: true })),
+        role === "owner" || role === "admin" ? pill(t(`admin.role.${role}`)) : null,
+        h("span", { "data-grant-user": grant.username },
+          permSelect(grant.permission, (permission) => change({ user: grant.username, permission }), !rules.editable)),
+        revoke,
+        rules.reason ? h("span", { class: "physics-hint", style: { margin: 0 } }, t(`members.grant.locked_${rules.reason}`)) : null));
+    }
+    for (const grant of teams) {
+      membersHost.append(row(
+        h("span", { class: "members-grant-who" }, icon("user", "sm"), h("span", null, grant.name)),
+        h("span", { "data-grant-team": grant.team_id },
+          permSelect(grant.permission, (permission) => change({ team: grant.team_id, permission }), false)),
+        h("button", { class: "ghost-btn sm", type: "button", "data-grant-revoke-team": grant.team_id,
+          onclick: async () => {
+            if (!await confirmDialog(t("members.grant.revoke_confirm", { name: grant.name }),
+              { title: t("admin.revoke"), confirmLabel: t("admin.revoke"), danger: true })) return;
+            change({ team: grant.team_id }, true);
+          } }, icon("trash", "sm"), t("admin.revoke"))));
+    }
+    // Add a person or a team.
+    const candidates = grantCandidates(session, members, grants);
+    const grantedTeams = new Set(teams.map((grant) => grant.team_id));
+    const teamChoices = (detail?.teams || []).filter((team) => !grantedTeams.has(team.id));
+    if (candidates.length || teamChoices.length) {
+      const target = h("select", { class: "select", "data-grant-target": "", "aria-label": t("members.grant.who") },
+        ...candidates.map((member) => h("option", { value: `user:${member.username}` },
+          t("members.grant.user_option", { name: member.display_name || member.username }))),
+        ...teamChoices.map((team) => h("option", { value: `team:${team.id}` }, t("members.grant.team_option", { name: team.name }))));
+      const permission = selectOf(allowed, allowed.includes("write") ? "write" : allowed[0], permissionLabel);
+      permission.dataset.grantPermission = "";
+      membersHost.append(h("div", { class: "row members-grant-add", style: { gap: "8px", flexWrap: "wrap", alignItems: "flex-end", marginTop: "8px" } },
+        h("div", { class: "field" }, h("label", null, t("members.grant.who")), target),
+        h("div", { class: "field" }, h("label", null, t("invite.access")), permission),
+        h("button", { class: "primary-btn", type: "button", "data-grant-add": "",
+          onclick: () => {
+            const value = target.value || "";
+            const body = value.startsWith("team:") ? { team: value.slice(5) } : { user: value.slice(5) };
+            change({ ...body, permission: permission.value });
+          } }, icon("plus", "sm"), t("admin.grant"))));
+    }
+    membersHost.append(h("p", { class: "physics-hint", style: { maxWidth: "none", margin: "8px 0 0" } }, t("members.grant.org_note")));
+  }
+
+  async function loadMembers() {
     try {
       const data = await api.orgProject(projectId);
-      const grants = data.project?.grants || [];
-      const teams = data.project?.team_grants || [];
-      if (!grants.length && !teams.length) {
-        membersHost.append(h("div", { class: "empty sm" }, t("admin.none")));
-      }
-      for (const grant of grants) {
-        membersHost.append(h("div", { class: "row tight", style: { alignItems: "center", padding: "3px 0" } },
-          userBadge(grant.username, { size: "xs", showUsername: true }), pill(permissionLabel(grant.permission))));
-      }
-      for (const grant of teams) {
-        membersHost.append(h("div", { class: "row tight", style: { alignItems: "center", padding: "3px 0" } },
-          icon("users", "sm"), h("span", null, grant.name), pill(permissionLabel(grant.permission))));
-      }
+      renderGrants(data.project);
     } catch (err) {
+      clear(membersHost);
       membersHost.append(h("div", { class: "settings-note" }, icon("alert", "sm"), h("div", null, err.message)));
     }
   }

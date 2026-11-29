@@ -173,44 +173,6 @@ export function agentTokensPanel(ctx) {
   return panel;
 }
 
-// Settings → Admin: the shared server token, kept for older agents/scripts.
-export function legacyServerTokenPanel() {
-  const body = h("div", { class: "stack" });
-  const reveal = h("button", {
-    class: "ghost-btn", type: "button",
-    onclick: async () => {
-      try {
-        const { token } = await api.agentToken();
-        clear(body);
-        const input = h("input", { class: "input", type: "password", value: token, readonly: true });
-        let shown = false;
-        const toggle = h("button", {
-          class: "ghost-btn", type: "button",
-          onclick: () => {
-            shown = !shown;
-            input.type = shown ? "text" : "password";
-            toggle.textContent = shown ? t("assistant.hide") : t("assistant.reveal");
-          },
-        }, t("assistant.reveal"));
-        body.appendChild(h("div", { class: "token-row" }, input, toggle,
-          h("button", {
-            class: "ghost-btn", type: "button",
-            onclick: async () => {
-              const ok = await copyText(token);
-              toast(ok ? t("tokens.copied") : t("start.copy_failed"), ok ? "ok" : "err");
-            },
-          }, icon("copy", "sm"), t("tokens.copy"))));
-      } catch (err) { toast(err.message, "err"); }
-    },
-  }, icon("eye", "sm"), t("assistant.reveal"));
-  body.appendChild(h("div", { class: "assistant-api-actions" }, reveal));
-  return h("section", { class: "panel settings-panel legacy-token-panel" },
-    h("div", { class: "panel-head" }, h("h3", null, t("tokens.legacy.title")),
-      h("span", { class: "pill warn" }, t("tokens.legacy.pill"))),
-    h("p", { class: "settings-lead" }, t("tokens.legacy.hint")),
-    body);
-}
-
 // ---------------------------------------------------------- Home prompts
 // The server labels a project's starter token "Home starter prompt (<id>) –
 // <date>" (ark_studio/server/internal/org/starter_tokens.go).  Tokens labelled

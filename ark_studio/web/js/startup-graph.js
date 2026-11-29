@@ -16,9 +16,19 @@
   try { lang = new URLSearchParams(location.search).get("lang") || localStorage.getItem("ark.lang"); } catch (_) {}
   var zh = lang === "zh", root = document.documentElement;
   var theme = new URLSearchParams(location.search).get("theme");
+  // One browser copy of the theme preference (appearance.js readThemePref):
+  // "ark.themePref" = system / light / dark; the older copies are read once
+  // when it is missing, then removed.
   try {
     var pref = localStorage.getItem("ark.themePref");
-    theme = theme || (pref === "system" ? (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light") : pref) || localStorage.getItem("ark.theme");
+    if (pref !== "system" && pref !== "light" && pref !== "dark") {
+      var old = localStorage.getItem("ark.loginTheme") || localStorage.getItem("ark.theme");
+      pref = old === "light" || old === "dark" ? old : null;
+      if (pref) localStorage.setItem("ark.themePref", pref);
+    }
+    localStorage.removeItem("ark.loginTheme");
+    localStorage.removeItem("ark.theme");
+    theme = theme || (pref === "system" ? (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light") : pref);
   } catch (_) {}
   root.dataset.theme = theme === "dark" ? "dark" : "light";
   try {
@@ -47,7 +57,7 @@
   button?.addEventListener("click", function () {
     var value = root.dataset.theme === "dark" ? "light" : "dark";
     root.dataset.theme = value;
-    try { localStorage.setItem("ark.theme", value); localStorage.setItem("ark.themePref", value); localStorage.setItem("ark.loginTheme", value); } catch (_) {}
+    try { localStorage.setItem("ark.themePref", value); } catch (_) {}
     syncTheme();
   });
   syncTheme();

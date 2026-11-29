@@ -108,6 +108,11 @@ const WINDOW_PERMISSIONS: &[&str] = &[
     "core:window:allow-is-maximized",
     "core:window:allow-start-dragging",
     "allow-close-window",
+    // Ctrl+= / Ctrl+- / Ctrl+0 and Ctrl+wheel: the page zoom (shell.js).
+    "allow-page-zoom",
+    // Linux: the rendering watchdog's frame reports (shell.js, webkit.rs).
+    "allow-webview-heartbeat",
+    "allow-webview-renderer",
 ];
 /// Commands every ARK server page may use, local or remote: the local-open
 /// bridge, "back to this computer", the page's own desktop context and the
@@ -196,6 +201,10 @@ struct AppState {
     notice: Mutex<Option<Value>>,
     /// Page downloads of this run (downloads.rs).
     downloads: downloads::Downloads,
+    /// Linux: frames the main window's page reported (webkit.rs watchdog).
+    stall: Mutex<webkit::Stall>,
+    /// Linux: the main window's WebGL renderer (shell.js, webview_renderer).
+    gl_renderer: Mutex<String>,
     /// The download of "Update and restart" (update_progress.rs).
     update_progress: Mutex<update_progress::Progress>,
 }
@@ -394,6 +403,10 @@ fn shell_script(app: &AppHandle, label: &str) -> String {
         "label": label,
         "controls": controls,
         "insetLeft": inset,
+        // Linux, Auto: the page reports its frames to the watchdog (webkit.rs).
+        "heartbeat": label == MAIN && webkit::watching(),
+        // Linux, Auto on the GPU: report the WebGL renderer once (webkit.rs).
+        "glProbe": label == MAIN && webkit::watching(),
     });
     include_str!("shell.js").replace("__ARK_SHELL_CONFIG__", &cfg.to_string())
 }
@@ -432,7 +445,7 @@ fn base_builder<'a>(app: &'a AppHandle, label: &'a str, url: WebviewUrl) -> Webv
 fn apply_webview_settings(app: &AppHandle, w: &WebviewWindow) {
     let s = settings_snapshot(app);
     proxy::apply_webview(w, &s.proxy);
-    webkit::apply(w, webkit::current(s.webkit_software));
+    webkit::apply(w, webkit::current(&s.webkit_accel, s.webkit_learned()).accel);
 }
 
 fn settings_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
@@ -1035,7 +1048,7 @@ fn get_state(app: AppHandle) -> Value {
     json!({
         "version": app.package_info().version.to_string(),
         "platform": platform(),
-        "webkit": webkit::status(s.webkit_software),
+        "webkit": webkit::status(&s.webkit_accel, s.webkit_learned(), &state(&app).gl_renderer.lock().unwrap()),
         "settings": s,
         "servers": servers_json(&app, &s.remote_history),
         "defaultRoot": paths::default_root(),
@@ -1154,7 +1167,6 @@ fn save_settings(app: AppHandle, patch: Value) -> Result<Value, String> {
     let mut s = st.settings.lock().unwrap();
     if let Some(v) = patch.get("closeToTray").and_then(Value::as_bool) {
         s.close_to_tray = v;
-        s.close_to_tray_chosen = true;
     }
     if let Some(list) = patch.get("localOpenRoots").and_then(Value::as_array) {
         s.local_open_roots = list
@@ -1168,12 +1180,16 @@ fn save_settings(app: AppHandle, patch: Value) -> Result<Value, String> {
     if let Some(v) = patch.get("autoUpdateCheck").and_then(Value::as_bool) {
         s.auto_update_check = v;
     }
-    let webkit_changed = match patch.get("webkitSoftware").and_then(Value::as_bool) {
-        Some(v) if v != s.webkit_software => {
-            s.webkit_software = v;
-            true
+    // A mode the person picks also clears the watchdog's fallback.
+    let webkit_changed = match patch.get("webkitAccel").and_then(Value::as_str).and_then(webkit::Mode::parse) {
+        Some(m) => {
+            let changed = webkit::Mode::from_setting(&s.webkit_accel) != m || s.webkit_fallback || s.webkit_soft_gl;
+            s.webkit_accel = m.as_str().to_string();
+            s.webkit_fallback = false;
+            s.webkit_soft_gl = false;
+            changed
         }
-        _ => false,
+        None => false,
     };
     let proxy_changed = match patch.get("proxy") {
         Some(p) => {
@@ -1206,6 +1222,108 @@ async fn restart_app(app: AppHandle, webview: tauri::Webview) -> Result<(), Stri
     let handle = app.clone();
     let _ = tauri::async_runtime::spawn_blocking(move || stop_sidecar(&handle)).await;
     app.restart();
+}
+
+/// Linux: a frame of the main window's page (shell.js heartbeat; `pause`:
+/// the page is about to block in alert/confirm/prompt).
+#[tauri::command]
+fn webview_heartbeat(app: AppHandle, webview: tauri::Webview, pause: Option<bool>) {
+    if webview.label() == MAIN {
+        state(&app).stall.lock().unwrap().beat(pause.unwrap_or(false));
+    }
+}
+
+/// Linux: the main window's WebGL renderer (shell.js, once per page origin).
+/// A software one (llvmpipe) makes Auto render on the CPU: at once for the
+/// open windows and from the next start on (webkit.rs).
+#[tauri::command]
+fn webview_renderer(app: AppHandle, webview: tauri::Webview, renderer: String, gl_ms: Option<f64>) {
+    if webview.label() != MAIN || !cfg!(target_os = "linux") {
+        return;
+    }
+    let renderer: String = renderer.chars().take(200).collect();
+    let soft = webkit::soft_gl(&renderer, gl_ms);
+    let shown = match gl_ms {
+        Some(ms) => format!("{renderer} ({ms:.1} ms)"),
+        None => renderer.clone(),
+    };
+    {
+        let st = state(&app);
+        let mut known = st.gl_renderer.lock().unwrap();
+        if *known == shown {
+            return;
+        }
+        *known = shown.clone();
+    }
+    eprintln!("ark-studio: webkit: WebGL: {shown}{}", if soft { ", software" } else { "" });
+    if !soft {
+        return;
+    }
+    let switched = {
+        let st = state(&app);
+        let mut s = st.settings.lock().unwrap();
+        if s.webkit_soft_gl || !webkit::current(&s.webkit_accel, s.webkit_learned()).watch() {
+            false
+        } else {
+            s.webkit_soft_gl = true;
+            if let Err(e) = s.save() {
+                eprintln!("ark-studio: webkit: saving the software GL note: {e}");
+            }
+            true
+        }
+    };
+    if switched {
+        eprintln!("ark-studio: webkit: software GL, rendering on the CPU");
+        for w in app.webview_windows().values() {
+            apply_webview_settings(&app, w);
+        }
+    }
+}
+
+/// Linux, hardware acceleration Auto: when the main window is in front and
+/// its page stops drawing (webkit.rs `STALL`), turn acceleration off for
+/// Auto, say so and restart once.
+fn spawn_render_watchdog(app: AppHandle) {
+    if !webkit::watching() {
+        return;
+    }
+    std::thread::spawn(move || loop {
+        let step = Duration::from_secs(1);
+        std::thread::sleep(step);
+        if state(&app).quitting.load(Ordering::SeqCst) {
+            return;
+        }
+        let Some(w) = app.get_webview_window(MAIN) else { continue };
+        let watched = w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(true) && w.is_focused().unwrap_or(false);
+        if !state(&app).stall.lock().unwrap().tick(step, watched) {
+            continue;
+        }
+        // The person may have picked a mode meanwhile: only Auto falls back.
+        {
+            let st = state(&app);
+            let mut s = st.settings.lock().unwrap();
+            if !webkit::current(&s.webkit_accel, s.webkit_learned()).watch() {
+                return;
+            }
+            s.webkit_fallback = true;
+            if let Err(e) = s.save() {
+                eprintln!("ark-studio: webkit: saving the fallback: {e}");
+            }
+        }
+        eprintln!("ark-studio: webkit: the window stopped drawing; restarting with hardware acceleration off");
+        let (title, body) = if system_zh() {
+            ("ARK Studio 已关闭硬件加速", "窗口停止响应，ARK Studio 已改用 CPU 绘制并重启。可在 设置 › 窗口 › 硬件加速 中更改。")
+        } else {
+            (
+                "ARK Studio turned off hardware acceleration",
+                "The window stopped responding, so ARK Studio restarted with CPU rendering. Change it in Settings › Window › Hardware acceleration.",
+            )
+        };
+        notify(&app, title, body);
+        state(&app).quitting.store(true, Ordering::SeqCst);
+        stop_sidecar(&app);
+        app.restart();
+    });
 }
 
 #[tauri::command]
@@ -1550,6 +1668,36 @@ fn dismiss_update(app: AppHandle, webview: tauri::Webview, version: String) -> R
         s.save()?;
     }
     Ok(update_info(&app))
+}
+
+/// Page zoom of the calling window (shell.js): Ctrl+= / Ctrl+- / Ctrl+0 and
+/// Ctrl+wheel outside the page's own zoomable areas. `op`: "in", "out",
+/// "reset", or "apply" (each page load: the window's remembered level).
+/// Remembered per window in desktop.json; returns the level.
+#[tauri::command]
+fn page_zoom(app: AppHandle, webview: tauri::Webview, op: String) -> Result<f64, String> {
+    let label = webview.label().to_string();
+    let (level, changed) = {
+        let st = state(&app);
+        let mut s = st.settings.lock().unwrap();
+        let current = s.page_zoom.get(&label).copied().unwrap_or(1.0);
+        let next = settings::zoom_step(current, &op);
+        let changed = (next - current).abs() > 1e-6;
+        if op != "apply" && changed {
+            if (next - 1.0).abs() < 1e-6 {
+                s.page_zoom.remove(&label);
+            } else {
+                s.page_zoom.insert(label, next);
+            }
+            s.save()?;
+        }
+        (next, changed)
+    };
+    // A page load at 100 % leaves the webview alone.
+    if op != "apply" || changed || (level - 1.0).abs() > 1e-6 {
+        webview.set_zoom(level).map_err(|e| e.to_string())?;
+    }
+    Ok(level)
 }
 
 /// Closes the "ARK Studio was updated to ..." notice (local Home, About).
@@ -2433,7 +2581,9 @@ pub fn run() {
     // sidecar; read before any thread exists.
     let settings = Settings::load();
     proxy::apply_env(&settings.proxy);
-    webkit::log_startup(settings.webkit_software);
+    // Linux: GPU, compatible or CPU rendering; WebKitGTK reads its
+    // variables when it starts (webkit.rs).
+    webkit::init(&settings.webkit_accel, settings.webkit_learned());
     // HTTPS to remote servers (reqwest over rustls) needs a crypto provider.
     let _ = rustls::crypto::ring::default_provider().install_default();
     // First start: create the default project folder (next to the app for
@@ -2503,6 +2653,7 @@ pub fn run() {
             set_update_auto_check,
             dismiss_update,
             dismiss_update_notice,
+            page_zoom,
             open_app_settings,
             open_local_settings,
             copy_image_png,
@@ -2524,6 +2675,8 @@ pub fn run() {
             tray_menu_ready,
             tray_menu_action,
             restart_app,
+            webview_heartbeat,
+            webview_renderer,
         ])
         .setup(|app| {
             let handle = app.handle().clone();
@@ -2531,6 +2684,7 @@ pub fn run() {
             build_tray(&handle)?;
             note_updated(&handle);
             spawn_monitor(handle.clone());
+            spawn_render_watchdog(handle.clone());
             spawn_update_check(&handle);
             startup(handle);
             Ok(())

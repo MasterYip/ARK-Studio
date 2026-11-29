@@ -93,10 +93,10 @@ test("creating a project in the fallback folder is reported", () => {
     ["storage.fallback_created", { configured: "E:\\usb", used: "C:\\p" }]);
 });
 
-test("the storage tab sits in the admin scope", () => {
-  assert.deepEqual(resolveSettingsTab("projectStorage"), { tab: "storage", section: "" });
+test("the storage tab sits in the Admin scope, after users and grants", () => {
+  assert.deepEqual(resolveSettingsTab("projectStorage"), { tab: "storage", section: "", view: "" });
   assert.equal(settingsTabScope("storage"), "admin");
-  assert.ok(SETTINGS_TABS.findIndex((tab) => tab.id === "storage") < SETTINGS_TABS.findIndex((tab) => tab.id === "admin"));
+  assert.ok(SETTINGS_TABS.findIndex((tab) => tab.id === "admin") < SETTINGS_TABS.findIndex((tab) => tab.id === "storage"));
 });
 
 test("every storage text exists in English and Chinese with the same placeholders", async () => {

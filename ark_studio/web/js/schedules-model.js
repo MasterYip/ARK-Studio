@@ -108,6 +108,33 @@ export function formFor(source = {}, offset = 0) {
   };
 }
 
+/**
+ * Whether tasks can be switched on: scheduled tasks run with the project
+ * Assistant key (a server environment variable named in Project › Agents ›
+ * Assistant), never a personal one.  `projectKey` is GET's `project_key`
+ * (`{ ready, reason, env }`); returns `{ ready, reason, env, hint }`, `hint`
+ * being the i18n key that says what is missing ("" when ready).
+ */
+export function projectKeyState(projectKey) {
+  const ready = projectKey?.ready !== false;
+  const reason = ready ? "" : (["no_env", "not_allowed", "unset"].includes(projectKey?.reason) ? projectKey.reason : "no_env");
+  return { ready, reason, env: String(projectKey?.env || ""), hint: ready ? "" : `schedule.needs_key.${reason}` };
+}
+
+/**
+ * The form's On switch: disabled (and off) while the project has no usable
+ * key, so saving never asks for a task the server would refuse to run.
+ */
+export function enableToggle(projectKey, enabled) {
+  const { ready, hint } = projectKeyState(projectKey);
+  return { disabled: !ready, checked: ready ? Boolean(enabled) : false, hint };
+}
+
+/** A task that is on but waits for the project key (GET's `blocked`). */
+export function taskBlocked(task) {
+  return Boolean(task?.enabled) && task?.blocked === "no_project_key";
+}
+
 /** Status of a run or a task's last run: "ok" | "failed" | "stopped" | "running" | "never". */
 export function runStatus(state = {}) {
   if (state?.running_since) return "running";

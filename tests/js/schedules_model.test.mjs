@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  validPrefix, suggestionRows, applyBatches, scheduleLabel, taskFromForm, formFor, runStatus,
+  validPrefix, suggestionRows, applyBatches, scheduleLabel, taskFromForm, formFor, runStatus, projectKeyState, enableToggle, taskBlocked,
 } from "../../ark_studio/web/js/schedules-model.js";
 import { resolveSettingsTab, settingsTabScope } from "../../ark_studio/web/js/settings-tabs.js";
 
@@ -72,7 +72,42 @@ test("schedule labels and statuses", () => {
 });
 
 test("Settings tabs for lines and scheduled tasks", () => {
-  assert.deepEqual(resolveSettingsTab("lines"), { tab: "lines", section: "" });
-  assert.deepEqual(resolveSettingsTab("schedules"), { tab: "schedules", section: "" });
+  assert.deepEqual(resolveSettingsTab("lines"), { tab: "lines", section: "", view: "" });
+  assert.deepEqual(resolveSettingsTab("schedules"), { tab: "schedules", section: "", view: "" });
   assert.equal(settingsTabScope("schedules"), "project");
+});
+
+test("the On switch is disabled without a project Assistant key", () => {
+  assert.deepEqual(enableToggle({ ready: true, reason: "", env: "DEEPSEEK_API_KEY" }, true), { disabled: false, checked: true, hint: "" });
+  assert.deepEqual(enableToggle({ ready: true }, false), { disabled: false, checked: false, hint: "" });
+  // No usable key: disabled and off, even for a task saved as on.
+  for (const reason of ["no_env", "not_allowed", "unset"]) {
+    assert.deepEqual(enableToggle({ ready: false, reason, env: "X" }, true), { disabled: true, checked: false, hint: `schedule.needs_key.${reason}` });
+  }
+  assert.equal(enableToggle({ ready: false, reason: "odd" }, true).hint, "schedule.needs_key.no_env");
+  const state = projectKeyState({ ready: false, reason: "unset", env: "DEEPSEEK_API_KEY" });
+  assert.deepEqual(state, { ready: false, reason: "unset", env: "DEEPSEEK_API_KEY", hint: "schedule.needs_key.unset" });
+  assert.equal(projectKeyState(undefined).ready, true);
+  // A task that is on waits for the key; one that is off is just off.
+  assert.equal(taskBlocked({ enabled: true, blocked: "no_project_key" }), true);
+  assert.equal(taskBlocked({ enabled: false, blocked: "no_project_key" }), false);
+  assert.equal(taskBlocked({ enabled: true }), false);
+});
+
+test("the schedules panel wires the switch and the way to Assistant (project)", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const src = await readFile(new URL("../../ark_studio/web/js/views/settings-lines.js", import.meta.url), "utf8");
+  assert.match(src, /enableToggle\(projectKey, form\.enabled\)/);
+  assert.match(src, /disabled: toggle\.disabled \? true : undefined/);
+  assert.match(src, /openSettingsAt\?\.\(PROJECT_ASSISTANT_SECTION\)/);
+  assert.match(src, /PROJECT_ASSISTANT_SECTION = "projectAssistant"/);
+  assert.deepEqual(resolveSettingsTab("projectAssistant"), { tab: "agents", section: "projectAssistant", view: "" });
+  for (const lang of ["en", "zh"]) {
+    const dict = await readFile(new URL(`../../ark_studio/web/js/i18n-${lang}.js`, import.meta.url), "utf8");
+    for (const key of ["schedule.status.blocked", "schedule.saved_by", "schedule.needs_key.no_env", "schedule.needs_key.not_allowed",
+      "schedule.needs_key.unset", "schedule.needs_key.admin", "schedule.open_project_assistant"]) {
+      assert.ok(dict.includes(`"${key}":`), `${lang}: ${key}`);
+    }
+    assert.ok(!dict.includes('"schedule.runs_as":'), lang);
+  }
 });

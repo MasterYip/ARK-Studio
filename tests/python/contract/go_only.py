@@ -168,6 +168,9 @@ ROUTES = {
     # ark_studio/server/internal/server/routes_graphactivity.go, ark_studio/server/internal/store/graphactivity.go
     # (test internal/store/graphactivity_test.go)
     "goonly:exact:/api/graph/activity": "force graph activity mode: last activity time and recent activity count per live unit",
+    # ark_studio/server/internal/server/routes_serversettings.go, ark_studio/server/internal/assistcfg
+    # (test internal/server/routes_serversettings_test.go)
+    "goonly:exact:/api/server/settings": "Settings › Server: the global Assistant layer and the server environment (read-only, org admins)",
 }
 
 # Go-only query parameter (no reply difference on any replayed request: the
@@ -1300,3 +1303,21 @@ FIXES += [
         _insights_parent_checks)
     for path in ("/api/assistant/insights", "/api/agent/v1/insights")
 ]
+
+
+# ------------------------------------------------- D-0050: legacy token endpoint removed
+# GET /api/agent/token revealed the shared server agent token to project
+# admins.  ark-server no longer serves it (404 Unknown endpoint, like any
+# unknown path); the token still authenticates the agent API, and agents use
+# personal tokens.  ark_studio/server/internal/server/routes.go removedRoutes,
+# test internal/server/legacy_token_test.go.
+LEGACY_TOKEN_FILE = "ark_studio/server/internal/server/routes.go (test internal/server/legacy_token_test.go)"
+
+
+def _legacy_token_removed(py, go) -> bool:
+    return py.status in (200, 403) and go.status == 404 and (not go.body or b"Unknown endpoint" in go.body)
+
+
+FIXES.append(Fix("agent-token-endpoint-removed", "GET", "/api/agent/token", LEGACY_TOKEN_FILE,
+                 "D-0050: the endpoint that revealed the server agent token is gone (404); "
+                 "the token itself still authenticates", _legacy_token_removed))

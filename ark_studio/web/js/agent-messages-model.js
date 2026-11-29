@@ -1,17 +1,20 @@
 // Pure helpers for the experimental "Message agent" dialog (agent-messages.js;
-// tests/js/agent_messages_model.test.mjs).  The switch lives in this browser
-// (Settings > Advanced), default off.  Design: docs/development/agent-messaging.md.
+// tests/js/agent_messages_model.test.mjs).  The switch (Settings > Advanced)
+// is on by default; it follows the account (prefs.experiments.agent_messages,
+// synced-switches.js) with this browser as the cache.
+// Design: docs/development/agent-messaging.md.
+import { SYNCED_SWITCHES, switchOn } from "./synced-switches.js";
 
-export const AGENT_MESSAGES_KEY = "ark.exp.agentMessages";
+export const AGENT_MESSAGES_KEY = SYNCED_SWITCHES.experiments.agent_messages;
 export const MESSAGE_STATUSES = ["queued", "delivered", "read", "answered"];
 export const MESSAGE_MAX = 4000;
 // Sessions ARK launched that take a steer message now (sessions.go activeStatuses,
 // minus "stopping").
 export const STEERABLE_STATUSES = new Set(["starting", "running"]);
 
-/** The switch's state in `storage` ("1" = on; anything else, or nothing, = off). */
+/** The switch's state in `storage`: on unless set to "0". */
 export function messagesEnabledIn(storage) {
-  try { return storage?.getItem(AGENT_MESSAGES_KEY) === "1"; } catch { return false; }
+  return switchOn(AGENT_MESSAGES_KEY, storage);
 }
 
 function linkedTo(session, uid) {

@@ -10,21 +10,24 @@
 import { h } from "./dom.js";
 import { t, getLang } from "./i18n.js";
 import { icon } from "./icons.js";
-import { api, authenticatedUrl } from "./api.js";
+import { api, authenticatedUrl, clearClientData, getMobileToken, setTabProject } from "./api.js";
+import { toast } from "./components.js";
 import { S, setLanguage, setTheme } from "./state.js";
 import { openContextMenu } from "./context-menu.js";
-import { setDisplayPrefs } from "./appearance.js";
-import { appearanceOverrides, setAppearanceOverrides } from "./appearance-overrides.js";
-import { LEGACY_MIND_KEY, LEGACY_MIND_DONE_KEY, migrateLegacyMind } from "./graph-display.js";
+import { readThemePref, resolveTheme, setDisplayPrefs, systemPrefersDark, writeThemePref } from "./appearance.js";
+import { setAppearanceOverrides } from "./appearance-overrides.js";
+import { adoptShortcutPrefs, hasCustomShortcuts, onShortcutsChange, shortcutPrefs } from "./shortcuts.js";
+import { adoptGuidance, guidanceKey, hasGuidanceProgress, onGuidanceChange, readGuidance } from "./guidance-model.js";
 import { localLayoutBackend } from "./mind-node-state.js";
 import {
-  homeFilterEntry, homeFilterFromPrefs, homeFilterIsDefault, homeFilterParams, normalizeHomeFilter,
+  homeFilterEntry, homeFilterFromPrefs, homeFilterIsDefault, homeFilterMigration, homeFilterParams,
+  migrateLocalHomeFilter, readLocalHomeFilter, writeLocalHomeFilter,
 } from "./home-filter-model.js";
+import { adoptSwitches, onSwitchChange } from "./synced-switches.js";
 import {
   currentUsername, displayName, upsertUser, upsertUsers, userAvatar,
 } from "./users.js";
 
-const THEME_PREF_KEY = "ark.themePref";
 const AVATAR_SIZE = 256;
 const AVATAR_MAX_BYTES = 200 * 1024;
 const AVATAR_TYPES = ["image/png", "image/jpeg", "image/webp"];
@@ -33,16 +36,13 @@ const MIN_PASSWORD = 8;
 const prefsState = { profile: null, persist: false, applying: 0, pending: {}, timer: 0, media: null };
 
 // ------------------------------------------------------------ preferences
-function systemTheme() {
-  try { return window.matchMedia?.("(prefers-color-scheme: dark)")?.matches ? "dark" : "light"; } catch { return "light"; }
-}
+function systemTheme() { return resolveTheme("system", systemPrefersDark()); }
 
+const browserStorage = () => (typeof localStorage === "undefined" ? null : localStorage);
+
+/** The theme preference ("system" | "light" | "dark") in effect. */
 export function themePref() {
-  try {
-    const value = localStorage.getItem(THEME_PREF_KEY);
-    if (["system", "light", "dark"].includes(value)) return value;
-  } catch { /* storage unavailable */ }
-  return S.theme === "dark" ? "dark" : "light";
+  return readThemePref(browserStorage()) || (S.theme === "dark" ? "dark" : "light");
 }
 
 function quietly(fn) {
@@ -52,8 +52,7 @@ function quietly(fn) {
 
 /** Apply "system" | "light" | "dark" without echoing it back to the server. */
 export function applyThemePref(pref) {
-  const value = ["system", "light", "dark"].includes(pref) ? pref : "light";
-  try { localStorage.setItem(THEME_PREF_KEY, value); } catch { /* ignore */ }
+  const value = writeThemePref(browserStorage(), pref);
   const media = window.matchMedia?.("(prefers-color-scheme: dark)");
   if (prefsState.media) {
     prefsState.media.removeEventListener?.("change", onSystemTheme);
@@ -92,7 +91,7 @@ function onPrefChange(event) {
   const detail = event.detail || {};
   if (detail.theme) {
     // A direct toggle is an explicit choice, never "system".
-    try { localStorage.setItem(THEME_PREF_KEY, detail.theme); } catch { /* ignore */ }
+    writeThemePref(browserStorage(), detail.theme);
     for (const select of document.querySelectorAll("[data-theme-pref]")) select.value = detail.theme;
     queuePersist({ theme: detail.theme });
   }
@@ -120,24 +119,48 @@ export function initProfilePrefs(profile) {
   // A savable account profile is the source of truth for appearance
   // overrides; without one (no account, read-only device) the browser copy is.
   if (prefsState.persist) setAppearanceOverrides(prefs.appearance || {}, { replace: true });
+  onShortcutsChange((value) => queuePersist({ shortcuts: value }));
+  onGuidanceChange((value) => queuePersist({ guidance: value }));
+  onSwitchChange((group, value) => queuePersist({ [group]: value }));
+  adoptSyncedPrefs(prefs);
   if (prefsState.persist) refreshAccountPrefs();
-  else migrateLegacyGraphDisplay();
-  let loginTheme;
-  try {
-    loginTheme = localStorage.getItem("ark.loginTheme");
-    localStorage.removeItem("ark.loginTheme");
-  } catch { /* storage unavailable */ }
   if (!query.get("lang") && prefs.lang && prefs.lang !== getLang()) {
     quietly(() => setLanguage(prefs.lang));
   }
   if (!query.get("theme")) {
-    const explicitLogin = loginTheme === "light" || loginTheme === "dark";
-    const pref = (explicitLogin && loginTheme) || prefs.theme || (() => {
-      try { return localStorage.getItem(THEME_PREF_KEY); } catch { return null; }
-    })();
-    if (pref) applyThemePref(pref);
-    if (explicitLogin && prefsState.persist) queuePersist({ theme: loginTheme });
+    // The account's preference wins; this browser's copy serves without one.
+    const pref = prefs.theme || readThemePref(browserStorage());
+    if (typeof pref === "string") applyThemePref(pref);
   }
+}
+
+// ---------------------------- keyboard shortcuts and tour progress (D-0055)
+// prefs.shortcuts and prefs.guidance follow a savable account: its copy
+// replaces this browser's; an account without one takes this browser's
+// (the first sign-in after the move).  Without such an account they stay in
+// this browser only.  The same goes for the editor preferences and the
+// experimental switches (prefs.editor, prefs.experiments: synced-switches.js).
+// The Home filter (prefs.home_filter) is converted from the old per-project
+// map to the one filter, keeping the open project's entry.
+
+/**
+ * Whether keyboard shortcuts, tour progress, editor preferences,
+ * experimental switches and the Home filter are saved to the account.
+ */
+export function syncedToAccount() { return prefsState.persist; }
+
+function adoptSyncedPrefs(prefs) {
+  if (!prefsState.persist) return;
+  const storage = browserStorage();
+  const key = guidanceKey(S.session?.user);
+  if (prefs && Object.hasOwn(prefs, "shortcuts")) adoptShortcutPrefs(prefs.shortcuts);
+  else if (hasCustomShortcuts()) queuePersist({ shortcuts: shortcutPrefs() });
+  if (prefs && Object.hasOwn(prefs, "guidance")) adoptGuidance(storage, key, prefs.guidance);
+  else if (hasGuidanceProgress(storage, key)) queuePersist({ guidance: readGuidance(storage, key) });
+  const upload = adoptSwitches(prefs, storage);
+  if (Object.keys(upload).length) queuePersist(upload);
+  const homeFilter = homeFilterMigration(prefs, S.project?.id || "");
+  if (homeFilter) queuePersist({ home_filter: homeFilter.value });
 }
 
 /**
@@ -153,21 +176,11 @@ export async function saveAppearanceOverride(patch) {
   return setAppearanceOverrides(data.profile?.prefs?.appearance || {}, { replace: true });
 }
 
-// ------------------------------------------- graph display migration (T-0036)
-// The Mind and marker settings used to live in this browser only
-// ("ark.mind.v1").  On the first load after the move, the values this person
-// had changed become their personal override (account settings already
-// saved elsewhere win), saved to the account once; the browser copy is then
-// renamed so it is never read again.  A failed save leaves it in place and
-// the next load tries again; the look is applied right away either way.
-function storageGet(key) { try { return localStorage.getItem(key); } catch { return null; } }
-
 // The bootstrap reply that carried `profile` may come from the browser's
 // cache (shown at once, revalidated later), so it can predate a change saved
 // a moment ago, on this device or another.  Re-read the account from the
-// server (bypassing the cached GET /api/me) and adopt its appearance before
-// migrating anything into it: otherwise a later save would build on the
-// stale copy and drop values.
+// server (bypassing the cached GET /api/me) and adopt its appearance:
+// otherwise a later save would build on the stale copy and drop values.
 export const PROFILE_REFRESHED = "ark:profile-refreshed";
 let refreshing = null;
 export function refreshAccountPrefs() {
@@ -175,32 +188,11 @@ export function refreshAccountPrefs() {
     if (!data?.profile) return;
     prefsState.profile = data.profile;
     setAppearanceOverrides(data.profile.prefs?.appearance || {}, { replace: true });
+    adoptSyncedPrefs(data.profile.prefs || {});
     window.dispatchEvent(new CustomEvent(PROFILE_REFRESHED, { detail: data.profile }));
   }).catch(() => { /* offline: the cached profile stays */ })
-    .then(() => migrateLegacyGraphDisplay())
     .finally(() => { refreshing = null; });
   return refreshing;
-}
-
-export function migrateLegacyGraphDisplay() {
-  const raw = storageGet(LEGACY_MIND_KEY);
-  if (raw === null) return null;
-  const retire = () => {
-    try {
-      localStorage.setItem(LEGACY_MIND_DONE_KEY, raw);
-      localStorage.removeItem(LEGACY_MIND_KEY);
-    } catch { /* storage unavailable */ }
-  };
-  const { override, changed } = migrateLegacyMind(raw, appearanceOverrides().graph_display);
-  if (!changed) { retire(); return null; }
-  setAppearanceOverrides({ graph_display: override });
-  if (!prefsState.persist) { retire(); return Promise.resolve(override); }
-  return api.updateMe({ prefs: { appearance: { graph_display: override } } }).then((data) => {
-    prefsState.profile = data.profile;
-    setAppearanceOverrides(data.profile?.prefs?.appearance || {}, { replace: true });
-    retire();
-    return override;
-  }).catch(() => null);
 }
 
 // ------------------------------------------------ per-project Mind layout
@@ -257,40 +249,38 @@ export async function saveHighlightOthersReviews(on) {
   prefsState.profile = data.profile;
 }
 
-// ------------------------------------------------- Home shows (per project)
-// What the Home header graph draws (home-filter-model.js): on the account
-// profile (prefs.home_filter), where the server reads it for the overview;
-// a read-only device keeps it in this browser and asks for it explicitly.
-const HOME_FILTER_KEY = "ark.homeFilter:";
+// ------------------------------------------------------------- Home shows
+// What the Home header graph draws (home-filter-model.js), one filter for
+// every project: on the account profile (prefs.home_filter), where the
+// server reads it for the overview; a device without an account that can
+// save keeps it in this browser and asks for it explicitly.  `projectId`
+// (the open project) only picks the entry of an old per-project copy.
 
-export function homeFilterFor(projectId) {
+export function homeFilterFor(projectId = "") {
   if (!prefsState.persist) {
-    try {
-      const raw = localStorage.getItem(HOME_FILTER_KEY + projectId);
-      if (raw) return normalizeHomeFilter(JSON.parse(raw));
-    } catch { /* storage unavailable */ }
+    const storage = browserStorage();
+    migrateLocalHomeFilter(storage, projectId);
+    const local = readLocalHomeFilter(storage);
+    if (local) return local;
   }
   return homeFilterFromPrefs(prefsState.profile?.prefs, projectId);
 }
 
 /** Query parameters GET /api/project/overview needs (none: the server knows). */
-export function homeFilterQuery(projectId) {
+export function homeFilterQuery(projectId = "") {
   if (prefsState.persist || !projectId) return {};
   const filter = homeFilterFor(projectId);
   return homeFilterIsDefault(filter) ? {} : homeFilterParams(filter);
 }
 
 export async function saveHomeFilter(projectId, filter) {
-  if (!projectId) return homeFilterFor(projectId);
-  const entry = homeFilterEntry(filter);
   if (!prefsState.persist) {
-    try {
-      if (entry) localStorage.setItem(HOME_FILTER_KEY + projectId, JSON.stringify(entry));
-      else localStorage.removeItem(HOME_FILTER_KEY + projectId);
-    } catch { /* storage unavailable */ }
+    const storage = browserStorage();
+    migrateLocalHomeFilter(storage, projectId || "");
+    writeLocalHomeFilter(storage, filter);
     return homeFilterFor(projectId);
   }
-  const data = await api.updateMe({ prefs: { home_filter: { [projectId]: entry } } });
+  const data = await api.updateMe({ prefs: { home_filter: homeFilterEntry(filter) } });
   prefsState.profile = data.profile;
   return homeFilterFor(projectId);
 }
@@ -305,10 +295,61 @@ function goToProfile(ctx) {
   else ctx.navigateWorkspace?.("settings");
 }
 
-/** Avatar button: who is signed in, Profile, Sign out.  `side` places it at
- *  the bottom of the activity bar: the menu then opens to the right of the
- *  bar and upward (openContextMenu flips it above the avatar's bottom edge
- *  when it would run off the screen); otherwise it drops below the top bar. */
+// Accounts signed in on this browser (GET /api/auth/accounts): the server
+// keeps their sessions in an HttpOnly cookie, the page only sees profile
+// cards.  Cached for the next open; refreshed every time the menu opens.
+const accountsState = { list: null, max: 5, pending: null };
+
+function loadAccounts() {
+  if (S.session?.local || getMobileToken()) return Promise.resolve([]);
+  accountsState.pending ||= api.accounts().then((data) => {
+    accountsState.list = Array.isArray(data?.accounts) ? data.accounts : [];
+    accountsState.max = Number(data?.max) || 5;
+    upsertUsers(accountsState.list);
+    return accountsState.list;
+  }).catch(() => accountsState.list || []).finally(() => { accountsState.pending = null; });
+  return accountsState.pending;
+}
+
+/** Make another signed-in account active and reload into its project. */
+export async function switchAccount(username) {
+  try {
+    const data = await api.switchAccount(username);
+    // Nothing cached for the previous account may show for this one.
+    await clearClientData();
+    try { sessionStorage.removeItem("ark.recentUnits"); } catch { /* storage disabled */ }
+    setTabProject(data?.project_id || "");
+    location.reload();
+  } catch (error) {
+    toast(t("profile.switch_failed", { error: error.message }), "error");
+    accountsState.list = null;
+  }
+}
+
+async function signOut({ all = false } = {}) {
+  let next = "";
+  try { next = (await api.logout({ all }))?.user || ""; } catch { /* cookie may already be gone */ }
+  try { sessionStorage.removeItem("ark.recentUnits"); } catch { /* storage disabled */ }
+  if (next) location.reload();
+  else location.replace("./login");
+}
+
+function addAccount() {
+  const next = `${location.pathname}${location.search}${location.hash}`;
+  location.assign(`./login?add=1&next=${encodeURIComponent(next)}`);
+}
+
+function accountLabel(username) {
+  const shown = displayName(username);
+  return shown === username ? shown : `${shown} · @${username}`;
+}
+
+/** Avatar button: who is signed in, the other accounts signed in on this
+ *  browser (one click switches), Add account, Profile, Sign out.  `side`
+ *  places it at the bottom of the activity bar: the menu then opens to the
+ *  right of the bar and upward (openContextMenu flips it above the avatar's
+ *  bottom edge when it would run off the screen); otherwise it drops below
+ *  the top bar. */
 export function accountMenuButton(ctx, { side = false } = {}) {
   const username = currentUsername() || S.session?.user || "";
   if (!username) return null;
@@ -316,24 +357,42 @@ export function accountMenuButton(ctx, { side = false } = {}) {
     class: `${side ? "wb-act" : "icon-btn"} account-btn`, type: "button",
     title: t("profile.account_menu"), "aria-label": t("profile.account_menu"),
     "aria-haspopup": "menu",
-    onclick: (event) => {
-      const rect = event.currentTarget.getBoundingClientRect();
+    onclick: async (event) => {
+      const target = event.currentTarget;
+      const rect = target.getBoundingClientRect();
       const local = Boolean(S.session?.local);
-      const shown = displayName(username);
+      // Open at once with what is known; the list is only waited for the
+      // first time (a short request), later it refreshes for the next open.
+      const accounts = accountsState.list || await loadAccounts();
+      if (accountsState.list) loadAccounts();
+      const others = accounts.filter((card) => card?.username && card.username !== username);
+      const multi = !local && !getMobileToken();
+      const full = accounts.length >= accountsState.max;
       openContextMenu({
         ...(side ? { x: rect.right + 6, y: rect.bottom } : { x: rect.right - 240, y: rect.bottom + 6 }),
-        returnFocus: event.currentTarget,
+        className: "account-menu",
+        returnFocus: target,
         items: [
-          { label: shown === username ? shown : `${shown} · @${username}`, icon: "user", disabled: true },
+          { label: accountLabel(username), lead: userAvatar(username, { size: "xs", title: false }), disabled: true, id: "account:current" },
+          ...others.map((card) => ({
+            label: accountLabel(card.username), lead: userAvatar(card.username, { size: "xs", title: false }),
+            title: t("profile.switch_to", { name: displayName(card.username) }),
+            id: `account:${card.username}`,
+            onClick: () => switchAccount(card.username),
+          })),
+          multi ? {
+            label: t("profile.add_account"), icon: "plus", id: "account:add", disabled: full,
+            hint: full ? `${accounts.length}/${accountsState.max}` : "",
+            title: full ? t("profile.accounts_full", { n: accountsState.max }) : undefined,
+            onClick: addAccount,
+          } : null,
           { separator: true },
           { label: t("profile.title"), icon: "settings", onClick: () => goToProfile(ctx) },
-          local ? null : {
-            label: t("settings.sign_out"), icon: "external",
-            onClick: async () => {
-              try { await api.logout(); } catch { /* cookie may already be gone */ }
-              location.replace("./login");
-            },
-          },
+          local ? null : { label: t("settings.sign_out"), icon: "external", id: "account:sign-out", onClick: () => signOut() },
+          !local && others.length ? {
+            label: t("profile.sign_out_all"), icon: "external", id: "account:sign-out-all",
+            onClick: () => signOut({ all: true }),
+          } : null,
         ],
       });
     },

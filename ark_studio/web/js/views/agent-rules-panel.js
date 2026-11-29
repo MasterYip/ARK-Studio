@@ -5,14 +5,14 @@
 // the server's composition of the draft (POST /api/agent-rules dry_run), the
 // same lines the Home starter prompts carry and GET /api/agent/v1/rules
 // returns to agents.  Model: ../agent-rules-model.js.
-import { h, clear } from "../dom.js";
+import { h, clear, append, copyText } from "../dom.js";
 import { t, getLang } from "../i18n.js";
 import { api } from "../api.js";
 import { setComposedRules } from "./onboarding.js";
 import {
   scopeRules, requiredRules, draftFrom, setEnabled, setParam, ruleEnabled, ruleParam,
   addCustom, updateCustom, removeCustom, cleanDraft, estimateTokens, pickText,
-  listItems, toggleListItem, gitRepoOptions,
+  listItems, toggleListItem, gitRepoOptions, ruleOutline,
 } from "../agent-rules-model.js";
 
 export function agentRulesPanel(ctx, scope) {
@@ -29,15 +29,43 @@ export function agentRulesPanel(ctx, scope) {
   let draft = null;
   let repoOptions = [];
   let previewTimer = 0;
-  const preview = h("pre", { class: "code-box agent-rules-preview", "data-agent-rules-preview": "" });
+  // What agents receive, collapsed: version and size, which rules it holds,
+  // and a button for the full text (monospace, scrollable, copyable).
+  let fullText = "";
   const previewMeta = h("div", { class: "muted", "data-agent-rules-version": "" });
+  const previewOutline = h("div", { class: "agent-rules-outline", "data-agent-rules-outline": "" });
+  // components.js loads only when the dialog opens (it pulls in the whole
+  // UI kit; the panel itself does not need it).
+  const openFull = async () => {
+    const { openModal } = await import("../components.js");
+    const block = h("pre", { class: "code-box agent-rules-preview", "data-agent-rules-preview": "" }, fullText);
+    openModal({
+      title: t("settings.agent_rules.preview"), wide: true,
+      body: h("div", { class: "agent-rules-full" }, previewMeta.cloneNode(true), block),
+      actions: [
+        { label: t("action.copy"), ghost: true, close: false, onClick: async () => {
+          const ok = await copyText(fullText);
+          status.textContent = t(ok ? "settings.agent_rules.copied" : "settings.clipboard_unavailable");
+        } },
+        { label: t("action.close"), primary: true },
+      ],
+    });
+  };
+  const fullButton = h("button", { class: "ghost-btn sm", type: "button", "data-agent-rules-full": "", onclick: openFull },
+    t("settings.agent_rules.view_full"));
 
   const showPreview = (effective) => {
     const lines = effective?.lines?.[lang] || [];
-    preview.textContent = lines.join("\n");
+    fullText = lines.join("\n");
     previewMeta.textContent = t("settings.agent_rules.preview_meta", {
-      version: effective?.version || "", tokens: estimateTokens(lines.join("\n")),
+      version: effective?.version || "", tokens: estimateTokens(fullText),
     });
+    const outline = ruleOutline(lines);
+    previewOutline.textContent = [
+      ...outline.groups.map((group) => (group.from === group.to ? `${group.prefix}${group.from}`
+        : `${group.prefix}${group.from}–${group.prefix}${group.to}`)),
+      t("settings.agent_rules.outline_lines", { n: outline.lines }),
+    ].join(" · ");
   };
   const refreshPreview = () => {
     clearTimeout(previewTimer);
@@ -123,7 +151,9 @@ export function agentRulesPanel(ctx, scope) {
           showPreview(reply.effective);
         } catch (err) { status.textContent = err.message; }
       } }, t("action.save"));
-    body.append(
+    // dom.js append skips null children; the native Element.append would
+    // print the "admin only" placeholder's null as the text "null".
+    append(body, [
       required,
       h("div", { class: "settings-sub" }, t(`settings.agent_rules.preferences_${scope}`)),
       prefs,
@@ -131,9 +161,9 @@ export function agentRulesPanel(ctx, scope) {
       customList,
       h("div", { class: "row tight" }, add, save, status),
       disabled ? h("p", { class: "muted" }, t("settings.agent_rules.admin_only")) : null,
-      h("div", { class: "settings-sub" }, t("settings.agent_rules.preview")),
-      previewMeta,
-      preview);
+      h("div", { class: "agent-rules-summary" },
+        h("div", null, h("div", { class: "physics-name" }, t("settings.agent_rules.preview")), previewMeta, previewOutline),
+        fullButton)]);
   };
 
   api.setupState().then((state) => {

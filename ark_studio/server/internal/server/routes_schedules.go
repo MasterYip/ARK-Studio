@@ -9,16 +9,20 @@ package server
 //                                           tasks (read access)
 //   POST /api/project/schedules             {action: save, task} | {action:
 //   POST /api/agent/v1/schedules            delete, id} | {action: run, id}
-//                                           (project admins; the saving
-//                                           admin becomes the task's owner)
+//                                           (project admins; "owner" is
+//                                           the admin who saved it last)
 //   GET  /api/project/schedules/transcript  ?run=<id>: one run's messages
 //
-// A task runs as its owner: the owner's Assistant model, the owner's access
-// (a run fails when the owner is no longer an admin of the project), writes
-// logged as "assistant:schedule:<id>".  Suggest mode (the default) changes
-// nothing and files its proposals as one review unit.  The scheduler
-// (StartSchedules) looks at every project once a minute; a task never runs
-// twice at once, and after a restart a missed task runs once.
+// A task runs with the project's Assistant (D-0049): the project and global
+// settings for the model, and only the project's key, read from the server
+// environment variable the project names (api_key_env, allowlisted).  No
+// one's personal key or access is used; writes are logged as
+// "assistant:schedule:<id>".  Without a usable project key a task cannot be
+// switched on or run, and saved tasks that are on wait (the payload's
+// project_key and each task's "blocked" say why).  Suggest mode (the
+// default) changes nothing and files its proposals as one review unit.  The
+// scheduler (StartSchedules) looks at every project once a minute; a task
+// never runs twice at once, and after a restart a missed task runs once.
 
 import (
 	"context"
@@ -33,6 +37,7 @@ import (
 	"arkstudio/go/internal/assistcfg"
 	"arkstudio/go/internal/chat"
 	"arkstudio/go/internal/compat/pyjson"
+	"arkstudio/go/internal/org"
 	"arkstudio/go/internal/platform/clock"
 	"arkstudio/go/internal/project"
 	"arkstudio/go/internal/rnd"
@@ -45,6 +50,11 @@ const (
 	scheduleTranscript  = "/api/project/schedules/transcript"
 	agentSchedulesPath  = "/api/agent/v1/schedules"
 	scheduleActorPrefix = "assistant:schedule:"
+	// scheduleNeedsKey is the error code of a task that cannot be switched
+	// on or run without a project Assistant key.
+	scheduleNeedsKey = "SCHEDULE_NEEDS_PROJECT_KEY"
+	// scheduleBlocked is a task's "blocked" value while it waits for one.
+	scheduleBlocked = "no_project_key"
 )
 
 var scheduleRoutesGoOnly = []PortedRoute{
@@ -70,8 +80,41 @@ func (c *reqCtx) schedulesGet() error {
 	if err != nil {
 		return err
 	}
-	c.ok(schedulesPayload(f, perm == "admin", clock.Now()))
+	_, reason, env, err := scheduleAssistant(p)
+	if err != nil {
+		return err
+	}
+	c.ok(schedulesPayload(f, perm == "admin", reason, env, clock.Now()))
 	return nil
+}
+
+// scheduleAssistant is the Assistant configuration a scheduled task of p
+// runs with, why it cannot run (org.ProjectKeyReady when it can) and the
+// key variable the project names ("" none).
+func scheduleAssistant(p *project.Project) (*pyjson.Object, string, string, error) {
+	summary, err := p.Summary()
+	if err != nil {
+		return nil, "", "", err
+	}
+	global, err := assistcfg.Load()
+	if err != nil {
+		return nil, "", "", err
+	}
+	config, reason := org.ResolveProjectAssistant(summary, global)
+	return config, reason, pyjson.Str(orDefault(config.Value("api_key_env"), "")), nil
+}
+
+func scheduleNeedsKeyErr(reason string) error {
+	msg := "Scheduled tasks run with the project Assistant key. "
+	switch reason {
+	case org.ProjectKeyNotAllowed:
+		msg += "The key variable named in Settings › Agents & AI › Assistant (project) is not allowed on this server; a server admin must allow it."
+	case org.ProjectKeyUnset:
+		msg += "The key variable named in Settings › Agents & AI › Assistant (project) is not set on the server; a server admin must set it."
+	default:
+		msg += "Name a key variable in Settings › Agents & AI › Assistant (project); a server admin must set it on the server."
+	}
+	return apiErr(409, msg, scheduleNeedsKey)
 }
 
 func scheduleJSON(v any) any {
@@ -83,13 +126,16 @@ func scheduleJSON(v any) any {
 	return out
 }
 
-func schedulesPayload(f *schedules.File, canEdit bool, now time.Time) *pyjson.Object {
+func schedulesPayload(f *schedules.File, canEdit bool, keyReason, keyEnv string, now time.Time) *pyjson.Object {
 	tasks := []any{}
 	for _, t := range f.Tasks {
 		st := f.State[t.ID]
 		_, next := schedules.Due(t, st, now)
 		o := scheduleJSON(t).(*pyjson.Object)
 		o.Set("state", scheduleJSON(st)).Set("next_at", next.UTC().Format(time.RFC3339))
+		if t.Enabled && keyReason != org.ProjectKeyReady {
+			o.Set("blocked", scheduleBlocked)
+		}
 		tasks = append(tasks, o)
 	}
 	runs := []any{}
@@ -103,7 +149,7 @@ func schedulesPayload(f *schedules.File, canEdit bool, now time.Time) *pyjson.Ob
 			"failures", int64(st.Failures)))
 	}
 	return pyjson.NewObject("tasks", tasks, "runs", runs, "failing", failing, "templates", scheduleJSON(schedules.Templates),
-		"can_edit", canEdit, "limits", pyjson.NewObject("max_steps", int64(schedules.MaxSteps), "max_writes", int64(schedules.MaxWrites),
+		"can_edit", canEdit, "project_key", pyjson.NewObject("ready", keyReason == org.ProjectKeyReady, "reason", keyReason, "env", keyEnv), "limits", pyjson.NewObject("max_steps", int64(schedules.MaxSteps), "max_writes", int64(schedules.MaxWrites),
 			"max_tokens", int64(schedules.MaxTokens)))
 }
 
@@ -115,6 +161,10 @@ func (c *reqCtx) schedulesPost(body *pyjson.Object) error {
 	}
 	owner := c.actor()
 	now := clock.Now().UTC()
+	_, keyReason, keyEnv, err := scheduleAssistant(p)
+	if err != nil {
+		return err
+	}
 	switch pyjson.Str(body.Value("action")) {
 	case "save":
 		raw := pyjson.Dumps(body.Value("task"))
@@ -125,10 +175,13 @@ func (c *reqCtx) schedulesPost(body *pyjson.Object) error {
 		if err := schedules.Normalize(&t); err != nil {
 			return apiErr(400, err.Error(), "")
 		}
+		if t.Enabled && keyReason != org.ProjectKeyReady {
+			return scheduleNeedsKeyErr(keyReason)
+		}
 		var saved schedules.Task
 		err := schedules.Update(p.Path, func(f *schedules.File) error {
 			stamp := now.Format(time.RFC3339)
-			t.Owner = owner // whoever saves a task last is the admin it runs as
+			t.Owner = owner // the admin who saved it last (it runs with the project key)
 			t.UpdatedAt = stamp
 			if t.ID == "" {
 				if len(f.Tasks) >= schedules.MaxTasks {
@@ -182,6 +235,9 @@ func (c *reqCtx) schedulesPost(body *pyjson.Object) error {
 		if t == nil {
 			return apiErr(404, "scheduled task not found: "+id, "")
 		}
+		if keyReason != org.ProjectKeyReady {
+			return scheduleNeedsKeyErr(keyReason)
+		}
 		run, started, err := c.app.beginSchedule(p, *t, "manual")
 		if err != nil {
 			return err
@@ -197,7 +253,7 @@ func (c *reqCtx) schedulesPost(body *pyjson.Object) error {
 	if err != nil {
 		return err
 	}
-	c.ok(schedulesPayload(f, true, now))
+	c.ok(schedulesPayload(f, true, keyReason, keyEnv, now))
 	return nil
 }
 
@@ -233,9 +289,21 @@ func (a *App) beginSchedule(p *project.Project, t schedules.Task, trigger string
 	return run, started, err
 }
 
-// scheduleCtx is a request context acting as the task's owner.
-func (a *App) scheduleCtx(ctx context.Context, p *project.Project, owner string) *reqCtx {
-	return &reqCtx{app: a, ctx: ctx, user: owner, project: p, resolved: true}
+// scheduleCtx is a request context acting as user (the Inbox files items
+// with it, routes_inbox.go).
+func (a *App) scheduleCtx(ctx context.Context, p *project.Project, user string) *reqCtx {
+	return &reqCtx{app: a, ctx: ctx, user: user, project: p, resolved: true}
+}
+
+// scheduleWho resolves assignees for a run's writes.  No account is the
+// creator: a run's units are not assigned to whoever saved the task.
+func (a *App) scheduleWho(ctx context.Context, p *project.Project) store.Who {
+	c := &reqCtx{app: a, ctx: ctx, project: p, resolved: true}
+	pid := p.ID()
+	return store.Who{
+		Resolve: func(name string) (string, error) { return c.resolveAssignee(name, pid) },
+		Creator: func() string { return "" },
+	}
 }
 
 // runSchedule runs one begun task and records the result.
@@ -275,35 +343,22 @@ func truncate(s string, n int) string {
 }
 
 func (a *App) executeSchedule(ctx context.Context, p *project.Project, t schedules.Task, run *schedules.Run) (*chat.ScheduledResult, error) {
-	c := a.scheduleCtx(ctx, p, t.Owner)
-	perm, err := c.projectPermission()
+	config, reason, _, err := scheduleAssistant(p)
 	if err != nil {
 		return nil, err
 	}
-	if perm != "admin" {
-		return nil, fmt.Errorf("%s is no longer an admin of this project; an admin must save the task again", t.Owner)
+	if reason != org.ProjectKeyReady {
+		return nil, scheduleNeedsKeyErr(reason)
 	}
-	if t.Template == schedules.InboxTemplate { // the owner's Inbox, not this project (inbox_triage.go)
+	if t.Template == schedules.InboxTemplate { // the saving admin's Inbox, not this project (inbox_triage.go)
 		userID, err := a.Org.UserIDFor(ctx, t.Owner)
 		if err != nil || userID == "" {
 			return nil, fmt.Errorf("the account %s is not available", t.Owner)
 		}
-		return a.triageInbox(ctx, userID, nil, t.Prompt)
-	}
-	summary, err := p.Summary()
-	if err != nil {
-		return nil, err
-	}
-	global, err := assistcfg.Load()
-	if err != nil {
-		return nil, err
-	}
-	config, err := a.Org.ResolveAssistant(ctx, summary, t.Owner, global)
-	if err != nil {
-		return nil, err
+		return a.triageInboxWith(ctx, userID, nil, t.Prompt, config)
 	}
 	actor := scheduleActorPrefix + t.ID
-	who := c.who(p)
+	who := a.scheduleWho(ctx, p)
 	env := &chat.Env{Ctx: ctx, Store: p.Store, ProjectID: p.ID(), ProjectName: p.Name(), ProjectPath: p.Path, Config: config,
 		AgentToken: a.AgentToken(), Who: who, Actor: actor}
 	req := chat.ScheduledRequest{Name: t.Name, Prompt: t.Prompt, Suggest: t.Mode != "apply", MaxSteps: t.MaxSteps,
@@ -340,8 +395,8 @@ func fileProposals(ctx context.Context, st *store.Store, t schedules.Task, run s
 	}
 	b.WriteString("\n## 总结 {#summary}\n\n")
 	b.WriteString(strings.TrimSpace(r.Message))
-	b.WriteString(fmt.Sprintf("\n\n## 运行 {#run}\n\n定时任务「%s」（%s），以 %s 的身份试运行（只建议，不改动）；运行 %s，%d 次模型调用、%d tokens。\n\n```json\n",
-		t.Name, t.ID, t.Owner, run.ID, r.Steps, r.Tokens))
+	b.WriteString(fmt.Sprintf("\n\n## 运行 {#run}\n\n定时任务「%s」（%s），用项目 Assistant 试运行（只建议，不改动）；运行 %s，%d 次模型调用、%d tokens。\n\n```json\n",
+		t.Name, t.ID, run.ID, r.Steps, r.Tokens))
 	raw := pyjson.Dumps(r.Proposals)
 	b.Write(raw)
 	b.WriteString("\n```\n")
@@ -469,6 +524,11 @@ func (a *App) scheduleTick(ctx context.Context, recover bool) {
 			}
 			if p == nil {
 				if p = a.nudgeProject(ctx, row.Str("id")); p == nil {
+					break
+				}
+				// Without a project key the due tasks wait (GET lists them
+				// as blocked) and run once the key is set.
+				if _, reason, _, err := scheduleAssistant(p); err != nil || reason != org.ProjectKeyReady {
 					break
 				}
 			}

@@ -85,7 +85,7 @@ function itemButton(item, close) {
   },
     // `checked` (radio-style submenus) shows a check mark in the icon slot.
     item.checked ? icon("check", "sm") : item.checked === false ? h("span", { class: "graph-menu-dot" })
-      : item.icon ? icon(item.icon, "sm") : h("span", { class: "graph-menu-dot" }),
+      : item.lead ? item.lead : item.icon ? icon(item.icon, "sm") : h("span", { class: "graph-menu-dot" }),
     h("span", { class: "graph-menu-label" }, item.label,
       item.hint ? h("span", { class: "graph-menu-hint" }, ` · ${item.hint}`) : null),
     item.shortcut ? h("kbd", null, item.shortcut) : null,

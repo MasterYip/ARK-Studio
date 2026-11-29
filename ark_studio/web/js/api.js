@@ -725,10 +725,15 @@ export const api = {
   bootstrap: (options = {}) => request("/api/bootstrap", options),
   authSession: () => request("/api/auth/session"),
   // Signing out forgets every cached project of this browser profile first.
-  logout: async () => {
+  // The server then makes the next signed-in account active (data.user), or
+  // with `all` signs out every account of this browser.
+  logout: async ({ all = false } = {}) => {
     await clearClientData();
-    return request("/api/auth/logout", { method: "POST", body: {} });
+    return request("/api/auth/logout", { method: "POST", body: all ? { all: true } : {} });
   },
+  // Accounts signed in on this browser (profile cards, never tokens).
+  accounts: () => request("/api/auth/accounts", { noCache: true }),
+  switchAccount: (username) => request("/api/auth/switch", { method: "POST", body: { username } }),
   revision: () => request("/api/revision"),
   // Live agent presence (T-0043, presence.js); never cached.
   presence: () => request("/api/presence", { noCache: true }),
@@ -872,6 +877,8 @@ export const api = {
   setupState: () => request("/api/skills/setup/state"),
   // ARK health check (Settings › Overview); refresh probes the agent CLIs again.
   setupStatus: (refresh = false) => request(`/api/setup/status${refresh ? "?refresh=1" : ""}`),
+  // Settings › Server: global Assistant layer and server environment (Go only).
+  serverSettings: () => request("/api/server/settings"),
   setupConfirm: (body) => request("/api/skills/setup/confirm", { method: "POST", body }),
   // Multi-user setup (docs/operations/multi-user-setup.md): resource, remove, location,
   // host, propose, verify, request-access, draft.
@@ -1026,7 +1033,6 @@ export const api = {
   importArkUnit: (project, uid) => request(`/api/import-ark/unit${qs({ project, uid })}`, { noCache: true }),
   importArkPreview: (body) => request("/api/import-ark/preview", { method: "POST", body, write: false }),
   importArkApply: (body) => request("/api/import-ark/apply", { method: "POST", body }),
-  agentToken: () => request("/api/agent/token"),
   agentTokens: () => request("/api/personal/agent-tokens"),
   // Agent rules (Settings > Agents and Personal AI; the Home starter prompts).
   agentRules: () => request("/api/agent-rules"),
@@ -1048,6 +1054,8 @@ export const api = {
   inboxSeen: () => request("/api/inbox/seen", { method: "POST", body: {} }),
   inboxTriage: () => request("/api/inbox/triage", { method: "POST", body: {} }),
   inboxPrefs: (body) => request("/api/inbox/prefs", { method: "POST", body }),
+  taskHandoffs: (unit) => request(`/api/task-handoff${qs({ unit })}`),
+  taskHandoff: (unit, session) => request("/api/task-handoff", { method: "POST", body: { unit, session } }),
   inboxAcceptMany: (ids) => request("/api/inbox/accept", { method: "POST", body: { ids } }),
   inboxItem: (id, op, body = {}) => request(`/api/inbox/items/${encodeURIComponent(id)}/${op}`, { method: "POST", body }),
   inboxTokens: () => request("/api/personal/inbox-tokens", { noCache: true }),

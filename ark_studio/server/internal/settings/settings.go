@@ -166,9 +166,12 @@ func PaletteMode(colors *pyjson.Object) string {
 }
 
 // NormalizePalette is normalize_palette (saved palettes are read leniently).
+// Only enabled, light, dark and saved are returned.  A project file from
+// before light/dark (D-0055: flat colour keys at the top level and no
+// light/dark) is read as the mode its background belongs to, the other mode
+// keeps its default; flat keys beside light/dark are ignored.
 func NormalizePalette(value any) *pyjson.Object {
 	source, _ := value.(*pyjson.Object)
-	legacy := paletteColors(source, "ark")
 	modes := map[string]*pyjson.Object{
 		"light": paletteColors(source.Value("light"), "ark-light"),
 		"dark":  paletteColors(source.Value("dark"), "ark"),
@@ -176,14 +179,14 @@ func NormalizePalette(value any) *pyjson.Object {
 	_, l := source.Value("light").(*pyjson.Object)
 	_, d := source.Value("dark").(*pyjson.Object)
 	if !l && !d {
-		modes[PaletteMode(legacy)] = legacy
+		flat := paletteColors(source, "ark")
+		modes[PaletteMode(flat)] = flat
 	}
 	enabled := false
 	if source.Has("enabled") {
 		enabled = pyjson.Truthy(source.Value("enabled"))
 	}
 	out := pyjson.NewObject("enabled", enabled)
-	out.Update(legacy)
 	out.Set("light", modes["light"]).Set("dark", modes["dark"])
 	out.Set("saved", savedPalettes(source.Value("saved")))
 	return out
@@ -278,6 +281,18 @@ var forbiddenEnvRe = regexp.MustCompile(`(?i)^ARK_|TOKEN|SECRET|PASSWORD|CREDENT
 var assistantKeyEnvs = []string{"DEEPSEEK_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "TENCENTHUB_API_KEY", "GEMINI_API_KEY",
 	"GOOGLE_API_KEY", "OPENROUTER_API_KEY", "GROQ_API_KEY", "CURSOR_API_KEY", "DSH_API_KEY"}
 
+// ProjectKeyEnvs are the environment variable names a project's Assistant
+// may name as its key (ARK_PROJECT_ASSISTANT_KEY_ENVS or the built-in
+// list), sorted; Settings › Server shows them.
+func ProjectKeyEnvs() []string {
+	out := make([]string, 0, len(assistantKeyEnvs))
+	for name := range keyAllowlist() {
+		out = append(out, name)
+	}
+	sort.Strings(out)
+	return out
+}
+
 func keyAllowlist() map[string]bool {
 	out := map[string]bool{}
 	if override := pytext.Strip(os.Getenv("ARK_PROJECT_ASSISTANT_KEY_ENVS")); override != "" {
@@ -294,12 +309,22 @@ func keyAllowlist() map[string]bool {
 	return out
 }
 
+// AssistantKeyEnvAllowed reports whether name may serve as a project
+// Assistant key variable: a plain environment variable name on the
+// ARK_PROJECT_ASSISTANT_KEY_ENVS allowlist (or the built-in provider list).
+func AssistantKeyEnvAllowed(name string) bool {
+	name = pytext.Strip(name)
+	return envNameRe.MatchString(name) && !forbiddenEnvRe.MatchString(name) && keyAllowlist()[strings.ToUpper(name)]
+}
+
 func absent(o *pyjson.Object, key string) bool {
 	v, ok := o.Get(key)
 	return !ok || v == nil || v == ""
 }
 
-// NormalizeAssistant is normalize_assistant(strict=False).
+// NormalizeAssistant is normalize_assistant(strict=False).  The retired
+// fields timeout (D-0055: the server/global value applies) and enabled
+// (never read) are dropped from older project files.
 func NormalizeAssistant(value any) (*pyjson.Object, error) {
 	source, _ := value.(*pyjson.Object)
 	out := pyjson.NewObject()
@@ -328,37 +353,11 @@ func NormalizeAssistant(value any) (*pyjson.Object, error) {
 		}
 		out.Set("reasoning_effort", effort)
 	}
-	if !absent(source, "timeout") {
-		var n int64
-		var err error
-		switch x := source.Value("timeout").(type) {
-		case float64:
-			n = int64(x)
-		case bool:
-			n = map[bool]int64{true: 1, false: 0}[x]
-		case int64:
-			n = x
-		case string:
-			n, err = pytext.Int(x)
-		default:
-			err = &Error{}
-		}
-		if err != nil {
-			return nil, &Error{"assistant timeout must be a number"}
-		}
-		if n < 5 || n > 300 {
-			return nil, &Error{"assistant timeout must be between 5 and 300 seconds"}
-		}
-		out.Set("timeout", n)
-	}
 	if !absent(source, "api_key_env") {
 		name := pytext.Strip(pyjson.Str(source.Value("api_key_env")))
 		if envNameRe.MatchString(name) && !forbiddenEnvRe.MatchString(name) && keyAllowlist()[strings.ToUpper(name)] {
 			out.Set("api_key_env", name)
 		}
-	}
-	if v, ok := source.Get("enabled"); ok && v != nil {
-		out.Set("enabled", pyjson.Truthy(v))
 	}
 	return out, nil
 }

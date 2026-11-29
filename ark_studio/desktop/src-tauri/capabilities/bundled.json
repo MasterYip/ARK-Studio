@@ -35,6 +35,9 @@
     "allow-tray-menu-ready",
     "allow-tray-menu-action",
     "allow-show-download",
-    "allow-restart-app"
+    "allow-restart-app",
+    "allow-page-zoom",
+    "allow-webview-heartbeat",
+    "allow-webview-renderer"
   ]
 }

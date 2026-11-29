@@ -3,6 +3,7 @@
 // rest of the app talks to it through these functions; until the module has
 // loaded there are no Editor tabs, so the synchronous ones answer "nothing".
 import { shellActive, isViewDisplayed } from "./workbench.js";
+import { SYNCED_SWITCHES, switchOn } from "./synced-switches.js";
 
 export const EXPLORER_CHANGED = "ark:editor-explorer";
 
@@ -60,7 +61,7 @@ export function revealActiveFile() {
 
 export function editorAutoReveal() {
   if (editor) return editor.autoReveal();
-  try { return localStorage.getItem("ark.editor.autoReveal") !== "0"; } catch { return true; }
+  return switchOn(SYNCED_SWITCHES.editor.auto_reveal);
 }
 
 export function setEditorAutoReveal(on) {

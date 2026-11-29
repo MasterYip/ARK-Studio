@@ -193,8 +193,7 @@ export function renderTopics(host, ctx, { defaultKey = null } = {}) {
     if (next) { open(next, { push: false }); return true; }
     explorer.setOutline(null);
     clear(mainHost);
-    mainHost.appendChild(emptyState(t("topic.empty_title"), t("topic.empty_hint"),
-      h("button", { class: "btn primary", onclick: () => openNewTopic(ctx) }, t("topic.new"))));
+    mainHost.appendChild(topicsEmpty(ctx, topics));
     return true;
   };
   const load = async () => {
@@ -221,8 +220,7 @@ export function renderTopics(host, ctx, { defaultKey = null } = {}) {
     paintList();
     if (!S.topicRef) {
       clear(mainHost);
-      mainHost.appendChild(emptyState(t("topic.empty_title"), t("topic.empty_hint"),
-        h("button", { class: "btn primary", onclick: () => openNewTopic(ctx) }, t("topic.new"))));
+      mainHost.appendChild(topicsEmpty(ctx, topics));
       return;
     }
     await openTopicMain(ctx, mainHost, S.topicRef, state);
@@ -1066,3 +1064,11 @@ function paintFoot(host, data, design) {
   if (data.archived) host.append(h("span", { class: "muted" }, t("topic.archived_members", { n: data.archived })));
 }
 
+// No topic open: "no topics yet" only when the project has none; otherwise
+// point to the list (a built-in topic link whose topic does not exist ends here).
+function topicsEmpty(ctx, topics) {
+  const any = topics.length > 0;
+  return emptyState(any ? t("topic.pick_title") : t("topic.empty_title"),
+    any ? t("topic.pick_hint", { n: topics.length }) : t("topic.empty_hint"),
+    h("button", { class: any ? "btn" : "btn primary", onclick: () => openNewTopic(ctx) }, t("topic.new")));
+}

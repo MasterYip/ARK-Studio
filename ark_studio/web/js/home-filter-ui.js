@@ -134,7 +134,7 @@ export function openHomeFilterDialog(ctx) {
   });
 }
 
-/** Settings › Display: the same fields for the open project, saved on change. */
+/** Settings › Display: the same fields (one filter for every project), saved on change. */
 export function homeFilterPanel(ctx) {
   const project = ctx.S.project?.id || "";
   const status = h("span", { class: "settings-status" });
@@ -151,7 +151,6 @@ export function homeFilterPanel(ctx) {
   return h("section", { class: "panel settings-panel", "data-home-filter-settings": "" },
     h("div", { class: "panel-head" }, h("h3", null, t("home.filter.title")), status),
     h("p", { class: "settings-lead" }, t("home.filter.lead")),
-    ctx.S.project?.name ? h("p", { class: "muted" }, t("home.filter.project", { name: ctx.S.project.name })) : null,
     fields.element,
     h("div", { class: "settings-actions" }, h("button", { class: "ghost-btn", type: "button", onclick: () => fields.reset() },
       icon("refresh", "sm"), t("home.filter.reset"))));

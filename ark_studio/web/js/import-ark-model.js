@@ -14,10 +14,10 @@ export function parseCrossRef(ref) {
   return m ? { project: m[1], uid: m[2] } : null;
 }
 
-// The sources the Import pane offers: InfoHub (when shown) and every other
-// project in the person's list (the list only has projects they can read).
-export function importSources(projects, currentId, { infohub = true } = {}) {
-  const out = infohub ? [{ id: INFOHUB_SOURCE, name: "InfoHub", kind: "infohub" }] : []; // i18n-ignore: product name
+// The sources the Import pane offers: InfoHub and every other project in the
+// person's list (the list only has projects they can read).
+export function importSources(projects, currentId) {
+  const out = [{ id: INFOHUB_SOURCE, name: "InfoHub", kind: "infohub" }]; // i18n-ignore: product name
   for (const p of projects || []) {
     if (!p?.id || p.id === currentId || p.demo) continue;
     out.push({ id: p.id, name: p.name || p.id, kind: "ark" });
@@ -29,6 +29,23 @@ export function importSources(projects, currentId, { infohub = true } = {}) {
 export function pickImportSource(saved, sources) {
   if (saved && sources.some((s) => s.id === saved)) return saved;
   return sources[0]?.id || "";
+}
+
+// The InfoHub dataset path (a path the server opens), kept in this browser.
+// Set in the Import pane's InfoHub filters; empty means auto-detect.
+export const INFOHUB_PATH_KEY = "ark.infoHubPath";
+
+export function readInfoHubPath(storage) {
+  try { return String(storage?.getItem(INFOHUB_PATH_KEY) || "").trim(); } catch { return ""; }
+}
+
+export function rememberInfoHubPath(storage, value) {
+  const path = String(value || "").trim();
+  try {
+    if (path) storage?.setItem(INFOHUB_PATH_KEY, path);
+    else storage?.removeItem(INFOHUB_PATH_KEY);
+  } catch { /* storage unavailable */ }
+  return path;
 }
 
 export function isArkSource(id) { return Boolean(id) && id !== INFOHUB_SOURCE; }
@@ -43,27 +60,6 @@ export function importGraphParams(projectId, filters, { limit = 1000 } = {}) {
 
 export function importRequest({ project, uids, withChildren = false, lang = "en" }) {
   return { project, units: [...new Set((uids || []).map(String).filter(Boolean))], with_children: Boolean(withChildren), lang };
-}
-
-export function formatBytes(bytes) {
-  const n = Number(bytes) || 0;
-  if (n < 1024) return `${n} B`;
-  const units = ["KB", "MB", "GB"];
-  let v = n / 1024, i = 0;
-  while (v >= 1024 && i < units.length - 1) { v /= 1024; i += 1; }
-  return `${v >= 10 ? v.toFixed(0) : v.toFixed(1)} ${units[i]}`;
-}
-
-// The preview, as [i18n key, params] rows; notes only when they apply.
-export function importSummaryRows(summary) {
-  const s = summary || {};
-  const rows = [["import_ark.sum_units", { n: s.unit_count || 0 }]];
-  rows.push([s.renumbered ? "import_ark.sum_renumber" : "import_ark.sum_keep", { n: s.renumbered || 0 }]);
-  if (s.links) rows.push(["import_ark.sum_links", { n: s.links }]);
-  if (s.media) rows.push(["import_ark.sum_media", { n: s.media, files: s.files || 0, size: formatBytes(s.bytes) }]);
-  if (s.skipped) rows.push(["import_ark.sum_skipped", { n: s.skipped }]);
-  if (s.files_missing) rows.push(["import_ark.sum_missing", { n: s.files_missing }]);
-  return rows;
 }
 
 // Source nodes that already have a copy in this project: greyed, with the

@@ -134,3 +134,57 @@ func Load() (*pyjson.Object, error) {
 	return pyjson.NewObject("api_key", apiKey, "base_url", base, "model", model,
 		"reasoning_effort", effort, "timeout", timeout), nil
 }
+
+// Layer describes where each value of the global Assistant layer comes from,
+// for Settings › Server (read-only): "file" (assistant.json), "env" (the
+// named environment variable) or "default".  It never returns the key.
+type Layer struct {
+	Values      *pyjson.Object    // base_url, model, reasoning_effort, timeout
+	Sources     map[string]string // field -> file | env | default
+	EnvNames    map[string]string // field -> the environment variable read
+	HasKey      bool
+	KeySource   string // file | env | none
+	KeyEnv      string // the variable the key came from (KeySource "env")
+	File        string // assistant.json path
+	FilePresent bool
+}
+
+var layerEnv = map[string]string{"base_url": "DEEPSEEK_BASE_URL", "model": "DEEPSEEK_MODEL",
+	"reasoning_effort": "DEEPSEEK_REASONING_EFFORT", "timeout": "DEEPSEEK_TIMEOUT"}
+
+// Describe reports the global layer as Load resolves it.
+func Describe() (Layer, error) {
+	loaded, err := Load()
+	if err != nil {
+		return Layer{}, err
+	}
+	fv := fileValues()
+	_, statErr := os.Stat(ConfigPath())
+	out := Layer{Values: pyjson.NewObject(), Sources: map[string]string{}, EnvNames: map[string]string{},
+		File: ConfigPath(), FilePresent: statErr == nil, KeySource: "none"}
+	for _, key := range []string{"base_url", "model", "reasoning_effort", "timeout"} {
+		out.Values.Set(key, loaded.Value(key))
+		out.EnvNames[key] = layerEnv[key]
+		switch {
+		case pyjson.Truthy(fv.Value(key)):
+			out.Sources[key] = "file"
+		case EnvValue(layerEnv[key]) != "":
+			out.Sources[key] = "env"
+		default:
+			out.Sources[key] = "default"
+		}
+	}
+	if pyjson.Truthy(loaded.Value("api_key")) {
+		out.HasKey = true
+		if fv.Has("api_key") {
+			out.KeySource = "file"
+		} else {
+			out.KeySource = "env"
+			out.KeyEnv = "DEEPSEEK_API_KEY"
+			if EnvValue("DEEPSEEK_API_KEY") == "" {
+				out.KeyEnv = "ARK_DEEPSEEK_API_KEY"
+			}
+		}
+	}
+	return out, nil
+}

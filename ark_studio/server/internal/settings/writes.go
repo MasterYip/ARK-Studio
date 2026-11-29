@@ -1,8 +1,6 @@
 package settings
 
 import (
-	"math"
-	"math/big"
 	"os"
 	"sort"
 	"strings"
@@ -17,48 +15,10 @@ import (
 // update_assistant, normalize_agents(strict=True), update_agents,
 // update_palette, _saved_palettes(strict=True), settings_patch.
 
+// assistantFields are accepted in a PATCH; timeout and enabled are retired
+// (D-0055) and dropped so older clients still get 200.
 var assistantFields = map[string]bool{"base_url": true, "model": true, "reasoning_effort": true, "timeout": true,
 	"api_key_env": true, "enabled": true}
-
-// pyIntArg is int(value) for normalize_assistant's timeout: ok=false is the
-// TypeError/ValueError Python catches; an infinite float overflows (500).
-func pyIntArg(v any) (int64, bool, error) {
-	switch x := v.(type) {
-	case bool:
-		if x {
-			return 1, true, nil
-		}
-		return 0, true, nil
-	case int64:
-		return x, true, nil
-	case *big.Int:
-		if x.IsInt64() {
-			return x.Int64(), true, nil
-		}
-		if x.Sign() > 0 {
-			return math.MaxInt64, true, nil
-		}
-		return math.MinInt64, true, nil
-	case float64:
-		if math.IsInf(x, 0) {
-			return 0, false, &InternalError{Message: "cannot convert float infinity to integer"}
-		}
-		if math.IsNaN(x) {
-			return 0, false, nil
-		}
-		return int64(x), true, nil
-	case string:
-		n, err := pytext.Int(x)
-		if err != nil {
-			if _, ok := err.(*pytext.IntError); ok {
-				return 0, false, nil
-			}
-			return math.MaxInt64, true, nil
-		}
-		return n, true, nil
-	}
-	return 0, false, nil
-}
 
 // InternalError is a Python exception outside SettingsError/ValueError: the
 // handler answers 500 "Internal error: <message>".
@@ -109,19 +69,6 @@ func normalizeAssistantStrict(value any) (*pyjson.Object, error) {
 		}
 		out.Set("reasoning_effort", effort)
 	}
-	if !absent(source, "timeout") {
-		n, ok, err := pyIntArg(source.Value("timeout"))
-		if err != nil {
-			return nil, err
-		}
-		if !ok {
-			return nil, &Error{"assistant timeout must be a number"}
-		}
-		if n < 5 || n > 300 {
-			return nil, &Error{"assistant timeout must be between 5 and 300 seconds"}
-		}
-		out.Set("timeout", n)
-	}
 	if !absent(source, "api_key_env") {
 		name := pytext.Strip(pyjson.Str(source.Value("api_key_env")))
 		if !envNameRe.MatchString(name) {
@@ -137,9 +84,6 @@ func normalizeAssistantStrict(value any) (*pyjson.Object, error) {
 				"ARK_PROJECT_ASSISTANT_KEY_ENVS"}
 		}
 		out.Set("api_key_env", text)
-	}
-	if v, ok := source.Get("enabled"); ok && v != nil {
-		out.Set("enabled", pyjson.Truthy(v))
 	}
 	return out, nil
 }
@@ -376,7 +320,9 @@ func savedPalettesStrict(value any) (*pyjson.Object, error) {
 	return result, nil
 }
 
-// UpdatePalette is update_palette(base, patch).
+// UpdatePalette is update_palette(base, patch).  Flat colour keys and
+// preset at the top level (the single-layer palette before light/dark,
+// D-0055) are accepted from older clients and ignored.
 func UpdatePalette(base, patch any) (*pyjson.Object, error) {
 	p, ok := patch.(*pyjson.Object)
 	if !ok {
@@ -384,12 +330,10 @@ func UpdatePalette(base, patch any) (*pyjson.Object, error) {
 	}
 	current := NormalizePalette(base)
 	modes := map[string]*pyjson.Object{"light": current.Value("light").(*pyjson.Object), "dark": current.Value("dark").(*pyjson.Object)}
-	anyMode := false
 	for _, mode := range []string{"light", "dark"} {
 		if !p.Has(mode) {
 			continue
 		}
-		anyMode = true
 		mp, ok := p.Value(mode).(*pyjson.Object)
 		if !ok {
 			return nil, &Error{mode + " palette must be an object"}
@@ -402,26 +346,6 @@ func UpdatePalette(base, patch any) (*pyjson.Object, error) {
 			return nil, &Error{mode + " palette background must match its mode"}
 		}
 		modes[mode] = next
-	}
-	legacyPatch := pyjson.NewObject()
-	for _, k := range p.Keys() {
-		if k == "preset" || containsStr(PaletteKeys, k) {
-			legacyPatch.Set(k, p.Value(k))
-		}
-	}
-	var legacy *pyjson.Object
-	if legacyPatch.Len() > 0 {
-		var err error
-		if legacy, err = updatePaletteColors(current, legacyPatch); err != nil {
-			return nil, err
-		}
-	} else {
-		legacy = paletteColors(current, "ark")
-	}
-	if legacyPatch.Len() > 0 && !anyMode {
-		modes[PaletteMode(legacy)] = legacy
-	} else if anyMode {
-		legacy = modes[PaletteMode(legacy)]
 	}
 	saved := current.Value("saved").(*pyjson.Object).Copy()
 	if p.Has("saved") {
@@ -453,20 +377,8 @@ func UpdatePalette(base, patch any) (*pyjson.Object, error) {
 		enabled = v
 	}
 	out := pyjson.NewObject("enabled", pyjson.Truthy(enabled))
-	for _, k := range legacy.Keys() {
-		out.Set(k, legacy.Value(k))
-	}
 	out.Set("light", modes["light"]).Set("dark", modes["dark"]).Set("saved", saved)
 	return out, nil
-}
-
-func containsStr(list []string, s string) bool {
-	for _, x := range list {
-		if x == s {
-			return true
-		}
-	}
-	return false
 }
 
 // SettingsPatch is settings_patch(manifest, body, allowed_providers).
@@ -588,17 +500,14 @@ func SettingsPatch(manifest *pyjson.Object, body *pyjson.Object, allowedProvider
 }
 
 // NormalizeSessions is normalize_sessions: session-context upload consent.
+// The retired nudge_idle (T-0109, D-0055) is dropped from older files.
 func NormalizeSessions(value any) *pyjson.Object {
 	src, _ := value.(*pyjson.Object)
-	out := pyjson.NewObject("accept_uploads", src.Value("accept_uploads") == true)
-	// Go only (T-0053): nudge idle ARK-launched sessions; absent = on.
-	if v, ok := src.Value("nudge_idle").(bool); ok {
-		out.Set("nudge_idle", v)
-	}
-	return out
+	return pyjson.NewObject("accept_uploads", src.Value("accept_uploads") == true)
 }
 
-// UpdateSessions is update_sessions(base, patch).
+// UpdateSessions is update_sessions(base, patch).  nudge_idle is still
+// accepted from older clients and ignored.
 func UpdateSessions(base, patch any) (*pyjson.Object, error) {
 	p, ok := patch.(*pyjson.Object)
 	if !ok {
@@ -621,13 +530,6 @@ func UpdateSessions(base, patch any) (*pyjson.Object, error) {
 			return nil, &Error{"sessions.accept_uploads must be true or false"}
 		}
 		current.Set("accept_uploads", b)
-	}
-	if v, has := p.Get("nudge_idle"); has {
-		b, ok := v.(bool)
-		if !ok {
-			return nil, &Error{"sessions.nudge_idle must be true or false"}
-		}
-		current.Set("nudge_idle", b)
 	}
 	return current, nil
 }

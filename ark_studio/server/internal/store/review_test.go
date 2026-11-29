@@ -356,3 +356,31 @@ func TestReviewDeliveryAndVerdict(t *testing.T) {
 		t.Fatal("delivery without branch or commit")
 	}
 }
+
+// Media an agent uploads with the submission (just before opening the first
+// review) is new in that round; after a review, only what came since.
+func TestReviewMediaNewWithFirstSubmission(t *testing.T) {
+	ctx := context.Background()
+	st := reviewStore(t)
+	agent := "agent:local/coder"
+	uid := mkUnit(t, st, pyjson.NewObject("type", "experiment", "title", "Joystick", "body", "# Results\nok"), agent)
+	if _, err := st.AddMedia(ctx, uid, "assets/files/run.mp4", "video", "Run", agent); err != nil {
+		t.Fatal(err)
+	}
+	patch(t, st, uid, pyjson.NewObject("status", "review", "review_note", "See [Results](#results)"), agent)
+	it := needsItem(t, st, uid)
+	if ch := it.Value("review_changes").(*pyjson.Object); ch.Value("media") != int64(1) {
+		t.Fatalf("round 1 media count: %v", ch)
+	}
+	media := it.Value("media").([]any)
+	if len(media) != 1 || media[0].(*pyjson.Object).Value("new") != true {
+		t.Fatalf("round 1 media flag: %v", media)
+	}
+	info, err := st.ReviewInfo(ctx, uid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(info.Value("media_new").([]any)) != 1 {
+		t.Fatalf("round 1 info media_new: %v", info.Value("media_new"))
+	}
+}

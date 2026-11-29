@@ -312,7 +312,7 @@ function renderInspector(ctx, unit, {
   const impSel = h("select", { class: "input" }, (ctx.S.vocab?.importance || []).map((item) =>
     h("option", { value: item.id, selected: item.id === unit.importance ? true : undefined }, t(`imp.long.${item.id}`))));
   impSel.value = unit.importance;
-  const body = h("textarea", { class: "textarea", value: unit.body || "" });
+  const body = h("textarea", { class: "textarea inspector-body-input", value: unit.body || "" });
   const start = h("input", { class: "input", type: "date", value: unit.start_at || "" });
   const end = h("input", { class: "input", type: "date", value: unit.end_at || "" });
   typeSel.addEventListener("change", () => {
@@ -477,7 +477,14 @@ function renderInspector(ctx, unit, {
     if (!media.length) { mediaList.appendChild(h("div", { class: "muted", style: { fontSize: "10.5px" } }, t("inspector.no_media"))); return; }
     for (const item of media) {
       const isImg = item.is_image || isImageUrl(item.url);
-      const thumb = h("div", { class: "thumb", onclick: (event) => activateMedia(item, event) }, isImg ? h("img", { src: mediaUrl(item), alt: item.caption || "" }) : icon("file", "sm"));
+      // Videos show their first frame (metadata only) with a play mark, not a file icon.
+      const isVideo = !isImg && (item.kind === "video" || /\.(mp4|webm|mov|m4v|ogv)(\?|#|$)/i.test(String(item.url || "")));
+      const still = isImg ? h("img", { src: mediaUrl(item), alt: item.caption || "" })
+        : isVideo ? h("span", { class: "thumb-video" },
+          h("video", { src: `${mediaUrl(item)}#t=0.1`, muted: true, playsinline: true, preload: "metadata" }),
+          h("span", { class: "thumb-play", "aria-hidden": "true" }, icon("play", "sm")))
+        : icon("file", "sm");
+      const thumb = h("div", { class: "thumb", onclick: (event) => activateMedia(item, event) }, still);
       if (isImg) attachImageContextMenu(thumb, () => ({ src: mediaUrl(item), kind: "image", caption: item.caption }));
       mediaList.appendChild(h("div", { class: "media-item" },
         thumb,
@@ -932,7 +939,7 @@ function renderInspector(ctx, unit, {
       h("h4", null, t("inspector.activity")),
       act),
     canRunWithAgent(unit) ? h("div", { style: { marginTop: "10px" } },
-      h("button", { class: "btn", onclick: () => (ctx.dispatchTaskSession ? ctx.dispatchTaskSession(unit) : openDispatchModal(ctx, unit)) }, icon("send", "sm"), t("inspector.dispatch"))) : null);
+      h("button", { class: "btn", "data-run-with-agent": "", "aria-haspopup": "menu", onclick: (e) => (ctx.dispatchTaskSession ? ctx.dispatchTaskSession(unit, e.currentTarget) : openDispatchModal(ctx, unit)) }, icon("send", "sm"), t("inspector.dispatch"))) : null);
   drawer.append(...[head, presenceDetailsLine(unit), bodyEl, foot].filter(Boolean));
   if (!docked) {
     head.addEventListener("pointerdown", (event) => {

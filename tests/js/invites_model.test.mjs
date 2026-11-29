@@ -134,3 +134,35 @@ test("the login page shows invite states and the sign-up form in both languages"
   assert.match(source, /fetch\("api\/auth\/invite\/signup", \{\s*method: "POST"/);
   assert.doesNotMatch(source, /invite\/[a-z]+\?token=/);
 });
+
+// D-0048: project admins manage this project's grants in Project › Members.
+test("grants in Members: what a project admin may change", async () => {
+  const { grantRowRules, grantablePermissions, grantCandidates, isOrgAdminSession } = await import("../../ark_studio/web/js/invites-model.js");
+  const pam = { user: "pam", role: "member", project_permission: "admin" };
+  const owner = { user: "boss", role: "owner", project_permission: "admin" };
+  const adam = { user: "adam", role: "admin", is_admin: true, project_permission: "admin" };
+  assert.equal(isOrgAdminSession(pam), false);
+  assert.equal(isOrgAdminSession(owner), true);
+  assert.equal(isOrgAdminSession(adam), true);
+  assert.equal(isOrgAdminSession({ local: true }), true);
+  // A project admin: others' grants yes, their own and org admins' no.
+  assert.deepEqual(grantRowRules(pam, "mia", "member"), { editable: true, reason: "" });
+  assert.deepEqual(grantRowRules(pam, "PAM", "member"), { editable: false, reason: "self" });
+  assert.deepEqual(grantRowRules(pam, "boss", "owner"), { editable: false, reason: "org_admin" });
+  assert.deepEqual(grantRowRules(pam, "adam", "admin"), { editable: false, reason: "org_admin" });
+  // Org admins and owners change every grant.
+  assert.deepEqual(grantRowRules(adam, "boss", "owner"), { editable: true, reason: "" });
+  assert.deepEqual(grantRowRules(owner, "boss", "owner"), { editable: true, reason: "" });
+  // Up to the session's own permission.
+  assert.deepEqual(grantablePermissions(pam), ["read", "write", "admin"]);
+  assert.deepEqual(grantablePermissions({ user: "w", project_permission: "write" }), ["read", "write"]);
+  assert.deepEqual(grantablePermissions(adam), ["read", "write", "admin"]);
+  // Candidates: members without a grant that this session may change.
+  const members = [
+    { username: "boss", role: "owner" }, { username: "adam", role: "admin" }, { username: "pam", role: "member" },
+    { username: "mia", role: "member" }, { username: "vic", role: "viewer" }, { username: "old", role: "member", disabled: true },
+  ];
+  const grants = [{ username: "pam", permission: "admin" }, { username: "boss", permission: "admin" }];
+  assert.deepEqual(grantCandidates(pam, members, grants).map((m) => m.username), ["mia", "vic"]);
+  assert.deepEqual(grantCandidates(adam, members, grants).map((m) => m.username), ["adam", "mia", "vic"]);
+});

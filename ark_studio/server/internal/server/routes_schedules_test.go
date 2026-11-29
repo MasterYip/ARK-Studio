@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -16,6 +17,18 @@ func stubScheduleRunner(t *testing.T, fn func(env *chat.Env, req chat.ScheduledR
 	old := scheduleRunner
 	scheduleRunner = fn
 	t.Cleanup(func() { scheduleRunner = old })
+}
+
+// useProjectKey names DEEPSEEK_API_KEY as the project's Assistant key and
+// sets it to value in the server environment.
+func useProjectKey(t *testing.T, app *App, h map[string]string, value string) {
+	t.Helper()
+	t.Setenv("ARK_PROJECT_ASSISTANT_KEY_ENVS", "")
+	t.Setenv("DEEPSEEK_API_KEY", value)
+	r := gpuCall(t, app, "PATCH", "/api/project/settings", map[string]any{"assistant": map[string]any{"api_key_env": "DEEPSEEK_API_KEY"}}, h)
+	if r.code != 200 {
+		t.Fatalf("project assistant key: %d %s", r.code, r.raw)
+	}
 }
 
 func waitRun(t *testing.T, app *App, h map[string]string, id string) map[string]any {
@@ -41,6 +54,7 @@ func TestSchedulesRoutes(t *testing.T) {
 	app, projectID := authDesktopApp(t)
 	owner := withProject(sessionCookie(app, "owner"), projectID)
 	vic := withProject(sessionCookie(app, "vic"), projectID)
+	useProjectKey(t, app, owner, "project-test-value")
 	release := make(chan struct{})
 	var seen chat.ScheduledRequest
 	var seenActor string
@@ -118,11 +132,12 @@ func TestSchedulesRoutes(t *testing.T) {
 	}
 }
 
-// The scheduler starts a due task once, as its owner; an owner who lost
-// admin access makes the run fail instead of running with less access.
+// The scheduler starts a due task once; the admin who saved it losing
+// admin access does not matter, since a task runs with the project key.
 func TestScheduleTickCatchUpAndOwner(t *testing.T) {
 	app, projectID := authDesktopApp(t)
 	owner := withProject(sessionCookie(app, "owner"), projectID)
+	useProjectKey(t, app, owner, "project-test-value")
 	runs := make(chan string, 8)
 	stubScheduleRunner(t, func(env *chat.Env, req chat.ScheduledRequest) (*chat.ScheduledResult, error) {
 		runs <- req.Name
@@ -147,7 +162,7 @@ func TestScheduleTickCatchUpAndOwner(t *testing.T) {
 	if n := len(runs); n != 1 {
 		t.Fatalf("%d runs after a missed period", n)
 	}
-	// The owner is no longer admin: the next run fails.
+	// Saved by someone who is not an admin (any more): it still runs.
 	if err := schedules.Update(p.Path, func(f *schedules.File) error {
 		f.Tasks[0].Owner = "vic"
 		f.State[id] = schedules.State{LastRunAt: time.Now().UTC().Add(-3 * time.Hour).Format(time.RFC3339)}
@@ -157,8 +172,136 @@ func TestScheduleTickCatchUpAndOwner(t *testing.T) {
 	}
 	app.scheduleTick(context.Background(), false)
 	done := waitRun(t, app, owner, id)
-	if st := done["state"].(map[string]any); st["last_status"] != "failed" || len(runs) != 1 {
-		t.Fatalf("lost access: %v", st)
+	if st := done["state"].(map[string]any); st["last_status"] != "ok" || len(runs) != 2 {
+		t.Fatalf("saved by a non-admin: %v", st)
+	}
+}
+
+// A run uses the project's key from the server environment, not the
+// personal key of the admin who saved it, and assigns nothing to that admin.
+func TestScheduleUsesProjectKey(t *testing.T) {
+	app, projectID := authDesktopApp(t)
+	owner := withProject(sessionCookie(app, "owner"), projectID)
+	if r := gpuCall(t, app, "POST", "/api/personal/settings", map[string]any{"api_key": "personal-owner-value",
+		"model": "personal-model"}, owner); r.code != 200 {
+		t.Fatalf("personal key: %d %s", r.code, r.raw)
+	}
+	useProjectKey(t, app, owner, "project-test-value")
+	type seen struct{ key, keySource, model, creator, actor string }
+	got := make(chan seen, 1)
+	stubScheduleRunner(t, func(env *chat.Env, req chat.ScheduledRequest) (*chat.ScheduledResult, error) {
+		src, _ := env.Config.Value("sources").(*pyjson.Object)
+		creator := ""
+		if env.Who.Creator != nil {
+			creator = env.Who.Creator()
+		}
+		got <- seen{pyjson.Str(env.Config.Value("api_key")), pyjson.Str(src.Value("api_key")), pyjson.Str(env.Config.Value("model")), creator, env.Actor}
+		return &chat.ScheduledResult{Message: "ok"}, nil
+	})
+	task := map[string]any{"name": "n", "prompt": "p", "schedule": map[string]any{"kind": "daily", "at": "07:00"}, "enabled": true}
+	r := gpuCall(t, app, "POST", schedulesPath, map[string]any{"action": "save", "task": task}, owner)
+	if r.code != 200 {
+		t.Fatalf("save: %d %s", r.code, r.raw)
+	}
+	if pk := r.body["project_key"].(map[string]any); pk["ready"] != true || pk["env"] != "DEEPSEEK_API_KEY" {
+		t.Fatalf("project_key: %v", pk)
+	}
+	id := r.body["tasks"].([]any)[0].(map[string]any)["id"].(string)
+	if r := gpuCall(t, app, "POST", schedulesPath, map[string]any{"action": "run", "id": id}, owner); r.code != 200 {
+		t.Fatalf("run: %d %s", r.code, r.raw)
+	}
+	s := <-got
+	if s.key != "project-test-value" || s.keySource != "project" || s.model == "personal-model" || s.creator != "" ||
+		s.actor != scheduleActorPrefix+id {
+		t.Fatalf("run used key source %q, model %q, creator %q, actor %q (project key: %v)", s.keySource, s.model, s.creator, s.actor,
+			s.key == "project-test-value")
+	}
+	waitRun(t, app, owner, id)
+}
+
+// Without a usable project key a task cannot be switched on or run; a task
+// switched off can still be saved.
+func TestScheduleNeedsProjectKey(t *testing.T) {
+	app, projectID := authDesktopApp(t)
+	owner := withProject(sessionCookie(app, "owner"), projectID)
+	t.Setenv("ARK_PROJECT_ASSISTANT_KEY_ENVS", "")
+	if r := gpuCall(t, app, "POST", "/api/personal/settings", map[string]any{"api_key": "personal-owner-value"}, owner); r.code != 200 {
+		t.Fatalf("personal key: %d %s", r.code, r.raw)
+	}
+	stubScheduleRunner(t, func(env *chat.Env, req chat.ScheduledRequest) (*chat.ScheduledResult, error) {
+		t.Error("ran without a project key")
+		return &chat.ScheduledResult{}, nil
+	})
+	task := map[string]any{"name": "n", "prompt": "p", "schedule": map[string]any{"kind": "daily", "at": "07:00"}, "enabled": true}
+	r := gpuCall(t, app, "POST", schedulesPath, map[string]any{"action": "save", "task": task}, owner)
+	if r.code != 409 || errCode(r) != scheduleNeedsKey {
+		t.Fatalf("enable without a project key: %d %s", r.code, r.raw)
+	}
+	task["enabled"] = false
+	r = gpuCall(t, app, "POST", schedulesPath, map[string]any{"action": "save", "task": task}, owner)
+	if r.code != 200 {
+		t.Fatalf("save switched off: %d %s", r.code, r.raw)
+	}
+	if pk := r.body["project_key"].(map[string]any); pk["ready"] != false || pk["reason"] != "no_env" {
+		t.Fatalf("project_key: %v", pk)
+	}
+	saved := r.body["tasks"].([]any)[0].(map[string]any)
+	if _, has := saved["blocked"]; has {
+		t.Fatalf("a task switched off is not blocked: %v", saved)
+	}
+	id := saved["id"].(string)
+	if r := gpuCall(t, app, "POST", schedulesPath, map[string]any{"action": "run", "id": id}, owner); r.code != 409 || errCode(r) != scheduleNeedsKey {
+		t.Fatalf("run without a project key: %d %s", r.code, r.raw)
+	}
+	// The variable is named but not set on the server.
+	t.Setenv("DEEPSEEK_API_KEY", "")
+	gpuCall(t, app, "PATCH", "/api/project/settings", map[string]any{"assistant": map[string]any{"api_key_env": "DEEPSEEK_API_KEY"}}, owner)
+	task["enabled"], task["id"] = true, id
+	r = gpuCall(t, app, "POST", schedulesPath, map[string]any{"action": "save", "task": task}, owner)
+	if r.code != 409 || errCode(r) != scheduleNeedsKey || !strings.Contains(r.raw, "not set") {
+		t.Fatalf("enable with an unset variable: %d %s", r.code, r.raw)
+	}
+	if pk := gpuCall(t, app, "GET", schedulesPath, nil, owner).body["project_key"].(map[string]any); pk["reason"] != "unset" {
+		t.Fatalf("project_key: %v", pk)
+	}
+}
+
+// A task switched on earlier does not run while the project has no key,
+// shows why, and runs once the key is back.
+func TestScheduleWaitsForProjectKey(t *testing.T) {
+	app, projectID := authDesktopApp(t)
+	owner := withProject(sessionCookie(app, "owner"), projectID)
+	useProjectKey(t, app, owner, "project-test-value")
+	runs := make(chan string, 4)
+	stubScheduleRunner(t, func(env *chat.Env, req chat.ScheduledRequest) (*chat.ScheduledResult, error) {
+		runs <- req.Name
+		return &chat.ScheduledResult{Message: "ok"}, nil
+	})
+	task := map[string]any{"name": "hourly", "prompt": "p", "schedule": map[string]any{"kind": "hours", "every": 1}, "enabled": true}
+	r := gpuCall(t, app, "POST", schedulesPath, map[string]any{"action": "save", "task": task}, owner)
+	id := r.body["tasks"].([]any)[0].(map[string]any)["id"].(string)
+	p := app.nudgeProject(context.Background(), projectID)
+	if err := schedules.Update(p.Path, func(f *schedules.File) error {
+		f.State[id] = schedules.State{LastRunAt: time.Now().UTC().Add(-3 * time.Hour).Format(time.RFC3339)}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("DEEPSEEK_API_KEY", "")
+	app.scheduleTick(context.Background(), true)
+	time.Sleep(200 * time.Millisecond)
+	if n := len(runs); n != 0 {
+		t.Fatalf("%d runs without a project key", n)
+	}
+	got := gpuCall(t, app, "GET", schedulesPath, nil, owner)
+	listed := got.body["tasks"].([]any)[0].(map[string]any)
+	if listed["blocked"] != scheduleBlocked || listed["enabled"] != true || got.body["project_key"].(map[string]any)["ready"] != false {
+		t.Fatalf("blocked task: %s", got.raw)
+	}
+	t.Setenv("DEEPSEEK_API_KEY", "project-test-value")
+	app.scheduleTick(context.Background(), false)
+	if done := waitRun(t, app, owner, id); done["state"].(map[string]any)["last_status"] != "ok" || len(runs) != 1 {
+		t.Fatalf("after the key is back: %v", done)
 	}
 }
 
@@ -172,4 +315,10 @@ func TestScheduleGoOnlyRoutesListed(t *testing.T) {
 			t.Errorf("%s not in GoOnlyRoutes", p)
 		}
 	}
+}
+
+func errCode(r gpuReply) string {
+	e, _ := r.body["error"].(map[string]any)
+	code, _ := e["code"].(string)
+	return code
 }

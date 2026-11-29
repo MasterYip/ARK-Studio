@@ -10,6 +10,8 @@ import vm from "node:vm";
 import {
   DEFAULT_HOME_LIMIT, HERO_NODE_BUDGET, HOME_DAYS, HOME_LIMITS, defaultHomeFilter, heroBudget, heroGraphSample,
   homeFilterEntry, homeFilterFromPrefs, homeFilterIsDefault, homeFilterParams, homeGraphSummary, normalizeHomeFilter,
+  homeFilterMigration, isHomeFilterMap, legacyHomeFilterEntry, migrateLocalHomeFilter, readLocalHomeFilter,
+  writeLocalHomeFilter, HOME_FILTER_KEY,
   sameHomeFilter,
 } from "../../ark_studio/web/js/home-filter-model.js";
 import { fillProgressively, initialRowCount, nextRowCount } from "../../ark_studio/web/js/progressive-list.js";
@@ -35,10 +37,76 @@ test("the filter model: defaults, normalisation, saved entry, query", () => {
   assert.deepEqual(homeFilterEntry({ limit: 1000 }), { limit: 1000, types: [], statuses: [], days: 0 });
   assert.deepEqual(homeFilterParams({ limit: 200, types: ["task", "claim"], days: 30 }),
     { graph_limit: 200, graph_types: "claim,task", graph_statuses: "", graph_days: 30 });
-  const prefs = { home_filter: { prj_a: { limit: 2000, types: [], statuses: ["review"], days: 0 } } };
+  // One filter for every project.
+  const prefs = { home_filter: { limit: 2000, types: [], statuses: ["review"], days: 0 } };
   assert.equal(homeFilterFromPrefs(prefs, "prj_a").limit, 2000);
-  assert.deepEqual(homeFilterFromPrefs(prefs, "prj_b"), defaultHomeFilter());
+  assert.equal(homeFilterFromPrefs(prefs, "prj_b").limit, 2000);
+  assert.equal(homeFilterFromPrefs(prefs).limit, 2000);
   assert.deepEqual(homeFilterFromPrefs(undefined, "prj_a"), defaultHomeFilter());
+  assert.deepEqual(homeFilterFromPrefs({ home_filter: {} }, "prj_a"), defaultHomeFilter());
+  assert.equal(homeFilterMigration(prefs, "prj_a"), null, "the new shape needs no conversion");
+  // A type a project does not have is kept (it matches nothing there).
+  assert.deepEqual(homeFilterFromPrefs({ home_filter: { types: ["no_such_type"] } }, "prj_a").types, ["no_such_type"]);
+});
+
+test("the old per-project map: the open project's entry, else the first", () => {
+  const old = { home_filter: {
+    prj_b: { limit: 2000, types: [], statuses: ["review"], days: 0 },
+    prj_a: { limit: 200, types: ["task"], statuses: [], days: 7 },
+    prj_x: 3,
+  } };
+  assert.ok(isHomeFilterMap(old.home_filter));
+  assert.ok(!isHomeFilterMap({ limit: 200 }));
+  assert.ok(!isHomeFilterMap({}));
+  assert.ok(isHomeFilterMap({ types: { a: 1 } }));
+  assert.equal(homeFilterFromPrefs(old, "prj_b").limit, 2000);
+  assert.equal(homeFilterFromPrefs(old, "prj_other").limit, 200, "first by id");
+  assert.equal(homeFilterFromPrefs(old).limit, 200);
+  assert.deepEqual(homeFilterMigration(old, "prj_b"), { value: { limit: 2000, types: [], statuses: ["review"], days: 0 } });
+  assert.deepEqual(homeFilterMigration(old, ""), { value: { limit: 200, types: ["task"], statuses: [], days: 7 } });
+  // An entry equal to the default converts to null (the default).
+  assert.deepEqual(homeFilterMigration({ home_filter: { prj_a: { limit: 500 } } }, "prj_a"), { value: null });
+  assert.equal(legacyHomeFilterEntry({ prj_x: 3 }, "prj_x"), null);
+});
+
+function memoryStorage(entries = {}) {
+  const map = new Map(Object.entries(entries));
+  return {
+    getItem: (k) => (map.has(k) ? map.get(k) : null), setItem: (k, v) => map.set(k, String(v)),
+    removeItem: (k) => map.delete(k), key: (i) => [...map.keys()][i] ?? null,
+    get length() { return map.size; }, map,
+  };
+}
+
+test("this browser's per-project copies become the one copy, once", () => {
+  const storage = memoryStorage({
+    "ark.homeFilter:prj_a": JSON.stringify({ limit: 200 }),
+    "ark.homeFilter:prj_b": JSON.stringify({ limit: 2000, days: 7 }),
+    "ark.other": "1",
+  });
+  migrateLocalHomeFilter(storage, "prj_b");
+  assert.deepEqual(JSON.parse(storage.map.get(HOME_FILTER_KEY)), { limit: 2000, types: [], statuses: [], days: 7 });
+  assert.deepEqual([...storage.map.keys()].sort(), ["ark.homeFilter", "ark.other"]);
+  assert.equal(readLocalHomeFilter(storage).limit, 2000);
+  // Without the open project's copy: the first by project id.
+  const other = memoryStorage({ "ark.homeFilter:prj_b": JSON.stringify({ limit: 1000 }), "ark.homeFilter:prj_a": JSON.stringify({ limit: 200 }) });
+  migrateLocalHomeFilter(other, "prj_z");
+  assert.equal(readLocalHomeFilter(other).limit, 200);
+  // An existing one copy wins over leftovers, which are dropped.
+  const both = memoryStorage({ "ark.homeFilter": JSON.stringify({ limit: 0 }), "ark.homeFilter:prj_a": JSON.stringify({ limit: 200 }) });
+  migrateLocalHomeFilter(both, "prj_a");
+  assert.equal(readLocalHomeFilter(both).limit, 0);
+  assert.equal(both.map.size, 1);
+  // Unreadable or default copies leave the default; nothing to convert is a no-op.
+  const junk = memoryStorage({ "ark.homeFilter:prj_a": "{oops" });
+  migrateLocalHomeFilter(junk, "prj_a");
+  assert.equal(junk.map.size, 0);
+  assert.equal(readLocalHomeFilter(junk), null);
+  migrateLocalHomeFilter(null, "prj_a");
+  writeLocalHomeFilter(junk, { limit: 1000 });
+  assert.equal(readLocalHomeFilter(junk).limit, 1000);
+  writeLocalHomeFilter(junk, defaultHomeFilter());
+  assert.equal(junk.map.size, 0);
 });
 
 test("header graph: newest first within the budget, links among the kept nodes", () => {
@@ -108,11 +176,12 @@ test("progressive lists: counts and building as the sentinel comes into view", (
   assert.deepEqual(counts, [30, 60, 70]);
 });
 
-async function loadProfile({ profile, storage = new Map(), saved = [] }) {
+async function loadProfile({ profile, storage = new Map(), saved = [], S = {} }) {
   const context = vm.createContext({
     localStorage: {
       getItem: (k) => (storage.has(k) ? storage.get(k) : null),
       setItem: (k, v) => storage.set(k, String(v)), removeItem: (k) => storage.delete(k),
+      key: (i) => [...storage.keys()][i] ?? null, get length() { return storage.size; },
     },
     location: { search: "" }, window: { addEventListener() {}, matchMedia: () => null, dispatchEvent() {} },
     CustomEvent: class {}, setTimeout, clearTimeout, URLSearchParams,
@@ -121,17 +190,17 @@ async function loadProfile({ profile, storage = new Map(), saved = [] }) {
   const module = new vm.SourceTextModule(await read("js/profile.js"), { context });
   await module.link(async (specifier, parent) => {
     const source = await read(`js/${specifier.slice(2)}`);
-    if (specifier === "./home-filter-model.js") {
+    if (specifier === "./home-filter-model.js" || specifier === "./synced-switches.js") {
       const real = new vm.SourceTextModule(source, { context: parent.context });
       await real.link(() => { throw new Error("no imports"); });
       return real;
     }
     const names = [...new Set([...source.matchAll(/export (?:async )?(?:function\*?|class|const|let) (\w+)/g)].map((m) => m[1]))];
     if (specifier === "./api.js") {
-      const api = { me: async () => ({ profile: null }), updateMe: async (body) => { saved.push(body); return { profile: { ...profile, prefs: { home_filter: body.prefs.home_filter } } }; } };
+      const api = { me: async () => ({ profile: null }), updateMe: async (body) => { saved.push(body); return { profile: { ...profile, prefs: { ...body.prefs } } }; } };
       return new vm.SyntheticModule(names, stub(names, { api }), { context: parent.context });
     }
-    if (specifier === "./state.js") return new vm.SyntheticModule(names, stub(names, { S: {} }), { context: parent.context });
+    if (specifier === "./state.js") return new vm.SyntheticModule(names, stub(names, { S }), { context: parent.context });
     return new vm.SyntheticModule(names, stub(names), { context: parent.context });
   });
   await module.evaluate();
@@ -140,7 +209,7 @@ async function loadProfile({ profile, storage = new Map(), saved = [] }) {
 
 const plain = (value) => JSON.parse(JSON.stringify(value));
 
-test("the filter is saved on the account per project; a read-only device keeps it in this browser", async () => {
+test("one filter on the account for every project; a read-only device keeps it in this browser", async () => {
   const saved = [];
   const profile = { prefs: {}, permissions: { read_only: false } };
   const account = await loadProfile({ profile, saved });
@@ -148,23 +217,69 @@ test("the filter is saved on the account per project; a read-only device keeps i
   assert.deepEqual(plain(account.homeFilterFor("prj_a")), defaultHomeFilter());
   const next = await account.saveHomeFilter("prj_a", { limit: 200, types: ["task"] });
   assert.equal(next.limit, 200);
-  assert.deepEqual(plain(saved.at(-1)), { prefs: { home_filter: { prj_a: { limit: 200, types: ["task"], statuses: [], days: 0 } } } });
+  assert.deepEqual(plain(saved.at(-1)), { prefs: { home_filter: { limit: 200, types: ["task"], statuses: [], days: 0 } } });
   assert.equal(account.homeFilterFor("prj_a").limit, 200);
+  assert.equal(account.homeFilterFor("prj_other").limit, 200, "the same in every project");
   // The server reads the account copy: no query parameters needed.
   assert.deepEqual(plain(account.homeFilterQuery("prj_a")), {});
   // Back to the default: stored as null.
   await account.saveHomeFilter("prj_a", defaultHomeFilter());
-  assert.deepEqual(plain(saved.at(-1)), { prefs: { home_filter: { prj_a: null } } });
+  assert.deepEqual(plain(saved.at(-1)), { prefs: { home_filter: null } });
 
-  const storage = new Map();
+  const storage = new Map([["ark.homeFilter:prj_c", JSON.stringify({ limit: 2000 })]]);
   const device = await loadProfile({ profile: null, storage, saved: [] });
   device.initProfilePrefs({ prefs: {}, permissions: { read_only: true } });
+  // The old per-project copy is read for any project and converted.
+  assert.equal(device.homeFilterFor("prj_b").limit, 2000);
+  assert.equal(storage.has("ark.homeFilter:prj_c"), false);
   await device.saveHomeFilter("prj_b", { limit: 1000, days: 7 });
-  assert.equal(JSON.parse(storage.get("ark.homeFilter:prj_b")).limit, 1000);
+  assert.equal(JSON.parse(storage.get("ark.homeFilter")).limit, 1000);
   assert.equal(device.homeFilterFor("prj_b").days, 7);
+  assert.equal(device.homeFilterFor("prj_c").days, 7);
   assert.deepEqual(plain(device.homeFilterQuery("prj_b")), { graph_limit: 1000, graph_types: "", graph_statuses: "", graph_days: 7 });
   await device.saveHomeFilter("prj_b", defaultHomeFilter());
-  assert.equal(storage.has("ark.homeFilter:prj_b"), false);
+  assert.equal(storage.has("ark.homeFilter"), false);
+});
+
+test("sign-in converts the account's per-project map once, keeping the open project's entry", async () => {
+  const saved = [];
+  const profile = { prefs: { home_filter: {
+    prj_a: { limit: 200, types: ["task"], statuses: [], days: 0 },
+    prj_open: { limit: 1000, types: [], statuses: ["review"], days: 30 },
+  } }, permissions: { read_only: false } };
+  const account = await loadProfile({ profile, saved, S: { project: { id: "prj_open" }, session: { user: "ann" } } });
+  account.initProfilePrefs(profile);
+  // Until the save lands the old map is read with the open project's entry.
+  assert.equal(account.homeFilterFor("prj_open").limit, 1000);
+  await new Promise((resolve) => setTimeout(resolve, 450));
+  const sent = saved.find((body) => Object.hasOwn(body.prefs, "home_filter"));
+  assert.deepEqual(plain(sent.prefs.home_filter), { limit: 1000, types: [], statuses: ["review"], days: 30 });
+  assert.equal(account.homeFilterFor("prj_a").limit, 1000, "now one filter everywhere");
+});
+
+test("sign-in moves this browser's editor and experiment switches to the account once", async () => {
+  const saved = [];
+  const storage = new Map([["ark.editor.viewFirst", "0"], ["ark.exp.agentMessages", "0"]]);
+  const profile = { prefs: {}, permissions: { read_only: false } };
+  const account = await loadProfile({ profile, saved, storage, S: { session: { user: "ann" } } });
+  account.initProfilePrefs(profile);
+  await new Promise((resolve) => setTimeout(resolve, 450));
+  const { editor, experiments } = plain(saved.at(-1).prefs); // (shortcuts and guidance are stubs here)
+  assert.deepEqual({ editor, experiments }, { editor: { view_first: false }, experiments: { agent_messages: false } });
+  // An account that has them wins over this browser.
+  const other = new Map([["ark.editor.viewFirst", "0"], ["ark.editor.autoReveal", "0"]]);
+  const saved2 = [];
+  const second = await loadProfile({ profile, saved: saved2, storage: other, S: { session: { user: "ann" } } });
+  second.initProfilePrefs({ prefs: { editor: { auto_reveal: true }, experiments: {} }, permissions: { read_only: false } });
+  assert.equal(other.has("ark.editor.viewFirst"), false, "missing on the account: back to the default");
+  assert.equal(other.get("ark.editor.autoReveal"), "1");
+  await new Promise((resolve) => setTimeout(resolve, 450));
+  assert.equal(saved2.some((body) => body.prefs.editor || body.prefs.experiments), false, "nothing uploaded");
+  // Without an account that can save, this browser keeps its own.
+  const local = new Map([["ark.editor.viewFirst", "0"]]);
+  const device = await loadProfile({ profile: null, storage: local, saved: [] });
+  device.initProfilePrefs({ prefs: { editor: { view_first: true } }, permissions: { read_only: true } });
+  assert.equal(local.get("ark.editor.viewFirst"), "0");
 });
 
 test("Home and Review stay fast on large projects (source checks)", async () => {
@@ -194,8 +309,9 @@ test("Home and Review stay fast on large projects (source checks)", async () => 
   assert.match(app, /api\.overview\(opts, homeFilterQuery\(S\.project\?\.id\)\)/);
   const local = await read("js/local-graph-view.js");
   assert.match(local, /if \(wantsCenter\(\)\) \{\s*try \{ await ensureSnapshot\(\); \}/);
-  // Settings › Display has the same control.
-  assert.match(await read("js/views/settings.js"), /display: \[appearancePanel\(\), \.\.\.\(ctx\.S\.project\?\.id \? \[homeFilterPanel\(ctx\)\] : \[\]\)[,\]]/);
+  // Settings › Display has the same control (one filter for every project).
+  assert.match(await read("js/views/settings.js"), /homeFilterPanel\(ctx\)/);
+  assert.doesNotMatch(await read("js/home-filter-ui.js"), /home\.filter\.project/);
 });
 
 test("Home filter strings exist in both languages", async () => {

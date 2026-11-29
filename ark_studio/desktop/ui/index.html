@@ -99,12 +99,17 @@
         <input id="close-to-tray" type="checkbox">
         <span data-i18n="settings.close_to_tray">Keep running in the tray when the window is closed</span>
       </label>
-      <label id="webkit-software-row" class="check hidden">
-        <input id="webkit-software" type="checkbox">
-        <span data-i18n="settings.webkit_software">Turn off hardware acceleration (Linux)</span>
-      </label>
-      <small id="webkit-hint" class="hint hidden" data-i18n="settings.webkit_software_hint">Only if windows stay blank or flicker: graphs then draw on the CPU and run slower.</small>
-      <p id="webkit-note" class="hint hidden"></p>
+      <div id="webkit-accel-row" class="field hidden">
+        <span id="webkit-accel-title" data-i18n="settings.webkit_accel">Hardware acceleration</span>
+        <div class="choices" role="radiogroup" aria-labelledby="webkit-accel-title">
+          <label class="check"><input type="radio" name="webkit-accel" value="auto"><span data-i18n="settings.webkit_auto">Automatic</span></label>
+          <label class="check"><input type="radio" name="webkit-accel" value="on"><span data-i18n="settings.webkit_on">On</span></label>
+          <label class="check"><input type="radio" name="webkit-accel" value="off"><span data-i18n="settings.webkit_off">Off</span></label>
+        </div>
+        <small id="webkit-hint" class="hint" data-i18n="settings.webkit_hint">Automatic uses the GPU, a compatible mode with NVIDIA drivers, and the CPU in virtual machines or without a usable GPU driver; if the window stops drawing, ARK Studio restarts once without acceleration. Off: graphs draw on the CPU and run slower.</small>
+        <p id="webkit-note" class="hint hidden"></p>
+        <div class="row"><button type="button" id="webkit-restart" class="btn hidden" data-i18n="proxy.restart">Restart ARK Studio</button></div>
+      </div>
     </section>
 
     <section id="sec-proxy" class="card" aria-labelledby="proxy-title">

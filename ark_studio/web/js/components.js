@@ -10,7 +10,7 @@ import { tagTree } from "./tag-tree.js";
 import { applyToggle, buildTagTree, subtreePaths, treePaths } from "./tag-tree-model.js";
 import { assigneeChip, assigneeFilterSection } from "./assignee.js";
 import { renderArkImportRail } from "./import-ark.js";
-import { isArkSource } from "./import-ark-model.js";
+import { isArkSource, rememberInfoHubPath } from "./import-ark-model.js";
 import { displayName } from "./users.js";
 import { withDesktopGroups, newProjectLocation } from "./desktop-hub.js";
 import { liveProjectPicker } from "./project-picker.js";
@@ -644,50 +644,26 @@ export async function openAssistant(ctx) {
         body.appendChild(h("div", { class: "notice" }, icon("alert"), h("div", null, err.message)));
       }
     } else {
-      body.appendChild(h("div", { class: "loading" }, h("span", { class: "spinner" }), t("action.loading")));
-      try {
-        const { token } = await api.agentToken();
-        clear(body);
-        const input = h("input", { class: "input", type: "password", value: token, readonly: true, style: { fontFamily: "var(--mono)", fontSize: "10px" } });
-        let shown = false;
-        const toggle = h("button", {
-          class: "btn sm ghost", onclick: () => {
-            shown = !shown;
-            input.type = shown ? "text" : "password";
-            toggle.textContent = shown ? t("assistant.hide") : t("assistant.reveal");
-          },
-        }, t("assistant.reveal"));
-        const endpoints = [
-          "GET  /api/agent/v1/context",
-          "GET  /api/agent/v1/units?type=task&status=active",
-          "POST /api/agent/v1/units",
-          "PATCH /api/agent/v1/units/{id}",
-          "POST /api/agent/v1/links",
-        ].join("\n");
-        body.append(
-          h("div", { style: { fontSize: "11.5px", color: "var(--sub)", lineHeight: "1.55", marginBottom: "12px" } }, t("assistant.api_hint")),
-          h("div", { class: "settings-note" }, icon("info", "sm"), h("div", null, t("assistant.api_personal_hint"))),
-          h("div", { class: "field" }, h("label", null, t("assistant.token_legacy")),
-            h("div", { class: "token-row" }, input, toggle)),
-          h("div", { class: "field" }, h("label", null, t("assistant.endpoints")),
-            h("pre", { class: "code-box" }, endpoints),
-            h("div", { class: "row", style: { marginTop: "7px" } },
-              h("button", {
-                class: "btn sm", onclick: async () => {
-                  await copyText(token); ctx.toast(t("toast.copied"), "ok");
-                },
-              }, t("assistant.copy")),
-              h("button", {
-                class: "btn sm ghost", onclick: async () => {
-                  const curl = `curl -H "Authorization: Bearer ${token}" http://127.0.0.1:8890/api/agent/v1/context`;
-                  await copyText(curl); ctx.toast(t("toast.copied"), "ok");
-                },
-              }, "cURL"))));
-      } catch (err) {
-        clear(body);
-        body.appendChild(h("div", { class: "notice" }, icon("alert"), h("div", null, err.message)));
-        body.appendChild(h("div", { class: "settings-note" }, icon("info", "sm"), h("div", null, t("assistant.api_personal_hint"))));
-      }
+      // Agents authenticate with a personal token (Settings › Personal › Access tokens).
+      const endpoints = [
+        "GET  /api/agent/v1/context",
+        "GET  /api/agent/v1/units?type=task&status=active",
+        "POST /api/agent/v1/units",
+        "PATCH /api/agent/v1/units/{id}",
+        "POST /api/agent/v1/links",
+      ].join("\n");
+      const openTokens = () => {
+        closeAssistant();
+        if (ctx.openSettingsAt) { ctx.openSettingsAt("agentAccess"); return; }
+        try { localStorage.setItem("ark.settingsTab", "agentAccess"); } catch { /* storage unavailable */ }
+        ctx.navigate?.("settings");
+      };
+      body.append(
+        h("div", { style: { fontSize: "11.5px", color: "var(--sub)", lineHeight: "1.55", marginBottom: "12px" } }, t("assistant.api_hint")),
+        h("div", { class: "row", style: { marginBottom: "12px" } },
+          h("button", { class: "btn sm", onclick: openTokens }, icon("key", "sm"), t("assistant.open_tokens"))),
+        h("div", { class: "field" }, h("label", null, t("assistant.endpoints")),
+          h("pre", { class: "code-box" }, endpoints)));
     }
   };
   show("insights");
@@ -1280,6 +1256,34 @@ function railTabs(state, ctx) {
     !isArkSource(state.importSource) && count != null ? h("span", { class: "n" }, count) : null));
 }
 
+// The InfoHub dataset path: a path the server opens (this computer when ARK
+// runs locally).  Kept in this browser (ark.infoHubPath); empty = auto-detect.
+function infoHubPathField(ctx, pathInUse) {
+  const state = ctx.S;
+  const input = h("input", {
+    class: "filter-input ih-path-input", value: state.infoHubPath || "", spellcheck: "false",
+    placeholder: t("filters.infohub.path_auto"), "data-infohub-path": "",
+    "aria-label": t(state.session?.local ? "filters.infohub.path_local" : "filters.infohub.path_server"),
+  });
+  const apply = (value) => {
+    const path = rememberInfoHubPath(globalThis.localStorage, value);
+    if (path === (state.infoHubPath || "") && state.infoHubData) return;
+    state.infoHubPath = path;
+    state.infoHubData = null;
+    ctx.refresh();
+  };
+  input.addEventListener("keydown", (event) => { if (event.key === "Enter") apply(input.value); });
+  return h("div", { class: "rail-section ih-path-field" },
+    h("label", { class: "rail-label" }, t(state.session?.local ? "filters.infohub.path_local" : "filters.infohub.path_server")),
+    h("div", { class: "ih-path-row" }, input,
+      h("button", { class: "btn sm", type: "button", onclick: () => apply(input.value) }, t("filters.infohub.path_apply")),
+      state.infoHubPath ? h("button", {
+        class: "btn sm ghost", type: "button", title: t("filters.infohub.path_auto"),
+        onclick: () => { input.value = ""; apply(""); },
+      }, t("filters.infohub.path_reset")) : null),
+    pathInUse);
+}
+
 function renderInfoHubRail(host, ctx) {
   const state = ctx.S;
   const filters = state.infoHubFilters || (state.infoHubFilters = {
@@ -1312,6 +1316,8 @@ function renderInfoHubRail(host, ctx) {
       }, icon("x"))));
   host.appendChild(head);
   host.appendChild(h("div", { class: "ih-hint" }, t("ideas.infohub_hint")));
+  const pathInUse = h("div", { class: "ih-path-in-use" }, data?.path ? t("filters.infohub.path_in_use", { path: data.path }) : "");
+  host.appendChild(infoHubPathField(ctx, pathInUse));
 
   const search = h("input", {
     class: "filter-input", value: filters.q, placeholder: t("filters.keyword"),
@@ -1444,8 +1450,8 @@ function renderInfoHubRail(host, ctx) {
         days: filters.days, mine: filters.mine ? 1 : 0, roots: filters.roots ? 1 : 0,
         order: filters.order, limit: 1,
       });
-      state.infoHubPath = state.infoHubData.path;
       data = state.infoHubData;
+      pathInUse.textContent = data.path ? t("filters.infohub.path_in_use", { path: data.path }) : "";
       if (data.max_days) {
         state.infoHubMaxDays = data.max_days;
         daysRange.max = String(data.max_days);
@@ -1519,7 +1525,7 @@ export function unitCard(unit, ctx, { selected = false, onTag = null, showAction
     showActions ? h("div", { class: "card-actions" },
       h("button", { class: "btn sm", onclick: (e) => { e.stopPropagation(); ctx.openUnit(unit.uid || unit.id); } }, t("action.open")),
       h("button", { class: "btn sm ghost", onclick: (e) => { e.stopPropagation(); ctx.openLink(unit); } }, icon("link", "sm"), t("action.connect")),
-      canRunWithAgent(unit) ? h("button", { class: "btn sm ghost", onclick: (e) => { e.stopPropagation(); (ctx.dispatchTaskSession ? ctx.dispatchTaskSession(unit) : openDispatchModal(ctx, unit)); } }, t("tasks.dispatch")) : null) : null);
+      canRunWithAgent(unit) ? h("button", { class: "btn sm ghost", "data-run-with-agent": "", "aria-haspopup": "menu", onclick: (e) => { e.stopPropagation(); (ctx.dispatchTaskSession ? ctx.dispatchTaskSession(unit, e.currentTarget) : openDispatchModal(ctx, unit)); } }, t("tasks.dispatch")) : null) : null);
   return card;
 }
 

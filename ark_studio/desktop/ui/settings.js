@@ -335,16 +335,30 @@ async function saveProxy(event) {
   }
 }
 
-// Settings › Window: hardware acceleration switch (Linux / WebKitGTK only).
+// Settings › Window: hardware acceleration, Automatic / On / Off (Linux / WebKitGTK only).
+function webkitNote(w) {
+  if (w.envForced) return t("settings.webkit_env_forced");
+  const special = { watchdog: "settings.webkit_now_watchdog", vm: "settings.webkit_now_vm", softgl: "settings.webkit_now_softgl" };
+  const now = special[w.reason] || `settings.webkit_now_${w.accel || "hardware"}`;
+  const parts = [t(now)];
+  if (w.restartNeeded) parts.push(t("settings.webkit_restart"));
+  if (w.slowEnv?.length) parts.push(t("settings.webkit_slow_env", { names: w.slowEnv.join(", ") }));
+  return parts.join(" ");
+}
+
 function renderWebkit() {
   const w = state.webkit || {};
-  for (const id of ["webkit-software-row", "webkit-hint"]) $(id).classList.toggle("hidden", !w.supported);
-  $("webkit-software").checked = !!state.settings.webkitSoftware;
-  $("webkit-software").disabled = !!w.envForced;
-  const note = !w.supported ? "" : w.envForced ? t("settings.webkit_env_forced")
-    : w.slowEnv?.length ? t("settings.webkit_slow_env", { names: w.slowEnv.join(", ") }) : "";
+  $("webkit-accel-row").classList.toggle("hidden", !w.supported);
+  if (!w.supported) return;
+  const mode = state.settings.webkitAccel || "auto";
+  for (const input of document.querySelectorAll('input[name="webkit-accel"]')) {
+    input.checked = input.value === (w.envForced ? w.mode : mode);
+    input.disabled = !!w.envForced;
+  }
+  const note = webkitNote(w);
   $("webkit-note").textContent = note;
   $("webkit-note").classList.toggle("hidden", !note);
+  $("webkit-restart").classList.toggle("hidden", !w.restartNeeded);
 }
 
 async function init() {
@@ -390,8 +404,21 @@ async function init() {
   });
   $("use-default").addEventListener("click", () => { $("local-root").value = state.defaultRoot; });
   $("close-to-tray").addEventListener("change", (e) => invoke("save_settings", { patch: { closeToTray: e.target.checked } }));
-  $("webkit-software").addEventListener("change", async (e) => {
-    state.settings = await invoke("save_settings", { patch: { webkitSoftware: e.target.checked } });
+  for (const input of document.querySelectorAll('input[name="webkit-accel"]')) {
+    input.addEventListener("change", async (e) => {
+      if (!e.target.checked) return;
+      state.settings = await invoke("save_settings", { patch: { webkitAccel: e.target.value } });
+      state.webkit = (await invoke("get_state")).webkit;
+      renderWebkit();
+    });
+  }
+  $("webkit-restart").addEventListener("click", async () => {
+    $("webkit-restart").disabled = true;
+    try {
+      await invoke("restart_app");
+    } catch {
+      $("webkit-restart").disabled = false;
+    }
   });
   for (const id of ["show-log", "open-log"]) {
     $(id).addEventListener("click", () => invoke("open_log").catch((err) => showStatus("local", splitError(err).message, { error: true })));

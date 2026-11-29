@@ -1,17 +1,22 @@
 // Drafts: text typed into a reply, comment or review box stays when the box
 // is rebuilt (a refresh, another page, a reload). Kept in localStorage per
-// project and box; sent or older than two weeks, it is dropped.
+// account, project and box; sent or older than two weeks, it is dropped.
 
 const PREFIX = "ark.draft.";
 const MAX_AGE = 14 * 24 * 3600 * 1000;
 const MAX_ITEMS = 200;
 
-// The open project (app.js sets it once at start).
+// The open project and the signed-in account (app.js sets them once at
+// start).  Drafts of one account never show up for another account that
+// signs in or is switched to on the same browser.
 let currentProject = () => "";
+let currentOwner = () => "";
 export function draftProjectFrom(fn) { currentProject = fn; }
+export function draftOwnerFrom(fn) { currentOwner = fn; }
 
 function storageKey(key, project) {
-  return `${PREFIX}${project || currentProject() || "-"}:${key}`;
+  const owner = String(currentOwner() || "");
+  return `${PREFIX}${owner ? `@${encodeURIComponent(owner)}/` : ""}${project || currentProject() || "-"}:${key}`;
 }
 
 function read(full) {

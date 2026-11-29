@@ -40,6 +40,10 @@ var LOGIN_TEXT = {
     "signup.busy": "Creating account…",
     "signup.done": "Account created. Opening the project…",
     "signup.failed": "Could not create the account.",
+    "add.doc_title": "Add account · ARK Studio",
+    "add.title": "Add account",
+    "add.lead": "Sign in with another account. The accounts already signed in here stay signed in.",
+    "add.cancel": "Cancel",
   },
   zh: {
     "theme": "主题", "light": "浅色", "dark": "深色",
@@ -85,6 +89,10 @@ var LOGIN_TEXT = {
     "signup.busy": "正在创建账号…",
     "signup.done": "账号已创建，正在打开项目…",
     "signup.failed": "无法创建账号。",
+    "add.doc_title": "添加账号 · ARK Studio",
+    "add.title": "添加账号",
+    "add.lead": "使用另一个账号登录，已登录的账号会保持登录。",
+    "add.cancel": "取消",
   },
   // Messages rendered by the server (arkstudio/server.py, arkstudio/auth.py).
   server_zh: {
@@ -186,6 +194,25 @@ function loginDeviceId() {
       if (server[text]) node.textContent = (node.nodeType === 3 ? " " : "") + server[text];
     });
   }
+})();
+
+// Add account (the app's account menu): another account signs in while the
+// accounts already signed in on this browser stay signed in.
+(function () {
+  if (new URLSearchParams(window.location.search).get("add") !== "1") return;
+  document.title = loginText("add.doc_title");
+  var title = document.getElementById("login-title");
+  var lead = document.querySelector(".login-lead");
+  if (title) title.textContent = loginText("add.title");
+  if (lead) lead.textContent = loginText("add.lead");
+  var form = document.querySelector(".login-form");
+  var nextInput = document.getElementById("login-next");
+  if (!form) return;
+  var cancel = document.createElement("a");
+  cancel.className = "login-cancel";
+  cancel.href = (nextInput && nextInput.value) || "./";
+  cancel.textContent = loginText("add.cancel");
+  form.appendChild(cancel);
 })();
 
 (function () {

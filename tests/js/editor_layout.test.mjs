@@ -12,7 +12,12 @@ async function loadModule(name, linker) {
   return module;
 }
 
-const model = await loadModule("editor-model.js", () => { throw new Error("editor-model must stay dependency-free"); });
+const switches = await loadModule("synced-switches.js", () => { throw new Error("synced-switches must stay dependency-free"); });
+// editor-model may import only the (dependency-free) synced switches.
+const model = await loadModule("editor-model.js", (specifier) => {
+  if (specifier === "./synced-switches.js") return switches;
+  throw new Error(`editor-model must stay dependency-free (got ${specifier})`);
+});
 const layoutModule = await loadModule("editor-layout.js", (specifier) => {
   if (specifier === "./editor-model.js") return model;
   throw new Error(`editor-layout may only import editor-model (got ${specifier})`);

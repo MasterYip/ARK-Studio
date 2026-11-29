@@ -46,6 +46,7 @@ import {
   registerSurface, restoreLine, rememberLine, caretLine, caretLineOf, previewAnchors, textareaAnchors,
   syncScrollEnabled, setSyncScroll,
 } from "../scroll-sync.js";
+import { SYNCED_SWITCHES, switchOn, writeSwitch } from "../synced-switches.js";
 import { shellActive, viewHost, showView, isViewDisplayed, setStatusSegment, viewShown } from "../workbench.js";
 import { parseDiffRows, diffStat } from "../files-model.js";
 import { crumbSegments, dropdownRows, moveSelection, revealPlan } from "../breadcrumb-model.js";
@@ -64,7 +65,6 @@ import {
 } from "../editor-layout.js";
 
 const SIDE_KEY = "ark.editor.side";
-const AUTO_REVEAL_KEY = "ark.editor.autoReveal";
 const EMPTY_SET = new Set();
 const EMPTY_STATE = createState();
 const DRAG_TYPE = "text/x-ark-editor-tab";
@@ -2316,12 +2316,13 @@ function timelinePanel() { return (panels.timeline ||= createTimelinePanel(panel
 export function editorFold(id) { return runFold(id); }
 
 // ------------------------------------------------------- reveal in explorer
+// Follows the account (prefs.editor.auto_reveal; synced-switches.js).
 export function autoReveal() {
-  try { return localStorage.getItem(AUTO_REVEAL_KEY) !== "0"; } catch { return true; }
+  return switchOn(SYNCED_SWITCHES.editor.auto_reveal);
 }
 
 export function setAutoReveal(on) {
-  try { localStorage.setItem(AUTO_REVEAL_KEY, on ? "1" : "0"); } catch { /* storage unavailable */ }
+  writeSwitch("editor", "auto_reveal", on);
   if (on) {
     session.revealedKey = "";
     activeChanged();

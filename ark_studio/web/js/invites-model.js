@@ -81,3 +81,47 @@ export function canManageInvites(session, project) {
   if (project?.demo || project?.id === "ark-demo") return false;
   return session.project_permission === "admin";
 }
+
+const ROLE_RANK = { viewer: 0, member: 1, admin: 2, owner: 3 };
+const PERM_RANK = { read: 1, write: 2, admin: 3 };
+
+/** Whether a session is an organization admin or owner (everyone in local mode). */
+export function isOrgAdminSession(session) {
+  return Boolean(session?.local || session?.is_admin || session?.role === "owner" || session?.role === "admin");
+}
+
+/**
+ * Settings › Project › Members (D-0048): whether this session may change one
+ * user's grant on the project, and why not.  Organization admins and owners
+ * change every grant; a project admin who is not one changes others' grants
+ * up to their own permission, but never their own and never an organization
+ * admin's or owner's (the server checks the same, org/admin.go grantGuard).
+ * Returns { editable, reason } with reason "" | "self" | "org_admin".
+ */
+export function grantRowRules(session, username, orgRole) {
+  if (isOrgAdminSession(session)) return { editable: true, reason: "" };
+  if (String(username || "").toLowerCase() === String(session?.user || "").toLowerCase()) {
+    return { editable: false, reason: "self" };
+  }
+  if ((ROLE_RANK[orgRole] ?? -1) >= ROLE_RANK.admin) return { editable: false, reason: "org_admin" };
+  return { editable: true, reason: "" };
+}
+
+/** The permissions this session may grant on the project. */
+export function grantablePermissions(session) {
+  if (isOrgAdminSession(session)) return [...INVITE_PERMISSIONS];
+  const own = PERM_RANK[session?.project_permission] || 0;
+  return INVITE_PERMISSIONS.filter((perm) => PERM_RANK[perm] <= own);
+}
+
+/**
+ * Who can still be given a direct grant: organization members without one,
+ * minus those this session may not change (itself, org admins for a project
+ * admin).  `members` are org users ({username, role, disabled}).
+ */
+export function grantCandidates(session, members, grants) {
+  const granted = new Set((grants || []).map((grant) => String(grant.username || "").toLowerCase()));
+  return (members || []).filter((member) => !member.disabled
+    && !granted.has(String(member.username || "").toLowerCase())
+    && grantRowRules(session, member.username, member.role).editable);
+}

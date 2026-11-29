@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"arkstudio/go/internal/compat/pyjson"
 	"arkstudio/go/internal/platform/clock"
 	"arkstudio/go/internal/sessions"
 )
@@ -274,5 +275,42 @@ func TestSessionNoticesWaiting(t *testing.T) {
 	mustOK(t, gpuCall(t, app, "POST", sessionNoticesPath, map[string]any{"seen": []any{"s_ownerwait1"}}, h), "seen")
 	if got := read(); got["waiting"] != float64(0) {
 		t.Fatalf("after seen: %v", got)
+	}
+}
+
+// Settings › Personal › Session alerts load and save for an account that
+// has no project yet; the list is empty.
+func TestSessionNoticesWithoutProject(t *testing.T) {
+	app, _ := authDesktopApp(t)
+	ctx := context.Background()
+	if _, err := app.Org.CreateUser(ctx, "owner", pyjson.NewObject("username", "nia",
+		"password", desktopPassword, "role", "member")); err != nil {
+		t.Fatal(err)
+	}
+	h := sessionCookie(app, "nia")
+	r := gpuCall(t, app, "GET", sessionNoticesPath, nil, h)
+	if r.code != 200 {
+		t.Fatalf("no project: %d %s", r.code, r.raw)
+	}
+	var out noticesReply
+	if err := json.Unmarshal([]byte(r.raw), &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Items) != 0 || !out.Prefs["done"] {
+		t.Fatalf("no project: %+v", out)
+	}
+	r = gpuCall(t, app, "POST", sessionNoticesPath, map[string]any{"prefs": map[string]any{"waiting": false}}, h)
+	if r.code != 200 {
+		t.Fatalf("save without project: %d %s", r.code, r.raw)
+	}
+	if err := json.Unmarshal([]byte(r.raw), &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Prefs["waiting"] || !out.Prefs["done"] {
+		t.Fatalf("saved: %+v", out.Prefs)
+	}
+	// Signed out: still refused.
+	if r := gpuCall(t, app, "GET", sessionNoticesPath, nil, nil); r.code == 200 {
+		t.Fatalf("signed out: %s", r.raw)
 	}
 }

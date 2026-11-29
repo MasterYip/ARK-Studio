@@ -18,14 +18,6 @@ export function ensureLang(lang) {
   loadingLang[lang] ||= LOADERS[lang]().then((dict) => { DICTS[lang] = dict; return dict; });
   return loadingLang[lang];
 }
-// Initialize defaults without overwriting a choice made on the login page.
-try {
-  if (!localStorage.getItem("ark.prefsV2")) {
-    localStorage.setItem("ark.prefsV2", "1");
-    if (!localStorage.getItem("ark.lang")) localStorage.setItem("ark.lang", "en");
-    if (!localStorage.getItem("ark.theme")) localStorage.setItem("ark.theme", "light");
-  }
-} catch { /* storage can be unavailable */ }
 const queryLang = new URLSearchParams(location.search).get("lang");
 let LANG = queryLang === "en" || queryLang === "zh"
   ? queryLang

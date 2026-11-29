@@ -1,6 +1,6 @@
 // Experimental: send a message to your agent from ARK (T-0044).  Behind the
-// Settings > Advanced switch "Experimental: message agents" (this browser,
-// default off).  A message goes either to an agent that ARK started and that
+// Settings > Advanced switch "Experimental: message agents" (default on;
+// follows the account, synced-switches.js).  A message goes either to an agent that ARK started and that
 // is running now (the session's steer channel: stdin between turns, or the
 // next turn) or into ARK's message queue, which agents read through
 // GET /api/agent/v1/updates (`ark-server agent watch`) and answer there.
@@ -11,18 +11,19 @@ import { t } from "./i18n.js";
 import { api } from "./api.js";
 import { openModal, toast } from "./components.js";
 import {
-  AGENT_MESSAGES_KEY, MESSAGE_MAX, messagesEnabledIn, messageTargets, defaultTarget, sessionOf,
+  MESSAGE_MAX, messagesEnabledIn, messageTargets, defaultTarget, sessionOf,
   messageStatus, messageProblem, rowTarget, withPreset,
 } from "./agent-messages-model.js";
+import { writeSwitch } from "./synced-switches.js";
 
 export const AGENT_MESSAGES_CHANGED = "ark:agent-messages-changed";
 
 export function agentMessagesEnabled() {
-  try { return messagesEnabledIn(localStorage); } catch { return false; }
+  try { return messagesEnabledIn(localStorage); } catch { return true; }
 }
 
 export function setAgentMessagesEnabled(on) {
-  try { localStorage.setItem(AGENT_MESSAGES_KEY, on ? "1" : "0"); } catch { /* storage unavailable */ }
+  writeSwitch("experiments", "agent_messages", on);
   window.dispatchEvent(new CustomEvent(AGENT_MESSAGES_CHANGED, { detail: { on: Boolean(on) } }));
 }
 

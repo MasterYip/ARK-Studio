@@ -466,6 +466,19 @@ type reviewState struct {
 	prev      *sqlitedb.Row
 }
 
+// mediaFrom is the last media id that is not this round's submission: on a
+// first review every attachment came with the submission (an agent uploads
+// and opens the review in one go); after an earlier review, what was added
+// since it ended.
+func (st reviewState) mediaFrom() int64 { return roundMediaFrom(st.baseKind, st.baseMedia) }
+
+func roundMediaFrom(baseKind string, baseMedia int64) int64 {
+	if baseKind == "review" {
+		return baseMedia
+	}
+	return 0
+}
+
 func stateOf(row sqlitedb.Row, rounds []sqlitedb.Row, legacy [2]any) reviewState {
 	st := reviewState{since: row.Get("updated_at")}
 	var open *sqlitedb.Row
@@ -668,7 +681,7 @@ func (s *Store) enrichReviews(ctx context.Context, q sqlitedb.Querier, rows []sq
 			d := reviewDiff(st.baseBody, r.Str("body"))
 			newMedia := int64(0)
 			for _, m := range mediaIDs[id] {
-				if m > st.baseMedia {
+				if m > st.mediaFrom() {
 					newMedia++
 				}
 			}
@@ -676,7 +689,7 @@ func (s *Store) enrichReviews(ctx context.Context, q sqlitedb.Querier, rows []sq
 				Set("review_changes", pyjson.NewObject("added", d.added, "removed", d.removed, "media", newMedia))
 			for _, m := range item.Value("media").([]any) {
 				if o, ok := m.(*pyjson.Object); ok && o.Value("from") == nil {
-					if mid, ok := o.Value("id").(int64); ok && mid > st.baseMedia {
+					if mid, ok := o.Value("id").(int64); ok && mid > st.mediaFrom() {
 						o.Set("new", true)
 					}
 				}
@@ -771,7 +784,7 @@ func (s *Store) ReviewInfo(ctx context.Context, ref string) (*pyjson.Object, err
 			return nil
 		}
 		d := reviewDiff(st.baseBody, row.Str("body"))
-		mrows, err := sqlitedb.Query(ctx, q, "SELECT * FROM unit_media WHERE unit_id=? AND id>? ORDER BY id", id, st.baseMedia)
+		mrows, err := sqlitedb.Query(ctx, q, "SELECT * FROM unit_media WHERE unit_id=? AND id>? ORDER BY id", id, st.mediaFrom())
 		if err != nil {
 			return err
 		}

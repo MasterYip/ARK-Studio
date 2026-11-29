@@ -38,8 +38,30 @@ export function readGuidance(storage, key) {
   catch { return guidanceState(null); }
 }
 
+// A signed-in account keeps the progress in prefs.guidance ({status, step});
+// profile.js adopts it at sign-in (adoptGuidance) and saves every change
+// (onGuidanceChange).  This browser's storage stays the cache and the only
+// copy without an account.
+let syncHook = null;
+
+/** profile.js: `fn(state)` runs after every saved change. */
+export function onGuidanceChange(fn) { syncHook = typeof fn === "function" ? fn : null; }
+
 export function saveGuidance(storage, key, state) {
   const value = guidanceState(state);
   try { storage.setItem(key, JSON.stringify(value)); } catch { /* private browsing */ }
+  try { syncHook?.(value); } catch { /* saved locally either way */ }
   return value;
+}
+
+/** Write the account copy into this browser (no echo back). */
+export function adoptGuidance(storage, key, value) {
+  const state = guidanceState(value);
+  try { storage.setItem(key, JSON.stringify(state)); } catch { /* private browsing */ }
+  return state;
+}
+
+/** Whether this browser holds progress beyond a fresh start. */
+export function hasGuidanceProgress(storage, key) {
+  try { return storage.getItem(key) !== null && readGuidance(storage, key).status !== "new"; } catch { return false; }
 }

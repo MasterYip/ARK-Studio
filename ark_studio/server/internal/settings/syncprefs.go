@@ -1,0 +1,192 @@
+package settings
+
+import (
+	"regexp"
+	"strings"
+	"unicode/utf8"
+
+	"arkstudio/go/internal/compat/pyjson"
+)
+
+// Personal preferences that used to stay in one browser and now follow the
+// account (users.prefs_json):
+//
+//	prefs.shortcuts = {"actions": {name: keys}, "tags": {tag: keys}}
+//	  keyboard shortcuts that differ from the defaults (web/js/shortcuts.js)
+//	  and the tag shortcuts;
+//	prefs.guidance = {"status": "new"|"paused"|"dismissed"|"completed", "step": n}
+//	  the guided tour's progress (web/js/guidance-model.js);
+//	prefs.editor = {"view_first": bool, "auto_reveal": bool, "sync_scroll": bool}
+//	  how the Editor opens files, reveals them in the Explorer and syncs
+//	  source and preview scrolling (web/js/synced-switches.js);
+//	prefs.experiments = {"agent_messages": bool}
+//	  experimental features (agent_messages: on unless set to false).
+//
+// In editor and experiments only the switches a person set are stored; a
+// missing one has its default and a null member is dropped.
+// Each value replaces the stored one; null clears it.  An empty shortcuts
+// object is kept (it records "all defaults" so another browser's old copy
+// is not uploaded again).
+
+const (
+	maxShortcutActions = 100
+	maxShortcutTags    = 100
+	maxShortcutKeys    = 64
+	maxShortcutTagLen  = 100
+	maxShortcutsBytes  = 16 * 1024
+	maxGuidanceStep    = 50
+)
+
+var shortcutActionRe = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]{0,63}$`)
+
+// SyncPrefsError is an invalid synced preference value.
+type SyncPrefsError struct{ Message string }
+
+func (e SyncPrefsError) Error() string { return e.Message }
+
+func visibleText(s string, max int) bool {
+	if !utf8.ValidString(s) || utf8.RuneCountInString(s) > max {
+		return false
+	}
+	return !strings.ContainsFunc(s, func(r rune) bool { return r < 32 || r == 127 })
+}
+
+// ShortcutPrefs validates prefs.shortcuts and returns its stored form.
+func ShortcutPrefs(value any) (*pyjson.Object, error) {
+	bad := func(msg string) (*pyjson.Object, error) { return nil, SyncPrefsError{"shortcuts: " + msg} }
+	v, ok := value.(*pyjson.Object)
+	if !ok || !onlyKeys(v, "actions", "tags") {
+		return bad("must be an object with actions and tags")
+	}
+	out := pyjson.NewObject()
+	if raw := v.Value("actions"); raw != nil {
+		actions, ok := raw.(*pyjson.Object)
+		if !ok || actions.Len() > maxShortcutActions {
+			return bad("actions must be an object with at most 100 entries")
+		}
+		clean := pyjson.NewObject()
+		for _, name := range actions.Keys() {
+			keys, isStr := actions.Value(name).(string)
+			if !shortcutActionRe.MatchString(name) || !isStr || !visibleText(keys, maxShortcutKeys) {
+				return bad("invalid shortcut for " + name)
+			}
+			clean.Set(name, keys)
+		}
+		if clean.Len() > 0 {
+			out.Set("actions", clean)
+		}
+	}
+	if raw := v.Value("tags"); raw != nil {
+		tags, ok := raw.(*pyjson.Object)
+		if !ok || tags.Len() > maxShortcutTags {
+			return bad("tags must be an object with at most 100 entries")
+		}
+		clean := pyjson.NewObject()
+		for _, tag := range tags.Keys() {
+			keys, isStr := tags.Value(tag).(string)
+			name := strings.TrimSpace(tag)
+			if name == "" || !visibleText(name, maxShortcutTagLen) || !isStr || keys == "" || !visibleText(keys, maxShortcutKeys) {
+				return bad("invalid tag shortcut")
+			}
+			clean.Set(name, keys)
+		}
+		if clean.Len() > 0 {
+			out.Set("tags", clean)
+		}
+	}
+	if len(pyjson.Dumps(out)) > maxShortcutsBytes {
+		return bad("too large")
+	}
+	return out, nil
+}
+
+var guidanceStatuses = map[string]bool{"new": true, "paused": true, "dismissed": true, "completed": true}
+
+// GuidancePrefs validates prefs.guidance and returns its stored form.
+func GuidancePrefs(value any) (*pyjson.Object, error) {
+	v, ok := value.(*pyjson.Object)
+	if !ok || !onlyKeys(v, "status", "step") {
+		return nil, SyncPrefsError{"guidance must be an object with status and step"}
+	}
+	status, _ := v.Value("status").(string)
+	if !guidanceStatuses[status] {
+		return nil, SyncPrefsError{"guidance status must be new, paused, dismissed or completed"}
+	}
+	var step int64
+	switch n := v.Value("step").(type) {
+	case nil:
+	case int64:
+		step = n
+	case float64:
+		if n != float64(int64(n)) {
+			return nil, SyncPrefsError{"guidance step must be a whole number"}
+		}
+		step = int64(n)
+	default:
+		return nil, SyncPrefsError{"guidance step must be a whole number"}
+	}
+	if step < 0 || step > maxGuidanceStep {
+		return nil, SyncPrefsError{"guidance step is out of range"}
+	}
+	return pyjson.NewObject("status", status, "step", step), nil
+}
+
+// Switches of prefs.editor and prefs.experiments.
+var (
+	editorSwitches     = []string{"view_first", "auto_reveal", "sync_scroll"}
+	experimentSwitches = []string{"agent_messages"}
+)
+
+// switchPrefs validates an object of on/off switches: only the given names,
+// each true, false or null (dropped).  The fixed names keep it small.
+func switchPrefs(label string, names []string, value any) (*pyjson.Object, error) {
+	v, ok := value.(*pyjson.Object)
+	if !ok || !onlyKeys(v, names...) {
+		return nil, SyncPrefsError{label + " must be an object with " + strings.Join(names, ", ")}
+	}
+	out := pyjson.NewObject()
+	for _, name := range names {
+		switch x := v.Value(name).(type) {
+		case nil:
+		case bool:
+			out.Set(name, x)
+		default:
+			return nil, SyncPrefsError{label + " " + name + " must be true or false"}
+		}
+	}
+	return out, nil
+}
+
+// lenientSwitches is the read path: the valid switches of a stored object
+// (nil when it is not an object).
+func lenientSwitches(names []string, value any) *pyjson.Object {
+	v, ok := value.(*pyjson.Object)
+	if !ok {
+		return nil
+	}
+	out := pyjson.NewObject()
+	for _, name := range names {
+		if b, isBool := v.Value(name).(bool); isBool {
+			out.Set(name, b)
+		}
+	}
+	return out
+}
+
+// EditorPrefs validates prefs.editor and returns its stored form.
+func EditorPrefs(value any) (*pyjson.Object, error) {
+	return switchPrefs("editor", editorSwitches, value)
+}
+
+// ExperimentPrefs validates prefs.experiments and returns its stored form.
+func ExperimentPrefs(value any) (*pyjson.Object, error) {
+	return switchPrefs("experiments", experimentSwitches, value)
+}
+
+// EditorPrefsLenient cleans a stored prefs.editor (nil when absent).
+func EditorPrefsLenient(value any) *pyjson.Object { return lenientSwitches(editorSwitches, value) }
+
+// ExperimentPrefsLenient cleans a stored prefs.experiments (nil when absent).
+func ExperimentPrefsLenient(value any) *pyjson.Object {
+	return lenientSwitches(experimentSwitches, value)
+}

@@ -38,6 +38,8 @@ html[data-theme="dark"] .login-card { box-shadow: 0 12px 48px #0003; }
 .login-submit:disabled { cursor: progress; opacity: .65; }
 .login-submit-busy, .login-submit.is-busy .login-submit-label { display: none; }
 .login-submit.is-busy .login-submit-busy { display: inline; }
+.login-cancel { justify-self: center; color: var(--entry-mute); font-size: 0.75rem; text-decoration: none; }
+.login-cancel:hover, .login-cancel:focus-visible { color: var(--entry-ink); text-decoration: underline; }
 .login-transport { margin: 22px 0 0; padding-top: 16px; border-top: 1px solid var(--entry-line); color: var(--entry-mute); font-size: 0.6875rem; line-height: 1.6; overflow-wrap: anywhere; }
 .login-foot { color: var(--entry-mute); font-size: 0.75rem; margin: 0; text-align: center; }
 .login-error, .login-pairing { border: 1px solid var(--entry-line); border-radius: 5px; margin: 0 0 18px; padding: 10px 12px; font-size: 0.8125rem; overflow-wrap: anywhere; }

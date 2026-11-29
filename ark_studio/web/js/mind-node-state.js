@@ -9,12 +9,10 @@
 // only ("ark.mindWidths", "ark.mindPinnedImages", shared by every project).
 // They move lazily: when a project's Mind graph shows a node whose uid is in
 // the old maps, that entry is adopted into the project and removed from the
-// old map.  "ark.mindImageSizes" and "ark.mindPinnedMedia" were no longer
-// written by anything and are dropped.
+// old map.
 
 export const LEGACY_WIDTHS_KEY = "ark.mindWidths";
 export const LEGACY_PINNED_KEY = "ark.mindPinnedImages";
-export const RETIRED_KEYS = ["ark.mindImageSizes", "ark.mindPinnedMedia"];
 export const LOCAL_LAYOUT_KEY = "ark.mindLayout.v1";
 export const MIND_LAYOUT_NODE_LIMIT = 500;
 
@@ -118,10 +116,7 @@ export function createMindNodeStore({ projectId, loadEntry, saveEntry, storage =
     pinned: parse(storage?.getItem(LEGACY_PINNED_KEY), {}),
   });
   let legacy = null;
-  try {
-    for (const key of RETIRED_KEYS) storage?.removeItem(key);
-    legacy = legacyRead();
-  } catch { legacy = { widths: {}, pinned: {} }; }
+  try { legacy = legacyRead(); } catch { legacy = { widths: {}, pinned: {} }; }
   const writeLegacy = () => {
     try {
       for (const [key, map] of [[LEGACY_WIDTHS_KEY, legacy.widths], [LEGACY_PINNED_KEY, legacy.pinned]]) {

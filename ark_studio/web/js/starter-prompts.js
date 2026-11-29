@@ -58,8 +58,8 @@ export const START_SHARED = {
   ],
   noToken: [
     {
-      en: "Agent token: send it as \"Authorization: Bearer <token>\" to every /api/agent/v1/... call, together with \"X-ARK-Project: {{project_id}}\". Ask me for a personal agent token (ARK → Settings → Personal → Agent access); it acts as me. If you run on the same machine as ARK, the legacy server token in the .agent-token file of ARK's projects folder also works. Never write the token into files, units or reports.",
-      zh: "智能体令牌：每次调用 /api/agent/v1/... 时以 \"Authorization: Bearer <token>\" 发送，并同时发送 \"X-ARK-Project: {{project_id}}\"。向我索取个人智能体令牌（ARK → 设置 → 个人 → 智能体访问令牌）；它以我的身份操作。如果你和 ARK 运行在同一台机器上，ARK 项目目录中 .agent-token 文件里的旧版服务器令牌也可以用。绝不要把令牌写进文件、节点或报告。",
+      en: "Agent token: send it as \"Authorization: Bearer <token>\" to every /api/agent/v1/... call, together with \"X-ARK-Project: {{project_id}}\". Ask me for a personal agent token (ARK → Settings → Personal → Access tokens); it acts as me. Use only that personal token; don't look for any other ARK token on this machine. Never write the token into files, units or reports.",
+      zh: "智能体令牌：每次调用 /api/agent/v1/... 时以 \"Authorization: Bearer <token>\" 发送，并同时发送 \"X-ARK-Project: {{project_id}}\"。向我索取个人智能体令牌（ARK → 设置 → 个人 → 访问令牌）；它以我的身份操作。只使用这个个人令牌；不要在这台机器上寻找其他 ARK 令牌。绝不要把令牌写进文件、节点或报告。",
     },
   ],
   docs: [

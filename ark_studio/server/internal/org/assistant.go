@@ -23,6 +23,7 @@ import (
 	"arkstudio/go/internal/compat/pyjson"
 	"arkstudio/go/internal/compat/pytext"
 	"arkstudio/go/internal/rnd"
+	"arkstudio/go/internal/settings"
 )
 
 const secretPrefix = "ark1"
@@ -293,7 +294,8 @@ func KeyHint(key string) string {
 
 // ResolveAssistant is OrgManager.resolve_assistant(project_summary, username):
 // personal override > project > global/env > built-in default, with
-// per-field source labels.
+// per-field source labels; the timeout comes only from global/env or the
+// default (D-0055).
 func (m *Manager) ResolveAssistant(ctx context.Context, summary *pyjson.Object, username string, global *pyjson.Object) (*pyjson.Object, error) {
 	projectAssistant := pyjson.NewObject()
 	if summary != nil {
@@ -321,6 +323,13 @@ func (m *Manager) ResolveAssistant(ctx context.Context, summary *pyjson.Object, 
 	}
 	for _, key := range fields {
 		switch {
+		case key == "timeout":
+			// D-0055: the timeout is a server setting only; a timeout
+			// left in older personal or project data is ignored.
+			if !emptyish(global.Value(key)) {
+				values[key] = global.Value(key)
+				sources.Set(key, "global")
+			}
 		case !emptyish(personal.Value(key)):
 			values[key] = personal.Value(key)
 			sources.Set(key, "personal")
@@ -355,4 +364,75 @@ func (m *Manager) ResolveAssistant(ctx context.Context, summary *pyjson.Object, 
 	out.Set("key_hint", KeyHint(apiKey))
 	out.Set("personal_config_required", !configured && !pyjson.Truthy(out.Value("personal_configured")))
 	return out, nil
+}
+
+// Why a project has no usable Assistant key (ResolveProjectAssistant).
+const (
+	ProjectKeyReady      = ""
+	ProjectKeyNoEnv      = "no_env"      // the project names no key variable
+	ProjectKeyNotAllowed = "not_allowed" // the variable is not on the allowlist
+	ProjectKeyUnset      = "unset"       // the variable is empty on the server
+)
+
+// ResolveProjectAssistant is the Assistant configuration of a project
+// without anyone's personal layer (scheduled tasks, D-0049): base_url, model
+// and effort come from the project, then the global settings, then the
+// defaults, the timeout from the global settings or the default; the key comes only from the project's api_key_env, which must
+// be allowlisted and set in the server environment.  reason is
+// ProjectKeyReady when the key is there.
+func ResolveProjectAssistant(summary *pyjson.Object, global *pyjson.Object) (*pyjson.Object, string) {
+	projectAssistant := pyjson.NewObject()
+	if summary != nil {
+		if s, ok := summary.Value("settings").(*pyjson.Object); ok && s.Len() > 0 {
+			if a, ok := s.Value("assistant").(*pyjson.Object); ok {
+				projectAssistant = a
+			}
+		}
+	}
+	if global == nil {
+		global = pyjson.NewObject()
+	}
+	fields := []string{"base_url", "model", "reasoning_effort", "timeout"}
+	values := map[string]any{"base_url": assistcfg.DefaultBaseURL, "model": assistcfg.DefaultModel,
+		"reasoning_effort": assistcfg.DefaultReasoningEffort, "timeout": assistcfg.DefaultTimeout}
+	sources := pyjson.NewObject()
+	for _, key := range fields {
+		sources.Set(key, "default")
+		switch {
+		case key == "timeout": // D-0055: server setting only
+			if !emptyish(global.Value(key)) {
+				values[key] = global.Value(key)
+				sources.Set(key, "global")
+			}
+		case !emptyish(projectAssistant.Value(key)):
+			values[key] = projectAssistant.Value(key)
+			sources.Set(key, "project")
+		case !emptyish(global.Value(key)):
+			values[key] = global.Value(key)
+			sources.Set(key, "global")
+		}
+	}
+	keyName := pytext.Strip(anyAsStr(projectAssistant.Value("api_key_env")))
+	apiKey, reason := "", ProjectKeyReady
+	switch {
+	case keyName == "":
+		reason = ProjectKeyNoEnv
+	case !settings.AssistantKeyEnvAllowed(keyName):
+		reason = ProjectKeyNotAllowed
+	default:
+		if apiKey = pytext.Strip(os.Getenv(keyName)); apiKey == "" {
+			reason = ProjectKeyUnset
+		}
+	}
+	keySource := "none"
+	if apiKey != "" {
+		keySource = "project"
+	}
+	sources.Set("api_key", keySource)
+	out := pyjson.NewObject("base_url", values["base_url"], "model", values["model"],
+		"reasoning_effort", values["reasoning_effort"], "timeout", values["timeout"], "api_key", apiKey,
+		"sources", sources, "api_key_env", keyName, "project_configured", projectAssistant.Len() > 0,
+		"personal_configured", false, "configured", apiKey != "", "has_key", apiKey != "", "key_hint", KeyHint(apiKey),
+		"personal_config_required", false)
+	return out, reason
 }
