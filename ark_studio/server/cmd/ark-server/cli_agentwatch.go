@@ -84,6 +84,26 @@ type watchItem struct {
 		Body  string `json:"body"`
 		Reply string `json:"reply"`
 	} `json:"message"`
+	// Images the comment or message refers to (D-0062): download each with
+	// the token and open it.
+	Attachments []struct {
+		Name string `json:"name"`
+		URL  string `json:"url"`
+	} `json:"attachments"`
+}
+
+// printAttachments prints one "attachment: GET <url>" line per image.
+func (it watchItem) printAttachments(out io.Writer) {
+	for _, a := range it.Attachments {
+		if a.URL == "" {
+			continue
+		}
+		name := ""
+		if a.Name != "" {
+			name = "  (" + oneLine(a.Name) + ")"
+		}
+		fmt.Fprintf(out, "             attachment: GET %s%s\n", a.URL, name)
+	}
 }
 
 // watchError is a failed request: auth errors end the watch.
@@ -469,6 +489,7 @@ func printWatchItem(out io.Writer, raw json.RawMessage, asJSON bool) {
 	if it.Kind == "message" && it.Message != nil {
 		fmt.Fprintf(out, "%s  >>> MESSAGE #%d from %s: %s\n", at, it.Message.ID, it.Actor, oneLine(it.Message.Body))
 		fmt.Fprintf(out, "             reply: POST %s {\"body\": \"...\"}\n", it.Message.Reply)
+		it.printAttachments(out)
 		return
 	}
 	line := fmt.Sprintf("%s  %-16s %s%s", at, it.Kind, oneLine(it.Summary), it.why())
@@ -479,6 +500,7 @@ func printWatchItem(out io.Writer, raw json.RawMessage, asJSON bool) {
 		line += "  " + it.Link
 	}
 	fmt.Fprintln(out, line)
+	it.printAttachments(out)
 }
 
 func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }

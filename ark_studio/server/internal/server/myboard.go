@@ -317,7 +317,7 @@ func (c *reqCtx) boardSessions(byID map[string]*boardProject, user string, auth 
 // getMeBoard answers GET /api/me/board.
 func (c *reqCtx) getMeBoard() error {
 	user := c.actor()
-	auth := c.app.Auth != nil
+	auth := c.app.Auth() != nil
 	if auth && user == "" {
 		return apiErr(401, "Sign in with the ARK account to continue.", "AUTH_REQUIRED")
 	}

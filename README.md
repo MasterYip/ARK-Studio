@@ -10,7 +10,7 @@
 
 <p align="center">
   <strong>Auto-Research Kit</strong><br>
-  A local-first research workspace, from idea to output.
+  The research workbench where agents do the work and every result keeps its source.
 </p>
 
 <p align="center">
@@ -33,9 +33,10 @@
 
 ## Getting Started
 
-Give a coding agent with terminal access and access to this repository one of
-the prompts below. Replace the placeholders with your server details where
-needed. Each prompt asks the agent to complete the setup and verify that it works.
+The quickest way to install ARK Studio is to give one of the prompts below to a
+coding agent that has terminal access. Replace the placeholders with your server
+details where needed. Each prompt asks the agent to complete the setup and to
+verify that it works.
 
 ### Run Locally in Your Browser
 
@@ -49,14 +50,15 @@ launcher and tell me the URL, data location, and how to stop and restart it.
 
 ### Install the Desktop App
 
-Download ARK Studio for Windows, macOS or Ubuntu from the
+Download ARK Studio for Windows, macOS or Linux from the
 [Releases](https://github.com/MasterYip/ARK-Studio/releases) page: the Windows
-installer (`…_x64-setup.exe`, or `.msi` / portable `.zip`), the macOS `.dmg`
-(Apple silicon or Intel), or the Ubuntu `.deb` / AppImage. No Python is needed.
-On first start choose **This computer** to run ARK locally (the app starts its
-built-in server, private to you) or **Remote server** to open an ARK server.
-Builds are unsigned for now: see [install](docs/guide/install.md) for the
-one-time SmartScreen/Gatekeeper step, data locations and uninstalling.
+installer (`…_x64-setup.exe`, or the `.msi` and portable `.zip`), the macOS `.dmg`
+(Apple silicon or Intel), or the Linux `.deb` and AppImage. Python is not
+required. On first start, choose **This computer** to run ARK on your machine
+with the bundled server, which only you can reach, or **Remote server** to open
+an existing ARK server. The builds are not yet code-signed; see
+[install](docs/guide/install.md) for the one-time SmartScreen or Gatekeeper step,
+data locations and uninstalling.
 
 For a headless server, download the single-binary `ark-server` package
 (Linux/macOS/Windows archives or a `.deb`); see
@@ -82,50 +84,62 @@ tunnel instead. See [remote access](docs/guide/mobile.md#ssh-lan-tunnel-loopback
 ### Connect the Desktop App to Your Server
 
 Install the desktop app (above), choose **Remote server**, enter
-`https://<ARK_DOMAIN>` and sign in on the server's page. Tick
-**Open this choice automatically next time** to go straight there on later
-starts. Phones use the responsive web app or the Android app; pair them in
-**Settings > Project > Access**.
+`https://<ARK_DOMAIN>` and sign in on the server's page. Select
+**Open this choice automatically next time** to open the server directly on later
+starts. Phones use the responsive web app or the Android app, paired in
+**Settings › Mobile**.
 
-The core browser app needs no model credentials. Coding-agent providers and
-GPU servers are optional integrations configured after setup. For direct
-installation commands, continue to [manual setup](#manual-setup).
+The core application requires no model credentials. Coding-agent providers and
+GPU servers are optional integrations that can be configured after setup. For
+direct installation commands, continue to [manual setup](#manual-setup).
 
 ## Overview
 
-**ARK** stands for **Auto-Research Kit**. It keeps the argument behind a project
-alongside the work needed to test it.
-A claim can link to supporting literature, an experiment, its execution tasks
-and the resulting artifacts. Graphs, outlines, boards and timelines are views
-of the same records, so moving between planning and execution preserves context.
+**ARK** stands for **Auto-Research Kit**. ARK Studio organizes questions,
+claims, evidence, experiments and tasks in a single graph. A claim links to the
+literature that supports it, the experiment that tests it, the tasks that run
+the experiment and the artifacts they produce. Agents carry out the tasks and
+write their results back as nodes; each result counts only after you accept it.
+Graphs, outlines, boards and timelines are views of the same records, so moving
+between planning and execution preserves context.
+
+Work is organized in **research lines**. A line corresponds to one research
+question or line of work and is defined by a tag (`branch:<name>`, with
+sub-lines such as `branch:paper/figures`). Lines appear in the topic explorer,
+group the items that need you on Home and My Board, and can be pinned as topics.
+The Timeline graph arranges nodes by date, with one lane per line.
 
 ![ARK Studio research workspace](docs/screenshots/readme-home.png)
 
-## Research From Idea to Output
+## From Idea to Accepted Result
 
 | Workspace | Purpose |
 | --- | --- |
-| **Home** | Review project activity, the research pipeline and items that need your decision. |
-| **Research** | Develop ideas, structure the story, connect prior work and plan methods and experiments. |
-| **Map** | Explore and edit relationships with force, tree, radial and mind layouts, filters and a shared inspector. |
+| **Home** | The project's message board: decisions, reviews, replies and agent questions, grouped by research line, beside the project summary. |
+| **Research** | Develop ideas, organize research lines and topics, connect prior work and review results. |
+| **Map** | Explore and edit the graph in Force, Mind, node graph and Timeline layouts, with filters and a shared inspector. |
 | **Execute** | Track tasks and run agent sessions with conversations, approvals, files, terminals and artifacts. |
 | **Output** | Organize research assets, production work and distribution plans. |
 | **Editor** | Read and edit project content with links back to the graph. |
 | **Assistant** | Ask about project context and act on referenced records through configured model providers. |
 
 Nodes share status, ownership, tags and relationships across these workspaces.
-Inline `[[references]]` open the same inspector used by the graph. English and
-Chinese interfaces, light and dark themes, and an interactive onboarding tour
-are included. On desktop a VS Code style [workbench](docs/guide/workbench.md)
-hosts movable views (Search over nodes and files, a local graph, Details,
-Explorer, Assistant, Terminal) and saved layout presets.
+Inline `[[references]]` open the same inspector used by the graph. **My Board**
+lists the items that need you across all projects, and the personal **Inbox**
+receives items pushed from scripts and other tools; the Assistant proposes a
+project, line and agent for each. The interface is available in English and
+Chinese, with light and dark themes and an interactive guide. On desktop, a
+VS Code style [workbench](docs/guide/workbench.md) hosts movable views (search
+over nodes and files, a local graph, Details, Explorer, Assistant, Terminal)
+and saved layout presets.
 
 ![Research map with the node inspector](docs/screenshots/readme-map.png)
 
 The shared Markdown renderer supports nested emphasis, tables, embedded HTML
-colours, equations and node references. Enable [Git text history](docs/guide/node-history.md)
-on selected nodes to compare and restore their titles and bodies through the
-Editor, inspector or agent API.
+colours, equations, diagrams and node references. With
+[Git text history](docs/guide/node-history.md) enabled, the titles and bodies of
+selected nodes can be compared and restored through the Editor, the inspector
+or the agent API.
 
 ![Editor with a Markdown note in source and preview](docs/screenshots/readme-editor.png)
 
@@ -172,35 +186,37 @@ options.
 
 ### Desktop and Phone Clients
 
-The [ARK Studio desktop app](docs/guide/desktop.md) (Windows, macOS, Ubuntu)
-runs ARK locally with the bundled Go server or opens a remote server in a
-borderless native window with a tray menu; see [install](docs/guide/install.md).
-On a phone, use the
-responsive web app or an Android client. **Settings > Project > Access** exposes available
-APK downloads and project-scoped QR pairing. APK availability depends on the
-server build. See [mobile access and Android builds](docs/guide/mobile.md).
+The [ARK Studio desktop app](docs/guide/desktop.md) (Windows, macOS, Linux)
+runs ARK on your computer with the bundled Go server, or opens a remote server,
+in a native window with a tray menu; see [install](docs/guide/install.md).
+On a phone, use the responsive web app or the ARK Studio Android app, which
+offers a web mode and a native mode. **Settings › Mobile** links to the APK of
+the latest release and provides QR pairing. See
+[mobile access and the Android app](docs/guide/mobile.md).
 
 ## Agents and Integrations
 
-ARK works with external tools while keeping project records in its own store:
+ARK works with external tools and keeps the project records in its own store:
 
-- **Coding agents:** configurable local CLI providers, including Codex, Claude,
-  DSH and OpenCode. Managed sessions expose provider capabilities, permission
-  modes, approvals, worktrees and session artifacts. Providers must be installed
-  and authenticated separately; support depends on the adapter and CLI version.
+- **Coding agents:** configurable local CLI providers: Claude Code, Codex,
+  Gemini CLI, Cursor Agent, DSH and OpenCode. Managed sessions expose provider
+  capabilities, permission modes, approvals, worktrees and session artifacts,
+  and a task can be handed to a session that is already open. Providers are
+  installed and authenticated separately; support depends on the adapter and
+  the CLI version.
 - **Project assistant:** a configurable model endpoint with streamed responses,
   reasoning and tool status, and clickable references to project nodes.
 - **Agent API and skills:** scoped tokens, structured project context, task
   manifests and reusable skill protocols for research teams.
-- **InfoHub:** browse and import source material with provenance and connect it
-  to the research graph.
+- **InfoHub:** browse and import source material with its provenance and connect
+  it to the research graph.
 - **GPU execution:** optional SSH-based GPU discovery and a resource-aware queue,
   including task colocation when the configured limits allow it.
 
 Start with [provider configuration](docs/agents/providers.md),
 [DSH setup](docs/agents/dsh.md), [external-agent access](docs/agents/external-agent.md),
 [the agent contract](docs/agents/agent-interface.md) and [GPU setup](docs/operations/gpu.md).
-The core workbench runs without a model account or GPU server.
+The core workbench runs without a model account or a GPU server.
 
 ## Data and Deployment
 

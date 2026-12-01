@@ -9,7 +9,7 @@ export const LAUNCH_DEFAULTS_KEY = "ark.launchDefaults.v1";
 export const CUSTOM_MODEL = "__custom__";
 export const ACCESS_CHOICES = ["read_only", "full_access"];
 // Real coding agents first, in this order; demo and local presets last.
-const PROVIDER_ORDER = ["claude", "codex", "gemini", "dsh", "opencode", "cursor", "custom", "shell", "echo"];
+const PROVIDER_ORDER = ["claude", "codex", "gemini", "antigravity", "dsh", "opencode", "cursor", "custom", "shell", "echo"];
 const MAX_REMEMBERED = 60;
 
 const str = (value) => (value === null || value === undefined ? "" : String(value)).trim();
@@ -33,6 +33,28 @@ export function launchProviders(presets = []) {
 export function disabledProviders(presets = []) {
   return presets.filter((preset) => preset && !preset.available && preset.disabled && !preset.demo
     && preset.provider_status !== "missing");
+}
+
+/**
+ * Providers offered by the session composers (session panel and Sessions
+ * sidebar): exactly the launch dialog's list, the ones switched off named
+ * the same way, and ``keep`` (the session's own provider) when it is not
+ * offered, so its select still shows what the session runs.
+ */
+export function composerProviders(presets = [], keep = "") {
+  const providers = launchProviders(presets);
+  const off = disabledProviders(presets);
+  const id = str(keep);
+  const kept = id && !providers.some((preset) => preset.id === id)
+    ? (presets.find((preset) => preset && preset.id === id) || { id })
+    : null;
+  return { providers, off, offByProject: off.some((preset) => preset.disabled === "project"), kept };
+}
+
+/** Presets read for ``project`` (S.sessionPresetsCache), or null when they belong to another one. */
+export function presetsForProject(cache, project = "") {
+  if (!cache || !Array.isArray(cache.presets)) return null;
+  return str(cache.project) === str(project) ? cache.presets : null;
 }
 
 export function providerCapabilities(preset) {
@@ -114,7 +136,7 @@ function readAll(store) {
 
 function cleanChoice(raw = {}) {
   const out = {};
-  for (const key of ["platform", "model", "effort", "access", "worktree", "agent", "start"]) {
+  for (const key of ["platform", "model", "effort", "access", "worktree", "agent", "account", "start"]) {
     const value = str(raw[key]).slice(0, 400);
     if (value) out[key] = value;
   }

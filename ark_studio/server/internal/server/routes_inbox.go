@@ -12,8 +12,8 @@ package server
 // (bindPersonalToken takes arka_ only), so every other route treats the
 // request as signed out.  The push API ignores cookies and sessions.
 //
-// Signed-in API (the person's own Inbox; agent, task and phone tokens are
-// refused):
+// Signed-in API (the person's own Inbox, also from a phone signed in to the
+// account; agent and task tokens are refused):
 //
 //	GET  /api/inbox                       items, counts, settings, projects
 //	GET  /api/inbox/count                 open and unseen counts (top bar)
@@ -156,7 +156,7 @@ func (c *reqCtx) inboxPush() error {
 		}
 		return apiErr(401, "An Inbox push token is required: Authorization: Bearer arki_…", "INBOX_TOKEN_INVALID")
 	}
-	tok, ok, err := c.app.Org.AuthenticateInboxToken(c.ctx, secret, c.app.Auth != nil)
+	tok, ok, err := c.app.Org.AuthenticateInboxToken(c.ctx, secret, c.app.Auth() != nil)
 	if err != nil {
 		return err
 	}
@@ -293,16 +293,16 @@ func (a *App) inboxCanWrite(ctx context.Context, username, projectID string) boo
 	if projectID == "" || projectID == demoID {
 		return false
 	}
-	if a.Auth == nil {
+	if a.Auth() == nil {
 		for _, s := range a.Projects.ListProjects() {
 			if pyjson.Str(s.Value("id")) == projectID {
-				return true
+				return !pyjson.Truthy(s.Value("archived")) // routes_projectarchive.go
 			}
 		}
 		return false
 	}
 	perm, err := a.Org.ProjectPermission(ctx, username, projectID)
-	return err == nil && (perm == "write" || perm == "admin")
+	return err == nil && (perm == "write" || perm == "admin") && !a.projectArchivedID(ctx, projectID)
 }
 
 type inboxProject struct {
@@ -321,7 +321,7 @@ func (a *App) inboxProjects(ctx context.Context, username string) []inboxProject
 		seen[id] = true
 		out = append(out, inboxProject{ID: id, Name: pyjson.Str(s.Value("name")), Desc: pytext.Prefix(strOr(s.Value("description")), 300)})
 	}
-	if a.Auth != nil {
+	if a.Auth() != nil {
 		ids, err := a.Org.VisibleProjectIDs(ctx, username)
 		if err == nil {
 			for id := range ids {
@@ -346,16 +346,20 @@ func (a *App) inboxOpenProject(ctx context.Context, id string) *project.Project 
 
 // ------------------------------------------------------------ signed-in API
 
-// inboxGuard: the signed-in person (never an agent, task or phone token).
+// inboxGuard: the signed-in person (never an agent or task token).  A
+// phone signed in to the account opens its Inbox as a computer does; the
+// push tokens (/api/personal/inbox-tokens) and a linked desktop stay out.
 func (c *reqCtx) inboxGuard() (string, string, error) {
 	if c.token != nil || c.agentToken() != "" || c.header("X-ARK-Read-Token") != "" {
 		return "", "", apiErr(403, "Agent and task tokens cannot open the Inbox.", "INBOX_AGENT_FORBIDDEN")
 	}
-	if c.mobileSession != nil || c.mobileToken() != "" {
+	phone := c.mobileSession != nil
+	if (c.mobileToken() != "" && !phone) || (phone && (strings.HasPrefix(c.path, "/api/personal/") ||
+		c.app.Mobile.IsDesktopLink(c.mobileSession))) {
 		return "", "", apiErr(403, "Open the Inbox in the browser.", "INBOX_MOBILE_FORBIDDEN")
 	}
 	user := c.actor()
-	if user == "" || (c.app.Auth != nil && c.session == nil) {
+	if user == "" || (c.app.Auth() != nil && c.session == nil && !phone) {
 		return "", "", apiErr(401, "Sign in with the ARK account to continue.", "AUTH_REQUIRED")
 	}
 	id, err := c.app.Org.UserIDFor(c.ctx, user)
@@ -399,8 +403,34 @@ func inboxItemPublic(r sqlitedb.Row, names map[string]string, tokens map[string]
 		"status", r.Str("status"), "project", nilIfEmpty(r.Str("project_id")), "project_name", names[r.Str("project_id")],
 		"proposal", proposal, "filed_project", nilIfEmpty(r.Str("filed_project")), "filed_project_name", names[r.Str("filed_project")],
 		"filed_uid", nilIfEmpty(r.Str("filed_uid")), "delivery", jsonObj(r.Str("delivery_json")), "via", tokens[r.Str("token_id")], "note", r.Str("note"),
+		"guidance", inboxGuidancePublic(r.Str("guidance_json")),
 		"received_at", r.Get("received_at"), "updated_at", r.Get("updated_at"), "decided_at", r.Get("decided_at"),
 		"seen", r.Get("seen_at") != nil)
+}
+
+// inboxGuidancePublic lists the notes the person added when asking for a
+// new proposal, oldest first.
+func inboxGuidancePublic(raw string) []any {
+	out := []any{}
+	for _, o := range org.InboxGuidance(raw) {
+		out = append(out, o)
+	}
+	return out
+}
+
+// inboxProposalBrief is the part of a proposal kept with a note: what the
+// note answered.
+func inboxProposalBrief(p *pyjson.Object) *pyjson.Object {
+	if p == nil {
+		return nil
+	}
+	out := pyjson.NewObject()
+	for _, k := range []string{"project", "project_name", "parent", "parent_title", "line", "type", "title", "session", "agent", "confidence", "by"} {
+		if v := p.Value(k); v != nil && v != "" {
+			out.Set(k, v)
+		}
+	}
+	return out
 }
 
 var inboxStatusGroups = map[string][]string{
@@ -624,6 +654,10 @@ func (c *reqCtx) inboxPost(path string) error {
 	case "triage":
 		if row.Str("status") != "pending" && row.Str("status") != "proposed" {
 			return apiErr(409, "Only open items can be sorted again.", "INBOX_CLOSED")
+		}
+		if _, err := c.app.Org.AddInboxGuidance(c.ctx, userID, id, user, pyjson.Str(orDefault(c.body.Value("note"), "")),
+			inboxProposalBrief(jsonObj(row.Str("proposal_json")))); err != nil {
+			return err
 		}
 		res, err := c.app.triageInbox(c.ctx, userID, []string{id}, "")
 		if err != nil && res == nil {

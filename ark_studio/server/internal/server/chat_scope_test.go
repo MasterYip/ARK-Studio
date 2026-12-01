@@ -179,8 +179,8 @@ func TestChatAccountModeScope(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	app.Auth = &auth.Manager{} // account mode (only its presence is consulted here)
-	defer func() { app.Auth = nil }()
+	app.SetAuth(&auth.Manager{}) // account mode (only its presence is consulted here)
+	defer func() { app.SetAuth(nil) }()
 
 	// The project was created by the local user: the org owner adopts the
 	// pre-v10 rows, once.

@@ -1,7 +1,7 @@
 {
   "name": "ARK Studio",
   "short_name": "ARK",
-  "description": "A local-first, node-first research workbench. Pair a phone to read and steer agent sessions.",
+  "description": "The research workbench where agents do the work and every result keeps its source. Pair a phone to follow and steer agent sessions.",
   "id": "./",
   "start_url": "./#/overview",
   "scope": "./",

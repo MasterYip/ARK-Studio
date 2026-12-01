@@ -57,7 +57,7 @@ func (c *reqCtx) sessionPaths(p *project.Project, actor string) *pyjson.Object {
 		actor = c.actor()
 	}
 	perm := "admin"
-	if c.app.Auth != nil {
+	if c.app.Auth() != nil {
 		perm = "read"
 		if pr, err := c.app.Org.ProjectPermission(c.ctx, actor, p.ID()); err == nil && pr != "" {
 			perm = pr
@@ -80,7 +80,7 @@ func (c *reqCtx) sessionSetupFacts(p *project.Project, actor string) sessionstar
 		actor = c.actor()
 	}
 	perm := "admin"
-	if c.app.Auth != nil {
+	if c.app.Auth() != nil {
 		perm = "read"
 		if pr, err := c.app.Org.ProjectPermission(c.ctx, actor, p.ID()); err == nil && pr != "" {
 			perm = pr

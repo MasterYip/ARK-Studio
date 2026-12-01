@@ -129,7 +129,7 @@ func UpdateAssistant(base, patch any) (*pyjson.Object, error) {
 
 // PresetIDs is the id of every task-agent preset (sessions.default_presets).
 func PresetIDs() []string {
-	ids := []string{"echo", "dsh", "claude", "codex", "opencode", "cursor", "gemini", "shell"}
+	ids := []string{"echo", "dsh", "claude", "codex", "opencode", "cursor", "gemini", "antigravity", "shell"}
 	if pytext.Strip(os.Getenv("ARK_TASK_CUSTOM_COMMAND")) != "" {
 		ids = append(ids, "custom")
 	}

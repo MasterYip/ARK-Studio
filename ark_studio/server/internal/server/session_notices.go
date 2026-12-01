@@ -137,7 +137,7 @@ func (c *reqCtx) sessionNotices(projectID string, st *store.Store) (*pyjson.Obje
 	if c.app.Sessions != nil {
 		all = c.app.Sessions.Finishes()
 	}
-	return sessionNoticesPayload(unseenFinishes(all, projectID, user, c.app.Auth != nil, seen), prefs, c.decisionLookup(st)), nil
+	return sessionNoticesPayload(unseenFinishes(all, projectID, user, c.app.Auth() != nil, seen), prefs, c.decisionLookup(st)), nil
 }
 
 // noticesProject is the project whose finishes the notices list.  Without
@@ -145,7 +145,7 @@ func (c *reqCtx) sessionNotices(projectID string, st *store.Store) (*pyjson.Obje
 // and save, so Settings › Personal shows them; the list is then empty.
 func (c *reqCtx) noticesProject() (*project.Project, error) {
 	if cur, err := c.currentProject(); err == nil && cur == nil {
-		if c.app.Auth != nil && c.actor() == "" {
+		if c.app.Auth() != nil && c.actor() == "" {
 			return nil, apiErr(401, "Sign in with the ARK account to continue.", "AUTH_REQUIRED")
 		}
 		return nil, nil
@@ -180,7 +180,7 @@ func (c *reqCtx) postSessionNotices() error {
 		return err
 	}
 	user := c.actor()
-	if c.app.Auth != nil && user == "" {
+	if c.app.Auth() != nil && user == "" {
 		return apiErr(401, "Sign in with the ARK account to continue.", "AUTH_REQUIRED")
 	}
 	body := c.body

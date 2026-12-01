@@ -61,7 +61,19 @@ async function run() {
   await frameLoop(90, (i) => { graph.hover = graph.nodes[i % graph.nodes.length]; graph._draw(); });
   const hover = { frames: stats(frames.slice(1)), js: stats(drawMs) };
   collecting = false;
-  return { n: N, edges: edges.length, dpr: devicePixelRatio, settle, sim, pan, hover, renderer: glRenderer(), glMs: glSpeed() };
+  // The JS engine alone: force ticks on the settled graph, no drawing.
+  graph.running = false;
+  let t = performance.now();
+  for (let i = 0; i < 200; i++) graph._physics();
+  const tickMs = +((performance.now() - t) / 200).toFixed(3);
+  // The canvas alone: 60 direct draws in one task (no compositing, no frame pacing).
+  // `running` keeps the direct path (scene tiles only serve a settled graph).
+  graph.running = true;
+  t = performance.now();
+  for (let i = 0; i < 60; i++) { graph.pan.x += i % 2 ? 1 : -1; graph._draw(); }
+  graph.running = false;
+  const drawLoopMs = +((performance.now() - t) / 60).toFixed(2);
+  return { n: N, edges: edges.length, dpr: devicePixelRatio, settle, sim, pan, hover, tickMs, drawLoopMs, renderer: glRenderer(), glMs: glSpeed() };
 }
 // The desktop shell's software-GL check (shell.js glProbe): same code.
 // Time for 8 full draws of a 512 px square with a 24-step sin/cos shader,

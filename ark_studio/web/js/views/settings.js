@@ -42,12 +42,17 @@ import { renderMembersPanel, renderInviteSignupSetting } from "../invites.js";
 import { canManageInvites } from "../invites-model.js";
 import { agentTokensPanel } from "./agent-tokens.js";
 import { inboxTokensPanel } from "./inbox-tokens.js";
+import { terminalAccountPanel } from "./terminal-account-panel.js";
 import { trashPanel } from "./trash-panel.js";
 import { agentRulesPanel } from "./agent-rules-panel.js";
+import { archivePanel } from "./archive-panel.js";
+import { projectsListPanel } from "./projects-list-panel.js";
 import {
   AGENT_ENV_DEFAULT, projectListed, projectPayload, personalListed, addable,
 } from "../agent-list-model.js";
 import { mobileTunnelPanel } from "./mobile-tunnel-panel.js";
+import { remoteAccessPanel } from "./remote-access-panel.js";
+import { remoteAccessOffered } from "../remote-access-model.js";
 import { setupResourcesPanels } from "./setup-resources.js";
 import { renderProfilePanels, saveAppearanceOverride, highlightOthersReviews, saveHighlightOthersReviews, syncedToAccount } from "../profile.js";
 import { refreshNeeds } from "../needs-ui.js";
@@ -59,6 +64,7 @@ import {
   SECTION_POLICY,
 } from "../settings-tabs.js";
 import { serverAssistantPanel, serverEnvironmentPanel } from "./server-settings.js";
+import { projectModelAccountsPanel } from "../model-accounts-panel.js";
 import { markerSettingsPanel } from "./settings-markers.js";
 import { linesPanel, schedulesPanel } from "./settings-lines.js";
 import { appearancePanel } from "../appearance-panel.js";
@@ -2953,13 +2959,19 @@ export function renderSettings(host, ctx) {
   }
 
   const projectOnly = (panels) => (hasProject ? panels : []);
+  function remoteAccessSection() {
+    const panel = remoteAccessPanel(ctx);
+    panel.refresh();
+    return panel.el;
+  }
   const operator = (panels) => (isOrgAdmin ? panels : []);
   const sectionPanels = {
     common: [commonPanel],
     // Personal
     profile: profilePanels,
     account: [accountPanel],
-    environment: [linuxPanel],
+    // Own Linux account for terminals: servers with sign-in only.
+    environment: [linuxPanel, ...(!sessionInfo.local && sessionInfo.authenticated ? [terminalAccountPanel()] : [])],
     display: [appearancePanel()],
     uiTheme: [personalPaletteEditor.panel],
     homeFilter: projectOnly([homeFilterPanel(ctx)]),
@@ -2970,6 +2982,7 @@ export function renderSettings(host, ctx) {
     plugins: [pluginsPanel(ctx)],
     notifications: [sessionNoticesPanel(ctx)],
     othersReviews: [othersReviewsPanel(ctx)],
+    myProjects: [projectsListPanel(ctx)],
     agentAccess: [agentTokensPanel(ctx), inboxTokensPanel()],
     mobile: [mobilePanel],
     // Project (the "Just me" view of a page holds this person's values)
@@ -2978,6 +2991,7 @@ export function renderSettings(host, ctx) {
     lines: projectOnly([linesPanel(ctx)]),
     schedules: projectOnly([schedulesPanel(ctx)]),
     projectAgents: projectOnly([projectAgentsPanel]),
+    projectModelAccounts: projectOnly([projectModelAccountsPanel()]),
     agentRules: projectOnly([agentRulesPanel(ctx, "project")]),
     projectAssistant: projectOnly([projectAssistantPanel]),
     skills: projectOnly([skillsPanel]),
@@ -2989,6 +3003,7 @@ export function renderSettings(host, ctx) {
     data: projectOnly([exportPanel, infoPanel]),
     sessionUploads: projectOnly([sessionUploadsPanel]),
     blackbox: projectOnly([blackboxPanel]),
+    archiveProject: !demoProject && ctx.S.session?.project_permission === "admin" ? projectOnly([archivePanel(ctx)].filter(Boolean)) : [],
     deleteProject: !demoProject && ctx.S.session?.project_permission === "admin" ? projectOnly([deleteProjectPanel]) : [],
     trash: projectOnly([trashPanel(ctx)]),
     // Invite links need accounts: project admins on a server with sign-in.
@@ -2998,6 +3013,7 @@ export function renderSettings(host, ctx) {
     // Invite sign-up: the server lets only the owner change it.
     inviteSignup: !ctx.S.session?.local && ctx.S.session?.role === "owner" ? [renderInviteSignupSetting(ctx)] : [],
     projectStorage: operator([projectStoragePanel(ctx)]),
+    allProjects: operator([projectsListPanel(ctx, { admin: true })]),
     // Admin: server
     health: operator([h("section", { class: "panel settings-panel settings-health-panel" }, setupHealthCard(ctx))]),
     serverEnv: operator([serverEnvironmentPanel()]),
@@ -3005,6 +3021,9 @@ export function renderSettings(host, ctx) {
     providers: operator([providersPanel]),
     gpu: operator([gpuPanel]),
     tunnel: operator([tunnelSection]),
+    // Remote access: a local ARK (or the desktop app) becomes a small server.
+    remoteAccess: operator(remoteAccessOffered({ local: ctx.S.session?.local, hostname: location.hostname })
+      && !pairedDevice ? [remoteAccessSection()] : []),
     // This device
     app: desktopApp ? [appSettingsPanel()] : [],
     notifyPermission: [systemNotificationsPanel()],
@@ -3017,6 +3036,7 @@ export function renderSettings(host, ctx) {
     profile: { label: t("settings.tab.profile"), icon: "user", hint: t("settings.tab.profile_hint") },
     display: { label: t("settings.tab.display"), icon: "sun", hint: t("settings.tab.display_hint") },
     notifications: { label: t("settings.tab.notifications"), icon: "inbox", hint: t("settings.tab.notifications_hint") },
+    projects: { label: t("settings.tab.projects"), icon: "folder", hint: t("settings.tab.projects_hint") },
     tokens: { label: t("settings.tab.tokens"), icon: "key", hint: t("settings.tab.tokens_hint") },
     mobile: { label: t("settings.tab.mobile"), icon: "smartphone", hint: t("settings.tab.mobile_hint") },
     graphs: { label: t("settings.tab.graphs"), icon: "graph", hint: t("settings.tab.graphs_hint") },
@@ -3033,6 +3053,7 @@ export function renderSettings(host, ctx) {
     providers: { label: t("settings.tab.providers"), icon: "terminal", hint: t("settings.tab.providers_hint") },
     gpu: { label: t("settings.gpu.title"), icon: "cpu", hint: t("settings.tab.gpu_hint") },
     tunnel: { label: t("settings.tunnel.title"), icon: "link", hint: t("settings.tab.tunnel_hint") },
+    remoteAccess: { label: t("settings.remote_access.title"), icon: "globe", hint: t("settings.tab.remote_access_hint") },
     app: { label: t("app.title"), icon: "monitor", hint: t("app.hint") },
     input: { label: t("settings.tab.input"), icon: "command", hint: t("settings.tab.input_hint") },
     plugins: { label: t("plugins.title"), icon: "puzzle", hint: t("plugins.hint") },
@@ -3059,8 +3080,10 @@ export function renderSettings(host, ctx) {
   // sections.  Typing in the search box shows every matching section of
   // every category instead.
   const shell = h("div", { class: "settings-shell" });
-  const nav = h("aside", { class: "settings-nav", "aria-label": t("settings.sections_aria") });
-  const content = h("div", { class: "settings-content" });
+  // Both panes take focus (not in the Tab order) so PageUp/PageDown and the
+  // arrow keys scroll them; they have no visible scrollbars.
+  const nav = h("aside", { class: "settings-nav", "aria-label": t("settings.sections_aria"), tabindex: "-1" });
+  const content = h("div", { class: "settings-content", tabindex: "-1" });
   const tabButtons = new Map();
   const tabCounts = new Map();
   const panes = new Map();
@@ -3334,10 +3357,32 @@ export function renderSettings(host, ctx) {
   content.prepend(saveBar);
   shell.append(nav, content);
   page.appendChild(shell);
+  // Wide layouts: the page does not scroll; the nav and the content are two
+  // panes that scroll on their own, filling the height left below the top
+  // bar.  Narrow layouts keep the horizontal nav and the page scroll.
+  const WIDE = "(min-width: 901px)";
+  function fitShell() {
+    if (!shell.isConnected) { window.removeEventListener("resize", fitShell); return; }
+    const wide = window.matchMedia?.(WIDE).matches;
+    page.classList.toggle("settings-panes", Boolean(wide));
+    if (!wide) { shell.style.removeProperty("height"); return; }
+    const root = document.documentElement;
+    const css = getComputedStyle(root);
+    const bottom = (parseFloat(css.getPropertyValue("--wb-status-h")) || 0) + (parseFloat(css.getPropertyValue("--wb-bottom-h")) || 0);
+    const top = shell.getBoundingClientRect().top + root.scrollTop;
+    let height = Math.max(320, Math.floor(window.innerHeight - top - bottom - 8));
+    shell.style.height = `${height}px`;
+    // Whatever still overflows the window (padding below the page) comes off.
+    const over = root.scrollHeight - root.clientHeight;
+    if (over > 0) shell.style.height = `${Math.max(320, height - over)}px`;
+  }
+  window.addEventListener("resize", fitShell);
+  requestAnimationFrame(fitShell);
   for (const tabId of viewSwitches.keys()) setView(tabId, activeViews.get(tabId));
   shellReady = true;
   selectTab(activeTab, revealId, startView);
   host.appendChild(page);
+  fitShell();
   loadEffective();
   // A change from elsewhere repaints this page only when the data it was
   // built from changed and nothing is unsaved (settings-sync-model.js).

@@ -39,7 +39,8 @@ Homepage: https://github.com/MasterYip/ARK-Studio
 Recommends: git
 Suggests: openssh-client, ripgrep
 Description: ARK Studio server (single binary, web UI embedded)
- ARK (Auto-Research Kit) is a local-first, node-first research workbench.
+ ARK (Auto-Research Kit) is the research workbench where agents do the work
+ and every result keeps its source.
  This package installs the ark-server binary and a systemd user unit
  template (ark-server@.service). Nothing is started automatically.
 EOF

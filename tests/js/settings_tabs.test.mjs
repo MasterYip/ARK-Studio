@@ -16,9 +16,9 @@ const allSections = () => SETTINGS_TABS.flatMap((tab) => [...tab.sections, ...(t
 test("settings are grouped into four scopes", () => {
   assert.deepEqual(SETTINGS_SCOPES, ["personal", "project", "admin", "device"]);
   assert.deepEqual(ids("home"), ["common"]);
-  assert.deepEqual(ids("personal"), ["profile", "display", "graphs", "notifications", "input", "plugins", "tokens", "mobile"]);
+  assert.deepEqual(ids("personal"), ["profile", "display", "graphs", "notifications", "input", "plugins", "projects", "tokens", "mobile"]);
   assert.deepEqual(ids("project"), ["lines", "schedules", "agents", "data", "trash", "members", "resources"]);
-  assert.deepEqual(ids("admin"), ["admin", "storage", "health", "providers", "gpu", "tunnel"]);
+  assert.deepEqual(ids("admin"), ["admin", "storage", "health", "providers", "gpu", "remoteAccess", "tunnel"]);
   assert.deepEqual(ids("device"), ["app", "browser"]);
   assert.deepEqual(ids("about"), ["about"]);
   assert.equal(DEFAULT_SETTINGS_TAB, "common");
@@ -37,16 +37,16 @@ test("each setting sits in the scope it applies to", () => {
     // Personal: the account on this server.
     profile: "personal", account: "personal", environment: "personal", display: "personal", homeFilter: "personal",
     uiTheme: "personal", graph: "personal", notifications: "personal", othersReviews: "personal", agentAccess: "personal",
-    mobile: "personal", shortcuts: "personal", guidance: "personal", experimental: "personal", plugins: "personal",
+    mobile: "personal", myProjects: "personal", shortcuts: "personal", guidance: "personal", experimental: "personal", plugins: "personal",
     // Project, including the "Just me" view of shared settings.
-    markers: "project", lines: "project", schedules: "project", projectAgents: "project",
+    markers: "project", lines: "project", schedules: "project", projectAgents: "project", projectModelAccounts: "project",
     agentRules: "project", projectAssistant: "project", skills: "project", worktrees: "project",
     assistant: "project", personalAgents: "project", personalAgentRules: "project",
-    data: "project", sessionUploads: "project", blackbox: "project", deleteProject: "project",
+    data: "project", sessionUploads: "project", blackbox: "project", archiveProject: "project", deleteProject: "project",
     trash: "project", members: "project", setupResources: "project",
     // Admin: organization and server.
-    admin: "admin", inviteSignup: "admin", projectStorage: "admin", health: "admin", serverEnv: "admin",
-    globalAssistant: "admin", providers: "admin", gpu: "admin", tunnel: "admin",
+    admin: "admin", inviteSignup: "admin", projectStorage: "admin", allProjects: "admin", health: "admin", serverEnv: "admin",
+    globalAssistant: "admin", providers: "admin", gpu: "admin", remoteAccess: "admin", tunnel: "admin",
     // This device.
     app: "device", notifyPermission: "device", cache: "device", remote: "device",
   };
@@ -61,7 +61,7 @@ test("only Agents & AI has a Just me view, and it is shown on the project page",
   assert.ok(!tabHasViews("display"));
   assert.ok(!tabHasViews("nope"));
   assert.deepEqual(tabSections("agents"),
-    ["projectAgents", "agentRules", "projectAssistant", "skills", "worktrees", "assistant", "personalAgents", "personalAgentRules"]);
+    ["projectAgents", "projectModelAccounts", "agentRules", "projectAssistant", "skills", "worktrees", "assistant", "personalAgents", "personalAgentRules"]);
   assert.deepEqual(tabSections("nope"), []);
   for (const id of ["assistant", "personalAgents", "personalAgentRules"]) assert.equal(sectionView(id), "mine", id);
   for (const id of ["uiTheme", "graph", "projectAgents", "display", "appearanceOverride", "nope", ""]) {

@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import test from "node:test";
 import {
-  desktopShell, dispositionName, downloadRoute, exportFileName, installDownloadLinks, nameFromUrl, saveDownload,
+  desktopShell, dispositionName, downloadManager, downloadRoute, exportFileName, installDownloadLinks, nameFromUrl, saveDownload,
 } from "../../ark_studio/web/js/download-link.js";
 
 // ------------------------------------------------------------ a tiny DOM
@@ -68,6 +68,67 @@ test("the route follows the shell", () => {
   assert.equal(downloadRoute(fakeWin({ shell: "tauri" }, { showSaveFilePicker() {} })), "picker", "2.1.1");
   assert.equal(downloadRoute(fakeWin({ shell: "tauri" })), "blob");
   assert.equal(desktopShell(fakeWin(null)), null);
+  // 2.1.12+: the download manager wins over the Save as dialog; a shell
+  // without it (2.1.11 and older) keeps its route.
+  const manager = { start() {}, saveBytes() {}, open() {} };
+  assert.equal(downloadRoute(fakeWin({ shell: "tauri", saveDownload() {}, downloadManager: manager })), "manager");
+  assert.equal(downloadRoute(fakeWin({ shell: "tauri", saveDownload() {}, downloadManager: {} })), "native", "no start(): older");
+  assert.equal(downloadRoute(fakeWin({ downloadManager: manager })), "browser", "not the ARK shell");
+  assert.equal(downloadManager(fakeWin({ shell: "tauri", downloadManager: manager })), manager);
+  assert.equal(downloadManager(fakeWin(undefined)), null);
+});
+
+test("2.1.12+: the download manager takes it; the page shows only a short toast", async () => {
+  const doc = fakeDoc();
+  doc.title = "ARK_Develop · ARK";
+  const calls = [];
+  const manager = {
+    start: async (url, opts) => { calls.push(["start", url, opts]); return { state: "started", id: "7", name: "ARK_Develop.ark.zip" }; },
+    saveBytes: async (bytes, name) => { calls.push(["bytes", new TextDecoder().decode(bytes), name]); return { state: "started", id: "8", name }; },
+    open: async () => { calls.push(["open"]); },
+  };
+  const desktop = {
+    shell: "tauri", downloadManager: manager,
+    saveDownload: () => { throw new Error("the Save as route is not used"); },
+  };
+  const win = fakeWin(desktop);
+  const r = await saveDownload("/api/export?format=project&project=p1", { filename: "ARK_Develop.ark.zip", win, doc });
+  assert.deepEqual(r, { state: "started", id: "7", name: "ARK_Develop.ark.zip" });
+  assert.deepEqual(calls[0], ["start", "/api/export?format=project&project=p1", { name: "ARK_Develop.ark.zip", source: "ARK_Develop · ARK" }]);
+  assert.equal(doc.root.children.length, 1, "one toast, no progress card");
+  const toast = card(doc);
+  assert.notEqual(toast.getAttribute("data-download-started"), null);
+  assert.equal(toast.children[0].textContent, "Download started · view it in Downloads");
+  assert.equal(toast.children.some((c) => c.tagName === "PROGRESS"), false);
+  toast.buttons.find((b) => b.textContent === "Downloads").click();
+  await tick();
+  assert.deepEqual(calls.at(-1), ["open"]);
+  assert.equal(doc.root.children.length, 0, "opening the manager closes the toast");
+
+  // a second download replaces the toast instead of stacking them
+  await saveDownload("/a.zip", { win, doc });
+  await saveDownload("/b.zip", { win, doc });
+  assert.equal(doc.root.children.length, 1);
+
+  // page-made files go to the manager as bytes
+  doc.root.children.length = 0;
+  const b = await saveDownload(new Blob(["log line"]), { filename: "run.log", win, doc });
+  assert.equal(b.state, "started");
+  assert.deepEqual(calls.at(-1), ["bytes", "log line", "run.log"]);
+});
+
+test("2.1.12+: a refused hand-off is shown; the dialog's Cancel stays silent", async () => {
+  const doc = fakeDoc();
+  let reply = async () => { throw "Only files of this ARK server can be saved here."; };
+  const win = fakeWin({ shell: "tauri", downloadManager: { start: () => reply(), saveBytes: () => reply() } });
+  const r = await saveDownload("https://other.example/x.zip", { filename: "x.zip", win, doc });
+  assert.equal(r.state, "failed");
+  assert.equal(card(doc).getAttribute("data-download-state"), "err");
+  assert.equal(card(doc).children[0].textContent, "Download failed: x.zip (Only files of this ARK server can be saved here.)");
+  card(doc).remove();
+  reply = async () => ({ state: "cancelled" });
+  assert.equal((await saveDownload(new Blob(["x"]), { filename: "a.txt", win, doc })).state, "cancelled");
+  assert.equal(doc.root.children.length, 0);
 });
 
 test("file names", () => {
@@ -283,11 +344,12 @@ test("the known download buttons use the helper or a plain <a download> the app 
 });
 
 test("the download strings exist in both languages", () => {
-  const keys = ["preparing", "progress", "progress_total", "saved", "saved_downloads", "show_folder", "failed", "cancel", "cancelled"];
+  const keys = ["preparing", "progress", "progress_total", "saved", "saved_downloads", "show_folder", "failed", "cancel", "cancelled", "started", "open_manager"];
   for (const lang of ["en", "zh"]) {
     const text = read(`i18n-${lang}.js`);
     for (const k of keys) assert.match(text, new RegExp(`"download\\.${k}":`), `${lang}: download.${k}`);
   }
   assert.match(read("i18n-zh.js"), /"download\.show_folder": "打开文件夹"/);
   assert.match(read("i18n-zh.js"), /"download\.saved": "已保存到 \{path\}"/);
+  assert.match(read("i18n-zh.js"), /"download\.started": "已开始下载 · 在下载管理中查看"/);
 });

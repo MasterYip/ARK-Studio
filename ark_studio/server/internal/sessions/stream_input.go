@@ -161,6 +161,10 @@ func streamUserLine(text string, images []any) string {
 // line (with image blocks) for a stream session, plain text otherwise.  The
 // turn is recorded as `display` (and its media) when record is set.
 func (m *Manager) sendUserMessage(s *Session, text string, entries []*pyjson.Object, display string, record bool) error {
+	if m.isCodexApp(s) { // turn/start or turn/steer (codex_app.go)
+		_, err := m.codexAppSend(s, text, entries, display, nil)
+		return err
+	}
 	m.autoTitle(s, text)
 	m.mu.Lock()
 	stream := isStream(s)
@@ -283,6 +287,14 @@ func (m *Manager) stopStream(s *Session) (handled bool) {
 		return false
 	}
 	state := pyjson.Str(or(s.Meta.Value("turn_state"), "running"))
+	if isCodexAppLocked(s) {
+		m.mu.Unlock()
+		if m.codexAppStop(s, p) { // turn/interrupt (codex_app.go)
+			return true
+		}
+		m.mu.Lock()
+		state = "waiting" // ends the process below
+	}
 	if state == "running" {
 		s.Meta.Set("turn_state", "interrupting")
 		m.saveLocked(s)
@@ -412,7 +424,8 @@ func (m *Manager) makeRoom(actor string, self *Session) bool {
 func (m *Manager) startStreamReaper() {
 	m.stream.once.Do(func() {
 		go func() {
-			for range time.Tick(30 * time.Second) {
+			for now := range time.Tick(30 * time.Second) {
+				m.codexStallWatch(now) // codex_stall.go
 				for _, l := range m.liveStreams() {
 					limit := StreamIdleTimeout
 					if l.busy {

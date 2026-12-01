@@ -954,8 +954,11 @@ type transcriptBuilder struct {
 	codexSpeaker                                            string
 	codexItems                                              map[string]*pyjson.Object // Codex JSON items by id (transcript_codex.go)
 	codexSeen                                               map[string]bool           // Codex warnings already shown
+	codexOpen                                               []string                  // Codex commands started and not completed, oldest first
 	geminiMode                                              bool                      // Gemini CLI stream-json (transcript_gemini.go)
 	geminiOpen                                              *pyjson.Object            // the assistant message Gemini's text pieces join
+	antigravityMode                                         bool                      // Antigravity CLI stream-json (transcript_antigravity.go)
+	agy                                                     agyState
 }
 
 func (b *transcriptBuilder) nextID(prefix string) string {
@@ -1212,7 +1215,8 @@ func transcriptRows(stdout, stderr []*pyjson.Object, outBase, errBase int) []tra
 
 func newTranscriptBuilder(in TranscriptInput) *transcriptBuilder {
 	b := &transcriptBuilder{tools: map[string]*pyjson.Object{}, permissions: map[string]*pyjson.Object{}, reported: pyjson.NewObject(),
-		codexMode: pytext.Lower(in.Platform) == "codex", geminiMode: pytext.Lower(in.Platform) == "gemini"}
+		codexMode: pytext.Lower(in.Platform) == "codex", geminiMode: pytext.Lower(in.Platform) == "gemini",
+		antigravityMode: pytext.Lower(in.Platform) == PlatformAntigravity}
 	if pytext.Strip(in.Prompt) != "" {
 		b.addMessage("user", in.Prompt, in.PromptAt, "prompt", false)
 	}
@@ -1285,6 +1289,10 @@ func (b *transcriptBuilder) feed(combined []transcriptRow) {
 			b.geminiStderr(line, at)
 			continue
 		}
+		if r.stream == "stderr" && b.antigravityMode {
+			b.antigravityStderr(line, at)
+			continue
+		}
 		if r.stream == "stderr" {
 			if reMatches(reasoningMarkerRe, line) {
 				reasoningStream = true
@@ -1306,6 +1314,9 @@ func (b *transcriptBuilder) feed(combined []transcriptRow) {
 		if b.geminiMode && b.geminiEventLine(line, at) {
 			continue
 		}
+		if b.antigravityMode && b.antigravityEventLine(line, at) {
+			continue
+		}
 		if b.codexEventLine(line, at) {
 			continue
 		}
@@ -1324,6 +1335,9 @@ func (b *transcriptBuilder) feed(combined []transcriptRow) {
 // be fed more rows afterwards (the session transcript cache does).
 func (b *transcriptBuilder) finalize(in TranscriptInput) *pyjson.Object {
 	active := (in.Status == "starting" || in.Status == "running" || in.Status == "idle" || in.Status == "stopping") && !in.Waiting
+	if b.codexMode && (in.Status == "stopped" || in.Status == "errored") {
+		b.codexSettle(nil) // transcript_codex.go
+	}
 	keepN, keepItems, keepOpen := b.n, len(b.items), b.openAssistant
 	defer func() { b.n, b.items, b.openAssistant = keepN, b.items[:keepItems], keepOpen }()
 	for _, it := range b.items {

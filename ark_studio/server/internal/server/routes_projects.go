@@ -46,7 +46,7 @@ func (c *reqCtx) switchProject(p *project.Project) error {
 		}
 		return c.moveMobile(p)
 	}
-	if a.Auth != nil {
+	if a.Auth() != nil {
 		if c.forcedProject != "" {
 			return apiErr(403, "A paired phone stays on its paired project.", "MOBILE_WRONG_PROJECT")
 		}
@@ -57,7 +57,7 @@ func (c *reqCtx) switchProject(p *project.Project) error {
 			a.mu.Lock()
 			a.sessionProjects[c.session.SidHash] = p.Path
 			a.mu.Unlock()
-			a.Auth.SetSessionProject(c.session, p.ID())
+			a.Auth().SetSessionProject(c.session, p.ID())
 		}
 		userID, err := a.Org.UserIDFor(c.ctx, c.actor())
 		if err != nil {
@@ -119,7 +119,7 @@ func (c *reqCtx) createProjectRecord(body *pyjson.Object) (*project.Project, err
 	if name == "" {
 		return nil, apiErr(400, "Project name is required", "")
 	}
-	if c.app.Auth != nil {
+	if c.app.Auth() != nil {
 		role, _, err := c.app.Org.RoleFor(c.ctx, c.actor())
 		if err != nil {
 			return nil, err
@@ -275,7 +275,7 @@ func (c *reqCtx) openProject(body *pyjson.Object) error {
 	if err != nil {
 		return err
 	}
-	if c.app.Auth != nil && p.ID() != project.DemoID {
+	if c.app.Auth() != nil && p.ID() != project.DemoID {
 		if err := c.requireProjectPermission(p.ID(), "read"); err != nil {
 			return err
 		}
@@ -341,7 +341,7 @@ func (c *reqCtx) deleteProject(body *pyjson.Object) error {
 	}
 	a := c.app
 	a.mu.Lock()
-	if a.Auth == nil {
+	if a.Auth() == nil {
 		a.project = nil
 	}
 	for sid, path := range a.sessionProjects {

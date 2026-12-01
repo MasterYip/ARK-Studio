@@ -59,7 +59,7 @@ func authDesktopApp(t *testing.T) (*App, string) {
 }
 
 func sessionCookie(app *App, user string) map[string]string {
-	token, _ := app.Auth.IssueSession(user, false)
+	token, _ := app.Auth().IssueSession(user, false)
 	return map[string]string{"Cookie": auth.CookieName + "=" + token}
 }
 

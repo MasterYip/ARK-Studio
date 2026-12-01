@@ -54,9 +54,13 @@ export function threadComments(comments) {
   return threads;
 }
 
-/** Author label: "agent:codex" -> "codex"; people keep their username. */
+/**
+ * Author label: "agent:codex" -> "codex", or the server's
+ * "Person/SessionShortName" (author_label); people keep their username.
+ */
 export function authorName(comment = {}) {
   const author = String(comment.author || "");
+  if (author.startsWith("agent:") && comment.author_label) return String(comment.author_label);
   if (author.startsWith("agent:")) return author.slice(6);
   return author;
 }
@@ -96,7 +100,7 @@ export function plainExcerpt(markdown = "", max = 140) {
 export function replyNotice(reply = {}, max = 90) {
   const author = String(reply.author || "");
   return {
-    who: reply.author_name || (author.startsWith("agent:") ? author.slice(6) : author),
+    who: reply.author_name || reply.author_label || (author.startsWith("agent:") ? author.slice(6) : author),
     agent: author.startsWith("agent:"),
     uid: reply.uid || "",
     title: reply.title || "",

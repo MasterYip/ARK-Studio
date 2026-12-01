@@ -14,6 +14,8 @@ import { toast } from "./components.js";
 import { api } from "./api.js";
 import { isActiveSession } from "./session-model.js";
 import { agentQuestionEntries } from "./session-notices-model.js";
+import { bindImageInput, imageTray, readImages, releaseImages } from "./session-images.js";
+import { imageContext } from "./session-sidebar-model.js";
 import { SESSION_NOTICES, markSessionSeen, refreshSessionNotices, sessionNotices } from "./session-notices.js";
 
 /** The agent questions of the current project (Home rows and the Home badge). */
@@ -28,30 +30,49 @@ function openSession(ctx, id) {
   else ctx.setTaskView?.("sessions");
 }
 
-/** Sends the person's answer: a steer while the session lives, else its next turn. */
-async function sendReply(id, text) {
+/**
+ * Sends the person's answer: a steer while the session lives, else its next
+ * turn.  Pasted images go with it as context (image_data): the server saves
+ * them in the session's workspace and tells the agent their paths.
+ */
+async function sendReply(id, text, images = []) {
   const data = await api.agentSession(id, { fresh: true }).catch(() => null);
   const session = data?.session || data;
-  if (session && isActiveSession(session)) await api.sessionSteer(id, text);
-  else await api.continueSession(id, text);
+  const context = images.length ? imageContext(images) : null;
+  if (session && isActiveSession(session)) await api.sessionSteer(id, text, context);
+  else await api.continueSession(id, text, context ? { context } : {});
 }
 
 function questionRow(ctx, entry) {
   const wrap = h("div", { class: "needs-reply-row agent-question-row", dataset: { sessionId: entry.id } });
   let box = null;
-  const closeBox = () => { box?.remove(); box = null; };
+  let images = [];
+  const closeBox = () => { box?.remove(); box = null; releaseImages(images); images = []; };
   const openBox = () => {
     if (box) { box.querySelector("textarea")?.focus(); return; }
     const area = h("textarea", { class: "textarea comments-input comment-reply-input", rows: "2",
       placeholder: t("needs.agent_q.reply_placeholder", { name: entry.title }), "aria-label": t("needs.agent_q.reply") });
     keepDraft(area, `board:session::${entry.id}`);
+    // Images: paste or drop; thumbnails above the box until sent.
+    const tray = h("div", { class: "agent-q-images" });
+    const paintTray = () => tray.replaceChildren(...[imageTray(images, (image) => {
+      releaseImages([image]);
+      images = images.filter((x) => x.id !== image.id);
+      paintTray();
+    })].filter(Boolean));
+    bindImageInput(area, async (files) => {
+      const { images: added, errors } = await readImages(files, images.length);
+      for (const message of errors) toast(message, "err");
+      images = [...images, ...added];
+      paintTray();
+    });
     const send = h("button", { class: "btn sm primary", type: "button", dataset: { agentQAction: "send" } }, icon("send", "sm"), t("comments.reply_send"));
     const submit = async () => {
       const text = area.value.trim();
-      if (!text) { area.focus(); return; }
+      if (!text && !images.length) { area.focus(); return; }
       send.disabled = true;
       try {
-        await sendReply(entry.id, text);
+        await sendReply(entry.id, text, images);
         dropDraft(area);
         toast(t("needs.agent_q.sent"), "ok");
         closeBox();
@@ -63,7 +84,7 @@ function questionRow(ctx, entry) {
       if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); submit(); }
       if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); closeBox(); }
     });
-    box = h("div", { class: "comment-reply-box" }, area,
+    box = h("div", { class: "comment-reply-box" }, tray, area,
       h("div", { class: "comment-reply-actions" }, h("span", { class: "muted comments-hint" }, t("comments.reply_hint")),
         h("button", { class: "btn sm ghost", type: "button", onclick: closeBox }, t("action.cancel")), send));
     wrap.appendChild(box);

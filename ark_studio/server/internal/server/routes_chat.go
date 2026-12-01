@@ -18,7 +18,7 @@ import (
 // org.ProjectOwner).  Local mode keeps them as the local user's thread and
 // adopts nothing.
 func (a *App) adoptLegacyChat(ctx context.Context, p *project.Project) error {
-	if a.Auth == nil || a.Org == nil || p == nil {
+	if a.Auth() == nil || a.Org == nil || p == nil {
 		return nil
 	}
 	_, err := p.Store.AdoptLegacyChat(ctx, func() (string, error) { return a.Org.ProjectOwner(ctx, p.ID()) })
@@ -76,7 +76,7 @@ func (c *reqCtx) chatHandlers() *chatapi.Handlers {
 		Effective:       func(api.Ctx) (*pyjson.Object, error) { return c.effectiveAssistant() },
 		EffectivePublic: func(api.Ctx) (*pyjson.Object, error) { return c.effectiveAssistantPublic() },
 		AgentToken:      c.app.AgentToken,
-		LocalMode:       c.app.Auth == nil,
+		LocalMode:       c.app.Auth() == nil,
 		Scope:           func(_ api.Ctx, p *project.Project) *chat.Scope { return c.assistantScope(p) },
 	}
 }

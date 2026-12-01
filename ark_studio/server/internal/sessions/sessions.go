@@ -28,6 +28,7 @@ import (
 
 	"arkstudio/go/internal/compat/pyjson"
 	"arkstudio/go/internal/compat/pytext"
+	"arkstudio/go/internal/modelaccounts"
 	"arkstudio/go/internal/providers"
 )
 
@@ -79,7 +80,7 @@ var (
 	activeStatuses = map[string]bool{"starting": true, "running": true, "stopping": true}
 	statusOrder    = map[string]int{"running": 0, "idle": 1, "starting": 2, "stopping": 3, "errored": 4, "stopped": 5}
 	// NativeResumePlatforms is NATIVE_RESUME_PLATFORMS.
-	NativeResumePlatforms = []string{"claude", "codex", "gemini"}
+	NativeResumePlatforms = []string{"claude", "codex", "gemini", PlatformAntigravity}
 )
 
 func isReadOnlyMode(m string) bool { return m == "read_only" || m == "plan" }
@@ -112,6 +113,20 @@ type Session struct {
 	guardBefore map[string]map[string]bool
 	// How the running Gemini CLI turn ended, from its stream (gemini.go).
 	gemini geminiTurn
+	// How the running Antigravity CLI turn ended (antigravity.go).
+	antigravity antigravityTurn
+	// Codex threads this session ran and the sub-agent lines already
+	// written to its log (codex_rollout.go).
+	codexThreads    []string
+	codexAgentsSeen map[string]string
+	// A Codex app server (codex_app.go): the requests waiting for an
+	// answer, and the turn to run with codex exec if it does not start.
+	codexWait  map[int64]chan *pyjson.Object
+	codexRetry func()
+	// Why the watchdog ended a stalled `codex exec` turn (codex_stall.go).
+	codexStalled string
+	// Lines of Codex sub-agents whose spawn call is not known yet (codex_app.go).
+	codexChildBuf map[string][]string
 }
 
 // Workspace is ManagedSession.workspace.
@@ -151,6 +166,17 @@ type Hooks struct {
 	// task folder of taskRef (or of the task it belongs to), the task space
 	// and every registered place (taskfolder.go).  nil = not known.
 	TaskFolder func(in FolderInput) *sessionstart.Folder
+	// Model accounts (D-0064, model_account.go).  ModelAccount resolves
+	// account id for actor's session on platform (permission, sign-in or
+	// key, isolation); ModelAccountDefault is the project's default id for
+	// the platform (""= none); ModelAccountOptions the launch dialog's
+	// choice (the accounts actor may use, and the default); OnModelAccountUse
+	// is told when a session starts with an account (audit).  nil = no
+	// model accounts.
+	ModelAccount        func(actor, platform, id string, isolated bool) (*modelaccounts.Launch, error)
+	ModelAccountDefault func(actor, platform string) string
+	ModelAccountOptions func(actor, platform string) ([]any, string)
+	OnModelAccountUse   func(actor, sessionID, accountID, platform string)
 }
 
 // FolderInput is what the folder of a session is resolved from.
@@ -187,10 +213,17 @@ type Manager struct {
 	// outlive the server (relay.go); on by default on Linux.
 	Relay     bool
 	detaching atomic.Bool
+	// codexAppOff: an app server did not start; Codex runs with exec
+	// (codex_app.go).
+	codexAppOff atomic.Bool
+	// TurnHooks are the hooks of a turn ARK starts on its own: the next
+	// turn from the queue (queue_drain.go); nil = none.
+	TurnHooks func(s *Session) *Hooks
 
 	mu       sync.Mutex
 	sessions map[string]*Session
 	order    []string
+	draining map[string]bool // sessions whose queued next turn is starting
 }
 
 func readJSON(path string) (*pyjson.Object, bool) {

@@ -206,3 +206,35 @@ test("codex transcript tools classify like Claude's", () => {
   assert.deepEqual(sessionModel.toolPaths(change), ["src/a.py"]);
   assert.equal(sessionModel.toolKind({ name: "Bash", input: { command: "ls" } }), "command");
 });
+
+// ---------------------------------------------------- session composers
+test("composers offer exactly the launch dialog's providers, switched-off ones named", () => {
+  const presets = [
+    { id: "echo", available: true, demo: true },
+    { id: "shell", available: true },
+    { id: "codex", available: true },
+    { id: "claude", available: false, disabled: "project" },
+    { id: "gemini", available: false, provider_status: "missing" },
+  ];
+  const out = m.composerProviders(presets);
+  assert.deepEqual(out.providers.map((p) => p.id), m.launchProviders(presets).map((p) => p.id));
+  assert.deepEqual(out.providers.map((p) => p.id), ["codex", "shell", "echo"]);
+  assert.deepEqual(out.off.map((p) => p.id), ["claude"]);
+  assert.equal(out.offByProject, true);
+  assert.equal(out.kept, null);
+});
+
+test("composers keep the session's own provider visible when it is not offered", () => {
+  const presets = [{ id: "codex", available: true }, { id: "claude", available: false, disabled: "project" }];
+  assert.equal(m.composerProviders(presets, "claude").kept.id, "claude");
+  assert.equal(m.composerProviders(presets, "codex").kept, null);
+  assert.deepEqual(m.composerProviders(presets, "retired").kept, { id: "retired" });
+});
+
+test("presets read for one project are never shown for another", () => {
+  const cache = { project: "prj_a", presets: [{ id: "echo", available: true }] };
+  assert.equal(m.presetsForProject(cache, "prj_a"), cache.presets);
+  assert.equal(m.presetsForProject(cache, "prj_b"), null);
+  assert.equal(m.presetsForProject(null, "prj_a"), null);
+  assert.equal(m.presetsForProject({ project: "prj_a" }, "prj_a"), null);
+});

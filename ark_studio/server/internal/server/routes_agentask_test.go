@@ -36,6 +36,16 @@ func TestAgentAsk(t *testing.T) {
 		unit["body"] != "The gate passed on prod.\n\n## Options\n- Release now\n- Wait" {
 		t.Fatalf("decision unit: %v", u.raw)
 	}
+	// No context, no options: an empty body (not "None").
+	second := ds[1].(map[string]any)["uid"].(string)
+	u2 := gpuCall(t, app, "GET", "/api/agent/v1/units/"+second, nil, auth)
+	unit2, _ := u2.body["unit"].(map[string]any)
+	if unit2 == nil {
+		unit2 = u2.body
+	}
+	if unit2["body"] != "" {
+		t.Fatalf("decision without context: %q", unit2["body"])
+	}
 	links := agentLinksOf(t, app, auth, first, "?direction=out")
 	rels := map[string]bool{}
 	for _, l := range links {

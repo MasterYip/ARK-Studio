@@ -205,7 +205,7 @@ func (c *reqCtx) apiGet() error {
 
 func (c *reqCtx) getHealth() error {
 	payload := pyjson.NewObject("app", "arkstudio", "version", "2.0")
-	if c.app.Auth != nil {
+	if c.app.Auth() != nil {
 		payload.Set("auth_required", true)
 	} else {
 		payload.Set("root", c.app.Root)
@@ -319,6 +319,7 @@ func (c *reqCtx) getActivity() error {
 	if err != nil {
 		return err
 	}
+	c.labelActivity(p.ID(), items) // agent_labels.go (Go only)
 	c.ok(pyjson.NewObject("activity", items))
 	return nil
 }
@@ -332,6 +333,7 @@ func (c *reqCtx) getUnit(m []string) error {
 	if err != nil {
 		return err
 	}
+	c.labelUnit(p, unit, false) // agent_labels.go (Go only)
 	c.ok(pyjson.NewObject("unit", unit))
 	return nil
 }
@@ -345,6 +347,7 @@ func (c *reqCtx) getComments(m []string) error {
 	if err != nil {
 		return err
 	}
+	c.labelCommentList(p, comments) // agent_labels.go (Go only)
 	c.ok(pyjson.NewObject("comments", comments))
 	return nil
 }
@@ -555,7 +558,7 @@ func (c *reqCtx) doPatchDelete() error {
 func (c *reqCtx) deleteChat() error {
 	p := c.routeProject
 	who := c.actor()
-	n, err := p.Store.ClearChat(c.ctx, who, c.app.Auth == nil)
+	n, err := p.Store.ClearChat(c.ctx, who, c.app.Auth() == nil)
 	if err != nil {
 		return err
 	}

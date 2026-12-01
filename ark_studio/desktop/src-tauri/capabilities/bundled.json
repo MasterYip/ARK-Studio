@@ -1,9 +1,9 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "bundled",
-  "description": "Bundled pages (Settings, the status page, the Windows tray window). ARK server pages get runtime capabilities instead (src/lib.rs, grant_server_origin): every server page the window controls, the local-open bridge, desktop_context, go_local_home and link_server (remote pages only); the local ARK page also the desktop hub.",
+  "description": "Bundled pages (Settings, the status page, the Windows tray window, the Downloads window). ARK server pages get runtime capabilities instead (src/lib.rs, grant_server_origin): every server page the window controls, the local-open bridge, desktop_context, go_local_home and link_server (remote pages only); the local ARK page also the desktop hub.",
   "local": true,
-  "windows": ["settings", "main", "tray-menu"],
+  "windows": ["settings", "main", "tray-menu", "downloads"],
   "permissions": [
     "core:window:allow-minimize",
     "core:window:allow-toggle-maximize",
@@ -35,9 +35,16 @@
     "allow-tray-menu-ready",
     "allow-tray-menu-action",
     "allow-show-download",
+    "allow-open-downloads",
+    "allow-downloads-list",
+    "allow-download-action",
+    "allow-downloads-clear",
+    "allow-choose-download-dir",
     "allow-restart-app",
     "allow-page-zoom",
     "allow-webview-heartbeat",
-    "allow-webview-renderer"
+    "allow-webview-renderer",
+    "allow-webview-frames",
+    "allow-desktop-diagnostics"
   ]
 }

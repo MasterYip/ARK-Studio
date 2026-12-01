@@ -31,6 +31,7 @@ async function fixture(layout = "mind") {
     "./export-menu.js": { exportBundleMenuItem() {} },
     "./node-history.js": { historyMenuItem() {} },
     "./locate-map.js": { locateInMapItem() { return null; }, isLocateShortcut() { return false; }, locateShortcut() { return "Alt+M"; }, locateUnit() { return false; } },
+    "./topic-menu.js": { openTopicMenuItem() { return null; } },
     "./locate-map-model.js": { locateCamera(node, zoom) { return { zoom, pan: { x: -node.x * zoom, y: -node.y * zoom } }; } },
     "./presence-ui.js": { attachPresenceOverlay: () => null, createPresenceChip: () => ({ el: null, destroy() {} }) },
     "./read-edit-mode.js": { rememberMode() {}, savedMode: () => "read" },

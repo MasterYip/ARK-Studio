@@ -54,7 +54,7 @@ import {
   createState, openTab, pinTab, activateTab, closeTargets, dirtyAmong,
   findTab, activeTab, storeKey,
   pushRecent, viewerFor, isEditable, isTextViewer, languageFor, baseName,
-  routeForKey, parseKey, makeTab, prettyJson, parseCsv, csvDelimiter, TEXT_LIMIT_BYTES,
+  routeForKey, parseKey, makeTab, prettyJson, parseCsv, csvDelimiter, TEXT_LIMIT_BYTES, HTML_RENDER_LIMIT_BYTES,
   viewFirstEnabled, setViewFirst, isEditing,
 } from "../editor-model.js";
 import {
@@ -414,6 +414,7 @@ function tabContextMenu(event, key, groupId = session.layout.focused) {
       tab?.preview ? { label: t("editor.keep_open"), icon: "pin", onClick: () => commit(pinTab(group, key), { group: groupId }) } : null,
       tab?.path ? { label: t("editor.copy_path"), icon: "copy", onClick: () => navigator.clipboard?.writeText(tab.path) } : null,
       tab?.path ? { label: t("editor.reveal"), icon: "folder", onClick: () => revealInExplorer(tab.path, { explicit: true }) } : null,
+      tab?.kind === "ws" && tab?.path ? { label: t("terminal.open_here"), icon: "terminal", onClick: () => openTerminalAt(parentDir(tab.path)) } : null,
       { separator: true },
       syncScrollItem(),
     ].filter(Boolean),
@@ -770,6 +771,19 @@ function dropLayer(groupId) {
   return layer;
 }
 
+// "Open in Terminal": a new shell in folder (project-relative), in the
+// Terminal view, or the drawer in the classic layout.
+function parentDir(path) {
+  const text = String(path || "");
+  const i = text.lastIndexOf("/");
+  return i > 0 ? text.slice(0, i) : "";
+}
+
+function openTerminalAt(folder) {
+  if (!shellActive()) setTerminalDrawer(true);
+  session.ctx?.openTerminal?.(folder);
+}
+
 function setTerminalDrawer(open) {
   session.termOpen = Boolean(open);
   const main = session.host?.querySelector(".ed-main");
@@ -828,8 +842,14 @@ async function loadBuffer(tab, { force = false } = {}) {
   session.buffers.set(tab.key, buffer);
   try {
     if (tab.kind === "ws") {
-      const data = await api.workspaceFile(tab.path);
-      Object.assign(buffer, {
+      // An HTML page past the edit limit still renders in full (by URL);
+      // its source view shows the first 1 MiB, read-only.
+      const data = await api.workspaceFile(tab.path).catch((err) => {
+        if (err?.status !== 413 || viewerFor(tab) !== "html") throw err;
+        return null;
+      });
+      if (!data) Object.assign(buffer, await rangeText(rawUrlFor(tab)), { readOnly: true });
+      else Object.assign(buffer, {
         status: "ready", content: data.content, saved: data.content, hash: data.hash,
         mtimeNs: data.mtime_ns, size: data.size, mtime: data.mtime, language: data.language,
         eol: data.eol, readOnly: Boolean(data.read_only),
@@ -842,25 +862,31 @@ async function loadBuffer(tab, { force = false } = {}) {
         commit: { rev: data.rev, short: data.short, subject: data.subject || "", author: data.author || "", time: data.time || "" },
       });
     } else if (tab.kind === "media") {
-      const response = await fetch(rawUrlFor(tab), { headers: { Range: `bytes=0-${TEXT_LIMIT_BYTES - 1}` } });
-      if (!response.ok) {
-        const error = new Error(`HTTP ${response.status}`);
-        error.status = response.status;
-        throw error;
-      }
-      const total = Number((response.headers.get("Content-Range") || "").split("/")[1]) || Number(response.headers.get("Content-Length")) || 0;
-      const text = await response.text();
-      Object.assign(buffer, {
-        status: "ready", content: text, saved: text, size: total, readOnly: true,
-        truncated: response.status === 206 && total > TEXT_LIMIT_BYTES,
-      });
+      Object.assign(buffer, await rangeText(rawUrlFor(tab)), { readOnly: true });
     }
   } catch (err) {
     Object.assign(buffer, { status: "error", error: err.message || String(err), errorKind: errorKind(err) });
+  } finally {
+    if (session.buffers.get(tab.key) === buffer && editorVisible()) repaintKey(tab.key);
+    notifyDoc();
   }
-  if (session.buffers.get(tab.key) === buffer && editorVisible()) repaintKey(tab.key);
-  notifyDoc();
   return buffer;
+}
+
+// The first TEXT_LIMIT_BYTES of a file as a read-only text buffer.
+async function rangeText(url) {
+  const response = await fetch(url, { headers: { Range: `bytes=0-${TEXT_LIMIT_BYTES - 1}` } });
+  if (!response.ok) {
+    const error = new Error(`HTTP ${response.status}`);
+    error.status = response.status;
+    throw error;
+  }
+  const total = Number((response.headers.get("Content-Range") || "").split("/")[1]) || Number(response.headers.get("Content-Length")) || 0;
+  const text = await response.text();
+  return {
+    status: "ready", content: text, saved: text, size: total,
+    truncated: response.status === 206 && total > TEXT_LIMIT_BYTES,
+  };
 }
 
 // ---------------------------------------------------------------- saving
@@ -1698,7 +1724,8 @@ function paintGroup(groupId, { keepEditor = false } = {}) {
     banners.appendChild(h("div", { class: "ed-banner info ed-rev-banner" }, icon("clock", "sm"),
       t("editor.rev_banner", { rev: c.short, subject: c.subject, author: c.author, time: fmtDateTime(c.time) })));
   }
-  if (buffer?.truncated) banners.appendChild(h("div", { class: "ed-banner warn" }, icon("alert", "sm"), t("editor.truncated")));
+  // The rendered HTML page loads the whole file; only its text is cut.
+  if (buffer?.truncated && !htmlTools) banners.appendChild(h("div", { class: "ed-banner warn" }, icon("alert", "sm"), t("editor.truncated")));
   if (buffer?.conflict) {
     banners.appendChild(h("div", { class: "ed-banner warn" }, icon("alert", "sm"), t("files.conflict"),
       h("button", { class: "btn sm", type: "button", onclick: () => reloadActive(groupId) }, t("files.reload"))));
@@ -1926,10 +1953,19 @@ function toggleEditing() {
   return true;
 }
 
-// Interactive HTML: project files run in a sandboxed frame (opaque origin)
-// served by the token-scoped preview route, so relative css/js/images load;
-// attachments and old versions run their text alone (no network), and an
-// attachment only after Run (viz.js rules).
+// Interactive HTML: project files and attachments run in a sandboxed frame
+// (opaque origin) loaded by URL from the token-scoped preview route, so the
+// whole file renders (the text buffer stops at 1 MiB) and relative
+// css/js/images load; an uploaded attachment's token reads that file alone.
+// Old versions run their text alone (no network); an attachment runs only
+// after Run (viz.js rules).
+// Sandbox flags: allow-scripts (decks and charts need JS), allow-popups,
+// allow-forms, allow-modals, allow-pointer-lock, allow-downloads; never
+// allow-same-origin (the page gets an opaque origin: no ARK cookies,
+// storage, DOM or /api access) nor allow-top-navigation.  The server sends
+// the same sandbox in the page's CSP (routes_preview.go), so it also holds
+// when the page is opened in its own tab.  allow="fullscreen" lets a deck
+// go full screen.
 const HTML_SANDBOX = "allow-scripts allow-popups allow-forms allow-modals allow-pointer-lock allow-downloads";
 const PREVIEW_REUSE_MS = 20 * 60_000;
 const PREVIEW_RENEW_MS = 10 * 60_000;
@@ -1954,7 +1990,7 @@ function keepPreviewAlive(key, frame) {
 }
 
 function htmlToolbar(tab) {
-  const live = tab.kind === "ws";
+  const live = tab.kind === "ws" || (tab.kind === "media" && Boolean(tab.mediaId));
   const stage = h("div", { class: "ed-html-stage" });
   let frame = null;
   const newTab = live ? h("a", {
@@ -1966,7 +2002,7 @@ function htmlToolbar(tab) {
       let info = session.htmlPreviews.get(tab.key);
       if (fresh || !info || Date.now() - info.at > PREVIEW_REUSE_MS) {
         try {
-          const data = await api.workspacePreviewToken(tab.path);
+          const data = tab.kind === "ws" ? await api.workspacePreviewToken(tab.path) : await api.mediaPreviewToken(tab.mediaId);
           info = { token: data.token, url: appUrl(data.url), at: Date.now() };
           session.htmlPreviews.set(tab.key, info);
         } catch (err) {
@@ -1974,12 +2010,20 @@ function htmlToolbar(tab) {
           return;
         }
       }
+      newTab.href = info.url;
+      newTab.hidden = false;
+      // Past the render bound: no frame, the page still opens in its own tab.
+      const size = session.buffers.get(tab.key)?.size || 0;
+      if (size > HTML_RENDER_LIMIT_BYTES) {
+        frame = null;
+        stage.replaceChildren(h("div", { class: "ed-html-note err" }, icon("alert", "sm"),
+          t("editor.html.too_large", { size: formatSize(size), limit: formatSize(HTML_RENDER_LIMIT_BYTES) })));
+        return;
+      }
       frame = h("iframe", {
         class: "ed-html-frame", src: info.url, title: tab.title, sandbox: HTML_SANDBOX,
         referrerpolicy: "no-referrer", allow: "fullscreen",
       });
-      newTab.href = info.url;
-      newTab.hidden = false;
       keepPreviewAlive(tab.key, frame);
     } else {
       frame = vizFrame(session.buffers.get(tab.key)?.content || "", { title: tab.title });
@@ -2449,6 +2493,13 @@ function treeRows(path, depth, container) {
         } else openInEditor(session.ctx, { kind: "ws", path: entry.path }, { preview: true });
       },
       ondblclick: () => { if (!isDir) openInEditor(session.ctx, { kind: "ws", path: entry.path }); },
+      oncontextmenu: (event) => {
+        event.preventDefault();
+        openContextMenu({ x: event.clientX, y: event.clientY, items: [
+          { label: t("terminal.open_here"), icon: "terminal", onClick: () => openTerminalAt(isDir ? entry.path : parentDir(entry.path)) },
+          { label: t("editor.copy_path"), icon: "copy", onClick: () => navigator.clipboard?.writeText(entry.path) },
+        ] });
+      },
       onmousedown: (event) => { if (event.detail > 1) event.preventDefault(); },
     },
       isDir ? icon(open ? "chevron" : "chevronRight", "sm") : h("span", { class: "ed-tree-spacer" }),

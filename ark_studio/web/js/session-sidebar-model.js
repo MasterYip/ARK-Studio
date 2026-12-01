@@ -243,8 +243,12 @@ export function composerKeyAction(event = {}, { running = false } = {}) {
   return mod ? "now" : "queue";
 }
 
-/** Composer hint key: "running" (Enter queues, Ctrl+Enter sends now) or "idle". */
-export function composerHintKey(running) {
+/**
+ * Composer hint key: "running" (Enter queues, Ctrl+Enter sends now), "steer"
+ * (a Codex app server takes a message into the running turn) or "idle".
+ */
+export function composerHintKey(running, session = null) {
+  if (running && session?.capabilities?.live_steer) return "session.composer.keys_steer";
   return running ? "session.composer.keys_running" : "session.composer.keys_idle";
 }
 

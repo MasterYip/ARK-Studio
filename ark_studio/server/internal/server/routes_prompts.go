@@ -71,7 +71,7 @@ func (c *reqCtx) promptsRequire(scope string, agent bool) (*project.Project, err
 		level = "admin"
 	}
 	p, err := c.require(level)
-	if err == nil && agent && scope == promptlib.ScopeProj && c.app.Auth != nil {
+	if err == nil && agent && scope == promptlib.ScopeProj && c.app.Auth() != nil {
 		// Agent tokens go up to write; the person behind it must be a
 		// project admin.
 		err = c.checkProjectAccess(p, "admin")
@@ -125,7 +125,7 @@ func (c *reqCtx) promptsPayload(p *project.Project) (*pyjson.Object, error) {
 		pins = append([]string{}, list...)
 	}
 	_, adminErr := c.require("admin")
-	if adminErr != nil && c.token != nil && c.app.Auth != nil {
+	if adminErr != nil && c.token != nil && c.app.Auth() != nil {
 		// Agent tokens go up to write; what counts is the person's role.
 		adminErr = c.checkProjectAccess(p, "admin")
 	}

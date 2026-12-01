@@ -390,7 +390,7 @@ func (c *reqCtx) export() error {
 		if other == nil {
 			return apiErr(404, "Project not found or not accessible for this account.", "PROJECT_NOT_ACCESSIBLE")
 		}
-		if c.app.Auth != nil {
+		if c.app.Auth() != nil {
 			if err := c.checkProjectAccess(other, "read"); err != nil {
 				return err
 			}
@@ -515,6 +515,7 @@ func (c *reqCtx) agentGet() (bool, error) {
 	if err != nil {
 		return true, err
 	}
+	c.noteAgentSeen(p) // Go only (routes_agentseen.go)
 	st := p.Store
 	okObj := func(o *pyjson.Object, err error) (bool, error) {
 		if err == nil {
@@ -593,6 +594,9 @@ func (c *reqCtx) agentGet() (bool, error) {
 	if m := reAgentMedia.FindStringSubmatch(path); m != nil {
 		return true, c.mediaRaw(m[1])
 	}
+	if m := reAgentProjectMediaRaw.FindStringSubmatch(path); m != nil { // Go only (projectmedia.go)
+		return true, c.projectMediaRaw(m[1])
+	}
 	if gpuapi.IsAgentJobPath(path) {
 		return true, c.gpuHandlers().AgentGet(c, path, p.ID())
 	}
@@ -603,6 +607,7 @@ func (c *reqCtx) agentGet() (bool, error) {
 		unit, err := st.GetUnit(c.ctx, m[1])
 		if err == nil {
 			c.presenceRead(p, unit, nil) // routes_presence.go (Go only)
+			c.labelUnit(p, unit, true)   // agent_labels.go: "worked_by" (Go only)
 		}
 		return okObj(pyjson.NewObject("unit", unit), err)
 	}
@@ -611,6 +616,7 @@ func (c *reqCtx) agentGet() (bool, error) {
 		if err != nil {
 			return true, err
 		}
+		c.labelCommentList(p, comments) // agent_labels.go (Go only)
 		return okObj(commentsPayload(comments), nil)
 	}
 	if m := reAgentMembers.FindStringSubmatch(path); m != nil {
@@ -638,7 +644,7 @@ func (c *reqCtx) agentWhoami() (*pyjson.Object, error) {
 		return nil, err
 	}
 	var items []any
-	if c.app.Auth != nil {
+	if c.app.Auth() != nil {
 		if items, err = c.visibleProjects(); err != nil {
 			return nil, err
 		}
@@ -755,6 +761,7 @@ func (c *reqCtx) taskAgentGet(s *sessions.Session) (bool, error) {
 		unit, err := st.GetUnit(c.ctx, m[1])
 		if err == nil {
 			c.presenceRead(p, unit, s) // routes_presence.go (Go only)
+			c.labelUnit(p, unit, true) // agent_labels.go: "worked_by" (Go only)
 		}
 		return okObj(pyjson.NewObject("unit", unit, "read_only", true), err)
 	}
@@ -763,6 +770,7 @@ func (c *reqCtx) taskAgentGet(s *sessions.Session) (bool, error) {
 		if err != nil {
 			return true, err
 		}
+		c.labelCommentList(p, comments) // agent_labels.go (Go only)
 		return okObj(commentsPayload(comments).Set("read_only", true), nil)
 	}
 	return true, apiErr(404, "Unknown task-agent endpoint: "+path, "")

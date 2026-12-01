@@ -20,6 +20,9 @@ export const EDITOR_TAB_LIMIT = 40;
 export const RECENT_LIMIT = 12;
 // Text viewers never load more than this; it mirrors workspace MAX_FILE_BYTES.
 export const TEXT_LIMIT_BYTES = 1024 * 1024;
+// The rendered HTML preview loads the whole file by URL (not the text
+// buffer); past this size it is not rendered in the Editor.
+export const HTML_RENDER_LIMIT_BYTES = 200 * 1024 * 1024;
 export const CSV_ROW_LIMIT = 2000;
 
 const IMAGE_EXT = new Set(["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "ico", "avif"]);

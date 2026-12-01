@@ -42,8 +42,8 @@ function needsKind(item = {}) {
 
 /**
  * Every waiting thing as `{ key, kind, sub, uid, branches, at, new, data }`:
- * kind one of CENTER_KINDS; sub "mention" for a reply notice that is a
- * mention, the session state for a session.
+ * kind one of CENTER_KINDS; sub "mention" or "agent_reply" for a reply notice that is a
+ * mention or an agent's reply to a message, the session state for a session.
  * `branches` are the lines the entry sits under: the item's own, else its
  * unit's (`linesOf`, unitLinesIndex), so replies and sessions join the line
  * of the node they are about.  `isNew(item)` says whether a Needs you item
@@ -72,7 +72,7 @@ export function centerEntries({ needs = [], assigned = [], replies = [], session
   }
   for (const reply of Array.isArray(replies) ? replies : []) {
     if (!reply?.key || !reply.new) continue; // read ones leave the list
-    out.push({ key: reply.key, kind: "reply", sub: reply.kind === "mention" ? "mention" : "", uid: reply.uid || "", branches: lines(null, reply.uid),
+    out.push({ key: reply.key, kind: "reply", sub: reply.kind === "mention" || reply.kind === "agent_reply" ? reply.kind : "", uid: reply.uid || "", branches: lines(null, reply.uid),
       at: reply.at || "", new: true, data: reply });
   }
   for (const s of Array.isArray(sessions) ? sessions : []) {

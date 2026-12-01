@@ -22,6 +22,8 @@ import {
 } from "./session-stream.js";
 import { transcriptKey } from "./session-stream-model.js";
 import { openContextMenu } from "./context-menu.js";
+import { cachedSessionPresets, loadSessionPresets, onSessionPresetsChanged, presetLabel, switchedOffNote } from "./session-presets.js";
+import { composerProviders } from "./launch-dialog-model.js";
 import { closeDeleteItems } from "./session-menu.js";
 import { readImages, releaseImages, imageTray, bindImageInput, imagePicker, turnImages } from "./session-images.js";
 import {
@@ -38,6 +40,8 @@ import {
   BLOCK_WINDOW, NEW_SESSION, drawLimit, composerKeyAction, composerHintKey, sendNowMode, imageContext, turnRunning, stopLabelKey,
   loadAgentTabs, saveAgentTabs, openAgentTab as openAgentTabIn, closeAgentTab, activateAgentTab,
 } from "./session-sidebar-model.js";
+import { createAgentConversation } from "./agent-conversation.js";
+import { externalTarget, externalValue } from "./agent-conversation-model.js";
 
 export const SESSIONS_VIEW = "sessions";
 const UNIT_REF = /\b([A-Z]{1,4}-\d{3,5})\b/g;
@@ -138,12 +142,32 @@ export function createSessionSidebar(ctx) {
     el.classList.toggle("list-mode", list);
     if (changed) window.dispatchEvent(new CustomEvent("ark:view-actions"));
     listSlot.hidden = !list;
-    for (const part of [head, thread, activityChips.el, composer]) part.classList.toggle("ssb-off", list);
+    for (const part of [head, thread, activityChips.el, composer, external.el]) part.classList.toggle("ssb-off", list);
   }
   window.addEventListener("ark:selection", syncListMode);
   window.addEventListener("ark:workbench-changed", syncListMode);
 
   const visible = () => el.isConnected && isViewDisplayed(SESSIONS_VIEW) && document.visibilityState !== "hidden";
+  // Conversations with agents ARK did not start (agent-conversation.js):
+  // listed in the switcher after the sessions, shown in place of the
+  // session thread and composer.
+  const external = createAgentConversation(ctx, {
+    candidates: () => candidates(), visible,
+    onList: () => { headSignature = ""; paintHead(); },
+  });
+  el.insertBefore(external.el, thread);
+  function setExternal(target, options = {}) {
+    if (target) {
+      if (!external.target) drafts.set(selectedId, input.value);
+      external.open(target, options);
+    } else {
+      external.close();
+    }
+    el.classList.toggle("ext-mode", Boolean(target));
+    headSignature = "";
+    statusSignature = "";
+    paintHead();
+  }
   const scheduler = createPaintScheduler({
     paint: () => paintThread(),
     visible,
@@ -174,6 +198,7 @@ export function createSessionSidebar(ctx) {
       return;
     }
     if (mainData) activityChips.update(mainData.activity || mainData.items || [], { session: current(), sessions });
+    external.tick();   // the open conversation follows the same tick
     paintHead();
     paintComposer();
     if (first || (current() && !isActiveSession(current()))) scheduler.request();   // first paint; the live row ends
@@ -269,6 +294,12 @@ export function createSessionSidebar(ctx) {
 
   // -------------------------------------------------------------- selection
   function select(id) {
+    const target = externalTarget(id);
+    if (target) { setExternal(target); external.focus(); return; }
+    if (external.target) {
+      setExternal("");
+      if ((id || NEW_SESSION) === selectedId) { paintComposer(true); scheduler.request(); return; }
+    }
     if ((id || NEW_SESSION) === selectedId) return;
     selected(id || NEW_SESSION);
     if (!selectedId) requestAnimationFrame(() => input.focus());
@@ -300,6 +331,7 @@ export function createSessionSidebar(ctx) {
   }
 
   function newSession() {
+    if (external.target) setExternal("");
     select(NEW_SESSION);
     requestAnimationFrame(() => input.focus());
   }
@@ -312,23 +344,40 @@ export function createSessionSidebar(ctx) {
   // ------------------------------------------------------------------ head
   function paintHead() {
     const list = recentSessions(sessions, undefined, selectedId);
-    const signature = [selectedId, listLoaded, ...list.map((session) => `${session.id}:${shownStatus(session)}:${session.title || ""}`)].join("|");
+    const convs = external.conversations();
+    const value = external.target ? externalValue(external.target) : selectedId;
+    const signature = [value, listLoaded, ...list.map((session) => `${session.id}:${shownStatus(session)}:${session.title || ""}`),
+      ...convs.map((c) => `${c.target}:${c.unread || 0}:${c.online ? 1 : 0}`)].join("|");
     if (signature !== headSignature && document.activeElement !== switcher) {
       headSignature = signature;
       clear(switcher);
-      switcher.appendChild(h("option", { value: NEW_SESSION, selected: !selectedId }, t("session.sidebar.new_option")));
+      const sessionsGroup = convs.length ? h("optgroup", { label: t("conv.group_sessions") }) : switcher;
+      sessionsGroup.appendChild(h("option", { value: NEW_SESSION, selected: !external.target && !selectedId }, t("session.sidebar.new_option")));
       for (const session of list) {
         const mark = shownStatus(session) === "running" ? "● " : isActiveSession(session) ? "○ " : "";
-        switcher.appendChild(h("option", { value: session.id, selected: session.id === selectedId },
+        sessionsGroup.appendChild(h("option", { value: session.id, selected: !external.target && session.id === selectedId },
           `${mark}${sessionTitle(session)}`));
       }
-      switcher.value = selectedId;
+      if (convs.length) {
+        switcher.appendChild(sessionsGroup);
+        // External agents: a mark, the label and the unread replies.
+        switcher.appendChild(h("optgroup", { label: t("conv.group_external"), dataset: { extGroup: "" } },
+          ...convs.map((c) => h("option", { value: externalValue(c.target), selected: c.target === external.target },
+            `${c.online ? "● " : "⇄ "}${external.labelOf(c.target)}${c.unread ? ` (${c.unread})` : ""}`))));
+      }
+      switcher.value = value;
     }
     paintStatus();
   }
 
   let statusSignature = "";
   function paintStatus() {
+    if (external.target) {
+      statusSignature = "";
+      clear(statusLine);
+      statusLine.append(...external.status().filter(Boolean));
+      return;
+    }
     const session = current();
     const signature = session ? [session.id, session.status, JSON.stringify(session.busy || null), session.platform, session.model, session.task_ref,
       relativeTime(session.last_activity_at)].join("|") : `new|${listLoaded}`;
@@ -366,7 +415,7 @@ export function createSessionSidebar(ctx) {
   // The session's actions: "⋯", right-click on the header, Shift+F10.
   function openMenu(x, y, returnFocus = null) {
     const session = current();
-    if (!session) return;
+    if (!session || external.target) return;
     const copy = async (text) => {
       const ok = text ? await copyText(text) : false;
       ctx.toast?.(ok ? t("action.copied") : t(text ? "action.copy" : "session.toast.no_replies"), ok ? "ok" : "err");
@@ -608,8 +657,8 @@ export function createSessionSidebar(ctx) {
         const entry = blockNodes.get(block.key);
         if (entry) entry.signature = `${blockSignature(block)}#${open ? "open" : ""}`;
       },
-      onFull: (itemId) => fullToolItem(selectedId, itemId),
-      onImage: (itemId, n) => toolImage(selectedId, itemId, n),
+      onFull: (itemId) => fullToolItem(selectedId, itemId, activeTab()),
+      onImage: (itemId, n) => toolImage(selectedId, itemId, n, activeTab()),
       onOpenAgent: activeTab() ? null : (item) => openAgent(item.id, item.input?.description || item.input?.subagent_type || ""),
     });
   }
@@ -747,24 +796,29 @@ export function createSessionSidebar(ctx) {
     }
   }
 
+  // The shown project's providers (session-presets.js): the same list as
+  // the launch dialog, reloaded when the project changes and replaced when
+  // a cached reply is revalidated.
   async function loadPresets() {
     if (presets || presetsLoading) return;
+    const cached = cachedSessionPresets(ctx.S);
+    if (cached) { presets = cached; return; }
     presetsLoading = true;
     try {
-      if (ctx.S.sessionPresets?.length) {
-        presets = ctx.S.sessionPresets;
-      } else {
-        const data = await api.sessionPresets();
-        presets = data.presets || [];
-        ctx.S.sessionLaunch = data.launch || null;
-      }
+      await loadSessionPresets(ctx.S);
     } catch {
       presets = [];
     } finally {
       presetsLoading = false;
+      presets = cachedSessionPresets(ctx.S) || presets;
       paintComposer(true);
     }
   }
+
+  onSessionPresetsChanged(ctx.S, () => {
+    presets = cachedSessionPresets(ctx.S);
+    paintComposer(true);
+  });
 
   function paintOptions() {
     clear(options);
@@ -774,14 +828,16 @@ export function createSessionSidebar(ctx) {
         t(isActiveSession(session) ? "session.sidebar.mode_steer" : "session.sidebar.mode_continue")));
       return;
     }
+    if (!presets) loadPresets();
     if (!presets) {
-      loadPresets();
       options.append(h("span", { class: "ssb-muted" }, t("session.composer.loading")));
       return;
     }
-    const preset = pickPreset(presets, choice.platform);
+    const { providers } = composerProviders(presets);
+    const offNote = switchedOffNote(presets);
+    const preset = pickPreset(providers, choice.platform);
     if (!preset) {
-      options.append(h("span", { class: "ssb-muted" }, t("session.sidebar.no_provider")),
+      options.append(h("span", { class: "ssb-muted", title: offNote || null }, t("session.sidebar.no_provider")),
         h("button", { class: "link", type: "button", onclick: () => ctx.openSessionLaunch?.({}) }, t("session.sidebar.more")));
       return;
     }
@@ -791,14 +847,19 @@ export function createSessionSidebar(ctx) {
     const provider = h("select", {
       class: "sw-select ssb-provider", "aria-label": t("session.provider"),
       onchange: (event) => { choice.platform = event.target.value; choice.model = ""; rememberSessionChoice(choice); paintComposer(true); },
-    }, presets.filter((item) => item.available).map((item) => h("option", { value: item.id, selected: item.id === preset.id },
-      item.label || item.id)));
+    }, providers.map((item) => h("option", { value: item.id, selected: item.id === preset.id }, presetLabel(item))));
+    if (offNote) provider.title = offNote;
     const model = h("select", {
       class: "sw-select ssb-model", "aria-label": t("session.composer.sel_model"),
       onchange: (event) => { choice.model = event.target.value; rememberSessionChoice(choice); },
     }, h("option", { value: "", selected: !choice.model }, t("tasks.thread.default_model")),
     models.map((item) => h("option", { value: item.id, selected: item.id === choice.model }, item.label || item.id)));
-    options.append(provider, model, h("button", {
+    options.append(provider, model);
+    if (offNote) {
+      options.append(h("span", { class: "ssb-muted ssb-provider-off", title: offNote, "aria-label": offNote, "data-ssb-provider-off": "" },
+        icon("info", "sm")));
+    }
+    options.append(h("button", {
       class: "icon-btn ssb-more", type: "button", title: t("session.sidebar.more"), "aria-label": t("session.sidebar.more"),
       onclick: () => ctx.openSessionLaunch?.({ prompt: input.value.trim(), platform: choice.platform }),
     }, icon("settings", "sm")));
@@ -821,7 +882,7 @@ export function createSessionSidebar(ctx) {
     sendButton.classList.toggle("stop", stop);
     sendButton.classList.toggle("empty", action === "none");
     sendButton.disabled = busy || Boolean(block);
-    sendButton.title = block ? block.message : `${label} · ${t(composerHintKey(turnRunning(current())))}`;
+    sendButton.title = block ? block.message : `${label} · ${t(composerHintKey(turnRunning(current()), current()))}`;
     sendButton.setAttribute("aria-label", label);
     clear(sendButton);
     sendButton.appendChild(busy ? h("span", { class: "spinner" }) : icon(stop ? "stop" : "arrowUp", "sm"));
@@ -892,7 +953,7 @@ export function createSessionSidebar(ctx) {
     input.placeholder = !session ? t("session.sidebar.placeholder_new")
       : mode.mode === "steer" ? t("session.sidebar.placeholder_steer") : t("session.sidebar.placeholder_continue");
     if (pickerOpen !== !picker.hidden || pickerOpen) paintPicker();
-    input.title = t(composerHintKey(turnRunning(session)));
+    input.title = t(composerHintKey(turnRunning(session), session));
     paintQueue();
     paintTray();
     paintChips();
@@ -931,7 +992,7 @@ export function createSessionSidebar(ctx) {
     paintComposer(true);
     try {
       if (action === "create") {
-        const preset = pickPreset(presets || [], choice.platform);
+        const preset = pickPreset(composerProviders(presets || []).providers, choice.platform);
         if (!preset) throw new Error(t("session.sidebar.no_provider"));
         const created = await startAgentSession({
           platform: preset.id, model: choice.model, title: newSessionTitle(text) || newSessionTitle(newContext[0]?.label || ""),
@@ -985,6 +1046,29 @@ export function createSessionSidebar(ctx) {
     el,
     newSession,
     openPage,
+    /**
+     * "Message agent" on an agent session ARK runs: select it, put the
+     * node (if any) into its context and focus the composer.
+     */
+    async openSession(id, { unit = "" } = {}) {
+      if (!id) return;
+      if (external.target) setExternal("");
+      if (!sessions.some((session) => session.id === id)) await sessionStream.refreshSessions().catch(() => {});
+      if (id !== selectedId) selected(id);
+      paintHead();
+      paintComposer(true);
+      if (unit) {
+        try { await attachSessionContext(id, { kind: "unit", uid: unit }); } catch (err) { ctx.toast?.(err.message, "err"); }
+      }
+      requestAnimationFrame(() => input.focus());
+    },
+    /** "Message agent" on an agent ARK did not start: its conversation. */
+    openConversation(target, { unit = "" } = {}) {
+      if (!target) return;
+      setExternal(target, { unit });
+      external.focus();
+    },
+    get conversation() { return external.target; },
     // Execute › Runs: show `node` (the page's session list) in this view.
     showList(node) {
       if (node && node !== listOwner) {
@@ -1001,6 +1085,8 @@ export function createSessionSidebar(ctx) {
     },
     // The view became visible (first show included).
     shown() {
+      if (external.target) external.shown();
+      else external.refreshList();
       syncFollow();
       paintHead();
       paintComposer(true);
@@ -1010,6 +1096,7 @@ export function createSessionSidebar(ctx) {
     },
     relocalize() {
       activityChips.relocalize();
+      external.relocalize();
       headSignature = "";
       statusSignature = "";
       blockNodes.clear();

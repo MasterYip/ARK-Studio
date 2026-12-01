@@ -107,6 +107,8 @@ func tunnelPublic(path, method string, accounts bool) bool {
 			return method == http.MethodPost || read
 		case "/api/auth/session":
 			return read
+		case invitePreviewPath, inviteAcceptPath, inviteSignupPath: // invite links (routes_invites.go)
+			return method == http.MethodPost
 		}
 	}
 	return false
@@ -118,7 +120,7 @@ func (a *App) tunnelAllowed(r *http.Request) bool {
 	if !strings.HasPrefix(path, "/api/") && path != "/login" && path != "/logout" {
 		return read // the web shell, its assets and the app download
 	}
-	if tunnelPublic(path, r.Method, a.Auth != nil) {
+	if tunnelPublic(path, r.Method, a.Auth() != nil) {
 		return true
 	}
 	// The Inbox push API checks its own token and limits (routes_inbox.go).
@@ -135,9 +137,9 @@ func (a *App) tunnelAllowed(r *http.Request) bool {
 	if token != "" && a.Mobile.SessionForToken(token) != nil {
 		return true
 	}
-	if a.Auth != nil {
+	if a.Auth() != nil {
 		if sid := auth.ParseCookie(r.Header.Get("Cookie"), auth.CookieName); sid != "" {
-			if s, err := a.Auth.Authenticate(r.Context(), sid); err == nil && s != nil {
+			if s, err := a.Auth().Authenticate(r.Context(), sid); err == nil && s != nil {
 				return true
 			}
 		}

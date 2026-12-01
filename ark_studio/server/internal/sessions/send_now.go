@@ -101,6 +101,18 @@ func (m *Manager) SendSteerNow(h *Hooks, id, steerID, actor string) (*pyjson.Obj
 	followup := pyjson.Truthy(s.Meta.Value("followup"))
 	m.mu.Unlock()
 	mode := "next_turn"
+	if m.IsActive(s) && m.isCodexApp(s) {
+		// A Codex app server: turn/steer into the running turn, or the next
+		// turn when it waits (codex_app.go).
+		got, err := m.codexAppSend(s, text, nil, text, item)
+		if err != nil {
+			return nil, serr("could not send the message: "+err.Error(), 409, "")
+		}
+		m.mu.Lock()
+		out := m.publicLocked(s, true)
+		m.mu.Unlock()
+		return pyjson.NewObject("session", out, "steer", steerPublic(item), "mode", got), nil
+	}
 	if m.IsActive(s) && followup {
 		if err := m.sendUserMessage(s, text, nil, text, true); err != nil {
 			return nil, serr("could not send the message: "+err.Error(), 409, "")

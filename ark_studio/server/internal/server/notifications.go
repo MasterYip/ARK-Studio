@@ -277,9 +277,19 @@ func replyItems(p notifyProject, cards []store.ReplyCard, seen store.NeedsSeen, 
 		if title == "" {
 			title = r.UID
 		}
-		out = append(out, notifyItem{id: "reply:" + p.id + ":" + strconv.FormatInt(r.ID, 10), kind: "reply",
+		id, link := "reply:"+p.id+":"+strconv.FormatInt(r.ID, 10), unitLink(p, "unit", r.UID, r.Type)
+		if r.Agent { // an agent's reply to the person's message (store/agentconv.go)
+			id = "agentreply:" + p.id + ":" + strconv.FormatInt(r.ID, 10) + ":" + r.Since
+			if title == "" {
+				title = name
+			}
+			if r.UID == "" {
+				link = pyjson.NewObject("type", "needs", "ref", r.Key(), "unit_type", "", "project_id", p.id, "route", "#/home")
+			}
+		}
+		out = append(out, notifyItem{id: id, kind: "reply",
 			priority: "default", title: title, body: name + ": " + excerptText(r.Body, 160), by: r.Author, byName: name,
-			project: p, link: unitLink(p, "unit", r.UID, r.Type), at: store.ParseTime(r.Since), count: 1})
+			project: p, link: link, at: store.ParseTime(r.Since), count: 1})
 	}
 	return out
 }
@@ -371,7 +381,7 @@ func firstNonEmpty(values ...string) string {
 // getNotifications answers GET /api/notifications.
 func (c *reqCtx) getNotifications() error {
 	user := c.actor()
-	auth := c.app.Auth != nil
+	auth := c.app.Auth() != nil
 	if auth && user == "" {
 		return apiErr(401, "Sign in with the ARK account to continue.", "AUTH_REQUIRED")
 	}

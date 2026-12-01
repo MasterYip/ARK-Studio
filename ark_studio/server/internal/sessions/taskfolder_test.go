@@ -38,6 +38,20 @@ func TestCodexWritableRoots(t *testing.T) {
 	if out := withCodexDirs([]string{"claude", "-p"}, []string{ts}); len(out) != 2 {
 		t.Fatalf("non-codex argv changed: %v", out)
 	}
+	// A registered place this account cannot write (a root-owned /data) is
+	// not a writable root: Codex's sandbox would fail to create its .git
+	// mount point there and every command of the turn would fail.
+	locked := filepath.Join(root, "shared")
+	if err := os.Mkdir(locked, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	saved := canWriteDir
+	canWriteDir = func(d string) bool { return d != locked }
+	defer func() { canWriteDir = saved }()
+	f2 := &sessionstart.Folder{TaskSpace: ts, Writable: []string{locked, ts}}
+	if dirs := codexWritableDirs(f2); len(dirs) != 1 || dirs[0] != ts {
+		t.Fatalf("unwritable root kept: %v", dirs)
+	}
 	// The folder round-trips through the session meta.
 	back := folderFromMeta(folderObject(f))
 	if back.Path != f.Path || back.TaskSpace != ts || len(back.Writable) != 3 || !back.Exists {

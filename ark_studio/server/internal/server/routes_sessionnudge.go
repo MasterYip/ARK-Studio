@@ -49,6 +49,9 @@ func (a *App) NudgeDeps() sessionnudge.Deps {
 				if err != nil || a.Sessions.NudgeExcluded(s) {
 					continue // ended or closed by a person: ARK leaves it alone
 				}
+				if a.projectArchivedID(context.Background(), a.Sessions.ProjectID(s)) {
+					continue // an archived project's sessions stay asleep (routes_projectarchive.go)
+				}
 				stopped := false
 				switch status {
 				case "idle", "running":
@@ -99,6 +102,9 @@ func (a *App) NudgeDeps() sessionnudge.Deps {
 				Self: store.Writer{Session: s.ID}, SessionAlive: a.sessionWakeable, ForYou: true}
 			items := agentwatch.Items(batch.Rows, v, nil)
 			a.addGPULogTails(items)
+			if err := withAttachments(ctx, p.Store, items); err != nil { // projectmedia.go (D-0062)
+				return sessionnudge.Batch{}, err
+			}
 			return sessionnudge.Batch{Items: items, Epoch: batch.Epoch, Top: batch.Top}, nil
 		},
 		Background: func(s sessionnudge.Session) ([]sessionnudge.Notice, func()) {

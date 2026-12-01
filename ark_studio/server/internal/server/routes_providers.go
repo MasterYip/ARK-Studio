@@ -151,7 +151,9 @@ func (c *reqCtx) providersPost(path string, body *pyjson.Object) (bool, error) {
 		if err := c.rejectTaskAgentReadToken("task-agent read tokens cannot refresh the host provider catalog"); err != nil {
 			return true, err
 		}
-		c.ok(c.app.Providers.Refresh())
+		snap := c.app.Providers.Refresh()
+		c.refreshAccountModels() // the model lists of the accounts' relays too
+		c.ok(snap)
 		return true, nil
 	case "/api/worktrees/create":
 		if err := c.rejectTaskAgentReadToken("task-agent read tokens cannot create host Git worktrees"); err != nil {

@@ -2790,5 +2790,52 @@ html[data-theme="dark"] .btn.primary {
 .tunnel-head{display:flex;align-items:flex-start;gap:10px}
 .tunnel-head label{display:flex;align-items:flex-start;gap:8px;flex:1 1 auto;min-width:0;cursor:pointer}
 .tunnel-head label input{margin-top:3px;flex:none}
+/* Settings › Admin › Remote access (views/remote-access-panel.js) */
+.remote-access-panel .ra-step{margin:6px 0 0;font-size:.8rem;color:var(--ink)}
+.remote-access-panel .ra-modes .display-toggle{margin:6px 0 8px}
+.ra-meter{display:inline-flex;gap:3px;flex:none}
+.ra-meter span{width:22px;height:5px;border-radius:3px;background:var(--line)}
+.ra-meter[data-level="1"] span:first-child{background:var(--red,#d14343)}
+.ra-meter[data-level="2"] span:nth-child(-n+2){background:var(--amber)}
+.ra-meter[data-level="3"] span{background:var(--green,#2f9e66)}
 .tunnel-head .pill{flex:none;white-space:nowrap}
 .tunnel-pending .main .d{overflow-wrap:anywhere}
+
+/* A conversation with an external agent on a phone: the list button, the
+   name and one line of status, as a session's header. */
+@media (max-width: 760px) {
+  .sw-ext-head,.mobile-session-page .sw-main-head.sw-ext-head{display:flex;align-items:center;gap:4px;min-height:52px;padding:2px 12px 2px 4px}
+  .sw-ext-head .sw-phone-btn{min-width:44px !important;min-height:44px !important;width:auto;height:auto;padding:0 10px}
+  .mobile-session-page .sw-ext-head .sw-title-line{flex:1 1 auto;min-width:0;flex-direction:column;align-items:stretch;gap:1px}
+  .mobile-session-page .sw-ext-head .sw-title-line h2{display:block;margin:0;font-size:1rem;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .sw-ext-head .sw-head-status{flex-wrap:nowrap;overflow:hidden;font-size:0.75rem;gap:6px;justify-content:flex-start;margin-left:0}
+  .sw-ext-head .sw-head-status>*{flex:0 0 auto}
+  .sw-ext-head .sw-head-status .ssb-meta{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .sw-ext-head .sw-head-status .spacer{display:none}
+  .sw-ext-head .sw-head-status .ssb-muted{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+}
+
+/* Needs you on a phone: replies and mentions wrap instead of running off the
+   card, their actions are touch-sized, and the head links keep a gap. */
+@media (max-width: 760px) {
+  .needs-panel .panel-head .needs-head-actions{gap:12px;flex-wrap:wrap}
+  .needs-reply-line{flex-wrap:wrap;align-items:flex-start;row-gap:2px;padding:8px 10px;font-size:0.8125rem}
+  .needs-reply-text{flex:1 1 calc(100% - 20px);flex-wrap:wrap;white-space:normal;row-gap:2px}
+  .needs-reply-title{max-width:100%;white-space:normal;overflow-wrap:anywhere}
+  .needs-reply-excerpt{flex:1 1 100%;white-space:nowrap}
+  .needs-reply-line .needs-age{margin-left:18px;align-self:center}
+  .needs-reply-actions{margin-left:auto;gap:4px;font-size:0.8125rem}
+  .needs-reply-actions .link{min-height:36px;padding:0 8px}
+  .needs-reply-row .comment-reply-box{margin-left:0}
+}
+
+/* Page toolbars keep their view switch on a phone; the actions that exist
+   nowhere else stay: adding nodes to a topic, its auto layout and the
+   timeline zoom. */
+@media (max-width: 760px) {
+  .page .toolbar.topic-toolbar > .btn:not(.hidden),
+  .page .toolbar > select.select ~ .btn {
+    display: inline-flex !important;
+    min-height: 36px;
+  }
+}

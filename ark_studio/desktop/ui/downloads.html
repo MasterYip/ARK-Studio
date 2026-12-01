@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en" data-desktop-shell="bundled">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ARK Studio · Downloads</title>
+  <link rel="stylesheet" href="desktop.css">
+  <link rel="stylesheet" href="downloads.css">
+  <script type="module" src="downloads.js"></script>
+</head>
+<body>
+  <div class="frame">
+    <header class="titlebar" data-tauri-drag-region="deep"><span class="titlebar-name" data-i18n="dl.window_title">ARK Studio · Downloads</span></header>
+    <main class="dl-shell">
+      <div class="dl-head" data-tauri-drag-region="deep">
+        <h1 id="dl-title" data-i18n="dl.title">Downloads</h1>
+        <span id="dl-count" class="badge"></span>
+        <button type="button" id="dl-clear" class="link" data-i18n="dl.clear">Clear finished</button>
+      </div>
+      <ul id="dl-list" class="dl-list" aria-labelledby="dl-title"></ul>
+      <p id="dl-empty" class="dl-empty hidden" data-i18n="dl.empty">No downloads yet. Files you download in ARK appear here.</p>
+      <p id="dl-error" class="err hidden" role="alert"></p>
+      <footer class="dl-foot">
+        <span data-i18n="dl.folder">Saved to</span>
+        <code id="dl-folder"></code>
+        <button type="button" id="dl-change" class="link" data-i18n="dl.change">Change…</button>
+        <button type="button" id="dl-reset" class="link hidden" data-i18n="dl.reset">Use the Downloads folder</button>
+      </footer>
+    </main>
+  </div>
+</body>
+</html>

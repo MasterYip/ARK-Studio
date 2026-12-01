@@ -49,7 +49,7 @@ test("pinned projects come first in pin order; hidden ones go to their own list"
   const { shown, hidden } = m.arrangeProjects(projects, { pinned: ["pin1", "pin2", "missing"], hidden: ["gone2", "gone"] });
   assert.deepEqual(ids(shown), ["pin1", "pin2", "busy", "mid"]);
   assert.deepEqual(ids(hidden), ["gone", "gone2"]); // by activity, not by hide order
-  assert.deepEqual(m.arrangeProjects(null, null), { shown: [], hidden: [] });
+  assert.deepEqual(m.arrangeProjects(null, null), { shown: [], hidden: [], archived: [] });
 });
 
 test("prefs: normalized, and an id is never both pinned and hidden", () => {
@@ -335,4 +335,42 @@ test("bootstrap lists keep the creator and latest writer the last GET /api/proje
   // A changed writer redraws the card without moving it.
   const shown = [P("a", { last_actor: { user: "u", at: UPDATED } })];
   assert.deepEqual(ids(m.refreshedProjectRows(shown, [P("a", { last_actor: { user: "v", at: UPDATED } })])), ["a"]);
+});
+
+test("archived projects leave the grid and the hidden section for their own list", () => {
+  const projects = [
+    P("live", { my_activity: 1 }),
+    P("old", { archived: true, my_activity: 5 }),
+    P("older", { archived: true }),
+    P("pinned-old", { archived: true }),
+    P("hidden-old", { archived: true }),
+    P("hid"),
+  ];
+  const prefs = { pinned: ["pinned-old"], hidden: ["hidden-old", "hid"] };
+  const out = m.arrangeProjects(projects, prefs);
+  assert.deepEqual(ids(out.shown), ["live"]);
+  assert.deepEqual(ids(out.hidden), ["hid"]);
+  assert.deepEqual(ids(out.archived).sort(), ["hidden-old", "old", "older", "pinned-old"]);
+  assert.equal(ids(out.archived)[0], "old"); // same order as the grid: activity first
+  // Only archived: true counts; nothing archived gives an empty list.
+  assert.deepEqual(ids(m.arrangeProjects([P("a", { archived: "yes" }), P("b", { archived: false })], null).archived), []);
+  // "Created by me" filters the archived list too.
+  const mine = m.arrangeProjects([P("x", { archived: true, created_by_me: true }), P("y", { archived: true, created_by_me: false })], { only_mine: true });
+  assert.deepEqual(ids(mine.archived), ["x"]);
+});
+
+test("a refreshed list that archives or unarchives a project redraws", () => {
+  const shown = [P("a"), P("b")];
+  assert.equal(m.refreshedProjectRows(shown, [P("a"), P("b")]), null);
+  assert.ok(m.refreshedProjectRows(shown, [P("a"), P("b", { archived: true })]));
+});
+
+test("summary merges drop archived marks the server no longer sends", () => {
+  const open = { id: "p", name: "P", archived: true, archived_at: "t", archived_by: "u", settings: { a: 1 } };
+  assert.deepEqual(m.mergeProjectSummary(open, { id: "p", name: "Q" }), { id: "p", name: "Q", settings: { a: 1 } });
+  assert.deepEqual(m.mergeProjectSummary({ id: "p" }, { id: "p", archived: true }), { id: "p", archived: true });
+  assert.equal(m.mergeProjectSummary(open, null), open);
+  const list = [{ id: "p", archived: true }, { id: "q" }];
+  assert.deepEqual(m.withArchivedFlag(list, "p", false), [{ id: "p" }, { id: "q" }]);
+  assert.deepEqual(m.withArchivedFlag(list, "q", true), [{ id: "p", archived: true }, { id: "q", archived: true }]);
 });

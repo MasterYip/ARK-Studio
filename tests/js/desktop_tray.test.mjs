@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { MAX_SERVERS, trayModel } from "../../ark_studio/desktop/ui/tray-model.js";
+import { MAX_DOWNLOADS, MAX_SERVERS, trayModel } from "../../ark_studio/desktop/ui/tray-model.js";
 
 const t = (key, vars = {}) => `${key}${Object.keys(vars).length ? JSON.stringify(vars) : ""}`;
 const ids = (model) => model.items.filter((i) => i.kind === "item").map((i) => i.id);
 
 test("stopped local server: Start, no Stop, no update entry", () => {
   const model = trayModel({ version: "2.0.1", local: null, servers: [], update: { available: null } }, t);
-  assert.deepEqual(model.head, { version: "2.0.1", running: false, status: "local.stopped" });
-  assert.deepEqual(ids(model), ["open", "connect", "browser", "start", "settings", "data", "log", "quit"]);
+  assert.deepEqual(model.head, { version: "2.0.1", running: false, status: "local.stopped", remote: "" });
+  assert.deepEqual(ids(model), ["open", "downloads", "connect", "browser", "start", "settings", "data", "log", "quit"]);
 });
 
 test("running server, saved servers and an update", () => {
@@ -20,7 +20,7 @@ test("running server, saved servers and an update", () => {
   }, t);
   assert.equal(model.head.status, 'local.running{"port":18890}');
   assert.deepEqual(ids(model), [
-    "open", "update", "server:https://a.example/", "server:https://b.example/x/", "connect",
+    "open", "update", "downloads", "server:https://a.example/", "server:https://b.example/x/", "connect",
     "browser", "stop", "settings", "data", "log", "quit",
   ]);
   const server = model.items.find((i) => i.id === "server:https://a.example/");
@@ -47,4 +47,26 @@ test("separators never sit next to each other or at the ends", () => {
     assert.notEqual(kinds.at(-1), "sep");
     kinds.forEach((k, i) => assert.ok(!(k === "sep" && kinds[i + 1] === "sep")));
   }
+});
+
+test("Downloads, with the running downloads and their progress under it", () => {
+  const model = trayModel({
+    servers: [],
+    downloads: { active: [{ id: 7, label: "ARK_Develop.ark.zip · 45%" }, { id: 9, label: "run.log · 等待中" }] },
+  }, t);
+  assert.deepEqual(ids(model).slice(0, 4), ["open", "downloads", "download:7", "download:9"]);
+  const row = model.items.find((i) => i.id === "download:7");
+  assert.equal(row.label, "ARK_Develop.ark.zip · 45%");
+  assert.equal(row.tone, "indent");
+  assert.equal(model.items.find((i) => i.id === "downloads").label, "tray.downloads");
+  const many = Array.from({ length: MAX_DOWNLOADS + 2 }, (_, i) => ({ id: i, label: `f${i}` }));
+  assert.equal(ids(trayModel({ downloads: { active: many } }, t)).filter((id) => id.startsWith("download:")).length, MAX_DOWNLOADS);
+});
+
+test("remote access of the local server shows under the status", () => {
+  const remote = { on: true, url: "https://able-baker.trycloudflare.com/" };
+  assert.equal(trayModel({ local: { port: 18890 }, remote }, t).head.remote, "tray.remote_on");
+  // A stopped server has no remote access, whatever a stale state says.
+  assert.equal(trayModel({ local: null, remote }, t).head.remote, "");
+  assert.equal(trayModel({ local: { port: 18890 }, remote: null }, t).head.remote, "");
 });

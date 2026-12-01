@@ -86,7 +86,7 @@ func (c *reqCtx) storageGuard() (string, error) {
 	if c.mobileSession != nil || c.mobileToken() != "" {
 		return "", apiErr(403, "A paired device cannot change where projects are stored.", "MOBILE_STORAGE_BLOCKED")
 	}
-	if c.app.Auth == nil {
+	if c.app.Auth() == nil {
 		return org.LocalUsername, nil
 	}
 	if c.session == nil || c.actor() == "" {
@@ -122,7 +122,7 @@ func (c *reqCtx) storagePayload() *pyjson.Object {
 	}
 	out := pyjson.NewObject("default", dir, "configured", cfg.Default, "builtin", m.Root,
 		"fallback", fallback, "free_bytes", freeBytes(dir), "folders", folders,
-		"can_change", true, "host_local", c.app.Auth == nil, "platform", runtime.GOOS)
+		"can_change", true, "host_local", c.app.Auth() == nil, "platform", runtime.GOOS)
 	return out
 }
 
@@ -245,7 +245,7 @@ func (c *reqCtx) projectReveal() error {
 	if _, err := c.storageGuard(); err != nil {
 		return err
 	}
-	if c.app.Auth != nil {
+	if c.app.Auth() != nil {
 		return apiErr(403, "Folders can be shown only when ARK runs on this computer.", "REVEAL_LOCAL_ONLY")
 	}
 	target := ""
@@ -280,7 +280,7 @@ func (c *reqCtx) projectReveal() error {
 // adoptProjectFolder lists the folder holding an ARK project opened by path
 // outside the listed folders (local mode: "Open another project…").
 func (c *reqCtx) adoptProjectFolder(target string) bool {
-	if c.app.Auth != nil || strings.HasPrefix(filepath.Base(target), ".") {
+	if c.app.Auth() != nil || strings.HasPrefix(filepath.Base(target), ".") {
 		return false
 	}
 	if _, ok := project.ReadManifest(target); !ok {

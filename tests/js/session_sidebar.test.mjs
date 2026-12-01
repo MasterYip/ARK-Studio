@@ -378,6 +378,9 @@ test("keys: Enter queues and Ctrl+Enter sends now while a turn runs; both send o
   assert.equal(model.composerKeyAction(k({ isComposing: true }), { running: true }), null);
   assert.equal(model.composerKeyAction({ key: "a" }), null);
   assert.equal(model.composerHintKey(true), "session.composer.keys_running");
+  const codex = { status: "running", capabilities: { stream_input: true, live_steer: true } };
+  assert.equal(model.composerHintKey(true, codex), "session.composer.keys_steer", "a Codex app server takes it into the turn");
+  assert.equal(model.composerHintKey(false, codex), "session.composer.keys_idle");
   assert.equal(model.sendNowMode({ capabilities: { followup: true } }), "inject");
   assert.equal(model.sendNowMode({ platform: "claude" }), "interrupt");
 });
@@ -614,4 +617,20 @@ test("tab groups: forks open as tabs of the session they came from", () => {
   assert.deepEqual(model.normalizeAgentTabs(JSON.parse(JSON.stringify(tabs))), tabs);
   tabs = model.closeAgentTab(tabs, "s_main", "s_fork1");
   assert.equal(model.tabRoot(tabs, "s_fork1"), "s_fork1");
+});
+
+// ----------------------------------------------------------- providers
+test("sidebar and session composer read providers per project, never a stale shared list", async () => {
+  const src = (name) => readFile(new URL(`../../ark_studio/web/js/${name}`, import.meta.url), "utf8");
+  const sidebar = await src("session-sidebar.js");
+  const workspace = await src("session-workspace.js");
+  const shared = await src("session-presets.js");
+  for (const code of [sidebar, workspace]) {
+    assert.doesNotMatch(code, /S\.sessionPresets\b/, "the project-keyed cache in session-presets.js only");
+    assert.match(code, /onSessionPresetsChanged\(/, "repaints when the providers change");
+    assert.match(code, /composerProviders\(/, "the launch dialog's list");
+  }
+  assert.match(shared, /ark:project-switched/);
+  assert.match(shared, /ark:cache-updated/);
+  assert.match(shared, /presetsForProject\(/);
 });

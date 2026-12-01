@@ -200,8 +200,8 @@ func (m *Manager) contextEntries(h *Hooks, s *Session, attachments any) ([]*pyjs
 			size := strconv.FormatInt(fi.Size(), 10)
 			content = mime + ", " + size + " bytes"
 			text = "### Media `" + relPath + "`\n- file: " + target + "\n- mime: " + mime + "\n- size: " + size + " bytes\n" +
-				"- The file lives in this session's private workspace; open it " +
-				"through the ARK artifact API if the platform supports images."
+				"- The person attached this file to the message. Open it before you answer: " +
+				"read the file at the path above (an image: Claude Code Read, Codex view_image) and look at it."
 			key = "media:" + relPath
 		case "text", "snippet":
 			kind = "text"
@@ -343,8 +343,11 @@ func (m *Manager) deliverPermissionResponse(s *Session, record *pyjson.Object, d
 		scope = pyjson.Str(or(record.Value("scope"), "once"))
 	}
 	frame := BuildPermissionResponse(deepCopy(record).(*pyjson.Object), decision, scope, message)
+	if record.Value("protocol") == codexAppProtocol { // a JSON-RPC answer (codex_app.go)
+		frame = codexApprovalFrame(record, decision == "allow", scope)
+	}
 	m.mu.Unlock()
-	if decision != "allow" && decision != "deny" {
+	if (decision != "allow" && decision != "deny") || frame == nil {
 		return false
 	}
 	return m.writeInput(s, string(pyjson.Dumps(frame)), false, nil) == nil
@@ -357,8 +360,8 @@ func (m *Manager) observeNativeID(s *Session, line string) {
 	if pyjson.Truthy(s.Meta.Value("native_session_id")) {
 		return
 	}
-	if strOr(s.Meta.Value("platform")) == "gemini" {
-		return // kept after a successful turn (gemini.go observeGemini)
+	if p := strOr(s.Meta.Value("platform")); p == "gemini" || p == PlatformAntigravity {
+		return // kept after a successful turn (gemini.go observeGemini, antigravity.go)
 	}
 	if found := NativeSessionIDFromLine(line); found != "" {
 		s.Meta.Set("native_session_id", found)
@@ -688,8 +691,10 @@ func (m *Manager) Steer(h *Hooks, id, text string, context any) (*pyjson.Object,
 	}
 	m.mu.Lock()
 	followup := pyjson.Truthy(s.Meta.Value("followup"))
+	codexLive := false
 	if isStream(s) && s.Meta.Value("turn_state") != "waiting" {
-		followup = false // queued in ARK until the turn ends ("Send now" writes it at once)
+		followup = false                // queued in ARK until the turn ends ("Send now" writes it at once)
+		codexLive = isCodexAppLocked(s) // a Codex app server takes it into the running turn
 	}
 	channel := "next_turn"
 	if followup {
@@ -739,6 +744,9 @@ func (m *Manager) Steer(h *Hooks, id, text string, context any) (*pyjson.Object,
 		item.Set("status", "delivered").Set("delivered_at", NowISO())
 		m.saveLocked(s)
 		m.mu.Unlock()
+	} else if codexLive {
+		// turn/steer; when Codex cannot take it, it stays queued (codex_app.go).
+		_, _ = m.codexAppSend(s, text, entries, shown+contextMarker(entries), item)
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -1343,10 +1351,14 @@ func (m *Manager) ContinueSession(h *Hooks, id, text string, o ContinueOptions) 
 		(isNoneOrEmpty(o.Platform) || pyEq(o.Platform, "claude")) {
 		o.Resume = true
 	}
-	// Gemini CLI continues its own conversation with --resume (gemini.go).
-	if !o.Resume && pyEq(platformNow, "gemini") && m.Resumable(s) && !m.IsActive(s) &&
-		(isNoneOrEmpty(o.Platform) || pyEq(o.Platform, "gemini")) {
-		o.Resume = true
+	// Gemini CLI continues its own conversation with --resume (gemini.go),
+	// Antigravity CLI with --conversation (antigravity.go), Codex its thread
+	// with `codex exec resume <id>`.
+	for _, p := range []string{"gemini", PlatformAntigravity, "codex"} {
+		if !o.Resume && pyEq(platformNow, p) && m.Resumable(s) && !m.IsActive(s) &&
+			(isNoneOrEmpty(o.Platform) || pyEq(o.Platform, p)) {
+			o.Resume = true
+		}
 	}
 	if o.Resume {
 		if !m.Resumable(s) {
@@ -1669,10 +1681,22 @@ func (m *Manager) ForkSession(h *Hooks, id string, body *pyjson.Object, baseURL,
 		label = "Fork · "
 	}
 	title := limit(pyjson.Str(or(body.Value("title"), label+pyjson.Str(or(pm.Value("title"), parent.ID)))), maxTitle)
+	// The account: the one asked for, else the parent's on the same
+	// platform (the server's own setup when it had none).  Only the same
+	// account has the parent's native history.
+	parentAccount := strOr(pm.Value("model_account"))
+	account := limit(pytext.Strip(bodyStr(body, "model_account")), 40)
+	if account == "" && samePlatform {
+		account = parentAccount
+		if account == "" {
+			account = AccountServer
+		}
+	}
+	sameAccount := account == parentAccount || (account == AccountServer && parentAccount == "")
 	// A fork the provider can make itself starts with the parent's whole
 	// conversation; otherwise it is seeded with a summary of it.
 	native, nativeOK := "", false
-	if relation == "fork" {
+	if relation == "fork" && sameAccount {
 		native, nativeOK = m.canForkNatively(parent, platform)
 	}
 	var composed string
@@ -1697,7 +1721,8 @@ func (m *Manager) ForkSession(h *Hooks, id string, body *pyjson.Object, baseURL,
 	}
 	startBody := pyjson.NewObject("platform", platform, "title", title, "prompt", composed, "model", model,
 		"effort", effort, "access_mode", access, "agent", strOr(or(body.Value("agent"), pm.Value("agent"))),
-		"task", strOr(or(body.Value("task"), pm.Value("task_ref"))), "cwd", cwd, "parent_id", parent.ID)
+		"task", strOr(or(body.Value("task"), pm.Value("task_ref"))), "cwd", cwd, "parent_id", parent.ID,
+		"model_account", account)
 	if nativeOK {
 		startBody.Set("fork_native_id", native)
 	}
@@ -1745,7 +1770,8 @@ func (m *Manager) Relaunch(h *Hooks, id, baseURL, actor string) (*Session, error
 		"effort", or(meta.Value("effort"), ""), "access_mode", or(meta.Value("access_mode"), "read_only"),
 		"agent", meta.Value("agent"), "task", meta.Value("task_ref"), "cwd", cwd,
 		"worktree", strOr(worktree.Value("path")), "allow_shared_worktree", pyjson.Truthy(meta.Value("allow_shared_worktree")),
-		"prompt", prompt, "parent_id", or(meta.Value("parent_id"), ""))
+		"prompt", prompt, "parent_id", or(meta.Value("parent_id"), ""),
+		"model_account", or(meta.Value("model_account"), AccountServer))
 	s, err := m.Start(h, body, baseURL, actor)
 	if err != nil {
 		return nil, err

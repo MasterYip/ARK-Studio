@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"path"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -30,6 +31,7 @@ type Preview struct {
 	ProjectID string
 	Root      string // the project folder
 	Dir       string // project-relative folder the token may read ("" = the whole project)
+	File      string // when set: the one file (absolute path) the token may read, nothing else
 	User      string
 	Expires   time.Time
 }
@@ -99,6 +101,26 @@ func IssuePreview(root, projectID, user, file string) (*Preview, string, error) 
 	return p, name, nil
 }
 
+// IssueFilePreview returns a token for one file only (absolute path, already
+// authorised by the caller, e.g. a unit attachment): the page runs but
+// cannot read anything next to it.  The name is its last path part.
+func IssueFilePreview(projectID, user, file string) (*Preview, string, error) {
+	if ext := strings.ToLower(filepath.Ext(file)); ext != ".html" && ext != ".htm" {
+		return nil, "", werr(400, "only .html files have an interactive preview")
+	}
+	if !isFile(file) {
+		return nil, "", werr(404, "file not found")
+	}
+	now := previewNow()
+	p := &Preview{Token: newPreviewToken(), ProjectID: projectID, Root: filepath.Dir(file), File: file, User: user,
+		Expires: now.Add(PreviewTTL)}
+	previews.Lock()
+	prunePreviews(now)
+	previews.m[p.Token] = p
+	previews.Unlock()
+	return p, filepath.Base(file), nil
+}
+
 // RenewPreview extends a live token of the same project and person.
 func RenewPreview(token, projectID, user string) (*Preview, bool) {
 	now := previewNow()
@@ -137,6 +159,12 @@ func PreviewFile(p *Preview, rel string) (string, error) {
 	rel = strings.TrimPrefix(strings.ReplaceAll(rel, `\`, "/"), "/")
 	if rel == "" {
 		return "", werr(404, "file not found")
+	}
+	if p.File != "" {
+		if rel != filepath.Base(p.File) || !isFile(p.File) {
+			return "", werr(404, "file not found")
+		}
+		return p.File, nil
 	}
 	full := rel
 	if p.Dir != "" {

@@ -41,7 +41,7 @@ export function projectMessages(project = {}) {
         at: messageAt(kind, item),
         new: Boolean(item.new),
         lines: Array.isArray(item.lines) ? item.lines.filter(Boolean) : [],
-        title: item.title || item.uid || item.id || "",
+        title: item.title || item.uid || (item.kind === "agent_reply" ? item.author_name || item.author : "") || item.id || "",
       });
     }
   }

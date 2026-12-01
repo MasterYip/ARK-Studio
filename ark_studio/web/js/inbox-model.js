@@ -156,3 +156,28 @@ export function sourceCounts(items) {
   for (const item of items || []) out[item.source || "api"] = (out[item.source || "api"] || 0) + 1;
   return out;
 }
+
+/** Longest note sent with "Propose again" (server org.InboxMaxGuidance). */
+export const AGAIN_NOTE_MAX = 2000;
+
+/** Body of POST …/triage: the note when there is one, else nothing (as before). */
+export function againBody(note) {
+  const text = String(note || "").trim();
+  return text ? { note: text.slice(0, AGAIN_NOTE_MAX) } : {};
+}
+
+/** Draft key of the "Propose again" note of an item (drafts.js). */
+export function againDraftKey(item) {
+  return `inbox-again:${item?.id || ""}`;
+}
+
+/** The latest notes of an item, oldest first (server keeps up to ten). */
+export function recentGuidance(item, n = 3) {
+  const list = Array.isArray(item?.guidance) ? item.guidance.filter((g) => g && String(g.note || "").trim()) : [];
+  return list.slice(-n);
+}
+
+/** Ctrl+Enter or Cmd+Enter. */
+export function isSubmitKey(event) {
+  return event?.key === "Enter" && !!(event.ctrlKey || event.metaKey);
+}

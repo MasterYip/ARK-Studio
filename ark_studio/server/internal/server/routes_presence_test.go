@@ -268,7 +268,7 @@ func TestPresenceGoOnlyRoutesListed(t *testing.T) {
 // caller (it used to send "denied" after EVENTS_RECHECK).
 func TestEventStreamWithoutSignInIsNotDenied(t *testing.T) {
 	app, _ := chatScopeApp(t)
-	if app.Auth != nil {
+	if app.Auth() != nil {
 		t.Skip("test app has sign-in")
 	}
 	saved := eventsRecheck

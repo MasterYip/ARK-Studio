@@ -336,6 +336,16 @@ async function saveProxy(event) {
 }
 
 // Settings › Window: hardware acceleration, Automatic / On / Off (Linux / WebKitGTK only).
+// Settings › Downloads (download_tasks.rs: choose_download_dir).
+function renderDownloads(list = null) {
+  const folder = list?.folder ?? state.downloadDir ?? "";
+  const custom = list ? !!list.customFolder : !!state.settings.downloadDir;
+  $("download-dir").textContent = folder;
+  $("download-dir").title = folder;
+  $("download-dir-reset").classList.toggle("hidden", !custom);
+  $("download-ask").checked = list ? !!list.ask : !!state.settings.downloadAsk;
+}
+
 function webkitNote(w) {
   if (w.envForced) return t("settings.webkit_env_forced");
   const special = { watchdog: "settings.webkit_now_watchdog", vm: "settings.webkit_now_vm", softgl: "settings.webkit_now_softgl" };
@@ -344,6 +354,23 @@ function webkitNote(w) {
   if (w.restartNeeded) parts.push(t("settings.webkit_restart"));
   if (w.slowEnv?.length) parts.push(t("settings.webkit_slow_env", { names: w.slowEnv.join(", ") }));
   return parts.join(" ");
+}
+
+// The clipboard API, else a selected textarea (older WebKitGTK).
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return;
+  } catch { /* fall back below */ }
+  const area = document.createElement("textarea");
+  area.value = text;
+  area.style.position = "fixed";
+  area.style.opacity = "0";
+  document.body.append(area);
+  area.select();
+  const ok = document.execCommand("copy");
+  area.remove();
+  if (!ok) throw new Error("copy failed");
 }
 
 function renderWebkit() {
@@ -388,6 +415,7 @@ async function init() {
   renderServers();
   renderRoots();
   renderProxy();
+  renderDownloads();
 
   const params = new URLSearchParams(location.search);
   if (params.get("notice")) {
@@ -412,6 +440,15 @@ async function init() {
       renderWebkit();
     });
   }
+  $("webkit-diagnostics").addEventListener("click", async () => {
+    const status = $("webkit-diagnostics-status");
+    try {
+      await copyText(await invoke("desktop_diagnostics"));
+      status.textContent = t("settings.webkit_copied");
+    } catch {
+      status.textContent = t("settings.webkit_copy_failed");
+    }
+  });
   $("webkit-restart").addEventListener("click", async () => {
     $("webkit-restart").disabled = true;
     try {
@@ -448,6 +485,16 @@ async function init() {
       renderProxyStatus(splitError(err).message, { error: true });
     }
   });
+  $("download-dir-change").addEventListener("click", async () => {
+    try { renderDownloads(await invoke("choose_download_dir", { reset: false })); } catch { /* picker closed */ }
+  });
+  $("download-dir-reset").addEventListener("click", async () => {
+    try { renderDownloads(await invoke("choose_download_dir", { reset: true })); } catch { /* unchanged */ }
+  });
+  $("download-ask").addEventListener("change", async (e) => {
+    state.settings = await invoke("save_settings", { patch: { downloadAsk: e.target.checked } });
+  });
+  $("open-downloads").addEventListener("click", () => invoke("open_downloads").catch(() => {}));
   $("auto-check").addEventListener("change", async (e) => {
     state.settings = await invoke("save_settings", { patch: { autoUpdateCheck: e.target.checked } });
     state.update.autoCheck = !!state.settings.autoUpdateCheck;
@@ -468,6 +515,8 @@ async function init() {
     $("sec-data").scrollIntoView({ block: "start" });
   } else if (view === "proxy") {
     $("sec-proxy").scrollIntoView({ block: "start" });
+  } else if (view === "downloads") {
+    $("sec-downloads").scrollIntoView({ block: "start" });
   }
 }
 

@@ -59,12 +59,12 @@ var compatLeaves = map[string]bool{
 
 var platformLeaves = map[string]bool{
 	"sqlitedb": true, "stream": true, "rnd": true, "blake2b": true, "qr": true,
-	"webui": true,
+	"webui": true, "wsock": true,
 }
 
 // outboundHTTP may import net/http for HTTP clients (model endpoints,
 // provider model lists); they never serve requests.
-var outboundHTTP = map[string]bool{"internal/chat": true, "internal/providers": true}
+var outboundHTTP = map[string]bool{"internal/chat": true, "internal/modelaccounts": true, "internal/providers": true}
 
 var allowed = map[string]map[string]bool{
 	"cmd":      {"cmd": true, "cli": true, "api": true, "domain": true, "store": true, "platform": true, "compat": true},

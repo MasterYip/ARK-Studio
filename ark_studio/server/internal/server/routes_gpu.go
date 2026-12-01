@@ -64,7 +64,7 @@ func (a *App) gpu() *gpu.Service {
 // single-user mode without auth, or an organization owner/admin (the role
 // org.requireOrgAdmin accepts).
 func (c *reqCtx) gpuAdmin() (bool, error) {
-	if c.app.Auth == nil {
+	if c.app.Auth() == nil {
 		return true, nil
 	}
 	actor := c.actor()

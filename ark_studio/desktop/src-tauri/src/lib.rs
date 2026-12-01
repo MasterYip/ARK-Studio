@@ -52,6 +52,8 @@
 //! themselves; the Windows portable build links to the release instead.
 
 mod changelog;
+mod download_manager;
+mod download_tasks;
 mod downloads;
 mod external;
 mod links;
@@ -60,6 +62,7 @@ mod noproxy;
 mod paths;
 mod probe;
 mod proxy;
+mod remote_access;
 mod remote_open;
 mod servers;
 mod settings;
@@ -113,6 +116,7 @@ const WINDOW_PERMISSIONS: &[&str] = &[
     // Linux: the rendering watchdog's frame reports (shell.js, webkit.rs).
     "allow-webview-heartbeat",
     "allow-webview-renderer",
+    "allow-webview-frames",
 ];
 /// Commands every ARK server page may use, local or remote: the local-open
 /// bridge, "back to this computer", the page's own desktop context and the
@@ -134,8 +138,13 @@ const SERVER_PERMISSIONS: &[&str] = &[
     "allow-ssh-config-ensure",
     "allow-ssh-key-candidates",
     "allow-choose-ssh-key",
+    // The download manager (2.1.12, download_tasks.rs): pages hand their
+    // downloads over (web/js/download-link.js) and open the Downloads window.
+    "allow-queue-download",
+    "allow-queue-download-bytes",
+    "allow-open-downloads",
     // "Show in folder" on a finished download (shell.js, downloads.rs);
-    // "Save as" for page downloads (web/js/download-link.js).
+    // "Save as" for page downloads (web/js/download-link.js, before 2.1.12).
     "allow-show-download",
     "allow-save-download",
     "allow-save-bytes",
@@ -201,17 +210,25 @@ struct AppState {
     notice: Mutex<Option<Value>>,
     /// Page downloads of this run (downloads.rs).
     downloads: downloads::Downloads,
+    /// The download manager's list and jobs (download_tasks.rs).
+    download_manager: download_tasks::Manager,
     /// Linux: frames the main window's page reported (webkit.rs watchdog).
     stall: Mutex<webkit::Stall>,
     /// Linux: the main window's WebGL renderer (shell.js, webview_renderer).
     gl_renderer: Mutex<String>,
+    /// Linux: the main window's last frame-time samples (shell.js, webview_frames).
+    frames: Mutex<Vec<Value>>,
     /// The download of "Update and restart" (update_progress.rs).
     update_progress: Mutex<update_progress::Progress>,
+    /// The local server's remote access while it is on (remote_access.rs).
+    remote: Mutex<Option<remote_access::Status>>,
 }
 
 struct TrayItems {
     start: MenuItem<tauri::Wry>,
     stop: MenuItem<tauri::Wry>,
+    /// Rows of running downloads (id, item); text updated in place.
+    downloads: Vec<(u64, MenuItem<tauri::Wry>)>,
 }
 
 /// The updater key: the build-time variable first, then tauri.conf.json.
@@ -391,7 +408,7 @@ fn require_hub(app: &AppHandle, webview: &tauri::Webview) -> Result<(), String> 
 fn shell_script(app: &AppHandle, label: &str) -> String {
     let (chrome, controls, inset): (&str, Vec<&str>, u32) = if cfg!(target_os = "macos") {
         ("overlay", vec![], 80)
-    } else if label == SETTINGS {
+    } else if label == SETTINGS || label == download_tasks::LABEL {
         ("custom", vec!["minimize", "close"], 0)
     } else {
         ("custom", vec!["minimize", "maximize", "close"], 0)
@@ -406,7 +423,9 @@ fn shell_script(app: &AppHandle, label: &str) -> String {
         // Linux, Auto: the page reports its frames to the watchdog (webkit.rs).
         "heartbeat": label == MAIN && webkit::watching(),
         // Linux, Auto on the GPU: report the WebGL renderer once (webkit.rs).
-        "glProbe": label == MAIN && webkit::watching(),
+        "glProbe": label == MAIN && cfg!(target_os = "linux"),
+        // Linux: frame times for Settings › Copy diagnostics (webkit.rs).
+        "frameStats": label == MAIN && cfg!(target_os = "linux"),
     });
     include_str!("shell.js").replace("__ARK_SHELL_CONFIG__", &cfg.to_string())
 }
@@ -508,10 +527,15 @@ fn main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
 
 // ---------------------------------------------------------------- downloads
 
-/// The Downloads folder (`ARK_DESKTOP_DOWNLOADS` overrides it for tests).
+/// The download folder: Settings › Downloads, else the system's Downloads
+/// folder (`ARK_DESKTOP_DOWNLOADS` overrides both for tests).
 fn download_dir(app: &AppHandle) -> PathBuf {
     if let Some(dir) = std::env::var_os("ARK_DESKTOP_DOWNLOADS").filter(|v| !v.is_empty()) {
         return PathBuf::from(dir);
+    }
+    let chosen = settings_snapshot(app).download_dir;
+    if !chosen.trim().is_empty() && Path::new(chosen.trim()).is_absolute() {
+        return PathBuf::from(chosen.trim());
     }
     app.path()
         .download_dir()
@@ -534,11 +558,14 @@ fn on_download(app: &AppHandle, webview: &tauri::Webview, event: DownloadEvent<'
             *destination = path.clone();
             let id = list.started(url.as_str(), &path);
             tell_download(webview, id, "started", &path);
+            let origin = webview.url().map(|u| u.origin().ascii_serialization()).unwrap_or_default();
+            download_tasks::webview_started(app, url.as_str(), &origin, &path);
             true
         }
         DownloadEvent::Finished { url, path, success } => {
             if let Some((id, path)) = list.finished(url.as_str(), path.as_deref(), success) {
                 tell_download(webview, id, if success { "done" } else { "failed" }, &path);
+                download_tasks::webview_finished(app, url.as_str(), &path, success);
             }
             true
         }
@@ -629,19 +656,7 @@ async fn save_download(
         .cookies_for_url(target.clone())
         .map(|list| list.iter().map(|c| format!("{}={}", c.name(), c.value())).collect::<Vec<_>>().join("; "))
         .unwrap_or_default();
-    let loopback = matches!(target.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"));
-    let mut client = reqwest::Client::builder()
-        .user_agent(user_agent(&app))
-        .connect_timeout(Duration::from_secs(20))
-        // No overall limit (a project archive can take many minutes); a
-        // stalled connection still ends.
-        .read_timeout(Duration::from_secs(180));
-    if loopback {
-        client = client.no_proxy();
-    } else {
-        client = proxy::client_builder(client, &settings_snapshot(&app).proxy);
-    }
-    let client = client.build().map_err(|e| e.to_string())?;
+    let client = download_client(&app, &target)?;
     let mut request = client.get(target.clone());
     if !cookies.is_empty() {
         request = request.header(reqwest::header::COOKIE, cookies);
@@ -663,11 +678,24 @@ async fn save_download(
     };
     let shown = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     let list = &state(&app).downloads;
+    // Also in the download manager (tray, Downloads window, Cancel there).
+    let (dl, control) = download_tasks::track(
+        &app,
+        download_manager::New {
+            name: shown.clone(),
+            origin: page.origin().ascii_serialization(),
+            url: target.to_string(),
+            kind: download_manager::kind::PAGE.into(),
+            path: path.clone(),
+            ..Default::default()
+        },
+    );
     let mut last = std::time::Instant::now() - Duration::from_secs(1);
     let progress = |received: u64, total: Option<u64>| {
-        if list.take_cancelled(&ticket) {
+        if list.take_cancelled(&ticket) || control.state() == download_manager::CANCEL {
             return false;
         }
+        download_tasks::progress(&app, dl, received, total);
         if last.elapsed() >= Duration::from_millis(250) || total == Some(received) {
             last = std::time::Instant::now();
             let ev = json!({ "ticket": ticket, "state": "progress", "name": shown, "received": received, "total": total.unwrap_or(0) });
@@ -675,11 +703,35 @@ async fn save_download(
         }
         true
     };
-    match downloads::fetch_to(response, &path, progress).await {
+    let saved = downloads::fetch_to(response, &path, progress).await;
+    let outcome = match &saved {
+        Ok(_) => download_manager::Outcome::Done,
+        Err(downloads::SaveError::Cancelled) => download_manager::Outcome::Cancelled,
+        Err(downloads::SaveError::Failed(e)) => download_manager::Outcome::Failed(e.clone()),
+    };
+    download_tasks::finish(&app, dl, outcome);
+    match saved {
         Ok(_) => Ok(saved_reply(&app, &path)),
         Err(downloads::SaveError::Cancelled) => Ok(json!({ "state": "aborted", "name": shown })),
         Err(downloads::SaveError::Failed(e)) => Err(e),
     }
+}
+
+/// A client for a download from `target`: no overall time limit (a project
+/// archive can take many minutes; a stalled connection still ends), the
+/// proxy of Settings › Proxy except for this computer.
+fn download_client(app: &AppHandle, target: &Url) -> Result<reqwest::Client, String> {
+    let loopback = matches!(target.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"));
+    let mut client = reqwest::Client::builder()
+        .user_agent(user_agent(app))
+        .connect_timeout(Duration::from_secs(20))
+        .read_timeout(Duration::from_secs(180));
+    if loopback {
+        client = client.no_proxy();
+    } else {
+        client = proxy::client_builder(client, &settings_snapshot(app).proxy);
+    }
+    client.build().map_err(|e| e.to_string())
 }
 
 /// Stops the `save_download` with this ticket (the page's Cancel).
@@ -714,6 +766,8 @@ async fn save_bytes(app: AppHandle, webview: tauri::Webview, request: tauri::ipc
     let mut part = downloads::PartFile::create(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     part.write(bytes).map_err(|e| format!("{}: {e}", path.display()))?;
     part.finish().map_err(|e| format!("{}: {e}", path.display()))?;
+    let origin = webview.url().map(|u| u.origin().ascii_serialization()).unwrap_or_default();
+    download_tasks::record_bytes(&app, &path, &origin);
     Ok(saved_reply(&app, &path))
 }
 
@@ -780,7 +834,7 @@ fn show_settings(app: &AppHandle, notice: Option<&str>, view: Option<&str>) {
     if let Some(n) = notice {
         q.append_pair("notice", n);
     }
-    if let Some(v) = view.filter(|v| matches!(*v, "connect" | "local" | "servers" | "about" | "window" | "data" | "proxy")) {
+    if let Some(v) = view.filter(|v| matches!(*v, "connect" | "local" | "servers" | "about" | "window" | "data" | "proxy" | "downloads")) {
         q.append_pair("view", v);
     }
     let q = q.finish();
@@ -992,6 +1046,13 @@ fn quit(app: &AppHandle) {
 /// hides to the tray while "Keep running in the tray" is on (the default),
 /// else ARK Studio quits.
 fn close_requested(app: &AppHandle, label: &str) {
+    if label == download_tasks::LABEL {
+        // The Downloads window only goes away; downloads keep running.
+        if let Some(w) = app.get_webview_window(label) {
+            let _ = w.hide();
+        }
+        return;
+    }
     if label == SETTINGS {
         if let Some(c) = app.get_webview_window(SETTINGS) {
             let _ = c.hide();
@@ -1045,6 +1106,7 @@ fn get_state(app: AppHandle) -> Value {
         .unwrap()
         .as_mut()
         .and_then(|s| s.alive().then(|| json!({ "port": s.port, "root": s.root, "origin": s.origin() })));
+    let remote = st.remote.lock().unwrap().as_ref().map(|r| json!({ "on": r.on, "url": r.url }));
     json!({
         "version": app.package_info().version.to_string(),
         "platform": platform(),
@@ -1060,6 +1122,11 @@ fn get_state(app: AppHandle) -> Value {
         "serverFound": sidecar::server_exe().is_ok(),
         "local": local,
         "update": update_info(&app),
+        // The tray window's download rows (download_tasks.rs).
+        "downloads": download_tasks::tray_json(&app),
+        // Remote access of the local server while it is on (remote_access.rs).
+        "remote": remote,
+        "downloadDir": download_dir(&app),
         // Settings › Proxy: the setting this run started with (a different
         // saved one takes full effect after a restart).
         "proxy": {
@@ -1180,6 +1247,18 @@ fn save_settings(app: AppHandle, patch: Value) -> Result<Value, String> {
     if let Some(v) = patch.get("autoUpdateCheck").and_then(Value::as_bool) {
         s.auto_update_check = v;
     }
+    // Settings › Downloads: the folder ("" is the system's Downloads) and
+    // "Ask where to save each file".
+    if let Some(v) = patch.get("downloadDir").and_then(Value::as_str) {
+        let v = v.trim();
+        if !v.is_empty() && !Path::new(v).is_absolute() {
+            return Err("Choose a full folder path.".into());
+        }
+        s.download_dir = v.to_string();
+    }
+    if let Some(v) = patch.get("downloadAsk").and_then(Value::as_bool) {
+        s.download_ask = v;
+    }
     // A mode the person picks also clears the watchdog's fallback.
     let webkit_changed = match patch.get("webkitAccel").and_then(Value::as_str).and_then(webkit::Mode::parse) {
         Some(m) => {
@@ -1278,6 +1357,44 @@ fn webview_renderer(app: AppHandle, webview: tauri::Webview, renderer: String, g
             apply_webview_settings(&app, w);
         }
     }
+}
+
+/// Linux: one frame-time sample of the main window's page (shell.js frameStats).
+#[tauri::command]
+fn webview_frames(app: AppHandle, webview: tauri::Webview, p50: f64, p90: f64, max: f64, route: String) {
+    if webview.label() != MAIN {
+        return;
+    }
+    let route: String = route.chars().take(40).collect();
+    let st = state(&app);
+    let mut frames = st.frames.lock().unwrap();
+    frames.push(json!({ "p50": p50, "p90": p90, "max": max, "route": route }));
+    let extra = frames.len().saturating_sub(12);
+    frames.drain(..extra);
+}
+
+/// Settings › Window › "Copy diagnostics": how this copy renders (the
+/// bundled Settings page only; no paths, addresses or tokens).
+#[tauri::command]
+fn desktop_diagnostics(app: AppHandle, webview: tauri::Webview) -> Result<String, String> {
+    if !matches!(caller(&app, &webview), Caller::Bundled) {
+        return Err("Only the ARK Studio settings window may read the diagnostics.".into());
+    }
+    let s = settings_snapshot(&app);
+    let renderer = state(&app).gl_renderer.lock().unwrap().clone();
+    let frames = state(&app).frames.lock().unwrap().clone();
+    let scale = app.get_webview_window(MAIN).and_then(|w| w.scale_factor().ok()).unwrap_or(0.0);
+    let zoom = s.page_zoom.get(MAIN).copied().unwrap_or(1.0);
+    Ok(webkit::diagnostics(&webkit::DiagnosticsInput {
+        version: app.package_info().version.to_string(),
+        install: install_kind().to_string(),
+        setting: s.webkit_accel.clone(),
+        learned: s.webkit_learned(),
+        renderer,
+        frames,
+        scale,
+        zoom,
+    }))
 }
 
 /// Linux, hardware acceleration Auto: when the main window is in front and
@@ -1453,13 +1570,25 @@ fn announce_update(app: &AppHandle, version: &str) {
     }
 }
 
-/// The tray icon's tooltip names a newer version.
+/// The tray icon's tooltip names a newer version and the running downloads.
 fn update_tray_tooltip(app: &AppHandle) {
     let Some(tray) = app.tray_by_id(TRAY) else { return };
-    let tip = match state(app).update.lock().unwrap().as_deref() {
+    let mut tip = match state(app).update.lock().unwrap().as_deref() {
         Some(v) => format!("ARK Studio · {}", update_text("available_title", v)),
         None => "ARK Studio".to_string(),
     };
+    let remote = state(app).remote.lock().unwrap().clone();
+    if let Some(remote) = remote {
+        tip.push('\n');
+        tip.push_str(&remote_access::tooltip_line(&remote, system_zh()));
+    }
+    let line = download_tasks::tooltip_line(app);
+    if !line.is_empty() {
+        tip.push('\n');
+        tip.push_str(&line);
+    }
+    // Windows cuts tooltips at 127 characters.
+    let tip: String = tip.chars().take(120).collect();
     let _ = tray.set_tooltip(Some(tip));
 }
 
@@ -2317,6 +2446,8 @@ fn open_in_browser(app: &AppHandle) {
 }
 
 const SERVER_ITEM: &str = "server:";
+/// Tray rows of running downloads ("download:<id>"): open the Downloads window.
+const DOWNLOAD_ITEM: &str = "download:";
 
 /// The system UI language is Chinese (the native tray menu's language; the
 /// bundled pages follow navigator.language, which is the same setting).
@@ -2351,6 +2482,7 @@ fn tray_text(key: &str) -> &'static str {
         "log" => if zh { "查看服务器日志" } else { "Show server log" },
         "quit" => if zh { "退出 ARK Studio" } else { "Quit ARK Studio" },
         "update" => if zh { "更新到 " } else { "Update to " },
+        "downloads" => if zh { "下载管理" } else { "Downloads" },
         _ => "",
     }
 }
@@ -2360,6 +2492,11 @@ fn build_menu(app: &AppHandle) -> tauri::Result<(Menu<tauri::Wry>, TrayItems)> {
     let update = state(app).update.lock().unwrap().clone();
     let header = MenuItem::with_id(app, "header", format!("ARK Studio {}", app.package_info().version), false, None::<&str>)?;
     let open = MenuItem::with_id(app, "open", tray_text("open"), true, None::<&str>)?;
+    let downloads_item = MenuItem::with_id(app, "downloads", tray_text("downloads"), true, None::<&str>)?;
+    let mut download_rows = Vec::new();
+    for (id, label) in download_tasks::tray_rows(app) {
+        download_rows.push((id, MenuItem::with_id(app, format!("{DOWNLOAD_ITEM}{id}"), label, true, None::<&str>)?));
+    }
     let servers_menu = Submenu::with_id(app, "servers", tray_text("servers"), true)?;
     for e in &saved {
         servers_menu.append(&MenuItem::with_id(app, format!("{SERVER_ITEM}{}", e.url), &e.label, true, None::<&str>)?)?;
@@ -2382,6 +2519,7 @@ fn build_menu(app: &AppHandle) -> tauri::Result<(Menu<tauri::Wry>, TrayItems)> {
             &header,
             &sep()?,
             &open,
+            &downloads_item,
             &sep()?,
             &servers_menu,
             &browser,
@@ -2396,11 +2534,41 @@ fn build_menu(app: &AppHandle) -> tauri::Result<(Menu<tauri::Wry>, TrayItems)> {
             &quit_item,
         ],
     )?;
+    // Running downloads under "Downloads" (header, separator, Open, Downloads).
+    for (i, (_, item)) in download_rows.iter().enumerate() {
+        menu.insert(item, 4 + i)?;
+    }
     if let Some(v) = update {
         let item = MenuItem::with_id(app, "update", format!("{}{v}…", tray_text("update")), true, None::<&str>)?;
         menu.insert(&item, 3)?;
     }
-    Ok((menu, TrayItems { start, stop }))
+    // Remote access is on: a line under the header (the indices above are
+    // already used).
+    if state(app).remote.lock().unwrap().is_some() {
+        let item = MenuItem::with_id(app, "remote", remote_access::tray_line(system_zh()), false, None::<&str>)?;
+        menu.insert(&item, 1)?;
+    }
+    Ok((menu, TrayItems { start, stop, downloads: download_rows }))
+}
+
+/// The native tray menu's download rows: new text in place, or a new menu
+/// when downloads started or ended (download_tasks.rs, at most once a second).
+fn refresh_tray_downloads(app: &AppHandle) {
+    if !NATIVE_TRAY_MENU.load(Ordering::SeqCst) {
+        return;
+    }
+    let rows = download_tasks::tray_rows(app);
+    // Copies of the items: menu calls wait for the main thread, which must
+    // never wait for this lock in the meantime.
+    let current: Option<Vec<(u64, MenuItem<tauri::Wry>)>> = state(app).tray_items.lock().unwrap().as_ref().map(|t| t.downloads.clone());
+    match current {
+        Some(items) if items.len() == rows.len() && items.iter().zip(&rows).all(|((a, _), (b, _))| a == b) => {
+            for ((_, item), (_, label)) in items.iter().zip(&rows) {
+                let _ = item.set_text(label);
+            }
+        }
+        _ => refresh_tray_menu(app),
+    }
 }
 
 /// Rebuilds the tray menu (the saved servers changed).
@@ -2435,10 +2603,15 @@ fn on_tray_menu(app: &AppHandle, id: &str) {
         });
         return;
     }
+    if id.starts_with(DOWNLOAD_ITEM) {
+        off_main(app, download_tasks::show);
+        return;
+    }
     // Menu events arrive on the main thread: whatever may create a window
     // runs elsewhere (off_main).
     match id {
         "open" => off_main(app, show_app),
+        "downloads" => off_main(app, download_tasks::show),
         "start" => off_main(app, go_local),
         "connect" => off_main(app, |a| show_settings(a, None, Some("connect"))),
         "update" => off_main(app, |a| show_settings(a, None, Some("about"))),
@@ -2533,7 +2706,25 @@ fn spawn_monitor(app: AppHandle) {
                 show_status(&app, "local", "", &msg);
             }
         }
+        note_remote_access(&app);
     });
+}
+
+/// The tray's "Remote access is on" (remote_access.rs): only while the
+/// sidecar runs, so a file left by a crashed server never shows.
+fn note_remote_access(app: &AppHandle) {
+    let running = state(app).sidecar.lock().unwrap().as_mut().is_some_and(|s| s.alive());
+    let now = if running { remote_access::read(&remote_access::state_file()) } else { None };
+    {
+        let st = state(app);
+        let mut remote = st.remote.lock().unwrap();
+        if *remote == now {
+            return;
+        }
+        *remote = now;
+    }
+    update_tray_tooltip(app);
+    refresh_tray_menu(app);
 }
 
 /// The path every start opens (also the relaunch after an update): the
@@ -2598,7 +2789,7 @@ pub fn run() {
         .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| off_main(app, show_app)))
         .plugin(
             tauri_plugin_window_state::Builder::default()
-                .with_denylist(&[SETTINGS])
+                .with_denylist(&[SETTINGS, download_tasks::LABEL])
                 .with_state_flags(
                     // Decorations are ours to decide (borderless), never restored.
                     tauri_plugin_window_state::StateFlags::all()
@@ -2621,6 +2812,7 @@ pub fn run() {
         .manage(AppState {
             settings: Mutex::new(settings),
             links: Mutex::new(Links::load()),
+            download_manager: download_tasks::Manager::load(),
             ..Default::default()
         })
         .invoke_handler(tauri::generate_handler![
@@ -2671,12 +2863,21 @@ pub fn run() {
             save_download,
             save_bytes,
             cancel_download,
+            download_tasks::queue_download,
+            download_tasks::queue_download_bytes,
+            download_tasks::open_downloads,
+            download_tasks::downloads_list,
+            download_tasks::download_action,
+            download_tasks::downloads_clear,
+            download_tasks::choose_download_dir,
             choose_project_folder,
             tray_menu_ready,
             tray_menu_action,
             restart_app,
             webview_heartbeat,
             webview_renderer,
+            webview_frames,
+            desktop_diagnostics,
         ])
         .setup(|app| {
             let handle = app.handle().clone();
@@ -2686,6 +2887,9 @@ pub fn run() {
             spawn_monitor(handle.clone());
             spawn_render_watchdog(handle.clone());
             spawn_update_check(&handle);
+            // Downloads waiting from the last run start again; the tray shows them.
+            download_tasks::schedule(&handle);
+            download_tasks::changed(&handle, true);
             startup(handle);
             Ok(())
         })
@@ -2720,7 +2924,11 @@ pub fn run() {
                 api.prevent_exit();
             }
         }
-        RunEvent::Exit => stop_sidecar(app),
+        RunEvent::Exit => {
+            // Running downloads come back paused next time (their bytes so far).
+            download_tasks::save(app);
+            stop_sidecar(app);
+        }
         _ => {}
     });
 }

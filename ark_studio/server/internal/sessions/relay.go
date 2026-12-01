@@ -376,6 +376,7 @@ func (m *Manager) reattach(s *Session, c *relayClient, r relayReply) {
 		s.stopRequested = true
 	}
 	stream := isStream(s)
+	codex := strOr(s.Meta.Value("platform")) == "codex"
 	interrupting := stream && s.Meta.Value("turn_state") == "interrupting"
 	if pid := int64(r.ChildPID); pid > 0 {
 		s.Meta.Set("pid", pid)
@@ -383,8 +384,8 @@ func (m *Manager) reattach(s *Session, c *relayClient, r relayReply) {
 	m.saveLocked(s)
 	m.mu.Unlock()
 	m.startReaders(s, p)
-	if stream {
-		m.startStreamReaper()
+	if stream || codex {
+		m.startStreamReaper() // and the Codex stall watchdog (codex_stall.go)
 	}
 	// A Stop that was waiting for the process when the server restarted.
 	switch {

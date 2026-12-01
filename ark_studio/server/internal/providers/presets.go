@@ -355,6 +355,7 @@ func DefaultPresets() ([]*pyjson.Object, error) {
 		{"opencode", "OpenCode", "OpenCode non-interactive run mode.", "ARK_TASK_OPENCODE_COMMAND", `opencode run "{prompt}"`, "arg"},
 		{"cursor", "Cursor Agent", "Cursor Agent CLI print mode.", "ARK_TASK_CURSOR_COMMAND", `cursor-agent -p "{prompt}"`, "arg"},
 		{"gemini", "Gemini CLI", "Gemini CLI headless mode with its stream-json events; each message resumes the same conversation.", "ARK_TASK_GEMINI_COMMAND", `gemini -p "{prompt}"`, "arg"},
+		{AntigravityID, "Antigravity CLI", "Antigravity CLI (agy) headless mode with its stream-json events; each message continues the same conversation.", "ARK_TASK_ANTIGRAVITY_COMMAND", `agy -p "{prompt}"`, "arg"},
 	}
 	presets := []*pyjson.Object{pyjson.NewObject(
 		"id", "echo",

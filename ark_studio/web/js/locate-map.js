@@ -20,6 +20,11 @@ export function setLocateContext(ctx) {
   context = ctx;
 }
 
+/** The app context set by setLocateContext (canvas graph menus share it). */
+export function appContext() {
+  return context;
+}
+
 export function locateShortcut() {
   return getShortcut(LOCATE_SHORTCUT_ID);
 }

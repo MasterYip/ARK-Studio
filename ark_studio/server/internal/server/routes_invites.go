@@ -117,7 +117,7 @@ func invitesUnavailable() error {
 // inviteAdminGuard: a signed-in browser session (no agent, task or phone
 // token) on a server with accounts.
 func (c *reqCtx) inviteAdminGuard() (string, error) {
-	if c.app.Auth == nil {
+	if c.app.Auth() == nil {
 		return "", invitesUnavailable()
 	}
 	if c.token != nil || c.agentToken() != "" || c.header("X-ARK-Read-Token") != "" {
@@ -137,6 +137,9 @@ func (c *reqCtx) inviteAdminGuard() (string, error) {
 func (c *reqCtx) inviteBaseURL() string {
 	if c.app.publicURL != "" {
 		return strings.TrimRight(c.app.publicURL, "/") + "/"
+	}
+	if u := c.app.personalPublicURL(); u != "" { // server mode: the tunnel's address (remote_access.go)
+		return u
 	}
 	return c.requestScheme() + "://" + c.r.Host + c.externalPrefix()
 }
@@ -259,7 +262,7 @@ func (c *reqCtx) handleInvitePost() (bool, error) {
 	default:
 		return false, nil
 	}
-	if c.app.Auth == nil {
+	if c.app.Auth() == nil {
 		c.drainBody()
 		return true, invitesUnavailable()
 	}
@@ -317,7 +320,7 @@ func (c *reqCtx) handleInvitePost() (bool, error) {
 			return true, orgErr(err)
 		}
 		c.recordInviteActivity(res.Activity...)
-		c.app.Auth.SetSessionProject(session, res.ProjectID)
+		c.app.Auth().SetSessionProject(session, res.ProjectID)
 		if id, err := c.app.Org.UserIDFor(c.ctx, viewer); err == nil && id != "" {
 			_ = c.app.Org.SetLastProject(c.ctx, id, res.ProjectID)
 		}
@@ -325,7 +328,7 @@ func (c *reqCtx) handleInvitePost() (bool, error) {
 		return true, nil
 	}
 	// Sign-up: the sign-in form's CSRF token proves the page came from here.
-	if !c.app.Auth.VerifyLoginCSRF(body["csrf"]) {
+	if !c.app.Auth().VerifyLoginCSRF(body["csrf"]) {
 		return true, apiErr(403, "The form expired or was not opened from this server. Reload and try again.", "AUTH_CSRF")
 	}
 	tokKey := "tok:" + org.InviteHash(token)
@@ -353,9 +356,9 @@ func (c *reqCtx) handleInvitePost() (bool, error) {
 		return true, orgErr(err)
 	}
 	c.recordInviteActivity(res.Activity...)
-	cookie, s := c.app.Auth.IssueSession(res.Username, false)
-	c.app.Auth.SetSessionProject(s, res.ProjectID)
-	c.sendJSON(200, res.Object().Set("created", true), headerList{{"Set-Cookie", c.app.Auth.CookieHeader(cookie, c.secure())},
+	cookie, s := c.app.Auth().IssueSession(res.Username, false)
+	c.app.Auth().SetSessionProject(s, res.ProjectID)
+	c.sendJSON(200, res.Object().Set("created", true), headerList{{"Set-Cookie", c.app.Auth().CookieHeader(cookie, c.secure())},
 		{"Cache-Control", "no-store"}})
 	return true, nil
 }

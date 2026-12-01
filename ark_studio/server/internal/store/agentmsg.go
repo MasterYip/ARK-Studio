@@ -21,6 +21,7 @@ import (
 const (
 	MaxMessageText   = 4000
 	MaxMessageThread = 50
+	MaxMessageRefs   = 10
 	MessageAction    = "agent.message"
 	MessageReply     = "agent.message.reply"
 )
@@ -41,9 +42,46 @@ const agentMessagesSchema = `CREATE TABLE IF NOT EXISTS agent_messages(
   delivered_to TEXT,
   read_at TEXT,
   answered_at TEXT,
-  thread_json TEXT NOT NULL DEFAULT '[]'
+  thread_json TEXT NOT NULL DEFAULT '[]',
+  seen_at TEXT,
+  refs_json TEXT NOT NULL DEFAULT '[]',
+  comment_floor INTEGER,
+  link_floor INTEGER
 );
 CREATE INDEX IF NOT EXISTS agent_messages_owner ON agent_messages(owner, id);`
+
+// Columns added after the first version (agent conversations): seen_at
+// (the agent fetched updates again after the message reached it) and
+// refs_json (the units the message references, uids, the unit first),
+// comment_floor and link_floor (the largest comment and link ids when it was
+// sent: the agent's comments and questions after it belong to the
+// conversation, agentconv.go).
+var agentMessagesAdded = [][2]string{{"seen_at", "TEXT"}, {"refs_json", "TEXT NOT NULL DEFAULT '[]'"},
+	{"comment_floor", "INTEGER"}, {"link_floor", "INTEGER"}}
+
+// ensureMessagesTable creates the table, or adds the newer columns to an
+// existing one.
+func ensureMessagesTable(ctx context.Context, q sqlitedb.Querier) error {
+	if _, err := q.ExecContext(ctx, agentMessagesSchema); err != nil {
+		return err
+	}
+	rows, err := sqlitedb.Query(ctx, q, "PRAGMA table_info(agent_messages)")
+	if err != nil {
+		return err
+	}
+	have := map[string]bool{}
+	for _, r := range rows {
+		have[r.Str("name")] = true
+	}
+	for _, col := range agentMessagesAdded {
+		if !have[col[0]] {
+			if _, err := q.ExecContext(ctx, "ALTER TABLE agent_messages ADD COLUMN "+col[0]+" "+col[1]); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
 
 func hasMessagesTable(ctx context.Context, q sqlitedb.Querier) (bool, error) {
 	_, ok, err := sqlitedb.QueryOne(ctx, q, "SELECT 1 FROM sqlite_master WHERE type='table' AND name='agent_messages'")
@@ -52,10 +90,11 @@ func hasMessagesTable(ctx context.Context, q sqlitedb.Querier) (bool, error) {
 
 // MessageInput is a new message.
 type MessageInput struct {
-	Sender string // account name of the person
-	Owner  string // whose agents receive it (the sender in this version)
-	Target string // "mine", "token:<id>", "label:<label>", "actor:<agent actor>" or "host:<device id>"
-	Unit   string // optional unit ref
+	Sender string   // account name of the person
+	Owner  string   // whose agents receive it (the sender in this version)
+	Target string   // "mine", "token:<id>", "label:<label>", "actor:<agent actor>" or "host:<device id>"
+	Unit   string   // optional unit ref
+	Refs   []string // more unit refs (the conversation composer's chips)
 	Body   string
 	Actor  string // activity actor (human:<name>)
 }
@@ -75,10 +114,27 @@ func messageObject(ctx context.Context, q sqlitedb.Querier, r sqlitedb.Row) (*py
 	if ok != nil {
 		thread = []any{}
 	}
-	return pyjson.NewObject("id", r.Get("id"), "sender", r.Get("sender"), "owner", r.Get("owner"),
+	refs := []any{}
+	if raw, err := pyjson.Loads(jsonListText(r.Str("refs_json"))); err == nil {
+		if list, isList := raw.([]any); isList {
+			refs = list
+		}
+	}
+	out := pyjson.NewObject("id", r.Get("id"), "sender", r.Get("sender"), "owner", r.Get("owner"),
 		"target", r.Get("target"), "unit", unit, "body", r.Get("body"), "status", r.Get("status"),
 		"created_at", r.Get("created_at"), "delivered_at", r.Get("delivered_at"), "delivered_to", r.Get("delivered_to"),
-		"read_at", r.Get("read_at"), "answered_at", r.Get("answered_at"), "thread", thread), nil
+		"read_at", r.Get("read_at"), "answered_at", r.Get("answered_at"), "seen_at", r.Get("seen_at"),
+		"refs", refs, "thread", thread)
+	// D-0062: the images the message refers to, with the agent download URL
+	// (projectmedia.go); only present when there are some.
+	attachments, err := attachmentsIn(ctx, q, r.Str("body"))
+	if err != nil {
+		return nil, err
+	}
+	if len(attachments) > 0 {
+		out.Set("attachments", attachments)
+	}
+	return out, nil
 }
 
 // CreateMessage stores a message and its activity row.
@@ -93,20 +149,37 @@ func (s *Store) CreateMessage(ctx context.Context, in MessageInput) (*pyjson.Obj
 	var out *pyjson.Object
 	err := s.write(ctx, func(w *wtx) error {
 		w.noTouch = true
-		if _, err := w.q.ExecContext(ctx, agentMessagesSchema); err != nil {
+		if err := ensureMessagesTable(ctx, w.q); err != nil {
 			return err
 		}
 		var unitID any
 		var uid, title any
-		if in.Unit != "" {
-			row, err := unitRow(ctx, w.q, in.Unit)
+		refs := []any{}
+		seen := map[string]bool{}
+		for _, ref := range append([]string{in.Unit}, in.Refs...) {
+			ref = pytext.Strip(ref)
+			if ref == "" {
+				continue
+			}
+			row, err := unitRow(ctx, w.q, ref)
 			if err != nil {
 				return err
 			}
-			unitID, uid, title = row.Int("id"), row.Get("uid"), row.Get("title")
+			if seen[row.Str("uid")] {
+				continue
+			}
+			if len(refs) >= MaxMessageRefs {
+				return storeErr("a message references at most %d units", MaxMessageRefs)
+			}
+			seen[row.Str("uid")] = true
+			refs = append(refs, row.Str("uid"))
+			if unitID == nil {
+				unitID, uid, title = row.Int("id"), row.Get("uid"), row.Get("title")
+			}
 		}
-		res, err := w.q.ExecContext(ctx, `INSERT INTO agent_messages(sender,owner,target,unit_id,body,status,created_at)
-               VALUES(?,?,?,?,?,'queued',?)`, in.Sender, in.Owner, in.Target, unitID, text, clock.UTCNow())
+		res, err := w.q.ExecContext(ctx, `INSERT INTO agent_messages(sender,owner,target,unit_id,body,status,created_at,refs_json,
+                 comment_floor,link_floor)
+               VALUES(?,?,?,?,?,'queued',?,?,(SELECT COALESCE(MAX(id),0) FROM unit_comments),(SELECT COALESCE(MAX(id),0) FROM unit_links))`, in.Sender, in.Owner, in.Target, unitID, text, clock.UTCNow(), string(pyjson.Dumps(refs)))
 		if err != nil {
 			return err
 		}
@@ -304,4 +377,11 @@ func (s *Store) MessagesSentSince(ctx context.Context, sender, since string) (in
 		return err
 	})
 	return n, err
+}
+
+func jsonListText(s string) string {
+	if s == "" {
+		return "[]"
+	}
+	return s
 }

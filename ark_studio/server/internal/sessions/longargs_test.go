@@ -43,6 +43,7 @@ func echoManager(t *testing.T, presets ...*pyjson.Object) (*Manager, string) {
 	report := filepath.Join(t.TempDir(), "report.json")
 	t.Setenv("ARK_FAKE_ECHO", "1")
 	t.Setenv("ARK_FAKE_ARGS_FILE", report)
+	t.Setenv("ARK_CODEX_APP_SERVER", "0") // these check `codex exec` command lines (codex_app.go)
 	t.Cleanup(func() { killAll(m) })
 	return m, report
 }

@@ -31,24 +31,28 @@ export const SETTINGS_TABS = [
   { id: "notifications", scope: "personal", sections: ["notifications", "othersReviews"] },
   { id: "input", scope: "personal", sections: ["shortcuts", "guidance", "experimental"] },
   { id: "plugins", scope: "personal", sections: ["plugins"] },
+  { id: "projects", scope: "personal", sections: ["myProjects"] },
   { id: "tokens", scope: "personal", sections: ["agentAccess"] },
   { id: "mobile", scope: "personal", sections: ["mobile"] },
   // Project
   { id: "lines", scope: "project", sections: ["lines", "markers"] },
   { id: "schedules", scope: "project", sections: ["schedules"] },
-  { id: "agents", scope: "project", sections: ["projectAgents", "agentRules", "projectAssistant", "skills", "worktrees"],
+  { id: "agents", scope: "project", sections: ["projectAgents", "projectModelAccounts", "agentRules", "projectAssistant", "skills", "worktrees"],
     mine: ["assistant", "personalAgents", "personalAgentRules"] },
-  { id: "data", scope: "project", sections: ["data", "sessionUploads", "blackbox", "deleteProject"] },
+  { id: "data", scope: "project", sections: ["data", "sessionUploads", "blackbox", "archiveProject", "deleteProject"] },
   { id: "trash", scope: "project", sections: ["trash"] },
   { id: "members", scope: "project", sections: ["members"] },
   { id: "resources", scope: "project", sections: ["setupResources"] },
   // Admin: organization, then server
   { id: "admin", scope: "admin", sections: ["admin", "inviteSignup"] },
-  { id: "storage", scope: "admin", sections: ["projectStorage"] },
+  { id: "storage", scope: "admin", sections: ["projectStorage", "allProjects"] },
   // Server status: the dependency check and the read-only server values.
   { id: "health", scope: "admin", sections: ["health", "serverEnv", "globalAssistant"] },
+  // Agent providers: the CLIs found on the server and the model accounts (D-0064).
   { id: "providers", scope: "admin", sections: ["providers"] },
   { id: "gpu", scope: "admin", sections: ["gpu"] },
+  // A personal ARK as a small server: accounts and the internet (remote-access-panel.js).
+  { id: "remoteAccess", scope: "admin", sections: ["remoteAccess"] },
   { id: "tunnel", scope: "admin", sections: ["tunnel"] },
   // This device
   { id: "app", scope: "device", sections: ["app"] },
@@ -88,7 +92,7 @@ const LEGACY_SCOPES = { org: "admin", server: "admin", overview: "personal" };
 export const SECTION_PERMISSION = {
   markers: "admin", lines: "write", schedules: "admin",
   projectAgents: "admin", agentRules: "admin", projectAssistant: "admin", worktrees: "admin",
-  sessionUploads: "admin", blackbox: "admin", deleteProject: "admin",
+  sessionUploads: "admin", blackbox: "admin", archiveProject: "admin", deleteProject: "admin",
   trash: "write", members: "admin",
 };
 

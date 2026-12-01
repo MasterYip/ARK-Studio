@@ -51,7 +51,7 @@ func (c *reqCtx) effectiveSettings() (*pyjson.Object, error) {
 	}
 	actor := c.actor()
 	var role any = "owner"
-	if c.app.Auth != nil {
+	if c.app.Auth() != nil {
 		r, ok, err := c.app.Org.RoleFor(c.ctx, actor)
 		if err != nil {
 			return nil, err

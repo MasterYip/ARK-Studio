@@ -24,6 +24,8 @@ import { appendFoldedLazy } from "./show-more.js";
 import { SESSION_NOTICES } from "./session-notices.js";
 import { cachedBoard, loadBoard, messageCard } from "./board-ui.js";
 import { displayName } from "./users.js";
+import { openContextMenu } from "./context-menu.js";
+import { renameSessionItem } from "./rename-dialogs.js";
 import {
   bulkAcceptDialog, branchesData, lineFoldBar, lineTreeSections, needsEntryCard, needsNewKeys,
   needsFilterBar, needsFilterFor, needsProjectKey, saveNeedsFilter, closeNeedsFilters,
@@ -426,7 +428,7 @@ function renderEntries(ctx, entries, linesOf, plus) {
       out.push(spec(["a", e.key, e.new, e.at, d.title, lines, picked], () => centerItem(e, assignedRow(ctx, e, lines), { chip: true, select: check })));
     } else if (e.kind === "session") {
       out.push(spec(["s", e.key, d.state, e.at, d.reason, d.questions, d.decisions, (d.approvals || []).map((a) => a.id), d.preview?.text, e.branches],
-        () => centerItem(e, sessionCard(ctx, e))));
+        () => withRenameMenu(ctx, e, centerItem(e, sessionCard(ctx, e)))));
     }
   }
   return out;
@@ -437,7 +439,7 @@ function renderEntries(ctx, entries, linesOf, plus) {
  * `e`: `{ kind, key, uid, new, sub }`.  Shared with Research › Review.
  */
 export function centerItem(e, row, { chip = false, select = null } = {}) {
-  const sub = e.sub === "mention" ? "mention" : "";
+  const sub = e.sub === "mention" || e.sub === "agent_reply" ? e.sub : "";
   // Review's checkbox on a reply or assignment (decisions and reviews carry theirs in the row).
   const check = select ? h("input", {
     type: "checkbox", class: "needs-select hc-select", checked: select.has(e.key),
@@ -449,7 +451,7 @@ export function centerItem(e, row, { chip = false, select = null } = {}) {
     dataset: { key: e.key, kind: e.kind, unitRef: e.uid || "" },
   },
   check,
-  chip ? h("span", { class: `needs-chip hc-kind-chip kind-${e.kind}` }, sub ? t("mb.badge.mention") : t(`mb.kind.${e.kind}`)) : null,
+  chip ? h("span", { class: `needs-chip hc-kind-chip kind-${e.kind}` }, sub ? t(`mb.badge.${sub}`) : t(`mb.kind.${e.kind}`)) : null,
   row);
   return el;
 }
@@ -482,6 +484,21 @@ function assignedRow(ctx, e, lines) {
     h("span", { class: "hc-row-actions" },
       h("button", { class: "link", type: "button", dataset: { inlineAction: "open" }, onclick: () => ctx.openUnit(u.uid) }, t("hc.assigned_open")),
       h("button", { class: "link", type: "button", title: t("needs.assigned.clear_title"), dataset: { inlineAction: "clear" }, onclick: clear }, t("needs.assigned.clear"))));
+}
+
+// Right-click on a waiting session: "Rename session" (rename-dialogs.js).
+function withRenameMenu(ctx, e, el) {
+  const id = e.data?.id || "";
+  if (!id || ctx.S.session?.project_permission === "read") return el;
+  el.addEventListener("contextmenu", (event) => {
+    if (event.target.closest("textarea, input")) return;
+    event.preventDefault();
+    const item = renameSessionItem(ctx, {
+      id, title: e.data.title || "", onDone: () => { reloadSessions(ctx); setTimeout(() => redraw(ctx), 50); },
+    });
+    openContextMenu({ x: event.clientX, y: event.clientY, items: [item] });
+  });
+  return el;
 }
 
 /** A waiting session: the message board card (preview, Continue / Approve). */

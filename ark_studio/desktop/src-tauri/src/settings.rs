@@ -79,6 +79,11 @@ pub struct Settings {
     /// `webkit_accel` "off", never written.
     #[serde(skip_serializing)]
     pub webkit_software: bool,
+    /// Settings › Downloads: where the download manager saves files; empty
+    /// means the system's Downloads folder.
+    pub download_dir: String,
+    /// Settings › Downloads: ask where to save each file (default off).
+    pub download_ask: bool,
     /// Page zoom per window label ("main", "settings"); missing: 100 %.
     /// Ctrl+= / Ctrl+- / Ctrl+0 and Ctrl+wheel (shell.js, `page_zoom`).
     pub page_zoom: std::collections::BTreeMap<String, f64>,
@@ -108,6 +113,8 @@ impl Default for Settings {
             webkit_fallback: false,
             webkit_soft_gl: false,
             webkit_software: false,
+            download_dir: String::new(),
+            download_ask: false,
             page_zoom: std::collections::BTreeMap::new(),
             fresh: false,
         }

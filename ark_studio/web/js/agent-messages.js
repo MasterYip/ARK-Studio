@@ -1,10 +1,13 @@
-// Experimental: send a message to your agent from ARK (T-0044).  Behind the
-// Settings > Advanced switch "Experimental: message agents" (default on;
-// follows the account, synced-switches.js).  A message goes either to an agent that ARK started and that
-// is running now (the session's steer channel: stdin between turns, or the
-// next turn) or into ARK's message queue, which agents read through
-// GET /api/agent/v1/updates (`ark-server agent watch`) and answer there.
-// Design and limits: docs/development/agent-messaging.md.
+// Send a message to your agent from ARK (T-0044).  Behind the Settings >
+// Advanced switch "Experimental: message agents" (default on; follows the
+// account, synced-switches.js).  Every entry (Home, the node menu, the
+// right-click menu of agents and hosts) goes where the agent is
+// (agent-conversation-model.js routeMessage): an agent session ARK runs
+// opens in the Sessions sidebar with its composer focused (steer or
+// continue there); an agent that reads ARK through the agent API gets a
+// conversation in the same sidebar, or on Execute › Runs where the sidebar
+// does not show it (agent-conversation.js).  The dialog below is left only
+// for a target ARK cannot message.  Design: docs/development/agent-messaging.md.
 
 import { h, relativeTime } from "./dom.js";
 import { t } from "./i18n.js";
@@ -15,8 +18,27 @@ import {
   messageStatus, messageProblem, rowTarget, withPreset,
 } from "./agent-messages-model.js";
 import { writeSwitch } from "./synced-switches.js";
+import { routeMessage } from "./agent-conversation-model.js";
+import { attachImagePaste, textWithImages } from "./image-paste.js";
 
 export const AGENT_MESSAGES_CHANGED = "ark:agent-messages-changed";
+/** detail: a routeMessage result ({ to: "session", id, unit } or { to: "conversation", target, unit }); app.js opens it. */
+export const OPEN_AGENT_CONVERSATION = "ark:open-agent-conversation";
+
+/**
+ * Open the place to write to an agent: the session or the conversation in
+ * the Sessions sidebar (app.js takes the event when it can show it), else
+ * the dialog.
+ */
+export async function messageAgent({ uid = "", title = "", projectId = "", preset = null } = {}) {
+  const sessions = preset ? [] : await api.agentSessions().then((r) => r.sessions || []).catch(() => []);
+  const route = routeMessage({ preset, unitUid: uid, sessions, projectId });
+  if (route.to === "dialog") return openAgentMessage({ uid, title, projectId, preset });
+  const event = new CustomEvent(OPEN_AGENT_CONVERSATION, { detail: route, cancelable: true });
+  // Nobody took it (no sidebar in this view): the dialog.
+  if (window.dispatchEvent(event)) return openAgentMessage({ uid, title, projectId, preset });
+  return null;
+}
 
 export function agentMessagesEnabled() {
   try { return messagesEnabledIn(localStorage); } catch { return true; }
@@ -27,12 +49,21 @@ export function setAgentMessagesEnabled(on) {
   window.dispatchEvent(new CustomEvent(AGENT_MESSAGES_CHANGED, { detail: { on: Boolean(on) } }));
 }
 
+/**
+ * Open the conversation with `target` (an agent reply on the board or in
+ * Needs you: "Open conversation"): the Sessions sidebar or Execute › Runs.
+ */
+export function openConversation(target, { unit = "" } = {}) {
+  if (!target) return;
+  window.dispatchEvent(new CustomEvent(OPEN_AGENT_CONVERSATION, { detail: { to: "conversation", target, unit }, cancelable: true }));
+}
+
 /** The node menu entry, or null while the switch is off. */
 export function agentMessageMenuItem(ctx, unit) {
   if (!agentMessagesEnabled()) return null;
   const uid = String(unit?.uid || unit?.id || "");
   return { label: t("agent_msg.menu"), icon: "message",
-    onClick: () => openAgentMessage({ uid, title: unit?.title || "", projectId: ctx?.S?.project?.id || "" }) };
+    onClick: () => messageAgent({ uid, title: unit?.title || "", projectId: ctx?.S?.project?.id || "" }) };
 }
 
 /**
@@ -45,14 +76,14 @@ export function rowMessageMenuItem(ctx, kind, row) {
   const preset = rowTarget(kind, row);
   if (!preset) return null;
   return { label: t(kind === "host" ? "agent_msg.menu_host" : "agent_msg.menu_agent"), icon: "message",
-    onClick: () => openAgentMessage({ projectId: ctx?.S?.project?.id || "", preset }) };
+    onClick: () => messageAgent({ projectId: ctx?.S?.project?.id || "", preset }) };
 }
 
 /** The Home button, or null while the switch is off. */
 export function agentMessageButton(ctx) {
   if (!agentMessagesEnabled()) return null;
   return h("button", { class: "btn sm ghost", type: "button", "data-agent-message": "",
-    onclick: () => openAgentMessage({ projectId: ctx?.S?.project?.id || "" }) },
+    onclick: () => messageAgent({ projectId: ctx?.S?.project?.id || "", preset: { value: "mine", kind: "mine", label: "" } }) },
     t("agent_msg.button"));
 }
 
@@ -62,9 +93,9 @@ function threadView(messages) {
     h("div", { class: "row" },
       h("span", { class: "chip" }, t(`agent_msg.status.${messageStatus(m.status)}`)),
       h("span", { class: "muted" }, relativeTime(m.created_at))),
-    h("div", { class: "agent-msg-body" }, m.body),
+    h("div", { class: "agent-msg-body" }, ...textWithImages(m.body)),
     ...(Array.isArray(m.thread) ? m.thread : []).map((r) => h("div", { class: "agent-msg-reply" },
-      h("b", null, t("agent_msg.reply_from", { who: String(r.by || "").replace(/^agent:/, "") })), " ", r.body)))));
+      h("b", null, t("agent_msg.reply_from", { who: String(r.by || "").replace(/^agent:/, "") })), " ", ...textWithImages(r.body))))));
 }
 
 /** The dialog; `uid` ties the message to a node ("Message the agent working on this"). */
@@ -92,6 +123,7 @@ export async function openAgentMessage({ uid = "", title = "", projectId = "", p
   select.value = preset?.value || defaultTarget(targets, uid);
   const input = h("textarea", { class: "textarea", style: { minHeight: "96px" }, maxlength: String(MESSAGE_MAX),
     placeholder: t("agent_msg.placeholder"), "aria-label": t("agent_msg.text") });
+  attachImagePaste(input, { unit: uid });
   const how = h("p", { class: "muted small" });
   const paintHow = () => { how.textContent = t(sessionOf(select.value) ? "agent_msg.how_session" : "agent_msg.how_queue"); };
   select.addEventListener("change", paintHow);

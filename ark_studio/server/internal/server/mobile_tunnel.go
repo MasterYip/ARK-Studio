@@ -360,6 +360,7 @@ func (a *App) setTunnelURLLocked(u string) {
 	}
 	t.url, t.changedAt = u, time.Now().UTC()
 	a.rememberTunnelURL(u)
+	a.noteRemoteAccess(u) // remote_access.go: the desktop tray
 	fmt.Fprintf(os.Stderr, "mobile tunnel: %s\n", u)
 }
 
@@ -388,6 +389,7 @@ func (a *App) stopTunnel() {
 	if srv != nil {
 		srv.Close() //nolint:errcheck
 	}
+	a.noteRemoteAccess("") // remote_access.go: the desktop tray
 }
 
 func (a *App) saveTunnelSettingsLocked(ctx context.Context, actor string) error {
@@ -534,7 +536,17 @@ func (c *reqCtx) mobileTunnelPost(body *pyjson.Object) error {
 	if err := c.requireTunnelOwner(); err != nil {
 		return err
 	}
-	a := c.app
+	if err := c.app.applyTunnelSettings(c.ctx, c.actor(), body); err != nil {
+		return err
+	}
+	c.ok(c.app.tunnelStatus())
+	return nil
+}
+
+// applyTunnelSettings changes the stored tunnel settings (the body of POST
+// /api/mobile/tunnel) and starts, restarts or stops cloudflared to match.
+// The caller checked that the request comes from the computer itself.
+func (a *App) applyTunnelSettings(ctx context.Context, actor string, body *pyjson.Object) error {
 	if ok, reason := a.tunnelAvailable(); !ok && pyjson.Truthy(body.Value("enabled")) {
 		msg := "This ARK server already has a public address; it does not need a tunnel."
 		if reason == "not_loopback" {
@@ -544,7 +556,7 @@ func (c *reqCtx) mobileTunnelPost(body *pyjson.Object) error {
 	}
 	t := &a.cfTunnel
 	t.mu.Lock()
-	s := a.tunnelSettingsLocked(c.ctx)
+	s := a.tunnelSettingsLocked(ctx)
 	before := s
 	if v, ok := body.Get("enabled"); ok {
 		s.Enabled = pyjson.Truthy(v)
@@ -577,7 +589,7 @@ func (c *reqCtx) mobileTunnelPost(body *pyjson.Object) error {
 		s.Binary = pytext.Strip(strOrEmptyAny(v))
 	}
 	t.settings = s
-	err := a.saveTunnelSettingsLocked(c.ctx, c.actor())
+	err := a.saveTunnelSettingsLocked(ctx, actor)
 	t.mu.Unlock()
 	if err != nil {
 		return err
@@ -604,7 +616,6 @@ func (c *reqCtx) mobileTunnelPost(body *pyjson.Object) error {
 	case !before.Enabled || restart:
 		a.restartTunnel()
 	}
-	c.ok(a.tunnelStatus())
 	return nil
 }
 
@@ -777,7 +788,7 @@ func (c *reqCtx) readJSONBody() (*pyjson.Object, error) {
 // claimVisible: a person confirms claims of their own pairing codes (every
 // claim on a server without accounts).
 func (c *reqCtx) claimVisible(pc *pendingClaim) bool {
-	return c.app.Auth == nil || strings.EqualFold(pc.user, c.actor())
+	return c.app.Auth() == nil || strings.EqualFold(pc.user, c.actor())
 }
 
 func (c *reqCtx) mobilePendingGet() error {

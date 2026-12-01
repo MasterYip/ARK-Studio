@@ -62,7 +62,7 @@ func (c *reqCtx) serverSettingsGet() error {
 		keys = append(keys, pyjson.NewObject("name", name, "set", strings.TrimSpace(os.Getenv(name)) != ""))
 	}
 	mode := "server"
-	if c.app.Auth == nil {
+	if c.app.Auth() == nil {
 		mode = "local"
 	}
 	environment := pyjson.NewObject("mode", mode, "platform", runtime.GOOS, "version", c.app.Cfg.ReleaseVersion,

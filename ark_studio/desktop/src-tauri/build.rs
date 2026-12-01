@@ -50,6 +50,13 @@ fn main() {
             "save_download",
             "save_bytes",
             "cancel_download",
+            "queue_download",
+            "queue_download_bytes",
+            "open_downloads",
+            "downloads_list",
+            "download_action",
+            "downloads_clear",
+            "choose_download_dir",
             "choose_project_folder",
             "tray_menu_ready",
             "tray_menu_action",
@@ -57,6 +64,8 @@ fn main() {
             "page_zoom",
             "webview_heartbeat",
             "webview_renderer",
+            "webview_frames",
+            "desktop_diagnostics",
         ]),
     ))
     .expect("failed to run tauri-build");

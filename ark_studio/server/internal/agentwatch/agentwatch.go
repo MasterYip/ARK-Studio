@@ -242,7 +242,7 @@ func (v Viewer) classify(r store.UpdateRow, messages map[int64]*pyjson.Object, a
 		it := v.item(r, KindMessage, fmt.Sprintf("%s sent you a message%s: %s", pyjson.Str(m.Value("sender")),
 			onUnit(r), excerpt(pyjson.Str(m.Value("body")))))
 		it.Set("actor", m.Value("sender"))
-		it.Set("message", pyjson.NewObject("id", id, "body", m.Value("body"), "status", m.Value("status"),
+		it.Set("message", pyjson.NewObject("id", id, "body", m.Value("body"), "status", m.Value("status"), "refs", m.Value("refs"),
 			"ack", fmt.Sprintf("/api/agent/v1/messages/%d/ack", id),
 			"reply", fmt.Sprintf("/api/agent/v1/messages/%d/reply", id)))
 		if r.UnitID == 0 {

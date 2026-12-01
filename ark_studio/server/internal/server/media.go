@@ -66,7 +66,12 @@ func (c *reqCtx) resolveMedia(p *project.Project, idText string) (string, string
 	if !ok {
 		return "", "", apiErr(404, "Media not found", "")
 	}
-	url := row.Str("url")
+	return c.resolveMediaURL(p, row.Str("url"))
+}
+
+// resolveMediaURL is the file (and its type) of a media row's url: inside
+// the project folder or a --media-root; an http(s) URL answers a redirect.
+func (c *reqCtx) resolveMediaURL(p *project.Project, url string) (string, string, error) {
 	if httpURLRe.MatchString(url) {
 		return "", "", apiErr(302, url, "")
 	}

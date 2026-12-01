@@ -7,7 +7,9 @@
 //   {project, now, ttl, entries: [{actor, label, color_actor, color_key,
 //    kind: "cursor"|"working",
 //    state: "reading"|"writing"|"working", unit, uid, title, action, note,
-//    at, expires_at}]}
+//    at, expires_at, agent, person, session, agent_session}]}
+// An agent is one session of a person: label "Person/SessionShortName",
+// actor and color_key unique per session, the session ids beside them.
 // An agent has at most one cursor (the node it touched last) and one working
 // entry (the node it announced).  This model keeps what the overlay draws:
 // entries that left fade out for FADE_MS, an entry whose node changed
@@ -119,10 +121,11 @@ export function mergePresence(model, payload, now = Date.now()) {
       kind: raw.kind || "cursor",
       state: raw.state || "reading", unit: raw.unit, uid: raw.uid || "", title: raw.title || "",
       action: raw.action || "", note: raw.note || "",
+      person: raw.person || "", session: raw.session || "", agent_session: raw.agent_session || "",
       at: parseTime(raw.at) ?? now, expiresAt: parseTime(raw.expires_at) ?? (now + 30000),
     };
     if (!entry) {
-      entry = { key, ...fields, initials: presenceInitials(fields.label), color: presenceColor(model, raw.actor, fields.colorKey),
+      entry = { key, ...fields, initials: presenceInitials(fields.person || fields.label), color: presenceColor(model, raw.actor, fields.colorKey),
         prevUnit: null, movedAt: 0, appearedAt: now, leaving: false, leftAt: 0 };
       const from = leavingNow.get(raw.actor) || [...model.entries.values()].find((other) => other.actor === raw.actor && other !== entry);
       if (from && String(from.unit) !== String(fields.unit)) { entry.prevUnit = from.unit; entry.movedAt = now; }
@@ -138,7 +141,7 @@ export function mergePresence(model, payload, now = Date.now()) {
     const before = `${entry.state}|${entry.action}|${entry.note}|${entry.label}|${entry.leaving}`;
     if (moved) { entry.prevUnit = entry.unit; entry.movedAt = now; result.moved.push(key); }
     Object.assign(entry, fields, { leaving: false, leftAt: 0 });
-    entry.initials = presenceInitials(entry.label);
+    entry.initials = presenceInitials(entry.person || entry.label); // the person's badge, one colour per session
     entry.color = presenceColor(model, entry.actor, entry.colorKey);
     if (moved || before !== `${entry.state}|${entry.action}|${entry.note}|${entry.label}|false`) result.changed = true;
   }
@@ -206,7 +209,10 @@ export function activeAgents(model) {
   const byActor = new Map();
   for (const entry of model.entries.values()) {
     if (entry.leaving) continue;
-    if (!byActor.has(entry.actor)) byActor.set(entry.actor, { actor: entry.actor, label: entry.label, color: entry.color, initials: entry.initials, entries: [] });
+    if (!byActor.has(entry.actor)) {
+      byActor.set(entry.actor, { actor: entry.actor, label: entry.label, color: entry.color, initials: entry.initials,
+        person: entry.person, session: entry.session, agent_session: entry.agent_session, entries: [] });
+    }
     byActor.get(entry.actor).entries.push(entry);
   }
   const out = [...byActor.values()];

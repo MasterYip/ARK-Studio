@@ -13,6 +13,9 @@ var hostopenPorted = []PortedRoute{
 }
 
 func (c *reqCtx) openExternal(body *pyjson.Object) error {
+	if err := c.personalHostGuard(); err != nil { // remote_access.go
+		return err
+	}
 	return (&hostopen.Handlers{Sessions: c.app.Sessions}).Open(c, body)
 }
 

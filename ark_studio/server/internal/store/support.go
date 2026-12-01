@@ -26,15 +26,28 @@ func (s *Store) SupportAgents(ctx context.Context, since string, limit int) ([]*
                 ORDER BY b.id DESC LIMIT 1) unit,
               (SELECT json_extract(c.detail_json, '$.session') || ' ' || COALESCE(json_extract(c.detail_json, '$.session_via'), '')
                  FROM activity c WHERE c.actor = a.actor AND c.at >= ? AND c.detail_json LIKE '%"session_via"%'
-                ORDER BY c.id DESC LIMIT 1) session
+                ORDER BY c.id DESC LIMIT 1) session,
+              (SELECT COALESCE(json_extract(d.detail_json, '$.agent_host'), '') || ' ' || COALESCE(json_extract(d.detail_json, '$.agent_session'), '')
+                 FROM activity d WHERE d.actor = a.actor AND d.at >= ? ORDER BY d.id DESC LIMIT 1) who
             FROM activity a WHERE a.actor LIKE 'agent:%' AND a.at >= ?
-            GROUP BY a.actor ORDER BY last DESC, a.actor LIMIT ?`, since, since, since, limit)
+            GROUP BY a.actor ORDER BY last DESC, a.actor LIMIT ?`, since, since, since, since, limit)
 		if err != nil {
 			return err
 		}
 		for _, r := range rows {
 			item := pyjson.NewObject("actor", r.Get("actor"), "writes", r.Get("n"), "last_at", r.Get("last"),
 				"unit_uid", nil, "unit_title", nil, "session_id", nil, "session_via", nil)
+			// The device and own session id of the last write (Go only,
+			// 2026-11-30): the agent's label names them.
+			if who, ok := r.Get("who").(string); ok {
+				host, agentSession, _ := strings.Cut(who, " ")
+				if host != "" {
+					item.Set("agent_host", host)
+				}
+				if agentSession != "" {
+					item.Set("agent_session", agentSession)
+				}
+			}
 			if sv, ok := r.Get("session").(string); ok {
 				if id, via, _ := strings.Cut(strings.TrimSpace(sv), " "); id != "" {
 					item.Set("session_id", id).Set("session_via", orNone(via))

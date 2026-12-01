@@ -19,6 +19,7 @@ import { t, getLang } from "./i18n.js";
 import { h, clear, copyText, fmtDate, relativeTime, typeColor, typeBadge, slug } from "./dom.js";
 import { fileUrlToPath, isLoopbackHost, isLikelyLocalPath, localOpenRoute, taskPathsFor } from "./rich-model.js";
 import { desktopDeviceId } from "./location-size.js";
+import { installArkLinks, setArkLinkHosts } from "./ark-links.js";
 import { exportFileName, installDownloadLinks, saveDownload, setDownloadText } from "./download-link.js";
 import { installMediaFallback } from "./media-fallback.js";
 import { icon } from "./icons.js";
@@ -55,8 +56,8 @@ import {
   createProjectStateStore, restorePlan, restorableRoute, sessionPatch, scrollSelector, projectCameras,
 } from "./project-state-model.js";
 import { desktopHub } from "./desktop-hub-model.js";
-import { otherProjectsNew, withReviewBadge } from "./project-picker-model.js";
-import { NEEDS_CHANGED, REVIEW_SEEN, refreshAssigned, needsPaletteCommands, needsNewKeys } from "./needs-ui.js";
+import { otherProjectsNew, withReviewBadge, mergeProjectSummary } from "./project-picker-model.js";
+import { NEEDS_CHANGED, REVIEW_SEEN, refreshAssigned, refreshReplies, needsPaletteCommands, needsNewKeys } from "./needs-ui.js";
 import { boardButton } from "./board-ui.js";
 import { refreshSessionNotices, sessionNotices, startSessionNotices } from "./session-notices.js";
 import { agentQuestions, watchAgentQuestions } from "./agent-questions-ui.js";
@@ -79,6 +80,8 @@ import {
 } from "./workbench.js";
 import { createTerminalPanel } from "./terminal-panel.js";
 import { createSessionSidebar } from "./session-sidebar.js";
+import { OPEN_AGENT_CONVERSATION } from "./agent-messages.js";
+import { CONVERSATION_READ } from "./agent-conversation-model.js";
 import { initPluginHost, registerBuiltinView, loadUserPlugins } from "./plugin-host.js";
 import { createChangesPanel } from "./changes-panel.js";
 import { createSearchPanel } from "./search-view.js";
@@ -695,11 +698,12 @@ async function runRefresh() {
 // assuming "another device"; an agent's write names the agent.
 function remoteUpdateText() {
   const actor = String(S.activity?.[0]?.actor || "");
+  const label = String(S.activity?.[0]?.actor_label || "");
   const me = String(S.session?.user || "");
   if (!actor || actor === "human:ui" || actor.startsWith("human:plugin:") || actor === me || actor === "system" || actor.startsWith("system:")) {
     return t("home.remote_update");
   }
-  return t("home.remote_update_by", { who: actorLabel(actor) });
+  return t("home.remote_update_by", { who: actorLabel(actor, label) });
 }
 
 // `manual` (Sync now): waits for a background refresh instead of skipping,
@@ -1379,6 +1383,7 @@ async function bootWorkbench() {
   const joining = maybeOpenJoin();
   mountSessionDock(ctx);
   installUnitContextMenu(ctx);
+  installArkLinks(ctx); // links to this server open in the app (after unit references and plan links)
   setLocateContext(ctx);
   // First run: the Welcome speaks first; the guide invitation waits for it.
   if (!joining) maybeShowWelcome(ctx);
@@ -1494,6 +1499,7 @@ function applyBootstrap(data, reset = false) {
   if (Array.isArray(data.users)) setUserDirectory(data.users, data.profile);
   S.vocab = data.vocabulary || S.vocab;
   S.palettePresets = data.palette_presets || S.palettePresets || {};
+  if (Array.isArray(data.server?.hosts)) setArkLinkHosts(data.server.hosts);
   S.stats = data.stats || S.stats;
   S.activity = data.activity || [];
   S.nextActions = data.next_actions || [];
@@ -1635,6 +1641,16 @@ watchAgentQuestions(ctx, () => {
 setInterval(() => refreshProjectList({ force: true }), PROJECTS_REFRESH_MS);
 // POST /api/needs/seen answered with this project's new counts (needs-ui.js).
 window.addEventListener(PROJECTS_LISTED, () => syncReviewDot());
+// Agents' replies to messages change no unit, so no delta reaches the
+// views: any other write, and reading a conversation (agent-conversation.js),
+// re-reads the reply notices (Needs you, the Home badge), debounced.
+let repliesTimer = 0;
+function refreshRepliesSoon() {
+  clearTimeout(repliesTimer);
+  repliesTimer = setTimeout(() => { if (S.booted && document.visibilityState !== "hidden") refreshReplies(ctx); }, 1200);
+}
+window.addEventListener("ark:revision", (event) => { if (!event.detail?.own) refreshRepliesSoon(); });
+window.addEventListener(CONVERSATION_READ, refreshRepliesSoon);
 window.addEventListener(REVIEW_SEEN, (event) => {
   const { project, counts } = event.detail || {};
   if (!project) return;
@@ -1762,7 +1778,7 @@ async function finishRestore(project, plan) {
 // render: false updates the counts and the top bar only (a comment in the
 // open details panel must not redraw the page under it).
 function applyProject(data, { render = true } = {}) {
-  if (data.summary) S.project = { ...S.project, ...data.summary };
+  if (data.summary) S.project = mergeProjectSummary(S.project, data.summary);
   applyEffectiveAppearance();
   S.stats = data.stats || S.stats;
   S.activity = data.activity || S.activity;
@@ -1817,7 +1833,7 @@ window.addEventListener(APPEARANCE_CHANGED, () => {
 });
 
 function applySettings(data) {
-  if (data.summary) S.project = { ...S.project, ...data.summary };
+  if (data.summary) S.project = mergeProjectSummary(S.project, data.summary);
   if (data.settings) S.project = { ...S.project, settings: data.settings };
   if (data.updated_at) S.project = { ...S.project, updated: data.updated_at };
   applyEffectiveAppearance();
@@ -2840,6 +2856,7 @@ function mobileMenuSheet(act) {
       onclick: act(() => { item.workspace ? navigateWorkspace(item.workspace) : navigate(item.id, item.id === "plan" ? S.sub : null); }),
     }, icon(item.icon, "sm"), h("span", null, t(item.labelKey))))),
     h("div", { class: "mobile-menu-actions" },
+      h("button", { class: "btn ghost", "data-menu-action": "search", onclick: act(() => openPalette()) }, icon("search", "sm"), t("action.search")),
       h("button", { class: "btn ghost", onclick: act(() => openCreateUnit(ctx, {})) }, icon("plus", "sm"), t("action.new_node")),
       h("button", { class: "btn ghost", onclick: act(() => openProjectModal(ctx)) }, icon("folder", "sm"), t("app.mobile.project")),
       h("button", { class: "btn ghost", onclick: act(() => openInbox(ctx)) }, icon("inbox", "sm"), t("inbox.title")),
@@ -3077,6 +3094,12 @@ function brandImage(name) {
   return brandImages[name];
 }
 
+// Small "Archived" pill next to the open project's name in the top bar.
+function archivedBadge() {
+  if (!S.project?.archived) return null;
+  return h("span", { class: "pill project-archived-pill", title: t("project.archived_title") }, t("project.archived"));
+}
+
 function renderTopbar() {
   if (!S.booted) return;
   clear(topbar);
@@ -3105,6 +3128,7 @@ function renderTopbar() {
   },
     h("span", { class: `project-dot ${S.project?.demo ? "demo" : ""}`.trim() }),
     h("span", { class: "p-name" }, S.project?.name || t("common.project")),
+    archivedBadge(),
     icon("chevron", "sm")));
   const roChip = standbyChip(); // standby server with its banner hidden
   if (roChip) topbar.appendChild(roChip);
@@ -3442,6 +3466,11 @@ function setupWorkbench() {
   }, { applies: (state) => state.tab !== "editor" });
   const terminal = createTerminalPanel();
   registerBuiltinView("terminal", panelPlugin(terminal), { applies: (state) => ["editor", "tasks"].includes(state.tab) });
+  // "Open in Terminal" (Explorer, editor tabs): a new shell in that folder.
+  ctx.openTerminal = (folder) => {
+    showView("terminal", true);
+    terminal.openAt(folder || "");
+  };
   // Agent sessions as a chat beside the work; shares one stream with Execute › Sessions.
   sessionSidebar = createSessionSidebar(ctx);
   // Execute › Runs: its list shows in the Sessions view, its details in Session properties.
@@ -3487,6 +3516,40 @@ function openProjectFiles() {
 
 let searchPanel = null;
 let sessionSidebar = null;
+
+// "Message agent" (agent-messages.js messageAgent): an ARK session or a
+// conversation with an agent, in the Sessions sidebar; on narrow windows,
+// and while the sidebar holds the Runs list, on Execute › Runs.
+window.addEventListener(OPEN_AGENT_CONVERSATION, (event) => {
+  const route = event.detail || {};
+  if (route.to === "session" && route.id) {
+    event.preventDefault();
+    if (shellActive() && sessionSidebar && !sessionSidebar.listMode) {
+      showView("sessions", true);
+      sessionSidebar.openSession(route.id, { unit: route.unit || "" });
+    } else {
+      S.selectedSessionId = route.id;
+      S.sessionThreadMode = "thread";
+      navigateWorkspace("execute", "sessions");
+    }
+    return;
+  }
+  if (route.to === "conversation" && route.target) {
+    event.preventDefault();
+    const unit = route.unit || "";
+    if (shellActive() && sessionSidebar && !sessionSidebar.listMode) {
+      showView("sessions", true);
+      sessionSidebar.openConversation(route.target, { unit });
+      return;
+    }
+    // Narrow windows, or the sidebar holds the Runs list: the Runs page
+    // lists conversations too and shows this one in its main area.
+    if (ctx.runsConversation?.(route.target, { unit })) return;
+    S.selectedConversation = route.target;
+    S.pendingConversationUnit = unit;
+    navigateWorkspace("execute", "sessions");
+  }
+});
 
 // Palette "Sessions sidebar": the docked chat on a wide window, the
 // Sessions page on a narrow one (the workbench shell is desktop-only).
@@ -3618,6 +3681,12 @@ function syncTopbar() {
     picker.title = S.project?.path || name;
     picker.setAttribute("aria-label", `${t("app.menu.projects")}: ${name}`);
     picker.querySelector(".project-dot")?.classList.toggle("demo", Boolean(S.project?.demo));
+    // The "Archived" badge follows the open project (archive-panel.js).
+    const badge = picker.querySelector(".project-archived-pill");
+    if (Boolean(badge) !== Boolean(S.project?.archived)) {
+      if (badge) badge.remove();
+      else picker.querySelector(".p-name")?.after(archivedBadge());
+    }
     syncReviewDot(picker);
   }
   for (const button of topbar.querySelectorAll(".top-subtab[data-workspace-view]")) {

@@ -71,8 +71,8 @@
   ],
   "continue": [
     {
-      "en": "TASK: continue {{unit}}. GET /api/agent/v1/units/{{unit}} and GET /api/agent/v1/units/{{unit}}/comments; read its last progress line, its linked results and open decisions.",
-      "zh": "任务：继续 {{unit}}。GET /api/agent/v1/units/{{unit}} 和 GET /api/agent/v1/units/{{unit}}/comments；阅读它最后一行进展、关联的结果和未完成的决定。"
+      "en": "TASK: continue {{unit}}. GET /api/agent/v1/units/{{unit}} and GET /api/agent/v1/units/{{unit}}/comments; read its last progress line, its linked results and open decisions, and its `branch:` tags (new units for this task carry them).",
+      "zh": "任务：继续 {{unit}}。GET /api/agent/v1/units/{{unit}} 和 GET /api/agent/v1/units/{{unit}}/comments；阅读它最后一行进展、关联的结果和未完成的决定，以及它的 `branch:` 标签（为这个任务新建的节点都要带上）。"
     },
     {
       "en": "1. Tell me in under 8 lines where it stands and the next step it recorded; check read only that its running jobs are still alive.",

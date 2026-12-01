@@ -210,3 +210,48 @@ test("token agents linked to a session merge into its row; unlinked ones stay wi
   assert.equal(rows[3].likely, null);
   assert.equal(m.sessionCounts(rows).external, 2);
 });
+
+test("external agents seen calling ARK: online first, last online, message target (D-0060)", () => {
+  const data = {
+    agents: {
+      sessions: [],
+      external: [
+        { actor: "agent:ana/writer", label: "ana/writer", writes: 3, last_at: "2026-11-24T11:50:00+00:00", online: false,
+          last_seen: "2026-11-24T11:55:00+00:00", target: "actor:agent:ana/writer" },
+        { actor: "agent:ana", label: "ana", writes: 0, last_at: null, online: true, last_seen: "2026-11-24T10:00:00+00:00",
+          host_name: "Laptop", target: "host:c59c4a65af13" },
+        { actor: "agent:ana/old", label: "ana/old", writes: 0, last_at: null, online: false, last_seen: "2026-11-24T08:00:00+00:00" },
+      ],
+    },
+  };
+  const rows = m.agentRows(data);
+  assert.deepEqual(rows.map((r) => r.id), ["agent:ana", "agent:ana/writer", "agent:ana/old"]);
+  assert.deepEqual(rows.map((r) => r.state), ["online", "recent", "away"]);
+  assert.equal(rows[0].online, true);
+  assert.equal(rows[0].host, "Laptop");
+  assert.equal(rows[0].target, "host:c59c4a65af13");
+  // The latest of the last write and the last call.
+  assert.equal(rows[1].at, "2026-11-24T11:55:00+00:00");
+  assert.equal(rows[2].lastSeen, "2026-11-24T08:00:00+00:00");
+  assert.equal(m.externalState({ live: { kind: "working" }, online: false }), "working");
+  assert.equal(m.externalState({ live: { kind: "cursor" } }), "active");
+  assert.equal(m.externalState({}), "away");
+});
+
+// "Rename this device": the setup id of a host row, a graph device and the
+// host a session runs on; never another person's personal device.
+test("rename targets: setup host ids of hosts and of the host a session runs on", () => {
+  assert.equal(m.renameHostId({ id: "ark", kind: "ark", scope: "shared", setup_host_id: "fp-server" }), "fp-server");
+  assert.equal(m.renameHostId({ id: "host:pc-1", kind: "host", scope: "personal", mine: true, device_id: "pc-1" }), "pc-1");
+  assert.equal(m.renameHostId({ id: "host:bob", kind: "host", scope: "personal", mine: false, setup_host_id: "bob" }), "");
+  assert.equal(m.renameHostId({ id: "gpu:a", kind: "gpu-server", scope: "shared" }), "");
+  assert.equal(m.renameHostId(null), "");
+  const support = {
+    hosts: [{ id: "ark", kind: "ark", label: "Lab server", scope: "shared", setup_host_id: "fp-server" }],
+    agents: { sessions: [{ id: "s1", title: "Fix", status: "running", device: "ark" }], external: [] },
+  };
+  const [row] = m.agentRows(support);
+  assert.equal(row.host, "Lab server", "the setup name, not the OS host name");
+  assert.equal(row.hostId, "fp-server");
+  assert.equal(m.hostRows(support)[0].hostId, "fp-server");
+});

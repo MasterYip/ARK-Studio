@@ -23,7 +23,7 @@ const EN_TEXT = {
   "session.file_fallback": "file",
   "session.launch.read_only": "Starting or steering an agent session needs write access to this project.",
   "session.composer.hint_stdin": "Running — this message is queued as a steer and written to the process stdin.",
-  "session.composer.hint_next_turn": "Running — this one-shot agent cannot read stdin; the steer waits for the next continue.",
+  "session.composer.hint_next_turn": "Running — messages are queued and sent as the next turn when this one ends.",
   "session.composer.hint_continue": "The process is stopped. Continue starts one more turn with the original prompt plus this message.",
   "session.steer.delivered_next_turn": "delivered next turn",
   "session.steer.delivered": "delivered",

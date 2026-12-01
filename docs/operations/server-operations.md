@@ -133,6 +133,20 @@ jobs run through the configured SSH identity and are separate from the ARK
 service process. ARK coordinates resources; it does not provide OS or container
 isolation between mutually untrusted users.
 
+## Agent Sessions
+
+Agent sessions run under a small relay (`ark-server session-relay`), so a
+service restart or update does not end them; the next server process takes
+them over. Long-lived Claude Code processes and Codex app servers close after
+30 minutes without messages and resume on the next message.
+
+| Variable | Default | Effect |
+| --- | --- | --- |
+| `ARK_CODEX_APP_SERVER` | auto (Codex 0.172 or newer) | `0` runs Codex with `codex exec` per message; `1` always uses `codex app-server` |
+| `ARK_CODEX_STALL` | `5m` | a Codex turn that reported a capacity or rate-limit error and then stays silent this long ends as failed (`off` disables it) |
+| `ARK_CODEX_APP_INIT` | `90s` | a Codex app server without a thread after this long falls back to `codex exec` |
+| `ARK_CLAUDE_STREAM_IDLE` | `30m` | idle time before a waiting Claude Code or Codex process closes |
+
 ## Backup and Restore
 
 Back up the complete data directory and server configuration together. Include:

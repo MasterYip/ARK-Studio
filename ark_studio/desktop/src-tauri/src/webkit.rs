@@ -8,16 +8,18 @@
 //! * Hardware: acceleration policy ALWAYS, WebGL on, 2D canvas acceleration
 //!   on where the running WebKitGTK has it (2.46+). The graph views draw on a
 //!   2D canvas every frame; a CPU-rasterized canvas is several times slower.
-//! * Compat: GPU compositing, but without WebKitGTK's DMA-BUF renderer
-//!   (`WEBKIT_DISABLE_DMABUF_RENDERER=1`) and with the 2D canvas on the CPU.
-//!   The DMA-BUF renderer is the usual cause of frozen or blank windows with
-//!   the NVIDIA proprietary driver; the GPU canvas (Skia, 2.46+) is newer
-//!   still and the other GL path a page drives every frame.
+//! * Compat: as Hardware, but without WebKitGTK's DMA-BUF renderer
+//!   (`WEBKIT_DISABLE_DMABUF_RENDERER=1`). The DMA-BUF renderer is the usual
+//!   cause of frozen or blank windows with NVIDIA drivers before 555 (no
+//!   explicit sync); without it frames are copied, so newer drivers keep it.
+//!   (2.1.11 also put the 2D canvas on the CPU here: graphs then ran several
+//!   times slower than in Firefox on the same machine. The watchdog covers a
+//!   GPU canvas that hangs.)
 //! * Software: no compositing mode, no DMA-BUF renderer, policy NEVER, 2D
 //!   canvas on the CPU. Slow graphs, but it runs on any driver.
 //!
-//! Auto picks Compat when the NVIDIA kernel driver is loaded, Software in a
-//! virtual machine, Hardware otherwise. GPU compositing on a software GL
+//! Auto picks Compat with an NVIDIA driver older than 555 (or of unknown
+//! version), Software in a virtual machine, Hardware otherwise. GPU compositing on a software GL
 //! (Mesa llvmpipe: no usable GPU driver for the windows) is the slowest
 //! choice of all: under Xvfb a frame of even a 10-node graph takes 27 ms at
 //! devicePixelRatio 1 and 97 ms at 2, against 16 ms without compositing. So
@@ -106,6 +108,8 @@ impl Accel {
 pub struct Host {
     /// The NVIDIA kernel driver is loaded (proprietary or open kernel module).
     pub nvidia: bool,
+    /// Its version (major, minor) from /proc/driver/nvidia/version.
+    pub nvidia_version: Option<(u32, u32)>,
     /// A virtual machine (name of the hypervisor when known).
     pub vm: Option<String>,
     pub wayland: bool,
@@ -168,7 +172,7 @@ pub fn decide(env: Option<Mode>, setting: Mode, learned: Learned, host: &Host) -
         Mode::Auto if learned.fallback => (Accel::Software, "watchdog"),
         Mode::Auto if learned.soft_gl => (Accel::Software, "softgl"),
         Mode::Auto if host.vm.is_some() => (Accel::Software, "vm"),
-        Mode::Auto if host.nvidia => (Accel::Compat, "nvidia"),
+        Mode::Auto if host.nvidia && host.nvidia_version.map_or(true, |v| v < NVIDIA_EXPLICIT_SYNC) => (Accel::Compat, "nvidia"),
         Mode::Auto => (Accel::Hardware, "default"),
     };
     Decision { mode, accel, reason, env_forced }
@@ -211,7 +215,23 @@ fn vm_name(read: &dyn Fn(&str) -> Option<String>) -> Option<String> {
 
 /// shell.js `glSpeed` at or above this (ms): a software rasterizer. A GPU
 /// takes 1-3 ms, SwiftShader on a 2026 desktop CPU about 40.
-pub const GL_SLOW_MS: f64 = 12.0;
+/// The best of three runs: a GPU takes 1-3 ms, llvmpipe about 250 (CI),
+/// SwiftShader about 40; a busy or just-woken GPU must not count as software.
+pub const GL_SLOW_MS: f64 = 60.0;
+
+/// NVIDIA drivers from 555 on support explicit sync (the DMA-BUF renderer works).
+pub const NVIDIA_EXPLICIT_SYNC: (u32, u32) = (555, 0);
+
+/// "NVRM version: NVIDIA UNIX x86_64 Kernel Module  550.120  ..." -> (550, 120).
+pub fn nvidia_version(text: &str) -> Option<(u32, u32)> {
+    let line = text.lines().find(|l| l.contains("NVRM"))?;
+    line.split_whitespace().find_map(|word| {
+        let mut parts = word.split('.');
+        let major = parts.next()?.parse::<u32>().ok()?;
+        let minor = parts.next()?.parse::<u32>().ok()?;
+        (major >= 100).then_some((major, minor))
+    })
+}
 
 /// The page's WebGL report: a software rasterizer by name (WebKitGTK masks
 /// the name, other engines may not) or by the timed draw.
@@ -226,7 +246,8 @@ pub fn detect(exists: &dyn Fn(&str) -> bool, read: &dyn Fn(&str) -> Option<Strin
     let nvidia = ["/proc/driver/nvidia/version", "/sys/module/nvidia", "/sys/module/nvidia_drm"].iter().any(|p| exists(p));
     let wayland = env("WAYLAND_DISPLAY").is_some_and(|v| !v.trim().is_empty())
         || env("XDG_SESSION_TYPE").is_some_and(|v| v.trim().eq_ignore_ascii_case("wayland"));
-    Host { nvidia, vm: vm_name(read), wayland }
+    let nvidia_version = read("/proc/driver/nvidia/version").as_deref().and_then(nvidia_version);
+    Host { nvidia, nvidia_version, vm: vm_name(read), wayland }
 }
 
 /// The variables of `SLOW_ENVS` that are set to something other than 0.
@@ -346,6 +367,144 @@ pub fn status(setting: &str, learned: Learned, renderer: &str) -> Value {
     })
 }
 
+/// The running WebKitGTK release ("2.50.4"); empty elsewhere.
+pub fn webkit_version() -> String {
+    #[cfg(target_os = "linux")]
+    {
+        extern "C" {
+            fn webkit_get_major_version() -> u32;
+            fn webkit_get_minor_version() -> u32;
+            fn webkit_get_micro_version() -> u32;
+        }
+        // SAFETY: plain getters of the linked libwebkit2gtk-4.1.
+        unsafe { format!("{}.{}.{}", webkit_get_major_version(), webkit_get_minor_version(), webkit_get_micro_version()) }
+    }
+    #[cfg(not(target_os = "linux"))]
+    String::new()
+}
+
+/// What Settings › "Copy diagnostics" reports besides the host itself.
+pub struct DiagnosticsInput {
+    pub version: String,
+    pub install: String,
+    pub setting: String,
+    pub learned: Learned,
+    /// The page's WebGL report ("Apple GPU (1.4 ms)"), empty before it came.
+    pub renderer: String,
+    /// The main window's last frame-time samples (shell.js frameStats).
+    pub frames: Vec<Value>,
+    pub scale: f64,
+    pub zoom: f64,
+}
+
+/// GPUs by DRM card: "NVIDIA [nvidia]", "Intel [i915]" (vendor id, kernel driver).
+fn gpus() -> Vec<String> {
+    let Ok(dir) = std::fs::read_dir("/sys/class/drm") else { return Vec::new() };
+    let mut out = Vec::new();
+    for entry in dir.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if !name.starts_with("card") || name.contains('-') {
+            continue;
+        }
+        let dev = entry.path().join("device");
+        let vendor = std::fs::read_to_string(dev.join("vendor")).unwrap_or_default();
+        let vendor = match vendor.trim() {
+            "0x10de" => "NVIDIA".to_string(),
+            "0x8086" => "Intel".to_string(),
+            "0x1002" => "AMD".to_string(),
+            "" => "unknown".to_string(),
+            other => other.to_string(),
+        };
+        let device = std::fs::read_to_string(dev.join("device")).unwrap_or_default();
+        let driver = std::fs::read_link(dev.join("driver")).ok().and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_string())).unwrap_or_default();
+        out.push(format!("{vendor} {} [{driver}]", device.trim()));
+    }
+    out.sort();
+    out
+}
+
+fn first_line(path: &str, prefix: &str) -> String {
+    let text = std::fs::read_to_string(path).unwrap_or_default();
+    text.lines()
+        .find(|l| l.starts_with(prefix))
+        .map(|l| l.trim_start_matches(prefix).trim_matches('"').trim().to_string())
+        .unwrap_or_default()
+}
+
+/// The text Settings copies: rendering mode and why, WebKitGTK, GPU and
+/// driver, session, relevant environment, frame times. No paths or tokens.
+pub fn diagnostics(input: &DiagnosticsInput) -> String {
+    let now = current(&input.setting, input.learned);
+    let run = startup(&input.setting, input.learned);
+    let host = host();
+    let yes = |b: bool| if b { "yes" } else { "no" };
+    let var = |n: &str| env(n).filter(|v| !v.is_empty());
+    let mut out = Vec::new();
+    out.push(format!("ARK Studio {} ({}), {}", input.version, input.install, std::env::consts::OS));
+    out.push(format!("OS: {}; kernel {}", first_line("/etc/os-release", "PRETTY_NAME="), first_line("/proc/sys/kernel/osrelease", "")));
+    out.push(format!("WebKitGTK: {}", webkit_version()));
+    out.push(format!(
+        "Hardware acceleration: setting {}, now {} ({}), this run started {}{}",
+        Mode::from_setting(&input.setting).as_str(),
+        now.accel.as_str(),
+        now.reason,
+        run.accel.as_str(),
+        if now.env_forced { ", set by ARK_WEBKIT_ACCEL/ARK_WEBKIT_SOFTWARE" } else { "" }
+    ));
+    out.push(format!(
+        "Remembered: window stopped drawing {}, software GL {}",
+        yes(input.learned.fallback),
+        yes(input.learned.soft_gl)
+    ));
+    let flag = |n: &str| var(n).is_some_and(|v| v.trim() != "0");
+    out.push(format!(
+        "This run: compositing {}, DMA-BUF renderer {}, 2D canvas on the GPU {}",
+        if flag(COMPOSITING_ENV) { "off" } else { "on" },
+        if flag(DMABUF_ENV) { "off" } else { "on" },
+        yes(run.accel != Accel::Software)
+    ));
+    let nv = match (host.nvidia, host.nvidia_version) {
+        (false, _) => "none".to_string(),
+        (true, Some((a, b))) => format!("{a}.{b}"),
+        (true, None) => "loaded, version unknown".to_string(),
+    };
+    out.push(format!("GPUs: {}; NVIDIA driver: {nv}; VM: {}", gpus().join(", "), host.vm.as_deref().unwrap_or("no")));
+    out.push(format!(
+        "Session: {} (Wayland {}), desktop {}, GDK_BACKEND {}",
+        var("XDG_SESSION_TYPE").unwrap_or_else(|| "?".into()),
+        yes(host.wayland),
+        var("XDG_CURRENT_DESKTOP").unwrap_or_else(|| "?".into()),
+        var("GDK_BACKEND").unwrap_or_else(|| "default".into())
+    ));
+    const ENVS: [&str; 10] = [
+        "WEBKIT_DISABLE_DMABUF_RENDERER",
+        "WEBKIT_DISABLE_COMPOSITING_MODE",
+        "LIBGL_ALWAYS_SOFTWARE",
+        "WEBKIT_SKIA_ENABLE_CPU_RENDERING",
+        "GDK_SCALE",
+        "GDK_DPI_SCALE",
+        "__GLX_VENDOR_LIBRARY_NAME",
+        "__NV_PRIME_RENDER_OFFLOAD",
+        "MESA_LOADER_DRIVER_OVERRIDE",
+        "ARK_WEBKIT_ACCEL",
+    ];
+    let set: Vec<String> = ENVS.iter().filter_map(|n| var(n).map(|v| format!("{n}={v}"))).collect();
+    out.push(format!("Environment: {}", if set.is_empty() { "none of the rendering variables".to_string() } else { set.join(" ") }));
+    out.push(format!("WebGL: {}", if input.renderer.is_empty() { "not reported yet" } else { &input.renderer }));
+    out.push(format!("Window scale {}, page zoom {}", input.scale, input.zoom));
+    if input.frames.is_empty() {
+        out.push("Frame times: none yet (the main window reports every 20 s while shown)".into());
+    } else {
+        let lines: Vec<String> = input
+            .frames
+            .iter()
+            .map(|f| format!("{}/{}/{} ms {}", f["p50"], f["p90"], f["max"], f["route"].as_str().unwrap_or("")))
+            .collect();
+        out.push(format!("Frame times p50/p90/max (main window, oldest first): {}", lines.join("; ")));
+    }
+    out.join("\n")
+}
+
 /// Applies the rendering to one window's webview (live: WebKitGTK re-reads
 /// its settings; the environment part stays as it was at start).
 #[cfg(target_os = "linux")]
@@ -355,7 +514,7 @@ pub fn apply(w: &tauri::WebviewWindow, accel: Accel) {
         use webkit2gtk::{HardwareAccelerationPolicy, SettingsExt, WebViewExt};
         let Some(settings) = WebViewExt::settings(&pw.inner()) else { return };
         let gpu = accel != Accel::Software;
-        let gpu_canvas = accel == Accel::Hardware;
+        let gpu_canvas = gpu;
         settings.set_hardware_acceleration_policy(if gpu {
             HardwareAccelerationPolicy::Always
         } else {
@@ -422,6 +581,26 @@ mod tests {
     const FELL: Learned = Learned { fallback: true, soft_gl: false };
 
     #[test]
+    fn nvidia_driver_version_decides_compat() {
+        let proprietary = "NVRM version: NVIDIA UNIX x86_64 Kernel Module  550.120  Fri Sep 13 10:10:01 UTC 2024
+GCC version:  gcc version 13.2.0";
+        assert_eq!(nvidia_version(proprietary), Some((550, 120)));
+        let open = "NVRM version: NVIDIA UNIX Open Kernel Module for x86_64  570.86.16  Release Build  (dvs-builder@U16-I3-B03-4-3)";
+        assert_eq!(nvidia_version(open), Some((570, 86)));
+        assert_eq!(nvidia_version("garbage"), None);
+        let old = Host { nvidia: true, nvidia_version: Some((535, 183)), ..Host::default() };
+        let new = Host { nvidia: true, nvidia_version: Some((570, 86)), ..Host::default() };
+        let unknown = Host { nvidia: true, ..Host::default() };
+        assert_eq!(decide(None, Mode::Auto, Learned::default(), &old).accel, Accel::Compat);
+        assert_eq!(decide(None, Mode::Auto, Learned::default(), &unknown).accel, Accel::Compat);
+        let d = decide(None, Mode::Auto, Learned::default(), &new);
+        assert_eq!((d.accel, d.reason), (Accel::Hardware, "default"));
+        let read = |p: &str| (p == "/proc/driver/nvidia/version").then(|| proprietary.to_string());
+        let host = detect(&|p| p == "/proc/driver/nvidia/version", &read, &|_| None);
+        assert_eq!(host.nvidia_version, Some((550, 120)));
+    }
+
+    #[test]
     fn software_gl_turns_auto_to_the_cpu() {
         for r in ["llvmpipe (LLVM 15.0.7, 256 bits)", "Mesa softpipe", "Google SwiftShader", "Software Rasterizer", "lavapipe"] {
             assert!(soft_gl(r, None), "{r}");
@@ -431,7 +610,8 @@ mod tests {
             assert!(!soft_gl(r, Some(2.0)), "{r}");
         }
         // WebKitGTK says "Apple GPU" whatever runs: the timed draw decides.
-        assert!(soft_gl("Apple GPU", Some(38.0)));
+        assert!(soft_gl("Apple GPU", Some(248.0)));
+        assert!(!soft_gl("Apple GPU", Some(20.0)), "a slow GPU is not software");
         assert!(soft_gl("Apple GPU", Some(GL_SLOW_MS)));
         assert!(!soft_gl("Apple GPU", Some(f64::NAN)));
         let soft = Learned { fallback: false, soft_gl: true };
@@ -497,7 +677,7 @@ mod tests {
     fn detect_reads_driver_hypervisor_and_session() {
         let none = |_: &str| None;
         let host = detect(&|p| p == "/sys/module/nvidia", &none, &|n| (n == "XDG_SESSION_TYPE").then(|| "wayland".into()));
-        assert_eq!(host, Host { nvidia: true, vm: None, wayland: true });
+        assert_eq!(host, Host { nvidia: true, nvidia_version: None, vm: None, wayland: true });
         let read = |p: &str| (p == "/sys/class/dmi/id/sys_vendor").then(|| "QEMU\n".to_string());
         assert_eq!(detect(&|_| false, &read, &none).vm.as_deref(), Some("QEMU"));
         let surface = |p: &str| match p {

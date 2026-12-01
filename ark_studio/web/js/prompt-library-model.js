@@ -24,6 +24,11 @@ export function entryDesc(entry, lang) {
   return entry?.custom ? entry.desc : pickLine(entry?.desc || "", lang);
 }
 
+/** When a built-in prompt is run ("Once per project and device"); "" for the others. */
+export function entryWhen(entry, lang) {
+  return entry?.custom || !entry?.when ? "" : pickLine(entry.when, lang);
+}
+
 /** The pin list in force: the stored one, or the defaults (null = never chosen). */
 export function effectivePins(pins) {
   return Array.isArray(pins) ? pins.slice() : DEFAULT_PINS.slice();

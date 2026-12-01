@@ -46,7 +46,7 @@ const (
 
 var statusOrder = map[string]int{"ready": 0, "unknown": 1, "unauthenticated": 2, "missing": 3}
 
-var versionProbed = set("claude", "codex", "dsh", "opencode", "cursor", "gemini", "echo")
+var versionProbed = set("claude", "codex", "dsh", "opencode", "cursor", "gemini", AntigravityID, "echo")
 
 var authEnv = map[string][]string{
 	"claude":   {"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"},
@@ -64,6 +64,8 @@ var authDetail = map[string]string{
 	"opencode": "Run `opencode auth login` or export a provider API key.",
 	"cursor":   "ARK cannot inspect the Cursor keychain; sign in with the Cursor CLI.",
 	"gemini":   "Run `gemini` and sign in with Google, or set GEMINI_API_KEY (Vertex AI: GOOGLE_GENAI_USE_VERTEXAI=true and GOOGLE_CLOUD_PROJECT).",
+	AntigravityID: "Run `agy` and sign in with Google, or set GEMINI_API_KEY and \"modelProvider\": \"gemini\" in " +
+		"~/.gemini/antigravity-cli/settings.json.",
 }
 
 var (
@@ -83,7 +85,9 @@ var probeEnvKeys = set("PATH", "Path", "PATHEXT", "SYSTEMROOT", "SystemRoot", "C
 	"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME")
 
 var listEnvKeys = func() map[string]bool {
-	m := set("CODEX_HOME", "OPENCODE_CONFIG", "GEMINI_CLI_HOME", "USERNAME", "USER", "HOMEDRIVE", "HOMEPATH")
+	// The proxy variables: a model list can need the network (agy models).
+	m := set("CODEX_HOME", "OPENCODE_CONFIG", "GEMINI_CLI_HOME", "USERNAME", "USER", "HOMEDRIVE", "HOMEPATH",
+		"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy", "ALL_PROXY", "all_proxy")
 	for k := range probeEnvKeys {
 		m[k] = true
 	}
@@ -464,6 +468,8 @@ func (c *Catalog) authFor(id string) *pyjson.Object {
 			return base("unknown", nil, nil, sources, "Gemini's credential file exists but could not be read.")
 		}
 		return base("unauthenticated", false, nil, sources, authDetail["gemini"])
+	case AntigravityID:
+		return antigravityAuth(home, c.antigravityListed)
 	case "cursor":
 		if len(sources) > 0 {
 			return base("authenticated", true, "environment", sources, "CURSOR_API_KEY found in the environment.")
@@ -480,8 +486,9 @@ func (c *Catalog) authFor(id string) *pyjson.Object {
 // every Codex version accepts for model_reasoning_effort (newer models list
 // more in `codex debug models`).
 var builtinEfforts = map[string][]string{
-	"claude": {"low", "medium", "high", "xhigh", "max"},
-	"codex":  {"low", "medium", "high"},
+	"claude":      {"low", "medium", "high", "xhigh", "max"},
+	"codex":       {"low", "medium", "high"},
+	AntigravityID: AntigravityEfforts,
 }
 
 func looksSecret(value string) bool {
@@ -867,6 +874,7 @@ func geminiConfigModels(home string) discovery {
 var configReaders = map[string]func(string) discovery{
 	"codex": codexConfigModels, "claude": claudeConfigModels,
 	"opencode": opencodeConfigModels, "gemini": geminiConfigModels,
+	AntigravityID: antigravityConfigModels,
 }
 
 func openAICompatibleModels(baseURL, apiKey string, get func(string, [][2]string) HTTPResult) discovery {
@@ -1215,6 +1223,11 @@ func providerPath() string {
 	return strings.Join(ordered, ":")
 }
 
+// ResolveProgram finds a provider program the way the catalog does (the
+// PATH plus ~/.local/bin, ~/bin, /snap/bin and /usr/local/bin); "" when it
+// is not installed.
+func ResolveProgram(program string) string { return resolveProgram(program) }
+
 func resolveProgram(program string) string {
 	program = pytext.Strip(program)
 	if program == "" {
@@ -1246,6 +1259,9 @@ type Catalog struct {
 	cached      *pyjson.Object
 	cachedAt    float64
 	lastRefresh any
+
+	// What the last `agy models` said about the sign-in (antigravity.go).
+	antigravityListed string
 }
 
 // NewCatalog is ProviderCatalog(presets).
@@ -1281,7 +1297,9 @@ func (c *Catalog) discoverModels(preset *pyjson.Object, resolved string) *pyjson
 	switch {
 	case installed && id == "codex":
 		remote, hasRemote := c.remote[id]
-		if c.explicit {
+		// The account's own list: fetched on the first look and on Refresh
+		// (the bundled list only knows the models of the CLI's release).
+		if c.explicit || !hasRemote {
 			remote, hasRemote = codexCLIModels(resolved, c.Runner.List, false), true
 			c.remote[id] = remote
 		}
@@ -1312,6 +1330,16 @@ func (c *Catalog) discoverModels(preset *pyjson.Object, resolved string) *pyjson
 		results = append(results, remote)
 		if len(remote.models) == 0 {
 			results = append(results, geminiAliases())
+		}
+	case installed && id == AntigravityID:
+		remote, ok := c.remote[id]
+		if c.explicit || !ok {
+			remote, c.antigravityListed = antigravityCLIModels(resolved, c.Runner.List)
+			c.remote[id] = remote
+		}
+		results = append(results, remote)
+		if len(remote.models) == 0 {
+			results = append(results, antigravityBuiltin())
 		}
 	case installed && id == "dsh":
 		if c.explicit {
@@ -1354,6 +1382,8 @@ func (c *Catalog) probeOne(preset *pyjson.Object) *pyjson.Object {
 			versionError = "version probe returned no version"
 		}
 	}
+	// Models first: Antigravity's sign-in shows in its model list.
+	models := c.discoverModels(preset, resolved)
 	auth := c.authFor(id)
 	programLabel := program
 	if programLabel == "" {
@@ -1399,6 +1429,10 @@ func (c *Catalog) probeOne(preset *pyjson.Object) *pyjson.Object {
 	if v := preset.Value("description"); pyjson.Truthy(v) {
 		description = pyjson.Str(v)
 	}
+	// Who the server's own setup is signed in as (D-0064); no secret.
+	if login, ok := DefaultLogin(id, c.Home); ok {
+		auth.Set("login", login.Public())
+	}
 	return pyjson.NewObject(
 		"id", id,
 		"label", label,
@@ -1414,7 +1448,7 @@ func (c *Catalog) probeOne(preset *pyjson.Object) *pyjson.Object {
 		"authenticated", auth.Value("authenticated"),
 		"auth", auth,
 		"health", pyjson.NewObject("state", status, "detail", detail, "checked_at", clock.WallUTCNow()),
-		"capabilities", capabilities(preset, c.discoverModels(preset, resolved)),
+		"capabilities", capabilities(preset, models),
 	)
 }
 

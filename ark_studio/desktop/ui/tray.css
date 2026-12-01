@@ -15,6 +15,7 @@ body.tray-body { padding: 0; -webkit-user-select: none; user-select: none; curso
 .tray-status { display: flex; align-items: center; gap: 6px; font-size: 0.6875rem; color: var(--mute); }
 .tray-status i { width: 6px; height: 6px; border-radius: 50%; background: var(--mute); opacity: .6; }
 .tray-status.is-running i { background: var(--ok); opacity: 1; }
+.tray-status.is-remote i { background: var(--accent, #2563eb); opacity: 1; }
 .tray-sep { height: 0; margin: 4px 6px; border-top: 1px solid var(--line); }
 .tray-group { padding: 6px 10px 2px; font-size: 0.625rem; font-weight: 650; letter-spacing: .04em; text-transform: uppercase; color: var(--mute); }
 .tray-item {

@@ -23,6 +23,7 @@ import (
 	"strings"
 	"time"
 
+	"arkstudio/go/internal/compat/pyjson"
 	"arkstudio/go/internal/platform/clock"
 	"arkstudio/go/internal/sqlitedb"
 )
@@ -37,11 +38,18 @@ type ReplyCard struct {
 	Author, To              string // who replied, whose comment it answers (or who is mentioned)
 	Body, ParentBody, Since string
 	Mention                 bool // the comment mentions To ("@name") rather than answers them
+	// Agent: an agent's reply to To's message (agent_messages, agentconv.go):
+	// ID is the message id, ParentBody the message, Target its conversation.
+	Agent  bool
+	Target string
 }
 
 // Key is the seen-mark key of the notice: "c:<id>" for a reply, "m:<id>"
 // for a mention (one comment may be both: then it is listed as the reply).
 func (r ReplyCard) Key() string {
+	if r.Agent {
+		return AgentReplyPrefix + strconv.FormatInt(r.ID, 10)
+	}
 	if r.Mention {
 		return "m:" + strconv.FormatInt(r.ID, 10)
 	}
@@ -84,10 +92,14 @@ func ReplyCards(ctx context.Context, q sqlitedb.Querier) ([]ReplyCard, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(mentions) == 0 {
+	agents, err := agentReplyCards(ctx, q, cutoff)
+	if err != nil {
+		return nil, err
+	}
+	if len(mentions) == 0 && len(agents) == 0 {
 		return out, nil
 	}
-	out = append(out, mentions...)
+	out = append(append(out, mentions...), agents...)
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].Since != out[j].Since {
 			return out[i].Since > out[j].Since
@@ -138,15 +150,76 @@ func ReplyKeys(cards []ReplyCard, user string) map[string]bool {
 	return out
 }
 
-// IsReplyKey: a reply or mention notice key, "c:<digits>" or "m:<digits>".
+// AgentReplyPrefix is the seen key prefix of an agent's reply to a message.
+const AgentReplyPrefix = "am:"
+
+// agentReplyCards are the agents' replies to people's messages newer than
+// cutoff, one per message (its latest reply; a new reply makes it unread
+// again).  Projects without messages have no table: none.
+func agentReplyCards(ctx context.Context, q sqlitedb.Querier, cutoff string) ([]ReplyCard, error) {
+	return agentReplyCardsOf(ctx, q, cutoff, "", "")
+}
+
+// agentReplyCardsOf: agentReplyCards of one conversation (owner and target
+// set) or all.
+func agentReplyCardsOf(ctx context.Context, q sqlitedb.Querier, cutoff, owner, target string) ([]ReplyCard, error) {
+	if ok, err := hasMessagesTable(ctx, q); err != nil || !ok {
+		return nil, err
+	}
+	where, args := "m.answered_at IS NOT NULL AND m.answered_at>=?", []any{cutoff}
+	if owner != "" {
+		where, args = where+" AND m.owner=? AND m.target=?", append(args, owner, target)
+	}
+	rows, err := sqlitedb.Query(ctx, q, `SELECT m.id, m.owner, m.target, m.body, m.answered_at, m.thread_json,
+            COALESCE(u.uid, '') uid, COALESCE(u.title, '') title, COALESCE(u.type, '') type
+        FROM agent_messages m LEFT JOIN units u ON u.id=m.unit_id AND u.archived=0
+        WHERE `+where+`
+        ORDER BY m.answered_at DESC, m.id DESC LIMIT 500`, args...)
+	if err != nil {
+		return nil, err
+	}
+	var out []ReplyCard
+	for _, r := range rows {
+		thread := threadEntries(r.Str("thread_json"))
+		if len(thread) == 0 {
+			continue
+		}
+		last := thread[len(thread)-1]
+		out = append(out, ReplyCard{ID: r.Int("id"), UID: r.Str("uid"), Title: r.Str("title"), Type: r.Str("type"),
+			Author: pyjson.Str(last.Value("by")), To: r.Str("owner"), Body: pyjson.Str(last.Value("body")),
+			ParentBody: r.Str("body"), Since: markTime(last.Value("at")), Agent: true, Target: r.Str("target")})
+	}
+	return out, nil
+}
+
+// IsReplyKey: a reply or mention notice key, "c:<digits>" or "m:<digits>",
+// or an agent's reply to a message, "am:<digits>".
 func IsReplyKey(key string) bool {
 	rest, ok := strings.CutPrefix(key, "c:")
 	if !ok {
 		rest, ok = strings.CutPrefix(key, "m:")
+	}
+	if !ok {
+		rest, ok = strings.CutPrefix(key, AgentReplyPrefix)
 	}
 	if !ok || rest == "" || len(rest) > 18 {
 		return false
 	}
 	_, err := strconv.ParseInt(rest, 10, 64)
 	return err == nil
+}
+
+// ConversationReplyMarks are the seen marks of the agents' replies in one
+// conversation (Needs you, the board and the feed list them as "am:<id>"):
+// reading the conversation reads them.
+func (s *Store) ConversationReplyMarks(ctx context.Context, owner, target string) ([]NeedsMark, error) {
+	var out []NeedsMark
+	err := s.read(ctx, func(q sqlitedb.Querier) error {
+		cards, err := agentReplyCardsOf(ctx, q, clock.Format(clock.Now().Add(-ReplyWindow)), owner, target)
+		for _, c := range cards {
+			out = append(out, c.Mark())
+		}
+		return err
+	})
+	return out, err
 }

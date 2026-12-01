@@ -19,7 +19,8 @@
    28 px margin. In the main window (status page) and on macOS the frame
    fills the window, whose shadow is native. */
 :root { --frame-gap: 0px; --frame-radius: 0px; --titlebar-h: 40px; }
-html[data-desktop-window="settings"][data-desktop-chrome="custom"] { --frame-gap: 28px; --frame-radius: 12px; }
+html[data-desktop-window="settings"][data-desktop-chrome="custom"],
+html[data-desktop-window="downloads"][data-desktop-chrome="custom"] { --frame-gap: 28px; --frame-radius: 12px; }
 html[data-desktop-chrome="custom"] {
   --ark-desktop-controls-top: calc(var(--frame-gap) + 4px);
   --ark-desktop-controls-right: calc(var(--frame-gap) + 6px);
@@ -35,11 +36,13 @@ body {
   background-image: linear-gradient(var(--grid) 1px, transparent 1px), linear-gradient(90deg, var(--grid) 1px, transparent 1px);
   background-size: 32px 32px;
 }
-html[data-desktop-window="settings"][data-desktop-chrome="custom"] .frame {
+html[data-desktop-window="settings"][data-desktop-chrome="custom"] .frame,
+html[data-desktop-window="downloads"][data-desktop-chrome="custom"] .frame {
   box-shadow: 0 10px 30px rgba(15, 23, 42, .20), 0 2px 8px rgba(15, 23, 42, .08);
 }
 @media (prefers-color-scheme: dark) {
-  html[data-desktop-window="settings"][data-desktop-chrome="custom"] .frame { box-shadow: 0 10px 30px rgba(0, 0, 0, .55), 0 2px 8px rgba(0, 0, 0, .3); }
+  html[data-desktop-window="settings"][data-desktop-chrome="custom"] .frame,
+  html[data-desktop-window="downloads"][data-desktop-chrome="custom"] .frame { box-shadow: 0 10px 30px rgba(0, 0, 0, .55), 0 2px 8px rgba(0, 0, 0, .3); }
 }
 .titlebar {
   flex: 0 0 var(--titlebar-h); display: flex; align-items: center; gap: 8px;
@@ -152,3 +155,6 @@ code { font: 0.75rem ui-monospace, Consolas, monospace; overflow-wrap: anywhere;
 /* Settings › Window › Hardware acceleration (Linux). */
 #webkit-accel-row .check { font-weight: 400; }
 #webkit-accel-row p.hint { margin: 0; }
+/* Settings › Downloads. */
+#sec-downloads code.grow { flex: 1; min-width: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 5px; background: var(--bg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.btn.small { height: 30px; padding: 0 10px; font-size: 0.75rem; }

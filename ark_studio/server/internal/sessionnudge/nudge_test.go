@@ -98,6 +98,16 @@ func TestTextFormat(t *testing.T) {
 	}
 }
 
+// D-0062: images a person attached are listed under the update.
+func TestTextAttachments(t *testing.T) {
+	it := pyjson.NewObject("summary", "ana commented", "attachments",
+		[]any{pyjson.NewObject("id", int64(4), "url", "/api/agent/v1/media/4/raw")})
+	s := Text(Session{ID: "s1", ProjectID: "p"}, "", []*pyjson.Object{it})
+	if !strings.Contains(s, "- ana commented\n  attachment (image; download it with your ARK token, then open it): GET /api/agent/v1/media/4/raw\n") {
+		t.Fatal(s)
+	}
+}
+
 // A session whose own watcher waits on the feed is not reminded as well;
 // its cursor follows the feed, so it is not reminded of those updates later.
 func TestNudgeSkipsSessionsWithTheirOwnWatcher(t *testing.T) {

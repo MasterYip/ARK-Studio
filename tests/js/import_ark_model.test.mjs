@@ -129,6 +129,59 @@ test("a click on a source node shows its details and does not import", async () 
   assert.match(drop, /importRequest\(\{ project, uids: nodes\.map\(\(n\) => n\.uid\), lang: getLang\(\) \}\)/);
 });
 
+test("the source node card closes when it loses focus", async () => {
+  // Run openSourceCard against a minimal DOM: listeners are recorded so the
+  // test can fire the events the browser would.
+  const listeners = { document: new Map(), window: new Map() };
+  const on = (map) => (type, fn) => { map.set(type, [...(map.get(type) || []), fn]); };
+  const off = (map) => (type, fn) => { map.set(type, (map.get(type) || []).filter((f) => f !== fn)); };
+  const fire = (map, type, event) => { for (const fn of [...(map.get(type) || [])]) fn(event); };
+  const src = await readFile(new URL("../../ark_studio/web/js/import-ark.js", import.meta.url), "utf8");
+  const start = src.indexOf("let sourceCard = null;");
+  const end = src.indexOf("  let data;\n  try { data = await api.importArkUnit");
+  assert.ok(start > 0 && end > start);
+  const part = src.slice(start, end) + "\n}\nreturn { openSourceCard, closeSourceCard, get card() { return sourceCard; } };";
+  const removed = [];
+  const makeEl = () => {
+    const el = { children: [], remove() { removed.push(el); }, contains: (x) => x === el || el.children.includes(x),
+      appendChild(c) { el.children.push(c); }, style: {} };
+    return el;
+  };
+  const h = () => makeEl();
+  const document = { addEventListener: on(listeners.document), removeEventListener: off(listeners.document),
+    getElementById: () => makeEl(), body: makeEl() };
+  const window = { addEventListener: on(listeners.window), removeEventListener: off(listeners.window) };
+  const body = part.replace("export async function openSourceCard", "async function openSourceCard").replace("export function closeSourceCard", "function closeSourceCard");
+  const mod = new Function("h", "t", "icon", "placeFloating", "document", "window", body)(h, (k) => k, () => makeEl(), () => {}, document, window);
+  const count = () => (listeners.document.get("pointerdown") || []).length + (listeners.window.get("blur") || []).length;
+
+  const cases = [
+    ["a press outside (graph background, other pane, toolbar, or a drag start)", () => fire(listeners.document, "pointerdown", { target: {} })],
+    ["Esc", () => fire(listeners.document, "keydown", { key: "Escape", stopPropagation() {} })],
+    ["the window losing focus", () => fire(listeners.window, "blur", {})],
+  ];
+  for (const [what, act] of cases) {
+    mod.openSourceCard({}, "prj_b", { uid: "I-0001", title: "x" });
+    const card = mod.card;
+    assert.ok(card, what);
+    // A press inside the card keeps it.
+    fire(listeners.document, "pointerdown", { target: card });
+    assert.equal(mod.card, card, `${what}: a press inside keeps the card`);
+    act();
+    assert.equal(mod.card, null, `${what}: closes the card`);
+    assert.ok(removed.includes(card), `${what}: removed from the page`);
+    assert.equal(count(), 0, `${what}: listeners removed`);
+  }
+  // Another node replaces the card.
+  mod.openSourceCard({}, "prj_b", { uid: "I-0001" });
+  const first = mod.card;
+  mod.openSourceCard({}, "prj_b", { uid: "I-0002" });
+  assert.notEqual(mod.card, first);
+  assert.ok(removed.includes(first));
+  assert.equal((listeners.document.get("pointerdown") || []).length, 1, "one card, one set of listeners");
+  mod.closeSourceCard();
+});
+
 test("InfoHub's dataset path is set in the Import filters, not in Settings", async () => {
   const read = (rel) => readFile(new URL(`../../ark_studio/web/js/${rel}`, import.meta.url), "utf8");
   const [settings, tabs, components] = await Promise.all([read("views/settings.js"), read("settings-tabs.js"), read("components.js")]);

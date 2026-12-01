@@ -41,6 +41,7 @@ const MEDIA_RAW_RE = /^\/api\/media\/(\d+)\/raw(?:[?#].*)?$/;
  *   /anything, #anchor, ?query, mailto: as is
  *   file:…                    local file (opened through the host, not loaded)
  *   vscode://…, cursor://…    desktop app link (handed to the OS protocol handler)
+ *   F-0021, F-0021#section    unit (and a heading in it), opened in the app
  *   relative/path.png         project file: /api/workspace/raw?path=<baseDir/…>
  * Anything else (javascript:, data:, vbscript:, …) resolves to null.
  */
@@ -91,6 +92,20 @@ export function isLikelyLocalPath(path, { userAgent = "", desktop = null } = {})
   return Boolean(desktop?.platform) && text.startsWith("/") && !text.startsWith("//");
 }
 
+// A unit id, optionally of another project: T-0042, prj_ab12/T-0042.
+export const UNIT_REF = /^((?:prj_[A-Za-z0-9]+\/)?[A-Z]{1,6}-\d+)$/;
+
+/** { ref, anchor } of a unit link written as "F-0021" or "F-0021#section", else null. */
+export function parseUnitHref(raw) {
+  const text = String(raw ?? "").trim();
+  const hash = text.indexOf("#");
+  const ref = hash >= 0 ? text.slice(0, hash) : text;
+  if (!UNIT_REF.test(ref)) return null;
+  let anchor = hash >= 0 ? text.slice(hash + 1) : "";
+  try { anchor = decodeURIComponent(anchor); } catch { /* keep raw */ }
+  return { ref, anchor };
+}
+
 export function resolveRichUrl(raw, { baseDir = "" } = {}) {
   const url = String(raw ?? "").trim();
   if (!url) return null;
@@ -109,6 +124,12 @@ export function resolveRichUrl(raw, { baseDir = "" } = {}) {
   const task = parseTaskRef(url);
   if (task) return { kind: "task", href: url, rel: task.rel, space: task.space };
   if (APP_SCHEME_RE.test(url)) return { kind: "app", href: url };
+  // "[Round 3 results](F-0021#behavioral-acceptance)": a unit (and a heading in it).
+  const unit = parseUnitHref(url);
+  if (unit) {
+    const params = `?unit=${encodeURIComponent(unit.ref)}`;
+    return { kind: "unit", ref: unit.ref, anchor: unit.anchor, href: unit.anchor ? `${params}#${encodeURIComponent(unit.anchor)}` : params };
+  }
   if (/^[a-z][a-z0-9+.-]*:/i.test(url)) return null;
   const [pathPart, suffix = ""] = url.split(/(?=[?#])/, 2);
   let decoded = pathPart;

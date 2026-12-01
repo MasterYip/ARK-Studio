@@ -90,6 +90,7 @@ export function projectApi(project) {
     updateUnit: (id, body) => call(`/api/units/${u(id)}`, { method: "PATCH", body }),
     unitReview: (id) => call(`/api/units/${u(id)}/review`),
     addComment: (id, body) => call(`/api/units/${u(id)}/comments`, { method: "POST", body }),
+    sendAgentMessage: (body) => call("/api/agent-messages", { method: "POST", body }),
     decideReviewGroup: (id, body) => call(`/api/reviews/${u(id)}/decide`, { method: "POST", body }),
     reviewGroupComment: (id, body) => call(`/api/reviews/${u(id)}/comments`, { method: "POST", body }),
     schedules: () => call("/api/project/schedules"),
@@ -759,6 +760,9 @@ export const api = {
   },
   mobileTunnel: () => request("/api/mobile/tunnel", { noCache: true }),
   setMobileTunnel: (body) => request("/api/mobile/tunnel", { method: "POST", body, write: false }),
+  // Settings › Admin › Remote access (server mode of a personal ARK).
+  remoteAccess: () => request("/api/mobile/remote-access", { noCache: true }),
+  setRemoteAccess: (body) => request("/api/mobile/remote-access", { method: "POST", body, write: false }),
   pendingClaims: () => request("/api/mobile/pairs/pending", { noCache: true }),
   confirmClaim: (id, approve) => request(`/api/mobile/pairs/pending/${encodeURIComponent(id)}/confirm`, { method: "POST", body: { approve }, write: false }),
   pairings: () => request("/api/mobile/pairs"),
@@ -804,6 +808,9 @@ export const api = {
     { noCache: true }),
   updateProject: (body) => request("/api/project", { method: "PATCH", body }),
   deleteProject: (body) => request("/api/project", { method: "DELETE", body }),
+  // Archive or unarchive the open project (project admins; server routes_projectarchive.go).
+  archiveProject: () => request("/api/project/archive", { method: "POST", body: {} }),
+  unarchiveProject: () => request("/api/project/unarchive", { method: "POST", body: {} }),
   updateSettings: (body) => request("/api/project/settings", { method: "PATCH", body }),
   effectiveSettings: () => request("/api/settings/effective"),
   personalSettings: (scope = "assistant") => request(`/api/personal/settings${qs({ scope })}`),
@@ -836,6 +843,12 @@ export const api = {
     { method: "DELETE" }),
   sessionIsolation: () => request("/api/org/session-isolation"),
   saveSessionIsolation: (body) => request("/api/org/session-isolation", { method: "POST", body }),
+  // Terminals switch and terminal account (terminal_settings.go).
+  terminalSettings: () => request("/api/org/terminal", { noCache: true }),
+  saveTerminalSettings: (body) => request("/api/org/terminal", { method: "POST", body }),
+  // Your own Linux account for terminals (terminal_account.go).
+  terminalAccount: () => request("/api/personal/terminal-account", { noCache: true }),
+  saveTerminalAccount: (body) => request("/api/personal/terminal-account", { method: "POST", body }),
   personalEnvironment: () => request("/api/personal/settings?scope=environment"),
   savePersonalEnvironment: (body) => request(
     "/api/personal/settings?scope=environment", { method: "POST", body }),
@@ -879,6 +892,20 @@ export const api = {
   setupStatus: (refresh = false) => request(`/api/setup/status${refresh ? "?refresh=1" : ""}`),
   // Settings › Server: global Assistant layer and server environment (Go only).
   serverSettings: () => request("/api/server/settings"),
+  // Model accounts (routes_modelaccounts.go, D-0064).
+  modelAccounts: () => request("/api/server/model-accounts", { noCache: true }),
+  saveModelAccountSettings: (body) => request("/api/server/model-accounts/settings", { method: "POST", body, write: false }),
+  createModelAccount: (body) => request("/api/server/model-accounts", { method: "POST", body, write: false }),
+  updateModelAccount: (id, body) => request(`/api/server/model-accounts/${encodeURIComponent(id)}`,
+    { method: "POST", body, write: false }),
+  modelAccountAction: (id, action, body = {}) => request(
+    `/api/server/model-accounts/${encodeURIComponent(id)}/${encodeURIComponent(action)}`, { method: "POST", body, write: false }),
+  modelAccountLoginTicket: (terminal) => request(
+    `/api/server/model-accounts/login/${encodeURIComponent(terminal)}/ticket`, { method: "POST", body: {}, write: false }),
+  modelAccountLoginKill: (terminal) => request(
+    `/api/server/model-accounts/login/${encodeURIComponent(terminal)}/kill`, { method: "POST", body: {}, write: false }),
+  projectModelAccounts: () => request("/api/project/model-accounts", { noCache: true }),
+  saveProjectModelAccounts: (defaults) => request("/api/project/model-accounts", { method: "POST", body: { defaults } }),
   setupConfirm: (body) => request("/api/skills/setup/confirm", { method: "POST", body }),
   // Multi-user setup (docs/operations/multi-user-setup.md): resource, remove, location,
   // host, propose, verify, request-access, draft.
@@ -962,6 +989,8 @@ export const api = {
   deleteLink: (id) => request(`/api/links/${id}`, { method: "DELETE" }),
   addMedia: (body) => request("/api/media", { method: "POST", body }),
   uploadMedia: (body) => request("/api/media/upload", { method: "POST", body }),
+  // An image of the project, not of a unit (D-0062; Go only): {filename, data, caption?}.
+  uploadProjectMedia: (body) => request("/api/media/project/upload", { method: "POST", body }),
   deleteMedia: (id) => request(`/api/media/${id}`, { method: "DELETE" }),
   updateMedia: (id, body) => request(`/api/media/${id}`, { method: "PATCH", body }),
   openExternal: (body) => request("/api/open", { method: "POST", body }),
@@ -1043,6 +1072,11 @@ export const api = {
   // Experimental agent messages (agent-messages.js; docs/development/agent-messaging.md).
   agentMessages: (unit = "") => request(`/api/agent-messages${unit ? `?unit=${encodeURIComponent(unit)}` : ""}`),
   sendAgentMessage: (body) => request("/api/agent-messages", { method: "POST", body }),
+  // Conversations with agents ARK did not start (agent-conversation.js; routes_agentconv.go).
+  agentConversations: () => request("/api/agent-conversations", { noCache: true }),
+  agentConversationThread: (target, { before = 0, known = "", seen = false, limit = 0 } = {}) => request(
+    `/api/agent-conversations/thread${qs({ target, before: before || undefined, known: known || undefined,
+      seen: seen ? 1 : undefined, limit: limit || undefined })}`, { noCache: true }),
   createAgentToken: (body) => request("/api/personal/agent-tokens", { method: "POST", body }),
   // Home starter-prompt token: mode copy | new | peek | cleanup (org/starter_tokens.go).
   starterToken: (body) => request("/api/personal/agent-tokens", { method: "POST", body: { purpose: "starter", ...body } }),
@@ -1227,8 +1261,16 @@ export const api = {
   // Interactive HTML preview: a folder-scoped, expiring token (renewed while open).
   workspacePreviewToken: (path) => request(`/api/workspace/preview-token${qs({ path })}`),
   workspacePreviewRenew: (token) => request(`/api/workspace/preview-token${qs({ renew: token })}`),
+  // The same for an HTML attachment (the attachment alone when it is an upload).
+  mediaPreviewToken: (id) => request(`/api/media/${encodeURIComponent(id)}/preview-token`),
   // Search › Replace: preview (apply false) or apply the previewed files.
   workspaceReplace: (body) => request("/api/workspace/replace", { method: "POST", body }),
+  // Interactive terminals (terminal-panel.js, routes_shells.go).
+  shellList: () => request("/api/workspace/terminals/shells", { noCache: true }),
+  shellCreate: (body) => request("/api/workspace/terminals/shells", { method: "POST", body, write: false }),
+  shellTicket: (id) => request(`/api/workspace/terminals/shells/${encodeURIComponent(id)}/ticket`, { method: "POST", body: {}, write: false }),
+  shellRename: (id, title) => request(`/api/workspace/terminals/shells/${encodeURIComponent(id)}/rename`, { method: "POST", body: { title }, write: false }),
+  shellKill: (id) => request(`/api/workspace/terminals/shells/${encodeURIComponent(id)}/kill`, { method: "POST", body: {}, write: false }),
   workspaceTerminals: () => request("/api/workspace/terminals"),
   workspaceTerminal: (id, offset = 0, limit = 300) => request(
     `/api/workspace/terminals/${encodeURIComponent(id)}${qs({ offset, limit })}`),

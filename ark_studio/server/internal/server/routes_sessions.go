@@ -93,6 +93,20 @@ func (a *App) configureSessions() {
 	m.GuessType = func(name string) string { t, _ := guessMime(name); return t }
 	m.OnChange = a.onSessionChange
 	m.ReferencedFiles = a.referencedFiles
+	m.TurnHooks = a.sessionTurnHooks
+}
+
+// sessionTurnHooks are the hooks of a turn ARK starts on its own (the next
+// queued message): the session's project and owner, as when the owner
+// continues it.
+func (a *App) sessionTurnHooks(s *sessions.Session) *sessions.Hooks {
+	ctx := context.Background()
+	user, _ := a.Sessions.Owner(s)
+	p, err := (&reqCtx{app: a, ctx: ctx}).projectByID(a.Sessions.ProjectID(s))
+	if err != nil || p == nil {
+		return (&reqCtx{app: a, ctx: ctx, user: user}).sessionHooks()
+	}
+	return a.inboxSessionCtx(ctx, p, user, "").sessionHooks()
 }
 
 // onSessionChange is App._on_session_change: keep the redacted mirror in step.
@@ -157,7 +171,7 @@ func (c *reqCtx) assistantKeyFor(actor string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if c.app.Auth != nil {
+	if c.app.Auth() != nil {
 		if src, ok := resolved.Value("sources").(*pyjson.Object); ok && pyjson.Str(src.Value("api_key")) == "global" {
 			return "", nil
 		}
@@ -419,6 +433,11 @@ func (c *reqCtx) sessionHooks() *sessions.Hooks {
 		},
 		AgentConfig:  func(actor string) (*pyjson.Object, error) { return c.agentConfigFor(actor) },
 		AssistantKey: func(actor string) (string, error) { return c.assistantKeyFor(actor) },
+		// Model accounts (routes_modelaccounts.go, D-0064).
+		ModelAccount:        c.modelAccountLaunch,
+		ModelAccountDefault: c.modelAccountDefault,
+		ModelAccountOptions: c.modelAccountOptions,
+		OnModelAccountUse:   c.modelAccountUsed,
 		LinuxAccount: func(actor string) (string, error) {
 			// Fails closed (session_isolation.go): a lookup error refuses
 			// the launch instead of running as the server account.
@@ -460,7 +479,7 @@ func (c *reqCtx) guardSessionAccess(id, level string) error {
 	if p == nil || current == nil || p.ID() != current.ID() {
 		return errNotAccessible
 	}
-	if c.app.Auth != nil {
+	if c.app.Auth() != nil {
 		if err := c.checkProjectAccess(p, level); err != nil {
 			return err
 		}
@@ -666,17 +685,28 @@ func (c *reqCtx) sessionsPost(path string, body *pyjson.Object, actor string) (b
 		if p.ID() == demoID {
 			return true, apiErr(403, "Coding agents are disabled in the demo project. Chat and Assistant are still available.", "DEMO_AGENTS_DISABLED")
 		}
-		if strOrEmpty(body.Value("access_mode")) == "full_access" && c.app.Blackbox != nil {
-			func() {
-				defer func() { _ = recover() }()
-				_, _ = c.app.Blackbox.Snapshot(c.ctx, bbProject{c.app, p}, "pre-agent", false)
-			}()
-		}
-		s, err := m.Start(h, body, c.hostBaseURL(), c.actor())
+		// One session per launch request, child sessions of agents
+		// (routes_sessionlaunch.go).
+		out, err := c.startSessionOnce(c.launchOnceKey(p, body), func() (string, *pyjson.Object, error) {
+			if err := c.childLaunch(p, body); err != nil {
+				return "", nil, err
+			}
+			if strOrEmpty(body.Value("access_mode")) == "full_access" && c.app.Blackbox != nil {
+				func() {
+					defer func() { _ = recover() }()
+					_, _ = c.app.Blackbox.Snapshot(c.ctx, bbProject{c.app, p}, "pre-agent", false)
+				}()
+			}
+			s, err := m.Start(h, body, c.hostBaseURL(), c.actor())
+			if err != nil {
+				return "", nil, err
+			}
+			return s.ID, pyjson.NewObject("session", m.Public(s, true)), nil
+		})
 		if err != nil {
 			return true, err
 		}
-		c.ok(pyjson.NewObject("session", m.Public(s, true)))
+		c.ok(out)
 		return true, nil
 	}
 	write := func(id string) error { return c.guardSessionAccess(id, "write") }

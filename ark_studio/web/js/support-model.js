@@ -47,6 +47,25 @@ export function sessionUnit(session, byUid) {
   return null;
 }
 
+/**
+ * The setup host id "Rename this device" names, for a host of the support
+ * reply or a device of the Resources graph: "setup_host_id" (the server
+ * ties the ARK server to its machine id), else a setup device id; "" for
+ * another person's personal device and for devices setup does not know.
+ */
+export function renameHostId(device) {
+  if (!device) return "";
+  if (device.scope === "personal" && device.mine !== true) return "";
+  const id = device.setup_host_id || device.setupHostId || device.device_id || device.deviceId || "";
+  return String(id);
+}
+
+function hostIds(support) {
+  const out = new Map();
+  for (const host of support?.hosts || []) out.set(String(host.id), renameHostId(host));
+  return out;
+}
+
 function hostLabels(support) {
   const out = new Map();
   for (const host of support?.hosts || []) out.set(String(host.id), String(host.label || host.id));
@@ -64,6 +83,7 @@ function hostLabels(support) {
 export function agentRows(support, { units = [], legacy = [] } = {}) {
   const byUid = unitIndex(units);
   const hosts = hostLabels(support);
+  const hostIdOf = hostIds(support);
   const sessions = (support?.agents?.sessions || []).map((s) => {
     // Token agents the server tied to this session (its own token or an
     // X-ARK-Session header): the same agent, so one row with their writes.
@@ -78,8 +98,11 @@ export function agentRows(support, { units = [], legacy = [] } = {}) {
     const at = s.last_activity_at || s.created_at || "";
     return {
       key: `session:${s.id}`, kind: "session", id: String(s.id), title: String(s.title || s.id),
+      // "Person/SessionShortName" (agent_labels.go); the id goes beside it.
+      label: String(s.agent_label || s.title || s.id), session: String(s.id), agent_session: "",
       provider: String(s.platform_label || s.platform || ""), model: String(s.model || ""),
       state: sessionState(s, unit?.status), unit, host: hosts.get(String(s.device || "ark")) || "",
+      hostId: hostIdOf.get(String(s.device || "ark")) || "",
       at: lastWrite > String(at) ? lastWrite : at, children: Number(s.children || 0),
       writes: linked.reduce((n, a) => n + Number(a.writes || 0), 0), viaToken: linked.length > 0,
       busy: s.busy ? { subagents: Number(s.busy.subagents || 0), background: Number(s.busy.background || 0) } : null,
@@ -89,21 +112,37 @@ export function agentRows(support, { units = [], legacy = [] } = {}) {
   const external = (support?.agents?.external || []).map((a) => {
     const live = a.live || null;
     const uid = live?.unit_uid || a.unit_uid || "";
+    const lastAt = String(a.last_at || live?.at || "");
+    const lastSeen = String(a.last_seen || "");
     return {
       key: `agent:${a.actor}`, kind: "external", id: String(a.actor), title: String(a.label || a.actor),
-      provider: "", model: "", state: live ? (live.kind === "working" ? "working" : "active") : "recent",
+      label: String(a.label || a.actor), session: String(a.session || live?.session || ""),
+      agent_session: String(a.agent_session || live?.agent_session || ""),
+      provider: "", model: "", state: externalState(a),
       unit: uid ? { uid: String(uid), title: String((live?.unit_uid ? live.unit_title : a.unit_title) || byUid.get(String(uid))?.title || "") } : null,
-      host: "", at: a.last_at || live?.at || "", writes: Number(a.writes || 0), note: String(live?.note || ""),
+      host: String(a.host_name || ""), at: lastSeen > lastAt ? lastSeen : lastAt, writes: Number(a.writes || 0), note: String(live?.note || ""),
+      online: Boolean(live) || a.online === true, lastSeen, target: String(a.target || ""),
       // Not tied to a session for certain; the server's guess is only named.
       likely: a.likely_session?.id ? { id: String(a.likely_session.id), title: String(a.likely_session.title || a.likely_session.id) } : null,
     };
-  }).sort((a, b) => String(b.at).localeCompare(String(a.at)));
+  }).sort((a, b) => (Number(b.online) - Number(a.online)) || String(b.at).localeCompare(String(a.at)));
   const names = new Set([...sessions, ...external].flatMap((r) => [norm(r.title), norm(r.id.replace(/^agent:/, ""))]));
   const nodes = (legacy || []).filter((u) => u && !names.has(norm(u.title))).map((u) => ({
     key: `node:${u.uid}`, kind: "node", id: String(u.uid), title: String(u.title || u.uid).split("·")[0].trim(),
     provider: "", model: "", state: "node", unit: null, host: "", at: u.updated_at || "",
   }));
   return [...sessions, ...external, ...nodes];
+}
+
+/**
+ * Display state of an external agent: working or active (live presence on
+ * a node), online (called the agent API within the last minutes or waits
+ * for updates now), recent (wrote in the window) or away (only seen).
+ */
+export function externalState(agent = {}) {
+  if (agent.live) return agent.live.kind === "working" ? "working" : "active";
+  if (agent.online === true) return "online";
+  return Number(agent.writes || 0) > 0 ? "recent" : "away";
 }
 
 /**
@@ -117,7 +156,7 @@ export function hostRows(support, { legacy = [] } = {}) {
     state: String(x.state || "unknown"), lastSeen: x.last_seen || "", sessions: Number(x.sessions_running || 0),
     gpu: x.gpu && Number.isFinite(Number(x.gpu.total)) ? { total: Number(x.gpu.total || 0), free: Number(x.gpu.free || 0) } : null,
     jobs: x.jobs ? { running: Number(x.jobs.running || 0), queued: Number(x.jobs.queued || 0) } : null,
-    probedAt: x.probed_at || "", current: x.current === true, deviceId: String(x.device_id || ""),
+    probedAt: x.probed_at || "", current: x.current === true, deviceId: String(x.device_id || ""), hostId: renameHostId(x),
     pathsMissing: x.paths_missing == null ? null : Number(x.paths_missing), mine: x.mine === true, unit: null,
   }));
   const byName = new Map();

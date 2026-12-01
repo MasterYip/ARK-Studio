@@ -138,7 +138,7 @@ func (c *reqCtx) sendProjectArchive(p *project.Project, name string) error {
 // the browser; otherwise only the requester's own thread: members, agent
 // tokens (even an admin's), task-agent sessions and paired devices.
 func (c *reqCtx) archiveChatUser(p *project.Project) (*string, error) {
-	if c.app.Auth == nil {
+	if c.app.Auth() == nil {
 		return nil, nil
 	}
 	who := c.actor()

@@ -63,25 +63,42 @@ func presenceColorKey(actor string) string {
 	return actor
 }
 
-// taskPresenceActor is a task agent's identity and label.
-func taskPresenceActor(s *sessions.Session) (string, string) {
-	label := strOr(s.Meta.Value("agent"))
-	if label == "" {
-		label = "task"
+// taskPresenceActor is a task agent's identity and label: the session's
+// person and short name (agent_labels.go).
+func (c *reqCtx) taskPresenceActor(s *sessions.Session) (string, string, presence.Who) {
+	b := c.sessionBriefOf(s.ID, true)
+	person := b.owner
+	if person == "" {
+		person = strOr(c.app.Sessions.MetaValue(s, "agent"))
 	}
-	return "task:" + s.ID, label
+	if person == "" {
+		person = "task"
+	}
+	return "task:" + s.ID, person + "/" + sessionShortName(b.title, s.ID), presence.Who{Agent: "task:" + s.ID, Person: person, Session: s.ID}
 }
 
-// presenceActor is the request's agent identity and label ("" for people).
-func (c *reqCtx) presenceActor() (string, string) {
+// presenceTouch is the request's agent as a presence touch (Actor "" for
+// people): one identity, label and colour per agent session.
+func (c *reqCtx) presenceTouch(projectID string) presence.Touch {
 	if c.task != nil {
-		return taskPresenceActor(c.task)
+		actor, label, who := c.taskPresenceActor(c.task)
+		return presence.Touch{Actor: actor, Label: label, ColorKey: actor, Who: who}
 	}
 	actor := c.writeActor()
 	if !strings.HasPrefix(actor, "agent:") {
-		return "", ""
+		return presence.Touch{}
 	}
-	return actor, agentLabel(actor)
+	return c.agentTouch(projectID, actor, c.agentSelf())
+}
+
+// agentTouch is the presence touch of actor writing as w.
+func (c *reqCtx) agentTouch(projectID, actor string, w store.Writer) presence.Touch {
+	who := c.whoOf(projectID, actor, w, false)
+	color := presenceColorKey(actor)
+	if who.distinct(actor) {
+		color = who.Key // two sessions of one person: two colours
+	}
+	return presence.Touch{Actor: who.Key, Label: who.Label, ColorKey: color, Who: who.presenceWho(actor)}
 }
 
 // presenceAction is the short action of an activity row.
@@ -118,8 +135,9 @@ func (c *reqCtx) observeActivity(ev store.ActivityEvent) {
 	if c.app.Presence == nil || ev.Unit == 0 || !strings.HasPrefix(ev.Actor, "agent:") {
 		return
 	}
-	c.app.Presence.Record(p.ID(), presence.Touch{Actor: ev.Actor, Label: agentLabel(ev.Actor), ColorKey: presenceColorKey(ev.Actor), Unit: ev.Unit,
-		UID: ev.UID, Title: ev.Title, Action: presenceAction(ev)})
+	t := c.agentTouch(p.ID(), ev.Actor, c.agentSelf())
+	t.Unit, t.UID, t.Title, t.Action = ev.Unit, ev.UID, ev.Title, presenceAction(ev)
+	c.app.Presence.Record(p.ID(), t)
 }
 
 // presenceRead notes an agent's read of one unit.
@@ -127,17 +145,19 @@ func (c *reqCtx) presenceRead(p *project.Project, unit *pyjson.Object, task *ses
 	if c.app.Presence == nil || unit == nil || c.r.Method != "GET" {
 		return
 	}
-	actor, label := c.presenceActor()
+	t := c.presenceTouch(p.ID())
 	if task != nil {
-		actor, label = taskPresenceActor(task)
+		actor, label, who := c.taskPresenceActor(task)
+		t = presence.Touch{Actor: actor, Label: label, ColorKey: actor, Who: who}
 	}
-	if actor == "" {
+	if t.Actor == "" {
 		return
 	}
-	id, _ := unit.Value("id").(int64)
-	uid, _ := unit.Value("uid").(string)
-	title, _ := unit.Value("title").(string)
-	c.app.Presence.Record(p.ID(), presence.Touch{Actor: actor, Label: label, ColorKey: presenceColorKey(actor), Unit: id, UID: uid, Title: title, Action: "read"})
+	t.Unit, _ = unit.Value("id").(int64)
+	t.UID, _ = unit.Value("uid").(string)
+	t.Title, _ = unit.Value("title").(string)
+	t.Action = "read"
+	c.app.Presence.Record(p.ID(), t)
 }
 
 // presencePayload is the project's presence as GET /api/presence and the
@@ -145,10 +165,23 @@ func (c *reqCtx) presenceRead(p *project.Project, unit *pyjson.Object, task *ses
 func (c *reqCtx) presencePayload(projectID string) *pyjson.Object {
 	entries, _ := c.app.Presence.Snapshot(projectID)
 	items := make([]any, 0, len(entries))
+	c.sessBriefs = nil // titles as they are now (a stream sends many payloads)
 	for _, e := range entries {
+		if e.Who.Session != "" || e.Who.AgentSession != "" {
+			// Session titles as this viewer may see them, renamed or not.
+			if strings.HasPrefix(e.Actor, "task:") {
+				e.Label = e.Who.Person + "/" + sessionShortName(c.sessionBriefOf(e.Who.Session, true).title, e.Who.Session)
+			} else {
+				e.Label = c.agentWho(projectID, e.Who.Agent, store.Writer{Session: e.Who.Session, AgentSession: e.Who.AgentSession, Host: e.Who.Host}).Label
+			}
+		}
 		item := pyjson.NewObject("actor", e.Actor, "label", e.Label, "color_actor", e.ColorKey, "color_key", e.ColorKey, "kind", e.Kind, "state", e.State,
 			"unit", e.Unit, "uid", e.UID, "title", e.Title, "action", e.Action, "note", e.Note,
 			"at", clock.Format(e.At), "expires_at", clock.Format(e.Expires))
+		// Who is behind the agent (agent_labels.go): names can repeat, so
+		// the session ids travel with the label.
+		item.Set("agent", orNone(e.Who.Agent)).Set("person", orNone(e.Who.Person)).
+			Set("session", orNone(e.Who.Session)).Set("agent_session", orNone(e.Who.AgentSession))
 		items = append(items, item)
 	}
 	return pyjson.NewObject("project", projectID, "entries", items, "now", clock.Format(c.app.Presence.Now()),
@@ -189,11 +222,11 @@ func (c *reqCtx) presenceAnnounce(body *pyjson.Object) error {
 	if ref == "" && state == presence.StateWorking {
 		return apiErr(400, "unit is required", "PRESENCE_UNIT")
 	}
-	actor, label := c.presenceActor()
-	if actor == "" {
-		actor, label = "agent:api", "agent"
+	t := c.presenceTouch(p.ID())
+	if t.Actor == "" {
+		t = presence.Touch{Actor: "agent:api", Label: "agent", ColorKey: "agent:api"}
 	}
-	t := presence.Touch{Actor: actor, Label: label, ColorKey: presenceColorKey(actor), Note: pytext.Strip(strOrEmptyAny(body.Value("note")))}
+	t.Note = pytext.Strip(strOrEmptyAny(body.Value("note")))
 	if ref != "" {
 		id, uid, title, err := p.Store.UnitBrief(c.ctx, ref)
 		if err != nil {

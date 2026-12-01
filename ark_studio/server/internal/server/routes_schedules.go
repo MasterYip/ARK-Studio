@@ -523,8 +523,8 @@ func (a *App) scheduleTick(ctx context.Context, recover bool) {
 				continue
 			}
 			if p == nil {
-				if p = a.nudgeProject(ctx, row.Str("id")); p == nil {
-					break
+				if p = a.nudgeProject(ctx, row.Str("id")); p == nil || p.Store.Archived() {
+					break // archived projects run nothing (routes_projectarchive.go)
 				}
 				// Without a project key the due tasks wait (GET lists them
 				// as blocked) and run once the key is set.

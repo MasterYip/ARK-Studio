@@ -266,7 +266,11 @@ func (b *transcriptBuilder) codexItemEvent(item *pyjson.Object, completed bool, 
 			out = ""
 		}
 		cmd := codexCommand(strOr(item.Value("command")))
+		if status == "running" {
+			b.codexBackground(id) // an earlier command still running is a background terminal
+		}
 		b.codexTool(id, "command", pyjson.NewObject("command", cmd), out, status, at)
+		b.codexCommandState(id, status, at)
 	case "file_change", "patch_apply":
 		files, summary := codexChanges(item)
 		b.codexTool(id, "file_change", pyjson.NewObject("files", files), summary, status, at)
@@ -288,6 +292,10 @@ func (b *transcriptBuilder) codexItemEvent(item *pyjson.Object, completed bool, 
 	case "todo_list", "plan":
 		items, text := codexTodo(item)
 		b.codexTool(id, "update_plan", pyjson.NewObject("todos", items), text, "ok", at)
+	case "collab_tool_call":
+		b.codexCollab(id, item, status, at)
+	case "subagent_activity":
+		b.codexSubagentActivity(item, at)
 	case "error":
 		b.codexWarning(strOr(item.Value("message")), at)
 	default:
@@ -304,6 +312,234 @@ func (b *transcriptBuilder) codexItemEvent(item *pyjson.Object, completed bool, 
 		}
 		b.codexTool(id, itype, safeJSON(fields), nil, status, at)
 	}
+}
+
+// Codex background terminals (unified exec).  A command Codex left running
+// while it went on (the item started and the next one started before it
+// completed) is a background task: its tool item gets a `task` {type:
+// "command", background: true} that the session panel lists under
+// background tasks.  It completes with its item; one still open when the
+// turn ends was ended with the turn (Codex stops its terminals then).
+func (b *transcriptBuilder) codexBackground(newID string) {
+	for _, open := range b.codexOpen {
+		if open == newID {
+			continue
+		}
+		tool := b.tools["codex-"+open]
+		if tool == nil || tool.Value("status") != "running" {
+			continue
+		}
+		if task, _ := tool.Value("task").(*pyjson.Object); task != nil {
+			continue
+		}
+		cmd := ""
+		if in, ok := tool.Value("input").(*pyjson.Object); ok {
+			cmd = strOr(in.Value("command"))
+		}
+		tool.Set("task", pyjson.NewObject("id", "codex-"+open, "type", "command", "background", true, "status", "running",
+			"description", truncate(firstLineOf(cmd), maxTaskText), "started_at", tool.Value("at")))
+	}
+}
+
+func firstLineOf(s string) string {
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		return s[:i]
+	}
+	return s
+}
+
+// codexCommandState keeps the open-command list and closes the task of a
+// background command that completed.
+func (b *transcriptBuilder) codexCommandState(id, status string, at any) {
+	if status == "running" {
+		for _, open := range b.codexOpen {
+			if open == id {
+				return
+			}
+		}
+		b.codexOpen = append(b.codexOpen, id)
+		return
+	}
+	for i, open := range b.codexOpen {
+		if open == id {
+			b.codexOpen = append(b.codexOpen[:i:i], b.codexOpen[i+1:]...)
+			break
+		}
+	}
+	if tool := b.tools["codex-"+id]; tool != nil {
+		if task, _ := tool.Value("task").(*pyjson.Object); task != nil && pyjson.Truthy(task.Value("background")) {
+			st := "completed"
+			if status == "error" {
+				st = "failed"
+			}
+			task.Set("status", st).Set("ended_at", at)
+			if out := lastLine(strOr(tool.Value("output")), maxTaskText); out != "" {
+				task.Set("summary", out)
+			}
+		}
+	}
+}
+
+// codexTurnEnded: `codex exec` ends its background terminals with the
+// turn (the app server keeps them until it ends: "session.ended").
+func (b *transcriptBuilder) codexTurnEnded(at any, reason string) {
+	for _, open := range b.codexOpen {
+		tool := b.tools["codex-"+open]
+		if tool == nil {
+			continue
+		}
+		if task, _ := tool.Value("task").(*pyjson.Object); task != nil && task.Value("status") == "running" {
+			task.Set("status", "stopped").Set("ended_at", at).Set("reason", reason)
+		}
+	}
+	b.codexOpen = nil
+}
+
+// codexSettle: the Codex process is gone (the session stopped, a new
+// `codex exec` or app server started its thread, or the app server ended),
+// and with it every sub-agent and background terminal it ran.  Tasks still
+// shown running are stopped.
+func (b *transcriptBuilder) codexSettle(at any) {
+	b.codexTurnEnded(at, "the Codex process ended")
+	b.codexStopAgents(at, true)
+}
+
+// codexStopAgents stops the Codex sub-agents still shown running (and with
+// `terminals` the background terminals): their turn or process ended without
+// their end.  Such a sub-agent is marked `turn_stopped`: an item of its
+// thread that comes later (app server, codexAgentActive) shows it running.
+func (b *transcriptBuilder) codexStopAgents(at any, terminals bool) {
+	for _, it := range b.items {
+		if it.Value("type") != "tool" {
+			continue
+		}
+		task, _ := it.Value("task").(*pyjson.Object)
+		if task == nil || task.Value("status") != "running" {
+			continue
+		}
+		switch {
+		case task.Value("subagent_type") == "Codex sub-agent":
+			task.Set("status", "stopped").Set("reason", "interrupted").Set("turn_stopped", true)
+		case terminals && pyjson.Truthy(task.Value("background")):
+			task.Set("status", "stopped").Set("reason", "the turn ended")
+		default:
+			continue
+		}
+		if at != nil && !task.Has("ended_at") {
+			task.Set("ended_at", at)
+		}
+	}
+}
+
+// codexAgentActive: an item of a sub-agent's thread (app server, marked
+// with its spawn call) after its parent's turn ended: it still works.
+func (b *transcriptBuilder) codexAgentActive(call string) {
+	tool := b.tools[call]
+	if tool == nil {
+		return
+	}
+	if task, _ := tool.Value("task").(*pyjson.Object); task != nil && task.Value("status") == "stopped" && pyjson.Truthy(task.Value("turn_stopped")) {
+		task.Set("status", "running").Delete("reason")
+		task.Delete("ended_at")
+		task.Delete("turn_stopped")
+	}
+}
+
+// codexCollab shows a multi-agent call (spawn_agent, send_input, wait,
+// close_agent).  Codex 0.172 does not stream these in exec mode; ARK writes
+// a spawn_agent item per sub-agent from the rollout files when the turn ends
+// (codex_rollout.go), and newer streams use the same item type.  A spawned
+// sub-agent's state (agent_status, or agents_states of its thread) goes on
+// the item's `task`, which the session panel lists under sub-agents.
+func (b *transcriptBuilder) codexCollab(id string, item *pyjson.Object, status string, at any) {
+	tool := pytext.Lower(strOr(item.Value("tool")))
+	var receivers []string
+	if list, ok := item.Value("receiver_thread_ids").([]any); ok {
+		for _, r := range list {
+			if s := strOr(r); s != "" {
+				receivers = append(receivers, s)
+			}
+		}
+	}
+	agentState := func(thread string) (string, string) {
+		st := strOr(item.Value("agent_status"))
+		msg := strOr(item.Value("last_message"))
+		if states, ok := item.Value("agents_states").(*pyjson.Object); ok && thread != "" {
+			if one, ok := states.Value(thread).(*pyjson.Object); ok {
+				st, msg = strOr(one.Value("status")), strOr(or(one.Value("message"), msg))
+			}
+		}
+		switch pytext.Lower(st) {
+		case "pending_init", "running", "in_progress", "started":
+			st = "running"
+		case "completed", "complete", "done", "shutdown":
+			st = "completed"
+		case "interrupted", "stopped", "cancelled", "canceled", "aborted", "not_found":
+			st = "stopped"
+		case "errored", "error", "failed":
+			st = "failed"
+		}
+		return st, msg
+	}
+	if tool != "spawn_agent" {
+		// A follow-up call updates the agents it names.
+		for _, thread := range receivers {
+			if task := b.tasks[thread]; task != nil {
+				if st, msg := agentState(thread); st != "" {
+					task.Set("status", st)
+					if msg != "" {
+						task.Set("summary", codexSummary(msg))
+					}
+				}
+			}
+		}
+		name := "codex." + tool
+		if tool == "" {
+			name = "codex.collab"
+		}
+		b.codexTool(id, name, pyjson.NewObject("receivers", strList(receivers), "prompt", truncate(strOr(item.Value("prompt")), maxToolInputString)),
+			nil, status, at)
+		return
+	}
+	desc := firstString(item, "description", "agent_nickname", "agent_path", "prompt")
+	desc = strings.TrimPrefix(desc, "/root/")
+	input := pyjson.NewObject("description", truncate(desc, maxTaskText), "subagent_type", "Codex sub-agent",
+		"model", strOr(item.Value("model")))
+	if p := strOr(item.Value("prompt")); p != "" {
+		input.Set("prompt", truncate(p, maxToolInputString))
+	}
+	b.codexTool(id, "spawn_agent", input, nil, status, at)
+	call := b.tools["codex-"+id]
+	if call == nil || len(receivers) == 0 {
+		return
+	}
+	thread := receivers[0]
+	st, msg := agentState(thread)
+	if st == "" {
+		st = "running"
+	}
+	reason := strOr(item.Value("agent_status_reason"))
+	if _, fromARK := item.Get("agent_status_reason"); fromARK && st == "running" && !pyjson.Truthy(item.Value("live")) {
+		// Written by ARK after the turn ended (codex_rollout.go): the
+		// sub-agent was stopped with the turn.
+		st, reason = "stopped", "interrupted"
+	}
+	task := pyjson.NewObject("id", thread, "type", "agent", "status", st, "description", truncate(desc, maxTaskText),
+		"subagent_type", "Codex sub-agent", "started_at", or(item.Value("started_at"), at))
+	if v := strOr(item.Value("ended_at")); v != "" && st != "running" {
+		task.Set("ended_at", v)
+	}
+	if reason != "" {
+		task.Set("reason", reason)
+	}
+	if msg != "" {
+		task.Set("summary", codexSummary(msg))
+	}
+	call.Set("task", task)
+	if b.tasks == nil {
+		b.tasks = map[string]*pyjson.Object{}
+	}
+	b.tasks[thread] = task
 }
 
 // codexEventLine handles one Codex JSON event; false when the line is not one.
@@ -327,14 +563,35 @@ func (b *transcriptBuilder) codexEventLine(line string, at any) bool {
 	}
 	etype := pytext.Lower(strOr(obj.Value("type")))
 	switch etype {
-	case "thread.started", "turn.started":
+	case "thread.started":
+		b.codexSettle(at) // a new Codex process: the last one's work ended with it
+		return true
+	case "turn.started":
+		return true
+	case "token_count": // rate limits (model accounts read them; codex_app_events.go)
+		return true
+	case "turn.interrupted":
+		b.codexStopAgents(at, false) // app server: sub-agents end with the turn unless they report more
+		return true
+	case "session.ended": // the app server ended: its sub-agents and background terminals with it
+		b.codexSettle(at)
 		return true
 	case "turn.completed":
+		if !pyjson.Truthy(obj.Value("app")) {
+			b.codexTurnEnded(at, "the turn ended")
+		} else {
+			b.codexStopAgents(at, false)
+		}
 		if n := usageNumbers(obj); n.Len() > 0 {
 			b.handleEvents([]*pyjson.Object{usageEvent(n)}, at, "stdout")
 		}
 		return true
 	case "turn.failed":
+		if !pyjson.Truthy(obj.Value("app")) {
+			b.codexTurnEnded(at, "the turn ended")
+		} else {
+			b.codexStopAgents(at, false)
+		}
 		msg := ""
 		if e, ok := obj.Value("error").(*pyjson.Object); ok {
 			msg = strOr(e.Value("message"))
@@ -345,6 +602,10 @@ func (b *transcriptBuilder) codexEventLine(line string, at any) bool {
 		b.addError(msg, at, "stdout")
 		return true
 	case "item.started", "item.updated", "item.completed":
+		if b.agent == "" && pyjson.Truthy(obj.Value("parent_tool_use_id")) {
+			b.codexAgentActive(strOr(obj.Value("parent_tool_use_id")))
+			return true // a sub-agent's item: shown in its own tab (codex_app.go)
+		}
 		if item, ok := obj.Value("item").(*pyjson.Object); ok {
 			b.codexItemEvent(item, etype == "item.completed", at)
 		}
@@ -354,7 +615,7 @@ func (b *transcriptBuilder) codexEventLine(line string, at any) bool {
 			return false
 		}
 		msg := strOr(obj.Value("message"))
-		if strings.Contains(strings.ToLower(msg), "reconnecting") {
+		if pyjson.Truthy(obj.Value("will_retry")) || strings.Contains(strings.ToLower(msg), "reconnecting") {
 			b.codexWarning(msg, at)
 		} else {
 			b.addError(msg, at, "stdout")
@@ -362,4 +623,33 @@ func (b *transcriptBuilder) codexEventLine(line string, at any) bool {
 		return true
 	}
 	return false
+}
+
+// codexSubagentActivity follows a sub-agent of the app server
+// (codex_app_events.go): its start, when no spawn call listed it, and its
+// end.
+func (b *transcriptBuilder) codexSubagentActivity(item *pyjson.Object, at any) {
+	thread := strOr(item.Value("thread"))
+	if thread == "" {
+		return
+	}
+	task := b.tasks[thread]
+	kind := pytext.Lower(strOr(item.Value("kind")))
+	if task == nil {
+		if kind != "started" {
+			return
+		}
+		label := strings.TrimPrefix(strOr(item.Value("agent_path")), "/root/")
+		b.codexCollab("agent-"+thread, pyjson.NewObject("tool", "spawn_agent", "receiver_thread_ids", []any{thread},
+			"description", label, "model", strOr(item.Value("model")), "agent_status", "running"), "ok", at)
+		return
+	}
+	switch kind {
+	case "completed":
+		task.Set("status", "completed").Set("ended_at", at)
+		task.Delete("reason")
+		task.Delete("turn_stopped")
+	case "interrupted":
+		task.Set("status", "stopped").Set("ended_at", at)
+	}
 }

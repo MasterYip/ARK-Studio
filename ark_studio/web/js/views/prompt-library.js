@@ -8,7 +8,7 @@ import { icon } from "../icons.js";
 import { openModal, confirmDialog, toast } from "../components.js";
 import { promptLang } from "../starter-prompts.js";
 import {
-  libraryEntries, entryTitle, entryDesc, isPinned, togglePin, movePin, effectivePins, MAX_PINS,
+  libraryEntries, entryTitle, entryDesc, entryWhen, isPinned, togglePin, movePin, effectivePins, MAX_PINS,
   exportPrompts, parseImport, unknownPlaceholders,
 } from "../prompt-library-model.js";
 
@@ -53,7 +53,7 @@ export function openPromptLibrary(lib) {
       h("div", { class: "plib-text" },
         h("b", null, entryTitle(entry, lang),
           entry.custom ? h("span", { class: "plib-scope" }, t(`prompts.scope.${entry.scope}`)) : null),
-        h("span", { class: "muted" }, entryDesc(entry, lang) || t("prompts.no_desc")),
+        h("span", { class: "muted" }, [entryWhen(entry, lang), entryDesc(entry, lang)].filter(Boolean).join(" · ") || t("prompts.no_desc")),
         unitInput),
       h("div", { class: "plib-actions" },
         h("button", { class: "btn sm primary", type: "button", "data-library-copy": entry.id, onclick: () => lib.copy(entry, unit()) },

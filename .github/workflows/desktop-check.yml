@@ -1,11 +1,21 @@
 # Cheap check for desktop (Tauri) changes: one Linux runner builds the
 # sidecar and runs the desktop unit tests. The full multi-platform build only
-# runs for release tags (see release.yml). Run it by hand from the Actions tab.
+# runs for release tags (see release.yml). Run it by hand from the Actions tab,
+# on the private development repository only (the public mirror skips it).
+# `jobs` picks what runs: the unit tests by default; the WebKitGTK video and
+# graph probes and the browser comparison only when asked. The graph probe and
+# the comparison are measurements and never fail the run.
 name: Desktop check
 
 on:
   workflow_dispatch:
     inputs:
+      jobs:
+        description: "What to run: tests (default), media, graph, compare or all"
+        required: false
+        default: "tests"
+        type: choice
+        options: [tests, media, graph, compare, all]
       graph_base:
         description: "Graph frame times: also measure this ref (e.g. origin/main) for comparison"
         required: false
@@ -17,6 +27,7 @@ permissions:
 jobs:
   desktop-tests:
     name: Desktop unit tests (Linux)
+    if: github.repository == 'MasterYip/ARK-Studio-Dev' && (inputs.jobs == 'tests' || inputs.jobs == 'all' || inputs.jobs == '')
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -46,6 +57,7 @@ jobs:
   # decoders the .deb recommends (tauri.conf.json bundle.linux.deb) it does.
   webkit-media:
     name: WebKitGTK video playback (Linux)
+    if: github.repository == 'MasterYip/ARK-Studio-Dev' && (inputs.jobs == 'media' || inputs.jobs == 'all')
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -80,6 +92,8 @@ jobs:
   # that is slow on Linux. Reports only; compares with `graph_base` if given.
   webkit-graph:
     name: WebKitGTK force graph frame times (Linux)
+    if: github.repository == 'MasterYip/ARK-Studio-Dev' && (inputs.jobs == 'graph' || inputs.jobs == 'all')
+    continue-on-error: true
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -109,3 +123,39 @@ jobs:
             echo "== this commit, GDK_SCALE=$scale, no compositing (Off)"
             ARK_PROBE_POLICY=never WEBKIT_DISABLE_COMPOSITING_MODE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1 probe ark_studio/web 10 90 400
           done
+
+  # The same ARK pages (seeded demo server) in WebKitGTK, with and without
+  # compositing, Firefox and Chromium, on Ubuntu 24.04 under Xvfb: no GPU, so
+  # this compares the engines' CPU paths. Reports only.
+  browser-compare:
+    name: WebKitGTK vs Firefox vs Chromium (Linux)
+    if: github.repository == 'MasterYip/ARK-Studio-Dev' && (inputs.jobs == 'compare' || inputs.jobs == 'all')
+    continue-on-error: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: ark_studio/server/go.mod
+          cache-dependency-path: ark_studio/server/go.sum
+      - name: Engines
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gir1.2-webkit2-4.1 python3-gi python3-venv xvfb fonts-noto-cjk
+          python3 -m venv --system-site-packages "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -q playwright
+          "$RUNNER_TEMP/venv/bin/python" -m playwright install --with-deps firefox chromium
+      - name: ark-server
+        working-directory: ark_studio/server
+        run: |
+          go generate ./...
+          go build -o "$RUNNER_TEMP/ark-server" ./cmd/ark-server
+      - name: Measure
+        run: |
+          for scale in 1 2; do
+            variants=plain,nobackdrop
+            [ "$scale" = 2 ] && variants=plain
+            xvfb-run -a -s "-screen 0 2600x1700x24" "$RUNNER_TEMP/venv/bin/python" scripts/dev/browser_compare_probe.py               --server "$RUNNER_TEMP/ark-server" --scale $scale --variants $variants | tee -a "$RUNNER_TEMP/compare.jsonl"
+          done
+          python3 scripts/dev/browser_compare_probe.py --summary "$RUNNER_TEMP/compare.jsonl" | tee -a "$GITHUB_STEP_SUMMARY"

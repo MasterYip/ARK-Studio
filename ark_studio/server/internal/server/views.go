@@ -55,8 +55,8 @@ func (a *App) demoSummary(username string) *pyjson.Object {
 }
 
 func (c *reqCtx) ownerBootstrapName() string {
-	if c.app.Auth != nil {
-		return c.app.Auth.Username
+	if c.app.Auth() != nil {
+		return c.app.Auth().Username
 	}
 	return org.LocalUsername
 }
@@ -68,7 +68,7 @@ func (c *reqCtx) visibleProjects() ([]any, error) {
 		return nil, err
 	}
 	out := []any{}
-	if c.app.Auth == nil {
+	if c.app.Auth() == nil {
 		hasDemo := false
 		for _, s := range summaries {
 			out = append(out, s.Copy().Set("permission", "admin").Set("role", "owner"))
@@ -119,7 +119,7 @@ func orList(v any) any {
 
 // projectPermission is App.project_permission().
 func (c *reqCtx) projectPermission() (any, error) {
-	if c.app.Auth == nil {
+	if c.app.Auth() == nil {
 		return "admin", nil
 	}
 	p, err := c.currentProject()
@@ -146,7 +146,7 @@ func (c *reqCtx) sessionPayload() (*pyjson.Object, error) {
 	if err != nil {
 		return nil, err
 	}
-	if c.app.Auth == nil {
+	if c.app.Auth() == nil {
 		return pyjson.NewObject("required", false, "authenticated", true, "local", true, "user", org.LocalUsername,
 			"role", "owner", "is_admin", true, "is_owner", true,
 			"org", pyjson.NewObject("id", c.app.Org.OrgID(c.ctx), "name", orgRow.Get("name")),
@@ -198,9 +198,9 @@ func (c *reqCtx) profilePayload() (*pyjson.Object, error) {
 	}
 	profile.Set("permissions", pyjson.NewObject("role", role,
 		"is_admin", pyjson.Truthy(session.Value("is_admin")), "is_owner", pyjson.Truthy(session.Value("is_owner")),
-		"project_permission", session.Value("project_permission"), "local", c.app.Auth == nil,
+		"project_permission", session.Value("project_permission"), "local", c.app.Auth() == nil,
 		"device", c.mobileSession != nil, "read_only", c.mobileSession != nil && c.mobileSession.Permission == "read_only",
-		"can_change_password", c.app.Auth != nil && c.mobileSession == nil))
+		"can_change_password", c.app.Auth() != nil && c.mobileSession == nil))
 	users, err := c.app.Org.UserDirectory(c.ctx)
 	if err != nil {
 		return nil, err
@@ -260,7 +260,8 @@ func (c *reqCtx) bootstrap() (*pyjson.Object, error) {
 		payload.Set("org", nil).Set("users", []any{}).Set("profile", nil)
 	}
 	payload.Set("vocabulary", staticRaw("vocabulary")).Set("palette_presets", settings.PresetsObject()).
-		Set("server", pyjson.NewObject("started_at", c.app.StartedAt, "version", "2.0", "cache_schema", clientCacheSchema))
+		Set("server", pyjson.NewObject("started_at", c.app.StartedAt, "version", "2.0", "cache_schema", clientCacheSchema,
+			"hosts", stringsToAny(c.app.linkHosts())))
 	return payload, nil
 }
 
@@ -279,7 +280,7 @@ func msSince(t time.Time) float64 {
 
 // memberNames is App.project_member_names (usernames and display names).
 func (c *reqCtx) memberNames(p *project.Project) ([]*pyjson.Object, error) {
-	if c.app.Auth == nil {
+	if c.app.Auth() == nil {
 		return []*pyjson.Object{pyjson.NewObject("username", org.LocalUsername, "display_name", org.LocalUsername)}, nil
 	}
 	return c.app.Org.ProjectMemberNames(c.ctx, p.ID())

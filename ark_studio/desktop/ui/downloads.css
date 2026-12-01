@@ -1,0 +1,40 @@
+/* ARK Studio desktop: the Downloads window. Tokens and the window frame come from desktop.css. */
+.dl-shell { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; padding: 2px 18px 14px; }
+.dl-head { display: flex; align-items: baseline; gap: 10px; }
+.dl-head h1 { margin: 0; font-size: 1.0625rem; font-weight: 650; }
+.dl-head .link { margin-left: auto; font-size: 0.8125rem; }
+.dl-head .link:disabled { color: var(--mute); opacity: .6; cursor: default; text-decoration: none; }
+.dl-list {
+  flex: 1; min-height: 0; overflow: auto; list-style: none; margin: 0; padding: 0;
+  border: 1px solid var(--line); border-radius: 8px; background: var(--surface);
+  scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--mute) 45%, transparent) transparent;
+}
+.dl-list:empty { display: none; }
+.dl-row { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-top: 1px solid var(--line); }
+.dl-row:first-child { border-top: 0; }
+.dl-main { flex: 1; min-width: 0; display: grid; gap: 4px; }
+.dl-name { font-weight: 600; font-size: 0.8125rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dl-meta, .dl-source { color: var(--mute); font-size: 0.75rem; font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dl-source { font-size: 0.6875rem; }
+.dl-row.is-err .dl-meta { color: var(--err); white-space: normal; overflow-wrap: anywhere; }
+.dl-row.is-ok .dl-meta { color: var(--ok); }
+.dl-row.is-mute .dl-name { color: var(--mute); }
+.dl-bar { position: relative; height: 4px; border-radius: 2px; overflow: hidden; background: color-mix(in srgb, var(--accent) 14%, var(--line)); }
+.dl-fill { position: absolute; inset: 0 auto 0 0; width: 0; border-radius: 2px; background: var(--accent); transition: width .25s linear; }
+.dl-bar.is-still .dl-fill { background: var(--mute); }
+.dl-bar.is-wait .dl-fill { width: 30%; animation: dl-slide 1.2s ease-in-out infinite; }
+@keyframes dl-slide { from { left: -30%; } to { left: 100%; } }
+.dl-actions { flex: none; display: flex; align-items: center; gap: 2px; }
+.dl-act {
+  height: 26px; padding: 0 8px; border: 0; border-radius: 5px; background: none; color: var(--accent);
+  font: 600 0.75rem system-ui, sans-serif; cursor: pointer; white-space: nowrap;
+}
+.dl-act:hover { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.dl-act:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.dl-act.dl-x { width: 26px; padding: 0; color: var(--mute); font-size: 1rem; font-weight: 400; }
+.dl-act.dl-x:hover { background: var(--err-bg); color: var(--err); }
+.dl-empty { margin: 0; flex: 1; display: grid; place-items: center; text-align: center; color: var(--mute); font-size: 0.8125rem; padding: 24px; border: 1px dashed var(--line); border-radius: 8px; }
+.dl-foot { display: flex; align-items: center; gap: 8px; color: var(--mute); font-size: 0.75rem; min-width: 0; }
+.dl-foot code { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); }
+.dl-foot .link { flex: none; font-size: 0.75rem; }
+#dl-error { margin: 0; }

@@ -207,11 +207,11 @@ func TestAgentInterfaceListsDocs(t *testing.T) {
 	for _, c := range caps {
 		id, _ := c.(map[string]any)["id"].(string)
 		if !strings.HasPrefix(id, "docs.") && !strings.HasPrefix(id, "watch.") && !strings.HasPrefix(id, "messages.") &&
-			!goOnlyLinkCaps[id] && !strings.HasPrefix(id, "project_move.") {
+			!goOnlyLinkCaps[id] && !strings.HasPrefix(id, "project_move.") && !strings.HasPrefix(id, "media.project_") {
 			kept = append(kept, c)
 		}
 	}
-	if len(caps)-len(kept) != 17 || ids["watch.updates"] != "/api/agent/v1/updates" {
+	if len(caps)-len(kept) != 19 || ids["watch.updates"] != "/api/agent/v1/updates" {
 		t.Fatalf("Go-only capabilities: %d, %v", len(caps)-len(kept), ids)
 	}
 	mine["capabilities"] = kept

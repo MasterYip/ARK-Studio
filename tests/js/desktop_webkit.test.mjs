@@ -11,7 +11,7 @@ test("the hardware acceleration choice has its markup and both translations", ()
   const settings = read("ui/settings.js");
   const i18n = read("ui/i18n.js");
   const zhAt = i18n.indexOf("const ZH");
-  for (const id of ["webkit-accel-row", "webkit-note", "webkit-restart"]) {
+  for (const id of ["webkit-accel-row", "webkit-note", "webkit-restart", "webkit-diagnostics", "webkit-diagnostics-status"]) {
     assert.match(page, new RegExp(`id="${id}"`), id);
     assert.match(settings, new RegExp(`"${id}"`), id);
   }
@@ -50,7 +50,7 @@ test("the watchdog's heartbeat is a declared command every page may call", () =>
   assert.match(read("src-tauri/capabilities/bundled.json"), /"allow-webview-heartbeat"/);
   const windowPerms = lib.slice(lib.indexOf("const WINDOW_PERMISSIONS"), lib.indexOf("];", lib.indexOf("const WINDOW_PERMISSIONS")));
   assert.match(windowPerms, /"allow-webview-heartbeat"/);
-  assert.match(lib, /webview_heartbeat,\s*webview_renderer,\s*\]\)/);
+  assert.match(lib, /webview_heartbeat,\s*webview_renderer,\s*webview_frames,\s*desktop_diagnostics,\s*\]\)/);
   // The software-GL check: once per origin, reported to webview_renderer.
   assert.match(shell, /CFG\.glProbe/);
   assert.match(shell, /invoke\("webview_renderer", \{ renderer: renderer, glMs: ms \}\)/);
@@ -58,6 +58,17 @@ test("the watchdog's heartbeat is a declared command every page may call", () =>
   assert.match(windowPerms, /"allow-webview-renderer"/);
   assert.match(read("src-tauri/build.rs"), /"webview_renderer"/);
   assert.match(read("src-tauri/capabilities/bundled.json"), /"allow-webview-renderer"/);
+  // Frame samples and the diagnostics text (Settings › Copy diagnostics).
+  assert.match(shell, /CFG\.frameStats/);
+  assert.match(shell, /invoke\("webview_frames"/);
+  assert.match(windowPerms, /"allow-webview-frames"/);
+  for (const cmd of ["webview_frames", "desktop_diagnostics"]) {
+    assert.match(read("src-tauri/build.rs"), new RegExp(`"${cmd}"`), cmd);
+    assert.match(lib, new RegExp(`\\b${cmd},`), cmd);
+  }
+  assert.match(read("src-tauri/capabilities/bundled.json"), /"allow-desktop-diagnostics"/);
+  assert.doesNotMatch(windowPerms, /allow-desktop-diagnostics/);
+  assert.match(read("ui/settings.js"), /invoke\("desktop_diagnostics"\)/);
 });
 
 test("the environment override and the WebKitGTK variables are documented in webkit.rs", () => {

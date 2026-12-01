@@ -12,7 +12,10 @@ export const PHONE_PREFIXES = ["/api/bootstrap", "/api/project", "/api/revision"
   "/api/assistant/extract", "/api/agent-sessions", "/api/workspace",
   "/api/mobile/session", "/api/health", "/api/changes", "/api/events",
   "/api/unit-details",
-  "/api/trash"];
+  "/api/trash",
+  "/api/needs", "/api/me/board", "/api/agent-messages", "/api/agent-conversations",
+  "/api/agent-rules", "/api/reviews", "/api/presence", "/api/prompts", "/api/search",
+  "/api/session-contexts", "/api/task-handoff", "/api/plugins/ai", "/api/worktrees", "/api/inbox"];
 
 // Read only (GET/HEAD).
 export const PHONE_GETS = ["/api/org", "/api/projects", "/api/gpu/dashboard", "/api/notifications", "/api/mobile/apps"];

@@ -9,6 +9,9 @@ import (
 	"arkstudio/go/internal/compat/pytext"
 )
 
+// CodexHome is $CODEX_HOME or ~/.codex (the server's own Codex setup).
+func CodexHome(home string) string { return codexDir(home) }
+
 // codexDir is $CODEX_HOME or ~/.codex.
 func codexDir(home string) string {
 	if dir := pytext.Strip(os.Getenv("CODEX_HOME")); dir != "" {

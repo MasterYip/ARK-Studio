@@ -12,10 +12,12 @@ import { assigneeChip, assigneeFilterSection } from "./assignee.js";
 import { renderArkImportRail } from "./import-ark.js";
 import { isArkSource, rememberInfoHubPath } from "./import-ark-model.js";
 import { displayName } from "./users.js";
+import { agentTitle, arkSessionOf, sessionIdOf, shortSessionId } from "./agent-names.js";
 import { withDesktopGroups, newProjectLocation } from "./desktop-hub.js";
 import { liveProjectPicker } from "./project-picker.js";
 import { fallbackNotice } from "./project-storage-model.js";
 import { keepView, scrollParent } from "./scroll-keep.js";
+import { singleFlight } from "./single-flight.js";
 
 const KIND_COLORS = {topic: "#3b82f6", todo: "#ef4444", event: "#a855f7", decision: "#f59e0b",
   question: "#eab308", announcement: "#14b8a6", resource: "#10b981", digest: "#64748b", note: "#94a3b8"};
@@ -62,16 +64,26 @@ export function openModal({ title, body, actions = [], wide = false, onClose = n
     for (const action of actions) {
       if (action.spacer) { foot.appendChild(h("div", { class: "spacer" })); continue; }
       if (action.hint) { foot.appendChild(h("span", { class: "hint" }, action.hint)); continue; }
+      // One run at a time (single-flight.js): the button is disabled while
+      // its action is pending, so a second click or Enter does not repeat it.
       const btn = h("button", {
         class: `btn ${action.primary ? "primary" : ""} ${action.danger ? "danger" : ""} ${action.ghost ? "ghost" : ""}`.trim(),
         disabled: action.disabled,
-        onclick: async (e) => {
+        onclick: singleFlight(async (e) => {
           if (action.onClick) {
-            const result = await action.onClick(e, close);
+            btn.disabled = true;
+            btn.setAttribute("aria-busy", "true");
+            let result;
+            try {
+              result = await action.onClick(e, close);
+            } finally {
+              btn.disabled = Boolean(action.disabled);
+              btn.removeAttribute("aria-busy");
+            }
             if (result === false) return;
           }
           if (action.close !== false) close(true);
-        },
+        }),
       }, action.label);
       action._btn = btn;
       foot.appendChild(btn);
@@ -761,7 +773,7 @@ function buildFilterRail(host, ctx, { embedded = false } = {}) {
     });
     allToggle.indeterminate = selected.length > 0 && !allSelected;
     const typeWrap = h("div", { class: "type-filter" });
-    for (const type of typeChips(typeBase, facets.types, selected, state.tab === "map")) {
+    for (const type of typeChips(typeBase, facets.types, selected)) {
       const on = selected.includes(type);
       typeWrap.appendChild(railChip(ctx, h("button", {
         class: `type-chip ${on ? "on" : ""}`.trim(),
@@ -1545,7 +1557,39 @@ export function typeLegend(units) {
       typeLabel(type), h("span", { style: { color: "var(--mute)" } }, n))));
 }
 
-export function actorLabel(actor = "") {
+/** Open an ARK session in the Sessions view. */
+export function openAgentSession(ctx, id) {
+  if (!ctx?.S || !id) return;
+  ctx.S.selectedSessionId = id;
+  ctx.S.sessionThreadMode = "thread";
+  if (ctx.navigateWorkspace) ctx.navigateWorkspace("execute", "sessions");
+  else ctx.setTaskView?.("sessions");
+}
+
+/**
+ * An agent's name with its short session id after it, muted (names can
+ * repeat).  The tooltip has the full id; the id opens an ARK session.
+ * `row` carries "session" / "agent_session" (agent_labels.go).
+ */
+export function agentNameEl(ctx, label, row = {}, { cls = "", tip = "" } = {}) {
+  const id = sessionIdOf(row);
+  const ark = arkSessionOf(row);
+  const sid = !id ? null : ark && ctx?.S
+    ? h("button", {
+      class: "agent-session-id", type: "button", title: t("agents.open_session", { id: ark }),
+      onclick: (event) => { event.stopPropagation(); openAgentSession(ctx, ark); },
+    }, shortSessionId(id))
+    : h("span", { class: "agent-session-id", title: id }, shortSessionId(id));
+  return h("span", { class: `agent-name ${cls}`.trim(), title: tip || agentTitle(label, row) || undefined },
+    h("span", { class: "agent-name-label" }, label), sid ? " · " : null, sid);
+}
+
+/**
+ * Who did it: `label` is the server's "Person/SessionShortName" of an agent
+ * write (actor_label), else the actor as a name.
+ */
+export function actorLabel(actor = "", label = "") {
+  if (label && String(actor).startsWith("agent:")) return String(label);
   if (actor.startsWith("agent:")) return actor.slice(6);
   if (actor === "human:ui") return t("common.you");
   // A user view plugin acting with the user's session (plugin-host.js).

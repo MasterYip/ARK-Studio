@@ -30,7 +30,7 @@ func (c *reqCtx) nodeHistoryStore(level string) (*store.Store, error) {
 	if p == nil {
 		return nil, apiErr(404, "Project not found", "")
 	}
-	if c.app.Auth != nil {
+	if c.app.Auth() != nil {
 		if err := c.checkProjectAccess(p, level); err != nil {
 			return nil, err
 		}

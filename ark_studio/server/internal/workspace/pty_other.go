@@ -1,4 +1,4 @@
-//go:build !linux
+//go:build !linux && !darwin && !windows
 
 package workspace
 
@@ -7,8 +7,7 @@ import (
 	"os/exec"
 )
 
-// PTYAvailability reports no PTY backend: the Go server implements the POSIX
-// PTY on Linux only (Python uses pywinpty on Windows when it is installed).
+// PTYAvailability reports no PTY backend on this platform.
 func PTYAvailability() PTYInfo {
 	return PTYInfo{
 		Reason: "the Go server has no PTY backend on this platform",
@@ -24,4 +23,8 @@ type ptyProcess interface {
 
 func startPTY(string, string, []string, int, int) (ptyProcess, error) {
 	return nil, errors.New("no PTY backend")
+}
+
+func openShellPTY([]string, string, []string, int, int) (ptyConn, error) {
+	return nil, errors.New("this platform has no pseudo-terminal support")
 }

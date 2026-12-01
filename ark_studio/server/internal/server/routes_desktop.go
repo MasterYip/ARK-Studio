@@ -39,7 +39,7 @@ func (c *reqCtx) desktopLink(body *pyjson.Object) error {
 	if c.mobileSession != nil {
 		return apiErr(403, "A paired device cannot link another device.", "MOBILE_SCOPE")
 	}
-	if c.app.Auth != nil && c.session == nil {
+	if c.app.Auth() != nil && c.session == nil {
 		return apiErr(401, "Sign in with the ARK account to continue.", "AUTH_REQUIRED")
 	}
 	p, err := c.require("read")
@@ -80,7 +80,7 @@ func (c *reqCtx) desktopLink(body *pyjson.Object) error {
 
 // desktopCanCreate mirrors createProject's rule for the linked account.
 func (c *reqCtx) desktopCanCreate(user string) (bool, error) {
-	if c.app.Auth == nil {
+	if c.app.Auth() == nil {
 		return true, nil
 	}
 	role, _, err := c.app.Org.RoleFor(c.ctx, user)
@@ -154,7 +154,7 @@ func (c *reqCtx) desktopProjectsPost(body *pyjson.Object) error {
 		return err
 	}
 	permission := "admin"
-	if c.app.Auth != nil {
+	if c.app.Auth() != nil {
 		if permission, err = c.app.Org.ProjectPermission(c.ctx, s.User, p.ID()); err != nil {
 			return err
 		}

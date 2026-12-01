@@ -78,6 +78,10 @@ ROUTES = {
     r"goonly:regex:^/api/agent/v1/messages/(\d+)$": "experimental: one message",
     r"goonly:regex:^/api/agent/v1/messages/(\d+)/(ack|reply)$": "experimental: acknowledge or reply to a message",
     "goonly:exact:/api/agent-messages": "experimental: a signed-in person lists (GET) and sends (POST) messages to agents",
+    "goonly:exact:/api/agent-conversations": "conversations with agents ARK did not start (Sessions sidebar): "
+                                             "the signed-in person's message targets with the last entry and unread replies",
+    "goonly:exact:/api/agent-conversations/thread": "one page of a conversation with an agent: messages, replies and the "
+                                                    "agent's comments on referenced units, oldest first",
     "goonly:exact:/api/plugins/ai/chat": "D-0003: the ai:chat permission of user view plugins: one conversation with "
                                          "the user's/project's Assistant model; read tools run, write tools come back "
                                          "as node:write proposals; rate-limited, logged in activity, no history",
@@ -99,6 +103,11 @@ ROUTES = {
     "goonly:exact:/api/project/schedules": "scheduled Assistant tasks: list with state and runs (GET), save/delete/run (POST, admins)",
     "goonly:exact:/api/project/schedules/transcript": "the messages of one scheduled task run",
     "goonly:exact:/api/agent/v1/schedules": "scheduled Assistant tasks for agents (same as /api/project/schedules)",
+    # ark_studio/server/internal/server/routes_projectarchive.go, ark_studio/server/internal/store/archived.go
+    # (test internal/server/routes_projectarchive_test.go).  project.json "archived"; project summaries and lists
+    # carry "archived": true only for an archived project (none in any replay), whose writes answer 409 PROJECT_ARCHIVED.
+    "goonly:exact:/api/project/archive": "archive the open project: read-only, sessions closed, schedules paused (project admins)",
+    "goonly:exact:/api/project/unarchive": "make an archived project writable again (project admins)",
     "goonly:exact:/api/project/branches/suggest": "line tags proposed for units without one (part_of / derived_from); "
                                                   "nothing is written",
     "goonly:exact:/api/project/branch-topic": "a line as a topic page that is not stored (the units with its tag)",
@@ -171,6 +180,11 @@ ROUTES = {
     # ark_studio/server/internal/server/routes_serversettings.go, ark_studio/server/internal/assistcfg
     # (test internal/server/routes_serversettings_test.go)
     "goonly:exact:/api/server/settings": "Settings › Server: the global Assistant layer and the server environment (read-only, org admins)",
+    # ark_studio/server/internal/server/projectmedia.go (D-0062): images of the project without a unit
+    "goonly:exact:/api/media/project/upload": "upload an image of the project that belongs to no unit (base64 JSON)",
+    "goonly:exact:/api/agent/v1/media/project/upload": "an agent uploads an image of the project that belongs to no unit",
+    r"goonly:regex:^/api/media/project/(\d+)/raw$": "one image of the project (read access)",
+    r"goonly:regex:^/api/agent/v1/media/project/(\d+)/raw$": "an agent downloads one image of the project",
 }
 
 # Go-only query parameter (no reply difference on any replayed request: the
@@ -200,7 +214,7 @@ def is_go_only(route_id: str) -> bool:
 # links.list / links.delete / links.update: routes_agentlinks.go (Python's links.write stays).
 # markers.list: routes_agentmarkers.go (node marker groups).
 GO_ONLY_CAPABILITIES = ("docs.", "watch.", "messages.", "links.list", "links.delete", "links.update", "project_move.",
-                        "markers.list")
+                        "markers.list", "media.project_")
 
 
 def _strip_interface_docs(body: bytes) -> bytes:

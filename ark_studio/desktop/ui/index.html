@@ -106,10 +106,32 @@
           <label class="check"><input type="radio" name="webkit-accel" value="on"><span data-i18n="settings.webkit_on">On</span></label>
           <label class="check"><input type="radio" name="webkit-accel" value="off"><span data-i18n="settings.webkit_off">Off</span></label>
         </div>
-        <small id="webkit-hint" class="hint" data-i18n="settings.webkit_hint">Automatic uses the GPU, a compatible mode with NVIDIA drivers, and the CPU in virtual machines or without a usable GPU driver; if the window stops drawing, ARK Studio restarts once without acceleration. Off: graphs draw on the CPU and run slower.</small>
+        <small id="webkit-hint" class="hint" data-i18n="settings.webkit_hint">Automatic uses the GPU, a compatible mode with NVIDIA drivers older than 555, and the CPU in virtual machines or without a usable GPU driver; if the window stops drawing, ARK Studio restarts once without acceleration. Off: graphs draw on the CPU and run slower.</small>
         <p id="webkit-note" class="hint hidden"></p>
-        <div class="row"><button type="button" id="webkit-restart" class="btn hidden" data-i18n="proxy.restart">Restart ARK Studio</button></div>
+        <div class="row">
+          <button type="button" id="webkit-restart" class="btn hidden" data-i18n="proxy.restart">Restart ARK Studio</button>
+          <button type="button" id="webkit-diagnostics" class="btn" data-i18n="settings.webkit_copy_diag">Copy diagnostics</button>
+          <small id="webkit-diagnostics-status" class="hint" role="status"></small>
+        </div>
       </div>
+    </section>
+
+    <section id="sec-downloads" class="card" aria-labelledby="downloads-title">
+      <div class="section-title"><h2 id="downloads-title" data-i18n="settings.downloads">Downloads</h2></div>
+      <p class="lead" data-i18n="settings.downloads_lead">Files you download in ARK are saved in this folder and listed in Downloads (also in the tray menu).</p>
+      <div class="field">
+        <span data-i18n="settings.download_folder">Download folder</span>
+        <span class="row">
+          <code id="download-dir" class="grow"></code>
+          <button type="button" id="download-dir-change" class="btn small" data-i18n="dl.change">Change…</button>
+        </span>
+        <small class="hint"><button type="button" id="download-dir-reset" class="link hidden" data-i18n="dl.reset">Use the Downloads folder</button></small>
+      </div>
+      <label class="check">
+        <input id="download-ask" type="checkbox">
+        <span data-i18n="settings.download_ask">Ask where to save each file</span>
+      </label>
+      <div class="row"><button type="button" id="open-downloads" class="btn" data-i18n="settings.download_open">Open Downloads</button></div>
     </section>
 
     <section id="sec-proxy" class="card" aria-labelledby="proxy-title">

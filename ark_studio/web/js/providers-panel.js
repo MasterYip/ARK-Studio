@@ -1,8 +1,12 @@
 // Settings panels for local provider discovery and project worktrees.
 //
-// This module only renders what the server reports: it never installs a CLI,
-// starts a login flow, or reads a credential value.  Refreshing re-runs the
+// The provider cards render what the server reports: this module never
+// installs a CLI or reads a credential value.  Refreshing re-runs the
 // read-only probe; removing a worktree always goes through a danger dialog.
+// Every harness that can have model accounts (D-0064: Codex, Claude Code,
+// Gemini CLI, OpenCode, Cursor, DSH) is in the main list and lists its
+// login methods under its card (model-accounts-panel.js); the others (the
+// Echo demo, the local shell, an operator command) stay folded.
 
 import { h, clear, relativeTime } from "./dom.js";
 import { icon } from "./icons.js";
@@ -11,6 +15,8 @@ import { t, localizeServer } from "./i18n.js";
 import { confirmDialog } from "./components.js";
 import { providerStatusLabel } from "./session-model.js";
 import { foldSection } from "./fold-section.js";
+import { loginSummary, harnessGroups, HARNESSES } from "./model-accounts-model.js";
+import { harnessAccountsSection, accountsProxyField } from "./model-accounts-panel.js";
 
 function statusPill(status) {
   return h("span", { class: `provider-status ${status || "unknown"}`.trim() },
@@ -48,7 +54,7 @@ function capabilityChips(capabilities = {}) {
   return h("div", { class: "provider-caps" }, chips);
 }
 
-function providerCard(provider) {
+function providerCard(provider, accounts = null) {
   const capabilities = provider.capabilities || {};
   const auth = provider.auth || {};
   const models = capabilities.models || [];
@@ -63,6 +69,9 @@ function providerCard(provider) {
     h("div", { class: "provider-auth" },
       icon("shield", "sm"),
       h("span", null, localizeServer(auth.detail || provider.health?.detail || ""))),
+    // Who the server's own setup is signed in as (D-0064); key variables by name only.
+    auth.login && !accounts ? h("div", { class: "provider-auth", "data-provider-login": provider.id }, icon("user", "sm"),
+      h("span", null, loginSummary(auth.login, { t }))) : null,
     h("div", { class: "provider-meta" },
       h("span", { title: provider.command || "" }, h("code", null, provider.command || "—")),
       h("span", null, t(provider.installed ? "providers.meta.install_found" : "providers.meta.install_missing")),
@@ -72,35 +81,98 @@ function providerCard(provider) {
     models.length
       ? h("div", { class: "provider-models" }, models.map((model) => h("code", null, model)))
       : h("div", { class: "provider-models muted" }, t("providers.no_model_list")),
-    provider.version_error ? h("div", { class: "provider-note" }, localizeServer(provider.version_error)) : null);
+    provider.version_error ? h("div", { class: "provider-note" }, localizeServer(provider.version_error)) : null,
+    accounts);
 }
 
 export function renderProvidersPanel() {
   const status = h("span", { class: "settings-status" });
-  const list = h("div", { class: "provider-list" }, h("div", { class: "settings-lead" }, t("providers.probing")));
+  // Harnesses with login methods and accounts: always shown, each card with
+  // its list.  The other providers stay in the folded catalog.
+  const harnessList = h("div", { class: "provider-list", "data-harness-cards": "" },
+    h("div", { class: "settings-lead" }, t("providers.probing")));
+  const list = h("div", { class: "provider-list" });
   const note = h("div", { class: "settings-note" }, icon("shield", "sm"),
     h("div", null, h("b", null, t("providers.note_title")), t("providers.note_body")));
+  const accountsNote = h("div", { class: "settings-note", hidden: true }, icon("key", "sm"),
+    h("div", null, h("b", null, t("model_accounts.note_title")), t("model_accounts.note_body")));
   let loading = false;
+  let providersData = null;
+  let accountsData = null;
+  let accountsError = "";
+  const accountHosts = new Map();
 
   const refreshBtn = h("button", { class: "ghost-btn" }, icon("refresh", "sm"), t("providers.refresh_catalog"));
   // The catalog is a read-only probe result: folded behind its counts.
-  const catalog = foldSection({ id: "provider-catalog", title: t("settings.fold.provider_catalog"),
+  const catalog = foldSection({ id: "provider-catalog", title: t("settings.fold.provider_catalog_other"),
     summary: t("providers.probing"), body: list });
+  const proxyField = accountsProxyField(() => accountsData, (payload) => reloadAccounts(payload));
+  proxyField.el.hidden = true;
+
+  const accountHarnesses = () => new Set(accountsData?.harnesses || (accountsError ? [] : HARNESSES));
+
+  function paintAccounts() {
+    const groups = accountsData ? harnessGroups(accountsData) : [];
+    for (const [harness, host] of accountHosts) {
+      clear(host);
+      if (accountsError) {
+        host.append(h("div", { class: "harness-accounts" }, h("div", { class: "muted" }, accountsError)));
+        continue;
+      }
+      const group = groups.find((item) => item.harness === harness);
+      if (group) host.append(harnessAccountsSection(accountsData, group, (payload) => reloadAccounts(payload)));
+    }
+    proxyField.el.hidden = !accountsData;
+    accountsNote.hidden = !accountsData;
+    proxyField.paint();
+  }
+
+  async function reloadAccounts(payload) {
+    if (payload && Array.isArray(payload.accounts)) {
+      accountsData = payload;
+      accountsError = "";
+    } else {
+      try {
+        accountsData = await api.modelAccounts();
+        accountsError = "";
+      } catch (err) {
+        accountsError = err.message;
+      }
+    }
+    paintAccounts();
+  }
 
   const paint = (data) => {
     const providers = data.providers || [];
     const counts = data.counts || {};
+    clear(harnessList);
     clear(list);
     clear(status);
+    accountHosts.clear();
     const summary = Object.entries(counts).map(([key, value]) =>
       h("span", { class: `provider-count ${key}`.trim() }, `${value} ${providerStatusLabel(key, { t })}`));
     status.append(...summary);
-    catalog.setSummary(t("settings.fold.count", { n: providers.length }));
     if (!providers.length) {
-      list.appendChild(h("div", { class: "settings-lead" }, t("providers.no_presets")));
+      harnessList.appendChild(h("div", { class: "settings-lead" }, t("providers.no_presets")));
+      catalog.setSummary(t("settings.fold.count", { n: 0 }));
       return;
     }
-    for (const provider of providers) list.appendChild(providerCard(provider));
+    const withAccounts = accountHarnesses();
+    let others = 0;
+    for (const provider of providers) {
+      if (withAccounts.has(provider.id)) {
+        const host = h("div", { class: "harness-accounts-host" });
+        accountHosts.set(provider.id, host);
+        harnessList.appendChild(providerCard(provider, host));
+      } else {
+        others += 1;
+        list.appendChild(providerCard(provider));
+      }
+    }
+    if (!accountHosts.size) harnessList.appendChild(h("div", { class: "settings-lead" }, t("providers.no_account_harness")));
+    catalog.setSummary(t("settings.fold.count", { n: others }));
+    catalog.el.hidden = others === 0;
+    paintAccounts();
   };
 
   const load = async (force = false) => {
@@ -108,13 +180,19 @@ export function renderProvidersPanel() {
     loading = true;
     refreshBtn.disabled = true;
     try {
-      const data = force ? await api.refreshProviders() : await api.providers();
-      paint(data);
+      const [data, accounts] = await Promise.all([
+        force ? api.refreshProviders() : api.providers(),
+        api.modelAccounts().then((value) => ({ value }), (err) => ({ error: err.message })),
+      ]);
+      accountsData = accounts.value || null;
+      accountsError = accounts.error || "";
+      providersData = data;
+      paint(providersData);
       note.title = t(data.cached ? "providers.last_checked_cached" : "providers.last_checked",
         { time: relativeTime(data.generated_at) || data.generated_at || "" });
     } catch (err) {
-      clear(list);
-      list.appendChild(h("div", { class: "notice" }, icon("alert", "sm"), h("div", null, err.message)));
+      clear(harnessList);
+      harnessList.appendChild(h("div", { class: "notice" }, icon("alert", "sm"), h("div", null, err.message)));
       clear(status);
       status.appendChild(h("span", { class: "pill err" }, t("providers.discovery_unavailable")));
     } finally {
@@ -124,13 +202,16 @@ export function renderProvidersPanel() {
   };
   refreshBtn.addEventListener("click", () => load(true));
 
-  const panel = h("section", { class: "panel settings-panel provider-panel" },
+  const panel = h("section", { class: "panel settings-panel provider-panel", "data-providers-panel": "" },
     h("div", { class: "panel-head" },
       h("h3", null, t("providers.title")),
       status),
     h("p", { class: "settings-lead" }, t("providers.lead")),
     h("div", { class: "assistant-api-actions" }, refreshBtn),
+    harnessList,
     catalog.el,
+    proxyField.el,
+    accountsNote,
     note);
   load(false);
   return panel;

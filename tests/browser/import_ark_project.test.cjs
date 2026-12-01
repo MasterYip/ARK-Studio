@@ -162,6 +162,43 @@ test('ideas: import from another ARK project', { skip: !chromium || !SERVER, tim
       assert.equal(await imported(), 0, `${lang}: a click imports nothing`);
       assert.equal(await page.locator('.import-ark-pane [data-import-filtered], .import-ark-pane .import-children').count(), 0, `${lang}: no bulk import controls`);
       await page.screenshot({ path: path.join(shots, `import-card-${lang}.png`) });
+      // The card closes when it loses focus; a click inside keeps it.
+      const reopen = async () => {
+        const p = await nodeAt(page, '.import-ark-pane', a);
+        await page.mouse.click(p.x, p.y);
+        await card.locator('[data-import-one]').waitFor({ timeout: 10000 });
+      };
+      const closed = async (what) => {
+        await until(async () => (await page.locator('.import-source-card').count()) === 0, `${lang}: ${what} closes the card`);
+      };
+      await card.locator('.drawer-body').click();
+      assert.equal(await card.count(), 1, `${lang}: a click inside keeps the card`);
+      await page.keyboard.press('Escape');
+      await closed('Esc');
+      await reopen();
+      const box = await page.locator('.import-ark-pane .graph-host').boundingBox();
+      await page.mouse.click(box.x + 12, box.y + box.height - 40); // the graph background
+      await closed('a click on the graph background');
+      await reopen();
+      await page.locator('.ark-pane .split-pane-head').click();
+      await closed('a click in the other pane');
+      await reopen();
+      await page.locator('.import-ark-pane .graph-tools').click({ position: { x: 3, y: 3 } });
+      await closed('a click on the toolbar');
+      await reopen();
+      await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+      await closed('the window losing focus');
+      await reopen();
+      const from = await nodeAt(page, '.import-ark-pane', a);
+      await page.mouse.move(from.x, from.y);
+      await page.mouse.down();
+      await page.mouse.move(from.x + 20, from.y + 20, { steps: 4 });
+      await closed('a drag');
+      await page.mouse.up();
+      await page.waitForTimeout(400);
+      assert.equal(await imported(), 0, `${lang}: a drag inside the source pane imports nothing`);
+      await until(async () => nodeAt(page, '.import-ark-pane', a), 'the source node after the drag');
+      await reopen();
       // The card's Import button copies the node.
       await card.locator('[data-import-one]').click();
       await until(async () => (await imported()) === 1, 'the import from the card');

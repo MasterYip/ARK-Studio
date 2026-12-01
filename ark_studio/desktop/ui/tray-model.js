@@ -2,11 +2,14 @@
 // handled by on_tray_menu in src/lib.rs). Pure: tests/js/desktop_tray.test.mjs.
 
 export const MAX_SERVERS = 6;
+export const MAX_DOWNLOADS = 5;
 
 /**
- * @param {object} state get_state(): { version, local: {port}|null, servers: [{url, label}], update: {available} }
+ * @param {object} state get_state(): { version, local: {port}|null, servers: [{url, label}], update: {available},
+ *   downloads: {active: [{id, label}]}, remote: {on, url}|null }
  * @param {(key: string, vars?: object) => string} t
- * @returns {{ head: {version: string, running: boolean, status: string}, items: object[] }}
+ * @returns {{ head: {version: string, running: boolean, status: string, remote: string}, items: object[] }}
+ * head.remote: "Remote access is on" while the local server is reachable from the internet ("" otherwise).
  * items: { kind: "item", id, label, icon, tone? } | { kind: "sep" } | { kind: "group", label }
  */
 export function trayModel(state, t) {
@@ -15,6 +18,7 @@ export function trayModel(state, t) {
     version: String(state?.version || ""),
     running,
     status: running ? t("local.running", { port: state.local.port }) : t("local.stopped"),
+    remote: running && state?.remote?.on ? t("tray.remote_on") : "",
   };
   const items = [];
   const item = (id, label, icon, tone) => items.push({ kind: "item", id, label, icon, ...(tone ? { tone } : {}) });
@@ -23,6 +27,12 @@ export function trayModel(state, t) {
   item("open", t("tray.open"), "window", "primary");
   const update = state?.update?.available;
   if (update) item("update", t("tray.update", { version: update }), "download", "accent");
+  // The download manager and what it is downloading now ("download:<id>"
+  // opens the Downloads window too).
+  item("downloads", t("tray.downloads"), "downloads");
+  for (const d of (state?.downloads?.active || []).slice(0, MAX_DOWNLOADS)) {
+    if (d?.id != null) item(`download:${d.id}`, String(d.label || ""), "file", "indent");
+  }
   sep();
   items.push({ kind: "group", label: t("servers.title") });
   for (const s of (state?.servers || []).slice(0, MAX_SERVERS)) {

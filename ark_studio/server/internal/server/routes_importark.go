@@ -32,7 +32,7 @@ func (c *reqCtx) importSource(id string, target *project.Project) (*project.Proj
 	if id == "" {
 		return nil, apiErr(400, "project is required", "IMPORT_SOURCE_REQUIRED")
 	}
-	if c.app.Auth != nil {
+	if c.app.Auth() != nil {
 		if err := c.requireProjectPermission(id, "read"); err != nil {
 			return nil, err
 		}

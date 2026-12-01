@@ -151,7 +151,7 @@ func (v *peopleView) visible(username, projectID string) bool {
 	if username == "" {
 		return false
 	}
-	if v.c.app.Auth == nil || strings.EqualFold(username, v.viewer) {
+	if v.c.app.Auth() == nil || strings.EqualFold(username, v.viewer) {
 		return true
 	}
 	key := [2]string{strings.ToLower(username), projectID}

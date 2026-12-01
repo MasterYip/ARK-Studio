@@ -151,7 +151,11 @@ func serve(o *options) (int, error) {
 		eprintln("warning: --expose was requested together with a loopback --host; binding loopback only.")
 		expose = false
 	}
-	authMgr, err := buildAuth(o)
+	// Server mode of a personal ARK (personal_server.go), else the usual rules.
+	personal, authMgr, err := personalServerAuth(o, host)
+	if err == nil && !personal {
+		authMgr, err = buildAuth(o)
+	}
 	if err != nil {
 		return 0, err
 	}

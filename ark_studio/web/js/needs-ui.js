@@ -5,6 +5,7 @@
 import { h, fmtDate, fmtDateTime, relativeTime, richText, typeColor, autoGrowTextarea } from "./dom.js";
 import { t, typeLabel } from "./i18n.js";
 import { keepDraft, dropDraft } from "./drafts.js";
+import { attachImagePaste, textWithImages } from "./image-paste.js";
 import { icon } from "./icons.js";
 import { openModal, toast } from "./components.js";
 import { appendFolded } from "./show-more.js";
@@ -24,6 +25,7 @@ import {
 } from "./review-model.js";
 import { authorName, plainExcerpt, replyNotice, replyPayload, threadComments } from "./comments-model.js";
 import { commentBody } from "./comments.js";
+import { openConversation } from "./agent-messages.js";
 import { revealComment, revealElement } from "./comment-reveal.js";
 import { currentUsername, displayName } from "./users.js";
 import { assigneeChip } from "./assignee.js";
@@ -350,6 +352,10 @@ export async function clearNotices(ctx, keys = []) {
 /** "Open": reads the notice, opens the node and scrolls its comments to the reply. */
 export async function openReply(ctx, reply) {
   setReplyReadState(ctx, reply, true);
+  if (reply.kind === "agent_reply") { // an agent's reply to a message: its conversation
+    openConversation(reply.target, { unit: reply.uid || "", projectId: ctx.S.project?.id || "", label: reply.author_name || "" });
+    return;
+  }
   await ctx.openUnit(reply.uid);
   revealComment(reply.id);
 }
@@ -370,13 +376,18 @@ export function replyRow(ctx, reply) {
     const area = h("textarea", { class: "textarea comments-input comment-reply-input", rows: "2",
       placeholder: t("comments.reply_placeholder", { name: who }), "aria-label": t("comments.reply_to", { name: who }) });
     keepDraft(area, `board:reply:${reply.uid || ""}:${reply.id ?? reply.key ?? ""}`, ctx.S.project?.id || "");
+    attachImagePaste(area, { unit: reply.uid || "", project: ctx.S.project?.id || "" });
     const send = h("button", { class: "btn sm primary", type: "button", dataset: { replyAction: "send" } }, icon("send", "sm"), t("comments.reply_send"));
     const submit = async () => {
       const payload = replyPayload(reply, area.value);
       if (!payload) { area.focus(); return; }
       send.disabled = true;
       try {
-        await apiFor(ctx).addComment(reply.uid, payload);
+        if (reply.kind === "agent_reply") {
+          // The next message of the same conversation; the notice is read.
+          await apiFor(ctx).sendAgentMessage({ body: payload.body, target: reply.target || "mine", ...(reply.uid ? { unit: reply.uid } : {}) });
+          await apiFor(ctx).markNeedsSeen({ items: [reply.key] }).catch(() => {});
+        } else await apiFor(ctx).addComment(reply.uid, payload);
         dropDraft(area);
         toast(t("needs.replies.sent"), "ok");
         closeBox();
@@ -404,13 +415,15 @@ export function replyRow(ctx, reply) {
     h("span", { class: "needs-unseen-dot", "aria-hidden": "true" }),
     h("span", { class: "needs-reply-text" },
       h("b", { class: `needs-reply-who${n.agent ? " agent" : ""}` }, n.agent ? icon("cpu", "sm") : null, who),
-      h("span", { class: "needs-reply-verb" }, reply.kind === "mention" ? t("needs.replies.mention_verb") : t("needs.replies.verb")),
-      h("span", { class: "needs-uid" }, n.uid),
+      h("span", { class: "needs-reply-verb" }, reply.kind === "mention" ? t("needs.replies.mention_verb")
+        : reply.kind === "agent_reply" ? t("needs.replies.agent_verb") : t("needs.replies.verb")),
+      n.uid ? h("span", { class: "needs-uid" }, n.uid) : null,
       n.title ? h("span", { class: "needs-reply-title" }, n.title) : null,
       n.excerpt ? h("span", { class: "needs-reply-excerpt" }, n.excerpt) : null),
     reply.at ? h("time", { class: "needs-age", title: fmtDateTime(reply.at) }, relativeTime(reply.at)) : null,
     h("span", { class: "needs-reply-actions" },
-      h("button", { class: "link", type: "button", dataset: { replyAction: "open" }, onclick: stop(() => openReply(ctx, reply)) }, t("needs.replies.open")),
+      h("button", { class: "link", type: "button", dataset: { replyAction: "open" }, onclick: stop(() => openReply(ctx, reply)) },
+        t(reply.kind === "agent_reply" ? "conv.open" : "needs.replies.open")),
       h("button", { class: "link", type: "button", dataset: { replyAction: "reply" }, onclick: stop(openBox) }, t("needs.replies.reply")),
       h("button", { class: "link", type: "button", title: t("needs.replies.read_title"), dataset: { replyAction: "read" },
         onclick: stop(() => setReplyReadState(ctx, reply, true, { undo: true })) }, t("needs.replies.mark_read"))));
@@ -681,6 +694,7 @@ export function inlineComposer(ctx, item, kind, open) {
   const label = decision ? t("mb.decide_placeholder") : t("mb.review_placeholder");
   const note = h("textarea", { class: "textarea needs-inline-input", rows: "1", placeholder: label, "aria-label": label });
   keepDraft(note, `note:${kind}:${item.uid}`, ctx.S.project?.id || "");
+  attachImagePaste(note, { unit: item.uid, project: ctx.S.project?.id || "" });
   // The box fits its text (one line when empty); focus does not resize it.
   autoGrowTextarea(note, { max: 320 });
   const picks = h("div", { class: "needs-inline-options", hidden: true });
@@ -868,6 +882,7 @@ export function noteDialog(ctx, item, {
 }) {
   const input = h("textarea", { class: "textarea", style: { minHeight: "72px" }, placeholder: placeholder || label, "aria-label": label, "data-mentions": "" });
   input.value = initial;
+  attachImagePaste(input, { unit: item.uid, project: ctx.S.project?.id || "" });
   const threads = threadComments(history).slice(-5);
   const line = (c) => h("div", { class: `needs-history-item kind-${c.kind}${c.resolved ? " resolved" : ""}` },
     h("b", null, `${t(`comments.kind.${c.kind}`)} · ${displayName(authorName(c)) || t(`comments.author.${c.kind === "agent_reply" ? "agent" : "user"}`)} · ${fmtDate(c.created_at)}`),
@@ -983,6 +998,7 @@ export function bulkAcceptDialog(ctx, items) {
   boxes.forEach((box) => box.addEventListener("change", sync));
   all.addEventListener("change", () => { boxes.forEach((box) => { box.checked = all.checked; }); sync(); });
   const note = h("textarea", { class: "textarea", style: { minHeight: "56px" }, placeholder: t("needs.bulk_note"), "aria-label": t("needs.bulk_note") });
+  attachImagePaste(note, { project: ctx.S.project?.id || "" }); // one note for several units: an image of the project
   sync();
   openModal({
     title: t("needs.bulk_title"),
@@ -1298,6 +1314,7 @@ function groupDecideDialog(ctx, { title, members, accept }) {
   const boxes = members.map((m) => h("input", { type: "checkbox", checked: true, value: m.uid }));
   const label = accept ? t("needs.bulk_note") : t("review.reason_each");
   const note = h("textarea", { class: "textarea", style: { minHeight: "56px" }, placeholder: label, "aria-label": label });
+  attachImagePaste(note, { project: ctx.S.project?.id || "" });
   openModal({
     title: `${accept ? t("review_req.accept_all") : t("needs.send_back")} · ${title}`,
     body: h("div", { class: "needs-bulk-dialog" },
@@ -1369,6 +1386,7 @@ function reviewGroupDialog(ctx, group, accept) {
   const boxes = pending.map((m) => h("input", { type: "checkbox", checked: true, value: m.uid }));
   const label = accept ? t("needs.accept_note") : t("needs.send_back_reason");
   const note = h("textarea", { class: "textarea", style: { minHeight: "56px" }, placeholder: label, "aria-label": label });
+  attachImagePaste(note, { project: ctx.S.project?.id || "" });
   openModal({
     title: `${accept ? t("needs.accept") : t("needs.send_back")} · ${group.title}`,
     body: h("div", { class: "needs-bulk-dialog" },
@@ -1399,12 +1417,13 @@ function reviewGroupDialog(ctx, group, accept) {
 
 function reviewGroupComment(ctx, group) {
   const input = h("textarea", { class: "textarea", style: { minHeight: "72px" }, placeholder: t("needs.comment_placeholder"), "aria-label": t("needs.comment_label") });
+  attachImagePaste(input, { project: ctx.S.project?.id || "" });
   const past = (group.comments || []).slice(-5);
   openModal({
     title: t("review_req.group_comment_title", { title: group.title }),
     body: h("div", null,
       past.length ? h("div", { class: "needs-history" }, past.map((c) => h("div", { class: `needs-history-item kind-${c.kind}${c.resolved ? " resolved" : ""}` },
-        h("b", null, `${displayName(c.author) || c.author} · ${fmtDate(c.created_at)}`), " ", c.body))) : null,
+        h("b", null, `${displayName(c.author) || c.author} · ${fmtDate(c.created_at)}`), " ", ...textWithImages(c.body)))) : null,
       h("div", { class: "field" }, h("label", null, t("needs.comment_label")), input)),
     actions: [
       { label: t("action.cancel"), ghost: true },

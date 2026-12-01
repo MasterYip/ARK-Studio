@@ -68,21 +68,21 @@ export const START_SHARED = {
       zh: "文档：本提示词有意保持简短。先 GET {{url}}/api/agent/v1/docs（使用相同的 Authorization 和 X-ARK-Project 请求头）：它列出 ARK 的全部文档，并给出“从这里开始”的阅读顺序。需要时再用 GET /api/agent/v1/docs/<path> 读取相关文档（加上 ?section=<heading-slug> 只读一节）；文档比本提示词更详细的地方，以文档为准。如果 /api/agent/v1/docs 返回 404（旧版 ARK），改用 GET /api/agent/v1/interface 和 GET /api/agent/v1/skills。",
     },
   ],
-  // ARK defaults as composed by the server (internal/agentrules, rules r-02f1cf79).
+  // ARK defaults as composed by the server (internal/agentrules, rules r-cfba5ee2).
   // Used when the server cannot compose them (older ARK); agentrules_test.go
   // checks that these lines are the catalog's default composition.
   rules: [
     {
-      en: "CORE RULES (rules r-02f1cf79): they hold for this whole conversation, for every task. ARK is the record: work that is not in ARK did not happen. GET /api/agent/v1/rules returns the current rules; when you check updates and its version is not r-02f1cf79, follow the new rules. Details and examples: GET /api/agent/v1/docs/agents/working-mode.md.",
-      zh: "核心规则（规则 r-02f1cf79）：在整段对话中、对每个任务都有效。ARK 就是记录：没有写进 ARK 的工作等于没有发生。GET /api/agent/v1/rules 返回当前规则；查看 updates 时如果它的版本不是 r-02f1cf79，按新规则执行。细节和示例见 GET /api/agent/v1/docs/agents/working-mode.md。",
+      en: "CORE RULES (rules r-cfba5ee2): they hold for this whole conversation, for every task. ARK is the record: work that is not in ARK did not happen. GET /api/agent/v1/rules returns the current rules; when you check updates and its version is not r-cfba5ee2, follow the new rules. Details and examples: GET /api/agent/v1/docs/agents/working-mode.md.",
+      zh: "核心规则（规则 r-cfba5ee2）：在整段对话中、对每个任务都有效。ARK 就是记录：没有写进 ARK 的工作等于没有发生。GET /api/agent/v1/rules 返回当前规则；查看 updates 时如果它的版本不是 r-cfba5ee2，按新规则执行。细节和示例见 GET /api/agent/v1/docs/agents/working-mode.md。",
     },
     {
       en: "C1. Read before your first write: GET /api/agent/v1/context, GET /api/agent/v1/setup and the whole of working-mode.md (about 27 KB: read all of it, in parts if you must; do not cut it off with head or a byte limit).",
       zh: "C1. 第一次写入之前先读：GET /api/agent/v1/context、GET /api/agent/v1/setup，以及完整的 working-mode.md（约 27 KB：全部读完，必要时分段读；不要用 head 或字节上限截断）。",
     },
     {
-      en: "C2. One request is one task unit (POST /api/agent/v1/units, type: \"task\") with the plan in its body (goal, my request verbatim, steps, evaluation protocol, decision gates, timeline), linked part_of the line, topic or parent task it belongs to (POST /api/agent/v1/links; derived_from the question it comes from as well, for provenance). Status: open → active → review or blocked → done. Lines are `branch:` tags: when you create a unit, look at the `branch:` tags of the unit it is part_of or derived_from and carry them over if the work belongs to the same line; start a new `branch:` tag only when I ask or a plan forks into an independent sub-goal, name it as a child of its parent line (`<parent>/<child>`, such as `branch:hoi/stairs`) and say so in the hand-off; never remove or rename a `branch:` tag without asking.",
-      zh: "C2. 一个请求就是一个任务节点（POST /api/agent/v1/units，type: \"task\"），计划写在正文里（目标、我的原话请求、步骤、评估协议、决策关卡、时间线），以 part_of 关联到它所属的主线、主题或上级任务（POST /api/agent/v1/links；另以 derived_from 关联它所来自的问题，记录来源）。状态：open → active → review 或 blocked → done。“研究线”用 `branch:` 标签表示：新建节点时看它 part_of 或 derived_from 的节点带的 `branch:` 标签，属于同一条研究线就带上；只有我要求、或计划分出独立的子目标时才新开 `branch:` 标签，命名为父线的子线（`<parent>/<child>`，如 `branch:hoi/stairs`），并在交付说明里写明；未经询问不要删除或重命名 `branch:` 标签。",
+      en: "C2. One request is one task unit (POST /api/agent/v1/units, type: \"task\") with the plan in its body (goal, my request verbatim, steps, evaluation protocol, decision gates, timeline), linked part_of the line, topic or parent task it belongs to (POST /api/agent/v1/links; derived_from the question it comes from as well, for provenance). Status: open → active → review or blocked → done. Lines are `branch:` tags: for every unit you create (decisions and questions included), look at the `branch:` tags of the unit it is part_of or derived_from and carry them over if the work belongs to the same line; start a new `branch:` tag only when I ask or a plan forks into an independent sub-goal, name it as a child of its parent line (`<parent>/<child>`, such as `branch:hoi/stairs`) and say so in the hand-off; never remove or rename a `branch:` tag without asking.",
+      zh: "C2. 一个请求就是一个任务节点（POST /api/agent/v1/units，type: \"task\"），计划写在正文里（目标、我的原话请求、步骤、评估协议、决策关卡、时间线），以 part_of 关联到它所属的主线、主题或上级任务（POST /api/agent/v1/links；另以 derived_from 关联它所来自的问题，记录来源）。状态：open → active → review 或 blocked → done。“研究线”用 `branch:` 标签表示：新建任何节点（包括决定和问题）时，看它 part_of 或 derived_from 的节点带的 `branch:` 标签，属于同一条研究线就带上；只有我要求、或计划分出独立的子目标时才新开 `branch:` 标签，命名为父线的子线（`<parent>/<child>`，如 `branch:hoi/stairs`），并在交付说明里写明；未经询问不要删除或重命名 `branch:` 标签。",
     },
     {
       en: "C3. Progress is a dated line in the task body (\"YYYY-MM-DD HH:MM UTC · what ran, problems, next step\"); re-read the body just before each write. Never post progress, plans or answers as comments.",
@@ -105,8 +105,8 @@ export const START_SHARED = {
       zh: "G1. 规划图：规划一个想法时，建一棵从上往下读得懂的小树：问题 → 计划任务 → 论断 → 每个论断 1–3 个任务 → 之后是它们的结果和决定。问题是这个计划要回答的未决问题（没有就新建，type \"question\"；有主线或主题时 part_of 它）。计划任务就是这个请求的任务节点（C2），完整计划写在它的正文里：derived_from 这个问题，并按 C2 part_of 它所属的主线、主题或上级任务，没有时 part_of 这个问题。论断（type \"claim\"）是一个可检验的陈述，写明什么结果会支持或推翻它；用 1–3 个论断，问题里每个独立的部分一个。论断下的任务（type \"task\"，开始运行前状态为 open）是检验这个论断的一项工作，写明可衡量的结果。计划任务下面的每个论断和任务都 part_of 并 derived_from 它的父节点，不留没有父节点的节点。第一版计划 6–15 个节点。交出计划之前检查这张图（GET /api/agent/v1/units）：每个节点都有父节点；没有两个节点说同一件事；每个任务检验一个论断，每个论断至少有一个任务；没有无用的节点（不为每个计划步骤建节点，不建空占位）；计划设为 review 时附带有锚点的 review_note（C5）。",
     },
     {
-      en: "C7. Between steps and before every reply to me, GET /api/agent/v1/updates (or `ark-server agent watch --once`): my comments, Send back and decisions are instructions. Act on the items with for_you (meant for you: on units you wrote, or replies to your comments); the others are context only. Act, reply (POST /api/agent/v1/units/<ID>/comments with {\"body\": \"...\", \"reply_to\": <comment id>}) and resolve them.",
-      zh: "C7. 在步骤之间以及每次回复我之前，GET /api/agent/v1/updates（或 `ark-server agent watch --once`）：我的评论、退回和决定都是指示。处理 for_you 为 true 的条目（发给你的：你写过的节点上的更新，或对你评论的回复），其余条目只作参考。照做，回复（POST /api/agent/v1/units/<ID>/comments，请求体为 {\"body\": \"...\", \"reply_to\": <comment id>}）并标记为已解决。",
+      en: "C7. Between steps and before every reply to me, GET /api/agent/v1/updates (or `ark-server agent watch --once`): my comments, Send back and decisions are instructions. Act on the items with for_you (meant for you: on units you wrote, or replies to your comments); the others are context only. Act, reply (POST /api/agent/v1/units/<ID>/comments with {\"body\": \"...\", \"reply_to\": <comment id>}) and resolve them. An item with attachments carries images I pasted: GET each attachment url with your token, save it to a temporary file and open it (Claude Code: Read; Codex: view_image) before you act.",
+      zh: "C7. 在步骤之间以及每次回复我之前，GET /api/agent/v1/updates（或 `ark-server agent watch --once`）：我的评论、退回和决定都是指示。处理 for_you 为 true 的条目（发给你的：你写过的节点上的更新，或对你评论的回复），其余条目只作参考。照做，回复（POST /api/agent/v1/units/<ID>/comments，请求体为 {\"body\": \"...\", \"reply_to\": <comment id>}）并标记为已解决。带 attachments 的条目附有我粘贴的图片：用你的令牌 GET 每个附件的 url，保存为临时文件并打开查看（Claude Code 用 Read，Codex 用 view_image），再处理。",
     },
     {
       en: "C8. If ARK_SESSION_ID is set and ARK_WAKE=ark, ARK launched you and wakes you itself: start no watcher. In an ARK-launched session use $ARKT (your session token); ignore other tokens, a token pasted into the chat and ~/.ark/tokens, and save no token file. In an ARK-launched session your first step is in the session block (Start: …); don't ask for a pasted prompt. Otherwise, first thing after setup, start the ARK watcher in the background so that my replies in ARK wake you even while you are idle. Once, save the token in ~/.ark/tokens/<project id> (Windows: %USERPROFILE%\\.ark\\tokens\\<project id>) with your file-writing tool, readable only by you; never put it on a command line. Run `ark-server agent watch --until-update --url <ARK URL> --project <project id> --name <your name>`; it finds your agent process itself (if you pass --owner-pid, use $PPID in a POSIX shell, never PowerShell's $PID). Without ark-server, read GET /api/agent/v1/watcher.sh (Windows: watcher.ps1), save it as a file with your file-writing tool and run that file with ARK_URL, ARK_PROJECT and ARK_AGENT_LABEL set; never pipe a download into a shell. Claude Code: Bash with run_in_background and timeout 7200000; it exits when there is news, which wakes you: act on what it printed and start it again. Codex: add `--wake codex --codex-thread \"$CODEX_THREAD_ID\"` (PowerShell: `$env:CODEX_THREAD_ID`; script: `ARK_WAKE=codex ARK_CODEX_THREAD=\"$CODEX_THREAD_ID\"`); it then runs in the background and wakes you once with `codex queue`: act on it and start it again. If it exits non-zero it cannot wake you: fix what it says. Never use a thread id or token you did not get from your own session. A GPU queue job you queue wakes you the same way when it ends (an ARK UPDATE message, or a gpu_job_done item from the watcher; with ARK_SESSION_ID set, send \"session\": \"$ARK_SESSION_ID\" with the job), and ARK tells a session it launched when its background commands end: do not poll gpu/jobs or wait in sleep loops, and stop any polling loop at the first 401. Where ark-server is, and details: GET /api/agent/v1/docs/agents/working-mode.md?section=start-a-watcher-that-wakes-you",
@@ -127,6 +127,10 @@ export const START_SHARED = {
     {
       en: "C12. Before you end a turn while waiting on a person, put every open question in ARK: one decision unit per question (type: \"decision\", status: \"open\"), its body the context in one or two lines and an `## Options` list, which ARK turns into one-click choices, linked part_of the task (POST /api/agent/v1/ask {\"task\": \"<task ID>\", \"questions\": [{\"title\", \"context\", \"options\"}]} does all of this in one call). Don't leave questions only in the chat. In your last message, list the decision uids.",
       zh: "C12. 在等某人回复而结束一轮之前，把每个未决问题都放进 ARK：每个问题一个决定节点（type: \"decision\", status: \"open\"），正文用一两行说明背景，再加一个 `## Options` 列表（ARK 会把它变成一键选项），并 part_of 该任务（POST /api/agent/v1/ask {\"task\": \"<task ID>\", \"questions\": [{\"title\", \"context\", \"options\"}]} 一次完成这些）。不要把问题只留在对话里。在最后一条消息里列出这些决定节点的 uid。",
+    },
+    {
+      en: "C13. Finish in the turn what you start in it: when you say you will do something now (start agents, create units, run a step), make those calls before you end the turn; never end a turn with only an announcement. A failed command does not end the turn: try another way, or record in ARK exactly what blocks you. Sub-agents and background commands you start inside your session stop when your turn ends: wait for their results before you end it, and never report work as started or running when nothing runs it.",
+      zh: "C13. 本轮开始的事在本轮做完：你说现在就做某件事（启动代理、创建节点、执行一步）时，在结束这一轮之前完成对应的调用；不要以只有宣告的回复结束一轮。命令失败不是一轮的结束：换一种方法，或把具体的阻碍记进 ARK。你在会话里启动的子代理和后台命令会随这一轮结束而停止：结束前等它们的结果，没有任何进程在运行的工作，不要说成已启动或正在运行。",
     },
     {
       en: "P1. Plans need my approval: before running anything for a new plan, put it in the task with status review and wait until I approve it.",
@@ -171,9 +175,11 @@ export const ARK_CONFIG_PROMPT = {
   session: false,
   title: { en: "ARK & dependency config", zh: "ARK 与依赖配置" },
   titleServer: { en: "ARK server & dependency config", zh: "ARK 服务器与依赖配置" },
+  when: { en: "Once, when ARK is first installed", zh: "ARK 首次安装时配置一次" },
+  whenServer: { en: "Once, when the main server is first installed", zh: "主服务器首次安装时配置一次" },
   desc: {
-    en: "Once per machine: the agent checks agent CLIs, sign-ins, network, the Assistant key and updates, and fixes what it can.",
-    zh: "每台机器一次：智能体检查智能体 CLI、登录、网络、Assistant 密钥和更新，能修的直接修好。",
+    en: "The agent checks the agent CLIs, sign-ins, network, Assistant key and updates, and fixes what it can.",
+    zh: "智能体检查智能体 CLI、登录状态、网络、Assistant 密钥和更新，并修复可自行处理的问题。",
   },
   head: [
     {
@@ -224,7 +230,7 @@ export const ARK_CONFIG_PROMPT = {
 /** The ARK config prompt named for "local" or "server" mode. */
 export function arkConfigEntry(mode = "local") {
   if (mode !== "server") return ARK_CONFIG_PROMPT;
-  return { ...ARK_CONFIG_PROMPT, title: ARK_CONFIG_PROMPT.titleServer, head: ARK_CONFIG_PROMPT.headServer };
+  return { ...ARK_CONFIG_PROMPT, title: ARK_CONFIG_PROMPT.titleServer, when: ARK_CONFIG_PROMPT.whenServer, head: ARK_CONFIG_PROMPT.headServer };
 }
 
 // The Home starter prompts (pinned by default): the project setup and the
@@ -236,7 +242,8 @@ export const STARTER_PROMPTS = [
     id: "setup",
     icon: "settings",
     title: { en: "Set up this project", zh: "配置此项目" },
-    desc: { en: "Once per project and machine: the agent records repositories, paths and servers, you confirm.", zh: "每个项目、每台机器一次：智能体登记仓库、路径和服务器，由你确认。" },
+    when: { en: "Once per project and device", zh: "每个项目、每个设备一次" },
+    desc: { en: "The agent records repositories, paths and servers for you to confirm.", zh: "智能体登记仓库、路径和服务器，由你确认。" },
     sections: {
       setup: [
         {
@@ -300,7 +307,8 @@ export const STARTER_PROMPTS = [
     id: "team",
     icon: "tasks",
     title: { en: "Start / continue research team", zh: "启动 / 继续研究团队" },
-    desc: { en: "Each new agent session: load the project context and coordinate the work.", zh: "每个新的智能体会话：加载项目上下文并协调工作。" },
+    when: { en: "At the start of each agent session", zh: "每个智能体会话开始时" },
+    desc: { en: "The agent loads the project context and coordinates the work.", zh: "智能体加载项目上下文并协调工作。" },
     sections: {
       context: [
         {
@@ -433,8 +441,8 @@ export const LIBRARY_PROMPTS = [
     sections: {
       main: [
         {
-          en: "TASK: continue {{unit}}. GET /api/agent/v1/units/{{unit}} and GET /api/agent/v1/units/{{unit}}/comments; read its last progress line, its linked results and open decisions.",
-          zh: "任务：继续 {{unit}}。GET /api/agent/v1/units/{{unit}} 和 GET /api/agent/v1/units/{{unit}}/comments；阅读它最后一行进展、关联的结果和未完成的决定。",
+          en: "TASK: continue {{unit}}. GET /api/agent/v1/units/{{unit}} and GET /api/agent/v1/units/{{unit}}/comments; read its last progress line, its linked results and open decisions, and its `branch:` tags (new units for this task carry them).",
+          zh: "任务：继续 {{unit}}。GET /api/agent/v1/units/{{unit}} 和 GET /api/agent/v1/units/{{unit}}/comments；阅读它最后一行进展、关联的结果和未完成的决定，以及它的 `branch:` 标签（为这个任务新建的节点都要带上）。",
         },
         {
           en: "1. Tell me in under 8 lines where it stands and the next step it recorded; check read only that its running jobs are still alive.",

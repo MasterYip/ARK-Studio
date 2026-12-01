@@ -458,7 +458,7 @@ func (c *reqCtx) mayWriteTo(p *project.Project) bool {
 			return false
 		}
 	}
-	return c.app.Auth == nil || c.checkProjectAccess(p, "write") == nil
+	return c.app.Auth() == nil || c.checkProjectAccess(p, "write") == nil
 }
 
 // needsKeys reads a list of Needs you keys from body[field].
@@ -645,7 +645,9 @@ func historyState(e store.HistoryEntry, times map[string]string) (string, string
 
 // replyEntries are the JSON entries of replies and mentions (GET
 // /api/needs/replies): kind "reply" (answers the person's comment, parent
-// set) or "mention" ("@name" in the comment, parent id 0).
+// set), "mention" ("@name" in the comment, parent id 0) or "agent_reply"
+// (an agent answered the person's message: id is the message, parent.body
+// the message, target the conversation of the Sessions sidebar).
 func replyEntries(replies []store.ReplyCard, seen store.NeedsSeen, nameOf func(string) string) []any {
 	unread := store.NeedsSeen{Items: seen.Items}
 	items := make([]any, 0, len(replies))
@@ -660,10 +662,17 @@ func replyEntries(replies []store.ReplyCard, seen store.NeedsSeen, nameOf func(s
 		if r.Mention {
 			kind = "mention"
 		}
-		items = append(items, pyjson.NewObject("key", r.Key(), "kind", kind, "id", r.ID, "uid", r.UID, "title", r.Title, "type", r.Type,
+		if r.Agent {
+			kind = "agent_reply" // an agent answered the person's message (agentconv.go)
+		}
+		item := pyjson.NewObject("key", r.Key(), "kind", kind, "id", r.ID, "uid", r.UID, "title", r.Title, "type", r.Type,
 			"author", r.Author, "author_name", name, "body", r.Body,
 			"parent", pyjson.NewObject("id", r.ParentID, "body", excerptText(r.ParentBody, 240)),
-			"at", r.Since, "new", unread.ItemNew(r.Mark())))
+			"at", r.Since, "new", unread.ItemNew(r.Mark()))
+		if r.Agent {
+			item.Set("target", r.Target).Set("message_id", r.ID)
+		}
+		items = append(items, item)
 	}
 	return items
 }

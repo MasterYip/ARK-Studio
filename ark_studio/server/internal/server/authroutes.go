@@ -20,7 +20,7 @@ func (c *reqCtx) handleAuthGet() (bool, error) {
 	switch c.path {
 	case "/logout":
 		var headers headerList
-		if c.app.Auth != nil {
+		if c.app.Auth() != nil {
 			var err error
 			if headers, _, _, err = c.signOutCookies(false); err != nil {
 				return true, err
@@ -37,7 +37,7 @@ func (c *reqCtx) handleAuthGet() (bool, error) {
 		}
 		return true, c.sendAuthSession(session)
 	case "/login":
-		if c.app.Auth == nil {
+		if c.app.Auth() == nil {
 			c.redirect(c.externalPrefix(), 303, nil)
 			return true, nil
 		}
@@ -62,7 +62,7 @@ func (c *reqCtx) handleAuthGet() (bool, error) {
 
 // sendAuthSession is Handler._send_auth_session.
 func (c *reqCtx) sendAuthSession(session *auth.Session) error {
-	enabled := c.app.Auth != nil
+	enabled := c.app.Auth() != nil
 	var role, orgObj, user, expires any
 	isAdmin := !enabled
 	if enabled && session != nil {
@@ -112,7 +112,7 @@ func (c *reqCtx) renderLogin(status int, errText, next, username string, retryAf
 	for _, kv := range [][2]string{
 		{"{{ERROR}}", errorHTML},
 		{"{{NEXT}}", pyHTMLEscape(auth.SafeNextPath(next, "/"))},
-		{"{{CSRF}}", pyHTMLEscape(c.app.Auth.LoginCSRF())},
+		{"{{CSRF}}", pyHTMLEscape(c.app.Auth().LoginCSRF())},
 		{"{{USERNAME}}", pyHTMLEscape(username)},
 		{"{{TRANSPORT}}", pyHTMLEscape(transport)},
 	} {
@@ -154,7 +154,7 @@ func (c *reqCtx) handleAuthPost() (bool, error) {
 		revoked := false
 		var headers headerList
 		var next string
-		if c.app.Auth != nil {
+		if c.app.Auth() != nil {
 			var err error
 			if headers, revoked, next, err = c.signOutCookies(all); err != nil {
 				return true, err
@@ -175,7 +175,7 @@ func (c *reqCtx) handleAuthPost() (bool, error) {
 		c.drainBody()
 		var headers headerList
 		target := c.externalPrefix() + "login"
-		if c.app.Auth != nil {
+		if c.app.Auth() != nil {
 			var user string
 			var err error
 			if headers, _, user, err = c.signOutCookies(false); err != nil {
@@ -193,7 +193,7 @@ func (c *reqCtx) handleAuthPost() (bool, error) {
 	default:
 		return false, nil
 	}
-	if c.app.Auth == nil {
+	if c.app.Auth() == nil {
 		c.redirect(c.externalPrefix(), 303, nil)
 		return true, nil
 	}
@@ -206,11 +206,11 @@ func (c *reqCtx) handleAuthPost() (bool, error) {
 	}
 	next := c.cleanAuthNext(body["next"])
 	username := body["username"]
-	if !c.app.Auth.VerifyLoginCSRF(body["csrf"]) {
+	if !c.app.Auth().VerifyLoginCSRF(body["csrf"]) {
 		return true, c.renderLogin(403, "The sign-in form expired or was not opened from this server. Reload and try again.", next, username, 0)
 	}
 	remember := strings.ToLower(body["remember"])
-	token, session, err := c.app.Auth.Login(c.ctx, username, body["password"], c.clientIP(),
+	token, session, err := c.app.Auth().Login(c.ctx, username, body["password"], c.clientIP(),
 		remember == "1" || remember == "on" || remember == "true" || remember == "yes")
 	if err != nil {
 		if ae, ok := err.(*auth.Error); ok {

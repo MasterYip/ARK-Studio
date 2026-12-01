@@ -218,8 +218,8 @@ func TestGPUAdminView(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	app.Auth = &auth.Manager{} // auth mode (only its presence is consulted here)
-	defer func() { app.Auth = nil }()
+	app.SetAuth(&auth.Manager{}) // auth mode (only its presence is consulted here)
+	defer func() { app.SetAuth(nil) }()
 	for user, want := range map[string]bool{"owner": true, "boss": true, "ana": false, "vic": false, "": false,
 		"stranger": false} {
 		c := &reqCtx{app: app, ctx: ctx, user: user}

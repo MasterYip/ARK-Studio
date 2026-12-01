@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"arkstudio/go/internal/blackbox"
@@ -19,6 +20,7 @@ import (
 	"arkstudio/go/internal/auth"
 	"arkstudio/go/internal/compat/pyjson"
 	"arkstudio/go/internal/compat/pytext"
+	"arkstudio/go/internal/modelaccounts"
 	"arkstudio/go/internal/org"
 	"arkstudio/go/internal/platform/procx"
 	"arkstudio/go/internal/presence"
@@ -71,8 +73,11 @@ type App struct {
 	Root     string
 	Projects *project.Manager
 	Org      *org.Manager
-	Auth     *auth.Manager // nil = loopback mode without accounts
-	Assets   *webui.Assets
+	// auth is the account manager; nil = loopback mode without accounts.
+	// A personal server switches it at runtime (remote_access.go), so it is
+	// read through Auth().
+	auth   atomic.Pointer[auth.Manager]
+	Assets *webui.Assets
 
 	BindHost     string
 	Port         int
@@ -94,23 +99,34 @@ type App struct {
 	responses  *responseCache
 	// Streams ends every long-lived stream on shutdown (internal/stream);
 	// cmd/ark-server registers Streams.Close with RegisterOnShutdown.
-	Streams   *stream.Hub
-	Sessions  *sessions.Manager
-	Providers *providers.Catalog // read-only agent CLI catalog
-	Worktrees *worktrees.Manager // agent worktrees (bound per request)
-	Terminals *workspace.Manager // the Editor's terminal registry
-	failures  *failureLimiter
-	StartedAt string
-	activity  projectActivity   // my_activity per project (project_activity.go)
-	writers   lastWriters       // latest writer per project (project_people.go)
-	reviews   projectNeedsCards // Needs you cards per project (project_reviews.go)
+	Streams      *stream.Hub
+	Sessions     *sessions.Manager
+	Providers    *providers.Catalog      // read-only agent CLI catalog
+	Worktrees    *worktrees.Manager      // agent worktrees (bound per request)
+	Terminals    *workspace.Manager      // the Editor's terminal registry
+	Shells       *workspace.ShellManager // interactive terminals (routes_shells.go)
+	shellTickets shellTickets
+	signIns      terminalSignIns // own-account sign-in failures and link changes (terminal_account.go)
+	failures     *failureLimiter
+	StartedAt    string
+	activity     projectActivity   // my_activity per project (project_activity.go)
+	writers      lastWriters       // latest writer per project (project_people.go)
+	reviews      projectNeedsCards // Needs you cards per project (project_reviews.go)
 	// Presence: which agent is on which node, memory only (routes_presence.go, Go only).
 	Presence *presence.Hub
 	invites  inviteLimiter // public invite routes (routes_invites.go, Go only)
 	// Phones through a Cloudflare Tunnel (mobile_tunnel.go, Go only).
 	cfTunnel mobileTunnel
+	// Server mode of a personal ARK (remote_access.go, Go only).
+	personal personalServer
 	// The Inbox: push limits and triage timers (routes_inbox.go, Go only).
 	inbox inboxState
+	// One session per launch request (launch_once.go).
+	launches launchOnce
+
+	// Model accounts (routes_modelaccounts.go), created on first use.
+	modelAccounts     *modelaccounts.Store
+	modelAccountsOnce sync.Once
 }
 
 // NewApp is App.__init__ for the ported subset.
@@ -142,12 +158,14 @@ func NewApp(cfg Config, authMgr *auth.Manager) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
-	a := &App{Cfg: cfg, Root: manager.Root, Projects: manager, Auth: authMgr, Assets: assets,
+	a := &App{Cfg: cfg, Root: manager.Root, Projects: manager, Assets: assets,
 		BindHost: "127.0.0.1", allowedHosts: map[string]bool{}, extraHosts: map[string]bool{},
-		sessionProjects: map[string]string{}, responses: newResponseCache(), Streams: stream.NewHub(), Terminals: workspace.NewManager(),
+		sessionProjects: map[string]string{}, responses: newResponseCache(), Streams: stream.NewHub(), Terminals: workspace.NewManager(), Shells: workspace.NewShellManager(),
 		failures: &failureLimiter{buckets: map[string][]float64{}},
 		Heavy:    procx.NewPool(cfg.HeavyLimit), Subprocess: procx.NewPool(cfg.SubprocessMax),
 		Admission: procx.NewPool(cfg.MaxInFlight), Presence: presence.New()}
+	a.auth.Store(authMgr)
+	a.Shells.OnEvent = a.onShellEvent
 	a.StartedAt = time.Now().UTC().Format("2006-01-02T15:04:05") + "+00:00"
 	if a.Assets != nil && a.Assets.Dir != "" {
 		if dir := project.FindDemoAssets(a.Assets.Dir); dir != "" {
@@ -255,8 +273,18 @@ func NewApp(cfg Config, authMgr *auth.Manager) (*App, error) {
 	if attached, ended := a.Sessions.Resume(); attached+ended > 0 {
 		fmt.Fprintf(os.Stderr, "agent sessions: %d re-attached, %d ended while the server was down\n", attached, ended)
 	}
+	// Turns that ended (while the server restarted) with messages queued
+	// for the next turn: start that turn now (queue_drain.go).
+	go func() {
+		if n := a.Sessions.DrainEndedQueues(48*time.Hour, time.Now()); n > 0 {
+			fmt.Fprintf(os.Stderr, "agent sessions: %d queued next turns started\n", n)
+		}
+	}()
 	if n := a.revokeEndedSessionTokens(); n > 0 {
 		fmt.Fprintf(os.Stderr, "agent sessions: revoked %d agent tokens of ended sessions\n", n)
+	}
+	if err := a.loadPersonalServer(ctx); err != nil { // remote_access.go
+		return nil, fmt.Errorf("server mode: %w", err)
 	}
 	return a, nil
 }
@@ -269,6 +297,7 @@ func (a *App) Close() {
 		a.Sessions.Detach()
 	}
 	a.Terminals.Shutdown()
+	a.Shells.Shutdown()
 	a.Projects.Close()
 	a.Org.Close()
 }
@@ -297,11 +326,11 @@ func cookiePathFromURL(public string) string {
 }
 
 func (a *App) configureAuthTransport() {
-	if a.Auth == nil || a.publicURL == "" {
+	if a.Auth() == nil || a.publicURL == "" {
 		return
 	}
-	a.Auth.CookiePath = cookiePathFromURL(a.publicURL)
-	a.Auth.Secure = strings.HasPrefix(strings.ToLower(a.publicURL), "https://")
+	a.Auth().CookiePath = cookiePathFromURL(a.publicURL)
+	a.Auth().Secure = strings.HasPrefix(strings.ToLower(a.publicURL), "https://")
 }
 
 // NormalizePublicURL is mobile.normalize_public_url.
@@ -483,3 +512,9 @@ func splitHostPort(addr string) string {
 	}
 	return host
 }
+
+// Auth is the account manager, nil in local mode (no accounts).
+func (a *App) Auth() *auth.Manager { return a.auth.Load() }
+
+// SetAuth switches between local mode (nil) and account mode.
+func (a *App) SetAuth(m *auth.Manager) { a.auth.Store(m) }

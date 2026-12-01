@@ -78,3 +78,20 @@ test("prices stay text; real inline math still parses", () => {
   assert.deepEqual(math("costs $5 and $10 total"), []);
   assert.deepEqual(math("where $x^2 + y$ and $n$ hold"), ["x^2 + y", "n"]);
 });
+
+test("a Markdown link to a unit labelled with its uid becomes a unit capsule", () => {
+  const link = (src) => markdownInlineTokens(src).find((token) => token.type === "link");
+  assert.equal(module.namespace.unitLinkRef(link("见 [D-0059](D-0059#options)。")), "D-0059");
+  assert.equal(module.namespace.unitLinkRef(link("[T-12](prj_ab12/T-12)")), "prj_ab12/T-12");
+  assert.equal(module.namespace.unitLinkRef(link("[选项](D-0059#options)")), "");
+  assert.equal(module.namespace.unitLinkRef(link("[D-1](https://example.com)")), "");
+});
+
+test("bare unit ids in text become capsules; paths, words and anchors stay text", () => {
+  const refs = (s) => module.namespace.bareUnitRefs(s).filter((p) => typeof p !== "string").map((p) => p.ref);
+  const eq = (a, b) => assert.equal(JSON.stringify(a), JSON.stringify(b));
+  eq(refs("候选清单见 T-0150 任务文件夹，按 D-0059 选方案"), ["T-0150", "D-0059"]);
+  eq(refs("见T-0150。(TP-0012) RUN-0003"), ["T-0150", "TP-0012", "RUN-0003"]);
+  eq(refs("tasks/T-0150/a.md GPT-4 RTX-4070 #T-0150 X-12 T-0150a abc-T-0150"), []);
+  eq(module.namespace.bareUnitRefs("a T-0150 b"), ["a ", { ref: "T-0150" }, " b"]);
+});

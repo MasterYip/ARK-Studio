@@ -25,6 +25,8 @@ import {
 import { sizeView, formatSize, graphHostId, isLocalPath } from "./location-size-model.js";
 import { sizeBadge, refreshLocationSize } from "./location-size.js";
 import { connectionStore, openMenuItems } from "./resource-open.js";
+import { renameDeviceItem } from "./rename-dialogs.js";
+import { renameHostId } from "./support-model.js";
 
 const REFRESH_MS = 30000;
 const FILTER_KEY = "ark.resourcesGraph.filters";
@@ -1117,6 +1119,10 @@ export function resourcesGraphPanel(ctx) {
       if (card.device.kind === "gpu-server") {
         items.push({ label: t("resources.open_gpu_board"), icon: "cpu", onClick: () => ctx.navigateWorkspace?.("execute", "gpu") });
       }
+      // "Rename this device": the name in the person's own setup (rename-dialogs.js).
+      const renameItem = !many && ctx.S?.session?.project_permission !== "read"
+        ? renameDeviceItem(ctx, { hostId: renameHostId(card.device), label: card.device.label, onDone: () => load() }) : null;
+      if (renameItem) items.push(renameItem);
       // A location opens in its folder; a card (or a row without a path) at the device.
       const res = target.resource;
       const located = res && !res.redacted && typeof res.path === "string" && res.path;

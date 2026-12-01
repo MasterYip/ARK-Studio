@@ -9,11 +9,11 @@
 // Personal (personal settings "agents"): an agent is listed when this person
 // set something for it (a command, a credential, or switched it off).
 
-export const AGENT_IDS = ["dsh", "claude", "codex", "opencode", "cursor", "gemini"];
+export const AGENT_IDS = ["dsh", "claude", "codex", "opencode", "cursor", "gemini", "antigravity"];
 
 export const AGENT_ENV_DEFAULT = {
   claude: "ANTHROPIC_API_KEY", codex: "OPENAI_API_KEY", dsh: "TENCENTHUB_API_KEY",
-  gemini: "GEMINI_API_KEY", cursor: "CURSOR_API_KEY",
+  gemini: "GEMINI_API_KEY", antigravity: "GEMINI_API_KEY", cursor: "CURSOR_API_KEY",
 };
 
 const entry = (providers, id) => (providers && typeof providers[id] === "object" && providers[id]) || {};

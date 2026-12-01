@@ -96,7 +96,7 @@ test("the card checks, refreshes and copies the ARK & dependency config prompt",
   assert.match(view, /copyBtn\.hidden = !offerArkConfig\(status\)/);
   assert.match(view, /card\.hidden = true; \/\/ not an operator/);
   const home = await read("js/views/onboarding.js");
-  assert.match(home, /if \(offerArkConfig\(arkStatus\)\) cards\.appendChild\(card\(arkConfigEntry\(arkStatus\.mode\)\)\)/);
+  assert.match(home, /if \(offerArkConfig\(arkStatus\)\) cards\.appendChild\(card\(arkConfigEntry\(arkStatus\.mode\), \{ inLibrary: false \}\)\)/);
   assert.match(view, /"data-health-copy": ""/);
   assert.match(view, /"data-health-refresh": "", onclick: \(\) => load\(true\)/);
   // Settings › Server › ARK & dependencies, for operators only; the card

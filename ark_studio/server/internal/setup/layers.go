@@ -1014,6 +1014,12 @@ func (e *Env) SetHost(v *Viewer, label, actor, hostID string) (*obj, error) {
 	if host == "" {
 		host = v.HostID
 	}
+	// Go only (2026-11-30): "Rename this device" names a device other than
+	// the one asking.  Only the viewer's own devices (ownHostIDs) and the ARK
+	// server's machine (sessions run there); the name lives in their layer.
+	if host != v.HostID && !e.mayNameHost(v, host) {
+		return nil, setupErr("device not found among your devices", 404, "SETUP_HOST_NOT_FOUND")
+	}
 	record, err := e.loadLayer("user", v.User)
 	if err != nil {
 		return nil, err
@@ -1033,6 +1039,20 @@ func (e *Env) SetHost(v *Viewer, label, actor, hostID string) (*obj, error) {
 		return nil, err
 	}
 	return pyjson.NewObject("ok", true, "host", pyjson.NewObject("id", host, "label", hostLabelFor(record, host))), nil
+}
+
+// mayNameHost: host is one of the viewer's devices or the ARK server's machine.
+func (e *Env) mayNameHost(v *Viewer, host string) bool {
+	if host == MachineFingerprint() || (LegacyMachineFingerprint() != "" && host == LegacyMachineFingerprint()) {
+		return true
+	}
+	al := e.aliases()
+	for _, id := range e.ownHostIDs(v) {
+		if id == host || al.same(id, host) {
+			return true
+		}
+	}
+	return false
 }
 
 // AddLocation is add_location.

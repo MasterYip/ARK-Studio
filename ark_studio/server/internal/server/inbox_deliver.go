@@ -68,7 +68,7 @@ func (s inboxSession) public(projectID string) *pyjson.Object {
 // inboxOwnSession: the session is the person's (any session on a server
 // without accounts).
 func (a *App) inboxOwnSession(owner, user string) bool {
-	if a.Auth == nil {
+	if a.Auth() == nil {
 		return true
 	}
 	return owner != "" && strings.EqualFold(owner, user)
@@ -136,7 +136,7 @@ func (a *App) inboxProviders() []string {
 	if a.Sessions == nil {
 		return nil
 	}
-	order := []string{"claude", "codex", "gemini", "dsh", "opencode", "cursor"}
+	order := []string{"claude", "codex", "gemini", "antigravity", "dsh", "opencode", "cursor"}
 	rank := func(id string) int {
 		for i, x := range order {
 			if x == id {

@@ -32,7 +32,7 @@ func invitePost(t *testing.T, app *App, path string, body map[string]any, header
 func signup(t *testing.T, app *App, token, username, password string) gpuReply {
 	t.Helper()
 	return invitePost(t, app, inviteSignupPath, map[string]any{"token": token,
-		"csrf": app.Auth.LoginCSRF(), "username": username, "display_name": "New " + username, "password": password}, nil)
+		"csrf": app.Auth().LoginCSRF(), "username": username, "display_name": "New " + username, "password": password}, nil)
 }
 
 func TestInviteCreateListRevoke(t *testing.T) {
@@ -147,7 +147,7 @@ func TestInviteSignupJoinsAndSignsIn(t *testing.T) {
 	if s := invitePost(t, app, inviteSignupPath, map[string]any{"token": token, "username": "x1", "password": "longpassword"}, nil); s.code != 403 {
 		t.Errorf("no csrf: %d %s", s.code, s.raw)
 	}
-	if s := invitePost(t, app, inviteSignupPath, map[string]any{"token": token, "csrf": app.Auth.LoginCSRF(), "username": "x1",
+	if s := invitePost(t, app, inviteSignupPath, map[string]any{"token": token, "csrf": app.Auth().LoginCSRF(), "username": "x1",
 		"password": "longpassword"}, map[string]string{"Origin": "https://evil.example"}); s.code != 403 {
 		t.Errorf("cross-site: %d %s", s.code, s.raw)
 	}
@@ -163,7 +163,7 @@ func TestInviteSignupJoinsAndSignsIn(t *testing.T) {
 		t.Errorf("org role: %q", role)
 	}
 	// The new account can sign in with its password and lands in the project.
-	if name, err := app.Auth.VerifyCredentials(ctx, "newbie", "longpassword", "10.0.0.9"); err != nil || name != "newbie" {
+	if name, err := app.Auth().VerifyCredentials(ctx, "newbie", "longpassword", "10.0.0.9"); err != nil || name != "newbie" {
 		t.Errorf("sign in: %q %v", name, err)
 	}
 	if b := gpuCall(t, app, "GET", "/api/bootstrap", nil, sessionCookie(app, "newbie")); b.code != 200 ||

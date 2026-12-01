@@ -1,6 +1,7 @@
 // Home "Start with an agent" panel: environment-setup status plus copy-ready
-// prompts a new user pastes into DSH, Codex or Claude Code.  ARK keeps the
-// record; the external agent does the work through the agent API.
+// prompts a new user pastes into DSH, Codex or Claude Code, or runs in an
+// ARK session (the Run dialog with the prompt as its start option).  ARK
+// keeps the record; the agent works through the agent API.
 import { h, clear } from "../dom.js";
 import { t, getLang } from "../i18n.js";
 import { icon } from "../icons.js";
@@ -11,7 +12,8 @@ import { openSetupReview } from "./setup-resources.js";
 import { newArkSessionId } from "../session-context-model.js";
 import { BUILTIN_PROMPTS, promptLang, libraryPromptText, arkConfigEntry } from "../starter-prompts.js";
 import { offerArkConfig } from "../setup-health-model.js";
-import { libraryEntries, pinnedEntries, entryTitle, entryDesc, prunePins } from "../prompt-library-model.js";
+import { libraryEntries, pinnedEntries, entryTitle, entryDesc, entryWhen, prunePins } from "../prompt-library-model.js";
+import { canRunInArk, runPrefill } from "../prompt-run-model.js";
 import { openPromptLibrary } from "./prompt-library.js";
 import { needsReview, needsConfirm } from "../setup-review-model.js";
 import { connectionStatus } from "./agent-connect.js";
@@ -219,23 +221,34 @@ export function startPanel(ctx) {
     },
   };
   const cards = h("div", { class: "start-grid start-grid-two" });
-  const card = (item) => h("div", { class: `start-card start-card-${item.id}`, "data-prompt": item.id },
-    h("div", { class: "start-card-head" },
-      h("span", { class: "start-ic" }, icon(item.icon || "pen", "sm")),
-      h("b", null, entryTitle(item, lang))),
-    h("p", { class: "start-desc" }, entryDesc(item, lang)),
-    h("div", { class: "start-actions" },
-      h("button", { class: "btn sm primary", type: "button", "data-copy-token": item.id, onclick: () => copyEntry(item) },
-        icon("copy", "sm"), t("start.copy")),
-      h("button", { class: "btn sm ghost", type: "button", "data-start-preview": item.id, onclick: () => previewEntry(item) },
-        t("start.preview"))));
+  // Each card: title, when it is run, one line, then one row of actions
+  // (Copy, Run in an ARK session, Preview at the end).
+  const card = (item, { inLibrary = true } = {}) => {
+    const when = entryWhen(item, lang);
+    const run = canRunInArk({ project, session: ctx.S.session, entry: item })
+      ? h("button", { class: "btn sm", type: "button", "data-start-run": item.id, title: t("start.run_title"),
+        onclick: () => ctx.openSessionLaunch?.(runPrefill(item, { inLibrary })) }, icon("play", "sm"), t("start.run"))
+      : null;
+    return h("div", { class: `start-card start-card-${item.id}`, "data-prompt": item.id },
+      h("div", { class: "start-card-head" },
+        h("span", { class: "start-ic" }, icon(item.icon || "pen", "sm")),
+        h("b", null, entryTitle(item, lang))),
+      when ? h("span", { class: "start-when", "data-start-when": "" }, when) : null,
+      h("p", { class: "start-desc" }, entryDesc(item, lang)),
+      h("div", { class: "start-actions" },
+        h("button", { class: "btn sm primary", type: "button", "data-copy-token": item.id, onclick: () => copyEntry(item) },
+          icon("copy", "sm"), t("start.copy")),
+        run,
+        h("button", { class: "btn sm ghost start-preview-btn", type: "button", "data-start-preview": item.id, onclick: () => previewEntry(item) },
+          t("start.preview"))));
+  };
   // The ARK config card comes first, only for the people who run ARK (the
   // check answers only local mode and organization admins) and only while
   // something on the machine is not ready.
   let arkStatus = null;
   const renderCards = () => {
     clear(cards);
-    if (offerArkConfig(arkStatus)) cards.appendChild(card(arkConfigEntry(arkStatus.mode)));
+    if (offerArkConfig(arkStatus)) cards.appendChild(card(arkConfigEntry(arkStatus.mode), { inLibrary: false }));
     const pinned = pinnedEntries(lib.pins, libraryEntries(lib.state || {}));
     for (const item of pinned) cards.appendChild(card(item));
     if (!pinned.length) cards.appendChild(h("p", { class: "muted start-none" }, t("prompts.none_pinned")));

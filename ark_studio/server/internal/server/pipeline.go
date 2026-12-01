@@ -31,6 +31,11 @@ func (c *reqCtx) personalAgentPathAllowed(path string) bool {
 	if strings.HasPrefix(path, "/api/agent/v1/") || path == "/api/media/upload" || path == "/api/skills/agent-team/tasks" {
 		return true
 	}
+	// Agents start (child) ARK sessions with their own token (D-0067,
+	// routes_sessionlaunch.go).
+	if path == "/api/agent-sessions" && c.r.Method == "POST" {
+		return true
+	}
 	get := c.r.Method == "GET" || c.r.Method == "HEAD"
 	return get && (path == "/api/export" || mediaRawRoute.MatchString(path))
 }
@@ -58,14 +63,17 @@ func (c *reqCtx) readToken() string {
 }
 
 func (c *reqCtx) authSession() (*auth.Session, error) {
-	if c.app.Auth == nil {
+	m := c.app.Auth()
+	if m == nil {
 		return nil, nil
 	}
-	token := auth.ParseCookie(c.header("Cookie"), auth.CookieName)
-	if token == "" {
-		return nil, nil
+	if token := auth.ParseCookie(c.header("Cookie"), auth.CookieName); token != "" {
+		if s, err := m.Authenticate(c.ctx, token); err != nil || s != nil {
+			return s, err
+		}
 	}
-	return c.app.Auth.Authenticate(c.ctx, token)
+	// Server mode: the computer's own window is the owner (remote_access.go).
+	return c.personalLocalSession(m), nil
 }
 
 // guardPublicAuth is Handler._guard_public_auth.
@@ -73,7 +81,7 @@ func (c *reqCtx) guardPublicAuth() error {
 	if bound, err := c.bindPersonalToken(); bound || err != nil {
 		return err
 	}
-	if c.app.Auth == nil {
+	if c.app.Auth() == nil {
 		return nil
 	}
 	session, err := c.authSession()
@@ -91,6 +99,10 @@ func (c *reqCtx) guardPublicAuth() error {
 		// A paired phone acts as the account that created its pairing code
 		// and is pinned to the paired project (_guard_mobile narrows it next).
 		c.bindMobile(ms.User, ms)
+	}
+	// Server mode: other local clients of this computer act as the owner.
+	if session == nil && ms == nil && c.personalLocalOwner() {
+		return nil
 	}
 	// The Android update manifest is as public as the APKs (app_manifest.go).
 	if publicAuthPaths[c.path] || loginAssets[c.path] || c.path == appManifestPath || session != nil || ms != nil {
@@ -172,7 +184,7 @@ func (c *reqCtx) currentProject() (*project.Project, error) {
 		return c.project, nil
 	}
 	a := c.app
-	if a.Auth == nil {
+	if a.Auth() == nil {
 		a.mu.Lock()
 		c.project = a.project
 		a.mu.Unlock()
@@ -238,7 +250,7 @@ func (c *reqCtx) currentProject() (*project.Project, error) {
 		// Pin the session (and, the first time, the person) to it, so a
 		// restart or a project someone else creates later never changes
 		// what this session shows.
-		a.Auth.SetSessionProject(c.session, p.ID())
+		a.Auth().SetSessionProject(c.session, p.ID())
 		userID, err := a.Org.UserIDFor(c.ctx, user)
 		if err != nil {
 			return nil, err
@@ -326,11 +338,15 @@ func (c *reqCtx) defaultProjectFor(user string) (*project.Project, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, summary := range c.app.Projects.ListProjects() {
-		id, _ := summary.Value("id").(string)
-		if visible[id] {
-			if p, err := c.app.Projects.Open(summary.Value("path").(string)); err == nil {
-				return p, nil
+	// Archived projects only when no other is visible (routes_projectarchive.go).
+	summaries := c.app.Projects.ListProjects()
+	for _, archived := range []bool{false, true} {
+		for _, summary := range summaries {
+			id, _ := summary.Value("id").(string)
+			if visible[id] && pyjson.Truthy(summary.Value("archived")) == archived {
+				if p, err := c.app.Projects.Open(summary.Value("path").(string)); err == nil {
+					return p, nil
+				}
 			}
 		}
 	}
@@ -348,7 +364,7 @@ func (c *reqCtx) accountName(name string) (string, bool) {
 	if text == "" {
 		return "", false
 	}
-	if c.app.Auth == nil {
+	if c.app.Auth() == nil {
 		if strings.ToLower(text) == org.LocalUsername {
 			return org.LocalUsername, true
 		}
@@ -376,7 +392,7 @@ func (c *reqCtx) require(level string) (*project.Project, error) {
 		}
 	}
 	if p == nil {
-		if c.app.Auth != nil {
+		if c.app.Auth() != nil {
 			return nil, apiErr(409, "No project is available for your account yet. Ask an "+
 				"organization admin for a project grant.", "NO_PROJECT_ACCESS")
 		}
@@ -392,10 +408,13 @@ func (c *reqCtx) require(level string) (*project.Project, error) {
 			return nil, apiErr(403, fmt.Sprintf("This agent token has %s scope; the action needs %s access.", scope, level), "AGENT_TOKEN_SCOPE")
 		}
 	}
-	if c.app.Auth != nil {
+	if c.app.Auth() != nil {
 		if err := c.checkProjectAccess(p, level); err != nil {
 			return nil, err
 		}
+	}
+	if err := c.refuseArchivedWrite(p, level); err != nil { // routes_projectarchive.go
+		return nil, err
 	}
 	return p, nil
 }

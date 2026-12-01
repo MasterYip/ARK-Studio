@@ -84,7 +84,7 @@ CREATE TABLE IF NOT EXISTS inbox_prefs(
 );`
 
 // inboxColumns are added to an older inbox_items table.
-var inboxColumns = [][2]string{{"delivery_json", "TEXT"}}
+var inboxColumns = [][2]string{{"delivery_json", "TEXT"}, {"guidance_json", "TEXT"}}
 
 // migrateInbox adds the columns of newer versions to inbox_items.
 func migrateInbox(ctx context.Context, db *sqlitedb.DB) error {
@@ -551,6 +551,75 @@ func (m *Manager) FileInboxItem(ctx context.Context, userID, id, projectID, uid,
 func (m *Manager) SetInboxDelivery(ctx context.Context, userID, id string, delivery *pyjson.Object) error {
 	return m.exec(ctx, "UPDATE inbox_items SET delivery_json=?, updated_at=? WHERE id=? AND user_id=?",
 		string(pyjson.Dumps(delivery)), clock.UTCNow(), id, userID)
+}
+
+// InboxMaxGuidance is the longest note a person adds when asking for a new
+// proposal; InboxGuidanceKept is how many notes an item keeps.
+const (
+	InboxMaxGuidance  = 2000
+	InboxGuidanceKept = 10
+)
+
+// AddInboxGuidance records a note the person wrote when asking for a new
+// proposal of an open item (who, when, the note and the proposal it
+// answers).  The triage reads the notes; the Inbox shows them.
+func (m *Manager) AddInboxGuidance(ctx context.Context, userID, id, by, note string, previous *pyjson.Object) (bool, error) {
+	note = strings.TrimSpace(strings.ReplaceAll(note, "\r\n", "\n"))
+	if note == "" {
+		return false, nil
+	}
+	if utf8.RuneCountInString(note) > InboxMaxGuidance {
+		return false, inboxErr(400, "note is longer than "+itoa(InboxMaxGuidance)+" characters", "INBOX_INVALID")
+	}
+	done := false
+	err := m.DB.Write(ctx, func(q sqlitedb.Querier) error {
+		row, ok, err := sqlitedb.QueryOne(ctx, q, "SELECT guidance_json FROM inbox_items WHERE id=? AND user_id=? AND status IN ('pending','proposed')", id, userID)
+		if err != nil || !ok {
+			return err
+		}
+		list := InboxGuidance(row.Str("guidance_json"))
+		entry := pyjson.NewObject("by", by, "at", clock.UTCNow(), "note", note)
+		if previous != nil {
+			entry.Set("previous", previous)
+		}
+		list = append(list, entry)
+		if len(list) > InboxGuidanceKept {
+			list = list[len(list)-InboxGuidanceKept:]
+		}
+		out := make([]any, len(list))
+		for i, o := range list {
+			out[i] = o
+		}
+		if _, err := q.ExecContext(ctx, "UPDATE inbox_items SET guidance_json=?, updated_at=? WHERE id=? AND user_id=?",
+			string(pyjson.Dumps(out)), clock.UTCNow(), id, userID); err != nil {
+			return err
+		}
+		done = true
+		return nil
+	}, nil)
+	if err == nil && done {
+		err = m.Log(ctx, userID, "inbox.guidance", "", pyjson.NewObject("item", id, "by", by))
+	}
+	return done, err
+}
+
+// InboxGuidance reads the notes of an item (guidance_json), oldest first.
+func InboxGuidance(raw string) []*pyjson.Object {
+	if raw == "" {
+		return nil
+	}
+	v, err := pyjson.Loads(raw)
+	if err != nil {
+		return nil
+	}
+	list, _ := v.([]any)
+	var out []*pyjson.Object
+	for _, x := range list {
+		if o, ok := x.(*pyjson.Object); ok && pyjson.Str(o.Value("note")) != "" {
+			out = append(out, o)
+		}
+	}
+	return out
 }
 
 // RejectInboxItem rejects an open item.

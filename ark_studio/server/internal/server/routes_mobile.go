@@ -465,11 +465,11 @@ func (a *App) connectionInfo(hostHeader, requestScheme string) (*pyjson.Object, 
 	if mode == "loopback" {
 		autoBase, autoSource = "", "loopback"
 	}
-	authRequired := a.Auth != nil
+	authRequired := a.Auth() != nil
 	authUser, authNote := "", "No account is configured. ARK is loopback-only by default; it "+
 		"refuses a public bind without authentication."
 	if authRequired {
-		authUser = a.Auth.Username
+		authUser = a.Auth().Username
 		authNote = "Sign in with the ARK account before the app or API responds. " +
 			"The phone opens the login page first, then claims the pairing code."
 	}
@@ -629,7 +629,7 @@ func (c *reqCtx) mobileSessionForProject() *mobile.Session {
 	if s == nil {
 		return nil
 	}
-	if c.app.Auth != nil && s.User == "" {
+	if c.app.Auth() != nil && s.User == "" {
 		return nil
 	}
 	if p, err := c.mobileProjectOf(s); err != nil || p == nil {
@@ -646,7 +646,7 @@ func (c *reqCtx) mobileProjectOf(s *mobile.Session) (*project.Project, error) {
 	if err != nil {
 		return nil, err
 	}
-	if c.app.Auth == nil {
+	if c.app.Auth() == nil {
 		if p == nil {
 			c.app.mu.Lock()
 			p = c.app.project
@@ -712,7 +712,15 @@ var (
 		"/api/assistant/extract", "/api/agent-sessions", "/api/workspace",
 		"/api/mobile/session", "/api/health", "/api/changes", "/api/events",
 		"/api/unit-details",
-		"/api/trash"} // Go only: the recycle bin (routes_trash.go)
+		"/api/trash", // Go only: the recycle bin (routes_trash.go)
+		// What a person does on a computer: Needs you, My Board, the Inbox,
+		// messages to agents, review groups, prompts, search, session
+		// contexts, hand-offs and the worktrees a new session can use.  Each
+		// route checks the account's role and a read-only phone is refused
+		// writes (mobile.Authenticate).
+		"/api/needs", "/api/me/board", "/api/agent-messages", "/api/agent-conversations",
+		"/api/agent-rules", "/api/reviews", "/api/presence", "/api/prompts", "/api/search",
+		"/api/session-contexts", "/api/task-handoff", "/api/plugins/ai", "/api/worktrees", "/api/inbox"}
 	mobileScopedGet = map[string]bool{"/api/org": true, "/api/projects": true, "/api/gpu/dashboard": true,
 		notificationsPath:  true, // Go only (notifications.go)
 		"/api/mobile/apps": true} // the app downloads (/download/android-apps.json lists them publicly)
@@ -807,8 +815,8 @@ func (c *reqCtx) guardMobile() error {
 		if user == "" && session != nil {
 			user = session.Username
 		}
-		if user == "" && c.app.Auth != nil {
-			user = c.app.Auth.Username
+		if user == "" && c.app.Auth() != nil {
+			user = c.app.Auth().Username
 		}
 		if session != nil && user != "" && strings.ToLower(session.Username) != strings.ToLower(user) {
 			return apiErr(403, "This mobile session belongs to another account.", "PAIRING_WRONG_USER")
@@ -914,7 +922,7 @@ func (c *reqCtx) mobileGet(path string) (bool, error) {
 		}
 		return true, err
 	case "/api/mobile/session":
-		if c.app.Auth != nil {
+		if c.app.Auth() != nil {
 			session, err := c.authSession()
 			if err != nil {
 				return true, err
@@ -1002,14 +1010,14 @@ func (c *reqCtx) mobileStatus(token string, required bool) (*pyjson.Object, erro
 		}
 	}
 	var authUser any
-	if c.app.Auth != nil {
+	if c.app.Auth() != nil {
 		authUser = c.actor()
 	}
 	return pyjson.NewObject("required", required, "authenticated", authenticated, "token_present", token != "",
 		"reason", reason, "permission", perm, "read_only", readOnly, "expires_at", expires,
 		"project", pyjson.NewObject("id", p.ID(), "name", p.Name()), "source", source, "user", user,
 		"scope", "user", "switchable", switchable, "access", access,
-		"auth_required", c.app.Auth != nil, "auth_user", authUser,
+		"auth_required", c.app.Auth() != nil, "auth_user", authUser,
 		"cache_id", c.cacheIDOrNil(), "cache_schema", clientCacheSchema,
 		"connection", pyjson.NewObject("mode", info.Value("mode"), "loopback_only", info.Value("loopback_only"),
 			"public_url", info.Value("public_url"), "advertised_urls", info.Value("advertised_urls"),
@@ -1050,7 +1058,7 @@ func (c *reqCtx) mobileAccess(s *mobile.Session, p *project.Project) any {
 		return nil
 	}
 	perm := "admin"
-	if c.app.Auth != nil {
+	if c.app.Auth() != nil {
 		var err error
 		if perm, err = c.mobileAccountPermission(s.User, p); err != nil || perm == "" {
 			return nil
@@ -1065,12 +1073,12 @@ func (c *reqCtx) mobileAccess(s *mobile.Session, p *project.Project) any {
 // userDevices lists the pairings of the signed-in person (every pairing on
 // a server without accounts).
 func (c *reqCtx) userDevices() []any {
-	return c.app.Mobile.UserDevices(c.actor(), c.app.Auth == nil)
+	return c.app.Mobile.UserDevices(c.actor(), c.app.Auth() == nil)
 }
 
 // mobileProjectList is Handler._mobile_project_list.
 func (c *reqCtx) mobileProjectList(user string) ([]any, error) {
-	if c.app.Auth != nil {
+	if c.app.Auth() != nil {
 		c.user = user
 		c.resolved = false
 	}
@@ -1166,7 +1174,7 @@ func (c *reqCtx) mobilePost(path string, body *pyjson.Object) (bool, error) {
 	case reMobileRevoke.MatchString(path):
 		// A person revokes their own devices (a pairing is the user's, not a
 		// project's); audited in the org log.
-		revoked, err := c.app.Mobile.RevokeOwned(reMobileRevoke.FindStringSubmatch(path)[1], c.actor(), c.app.Auth == nil)
+		revoked, err := c.app.Mobile.RevokeOwned(reMobileRevoke.FindStringSubmatch(path)[1], c.actor(), c.app.Auth() == nil)
 		if err != nil {
 			return true, mobileErr(err)
 		}
@@ -1265,7 +1273,7 @@ func (c *reqCtx) createPairing(body *pyjson.Object, requestHost string, requestP
 		"session_permanent", pair.Value("session_permanent"), "session_ttl", pair.Value("session_ttl")),
 		"code", pair.Value("token"), "pairing_url", pairingURL, "payload", pairingURL, "qr_svg", svg,
 		"base_url", base, "base_source", source, "auto", overrideHost == "" && overrideBase == "",
-		"auth_required", c.app.Auth != nil, "requires_login", c.app.Auth != nil, "project", summary))
+		"auth_required", c.app.Auth() != nil, "requires_login", c.app.Auth() != nil, "project", summary))
 	return nil
 }
 
@@ -1291,13 +1299,13 @@ func (c *reqCtx) claimPairing(body *pyjson.Object) (*pyjson.Object, error) {
 		return nil, apiErr(404, "The paired project is no longer available.", "MOBILE_WRONG_PROJECT")
 	}
 	current := ""
-	if c.app.Auth != nil {
+	if c.app.Auth() != nil {
 		current = c.actor()
 	}
 	if current != "" && record.User != "" && strings.ToLower(current) != strings.ToLower(record.User) {
 		return nil, apiErr(403, "This pairing code belongs to a different ARK account.", "PAIRING_WRONG_USER")
 	}
-	if c.app.Auth != nil {
+	if c.app.Auth() != nil {
 		if record.User == "" {
 			return nil, apiErr(403, "This pairing code has no bound account.", "PAIRING_UNBOUND")
 		}
@@ -1331,7 +1339,7 @@ func (c *reqCtx) claimPairing(body *pyjson.Object) (*pyjson.Object, error) {
 
 // mobileLogin is Handler._mobile_login.
 func (c *reqCtx) mobileLogin(body *pyjson.Object) error {
-	if c.app.Auth == nil {
+	if c.app.Auth() == nil {
 		return apiErr(400, "This ARK server has no account sign-in. Pair the phone with the "+
 			"QR code from Settings → Mobile instead.", "AUTH_NOT_CONFIGURED")
 	}
@@ -1340,7 +1348,7 @@ func (c *reqCtx) mobileLogin(body *pyjson.Object) error {
 		return apiErr(415, "Send the sign-in as application/json.", "UNSUPPORTED_MEDIA_TYPE")
 	}
 	client := c.clientIP()
-	user, err := c.app.Auth.VerifyCredentials(c.ctx, strOrEmptyAny(body.Value("username")), strOrEmptyAny(body.Value("password")), client)
+	user, err := c.app.Auth().VerifyCredentials(c.ctx, strOrEmptyAny(body.Value("username")), strOrEmptyAny(body.Value("password")), client)
 	if err != nil {
 		if ae, ok := err.(*auth.Error); ok {
 			var headers headerList
@@ -1431,7 +1439,7 @@ func (c *reqCtx) mobileSwitchProject(body *pyjson.Object) (*pyjson.Object, error
 	if p == nil || p.ID() == demoID {
 		return nil, apiErr(404, "Project not found or not accessible for this account.", "PROJECT_NOT_ACCESSIBLE")
 	}
-	if c.app.Auth != nil {
+	if c.app.Auth() != nil {
 		account, err := c.mobileAccountPermission(s.User, p)
 		if err != nil {
 			return nil, err
@@ -1459,7 +1467,7 @@ func (c *reqCtx) moveMobile(p *project.Project) error {
 	if _, err := c.app.Mobile.Rebind(c.mobileToken(), p.ID(), p.Name()); err != nil {
 		return mobileErr(err)
 	}
-	if c.app.Auth == nil {
+	if c.app.Auth() == nil {
 		c.app.mu.Lock()
 		c.app.project = p
 		c.app.mu.Unlock()
@@ -1481,7 +1489,7 @@ func (c *reqCtx) mobilePairPermission(pairID string, body *pyjson.Object) error 
 	if c.mobileSession != nil {
 		return apiErr(403, "A paired phone cannot manage pairing codes.", "MOBILE_SCOPE")
 	}
-	changed, err := c.app.Mobile.SetPermission(pairID, c.actor(), c.app.Auth == nil, body.Value("permission"))
+	changed, err := c.app.Mobile.SetPermission(pairID, c.actor(), c.app.Auth() == nil, body.Value("permission"))
 	if err != nil {
 		return mobileErr(err)
 	}
@@ -1508,7 +1516,7 @@ func (c *reqCtx) mobileMerge(body *pyjson.Object) error {
 	}
 	like := pytext.Strip(strOrEmptyAny(body.Value("like")))
 	dryRun := pyjson.Truthy(body.Value("dry_run"))
-	plan, err := c.app.Mobile.MergeDevices(c.actor(), c.app.Auth == nil, ids, like, dryRun)
+	plan, err := c.app.Mobile.MergeDevices(c.actor(), c.app.Auth() == nil, ids, like, dryRun)
 	if err != nil {
 		return mobileErr(err)
 	}
@@ -1533,7 +1541,7 @@ func (c *reqCtx) mobileStale(body *pyjson.Object) error {
 		return apiErr(403, "A paired phone cannot manage pairing codes.", "MOBILE_SCOPE")
 	}
 	dryRun := pyjson.Truthy(body.Value("dry_run"))
-	stale := c.app.Mobile.StaleDevices(c.actor(), c.app.Auth == nil, dryRun)
+	stale := c.app.Mobile.StaleDevices(c.actor(), c.app.Auth() == nil, dryRun)
 	if !dryRun {
 		for _, r := range stale {
 			if err := c.auditPair("mobile.pair.revoke_stale", r.(*pyjson.Object)); err != nil {

@@ -1,0 +1,367 @@
+package sessions
+
+// Model accounts (D-0064, internal/modelaccounts): the account a session
+// runs with (every harness with accounts: Codex, Claude Code, Gemini CLI,
+// OpenCode, Cursor, DSH).  The launch request names one
+// (body.model_account: an account id, "" = the project's default for the
+// platform, AccountServer = the server's own setup); the session keeps it
+// for every later turn (meta.model_account, model_account_label), so a
+// resumed or forked conversation finds its history in the same Codex home.
+// Each process start resolves the account again, so a revoked permission,
+// a removed account or a missing key stops the next turn with a clear
+// message.
+//
+// The account adds environment (CODEX_HOME / CLAUDE_CONFIG_DIR /
+// GEMINI_CLI_HOME / XDG_DATA_HOME, or the key variable and base URL) and,
+// for a Codex API-key account, the provider settings as `-c` arguments
+// after `codex exec`.
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+
+	"arkstudio/go/internal/compat/pyjson"
+	"arkstudio/go/internal/compat/pytext"
+	"arkstudio/go/internal/compat/pyurl"
+	"arkstudio/go/internal/modelaccounts"
+	"arkstudio/go/internal/providers"
+)
+
+// AccountServer in body.model_account: the server's own setup, not the
+// project's default account.
+const AccountServer = "server"
+
+// accountPlatform reports a platform that can have model accounts.
+func accountPlatform(platform string) bool {
+	return modelaccounts.Supports(platform)
+}
+
+// isolatedActor reports whether actor's sessions run under their own Linux
+// account (errors are left to the spawn, which refuses the launch).
+func isolatedActor(h *Hooks, actor string) bool {
+	if h == nil || h.LinuxAccount == nil {
+		return false
+	}
+	account, err := h.LinuxAccount(actor)
+	return err == nil && strings.TrimSpace(account) != ""
+}
+
+// startAccount resolves the account of a new session ("" id: none).
+func (m *Manager) startAccount(h *Hooks, actor, platform, requested string) (*modelaccounts.Launch, error) {
+	requested = strings.TrimSpace(requested)
+	if !accountPlatform(platform) {
+		if requested != "" && requested != AccountServer {
+			return nil, serr("this agent has no model accounts", 400, "MODEL_ACCOUNT_PLATFORM")
+		}
+		return nil, nil
+	}
+	if h == nil || h.ModelAccount == nil {
+		if requested != "" && requested != AccountServer {
+			return nil, serr("model accounts are not available on this server", 400, "MODEL_ACCOUNT_UNAVAILABLE")
+		}
+		return nil, nil
+	}
+	id := requested
+	if id == "" && h.ModelAccountDefault != nil {
+		id = h.ModelAccountDefault(actor, platform)
+	}
+	if id == "" || id == AccountServer {
+		return nil, nil
+	}
+	l, err := h.ModelAccount(actor, platform, id, isolatedActor(h, actor))
+	if err != nil {
+		return nil, accountError(err)
+	}
+	return l, nil
+}
+
+// spawnAccount resolves the session's account for a process start.
+func (m *Manager) spawnAccount(h *Hooks, s *Session, actor, platform string) (*modelaccounts.Launch, error) {
+	m.mu.Lock()
+	id := strOr(s.Meta.Value("model_account"))
+	m.mu.Unlock()
+	if id == "" {
+		return nil, nil
+	}
+	if h == nil || h.ModelAccount == nil {
+		return nil, serr("model accounts are not available on this server", 409, "MODEL_ACCOUNT_UNAVAILABLE")
+	}
+	return h.ModelAccount(actor, platform, id, false) // isolation is checked once the Linux account is known
+}
+
+// accountError is a session error for an account refusal.
+func accountError(err error) *Error {
+	var me *modelaccounts.Error
+	if errors.As(err, &me) {
+		return serr(me.Message, me.Status, me.Code)
+	}
+	var se *Error
+	if errors.As(err, &se) {
+		return se
+	}
+	return serr(err.Error(), 409, "MODEL_ACCOUNT_UNAVAILABLE")
+}
+
+func envKey(k string) string {
+	if runtime.GOOS == "windows" {
+		return strings.ToUpper(k)
+	}
+	return k
+}
+
+// withAccountEnv removes the account's Unset keys from env, then sets its
+// variables.
+func withAccountEnv(env []string, l *modelaccounts.Launch) []string {
+	if l == nil {
+		return env
+	}
+	drop := map[string]bool{}
+	for _, k := range l.Unset {
+		drop[envKey(k)] = true
+	}
+	for _, kv := range l.Env {
+		drop[envKey(kv[0])] = true
+	}
+	out := make([]string, 0, len(env)+len(l.Env))
+	for _, kv := range env {
+		k, _, _ := strings.Cut(kv, "=")
+		if !drop[envKey(k)] {
+			out = append(out, kv)
+		}
+	}
+	for _, kv := range l.Env {
+		out = append(out, kv[0]+"="+kv[1])
+	}
+	return out
+}
+
+// withAccountArgs puts a Codex account's arguments after `exec`.
+func withAccountArgs(argv []string, platform string, l *modelaccounts.Launch) []string {
+	if l == nil || len(l.Args) == 0 || platform != modelaccounts.HarnessCodex {
+		return argv
+	}
+	at := 1
+	if i := indexOf(argv, "exec"); i >= 0 {
+		at = i + 1
+	}
+	if at > len(argv) {
+		at = len(argv)
+	}
+	return insertAt(append([]string(nil), argv...), at, l.Args...)
+}
+
+// accountAgentFlag is agentFlag with the named agents of the account's own
+// folder (a subscription account's Codex profiles or Claude agents).
+func (m *Manager) accountAgentFlag(h *Hooks, platform, agent string, l *modelaccounts.Launch) []string {
+	if l == nil || l.ConfigDir == "" || (platform != modelaccounts.HarnessCodex && platform != modelaccounts.HarnessClaude) {
+		return m.agentFlag(h, platform, agent)
+	}
+	return providers.AgentFlagIn(platform, agent, l.ConfigDir, hooksProjectPath(h))
+}
+
+// accountOptionsPublic adds the launch dialog's account choice to a preset.
+func accountOptionsPublic(h *Hooks, actor, platform string, item *pyjson.Object) {
+	if h == nil || h.ModelAccountOptions == nil || !accountPlatform(platform) {
+		return
+	}
+	options, def := h.ModelAccountOptions(actor, platform)
+	if options == nil {
+		options = []any{}
+	}
+	item.Set("account_options", options).Set("default_account", def)
+}
+
+// ---------------------------------------------------------------- quota
+
+// quotaExhaustedLocked reports a session whose last error says its account
+// ran out of usage (caller holds m.mu).
+func quotaExhaustedLocked(meta *pyjson.Object, status string) bool {
+	texts := []string{}
+	if te, ok := meta.Value("turn_end").(*pyjson.Object); ok && strOr(te.Value("outcome")) == "error" {
+		texts = append(texts, strOr(te.Value("reason")))
+	}
+	if status == "errored" || status == "failed" {
+		texts = append(texts, strOr(meta.Value("error")))
+	}
+	for _, t := range texts {
+		if modelaccounts.QuotaExhausted(t) {
+			return true
+		}
+	}
+	return false
+}
+
+// ---------------------------------------------------------------- usage
+
+// AccountUsage is the token use of one model account's sessions, and the
+// newest usage-limit snapshot their CLI reported (providers/ratelimits.go;
+// nil when none).  Problem: the newest session ended with an error that
+// says the account cannot be used (modelaccounts.ProblemOf).
+type AccountUsage struct {
+	Sessions                         int
+	InputTokens, OutputTokens, Total int64
+	LastUsed                         string
+	RateLimits                       *pyjson.Object
+	Problem                          *modelaccounts.Problem
+}
+
+// ServerUsageKey is the AccountUsage key of the sessions that ran with the
+// server's own setup of a platform.
+func ServerUsageKey(platform string) string { return "server:" + platform }
+
+// sessionProblemLocked is the account problem in a session's error
+// (caller holds m.mu).
+func sessionProblemLocked(meta *pyjson.Object) *modelaccounts.Problem {
+	texts := []string{strOr(meta.Value("error"))}
+	if te, ok := meta.Value("turn_end").(*pyjson.Object); ok && strOr(te.Value("outcome")) == "error" {
+		texts = append(texts, strOr(te.Value("reason")))
+	}
+	for _, t := range texts {
+		if p := modelaccounts.ProblemOf(t, "session"); p != nil {
+			return p
+		}
+	}
+	return nil
+}
+
+type usageMemo struct {
+	size   int64
+	usage  *pyjson.Object
+	limits *pyjson.Object
+}
+
+var usageCache = struct {
+	sync.Mutex
+	m map[string]usageMemo
+}{m: map[string]usageMemo{}}
+
+// reportedUsage sums the usage the agent reported in a session's stdout
+// log: Claude Code `result` events of the main conversation and Codex
+// `turn.completed` events; and the last usage-limit snapshot in it.  Kept
+// per log size, so an unchanged log is read once.
+func reportedUsage(s *Session) (*pyjson.Object, *pyjson.Object) {
+	path := filepath.Join(s.Folder, "stdout.jsonl")
+	fi, err := os.Stat(path)
+	if err != nil || !fi.Mode().IsRegular() {
+		return pyjson.NewObject(), nil
+	}
+	usageCache.Lock()
+	memo, ok := usageCache.m[s.ID]
+	usageCache.Unlock()
+	if ok && memo.size == fi.Size() {
+		return memo.usage, memo.limits
+	}
+	s.logMu.Lock()
+	raw, err := os.ReadFile(path)
+	s.logMu.Unlock()
+	if err != nil {
+		return pyjson.NewObject(), nil
+	}
+	total := pyjson.NewObject()
+	var limits *pyjson.Object
+	text := strings.ReplaceAll(pyurl.DecodeReplace(raw), "\r\n", "\n")
+	for _, row := range pytext.SplitLines(text, false) {
+		hasLimits := strings.Contains(row, "rate_limit")
+		if !hasLimits && !strings.Contains(row, "usage") {
+			continue
+		}
+		entry, ok := parseObject(row)
+		if !ok {
+			continue
+		}
+		obj, ok := jsonLineObject(strOr(entry.Value("line")))
+		if !ok {
+			continue
+		}
+		if hasLimits {
+			if rl := providers.RateLimitsFromEvent(obj, strOr(entry.Value("t"))); rl != nil {
+				limits = rl
+			}
+		}
+		switch strOr(obj.Value("type")) {
+		case "result":
+			if pyjson.Truthy(obj.Value("parent_tool_use_id")) {
+				continue
+			}
+		case "turn.completed":
+		default:
+			continue
+		}
+		n := usageNumbers(obj)
+		for _, k := range n.Keys() {
+			prev, _ := total.Value(k).(int64)
+			v, _ := n.Value(k).(int64)
+			total.Set(k, prev+v)
+		}
+	}
+	usageCache.Lock()
+	usageCache.m[s.ID] = usageMemo{size: fi.Size(), usage: total, limits: limits}
+	usageCache.Unlock()
+	return total, limits
+}
+
+// AccountUsage sums the reported token use per model account id.
+func (m *Manager) AccountUsage() map[string]*AccountUsage {
+	out := map[string]*AccountUsage{}
+	for _, s := range m.all() {
+		if s == nil {
+			continue
+		}
+		m.mu.Lock()
+		id := strOr(s.Meta.Value("model_account"))
+		last := strOr(s.Meta.Value("last_activity_at"))
+		platform := strOr(s.Meta.Value("platform"))
+		problem := sessionProblemLocked(s.Meta)
+		m.mu.Unlock()
+		if id == "" {
+			// The server's own setup: only whether it is usable.
+			if !accountPlatform(platform) {
+				continue
+			}
+			key := ServerUsageKey(platform)
+			u := out[key]
+			if u == nil {
+				u = &AccountUsage{}
+				out[key] = u
+			}
+			if last >= u.LastUsed {
+				u.LastUsed, u.Problem = last, withAt(problem, last)
+			}
+			continue
+		}
+		u := out[id]
+		if u == nil {
+			u = &AccountUsage{}
+			out[id] = u
+		}
+		u.Sessions++
+		if last >= u.LastUsed {
+			u.LastUsed, u.Problem = last, withAt(problem, last)
+		}
+		n, limits := reportedUsage(s)
+		if limits != nil && (u.RateLimits == nil || strOr(limits.Value("at")) >= strOr(u.RateLimits.Value("at"))) {
+			u.RateLimits = limits
+		}
+		in, _ := n.Value("input_tokens").(int64)
+		o, _ := n.Value("output_tokens").(int64)
+		t, _ := n.Value("total_tokens").(int64)
+		if t == 0 {
+			t = in + o
+		}
+		u.InputTokens += in
+		u.OutputTokens += o
+		u.Total += t
+	}
+	return out
+}
+
+func withAt(p *modelaccounts.Problem, at string) *modelaccounts.Problem {
+	if p != nil {
+		p.At = at
+	}
+	return p
+}

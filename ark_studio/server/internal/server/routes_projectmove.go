@@ -99,7 +99,7 @@ func (c *reqCtx) moveProject() (*project.Project, error) {
 		if err != nil {
 			return nil, err
 		}
-		if c.app.Auth != nil {
+		if c.app.Auth() != nil {
 			if err := c.requireProjectPermission(p.ID(), "admin"); err != nil {
 				return nil, err
 			}
@@ -110,7 +110,7 @@ func (c *reqCtx) moveProject() (*project.Project, error) {
 }
 
 func (c *reqCtx) moveTarget(id string) (*project.Project, error) {
-	if c.app.Auth != nil {
+	if c.app.Auth() != nil {
 		if err := c.requireProjectPermission(id, "admin"); err != nil {
 			return nil, err
 		}

@@ -17,7 +17,7 @@ import (
 const sessionTokenTTL = 24 * time.Hour
 
 func (a *App) sessionAgentToken(actor, sessionID, access string) (string, string, error) {
-	if a.Auth == nil {
+	if a.Auth() == nil {
 		if access == "full_access" {
 			return a.AgentToken(), "", nil
 		}

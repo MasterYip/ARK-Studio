@@ -66,7 +66,7 @@ func (c *reqCtx) orgPost(path string, body *pyjson.Object) (bool, error) {
 		if err != nil {
 			return true, err
 		}
-		if c.app.Auth != nil {
+		if c.app.Auth() != nil {
 			current, err := c.authSession()
 			if err != nil {
 				return true, err
@@ -75,7 +75,7 @@ func (c *reqCtx) orgPost(path string, body *pyjson.Object) (bool, error) {
 			if current != nil {
 				except = current.SidHash
 			}
-			result.Set("sessions_revoked", int64(c.app.Auth.RevokeUser(actor, except)))
+			result.Set("sessions_revoked", int64(c.app.Auth().RevokeUser(actor, except)))
 			result.Set("devices_revoked", int64(c.app.Mobile.RevokeUser(actor, "")))
 		}
 		c.ok(result)
@@ -90,8 +90,8 @@ func (c *reqCtx) orgPost(path string, body *pyjson.Object) (bool, error) {
 		if err != nil {
 			return true, err
 		}
-		if c.app.Auth != nil && ok {
-			result.Set("sessions_revoked", int64(c.app.Auth.RevokeUser(target.Str("username"), "")))
+		if c.app.Auth() != nil && ok {
+			result.Set("sessions_revoked", int64(c.app.Auth().RevokeUser(target.Str("username"), "")))
 		}
 		c.ok(result)
 		return true, nil
@@ -169,7 +169,7 @@ func (c *reqCtx) personalTokensGuard() (string, error) {
 		return "", apiErr(403, "A paired phone cannot manage personal agent tokens.", "MOBILE_AGENT_TOKENS_BLOCKED")
 	}
 	user := c.actor()
-	if user == "" || (c.app.Auth != nil && c.session == nil) {
+	if user == "" || (c.app.Auth() != nil && c.session == nil) {
 		return "", apiErr(401, "Sign in with the ARK account to continue.", "AUTH_REQUIRED")
 	}
 	return user, nil
@@ -197,8 +197,8 @@ func (c *reqCtx) orgPatch(path string, body *pyjson.Object) (bool, error) {
 		if err != nil {
 			return true, err
 		}
-		if pyjson.Truthy(body.Value("disabled")) && c.app.Auth != nil {
-			c.app.Auth.RevokeUser(pyjson.Str(user.Value("username")), "")
+		if pyjson.Truthy(body.Value("disabled")) && c.app.Auth() != nil {
+			c.app.Auth().RevokeUser(pyjson.Str(user.Value("username")), "")
 		}
 		users, err := o.ListMembers(c.ctx)
 		return true, c.withList("user", user, "users", users, err)
@@ -344,7 +344,7 @@ func strictBase64(s string) ([]byte, bool) {
 
 // changeOwnPassword is Handler._change_own_password.
 func (c *reqCtx) changeOwnPassword() error {
-	if c.app.Auth == nil {
+	if c.app.Auth() == nil {
 		c.drainBody()
 		return apiErr(409, "This local ARK has no sign-in password to change.", "LOCAL_MODE")
 	}
@@ -377,7 +377,7 @@ func (c *reqCtx) changeOwnPassword() error {
 	if pytext.Len(next) < 8 {
 		return apiErr(400, "The new password must be at least 8 characters.", "PASSWORD_TOO_SHORT")
 	}
-	username, err := c.app.Auth.VerifyCredentials(c.ctx, session.Username, current, c.clientIP())
+	username, err := c.app.Auth().VerifyCredentials(c.ctx, session.Username, current, c.clientIP())
 	if err != nil {
 		var ae *auth.Error
 		if errors.As(err, &ae) {
@@ -401,7 +401,7 @@ func (c *reqCtx) changeOwnPassword() error {
 	if err := c.app.Org.SetPasswordHash(c.ctx, username, hash); err != nil {
 		return err
 	}
-	revoked := c.app.Auth.RevokeUser(username, session.SidHash)
+	revoked := c.app.Auth().RevokeUser(username, session.SidHash)
 	devices := c.app.Mobile.RevokeUser(username, "")
 	tokens := int64(0)
 	if body.Value("revoke_agent_tokens") == true {

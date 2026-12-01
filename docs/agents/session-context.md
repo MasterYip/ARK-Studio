@@ -207,8 +207,9 @@ The **Continue** flow:
 - **Internal, resumable.** The platform is `claude` or `codex` and
   `native_session_id` is known. `mode=resume` runs
   `continue_session(…, resume=True)` in place: Claude gets `--resume <id>`, and
-  Codex runs as `codex exec … resume <id> "<text>"`. The prompt is only the new
-  text, because the provider holds the history.
+  Codex resumes its thread (`thread/resume <id>` in its app server, or
+  `codex exec … resume <id> "<text>"` when it runs with exec). The prompt is
+  only the new text, because the provider holds the history.
 - **Everything else** (`mode=seed`) starts a new internal session. Its prompt is
   the text plus "Context from ARK session …", a summary of at most 6000
   characters (title, agent, cwd, linked nodes and the last messages).

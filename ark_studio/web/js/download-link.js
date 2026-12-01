@@ -2,7 +2,12 @@
 // download_link.test.mjs checks the callers).
 //
 // * Browsers: the browser's own download (<a download>), unchanged.
-// * ARK Studio 2.1.7 and newer (__ARK_DESKTOP__.saveDownload): the app asks
+// * ARK Studio 2.1.12 and newer (__ARK_DESKTOP__.downloadManager): the page
+//   hands the download to the app's download manager (desktop/src-tauri/src/
+//   download_manager.rs), which fetches it with the page's cookies into the
+//   download folder and shows it in the tray and the Downloads window; the
+//   page only shows a short "Download started" toast.
+// * ARK Studio 2.1.7 to 2.1.11 (__ARK_DESKTOP__.saveDownload): the app asks
 //   the server for the file with the page's cookies, shows the system
 //   "Save as" dialog and streams the file to the chosen path
 //   (desktop/src-tauri/src/downloads.rs); the page shows the progress and
@@ -16,7 +21,7 @@
 // saveDownload in the app, so plain links need nothing from here.
 
 const PROGRESS_EVENT = "ark-download-progress";
-const ROUTES = new Set(["native", "picker", "blob"]);
+const ROUTES = new Set(["manager", "native", "picker", "blob"]);
 
 // English until app.js hands over t() (setDownloadText); the app uses i18n-*.js.
 const EN = {
@@ -29,6 +34,8 @@ const EN = {
   "download.failed": "Download failed: {name} ({error})", // i18n-ignore fallback before setDownloadText
   "download.cancel": "Cancel", // i18n-ignore fallback before setDownloadText
   "download.cancelled": "Download cancelled: {name}", // i18n-ignore fallback before setDownloadText
+  "download.started": "Download started · view it in Downloads", // i18n-ignore fallback before setDownloadText
+  "download.open_manager": "Downloads", // i18n-ignore fallback before setDownloadText
   "action.close": "Close", // i18n-ignore fallback before setDownloadText
 };
 let translate = (key, vars = {}) => (EN[key] || key).replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? ""));
@@ -44,10 +51,20 @@ export function desktopShell(win = globalThis.window) {
   return desktop && typeof desktop === "object" && desktop.shell === "tauri" ? desktop : null;
 }
 
-/** "browser" | "native" (app saves) | "picker" (page saves via the dialog) | "blob". */
+/** The download manager of ARK Studio 2.1.12+, or null (older apps, browsers). */
+export function downloadManager(win = globalThis.window) {
+  const manager = desktopShell(win)?.downloadManager;
+  return manager && typeof manager.start === "function" ? manager : null;
+}
+
+/**
+ * "browser" | "manager" (the app's download manager) | "native" (app saves
+ * via its dialog) | "picker" (page saves via the dialog) | "blob".
+ */
 export function downloadRoute(win = globalThis.window) {
   const desktop = desktopShell(win);
   if (!desktop) return "browser";
+  if (downloadManager(win)) return "manager";
   if (typeof desktop.saveDownload === "function") return "native";
   if (typeof win.showSaveFilePicker === "function") return "picker";
   return "blob";
@@ -158,7 +175,57 @@ function downloadCard(doc, onCancel) {
   };
 }
 
+// A short note that the app's download manager took the download, with a
+// button that opens its window. One at a time: a new one replaces the last.
+function startedToast(doc, onOpen) {
+  const root = doc.getElementById?.("toast-root") || doc.body;
+  for (const old of [...(root.children || [])]) {
+    if (old.getAttribute?.("data-download-started") != null) old.remove();
+  }
+  const el = doc.createElement("div");
+  el.className = "toast toast-download ok";
+  el.setAttribute("data-download-started", "");
+  el.setAttribute("role", "status");
+  const text = doc.createElement("span");
+  text.textContent = translate("download.started");
+  el.append(text);
+  if (onOpen) {
+    const open = doc.createElement("button");
+    open.type = "button";
+    open.className = "toast-action";
+    open.textContent = translate("download.open_manager");
+    open.addEventListener("click", () => { el.remove(); onOpen(); });
+    el.append(open);
+  }
+  const close = doc.createElement("button");
+  close.type = "button";
+  close.className = "toast-action";
+  close.textContent = "×";
+  close.setAttribute("aria-label", translate("action.close"));
+  close.addEventListener("click", () => el.remove());
+  el.append(close);
+  root.append(el);
+  setTimeout(() => el.remove(), 5000);
+  return el;
+}
+
 // ---------------------------------------------------------------- routes
+
+/** ARK Studio 2.1.12+: the app's download manager fetches and keeps it. */
+async function managerSave(manager, source, name, doc) {
+  try {
+    const result = typeof source === "string"
+      ? await manager.start(source, { name, source: String(doc.title || "") })
+      : await manager.saveBytes(new Uint8Array(await source.arrayBuffer()), name);
+    if (!result || result.state === "cancelled") return { state: "cancelled", name };
+    startedToast(doc, typeof manager.open === "function" ? () => { Promise.resolve(manager.open()).catch(() => {}); } : null);
+    return { state: "started", id: String(result.id || ""), name: result.name || name };
+  } catch (error) {
+    const message = String(error?.message || error || "error");
+    downloadCard(doc, null).failed(translate("download.failed", { name, error: message }));
+    return { state: "failed", name, error: message };
+  }
+}
 
 function browserDownload(source, name, doc) {
   const blobUrl = typeof source === "string" ? "" : URL.createObjectURL(source);
@@ -217,7 +284,8 @@ async function fetchTo(source, name, card, fetchImpl, writer, signal) {
 /**
  * Saves a URL (same origin) or a Blob under `filename` (a suggestion; the
  * server's name wins where the app reads it). Resolves to
- * {state: "browser" | "saved" | "cancelled" | "failed", name, path?, error?}.
+ * {state: "browser" | "started" | "saved" | "cancelled" | "failed", name, id?, path?, error?}
+ * ("started": the app's download manager has it).
  * Call it straight from the click: the system dialog of older apps needs
  * the click's user activation.
  */
@@ -232,6 +300,7 @@ export function saveDownload(source, options = {}) {
     return Promise.resolve({ state: "browser", name });
   }
   const desktop = desktopShell(win);
+  if (route === "manager") return managerSave(desktop.downloadManager, source, name, doc);
   const aborter = typeof AbortController === "function" ? new AbortController() : null;
   let card = null;
   const onCancel = () => {

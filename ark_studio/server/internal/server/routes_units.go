@@ -52,7 +52,7 @@ func (c *reqCtx) resolveAssignee(name, projectID string) (string, error) {
 			found, username = true, row.Str("username")
 		}
 	}
-	if c.app.Auth == nil {
+	if c.app.Auth() == nil {
 		if pytext.Lower(text) == org.LocalUsername {
 			return org.LocalUsername, nil
 		}

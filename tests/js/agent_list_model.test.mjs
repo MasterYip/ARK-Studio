@@ -10,18 +10,18 @@ test("project agents: listed means enabled; a missing entry is on, enabled:false
   assert.deepEqual(projectListed({}), AGENT_IDS);
   assert.deepEqual(projectListed(null), AGENT_IDS);
   const providers = { claude: { enabled: false }, codex: { env_names: ["OPENAI_API_KEY"], enabled: true }, dsh: { enabled: false } };
-  assert.deepEqual(projectListed(providers), ["codex", "opencode", "cursor", "gemini"]);
+  assert.deepEqual(projectListed(providers), ["codex", "opencode", "cursor", "gemini", "antigravity"]);
   // Production shape: every agent switched off -> nothing listed.
   const allOff = Object.fromEntries(AGENT_IDS.map((id) => [id, { enabled: false }]));
   assert.deepEqual(projectListed(allOff), []);
-  assert.deepEqual(addable(["codex"]), ["dsh", "claude", "opencode", "cursor", "gemini"]);
+  assert.deepEqual(addable(["codex"]), ["dsh", "claude", "opencode", "cursor", "gemini", "antigravity"]);
 });
 
 test("project payload: removed agents are stored off, listed ones on", () => {
   const payload = projectPayload({ claude: "ANTHROPIC_API_KEY, , EXTRA_KEY", codex: "  " });
   assert.deepEqual(payload.claude, { env_names: ["ANTHROPIC_API_KEY", "EXTRA_KEY"], enabled: true });
   assert.equal(payload.codex, null);
-  for (const id of ["dsh", "opencode", "cursor", "gemini"]) assert.deepEqual(payload[id], { env_names: [], enabled: false }, id);
+  for (const id of ["dsh", "opencode", "cursor", "gemini", "antigravity"]) assert.deepEqual(payload[id], { env_names: [], enabled: false }, id);
   // Round trip: what was saved lists the same agents again.
   const stored = Object.fromEntries(Object.entries(payload).filter(([, v]) => v));
   assert.deepEqual(projectListed(stored), ["claude", "codex"]);

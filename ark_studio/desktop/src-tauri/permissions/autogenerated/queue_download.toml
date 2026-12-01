@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-queue-download"
+description = "Enables the queue_download command without any pre-configured scope."
+commands.allow = ["queue_download"]
+
+[[permission]]
+identifier = "deny-queue-download"
+description = "Denies the queue_download command without any pre-configured scope."
+commands.deny = ["queue_download"]

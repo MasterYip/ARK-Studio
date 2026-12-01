@@ -11,9 +11,10 @@
 import { h, clear, fmtDateTime, relativeTime, richText, autoGrowTextarea } from "./dom.js";
 import { t } from "./i18n.js";
 import { keepDraft, dropDraft } from "./drafts.js";
+import { attachImagePaste } from "./image-paste.js";
 import { icon } from "./icons.js";
 import { api } from "./api.js";
-import { toast } from "./components.js";
+import { agentNameEl, toast } from "./components.js";
 import { authorKind, authorName, isLongComment, openUserCount, replyPayload, threadComments } from "./comments-model.js";
 import { displayName, userAvatar, userName } from "./users.js";
 
@@ -34,6 +35,7 @@ export function commentsSection(unit, {
     placeholder: t("comments.placeholder"), "aria-label": t("comments.add"),
   });
   keepDraft(input, `comment:${unit.id}`);
+  attachImagePaste(input, { unit: unit.id });
   const addBtn = h("button", { class: "btn sm primary", type: "button", dataset: { commentAction: "add" } }, icon("message", "sm"), t("comments.add"));
 
   const changed = (fresh) => {
@@ -81,6 +83,7 @@ export function commentsSection(unit, {
       placeholder: t("comments.reply_placeholder", { name: who }), "aria-label": t("comments.reply_to", { name: who }),
     });
     keepDraft(area, `reply:${unit.id}:${comment.id}`);
+    attachImagePaste(area, { unit: unit.id });
     const send = h("button", { class: "btn sm primary", type: "button", dataset: { commentAction: "send-reply" } },
       icon("send", "sm"), t("comments.reply_send"));
     const cancel = h("button", { class: "btn sm ghost", type: "button", onclick: closeReply }, t("action.cancel"));
@@ -166,7 +169,7 @@ export function commentsSection(unit, {
           who === "agent" ? icon("cpu", "sm")
             : (name && name !== "user" ? userAvatar(name, { size: "xs", title: false }) : icon("user", "sm")),
           name && name !== "user" && name !== "agent"
-            ? (who === "user" ? userName(name) : name)
+            ? (who === "user" ? userName(name) : comment.author_label ? agentNameEl(ctx, name, comment) : name)
             : t(`comments.author.${who}`)),
         h("span", { class: `comment-kind kind-${comment.kind}` }, t(`comments.kind.${comment.kind}`)),
         comment.resolved ? h("span", { class: "comment-state", title: fmtDateTime(comment.resolved_at) }, t("comments.resolved")) : null,

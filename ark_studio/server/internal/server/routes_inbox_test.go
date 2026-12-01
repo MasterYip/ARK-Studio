@@ -500,3 +500,87 @@ func TestInboxPrefsDefaultAutoApply(t *testing.T) {
 		t.Fatalf("default prefs: %+v %v", prefs, err)
 	}
 }
+
+func TestInboxResuggestNote(t *testing.T) {
+	app, projectID := inboxTestApp(t)
+	owner := sessionCookie(app, "owner")
+	ctx := context.Background()
+	ownerID, _ := app.Org.UserIDFor(ctx, "owner")
+	if err := app.Org.SetInboxPrefs(ctx, ownerID, org.InboxPrefs{Threshold: 0.85}); err != nil {
+		t.Fatal(err)
+	}
+	secret, _ := newInboxToken(t, app, "owner", nil)
+	id := pushItem(t, app, secret, map[string]any{"title": "Try the new lidar driver", "source": "infohub"}).body["id"].(string)
+
+	var prompts []string
+	var itemsSeen []string
+	fakeTriage(t, func(req chat.ScheduledRequest) []any {
+		prompts = append(prompts, req.Prompt)
+		for _, x := range req.Extra {
+			if x.Name == "inbox_items" {
+				out, _ := x.Run(pyjson.NewObject())
+				itemsSeen = append(itemsSeen, string(pyjson.Dumps(out)))
+			}
+		}
+		return []any{filing(id, "project", projectID, "type", "note", "confidence", 0.5, "reason", "first try")}
+	})
+	if _, err := app.triageInbox(ctx, ownerID, []string{id}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(prompts[0], "User guidance") {
+		t.Fatalf("guidance in a prompt without a note: %s", prompts[0])
+	}
+
+	// An empty note asks again as before and records nothing.
+	r := gpuCall(t, app, "POST", "/api/inbox/items/"+id+"/triage", map[string]any{"note": "  "}, owner)
+	if r.code != 200 || len(prompts) != 2 || strings.Contains(prompts[1], "User guidance") {
+		t.Fatalf("empty note: %d %s", r.code, r.raw)
+	}
+	if g, _ := r.body["item"].(map[string]any)["guidance"].([]any); len(g) != 0 {
+		t.Fatalf("empty note was recorded: %v", g)
+	}
+
+	// A note reaches the prompt and the item tool, with the suggestion it answers.
+	note := "This is a task for the driver line, not a note"
+	r = gpuCall(t, app, "POST", "/api/inbox/items/"+id+"/triage", map[string]any{"note": note}, owner)
+	if r.code != 200 {
+		t.Fatalf("triage with note: %d %s", r.code, r.raw)
+	}
+	last := prompts[len(prompts)-1]
+	if !strings.Contains(last, "User guidance") || !strings.Contains(last, note) || !strings.Contains(last, id) ||
+		!strings.Contains(last, "previous suggestion: project "+projectID) || !strings.Contains(last, "type note") {
+		t.Fatalf("note not in the prompt: %s", last)
+	}
+	if !strings.Contains(itemsSeen[len(itemsSeen)-1], note) {
+		t.Fatalf("note not in inbox_items: %s", itemsSeen[len(itemsSeen)-1])
+	}
+	g, _ := r.body["item"].(map[string]any)["guidance"].([]any)
+	if len(g) != 1 {
+		t.Fatalf("history: %s", r.raw)
+	}
+	entry := g[0].(map[string]any)
+	prev, _ := entry["previous"].(map[string]any)
+	if entry["note"] != note || entry["by"] != "owner" || entry["at"] == "" || prev == nil || prev["project"] != projectID || prev["type"] != "note" {
+		t.Fatalf("history entry: %v", entry)
+	}
+
+	// The next suggestion still sees the note; the list shows it to the reviewer.
+	if _, err := app.triageInbox(ctx, ownerID, []string{id}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(prompts[len(prompts)-1], note) {
+		t.Fatalf("note lost on the next suggestion: %s", prompts[len(prompts)-1])
+	}
+	list := gpuCall(t, app, "GET", "/api/inbox", nil, owner)
+	if !strings.Contains(list.raw, note) {
+		t.Fatalf("list lacks the note: %s", list.raw)
+	}
+
+	// Too long a note is refused; another person cannot add one.
+	if r := gpuCall(t, app, "POST", "/api/inbox/items/"+id+"/triage", map[string]any{"note": strings.Repeat("x", org.InboxMaxGuidance+1)}, owner); r.code != 400 {
+		t.Fatalf("long note: %d", r.code)
+	}
+	if r := gpuCall(t, app, "POST", "/api/inbox/items/"+id+"/triage", map[string]any{"note": "mine now"}, sessionCookie(app, "ana")); r.code != 404 {
+		t.Fatalf("other person: %d %s", r.code, r.raw)
+	}
+}

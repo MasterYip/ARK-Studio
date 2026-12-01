@@ -113,4 +113,7 @@ test("Map type chips list the types present plus any switched off", async () => 
   const chips = state.typeChips(state.baseTypes(), counts, state.selectedTypes(), true);
   assert.ok(chips.includes("run") && chips.includes("note"));
   assert.equal(state.activeFilterCount(), 19);
+  // Most nodes first; ties keep the type order.
+  const sorted = state.typeChips(state.baseTypes(), { note: 9, idea: 2, task: 5 }, state.ALL_TYPES);
+  assert.deepEqual([...sorted], ["note", "task", "idea"]);
 });

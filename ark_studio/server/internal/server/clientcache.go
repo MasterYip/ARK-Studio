@@ -99,7 +99,7 @@ func (c *reqCtx) notModified(headers headerList) {
 
 // projectPermissionFor is App.project_permission(project) as text ("" for None).
 func (c *reqCtx) projectPermissionFor(p *project.Project) (string, error) {
-	if c.app.Auth == nil {
+	if c.app.Auth() == nil {
 		return "admin", nil
 	}
 	user := c.actor()
@@ -297,6 +297,7 @@ func (c *reqCtx) clientCacheGet(path string) (bool, error) {
 				}
 				return true, err
 			}
+			c.labelUnit(p, unit, false) // as GET /api/units/{id} (agent_labels.go)
 			units = append(units, unit)
 		}
 		// Per unit, the validator GET /api/units/{id} would send.
@@ -357,6 +358,9 @@ func (c *reqCtx) eventStream() error {
 	withPresence := c.app.Presence != nil && c.query.First("presence", "") == "1"
 	var presenceWake <-chan struct{}
 	lastPresence := ""
+	// Go only (D-0060, routes_agentseen.go): with presence, "agents" when
+	// one of the viewer's external agents appears or goes on- or offline.
+	lastAgents, haveAgents := "", false
 	var lastTick time.Time
 	for {
 		select {
@@ -392,7 +396,7 @@ func (c *reqCtx) eventStream() error {
 		if now.Sub(lastCheck) >= eventsRecheck {
 			lastCheck = now
 			event := ""
-			if c.app.Auth != nil {
+			if c.app.Auth() != nil {
 				if mobileSession != nil {
 					if c.mobileSessionForProject() == nil {
 						event = "auth"
@@ -405,9 +409,9 @@ func (c *reqCtx) eventStream() error {
 					}
 				}
 			}
-			// Without sign-in (c.app.Auth == nil) every project is open, as in
+			// Without sign-in (c.app.Auth() == nil) every project is open, as in
 			// projectFor; checkProjectAccess would deny the anonymous actor.
-			if event == "" && c.app.Auth != nil {
+			if event == "" && c.app.Auth() != nil {
 				if err := c.checkProjectAccess(p, "read"); err != nil {
 					if _, denied := err.(*ApiError); !denied {
 						return nil
@@ -447,6 +451,18 @@ func (c *reqCtx) eventStream() error {
 					return nil
 				}
 				lastWrite = now
+			}
+			if withPresence {
+				sig := c.app.agentSeen().signature(p.ID(), c.actor())
+				if haveAgents && sig != lastAgents {
+					invalidateSupportCache(c.app, p.ID())
+					data := pyjson.Dumps(pyjson.NewObject("project", p.ID()))
+					if !write("event: agents\ndata: " + string(data) + "\n\n") {
+						return nil
+					}
+					lastWrite = now
+				}
+				haveAgents, lastAgents = true, sig
 			}
 		}
 		if now.Sub(lastWrite) >= eventsKeepalive {

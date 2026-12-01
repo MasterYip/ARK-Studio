@@ -57,7 +57,7 @@ func (c *reqCtx) setupViewer(p *project.Project, body *pyjson.Object, useQuery b
 	}
 	user := c.actor()
 	perm := "admin"
-	if c.app.Auth != nil {
+	if c.app.Auth() != nil {
 		perm = "read"
 		if p.ID() == demoID {
 			perm = "write"
@@ -83,7 +83,7 @@ func (c *reqCtx) setupViewer(p *project.Project, body *pyjson.Object, useQuery b
 		}
 		rank = min(rank, capRank)
 		kind = "personal"
-	} else if c.app.Auth == nil {
+	} else if c.app.Auth() == nil {
 		kind = "local"
 	}
 	if c.mobileSession != nil && c.mobileSession.Permission == "read_only" {
@@ -101,7 +101,7 @@ func (c *reqCtx) setupEnv(p *project.Project) *setup.Env {
 		owner = org.LocalUsername
 	}
 	return &setup.Env{Project: p.Path, DefaultOwner: owner, KnownUser: func(name string) string {
-		if c.app.Auth == nil {
+		if c.app.Auth() == nil {
 			if pytext.Lower(name) == org.LocalUsername {
 				return org.LocalUsername
 			}
@@ -158,7 +158,14 @@ func (c *reqCtx) setupPayloadFor(p *project.Project, v *setup.Viewer, locked boo
 		server = 1
 	}
 	text := setupTemplates[class+":"+strconv.Itoa(server)]
-	text = strings.ReplaceAll(text, setupLabel, jsonBody("host-"+pytext.Prefix(v.HostID, 6)))
+	label := "host-" + pytext.Prefix(v.HostID, 6)
+	if server == 1 {
+		// The server itself: its hostname, as the session list shows it.
+		if name, err := os.Hostname(); err == nil && strings.TrimSpace(name) != "" {
+			label = strings.TrimSpace(name)
+		}
+	}
+	text = strings.ReplaceAll(text, setupLabel, jsonBody(label))
 	text = strings.ReplaceAll(text, setupHost, jsonBody(v.HostID))
 	text = strings.ReplaceAll(text, setupUser, jsonBody(user))
 	text = strings.ReplaceAll(text, setupKind, jsonBody(v.TokenKind))

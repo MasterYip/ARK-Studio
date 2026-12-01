@@ -388,6 +388,18 @@ placeholder).
   than a minute, send `POST /api/agent/v1/presence {"unit": "<uid>",
   "state": "working", "note": "<what>"}` and `"state": "done"` when you
   finish; the project's graphs show your badge on the node meanwhile.
+- **Check `worked_by` before you take over a node.** `GET
+  /api/agent/v1/units/<uid>` and the update feed items on a unit carry
+  `worked_by`: the agent sessions that wrote the node or are on it now,
+  latest first, each with `person`, `label` (`Person/SessionShortName`),
+  `session` (ARK session id) or `agent_session` (the agent's own session
+  id), `last_action`, `at`, `present` (reading, writing or working when it
+  is on the node now) and `status` (`running`, `finished`, `external` or
+  `unknown`). When another session is `running` or `present`, coordinate
+  with it (a comment on the node, or a message to that session) instead of
+  rewriting its work; names can repeat, so refer to a session by its id.
+  Send `X-ARK-Agent-Session` (the CLI helpers send `ARK_AGENT_SESSION`) so
+  your writes, comments and presence carry your session too.
 - **Honest status.** `active` while work runs, `review` when the user must
   look, `blocked` with the reason in the body, `done` only after acceptance.
   Never leave finished work `active`.
@@ -445,6 +457,13 @@ You do not need to poll for your own long work:
   it does not within about 15 seconds, ARK sends one `ARK UPDATE` message
   listing what finished, with exit codes and the output tail. Codex ends its
   background terminals with the turn: queue long runs on the GPU queue.
+- **Codex sub-agents** (`spawn_agent`) live only inside the turn that
+  started them: when `codex exec` ends the turn, Codex interrupts every
+  sub-agent still running. Wait for them (`wait_agent`) and collect their
+  results before you end the turn, and never report them as started or
+  running after it ended. ARK lists them in the session's sub-agents tab
+  with their real state (running, completed, or stopped when the turn
+  ended).
 
 These messages come between turns, never during one. So do not poll
 `gpu/jobs` or wait in `sleep` loops; stop any polling loop at the first
@@ -648,6 +667,7 @@ A default line looks like this:
 11-17 14:02  sent_back        alice sent back T-0042 "Ablation": add the seed-2 baseline  [comment 318]  /api/agent/v1/units/T-0042/comments
 11-17 14:05  >>> MESSAGE #4 from alice: pause the sweep after this epoch
              reply: POST /api/agent/v1/messages/4/reply {"body": "..."}
+             attachment: GET /api/agent/v1/media/project/7/raw  (screen.png)
 ```
 
 ### The HTTP route
@@ -724,10 +744,29 @@ or two agents that share a token on one device both get each other's
 updates. The watchers and the wake-ups of sessions ARK launched wake you
 only for items meant for you.
 
-Items come in the order things happened. `comment`, `change`, `layer` and
-`message` appear only for the kinds that have them; `status` is the unit's
+Items come in the order things happened. `comment`, `change`, `layer`,
+`message` and `attachments` appear only for the kinds that have them; `status` is the unit's
 status now. Only people's actions are in the feed: writes made with agent
 tokens (yours and other agents') are left out.
+
+### Images people attach
+
+People paste images into comments, replies, review notes and messages.  The
+text then holds a Markdown image (`![screen.png](media:12)` or
+`![screen.png](/api/media/project/7/raw)`), and the item (and a message
+object) lists it under `attachments`: `[{id, name, kind, url, scope?}]`,
+where `url` is the agent download path (`/api/agent/v1/media/<id>/raw`, or
+`/api/agent/v1/media/project/<id>/raw` with `scope: "project"` for an image
+that belongs to no unit).  `ark-server agent watch` prints one
+`attachment: GET <url>` line for each.  **Look at every attachment before
+you act on the text**: download it with your token (`GET <url>` with
+`Authorization: Bearer <token>`) into a temporary file under the task space
+or the OS temp dir, then open it: Claude Code reads the file with Read,
+Codex with view_image.  To send an image of your own with a reply, upload it
+with `POST /api/agent/v1/media/upload` `{unit, filename, data}` (or
+`POST /api/agent/v1/media/project/upload` `{filename, data}` when there is
+no unit) and put `![name](media:<id>)` (or the returned `raw_url`) in the
+text.
 
 ### What to do with each kind
 
@@ -939,6 +978,22 @@ For documents the user owns (replies, paper text, reports):
   wakes you ("Work that ends wakes you too"); do not poll. The queue has no
   job-to-job dependencies; make a dependent step a job whose command checks
   its input before it starts, so nothing waits on a laptop.
+- **ARK child sessions for work that must outlive the turn.** Codex's own
+  sub-agents end with the turn (see "Work that ends wakes you too"); a
+  sub-agent that has to keep working after your turn ends is an ARK child
+  session. Start it with your own token:
+  `POST /api/agent-sessions` with `platform`, `prompt`, `title` and,
+  optionally, `model`, `effort`, `access_mode` and `model_account`. From a
+  session ARK launched, the new session is your child by default (it shows
+  in your session's sub-agents tab; `parent_id` picks another of your
+  sessions). A child stays in your project, runs as your session's owner
+  with the model accounts that person may use, never gets more access than
+  its parent (a higher `access_mode` is lowered to the parent's; without
+  one it takes the parent's), and a parent runs at most 8 children at once.
+  Send a `client_request_id` (8 to 80 letters, digits, `.` `_` `:` `-`) and
+  reuse it when you retry: the same id starts one session. An external
+  agent's personal token starts a top-level session within its owner's
+  rights; a read-scope token cannot start sessions.
 
 ## 7. Ask before
 

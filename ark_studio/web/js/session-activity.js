@@ -130,9 +130,10 @@ export function createActivityChips({ onOpenItem = () => {}, onOpenSession = () 
     if (open && !ticker) ticker = setInterval(tick, 1000);
   }
 
-  document.addEventListener("pointerdown", (event) => {
+  const onPointerDown = (event) => {
     if (open && !el.contains(event.target)) close();
-  }, true);
+  };
+  document.addEventListener("pointerdown", onPointerDown, true);
 
   return {
     el,
@@ -147,6 +148,12 @@ export function createActivityChips({ onOpenItem = () => {}, onOpenSession = () 
       return activity;
     },
     relocalize() { signature = ""; paint(); },
+    /** The owner is gone: the document listener and the ticker would keep it in memory. */
+    destroy() {
+      document.removeEventListener("pointerdown", onPointerDown, true);
+      clearInterval(ticker);
+      ticker = null;
+    },
     get activity() { return activity; },
   };
 }

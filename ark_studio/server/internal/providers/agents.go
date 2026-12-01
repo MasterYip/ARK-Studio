@@ -129,10 +129,19 @@ func projectAgentDirs(projectPath string) []string {
 // ClaudeAgents lists Claude Code agent definitions: the user's own first,
 // then the project's (scope "project").
 func ClaudeAgents(home, projectPath string) []AgentOption {
+	if home == "" {
+		return claudeAgentsWith("", projectPath)
+	}
+	return claudeAgentsWith(filepath.Join(home, ".claude", "agents"), projectPath)
+}
+
+// claudeAgentsWith lists the agents of a user agents folder ("" = none) and
+// of the project.
+func claudeAgentsWith(userDir, projectPath string) []AgentOption {
 	seen := map[string]bool{}
 	var out []AgentOption
-	if home != "" {
-		out = claudeAgentsIn(filepath.Join(home, ".claude", "agents"), "user", seen, out)
+	if userDir != "" {
+		out = claudeAgentsIn(userDir, "user", seen, out)
 	}
 	for _, dir := range projectAgentDirs(projectPath) {
 		out = claudeAgentsIn(dir, "project", seen, out)
@@ -147,8 +156,9 @@ func ClaudeAgents(home, projectPath string) []AgentOption {
 }
 
 // CodexProfiles lists the Codex profiles ($CODEX_HOME/<name>.config.toml).
-func CodexProfiles(home string) []AgentOption {
-	dir := codexDir(home)
+func CodexProfiles(home string) []AgentOption { return codexProfilesIn(codexDir(home)) }
+
+func codexProfilesIn(dir string) []AgentOption {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil
@@ -194,11 +204,29 @@ func AgentOptions(platform, home, projectPath string) []AgentOption {
 // AgentFlag is the command-line flag that selects `name` on `platform`, or
 // nil when the platform has no such agent.
 func AgentFlag(platform, name, home, projectPath string) []string {
+	return agentFlagFrom(platform, name, AgentOptions(platform, home, projectPath))
+}
+
+// AgentFlagIn is AgentFlag for a session whose CLI uses its own
+// configuration folder (a model account's CODEX_HOME or CLAUDE_CONFIG_DIR,
+// D-0064): the profiles or agents found there (and the project's).
+func AgentFlagIn(platform, name, configDir, projectPath string) []string {
+	var list []AgentOption
+	switch platform {
+	case "claude":
+		list = claudeAgentsWith(filepath.Join(configDir, "agents"), projectPath)
+	case "codex":
+		list = codexProfilesIn(configDir)
+	}
+	return agentFlagFrom(platform, name, list)
+}
+
+func agentFlagFrom(platform, name string, list []AgentOption) []string {
 	name = strings.TrimSpace(name)
 	if name == "" || !AgentNameRe.MatchString(name) {
 		return nil
 	}
-	for _, a := range AgentOptions(platform, home, projectPath) {
+	for _, a := range list {
 		if a.ID != name {
 			continue
 		}

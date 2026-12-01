@@ -6,6 +6,124 @@ Notable changes to ARK Studio are recorded here. The format follows
 
 ## [Unreleased]
 
+## [2.1.12] - 2026-12-01
+
+### Added
+
+- Desktop: a download manager. Downloads run in the app, continue when the
+  page changes or the window is closed to the tray, and can be paused,
+  resumed, cancelled and retried. The tray shows their progress, a
+  notification reports each finished file, and the Downloads window opens,
+  reveals and removes entries. Settings › Downloads sets the folder or asks
+  each time.
+- Remote access (Settings › Admin): a personal ARK can become a small
+  server. Server mode creates an owner account, so you can add members and
+  send invite links; the ARK window on this computer stays signed in. Remote
+  access then opens it to the internet through a Cloudflare tunnel, either a
+  temporary link or your own named tunnel, and every remote visitor signs
+  in. Turning server mode off returns to local mode and keeps the accounts
+  for next time. The desktop tray shows when remote access is on.
+- Model accounts: more than one Codex or Claude Code account on one server.
+  Admins add subscription accounts (signed in once in a terminal in the
+  browser, or an existing signed-in folder) and API-key accounts (a server
+  variable name and an optional relay base URL), with an optional proxy, and
+  decide which members and projects may use each. The Run dialog has an
+  Account field, projects can set a default, and a session that runs out of
+  usage offers a fork with another account.
+- Model accounts for every agent with credentials: Gemini CLI, Antigravity
+  CLI, OpenCode, Cursor Agent and DeepSeek Harness join Codex and Claude
+  Code. API-key accounts read their relay's model list, every account can
+  name extra models, and the Run dialog's model list follows the chosen
+  account. An account that the provider or a relay refuses says so on its
+  row.
+- Agent providers lists the login methods and accounts of each agent under
+  its card, with the server's own setup first, who each one is signed in as,
+  token use and the usage limits the CLIs report. Admins can make one of
+  them the server-wide default for new sessions.
+- Antigravity CLI (`agy`), Google's successor of Gemini CLI for personal
+  accounts, as an agent: headless turns that continue the same conversation,
+  read-only, plan and full-access modes, and its tools and token use in the
+  thread.
+- Terminal: the Editor's Terminal panel runs interactive shells, with tabs,
+  colours, full-screen programs, tab completion, Ctrl+C, find and reconnect
+  after a page reload. Terminals are off until an admin turns them on in
+  Settings › Admin › Terminals; members can sign in to their own Linux
+  account of the server, and no terminal runs as root.
+- Codex sessions use the Codex app server (Codex 0.172 or newer): a message
+  sent while a turn runs joins that turn, and Stop interrupts the turn
+  without ending the session. Codex sub-agents and background commands
+  appear in the session panel with their own conversations.
+- Conversations with agents: Message agent opens the conversation in the
+  Sessions sidebar, both for ARK sessions and for agents that work through
+  the agent API, with sent, delivered, seen and replied marks. Agents'
+  replies arrive in Needs you, and Execute › Runs lists the external agent
+  conversations with the sessions. External agents appear from their first
+  agent API call.
+- Agents can start child sessions with their personal agent token; a child
+  stays in the parent's project with at most the parent's access.
+- Images: paste or drop images into comments, replies, review notes, Needs
+  you answers and agent messages.
+- Projects can be archived: read-only, hidden from the project picker by
+  default, with sessions and schedules stopped and all data kept. Personal ›
+  My projects lists your projects; Admin › Project storage lists every
+  project with its folder.
+- Links to this ARK server open inside the app: units at their heading,
+  attachments in the viewer, project files in the Editor.
+- Inbox: Propose again takes an optional note, and later suggestions follow
+  it.
+- Graph node menu: Open topic shows the node's topic, the topics that
+  contain it and its research lines.
+- Home: the prompt cards can run their prompt in an ARK session and say when
+  each prompt is meant to run.
+- Devices and sessions can be renamed from their right-click menu.
+- Agents are named by person and session, with the session id beside the
+  name, and node details show which agent sessions work on a node.
+- Unit ids in text and Markdown links labelled with a unit id show as unit
+  capsules.
+- Linux desktop: Settings › Window › Copy diagnostics copies how the app
+  renders (WebKitGTK release, acceleration mode, GPU, driver, frame times),
+  without paths or tokens.
+
+### Changed
+
+- Linux desktop: Automatic acceleration uses the compatible mode only with
+  NVIDIA drivers older than 555, and the compatible mode keeps graphs on the
+  GPU. Graphs that ran several times slower than in Firefox in 2.1.11 are
+  fast again, and a slow first measurement on a real GPU no longer switches
+  the app to CPU rendering.
+- Faster drawing in all browsers: the top bar, graph overlays, dialogs and
+  menus no longer blur what is under them. The Map draws about four times
+  faster while its layout runs.
+- Editor: HTML pages and HTML attachments render in full; pages larger than
+  1 MiB were cut off before.
+- Codex sessions continue their own conversation, and messages queued during
+  a turn start the next turn when it ends.
+- Phones (web, Android Web mode, installed web app): the full Needs you, My
+  Board, agent messages, review groups, search and the Inbox.
+- Settings: the navigation and the content scroll separately, and scrollbars
+  never cover rows or controls.
+- Filters hide node types that have no nodes and list the most common types
+  first.
+- New units that agents create carry their research line, and agents finish
+  within a turn what they start in it.
+- The server's own device is labelled with its host name.
+- Execute no longer has an InfoHub import button; Ideas › Import offers
+  InfoHub.
+
+### Fixed
+
+- Starting a session with a double click starts one session, not two.
+- Execute › Runs no longer keeps memory after you leave it.
+- Videos in node details keep playing when the details refresh.
+- Codex sessions no longer fail every command when a registered folder of
+  the device is not writable.
+- The Sessions composer lists the same agents as the Run dialog.
+- Scrollbars no longer show above menus, popovers and dialogs on Windows and
+  macOS.
+- Ideas › Import: the source node card closes when it loses focus.
+- A decision asked by an agent without context no longer shows "None".
+- Agent providers: the Codex model list loads on first view.
+
 ## [2.1.11] - 2026-11-30
 
 ### Added

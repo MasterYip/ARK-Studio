@@ -100,6 +100,7 @@ func (h Handlers) Graph(c api.Ctx) error {
 	if err != nil {
 		return err
 	}
+	graph = resdom.WithSetupHostLabels(graph, src, c.Actor())
 	if h.OnGraph != nil {
 		h.OnGraph(p)
 	}
@@ -117,7 +118,11 @@ func (h Handlers) GraphFor(c api.Ctx, p *project.Project) (*pyjson.Object, error
 	if src == nil {
 		return pyjson.NewObject("devices", []any{}, "resources", []any{}), nil
 	}
-	return resdom.BuildGraph(src, c.Actor())
+	graph, err := resdom.BuildGraph(src, c.Actor())
+	if err != nil {
+		return nil, err
+	}
+	return resdom.WithSetupHostLabels(graph, src, c.Actor()), nil
 }
 
 // DevicePost is POST /api/resources/devices/<id> (raw path); false for

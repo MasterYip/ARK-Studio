@@ -86,3 +86,31 @@ markdown.use({
 
 export function markdownTokens(source) { return markdown.lexer(source); }
 export function markdownInlineTokens(source) { return Lexer.lexInline(source, markdown.defaults); }
+
+// A Markdown link to a unit whose label is the uid ("[D-0059](D-0059#options)")
+// is shown as the same capsule as [[D-0059]]; returns the uid or "".
+const UNIT_LINK = /^((?:prj_[A-Za-z0-9]+\/)?[A-Za-z]{1,6}-\d+)(?:#[^\s]*)?$/;
+export function unitLinkRef(token) {
+  if (token?.type !== "link" || !String(token.raw || "").startsWith("[")) return "";
+  const match = UNIT_LINK.exec(String(token.href || ""));
+  if (!match) return "";
+  const label = String(token.text || "").trim();
+  return label === match[1] || label === match[1].split("/").pop() ? match[1] : "";
+}
+
+// A bare unit id in text ("见 T-0150 任务文件夹") is a capsule too: a known
+// type prefix and 4+ digits, not inside a word, path, URL or anchor.
+const BARE_UID = /(?<![\w/.#@:\-])((?:prj_[A-Za-z0-9]+\/)?(?:RUN|SRC|RW|TP|MS|[IQCESMXTFRAHPODN])-\d{4,})(?![\w/-])/g;
+/** Text split into strings and { ref } parts. */
+export function bareUnitRefs(text) {
+  const source = String(text ?? "");
+  const out = [];
+  let last = 0;
+  for (const match of source.matchAll(BARE_UID)) {
+    if (match.index > last) out.push(source.slice(last, match.index));
+    out.push({ ref: match[1] });
+    last = match.index + match[0].length;
+  }
+  if (last < source.length) out.push(source.slice(last));
+  return out;
+}

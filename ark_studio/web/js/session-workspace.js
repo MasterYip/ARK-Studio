@@ -50,6 +50,12 @@ import { loadBlocks, toggleBlock } from "./session-sidebar-model.js";
 import { openTranscript } from "./session-library.js";
 import { delegateImageContextMenu } from "./image-copy.js";
 import { SESSION_NOTICES, sessionNotices, sessionTurnEnded, viewSession } from "./session-notices.js";
+import { createAgentConversation, presenceMark } from "./agent-conversation.js";
+import { filterConversations, agentName, conversationPresence, THREAD_POLL_MS } from "./agent-conversation-model.js";
+import { contextCandidates } from "./session-sidebar-model.js";
+import { alternativeAccounts } from "./model-accounts-model.js";
+import { composerProviders } from "./launch-dialog-model.js";
+import { cachedSessionPresets, loadSessionPresets, onSessionPresetsChanged, switchedOffNote } from "./session-presets.js";
 
 // session-model.js is dependency-free; inject the app translator here.
 const withT = { t };
@@ -119,6 +125,9 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
   let sessions = sortSessions(S.taskSessions || []);
   let groups = Array.isArray(S.sessionGroups) ? S.sessionGroups : [];
   let selectedId = nextSelection(sessions, bootQuery.get("session") || S.selectedSessionId);
+  // An open conversation with an agent ARK did not start (agent-conversation.js):
+  // listed under "External agents", shown in place of the session.
+  let selectedExternal = bootQuery.get("conversation") || S.selectedConversation || "";
   let query = S.sessionQuery || "";
   let filter = S.sessionFilter || "all";
   let groupBy = S.sessionGroupBy || "status";
@@ -424,8 +433,64 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
     return sessions.find((session) => session.id === selectedId) || null;
   }
 
+  // ------------------------------------------------------ external agents
+  const externalHead = h("header", { class: "sw-main-head sw-ext-head" });
+  const external = createAgentConversation(ctx, {
+    candidates: () => contextCandidates({ detail: S.detail, drawerOpen: S.drawerOpen, selectedId: S.selectedId, units: S.units,
+      editorKey: S.editorKey, tab: S.tab, graphSelections: (ctx.graphs || []).map((g) => [...(g?.selectedNodes || [])]) }),
+    visible: () => Boolean(selectedExternal) && root.isConnected && !destroyed && document.visibilityState !== "hidden",
+    onList: () => { paintList(); if (selectedExternal) paintExternalHead(); },
+  });
+  const externalHost = h("div", { class: "ssb ext-mode sw-ext-host", dataset: { runsConversation: "" } }, externalHead, external.el);
+  main.appendChild(externalHost);
+  const externalTimer = setInterval(() => {
+    if (destroyed) { clearInterval(externalTimer); return; }
+    if (root.isConnected && document.visibilityState !== "hidden") external.tick();
+  }, THREAD_POLL_MS);
+
+  function paintExternalHead() {
+    clear(externalHead);
+    // Phone: the list button of a session's header, so the conversation is
+    // not a dead end (the rail is a sheet there).
+    if (isPhone()) {
+      externalHead.appendChild(h("button", {
+        class: "sw-mobile-btn sw-phone-btn", type: "button", title: t("session.rail.open"), "aria-label": t("session.rail.open"),
+        "data-phone-list": "", onclick: () => openMobilePanel("rail"),
+      }, icon("list", "sm")));
+    }
+    externalHead.appendChild(h("div", { class: "sw-title-line" },
+      h("h2", { title: external.labelOf(selectedExternal) }, external.labelOf(selectedExternal)),
+      h("div", { class: "sw-head-status ssb-status" }, ...external.status().filter(Boolean))));
+  }
+
+  /** Open the conversation with `target` here (the list row, or "Message agent"). */
+  function selectExternal(target, { unit = "" } = {}) {
+    if (!target) return;
+    selectedExternal = target;
+    S.selectedConversation = target;
+    main.classList.add("sw-ext-on");
+    viewSession(ctx, "");
+    external.open(target, { unit });
+    paintList();
+    paintExternalHead();
+    paintSide();
+    closeMobilePanels();
+    external.focus();
+  }
+
+  function leaveExternal() {
+    selectedExternal = "";
+    S.selectedConversation = "";
+    main.classList.remove("sw-ext-on");
+    external.close();
+  }
+
   function select(id) {
     if (!id) return;
+    if (selectedExternal) {
+      leaveExternal();
+      if (id === selectedId) { paintAll(); if (threadMode === "thread") loadTranscript(true); return; }
+    }
     if (id === selectedId) {
       closeMobilePanels();
       return;
@@ -728,18 +793,21 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
     if (held()) return;
     clear(listBody);
     const visible = filterSessions(sessions, { query, filter });
-    listCount.textContent = visible.length === sessions.length
-      ? String(sessions.length) : `${visible.length}/${sessions.length}`;
-    if (!sessions.length) {
+    const convs = external.conversations();
+    const shownConvs = filterConversations(convs, { query, filter, label: external.labelOf });
+    const total = sessions.length + convs.length;
+    const shown = visible.length + shownConvs.length;
+    listCount.textContent = shown === total ? String(total) : `${shown}/${total}`;
+    if (!total) {
       listBody.appendChild(emptyState(t("tasks.sessions_empty"), t("tasks.sessions_empty_hint"),
         h("button", { class: "btn primary", onclick: () => onLaunch() }, icon("play", "sm"), t("tasks.launch"))));
       return;
     }
-    if (!visible.length) {
+    if (!shown) {
       listBody.appendChild(emptyState(t("session.rail.no_match"), t("session.rail.no_match_hint")));
       return;
     }
-    const groups = groupSessions(visible, groupBy);
+    const groups = visible.length ? groupSessions(visible, groupBy) : [];
     for (const group of groups) {
       const collapsed = collapsedGroups.has(group.id);
       listBody.appendChild(h("div", { class: "sw-group" },
@@ -758,6 +826,39 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
         collapsed ? null : h("div", { class: "sw-group-items" },
           group.sessions.map((session) => sessionRow(session)))));
     }
+    if (shownConvs.length) listBody.appendChild(externalGroup(shownConvs));
+  }
+
+  // "External agents": one row per conversation, like a session row.
+  function externalGroup(list) {
+    const collapsed = collapsedGroups.has("external");
+    return h("div", { class: "sw-group sw-ext-group", dataset: { extGroup: "" } },
+      h("button", {
+        class: `sw-group-head ${collapsed ? "collapsed" : ""}`.trim(), type: "button", "aria-expanded": collapsed ? "false" : "true",
+        onclick: () => { if (collapsed) collapsedGroups.delete("external"); else collapsedGroups.add("external"); paintList(); },
+      }, icon("chevron", "sm"), h("span", { class: "sw-group-label" }, t("conv.group_external")), h("span", { class: "sw-group-count" }, list.length)),
+      collapsed ? null : h("div", { class: "sw-group-items" }, list.map((c) => externalRow(c))));
+  }
+
+  function externalRow(c) {
+    const on = c.target === selectedExternal;
+    const agents = (c.agents || []).map(agentName).filter(Boolean);
+    const label = external.labelOf(c.target);
+    return h("button", {
+      class: `sw-session sw-ext-row ${on ? "on" : ""} ${c.unread ? "unseen" : ""}`.replace(/\s+/g, " ").trim(), type: "button",
+      "aria-current": on ? "true" : undefined, title: label, dataset: { extRow: c.target },
+      onclick: () => selectExternal(c.target),
+    },
+      h("div", { class: "sw-session-top" },
+        h("span", { class: "ssb-ext-badge", title: t("conv.external_hint") }, icon("cpu", "sm"), t("conv.external")),
+        h("span", { class: "sw-session-title" }, label),
+        c.unread ? h("span", { class: "sw-unseen-dot done", title: t("conv.unread_n", { n: c.unread }), "aria-label": t("conv.unread_n", { n: c.unread }) }) : null,
+        h("span", { class: "sw-session-time", title: c.last_at || c.last_seen || "" }, sessionTime(c.last_at || c.last_seen))),
+      h("div", { class: "sw-session-meta" },
+        presenceMark(conversationPresence(c)),
+        h("span", null, agents.length ? agents.join(", ") : t("conv.no_agent_yet"))),
+      c.last?.body ? h("div", { class: "sw-session-foot" },
+        h("span", { class: "sw-cwd" }, `${c.last.from === "person" ? `${t("conv.you")}: ` : ""}${c.last.body}`)) : null);
   }
 
   async function saveTitle(session, title) {
@@ -867,6 +968,7 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
   }
 
   function paintMain() {
+    if (selectedExternal) { paintExternalHead(); return; }
     if (held()) {
       paintThread();
       syncComposer();
@@ -1263,10 +1365,10 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
 
   // Fork in new tab: the provider forks the conversation itself (Claude
   // Code, Codex), otherwise the fork starts with a summary of it.
-  async function forkInTab(session) {
+  async function forkInTab(session, extra = {}) {
     if (!session) return;
     try {
-      const data = await api.forkSession(session.id, { mode: "fork" });
+      const data = await api.forkSession(session.id, { mode: "fork", ...extra });
       const fork = data.session;
       if (!fork?.id) return;
       sessions = [fork, ...sessions.filter((item) => item.id !== fork.id)];
@@ -1627,8 +1729,8 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
         const entry = blockNodes.get(block.key);
         if (entry) entry.signature = `${blockSignature(block)}#${blockExtraSignature(block)}`;
       },
-      onFull: (itemId) => fullToolItem(selectedId, itemId),
-      onImage: (itemId, n) => toolImage(selectedId, itemId, n),
+      onFull: (itemId) => fullToolItem(selectedId, itemId, activeTab()),
+      onImage: (itemId, n) => toolImage(selectedId, itemId, n, activeTab()),
       onOpenAgent: activeTab() ? null : (item) => openAgent(item.id, item.input?.description || item.input?.subagent_type || ""),
     });
   }
@@ -1942,20 +2044,33 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
     return contextItemsFor(session).map((item) => ({ ...item.attachment }));
   }
 
+  // The shown project's providers, shared with the Sessions sidebar
+  // (session-presets.js): the launch dialog's list, reloaded when the
+  // project changes and replaced when a cached reply is revalidated.
+  function adoptPresets() {
+    const cached = cachedSessionPresets(S);
+    presets = cached || [];
+    presetsLoaded = Boolean(cached);
+    if (cached) presetsError = "";
+    modelClock += 1;
+    composerSignature = "";
+    if (!destroyed) syncComposer();
+  }
+
   async function loadPresets(force = false) {
     if ((presetsLoaded && !force) || presetsLoading) return;
+    if (!force && cachedSessionPresets(S)) { adoptPresets(); return; }
     presetsLoading = true;
     if (force) {
       composerSignature = "";
       if (!destroyed) syncComposer();
-      try { await api.refreshProviders(); } catch (err) { presetsError = err.message; }
     }
     try {
-      const data = await api.sessionPresets();
-      presets = data.presets || [];
-      presetsError = presetsError && !presets.length ? presetsError : "";
-      S.sessionPresets = presets;
-      S.sessionLaunch = data.launch || null;
+      const data = await loadSessionPresets(S, { refresh: force });
+      if (data) {
+        presets = data.presets || [];
+        presetsError = "";
+      }
     } catch (err) {
       presets = [];
       presetsError = err.message;
@@ -1967,6 +2082,11 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
       if (!destroyed) syncComposer();
     }
   }
+
+  const stopPresetWatch = onSessionPresetsChanged(S, () => {
+    if (presetsLoading) return;
+    adoptPresets();
+  });
 
   function modelSourceLabel(source) {
     return t(`tasks.models.group.${source}`);
@@ -2291,12 +2411,23 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
       contextItemsFor(session).map((item) => item.id).join(","),
       (sessionImages.get(session.id) || []).map((item) => item.id).join(","),
       choices.platform, choices.model, choices.effort, choices.access_mode,
-      customModelSessions.has(session.id), modelClock,
+      customModelSessions.has(session.id), modelClock, session.quota_exhausted ? "q" : "", session.model_account || "",
       contextPickerOpen, composerConfigOpen, steerEditing?.id || "", String(steerEditing?.text || "").slice(0, 24),
     ].join("|");
     if (signature === composerSignature) return;
     composerSignature = signature;
     clear(composerHost);
+    // The account ran out of usage (D-0064): offer the others; never switches by itself.
+    const others = alternativeAccounts(session, presetById(session.platform));
+    if (others.length) {
+      composerHost.appendChild(h("div", { class: "sw-quota-note", role: "status", "data-quota-prompt": session.id },
+        icon("alert", "sm"),
+        h("span", null, t(session.model_account_label ? "session.quota.used_up_named" : "session.quota.used_up",
+          { label: session.model_account_label || "" })),
+        ...others.map((item) => h("button", { class: "btn sm", type: "button", "data-quota-account": item.id,
+          title: t("session.quota.fork_title"), onclick: () => forkInTab(session, { model_account: item.id }) },
+        t("session.quota.fork_with", { label: item.label })))));
+    }
     if (block) {
       // Viewers, and members the server will not run sessions for (D-0043/D-0044).
       composerHost.appendChild(h("div", { class: "sw-composer-disabled", title: block.message, "data-launch-blocked": block.code },
@@ -2320,6 +2451,8 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
     const efforts = modelEfforts(preset, capabilities, choices.model);
     if (choices.effort && !efforts.includes(choices.effort)) choices.effort = "";
 
+    const offered = composerProviders(presets, choices.platform);
+    const offNote = presetsLoaded ? switchedOffNote(presets) : "";
     const providerSelect = h("select", {
       class: "sw-select", "aria-label": t("session.provider"), title: active
         ? t("session.composer.provider_locked") : t("session.composer.provider_next"),
@@ -2340,13 +2473,17 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
       !presetsLoaded
         ? h("option", { value: choices.platform || session.platform }, presetsError ? t("session.composer.providers_unavailable") : t("session.composer.loading"))
         : null,
-      ...(presetsLoaded ? presets.map((item) => h("option", {
-        value: item.id, selected: item.id === choices.platform, disabled: !item.available,
+      ...(presetsLoaded ? offered.providers.map((item) => h("option", {
+        value: item.id, selected: item.id === choices.platform,
       }, providerOptionLabel(item))) : []),
-      presetsLoaded && !presetById(choices.platform)
-        ? h("option", { value: choices.platform }, platformLabel({ id: choices.platform, platform_label: session.platform_label }))
+      presetsLoaded && offered.kept
+        ? h("option", { value: choices.platform, selected: true, disabled: !offered.kept.available },
+          offered.kept.available === undefined
+            ? platformLabel({ id: choices.platform, platform_label: session.platform_label })
+            : providerOptionLabel(offered.kept))
         : null,
     );
+    if (offNote) providerSelect.title = `${providerSelect.title} · ${offNote}`;
 
     const modelPicker = renderModelPicker(session, preset, capabilities, choices, active);
 
@@ -2813,6 +2950,13 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
     clear(sideHead);
     clear(sideTabs);
     clear(sideBody);
+    if (selectedExternal) {
+      // No process to describe: who it is and how messages reach it.
+      sideHead.appendChild(h("div", { class: "sw-side-title" }, h("span", { class: "sw-eyebrow" }, t("conv.external")),
+        h("h3", null, external.labelOf(selectedExternal))));
+      sideBody.appendChild(h("div", { class: "sw-side-empty" }, t("conv.external_hint")));
+      return;
+    }
     const session = current();
     if (!session) {
       sideHead.appendChild(h("div", { class: "sw-side-title" }, h("span", { class: "sw-eyebrow" }, t("session.details.title")), h("h3", null, t("session.details.none"))));
@@ -3623,6 +3767,12 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
     applyPendingFile();
   });
   loadPresets();
+  external.refreshList(true);
+  if (selectedExternal) {
+    const unit = S.pendingConversationUnit || "";
+    S.pendingConversationUnit = "";
+    selectExternal(selectedExternal, { unit });
+  }
 
   return {
     el: wrap,
@@ -3630,12 +3780,19 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
     refreshSessions,
     setStoredContexts,
     select,
+    selectExternal,
     destroy() {
+      if (destroyed) return;
       destroyed = true;
+      clearInterval(externalTimer);
+      external.destroy();
+      activityChips.destroy();
       viewSession(ctx, "");
+      window.removeEventListener("popstate", onHistory);
       window.removeEventListener(SESSION_NOTICES, onNotices);
       stopLiveTimer();
       stopContextWatch();
+      stopPresetWatch();
       for (const off of follows.values()) off();
       follows.clear();
     },

@@ -12,6 +12,7 @@ import { deviceRows, since } from "../setup-devices-model.js";
 import { sizeBadge, refreshLocationSize, desktopDeviceId, measureOnDesktop } from "../location-size.js";
 import { duePaths, isLocalPath } from "../location-size-model.js";
 import { openContextMenu } from "../context-menu.js";
+import { openRenameDevice, renameDeviceItem, DEVICE_RENAMED } from "../rename-dialogs.js";
 import { connectionStore, openMenuItems } from "../resource-open.js";
 import { openRelocateDialog, openLogicalDialog } from "./setup-relocate.js";
 import { reviewPages, visiblePages, stepLabel, reviewOutcome, plainSummary, confirmPlan, confirmLabelKey,
@@ -466,13 +467,30 @@ function resourceRow(item, { actions = [], showOwner = true, reason = "", sizeRe
         needsLoc ? h("span", { class: "pill warn" }, icon("alert", "sm"), t("setupres.no_location_here")) : null),
       h("div", { class: "stack setupres-locations" }, ...(item.locations || []).map((loc) =>
         h("div", { class: "setupres-meta" },
-          h("span", { class: "muted" }, loc.host_label),
+          h("span", { class: "muted", "data-loc-host": loc.host_id || "", oncontextmenu: hostMenu(loc) }, loc.host_label),
           h("code", { class: "setupres-loc" }, loc.path_or_ref),
           isLocalPath(loc.path_or_ref) ? sizeBadge(loc.stats, {
             onRefresh: sizeRefresh ? (button) => sizeRefresh(item, loc, button) : null }) : null,
           loc.added_by ? userBadge(loc.added_by) : null,
           more && loc.path_or_ref ? more(loc) : null)))),
     h("div", { class: "setupres-actions" }, ...actions));
+}
+
+// Right-click on a device name: "Rename this device" (rename-dialogs.js),
+// for the viewer's own locations; the panels reload on DEVICE_RENAMED.
+let viewer = "";
+function hostMenu(loc) {
+  if (!loc.host_id || !viewer || loc.added_by !== viewer) return undefined;
+  return deviceMenu(loc.host_id, loc.host_label);
+}
+
+function deviceMenu(hostId, label) {
+  return (event) => {
+    const item = renameDeviceItem({ toast }, { hostId, label });
+    if (!item) return;
+    event.preventDefault();
+    openContextMenu({ x: event.clientX, y: event.clientY, items: [item] });
+  };
 }
 
 function btn(label, iconName, onclick, cls = "ghost-btn sm") {
@@ -497,7 +515,10 @@ export function setupResourcesPanels(ctx) {
     { device: deviceOf(loc.host_id, loc.host_label), path: loc.path_or_ref }));
 
   const reload = async (data) => {
-    try { state = data && data.layers ? data : await api.setupState(); }
+    try {
+      state = data && data.layers ? data : await api.setupState();
+      viewer = state.layers?.user?.can_edit ? String(state.layers.user.owner || "") : "";
+    }
     catch (err) {
       for (const panel of [projectPanel, minePanel, othersPanel]) clear(panel);
       projectPanel.appendChild(h("div", { class: "notice" }, icon("alert"), h("div", null, err.message)));
@@ -625,25 +646,14 @@ export function setupResourcesPanels(ctx) {
       h("span", { class: "spacer" }),
       info.state === PROPOSED
         ? btn(t("start.review"), "check", () => openSetupReview(state, reload), "primary-btn sm") : null);
-    const hostRow = h("div", { class: "setupres-host" },
+    const hostRow = h("div", { class: "setupres-host", oncontextmenu: host.id ? deviceMenu(host.id, host.label) : undefined },
       icon("cpu", "sm"),
       h("span", null, t("setupres.this_machine")),
       h("b", { "data-host-label": host.label }, host.label || ""),
       h("code", { class: "muted" }, host.id || ""),
-      btn(t("setupres.rename_host"), "edit", () => {
-        const input = h("input", { class: "input", maxlength: 60, value: host.label || "" });
-        openModal({
-          title: t("setupres.rename_host"),
-          body: h("div", { class: "stack" }, h("p", { class: "settings-lead" }, t("setupres.host_lead")), input),
-          actions: [{ spacer: true }, { label: t("action.cancel"), ghost: true }, {
-            label: t("setupres.save"), primary: true,
-            onClick: async () => {
-              try { reload(await api.setupAction("host", { label: input.value.trim() })); }
-              catch (err) { toast(err.message, "err"); return false; }
-            },
-          }],
-        });
-      }));
+      btn(t("setupres.rename_host"), "edit", () => openRenameDevice({ toast }, {
+        label: host.label || "", title: t("setupres.rename_host"),
+      })));
     const list = h("div", { class: "setupres-list" },
       ...(items.length ? items.map((item) => resourceRow(item, {
         showOwner: false,
@@ -721,7 +731,7 @@ export function setupResourcesPanels(ctx) {
     const canEdit = Boolean(state.layers?.user?.can_edit);
     const list = h("div", { class: "setupres-list" }, ...rows.map((device) => h("div", {
       class: "setupres-device", "data-device": device.id },
-    h("div", { class: "setupres-host" },
+    h("div", { class: "setupres-host", oncontextmenu: canEdit ? deviceMenu(device.id, device.label) : undefined },
       icon("cpu", "sm"),
       h("b", null, device.label),
       h("code", { class: "muted" }, device.id),
@@ -754,6 +764,12 @@ export function setupResourcesPanels(ctx) {
     autoMeasure(rows);
   }
 
+  // A device renamed from a right-click here (or anywhere else): show the new name.
+  const onRenamed = () => {
+    if (!minePanel.isConnected && state) { window.removeEventListener(DEVICE_RENAMED, onRenamed); return; }
+    reload();
+  };
+  window.addEventListener(DEVICE_RENAMED, onRenamed);
   reload();
   return [projectPanel, minePanel, devicesPanel, othersPanel];
 }

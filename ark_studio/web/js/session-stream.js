@@ -92,15 +92,18 @@ export async function sendQueuedNow(sessionId, steerId) {
   return data;
 }
 
-// A tool item with its whole kept output (a page holds a preview).
-export async function fullToolItem(sessionId, itemId) {
-  const data = await api.sessionTranscript(sessionId, { fresh: true, query: { item: itemId } });
+// A tool item with its whole kept output (a page holds a preview); `agent`:
+// the item is in that sub-agent's transcript (its tab).
+export async function fullToolItem(sessionId, itemId, agent = "") {
+  const data = await api.sessionTranscript(sessionId, { fresh: true, query: agent ? { item: itemId, agent } : { item: itemId } });
   return data.item || null;
 }
 
 // One image of a tool result, as a data URL (fetched when its row opens).
-export async function toolImage(sessionId, itemId, n) {
-  const data = await api.sessionTranscript(sessionId, { fresh: true, query: { item: itemId, image: n } });
+export async function toolImage(sessionId, itemId, n, agent = "") {
+  const query = { item: itemId, image: n };
+  if (agent) query.agent = agent;
+  const data = await api.sessionTranscript(sessionId, { fresh: true, query });
   return data.image || "";
 }
 

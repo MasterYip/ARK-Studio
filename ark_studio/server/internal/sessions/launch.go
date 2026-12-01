@@ -14,6 +14,7 @@ import (
 	"arkstudio/go/internal/compat/pyjson"
 	"arkstudio/go/internal/compat/pytext"
 	"arkstudio/go/internal/linuxacct"
+	"arkstudio/go/internal/modelaccounts"
 	"arkstudio/go/internal/providers"
 	"arkstudio/go/internal/rnd"
 )
@@ -107,7 +108,7 @@ func (m *Manager) resolveWorktree(h *Hooks, ref string, allowShared bool, exclud
 	return target, nil
 }
 
-var promptRequired = set("dsh", "codex", "claude", "opencode", "cursor", "gemini")
+var promptRequired = set("dsh", "codex", "claude", "opencode", "cursor", "gemini", PlatformAntigravity)
 
 func isDir(p string) bool {
 	fi, err := os.Stat(p)
@@ -174,6 +175,10 @@ func (m *Manager) Start(h *Hooks, body *pyjson.Object, baseURL, actor string) (*
 		return nil, err
 	}
 	if err := m.checkEffort(preset, model, effort); err != nil {
+		return nil, err
+	}
+	account, err := m.startAccount(h, actor, presetID, limit(pytext.Strip(bodyStr(body, "model_account")), 40))
+	if err != nil {
 		return nil, err
 	}
 	taskRef := limit(pytext.Strip(strOr(or(body.Value("task"), body.Value("task_ref")))), 40)
@@ -358,6 +363,9 @@ func (m *Manager) Start(h *Hooks, body *pyjson.Object, baseURL, actor string) (*
 	if folder != nil {
 		meta.Set("task_folder", folderObject(folder))
 	}
+	if account != nil {
+		meta.Set("model_account", account.ID).Set("model_account_label", account.Label)
+	}
 	s := &Session{ID: sessionID, Folder: sessionFolder, Meta: meta, m: m, start: start}
 	if start != nil {
 		meta.Set("start", startObject(start))
@@ -377,6 +385,9 @@ func (m *Manager) Start(h *Hooks, body *pyjson.Object, baseURL, actor string) (*
 	m.order = append(m.order, sessionID)
 	m.saveLocked(s)
 	m.mu.Unlock()
+	if account != nil && h != nil && h.OnModelAccountUse != nil {
+		h.OnModelAccountUse(actor, sessionID, account.ID, presetID)
+	}
 	startEntries := s.pendingEntries
 	if awaitFirst && !(presetID == "claude" && m.streamEnabled()) {
 		// Nothing to run yet: the first message starts the agent (Continue).
@@ -448,6 +459,12 @@ func resumeArgv(argv []string, platform, nativeID, prompt string) []string {
 		}
 		return argv
 	}
+	if platform == PlatformAntigravity {
+		if !hasFlag(argv, "--conversation", "--resume", "-r", "--continue", "-c") && len(argv) >= 1 {
+			argv = insertAt(argv, 1, "--conversation", nativeID)
+		}
+		return argv
+	}
 	if platform == "codex" && contains(argv, "exec") && !contains(argv, "resume") {
 		at := len(argv)
 		if prompt != "" && contains(argv, prompt) {
@@ -471,6 +488,7 @@ func (m *Manager) failSpawn(s *Session, message string) {
 // spawn is SessionManager._spawn.
 func (m *Manager) spawn(h *Hooks, s *Session, preset *pyjson.Object, prompt, cwdDir, workspace, artifacts string,
 	projectRef *pyjson.Object, apiBase, readToken string, recordPrompt bool, actor string) error {
+	origPrompt := prompt
 	m.mu.Lock()
 	meta := s.Meta
 	model := strOr(meta.Value("model"))
@@ -503,6 +521,15 @@ func (m *Manager) spawn(h *Hooks, s *Session, preset *pyjson.Object, prompt, cwd
 	m.mu.Unlock()
 	env := m.buildEnv(h, s, projectRef, apiBase, readToken, workspace, artifacts, actor)
 	presetID := pyjson.Str(preset.Value("id"))
+	// The session's model account (model_account.go), checked again for
+	// every process.
+	modelAccount, err := m.spawnAccount(h, s, actor, presetID)
+	if err != nil {
+		se := accountError(err)
+		m.failSpawn(s, se.Message)
+		return se
+	}
+	env = withAccountEnv(env, modelAccount)
 	// What the agent is told about ARK (preamble.go): Claude Code takes it
 	// as an appended system prompt on every run, other agents ahead of
 	// their first message.
@@ -516,9 +543,11 @@ func (m *Manager) spawn(h *Hooks, s *Session, preset *pyjson.Object, prompt, cwd
 		start = m.resumeStart(h, s, actor)
 	}
 	preamble := m.sessionPreamble(h, s, preset, projectRef, env, actor, start)
-	// A Gemini run without --resume is a new conversation: it needs the
-	// block again (gemini.go keeps no id of a first turn that failed).
-	if preamble != "" && presetID != "claude" && (firstTurn || presetID == "gemini") && resumeID == "" && forkID == "" && prompt != "" {
+	// A Gemini or Antigravity run without --resume / --conversation is a new
+	// conversation: it needs the block again (gemini.go and antigravity.go
+	// keep no id of a first turn that failed).
+	if preamble != "" && presetID != "claude" && (firstTurn || presetID == "gemini" || presetID == PlatformAntigravity) &&
+		resumeID == "" && forkID == "" && prompt != "" {
 		prompt = preamble + "\n\n---\n\n" + prompt
 	}
 	values := [][2]string{{"prompt", prompt}, {"model", model}, {"effort", effort}, {"workspace", cwdDir},
@@ -528,7 +557,32 @@ func (m *Manager) spawn(h *Hooks, s *Session, preset *pyjson.Object, prompt, cwd
 	for _, part := range providers.Command(preset) {
 		argv = append(argv, expand(part, values))
 	}
-	if resumeID != "" {
+	// Codex as a long-lived app server (codex_app.go): model, effort and
+	// sandbox go with the thread and every turn instead of exec's flags.
+	codexApp := presetID == "codex" && forkID == "" && m.codexAppWanted(argv)
+	var codexThread, codexTurn *pyjson.Object
+	if codexApp {
+		argv = codexAppArgv(argv, prompt)
+		m.mu.Lock()
+		access := pyjson.Str(or(meta.Value("access_mode"), "read_only"))
+		m.mu.Unlock()
+		var writable []string
+		if access == "full_access" || access == "accept_edits" || access == "ask" {
+			writable = codexWritableDirs(taskFolder)
+		}
+		sandbox, policy, approval := codexAppPolicy(access, writable)
+		codexThread = pyjson.NewObject("cwd", cwdDir, "approvalPolicy", approval, "sandbox", sandbox)
+		codexTurn = pyjson.NewObject("cwd", cwdDir, "approvalPolicy", approval, "sandboxPolicy", policy)
+		if model != "" {
+			codexThread.Set("model", model)
+			codexTurn.Set("model", model)
+		}
+		if effort != "" {
+			codexTurn.Set("effort", effort)
+		}
+	}
+	if codexApp {
+	} else if resumeID != "" {
 		argv = resumeArgv(argv, presetID, resumeID, prompt)
 	} else if forkID != "" {
 		if next, ok := forkArgv(argv, presetID, forkID, prompt); ok {
@@ -538,14 +592,14 @@ func (m *Manager) spawn(h *Hooks, s *Session, preset *pyjson.Object, prompt, cwd
 			m.mu.Unlock()
 		}
 	}
-	if presetID == "codex" && model != "" && !contains(argv, "-m") && !contains(argv, "--model") {
+	if presetID == "codex" && !codexApp && model != "" && !contains(argv, "-m") && !contains(argv, "--model") {
 		at := 1
 		if i := indexOf(argv, "exec"); i >= 0 {
 			at = i + 1
 		}
 		argv = insertAt(argv, at, "-m", model)
 	}
-	if presetID == "codex" && effort != "" {
+	if presetID == "codex" && !codexApp && effort != "" {
 		has := false
 		for _, p := range argv {
 			has = has || strings.Contains(p, "model_reasoning_effort")
@@ -558,7 +612,7 @@ func (m *Manager) spawn(h *Hooks, s *Session, preset *pyjson.Object, prompt, cwd
 			argv = insertAt(argv, at, "-c", "model_reasoning_effort="+effort)
 		}
 	}
-	if presetID == "codex" {
+	if presetID == "codex" && !codexApp {
 		m.mu.Lock()
 		access := pyjson.Str(or(meta.Value("access_mode"), "read_only"))
 		m.mu.Unlock()
@@ -575,8 +629,19 @@ func (m *Manager) spawn(h *Hooks, s *Session, preset *pyjson.Object, prompt, cwd
 		m.mu.Unlock()
 		argv = geminiArgv(argv, model, access, geminiDirs(cwdDir, workspace, taskFolder))
 	}
-	agentFlag := m.agentFlag(h, presetID, agent)
-	if presetID == "codex" && len(agentFlag) > 0 {
+	if presetID == PlatformAntigravity {
+		m.mu.Lock()
+		access := pyjson.Str(or(meta.Value("access_mode"), "read_only"))
+		s.antigravity = antigravityTurn{}
+		m.mu.Unlock()
+		argv = antigravityArgv(argv, model, effort, access, geminiDirs(cwdDir, workspace, taskFolder),
+			antigravityAccount(modelAccount))
+	}
+	argv = withAccountArgs(argv, presetID, modelAccount)
+	agentFlag := m.accountAgentFlag(h, presetID, agent, modelAccount)
+	if codexApp {
+		argv = insertAt(argv, 1, codexAppAgentArgs(agentFlag)...)
+	} else if presetID == "codex" && len(agentFlag) > 0 {
 		at := 1
 		if i := indexOf(argv, "exec"); i >= 0 {
 			at = i + 1
@@ -597,8 +662,12 @@ func (m *Manager) spawn(h *Hooks, s *Session, preset *pyjson.Object, prompt, cwd
 			argv = append(argv, systemPromptArgs(preamble, workspace)...)
 		}
 	}
-	// A long-lived Claude Code process takes every message on stdin.
-	stream := false
+	// A long-lived Claude Code process takes every message on stdin; so
+	// does a Codex app server (as JSON-RPC).
+	stream := codexApp
+	if codexApp {
+		m.makeRoom(actor, s) // closes waiting processes beyond the limits
+	}
 	if presetID == "claude" && len(argv) > 1 && m.streamEnabled() {
 		if next, ok := claudeStreamArgv(argv, prompt); ok {
 			if m.makeRoom(actor, s) {
@@ -648,6 +717,11 @@ func (m *Manager) spawn(h *Hooks, s *Session, preset *pyjson.Object, prompt, cwd
 		}
 		selected = pytext.Strip(account)
 	}
+	if selected != "" && modelAccount != nil && modelAccount.Subscription {
+		msg := modelaccounts.ErrIsolated(modelaccounts.Account{Label: modelAccount.Label}).Message
+		m.failSpawn(s, msg)
+		return serr(msg, 409, "MODEL_ACCOUNT_ISOLATED")
+	}
 	if previous != "" && selected != previous {
 		msg := "the assigned Linux account '" + previous + "' is no longer selected or assigned; relaunch after an admin reassigns it"
 		m.failSpawn(s, msg)
@@ -685,6 +759,9 @@ func (m *Manager) spawn(h *Hooks, s *Session, preset *pyjson.Object, prompt, cwd
 	now := NowISO()
 	meta.Set("status", "running").Set("pid", int64(proc.pid())).Set("started_at", now).Set("last_activity_at", now)
 	meta.Delete("bg_pending") // a new process: the old one's background work is gone
+	if !codexApp {
+		meta.Delete("codex_app")
+	}
 	if stream {
 		meta.Set("stream_input", true).Set("followup", true).Set("turn_state", "running")
 	} else if meta.Has("stream_input") {
@@ -695,6 +772,28 @@ func (m *Manager) spawn(h *Hooks, s *Session, preset *pyjson.Object, prompt, cwd
 	m.saveLocked(s)
 	m.mu.Unlock()
 	m.startReaders(s, proc)
+	if presetID == "codex" {
+		m.startStreamReaper() // the Codex stall watchdog runs with it (codex_stall.go)
+	}
+	if codexApp {
+		m.startStreamReaper()
+		// The turn again with codex exec if the app server does not start.
+		retry := func() {
+			m.mu.Lock()
+			if resumeID != "" {
+				meta.Set("resume_native_id", resumeID)
+			}
+			s.pendingEntries, s.start, s.stopRequested = pending, start, false
+			m.mu.Unlock()
+			_ = m.spawn(h, s, preset, origPrompt, cwdDir, workspace, artifacts, projectRef, apiBase, readToken, recordPrompt, actor)
+		}
+		m.codexAppBegin(s, prompt, m.codexImagePaths(s, pending), resumeID, codexThread, codexTurn, retry)
+		if recordPrompt && (prompt != "" || len(pending) > 0) {
+			m.appendEvent(s, "stdout", "› "+strings.TrimRight(prompt, "\r\n"), "input")
+			m.recordMedia(s, pending)
+		}
+		return nil
+	}
 	if stream {
 		m.startStreamReaper()
 		if prompt != "" || len(pending) > 0 {
@@ -869,6 +968,9 @@ func (m *Manager) buildEnv(h *Hooks, s *Session, projectRef *pyjson.Object, apiB
 			env.set("RUST_LOG", "error")
 		}
 		env.set("NO_COLOR", "1")
+	}
+	if platform == PlatformAntigravity && env.get("AGY_CLI_FORCE_FILE_TOKEN_STORAGE") == "" && antigravityServerFileToken() {
+		env.set("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "1") // antigravity.go
 	}
 	if platform == "gemini" && env.get("GEMINI_CLI_TRUST_WORKSPACE") == "" {
 		// ARK chose the folder; headless Gemini stops in an untrusted one

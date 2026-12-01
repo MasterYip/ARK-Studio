@@ -23,6 +23,10 @@ func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == "session-relay" { // the relay of a relayed session (relay.go)
 		os.Exit(RelayMain(os.Args[2:]))
 	}
+	if os.Getenv("ARK_FAKE_CODEX_APP") == "1" { // a Codex CLI with its app server (codex_app_test.go)
+		fakeCodexApp()
+		return
+	}
 	if os.Getenv("ARK_FAKE_CLAUDE") == "1" {
 		fakeClaude()
 		return
@@ -31,9 +35,22 @@ func TestMain(m *testing.M) {
 		fakeGemini()
 		return
 	}
+	if os.Getenv("ARK_FAKE_AGY") == "1" { // a headless Antigravity CLI (antigravity_test.go)
+		fakeAgy()
+		return
+	}
+	if os.Getenv("ARK_FAKE_TURN") == "1" { // one process per turn, like Codex (queue_drain_test.go)
+		fakeTurn()
+		return
+	}
 	if os.Getenv("ARK_FAKE_ECHO") == "1" { // a one-shot agent that reports its argv and stdin (longargs_test.go)
 		fakeEcho()
 		return
+	}
+	if len(os.Args) > 1 && !strings.HasPrefix(os.Args[1], "-test.") {
+		// A fake agent started without its environment (a test that ended
+		// meanwhile): never run the tests again from here.
+		os.Exit(3)
 	}
 	os.Exit(m.Run())
 }

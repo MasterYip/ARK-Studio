@@ -48,7 +48,7 @@ type browserAccount struct {
 func (c *reqCtx) browserAccounts() (list []browserAccount, active bool, err error) {
 	cookie := c.header("Cookie")
 	current := auth.ParseCookie(cookie, auth.CookieName)
-	tokens := c.app.Auth.AccountTokens(auth.ParseCookie(cookie, auth.AccountsCookieName))
+	tokens := c.app.Auth().AccountTokens(auth.ParseCookie(cookie, auth.AccountsCookieName))
 	if current != "" {
 		tokens = append([]string{current}, tokens...)
 	}
@@ -57,7 +57,7 @@ func (c *reqCtx) browserAccounts() (list []browserAccount, active bool, err erro
 		if i > 0 && token == current {
 			continue
 		}
-		s, err := c.app.Auth.Authenticate(c.ctx, token)
+		s, err := c.app.Auth().Authenticate(c.ctx, token)
 		if err != nil {
 			return nil, false, err
 		}
@@ -80,7 +80,7 @@ func (c *reqCtx) hasAccountsCookie() bool {
 // accountCookies makes list[0] the active session and remembers the rest;
 // an empty list signs the browser out.
 func (c *reqCtx) accountCookies(list []browserAccount) headerList {
-	a, secure := c.app.Auth, c.secure()
+	a, secure := c.app.Auth(), c.secure()
 	var headers headerList
 	if len(list) == 0 {
 		headers = headerList{{"Set-Cookie", a.ClearCookieHeader(secure)}}
@@ -111,13 +111,13 @@ func (c *reqCtx) loginCookies(token string, s *auth.Session) (headerList, error)
 	list := []browserAccount{{token, s}}
 	for _, acc := range prev {
 		if acc.session.Username == s.Username {
-			c.app.Auth.Revoke(acc.token)
+			c.app.Auth().Revoke(acc.token)
 			continue
 		}
 		list = append(list, acc)
 	}
 	for len(list) > auth.MaxAccounts {
-		c.app.Auth.Revoke(list[len(list)-1].token)
+		c.app.Auth().Revoke(list[len(list)-1].token)
 		list = list[:len(list)-1]
 	}
 	if len(list) > 1 {
@@ -134,13 +134,13 @@ func (c *reqCtx) signOutCookies(all bool) (headerList, bool, string, error) {
 	if err != nil {
 		return nil, false, "", err
 	}
-	revoked := c.app.Auth.Revoke(current)
+	revoked := c.app.Auth().Revoke(current)
 	if active {
 		list = list[1:]
 	}
 	if all {
 		for _, acc := range list {
-			c.app.Auth.Revoke(acc.token)
+			c.app.Auth().Revoke(acc.token)
 		}
 		list = nil
 	}
@@ -190,7 +190,7 @@ func (c *reqCtx) accountCards(list []browserAccount, active bool) ([]any, error)
 
 // authAccountsGet is GET /api/auth/accounts.
 func (c *reqCtx) authAccountsGet() error {
-	if c.app.Auth == nil {
+	if c.app.Auth() == nil {
 		c.ok(pyjson.NewObject("enabled", false, "accounts", []any{}, "max", int64(auth.MaxAccounts)))
 		return nil
 	}
@@ -214,7 +214,7 @@ func (c *reqCtx) authSwitchPost() error {
 	if !c.sameOrigin() {
 		return apiErr(403, "Cross-origin account switches are rejected", "AUTH_CSRF")
 	}
-	if c.app.Auth == nil {
+	if c.app.Auth() == nil {
 		return apiErr(404, "This server has no accounts to switch between.", "AUTH_DISABLED")
 	}
 	// A JSON body cannot be sent cross-site without a CORS preflight.

@@ -85,6 +85,7 @@ func (m *Manager) PresetsPublic(h *Hooks, actor string) []*pyjson.Object {
 			"command_source", or(override.Value("command_source"), "global"),
 			"personal_override", override.Len() > 0, "configured_env", strList(envKeys),
 			"agent_options", agentOptionsPublic(h, pyjson.Str(preset.Value("id"))))
+		accountOptionsPublic(h, actor, pyjson.Str(preset.Value("id")), item)
 		if !available {
 			if disabled {
 				// "project" or "personal": where it was switched off.
@@ -286,6 +287,11 @@ func (m *Manager) publicLocked(s *Session, detail bool) *pyjson.Object {
 	if pyjson.Truthy(meta.Value("closed")) {
 		payload.Set("closed", true)
 	}
+	// The model account (model_account.go) and whether the last error says
+	// it ran out of usage (the page then offers the other accounts).
+	payload.Set("model_account", or(meta.Value("model_account"), "")).
+		Set("model_account_label", or(meta.Value("model_account_label"), "")).
+		Set("quota_exhausted", quotaExhaustedLocked(meta, status))
 	if m := meta.Value("fork_method"); m != nil {
 		payload.Set("fork_method", m)
 	}
@@ -296,6 +302,10 @@ func (m *Manager) publicLocked(s *Session, detail bool) *pyjson.Object {
 		// A long-lived Claude Code process: messages go to its stdin at once.
 		payload.Value("capabilities").(*pyjson.Object).Set("stream_input", true).
 			Set("turn_state", or(meta.Value("turn_state"), ""))
+		if _, ok := meta.Value("codex_app").(*pyjson.Object); ok {
+			// A Codex app server: a message during a turn joins it (codex_app.go).
+			payload.Value("capabilities").(*pyjson.Object).Set("live_steer", true)
+		}
 	}
 	return payload
 }

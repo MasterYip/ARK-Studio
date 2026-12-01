@@ -103,7 +103,7 @@ func (c *reqCtx) setupStatusGet() error {
 		}
 	}
 	mode := "server"
-	if c.app.Auth == nil {
+	if c.app.Auth() == nil {
 		mode = "local"
 	}
 	c.ok(pyjson.NewObject("ready", ready, "mode", mode, "platform", runtime.GOOS,
@@ -115,7 +115,7 @@ func (c *reqCtx) setupStatusGet() error {
 // requireServerOperator admits local mode, the legacy server token and
 // organization admins and owners.
 func (c *reqCtx) requireServerOperator() error {
-	if c.app.Auth == nil {
+	if c.app.Auth() == nil {
 		return nil
 	}
 	if c.mobileSession != nil || c.mobileToken() != "" {

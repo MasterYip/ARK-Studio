@@ -13,7 +13,6 @@ import { api, cachedThenFresh } from "../api.js";
 import { gpuOwnership, occupiedView, loadOccupiedOnly, saveOccupiedOnly } from "../gpu-model.js";
 import { resourcesGraphPanel } from "../resources-view.js";
 import { openServer, connectionStore } from "../resource-open.js";
-import { advancedEnabled } from "../advanced.js";
 import { modelOptions, modelEfforts, sessionLaunchBlock } from "../session-model.js";
 import {
   launchProviders, disabledProviders, providerCapabilities, modelChoices, defaultEffort, effortChoices, accessChoices, agentChoices,
@@ -21,6 +20,7 @@ import {
   splitPrefillPrompt, firstMessage, CUSTOM_MODEL,
   START_FREE, startOptions, defaultStartMode, startPreview, startPlaceholder, startRequest,
 } from "../launch-dialog-model.js";
+import { accountChoices, initialAccount, ACCOUNT_SERVER, accountModelOptions, chosenAccountOption } from "../model-accounts-model.js";
 import { libraryEntries, effectivePins, entryTitle } from "../prompt-library-model.js";
 import { sessionStartText, promptLang } from "../starter-prompts.js";
 import { assigneeChip } from "../assignee.js";
@@ -28,10 +28,13 @@ import { supportDeck } from "../support-panel.js";
 import { messageBoard } from "../board-ui.js";
 import { appendFolded } from "../show-more.js";
 import { homeIsBoard } from "../home-flags.js";
+import { newRequestId } from "../single-flight.js";
 import { lineLabel } from "../needs-model.js";
 import { TASK_COLUMNS, DONE_RECENT_DAYS, childrenIndex, latestNote, taskBoard, taskLanes, taskProgress, unitLine } from "../board-model.js";
 import { openContextMenu } from "../context-menu.js";
 import { handoffEntries, skipMenu, handoffToast } from "../task-handoff-model.js";
+import { OPEN_AGENT_CONVERSATION } from "../agent-messages.js";
+import { loadSessionPresets } from "../session-presets.js";
 
 const COLUMNS = ["inbox", "open", "active", "review", "blocked", "done"];
 const SESSION_ACTIVE = ["starting", "running", "idle", "stopping"];
@@ -79,7 +82,6 @@ export function renderTasks(host, ctx) {
       { label: t("session.sidebar.new"), icon: "plus", onClick: () => openLaunchSession(ctx) },
       { label: t("tasks.add"), icon: "tasks", onClick: () => ctx.openCreate({ type: "task", status: "open" }) },
       { label: t("assistant.title"), icon: "check", onClick: () => ctx.openAssistant() },
-      advancedEnabled() ? { label: t("palette.cmd.import"), icon: "database", onClick: () => ctx.openImport() } : null,
     ].filter(Boolean);
     const page = h("div", { class: `page session-chat-page ${sessionOnly ? "mobile-session-page" : ""}`.trim() }, sessionsView(ctx, S, tasks));
     host.appendChild(page);
@@ -91,10 +93,9 @@ export function renderTasks(host, ctx) {
       h("div", null,
         h("div", { class: "eyebrow" }, t("nav.execute")),
         h("h1", { class: "page-title" }, executeViewTitle(S.taskView)),
-        h("p", { class: "page-sub" }, t("tasks.subtitle"))),
+        h("p", { class: "page-sub" }, executeViewSubtitle(S.taskView))),
       h("div", { class: "head-actions" },
         h("button", { class: "ghost-btn", onclick: () => ctx.openAssistant() }, icon("check", "sm"), t("assistant.title")),
-        advancedEnabled() ? h("button", { class: "ghost-btn", onclick: () => ctx.openImport() }, icon("database", "sm"), t("palette.cmd.import")) : null,
         // Advanced: ARK starts and supervises the process; the recommended
         // path is the user's own agent (Home prompt), so New task leads.
         h("button", { class: "ghost-btn", "data-launch-agent": "", title: t("tasks.launch_hint"), onclick: () => openLaunchSession(ctx) }, icon("play", "sm"), t("tasks.launch")),
@@ -109,6 +110,14 @@ export function renderTasks(host, ctx) {
 
 // --------------------------------------------------------- GPU task monitor
 // The page title names the Execute sub-tab that is open (nav name = title).
+function executeViewSubtitle(view) {
+  if (view === "sessions") return t("tasks.sub.sessions");
+  if (view === "gpu") return t("tasks.sub.gpu");
+  if (view === "resources") return t("tasks.sub.resources");
+  if (view === "timeline") return t("tasks.sub.timeline");
+  return t("tasks.sub.board");
+}
+
 function executeViewTitle(view) {
   if (view === "sessions") return t("app.subtab.runs");
   if (view === "gpu") return "GPU"; // i18n-ignore: product term, same in both languages
@@ -375,15 +384,27 @@ function sessionsView(ctx, S, tasks) {
   ws = workspace;
   const wrap = workspace.el;
   const showing = () => wrap.isConnected && S.tab === "tasks" && S.taskView === "sessions";
+  // "Message agent" while this page shows: its conversation opens here (app.js).
+  ctx.runsConversation = (target, options) => {
+    if (!showing()) return false;
+    workspace.selectExternal(target, options);
+    return true;
+  };
   // The session list comes from the shared stream: the Sessions sidebar view
   // and this page make one request per tick between them.
   let mounted = false;
+  // Leaving the page (or rendering it again) ends this workspace: its window
+  // listeners, timers and transcript subscriptions would keep it in memory.
+  const stop = () => {
+    unsubscribe();
+    workspace.destroy();
+  };
   const unsubscribe = sessionStream.subscribeSessions((data) => {
     if (!mounted && !wrap.isConnected) return;    // not in the page yet
     mounted = true;
     if (!showing()) {
-      if (sessionsTimer === unsubscribe) stopSessionsTimer();
-      else unsubscribe();
+      if (sessionsTimer === stop) stopSessionsTimer();
+      else stop();
       return;
     }
     // A list read for the project before a switch: the next one follows.
@@ -391,7 +412,7 @@ function sessionsView(ctx, S, tasks) {
     workspace.applySessions(data.sessions || [], data.groups || []);
   }, { active: showing, immediate: false });
   stopSessionsTimer();
-  sessionsTimer = unsubscribe;
+  sessionsTimer = stop;
   setTimeout(() => { if (showing()) sessionStream.refreshSessions().catch(() => {}); }, 120);
   return wrap;
 }
@@ -503,8 +524,13 @@ async function handTaskTo(ctx, uid, sessionId) {
 // A new session for the task: starts at once with what this person last
 // chose in the dialog for this project (provider, model, reasoning, access,
 // worktree), else the first real provider with its defaults.
+const startingTasks = new Set(); // one start at a time per task (a slow start used to repeat)
+
 async function startTaskSession(ctx, unit) {
   const uid = unit.uid || unit.id;
+  if (startingTasks.has(uid)) return;
+  startingTasks.add(uid);
+  const clientRequestId = newRequestId();
   try {
     const [data, presetData, worktreeData, user] = await Promise.all([
       api.dispatch(uid),
@@ -538,6 +564,10 @@ async function startTaskSession(ctx, unit) {
       access_mode: choice.access,
       worktree: choice.worktree,
       agent: choice.agent,
+      // The account last used here with this agent, else the project's default.
+      model_account: initialAccount(real.find((p) => p.id === choice.platform) || {},
+        { remembered: remembered.platform === choice.platform ? remembered.account : "" }),
+      client_request_id: clientRequestId,
     });
     ctx.S.selectedSessionId = session.session.id;
     ctx.S.taskView = "sessions";
@@ -546,7 +576,20 @@ async function startTaskSession(ctx, unit) {
     await ctx.refresh();
   } catch (err) {
     ctx.toast(err.message, "err");
+  } finally {
+    startingTasks.delete(uid);
   }
+}
+
+// A new session shown where the person is: the Sessions sidebar (app.js
+// takes the event; on a narrow window it opens Execute › Runs instead).
+function revealSession(ctx, id) {
+  const event = new CustomEvent(OPEN_AGENT_CONVERSATION, { detail: { to: "session", id }, cancelable: true });
+  if (!window.dispatchEvent(event)) return;
+  ctx.S.selectedSessionId = id;
+  ctx.S.taskView = "sessions";
+  ctx.S.sessionThreadMode = "thread";
+  ctx.refresh?.();
 }
 
 export async function openLaunchSession(ctx, prefill = {}) {
@@ -628,17 +671,33 @@ export async function openLaunchSession(ctx, prefill = {}) {
     platformSelect.value = catalog.providers.some((preset) => preset.id === selected) ? selected : catalog.providers[0].id;
   }
 
+  // ---- model account (D-0064): which account of the agent runs it; the
+  // model list follows it (its relay's models and its extra ones).
+  const accountSelect = h("select", { class: "select", "aria-label": t("tasks.launcher.account"), "data-launch-account": "" });
+  const accountHint = hint();
+  const accountField = field("account", t("tasks.launcher.account"), accountSelect, accountHint);
+  function fillAccounts(wanted = "") {
+    const preset = currentPreset();
+    const rows = accountChoices(preset, t);
+    accountSelect.replaceChildren(...rows.map((row) => h("option", { value: row.value, disabled: row.disabled }, row.label)));
+    accountSelect.value = initialAccount(preset, { prefill: wanted, remembered: remembered.platform === preset?.id ? remembered.account : "" });
+    accountField.classList.toggle("hidden", !rows.length);
+    accountHint.textContent = rows.length && preset?.default_account ? t("tasks.launcher.account_default_hint") : "";
+  }
+
   // ---- model
   const modelSelect = h("select", { class: "select", "aria-label": t("tasks.launch_model") });
   const customModel = h("input", { class: "input hidden", placeholder: t("tasks.launcher.model_custom_placeholder"), autocomplete: "off", spellcheck: "false" });
+  const accountModels = (preset) => accountModelOptions(catalog.modelsFor(preset),
+    accountField.classList.contains("hidden") ? null : chosenAccountOption(preset, accountSelect.value), t);
   function fillModels(model = "", custom = false) {
     const preset = currentPreset();
     const caps = providerCapabilities(preset);
-    const options = catalog.modelsFor(preset);
+    const options = accountModels(preset);
     const rows = modelChoices(options, { t, defaultModel: caps.default_model });
     modelSelect.replaceChildren(...rows.map((row) => h("option", { value: row.value }, row.label)));
     const known = rows.some((row) => row.value === model && row.value !== CUSTOM_MODEL);
-    modelSelect.value = custom || (model && !known) ? CUSTOM_MODEL : model;
+    modelSelect.value = model ? (known ? model : CUSTOM_MODEL) : (custom ? CUSTOM_MODEL : "");
     customModel.value = modelSelect.value === CUSTOM_MODEL ? model : "";
     customModel.classList.toggle("hidden", modelSelect.value !== CUSTOM_MODEL);
   }
@@ -652,7 +711,7 @@ export async function openLaunchSession(ctx, prefill = {}) {
     const caps = providerCapabilities(preset);
     const model = chosenModel();
     const efforts = catalog.effortsFor(preset, model);
-    const rows = effortChoices(efforts, { t, fallback: defaultEffort(catalog.modelsFor(preset), caps, model) });
+    const rows = effortChoices(efforts, { t, fallback: defaultEffort(accountModels(preset), caps, model) });
     effortSelect.replaceChildren(...rows.map((row) => h("option", { value: row.value }, row.label)));
     effortSelect.value = efforts.includes(effort) ? effort : "";
     effortField.classList.toggle("hidden", !rows.length);
@@ -689,7 +748,10 @@ export async function openLaunchSession(ctx, prefill = {}) {
   // ---- start (T-0121): what the session does first, from the Home prompt
   // library; the server's facts choose the default (GET /api/agent-sessions/start).
   const promptLanguage = promptLang(getLang());
-  const startEntries = libraryEntries(promptsData || {}).map((e) => ({ ...e, title: entryTitle(e, promptLanguage) }));
+  // A Home card outside the library (the ARK config prompt) is offered
+  // as a start option when the dialog opens from it.
+  const extraStart = prefill.startEntry && prefill.startEntry.id ? [prefill.startEntry] : [];
+  const startEntries = [...extraStart, ...libraryEntries(promptsData || {})].map((e) => ({ ...e, title: entryTitle(e, promptLanguage) }));
   const startChoices = startOptions(startEntries, effectivePins(promptsData ? promptsData.pins : null));
   const startSelect = h("select", { class: "select", "aria-label": t("tasks.launcher.start") },
     ...startChoices.map((o) => h("option", { value: o.id }, o.id === START_FREE ? t("tasks.launcher.start_free") : o.title)));
@@ -718,6 +780,11 @@ export async function openLaunchSession(ctx, prefill = {}) {
     } catch { /* an older server: no facts, the default stays */ }
   }
   startSelect.addEventListener("change", () => { startTouched = true; syncStart(); });
+  // Opened from a Home prompt card ("Run in an ARK session"): that prompt is the start.
+  if (prefill.start && startChoices.some((o) => o.id === prefill.start)) {
+    startSelect.value = prefill.start;
+    startTouched = true;
+  }
 
   // ---- advanced
   const titleInput = h("input", { class: "input", maxlength: "160" });
@@ -786,10 +853,15 @@ export async function openLaunchSession(ctx, prefill = {}) {
   platformSelect.addEventListener("change", () => {
     const keep = chosenAccess();
     syncPlatform();
+    fillAccounts("");
     fillModels("");
     fillEfforts("");
     fillAccess(keep);
     fillAgents("");
+  });
+  accountSelect.addEventListener("change", () => {
+    fillModels(chosenModel(), modelSelect.value === CUSTOM_MODEL);
+    fillEfforts();
   });
   modelSelect.addEventListener("change", () => {
     customModel.classList.toggle("hidden", modelSelect.value !== CUSTOM_MODEL);
@@ -805,14 +877,15 @@ export async function openLaunchSession(ctx, prefill = {}) {
   providerRefresh.addEventListener("click", async () => {
     providerRefresh.disabled = true;
     try {
-      await api.refreshProviders();
-      presets = (await api.sessionPresets()).presets || [];
+      // Re-probed for the session composers too (session-presets.js).
+      presets = (await loadSessionPresets(ctx.S, { refresh: true }))?.presets || presets;
       catalog = launchCatalog(presets);
       if (!catalog.providers.length) throw new Error(t("tasks.launch_no_platforms"));
       const model = chosenModel();
       const effort = effortSelect.value;
       fillProviders(platformSelect.value);
       syncPlatform();
+      fillAccounts(accountSelect.value);
       fillModels(model);
       fillEfforts(effort);
       fillAccess(chosenAccess());
@@ -827,6 +900,7 @@ export async function openLaunchSession(ctx, prefill = {}) {
 
   fillProviders(choice.platform);
   syncPlatform();
+  fillAccounts(prefill.model_account || "");
   fillModels(choice.model, choice.custom);
   fillEfforts(choice.effort);
   fillAccess(choice.access);
@@ -871,6 +945,7 @@ export async function openLaunchSession(ctx, prefill = {}) {
       h("span", null, t("tasks.launcher.subagent_of", { parent: parent.title || parent.id }))) : null,
     field("platform", t("tasks.launch_platform"), platformSelect,
       h("div", { class: "session-hint launch-platform-hint" }, platformHint, providerRefresh)),
+    accountField,
     field("model", t("tasks.launch_model"), modelSelect, customModel),
     effortField,
     h("div", { class: "field", "data-launch-field": "task" }, h("label", null, t("tasks.launcher.task")),
@@ -884,6 +959,9 @@ export async function openLaunchSession(ctx, prefill = {}) {
       h("details", { class: "launch-more" }, h("summary", null, t("tasks.launcher.learn_more")),
         h("p", null, t("tasks.launcher.safety_note")))));
 
+  // Every click of this dialog sends the same id: the server starts one
+  // session for it (routes_sessionlaunch.go), even if a click repeats.
+  const clientRequestId = newRequestId();
   const launchAction = {
     label: t("tasks.launch_start"),
     primary: true,
@@ -917,27 +995,34 @@ export async function openLaunchSession(ctx, prefill = {}) {
       const effort = effortField.classList.contains("hidden") ? "" : effortSelect.value;
       const access = chosenAccess();
       const agent = agentField.classList.contains("hidden") ? "" : agentSelect.value;
+      const account = accountField.classList.contains("hidden") ? "" : (accountSelect.value || ACCOUNT_SERVER);
       try {
         const data = await api.createSession({
           platform,
-          title: titleInput.value.trim() || autoTitle({ task: chosenTaskUnit(), prompt }),
+          title: titleInput.value.trim() || autoTitle({ task: chosenTaskUnit(), prompt }) || (startOption.id === prefill.start ? startOption.title : ""),
           model,
           effort,
           access_mode: access,
           agent,
+          model_account: account,
           task,
           cwd: worktree ? "" : cwdInput.value.trim(),
           worktree,
           prompt: firstMessage(prompt, extraField.classList.contains("hidden") ? "" : extraArea.value),
           parent_id: parent?.id || "",
           start,
+          client_request_id: clientRequestId,
         });
-        saveLaunchDefaults(store, user, projectId, { platform, model, effort, access, worktree, agent, start: startOption.id });
+        saveLaunchDefaults(store, user, projectId, { platform, model, effort, access, worktree, agent, account, start: startOption.id });
         rememberSessionChoice({ platform, model });
+        ctx.toast(t("tasks.launch_started"), "ok");
+        if (prefill.reveal === "sidebar") {
+          revealSession(ctx, data.session.id);
+          return true;
+        }
         ctx.S.selectedSessionId = data.session.id;
         ctx.S.taskView = "sessions";
         ctx.S.sessionThreadMode = "thread";
-        ctx.toast(t("tasks.launch_started"), "ok");
         ctx.refresh();
         return true;
       } catch (err) {

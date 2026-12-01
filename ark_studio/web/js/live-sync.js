@@ -92,6 +92,9 @@ function onRevision(data) {
     return;
   }
   if (!changed) return;
+  // Writes that change no unit (an agent's reply to a message) bring no
+  // delta: views that list such things listen to this (app.js).
+  emit("ark:revision", { own: ownWrite });
   // Our own writes still go through the delta so the cache stays in step;
   // the view is not rebuilt for them (the write path already updated it).
   pull(data.cursor, { own: ownWrite });
@@ -99,7 +102,8 @@ function onRevision(data) {
 
 function connect() {
   if (typeof EventSource === "undefined") { startPolling(); return; }
-  // presence=1: the agent presence frames too (presence.js, T-0043).
+  // presence=1: the agent presence frames too (presence.js, T-0043), and
+  // "agents" when an external agent appears or goes on- or offline.
   const url = authenticatedUrl("/api/events?presence=1");
   source = new EventSource(url);
   let opened = false;
@@ -124,6 +128,11 @@ function connect() {
     const project = tabProjectId();
     clientCache.markStale((route) => /^\/api\/(agent-sessions|session-contexts|worktrees|gpu\/dashboard)/.test(route), project);
     emit("ark:sessions-changed", { project });
+  });
+  // One of this account's external agents appeared or went on- or offline:
+  // the Sessions list and the Home card read their lists again.
+  source.addEventListener("agents", () => {
+    emit("ark:agents-changed", { project: tabProjectId() });
   });
   // Which agent is on which node (the full live set each time).
   source.addEventListener("presence", (event) => {

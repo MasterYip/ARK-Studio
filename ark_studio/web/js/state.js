@@ -246,9 +246,13 @@ export function selectedTypes(filters = S.filters, base = baseTypes()) {
  * list is "every type in the project" and an excluded type stays visible as
  * an unchecked chip.  Before the counts arrive every type is drawn.
  */
-export function typeChips(base, counts, selected, presentOnly = false) {
-  if (!presentOnly || !counts || !Object.keys(counts).length) return [...base];
-  return base.filter((type) => Number(counts[type]) > 0 || !selected.includes(type));
+export function typeChips(base, counts, selected, presentOnly = true) {
+  if (!counts || !Object.keys(counts).length) return [...base];
+  // Most nodes first (ties keep the type order); a type with none is left
+  // out unless it is switched off, so it can be switched back on.
+  const n = (type) => Number(counts[type]) || 0;
+  const shown = presentOnly ? base.filter((type) => n(type) > 0 || !selected.includes(type)) : [...base];
+  return shown.map((type, i) => [type, i]).sort((a, b) => n(b[0]) - n(a[0]) || a[1] - b[1]).map(([type]) => type);
 }
 
 export function toggleTypeFilter(filters, type, base = baseTypes()) {

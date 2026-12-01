@@ -9,10 +9,11 @@ import { t } from "./i18n.js";
 import { icon } from "./icons.js";
 import { api } from "./api.js";
 import { openModal, toast } from "./components.js";
+import { keepDraft, dropDraft } from "./drafts.js";
 import {
   INBOX_GROUPS, FILE_TYPES, sourceName, isOpen, filterItems, acceptable, draftFor, acceptBody,
   confidenceLevel, confidencePercent, thresholdPercent, autoOutcome, sessionsFor, proposedSession, THRESHOLD,
-  badgeText, linkedItem,
+  badgeText, linkedItem, againBody, againDraftKey, recentGuidance, isSubmitKey, AGAIN_NOTE_MAX,
 } from "./inbox-model.js";
 
 // ------------------------------------------------------------ top-bar button
@@ -70,7 +71,7 @@ function option(value, label, selected) {
 }
 
 export function openInbox(ctx, { focus = "" } = {}) {
-  const state = { group: "open", source: "", project: "", query: "", data: null, editing: "", busy: false };
+  const state = { group: "open", source: "", project: "", query: "", data: null, editing: "", again: "", busy: false };
   const list = h("div", { class: "inbox-list", "aria-live": "polite" });
   const notice = h("div");
   const toolbar = h("div", { class: "inbox-toolbar" });
@@ -108,7 +109,7 @@ export function openInbox(ctx, { focus = "" } = {}) {
     const tabs = h("div", { class: "segmented inbox-tabs", role: "tablist" }, ...INBOX_GROUPS.map((group) => h("button", {
       class: `seg-btn ${state.group === group ? "on" : ""}`.trim(), type: "button", role: "tab",
       "aria-selected": state.group === group ? "true" : "false",
-      onclick: () => { state.group = group; state.editing = ""; load(); },
+      onclick: () => { state.group = group; state.editing = ""; state.again = ""; load(); },
     }, t(`inbox.group.${group}`), group === "open" && state.data?.open ? h("span", { class: "pill sm" }, String(state.data.open)) : null)));
     const sources = state.data?.sources || [];
     const source = h("select", { class: "select sm", "aria-label": t("inbox.filter.source"),
@@ -160,7 +161,7 @@ export function openInbox(ctx, { focus = "" } = {}) {
         value.textContent = `${next}%`;
         hint.textContent = t("inbox.auto_hint_on", { pct: next });
         if (state.data?.prefs) state.data.prefs.threshold = next / 100;
-        if (!state.editing) renderList(); // the cards' markers follow the slider
+        if (!state.editing && !state.again) renderList(); // the cards' markers follow the slider
         clearTimeout(thresholdTimer);
         thresholdTimer = setTimeout(() => savePrefs({ threshold: next / 100 }, false), 500);
       },
@@ -337,9 +338,10 @@ export function openInbox(ctx, { focus = "" } = {}) {
         h("button", { class: "btn primary sm", type: "button", disabled: !(item.proposal?.project || item.project),
           title: item.proposal?.project || item.project ? "" : t("inbox.edit.choose_project"),
           onclick: () => accept(item, {}) }, icon("check", "sm"), t("inbox.accept")),
-        h("button", { class: "btn ghost sm", type: "button", onclick: () => { state.editing = item.id; renderList(); } },
+        h("button", { class: "btn ghost sm", type: "button", onclick: () => { state.editing = item.id; state.again = ""; renderList(); } },
           icon("edit", "sm"), t("inbox.edit")),
-        h("button", { class: "btn ghost sm", type: "button", onclick: () => op(item, "triage") }, icon("refresh", "sm"), t("inbox.again")),
+        h("button", { class: "btn ghost sm", type: "button", "data-inbox-again": item.id,
+          onclick: () => { state.again = item.id; state.editing = ""; againFocus = true; renderList(); } }, icon("refresh", "sm"), t("inbox.again")),
         h("button", { class: "ghost-btn danger sm", type: "button", onclick: () => op(item, "reject") }, icon("ban", "sm"), t("inbox.reject")));
     } else if (item.status === "rejected") {
       actions.append(
@@ -349,11 +351,69 @@ export function openInbox(ctx, { focus = "" } = {}) {
       actions.append(h("button", { class: "ghost-btn danger sm", type: "button", onclick: () => op(item, "delete") }, icon("trash", "sm"), t("inbox.remove")));
     }
     const excerpt = String(item.body || "").trim();
+    const asking = open && state.again === item.id;
+    let tail = actions;
+    if (open && state.editing === item.id) tail = editForm(item);
+    else if (asking) tail = againForm(item);
     return h("article", { class: `inbox-card ${item.seen ? "" : "unseen"} status-${item.status}`.trim(), "data-inbox-id": item.id },
       h("div", { class: "inbox-card-head" }, h("h4", null, item.title), meta(item)),
       excerpt ? h("p", { class: "inbox-body" }, excerpt.length > 420 ? `${excerpt.slice(0, 420)}…` : excerpt) : null,
+      asking && item.proposal ? h("div", { class: "inbox-again-prev muted" }, t("inbox.again_prev")) : null,
       proposalBox(item),
-      state.editing === item.id ? editForm(item) : actions);
+      guidanceList(item),
+      tail);
+  }
+
+  // The notes the person added when asking for a new suggestion: the
+  // Assistant reads them on every later suggestion, the reviewer sees them here.
+  function guidanceList(item) {
+    const notes = recentGuidance(item);
+    if (!notes.length) return null;
+    return h("div", { class: "inbox-guidance" },
+      h("div", { class: "inbox-guidance-title muted" }, icon("message", "sm"), t("inbox.guidance.title")),
+      ...notes.map((g) => h("div", { class: "inbox-guidance-item" },
+        h("span", { class: "inbox-guidance-note" }, g.note),
+        h("span", { class: "muted inbox-guidance-by", title: g.at || "" },
+          t("inbox.guidance.by", { who: g.by || "", when: relativeTime(g.at) })))));
+  }
+
+  // "Propose again" with an optional note that steers the new suggestion.
+  let againFocus = false;
+  function againForm(item) {
+    const area = h("textarea", { class: "textarea inbox-again-note", rows: 3, maxlength: AGAIN_NOTE_MAX,
+      placeholder: t("inbox.again_placeholder"), "aria-label": t("inbox.again_label") });
+    keepDraft(area, againDraftKey(item), "inbox");
+    const cancel = () => { state.again = ""; renderList(); };
+    const go = h("button", { class: "btn primary sm", type: "button" }, icon("refresh", "sm"), t("inbox.again"));
+    const submit = async () => {
+      if (go.disabled) return;
+      go.disabled = true;
+      go.replaceChildren(h("span", { class: "spinner" }), t("inbox.again"));
+      try {
+        await api.inboxItem(item.id, "triage", againBody(area.value));
+        dropDraft(area);
+        state.again = "";
+        await load();
+      } catch (err) {
+        toast(err.message, "err");
+        go.disabled = false;
+        go.replaceChildren(icon("refresh", "sm"), t("inbox.again"));
+      }
+    };
+    go.addEventListener("click", submit);
+    area.addEventListener("keydown", (event) => {
+      if (isSubmitKey(event)) { event.preventDefault(); event.stopPropagation(); submit(); }
+      else if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); cancel(); }
+    });
+    if (againFocus) { againFocus = false; setTimeout(() => area.focus(), 0); }
+    return h("div", { class: "inbox-again" },
+      h("label", { class: "inbox-again-label" }, t("inbox.again_label")),
+      area,
+      h("div", { class: "inbox-again-foot" },
+        h("span", { class: "muted inbox-again-hint" }, t("inbox.again_hint")),
+        h("div", { class: "inbox-edit-actions" },
+          h("button", { class: "btn ghost sm", type: "button", onclick: cancel }, t("action.cancel")),
+          go)));
   }
 
   async function accept(item, body) {

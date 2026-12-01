@@ -85,7 +85,11 @@ func (c *reqCtx) agentAsk(s *store.Store, body *pyjson.Object, actor string, who
 		if len(options) > agentAskOptions {
 			return apiErr(400, "at most 8 options per question", "")
 		}
-		qs = append(qs, question{title, agentAskBody(pyjson.Str(q.Value("context")), options)})
+		context := ""
+		if v, ok := q.Value("context").(string); ok { // absent: no lead ("None" otherwise)
+			context = v
+		}
+		qs = append(qs, question{title, agentAskBody(context, options)})
 	}
 	out := []any{}
 	uids := []string{}

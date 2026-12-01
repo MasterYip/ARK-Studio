@@ -98,7 +98,7 @@ func (c *reqCtx) bindPersonalToken() (bool, error) {
 		c.app.failures.record(client)
 		return false, apiErr(401, "The agent token is invalid, expired or revoked.", "AGENT_TOKEN_INVALID")
 	}
-	if c.app.Auth != nil {
+	if c.app.Auth() != nil {
 		c.forcedProject = pytext.Prefix(pytext.Strip(c.header("X-ARK-Project")), 120)
 	}
 	c.user = pyjson.Str(user.Get("username"))
@@ -111,7 +111,7 @@ func (c *reqCtx) bindPersonalToken() (bool, error) {
 // the organisation. Shared by the agent API and the desktop gate.
 func (a *App) authenticatePersonalToken(ctx context.Context, secret string) (sqlitedb.Row, sqlitedb.Row, bool, error) {
 	row, user, ok, err := a.Org.AuthenticateToken(ctx, secret)
-	if err != nil || !ok || a.Auth == nil {
+	if err != nil || !ok || a.Auth() == nil {
 		return row, user, ok, err
 	}
 	_, member, err := a.Org.Membership(ctx, user.Str("id"), a.Org.OrgID(ctx))

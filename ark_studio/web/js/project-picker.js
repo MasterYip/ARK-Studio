@@ -5,7 +5,9 @@
 // (pins, then the person's own recent activity).  Right-click a card, or
 // press the context-menu key / Shift+F10 on it, for Open, Pin to top /
 // Unpin and Hide / Unhide; hidden projects sit in a collapsed "Hidden (N)"
-// section under the grid.  Arrow keys move across the grid, Enter opens.
+// section under the grid; archived projects (server archived: true) sit in
+// a collapsed "Archived (N)" section below that, with an "Archived" pill.
+// Arrow keys move across the grid, Enter opens.
 // Pins, hidden projects and the "Created by me" filter follow the account
 // (PATCH /api/me prefs.projects); browser storage is the cache and the
 // fallback.  Each card names its creator (left of the footer) and who made
@@ -21,7 +23,7 @@ import { presenceInitials } from "./presence-model.js";
 import { boardPickerEntry } from "./board-ui.js";
 import {
   arrangeProjects, createProjectPrefsStore, togglePinned, toggleHidden, setOnlyMine, gridMove, columnsFromTops,
-  refreshedProjectRows, cardPeopleText, reviewBadge,
+  refreshedProjectRows, cardPeopleText, reviewBadge, isArchived,
 } from "./project-picker-model.js";
 
 export {
@@ -52,8 +54,10 @@ export function initProjectPrefs(profile, { toast = null } = {}) {
   projectPrefs.init(profile);
 }
 
-// The "Hidden (N)" section stays open while the page lives once opened.
+// The "Hidden (N)" and "Archived (N)" sections stay open while the page
+// lives once opened.
 let hiddenOpen = false;
+let archivedOpen = false;
 
 function openProject(ctx, project, beforeOpen) {
   if (ctx.switchProject) { ctx.switchProject(project, { beforeOpen }); return; }
@@ -105,6 +109,12 @@ export function projectPicker(ctx, { beforeOpen = null, label = "" } = {}) {
     onclick: () => { hiddenOpen = !hiddenOpen; syncHidden(); },
   });
   const hiddenSection = h("div", { class: "project-hidden", hidden: true }, toggle, hiddenGrid);
+  const archivedGrid = h("div", { class: "project-grid project-grid-hidden project-grid-archived", role: "group" });
+  const archivedToggle = h("button", {
+    class: "project-hidden-toggle project-archived-toggle", type: "button", "aria-expanded": "false",
+    onclick: () => { archivedOpen = !archivedOpen; syncHidden(); },
+  });
+  const archivedSection = h("div", { class: "project-hidden project-archived", hidden: true }, archivedToggle, archivedGrid);
   const onlyMine = h("input", {
     type: "checkbox",
     onchange: (event) => { change(null, (prefs) => setOnlyMine(prefs, event.target.checked)); },
@@ -112,9 +122,9 @@ export function projectPicker(ctx, { beforeOpen = null, label = "" } = {}) {
   const toolbar = h("div", { class: "project-picker-toolbar", hidden: true },
     h("label", { class: "filter-check project-only-mine" }, onlyMine, h("span", null, t("project.picker.only_mine"))));
   const el = h("div", { class: "project-picker-body" }, boardPickerEntry(() => beforeOpen?.(null)), toolbar, grid, hiddenSection,
-    h("div", { class: "project-picker-hint" }, t("project.picker.hint")));
+    archivedSection, h("div", { class: "project-picker-hint" }, t("project.picker.hint")));
   let projects = [];
-  let shown = [], hidden = [];
+  let shown = [], hidden = [], archived = [];
 
   function syncHidden() {
     hiddenSection.hidden = !hidden.length;
@@ -123,6 +133,12 @@ export function projectPicker(ctx, { beforeOpen = null, label = "" } = {}) {
     toggle.append(icon(hiddenOpen ? "chevron" : "chevronRight", "sm"),
       h("span", null, t("project.picker.hidden", { n: hidden.length })));
     hiddenGrid.hidden = !hiddenOpen;
+    archivedSection.hidden = !archived.length;
+    archivedToggle.setAttribute("aria-expanded", String(archivedOpen));
+    clear(archivedToggle);
+    archivedToggle.append(icon(archivedOpen ? "chevron" : "chevronRight", "sm"),
+      h("span", null, t("project.picker.archived", { n: archived.length })));
+    archivedGrid.hidden = !archivedOpen;
   }
 
   function card(project, { isHidden = false } = {}) {
@@ -152,6 +168,7 @@ export function projectPicker(ctx, { beforeOpen = null, label = "" } = {}) {
       h("span", { class: "project-card-foot" },
         project.demo ? h("span", { class: "demo-badge" }, t("common.demo")) : null,
         current ? h("span", { class: "pill" }, t("project.current")) : null,
+        isArchived(project) ? h("span", { class: "pill project-archived-pill", title: t("project.archived_title") }, t("project.archived")) : null,
         creator ? h("span", { class: "project-card-creator", title: creator }, creator) : null,
         h("span", { class: "project-card-time", title: when },
           people.updater ? personAvatar(people.updater) : null,
@@ -163,15 +180,17 @@ export function projectPicker(ctx, { beforeOpen = null, label = "" } = {}) {
     const focused = el.contains(document.activeElement) ? document.activeElement?.dataset?.projectId || "" : "";
     clear(grid);
     clear(hiddenGrid);
+    clear(archivedGrid);
     const filtered = projectPrefs.get().only_mine === true;
     // The filter is offered once the server names creators (created_by_me).
     toolbar.hidden = !projects.some((p) => p && "created_by_me" in p);
     onlyMine.checked = filtered && !toolbar.hidden;
     if (!projects.length) grid.appendChild(h("div", { class: "empty sm" }, t("project.empty")));
-    else if (filtered && !shown.length && !hidden.length) grid.appendChild(h("div", { class: "empty sm" }, t("project.picker.none_mine")));
-    else if (!shown.length) grid.appendChild(h("div", { class: "empty sm" }, t("project.picker.all_hidden")));
+    else if (filtered && !shown.length && !hidden.length && !archived.length) grid.appendChild(h("div", { class: "empty sm" }, t("project.picker.none_mine")));
+    else if (!shown.length && hidden.length) grid.appendChild(h("div", { class: "empty sm" }, t("project.picker.all_hidden")));
     grid.append(...shown.map((p) => card(p)));
     hiddenGrid.append(...hidden.map((p) => card(p, { isHidden: true })));
+    archivedGrid.append(...archived.map((p) => card(p)));
     syncHidden();
     if (focused) focusCard(focused);
   }
@@ -183,7 +202,7 @@ export function projectPicker(ctx, { beforeOpen = null, label = "" } = {}) {
 
   function fill(list) {
     projects = Array.isArray(list) ? list : [];
-    ({ shown, hidden } = arrangeProjects(projects, projectPrefs.get()));
+    ({ shown, hidden, archived } = arrangeProjects(projects, projectPrefs.get()));
     render();
   }
 
@@ -192,10 +211,12 @@ export function projectPicker(ctx, { beforeOpen = null, label = "" } = {}) {
     const next = arrangeProjects(list, projectPrefs.get());
     const a = refreshedProjectRows(shown, next.shown);
     const b = refreshedProjectRows(hidden, next.hidden);
+    const c = refreshedProjectRows(archived, next.archived);
     projects = list;
-    if (!a && !b) return;
+    if (!a && !b && !c) return;
     shown = a || shown;
     hidden = b || hidden;
+    archived = c || archived;
     render();
   }
 
@@ -244,7 +265,7 @@ export function projectPicker(ctx, { beforeOpen = null, label = "" } = {}) {
   el.addEventListener("keydown", (event) => {
     const target = event.target.closest?.(".project-card");
     if (!target || !el.contains(target)) return;
-    const project = [...shown, ...hidden].find((p) => p.id === target.dataset.projectId);
+    const project = [...shown, ...hidden, ...archived].find((p) => p.id === target.dataset.projectId);
     if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
       if (!project) return;
       event.preventDefault();

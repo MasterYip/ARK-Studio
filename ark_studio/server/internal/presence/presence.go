@@ -56,6 +56,20 @@ type Touch struct {
 	Title    string // the unit's title, when known
 	Action   string // read, create, update, status, comment, media, link, history, working
 	Note     string // explicit announcements only
+	Who      Who    // the person and session behind the agent, when known
+}
+
+// Who is the person and session an agent entry belongs to (2026-11-30):
+// Agent is the activity actor ("agent:ana" or "agent:ana/claude"), Person
+// the person's name, Session the ARK session id and AgentSession the
+// agent's own session id (X-ARK-Agent-Session) and Host its device id
+// (X-ARK-Host), each "" when unknown.
+type Who struct {
+	Agent        string `json:"agent,omitempty"`
+	Person       string `json:"person,omitempty"`
+	Session      string `json:"session,omitempty"`
+	AgentSession string `json:"agent_session,omitempty"`
+	Host         string `json:"host,omitempty"`
 }
 
 // Entry is one agent on one unit.
@@ -70,6 +84,7 @@ type Entry struct {
 	Title    string    `json:"title,omitempty"`
 	Action   string    `json:"action"`
 	Note     string    `json:"note,omitempty"`
+	Who      Who       `json:"who"`
 	At       time.Time `json:"at"`
 	Expires  time.Time `json:"expires_at"`
 }
@@ -152,6 +167,7 @@ func (h *Hub) Record(projectID string, t Touch) {
 			w.ColorKey = clip(t.ColorKey, maxLabel)
 		}
 		fillUnit(w, t)
+		fillWho(w, t)
 		delete(p.entries, key{t.Actor, KindCursor})
 		h.changedLocked(projectID, p, now)
 		return
@@ -171,7 +187,14 @@ func (h *Hub) Record(projectID string, t Touch) {
 	e.ColorKey = clip(t.ColorKey, maxLabel)
 	e.Unit, e.State, e.Action, e.At, e.Expires = t.Unit, state, t.Action, now, now.Add(h.CursorTTL)
 	fillUnit(e, t)
+	fillWho(e, t)
 	h.changedLocked(projectID, p, now)
+}
+
+func fillWho(e *Entry, t Touch) {
+	if t.Who != (Who{}) {
+		e.Who = t.Who
+	}
 }
 
 func fillUnit(e *Entry, t Touch) {
@@ -216,7 +239,7 @@ func (h *Hub) Announce(projectID string, t Touch, state string) bool {
 		delete(p.entries, wk)
 		// The agent is still around: its cursor stays on the unit briefly.
 		p.entries[ck] = &Entry{Actor: t.Actor, Label: w.Label, ColorKey: w.ColorKey, Kind: KindCursor, State: StateWriting, Unit: w.Unit,
-			UID: w.UID, Title: w.Title, Action: "done", At: now, Expires: now.Add(h.CursorTTL)}
+			UID: w.UID, Title: w.Title, Action: "done", Who: w.Who, At: now, Expires: now.Add(h.CursorTTL)}
 		h.changedLocked(projectID, p, now)
 		return true
 	}
@@ -237,6 +260,7 @@ func (h *Hub) Announce(projectID string, t Touch, state string) bool {
 	w.ColorKey = clip(t.ColorKey, maxLabel)
 	w.Unit, w.Action, w.Note, w.At, w.Expires = t.Unit, "working", clip(t.Note, maxNote), now, now.Add(h.WorkingTTL)
 	fillUnit(w, t)
+	fillWho(w, t)
 	if c := p.entries[ck]; c != nil && c.Unit == t.Unit {
 		delete(p.entries, ck)
 	}

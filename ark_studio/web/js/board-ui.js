@@ -9,6 +9,7 @@
 // Data: GET /api/me/board (myboard.go); pure parts in board-model.js.
 
 import { keepDraft, dropDraft } from "./drafts.js";
+import { attachImagePaste } from "./image-paste.js";
 import { h, clear, fmtDateTime, relativeTime, autoGrowTextarea } from "./dom.js";
 import { t } from "./i18n.js";
 import { icon } from "./icons.js";
@@ -23,6 +24,7 @@ import { appendFolded } from "./show-more.js";
 import { homeIsBoard } from "./home-flags.js";
 import { NEEDS_CHANGED, refreshBranches, refreshNeedsNew } from "./needs-ui.js";
 import { homeCenterPanel, redraw as redrawCenter } from "./home-center.js";
+import { openConversation } from "./agent-messages.js";
 import { MESSAGE_KINDS, actorName, dropMessage, filterKind, groupByKind, groupByLine, boardProjects, messageCounts, projectMessages } from "./board-model.js";
 
 const GROUP_MODES = ["kind", "line"]; // i18n-ignore: mode ids, labels come from t()
@@ -51,6 +53,8 @@ function actionsFor(project) {
     continueSession: (sid, text) => call(`/api/agent-sessions/${enc(sid)}/continue`, {
       method: "POST", body: { text },
     }),
+    // The next message of a conversation with an agent (routes_agentwatch.go).
+    agentMessage: (body) => call("/api/agent-messages", { method: "POST", body }),
   };
 }
 
@@ -206,8 +210,19 @@ export function messageCard(ctx, m, { onDone = () => {}, onOpenProject = null, s
     if (app?.S?.project?.id === m.project) location.hash = "#/execute/sessions";
     else (onOpenProject || ctx?.openProject)?.(m.project, "#/execute/sessions");
   };
+  // An agent's reply to the person's message: its conversation in the
+  // Sessions sidebar (the card's project first; reading it reads the notice).
+  const agentReply = m.kind === "reply" && item.kind === "agent_reply";
+  const openConv = async () => {
+    if (app?.S?.project?.id !== m.project) {
+      await (onOpenProject || ctx?.openProject)?.(m.project, "#/home");
+      for (let i = 0; i < 60 && app?.S?.project?.id !== m.project; i += 1) await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+    openConversation(item.target, { unit: item.uid || "", projectId: m.project, label: item.author_name || "" });
+    act.seen({ items: [item.key] }).then(() => onDone(m)).catch(() => {});
+  };
   card.addEventListener("keydown", (event) => {
-    if (event.key === "Enter" && event.target === card) { event.preventDefault(); (m.kind === "session" ? openSession : openUnit)(); }
+    if (event.key === "Enter" && event.target === card) { event.preventDefault(); (m.kind === "session" ? openSession : agentReply ? openConv : openUnit)(); }
   });
   const busy = (fn) => async (event) => {
     const btn = event?.currentTarget;
@@ -226,14 +241,14 @@ export function messageCard(ctx, m, { onDone = () => {}, onOpenProject = null, s
     : m.kind === "session" ? "" : item.by_name || displayName(actorName(item.by, item.assignee)) || actorName(item.by, item.assignee);
   card.appendChild(h("div", { class: "mb-card-head" },
     m.new ? h("span", { class: "mb-dot", title: t("mb.new_hint"), "aria-label": t("mb.new_hint") }) : null,
-    h("span", { class: `mb-kind kind-${m.kind}` }, icon(KIND_ICON[m.kind], "sm"), t(`mb.badge.${m.source === "assigned" ? "assigned" : m.kind === "session" ? `session_${item.state}` : item.kind === "mention" ? "mention" : m.kind}`)),
+    h("span", { class: `mb-kind kind-${m.kind}` }, icon(agentReply ? "cpu" : KIND_ICON[m.kind], "sm"), t(`mb.badge.${m.source === "assigned" ? "assigned" : m.kind === "session" ? `session_${item.state}` : item.kind === "mention" ? "mention" : agentReply ? "agent_reply" : m.kind}`)),
     showProject ? h("span", { class: "mb-proj" }, m.projectName) : null,
     m.at ? h("time", { class: "mb-time", title: fmtDateTime(m.at) }, relativeTime(m.at)) : null));
-  card.appendChild(h("button", { class: "mb-card-title", type: "button", onclick: m.kind === "session" ? openSession : openUnit,
+  card.appendChild(h("button", { class: "mb-card-title", type: "button", onclick: m.kind === "session" ? openSession : agentReply && !item.uid ? openConv : openUnit,
     title: item.uid ? `${item.uid} · ${m.title}` : m.title },
   item.uid ? h("span", { class: "mb-uid" }, item.uid) : null, " ", m.title));
   const meta = h("div", { class: "mb-meta" },
-    who ? h("span", { class: "mb-who" }, m.kind === "reply" ? t(item.kind === "mention" ? "mb.mention_by" : "mb.reply_by", { who }) : m.source === "assigned" ? t("mb.assigned_by", { who }) : t("mb.by", { who })) : null,
+    who ? h("span", { class: "mb-who" }, m.kind === "reply" ? t(item.kind === "mention" ? "mb.mention_by" : agentReply ? "mb.agent_reply_by" : "mb.reply_by", { who }) : m.source === "assigned" ? t("mb.assigned_by", { who }) : t("mb.by", { who })) : null,
     ...m.lines.slice(0, 2).map((line) => h("span", { class: "mb-line", title: lineLabel(line) }, icon("git", "sm"), lineLabel(line))),
     item.count > 1 ? h("span", { class: "mb-extra" }, t("mb.members", { n: item.count })) : null);
   if (meta.childNodes.length) card.appendChild(meta);
@@ -244,6 +259,9 @@ export function messageCard(ctx, m, { onDone = () => {}, onOpenProject = null, s
   const input = (placeholder) => {
     const el = h("textarea", { class: "textarea mb-input", rows: "1", placeholder, "aria-label": placeholder });
     keepDraft(el, `board:${m.kind}:${item.uid || ""}:${item.id ?? item.key ?? ""}`, m.project || "");
+    // Images: attached to the card's unit (a message without one: the project).
+    // A session's answer goes to its agent as text, so it takes none here.
+    if (m.kind !== "session") attachImagePaste(el, { unit: item.uid || "", project: m.project || "" });
     // The box fits its text (one line when empty); focus does not resize it.
     autoGrowTextarea(el, { max: 320 });
     drafts.push(el);
@@ -313,6 +331,25 @@ export function messageCard(ctx, m, { onDone = () => {}, onOpenProject = null, s
         btn(t("needs.send_back"), sendBack, { iconName: "arrowLeft", data: "send-back" }),
         btn(t("mb.open"), async () => openUnit(), { data: "open" })));
     }
+  } else if (agentReply) {
+    // An agent answered the person's message: Reply sends the next message
+    // of the same conversation; Open conversation; Mark read.
+    if (item.parent?.body) card.appendChild(h("div", { class: "mb-quote" }, t("mb.your_message", { text: plainExcerpt(item.parent.body, 120) })));
+    card.appendChild(commentBody(item.body || "", { cls: "comment-body mb-rich mb-preview" }));
+    const answer = input(t("conv.placeholder", { name: who }));
+    const send = async () => {
+      const value = answer.value.trim();
+      if (!value) { answer.focus(); return; }
+      await act.agentMessage({ body: value, target: item.target || "mine", ...(item.uid ? { unit: item.uid } : {}) });
+      await act.seen({ items: [item.key] }).catch(() => {});
+      sent();
+      toast(t("agent_msg.sent_queue"), "ok");
+      onDone(m);
+    };
+    ctrlEnter(answer, () => send().catch((err) => toast(err.message, "err")));
+    card.append(answer, row(btn(t("mb.reply"), send, { primary: true, iconName: "send", data: "reply" }),
+      btn(t("conv.open"), async () => openConv(), { data: "open" }),
+      m.new ? btn(t("mb.read"), async () => { await markRead(); seenNow(); onDone(m); }, { data: "read" }) : null));
   } else if (m.kind === "reply") {
     if (item.parent?.body) card.appendChild(h("div", { class: "mb-quote" }, `${t("needs.replies.yours")}: ${plainExcerpt(item.parent.body, 120)}`));
     card.appendChild(h("p", { class: "mb-excerpt" }, plainExcerpt(item.body, 200)));
@@ -439,7 +476,7 @@ export function globalBoard(ctx) {
         h("button", { class: "btn sm ghost", type: "button", "data-fold": "unfold", title: t("topic.unfold_all"), onclick: () => setFolded(ids, false) },
           icon("arrowDown", "sm"), h("span", { class: "fold-label" }, t("topic.unfold_all"))),
         h("button", { class: "btn sm ghost", type: "button", "data-fold": "fold", title: t("topic.fold_all"), onclick: () => setFolded(ids, true) },
-          icon("arrowRight", "sm"), h("span", { class: "fold-label" }, t("topic.fold_all")))) : null);
+          icon("arrowRight", "sm"), h("span", { class: "fold-label" }, t("topic.fold_all")))) : "");
     if (!data) { body.appendChild(h("div", { class: "mb-empty muted" }, t("action.loading"))); return; }
     if (!entries.length) { body.appendChild(h("div", { class: "mb-empty" }, icon("check", "sm"), " ", t("mb.global_empty"))); return; }
     for (const { project, messages } of entries) {
@@ -599,7 +636,13 @@ export function boardPickerEntry(onOpen = null) {
       h("span", { class: "project-board-name" }, t("mb.global_title")),
       h("span", { class: "project-board-desc" }, t("mb.picker_desc"))),
     badge);
-  const sync = () => { const n = newCount(); badge.textContent = t("mb.new_n", { n }); badge.hidden = !n; };
+  // The picker is rebuilt on every open: the listener ends with its entry.
+  let shown = false;
+  const sync = () => {
+    if (el.isConnected) shown = true;
+    else if (shown) { window.removeEventListener("ark:myboard", sync); return; }
+    const n = newCount(); badge.textContent = t("mb.new_n", { n }); badge.hidden = !n;
+  };
   sync();
   window.addEventListener("ark:myboard", sync);
   refreshBadgeData();

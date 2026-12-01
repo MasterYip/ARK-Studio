@@ -76,7 +76,7 @@ Canvas2D.prototype.arcTo = function (x1, y1) {
   this.path = { x: x0, y: y0, w: Math.max(p.x + p.w, x1) - x0, h: Math.max(p.y + p.h, y1) - y0 };
 };
 
-async function mount({ payload, dashboard = null } = {}) {
+async function mount({ payload, dashboard = null, permission = "write" } = {}) {
   const store = new Map();
   const ctx2d = new Canvas2D();
   const documentEl = new El("document");
@@ -144,16 +144,23 @@ async function mount({ payload, dashboard = null } = {}) {
   const deviceMerge = new vm.SyntheticModule(["mergeDevices"], function () {
     this.setExport("mergeDevices", async () => null);
   }, { context });
+  // rename-dialogs.js: the item only (the dialog posts setup/host).
+  const renameDialogs = new vm.SyntheticModule(["renameDeviceItem"], function () {
+    this.setExport("renameDeviceItem", (app, { hostId, label }) => (hostId ? { label: "rename-device", hostId, name: label } : null));
+  }, { context });
+  const supportModel = new vm.SourceTextModule(
+    await readFile(new URL("../../ark_studio/web/js/support-model.js", import.meta.url), "utf8"), { context });
+  await supportModel.link(() => { throw new Error("support-model.js must remain dependency-free"); });
   const layout = await loadNodeGraphLayout(context);
   const view = new vm.SourceTextModule(
     await readFile(new URL("../../ark_studio/web/js/resources-view.js", import.meta.url), "utf8"), { context });
   const modules = { "./dom.js": domModule, "./i18n.js": i18n, "./icons.js": icons, "./api.js": api,
     "./context-menu.js": menu, "./node-graph-layout.js": layout, "./resources-model.js": model,
     "./location-size-model.js": sizeModel, "./location-size.js": sizeDom, "./resource-open.js": resourceOpen,
-    "./device-merge.js": deviceMerge };
+    "./device-merge.js": deviceMerge, "./rename-dialogs.js": renameDialogs, "./support-model.js": supportModel };
   await view.link((specifier) => modules[specifier] || (() => { throw new Error(`unexpected import ${specifier}`); })());
   await view.evaluate();
-  const panel = view.namespace.resourcesGraphPanel({ toast() {}, navigateWorkspace() {} });
+  const panel = view.namespace.resourcesGraphPanel({ toast() {}, navigateWorkspace() {}, S: { session: { project_permission: permission } } });
   const state = panel.__resources;
   const stage = panel.findAll((el) => el.className.includes("resources-stage"))[0];
   const details = panel.findAll((el) => el.tagName === "ASIDE")[0];
@@ -323,4 +330,26 @@ test("right-clicking a location offers the open entries for its path; a card for
   const top = card.y - card.h / 2 + 50 + (card.summary ? 22 : 0) + card.rowTops[row] + 6;
   click(card.x, top);
   assert.equal(opens.at(-1).path, "/srv/p");
+});
+
+test("right-clicking a device card offers Rename this device with its setup id", async () => {
+  const named = { ...payload, devices: payload.devices.map((d) => (d.id === "ark" ? { ...d, setup_host_id: "fp-server" } : d)) };
+  const rightClick = (state, panel, id) => {
+    const canvas = panel.findAll((el) => el.tagName === "CANVAS")[0];
+    const card = state.layout.get(id);
+    const ev = { button: 2, pointerId: 1, pointerType: "mouse", clientX: card.x * state.zoom + state.pan.x,
+      clientY: (card.y - card.h / 2 + 8) * state.zoom + state.pan.y, preventDefault() {}, stopPropagation() {} };
+    canvas.emit("pointerdown", ev);
+    canvas.emit("pointerup", ev);
+  };
+  const { panel, state, menus } = await mount({ payload: named });
+  rightClick(state, panel, "ark");
+  const item = menus.at(-1).items.find((entry) => entry?.label === "rename-device");
+  assert.equal(item?.hostId, "fp-server");
+  assert.equal(item?.name, "ARK server");
+  rightClick(state, panel, "gpu:a");
+  assert.ok(!menus.at(-1).items.some((entry) => entry?.label === "rename-device"), "GPU servers are not setup devices");
+  const viewer = await mount({ payload: named, permission: "read" });
+  rightClick(viewer.state, viewer.panel, "ark");
+  assert.ok(!viewer.menus.at(-1).items.some((entry) => entry?.label === "rename-device"), "read access: no rename");
 });

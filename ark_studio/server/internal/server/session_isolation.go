@@ -30,6 +30,7 @@ import (
 	"arkstudio/go/internal/linuxacct"
 	"arkstudio/go/internal/org"
 	"arkstudio/go/internal/project"
+	"arkstudio/go/internal/store"
 )
 
 const sessionIsolationPath = "/api/org/session-isolation"
@@ -72,7 +73,7 @@ func (a *App) sessionLinuxFor(ctx context.Context, actor string) (sessionLinux, 
 	if choice.Selected != "" {
 		return sessionLinux{Account: choice.Selected, Reason: "isolated"}, nil
 	}
-	if a.Auth == nil {
+	if a.Auth() == nil {
 		return sessionLinux{Reason: "local"}, nil // the desktop app and `serve` without accounts
 	}
 	exempt, err := a.sessionServerAccountReason(ctx, actor, choice.UserID)
@@ -227,8 +228,11 @@ func (c *reqCtx) sessionLaunchState() *pyjson.Object {
 	if c.rejectTaskReadToken("start agent sessions") != nil || c.tokenBelow("write") {
 		return deny(codeSessionWrite, msgSessionWrite)
 	}
-	if c.app.Auth != nil && c.checkProjectAccess(p, "write") != nil {
+	if c.app.Auth() != nil && c.checkProjectAccess(p, "write") != nil {
 		return deny(codeSessionWrite, msgSessionWrite)
+	}
+	if p.Store.Archived() { // routes_projectarchive.go
+		return deny(store.ArchivedCode, projectArchivedMessage)
 	}
 	got, err := c.app.sessionLinuxFor(c.ctx, c.actor())
 	if err != nil {
@@ -253,7 +257,7 @@ func (c *reqCtx) sessionIsolationGuard() (string, error) {
 	if c.mobileSession != nil || c.mobileToken() != "" {
 		return "", apiErr(403, "A paired device cannot change session isolation.", "MOBILE_ADMIN_BLOCKED")
 	}
-	if c.app.Auth == nil {
+	if c.app.Auth() == nil {
 		return "", apiErr(404, "Session isolation applies to servers with sign-in.", "SESSION_ISOLATION_LOCAL")
 	}
 	if c.session == nil || c.actor() == "" {

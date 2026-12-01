@@ -112,7 +112,10 @@ func taskOfNote(f *sessionstart.Folder) string {
 }
 
 // codexWritableDirs are the --add-dir folders of a writing Codex session:
-// the registered places that exist on this machine.
+// the registered places that exist on this machine and that this account
+// can write.  A place it cannot write (a registered storage root such as a
+// root-owned /data) would gain nothing as a writable root and breaks
+// Codex's sandbox for the whole turn (dirwrite_unix.go).
 func codexWritableDirs(f *sessionstart.Folder) []string {
 	if f == nil {
 		return nil
@@ -120,7 +123,7 @@ func codexWritableDirs(f *sessionstart.Folder) []string {
 	var out []string
 	seen := map[string]bool{}
 	for _, p := range append(append([]string{}, f.Writable...), f.Path) {
-		if p == "" || seen[p] || !isDir(p) {
+		if p == "" || seen[p] || !isDir(p) || !canWriteDir(p) {
 			continue
 		}
 		seen[p] = true

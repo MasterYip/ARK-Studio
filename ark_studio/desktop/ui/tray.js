@@ -12,6 +12,8 @@ const MARGIN = 8; // tray.css: the card's offset inside the transparent window
 const ICONS = {
   window: '<rect x="2.5" y="3.5" width="11" height="9" rx="1.5"/><path d="M2.5 6h11"/>',
   download: '<path d="M8 2.5v7.5M4.8 7 8 10.2 11.2 7M3 13h10"/>',
+  downloads: '<path d="M8 2v7M5.2 6.4 8 9.2l2.8-2.8"/><path d="M2.5 9.5v2.5a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1V9.5"/>',
+  file: '<path d="M4.5 2.5h4.5l2.5 2.5v8.5h-7z"/><path d="M9 2.5V5h2.5"/>',
   server: '<rect x="2.5" y="2.5" width="11" height="4.5" rx="1.2"/><rect x="2.5" y="9" width="11" height="4.5" rx="1.2"/><path d="M5 4.75h.01M5 11.25h.01"/>',
   plus: '<path d="M8 3.5v9M3.5 8h9"/>',
   external: '<path d="M9.5 2.5h4v4M13.5 2.5 7.5 8.5M12 9.5v3a1 1 0 0 1-1 1H3.5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h3"/>',
@@ -55,6 +57,12 @@ function render(state) {
   const status = el("div", `tray-status${head.running ? " is-running" : ""}`);
   status.append(el("i"), el("span", null, `${t("local.title")} · ${head.status}`));
   text.append(name, status);
+  if (head.remote) {
+    const remote = el("div", "tray-status is-remote");
+    remote.append(el("i"), el("span", null, head.remote));
+    remote.title = String(state?.remote?.url || "");
+    text.append(remote);
+  }
   top.append(mark, text);
   card.append(top, el("div", "tray-sep"));
   for (const entry of items) {

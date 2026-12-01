@@ -5,7 +5,7 @@ import { saveDownload } from "./download-link.js";
 import { resolveRichUrl, embedKind, hashText, isVizLang, EXPLICIT_ANCHOR_RE, headingAnchors, mermaidNaturalSize } from "./rich-model.js";
 import { vizBlock } from "./viz.js";
 import { sanitizeRichHtml } from "./rich-html.js";
-import { markdownTokens, markdownInlineTokens } from "./markdown.js";
+import { markdownTokens, markdownInlineTokens, unitLinkRef, bareUnitRefs } from "./markdown.js";
 
 import { displayColor } from "./dark-soft.js";
 import { TYPE_COLORS as FORCE_TYPE_COLORS, typeColor as graphTypeColor } from "./graph-core.js";
@@ -242,7 +242,7 @@ function mediaElement(kind, resolved, label) {
   return h("img", { class: "rich-img", src: resolved.src, alt: label || "", loading: "lazy" });
 }
 
-const NOT_EMBEDDABLE = new Set(["file", "task", "anchor", "query", "mailto", "app"]);
+const NOT_EMBEDDABLE = new Set(["file", "task", "anchor", "query", "mailto", "app", "unit"]);
 
 // A tiny, dependency-free highlighter. It only ever creates text nodes and
 // spans (no innerHTML), so code from an agent stays inert. Unknown languages
@@ -437,6 +437,10 @@ function htmlNodes(source, opts, slots = []) {
     else if (resolved.kind === "workspace") {
       link.classList.add("rich-ws-link");
       link.dataset.wsPath = resolved.path;
+    } else if (resolved.kind === "unit") {
+      // A unit (and a heading in it): opened in the app (ark-links.js).
+      link.classList.add("rich-ark-link");
+      link.dataset.unitRef = resolved.ref;
     } else if (resolved.kind !== "anchor" && resolved.kind !== "query") link.target = "_blank";
     if (resolved.kind === "media") link.dataset.mediaId = resolved.mediaId;
   }
@@ -465,6 +469,8 @@ function inlineTokenNodes(token, opts) {
     return [h("code", null, token.text)];
   }
   if (token.type === "arkReference") return [unitReference(token.text)];
+  const unitLink = unitLinkRef(token);
+  if (unitLink) return [unitReference(unitLink)];
   if (token.type === "arkLiteral") return [document.createTextNode(`[[${token.text}]]`)];
   if (token.type === "arkCitation") return [h("sup", { class: "citation" }, token.raw)];
   if (token.type === "arkMath") return [h("span", {
@@ -486,6 +492,12 @@ function inlineTokenNodes(token, opts) {
         }, children()) : null)];
     }
     if (resolved.kind === "task") return [taskLink(resolved, children(), token.title)];
+    if (resolved.kind === "unit") {
+      // "[Round 3 results](F-0021#behavioral-acceptance)": opened in the app (ark-links.js).
+      return [h("a", {
+        href: resolved.href, class: "rich-ark-link", title: token.title || undefined, "data-unit-ref": resolved.ref,
+      }, children())];
+    }
     const local = resolved.kind === "file", app = resolved.kind === "app";
     return [h("a", {
       href: local ? resolved.href : resolved.src,
@@ -500,7 +512,8 @@ function inlineTokenNodes(token, opts) {
   // Decode character entities as text without interpreting tags.
   const decoder = document.createElement("textarea");
   decoder.innerHTML = String(token.text ?? token.raw ?? "").replace(/</g, "&lt;");
-  return [document.createTextNode(decoder.value)];
+  if (token.type !== "text") return [document.createTextNode(decoder.value)];
+  return bareUnitRefs(decoder.value).map((part) => typeof part === "string" ? document.createTextNode(part) : unitReference(part.ref));
 }
 
 let katexPromise = null;

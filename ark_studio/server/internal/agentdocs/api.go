@@ -117,7 +117,13 @@ func Capabilities() []any {
 			"summary", "Updates for this agent since a cursor: comments, replies, mentions, Send back / Accept / decisions, "+
 				"changes to your units, new decisions and tasks assigned to you, setup confirmations, messages. "+
 				"Each item says whether it is meant for you (for_you, reason, audience, target_sessions): act on those, the others are context. "+
+				"Images a person attached are listed in attachments [{id, name, url}]: GET each url with your token and open the file. "+
 				"?since=<cursor>&wait=<seconds, max 60>&kinds=<a,b>&mine=1&for_you=1. Docs: agents/working-mode.md#watch-for-replies."),
+		pyjson.NewObject("id", "media.project_upload", "kind", "write", "method", "POST", "path", "/api/agent/v1/media/project/upload",
+			"summary", "Upload an image that belongs to no unit: {filename, data: <base64>, caption?} (12 MB; jpg, png, gif, svg, webp). "+
+				"Returns {id, raw_url, agent_url}; put ![name](raw_url) in a message reply or comment."),
+		pyjson.NewObject("id", "media.project_raw", "kind", "read", "method", "GET", "path", "/api/agent/v1/media/project/{id}/raw",
+			"summary", "Download an image of the project that belongs to no unit (an attachment of a message or comment)."),
 		pyjson.NewObject("id", "messages.list", "kind", "read", "method", "GET", "path", "/api/agent/v1/messages",
 			"summary", "Experimental: messages a person sent to their agents; also delivered as kind \"message\" in updates."),
 		pyjson.NewObject("id", "messages.ack", "kind", "write", "method", "POST", "path", "/api/agent/v1/messages/{id}/ack",

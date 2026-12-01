@@ -1,4 +1,5 @@
 import { h, clear, typeColor, statusColor, clamp, copyText } from "./dom.js";
+import { openTopicMenuItem } from "./topic-menu.js";
 import { t, typeLabel, statusLabel, relLabel } from "./i18n.js";
 import { icon, drawStatusIcon } from "./icons.js";
 import { normalizeGraphPhysics, GRAPH_DEFAULTS } from "./physics.js";
@@ -1993,6 +1994,8 @@ export class GraphView {
         items.push({ label: t("editor.open_in_editor"), icon: "edit", shortcut: "Alt+Enter", onClick: () => this.opts.onOpenEditor(node) });
       }
       if (this._locatesInMap()) items.push(locateInMapItem(node));
+      const topicItem = openTopicMenuItem(node, event);
+      if (topicItem) items.push(topicItem);
       items.push({ label: t("action.copy"), icon: "copy", shortcut: "Ctrl+C", onClick: () => this._copySelection(false) });
       items.push({ label: t("graph.menu.copy_subtree"), icon: "copy", shortcut: "Ctrl+Shift+C", onClick: () => this._copySelection(true) });
       items.push({ separator: true });

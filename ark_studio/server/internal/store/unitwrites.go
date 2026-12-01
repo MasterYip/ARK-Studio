@@ -384,6 +384,9 @@ func (s *Store) createUnitIn(ctx context.Context, outer *wtx, data *pyjson.Objec
 	if err := s.refuseMerged(); err != nil { // move.go: a merged project is read-only
 		return 0, err
 	}
+	if err := s.refuseArchived(); err != nil { // archived.go: so is an archived one
+		return 0, err
+	}
 	title, err := cleanTextField(data.Value("title"), "title", maxTitle, true)
 	if err != nil {
 		return 0, err

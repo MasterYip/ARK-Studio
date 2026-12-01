@@ -10,7 +10,9 @@
 // order.  With the "Created by me" filter on (prefs.only_mine), both the
 // grid and the hidden section keep only projects the server marks
 // created_by_me (the viewer's own account created them; legacy projects
-// without a known creator are not the viewer's).
+// without a known creator are not the viewer's).  Archived projects (the
+// server lists them with archived: true) leave both for a collapsed
+// "Archived (N)" section, whatever their pin or hidden state.
 
 export const PROJECT_PREFS_KEY = "ark.projectPicker.v1";
 export const MAX_PROJECT_PREF_IDS = 200; // settings.maxProjectPrefIDs (Go)
@@ -88,7 +90,32 @@ export function compareByActivity(a, b) {
     || String(a?.id || "").localeCompare(String(b?.id || ""));
 }
 
-/** {shown, hidden} project lists in picker order. */
+/** True when the server lists the project as archived. */
+export function isArchived(project) {
+  return project?.archived === true;
+}
+
+/**
+ * The open project after a reply's summary: a summary without "archived"
+ * means the project is not archived (any more), so the old marks go.
+ */
+export function mergeProjectSummary(project, summary) {
+  if (!summary) return project;
+  const { archived: _a, archived_at: _at, archived_by: _by, ...rest } = project || {};
+  return { ...rest, ...summary };
+}
+
+/** The list with one project's archived flag set or cleared. */
+export function withArchivedFlag(projects, id, archived) {
+  if (!Array.isArray(projects) || !id) return projects;
+  return projects.map((p) => {
+    if (p?.id !== id) return p;
+    const { archived: _a, ...rest } = p;
+    return archived ? { ...rest, archived: true } : rest;
+  });
+}
+
+/** {shown, hidden, archived} project lists in picker order. */
 export function arrangeProjects(projects, prefs) {
   const p = normalizeProjectPrefs(prefs);
   const pinAt = new Map(p.pinned.map((id, index) => [id, index]));
@@ -96,11 +123,13 @@ export function arrangeProjects(projects, prefs) {
   const listed = (projects || []).filter((item) => item && item.id != null);
   // Only a list that says who created what can be filtered (older servers do not).
   const onlyMine = p.only_mine === true && listed.some((item) => "created_by_me" in item);
-  const items = onlyMine ? listed.filter((item) => item.created_by_me === true) : listed;
+  const mine = onlyMine ? listed.filter((item) => item.created_by_me === true) : listed;
+  const items = mine.filter((item) => !isArchived(item));
+  const archived = mine.filter(isArchived).sort(compareByActivity);
   const pinned = items.filter((item) => pinAt.has(item.id)).sort((a, b) => pinAt.get(a.id) - pinAt.get(b.id));
   const rest = items.filter((item) => !pinAt.has(item.id) && !isHidden.has(item.id)).sort(compareByActivity);
   const hidden = items.filter((item) => isHidden.has(item.id)).sort(compareByActivity);
-  return { shown: [...pinned, ...rest], hidden };
+  return { shown: [...pinned, ...rest], hidden, archived };
 }
 
 // Go-only members of GET /api/projects (server project_people.go).
@@ -184,7 +213,7 @@ export function withKnownActivity(next, previous) {
 export function refreshedProjectRows(shown, fresh) {
   const key = (items) => JSON.stringify((items || []).map((p) => [p.id, p.name, p.description, p.path, p.demo,
     p.my_last_active_at || null, p.updated || null, p.creator || null, p.last_actor || null, p.created_by_me === true,
-    p.review_new ?? null, p.review_total ?? null]));
+    p.review_new ?? null, p.review_total ?? null, isArchived(p)]));
   const place = new Map((shown || []).map((p, index) => [p.id, index]));
   const ordered = [...(fresh || [])].map((p, index) => ({ p, index }))
     .sort((a, b) => (place.get(a.p.id) ?? Infinity) - (place.get(b.p.id) ?? Infinity) || a.index - b.index)

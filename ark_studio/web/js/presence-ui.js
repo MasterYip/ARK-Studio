@@ -5,6 +5,7 @@ import { h, clear } from "./dom.js";
 import { t } from "./i18n.js";
 import { centreOnUnit, createPresenceOverlay, presenceNodeInView } from "./graph-presence.js";
 import { presenceAgents, presenceEnabled, presenceForUnit, presenceModel, subscribePresence } from "./presence.js";
+import { agentNameWithSession, agentTitle, sessionIdOf, shortSessionId } from "./agent-names.js";
 
 export const presenceStore = {
   model: presenceModel,
@@ -72,9 +73,10 @@ export function createPresenceChip(view, { local = false } = {}) {
       const entry = agent.entry;
       const node = presenceNodeInView(view, entry.unit);
       const where = entry.uid ? `${entry.uid} · ${entry.title || node?.title || ""}` : (entry.title || node?.title || "");
+      const sid = sessionIdOf(agent);
       list.appendChild(h("button", {
         class: "presence-row", type: "button", role: "menuitem", disabled: node ? undefined : true,
-        title: node ? t("presence.centre") : t("presence.not_here"),
+        title: [agentTitle(agent.label, agent), node ? t("presence.centre") : t("presence.not_here")].join("\n"),
         onclick: () => {
           const shown = centreOnUnit(view, entry.unit);
           if (shown) { view.setSelected?.(shown.id); view.opts?.onSelect?.(shown, false); }
@@ -83,7 +85,7 @@ export function createPresenceChip(view, { local = false } = {}) {
       },
       dot(entry),
       h("span", { class: "presence-row-text" },
-        h("b", null, agent.label),
+        h("b", null, agent.label, sid ? h("span", { class: "agent-session-id" }, ` · ${shortSessionId(sid)}`) : null),
         h("span", { class: "presence-row-where" }, where.trim().replace(/·\s*$/, "")),
         h("span", { class: "presence-row-meta" }, `${presenceActionLabel(entry)} · ${presenceAgo(entry, now)}`))));
     }
@@ -97,7 +99,7 @@ export function createPresenceChip(view, { local = false } = {}) {
     for (const agent of agents.slice(0, 4)) count.appendChild(dot(agent.entry));
     label.textContent = t("presence.active", { n: agents.length });
     chip.setAttribute("aria-label", label.textContent);
-    chip.title = agents.map((agent) => agent.label).join(", ");
+    chip.title = agents.map((agent) => agentNameWithSession(agent.label, agent)).join("\n");
     if (open) renderList(agents);
   };
   const unsubscribe = subscribePresence(update);
@@ -125,9 +127,9 @@ export function presenceDetailsLine(unit) {
     clear(el);
     const now = Date.now();
     for (const entry of entries.slice(0, 3)) {
-      el.appendChild(h("div", { class: "presence-details-row" },
+      el.appendChild(h("div", { class: "presence-details-row", title: agentTitle(entry.label, entry) },
         dot(entry),
-        h("span", null, t("presence.worked_on_by", { agent: entry.label }),
+        h("span", null, t("presence.worked_on_by", { agent: agentNameWithSession(entry.label, entry) }),
           ` · ${presenceActionLabel(entry)} · ${presenceAgo(entry, now)}`,
           entry.note ? h("span", { class: "presence-note" }, ` · ${entry.note}`) : null)));
     }

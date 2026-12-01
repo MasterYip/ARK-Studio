@@ -1,6 +1,8 @@
 package server
 
 import (
+	"runtime"
+
 	"arkstudio/go/internal/api"
 	wsapi "arkstudio/go/internal/api/workspace"
 	"arkstudio/go/internal/compat/pyjson"
@@ -45,13 +47,62 @@ func (c *reqCtx) workspaceHandlers() *wsapi.Handlers {
 	return &wsapi.Handlers{Terminals: c.app.Terminals, Done: c.app.Streams.Done, GuessType: guessType}
 }
 
-func (c *reqCtx) workspaceGet(path string) error { return c.workspaceHandlers().Get(c, path) }
+func (c *reqCtx) workspaceGet(path string) error {
+	if err := c.personalTerminalGuard(path); err != nil { // remote_access.go
+		return err
+	}
+	if isShellPath(path) { // interactive terminals (routes_shells.go)
+		return c.shellsGet(path)
+	}
+	return c.workspaceHandlers().Get(c, path)
+}
 
 func (c *reqCtx) workspacePost(path string, body *pyjson.Object) error {
+	if err := c.personalTerminalGuard(path); err != nil { // remote_access.go
+		return err
+	}
+	if isShellPath(path) { // interactive terminals (routes_shells.go)
+		return c.shellsPost(path)
+	}
+	if path == "/api/workspace/terminals" {
+		settings, err := c.terminalEnabledCheck() // terminal_settings.go
+		if err != nil {
+			return err
+		}
+		if err := c.oneCommandTerminalAccount(settings); err != nil {
+			return err
+		}
+	}
 	return c.workspaceHandlers().Post(c, path, body)
 }
 
-func (c *reqCtx) terminalDelete(id string) error { return c.workspaceHandlers().Delete(c, id) }
+func (c *reqCtx) terminalDelete(id string) error {
+	if err := c.personalHostGuard(); err != nil { // remote_access.go
+		return err
+	}
+	return c.workspaceHandlers().Delete(c, id)
+}
 
 // pyBoolArg is server._bool (api.BoolArg).
 func pyBoolArg(v any) bool { return api.BoolArg(v) }
+
+// oneCommandTerminalAccount: the one-command terminal runs as the server's
+// account, so under session isolation (D-0044) it is refused to anyone
+// whose agent sessions would run under their own Linux account, and when
+// the server set a terminal account, runs as root, or can use sudo
+// without a password (except for the organization owner); the interactive
+// terminal (routes_shells.go) runs as the right account instead.
+func (c *reqCtx) oneCommandTerminalAccount(settings terminalSettings) error {
+	linux, err := c.app.sessionLinuxFor(c.ctx, c.actor())
+	if err != nil {
+		return err
+	}
+	if linux.Account == "" && settings.Account != "" && runtime.GOOS == "linux" {
+		linux.Account = settings.Account
+	}
+	if linux.Account != "" {
+		return apiErr(403, "Commands here would run as the server's account. Use the Terminal panel, which runs as your Linux account ("+
+			linux.Account+").", "TERMINAL_LINUX_ACCOUNT")
+	}
+	return c.serverAccountCheck() // terminal_account.go: never root, sudo only for the owner
+}

@@ -264,6 +264,7 @@ func Compose(s Session, projectName string, items []*pyjson.Object, notices []No
 			}
 		}
 		fmt.Fprintf(&b, "- %s\n", line)
+		writeAttachments(&b, it.Value("attachments"))
 	}
 	for i, it := range jobs {
 		if i == maxListed {
@@ -309,6 +310,21 @@ func strValue(v any) string {
 }
 
 // writeTail adds the last lines of an output, indented.
+// writeAttachments lists the images a person's comment or message refers to
+// (D-0062): the agent downloads each with its ARK token and opens it.
+func writeAttachments(b *strings.Builder, v any) {
+	list, _ := v.([]any)
+	for _, x := range list {
+		a, ok := x.(*pyjson.Object)
+		if !ok {
+			continue
+		}
+		if url := strValue(a.Value("url")); url != "" {
+			fmt.Fprintf(b, "  attachment (image; download it with your ARK token, then open it): GET %s\n", url)
+		}
+	}
+}
+
 func writeTail(b *strings.Builder, tail string) {
 	tail = strings.TrimRight(strings.ReplaceAll(tail, "\r\n", "\n"), "\n ")
 	if strings.TrimSpace(tail) == "" {

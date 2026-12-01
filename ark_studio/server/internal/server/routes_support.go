@@ -9,7 +9,8 @@ package server
 //              and those of the last days, top level, sub-sessions counted)
 //              and the agents that wrote through the agent API in the last
 //              24 hours, with the unit of their last write and live
-//              presence.  An agent whose writes came with its session's
+//              presence, and the viewer's agents that called the agent
+//              API in that window ("online", "last_seen"; D-0060).  An agent whose writes came with its session's
 //              own token or an X-ARK-Session header (agent_session.go) is
 //              listed on that session ("linked_agents"), not again as an
 //              external agent; an unlinked one that probably is a listed
@@ -30,6 +31,7 @@ package server
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -40,6 +42,7 @@ import (
 	"arkstudio/go/internal/platform/clock"
 	"arkstudio/go/internal/project"
 	"arkstudio/go/internal/setup"
+	"arkstudio/go/internal/store"
 )
 
 const supportPath = "/api/project/support"
@@ -133,7 +136,8 @@ func (c *reqCtx) projectSupport(p *project.Project, perm string) (*pyjson.Object
 		"gpu", gpuSvc.OverviewFor(gpuScope, p.ID()),
 		"windows", pyjson.NewObject("agent_hours", int64(supportAgentHours), "session_days", int64(supportSessionDays),
 			"token_days", int64(supportTokenDays), "review_days", int64(supportReviewDays),
-			"online_minutes", int64(supportOnlineWindow/time.Minute)),
+			"online_minutes", int64(supportOnlineWindow/time.Minute),
+			"agent_online_seconds", int64(agentOnlineWindow/time.Second)),
 	), nil
 }
 
@@ -207,6 +211,13 @@ func (c *reqCtx) supportAgents(p *project.Project, now time.Time) (*pyjson.Objec
 					s.Set("task_title", title)
 				}
 			}
+			// "Person/SessionShortName", as presence and activity name the
+			// session's agent (agent_labels.go).
+			person := strOrEmpty(s.Value("owner"))
+			if person == "" {
+				person = "agent"
+			}
+			s.Set("agent_label", person+"/"+sessionShortName(strOrEmpty(s.Value("title")), strOrEmpty(s.Value("id"))))
 			sessionsOut = append(sessionsOut, s)
 		}
 	}
@@ -219,12 +230,17 @@ func (c *reqCtx) supportAgents(p *project.Project, now time.Time) (*pyjson.Objec
 	if c.app.Presence != nil {
 		entries, _ := c.app.Presence.Snapshot(p.ID())
 		for _, e := range entries {
-			if !strings.HasPrefix(e.Actor, "agent:") {
+			actor := e.Who.Agent // one person's sessions are separate entries
+			if actor == "" {
+				actor = e.Actor
+			}
+			if !strings.HasPrefix(actor, "agent:") {
 				continue
 			}
-			if prev := live[e.Actor]; prev == nil || e.Kind == "working" {
-				live[e.Actor] = pyjson.NewObject("state", e.State, "kind", e.Kind, "unit_uid", e.UID, "unit_title", e.Title,
-					"note", e.Note, "at", clock.Format(e.At))
+			if prev := live[actor]; prev == nil || e.Kind == "working" {
+				live[actor] = pyjson.NewObject("state", e.State, "kind", e.Kind, "unit_uid", e.UID, "unit_title", e.Title,
+					"note", e.Note, "at", clock.Format(e.At), "label", e.Label,
+					"session", orNone(e.Who.Session), "agent_session", orNone(e.Who.AgentSession))
 			}
 		}
 	}
@@ -237,7 +253,10 @@ func (c *reqCtx) supportAgents(p *project.Project, now time.Time) (*pyjson.Objec
 	for _, w := range writers {
 		actor := strOrEmpty(w.Value("actor"))
 		seen[actor] = true
-		w.Set("label", agentLabel(actor)).Set("live", live[actor])
+		// The writer of its last write as people see it (agent_labels.go).
+		who := c.agentWho(p.ID(), actor, store.Writer{Session: strOrEmpty(w.Value("session_id")),
+			AgentSession: strOrEmpty(w.Value("agent_session")), Host: strOrEmpty(w.Value("agent_host"))})
+		w.Set("label", who.Label).Set("session", orNone(who.Session)).Set("live", live[actor])
 		if s := byID[strOrEmpty(w.Value("session_id"))]; s != nil {
 			// The session's own token, or a checked X-ARK-Session header:
 			// the same agent, listed once on its session row.
@@ -256,10 +275,79 @@ func (c *reqCtx) supportAgents(p *project.Project, now time.Time) (*pyjson.Objec
 		if seen[actor] || len(external) >= supportAgentLimit {
 			continue
 		}
-		external = append(external, pyjson.NewObject("actor", actor, "label", agentLabel(actor), "writes", int64(0),
-			"last_at", l.Value("at"), "unit_uid", orNil(l.Value("unit_uid")), "unit_title", orNil(l.Value("unit_title")), "live", l))
+		seen[actor] = true
+		label := strOrEmpty(l.Value("label"))
+		if label == "" {
+			label = agentLabel(actor)
+		}
+		external = append(external, pyjson.NewObject("actor", actor, "label", label, "writes", int64(0),
+			"last_at", l.Value("at"), "unit_uid", orNil(l.Value("unit_uid")), "unit_title", orNil(l.Value("unit_title")), "live", l,
+			"session", orNil(l.Value("session")), "agent_session", orNil(l.Value("agent_session"))))
+	}
+	external, err = c.supportSeenAgents(p, now, external, seen)
+	if err != nil {
+		return nil, 0, err
 	}
 	return pyjson.NewObject("sessions", sessionsOut, "session_counts", counts, "external", external), running, nil
+}
+
+// supportSeenAgents (D-0060, routes_agentseen.go): the viewer's agents
+// that called the agent API in the window, also without a write: "online",
+// "last_seen", "host_name" and the message "target" on the rows of known
+// actors, a row for the others; online agents first, then the latest, at
+// most agentSeenSupportRows.  `listed` are actors already shown (on a row
+// or a session).
+func (c *reqCtx) supportSeenAgents(p *project.Project, now time.Time, external []any, listed map[string]bool) ([]any, error) {
+	viewer := c.actor()
+	if viewer == "" {
+		return external, nil
+	}
+	agents, err := c.seenAgentsOf(p, viewer, now.Add(-supportAgentHours*time.Hour))
+	if err != nil {
+		return nil, err
+	}
+	byActor := map[string]*pyjson.Object{}
+	for _, x := range external {
+		o := x.(*pyjson.Object)
+		o.Set("online", false).Set("last_seen", nil).Set("host_name", nil).Set("target", nil)
+		byActor[strOrEmpty(o.Value("actor"))] = o
+	}
+	for _, a := range agents { // latest first
+		o := byActor[a.Actor]
+		if o == nil {
+			if listed[a.Actor] {
+				continue // the agent of a listed session
+			}
+			c.app.noteHostName(p.ID(), a.Host, a.HostName)
+			who := c.agentWho(p.ID(), a.Actor, store.Writer{AgentSession: a.AgentSession, Host: a.Host})
+			o = pyjson.NewObject("actor", a.Actor, "label", who.Label, "agent_session", orNone(a.AgentSession), "writes", int64(0), "last_at", nil,
+				"unit_uid", nil, "unit_title", nil, "live", nil, "online", false, "last_seen", nil, "host_name", nil, "target", nil)
+			byActor[a.Actor] = o
+			external = append(external, o)
+		}
+		if o.Value("last_seen") == nil {
+			o.Set("last_seen", a.LastSeen).Set("host_name", orNone(a.HostName)).Set("target", a.target)
+		}
+		if a.online {
+			o.Set("online", true)
+		}
+	}
+	active := func(o *pyjson.Object) bool { return o.Value("online") == true || o.Value("live") != nil }
+	latest := func(o *pyjson.Object) string {
+		at, seen := strOrEmpty(o.Value("last_at")), strOrEmpty(o.Value("last_seen"))
+		return max(at, seen)
+	}
+	sort.SliceStable(external, func(i, j int) bool {
+		a, b := external[i].(*pyjson.Object), external[j].(*pyjson.Object)
+		if active(a) != active(b) {
+			return active(a)
+		}
+		return latest(a) > latest(b)
+	})
+	if len(external) > agentSeenSupportRows {
+		external = external[:agentSeenSupportRows]
+	}
+	return external, nil
 }
 
 // supportLikelySession is the one active listed session an unlinked token
@@ -327,6 +415,9 @@ func (c *reqCtx) supportHosts(p *project.Project, graph *pyjson.Object, running 
 			"scope", d.Value("scope"), "mine", pyjson.Truthy(d.Value("mine")),
 			"state", "unknown", "code", nil, "last_seen", nil, "sessions_running", int64(0),
 			"gpu", nil, "jobs", nil, "probed_at", nil, "current", false, "paths_set", nil, "paths_missing", nil)
+		if hid := strOrEmpty(d.Value("setup_host_id")); hid != "" {
+			item.Set("setup_host_id", hid) // "Rename this device" (resources.WithSetupHostLabels)
+		}
 		if st != nil {
 			item.Set("state", st.Value("state")).Set("code", st.Value("code")).Set("last_seen", st.Value("last_seen"))
 		}
@@ -388,7 +479,7 @@ func (c *reqCtx) supportHosts(p *project.Project, graph *pyjson.Object, running 
 			}
 		}
 		missing, _ := x.Value("missing").([]any)
-		item.Set("paths_set", set).Set("paths_missing", int64(len(missing))).Set("device_id", id)
+		item.Set("paths_set", set).Set("paths_missing", int64(len(missing))).Set("device_id", id).Set("setup_host_id", id)
 		if x.Value("current") == true && v.HostSource != "" && v.HostSource != "server" {
 			item.Set("current", true)
 		}

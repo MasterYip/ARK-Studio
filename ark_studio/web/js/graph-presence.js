@@ -172,7 +172,8 @@ export function createPresenceOverlay(view, store, env = {}) {
     ctx.globalAlpha = alpha;
     ctx.font = "600 10px system-ui, -apple-system, 'Segoe UI', sans-serif";
     ctx.textBaseline = "middle";
-    const name = entry.label.length > 18 ? `${entry.label.slice(0, 17)}…` : entry.label;
+    // "Person/SessionShortName" (the short name is at most 14 characters).
+    const name = entry.label.length > 28 ? `${entry.label.slice(0, 27)}…` : entry.label;
     const text = others > 0 ? `${name} +${others}` : name;
     const tw = ctx.measureText(text).width;
     const x = pos.x + BADGE_R + 3, y = pos.y - 7;

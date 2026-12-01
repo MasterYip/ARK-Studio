@@ -393,6 +393,8 @@ func ResumeCommand(agent, nativeID, cwd string) string {
 		command = "codex resume " + nativeID
 	case "gemini":
 		command = "gemini --resume " + nativeID
+	case "antigravity":
+		command = "agy --conversation " + nativeID
 	default:
 		return ""
 	}

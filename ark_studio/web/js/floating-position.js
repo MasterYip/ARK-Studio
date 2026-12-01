@@ -26,3 +26,14 @@ export function floatingPosition(anchor, width, height, viewportWidth, viewportH
   }
   return { x: Math.max(minX, Math.min(maxX, x)), y: Math.max(minY, Math.min(maxY, y)) };
 }
+
+// Puts a floating card near anchor, below the top bar and inside the window.
+export function placeFloating(drawer, anchor, { topbar = null } = {}) {
+  topbar ??= parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--topbar")) || 50;
+  const rect = drawer.getBoundingClientRect();
+  const width = rect.width || 430;
+  const height = Math.min(rect.height || 380, window.innerHeight - topbar - 24);
+  const { x, y } = floatingPosition(anchor, width, height, window.innerWidth, window.innerHeight, topbar);
+  drawer.style.left = `${x}px`;
+  drawer.style.top = `${y}px`;
+}

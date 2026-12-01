@@ -62,6 +62,7 @@ func (c *reqCtx) agentWrite(path string, body *pyjson.Object, actor string) erro
 	if err != nil {
 		return err
 	}
+	c.noteAgentSeen(p) // Go only (routes_agentseen.go)
 	s := p.Store
 	if rest, ok := strings.CutPrefix(path, agentImportArkBase); ok { // Go only (routes_projectmove.go)
 		return c.agentImportArkRoute(rest, true)
@@ -80,6 +81,9 @@ func (c *reqCtx) agentWrite(path string, body *pyjson.Object, actor string) erro
 	}
 	if path == agentSchedulesPath { // Go only (routes_schedules.go)
 		return c.schedulesPost(body)
+	}
+	if path == agentProjectMediaUploadPath { // Go only (projectmedia.go)
+		return c.projectMediaUpload(body, actor)
 	}
 	if path == agentAskPath { // Go only (routes_agentask.go)
 		return c.agentAsk(s, body, actor, c.who(p))
@@ -236,43 +240,63 @@ func pathName(s string) string {
 	return parts[len(parts)-1]
 }
 
-// embedMedia is Handler._embed_media.
-func (c *reqCtx) embedMedia(body *pyjson.Object, actor string) (*pyjson.Object, error) {
-	unitRef := body.Value("unit")
-	filename := pytext.Strip(strOrFalsy(body.Value("filename"), "asset"))
+// embeddedImage is an image upload checked like Handler._embed_media: valid
+// base64, not empty, at most 12 MB, jpg/jpeg/png/gif/svg/webp.
+func embeddedImage(body *pyjson.Object) (raw []byte, filename, suffix string, err error) {
+	filename = pytext.Strip(strOrFalsy(body.Value("filename"), "asset"))
 	raw, ok := strictBase64(strOrFalsy(body.Value("data"), ""))
 	if !ok {
-		return nil, apiErr(400, "media upload data is not valid base64", "")
+		return nil, "", "", apiErr(400, "media upload data is not valid base64", "")
 	}
 	if len(raw) == 0 {
-		return nil, apiErr(400, "media upload is empty", "")
+		return nil, "", "", apiErr(400, "media upload is empty", "")
 	}
 	if len(raw) > 12*1024*1024 {
-		return nil, apiErr(413, "embedded media must be 12 MB or smaller", "")
+		return nil, "", "", apiErr(413, "embedded media must be 12 MB or smaller", "")
 	}
-	suffix := pytext.Lower(suffixOf(filename))
+	suffix = pytext.Lower(suffixOf(filename))
 	switch suffix {
 	case ".jpg", ".jpeg", ".png", ".gif", ".svg", ".webp":
 	default:
-		return nil, apiErr(400, "only jpg, jpeg, png, gif, svg and webp files can be embedded", "")
+		return nil, "", "", apiErr(400, "only jpg, jpeg, png, gif, svg and webp files can be embedded", "")
+	}
+	return raw, filename, suffix, nil
+}
+
+// saveEmbedded writes an embedded image under assets/media/; it returns the
+// project-relative path.
+func saveEmbedded(projectPath string, raw []byte, suffix string) (string, error) {
+	folder := filepath.Join(projectPath, "assets", "media")
+	if err := os.MkdirAll(folder, 0o755); err != nil {
+		return "", err
+	}
+	name := uuid4Hex() + suffix
+	if err := os.WriteFile(filepath.Join(folder, name), raw, 0o644); err != nil {
+		return "", err
+	}
+	return "assets/media/" + name, nil
+}
+
+// embedMedia is Handler._embed_media.
+func (c *reqCtx) embedMedia(body *pyjson.Object, actor string) (*pyjson.Object, error) {
+	unitRef := body.Value("unit")
+	raw, filename, suffix, err := embeddedImage(body)
+	if err != nil {
+		return nil, err
 	}
 	p, err := c.require("read")
 	if err != nil {
 		return nil, err
 	}
-	folder := filepath.Join(p.Path, "assets", "media")
-	if err := os.MkdirAll(folder, 0o755); err != nil {
-		return nil, err
-	}
-	name := uuid4Hex() + suffix
-	if err := os.WriteFile(filepath.Join(folder, name), raw, 0o644); err != nil {
+	rel, err := saveEmbedded(p.Path, raw, suffix)
+	if err != nil {
 		return nil, err
 	}
 	caption := body.Value("caption")
 	if !pyjson.Truthy(caption) {
 		caption = filename
 	}
-	return p.Store.AddMedia(c.ctx, unitRef, "assets/media/"+name, strOrFalsy(body.Value("kind"), "image"), caption, actor)
+	return p.Store.AddMedia(c.ctx, unitRef, rel, strOrFalsy(body.Value("kind"), "image"), caption, actor)
 }
 
 // uploadAsset is Handler._upload_asset.

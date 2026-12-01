@@ -139,6 +139,9 @@ func (c *reqCtx) agentWatchGet(path string, p *project.Project) (bool, error) {
 		return true, c.agentUpdates(p)
 	case path == agentMessagesPath:
 		v := c.watchViewer()
+		if err := p.Store.MarkMessagesSeen(c.ctx, v.AgentActor); err != nil {
+			return true, err
+		}
 		list, err := p.Store.Messages(c.ctx, store.MessageFilter{Owner: v.User, Limit: int(c.qInt("limit", 50, 1, 200))})
 		if err != nil {
 			return true, err
@@ -220,6 +223,7 @@ func (c *reqCtx) agentMessagesPost(path string, body *pyjson.Object, actor strin
 	if err != nil {
 		return true, err
 	}
+	c.noteAgentSeen(p) // routes_agentseen.go
 	msg, err := c.agentMessage(p, m[1])
 	if err != nil {
 		return true, err
@@ -258,6 +262,10 @@ func (c *reqCtx) agentUpdates(p *project.Project) error {
 	}
 	limit := int(c.qInt("limit", 100, 1, 500))
 	v := c.watchViewer()
+	// The agent is back: what reached it before is now seen (conversations).
+	if err := p.Store.MarkMessagesSeen(c.ctx, v.AgentActor); err != nil {
+		return err
+	}
 	v.Kinds = kinds
 	v.Mine = c.qTrue("mine")
 	v.ForYou = c.qTrue("for_you")
@@ -311,6 +319,7 @@ func (c *reqCtx) agentUpdates(p *project.Project) error {
 				" waiting update requests; wait for one to return.", "AGENT_WAIT_LIMIT")
 		}
 		defer release()
+		defer c.pollingAgent(p)() // the agent is online while it waits (routes_agentseen.go)
 		// A long poll leaves the admission pool and the request deadline;
 		// the client, shutdown and wait bound it instead.
 		c.detachFromRequestLimits()
@@ -335,6 +344,10 @@ func (c *reqCtx) agentUpdates(p *project.Project) error {
 			return err
 		}
 		items := agentwatch.Items(batch.Rows, v, messages)
+		if err := withAttachments(c.ctx, p.Store, items); err != nil { // projectmedia.go (D-0062)
+			return err
+		}
+		c.labelUpdateItems(p, batch.Rows, items) // agent_labels.go (Go only)
 		after = batch.Top
 		if len(items) > 0 || (batch.More && time.Now().After(deadline)) {
 			if err := c.markDelivered(p, items, v); err != nil {
@@ -402,17 +415,27 @@ func (c *reqCtx) markDelivered(p *project.Project, items []*pyjson.Object, v age
 
 // ------------------------------------------------------------ people
 
-// humanMessages answers GET/POST /api/agent-messages (signed-in people only).
-func (c *reqCtx) humanMessages() error {
+// messageSender is the signed-in person who may read and send messages to
+// agents (agent tokens and read-only devices are refused).
+func (c *reqCtx) messageSender() (string, error) {
 	if c.agentToken() != "" || c.token != nil {
-		return apiErr(403, "Messages to agents come from people signed in to ARK.", "MESSAGE_HUMAN_ONLY")
+		return "", apiErr(403, "Messages to agents come from people signed in to ARK.", "MESSAGE_HUMAN_ONLY")
 	}
 	if c.mobileSession != nil && c.mobileSession.Permission == "read_only" {
-		return apiErr(403, "A read-only device cannot message agents.", "MOBILE_SCOPE")
+		return "", apiErr(403, "A read-only device cannot message agents.", "MOBILE_SCOPE")
 	}
 	user := c.actor()
 	if user == "" {
-		return apiErr(401, "Sign in with an ARK account to continue.", "AUTH_REQUIRED")
+		return "", apiErr(401, "Sign in with an ARK account to continue.", "AUTH_REQUIRED")
+	}
+	return user, nil
+}
+
+// humanMessages answers GET/POST /api/agent-messages (signed-in people only).
+func (c *reqCtx) humanMessages() error {
+	user, err := c.messageSender()
+	if err != nil {
+		return err
 	}
 	if c.r.Method == "GET" || c.r.Method == "HEAD" {
 		p, err := c.require("read")
@@ -459,8 +482,22 @@ func (c *reqCtx) humanMessages() error {
 	if u := body.Value("unit"); pyjson.Truthy(u) {
 		unit = pytext.Strip(pyjson.Str(u))
 	}
+	var refs []string
+	if v := body.Value("refs"); v != nil {
+		list, ok := v.([]any)
+		if !ok || len(list) > store.MaxMessageRefs {
+			return apiErr(400, "refs must be a list of at most "+strconv.Itoa(store.MaxMessageRefs)+" unit ids", "BAD_REFS")
+		}
+		for _, x := range list {
+			ref, ok := x.(string)
+			if !ok || pytext.Strip(ref) == "" || pytext.Len(ref) > 40 {
+				return apiErr(400, "refs must be a list of unit ids", "BAD_REFS")
+			}
+			refs = append(refs, pytext.Strip(ref))
+		}
+	}
 	msg, err := p.Store.CreateMessage(c.ctx, store.MessageInput{Sender: user, Owner: user, Target: target,
-		Unit: unit, Body: text, Actor: "human:" + user})
+		Unit: unit, Refs: refs, Body: text, Actor: "human:" + user})
 	if err != nil {
 		return err
 	}

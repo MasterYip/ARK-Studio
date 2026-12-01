@@ -1,7 +1,8 @@
 // Downloads in the desktop app (ark_studio/desktop/src-tauri/src/shell.js and
-// downloads.rs): the app saves every page download to the Downloads folder
-// and the shell shows each step. Browsers have no shell and keep their own
-// download handling; the web app's download links stay plain <a download>.
+// downloads.rs): the app saves every page download to the download folder;
+// since 2.1.12 the download manager (tray, Downloads window, notification)
+// shows the progress and the result, the page only a short note. Browsers
+// have no shell and keep their own download handling.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
@@ -13,28 +14,21 @@ const block = shell.match(/\/\/ download-notice:begin\r?\n([\s\S]*?)\/\/ downloa
 assert.ok(block, "shell.js keeps downloadNotice between download-notice markers");
 const downloadNotice = new Function(`${block[1]}; return downloadNotice;`)();
 
-test("a started download shows its name without actions", () => {
+test("a started download gets a short note that leads to the Downloads window", () => {
   assert.deepEqual(downloadNotice({ state: "started", name: "Demo-2026-11-22.zip" }, false),
-    { text: "Downloading Demo-2026-11-22.zip", reveal: false, error: false, close: false });
-  assert.equal(downloadNotice({ state: "started", name: "a.zip" }, true).text, "正在下载 a.zip");
+    { text: "Download started · view it in Downloads", open: "Downloads", name: "Demo-2026-11-22.zip" });
+  assert.deepEqual(downloadNotice({ state: "started", name: "a.zip" }, true),
+    { text: "已开始下载 · 在下载管理中查看", open: "下载管理", name: "a.zip" });
+  assert.match(shell, /invoke\("open_downloads"\)/);
 });
 
-test("a saved download offers Show in folder", () => {
-  const view = downloadNotice({ state: "done", name: "a.zip" }, false);
-  assert.equal(view.text, "Saved to Downloads: a.zip");
-  assert.equal(view.reveal, true);
-  assert.equal(view.error, false);
-  assert.equal(downloadNotice({ state: "done", name: "a.zip" }, true).text, "已保存到“下载”文件夹：a.zip");
-});
-
-test("a failed download (401, 500, network) is an error, never silence", () => {
-  for (const ev of [{ state: "failed", name: "a.zip" }, { state: "unknown" }, {}, null]) {
-    const view = downloadNotice(ev, false);
-    assert.equal(view.error, true);
-    assert.equal(view.reveal, false);
-    assert.match(view.text, /^Download failed: /);
+test("the result is the manager's (tray, notification): no card in the page", () => {
+  for (const ev of [{ state: "done", name: "a.zip" }, { state: "failed", name: "a.zip" }, { state: "unknown" }, {}, null]) {
+    assert.equal(downloadNotice(ev, false), null);
   }
-  assert.equal(downloadNotice({ state: "failed" }, true).text, "下载失败：文件");
+  // the webview's own downloads are recorded in the manager
+  assert.match(lib, /DownloadEvent::Requested[\s\S]*?download_tasks::webview_started\(/);
+  assert.match(lib, /DownloadEvent::Finished[\s\S]*?download_tasks::webview_finished\(/);
 });
 
 test("the app routes every window's downloads through its handler", () => {
@@ -63,4 +57,6 @@ test("2.1.7: pages save through the app's Save as dialog", () => {
   assert.match(shell, /if \(ev\.ticket\) \{\s*window\.dispatchEvent\(new CustomEvent\("ark-download-progress"/);
   // Only files of the page's own server, with its cookies.
   assert.match(lib, /fn save_download[\s\S]*?same_origin\(&page, &target\)[\s\S]*?cookies_for_url/);
+  // 2.1.12: the Save as route shows up in the download manager too.
+  assert.match(lib, /fn save_download[\s\S]*?download_tasks::track\([\s\S]*?download_tasks::finish\(/);
 });

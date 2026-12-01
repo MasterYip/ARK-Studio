@@ -20,7 +20,7 @@ import (
 // when they cannot read it.
 func (c *reqCtx) assistantRole(projectID string) (string, error) {
 	perm := "admin" // a server without accounts
-	if c.app.Auth != nil {
+	if c.app.Auth() != nil {
 		if c.actor() == "" {
 			return "", nil
 		}

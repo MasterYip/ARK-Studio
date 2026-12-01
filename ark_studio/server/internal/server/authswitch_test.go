@@ -81,7 +81,7 @@ func jarJSON(t *testing.T, app *App, jar browserJar, method, target string, body
 
 func jarLogin(t *testing.T, app *App, jar browserJar, user string) jarReply {
 	t.Helper()
-	form := url.Values{"csrf": {app.Auth.LoginCSRF()}, "username": {user}, "password": {desktopPassword}, "next": {"/"}}
+	form := url.Values{"csrf": {app.Auth().LoginCSRF()}, "username": {user}, "password": {desktopPassword}, "next": {"/"}}
 	r := jarCall(t, app, jar, "POST", "/login", "application/x-www-form-urlencoded", []byte(form.Encode()), nil)
 	if r.code != 303 {
 		t.Fatalf("login %s: %d %s", user, r.code, r.raw)
@@ -187,7 +187,7 @@ func TestAccountSwitchRevokedAndExpired(t *testing.T) {
 	jarLogin(t, app, jar, "owner")
 	jarLogin(t, app, jar, "ana")
 	// A revoked session (password change, disabled account) cannot be switched to.
-	app.Auth.RevokeUser("owner", "")
+	app.Auth().RevokeUser("owner", "")
 	if r := jarJSON(t, app, jar, "POST", authSwitchPath, map[string]any{"username": "owner"}); r.code != 404 {
 		t.Errorf("switch to revoked: %d %s", r.code, r.raw)
 	}
@@ -195,7 +195,7 @@ func TestAccountSwitchRevokedAndExpired(t *testing.T) {
 		t.Errorf("revoked account still listed: %s", got)
 	}
 	// An expired one neither.
-	token, s := app.Auth.IssueSession("vic", false)
+	token, s := app.Auth().IssueSession("vic", false)
 	jar[auth.AccountsCookieName] = token
 	if got := strings.Join(accountNames(t, app, jar), ","); got != "*ana,vic" {
 		t.Fatalf("remembered vic: %s", got)
@@ -221,7 +221,7 @@ func TestAccountSignOutOneKeepsOther(t *testing.T) {
 	if r.code != 200 || r.body["logged_out"] != true || r.body["user"] != "owner" {
 		t.Fatalf("sign out ana: %d %s", r.code, r.raw)
 	}
-	if s, _ := app.Auth.Authenticate(context.Background(), anaToken); s != nil {
+	if s, _ := app.Auth().Authenticate(context.Background(), anaToken); s != nil {
 		t.Errorf("ana's session survived sign-out")
 	}
 	if u := sessionUser(t, app, jar); u != "owner" {
@@ -233,7 +233,7 @@ func TestAccountSignOutOneKeepsOther(t *testing.T) {
 	// Sign out everyone.
 	jarLogin(t, app, jar, "vic")
 	tokens := []string{jar[auth.CookieName]}
-	tokens = append(tokens, app.Auth.AccountTokens(jar[auth.AccountsCookieName])...)
+	tokens = append(tokens, app.Auth().AccountTokens(jar[auth.AccountsCookieName])...)
 	if len(tokens) != 3 {
 		t.Fatalf("tokens: %d", len(tokens))
 	}
@@ -242,7 +242,7 @@ func TestAccountSignOutOneKeepsOther(t *testing.T) {
 		t.Fatalf("sign out all: %d %s %v", r.code, r.raw, jar)
 	}
 	for _, token := range tokens {
-		if s, _ := app.Auth.Authenticate(context.Background(), token); s != nil {
+		if s, _ := app.Auth().Authenticate(context.Background(), token); s != nil {
 			t.Errorf("%s still signed in", s.Username)
 		}
 	}
@@ -294,7 +294,7 @@ func TestAccountSwitchCap(t *testing.T) {
 	if len(got) != auth.MaxAccounts || got[0] != "*u6" || strings.Contains(strings.Join(got, ","), "owner") {
 		t.Errorf("capped accounts: %v", got)
 	}
-	if s, _ := app.Auth.Authenticate(ctx, first); s != nil {
+	if s, _ := app.Auth().Authenticate(ctx, first); s != nil {
 		t.Errorf("the evicted account stayed signed in")
 	}
 	// Signing in again as a remembered account replaces its old session.

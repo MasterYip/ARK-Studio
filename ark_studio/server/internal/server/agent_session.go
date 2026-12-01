@@ -53,7 +53,7 @@ func (c *reqCtx) resolveAgentSession() (string, string) {
 	if err != nil {
 		return "", ""
 	}
-	if c.app.Auth != nil {
+	if c.app.Auth() != nil {
 		// Only the person who launched the session can speak for it.
 		if actor, _ := c.app.Sessions.Owner(s); actor == "" || actor != c.actor() {
 			return "", ""

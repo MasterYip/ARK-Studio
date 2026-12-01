@@ -50,14 +50,16 @@ type reqCtx struct {
 	user          string
 	resolved      bool
 	project       *project.Project
-	token         *personalToken  // personal arka_ token bound to this request
-	sessLink      *sessionLink    // the ARK session the request comes from (agent_session.go)
-	forcedProject string          // X-ARK-Project or the task session's project
-	mobileSession *mobile.Session // paired device of this request
-	bodyConsumed  bool            // the request body was read (_body_consumed)
-	tabProject    string          // set by switch: the rest of the request follows it
+	token         *personalToken          // personal arka_ token bound to this request
+	sessLink      *sessionLink            // the ARK session the request comes from (agent_session.go)
+	sessBriefs    map[string]sessionBrief // session titles read by this request (agent_labels.go)
+	forcedProject string                  // X-ARK-Project or the task session's project
+	mobileSession *mobile.Session         // paired device of this request
+	bodyConsumed  bool                    // the request body was read (_body_consumed)
+	tabProject    string                  // set by switch: the rest of the request follows it
 	tabProjectSet bool
 	task          *sessions.Session // bound read-only task-agent session
+	localSession  *auth.Session     // the owner session issued to this computer's window (remote_access.go)
 
 	// Set by the write phases of the router (router.go) for the handlers
 	// of the later phases: the JSON body, the write actor and the project.
@@ -159,6 +161,7 @@ func (c *reqCtx) handleError(err error) {
 	var se *store.Error
 	var moved *store.MovedError
 	var merged *store.MergedError
+	var archived *store.ArchivedError
 	var noNote *store.ReviewNoteError
 	var pe *project.Error
 	var oe *org.Error
@@ -177,6 +180,8 @@ func (c *reqCtx) handleError(err error) {
 		c.fail(409, moved.Error(), "UNIT_MOVED")
 	case errors.As(err, &merged): // store/move.go: a merged project is read-only
 		c.fail(409, merged.Error(), "PROJECT_MERGED")
+	case errors.As(err, &archived): // store/archived.go: an archived project is read-only
+		c.fail(409, archived.Error(), store.ArchivedCode)
 	case errors.As(err, &noNote): // store/reviewnote_required.go: an agent handed off without a note
 		c.fail(422, noNote.Message, store.ReviewNoteErrorCode)
 	case errors.As(err, &se):
@@ -427,7 +432,7 @@ func (c *reqCtx) actor() string {
 	if c.user != "" {
 		return c.user
 	}
-	if c.app.Auth != nil {
+	if c.app.Auth() != nil {
 		if c.session != nil {
 			return c.session.Username
 		}

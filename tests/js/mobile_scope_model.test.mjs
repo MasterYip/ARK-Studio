@@ -24,12 +24,17 @@ test("the phone lists equal the server's", () => {
 test("phoneMayCall follows the server's rules", () => {
   for (const [route, method] of [["/api/bootstrap", "GET"], ["/api/units/T-0001", "PATCH"], ["/api/project/overview?x=1", "GET"],
     ["/api/projects", "GET"], ["/api/projects/open", "POST"], ["/api/me", "POST"], ["/api/users/bob/avatar", "GET"],
-    ["/api/mobile/session", "GET"], ["/api/health", "GET"], ["/index.html", "GET"]]) {
+    ["/api/mobile/session", "GET"], ["/api/health", "GET"], ["/index.html", "GET"],
+    // The desktop's work: Needs you, My Board, messages to agents, the Inbox.
+    ["/api/needs/replies", "GET"], ["/api/needs/seen", "POST"], ["/api/me/board?project=p", "GET"],
+    ["/api/agent-messages", "POST"], ["/api/agent-conversations/thread", "GET"], ["/api/reviews/RG-1/decide", "POST"],
+    ["/api/inbox", "GET"], ["/api/inbox/items/7/accept", "POST"], ["/api/worktrees", "GET"]]) {
     assert.equal(phoneMayCall(route, method), true, `${method} ${route}`);
   }
   for (const [route, method] of [["/api/settings/effective", "GET"], ["/api/providers", "GET"], ["/api/personal/agent-tokens", "GET"],
     ["/api/org/users", "GET"], ["/api/projects", "POST"], ["/api/me/password", "POST"],
-    ["/api/open", "POST"], ["/api/users/bob/avatar", "POST"], ["/api/projectsx", "GET"], ["/api/remote/info", "GET"]]) {
+    ["/api/open", "POST"], ["/api/users/bob/avatar", "POST"], ["/api/projectsx", "GET"], ["/api/remote/info", "GET"],
+    ["/api/personal/inbox-tokens", "GET"], ["/api/needsx", "GET"]]) {
     assert.equal(phoneMayCall(route, method), false, `${method} ${route}`);
   }
 });

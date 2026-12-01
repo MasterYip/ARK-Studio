@@ -71,6 +71,13 @@ export function rowTarget(kind, row) {
       channel: resume ? "resume" : "next_turn", resume };
   }
   if (kind === "agent" && row.kind === "external" && String(row.id || "").startsWith("agent:")) {
+    // The server's target for an agent it saw calling ARK (its device, name
+    // or token): the same conversation the Sessions list shows for it.
+    const target = String(row.target || "");
+    const seen = /^(host|token|actor):./.exec(target);
+    if (seen && (seen[1] !== "host" || DEVICE_ID.test(target.slice(5)))) {
+      return { value: target, kind: seen[1], label: String(row.title || row.id) };
+    }
     return { value: `actor:${row.id}`, kind: "actor", label: String(row.title || row.id) };
   }
   if (kind === "host" && DEVICE_ID.test(String(row.deviceId || ""))) {

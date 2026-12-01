@@ -82,11 +82,25 @@ func stem(name string) string {
 // Summary is one list_projects() entry.
 func listEntry(folder string, m *pyjson.Object) *pyjson.Object {
 	name := filepath.Base(folder)
-	return pyjson.NewObject("id", getDefault(m, "id", name), "name", getDefault(m, "name", stem(name)),
+	return withArchived(m, pyjson.NewObject("id", getDefault(m, "id", name), "name", getDefault(m, "name", stem(name)),
 		"description", getDefault(m, "description", ""), "path", folder, "folder", name,
 		"created", m.Value("created"), "updated", m.Value("updated"),
 		"template", getDefault(m, "template", "blank"), "demo", pyjson.Truthy(m.Value("demo")),
-		"accent", getDefault(m, "accent", "#2563eb"))
+		"accent", getDefault(m, "accent", "#2563eb")), false)
+}
+
+// withArchived adds "archived": true (and, with detail, when and by whom)
+// to a summary of an archived project (Go only, store/archived.go); other
+// summaries stay as they were.
+func withArchived(m, out *pyjson.Object, detail bool) *pyjson.Object {
+	if !store.ManifestArchived(m) {
+		return out
+	}
+	out.Set("archived", true)
+	if mark, ok := m.Value("archived").(*pyjson.Object); ok && detail {
+		out.Set("archived_at", mark.Value("at")).Set("archived_by", mark.Value("by"))
+	}
+	return out
 }
 
 // Project is one open project.
@@ -119,10 +133,10 @@ func (p *Project) Summary() (*pyjson.Object, error) {
 	if err != nil {
 		return nil, err
 	}
-	return pyjson.NewObject("id", p.ID(), "name", p.Name(), "description", getDefault(m, "description", ""),
+	return withArchived(m, pyjson.NewObject("id", p.ID(), "name", p.Name(), "description", getDefault(m, "description", ""),
 		"path", p.Path, "folder", filepath.Base(p.Path), "created", m.Value("created"), "updated", m.Value("updated"),
 		"template", getDefault(m, "template", "blank"), "demo", pyjson.Truthy(m.Value("demo")),
-		"accent", getDefault(m, "accent", "#2563eb"), "settings", s), nil
+		"accent", getDefault(m, "accent", "#2563eb"), "settings", s), true), nil
 }
 
 // Manager is ProjectManager (no creation: the Go port opens projects only).

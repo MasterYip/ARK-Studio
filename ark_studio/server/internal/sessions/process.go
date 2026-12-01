@@ -216,20 +216,50 @@ func (m *Manager) readStream(s *Session, name string, f *os.File) {
 // handleLine records one output line and follows what it reports.
 func (m *Manager) handleLine(s *Session, name string, raw []byte) {
 	text := decodeLine(raw)
+	if name == "stdout" && m.isCodexApp(s) {
+		// The app server's JSON-RPC, recorded as Codex exec events (codex_app.go).
+		m.touch(s, len(raw))
+		var lines []string
+		var after func()
+		func() {
+			defer func() { _ = recover() }()
+			lines, after = m.codexAppLine(s, text)
+		}()
+		for _, line := range lines {
+			m.appendEvent(s, name, line, "")
+			func() {
+				defer func() { _ = recover() }()
+				m.observeNativeID(s, line)
+			}()
+		}
+		if after != nil {
+			func() {
+				defer func() { _ = recover() }()
+				after()
+			}()
+		}
+		return
+	}
 	m.appendEvent(s, name, text, "")
 	m.touch(s, len(raw))
 	func() {
 		defer func() { _ = recover() }()
 		m.observeNativeID(s, text)
+		m.observeCodexThread(s, text) // codex_rollout.go
 	}()
 	func() {
 		defer func() { _ = recover() }()
 		m.observeGemini(s, name, text) // gemini.go
 	}()
+	func() {
+		defer func() { _ = recover() }()
+		m.observeAntigravity(s, name, text) // antigravity.go
+	}()
 	if name == "stdout" {
 		func() {
 			defer func() { _ = recover() }()
 			m.observeOutputLine(s, text)
+			m.observeCodexExecStall(s, text) // codex_stall.go
 		}()
 		func() {
 			defer func() { _ = recover() }()
@@ -374,6 +404,28 @@ func (m *Manager) finish(s *Session, code *int) {
 	// one (a new session started in that window would use the rejected
 	// flags again).
 	rejected := (code == nil || *code != 0) && m.stderrRejectsStream(s)
+	if m.isCodexApp(s) {
+		// An app server that never opened its thread: the turn runs with
+		// codex exec (codex_app.go).
+		if retry := m.codexFallback(s); retry != nil {
+			m.appendEvent(s, "stdout", codexLine("type", "item.completed", "item", pyjson.NewObject("type", "error",
+				"message", "The Codex app server did not start; this turn runs with codex exec.")), "")
+			go retry()
+			return
+		}
+		m.mu.Lock()
+		active := activeStatuses[strOr(s.Meta.Value("status"))]
+		m.mu.Unlock()
+		if active {
+			m.appendEvent(s, "stdout", codexLine("type", "session.ended"), "")
+		}
+	} else {
+		// Codex sub-agents of `codex exec` are only in its rollout files (codex_rollout.go).
+		func() {
+			defer func() { _ = recover() }()
+			m.codexSubagentsAfterTurn(s)
+		}()
+	}
 	// The last answer, for "waiting on you" (waiting.go); read before m.mu.
 	lastText := ""
 	if code != nil && *code == 0 {
@@ -384,9 +436,13 @@ func (m *Manager) finish(s *Session, code *int) {
 		m.mu.Unlock()
 		return
 	}
+	s.codexWait, s.codexRetry = nil, nil
 	m.expirePendingLocked(s, "the process ended before a decision")
 	turnWas := strOr(s.Meta.Value("turn_state"))
-	stopped := s.stopRequested || (code != nil && *code == 0)
+	stalled := s.codexStalled // the watchdog ended it (codex_stall.go)
+	s.codexStalled = ""
+	s.Meta.Delete("codex_stall")
+	stopped := (s.stopRequested || (code != nil && *code == 0)) && stalled == ""
 	if stopped {
 		s.Meta.Set("status", "stopped")
 	} else {
@@ -402,16 +458,25 @@ func (m *Manager) finish(s *Session, code *int) {
 	if code != nil && *code != 0 && !s.stopRequested {
 		s.Meta.Set("error", "process exited with code "+pyjson.Str(int64(*code)))
 	}
+	if stalled != "" {
+		s.Meta.Set("error", stalled)
+	}
 	if isStream(s) {
 		s.Meta.Set("turn_state", "")
 	}
 	stderrCount := intOr(objOr(s.Meta.Value("counts")).Value("stderr"), 0)
 	platform := strings.ToLower(strOr(s.Meta.Value("platform")))
-	transcript := platform == "codex" || platform == "gemini"
-	// A Gemini turn says why it failed (gemini.go); that beats the exit code.
+	transcript := platform == "codex" || platform == "gemini" || platform == PlatformAntigravity
+	// A Gemini or Antigravity turn says why it failed (gemini.go,
+	// antigravity.go); that beats the exit code.
 	geminiFailed := ""
 	if platform == "gemini" && !s.stopRequested {
 		if geminiFailed = s.gemini.failure(code); geminiFailed != "" && !stopped {
+			s.Meta.Set("error", geminiFailed)
+		}
+	}
+	if platform == PlatformAntigravity && !s.stopRequested {
+		if geminiFailed = s.antigravity.failure(code); geminiFailed != "" && !stopped {
 			s.Meta.Set("error", geminiFailed)
 		}
 	}
@@ -437,10 +502,16 @@ func (m *Manager) finish(s *Session, code *int) {
 		setTurnEndDoneLocked(s, lastText)
 	}
 	revokeReadTokenLocked(s)
+	// Messages queued during the turn start the next one (queue_drain.go).
+	// After a stalled Codex turn too (D-0067).
+	next := (stopped || stalled != "") && !s.stopRequested && geminiFailed == "" && queuedNextLocked(s)
 	m.saveLocked(s)
 	m.mu.Unlock()
 	m.guardAfterTurn(s)
 	m.notify(s, "finish")
+	if next {
+		go m.runQueuedTurn(s)
+	}
 }
 
 // terminate is SessionManager._terminate.

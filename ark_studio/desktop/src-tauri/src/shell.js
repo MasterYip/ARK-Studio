@@ -63,6 +63,24 @@
       },
       cancelDownload: function (ticket) { return invoke("cancel_download", { ticket: String(ticket || "") }); },
       revealDownload: function (id) { return invoke("show_download", { id: String(id || "") }); },
+      // 2.1.12: the app's download manager (src/download_tasks.rs). Pages
+      // hand downloads over (web/js/download-link.js); the app fetches them
+      // into the download folder, shows them in the tray and the Downloads
+      // window, and they keep running when the page goes away.
+      downloadManager: Object.freeze({
+        start: function (url, opts) {
+          opts = opts || {};
+          return invoke("queue_download", {
+            url: String(url || ""),
+            name: opts.name ? String(opts.name) : null,
+            source: opts.source ? String(opts.source) : null
+          });
+        },
+        saveBytes: function (bytes, name) {
+          return invoke("queue_download_bytes", bytes, { headers: { "x-ark-name": encodeURIComponent(String(name || "")) } });
+        },
+        open: function () { return invoke("open_downloads"); }
+      }),
       window: win,
       openLocal: function (path) { return invoke("open_local_path", { path: String(path || "") }); },
       // PNG bytes (Uint8Array) to the system clipboard, for pages whose
@@ -337,21 +355,24 @@
   }
 
   // Downloads. The app saves what a page downloads (<a download>,
-  // Content-Disposition: attachment, blob: URLs) to the Downloads folder
+  // Content-Disposition: attachment, blob: URLs) to the download folder
   // (src/downloads.rs) and reports each step here through
-  // __ARK_DOWNLOAD_EVENT__({id, state: "started" | "done" | "failed", name}):
-  // one card per download, bottom right; "Show in folder" once it is saved.
-  // The text for an event (pure: tests/js).
+  // __ARK_DOWNLOAD_EVENT__({id, state: "started" | "done" | "failed", name}).
+  // The download manager (tray, Downloads window, "Download complete"
+  // notification) shows the progress and the result; the page only gets a
+  // short "Download started" note with a button to the Downloads window.
+  // The note for an event, or null (pure: tests/js).
   // download-notice:begin
   function downloadNotice(ev, zh) {
-    var name = String((ev && ev.name) || (zh ? "文件" : "file"));
-    var state = ev && ev.state;
-    if (state === "started") return { text: (zh ? "正在下载 " : "Downloading ") + name, reveal: false, error: false, close: false };
-    if (state === "done") return { text: (zh ? "已保存到“下载”文件夹：" : "Saved to Downloads: ") + name, reveal: true, error: false, close: true };
-    return { text: (zh ? "下载失败：" : "Download failed: ") + name, reveal: false, error: true, close: true };
+    if (!ev || ev.state !== "started") return null;
+    return {
+      text: zh ? "已开始下载 · 在下载管理中查看" : "Download started · view it in Downloads",
+      open: zh ? "下载管理" : "Downloads",
+      name: String(ev.name || "")
+    };
   }
   // download-notice:end
-  var DL_TEXT = { zh: { reveal: "在文件夹中显示", close: "关闭" }, en: { reveal: "Show in folder", close: "Close" } };
+  var DL_TEXT = { zh: { close: "关闭" }, en: { close: "Close" } };
   function downloadStyle() {
     if (document.getElementById("ark-download-style")) return;
     var style = document.createElement("style");
@@ -379,6 +400,7 @@
     if (!document.body) return;
     var zh = NOTICE_ZH();
     var view = downloadNotice(ev, zh);
+    if (!view) return;
     var labels = DL_TEXT[zh ? "zh" : "en"];
     downloadStyle();
     var list = document.getElementById("ark-downloads");
@@ -388,43 +410,37 @@
       list.setAttribute(DRAG, "false");
       document.body.appendChild(list);
     }
-    var key = String(ev.id || "");
-    var card = null;
-    for (var i = 0; i < list.children.length; i++) {
-      if (list.children[i].getAttribute("data-id") === key) card = list.children[i];
-    }
+    // One note at a time: a new download replaces it.
+    var card = list.firstChild;
     if (!card) {
       card = document.createElement("div");
-      card.setAttribute("data-id", key);
       list.appendChild(card);
     }
-    card.className = "ark-dl" + (view.error ? " err" : "");
-    card.setAttribute("role", view.error ? "alert" : "status");
+    card.className = "ark-dl";
+    card.setAttribute("role", "status");
     card.textContent = "";
     var text = document.createElement("span");
     text.textContent = view.text;
+    text.title = view.name;
     card.appendChild(text);
-    if (view.reveal) {
-      var reveal = document.createElement("button");
-      reveal.type = "button";
-      reveal.textContent = labels.reveal;
-      reveal.addEventListener("click", function () {
-        invoke("show_download", { id: key }).catch(function () {});
-      });
-      card.appendChild(reveal);
-    }
-    if (view.close) {
-      var x = document.createElement("button");
-      x.type = "button";
-      x.className = "ark-dl-x";
-      x.title = labels.close;
-      x.setAttribute("aria-label", labels.close);
-      x.textContent = "×";
-      x.addEventListener("click", function () { card.remove(); });
-      card.appendChild(x);
-      clearTimeout(card._arkTimer);
-      card._arkTimer = setTimeout(function () { card.remove(); }, view.error ? 20000 : 12000);
-    }
+    var open = document.createElement("button");
+    open.type = "button";
+    open.textContent = view.open;
+    open.addEventListener("click", function () {
+      card.remove();
+      invoke("open_downloads").catch(function () {});
+    });
+    card.appendChild(open);
+    var x = document.createElement("button");
+    x.type = "button";
+    x.className = "ark-dl-x";
+    x.title = labels.close;
+    x.setAttribute("aria-label", labels.close);
+    x.textContent = "×";
+    x.addEventListener("click", function () { card.remove(); });
+    card.appendChild(x);
+    clearTimeout(card._arkTimer);
+    card._arkTimer = setTimeout(function () { card.remove(); }, 6000);
   }
   Object.defineProperty(window, "__ARK_DOWNLOAD_EVENT__", { value: downloadEvent });
 
@@ -698,9 +714,13 @@
       gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
     };
     draw(1);
-    var start = performance.now();
-    draw(8);
-    var ms = performance.now() - start;
+    // The best of three: one slow run (a GPU waking up) is not software.
+    var ms = Infinity;
+    for (var run = 0; run < 3; run++) {
+      var start = performance.now();
+      draw(8);
+      ms = Math.min(ms, performance.now() - start);
+    }
     var lose = gl.getExtension("WEBGL_lose_context");
     if (lose) lose.loseContext();
     return Math.round(ms * 10) / 10;
@@ -724,6 +744,29 @@
     }, 3000);
   }
   glProbe();
+
+  // Linux, main window: frame times of the page for Settings › "Copy
+  // diagnostics" (webkit.rs). Every 20 s while shown, 60 animation frames;
+  // the app keeps the last samples.
+  function frameStats() {
+    if (!CFG.frameStats) return;
+    var sample = function () {
+      if (document.visibilityState === "hidden") return;
+      var gaps = [], last = 0;
+      var tick = function (now) {
+        if (last) gaps.push(now - last);
+        last = now;
+        if (gaps.length < 60) { requestAnimationFrame(tick); return; }
+        gaps.sort(function (a, b) { return a - b; });
+        var at = function (f) { return Math.round(gaps[Math.min(gaps.length - 1, Math.floor(f * gaps.length))] * 10) / 10; };
+        invoke("webview_frames", { p50: at(0.5), p90: at(0.9), max: at(0.999), route: String(location.hash || "").slice(0, 40) }).catch(function () {});
+      };
+      requestAnimationFrame(tick);
+    };
+    setTimeout(sample, 5000);
+    setInterval(sample, 20000);
+  }
+  frameStats();
 
   function ready() {
     reclaimOnce();

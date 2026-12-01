@@ -4,13 +4,15 @@
 // so Home and Board agree; a render never waits for it: the cards fill in
 // when the reply arrives.  People with read access see no actions.
 
-import { h, clear, fmtDate, relativeTime } from "./dom.js";
+import { h, clear, fmtDate, fmtDateTime, relativeTime } from "./dom.js";
 import { t } from "./i18n.js";
 import { icon } from "./icons.js";
 import { api } from "./api.js";
 import { openSetupResources } from "./gpu-note.js";
 import { openContextMenu } from "./context-menu.js";
+import { agentNameEl } from "./components.js";
 import { rowMessageMenuItem } from "./agent-messages.js";
+import { renameDeviceItem, renameSessionItem } from "./rename-dialogs.js";
 import {
   agentRows, hostRows, libraryCounts, deadlineRows, supportSummary, sessionCounts, cardEmpty, sizeParts, daysUntil,
 } from "./support-model.js";
@@ -43,18 +45,40 @@ export function invalidateSupport() {
 
 // Fill `fill(data, loading)` now with what is cached, again when the reply
 // arrives and differs.  (An element a re-render already replaced is filled
-// off the page, which costs nothing.)
-function withSupport(ctx, _el, fill) {
+// off the page, which costs nothing.)  Shown cards fill again when an
+// external agent appears or goes on- or offline ("ark:agents-changed").
+const shownCards = new Set();
+
+function withSupport(ctx, el, fill) {
   const projectId = ctx.S.project?.id || "";
   const cached = supportCached(projectId);
   fill(cached, !cached);
-  const shown = cached ? JSON.stringify(cached) : "";
-  loadSupport(projectId).then((data) => {
-    if (JSON.stringify(data) !== shown) fill(data, false);
+  let shown = cached ? JSON.stringify(cached) : "";
+  const reload = () => loadSupport(projectId).then((data) => {
+    const text = JSON.stringify(data);
+    if (text !== shown) { shown = text; fill(data, false); }
   }).catch(() => {
-    if (!cached) fill(null, false);
+    if (!shown) fill(null, false);
   });
+  reload();
+  pruneCards();
+  if (el) shownCards.add({ el, reload, at: Date.now() });
 }
+
+// Cards no longer on the page (a moment after they were made, to get there).
+function pruneCards() {
+  for (const card of [...shownCards]) {
+    if (!card.el.isConnected && Date.now() - card.at > 5000) shownCards.delete(card);
+  }
+}
+
+function agentsChanged() {
+  invalidateSupport();
+  pruneCards();
+  for (const card of shownCards) if (card.el.isConnected) card.reload();
+}
+
+if (typeof window !== "undefined") window.addEventListener("ark:agents-changed", agentsChanged);
 
 // ------------------------------------------------------------- navigation
 
@@ -72,13 +96,25 @@ function openRuns(ctx) {
 
 // Right-click on an agent or host row: "Message this agent" / "Message
 // agents on this host" (agent-messages.js; only while Settings › Advanced
-// "Experimental: message agents" is on and the row can be messaged).
-function messageMenu(ctx, kind, row) {
+// "Experimental: message agents" is on and the row can be messaged), and
+// for people who may write: "Rename session" on an ARK session and
+// "Rename this device" on a host or on the host a session runs on
+// (rename-dialogs.js).
+function rowMenu(ctx, kind, row) {
   return (event) => {
-    const item = rowMessageMenuItem(ctx, kind, row);
-    if (!item) return;
+    const items = [rowMessageMenuItem(ctx, kind, row)].filter(Boolean);
+    if (row.canWrite) {
+      const renamed = () => agentsChanged();
+      if (kind === "agent" && row.kind === "session") {
+        items.push(renameSessionItem(ctx, { id: row.id, title: row.title, onDone: renamed }));
+      }
+      const hostId = kind === "host" ? row.hostId : row.kind === "session" ? row.hostId : "";
+      items.push(renameDeviceItem(ctx, { hostId, label: kind === "host" ? row.label : row.host, onDone: renamed }));
+    }
+    const shown = items.filter(Boolean);
+    if (!shown.length) return;
     event.preventDefault();
-    openContextMenu({ x: event.clientX, y: event.clientY, items: [item] });
+    openContextMenu({ x: event.clientX, y: event.clientY, items: shown });
   };
 }
 
@@ -142,6 +178,7 @@ function agentDetail(row) {
     if (row.viaToken) parts.push(row.writes ? `${t("support.session_token")} · ${tn("support.writes", row.writes)}` : t("support.session_token"));
   } else if (row.kind === "external") {
     parts.push(t("support.via_token"));
+    if (row.host) parts.push(t("support.on_host", { host: row.host }));
     if (row.writes) parts.push(tn("support.writes", row.writes));
     if (row.likely) parts.push(t("support.likely_session", { title: row.likely.title }));
   } else {
@@ -160,18 +197,32 @@ function agentRow(ctx, row, compact = false) {
   return h(click ? "button" : "div", {
     class: `support-row agent ${compact ? "compact" : ""}`.trim(), type: click ? "button" : undefined,
     dataset: { supportAgent: row.key, state: row.state }, onclick: click || undefined,
-    oncontextmenu: messageMenu(ctx, "agent", row),
+    oncontextmenu: rowMenu(ctx, "agent", row),
     title: row.error || undefined,
   },
     h("span", { class: `support-dot ${row.state}` }),
     h("span", { class: "support-main" },
       h("span", { class: "support-line" },
-        h("span", { class: "support-title" }, row.title),
+        row.kind === "node" ? h("span", { class: "support-title" }, row.title)
+          : h("span", { class: "support-title" }, agentNameEl(null, row.label || row.title, row, {
+            // A session row's full title and id ("Person/Short…" is shown).
+            tip: row.kind === "session" ? [row.label, row.title, row.id].filter((v, i, all) => v && all.indexOf(v) === i).join("\n") : "",
+          })),
         h("span", { class: `support-state ${row.state}` }, stateLabel(row.state))),
       unit?.uid ? h("span", { class: "support-sub support-unit" }, h("b", null, unit.uid), unit.title ? ` ${unit.title}` : "") : null,
       h("span", { class: "support-line meta" },
         h("span", { class: "support-sub" }, agentDetail(row)),
-        row.at && row.kind !== "node" ? h("span", { class: "support-time" }, relativeTime(row.at)) : null)));
+        rowTime(row))));
+}
+
+// When: the last activity; "last online …" for an external agent that is
+// not online now.
+function rowTime(row) {
+  if (!row.at || row.kind === "node") return null;
+  if (row.kind === "external" && !row.online && row.lastSeen) {
+    return h("span", { class: "support-time", title: fmtDateTime(row.lastSeen) }, t("support.last_seen", { when: relativeTime(row.lastSeen) }));
+  }
+  return h("span", { class: "support-time" }, relativeTime(row.at));
 }
 
 function hostDetail(row) {
@@ -195,7 +246,7 @@ function hostRow(ctx, row, compact = false) {
   return h("button", {
     class: `support-row host ${compact ? "compact" : ""}`.trim(), type: "button",
     dataset: { supportHost: row.key, state: row.state }, onclick: click,
-    oncontextmenu: messageMenu(ctx, "host", row),
+    oncontextmenu: rowMenu(ctx, "host", row),
   },
     h("span", { class: `support-dot host ${row.state}` }),
     h("span", { class: "support-main" },
@@ -240,8 +291,9 @@ function more(n, onclick) {
 
 function modelOf(ctx, data) {
   const units = ctx.S.units || [];
-  const agents = agentRows(data, { units, legacy: units.filter((u) => u.type === "agent") });
-  const hosts = hostRows(data, { legacy: units.filter((u) => u.type === "host") });
+  const canWrite = data?.can_write === true;
+  const agents = agentRows(data, { units, legacy: units.filter((u) => u.type === "agent") }).map((row) => ({ ...row, canWrite }));
+  const hosts = hostRows(data, { legacy: units.filter((u) => u.type === "host") }).map((row) => ({ ...row, canWrite }));
   const library = libraryCounts(data, units);
   const due = deadlineRows(data, units.filter((u) => ["task", "milestone", "experiment", "production"].includes(u.type)));
   return { agents, hosts, library, due, summary: supportSummary(agents, hosts, library), canWrite: data?.can_write === true };

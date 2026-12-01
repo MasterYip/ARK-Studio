@@ -355,6 +355,7 @@ func (m *Manager) AgentTranscript(id, agent string, o TranscriptOptions) (*pyjso
 		return nil, serr("sub-agent not found in this session", 404, "")
 	}
 	_ = main
+	codexThread := codexChildThread(platform, call)
 	input := objOr(call.Value("input"))
 	status := "stopped"
 	if call.Value("status") == "running" && activeStatuses[pyjson.Str(payload.Value("status"))] {
@@ -365,11 +366,20 @@ func (m *Manager) AgentTranscript(id, agent string, o TranscriptOptions) (*pyjso
 			status = "running"
 		}
 	}
-	data, _ := m.cachedTranscriptFor(s, TranscriptInput{SessionID: s.ID, Status: status, Platform: platform,
-		PromptAt: call.Value("at")}, "", agent) // the stream starts with the sub-agent's prompt
+	data, found := m.cachedTranscriptFor(s, TranscriptInput{SessionID: s.ID, Status: status, Platform: platform,
+		PromptAt: call.Value("at")}, o.Item, agent) // the stream starts with the sub-agent's prompt
+	if codexThread != "" && len(objects(data.Value("items"))) == 0 {
+		// A Codex sub-agent the log has no items of (`codex exec`; the app
+		// server writes them): its conversation is in its own rollout file.
+		return m.codexAgentTranscript(s, agent, codexThread, call, o)
+	}
+	if o.Item != "" && found == nil {
+		// Not one of the sub-agent's own tools: the session's.
+		return m.TranscriptPage(id, TranscriptOptions{Item: o.Item, Image: o.Image})
+	}
 	out := data.Copy()
 	out.Set("agent", pyjson.NewObject("id", agent, "name", call.Value("name"), "description", input.Value("description"),
 		"subagent_type", input.Value("subagent_type"), "model", input.Value("model"), "status", call.Value("status"),
 		"task", call.Value("task"), "output", lastChars(strOr(call.Value("output")), 4000)))
-	return shapeTranscript(out, nil, TranscriptOptions{Tail: o.Tail, Known: o.Known}), nil
+	return shapeTranscript(out, found, o), nil // o.Item: one tool of the sub-agent with its whole output
 }

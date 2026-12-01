@@ -151,6 +151,10 @@ func init() {
 		exact(sessionStartPath, (*reqCtx).sessionStartGet),
 		// Go only (media_thumb.go: list thumbnails of images and videos).
 		match(reMediaThumb, func(c *reqCtx, m []string) error { return c.mediaThumb(m[1]) }),
+		// Go only (media_preview.go: the interactive preview of an HTML attachment).
+		match(reMediaPreviewToken, func(c *reqCtx, m []string) error { return c.mediaPreviewToken(m[1]) }),
+		// Go only (projectmedia.go: images of the project, not of a unit).
+		match(reProjectMediaRaw, func(c *reqCtx, m []string) error { return c.projectMediaRaw(m[1]) }),
 		// Go only (routes_invites.go: project invite links).
 		match(reProjectInvites, (*reqCtx).projectInvitesGet),
 		exact(inviteSettingsPath, (*reqCtx).inviteSettingsGet),
@@ -158,6 +162,8 @@ func init() {
 		exact(projectStoragePath, (*reqCtx).projectStorageGet),
 		// Go only (session_isolation.go: Linux accounts of agent sessions).
 		exact(sessionIsolationPath, (*reqCtx).sessionIsolationGet),
+		exact(terminalSettingsPath, (*reqCtx).terminalSettingsGet), // terminal_settings.go
+		exact(terminalAccountPath, (*reqCtx).terminalAccountGet),   // terminal_account.go
 		sub(func(c *reqCtx, _ string) (bool, error) {
 			ok, err := c.apiGetViews()
 			return ok || err != nil, err
@@ -205,6 +211,7 @@ func init() {
 		when(reviewsGetPath, (*reqCtx).reviewsGet),
 		// Go only (mobile_tunnel.go; ids in GoOnlyRoutes).
 		exact(mobileTunnelPath, (*reqCtx).mobileTunnelGet),
+		exact(remoteAccessPath, (*reqCtx).remoteAccessGet), // remote_access.go
 		exact(mobilePendingPath, (*reqCtx).mobilePendingGet),
 		exact("/api/remote/info", (*reqCtx).remoteInfo, PortedRoute{"exact:/api/remote/info", "GET,HEAD"}),
 		when(isMobileGetPath, func(c *reqCtx, path string) error { _, err := c.mobileGet(path); return err },
@@ -222,6 +229,9 @@ func init() {
 		exact("/api/activity", (*reqCtx).getActivity, PortedRoute{"exact:/api/activity", "GET,HEAD"}),
 		// Go only (routes_agentwatch.go; ids in GoOnlyRoutes).
 		exact(humanMessagesPath, (*reqCtx).humanMessages),
+		// Go only (routes_agentconv.go: conversations with agents, Sessions sidebar).
+		exact(conversationsPath, (*reqCtx).conversationsGet),
+		exact(conversationThreadPath, (*reqCtx).conversationThreadGet),
 		// Go only (routes_agentrules.go, T-0053).
 		exact(agentRulesPath, (*reqCtx).agentRules),
 		// Go only (routes_taskspace.go: this device's task space and paths).
@@ -230,6 +240,10 @@ func init() {
 		exact(setupStatusPath, (*reqCtx).setupStatusGet),
 		// Go only (routes_serversettings.go: Settings › Server, read-only).
 		exact(serverSettingsPath, (*reqCtx).serverSettingsGet),
+		// Go only (routes_modelaccounts.go: model accounts, D-0064).
+		exact(modelAccountsPath, (*reqCtx).modelAccountsGet),
+		exact(projectModelAccountsPath, (*reqCtx).projectModelAccountsGet),
+		match(reModelAccountSocket, (*reqCtx).modelAccountLoginSocket),
 		// Go only (routes_prompts.go: the Home prompt library).
 		exact(promptsPath, (*reqCtx).prompts),
 		sub((*reqCtx).providersGet,
@@ -284,15 +298,27 @@ func init() {
 		// Go only (routes_storage.go).
 		exact(projectStoragePath, (*reqCtx).projectStoragePost),
 		exact(sessionIsolationPath, (*reqCtx).sessionIsolationPost),
+		exact(terminalSettingsPath, (*reqCtx).terminalSettingsPost), // terminal_settings.go
+		exact(terminalAccountPath, (*reqCtx).terminalAccountPost),   // terminal_account.go
+		// Go only (routes_modelaccounts.go: model accounts, D-0064).
+		exact(modelAccountsPath, (*reqCtx).modelAccountsCreate),
+		exact(modelAccountsSettingsPath, (*reqCtx).modelAccountsSettingsPost),
+		match(reModelAccountLogin, (*reqCtx).modelAccountLoginPost),
+		match(reModelAccount, (*reqCtx).modelAccountPost),
+		exact(projectModelAccountsPath, (*reqCtx).projectModelAccountsPost),
 		// Go only (routes_schedules.go).
 		exact(schedulesPath, func(c *reqCtx) error { return c.schedulesPost(c.body) }),
 		exact(branchRenamePath, func(c *reqCtx) error { return c.branchRenamePost(c.body) }),
 		exact(projectRevealPath, (*reqCtx).projectReveal),
+		// Go only (routes_projectarchive.go).
+		exact(projectArchivePath, func(c *reqCtx) error { return c.projectArchive(true) }),
+		exact(projectUnarchivePath, func(c *reqCtx) error { return c.projectArchive(false) }),
 		sub(func(c *reqCtx, path string) (bool, error) { return c.orgPost(path, c.body) }, orgPorted...),
 		sub(func(c *reqCtx, path string) (bool, error) { return c.personalSettingsPost(path, c.body) }),
 		// Go only (mobile_tunnel.go): claims through the tunnel wait for the computer.
 		sub((*reqCtx).tunnelClaim),
 		exact(mobileTunnelPath, func(c *reqCtx) error { return c.mobileTunnelPost(c.body) }),
+		exact(remoteAccessPath, func(c *reqCtx) error { return c.remoteAccessPost(c.body) }), // remote_access.go
 		match(reMobilePendingConfirm, func(c *reqCtx, m []string) error { return c.mobilePendingConfirm(m[1], c.body) }),
 		sub(func(c *reqCtx, path string) (bool, error) { return c.mobilePost(path, c.body) }, mobilePorted...),
 		// Go only (routes_mobile.go: what one of the person's devices may do).
@@ -305,6 +331,8 @@ func init() {
 			PortedRoute{"exact:/api/worktrees/remove", "POST"}),
 		// Go only (session_notices.go; ids in GoOnlyRoutes).
 		exact(sessionNoticesPath, (*reqCtx).postSessionNotices),
+		// Go only (projectmedia.go; ids in GoOnlyRoutes).
+		exact(projectMediaUploadPath, func(c *reqCtx) error { return c.projectMediaUpload(c.body, c.writer) }),
 		sub(func(c *reqCtx, path string) (bool, error) { return c.sessionsPost(path, c.body, c.writer) }),
 		sub(func(c *reqCtx, path string) (bool, error) { return c.sessionContextsPost(path, c.body) }),
 		prefix("/api/agent/v1/", func(c *reqCtx, path string) error {

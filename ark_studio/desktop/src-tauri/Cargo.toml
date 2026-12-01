@@ -1,6 +1,6 @@
 [package]
 name = "ark-studio"
-version = "2.1.11"
+version = "2.1.12"
 description = "ARK Studio desktop shell: tray, settings, saved servers and the bundled ark-server sidecar"
 authors = ["Raymon Yip"]
 license = "AGPL-3.0-only"
@@ -42,6 +42,9 @@ rustls = { version = "0.23", default-features = false, features = ["ring"] }
 hyper-util = { version = "0.1", default-features = false, features = ["client-proxy", "client-proxy-system"] }
 http = "1"
 futures-util = { version = "0.3", default-features = false }
+# The download manager (download_manager.rs): a running download's stop
+# switch wakes it while it waits for the network (tokio is already in the tree).
+tokio = { version = "1", features = ["sync"] }
 # Image copy bridge for ARK pages (copy_image_png): writes RGBA images to the
 # system clipboard (Windows, macOS, X11/Wayland).
 arboard = "3"
@@ -56,6 +59,9 @@ libc = "0.2"
 # version wry already uses).
 [target.'cfg(target_os = "linux")'.dependencies]
 webkit2gtk = { version = "2.0", features = ["v2_32"] }
+# "Download complete" with a click that shows the file (D-Bus notification
+# actions; the notification plugin already uses this crate).
+notify-rust = "4"
 
 [profile.release]
 codegen-units = 1

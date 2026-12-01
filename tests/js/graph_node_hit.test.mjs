@@ -30,6 +30,7 @@ async function load() {
     "./export-menu.js": ["exportBundleMenuItem"],
     "./node-history.js": ["historyMenuItem"],
     "./locate-map.js": ["locateInMapItem", "isLocateShortcut", "locateShortcut", "locateUnit"],
+    "./topic-menu.js": ["openTopicMenuItem"],
     "./locate-map-model.js": ["locateCamera"],
     "./presence-ui.js": ["attachPresenceOverlay", "createPresenceChip"],
     "./selection-model.js": ["siblingGroup", "groupDefaults"],

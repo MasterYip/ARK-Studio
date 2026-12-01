@@ -14,7 +14,7 @@ import { emptyFilters, normalizeFilters, toggleTypeFilter, toggleStatusFilter, t
 import {
   importSources, pickImportSource, isArkSource, importGraphParams, importRequest, markImported,
 } from "./import-ark-model.js";
-import { placeFloating } from "./inspector.js";
+import { placeFloating } from "./floating-position.js";
 import { applyRailGroup } from "./filter-group-model.js";
 
 const SOURCE_KEY = "ark.importSource";
@@ -199,17 +199,22 @@ export async function openSourceCard(ctx, project, node, point = null) {
   sourceCard = card;
   (document.getElementById("overlay-root") || document.body).appendChild(card);
   placeFloating(card, point);
+  // The card closes when it loses focus: any press outside it (the graph
+  // background, a node, which also starts a drag, another pane, a toolbar),
+  // Esc, or the window losing focus.  A click on a source node opens that
+  // node's card again (onSelect on release).
   const onDown = (event) => {
-    // A press on the source graph may pick another node (onSelect replaces the card).
-    if (!sourceCard || sourceCard.contains(event.target) || event.target.closest?.(".import-ark-pane .graph-host")) return;
-    closeSourceCard();
+    if (sourceCard && !sourceCard.contains(event.target)) closeSourceCard();
   };
   const onKey = (event) => { if (event.key === "Escape" && sourceCard) { event.stopPropagation(); closeSourceCard(); } };
+  const onBlur = () => closeSourceCard();
   document.addEventListener("pointerdown", onDown, true);
   document.addEventListener("keydown", onKey, true);
+  window.addEventListener("blur", onBlur);
   sourceCardCleanup = () => {
     document.removeEventListener("pointerdown", onDown, true);
     document.removeEventListener("keydown", onKey, true);
+    window.removeEventListener("blur", onBlur);
   };
   let data;
   try { data = await api.importArkUnit(project, node.uid); } catch (err) {

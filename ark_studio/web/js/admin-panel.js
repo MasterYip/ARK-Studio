@@ -20,6 +20,7 @@ export function renderAdminPanel(ctx) {
   const teamsHost = h("div", { class: "stack" });
   const grantsHost = h("div", { class: "stack" });
   const isolationHost = h("div", { class: "stack" });
+  const terminalHost = h("div", { class: "stack" });
   const projectSelect = h("select", { class: "select" });
 
   const row = (...children) => h("div", {
@@ -337,15 +338,78 @@ export function renderAdminPanel(ctx) {
       ...members.map(memberRow)));
   }
 
+  // Terminals (terminal_settings.go): off until an admin turns them on;
+  // the Linux account for members without their own.
+  function renderTerminal(data) {
+    clear(terminalHost);
+    if (!data) return;
+    const toggle = h("input", {
+      type: "checkbox", checked: Boolean(data.enabled), "data-terminal-enabled": "",
+      onchange: () => run(() => api.saveTerminalSettings({ enabled: toggle.checked })),
+    });
+    const account = h("input", {
+      class: "input", type: "text", value: data.account || "", spellcheck: false, autocomplete: "off",
+      placeholder: t("admin.terminal.account_placeholder"), "aria-label": t("admin.terminal.account"),
+      style: { width: "220px" }, "data-terminal-account": "",
+    });
+    const accountRow = data.accounts_supported ? [
+      row(h("span", null, t("admin.terminal.account")), account, h("button", {
+        class: "ghost-btn", type: "button",
+        onclick: () => run(() => api.saveTerminalSettings({ account: account.value.trim() })),
+      }, t("admin.terminal.save"))),
+      h("p", { class: "settings-lead" }, t("admin.terminal.account_hint")),
+    ] : [];
+    terminalHost.append(h("section", { class: "panel settings-panel", "data-admin-terminal": "" },
+      h("div", { class: "panel-head" }, h("h3", null, t("admin.terminal.title"))),
+      h("label", { class: "row tight" }, toggle, h("span", null, t("admin.terminal.enable"))),
+      h("p", { class: "settings-lead" }, t("admin.terminal.enable_hint")),
+      data.server_is_root ? h("div", { class: "settings-note" }, icon("alert", "sm"),
+        h("div", null, t("admin.terminal.root_warning"))) : null,
+      !data.server_is_root && data.server_can_sudo ? h("div", { class: "settings-note" }, icon("alert", "sm"),
+        h("div", null, t("admin.terminal.sudo_warning"))) : null,
+      ...accountRow,
+      ...terminalLinks(data.links || [])));
+  }
+
+  // Members' own Linux accounts (terminal_account.go): a name another
+  // member already uses waits here for an approval.
+  function terminalLinks(links) {
+    if (!links.length) return [];
+    const decide = (link, approve) => run(() => api.saveTerminalSettings({
+      link: { username: link.username, account: link.account, approve },
+    }));
+    return [
+      h("h4", null, t("admin.terminal.links")),
+      h("p", { class: "settings-lead" }, t("admin.terminal.links_hint")),
+      ...links.map((link) => row(
+        h("b", null, userLabel(link.username)),
+        h("code", null, link.account),
+        link.status === "pending"
+          ? pill(t("admin.terminal.link_pending", { names: (link.claimed_by || []).map(userLabel).join(", ") }), "warn")
+          : pill(t("admin.terminal.link_linked"), "ok"),
+        h("span", { class: "spacer" }),
+        link.status === "pending" ? h("button", {
+          class: "ghost-btn", type: "button", "data-terminal-approve": link.username,
+          onclick: () => decide(link, true),
+        }, t("admin.terminal.link_approve")) : null,
+        h("button", {
+          class: "ghost-btn", type: "button", "data-terminal-remove": link.username,
+          onclick: () => decide(link, false),
+        }, t(link.status === "pending" ? "admin.terminal.link_reject" : "admin.terminal.link_remove")))),
+    ];
+  }
+
   async function loadAll() {
     status.textContent = t("admin.loading");
     try {
-      const [overview, usersData, teamsData, environment, isolation] = await Promise.all([
+      const [overview, usersData, teamsData, environment, isolation, terminal] = await Promise.all([
         api.orgOverview(), api.orgUsers(), api.orgTeams(),
         api.personalEnvironment().catch(() => null),
         api.sessionIsolation().catch(() => null),
+        api.terminalSettings().catch(() => null),
       ]);
       renderIsolation(isolation?.isolation || null);
+      renderTerminal(terminal?.terminal || null);
       state.org = overview;
       state.users = usersData.users || [];
       upsertUsers(state.users);
@@ -378,7 +442,7 @@ export function renderAdminPanel(ctx) {
       h("p", { class: "settings-lead" }, t("admin.hint")),
       h("div", { class: "settings-note" }, icon("shield", "sm"),
         h("div", null, t("admin.guard_hint")))),
-    errorNote, isolationHost, nav, usersHost, teamsHost, grantsHost);
+    errorNote, isolationHost, terminalHost, nav, usersHost, teamsHost, grantsHost);
   selectSection("users");
   loadAll();
   return root;

@@ -36,7 +36,7 @@ func (a *App) IssuedToken(r *http.Request, token string) bool {
 		if a.Org == nil || !strings.HasPrefix(r.URL.Path, inboxPushPrefix) {
 			return false
 		}
-		_, ok, err := a.Org.AuthenticateInboxToken(r.Context(), token, a.Auth != nil)
+		_, ok, err := a.Org.AuthenticateInboxToken(r.Context(), token, a.Auth() != nil)
 		return err == nil && ok
 	}
 	if !strings.HasPrefix(token, "arka_") || a.Org == nil {

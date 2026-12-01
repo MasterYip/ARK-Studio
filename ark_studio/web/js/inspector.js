@@ -5,7 +5,7 @@ import { icon } from "./icons.js";
 import { createImageViewer, openImageLightbox } from "./image-viewer.js";
 import { attachImageContextMenu } from "./image-copy.js";
 import { api, mediaUrl } from "./api.js";
-import { confirmDialog, openLinkModal, openDispatchModal, openModal, toast, actorLabel, canRunWithAgent } from "./components.js";
+import { confirmDialog, openLinkModal, openDispatchModal, openModal, toast, actorLabel, agentNameEl, canRunWithAgent } from "./components.js";
 import { mediaSource, mediaPreviewable } from "./editor-media.js";
 import { draftFromUnit, mediaKinds } from "./node-model.js";
 import { assigneePicker, assigneeLabel } from "./assignee.js";
@@ -17,7 +17,11 @@ import { openNodeHistory } from "./node-history.js";
 import { openContextMenu } from "./context-menu.js";
 import { unitMenuItems } from "./unit-menu.js";
 import { openAddToTopic, topicSettings } from "./topic-actions.js";
-import { floatingPosition } from "./floating-position.js";
+import { placeFloating } from "./floating-position.js";
+import { collectLiveMedia, reuseMedia } from "./media-keep.js";
+// Re-exported for callers that already import it from here; modules that
+// inspector.js depends on import it from floating-position.js (no cycle).
+export { placeFloating };
 import { INSPECTOR_WIDTH_KEY, clampInspectorWidth, dragInspectorWidth } from "./inspector-width.js";
 import {
   UNIT_SAVED_EVENT, UNIT_RESTORE_CHECK_EVENT, saveUnitDraft, compressImage, fileToBase64, openMediaExternal,
@@ -275,16 +279,6 @@ export function showInspectorPlaceholder(ctx) {
   root.appendChild(drawer);
 }
 
-export function placeFloating(drawer, anchor, { topbar = null } = {}) {
-  topbar ??= parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--topbar")) || 50;
-  const rect = drawer.getBoundingClientRect();
-  const width = rect.width || 430;
-  const height = Math.min(rect.height || 380, window.innerHeight - topbar - 24);
-  const { x, y } = floatingPosition(anchor, width, height, window.innerWidth, window.innerHeight, topbar);
-  drawer.style.left = `${x}px`;
-  drawer.style.top = `${y}px`;
-}
-
 export function createInspectorPreview(ctx, unit, anchor, onClose) {
   return renderInspector(ctx, unit, { docked: false, anchor, readOnly: true, preview: true, onClose });
 }
@@ -294,6 +288,8 @@ function renderInspector(ctx, unit, {
   preview = false, onClose = null, layer = null,
 } = {}) {
   const root = layer || (docked && !mobileSheet ? dockRoot() : overlayRoot());
+  // Players of this node's open panel move into the rebuilt one (media-keep.js).
+  const keptMedia = preview ? new Map() : collectLiveMedia(drawerRoots(), unit.id);
   if (!preview) {
     for (const item of drawerRoots()) item.querySelectorAll(".drawer, .drawer-backdrop, .modal-backdrop").forEach((el) => el.remove());
   }
@@ -481,7 +477,7 @@ function renderInspector(ctx, unit, {
       const isVideo = !isImg && (item.kind === "video" || /\.(mp4|webm|mov|m4v|ogv)(\?|#|$)/i.test(String(item.url || "")));
       const still = isImg ? h("img", { src: mediaUrl(item), alt: item.caption || "" })
         : isVideo ? h("span", { class: "thumb-video" },
-          h("video", { src: `${mediaUrl(item)}#t=0.1`, muted: true, playsinline: true, preload: "metadata" }),
+          reuseMedia(keptMedia, h("video", { src: `${mediaUrl(item)}#t=0.1`, muted: true, playsinline: true, preload: "metadata" })),
           h("span", { class: "thumb-play", "aria-hidden": "true" }, icon("play", "sm")))
         : icon("file", "sm");
       const thumb = h("div", { class: "thumb", onclick: (event) => activateMedia(item, event) }, still);
@@ -664,7 +660,8 @@ function renderInspector(ctx, unit, {
     act.appendChild(h("div", { class: "row" },
       h("span", { class: "at", title: fmtDateTime(item.at) }, relativeTime(item.at)),
       h("span", { class: "act", title: item.action },
-        h("b", { style: { color: "var(--sub)", fontWeight: "600" } }, actorLabel(item.actor)), " ",
+        h("b", { style: { color: "var(--sub)", fontWeight: "600" } },
+          item.actor_label ? agentNameEl(ctx, actorLabel(item.actor, item.actor_label), item) : actorLabel(item.actor)), " ",
         logLabel(item.action), item.detail?.title ? ` · ${item.detail.title}` : "")));
   }
   if (!act.children.length) act.appendChild(h("div", { class: "muted", style: { fontSize: "10.5px" } }, t("inspector.no_activity")));
@@ -713,6 +710,7 @@ function renderInspector(ctx, unit, {
   const drawer = h("aside", {
     class: `drawer ${docked ? "docked" : "floating"} ${mobileSheet ? "mobile-sheet" : ""} ${preview ? "unit-ref-preview" : ""} ${layer ? "graph-popover" : ""}`.trim(),
     role: layer ? "dialog" : "complementary", "aria-label": t("inspector.details"),
+    dataset: preview ? undefined : { unitId: String(unit.id) },
   });
   drawer.appendChild(inspectorResizer(ctx));
   if (!docked) {
@@ -872,7 +870,7 @@ function renderInspector(ctx, unit, {
         unit.source_ref ? h("div", { class: "mono" }, unit.source_ref) : null,
         h("div", { class: "muted" }, `${t("inspector.origin")}: ${originLabel(unit.origin)} · ${t("common.created")} ${fmtDate(unit.created_at)}`))) : null,
     crossProjectSection(unit) ? readSection(t("cross_project.title"), crossProjectSection(unit)) : null,
-    unit.body ? readSection(t("inspector.body"), h("div", { class: "read-body" }, inspectorRichBody(unit))) : null,
+    unit.body && readOnly ? readSection(t("inspector.body"), h("div", { class: "read-body" }, inspectorRichBody(unit, keptMedia))) : null,
     readOnly ? comments : null,
     markersFor({ tags }).length ? readSection(t("inspector.markers"),
       h("div", { class: "marker-editor read-markers" }, markerChips(false))) : null,
@@ -908,7 +906,7 @@ function renderInspector(ctx, unit, {
     crossProjectSection(unit) ? h("div", { class: "provenance" }, h("b", null, t("cross_project.title")), crossProjectSection(unit)) : null,
     unit.body ? h("details", { class: "report-preview", open: ["artifact", "note"].includes(unit.type) ? true : undefined },
       h("summary", null, t("inspector.rendered_report")),
-      inspectorRichBody(unit)) : null,
+      inspectorRichBody(unit, keptMedia)) : null,
     field(t("inspector.body"), body, t("inspector.body_hint")),
     readOnly ? null : reviewPanel(ctx, unit),
     readOnly ? null : comments,
@@ -972,6 +970,7 @@ function renderInspector(ctx, unit, {
     });
   }
   root.append(drawer);
+  keptMedia.clear(); // later media list repaints build their own thumbnails
   if (!preview) liveInspector = { ctx, projectId: ctx.S.project?.id, unitId: unit.id, isDirty: () => dirty || saving || Boolean(saveTimer) };
   if (!docked && !mobileSheet) placeFloating(drawer, anchor, layer ? { topbar: 0 } : {});
   if (layer) lockEscape(true);
@@ -992,9 +991,11 @@ function renderInspector(ctx, unit, {
   }
 }
 
-function inspectorRichBody(unit) {
+function inspectorRichBody(unit, keptMedia = null) {
   const content = richText(unit.body, { mediaKinds: mediaKinds(unit.media) });
-  for (const media of content.querySelectorAll("img.rich-img, video.rich-video, audio.rich-audio")) {
+  for (const fresh of content.querySelectorAll("img.rich-img, video.rich-video, audio.rich-audio")) {
+    // A player of the previous render with the same address keeps playing.
+    const media = fresh.tagName === "IMG" ? fresh : reuseMedia(keptMedia, fresh);
     const label = media.alt || media.title || unit.title;
     const image = media.tagName === "IMG";
     const wrap = h("span", { class: `inspector-body-media kind-${media.tagName.toLowerCase()}` });
@@ -1044,7 +1045,7 @@ function inspectorRichBody(unit) {
       class: image ? "inspector-media-image" : "icon-btn inspector-media-expand", type: "button",
       title, "aria-label": `${title}: ${label}`, onclick: open,
     }, image ? null : icon("maximize", "sm"));
-    media.replaceWith(wrap);
+    fresh.replaceWith(wrap);
     if (image) {
       trigger.appendChild(media);
       wrap.appendChild(trigger);
