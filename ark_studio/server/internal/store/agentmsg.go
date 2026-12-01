@@ -322,7 +322,12 @@ func (s *Store) ReplyMessage(ctx context.Context, id int64, body, by string) (*p
 			return storeErr("this message thread is full")
 		}
 		now := clock.UTCNow()
-		items = append(items, pyjson.NewObject("by", by, "body", text, "at", now))
+		// The reply keeps who wrote it (session, agent session, token,
+		// device), as agent activity does: the reply is shown with the
+		// agent's session name (server/agent_labels.go).
+		entry := pyjson.NewObject("by", by, "body", text, "at", now)
+		SetWriter(entry, ActivityWriter(ctx, by))
+		items = append(items, entry)
 		if _, err := w.q.ExecContext(ctx, "UPDATE agent_messages SET status='answered', answered_at=?, "+
 			"read_at=COALESCE(read_at, ?), thread_json=? WHERE id=?", now, now, string(pyjson.Dumps(items)), id); err != nil {
 			return err

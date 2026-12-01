@@ -67,10 +67,10 @@ public final class NotifyOpenActivity extends Activity {
             try {
                 JSONObject result = Accounts.client(current).withTimeouts(8000, 15000).post("/api/mobile/session/project",
                         new JSONObject().put("project_id", project)
-                                .put("permission", current.isReadOnly() ? "read_only" : "full"));
+                                .put("permission", current.permission));
                 Accounts.update(this, current.withProject(result.optString("project_id", project),
                         result.optString("project", current.projectName),
-                        result.optString("permission", current.permission)));
+                        result.optString("permission", current.permission), result.optString("access", "")));
             } catch (ApiException failed) {
                 error = failed.isUnreachable() ? getString(R.string.state_offline) : failed.getMessage();
             } catch (Exception failed) {

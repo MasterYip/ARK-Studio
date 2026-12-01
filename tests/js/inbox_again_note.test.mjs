@@ -43,7 +43,7 @@ test("the note box keeps a draft, submits with Ctrl+Enter and sends the note", (
   assert.match(src, /keepDraft\(area, againDraftKey\(item\), "inbox"\);/);
   assert.match(src, /if \(isSubmitKey\(event\)\) \{ event\.preventDefault\(\); event\.stopPropagation\(\); submit\(\); \}/);
   assert.match(src, /event\.key === "Escape"\) \{ event\.preventDefault\(\); event\.stopPropagation\(\); cancel\(\); \}/);
-  assert.match(src, /await api\.inboxItem\(item\.id, "triage", againBody\(area\.value\)\);\s+dropDraft\(area\);/);
+  assert.match(src, /= await api\.inboxItem\(item\.id, "triage", againBody\(area\.value\)\);\s+if \(res\?\.running\) toast\(t\("inbox\.again_running"\)\);\s+dropDraft\(area\);/);
   assert.match(src, /t\("action\.cancel"\)\),\s+go\)/);
   // Earlier notes are shown on the card.
   assert.match(src, /proposalBox\(item\),\s+guidanceList\(item\),/);

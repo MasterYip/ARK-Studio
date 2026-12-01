@@ -116,3 +116,50 @@ test("the session field in the accept form", () => {
   assert.deepEqual(M.acceptBody(item, { ...d, session: "new", provider: "codex" }), { session: "new", provider: "codex" });
   assert.deepEqual(M.acceptBody(item, { ...d, session: "" }), { session: "" });
 });
+
+test("badge: coloured while unread, grey once read but still open, hidden when nothing is open", () => {
+  assert.deepEqual(M.badgeState(3, 5), { state: "new", n: 3, text: "3" });
+  assert.deepEqual(M.badgeState(0, 5), { state: "seen", n: 5, text: "5" });
+  assert.deepEqual(M.badgeState(0, 0), { state: "", n: 0, text: "" });
+  assert.equal(M.badgeState(0, 120).text, "99+");
+});
+
+test("read state of one item", () => {
+  assert.equal(M.readState({ status: "pending", seen: false }), "new");
+  assert.equal(M.readState({ status: "proposed", seen: true }), "seen");
+  assert.equal(M.readState({ status: "filed", seen: false }), "");
+  assert.equal(M.readState({ status: "rejected", seen: true }), "");
+});
+
+test("a suggestion says why it is not the Assistant's answer", () => {
+  assert.equal(M.issueText(null), null);
+  assert.equal(M.issueText({ by: "assistant" }), null);
+  assert.equal(M.issueText({ issue: { code: "spaceship" } }), null);
+  assert.deepEqual(M.issueText({ by: "assistant", issue: { code: "model_error", detail: "timed out", kept: true } }),
+    { key: "inbox.issue.model_error", vars: { detail: "timed out" }, kept: true });
+  assert.deepEqual(M.issueText({ by: "heuristic", issue: { code: "no_model" } }),
+    { key: "inbox.issue.no_model", vars: { detail: "" }, kept: false });
+  assert.equal(M.issueText({ issue: { code: "line_missing", detail: "RUA" } }).vars.detail, "RUA");
+  assert.equal(M.reasonKey({ reason_code: "note" }), "inbox.reason.note");
+  assert.equal(M.reasonKey({ reason: "free text" }), "");
+});
+
+test("kept, partial and new-line suggestions are never automatic", () => {
+  const on = { auto_apply: true, threshold: 0.5 };
+  assert.equal(M.autoOutcome({ confidence: 0.9, by: "assistant", new_line: true }, on), "manual");
+  assert.equal(M.autoOutcome({ confidence: 0.9, by: "assistant", issue: { code: "model_error" } }, on), "manual");
+  assert.equal(M.autoOutcome({ confidence: 0.9, by: "heuristic", issue: { code: "no_model" } }, on), "rule");
+});
+
+test("every issue and reason key has a text in both languages", async () => {
+  const { ZH } = await import("../../ark_studio/web/js/i18n-zh.js");
+  const { EN } = await import("../../ark_studio/web/js/i18n-en.js");
+  const keys = ["no_model", "model_error", "no_answer", "rejected", "line_missing", "parent_missing", "kept"].map((c) => `inbox.issue.${c}`)
+    .concat(["words", "only", "note"].map((c) => `inbox.reason.${c}`), ["inbox.new_line", "inbox.marker.manual", "inbox.again_running"]);
+  for (const k of keys) {
+    assert.ok(ZH[k], `zh ${k}`);
+    assert.ok(EN[k], `en ${k}`);
+  }
+  assert.match(ZH["inbox.issue.line_missing"], /\{detail\}/);
+  assert.match(EN["inbox.issue.model_error"], /\{detail\}/);
+});

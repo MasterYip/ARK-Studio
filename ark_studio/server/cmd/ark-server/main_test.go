@@ -9,6 +9,5 @@ import (
 
 // TestMain keeps PATH to the tools the tests run (see testpath).
 func TestMain(m *testing.M) {
-	testpath.Use()
-	os.Exit(m.Run())
+	os.Exit(testpath.Run(m.Run))
 }

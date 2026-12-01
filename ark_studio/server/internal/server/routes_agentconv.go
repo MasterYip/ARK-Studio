@@ -56,6 +56,12 @@ func (c *reqCtx) conversationsGet() error {
 		return err
 	}
 	list = mergeSeenConversations(list, seen)
+	for _, x := range list { // the last reply's agent by its session (agent_labels.go)
+		if conv, _ := x.(*pyjson.Object); conv != nil {
+			last, _ := conv.Value("last").(*pyjson.Object)
+			c.labelWriterRow(p.ID(), last, "by", "by_label")
+		}
+	}
 	c.ok(pyjson.NewObject("conversations", list, "total", int64(len(list))))
 	return nil
 }
@@ -93,6 +99,12 @@ func (c *reqCtx) conversationThreadGet() error {
 		}
 	}
 	page.Set("target", target)
+	items, _ := page.Value("items").([]any)
+	for _, x := range items { // replies, comments and questions by session (agent_labels.go)
+		if it, _ := x.(*pyjson.Object); it != nil && it.Value("kind") != "message" {
+			c.labelWriterRow(p.ID(), it, "by", "author_label")
+		}
+	}
 	if known := pytext.Strip(c.query.First("known", "")); known != "" && known == page.Value("version") {
 		c.ok(pyjson.NewObject("target", target, "version", known, "unchanged", true))
 		return nil

@@ -8,6 +8,7 @@ import android.widget.ImageView;
 
 import com.masteryip.arkstudio.api.ApiException;
 import com.masteryip.arkstudio.api.ArkClient;
+import com.masteryip.arkstudio.data.AccountSession;
 import com.masteryip.arkstudio.data.PairingLink;
 
 import java.io.ByteArrayOutputStream;
@@ -27,14 +28,16 @@ public final class Images {
     private Images() {
     }
 
-    public static void load(Activity owner, ArkClient api, String url, int maxPx, ImageView target) {
-        String key = url + "@" + maxPx;
+    public static void load(Activity owner, ArkClient api, AccountSession session, String url, int maxPx, ImageView target) {
+        // Unit ids and project-relative file paths can repeat across projects.
+        String key = session.serverUrl + "\n" + session.user + "\n" + session.projectId + "\n"
+                + session.signedInAt + "\n" + url + "@" + maxPx;
+        target.setTag(key);
         Bitmap cached = CACHE.get(key);
         if (cached != null) {
             target.setImageBitmap(cached);
             return;
         }
-        target.setTag(key);
         Async.run(owner, () -> fetch(api, url, maxPx), bitmap -> {
             if (bitmap == null) return;
             CACHE.put(key, bitmap);
@@ -52,10 +55,12 @@ public final class Images {
             connection.setRequestProperty("User-Agent", ArkClient.USER_AGENT);
             // Never send the device token to another origin.
             if (PairingLink.sameOrigin(api.getBase(), url) && !api.getToken().isEmpty()) {
+                connection.setInstanceFollowRedirects(false);
                 connection.setRequestProperty(ArkClient.TOKEN_HEADER, api.getToken());
+                connection.setRequestProperty(ArkClient.DEVICE_HEADER, ArkClient.deviceId());
             }
             int status = connection.getResponseCode();
-            if (status >= 400) throw new ApiException(status, "HTTP_" + status, "HTTP " + status);
+            if (status < 200 || status >= 300) throw new ApiException(status, "HTTP_" + status, "HTTP " + status);
             byte[] data;
             try (InputStream in = connection.getInputStream()) {
                 ByteArrayOutputStream out = new ByteArrayOutputStream();

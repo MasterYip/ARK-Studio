@@ -4,12 +4,15 @@ import android.app.AlertDialog;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.LinearLayout;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.TextView;
 
 import com.masteryip.arkstudio.api.ApiException;
 import com.masteryip.arkstudio.api.ArkClient;
 import com.masteryip.arkstudio.data.AccountSession;
 import com.masteryip.arkstudio.model.WebRoutes;
+import com.masteryip.arkstudio.data.SessionStatus;
 import com.masteryip.arkstudio.platform.Accounts;
 import com.masteryip.arkstudio.ui.Async;
 import com.masteryip.arkstudio.ui.Fmt;
@@ -33,7 +36,7 @@ final class HomePage extends ShellActivity.Page {
     @Override
     void load(boolean user) {
         ArkClient api = a.api;
-        Async.run(a, () -> {
+        fetch(() -> {
             JSONObject boot = api.get("/api/bootstrap");
             JSONObject setup = null;
             try {
@@ -47,35 +50,55 @@ final class HomePage extends ShellActivity.Page {
             } catch (ApiException ignored) {
                 status = null;
             }
-            return new JSONObject[]{boot, setup, status};
-        }, result -> render(result[0], result[1], result[2]), this::failed);
+            JSONObject overview = null;
+            try {
+                overview = api.get("/api/project/overview?graph_limit=32");
+            } catch (ApiException error) {
+                if (error.isSignedOut()) throw error;
+                // Bootstrap still supplies counts on servers without the overview endpoint.
+            }
+            return new JSONObject[]{boot, setup, status, overview};
+        }, result -> render(result[0], result[1], result[2], result[3]), this::failed);
     }
 
-    private String access = "";
-
-    private void render(JSONObject boot, JSONObject setup, JSONObject status) {
-        // The account's role in this project ("read", "write", "admin"); the
-        // device permission is a ceiling over every project.
-        access = status == null || status.isNull("access") ? "" : status.optString("access", "");
-        if (status != null && status.optBoolean("authenticated")) {
-            JSONObject project = status.optJSONObject("project");
-            AccountSession updated = a.session.withStatus(status.optString("user", ""),
-                    status.optString("permission", ""), project == null ? "" : project.optString("id"),
-                    project == null ? "" : project.optString("name"));
-            if (!updated.metadataJson().toString().equals(a.session.metadataJson().toString())) {
-                Accounts.update(a, updated);
-                a.session = updated;
-                a.updateSubtitle();
+    private void render(JSONObject boot, JSONObject setup, JSONObject status, JSONObject dashboard) {
+        AccountSession updated = SessionStatus.apply(a.session, status);
+        if (!updated.metadataJson().toString().equals(a.session.metadataJson().toString())) {
+            boolean contextChanged = !updated.projectId.equals(a.session.projectId)
+                    || updated.isReadOnly() != a.session.isReadOnly() || !updated.user.equals(a.session.user);
+            Accounts.update(a, updated);
+            if (contextChanged) {
+                a.sessionChanged(updated);
+                return;
             }
+            a.session = updated;
+            a.updateSubtitle();
         }
         content.removeAllViews();
         JSONObject summary = boot.optJSONObject("summary");
-        JSONObject stats = boot.optJSONObject("stats");
-        content.addView(projectCard(summary));
-        if (setup != null) content.addView(setupCard(setup));
-        if (stats != null) content.addView(counts(stats));
-        NeedsSection.render(a, content, boot.optJSONArray("needs_you"), () -> load(true));
-        content.addView(Ui.heading(a, a.getString(R.string.recent_activity)));
+        content.addView(projectCard(summary, dashboard == null ? null : dashboard.optJSONObject("graph")));
+        content.addView(HomePulse.panel(a, dashboard, boot.optJSONObject("stats")));
+        LinearLayout work = content;
+        LinearLayout overview = content;
+        if (a.getResources().getConfiguration().screenWidthDp >= 760) {
+            LinearLayout panes = Ui.row(a);
+            panes.setGravity(Gravity.TOP);
+            work = Ui.column(a);
+            overview = Ui.column(a);
+            LinearLayout.LayoutParams main = Ui.lp(0, Ui.WRAP, 3);
+            main.setMarginEnd(Ui.dp(a, 12));
+            panes.addView(work, main);
+            panes.addView(overview, Ui.lp(0, Ui.WRAP, 2));
+            content.addView(panes);
+        }
+        LinearLayout inbox = Ui.card(a);
+        work.addView(inbox);
+        LinearLayout personal = NeedsSection.render(a, inbox, boot.optJSONArray("needs_you"), () -> load(true));
+        String project = summary == null ? a.session.projectId : summary.optString("id", a.session.projectId);
+        if (!project.isEmpty()) HomeMessages.load(a, personal, project);
+        LinearLayout feed = Ui.card(a);
+        overview.addView(feed);
+        feed.addView(HomePulse.caption(a, R.string.recent_activity));
         JSONArray activity = boot.optJSONArray("activity");
         int shown = 0;
         for (int i = 0; activity != null && i < activity.length() && shown < 12; i++) {
@@ -83,36 +106,56 @@ final class HomePage extends ShellActivity.Page {
             if (item == null) continue;
             String action = item.optString("action");
             if (action.equals("link.create") || action.equals("link.delete")) continue;
-            content.addView(activityRow(item));
+            feed.addView(activityRow(item));
             shown++;
         }
-        if (shown == 0) content.addView(Ui.small(a, a.getString(R.string.no_activity)));
+        if (shown == 0) feed.addView(Ui.small(a, a.getString(R.string.no_activity)));
+        if (setup != null) overview.addView(setupCard(setup));
         rendered();
     }
 
-    private View projectCard(JSONObject summary) {
-        LinearLayout card = Ui.card(a);
-        LinearLayout row = Ui.row(a);
+    private View projectCard(JSONObject summary, JSONObject graph) {
+        FrameLayout frame = new FrameLayout(a);
+        frame.setBackground(Ui.rounded(Ui.cardColor(a), Ui.border(a), a, 14));
+        frame.setClipToOutline(true);
+        frame.setLayoutParams(Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 0, 0, 6));
+        frame.addView(new HomeGraphBackdrop(a, graph), new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
+        LinearLayout card = Ui.column(a);
+        int pad = Ui.dp(a, 14);
+        card.setPadding(pad, pad, pad, pad);
+        LinearLayout kicker = Ui.row(a);
+        View dot = new View(a);
+        dot.setBackground(Ui.rounded(Ui.accent(a), 0, a, 6));
+        kicker.addView(dot, Ui.margins(a, Ui.dp(a, 6), Ui.dp(a, 6), 0, 0, 6, 0));
+        TextView label = HomePulse.caption(a, R.string.home_workspace);
+        label.setTextColor(Ui.accent(a));
+        kicker.addView(label);
+        card.addView(kicker);
         String name = summary == null ? a.session.projectName : summary.optString("name", a.session.projectName);
-        row.addView(Ui.oneLine(Ui.label(a, name, 19, Ui.text(a), true)), Ui.lp(0, Ui.WRAP, 1));
-        TextView switcher = Ui.label(a, a.getString(R.string.switch_project), 14, Ui.accent(a), true);
-        switcher.setPadding(Ui.dp(a, 8), Ui.dp(a, 6), 0, Ui.dp(a, 6));
-        Ui.clickable(switcher, v -> openSwitcher());
-        row.addView(switcher);
-        card.addView(row);
-        if (summary != null && !summary.optString("description").isEmpty()) {
-            card.addView(Ui.small(a, summary.optString("description")));
+        TextView title = Ui.label(a, name, 22, Ui.text(a), true);
+        title.setLetterSpacing(-0.025f);
+        card.addView(title, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 4, 0, 0));
+        String description = summary == null ? "" : ReviewUi.str(summary, "description");
+        if (!description.isEmpty()) {
+            TextView info = Ui.label(a, description, 14, Ui.muted(a), false);
+            info.setMaxLines(2);
+            info.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            card.addView(info, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 2, 0, 0));
         }
-        LinearLayout chips = Ui.row(a);
-        chips.setPadding(0, Ui.dp(a, 8), 0, 0);
-        chips.addView(Ui.chip(a, MainActivity.displayUser(a.session), Ui.text(a), Ui.codeBg(a)));
-        boolean readOnly = a.session.isReadOnly() || "read".equals(access);
-        chips.addView(Ui.chip(a, a.getString(readOnly ? R.string.perm_read_only : R.string.perm_full),
-                readOnly ? Ui.warn(a) : Ui.ok(a), readOnly ? Ui.warnSoft(a) : Ui.okSoft(a)));
-        chips.addView(Ui.chip(a, com.masteryip.arkstudio.data.ServerUrl.displayHost(a.session.serverUrl),
-                Ui.muted(a), Ui.codeBg(a)));
-        card.addView(chips);
-        return card;
+        LinearLayout map = Ui.row(a);
+        map.setMinimumHeight(Ui.dp(a, 44));
+        map.setGravity(Gravity.CENTER);
+        map.setBackground(Ui.rounded(Ui.accent(a), 0, a, 8));
+        ImageView mapIcon = new ImageView(a);
+        mapIcon.setImageResource(R.drawable.ic_web_map);
+        int onAccent = Ui.color(a, R.color.ark_on_accent);
+        mapIcon.setColorFilter(onAccent);
+        map.addView(mapIcon, Ui.margins(a, Ui.dp(a, 14), Ui.dp(a, 14), 0, 0, 6, 0));
+        map.addView(Ui.label(a, a.getString(R.string.home_map_action), 14, onAccent, true));
+        Ui.clickable(map, v -> a.startActivity(NodeBrowserActivity.intent(a, WebRoutes.MAP)));
+        card.addView(map, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 10, 0, 0));
+        frame.addView(card);
+        return frame;
     }
 
     private View setupCard(JSONObject setup) {
@@ -130,53 +173,20 @@ final class HomePage extends ShellActivity.Page {
         return card;
     }
 
-    private View counts(JSONObject stats) {
-        JSONObject byType = stats.optJSONObject("by_type");
-        JSONObject tasks = stats.optJSONObject("tasks");
-        String[][] cells = {
-                {a.getString(R.string.count_units), String.valueOf(stats.optInt("total"))},
-                {a.getString(R.string.count_open_tasks), String.valueOf(tasks == null ? 0 : tasks.optInt("open"))},
-                {a.getString(R.string.count_ideas), String.valueOf(byType == null ? 0 : byType.optInt("idea"))},
-                {a.getString(R.string.count_overdue), String.valueOf(stats.optInt("overdue"))},
-                {a.getString(R.string.count_links), String.valueOf(stats.optInt("links"))},
-                {a.getString(R.string.count_media), String.valueOf(stats.optInt("media"))},
-        };
-        LinearLayout grid = Ui.column(a);
-        for (int r = 0; r < 2; r++) {
-            LinearLayout row = Ui.row(a);
-            for (int c = 0; c < 3; c++) {
-                String[] cell = cells[r * 3 + c];
-                LinearLayout box = Ui.card(a);
-                box.setGravity(Gravity.CENTER_HORIZONTAL);
-                TextView value = Ui.label(a, cell[1], 20, Ui.text(a), true);
-                value.setGravity(Gravity.CENTER);
-                box.addView(value);
-                TextView label = Ui.oneLine(Ui.small(a, cell[0]));
-                label.setGravity(Gravity.CENTER);
-                box.addView(label);
-                LinearLayout.LayoutParams params = Ui.lp(0, Ui.WRAP, 1);
-                params.setMargins(c == 0 ? 0 : Ui.dp(a, 4), Ui.dp(a, 4), c == 2 ? 0 : Ui.dp(a, 4), Ui.dp(a, 4));
-                row.addView(box, params);
-                if (r * 3 + c == 1) Ui.clickable(box, v -> a.select(ShellActivity.TAB_TASKS));
-                if (r * 3 + c == 0) Ui.clickable(box, v -> a.openWeb(WebRoutes.MAP));
-            }
-            grid.addView(row);
-        }
-        return grid;
-    }
-
     private View activityRow(JSONObject item) {
         LinearLayout row = Ui.column(a);
         row.setPadding(0, Ui.dp(a, 8), 0, Ui.dp(a, 8));
-        String title = item.optString("unit_title", "");
+        String title = ReviewUi.str(item, "unit_title");
         String action = Labels.of(a, item.optString("action", ""));
-        TextView line = Ui.oneLine(Ui.body(a, title.isEmpty() ? action : title));
+        TextView line = Ui.body(a, title.isEmpty() ? action : title);
+        line.setMaxLines(2);
+        line.setEllipsize(android.text.TextUtils.TruncateAt.END);
         row.addView(line);
         row.addView(Ui.oneLine(Ui.small(a, item.optString("actor", "") + " · " + action + " · "
                 + Fmt.ago(a, item.optString("at")))));
-        String uid = item.optString("unit_uid", "");
+        String uid = ReviewUi.str(item, "unit_uid");
         if (!uid.isEmpty()) {
-            Ui.clickable(row, v -> openUnit(uid, item.optString("unit_type")));
+            Ui.clickable(row, v -> ReviewUi.openUnit(a, uid, item.optString("unit_type")));
         }
         LinearLayout holder = Ui.column(a);
         holder.addView(row);
@@ -184,17 +194,12 @@ final class HomePage extends ShellActivity.Page {
         return holder;
     }
 
-    private void openUnit(String uid, String type) {
-        if (uid == null || uid.isEmpty()) return;
-        if ("task".equals(type)) a.startActivity(TaskActivity.intent(a, uid));
-        else a.startActivity(NodeActivity.intent(a, uid));
-    }
-
     // ----------------------------------------------------------- projects
 
-    private void openSwitcher() {
+    void openSwitcher() {
         ArkClient api = a.api;
         Async.run(a, () -> api.get("/api/mobile/session/projects"), result -> {
+            if (api != a.api || a.isFinishing() || a.isDestroyed()) return;
             JSONArray projects = result.optJSONArray("projects");
             boolean switchable = result.optBoolean("switchable");
             if (!switchable || projects == null || projects.length() <= 1) {
@@ -234,16 +239,26 @@ final class HomePage extends ShellActivity.Page {
     private void switchTo(JSONObject project) {
         ArkClient api = a.api;
         String id = project.optString("id");
+        if (id.equals(a.session.projectId)) return;
+        AlertDialog pending = new AlertDialog.Builder(a).setMessage(R.string.switching_project)
+                .setCancelable(false).show();
+        String devicePermission = a.session.permission;
         Async.run(a, () -> api.post("/api/mobile/session/project", new JSONObject()
                         .put("project_id", id)
-                        .put("permission", a.session.isReadOnly() ? "read_only" : "full")),
+                        .put("permission", devicePermission)),
                 result -> {
+                    pending.dismiss();
                     AccountSession updated = a.session.withProject(result.optString("project_id", id),
                             result.optString("project", project.optString("name")),
-                            result.optString("permission", a.session.permission));
+                            result.optString("permission", devicePermission),
+                            result.optString("access", project.optString("permission")));
                     Accounts.update(a, updated);
                     a.sessionChanged(updated);
                     a.toast(a.getString(R.string.switched_project, updated.projectName));
-                }, a::toastError);
+                }, error -> {
+                    pending.dismiss();
+                    a.toastError(error);
+                    load(true);
+                });
     }
 }

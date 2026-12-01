@@ -6,7 +6,7 @@ import android.os.Bundle;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.FrameLayout;
-import android.widget.ImageView;
+import com.masteryip.arkstudio.model.WebRoutes;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -17,7 +17,7 @@ import com.masteryip.arkstudio.api.ApiException;
 import com.masteryip.arkstudio.ui.Async;
 import com.masteryip.arkstudio.ui.Ui;
 
-/** Signed-in home: bottom navigation (Home, Tasks, Runs, GPU, More). */
+/** Signed-in Home, Execute and Settings pages share the Web mobile workspace navigation. */
 public class ShellActivity extends BaseActivity {
     public static final int TAB_HOME = 0;
     public static final int TAB_TASKS = 1;
@@ -26,26 +26,34 @@ public class ShellActivity extends BaseActivity {
     public static final int TAB_MORE = 4;
     private static final String EXTRA_TAB = "tab";
 
-    private static final int[] ICONS = {R.drawable.ic_nav_home, R.drawable.ic_nav_tasks, R.drawable.ic_nav_runs,
-            R.drawable.ic_nav_gpu, R.drawable.ic_nav_more};
-    private static final int[] LABELS = {R.string.nav_home, R.string.nav_tasks, R.string.nav_runs,
-            R.string.nav_gpu, R.string.nav_more};
+    private static final String EXTRA_SWITCH_PROJECT = "switch_project";
+    private static final int[] EXECUTE_TABS = {R.string.nav_runs, R.string.nav_tasks,
+            R.string.nav_gpu, R.string.shell_resources, R.string.web_editor};
 
     private final Page[] pages = new Page[5];
-    private final LinearLayout[] tabs = new LinearLayout[5];
+    private boolean pendingProjectSwitcher;
     private int current = -1;
+    private boolean resumed;
 
     public static Intent intent(Context c, int tab) {
         return new Intent(c, ShellActivity.class).putExtra(EXTRA_TAB, tab)
                 .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
     }
 
-    /** One bottom-navigation destination. */
+    static Intent projectSwitcher(Context context) {
+        return intent(context, TAB_HOME).putExtra(EXTRA_SWITCH_PROJECT, true);
+    }
+
+    /** One native page within a workspace. */
     public abstract static class Page {
         protected final ShellActivity a;
         protected final SwipeRefreshLayout refresher;
         protected final LinearLayout content;
         protected boolean loaded;
+        protected final ScrollView scroll;
+        private int requestVersion;
+        private boolean fetching;
+        private int restoreScroll;
         private final Runnable ticker = this::tick;
 
         Page(ShellActivity activity) {
@@ -54,7 +62,7 @@ public class ShellActivity extends BaseActivity {
             refresher.setColorSchemeColors(Ui.accent(a));
             refresher.setProgressBackgroundColorSchemeColor(Ui.cardColor(a));
             refresher.setOnRefreshListener(() -> load(true));
-            ScrollView scroll = new ScrollView(a);
+            scroll = new ScrollView(a);
             scroll.setFillViewport(true);
             content = Ui.column(a);
             content.setPadding(Ui.dp(a, 14), Ui.dp(a, 6), Ui.dp(a, 14), Ui.dp(a, 24));
@@ -71,6 +79,40 @@ public class ShellActivity extends BaseActivity {
         /** Fetch and render; {@code user} is true for pull-to-refresh/Retry. */
         abstract void load(boolean user);
 
+        // A project switch invalidates even a request already in the HTTP client.
+        final <T> void fetch(Async.Work<T> work, Async.Done<T> done, Async.Failed failed) {
+            if (fetching) return;
+            fetching = true;
+            int version = requestVersion;
+            Async.run(a, work, result -> {
+                if (version != requestVersion) return;
+                fetching = false;
+                done.ok(result);
+            }, error -> {
+                if (version != requestVersion) return;
+                fetching = false;
+                failed.error(error);
+            });
+        }
+
+        void invalidate() {
+            requestVersion++;
+            fetching = false;
+            loaded = false;
+            restoreScroll = 0;
+            refresher.setRefreshing(false);
+            content.removeAllViews();
+            scroll.scrollTo(0, 0);
+        }
+
+        void saveState(Bundle state) {
+            state.putInt("scroll", loaded ? scroll.getScrollY() : restoreScroll);
+        }
+
+        void restoreState(Bundle state) {
+            restoreScroll = state.getInt("scroll");
+        }
+
         /** Auto-refresh period while visible (0 = none). */
         long periodMs() {
             return 0;
@@ -80,7 +122,7 @@ public class ShellActivity extends BaseActivity {
             if (!loaded) {
                 loading();
                 load(false);
-            } else if (periodMs() > 0) {
+            } else if (periodMs() > 0 || this instanceof HomePage) {
                 load(false);
             }
             schedule();
@@ -127,6 +169,12 @@ public class ShellActivity extends BaseActivity {
         }
 
         void rendered() {
+            if (!loaded && restoreScroll > 0) {
+                final int y = restoreScroll;
+                final int version = requestVersion;
+                scroll.post(() -> { if (version == requestVersion) scroll.scrollTo(0, y); });
+                restoreScroll = 0;
+            }
             loaded = true;
             refresher.setRefreshing(false);
         }
@@ -136,7 +184,8 @@ public class ShellActivity extends BaseActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         if (!ready()) return;
-        buildFrame(getString(R.string.nav_home), false);
+        buildWorkspaceFrame(getString(R.string.nav_home), MobileWorkspaceBar.Workspace.HOME);
+        pendingProjectSwitcher = savedInstanceState == null && getIntent().getBooleanExtra(EXTRA_SWITCH_PROJECT, false);
         stage.removeAllViews();
         pages[TAB_HOME] = new HomePage(this);
         pages[TAB_TASKS] = new TasksPage(this);
@@ -147,15 +196,40 @@ public class ShellActivity extends BaseActivity {
             page.view().setVisibility(View.GONE);
             stage.addView(page.view(), new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
         }
-        root.addView(Ui.divider(this));
-        root.addView(bottomNav(), Ui.lp(Ui.MATCH, Ui.WRAP));
         updateSubtitle();
-        select(getIntent().getIntExtra(EXTRA_TAB, TAB_HOME));
+        boolean restore = savedInstanceState != null
+                && session.serverUrl.equals(savedInstanceState.getString("server"))
+                && session.projectId.equals(savedInstanceState.getString("project"))
+                && session.user.equals(savedInstanceState.getString("user"));
+        if (restore) {
+            for (int i = 0; i < pages.length; i++) {
+                Bundle state = savedInstanceState.getBundle("page" + i);
+                if (state != null) pages[i].restoreState(state);
+            }
+        }
+        select(restore ? savedInstanceState.getInt(EXTRA_TAB, TAB_HOME)
+                : getIntent().getIntExtra(EXTRA_TAB, TAB_HOME));
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        if (current < 0) return;
+        state.putInt(EXTRA_TAB, current);
+        state.putString("server", session.serverUrl);
+        state.putString("project", session.projectId);
+        state.putString("user", session.user);
+        for (int i = 0; i < pages.length; i++) {
+            Bundle page = new Bundle();
+            pages[i].saveState(page);
+            state.putBundle("page" + i, page);
+        }
     }
 
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        pendingProjectSwitcher = intent.getBooleanExtra(EXTRA_SWITCH_PROJECT, false);
         if (ready() && intent.hasExtra(EXTRA_TAB)) select(intent.getIntExtra(EXTRA_TAB, TAB_HOME));
     }
 
@@ -169,30 +243,41 @@ public class ShellActivity extends BaseActivity {
             toServers(null);
             return;
         }
-        boolean switched = !latest.serverUrl.equals(session.serverUrl) || !latest.projectId.equals(session.projectId);
+        boolean switched = !latest.serverUrl.equals(session.serverUrl) || !latest.projectId.equals(session.projectId)
+                || !latest.token.equals(session.token) || latest.isReadOnly() != session.isReadOnly();
         session = latest;
         api = com.masteryip.arkstudio.platform.Accounts.client(latest);
         updateSubtitle();
+        resumed = true;
         if (switched) invalidatePages();
         pages[current].show();
+        if (pendingProjectSwitcher) {
+            pendingProjectSwitcher = false;
+            openProjectSwitcher();
+        }
         com.masteryip.arkstudio.platform.Notifications.checkSoon(this);
     }
 
     @Override
     protected void onPause() {
         super.onPause();
+        resumed = false;
         if (current >= 0) pages[current].hide();
     }
 
     void updateSubtitle() {
-        String project = session.projectName.isEmpty() ? session.serverUrl : session.projectName;
-        setSubtitle(project + " · " + MainActivity.displayUser(session)
-                + (session.isReadOnly() ? " · " + getString(R.string.perm_read_only) : ""));
+        updateAccountHeader();
+    }
+
+    @Override
+    protected void openProjectSwitcher() {
+        if (current != TAB_HOME) select(TAB_HOME);
+        ((HomePage) pages[TAB_HOME]).openSwitcher();
     }
 
     /** After a project switch every page must refetch. */
     void invalidatePages() {
-        for (Page page : pages) page.loaded = false;
+        for (Page page : pages) page.invalidate();
     }
 
     void sessionChanged(com.masteryip.arkstudio.data.AccountSession updated) {
@@ -200,30 +285,29 @@ public class ShellActivity extends BaseActivity {
         api = com.masteryip.arkstudio.platform.Accounts.client(updated);
         updateSubtitle();
         invalidatePages();
-        pages[current].show();
+        if (resumed) pages[current].show();
     }
 
-    private View bottomNav() {
-        LinearLayout nav = Ui.row(this);
-        nav.setBackgroundColor(Ui.color(this, R.color.ark_bar));
-        nav.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 4));
-        for (int i = 0; i < 5; i++) {
-            LinearLayout tab = Ui.column(this);
-            tab.setGravity(Gravity.CENTER);
-            tab.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 4));
-            ImageView icon = new ImageView(this);
-            icon.setImageResource(ICONS[i]);
-            tab.addView(icon, Ui.lp(Ui.dp(this, 24), Ui.dp(this, 24)));
-            TextView label = Ui.label(this, getString(LABELS[i]), 11, Ui.muted(this), true);
-            label.setGravity(Gravity.CENTER);
-            tab.addView(label);
-            tab.setContentDescription(getString(LABELS[i]));
-            final int index = i;
-            Ui.clickable(tab, v -> select(index));
-            tabs[i] = tab;
-            nav.addView(tab, Ui.lp(0, Ui.WRAP, 1));
+    @Override
+    protected String workspaceWebRoute() {
+        switch (current) {
+            case TAB_TASKS: return WebRoutes.BOARD;
+            case TAB_RUNS: return WebRoutes.RUNS;
+            case TAB_GPU: return WebRoutes.GPU;
+            case TAB_MORE: return WebRoutes.SETTINGS;
+            default: return WebRoutes.HOME;
         }
-        return nav;
+    }
+
+    private void selectExecuteTab(int index) {
+        switch (index) {
+            case 0: select(TAB_RUNS); break;
+            case 1: select(TAB_TASKS); break;
+            case 2: select(TAB_GPU); break;
+            case 3: openWeb("#/execute/resources"); break;
+            case 4: startActivity(NodeBrowserActivity.intent(this, WebRoutes.EDITOR)); break;
+            default: break;
+        }
     }
 
     void select(int index) {
@@ -233,17 +317,15 @@ public class ShellActivity extends BaseActivity {
             pages[current].view().setVisibility(View.GONE);
         }
         current = index;
-        for (int i = 0; i < tabs.length; i++) {
-            boolean on = i == index;
-            int color = on ? Ui.accent(this) : Ui.muted(this);
-            ((ImageView) tabs[i].getChildAt(0)).setColorFilter(color);
-            ((TextView) tabs[i].getChildAt(1)).setTextColor(color);
-            tabs[i].setSelected(on);
-        }
+        MobileWorkspaceBar.Workspace workspace = index == TAB_HOME ? MobileWorkspaceBar.Workspace.HOME
+                : index == TAB_MORE ? MobileWorkspaceBar.Workspace.SETTINGS : MobileWorkspaceBar.Workspace.EXECUTE;
+        workspaceBar.select(workspace);
+        setWorkspaceTabs(workspace == MobileWorkspaceBar.Workspace.EXECUTE ? EXECUTE_TABS : null,
+                index == TAB_RUNS ? 0 : index == TAB_TASKS ? 1 : 2, this::selectExecuteTab);
         Page page = pages[index];
         page.view().setVisibility(View.VISIBLE);
-        titleView.setText(page.title());
-        page.show();
+        titleView.setText(workspace.label);
+        if (resumed) page.show();
     }
 
     @Override

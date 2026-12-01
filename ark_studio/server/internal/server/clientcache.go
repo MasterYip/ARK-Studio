@@ -361,6 +361,9 @@ func (c *reqCtx) eventStream() error {
 	// Go only (D-0060, routes_agentseen.go): with presence, "agents" when
 	// one of the viewer's external agents appears or goes on- or offline.
 	lastAgents, haveAgents := "", false
+	// Go only (events_inbox.go): ?inbox=1 adds "inbox" on Inbox changes.
+	inboxUser := c.inboxStreamUser()
+	lastInbox := ""
 	var lastTick time.Time
 	for {
 		select {
@@ -463,6 +466,17 @@ func (c *reqCtx) eventStream() error {
 					lastWrite = now
 				}
 				haveAgents, lastAgents = true, sig
+			}
+			if inboxUser != "" {
+				// The first frame too: a client that reconnects compares it
+				// with the token it knew.
+				if token := c.inboxToken(inboxUser); token != "" && token != lastInbox {
+					lastInbox = token
+					if !write("event: inbox\ndata: " + string(pyjson.Dumps(pyjson.NewObject("token", token))) + "\n\n") {
+						return nil
+					}
+					lastWrite = now
+				}
 			}
 		}
 		if now.Sub(lastWrite) >= eventsKeepalive {

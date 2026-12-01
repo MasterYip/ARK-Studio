@@ -1,13 +1,10 @@
 package com.masteryip.arkstudio;
 
 import android.content.Intent;
-import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.net.Uri;
 import android.os.Bundle;
-import android.provider.OpenableColumns;
-import android.util.Base64;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.ImageView;
@@ -15,16 +12,13 @@ import android.widget.RadioButton;
 import android.widget.RadioGroup;
 import android.widget.TextView;
 
-import com.masteryip.arkstudio.api.ApiException;
 import com.masteryip.arkstudio.model.WebRoutes;
 import com.masteryip.arkstudio.ui.Ui;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
-import java.util.Locale;
 
 /**
  * Share-to-ARK: text, a link or an image from another app becomes an idea or
@@ -32,8 +26,6 @@ import java.util.Locale;
  * {@code POST /api/media/upload} (base64 JSON, 12 MB, jpg/png/gif/webp/svg).
  */
 public class ShareActivity extends BaseActivity {
-    private static final long MAX_IMAGE = 12L * 1024 * 1024;
-
     private Uri image;
     private String imageMime;
     private EditText title;
@@ -135,7 +127,7 @@ public class ShareActivity extends BaseActivity {
                     .put("body", text)
                     .put("tags", new JSONArray().put("mobile").put("shared"));
             JSONObject unit = api.post("/api/units", unitBody).getJSONObject("unit");
-            if (image != null) upload(unit.optString("uid", String.valueOf(unit.opt("id"))));
+            if (image != null) UnitImageUpload.upload(this, unit.getString("uid"), image, imageMime);
             return unit;
         }, unit -> {
             toast(getString(R.string.share_saved, unit.optString("uid")));
@@ -145,58 +137,6 @@ public class ShareActivity extends BaseActivity {
         save.postDelayed(() -> {
             if (!isFinishing()) save.setEnabled(true);
         }, 5000);
-    }
-
-    private void upload(String unit) throws Exception {
-        byte[] bytes;
-        try (InputStream in = getContentResolver().openInputStream(image)) {
-            if (in == null) throw new ApiException(-1, "CLIENT", getString(R.string.share_image_unreadable));
-            ByteArrayOutputStream out = new ByteArrayOutputStream();
-            byte[] buffer = new byte[16384];
-            int read;
-            while ((read = in.read(buffer)) != -1) {
-                out.write(buffer, 0, read);
-                if (out.size() > MAX_IMAGE) {
-                    throw new ApiException(413, "TOO_LARGE", getString(R.string.share_image_too_large));
-                }
-            }
-            bytes = out.toByteArray();
-        }
-        JSONObject upload = new JSONObject()
-                .put("unit", unit)
-                .put("filename", fileName())
-                .put("mime", imageMime)
-                .put("data", Base64.encodeToString(bytes, Base64.NO_WRAP))
-                .put("caption", "");
-        api.post("/api/media/upload", upload);
-    }
-
-    /** Display name with an extension the server accepts. */
-    private String fileName() {
-        String name = null;
-        try (Cursor cursor = getContentResolver().query(image, new String[]{OpenableColumns.DISPLAY_NAME},
-                null, null, null)) {
-            if (cursor != null && cursor.moveToFirst()) name = cursor.getString(0);
-        } catch (Exception ignored) {
-            name = null;
-        }
-        String ext = extension(imageMime);
-        if (name == null || name.trim().isEmpty()) name = "shared-" + System.currentTimeMillis();
-        String lower = name.toLowerCase(Locale.ROOT);
-        if (!(lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".png") || lower.endsWith(".gif")
-                || lower.endsWith(".webp") || lower.endsWith(".svg"))) {
-            name = name + "." + ext;
-        }
-        return name;
-    }
-
-    static String extension(String mime) {
-        String m = mime == null ? "" : mime.toLowerCase(Locale.ROOT);
-        if (m.contains("png")) return "png";
-        if (m.contains("gif")) return "gif";
-        if (m.contains("webp")) return "webp";
-        if (m.contains("svg")) return "svg";
-        return "jpg";
     }
 
     @Override

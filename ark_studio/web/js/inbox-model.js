@@ -96,11 +96,13 @@ export function thresholdPercent(value) {
 }
 
 /** What happens to a proposal under the person's settings:
- *  "rule" a word match (never automatic), "off" auto-apply is off,
- *  "auto" at or above the threshold (filed and sent), "below" below it. */
+ *  "rule" a word match (never automatic), "manual" a kept or partial
+ *  suggestion or one with a new line (never automatic), "off" auto-apply
+ *  is off, "auto" at or above the threshold (filed and sent), "below" below it. */
 export function autoOutcome(proposal, prefs) {
   if (!proposal) return "";
   if (proposal.by === "heuristic") return "rule";
+  if (proposal.issue || proposal.new_line) return "manual";
   if (!prefs?.auto_apply) return "off";
   const pct = confidencePercent(proposal.confidence);
   return pct !== null && pct >= thresholdPercent(prefs.threshold) ? "auto" : "below";
@@ -142,6 +144,28 @@ export function badgeText(unseen) {
   return n > 99 ? "99+" : String(n); // i18n-ignore: number
 }
 
+/**
+ * The top-bar badge: coloured with the unread count while something is not
+ * read yet, grey with the open count once every open item was read but some
+ * are not filed or rejected, hidden when nothing is open.
+ */
+export function badgeState(unseen, open) {
+  const u = Number(unseen) || 0;
+  const o = Number(open) || 0;
+  if (u > 0) return { state: "new", n: u, text: badgeText(u) };
+  if (o > 0) return { state: "seen", n: o, text: badgeText(o) };
+  return { state: "", n: 0, text: "" };
+}
+
+/**
+ * Read state of one item: "new" (coloured dot), "seen" (grey dot: read but
+ * still open), "" once it is filed or rejected.
+ */
+export function readState(item) {
+  if (!isOpen(item)) return "";
+  return item.seen ? "seen" : "new";
+}
+
 /** Item ids from a ?inbox=<id> link. */
 export function linkedItem(search) {
   try {
@@ -180,4 +204,24 @@ export function recentGuidance(item, n = 3) {
 /** Ctrl+Enter or Cmd+Enter. */
 export function isSubmitKey(event) {
   return event?.key === "Enter" && !!(event.ctrlKey || event.metaKey);
+}
+
+/** Codes of proposal.issue (server inboxIssue) that have a card text. */
+const ISSUE_CODES = new Set(["no_model", "model_error", "no_answer", "rejected", "line_missing", "parent_missing"]);
+
+/**
+ * Why a suggestion is not (only) the Assistant's answer to the latest
+ * request, as card text: {key, vars} for t(), plus kept when the previous
+ * suggestion was kept; null when there is nothing to say.
+ */
+export function issueText(proposal) {
+  const issue = proposal?.issue;
+  if (!issue || !ISSUE_CODES.has(issue.code)) return null;
+  return { key: `inbox.issue.${issue.code}`, vars: { detail: String(issue.detail || "") }, kept: !!issue.kept };
+}
+
+/** The i18n key of a word-match reason (server reason_code), or "". */
+export function reasonKey(proposal) {
+  const code = proposal?.reason_code;
+  return ["words", "only", "note"].includes(code) ? `inbox.reason.${code}` : "";
 }

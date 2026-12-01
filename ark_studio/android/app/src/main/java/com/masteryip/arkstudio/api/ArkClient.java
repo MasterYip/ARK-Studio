@@ -1,5 +1,7 @@
 package com.masteryip.arkstudio.api;
 
+import com.masteryip.arkstudio.model.Transcript;
+
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -95,6 +97,13 @@ public final class ArkClient {
 
     public JSONObject post(String path, JSONObject body) throws ApiException {
         return request("POST", path, body == null ? new JSONObject() : body);
+    }
+
+    /** Choose steer or continue using the current state, even when the displayed card is stale. */
+    public JSONObject replyToSession(String id, String text) throws ApiException, JSONException {
+        String path = "/api/agent-sessions/" + enc(id);
+        JSONObject run = get(path).getJSONObject("session");
+        return post(path + "/" + Transcript.composerMode(run), new JSONObject().put("text", text));
     }
 
     public JSONObject patch(String path, JSONObject body) throws ApiException {

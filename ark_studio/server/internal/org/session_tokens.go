@@ -52,3 +52,16 @@ func (m *Manager) RevokeTokenID(ctx context.Context, tokenID string) error {
 	_, err := m.execCount(ctx, "UPDATE agent_tokens SET revoked_at=? WHERE id=? AND revoked_at IS NULL", isoAt(TokenClock()), tokenID)
 	return err
 }
+
+// AgentTokenLabel is the label of a personal agent token ("" when unknown):
+// agents without a session are named after it (server/agent_labels.go).
+func (m *Manager) AgentTokenLabel(ctx context.Context, tokenID string) string {
+	if tokenID == "" {
+		return ""
+	}
+	row, ok, err := m.row(ctx, "SELECT label FROM agent_tokens WHERE id=?", tokenID)
+	if err != nil || !ok {
+		return ""
+	}
+	return row.Str("label")
+}

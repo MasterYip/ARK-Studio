@@ -29,6 +29,18 @@ public class ModelTest {
                 .put("sm_pct", sm == null ? JSONObject.NULL : sm);
     }
 
+    @Test
+    public void sessionLinksMatchThePrimaryTaskAndBothSecondaryFormats() throws Exception {
+        JSONObject session = new JSONObject().put("task_ref", "T-01")
+                .put("linked_units", new JSONArray().put("T-02").put(JSONObject.NULL)
+                        .put(new JSONObject().put("uid", "N-03")));
+        assertTrue(Transcript.linkedTo(session, "T-01"));
+        assertTrue(Transcript.linkedTo(session, "T-02"));
+        assertTrue(Transcript.linkedTo(session, "N-03"));
+        assertFalse(Transcript.linkedTo(session, "T-0"));
+        assertFalse(Transcript.linkedTo(new JSONObject(), ""));
+    }
+
     // ------------------------------------------------------------- GPU ownership
 
     @Test

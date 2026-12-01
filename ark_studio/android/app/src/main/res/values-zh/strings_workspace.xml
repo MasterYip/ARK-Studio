@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="native_workspaces">工作区</string>
+    <string name="assistant_prompt">给助手发消息</string>
+    <string name="assistant_you">你</string>
+    <string name="assistant_empty">开始对话</string>
+</resources>

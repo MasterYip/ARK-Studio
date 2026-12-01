@@ -535,6 +535,13 @@ async function openTopicMain(ctx, host, ref, state, { reuse = false } = {}) {
   state.applyFilters = async ({ repaintRail = true, remote = false } = {}) => {
     if (seq !== state.seq || !host.isConnected) return;
     try {
+      if (remote) {
+        // A change from elsewhere (a new member, a renamed node): this
+        // topic's members from the server; the graph keeps its camera.
+        const next = await api.topic(topic.uid, { full: state.full, exact: Boolean(ctx.S.lineExact), fresh: true });
+        if (seq !== state.seq || !host.isConnected) return;
+        state.data = next;
+      }
       if (S.filters.q?.trim() && !state.full) {
         fullRequest ||= api.topic(topic.uid, { full: true, exact: Boolean(ctx.S.lineExact) });
         const full = await fullRequest;

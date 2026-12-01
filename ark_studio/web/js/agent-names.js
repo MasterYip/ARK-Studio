@@ -34,3 +34,20 @@ export function agentTitle(label = "", row = {}) {
   const id = sessionIdOf(row);
   return id ? `${label}\n${id}` : String(label || "");
 }
+
+/**
+ * An actor's name: the server's label of an agent row ("actor_label",
+ * "author_label", "by_label") when there is one, else the actor without
+ * "agent:" ("agent:ana/claude" -> "ana/claude").
+ */
+export function agentDisplay(actor = "", label = "") {
+  const text = String(actor || "");
+  if (label && text.startsWith("agent:")) return String(label);
+  return text.replace(/^agent:/, "");
+}
+
+/** The session ids of a row with a label (agentNameEl's row), or null. */
+export function labelledRow(row = {}, labelKey = "author_label") {
+  if (!row?.[labelKey]) return null;
+  return { session: row.session || "", agent_session: row.agent_session || "" };
+}

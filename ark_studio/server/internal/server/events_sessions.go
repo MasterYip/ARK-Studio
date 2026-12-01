@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/hex"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -10,11 +11,14 @@ import (
 	"arkstudio/go/internal/project"
 )
 
-// eventsSessionsEvery is EVENTS_SESSIONS_EVERY (main 6c43e31).
-const eventsSessionsEvery = 3 * time.Second
+// eventsSessionsEvery is how often the stream compares the session list, the
+// external agents and the Inbox (in-memory or one indexed read each), so a
+// change reaches the open views within about a second.
+const eventsSessionsEvery = time.Second
 
 // sessionsToken is Handler._sessions_token: blake2b-64 of the sorted
-// "id:status" list of the sessions this account sees in p.
+// "id:status" list of the sessions this account sees in p (Go: with the
+// title, closed and shared flags, so a rename or close refreshes the lists).
 func (c *reqCtx) sessionsToken(p *project.Project) string {
 	if c.app.Sessions == nil {
 		return ""
@@ -28,6 +32,9 @@ func (c *reqCtx) sessionsToken(p *project.Project) string {
 	parts := make([]string, len(items))
 	for i, it := range items {
 		parts[i] = it.ID + ":" + it.Status
+		if it.Title != "" || it.Closed || it.Shared {
+			parts[i] += ":" + it.Title + ":" + strconv.FormatBool(it.Closed) + ":" + strconv.FormatBool(it.Shared)
+		}
 	}
 	return hex.EncodeToString(blake2b.Sum([]byte(strings.Join(parts, "|")), 8))
 }

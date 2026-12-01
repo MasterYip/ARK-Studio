@@ -381,8 +381,18 @@ function applySourceLines(root) {
   }
 }
 
+/** `fragment`, moved into the page's document when it belongs to another one. */
+export function adoptIntoPage(fragment, doc = globalThis.document) {
+  if (!fragment || !doc?.adoptNode || fragment.ownerDocument === doc) return fragment;
+  return doc.adoptNode(fragment);
+}
+
 function htmlNodes(source, opts, slots = []) {
-  const fragment = sanitizeRichHtml(source);
+  // DOMPurify returns a fragment of its own inert document. A <video> moved
+  // through that document never loads in WebKit (macOS app, Safari,
+  // WebKitGTK): it stays a black box with networkState NETWORK_NO_SOURCE.
+  // Take the fragment into this document before the players go in.
+  const fragment = adoptIntoPage(sanitizeRichHtml(source));
   // Raw HTML blocks bypass Markdown parsing, but their visible references
   // should still use the same capsules. Never turn literal code into links.
   const walker = document.createTreeWalker(fragment, NodeFilter.SHOW_TEXT);
@@ -419,6 +429,9 @@ function htmlNodes(source, opts, slots = []) {
     media.controls = true;
     media.preload = "metadata";
     if (media.localName === "video") media.playsInline = true;
+    // Players parsed from raw HTML (<video src>, <source> children) ran
+    // their load in the inert document; start it again here.
+    media.load?.();
   }
   for (const link of fragment.querySelectorAll("a[href]")) {
     if (link.classList.contains("rich-unit-link")) continue;

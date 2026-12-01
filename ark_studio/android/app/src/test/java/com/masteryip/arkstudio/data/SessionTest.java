@@ -126,6 +126,18 @@ public class SessionTest {
     }
 
     @Test
+    public void projectRoleAndDevicePermissionSurviveSwitchAndRestore() throws Exception {
+        AccountSession full = new AccountSession("http://h/", "arkm_1", "u", "full", "a", "A", "qr", 0);
+        AccountSession viewer = SessionStatus.apply(full, new JSONObject().put("authenticated", true)
+                .put("access", "read").put("project", new JSONObject().put("id", "a")));
+        assertTrue(AccountSession.fromMetadata(viewer.metadataJson(), full.token).isReadOnly());
+        assertEquals("full", viewer.permission);
+        assertFalse(viewer.withProject("b", "B", "full", "write").isReadOnly());
+        assertTrue(viewer.withProject("b", "B", "read_only", "admin").isReadOnly());
+        assertFalse(AccountSession.fromMetadata(full.metadataJson().put("access", (Object) null), full.token).isReadOnly());
+    }
+
+    @Test
     public void removeForgetsOnlyThatServer() throws Exception {
         MapStore store = new MapStore();
         SessionVault vault = new SessionVault(store, new FakeCipher());

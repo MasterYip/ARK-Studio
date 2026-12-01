@@ -1,0 +1,8 @@
+<resources>
+    <string name="gpu_job_details">Job details</string>
+    <string name="gpu_exit_code">Exit code %1$s</string>
+    <string name="gpu_recent_output">Recent output</string>
+    <string name="gpu_no_output">No recent output in this snapshot.</string>
+    <string name="gpu_open_task">Open %1$s</string>
+    <string name="gpu_open_session">Open linked session</string>
+</resources>

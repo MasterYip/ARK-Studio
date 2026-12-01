@@ -15,6 +15,7 @@ import { icon } from "./icons.js";
 import { api } from "./api.js";
 import { assistantRichText } from "./assistant-response.js";
 import { MESSAGE_MAX } from "./agent-messages-model.js";
+import { agentNameEl, tWho } from "./components.js";
 import { attachImagePaste, textWithImages } from "./image-paste.js";
 import {
   THREAD_POLL_MS, LIST_POLL_MS, MAX_REFS, CONVERSATION_READ, targetLabel, threadBlocks, blockSignature, prependPage,
@@ -197,8 +198,13 @@ export function createAgentConversation(ctx, { candidates = () => [], visible = 
     return h("div", { class: "ssb-ext-refs" }, ...uids.map((uid) => unitReference(uid)));
   }
 
+  // The agent of a block: its session label with the session id beside.
+  function whoOf(block) {
+    return block.byRow ? agentNameEl(ctx, block.by, block.byRow) : block.by;
+  }
+
   function agentHead(block, verb = "") {
-    return h("div", { class: "ssb-ext-who" }, h("span", { class: "ssb-ext-badge", title: t("conv.external_hint") }, icon("cpu", "sm"), block.by || labelOf(target)),
+    return h("div", { class: "ssb-ext-who" }, h("span", { class: "ssb-ext-badge", title: t("conv.external_hint") }, icon("cpu", "sm"), whoOf(block) || labelOf(target)),
       verb ? h("span", { class: "ssb-muted" }, verb) : null,
       block.unit?.uid && block.kind !== "ask" ? unitReference(block.unit.uid) : null,
       h("span", { class: "spacer" }),
@@ -212,7 +218,7 @@ export function createAgentConversation(ctx, { candidates = () => [], visible = 
     }
     if (block.kind === "ask") {
       return h("div", { class: "ssb-note warn ssb-ext-ask", dataset: { key: block.key } }, icon("info", "sm"),
-        h("span", null, t("conv.asks", { who: block.by }), " ", block.unit?.uid ? unitReference(block.unit.uid) : null, " ", block.text,
+        h("span", null, ...tWho("conv.asks", whoOf(block)), " ", block.unit?.uid ? unitReference(block.unit.uid) : null, " ", block.text,
           block.unit?.status && block.unit.status !== "open" ? h("span", { class: "ssb-muted" }, ` · ${block.unit.status}`) : null));
     }
     const verb = block.kind === "comment" ? t("conv.commented") : "";

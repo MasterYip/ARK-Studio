@@ -10,7 +10,8 @@ package server
 //                        short session id ("MasterYip/s_…a180a6")
 //   own agent session    the agent's name or device and the end of its
 //   (X-ARK-Agent-Session) session id ("MasterYip/lab-pc·a1b2")
-//   device only          the agent's name or device ("MasterYip/lab-pc")
+//   device or token only the agent's name, device or personal token label
+//                        ("MasterYip/lab-pc")
 //   nothing known        as before ("MasterYip", "MasterYip/claude")
 //
 // Titles are read when a payload is built (sessions can be renamed), once
@@ -23,6 +24,7 @@ import (
 	"sync"
 
 	"arkstudio/go/internal/compat/pyjson"
+	"arkstudio/go/internal/org"
 	"arkstudio/go/internal/presence"
 	"arkstudio/go/internal/project"
 	"arkstudio/go/internal/sessions"
@@ -167,6 +169,12 @@ func (c *reqCtx) whoOf(projectID, actor string, w store.Writer, titles bool) age
 	if name == "" && w.Host != "" {
 		name = c.app.knownHostName(projectID, w.Host)
 	}
+	if name == "" && w.Token != "" && titles {
+		name = c.tokenLabelOf(w.Token)
+	}
+	if name == "" {
+		name = w.Host // the device id when it has no name
+	}
 	switch {
 	case w.Session != "":
 		who.Key = actor + "#" + w.Session
@@ -186,13 +194,73 @@ func (c *reqCtx) whoOf(projectID, actor string, w store.Writer, titles bool) age
 			short = clipRunes(name, agentShortRunes-len([]rune(tail))-1) + "·" + tail
 		}
 		who.Label = person + "/" + short
-	case w.Host != "":
+	case w.Host != "" || w.Token != "":
 		who.Key = actor + "@" + w.Host
+		if w.Host == "" {
+			who.Key = actor + "~" + w.Token
+		}
 		if name != "" {
 			who.Label = person + "/" + clipRunes(name, agentShortRunes)
 		}
 	}
 	return who
+}
+
+// tokenLabelOf is the label of a personal agent token, once per request
+// ("" for ARK session tokens and unknown ones).
+func (c *reqCtx) tokenLabelOf(id string) string {
+	if label, ok := c.tokenLabels[id]; ok {
+		return label
+	}
+	label := ""
+	if c.app.Org != nil {
+		label = strings.TrimSpace(c.app.Org.AgentTokenLabel(c.ctx, id))
+		if strings.HasPrefix(label, org.SessionTokenLabel) {
+			label = ""
+		}
+	}
+	if c.tokenLabels == nil {
+		c.tokenLabels = map[string]string{}
+	}
+	c.tokenLabels[id] = label
+	return label
+}
+
+// labelRow sets labelKey ("actor_label", "author_label", "by_label"),
+// "session" and "agent_session" on o when actor is an agent told apart from
+// its bare actor by w.  o's own "session" is replaced (it is w's).
+func (c *reqCtx) labelRow(projectID string, o *pyjson.Object, actor, labelKey string, w store.Writer) {
+	if o == nil || !strings.HasPrefix(actor, "agent:") {
+		return
+	}
+	if who := c.agentWho(projectID, actor, w); who.distinct(actor) {
+		setWho(o, labelKey, who)
+	}
+}
+
+// labelWriterRow is labelRow for a row that carries its writer's keys
+// itself (message replies, conversation items: store.WriterOf).
+func (c *reqCtx) labelWriterRow(projectID string, o *pyjson.Object, actorKey, labelKey string) {
+	if o == nil {
+		return
+	}
+	c.labelRow(projectID, o, strOrEmpty(o.Value(actorKey)), labelKey, store.WriterOf(o))
+}
+
+// labelMessages labels the replies in the threads of message objects
+// (store.messageObject): "author_label", "session", "agent_session".
+func (c *reqCtx) labelMessages(projectID string, msgs ...any) {
+	for _, m := range msgs {
+		o, _ := m.(*pyjson.Object)
+		if o == nil {
+			continue
+		}
+		thread, _ := o.Value("thread").([]any)
+		for _, e := range thread {
+			r, _ := e.(*pyjson.Object)
+			c.labelWriterRow(projectID, r, "by", "author_label")
+		}
+	}
 }
 
 // presenceWho is the presence form of who.
@@ -428,5 +496,39 @@ func (c *reqCtx) labelUpdateItems(p *project.Project, rows []store.UpdateRow, it
 		if len(list) > 0 {
 			it.Set("worked_by", list)
 		}
+	}
+}
+
+// labelOverview labels the agent rows of the Home overview: recent
+// activity ("actor_label") and the agents that wrote ("label").  The store
+// keeps the overview cached and its copy is shallow, so labelled rows are
+// copies.
+func (c *reqCtx) labelOverview(projectID string, data *pyjson.Object) {
+	if data == nil {
+		return
+	}
+	copyAgentRows := func(items []any) []any {
+		out := make([]any, len(items))
+		for i, x := range items {
+			if o, _ := x.(*pyjson.Object); o != nil && strings.HasPrefix(strOrEmpty(o.Value("actor")), "agent:") {
+				x = o.Copy()
+			}
+			out[i] = x
+		}
+		return out
+	}
+	if items, ok := data.Value("activity").([]any); ok {
+		items = copyAgentRows(items)
+		c.labelActivity(projectID, items)
+		data.Set("activity", items)
+	}
+	if agents, ok := data.Value("agents").(*pyjson.Object); ok {
+		recent, _ := agents.Value("recent").([]any)
+		recent = copyAgentRows(recent)
+		for _, x := range recent {
+			o, _ := x.(*pyjson.Object)
+			c.labelWriterRow(projectID, o, "actor", "label")
+		}
+		data.Set("agents", agents.Copy().Set("recent", recent))
 	}
 }

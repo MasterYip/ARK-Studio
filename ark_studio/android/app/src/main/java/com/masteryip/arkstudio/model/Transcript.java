@@ -76,6 +76,17 @@ public final class Transcript {
         return out;
     }
 
+    public static boolean linkedTo(JSONObject session, String uid) {
+        if (uid == null || uid.isEmpty()) return false;
+        if (uid.equals(session.optString("task_ref"))) return true;
+        JSONArray refs = session.optJSONArray("linked_units");
+        for (int i = 0; refs != null && i < refs.length(); i++) {
+            Object ref = refs.opt(i);
+            if (uid.equals(ref instanceof JSONObject ? ((JSONObject) ref).optString("uid") : ref)) return true;
+        }
+        return false;
+    }
+
     public static List<Block> threadBlocks(JSONArray items) {
         List<Block> blocks = new ArrayList<>();
         List<JSONObject> tools = null;

@@ -1,0 +1,19 @@
+<resources>
+    <string name="linked_sessions">Linked sessions</string>
+    <string name="no_linked_sessions">No sessions are linked to this node.</string>
+    <string name="run_artifacts">Session files</string>
+    <string name="folder_empty">This folder is empty.</string>
+    <string name="folder_truncated">Only part of this folder is shown.</string>
+    <string name="run_questions">Agent questions</string>
+    <string name="run_reply">Reply</string>
+    <string name="run_handled">Mark handled</string>
+    <string name="run_answer_sent">Reply sent</string>
+    <string name="run_answer_queued">Reply queued for the next turn</string>
+    <string name="run_allow_once">Allow once</string>
+    <string name="run_deny">Deny</string>
+    <string name="run_request_decided">Decision sent</string>
+    <string name="run_save_copy">Save a copy</string>
+    <string name="run_download_instead">This file has no text preview. Save a copy to open it in another app.</string>
+    <string name="run_file_saved">File saved</string>
+    <string name="run_write_failed">Could not write to this location.</string>
+</resources>

@@ -20,6 +20,5 @@ func TestMain(m *testing.M) {
 		return
 	}
 	os.Setenv("ARK_LOCATION_SIZES", "off")
-	testpath.Use()
-	os.Exit(m.Run())
+	os.Exit(testpath.Run(m.Run))
 }

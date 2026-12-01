@@ -64,6 +64,10 @@ again. Two things fix that:
   first use, so projects that never use messaging keep the frozen Python
   schema. Columns: sender, owner (whose agents receive it), target, unit,
   body, status, timestamps, a reply thread (JSON, at most 50 entries).
+  Each reply keeps who wrote it, as agent activity does (`session`,
+  `agent_session`, `agent_token`, `agent_host`); replies are listed with
+  `author_label` ("Person/SessionShortName", as in presence and comments).
+  A reply without them shows the person's name.
 - **Images (D-0062).** An image pasted into the composer is uploaded first
   (`POST /api/media/project/upload`, table `project_media`, created on
   first use; with a unit, `POST /api/media/upload`) and the body holds a

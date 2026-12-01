@@ -7,7 +7,7 @@ import { t, typeLabel } from "./i18n.js";
 import { keepDraft, dropDraft } from "./drafts.js";
 import { attachImagePaste, textWithImages } from "./image-paste.js";
 import { icon } from "./icons.js";
-import { openModal, toast } from "./components.js";
+import { agentNameEl, openModal, toast, tWho } from "./components.js";
 import { appendFolded } from "./show-more.js";
 import { apiFor, authenticatedUrl, mediaUrl } from "./api.js";
 import { openMediaLightbox } from "./image-viewer.js";
@@ -226,12 +226,13 @@ export function assignedSection(ctx) {
   const entries = assignedEntries(ctx.S.needsAssigned || [], ctx.S.needsYou || []);
   if (!entries.length) return null;
   const row = (entry) => {
-    const by = entry.by_name || displayName(entry.by) || entry.by;
-    const line = entry.units.length > 1 ? t("needs.assigned.many", { by, n: entry.units.length }) : t("needs.assigned.one", { by });
+    // An agent's assignment by its session label (agent_labels.go).
+    const by = entry.by_label ? agentNameEl(ctx, entry.by_label, entry) : entry.by_name || displayName(entry.by) || entry.by;
+    const line = entry.units.length > 1 ? tWho("needs.assigned.many", by, { n: entry.units.length }, "by") : tWho("needs.assigned.one", by, {}, "by");
     return h("article", { class: `needs-assigned-row ${entry.new ? "new" : ""}`.trim(), dataset: { batch: entry.batch } },
       h("div", { class: "needs-assigned-head" },
         entry.new ? h("span", { class: "needs-assigned-new" }, t("needs.assigned.new")) : null,
-        h("span", { class: "needs-assigned-by" }, line),
+        h("span", { class: "needs-assigned-by" }, ...line),
         entry.at ? h("span", { class: "needs-age", title: fmtDateTime(entry.at) }, relativeTime(entry.at)) : null,
         h("button", { class: "link needs-assigned-clear", type: "button", title: t("needs.assigned.clear_title"),
           onclick: () => clearAssigned(ctx, entry) }, t("needs.assigned.clear"))),
@@ -353,7 +354,7 @@ export async function clearNotices(ctx, keys = []) {
 export async function openReply(ctx, reply) {
   setReplyReadState(ctx, reply, true);
   if (reply.kind === "agent_reply") { // an agent's reply to a message: its conversation
-    openConversation(reply.target, { unit: reply.uid || "", projectId: ctx.S.project?.id || "", label: reply.author_name || "" });
+    openConversation(reply.target, { unit: reply.uid || "", projectId: ctx.S.project?.id || "", label: replyNotice(reply).who });
     return;
   }
   await ctx.openUnit(reply.uid);
@@ -414,7 +415,7 @@ export function replyRow(ctx, reply) {
   },
     h("span", { class: "needs-unseen-dot", "aria-hidden": "true" }),
     h("span", { class: "needs-reply-text" },
-      h("b", { class: `needs-reply-who${n.agent ? " agent" : ""}` }, n.agent ? icon("cpu", "sm") : null, who),
+      h("b", { class: `needs-reply-who${n.agent ? " agent" : ""}` }, n.agent ? icon("cpu", "sm") : null, n.row ? agentNameEl(ctx, n.who, n.row) : who),
       h("span", { class: "needs-reply-verb" }, reply.kind === "mention" ? t("needs.replies.mention_verb")
         : reply.kind === "agent_reply" ? t("needs.replies.agent_verb") : t("needs.replies.verb")),
       n.uid ? h("span", { class: "needs-uid" }, n.uid) : null,
@@ -1076,7 +1077,7 @@ function previousRoundLine(prev) {
       outcome ? ` · ${outcome}` : ""),
     comments.map((c) => h("span", {
       class: `needs-prev-item ${c.resolved ? "resolved" : "open"}`,
-      title: `${displayName(c.author) || ""} · ${fmtDateTime(c.created_at)}`,
+      title: `${displayName(authorName(c)) || ""} · ${fmtDateTime(c.created_at)}`,
     }, h("i", { "aria-label": c.resolved ? t("review_req.resolved") : t("review_req.unresolved") },
       c.resolved ? "✓" : "●"), " ", stripMd(c.body))));
 }
@@ -1366,7 +1367,7 @@ function reviewGroupCard(ctx, group) {
         h("span", { class: "needs-note-text" }, noteBlock(ctx, group.review_note, "", group.anchors)))
       : h("div", { class: "needs-note missing" }, h("span", { class: "needs-note-label" }, t("review_req.no_note"))),
     comments.length ? h("div", { class: "needs-prev" }, comments.slice(-3).map((c) => h("span", {
-      class: `needs-prev-item ${c.resolved ? "resolved" : "open"}`, title: `${displayName(c.author) || ""} · ${fmtDateTime(c.created_at)}`,
+      class: `needs-prev-item ${c.resolved ? "resolved" : "open"}`, title: `${displayName(authorName(c)) || ""} · ${fmtDateTime(c.created_at)}`,
     }, h("i", null, c.resolved ? "✓" : "●"), " ", stripMd(c.body)))) : null,
     memberTable(ctx, members, { outcome: true }),
     h("div", { class: "needs-foot" },
@@ -1423,7 +1424,7 @@ function reviewGroupComment(ctx, group) {
     title: t("review_req.group_comment_title", { title: group.title }),
     body: h("div", null,
       past.length ? h("div", { class: "needs-history" }, past.map((c) => h("div", { class: `needs-history-item kind-${c.kind}${c.resolved ? " resolved" : ""}` },
-        h("b", null, `${displayName(c.author) || c.author} · ${fmtDate(c.created_at)}`), " ", ...textWithImages(c.body)))) : null,
+        h("b", null, `${displayName(authorName(c)) || authorName(c)} · ${fmtDate(c.created_at)}`), " ", ...textWithImages(c.body)))) : null,
       h("div", { class: "field" }, h("label", null, t("needs.comment_label")), input)),
     actions: [
       { label: t("action.cancel"), ghost: true },

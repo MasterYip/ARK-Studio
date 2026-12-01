@@ -47,12 +47,14 @@
         <activity
             android:name=".ShellActivity"
             android:exported="false"
-            android:launchMode="singleTop"
-            android:configChanges="orientation|screenSize|keyboardHidden|screenLayout" />
+            android:launchMode="singleTop" />
         <activity
             android:name=".TaskActivity"
             android:exported="false"
             android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".AssistantActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".NodeBrowserActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".WorkspaceFilesActivity" android:exported="false" />
         <activity android:name=".NodeActivity" android:exported="false" />
         <activity android:name=".NotifySettingsActivity" android:exported="false" />
         <activity

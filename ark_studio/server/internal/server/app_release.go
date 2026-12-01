@@ -25,8 +25,8 @@ import (
 const (
 	defaultReleaseRepo = "MasterYip/ARK-Studio"
 	defaultReleaseAPI  = "https://api.github.com"
-	releaseTTL         = time.Hour       // a good answer is reused this long
-	releaseRetry       = 5 * time.Minute // a failed lookup is not retried sooner
+	releaseTTL         = 10 * time.Minute // a good answer is reused this long (60 lookups/hour stays far below the rate limit)
+	releaseRetry       = 5 * time.Minute  // a failed lookup is not retried sooner
 	releaseTimeout     = 5 * time.Second
 	apkInfoTimeout     = 3 * time.Minute // reading an APK's version from its release asset (in the background)
 )

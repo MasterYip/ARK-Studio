@@ -8,6 +8,7 @@ import { clearStarterTokens } from "./starter-token-store.js";
 import { awaitConfirmedClaim } from "./mobile-tunnel-model.js";
 import { phoneMayCall } from "./mobile-scope-model.js";
 import { createConnectivity, isProxyFailure } from "./connectivity.js";
+import { rememberWrites, writtenUnitIds } from "./live-sync-model.js";
 import {
   cacheRoute, mergeBodiesDelta, mergeSnapshotDelta, servePolicy, staleAfterDelta,
 } from "./client-cache-model.js";
@@ -195,8 +196,9 @@ export function perfMark(name) {
 // liveSince are current unless a delta marked them stale.  ownWriteAt: this
 // tab's last write.  syncRequestedAt: the last "Sync now" (entries checked
 // before it are read from the server).  offline: the server is unreachable;
-// cached data is shown read-only.
-export const syncState = { live: false, liveSince: 0, ownWriteAt: 0, syncRequestedAt: 0, offline: false, syncing: 0, connectivity: "online" };
+// cached data is shown read-only.  ownUnits: unit id -> when this tab last
+// wrote it (live-sync-model.js: a pushed change of only these is its own).
+export const syncState = { live: false, liveSince: 0, ownWriteAt: 0, syncRequestedAt: 0, offline: false, syncing: 0, connectivity: "online", ownUnits: new Map() };
 if (typeof window !== "undefined") window.__ARK_SYNC__ = syncState; // diagnostics and smoke tests
 
 // Server reachability (connectivity.js).  Every response clears it; a
@@ -365,6 +367,7 @@ async function request(path, options = {}) {
     reportAuthErrors(error);
     throw error;
   }
+  if (writes) rememberWrites(syncState.ownUnits, writtenUnitIds(path, data));
   if (method === "GET" && !options.noCache && !tabProject && clientCache.identity && cacheRoute(path)) {
     // No tab project yet (first request of a new tab): file the reply under
     // the project the server chose, so the next start renders from it.
@@ -790,7 +793,7 @@ export const api = {
   scheduleTranscript: (run) => request(`/api/project/schedules/transcript${qs({ run })}`, { noCache: true }),
   branchSuggest: (query = {}) => request(`/api/project/branches/suggest${qs(query)}`, { noCache: true }),
   // name: one line, or a list of lines (their combined page).
-  branchTopic: (name, { full = false, exact = false } = {}) => request(`/api/project/branch-topic${qs({ name, ...(full ? { full: 1 } : {}), ...(exact ? { exact: 1 } : {}) })}`),
+  branchTopic: (name, { full = false, exact = false, fresh = false } = {}) => request(`/api/project/branch-topic${qs({ name, ...(full ? { full: 1 } : {}), ...(exact ? { exact: 1 } : {}) })}`, { fresh }),
   renameLine: (body) => request("/api/project/branches/rename", { method: "POST", body }),
   projects: () => request("/api/projects"),
   createProject: (body) => request("/api/projects", { method: "POST", body }),
@@ -975,14 +978,15 @@ export const api = {
   activity: (limit = 40) => request(`/api/activity${qs({ limit })}`),
 
   createLink: (body) => request("/api/links", { method: "POST", body }),
-  topics: () => request("/api/topics"),
+  topics: ({ fresh = false } = {}) => request("/api/topics", { fresh }),
   // A ref "branch:<name>" (unit ids never hold ":") is a line without a stored topic.
   // exact: a line's own units only (default: with the lines below it).
   // A line's tag opens the line view; several tags joined by spaces (a
   // multi-selection of lines) open their combined view in one request.
-  topic: (id, { full = false, exact = false } = {}) => (/^[^:\s]+:\S/.test(String(id))
-    ? api.branchTopic(String(id).trim().split(/\s+/).map((tag) => tag.slice(tag.indexOf(":") + 1)), { full, exact })
-    : request(`/api/units/${encodeURIComponent(id)}/members${full ? "?full=1" : ""}`)),
+  // fresh: read from the server (a change from elsewhere), not the cache.
+  topic: (id, { full = false, exact = false, fresh = false } = {}) => (/^[^:\s]+:\S/.test(String(id))
+    ? api.branchTopic(String(id).trim().split(/\s+/).map((tag) => tag.slice(tag.indexOf(":") + 1)), { full, exact, fresh })
+    : request(`/api/units/${encodeURIComponent(id)}/members${full ? "?full=1" : ""}`, { fresh })),
   addTopicMembers: (id, members) => request(`/api/units/${encodeURIComponent(id)}/members`, { method: "POST", body: { add: members } }),
   designTopic: (id, body) => request(`/api/units/${encodeURIComponent(id)}/members`, { method: "PATCH", body }),
   updateLink: (id, body) => request(`/api/links/${encodeURIComponent(id)}`, { method: "PATCH", body }),
@@ -1085,7 +1089,8 @@ export const api = {
   inbox: (params = {}) => request(`/api/inbox${qs(params)}`, { noCache: true }),
   inboxCount: () => request("/api/inbox/count", { noCache: true }),
   inboxAdd: (body) => request("/api/inbox", { method: "POST", body }),
-  inboxSeen: () => request("/api/inbox/seen", { method: "POST", body: {} }),
+  // {ids}: the items the person read; without ids every item.
+  inboxSeen: (ids) => request("/api/inbox/seen", { method: "POST", body: Array.isArray(ids) ? { ids } : {} }),
   inboxTriage: () => request("/api/inbox/triage", { method: "POST", body: {} }),
   inboxPrefs: (body) => request("/api/inbox/prefs", { method: "POST", body }),
   taskHandoffs: (unit) => request(`/api/task-handoff${qs({ unit })}`),

@@ -131,7 +131,7 @@ func (c *reqCtx) observeActivity(ev store.ActivityEvent) {
 		return
 	}
 	// Go only: the project picker's "updated by" (project_people.go).
-	c.app.noteWriter(p.ID(), c.actor(), ev.Actor)
+	c.app.noteWriter(p.ID(), c.actor(), ev.Actor, c.agentSelf())
 	if c.app.Presence == nil || ev.Unit == 0 || !strings.HasPrefix(ev.Actor, "agent:") {
 		return
 	}

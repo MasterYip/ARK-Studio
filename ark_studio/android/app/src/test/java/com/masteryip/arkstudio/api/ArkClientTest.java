@@ -139,6 +139,28 @@ public class ArkClientTest {
     }
 
     @Test
+    public void replyUsesCurrentSessionStateEachTime() throws Exception {
+        List<String> requests = new ArrayList<>();
+        MiniHttpServer runs = new MiniHttpServer(exchange -> {
+            requests.add(exchange.method + " " + exchange.path());
+            if (exchange.method.equals("GET")) {
+                String status = requests.size() == 1 ? "running" : "stopped";
+                return json(200, new JSONObject().put("session", new JSONObject().put("status", status)).toString());
+            }
+            return json(200, exchange.body);
+        });
+        try {
+            ArkClient client = new ArkClient("http://127.0.0.1:" + runs.port(), "arkm_fixture");
+            assertEquals("first", client.replyToSession("s_qa", "first").getString("text"));
+            assertEquals("second", client.replyToSession("s_qa", "second").getString("text"));
+            assertEquals(java.util.Arrays.asList("GET /api/agent-sessions/s_qa", "POST /api/agent-sessions/s_qa/steer",
+                    "GET /api/agent-sessions/s_qa", "POST /api/agent-sessions/s_qa/continue"), requests);
+        } finally {
+            runs.stop();
+        }
+    }
+
+    @Test
     public void revokedTokenIsSignedOut() {
         try {
             new ArkClient(base, "arkm_t").get("/api/revoked");

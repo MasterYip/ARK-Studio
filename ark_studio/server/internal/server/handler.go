@@ -53,6 +53,7 @@ type reqCtx struct {
 	token         *personalToken          // personal arka_ token bound to this request
 	sessLink      *sessionLink            // the ARK session the request comes from (agent_session.go)
 	sessBriefs    map[string]sessionBrief // session titles read by this request (agent_labels.go)
+	tokenLabels   map[string]string       // agent token labels read by this request (agent_labels.go)
 	forcedProject string                  // X-ARK-Project or the task session's project
 	mobileSession *mobile.Session         // paired device of this request
 	bodyConsumed  bool                    // the request body was read (_body_consumed)
@@ -176,6 +177,8 @@ func (c *reqCtx) handleError(err error) {
 		} else {
 			c.fail(api.Status, api.Message, api.Code)
 		}
+	case errors.Is(err, store.ErrUnitTextConflict):
+		c.fail(409, err.Error(), "UNIT_TEXT_CONFLICT")
 	case errors.As(err, &moved): // store/move.go: a write to a moved unit
 		c.fail(409, moved.Error(), "UNIT_MOVED")
 	case errors.As(err, &merged): // store/move.go: a merged project is read-only

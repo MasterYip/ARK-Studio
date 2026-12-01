@@ -755,13 +755,14 @@ function createExplorer(ctx) {
 
   // The lists, when the topic page did not bring them (another page, a
   // project switch).
-  async function load({ force = false } = {}) {
+  // `fresh`: a change from elsewhere; read past the cache.
+  async function load({ force = false, fresh = false } = {}) {
     const project = S.project?.id || "";
     if (!project || (!force && loaded === project)) return;
     if (loading) return loading;
     loading = (async () => {
       try {
-        const [list, branches] = await Promise.all([api.topics(), api.branches().catch(() => ({ items: [] }))]);
+        const [list, branches] = await Promise.all([api.topics({ fresh }), api.branches().catch(() => ({ items: [] }))]);
         if ((S.project?.id || "") !== project) return;
         loaded = project;
         setTopics(list.items || [], branchTopicEntries(branches.items || []));

@@ -8,8 +8,13 @@ import (
 	"arkstudio/go/internal/compat/pyjson"
 )
 
-// IDStatus is one session's id and display status.
-type IDStatus struct{ ID, Status string }
+// IDStatus is one session's id and display status, and what else a session
+// list shows of it (title, closed, shared) so a rename or a close is
+// announced as a change too.
+type IDStatus struct {
+	ID, Status, Title string
+	Closed, Shared    bool
+}
 
 // Visible lists the sessions of projectID that (user, admin) may see:
 // SessionManager.list() filtered like Handler._accessible_session_ids
@@ -32,7 +37,9 @@ func (m *Manager) Visible(projectID, user string, admin bool) []IDStatus {
 		if !(admin || pyjson.Truthy(meta.Value("shared")) || (owner != "" && strings.EqualFold(owner, user))) {
 			continue
 		}
-		out = append(out, IDStatus{ID: pyjson.Str(meta.Value("id")), Status: displayOnly(m.displayStatus(meta))})
+		out = append(out, IDStatus{ID: pyjson.Str(meta.Value("id")), Status: displayOnly(m.displayStatus(meta)),
+			Title: strOr(meta.Value("title")), Closed: pyjson.Truthy(meta.Value("closed")),
+			Shared: pyjson.Truthy(meta.Value("shared"))})
 	}
 	return out
 }

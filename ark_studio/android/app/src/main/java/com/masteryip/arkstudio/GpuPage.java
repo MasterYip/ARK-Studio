@@ -1,6 +1,10 @@
 package com.masteryip.arkstudio;
 
+import android.graphics.Typeface;
+import android.os.Bundle;
+import android.text.TextUtils;
 import android.view.View;
+import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -8,7 +12,6 @@ import com.masteryip.arkstudio.api.ApiException;
 import com.masteryip.arkstudio.api.ArkClient;
 import com.masteryip.arkstudio.model.GpuOwnership;
 import com.masteryip.arkstudio.model.WebRoutes;
-import com.masteryip.arkstudio.ui.Async;
 import com.masteryip.arkstudio.ui.Fmt;
 import com.masteryip.arkstudio.ui.Labels;
 import com.masteryip.arkstudio.ui.Ui;
@@ -16,14 +19,39 @@ import com.masteryip.arkstudio.ui.Ui;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.Set;
+
 /**
  * GPU servers and queue (read-only on phones: the server keeps queue submit
  * and cancel off the paired-device allow-list). Owned share is highlighted
  * with the web's {@code gpuOwnership} rules.
  */
 final class GpuPage extends ShellActivity.Page {
+    private final Set<String> expandedJobs = new HashSet<>();
+
     GpuPage(ShellActivity activity) {
         super(activity);
+    }
+
+    @Override
+    void saveState(Bundle state) {
+        super.saveState(state);
+        state.putStringArrayList("expandedJobs", new ArrayList<>(expandedJobs));
+    }
+
+    @Override
+    void restoreState(Bundle state) {
+        super.restoreState(state);
+        ArrayList<String> ids = state.getStringArrayList("expandedJobs");
+        if (ids != null) expandedJobs.addAll(ids);
+    }
+
+    @Override
+    void invalidate() {
+        super.invalidate();
+        expandedJobs.clear();
     }
 
     @Override
@@ -39,7 +67,7 @@ final class GpuPage extends ShellActivity.Page {
     @Override
     void load(boolean user) {
         ArkClient api = a.api;
-        Async.run(a, () -> api.get("/api/gpu/dashboard"), this::render, error -> {
+        fetch(() -> api.get("/api/gpu/dashboard"), this::render, error -> {
             if (!error.isNetwork() && !error.isSignedOut() && error.getStatus() >= 400
                     && error.getStatus() != 401) {
                 unavailable(error);
@@ -164,25 +192,81 @@ final class GpuPage extends ShellActivity.Page {
         String status = job.optString("status");
         LinearLayout row = Ui.row(a);
         row.addView(Ui.chip(a, Labels.of(a, status), Ui.statusColor(a, status), Ui.statusSoft(a, status)));
-        String rawLabel = job.optString("job", "");
-        final String label = rawLabel.isEmpty() || "null".equals(rawLabel) ? job.optString("id") : rawLabel;
-        row.addView(Ui.oneLine(Ui.label(a, label, 14, Ui.text(a), true)), Ui.lp(0, Ui.WRAP, 1));
+        String id = value(job, "id");
+        String name = value(job, "job");
+        String label = name.isEmpty() ? id : name;
+        row.addView(Ui.label(a, label, 14, Ui.text(a), true), Ui.lp(0, Ui.WRAP, 1));
         card.addView(row);
+
+        ArrayList<String> meta = new ArrayList<>();
+        String server = value(job, "server");
+        if (!server.isEmpty()) meta.add(server);
         JSONArray indices = job.optJSONArray("gpu_indices");
-        StringBuilder meta = new StringBuilder(job.optString("server", ""));
         if (indices != null && indices.length() > 0) {
-            meta.append(" · GPU ");
-            for (int i = 0; i < indices.length(); i++) meta.append(i > 0 ? "," : "").append(indices.opt(i));
+            ArrayList<String> gpus = new ArrayList<>();
+            for (int i = 0; i < indices.length(); i++) gpus.add(indices.optString(i));
+            meta.add("GPU " + TextUtils.join(", ", gpus));
         }
-        String owner = job.optString("owner", "");
-        if (!owner.isEmpty()) meta.append(" · ").append(owner);
-        String task = job.optString("task", "");
-        if (!task.isEmpty() && !"null".equals(task)) meta.append(" · ").append(task);
-        card.addView(Ui.oneLine(Ui.small(a, meta.toString())));
-        String session = job.optString("session", "");
-        if (!session.isEmpty() && !"null".equals(session)) {
+        String owner = value(job, "owner");
+        if (!owner.isEmpty()) meta.add(owner);
+        String task = value(job, "task");
+        if (!task.isEmpty()) meta.add(task);
+        if (!meta.isEmpty()) card.addView(Ui.small(a, TextUtils.join(" · ", meta)));
+
+        String session = value(job, "session");
+        if (!session.isEmpty()) {
             Ui.clickable(card, v -> a.startActivity(RunActivity.intent(a, session, label)));
         }
+        if (id.isEmpty()) return card;
+        Button toggle = Ui.button(a, "", false, false);
+        card.addView(toggle, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 6, 0, 0));
+        LinearLayout details = Ui.column(a);
+        card.addView(details);
+        bindJobDetails(job, toggle, details);
+        toggle.setOnClickListener(v -> {
+            if (!expandedJobs.remove(id)) expandedJobs.add(id);
+            bindJobDetails(job, toggle, details);
+        });
         return card;
+    }
+
+    private void bindJobDetails(JSONObject job, Button toggle, LinearLayout details) {
+        String id = value(job, "id");
+        boolean expanded = expandedJobs.contains(id);
+        toggle.setText(expanded ? R.string.review_collapse : R.string.gpu_job_details);
+        details.removeAllViews();
+        details.setVisibility(expanded ? View.VISIBLE : View.GONE);
+        if (!expanded) return;
+        details.addView(Ui.small(a, id));
+        if (!job.isNull("exit_code")) {
+            details.addView(Ui.small(a, a.getString(R.string.gpu_exit_code, job.optString("exit_code"))));
+        }
+        String error = value(job, "error");
+        if (!error.isEmpty()) details.addView(Ui.label(a, error, 14, Ui.danger(a), false));
+        details.addView(Ui.heading(a, a.getString(R.string.gpu_recent_output)));
+        String tail = value(job, "log_tail");
+        TextView output = Ui.small(a, tail.isEmpty() ? a.getString(R.string.gpu_no_output) : tail);
+        if (!tail.isEmpty()) {
+            output.setTypeface(Typeface.MONOSPACE);
+            output.setTextIsSelectable(true);
+        }
+        details.addView(output);
+        String task = value(job, "task");
+        if (task.matches("(?:[A-Z]{1,6}-)?[0-9]+")) {
+            Button open = Ui.button(a, a.getString(R.string.gpu_open_task, task), false, false);
+            open.setOnClickListener(v -> a.startActivity(task.startsWith("T-")
+                    ? TaskActivity.intent(a, task) : NodeActivity.intent(a, task)));
+            details.addView(open, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 6, 0, 0));
+        }
+        String session = value(job, "session");
+        if (!session.isEmpty()) {
+            Button open = Ui.button(a, a.getString(R.string.gpu_open_session), false, false);
+            open.setOnClickListener(v -> a.startActivity(RunActivity.intent(a, session, value(job, "job"))));
+            details.addView(open, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 6, 0, 0));
+        }
+    }
+
+    private static String value(JSONObject job, String key) {
+        return job.isNull(key) ? "" : job.optString(key);
     }
 }

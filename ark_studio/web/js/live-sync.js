@@ -3,12 +3,17 @@
 // GET /api/events (server-sent events) announces every committed change with
 // the new change cursor; the client then fetches GET /api/changes since the
 // cursor of its cached snapshot and merges it.  If the stream cannot connect
-// (a proxy blocks it) the old revision poll takes over.  ``denied`` and
-// ``auth`` events report a revoked grant or an ended session.
+// (a proxy blocks it) a slow revision poll takes over (once a minute, while
+// the page is shown; the stream is tried again every five minutes).
+// ``denied`` and ``auth`` events report a revoked grant or an ended
+// session; ``inbox`` a change to the person's Inbox (inbox.js).
 import { api, applyDelta, authenticatedUrl, checkConnectivity, clientCache, syncState, tabProjectId } from "./api.js";
 import { PROBE_MAX_MS, PROBE_MIN_MS, sseNextStep } from "./connectivity.js";
+import { deltaIsOwn } from "./live-sync-model.js";
 
-const POLL_MS = 3500;
+// Only when the stream cannot connect: a short poll would cost every open
+// tab a request every few seconds for changes the stream pushes anyway.
+const POLL_MS = 60000;
 const SNAPSHOT = "/api/graph/snapshot?bodies=0";
 
 let source = null;
@@ -19,6 +24,9 @@ let reconnectTimer = 0;
 let reconnectDelay = PROBE_MIN_MS;
 let knownCursor = "";
 let knownRevision = "";
+// The Inbox token of the last "inbox" frame (kept across reconnects: a new
+// stream's first frame says whether anything changed meanwhile).
+let inboxToken = null;
 let pending = false;
 let busy = false;
 // The cache always follows the server; views decide themselves when to
@@ -62,7 +70,9 @@ async function pull(cursor, { own = false } = {}) {
       changed = true;
     }
     knownCursor = delta?.cursor || cursor || knownCursor;
-    if (changed) handlers.onChange({ delta, cursor: knownCursor, own });
+    // Own only when the delta holds nothing but this tab's writes: a change
+    // from elsewhere in the same moment still repaints the view.
+    if (changed) handlers.onChange({ delta, cursor: knownCursor, own: own && deltaIsOwn(delta, syncState.ownUnits) });
   } catch {
     pending = true;
     setTimeout(() => retryPending(), 5000);
@@ -104,7 +114,8 @@ function connect() {
   if (typeof EventSource === "undefined") { startPolling(); return; }
   // presence=1: the agent presence frames too (presence.js, T-0043), and
   // "agents" when an external agent appears or goes on- or offline.
-  const url = authenticatedUrl("/api/events?presence=1");
+  // inbox=1: "inbox" when the person's Inbox changes (events_inbox.go).
+  const url = authenticatedUrl("/api/events?presence=1&inbox=1");
   source = new EventSource(url);
   let opened = false;
   const stream = source;
@@ -128,6 +139,14 @@ function connect() {
     const project = tabProjectId();
     clientCache.markStale((route) => /^\/api\/(agent-sessions|session-contexts|worktrees|gpu\/dashboard)/.test(route), project);
     emit("ark:sessions-changed", { project });
+  });
+  // The person's Inbox changed (an item came in, was filed, read, ...).
+  source.addEventListener("inbox", (event) => {
+    let data;
+    try { data = JSON.parse(event.data); } catch { return; }
+    const changed = inboxToken !== null && data.token !== inboxToken;
+    inboxToken = data.token;
+    if (changed) emit("ark:inbox-changed", { token: data.token });
   });
   // One of this account's external agents appeared or went on- or offline:
   // the Sessions list and the Home card read their lists again.
@@ -184,19 +203,35 @@ function scheduleReconnect() {
   reconnectDelay = Math.min(PROBE_MAX_MS, reconnectDelay * 2);
 }
 
+// While polling, the stream is tried again now and then (a proxy that
+// blocked it may let it through later).
+const STREAM_RETRY_MS = 5 * 60 * 1000;
+
 function startPolling() {
   if (pollTimer) return;
+  const since = Date.now();
   const tick = async () => {
     if (document.hidden) return;
+    if (Date.now() - since > STREAM_RETRY_MS) { reconnect(); return; }
     try {
       const data = await api.revision();
       onRevision(data);
     } catch { /* offline: retry next tick */ }
+    // Without the stream there are no "inbox" frames: the Inbox reads its
+    // count again at the same pace.
+    emit("ark:inbox-changed", { poll: true });
   };
   tick();
   pollTimer = window.setInterval(tick, POLL_MS);
+  // A page shown again catches up at once instead of waiting a minute.
+  if (!pollVisibility) {
+    pollVisibility = () => { if (pollTimer && !document.hidden) tick(); };
+    document.addEventListener("visibilitychange", pollVisibility);
+  }
   emit("ark:live", { live: false, polling: true });
 }
+
+let pollVisibility = null;
 
 function stop() {
   clearTimeout(reconnectTimer);
@@ -206,6 +241,8 @@ function stop() {
   if (pollTimer) {
     window.clearInterval(pollTimer);
     pollTimer = 0;
+    if (pollVisibility) document.removeEventListener("visibilitychange", pollVisibility);
+    pollVisibility = null;
     emit("ark:live", { live: false, polling: false });
   }
   setLive(false);

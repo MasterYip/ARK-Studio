@@ -737,14 +737,22 @@ func agentWriters(ctx context.Context, q sqlitedb.Querier, since string) (*pyjso
 	if err != nil {
 		return nil, err
 	}
-	rows, err := sqlitedb.Query(ctx, q, "SELECT actor, COUNT(*) n, MAX(at) last FROM activity "+
+	rows, err := sqlitedb.Query(ctx, q, "SELECT actor, COUNT(*) n, MAX(at) last, MAX(id) last_id FROM activity "+
 		"WHERE actor LIKE 'agent:%' AND at >= ? GROUP BY actor ORDER BY last DESC, actor LIMIT 8", since)
 	if err != nil {
 		return nil, err
 	}
 	recent := []any{}
 	for _, r := range rows {
-		recent = append(recent, pyjson.NewObject("actor", r.Get("actor"), "writes", r.Get("n"), "last_at", r.Get("last")))
+		o := pyjson.NewObject("actor", r.Get("actor"), "writes", r.Get("n"), "last_at", r.Get("last"))
+		// The writer of its latest row (session, device), for its label
+		// (server/agent_labels.go).
+		d, _, err := sqlitedb.QueryOne(ctx, q, "SELECT detail_json FROM activity WHERE id=?", r.Int("last_id"))
+		if err != nil {
+			return nil, err
+		}
+		SetWriter(o, WriterOf(parseDetail(d.Get("detail_json"))))
+		recent = append(recent, o)
 	}
 	return pyjson.NewObject("first_at", first.Get("at"), "recent", recent, "days", int64(ovAgentDays)), nil
 }

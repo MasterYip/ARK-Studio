@@ -651,10 +651,16 @@ if (typeof window !== "undefined") {
 // revision stream (live-sync.js) pulls a delta from GET /api/changes into the
 // cache, and background revalidation of a cached response finds newer data.
 // Both end here: the visible view is refreshed in place from the cache, never
-// while someone is typing or a popup/inspector is open.
+// while someone is typing or a popup/dialog is open, and only while the page
+// is shown (a hidden tab catches up when it comes back).  Bursts of changes
+// are coalesced: one repaint at most every REFRESH_GAP_MS.
 let remoteSyncBusy = false;
 let refreshTimer = 0;
 let refreshToast = false;
+let refreshHidden = false;  // a change arrived while the page was hidden
+let refreshedAt = 0;
+const REFRESH_SETTLE_MS = 300;
+const REFRESH_GAP_MS = 1500;
 
 // `manual`: the person asked for the sync (Sync now), so an open inspector,
 // context menu or preview does not hold it back; typing and dialogs still do.
@@ -670,19 +676,30 @@ function editingRemoteTarget({ manual = false } = {}) {
   if (document.querySelector('.ai-composer[aria-busy="true"]')
       || [...document.querySelectorAll('.ai-composer-input')].some((input) => input.value.trim())) return true;
   if (document.querySelector(".modal-backdrop, .palette-backdrop, .iv-overlay, .guidance-layer")) return true;
-  if (!manual && document.querySelector(".drawer:not(.inspector-empty), .graph-menu, .unit-ref-preview, .infohub-preview")) return true;
+  // Node details (docked or floating) live outside the page and survive its
+  // repaint (inspector.js keeps their drafts); only the popover inside a
+  // fullscreen graph would go with the graph.
+  if (!manual && document.querySelector(".graph-popover-layer .drawer, .graph-menu, .unit-ref-preview, .infohub-preview")) return true;
   return false;
 }
 
 function scheduleRefresh({ announce = false } = {}) {
   refreshToast ||= announce;
   clearTimeout(refreshTimer);
-  refreshTimer = setTimeout(runRefresh, 150);
+  const wait = Math.max(REFRESH_SETTLE_MS, REFRESH_GAP_MS - (Date.now() - refreshedAt));
+  refreshTimer = setTimeout(runRefresh, wait);
 }
+
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden || !refreshHidden) return;
+  refreshHidden = false;
+  scheduleRefresh();
+});
 
 async function runRefresh() {
   refreshTimer = 0;
   if (!S.booted) return;
+  if (document.hidden) { refreshHidden = true; return; }
   // Keep the change pending while a person works; re-check shortly.
   if (remoteSyncBusy || editingRemoteTarget()
       || Date.now() - Number(window.__ARK_LAST_ACTIVITY__ || 0) < 1500) {
@@ -691,6 +708,7 @@ async function runRefresh() {
   }
   const announce = refreshToast;
   refreshToast = false;
+  refreshedAt = Date.now();
   if (await refreshFromRemote() && announce) toast(remoteUpdateText(), "ok");
 }
 
@@ -733,6 +751,9 @@ async function refreshFromRemote({ manual = false } = {}) {
     } else if (S.tab === "plan" && ctx.topicPage?.mounted()) {
       await ctx.topicPage.applyFilters?.({ repaintRail: true, remote: true });
       syncTopbar();
+      // The explorer's topic and line lists (counts, new topics).
+      const explorer = topicsExplorer(ctx);
+      if (explorer.shown()) explorer.load({ force: true, fresh: true });
     } else if (["chat", "editor"].includes(S.tab)) {
       // Live surfaces with their own state: only the chrome follows.
       const rail = document.querySelector(".rail");
@@ -749,7 +770,9 @@ async function refreshFromRemote({ manual = false } = {}) {
       // Load first, then swap the page in one step (no loading flash).
       const data = await loadRouteData({ fresh: true });
       if (interrupted()) return false;
+      const anchor = scrollAnchor();
       await renderRoute({ keepScroll: true, preloaded: data });
+      restoreScrollAnchor(anchor);
     }
     return true;
   } catch (err) {
@@ -758,6 +781,60 @@ async function refreshFromRemote({ manual = false } = {}) {
   } finally {
     remoteSyncBusy = false;
   }
+}
+
+// What the person was looking at before a repaint from a remote change: the
+// first unit row or heading at the top of the page, its offset and the
+// scroller.  Afterwards the same element is brought back to the same place,
+// so rows added above (a new Needs you card) do not push the view away.
+const ANCHOR_SELECTOR = "[data-unit-ref], [data-unit-id], [data-key], h2, h3, h4";
+
+function anchorKey(el) {
+  const ds = el.dataset || {};
+  if (ds.unitRef) return `ref:${ds.unitRef}`;
+  if (ds.unitId) return `id:${ds.unitId}`;
+  if (ds.key) return `key:${ds.key}`;
+  // A heading by its text without numbers (its count bubble changes).
+  return `${el.tagName}:${String(el.textContent || "").replace(/\d+/g, "").trim().slice(0, 80)}`;
+}
+
+function scrollerOf(el) {
+  for (let node = el?.parentElement; node && node !== document.body; node = node.parentElement) {
+    const style = getComputedStyle(node);
+    if (/(auto|scroll)/.test(style.overflowY) && node.scrollHeight > node.clientHeight) return node;
+  }
+  return document.scrollingElement || document.documentElement;
+}
+
+function scrollAnchor() {
+  try {
+    for (const el of appRoot.querySelectorAll(ANCHOR_SELECTOR)) {
+      const rect = el.getBoundingClientRect();
+      if (rect.height <= 0 || rect.bottom <= 0) continue;
+      if (rect.top > window.innerHeight) break;
+      const scroller = scrollerOf(el);
+      const box = scroller === document.scrollingElement ? 0 : scroller.getBoundingClientRect().top;
+      if (rect.top < box) continue; // above the scroller's visible area
+      return { key: anchorKey(el), offset: rect.top - box, scroller, top: scroller.scrollTop };
+    }
+  } catch { /* no layout (tests) */ }
+  return null;
+}
+
+function restoreScrollAnchor(anchor) {
+  if (!anchor || !anchor.top) return;
+  const apply = () => {
+    const el = [...appRoot.querySelectorAll(ANCHOR_SELECTOR)].find((node) => anchorKey(node) === anchor.key);
+    const scroller = el ? scrollerOf(el) : anchor.scroller;
+    if (!scroller?.isConnected) return;
+    if (!el) { scroller.scrollTop = anchor.top; return; }
+    const box = scroller === document.scrollingElement ? 0 : scroller.getBoundingClientRect().top;
+    const delta = el.getBoundingClientRect().top - box - anchor.offset;
+    if (Math.abs(delta) >= 1) scroller.scrollTop += delta;
+  };
+  apply();
+  // Sections that finish painting a frame later (lazy panels) move it again.
+  requestAnimationFrame(() => requestAnimationFrame(apply));
 }
 
 // Sync now (top-bar button, Alt+R, the status bar's sync item): read the
@@ -1649,7 +1726,8 @@ function refreshRepliesSoon() {
   clearTimeout(repliesTimer);
   repliesTimer = setTimeout(() => { if (S.booted && document.visibilityState !== "hidden") refreshReplies(ctx); }, 1200);
 }
-window.addEventListener("ark:revision", (event) => { if (!event.detail?.own) refreshRepliesSoon(); });
+// Also after this tab's writes: a reply from elsewhere may come in the same moment.
+window.addEventListener("ark:revision", () => refreshRepliesSoon());
 window.addEventListener(CONVERSATION_READ, refreshRepliesSoon);
 window.addEventListener(REVIEW_SEEN, (event) => {
   const { project, counts } = event.detail || {};

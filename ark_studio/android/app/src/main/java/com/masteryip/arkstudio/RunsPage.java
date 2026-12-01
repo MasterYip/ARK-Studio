@@ -7,7 +7,6 @@ import android.widget.TextView;
 import com.masteryip.arkstudio.api.ArkClient;
 import com.masteryip.arkstudio.model.Transcript;
 import com.masteryip.arkstudio.model.WebRoutes;
-import com.masteryip.arkstudio.ui.Async;
 import com.masteryip.arkstudio.ui.Fmt;
 import com.masteryip.arkstudio.ui.Ui;
 
@@ -34,7 +33,7 @@ final class RunsPage extends ShellActivity.Page {
     @Override
     void load(boolean user) {
         ArkClient api = a.api;
-        Async.run(a, () -> api.get("/api/agent-sessions"), result -> render(result), this::failed);
+        fetch(() -> api.get("/api/agent-sessions"), result -> render(result), this::failed);
     }
 
     private void render(JSONObject result) {

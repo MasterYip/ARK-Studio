@@ -318,6 +318,7 @@ func (c *reqCtx) projectOverview(p *project.Project) (*pyjson.Object, error) {
 		return nil, err
 	}
 	mark("store")
+	c.labelOverview(p.ID(), data) // agents by session (agent_labels.go)
 	sub := pyjson.NewObject()
 	for _, k := range []string{"state", "layers", "readiness", "host"} {
 		sub.Set(k, setup.Value(k))

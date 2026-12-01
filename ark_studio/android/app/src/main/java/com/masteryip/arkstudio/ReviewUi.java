@@ -340,7 +340,7 @@ final class ReviewUi {
                 view.setBackground(Ui.rounded(Ui.codeBg(a), 0, a, 8));
                 view.setClipToOutline(true);
                 view.setContentDescription(caption.isEmpty() ? title : caption);
-                Images.load(a, a.api, url, 360, view);
+                Images.load(a, a.api, a.session, url, 360, view);
                 thumb = view;
             } else {
                 TextView view = Ui.label(a, "▶  " + a.getString(R.string.video), 13, Ui.text(a), true);
@@ -712,8 +712,7 @@ final class ReviewUi {
      * one row (Accept / Send back only while the unit is in review); the typed
      * text becomes the accept note or the send-back reason.
      */
-    static void commentBox(BaseActivity a, LinearLayout content, JSONObject unit, Done done) {
-        if (a.session.isReadOnly()) return;
+    static void commentBox(NodeActivity a, LinearLayout content, JSONObject unit, Done done) {
         String uid = unit.optString("uid");
         JSONArray comments = unit.optJSONArray("comments");
         content.addView(Ui.heading(a, a.getString(R.string.needs_comment)));
@@ -730,42 +729,61 @@ final class ReviewUi {
             row.addView(Ui.small(a, meta));
             boolean resolved = !str(c, "resolved_at").isEmpty() || c.optBoolean("resolved");
             row.addView(Ui.label(a, str(c, "body"), 14, resolved ? Ui.muted(a) : Ui.text(a), false));
+            java.util.regex.Matcher images = COMMENT_IMAGE.matcher(str(c, "body"));
+            while (images.find()) {
+                String url = Links.absolute(a, "/api/media/" + images.group(1) + "/raw");
+                ImageView image = new ImageView(a);
+                image.setContentDescription(a.getString(R.string.node_open_image));
+                image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                row.addView(image, Ui.lp(Ui.MATCH, Ui.dp(a, 100)));
+                Images.load(a, a.api, a.session, url, 320, image);
+                Ui.clickable(image, v -> a.startActivity(MediaActivity.intent(a, url, a.getString(R.string.image), "image")));
+            }
             content.addView(row);
         }
+        if (a.session.isReadOnly()) return;
         EditText box = Ui.multiline(a, a.getString(R.string.needs_comment_label));
+        a.commentDraft = box;
         content.addView(box);
         content.addView(Ui.small(a, a.getString(R.string.review_comment_hint)));
         boolean inReview = "review".equals(unit.optString("status"));
-        LinearLayout row = Ui.row(a);
-        row.setPadding(0, Ui.dp(a, 6), 0, Ui.dp(a, 6));
+        List<Button> buttons = new ArrayList<>();
         Done after = () -> {
             box.setText("");
             if (done != null) done.run();
         };
         if (inReview) {
             Button accept = Ui.button(a, a.getString(R.string.needs_accept), true, false);
-            accept.setOnClickListener(v -> accept(a, uid, box.getText().toString().trim(), after));
-            row.addView(accept, wrapLp(a));
+            accept.setOnClickListener(v -> { if (a.commentReady()) accept(a, uid, box.getText().toString().trim(), after); });
+            buttons.add(accept);
             Button back = Ui.button(a, a.getString(R.string.needs_send_back), false, false);
-            back.setOnClickListener(v -> sendBack(a, uid, box.getText().toString().trim(), after));
-            row.addView(back, wrapLp(a));
+            back.setOnClickListener(v -> { if (a.commentReady()) sendBack(a, uid, box.getText().toString().trim(), after); });
+            buttons.add(back);
         }
         Button add = Ui.button(a, a.getString(R.string.needs_add_comment), !inReview, false);
         add.setOnClickListener(v -> {
+            if (!a.commentReady()) return;
             String text = box.getText().toString().trim();
             if (text.isEmpty()) {
                 box.setError(a.getString(R.string.needs_reason_required));
                 return;
             }
-            apply(a, uid, text, "comment", null, a.getString(R.string.needs_commented, uid), after);
+            add.setEnabled(false);
+            com.masteryip.arkstudio.ui.Async.run(a, () -> a.api.post("/api/units/" + ArkClient.enc(uid) + "/comments",
+                    new JSONObject().put("body", text).put("kind", "comment")), result -> {
+                add.setEnabled(true);
+                a.toast(a.getString(R.string.needs_commented, uid));
+                if (box.getText().toString().trim().equals(text)) box.setText("");
+                if (done != null) done.run();
+            }, error -> { add.setEnabled(true); a.toastError(error); });
         });
-        row.addView(add, wrapLp(a));
-        content.addView(row);
+        buttons.add(add);
+        Button attach = Ui.button(a, a.getString(R.string.node_image), false, false);
+        attach.setOnClickListener(v -> a.pickCommentImage());
+        buttons.add(attach);
+        content.addView(buttonGrid(a, buttons));
     }
 
-    private static LinearLayout.LayoutParams wrapLp(Context c) {
-        LinearLayout.LayoutParams lp = Ui.lp(Ui.WRAP, Ui.WRAP);
-        lp.setMargins(0, 0, Ui.dp(c, 8), 0);
-        return lp;
-    }
+    private static final java.util.regex.Pattern COMMENT_IMAGE =
+            java.util.regex.Pattern.compile("!\\[[^\\]]*\\]\\(media:(\\d+)\\)");
 }

@@ -2,7 +2,7 @@ import { h, clear, fmtDate, fmtDateTime, relativeTime, percent } from "../dom.js
 import { appendFolded } from "../show-more.js";
 import { t, getLang, logLabel, statusLabel, typeLabel } from "../i18n.js";
 import { icon } from "../icons.js";
-import { actorLabel, openModal, toast } from "../components.js";
+import { actorEl, openModal, toast } from "../components.js";
 import { api } from "../api.js";
 import {
   bulkAcceptable, filterNeeds, groupNeeds, needsFacets, needsFilterActive, needsKind, normalizeNeedsFilter, sortMineFirst,
@@ -621,7 +621,7 @@ function activityPanel(ctx, ov) {
       },
         h("span", { class: "ov-feed-time" }, timeOf(item.at)),
         h("span", { class: "ov-feed-txt" },
-          h("b", null, actorLabel(item.actor)), " ", logLabel(item.action), " ",
+          h("b", null, actorEl(ctx, item.actor, item)), " ", logLabel(item.action), " ",
           ref ? h("span", { class: "ov-uid" }, ref) : null,
           item.unit_title ? ` ${item.unit_title}` : "")));
     }

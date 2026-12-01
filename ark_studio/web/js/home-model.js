@@ -48,7 +48,8 @@ export function agentConnection({ agents = null, tokens = null, now = Date.now()
     const at = top.last_at || null;
     const live = time(at) != null && now - time(at) < LIVE_MINUTES * 60000;
     const writes = recent.reduce((n, item) => n + (Number(item.writes) || 0), 0);
-    return { state: "connected", actor: top.actor || "", writes, at, live, agents: recent.length };
+    // label: "Person/SessionShortName" of its latest write (agent_labels.go).
+    return { state: "connected", actor: top.actor || "", label: top.label || "", writes, at, live, agents: recent.length };
   }
   if (agents?.first_at) return { state: "quiet", actor: "", writes: 0, at: agents.first_at, live: false, agents: 0 };
   const starters = (Array.isArray(tokens) ? tokens : [])

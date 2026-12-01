@@ -42,6 +42,8 @@ type ReplyCard struct {
 	// ID is the message id, ParentBody the message, Target its conversation.
 	Agent  bool
 	Target string
+	// Writer: the agent session that wrote it (agents only; agentwriter.go).
+	Writer Writer
 }
 
 // Key is the seen-mark key of the notice: "c:<id>" for a reply, "m:<id>"
@@ -65,7 +67,7 @@ func (r ReplyCard) Mark() NeedsMark {
 // read connection, like NeedsCards).
 func ReplyCards(ctx context.Context, q sqlitedb.Querier) ([]ReplyCard, error) {
 	cutoff := clock.Format(clock.Now().Add(-ReplyWindow))
-	rows, err := sqlitedb.Query(ctx, q, `SELECT c.id, c.author, c.body, c.created_at, p.id AS parent_id,
+	rows, err := sqlitedb.Query(ctx, q, `SELECT c.id, c.unit_id, c.author, c.body, c.created_at, p.id AS parent_id,
             p.author AS parent_author, p.body AS parent_body, u.uid, u.title, u.type
         FROM unit_comments c
         JOIN unit_comments p ON p.id=c.reply_to AND p.unit_id=c.unit_id
@@ -84,9 +86,13 @@ func ReplyCards(ctx context.Context, q sqlitedb.Querier) ([]ReplyCard, error) {
 	}
 	out := make([]ReplyCard, 0, len(rows))
 	for _, r := range rows {
+		w, err := writerNear(ctx, q, r.Str("author"), r.Int("unit_id"), r.Str("created_at"))
+		if err != nil {
+			return nil, err
+		}
 		out = append(out, ReplyCard{ID: r.Int("id"), ParentID: r.Int("parent_id"), UID: r.Str("uid"), Title: r.Str("title"),
 			Type: r.Str("type"), Author: r.Str("author"), To: r.Str("parent_author"), Body: r.Str("body"),
-			ParentBody: r.Str("parent_body"), Since: markTime(r.Get("created_at"))})
+			ParentBody: r.Str("parent_body"), Since: markTime(r.Get("created_at")), Writer: w})
 	}
 	mentions, err := mentionCards(ctx, q, cutoff)
 	if err != nil {
@@ -187,7 +193,7 @@ func agentReplyCardsOf(ctx context.Context, q sqlitedb.Querier, cutoff, owner, t
 		last := thread[len(thread)-1]
 		out = append(out, ReplyCard{ID: r.Int("id"), UID: r.Str("uid"), Title: r.Str("title"), Type: r.Str("type"),
 			Author: pyjson.Str(last.Value("by")), To: r.Str("owner"), Body: pyjson.Str(last.Value("body")),
-			ParentBody: r.Str("body"), Since: markTime(last.Value("at")), Agent: true, Target: r.Str("target")})
+			ParentBody: r.Str("body"), Since: markTime(last.Value("at")), Agent: true, Target: r.Str("target"), Writer: WriterOf(last)})
 	}
 	return out, nil
 }

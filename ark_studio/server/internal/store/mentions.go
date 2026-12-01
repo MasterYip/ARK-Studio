@@ -83,12 +83,18 @@ func mentionCards(ctx context.Context, q sqlitedb.Querier, cutoff string) ([]Rep
 	var out []ReplyCard
 	for _, r := range rows {
 		author, parent := r.Str("author"), r.Str("parent_author")
+		var w Writer
 		for _, name := range ParseMentions(r.Str("body")) {
 			if sameUsername(name, author) || sameUsername(name, parent) || answered[r.Int("id")][strings.ToLower(name)] {
 				continue
 			}
+			if w == (Writer{}) {
+				if w, err = writerNear(ctx, q, author, r.Int("unit_id"), r.Str("created_at")); err != nil {
+					return nil, err
+				}
+			}
 			out = append(out, ReplyCard{ID: r.Int("id"), UID: r.Str("uid"), Title: r.Str("title"), Type: r.Str("type"),
-				Author: author, To: name, Body: r.Str("body"), Since: markTime(r.Get("created_at")), Mention: true})
+				Author: author, To: name, Body: r.Str("body"), Since: markTime(r.Get("created_at")), Mention: true, Writer: w})
 		}
 	}
 	return out, nil

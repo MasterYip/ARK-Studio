@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"arkstudio/go/internal/compat/pyjson"
@@ -106,4 +107,48 @@ func TestScheduledRunCaps(t *testing.T) {
 	if _, err := (&Env{Ctx: e.Ctx, Store: e.Store, Config: pyjson.NewObject()}).ScheduledRun(ScheduledRequest{Prompt: "x"}); err != ErrNoModel {
 		t.Fatalf("no model: %v", err)
 	}
+}
+
+// A Check that answers with an error keeps the call out of the proposals
+// (the model gets the error and may correct it); other answers are added
+// to what the model reads.
+func TestScheduledRunSuggestCheck(t *testing.T) {
+	f := newFakeModel(t,
+		map[string]any{"content": "", "tool_calls": []any{
+			toolCall("c1", "propose", map[string]any{"project": "nope"}),
+			toolCall("c2", "propose", map[string]any{"project": "ok"}),
+		}},
+		map[string]any{"content": "done"},
+	)
+	e, _ := pluginEnv(t, f.URL)
+	var answers []*pyjson.Object
+	res, err := e.ScheduledRun(ScheduledRequest{Name: "Check", Prompt: "x", Suggest: true, ExtraOnly: true, MaxWrites: 1,
+		Extra: []ExtraTool{{Name: "propose", Write: true, Spec: fnSpec("propose", "p", params(pyjson.NewObject())),
+			Run: func(*pyjson.Object) (*pyjson.Object, error) { return pyjson.NewObject("proposed", true), nil },
+			Check: func(args *pyjson.Object) *pyjson.Object {
+				var out *pyjson.Object
+				if args.Value("project") == "nope" {
+					out = pyjson.NewObject("error", "unknown project")
+				} else {
+					out = pyjson.NewObject("warning", "line left out")
+				}
+				answers = append(answers, out)
+				return out
+			}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Only the good call counts (the write cap of one is not used up by the bad one).
+	if len(res.Proposals) != 1 || len(answers) != 2 {
+		t.Fatalf("proposals: %v", res.Proposals)
+	}
+	raw := string(pyjson.Dumps(res.Transcript))
+	if !jsonContains(raw, "unknown project") || !jsonContains(raw, "line left out") {
+		t.Fatalf("the model did not see the check answers: %s", raw)
+	}
+}
+
+func jsonContains(raw, s string) bool {
+	b, _ := json.Marshal(s)
+	return strings.Contains(raw, string(b[1:len(b)-1]))
 }

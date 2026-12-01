@@ -12,7 +12,8 @@
 import { h, relativeTime } from "./dom.js";
 import { t } from "./i18n.js";
 import { api } from "./api.js";
-import { openModal, toast } from "./components.js";
+import { agentNameEl, openModal, toast, tWho } from "./components.js";
+import { agentDisplay } from "./agent-names.js";
 import {
   MESSAGE_MAX, messagesEnabledIn, messageTargets, defaultTarget, sessionOf,
   messageStatus, messageProblem, rowTarget, withPreset,
@@ -95,7 +96,8 @@ function threadView(messages) {
       h("span", { class: "muted" }, relativeTime(m.created_at))),
     h("div", { class: "agent-msg-body" }, ...textWithImages(m.body)),
     ...(Array.isArray(m.thread) ? m.thread : []).map((r) => h("div", { class: "agent-msg-reply" },
-      h("b", null, t("agent_msg.reply_from", { who: String(r.by || "").replace(/^agent:/, "") })), " ", ...textWithImages(r.body))))));
+      h("b", null, ...tWho("agent_msg.reply_from", r.author_label ? agentNameEl(null, r.author_label, r) : agentDisplay(r.by))), " ",
+      ...textWithImages(r.body))))));
 }
 
 /** The dialog; `uid` ties the message to a node ("Message the agent working on this"). */

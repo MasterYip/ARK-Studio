@@ -37,6 +37,7 @@ import (
 	"arkstudio/go/internal/compat/pyjson"
 	"arkstudio/go/internal/org"
 	"arkstudio/go/internal/platform/clock"
+	"arkstudio/go/internal/store"
 )
 
 const (
@@ -100,13 +101,17 @@ func (w *lastWriters) flush(ctx context.Context, m *org.Manager) error {
 }
 
 // noteWriter records actor (an activity actor) as the latest writer of the
-// project, for account user, and schedules the background save.
-func (a *App) noteWriter(projectID, user, actor string) {
+// project, for account user, with the agent session w behind an agent's
+// change, and schedules the background save.
+func (a *App) noteWriter(projectID, user, actor string, w store.Writer) {
 	if projectID == "" || projectID == demoID || actor == "" || actor == "system" || strings.HasPrefix(actor, "system:") ||
 		strings.HasPrefix(actor, "import:") {
 		return
 	}
-	a.writers.note(projectID, org.LastWriter{User: user, Actor: actor, At: clock.UTCNow()})
+	if !strings.HasPrefix(actor, "agent:") {
+		w = store.Writer{}
+	}
+	a.writers.note(projectID, org.LastWriter{User: user, Actor: actor, At: clock.UTCNow(), Writer: w})
 	if a.Org == nil {
 		return
 	}
@@ -235,8 +240,11 @@ func (c *reqCtx) lastActor(view *peopleView, projectID string, lw org.LastWriter
 		return nil
 	}
 	var agent any
+	var who agentWho
 	if strings.HasPrefix(lw.Actor, "agent:") {
-		agent = agentLabel(lw.Actor)
+		// "Person/SessionShortName" (agent_labels.go)
+		who = c.agentWho(projectID, lw.Actor, lw.Writer)
+		agent = who.Label
 	}
 	var user, name any
 	if lw.User != "" {
@@ -248,7 +256,11 @@ func (c *reqCtx) lastActor(view *peopleView, projectID string, lw org.LastWriter
 	} else if agent == nil {
 		return nil
 	}
-	return pyjson.NewObject("user", user, "name", name, "agent", agent, "at", lw.At)
+	out := pyjson.NewObject("user", user, "name", name, "agent", agent, "at", lw.At)
+	if who.distinct(lw.Actor) && agent != nil {
+		out.Set("session", orNone(who.Session)).Set("agent_session", orNone(who.AgentSession))
+	}
+	return out
 }
 
 func absDuration(d time.Duration) time.Duration {

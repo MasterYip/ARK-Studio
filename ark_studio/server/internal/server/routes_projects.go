@@ -167,7 +167,7 @@ func (c *reqCtx) createProjectRecord(body *pyjson.Object) (*project.Project, err
 	if err := c.app.Org.RegisterProject(c.ctx, summary, actor, true); err != nil {
 		return nil, err
 	}
-	c.app.noteWriter(p.ID(), actor, c.writeActor()) // project_people.go
+	c.app.noteWriter(p.ID(), actor, c.writeActor(), c.agentSelf()) // project_people.go
 	actorID, err := c.app.Org.UserIDFor(c.ctx, actor)
 	if err != nil {
 		return nil, err

@@ -111,6 +111,7 @@ type AssignedUnit struct {
 type AssignedCard struct {
 	Assignee, By, Actor, Batch string
 	Units                      []AssignedUnit
+	Writer                     Writer // the agent session that assigned (agents only; agentwriter.go)
 }
 
 // Key is the seen-mark key of a unit of the card.
@@ -120,7 +121,7 @@ func (u AssignedUnit) Key() string { return "a:" + u.UID }
 func (c AssignedCard) Marks() []NeedsMark {
 	out := make([]NeedsMark, len(c.Units))
 	for i, u := range c.Units {
-		out[i] = NeedsMark{Key: u.Key(), Since: u.Since, By: c.By, Assignee: c.Assignee}
+		out[i] = NeedsMark{Key: u.Key(), Since: u.Since, By: c.By, Assignee: c.Assignee, Writer: c.Writer}
 	}
 	return out
 }
@@ -158,8 +159,12 @@ func AssignedCards(ctx context.Context, q sqlitedb.Querier) ([]AssignedCard, err
 		if !ok {
 			i = len(cards)
 			at[key] = i
+			w, err := writerNearUID(ctx, q, r.Str("actor"), r.Str("uid"), r.Str("assigned_at"))
+			if err != nil {
+				return nil, err
+			}
 			cards = append(cards, AssignedCard{Assignee: r.Str("assignee"), By: r.Str("assigned_by"),
-				Actor: r.Str("actor"), Batch: r.Str("batch")})
+				Actor: r.Str("actor"), Batch: r.Str("batch"), Writer: w})
 		}
 		cards[i].Units = append(cards[i].Units, AssignedUnit{UID: r.Str("uid"), Title: r.Str("title"),
 			Type: r.Str("type"), Status: r.Str("status"), Since: r.Str("assigned_at"), InNeeds: r.Int("in_needs") != 0})

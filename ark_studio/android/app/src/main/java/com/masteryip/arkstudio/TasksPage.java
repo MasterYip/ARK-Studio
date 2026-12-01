@@ -1,26 +1,48 @@
 package com.masteryip.arkstudio;
 
-import android.view.View;
+import android.app.AlertDialog;
+import android.os.Bundle;
+import android.graphics.Typeface;
+import android.text.TextUtils;
 import android.widget.HorizontalScrollView;
+import com.masteryip.arkstudio.ui.Fmt;
+import android.text.InputType;
+import android.view.Gravity;
+import android.view.View;
+import android.view.Window;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.Spinner;
+import android.widget.ArrayAdapter;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import com.masteryip.arkstudio.api.ArkClient;
 import com.masteryip.arkstudio.model.Board;
 import com.masteryip.arkstudio.model.WebRoutes;
-import com.masteryip.arkstudio.ui.Async;
 import com.masteryip.arkstudio.ui.Labels;
 import com.masteryip.arkstudio.ui.Ui;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.TreeMap;
+import java.util.StringJoiner;
 
-/** Tasks board: one status column at a time with counts, phone-sized cards. */
+/** Native counterpart of the mobile Web task summary, status columns and line lanes. */
 final class TasksPage extends ShellActivity.Page {
-    private String column = "active";
+    private static final int PAGE_SIZE = 12;
+    private static final List<String> LANES = Arrays.asList("todo", "active", "review", "blocked", "done");
+    private String column = "";
+    private String query = "";
+    private boolean byLine;
+    private final Bundle limits = new Bundle();
     private Map<String, List<JSONObject>> columns;
 
     TasksPage(ShellActivity activity) {
@@ -40,56 +62,319 @@ final class TasksPage extends ShellActivity.Page {
     @Override
     void load(boolean user) {
         ArkClient api = a.api;
-        Async.run(a, () -> api.get("/api/units?type=task&limit=1000&facets=0&slim=1"), result -> {
-            JSONArray items = result.optJSONArray("items");
-            columns = Board.columns(items);
-            if (!loaded && columns.get(column).isEmpty()) {
-                for (String name : Board.COLUMNS) {
-                    if (!columns.get(name).isEmpty() && !name.equals("done")) {
-                        column = name;
-                        break;
-                    }
-                }
-            }
+        fetch(() -> {
+            JSONArray all = new JSONArray();
+            int offset = 0;
+            JSONObject result;
+            do {
+                result = api.get("/api/units?type=task&sort=created&limit=1000&facets=0&slim=1&offset=" + offset);
+                JSONArray items = result.getJSONArray("items");
+                if (items.length() == 0) break;
+                for (int i = 0; i < items.length(); i++) all.put(items.get(i));
+                offset += items.length();
+            } while (offset < result.optInt("total", offset));
+            return Board.columns(all);
+        }, grouped -> {
+            columns = grouped;
             render();
         }, this::failed);
     }
 
+    @Override
+    void invalidate() {
+        super.invalidate();
+        columns = null;
+        column = "";
+        query = "";
+        limits.clear();
+        byLine = false;
+    }
+
+    @Override
+    void saveState(Bundle state) {
+        super.saveState(state);
+        state.putString("column", column);
+        state.putString("query", query);
+        state.putBundle("limits", new Bundle(limits));
+        state.putBoolean("byLine", byLine);
+    }
+
+    @Override
+    void restoreState(Bundle state) {
+        super.restoreState(state);
+        column = state.getString("column", "");
+        query = state.getString("query", "");
+        Bundle saved = state.getBundle("limits");
+        if (saved != null) limits.putAll(saved);
+        byLine = state.getBoolean("byLine");
+    }
+
     private void render() {
         content.removeAllViews();
-        HorizontalScrollView strip = new HorizontalScrollView(a);
-        strip.setHorizontalScrollBarEnabled(false);
-        LinearLayout chips = Ui.row(a);
-        chips.setPadding(0, Ui.dp(a, 6), 0, Ui.dp(a, 6));
-        for (String name : Board.COLUMNS) {
-            boolean on = name.equals(column);
-            int count = columns.get(name).size();
-            TextView chip = Ui.label(a, statusLabel(a, name) + "  " + count, 14,
-                    on ? Ui.color(a, R.color.ark_on_accent) : Ui.text(a), true);
-            chip.setBackground(Ui.rounded(on ? Ui.accent(a) : Ui.cardColor(a), on ? 0 : Ui.border(a), a, 999));
-            chip.setPadding(Ui.dp(a, 14), Ui.dp(a, 7), Ui.dp(a, 14), Ui.dp(a, 7));
-            LinearLayout.LayoutParams params = Ui.lp(Ui.WRAP, Ui.WRAP);
-            params.setMargins(0, 0, Ui.dp(a, 8), 0);
-            chips.addView(chip, params);
-            Ui.clickable(chip, v -> {
-                column = name;
-                render();
+        Map<String, List<JSONObject>> groups = new LinkedHashMap<>();
+        for (String lane : LANES) groups.put(lane, new ArrayList<>());
+        String needle = query.toLowerCase(Locale.ROOT);
+        for (String status : Board.COLUMNS) {
+            if (!column.isEmpty() && !column.equals(status)) continue;
+            String lane = "open".equals(status) || "inbox".equals(status) ? "todo" : status;
+            for (JSONObject task : columns.get(status)) {
+                String text = task.optString("uid") + " " + task.optString("title");
+                if (text.toLowerCase(Locale.ROOT).contains(needle)) groups.get(lane).add(task);
+            }
+        }
+        for (List<JSONObject> tasks : groups.values()) {
+            tasks.sort((x, y) -> {
+                int date = Long.compare(Fmt.parseIso(y.optString("updated_at")), Fmt.parseIso(x.optString("updated_at")));
+                return date != 0 ? date : Integer.compare(Board.importanceRank(x.optString("importance")),
+                        Board.importanceRank(y.optString("importance")));
             });
         }
-        strip.addView(chips);
-        content.addView(strip);
-        List<JSONObject> cards = columns.get(column);
-        if (cards.isEmpty()) {
-            TextView empty = Ui.small(a, a.getString(R.string.column_empty, statusLabel(a, column)));
-            empty.setPadding(0, Ui.dp(a, 24), 0, Ui.dp(a, 12));
-            content.addView(empty);
+        toolbar();
+        summary(groups);
+        boolean filtered = !column.isEmpty() || !query.isEmpty();
+        int matches = 0;
+        for (List<JSONObject> list : groups.values()) matches += list.size();
+        List<View> lanes = new ArrayList<>();
+        if (matches == 0 && filtered) content.addView(Ui.small(a, a.getString(R.string.board_no_matches)));
+        else if (byLine) {
+            Map<String, List<JSONObject>> lines = new TreeMap<>();
+            for (List<JSONObject> list : groups.values()) {
+                for (JSONObject task : list) lines.computeIfAbsent(lineOf(task), key -> new ArrayList<>()).add(task);
+            }
+            List<JSONObject> unassigned = lines.remove("");
+            for (Map.Entry<String, List<JSONObject>> entry : lines.entrySet()) {
+                lanes.add(laneView(entry.getKey(), null, entry.getValue()));
+            }
+            if (unassigned != null) lanes.add(laneView(a.getString(R.string.board_without_line), null, unassigned));
+            if (lines.isEmpty() && unassigned == null) content.addView(Ui.small(a, a.getString(R.string.board_no_matches)));
+        } else {
+            for (String lane : LANES) {
+                if (!filtered || !groups.get(lane).isEmpty()) lanes.add(laneView(laneName(lane), lane, groups.get(lane)));
+            }
         }
-        for (JSONObject task : cards) content.addView(card(task));
-        TextView web = Ui.label(a, a.getString(R.string.open_board_web), 14, Ui.accent(a), true);
-        web.setPadding(0, Ui.dp(a, 16), 0, Ui.dp(a, 8));
-        Ui.clickable(web, v -> a.openWeb(WebRoutes.BOARD));
-        content.addView(web);
+        int width = a.getResources().getConfiguration().screenWidthDp;
+        int perRow = Math.max(1, Math.min(5, width / 270));
+        for (int i = 0; i < lanes.size(); i += perRow) {
+            LinearLayout row = Ui.row(a);
+            row.setGravity(Gravity.TOP);
+            content.addView(row);
+            for (int j = 0; j < perRow; j++) {
+                View tile = i + j < lanes.size() ? lanes.get(i + j) : new View(a);
+                LinearLayout.LayoutParams cell = Ui.lp(0, Ui.WRAP, 1);
+                cell.setMargins(0, dp(5), j + 1 < perRow ? dp(8) : 0, dp(4));
+                row.addView(tile, cell);
+            }
+        }
+        Button web = Ui.button(a, a.getString(R.string.open_board_web), false, false);
+        web.setOnClickListener(v -> a.openWeb(WebRoutes.BOARD));
+        content.addView(web, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 8, 0, 2));
         rendered();
+    }
+
+    private void toolbar() {
+        String filter = query.isEmpty() ? column.isEmpty() ? a.getString(R.string.board_filter) : statusLabel(a, column) : query;
+        HorizontalScrollView bar = new HorizontalScrollView(a);
+        bar.setFillViewport(true);
+        bar.setHorizontalScrollBarEnabled(false);
+        LinearLayout actions = Ui.row(a);
+        bar.addView(actions);
+        action(actions, a.getString(R.string.board_graph_checks), false, v -> TaskBoardActions.graphChecks(a));
+        action(actions, filter, false, v -> filterDialog());
+        Button create = action(actions, a.getString(R.string.board_new_task), true, v -> TaskBoardActions.newTask(a));
+        create.setEnabled(!a.session.isReadOnly());
+        content.addView(bar, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 2, 0, 5));
+    }
+
+    private Button action(LinearLayout row, String text, boolean primary, View.OnClickListener click) {
+        Button b = Ui.button(a, text, primary, false);
+        b.setMinWidth(0);
+        b.setMinimumWidth(0);
+        b.setTextSize(13);
+        b.setPadding(dp(10), 0, dp(10), 0);
+        b.setOnClickListener(click);
+        row.addView(b, Ui.margins(a, Ui.WRAP, Ui.WRAP, row.getChildCount() == 0 ? 0 : 5, 0, 0, 0));
+        return b;
+    }
+
+    private int dp(int value) { return Ui.dp(a, value); }
+
+    private String laneName(String lane) {
+        return "todo".equals(lane) ? a.getString(R.string.board_todo) : statusLabel(a, lane);
+    }
+
+    private int laneColor(String lane) {
+        switch (lane) {
+            case "todo": case "open": case "inbox": return Ui.color(a, R.color.board_todo);
+            case "review": return Ui.color(a, R.color.board_review);
+            case "blocked": return Ui.warn(a);
+            case "done": return Ui.ok(a);
+            default: return Ui.accent(a);
+        }
+    }
+
+    private void summary(Map<String, List<JSONObject>> groups) {
+        LinearLayout box = Ui.card(a);
+        int total = 0;
+        for (List<JSONObject> list : groups.values()) total += list.size();
+        int done = groups.get("done").size();
+        LinearLayout top = Ui.row(a);
+        box.addView(top);
+        top.addView(Ui.label(a, a.getString(R.string.nav_tasks) + "  " + total, 14, Ui.text(a), true));
+        TextView complete = Ui.label(a, a.getString(R.string.board_completed, done,
+                total == 0 ? 0 : Math.round(100f * done / total)), 12, Ui.muted(a), false);
+        top.addView(complete, Ui.margins(a, Ui.WRAP, Ui.WRAP, 8, 0, 0, 0));
+        LinearLayout modes = Ui.row(a);
+        modes.setBackground(Ui.rounded(Ui.codeBg(a), Ui.border(a), a, 7));
+        mode(modes, R.string.board_by_status, false);
+        mode(modes, R.string.board_by_line, true);
+        // Keep both controls and counts readable when Android's font scale increases.
+        int available = content.getWidth() > 0 ? content.getWidth() : a.getResources().getDisplayMetrics().widthPixels;
+        int width = available - content.getPaddingLeft() - content.getPaddingRight() - box.getPaddingLeft() - box.getPaddingRight();
+        top.measure(0, 0);
+        modes.measure(0, 0);
+        if (width > 0 && top.getMeasuredWidth() + modes.getMeasuredWidth() + dp(6) <= width) {
+            top.addView(new View(a), Ui.lp(0, 1, 1));
+            top.addView(modes);
+        } else box.addView(modes, Ui.margins(a, Ui.WRAP, Ui.WRAP, 0, 4, 0, 0));
+        LinearLayout bar = Ui.row(a);
+        bar.setBackground(Ui.rounded(Ui.codeBg(a), 0, a, 5));
+        bar.setClipToOutline(true);
+        bar.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        box.addView(bar, Ui.margins(a, Ui.MATCH, dp(15), 0, 7, 0, 4));
+        LinearLayout legend = Ui.row(a);
+        box.addView(legend);
+        int used = 0;
+        for (String lane : LANES) {
+            int count = groups.get(lane).size();
+            if (count > 0) {
+                TextView segment = Ui.label(a, String.valueOf(count), 10, android.graphics.Color.BLACK, true);
+                segment.setTextColor(android.graphics.Color.luminance(laneColor(lane)) > 0.18f
+                        ? android.graphics.Color.BLACK : android.graphics.Color.WHITE);
+                segment.setGravity(Gravity.CENTER);
+                segment.setIncludeFontPadding(false);
+                if ((long) width * count / total < segment.getPaint().measureText(segment.getText().toString()) + dp(4)) segment.setText("");
+                segment.setBackgroundColor(laneColor(lane));
+                LinearLayout.LayoutParams weight = Ui.lp(0, Ui.MATCH, count);
+                weight.setMarginEnd(dp(1));
+                bar.addView(segment, weight);
+            }
+            LinearLayout key = Ui.row(a);
+            View marker = new View(a);
+            marker.setBackground(Ui.rounded(laneColor(lane), 0, a, 2));
+            key.addView(marker, Ui.margins(a, dp(8), dp(8), 0, 0, 4, 0));
+            key.addView(Ui.label(a, laneName(lane) + " " + count, 11, Ui.muted(a), false));
+            key.measure(0, 0);
+            int size = key.getMeasuredWidth() + dp(9);
+            if (width > 0 && used > 0 && used + size > width) {
+                legend = Ui.row(a);
+                box.addView(legend);
+                used = 0;
+            }
+            legend.addView(key, Ui.margins(a, Ui.WRAP, Ui.WRAP, 0, 3, 9, 1));
+            used += size;
+        }
+        content.addView(box);
+    }
+
+    private void mode(LinearLayout modes, int text, boolean lines) {
+        TextView v = Ui.label(a, a.getString(text), 12, lines == byLine ? Ui.text(a) : Ui.muted(a), lines == byLine);
+        v.setPadding(dp(9), dp(7), dp(9), dp(7));
+        v.setMinHeight(dp(36));
+        v.setGravity(Gravity.CENTER);
+        v.setSelected(lines == byLine);
+        if (lines == byLine) v.setBackground(Ui.rounded(Ui.cardColor(a), Ui.border(a), a, 6));
+        Ui.clickable(v, view -> {
+            if (byLine != lines) { byLine = lines; render(); }
+        });
+        modes.addView(v);
+    }
+
+    private View laneView(String title, String status, List<JSONObject> tasks) {
+        String key = status == null ? "line/" + title : status;
+        int limit = limits.getInt(key, PAGE_SIZE);
+        LinearLayout lane = Ui.column(a);
+        int color = status == null ? Ui.color(a, R.color.board_review) : laneColor(status);
+        lane.setBackground(Ui.rounded(Ui.codeBg(a), Ui.border(a), a, 10));
+        lane.setClipToOutline(true);
+        View stripe = new View(a);
+        stripe.setBackgroundColor(color);
+        lane.addView(stripe, Ui.lp(Ui.MATCH, dp(3)));
+        LinearLayout head = Ui.row(a);
+        head.setPadding(dp(10), dp(7), dp(10), dp(7));
+        View dot = new View(a);
+        dot.setBackground(Ui.rounded(color, 0, a, 4));
+        head.addView(dot, Ui.margins(a, dp(7), dp(7), 0, 0, 6, 0));
+        head.addView(Ui.label(a, title, 14, Ui.text(a), true), Ui.lp(0, Ui.WRAP, 1));
+        head.addView(Ui.label(a, String.valueOf(tasks.size()), 12, Ui.muted(a), false));
+        lane.addView(head);
+        lane.addView(Ui.divider(a));
+        if (tasks.isEmpty()) lane.addView(Ui.small(a, a.getString(R.string.column_empty, title)),
+                Ui.margins(a, Ui.MATCH, Ui.WRAP, 10, 8, 10, 9));
+        for (int i = 0; i < Math.min(limit, tasks.size()); i++) {
+            lane.addView(card(tasks.get(i)), Ui.margins(a, Ui.MATCH, Ui.WRAP, 7, 5, 7, 2));
+        }
+        if (limit < tasks.size()) {
+            Button more = Ui.button(a, a.getString(R.string.board_more_tasks), false, false);
+            more.setOnClickListener(v -> { limits.putInt(key, limit + PAGE_SIZE); render(); });
+            lane.addView(more, Ui.margins(a, Ui.MATCH, Ui.WRAP, 7, 4, 7, 2));
+        }
+        lane.addView(Ui.space(a, 5));
+        return lane;
+    }
+
+    private List<String> statuses() {
+        List<String> names = new ArrayList<>();
+        names.add(""); // all
+        names.addAll(Board.COLUMNS);
+        return names;
+    }
+
+    private String columnLabel(String name) {
+        if (name.isEmpty()) return a.getString(R.string.board_all_tasks);
+        return a.getString(R.string.board_status_count, statusLabel(a, name), columns.get(name).size());
+    }
+
+    private void filterDialog() {
+        List<String> names = statuses();
+        String[] labels = new String[names.size()];
+        for (int i = 0; i < labels.length; i++) labels[i] = columnLabel(names.get(i));
+        LinearLayout body = Ui.column(a);
+        int pad = Ui.dp(a, 20);
+        body.setPadding(pad, 0, pad, 0);
+        body.setFocusableInTouchMode(true);
+        EditText input = Ui.input(a, a.getString(R.string.board_search_hint), InputType.TYPE_CLASS_TEXT);
+        input.setSingleLine(true);
+        input.setText(query);
+        Spinner status = new Spinner(a, Spinner.MODE_DROPDOWN);
+        ArrayAdapter<String> choices = new ArrayAdapter<>(a, android.R.layout.simple_spinner_item, labels);
+        choices.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        status.setAdapter(choices);
+        status.setSelection(names.indexOf(column));
+        status.setMinimumHeight(Ui.dp(a, 48));
+        body.addView(status);
+        body.addView(input);
+        AlertDialog picker = new AlertDialog.Builder(a)
+                .setTitle(R.string.board_filter)
+                .setView(body)
+                .setNegativeButton(R.string.cancel, null)
+                .setPositiveButton(android.R.string.ok, (dialog, which) -> {
+                    int index = status.getSelectedItemPosition();
+                    applyFilter(names.get(index), input.getText().toString().trim());
+                }).create();
+        picker.show();
+        Window window = picker.getWindow();
+        if (window != null && a.getResources().getConfiguration().screenWidthDp < 720) {
+            window.setGravity(Gravity.BOTTOM);
+            window.setLayout(Ui.MATCH, Ui.WRAP);
+        }
+    }
+
+    private void applyFilter(String name, String text) {
+        column = name;
+        query = text;
+        limits.clear();
+        scroll.scrollTo(0, 0);
+        render();
     }
 
     static String statusLabel(android.content.Context c, String status) {
@@ -105,35 +390,76 @@ final class TasksPage extends ShellActivity.Page {
         }
     }
 
+    private static String lineOf(JSONObject task) {
+        JSONArray tags = task.optJSONArray("tags");
+        for (int i = 0; tags != null && i < tags.length(); i++) {
+            String tag = tags.optString(i);
+            if (tag.startsWith("branch:")) return tag.substring(7);
+        }
+        return "";
+    }
+
     private View card(JSONObject task) {
         LinearLayout card = Ui.card(a);
-        LinearLayout row = Ui.row(a);
-        String importance = task.optString("importance", "");
-        if (!importance.isEmpty()) {
-            int rank = Board.importanceRank(importance);
-            int color = rank == 0 ? Ui.danger(a) : rank == 1 ? Ui.warn(a) : Ui.muted(a);
-            int soft = rank == 0 ? Ui.dangerSoft(a) : rank == 1 ? Ui.warnSoft(a) : Ui.codeBg(a);
-            row.addView(Ui.chip(a, importance.toUpperCase(java.util.Locale.ROOT), color, soft));
-        }
-        row.addView(Ui.oneLine(Ui.small(a, task.optString("uid"))), Ui.lp(0, Ui.WRAP, 1));
-        String end = task.optString("end_at", "");
-        if (!end.isEmpty() && !"null".equals(end)) row.addView(Ui.small(a, end.length() > 10 ? end.substring(0, 10) : end));
-        card.addView(row);
-        TextView title = Ui.label(a, task.optString("title"), 15, Ui.text(a), true);
-        title.setPadding(0, Ui.dp(a, 4), 0, 0);
-        card.addView(title);
-        JSONArray assignees = task.optJSONArray("assignees");
-        if (assignees != null && assignees.length() > 0) {
-            StringBuilder names = new StringBuilder();
-            for (int i = 0; i < assignees.length(); i++) {
-                Object who = assignees.opt(i);
-                String name = who instanceof JSONObject ? ((JSONObject) who).optString("name",
-                        ((JSONObject) who).optString("username", "")) : String.valueOf(who);
-                if (names.length() > 0) names.append(", ");
-                names.append(name);
+        card.setPadding(dp(10), dp(7), dp(10), dp(9));
+        String status = task.optString("status");
+        LinearLayout meta = Ui.row(a);
+        TextView uid = Ui.label(a, task.optString("uid"), 11, Ui.muted(a), true);
+        uid.setTypeface(Typeface.MONOSPACE);
+        meta.addView(uid);
+        TextView line = Ui.oneLine(Ui.label(a, lineOf(task), 11, Ui.color(a, R.color.board_review), false));
+        line.setPadding(dp(6), 0, dp(4), 0);
+        meta.addView(line, Ui.lp(0, Ui.WRAP, 1));
+        String assignee = ReviewUi.str(task, "assignee_effective");
+        if (assignee.isEmpty()) assignee = ReviewUi.str(task, "assignee");
+        JSONArray assigned = task.optJSONArray("assignees");
+        if (assigned != null && assigned.length() > 0) {
+            StringJoiner names = new StringJoiner(", ");
+            for (int i = 0; i < assigned.length(); i++) {
+                JSONObject person = assigned.optJSONObject(i);
+                String name = person == null ? assigned.optString(i, "") : person.optString("name", person.optString("username", ""));
+                if (!name.isEmpty()) names.add(name);
             }
-            card.addView(Ui.oneLine(Ui.small(a, "@ " + names)));
+            if (names.length() > 0) assignee = names.toString();
         }
+        if (!assignee.isEmpty()) {
+            TextView who = Ui.label(a, assignee.substring(0, assignee.offsetByCodePoints(0, 1)).toUpperCase(Locale.ROOT), 11,
+                    Ui.color(a, R.color.ark_on_accent), true);
+            who.setGravity(Gravity.CENTER);
+            who.setBackground(Ui.rounded(Ui.ok(a), 0, a, 12));
+            who.setContentDescription(assignee);
+            meta.addView(who, Ui.margins(a, dp(21), dp(21), 2, 0, 4, 0));
+        }
+        String priority = ReviewUi.str(task, "importance");
+        if (!priority.isEmpty()) meta.addView(Ui.label(a, "• " + priority.toUpperCase(Locale.ROOT), 11,
+                Board.importanceRank(priority) < 2 ? Ui.warn(a) : Ui.accent(a), true));
+        card.addView(meta);
+        TextView title = Ui.label(a, task.optString("title"), 15, Ui.text(a), true);
+        title.setMaxLines(3);
+        title.setEllipsize(TextUtils.TruncateAt.END);
+        card.addView(title);
+        LinearLayout progress = Ui.row(a);
+        progress.setBackground(Ui.rounded(Ui.codeBg(a), 0, a, 3));
+        progress.setClipToOutline(true);
+        progress.setContentDescription(statusLabel(a, status));
+        int step = "done".equals(status) ? 3 : "review".equals(status) ? 2
+                : "blocked".equals(status) || "active".equals(status) ? 1 : 0;
+        if (step > 0) {
+            View fill = new View(a);
+            fill.setBackgroundColor(Ui.accent(a));
+            progress.addView(fill, Ui.lp(0, Ui.MATCH, step));
+        }
+        if (step < 3) progress.addView(new View(a), Ui.lp(0, Ui.MATCH, 3 - step));
+        card.addView(progress, Ui.margins(a, Ui.MATCH, dp(4), 0, 4, 0, 3));
+        String excerpt = ReviewUi.str(task, "excerpt");
+        if (!excerpt.isEmpty()) card.addView(Ui.oneLine(Ui.small(a, excerpt)));
+        String ago = Fmt.ago(a, ReviewUi.str(task, "updated_at"));
+        String due = ReviewUi.str(task, "end_at");
+        List<String> footer = new ArrayList<>();
+        if (byLine) footer.add(statusLabel(a, status));
+        if (!ago.isEmpty()) footer.add(ago);
+        if (!due.isEmpty()) footer.add(due.substring(0, Math.min(10, due.length())));
+        if (!footer.isEmpty()) card.addView(Ui.label(a, TextUtils.join("  ·  ", footer), 11, Ui.muted(a), false));
         Ui.clickable(card, v -> a.startActivity(TaskActivity.intent(a, task.optString("uid"))));
         return card;
     }

@@ -1,0 +1,11 @@
+<resources>
+    <string name="shell_research">研究</string>
+    <string name="shell_map">地图</string>
+    <string name="shell_execute">执行</string>
+    <string name="shell_resources">资源</string>
+    <string name="shell_ideas">想法</string>
+    <string name="shell_topics">专题</string>
+    <string name="shell_my_board">我的看板</string>
+    <string name="shell_projects">切换项目</string>
+    <string name="shell_empty_inbox">收件箱为空。</string>
+</resources>

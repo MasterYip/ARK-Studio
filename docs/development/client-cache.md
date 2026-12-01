@@ -37,12 +37,27 @@ Writes still go to the server immediately; there is no offline editing.
   (`mergeSnapshotDelta`); a `reset` falls back to a full reload. A delta also
   marks touched unit details and every list/aggregate stale.
 - **Push.** `GET /api/events` (SSE) replaces the 3.5 s poll. Each `revision`
-  event triggers a delta pull. If the stream never opens three times (a
-  proxy blocks it), the old `/api/revision` poll runs instead.
-- **Editing.** Views are not refreshed while an input has focus, a popup or
-  the inspector is open; the change stays pending. Clean inspector and Editor
-  node tabs take newer data in place (scroll kept); an Editor tab with edits
-  shows the existing "changed elsewhere" conflict banner.
+  event triggers a delta pull. The stream also sends `sessions` (the agent
+  session list changed: ids, status, title, closed, shared), `agents` and
+  `presence`, and with `?inbox=1` an `inbox` frame whenever the person's
+  Inbox changes (an item in, filed, rejected, removed, read or unread); these
+  are compared once a second on the server. If the stream never opens three
+  times (a proxy blocks it), `/api/revision` is polled once a minute while
+  the page is shown (and at once when it is shown again), and the stream is
+  tried again every five minutes.
+- **Repaint.** A pushed change repaints the visible view in place (the
+  graph keeps its camera; other views keep the row at the top of the screen
+  where it was). Changes are coalesced: the first after 0.3 s, then at most
+  one repaint every 1.5 s. A hidden tab repaints once when it is shown
+  again. A delta counts as this tab's own write (no repaint) only when every
+  unit in it is one the tab wrote in the last 5 s (`live-sync-model.js`), so
+  a change from elsewhere in the same moment is not lost.
+- **Editing.** Views are not refreshed while an input has focus or has
+  text, or a dialog, menu or preview is open; the change stays pending.
+  Node details (docked or floating) stay open across the repaint. Clean
+  inspector and Editor node tabs take newer data in place (scroll kept); an
+  Editor tab with edits shows the existing "changed elsewhere" conflict
+  banner.
 - **Prefetch.** After first paint, at idle: entry data of the other
   workspaces (only when nothing is cached yet), and details of likely next
   units (selected unit's neighbours, Needs you, recently opened, visible

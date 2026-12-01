@@ -51,15 +51,20 @@ final class MorePage extends ShellActivity.Page {
         account.addView(Ui.small(a, a.getString(R.string.project_line, s.projectName)));
         content.addView(account);
 
-        content.addView(Ui.heading(a, a.getString(R.string.web_workspaces)));
-        addLink(R.string.web_map, WebRoutes.MAP);
-        addLink(R.string.web_editor, WebRoutes.EDITOR);
-        addLink(R.string.web_ideas, WebRoutes.IDEAS);
-        addLink(R.string.web_plan, WebRoutes.PLAN);
-        addLink(R.string.web_output, WebRoutes.OUTPUT);
-        addLink(R.string.web_assistant, WebRoutes.ASSISTANT);
-        addLink(R.string.web_files, WebRoutes.FILES);
-        addLink(R.string.web_settings, WebRoutes.SETTINGS);
+        content.addView(Ui.heading(a, a.getString(R.string.native_workspaces)));
+        addRow(a.getString(R.string.web_map), "",
+                v -> a.startActivity(NodeBrowserActivity.intent(a, WebRoutes.MAP)));
+        addRow(a.getString(R.string.web_editor), "",
+                v -> a.startActivity(NodeBrowserActivity.intent(a, WebRoutes.EDITOR)));
+        addRow(a.getString(R.string.web_ideas), "",
+                v -> a.startActivity(NodeBrowserActivity.intent(a, WebRoutes.IDEAS)));
+        addRow(a.getString(R.string.web_plan), "",
+                v -> a.startActivity(NodeBrowserActivity.intent(a, WebRoutes.PLAN)));
+        addRow(a.getString(R.string.web_output), "",
+                v -> a.startActivity(NodeBrowserActivity.intent(a, WebRoutes.OUTPUT)));
+        addRow(a.getString(R.string.web_assistant), "", v -> a.startActivity(new Intent(a, AssistantActivity.class)));
+        addRow(a.getString(R.string.web_files), "", v -> a.startActivity(WorkspaceFilesActivity.intent(a)));
+        addRow(a.getString(R.string.web_settings), a.getString(R.string.web_short), v -> a.openWeb(WebRoutes.SETTINGS));
 
         content.addView(Ui.heading(a, a.getString(R.string.notifications)));
         boolean on = Accounts.notificationsEnabled(a) && Notifications.permitted(a);
@@ -101,16 +106,6 @@ final class MorePage extends ShellActivity.Page {
         row.addView(Ui.small(a, value));
         row.addView(Ui.label(a, "  ›", 20, Ui.faint(a), false));
         Ui.clickable(row, open);
-        content.addView(row);
-        content.addView(Ui.divider(a));
-    }
-
-    private void addLink(int label, String route) {
-        LinearLayout row = Ui.row(a);
-        row.setPadding(Ui.dp(a, 4), Ui.dp(a, 12), Ui.dp(a, 4), Ui.dp(a, 12));
-        row.addView(Ui.body(a, a.getString(label)), Ui.lp(0, Ui.WRAP, 1));
-        row.addView(Ui.label(a, "›", 20, Ui.faint(a), false));
-        Ui.clickable(row, v -> a.openWeb(route));
         content.addView(row);
         content.addView(Ui.divider(a));
     }

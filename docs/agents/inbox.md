@@ -147,7 +147,7 @@ push({"title": "Read the LIO-SAM paper", "kind": "task", "source": "infohub",
 
 ## What happens in ARK
 
-1. The item arrives in the person's Inbox, and the Inbox button shows a count.
+1. The item arrives in the person's Inbox, and the Inbox button shows a count right away on every open ARK page. The count is coloured while items are unread and grey once every open item was read but some are not filed or rejected yet. An item counts as read once it was on screen in the Inbox; **Mark unread** brings it back.
 2. About 20 seconds later, the Assistant reads the item and the projects the person can write: their names, open lines and recent topics. It may search those projects, then proposes a project, a parent node, a line tag, a node type, a title, an agent (none, any of the person's agents, or the agents of one token) and a confidence. The item text is treated as data, not as instructions. ARK keeps a proposal only if it names a project the person can write, and a parent and line from that project. Without an Assistant model, ARK proposes the project whose name and topics share the most words with the item.
 3. The person accepts, edits or rejects the proposal. Automatic filing is on by default: model proposals at or above the confidence threshold (0.85) are filed without asking; the person can turn it off or change the threshold in the Inbox.
 4. Accepting creates the node in the project with `origin: inbox`, the source link as `source_ref`, "via Inbox (InfoHub)" as source title and a short source line in the body, linked `part_of` its parent. If an agent was chosen, ARK sends that agent a message about the new node. The item becomes `filed`, and the status endpoint shows it.

@@ -1585,6 +1585,29 @@ export function agentNameEl(ctx, label, row = {}, { cls = "", tip = "" } = {}) {
 }
 
 /**
+ * Who did it, as an element when the server labelled the agent
+ * (`row[labelKey]`, "Person/SessionShortName", with the session ids beside;
+ * agent_labels.go), else as text: activity, replies, assignments.
+ * `fallback` is the text for an unlabelled row (default actorLabel(actor)).
+ */
+export function actorEl(ctx, actor = "", row = {}, labelKey = "actor_label", fallback = null) {
+  const label = row?.[labelKey];
+  if (label && String(actor).startsWith("agent:")) return agentNameEl(ctx, actorLabel(actor, label), row);
+  return fallback ?? actorLabel(String(actor || ""));
+}
+
+/**
+ * A translated sentence with an element for {who} (or the `slot` given):
+ * t(key) split around the name, so a labelled agent keeps its session id in
+ * "{who} replied".
+ */
+export function tWho(key, who, params = {}, slot = "who") {
+  if (who == null || typeof who !== "object") return [t(key, { ...params, [slot]: who ?? "" })];
+  const mark = "\x01";
+  return t(key, { ...params, [slot]: mark }).split(mark).flatMap((part, i) => (i ? [who, part] : [part])).filter((x) => x !== "");
+}
+
+/**
  * Who did it: `label` is the server's "Person/SessionShortName" of an agent
  * write (actor_label), else the actor as a name.
  */

@@ -5,7 +5,7 @@ import { icon } from "./icons.js";
 import { createImageViewer, openImageLightbox } from "./image-viewer.js";
 import { attachImageContextMenu } from "./image-copy.js";
 import { api, mediaUrl } from "./api.js";
-import { confirmDialog, openLinkModal, openDispatchModal, openModal, toast, actorLabel, agentNameEl, canRunWithAgent } from "./components.js";
+import { confirmDialog, openLinkModal, openDispatchModal, openModal, toast, actorEl, canRunWithAgent } from "./components.js";
 import { mediaSource, mediaPreviewable } from "./editor-media.js";
 import { draftFromUnit, mediaKinds } from "./node-model.js";
 import { assigneePicker, assigneeLabel } from "./assignee.js";
@@ -661,7 +661,7 @@ function renderInspector(ctx, unit, {
       h("span", { class: "at", title: fmtDateTime(item.at) }, relativeTime(item.at)),
       h("span", { class: "act", title: item.action },
         h("b", { style: { color: "var(--sub)", fontWeight: "600" } },
-          item.actor_label ? agentNameEl(ctx, actorLabel(item.actor, item.actor_label), item) : actorLabel(item.actor)), " ",
+          actorEl(ctx, item.actor, item)), " ",
         logLabel(item.action), item.detail?.title ? ` · ${item.detail.title}` : "")));
   }
   if (!act.children.length) act.appendChild(h("div", { class: "muted", style: { fontSize: "10.5px" } }, t("inspector.no_activity")));

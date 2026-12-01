@@ -5,7 +5,7 @@ the full same-origin WebView workspace. Native mode opens the Android screens fo
 parts implemented natively, with the rest available through the Web button. Both modes
 use the same signed-in device session, so there's no second login.
 
-- Package `com.masteryip.arkstudio`, `versionCode 27` (the ARK release sets `versionName`)
+- Package `com.masteryip.arkstudio`, `versionCode 28` (the ARK release sets `versionName`)
 - minSdk 26, target/compile 33, Java 11, AGP 7.4.2, Gradle 7.6
 - Server side: `POST /api/mobile/login` and the project-switch endpoints
   (see `docs/guide/mobile.md` → *Android app*)
@@ -16,15 +16,18 @@ mode selection is stored on the device and defaults to Web mode.
 
 ## Screens
 
-| Native | Web app (WebView, deep links) |
+| Screen | Native actions |
 | --- | --- |
-| **Servers**: saved servers with address, signed-in account and project, Open / Refresh, sign-in, sign-out and delete in the server menu; app settings (open with Web or Native, language, notifications, updates and version) | Map `#/map` |
-| **Home**: project switcher, setup status, counts, Needs you (the web's review cards: "Review this" note with anchors, round and previous round, changes since the last review, one card per delivery with a member table, review groups; Accept / Send back / Comment, Accept all with a checklist), recent activity | Editor `#/editor/unit%3A<uid>` |
-| **Tasks**: board by status (inbox, open, active, review, blocked, done); task detail, status change, notes linked to the task | Research · Ideas / Plan |
-| **Runs**: sessions list (5 s refresh); thread with Markdown, collapsible tool groups and outputs, steer / continue composer, stop (2 s polling while active) | Output, Assistant, Files |
-| **GPU**: servers, per-GPU util and memory bars with the project-owned share (port of `gpu-model.js`), queue (read-only) | Settings |
-| **Node viewer**: review section (note, round, changes) and Accept / Send back / Add comment under the comment box; review anchors scroll to the heading; Markdown body, web fallback for Mermaid / math / HTML, zoomable images, video player streaming `/api/media/{id}/raw` with Range seeking, links | |
-| **Share to ARK**: text, link or image → idea or note with the image attached | |
+| Servers and More | Open a saved server, sign in or out, switch projects and configure app mode, language, notifications and updates. |
+| Home | Review a delivery, follow review anchors and changes, accept or send back work, and respond to assignments, comments and waiting sessions. |
+| Tasks and editor | Search the board by title or ID, filter by status, edit node titles and Markdown, attach an image to a comment, change status and add relations. A conflicting text edit keeps the draft open. |
+| Map, ideas and plan | Find nodes, browse ideas or topic members, and follow incoming or outgoing relations from a selected map node. Use **Open node** for its details and Android Back to retrace the path. The Web button opens the full graph canvas. |
+| Runs and assistant | Open a task’s linked session, read its transcript and files, reply or continue. A waiting-session reply indicates whether it reached the session or entered the queue. The project assistant has its own conversation and input field. |
+| GPU | Inspect server utilization, memory and project-owned usage. Expand a queue entry for recent output, errors and exit code, and follow its task or session when supplied. |
+| Files and output | Browse project files, preview or save session files, and open production or artifact nodes. |
+| Node viewer and sharing | Read Markdown, zoom images, play videos, and follow review anchors. Share text, links or images into ARK as ideas or notes. |
+
+Advanced settings and rich rendering for Mermaid, math and HTML are available through Web.
 
 The UI has pull-to-refresh, offline / error states with Retry, and light and dark themes
 that follow the system. Strings are in English (`values/`) and Chinese (`values-zh/`),

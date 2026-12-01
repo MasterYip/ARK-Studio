@@ -47,9 +47,10 @@ public class RunActivity extends BaseActivity {
     private final Set<String> expanded = new HashSet<>();
     private EditText composer;
     private Button send;
-    private TextView stop;
     private TextView hint;
     private boolean polling;
+    private int requestVersion;
+    private final Set<String> deciding = new HashSet<>();
     private final Runnable poller = this::poll;
 
     public static Intent intent(Context c, String id, String title) {
@@ -76,12 +77,34 @@ public class RunActivity extends BaseActivity {
         id = getIntent().getStringExtra(EXTRA_ID);
         String title = getIntent().getStringExtra(EXTRA_TITLE);
         buildFrame(title == null || title.isEmpty() ? id : title, true);
-        stop = addAction(getString(R.string.stop), v -> confirmStop());
-        stop.setTextColor(Ui.danger(this));
-        stop.setVisibility(View.GONE);
-        addAction(getString(R.string.web_short), v -> openWeb(WebRoutes.RUNS));
+        addAction(getString(R.string.web_files), v -> startActivity(WorkspaceFilesActivity.forRun(this, id)));
+        TextView more = addAction("⋮", this::showMenu);
+        more.setTextSize(23);
+        more.setContentDescription(getString(R.string.nav_more));
         buildComposer();
+        if (savedInstanceState != null) composer.setText(savedInstanceState.getString("draft", ""));
         showLoading();
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        if (composer != null) state.putString("draft", composer.getText().toString());
+    }
+
+    private void showMenu(View anchor) {
+        android.widget.PopupMenu menu = new android.widget.PopupMenu(this, anchor);
+        menu.getMenu().add(R.string.open_runs_web).setOnMenuItemClickListener(item -> {
+            openWeb(WebRoutes.RUNS);
+            return true;
+        });
+        if (Transcript.isActive(run) && !session.isReadOnly()) {
+            menu.getMenu().add(R.string.stop).setOnMenuItemClickListener(item -> {
+                confirmStop();
+                return true;
+            });
+        }
+        menu.show();
     }
 
     private void buildComposer() {
@@ -134,14 +157,18 @@ public class RunActivity extends BaseActivity {
 
     @Override
     protected void reload() {
+        int version = ++requestVersion;
         ArkClient client = api;
         String path = "/api/agent-sessions/" + ArkClient.enc(id);
         Async.run(this, () -> new JSONObject[]{client.get(path), client.get(path + "/transcript")}, result -> {
+            if (version != requestVersion) return;
             doneRefreshing();
             run = result[0].optJSONObject("session");
             render(result[1]);
             schedule();
         }, error -> {
+            if (version != requestVersion) return;
+            signature = "";
             showError(error);
             schedule();
         });
@@ -162,7 +189,6 @@ public class RunActivity extends BaseActivity {
             if (!model.isEmpty() && !"null".equals(model)) meta += " · " + model;
             setSubtitle(meta);
             boolean active = Transcript.isActive(run);
-            stop.setVisibility(active && !session.isReadOnly() ? View.VISIBLE : View.GONE);
             if (!session.isReadOnly()) {
                 hint.setText(active ? R.string.composer_steer : R.string.composer_continue);
                 send.setText(active ? R.string.steer : R.string.continue_run);
@@ -175,6 +201,12 @@ public class RunActivity extends BaseActivity {
         signature = next;
         boolean atBottom = !scroll.canScrollVertically(1);
         content.removeAllViews();
+        if (run != null && !run.isNull("task_ref") && !run.optString("task_ref").isEmpty()) {
+            String uid = run.optString("task_ref");
+            Button task = Ui.button(this, uid + " · " + getString(R.string.task), false, false);
+            task.setOnClickListener(v -> startActivity(TaskActivity.intent(this, uid)));
+            content.addView(task);
+        }
         JSONArray items = transcript.optJSONArray("items");
         List<Transcript.Block> blocks = Transcript.threadBlocks(items);
         if (blocks.isEmpty()) content.addView(Ui.small(this, getString(R.string.thread_empty)));
@@ -241,21 +273,55 @@ public class RunActivity extends BaseActivity {
                 Ui.clickable(view, v -> toggle(key));
                 return view;
             }
-            case "permission": {
-                LinearLayout card = Ui.card(this);
-                card.addView(Ui.label(this, getString(R.string.permission_request), 14, Ui.warn(this), true));
-                String desc = block.item.optString("description", block.item.optString("command",
-                        block.item.optString("tool")));
-                card.addView(Ui.small(this, desc));
-                card.addView(Ui.small(this, Labels.of(this, block.item.optString("status", block.item.optString("decision")))));
-                return card;
-            }
+            case "permission":
+                return permissionCard(block.item);
             default: {
                 TextView notice = Ui.small(this, block.item.optString("text"));
                 notice.setPadding(0, Ui.dp(this, 2), 0, Ui.dp(this, 2));
                 return notice;
             }
         }
+    }
+
+    private View permissionCard(JSONObject item) {
+        LinearLayout card = Ui.card(this);
+        card.addView(Ui.label(this, getString(R.string.permission_request), 14, Ui.warn(this), true));
+        for (String key : new String[]{"tool", "description", "command", "path", "input"}) {
+            if (item.isNull(key) || item.optString(key).isEmpty()) continue;
+            TextView value = Ui.body(this, item.optString(key));
+            value.setTextIsSelectable(true);
+            card.addView(value);
+        }
+        String status = item.optString("status", item.optString("decision"));
+        card.addView(Ui.small(this, Labels.of(this, status)));
+        String request = item.optString("request_id");
+        if ("pending".equals(status) && !request.isEmpty() && Transcript.isActive(run) && !session.isReadOnly()) {
+            LinearLayout buttons = Ui.row(this);
+            for (String decision : new String[]{"deny", "allow"}) {
+                int label = decision.equals("allow") ? R.string.run_allow_once : R.string.run_deny;
+                Button button = Ui.button(this, getString(label), false, decision.equals("deny"));
+                button.setEnabled(!deciding.contains(request));
+                button.setOnClickListener(v -> {
+                    if (!deciding.add(request)) return;
+                    for (int i = 0; i < buttons.getChildCount(); i++) buttons.getChildAt(i).setEnabled(false);
+                    String path = "/api/agent-sessions/" + ArkClient.enc(id) + "/approvals/" + ArkClient.enc(request);
+                    Async.run(this, () -> api.post(path, new JSONObject().put("decision", decision)), ok -> {
+                        deciding.remove(request);
+                        toast(getString(R.string.run_request_decided));
+                        signature = "";
+                        reloadSoon();
+                    }, error -> {
+                        deciding.remove(request);
+                        toastError(error);
+                        signature = "";
+                        reloadSoon();
+                    });
+                });
+                buttons.addView(button, Ui.lp(0, Ui.WRAP, 1));
+            }
+            card.addView(buttons);
+        }
+        return card;
     }
 
     private View toolsView(Transcript.Block block) {
@@ -323,10 +389,10 @@ public class RunActivity extends BaseActivity {
     private void sendMessage() {
         String text = composer.getText().toString().trim();
         if (text.isEmpty() || run == null) return;
-        String mode = Transcript.composerMode(run);
-        String path = "/api/agent-sessions/" + ArkClient.enc(id) + ("steer".equals(mode) ? "/steer" : "/continue");
         send.setEnabled(false);
-        Async.run(this, () -> api.post(path, new JSONObject().put("text", text)), result -> {
+        composer.setEnabled(false);
+        Async.run(this, () -> api.replyToSession(id, text), result -> {
+            composer.setEnabled(true);
             send.setEnabled(true);
             composer.setText("");
             JSONObject steer = result.optJSONObject("steer");
@@ -334,6 +400,7 @@ public class RunActivity extends BaseActivity {
                     : getString(R.string.continued));
             reloadSoon();
         }, error -> {
+            composer.setEnabled(true);
             send.setEnabled(true);
             toastError(error);
         });

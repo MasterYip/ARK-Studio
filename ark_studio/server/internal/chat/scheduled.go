@@ -22,6 +22,12 @@ type ExtraTool struct {
 	Spec  *pyjson.Object // fnSpec(...)
 	Write bool           // changes the project (a proposal in suggest mode)
 	Run   func(args *pyjson.Object) (*pyjson.Object, error)
+	// Check vets a write in suggest mode before it becomes a proposal: an
+	// answer with "error" goes back to the model (so it can correct the
+	// call) and is neither recorded nor counted; any other answer is
+	// recorded and its fields are added to the model's answer (warnings);
+	// nil accepts the call as it is.
+	Check func(args *pyjson.Object) *pyjson.Object
 }
 
 // ScheduledRequest is one run.
@@ -229,12 +235,23 @@ func (e *Env) scheduledTool(req ScheduledRequest, res *ScheduledResult, extra ma
 	case *writes >= req.MaxWrites:
 		return pyjson.NewObject("error", "the write limit of this task ("+strconv.Itoa(req.MaxWrites)+") is reached; summarise and stop"), nil
 	}
+	var checked *pyjson.Object
+	if req.Suggest && isExtra && t.Check != nil {
+		if checked = t.Check(args); checked != nil && checked.Has("error") {
+			return checked, nil
+		}
+	}
 	*writes++
 	if req.Suggest {
 		var op, answer *pyjson.Object
 		if isExtra {
 			op = pyjson.NewObject("op", name, "args", args)
 			answer = pyjson.NewObject("proposed", true, "note", "Not changed yet: a person confirms it in ARK.")
+			if checked != nil {
+				for _, k := range checked.Keys() {
+					answer.Set(k, checked.Value(k))
+				}
+			}
 		} else {
 			op, answer = proposal(name, args, refs, known)
 		}

@@ -14,7 +14,7 @@ import { h, clear, fmtDateTime, relativeTime, autoGrowTextarea } from "./dom.js"
 import { t } from "./i18n.js";
 import { icon } from "./icons.js";
 import { api, projectApi, projectRequest } from "./api.js";
-import { toast } from "./components.js";
+import { agentNameEl, toast, tWho } from "./components.js";
 import { commentBody } from "./comments.js";
 import { revealComment } from "./comment-reveal.js";
 import { plainExcerpt } from "./comments-model.js";
@@ -218,7 +218,7 @@ export function messageCard(ctx, m, { onDone = () => {}, onOpenProject = null, s
       await (onOpenProject || ctx?.openProject)?.(m.project, "#/home");
       for (let i = 0; i < 60 && app?.S?.project?.id !== m.project; i += 1) await new Promise((resolve) => setTimeout(resolve, 250));
     }
-    openConversation(item.target, { unit: item.uid || "", projectId: m.project, label: item.author_name || "" });
+    openConversation(item.target, { unit: item.uid || "", projectId: m.project, label: item.author_label || item.author_name || "" });
     act.seen({ items: [item.key] }).then(() => onDone(m)).catch(() => {});
   };
   card.addEventListener("keydown", (event) => {
@@ -237,8 +237,11 @@ export function messageCard(ctx, m, { onDone = () => {}, onOpenProject = null, s
   };
 
   // Head: kind, project, uid + title, who, when, new dot.
-  const who = m.kind === "reply" ? (item.author_name || item.author)
-    : m.kind === "session" ? "" : item.by_name || displayName(actorName(item.by, item.assignee)) || actorName(item.by, item.assignee);
+  // An agent by its session label, the session id beside (agent_labels.go).
+  const whoLabel = m.kind === "reply" ? item.author_label : m.kind === "session" ? "" : item.by_label;
+  const who = whoLabel || (m.kind === "reply" ? (item.author_label || item.author_name || item.author)
+    : m.kind === "session" ? "" : item.by_name || displayName(actorName(item.by, item.assignee)) || actorName(item.by, item.assignee));
+  const whoNode = whoLabel ? agentNameEl(ctx, whoLabel, item) : who;
   card.appendChild(h("div", { class: "mb-card-head" },
     m.new ? h("span", { class: "mb-dot", title: t("mb.new_hint"), "aria-label": t("mb.new_hint") }) : null,
     h("span", { class: `mb-kind kind-${m.kind}` }, icon(agentReply ? "cpu" : KIND_ICON[m.kind], "sm"), t(`mb.badge.${m.source === "assigned" ? "assigned" : m.kind === "session" ? `session_${item.state}` : item.kind === "mention" ? "mention" : agentReply ? "agent_reply" : m.kind}`)),
@@ -248,7 +251,8 @@ export function messageCard(ctx, m, { onDone = () => {}, onOpenProject = null, s
     title: item.uid ? `${item.uid} · ${m.title}` : m.title },
   item.uid ? h("span", { class: "mb-uid" }, item.uid) : null, " ", m.title));
   const meta = h("div", { class: "mb-meta" },
-    who ? h("span", { class: "mb-who" }, m.kind === "reply" ? t(item.kind === "mention" ? "mb.mention_by" : agentReply ? "mb.agent_reply_by" : "mb.reply_by", { who }) : m.source === "assigned" ? t("mb.assigned_by", { who }) : t("mb.by", { who })) : null,
+    who ? h("span", { class: "mb-who" }, ...tWho(m.kind === "reply" ? (item.kind === "mention" ? "mb.mention_by" : agentReply ? "mb.agent_reply_by" : "mb.reply_by")
+      : m.source === "assigned" ? "mb.assigned_by" : "mb.by", whoNode)) : null,
     ...m.lines.slice(0, 2).map((line) => h("span", { class: "mb-line", title: lineLabel(line) }, icon("git", "sm"), lineLabel(line))),
     item.count > 1 ? h("span", { class: "mb-extra" }, t("mb.members", { n: item.count })) : null);
   if (meta.childNodes.length) card.appendChild(meta);

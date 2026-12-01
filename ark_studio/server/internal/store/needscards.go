@@ -24,6 +24,7 @@ import (
 	"strings"
 	"time"
 
+	"arkstudio/go/internal/compat/pyjson"
 	"arkstudio/go/internal/compat/pytext"
 	"arkstudio/go/internal/sqlitedb"
 )
@@ -37,6 +38,7 @@ import (
 type NeedsMark struct {
 	Key, Since   string
 	By, Assignee string
+	Writer       Writer // the agent session behind By (agents only; agentwriter.go)
 }
 
 // NeedsCard is one Needs you card.  Kind is "review_group", "auto_group",
@@ -110,7 +112,11 @@ func NeedsCards(ctx context.Context, q sqlitedb.Querier) ([]NeedsCard, error) {
 		}
 		cands[i] = needsCandidateOf(r, since, deliveryOf(r.Str("title"), r.Str("body")), parents[id], links[id])
 		assignee, _ := r.Get("assignee").(string)
-		marks[i] = NeedsMark{Key: "u:" + r.Str("uid"), Since: markTime(since), By: by, Assignee: assignee}
+		w, err := writerNear(ctx, q, by, id, pyjson.Str(since))
+		if err != nil {
+			return nil, err
+		}
+		marks[i] = NeedsMark{Key: "u:" + r.Str("uid"), Since: markTime(since), By: by, Assignee: assignee, Writer: w}
 	}
 	grouped := needsAutoGroups(cands)
 	at := map[any]int{} // card object -> index in cards

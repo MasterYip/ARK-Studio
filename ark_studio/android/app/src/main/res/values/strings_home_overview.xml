@@ -1,0 +1,20 @@
+<resources>
+    <string name="home_workspace">Research workspace</string>
+    <string name="home_map_action">Open research map</string>
+    <string name="home_pulse_active">Active</string>
+    <string name="home_pulse_blocked">Blocked</string>
+    <string name="home_pulse_overdue">Overdue</string>
+    <string name="home_pulse_review">In review</string>
+    <string name="home_pulse_open">Open</string>
+    <string name="home_pulse_nodes">Nodes</string>
+    <string name="home_week_delta">%1$s vs last week</string>
+    <string name="home_open_hint">not done yet</string>
+    <string name="home_node_links">%1$d links</string>
+    <string name="home_trend">Last 14 days</string>
+    <string name="home_created">created</string>
+    <string name="home_completed">done</string>
+    <string name="home_today">Today</string>
+    <string name="home_view_all">View all</string>
+    <string name="home_filter_all">All</string>
+    <string name="home_overdue_tasks">Overdue tasks</string>
+</resources>

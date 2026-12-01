@@ -100,16 +100,21 @@ export function unitLinkRef(token) {
 
 // A bare unit id in text ("见 T-0150 任务文件夹") is a capsule too: a known
 // type prefix and 4+ digits, not inside a word, path, URL or anchor.
-const BARE_UID = /(?<![\w/.#@:\-])((?:prj_[A-Za-z0-9]+\/)?(?:RUN|SRC|RW|TP|MS|[IQCESMXTFRAHPODN])-\d{4,})(?![\w/-])/g;
+// The character before the id is matched (group 1) instead of a lookbehind:
+// WebKit before Safari 16.4 (macOS 10.15 tops out at Safari 15) rejects it
+// with a SyntaxError when it parses the module, and every module importing
+// this one fails with it (tests/js/web_syntax.test.mjs).
+const BARE_UID = /(^|[^\w/.#@:\-])((?:prj_[A-Za-z0-9]+\/)?(?:RUN|SRC|RW|TP|MS|[IQCESMXTFRAHPODN])-\d{4,})(?![\w/-])/g;
 /** Text split into strings and { ref } parts. */
 export function bareUnitRefs(text) {
   const source = String(text ?? "");
   const out = [];
   let last = 0;
   for (const match of source.matchAll(BARE_UID)) {
-    if (match.index > last) out.push(source.slice(last, match.index));
-    out.push({ ref: match[1] });
-    last = match.index + match[0].length;
+    const start = match.index + match[1].length;
+    if (start > last) out.push(source.slice(last, start));
+    out.push({ ref: match[2] });
+    last = start + match[2].length;
   }
   if (last < source.length) out.push(source.slice(last));
   return out;

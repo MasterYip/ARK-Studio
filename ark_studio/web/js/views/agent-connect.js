@@ -39,7 +39,7 @@ export function connectionText(c) {
   const when = c.at ? relativeTime(c.at) : "";
   if (c.state === "connected") {
     return t(c.agents > 1 ? "home.connect.connected_more" : "home.connect.connected",
-      { agent: actorLabel(c.actor), n: c.writes, when, more: c.agents - 1 });
+      { agent: actorLabel(c.actor, c.label), n: c.writes, when, more: c.agents - 1 });
   }
   return t(`home.connect.${c.state}`, { when });
 }

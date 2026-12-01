@@ -99,9 +99,14 @@ export function plainExcerpt(markdown = "", max = 140) {
  */
 export function replyNotice(reply = {}, max = 90) {
   const author = String(reply.author || "");
+  const agent = author.startsWith("agent:");
+  const labelled = agent && Boolean(reply.author_label);
   return {
-    who: reply.author_name || reply.author_label || (author.startsWith("agent:") ? author.slice(6) : author),
-    agent: author.startsWith("agent:"),
+    // An agent by its session label ("ana/Fonts", agent_labels.go).
+    who: (labelled && reply.author_label) || reply.author_name || (agent ? author.slice(6) : author),
+    // The session ids beside the label (components.js agentNameEl), or null.
+    row: labelled ? { session: reply.session || "", agent_session: reply.agent_session || "" } : null,
+    agent,
     uid: reply.uid || "",
     title: reply.title || "",
     excerpt: plainExcerpt(reply.body || "", max),

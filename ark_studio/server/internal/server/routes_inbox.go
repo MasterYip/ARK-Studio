@@ -18,11 +18,11 @@ package server
 //	GET  /api/inbox                       items, counts, settings, projects
 //	GET  /api/inbox/count                 open and unseen counts (top bar)
 //	POST /api/inbox                       add an item by hand
-//	POST /api/inbox/seen                  mark open items seen
+//	POST /api/inbox/seen                  mark items read ({ids}; none: every item)
 //	POST /api/inbox/triage                ask the Assistant for proposals now
 //	POST /api/inbox/prefs                 auto-apply settings
 //	POST /api/inbox/accept                bulk accept {ids}
-//	POST /api/inbox/items/{id}/{accept|reject|reopen|delete|triage}
+//	POST /api/inbox/items/{id}/{accept|reject|reopen|delete|triage|unseen}
 //	GET|POST /api/personal/inbox-tokens   list / create push tokens
 //	DELETE /api/personal/inbox-tokens/{id}
 
@@ -58,7 +58,8 @@ const (
 
 var (
 	reInboxPushItem = regexp.MustCompile(`\A/api/inbox/v1/items/(inb_[0-9a-f]{1,32})\z`)
-	reInboxItemOp   = regexp.MustCompile(`\A/api/inbox/items/(inb_[0-9a-f]{1,32})/(accept|reject|reopen|delete|triage)\z`)
+	reInboxItemOp   = regexp.MustCompile(`\A/api/inbox/items/(inb_[0-9a-f]{1,32})/(accept|reject|reopen|delete|triage|unseen)\z`)
+	reInboxID       = regexp.MustCompile(`\Ainb_[0-9a-f]{1,32}\z`)
 	reInboxTokenDel = regexp.MustCompile(`\A/api/personal/inbox-tokens/(itk_[0-9a-f]{1,32})\z`)
 )
 
@@ -73,7 +74,7 @@ var inboxGoOnly = []PortedRoute{
 	{"goonly:exact:" + inboxTriagePath, "POST"},
 	{"goonly:exact:" + inboxPrefsPath, "POST"},
 	{"goonly:exact:" + inboxAcceptPath, "POST"},
-	{"goonly:regex:^/api/inbox/items/([^/]+)/(accept|reject|reopen|delete|triage)$", "POST"},
+	{"goonly:regex:^/api/inbox/items/([^/]+)/(accept|reject|reopen|delete|triage|unseen)$", "POST"},
 	{"goonly:exact:" + inboxTokensPath, "GET,HEAD,POST"},
 	{"goonly:regex:^/api/personal/inbox-tokens/([^/]+)$", "DELETE"},
 }
@@ -307,6 +308,16 @@ func (a *App) inboxCanWrite(ctx context.Context, username, projectID string) boo
 
 type inboxProject struct {
 	ID, Name, Desc string
+	Alias          string // the project folder without .ark ("hoi-generation"), another name people use
+}
+
+// inboxFolderAlias is a project folder or path as a name ("…/hoi-generation.ark" -> "hoi-generation").
+func inboxFolderAlias(path string) string {
+	path = strings.TrimRight(strings.ReplaceAll(path, "\\", "/"), "/")
+	if i := strings.LastIndex(path, "/"); i >= 0 {
+		path = path[i+1:]
+	}
+	return strings.TrimSuffix(path, ".ark")
 }
 
 // inboxProjects are the projects the person may file into.
@@ -319,7 +330,8 @@ func (a *App) inboxProjects(ctx context.Context, username string) []inboxProject
 			continue
 		}
 		seen[id] = true
-		out = append(out, inboxProject{ID: id, Name: pyjson.Str(s.Value("name")), Desc: pytext.Prefix(strOr(s.Value("description")), 300)})
+		out = append(out, inboxProject{ID: id, Name: pyjson.Str(s.Value("name")), Desc: pytext.Prefix(strOr(s.Value("description")), 300),
+			Alias: inboxFolderAlias(pyjson.Str(s.Value("path")))})
 	}
 	if a.Auth() != nil {
 		ids, err := a.Org.VisibleProjectIDs(ctx, username)
@@ -333,7 +345,7 @@ func (a *App) inboxProjects(ctx context.Context, username string) []inboxProject
 					continue
 				}
 				seen[id] = true
-				out = append(out, inboxProject{ID: id, Name: row.Str("name")})
+				out = append(out, inboxProject{ID: id, Name: row.Str("name"), Alias: inboxFolderAlias(row.Str("path"))})
 			}
 		}
 	}
@@ -563,7 +575,18 @@ func (c *reqCtx) inboxPost(path string) error {
 		c.ok(pyjson.NewObject("item", inboxItemPublic(row, nil, nil)))
 		return nil
 	case inboxSeenPath:
-		if err := o.MarkInboxSeen(c.ctx, userID); err != nil {
+		// {ids}: the items the person looked at; without ids every item.
+		if raw, has := c.body.Value("ids").([]any); has {
+			ids := []string{}
+			for _, v := range raw {
+				if id, ok := v.(string); ok && reInboxID.MatchString(id) {
+					ids = append(ids, id)
+				}
+			}
+			if err := o.MarkInboxItemsSeen(c.ctx, userID, ids); err != nil {
+				return err
+			}
+		} else if err := o.MarkInboxSeen(c.ctx, userID); err != nil {
 			return err
 		}
 		c.ok(pyjson.NewObject("seen", true))
@@ -645,6 +668,8 @@ func (c *reqCtx) inboxPost(path string) error {
 		done, err = o.RejectInboxItem(c.ctx, userID, id, user, pyjson.Str(orDefault(c.body.Value("note"), "")))
 	case "reopen":
 		done, err = o.ReopenInboxItem(c.ctx, userID, id)
+	case "unseen": // "Mark unread"
+		done, err = o.MarkInboxUnseen(c.ctx, userID, id)
 	case "delete":
 		done, err = o.DeleteInboxItem(c.ctx, userID, id)
 		if err == nil && done {
@@ -659,11 +684,15 @@ func (c *reqCtx) inboxPost(path string) error {
 			inboxProposalBrief(jsonObj(row.Str("proposal_json")))); err != nil {
 			return err
 		}
-		res, err := c.app.triageInbox(c.ctx, userID, []string{id}, "")
-		if err != nil && res == nil {
-			return err
+		// The model often needs longer than a request may take: it runs on
+		// its own deadline and stores its suggestion even when this answer
+		// went out first (the Inbox follows through the event stream).
+		ctx, running := c.app.inboxTriageItem(c.ctx, userID, id)
+		out := pyjson.NewObject("item", c.app.inboxItemReload(ctx, user, userID, id))
+		if running {
+			out.Set("running", true)
 		}
-		c.ok(pyjson.NewObject("item", c.app.inboxItemReload(c.ctx, user, userID, id)))
+		c.ok(out)
 		return nil
 	}
 	if err != nil {

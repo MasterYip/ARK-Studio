@@ -144,13 +144,14 @@ func boardCards(ip *boardProject, cards []store.NeedsCard, seen store.NeedsSeen,
 		var at time.Time
 		keys := make([]any, 0, len(card.Items))
 		fresh, by := false, ""
+		var writer store.Writer
 		for _, m := range card.Items {
 			keys = append(keys, m.Key)
 			if seen.Pending(m) && !(auth && ownOrElsewhere(card.Kind, m, user)) {
 				fresh = true
 			}
 			if t := store.ParseTime(m.Since); t.After(at) {
-				at, by = t, m.By
+				at, by, writer = t, m.By, m.Writer
 			}
 		}
 		title := card.Title
@@ -164,6 +165,7 @@ func boardCards(ip *boardProject, cards []store.NeedsCard, seen store.NeedsSeen,
 		item := pyjson.NewObject("key", keys[0], "keys", keys, "kind", card.Kind, "uid", card.Ref, "type", card.RefType,
 			"title", title, "excerpt", card.Excerpt, "lines", boardStrings(card.Lines), "assignee", card.Assignee, "by", by,
 			"since", since, "count", int64(len(card.Items)), "new", fresh)
+		store.SetWriter(item, writer) // labelled after the workers (labelBoard)
 		kind := "review"
 		if card.Kind == "decision" {
 			kind = "decision"
@@ -180,8 +182,10 @@ func boardAssigned(ip *boardProject, cards []store.AssignedCard, seen store.Need
 		for _, u := range card.Units {
 			m := store.NeedsMark{Key: u.Key(), Since: u.Since}
 			fresh := unread.ItemNew(m)
-			ip.add("assigned", pyjson.NewObject("key", u.Key(), "uid", u.UID, "type", u.Type, "title", u.Title, "status", u.Status,
-				"by", card.By, "by_name", nameOf(card.By), "since", u.Since, "new", fresh, "lines", boardStrings(lines[u.UID])), fresh, store.ParseTime(u.Since))
+			item := pyjson.NewObject("key", u.Key(), "uid", u.UID, "type", u.Type, "title", u.Title, "status", u.Status,
+				"by", card.By, "by_name", nameOf(card.By), "actor", card.Actor, "since", u.Since, "new", fresh, "lines", boardStrings(lines[u.UID]))
+			store.SetWriter(item, card.Writer) // labelled after the workers (labelBoard)
+			ip.add("assigned", item, fresh, store.ParseTime(u.Since))
 		}
 	}
 }
@@ -385,6 +389,9 @@ func (c *reqCtx) getMeBoard() error {
 		}
 		close(jobs)
 		wg.Wait()
+		for _, ip := range list {
+			c.labelBoard(ip)
+		}
 	}
 	if err := c.boardSessions(byID, user, auth, now); err != nil {
 		return err
@@ -433,4 +440,24 @@ func excerptTail(text string, n int) string {
 		return string(r)
 	}
 	return "…" + strings.TrimLeft(string(r[len(r)-n:]), " \n")
+}
+
+// labelBoard names the agents of a project's board items by session
+// (agent_labels.go): who replied ("author_label"), assigned or handed in
+// for review ("by_label").  Run after the workers: labels read sessions
+// through the request.
+func (c *reqCtx) labelBoard(ip *boardProject) {
+	for kind, items := range ip.groups {
+		for _, x := range items {
+			item, _ := x.(*pyjson.Object)
+			switch kind {
+			case "reply":
+				c.labelWriterRow(ip.p.id, item, "author", "author_label")
+			case "assigned":
+				c.labelWriterRow(ip.p.id, item, "actor", "by_label")
+			case "review", "decision":
+				c.labelWriterRow(ip.p.id, item, "by", "by_label")
+			}
+		}
+	}
 }

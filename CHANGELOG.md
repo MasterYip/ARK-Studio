@@ -6,6 +6,61 @@ Notable changes to ARK Studio are recorded here. The format follows
 
 ## [Unreleased]
 
+## [2.1.13] - 2026-12-01
+
+### Added
+
+- Android: Native mode is a full workspace laid out like the phone web
+  pages. Home shows deliveries to review, assignments, comments and waiting
+  sessions; Tasks has a searchable board with status filters; node titles
+  and Markdown can be edited, comments can carry an image, and status and
+  relations can be changed. The Map, Ideas and Plan follow a node's incoming
+  and outgoing relations, a task opens its linked session with transcript,
+  files and a reply box, the project Assistant has its own conversation, and
+  GPU queue entries expand to their recent output and exit code. Web mode
+  stays the default; the server list offers both under App mode.
+- Inbox read state: an item counts as read once it was on screen. The
+  top-bar count stays as a grey bubble while read items are not filed or
+  rejected yet, each card shows a coloured (unread) or grey (read) dot, and
+  **Mark unread** / **Mark read** switch it.
+- Inbox: Propose again can suggest a research line that does not exist yet;
+  accepting the suggestion creates the line. Such suggestions are never
+  filed automatically.
+
+### Changed
+
+- Pages follow changes from other devices and agents without a reload, also
+  while Node details are open: Home, Needs you, the Review page, Topics, the
+  Map and session lists repaint in place within about two seconds, keep the
+  rows you are looking at in place, and wait while you type. A hidden tab
+  catches up when it is shown again.
+- The Inbox updates live: new, filed and re-proposed items appear in the
+  open Inbox and in the top-bar count at once.
+- Agents are named by person and session everywhere: in replies to messages,
+  notifications, Needs you, My Board, Home activity, node activity and
+  "updated by". An agent without a session is named after its device.
+- Inbox: Propose again recognises projects by name or folder name in any
+  case, research lines by tag, name or last part, and parents by id or
+  title. The word match also reads your notes and no longer replaces a
+  suggestion from the Assistant.
+- Android: updates are looked up in the GitHub releases first; the connected
+  server's download list is used only when GitHub cannot be reached.
+- Desktop and Android see a new release within 10 minutes instead of an
+  hour.
+- Android editor: a text edit made on an outdated copy of a node is refused
+  instead of overwriting newer text, and the draft stays open.
+
+### Fixed
+
+- macOS app, Safari and the Linux desktop: videos embedded in a node's text
+  (Node details, the Editor's Markdown view, comments) load and play; they
+  stayed black before.
+- The web app starts in Safari before 16.4, including macOS 10.15.
+- Inbox: Propose again with a note no longer keeps the old suggestion
+  without a word. It is no longer cut off after 30 seconds, the result
+  appears in the Inbox when it is ready, and the card says why when the
+  Assistant could not make a suggestion.
+
 ## [2.1.12] - 2026-12-01
 
 ### Added

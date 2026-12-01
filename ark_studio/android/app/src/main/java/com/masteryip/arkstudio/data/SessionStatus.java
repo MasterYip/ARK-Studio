@@ -23,6 +23,7 @@ public final class SessionStatus {
         return session.withStatus(status.isNull("user") ? "" : status.optString("user", ""),
                 status.isNull("permission") ? "" : status.optString("permission", ""),
                 project == null ? "" : project.optString("id", ""),
-                project == null ? "" : project.optString("name", ""));
+                project == null ? "" : project.optString("name", ""),
+                status.isNull("access") ? null : status.optString("access"));
     }
 }

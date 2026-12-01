@@ -1,0 +1,26 @@
+<resources>
+    <string name="node_edit">编辑节点</string>
+    <string name="node_save">保存</string>
+    <string name="node_saved">节点已保存</string>
+    <string name="node_discard_question">放弃尚未保存的修改？</string>
+    <string name="node_keep_editing">继续编辑</string>
+    <string name="node_discard">放弃</string>
+    <string name="node_conflict">有人修改了相同的内容。可以继续编辑草稿、重新加载最新版本，或用草稿覆盖冲突字段。</string>
+    <string name="node_reload">加载最新版</string>
+    <string name="node_replace">覆盖</string>
+    <string name="node_pick_target">选择关联节点</string>
+    <string name="node_search">搜索节点</string>
+    <string name="node_search_go">搜索</string>
+    <string name="node_no_results">没有匹配的节点</string>
+    <string name="node_previous">上一页</string>
+    <string name="node_next">下一页</string>
+    <string name="node_link">添加关系</string>
+    <string name="node_relation">从 %1$s 到 %2$s 的关系</string>
+    <string name="node_image">附加图片</string>
+    <string name="node_uploading">正在上传图片…</string>
+    <string name="node_open_image">查看附图</string>
+    <string name="node_empty_relations">暂无关系</string>
+    <string name="map_open_details">打开节点</string>
+    <string name="map_outgoing">从此节点出发的关系</string>
+    <string name="map_incoming">指向此节点的关系</string>
+</resources>

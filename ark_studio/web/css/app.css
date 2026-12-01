@@ -6716,6 +6716,8 @@ body.ed-fullscreen .ed-shell .ed-main{height:100%}
 .inbox-top-btn{position:relative}
 .inbox-top-btn .inbox-badge{position:absolute;top:2px;right:1px;min-width:15px;height:15px;padding:0 4px;border-radius:99px;background:var(--accent);color:#fff;font-size:0.5625rem;font-weight:700;line-height:15px;text-align:center;pointer-events:none}
 .inbox-top-btn .inbox-badge[hidden]{display:none}
+/* Grey once every open item was read (not filed or rejected yet), as the Needs you bubbles. */
+.inbox-top-btn .inbox-badge.seen{background:var(--chip-bg);color:var(--sub)}
 .modal.wide:has(.inbox-view){width:min(920px,100%)}
 .inbox-view{display:flex;flex-direction:column;gap:10px;min-height:300px}
 .inbox-toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
@@ -6730,6 +6732,9 @@ body.ed-fullscreen .ed-shell .ed-main{height:100%}
 .inbox-empty{display:flex;flex-direction:column;align-items:center;gap:8px;padding:40px 12px}
 .inbox-card{border:1px solid var(--line);border-radius:9px;padding:10px 12px;background:var(--card);display:flex;flex-direction:column;gap:7px}
 .inbox-card.unseen{border-left:3px solid var(--accent)}
+/* Read state at the title: coloured while unread, grey once read but still open. */
+.inbox-read-dot{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:6px;vertical-align:2px;background:var(--accent)}
+.inbox-read-dot.seen{background:var(--sub);opacity:.55}
 .inbox-card.focus{outline:2px solid var(--accent);outline-offset:1px}
 .inbox-card.status-filed,.inbox-card.status-rejected{opacity:.82}
 .inbox-card-head h4{margin:0 0 3px;font-size:0.875rem;font-weight:600;color:var(--ink);overflow-wrap:anywhere}
@@ -6756,6 +6761,8 @@ body.ed-fullscreen .ed-shell .ed-main{height:100%}
 .inbox-prefs-hint{flex:1 1 240px;min-width:200px}
 .inbox-marker.auto{color:var(--green)}
 .inbox-marker.below{color:var(--amber)}
+.inbox-marker.manual{color:var(--amber)}
+.inbox-proposal-issue{display:flex;gap:6px;align-items:flex-start;font-size:0.75rem;color:var(--amber);margin-top:4px}
 .inbox-session.gone{opacity:.6;text-decoration:line-through}
 .inbox-delivery{color:var(--sub)}
 .inbox-delivery.warn{color:var(--amber)}

@@ -1,6 +1,8 @@
 package com.masteryip.arkstudio;
 
+import android.view.Gravity;
 import android.view.View;
+import android.widget.HorizontalScrollView;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -27,40 +29,87 @@ final class NeedsSection {
     private NeedsSection() {
     }
 
-    static void render(BaseActivity a, LinearLayout content, JSONArray needs, ReviewUi.Done refresh) {
+    static LinearLayout render(BaseActivity a, LinearLayout content, JSONArray needs, ReviewUi.Done refresh) {
+        List<NeedsCards.Card> cards = NeedsCards.cards(needs);
         int total = needs == null ? 0 : needs.length();
         LinearLayout head = Ui.row(a);
-        head.addView(Ui.heading(a, a.getString(R.string.needs_you)));
-        if (total > 0) {
-            TextView count = Ui.chip(a, String.valueOf(total), Ui.color(a, R.color.ark_on_accent), Ui.warn(a));
-            LinearLayout.LayoutParams lp = Ui.lp(Ui.WRAP, Ui.WRAP);
-            lp.setMargins(Ui.dp(a, 8), Ui.dp(a, 14), 0, 0);
-            head.addView(count, lp);
-        }
+        head.addView(HomePulse.caption(a, R.string.needs_you));
+        TextView count = Ui.chip(a, String.valueOf(total), Ui.color(a, R.color.ark_on_accent),
+                total == 0 ? Ui.muted(a) : Ui.warn(a));
+        head.addView(count, Ui.margins(a, Ui.WRAP, Ui.WRAP, 8, 0, 0, 0));
+        head.addView(new View(a), Ui.lp(0, 1, 1));
+        TextView all = Ui.label(a, a.getString(R.string.home_view_all), 13, Ui.accent(a), false);
+        all.setGravity(Gravity.CENTER);
+        all.setMinimumHeight(Ui.dp(a, 44));
+        all.setMinimumWidth(Ui.dp(a, 64));
+        Ui.clickable(all, v -> a.openWeb("#/research/review"));
+        head.addView(all);
         content.addView(head);
-        if (total == 0) {
+
+        // The web puts assignments, replies and questions before the review filters.
+        LinearLayout personal = Ui.column(a);
+        content.addView(personal);
+        if (cards.isEmpty()) {
             content.addView(Ui.small(a, a.getString(R.string.needs_empty)));
-            return;
+            return personal;
         }
-        int mine = 0;
-        String me = a.session.user == null ? "" : a.session.user;
-        for (int i = 0; i < total; i++) {
-            JSONObject item = needs.optJSONObject(i);
-            if (item != null && !me.isEmpty() && me.equalsIgnoreCase(ReviewUi.str(item, "assignee_effective"))) mine++;
-        }
-        content.addView(Ui.small(a, a.getString(R.string.needs_summary, total, mine)));
-        List<NeedsCards.Card> cards = NeedsCards.cards(needs);
+        HorizontalScrollView strip = new HorizontalScrollView(a);
+        strip.setHorizontalScrollBarEnabled(false);
+        LinearLayout filters = Ui.row(a);
+        strip.addView(filters);
+        content.addView(strip);
         LinearLayout list = Ui.column(a);
         content.addView(list);
-        for (int i = 0; i < Math.min(FIRST, cards.size()); i++) list.addView(card(a, cards.get(i), refresh));
-        if (cards.size() > FIRST) {
-            Button more = Ui.button(a, a.getString(R.string.needs_show_all, cards.size()), false, false);
-            more.setOnClickListener(v -> {
-                list.removeView(more);
-                for (int i = FIRST; i < cards.size(); i++) list.addView(card(a, cards.get(i), refresh));
-            });
-            list.addView(more, Ui.lp(Ui.MATCH, Ui.WRAP));
-        }
+        int decisions = 0;
+        for (NeedsCards.Card card : cards) if (isDecision(card)) decisions++;
+        addFilter(a, filters, list, cards, refresh, "", R.string.home_filter_all, cards.size());
+        if (cards.size() > decisions)
+            addFilter(a, filters, list, cards, refresh, "review", R.string.needs_kind_review, cards.size() - decisions);
+        if (decisions > 0)
+            addFilter(a, filters, list, cards, refresh, "decision", R.string.needs_kind_decision, decisions);
+        filters.getChildAt(0).performClick();
+        return personal;
+    }
+
+    private static boolean isDecision(NeedsCards.Card card) {
+        return card.type == NeedsCards.ITEM && "decision".equals(NeedsCards.kind(card.item));
+    }
+
+    private static void addFilter(BaseActivity a, LinearLayout filters, LinearLayout list, List<NeedsCards.Card> cards,
+                                  ReviewUi.Done refresh, String kind, int label, int count) {
+        // The outer target is at least 44dp tall while the visible pill follows the compact Web size.
+        LinearLayout target = Ui.row(a);
+        target.setGravity(Gravity.CENTER);
+        target.setMinimumHeight(Ui.dp(a, 44));
+        TextView pill = Ui.chip(a, a.getString(label) + "  " + count, Ui.text(a), Ui.cardColor(a));
+        pill.setPadding(Ui.dp(a, 9), Ui.dp(a, 4), Ui.dp(a, 9), Ui.dp(a, 4));
+        target.addView(pill);
+        target.setContentDescription(a.getString(label) + ", " + count);
+        filters.addView(target);
+        Ui.clickable(target, v -> {
+            for (int i = 0; i < filters.getChildCount(); i++) {
+                LinearLayout child = (LinearLayout)filters.getChildAt(i);
+                boolean current = child == target;
+                child.setSelected(current);
+                TextView chip = (TextView)child.getChildAt(0);
+                chip.setBackground(Ui.rounded(current ? Ui.accentSoft(a) : Ui.cardColor(a),
+                        current ? Ui.accent(a) : Ui.border(a), a, 20));
+                chip.setTextColor(current ? Ui.accent(a) : Ui.muted(a));
+            }
+            List<NeedsCards.Card> matching = new ArrayList<>();
+            for (NeedsCards.Card card : cards)
+                if (kind.isEmpty() || kind.equals("decision") == isDecision(card)) matching.add(card);
+            list.removeAllViews();
+            for (int i = 0; i < Math.min(FIRST, matching.size()); i++) list.addView(card(a, matching.get(i), refresh));
+            if (matching.size() > FIRST) {
+                Button more = Ui.button(a, a.getString(R.string.needs_show_all, matching.size()), false, false);
+                more.setOnClickListener(open -> {
+                    list.removeView(more);
+                    for (int i = FIRST; i < matching.size(); i++) list.addView(card(a, matching.get(i), refresh));
+                });
+                list.addView(more, Ui.lp(Ui.MATCH, Ui.WRAP));
+            }
+        });
     }
 
     static View card(BaseActivity a, NeedsCards.Card card, ReviewUi.Done refresh) {

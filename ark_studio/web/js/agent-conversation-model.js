@@ -8,6 +8,8 @@
 // to one target (GET /api/agent-conversations, .../thread; sending is
 // POST /api/agent-messages).  Design: docs/development/agent-messaging.md.
 
+import { agentDisplay, labelledRow } from "./agent-names.js";
+
 /** Session states that take a message as a steer or a continue (session-model.js activeStatuses). */
 export const LIVE_SESSION = new Set(["starting", "running", "idle"]);
 /** Switcher values of conversations start with this. */
@@ -75,8 +77,17 @@ export function messageState(message = {}) {
 }
 
 /**
+ * Who wrote an agent item: by is the server's "Person/SessionShortName"
+ * (author_label) or the actor's name, byRow its session ids (null without
+ * a label).
+ */
+function byOf(item) {
+  return { by: agentDisplay(item.by, item.author_label), byRow: labelledRow(item) };
+}
+
+/**
  * Thread items (GET .../thread) as blocks for the view, oldest first:
- * `{ key, kind: "user" | "agent" | "comment" | "ask", at, text, by, unit, refs, state, message }`.
+ * `{ key, kind: "user" | "agent" | "comment" | "ask", at, text, by, byRow, unit, refs, state, message }`.
  * Items the view cannot show are left out.
  */
 export function threadBlocks(items = []) {
@@ -88,13 +99,13 @@ export function threadBlocks(items = []) {
         refs: refList(item), state: messageState(item), message: item.id, by: "", unit: null,
         deliveredTo: item.delivered_to || "" });
     } else if (item.kind === "reply") {
-      out.push({ key: item.key, kind: "agent", at: item.at || "", text: String(item.body || ""), by: agentName(item.by),
+      out.push({ key: item.key, kind: "agent", at: item.at || "", text: String(item.body || ""), ...byOf(item),
         message: item.message_id, unit: null, refs: [] });
     } else if (item.kind === "comment") {
-      out.push({ key: item.key, kind: "comment", at: item.at || "", text: String(item.body || ""), by: agentName(item.by),
+      out.push({ key: item.key, kind: "comment", at: item.at || "", text: String(item.body || ""), ...byOf(item),
         unit: item.unit || null, refs: [], comment: item.comment_id });
     } else if (item.kind === "ask") {
-      out.push({ key: item.key, kind: "ask", at: item.at || "", text: String(item.unit?.title || ""), by: agentName(item.by),
+      out.push({ key: item.key, kind: "ask", at: item.at || "", text: String(item.unit?.title || ""), ...byOf(item),
         unit: item.unit || null, task: item.task || "", refs: [] });
     }
   }
@@ -110,7 +121,7 @@ function refList(item) {
 
 /** A signature of a block (repaint when it changes). */
 export function blockSignature(block) {
-  return [block.key, block.kind, block.state || "", block.text.length, block.unit?.status || ""].join("|");
+  return [block.key, block.kind, block.state || "", block.text.length, block.unit?.status || "", block.by || ""].join("|");
 }
 
 /**

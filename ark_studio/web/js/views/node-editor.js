@@ -12,7 +12,7 @@ import { h, clear, richText, typesetMath, typesetMermaid, typeColor, statusColor
 import { t, typeLabel, statusLabel, relLabel, logLabel } from "../i18n.js";
 import { icon } from "../icons.js";
 import { api, mediaUrl } from "../api.js";
-import { confirmDialog, openLinkModal, toast, actorLabel } from "../components.js";
+import { confirmDialog, openLinkModal, toast, actorEl } from "../components.js";
 import { getShortcut, shortcutLabel } from "../shortcuts.js";
 import {
   draftFromUnit, draftChanged, validateDraft, addTag, normalizeMode, linkRows,
@@ -469,7 +469,7 @@ export function renderNodeTab(main, tab, editorHost) {
     h("h3", null, t("node.activity"), h("span", { class: "count" }, String((unit.activity || []).length))),
     activity.length
       ? h("ol", { class: "nd-activity-strip" }, activity.map((item) => h("li", { title: fmtDateTime(item.at) },
-        h("b", null, actorLabel(item.actor)), " ", logLabel(item.action),
+        h("b", null, actorEl(ctx, item.actor, item)), " ", logLabel(item.action),
         item.detail?.fields?.length ? h("span", { class: "muted" }, ` · ${item.detail.fields.join(", ")}`) : null,
         h("time", null, relativeTime(item.at)))))
       : h("p", { class: "muted" }, t("node.no_activity")));

@@ -167,11 +167,11 @@ ROUTES = {
     r"goonly:regex:^/api/inbox/v1/items/([^/]+)$": "Inbox push token: status of an item the same token created",
     "goonly:exact:/api/inbox": "the person's Inbox: items, counts, settings, projects (GET); add an item by hand (POST)",
     "goonly:exact:/api/inbox/count": "open and unseen Inbox items (top bar)",
-    "goonly:exact:/api/inbox/seen": "mark open Inbox items seen",
+    "goonly:exact:/api/inbox/seen": "mark Inbox items read ({ids}; without ids every item)",
     "goonly:exact:/api/inbox/triage": "ask the Assistant for filing proposals now",
     "goonly:exact:/api/inbox/prefs": "Inbox auto-apply settings",
     "goonly:exact:/api/inbox/accept": "accept several proposals at once",
-    r"goonly:regex:^/api/inbox/items/([^/]+)/(accept|reject|reopen|delete|triage)$": "one Inbox item: file, reject, reopen, delete, sort again",
+    r"goonly:regex:^/api/inbox/items/([^/]+)/(accept|reject|reopen|delete|triage|unseen)$": "one Inbox item: file, reject, reopen, delete, sort again, mark unread",
     "goonly:exact:/api/personal/inbox-tokens": "Inbox push tokens: list (GET), create (POST; shown once)",
     r"goonly:regex:^/api/personal/inbox-tokens/([^/]+)$": "revoke an Inbox push token (DELETE)",
     # ark_studio/server/internal/server/routes_graphactivity.go, ark_studio/server/internal/store/graphactivity.go
@@ -194,6 +194,8 @@ ROUTES = {
 # presence; their replies are unchanged.
 QUERY_PARAMS = {
     "/api/events?presence=1": "T-0043: agent presence frames on the event stream",
+    # events_inbox.go, test events_inbox_test.go TestInboxEventStream.
+    "/api/events?inbox=1": "inbox frames when the signed-in person's Inbox changes",
 }
 
 # Go-only request header (no reply difference on any replayed request: the

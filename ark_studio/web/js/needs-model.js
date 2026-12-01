@@ -961,7 +961,9 @@ export function historyFromNotice(item = {}) {
   return {
     kind: item.kind === "assigned" ? "assigned" : "reply", sub: item.kind === "mention" ? "mention" : "",
     key: item.key || "", uid: item.uid || "", title: item.title || "", type: item.type || "", state: item.state || "",
-    at: item.at || item.since || "", who: item.who || "", whoName: item.who_name || item.who || "", body: item.body || "",
+    at: item.at || item.since || "", who: item.who || "", whoName: item.who_label || item.who_name || item.who || "", body: item.body || "",
+    // An agent's session ids beside its label (who_label, agent_labels.go), or null.
+    whoRow: item.who_label ? { session: item.session || "", agent_session: item.agent_session || "" } : null,
     assignee_effective: "", branches: Array.isArray(item.lines) ? item.lines : [],
   };
 }

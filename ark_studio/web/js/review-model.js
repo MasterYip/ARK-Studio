@@ -202,20 +202,24 @@ export function anchorUnit(anchor = {}, selfUid = "") {
 // --------------------------------------------------------- results table
 // Headline number of a result's title: percentages first, then durations,
 // sizes, factors, then any decimal.  "" when the title has none.
-const NUMBER = String.raw`(?<![\w.-])[~≈<>≤≥]?\d+(?:[.,]\d+)?(?:\s?[–-]\s?\d+(?:[.,]\d+)?)?`;
+// Each pattern matches the character before the number (not a word
+// character, "." or "-") and the headline in group 1: no lookbehind, which
+// WebKit before Safari 16.4 cannot parse (tests/js/web_syntax.test.mjs).
+const BEFORE = String.raw`(?:^|[^\w.-])`;
+const NUMBER = String.raw`[~≈<>≤≥]?\d+(?:[.,]\d+)?(?:\s?[–-]\s?\d+(?:[.,]\d+)?)?`;
 const NUMBER_PATTERNS = [
-  new RegExp(`${NUMBER}\\s?%`),
-  new RegExp(`${NUMBER}\\s?(?:ms|µs|us|ns|s|sec|min|h)\\b`),
-  new RegExp(`${NUMBER}\\s?(?:[KMGT]i?B|[kKMG]\\b|mm|cm|m\\b)`),
-  new RegExp(`${NUMBER}\\s?[x×](?![\\d])`),
-  /(?<![\w.-])[~≈]?\d+\.\d+/,
+  new RegExp(`${BEFORE}(${NUMBER}\\s?%)`),
+  new RegExp(`${BEFORE}(${NUMBER}\\s?(?:ms|µs|us|ns|s|sec|min|h)\\b)`),
+  new RegExp(`${BEFORE}(${NUMBER}\\s?(?:[KMGT]i?B|[kKMG]\\b|mm|cm|m\\b))`),
+  new RegExp(`${BEFORE}(${NUMBER}\\s?[x×](?![\\d]))`),
+  /(?:^|[^\w.-])([~≈]?\d+\.\d+)/,
 ];
 
 export function keyNumber(title = "") {
   const text = String(title || "");
   for (const re of NUMBER_PATTERNS) {
     const m = re.exec(text);
-    if (m) return m[0].replace(/\s+/g, " ").trim();
+    if (m) return m[1].replace(/\s+/g, " ").trim();
   }
   return "";
 }

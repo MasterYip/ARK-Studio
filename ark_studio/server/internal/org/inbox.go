@@ -528,6 +528,39 @@ func (m *Manager) MarkInboxSeen(ctx context.Context, userID string) error {
 	return m.exec(ctx, "UPDATE inbox_items SET seen_at=? WHERE user_id=? AND seen_at IS NULL", clock.UTCNow(), userID)
 }
 
+// MarkInboxItemsSeen marks the listed items of a person read (at most 200).
+func (m *Manager) MarkInboxItemsSeen(ctx context.Context, userID string, ids []string) error {
+	if len(ids) > 200 {
+		ids = ids[:200]
+	}
+	now := clock.UTCNow()
+	for _, id := range ids {
+		if err := m.exec(ctx, "UPDATE inbox_items SET seen_at=? WHERE id=? AND user_id=? AND seen_at IS NULL", now, id, userID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// MarkInboxUnseen marks one item unread again; false when it is not there.
+func (m *Manager) MarkInboxUnseen(ctx context.Context, userID, id string) (bool, error) {
+	n, err := m.execCount(ctx, "UPDATE inbox_items SET seen_at=NULL WHERE id=? AND user_id=?", id, userID)
+	return n > 0, err
+}
+
+// InboxSignature changes with every change to a person's items (a new,
+// filed, rejected, removed, re-proposed, read or unread item): the event
+// stream compares it to announce Inbox changes.
+func (m *Manager) InboxSignature(ctx context.Context, userID string) (string, error) {
+	row, _, err := m.row(ctx, "SELECT COUNT(*) AS n, COALESCE(MAX(updated_at),'') AS u, "+
+		"SUM(CASE WHEN seen_at IS NULL THEN 1 ELSE 0 END) AS unseen, COALESCE(MAX(seen_at),'') AS s "+
+		"FROM inbox_items WHERE user_id=?", userID)
+	if err != nil {
+		return "", err
+	}
+	return itoa(int(row.Int("n"))) + ":" + row.Str("u") + ":" + itoa(int(row.Int("unseen"))) + ":" + row.Str("s"), nil
+}
+
 // SetInboxProposal stores the Assistant's proposal of an open item.
 func (m *Manager) SetInboxProposal(ctx context.Context, userID, id string, proposal *pyjson.Object) error {
 	_, err := m.execCount(ctx, "UPDATE inbox_items SET proposal_json=?, status='proposed', updated_at=? "+

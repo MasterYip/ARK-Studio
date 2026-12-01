@@ -90,7 +90,9 @@ type notifyProject struct {
 
 type notifyItem struct {
 	id, kind, priority, title, body string
-	by, byName                      string // assigned: who assigned
+	by, byName                      string       // assigned: who assigned
+	actor                           string       // assigned, reply: the activity actor (an agent's: labelNotice)
+	writer                          store.Writer // and its session (agents only)
 	project                         notifyProject
 	link                            *pyjson.Object
 	at                              time.Time
@@ -239,7 +241,7 @@ func assignedItems(p notifyProject, cards []store.AssignedCard, seen store.Needs
 		first := card.Units[0]
 		name := nameOf(card.By)
 		item := notifyItem{project: p, kind: "assigned", priority: "default", title: first.Title,
-			by: card.By, byName: name, at: store.ParseTime(card.Latest()), count: len(card.Units)}
+			by: card.By, byName: name, actor: card.Actor, writer: card.Writer, at: store.ParseTime(card.Latest()), count: len(card.Units)}
 		if item.title == "" {
 			item.title = first.UID
 		}
@@ -289,7 +291,7 @@ func replyItems(p notifyProject, cards []store.ReplyCard, seen store.NeedsSeen, 
 		}
 		out = append(out, notifyItem{id: id, kind: "reply",
 			priority: "default", title: title, body: name + ": " + excerptText(r.Body, 160), by: r.Author, byName: name,
-			project: p, link: link, at: store.ParseTime(r.Since), count: 1})
+			actor: r.Author, writer: r.Writer, project: p, link: link, at: store.ParseTime(r.Since), count: 1})
 	}
 	return out
 }
@@ -473,11 +475,15 @@ func (c *reqCtx) getNotifications() error {
 		if !it.at.IsZero() {
 			created = store.MarkTimeOf(it.at)
 		}
+		who, labelled := c.labelNotice(&it)
 		list = append(list, pyjson.NewObject("id", it.id, "project", pyjson.NewObject("id", it.project.id, "name", it.project.name),
 			"kind", it.kind, "priority", it.priority, "title", it.title, "body", it.body, "deep_link", it.link,
 			"created_at", created, "count", int64(it.count)))
 		if it.kind == "assigned" || it.kind == "reply" {
-			list[len(list)-1].(*pyjson.Object).Set("by", it.by).Set("by_name", it.byName)
+			o := list[len(list)-1].(*pyjson.Object).Set("by", it.by).Set("by_name", it.byName)
+			if labelled {
+				setWho(o, "by_label", who)
+			}
 		}
 	}
 	names := []any{}
@@ -487,6 +493,26 @@ func (c *reqCtx) getNotifications() error {
 	c.ok(pyjson.NewObject("cursor", store.MarkTimeOf(now.Add(-notifyOverlap)), "server_time", store.MarkTimeOf(now),
 		"scope", scope, "projects", names, "items", list, "active", active))
 	return nil
+}
+
+// labelNotice names an agent's reply or assignment by its session
+// (agent_labels.go): "MasterYip/Fonts" instead of "MasterYip" in the title,
+// body and by_name.  Run outside the workers (labels read sessions through
+// the request).
+func (c *reqCtx) labelNotice(it *notifyItem) (agentWho, bool) {
+	if !strings.HasPrefix(it.actor, "agent:") {
+		return agentWho{}, false
+	}
+	who := c.agentWho(it.project.id, it.actor, it.writer)
+	if !who.distinct(it.actor) || it.byName == "" {
+		return who, false
+	}
+	if it.title == it.byName {
+		it.title = who.Label
+	}
+	it.body = strings.Replace(it.body, it.byName, who.Label, 1)
+	it.byName = who.Label
+	return who, true
 }
 
 // displayNameOf is the account's display name, or the name itself.

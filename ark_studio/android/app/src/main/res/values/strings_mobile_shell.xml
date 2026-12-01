@@ -1,0 +1,11 @@
+<resources>
+    <string name="shell_research">Research</string>
+    <string name="shell_map">Map</string>
+    <string name="shell_execute">Execute</string>
+    <string name="shell_resources">Resources</string>
+    <string name="shell_ideas">Ideas</string>
+    <string name="shell_topics">Topics</string>
+    <string name="shell_my_board">My board</string>
+    <string name="shell_projects">Switch project</string>
+    <string name="shell_empty_inbox">Inbox is empty.</string>
+</resources>

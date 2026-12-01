@@ -1,0 +1,26 @@
+<resources>
+    <string name="node_edit">Edit node</string>
+    <string name="node_save">Save</string>
+    <string name="node_saved">Node saved</string>
+    <string name="node_discard_question">Discard your unsaved edits?</string>
+    <string name="node_keep_editing">Keep editing</string>
+    <string name="node_discard">Discard</string>
+    <string name="node_conflict">Someone changed the same text. Keep editing your draft, load the latest version, or replace the conflicting fields with your edits.</string>
+    <string name="node_reload">Load latest</string>
+    <string name="node_replace">Replace</string>
+    <string name="node_pick_target">Choose linked node</string>
+    <string name="node_search">Search nodes</string>
+    <string name="node_search_go">Search</string>
+    <string name="node_no_results">No matching nodes</string>
+    <string name="node_previous">Previous</string>
+    <string name="node_next">Next</string>
+    <string name="node_link">Add relation</string>
+    <string name="node_relation">Relation from %1$s to %2$s</string>
+    <string name="node_image">Attach image</string>
+    <string name="node_uploading">Uploading image…</string>
+    <string name="node_open_image">View attached image</string>
+    <string name="node_empty_relations">No relations</string>
+    <string name="map_open_details">Open node</string>
+    <string name="map_outgoing">Links from this node</string>
+    <string name="map_incoming">Links to this node</string>
+</resources>

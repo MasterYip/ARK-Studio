@@ -16,6 +16,7 @@ public final class AccountSession {
     public final String token;
     public final String user;
     public final String permission;
+    public final String projectAccess;
     public final String projectId;
     public final String projectName;
     public final String source;
@@ -23,6 +24,12 @@ public final class AccountSession {
 
     public AccountSession(String serverUrl, String token, String user, String permission,
                           String projectId, String projectName, String source, long signedInAt) {
+        this(serverUrl, token, user, permission, projectId, projectName, source, signedInAt, "");
+    }
+
+    private AccountSession(String serverUrl, String token, String user, String permission, String projectId,
+                           String projectName, String source, long signedInAt, String projectAccess) {
+        this.projectAccess = projectAccess == null ? "" : projectAccess;
         this.serverUrl = serverUrl == null ? "" : serverUrl;
         this.token = token == null ? "" : token;
         this.user = user == null ? "" : user;
@@ -41,11 +48,11 @@ public final class AccountSession {
         String source = response.optString("source", fallbackSource);
         return new AccountSession(serverUrl, response.optString("mobile_token", ""), user,
                 response.optString("permission", "full"), response.optString("project_id", ""),
-                response.optString("project", ""), source, now);
+                response.optString("project", ""), source, now, response.optString("access", response.optString("account_permission", "")));
     }
 
     public boolean isReadOnly() {
-        return "read_only".equals(permission);
+        return "read_only".equals(permission) || "read".equals(projectAccess);
     }
 
     /**
@@ -62,20 +69,24 @@ public final class AccountSession {
     }
 
     public AccountSession withProject(String id, String name, String newPermission) {
-        return new AccountSession(serverUrl, token, user, newPermission == null ? permission : newPermission,
-                id, name, source, signedInAt);
+        return withProject(id, name, newPermission, projectId.equals(id) ? projectAccess : "");
     }
 
-    public AccountSession withStatus(String newUser, String newPermission, String id, String name) {
+    public AccountSession withProject(String id, String name, String newPermission, String access) {
+        return new AccountSession(serverUrl, token, user, newPermission == null ? permission : newPermission,
+                id, name, source, signedInAt, access);
+    }
+
+    public AccountSession withStatus(String newUser, String newPermission, String id, String name, String access) {
         return new AccountSession(serverUrl, token, newUser == null || newUser.isEmpty() ? user : newUser,
                 newPermission == null || newPermission.isEmpty() ? permission : newPermission,
                 id == null || id.isEmpty() ? projectId : id,
-                name == null || name.isEmpty() ? projectName : name, source, signedInAt);
+                name == null || name.isEmpty() ? projectName : name, source, signedInAt, access == null && (id == null || id.isEmpty() || id.equals(projectId)) ? projectAccess : access);
     }
 
     /** The same device session at a new address (re-link; the server keeps the token). */
     public AccountSession withServer(String newServerUrl) {
-        return new AccountSession(newServerUrl, token, user, permission, projectId, projectName, source, signedInAt);
+        return new AccountSession(newServerUrl, token, user, permission, projectId, projectName, source, signedInAt, projectAccess);
     }
 
     /** Metadata only: the token is stored separately, encrypted. */
@@ -86,6 +97,7 @@ public final class AccountSession {
             json.put("user", user);
             json.put("permission", permission);
             json.put("project_id", projectId);
+            json.put("access", projectAccess);
             json.put("project", projectName);
             json.put("source", source);
             json.put("signed_in_at", signedInAt);
@@ -99,6 +111,6 @@ public final class AccountSession {
         return new AccountSession(json.optString("server", ""), token, json.optString("user", ""),
                 json.optString("permission", "full"), json.optString("project_id", ""),
                 json.optString("project", ""), json.optString("source", SOURCE_QR),
-                json.optLong("signed_in_at", 0L));
+                json.optLong("signed_in_at", 0L), json.optString("access", ""));
     }
 }

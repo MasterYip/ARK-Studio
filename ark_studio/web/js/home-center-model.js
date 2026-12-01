@@ -67,7 +67,8 @@ export function centerEntries({ needs = [], assigned = [], replies = [], session
       if (!unit?.uid || listed.has(unit.uid)) continue; // already waiting for review or a decision
       listed.add(unit.uid);
       out.push({ key: `a:${unit.uid}`, kind: "assigned", sub: "", uid: unit.uid, branches: lines(unit.branches, unit.uid),
-        at: unit.since || batch.at || "", new: Boolean(unit.new), data: { ...unit, by: batch.by, by_name: batch.by_name, batch: batch.batch, entry: batch } });
+        at: unit.since || batch.at || "", new: Boolean(unit.new), data: { ...unit, by: batch.by, by_name: batch.by_name, by_label: batch.by_label || "",
+          session: batch.session || "", agent_session: batch.agent_session || "", batch: batch.batch, entry: batch } });
     }
   }
   for (const reply of Array.isArray(replies) ? replies : []) {

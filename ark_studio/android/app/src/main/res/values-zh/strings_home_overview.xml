@@ -1,0 +1,20 @@
+<resources>
+    <string name="home_workspace">研究工作台</string>
+    <string name="home_map_action">打开研究地图</string>
+    <string name="home_pulse_active">进行中</string>
+    <string name="home_pulse_blocked">受阻</string>
+    <string name="home_pulse_overdue">逾期</string>
+    <string name="home_pulse_review">待验收</string>
+    <string name="home_pulse_open">未完成</string>
+    <string name="home_pulse_nodes">节点</string>
+    <string name="home_week_delta">%1$s 较上周</string>
+    <string name="home_open_hint">尚未完成</string>
+    <string name="home_node_links">%1$d 条连接</string>
+    <string name="home_trend">最近 14 天</string>
+    <string name="home_created">新建</string>
+    <string name="home_completed">完成</string>
+    <string name="home_today">今天</string>
+    <string name="home_view_all">查看全部</string>
+    <string name="home_filter_all">全部</string>
+    <string name="home_overdue_tasks">逾期任务</string>
+</resources>

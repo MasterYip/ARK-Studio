@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="native_workspaces">Workspaces</string>
+    <string name="assistant_prompt">Message the assistant</string>
+    <string name="assistant_you">You</string>
+    <string name="assistant_empty">Start a conversation</string>
+</resources>

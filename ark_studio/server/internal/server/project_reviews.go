@@ -525,8 +525,11 @@ func (c *reqCtx) getNeedsAssigned() error {
 			units = append(units, pyjson.NewObject("uid", u.UID, "title", u.Title, "type", u.Type, "status", u.Status,
 				"key", u.Key(), "since", u.Since, "new", n))
 		}
-		items = append(items, pyjson.NewObject("batch", card.Batch, "by", card.By, "by_name", c.displayNameOf(card.By),
-			"actor", card.Actor, "at", card.Latest(), "new", fresh, "units", units))
+		item := pyjson.NewObject("batch", card.Batch, "by", card.By, "by_name", c.displayNameOf(card.By),
+			"actor", card.Actor, "at", card.Latest(), "new", fresh, "units", units)
+		store.SetWriter(item, card.Writer)
+		c.labelWriterRow(p.ID(), item, "actor", "by_label") // the agent by session (agent_labels.go)
+		items = append(items, item)
 	}
 	c.ok(pyjson.NewObject("items", items))
 	return nil
@@ -563,6 +566,9 @@ func (c *reqCtx) getNeedsReplies() error {
 		seen = all[p.ID()]
 	}
 	items = replyEntries(store.RepliesTo(e.replies, user, seen), seen, c.displayNameOf)
+	for _, x := range items { // the agents by session (agent_labels.go)
+		c.labelWriterRow(p.ID(), x.(*pyjson.Object), "author", "author_label")
+	}
 	c.ok(pyjson.NewObject("items", items))
 	return nil
 }
@@ -612,9 +618,15 @@ func (c *reqCtx) getNeedsHistory() error {
 		if a, ok := strings.CutPrefix(who, "agent:"); ok {
 			name = a
 		}
-		rows = append(rows, row{at, pyjson.NewObject("kind", e.Kind, "key", e.Key, "id", e.ID, "uid", e.UID, "title", e.Title,
+		o := pyjson.NewObject("kind", e.Kind, "key", e.Key, "id", e.ID, "uid", e.UID, "title", e.Title,
 			"type", e.Type, "status", e.Status, "who", who, "who_name", name, "body", excerptText(e.Body, 240),
-			"since", e.Since, "state", state, "at", at, "lines", boardStrings(lines[e.UID]))})
+			"since", e.Since, "state", state, "at", at, "lines", boardStrings(lines[e.UID]))
+		actor := who
+		if e.Kind == "assigned" {
+			actor = e.Actor
+		}
+		c.labelRow(p.ID(), o, actor, "who_label", e.Writer) // the agent by session (agent_labels.go)
+		rows = append(rows, row{at, o})
 	}
 	sort.SliceStable(rows, func(i, j int) bool { return rows[i].at > rows[j].at })
 	for _, r := range rows {
@@ -672,6 +684,7 @@ func replyEntries(replies []store.ReplyCard, seen store.NeedsSeen, nameOf func(s
 		if r.Agent {
 			item.Set("target", r.Target).Set("message_id", r.ID)
 		}
+		store.SetWriter(item, r.Writer) // the caller labels it (agent_labels.go)
 		items = append(items, item)
 	}
 	return items

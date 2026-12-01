@@ -136,6 +136,7 @@ func (s *Store) Conversations(ctx context.Context, owner, sender string) ([]any,
 						lastAt = at
 						last = pyjson.NewObject("from", "agent", "by", by, "body", excerptText(pyjson.Str(e.Value("body")), conversationExcerptAt),
 							"at", at, "message_id", r.Int("id"))
+						copyWriter(last, e)
 					}
 				}
 			}
@@ -220,9 +221,10 @@ func (s *Store) Thread(ctx context.Context, tq ThreadQuery) (*pyjson.Object, err
 				if strings.HasPrefix(by, "agent:") {
 					agents[by] = true
 				}
-				entries = append(entries, entry{pyjson.Str(e.Value("at")), n*1000 + k + 1, pyjson.NewObject(
-					"kind", "reply", "key", fmt.Sprintf("r%d.%d", r.Int("id"), k), "message_id", r.Int("id"),
-					"by", by, "body", e.Value("body"), "at", e.Value("at"))})
+				reply := pyjson.NewObject("kind", "reply", "key", fmt.Sprintf("r%d.%d", r.Int("id"), k), "message_id", r.Int("id"),
+					"by", by, "body", e.Value("body"), "at", e.Value("at"))
+				copyWriter(reply, e)
+				entries = append(entries, entry{pyjson.Str(e.Value("at")), n*1000 + k + 1, reply})
 				fmt.Fprintf(sig, "r%d.%d;", r.Int("id"), k)
 			}
 		}
@@ -293,10 +295,16 @@ func (s *Store) Thread(ctx context.Context, tq ThreadQuery) (*pyjson.Object, err
 				if !inPage(c.Int("id"), c.Str("created_at"), c.Int("unit_id"), false) {
 					continue // before the conversation named the unit, or on another page
 				}
-				entries = append(entries, entry{c.Str("created_at"), 1<<30 + int(c.Int("id")), pyjson.NewObject(
+				note := pyjson.NewObject(
 					"kind", "comment", "key", fmt.Sprintf("c%d", c.Int("id")), "comment_id", c.Int("id"),
 					"by", c.Get("author"), "comment_kind", c.Get("kind"), "body", c.Get("body"), "at", c.Get("created_at"),
-					"unit", pyjson.NewObject("uid", c.Get("uid"), "title", c.Get("title"), "type", c.Get("type")))})
+					"unit", pyjson.NewObject("uid", c.Get("uid"), "title", c.Get("title"), "type", c.Get("type")))
+				w, err := writerNear(ctx, q, c.Str("author"), c.Int("unit_id"), c.Str("created_at"))
+				if err != nil {
+					return err
+				}
+				SetWriter(note, w)
+				entries = append(entries, entry{c.Str("created_at"), 1<<30 + int(c.Int("id")), note})
 				fmt.Fprintf(sig, "c%d;", c.Int("id"))
 			}
 			// The agent's questions (POST /api/agent/v1/ask: open decisions
@@ -314,10 +322,16 @@ func (s *Store) Thread(ctx context.Context, tq ThreadQuery) (*pyjson.Object, err
 				if !inPage(a.Int("link_id"), a.Str("created_at"), a.Int("target_id"), true) {
 					continue
 				}
-				entries = append(entries, entry{a.Str("created_at"), 1<<40 + int(a.Int("link_id")), pyjson.NewObject(
+				ask := pyjson.NewObject(
 					"kind", "ask", "key", fmt.Sprintf("a%d", a.Int("id")), "by", a.Get("created_by"), "at", a.Get("created_at"),
 					"task", a.Get("task_uid"),
-					"unit", pyjson.NewObject("uid", a.Get("uid"), "title", a.Get("title"), "type", a.Get("type"), "status", a.Get("status")))})
+					"unit", pyjson.NewObject("uid", a.Get("uid"), "title", a.Get("title"), "type", a.Get("type"), "status", a.Get("status")))
+				w, err := writerNear(ctx, q, a.Str("created_by"), a.Int("id"), a.Str("created_at"))
+				if err != nil {
+					return err
+				}
+				SetWriter(ask, w)
+				entries = append(entries, entry{a.Str("created_at"), 1<<40 + int(a.Int("link_id")), ask})
 				fmt.Fprintf(sig, "a%d:%s;", a.Int("id"), a.Str("status"))
 			}
 		}

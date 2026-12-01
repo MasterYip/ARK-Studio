@@ -19,7 +19,7 @@ import { h, relativeTime, fmtDateTime } from "./dom.js";
 import { t } from "./i18n.js";
 import { icon } from "./icons.js";
 import { apiFor } from "./api.js";
-import { toast } from "./components.js";
+import { agentNameEl, toast, tWho } from "./components.js";
 import { appendFoldedLazy } from "./show-more.js";
 import { SESSION_NOTICES } from "./session-notices.js";
 import { cachedBoard, loadBoard, messageCard } from "./board-ui.js";
@@ -464,7 +464,8 @@ function noticeItems(entries) {
 /** A unit assigned to the person: who, when, Open / Clear. */
 function assignedRow(ctx, e, lines) {
   const u = e.data;
-  const who = u.by_name || displayName(u.by) || u.by || "";
+  // An agent's assignment by its session label (agent_labels.go).
+  const who = u.by_label ? agentNameEl(ctx, u.by_label, u) : u.by_name || displayName(u.by) || u.by || "";
   const clear = async () => {
     try {
       await apiFor(ctx).markNeedsSeen({ clear: [u.key || `a:${u.uid}`] });
@@ -479,7 +480,7 @@ function assignedRow(ctx, e, lines) {
     h("button", { class: "hc-title", type: "button", title: `${u.uid} · ${u.title || ""}`, onclick: () => ctx.openUnit(u.uid) },
       h("span", { class: "needs-uid" }, u.uid), " ", u.title || ""),
     ...(lines || []).slice(0, 2).map((line) => h("span", { class: "hc-line", title: lineLabel(line) }, icon("git", "sm"), lineLabel(line).split(" › ").pop())),
-    who ? h("span", { class: "hc-who" }, t("hc.assigned_by", { who })) : null,
+    who ? h("span", { class: "hc-who" }, ...tWho("hc.assigned_by", who)) : null,
     e.at ? h("time", { class: "needs-age", title: fmtDateTime(e.at) }, relativeTime(e.at)) : null,
     h("span", { class: "hc-row-actions" },
       h("button", { class: "link", type: "button", dataset: { inlineAction: "open" }, onclick: () => ctx.openUnit(u.uid) }, t("hc.assigned_open")),

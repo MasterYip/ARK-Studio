@@ -1,0 +1,19 @@
+<resources>
+    <string name="linked_sessions">关联会话</string>
+    <string name="no_linked_sessions">此节点尚未关联会话。</string>
+    <string name="run_artifacts">会话文件</string>
+    <string name="folder_empty">文件夹为空。</string>
+    <string name="folder_truncated">此文件夹仅显示部分条目。</string>
+    <string name="run_questions">智能体提问</string>
+    <string name="run_reply">回复</string>
+    <string name="run_handled">标记已处理</string>
+    <string name="run_answer_sent">已发送回复</string>
+    <string name="run_answer_queued">回复已排队，当前轮次结束后送达</string>
+    <string name="run_allow_once">允许一次</string>
+    <string name="run_deny">拒绝</string>
+    <string name="run_request_decided">已提交决定</string>
+    <string name="run_save_copy">保存副本</string>
+    <string name="run_download_instead">此文件无法预览文本，可保存副本后用其他应用打开。</string>
+    <string name="run_file_saved">文件已保存</string>
+    <string name="run_write_failed">无法写入所选位置。</string>
+</resources>

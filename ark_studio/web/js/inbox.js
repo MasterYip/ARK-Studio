@@ -7,48 +7,85 @@
 import { h, clear, relativeTime, fmtDate } from "./dom.js";
 import { t } from "./i18n.js";
 import { icon } from "./icons.js";
-import { api } from "./api.js";
+import { api, syncState } from "./api.js";
 import { openModal, toast } from "./components.js";
 import { keepDraft, dropDraft } from "./drafts.js";
 import {
   INBOX_GROUPS, FILE_TYPES, sourceName, isOpen, filterItems, acceptable, draftFor, acceptBody,
   confidenceLevel, confidencePercent, thresholdPercent, autoOutcome, sessionsFor, proposedSession, THRESHOLD,
-  badgeText, linkedItem, againBody, againDraftKey, recentGuidance, isSubmitKey, AGAIN_NOTE_MAX,
+  badgeState, readState, linkedItem, againBody, againDraftKey, recentGuidance, isSubmitKey, AGAIN_NOTE_MAX,
+  issueText, reasonKey,
 } from "./inbox-model.js";
 
 // ------------------------------------------------------------ top-bar button
+// The badge is coloured with the unread count, grey with the open count once
+// everything open was read (inbox-model.js badgeState).  The server announces
+// Inbox changes on the event stream ("inbox", live-sync.js); the count is
+// read again then, debounced, and when the page is shown again.  A slow poll
+// is left only for a page whose stream is down.
 
 let unseen = 0;
+let openCount = 0;
 let polling = null;
 let linkChecked = false;
+let changeTimer = 0;
+let changeHidden = false;
+const CHANGE_SETTLE_MS = 600;
+// The open Inbox view (one at a time): reloads itself on a change.
+let liveView = null;
+
+function badgeTitle(b) {
+  if (b.state === "new") return t("inbox.button_unseen", { n: b.n });
+  if (b.state === "seen") return t("inbox.button_open", { n: b.n });
+  return t("inbox.title");
+}
 
 function paintBadges() {
-  const text = badgeText(unseen);
+  const b = badgeState(unseen, openCount);
   for (const el of document.querySelectorAll(".inbox-top-btn .inbox-badge")) {
-    el.textContent = text;
-    el.hidden = !text;
+    el.textContent = b.text;
+    el.hidden = !b.text;
+    el.classList.toggle("seen", b.state === "seen");
   }
-  for (const el of document.querySelectorAll(".inbox-top-btn")) {
-    el.title = text ? t("inbox.button_unseen", { n: unseen }) : t("inbox.title");
-  }
+  for (const el of document.querySelectorAll(".inbox-top-btn")) el.title = badgeTitle(b);
+}
+
+function setCounts(data) {
+  if (data?.unseen !== undefined) unseen = Number(data.unseen) || 0;
+  if (data?.open !== undefined) openCount = Number(data.open) || 0;
+  paintBadges();
 }
 
 export async function refreshInboxCount() {
   try {
-    const data = await api.inboxCount();
-    unseen = Number(data.unseen) || 0;
-  } catch { /* signed out, phone or offline: keep the last count */ }
-  paintBadges();
+    setCounts(await api.inboxCount());
+  } catch { paintBadges(); /* signed out, phone or offline: keep the last count */ }
+}
+
+// The Inbox changed on the server: the count, and an open Inbox view.
+function inboxChanged() {
+  if (document.hidden) { changeHidden = true; return; }
+  clearTimeout(changeTimer);
+  changeTimer = setTimeout(() => {
+    changeTimer = 0;
+    if (liveView) liveView.reload();
+    else refreshInboxCount();
+  }, CHANGE_SETTLE_MS);
 }
 
 function startPolling() {
   if (polling) return;
-  polling = setInterval(() => { if (!document.hidden) refreshInboxCount(); }, 60000);
-  document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshInboxCount(); });
+  // Only while the event stream is down (live-sync.js then polls too).
+  polling = setInterval(() => { if (!document.hidden && !syncState.live) refreshInboxCount(); }, 60000);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) return;
+    if (changeHidden) { changeHidden = false; inboxChanged(); } else refreshInboxCount();
+  });
+  window.addEventListener("ark:inbox-changed", inboxChanged);
   refreshInboxCount();
 }
 
-/** The top-bar Inbox button (a `top-ctl`), with the unseen count. */
+/** The top-bar Inbox button (a `top-ctl`), with the unread or open count. */
 export function inboxButton(ctx) {
   startPolling();
   if (!linkChecked) {
@@ -56,15 +93,25 @@ export function inboxButton(ctx) {
     const id = linkedItem(location.search);
     if (id) setTimeout(() => openInbox(ctx, { focus: id }), 0);
   }
-  const text = badgeText(unseen);
+  const b = badgeState(unseen, openCount);
   return h("button", {
     class: "icon-btn top-ctl inbox-top-btn", type: "button", "aria-label": t("inbox.title"),
-    title: text ? t("inbox.button_unseen", { n: unseen }) : t("inbox.title"),
+    title: badgeTitle(b),
     onclick: () => openInbox(ctx),
-  }, icon("inbox"), h("span", { class: "inbox-badge", hidden: !text }, text));
+  }, icon("inbox"), h("span", { class: `inbox-badge ${b.state === "seen" ? "seen" : ""}`.trim(), hidden: !b.text }, b.text));
 }
 
 // ------------------------------------------------------------ the view
+
+function scrollParent(el) {
+  for (let node = el?.parentElement; node; node = node.parentElement) {
+    const style = getComputedStyle(node);
+    if (/(auto|scroll)/.test(style.overflowY) && node.scrollHeight > node.clientHeight) return node;
+  }
+  return null;
+}
+
+const readLabel = (state) => t(state === "new" ? "inbox.unread" : "inbox.read_open");
 
 function option(value, label, selected) {
   return h("option", { value, selected: selected ? true : undefined }, label);
@@ -98,10 +145,126 @@ export function openInbox(ctx, { focus = "" } = {}) {
       list.appendChild(h("div", { class: "notice" }, icon("alert"), h("div", null, err.message)));
       return;
     }
+    setCounts(state.data);
     render();
-    if (state.group === "open" && state.data.unseen) {
-      api.inboxSeen().then(() => { unseen = 0; paintBadges(); }).catch(() => {});
+  }
+
+  // A change from elsewhere (an item pushed or filed on another device, a
+  // new proposal): read the list again and repaint it in place, keeping the
+  // scroll position and the search field.  An open edit or "Propose again"
+  // form, a running action or a field being typed in holds the repaint until
+  // it is done.
+  let reloadTimer = 0;
+  async function liveReload() {
+    clearTimeout(reloadTimer);
+    if (!body.isConnected) return;
+    const active = document.activeElement;
+    const search = toolbar.querySelector("input[type=search]");
+    // Text being typed (not the search field, which the repaint keeps).
+    const typing = active && body.contains(active) && active !== search
+      && (active.tagName === "TEXTAREA" || (active.tagName === "INPUT" && /^(text|url|number)$/i.test(active.type) && active.value));
+    if (state.busy || state.editing || state.again || typing) {
+      reloadTimer = setTimeout(liveReload, 1500);
+      return;
     }
+    let data;
+    try { data = await api.inbox({ status: state.group }); } catch { return; }
+    if (!body.isConnected || state.editing || state.again) return;
+    state.data = data;
+    setCounts(data);
+    const scroller = scrollParent(list);
+    const top = scroller?.scrollTop || 0;
+    if (search && document.activeElement === search) {
+      // Keep the field (and its caret) the person is typing in.
+      renderNotice();
+      renderList();
+    } else {
+      render();
+    }
+    if (scroller) scroller.scrollTop = top;
+  }
+  const view = { reload: liveReload };
+  liveView = view;
+
+  // Read state: an open item counts as read once its card was on screen for
+  // a moment (READ_AFTER_MS); "Mark unread" keeps it unread for this visit.
+  const keepUnread = new Set();
+  const pendingRead = new Set();
+  let readFlush = 0;
+  const READ_AFTER_MS = 1000;
+  const readTimers = new Map();
+  const observer = typeof IntersectionObserver === "function" ? new IntersectionObserver((entries) => {
+    for (const entry of entries) {
+      const id = entry.target.dataset.inboxId;
+      if (entry.isIntersecting && entry.intersectionRatio >= 0.5) {
+        if (!readTimers.has(id)) readTimers.set(id, setTimeout(() => { readTimers.delete(id); markRead(id); }, READ_AFTER_MS));
+      } else {
+        clearTimeout(readTimers.get(id));
+        readTimers.delete(id);
+      }
+    }
+  }, { threshold: [0, 0.5] }) : null;
+
+  function watchRead(el, item) {
+    if (!observer || readState(item) !== "new" || keepUnread.has(item.id)) return;
+    observer.observe(el);
+  }
+
+  function markRead(id) {
+    if (document.hidden || !body.isConnected) return;
+    const item = (state.data?.items || []).find((x) => x.id === id);
+    if (!item || item.seen || keepUnread.has(id)) return;
+    item.seen = true;
+    repaintRead(item);
+    pendingRead.add(id);
+    clearTimeout(readFlush);
+    readFlush = setTimeout(flushRead, 300);
+  }
+
+  async function flushRead() {
+    clearTimeout(readFlush);
+    const ids = [...pendingRead];
+    pendingRead.clear();
+    if (!ids.length) return;
+    try {
+      await api.inboxSeen(ids);
+    } catch { /* offline: the items stay unread on the server */ }
+    refreshInboxCount();
+  }
+
+  async function toggleRead(item) {
+    const read = !item.seen;
+    if (read) keepUnread.delete(item.id); else keepUnread.add(item.id);
+    item.seen = read;
+    repaintRead(item);
+    try {
+      if (read) await api.inboxSeen([item.id]);
+      else await api.inboxItem(item.id, "unseen", {});
+    } catch (err) { toast(err.message, "err"); }
+    refreshInboxCount();
+  }
+
+  // The card's dot, border and Mark read/unread button follow item.seen in
+  // place (no repaint: an open form in the card stays).
+  function repaintRead(item) {
+    const el = list.querySelector(`[data-inbox-id="${item.id}"]`);
+    if (!el) return;
+    const st = readState(item);
+    el.classList.toggle("unseen", st === "new");
+    const dot = el.querySelector(".inbox-read-dot");
+    if (dot) {
+      dot.className = `inbox-read-dot ${st}`;
+      dot.title = readLabel(st);
+      dot.setAttribute("aria-label", dot.title);
+    }
+    el.querySelector("[data-inbox-read]")?.replaceWith(readButton(item));
+    if (st === "new") watchRead(el, item);
+    else observer?.unobserve(el);
+  }
+
+  function readButton(item) {
+    return h("button", { class: "btn ghost sm", type: "button", "data-inbox-read": item.id, onclick: () => toggleRead(item) },
+      icon(item.seen ? "inbox" : "eye", "sm"), t(item.seen ? "inbox.mark_unread" : "inbox.mark_read"));
   }
 
   function renderToolbar() {
@@ -192,6 +355,9 @@ export function openInbox(ctx, { focus = "" } = {}) {
   }
 
   function renderList() {
+    observer?.disconnect();
+    for (const timer of readTimers.values()) clearTimeout(timer);
+    readTimers.clear();
     clear(list);
     const items = shown();
     if (!items.length) {
@@ -199,7 +365,11 @@ export function openInbox(ctx, { focus = "" } = {}) {
         h("div", null, t(state.group === "open" ? "inbox.empty_open" : "inbox.empty_other"))));
       return;
     }
-    for (const item of items) list.appendChild(card(item));
+    for (const item of items) {
+      const el = card(item);
+      list.appendChild(el);
+      watchRead(el, item);
+    }
     if (focus) {
       const el = list.querySelector(`[data-inbox-id="${focus}"]`);
       if (el) { el.classList.add("focus"); el.scrollIntoView({ block: "center" }); }
@@ -252,7 +422,10 @@ export function openInbox(ctx, { focus = "" } = {}) {
     const level = confidenceLevel(p.confidence);
     const parts = [h("b", null, p.project_name || projectName(p.project))];
     if (p.parent) parts.push(h("span", null, " › ", h("code", null, p.parent), p.parent_title ? ` ${p.parent_title}` : ""));
-    if (p.line) parts.push(h("span", { class: "pill sm" }, p.line_name || p.line));
+    if (p.line) {
+      parts.push(h("span", { class: "pill sm", title: p.line }, p.line_name || p.line,
+        p.new_line ? h("span", { class: "muted" }, ` · ${t("inbox.new_line")}`) : null));
+    }
     parts.push(h("span", { class: "pill sm" }, t(`type.${p.type}`) || p.type));
     const sess = proposedSession(p, state.data?.sessions);
     if (sess) {
@@ -272,7 +445,10 @@ export function openInbox(ctx, { focus = "" } = {}) {
       auto: () => t(p.session === "new" ? "inbox.marker.auto_new" : (sess || p.agent ? "inbox.marker.auto_send" : "inbox.marker.auto"), { pct: threshold }),
       below: () => t("inbox.marker.below", { pct: threshold }),
       rule: () => t("inbox.marker.rule"),
+      manual: () => t("inbox.marker.manual"),
     }[outcome];
+    const issue = issueText(p);
+    const reason = reasonKey(p) ? t(reasonKey(p)) : p.reason;
     return h("div", { class: "inbox-proposal" },
       h("div", { class: "inbox-proposal-main" }, icon("sparkles", "sm"), ...parts),
       h("div", { class: "inbox-proposal-why muted" },
@@ -280,7 +456,9 @@ export function openInbox(ctx, { focus = "" } = {}) {
           pct === null ? t(`inbox.conf.${level}`) : t("inbox.conf.with_pct", { level: t(`inbox.conf.${level}`), pct })),
         marker ? h("span", { class: `inbox-marker ${outcome}` }, marker()) : null,
         p.by === "heuristic" && outcome !== "rule" ? h("span", null, t("inbox.by_heuristic")) : null,
-        p.reason ? h("span", null, p.reason) : null));
+        reason ? h("span", null, reason) : null),
+      issue ? h("div", { class: "inbox-proposal-issue" }, icon("alert", "sm"),
+        h("span", null, t(issue.key, issue.vars), issue.kept ? ` ${t("inbox.issue.kept")}` : "")) : null);
   }
 
   function editForm(item) {
@@ -342,6 +520,7 @@ export function openInbox(ctx, { focus = "" } = {}) {
           icon("edit", "sm"), t("inbox.edit")),
         h("button", { class: "btn ghost sm", type: "button", "data-inbox-again": item.id,
           onclick: () => { state.again = item.id; state.editing = ""; againFocus = true; renderList(); } }, icon("refresh", "sm"), t("inbox.again")),
+        readButton(item),
         h("button", { class: "ghost-btn danger sm", type: "button", onclick: () => op(item, "reject") }, icon("ban", "sm"), t("inbox.reject")));
     } else if (item.status === "rejected") {
       actions.append(
@@ -355,8 +534,10 @@ export function openInbox(ctx, { focus = "" } = {}) {
     let tail = actions;
     if (open && state.editing === item.id) tail = editForm(item);
     else if (asking) tail = againForm(item);
-    return h("article", { class: `inbox-card ${item.seen ? "" : "unseen"} status-${item.status}`.trim(), "data-inbox-id": item.id },
-      h("div", { class: "inbox-card-head" }, h("h4", null, item.title), meta(item)),
+    const read = readState(item);
+    const dot = read ? h("span", { class: `inbox-read-dot ${read}`, title: readLabel(read), "aria-label": readLabel(read), role: "img" }) : null;
+    return h("article", { class: `inbox-card ${read === "new" ? "unseen" : ""} status-${item.status}`.trim(), "data-inbox-id": item.id },
+      h("div", { class: "inbox-card-head" }, h("h4", null, dot, item.title), meta(item)),
       excerpt ? h("p", { class: "inbox-body" }, excerpt.length > 420 ? `${excerpt.slice(0, 420)}…` : excerpt) : null,
       asking && item.proposal ? h("div", { class: "inbox-again-prev muted" }, t("inbox.again_prev")) : null,
       proposalBox(item),
@@ -390,7 +571,8 @@ export function openInbox(ctx, { focus = "" } = {}) {
       go.disabled = true;
       go.replaceChildren(h("span", { class: "spinner" }), t("inbox.again"));
       try {
-        await api.inboxItem(item.id, "triage", againBody(area.value));
+        const res = await api.inboxItem(item.id, "triage", againBody(area.value));
+        if (res?.running) toast(t("inbox.again_running"));
         dropDraft(area);
         state.again = "";
         await load();
@@ -484,7 +666,16 @@ export function openInbox(ctx, { focus = "" } = {}) {
     });
   }
 
-  openModal({ title: t("inbox.title"), body, wide: true, onClose: () => refreshInboxCount() });
+  openModal({
+    title: t("inbox.title"), body, wide: true,
+    onClose: () => {
+      if (liveView === view) liveView = null;
+      clearTimeout(reloadTimer);
+      observer?.disconnect();
+      flushRead();
+      refreshInboxCount();
+    },
+  });
   list.appendChild(h("div", { class: "loading" }, h("span", { class: "spinner" }), t("action.loading")));
   load();
 }

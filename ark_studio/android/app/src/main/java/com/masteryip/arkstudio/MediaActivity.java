@@ -79,7 +79,7 @@ public class MediaActivity extends BaseActivity {
         image.setScaleType(ImageView.ScaleType.MATRIX);
         image.setContentDescription(getString(R.string.image));
         stage.addView(image, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
-        Images.load(this, api, url, 2560, image);
+        Images.load(this, api, session, url, 2560, image);
         new Zoom(image);
     }
 
@@ -91,7 +91,12 @@ public class MediaActivity extends BaseActivity {
         controller.setAnchorView(video);
         video.setMediaController(controller);
         Map<String, String> headers = new HashMap<>();
-        if (PairingLink.sameOrigin(session.serverUrl, url)) headers.put(ArkClient.TOKEN_HEADER, session.token);
+        if (PairingLink.sameOrigin(session.serverUrl, url)) {
+            headers.put(ArkClient.TOKEN_HEADER, session.token);
+            headers.put(ArkClient.DEVICE_HEADER, ArkClient.deviceId());
+            // MediaHTTPConnection consumes this flag before making its HTTP request.
+            headers.put("android-allow-cross-domain-redirect", "0");
+        }
         video.setVideoURI(Uri.parse(url), headers);
         int end = getIntent().getIntExtra(EXTRA_END_MS, 0);
         video.setOnPreparedListener(player -> {

@@ -163,6 +163,9 @@ func Open(path string, readers int) (*Manager, error) {
 		err = db.Exec(lastWriterSchema) // Go only (people.go)
 	}
 	if err == nil {
+		err = ensureLastWriterColumns(ctx, db)
+	}
+	if err == nil {
 		err = db.Exec(reviewSeenSchema) // Go only (reviewseen.go)
 	}
 	if err == nil {

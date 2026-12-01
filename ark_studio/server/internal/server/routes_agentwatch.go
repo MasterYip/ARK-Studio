@@ -163,12 +163,14 @@ func (c *reqCtx) agentWatchGet(path string, p *project.Project) (bool, error) {
 		if err := p.Store.MarkMessagesDelivered(c.ctx, queued, v.AgentActor); err != nil {
 			return true, err
 		}
+		c.labelMessages(p.ID(), out...)
 		c.ok(pyjson.NewObject("messages", out, "total", int64(len(out))))
 		return true, nil
 	}
 	if m := reAgentMessage.FindStringSubmatch(path); m != nil {
 		msg, err := c.agentMessage(p, m[1])
 		if err == nil {
+			c.labelMessages(p.ID(), msg)
 			c.ok(pyjson.NewObject("message", msg))
 		}
 		return true, err
@@ -240,6 +242,7 @@ func (c *reqCtx) agentMessagesPost(path string, body *pyjson.Object, actor strin
 		msg, err = p.Store.ReplyMessage(c.ctx, id, text, by)
 	}
 	if err == nil {
+		c.labelMessages(p.ID(), msg)
 		c.ok(pyjson.NewObject("message", msg))
 	}
 	return true, err
@@ -447,6 +450,7 @@ func (c *reqCtx) humanMessages() error {
 		if err != nil {
 			return err
 		}
+		c.labelMessages(p.ID(), list...)
 		c.ok(pyjson.NewObject("messages", list, "total", int64(len(list))))
 		return nil
 	}

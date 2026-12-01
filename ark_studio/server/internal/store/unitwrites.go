@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"math"
 	"math/big"
 	"regexp"
@@ -629,6 +630,8 @@ func (s *Store) updateUnit(ctx context.Context, ref any, patch *pyjson.Object, a
 	return unitID, err
 }
 
+var ErrUnitTextConflict = errors.New("unit text changed since the editor opened")
+
 // updateUnitTx is the body of update_unit inside an open write (Python
 // nests it in the caller's “with self.con“ for restore/apply).
 func (s *Store) updateUnitTx(w *wtx, ref any, patch *pyjson.Object, actor string, who Who, historyMessage string) (int64, error) {
@@ -642,6 +645,13 @@ func (s *Store) updateUnitTx(w *wtx, ref any, patch *pyjson.Object, actor string
 		}
 		if err := refuseMoved(row); err != nil { // move.go
 			return err
+		}
+		// A text editor can condition a field change on its last observed value.
+		// Keep the comparison and write in this transaction.
+		for _, field := range []string{"title", "body"} {
+			if expected, ok := patch.Get("expected_" + field); ok && patch.Has(field) && expected != row.Str(field) {
+				return ErrUnitTextConflict
+			}
 		}
 		unitID = row.Int("id")
 		w.units = []int64{unitID}

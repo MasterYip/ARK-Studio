@@ -1,0 +1,10 @@
+<resources>
+  <string name="board_graph_checks">Graph checks</string>
+  <string name="board_new_task">New task</string>
+  <string name="board_todo">To do</string>
+  <string name="board_completed">%1$d done (%2$d%%)</string>
+  <string name="board_by_status">By status</string>
+  <string name="board_by_line">By line</string>
+  <string name="board_without_line">No research line</string>
+  <string name="board_no_insights">No issues found in the project graph.</string>
+</resources>

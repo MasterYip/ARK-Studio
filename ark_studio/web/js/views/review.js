@@ -6,7 +6,7 @@
 import { h, clear, fmtDateTime, relativeTime } from "../dom.js";
 import { t, typeLabel } from "../i18n.js";
 import { icon } from "../icons.js";
-import { openModal, toast } from "../components.js";
+import { agentNameEl, openModal, toast, tWho } from "../components.js";
 import { api } from "../api.js";
 import {
   needsHistoryTags, needsOutcomeTags, pruneSelection, reviewView, selectAll, selectedItems, selectionState,
@@ -314,16 +314,16 @@ function historyView(page, ctx) {
 function historyRow(ctx, e) {
   const outcome = e.kind === "decision" || e.kind === "review";
   const stateLabel = outcome ? (e.state ? t(`needs.value.${e.state}`) : "") : t(`review.hstate.${e.state}`);
+  const whoName = e.whoRow ? agentNameEl(ctx, e.whoName, e.whoRow) : e.whoName;
   const who = outcome ? null
-    : e.kind === "assigned" ? t("mb.assigned_by", { who: e.whoName })
-      : e.sub === "mention" ? t("mb.mention_by", { who: e.whoName }) : t("mb.reply_by", { who: e.whoName });
+    : tWho(e.kind === "assigned" ? "mb.assigned_by" : e.sub === "mention" ? "mb.mention_by" : "mb.reply_by", whoName);
   return h("div", { class: `review-history-row kind-${e.kind}`, dataset: { unitRef: e.uid, kind: e.kind, key: e.key, state: e.state } },
     h("span", { class: `needs-chip hc-kind-chip kind-${e.kind}` }, e.sub === "mention" ? t("mb.badge.mention") : t(`mb.kind.${e.kind}`)),
     stateLabel ? h("span", { class: `needs-chip outcome-${e.state}` }, stateLabel) : null,
     h("button", { class: "needs-title", type: "button", title: `${e.uid} · ${e.title}`, onclick: () => ctx.openUnit(e.uid) },
       h("span", { class: "needs-uid" }, e.uid), " ", e.title),
     e.body ? h("span", { class: "review-history-body-text muted", title: e.body }, stripMd(e.body)) : null,
-    who ? h("span", { class: "review-history-who muted" }, who) : h("span", { class: "review-history-type muted" }, typeLabel(e.type)),
+    who ? h("span", { class: "review-history-who muted" }, ...who) : h("span", { class: "review-history-type muted" }, typeLabel(e.type)),
     outcome ? assigneeChip({ assignee_effective: e.assignee_effective, assignee: e.assignee_effective }) : null,
     h("span", { class: "needs-age", title: fmtDateTime(e.at) }, relativeTime(e.at)));
 }

@@ -5,6 +5,8 @@ import android.content.res.ColorStateList;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
+import android.graphics.drawable.StateListDrawable;
+import android.util.StateSet;
 import android.text.InputType;
 import android.text.TextUtils;
 import android.util.TypedValue;
@@ -87,7 +89,8 @@ public final class Ui {
         view.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
         view.setTextColor(color);
         view.setTypeface(Typeface.create("sans-serif", bold ? Typeface.BOLD : Typeface.NORMAL));
-        view.setLineSpacing(0, 1.12f);
+        view.setIncludeFontPadding(false);
+        view.setLineSpacing(0, 1.15f);
         return view;
     }
 
@@ -96,19 +99,18 @@ public final class Ui {
     }
 
     public static TextView heading(Context c, CharSequence value) {
-        TextView view = label(c, value, 13, muted(c), true);
-        view.setAllCaps(true);
-        view.setLetterSpacing(0.06f);
+        TextView view = label(c, value, 15, text(c), true);
+        view.setLetterSpacing(-0.012f);
         view.setPadding(0, dp(c, 14), 0, dp(c, 6));
         return view;
     }
 
     public static TextView body(Context c, CharSequence value) {
-        return label(c, value, 15, text(c), false);
+        return label(c, value, 14, text(c), false);
     }
 
     public static TextView small(Context c, CharSequence value) {
-        return label(c, value, 13, muted(c), false);
+        return label(c, value, 12, muted(c), false);
     }
 
     public static TextView oneLine(TextView view) {
@@ -128,7 +130,7 @@ public final class Ui {
     /** Rounded card with ripple when clickable. */
     public static LinearLayout card(Context c) {
         LinearLayout card = column(c);
-        card.setBackground(rounded(cardColor(c), border(c), c, 14));
+        card.setBackground(rounded(cardColor(c), border(c), c, 11));
         card.setPadding(dp(c, 14), dp(c, 12), dp(c, 14), dp(c, 12));
         LinearLayout.LayoutParams params = lp(MATCH, WRAP);
         params.setMargins(0, dp(c, 5), 0, dp(c, 5));
@@ -161,18 +163,23 @@ public final class Ui {
         Button button = new Button(c);
         button.setText(value);
         button.setAllCaps(false);
-        button.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        button.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         button.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         button.setMinHeight(dp(c, 44));
         button.setMinimumHeight(dp(c, 44));
         button.setPadding(dp(c, 14), 0, dp(c, 14), 0);
         button.setStateListAnimator(null);
-        int fill = primary ? (danger ? danger(c) : accent(c)) : cardColor(c);
-        int stroke = primary ? 0 : (danger ? danger(c) : border(c));
-        int textColor = primary ? color(c, R.color.ark_on_accent) : (danger ? danger(c) : text(c));
-        button.setTextColor(textColor);
-        button.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33000000),
-                rounded(fill, stroke, c, 10), null));
+        int fill = primary ? (danger ? danger(c) : accent(c)) : color(c, R.color.ark_btn);
+        int stroke = !primary && danger ? danger(c) : 0;
+        int textColor = primary ? color(c, R.color.ark_on_accent) : (danger ? danger(c) : color(c, R.color.ark_btn_text));
+        int[] disabled = {-android.R.attr.state_enabled};
+        button.setTextColor(new ColorStateList(new int[][]{disabled, StateSet.WILD_CARD},
+                new int[]{muted(c), textColor}));
+        StateListDrawable background = new StateListDrawable();
+        background.addState(disabled, rounded(codeBg(c), border(c), c, 10));
+        background.addState(StateSet.WILD_CARD, new RippleDrawable(ColorStateList.valueOf(0x33000000),
+                rounded(fill, stroke, c, 7), null));
+        button.setBackground(background);
         return button;
     }
 

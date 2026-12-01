@@ -30,7 +30,9 @@ public class TaskActivity extends NodeActivity {
         status.setEnabled(!session.isReadOnly());
         status.setOnClickListener(v -> chooseStatus());
         actions.addView(status, Ui.lp(0, Ui.WRAP, 1));
+        actions.addView(editButton(), Ui.lp(0, Ui.WRAP, 1));
         content.addView(actions);
+        LinkedRuns.addButton(this, content, uid);
         if (session.isReadOnly()) content.addView(Ui.small(this, getString(R.string.read_only_hint)));
         ReviewUi.unitReview(this, content, unit);
         body(this, content, unit);

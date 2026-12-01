@@ -92,35 +92,41 @@ public final class Updater {
 
     // ---------------------------------------------------------------- check
 
-    /** Asks the server, then GitHub. Runs on a background thread. */
+    /**
+     * Asks GitHub (the public releases) first, so updates do not depend on any
+     * ARK server; the connected server's manifest is only a fallback when
+     * GitHub cannot be reached. Runs on a background thread.
+     */
     public static Check check(Context c) {
         Check out = new Check();
         String key = UpdateModel.KEY;
-        String base = UpdateServer.base(c);
-        String serverError = "";
-        if (base != null && !base.isEmpty()) {
-            try {
-                JSONObject manifest = new JSONObject(fetchText(join(base, UpdateModel.MANIFEST_PATH), 256 << 10));
-                UpdateModel.Entry entry = UpdateModel.parseServer(manifest, key);
-                if (entry != null && entry.usable()) {
-                    out.entry = entry;
-                    out.base = base;
-                }
-            } catch (Exception failed) {
-                serverError = String.valueOf(failed.getMessage());
+        String githubError = "";
+        try {
+            JSONObject release = new JSONObject(fetchText(UpdateModel.GITHUB_LATEST, 4 << 20));
+            out.entry = UpdateModel.parseGitHub(release, key, null);
+            String sums = UpdateModel.sumsUrl(release);
+            if (out.entry != null && out.entry.sha256.isEmpty() && !sums.isEmpty()) {
+                out.entry = UpdateModel.parseGitHub(release, key, UpdateModel.parseSums(fetchText(sums, 256 << 10)));
             }
+            if (out.entry != null && !out.entry.usable()) out.entry = null;
+        } catch (Exception failed) {
+            githubError = String.valueOf(failed.getMessage());
         }
         if (out.entry == null) {
-            try {
-                JSONObject release = new JSONObject(fetchText(UpdateModel.GITHUB_LATEST, 4 << 20));
-                out.entry = UpdateModel.parseGitHub(release, key, null);
-                String sums = UpdateModel.sumsUrl(release);
-                if (out.entry != null && out.entry.sha256.isEmpty() && !sums.isEmpty()) {
-                    out.entry = UpdateModel.parseGitHub(release, key, UpdateModel.parseSums(fetchText(sums, 256 << 10)));
+            String base = UpdateServer.base(c);
+            if (base != null && !base.isEmpty()) {
+                try {
+                    JSONObject manifest = new JSONObject(fetchText(join(base, UpdateModel.MANIFEST_PATH), 256 << 10));
+                    UpdateModel.Entry entry = UpdateModel.parseServer(manifest, key);
+                    if (entry != null && entry.usable()) {
+                        out.entry = entry;
+                        out.base = base;
+                    }
+                } catch (Exception failed) {
+                    if (githubError.isEmpty()) githubError = String.valueOf(failed.getMessage());
                 }
-            } catch (Exception failed) {
-                out.error = serverError.isEmpty() ? String.valueOf(failed.getMessage()) : serverError;
             }
+            if (out.entry == null) out.error = githubError;
         }
         out.decision = UpdateModel.decide(out.entry, installedCode(), BuildConfig.ARK_RELEASE);
         prefs(c).edit().putLong(KEY_LAST, System.currentTimeMillis()).apply();

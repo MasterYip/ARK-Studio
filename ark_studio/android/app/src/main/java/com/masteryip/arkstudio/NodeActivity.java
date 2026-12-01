@@ -1,6 +1,10 @@
 package com.masteryip.arkstudio;
 
+import android.app.AlertDialog;
 import android.content.Context;
+import android.net.Uri;
+import android.widget.Button;
+import android.widget.EditText;
 import android.content.Intent;
 import android.os.Bundle;
 import android.view.View;
@@ -28,6 +32,14 @@ public class NodeActivity extends BaseActivity {
     static final String EXTRA_ANCHOR = "anchor";
     protected String uid;
     protected JSONObject unit;
+    private static final int PICK_RELATION = 1001;
+    private static final int PICK_IMAGE = 1002;
+    EditText commentDraft;
+    private String pendingComment = "";
+    private boolean uploadingImage;
+    NodeTextEditor editor;
+    private NodeTextEditor.Draft restoredDraft;
+    private int loadGeneration;
     private String pendingAnchor = "";
 
     public static Intent intent(Context c, String uid) {
@@ -45,6 +57,8 @@ public class NodeActivity extends BaseActivity {
         uid = getIntent().getStringExtra(EXTRA_UID);
         String anchor = getIntent().getStringExtra(EXTRA_ANCHOR);
         pendingAnchor = anchor == null ? "" : anchor;
+        if (savedInstanceState != null) pendingComment = savedInstanceState.getString("comment", "");
+        restoredDraft = (NodeTextEditor.Draft) getLastCustomNonConfigurationInstance();
         buildFrame(uid, true);
         addAction(getString(R.string.open_in_web), v -> openWeb(WebRoutes.editorUnit(uid)));
         showLoading();
@@ -53,15 +67,95 @@ public class NodeActivity extends BaseActivity {
 
     @Override
     protected void reload() {
+        int generation = ++loadGeneration;
         Async.run(this, () -> api.get("/api/units/" + com.masteryip.arkstudio.api.ArkClient.enc(uid)),
                 result -> {
+                    if (generation != loadGeneration) return;
                     unit = result.optJSONObject("unit");
                     doneRefreshing();
                     if (unit == null) return;
+                    if (commentDraft != null) pendingComment = commentDraft.getText().toString();
+                    commentDraft = null;
                     content.removeAllViews();
                     render();
+                    if (commentDraft != null) commentDraft.setText(pendingComment);
                     revealAnchor();
-                }, this::showError);
+                    if (restoredDraft != null && !session.isReadOnly()) {
+                        editor = new NodeTextEditor(this, restoredDraft);
+                        restoredDraft = null;
+                    }
+                }, error -> { if (generation == loadGeneration) showError(error); });
+    }
+
+    @Override
+    public Object onRetainCustomNonConfigurationInstance() {
+        return editor == null ? restoredDraft : editor.draft();
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        out.putString("comment", commentDraft == null ? pendingComment : commentDraft.getText().toString());
+    }
+
+    void pickCommentImage() {
+        if (uploadingImage || session.isReadOnly()) return;
+        Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*")
+                .putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"image/jpeg", "image/png", "image/gif", "image/webp", "image/svg+xml"})
+                .addCategory(Intent.CATEGORY_OPENABLE);
+        startActivityForResult(pick, PICK_IMAGE);
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (resultCode != RESULT_OK || data == null || session == null || session.isReadOnly()) return;
+        if (requestCode == PICK_RELATION) {
+            chooseRelation(data.getStringExtra("uid"));
+        } else if (requestCode == PICK_IMAGE && data.getData() != null) {
+            Uri image = data.getData();
+            uploadingImage = true;
+            toast(getString(R.string.node_uploading));
+            Async.run(this, () -> UnitImageUpload.upload(this, uid, image, getContentResolver().getType(image)), result -> {
+                uploadingImage = false;
+                int id = result.optInt("id");
+                if (id <= 0) return;
+                String ref = "![" + getString(R.string.image) + "](media:" + id + ")";
+                if (commentDraft != null) commentDraft.append((commentDraft.length() == 0 ? "" : "\n") + ref);
+                else pendingComment += (pendingComment.isEmpty() ? "" : "\n") + ref;
+            }, error -> {
+                uploadingImage = false;
+                toastError(error);
+            });
+        }
+    }
+
+    boolean commentReady() {
+        if (uploadingImage) toast(getString(R.string.node_uploading));
+        return !uploadingImage;
+    }
+
+    private void chooseRelation(String target) {
+        if (target == null || target.isEmpty()) return;
+        call(() -> api.get("/api/bootstrap").getJSONObject("vocabulary").getJSONArray("relations"), items -> {
+            String[] keys = new String[items.length()];
+            String[] labels = new String[items.length()];
+            for (int i = 0; i < keys.length; i++) {
+                keys[i] = items.optJSONObject(i).optString("id");
+                labels[i] = Labels.of(this, keys[i]);
+            }
+            new AlertDialog.Builder(this).setTitle(getString(R.string.node_relation, uid, target))
+                    .setItems(labels, (d, which) -> call(() -> api.post("/api/links", new JSONObject()
+                            .put("source", uid).put("target", target).put("relation", keys[which])), result -> reload()))
+                    .setNegativeButton(R.string.cancel, null).show();
+        });
+    }
+
+    protected Button editButton() {
+        Button button = Ui.button(this, getString(R.string.node_edit), false, false);
+        button.setEnabled(!session.isReadOnly());
+        button.setOnClickListener(v -> editor = new NodeTextEditor(this, null));
+        return button;
     }
 
     /** Scrolls to the anchored heading or block once, with a short highlight. */
@@ -93,6 +187,8 @@ public class NodeActivity extends BaseActivity {
         titleView.setText(unit.optString("title", uid));
         setSubtitle(unit.optString("uid") + " · " + Labels.of(this, unit.optString("type")));
         header(this, content, unit);
+        content.addView(editButton());
+        LinkedRuns.addButton(this, content, uid);
         ReviewUi.unitReview(this, content, unit);
         body(this, content, unit);
         media(this, content, unit);
@@ -182,7 +278,7 @@ public class NodeActivity extends BaseActivity {
                 view.setMinimumHeight(Ui.dp(a, 120));
                 view.setContentDescription(caption.isEmpty() ? a.getString(R.string.image) : caption);
                 card.addView(view, Ui.lp(Ui.MATCH, Ui.WRAP));
-                Images.load(a, a.api, url, 1080, view);
+                Images.load(a, a.api, a.session, url, 1080, view);
             } else {
                 card.addView(Ui.label(a, "▶  " + (MediaActivity.isVideo(kind, url)
                         ? a.getString(R.string.video) : Labels.of(a, kind.isEmpty() ? "file" : kind)), 15,
@@ -201,12 +297,17 @@ public class NodeActivity extends BaseActivity {
         }
     }
 
-    static void links(BaseActivity a, LinearLayout content, JSONObject unit) {
+    static void links(NodeActivity a, LinearLayout content, JSONObject unit) {
         JSONArray out = unit.optJSONArray("links_out");
         JSONArray in = unit.optJSONArray("links_in");
         int total = (out == null ? 0 : out.length()) + (in == null ? 0 : in.length());
-        if (total == 0) return;
         content.addView(Ui.heading(a, a.getString(R.string.links_count, total)));
+        if (!a.session.isReadOnly()) {
+            Button link = Ui.button(a, a.getString(R.string.node_link), false, false);
+            link.setOnClickListener(v -> a.startActivityForResult(NodeBrowserActivity.intent(a, WebRoutes.EDITOR)
+                    .putExtra(NodeBrowserActivity.PICK_FOR, a.uid), PICK_RELATION));
+            content.addView(link);
+        }
         addLinks(a, content, out, "target", "→");
         addLinks(a, content, in, "source", "←");
     }

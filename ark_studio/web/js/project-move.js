@@ -9,7 +9,7 @@
 import { t } from "./i18n.js";
 import { h, unitReference } from "./dom.js";
 import { api } from "./api.js";
-import { openModal, toast } from "./components.js";
+import { actorLabel, openModal, toast } from "./components.js";
 import { S } from "./state.js";
 import { clusterOfRoot, crossProjectRows, mergeRequest, moveTargets, planRows, splitCandidates, splitRequest } from "./project-move-model.js";
 
@@ -131,7 +131,7 @@ export async function openMovePlan(ctx, id) {
     title: t("project_move.plan_title"), wide: true,
     body: h("div", { class: "project-move" },
       h("p", null, h("span", { class: "pill" }, t(`project_move.state.${plan.state}`)),
-        plan.created_by ? h("small", null, ` ${t("project_move.by", { who: plan.created_by })}`) : null),
+        plan.created_by ? h("small", null, ` ${t("project_move.by", { who: actorLabel(plan.created_by) })}`) : null),
       plan.stale ? staleNotice(plan.stale) : null,
       ...planList(plan),
       plan.error && !plan.stale ? h("p", { class: "hint err" }, plan.error) : null),
