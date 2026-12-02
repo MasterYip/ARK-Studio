@@ -98,6 +98,7 @@ public class WebActivity extends BaseActivity {
         bars.setAppearanceLightNavigationBars(!t.dark);
         root.setBackgroundColor(t.color);
         stage.setBackgroundColor(t.color);
+        if (web != null) web.setBackgroundColor(t.color);
     }
 
     @Override
@@ -112,6 +113,8 @@ public class WebActivity extends BaseActivity {
         if (root.getChildCount() > 1) root.getChildAt(1).setVisibility(View.GONE);
         stage.removeAllViews();
         web = new WebView(this);
+        ThemeGuard.afterWebViewCreated(this);
+        web.setBackgroundColor(Ui.bg(this));
         stage.addView(web, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
         progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progress.setIndeterminate(true);
@@ -236,6 +239,21 @@ public class WebActivity extends BaseActivity {
         });
         web.setWebChromeClient(new WebChromeClient() {
             @Override
+            public boolean onConsoleMessage(android.webkit.ConsoleMessage message) {
+                String source = message.sourceId();
+                if (message.messageLevel() == android.webkit.ConsoleMessage.MessageLevel.ERROR
+                        && message.message().contains("SyntaxError")
+                        && source != null && PairingLink.sameOrigin(session.serverUrl, source)
+                        && Uri.parse(source).getPath() != null && Uri.parse(source).getPath().contains("/js/")) {
+                    web.evaluateJavascript("!!document.querySelector('main#app:empty')", empty -> {
+                        if (!"true".equals(empty) || isFinishing() || stage.indexOfChild(web) < 0) return;
+                        showWebEngineError();
+                    });
+                }
+                return super.onConsoleMessage(message);
+            }
+
+            @Override
             public boolean onCreateWindow(WebView view, boolean isDialog, boolean isUserGesture,
                                           android.os.Message resultMsg) {
                 return ExternalLinks.catchPopup(WebActivity.this, resultMsg, WebActivity.this::openPopupUrl);
@@ -292,21 +310,39 @@ public class WebActivity extends BaseActivity {
         });
     }
 
+    private void showWebEngineError() {
+        stage.removeAllViews();
+        stage.addView(refresher);
+        content.removeAllViews();
+        content.addView(Ui.body(this, getString(R.string.web_engine_update)));
+        android.widget.Button retry = Ui.button(this, getString(R.string.retry), false, false);
+        retry.setOnClickListener(v -> retryWeb());
+        content.addView(retry);
+        android.widget.Button nativeButton = Ui.button(this, getString(R.string.open_native_mode), true, false);
+        nativeButton.setOnClickListener(v -> {
+            startActivity(ShellActivity.intent(this, ShellActivity.TAB_HOME));
+            finish();
+        });
+        content.addView(nativeButton);
+    }
+
+    private void retryWeb() {
+        if (web.getUrl() == null) {
+            recreate();
+            return;
+        }
+        stage.removeAllViews();
+        stage.addView(web, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
+        stage.addView(progress, new FrameLayout.LayoutParams(Ui.MATCH, Ui.dp(this, 4)));
+        cloudflareShown = false;
+        web.reload();
+    }
+
     private void showLoadError(ApiException error) {
         stage.removeAllViews();
         stage.addView(refresher);
         content.removeAllViews();
-        content.addView(stateView(this, error, () -> {
-            if (web.getUrl() == null) { // nothing loaded yet (the tunnel check failed): start over
-                recreate();
-                return;
-            }
-            stage.removeAllViews();
-            stage.addView(web, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
-            stage.addView(progress, new FrameLayout.LayoutParams(Ui.MATCH, Ui.dp(this, 4)));
-            cloudflareShown = false;
-            web.reload();
-        }));
+        content.addView(stateView(this, error, this::retryWeb));
     }
 
     /** Same-origin http(s) stays; everything else leaves the WebView (LinkPolicy). */

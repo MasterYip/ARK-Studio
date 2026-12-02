@@ -63,9 +63,9 @@ import java.util.Set;
  */
 public class MainActivity extends AppCompatActivity {
     public static final String EXTRA_MESSAGE = "message";
-    public static final String ACTION_SETUP = "com.masteryip.arkstudio.SETUP";
-    static final String ACTION_DEBUG_PAIR = "com.masteryip.arkstudio.DEBUG_PAIR";
-    static final String ACTION_RELINK = "com.masteryip.arkstudio.RELINK";
+    public static final String ACTION_SETUP = BuildConfig.APPLICATION_ID + ".SETUP";
+    static final String ACTION_DEBUG_PAIR = BuildConfig.APPLICATION_ID + ".DEBUG_PAIR";
+    static final String ACTION_RELINK = BuildConfig.APPLICATION_ID + ".RELINK";
     private static final String EXTRA_SERVER = "server";
 
     private LinearLayout list;
@@ -94,6 +94,7 @@ public class MainActivity extends AppCompatActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        ThemeGuard.applySavedNightMode(this);
         super.onCreate(savedInstanceState);
         Notifications.sync(this);
         Notifications.checkSoon(this);
@@ -195,8 +196,7 @@ public class MainActivity extends AppCompatActivity {
         LinearLayout card = Ui.card(this);
         settingRow(card, getString(R.string.app_mode_label), getString(Accounts.MODE_NATIVE.equals(Accounts.appMode(this))
                 ? R.string.app_mode_native : R.string.app_mode_web), v -> chooseAppMode());
-        Locale locale = getResources().getConfiguration().getLocales().get(0);
-        settingRow(card, getString(R.string.language), locale.getDisplayLanguage(locale), v -> openLanguageSettings());
+        settingRow(card, getString(R.string.language), AppLanguage.displayLabel(this), v -> chooseLanguage());
         boolean on = Accounts.notificationsEnabled(this) && Notifications.permitted(this);
         settingRow(card, getString(R.string.notify_settings), getString(on ? R.string.notify_state_on : R.string.notify_state_off),
                 v -> startActivity(NotifySettingsActivity.intent(this)));
@@ -223,7 +223,7 @@ public class MainActivity extends AppCompatActivity {
     private void chooseAppMode() {
         String[] labels = {getString(R.string.app_mode_web), getString(R.string.app_mode_native)};
         int checked = Accounts.MODE_NATIVE.equals(Accounts.appMode(this)) ? 1 : 0;
-        new AlertDialog.Builder(this)
+        new ArkDialogs.Platform(this)
                 .setTitle(R.string.app_mode_label)
                 .setSingleChoiceItems(labels, checked, (dialog, which) -> {
                     Accounts.setAppMode(this, which == 1 ? Accounts.MODE_NATIVE : Accounts.MODE_WEB);
@@ -234,20 +234,12 @@ public class MainActivity extends AppCompatActivity {
                 .show();
     }
 
-    /** Android 13+: the per-app language page; older versions: the system language list. */
-    private void openLanguageSettings() {
-        Intent intent;
-        if (Build.VERSION.SDK_INT >= 33) {
-            intent = new Intent(Settings.ACTION_APP_LOCALE_SETTINGS)
-                    .setData(android.net.Uri.fromParts("package", getPackageName(), null));
-        } else {
-            intent = new Intent(Settings.ACTION_LOCALE_SETTINGS);
-        }
-        try {
-            startActivity(intent);
-        } catch (RuntimeException missing) {
-            startActivity(new Intent(Settings.ACTION_SETTINGS));
-        }
+    /** In-app language selector: Follow system, Chinese, or English (no jump to System Settings). */
+    private void chooseLanguage() {
+        AppLanguage.showPicker(this, mode -> {
+            AppLanguage.setMode(this, mode);
+            renderSettings();
+        });
     }
 
     private void render() {
@@ -440,14 +432,14 @@ public class MainActivity extends AppCompatActivity {
         }
         labels.add(getString(R.string.delete));
         handlers.add(() -> confirmDelete(entry, session));
-        new AlertDialog.Builder(this)
+        new ArkDialogs.Platform(this)
                 .setTitle(entry.getName().isEmpty() ? ServerUrl.displayHost(entry.getUrl()) : entry.getName())
                 .setItems(labels.toArray(new String[0]), (d, which) -> handlers.get(which).run())
                 .show();
     }
 
     private void confirmDelete(ServerEntry entry, AccountSession session) {
-        new AlertDialog.Builder(this)
+        new ArkDialogs.Platform(this)
                 .setTitle(R.string.delete_server_title)
                 .setMessage(getString(R.string.delete_server_message, entry.getUrl()))
                 .setNegativeButton(R.string.cancel, null)
@@ -515,7 +507,7 @@ public class MainActivity extends AppCompatActivity {
         ScrollView holder = new ScrollView(this);
         holder.addView(form);
 
-        AlertDialog dialog = new AlertDialog.Builder(this)
+        AlertDialog dialog = new ArkDialogs.Platform(this)
                 .setTitle(R.string.sign_in_account)
                 .setView(holder)
                 .setNegativeButton(R.string.cancel, null)
@@ -544,7 +536,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void confirmCleartext(String base, Runnable go) {
-        new AlertDialog.Builder(this)
+        new ArkDialogs.Platform(this)
                 .setTitle(R.string.cleartext_title)
                 .setMessage(getString(R.string.cleartext_message, ServerUrl.displayHost(base)))
                 .setNegativeButton(R.string.cancel, null)
@@ -691,7 +683,7 @@ public class MainActivity extends AppCompatActivity {
                 },
                 error -> {
                     busy = false;
-                    new AlertDialog.Builder(this)
+                    new ArkDialogs.Platform(this)
                             .setTitle(R.string.pair_failed)
                             .setMessage(signInError(error))
                             .setPositiveButton(android.R.string.ok, null)

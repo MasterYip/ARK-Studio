@@ -250,9 +250,29 @@ func antigravityResult(obj *pyjson.Object) (string, string) {
 	return "error", reason
 }
 
+// antigravityRan: a failed result whose conversation did work (the model
+// was called; not a sign-in failure).  agy keeps such a conversation, and
+// `--conversation <id>` continues it with everything the turn did before
+// the error (checked with agy 1.5.21 after a mid-turn API 404).
+func antigravityRan(res *pyjson.Object, signIn bool) bool {
+	if signIn || antigravityResumeFailedRe.MatchString(strOr(res.Value("error"))) {
+		return false
+	}
+	if n, ok := pyIntValue(res.Value("num_turns")); ok {
+		return n > 0
+	}
+	if u, ok := res.Value("usage").(*pyjson.Object); ok {
+		if n, ok := pyIntValue(u.Value("total_tokens")); ok && n > 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // observeAntigravity follows an agy turn: its conversation id, its result
-// and its stderr errors.  Like Gemini's, the id is kept only after a
-// successful result, and "conversation not found" forgets it: the next
+// and its stderr errors.  The id is kept after a successful result and
+// after a failed one whose conversation did work (antigravityRan), so the
+// next message continues it; "conversation not found" forgets it: the next
 // message starts a new conversation with the earlier output as context.
 func (m *Manager) observeAntigravity(s *Session, stream, text string) {
 	m.mu.Lock()
@@ -293,6 +313,12 @@ func (m *Manager) observeAntigravity(s *Session, stream, text string) {
 		if id := strOr(obj.Value("conversation_id")); nativeIDRe.MatchString(id) {
 			m.mu.Lock()
 			s.antigravity.native = id
+			// Persist native_session_id as soon as init provides it so an
+			// interrupted first turn (`agy -p` Path C) can still resume cleanly.
+			if !s.antigravity.signIn && strOr(s.Meta.Value("native_session_id")) != id {
+				s.Meta.Set("native_session_id", id)
+				m.saveLocked(s)
+			}
 			m.mu.Unlock()
 		}
 	case "result":
@@ -311,7 +337,8 @@ func (m *Manager) observeAntigravity(s *Session, stream, text string) {
 		if id := strOr(res.Value("conversation_id")); nativeIDRe.MatchString(id) {
 			native = id
 		}
-		if outcome == "done" && native != "" && strOr(s.Meta.Value("native_session_id")) != native {
+		if (outcome == "done" || antigravityRan(res, s.antigravity.signIn)) && native != "" &&
+			strOr(s.Meta.Value("native_session_id")) != native {
 			s.Meta.Set("native_session_id", native)
 			m.saveLocked(s)
 		}

@@ -18,6 +18,7 @@
       unencrypted and asks before sending a password to them.
     -->
     <application
+        android:name=".ArkApplication"
         android:allowBackup="false"
         android:fullBackupContent="false"
         android:icon="@mipmap/ic_launcher_white"
@@ -39,7 +40,7 @@
             </intent-filter>
             <intent-filter>
                 <!-- Launcher shortcut "Servers" (Android 13 requires a matching filter). -->
-                <action android:name="com.masteryip.arkstudio.SETUP" />
+                <action android:name="${applicationId}.SETUP" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
             <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
@@ -47,13 +48,37 @@
         <activity
             android:name=".ShellActivity"
             android:exported="false"
-            android:launchMode="singleTop" />
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.ARK.Workspace" />
         <activity
             android:name=".TaskActivity"
             android:exported="false"
             android:windowSoftInputMode="adjustResize" />
-        <activity android:name=".AssistantActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
-        <activity android:name=".NodeBrowserActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <service android:name="androidx.appcompat.app.AppLocalesMetadataHolderService" android:enabled="false" android:exported="false">
+            <meta-data android:name="autoStoreLocales" android:value="true" />
+        </service>
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+        <activity android:name=".WorkspaceMapActivity" android:exported="false" android:theme="@style/Theme.ARK.Workspace" />
+        <activity android:name=".GraphActivity" android:exported="false" android:theme="@style/Theme.ARK.Workspace" />
+        <activity android:name=".ResearchActivity" android:exported="false" android:theme="@style/Theme.ARK.Workspace" android:windowSoftInputMode="adjustResize"/>
+        <activity android:name=".OutputActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".EditorActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".WorkspaceSettingsActivity" android:exported="false" android:theme="@style/Theme.ARK.Workspace" android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".InviteActivity" android:exported="false"/>
+        <activity android:name=".AttachmentActivity" android:exported="false"/>
+        <activity android:name=".DocumentActivity" android:exported="false" />
+        <activity android:name=".InboxActivity" android:exported="false" android:windowSoftInputMode="adjustResize"/>
+        <activity android:name=".WorkspaceToolsActivity" android:exported="false" android:theme="@style/Theme.ARK.Workspace" android:windowSoftInputMode="adjustResize"/>
+        <activity android:name=".AssistantActivity" android:exported="false" android:theme="@style/Theme.ARK.Workspace" android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".NodeBrowserActivity" android:exported="false" android:theme="@style/Theme.ARK.Workspace" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".WorkspaceFilesActivity" android:exported="false" />
         <activity android:name=".NodeActivity" android:exported="false" />
         <activity android:name=".NotifySettingsActivity" android:exported="false" />
@@ -71,6 +96,7 @@
         <receiver
             android:name=".update.InstallReceiver"
             android:exported="false" />
+        <activity android:name=".AgentConversationActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
         <activity
             android:name=".RunActivity"
             android:exported="false"

@@ -14,8 +14,8 @@ export const presenceStore = {
 };
 
 /** The overlay for one GraphView (graph.js _build). */
-export function attachPresenceOverlay(view) {
-  return createPresenceOverlay(view, presenceStore);
+export function attachPresenceOverlay(view, opts = {}) {
+  return createPresenceOverlay(view, presenceStore, opts);
 }
 
 /** "writing" / "reading" / "working" / the action, translated. */

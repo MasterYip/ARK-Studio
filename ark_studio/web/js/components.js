@@ -143,7 +143,7 @@ export function confirmDialog(message, { title = t("dialog.confirm_title"), dang
   return new Promise((resolve) => {
     openModal({
       title,
-      body: h("div", { style: { fontSize: "13px", color: "var(--sub)", lineHeight: "1.6" } }, message),
+      body: h("div", { style: { fontSize: "var(--fs-ui)", color: "var(--sub)", lineHeight: "1.6" } }, message),
       actions: [
         { label: t("action.cancel"), ghost: true, onClick: () => resolve(false) },
         { label: confirmLabel, primary: !danger, danger, onClick: () => resolve(true) },
@@ -195,7 +195,7 @@ export async function openProjectModal(ctx, mode = "all") {
             } catch (err) { ctx.toast(err.message, "err"); }
           },
         }, t("action.open"))),
-      h("div", { class: "muted", style: { fontSize: "10px", marginTop: "4px" } }, t("project.path_hint"))));
+      h("div", { class: "muted", style: { fontSize: "var(--fs-2xs)", marginTop: "4px" } }, t("project.path_hint"))));
   const modal = openModal({
     title: mode === "new" ? t("project.new") : mode === "open" ? t("project.open_other") : t("project.title"),
     body,
@@ -336,7 +336,7 @@ export async function openLinkModal(ctx, sourceUnit, targetUnit = null) {
   const search = h("input", { class: "input", placeholder: t("inspector.select_target"), value: target ? `${target.uid} · ${target.title}` : "" });
   const relationSel = h("select", { class: "select" },
     (ctx.S.vocab?.relations || []).map((rel) => h("option", { value: rel.id }, relLabel(rel.id))));
-  const chosen = h("div", { class: "muted", style: { fontSize: "11px", minHeight: "16px" } }, target ? `${target.uid} · ${target.title}` : t("inspector.connect_hint"));
+  const chosen = h("div", { class: "muted", style: { fontSize: "var(--fs-xs)", minHeight: "16px" } }, target ? `${target.uid} · ${target.title}` : t("inspector.connect_hint"));
   const doSearch = async () => {
     const q = search.value.trim();
     if (target && q === `${target.uid} · ${target.title}`) return;
@@ -368,7 +368,7 @@ export async function openLinkModal(ctx, sourceUnit, targetUnit = null) {
     h("div", { class: "field-row" },
       h("div", { class: "field" }, h("label", null, t("inspector.relation")), relationSel),
       h("div", { class: "field" }, h("label", null, t("common.source")), h("div", { class: "input", style: { opacity: ".8" } }, `${sourceUnit.uid} · ${sourceUnit.title}`))),
-    h("div", { class: "muted", style: { fontSize: "10.5px" } }, t("inspector.connect_hint")));
+    h("div", { class: "muted", style: { fontSize: "var(--fs-xs)" } }, t("inspector.connect_hint")));
   const modal = openModal({
     title: `${t("inspector.add_connection")} · ${sourceUnit.uid}`,
     body,
@@ -473,7 +473,7 @@ export async function openDispatchModal(ctx, unit) {
 }
 
 function traceRow(label, value) {
-  return h("div", { class: "row", style: { fontSize: "11px", alignItems: "baseline" } },
+  return h("div", { class: "row", style: { fontSize: "var(--fs-xs)", alignItems: "baseline" } },
     h("span", { style: { width: "104px", color: "var(--mute)", flex: "0 0 auto" } }, label),
     value ? h("span", null, `${value.uid} · ${value.title}`) : h("span", { style: { color: "var(--red)" } }, t("common.none")));
 }
@@ -513,13 +513,13 @@ export async function openImportModal(ctx) {
           h("span", { class: "pill" }, t("import.found", { n: preview.units })),
           h("span", { class: "pill ok" }, t("import.topics_found", { n: preview.topics })),
           h("span", { class: "pill" }, t("import.links_found", { n: preview.links })),
-          h("span", { class: "muted", style: { fontSize: "10px" } }, preview.path)),
+          h("span", { class: "muted", style: { fontSize: "var(--fs-2xs)" } }, preview.path)),
         preview.sample?.length ? h("div", { class: "stack", style: { gap: "3px" } },
           h("div", { class: "rail-label", style: { marginTop: "6px" } }, t("import.sample")),
-          ...preview.sample.map((item) => h("div", { class: "row", style: { fontSize: "11px", alignItems: "baseline" } },
+          ...preview.sample.map((item) => h("div", { class: "row", style: { fontSize: "var(--fs-xs)", alignItems: "baseline" } },
             h("span", { class: "pill" }, item.kind || "?"),
             h("span", { style: { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, item.title)))) : null,
-        h("div", { class: "muted", style: { fontSize: "10px", marginTop: "8px" } }, t("import.tags_preserved")));
+        h("div", { class: "muted", style: { fontSize: "var(--fs-2xs)", marginTop: "8px" } }, t("import.tags_preserved")));
     } catch (err) {
       clear(previewBox);
       previewBox.appendChild(h("div", { class: "notice" }, icon("alert"), h("div", null, err.message)));
@@ -533,14 +533,14 @@ export async function openImportModal(ctx) {
     h("div", { class: "field-row" },
       h("div", { class: "field" }, h("label", null, t("import.mode")), mode),
       h("div", { class: "field" }, h("label", null, t("import.options")),
-        h("label", { class: "row", style: { height: "32px", gap: "6px", fontSize: "11px", color: "var(--sub)", textTransform: "none", letterSpacing: "0", fontWeight: "400" } }, update, t("import.update")))),
+        h("label", { class: "row", style: { height: "32px", gap: "6px", fontSize: "var(--fs-xs)", color: "var(--sub)", textTransform: "none", letterSpacing: "0", fontWeight: "400" } }, update, t("import.update")))),
     previewBox);
   clear(body);
   body.appendChild(form);
   if (sources.length) {
     loadPreview();
   } else {
-    previewBox.appendChild(h("div", { class: "muted", style: { fontSize: "10.5px" } }, t("import.no_source")));
+    previewBox.appendChild(h("div", { class: "muted", style: { fontSize: "var(--fs-xs)" } }, t("import.no_source")));
   }
   // Replace footer with the import action now that the body exists.
   modal.modal.querySelector(".modal-foot")?.append(
@@ -599,8 +599,8 @@ export async function openAssistant(ctx) {
   const body = h("div", { class: "drawer-body" });
   const head = h("div", { class: "drawer-head" },
     h("span", { style: { width: "26px", height: "26px", borderRadius: "7px", display: "grid", placeItems: "center", background: "var(--accent-soft)", color: "var(--accent-2)" } }, icon("check", "sm")),
-    h("div", null, h("div", { style: { fontSize: "13px", fontWeight: "700" } }, t("assistant.title")),
-      h("div", { style: { fontSize: "10px", color: "var(--mute)" } }, t("assistant.local"))),
+    h("div", null, h("div", { style: { fontSize: "var(--fs-ui)", fontWeight: "700" } }, t("assistant.title")),
+      h("div", { style: { fontSize: "var(--fs-2xs)", color: "var(--mute)" } }, t("assistant.local"))),
     h("div", { class: "spacer" }),
     h("button", { class: "icon-btn", title: t("action.close"), onclick: () => closeAssistant() }, icon("x")));
   const tabs = h("div", { class: "tabs-inline", style: { padding: "0 14px 9px" } });
@@ -620,7 +620,7 @@ export async function openAssistant(ctx) {
         const data = await api.insights();
         clear(body);
         body.append(
-          h("div", { style: { fontSize: "11.5px", color: "var(--sub)", marginBottom: "10px", lineHeight: "1.55" } }, t("assistant.subtitle")),
+          h("div", { style: { fontSize: "var(--fs-sm)", color: "var(--sub)", marginBottom: "10px", lineHeight: "1.55" } }, t("assistant.subtitle")),
           h("div", { class: "row", style: { marginBottom: "10px" } },
             h("button", { class: "btn sm ghost", onclick: () => show("insights") }, icon("refresh", "sm"), t("assistant.refresh"))));
         if (!data.insights.length) {
@@ -631,10 +631,10 @@ export async function openAssistant(ctx) {
             list.appendChild(h("div", { class: "panel", style: { padding: "9px 10px" } },
               h("div", { class: "row", style: { gap: "6px", marginBottom: "4px" } },
                 h("span", { class: `pill ${insight.severity === "high" ? "bad" : insight.severity === "medium" ? "warn" : ""}`.trim() }, t(`assistant.severity.${insight.severity}`)),
-                h("span", { class: "muted", style: { fontSize: "9.5px", textTransform: "uppercase", letterSpacing: ".05em" } },
+                h("span", { class: "muted", style: { fontSize: "var(--fs-2xs)", textTransform: "uppercase", letterSpacing: ".05em" } },
                   t(`assistant.kind.${insight.kind}`) === `assistant.kind.${insight.kind}` ? insight.kind.replaceAll("-", " ") : t(`assistant.kind.${insight.kind}`))),
-              h("div", { style: { fontSize: "12px", fontWeight: "600", lineHeight: "1.45" } }, insight.title),
-              h("div", { style: { fontSize: "10.5px", color: "var(--mute)", marginTop: "3px", lineHeight: "1.5" } },
+              h("div", { style: { fontSize: "var(--fs-sm)", fontWeight: "600", lineHeight: "1.45" } }, insight.title),
+              h("div", { style: { fontSize: "var(--fs-xs)", color: "var(--mute)", marginTop: "3px", lineHeight: "1.5" } },
                 t(`assistant.detail.${insight.kind}`) === `assistant.detail.${insight.kind}`
                   ? insight.detail
                   : t(`assistant.detail.${insight.kind}`)),
@@ -671,7 +671,7 @@ export async function openAssistant(ctx) {
         ctx.navigate?.("settings");
       };
       body.append(
-        h("div", { style: { fontSize: "11.5px", color: "var(--sub)", lineHeight: "1.55", marginBottom: "12px" } }, t("assistant.api_hint")),
+        h("div", { style: { fontSize: "var(--fs-sm)", color: "var(--sub)", lineHeight: "1.55", marginBottom: "12px" } }, t("assistant.api_hint")),
         h("div", { class: "row", style: { marginBottom: "12px" } },
           h("button", { class: "btn sm", onclick: openTokens }, icon("key", "sm"), t("assistant.open_tokens"))),
         h("div", { class: "field" }, h("label", null, t("assistant.endpoints")),
@@ -1533,7 +1533,7 @@ export function unitCard(unit, ctx, { selected = false, onTag = null, showAction
       unit.media?.length ? h("span", { class: "row tight" }, icon("image", "sm"), unit.media.length) : null,
       unit.assignees?.length ? h("span", { class: "assignees" }, unit.assignees.map((a) => avatarFor(a))) : null,
       assigneeChip(unit),
-      h("span", { class: "right", style: { fontSize: "10px", color: "var(--mute)" } }, relativeTime(unit.updated_at))),
+      h("span", { class: "right", style: { fontSize: "var(--fs-2xs)", color: "var(--mute)" } }, relativeTime(unit.updated_at))),
     showActions ? h("div", { class: "card-actions" },
       h("button", { class: "btn sm", onclick: (e) => { e.stopPropagation(); ctx.openUnit(unit.uid || unit.id); } }, t("action.open")),
       h("button", { class: "btn sm ghost", onclick: (e) => { e.stopPropagation(); ctx.openLink(unit); } }, icon("link", "sm"), t("action.connect")),

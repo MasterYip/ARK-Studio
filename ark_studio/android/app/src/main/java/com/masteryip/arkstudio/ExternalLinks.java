@@ -88,6 +88,7 @@ final class ExternalLinks {
     static boolean catchPopup(Activity a, Message resultMsg, UrlSink sink) {
         if (resultMsg == null || !(resultMsg.obj instanceof WebView.WebViewTransport)) return false;
         WebView popup = new WebView(a);
+        ThemeGuard.afterWebViewCreated(a);
         popup.setWebViewClient(new WebViewClient() {
             private boolean done;
 

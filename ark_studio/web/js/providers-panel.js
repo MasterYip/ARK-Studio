@@ -8,15 +8,15 @@
 // login methods under its card (model-accounts-panel.js); the others (the
 // Echo demo, the local shell, an operator command) stay folded.
 
-import { h, clear, relativeTime } from "./dom.js";
+import { h, clear, relativeTime, fmtDateTime } from "./dom.js";
 import { icon } from "./icons.js";
 import { api } from "./api.js";
 import { t, localizeServer } from "./i18n.js";
-import { confirmDialog } from "./components.js";
+import { confirmDialog, openModal } from "./components.js";
 import { providerStatusLabel } from "./session-model.js";
 import { foldSection } from "./fold-section.js";
-import { loginSummary, harnessGroups, HARNESSES } from "./model-accounts-model.js";
-import { harnessAccountsSection, accountsProxyField } from "./model-accounts-panel.js";
+import { loginSummary, harnessGroups, HARNESSES, providerDetails, PROVIDER_DOCS } from "./model-accounts-model.js";
+import { harnessAccountsSection, accountsProxyField, switchDefaultField, menuButton, openAccountForm, openSwitchOrder } from "./model-accounts-panel.js";
 
 function statusPill(status) {
   return h("span", { class: `provider-status ${status || "unknown"}`.trim() },
@@ -54,18 +54,54 @@ function capabilityChips(capabilities = {}) {
   return h("div", { class: "provider-caps" }, chips);
 }
 
-function providerCard(provider, accounts = null) {
+// The details of a provider: its CLI, capabilities, models with their
+// efforts and, for an agent with accounts, every account's state.
+export function openProviderDetails(provider, group = null) {
+  const sections = providerDetails(provider, group, { t, when: (iso) => fmtDateTime(iso) });
+  const body = h("div", { class: "provider-details", "data-provider-details": provider.id });
+  for (const section of sections) {
+    const rows = section.rows.length ? section.rows.map(([k, v]) => h("div", { class: "sw-fact" },
+      h("span", { class: `k${section.raw ? " mono" : ""}` }, section.raw ? k : t(k)), h("span", { class: "v" }, v)))
+      : [h("div", { class: "muted" }, t("providers.details.no_models"))];
+    body.append(h("section", { class: "provider-details-section" },
+      h("h4", null, t(section.section)),
+      section.recent !== undefined ? h("div", { class: "session-hint" }, t("providers.details.recent", { n: section.recent })) : null,
+      h("div", { class: "sw-facts" }, rows)));
+  }
+  const docs = PROVIDER_DOCS[provider.id];
+  if (docs) {
+    body.append(h("a", { class: "provider-details-docs", href: docs, target: "_blank", rel: "noopener noreferrer" },
+      icon("external", "sm"), t("providers.details.docs")));
+  }
+  openModal({ title: t("providers.details.title", { label: provider.label || provider.id }), wide: true, body,
+    actions: [{ label: t("action.close"), primary: true }] });
+}
+
+// The card's menu (right-click on the header, or its ⋯ button).
+function providerCard(provider, accounts = null, details = () => openProviderDetails(provider), extraItems = () => []) {
   const capabilities = provider.capabilities || {};
   const auth = provider.auth || {};
   const models = capabilities.models || [];
+  const menu = menuButton(() => [
+    { id: "details", icon: "info", label: t("providers.details.open"), onClick: details },
+    ...extraItems(),
+  ], { label: t("model_accounts.more"), attrs: { "data-provider-menu": provider.id } });
+  const info = menu.button;
+  const head = h("div", { class: "provider-card-head", role: "button", tabindex: "0", title: t("providers.details.open") },
+    h("span", { class: `provider-dot ${provider.status}`.trim() }),
+    h("div", { class: "provider-title" },
+      h("b", null, provider.label || provider.id),
+      h("span", { class: "provider-id" }, provider.id)),
+    provider.version ? h("span", { class: "provider-version" }, provider.version) : null,
+    statusPill(provider.status),
+    info);
+  head.addEventListener("click", details);
+  menu.attach(head);
+  head.addEventListener("keydown", (event) => {
+    if (event.target === head && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); details(); }
+  });
   return h("article", { class: `provider-card ${provider.status}`.trim() },
-    h("div", { class: "provider-card-head" },
-      h("span", { class: `provider-dot ${provider.status}`.trim() }),
-      h("div", { class: "provider-title" },
-        h("b", null, provider.label || provider.id),
-        h("span", { class: "provider-id" }, provider.id)),
-      provider.version ? h("span", { class: "provider-version" }, provider.version) : null,
-      statusPill(provider.status)),
+    head,
     h("div", { class: "provider-auth" },
       icon("shield", "sm"),
       h("span", null, localizeServer(auth.detail || provider.health?.detail || ""))),
@@ -101,6 +137,7 @@ export function renderProvidersPanel() {
   let accountsData = null;
   let accountsError = "";
   const accountHosts = new Map();
+  const detailsOf = new Map();
 
   const refreshBtn = h("button", { class: "ghost-btn" }, icon("refresh", "sm"), t("providers.refresh_catalog"));
   // The catalog is a read-only probe result: folded behind its counts.
@@ -108,8 +145,10 @@ export function renderProvidersPanel() {
     summary: t("providers.probing"), body: list });
   const proxyField = accountsProxyField(() => accountsData, (payload) => reloadAccounts(payload));
   proxyField.el.hidden = true;
+  const switchField = switchDefaultField(() => accountsData, (payload) => reloadAccounts(payload));
+  switchField.el.hidden = true;
 
-  const accountHarnesses = () => new Set(accountsData?.harnesses || (accountsError ? [] : HARNESSES));
+  const accountHarnesses = () => new Set(accountsData?.harnesses || HARNESSES);
 
   function paintAccounts() {
     const groups = accountsData ? harnessGroups(accountsData) : [];
@@ -120,11 +159,13 @@ export function renderProvidersPanel() {
         continue;
       }
       const group = groups.find((item) => item.harness === harness);
-      if (group) host.append(harnessAccountsSection(accountsData, group, (payload) => reloadAccounts(payload)));
+      if (group) host.append(harnessAccountsSection(accountsData, group, (payload) => reloadAccounts(payload), { details: detailsOf.get(harness) }));
     }
     proxyField.el.hidden = !accountsData;
+    switchField.el.hidden = !accountsData;
     accountsNote.hidden = !accountsData;
     proxyField.paint();
+    switchField.paint();
   }
 
   async function reloadAccounts(payload) {
@@ -163,10 +204,21 @@ export function renderProvidersPanel() {
       if (withAccounts.has(provider.id)) {
         const host = h("div", { class: "harness-accounts-host" });
         accountHosts.set(provider.id, host);
-        harnessList.appendChild(providerCard(provider, host));
+        const group = () => (accountsData ? harnessGroups(accountsData).find((item) => item.harness === provider.id) : null);
+        const details = () => openProviderDetails(provider, group());
+        detailsOf.set(provider.id, details);
+        harnessList.appendChild(providerCard(provider, host, details, () => [
+          { id: "refresh", icon: "refresh", label: t("providers.menu.refresh"), onClick: () => load(true) },
+          { id: "add-account", icon: "plus", label: t("model_accounts.add"), disabled: !accountsData,
+            onClick: () => openAccountForm(accountsData, null, (payload) => reloadAccounts(payload), { harness: provider.id }) },
+          { id: "switching", icon: "list", label: t("providers.menu.switching"), disabled: !accountsData,
+            onClick: () => openSwitchOrder(accountsData, provider.id, (payload) => reloadAccounts(payload)) },
+        ]));
       } else {
         others += 1;
-        list.appendChild(providerCard(provider));
+        list.appendChild(providerCard(provider, null, () => openProviderDetails(provider), () => [
+          { id: "refresh", icon: "refresh", label: t("providers.menu.refresh"), onClick: () => load(true) },
+        ]));
       }
     }
     if (!accountHosts.size) harnessList.appendChild(h("div", { class: "settings-lead" }, t("providers.no_account_harness")));
@@ -210,6 +262,7 @@ export function renderProvidersPanel() {
     h("div", { class: "assistant-api-actions" }, refreshBtn),
     harnessList,
     catalog.el,
+    switchField.el,
     proxyField.el,
     accountsNote,
     note);

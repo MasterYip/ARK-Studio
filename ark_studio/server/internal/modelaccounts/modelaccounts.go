@@ -134,6 +134,14 @@ type Data struct {
 	ServerDefaults map[string]string `json:"server_defaults,omitempty"`
 	// Proxy is the default proxy of every account without its own.
 	Proxy string `json:"proxy,omitempty"`
+	// ServerProxies: harness -> the proxy of the server's own setup's
+	// sessions ("" = the server's environment, ProxyDirect = none).
+	ServerProxies map[string]string `json:"server_proxies,omitempty"`
+	// Switching: harness -> what happens when an account runs out of
+	// usage, and how new sessions pick one (switching.go);
+	// SwitchDefault is the server-wide default.
+	Switching     map[string]SwitchPolicy `json:"switching,omitempty"`
+	SwitchDefault SwitchPolicy            `json:"switch_default,omitempty"`
 }
 
 // AccountServer as a default: the server's own setup (no account), also
@@ -186,6 +194,20 @@ func (d *Data) Forget(id string) {
 	if len(d.ServerDefaults) == 0 {
 		d.ServerDefaults = nil
 	}
+	for h, p := range d.Switching {
+		p.Order, p.Exclude = without(p.Order, id), without(p.Exclude, id)
+		d.Switching[h] = p
+	}
+}
+
+func without(list []string, id string) []string {
+	var out []string
+	for _, x := range list {
+		if x != id {
+			out = append(out, x)
+		}
+	}
+	return out
 }
 
 // Options is the org option store (org.Manager).

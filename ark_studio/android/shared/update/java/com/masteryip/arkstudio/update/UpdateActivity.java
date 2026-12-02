@@ -62,6 +62,11 @@ public final class UpdateActivity extends AppCompatActivity {
         if (!BuildConfig.ARK_RELEASE.isEmpty()) {
             page.addView(text(getString(R.string.update_built_from, BuildConfig.ARK_RELEASE), 14, false));
         }
+        if (!Updater.usesReleaseUpdates()) {
+            page.addView(text(getString(R.string.update_preview_channel), 14, false));
+            setContentView(scroll);
+            return;
+        }
         // Releases come from GitHub; the paired server's address is not shown here.
         page.addView(text(getString(R.string.update_source_github_only), 13, false));
         TextView site = text(getString(R.string.update_website, WEBSITE), 13, false);

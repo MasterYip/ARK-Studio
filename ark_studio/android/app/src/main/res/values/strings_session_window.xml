@@ -1,0 +1,33 @@
+<resources>
+    <string name="sw_review">Review</string>
+    <string name="sw_working">Working</string>
+    <string name="sw_access">Permission mode</string>
+    <string name="sw_model">Model and reasoning</string>
+    <string name="sw_default_model">Default model</string>
+    <string name="sw_prompt">Initial prompt</string>
+    <string name="sw_copy">Copy message</string>
+    <string name="sw_refill">Edit in composer</string>
+    <string name="sw_today">Today</string>
+    <string name="sw_yesterday">Yesterday</string>
+    <string name="sw_command">Ran a command</string>
+    <string name="sw_locked">The current turn uses these settings.</string>
+    <string name="sw_queued">Queued turns (%1$d)</string>
+    <string name="sw_model_name">Model</string>
+    <string name="sw_effort">Reasoning effort</string>
+    <string name="sw_default">Default</string>
+    <string name="sw_queue_state">Queued for next turn</string>
+    <string name="sw_props">Session properties</string>
+    <string name="sw_copy_id">Copy session ID</string>
+    <string name="sw_copy_replies">Copy replies</string>
+    <string name="sw_side_chat">Side chat</string>
+    <string name="sw_code">Code</string>
+    <string name="sw_copy_code">Copy code</string>
+    <string name="sw_streaming">Reply in progress</string>
+    <string name="sw_thinking">Thinking</string>
+    <string name="sw_thought">Thought</string>
+    <string name="sw_queue_hint">Queue a message for %1$s’s next turn…</string>
+    <string name="sw_message_hint">Message %1$s…</string>
+    <string name="sw_children">%1$d sub-agents running</string>
+    <string name="sw_writing">Writing</string>
+    <string name="sw_waiting">%1$d waiting</string>
+</resources>

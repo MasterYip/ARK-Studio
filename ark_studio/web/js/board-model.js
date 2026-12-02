@@ -111,12 +111,31 @@ export function dropMessage(data = {}, projectId = "", source = "", key = "") {
   return { ...data, projects };
 }
 
-/** Projects that still have messages, unseen first (the global board). */
+function hasActiveRuntime(p) {
+  const pulse = p?.pulse;
+  if (!pulse) return false;
+  return Boolean(
+    pulse.agents?.running || pulse.agents?.waiting || pulse.agents?.errored
+    || pulse.gpu?.running || pulse.gpu?.queued || pulse.gpu?.failed,
+  );
+}
+
+function healthRank(p) {
+  switch (String(p?.pulse?.health || "").toLowerCase()) {
+    case "alert": return 3;
+    case "attention": return 2;
+    case "healthy": return 1;
+    default: return 0;
+  }
+}
+
+/** Projects with messages or live runtime activity, unseen/alerts first (the global board). */
 export function boardProjects(data = {}) {
   return (data.projects || [])
     .map((p) => ({ project: p, messages: projectMessages(p) }))
-    .filter((entry) => entry.messages.length)
+    .filter((entry) => entry.messages.length || hasActiveRuntime(entry.project))
     .sort((a, b) => (Number(b.messages.some((m) => m.new)) - Number(a.messages.some((m) => m.new)))
+      || (healthRank(b.project) - healthRank(a.project))
       || (time(b.messages[0]?.at) - time(a.messages[0]?.at)));
 }
 

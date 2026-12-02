@@ -1,3 +1,14 @@
+:root {
+  --font-sans: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  --font: var(--font-sans);
+  --mono: var(--font-mono);
+  --fw-regular: 400; --fw-medium: 500; --fw-semibold: 600; --fw-bold: 700;
+  --lh-tight: 1.25; --lh-snug: 1.35; --lh-normal: 1.45; --lh-relaxed: 1.55;
+  --fs-page: 1.25rem; --fs-heading: 1rem; --fs-body: 0.875rem; --fs-ui: 0.8125rem;
+  --fs-sm: 0.75rem; --fs-xs: 0.6875rem; --fs-2xs: 0.625rem;
+  --fs-mono: 0.8125rem; --fs-mono-sm: 0.75rem;
+}
 /* Shared first-paint surface, independent of workbench styles and fonts. */
 html { font-size:calc(16px * var(--font-scale,1)); }
 html[data-contrast="high"] { --entry-mute:#454d5c; --entry-sub:#454d5c; --entry-line:#737d8d; }
@@ -8,7 +19,7 @@ html[data-theme="dark"] { --entry-bg:#0f141c; --entry-ink:#e8eef6; --entry-sub:#
 .entry-graph { overflow:hidden; pointer-events:none; background:var(--entry-bg); }
 .entry-graph::before { content:""; position:absolute; inset:0; background-image:linear-gradient(var(--entry-grid) 1px,transparent 1px),linear-gradient(90deg,var(--entry-grid) 1px,transparent 1px); background-size:36px 36px; }
 .entry-graph canvas { display:block; position:absolute; width:100%; height:100%; }
-#ark-startup { z-index:10000; color:var(--entry-ink); background:var(--entry-bg); font:0.875rem/1.5 system-ui,"Segoe UI","Microsoft YaHei",sans-serif; letter-spacing:0; isolation:isolate; }
+#ark-startup { z-index:10000; color:var(--entry-ink); background:var(--entry-bg); font:var(--fs-body)/1.5 system-ui,"Segoe UI","Microsoft YaHei",sans-serif; letter-spacing:0; isolation:isolate; }
 .ark-lockup { display:block; max-width:100%; height:auto; }
 .ark-lockup-dark { display:none; }
 html[data-theme="dark"] .ark-lockup-light { display:none; }
@@ -25,13 +36,13 @@ body:has(#ark-desktop-controls) .entry-themes { top:var(--ark-desktop-controls-t
 body:has(#ark-desktop-controls) .entry-themes button { width:28px; height:28px; }
 body:has(#ark-desktop-controls) .entry-brand { max-width:calc(100% - 188px); }
 .entry-progress { position:absolute; z-index:1; left:40px; bottom:40px; width:min(320px,calc(100% - 80px)); }
-.entry-progress h1 { color:var(--entry-ink); margin:0 0 10px; font:600 1.125rem/1.4 system-ui,sans-serif; letter-spacing:0; }
+.entry-progress h1 { color:var(--entry-ink); margin:0 0 10px; font:600 var(--fs-heading)/1.4 system-ui,sans-serif; letter-spacing:0; }
 .entry-stage { display:block; color:var(--entry-mute); min-height:22px; }
 .entry-track { height:3px; background:var(--entry-line); margin-top:14px; overflow:hidden; }
 .entry-track i { display:block; height:100%; width:8%; background:var(--entry-accent); transition:width .25s; }
 .entry-retry { display:none; margin-top:14px; border:1px solid var(--entry-line); border-radius:5px; padding:8px 16px; background:var(--entry-surface); color:var(--entry-ink); font:inherit; cursor:pointer; }
 #ark-startup.has-error .entry-retry,#ark-startup.is-slow .entry-retry { display:inline-block; }
-.entry-slow-note { display:none; font-size:0.75rem; color:var(--entry-mute); margin-top:6px; }
+.entry-slow-note { display:none; font-size:var(--fs-sm); color:var(--entry-mute); margin-top:6px; }
 #ark-startup.is-slow:not(.has-error) .entry-slow-note { display:block; }
 #ark-startup.has-error .entry-stage { color:#ca414b; overflow-wrap:anywhere; max-height:30vh; overflow-y:auto; }
 @media (max-width:600px) {

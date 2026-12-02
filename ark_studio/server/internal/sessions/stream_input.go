@@ -165,6 +165,10 @@ func (m *Manager) sendUserMessage(s *Session, text string, entries []*pyjson.Obj
 		_, err := m.codexAppSend(s, text, entries, display, nil)
 		return err
 	}
+	if m.isAntigravityACP(s) { // session/prompt or mid-turn steer (antigravity_acp.go)
+		_, err := m.antigravityACPSend(s, text, entries, display, nil)
+		return err
+	}
 	m.autoTitle(s, text)
 	m.mu.Lock()
 	stream := isStream(s)
@@ -264,6 +268,9 @@ func (m *Manager) observeStreamLine(s *Session, line string) {
 	m.saveLocked(s)
 	m.mu.Unlock()
 	m.guardAfterTurn(s)
+	if next == nil {
+		m.afterQuotaTurn(s)
+	}
 	if next != nil {
 		text := strOr(next.Value("text"))
 		if err := m.sendUserMessage(s, text, nil, text, true); err != nil {
@@ -290,6 +297,14 @@ func (m *Manager) stopStream(s *Session) (handled bool) {
 	if isCodexAppLocked(s) {
 		m.mu.Unlock()
 		if m.codexAppStop(s, p) { // turn/interrupt (codex_app.go)
+			return true
+		}
+		m.mu.Lock()
+		state = "waiting" // ends the process below
+	}
+	if isAntigravityACPLocked(s) {
+		m.mu.Unlock()
+		if m.antigravityACPStop(s, p) { // session/cancel (antigravity_acp.go)
 			return true
 		}
 		m.mu.Lock()

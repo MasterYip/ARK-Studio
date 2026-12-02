@@ -112,6 +112,7 @@ function saveJSON(key, value) {
 }
 
 export function resourcesGraphPanel(ctx) {
+  const embedded = ctx.resourceHost;
   const filters = loadFilters();
   const savedMode = (() => { try { return localStorage.getItem(MODE_KEY); } catch { return null; } })();
   const state = { payload: null, model: null, layout: null, routes: null, zoom: 1, pan: { x: 0, y: 0 },
@@ -167,20 +168,32 @@ export function resourcesGraphPanel(ctx) {
       // Power, processes and jobs per GPU come from the GPU board's last
       // dashboard when it is the same probe (never requested from here:
       // the dashboard probes).
-      const dashboard = await peekCached("/api/gpu/dashboard").catch(() => null);
-      await cachedThenFresh("/api/resources/graph", (options) => api.resourcesGraph(options), (payload) => {
-        state.payload = mergeProbeDetails(payload, dashboard);
-        state.error = "";
-        connections.refresh(state.payload.devices || []);
-        rebuild();
-        status.textContent = t("resources.updated", { when: ago(state.payload.generated_at) });
-      });
+      if (embedded) {
+        accept(await embedded.read(), null);
+      } else {
+        const dashboard = await peekCached("/api/gpu/dashboard").catch(() => null);
+        await cachedThenFresh("/api/resources/graph", (options) => api.resourcesGraph(options),
+          (payload) => accept(payload, dashboard));
+      }
     } catch (err) {
       state.error = err.message;
       status.textContent = err.message;
     } finally {
       state.loading = false;
     }
+  }
+
+  function accept(payload, dashboard) {
+    state.payload = mergeProbeDetails(payload, dashboard);
+    state.error = "";
+    if (!embedded) connections.refresh(state.payload.devices || []);
+    rebuild();
+    status.textContent = t("resources.updated", { when: ago(state.payload.generated_at) });
+    embedded?.painted?.();
+  }
+  if (embedded) {
+    embedded.update = payload => accept(payload, null);
+    embedded.error = message => { state.error = message; status.textContent = message; };
   }
 
   // relayout: a fresh layered layout (first load, filters, Reset layout);
@@ -222,7 +235,11 @@ export function resourcesGraphPanel(ctx) {
     reroute();
     renderFilters();
     renderUnknowns();
-    if (!state.fitted) { fit(); state.fitted = true; }
+    if (!state.fitted) {
+      fit();
+      const rect = stage.getBoundingClientRect();
+      state.fitted = rect.width > 0 && rect.height > 0;
+    }
     for (const id of [...state.selectedIds]) if (!state.layout.has(id)) state.selectedIds.delete(id);
     if (state.selected && !state.layout.has(state.selected.device)) state.selected = null;
     if (state.selected?.resource) {
@@ -475,7 +492,17 @@ export function resourcesGraphPanel(ctx) {
   }
 
   // ------------------------------------------------------------- draw
+  let drawFrame = 0;
+  function scheduleDraw() {
+    if (drawFrame) return;
+    drawFrame = requestAnimationFrame(() => {
+      drawFrame = 0;
+      draw();
+    });
+  }
+
   function draw() {
+    if (drawFrame) { cancelAnimationFrame(drawFrame); drawFrame = 0; }
     const ctx2 = canvas.getContext("2d");
     if (!ctx2) return;
     const { w, h: hh } = size();
@@ -566,9 +593,12 @@ export function resourcesGraphPanel(ctx) {
     const selected = primary || state.selectedIds.has(card.id);
     ctx.save();
     ctx.globalAlpha = card.dim ? 0.6 : 1;
-    ctx.shadowColor = "rgba(0,0,0,.14)";
-    ctx.shadowBlur = 10;
-    ctx.shadowOffsetY = 2;
+    const interacting = Boolean(drag?.moved || pinch);
+    if (!interacting) {
+      ctx.shadowColor = "rgba(0,0,0,.14)";
+      ctx.shadowBlur = 10;
+      ctx.shadowOffsetY = 2;
+    }
     roundRect(ctx, x, y, card.w, card.h, 10);
     ctx.fillStyle = pal.card;
     ctx.fill();
@@ -971,7 +1001,7 @@ export function resourcesGraphPanel(ctx) {
     const st = device.status || {};
     details.classList.remove("hidden");
     const actions = h("div", { class: "row tight wrap" });
-    if (device.actions?.includes("check") && state.payload?.probe?.enabled) {
+    if (!embedded && device.actions?.includes("check") && state.payload?.probe?.enabled) {
       actions.appendChild(h("button", { class: "btn sm", type: "button", "data-resources-check": device.id,
         onclick: (event) => checkNow(device, event.currentTarget) }, icon("refresh", "sm"), t("resources.check_now")));
     }
@@ -981,7 +1011,7 @@ export function resourcesGraphPanel(ctx) {
     }
     // Several phones of the viewer of one type: likely one phone that signed
     // in more than once (device-merge.js previews before revoking).
-    if (device.actions?.includes("merge") && device.detail?.pair_id) {
+    if (!embedded && device.actions?.includes("merge") && device.detail?.pair_id) {
       actions.appendChild(h("button", { class: "btn sm", type: "button", "data-resources-merge": device.id,
         onclick: async () => {
           if (await mergeDevices(device.detail.pair_id, { toast: ctx.toast })) await load();
@@ -999,7 +1029,7 @@ export function resourcesGraphPanel(ctx) {
           ctx.navigateWorkspace?.("settings");
         } }, t("resources.open_setup")));
     }
-    const privacy = device.mine && device.prefs ? h("div", { class: "resources-privacy" },
+    const privacy = !embedded && device.mine && device.prefs ? h("div", { class: "resources-privacy" },
       h("div", { class: "physics-name" }, t("resources.privacy")),
       ...["share_details", "hidden"].map((key) => h("label", { class: "resources-toggle" }, // i18n-ignore: preference keys
         h("input", { type: "checkbox", "data-resources-pref": key, checked: device.prefs[key] ? true : undefined,
@@ -1036,7 +1066,7 @@ export function resourcesGraphPanel(ctx) {
         rowKind(res) !== "line" ? detailBlock(res, device) : null,
         res.path && !res.metrics?.storage ? h("code", null, res.path) : res.redacted ? h("p", { class: "muted" }, t("resources.path_hidden")) : null,
         sizedPath(res) ? h("p", { class: "muted resources-size" }, sizeBadge(res.size, {
-          onRefresh: res.setup_key ? (button) => refreshSize(res, device, button) : null })) : null,
+          onRefresh: !embedded && res.setup_key ? (button) => refreshSize(res, device, button) : null })) : null,
         ...metricLines(res).map((line) => h("p", { class: "muted" }, line))) : null,
       actions, privacy].filter(Boolean));
   }
@@ -1113,20 +1143,20 @@ export function resourcesGraphPanel(ctx) {
           : (folding ? "resources.collapse" : "resources.expand")), icon: folding ? "chevronRight" : "chevron",
         shortcut: folding ? "-" : "+", onClick: () => foldSelected(folding) });
       }
-      if (card.device.actions?.includes("check") && state.payload?.probe?.enabled) {
+      if (!embedded && card.device.actions?.includes("check") && state.payload?.probe?.enabled) {
         items.push({ label: t("resources.check_now"), icon: "refresh", onClick: () => checkNow(card.device) });
       }
       if (card.device.kind === "gpu-server") {
         items.push({ label: t("resources.open_gpu_board"), icon: "cpu", onClick: () => ctx.navigateWorkspace?.("execute", "gpu") });
       }
       // "Rename this device": the name in the person's own setup (rename-dialogs.js).
-      const renameItem = !many && ctx.S?.session?.project_permission !== "read"
+      const renameItem = !embedded && !many && ctx.S?.session?.project_permission !== "read"
         ? renameDeviceItem(ctx, { hostId: renameHostId(card.device), label: card.device.label, onDone: () => load() }) : null;
       if (renameItem) items.push(renameItem);
       // A location opens in its folder; a card (or a row without a path) at the device.
       const res = target.resource;
       const located = res && !res.redacted && typeof res.path === "string" && res.path;
-      const opens = many ? [] : openMenuItems(connections, { device: card.device, path: located ? res.path : null });
+      const opens = embedded || many ? [] : openMenuItems(connections, { device: card.device, path: located ? res.path : null });
       if (opens.length) items.push({ separator: true }, ...opens);
       items.push({ separator: true });
       items.push({ label: t("graph.help.select_visible"), icon: "layers", shortcut: "Ctrl+A", onClick: () => selectAll() });
@@ -1228,13 +1258,13 @@ export function resourcesGraphPanel(ctx) {
       const world = { x: (pinch.midX - pinch.pan.x) / pinch.zoom, y: (pinch.midY - pinch.pan.y) / pinch.zoom };
       state.zoom = zoom;
       state.pan = { x: mid.x - world.x * zoom, y: mid.y - world.y * zoom };
-      draw();
+      scheduleDraw();
       return;
     }
     if (state.selectBox) {
       state.selectBox.x2 = px; state.selectBox.y2 = py;
       if (Math.abs(px - state.selectBox.x1) + Math.abs(py - state.selectBox.y1) > 4) state.selectBox.moved = true;
-      draw();
+      scheduleDraw();
       return;
     }
     if (drag) {
@@ -1252,7 +1282,7 @@ export function resourcesGraphPanel(ctx) {
         reroute();
         showTooltip(null);
       }
-      draw();
+      scheduleDraw();
       return;
     }
     const target = hit(px, py);
@@ -1271,7 +1301,7 @@ export function resourcesGraphPanel(ctx) {
 
   const pointerUp = (event) => {
     pointers.delete(event.pointerId);
-    if (pinch) { if (pointers.size < 2) pinch = null; drag = null; return; }
+    if (pinch) { if (pointers.size < 2) { pinch = null; draw(); } drag = null; return; }
     canvas.style.cursor = "default";
     if (state.selectBox) {
       const box = state.selectBox;
@@ -1296,12 +1326,14 @@ export function resourcesGraphPanel(ctx) {
       return;
     }
     if (current.pan) {
-      if (!current.moved) { select([]); if (state.mode === "read") state.detailsOpen = false; renderDetails(); draw(); }
+      if (!current.moved) { select([]); if (state.mode === "read") state.detailsOpen = false; renderDetails(); }
+      draw();
       return;
     }
     const { target } = current;
     if (current.moved) {
       savePositions([...current.start.keys()]);
+      draw();
       return;
     }
     if (!current.keepMulti) select([target.device], { resource: target.resource, primary: target.device });
@@ -1367,7 +1399,21 @@ export function resourcesGraphPanel(ctx) {
     }
   });
 
-  const resize = new ResizeObserver(() => { if (state.model) draw(); });
+  // Canvas pixels keep their old palette until redrawn, even when the page's CSS changes.
+  const redraw = () => {
+    if (!state.model || !panel.isConnected) return;
+    if (!state.fitted) {
+      const rect = stage.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        fit();
+        state.fitted = true;
+        return;
+      }
+    }
+    draw();
+  };
+  window.addEventListener?.("ark:theme-applied", redraw);
+  const resize = new ResizeObserver(redraw);
   resize.observe(stage);
 
   // Live refresh while the panel is on screen; data updates whenever
@@ -1376,14 +1422,15 @@ export function resourcesGraphPanel(ctx) {
   const tick = () => {
     if (!panel.isConnected) {
       clearInterval(state.timer); resize.disconnect();
+      window.removeEventListener?.("ark:theme-applied", redraw);
       document.removeEventListener("fullscreenchange", onFullscreen);
       return;
     }
-    if (document.visibilityState === "visible") load();
+    if (document.visibilityState === "visible" && embedded?.active !== false) load();
   };
   state.timer = setInterval(tick, REFRESH_MS);
   setMode(state.mode);
-  setTimeout(load, 0);
+  setTimeout(() => { if (!embedded || !state.payload) load(); }, 0);
   panel.__resources = state; // for QA scripts
   return panel;
 }

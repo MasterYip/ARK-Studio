@@ -463,6 +463,7 @@ export class GraphView {
       this._view3d.destroy();
       this._view3d = null;
       this.host.classList.remove("graph-is-3d");
+      this.opts.onDimensionChange?.(false);
       if (this.helpEl && !this.helpEl.classList.contains("hidden")) this._renderHelp();
       this.view3dBtn?.setAttribute("aria-pressed", "false");
       this.view3dBtn?.classList.remove("on");
@@ -498,7 +499,7 @@ export class GraphView {
       if (this.helpEl && !this.helpEl.classList.contains("hidden")) this._renderHelp();
       this.view3dBtn?.setAttribute("aria-pressed", "true");
       this.view3dBtn?.classList.add("on");
-      await view.start();
+      if (await view.start() && !view.destroyed) this.opts.onDimensionChange?.(true);
     } finally {
       this._view3dLoading = false;
     }
@@ -527,6 +528,7 @@ export class GraphView {
     // Agent presence: its own canvas over this one (graph-presence.js);
     // it never redraws or relayouts the graph.
     if (!this.opts.backdrop) this._presence = attachPresenceOverlay(this);
+    else if (this.opts.backdropPresence) this._presence = attachPresenceOverlay(this, { simplified: true });
     if (this.opts.compact) {
       this.host.classList.add("compact");
       if (this.opts.sidebarToolbar) this._buildSidebarTools();
@@ -1988,7 +1990,9 @@ export class GraphView {
     };
     const items = [];
     if (node) {
-      items.push(historyMenuItem(node));
+      const history = historyMenuItem(node);
+      if (this.opts.onHistory) history.onClick = () => this.opts.onHistory(node);
+      items.push(history);
       items.push({ label: t("unit_menu.open_details"), icon: "search", shortcut: "Enter", onClick: () => this.opts.onSelect?.(node, false, event) });
       if (this.opts.onOpenEditor) {
         items.push({ label: t("editor.open_in_editor"), icon: "edit", shortcut: "Alt+Enter", onClick: () => this.opts.onOpenEditor(node) });
@@ -1999,49 +2003,52 @@ export class GraphView {
       items.push({ label: t("action.copy"), icon: "copy", shortcut: "Ctrl+C", onClick: () => this._copySelection(false) });
       items.push({ label: t("graph.menu.copy_subtree"), icon: "copy", shortcut: "Ctrl+Shift+C", onClick: () => this._copySelection(true) });
       items.push({ separator: true });
-      items.push({ label: t("graph.menu.edit_title"), icon: "pen", shortcut: "Space", onClick: edit(() => this.startEdit(node)) });
-      if (this.opts.onGroupNodes && this.layout === "mind" && nodes.length > 1) {
-        items.push({ label: t("graph.menu.group_parent"), icon: "layers", shortcut: "Ctrl+Enter", onClick: edit(() => this._groupSelection()) });
+      if (!this.readOnly) {
+        items.push({ label: t("graph.menu.edit_title"), icon: "pen", shortcut: "Space", onClick: edit(() => this.startEdit(node)) });
+        if (this.opts.onGroupNodes && this.layout === "mind" && nodes.length > 1) {
+          items.push({ label: t("graph.menu.group_parent"), icon: "layers", shortcut: "Ctrl+Enter", onClick: edit(() => this._groupSelection()) });
+        }
+        if (this.opts.onAddNode) {
+          items.push({ label: t("graph.menu.add_child"), icon: "plus", shortcut: "Tab", onClick: edit(() => this._addMindNode("child")) });
+          items.push({ label: t("graph.menu.add_sibling_below"), icon: "plus", shortcut: "Enter", onClick: edit(() => this._addMindNode("below")) });
+          items.push({ label: t("graph.menu.add_sibling_above"), icon: "plus", shortcut: "Shift+Enter", onClick: edit(() => this._addMindNode("above")) });
+        }
+        items.push({ separator: true });
+        if (this.opts.onMarkers) items.push(this._markerMenuItem(nodes, edit));
+        const tags = Object.keys(getTagShortcuts());
+        if (tags.length) {
+          items.push({
+            label: t("graph.menu.tags"), icon: "filter", children: tags.map((tag) => ({
+              label: tag,
+              shortcut: getTagShortcuts()[tag],
+              onClick: edit(() => this._applyMindTag(tag)),
+            })),
+          });
+        }
+        // Account owner for the clicked node, or every selected node.
+        const assign = assignMenuItem(nodes);
+        if (assign) items.push(assign);
+        items.push({ label: t("graph.menu.connect_to"), icon: "link", onClick: () => this.startConnect() });
+        const extra = this.opts.nodeMenuExtras?.(nodes, node) || [];
+        if (extra.length) items.push({ separator: true }, ...extra);
+        items.push({ separator: true });
+        items.push({ label: t("graph.menu.bulk_edit"), icon: "layers", onClick: edit(() => this.opts.onContextMenu?.(nodes, event)) });
       }
-      if (this.opts.onAddNode) {
-        items.push({ label: t("graph.menu.add_child"), icon: "plus", shortcut: "Tab", onClick: edit(() => this._addMindNode("child")) });
-        items.push({ label: t("graph.menu.add_sibling_below"), icon: "plus", shortcut: "Enter", onClick: edit(() => this._addMindNode("below")) });
-        items.push({ label: t("graph.menu.add_sibling_above"), icon: "plus", shortcut: "Shift+Enter", onClick: edit(() => this._addMindNode("above")) });
-      }
-      items.push({ separator: true });
-      if (this.opts.onMarkers) items.push(this._markerMenuItem(nodes, edit));
-      const tags = Object.keys(getTagShortcuts());
-      if (tags.length) {
-        items.push({
-          label: t("graph.menu.tags"), icon: "filter", children: tags.map((tag) => ({
-            label: tag,
-            shortcut: getTagShortcuts()[tag],
-            onClick: edit(() => this._applyMindTag(tag)),
-          })),
-        });
-      }
-      // Account owner for the clicked node, or every selected node.
-      const assign = assignMenuItem(nodes);
-      if (assign) items.push(assign);
-      items.push({ label: t("graph.menu.connect_to"), icon: "link", onClick: () => this.startConnect() });
-      const extra = this.opts.nodeMenuExtras?.(nodes, node) || [];
-      if (extra.length) items.push({ separator: true }, ...extra);
-      items.push({ separator: true });
-      items.push({ label: t("graph.menu.bulk_edit"), icon: "layers", onClick: edit(() => this.opts.onContextMenu?.(nodes, event)) });
-      const exportItem = exportBundleMenuItem(nodes);
+      const exportItem = exportBundleMenuItem(nodes, this.opts.onExportBundle);
       if (exportItem) items.push(exportItem);
       items.push({
         label: t("unit_menu.copy_uid"), icon: "copy", onClick: () => copyText(nodes.map((item) => item.uid || item.id).join("\n")),
       });
-      items.push({ separator: true });
-      const deleteItems = this.opts.deleteMenuItems?.(nodes, { edit, removeSelected: () => this._deleteSelected() });
-      if (deleteItems) items.push(...deleteItems);
-      else items.push({ label: t("mind.delete"), icon: "trash", onClick: edit(() => this._deleteSelected()) });
+      if (!this.readOnly) {
+        items.push({ separator: true });
+        const deleteItems = this.opts.deleteMenuItems?.(nodes, { edit, removeSelected: () => this._deleteSelected() });
+        if (deleteItems) items.push(...deleteItems);
+        else items.push({ label: t("mind.delete"), icon: "trash", onClick: edit(() => this._deleteSelected()) });
+      }
     } else {
       items.push({ label: t("graph.menu.fit_graph"), icon: "fit", shortcut: "F", onClick: () => this.fit({ animate: true }) });
       items.push({ label: t("graph.menu.shortcuts"), icon: "info", shortcut: "?", onClick: () => this._toggleHelp(true) });
-      items.push({ separator: true });
-      items.push({
+      if (!this.readOnly) items.push({ separator: true }, {
         label: t(this.mode === "read" ? "graph.menu.switch_to_edit" : "graph.menu.switch_to_read"),
         icon: "settings", shortcut: this.mode === "read" ? "E" : "R",
         onClick: () => this.setMode(this.mode === "read" ? "edit" : "read"),
@@ -5024,7 +5031,7 @@ export class GraphView {
       this.zoom = zoom;
       this.pan.x = midX - this.width / 2 - worldX * zoom;
       this.pan.y = midY - this.height / 2 - worldY * zoom;
-      this._draw();
+      this._scheduleDraw();
       return;
     }
     if (this.mindResizeDrag) {
@@ -5162,11 +5169,11 @@ export class GraphView {
           this.alpha = Math.max(this.alpha, 0.3);
           this._start();
         }
-        this._draw();
+        this._scheduleDraw();
       } else if (this.drag.pan) {
         this.pan.x = this.drag.ox + dx;
         this.pan.y = this.drag.oy + dy;
-        this._draw();
+        this._scheduleDraw();
       }
       return;
     }
@@ -5988,7 +5995,7 @@ export class GraphView {
   }
 
   startEdit(node) {
-    if (!node) return;
+    if (!node || this.readOnly) return;
     this._closeEditor(true);
     const sx = node.x * this.zoom + this.width / 2 + this.pan.x;
     const sy = node.y * this.zoom + this.height / 2 + this.pan.y;
@@ -6631,13 +6638,27 @@ export class GraphView {
 
   /** Continue a parked backdrop simulation (shown again, dialog closed). */
   wakeBackdrop() {
-    if (!this.opts.backdrop || !this._parkedRun || this.backdropParked()) return;
+    if (!this.opts.backdrop || this.backdropParked()) return;
+    this._presence?.kick?.();
+    if (!this._parkedRun) return;
     this._parkedRun = false;
     this._start();
   }
 
+  _scheduleDraw() {
+    if (this._drawFrame || this._destroyed) return;
+    this._drawFrame = requestAnimationFrame(() => {
+      this._drawFrame = 0;
+      if (!this._destroyed) this._draw();
+    });
+  }
+
   destroy() {
     this._destroyed = true;
+    if (this._drawFrame) {
+      cancelAnimationFrame(this._drawFrame);
+      this._drawFrame = 0;
+    }
     this._activity?.destroy();
     this._activity = null;
     this._view3d?.destroy();

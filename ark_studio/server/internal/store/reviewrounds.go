@@ -31,6 +31,14 @@ import (
 // MaxReviewNote is the longest review_note (characters).
 const MaxReviewNote = 500
 
+// Two distinct review stages unified under the `review` queue (T-0228):
+//   - approval:   plan / pre-execution sign-off (accept -> active, send_back -> open)
+//   - acceptance: delivery / final result verification (accept -> done, send_back -> active)
+const (
+	ReviewKindApproval   = "approval"
+	ReviewKindAcceptance = "acceptance"
+)
+
 const reviewSchema = `CREATE TABLE IF NOT EXISTS review_rounds(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   unit_id INTEGER NOT NULL REFERENCES units(id) ON DELETE CASCADE,
@@ -39,6 +47,7 @@ const reviewSchema = `CREATE TABLE IF NOT EXISTS review_rounds(
   opened_by TEXT NOT NULL,
   note TEXT NOT NULL DEFAULT '',
   note_by TEXT NOT NULL DEFAULT '',
+  kind TEXT NOT NULL DEFAULT 'acceptance',
   base_kind TEXT NOT NULL DEFAULT 'entered',
   base_at TEXT NOT NULL,
   base_body TEXT NOT NULL DEFAULT '',
@@ -55,6 +64,7 @@ CREATE TABLE IF NOT EXISTS review_groups(
   title TEXT NOT NULL,
   summary TEXT NOT NULL DEFAULT '',
   note TEXT NOT NULL DEFAULT '',
+  kind TEXT NOT NULL DEFAULT 'acceptance',
   status TEXT NOT NULL DEFAULT 'review',
   round INTEGER NOT NULL DEFAULT 1,
   created_at TEXT NOT NULL,
@@ -90,8 +100,59 @@ CREATE TABLE IF NOT EXISTS review_group_comments(
 );`
 
 func ensureReviewTables(ctx context.Context, q sqlitedb.Querier) error {
-	_, err := q.ExecContext(ctx, reviewSchema)
-	return err
+	if _, err := q.ExecContext(ctx, reviewSchema); err != nil {
+		return err
+	}
+	for _, tbl := range []string{"review_rounds", "review_groups"} {
+		cols, err := sqlitedb.Query(ctx, q, "PRAGMA table_info("+tbl+")")
+		if err != nil {
+			return err
+		}
+		hasKind := false
+		for _, c := range cols {
+			if c.Str("name") == "kind" {
+				hasKind = true
+				break
+			}
+		}
+		if !hasKind {
+			if _, err := q.ExecContext(ctx, "ALTER TABLE "+tbl+" ADD COLUMN kind TEXT NOT NULL DEFAULT 'acceptance'"); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// normalizeReviewKind turns a stored/empty review kind into approval or acceptance.
+func normalizeReviewKind(raw string) string {
+	switch pytext.Lower(pytext.Strip(raw)) {
+	case ReviewKindApproval, "approve", "plan":
+		return ReviewKindApproval
+	default:
+		return ReviewKindAcceptance
+	}
+}
+
+// cleanReviewKind validates an explicit review_kind field ("" = unspecified).
+func cleanReviewKind(value any) (string, error) {
+	if value == nil {
+		return "", nil
+	}
+	text, ok := value.(string)
+	if !ok {
+		return "", storeErr("review_kind must be approval or acceptance")
+	}
+	switch pytext.Lower(pytext.Strip(text)) {
+	case "":
+		return "", nil
+	case ReviewKindApproval, "approve", "plan":
+		return ReviewKindApproval, nil
+	case ReviewKindAcceptance, "accept", "delivery":
+		return ReviewKindAcceptance, nil
+	default:
+		return "", storeErr("review_kind must be approval or acceptance")
+	}
 }
 
 func hasReviewTables(ctx context.Context, q sqlitedb.Querier) (bool, error) {
@@ -145,11 +206,12 @@ func reviewBaseline(ctx context.Context, q sqlitedb.Querier, unitID int64) (body
 // openReviewRound starts a round for a unit that now is in review.
 // entering is false when the unit was already in review (a legacy unit that
 // gets its first note): its activity log already counts that entry.
-func openReviewRound(w *wtx, unitID int64, body, note, actor string, entering bool) error {
+func openReviewRound(w *wtx, unitID int64, body, note, kind, actor string, entering bool) error {
 	ctx, q := w.ctx, w.q
 	if err := ensureReviewTables(ctx, q); err != nil {
 		return err
 	}
+	kind = normalizeReviewKind(kind)
 	r, _, err := sqlitedb.QueryOne(ctx, q, "SELECT COALESCE(MAX(round),0) n FROM review_rounds WHERE unit_id=?", unitID)
 	if err != nil {
 		return err
@@ -179,9 +241,9 @@ func openReviewRound(w *wtx, unitID int64, body, note, actor string, entering bo
 	if note != "" {
 		noteBy = actor
 	}
-	_, err = q.ExecContext(ctx, `INSERT INTO review_rounds(unit_id,round,opened_at,opened_by,note,note_by,base_kind,base_at,
-                   base_body,base_media) VALUES(?,?,?,?,?,?,?,?,?,?)`,
-		unitID, round, now, actor, note, noteBy, baseKind, baseAt, baseBody, baseMedia)
+	_, err = q.ExecContext(ctx, `INSERT INTO review_rounds(unit_id,round,opened_at,opened_by,note,note_by,kind,base_kind,base_at,
+                   base_body,base_media) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+		unitID, round, now, actor, note, noteBy, kind, baseKind, baseAt, baseBody, baseMedia)
 	return err
 }
 
@@ -230,32 +292,67 @@ func openRoundNote(ctx context.Context, q sqlitedb.Querier, unitID int64) (strin
 	return r.Str("note"), ok, err
 }
 
+// openRoundKind is the review_kind of the unit's open round ("acceptance" default).
+func openRoundKind(ctx context.Context, q sqlitedb.Querier, unitID int64) (string, bool, error) {
+	if has, err := hasReviewTables(ctx, q); err != nil || !has {
+		return ReviewKindAcceptance, false, err
+	}
+	// Tolerate legacy tables that haven't run ensureReviewTables yet.
+	r, ok, err := sqlitedb.QueryOne(ctx, q, "SELECT * FROM review_rounds WHERE unit_id=? AND closed_at IS NULL ORDER BY round DESC LIMIT 1", unitID)
+	if err != nil || !ok {
+		return ReviewKindAcceptance, ok, err
+	}
+	return normalizeReviewKind(r.Str("kind")), true, nil
+}
+
 // reviewTransition applies the round side of a needs: change (and a new
-// note).  note == nil: no review_note in the request.
-func reviewTransition(w *wtx, unitID int64, oldNeeds, newNeeds, body, actor string, note *string) error {
+// note or kind).  note/kind == nil: not sent in the request.
+func reviewTransition(w *wtx, unitID int64, oldNeeds, newNeeds, body, actor string, note, kind *string) error {
 	switch {
 	case newNeeds == "review" && oldNeeds != "review":
-		text := ""
+		text, k := "", ""
 		if note != nil {
 			text = *note
 		}
-		return openReviewRound(w, unitID, body, text, actor, true)
+		if kind != nil {
+			k = *kind
+		}
+		return openReviewRound(w, unitID, body, text, k, actor, true)
 	case oldNeeds == "review" && newNeeds != "review":
 		return closeReviewRound(w, unitID, body, newNeeds, actor)
-	case newNeeds == "review" && note != nil:
+	case newNeeds == "review" && (note != nil || kind != nil):
+		if err := ensureReviewTables(w.ctx, w.q); err != nil {
+			return err
+		}
 		_, ok, err := openRoundNote(w.ctx, w.q, unitID)
 		if err != nil {
 			return err
 		}
 		if !ok {
-			return openReviewRound(w, unitID, body, *note, actor, false)
+			text, k := "", ""
+			if note != nil {
+				text = *note
+			}
+			if kind != nil {
+				k = *kind
+			}
+			return openReviewRound(w, unitID, body, text, k, actor, false)
 		}
-		noteBy := actor
-		if *note == "" {
-			noteBy = ""
+		if note != nil {
+			noteBy := actor
+			if *note == "" {
+				noteBy = ""
+			}
+			if _, err = w.q.ExecContext(w.ctx, "UPDATE review_rounds SET note=?, note_by=? WHERE unit_id=? AND closed_at IS NULL", *note, noteBy, unitID); err != nil {
+				return err
+			}
 		}
-		_, err = w.q.ExecContext(w.ctx, "UPDATE review_rounds SET note=?, note_by=? WHERE unit_id=? AND closed_at IS NULL", *note, noteBy, unitID)
-		return err
+		if kind != nil {
+			if _, err = w.q.ExecContext(w.ctx, "UPDATE review_rounds SET kind=? WHERE unit_id=? AND closed_at IS NULL", normalizeReviewKind(*kind), unitID); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
 	return nil
 }
@@ -448,8 +545,8 @@ func legacySince(ctx context.Context, q sqlitedb.Querier, idList []any) (map[int
 
 func roundSummary(r sqlitedb.Row) *pyjson.Object {
 	return pyjson.NewObject("round", r.Get("round"), "opened_at", nilIfEmpty(r.Str("opened_at")),
-		"opened_by", nilIfEmpty(r.Str("opened_by")), "note", r.Get("note"), "outcome", r.Get("outcome"),
-		"closed_at", r.Get("closed_at"), "closed_by", r.Get("closed_by"))
+		"opened_by", nilIfEmpty(r.Str("opened_by")), "note", r.Get("note"), "review_kind", normalizeReviewKind(r.Str("kind")),
+		"outcome", r.Get("outcome"), "closed_at", r.Get("closed_at"), "closed_by", r.Get("closed_by"))
 }
 
 // reviewState is what a review card needs about one unit in review.
@@ -458,6 +555,7 @@ type reviewState struct {
 	since     any
 	openedBy  any
 	note      string
+	kind      string
 	baseKind  string
 	baseAt    any
 	baseBody  string
@@ -480,7 +578,7 @@ func roundMediaFrom(baseKind string, baseMedia int64) int64 {
 }
 
 func stateOf(row sqlitedb.Row, rounds []sqlitedb.Row, legacy [2]any) reviewState {
-	st := reviewState{since: row.Get("updated_at")}
+	st := reviewState{since: row.Get("updated_at"), kind: ReviewKindAcceptance}
 	var open *sqlitedb.Row
 	for i := range rounds {
 		if rounds[i].Get("closed_at") == nil {
@@ -489,6 +587,7 @@ func stateOf(row sqlitedb.Row, rounds []sqlitedb.Row, legacy [2]any) reviewState
 	}
 	if open != nil {
 		st.round, st.since, st.openedBy, st.note = open.Int("round"), open.Get("opened_at"), nilIfEmpty(open.Str("opened_by")), open.Str("note")
+		st.kind = normalizeReviewKind(open.Str("kind"))
 		st.baseKind, st.baseAt, st.baseBody, st.baseMedia, st.hasBase = open.Str("base_kind"), open.Get("base_at"), open.Str("base_body"), open.Int("base_media"), true
 		for i := range rounds {
 			if rounds[i].Int("round") < st.round && rounds[i].Get("closed_at") != nil {
@@ -675,7 +774,7 @@ func (s *Store) enrichReviews(ctx context.Context, q sqlitedb.Querier, rows []sq
 			return err
 		}
 		item.Set("review_round", st.round).Set("review_since", st.since).Set("review_by", st.openedBy).
-			Set("review_note", st.note).Set("review_anchors", anchors)
+			Set("review_note", st.note).Set("review_kind", st.kind).Set("review_anchors", anchors)
 		focus := ""
 		if st.hasBase {
 			d := reviewDiff(st.baseBody, r.Str("body"))
@@ -778,7 +877,7 @@ func (s *Store) ReviewInfo(ctx context.Context, ref string) (*pyjson.Object, err
 			return err
 		}
 		out.Set("round", st.round).Set("since", st.since).Set("opened_by", st.openedBy).Set("note", st.note).
-			Set("anchors", anchors).Set("warnings", warnings).Set("previous", previousRound(st.prev, st.since, crows))
+			Set("review_kind", st.kind).Set("anchors", anchors).Set("warnings", warnings).Set("previous", previousRound(st.prev, st.since, crows))
 		if !st.hasBase {
 			out.Set("base", nil).Set("diff", nil).Set("media_new", []any{})
 			return nil

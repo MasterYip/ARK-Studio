@@ -292,6 +292,13 @@ func (m *Manager) publicLocked(s *Session, detail bool) *pyjson.Object {
 	payload.Set("model_account", or(meta.Value("model_account"), "")).
 		Set("model_account_label", or(meta.Value("model_account_label"), "")).
 		Set("quota_exhausted", quotaExhaustedLocked(meta, status))
+	// Account switching (account_switch.go), only once it happened.
+	if v := meta.Value("account_switch_mode"); v != nil {
+		payload.Set("account_switch_mode", v)
+	}
+	if v := meta.Value("account_switches"); v != nil {
+		payload.Set("account_switches", v)
+	}
 	if m := meta.Value("fork_method"); m != nil {
 		payload.Set("fork_method", m)
 	}
@@ -304,6 +311,10 @@ func (m *Manager) publicLocked(s *Session, detail bool) *pyjson.Object {
 			Set("turn_state", or(meta.Value("turn_state"), ""))
 		if _, ok := meta.Value("codex_app").(*pyjson.Object); ok {
 			// A Codex app server: a message during a turn joins it (codex_app.go).
+			payload.Value("capabilities").(*pyjson.Object).Set("live_steer", true)
+		}
+		if _, ok := meta.Value("antigravity_acp").(*pyjson.Object); ok {
+			// An Antigravity ACP server: a message during a turn steers it (antigravity_acp.go).
 			payload.Value("capabilities").(*pyjson.Object).Set("live_steer", true)
 		}
 	}

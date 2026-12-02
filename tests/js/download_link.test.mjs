@@ -326,12 +326,12 @@ test("the known download buttons use the helper or a plain <a download> the app 
     "views/settings.js": /download: exportFileName\(project\.name, "project"\)/, // Settings > Data > Export project (<a download>)
     "app.js": /saveDownload\(exportUrl\(format/, // Export JSON / Markdown / CSV / SVG
     "export-menu.js": /saveDownload\(bundleExportUrl\(/, // Export as Markdown bundle
-    "session-library.js": /saveDownload\(sessionContextApi\.rawUrl/, // transcript Download JSONL (menu)
     "dom.js": /return saveDownload\(blob/, // task log, prompt library export
   };
   for (const [file, re] of Object.entries(viaHelper)) assert.match(read(file), re, file);
+  const historyDownloads = read("session-library.js").match(/saveDownload\(sessionContextApi\.rawUrl\(item\.id\), \{ filename: `\$\{item\.id\}\.jsonl` \}\)/g);
+  assert.equal(historyDownloads?.length, 2, "the transcript action and the history row menu both save the named JSONL");
   const anchors = {
-    "session-library.js": 1, // Download JSONL (card)
     "session-workspace.js": 3, // artifact / image / file Download
     "views/editor.js": 2, // editor Download (toolbar, binary view)
   };

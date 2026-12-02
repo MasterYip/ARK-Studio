@@ -352,3 +352,20 @@ func (s *Store) graphNodes(ctx context.Context, limit int64) (*pyjson.Object, er
 	})
 	return out, err
 }
+
+// MediaInfo is an attachment (mediaDict) with the uid and title of the unit
+// it belongs to ("unit", "unit_title"), for links to it (GET /api/media/{id}).
+func (s *Store) MediaInfo(ctx context.Context, id int64) (*pyjson.Object, bool, error) {
+	var out *pyjson.Object
+	err := s.read(ctx, func(q sqlitedb.Querier) error {
+		row, ok, err := sqlitedb.QueryOne(ctx, q,
+			"SELECT m.*, u.uid AS unit_uid, u.title AS unit_title FROM unit_media m "+
+				"JOIN units u ON u.id=m.unit_id WHERE m.id=?", id)
+		if err != nil || !ok {
+			return err
+		}
+		out = mediaDict(row).Set("unit", row.Get("unit_uid")).Set("unit_title", row.Get("unit_title"))
+		return nil
+	})
+	return out, out != nil, err
+}

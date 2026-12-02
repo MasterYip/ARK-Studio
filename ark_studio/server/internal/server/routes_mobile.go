@@ -810,6 +810,11 @@ func (c *reqCtx) guardMobile() error {
 		if ms, err = c.app.Mobile.Authenticate(token, summaryID, c.r.Method, path); err != nil {
 			return mobileErr(err)
 		}
+		// A project change in another window must never retarget stale edits.
+		// GET session remains available to let the client reconcile its state.
+		if expected := c.r.Header.Get("X-ARK-Expected-Project"); expected != "" && expected != ms.ProjectID {
+			return apiErr(409, "The phone changed projects. Reopen this workspace.", "MOBILE_PROJECT_CHANGED")
+		}
 		c.mobileSession = ms
 		user := ms.User
 		if user == "" && session != nil {
@@ -915,6 +920,13 @@ func (c *reqCtx) mobileGet(path string) (bool, error) {
 		// The person's devices on every project (a pairing is the user's).
 		c.ok(pyjson.NewObject("pairs", c.userDevices(), "scope", "user"))
 		return true, nil
+	case "/api/mobile/session/resources":
+		if c.mobileSession == nil {
+			return true, apiErr(401, "A mobile session is required.", "MOBILE_TOKEN_REQUIRED")
+		}
+		// Graph requires read access to the bound project and applies per-device
+		// visibility and path redaction for the actor.
+		return true, c.resourcesHandlers().Graph(c)
 	case "/api/mobile/session/projects":
 		out, err := c.mobileProjects()
 		if err == nil {
@@ -1131,6 +1143,21 @@ func (c *reqCtx) mobileProjects() (*pyjson.Object, error) {
 		"permission", s.Permission, "source", source, "user", user, "scope", "user"), nil
 }
 
+// mobileCanCreateProject applies account-level creation rights to a phone
+// signed in with that account. A paired or read-only device retains its scope.
+func (c *reqCtx) mobileCanCreateProject() bool {
+	s := c.mobileSession
+	if s == nil || s.Permission != "full" || s.User == "" || c.app.Auth() == nil {
+		return false
+	}
+	pairing := c.app.Mobile.PairingFor(s)
+	if pairing == nil || pairing.Source != "password" {
+		return false
+	}
+	role, _, err := c.app.Org.RoleFor(c.ctx, s.User)
+	return err == nil && (role == "owner" || role == "admin" || role == "member")
+}
+
 // mobilePost handles the POST /api/mobile/* routes of do_POST.
 func (c *reqCtx) mobilePost(path string, body *pyjson.Object) (bool, error) {
 	switch {
@@ -1161,6 +1188,41 @@ func (c *reqCtx) mobilePost(path string, body *pyjson.Object) (bool, error) {
 		return true, nil
 	case path == "/api/mobile/login":
 		return true, c.mobileLogin(body)
+	case path == "/api/mobile/session/invite":
+		s := c.mobileSession
+		if s == nil || s.User == "" || c.app.Auth() == nil || s.Permission != "full" {
+			return true, apiErr(403, "Accept invitations with a signed-in account.", "MOBILE_SCOPE")
+		}
+		pair := c.app.Mobile.PairingFor(s)
+		if pair == nil || pair.Source != "password" {
+			return true, apiErr(403, "Sign in with your account to join a project.", "MOBILE_SCOPE")
+		}
+		ip := c.clientIP()
+		if c.app.invites.over("bad:"+ip, inviteBadLimit, inviteBadWindow) {
+			return true, inviteRateLimited()
+		}
+		res, err := c.app.Org.AcceptInvite(c.ctx, pytext.Strip(strOrEmpty(body.Value("token"))), s.User)
+		if err != nil {
+			if oe, ok := err.(*org.Error); ok && strings.HasPrefix(oe.Code, "INVITE_") {
+				c.app.invites.add("bad:"+ip, inviteBadWindow)
+			}
+			return true, orgErr(err)
+		}
+		c.recordInviteActivity(res.Activity...)
+		c.ok(res.Object())
+		return true, nil
+	case path == "/api/mobile/session/projects":
+		if !c.mobileCanCreateProject() {
+			return true, apiErr(403, "Project creation requires an authorized account sign-in.", "MOBILE_SCOPE")
+		}
+		// Let the usual switch endpoint move the phone only after creation succeeds.
+		// Use server-managed storage. No host filesystem path is accepted here.
+		p, err := c.createProjectRecord(pyjson.NewObject("name", body.Value("name"),
+			"description", body.Value("description"), "template", body.Value("template")))
+		if err == nil {
+			c.ok(pyjson.NewObject("project", pyjson.NewObject("id", p.ID(), "name", body.Value("name"))))
+		}
+		return true, err
 	case path == "/api/mobile/session/project":
 		out, err := c.mobileSwitchProject(body)
 		if err == nil {

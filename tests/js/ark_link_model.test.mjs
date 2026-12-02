@@ -1,7 +1,7 @@
 // Run: node --experimental-vm-modules --test tests/js/ark_link_model.test.mjs
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { arkHosts, classifyArkLink, isArkUrl, mediaKindOf, mediaOpenMode, parseUnitHref } from "../../ark_studio/web/js/ark-link-model.js";
+import { arkHosts, classifyArkLink, isArkUrl, parseUnitHref } from "../../ark_studio/web/js/ark-link-model.js";
 import { resolveRichUrl } from "../../ark_studio/web/js/rich-model.js";
 
 const PAGE = "https://ark.example.test/?view=research#/research";
@@ -26,14 +26,15 @@ test("known server addresses", () => {
   assert.ok(known.has("ark.example.test:443"));
   assert.ok(isArkUrl(new URL("https://alt.example.test:8443/x"), known));
   assert.ok(!isArkUrl(new URL("https://alt.example.test/x"), known), "other port of a host:port entry");
-  assert.ok(isArkUrl(new URL("http://lan.example.test:9000/"), known), "bare host: any port");
+  assert.ok(isArkUrl(new URL("https://lan.example.test/"), known));
+  assert.ok(!isArkUrl(new URL("http://lan.example.test:9000/"), known));
   assert.ok(!isArkUrl(new URL("https://github.com/x"), known));
   assert.ok(!isArkUrl(new URL("mailto:a@b.c"), known));
 });
 
 test("units: app links, API and agent API variants", () => {
   assert.deepEqual(at("?unit=F-0021#behavioral-acceptance"),
-    { kind: "unit", ref: "F-0021", anchor: "behavioral-acceptance", href: "https://ark.example.test/?unit=F-0021#behavioral-acceptance" });
+    { kind: "unit", ref: "F-0021", anchor: "behavioral-acceptance", project: "", href: "https://ark.example.test/?unit=F-0021#behavioral-acceptance" });
   const alt = at("https://alt.example.test:8443/?unit=T-0204");
   assert.equal(alt.kind, "unit");
   assert.equal(alt.href, "https://ark.example.test/?unit=T-0204", "alternate address becomes the page's origin");
@@ -47,7 +48,6 @@ test("media, workspace files and other API URLs", () => {
   assert.equal(at("https://alt.example.test:8443/api/agent/v1/media/1097/raw").mediaId, 1097);
   assert.equal(at("/api/media/12/raw?mobile_token=x").mediaId, 12);
   assert.deepEqual([at("/api/workspace/raw?path=docs%2Fa.md").kind, at("/api/workspace/raw?path=docs%2Fa.md").path], ["workspace", "docs/a.md"]);
-  assert.equal(at("/api/workspace/raw?path=a.zip&download=1").kind, "api", "explicit downloads stay downloads");
   assert.equal(at("http://127.0.0.1:8765/api/agent/v1/units?type=task").kind, "api");
 });
 
@@ -77,15 +77,61 @@ test("external links stay external", () => {
   assert.equal(at(""), null);
 });
 
-test("how attachments are shown", () => {
-  assert.equal(mediaOpenMode("image/png"), "lightbox");
-  assert.equal(mediaOpenMode("video/mp4"), "lightbox");
-  assert.equal(mediaOpenMode("application/pdf"), "lightbox");
-  assert.equal(mediaOpenMode("text/markdown; charset=utf-8"), "editor");
-  assert.equal(mediaOpenMode("application/json"), "editor");
-  assert.equal(mediaOpenMode("application/zip"), "download");
-  assert.equal(mediaOpenMode("application/vnd.android.package-archive"), "download");
-  assert.equal(mediaKindOf("video/webm"), "video");
-  assert.equal(mediaKindOf("application/pdf"), "pdf");
-  assert.equal(mediaKindOf("application/zip"), "file");
+test("attachments: unit media, project media, project of the link, downloads", () => {
+  assert.deepEqual(at("/api/media/12"), { kind: "media", mediaId: 12, project: "", href: "https://ark.example.test/api/media/12" });
+  assert.equal(at("/api/agent/v1/media/7/raw?project=prj_ab12").project, "prj_ab12");
+  assert.equal(at("/api/media/7/raw?ark_project=prj_cd34").project, "prj_cd34");
+  assert.deepEqual([at("/api/media/project/4/raw").kind, at("/api/media/project/4/raw").mediaId], ["project-media", 4]);
+  assert.equal(at("https://alt.example.test:8443/api/agent/v1/media/project/9/raw").mediaId, 9);
+  assert.equal(at("/api/media/7/raw?download=1").kind, "download", "explicit downloads stay downloads");
+  assert.equal(at("/api/workspace/raw?path=a.zip&download=1").kind, "download");
+  assert.equal(at("/api/media/7/raw?download=0").kind, "media");
+  assert.equal(at("/api/media/project/4/raw?ark_project=prj_bb").project, "prj_bb");
+  const rich = resolveRichUrl("media:31");
+  assert.equal(at(rich.href).mediaId, 31, "media:N resolves to a link the app opens");
+});
+
+test("sessions and conversations", () => {
+  const id = "s_20261201130437f40880";
+  assert.deepEqual(resolveRichUrl(`session:${id}`), { kind: "session", id, href: `?session=${id}` });
+  assert.equal(resolveRichUrl(id).kind, "session", "a bare session id");
+  assert.equal(resolveRichUrl("s_notes.md").kind, "workspace", "other s_ names stay files");
+  assert.deepEqual([at(`?session=${id}`).kind, at(`?session=${id}`).id], ["session", id]);
+  assert.equal(at(`https://alt.example.test:8443/?view=sessions&session=${id}`).id, id);
+  assert.equal(at(`/api/agent-sessions/${id}`).id, id);
+  assert.equal(at(`?session=${id}&project=prj_bb`).project, "prj_bb");
+  assert.equal(at(`/api/agent-sessions/${id}/transcript`).id, id);
+  assert.equal(at(`/api/agent/v1/sessions/${id}`).id, id);
+  assert.equal(at("/api/agent-sessions/presets").kind, "api");
+  const shared = at("?project=prj_bb&session_context=ark-ses-abc123#/execute/sessions");
+  assert.equal(shared.kind, "session-context");
+  assert.equal(shared.id, "ark-ses-abc123");
+  assert.equal(shared.project, "prj_bb");
+  assert.equal(at("/api/session-contexts/ark-ses-abc123/transcript").kind, "session-context");
+  assert.equal(at("/api/agent/v1/sessions/ark-ses-abc123").kind, "session-context");
+  assert.equal(at("/api/agent-sessions").kind, "api", "the list is not a session");
+  assert.deepEqual([at("?conversation=codex%3Ahost1").kind, at("?conversation=codex%3Ahost1").target], ["conversation", "codex:host1"]);
+  assert.equal(at("/api/agent-conversations/thread?target=claude%3Ahost2").target, "claude:host2");
+});
+
+test("only this server's addresses open in the app", () => {
+  // The page origin and the listed addresses...
+  assert.equal(at("https://ark.example.test/?unit=T-1").kind, "unit");
+  assert.equal(at("https://ark.example.test:443/?unit=T-1").kind, "unit", "explicit default port");
+  assert.equal(at("http://127.0.0.1:8765/?unit=T-1").kind, "unit");
+  assert.equal(at("http://lan.example.test:7000/api/media/3/raw"), null, "bare alias with an unlisted port");
+  // ...look-alikes do not.
+  assert.equal(at("https://alt.example.test/?unit=T-1"), null, "listed host, other port");
+  assert.equal(at("https://alt.example.test:9443/?unit=T-1"), null, "listed host, other port");
+  assert.equal(at("http://ark.example.test/?unit=T-1"), null, "page host over http (port 80)");
+  assert.equal(at("https://ark.example.test:8443/?unit=T-1"), null, "page host, other port");
+  assert.equal(at("https://docs.ark.example.test/?unit=T-1"), null, "subdomain");
+  assert.equal(at("https://example.test/?unit=T-1"), null, "parent domain");
+  assert.equal(at("https://ark.example.test.evil.test/api/media/1/raw"), null, "suffix trick");
+  assert.equal(at("https://ark.example.test@evil.test/?unit=T-1"), null, "userinfo trick");
+  assert.equal(at("http://127.0.0.1:8766/?unit=T-1"), null, "loopback, other port");
+  assert.equal(at("http://localhost:8765/?unit=T-1"), null, "unlisted name for a listed address");
+  assert.equal(at("https://sub.lan.example.test/"), null, "subdomain of a bare host entry");
+  assert.equal(at("https://example.org/docs"), null);
+  assert.equal(at("//evil.test/?unit=T-1"), null, "protocol-relative to another host");
 });

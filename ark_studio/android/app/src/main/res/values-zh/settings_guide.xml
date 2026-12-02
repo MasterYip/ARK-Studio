@@ -1,0 +1,22 @@
+<resources>
+    <string name="guide_tour_title">新手交互引导</string>
+    <string name="guide_settings_overview_guide_hint">重新开始或继续交互式导览</string>
+    <string name="guide_tour_loop_settings_hint">用五步走一遍核心循环：收集、计划、证据、执行、验收。学习进度跟随你的账号。</string>
+    <string name="guide_tour_restart">重新开始</string>
+    <string name="guide_tour_resume">继续学习</string>
+    <string name="guide_tour_pause">暂停引导</string>
+    <string name="guide_tour_back">上一步</string>
+    <string name="guide_tour_next">下一步</string>
+    <string name="guide_tour_finish">完成</string>
+    <string name="guide_tour_progress">第 %1$d / %2$d 步</string>
+    <string name="guide_tour_loop_capture_title">1 收集：你的问题和你的智能体</string>
+    <string name="guide_tour_loop_capture_body">用“记录想法”写下你在研究什么。再把 prompt 复制给你的编码智能体（Claude Code、Codex 等）：它会读取项目、完成工作，并把过程记录在这里。卡片会显示智能体是否已连接。</string>
+    <string name="guide_tour_loop_plan_title">2 计划：从想法到计划</string>
+    <string name="guide_tour_loop_plan_body">研究页存放你的想法和专题。让智能体把一个想法拆成问题、论断和任务，你在这里调整和排序。</string>
+    <string name="guide_tour_loop_evidence_title">3 证据：看清整条论证</string>
+    <string name="guide_tour_loop_evidence_body">地图显示所有节点和关系。顺着论断找到支持或反驳它的证据；还没有证据的论断，就是下一步要验证的。</string>
+    <string name="guide_tour_loop_execute_title">4 执行：智能体处理任务</string>
+    <string name="guide_tour_loop_execute_body">智能体工作时，任务会在看板上移动。打开任务查看进展。想调整智能体的方向，就在任务上留一条批注：智能体继续工作前会先读未解决的批注。</string>
+    <string name="guide_tour_loop_review_title">5 审阅与验收</string>
+    <string name="guide_tour_loop_review_body">完成的工作和待定的决定会出现在“待你处理”。接受会关闭条目，退回会附上你的理由，批注只提问、不改变状态。接受第一个结果，就走完了一次循环。</string>
+</resources>

@@ -44,7 +44,7 @@ export function filterItems(items, { source = "", project = "", query = "" } = {
 
 /** Open items that can be accepted as proposed (a project is known). */
 export function acceptable(items) {
-  return (items || []).filter((item) => isOpen(item) && (item.proposal?.project || item.project));
+  return (items || []).filter((item) => isOpen(item) && !item.proposal?.unrelated && (item.proposal?.project || item.project));
 }
 
 /** The values the accept form starts from: the proposal, else the item. */
@@ -84,7 +84,7 @@ export function confidencePercent(value) {
 }
 
 /** The auto-apply threshold slider: 40% to 100% in steps of 5. */
-export const THRESHOLD = { min: 40, max: 100, step: 5, default: 85 };
+export const THRESHOLD = { min: 40, max: 100, step: 5, default: 80 };
 
 /** A threshold (0–1 or a percent) as a slider percent. */
 export function thresholdPercent(value) {
@@ -102,10 +102,10 @@ export function thresholdPercent(value) {
 export function autoOutcome(proposal, prefs) {
   if (!proposal) return "";
   if (proposal.by === "heuristic") return "rule";
-  if (proposal.issue || proposal.new_line) return "manual";
+  if (proposal.issue || proposal.new_line || proposal.session === "new" || proposal.unrelated) return "manual";
   if (!prefs?.auto_apply) return "off";
-  const pct = confidencePercent(proposal.confidence);
-  return pct !== null && pct >= thresholdPercent(prefs.threshold) ? "auto" : "below";
+  const threshold = Number(prefs.threshold) || THRESHOLD.default / 100;
+  return Number(proposal.confidence) >= threshold ? "auto" : "below";
 }
 
 /** The sessions of one project, running ones first, then by last activity. */

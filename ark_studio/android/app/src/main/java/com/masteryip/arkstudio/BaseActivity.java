@@ -41,19 +41,26 @@ public abstract class BaseActivity extends AppCompatActivity {
     private LinearLayout titles;
     private HorizontalScrollView workspaceTabs;
     private MobileWorkspaceBar.Workspace workspace;
+    private boolean workspaceFrame;
     protected MobileWorkspaceBar workspaceBar;
     private ImageView projectButton;
-    private TextView accountButton;
+    private UserAvatar accountButton;
     protected TextView subtitleView;
     protected LinearLayout actions;
     protected SwipeRefreshLayout refresher;
     protected ScrollView scroll;
     protected LinearLayout content;
     protected FrameLayout stage;
+    private int createdNightPref;
+    private int createdNightMask;
+    private boolean themeRecreating;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        ThemeGuard.applySavedNightMode(this);
         super.onCreate(savedInstanceState);
+        createdNightPref = ThemeGuard.savedNightMode(this);
+        createdNightMask = ThemeGuard.currentNightMask(this);
         session = Accounts.active(this);
         if (session == null) {
             if (needsSession()) toServers(null);
@@ -62,17 +69,71 @@ public abstract class BaseActivity extends AppCompatActivity {
         api = Accounts.client(session);
     }
 
+    /** Restores this Activity's night mask immediately if Chromium WebView mutated Resources. */
+    void restoreCreatedThemeAfterWebView() {
+        if (ThemeGuard.shouldRestoreResources(createdNightMask, ThemeGuard.currentNightMask(this))) {
+            ThemeGuard.restoreNightMask(this, createdNightMask);
+        }
+    }
+
+    /**
+     * Ensures {@link #getResources()} matches the theme {@link #buildFrame} used.
+     *
+     * @return {@code false} if this Activity is being recreated for a genuine theme change.
+     */
+    protected boolean ensureThemeConsistent() {
+        if (themeRecreating || isFinishing()) return false;
+        int currentPref = ThemeGuard.savedNightMode(this);
+        int expectedMask = ThemeGuard.expectedNightMask(currentPref, ThemeGuard.systemNightMask(this));
+        if (ThemeGuard.shouldRecreate(createdNightPref, currentPref, createdNightMask, expectedMask)) {
+            themeRecreating = true;
+            ThemeGuard.applySavedNightMode(this);
+            recreate();
+            overridePendingTransition(0, 0);
+            return false;
+        }
+        restoreCreatedThemeAfterWebView();
+        return true;
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        ensureThemeConsistent();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        ensureThemeConsistent();
+    }
+
+    @Override
+    public void onConfigurationChanged(android.content.res.Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        ensureThemeConsistent();
+    }
+
+    @Override
+    protected void onPostResume() {
+        super.onPostResume();
+        if (root != null && session != null && getIntent().hasExtra(NativeGuide.STEP)) {
+            NativeGuide.show(this, getIntent().getIntExtra(NativeGuide.STEP, 0));
+        }
+    }
+
     /** Screens that work without a signed-in server (settings) return {@code false}. */
     protected boolean needsSession() {
         return true;
     }
 
     protected boolean ready() {
-        return (session != null || !needsSession()) && !isFinishing();
+        return !themeRecreating && (session != null || !needsSession()) && !isFinishing();
     }
 
     protected void buildWorkspaceFrame(CharSequence title, MobileWorkspaceBar.Workspace current) {
         workspace = current;
+        workspaceFrame = true;
         buildFrame(title, false);
     }
 
@@ -82,21 +143,26 @@ public abstract class BaseActivity extends AppCompatActivity {
         root.setBackgroundColor(Ui.bg(this));
         topBar = Ui.row(this);
         topBar.setBackgroundColor(Ui.color(this, R.color.ark_bar));
-        topBar.setPadding(Ui.dp(this, back || workspace != null ? 4 : 8), Ui.dp(this, 3), Ui.dp(this, 6), Ui.dp(this, 3));
-        topBar.setMinimumHeight(Ui.dp(this, 54));
+        topBar.setPadding(Ui.dp(this, back || workspaceFrame ? 4 : 8), Ui.dp(this, 2), Ui.dp(this, 6), Ui.dp(this, 2));
+        topBar.setMinimumHeight(Ui.dp(this, 48));
         if (back) {
-            TextView up = Ui.label(this, "‹", 30, Ui.text(this), false);
-            up.setGravity(Gravity.CENTER);
+            ImageView up = new ImageView(this);
+            up.setImageResource(R.drawable.ic_web_back);
+            up.setColorFilter(Ui.text(this));
+            up.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+            int pad = Ui.dp(this, 10);
+            up.setPadding(pad, pad, pad, pad);
             up.setContentDescription(getString(R.string.back));
+            up.setTooltipText(getString(R.string.back));
             Ui.clickable(up, v -> finish());
-            topBar.addView(up, Ui.lp(Ui.dp(this, 44), Ui.dp(this, 44)));
+            topBar.addView(up, Ui.lp(Ui.dp(this, 42), Ui.dp(this, 42)));
         }
-        if (workspace != null) {
+        if (workspaceFrame) {
             projectButton = new ImageView(this);
             projectButton.setImageResource(R.drawable.ic_ark_prism);
             int inset = Ui.dp(this, 7);
             projectButton.setPadding(inset, inset, inset, inset);
-            Ui.clickable(projectButton, v -> openProjectSwitcher());
+            Ui.clickable(projectButton, v -> WorkspaceMenu.show(this));
             topBar.addView(projectButton, Ui.lp(Ui.dp(this, 42), Ui.dp(this, 42)));
         }
         titles = Ui.column(this);
@@ -106,9 +172,12 @@ public abstract class BaseActivity extends AppCompatActivity {
         titles.addView(titleView);
         titles.addView(subtitleView);
         topBar.addView(titles, Ui.lp(0, Ui.WRAP, 1));
-        if (workspace != null) {
+        if (workspaceFrame) Ui.clickable(titles, v -> openProjectSwitcher());
+        if (workspaceFrame) {
             workspaceTabs = new HorizontalScrollView(this);
             workspaceTabs.setHorizontalScrollBarEnabled(false);
+            workspaceTabs.setHorizontalFadingEdgeEnabled(true);
+            workspaceTabs.setFadingEdgeLength(Ui.dp(this, 18));
             workspaceTabs.setVisibility(View.GONE);
             topBar.addView(workspaceTabs, Ui.lp(0, Ui.WRAP, 1));
         }
@@ -121,7 +190,7 @@ public abstract class BaseActivity extends AppCompatActivity {
         refresher = new SwipeRefreshLayout(this);
         refresher.setColorSchemeColors(Ui.accent(this));
         refresher.setProgressBackgroundColorSchemeColor(Ui.cardColor(this));
-        refresher.setOnRefreshListener(this::reload);
+        refresher.setOnRefreshListener(this::refreshNow);
         scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         content = Ui.column(this);
@@ -130,7 +199,7 @@ public abstract class BaseActivity extends AppCompatActivity {
         refresher.addView(scroll);
         stage.addView(refresher, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
         root.addView(stage, Ui.lp(Ui.MATCH, 0, 1));
-        if (workspace == null) {
+        if (!workspaceFrame) {
             setContentView(root);
             return;
         }
@@ -146,38 +215,36 @@ public abstract class BaseActivity extends AppCompatActivity {
             return insets;
         });
         setContentView(outer);
-        addIconAction(R.drawable.ic_web_refresh, getString(R.string.refresh), v -> reload());
+        addIconAction(R.drawable.ic_web_refresh, getString(R.string.refresh), v -> refreshNow());
         addIconAction(R.drawable.ic_web_inbox, getString(R.string.status_inbox), v -> showInbox());
-        addIconAction(R.drawable.ic_web_overview, getString(R.string.shell_my_board), v -> openWeb("#/myboard"));
-        accountButton = Ui.label(this, "", 11, android.graphics.Color.WHITE, true);
-        accountButton.setGravity(Gravity.CENTER);
+        addIconAction(R.drawable.ic_web_overview, getString(R.string.shell_my_board), v -> WorkspaceMenu.open(this, "#/myboard"));
+        accountButton = new UserAvatar(this, MainActivity.displayUser(session), 24);
         FrameLayout accountAction = new FrameLayout(this);
         accountAction.setContentDescription(getString(R.string.account));
-        accountAction.addView(accountButton, new FrameLayout.LayoutParams(Ui.dp(this, 26), Ui.dp(this, 26),
+        accountAction.addView(accountButton, new FrameLayout.LayoutParams(Ui.dp(this, 24), Ui.dp(this, 24),
                 Gravity.CENTER));
         Ui.clickable(accountAction, v -> showAccountMenu());
-        actions.addView(accountAction, Ui.lp(Ui.dp(this, 42), Ui.dp(this, 42)));
+        actions.addView(accountAction, Ui.lp(Ui.dp(this, 32), Ui.dp(this, 44)));
         updateAccountHeader();
+    }
+
+    void applyProfileAvatar(org.json.JSONObject profile) {
+        if (accountButton != null && session != null && profile != null)
+            accountButton.bind(MainActivity.displayUser(session), profile);
     }
 
     protected void updateAccountHeader() {
         if (accountButton == null || session == null) return;
-        String user = MainActivity.displayUser(session);
-        String[] words = user.split("[\\s._@+\\-]+");
-        String initials;
-        if (words.length > 1 && !words[0].isEmpty()) {
-            initials = new String(Character.toChars(words[0].codePointAt(0)))
-                    + new String(Character.toChars(words[1].codePointAt(0)));
-        } else {
-            int length = user.codePointCount(0, user.length());
-            int count = user.matches(".*[㐀-鿿].*") ? 1 : 2;
-            initials = user.substring(0, user.offsetByCodePoints(0, Math.min(length, count)));
-        }
-        accountButton.setText(initials.toUpperCase(java.util.Locale.ROOT));
-        int hue = user.toLowerCase(java.util.Locale.ROOT).codePoints().reduce(0, (n, ch) -> (31 * n + ch) % 360);
-        int fill = androidx.core.graphics.ColorUtils.HSLToColor(new float[]{hue, .55f, .45f});
-        accountButton.setBackground(Ui.rounded(fill, 0, this, 16));
-        projectButton.setContentDescription(getString(R.string.shell_projects) + " · " + session.projectName);
+        final UserAvatar display = accountButton;
+        final com.masteryip.arkstudio.data.AccountSession account = session;
+        com.masteryip.arkstudio.ui.Async.run(this, () -> api.get("/api/me"), response -> {
+            if (display == accountButton && session == account)
+                display.bind(MainActivity.displayUser(account),response.optJSONObject("profile"));
+        }, error -> { /* Initials remain available on an offline header. */ });
+        projectButton.setContentDescription(getString(R.string.main_menu));
+        titles.setContentDescription(getString(R.string.shell_projects) + " · " + session.projectName);
+        subtitleView.setText(session.projectName + " ▾");
+        subtitleView.setVisibility(getResources().getConfiguration().screenWidthDp <= 760 ? View.GONE : View.VISIBLE);
     }
 
     protected String workspaceWebRoute() {
@@ -188,43 +255,77 @@ public abstract class BaseActivity extends AppCompatActivity {
 
     private void showAccountMenu() {
         String[] labels = {getString(R.string.web_settings), getString(R.string.web_short)};
-        new androidx.appcompat.app.AlertDialog.Builder(this).setTitle(MainActivity.displayUser(session))
+        new ArkDialogs.Compat(this).setTitle(MainActivity.displayUser(session))
                 .setItems(labels, (dialog, which) -> {
                     if (which == 1) openWeb(workspaceWebRoute());
-                    else if (this instanceof ShellActivity) ((ShellActivity) this).select(ShellActivity.TAB_MORE);
-                    else startActivity(ShellActivity.intent(this, ShellActivity.TAB_MORE));
+                    else WorkspaceMenu.open(this, WebRoutes.SETTINGS);
                 }).show();
     }
 
     protected void openProjectSwitcher() {
-        startActivity(ShellActivity.projectSwitcher(this));
+        openProjects(false);
     }
 
-    private void showInbox() {
-        call(() -> api.get("/api/inbox"), data -> {
-            org.json.JSONArray items = data.optJSONArray("items");
-            androidx.appcompat.app.AlertDialog.Builder dialog = new androidx.appcompat.app.AlertDialog.Builder(this)
-                    .setTitle(R.string.status_inbox).setNegativeButton(android.R.string.cancel, null);
-            if (items == null || items.length() == 0) {
-                dialog.setMessage(R.string.shell_empty_inbox);
-            } else {
-                String[] labels = new String[items.length()];
-                for (int i = 0; i < labels.length; i++) {
-                    org.json.JSONObject item = items.optJSONObject(i);
-                    labels[i] = item == null ? "" : item.optString("title");
-                }
-                dialog.setItems(labels, (ignored, index) -> {
-                    org.json.JSONObject item = items.optJSONObject(index);
-                    if (item != null) new androidx.appcompat.app.AlertDialog.Builder(this).setTitle(labels[index])
-                            .setMessage(item.optString("body")).setPositiveButton(android.R.string.ok, null).show();
-                });
-            }
-            dialog.show();
-        });
+    void openProjects(boolean manage) {
+        new ProjectPicker(this, project -> {
+            if (session.projectId.equals(project.optString("id"))) return;
+            leaveWorkspace(() -> HomePage.switchProject(this, project, updated -> {
+                startActivity(ShellActivity.intent(this, ShellActivity.TAB_HOME)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
+                finish();
+            }));
+        }).show(manage);
+    }
+
+    @Override
+    public void startActivity(Intent intent, Bundle options) {
+        boolean suppressTransition = workspaceFrame && intent != null && intent.getComponent() != null
+                && getPackageName().equals(intent.getComponent().getPackageName());
+        if (suppressTransition) {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION);
+        }
+        super.startActivity(intent, options);
+        if (suppressTransition) overridePendingTransition(0, 0);
+    }
+
+    @Override
+    public void finish() {
+        super.finish();
+        if (workspaceFrame) overridePendingTransition(0, 0);
+    }
+
+    /** A secondary page can expose the primary destination even while its tab is highlighted. */
+    boolean reopenActiveWorkspace() {
+        return false;
+    }
+
+    /** Called before workspace navigation that may clear the current back stack. */
+    void leaveWorkspace(Runnable navigate) {
+        navigate.run();
+    }
+
+    void openProjectDestination(String id, String projectName, Intent destination) {
+        if (session.projectId.equals(id)) { startActivity(destination); return; }
+        new ArkDialogs.Compat(this).setTitle(R.string.switch_project).setMessage(projectName)
+                .setPositiveButton(android.R.string.ok,(d,w) -> call(() -> api.post("/api/mobile/session/project",
+                        new org.json.JSONObject().put("project_id",id).put("permission",session.permission)), data -> {
+                    session = session.withProject(id,data.optString("project",projectName),
+                            data.optString("permission",session.permission),data.optString("access"));
+                    Accounts.update(this,session);
+                    Intent home = ShellActivity.intent(this, ShellActivity.TAB_HOME)
+                            .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+                    startActivities(new Intent[]{home,destination});
+                    finish();
+                })).setNegativeButton(R.string.cancel,null).show();
+    }
+
+    void showInbox() {
+        startActivity(new Intent(this, InboxActivity.class));
     }
 
     protected void setWorkspaceTabs(int[] labels, int selected, IntConsumer onSelect) {
         workspaceTabs.removeAllViews();
+
         titles.setVisibility(labels == null ? View.VISIBLE : View.GONE);
         workspaceTabs.setVisibility(labels == null ? View.GONE : View.VISIBLE);
         if (labels == null) return;
@@ -233,10 +334,10 @@ public abstract class BaseActivity extends AppCompatActivity {
         for (int i = 0; i < labels.length; i++) {
             final int index = i;
             boolean active = selected == i;
-            TextView chip = Ui.oneLine(Ui.label(this, getString(labels[i]), 13.5f,
+            TextView chip = Ui.oneLine(Ui.label(this, getString(labels[i]), 13f,
                     active ? Ui.color(this, R.color.ark_link) : Ui.muted(this), true));
             chip.setGravity(Gravity.CENTER);
-            chip.setPadding(Ui.dp(this, 9), 0, Ui.dp(this, 9), 0);
+            chip.setPadding(Ui.dp(this, 8), 0, Ui.dp(this, 8), 0);
             chip.setBackground(Ui.rounded(active ? Ui.color(this, R.color.ark_accent_soft)
                     : android.graphics.Color.TRANSPARENT, 0, this, 18));
             chip.setSelected(active);
@@ -267,14 +368,29 @@ public abstract class BaseActivity extends AppCompatActivity {
     protected ImageView addIconAction(int icon, CharSequence description, View.OnClickListener listener) {
         ImageView view = new ImageView(this);
         view.setImageResource(icon);
-        view.setColorFilter(workspace == null ? Ui.text(this) : Ui.muted(this));
+        view.setColorFilter(!workspaceFrame ? Ui.text(this) : Ui.muted(this));
         view.setContentDescription(description);
-        int inset = Ui.dp(this, workspace == null ? 10 : 12);
-        view.setPadding(inset, inset, inset, inset);
+        int inset = Ui.dp(this, workspaceFrame ? 7 : 10);
+        int vertical = Ui.dp(this, workspaceFrame ? 13 : 10);
+        view.setPadding(inset, vertical, inset, vertical);
         Ui.clickable(view, listener);
-        int size = Ui.dp(this, workspace == null ? 44 : 42);
-        actions.addView(view, Ui.lp(size, size));
+        actions.addView(view, Ui.lp(Ui.dp(this, workspaceFrame ? 32 : 44), Ui.dp(this, 44)));
         return view;
+    }
+
+    @Override
+    public boolean onKeyShortcut(int keyCode, android.view.KeyEvent event) {
+        if (workspaceFrame && keyCode == android.view.KeyEvent.KEYCODE_K
+                && (event.isCtrlPressed() || event.isMetaPressed())) {
+            new CommandPalette(this).show();
+            return true;
+        }
+        return super.onKeyShortcut(keyCode, event);
+    }
+
+    void refreshNow() {
+        ArkClient.clearReadCache();
+        reload();
     }
 
     /** Pull-to-refresh / Retry target. */
@@ -282,10 +398,18 @@ public abstract class BaseActivity extends AppCompatActivity {
 
     protected void showLoading() {
         content.removeAllViews();
+        LinearLayout box = Ui.column(this);
+        box.setGravity(Gravity.CENTER);
+        box.setPadding(Ui.dp(this, 16), Ui.dp(this, 56), Ui.dp(this, 16), Ui.dp(this, 32));
+        android.widget.ProgressBar spinner = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleSmall);
+        spinner.setIndeterminate(true);
+        spinner.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(Ui.accent(this)));
+        int sp = Ui.dp(this, 24);
+        box.addView(spinner, Ui.margins(this, sp, sp, 0, 0, 0, 10));
         TextView loading = Ui.small(this, getString(R.string.loading));
         loading.setGravity(Gravity.CENTER);
-        loading.setPadding(0, Ui.dp(this, 48), 0, 0);
-        content.addView(loading, Ui.lp(Ui.MATCH, Ui.WRAP));
+        box.addView(loading, Ui.lp(Ui.WRAP, Ui.WRAP));
+        content.addView(box, Ui.lp(Ui.MATCH, Ui.WRAP));
     }
 
     protected void doneRefreshing() {

@@ -77,7 +77,7 @@ final class RunQuestions {
 
     private static void reply(BaseActivity a, String id, String title, Runnable refresh) {
         EditText draft = Ui.multiline(a, a.getString(R.string.composer_hint));
-        AlertDialog dialog = new AlertDialog.Builder(a).setTitle(title).setView(draft)
+        AlertDialog dialog = new ArkDialogs.Platform(a).setTitle(title).setView(draft)
                 .setNegativeButton(R.string.cancel, null).setPositiveButton(R.string.send, null).create();
         dialog.show();
         Button send = dialog.getButton(AlertDialog.BUTTON_POSITIVE);

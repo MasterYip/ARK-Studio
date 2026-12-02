@@ -23,4 +23,8 @@
     <color name="ark_link">#1D4ED8</color>
     <color name="ark_btn">#EAF0FB</color>
     <color name="ark_btn_text">#1D4ED8</color>
+    <color name="ark_modal">#FFFFFF</color>
+    <color name="ark_input">#FFFFFF</color>
+    <color name="ark_input_border">#CFD6DF</color>
+    <color name="ark_secondary_bg">#EEF1F5</color>
 </resources>

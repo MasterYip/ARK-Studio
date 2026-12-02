@@ -1,0 +1,7 @@
+<resources>
+    <string name="graph_history_for">Version history · %1$s</string>
+    <string name="graph_no_versions">No saved versions</string>
+    <string name="graph_history_unavailable">Version history is unavailable on this server</string>
+    <string name="graph_export_bundle">Save Markdown bundle</string>
+    <string name="graph_empty_selection">Select nodes from the current project to export</string>
+</resources>

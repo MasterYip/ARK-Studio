@@ -53,7 +53,7 @@ export function projectStoragePanel(ctx) {
         pathCode(view.current),
         h("span", { class: `pill ${view.usesBuiltin ? "" : "ok"}`.trim() },
           t(view.usesBuiltin ? "storage.badge_default" : "storage.badge_custom")),
-        view.freeText ? h("span", { class: `muted${view.lowSpace ? " warn-text" : ""}`, style: { fontSize: "11px" } },
+        view.freeText ? h("span", { class: `muted${view.lowSpace ? " warn-text" : ""}`, style: { fontSize: "var(--fs-xs)" } },
           t(view.lowSpace ? "storage.free_low" : "storage.free", { size: view.freeText })) : null),
       actions));
     if (view.fallback) {
@@ -64,7 +64,7 @@ export function projectStoragePanel(ctx) {
     // Change it.
     const input = h("input", { class: "input", "data-storage-input": "", spellcheck: "false",
       placeholder: examplePath(view.platform), value: view.configured || "" });
-    const result = h("div", { class: "muted", style: { fontSize: "11px", lineHeight: "1.6" }, "data-storage-check": "" });
+    const result = h("div", { class: "muted", style: { fontSize: "var(--fs-xs)", lineHeight: "1.6" }, "data-storage-check": "" });
     const save = h("button", { class: "btn primary sm", type: "button", "data-storage-save": "", disabled: true },
       t("storage.use"));
     let checked = null;
@@ -137,7 +137,7 @@ export function projectStoragePanel(ctx) {
         const row = h("div", { class: "storage-folder", "data-storage-folder": f.path },
           h("div", { class: "storage-folder-main" },
             pathCode(f.path),
-            h("div", { class: "muted", style: { fontSize: "11px" } },
+            h("div", { class: "muted", style: { fontSize: "var(--fs-xs)" } },
               [t("storage.folder_count", { n: f.projects }), ...tags,
                 ...(f.exists ? [] : [t("storage.folder_missing")])].join(" · "))),
           h("div", { class: "row tight", style: { gap: "4px" } },

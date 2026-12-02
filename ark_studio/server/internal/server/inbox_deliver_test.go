@@ -5,11 +5,14 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"arkstudio/go/internal/chat"
 	"arkstudio/go/internal/compat/pyjson"
 	"arkstudio/go/internal/org"
+	"arkstudio/go/internal/sessionnudge"
 	"arkstudio/go/internal/sessions"
+	"arkstudio/go/internal/store"
 )
 
 // inboxFakeSession starts a long-lived fake Claude Code session (the
@@ -26,8 +29,24 @@ func inboxFakeSession(t *testing.T, app *App, projectID, actor, title string) *s
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
+		// Under a loaded test run a resting fake session can take a while to
+		// leave; stop it outright if closing is slow, and never fail the
+		// test on cleanup (the assertions are already done).
 		_, _ = m.Close(s.ID)
-		waitUntil(t, "session ended", func() bool { return !m.IsActive(s) })
+		deadline := time.Now().Add(20 * time.Second)
+		for m.IsActive(s) && time.Now().Before(deadline) {
+			time.Sleep(50 * time.Millisecond)
+		}
+		if m.IsActive(s) {
+			_, _ = m.StopByUser(s.ID)
+			deadline = time.Now().Add(20 * time.Second)
+			for m.IsActive(s) && time.Now().Before(deadline) {
+				time.Sleep(50 * time.Millisecond)
+			}
+		}
+		if m.IsActive(s) {
+			t.Logf("fake session %s still active after close and stop", s.ID)
+		}
 	})
 	m.SetMeta(s, "project", pyjson.NewObject("id", projectID, "name", "Team"))
 	waitUntil(t, "first turn done", func() bool { return m.MetaValue(s, "turn_state") == "waiting" })
@@ -230,10 +249,11 @@ func TestInboxAutoApplyDelivers(t *testing.T) {
 	if strings.Contains(stdoutOf(t, app, mine.ID), "Unsure thing") {
 		t.Fatal("an item below the threshold reached the session")
 	}
-	// Automatic filing does not start sessions: an ARK message instead.
+	// Automatic filing does not start sessions, and leaves no message to
+	// all of the person's agents either.
 	before := app.Sessions.Count()
-	if dl := inboxDeliveryOf(t, app, ownerID, fresh); pyjson.Str(dl.Value("status")) != "skipped" || pyjson.Str(dl.Value("message")) != "mine" {
-		t.Fatalf("new session on auto: %s", pyjson.Dumps(dl))
+	if r, _, _ := app.Org.InboxItem(ctx, ownerID, fresh); r.Str("status") != "proposed" || r.Str("delivery_json") != "" {
+		t.Fatalf("new session filed automatically: %s", r.Str("status"))
 	}
 	if app.Sessions.Count() != before {
 		t.Fatal("automatic filing started a session")
@@ -256,7 +276,7 @@ func TestInboxAutoApplyDelivers(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := inboxProposal(t, app, ownerID, h)
-	if pyjson.Str(p.Value("by")) != "heuristic" || pyjson.Str(p.Value("session")) != mine.ID {
+	if pyjson.Str(p.Value("by")) != "heuristic" || p.Value("session") != "" {
 		t.Fatalf("heuristic proposal: %s", pyjson.Dumps(p))
 	}
 	if row, _, _ := app.Org.InboxItem(ctx, ownerID, h); row.Str("status") != "proposed" || row.Str("delivery_json") != "" {
@@ -321,5 +341,90 @@ func TestInboxAcceptStartsNewSession(t *testing.T) {
 	uid := acc.body["unit"].(map[string]any)["uid"].(string)
 	if app.Sessions.MetaValue(s, "task_ref") != uid || app.Sessions.ProjectID(s) != projectID {
 		t.Fatalf("new session task %v project %v", app.Sessions.MetaValue(s, "task_ref"), app.Sessions.ProjectID(s))
+	}
+}
+
+// Regression (2026-12-01): a filed Inbox item reached every session of the
+// person in the project ("new task … assigned to you" woke them all).  It
+// goes to the chosen session only; with none chosen to no session; another
+// session that worked on the parent is not woken by the filing, but still
+// by a person's comment on the parent.
+func TestInboxFilingReachesOnlyTheChosenSession(t *testing.T) {
+	app, projectID := inboxTestApp(t)
+	ctx := context.Background()
+	ownerID, _ := app.Org.UserIDFor(ctx, "owner")
+	owner := sessionCookie(app, "owner")
+	target := inboxFakeSession(t, app, projectID, "owner", "Target")
+	bystander := inboxFakeSession(t, app, projectID, "owner", "Bystander")
+
+	// The bystander session wrote the parent.
+	p := app.inboxOpenProject(ctx, projectID)
+	if p == nil {
+		t.Fatal("project")
+	}
+	agentCtx := store.WithActivitySession(ctx, func() (string, string) { return bystander.ID, "token" })
+	parent, err := p.Store.CreateUnit(agentCtx, pyjson.NewObject("type", "task", "title", "Parent topic"), "agent:owner", store.Who{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	parentUID := pyjson.Str(parent.Value("uid"))
+
+	n := &sessionnudge.Nudger{D: app.NudgeDeps()}
+	n.Tick(ctx) // first sight: the feed starts now
+
+	secret, _ := newInboxToken(t, app, "owner", nil)
+	push := func(title string) string {
+		return pushItem(t, app, secret, map[string]any{"title": title, "source": "infohub"}).body["id"].(string)
+	}
+	chosen, nobody := push("For the target"), push("For nobody")
+	fakeTriage(t, func(chat.ScheduledRequest) []any {
+		return []any{
+			filing(chosen, "project", projectID, "parent", parentUID, "type", "task", "session", target.ID, "confidence", 0.7),
+			filing(nobody, "project", projectID, "parent", parentUID, "type", "task", "confidence", 0.7),
+		}
+	})
+	if err := app.Org.SetInboxPrefs(ctx, ownerID, org.InboxPrefs{Threshold: 0.85}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.triageInbox(ctx, ownerID, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	accept := func(id string) string {
+		acc := gpuCall(t, app, "POST", "/api/inbox/items/"+id+"/accept", map[string]any{}, owner)
+		if acc.code != 200 {
+			t.Fatalf("accept %s: %d %s", id, acc.code, acc.raw)
+		}
+		return acc.body["unit"].(map[string]any)["uid"].(string)
+	}
+	uid1 := accept(chosen)
+	waitUntil(t, "the item in the chosen session", func() bool {
+		return strings.Contains(stdoutOf(t, app, target.ID), "echo: New from the ARK Inbox: "+uid1)
+	})
+	uid2 := accept(nobody)
+	if dl := inboxDeliveryOf(t, app, ownerID, nobody); pyjson.Str(dl.Value("mode")) != "none" || dl.Has("message") {
+		t.Fatalf("no session chosen: %s", pyjson.Dumps(dl))
+	}
+	waitUntil(t, "rest", func() bool {
+		return app.Sessions.MetaValue(target, "turn_state") == "waiting" && app.Sessions.MetaValue(bystander, "turn_state") == "waiting"
+	})
+	if got := n.Tick(ctx); len(got) != 0 {
+		t.Fatalf("the filing woke sessions: %v", got)
+	}
+	for _, uid := range []string{uid1, uid2} {
+		if strings.Contains(stdoutOf(t, app, bystander.ID), uid) {
+			t.Fatalf("%s reached the bystander session", uid)
+		}
+	}
+	if strings.Contains(stdoutOf(t, app, target.ID), uid2) {
+		t.Fatal("the item without a session reached a session")
+	}
+
+	// A person's comment on the parent still wakes the session that wrote it.
+	h := mergeHeaders(owner, map[string]string{"X-ARK-Project": projectID})
+	if r := gpuCall(t, app, "POST", "/api/units/"+parentUID+"/comments", map[string]any{"body": "please look again"}, h); r.code != 200 {
+		t.Fatalf("comment: %d %s", r.code, r.raw)
+	}
+	if got := n.Tick(ctx); len(got) != 1 || got[0] != bystander.ID {
+		t.Fatalf("the parent's writer not woken by a comment: %v", got)
 	}
 }

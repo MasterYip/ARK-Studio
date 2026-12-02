@@ -38,4 +38,5 @@
     <string name="update_channel_desc">应用有新版本可用</string>
     <string name="update_notify_title">有可用更新</string>
     <string name="update_notify_text">新版本 %1$s 可以安装。</string>
+    <string name="update_preview_channel">安装同一 ARK 工程提供的新测试 APK 即可更新测试版。</string>
 </resources>

@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -239,6 +240,58 @@ func (s *Store) RawPath(id string) (string, error) {
 		}
 	}
 	return path, nil
+}
+
+// OpenHistory pins a stored upload through the handoff. Replacement writes
+// truncate in place, so a file descriptor alone cannot freeze older bytes.
+func (s *Store) OpenHistory(id, user string, admin bool) (io.Reader, func(), error) {
+	id, err := CheckID(id)
+	if err != nil {
+		return nil, nil, err
+	}
+	l := s.lock(id)
+	l.Lock()
+	success := false
+	defer func() {
+		if !success {
+			l.Unlock()
+		}
+	}()
+	meta, err := s.Get(id)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !CanView(meta, user, admin) {
+		return nil, nil, errNotFound()
+	}
+	root, err := os.OpenRoot(s.ProjectPath)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer root.Close()
+	rel := filepath.Join(SessionsDir, id+".jsonl")
+	info, err := root.Lstat(rel)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, nil, errNotFound()
+	}
+	f, err := root.Open(rel)
+	if err != nil {
+		return nil, nil, err
+	}
+	actual, err := f.Stat()
+	if err != nil || !os.SameFile(info, actual) {
+		f.Close()
+		return nil, nil, errNotFound()
+	}
+	var history io.Reader = io.NewSectionReader(f, 0, actual.Size())
+	if prompt := orStr(meta.Value("prompt")); prompt != "" {
+		history = io.MultiReader(strings.NewReader(prompt+"\n\n"), history)
+	}
+	success = true
+	return history, func() { f.Close(); l.Unlock() }, nil
 }
 
 // Transcript is ContextStore.transcript.

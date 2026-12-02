@@ -134,8 +134,7 @@ final class HomePulse {
         if (sub.length() > 0) card.addView(Ui.label(a, sub, 12, Ui.muted(a), false));
         switch (metric) {
             case NODES: case IDEAS:
-                Ui.clickable(card, v -> a.startActivity(NodeBrowserActivity.intent(a,
-                        metric == Metric.NODES ? WebRoutes.MAP : WebRoutes.IDEAS)));
+                Ui.clickable(card, v -> WorkspaceMenu.open(a,metric == Metric.NODES ? WebRoutes.MAP : WebRoutes.IDEAS));
                 break;
             case TASKS:
                 Ui.clickable(card, v -> a.select(ShellActivity.TAB_TASKS));

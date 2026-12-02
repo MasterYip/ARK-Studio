@@ -126,7 +126,7 @@ export class GanttView {
       const header = h("div", { class: "gantt-row head", style: { gridTemplateColumns: grid } });
       const color = this.groupBy === "status" ? statusColor(group) : this.groupBy === "agent" ? "#facc15" : typeColor(group);
       header.append(
-        h("div", { class: "gantt-row-label", style: { color: "var(--sub)", fontWeight: "700", fontSize: "10px", letterSpacing: ".05em", textTransform: "uppercase" } },
+        h("div", { class: "gantt-row-label", style: { color: "var(--sub)", fontWeight: "700", fontSize: "var(--fs-2xs)", letterSpacing: ".05em", textTransform: "uppercase" } },
           h("span", { class: "g-type", style: { background: color } }),
           this.groupBy === "status" ? statusLabel(group) : this.groupBy === "agent" ? group : typeLabel(group),
           h("span", { class: "n", style: { marginLeft: "auto", color: "var(--mute)" } }, groupItems.length)),

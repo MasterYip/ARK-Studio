@@ -107,3 +107,43 @@ func TestRoutingReasonsAndFallback(t *testing.T) {
 		t.Fatal("mine=1 dropped a unit the viewer submitted")
 	}
 }
+
+// A unit filed from the Inbox wakes no session: the Inbox hands it to the
+// one session the person chose.  The feed still lists it; a person's later
+// edit on it routes as before, and so does a person creating a unit.
+func TestRoutingInboxFilingIsForNoAgent(t *testing.T) {
+	v := Viewer{User: "alice", Mine: true, Self: store.Writer{Session: "s_aaaaaaaa"}}
+	for _, typ := range []string{"task", "decision", "idea"} {
+		filed := unitRow(1, "unit.create", "inbox:infohub", detail("assignee", "alice"))
+		filed.Type, filed.Creator = typ, "inbox:infohub"
+		if !InboxFiling(filed) {
+			t.Fatal("not seen as an Inbox filing")
+		}
+		listed := Items([]store.UpdateRow{filed}, v, nil)
+		for _, it := range listed {
+			if it.Value("for_you") != false || it.Value("reason") != "filed from the Inbox" {
+				t.Fatalf("%s: for_you %v reason %v", typ, it.Value("for_you"), it.Value("reason"))
+			}
+		}
+		if typ != "idea" && len(listed) != 1 {
+			t.Fatalf("%s: the feed should still list it: %v", typ, kinds(listed))
+		}
+		forYou := v
+		forYou.ForYou = true
+		if got := Items([]store.UpdateRow{filed}, forYou, nil); len(got) != 0 {
+			t.Fatalf("%s: woke a session: %v", typ, kinds(got))
+		}
+	}
+	forYou := v
+	forYou.ForYou = true
+	edit := unitRow(2, "unit.update", "human:alice", detail("fields", []any{"status"}, "status", detail("from", "open", "to", "done")))
+	edit.Creator = "inbox:infohub"
+	if got := Items([]store.UpdateRow{edit}, forYou, nil); len(got) != 1 {
+		t.Fatalf("a person's edit of a filed unit: %v", kinds(got))
+	}
+	created := unitRow(3, "unit.create", "human:ui", detail("assignee", "alice"))
+	created.Creator = "human:ui"
+	if got := Items([]store.UpdateRow{created}, forYou, nil); len(got) != 1 || pyjson.Str(got[0].Value("kind")) != KindAssigned {
+		t.Fatalf("a person's new task: %v", kinds(got))
+	}
+}

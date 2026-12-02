@@ -1,0 +1,12 @@
+<resources>
+    <style name="ArkPopupMenu" parent="@android:style/Widget.Material.PopupMenu">
+        <item name="android:popupBackground">@drawable/ark_popover</item>
+        <item name="android:popupAnimationStyle">@null</item>
+        <item name="android:popupElevation">6dp</item>
+    </style>
+    <style name="ArkPopupText" parent="@android:style/TextAppearance.Material.Body1">
+        <item name="android:textSize">13sp</item>
+        <item name="android:textColor">@color/ark_text</item>
+        <item name="android:fontFamily">@font/harmonyos_sans</item>
+    </style>
+</resources>

@@ -52,6 +52,9 @@ func agentActor(actor string) string {
 
 // agentWrite is Handler._agent_write.
 func (c *reqCtx) agentWrite(path string, body *pyjson.Object, actor string) error {
+	if handled, err := c.agentWorkersPost(path, body); handled { // Go only (routes_workers.go, T-0247)
+		return err
+	}
 	if handled, err := c.agentSessionUpload(path, body, actor); handled {
 		return err
 	}

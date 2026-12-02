@@ -152,3 +152,34 @@ func jsonContains(raw, s string) bool {
 	b, _ := json.Marshal(s)
 	return strings.Contains(raw, string(b[1:len(b)-1]))
 }
+
+// A reply cut off at the output limit ends in a call whose arguments are
+// not JSON: it is not run, not sent back (the provider refuses such a
+// conversation) and the model is asked to make it again.  The output limit
+// of a run can be raised.
+func TestScheduledRunDropsCutOffCall(t *testing.T) {
+	cut := map[string]any{"id": "c2", "type": "function", "function": map[string]any{"name": "propose", "arguments": `{"item": "a", "confid`}}
+	f := newFakeModel(t,
+		map[string]any{"content": "", "tool_calls": []any{toolCall("c1", "propose", map[string]any{"item": "x"}), cut}},
+		map[string]any{"content": "", "tool_calls": []any{toolCall("c3", "propose", map[string]any{"item": "a"})}},
+		map[string]any{"content": "Done."},
+	)
+	e, _ := pluginEnv(t, f.URL)
+	var got []string
+	res, err := e.ScheduledRun(ScheduledRequest{Name: "P", Prompt: "p", Suggest: true, ExtraOnly: true, MaxOutput: 7000,
+		Extra: []ExtraTool{{Name: "propose", Write: true, Spec: fnSpec("propose", "p", params(pyjson.NewObject())),
+			Check: func(a *pyjson.Object) *pyjson.Object { got = append(got, pyjson.Str(a.Value("item"))); return nil }}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Proposals) != 2 || strings.Join(got, ",") != "x,a" || res.Message != "Done." {
+		t.Fatalf("result: %+v %v", res, got)
+	}
+	second, _ := json.Marshal(f.requests[1]["messages"])
+	if strings.Contains(string(second), `confid`) || !strings.Contains(string(second), "cut off") {
+		t.Fatalf("second request: %s", second)
+	}
+	if mt, _ := f.requests[0]["max_tokens"].(float64); mt != 7000 {
+		t.Fatalf("max_tokens: %v", f.requests[0]["max_tokens"])
+	}
+}

@@ -259,7 +259,7 @@ test("review rows: owner at the far right, quiet line chips", async () => {
   assert.match(ui, /name\.split\("\/"\)\.at\(-1\)/);
   const css = await readFile(new URL("../../ark_studio/web/css/app.css", import.meta.url), "utf8");
   const chip = /button\.needs-line-chip\{([^}]*)\}/.exec(css)?.[1] || "";
-  assert.match(chip, /font-size:0\.625rem/);
+  assert.match(chip, /font-size:var\(--fs-2xs\)/);
   assert.match(chip, /background:none/);
   assert.doesNotMatch(chip, /violet/);
 });

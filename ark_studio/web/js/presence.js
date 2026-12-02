@@ -59,13 +59,13 @@ export function resetPresence() {
 export function presenceEnabled() { return enabled; }
 
 /** Settings › Appearance › Graphs › General › Show agent activity on the graph. */
-export function setPresenceEnabled(value) {
+export function setPresenceEnabled(value, { load = true } = {}) {
   const next = value !== false;
   if (next === enabled) return;
   enabled = next;
   if (!enabled) clearPresence(model);
   notify();
-  if (enabled) loadPresence();
+  if (enabled && load) loadPresence();
 }
 
 /** Call fn(model) after every change; returns the unsubscribe function. */

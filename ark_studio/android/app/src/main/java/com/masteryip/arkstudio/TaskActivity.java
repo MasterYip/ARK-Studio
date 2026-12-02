@@ -1,6 +1,5 @@
 package com.masteryip.arkstudio;
 
-import android.app.AlertDialog;
 import android.content.Context;
 import android.content.Intent;
 import android.widget.Button;
@@ -21,25 +20,32 @@ public class TaskActivity extends NodeActivity {
 
     @Override
     protected void render() {
-        titleView.setText(unit.optString("title", uid));
-        setSubtitle(unit.optString("uid") + " · " + getString(R.string.task));
+        titleView.setText(uid + " · " + getString(R.string.task));
+        setSubtitle(session.projectName);
         header(this, content, unit);
         LinearLayout actions = Ui.row(this);
-        actions.setPadding(0, Ui.dp(this, 10), 0, Ui.dp(this, 4));
+        content.addView(actions, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 4, 0, 2));
         Button status = Ui.button(this, getString(R.string.change_status), true, false);
         status.setEnabled(!session.isReadOnly());
         status.setOnClickListener(v -> chooseStatus());
-        actions.addView(status, Ui.lp(0, Ui.WRAP, 1));
-        actions.addView(editButton(), Ui.lp(0, Ui.WRAP, 1));
-        content.addView(actions);
-        LinkedRuns.addButton(this, content, uid);
+        actions.addView(status, Ui.margins(this, 0, Ui.WRAP, 0, 0, 6, 0));
+        ((LinearLayout.LayoutParams) status.getLayoutParams()).weight = 1;
+        Button edit = editButton();
+        actions.addView(edit, Ui.margins(this, 0, Ui.WRAP, 0, 0, 6, 0));
+        ((LinearLayout.LayoutParams) edit.getLayoutParams()).weight = 1;
+        Button runs = LinkedRuns.addButton(this, actions, uid);
+        runs.setLayoutParams(Ui.lp(0, Ui.WRAP, 1));
         if (session.isReadOnly()) content.addView(Ui.small(this, getString(R.string.read_only_hint)));
         ReviewUi.unitReview(this, content, unit);
+        factsGrid(this, content, unit);
+        provenance(this, content, unit);
         body(this, content, unit);
-        media(this, content, unit);
         ReviewUi.commentBox(this, content, unit, this::changed);
         if (!session.isReadOnly()) noteComposer();
+        metadataSections(this, content, unit);
         links(this, content, unit);
+        media(this, content, unit);
+        activitySection(this, content, unit);
     }
 
     private void chooseStatus() {
@@ -50,7 +56,7 @@ public class TaskActivity extends NodeActivity {
             labels[i] = TasksPage.statusLabel(this, Board.STATUSES.get(i));
             if (Board.STATUSES.get(i).equals(currentStatus)) checked = i;
         }
-        new AlertDialog.Builder(this)
+        new ArkDialogs.Platform(this)
                 .setTitle(R.string.change_status)
                 .setSingleChoiceItems(labels, checked, (d, which) -> {
                     d.dismiss();

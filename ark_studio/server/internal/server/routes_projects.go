@@ -283,7 +283,20 @@ func (c *reqCtx) openProject(body *pyjson.Object) error {
 	if err := c.switchProject(p); err != nil {
 		return err
 	}
-	return c.replyBootstrap()
+	payload, err := c.bootstrap()
+	if err != nil {
+		return err
+	}
+	if want := pytext.Strip(strOrEmpty(body.Value("global_etag"))); want != "" && want == pyjson.Str(payload.Value("global_etag")) {
+		payload.Delete("vocabulary")
+		payload.Delete("palette_presets")
+		payload.Delete("users")
+		payload.Delete("org")
+		payload.Delete("profile")
+		payload.Set("global_unchanged", true)
+	}
+	c.ok(payload)
+	return nil
 }
 
 // requireProjectPermission is OrgService.require_project_permission.

@@ -65,20 +65,24 @@ test("confidence as a percent and the threshold slider", () => {
   assert.equal(M.confidencePercent(-1), 0);
   assert.equal(M.confidencePercent(undefined), null);
   assert.equal(M.confidencePercent("x"), null);
-  assert.deepEqual(M.THRESHOLD, { min: 40, max: 100, step: 5, default: 85 });
+  assert.deepEqual(M.THRESHOLD, { min: 40, max: 100, step: 5, default: 80 });
   assert.equal(M.thresholdPercent(0.85), 85);
   assert.equal(M.thresholdPercent(0.4), 40);
   assert.equal(M.thresholdPercent(1), 100);
   assert.equal(M.thresholdPercent("60"), 60);
   assert.equal(M.thresholdPercent(0.2), 40); // the slider starts at 40%
   assert.equal(M.thresholdPercent(0.83), 85); // steps of 5
-  assert.equal(M.thresholdPercent(undefined), 85);
+  assert.equal(M.thresholdPercent(undefined), 80);
 });
 
 test("what auto-apply does with a proposal", () => {
   const on = { auto_apply: true, threshold: 0.85 };
   assert.equal(M.autoOutcome({ confidence: 0.9, by: "assistant" }, on), "auto");
   assert.equal(M.autoOutcome({ confidence: 0.85, by: "assistant" }, on), "auto");
+  assert.equal(M.autoOutcome({ confidence: 0.849, by: "assistant" }, on), "below");
+  assert.equal(M.autoOutcome({ confidence: 1, by: "assistant", session: "new" }, on), "manual");
+  assert.equal(M.autoOutcome({ by: "assistant", unrelated: true }, on), "manual");
+  assert.deepEqual(M.acceptable([{ status: "proposed", project: "p", proposal: { unrelated: true } }]), []);
   assert.equal(M.autoOutcome({ confidence: 0.72, by: "assistant" }, on), "below");
   assert.equal(M.autoOutcome({ confidence: 0.72, by: "assistant" }, { auto_apply: true, threshold: 0.7 }), "auto");
   assert.equal(M.autoOutcome({ confidence: 0.99, by: "heuristic" }, on), "rule");

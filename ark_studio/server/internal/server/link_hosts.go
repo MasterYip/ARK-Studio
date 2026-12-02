@@ -10,7 +10,7 @@ import (
 // server.hosts), so the web app opens links that agents wrote with any of
 // them (the public URL, the tunnel, a LAN address) inside the app instead of
 // a new browser tab (web/js/ark-link-model.js). Entries are "host:port", or a
-// bare host from ARK_ALLOWED_HOSTS (any port).
+// bare host from ARK_ALLOWED_HOSTS (default web ports for link navigation).
 func (a *App) linkHosts() []string {
 	seen := map[string]bool{}
 	add := func(h string) {

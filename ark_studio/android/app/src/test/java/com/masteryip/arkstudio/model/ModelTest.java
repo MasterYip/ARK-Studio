@@ -236,9 +236,14 @@ public class ModelTest {
     @Test
     public void webRenderFallbackDetection() {
         assertTrue(Markdown.needsWebRender("```mermaid\ngraph TD; A-->B\n```"));
+        assertTrue(Markdown.needsWebRender("```latex\n\\sum_{i=1}^{n} x_i\n```"));
+        assertTrue(Markdown.needsWebRender("```katex\n\\nabla \\cdot E = \\frac{\\rho}{\\varepsilon_0}\n```"));
         assertTrue(Markdown.needsWebRender("Energy $$E=mc^2$$"));
+        assertTrue(Markdown.needsWebRender("Inline formula $E=mc^2$ and $\\alpha + \\beta$"));
         assertTrue(Markdown.needsWebRender("<div align=center>x</div>"));
         assertFalse(Markdown.needsWebRender("costs $5 and $6"));
+        assertFalse(Markdown.needsWebRender("budget $100-$200 per month"));
+        assertFalse(Markdown.needsWebRender("inline code `$E=mc^2$` stays native"));
         assertFalse(Markdown.needsWebRender("```html\n<div>code sample</div>\n```"));
         assertFalse(Markdown.needsWebRender("plain **text**"));
     }

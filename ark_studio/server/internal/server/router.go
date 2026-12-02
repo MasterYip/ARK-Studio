@@ -138,6 +138,8 @@ func init() {
 		exact(mobile.DesktopProjectsPath, (*reqCtx).desktopProjectsGet),
 		// Go only (routes_presence.go, T-0043 agent presence).
 		exact(presencePath, (*reqCtx).presenceGet),
+		// Go only (routes_workers.go, T-0247 remote workstation bridge).
+		when(isWorkersGetPath, (*reqCtx).workersGet),
 		// Go only (routes_support.go: the Board and Home support panel).
 		exact(supportPath, (*reqCtx).projectSupportGet),
 		// Go only (routes_branches.go: lines of work, Q-0003).
@@ -153,6 +155,8 @@ func init() {
 		match(reMediaThumb, func(c *reqCtx, m []string) error { return c.mediaThumb(m[1]) }),
 		// Go only (media_preview.go: the interactive preview of an HTML attachment).
 		match(reMediaPreviewToken, func(c *reqCtx, m []string) error { return c.mediaPreviewToken(m[1]) }),
+		// Go only (media_info.go: an attachment and its unit, for links to it).
+		match(reMediaInfo, func(c *reqCtx, m []string) error { return c.mediaInfo(m[1]) }),
 		// Go only (projectmedia.go: images of the project, not of a unit).
 		match(reProjectMediaRaw, func(c *reqCtx, m []string) error { return c.projectMediaRaw(m[1]) }),
 		// Go only (routes_invites.go: project invite links).
@@ -279,6 +283,8 @@ func init() {
 		exact(chatapi.PluginChatPath, func(c *reqCtx) error { return c.chatHandlers().PluginChat(c, c.body, c.writer) }),
 		// Go only (routes_presence.go, T-0043: an agent announces what it works on).
 		exact(presenceAnnouncePath, func(c *reqCtx) error { return c.presenceAnnounce(c.body) }),
+		// Go only (routes_workers.go, T-0247 remote workstation bridge).
+		when(isWorkersPostPath, func(c *reqCtx, path string) error { return c.workersPost(path, c.body) }),
 		// Go only (routes_agentwatch.go, T-0044 experimental messages).
 		exact(humanMessagesPath, (*reqCtx).humanMessages),
 		// Go only (routes_agentrules.go, T-0053).
@@ -458,7 +464,7 @@ func derivePorted() []PortedRoute {
 
 func isMobileGetPath(path string) bool {
 	switch path {
-	case "/api/mobile/apps", "/api/mobile/connection", "/api/mobile/pairs", "/api/mobile/session/projects", "/api/mobile/session":
+	case "/api/mobile/apps", "/api/mobile/connection", "/api/mobile/pairs", "/api/mobile/session/projects", "/api/mobile/session/resources", "/api/mobile/session":
 		return true
 	}
 	return false

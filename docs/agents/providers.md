@@ -460,9 +460,42 @@ environment (`sudo -E`).
 **Usage.** Settings show, per account, its sessions and the tokens the CLI
 reported (input, output, total), and the last usage-limit snapshot the CLI
 reported: Codex rate limits (5-hour and weekly windows, from its session
-files) and Claude Code `rate_limit_event`s. When a session ends with a usage
-limit or quota error, the session view offers to fork it with another account
-the person may use.
+files) and Claude Code `rate_limit_event`s. For Antigravity sign-ins ARK reads
+the remaining quota with `agy -p /usage --output-format json` (no model call):
+per model group a 5-hour and a weekly window with what is left and when it
+resets, refreshed every ten minutes or on **Check quota**.
+
+**Switching.** Each agent has a switching policy (and there is a server-wide
+default) for a session whose account runs out of usage:
+
+- **Ask** (default): the session view offers to fork it with another account
+  the person may use.
+- **Continue with the next account**: the session takes the next account of
+  the agent's ordered list that its owner may use, that is ready and not
+  cooling down, and continues by itself with a fresh run seeded with the
+  previous output. The switch is a notice in the transcript and a record in
+  the session's `account_switches`. Once every account was tried, the session
+  waits.
+- **Do not switch**: no switch and no offer.
+
+An account (or the server default) that hit its limit cools down until the
+reset time its error names, else for an hour; **Use again now** ends it early.
+New sessions that name no account and have no default can also take turns
+(round robin) or take the least used account. The order list holds the
+accounts and the server default; it is edited with drag or the arrows.
+
+**Account actions.** Each account row has a menu (right-click the row, or
+its ⋯ button): make or unset the default, the current project's default,
+edit, sign in again, sign out, read models, check quota, use again now, view
+details and remove (with a confirmation). Actions that do not apply are
+greyed out. The agent card's header opens its details (CLI, sign-in source,
+models with their efforts, access modes, every account's state); its menu
+also refreshes the catalog, adds an account and opens the switching policy,
+new-session preference and account order.
+
+**Server default row.** It can be made the default (when an account is the
+default), the current project's default, and given its own proxy
+(`server_proxies`); its sign-in stays on the server.
 
 **Endpoints** (Go only, organization admins; the person at the computer in
 local mode):
@@ -475,7 +508,8 @@ local mode):
 | `POST /api/server/model-accounts/{id}/login` | open the login terminal (`mode: device \| browser`) |
 | `POST /api/server/model-accounts/{id}/signout` | remove the sign-in |
 | `POST /api/server/model-accounts/{id}/delete` | remove the account (and the folder ARK made) |
-| `POST /api/server/model-accounts/settings` | the accounts' default proxy (`proxy`) and the server-wide default per harness (`defaults: {codex: id \| ""}`) |
+| `POST /api/server/model-accounts/{id}/quota` | read an Antigravity sign-in's remaining quota now |
+| `POST /api/server/model-accounts/settings` | the accounts' default proxy (`proxy`), the server-wide default per harness (`defaults: {codex: id \| ""}`), `switching: {default \| <harness>: {mode, order, exclude, new_sessions}}`, `server_proxies: {<harness>: proxy \| "direct" \| ""}`, `refresh_quota: "antigravity"`, `clear_cooldown: {harness, id}` |
 | `GET/POST /api/project/model-accounts` | accounts usable here; the project's defaults (project admins change them) |
 
 No reply holds a token or key value. Adding, changing, removing, signing in or

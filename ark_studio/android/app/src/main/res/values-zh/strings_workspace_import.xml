@@ -1,0 +1,16 @@
+<resources>
+    <string name="wi_title">从 InfoHub 导入</string>
+    <string name="wi_subtitle">只读地把 InfoHub 条目导入本项目，保留来源键。</string>
+    <string name="wi_source">InfoHub 数据库</string>
+    <string name="wi_preview">预览</string>
+    <string name="wi_mode">导入范围</string>
+    <string name="wi_topics">仅主题（推荐）</string>
+    <string name="wi_all">全部条目</string>
+    <string name="wi_update">刷新已导入项</string>
+    <string name="wi_import">导入项目</string>
+    <string name="wi_found">发现 %1$d 个条目</string>
+    <string name="wi_topics_found">%1$d 个主题</string>
+    <string name="wi_links_found">%1$d 条连接</string>
+    <string name="wi_tags_preserved">标签、父子连接和来源键都会保留。</string>
+    <string name="wi_done">导入 %1$d，跳过 %2$d，新增连接 %3$d。</string>
+</resources>

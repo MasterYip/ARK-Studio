@@ -1,0 +1,70 @@
+<resources>
+    <string name="web_settings_tab_common" formatted="false">Common</string>
+    <string name="web_settings_tab_common_hint" formatted="false">The settings people change most.</string>
+    <string name="web_settings_tab_profile" formatted="false">Profile &amp; account</string>
+    <string name="web_settings_tab_profile_hint" formatted="false">Your name, avatar, password, account and Linux account.</string>
+    <string name="web_settings_tab_display" formatted="false">Appearance</string>
+    <string name="web_settings_tab_display_hint" formatted="false">Language, theme, interface colours, text size and what Home shows.</string>
+    <string name="web_settings_tab_graphs" formatted="false">Graphs</string>
+    <string name="web_settings_tab_graphs_hint" formatted="false">Physics, line ends and how each kind of graph looks.</string>
+    <string name="web_settings_tab_notifications" formatted="false">Notifications</string>
+    <string name="web_settings_tab_notifications_hint" formatted="false">Session alerts, and which reviews count as new.</string>
+    <string name="web_settings_tab_health" formatted="false">Server status</string>
+    <string name="web_settings_tab_health_hint" formatted="false">Checks of agent CLIs, tools, network and updates, and the server defaults.</string>
+    <string name="web_settings_scope_admin_label" formatted="false">Admin</string>
+    <string name="web_settings_tab_mobile" formatted="false">Phone</string>
+    <string name="web_settings_tab_mobile_hint" formatted="false">Connect your phone to your account.</string>
+    <string name="web_settings_common_mobile" formatted="false">Pair a phone</string>
+    <string name="web_settings_overview_language_theme" formatted="false">Language and theme</string>
+    <string name="web_settings_common_invite" formatted="false">Invite members</string>
+    <string name="web_settings_common_invite_hint" formatted="false">Add members to this project or create an invite link</string>
+    <string name="web_trash_title" formatted="false">Recycle bin</string>
+    <string name="web_trash_hint" formatted="false">Deleted nodes: restore them or delete them permanently</string>
+    <string name="web_settings_notify_title" formatted="false">Session alerts</string>
+    <string name="web_settings_notify_lead" formatted="false">Get told when your sessions stop. Saved with your account: the web page, the desktop app and the phone app all follow it.</string>
+    <string name="web_settings_notify_done" formatted="false">Finished</string>
+    <string name="web_settings_notify_done_hint" formatted="false">When a session\'s main conversation finishes a turn and waits for your reply</string>
+    <string name="web_settings_notify_error" formatted="false">Errors</string>
+    <string name="web_settings_notify_error_hint" formatted="false">When a session\'s main conversation stops with an error (API error, usage limit, crash)</string>
+    <string name="web_settings_notify_waiting" formatted="false">Waiting on you</string>
+    <string name="web_settings_notify_waiting_hint" formatted="false">When a session\'s main conversation finishes a turn with questions for you</string>
+    <string name="web_settings_repulsion" formatted="false">Repulsion</string>
+    <string name="web_settings_repulsion_hint" formatted="false">Inverse-square push between all nodes. Default 3,286.</string>
+    <string name="web_settings_distance" formatted="false">Link length</string>
+    <string name="web_settings_distance_hint" formatted="false">Rest length of links. Default 0 (contracting spring).</string>
+    <string name="web_settings_gravity" formatted="false">Gravity</string>
+    <string name="web_settings_gravity_hint" formatted="false">Pull toward the canvas centre. Default 0.01151.</string>
+    <string name="web_settings_damping" formatted="false">Damping</string>
+    <string name="web_settings_damping_hint" formatted="false">Velocity lost each frame. Default 0.30.</string>
+    <string name="web_needs_title" formatted="false">Needs you</string>
+    <string name="web_settings_tab_members" formatted="false">Members</string>
+    <string name="web_settings_tab_members_hint" formatted="false">Who can open this project, and invite links.</string>
+    <string name="web_settings_common_assistant" formatted="false">My Assistant key</string>
+    <string name="web_settings_common_assistant_hint" formatted="false">Your own API key, for all your projects</string>
+    <string name="web_settings_overview_agent_access" formatted="false">Agent access</string>
+    <string name="web_settings_overview_agent_access_hint" formatted="false">Tokens that let your coding agents act as you in all your projects</string>
+    <string name="web_settings_shortcuts" formatted="false">Shortcuts</string>
+    <string name="web_settings_common_shortcuts_hint" formatted="false">See and change keyboard shortcuts</string>
+    <string name="web_settings_mobile_paired_device" formatted="false">This phone is signed in with your account. Pair, limit or remove phones in Settings → Mobile on a computer.</string>
+    <string name="web_settings_discard" formatted="false">Discard</string>
+    <string name="mobile_shortcuts">Ctrl+F · Search settings\nEscape · Back</string>
+    <string name="needs_flat">One list</string>
+    <string name="needs_by_line">By line</string>
+    <string name="needs_no_line">No line</string>
+    <string name="picker_fresh_count">%d new</string>
+    <string name="picker_review_count">%d to review</string>
+    <string name="needs_by_kind">By kind</string>
+    <string name="center_types">Types</string>
+    <string name="center_kind">Kind</string>
+    <string name="center_assignee">Assignee</string>
+    <string name="center_line">Line</string>
+    <string name="needs_sort_lines">Sort into lines</string>
+    <string name="needs_view_line">View line</string>
+    <string name="center_decision">Decisions</string>
+    <string name="center_review">Reviews</string>
+    <string name="center_assigned">Assigned to me</string>
+    <string name="center_reply">Replies</string>
+    <string name="center_session">Agent sessions</string>
+    <string name="inline_decision_hint">Your decision (or pick an option above) · Ctrl+Enter</string>
+    <string name="inline_review_hint">Note (optional to accept, required to send back)</string>
+</resources>

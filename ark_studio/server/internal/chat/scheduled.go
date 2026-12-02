@@ -43,6 +43,9 @@ type ScheduledRequest struct {
 	// as the Inbox triage (Go only, 2026-11-28).
 	ExtraOnly bool
 	System    string
+	// MaxOutput raises the completion limit of each model call (0: the
+	// default).  A reply cut off at the limit loses its last tool call.
+	MaxOutput int64
 }
 
 // ScheduledResult is what a run did.
@@ -106,6 +109,10 @@ func (e *Env) ScheduledRun(req ScheduledRequest) (*ScheduledResult, error) {
 	if req.MaxWrites <= 0 {
 		req.MaxWrites = 20
 	}
+	if req.MaxOutput > 0 {
+		config = config.Copy()
+		config.Set("max_output_tokens", req.MaxOutput)
+	}
 	extra := map[string]ExtraTool{}
 	var tools []any
 	for _, spec := range toolSpecs() {
@@ -166,12 +173,23 @@ func (e *Env) ScheduledRun(req ScheduledRequest) (*ScheduledResult, error) {
 			calls, content = parseDSMLToolCalls(content)
 		}
 		content = stripDSML(content)
+		// A reply cut off at the output limit ends in a call whose arguments
+		// are not JSON.  It is dropped (sent back, the provider refuses the
+		// whole conversation) and the model is asked to repeat it.
+		calls, cut := dropCutCalls(calls)
+		if cut > 0 && roundTools != nil {
+			if len(calls) == 0 {
+				messages = append(messages, pyjson.NewObject("role", "assistant", "content", content),
+					pyjson.NewObject("role", "user", "content", cutNotice(cut)))
+				continue
+			}
+		}
 		if len(calls) == 0 || roundTools == nil {
 			messages = append(messages, pyjson.NewObject("role", "assistant", "content", content))
 			return finish(content), nil
 		}
 		var stored any = calls
-		if pyjson.Truthy(callsV) {
+		if pyjson.Truthy(callsV) && cut == 0 {
 			stored = callsV
 		}
 		messages = append(messages, pyjson.NewObject("role", "assistant", "content", content, "tool_calls", stored))
@@ -206,7 +224,39 @@ func (e *Env) ScheduledRun(req ScheduledRequest) (*ScheduledResult, error) {
 			}
 			messages = append(messages, toolMessage(id, answer))
 		}
+		if cut > 0 {
+			messages = append(messages, pyjson.NewObject("role", "user", "content", cutNotice(cut)))
+		}
 	}
+}
+
+// dropCutCalls removes the tool calls whose arguments are a string that is
+// not a JSON object (a reply cut off at the output limit) and counts them.
+func dropCutCalls(calls []any) ([]any, int) {
+	keep := calls[:0:0]
+	cut := 0
+	for _, call := range calls {
+		if co, ok := call.(*pyjson.Object); ok {
+			if fn, ok := co.Value("function").(*pyjson.Object); ok {
+				if raw, ok := fn.Value("arguments").(string); ok && pytext.Strip(raw) != "" {
+					if v, err := pyjson.Loads(raw); err != nil {
+						cut++
+						continue
+					} else if _, ok := v.(*pyjson.Object); !ok {
+						cut++
+						continue
+					}
+				}
+			}
+		}
+		keep = append(keep, call)
+	}
+	return keep, cut
+}
+
+func cutNotice(n int) string {
+	return "Your last reply was cut off at the output limit; " + strconv.Itoa(n) +
+		" tool call(s) at its end were incomplete and were not run. Make them again, with fewer calls per reply."
 }
 
 func (e *Env) scheduledTool(req ScheduledRequest, res *ScheduledResult, extra map[string]ExtraTool, name string, args *pyjson.Object,

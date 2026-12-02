@@ -1,13 +1,14 @@
 package com.masteryip.arkstudio;
 
 import com.masteryip.arkstudio.data.LinkPolicy;
+import com.masteryip.arkstudio.model.ReviewNote;
 
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /** Decides where a link from a native screen opens. */
 final class Links {
-    private static final Pattern MEDIA_RAW = Pattern.compile("/api/media/(\\d+)/raw");
+    private static final Pattern MEDIA_RAW = Pattern.compile("/api/(?:agent/v1/)?media/(\\d+)/raw");
     private static final Pattern UNIT_REF = Pattern.compile("^(?:unit:)?([A-Z]{1,6}-\\d{1,8})$");
 
     private Links() {
@@ -26,13 +27,36 @@ final class Links {
     static void open(BaseActivity a, String href) {
         if (href == null || href.trim().isEmpty()) return;
         String value = href.trim();
+        if (value.matches("media:[0-9]{1,18}(?:@[0-9:.]+(?:-[0-9:.]+)?)?")) {
+            ReviewNote.Anchor media = ReviewNote.parse(value);
+            if (media == null) return;
+            String path = "/api/media/" + media.media + "/raw";
+            if (media.start >= 0) {
+                a.startActivity(MediaActivity.intent(a, a.api.url(path), value, "video")
+                        .putExtra(MediaActivity.EXTRA_START_MS, (int) Math.round(media.start * 1000))
+                        .putExtra(MediaActivity.EXTRA_END_MS, media.end < 0 ? 0 : (int) Math.round(media.end * 1000)));
+            } else {
+                a.startActivity(AttachmentActivity.intent(a, path, "media-" + media.media));
+            }
+            return;
+        }
+        String unitRef = value.startsWith("unit:") ? value.substring(5) : value;
+        int hash = unitRef.indexOf('#');
+        if (hash > 0 && UNIT_REF.matcher(unitRef.substring(0, hash)).matches()) {
+            a.startActivity(NodeActivity.intent(a, unitRef.substring(0, hash), android.net.Uri.decode(unitRef.substring(hash + 1))));
+            return;
+        }
         Matcher unit = UNIT_REF.matcher(value);
         if (unit.matches()) {
             a.startActivity(NodeActivity.intent(a, unit.group(1)));
             return;
         }
         if (value.startsWith("#")) {
-            a.openWeb(value);
+            if (value.startsWith("#/")) {
+                if (!WorkspaceMenu.follow(a,value)) a.toast(a.getString(R.string.route_unknown,value));
+            } else if (a instanceof NodeActivity) {
+                ((NodeActivity) a).scrollToAnchor(android.net.Uri.decode(value.substring(1)));
+            }
             return;
         }
         String scheme = LinkPolicy.scheme(value);
@@ -43,13 +67,41 @@ final class Links {
         }
         String url = absolute(a, value);
         if (LinkPolicy.decide(url, true, a.session.serverUrl) == LinkPolicy.Action.STAY) {
-            Matcher media = MEDIA_RAW.matcher(url);
-            if (media.find()) {
-                a.startActivity(MediaActivity.intent(a, url, "", null));
+            android.net.Uri uri=android.net.Uri.parse(url);
+            String path=uri.getEncodedPath();
+            if(path==null) path="/";
+            String prefix=android.net.Uri.parse(a.session.serverUrl).getEncodedPath();
+            if(prefix!=null && !prefix.equals("/")) {
+                prefix=prefix.replaceFirst("/+$","");
+                if(path.startsWith(prefix+"/")) path=path.substring(prefix.length());
+            }
+            String project=uri.getQueryParameter("project");
+            if(project==null||project.isEmpty()) project=a.session.projectId;
+            Matcher media=MEDIA_RAW.matcher(path);
+            if(media.matches()) {
+                String id=media.group(1);
+                a.openProjectDestination(project,project,AttachmentActivity.intent(a,"/api/media/"+id+"/raw","media-"+id));
                 return;
             }
-            int hash = url.indexOf('#');
-            a.openWeb(hash >= 0 ? url.substring(hash) : null);
+            Matcher item=Pattern.compile("^/api/(?:agent/v1/)?units/([^/]+)/?$").matcher(path);
+            String ref=item.matches()?android.net.Uri.decode(item.group(1)):uri.getQueryParameter("unit");
+            if(ref!=null && UNIT_REF.matcher(ref).matches()) {
+                a.openProjectDestination(project,project,NodeActivity.intent(a,ref,uri.getFragment()));return;
+            }
+            String target=uri.getQueryParameter("path");
+            if(path.startsWith("/api/workspace/") && target!=null) {
+                a.openProjectDestination(project,project,WorkspaceFilesActivity.intent(a).putExtra("path",target)
+                        .putExtra("preview",!path.endsWith("/tree")));return;
+            }
+            if(path.startsWith("/api/") || !(path.equals("/")||path.isEmpty()||path.endsWith("/index.html"))) {
+                String key=path+(uri.getEncodedQuery()==null?"":"?"+uri.getEncodedQuery());
+                String name=uri.getLastPathSegment();a.openProjectDestination(project,project,
+                        AttachmentActivity.intent(a,key,name==null?"ARK":name));return;
+            }
+            String route=uri.getEncodedFragment();
+            if(route==null) route=uri.getQueryParameter("view");
+            if(route==null || route.isEmpty()) route="/home";
+            if(!WorkspaceMenu.follow(a,"#"+(route.startsWith("/")?route:"/"+route),project)) a.toast(a.getString(R.string.route_unknown,route));
             return;
         }
         external(a, url);

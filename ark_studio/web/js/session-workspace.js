@@ -13,7 +13,7 @@ import { openImageLightbox as openSharedLightbox } from "./image-viewer.js";
 import { api, peekCached } from "./api.js";
 import { confirmDialog, openModal } from "./components.js";
 import {
-  filterSessions, groupSessions as groupSessionsEn, isActiveSession, mediaKind,
+  filterSessions, foldChildSessions, groupSessions as groupSessionsEn, hasNextTurnChanges, isActiveSession, mediaKind,
   nextSelection, sessionAncestors, sessionDescendants,
   sessionTitle as sessionTitleEn, sortSessions, formatBytes,
   SESSION_TAB_STORE_KEY, activateFileTab, closeFileTab, composerMode as composerModeEn,
@@ -43,6 +43,7 @@ import {
   tabRoot, openForkTab,
 } from "./session-sidebar-model.js";
 import { readImages, releaseImages, imageTray, bindImageInput, imagePicker, turnImages } from "./session-images.js";
+import { handoffMenuItems, messageForkButton } from "./session-handoff.js";
 import { openContextMenu, contextMenuOpen } from "./context-menu.js";
 import { closeDeleteItems, stopBackgroundItems } from "./session-menu.js";
 import { longPressMenu, swipeDownToClose, watchKeyboard } from "./session-touch.js";
@@ -53,7 +54,7 @@ import { SESSION_NOTICES, sessionNotices, sessionTurnEnded, viewSession } from "
 import { createAgentConversation, presenceMark } from "./agent-conversation.js";
 import { filterConversations, agentName, conversationPresence, THREAD_POLL_MS } from "./agent-conversation-model.js";
 import { contextCandidates } from "./session-sidebar-model.js";
-import { alternativeAccounts } from "./model-accounts-model.js";
+import { accountModelOptions, alternativeAccounts, chosenAccountOption, composerAccountChoices } from "./model-accounts-model.js";
 import { composerProviders } from "./launch-dialog-model.js";
 import { cachedSessionPresets, loadSessionPresets, onSessionPresetsChanged, switchedOffNote } from "./session-presets.js";
 
@@ -161,6 +162,7 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
   let liveState = null;
   let composerInput = null;
   let collapsedGroups = new Set();
+  const expandedFamilies = new Set();
   let revealedToken = "";
   let contextOpen = false;
   let steerEditing = null;
@@ -807,7 +809,36 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
       listBody.appendChild(emptyState(t("session.rail.no_match"), t("session.rail.no_match_hint")));
       return;
     }
-    const groups = visible.length ? groupSessions(visible, groupBy) : [];
+    const folded = foldChildSessions(visible, sessions, { query, filter, selectedId });
+    const groups = folded.roots.length ? groupSessions(folded.roots, groupBy) : [];
+    const renderFamily = (root) => {
+      const children = folded.childrenByRoot.get(root.id);
+      if (!children || !children.length) return sessionRow(root);
+      const open = expandedFamilies.has(root.id) || folded.autoExpanded.has(root.id);
+      const activeKids = children.filter((item) => isActiveSession(item.session)).length;
+      const toggleLabel = activeKids
+        ? t("session.list.children_toggle_active", { n: children.length, active: activeKids })
+        : t("session.list.children_toggle", { n: children.length });
+      return h("div", { class: `sw-session-family ${open ? "open" : ""}`.trim(), dataset: { sessionFamily: root.id } },
+        sessionRow(root),
+        h("button", {
+          class: `sw-family-toggle ${activeKids ? "has-active" : ""}`.trim(),
+          type: "button",
+          "aria-expanded": open ? "true" : "false",
+          dataset: { familyToggle: root.id },
+          onclick: (event) => {
+            event.stopPropagation();
+            if (expandedFamilies.has(root.id)) expandedFamilies.delete(root.id);
+            else expandedFamilies.add(root.id);
+            paintList();
+          },
+        },
+          icon("chevron", "sm"),
+          activeKids ? h("span", { class: "sw-family-dot" }) : null,
+          h("span", null, toggleLabel)),
+        open ? h("div", { class: "sw-family-children" },
+          children.map((item) => sessionRow({ ...item.session, depth: Math.max(1, Number(item.session.depth || 0)) }))) : null);
+    };
     for (const group of groups) {
       const collapsed = collapsedGroups.has(group.id);
       listBody.appendChild(h("div", { class: "sw-group" },
@@ -824,7 +855,7 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
           h("span", { class: "sw-group-label" }, group.label),
           h("span", { class: "sw-group-count" }, group.sessions.length)),
         collapsed ? null : h("div", { class: "sw-group-items" },
-          group.sessions.map((session) => sessionRow(session)))));
+          group.sessions.map((session) => renderFamily(session)))));
     }
     if (shownConvs.length) listBody.appendChild(externalGroup(shownConvs));
   }
@@ -949,6 +980,12 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
         session.agent ? h("span", { class: "sw-sep" }, "·") : null,
         session.agent ? h("span", null, session.agent) : null),
       h("div", { class: "sw-session-foot" },
+        session.remote_worker
+          ? h("span", {
+            class: "sw-mini-tag remote-worker",
+            title: session.remote_worker.mirror_dir || session.remote_worker.id || "",
+          }, t("session.tag.remote_worker", { name: session.remote_worker.name || session.remote_worker.id || "PC" }))
+          : null,
         worktreeLabel(session)
           ? h("span", {
             class: `sw-mini-tag branch ${worktreeConflict(session) ? "conflict" : ""}`.trim(),
@@ -1066,6 +1103,22 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
 
   // The session's actions: "⋯", right-click on the header or the main tab,
   // Shift+F10 / the context-menu key on the header.
+  function handoffOpened(session, next, fork) {
+    if (fork) {
+      setTabs(openForkTab(agentTabs, tabRoot(agentTabs, session.id), { id: next.id, label: sessionTitle(next) }));
+      select(next.id);
+    } else {
+      composerSignature = "";
+      patchSessionPayload(next);
+    }
+    refreshSessions();
+  }
+
+  function forkAtMessage(item) {
+    const session = current();
+    return activeTab() ? null : messageForkButton(ctx, session, item, (next) => handoffOpened(session, next, true));
+  }
+
   function sessionMenuItems(session) {
     const active = isActiveSession(session);
     const copyReplies = async () => {
@@ -1086,7 +1139,7 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
         onClick: () => setThreadMode(threadMode === "thread" ? "raw" : "thread") },
       { label: t("session.menu.rename"), icon: "edit", onClick: () => renameHeader(session) },
       session.task_ref ? { label: t("tasks.open_task"), icon: "target", onClick: () => ctx.openUnit(session.task_ref) } : null,
-      { label: t("session.fork_tab"), icon: "git", onClick: () => forkInTab(session) },
+      ...handoffMenuItems(ctx, session, (next, fork) => handoffOpened(session, next, fork)),
       { label: t("session.side_chat.button"), icon: "message", onClick: () => openSideChat(session) },
       { label: t("session.copy_id"), icon: "copy", onClick: async () => {
         const ok = await copyText(session.id);
@@ -1651,6 +1704,7 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
         source ? h("span", { class: "sw-msg-source" }, source) : null,
         item.at ? h("time", { class: "sw-msg-time", title: fmtDateTime(item.at) }, turnTime(item.at)) : null,
         actionButton("copy", t("tasks.thread.copy"), () => copyWithToast(item.text)),
+        forkAtMessage(item),
         actionButton("edit", t("tasks.thread.edit_in_composer"), () => editInComposer(item.text))));
   }
 
@@ -1674,10 +1728,17 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
         prose,
         h("div", { class: "sw-msg-actions" },
           actionButton("copy", t("tasks.thread.copy"), () => copyWithToast(node.__text)),
+          forkAtMessage(item),
           h("time", { class: "sw-msg-time" })));
     } else {
       node.querySelector(":scope > .sw-prose")?.replaceWith(prose);
+      if (node.__forkAt !== item.fork_at) {
+        node.querySelector(".sw-fork-here")?.remove();
+        const fork = forkAtMessage(item);
+        if (fork) node.querySelector(".sw-msg-time").before(fork);
+      }
     }
+    node.__forkAt = item.fork_at;
     node.__text = item.text || "";
     node.classList.toggle("streaming", Boolean(item.streaming));
     const time = node.querySelector(".sw-msg-time");
@@ -1696,7 +1757,8 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
         h("b", null, meta ? t("tasks.thread.session_error") : t("tasks.thread.error")),
         h("div", { class: "sw-err-text" }, item.text),
         item.at ? h("span", { class: "sw-msg-time", title: fmtDateTime(item.at) }, turnTime(item.at)) : null),
-      actionButton("copy", t("tasks.thread.copy"), () => copyWithToast(item.text)));
+      actionButton("copy", t("tasks.thread.copy"), () => copyWithToast(item.text)),
+      forkAtMessage(item));
   }
 
   function reasoningSummary(text) {
@@ -2024,16 +2086,29 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
 
   function choicesFor(session) {
     let choices = composerChoices.get(session.id);
-    if (!choices) {
+    const source = JSON.stringify([session.platform, session.model, session.effort, session.access_mode, session.model_account]);
+    // Keep pending mid-turn user edits (`dirty`) intact across background polls.
+    if (!choices || (!choices.dirty && choices.source !== source)) {
       choices = {
+        source,
         platform: session.platform || "",
+        model_account: session.model_account || "",
+        account_explicit: false,
         model: session.model || "",
         effort: session.effort || "",
         access_mode: session.access_mode || "read_only",
+        dirty: false,
       };
       composerChoices.set(session.id, choices);
     }
     return choices;
+  }
+
+  function resetChoices(session) {
+    composerChoices.delete(session.id);
+    customModelSessions.delete(session.id);
+    composerSignature = "";
+    syncComposer();
   }
 
   function contextItemsFor(session) {
@@ -2111,14 +2186,16 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
   }
 
   function renderModelPicker(session, preset, capabilities, choices, active) {
-    const options = modelOptions(preset, capabilities);
+    const accountOpt = chosenAccountOption(preset, choices.model_account);
+    const options = accountModelOptions(modelOptions(preset, capabilities), accountOpt, t);
     const fallback = defaultModelOption(options);
     const picker = modelPickerGroups(options, choices.model);
     const custom = picker.currentIsCustom || customModelSessions.has(session.id);
-    const locked = active || !presetsLoaded;
+    const locked = !presetsLoaded;
+    const info = modelSourceSummary(capabilities);
     const select = h("select", {
       class: "sw-select sw-model-select", "aria-label": t("tasks.models.label"),
-      title: locked && active ? t("tasks.models.locked") : t("tasks.models.title"),
+      title: [t("tasks.models.title"), active ? t("session.composer.next_turn_short") : "", modelStatusText(capabilities)].filter(Boolean).join(" · "),
       disabled: locked,
       onchange: (event) => {
         const value = event.target.value;
@@ -2128,6 +2205,7 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
           customModelSessions.delete(session.id);
           choices.model = value;
         }
+        choices.dirty = true;
         const nextEfforts = modelEfforts(preset, capabilities, choices.model);
         if (choices.effort && !nextEfforts.includes(choices.effort)) choices.effort = "";
         composerSignature = "";
@@ -2149,28 +2227,11 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
       placeholder: t("tasks.models.custom_placeholder"),
       "aria-label": t("tasks.models.custom_label"), autocomplete: "off", spellcheck: "false",
       disabled: locked,
-      oninput: (event) => { choices.model = event.target.value.trim(); },
+      oninput: (event) => { choices.model = event.target.value.trim(); choices.dirty = true; },
       onchange: () => { composerSignature = ""; syncComposer(); },
     }) : null;
-    const refresh = h("button", {
-      class: "icon-btn sw-model-refresh", type: "button",
-      title: t("tasks.models.refresh"), "aria-label": t("tasks.models.refresh"),
-      disabled: presetsLoading || active,
-      onclick: () => loadPresets(true),
-    }, icon("refresh", "sm"));
-    const info = modelSourceSummary(capabilities);
-    const status = h("div", {
-      class: `sw-model-status ${info.source}${info.error ? " has-error" : ""}`.trim(),
-      title: [localizeServer(info.detail), info.error].filter(Boolean).join(" — "),
-    },
-      h("span", { class: `sw-model-source-tag ${info.source}` }, modelSourceLabel(
-        info.source === "provider_default" ? "none" : info.source)),
-      h("span", { class: "sw-model-status-text" },
-        presetsLoading ? t("tasks.models.checking") : modelStatusText(capabilities)),
-      info.error ? h("span", { class: "sw-model-status-error" }, icon("alert", "sm"), info.error) : null,
-      h("span", { class: "spacer" }),
-      refresh);
-    return { control: h("div", { class: "sw-model-picker" }, select, input), status };
+    const status = info.error ? h("div", { class: "sw-config-note error" }, icon("alert", "sm"), h("span", null, info.error)) : null;
+    return { control: h("div", { class: "sw-model-picker" }, select, input), status, fallback };
   }
 
   function providerOptionLabel(preset) {
@@ -2410,7 +2471,8 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
       (session.approvals?.items || []).map((item) => `${item.id}:${item.status}`).join(","),
       contextItemsFor(session).map((item) => item.id).join(","),
       (sessionImages.get(session.id) || []).map((item) => item.id).join(","),
-      choices.platform, choices.model, choices.effort, choices.access_mode,
+      choices.platform, choices.model_account, choices.account_explicit ? "1" : "0", choices.model, choices.effort, choices.access_mode,
+      choices.dirty ? "d" : "",
       customModelSessions.has(session.id), modelClock, session.quota_exhausted ? "q" : "", session.model_account || "",
       contextPickerOpen, composerConfigOpen, steerEditing?.id || "", String(steerEditing?.text || "").slice(0, 24),
     ].join("|");
@@ -2451,18 +2513,47 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
     const efforts = modelEfforts(preset, capabilities, choices.model);
     if (choices.effort && !efforts.includes(choices.effort)) choices.effort = "";
 
-    const offered = composerProviders(presets, choices.platform);
+    const offered = composerProviders(session.platform === "shell" ? presets : presets.filter((item) => item.id !== "shell"), choices.platform);
     const offNote = presetsLoaded ? switchedOffNote(presets) : "";
+    const nextTurnPending = hasNextTurnChanges(session, choices);
+    const accountRows = composerAccountChoices(preset, t);
+    const accountSelect = accountRows.length ? h("select", {
+      class: "sw-select sw-account-select",
+      "aria-label": t("session.composer.sel_account"),
+      title: [t("session.composer.account_next"), active ? t("session.composer.next_turn_short") : ""].filter(Boolean).join(" · "),
+      disabled: !presetsLoaded,
+      dataset: { composerAccount: "" },
+      onchange: (event) => {
+        choices.model_account = event.target.value;
+        choices.account_explicit = true;
+        choices.dirty = true;
+        const nextOpts = accountModelOptions(modelOptions(preset, capabilities), chosenAccountOption(preset, choices.model_account), t);
+        if (choices.model && nextOpts.length && !nextOpts.some((item) => item.id === choices.model)) {
+          choices.model = "";
+        }
+        composerSignature = "";
+        syncComposer();
+      },
+    }, accountRows.map((row) => h("option", {
+      value: row.value,
+      selected: row.value === (choices.model_account || ""),
+      disabled: Boolean(row.disabled),
+    }, row.label))) : null;
+
     const providerSelect = h("select", {
-      class: "sw-select", "aria-label": t("session.provider"), title: active
-        ? t("session.composer.provider_locked") : t("session.composer.provider_next"),
-      disabled: active || !presetsLoaded,
+      class: "sw-select", "aria-label": t("session.provider"),
+      title: [t("session.composer.provider_next"), active ? t("session.composer.next_turn_short") : ""].filter(Boolean).join(" · "),
+      disabled: !presetsLoaded,
+      dataset: { composerProvider: "" },
       onchange: (event) => {
         const next = presetById(event.target.value);
         if (!next) return;
         choices.platform = next.id;
+        choices.model_account = "";
+        choices.account_explicit = false;
         choices.model = "";
         choices.effort = "";
+        choices.dirty = true;
         const nextModes = next.permission_modes || next.access_modes || ["read_only"];
         choices.access_mode = nextModes.includes(choices.access_mode) ? choices.access_mode
           : nextModes.includes("read_only") ? "read_only" : (nextModes[0] || "read_only");
@@ -2490,10 +2581,15 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
     const effortSelect = h("select", {
       class: "sw-select", "aria-label": t("session.composer.effort_label"),
       title: efforts.length
-        ? (active ? t("session.composer.effort_locked") : t("session.composer.effort_next"))
+        ? [t("session.composer.effort_next"), active ? t("session.composer.next_turn_short") : ""].filter(Boolean).join(" · ")
         : t("tasks.models.no_effort"),
-      disabled: active || !efforts.length,
-      onchange: (event) => { choices.effort = event.target.value; },
+      disabled: !efforts.length,
+      onchange: (event) => {
+        choices.effort = event.target.value;
+        choices.dirty = true;
+        composerSignature = "";
+        syncComposer();
+      },
     },
       efforts.length
         ? [h("option", { value: "" }, t("session.composer.effort_default")),
@@ -2505,12 +2601,11 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
     const accessSelect = h("select", {
       class: `sw-select sw-access-select ${choices.access_mode}`.trim(),
       "aria-label": t("session.permission_mode"),
-      title: active
-        ? t("session.composer.mode_locked")
-        : t("session.composer.mode_next"),
-      disabled: active || allowedAccess.length < 2,
+      title: [t("session.composer.mode_next"), active ? t("session.composer.next_turn_short") : ""].filter(Boolean).join(" · "),
+      disabled: allowedAccess.length < 2,
       onchange: (event) => {
         choices.access_mode = event.target.value;
+        choices.dirty = true;
         composerSignature = "";
         syncComposer();
       },
@@ -2601,15 +2696,26 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
       busy = true;
       sendButton.disabled = true;
       try {
-        const data = await sendSessionMessage(session, text, { mode: mode.mode, context, choices, now: now && mode.mode === "steer" });
+        const nextTurnOverride = active && !turnRunning(session) && nextTurnPending;
+        const sendChoices = {
+          platform: choices.platform,
+          model: choices.model,
+          effort: choices.effort,
+          access_mode: choices.access_mode,
+          ...(choices.account_explicit || choices.platform !== session.platform ? { model_account: choices.model_account } : {}),
+        };
+        const data = await sendSessionMessage(session, text, {
+          mode: mode.mode, context, choices: sendChoices, now: now && mode.mode === "steer", nextTurnOverride,
+        });
         const payload = data.session;
         if (data.mode) {
           ctx.toast(t(data.mode === "interrupt" ? "session.toast.sent_now_interrupt" : "session.toast.sent_now"), "ok");
-        } else if (mode.mode === "steer") {
+        } else if (mode.mode === "steer" && !nextTurnOverride) {
           const status = data.steer?.status;
           ctx.toast(t(status === "delivered" ? "session.toast.steer_delivered"
             : status === "queued" ? "session.toast.steer_queued" : "session.toast.steer_failed"), status === "failed" ? "err" : "ok");
         } else {
+          composerChoices.delete(session.id);
           ctx.toast(t("session.toast.continue_started"), "ok");
         }
         if (payload) patchSessionPayload(payload);
@@ -2662,60 +2768,68 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
     const picker = imagePicker(addImages);
     bindImageInput(input, addImages);
 
-    let accessWarning = null;
-    if (choices.access_mode === "full_access") {
-      accessWarning = h("div", { class: "sw-access-warning" }, icon("shield", "sm"),
-        h("div", null, h("b", null, t("session.access.full_title")),
-          ` — ${t("session.access.full_warning")}`));
+    let compactNote = null;
+    if (active && nextTurnPending) {
+      compactNote = h("div", { class: "sw-config-note next-turn", "data-next-turn-note": "" },
+        icon("clock", "sm"), h("span", null, t("session.composer.next_turn_running_hint")));
+    } else if (choices.access_mode === "full_access") {
+      compactNote = h("div", { class: "sw-config-note warn", title: t("session.access.full_warning") },
+        icon("shield", "sm"), h("span", null, t("session.access.full_title")));
     } else if (isApprovalMode(choices.access_mode)) {
-      accessWarning = h("div", { class: `sw-mode-note ${approvalSupported ? "approval" : "unsupported"}`.trim() },
-        icon(approvalSupported ? "shield" : "alert", "sm"),
-        h("div", null,
-          h("b", null, permissionModeLabel(choices.access_mode)),
-          ` — ${permissionModeDescription(choices.access_mode)} `,
-          approvalSupported
-            ? t("session.access.approval_supported")
-            : t("session.access.approval_unsupported")));
+      compactNote = h("div", {
+        class: `sw-config-note ${approvalSupported ? "info" : "warn"}`,
+        title: `${permissionModeDescription(choices.access_mode)} ${approvalSupported ? t("session.access.approval_supported") : t("session.access.approval_unsupported")}`,
+      }, icon(approvalSupported ? "shield" : "alert", "sm"), h("span", null, permissionModeLabel(choices.access_mode)));
     } else if (choices.access_mode === "plan") {
-      accessWarning = h("div", { class: "sw-mode-note plan" }, icon("shield", "sm"),
-        h("div", null, h("b", null, t("session.access.plan_title")),
-          ` — ${t("session.access.plan_warning")}`));
+      compactNote = h("div", { class: "sw-config-note info", title: t("session.access.plan_warning") },
+        icon("shield", "sm"), h("span", null, t("session.access.plan_title")));
     }
-    const lockHint = active
-      ? h("div", { class: "sw-selector-lock" }, icon("clock", "sm"),
-        mode.mode === "steer" && !session.capabilities?.followup
-          ? t("session.composer.one_shot_hint")
-          : t("session.composer.locked_hint"))
-      : null;
 
-    const fallbackModel = defaultModelOption(modelOptions(preset, capabilities));
-    const configLabel = `${choices.model || (fallbackModel
-      ? t("tasks.models.chip_default", { model: fallbackModel.id })
-      : t("tasks.thread.default_model"))}${choices.effort ? ` · ${choices.effort}` : ""}`;
+    const fallbackModel = modelPicker.fallback || defaultModelOption(modelOptions(preset, capabilities));
+    const modelShort = choices.model || (fallbackModel ? fallbackModel.id : t("tasks.thread.default_model"));
+    const acctShort = choices.model_account && choices.model_account !== "server"
+      ? (chosenAccountOption(preset, choices.model_account)?.label || session.model_account_label || "")
+      : "";
+    const configLabel = [providerName, acctShort, `${modelShort}${choices.effort ? ` · ${choices.effort}` : ""}`].filter(Boolean).join(" · ");
     const configButton = h("button", {
-      class: "sw-chip sw-config-btn", type: "button",
-      title: `${configLabel} · ${t(active ? "session.composer.config_locked" : "session.composer.config_next")}`,
+      class: `sw-chip sw-config-btn ${composerConfigOpen ? "on" : ""} ${active && nextTurnPending ? "has-next" : ""}`.trim(),
+      type: "button",
+      title: `${configLabel} · ${t("session.composer.config_next")}`,
       "aria-expanded": composerConfigOpen ? "true" : "false",
+      dataset: { composerConfigBtn: "" },
       onclick: () => { composerConfigOpen = !composerConfigOpen; contextPickerOpen = false; composerSignature = ""; syncComposer(); },
-    }, icon("sparkles", "sm"), h("span", { class: "sw-config-label" }, configLabel), icon("chevron", "sm"));
-    const configPanel = composerConfigOpen ? h("div", { class: "sw-composer-config" },
-      h("div", { class: "sw-config-row" }, h("span", { class: "sw-config-icon" }, icon("cpu", "sm")),
-        providerSelect,
+    },
+      icon("sparkles", "sm"),
+      h("span", { class: "sw-config-label" }, configLabel),
+      active && nextTurnPending ? h("span", { class: "sw-next-turn-pill", "data-next-turn-badge": "" }, t("session.composer.next_turn_badge")) : null,
+      icon("chevron", "sm"));
+
+    const configField = (labelKey, control, extraClass = "") => h("label", { class: `sw-config-field ${extraClass}`.trim() },
+      h("span", { class: "sw-config-field-label" }, t(labelKey)),
+      control);
+
+    const configPanel = composerConfigOpen ? h("div", { class: "sw-composer-config", "data-composer-config": "" },
+      h("div", { class: "sw-config-head" },
+        h("span", { class: `sw-config-head-badge ${active && nextTurnPending ? "pending" : ""}`.trim() },
+          t(active && nextTurnPending ? "session.composer.next_turn_badge" : "session.composer.next_turn_short")),
+        h("span", { class: "spacer" }),
+        nextTurnPending ? h("button", {
+          class: "btn sm ghost sw-config-reset", type: "button",
+          onclick: () => resetChoices(session),
+        }, t("session.composer.reset_next")) : null,
         h("button", {
           class: "icon-btn sw-provider-refresh", type: "button",
           title: t("session.composer.recheck"),
-          disabled: presetsLoading || active,
+          disabled: presetsLoading,
           onclick: () => loadPresets(true),
         }, icon("refresh", "sm"))),
-      h("div", { class: "sw-config-row" }, h("span", { class: "sw-config-icon" }, icon("sparkles", "sm")),
-        modelPicker.control),
+      h("div", { class: "sw-config-grid" },
+        configField("session.composer.sel_provider", providerSelect),
+        accountSelect ? configField("session.composer.sel_account", accountSelect) : null,
+        configField("session.composer.sel_model", modelPicker.control, accountSelect ? "" : "span-2"),
+        efforts.length ? configField("session.composer.sel_effort", effortSelect) : null),
       modelPicker.status,
-      h("div", { class: "sw-config-row" }, h("span", { class: "sw-config-icon" }, icon("clock", "sm")),
-        effortSelect,
-        h("span", { class: "spacer" }),
-        h("span", { class: "sw-config-hint" }, t(active ? "session.composer.locked_short" : "session.composer.next_turn_short"))),
-      accessWarning,
-      lockHint) : null;
+      compactNote) : null;
     for (const option of accessSelect.options) option.textContent = capFirst(option.textContent);
     // Narrow panes show only the icon: the mode is in the tooltip.
     const accessLabel = accessSelect.selectedOptions?.[0]?.textContent || "";
@@ -3208,6 +3322,34 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
       permissionHistorySection(session),
       approvalSection(session),
       sideChatSection(session),
+      session.remote_worker ? sideSection(t("session.remote_worker.title"), h("div", { class: "sw-worktree-detail" },
+        h("div", { class: "sw-facts" },
+          fact(t("session.remote_worker.name"), session.remote_worker.name || session.remote_worker.id || "—"),
+          fact(t("session.remote_worker.os"), session.remote_worker.os || "—", "mono"),
+          fact(t("session.remote_worker.id"), session.remote_worker.id || "—", "mono"),
+          fact(t("session.remote_worker.mirror"), session.remote_worker.mirror_dir || "—", "mono"),
+          fact(t("session.remote_worker.exec"), t(session.remote_worker.allow_exec ? "tasks.launcher.worker_exec_on" : "tasks.launcher.worker_exec_off"))),
+        h("div", { class: "sw-boundary" }, icon("shield", "sm"),
+          h("div", null, t("session.remote_worker.note"))),
+        h("div", { class: "sw-inline-actions" },
+          h("button", {
+            class: "sw-inline-action", type: "button",
+            onclick: async () => {
+              try {
+                const res = await api.syncWorker(session.remote_worker.id);
+                ctx.toast(t("session.remote_worker.synced", { p: res?.pushed || 0, d: res?.deleted || 0 }), "ok");
+              } catch (err) {
+                ctx.toast(err.message, "err");
+              }
+            },
+          }, icon("refresh", "sm"), t("session.remote_worker.sync_now")),
+          h("button", {
+            class: "sw-inline-action", type: "button",
+            onclick: async () => {
+              const ok = await copyText(session.remote_worker.mirror_dir || "");
+              ctx.toast(ok ? t("action.copied") : t("action.copy"), ok ? "ok" : "err");
+            },
+          }, icon("copy", "sm"), t("session.remote_worker.copy_mirror"))))) : null,
       session.worktree ? sideSection(t("session.group_by.worktree"), h("div", { class: "sw-worktree-detail" },
         h("div", { class: "sw-facts" },
           fact(t("session.fact.branch"), worktreeLabel(session) || "—", "mono"),

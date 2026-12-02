@@ -171,7 +171,7 @@ public final class NotifySettingsActivity extends BaseActivity {
 
     /** Explains what will be notified, then asks Android for the permission. */
     private void optIn() {
-        new AlertDialog.Builder(this)
+        new ArkDialogs.Platform(this)
                 .setTitle(R.string.notify_optin_title)
                 .setMessage(R.string.notify_optin_body)
                 .setNegativeButton(R.string.cancel, (d, w) -> render())
@@ -213,7 +213,7 @@ public final class NotifySettingsActivity extends BaseActivity {
         Accounts.setNotificationsEnabled(this, false);
         render();
         if (Build.VERSION.SDK_INT >= 33 && !shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)) {
-            new AlertDialog.Builder(this)
+            new ArkDialogs.Platform(this)
                     .setTitle(R.string.notify_denied_title)
                     .setMessage(R.string.notify_denied_body)
                     .setNegativeButton(R.string.cancel, null)

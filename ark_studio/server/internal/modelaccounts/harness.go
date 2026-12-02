@@ -114,8 +114,9 @@ var specs = map[string]Spec{
 		KeyEnvs:   []string{"DEEPSEEK_API_KEY", "TENCENTHUB_API_KEY", "DSH_API_KEY"},
 		SetupKeys: []string{"DEEPSEEK_API_KEY", "TENCENTHUB_API_KEY", "DSH_API_KEY"}},
 	HarnessAntigravity: {ID: HarnessAntigravity, Subscription: true, DefaultDir: AntigravityDefaultDir,
-		KeyTargets: []string{"GEMINI_API_KEY"}, KeyEnvs: antigravityKeyEnvs, SetupKeys: []string{"GEMINI_API_KEY"},
-		SignInFiles: AntigravitySignInFiles, ModelAPI: modelAPIAgy, Program: "agy"},
+		KeyTargets: []string{"GEMINI_API_KEY"}, BaseURLEnv: "GOOGLE_GEMINI_BASE_URL", BaseURL: true,
+		KeyEnvs: antigravityKeyEnvs, SetupKeys: []string{"GEMINI_API_KEY", "GOOGLE_GEMINI_BASE_URL"},
+		SignInFiles: AntigravitySignInFiles, ModelAPI: modelAPIAgy, DefaultBase: "https://generativelanguage.googleapis.com", Program: "agy"},
 }
 
 // Harnesses lists the harnesses that can have accounts, in display order.

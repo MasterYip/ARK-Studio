@@ -1,0 +1,33 @@
+<resources>
+    <string name="sw_review">审阅</string>
+    <string name="sw_working">工作中</string>
+    <string name="sw_access">权限模式</string>
+    <string name="sw_model">模型和推理</string>
+    <string name="sw_default_model">默认模型</string>
+    <string name="sw_prompt">初始提示</string>
+    <string name="sw_copy">复制消息</string>
+    <string name="sw_refill">填入输入框</string>
+    <string name="sw_today">今天</string>
+    <string name="sw_yesterday">昨天</string>
+    <string name="sw_command">运行了一条命令</string>
+    <string name="sw_locked">当前轮次使用这些设置。</string>
+    <string name="sw_queued">排队消息（%1$d）</string>
+    <string name="sw_model_name">模型</string>
+    <string name="sw_effort">推理强度</string>
+    <string name="sw_default">默认</string>
+    <string name="sw_queue_state">已排入下一轮</string>
+    <string name="sw_props">会话属性</string>
+    <string name="sw_copy_id">复制会话 ID</string>
+    <string name="sw_copy_replies">复制回复</string>
+    <string name="sw_side_chat">旁支会话</string>
+    <string name="sw_code">代码</string>
+    <string name="sw_copy_code">复制代码</string>
+    <string name="sw_streaming">正在输出回复</string>
+    <string name="sw_thinking">思考中</string>
+    <string name="sw_thought">思考</string>
+    <string name="sw_queue_hint">给 %1$s 的下一轮发送消息…</string>
+    <string name="sw_message_hint">给 %1$s 发消息…</string>
+    <string name="sw_children">%1$d 个子智能体运行中</string>
+    <string name="sw_writing">正在输出</string>
+    <string name="sw_waiting">%1$d 条等待中</string>
+</resources>

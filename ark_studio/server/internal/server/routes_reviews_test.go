@@ -121,3 +121,81 @@ func TestReviewGroupRoutes(t *testing.T) {
 		t.Fatalf("listed as unit: %s", s.raw)
 	}
 }
+
+func TestReviewKindHTTPRoutes(t *testing.T) {
+	app := homeApp(t)
+	homeCreate(t, app, "ReviewKind", "")
+	agent := agentHeaders(app)
+	cursor := updatesCall(t, app, "").body["cursor"].(string)
+
+	// 1. Single task submitted for plan approval over agent API.
+	c1 := mustOK(t, gpuCall(t, app, "POST", "/api/agent/v1/units", map[string]any{
+		"type": "task", "title": "Plan A", "body": "# Plan\nstep 1", "status": "review",
+		"review_kind": "approval", "review_note": "Approve [Plan](#plan) before starting.",
+	}, agent), "create approval task")
+	u1 := c1.body["unit"].(map[string]any)["uid"].(string)
+	if c1.body["unit"].(map[string]any)["review_kind"] != "approval" {
+		t.Fatalf("unit review_kind = %v", c1.body["unit"])
+	}
+
+	// Visible in /api/project needs_you, /api/units/<uid>/review, and /api/me/board.
+	p := mustOK(t, gpuCall(t, app, "GET", "/api/project", nil, nil), "project")
+	var found map[string]any
+	for _, it := range p.body["needs_you"].([]any) {
+		if m := it.(map[string]any); m["uid"] == u1 {
+			found = m
+		}
+	}
+	if found == nil || found["review_kind"] != "approval" {
+		t.Fatalf("needs_you item = %v", found)
+	}
+	rev := mustOK(t, gpuCall(t, app, "GET", "/api/units/"+u1+"/review", nil, nil), "unit review")
+	if rev.body["review_kind"] != "approval" {
+		t.Fatalf("unit review_kind = %v", rev.body)
+	}
+	board := mustOK(t, gpuCall(t, app, "GET", "/api/me/board?fresh=1", nil, nil), "me/board")
+	projs := board.body["projects"].([]any)
+	var boardFound map[string]any
+	for _, pr := range projs {
+		groups := pr.(map[string]any)["groups"].(map[string]any)
+		for _, it := range groups["review"].([]any) {
+			if m := it.(map[string]any); m["uid"] == u1 {
+				boardFound = m
+			}
+		}
+	}
+	if boardFound == nil || boardFound["review_kind"] != "approval" {
+		t.Fatalf("me/board review item = %v", boardFound)
+	}
+
+	// 2. Approval review group: approving moves members to active, not done.
+	c2 := mustOK(t, gpuCall(t, app, "POST", "/api/agent/v1/units", map[string]any{
+		"type": "task", "title": "Plan B", "body": "# Plan\nstep 2", "status": "open",
+	}, agent), "create open task")
+	u2 := c2.body["unit"].(map[string]any)["uid"].(string)
+	rg := mustOK(t, gpuCall(t, app, "POST", "/api/agent/v1/reviews", map[string]any{
+		"title": "Plan approval batch", "review_kind": "approval",
+		"review_note": "Approve [Plan A](" + u1 + "#plan) and [Plan B](" + u2 + "#plan).",
+		"members": []any{u1, u2},
+	}, agent), "create approval group")
+	ref := rg.body["review"].(map[string]any)["id"].(string)
+	if rg.body["review"].(map[string]any)["review_kind"] != "approval" {
+		t.Fatalf("group review_kind = %v", rg.body["review"])
+	}
+	dec := mustOK(t, gpuCall(t, app, "POST", "/api/reviews/"+ref+"/decide", map[string]any{
+		"action": "accept", "note": "Go ahead",
+	}, nil), "approve group")
+	if dec.body["closed"] != true || dec.body["review"].(map[string]any)["review_kind"] != "approval" {
+		t.Fatalf("decide reply = %s", dec.raw)
+	}
+	for _, uid := range []string{u1, u2} {
+		u := mustOK(t, gpuCall(t, app, "GET", "/api/units/"+uid, nil, nil), "get "+uid)
+		if got := u.body["unit"].(map[string]any)["status"]; got != "active" {
+			t.Fatalf("%s status after approval = %v, want active", uid, got)
+		}
+	}
+	upd := updatesCall(t, app, "?since="+cursor)
+	if !strings.Contains(upd.raw, "approved review group") || !strings.Contains(upd.raw, `"review_kind": "approval"`) {
+		t.Fatalf("agentwatch approval update missing fields: %s", upd.raw)
+	}
+}

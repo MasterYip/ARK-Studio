@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ark_dialog_close">关闭</string>
+    <string name="checks_local">本地启发式</string>
+    <string name="checks_insights">洞察</string>
+    <string name="checks_api">智能体 API</string>
+    <string name="checks_api_hint">编码智能体通过个人令牌访问。操作会记在令牌所属的账号名下。</string>
+    <string name="checks_tokens">智能体访问令牌</string>
+    <string name="checks_refresh">重新检查</string>
+    <string name="checks_apply">应用连接</string>
+    <string name="workspace_menu_heading">ARK Studio · 前往</string>
+    <string name="workspace_menu_search">搜索</string>
+    <string name="workspace_menu_create">新建节点</string>
+</resources>

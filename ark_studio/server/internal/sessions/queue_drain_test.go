@@ -20,6 +20,9 @@ func fakeTurn() {
 		prompt = os.Args[len(os.Args)-1]
 	}
 	last := fakeLastLine(prompt)
+	if acct := os.Getenv("ARK_FAKE_ACCT"); acct != "" { // the model account (account_switch_test.go)
+		last = strings.Fields(last + " x")[0] + "@" + acct
+	}
 	if f, err := os.OpenFile(os.Getenv("ARK_FAKE_TURNS"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); err == nil {
 		_, _ = f.WriteString(last + "\n")
 		_ = f.Close()

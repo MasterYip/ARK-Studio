@@ -42,10 +42,23 @@ public final class NodeBrowserActivity extends BaseActivity {
 
     @Override protected String workspaceWebRoute() { return route; }
 
+    @Override
+    boolean reopenActiveWorkspace() {
+        return WebRoutes.MAP.equals(route) && getIntent().getBooleanExtra("graph_list", false);
+    }
+
     private String metricQuery() {
         if (!WebRoutes.MAP.equals(route)) return "";
         String metric = getIntent().getStringExtra("metric");
         if (metric == null) return "";
+        if ("homeRows".equals(metric)) {
+            StringBuilder query = new StringBuilder();
+            for (String key : new String[]{"statuses", "assignees"}) {
+                String value = getIntent().getStringExtra(key);
+                if (value != null && !value.isEmpty()) query.append("&").append(key).append("=").append(ArkClient.enc(value));
+            }
+            return query.toString();
+        }
         switch (metric) {
             case "active": case "blocked": case "review": return "&statuses=" + metric;
             case "open": return "&statuses=inbox,open,active,review,blocked";
@@ -69,6 +82,11 @@ public final class NodeBrowserActivity extends BaseActivity {
                 : WebRoutes.OUTPUT.equals(route) ? R.string.web_output
                 : WebRoutes.MAP.equals(route) ? R.string.web_map : R.string.web_editor;
         boolean primary = exclude == null && topic == null && focusUid == null && !getIntent().hasExtra("metric_title");
+        if (primary && WebRoutes.MAP.equals(route) && !getIntent().getBooleanExtra("graph_list", false)) {
+            startActivity(WorkspaceMapActivity.open(this));
+            finish();
+            return;
+        }
         boolean research = WebRoutes.IDEAS.equals(route) || WebRoutes.PLAN.equals(route);
         if (primary && (research || WebRoutes.MAP.equals(route))) {
             buildWorkspaceFrame(getString(research ? R.string.shell_research : R.string.shell_map),
@@ -77,7 +95,7 @@ public final class NodeBrowserActivity extends BaseActivity {
                 setWorkspaceTabs(new int[]{R.string.shell_ideas, R.string.shell_topics, R.string.review_title},
                         WebRoutes.IDEAS.equals(route) ? 0 : 1, index -> {
                             if (index == 2) {
-                                openWeb("#/research/review");
+                                startActivity(ResearchActivity.intent(this,"#/research/review"));
                                 return;
                             }
                             String next = index == 0 ? WebRoutes.IDEAS : WebRoutes.PLAN;
@@ -92,13 +110,17 @@ public final class NodeBrowserActivity extends BaseActivity {
                     : getIntent().hasExtra("metric_title") ? getIntent().getStringExtra("metric_title")
                     : topic == null ? getString(title) : getIntent().getStringExtra("topic_name"), true);
             setSubtitle(session.projectName);
-            if (exclude == null) addAction(getString(R.string.web_short), v -> openWeb(route));
+            if (exclude == null) addAction(getString(R.string.global_search), v -> WorkspaceMenu.open(this,"#/search"));
+        }
+        if (primary && WebRoutes.MAP.equals(route)) {
+            addAction(getString(R.string.graph_map), v -> finish());
         }
         if (state != null) {
             offset = state.getInt("offset");
             query = state.getString("query", "");
         }
         if (focusUid != null) {
+            addAction(getString(R.string.graph_map), v -> startActivity(GraphActivity.local(this, focusUid)));
             showLoading();
             return;
         }
@@ -144,7 +166,7 @@ public final class NodeBrowserActivity extends BaseActivity {
     @Override
     protected void onResume() {
         super.onResume();
-        if (ready()) reload();
+        if (ready() && !isFinishing()) reload();
     }
 
     @Override
@@ -160,6 +182,8 @@ public final class NodeBrowserActivity extends BaseActivity {
             path = topic == null ? "/api/topics" : "/api/units/" + ArkClient.enc(topic) + "/members";
         } else {
             String types = WebRoutes.IDEAS.equals(route) ? "idea" : WebRoutes.OUTPUT.equals(route) ? "production,artifact" : "";
+            if (WebRoutes.MAP.equals(route) && "homeRows".equals(getIntent().getStringExtra("metric")))
+                types = getIntent().getStringExtra("types") == null ? "" : getIntent().getStringExtra("types");
             if (WebRoutes.MAP.equals(route) && "late_tasks".equals(getIntent().getStringExtra("metric"))) types = "task";
             path = "/api/units?facets=0&slim=1&sort=updated&limit=" + PAGE + "&offset=" + offset
                     + "&types=" + ArkClient.enc(types) + "&q=" + ArkClient.enc(query) + metricQuery();
@@ -279,6 +303,7 @@ public final class NodeBrowserActivity extends BaseActivity {
                 openDetail(u);
             }
         });
+        if (exclude == null) NodeMenu.attach(this, row, u);
         content.addView(row);
     }
 }

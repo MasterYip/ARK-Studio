@@ -17,11 +17,14 @@ import { t } from "./i18n.js";
 import { icon } from "./icons.js";
 import { api, appUrl, authenticatedUrl } from "./api.js";
 import { openModal, confirmDialog, toast } from "./components.js";
+import { openContextMenu } from "./context-menu.js";
 import { loadXterm, themeNow, monoFont } from "./terminal-panel.js";
 import { socketUrl, exitNotice } from "./terminal-model.js";
 import {
-  HARNESSES, KIND_API, harnessLabel, formatTokens, loginReady, accountRequest, accessSummary, rateLimitLines,
+  HARNESSES, KIND_API, KIND_GOOGLE, harnessLabel, formatTokens, loginReady, accountRequest, accessSummary, rateLimitLines,
   accountKind, kindLabel, whoLine, accountStatus, harnessInfo, accountProblem, modelsLine,
+  isAIStudioHarness, quotaPoolHintKey,
+  ACCOUNT_SERVER, SWITCH_MODES, NEW_SESSION_PICKS, switchState, moveItem, switchRequest, cooldownLine,
 } from "./model-accounts-model.js";
 
 // The login terminal's lead and the sign-in method's name per harness.
@@ -33,10 +36,15 @@ const LOGIN_LEAD = {
 const SIGN_IN_LABEL = {
   codex: "model_accounts.method.sign_in_codex", claude: "model_accounts.method.sign_in_claude",
   gemini: "model_accounts.method.sign_in_gemini", opencode: "model_accounts.method.sign_in_opencode",
-  antigravity: "model_accounts.method.sign_in_gemini",
+  antigravity: "model_accounts.method.sign_in_antigravity",
 };
 const KEY_PLACEHOLDER = { codex: "OPENAI_API_KEY", claude: "ANTHROPIC_API_KEY", gemini: "GEMINI_API_KEY", antigravity: "GEMINI_API_KEY" };
-const BASE_PLACEHOLDER = { codex: "https://…/v1", claude: "https://…", gemini: "https://…" };
+const BASE_PLACEHOLDER = {
+  codex: "https://…/v1",
+  claude: "https://…",
+  gemini: "https://generativelanguage.googleapis.com",
+  antigravity: "https://generativelanguage.googleapis.com",
+};
 
 const when = (iso) => fmtDateTime(iso);
 
@@ -149,10 +157,11 @@ export function openAccountForm(data, account, onSaved, { harness: fixedHarness 
   const info = () => harnessInfo(data, harness.value);
   const signInOption = h("option", { value: "subscription" });
   const folderOption = h("option", { value: "folder" }, t("model_accounts.method.folder"));
+  const apiKeyOption = h("option", { value: "api_key" }, t("model_accounts.method.api_key_env"));
   const method = h("select", { class: "select", disabled: editing, "data-model-account-method": "" },
     signInOption,
     folderOption,
-    h("option", { value: "api_key" }, t("model_accounts.method.api_key_env")));
+    apiKeyOption);
   method.value = account ? (account.config_dir ? "folder" : account.method) : (info().subscription ? "subscription" : "api_key");
   const keyEnv = h("input", { class: "input mono", value: account?.key_env || "", placeholder: "OPENAI_API_KEY", autocomplete: "off", spellcheck: "false" });
   const baseUrl = h("input", { class: "input mono", value: account?.base_url || "", placeholder: "https://…/v1", autocomplete: "off", spellcheck: "false" });
@@ -163,7 +172,11 @@ export function openAccountForm(data, account, onSaved, { harness: fixedHarness 
   const keyKindField = h("div", { class: "field" }, h("label", null, t("model_accounts.form.key_kind")), keyKind, keyKindHint);
   const baseUrlField = h("div", { class: "field" }, h("label", null, t("model_accounts.form.base_url")), baseUrl,
     h("div", { class: "session-hint" }, t("model_accounts.form.base_url_hint")));
+  const poolNoteText = h("span", null);
+  const poolNote = h("div", { class: "model-account-pool-note field full", hidden: true, "data-ai-studio-note": "" },
+    icon("spark", "sm"), poolNoteText);
   const apiFields = h("div", { class: "launch-form" },
+    poolNote,
     h("div", { class: "field" }, h("label", null, t("model_accounts.form.key_env")), keyEnv,
       h("div", { class: "session-hint" }, t("model_accounts.form.key_env_hint"))),
     baseUrlField,
@@ -202,6 +215,9 @@ export function openAccountForm(data, account, onSaved, { harness: fixedHarness 
   const sync = () => {
     const spec = info();
     signInOption.textContent = t(SIGN_IN_LABEL[harness.value] || "model_accounts.method.sign_in_codex");
+    apiKeyOption.textContent = isAIStudioHarness(harness.value)
+      ? t("model_accounts.method.api_key_ai_studio")
+      : t("model_accounts.method.api_key_env");
     signInOption.hidden = !spec.subscription;
     folderOption.hidden = !spec.subscription;
     signInOption.disabled = !spec.subscription;
@@ -209,6 +225,9 @@ export function openAccountForm(data, account, onSaved, { harness: fixedHarness 
     if (!spec.subscription && method.value !== "api_key") method.value = "api_key";
     const usesKey = method.value === "api_key";
     apiFields.hidden = !usesKey;
+    const poolKey = quotaPoolHintKey(harness.value, method.value);
+    poolNote.hidden = !poolKey;
+    if (poolKey) poolNoteText.textContent = t(poolKey);
     subHint.hidden = usesKey;
     subHint.textContent = method.value === "folder" ? t("model_accounts.form.folder_hint") : t(`model_accounts.form.subscription_hint_${harness.value}`) === `model_accounts.form.subscription_hint_${harness.value}`
       ? t("model_accounts.form.subscription_hint") : t(`model_accounts.form.subscription_hint_${harness.value}`);
@@ -306,9 +325,13 @@ function limitsLine(limits) {
     icon("clock", "sm"), h("span", null, lines.join(" · ")));
 }
 
-function kindChip(kind) {
-  const text = kindLabel(kind, t);
-  return text ? h("span", { class: `account-kind ${kind}`, "data-account-kind": kind }, text) : null;
+function kindChip(kind, harness = "") {
+  const text = kindLabel(kind, t, harness);
+  if (!text) return null;
+  const extra = isAIStudioHarness(harness) && kind === KIND_API
+    ? " ai-studio"
+    : (harness === "antigravity" && kind === KIND_GOOGLE ? " antigravity-oauth" : "");
+  return h("span", { class: `account-kind ${kind}${extra}`, "data-account-kind": kind }, text);
 }
 
 function defaultBadge(on) {
@@ -316,19 +339,90 @@ function defaultBadge(on) {
     icon("check", "sm"), t("model_accounts.default_badge")) : null;
 }
 
-async function makeDefault(harness, id, reload) {
+async function makeDefault(harness, id, reload, done = "model_accounts.default_set") {
   try {
     reload(await api.saveModelAccountSettings({ defaults: { [harness]: id } }));
-    toast(t("model_accounts.default_set"), "ok");
+    toast(t(done), "ok");
   } catch (err) {
     toast(err.message, "err");
   }
 }
 
-function defaultButton(harness, id, isDefault, reload) {
-  if (isDefault) return null;
-  return h("button", { class: "btn sm ghost", type: "button", "data-account-make-default": id || "server",
-    onclick: () => makeDefault(harness, id, reload) }, t("model_accounts.make_default"));
+// The current project's default (Project › Agents): set or unset it here.
+function projectDefaultOf(data, harness) {
+  return (data.project && data.project.defaults && data.project.defaults[harness]) || "";
+}
+
+function projectBadge(data, harness, id) {
+  if (!data.project || projectDefaultOf(data, harness) !== id) return null;
+  return h("span", { class: "account-default project", "data-account-project-default": "",
+    title: t("model_accounts.project_default_title", { project: data.project.name || data.project.id }) },
+  icon("folder", "sm"), t("model_accounts.project_default_badge"));
+}
+
+async function toggleProjectDefault(data, harness, id, reload) {
+  const on = projectDefaultOf(data, harness) === id;
+  try {
+    await api.saveProjectModelAccounts({ [harness]: on ? "" : id });
+    toast(t("model_accounts.saved"), "ok");
+    reload();
+  } catch (err) {
+    toast(err.message, "err");
+  }
+}
+
+// While an account cools down after its usage limit.
+function cooldownMeta(item) {
+  const text = cooldownLine(item, { t, when });
+  return text ? h("span", { class: "warn", "data-model-account-cooldown": "" }, icon("clock", "sm"), text) : null;
+}
+
+async function clearCooldown(harness, id, reload) {
+  try {
+    reload(await api.saveModelAccountSettings({ clear_cooldown: { harness, id: id === ACCOUNT_SERVER ? "" : id } }));
+    toast(t("model_accounts.cooldown_cleared"), "ok");
+  } catch (err) { toast(err.message, "err"); }
+}
+
+async function run(action) {
+  try { await action(); } catch (err) { toast(err.message, "err"); }
+}
+
+function quotaError(item) {
+  const message = item && item.quota && item.quota.error;
+  return message ? h("span", { class: "warn", "data-model-account-quota-error": "", title: message },
+    t("model_accounts.quota.error", { message })) : null;
+}
+
+// The server's own setup: only its proxy is ARK's to set.
+function openServerSetupForm(data, group, reload) {
+  const setup = group.setup || {};
+  const proxy = h("input", { class: "input mono", value: setup.proxy || "", autocomplete: "off", spellcheck: "false",
+    placeholder: data.proxy ? t("model_accounts.form.proxy_inherit", { proxy: data.proxy }) : "http://host:port",
+    "data-server-setup-proxy": group.harness });
+  const error = h("div", { class: "session-hint danger" });
+  openModal({
+    title: t("model_accounts.server_edit_title", { harness: harnessLabel(group.harness, t) }),
+    body: h("div", { class: "model-account-form" },
+      h("p", { class: "settings-lead" }, t("model_accounts.server_edit_lead")),
+      setup.config_dir ? fact(t("model_accounts.form.config_dir"), h("code", null, setup.config_dir)) : null,
+      h("div", { class: "field full" }, h("label", null, t("model_accounts.form.proxy")), proxy,
+        h("div", { class: "session-hint" }, t("model_accounts.server_proxy_hint"))),
+      error),
+    actions: [
+      { label: t("action.cancel"), ghost: true },
+      { label: t("action.save"), primary: true, onClick: async () => {
+        try {
+          reload(await api.saveModelAccountSettings({ server_proxies: { [group.harness]: proxy.value.trim() } }));
+          toast(t("model_accounts.saved"), "ok");
+          return true;
+        } catch (err) {
+          error.textContent = err.message;
+          return false;
+        }
+      } },
+    ],
+  });
 }
 
 function problemLine(problem) {
@@ -337,8 +431,32 @@ function problemLine(problem) {
     icon("alert", "sm"), h("span", null, problem.detail || problem.text));
 }
 
-function accountRowShell({ id, ready, statusText, title, who, meta, actions, kind, problem = null }) {
-  return h("div", { class: `account-row ${ready ? "ready" : "unauthenticated"}${problem ? " problem" : ""}`, "data-model-account": id },
+/**
+ * A ⋯ button and the row's right-click menu, both opening `items()`
+ * (context-menu.js items: id, label, icon, disabled, danger, title, onClick).
+ */
+export function menuButton(items, { label = t("model_accounts.more"), attrs = {} } = {}) {
+  const open = (x, y, anchor) => openContextMenu({ x, y, items: items(), className: "account-menu", returnFocus: anchor });
+  const button = h("button", { class: "btn sm ghost account-more", type: "button", title: label, "aria-label": label,
+    "aria-haspopup": "menu", ...attrs, onclick: (event) => {
+      event.stopPropagation();
+      const r = event.currentTarget.getBoundingClientRect();
+      open(r.left, r.bottom + 4, event.currentTarget);
+    } }, icon("more", "sm"));
+  const attach = (el) => {
+    el.addEventListener("contextmenu", (event) => {
+      if (event.target.closest("input, textarea, select, a")) return;
+      event.preventDefault();
+      event.stopPropagation();
+      open(event.clientX, event.clientY, button);
+    });
+    return el;
+  };
+  return { button, attach };
+}
+
+function accountRowShell({ id, ready, statusText, title, who, meta, actions, kind, problem = null, menu = null }) {
+  const row = h("div", { class: `account-row ${ready ? "ready" : "unauthenticated"}${problem ? " problem" : ""}`, "data-model-account": id },
     h("span", { class: `provider-dot ${ready ? "ready" : "unauthenticated"}` }),
     h("div", { class: "account-row-main" },
       h("div", { class: "account-row-title" }, ...title),
@@ -346,13 +464,34 @@ function accountRowShell({ id, ready, statusText, title, who, meta, actions, kin
       problemLine(problem),
       meta.filter(Boolean).length ? h("div", { class: "provider-meta account-row-meta" }, meta) : null),
     h("div", { class: "account-row-side" },
-      h("span", { class: `pill ${problem ? "err" : ready ? "ok" : "warn"}`, "data-model-account-status": "", title: problem?.detail || "" }, statusText)),
+      h("span", { class: `pill ${problem ? "err" : ready ? "ok" : "warn"}`, "data-model-account-status": "", title: problem?.detail || "" }, statusText),
+      menu ? menu.button : null),
     actions.filter(Boolean).length ? h("div", { class: "account-row-actions" }, actions) : null);
+  return menu ? menu.attach(row) : row;
+}
+
+// The default items every row has, in one order.
+function defaultItems(data, harness, id, isDefault, reload) {
+  const serverDefault = id === ACCOUNT_SERVER;
+  const items = [
+    isDefault
+      ? { id: "unset-default", icon: "x", label: t("model_accounts.unset_default"), disabled: serverDefault,
+        title: serverDefault ? t("model_accounts.server_is_default") : "",
+        onClick: () => makeDefault(harness, "", reload, "model_accounts.default_unset") }
+      : { id: "make-default", icon: "check", label: t("model_accounts.make_default"),
+        onClick: () => makeDefault(harness, serverDefault ? "" : id, reload) },
+  ];
+  if (data.project) {
+    const on = projectDefaultOf(data, harness) === id;
+    items.push({ id: "project-default", icon: "folder", label: t(on ? "model_accounts.project_default_unset" : "model_accounts.project_default"),
+      hint: data.project.name || data.project.id, onClick: () => toggleProjectDefault(data, harness, id, reload) });
+  }
+  return items;
 }
 
 // The server's own setup of a harness: the CLI's default folder and the
 // server's variables.
-function serverRow(data, group, reload) {
+function serverRow(data, group, reload, { details = null } = {}) {
   const setup = group.setup || {};
   // An agent that only takes a key (Cursor, DSH): the server's variables.
   const keyOnly = !harnessInfo(data, group.harness).subscription;
@@ -369,70 +508,101 @@ function serverRow(data, group, reload) {
     : keyOnly ? t("model_accounts.who.no_key_vars", { names: unsetNames }) : whoLine({ ...setup, harness: group.harness }, t);
   const isDefault = !group.defaultId;
   const idleKey = keyOnly ? "model_accounts.status.key_missing" : accountStatus({ ...setup, problem: null }).key;
+  const item = { ...setup, id: ACCOUNT_SERVER };
+  const proxyText = setup.proxy === "direct" ? t("model_accounts.proxy_direct")
+    : setup.proxy ? t("model_accounts.proxy_line", { proxy: setup.proxy }) : "";
+  const onServer = t("model_accounts.server_login_hint");
+  const items = () => [
+    ...defaultItems(data, group.harness, ACCOUNT_SERVER, isDefault, reload),
+    { separator: true },
+    { id: "edit", icon: "edit", label: t("model_accounts.server_edit"), onClick: () => openServerSetupForm(data, group, reload) },
+    { id: "login", icon: "terminal", label: t("model_accounts.login.button"), disabled: true, title: onServer },
+    { id: "signout", icon: "user", label: t("model_accounts.signout"), disabled: true, title: onServer },
+    group.harness === "antigravity" ? { id: "quota", icon: "refresh", label: t("model_accounts.quota.refresh"), disabled: !signedIn,
+      title: t("model_accounts.quota.title"), onClick: () => run(async () => reload(await api.saveModelAccountSettings({ refresh_quota: group.harness }))) } : null,
+    cooldownLine(item, { t }) ? { id: "cooldown", icon: "clock", label: t("model_accounts.cooldown_clear"),
+      onClick: () => clearCooldown(group.harness, ACCOUNT_SERVER, reload) } : null,
+    details ? { id: "details", icon: "info", label: t("model_accounts.menu.details"), onClick: details } : null,
+    { separator: true },
+    { id: "remove", icon: "trash", label: t("model_accounts.remove"), danger: true, disabled: true, title: t("model_accounts.server_no_remove") },
+  ];
   return accountRowShell({
     id: "server", ready, kind, problem,
     statusText: problem ? problem.text : t(ready ? "model_accounts.ready" : idleKey),
-    title: [h("b", null, t("model_accounts.server_row")), kindChip(kind), defaultBadge(isDefault)],
+    title: [h("b", null, t("model_accounts.server_row")), kindChip(kind, group.harness), defaultBadge(isDefault), projectBadge(data, group.harness, ACCOUNT_SERVER)],
     who,
     meta: [
       setup.config_dir ? h("span", { class: "mono", title: t("model_accounts.server_row_hint") }, setup.config_dir) : null,
       !viaEnv && keys.length ? h("span", { "data-key-envs": "" }, t("model_accounts.keys_set", { names: keys.map((k) => k.name).join(", ") })) : null,
+      proxyText ? h("span", { "data-account-proxy": "" }, proxyText) : null,
+      setup.usage && setup.usage.sessions ? h("span", null, t("providers.details.sessions", { n: setup.usage.sessions })) : null,
       limitsLine(setup.rate_limits),
+      quotaError(setup),
+      cooldownMeta(item),
     ],
-    actions: [defaultButton(group.harness, "", isDefault, reload)],
+    actions: [],
+    menu: menuButton(items, { attrs: { "data-account-menu": "server" } }),
   });
 }
 
-function accountRow(data, group, account, reload) {
+function accountRow(data, group, account, reload, { details = null } = {}) {
   const login = account.login || {};
   const status = accountStatus(account);
   const kind = accountKind(account);
   const usage = account.usage || {};
   const projectName = (id) => (data.projects || []).find((p) => p.id === id)?.name || id;
   const isDefault = group.defaultId === account.id;
-  const actions = [];
   // Sign-in and sign-out are for account sign-ins; a folder holding a key is
   // changed in the folder itself.
-  if (account.method === "subscription" && kind !== KIND_API) {
-    actions.push(h("button", { class: "btn sm", type: "button", "data-model-account-login": account.id,
-      onclick: () => openLoginDialog(account, () => reload()) }, icon("terminal", "sm"),
-    t(status.ready ? "model_accounts.relogin" : "model_accounts.login.button")));
-    if (status.ready) {
-      actions.push(h("button", { class: "btn sm ghost", type: "button", "data-model-account-signout": account.id, onclick: async () => {
-        const ok = await confirmDialog(t("model_accounts.signout_confirm", { label: account.label }),
-          { title: t("model_accounts.signout"), confirmLabel: t("model_accounts.signout"), danger: true });
-        if (!ok) return;
-        try { reload(await api.modelAccountAction(account.id, "signout")); } catch (err) { toast(err.message, "err"); }
-      } }, t("model_accounts.signout")));
-    }
+  const signs = account.method === "subscription" && kind !== KIND_API;
+  const modelsInfo = account.models_info || {};
+  const login_ = () => openLoginDialog(account, () => reload());
+  const remove = async () => {
+    const ok = await confirmDialog(t("model_accounts.remove_confirm", { label: account.label }),
+      { title: t("model_accounts.remove"), confirmLabel: t("model_accounts.remove"), danger: true });
+    if (!ok) return;
+    run(async () => reload(await api.modelAccountAction(account.id, "delete")));
+  };
+  const signout = async () => {
+    const ok = await confirmDialog(t("model_accounts.signout_confirm", { label: account.label }),
+      { title: t("model_accounts.signout"), confirmLabel: t("model_accounts.signout"), danger: true });
+    if (!ok) return;
+    run(async () => reload(await api.modelAccountAction(account.id, "signout")));
+  };
+  const keyOnly = t("model_accounts.key_no_login");
+  const items = () => [
+    ...defaultItems(data, group.harness, account.id, isDefault, reload),
+    { separator: true },
+    { id: "edit", icon: "edit", label: t("action.edit"), onClick: () => openAccountForm(data, account, reload) },
+    { id: "login", icon: "terminal", label: t(status.ready ? "model_accounts.relogin" : "model_accounts.login.button"),
+      disabled: !signs, title: signs ? "" : keyOnly, onClick: login_ },
+    { id: "signout", icon: "user", label: t("model_accounts.signout"), disabled: !signs || !status.ready,
+      title: signs ? "" : keyOnly, onClick: signout },
+    { id: "models", icon: "sparkles", label: t("model_accounts.models.refresh"), disabled: !modelsInfo.lists,
+      title: t("model_accounts.models.refresh_title"), onClick: () => run(async () => reload(await api.modelAccountAction(account.id, "models"))) },
+    account.harness === "antigravity" && account.method === "subscription"
+      ? { id: "quota", icon: "refresh", label: t("model_accounts.quota.refresh"), disabled: !status.ready, title: t("model_accounts.quota.title"),
+        onClick: () => run(async () => reload(await api.modelAccountAction(account.id, "quota"))) } : null,
+    cooldownLine(account, { t }) ? { id: "cooldown", icon: "clock", label: t("model_accounts.cooldown_clear"),
+      onClick: () => clearCooldown(group.harness, account.id, reload) } : null,
+    details ? { id: "details", icon: "info", label: t("model_accounts.menu.details"), onClick: details } : null,
+    { separator: true },
+    { id: "remove", icon: "trash", label: t("model_accounts.remove"), danger: true, onClick: remove },
+  ];
+  // Visible: only what needs doing now (a sign-in), and the menu.
+  const actions = [];
+  if (signs && !status.ready) {
+    actions.push(h("button", { class: "btn sm", type: "button", "data-model-account-login": account.id, onclick: login_ },
+      icon("terminal", "sm"), t("model_accounts.login.button")));
   }
-  actions.push(defaultButton(group.harness, account.id, isDefault, reload));
-  actions.push(h("button", { class: "btn sm ghost", type: "button", title: t("action.edit"), "aria-label": t("action.edit"),
-    onclick: () => openAccountForm(data, account, reload) }, icon("edit", "sm")));
-  actions.push(h("button", { class: "btn sm ghost danger", type: "button", title: t("model_accounts.remove"),
-    "aria-label": t("model_accounts.remove"), onclick: async () => {
-      const ok = await confirmDialog(t("model_accounts.remove_confirm", { label: account.label }),
-        { title: t("model_accounts.remove"), confirmLabel: t("model_accounts.remove"), danger: true });
-      if (!ok) return;
-      try { reload(await api.modelAccountAction(account.id, "delete")); } catch (err) { toast(err.message, "err"); }
-    } }, icon("trash", "sm")));
   const proxy = account.effective_proxy ? t("model_accounts.proxy_line", { proxy: account.effective_proxy })
     : t(account.proxy === "direct" ? "model_accounts.proxy_direct" : "model_accounts.proxy_server");
   const problem = accountProblem(account, t);
   const models = modelsLine(account, t);
-  const modelsInfo = account.models_info || {};
-  if (modelsInfo.lists) {
-    actions.unshift(h("button", { class: "btn sm ghost", type: "button", title: t("model_accounts.models.refresh_title"),
-      "data-model-account-models-refresh": account.id, onclick: async (event) => {
-        const btn = event.currentTarget;
-        btn.disabled = true;
-        try { reload(await api.modelAccountAction(account.id, "models")); } catch (err) { toast(err.message, "err"); btn.disabled = false; }
-      } }, icon("refresh", "sm"), t("model_accounts.models.refresh")));
-  }
   return accountRowShell({
     id: account.id, ready: status.ready, kind, problem,
     statusText: problem ? problem.text : t(status.key),
-    title: [h("b", null, account.label), kindChip(kind), defaultBadge(isDefault)],
+    title: [h("b", null, account.label), kindChip(kind, group.harness), defaultBadge(isDefault), projectBadge(data, group.harness, account.id)],
     who: whoLine(account, t),
     meta: [
       account.config_dir ? h("span", { class: "mono", title: account.config_dir }, t("model_accounts.imported", { dir: account.config_dir })) : null,
@@ -440,6 +610,8 @@ function accountRow(data, group, account, reload) {
       h("span", null, t("model_accounts.usage_line", { n: usage.sessions || 0, tokens: formatTokens(usage.total_tokens),
         input: formatTokens(usage.input_tokens), output: formatTokens(usage.output_tokens) })),
       limitsLine(account.rate_limits),
+      quotaError(account),
+      cooldownMeta(account),
       models.text ? h("span", { "data-model-account-models": "", title: (modelsInfo.listed || []).map((m) => m.id).concat(modelsInfo.extra || []).join(", ") },
         icon("sparkles", "sm"), models.text) : null,
       models.error && (!problem || problem.source !== "models")
@@ -448,14 +620,135 @@ function accountRow(data, group, account, reload) {
       login.state === "unreadable" ? h("span", { class: "warn" }, t("model_accounts.login.unreadable")) : null,
     ],
     actions,
+    menu: menuButton(items, { attrs: { "data-account-menu": account.id } }),
   });
+}
+
+// ------------------------------------------------------------ switching
+
+const modeLabel = (mode) => t(`model_accounts.switch.mode.${mode || "ask"}`);
+const pickLabel = (pick) => t(`model_accounts.switch.pick.${pick || "none"}`);
+
+async function saveSwitching(body, reload) {
+  try {
+    reload(await api.saveModelAccountSettings(body));
+    toast(t("model_accounts.saved"), "ok");
+    return true;
+  } catch (err) {
+    toast(err.message, "err");
+    return false;
+  }
+}
+
+function switchingFields(harness, state) {
+  const mode = h("select", { class: "select sm", "data-switch-mode": harness, "aria-label": t("model_accounts.switch.title") },
+    h("option", { value: "" }, t("model_accounts.switch.inherit", { mode: modeLabel(state.defaultMode) })),
+    ...SWITCH_MODES.map((m) => h("option", { value: m }, modeLabel(m))));
+  mode.value = state.ownMode;
+  const pick = h("select", { class: "select sm", "data-switch-new": harness, "aria-label": t("model_accounts.switch.new_title") },
+    h("option", { value: "" }, t("model_accounts.switch.inherit", { mode: pickLabel(state.defaultNewSessions) })),
+    ...NEW_SESSION_PICKS.filter(Boolean).map((p) => h("option", { value: p }, pickLabel(p))));
+  pick.value = state.ownNewSessions;
+  const fields = [
+    h("label", { class: "harness-switching-field" }, h("span", null, t("model_accounts.switch.title")), mode),
+    h("label", { class: "harness-switching-field" }, h("span", null, t("model_accounts.switch.new_title")), pick),
+  ];
+  return { mode, pick, fields };
+}
+
+/** The order editor: drag a row or use the arrows; untick to leave one out. */
+export function openSwitchOrder(data, harness, reload) {
+  const state = switchState(data, harness, { serverLabel: t("model_accounts.server_row") });
+  const { mode, pick, fields } = switchingFields(harness, state);
+  const acctById = new Map((data.accounts || []).filter((a) => a && a.harness === harness).map((a) => [a.id, a]));
+  const setupItem = (data.default_setup || []).find((s) => s && s.harness === harness) || { harness };
+  const rowKind = (row) => accountKind(row.id === ACCOUNT_SERVER ? setupItem : (acctById.get(row.id) || { harness }));
+  let rows = state.rows.map((r) => ({ ...r }));
+  const list = h("ol", { class: "switch-order", "data-switch-order": harness });
+  let dragFrom = -1;
+  const paint = () => {
+    clear(list);
+    rows.forEach((row, i) => {
+      const box = h("input", { type: "checkbox", checked: !row.excluded, "aria-label": t("model_accounts.switch.include") });
+      const up = h("button", { class: "btn sm ghost", type: "button", title: t("model_accounts.switch.up"), "aria-label": t("model_accounts.switch.up"),
+        disabled: i === 0, "data-switch-up": row.id, onclick: () => { rows = moveItem(rows, i, i - 1); paint(); } }, icon("arrowUp", "sm"));
+      const down = h("button", { class: "btn sm ghost", type: "button", title: t("model_accounts.switch.down"), "aria-label": t("model_accounts.switch.down"),
+        disabled: i === rows.length - 1, "data-switch-down": row.id, onclick: () => { rows = moveItem(rows, i, i + 1); paint(); } }, icon("arrowDown", "sm"));
+      const li = h("li", { class: `switch-order-row${row.excluded ? " excluded" : ""}`, draggable: "true", "data-switch-row": row.id },
+        h("span", { class: "switch-order-grip", "aria-hidden": "true" }, icon("list", "sm")),
+        h("span", { class: "switch-order-n" }, String(i + 1)),
+        h("label", { class: "check" }, box, h("span", null, row.label), kindChip(rowKind(row), harness)),
+        h("span", { class: "switch-order-moves" }, up, down));
+      box.addEventListener("change", () => { row.excluded = !box.checked; li.classList.toggle("excluded", row.excluded); });
+      li.addEventListener("dragstart", (event) => { dragFrom = i; event.dataTransfer?.setData("text/plain", row.id); li.classList.add("dragging"); });
+      li.addEventListener("dragend", () => li.classList.remove("dragging"));
+      li.addEventListener("dragover", (event) => event.preventDefault());
+      li.addEventListener("drop", (event) => {
+        event.preventDefault();
+        if (dragFrom >= 0 && dragFrom !== i) { rows = moveItem(rows, dragFrom, i); paint(); }
+        dragFrom = -1;
+      });
+      list.append(li);
+    });
+  };
+  paint();
+  openModal({
+    title: harnessLabel(harness, t) + " · " + t("model_accounts.switch.title"),
+    body: h("div", { class: "model-account-form" }, h("div", { class: "harness-switching" }, fields), h("p", { class: "settings-lead" }, t("model_accounts.switch.order_lead")), list),
+    actions: [
+      { label: t("action.cancel"), ghost: true },
+      { label: t("action.save"), primary: true, onClick: () => saveSwitching(switchRequest(harness,
+        { mode: mode.value, newSessions: pick.value, rows }), reload) },
+    ],
+  });
+}
+
+/** The switching line of a harness card: what happens when usage runs out, new sessions, order. */
+function switchingControl(data, harness, reload) {
+  const state = switchState(data, harness, { serverLabel: t("model_accounts.server_row") });
+  const { mode, pick, fields } = switchingFields(harness, state);
+  const save = () => saveSwitching(switchRequest(harness, { mode: mode.value, newSessions: pick.value, rows: state.rows }), reload);
+  mode.addEventListener("change", save);
+  pick.addEventListener("change", save);
+  const used = state.rows.filter((r) => !r.excluded).length;
+  return h("div", { class: "harness-switching", "data-harness-switching": harness },
+    ...fields,
+    h("button", { class: "btn sm ghost", type: "button", "data-switch-order-open": harness,
+      title: t("model_accounts.switch.order_title", { harness: harnessLabel(harness, t) }),
+      onclick: () => openSwitchOrder(data, harness, reload) }, icon("list", "sm"),
+    `${t("model_accounts.switch.order")} · ${used}`));
+}
+
+/** The server-wide switching default, below the cards. */
+export function switchDefaultField(getData, reload) {
+  const mode = h("select", { class: "select", "data-switch-default-mode": "", "aria-label": t("model_accounts.switch.title") },
+    ...SWITCH_MODES.map((m) => h("option", { value: m }, modeLabel(m))));
+  const pick = h("select", { class: "select", "data-switch-default-new": "", "aria-label": t("model_accounts.switch.new_title") },
+    ...NEW_SESSION_PICKS.map((p) => h("option", { value: p }, pickLabel(p))));
+  const save = () => saveSwitching({ switching: { default: { mode: mode.value, new_sessions: pick.value } } }, reload);
+  mode.addEventListener("change", save);
+  pick.addEventListener("change", save);
+  const el = h("div", { class: "field", style: { marginTop: "12px" }, "data-switch-default": "" },
+    h("label", null, t("model_accounts.switch.default_title")),
+    h("div", { class: "harness-switching" },
+      h("label", { class: "harness-switching-field" }, h("span", null, t("model_accounts.switch.title")), mode),
+      h("label", { class: "harness-switching-field" }, h("span", null, t("model_accounts.switch.new_title")), pick)),
+    h("div", { class: "session-hint" }, t("model_accounts.switch.default_hint")));
+  return {
+    el,
+    paint() {
+      const def = getData()?.switching?.default || {};
+      mode.value = def.mode || "ask";
+      pick.value = def.new_sessions || "";
+    },
+  };
 }
 
 /**
  * The login methods of one harness, for the bottom of its card: the
  * server's own setup, the accounts, and "Add account".
  */
-export function harnessAccountsSection(data, group, reload) {
+export function harnessAccountsSection(data, group, reload, { details = null } = {}) {
   const full = (data.accounts || []).length >= (data.max_accounts || 40);
   const add = h("button", { class: "btn sm", type: "button", disabled: full, "data-model-account-add": group.harness,
     onclick: () => openAccountForm(data, null, reload, { harness: group.harness }) }, icon("plus", "sm"), t("model_accounts.add"));
@@ -465,8 +758,9 @@ export function harnessAccountsSection(data, group, reload) {
       h("span", { class: "harness-accounts-count" }, t("model_accounts.section_count", { n: group.accounts.length + 1 })),
       add),
     h("div", { class: "harness-accounts-list" },
-      serverRow(data, group, reload),
-      ...group.accounts.map((account) => accountRow(data, group, account, reload))));
+      serverRow(data, group, reload, { details }),
+      ...group.accounts.map((account) => accountRow(data, group, account, reload, { details }))),
+    switchingControl(data, group.harness, reload));
 }
 
 /** The accounts' default proxy, below the cards. */

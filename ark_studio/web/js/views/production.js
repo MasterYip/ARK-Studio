@@ -32,7 +32,7 @@ export function renderProduction(host, ctx) {
     ? h("div", { class: "font-list" }, fonts.map((font) => h("div", { class: "font-row" },
       h("span", { class: "sample", style: { fontFamily: font.value.replaceAll("-", " ") } }, "Aa"), // i18n-ignore: font sample glyphs
       h("span", null, font.value.replaceAll("-", " ")),
-      h("span", { class: "muted", style: { fontSize: "9px" } }, font.tag))))
+      h("span", { class: "muted", style: { fontSize: "var(--fs-2xs)" } }, font.tag))))
     : h("div", { class: "empty sm" }, t("common.none"));
 
   const roleBody = h("div", { class: "role-grid" }, [...roles.entries()].map(([role, n]) =>
@@ -65,7 +65,7 @@ export function renderProduction(host, ctx) {
         // production nodes, or with advanced features on.
         !showDesign ? null : h("section", { class: "panel" },
           h("div", { class: "panel-head" }, h("h3", null, t("production.palette")),
-            h("span", { class: "muted", style: { fontSize: "10px" } }, `${colors.length}`)),
+            h("span", { class: "muted", style: { fontSize: "var(--fs-2xs)" } }, `${colors.length}`)),
           paletteBody),
         !showDesign ? null : h("div", { class: "style-board" },
           h("section", { class: "panel" },
@@ -76,13 +76,13 @@ export function renderProduction(host, ctx) {
             roleBody)),
         h("section", { class: "panel" },
           h("div", { class: "panel-head" }, h("h3", null, t("production.assets")),
-            h("span", { class: "muted", style: { fontSize: "10px" } }, `${assets.length}`)),
+            h("span", { class: "muted", style: { fontSize: "var(--fs-2xs)" } }, `${assets.length}`)),
           assetBody)),
       h("div", { class: "stack" },
         h("section", { class: "panel" },
           h("div", { class: "panel-head" }, h("h3", null, t("plan.story.title")),
             h("button", { class: "link", onclick: () => ctx.navigate("plan", "story") }, t("action.see_all"))),
-          h("div", { class: "muted", style: { fontSize: "11px", lineHeight: "1.6" } }, t("production.story_hint"))),
+          h("div", { class: "muted", style: { fontSize: "var(--fs-xs)", lineHeight: "1.6" } }, t("production.story_hint"))),
         h("section", { class: "panel" },
           h("div", { class: "panel-head" }, h("h3", null, t("common.updated"))),
           recent))));

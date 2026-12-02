@@ -490,13 +490,13 @@ func TestInboxTokenDesktopGate(t *testing.T) {
 }
 
 // Automatic filing is on by default: a sure Assistant proposal is filed
-// without asking (the user's choice, 2026-11-28); 0.85 is the threshold.
+// without asking (the user's choice, 2026-11-28); 0.80 is the threshold.
 func TestInboxPrefsDefaultAutoApply(t *testing.T) {
 	app, _ := inboxTestApp(t)
 	ctx := context.Background()
 	ownerID, _ := app.Org.UserIDFor(ctx, "owner")
 	prefs, err := app.Org.GetInboxPrefs(ctx, ownerID)
-	if err != nil || !prefs.AutoApply || prefs.Threshold != 0.85 {
+	if err != nil || !prefs.AutoApply || prefs.Threshold != 0.80 {
 		t.Fatalf("default prefs: %+v %v", prefs, err)
 	}
 }

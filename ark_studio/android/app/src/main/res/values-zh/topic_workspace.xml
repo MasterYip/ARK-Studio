@@ -1,0 +1,19 @@
+<resources>
+    <string name="tp_keyword">关键词</string>
+    <string name="tp_explore">话题目录</string>
+    <string name="tp_filter">筛选话题与研究线</string>
+    <string name="tp_outline">大纲</string>
+    <string name="tp_line">研究线</string>
+    <string name="tp_add_nodes">添加节点</string>
+    <string name="tp_add_hint">选择需要加入此话题的节点。</string>
+    <string name="tp_add_title">向 %1$s 添加节点</string>
+    <string name="tp_add_count">添加（%1$d）</string>
+    <string name="tp_filter_nodes">搜索节点</string>
+    <string name="tp_members">成员</string>
+    <string name="tp_clear_lines">清空选择</string>
+    <string name="tp_pick_lines">多选研究线</string>
+    <string name="tp_line_children">包含子线成员</string>
+    <string name="tp_line_direct">仅显示带本线标签的成员</string>
+    <string name="tp_picked_n">已选 %1$d 条</string>
+    <string name="tp_no_lines">没有匹配的研究线</string>
+</resources>

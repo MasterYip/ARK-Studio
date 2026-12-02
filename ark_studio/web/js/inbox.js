@@ -284,14 +284,29 @@ export function openInbox(ctx, { focus = "" } = {}) {
     option("", t("inbox.filter.all_projects"), !state.project),
     ...(state.data?.projects || []).map((p) => option(p.id, p.name, state.project === p.id)));
     const search = h("input", { class: "input sm", type: "search", placeholder: t("inbox.filter.search"), value: state.query,
-      oninput: (e) => { state.query = e.target.value; renderList(); } });
-    const ready = acceptable(shown());
+      oninput: (e) => { state.query = e.target.value; renderList(); updateBulkActions(); } });
+    const unrelatedItems = () => shown().filter((item) => isOpen(item) && item.proposal?.unrelated);
+    const acceptList = h("span");
+    const rejectList = h("span");
+    const acceptButton = h("button", { class: "btn primary sm", type: "button",
+      onclick: () => acceptMany(acceptable(shown())) }, icon("check", "sm"), acceptList);
+    const rejectButton = h("button", { class: "btn ghost sm", type: "button",
+      onclick: () => rejectUnrelated(unrelatedItems()) }, icon("ban", "sm"), rejectList);
+    function updateBulkActions() {
+      const ready = acceptable(shown()).length;
+      const unrelated = unrelatedItems().length;
+      acceptButton.disabled = !ready || state.busy;
+      acceptList.textContent = t("inbox.accept_all", { n: ready });
+      rejectButton.hidden = !unrelated;
+      rejectButton.disabled = state.busy;
+      rejectList.textContent = t("inbox.reject_unrelated", { n: unrelated });
+    }
+    updateBulkActions();
     const actions = h("div", { class: "inbox-actions" });
     if (state.group === "open") {
       actions.append(
         h("button", { class: "btn ghost sm", type: "button", disabled: state.busy, onclick: triage }, icon("sparkles", "sm"), t("inbox.triage")),
-        h("button", { class: "btn primary sm", type: "button", disabled: !ready.length || state.busy,
-          onclick: () => acceptMany(ready) }, icon("check", "sm"), t("inbox.accept_all", { n: ready.length })));
+        acceptButton, rejectButton);
     }
     actions.append(h("button", { class: "btn ghost sm", type: "button", onclick: addByHand }, icon("plus", "sm"), t("inbox.add")));
     toolbar.append(tabs, h("div", { class: "inbox-filters" }, source, project, search), actions);
@@ -333,7 +348,7 @@ export function openInbox(ctx, { focus = "" } = {}) {
       h("label", { class: "filter-check" }, auto, h("span", null, t("inbox.auto_apply"))),
       h("label", { class: `inbox-threshold ${prefs.auto_apply ? "" : "off"}`.trim() },
         h("span", { class: "muted" }, t("inbox.auto_threshold")), slider, value),
-      hint);
+      hint, h("span", { class: "muted inbox-prefs-hint" }, t("inbox.calibration")));
   }
 
   async function savePrefs(patch, repaint) {
@@ -419,6 +434,13 @@ export function openInbox(ctx, { focus = "" } = {}) {
       return h("div", { class: "inbox-proposal empty" }, icon("clock", "sm"),
         h("span", null, item.project ? t("inbox.for_project", { project: projectName(item.project) }) : t("inbox.waiting")));
     }
+    const origin = t(p.issue?.kept ? "inbox.by_kept" : p.by === "heuristic" ? "inbox.by_heuristic" : "inbox.by_assistant");
+    if (p.unrelated) {
+      const issue = issueText(p);
+      return h("div", { class: "inbox-proposal" }, h("b", null, t("inbox.unrelated")),
+        h("div", { class: "inbox-proposal-why muted" }, origin, p.reason ? " · " + p.reason : ""),
+        issue ? h("div", { class: "inbox-proposal-issue" }, t(issue.key, issue.vars)) : null);
+    }
     const level = confidenceLevel(p.confidence);
     const parts = [h("b", null, p.project_name || projectName(p.project))];
     if (p.parent) parts.push(h("span", null, " › ", h("code", null, p.parent), p.parent_title ? ` ${p.parent_title}` : ""));
@@ -455,7 +477,7 @@ export function openInbox(ctx, { focus = "" } = {}) {
         h("span", { class: `pill sm conf-${level}`, title: t("inbox.conf.title") },
           pct === null ? t(`inbox.conf.${level}`) : t("inbox.conf.with_pct", { level: t(`inbox.conf.${level}`), pct })),
         marker ? h("span", { class: `inbox-marker ${outcome}` }, marker()) : null,
-        p.by === "heuristic" && outcome !== "rule" ? h("span", null, t("inbox.by_heuristic")) : null,
+        h("span", null, origin),
         reason ? h("span", null, reason) : null),
       issue ? h("div", { class: "inbox-proposal-issue" }, icon("alert", "sm"),
         h("span", null, t(issue.key, issue.vars), issue.kept ? ` ${t("inbox.issue.kept")}` : "")) : null);
@@ -513,7 +535,7 @@ export function openInbox(ctx, { focus = "" } = {}) {
     const actions = h("div", { class: "inbox-card-actions" });
     if (open) {
       actions.append(
-        h("button", { class: "btn primary sm", type: "button", disabled: !(item.proposal?.project || item.project),
+        h("button", { class: "btn primary sm", type: "button", disabled: item.proposal?.unrelated || !(item.proposal?.project || item.project),
           title: item.proposal?.project || item.project ? "" : t("inbox.edit.choose_project"),
           onclick: () => accept(item, {}) }, icon("check", "sm"), t("inbox.accept")),
         h("button", { class: "btn ghost sm", type: "button", onclick: () => { state.editing = item.id; state.again = ""; renderList(); } },
@@ -607,6 +629,22 @@ export function openInbox(ctx, { focus = "" } = {}) {
       state.editing = "";
       await load();
     } catch (err) { toast(err.message, "err"); }
+  }
+
+  async function rejectUnrelated(items) {
+    state.busy = true;
+    renderToolbar();
+    try {
+      let failed = 0;
+      for (const item of items) {
+        try { await api.inboxItem(item.id, "reject", { if_unrelated: true }); }
+        catch { failed++; }
+      }
+      if (failed) toast(t("inbox.failed_many", { n: failed }), "err");
+    } finally {
+      state.busy = false;
+      await load();
+    }
   }
 
   async function acceptMany(items) {

@@ -150,7 +150,11 @@ func (c *reqCtx) apiGetViews() (bool, error) {
 		c.withNewReviews(projects)    // project_reviews.go
 		session, err := c.sessionPayload()
 		if err == nil {
-			c.ok(pyjson.NewObject("projects", projects, "session", session))
+			payload := pyjson.NewObject("projects", projects, "session", session)
+			if c.mobileSession != nil {
+				payload.Set("can_create_project", c.mobileCanCreateProject())
+			}
+			c.ok(payload)
 		}
 		return true, err
 	case "/api/org", "/api/org/":
@@ -511,6 +515,9 @@ func (c *reqCtx) agentGet() (bool, error) {
 	if handled, err := c.agentDocsGet(path); handled { // Go only (routes_agentdocs.go)
 		return true, err
 	}
+	if handled, err := c.agentWorkersGet(path); handled { // Go only (routes_workers.go, T-0247)
+		return true, err
+	}
 	p, err := c.require("read")
 	if err != nil {
 		return true, err
@@ -752,6 +759,9 @@ func (c *reqCtx) taskAgentGet(s *sessions.Session) (bool, error) {
 		}
 		return okObj(snap, nil)
 	case "/api/task-agent/v1/session":
+		if id := c.query.First("handoff", ""); id != "" {
+			return okObj(sessions.HandoffPage(s, id, c.qInt("offset", 0, 0, 1<<62)))
+		}
 		return okObj(pyjson.NewObject("session", c.app.Sessions.Public(s, false)), nil)
 	}
 	if handled, err := c.gpuHandlers().TaskGet(c, path, s); handled {

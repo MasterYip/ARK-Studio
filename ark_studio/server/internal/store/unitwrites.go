@@ -434,6 +434,19 @@ func (s *Store) createUnitIn(ctx context.Context, outer *wtx, data *pyjson.Objec
 		}
 		reviewNote = &note
 	}
+	var reviewKind *string
+	if data.Has("review_kind") {
+		kind, err := cleanReviewKind(data.Value("review_kind"))
+		if err != nil {
+			return 0, err
+		}
+		if kind != "" && needs != "review" {
+			return 0, storeErr("review_kind needs status review")
+		}
+		if kind != "" {
+			reviewKind = &kind
+		}
+	}
 	if IsAgentActor(actor) && needs == "review" { // Go only (reviewnote_required.go)
 		note := ""
 		if reviewNote != nil {
@@ -523,7 +536,7 @@ func (s *Store) createUnitIn(ctx context.Context, outer *wtx, data *pyjson.Objec
 			}
 		}
 		if needs != "" {
-			if err := reviewTransition(w, unitID, "", needs, body, actor, reviewNote); err != nil {
+			if err := reviewTransition(w, unitID, "", needs, body, actor, reviewNote, reviewKind); err != nil {
 				return err
 			}
 			return logNeedsNote(w, actor, unitID, uid, title, "", needs, reviewNote)
@@ -759,6 +772,28 @@ func (s *Store) updateUnitTx(w *wtx, ref any, patch *pyjson.Object, actor string
 				}
 			}
 		}
+		var reviewKind *string
+		if patch.Has("review_kind") {
+			kind, err := cleanReviewKind(patch.Value("review_kind"))
+			if err != nil {
+				return err
+			}
+			if kind != "" && needs != "review" {
+				return storeErr("review_kind needs status review (set it together with status review, or while the unit is in review)")
+			}
+			if kind != "" {
+				reviewKind = &kind
+				if oldNeeds == "review" {
+					curKind, open, err := openRoundKind(ctx, q, unitID)
+					if err != nil {
+						return err
+					}
+					if !open || curKind != kind {
+						changed = append(changed, "review_kind")
+					}
+				}
+			}
+		}
 		// Go only: an agent hands off with a note (reviewnote_required.go).
 		if IsAgentActor(actor) && needs == "review" && (oldNeeds != "review" || reviewNote != nil) {
 			note := ""
@@ -828,7 +863,7 @@ func (s *Store) updateUnitTx(w *wtx, ref any, patch *pyjson.Object, actor string
 		if err := writeTags(ctx, q, unitID, tags); err != nil {
 			return err
 		}
-		if err := reviewTransition(w, unitID, oldNeeds, needs, body, actor, reviewNote); err != nil {
+		if err := reviewTransition(w, unitID, oldNeeds, needs, body, actor, reviewNote, reviewKind); err != nil {
 			return err
 		}
 		fields := sortedUnique(changed)
@@ -914,7 +949,7 @@ func syncNeeds(w *wtx, row sqlitedb.Row, archived bool, actor string) error {
 			return err
 		}
 	}
-	if err := reviewTransition(w, row.Int("id"), old, next, row.Str("body"), actor, nil); err != nil {
+	if err := reviewTransition(w, row.Int("id"), old, next, row.Str("body"), actor, nil, nil); err != nil {
 		return err
 	}
 	return logNeeds(w, actor, row.Int("id"), row.Get("uid"), row.Get("title"), old, next)

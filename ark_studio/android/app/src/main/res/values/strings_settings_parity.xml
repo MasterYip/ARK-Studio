@@ -1,0 +1,345 @@
+<resources>
+    <!-- Tab titles and hints -->
+    <string name="setp_tab_input">Input &amp; guidance</string>
+    <string name="setp_tab_input_hint">Editor behavior, keyboard shortcuts, guided tour and experimental features.</string>
+    <string name="setp_tab_plugins">Plugins</string>
+    <string name="setp_tab_plugins_hint">Built-in workbench views and user view plugins.</string>
+    <string name="setp_tab_projects_hint">Projects you can open, export or archive.</string>
+    <string name="setp_tab_tokens">Agent access</string>
+    <string name="setp_tab_tokens_hint">Personal agent tokens and Inbox push tokens.</string>
+    <string name="setp_tab_agents">Agents</string>
+    <string name="setp_tab_agents_hint">Providers, model accounts, agent rules, assistant, skills and worktrees.</string>
+    <string name="setp_tab_data_hint">Project export, session uploads, snapshots, archive and delete.</string>
+    <string name="setp_tab_resources_hint">Project and personal resources, registered devices and confirmation.</string>
+    <string name="setp_tab_admin_hint">Organization overview, members, roles and sign-up policy.</string>
+    <string name="setp_tab_storage">Project storage</string>
+    <string name="setp_tab_storage_hint">Storage folder and all projects on this server.</string>
+    <string name="setp_tab_providers">Agent providers</string>
+    <string name="setp_tab_providers_hint">Coding agent CLIs and model accounts available on this server.</string>
+    <string name="setp_tab_gpu_hint">GPU servers, availability summary and job queue.</string>
+    <string name="setp_tab_remote_access">Remote access</string>
+    <string name="setp_tab_remote_access_hint">Server network exposure, sign-in requirement and connection security.</string>
+    <string name="setp_tab_tunnel">Cloudflare Tunnel</string>
+    <string name="setp_tab_tunnel_hint">Public tunnel address for reaching a local ARK server from phones.</string>
+    <string name="setp_tab_app_hint">Android app mode, signed-in server, account and updates.</string>
+    <string name="setp_tab_browser">Device &amp; cache</string>
+    <string name="setp_tab_browser_hint">Device notification permission, local cache and remote connection tools.</string>
+    <string name="setp_tab_lines_hint">Branch tags for lines of work and custom node markers.</string>
+    <string name="setp_tab_schedules_hint">Recurring Assistant runs configured for this project.</string>
+    <string name="setp_tab_about_hint">Version, links, license and affiliations.</string>
+
+    <!-- Shared actions & labels -->
+    <string name="setp_reset">Reset</string>
+    <string name="setp_reset_defaults">Restore defaults</string>
+    <string name="setp_personal_override">Personal value</string>
+    <string name="setp_project_default">Inherited / default</string>
+    <string name="setp_desktop_only_title">Managed on desktop</string>
+    <string name="setp_copied">Copied to clipboard</string>
+    <string name="setp_saved">Saved</string>
+    <string name="setp_read_only">Read-only</string>
+    <string name="setp_enabled">Enabled</string>
+    <string name="setp_disabled">Disabled</string>
+    <string name="setp_add">Add</string>
+    <string name="setp_edit">Edit</string>
+    <string name="setp_remove">Remove</string>
+    <string name="setp_move_up">Move up</string>
+    <string name="setp_copy">Copy</string>
+    <string name="setp_open_web">Open in Web mode</string>
+    <string name="setp_status_ok">Ready</string>
+    <string name="setp_status_warn">Attention</string>
+
+    <!-- Profile, Account & Environment -->
+    <string name="setp_account_title">Account</string>
+    <string name="setp_account_org">Organization</string>
+    <string name="setp_account_project_perm">Project access</string>
+    <string name="setp_account_server">Server</string>
+    <string name="setp_account_password_note">For device security, changing your account password (/api/me/password) requires signing in from a computer browser.</string>
+    <string name="setp_env_title">Linux &amp; terminal account</string>
+    <string name="setp_env_lead">The Linux account used when running host agent sessions and terminals on this server.</string>
+    <string name="setp_env_linux_account">Linux account</string>
+    <string name="setp_env_test">Test account</string>
+    <string name="setp_env_not_selected">Not selected</string>
+    <string name="setp_env_mobile_note">Host Linux and terminal account bindings (/api/personal/settings) are restricted to desktop sessions for security.</string>
+
+    <!-- Display, UI Theme & Home Filter -->
+    <string name="setp_display_title">Display &amp; reading</string>
+    <string name="setp_display_high_contrast">High contrast text and borders</string>
+    <string name="setp_display_dark_soft">Softer dark mode colours</string>
+    <string name="setp_display_dark_soft_hint">Saved on this device; softens bright highlights in dark mode unless high contrast is on.</string>
+    <string name="setp_display_font_scale">Text size: %1$d%%</string>
+    <string name="setp_palette_title">Interface theme &amp; colours</string>
+    <string name="setp_palette_lead">Saved to your account and applied across all your projects on this server.</string>
+    <string name="setp_palette_enable">Use custom interface palette</string>
+    <string name="setp_palette_preset">Colour preset</string>
+    <string name="setp_palette_custom">Custom</string>
+    <string name="setp_palette_edit_light">Light colours</string>
+    <string name="setp_palette_edit_dark">Dark colours</string>
+    <string name="setp_palette_accent">Accent</string>
+    <string name="setp_palette_accent2">Secondary accent</string>
+    <string name="setp_palette_bg">Background</string>
+    <string name="setp_palette_surface">Surface / card</string>
+    <string name="setp_palette_text">Primary text</string>
+    <string name="setp_palette_muted">Muted text</string>
+    <string name="setp_palette_line">Border / line</string>
+    <string name="setp_palette_success">Success</string>
+    <string name="setp_palette_warning">Warning</string>
+    <string name="setp_palette_danger">Danger</string>
+    <string name="setp_palette_hex_hint">Hex colour (#rrggbb)</string>
+    <string name="setp_palette_invalid_hex">Enter a 6-digit hex colour such as #2563eb.</string>
+    <string name="setp_home_filter_lead">Control which nodes load on the Home graph by default.</string>
+
+    <!-- Graphs -->
+    <string name="setp_graphs_general">General</string>
+    <string name="setp_graphs_force">Force</string>
+    <string name="setp_graphs_mind">Mind</string>
+    <string name="setp_graphs_local">Local</string>
+    <string name="setp_graphs_physics_title">Force physics</string>
+    <string name="setp_graphs_physics_lead">Tune repulsion, link length, gravity, damping and clustering for Force graphs.</string>
+    <string name="setp_graphs_cluster">Cluster nodes by group</string>
+    <string name="setp_graphs_cluster_hint">Gently pulls nodes of the same group together and pushes different groups apart.</string>
+    <string name="setp_graphs_cluster_attract">Same-group attraction: %1$s</string>
+    <string name="setp_graphs_cluster_repel">Cross-group repulsion: %1$s</string>
+    <string name="setp_graphs_cluster_by">Group by</string>
+    <string name="setp_cluster_by_type">Node type</string>
+    <string name="setp_cluster_by_line">Line of work</string>
+    <string name="setp_cluster_by_status">Status</string>
+    <string name="setp_cluster_by_importance">Importance</string>
+    <string name="setp_arrows_title">Line ends &amp; arrows</string>
+    <string name="setp_arrows_lead">Default arrowhead style, placement, size and per-relation overrides.</string>
+    <string name="setp_arrows_head">Arrowhead style</string>
+    <string name="setp_arrows_placement">Placement</string>
+    <string name="setp_arrows_size">Arrow size: %1$d%%</string>
+    <string name="setp_arrows_size_small">Small</string>
+    <string name="setp_arrows_size_medium">Medium</string>
+    <string name="setp_arrows_size_large">Large</string>
+    <string name="setp_arrows_mind_tree">Show arrows on Mind tree branches</string>
+    <string name="setp_arrows_mind_tree_hint">Applies arrowheads to hierarchical Mind layout edges.</string>
+    <string name="setp_arrows_relations">Per-relation overrides</string>
+    <string name="setp_arrows_inherit">Inherit default</string>
+    <string name="setp_arrows_reverse">Display direction</string>
+    <string name="setp_arrows_reverse_on">Reversed (target → source)</string>
+    <string name="setp_arrows_reverse_off">Normal (source → target)</string>
+    <string name="setp_arrows_head_none">None</string>
+    <string name="setp_arrows_head_triangle">Triangle</string>
+    <string name="setp_arrows_head_open">Open V</string>
+    <string name="setp_arrows_head_stealth">Stealth</string>
+    <string name="setp_arrows_head_diamond">Hollow diamond</string>
+    <string name="setp_arrows_head_diamond_filled">Filled diamond</string>
+    <string name="setp_arrows_head_circle">Circle</string>
+    <string name="setp_arrows_head_bar">Bar</string>
+    <string name="setp_arrows_place_target">Target end</string>
+    <string name="setp_arrows_place_source">Source end</string>
+    <string name="setp_arrows_place_both">Both ends</string>
+    <string name="setp_arrows_place_none">No arrow</string>
+    <string name="setp_gd_title">Graph display preferences</string>
+    <string name="setp_gd_transitions">Smooth node transitions</string>
+    <string name="setp_gd_agent_presence">Show live agent presence badges</string>
+    <string name="setp_gd_marker_scale">Marker scale: %1$s</string>
+    <string name="setp_gd_marker_gap">Marker gap: %1$s</string>
+    <string name="setp_gd_marker_arc">Marker arc spacing: %1$s</string>
+    <string name="setp_gd_mind_align">Branch alignment</string>
+    <string name="setp_gd_align_left">Left</string>
+    <string name="setp_gd_align_center">Center</string>
+    <string name="setp_gd_auto_layout">Auto-layout Mind tree</string>
+    <string name="setp_gd_show_images">Show inline images on nodes</string>
+    <string name="setp_gd_image_size">Inline image width: %1$d px</string>
+    <string name="setp_gd_local_depth">Neighborhood depth: %1$d hops</string>
+    <string name="setp_gd_local_rings">Show concentric depth rings</string>
+
+    <!-- Input, Shortcuts, Guidance, Experimental -->
+    <string name="setp_editor_title">Editor behavior</string>
+    <string name="setp_editor_view_first">Open notes in View mode first</string>
+    <string name="setp_editor_view_first_hint">Opens Markdown notes in rendered reading view before switching to raw edit.</string>
+    <string name="setp_editor_auto_reveal">Auto-reveal active file in Explorer</string>
+    <string name="setp_shortcuts_title">Keyboard shortcuts</string>
+    <string name="setp_shortcuts_group_app">Android app &amp; Settings</string>
+    <string name="setp_shortcuts_group_global">Global</string>
+    <string name="setp_shortcuts_group_graph_nav">Graph navigation</string>
+    <string name="setp_shortcuts_group_graph_edit">Graph editing</string>
+    <string name="setp_shortcuts_group_mind">Mind map</string>
+    <string name="setp_shortcuts_group_needs">Needs you</string>
+    <string name="setp_shortcuts_note">Custom keybindings and tag shortcuts can be recorded in Web or desktop mode with a physical keyboard.</string>
+    <string name="setp_exp_messages_hint">Shows the experimental Message agent panel on Home and in node menus.</string>
+
+    <!-- Plugins -->
+    <string name="setp_plugins_builtin">Built-in workbench views</string>
+    <string name="setp_plugins_builtin_badge">Built-in</string>
+    <string name="setp_plugins_mine">User view plugins</string>
+    <string name="setp_plugins_opt_in">Allow user view plugins on this device</string>
+    <string name="setp_plugins_web_note">User plugins run inside a sandboxed browser iframe and are stored per browser. Switch to Web mode or use desktop ARK to import .zip / .html / .js plugin bundles.</string>
+    <string name="setp_plugins_loc_left">Left sidebar</string>
+    <string name="setp_plugins_loc_right">Right sidebar</string>
+    <string name="setp_plugins_loc_bottom">Bottom panel</string>
+    <string name="setp_plugins_perms_title">Permission model</string>
+    <string name="setp_plugins_perms_summary">Read scopes (selection, graph, events, project, storage, notify) run silently once granted; write scopes (comment, node write, open link) require confirmation.</string>
+
+    <!-- Projects list -->
+    <string name="setp_projects_open_now">Open now</string>
+    <string name="setp_projects_archived">Archived</string>
+    <string name="setp_projects_members_count">%1$d members</string>
+    <string name="setp_projects_export">Export</string>
+
+    <!-- Agent Access / Tokens -->
+    <string name="setp_tokens_agent_title">Personal agent tokens</string>
+    <string name="setp_tokens_agent_lead">Tokens that let external coding agents call /api/agent/v1/* as your account across your projects.</string>
+    <string name="setp_tokens_agent_mobile_note">Creating or revoking personal agent tokens (/api/personal/agent-tokens) is restricted to desktop browser sessions so a paired phone cannot mint long-lived API credentials.</string>
+    <string name="setp_tokens_inbox_title">Inbox push tokens</string>
+    <string name="setp_tokens_inbox_lead">Scoped push tokens for InfoHub, bots or scripts that only add items to your Inbox.</string>
+    <string name="setp_tokens_inbox_mobile_note">Managing Inbox push tokens (/api/personal/inbox-tokens) requires a desktop browser session. You can still read and triage your Inbox directly on this phone.</string>
+    <string name="setp_tokens_endpoint">Push endpoint</string>
+    <string name="setp_tokens_open_inbox">Open Inbox</string>
+    <string name="setp_tokens_create">Create token</string>
+    <string name="setp_tokens_label">Token label</string>
+    <string name="setp_tokens_scope">Scope</string>
+    <string name="setp_tokens_revoke">Revoke</string>
+    <string name="setp_tokens_empty">No tokens created yet.</string>
+    <string name="setp_tokens_created_once">Copy this token now — it will not be shown again.</string>
+
+    <!-- Mobile / Phone -->
+    <string name="setp_mobile_session_title">This phone\'s session</string>
+    <string name="setp_mobile_device_id">Device ID</string>
+    <string name="setp_mobile_auth_source">Sign-in method</string>
+    <string name="setp_mobile_session_perm">Device permission</string>
+    <string name="setp_mobile_session_expiry">Session lifetime</string>
+    <string name="setp_mobile_permanent">Permanent until revoked</string>
+    <string name="setp_mobile_apps_title">Android app &amp; downloads</string>
+    <string name="setp_mobile_latest_version">Latest release: %1$s</string>
+    <string name="setp_mobile_download_apk">Download latest APK</string>
+    <string name="setp_mobile_open_release">Open GitHub releases</string>
+
+    <!-- Markers -->
+    <string name="setp_markers_lead">Customize marker groups and symbols shared across this project.</string>
+    <string name="setp_markers_exclusive">One per node (exclusive)</string>
+    <string name="setp_markers_add_group">Add marker group</string>
+    <string name="setp_markers_add_marker">Add marker</string>
+    <string name="setp_markers_group_name">Group name</string>
+    <string name="setp_markers_glyph">Symbol / glyph (1–3 chars)</string>
+    <string name="setp_markers_color">Colour (#rrggbb)</string>
+    <string name="setp_markers_label">Marker label</string>
+    <string name="setp_markers_new_group">Custom group</string>
+    <string name="setp_markers_new_marker">Marker</string>
+    <string name="setp_markers_admin_only">Only project admins can modify project markers.</string>
+
+    <!-- Agents -->
+    <string name="setp_agents_view_project">Project</string>
+    <string name="setp_agents_view_mine">Just me</string>
+    <string name="setp_agents_env_vars">Credential env variables</string>
+    <string name="setp_agents_rules_project">Project agent rules</string>
+    <string name="setp_agents_rules_personal">Personal agent rules</string>
+    <string name="setp_agents_rules_required">Required ARK protocol (%1$d rules)</string>
+    <string name="setp_agents_rules_prefs">Preference rules</string>
+    <string name="setp_agents_rules_custom">Custom rules</string>
+    <string name="setp_agents_rules_add_custom">Add custom rule</string>
+    <string name="setp_agents_rules_preview">View composed rules</string>
+    <string name="setp_agents_rules_version">Ruleset %1$s · ~%2$d tokens</string>
+    <string name="setp_agents_rules_admin_only">Project agent rules can only be edited by project admins. Switch to \"Just me\" to edit your personal rules.</string>
+    <string name="setp_agents_personal_assistant">My Assistant key</string>
+    <string name="setp_agents_personal_assistant_note">Personal Assistant API keys (/api/assistant/config) are managed on a computer for secret isolation. Project-level Assistant defaults can be viewed in the Project tab.</string>
+    <string name="setp_agents_personal_agents">Personal agent overrides</string>
+    <string name="setp_agents_personal_agents_note">Per-user agent CLI overrides and personal API secrets (/api/personal/settings) are managed on desktop.</string>
+    <string name="setp_agents_api_key">API key</string>
+    <string name="setp_agents_test">Test connection</string>
+    <string name="setp_agents_clear_key">Clear saved key</string>
+    <string name="setp_worktrees_create">Create worktree</string>
+    <string name="setp_worktrees_branch">New branch name</string>
+    <string name="setp_worktrees_base">Base ref (optional)</string>
+    <string name="setp_worktrees_remove">Remove worktree</string>
+    <string name="setp_worktrees_remove_confirm">Remove Git worktree %1$s?</string>
+
+    <!-- Data, Trash & Members -->
+    <string name="setp_data_export_title">Project export &amp; info</string>
+    <string name="setp_data_export_lead">Export the full project archive or share selected Markdown bundles.</string>
+    <string name="setp_data_export_sessions">Include stored agent session transcripts</string>
+    <string name="setp_data_import">Import into project</string>
+    <string name="setp_data_project_info">Edit project name &amp; description</string>
+    <string name="setp_data_blackbox_title">Snapshots (Black box)</string>
+    <string name="setp_data_blackbox_lead">Automatic and manual recovery snapshots of the project database.</string>
+    <string name="setp_data_blackbox_create">Create snapshot</string>
+    <string name="setp_data_blackbox_restore">Restore</string>
+    <string name="setp_data_blackbox_mobile_note">Server snapshot creation and point-in-time restore (/api/blackbox) require a desktop session.</string>
+    <string name="setp_data_danger_zone">Danger zone</string>
+    <string name="setp_trash_search_hint">Filter deleted nodes</string>
+    <string name="setp_trash_count">%1$d deleted nodes</string>
+    <string name="setp_members_invites_title">Invite links &amp; role management</string>
+    <string name="setp_members_invites_mobile_note">Creating invite links and changing organization member roles (/api/org/projects/…) requires a desktop browser session.</string>
+    <string name="setp_members_create_invite">Create invite link</string>
+
+    <!-- Resources / Setup -->
+    <string name="setp_res_open_graph">Open Resource Graph</string>
+    <string name="setp_res_project_layer">Project setup</string>
+    <string name="setp_res_mine_layer">My resources</string>
+    <string name="setp_res_devices">Registered devices &amp; paths</string>
+    <string name="setp_res_others">Other members\' resources</string>
+    <string name="setp_res_objective">Project objective</string>
+    <string name="setp_res_save_objective">Save objective</string>
+    <string name="setp_res_policies">Effective policies</string>
+    <string name="setp_res_add_resource">Add resource</string>
+    <string name="setp_res_add_location">Set path</string>
+    <string name="setp_res_propose">Propose for confirmation</string>
+    <string name="setp_res_confirm">Confirm setup</string>
+    <string name="setp_res_verify">Verify paths</string>
+    <string name="setp_res_kind">Kind</string>
+    <string name="setp_res_id">Resource ID (lowercase)</string>
+    <string name="setp_res_purpose">Purpose</string>
+    <string name="setp_res_path">Path or reference</string>
+    <string name="setp_res_host_label">Device label</string>
+    <string name="setp_res_no_location">No path registered on current host</string>
+    <string name="setp_res_missing_paths">%1$d missing paths</string>
+    <string name="setp_res_complete">All paths set</string>
+
+    <!-- Admin -->
+    <string name="setp_admin_users_title">Organization members &amp; roles</string>
+    <string name="setp_admin_users_mobile_note">Adding or removing organization accounts, resetting passwords and editing team grants (/api/org/users) require a desktop session.</string>
+    <string name="setp_admin_invite_signup">Invite sign-up policy</string>
+    <string name="setp_admin_invite_signup_note">Controls whether invited people may register new accounts. Changed by the organization owner on desktop.</string>
+    <string name="setp_storage_root_title">Project storage directory</string>
+    <string name="setp_storage_mobile_note">Changing the host filesystem projects root (/api/org/project-storage) requires a desktop session.</string>
+    <string name="setp_storage_all_projects">All projects on this server</string>
+    <string name="setp_health_live">Live server health</string>
+    <string name="setp_health_checks_title">Dependency &amp; tool checks</string>
+    <string name="setp_health_server_env">Server environment</string>
+    <string name="setp_health_global_assistant">Global Assistant defaults</string>
+    <string name="setp_health_mobile_note">Host dependency scans and server filesystem paths (/api/setup/status, /api/server/settings) are visible only from a desktop operator session.</string>
+    <string name="setp_providers_presets_title">Agent providers in this project</string>
+    <string name="setp_providers_available">Available</string>
+    <string name="setp_providers_unavailable">Not installed</string>
+    <string name="setp_providers_server_note">Host CLI rescanning and server-wide model account credentials (/api/providers, /api/server/model-accounts) are managed on desktop.</string>
+    <string name="setp_gpu_open_board">Open GPU Monitor</string>
+    <string name="setp_gpu_servers_summary">%1$d servers · %2$d GPUs · %3$d active jobs</string>
+    <string name="setp_gpu_host_note">SSH probing and dry-run job dispatch configuration (/api/gpu/status, /api/gpu/probe) require a desktop session.</string>
+    <string name="setp_remote_access_conn">Current connection</string>
+    <string name="setp_remote_access_mobile_note">Turning server mode on/off or changing network bind and password policy (/api/mobile/remote-access) must be done on the computer running ARK.</string>
+    <string name="setp_tunnel_active_note">This phone is connected through a Cloudflare Tunnel address.</string>
+    <string name="setp_tunnel_not_tunnel">This server is currently connected directly (LAN or public URL), not via a quick Cloudflare Tunnel.</string>
+    <string name="setp_tunnel_relink">Re-link tunnel address</string>
+    <string name="setp_tunnel_mobile_note">Starting, stopping or rotating the server\'s Cloudflare Tunnel (/api/mobile/tunnel) must be done on the computer running ARK.</string>
+
+    <!-- This Device, Browser/Cache/Remote & About -->
+    <string name="setp_browser_notify_title">Device notifications</string>
+    <string name="setp_browser_notify_system">Open Android system notification settings</string>
+    <string name="setp_browser_cache_title">Local cache</string>
+    <string name="setp_browser_cache_lead">Cached API reads, thumbnails and WebView temporary files stored on this phone.</string>
+    <string name="setp_browser_cache_size">Cache size: %1$s</string>
+    <string name="setp_browser_cache_clear">Clear local cache</string>
+    <string name="setp_browser_cache_cleared">Local cache cleared</string>
+    <string name="setp_browser_remote_title">Remote connection &amp; SSH helper</string>
+    <string name="setp_browser_remote_lead">Verify connectivity to your ARK server or generate an SSH port-forward command saved on this device.</string>
+    <string name="setp_browser_test_conn">Test server connection</string>
+    <string name="setp_browser_conn_ok">Connected · %1$d ms · %2$s</string>
+    <string name="setp_browser_ssh_host">SSH host</string>
+    <string name="setp_browser_ssh_user">SSH user</string>
+    <string name="setp_browser_ssh_port">SSH port</string>
+    <string name="setp_browser_local_port">Local port</string>
+    <string name="setp_browser_mount_path">Local mount folder</string>
+    <string name="setp_browser_copy_ssh">Copy SSH tunnel command</string>
+    <string name="setp_about_desc">Graph-first research &amp; engineering studio for humans and coding agents.</string>
+    <string name="setp_about_website">Website</string>
+    <string name="setp_about_author">Author</string>
+    <string name="setp_about_license">License</string>
+    <string name="setp_about_links">Links</string>
+    <string name="setp_about_repo">GitHub repository</string>
+    <string name="setp_about_release">Latest release</string>
+    <string name="setp_about_docs">Documentation</string>
+    <string name="setp_about_issues">Issues &amp; feedback</string>
+    <string name="setp_about_affiliations">Affiliations</string>
+</resources>

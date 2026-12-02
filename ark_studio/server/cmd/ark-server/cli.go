@@ -124,6 +124,8 @@ func run(argv []string) int {
 			return docsCheck(argv[1:])
 		case "session-relay": // Go only: keeps an agent session running across server restarts
 			return sessions.RelayMain(argv[1:])
+		case "worker": // Go only: local workstation HTTPS/WSS mirror & async job bridge (T-0247)
+			return workerCommand(argv[1:], stdout, stderr)
 		case "demo-agent": // the echo preset's agent (arkstudio/demo_agent.py)
 			return demoagent.Main(argv[1:], os.Stdin, os.Stdout, os.Stderr)
 		case "agent": // Go only: `agent watch` (cli_agentwatch.go); `agent context` is the Python parser's

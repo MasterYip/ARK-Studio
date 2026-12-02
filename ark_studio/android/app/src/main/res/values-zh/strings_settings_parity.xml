@@ -1,0 +1,345 @@
+<resources>
+    <!-- Tab titles and hints -->
+    <string name="setp_tab_input">输入与引导</string>
+    <string name="setp_tab_input_hint">编辑器行为、快捷键、功能引导与实验性功能。</string>
+    <string name="setp_tab_plugins">插件</string>
+    <string name="setp_tab_plugins_hint">内置工作台视图与自定义视图插件。</string>
+    <string name="setp_tab_projects_hint">你可以打开、导出或归档的项目。</string>
+    <string name="setp_tab_tokens">Agent 访问</string>
+    <string name="setp_tab_tokens_hint">个人 Agent 令牌与收件箱推送令牌。</string>
+    <string name="setp_tab_agents">Agents</string>
+    <string name="setp_tab_agents_hint">Provider、模型账号、Agent 规则、助手、技能与工作树。</string>
+    <string name="setp_tab_data_hint">项目导出、会话上传、快照备份、归档与删除。</string>
+    <string name="setp_tab_resources_hint">项目与个人资源、已登记设备及确认状态。</string>
+    <string name="setp_tab_admin_hint">组织概览、成员、角色与邀请注册策略。</string>
+    <string name="setp_tab_storage">项目存储</string>
+    <string name="setp_tab_storage_hint">存储目录与服务器上的所有项目。</string>
+    <string name="setp_tab_providers">Agent 提供商</string>
+    <string name="setp_tab_providers_hint">服务器上检测到的编码 Agent CLI 与模型账号。</string>
+    <string name="setp_tab_gpu_hint">GPU 服务器、可用状态概览与作业队列。</string>
+    <string name="setp_tab_remote_access">远程访问</string>
+    <string name="setp_tab_remote_access_hint">服务器网络暴露方式、登录要求与连接安全。</string>
+    <string name="setp_tab_tunnel">Cloudflare 隧道</string>
+    <string name="setp_tab_tunnel_hint">让手机访问本地 ARK 服务器的公网隧道地址。</string>
+    <string name="setp_tab_app_hint">Android 应用模式、当前服务器、账号与更新。</string>
+    <string name="setp_tab_browser">设备与缓存</string>
+    <string name="setp_tab_browser_hint">本机通知权限、本地缓存与远程连接工具。</string>
+    <string name="setp_tab_lines_hint">工作线分支标签与自定义节点标记。</string>
+    <string name="setp_tab_schedules_hint">为此项目配置的定时助手任务。</string>
+    <string name="setp_tab_about_hint">版本信息、相关链接、开源协议与支持机构。</string>
+
+    <!-- Shared actions & labels -->
+    <string name="setp_reset">重置</string>
+    <string name="setp_reset_defaults">恢复默认</string>
+    <string name="setp_personal_override">个人设置</string>
+    <string name="setp_project_default">继承 / 默认</string>
+    <string name="setp_desktop_only_title">需在电脑端管理</string>
+    <string name="setp_copied">已复制到剪贴板</string>
+    <string name="setp_saved">已保存</string>
+    <string name="setp_read_only">只读</string>
+    <string name="setp_enabled">已启用</string>
+    <string name="setp_disabled">已停用</string>
+    <string name="setp_add">添加</string>
+    <string name="setp_edit">编辑</string>
+    <string name="setp_remove">移除</string>
+    <string name="setp_move_up">上移</string>
+    <string name="setp_copy">复制</string>
+    <string name="setp_open_web">在网页模式中打开</string>
+    <string name="setp_status_ok">就绪</string>
+    <string name="setp_status_warn">需关注</string>
+
+    <!-- Profile, Account & Environment -->
+    <string name="setp_account_title">账号</string>
+    <string name="setp_account_org">所属组织</string>
+    <string name="setp_account_project_perm">项目权限</string>
+    <string name="setp_account_server">服务器</string>
+    <string name="setp_account_password_note">出于设备安全隔离，修改账号密码（/api/me/password）需在电脑浏览器中登录操作。</string>
+    <string name="setp_env_title">Linux 与终端账号</string>
+    <string name="setp_env_lead">在服务器上运行主机 Agent 会话与终端时使用的 Linux 账号。</string>
+    <string name="setp_env_linux_account">Linux 账号</string>
+    <string name="setp_env_test">测试账号</string>
+    <string name="setp_env_not_selected">未选择</string>
+    <string name="setp_env_mobile_note">出于安全限制，主机 Linux 与终端账号绑定（/api/personal/settings）仅允许在电脑端会话中管理。</string>
+
+    <!-- Display, UI Theme & Home Filter -->
+    <string name="setp_display_title">显示与阅读</string>
+    <string name="setp_display_high_contrast">高对比度文字与边框</string>
+    <string name="setp_display_dark_soft">深色模式柔和配色</string>
+    <string name="setp_display_dark_soft_hint">保存在本机；开启高对比度时优先使用高对比度。</string>
+    <string name="setp_display_font_scale">字体缩放：%1$d%%</string>
+    <string name="setp_palette_title">界面主题与配色</string>
+    <string name="setp_palette_lead">保存在你的账号中，并应用于此服务器上的所有项目。</string>
+    <string name="setp_palette_enable">启用自定义界面配色</string>
+    <string name="setp_palette_preset">配色预设</string>
+    <string name="setp_palette_custom">自定义</string>
+    <string name="setp_palette_edit_light">浅色配色</string>
+    <string name="setp_palette_edit_dark">深色配色</string>
+    <string name="setp_palette_accent">主强调色</string>
+    <string name="setp_palette_accent2">次强调色</string>
+    <string name="setp_palette_bg">页面背景</string>
+    <string name="setp_palette_surface">卡片表面</string>
+    <string name="setp_palette_text">正文文字</string>
+    <string name="setp_palette_muted">次要文字</string>
+    <string name="setp_palette_line">分隔线与边框</string>
+    <string name="setp_palette_success">成功色</string>
+    <string name="setp_palette_warning">警告色</string>
+    <string name="setp_palette_danger">危险色</string>
+    <string name="setp_palette_hex_hint">十六进制色值（#rrggbb）</string>
+    <string name="setp_palette_invalid_hex">请输入 6 位十六进制颜色，例如 #2563eb。</string>
+    <string name="setp_home_filter_lead">设置主页图谱默认加载哪些节点。</string>
+
+    <!-- Graphs -->
+    <string name="setp_graphs_general">通用</string>
+    <string name="setp_graphs_force">力导向图</string>
+    <string name="setp_graphs_mind">思维导图</string>
+    <string name="setp_graphs_local">局部图谱</string>
+    <string name="setp_graphs_physics_title">力导向物理参数</string>
+    <string name="setp_graphs_physics_lead">调节力导向图的斥力、连线长度、重力、阻尼与聚类行为。</string>
+    <string name="setp_graphs_cluster">按分组聚类节点</string>
+    <string name="setp_graphs_cluster_hint">柔和吸引同组节点并排斥不同分组的节点。</string>
+    <string name="setp_graphs_cluster_attract">同组吸引强度：%1$s</string>
+    <string name="setp_graphs_cluster_repel">跨组排斥强度：%1$s</string>
+    <string name="setp_graphs_cluster_by">分组依据</string>
+    <string name="setp_cluster_by_type">节点类型</string>
+    <string name="setp_cluster_by_line">工作线</string>
+    <string name="setp_cluster_by_status">状态</string>
+    <string name="setp_cluster_by_importance">重要程度</string>
+    <string name="setp_arrows_title">连线端点与箭头</string>
+    <string name="setp_arrows_lead">默认箭头样式、位置、大小与按关系类型覆写。</string>
+    <string name="setp_arrows_head">箭头样式</string>
+    <string name="setp_arrows_placement">箭头位置</string>
+    <string name="setp_arrows_size">箭头大小：%1$d%%</string>
+    <string name="setp_arrows_size_small">小</string>
+    <string name="setp_arrows_size_medium">中</string>
+    <string name="setp_arrows_size_large">大</string>
+    <string name="setp_arrows_mind_tree">思维导图分支显示箭头</string>
+    <string name="setp_arrows_mind_tree_hint">在思维导图树形连线上绘制箭头。</string>
+    <string name="setp_arrows_relations">按关系覆写</string>
+    <string name="setp_arrows_inherit">继承默认</string>
+    <string name="setp_arrows_reverse">显示方向</string>
+    <string name="setp_arrows_reverse_on">反向（目标 → 源）</string>
+    <string name="setp_arrows_reverse_off">正向（源 → 目标）</string>
+    <string name="setp_arrows_head_none">无</string>
+    <string name="setp_arrows_head_triangle">实心三角</string>
+    <string name="setp_arrows_head_open">开放箭头</string>
+    <string name="setp_arrows_head_stealth">燕尾箭头</string>
+    <string name="setp_arrows_head_diamond">空心菱形</string>
+    <string name="setp_arrows_head_diamond_filled">实心菱形</string>
+    <string name="setp_arrows_head_circle">圆点</string>
+    <string name="setp_arrows_head_bar">竖线</string>
+    <string name="setp_arrows_place_target">目标端</string>
+    <string name="setp_arrows_place_source">源端</string>
+    <string name="setp_arrows_place_both">两端</string>
+    <string name="setp_arrows_place_none">不显示</string>
+    <string name="setp_gd_title">图谱显示偏好</string>
+    <string name="setp_gd_transitions">节点平滑过渡动画</string>
+    <string name="setp_gd_agent_presence">显示实时 Agent 在线徽章</string>
+    <string name="setp_gd_marker_scale">标记缩放：%1$s</string>
+    <string name="setp_gd_marker_gap">标记间距：%1$s</string>
+    <string name="setp_gd_marker_arc">标记弧度间隔：%1$s</string>
+    <string name="setp_gd_mind_align">分支对齐方式</string>
+    <string name="setp_gd_align_left">左对齐</string>
+    <string name="setp_gd_align_center">居中</string>
+    <string name="setp_gd_auto_layout">自动排布思维导图</string>
+    <string name="setp_gd_show_images">在节点上显示内嵌图片</string>
+    <string name="setp_gd_image_size">内嵌图片宽度：%1$d px</string>
+    <string name="setp_gd_local_depth">邻域深度：%1$d 跳</string>
+    <string name="setp_gd_local_rings">显示同心深度圆环</string>
+
+    <!-- Input, Shortcuts, Guidance, Experimental -->
+    <string name="setp_editor_title">编辑器行为</string>
+    <string name="setp_editor_view_first">优先以阅读模式打开笔记</string>
+    <string name="setp_editor_view_first_hint">打开 Markdown 笔记时先显示渲染视图，再按需切换到编辑。</string>
+    <string name="setp_editor_auto_reveal">在文件树中自动定位当前文件</string>
+    <string name="setp_shortcuts_title">键盘快捷键</string>
+    <string name="setp_shortcuts_group_app">Android 应用与设置</string>
+    <string name="setp_shortcuts_group_global">全局</string>
+    <string name="setp_shortcuts_group_graph_nav">图谱导航</string>
+    <string name="setp_shortcuts_group_graph_edit">图谱编辑</string>
+    <string name="setp_shortcuts_group_mind">思维导图</string>
+    <string name="setp_shortcuts_group_needs">待办与评审</string>
+    <string name="setp_shortcuts_note">如需录制自定义快捷键或标签快捷键，请在网页模式或电脑端外接键盘操作。</string>
+    <string name="setp_exp_messages_hint">在主页和节点菜单中显示实验性的“向 Agent 发消息”面板。</string>
+
+    <!-- Plugins -->
+    <string name="setp_plugins_builtin">内置工作台视图</string>
+    <string name="setp_plugins_builtin_badge">内置</string>
+    <string name="setp_plugins_mine">自定义视图插件</string>
+    <string name="setp_plugins_opt_in">允许在此设备启用自定义视图插件</string>
+    <string name="setp_plugins_web_note">自定义插件运行在沙箱浏览器 iframe 中并保存在本地浏览器。请切换到网页模式或在电脑端导入 .zip / .html / .js 插件包。</string>
+    <string name="setp_plugins_loc_left">左侧栏</string>
+    <string name="setp_plugins_loc_right">右侧栏</string>
+    <string name="setp_plugins_loc_bottom">底部面板</string>
+    <string name="setp_plugins_perms_title">权限模型</string>
+    <string name="setp_plugins_perms_summary">只读权限（选中节点、图谱、事件、项目、本地存储、通知）在安装授权后静默运行；写入权限（评论、编辑节点、打开链接）需二次确认。</string>
+
+    <!-- Projects list -->
+    <string name="setp_projects_open_now">当前打开</string>
+    <string name="setp_projects_archived">已归档</string>
+    <string name="setp_projects_members_count">%1$d 位成员</string>
+    <string name="setp_projects_export">导出</string>
+
+    <!-- Agent Access / Tokens -->
+    <string name="setp_tokens_agent_title">个人 Agent 令牌</string>
+    <string name="setp_tokens_agent_lead">让外部编码 Agent 以你的账号身份调用 /api/agent/v1/* 的长期凭证。</string>
+    <string name="setp_tokens_agent_mobile_note">出于安全限制，创建或吊销个人 Agent 令牌（/api/personal/agent-tokens）需在电脑端浏览器操作，避免已配对手机签发长期 API 凭证。</string>
+    <string name="setp_tokens_inbox_title">收件箱推送令牌</string>
+    <string name="setp_tokens_inbox_lead">提供给 InfoHub、机器人或脚本的受限令牌，仅允许向你的收件箱投递条目。</string>
+    <string name="setp_tokens_inbox_mobile_note">管理收件箱推送令牌（/api/personal/inbox-tokens）需在电脑端操作；你仍可直接在本机查看和处理收件箱。</string>
+    <string name="setp_tokens_endpoint">推送接口地址</string>
+    <string name="setp_tokens_open_inbox">打开收件箱</string>
+    <string name="setp_tokens_create">创建令牌</string>
+    <string name="setp_tokens_label">令牌备注</string>
+    <string name="setp_tokens_scope">权限范围</string>
+    <string name="setp_tokens_revoke">吊销</string>
+    <string name="setp_tokens_empty">暂无已创建的令牌。</string>
+    <string name="setp_tokens_created_once">请立即复制保存此令牌，关闭后将不再显示。</string>
+
+    <!-- Mobile / Phone -->
+    <string name="setp_mobile_session_title">本机会话状态</string>
+    <string name="setp_mobile_device_id">设备 ID</string>
+    <string name="setp_mobile_auth_source">登录方式</string>
+    <string name="setp_mobile_session_perm">设备权限</string>
+    <string name="setp_mobile_session_expiry">会话有效期</string>
+    <string name="setp_mobile_permanent">永久有效直至吊销</string>
+    <string name="setp_mobile_apps_title">Android 应用与下载</string>
+    <string name="setp_mobile_latest_version">最新版本：%1$s</string>
+    <string name="setp_mobile_download_apk">下载最新 APK</string>
+    <string name="setp_mobile_open_release">打开 GitHub 发布页</string>
+
+    <!-- Markers -->
+    <string name="setp_markers_lead">自定义此项目共享的节点标记分组与符号。</string>
+    <string name="setp_markers_exclusive">每节点仅选一个（互斥）</string>
+    <string name="setp_markers_add_group">添加标记分组</string>
+    <string name="setp_markers_add_marker">添加标记</string>
+    <string name="setp_markers_group_name">分组名称</string>
+    <string name="setp_markers_glyph">符号 / 图标（1–3 字符）</string>
+    <string name="setp_markers_color">颜色（#rrggbb）</string>
+    <string name="setp_markers_label">标记名称</string>
+    <string name="setp_markers_new_group">自定义分组</string>
+    <string name="setp_markers_new_marker">新标记</string>
+    <string name="setp_markers_admin_only">仅项目管理员可修改项目节点标记。</string>
+
+    <!-- Agents -->
+    <string name="setp_agents_view_project">项目共享</string>
+    <string name="setp_agents_view_mine">仅对我生效</string>
+    <string name="setp_agents_env_vars">凭证环境变量名</string>
+    <string name="setp_agents_rules_project">项目 Agent 规则</string>
+    <string name="setp_agents_rules_personal">个人 Agent 规则</string>
+    <string name="setp_agents_rules_required">必选 ARK 协议（%1$d 条）</string>
+    <string name="setp_agents_rules_prefs">偏好规则</string>
+    <string name="setp_agents_rules_custom">自定义规则</string>
+    <string name="setp_agents_rules_add_custom">添加自定义规则</string>
+    <string name="setp_agents_rules_preview">查看合并后的规则全文</string>
+    <string name="setp_agents_rules_version">规则集 %1$s · 约 %2$d tokens</string>
+    <string name="setp_agents_rules_admin_only">项目级 Agent 规则仅项目管理员可编辑；可切换到“仅对我生效”编辑个人规则。</string>
+    <string name="setp_agents_personal_assistant">我的助手密钥</string>
+    <string name="setp_agents_personal_assistant_note">出于密钥安全隔离，个人助手 API 密钥（/api/assistant/config）需在电脑端管理。可在“项目共享”标签查看项目默认助手设置。</string>
+    <string name="setp_agents_personal_agents">个人 Agent 覆写</string>
+    <string name="setp_agents_personal_agents_note">个人 Agent 命令覆写与私有密钥环境变量（/api/personal/settings）需在电脑端管理。</string>
+    <string name="setp_agents_api_key">API 密钥</string>
+    <string name="setp_agents_test">测试连接</string>
+    <string name="setp_agents_clear_key">清除已保存密钥</string>
+    <string name="setp_worktrees_create">创建工作树</string>
+    <string name="setp_worktrees_branch">新分支名称</string>
+    <string name="setp_worktrees_base">基准分支 / 提交（可选）</string>
+    <string name="setp_worktrees_remove">移除工作树</string>
+    <string name="setp_worktrees_remove_confirm">确定要移除 Git 工作树 %1$s 吗？</string>
+
+    <!-- Data, Trash & Members -->
+    <string name="setp_data_export_title">项目导出与信息</string>
+    <string name="setp_data_export_lead">导出完整项目归档，或分享选定的 Markdown 节点包。</string>
+    <string name="setp_data_export_sessions">包含已保存的 Agent 会话记录</string>
+    <string name="setp_data_import">导入到项目</string>
+    <string name="setp_data_project_info">编辑项目名称与简介</string>
+    <string name="setp_data_blackbox_title">快照备份（黑匣子）</string>
+    <string name="setp_data_blackbox_lead">项目数据库的自动与手动恢复快照。</string>
+    <string name="setp_data_blackbox_create">立即创建快照</string>
+    <string name="setp_data_blackbox_restore">恢复</string>
+    <string name="setp_data_blackbox_mobile_note">创建服务器快照与时间点恢复（/api/blackbox）需在电脑端操作。</string>
+    <string name="setp_data_danger_zone">危险操作</string>
+    <string name="setp_trash_search_hint">筛选已删除节点</string>
+    <string name="setp_trash_count">共 %1$d 个已删除节点</string>
+    <string name="setp_members_invites_title">邀请链接与角色管理</string>
+    <string name="setp_members_invites_mobile_note">创建邀请链接与调整组织成员权限（/api/org/projects/…）需在电脑端浏览器操作。</string>
+    <string name="setp_members_create_invite">创建邀请链接</string>
+
+    <!-- Resources / Setup -->
+    <string name="setp_res_open_graph">打开资源图谱</string>
+    <string name="setp_res_project_layer">项目配置</string>
+    <string name="setp_res_mine_layer">我的资源</string>
+    <string name="setp_res_devices">已登记设备与路径</string>
+    <string name="setp_res_others">其他成员的资源</string>
+    <string name="setp_res_objective">项目目标</string>
+    <string name="setp_res_save_objective">保存目标</string>
+    <string name="setp_res_policies">生效策略</string>
+    <string name="setp_res_add_resource">添加资源</string>
+    <string name="setp_res_add_location">设置路径</string>
+    <string name="setp_res_propose">提交确认</string>
+    <string name="setp_res_confirm">确认配置</string>
+    <string name="setp_res_verify">校验路径</string>
+    <string name="setp_res_kind">类型</string>
+    <string name="setp_res_id">资源 ID（小写字母与数字）</string>
+    <string name="setp_res_purpose">用途说明</string>
+    <string name="setp_res_path">路径或引用</string>
+    <string name="setp_res_host_label">设备名称</string>
+    <string name="setp_res_no_location">当前主机尚未设置路径</string>
+    <string name="setp_res_missing_paths">缺少 %1$d 条路径</string>
+    <string name="setp_res_complete">路径齐全</string>
+
+    <!-- Admin -->
+    <string name="setp_admin_users_title">组织成员与角色</string>
+    <string name="setp_admin_users_mobile_note">增删组织账号、重置密码及管理团队授权（/api/org/users）需在电脑端操作。</string>
+    <string name="setp_admin_invite_signup">邀请注册开关</string>
+    <string name="setp_admin_invite_signup_note">控制受邀人是否可通过邀请链接自助注册新账号，由组织所有者在电脑端修改。</string>
+    <string name="setp_storage_root_title">项目存储根目录</string>
+    <string name="setp_storage_mobile_note">修改服务器本地文件系统项目根目录（/api/org/project-storage）需在电脑端操作。</string>
+    <string name="setp_storage_all_projects">此服务器上的全部项目</string>
+    <string name="setp_health_live">实时服务健康状态</string>
+    <string name="setp_health_checks_title">依赖与工具检查</string>
+    <string name="setp_health_server_env">服务器运行环境</string>
+    <string name="setp_health_global_assistant">全局默认助手</string>
+    <string name="setp_health_mobile_note">主机依赖扫描与服务器文件系统路径（/api/setup/status、/api/server/settings）仅在电脑端管理员会话中开放。</string>
+    <string name="setp_providers_presets_title">当前项目可用的 Agent 提供商</string>
+    <string name="setp_providers_available">可用</string>
+    <string name="setp_providers_unavailable">未安装</string>
+    <string name="setp_providers_server_note">主机 CLI 重扫与服务器级模型账号凭证（/api/providers、/api/server/model-accounts）需在电脑端管理。</string>
+    <string name="setp_gpu_open_board">打开 GPU 监控台</string>
+    <string name="setp_gpu_servers_summary">%1$d 台服务器 · %2$d 张 GPU · %3$d 个运行中任务</string>
+    <string name="setp_gpu_host_note">SSH 探测与干跑派发配置（/api/gpu/status、/api/gpu/probe）需在电脑端操作。</string>
+    <string name="setp_remote_access_conn">当前连接状态</string>
+    <string name="setp_remote_access_mobile_note">开关服务器模式、修改网络绑定地址或登录策略（/api/mobile/remote-access）需在运行 ARK 的电脑上操作。</string>
+    <string name="setp_tunnel_active_note">当前手机正通过 Cloudflare 隧道地址连接服务器。</string>
+    <string name="setp_tunnel_not_tunnel">当前为直连地址（局域网或公网 URL），未使用临时 Cloudflare 隧道。</string>
+    <string name="setp_tunnel_relink">重新绑定隧道地址</string>
+    <string name="setp_tunnel_mobile_note">启停或重置服务器的 Cloudflare 隧道（/api/mobile/tunnel）需在运行 ARK 的电脑上操作。</string>
+
+    <!-- This Device, Browser/Cache/Remote & About -->
+    <string name="setp_browser_notify_title">本机通知权限</string>
+    <string name="setp_browser_notify_system">打开 Android 系统通知设置</string>
+    <string name="setp_browser_cache_title">本地缓存</string>
+    <string name="setp_browser_cache_lead">保存在本机的接口读取缓存、缩略图与 WebView 临时文件。</string>
+    <string name="setp_browser_cache_size">缓存大小：%1$s</string>
+    <string name="setp_browser_cache_clear">清理本地缓存</string>
+    <string name="setp_browser_cache_cleared">本地缓存已清理</string>
+    <string name="setp_browser_remote_title">远程连接与 SSH 助手</string>
+    <string name="setp_browser_remote_lead">测试与 ARK 服务器的连通性，或生成保存在本机的 SSH 端口转发命令。</string>
+    <string name="setp_browser_test_conn">测试服务器连接</string>
+    <string name="setp_browser_conn_ok">连接正常 · %1$d ms · %2$s</string>
+    <string name="setp_browser_ssh_host">SSH 主机</string>
+    <string name="setp_browser_ssh_user">SSH 用户名</string>
+    <string name="setp_browser_ssh_port">SSH 端口</string>
+    <string name="setp_browser_local_port">本地端口</string>
+    <string name="setp_browser_mount_path">本地挂载目录</string>
+    <string name="setp_browser_copy_ssh">复制 SSH 隧道命令</string>
+    <string name="setp_about_desc">面向人类研究者与编码 Agent 的图谱优先科研与工程工作台。</string>
+    <string name="setp_about_website">官方网站</string>
+    <string name="setp_about_author">作者</string>
+    <string name="setp_about_license">开源协议</string>
+    <string name="setp_about_links">相关链接</string>
+    <string name="setp_about_repo">GitHub 仓库</string>
+    <string name="setp_about_release">最新版本</string>
+    <string name="setp_about_docs">使用文档</string>
+    <string name="setp_about_issues">问题与反馈</string>
+    <string name="setp_about_affiliations">支持与合作机构</string>
+</resources>

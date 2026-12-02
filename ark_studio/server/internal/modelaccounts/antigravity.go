@@ -44,7 +44,7 @@ var AntigravitySignInFiles = []string{providers.AntigravityTokenFile}
 
 // antigravityKeyEnvs are removed from an account's sessions: other
 // sign-ins that would win, and the file-storage switch the account sets.
-var antigravityKeyEnvs = []string{"GEMINI_API_KEY", "GOOGLE_API_KEY", "AGY_CLI_FORCE_FILE_TOKEN_STORAGE"}
+var antigravityKeyEnvs = []string{"GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GEMINI_BASE_URL", "AGY_CLI_FORCE_FILE_TOKEN_STORAGE"}
 
 // AntigravityModelProvider is the modelProvider setting of an API-key account.
 const AntigravityModelProvider = "gemini"
@@ -79,6 +79,9 @@ func AntigravityLaunch(l *Launch, root string, a Account, getenv func(string) st
 		l.Unset = append(l.Unset, a.KeyEnv) // passed on under the name agy reads
 	}
 	l.Env = append(l.Env, [2]string{"GEMINI_API_KEY", value})
+	if base := strings.TrimSpace(a.BaseURL); base != "" {
+		l.Env = append(l.Env, [2]string{"GOOGLE_GEMINI_BASE_URL", base})
+	}
 	return nil
 }
 

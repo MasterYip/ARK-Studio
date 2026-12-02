@@ -1,0 +1,28 @@
+<resources>
+    <string name="sl_blocked">This account cannot start sessions.</string>
+    <string name="sl_demo">Sessions are unavailable in the demo project.</string>
+    <string name="sl_no_providers">No coding agent is available for this project.</string>
+    <string name="sl_free">Follow the first message</string>
+    <string name="sl_private">Private session workspace</string>
+    <string name="sl_busy">%1$d active</string>
+    <string name="sl_dirty">%1$d changes</string>
+    <string name="sl_server">Server configuration</string>
+    <string name="sl_unavailable">Unavailable</string>
+    <string name="sl_account">Model account</string>
+    <string name="sl_custom">Custom model</string>
+    <string name="sl_task">Task or node</string>
+    <string name="sl_start">Start with</string>
+    <string name="sl_message">First message</string>
+    <string name="sl_advanced">Advanced options</string>
+    <string name="sl_title">Session title</string>
+    <string name="sl_tree">Worktree</string>
+    <string name="sl_cwd">Working directory</string>
+    <string name="sl_agent">Agent profile</string>
+    <string name="sl_launch">Start session</string>
+    <string name="sl_need_unit">Choose a task or node for this prompt.</string>
+    <string name="sl_free_hint">Follow the first message, or wait for one.</string>
+    <string name="sl_private_hint">The session uses its own workspace.</string>
+    <string name="sl_required">Enter a model name.</string>
+    <string name="sl_child_title">Sub-agent · %1$s</string>
+    <string name="sl_unit_hint">&lt;task ID&gt;</string>
+</resources>

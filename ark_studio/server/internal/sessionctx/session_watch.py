@@ -32,7 +32,7 @@ import urllib.request
 from pathlib import Path
 from typing import Callable, Iterable
 
-DEFAULT_CHUNK = 1024 * 1024
+DEFAULT_CHUNK = 4 * 1024 * 1024
 SEARCH_DAYS = 14
 SEARCH_LIMIT = 400
 EXIT_DISABLED = 3

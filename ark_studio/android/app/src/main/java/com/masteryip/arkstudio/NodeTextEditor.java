@@ -55,7 +55,7 @@ final class NodeTextEditor {
         form.addView(bodyField);
         ScrollView scroll = new ScrollView(a);
         scroll.addView(form);
-        dialog = new AlertDialog.Builder(a).setTitle(R.string.node_edit).setView(scroll)
+        dialog = new ArkDialogs.Platform(a).setTitle(R.string.node_edit).setView(scroll)
                 .setNegativeButton(R.string.cancel, null).setPositiveButton(R.string.node_save, null).create();
         dialog.setOnDismissListener(d -> a.editor = null);
         dialog.setCanceledOnTouchOutside(false);
@@ -79,7 +79,7 @@ final class NodeTextEditor {
             dialog.dismiss();
             return;
         }
-        new AlertDialog.Builder(activity).setMessage(R.string.node_discard_question)
+        new ArkDialogs.Platform(activity).setMessage(R.string.node_discard_question)
                 .setNegativeButton(R.string.node_keep_editing, null)
                 .setPositiveButton(R.string.node_discard, (d, w) -> dialog.dismiss()).show();
     }
@@ -104,7 +104,7 @@ final class NodeTextEditor {
         busy(true);
         String path = "/api/units/" + ArkClient.enc(activity.uid);
         Async.run(activity, () -> {
-            JSONObject current = activity.api.get(path).getJSONObject("unit");
+            JSONObject current = activity.api.getFresh(path).getJSONObject("unit");
             JSONObject patch = new JSONObject();
             patchField(patch, current, "title", draft.titleBase, draft.title, replace);
             patchField(patch, current, "body", draft.bodyBase, draft.body, replace);
@@ -117,7 +117,7 @@ final class NodeTextEditor {
         }, error -> {
             busy(false);
             if ("UNIT_TEXT_CONFLICT".equals(error.getCode())) {
-                new AlertDialog.Builder(activity).setMessage(R.string.node_conflict)
+                new ArkDialogs.Platform(activity).setMessage(R.string.node_conflict)
                         .setNegativeButton(R.string.node_keep_editing, null)
                         .setNeutralButton(R.string.node_reload, (d, w) -> {
                             dialog.dismiss();

@@ -40,6 +40,7 @@ func (b *transcriptBuilder) geminiText(text string, at any) {
 	}
 	if open := b.geminiOpen; open != nil && b.openAssistant == open {
 		open.Set("text", truncate(strOr(open.Value("text"))+text, maxTextChars))
+		b.markForkPoint(open)
 		return
 	}
 	if pytext.Strip(text) == "" {
@@ -48,6 +49,7 @@ func (b *transcriptBuilder) geminiText(text string, at any) {
 	item := pyjson.NewObject("id", b.nextID("m"), "type", "message", "role", "assistant",
 		"text", truncate(strings.TrimLeft(text, "\n"), maxTextChars), "at", at, "markdown", true, "source", "stdout")
 	b.items = append(b.items, item)
+	b.markForkPoint(item)
 	b.openAssistant, b.geminiOpen = item, item
 }
 

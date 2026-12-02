@@ -39,10 +39,14 @@ export function installUnitReferences(ctx) {
     const cross = parseCrossRef(ref);
     if (cross) {
       if (cross.project === ctx.S.project?.id) ctx.openUnit?.(cross.uid, point, { revealPane: true });
-      else Promise.resolve(ctx.switchProject?.({ id: cross.project })).then(() => ctx.openUnit?.(cross.uid, null, { revealPane: true }));
+      else Promise.resolve(ctx.switchProject?.({ id: cross.project })).then(() => {
+        if (cross.project === projectKey()) ctx.openUnit?.(cross.uid, null, { revealPane: true });
+      });
       return;
     }
-    ctx.openUnit?.(ref, point, { revealPane: true, ...(link?.closest(".read-view") ? { readOnly: true } : {}) });
+    // The node is also selected in the view on screen (Map, board, topic).
+    Promise.resolve(ctx.openUnit?.(ref, point, { revealPane: true, ...(link?.closest(".read-view") ? { readOnly: true } : {}) }))
+      .then(() => ctx.revealUnitInView?.(ref));
   }
 
   function bindCard(link) {

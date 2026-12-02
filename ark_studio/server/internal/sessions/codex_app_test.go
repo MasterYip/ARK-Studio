@@ -688,3 +688,66 @@ func TestCodexAppSubagentTab(t *testing.T) {
 		t.Fatalf("sub-agent state: %v", st)
 	}
 }
+
+// A sub-agent that completed a turn and then got more work (subagent_activity
+// "interacted", then new items of its thread) shows running again: three
+// sub-agents at work count three, not the one that never paused.
+func TestCodexAppSubagentNextTurnRunning(t *testing.T) {
+	obj := func(raw string) *pyjson.Object {
+		o, ok := pyjson.LoadsObject(raw)
+		if !ok {
+			t.Fatalf("bad json %s", raw)
+		}
+		return o
+	}
+	act := func(id, kind, thread, path, parent string) string {
+		line := codexItemLine(obj(`{"type":"subAgentActivity","id":"`+id+`","kind":"`+kind+`","agentThreadId":"`+thread+`","agentPath":"`+path+`"}`), true)
+		if parent != "" {
+			line = codexWithParent(line, parent)
+		}
+		return line
+	}
+	child := func(thread, id string, completed bool) string {
+		return codexWithParent(codexItemLine(obj(`{"type":"commandExecution","id":"`+id+`","command":"ls","status":"inProgress"}`), completed), "codex-agent-"+thread)
+	}
+	rows := []string{
+		act("s1", "started", "k1", "/root/graph", ""),
+		act("s2", "started", "k2", "/root/runs", ""),
+		act("s3", "started", "k3", "/root/routes", ""),
+		child("k1", "e1", false), child("k2", "e2", false), child("k3", "e3", false),
+		act("i1", "interacted", "root", "/root", "codex-agent-k3"), // k3 messages its parent
+		child("k2", "e2", true),
+		act("c2", "completed", "k2", "/root/runs", ""),
+		child("k2", "e2", true), // a late end of an item: still completed
+		child("k3", "e3", true),
+		act("c3", "completed", "k3", "/root/routes", ""),
+	}
+	b := newTranscriptBuilder(TranscriptInput{Platform: "codex"})
+	run := func(lines []string) map[string]string {
+		for _, r := range lines {
+			b.codexEventLine(r, "2026-12-01T10:20:00Z")
+		}
+		out := map[string]string{}
+		for thread, task := range b.tasks {
+			out[thread] = strOr(task.Value("status"))
+		}
+		return out
+	}
+	if got := run(rows); got["k1"] != "running" || got["k2"] != "completed" || got["k3"] != "completed" {
+		t.Fatalf("after the first turns: %v", got)
+	}
+	got := run([]string{
+		act("i2", "interacted", "k2", "/root/runs", ""),                 // the parent sends k2 more work
+		act("i3", "interacted", "k3", "/root/routes", "codex-agent-k1"), // another sub-agent sends k3 work
+		child("k2", "e4", false), child("k3", "e5", false),
+	})
+	if got["k1"] != "running" || got["k2"] != "running" || got["k3"] != "running" {
+		t.Fatalf("after more work: %v", got)
+	}
+	if task := b.tasks["k2"]; task.Has("ended_at") {
+		t.Errorf("a running sub-agent keeps an end time: %v", task)
+	}
+	if got := run([]string{child("k2", "e4", true), act("c4", "completed", "k2", "/root/runs", "")}); got["k2"] != "completed" {
+		t.Fatalf("second end: %v", got)
+	}
+}

@@ -444,6 +444,11 @@ func (c *reqCtx) sessionContextsPost(path string, body *pyjson.Object) (bool, er
 	if err := c.rejectTaskReadToken("continue stored sessions"); err != nil {
 		return true, err
 	}
+	// This is a signed-in session-library route. Local mode also has to
+	// reject a personal bearer, which the auth pipeline does not bind here.
+	if strings.HasPrefix(c.agentToken(), "arka_") {
+		return true, apiErr(403, "Sign in to launch from the session library.", "AUTH_REQUIRED")
+	}
 	user, admin, err := c.sessionViewer()
 	if err != nil {
 		return true, err
@@ -458,7 +463,7 @@ func (c *reqCtx) sessionContextsPost(path string, body *pyjson.Object) (bool, er
 	if mode != "auto" && mode != "resume" && mode != "seed" {
 		return true, apiErr(400, "mode must be auto, resume or seed", "SESSION_CONTINUE_MODE_INVALID")
 	}
-	text := pytext.Strip(strOrEmpty(orAny(body.Value("text"), body.Value("message"))))
+	text := pytext.Strip(bodyText(body, "prompt", "text", "message"))
 	resume, _ := record.Value("resume").(*pyjson.Object)
 	resumable := record.Value("source") == "internal" && !pyjson.Truthy(record.Value("copy")) &&
 		resume != nil && pyjson.Truthy(resume.Value("native"))
@@ -470,32 +475,38 @@ func (c *reqCtx) sessionContextsPost(path string, body *pyjson.Object) (bool, er
 		return true, apiErr(403, "Only the session's creator or a project admin can change it.", "SESSION_NOT_OWNER")
 	}
 	h := c.sessionHooks()
-	// Continuing runs a process: write access and a Linux account
-	// (session_isolation.go), for a resumed and a seeded session alike.
-	if _, err := c.requireSessionLaunch(); err != nil {
-		return true, err
-	}
-	if resumable && canManage && (mode == "auto" || mode == "resume") && !pyjson.Truthy(body.Value("platform")) {
-		if text == "" {
-			return true, apiErr(400, "a message is required to continue", "SESSION_TEXT_REQUIRED")
-		}
-		var model any
-		if pyjson.Truthy(body.Value("model")) {
-			model = body.Value("model")
-		}
-		payload, err := m.ContinueSession(h, id, text, sessions.ContinueOptions{Model: model, Actor: c.actor(), Resume: true})
-		if err != nil {
-			return true, err
-		}
-		c.ok(pyjson.NewObject("mode", "resume", "session", payload))
-		return true, nil
-	}
-	p, err := c.require("read")
+	p, err := c.requireSessionLaunch()
 	if err != nil {
 		return true, err
 	}
 	if p.ID() == demoID {
 		return true, apiErr(403, "Coding agents are disabled in the demo project. Chat and Assistant are still available.", "DEMO_AGENTS_DISABLED")
+	}
+	launchSettings := false
+	for _, key := range []string{"platform", "title", "task", "task_ref", "agent", "model_account", "cwd", "worktree", "allow_shared_worktree", "start", "access_mode"} {
+		if pyjson.Truthy(body.Value(key)) {
+			launchSettings = true
+			break
+		}
+	}
+	if mode == "resume" && launchSettings {
+		return true, apiErr(400, "Use seed mode to choose new session launch settings.", "SESSION_RESUME_SETTINGS")
+	}
+	if resumable && canManage && mode != "seed" && !launchSettings {
+		if err := c.guardSessionFeed(id); err != nil {
+			return true, err
+		}
+		if text == "" && !pyjson.Truthy(body.Value("context")) {
+			return true, apiErr(400, "a message is required to continue", "SESSION_TEXT_REQUIRED")
+		}
+		payload, err := m.ContinueSession(h, id, text, sessions.ContinueOptions{
+			Model: body.Value("model"), Effort: body.Value("effort"), Context: body.Value("context"), Actor: c.actor(), Resume: true,
+		})
+		if err != nil {
+			return true, err
+		}
+		c.ok(pyjson.NewObject("mode", "resume", "session", payload))
+		return true, nil
 	}
 	platform := pytext.Strip(strOrEmpty(body.Value("platform")))
 	if platform == "" {
@@ -510,15 +521,13 @@ func (c *reqCtx) sessionContextsPost(path string, body *pyjson.Object) (bool, er
 	if platform == "" {
 		return true, apiErr(400, "choose a platform for the new session", "SESSION_PLATFORM_REQUIRED")
 	}
-	summary, err := c.sessionContextSummary(id, user, admin)
-	if err != nil {
-		return true, err
+	if platform == "shell" {
+		return true, apiErr(400, "select a model provider to continue a conversation", "")
 	}
 	lead := text
 	if lead == "" {
 		lead = "Continue the work from the previous session."
 	}
-	prompt := lead + "\n\n" + summary
 	links := pyList(record.Value("linked_units"))
 	var task string
 	if pyjson.Truthy(record.Value("task_ref")) {
@@ -530,21 +539,62 @@ func (c *reqCtx) sessionContextsPost(path string, body *pyjson.Object) (bool, er
 	if !strings.HasPrefix(title, "Continue · ") {
 		title = "Continue · " + title
 	}
-	model := body.Value("model")
-	if !pyjson.Truthy(model) {
+	model, modelGiven := body.Get("model")
+	if !modelGiven {
 		if agent, ok := record.Value("agent").(string); ok && platform == agent {
 			model = record.Value("model")
 		} else {
 			model = ""
 		}
 	}
-	s, err := m.Start(h, pyjson.NewObject("platform", platform, "title", pytext.Prefix(title, 120),
-		"prompt", prompt, "model", model, "task", task), c.hostBaseURL(), c.actor())
+	startBody := pyjson.NewObject("platform", platform, "title", pytext.Prefix(title, 120),
+		"prompt", lead, "model", model, "task", task)
+	// The source supplies defaults; explicit empty task/model fields are valid.
+	// Provider-native IDs, history paths, ownership and lineage are server owned.
+	for _, key := range []string{"title", "task", "agent", "model_account", "effort", "access_mode", "cwd", "worktree", "allow_shared_worktree", "start", "context"} {
+		if value, given := body.Get(key); given {
+			startBody.Set(key, value)
+		}
+	}
+	if !body.Has("task") && body.Has("task_ref") {
+		startBody.Set("task", body.Value("task_ref"))
+	}
+	key := c.launchOnceKey(p, body)
+	if key != "" {
+		key += "\x00library\x00" + id
+	}
+	out, err := c.startSessionOnce(key, func() (string, *pyjson.Object, error) {
+		if err := c.prepareSessionLaunch(p, startBody); err != nil {
+			return "", nil, err
+		}
+		var s *sessions.Session
+		if record.Value("source") == "internal" && !pyjson.Truthy(record.Value("copy")) && canManage {
+			source, err := m.Get(id)
+			if err != nil {
+				return "", nil, err
+			}
+			s, err = m.StartFromSessionHistory(h, startBody, c.hostBaseURL(), c.actor(), source)
+			if err != nil {
+				return "", nil, err
+			}
+		} else {
+			history, closeHistory, err := c.libraryHistory(p, id, record, user, admin)
+			if err != nil {
+				return "", nil, err
+			}
+			defer closeHistory()
+			s, err = m.StartWithStoredHistory(h, startBody, c.hostBaseURL(), c.actor(), history)
+			if err != nil {
+				return "", nil, err
+			}
+		}
+		m.SetMeta(s, "continued_from", record.Value("id"), "linked_units", links)
+		return s.ID, pyjson.NewObject("session", m.Public(s, true)), nil
+	})
 	if err != nil {
 		return true, err
 	}
-	m.SetMeta(s, "continued_from", record.Value("id"), "linked_units", links)
-	c.ok(pyjson.NewObject("mode", "seed", "session", m.Public(s, true)))
+	c.ok(out.Set("mode", "seed"))
 	return true, nil
 }
 

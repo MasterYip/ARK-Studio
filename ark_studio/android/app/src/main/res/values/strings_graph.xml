@@ -1,0 +1,35 @@
+<resources>
+    <string name="graph_map">Graph</string>
+    <string name="graph_surface">Interactive graph. Use Find node to select a node by name.</string>
+    <string name="graph_filter">Filters</string>
+    <string name="graph_find">Find node</string>
+    <string name="graph_fit">Fit</string>
+    <string name="graph_zoom_in">Zoom in</string>
+    <string name="graph_zoom_out">Zoom out</string>
+    <string name="graph_filter_title">Filter the graph</string>
+    <string name="graph_type">Node type</string>
+    <string name="graph_status">Status</string>
+    <string name="graph_relation">Relation</string>
+    <string name="graph_direction">Connections to selected node</string>
+    <string name="graph_all">All</string>
+    <string name="graph_apply">Apply</string>
+    <string name="graph_reset">Reset</string>
+    <string name="graph_open">Open</string>
+    <string name="graph_scope">Connections</string>
+    <string name="graph_list">List</string>
+    <string name="graph_menu">Node actions</string>
+    <string name="graph_link">Create link</string>
+    <string name="graph_rename">Rename node</string>
+    <string name="graph_neighbors">Connected nodes</string>
+    <string name="graph_empty">No nodes match these filters</string>
+    <string name="graph_count">%1$d nodes · %2$d links</string>
+    <string name="graph_loading">Loading graph…</string>
+    <string name="graph_loading_hint">Preparing canvas &amp; layout</string>
+    <string name="resources_loading">Loading resource graph…</string>
+    <string name="resources_loading_hint">Mapping devices &amp; topology</string>
+    <string name="graph_query">Title, UID or tag</string>
+    <string name="graph_refresh">Refresh</string>
+    <string name="graph_choose">Select a node first</string>
+    <string-array name="graph_modes"><item>Force</item><item>Mind</item><item>Node</item><item>Time-node</item><item>Gantt</item></string-array>
+    <string-array name="graph_directions"><item>Entire graph</item><item>Outgoing</item><item>Incoming</item><item>Both directions</item></string-array>
+</resources>

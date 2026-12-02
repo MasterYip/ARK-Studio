@@ -1,0 +1,354 @@
+package com.masteryip.arkstudio;
+
+import static com.masteryip.arkstudio.ResearchModel.*;
+
+import android.content.Context;
+import android.text.Editable;
+import android.text.InputType;
+import android.text.TextWatcher;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.*;
+
+import com.masteryip.arkstudio.ui.*;
+
+import org.json.JSONObject;
+
+import java.util.*;
+import java.util.function.Consumer;
+
+final class TopicWorkspace {
+    private TopicWorkspace() {}
+
+    static Button control(Context c, CharSequence label, boolean selected, Runnable click) {
+        Button button = Ui.button(c, label, false, false);
+        button.setSelected(selected);
+        button.setTextSize(12);
+        button.setMinWidth(0);
+        button.setMinimumWidth(0);
+        button.setMinHeight(Ui.dp(c, 36));
+        button.setMinimumHeight(Ui.dp(c, 36));
+        button.setPadding(Ui.dp(c, 8), 0, Ui.dp(c, 8), 0);
+        button.setBackground(
+                Ui.rounded(selected ? Ui.accentSoft(c) : Ui.cardColor(c), Ui.border(c), c, 6));
+        button.setTextColor(selected ? Ui.color(c, R.color.ark_link) : Ui.text(c));
+        button.setOnClickListener(v -> click.run());
+        return button;
+    }
+
+    static void watch(EditText field, Consumer<String> update) {
+        field.addTextChangedListener(
+                new TextWatcher() {
+                    public void afterTextChanged(Editable value) {
+                        update.accept(value.toString());
+                    }
+
+                    public void beforeTextChanged(CharSequence s, int st, int n, int a) {}
+
+                    public void onTextChanged(CharSequence s, int st, int before, int count) {}
+                });
+    }
+
+    static void search(ResearchActivity a) {
+        if (a.topicSearchRow != null && a.topicSearchRow.getParent() == a.content) return;
+        LinearLayout row = Ui.row(a);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        a.topicSearchRow = row;
+        EditText keyword = Ui.input(a, a.getString(R.string.tp_keyword), InputType.TYPE_CLASS_TEXT);
+        keyword.setTextSize(13);
+        keyword.setSingleLine();
+        keyword.setText(a.query);
+        row.addView(keyword, Ui.lp(0, Ui.WRAP, 1));
+        watch(
+                keyword,
+                raw -> {
+                    a.query = raw.trim();
+                    a.keywordHandler.removeCallbacks(a.updateKeyword);
+                    a.keywordHandler.postDelayed(a.updateKeyword, 180);
+                });
+        if (!a.session.isReadOnly())
+            row.addView(
+                    control(a, a.getString(R.string.rs_new_topic), true, () -> a.create("topic")));
+        Button explore = control(a, "☰", false, () -> explorer(a));
+        explore.setContentDescription(a.getString(R.string.tp_explore));
+        row.addView(explore, Ui.lp(Ui.dp(a, 44), Ui.WRAP));
+        a.content.addView(row, 0);
+    }
+
+    static void lines(ResearchActivity a) {
+        a.content.addView(Ui.heading(a, a.getString(R.string.rs_lines)));
+        EditText search = Ui.input(a, a.getString(R.string.tp_filter), InputType.TYPE_CLASS_TEXT);
+        search.setSingleLine();
+        search.setText(a.query);
+        a.content.addView(search);
+        LinearLayout list = Ui.column(a);
+        a.content.addView(list);
+        Runnable refresh =
+                new Runnable() {
+                    public void run() {
+                        list.removeAllViews();
+                        lineRows(
+                                a,
+                                list,
+                                a.query.toLowerCase(Locale.ROOT),
+                                a.picked,
+                                a.folded,
+                                this,
+                                a::openRef);
+                    }
+                };
+        watch(
+                search,
+                q -> {
+                    a.query = q.trim();
+                    refresh.run();
+                });
+        refresh.run();
+    }
+
+    private static void lineRows(
+            ResearchActivity a,
+            LinearLayout host,
+            String query,
+            Set<String> picked,
+            Set<String> folded,
+            Runnable refresh,
+            Consumer<String> open) {
+        final String selectMode = "line-picker";
+        boolean selecting = folded.contains(selectMode) || !picked.isEmpty();
+        LinearLayout actions = Ui.row(a);
+        actions.setGravity(Gravity.CENTER_VERTICAL);
+        if (selecting) {
+            actions.addView(
+                    Ui.small(a, a.getString(R.string.tp_picked_n, picked.size())),
+                    Ui.lp(0, Ui.WRAP, 1));
+            actions.addView(
+                    control(
+                            a,
+                            a.getString(R.string.tp_clear_lines),
+                            false,
+                            () -> {
+                                picked.clear();
+                                folded.remove(selectMode);
+                                refresh.run();
+                            }));
+            if (!picked.isEmpty())
+                actions.addView(
+                        control(
+                                a,
+                                a.getString(R.string.rs_combine, picked.size()),
+                                true,
+                                () -> open.accept(android.text.TextUtils.join(" ", picked))));
+        } else {
+            actions.addView(new View(a), Ui.lp(0, 1, 1));
+            actions.addView(
+                    control(
+                            a,
+                            a.getString(R.string.tp_pick_lines),
+                            false,
+                            () -> {
+                                folded.add(selectMode);
+                                refresh.run();
+                            }));
+        }
+        host.addView(actions);
+        int hidden = Integer.MAX_VALUE, shown = 0;
+        for (Row row : compactLineTree(a.branches, !query.isEmpty())) {
+            if (row.depth <= hidden) hidden = Integer.MAX_VALUE;
+            if (!query.isEmpty()
+                    && !(row.key + " " + row.label).toLowerCase(Locale.ROOT).contains(query))
+                continue;
+            if (query.isEmpty() && row.depth > hidden) continue;
+            if (folded.contains(row.key)) hidden = row.depth;
+            shown++;
+            LinearLayout entry = Ui.row(a);
+            entry.setGravity(Gravity.CENTER_VERTICAL);
+            entry.setPadding(Ui.dp(a, Math.min(row.depth, 5) * 10), 0, 0, 0);
+            if (row.children) {
+                Button fold =
+                        control(
+                                a,
+                                folded.contains(row.key) ? "▸" : "▾",
+                                false,
+                                () -> {
+                                    if (!folded.remove(row.key)) folded.add(row.key);
+                                    refresh.run();
+                                });
+                fold.setContentDescription(a.getString(R.string.rs_toggle, row.label));
+                entry.addView(fold, Ui.lp(Ui.dp(a, 36), Ui.WRAP));
+            }
+            Runnable toggle =
+                    () -> {
+                        if (!picked.remove(row.key)) picked.add(row.key);
+                        folded.add(selectMode);
+                        refresh.run();
+                    };
+            boolean active = picked.contains(row.key) || row.key.equals(a.ref);
+            LinearLayout labels = Ui.column(a);
+            labels.setGravity(Gravity.CENTER_VERTICAL);
+            labels.setMinimumHeight(Ui.dp(a, 44));
+            labels.addView(Ui.label(a, row.label, 14, active ? Ui.accent(a) : Ui.text(a), active));
+            String state = text(row.data, "status");
+            String sub = a.getString(R.string.rs_members_n, lineMemberCount(row, a.branches));
+            if (!state.isEmpty() && !"active".equals(state)) sub += " · " + Labels.of(a, state);
+            labels.addView(Ui.small(a, sub));
+            Ui.clickable(
+                    labels,
+                    v -> {
+                        if (selecting) toggle.run();
+                        else open.accept(row.key);
+                    });
+            labels.setOnLongClickListener(
+                    v -> {
+                        toggle.run();
+                        return true;
+                    });
+            entry.addView(labels, Ui.lp(0, Ui.WRAP, 1));
+            JSONObject linked = row.data == null ? null : row.data.optJSONObject("topic");
+            if (linked != null && !selecting) {
+                TextView chip =
+                        Ui.chip(
+                                a,
+                                a.getString(R.string.shell_topics),
+                                Ui.accent(a),
+                                Ui.accentSoft(a));
+                chip.setContentDescription(linked.optString("title", linked.optString("uid")));
+                Ui.clickable(chip, v -> open.accept(text(linked, "uid")));
+                entry.addView(chip);
+            }
+            if (selecting) {
+                CheckBox mark = new CheckBox(a);
+                mark.setContentDescription(a.getString(R.string.rs_select_line, row.key));
+                mark.setChecked(picked.contains(row.key));
+                mark.setOnClickListener(v -> toggle.run());
+                entry.addView(mark);
+            }
+            host.addView(entry);
+            host.addView(Ui.divider(a));
+        }
+        if (shown == 0) host.addView(Ui.small(a, a.getString(R.string.tp_no_lines)));
+    }
+
+    static void explorer(ResearchActivity a) {
+        WorkspaceSheet sheet = new WorkspaceSheet(a, R.string.tp_explore);
+        EditText keyword = Ui.input(a, a.getString(R.string.tp_filter), InputType.TYPE_CLASS_TEXT);
+        keyword.setSingleLine();
+        sheet.body.addView(keyword);
+        ScrollView scroll = new ScrollView(a);
+        LinearLayout list = Ui.column(a);
+        scroll.addView(list);
+        sheet.body.addView(
+                scroll,
+                Ui.lp(
+                        Ui.MATCH,
+                        Ui.dp(
+                                a,
+                                Math.min(
+                                        410,
+                                        a.getResources().getConfiguration().screenHeightDp / 2))));
+        LinkedHashSet<String> picked = new LinkedHashSet<>();
+        Set<String> closed = new HashSet<>();
+        Runnable render =
+                new Runnable() {
+                    public void run() {
+                        list.removeAllViews();
+                        String q = keyword.getText().toString().trim().toLowerCase(Locale.ROOT);
+                        for (int group = 0; group < 3; group++) {
+                            int heading =
+                                    group == 0
+                                            ? R.string.shell_topics
+                                            : group == 1 ? R.string.rs_lines : R.string.tp_outline;
+                            String section = "section" + group;
+                            TextView head =
+                                    Ui.heading(
+                                            a,
+                                            (closed.contains(section) ? "▸  " : "▾  ")
+                                                    + a.getString(heading));
+                            Ui.clickable(
+                                    head,
+                                    v -> {
+                                        if (!closed.remove(section)) closed.add(section);
+                                        run();
+                                    });
+                            list.addView(head);
+                            if (closed.contains(section)) continue;
+                            List<Row> entries;
+                            if (group == 0) entries = topicTree(a.topics);
+                            else if (group == 1) {
+                                lineRows(
+                                        a,
+                                        list,
+                                        q,
+                                        picked,
+                                        closed,
+                                        this,
+                                        ref -> {
+                                            sheet.dismiss();
+                                            a.openRef(ref);
+                                        });
+                                continue;
+                            } else {
+                                entries = new ArrayList<>();
+                                for (JSONObject unit : rows(a.detail.optJSONArray("members"))) {
+                                    JSONObject m = unit.optJSONObject("member");
+                                    entries.add(
+                                            new Row(
+                                                    text(unit, "uid"),
+                                                    text(unit, "title"),
+                                                    unit,
+                                                    m == null ? 0 : m.optInt("depth")));
+                                }
+                            }
+                            int hidden = Integer.MAX_VALUE;
+                            final int scope = group;
+                            for (Row entry : entries) {
+                                if (entry.depth <= hidden) hidden = Integer.MAX_VALUE;
+                                if (!q.isEmpty()
+                                        && !(entry.key + " " + entry.label)
+                                                .toLowerCase(Locale.ROOT)
+                                                .contains(q)) continue;
+                                if (q.isEmpty() && entry.depth > hidden) continue;
+                                LinearLayout row = Ui.row(a);
+                                row.setGravity(Gravity.CENTER_VERTICAL);
+                                row.setPadding(Ui.dp(a, Math.min(entry.depth, 6) * 11), 0, 0, 0);
+                                if (entry.children) {
+                                    boolean folded = closed.contains(entry.key);
+                                    row.addView(
+                                            control(
+                                                    a,
+                                                    folded ? "▸" : "▾",
+                                                    false,
+                                                    () -> {
+                                                        if (!closed.remove(entry.key))
+                                                            closed.add(entry.key);
+                                                        run();
+                                                    }));
+                                    if (folded) hidden = entry.depth;
+                                }
+                                TextView label =
+                                        Ui.label(
+                                                a,
+                                                entry.label,
+                                                14,
+                                                entry.key.equals(a.ref) ? Ui.accent(a) : Ui.text(a),
+                                                entry.key.equals(a.ref));
+                                label.setMinimumHeight(Ui.dp(a, 40));
+                                label.setGravity(Gravity.CENTER_VERTICAL);
+                                row.addView(label, Ui.lp(0, Ui.WRAP, 1));
+                                Ui.clickable(
+                                        label,
+                                        v -> {
+                                            sheet.dismiss();
+                                            if (scope == 2) a.unit(entry.data);
+                                            else a.openRef(entry.key);
+                                        });
+                                list.addView(row);
+                            }
+                        }
+                    }
+                };
+        watch(keyword, q -> render.run());
+        render.run();
+        sheet.show();
+    }
+}

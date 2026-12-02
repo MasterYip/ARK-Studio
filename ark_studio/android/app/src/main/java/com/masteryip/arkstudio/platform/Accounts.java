@@ -1,5 +1,7 @@
 package com.masteryip.arkstudio.platform;
 
+import com.masteryip.arkstudio.BuildConfig;
+
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.Build;
@@ -76,6 +78,8 @@ public final class Accounts {
                 prefs.edit().putString(KEY_INSTALL_ID, raw).apply();
             }
         }
+        // A preview signed with the same key still needs its own server-side device sessions.
+        if ("preview".equals(BuildConfig.BUILD_TYPE)) raw = BuildConfig.APPLICATION_ID + "|" + raw;
         String id = DeviceId.hash(raw);
         ArkClient.setDeviceId(id);
         deviceId = id;
@@ -111,11 +115,12 @@ public final class Accounts {
     }
 
     public static ArkClient client(AccountSession session) {
-        return new ArkClient(session.serverUrl, session.token);
+        return new ArkClient(session.serverUrl, session.token, session.projectId);
     }
 
     /** Persists a fresh sign-in, selects the server and signs the WebView in. */
     public static void signIn(Context c, AccountSession session, String name) throws Exception {
+        ArkClient.clearReadCache();
         ServerStore store = servers(c);
         ServerStore.AddResult added = store.addOrUpdate(name, session.serverUrl);
         if (added != null) {
@@ -136,6 +141,7 @@ public final class Accounts {
     }
 
     public static void select(Context c, String serverUrl) {
+        ArkClient.clearReadCache();
         ServerStore store = servers(c);
         store.touch(serverUrl);
         save(c, store);
@@ -145,6 +151,8 @@ public final class Accounts {
 
     /** Forgets the token locally; the caller revokes it on the server first when reachable. */
     public static void forget(Context c, String serverUrl) {
+        HomePreview.clear(c);
+        ArkClient.clearReadCache();
         AccountSession session = session(c, serverUrl);
         SecureStorage.vault(c).remove(serverUrl);
         if (session != null) clearWebCookie(session.serverUrl);

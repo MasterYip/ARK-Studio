@@ -18,40 +18,8 @@ import org.json.JSONObject;
 final class TaskBoardActions {
     private TaskBoardActions() {}
 
-    static void graphChecks(ShellActivity a) {
-        ArkClient api = a.api;
-        a.call(() -> api.get("/api/assistant/insights"), response -> {
-            if (api != a.api) return;
-            JSONArray checks = response.optJSONArray("insights");
-            AlertDialog.Builder box = new AlertDialog.Builder(a).setTitle(R.string.board_graph_checks)
-                    .setNegativeButton(android.R.string.ok, null);
-            if (checks == null || checks.length() == 0) {
-                box.setMessage(R.string.board_no_insights).show();
-                return;
-            }
-            ScrollView scroll = new ScrollView(a);
-            LinearLayout list = Ui.column(a);
-            int pad = Ui.dp(a, 14);
-            list.setPadding(pad, pad, pad, pad);
-            scroll.addView(list);
-            for (int i = 0; i < checks.length(); i++) {
-                JSONObject check = checks.optJSONObject(i);
-                if (check == null) continue;
-                LinearLayout card = Ui.card(a);
-                card.addView(Ui.label(a, check.optString("title"), 14, Ui.text(a), true));
-                String detail = ReviewUi.str(check, "detail");
-                if (!detail.isEmpty()) card.addView(Ui.small(a, detail));
-                JSONArray ids = check.optJSONArray("unit_ids");
-                String id = ids == null ? "" : ids.optString(0, "");
-                if (!id.isEmpty()) {
-                    Button open = Ui.button(a, a.getString(R.string.open), false, false);
-                    open.setOnClickListener(v -> a.startActivity(NodeActivity.intent(a, id)));
-                    card.addView(open);
-                }
-                list.addView(card);
-            }
-            box.setView(scroll).show();
-        });
+    static void graphChecks(BaseActivity a) {
+        GraphChecks.show(a);
     }
 
     static void newTask(ShellActivity a) {
@@ -68,7 +36,7 @@ final class TaskBoardActions {
         form.addView(body);
         ScrollView scroll = new ScrollView(a);
         scroll.addView(form);
-        AlertDialog dialog = new AlertDialog.Builder(a).setTitle(R.string.board_new_task)
+        AlertDialog dialog = new ArkDialogs.Platform(a).setTitle(R.string.board_new_task)
                 .setView(scroll).setPositiveButton(R.string.board_new_task, null)
                 .setNegativeButton(R.string.cancel, null).create();
         dialog.show();

@@ -1,0 +1,17 @@
+<resources>
+    <string name="ew_open_version">打开此版本</string>
+    <string name="ew_compare">与工作文件比较</string>
+    <string name="ew_copy_hash">复制提交哈希</string>
+    <string name="ew_story">故事</string>
+    <string name="ew_see_all">查看全部</string>
+    <string name="ew_recent">最近更新</string>
+    <string name="ew_outline">大纲</string>
+    <string name="ew_no_outline">没有标题或符号</string>
+    <string name="ew_line">第 %1$d 行</string>
+    <string name="ew_expand">展开%1$s</string>
+    <string name="ew_collapse">折叠%1$s</string>
+    <string name="ew_wechat">微信</string>
+    <string name="ew_web">网页</string>
+    <string name="ew_talk">演讲</string>
+    <string name="ew_other">其他</string>
+</resources>

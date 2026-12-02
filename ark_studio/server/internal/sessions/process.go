@@ -240,6 +240,31 @@ func (m *Manager) handleLine(s *Session, name string, raw []byte) {
 		}
 		return
 	}
+	if name == "stdout" && m.isAntigravityACP(s) {
+		// The Antigravity ACP server's JSON-RPC, recorded as agy stream-json events (antigravity_acp.go).
+		m.touch(s, len(raw))
+		var lines []string
+		var after func()
+		func() {
+			defer func() { _ = recover() }()
+			lines, after = m.antigravityACPLine(s, text)
+		}()
+		for _, line := range lines {
+			m.appendEvent(s, name, line, "")
+			func() {
+				defer func() { _ = recover() }()
+				m.observeAntigravity(s, name, line)
+				m.observeAntigravityActivity(s, line)
+			}()
+		}
+		if after != nil {
+			func() {
+				defer func() { _ = recover() }()
+				after()
+			}()
+		}
+		return
+	}
 	m.appendEvent(s, name, text, "")
 	m.touch(s, len(raw))
 	func() {
@@ -254,6 +279,9 @@ func (m *Manager) handleLine(s *Session, name string, raw []byte) {
 	func() {
 		defer func() { _ = recover() }()
 		m.observeAntigravity(s, name, text) // antigravity.go
+		if name == "stdout" {
+			m.observeAntigravityActivity(s, text) // antigravity_subagents.go + antigravity_tasks.go
+		}
 	}()
 	if name == "stdout" {
 		func() {
@@ -303,9 +331,6 @@ func (m *Manager) appendEvent(s *Session, stream, line, kind string) {
 	if kind == "input" { // a message to the agent is kept whole (it is at most maxPrompt)
 		max = maxPrompt + maxLogLine
 	}
-	if utf8.RuneCountInString(line) > max {
-		line = limit(line, max) + " …[truncated]"
-	}
 	if strings.Contains(line, "arka_") || (s.agentSecret != "" && strings.Contains(line, s.agentSecret)) {
 		var extra []string
 		if s.agentSecret != "" {
@@ -313,13 +338,27 @@ func (m *Manager) appendEvent(s *Session, stream, line, kind string) {
 		}
 		line, _ = secretredact.Text(line, extra)
 	}
-	entry := pyjson.NewObject("t", NowISO(), "line", line)
+	now := NowISO()
+	var full *pyjson.Object
+	if utf8.RuneCountInString(line) > max {
+		full = pyjson.NewObject("t", now, "stream", stream, "kind", kind, "full_line", line)
+		line = limit(line, max) + " …[truncated]"
+	}
+	entry := pyjson.NewObject("t", now, "line", line)
 	if kind != "" {
 		entry.Set("kind", kind)
 	}
 	s.logMu.Lock()
+	if full != nil {
+		appendHandoffRecord(s, full)
+	}
 	if fh, err := os.OpenFile(filepath.Join(s.Folder, stream+".jsonl"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); err == nil {
 		_, _ = fh.Write(textfile.Encode(string(pyjson.Dumps(entry)) + "\n"))
+		if stream == "stdout" && kind == "input" {
+			if stat, e := fh.Stat(); e == nil {
+				s.lastInputEnd = stat.Size()
+			}
+		}
 		_ = fh.Close()
 	}
 	s.logMu.Unlock()
@@ -404,7 +443,17 @@ func (m *Manager) finish(s *Session, code *int) {
 	// one (a new session started in that window would use the rejected
 	// flags again).
 	rejected := (code == nil || *code != 0) && m.stderrRejectsStream(s)
-	if m.isCodexApp(s) {
+	if m.isAntigravityACP(s) {
+		// An ACP server that never opened its session: fall back to `agy -p`.
+		if retry := m.antigravityACPFallback(s); retry != nil {
+			go retry()
+			return
+		}
+		func() {
+			defer func() { _ = recover() }()
+			m.antigravityAfterTurn(s)
+		}()
+	} else if m.isCodexApp(s) {
 		// An app server that never opened its thread: the turn runs with
 		// codex exec (codex_app.go).
 		if retry := m.codexFallback(s); retry != nil {
@@ -420,16 +469,23 @@ func (m *Manager) finish(s *Session, code *int) {
 			m.appendEvent(s, "stdout", codexLine("type", "session.ended"), "")
 		}
 	} else {
-		// Codex sub-agents of `codex exec` are only in its rollout files (codex_rollout.go).
+		// Codex sub-agents of `codex exec` are only in its rollout files (codex_rollout.go),
+		// and Antigravity sub-agents / background tasks are in its brain logs (antigravity_subagents.go).
 		func() {
 			defer func() { _ = recover() }()
 			m.codexSubagentsAfterTurn(s)
 		}()
+		func() {
+			defer func() { _ = recover() }()
+			m.antigravityAfterTurn(s)
+		}()
 	}
 	// The last answer, for "waiting on you" (waiting.go); read before m.mu.
-	lastText := ""
+	lastText, failText := "", ""
 	if code != nil && *code == 0 {
 		lastText = lastAssistantText(s)
+	} else if code != nil {
+		failText = lastFailureText(s) // account_switch.go
 	}
 	m.mu.Lock()
 	if !activeStatuses[strOr(s.Meta.Value("status"))] {
@@ -437,6 +493,7 @@ func (m *Manager) finish(s *Session, code *int) {
 		return
 	}
 	s.codexWait, s.codexRetry = nil, nil
+	s.agyACPWait, s.agyACPRetry = nil, nil
 	m.expirePendingLocked(s, "the process ended before a decision")
 	turnWas := strOr(s.Meta.Value("turn_state"))
 	stalled := s.codexStalled // the watchdog ended it (codex_stall.go)
@@ -457,6 +514,9 @@ func (m *Manager) finish(s *Session, code *int) {
 	s.Meta.Set("ended_at", now).Set("last_activity_at", now)
 	if code != nil && *code != 0 && !s.stopRequested {
 		s.Meta.Set("error", "process exited with code "+pyjson.Str(int64(*code)))
+	}
+	if failText != "" && !stopped && !s.stopRequested {
+		s.Meta.Set("error", failText) // what the agent said beats the exit code
 	}
 	if stalled != "" {
 		s.Meta.Set("error", stalled)
@@ -509,6 +569,7 @@ func (m *Manager) finish(s *Session, code *int) {
 	m.mu.Unlock()
 	m.guardAfterTurn(s)
 	m.notify(s, "finish")
+	m.afterQuotaTurn(s)
 	if next {
 		go m.runQueuedTurn(s)
 	}

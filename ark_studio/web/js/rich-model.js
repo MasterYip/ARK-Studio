@@ -42,6 +42,7 @@ const MEDIA_RAW_RE = /^\/api\/media\/(\d+)\/raw(?:[?#].*)?$/;
  *   file:…                    local file (opened through the host, not loaded)
  *   vscode://…, cursor://…    desktop app link (handed to the OS protocol handler)
  *   F-0021, F-0021#section    unit (and a heading in it), opened in the app
+ *   session:s_…, s_2026…      an agent session, opened in the Sessions panel
  *   relative/path.png         project file: /api/workspace/raw?path=<baseDir/…>
  * Anything else (javascript:, data:, vbscript:, …) resolves to null.
  */
@@ -106,6 +107,15 @@ export function parseUnitHref(raw) {
   return { ref, anchor };
 }
 
+// An agent session id (sessions/launch.go newID): s_<UTC yyyymmddhhmmss><6 hex>.
+export const SESSION_ID = /^s_\d{14}[0-9a-f]{6}$/;
+
+/** The session id of a link written as "session:s_…" or a bare session id, else "". */
+export function parseSessionHref(raw) {
+  const text = String(raw ?? "").trim().replace(/^session:/i, "");
+  return SESSION_ID.test(text) ? text : "";
+}
+
 export function resolveRichUrl(raw, { baseDir = "" } = {}) {
   const url = String(raw ?? "").trim();
   if (!url) return null;
@@ -130,6 +140,8 @@ export function resolveRichUrl(raw, { baseDir = "" } = {}) {
     const params = `?unit=${encodeURIComponent(unit.ref)}`;
     return { kind: "unit", ref: unit.ref, anchor: unit.anchor, href: unit.anchor ? `${params}#${encodeURIComponent(unit.anchor)}` : params };
   }
+  const session = parseSessionHref(url);
+  if (session) return { kind: "session", id: session, href: `?session=${encodeURIComponent(session)}` };
   if (/^[a-z][a-z0-9+.-]*:/i.test(url)) return null;
   const [pathPart, suffix = ""] = url.split(/(?=[?#])/, 2);
   let decoded = pathPart;

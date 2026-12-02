@@ -32,6 +32,7 @@ export function normalizeSidebarPrefs(raw) {
     sessionId: text(src.sessionId, 80),
     platform: text(src.platform, 60),
     model: text(src.model, 80),
+    model_account: text(src.model_account, 80),
     byProject,
   };
 }
@@ -77,9 +78,9 @@ export function saveSidebarPrefs(patch, store = storage()) {
 
 // The run panel (Execute > Launch) and the sidebar share the last provider
 // and model, so a new session from either starts like the previous one.
-export function rememberSessionChoice({ platform = "", model = "" } = {}, store = storage()) {
+export function rememberSessionChoice({ platform = "", model = "", model_account = "" } = {}, store = storage()) {
   if (!platform) return loadSidebarPrefs(store);
-  return saveSidebarPrefs({ platform, model }, store);
+  return saveSidebarPrefs({ platform, model, model_account }, store);
 }
 
 /** Provider for a new session: the remembered one if available, else the first available. */
@@ -91,7 +92,15 @@ export function pickPreset(presets = [], platform = "") {
 /** Sessions for the switcher: running first, then by last activity; archived ones left out. */
 export function recentSessions(sessions = [], limit = RECENT_LIMIT, keep = "") {
   const rank = (session) => (isActive(session) ? 0 : 1);
-  const list = sessions.filter((session) => session && session.status !== "archived")
+  const byId = new Map((sessions || []).filter((s) => s && s.status !== "archived").map((s) => [s.id, s]));
+  const hasParentInList = (session) => {
+    const pid = session?.parent_id || session?.forked_from || "";
+    return Boolean(pid && byId.has(pid) && pid !== session.id);
+  };
+  // Keep top-level main sessions in the switcher; include a child/fork only
+  // when it is currently selected (`keep`) so main list stays uncluttered.
+  const list = [...byId.values()]
+    .filter((session) => !hasParentInList(session))
     .sort((a, b) => rank(a) - rank(b)
       || String(b.last_activity_at || b.created_at || "").localeCompare(String(a.last_activity_at || a.created_at || "")));
   const out = list.slice(0, limit);

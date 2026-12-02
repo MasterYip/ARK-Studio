@@ -238,3 +238,116 @@ test("the request carries extra models and the key variable choice of any harnes
   assert.equal(dsh.body.key_kind, "TENCENTHUB_API_KEY");
   assert.deepEqual(M.parseModels(["a", "a", " b "]), ["a", "b"]);
 });
+
+test("Antigravity quota lines show what is left per group and window", () => {
+  const lines = M.rateLimitLines({ source: "antigravity", status: "allowed", windows: [
+    { name: "Gemini 5h", group: "Gemini", window_minutes: 300, used_percent: 3.1, remaining_percent: 96.9, resets_at: "2026-12-01T16:04:58Z" },
+    { name: "Claude/GPT weekly", group: "Claude/GPT", window_minutes: 10080, used_percent: 0, remaining_percent: 100 },
+  ] }, { t, when: (iso) => iso.slice(11, 16) });
+  assert.deepEqual(lines, ['Gemini 5h · model_accounts.limits.left{"pct":97} · model_accounts.limits.resets{"time":"16:04"}',
+    'Claude/GPT 7d · model_accounts.limits.left{"pct":100}']);
+});
+
+test("switching state lists the candidates in the server's order and builds the request", () => {
+  const data = {
+    accounts: [{ id: "ma_a", harness: "codex", label: "A" }, { id: "ma_b", harness: "codex", label: "B" }, { id: "ma_c", harness: "claude", label: "C" }],
+    switching: {
+      default: { mode: "never", new_sessions: "least_used" },
+      codex: { mode: "auto", order: ["ma_b"], exclude: ["server"], effective_mode: "auto", effective_new_sessions: "least_used",
+        candidates: ["ma_b", "ma_a"] },
+    },
+  };
+  const st = M.switchState(data, "codex", { serverLabel: "Server" });
+  assert.equal(st.mode, "auto");
+  assert.equal(st.ownNewSessions, "");
+  assert.equal(st.newSessions, "least_used");
+  assert.equal(st.defaultMode, "never");
+  assert.deepEqual(st.rows.map((r) => `${r.id}:${r.label}:${r.excluded}`), ["ma_b:B:false", "ma_a:A:false", "server:Server:true"]);
+  const moved = M.moveItem(st.rows, 2, 0);
+  assert.deepEqual(moved.map((r) => r.id), ["server", "ma_b", "ma_a"]);
+  assert.deepEqual(M.moveItem([1, 2, 3], 0, 9), [2, 3, 1]);
+  assert.deepEqual(M.switchRequest("codex", { mode: "", newSessions: "round_robin", rows: moved }),
+    { switching: { codex: { mode: "", new_sessions: "round_robin", order: ["server", "ma_b", "ma_a"], exclude: ["server"] } } });
+  // Without anything stored: ask, the server's own setup first.
+  const empty = M.switchState({ accounts: data.accounts }, "claude");
+  assert.equal(empty.mode, "ask");
+  assert.deepEqual(empty.rows.map((r) => r.id), ["server", "ma_c"]);
+});
+
+test("the fork offer is hidden when the agent never switches", () => {
+  const preset = { account_options: [{ id: "ma_a", ready: true }, { id: "ma_b", ready: true }] };
+  assert.equal(M.alternativeAccounts({ quota_exhausted: true, model_account: "ma_a" }, preset).length, 1);
+  assert.equal(M.alternativeAccounts({ quota_exhausted: true, model_account: "ma_a", account_switch_mode: "never" }, preset).length, 0);
+});
+
+test("cooldown lines only while the account cools down", () => {
+  const now = Date.parse("2026-12-01T10:00:00Z");
+  assert.equal(M.cooldownLine({ cooldown_until: "2026-12-01T12:00:00Z" }, { t, when: (iso) => iso.slice(11, 16), now }),
+    'model_accounts.cooldown{"time":"12:00"}');
+  assert.equal(M.cooldownLine({ cooldown_until: "2026-12-01T09:00:00Z" }, { t, now }), "");
+  assert.equal(M.cooldownLine({}, { t, now }), "");
+});
+
+test("provider details list the CLI, models with efforts and every account", () => {
+  const provider = { id: "codex", command: "codex", version: "0.99.0", installed: true, auth: { state: "authenticated", sources: ["~/.codex/auth.json"] },
+    capabilities: { efforts: ["low", "high"], permission_modes: ["read_only", "full"], streaming: "line_buffered", approval: { supported: false },
+      model_options: [{ id: "gpt-x", label: "GPT X", efforts: ["medium"] }, { id: "gpt-y" }] } };
+  const group = { harness: "codex",
+    setup: { harness: "codex", login: { state: "signed_in", ready: true }, usage: { sessions: 2, recent_sessions: 1 } },
+    accounts: [{ id: "ma_a", label: "Team", harness: "codex", login: { state: "key_set", ready: true }, usage: { sessions: 3, recent_sessions: 2, total_tokens: 12000 },
+      problem: { code: "other", message: "usage limit reached" }, cooldown_until: "2999-01-01T00:00:00Z",
+      rate_limits: { windows: [{ window_minutes: 300, used_percent: 100 }] } }] };
+  const out = M.providerDetails(provider, group, { t, when: (iso) => iso.slice(0, 4) });
+  assert.deepEqual(out.map((s) => s.section), ["providers.details.cli", "providers.details.capabilities", "providers.details.models", "providers.details.accounts"]);
+  assert.deepEqual(out[0].rows[1], ["providers.details.version", "0.99.0"]);
+  assert.deepEqual(out[2].rows, [["gpt-x (GPT X)", "medium"], ["gpt-y", "low / high"]]);
+  const accounts = out[3];
+  assert.equal(accounts.recent, 3);
+  assert.equal(accounts.rows[0][0], "model_accounts.server_row");
+  assert.match(accounts.rows[1][1], /providers\.details\.sessions\{"n":3\}/);
+  assert.match(accounts.rows[1][1], /12k tokens/);
+  assert.match(accounts.rows[1][1], /model_accounts\.cooldown\{"time":"2999"\}/);
+  assert.match(accounts.rows[1][1], /usage limit reached/);
+  assert.equal(M.providerDetails({ id: "echo" }).length, 3);
+});
+
+test("Google AI Studio / Gemini API quota pool labels, options and Antigravity base_url (T-0244 / Plan A)", async () => {
+  const { ZH } = await load("i18n-zh.js");
+  const { EN } = await load("i18n-en.js");
+  const zh = (k) => ZH[k] || k;
+  const en = (k) => EN[k] || k;
+  assert.equal(M.harnessInfo({}, "antigravity").base_url, true);
+  assert.equal(M.isAIStudioHarness("antigravity"), true);
+  assert.equal(M.isAIStudioHarness("gemini"), true);
+  assert.equal(M.isAIStudioHarness("codex"), false);
+  assert.equal(M.quotaPoolHintKey("antigravity", "api_key"), "model_accounts.form.ai_studio_hint");
+  assert.equal(M.quotaPoolHintKey("gemini", "api_key"), "model_accounts.form.ai_studio_hint");
+  assert.equal(M.quotaPoolHintKey("antigravity", "subscription"), "");
+
+  assert.equal(M.kindLabel(M.KIND_API, zh, "antigravity"), "Google AI Studio");
+  assert.equal(M.kindLabel(M.KIND_GOOGLE, zh, "antigravity"), "Antigravity 订阅");
+  assert.equal(M.kindLabel(M.KIND_API, en, "gemini"), "Google AI Studio");
+  assert.equal(M.kindLabel(M.KIND_API, zh, "codex"), "API key");
+
+  assert.equal(
+    M.whoLine({ harness: "antigravity", method: "api_key", key_env: "GEMINI_API_KEY", login: { state: "key_set", key_set: true } }, zh),
+    "GEMINI_API_KEY · Google AI Studio / Gemini API",
+  );
+  assert.equal(
+    M.accountOptionLabel({ id: "ma_ai", label: "My Studio", harness: "antigravity", method: "api_key", ready: true }, zh),
+    "My Studio — AI Studio",
+  );
+  assert.equal(
+    M.accountOptionLabel({ id: "ma_sub", label: "Work", harness: "antigravity", method: "subscription", ready: true, email: "u@example.com" }, zh),
+    "Work — Antigravity · u@example.com",
+  );
+  for (const key of [
+    "model_accounts.kind.ai_studio", "model_accounts.kind.antigravity_oauth",
+    "model_accounts.kind_short.ai_studio", "model_accounts.kind_short.antigravity",
+    "model_accounts.who.ai_studio_api", "model_accounts.method.sign_in_antigravity",
+    "model_accounts.method.api_key_ai_studio", "model_accounts.form.ai_studio_hint",
+  ]) {
+    assert.ok(EN[key], `missing EN ${key}`);
+    assert.ok(ZH[key], `missing ZH ${key}`);
+  }
+});

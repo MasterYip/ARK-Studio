@@ -273,3 +273,103 @@ func TestMobileWebViewListsAndSwitchesProjects(t *testing.T) {
 		}
 	}
 }
+
+func TestAccountPhoneProjectCreation(t *testing.T) {
+	app, team := authDesktopApp(t)
+	app.Bind("0.0.0.0", 8765)
+	qr, _ := pairPhone(t, app, "owner", team, "full")
+	for _, kind := range []string{"qr", "read_only", "full"} {
+		token := qr
+		if kind != "qr" {
+			r := gpuCall(t, app, "POST", "/api/mobile/login", map[string]any{
+				"username": "owner", "password": desktopPassword, "project_id": team, "permission": kind}, nil)
+			if r.code != 200 {
+				t.Fatalf("login %s: %d", kind, r.code)
+			}
+			token, _ = r.body["mobile_token"].(string)
+		}
+		h := mobileHeader(token)
+		list := gpuCall(t, app, "GET", "/api/projects", nil, h)
+		if list.body["can_create_project"] != (kind == "full") {
+			t.Fatalf("unexpected capability for %s: %v", kind, list.body["can_create_project"])
+		}
+		r := gpuCall(t, app, "POST", "/api/mobile/session/projects", map[string]any{"name": "New account project"}, h)
+		if kind != "full" {
+			if r.code != 403 {
+				t.Fatalf("creation %s got %d", kind, r.code)
+			}
+			continue
+		}
+		if r.code != 200 {
+			t.Fatalf("creation: %d %s", r.code, r.raw)
+		}
+		project, _ := r.body["project"].(map[string]any)
+		if project["id"] == nil || phoneProject(t, app, token) != team {
+			t.Fatal("creation should return a registered ID without moving the phone")
+		}
+		opened := gpuCall(t, app, "POST", "/api/mobile/session/project", map[string]any{"project_id": project["id"]}, h)
+		if opened.code != 200 || opened.body["project_id"] != project["id"] {
+			t.Fatalf("open: %d", opened.code)
+		}
+	}
+}
+
+func TestPhoneRejectsStaleWorkspaceAfterSwitch(t *testing.T) {
+	app, team := authDesktopApp(t)
+	app.Bind("0.0.0.0", 8765)
+	next := newProjectFor(t, app, "owner", "Next")
+	token, _ := pairPhone(t, app, "owner", team, "full")
+	stale := mobileHeader(token)
+	stale["X-ARK-Expected-Project"] = team
+	opened := gpuCall(t, app, "POST", "/api/mobile/session/project", map[string]any{"project_id": next}, stale)
+	if opened.code != 200 {
+		t.Fatalf("switch: %s", opened.raw)
+	}
+	if r := gpuCall(t, app, "POST", "/api/units", map[string]any{"type": "task", "title": "stale draft"}, stale); r.code != 409 {
+		t.Fatalf("old tab wrote to new project: %d", r.code)
+	}
+	if r := gpuCall(t, app, "GET", "/api/mobile/session", nil, stale); r.code != 200 {
+		t.Fatalf("reconcile: %d", r.code)
+	}
+	current := mobileHeader(token)
+	current["X-ARK-Expected-Project"] = next
+	if r := gpuCall(t, app, "GET", "/api/units?limit=1", nil, current); r.code != 200 {
+		t.Fatalf("current project: %d", r.code)
+	}
+}
+
+func TestPhoneResourcesUsesItsBoundProject(t *testing.T) {
+	app, team := authDesktopApp(t)
+	app.Bind("0.0.0.0", 8765)
+	token, _ := pairPhone(t, app, "ana", team, "read_only")
+	h := mobileHeader(token)
+	r := gpuCall(t, app, "GET", "/api/mobile/session/resources", nil, h)
+	project, _ := r.body["project"].(map[string]any)
+	if r.code != 200 || project["id"] != team || r.body["devices"] == nil {
+		t.Fatalf("phone resource graph: %d / %v", r.code, project)
+	}
+	blocked := gpuCall(t, app, "POST", "/api/mobile/session/resources", map[string]any{"name": "change"}, h)
+	if blocked.code == 200 {
+		t.Fatal("read-only resource graph allowed writes")
+	}
+}
+
+func TestAccountPhoneJoinsInvitationWithoutSwitchingOtherSessions(t *testing.T) {
+	app, team := authDesktopApp(t)
+	app.Bind("0.0.0.0", 8765)
+	other := newProjectFor(t, app, "owner", "Invitation target")
+	token, _ := createInvite(t, app, "owner", other, map[string]any{"permission": "read", "max_uses": 2})
+	qr, _ := pairPhone(t, app, "vic", team, "full")
+	if got := gpuCall(t, app, "POST", "/api/mobile/session/invite", map[string]any{"token": token}, mobileHeader(qr)); got.code != 403 {
+		t.Fatalf("paired credential: %d", got.code)
+	}
+	auth := gpuCall(t, app, "POST", "/api/mobile/login", map[string]any{"username": "vic", "password": desktopPassword, "permission": "full", "project_id": team}, nil)
+	tkn, _ := auth.body["mobile_token"].(string)
+	if tkn == "" {
+		t.Fatalf("login %d", auth.code)
+	}
+	joined := gpuCall(t, app, "POST", "/api/mobile/session/invite", map[string]any{"token": token}, mobileHeader(tkn))
+	if joined.code != 200 || phoneProject(t, app, qr) != team {
+		t.Fatalf("join: %d", joined.code)
+	}
+}

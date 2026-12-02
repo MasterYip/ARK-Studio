@@ -19,12 +19,17 @@ import { commentBody } from "./comments.js";
 import { revealComment } from "./comment-reveal.js";
 import { plainExcerpt } from "./comments-model.js";
 import { decisionOptions, lineLabel } from "./needs-model.js";
+import {
+  reviewAcceptLabelKey, reviewAcceptStatus, reviewAcceptedToastKey, reviewChipKey, reviewKindOf, reviewSendBackStatus,
+} from "./review-model.js";
 import { currentUsername, displayName } from "./users.js";
 import { appendFolded } from "./show-more.js";
 import { homeIsBoard } from "./home-flags.js";
 import { NEEDS_CHANGED, refreshBranches, refreshNeedsNew } from "./needs-ui.js";
 import { homeCenterPanel, redraw as redrawCenter } from "./home-center.js";
 import { openConversation } from "./agent-messages.js";
+import { runtimeCommandPanel } from "./home-widgets.js";
+import { healthMeta } from "./home-widgets-model.js";
 import { MESSAGE_KINDS, actorName, dropMessage, filterKind, groupByKind, groupByLine, boardProjects, messageCounts, projectMessages } from "./board-model.js";
 
 const GROUP_MODES = ["kind", "line"]; // i18n-ignore: mode ids, labels come from t()
@@ -242,9 +247,15 @@ export function messageCard(ctx, m, { onDone = () => {}, onOpenProject = null, s
   const who = whoLabel || (m.kind === "reply" ? (item.author_label || item.author_name || item.author)
     : m.kind === "session" ? "" : item.by_name || displayName(actorName(item.by, item.assignee)) || actorName(item.by, item.assignee));
   const whoNode = whoLabel ? agentNameEl(ctx, whoLabel, item) : who;
+  const reviewStage = m.kind === "review" && m.source !== "assigned" ? reviewKindOf(item) : "";
+  const badgeKey = m.source === "assigned" ? "mb.badge.assigned"
+    : m.kind === "session" ? `mb.badge.session_${item.state}`
+      : item.kind === "mention" ? "mb.badge.mention"
+        : agentReply ? "mb.badge.agent_reply"
+          : reviewStage ? reviewChipKey(item) : `mb.badge.${m.kind}`;
   card.appendChild(h("div", { class: "mb-card-head" },
     m.new ? h("span", { class: "mb-dot", title: t("mb.new_hint"), "aria-label": t("mb.new_hint") }) : null,
-    h("span", { class: `mb-kind kind-${m.kind}` }, icon(agentReply ? "cpu" : KIND_ICON[m.kind], "sm"), t(`mb.badge.${m.source === "assigned" ? "assigned" : m.kind === "session" ? `session_${item.state}` : item.kind === "mention" ? "mention" : agentReply ? "agent_reply" : m.kind}`)),
+    h("span", { class: `mb-kind kind-${m.kind}${reviewStage ? ` stage-${reviewStage}` : ""}` }, icon(agentReply ? "cpu" : KIND_ICON[m.kind], "sm"), t(badgeKey)),
     showProject ? h("span", { class: "mb-proj" }, m.projectName) : null,
     m.at ? h("time", { class: "mb-time", title: fmtDateTime(m.at) }, relativeTime(m.at)) : null));
   card.appendChild(h("button", { class: "mb-card-title", type: "button", onclick: m.kind === "session" ? openSession : agentReply && !item.uid ? openConv : openUnit,
@@ -316,22 +327,22 @@ export function messageCard(ctx, m, { onDone = () => {}, onOpenProject = null, s
       const accept = async () => {
         const value = note.value.trim();
         if (value) await act.comment(item.uid, { body: value, kind: "accepted" });
-        await act.status(item.uid, "done");
+        await act.status(item.uid, reviewAcceptStatus(item));
         sent();
-        toast(t("needs.accepted", { uid: item.uid }), "ok");
+        toast(t(reviewAcceptedToastKey(item), { uid: item.uid }), "ok");
         onDone(m);
       };
       const sendBack = async () => {
         const value = note.value.trim();
         if (!value) { toast(t("needs.reason_required"), "err"); note.focus(); return; }
         await act.comment(item.uid, { body: value, kind: "sent_back" });
-        await act.status(item.uid, "active");
+        await act.status(item.uid, reviewSendBackStatus(item));
         sent();
         toast(t("needs.sent_back", { uid: item.uid }), "ok");
         onDone(m);
       };
       ctrlEnter(note, () => accept().catch((err) => toast(err.message, "err")));
-      card.append(note, row(btn(t("needs.accept"), accept, { primary: true, iconName: "check", data: "accept" }),
+      card.append(note, row(btn(t(reviewAcceptLabelKey(item)), accept, { primary: true, iconName: "check", data: "accept" }),
         btn(t("needs.send_back"), sendBack, { iconName: "arrowLeft", data: "send-back" }),
         btn(t("mb.open"), async () => openUnit(), { data: "open" })));
     }
@@ -432,21 +443,23 @@ export function messageCard(ctx, m, { onDone = () => {}, onOpenProject = null, s
 
 // ------------------------------------------------------------- across projects
 /** Opens `project` and then `hash` in it (the board's links into a project). */
-export async function openInProject(ctx, project, hash = "#/home", name = "") {
-  if (ctx?.S?.project?.id !== project && ctx?.switchProject) await ctx.switchProject({ id: project, name: name || project });
-  location.hash = hash;
+export async function openInProject(ctx, project, hash = "#/home", name = "", { beforeOpen = null, afterOpen = null } = {}) {
+  if (ctx?.S?.project?.id !== project && ctx?.switchProject) {
+    await ctx.switchProject({ id: project, name: name || project }, { targetHash: hash, beforeOpen, afterOpen });
+    if (hash && location.hash !== hash) location.hash = hash;
+    return;
+  }
+  if (typeof beforeOpen === "function") beforeOpen();
+  if (typeof afterOpen === "function") afterOpen();
+  if (hash) location.hash = hash;
 }
 
 /**
- * The personal board: every project of the person with something waiting,
- * one section each (newest unseen first), and in each the project's Needs
- * you exactly as Home shows it (home-center.js homeCenterPanel): kind chips,
- * the filters, the line tree whose lines and sub-lines fold, the rows with
- * previews and the note box in place.  Each section has its own ctx whose
- * requests go to that project (api.js projectApi), so acting here never
- * switches the open project.  The project list and its counts come from one
- * request (GET /api/me/board); a section reads its project's Needs you when
- * it is unfolded.  Projects fold too, remembered per person.
+ * The personal board: every project of the person with something waiting or
+ * active runtime (agents/GPU), laid out as half-screen command cards (2 columns
+ * on desktop, 1 column below).  Each card shows a health badge, compact live
+ * runtime widgets (action strip + agents + GPU) and its Needs you stream.
+ * Hovering a card warms that project's cache so clicking enters seamlessly.
  */
 export function globalBoard(ctx) {
   const root = h("section", { class: "mb mb-global", tabindex: "-1" });
@@ -483,23 +496,67 @@ export function globalBoard(ctx) {
           icon("arrowRight", "sm"), h("span", { class: "fold-label" }, t("topic.fold_all")))) : "");
     if (!data) { body.appendChild(h("div", { class: "mb-empty muted" }, t("action.loading"))); return; }
     if (!entries.length) { body.appendChild(h("div", { class: "mb-empty" }, icon("check", "sm"), " ", t("mb.global_empty"))); return; }
+    const grid = h("div", { class: `mb-project-grid ${entries.length <= 1 ? "is-single" : "is-masonry"}`.trim() });
+    const useCols = entries.length >= 2;
+    const cols = useCols ? [h("div", { class: "mb-project-col" }), h("div", { class: "mb-project-col" })] : null;
+    const colWeight = [0, 0];
+    if (cols) grid.append(...cols);
     for (const { project, messages } of entries) {
       const c = messageCounts(messages);
       const isFolded = folded.has(`p:${project.id}`);
-      const section = h("section", { class: `mb-project${isFolded ? " folded" : ""}`, dataset: { project: project.id } },
+      const hm = healthMeta(project.pulse?.health || (c.total ? "attention" : "idle"));
+      const section = h("section", {
+        class: `mb-project mb-project-card${isFolded ? " folded" : ""}`,
+        dataset: { project: project.id, health: hm.id },
+        onpointerenter: () => ctx.prefetchProject?.scheduleHover?.(project.id),
+        onpointerleave: () => ctx.prefetchProject?.cancelHover?.(project.id),
+        onfocusin: () => ctx.prefetchProject?.scheduleHover?.(project.id),
+      },
         h("div", { class: "mb-project-head" },
           h("button", { class: "mb-project-fold", type: "button", "aria-expanded": String(!isFolded),
             "aria-label": project.name || project.id, onclick: () => setFolded([project.id], !isFolded) },
           icon(isFolded ? "chevronRight" : "chevron", "sm")),
-          h("span", { class: "project-dot" }),
-          h("button", { class: "mb-project-name", type: "button", onclick: () => setFolded([project.id], !isFolded) }, project.name || project.id),
+          h("span", { class: `hw-health-badge tone-${hm.tone} mb-health-pill`, dataset: { health: hm.id } },
+            h("span", { class: `hw-dot ${hm.tone}` }),
+            t(hm.labelKey)),
+          h("button", { class: "mb-project-name", type: "button", onclick: () => openInProject(ctx, project.id, "#/home", project.name) }, project.name || project.id),
           c.new ? h("span", { class: "mb-new" }, t("mb.new_n", { n: c.new })) : null,
           h("span", { class: "mb-project-counts" }, MESSAGE_KINDS.filter((k) => c[k]).map((k) => h("span", { class: `mb-mini kind-${k}`, title: t(`mb.kind.${k}`) },
             icon(KIND_ICON[k], "sm"), String(c[k])))),
-          h("button", { class: "btn sm ghost mb-project-open", type: "button", onclick: () => openInProject(ctx, project.id, homeIsBoard() ? "#/home" : "#/execute/board", project.name) },
+          h("button", { class: "btn sm primary mb-project-open", type: "button", onclick: () => openInProject(ctx, project.id, homeIsBoard() ? "#/home" : "#/execute/board", project.name) },
             t("mb.enter_project"), icon("chevronRight", "sm"))));
-      if (!isFolded) section.appendChild(projectSlot(ctx, project));
-      body.appendChild(section);
+      if (!isFolded) {
+        if (project.pulse) {
+          section.appendChild(h("div", { class: "mb-project-pulse" }, runtimeCommandPanel(ctx, {
+            pulse: project.pulse,
+            projectId: project.id,
+            compact: true,
+            onOpenSession: (sid) => openInProject(ctx, project.id, "#/execute/sessions", project.name, {
+              afterOpen: () => { ctx.S.selectedSessionId = sid; ctx.S.sessionThreadMode = "thread"; },
+            }),
+            onOpenUnit: (uid) => openInProject(ctx, project.id, `#/editor/${enc(`unit:${uid}`)}`, project.name),
+            onOpenGpu: () => openInProject(ctx, project.id, "#/execute/gpu", project.name),
+            onOpenDevices: () => openInProject(ctx, project.id, "#/execute/resources", project.name),
+            onOpenReview: () => openInProject(ctx, project.id, "#/research/review", project.name),
+            onOpenMap: () => openInProject(ctx, project.id, "#/map", project.name),
+          })));
+        }
+        if (messages.length) section.appendChild(projectSlot(ctx, project));
+      }
+      if (cols) {
+        const targetIdx = colWeight[0] <= colWeight[1] ? 0 : 1;
+        cols[targetIdx].appendChild(section);
+        colWeight[targetIdx] += isFolded ? 1 : (3 + Math.min(8, messages.length));
+      } else {
+        grid.appendChild(section);
+      }
+    }
+    body.appendChild(grid);
+    // Warm the top 3 projects in the background for 0ms seamless entry (T-0242).
+    if (ids.length && ctx.prefetchProject?.prefetchTop) {
+      const kickPrefetch = () => ctx.prefetchProject.prefetchTop(ids, { exclude: ctx.S?.project?.id || "" });
+      if (typeof requestIdleCallback === "function") requestIdleCallback(kickPrefetch, { timeout: 1500 });
+      else setTimeout(kickPrefetch, 120);
     }
   };
 

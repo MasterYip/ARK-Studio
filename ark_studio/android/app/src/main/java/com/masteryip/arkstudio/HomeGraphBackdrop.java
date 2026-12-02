@@ -47,6 +47,14 @@ final class HomeGraphBackdrop extends View {
         }
     }
 
+    // This decorative layer fills the measured hero. While the parent is finding its
+    // wrap-content height, only the foreground text and controls should contribute.
+    @Override protected void onMeasure(int widthSpec, int heightSpec) {
+        int height = MeasureSpec.getMode(heightSpec) == MeasureSpec.EXACTLY
+                ? MeasureSpec.getSize(heightSpec) : 0;
+        setMeasuredDimension(MeasureSpec.getSize(widthSpec), height);
+    }
+
     @Override
     protected void onSizeChanged(int w, int h, int oldw, int oldh) {
         if (w <= 0 || h <= 0) return;

@@ -911,6 +911,9 @@ func (m *Manager) codexTurnCompleted(s *Session, turn *pyjson.Object) ([]string,
 	m.saveLocked(s)
 	m.mu.Unlock()
 	m.guardAfterTurn(s)
+	if failed {
+		m.afterQuotaTurn(s)
+	}
 	var line string
 	switch {
 	case failed:

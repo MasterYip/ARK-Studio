@@ -2,24 +2,35 @@ package com.masteryip.arkstudio;
 
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.ActivityInfo;
+import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Matrix;
 import android.graphics.RectF;
+import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.net.Uri;
 import android.os.Bundle;
+import android.view.GestureDetector;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.ScaleGestureDetector;
+import android.view.View;
+import android.view.Window;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
-import android.widget.MediaController;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.VideoView;
 
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
+
 import com.masteryip.arkstudio.api.ArkClient;
 import com.masteryip.arkstudio.data.PairingLink;
-import com.masteryip.arkstudio.ui.Images;
 import com.masteryip.arkstudio.ui.Ui;
 
 import java.util.HashMap;
@@ -27,9 +38,9 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * Full-screen media: pinch-zoom image viewer, or a video player streaming
- * {@code /api/media/{id}/raw} (the server honours Range, so seeking works).
- * The device token goes in a request header, and only to the server's origin.
+ * Immersive full-screen media viewer: pinch/double-tap zoom image lightbox and sleek full-screen
+ * video player streaming {@code /api/media/{id}/raw} with Range seeking, landscape toggle, and
+ * auto-hiding translucent overlay controls.
  */
 public class MediaActivity extends BaseActivity {
     private static final String EXTRA_URL = "url";
@@ -39,8 +50,42 @@ public class MediaActivity extends BaseActivity {
     static final String EXTRA_START_MS = "start_ms";
     static final String EXTRA_END_MS = "end_ms";
 
+    private FrameLayout viewerRoot;
+    private LinearLayout topOverlay;
+    private LinearLayout videoControls;
+    private ImageView fullscreenBtn, playPauseBtn, videoFullscreenBtn;
+    private SeekBar seekBar;
+    private TextView timeNow, timeTotal;
+    private ProgressBar loading;
     private VideoView video;
+    private String mediaUrl, mediaCaption, mediaKind;
+    private boolean isVideoMode;
+    private boolean fullscreen;
+    private boolean chromeVisible = true;
+    private boolean scrubbing;
     private int position;
+    private int endMs;
+    private final Runnable hideChrome = () -> setChromeVisible(false);
+    private final Runnable progressTick = new Runnable() {
+        @Override
+        public void run() {
+            if (video == null || isFinishing()) return;
+            int pos = video.getCurrentPosition();
+            int dur = video.getDuration();
+            if (dur > 0 && !scrubbing) {
+                seekBar.setMax(dur);
+                seekBar.setProgress(pos);
+                timeNow.setText(formatMs(pos));
+                timeTotal.setText(formatMs(dur));
+            }
+            if (endMs > 0 && pos >= endMs && video.isPlaying()) {
+                video.pause();
+                syncPlayIcon();
+                setChromeVisible(true);
+            }
+            if (video.isPlaying()) video.postDelayed(this, 250);
+        }
+    };
 
     public static Intent intent(Context c, String url, String caption, String kind) {
         return new Intent(c, MediaActivity.class).putExtra(EXTRA_URL, url).putExtra(EXTRA_CAPTION, caption)
@@ -57,6 +102,15 @@ public class MediaActivity extends BaseActivity {
                 || u.endsWith(".mkv");
     }
 
+    static String formatMs(int ms) {
+        int totalSec = Math.max(0, ms / 1000);
+        int h = totalSec / 3600;
+        int m = (totalSec % 3600) / 60;
+        int s = totalSec % 60;
+        if (h > 0) return String.format(Locale.ROOT, "%d:%02d:%02d", h, m, s);
+        return String.format(Locale.ROOT, "%02d:%02d", m, s);
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -64,83 +118,316 @@ public class MediaActivity extends BaseActivity {
         String url = getIntent().getStringExtra(EXTRA_URL);
         String caption = getIntent().getStringExtra(EXTRA_CAPTION);
         String kind = getIntent().getStringExtra(EXTRA_KIND);
-        buildFrame(caption == null || caption.isEmpty() ? getString(R.string.media) : caption, true);
-        addAction(getString(R.string.open_externally), v -> Links.external(this, url));
-        stage.removeAllViews();
-        stage.setBackgroundColor(Color.BLACK);
+        isVideoMode = !("image".equals(kind) || (kind == null && !isVideo(null, url)));
+        mediaUrl = url == null ? "" : url;
+        mediaCaption = caption == null ? "" : caption;
+        mediaKind = isVideoMode ? "video" : "image";
         position = getIntent().getIntExtra(EXTRA_START_MS, 0);
-        if (savedInstanceState != null) position = savedInstanceState.getInt("position", position);
-        if ("image".equals(kind) || (kind == null && !isVideo(null, url))) showImage(url);
+        endMs = getIntent().getIntExtra(EXTRA_END_MS, 0);
+        if (savedInstanceState != null) {
+            position = savedInstanceState.getInt("position", position);
+            fullscreen = savedInstanceState.getBoolean("fullscreen", false);
+        }
+
+        Window window = getWindow();
+        window.setStatusBarColor(Color.BLACK);
+        window.setNavigationBarColor(Color.BLACK);
+        WindowInsetsControllerCompat insets = WindowCompat.getInsetsController(window, window.getDecorView());
+        if (insets != null) {
+            insets.setAppearanceLightStatusBars(false);
+            insets.setAppearanceLightNavigationBars(false);
+        }
+
+        viewerRoot = new FrameLayout(this);
+        viewerRoot.setBackgroundColor(Color.BLACK);
+        setContentView(viewerRoot);
+
+        if (!isVideoMode) showImage(url, caption);
         else showVideo(url);
+
+        buildTopOverlay(caption == null || caption.isEmpty() ? getString(R.string.media) : caption, url);
+        applyFullscreenState();
     }
 
-    private void showImage(String url) {
+    private void buildTopOverlay(String title, String url) {
+        topOverlay = Ui.row(this);
+        topOverlay.setGravity(Gravity.CENTER_VERTICAL);
+        topOverlay.setBackgroundColor(0xB8090D14);
+        topOverlay.setPadding(Ui.dp(this, 6), Ui.dp(this, 8), Ui.dp(this, 6), Ui.dp(this, 8));
+        topOverlay.setMinimumHeight(Ui.dp(this, 52));
+
+        topOverlay.addView(overlayIcon(R.drawable.ic_web_back, getString(R.string.back), v -> finish()),
+                Ui.lp(Ui.dp(this, 42), Ui.dp(this, 42)));
+
+        TextView titleView = Ui.oneLine(Ui.mediumLabel(this, title, 14.5f, Color.WHITE));
+        topOverlay.addView(titleView, Ui.margins(this, 0, Ui.WRAP, 4, 0, 8, 0));
+        ((LinearLayout.LayoutParams) titleView.getLayoutParams()).weight = 1;
+
+        fullscreenBtn = overlayIcon(
+                fullscreen ? R.drawable.ic_web_exit_fullscreen : R.drawable.ic_web_fullscreen,
+                getString(fullscreen ? R.string.ni_exit_fullscreen : R.string.ni_fullscreen),
+                v -> toggleFullscreen());
+        topOverlay.addView(fullscreenBtn, Ui.lp(Ui.dp(this, 42), Ui.dp(this, 42)));
+
+        if (url != null && !url.isEmpty()) {
+            topOverlay.addView(overlayIcon(R.drawable.ic_web_download, getString(R.string.media_action_download),
+                    v -> MediaDownload.download(this, mediaUrl, mediaCaption, mediaKind)),
+                    Ui.lp(Ui.dp(this, 42), Ui.dp(this, 42)));
+            topOverlay.addView(overlayIcon(R.drawable.ic_web_more, getString(R.string.media_action_more),
+                    v -> openMediaMenu()),
+                    Ui.lp(Ui.dp(this, 42), Ui.dp(this, 42)));
+        }
+
+        viewerRoot.addView(topOverlay, new FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP, Gravity.TOP));
+    }
+
+    private void openMediaMenu() {
+        if (mediaUrl == null || mediaUrl.isEmpty()) return;
+        if (viewerRoot != null) viewerRoot.removeCallbacks(hideChrome);
+        MediaMenu.show(this, new MediaMenu.Item(
+                mediaUrl, mediaCaption, mediaKind, "", false, null, null));
+    }
+
+    private ImageView overlayIcon(int iconRes, String desc, View.OnClickListener click) {
+        ImageView view = new ImageView(this);
+        view.setImageResource(iconRes);
+        view.setColorFilter(Color.WHITE);
+        view.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        int pad = Ui.dp(this, 10);
+        view.setPadding(pad, pad, pad, pad);
+        view.setContentDescription(desc);
+        view.setTooltipText(desc);
+        Ui.clickable(view, click);
+        return view;
+    }
+
+    private void showImage(String url, String caption) {
+        if (ProjectMessageImages.vector(caption)) {
+            View vector = ProjectMessageImages.vectorView(this, url, true);
+            vector.setOnLongClickListener(v -> {
+                v.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
+                openMediaMenu();
+                return true;
+            });
+            viewerRoot.addView(vector, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
+            return;
+        }
         ImageView image = new ImageView(this);
         image.setScaleType(ImageView.ScaleType.MATRIX);
         image.setContentDescription(getString(R.string.image));
-        stage.addView(image, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
-        Images.load(this, api, session, url, 2560, image);
-        new Zoom(image);
+        viewerRoot.addView(image, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
+        ProjectMessageImages.loadRaster(this, url, caption, 2560, image);
+        new Zoom(image, () -> setChromeVisible(!chromeVisible), () -> {
+            image.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
+            openMediaMenu();
+        });
     }
 
     private void showVideo(String url) {
         video = new VideoView(this);
-        FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP, Gravity.CENTER);
-        stage.addView(video, params);
-        MediaController controller = new MediaController(this);
-        controller.setAnchorView(video);
-        video.setMediaController(controller);
+        FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH, Gravity.CENTER);
+        viewerRoot.addView(video, params);
+
+        loading = new ProgressBar(this);
+        loading.setIndeterminateTintList(ColorStateList.valueOf(Color.WHITE));
+        viewerRoot.addView(loading, new FrameLayout.LayoutParams(Ui.dp(this, 40), Ui.dp(this, 40), Gravity.CENTER));
+
+        buildVideoControls();
+
+        video.setOnClickListener(v -> {
+            setChromeVisible(!chromeVisible);
+            if (chromeVisible) scheduleAutoHide();
+        });
+        video.setOnLongClickListener(v -> {
+            v.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
+            setChromeVisible(true);
+            openMediaMenu();
+            return true;
+        });
+
         Map<String, String> headers = new HashMap<>();
         if (PairingLink.sameOrigin(session.serverUrl, url)) {
             headers.put(ArkClient.TOKEN_HEADER, session.token);
             headers.put(ArkClient.DEVICE_HEADER, ArkClient.deviceId());
-            // MediaHTTPConnection consumes this flag before making its HTTP request.
             headers.put("android-allow-cross-domain-redirect", "0");
         }
         video.setVideoURI(Uri.parse(url), headers);
-        int end = getIntent().getIntExtra(EXTRA_END_MS, 0);
         video.setOnPreparedListener(player -> {
+            if (loading != null) loading.setVisibility(View.GONE);
             if (position > 0) video.seekTo(position);
+            int dur = video.getDuration();
+            if (dur > 0) {
+                seekBar.setMax(dur);
+                timeTotal.setText(formatMs(dur));
+            }
             video.start();
-            controller.show(3000);
-            if (end > 0) stopAt(end);
+            syncPlayIcon();
+            video.removeCallbacks(progressTick);
+            video.post(progressTick);
+            scheduleAutoHide();
+        });
+        video.setOnCompletionListener(player -> {
+            syncPlayIcon();
+            setChromeVisible(true);
         });
         video.setOnErrorListener((player, what, extra) -> {
-            TextView error = Ui.label(this, getString(R.string.video_failed), 15, Color.WHITE, false);
+            if (loading != null) loading.setVisibility(View.GONE);
+            TextView error = Ui.label(this, getString(R.string.video_failed), 14, Color.WHITE, false);
             error.setGravity(Gravity.CENTER);
-            stage.addView(error, new FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP, Gravity.BOTTOM));
+            error.setPadding(Ui.dp(this, 16), Ui.dp(this, 12), Ui.dp(this, 16), Ui.dp(this, 12));
+            viewerRoot.addView(error, new FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP, Gravity.CENTER));
+            setChromeVisible(true);
             return true;
         });
     }
 
-    /** Pauses once the video reaches {@code endMs} (checked every 200 ms while it plays). */
-    private void stopAt(int endMs) {
-        video.postDelayed(new Runnable() {
-            @Override
-            public void run() {
-                if (video == null || isFinishing()) return;
-                if (video.getCurrentPosition() >= endMs) {
-                    video.pause();
-                    return;
-                }
-                if (video.isPlaying() || video.getCurrentPosition() < endMs) video.postDelayed(this, 200);
+    private void buildVideoControls() {
+        videoControls = Ui.row(this);
+        videoControls.setGravity(Gravity.CENTER_VERTICAL);
+        videoControls.setBackgroundColor(0xC8090D14);
+        videoControls.setPadding(Ui.dp(this, 8), Ui.dp(this, 8), Ui.dp(this, 8), Ui.dp(this, 12));
+
+        playPauseBtn = overlayIcon(R.drawable.ic_web_pause, getString(R.string.video), v -> {
+            if (video == null) return;
+            if (video.isPlaying()) {
+                video.pause();
+                viewerRoot.removeCallbacks(hideChrome);
+            } else {
+                video.start();
+                video.removeCallbacks(progressTick);
+                video.post(progressTick);
+                scheduleAutoHide();
             }
-        }, 200);
+            syncPlayIcon();
+        });
+        videoControls.addView(playPauseBtn, Ui.lp(Ui.dp(this, 40), Ui.dp(this, 40)));
+
+        timeNow = Ui.label(this, "00:00", 11.5f, Color.WHITE, false);
+        timeNow.setTypeface(Typeface.MONOSPACE);
+        videoControls.addView(timeNow, Ui.margins(this, Ui.WRAP, Ui.WRAP, 2, 0, 6, 0));
+
+        seekBar = new SeekBar(this);
+        seekBar.setProgressTintList(ColorStateList.valueOf(Ui.accent(this)));
+        seekBar.setThumbTintList(ColorStateList.valueOf(Color.WHITE));
+        seekBar.setProgressBackgroundTintList(ColorStateList.valueOf(0x66FFFFFF));
+        seekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
+                if (fromUser) timeNow.setText(formatMs(progress));
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar bar) {
+                scrubbing = true;
+                viewerRoot.removeCallbacks(hideChrome);
+            }
+
+            @Override
+            public void onStopTrackingTouch(SeekBar bar) {
+                scrubbing = false;
+                if (video != null) video.seekTo(bar.getProgress());
+                scheduleAutoHide();
+            }
+        });
+        videoControls.addView(seekBar, Ui.lp(0, Ui.WRAP, 1));
+
+        timeTotal = Ui.label(this, "00:00", 11.5f, 0xCCFFFFFF, false);
+        timeTotal.setTypeface(Typeface.MONOSPACE);
+        videoControls.addView(timeTotal, Ui.margins(this, Ui.WRAP, Ui.WRAP, 6, 0, 4, 0));
+
+        videoFullscreenBtn = overlayIcon(
+                fullscreen ? R.drawable.ic_web_exit_fullscreen : R.drawable.ic_web_fullscreen,
+                getString(fullscreen ? R.string.ni_exit_fullscreen : R.string.ni_fullscreen),
+                v -> toggleFullscreen());
+        videoControls.addView(videoFullscreenBtn, Ui.lp(Ui.dp(this, 40), Ui.dp(this, 40)));
+
+        viewerRoot.addView(videoControls, new FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP, Gravity.BOTTOM));
+    }
+
+    private void syncPlayIcon() {
+        if (playPauseBtn == null || video == null) return;
+        playPauseBtn.setImageResource(video.isPlaying() ? R.drawable.ic_web_pause : R.drawable.ic_web_play);
+    }
+
+    private void toggleFullscreen() {
+        fullscreen = !fullscreen;
+        if (isVideoMode) {
+            setRequestedOrientation(fullscreen
+                    ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                    : ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+        } else {
+            setChromeVisible(!fullscreen);
+        }
+        applyFullscreenState();
+    }
+
+    private void applyFullscreenState() {
+        int icon = fullscreen ? R.drawable.ic_web_exit_fullscreen : R.drawable.ic_web_fullscreen;
+        String desc = getString(fullscreen ? R.string.ni_exit_fullscreen : R.string.ni_fullscreen);
+        if (fullscreenBtn != null) {
+            fullscreenBtn.setImageResource(icon);
+            fullscreenBtn.setContentDescription(desc);
+            fullscreenBtn.setTooltipText(desc);
+        }
+        if (videoFullscreenBtn != null) {
+            videoFullscreenBtn.setImageResource(icon);
+            videoFullscreenBtn.setContentDescription(desc);
+            videoFullscreenBtn.setTooltipText(desc);
+        }
+        setSystemBarsHidden(fullscreen || !chromeVisible);
+    }
+
+    private void setChromeVisible(boolean visible) {
+        chromeVisible = visible;
+        int vis = visible ? View.VISIBLE : View.GONE;
+        if (topOverlay != null) topOverlay.setVisibility(vis);
+        if (videoControls != null) videoControls.setVisibility(vis);
+        setSystemBarsHidden(fullscreen || !visible);
+    }
+
+    private void scheduleAutoHide() {
+        if (viewerRoot == null) return;
+        viewerRoot.removeCallbacks(hideChrome);
+        if (isVideoMode && video != null && video.isPlaying()) {
+            viewerRoot.postDelayed(hideChrome, 3500);
+        }
+    }
+
+    private void setSystemBarsHidden(boolean hide) {
+        Window window = getWindow();
+        WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(window, window.getDecorView());
+        if (controller == null) return;
+        controller.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+        if (hide) controller.hide(WindowInsetsCompat.Type.systemBars());
+        else controller.show(WindowInsetsCompat.Type.systemBars());
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (fullscreen) {
+            toggleFullscreen();
+            return;
+        }
+        super.onBackPressed();
     }
 
     @Override
     protected void onPause() {
         super.onPause();
+        if (viewerRoot != null) viewerRoot.removeCallbacks(hideChrome);
         if (video != null) {
+            video.removeCallbacks(progressTick);
             position = video.getCurrentPosition();
             video.pause();
+            syncPlayIcon();
         }
     }
 
     @Override
     protected void onSaveInstanceState(Bundle outState) {
         super.onSaveInstanceState(outState);
-        outState.putInt("position", video == null ? 0 : video.getCurrentPosition());
+        outState.putInt("position", video == null ? position : video.getCurrentPosition());
+        outState.putBoolean("fullscreen", fullscreen);
     }
 
     @Override
@@ -148,44 +435,75 @@ public class MediaActivity extends BaseActivity {
         doneRefreshing();
     }
 
-    /** Fit-to-screen, pinch zoom, drag and double-tap reset. */
+    /** Fit-to-screen, pinch zoom (1x-5x), pan, double-tap zoom toggle, and single-tap chrome toggle. */
     private static final class Zoom {
         private final ImageView view;
         private final Matrix matrix = new Matrix();
         private final ScaleGestureDetector scaler;
-        private float lastX;
-        private float lastY;
-        private long lastTap;
+        private final GestureDetector gestures;
+        private float currentScale = 1f;
+        private float lastX, lastY;
 
-        Zoom(ImageView view) {
+        Zoom(ImageView view, Runnable onSingleTap, Runnable onLongPress) {
             this.view = view;
             scaler = new ScaleGestureDetector(view.getContext(), new ScaleGestureDetector.SimpleOnScaleGestureListener() {
                 @Override
                 public boolean onScale(ScaleGestureDetector detector) {
-                    matrix.postScale(detector.getScaleFactor(), detector.getScaleFactor(),
-                            detector.getFocusX(), detector.getFocusY());
+                    float factor = detector.getScaleFactor();
+                    float next = Math.max(0.8f, Math.min(5f, currentScale * factor));
+                    float applied = next / currentScale;
+                    currentScale = next;
+                    matrix.postScale(applied, applied, detector.getFocusX(), detector.getFocusY());
                     view.setImageMatrix(matrix);
                     return true;
                 }
             });
-            view.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> fit());
+            gestures = new GestureDetector(view.getContext(), new GestureDetector.SimpleOnGestureListener() {
+                @Override
+                public boolean onSingleTapConfirmed(MotionEvent e) {
+                    if (onSingleTap != null) onSingleTap.run();
+                    return true;
+                }
+
+                @Override
+                public void onLongPress(MotionEvent e) {
+                    if (!scaler.isInProgress() && onLongPress != null) onLongPress.run();
+                }
+
+                @Override
+                public boolean onDoubleTap(MotionEvent e) {
+                    if (currentScale > 1.25f) {
+                        fit();
+                    } else {
+                        float applied = 2.5f / currentScale;
+                        currentScale = 2.5f;
+                        matrix.postScale(applied, applied, e.getX(), e.getY());
+                        view.setImageMatrix(matrix);
+                    }
+                    return true;
+                }
+            });
+            view.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+                if (currentScale <= 1.05f) fit();
+            });
             view.setOnTouchListener((v, event) -> {
                 scaler.onTouchEvent(event);
+                gestures.onTouchEvent(event);
                 switch (event.getActionMasked()) {
                     case MotionEvent.ACTION_DOWN:
                         lastX = event.getX();
                         lastY = event.getY();
-                        long now = System.currentTimeMillis();
-                        if (now - lastTap < 300) fit();
-                        lastTap = now;
                         break;
                     case MotionEvent.ACTION_MOVE:
-                        if (!scaler.isInProgress() && event.getPointerCount() == 1) {
+                        if (!scaler.isInProgress() && event.getPointerCount() == 1 && currentScale > 1.02f) {
                             matrix.postTranslate(event.getX() - lastX, event.getY() - lastY);
                             view.setImageMatrix(matrix);
                         }
                         lastX = event.getX();
                         lastY = event.getY();
+                        break;
+                    case MotionEvent.ACTION_UP:
+                        if (currentScale < 1f) fit();
                         break;
                     default:
                         break;
@@ -197,6 +515,7 @@ public class MediaActivity extends BaseActivity {
         void fit() {
             Drawable d = view.getDrawable();
             if (d == null || view.getWidth() == 0) return;
+            currentScale = 1f;
             matrix.setRectToRect(new RectF(0, 0, d.getIntrinsicWidth(), d.getIntrinsicHeight()),
                     new RectF(0, 0, view.getWidth(), view.getHeight()), Matrix.ScaleToFit.CENTER);
             view.setImageMatrix(matrix);

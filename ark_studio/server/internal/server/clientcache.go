@@ -187,8 +187,8 @@ func sortKeys(value any) any {
 }
 
 // overviewReply answers GET /api/project/overview: the validator ignores
-// the diagnostic timings, which move to the end of the reply like Python's
-// pop()/update().
+// diagnostic timings and wall-clock timestamps inside runtime_pulse so idle
+// polling or manual sync never churns the ETag into a refresh loop.
 func (c *reqCtx) overviewReply(data *pyjson.Object) {
 	volatile := pyjson.NewObject()
 	for _, key := range []string{"timing", "generated_ms", "store_ms"} {
@@ -196,7 +196,21 @@ func (c *reqCtx) overviewReply(data *pyjson.Object) {
 			volatile.Set(key, data.Delete(key))
 		}
 	}
+	var pulseVolatile *pyjson.Object
+	var pulseObj *pyjson.Object
+	if rp, ok := data.Value("runtime_pulse").(*pyjson.Object); ok && rp != nil {
+		pulseObj = rp
+		pulseVolatile = pyjson.NewObject()
+		for _, key := range []string{"generated_at", "gpu_series", "token_series"} {
+			if rp.Has(key) {
+				pulseVolatile.Set(key, rp.Delete(key))
+			}
+		}
+	}
 	etag := bodyETag(sortedJSON(data))
+	if pulseObj != nil && pulseVolatile != nil {
+		pulseObj.Update(pulseVolatile)
+	}
 	data.Update(volatile)
 	c.okWith(data, headerList{{"ETag", etag}})
 }

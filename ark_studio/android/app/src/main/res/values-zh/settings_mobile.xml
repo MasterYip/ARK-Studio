@@ -1,0 +1,70 @@
+<resources>
+    <string name="web_settings_tab_common" formatted="false">常用</string>
+    <string name="web_settings_tab_common_hint" formatted="false">最常改的几项设置。</string>
+    <string name="web_settings_tab_profile" formatted="false">资料与账号</string>
+    <string name="web_settings_tab_profile_hint" formatted="false">你的名字、头像、密码、账号和 Linux 账号。</string>
+    <string name="web_settings_tab_display" formatted="false">外观与显示</string>
+    <string name="web_settings_tab_display_hint" formatted="false">语言、主题、界面配色、文字大小和首页显示。</string>
+    <string name="web_settings_tab_graphs" formatted="false">图谱</string>
+    <string name="web_settings_tab_graphs_hint" formatted="false">物理参数、箭头和各类图谱的显示方式。</string>
+    <string name="web_settings_tab_notifications" formatted="false">通知</string>
+    <string name="web_settings_tab_notifications_hint" formatted="false">会话提醒，以及哪些审阅算作新的。</string>
+    <string name="web_settings_tab_health" formatted="false">服务器状态</string>
+    <string name="web_settings_tab_health_hint" formatted="false">智能体 CLI、工具、网络和更新的检查，以及服务器上的默认值。</string>
+    <string name="web_settings_scope_admin_label" formatted="false">管理</string>
+    <string name="web_settings_tab_mobile" formatted="false">手机</string>
+    <string name="web_settings_tab_mobile_hint" formatted="false">把手机连到你的账号。</string>
+    <string name="web_settings_common_mobile" formatted="false">配对手机</string>
+    <string name="web_settings_overview_language_theme" formatted="false">语言和主题</string>
+    <string name="web_settings_common_invite" formatted="false">邀请成员</string>
+    <string name="web_settings_common_invite_hint" formatted="false">给这个项目添加成员或生成邀请链接</string>
+    <string name="web_trash_title" formatted="false">回收站</string>
+    <string name="web_trash_hint" formatted="false">已删除的节点：恢复或彻底删除</string>
+    <string name="web_settings_notify_title" formatted="false">会话提醒</string>
+    <string name="web_settings_notify_lead" formatted="false">会话停止时提醒你。设置随账号保存，网页、桌面应用和手机 App 都按它提醒。</string>
+    <string name="web_settings_notify_done" formatted="false">完成提醒</string>
+    <string name="web_settings_notify_done_hint" formatted="false">主会话完成一轮、等待你回复时</string>
+    <string name="web_settings_notify_error" formatted="false">出错提醒</string>
+    <string name="web_settings_notify_error_hint" formatted="false">主会话出错停止时（接口错误、额度用完、进程崩溃）</string>
+    <string name="web_settings_notify_waiting" formatted="false">等待回复提醒</string>
+    <string name="web_settings_notify_waiting_hint" formatted="false">主会话结束一轮、但有问题等你回答时</string>
+    <string name="web_settings_repulsion" formatted="false">斥力</string>
+    <string name="web_settings_repulsion_hint" formatted="false">所有节点之间的平方反比推力。默认 3,286。</string>
+    <string name="web_settings_distance" formatted="false">连线长度</string>
+    <string name="web_settings_distance_hint" formatted="false">连线的静止长度。默认 0（收缩弹簧）。</string>
+    <string name="web_settings_gravity" formatted="false">引力</string>
+    <string name="web_settings_gravity_hint" formatted="false">拉向画布中心的力。默认 0.01151。</string>
+    <string name="web_settings_damping" formatted="false">阻尼</string>
+    <string name="web_settings_damping_hint" formatted="false">每帧损失的速度比例。默认 0.30。</string>
+    <string name="web_needs_title" formatted="false">待你处理</string>
+    <string name="web_settings_tab_members" formatted="false">成员</string>
+    <string name="web_settings_tab_members_hint" formatted="false">谁能访问这个项目，以及邀请链接。</string>
+    <string name="web_settings_common_assistant" formatted="false">我的 Assistant 密钥</string>
+    <string name="web_settings_common_assistant_hint" formatted="false">你自己的 API key，用于你的所有项目</string>
+    <string name="web_settings_overview_agent_access" formatted="false">智能体访问</string>
+    <string name="web_settings_overview_agent_access_hint" formatted="false">让你的编码智能体以你的身份访问你所有项目的令牌</string>
+    <string name="web_settings_shortcuts" formatted="false">快捷键</string>
+    <string name="web_settings_common_shortcuts_hint" formatted="false">查看和修改键盘快捷键</string>
+    <string name="web_settings_mobile_paired_device" formatted="false">这台手机已用你的账号登录。配对、限制或移除手机请在电脑上的 设置 → 移动端 中操作。</string>
+    <string name="web_settings_discard" formatted="false">放弃修改</string>
+    <string name="mobile_shortcuts">Ctrl+F · 搜索设置\nEscape · 返回</string>
+    <string name="needs_flat">平铺</string>
+    <string name="needs_by_line">按研究线</string>
+    <string name="needs_no_line">未归入研究线</string>
+    <string name="picker_fresh_count">%d 个新事项</string>
+    <string name="picker_review_count">%d 个待审阅</string>
+    <string name="needs_by_kind">按类型</string>
+    <string name="center_types">类型</string>
+    <string name="center_kind">种类</string>
+    <string name="center_assignee">负责人</string>
+    <string name="center_line">研究线</string>
+    <string name="needs_sort_lines">整理研究线标签</string>
+    <string name="needs_view_line">查看研究线</string>
+    <string name="center_decision">决策</string>
+    <string name="center_review">验收</string>
+    <string name="center_assigned">分配给我</string>
+    <string name="center_reply">批注回复</string>
+    <string name="center_session">Agent 对话</string>
+    <string name="inline_decision_hint">你的决定（可点上面的选项）· Ctrl+Enter 提交</string>
+    <string name="inline_review_hint">说明（通过可不填，退回必填）</string>
+</resources>

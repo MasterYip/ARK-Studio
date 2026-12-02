@@ -14,7 +14,7 @@ import java.util.List;
 
 /** Sessions attached to a unit, including secondary links made after launch. */
 final class LinkedRuns {
-    static void addButton(BaseActivity a, LinearLayout content, String uid) {
+    static Button addButton(BaseActivity a, LinearLayout content, String uid) {
         Button button = Ui.button(a, a.getString(R.string.linked_sessions), false, false);
         content.addView(button);
         button.setOnClickListener(v -> {
@@ -23,7 +23,7 @@ final class LinkedRuns {
                 button.setEnabled(true);
                 List<JSONObject> matches = Transcript.sortSessions(result.optJSONArray("sessions"));
                 matches.removeIf(s -> !Transcript.linkedTo(s, uid) || s.optString("id").isEmpty());
-                AlertDialog.Builder dialog = new AlertDialog.Builder(a)
+                AlertDialog.Builder dialog = new ArkDialogs.Platform(a)
                         .setTitle(R.string.linked_sessions).setNegativeButton(R.string.cancel, null);
                 if (matches.isEmpty()) {
                     dialog.setMessage(R.string.no_linked_sessions);
@@ -45,5 +45,6 @@ final class LinkedRuns {
                 a.toastError(error);
             });
         });
+        return button;
     }
 }

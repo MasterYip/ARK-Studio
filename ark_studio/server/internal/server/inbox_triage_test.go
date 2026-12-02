@@ -290,3 +290,108 @@ func TestInboxResuggestOutlivesRequest(t *testing.T) {
 		t.Fatalf("late proposal: %s", pyjson.Dumps(p))
 	}
 }
+
+// A note that keeps the project but asks for something else (another
+// session) is followed: the confidence is not lowered as for a repeat
+// (T-0216: "交给正在跑实验的会话" dropped a correct proposal to 0.45).
+func TestInboxNoteSameProjectChangeKeepsConfidence(t *testing.T) {
+	app, team, _, ownerID, id := inboxTwoProjects(t, "Run the comparison")
+	ctx := context.Background()
+	fakeTriage(t, func(chat.ScheduledRequest) []any {
+		return []any{filing(id, "project", team, "confidence", 0.6)}
+	})
+	if _, err := app.triageInbox(ctx, ownerID, []string{id}, ""); err != nil {
+		t.Fatal(err)
+	}
+	addNote(t, app, ownerID, id, "give it to whoever runs experiments")
+	fakeTriage(t, func(chat.ScheduledRequest) []any {
+		return []any{filing(id, "project", team, "type", "question", "line", "experiments", "new_line", true, "confidence", 0.85)}
+	})
+	if _, err := app.triageInbox(ctx, ownerID, []string{id}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if conf, _ := proposalOf(t, app, ownerID, id).Value("confidence").(float64); conf != 0.85 {
+		t.Fatalf("a changed proposal lost its confidence: %v", conf)
+	}
+	// The same suggestion again, although the note answered it: unsure.
+	addNote(t, app, ownerID, id, "not that either")
+	if _, err := app.triageInbox(ctx, ownerID, []string{id}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if conf, _ := proposalOf(t, app, ownerID, id).Value("confidence").(float64); conf > 0.45 {
+		t.Fatalf("a repeated proposal kept its confidence: %v", conf)
+	}
+}
+
+// Items the model did not answer (word match with no_answer or
+// model_error) are tried again by the next batch run; answered ones are not.
+func TestInboxBatchRetriesModelMissed(t *testing.T) {
+	app, team, _, ownerID, id := inboxTwoProjects(t, "Team planning notes")
+	ctx := context.Background()
+	fakeTriage(t, func(chat.ScheduledRequest) []any { return []any{} })
+	if _, err := app.triageInbox(ctx, ownerID, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	if p := proposalOf(t, app, ownerID, id); p.Value("by") != "heuristic" || issueCode(p) != "no_answer" {
+		t.Fatalf("fallback: %s", pyjson.Dumps(p))
+	}
+	app.inbox.mu.Lock()
+	app.inbox.tried = map[string]time.Time{}
+	app.inbox.mu.Unlock()
+	var seen []string
+	fakeTriage(t, func(req chat.ScheduledRequest) []any {
+		for _, x := range req.Extra {
+			if x.Name == "inbox_items" {
+				out, _ := x.Run(pyjson.NewObject())
+				for _, it := range out.Value("items").([]any) {
+					seen = append(seen, pyjson.Str(it.(*pyjson.Object).Value("id")))
+				}
+			}
+		}
+		return []any{filing(id, "project", team, "confidence", 0.7)}
+	})
+	if _, err := app.triageInbox(ctx, ownerID, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	if len(seen) != 1 || seen[0] != id {
+		t.Fatalf("not retried: %v", seen)
+	}
+	if p := proposalOf(t, app, ownerID, id); p.Value("by") != "assistant" {
+		t.Fatalf("retry result: %s", pyjson.Dumps(p))
+	}
+	app.inbox.mu.Lock()
+	app.inbox.tried = map[string]time.Time{}
+	app.inbox.mu.Unlock()
+	seen = nil
+	if _, err := app.triageInbox(ctx, ownerID, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	if len(seen) != 0 {
+		t.Fatalf("an answered item was sorted again: %v", seen)
+	}
+}
+func TestInboxUnrelatedProposal(t *testing.T) {
+	app, _, _, userID, item := inboxTwoProjects(t, "parcel pickup")
+	ctx := context.Background()
+	if err := app.Org.SetInboxPrefs(ctx, userID, org.InboxPrefs{AutoApply: true, Threshold: 0.4}); err != nil {
+		t.Fatal(err)
+	}
+	fakeTriage(t, func(chat.ScheduledRequest) []any {
+		return []any{filing(item, "project", "", "unrelated", true, "reason", "personal delivery", "confidence", 1.0)}
+	})
+	if _, err := app.triageInbox(ctx, userID, []string{item}, ""); err != nil {
+		t.Fatal(err)
+	}
+	p := proposalOf(t, app, userID, item)
+	if p.Value("unrelated") != true || p.Value("by") != "assistant" || p.Has("project") {
+		t.Fatal("expected unrelated assistant proposal")
+	}
+	owner := sessionCookie(app, "owner")
+	path := "/api/inbox/items/" + item
+	if r := gpuCall(t, app, "POST", path+"/accept", map[string]any{}, owner); r.code != 400 {
+		t.Fatalf("accepted unrelated: %d", r.code)
+	}
+	if r := gpuCall(t, app, "POST", path+"/reject", map[string]any{"if_unrelated": true}, owner); r.code != 200 {
+		t.Fatalf("reject: %d %s", r.code, r.raw)
+	}
+}

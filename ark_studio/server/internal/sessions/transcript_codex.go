@@ -104,6 +104,7 @@ func (b *transcriptBuilder) codexText(id, kind, text string, at any) {
 	}
 	if existing := b.codexItem(id); existing != nil {
 		existing.Set("text", truncate(text, maxTextChars))
+		b.markForkPoint(existing)
 		return
 	}
 	b.openAssistant = nil
@@ -116,6 +117,7 @@ func (b *transcriptBuilder) codexText(id, kind, text string, at any) {
 			"text", truncate(text, maxTextChars), "at", at, "markdown", true, "source", "stdout")
 	}
 	b.items = append(b.items, item)
+	b.markForkPoint(item)
 	b.keepCodexItem(id, item)
 	// Each agent message is complete: the next one is its own block.
 	b.openAssistant = nil
@@ -432,17 +434,33 @@ func (b *transcriptBuilder) codexStopAgents(at any, terminals bool) {
 }
 
 // codexAgentActive: an item of a sub-agent's thread (app server, marked
-// with its spawn call) after its parent's turn ended: it still works.
-func (b *transcriptBuilder) codexAgentActive(call string) {
+// with its spawn call) after its parent's turn ended: it still works.  A new
+// item that starts after the sub-agent completed means it took another turn
+// (its parent, or another sub-agent, sent it more work: subagent_activity
+// "interacted"), so it shows running again until its next end.
+func (b *transcriptBuilder) codexAgentActive(call string, started bool) {
 	tool := b.tools[call]
 	if tool == nil {
 		return
 	}
-	if task, _ := tool.Value("task").(*pyjson.Object); task != nil && task.Value("status") == "stopped" && pyjson.Truthy(task.Value("turn_stopped")) {
-		task.Set("status", "running").Delete("reason")
-		task.Delete("ended_at")
-		task.Delete("turn_stopped")
+	task, _ := tool.Value("task").(*pyjson.Object)
+	if task == nil {
+		return
 	}
+	switch {
+	case task.Value("status") == "stopped" && pyjson.Truthy(task.Value("turn_stopped")):
+	case task.Value("status") == "completed" && started:
+	default:
+		return
+	}
+	codexAgentRunning(task)
+}
+
+// codexAgentRunning shows a Codex sub-agent's task running again.
+func codexAgentRunning(task *pyjson.Object) {
+	task.Set("status", "running").Delete("reason")
+	task.Delete("ended_at")
+	task.Delete("turn_stopped")
 }
 
 // codexCollab shows a multi-agent call (spawn_agent, send_input, wait,
@@ -603,7 +621,7 @@ func (b *transcriptBuilder) codexEventLine(line string, at any) bool {
 		return true
 	case "item.started", "item.updated", "item.completed":
 		if b.agent == "" && pyjson.Truthy(obj.Value("parent_tool_use_id")) {
-			b.codexAgentActive(strOr(obj.Value("parent_tool_use_id")))
+			b.codexAgentActive(strOr(obj.Value("parent_tool_use_id")), etype == "item.started")
 			return true // a sub-agent's item: shown in its own tab (codex_app.go)
 		}
 		if item, ok := obj.Value("item").(*pyjson.Object); ok {
@@ -626,8 +644,9 @@ func (b *transcriptBuilder) codexEventLine(line string, at any) bool {
 }
 
 // codexSubagentActivity follows a sub-agent of the app server
-// (codex_app_events.go): its start, when no spawn call listed it, and its
-// end.
+// (codex_app_events.go): its start, when no spawn call listed it, and the
+// end of each of its turns.  A completed sub-agent can take another turn
+// when it gets more input; its next item shows it running (codexAgentActive).
 func (b *transcriptBuilder) codexSubagentActivity(item *pyjson.Object, at any) {
 	thread := strOr(item.Value("thread"))
 	if thread == "" {
@@ -645,6 +664,11 @@ func (b *transcriptBuilder) codexSubagentActivity(item *pyjson.Object, at any) {
 		return
 	}
 	switch kind {
+	case "started":
+		// Started again (a resumed agent): running until its next end.
+		if task.Value("status") != "running" {
+			codexAgentRunning(task)
+		}
 	case "completed":
 		task.Set("status", "completed").Set("ended_at", at)
 		task.Delete("reason")

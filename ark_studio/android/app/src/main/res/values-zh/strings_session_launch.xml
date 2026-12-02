@@ -1,0 +1,28 @@
+<resources>
+    <string name="sl_blocked">当前账户无权启动会话。</string>
+    <string name="sl_demo">示例工程不支持启动会话。</string>
+    <string name="sl_no_providers">此工程没有可用的编程智能体。</string>
+    <string name="sl_free">按首条消息开始</string>
+    <string name="sl_private">会话专属工作区</string>
+    <string name="sl_busy">%1$d 个活跃会话</string>
+    <string name="sl_dirty">%1$d 处改动</string>
+    <string name="sl_server">服务器配置</string>
+    <string name="sl_unavailable">不可用</string>
+    <string name="sl_account">模型账户</string>
+    <string name="sl_custom">自定义模型</string>
+    <string name="sl_task">任务或节点</string>
+    <string name="sl_start">开始方式</string>
+    <string name="sl_message">首条消息</string>
+    <string name="sl_advanced">高级选项</string>
+    <string name="sl_title">会话标题</string>
+    <string name="sl_tree">工作树</string>
+    <string name="sl_cwd">工作目录</string>
+    <string name="sl_agent">智能体配置</string>
+    <string name="sl_launch">启动会话</string>
+    <string name="sl_need_unit">请为此提示词选择任务或节点。</string>
+    <string name="sl_free_hint">按首条消息执行，留空则等待消息。</string>
+    <string name="sl_private_hint">此会话将使用自己的工作区。</string>
+    <string name="sl_required">请输入模型名称。</string>
+    <string name="sl_child_title">子智能体 · %1$s</string>
+    <string name="sl_unit_hint">&lt;任务 ID&gt;</string>
+</resources>

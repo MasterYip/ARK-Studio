@@ -1,0 +1,35 @@
+<resources>
+    <string name="graph_map">图谱</string>
+    <string name="graph_surface">交互图谱。可通过查找节点按名称选择节点。</string>
+    <string name="graph_filter">筛选</string>
+    <string name="graph_find">查找节点</string>
+    <string name="graph_fit">全图</string>
+    <string name="graph_zoom_in">放大</string>
+    <string name="graph_zoom_out">缩小</string>
+    <string name="graph_filter_title">筛选图谱</string>
+    <string name="graph_type">节点类型</string>
+    <string name="graph_status">状态</string>
+    <string name="graph_relation">关系</string>
+    <string name="graph_direction">所选节点的连接方向</string>
+    <string name="graph_all">全部</string>
+    <string name="graph_apply">应用</string>
+    <string name="graph_reset">重置</string>
+    <string name="graph_open">打开详情</string>
+    <string name="graph_scope">关联范围</string>
+    <string name="graph_list">列表</string>
+    <string name="graph_menu">节点操作</string>
+    <string name="graph_link">创建关联</string>
+    <string name="graph_rename">重命名节点</string>
+    <string name="graph_neighbors">相邻节点</string>
+    <string name="graph_empty">没有符合条件的节点</string>
+    <string name="graph_count">%1$d 个节点 · %2$d 条关联</string>
+    <string name="graph_loading">正在加载图谱…</string>
+    <string name="graph_loading_hint">正在准备画布与节点布局</string>
+    <string name="resources_loading">正在加载资源图…</string>
+    <string name="resources_loading_hint">正在梳理设备与连接拓扑</string>
+    <string name="graph_query">标题、编号或标签</string>
+    <string name="graph_refresh">刷新</string>
+    <string name="graph_choose">请先选中节点</string>
+    <string-array name="graph_modes"><item>力导图 Force</item><item>思维图 Mind</item><item>节点图 Node</item><item>时间节点图 Time-node</item><item>甘特图</item></string-array>
+    <string-array name="graph_directions"><item>全图</item><item>出向</item><item>入向</item><item>双向</item></string-array>
+</resources>

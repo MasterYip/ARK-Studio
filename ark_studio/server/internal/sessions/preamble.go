@@ -65,6 +65,11 @@ func (m *Manager) sessionPreamble(h *Hooks, s *Session, preset, projectRef *pyjs
 	if envHas(env, "ARK_WAKE", "ark") {
 		lines = append(lines, "- ARK_WAKE=ark: ARK wakes you when there is news; start no watcher and save no token file.")
 	}
+	if envHas(env, "ARK_WORKER_ID", "") {
+		lines = append(lines,
+			"- Remote workstation mirror attached (ARK_WORKER_ID / ARK_WORKER_NAME / ARK_WORKER_OS): your working directory (ARK_WORKER_MIRROR_DIR) is bidirectionally mirrored with the user's local computer over HTTPS/WSS in sub-second deltas; read/edit files directly with your native tools.",
+			"  To run commands non-blockingly on the user's computer, POST {\"cmd\":\"...\",\"cwd_rel\":\"\"} to $ARK_URL/api/agent/v1/workers/$ARK_WORKER_ID/jobs and poll GET .../jobs/<job_id>?offset=N (never blocks your turn).")
+	}
 	if envHas(env, "ARKT", "") {
 		scope := "read-only scope"
 		if access == "full_access" {

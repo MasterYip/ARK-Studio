@@ -14,6 +14,7 @@ import { presenceAlpha, presenceByUnit, presenceGlide } from "./presence-model.j
 const BADGE_R = 8.5;
 const BADGE_STEP = 15;
 const FRAME_MS = 33; // ~30 fps is plenty for a pulse
+const SIMPLIFIED_FRAME_MS = 66; // ~15 fps for Hero backdrop presence (T-0243)
 const MAX_BADGES = 4; // per node; more show as "+N"
 
 export function presenceNodeInView(view, unit) {
@@ -61,8 +62,10 @@ export function createPresenceOverlay(view, store, env = {}) {
   const clock = env.now || (() => globalThis.performance?.now?.() ?? Date.now());
   const wall = env.wall || (() => Date.now());
   const reduced = env.reducedMotion ?? Boolean(globalThis.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
+  const simplified = Boolean(env.simplified);
+  const frameMs = simplified ? SIMPLIFIED_FRAME_MS : FRAME_MS;
   const canvas = doc.createElement("canvas");
-  canvas.className = "graph-presence-layer";
+  canvas.className = simplified ? "graph-presence-layer graph-presence-simplified" : "graph-presence-layer";
   canvas.setAttribute("aria-hidden", "true");
   Object.assign(canvas.style, { display: "none", position: "absolute", left: "0px", top: "0px", pointerEvents: "none", zIndex: "1" });
   if (view.canvas?.after) view.canvas.after(canvas);
@@ -73,7 +76,7 @@ export function createPresenceOverlay(view, store, env = {}) {
   let painted = false;
   let destroyed = false;
   let size = { w: 0, h: 0, dpr: 0, left: null, top: null };
-  const stats = { frames: 0, badges: 0 };
+  const stats = { frames: 0, badges: 0, rings: 0 };
 
   const sync = () => {
     const dpr = typeof view._dpr === "function" ? view._dpr() : 1;
@@ -200,8 +203,22 @@ export function createPresenceOverlay(view, store, env = {}) {
     ctx.globalAlpha = 1;
   };
 
+  // Subtle colored dot for simplified Hero backdrop presence (no text labels).
+  const simpleDot = (geo, entry, alpha) => {
+    ctx.globalAlpha = Math.max(0, Math.min(1, alpha * 0.92));
+    ctx.beginPath();
+    ctx.arc(geo.x, geo.y, 3.5, 0, Math.PI * 2);
+    ctx.fillStyle = entry.color;
+    ctx.fill();
+    ctx.lineWidth = 1.4;
+    ctx.strokeStyle = "rgba(255,255,255,.85)";
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+  };
+
   const draw = (now, wallNow) => {
     stats.badges = 0;
+    stats.rings = 0;
     const model = store.model();
     // Units collapsed into the same shown node share its badge stack.
     const groups = new Map();
@@ -235,8 +252,21 @@ export function createPresenceOverlay(view, store, env = {}) {
       const geo = geometry(node);
       if (!geo) continue;
       const shown = list.slice(0, MAX_BADGES);
+      if (simplified) {
+        if (!visible(geo)) continue;
+        // Simplified backdrop mode (T-0243): soft pulsing rings + tiny colored dot only.
+        shown.slice(0, 2).forEach((entry, i) => {
+          ring(geo, entry, i, now, presenceAlpha(entry, wallNow) * 0.85);
+          stats.rings += 1;
+        });
+        simpleDot(geo, shown[0], presenceAlpha(shown[0], wallNow));
+        continue;
+      }
       // Rings under the badges, one per agent (at most 3).
-      shown.slice(0, 3).forEach((entry, i) => ring(geo, entry, i, now, presenceAlpha(entry, wallNow)));
+      shown.slice(0, 3).forEach((entry, i) => {
+        ring(geo, entry, i, now, presenceAlpha(entry, wallNow));
+        stats.rings += 1;
+      });
       let pillAt = null;
       shown.forEach((entry, i) => {
         let pos = slot(geo, i);
@@ -284,10 +314,11 @@ export function createPresenceOverlay(view, store, env = {}) {
     frame = 0;
     if (destroyed) return;
     if (globalThis.document?.hidden) return; // resumes on the next change
+    if (simplified && typeof view.backdropParked === "function" && view.backdropParked()) return;
     const now = clock(), wallNow = wall();
     const model = store.model();
     const live = store.enabled() && model.entries.size > 0;
-    if (now - lastDraw >= FRAME_MS || !live) {
+    if (now - lastDraw >= frameMs || !live) {
       lastDraw = now;
       draw(now, wallNow);
     }

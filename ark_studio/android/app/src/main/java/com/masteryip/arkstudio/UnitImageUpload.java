@@ -17,6 +17,10 @@ final class UnitImageUpload {
     private static final long MAX_IMAGE = 12L * 1024 * 1024;
 
     static JSONObject upload(BaseActivity activity, String unit, Uri image, String mime) throws Exception {
+        return upload(activity, unit, image, mime, "");
+    }
+
+    static JSONObject upload(BaseActivity activity, String unit, Uri image, String mime, String caption) throws Exception {
         byte[] bytes;
         try (InputStream in = activity.getContentResolver().openInputStream(image)) {
             if (in == null) throw new ApiException(-1, "CLIENT", activity.getString(R.string.share_image_unreadable));
@@ -32,16 +36,16 @@ final class UnitImageUpload {
             bytes = out.toByteArray();
         }
         JSONObject upload = new JSONObject()
-                .put("unit", unit)
                 .put("filename", fileName(activity, image, mime))
                 .put("mime", mime)
                 .put("data", Base64.encodeToString(bytes, Base64.NO_WRAP))
-                .put("caption", "");
-        return activity.api.post("/api/media/upload", upload);
+                .put("caption", caption);
+        if(unit!=null)upload.put("unit",unit);
+        return activity.api.post(unit==null ? "/api/media/project/upload" : "/api/media/upload", upload);
     }
 
     /** Display name with an extension the server accepts. */
-    private static String fileName(Context activity, Uri image, String mime) {
+    static String fileName(Context activity, Uri image, String mime) {
         String name = null;
         try (Cursor cursor = activity.getContentResolver().query(image, new String[]{OpenableColumns.DISPLAY_NAME},
                 null, null, null)) {

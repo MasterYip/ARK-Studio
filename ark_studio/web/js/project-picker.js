@@ -152,6 +152,9 @@ export function projectPicker(ctx, { beforeOpen = null, label = "" } = {}) {
       "aria-current": current ? "true" : undefined,
       "aria-haspopup": "menu",
       onclick: () => openProject(ctx, project, beforeOpen),
+      onpointerenter: () => { if (!current) ctx.prefetchProject?.scheduleHover?.(project.id); },
+      onpointerleave: () => { if (!current) ctx.prefetchProject?.cancelHover?.(project.id); },
+      onfocus: () => { if (!current) ctx.prefetchProject?.scheduleHover?.(project.id); },
       oncontextmenu: (event) => {
         event.preventDefault();
         event.stopPropagation();

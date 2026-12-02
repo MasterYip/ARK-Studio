@@ -1,0 +1,141 @@
+/* The Android header and bottom navigation already consume their share of the viewport. */
+html, body { width:100%; height:100%; margin:0; overflow:hidden; }
+#map-content { width:100%; height:100%; overflow:hidden; box-sizing:border-box; padding:0; }
+#map-content > .page { height:100%; min-height:0; display:flex; flex-direction:column; }
+#map-content .page > .graph-panel, #map-content > .graph-panel {
+    flex:1; min-height:0 !important; height:100% !important;
+}
+#map-content .graph-panel > .graph-host { height:100% !important; min-height:0 !important; }
+@supports not (background:color-mix(in srgb, white, transparent)) {
+    .graph-host { background:var(--bg2); }
+    .graph-tools, .graph-legend { background:var(--bg); }
+}
+
+/* Keep the same wrapped legibility as app.css on pre-flex-gap Android WebViews.
+   Half-gutters on each item also handle the start of a newly wrapped row. */
+.no-flex-gap .graph-legend { padding:3.5px 2px; }
+.no-flex-gap .graph-legend > span { margin:1.5px 5px; }
+.no-flex-gap .graph-legend > span > i { margin-inline-end:4px; }
+.no-flex-gap .view-toggle > button + button { margin-inline-start:1px; }
+.no-flex-gap .view-toggle button > svg { margin-inline-end:4px; }
+@media (max-width:760px) {
+    .no-flex-gap .head-actions > button + button,
+    .no-flex-gap .toolbar > .count { margin-inline-start:5px; }
+}
+
+/* Chromium 83 does not expand the 3D overlay's inset shorthand. Its intrinsic
+   300 × 150 canvas distorts the perspective framing and touch hit-testing. */
+.graph3d-layer, .graph3d-status { top:0; right:0; bottom:0; left:0; }
+
+/* Full filter rail hosted inside the offline map WebView (no HTML topbar inside WebView). */
+.apk-filter-backdrop {
+    position:fixed;
+    top:0;
+    right:0;
+    bottom:0;
+    left:0;
+    z-index:89;
+    background:rgba(3, 7, 13, .52);
+}
+
+.apk-map-filters {
+    position:fixed;
+    top:0;
+    right:0;
+    bottom:0;
+    left:auto;
+    width:320px;
+    max-width:92%;
+    height:100%;
+    max-height:100%;
+    z-index:90;
+    margin:0;
+    padding:10px 12px 20px;
+    border-left:1px solid var(--line);
+    border-radius:0;
+    background:var(--lane);
+    box-shadow:var(--shadow);
+    overflow-y:auto;
+    -webkit-overflow-scrolling:touch;
+    overscroll-behavior:contain;
+    transform:none;
+    box-sizing:border-box;
+}
+
+.apk-map-filters .rail-head {
+    position:sticky;
+    top:-10px;
+    z-index:3;
+    background:var(--lane);
+}
+
+.apk-map-filters .rail-head .icon-btn {
+    display:grid !important;
+}
+
+@media (max-width:760px) {
+    .apk-map-filters {
+        top:auto;
+        left:0;
+        right:0;
+        bottom:0;
+        width:100%;
+        max-width:none;
+        height:auto;
+        max-height:86%;
+        border-left:none;
+        border-top:1px solid var(--line);
+        border-radius:16px 16px 0 0;
+        padding:10px 12px 18px;
+    }
+}
+
+.no-flex-gap .apk-map-filters .type-filter > button,
+.no-flex-gap .apk-map-filters .tag-filter-cloud > button,
+.no-flex-gap .apk-map-filters .time-mode-row > button {
+    margin:2px;
+}
+
+/* Graph display / layers popover inside the map toolbar. */
+.apk-display-menu {
+    position:absolute;
+    right:8px;
+    top:46px;
+    width:min(320px, calc(100% - 16px));
+    max-height:70%;
+    overflow-y:auto;
+    -webkit-overflow-scrolling:touch;
+    z-index:42;
+    padding:10px 12px 12px;
+    border:1px solid var(--line);
+    border-radius:12px;
+    background:var(--lane);
+    box-shadow:var(--shadow);
+    box-sizing:border-box;
+}
+
+.apk-display-menu.hidden {
+    display:none !important;
+}
+
+.apk-display-tabs {
+    display:flex;
+    margin:6px 0 8px;
+}
+
+.apk-display-tabs > button {
+    flex:1 1 0;
+}
+
+.apk-display-menu .shortcut-row {
+    padding:6px 0;
+}
+
+.apk-display-menu .physics-hint {
+    font-size:11px;
+}
+
+.graph-display-btn.on {
+    color:var(--accent);
+    background:var(--accent-soft);
+}

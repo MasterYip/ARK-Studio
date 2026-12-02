@@ -20,6 +20,7 @@ import (
 //	"no auth"      the sign-in prompt of print mode, then an ERROR result
 //	"quota"        an ERROR result with a Gemini API error
 //	"tool"         a tool step before the answer
+//	"mid error"    an API error after the model worked (ERROR result with usage)
 //	--conversation gone-...   "conversation not found"
 func fakeAgy() {
 	in, _ := io.ReadAll(os.Stdin)
@@ -81,6 +82,15 @@ func fakeAgy() {
 	if strings.Contains(last, "quota") {
 		fmt.Fprintln(os.Stderr, "error: agent executor error: generating and executing: Error 429, Message: Resource has been exhausted (e.g. check quota)., Status: RESOURCE_EXHAUSTED, Details: []")
 		fail(conv, "agent executor error: generating and executing: Error 429, Message: Resource has been exhausted (e.g. check quota)., Status: RESOURCE_EXHAUSTED, Details: []")
+	}
+	if strings.Contains(last, "mid error") {
+		// agy 1.5.21: an API error after the model already worked.
+		step(1, "agent_response", "DONE", map[string]any{"usage": usage(50)})
+		step(2, "error_message", "DONE", nil)
+		fmt.Fprintln(os.Stderr, "error: NOT_FOUND (code 404): Requested entity was not found.")
+		emit(map[string]any{"event": "result", "result": map[string]any{"conversation_id": conv, "status": "ERROR",
+			"response": "", "error": "NOT_FOUND (code 404): Requested entity was not found.", "num_turns": 1, "usage": usage(50)}})
+		os.Exit(3)
 	}
 	if strings.Contains(last, "tool") {
 		step(1, "tool", "ACTIVE", map[string]any{"tool_name": "run_command",
@@ -478,5 +488,98 @@ func TestAntigravityAccountSessions(t *testing.T) {
 	if argAfter(r.Args, "--settings") != `{"modelProvider":"gemini"}` || r.Key != "AIzaTestOnly" ||
 		strings.Contains(strings.Join(r.Args, " "), "--gemini_dir") {
 		t.Fatalf("key account run: %q key=%q", r.Args, r.Key)
+	}
+}
+
+func TestAntigravityToolOutputHeader(t *testing.T) {
+	// agy 1.5.21: a header before the output; a failed command has only its
+	// exit code, no error object.
+	cases := []struct {
+		output string
+		want   string
+		failed bool
+	}{
+		{"Created At: 2026-12-01T20:36:55+08:00\nCompleted At: 2026-12-01T20:36:56+08:00\nCommand exited with code 1.\n\nCommand output:\nHTTPError 422\n",
+			"HTTPError 422\nexit code 1", true},
+		{"Created At: 2026-12-01T20:36:55+08:00\nCompleted At: 2026-12-01T20:36:56+08:00\nCommand exited with code 0.\n\nCommand output:\nok\n", "ok", false},
+		{"Created At: 2026-12-01T20:38:35+08:00\nCompleted At: 2026-12-01T20:38:41+08:00\nOK", "OK", false},
+		{"Command exited with code 2.\n", "exit code 2", true},
+		{"hello_headless_demo\r\n", "hello_headless_demo", false}, // agy 1.5.20
+	}
+	for _, c := range cases {
+		got, failed := agyToolOutput(pyjson.NewObject("name", "run_command", "output", c.output))
+		if strings.TrimSpace(got) != c.want || failed != c.failed {
+			t.Errorf("%q: %q %v, want %q %v", c.output, got, failed, c.want, c.failed)
+		}
+	}
+}
+
+func TestAntigravityResumedUsage(t *testing.T) {
+	// agy 1.5.21: a turn run with --conversation reports the usage of the
+	// whole conversation; ARK counts what each turn adds.
+	conv := "bd270905-0000-4000-8000-000000000001"
+	line := func(v map[string]any) *pyjson.Object {
+		b, _ := json.Marshal(v)
+		return pyjson.NewObject("t", "2026-12-01T13:00:00+00:00", "line", string(b))
+	}
+	result := func(id string, in, out, cache int) *pyjson.Object {
+		return line(map[string]any{"event": "result", "result": map[string]any{"conversation_id": id, "status": "SUCCESS", "response": "ok",
+			"usage": map[string]any{"input_tokens": in, "output_tokens": out, "thinking_tokens": 0, "cache_read_tokens": cache, "total_tokens": in + out}}})
+	}
+	init := func(id string) *pyjson.Object {
+		return line(map[string]any{"event": "init", "conversation_id": id, "init": map[string]any{}})
+	}
+	rows := []*pyjson.Object{init(conv), result(conv, 24839, 1744, 57416),
+		init(conv), result(conv, 69701, 11598, 557765),
+		init(conv), result(conv, 143942, 19326, 930819),
+		init("other"), result("other", 100, 10, 0)}
+	got := BuildTranscript(TranscriptInput{SessionID: "s_a", Status: "stopped", Platform: PlatformAntigravity, Stdout: rows})
+	usage := got.Value("usage").(*pyjson.Object)
+	if usage.Value("input_tokens") != int64(143942+100) || usage.Value("output_tokens") != int64(19326+10) ||
+		usage.Value("total_tokens") != int64(163268+110) || usage.Value("cache_read_input_tokens") != int64(930819) {
+		t.Errorf("usage: %v", usage)
+	}
+}
+
+func TestAntigravityFailedTurnContinues(t *testing.T) {
+	// A turn that failed after the model worked keeps its conversation: the
+	// next message continues it (agy keeps the conversation), so the work
+	// before the error is not lost.
+	m, report := agyManager(t)
+	s, err := m.Start(nil, pyjson.NewObject("platform", PlatformAntigravity, "prompt", "mid error please", "access_mode", "full_access"),
+		"http://127.0.0.1:1", "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "failed turn", func() bool { return !m.IsActive(s) })
+	readAgyReport(t, report)
+	if f := finishByID(m, s.ID); f.Outcome != "error" || !strings.Contains(f.Reason, "NOT_FOUND") {
+		t.Fatalf("finish: %+v", f)
+	}
+	if native := strOr(metaOf(m, s, "native_session_id")); native != "6a1d0c55-2f47-4b8e-9f0e-000000000001" {
+		t.Fatalf("native id after a failed turn that ran: %q", native)
+	}
+	if _, err := m.ContinueSession(nil, s.ID, "go on", ContinueOptions{Actor: "alice"}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "second turn", func() bool { return !m.IsActive(s) })
+	if r := readAgyReport(t, report); argAfter(r.Args, "--conversation") != "6a1d0c55-2f47-4b8e-9f0e-000000000001" || argAfter(r.Args, "-p") != "go on" {
+		t.Fatalf("second run: %q", r.Args)
+	}
+}
+
+func TestAntigravityRefusedStep(t *testing.T) {
+	// agy 1.5.21 in read-only mode: the refused command ends with state ERROR.
+	line := func(v string) *pyjson.Object { return pyjson.NewObject("t", "2026-12-01T13:38:53+00:00", "line", v) }
+	rows := []*pyjson.Object{
+		line(`{"event":"init","conversation_id":"c1","init":{}}`),
+		line(`{"event":"step_update","step_update":{"conversation_id":"c1","step_index":5,"state":"ACTIVE","step_type":"tool","tool_name":"run_command","tool_info":{"name":"run_command","parameters":{"CommandLine":"ls -la"}}}}`),
+		line(`{"event":"step_update","step_update":{"conversation_id":"c1","step_index":5,"state":"ERROR","step_type":"tool","tool_name":"run_command","tool_info":{"name":"run_command","parameters":{"CommandLine":"ls -la"},"error":{"type":"TOOL_ERROR","message":"permission check failed for unsandboxed \"ls -la\": user denied permission to run command"}}}}`),
+		line(`{"event":"result","result":{"conversation_id":"c1","status":"SUCCESS","response":"","num_turns":1,"usage":{"input_tokens":10,"output_tokens":2,"total_tokens":12},"denied_actions":[{"action":"command","display_name":"Bash"}]}}`),
+	}
+	items := transcriptItems(t, PlatformAntigravity, rows, nil)
+	tools := byType(items, "tool")
+	if len(tools) != 1 || tools[0].Value("status") != "error" || !strings.Contains(strOr(tools[0].Value("output")), "user denied permission") {
+		t.Fatalf("refused tool: %v", tools)
 	}
 }

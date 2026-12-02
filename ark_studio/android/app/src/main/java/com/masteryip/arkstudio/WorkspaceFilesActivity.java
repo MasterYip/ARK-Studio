@@ -111,6 +111,10 @@ public class WorkspaceFilesActivity extends BaseActivity {
             row.addView(Ui.body(this, name), Ui.lp(0, Ui.WRAP, 1));
             row.addView(Ui.small(this, dir ? "›" : Formatter.formatShortFileSize(this, item.optLong("size"))));
             Ui.clickable(row, v -> open(target, dir));
+            if (!dir) {
+                String rawUrl = api.url(endpoint("raw", "/download", target));
+                MediaMenu.attach(this, row, rawUrl, name, "", "", true, () -> open(target, false), null);
+            }
             content.addView(row);
             content.addView(Ui.divider(this));
         }
@@ -128,13 +132,13 @@ public class WorkspaceFilesActivity extends BaseActivity {
         if (request != SAVE_FILE || result != RESULT_OK || data == null || data.getData() == null) return;
         Uri destination = data.getData();
         Async.run(this, () -> {
-            copyTo(destination);
+            copyDocument(this, api, endpoint("raw", "/download", path), destination);
             return true;
         }, ok -> toast(getString(R.string.run_file_saved)), this::toastError);
     }
 
-    private void copyTo(Uri destination) throws IOException, ApiException {
-        String url = api.url(endpoint("raw", "/download", path));
+    static void copyDocument(Context context, ArkClient api, String endpoint, Uri destination) throws IOException, ApiException {
+        String url = api.url(endpoint);
         HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
         try {
             connection.setInstanceFollowRedirects(false);
@@ -146,8 +150,8 @@ public class WorkspaceFilesActivity extends BaseActivity {
             int status = connection.getResponseCode();
             if (status != 200) throw new ApiException(status, "HTTP_" + status, connection.getResponseMessage());
             try (InputStream in = connection.getInputStream();
-                 OutputStream out = getContentResolver().openOutputStream(destination, "wt")) {
-                if (out == null) throw new IOException(getString(R.string.run_write_failed));
+                 OutputStream out = context.getContentResolver().openOutputStream(destination, "wt")) {
+                if (out == null) throw new IOException(context.getString(R.string.run_write_failed));
                 byte[] buffer = new byte[32768];
                 int count;
                 while ((count = in.read(buffer)) != -1) out.write(buffer, 0, count);

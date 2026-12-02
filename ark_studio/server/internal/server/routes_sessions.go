@@ -382,6 +382,20 @@ func (c *reqCtx) sessionHooks() *sessions.Hooks {
 			// The nudger wakes every session ARK launched (T-0109).
 			return c.app.nudgeProject(c.ctx, projectID) != nil
 		},
+		ResolveWorker: func(actor, workerID string) (string, string, string, bool, bool) {
+			if c.app.Workers == nil {
+				return "", "", "", false, false
+			}
+			owner := actor
+			if owner == "" {
+				owner = c.workerOwner()
+			}
+			info, ok := c.app.Workers.GetWorker(owner, workerID)
+			if !ok || !info.Online {
+				return "", "", "", false, false
+			}
+			return info.MirrorDir, info.Name, info.OS, info.AllowExec, true
+		},
 		Project: func() (*pyjson.Object, error) {
 			p, err := c.require("read")
 			if err != nil {
@@ -438,6 +452,9 @@ func (c *reqCtx) sessionHooks() *sessions.Hooks {
 		ModelAccountDefault: c.modelAccountDefault,
 		ModelAccountOptions: c.modelAccountOptions,
 		OnModelAccountUse:   c.modelAccountUsed,
+		ModelAccountServer:  c.modelAccountServer,
+		ModelAccountPick:    c.modelAccountPick,
+		ModelAccountSwitch:  c.modelAccountSwitch,
 		LinuxAccount: func(actor string) (string, error) {
 			// Fails closed (session_isolation.go): a lookup error refuses
 			// the launch instead of running as the server account.
@@ -688,14 +705,8 @@ func (c *reqCtx) sessionsPost(path string, body *pyjson.Object, actor string) (b
 		// One session per launch request, child sessions of agents
 		// (routes_sessionlaunch.go).
 		out, err := c.startSessionOnce(c.launchOnceKey(p, body), func() (string, *pyjson.Object, error) {
-			if err := c.childLaunch(p, body); err != nil {
+			if err := c.prepareSessionLaunch(p, body); err != nil {
 				return "", nil, err
-			}
-			if strOrEmpty(body.Value("access_mode")) == "full_access" && c.app.Blackbox != nil {
-				func() {
-					defer func() { _ = recover() }()
-					_, _ = c.app.Blackbox.Snapshot(c.ctx, bbProject{c.app, p}, "pre-agent", false)
-				}()
 			}
 			s, err := m.Start(h, body, c.hostBaseURL(), c.actor())
 			if err != nil {
@@ -728,7 +739,7 @@ func (c *reqCtx) sessionsPost(path string, body *pyjson.Object, actor string) (b
 			return true, err
 		}
 		s, err := m.ContinueSession(h, g[1], bodyText(body, "text", "message"), sessions.ContinueOptions{
-			Platform: body.Value("platform"), Model: body.Value("model"), Effort: body.Value("effort"),
+			Platform: body.Value("platform"), Model: body.Value("model"), Effort: body.Value("effort"), ModelAccount: body.Value("model_account"),
 			AccessMode: body.Value("access_mode"), Context: body.Value("context"), Actor: c.actor()})
 		if err != nil {
 			return true, err

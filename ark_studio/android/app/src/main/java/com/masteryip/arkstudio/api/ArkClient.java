@@ -31,6 +31,8 @@ public final class ArkClient {
     public static final String DEVICE_HEADER = "X-ARK-Device";
 
     private static volatile String deviceId = "";
+    private static final ReadCache READS = new ReadCache(() -> System.nanoTime()/1_000_000L);
+    public static void clearReadCache() { READS.clear(); }
 
     /** Set once at start-up ({@code Accounts}); empty until then. */
     public static void setDeviceId(String id) {
@@ -43,10 +45,16 @@ public final class ArkClient {
 
     private final String base;
     private final String token;
+    private final String expectedProject;
     private int connectTimeoutMs = 8000;
     private int readTimeoutMs = 20000;
 
     public ArkClient(String baseUrl, String token) {
+        this(baseUrl, token, "");
+    }
+
+    public ArkClient(String baseUrl, String token, String expectedProject) {
+        this.expectedProject = expectedProject == null ? "" : expectedProject;
         this.base = normalizeBase(baseUrl);
         this.token = token == null ? "" : token;
     }
@@ -92,6 +100,13 @@ public final class ArkClient {
     }
 
     public JSONObject get(String path) throws ApiException {
+        long ttl = ReadCache.lifetime(path);
+        if (ttl == 0 || token.isEmpty() || expectedProject.isEmpty()) return getFresh(path);
+        String key = base + "\n" + token + "\n" + expectedProject + "\n" + path;
+        return READS.get(key, ttl, () -> getFresh(path));
+    }
+
+    public JSONObject getFresh(String path) throws ApiException {
         return request("GET", path, null);
     }
 
@@ -206,6 +221,41 @@ public final class ArkClient {
     // ------------------------------------------------------------- transport
 
     public JSONObject request(String method, String path, JSONObject body) throws ApiException {
+        return request(method, path, body, null);
+    }
+
+    /** The server persists the exchange before emitting the terminal done event. */
+    public JSONObject chatStream(JSONObject body, java.util.function.Consumer<JSONObject> onEvent) throws ApiException {
+        return request("POST", "/api/chat/stream", body, onEvent);
+    }
+
+    static JSONObject readChatStream(InputStream stream, java.util.function.Consumer<JSONObject> onEvent)
+            throws IOException, ApiException {
+        try (java.io.BufferedReader reader = new java.io.BufferedReader(
+                new java.io.InputStreamReader(stream, StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                if (line.trim().isEmpty()) continue;
+                JSONObject event = parse(line);
+                if (event == null) throw new ApiException(-1, "INVALID_STREAM", "Invalid assistant response");
+                switch (event.optString("type")) {
+                    case "error":
+                        throw new ApiException(-1, event.optString("code", "CHAT_ERROR"), event.optString("message"));
+                    case "done":
+                        if (event.optJSONObject("assistant") == null) throw new ApiException(-1, "INVALID_STREAM", "Missing assistant response");
+                        return event;
+                    default:
+                        onEvent.accept(event);
+                }
+            }
+            throw new ApiException(-1, "STREAM_INTERRUPTED", "The assistant response was interrupted");
+        }
+    }
+
+    private JSONObject request(String method, String path, JSONObject body,
+                               java.util.function.Consumer<JSONObject> onEvent) throws ApiException {
+        boolean mutation = !("GET".equals(method) || "HEAD".equals(method));
+        if (mutation) clearReadCache();
         HttpURLConnection connection = null;
         try {
             connection = (HttpURLConnection) new URL(url(path)).openConnection();
@@ -217,6 +267,7 @@ public final class ArkClient {
             connection.setRequestProperty("Accept", "application/json");
             connection.setRequestProperty("User-Agent", USER_AGENT);
             if (!token.isEmpty()) connection.setRequestProperty(TOKEN_HEADER, token);
+            if (!expectedProject.isEmpty()) connection.setRequestProperty("X-ARK-Expected-Project", expectedProject);
             if (!deviceId.isEmpty()) connection.setRequestProperty(DEVICE_HEADER, deviceId);
             if (body != null) {
                 byte[] bytes = body.toString().getBytes(StandardCharsets.UTF_8);
@@ -231,6 +282,8 @@ public final class ArkClient {
             }
             int status = connection.getResponseCode();
             InputStream stream = status >= 400 ? connection.getErrorStream() : connection.getInputStream();
+            if (onEvent != null && status >= 200 && status < 300 && stream != null)
+                return readChatStream(stream, onEvent);
             String text = stream == null ? "" : readAll(stream);
             if (status >= 300 && status < 400) {
                 // The login gate redirects browsers; for the API it means "sign in".
@@ -246,12 +299,14 @@ public final class ArkClient {
             }
             return json == null ? new JSONObject() : json;
         } catch (ApiException failed) {
+            if (failed.getStatus() == 401 || failed.getStatus() == 403 || "MOBILE_PROJECT_CHANGED".equals(failed.getCode())) clearReadCache();
             throw failed;
         } catch (IOException failed) {
             throw new ApiException(0, ApiException.NETWORK,
                     failed.getMessage() == null ? failed.getClass().getSimpleName() : failed.getMessage(),
                     0, failed);
         } finally {
+            if (mutation) clearReadCache();
             if (connection != null) connection.disconnect();
         }
     }

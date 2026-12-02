@@ -144,8 +144,4 @@ public class ShareActivity extends BaseActivity {
         doneRefreshing();
     }
 
-    @Override
-    public void openWeb(String route) {
-        super.openWeb(route == null ? WebRoutes.IDEAS : route);
-    }
 }

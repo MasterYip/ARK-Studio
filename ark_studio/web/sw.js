@@ -5,7 +5,7 @@
 // The shell list is intentionally explicit.  A Python test compares it with the
 // files under web/js so a new module cannot silently be missing from offline
 // mode.  Bump CACHE_VERSION whenever the shell changes.
-const CACHE_VERSION = "ark-shell-v484";
+const CACHE_VERSION = "ark-shell-v508";
 const SHELL_ASSETS = [
   "./vendor/dompurify/purify.es.js",
   "./vendor/marked/marked.esm.js",
@@ -128,6 +128,8 @@ const SHELL_ASSETS = [
   "./js/home-model.js",
   "./js/home-filter-model.js",
   "./js/home-filter-ui.js",
+  "./js/home-widgets-model.js",
+  "./js/home-widgets.js",
   "./js/progressive-list.js",
   "./js/settings-sync-model.js",
   "./js/settings-tabs.js", "./js/schedules-model.js",
@@ -216,7 +218,9 @@ const SHELL_ASSETS = [
   "./js/session-notices-panel.js",
   "./js/agent-questions-ui.js",
   "./js/gpu-model.js",
+  "./js/gpu-panel.js",
   "./js/session-workspace.js",
+  "./js/session-handoff.js",
   "./js/session-sidebar.js",
   "./js/session-presets.js",
   "./js/rename-dialogs.js",
@@ -289,6 +293,7 @@ const SHELL_ASSETS = [
   "./js/views/agent-connect.js",
   "./js/project-picker-model.js",
   "./js/project-state-model.js",
+  "./js/project-switch-model.js",
   "./js/project-picker.js",
   "./js/project-storage-model.js",
   "./js/project-storage-panel.js",
@@ -310,6 +315,7 @@ const SHELL_ASSETS = [
   "./js/views/editor-panels.js",
   "./js/views/myboard.js",
   "./js/views/ideas.js",
+  "./js/views/map-page.js",
   "./js/views/map.js",
   "./js/views/node-editor.js",
   "./js/views/onboarding.js",

@@ -1,18 +1,16 @@
-import { h, clear, statusColor, impDot, fmtDate, relativeTime, dueState } from "../dom.js";
+import { h, clear, statusColor, impDot, fmtDate, relativeTime, dueState, copyText } from "../dom.js";
 import { t, statusLabel, getLang } from "../i18n.js";
 import { icon } from "../icons.js";
 import { GanttView, ganttControls } from "../gantt.js";
 import { viewToggle, openLinkModal, openDispatchModal, typeLegend, openModal, confirmDialog, canRunWithAgent } from "../components.js";
-import { gpuRegistrationNote, openSetupResources } from "../gpu-note.js";
+import { gpuResourcesPanel, stopGpuMonitor } from "../gpu-panel.js";
 import { renderSessionWorkspace } from "../session-workspace.js";
 import { shellActive } from "../workbench.js";
 import { sessionStream } from "../session-stream.js";
 import { rememberSessionChoice } from "../session-sidebar-model.js";
 import { sessionLibraryPanel } from "../session-library.js";
-import { api, cachedThenFresh } from "../api.js";
-import { gpuOwnership, occupiedView, loadOccupiedOnly, saveOccupiedOnly } from "../gpu-model.js";
+import { api } from "../api.js";
 import { resourcesGraphPanel } from "../resources-view.js";
-import { openServer, connectionStore } from "../resource-open.js";
 import { modelOptions, modelEfforts, sessionLaunchBlock } from "../session-model.js";
 import {
   launchProviders, disabledProviders, providerCapabilities, modelChoices, defaultEffort, effortChoices, accessChoices, agentChoices,
@@ -40,7 +38,6 @@ const COLUMNS = ["inbox", "open", "active", "review", "blocked", "done"];
 const SESSION_ACTIVE = ["starting", "running", "idle", "stopping"];
 
 let sessionsTimer = null;     // unsubscribes the Sessions page from the shared stream
-let gpuTimer = null;
 
 function stopSessionsTimer() {
   if (sessionsTimer) {
@@ -51,15 +48,12 @@ function stopSessionsTimer() {
 
 export function stopTaskSessions() {
   stopSessionsTimer();
-  if (gpuTimer) {
-    clearInterval(gpuTimer);
-    gpuTimer = null;
-  }
+  stopGpuMonitor();
 }
 
 export function renderTasks(host, ctx) {
   stopSessionsTimer();
-  if (gpuTimer) { clearInterval(gpuTimer); gpuTimer = null; }
+  stopGpuMonitor();
   const S = ctx.S;
   // Execute › Files moved into the Editor.
   if (S.taskView === "files") S.taskView = "board";
@@ -80,6 +74,7 @@ export function renderTasks(host, ctx) {
     // the Sessions view's "+" menu (ctx.runsActions).
     ctx.runsActions = () => [
       { label: t("session.sidebar.new"), icon: "plus", onClick: () => openLaunchSession(ctx) },
+      { label: t("tasks.launch_remote_pc"), icon: "link", onClick: () => openLaunchSession(ctx, { session_type: "remote_worker" }) },
       { label: t("tasks.add"), icon: "tasks", onClick: () => ctx.openCreate({ type: "task", status: "open" }) },
       { label: t("assistant.title"), icon: "check", onClick: () => ctx.openAssistant() },
     ].filter(Boolean);
@@ -123,245 +118,6 @@ function executeViewTitle(view) {
   if (view === "gpu") return "GPU"; // i18n-ignore: product term, same in both languages
   if (view === "resources") return t("resources.tab");
   return t("view.board");
-}
-
-function gpuResourcesPanel(ctx, S, tasks) {
-  const body = h("div", { class: "task-gpu-body" },
-    h("div", { class: "empty sm" }, t("tasks.gpu.loading")));
-  const stamp = h("span", { class: "physics-hint" }, t("tasks.gpu.probe"));
-  // Occupied only: servers where this project's running jobs hold a GPU (the
-  // blue-highlighted cards), remembered per account and project.
-  const store = (() => { try { return localStorage; } catch { return null; } })();
-  const prefUser = S.session?.user || "";
-  const prefProject = S.project?.id || "";
-  let occupiedOnly = loadOccupiedOnly(store, prefUser, prefProject);
-  let occupiedCount = null;
-  const occupiedBtn = h("button", {
-    class: "ghost-btn sm task-gpu-occupied", type: "button", "data-gpu-occupied": "",
-    onclick: () => setOccupiedOnly(!occupiedOnly),
-  });
-  function paintOccupiedBtn() {
-    occupiedBtn.classList.toggle("on", occupiedOnly);
-    occupiedBtn.setAttribute("aria-pressed", String(occupiedOnly));
-    occupiedBtn.textContent = occupiedCount == null
-      ? t("tasks.gpu.occupied_only")
-      : t("tasks.gpu.occupied_only_n", { n: occupiedCount });
-  }
-  function setOccupiedOnly(on) {
-    occupiedOnly = Boolean(on);
-    saveOccupiedOnly(store, prefUser, prefProject, occupiedOnly);
-    paintOccupiedBtn();
-    if (lastData) render(lastData);
-  }
-  paintOccupiedBtn();
-  const panel = h("section", { class: "panel task-gpu-panel" },
-    h("div", { class: "panel-head" },
-      h("h3", null, icon("cpu", "sm"), ` ${t("tasks.gpu.title")}`),
-      h("div", { class: "row tight" }, stamp, occupiedBtn,
-        h("button", {
-          class: "ghost-btn sm", type: "button",
-          onclick: () => refresh(true),
-        }, icon("refresh", "sm"), t("action.refresh")))),
-    h("p", { class: "settings-lead" }, t("tasks.gpu.lead")),
-    h("div", { class: "physics-hint", style: { marginTop: "-4px", marginBottom: "8px" } },
-      t("tasks.gpu.legend")),
-    body);
-  let busy = false;
-  // SSH connections: the project's shared machine records and the viewer's
-  // own entries (resource-open.js), the same ones the Resources graph uses.
-  const connections = connectionStore();
-  let lastData = null;
-  let connectionsLoaded = false;
-  async function refresh(manual = false, first = false) {
-    if (busy) return;
-    if (!panel.isConnected) { stopGpuTimer(); return; }
-    busy = true;
-    if (!connectionsLoaded) {
-      connectionsLoaded = true;
-      connections.refresh([]).then(() => { if (lastData && panel.isConnected) render(lastData); }).catch(() => {});
-    }
-    const show = (data) => {
-      lastData = data;
-      render(data);
-      stamp.textContent = data.checked_at
-        ? t("tasks.gpu.checked", { time: relativeTime(data.checked_at) }) : t("tasks.gpu.probe");
-    };
-    try {
-      // First paint from the last probe this account saw (its time is shown).
-      if (first) await cachedThenFresh("/api/gpu/dashboard", (options) => api.gpuDashboard(options), show);
-      else show(await api.gpuDashboard({ fresh: true }));
-    } catch (err) {
-      clear(body);
-      body.appendChild(h("div", { class: "settings-note" }, icon("info", "sm"),
-        h("div", null, err.message)));
-      stamp.textContent = t("tasks.gpu.unavailable");
-      if (manual) ctx.toast?.(err.message, "err");
-    } finally { busy = false; }
-  }
-  function stopGpuTimer() {
-    if (gpuTimer) { clearInterval(gpuTimer); gpuTimer = null; }
-  }
-  function taskFor(job) {
-    if (!job.task) return null;
-    return tasks.find((task) => String(task.uid || task.id) === String(job.task)
-      || String(task.id) === String(job.task) || String(task.uid) === String(job.task)) || null;
-  }
-  function activeJobs(jobs) {
-    return jobs.filter((job) => ["starting", "running"].includes(job.status));
-  }
-  function render(data) {
-    clear(body);
-    const barColor = (pct) => pct >= 85 ? "#ef4444" : pct >= 60 ? "#f59e0b" : "#22c55e";
-    const trackBg = "rgba(148,163,184,0.28)";
-    const probe = data.probe || {};
-    const servers = (probe.servers || []).filter((server) => server.ok);
-    const jobs = data.jobs || [];
-    const active = activeJobs(jobs);
-    const queued = jobs.filter((job) => job.status === "queued");
-    if (!servers.length) {
-      // T-0018: no GPU server registered in this project's setup.
-      body.appendChild(gpuRegistrationNote(data.registration, () => openSetupResources(ctx))
-        || h("div", { class: "settings-note" }, icon("alert", "sm"), h("div", null, t("tasks.gpu.no_server"))));
-      return;
-    }
-    const view = occupiedView(servers, active, occupiedOnly);
-    occupiedCount = view.count;
-    paintOccupiedBtn();
-    if (view.empty) {
-      body.appendChild(h("div", { class: "empty sm task-gpu-occupied-empty" },
-        h("span", null, t("tasks.gpu.occupied_none")), " ",
-        h("button", { type: "button", class: "task-gpu-link", onclick: () => setOccupiedOnly(false) },
-          t("tasks.gpu.show_all"))));
-    }
-    const grid = h("div", { class: "task-gpu-grid" });
-    for (const { server } of view.shown) {
-      const system = server.system || {};
-      const cpu = system.cpu_percent ?? system.cpu_load_pct;
-      const memTotal = system.memory_total_mb;
-      const memUsed = system.memory_used_mb;
-      const memPct = memTotal ? Math.min(100, memUsed / memTotal * 100) : null;
-      const serverJobs = active.filter((job) => job.server === server.server);
-      // The shared machine record and the viewer's own entry first; the
-      // server list's address only reaches admins (T-0018).
-      const conn = connections.gpuConnection(server.server)
-        || (server.host ? { host: server.host, user: server.user, port: server.port } : null);
-      const shown = conn?.host ? conn : (server.host ? server : null);
-      const card = h("div", { class: "task-gpu-server" },
-        h("div", { class: "task-gpu-server-head" },
-          h("div", null,
-            h("b", null, server.server),
-            shown ? h("div", { class: "physics-hint" },
-              `${shown.user ? shown.user + "@" : ""}${shown.host}:${shown.port || 22}`) : null),
-          !conn ? null : h("div", { class: "row tight" },
-            // Through an ~/.ssh/config entry so the person's key is used
-            // (resource-open.js openServer); a browser copies the command.
-            h("button", {
-              type: "button", class: "task-gpu-link",
-              title: t("tasks.gpu.open_ssh"),
-              onclick: () => openServer("ssh", conn, { name: server.server }),
-            }, icon("command", "sm"), t("tasks.gpu.terminal")),
-            h("button", {
-              type: "button", class: "task-gpu-link",
-              title: t("tasks.gpu.open_vscode"),
-              onclick: () => openServer("editor", conn, { name: server.server }),
-            }, icon("external", "sm"), "VS Code"))),
-        h("div", { class: "task-gpu-meter", style: { display: "flex", alignItems: "center", gap: "7px", margin: "5px 0" } },
-          h("span", { style: { color: "var(--sub)", fontSize: "9px", fontWeight: "600", width: "26px" } }, "CPU"),
-          h("div", { style: { position: "relative", flex: "1", minWidth: "0", height: "8px", borderRadius: "4px", background: trackBg, overflow: "hidden" } },
-            h("i", { style: { position: "absolute", left: "0", top: "0", height: "100%", borderRadius: "4px", background: barColor(cpu == null ? 0 : cpu), width: `${cpu == null ? 0 : cpu}%` } })),
-          h("b", { style: { fontSize: "9px", minWidth: "32px", textAlign: "right" } }, cpu == null ? "—" : `${Math.round(cpu)}%`)),
-        h("div", { class: "task-gpu-meter", style: { display: "flex", alignItems: "center", gap: "7px", margin: "5px 0" } },
-          h("span", { style: { color: "var(--sub)", fontSize: "9px", fontWeight: "600", width: "26px" } }, "RAM"), // i18n-ignore: unit abbreviation
-          h("div", { style: { position: "relative", flex: "1", minWidth: "0", height: "8px", borderRadius: "4px", background: trackBg, overflow: "hidden" } },
-            h("i", { style: { position: "absolute", left: "0", top: "0", height: "100%", borderRadius: "4px", background: barColor(memPct == null ? 0 : memPct), width: `${memPct == null ? 0 : memPct}%` } })),
-          h("b", { style: { fontSize: "9px", whiteSpace: "nowrap", textAlign: "right" } }, memTotal ? `${(memUsed / 1024).toFixed(1)} / ${(memTotal / 1024).toFixed(1)}G` : "—")),
-        h("div", { class: "task-gpu-chips", style: { display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "6px", marginTop: "8px" } },
-          ...(server.gpus || []).map((gpu) => {
-            const used = gpu.memory_used_mb || 0;
-            const total = gpu.memory_total_mb || 0;
-            const own = gpuOwnership(gpu, system.processes || [], serverJobs,
-              { processUtilAvailable: Boolean(system.process_util_available) });
-            const memPct = own.totalMemPct;
-            const util = own.totalUtilPct;
-            const ownedMemPct = own.memPct;
-            const ownedGpuPct = own.utilPct;
-            const live = own.jobs.map((job) => taskFor(job)?.title || job?.task || job?.job).filter(Boolean);
-            const ownNote = live.length ? [
-              t("tasks.gpu.own_mem", { gb: Math.round(own.memMb / 1024 * 10) / 10 }),
-              t(own.utilEstimated ? "tasks.gpu.own_util_estimated" : "tasks.gpu.own_util_measured",
-                { pct: Math.round(own.utilPct) }),
-              own.unknownMemory ? t("tasks.gpu.own_unknown_mem", { n: own.unknownMemory }) : "",
-            ].filter(Boolean).join(" · ") : "";
-            const metric = (label, pct, owned, className = "") =>
-              h("div", {
-                class: `task-gpu-metric ${className}`.trim(),
-                style: { display: "grid", gridTemplateColumns: "28px 1fr", gap: "6px", alignItems: "center", marginTop: "6px" },
-              },
-                h("span", { style: { color: "var(--sub)", fontWeight: "600", fontSize: "9px" } }, label),
-                h("div", { style: { position: "relative", minWidth: "0", height: "8px", borderRadius: "4px", background: trackBg, overflow: "hidden" } },
-                  h("i", { style: { position: "absolute", left: "0", top: "0", height: "100%", borderRadius: "4px", background: barColor(pct), width: `${Math.max(0, Math.min(100, pct))}%` } }),
-                  h("i", { style: { position: "absolute", left: "0", top: "0", height: "100%", borderRadius: "4px", background: "var(--blue)", zIndex: 2, width: `${Math.max(0, Math.min(100, owned))}%` } })));
-            const memText = total ? `${(used / 1024).toFixed(1)}/${(total / 1024).toFixed(0)}G` : "—";
-            return h("div", {
-              class: `task-gpu-chip ${live.length ? "active" : ""}`.trim(),
-              title: live.length
-                ? t("tasks.gpu.in_use", { tasks: live.join(", "), note: ownNote })
-                : t("tasks.gpu.free", { name: gpu.name || "GPU", mb: Math.round(gpu.free_memory_mb || 0) }),
-            },
-              h("div", { class: "task-gpu-chip-head", style: { display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: "6px", marginBottom: "2px" } },
-                h("b", { style: { fontSize: "10px", whiteSpace: "nowrap" } }, `GPU ${gpu.index}`),
-                h("span", { style: { color: "var(--sub)", fontSize: "8.5px", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" } },
-                  `${Math.round(util)}% · ${memText}`)),
-              metric(own.utilEstimated ? "UTIL~" : "UTIL", util, ownedGpuPct, "gpu"),
-              metric("MEM", memPct, ownedMemPct, "mem"),
-              live.length ? h("div", { class: "task-gpu-owner" }, icon("tasks", "sm"), live[0]) : null);
-          })));
-      grid.appendChild(card);
-    }
-    if (view.shown.length) body.appendChild(grid);
-    if (data.queue_enabled) {
-      const activeAll = [...active, ...queued];
-      body.appendChild(h("div", { class: "task-gpu-queue-head" },
-        h("h4", null, t("tasks.gpu.queue")),
-        h("span", { class: "pill" }, t("tasks.gpu.queue_counts", { running: active.length, queued: queued.length }))));
-      if (!activeAll.length) {
-        body.appendChild(h("div", { class: "empty sm" }, t("tasks.gpu.no_jobs")));
-      } else {
-        const list = h("div", { class: "stack" });
-        for (const job of activeAll) {
-          const task = taskFor(job);
-          const done = task && ["done", "abandoned", "archived"].includes(task.status);
-          list.appendChild(h("div", { class: "task-gpu-job" },
-            h("div", null,
-              h("b", null, task?.title || job.task || job.job),
-              h("div", { class: "physics-hint" },
-                `${job.server || t("tasks.gpu.job_queued")}${job.gpu_indices?.length ? ` · GPU ${job.gpu_indices.join(",")}` : ""}`
-                + ` · ${job.owner || t("tasks.gpu.job_agent")}${job.pid ? ` · pid ${job.pid}` : ""}`)), // i18n-ignore: pid
-            h("div", { class: "row tight" },
-              h("span", { class: `pill ${job.status === "running" ? "ok" : "warn"}` }, gpuJobStatus(job.status)),
-              done ? h("span", { class: "pill warn" }, t("tasks.gpu.task_done")) : null,
-              ctx.S.session?.authenticated && ["queued", "starting", "running"].includes(job.status) // i18n-ignore: API values
-                ? h("button", {
-                  class: "ghost-btn sm danger", type: "button",
-                  onclick: async () => {
-                    try { await api.gpuCancel(job.id); await refresh(true); }
-                    catch (err) { ctx.toast?.(err.message, "err"); }
-                  },
-                }, icon("ban", "sm"), t("action.cancel")) : null)));
-        }
-        body.appendChild(list);
-      }
-    }
-  }
-  if (!gpuTimer) gpuTimer = setInterval(() => refresh(false), 15000);
-  setTimeout(() => refresh(false, true), 0);
-  return panel;
-}
-
-function gpuJobStatus(status) {
-  const key = `tasks.gpu.status.${status}`;
-  const label = t(key);
-  return label === key ? status : label;
 }
 
 // ------------------------------------------------------------- agent sessions
@@ -592,7 +348,7 @@ function revealSession(ctx, id) {
   ctx.refresh?.();
 }
 
-export async function openLaunchSession(ctx, prefill = {}) {
+export async function openLaunchSession(ctx, prefill = {}, history = null) {
   if (ctx.S.project?.demo || ctx.S.project?.id === "ark-demo") {
     openModal({
       title: t("tasks.demo_disabled_title"),
@@ -608,13 +364,15 @@ export async function openLaunchSession(ctx, prefill = {}) {
   let user = "";
   let promptsData = null;
   let launchState = null;
+  let workersList = [];
   try {
-    const [presetData, worktreeResult, effectiveData, who, library] = await Promise.all([
+    const [presetData, worktreeResult, effectiveData, who, library, workersResult] = await Promise.all([
       api.sessionPresets(),
       api.worktrees().catch(() => ({ available: false, worktrees: [] })),
       api.effectiveSettings().catch(() => null),
       launchUser(),
       api.prompts().catch(() => null),
+      api.workers().catch(() => ({ workers: [] })),
     ]);
     promptsData = library;
     presets = presetData.presets || [];
@@ -622,11 +380,13 @@ export async function openLaunchSession(ctx, prefill = {}) {
     worktreeData = worktreeResult;
     effective = effectiveData;
     user = who;
+    workersList = Array.isArray(workersResult?.workers) ? workersResult.workers : [];
   } catch (err) {
     ctx.toast(err.message, "err");
     return;
   }
-  let catalog = launchCatalog(presets);
+  const catalogFor = (rows) => launchCatalog(history ? rows.filter((row) => row.id !== "shell") : rows);
+  let catalog = catalogFor(presets);
   if (!catalog.providers.length) {
     openModal({
       title: t("tasks.launch_title"),
@@ -647,8 +407,9 @@ export async function openLaunchSession(ctx, prefill = {}) {
   const units = ctx.S.units || [];
   const tasks = taskOptions(units);
   const { prompt: draftPrompt, extra: draftExtra } = splitPrefillPrompt(prefill.prompt || "");
+  const sourceAvailable = !history || catalog.providers.some((provider) => provider.id === prefill.platform);
   const choice = initialChoice({
-    providers: catalog.providers, remembered, prefill, parent,
+    providers: catalog.providers, remembered, prefill: sourceAvailable ? prefill : { ...prefill, model: undefined, effort: undefined }, parent,
     modelsFor: catalog.modelsFor, effortsFor: catalog.effortsFor, worktrees: pickableWorktrees,
   });
   const field = (name, label, ...children) => h("div", { class: "field", "data-launch-field": name },
@@ -879,8 +640,9 @@ export async function openLaunchSession(ctx, prefill = {}) {
     try {
       // Re-probed for the session composers too (session-presets.js).
       presets = (await loadSessionPresets(ctx.S, { refresh: true }))?.presets || presets;
-      catalog = launchCatalog(presets);
-      if (!catalog.providers.length) throw new Error(t("tasks.launch_no_platforms"));
+      const refreshed = catalogFor(presets);
+      if (!refreshed.providers.length) throw new Error(t("tasks.launch_no_platforms"));
+      catalog = refreshed;
       const model = chosenModel();
       const effort = effortSelect.value;
       fillProviders(platformSelect.value);
@@ -900,7 +662,7 @@ export async function openLaunchSession(ctx, prefill = {}) {
 
   fillProviders(choice.platform);
   syncPlatform();
-  fillAccounts(prefill.model_account || "");
+  fillAccounts(sourceAvailable ? prefill.model_account || "" : "");
   fillModels(choice.model, choice.custom);
   fillEfforts(choice.effort);
   fillAccess(choice.access);
@@ -920,15 +682,257 @@ export async function openLaunchSession(ctx, prefill = {}) {
     : switchedOff.length ? t(offByProject ? "tasks.launcher.disabled_project" : "tasks.launcher.disabled_providers",
       { names: switchedOff.map((preset) => platformLabel(preset)).join(t("tasks.launcher.list_sep")) }) : "";
   const setupTarget = !personalNeeded && offByProject ? "projectAgents" : "personalAgents";
+  const worktreeField = field("worktree", t("tasks.launcher.worktree"), worktreeSelect, worktreeNote);
+  const cwdField = field("cwd", t("tasks.launch_cwd"), cwdInput, cwdHint);
   const advancedOpen = Boolean(draftExtra || prefill.cwd || prefill.title);
   const advanced = h("details", { class: "launch-advanced full", "data-launch-advanced": "", open: advancedOpen || undefined },
     h("summary", null, t("tasks.launcher.advanced")),
     h("div", { class: "launch-form launch-advanced-body" },
       field("title", t("tasks.launch_title_label"), titleInput, hint(t("tasks.launcher.title_hint"))),
-      field("worktree", t("tasks.launcher.worktree"), worktreeSelect, worktreeNote),
-      field("cwd", t("tasks.launch_cwd"), cwdInput, cwdHint),
+      worktreeField,
+      cwdField,
       agentField,
       extraField));
+
+  // ---- Special session type selector: Standard Server Session vs Remote Computer Session (T-0247)
+  let sessionType = (prefill.session_type === "remote_worker" || prefill.worker_id) ? "remote_worker" : "standard";
+  const desktopWorker = typeof window !== "undefined" ? window.__ARK_DESKTOP__?.worker || null : null;
+  let localBridgeInfo = null;
+  let launchManualTok = "";
+  const serverOrigin = typeof window !== "undefined" && window.location?.origin ? window.location.origin : "https://ark.example.com";
+  const workerCmdPre = h("pre", { class: "launch-worker-cmd" });
+  const syncCmdPre = () => {
+    const tokArg = launchManualTok ? `"${launchManualTok}"` : '"$ARK_TOKEN"';
+    workerCmdPre.textContent = `ark-server worker --server ${serverOrigin} --dir . --token ${tokArg} --name MyLaptop`; // i18n-ignore: CLI command template
+  };
+  syncCmdPre();
+  const workerSelect = h("select", { class: "select", "aria-label": t("tasks.launcher.worker_select") });
+  const workerRefreshBtn = h("button", { class: "ghost-btn sm", type: "button" }, icon("refresh", "sm"), t("action.refresh"));
+  const workerStatusHint = hint();
+  const workerLocalHost = h("div", { class: "launch-worker-local" });
+  const workerCmdMint = h("button", {
+    class: "ghost-btn sm", type: "button",
+    onclick: async () => {
+      try {
+        const res = await api.workerToken({ name: "cli" });
+        launchManualTok = res?.token || "";
+        syncCmdPre();
+        ctx.toast(t("session.sidebar.worker_token_ready"), "ok");
+      } catch (err) {
+        ctx.toast(err.message, "err");
+      }
+    },
+  }, t("session.sidebar.worker_mint_cmd"));
+  const workerCmdCopy = h("button", {
+    class: "ghost-btn sm", type: "button",
+    onclick: async () => {
+      const ok = await copyText(workerCmdPre.textContent || "");
+      ctx.toast(ok ? t("action.copied") : t("action.copy"), ok ? "ok" : "err");
+    },
+  }, icon("copy", "sm"), t("action.copy"));
+  const workerSetupBox = h("details", { class: "launch-worker-setup ssb-worker-manual" },
+    h("summary", { class: "ssb-worker-manual-sum muted" }, t("session.sidebar.worker_manual_toggle")),
+    h("div", { class: "launch-worker-setup-head" },
+      h("span", { class: "muted" }, t("tasks.launcher.worker_cmd_hint")),
+      h("div", { class: "row tight" }, workerCmdMint, workerCmdCopy)),
+    workerCmdPre);
+  const workerPanel = h("div", { class: "field full launch-worker-panel", "data-launch-field": "remote_worker" },
+    h("label", null, t("tasks.launcher.worker_select")),
+    h("div", { class: "launch-worker-row" }, workerSelect, workerRefreshBtn),
+    workerStatusHint,
+    workerLocalHost,
+    workerSetupBox);
+
+  const onlineWorkers = () => workersList.filter((w) => w && w.online);
+  const stdTypeBtn = h("button", { class: "launch-type-btn", type: "button", dataset: { sessionType: "standard" } },
+    icon("spark", "sm"), h("span", null, t("tasks.launcher.type_standard")));
+  const workerOnlineCount = h("span", { class: "launch-type-pill" });
+  const remoteTypeBtn = h("button", { class: "launch-type-btn", type: "button", dataset: { sessionType: "remote_worker" } },
+    icon("link", "sm"), h("span", null, t("tasks.launcher.type_remote_worker")), workerOnlineCount);
+  const typeSwitcher = h("div", { class: "field full launch-type-field", "data-launch-field": "session_type" },
+    h("label", null, t("tasks.launcher.session_type")),
+    h("div", { class: "launch-type-bar", role: "group", "aria-label": t("tasks.launcher.session_type") }, stdTypeBtn, remoteTypeBtn));
+
+  async function launchStartLocalDevice({ allowAccess = null, dir = null } = {}) {
+    if (!desktopWorker?.start) {
+      ctx.toast(t("session.sidebar.worker_desktop_needed"), "err");
+      return;
+    }
+    workerSelect.disabled = true;
+    try {
+      const cur = localBridgeInfo || (await desktopWorker.status().catch(() => null)) || {};
+      const nextAllow = allowAccess != null ? Boolean(allowAccess) : Boolean(cur.allowAccess);
+      const nextDir = dir != null ? dir : (cur.dir || cur.defaultDir || "");
+      const name = cur.name || cur.hostname || "";
+      const workerId = cur.workerId || "";
+      const tokRes = await api.workerToken({ name, worker_id: workerId, persistent: nextAllow });
+      localBridgeInfo = await desktopWorker.start({
+        dir: nextDir,
+        token: tokRes?.token || "",
+        name: tokRes?.name || name,
+        workerId: tokRes?.worker_id || workerId,
+        allowAccess: nextAllow,
+      });
+      const expectedId = localBridgeInfo?.workerId || workerId;
+      for (let i = 0; i < 14; i += 1) {
+        await new Promise((r) => setTimeout(r, 300));
+        const res = await api.workers().catch(() => null);
+        if (res && Array.isArray(res.workers)) {
+          workersList = res.workers;
+          if (workersList.some((w) => w && w.online && w.id === expectedId)) break;
+        }
+      }
+      fillWorkers(expectedId);
+      renderLocalDeviceCard();
+      ctx.toast(nextAllow ? t("session.sidebar.worker_allow_on_toast") : t("session.sidebar.worker_attached_toast"), "ok");
+    } catch (err) {
+      ctx.toast(err?.message || String(err), "err");
+    } finally {
+      workerSelect.disabled = false;
+    }
+  }
+
+  function renderLocalDeviceCard() {
+    clear(workerLocalHost);
+    if (!desktopWorker) {
+      workerLocalHost.appendChild(h("div", { class: "ssb-worker-web-hint muted" },
+        icon("info", "sm"),
+        h("span", null, t("session.sidebar.worker_desktop_tip"))));
+      return;
+    }
+    const allowOn = Boolean(localBridgeInfo?.allowAccess);
+    const localRunning = Boolean(localBridgeInfo?.running || onlineWorkers().some((w) => w.id === localBridgeInfo?.workerId));
+    workerLocalHost.appendChild(h("div", { class: "ssb-worker-local-card" },
+      h("label", { class: "ssb-worker-toggle" },
+        h("input", {
+          type: "checkbox",
+          checked: allowOn,
+          onchange: async (e) => {
+            if (e.target.checked) {
+              await launchStartLocalDevice({ allowAccess: true });
+            } else {
+              try {
+                localBridgeInfo = await desktopWorker.stop();
+                const res = await api.workers().catch(() => null);
+                if (res && Array.isArray(res.workers)) workersList = res.workers;
+                fillWorkers("");
+                renderLocalDeviceCard();
+                ctx.toast(t("session.sidebar.worker_allow_off_toast"), "ok");
+              } catch (err) {
+                ctx.toast(err?.message || String(err), "err");
+              }
+            }
+          },
+        }),
+        h("span", { class: "ssb-worker-toggle-text" },
+          h("b", null, t("session.sidebar.worker_allow_label")),
+          h("small", { class: "muted" }, t("session.sidebar.worker_allow_hint")))),
+      h("div", { class: "ssb-worker-dir-row" },
+        h("span", { class: `ssb-worker-state ${localRunning ? "is-on" : ""}`.trim() },
+          h("i"),
+          localRunning ? t("session.sidebar.worker_state_running") : t("session.sidebar.worker_state_stopped")),
+        h("span", { class: "ssb-worker-dir-path muted", title: localBridgeInfo?.dir || "" }, localBridgeInfo?.dir || localBridgeInfo?.defaultDir || "."),
+        h("button", {
+          class: "link", type: "button",
+          onclick: async () => {
+            const picked = await desktopWorker.pickDir(localBridgeInfo?.dir || localBridgeInfo?.defaultDir || "");
+            if (!picked) return;
+            if (localRunning || allowOn) await launchStartLocalDevice({ dir: picked, allowAccess: allowOn });
+            else { localBridgeInfo = { ...(localBridgeInfo || {}), dir: picked }; renderLocalDeviceCard(); }
+          },
+        }, t("session.sidebar.worker_pick_dir")))));
+  }
+
+  function fillWorkers(keepId = workerSelect.value || prefill.worker_id || "") {
+    const online = onlineWorkers();
+    const localId = localBridgeInfo?.workerId || "";
+    const localOnline = localId ? online.some((w) => w.id === localId) : false;
+    workerOnlineCount.textContent = online.length
+      ? t("tasks.launcher.worker_online_n", { n: online.length })
+      : t("tasks.launcher.worker_none_short");
+    workerOnlineCount.classList.toggle("is-online", online.length > 0);
+    const opts = [];
+    if (desktopWorker && !localOnline) {
+      opts.push(h("option", { value: "__this_device__" },
+        t("session.sidebar.worker_this_device_opt", { name: localBridgeInfo?.name || localBridgeInfo?.hostname || t("session.sidebar.worker_this_device") })));
+    }
+    if (!workersList.length && !opts.length) {
+      workerSelect.replaceChildren(h("option", { value: "" }, t("tasks.launcher.worker_empty_opt")));
+      workerSelect.value = "";
+      workerStatusHint.textContent = t("tasks.launcher.worker_empty_hint");
+      return;
+    }
+    for (const w of workersList) {
+      const here = Boolean(localId && w.id === localId);
+      const st = here
+        ? `${t("session.sidebar.worker_this_device")} · ${t(w.online ? "tasks.launcher.worker_state_online" : "tasks.launcher.worker_state_offline")}`
+        : t(w.online ? "tasks.launcher.worker_state_online" : "tasks.launcher.worker_state_offline");
+      const label = `${w.name || w.id} · ${w.os || "?"}/${w.arch || "?"}${w.root_name ? ` · ${w.root_name}` : ""} · ${st}`;
+      opts.push(h("option", { value: w.id, disabled: !w.online }, label));
+    }
+    workerSelect.replaceChildren(...opts);
+    const target = online.find((w) => w.id === keepId) || online[0] || null;
+    workerSelect.value = target ? target.id : (opts[0]?.value || "");
+    if (target) {
+      workerStatusHint.textContent = t("tasks.launcher.worker_selected_hint", {
+        files: target.synced_files ?? 0,
+        exec: target.allow_exec ? t("tasks.launcher.worker_exec_on") : t("tasks.launcher.worker_exec_off"),
+      });
+    } else if (desktopWorker) {
+      workerStatusHint.textContent = t("session.sidebar.worker_pick_this_hint");
+    } else {
+      workerStatusHint.textContent = t("tasks.launcher.worker_all_offline");
+    }
+  }
+
+  function syncSessionType() {
+    const isRemote = sessionType === "remote_worker";
+    stdTypeBtn.classList.toggle("is-active", !isRemote);
+    remoteTypeBtn.classList.toggle("is-active", isRemote);
+    stdTypeBtn.setAttribute("aria-pressed", String(!isRemote));
+    remoteTypeBtn.setAttribute("aria-pressed", String(isRemote));
+    workerPanel.classList.toggle("hidden", !isRemote);
+    worktreeField.classList.toggle("hidden", isRemote);
+    cwdField.classList.toggle("hidden", isRemote);
+  }
+
+  stdTypeBtn.addEventListener("click", () => { sessionType = "standard"; syncSessionType(); });
+  remoteTypeBtn.addEventListener("click", () => { sessionType = "remote_worker"; syncSessionType(); });
+  workerSelect.addEventListener("change", () => {
+    if (workerSelect.value === "__this_device__") {
+      launchStartLocalDevice();
+      return;
+    }
+    fillWorkers(workerSelect.value);
+  });
+  workerRefreshBtn.addEventListener("click", async () => {
+    workerRefreshBtn.disabled = true;
+    try {
+      const [res, bInfo] = await Promise.all([
+        api.workers(),
+        desktopWorker?.status ? desktopWorker.status().catch(() => null) : Promise.resolve(null),
+      ]);
+      workersList = Array.isArray(res?.workers) ? res.workers : [];
+      if (bInfo) localBridgeInfo = bInfo;
+      fillWorkers(workerSelect.value);
+      renderLocalDeviceCard();
+    } catch (err) {
+      ctx.toast(err.message, "err");
+    } finally {
+      workerRefreshBtn.disabled = false;
+    }
+  });
+  if (desktopWorker?.status) {
+    desktopWorker.status().then((info) => {
+      localBridgeInfo = info;
+      fillWorkers(workerSelect.value || prefill.worker_id || "");
+      renderLocalDeviceCard();
+    }).catch(() => renderLocalDeviceCard());
+  } else {
+    renderLocalDeviceCard();
+  }
+  fillWorkers(prefill.worker_id || "");
+  syncSessionType();
 
   const block = launchBlockFor(ctx, launchState);
   const body = h("div", { class: "launch-form" },
@@ -940,9 +944,12 @@ export async function openLaunchSession(ctx, prefill = {}) {
         h("button", { class: "link", type: "button", onclick: () => openPersonalAgents(ctx, setupTarget) },
           t(setupTarget === "projectAgents" ? "tasks.launcher.project_open" : "tasks.launcher.personal_open")))
       : null,
+    history?.details,
     prefill.notice ? h("div", { class: "full launch-inline-notice" }, icon("info", "sm"), h("span", null, prefill.notice)) : null,
     parent ? h("div", { class: "full launch-inline-notice" }, icon("plus", "sm"),
       h("span", null, t("tasks.launcher.subagent_of", { parent: parent.title || parent.id }))) : null,
+    typeSwitcher,
+    workerPanel,
     field("platform", t("tasks.launch_platform"), platformSelect,
       h("div", { class: "session-hint launch-platform-hint" }, platformHint, providerRefresh)),
     accountField,
@@ -963,7 +970,7 @@ export async function openLaunchSession(ctx, prefill = {}) {
   // session for it (routes_sessionlaunch.go), even if a click repeats.
   const clientRequestId = newRequestId();
   const launchAction = {
-    label: t("tasks.launch_start"),
+    label: t(history ? "ctx.start_seeded" : "tasks.launch_start"),
     primary: true,
     disabled: Boolean(block),
     onClick: async () => {
@@ -991,13 +998,23 @@ export async function openLaunchSession(ctx, prefill = {}) {
       const startEntry = startEntries.find((e) => e.id === startOption.id) || null;
       const start = startRequest(startOption, startEntry
         ? sessionStartText(startEntry, ctx.S.project, { lang: promptLanguage, unit: task, user }) : "");
-      const worktree = worktreeSelect.value;
+      const isRemoteWorker = sessionType === "remote_worker";
+      if (isRemoteWorker && workerSelect.value === "__this_device__") {
+        await launchStartLocalDevice();
+      }
+      const workerId = isRemoteWorker && workerSelect.value !== "__this_device__" ? workerSelect.value : "";
+      if (isRemoteWorker && !workerId) {
+        ctx.toast(t("tasks.launcher.worker_required"), "err");
+        return false;
+      }
+      const worktree = isRemoteWorker ? "" : worktreeSelect.value;
       const effort = effortField.classList.contains("hidden") ? "" : effortSelect.value;
       const access = chosenAccess();
       const agent = agentField.classList.contains("hidden") ? "" : agentSelect.value;
       const account = accountField.classList.contains("hidden") ? "" : (accountSelect.value || ACCOUNT_SERVER);
       try {
-        const data = await api.createSession({
+        const create = history?.submit || api.createSession;
+        const data = await create({
           platform,
           title: titleInput.value.trim() || autoTitle({ task: chosenTaskUnit(), prompt }) || (startOption.id === prefill.start ? startOption.title : ""),
           model,
@@ -1006,8 +1023,10 @@ export async function openLaunchSession(ctx, prefill = {}) {
           agent,
           model_account: account,
           task,
-          cwd: worktree ? "" : cwdInput.value.trim(),
+          cwd: (worktree || isRemoteWorker) ? "" : cwdInput.value.trim(),
           worktree,
+          worker_id: workerId,
+          session_type: sessionType,
           prompt: firstMessage(prompt, extraField.classList.contains("hidden") ? "" : extraArea.value),
           parent_id: parent?.id || "",
           start,
@@ -1015,7 +1034,11 @@ export async function openLaunchSession(ctx, prefill = {}) {
         });
         saveLaunchDefaults(store, user, projectId, { platform, model, effort, access, worktree, agent, account, start: startOption.id });
         rememberSessionChoice({ platform, model });
-        ctx.toast(t("tasks.launch_started"), "ok");
+        ctx.toast(t(history ? "ctx.seeded" : "tasks.launch_started"), "ok");
+        if (history) {
+          history.opened(data.session.id);
+          return true;
+        }
         if (prefill.reveal === "sidebar") {
           revealSession(ctx, data.session.id);
           return true;
@@ -1032,10 +1055,11 @@ export async function openLaunchSession(ctx, prefill = {}) {
     },
   };
   openModal({
-    title: t("tasks.launch_title"),
+    title: history?.title || t("tasks.launch_title"),
     body,
-    wide: true,
+    wide: true, raised: Boolean(history),
     actions: [
+      ...(history ? [{ label: t("ctx.copy_context"), ghost: true, close: false, onClick: history.copy }, { spacer: true }] : []),
       { label: t("action.cancel"), ghost: true },
       launchAction,
     ],

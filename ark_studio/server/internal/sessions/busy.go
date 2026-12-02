@@ -35,7 +35,7 @@ func (b Busy) public() *pyjson.Object {
 }
 
 // watcherRe matches the ARK update watcher by its command or description.
-var watcherRe = regexp.MustCompile(`(?i)ark[-_ ]?watch|/api/agent/v1/updates|agentwatch|ark_wake`)
+var watcherRe = regexp.MustCompile(`(?i)ark[-_ ]?watch|ark[-_ ]?server(?:\.exe)?\s+agent\s+watch|/api/agent/v1/updates|agentwatch|ark_wake`)
 
 // IsWatcher reports whether a background command is the ARK watcher.
 func IsWatcher(texts ...string) bool {
@@ -65,9 +65,41 @@ func busyFromItems(items []*pyjson.Object) Busy {
 		if it.Value("type") != "tool" || it.Value("status") == "error" {
 			continue
 		}
-		if killTools[pytext.Lower(strOr(it.Value("name")))] {
-			if in, _ := it.Value("input").(*pyjson.Object); in != nil {
-				if id := firstString(in, "shell_id", "bash_id", "task_id", "agent_id", "id"); id != "" {
+		name := pytext.Lower(strOr(it.Value("name")))
+		in, _ := it.Value("input").(*pyjson.Object)
+		if in == nil {
+			continue
+		}
+		switch {
+		case killTools[name]:
+			if id := firstString(in, "shell_id", "bash_id", "task_id", "agent_id", "id"); id != "" {
+				killed[id] = true
+			}
+		case name == "manage_task":
+			if pytext.Lower(firstString(in, "Action", "action")) == "kill" {
+				if id := firstString(in, "TaskId", "task_id", "taskId", "id"); id != "" {
+					killed[id] = true
+				}
+			}
+		case name == "manage_subagents":
+			if pytext.Lower(firstString(in, "Action", "action")) == "kill" {
+				for _, key := range []string{"ConversationIds", "conversation_ids", "conversationIds"} {
+					switch list := in.Value(key).(type) {
+					case []any:
+						for _, raw := range list {
+							if id := pytext.Strip(strOr(raw)); id != "" {
+								killed[id] = true
+							}
+						}
+					case []string:
+						for _, raw := range list {
+							if id := pytext.Strip(raw); id != "" {
+								killed[id] = true
+							}
+						}
+					}
+				}
+				if id := firstString(in, "ConversationId", "conversation_id", "conversationId", "id"); id != "" {
 					killed[id] = true
 				}
 			}
@@ -80,17 +112,18 @@ func busyFromItems(items []*pyjson.Object) Busy {
 			continue
 		}
 		name := pytext.Lower(strOr(it.Value("name")))
-		agent := pytext.Lower(strOr(task.Value("type"))) == "agent" || activityAgentTools[name]
+		agent := pytext.Lower(strOr(task.Value("type"))) == "agent" || activityAgentTools[name] || name == "invoke_subagent"
 		if agent {
 			b.Subagents++
 			continue
 		}
 		in, _ := it.Value("input").(*pyjson.Object)
-		var command, desc string
+		var command, desc, cmdLine, summary string
 		if in != nil {
 			command, desc = strOr(in.Value("command")), strOr(in.Value("description"))
+			cmdLine, summary = strOr(in.Value("CommandLine")), strOr(in.Value("toolSummary"))
 		}
-		if IsWatcher(command, desc, strOr(task.Value("description"))) {
+		if IsWatcher(command, desc, cmdLine, summary, strOr(task.Value("description"))) {
 			continue
 		}
 		b.Background++
@@ -274,18 +307,20 @@ func (m *Manager) RestingBackgroundDone(s *Session, grace time.Duration) []Backg
 		if it := tasks[id]; it != nil {
 			task, _ := it.Value("task").(*pyjson.Object)
 			in, _ := it.Value("input").(*pyjson.Object)
-			var command, desc string
+			var command, desc, cmdLine, summary string
 			if in != nil {
 				command, desc = strOr(in.Value("command")), strOr(in.Value("description"))
+				cmdLine, summary = strOr(in.Value("CommandLine")), strOr(in.Value("toolSummary"))
 			}
-			if IsWatcher(command, desc, strOr(task.Value("description"))) {
+			if IsWatcher(command, desc, cmdLine, summary, strOr(task.Value("description"))) {
 				watchers = append(watchers, id)
 				continue
 			}
-			if pytext.Lower(strOr(task.Value("type"))) == "agent" || activityAgentTools[pytext.Lower(strOr(it.Value("name")))] {
+			toolName := pytext.Lower(strOr(it.Value("name")))
+			if pytext.Lower(strOr(task.Value("type"))) == "agent" || activityAgentTools[toolName] || toolName == "invoke_subagent" {
 				d.Kind = "sub-agent"
 			}
-			for _, name := range []string{strOr(task.Value("description")), desc, command} {
+			for _, name := range []string{strOr(task.Value("description")), desc, summary, command, cmdLine} {
 				if name != "" {
 					d.Name = truncate(strings.TrimSpace(name), 80)
 					break

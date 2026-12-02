@@ -70,7 +70,7 @@ export function renderMembersPanel(ctx) {
       onfocus: (e) => e.target.select() });
     createdHost.append(h("div", { class: "settings-note", style: { display: "block" } },
       h("div", { style: { fontWeight: "600", marginBottom: "4px" } }, t("invite.created_title")),
-      h("div", { class: "muted", style: { fontSize: "12px", marginBottom: "8px" } }, t("invite.created_hint")),
+      h("div", { class: "muted", style: { fontSize: "var(--fs-sm)", marginBottom: "8px" } }, t("invite.created_hint")),
       h("div", { class: "row tight", style: { flexWrap: "nowrap" } }, input,
         h("button", {
           class: "primary-btn", type: "button", "data-invite-copy": "",
@@ -95,7 +95,7 @@ export function renderMembersPanel(ctx) {
         style: { alignItems: "center", gap: "8px", padding: "6px 0", borderTop: "1px solid var(--line-soft)" },
       },
         h("div", { style: { minWidth: "0", flex: "1" } },
-          h("div", { style: { fontWeight: "600", fontSize: "12px" } },
+          h("div", { style: { fontWeight: "600", fontSize: "var(--fs-sm)" } },
             invite.label || t("invite.hint_label", { hint: invite.hint || "" })),
           h("div", { class: "physics-hint" }, inviteSummary(invite))),
         pill(t(`invite.state.${invite.state}`), usable ? "ok" : "warn"),
@@ -284,7 +284,7 @@ export function renderMembersPanel(ctx) {
 /** Organization admin: the invite sign-up switch (owners change it). */
 export function renderInviteSignupSetting(ctx) {
   const box = h("input", { type: "checkbox", "data-invite-signup-org": "" });
-  const note = h("span", { class: "muted", style: { fontSize: "11px" } });
+  const note = h("span", { class: "muted", style: { fontSize: "var(--fs-xs)" } });
   const section = h("section", { class: "panel settings-panel" },
     h("div", { class: "panel-head" }, h("h3", null, t("admin.invite_signup"))),
     h("p", { class: "settings-lead" }, t("admin.invite_signup_hint")),
@@ -329,9 +329,9 @@ export async function openJoinDialog(token, { onJoined, onDone } = {}) {
     actions.push({ label: t("action.close"), primary: true, onClick: () => onDone?.() });
   } else {
     body.append(...[
-      h("p", { style: { fontSize: "14px", margin: "0" } }, t("join.invited", { name: model.inviter, project: model.project })),
+      h("p", { style: { fontSize: "var(--fs-body)", margin: "0" } }, t("join.invited", { name: model.inviter, project: model.project })),
       h("div", { class: "row tight" }, pill(t("join.access", { perm: permissionLabel(model.permission) }), "ok")),
-      model.user ? h("div", { class: "muted", style: { fontSize: "12px" } }, t("join.signed_in_as", { user: model.user })) : null,
+      model.user ? h("div", { class: "muted", style: { fontSize: "var(--fs-sm)" } }, t("join.signed_in_as", { user: model.user })) : null,
       model.kind === "member" ? h("p", { class: "settings-lead" }, t("join.member")) : null].filter(Boolean));
     actions.push({ label: t("action.cancel"), ghost: true, onClick: () => onDone?.() });
     actions.push({

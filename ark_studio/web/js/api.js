@@ -81,6 +81,8 @@ export function projectApi(project) {
   return {
     // Previews load from the tab's project unless the URL names one.
     project: () => call("/api/project").then((data) => ({ ...data, needs_you: scopeMediaUrls(data?.needs_you || [], project) })),
+    bootstrap: (options = {}) => call("/api/bootstrap", options),
+    overview: (options = {}) => call("/api/project/overview", options),
     branches: () => call("/api/project/branches"),
     needsNew: () => call("/api/needs/new"),
     needsAssigned: () => call("/api/needs/assigned"),
@@ -148,9 +150,15 @@ function authHeaders(headers = {}) {
 // Append the mobile token for browser-owned resources (img/video/download) that
 // cannot attach a header.  Document that query tokens should stay on a trusted
 // tunnel because URLs can appear in proxy logs.
+// Embedded renderers can serve ARK media through their own authenticated asset loader.
+let mediaResolver = null;
+export function setRendererMediaResolver(resolve) { mediaResolver = resolve; }
+
 export function authenticatedUrl(value) {
   if (!value) return value;
   const text = String(value);
+  const local = mediaResolver?.(text);
+  if (local) return local;
   if (/^(?:data:|blob:)/i.test(text)) return text;
   let url;
   if (/^https?:/i.test(text)) {
@@ -291,20 +299,44 @@ function reportAuthErrors(error) {
 const PROJECT_LOST = new Set(["PROJECT_NOT_ACCESSIBLE", "NO_PROJECT_ACCESS"]);
 
 /** One HTTP exchange; returns { response, text, data } or throws. */
+const EXCHANGE_TIMEOUT_MS = 30_000;
 async function exchange(path, opts) {
   const started = performance.now();
+  let controller = null;
+  let timer = 0;
+  let fetchOpts = opts;
+  const method = String(opts?.method || "GET").toUpperCase();
+  if (!opts?.signal && (method === "GET" || method === "HEAD") && typeof AbortController === "function") {
+    controller = new AbortController();
+    fetchOpts = { ...opts, signal: controller.signal };
+    timer = setTimeout(() => controller.abort(), EXCHANGE_TIMEOUT_MS);
+  }
   let response;
   try {
-    response = await fetch(appUrl(path), opts);
+    response = await fetch(appUrl(path), fetchOpts);
   } catch (error) {
-    if (error.name === "AbortError") throw error;
+    if (timer) clearTimeout(timer);
+    if (error.name === "AbortError" && !controller) throw error;
     logNet({ path, method: opts.method || "GET", status: 0, ms: Math.round(performance.now() - started), served: "error" });
     connectivity.failure("offline");
     const failure = new Error(t("api.network_error"));
     failure.network = true;
     throw failure;
   }
-  const text = response.status === 304 ? "" : await response.text();
+  let text = "";
+  try {
+    text = response.status === 304 ? "" : await response.text();
+  } catch (error) {
+    if (timer) clearTimeout(timer);
+    if (error.name === "AbortError" && !controller) throw error;
+    logNet({ path, method: opts.method || "GET", status: 0, ms: Math.round(performance.now() - started), served: "error" });
+    connectivity.failure("offline");
+    const failure = new Error(t("api.network_error"));
+    failure.network = true;
+    throw failure;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
   logNet({
     path, method: opts.method || "GET", status: response.status, bytes: text.length,
     ms: Math.round(performance.now() - started), served: response.status === 304 ? "304" : "network",
@@ -996,6 +1028,8 @@ export const api = {
   // An image of the project, not of a unit (D-0062; Go only): {filename, data, caption?}.
   uploadProjectMedia: (body) => request("/api/media/project/upload", { method: "POST", body }),
   deleteMedia: (id) => request(`/api/media/${id}`, { method: "DELETE" }),
+  // An attachment and the unit it belongs to ({..., unit, unit_title}).
+  mediaInfo: (id) => request(`/api/media/${encodeURIComponent(id)}`),
   updateMedia: (id, body) => request(`/api/media/${id}`, { method: "PATCH", body }),
   openExternal: (body) => request("/api/open", { method: "POST", body }),
 
@@ -1124,6 +1158,7 @@ export const api = {
   gpuJobLogs: (id) => request(`/api/gpu/jobs/${encodeURIComponent(id)}/logs`),
 
   // Session context (docs/agents/session-context.md): internal + uploaded sessions.
+  sessionContext: (id) => request(`/api/session-contexts/${encodeURIComponent(id)}`),
   sessionContexts: (options = {}) => request("/api/session-contexts", options),
   sessionContextTranscript: (id) => request(`/api/session-contexts/${encodeURIComponent(id)}/transcript`),
   sessionContextSummary: (id) => request(`/api/session-contexts/${encodeURIComponent(id)}/context`),
@@ -1146,6 +1181,13 @@ export const api = {
   removeWorktree: (body) => request("/api/worktrees/remove", { method: "POST", body }),
   agentSession: (id, options = {}) => request(`/api/agent-sessions/${encodeURIComponent(id)}`, options),
   createSession: (body) => request("/api/agent-sessions", { method: "POST", body }),
+  workers: () => request("/api/workers", { noCache: true }),
+  workerToken: (body = {}) => request("/api/workers/token", { method: "POST", body }),
+  workerJobs: (id) => request(`/api/workers/${encodeURIComponent(id)}/jobs`, { noCache: true }),
+  workerJob: (id, jobId, offset = 0) => request(`/api/workers/${encodeURIComponent(id)}/jobs/${encodeURIComponent(jobId)}?offset=${encodeURIComponent(String(offset || 0))}`, { noCache: true }),
+  startWorkerJob: (id, body) => request(`/api/workers/${encodeURIComponent(id)}/jobs`, { method: "POST", body }),
+  killWorkerJob: (id, jobId) => request(`/api/workers/${encodeURIComponent(id)}/jobs/${encodeURIComponent(jobId)}/kill`, { method: "POST", body: {} }),
+  syncWorker: (id) => request(`/api/workers/${encodeURIComponent(id)}/sync`, { method: "POST", body: {} }),
   // What a session launched now would do first (Run dialog "Start"; Go only).
   sessionStart: (task = "") => request(`/api/agent-sessions/start${task ? `?task=${encodeURIComponent(task)}` : ""}`),
   sessionInput: (id, text, context = null) => request(`/api/agent-sessions/${encodeURIComponent(id)}/input`,

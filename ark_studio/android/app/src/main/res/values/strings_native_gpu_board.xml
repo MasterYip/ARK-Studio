@@ -1,0 +1,18 @@
+<resources>
+    <string name="gpu_show_all">Show all servers (%1$d occupied)</string>
+    <string name="gpu_occupied_only">Project-occupied servers (%1$d)</string>
+    <string name="gpu_no_occupancy">No GPU process belongs to a running project job.</string>
+    <string name="gpu_processes">GPU processes</string>
+    <string name="gpu_no_processes">No processes in this probe.</string>
+    <string name="gpu_view_log">View available job log</string>
+    <string name="gpu_all_jobs">All jobs</string>
+    <string name="gpu_waiting_jobs">Queued jobs</string>
+    <string name="gpu_active_jobs">Active jobs</string>
+    <string name="gpu_ended_jobs">Finished jobs</string>
+    <string name="board_task_actions">Actions for %1$s</string>
+    <string name="board_dispatch_session">Run with an agent</string>
+    <string name="board_actions">Task actions</string>
+    <string name="board_review_note">Review note with a link to the work</string>
+    <string name="gpu_refresh_failed">Refresh failed. Showing the last check. Tap to retry. %1$s</string>
+    <string name="gpu_no_gpus">No GPUs reported on this server.</string>
+</resources>

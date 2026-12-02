@@ -217,6 +217,114 @@ export function sessionRoots(sessions = []) {
   return sortSessions(sessions.filter((session) => !session.parent_id));
 }
 
+/** Parent session id for list folding: subagent (`parent_id`) or fork (`forked_from`). */
+export function sessionParentKey(session) {
+  return String(session?.parent_id || session?.forked_from || "").trim();
+}
+
+/**
+ * Fold subagent (`parent_id`) and fork (`forked_from`) sessions beneath their
+ * root main session so the main list stays focused on top-level conversations.
+ *
+ * Orphans whose parent is not in `allSessions` stay at top level.  When
+ * `filter === "subagents"`, matching sessions remain flat.  Returns:
+ * `{ roots, childrenByRoot, autoExpanded }`.
+ */
+export function foldChildSessions(visible = [], allSessions = visible, { query = "", filter = "all", selectedId = "" } = {}) {
+  if (filter === "subagents") {
+    return { roots: sortSessions(visible), childrenByRoot: new Map(), autoExpanded: new Set() };
+  }
+  const byId = new Map();
+  for (const session of allSessions || []) if (session?.id) byId.set(session.id, session);
+  const visibleIds = new Set((visible || []).map((s) => s?.id).filter(Boolean));
+  const text = String(query || "").trim().toLowerCase();
+
+  // Resolve the top-most ancestor that still exists in `allSessions` (cycle-safe).
+  const rootOf = (session) => {
+    let cur = session;
+    const seen = new Set([cur.id]);
+    while (cur) {
+      const parentId = sessionParentKey(cur);
+      if (!parentId || seen.has(parentId) || !byId.has(parentId)) break;
+      seen.add(parentId);
+      cur = byId.get(parentId);
+    }
+    return cur;
+  };
+
+  const rootSet = new Map();
+  const childrenByRoot = new Map();
+  const autoExpanded = new Set();
+
+  for (const session of visible || []) {
+    if (!session?.id) continue;
+    const root = rootOf(session);
+    if (!root || root.id === session.id) {
+      rootSet.set(session.id, session);
+      continue;
+    }
+    // Attach child/fork beneath its root; ensure the root appears in the list.
+    if (!rootSet.has(root.id)) rootSet.set(root.id, root);
+    if (!childrenByRoot.has(root.id)) childrenByRoot.set(root.id, []);
+    childrenByRoot.get(root.id).push({
+      session,
+      relation: session.parent_id ? "subagent" : "fork",
+    });
+    if (session.id === selectedId || text) autoExpanded.add(root.id);
+  }
+
+  // Also include any children/forks of a visible root from `allSessions` when
+  // no search/status filter narrows them out (so the dropdown shows all children).
+  if (!text && filter === "all") {
+    for (const session of allSessions || []) {
+      if (!session?.id || visibleIds.has(session.id)) continue;
+      const root = rootOf(session);
+      if (!root || root.id === session.id || !rootSet.has(root.id)) continue;
+      if (!childrenByRoot.has(root.id)) childrenByRoot.set(root.id, []);
+      if (!childrenByRoot.get(root.id).some((item) => item.session.id === session.id)) {
+        childrenByRoot.get(root.id).push({
+          session,
+          relation: session.parent_id ? "subagent" : "fork",
+        });
+        if (session.id === selectedId) autoExpanded.add(root.id);
+      }
+    }
+  }
+
+  for (const [rootId, list] of childrenByRoot) {
+    list.sort((a, b) => sortSessions([a.session, b.session])[0] === a.session ? -1 : 1);
+    childrenByRoot.set(rootId, list);
+  }
+
+  return { roots: sortSessions([...rootSet.values()]), childrenByRoot, autoExpanded };
+}
+
+/**
+ * Reports whether composer `choices` differ from `session`'s active/current
+ * configuration (used to display the "Next turn" badge and trigger next-turn
+ * switching).
+ */
+export function hasNextTurnChanges(session, choices = {}) {
+  if (!session || !choices) return false;
+  const norm = (v) => String(v ?? "").trim();
+  if (choices.platform !== undefined && norm(choices.platform) && norm(choices.platform) !== norm(session.platform)) return true;
+  if (choices.model !== undefined && norm(choices.model) !== norm(session.model)) return true;
+  if (choices.effort !== undefined && norm(choices.effort) !== norm(session.effort)) return true;
+  if (choices.access_mode !== undefined && norm(choices.access_mode) && norm(choices.access_mode) !== norm(session.access_mode || "read_only")) return true;
+  if (choices.model_account !== undefined) {
+    const curAcct = norm(session.model_account);
+    const nextAcct = norm(choices.model_account);
+    if (nextAcct === "server") {
+      if (curAcct !== "") return true;
+    } else if (nextAcct !== "" && nextAcct !== curAcct) {
+      return true;
+    } else if (nextAcct === "" && choices.account_explicit && curAcct !== "") {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function sessionTitle(session, { t = enText } = {}) {
   if (session?.title) return session.title;
   // A session started without a first message, not renamed yet.
@@ -628,7 +736,7 @@ export function threadBlocks(items = []) {
 export function blockSignature(block = {}) {
   const size = (value) => (value === null || value === undefined ? -1
     : typeof value === "string" ? value.length : JSON.stringify(value).length);
-  const parts = (item = {}) => [item.id, item.status, item.streaming ? 1 : 0,
+  const parts = (item = {}) => [item.id, item.fork_at || "", item.status, item.streaming ? 1 : 0,
     String(item.text || "").length, item.at || "", item.completed_at || "",
     size(item.output), item.output_preview ? "p" : "",
     item.message || "", item.decided_at || "",

@@ -59,7 +59,7 @@ function toolbar(ctx, S, count, imported = 0) {
       class: "pill", title: t("ideas.imported", { n: imported }),
       style: { display: "inline-flex", alignItems: "center", gap: "4px" },
     }, icon("database", "sm"), t("ideas.infohub_count", { n: imported })) : null,
-    S.graph?.context_count ? h("span", { class: "muted", style: { fontSize: "10px" } }, t("graph.context_nodes", { n: S.graph.context_count })) : null,
+    S.graph?.context_count ? h("span", { class: "muted", style: { fontSize: "var(--fs-2xs)" } }, t("graph.context_nodes", { n: S.graph.context_count })) : null,
     h("div", { class: "spacer" }),
     S.view === "list" ? sort : null,
     h("button", { class: "btn sm ghost", onclick: () => ctx.openAssistant() }, icon("check", "sm"), t("assistant.title")));

@@ -93,7 +93,7 @@ final class TunnelFlows {
         where.setTextColor(Ui.faint(a));
         box.addView(where);
 
-        AlertDialog dialog = new AlertDialog.Builder(a)
+        AlertDialog dialog = new ArkDialogs.Platform(a)
                 .setTitle(R.string.confirm_title)
                 .setView(box)
                 .setCancelable(false)
@@ -141,7 +141,7 @@ final class TunnelFlows {
     }
 
     private void failure(String message) {
-        new AlertDialog.Builder(a)
+        new ArkDialogs.Platform(a)
                 .setTitle(R.string.pair_failed)
                 .setMessage(message)
                 .setPositiveButton(android.R.string.ok, null)
@@ -206,7 +206,7 @@ final class TunnelFlows {
         note.setPadding(0, Ui.dp(a, 8), 0, Ui.dp(a, 4));
         box.addView(note);
 
-        AlertDialog dialog = new AlertDialog.Builder(a)
+        AlertDialog dialog = new ArkDialogs.Platform(a)
                 .setTitle(R.string.relink_title)
                 .setView(box)
                 .setNegativeButton(R.string.cancel, null)
@@ -296,7 +296,7 @@ final class TunnelFlows {
 
     /** Explains why nothing moved; offers the dialog again when it was opened from one. */
     private void refuse(String message, String fromUrl, String typed) {
-        AlertDialog.Builder b = new AlertDialog.Builder(a)
+        AlertDialog.Builder b = new ArkDialogs.Platform(a)
                 .setTitle(R.string.relink_failed)
                 .setMessage(message)
                 .setPositiveButton(android.R.string.ok, null);

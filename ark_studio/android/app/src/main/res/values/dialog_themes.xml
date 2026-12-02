@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="ArkPlatformAlert" parent="@android:style/Theme.Material.Light.Dialog.Alert">
+        <item name="android:colorAccent">@color/ark_accent</item>
+        <item name="android:colorControlActivated">@color/ark_accent</item>
+        <item name="android:textColorPrimary">@color/ark_text</item>
+        <item name="android:textColorSecondary">@color/ark_muted</item>
+    </style>
+    <style name="ArkCompatAlert" parent="ThemeOverlay.AppCompat.Dialog.Alert">
+        <item name="colorAccent">@color/ark_accent</item>
+        <item name="colorControlActivated">@color/ark_accent</item>
+        <item name="android:colorAccent">@color/ark_accent</item>
+        <item name="android:textColorPrimary">@color/ark_text</item>
+        <item name="android:textColorSecondary">@color/ark_muted</item>
+    </style>
+</resources>

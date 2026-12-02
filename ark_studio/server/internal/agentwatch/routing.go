@@ -17,6 +17,11 @@ package agentwatch
 //     for every agent of the account whose units it concerns.
 //   - Messages, finished GPU jobs, mentions, assignments and setup
 //     confirmations keep their own addressing.
+//   - A unit filed from the Inbox (unit.create by "inbox:<source>") is for
+//     no agent: the Inbox hands it to the one session the person chose
+//     itself (server/inbox_deliver.go), so its creation (the "new task …
+//     assigned to you" item) wakes no session.  Later edits by people
+//     route as usual.
 //
 // The feed itself still lists every update; for_you only marks the ones to
 // act on.
@@ -116,6 +121,10 @@ func (v Viewer) annotate(r store.UpdateRow, it *pyjson.Object) {
 		}
 		it.Set("for_you", forYou).Set("reason", reason).Set("audience", audience).Set("target_sessions", targets)
 	}
+	if InboxFiling(r) && kind != KindMessage {
+		set(false, "filed from the Inbox", AudienceProject, nil)
+		return
+	}
 	switch kind {
 	case KindMessage:
 		set(true, "message to you", AudienceSession, nil)
@@ -161,6 +170,11 @@ func (v Viewer) annotate(r store.UpdateRow, it *pyjson.Object) {
 		}
 	}
 	set(false, owners[0].reason(r, false), AudienceSession, targets)
+}
+
+// InboxFiling reports the creation of a unit filed from the Inbox.
+func InboxFiling(r store.UpdateRow) bool {
+	return r.Action == "unit.create" && strings.HasPrefix(strings.ToLower(r.Actor), "inbox:")
 }
 
 // reason says why the update goes to this owner: "you submitted X-0065",

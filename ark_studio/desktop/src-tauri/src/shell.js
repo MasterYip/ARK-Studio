@@ -127,6 +127,24 @@
       },
       sshKeyCandidates: function () { return invoke("ssh_key_candidates"); },
       chooseSshKey: function () { return invoke("choose_ssh_key"); },
+      // Zero-command local computer bridge (T-0247 / worker_bridge.rs):
+      // starts/stops the bundled `ark-server worker` targeting this server's
+      // origin and persists "allow agents to connect to this device" across restarts.
+      worker: Object.freeze({
+        status: function () { return invoke("worker_status"); },
+        start: function (opts) {
+          opts = opts || {};
+          return invoke("worker_start", {
+            dir: opts.dir ? String(opts.dir) : null,
+            token: opts.token ? String(opts.token) : null,
+            name: opts.name ? String(opts.name) : null,
+            workerId: opts.workerId ? String(opts.workerId) : null,
+            allowAccess: !!opts.allowAccess
+          });
+        },
+        stop: function () { return invoke("worker_stop"); },
+        pickDir: function (current) { return invoke("worker_pick_dir", { current: current ? String(current) : null }); }
+      }),
       hub: Object.freeze({
         // {role: "local" | "remote" | "bundled", version, server?}
         context: function () { return invoke("desktop_context"); },

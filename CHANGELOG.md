@@ -6,6 +6,61 @@ Notable changes to ARK Studio are recorded here. The format follows
 
 ## [Unreleased]
 
+## [2.1.14] - 2026-12-02
+
+### Added
+
+- **Remote computer sessions (`ark-server worker` / `ark-worker`)**: run
+  server-hosted AI agents directly against a folder on your local computer over
+  outbound HTTPS/WSS without installing or signing into any AI CLI locally.
+  Includes bidirectional delta file sync, non-blocking local command/job
+  execution, one-click desktop auto-attach (**Connect this computer**),
+  persistent **Allow agent access to this computer** toggle for cross-device
+  remote sessions, and `POST /api/workers/token` short-lived token minting.
+- **Home runtime monitor deck & My Board upgrades**: Home now shows three
+  equal-height live monitor cards below the hero (**Agents & Tokens**,
+  **Project GPU Queue** showing only GPUs occupied by the current project with
+  per-GPU utilization bars, and **Devices** for host online/worker status),
+  plus live-synced hero counters, compact 14-day trend bars, and a dense
+  2-column waterfall masonry layout on **My Board** with seamless LRU project
+  switching and hover prefetch.
+- **Antigravity ACP subagents, background tasks & live steering**: Antigravity
+  CLI sessions now surface subagent trees, background tasks, live ACP steering,
+  and resolved parent-log transcripts, alongside Google AI Studio / Gemini API
+  quota pools and Antigravity `base_url` configuration in Model Accounts.
+- **Approval vs Acceptance review stages**: distinct `approval` (`-> active`)
+  and `acceptance` (`-> done`) review stages across Needs You, Node details,
+  API, and agent rules.
+- **Android Native parity**: full native parity for GPU dashboard, Resources
+  graph, instant Map tab switching, graph plugins, inline LaTeX + Mermaid
+  Markdown rendering, threaded comment replies/resolve, fullscreen media/video
+  viewer with long-press action sheet and one-tap device download, in-app
+  language picker, HarmonyOS Sans typography, and separately installable
+  preview builds.
+
+### Changed
+
+- **Session composer & controls**: simplified session composer with
+  policy-default account picker, folded subagents/forks panel, mid-turn
+  next-turn model/account switching, and unified remote-computer selector
+  directly inside the session sidebar and new-session launcher.
+- **Global typography system**: unified 7+1 semantic typography token scale
+  (`--fs-2xs` .. `--fs-xl`) across Web CSS/JS, fixing Inspector and inline
+  agent-name sizing mismatches with an automated lint test gate.
+- **Session history & continuation**: support up to 200 MiB imported session
+  histories with windowed rendering, full-history continuations across provider
+  changes, and message-level session forking.
+- **Server `.deb` packaging**: build with `-Zxz` compression so `ark-server`
+  `.deb` packages install cleanly on Ubuntu 20.04 (`dpkg < 1.21`) as well as
+  Ubuntu 22.04+.
+
+### Fixed
+
+- Fixed Home dashboard counters (Needs You, Assigned, Unread Replies, `@ Agent`)
+  to match the Needs You view accurately and stay in sync live without reload.
+- Fixed Antigravity session recovery after model errors, Codex subagent status
+  updates on resumed turns, and Android light/dark theme consistency.
+
 ## [2.1.13] - 2026-12-01
 
 ### Added

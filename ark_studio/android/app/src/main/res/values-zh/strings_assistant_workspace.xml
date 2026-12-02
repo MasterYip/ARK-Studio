@@ -1,0 +1,34 @@
+<resources>
+    <string name="assistant_status">状态</string>
+    <string name="assistant_project_agent">项目智能体</string>
+    <string name="assistant_clear">清空</string>
+    <string name="assistant_clear_history">清空历史</string>
+    <string name="assistant_clear_confirm">清空你在此项目中的助手历史？其他成员的历史不受影响，项目节点也不会被删除。</string>
+    <string name="assistant_harness">Harness</string>
+    <string name="assistant_tools">工具</string>
+    <string name="assistant_try">试试</string>
+    <string name="assistant_empty_title">接下来推进什么？</string>
+    <string name="assistant_empty_hint">助手可以创建想法、任务和论点，连接它们，搜索项目，并准备派发契约。每次写入都会出现在动态和图谱中。</string>
+    <string name="assistant_suggest_1">接下来我该做什么？</string>
+    <string name="assistant_suggest_2">创建想法：学习式恢复策略 | 用固定调度做对照。</string>
+    <string name="assistant_suggest_3">搜索 scaling</string>
+    <string name="assistant_tool_create">用一句话创建节点</string>
+    <string name="assistant_tool_link">用 UID 连接两个节点</string>
+    <string name="assistant_tool_update">修改状态或字段</string>
+    <string name="assistant_tool_search">搜索图谱</string>
+    <string name="assistant_tool_other_projects">读取你的其他项目</string>
+    <string name="assistant_tool_dispatch">生成派发契约</string>
+    <string name="assistant_scope">当前项目 · 可读取你有权限的其他项目</string>
+    <string name="assistant_thinking">思考中...</string>
+    <string name="assistant_writing">正在输出...</string>
+    <string name="assistant_finished">已完成</string>
+    <string name="assistant_reasoning">思考过程</string>
+    <string name="assistant_tool_steps">%1$d 个工具步骤</string>
+    <string name="assistant_interrupted">输出中断</string>
+    <string name="assistant_ready">就绪</string>
+    <string name="assistant_offline">离线</string>
+    <string name="assistant_local_harness">本地 ARK Harness</string>
+    <string name="assistant_local_note">无需模型或 API key。本地 Harness 使用确定性的项目工具。</string>
+    <string name="assistant_settings">设置</string>
+    <string name="assistant_personal_config_required_hint">当前项目未配置助手/编码智能体，请在此填写你自己的凭据；它只属于你的账号。</string>
+</resources>

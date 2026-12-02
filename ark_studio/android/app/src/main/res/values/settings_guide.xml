@@ -1,0 +1,22 @@
+<resources>
+    <string name="guide_tour_title">Interactive guide</string>
+    <string name="guide_settings_overview_guide_hint">Restart or resume the guided tour</string>
+    <string name="guide_tour_loop_settings_hint">Five steps through the core loop: capture, plan, evidence, execute, review. Your progress follows your account.</string>
+    <string name="guide_tour_restart">Start again</string>
+    <string name="guide_tour_resume">Resume</string>
+    <string name="guide_tour_pause">Pause guide</string>
+    <string name="guide_tour_back">Previous step</string>
+    <string name="guide_tour_next">Next</string>
+    <string name="guide_tour_finish">Finish</string>
+    <string name="guide_tour_progress">Step %1$d of %2$d</string>
+    <string name="guide_tour_loop_capture_title">1 Capture: your question and your agent</string>
+    <string name="guide_tour_loop_capture_body">Write down what you are researching with Capture idea. Then copy the prompt into your coding agent (Claude Code, Codex, ...): it reads the project, does the work and records it here. The card shows when your agent is connected.</string>
+    <string name="guide_tour_loop_plan_title">2 Plan: from an idea to a plan</string>
+    <string name="guide_tour_loop_plan_body">Research holds your ideas and topics. Ask your agent to turn an idea into questions, claims and tasks; you shape and reorder them here.</string>
+    <string name="guide_tour_loop_evidence_title">3 Evidence: see the whole argument</string>
+    <string name="guide_tour_loop_evidence_body">The Map shows every node and link. Follow a claim to the evidence that supports or contradicts it; a claim without evidence is the next thing to test.</string>
+    <string name="guide_tour_loop_execute_title">4 Execute: the agent works on tasks</string>
+    <string name="guide_tour_loop_execute_body">Tasks move across the board as your agent works. Open one to read its progress. To steer the agent, leave a Comment on the task: it reads open comments before it continues.</string>
+    <string name="guide_tour_loop_review_title">5 Review and accept</string>
+    <string name="guide_tour_loop_review_body">Finished work and open decisions land in Needs you. Accept closes an item, Send back returns it with your reason, Comment asks a question without changing it. Accepting the first result closes the loop.</string>
+</resources>

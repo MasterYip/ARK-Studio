@@ -3,6 +3,7 @@ package sessions
 import (
 	"arkstudio/go/internal/sessionstart"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -128,6 +129,27 @@ func permissionContext(preset *pyjson.Object, access string) *pyjson.Object {
 
 // Start is SessionManager.start.
 func (m *Manager) Start(h *Hooks, body *pyjson.Object, baseURL, actor string) (*Session, error) {
+	return m.startWithHistory(h, body, baseURL, actor, nil, false)
+}
+
+// StartWithStoredHistory accepts the redacted stream opened by the library
+// route after checking project and record visibility. No file path from the
+// launch request is trusted.
+func (m *Manager) StartWithStoredHistory(h *Hooks, body *pyjson.Object, baseURL, actor string, stored io.Reader) (*Session, error) {
+	return m.startWithHistory(h, body, baseURL, actor, func(folder string) (string, error) {
+		return storedHandoff(folder, stored)
+	}, false)
+}
+
+// StartFromSessionHistory keeps inherited snapshots and attachments when the
+// owner starts a fresh session from the library, including archived sessions.
+func (m *Manager) StartFromSessionHistory(h *Hooks, body *pyjson.Object, baseURL, actor string, source *Session) (*Session, error) {
+	return m.startWithHistory(h, body, baseURL, actor, func(folder string) (string, error) {
+		return m.handoffContext(source, folder)
+	}, false)
+}
+
+func (m *Manager) startWithHistory(h *Hooks, body *pyjson.Object, baseURL, actor string, history func(string) (string, error), native bool) (*Session, error) {
 	overrides := AgentOverrides(h, actor)
 	preset, err := m.Preset(bodyStr(body, "platform"), overrides)
 	if err != nil {
@@ -231,7 +253,7 @@ func (m *Manager) Start(h *Hooks, body *pyjson.Object, baseURL, actor string) (*
 		if pstatus == "archived" {
 			return nil, serr("parent session is archived", 400, "")
 		}
-		if pdepth >= 3 {
+		if history == nil && pdepth >= 3 {
 			return nil, serr("subagent nesting is limited to 3 levels", 400, "")
 		}
 		if taskRef == "" {
@@ -261,7 +283,25 @@ func (m *Manager) Start(h *Hooks, body *pyjson.Object, baseURL, actor string) (*
 		return nil, err
 	}
 	var cwdDir string
-	if worktree != nil {
+	workerID := limit(pytext.Strip(bodyStr(body, "worker_id")), 80)
+	var remoteWorker *pyjson.Object
+	if workerID != "" {
+		if worktree != nil {
+			return nil, serr("cannot combine worktree and remote worker_id in the same session", 400, "")
+		}
+		if h == nil || h.ResolveWorker == nil {
+			return nil, serr("remote worker bridge is not configured on this server", 503, "")
+		}
+		mirrorDir, wName, wOS, wAllowExec, ok := h.ResolveWorker(actor, workerID)
+		if !ok || !isDir(mirrorDir) {
+			return nil, serr("remote worker is offline or not found: "+workerID, 409, "WORKER_OFFLINE")
+		}
+		cwdDir = mirrorDir
+		remoteWorker = pyjson.NewObject(
+			"id", workerID, "name", wName, "os", wOS,
+			"mirror_dir", mirrorDir, "allow_exec", wAllowExec,
+		)
+	} else if worktree != nil {
 		cwdDir = pyjson.Str(worktree.Value("path"))
 		if !isDir(cwdDir) {
 			return nil, serr("the selected worktree folder is missing", 409, "")
@@ -277,6 +317,18 @@ func (m *Manager) Start(h *Hooks, body *pyjson.Object, baseURL, actor string) (*
 		rw, rc := resolvePath(workspace), resolvePath(cwdDir)
 		if rc != rw && !strings.HasPrefix(rc, rw+string(filepath.Separator)) {
 			return nil, serr("cwd must stay inside the session workspace", 400, "")
+		}
+	}
+	if history != nil {
+		context, err := history(sessionFolder)
+		if err != nil {
+			return nil, err
+		}
+		if !native {
+			prompt = context + "\n\n## Current request\n" + prompt
+			if err := checkPrompt("the prompt with its history", prompt); err != nil {
+				return nil, err
+			}
 		}
 	}
 	cwdLabel := "."
@@ -335,7 +387,10 @@ func (m *Manager) Start(h *Hooks, body *pyjson.Object, baseURL, actor string) (*
 	var depth int64
 	if parent != nil {
 		m.mu.Lock()
-		depth = intOr(parent.Meta.Value("depth"), 0) + 1
+		depth = intOr(parent.Meta.Value("depth"), 0)
+		if history == nil {
+			depth++
+		}
 		m.mu.Unlock()
 	}
 	var wtCopy any
@@ -363,8 +418,13 @@ func (m *Manager) Start(h *Hooks, body *pyjson.Object, baseURL, actor string) (*
 	if folder != nil {
 		meta.Set("task_folder", folderObject(folder))
 	}
-	if account != nil {
+	if account != nil && account.ID != "" {
 		meta.Set("model_account", account.ID).Set("model_account_label", account.Label)
+	}
+	if remoteWorker != nil {
+		meta.Set("remote_worker", remoteWorker).Set("session_type", "remote_worker")
+	} else {
+		meta.Set("session_type", "standard")
 	}
 	s := &Session{ID: sessionID, Folder: sessionFolder, Meta: meta, m: m, start: start}
 	if start != nil {
@@ -385,7 +445,7 @@ func (m *Manager) Start(h *Hooks, body *pyjson.Object, baseURL, actor string) (*
 	m.order = append(m.order, sessionID)
 	m.saveLocked(s)
 	m.mu.Unlock()
-	if account != nil && h != nil && h.OnModelAccountUse != nil {
+	if account != nil && account.ID != "" && h != nil && h.OnModelAccountUse != nil {
 		h.OnModelAccountUse(actor, sessionID, account.ID, presetID)
 	}
 	startEntries := s.pendingEntries
@@ -536,6 +596,7 @@ func (m *Manager) spawn(h *Hooks, s *Session, preset *pyjson.Object, prompt, cwd
 	userPrompt := prompt
 	m.mu.Lock()
 	firstTurn := intOr(meta.Value("turn"), 1) <= 1
+	freshProvider := pyjson.Truthy(meta.Value("provider_switched")) && resumeID == ""
 	start := s.start
 	s.start = nil
 	m.mu.Unlock()
@@ -544,9 +605,9 @@ func (m *Manager) spawn(h *Hooks, s *Session, preset *pyjson.Object, prompt, cwd
 	}
 	preamble := m.sessionPreamble(h, s, preset, projectRef, env, actor, start)
 	// A Gemini or Antigravity run without --resume / --conversation is a new
-	// conversation: it needs the block again (gemini.go and antigravity.go
-	// keep no id of a first turn that failed).
-	if preamble != "" && presetID != "claude" && (firstTurn || presetID == "gemini" || presetID == PlatformAntigravity) &&
+	// conversation: it needs the block again (gemini.go keeps no id of a
+	// first turn that failed; antigravity.go only when the model never ran).
+	if preamble != "" && presetID != "claude" && (firstTurn || freshProvider || presetID == "gemini" || presetID == PlatformAntigravity) &&
 		resumeID == "" && forkID == "" && prompt != "" {
 		prompt = preamble + "\n\n---\n\n" + prompt
 	}
@@ -560,6 +621,12 @@ func (m *Manager) spawn(h *Hooks, s *Session, preset *pyjson.Object, prompt, cwd
 	// Codex as a long-lived app server (codex_app.go): model, effort and
 	// sandbox go with the thread and every turn instead of exec's flags.
 	codexApp := presetID == "codex" && forkID == "" && m.codexAppWanted(argv)
+	// Antigravity as a long-lived ACP server (antigravity_acp.go): supports
+	// true non-destructive mid-turn steering and fast session/cancel.
+	agyAcct := antigravityAccount(modelAccount)
+	agyACP := presetID == PlatformAntigravity && forkID == "" && m.antigravityACPWanted(argv, agyAcct)
+	var agyACPAccess string
+	var agyACPDirs []string
 	var codexThread, codexTurn *pyjson.Object
 	if codexApp {
 		argv = codexAppArgv(argv, prompt)
@@ -581,7 +648,7 @@ func (m *Manager) spawn(h *Hooks, s *Session, preset *pyjson.Object, prompt, cwd
 			codexTurn.Set("effort", effort)
 		}
 	}
-	if codexApp {
+	if codexApp || agyACP {
 	} else if resumeID != "" {
 		argv = resumeArgv(argv, presetID, resumeID, prompt)
 	} else if forkID != "" {
@@ -634,8 +701,13 @@ func (m *Manager) spawn(h *Hooks, s *Session, preset *pyjson.Object, prompt, cwd
 		access := pyjson.Str(or(meta.Value("access_mode"), "read_only"))
 		s.antigravity = antigravityTurn{}
 		m.mu.Unlock()
-		argv = antigravityArgv(argv, model, effort, access, geminiDirs(cwdDir, workspace, taskFolder),
-			antigravityAccount(modelAccount))
+		dirs := geminiDirs(cwdDir, workspace, taskFolder)
+		if agyACP {
+			agyACPAccess, agyACPDirs = access, dirs
+			argv = antigravityACPArgv(argv, access, agyAcct)
+		} else {
+			argv = antigravityArgv(argv, model, effort, access, dirs, agyAcct)
+		}
 	}
 	argv = withAccountArgs(argv, presetID, modelAccount)
 	agentFlag := m.accountAgentFlag(h, presetID, agent, modelAccount)
@@ -663,9 +735,9 @@ func (m *Manager) spawn(h *Hooks, s *Session, preset *pyjson.Object, prompt, cwd
 		}
 	}
 	// A long-lived Claude Code process takes every message on stdin; so
-	// does a Codex app server (as JSON-RPC).
-	stream := codexApp
-	if codexApp {
+	// do a Codex app server and an Antigravity ACP server (as JSON-RPC).
+	stream := codexApp || agyACP
+	if codexApp || agyACP {
 		m.makeRoom(actor, s) // closes waiting processes beyond the limits
 	}
 	if presetID == "claude" && len(argv) > 1 && m.streamEnabled() {
@@ -762,6 +834,9 @@ func (m *Manager) spawn(h *Hooks, s *Session, preset *pyjson.Object, prompt, cwd
 	if !codexApp {
 		meta.Delete("codex_app")
 	}
+	if !agyACP {
+		meta.Delete("antigravity_acp")
+	}
 	if stream {
 		meta.Set("stream_input", true).Set("followup", true).Set("turn_state", "running")
 	} else if meta.Has("stream_input") {
@@ -788,6 +863,24 @@ func (m *Manager) spawn(h *Hooks, s *Session, preset *pyjson.Object, prompt, cwd
 			_ = m.spawn(h, s, preset, origPrompt, cwdDir, workspace, artifacts, projectRef, apiBase, readToken, recordPrompt, actor)
 		}
 		m.codexAppBegin(s, prompt, m.codexImagePaths(s, pending), resumeID, codexThread, codexTurn, retry)
+		if recordPrompt && (prompt != "" || len(pending) > 0) {
+			m.appendEvent(s, "stdout", "› "+strings.TrimRight(prompt, "\r\n"), "input")
+			m.recordMedia(s, pending)
+		}
+		return nil
+	}
+	if agyACP {
+		m.startStreamReaper()
+		retry := func() {
+			m.mu.Lock()
+			if resumeID != "" {
+				meta.Set("resume_native_id", resumeID)
+			}
+			s.pendingEntries, s.start, s.stopRequested = pending, start, false
+			m.mu.Unlock()
+			_ = m.spawn(h, s, preset, origPrompt, cwdDir, workspace, artifacts, projectRef, apiBase, readToken, recordPrompt, actor)
+		}
+		m.antigravityACPBegin(s, prompt, pending, resumeID, cwdDir, agyACPDirs, model, effort, agyACPAccess, retry)
 		if recordPrompt && (prompt != "" || len(pending) > 0) {
 			m.appendEvent(s, "stdout", "› "+strings.TrimRight(prompt, "\r\n"), "input")
 			m.recordMedia(s, pending)
@@ -1058,6 +1151,23 @@ func (m *Manager) buildEnv(h *Hooks, s *Session, projectRef *pyjson.Object, apiB
 	}
 	if pid := strOr(projectRef.Value("id")); pid != "" {
 		env.set("ARK_PROJECT", pid)
+	}
+	m.mu.Lock()
+	rwObj, _ := s.Meta.Value("remote_worker").(*pyjson.Object)
+	m.mu.Unlock()
+	if rwObj != nil {
+		if id := strOr(rwObj.Value("id")); id != "" {
+			env.set("ARK_WORKER_ID", id)
+		}
+		if name := strOr(rwObj.Value("name")); name != "" {
+			env.set("ARK_WORKER_NAME", name)
+		}
+		if osName := strOr(rwObj.Value("os")); osName != "" {
+			env.set("ARK_WORKER_OS", osName)
+		}
+		if md := strOr(rwObj.Value("mirror_dir")); md != "" {
+			env.set("ARK_WORKER_MIRROR_DIR", md)
+		}
 	}
 	if access == "full_access" {
 		env.set("ARK_TASK_FULL_ACCESS", "1")

@@ -14,6 +14,7 @@ import java.util.Map;
 public final class Board {
     /** Column order of the web board. */
     public static final List<String> COLUMNS = Arrays.asList("inbox", "open", "active", "review", "blocked", "done");
+    public static final List<String> LANES = Arrays.asList("todo", "active", "review", "blocked", "done");
     /** Every status a task can be moved to. */
     public static final List<String> STATUSES = Arrays.asList("inbox", "open", "active", "review", "blocked",
             "done", "archived");
@@ -51,6 +52,44 @@ public final class Board {
             });
         }
         return out;
+    }
+
+    public static String unitLine(JSONObject task) {
+        JSONArray tags = task.optJSONArray("tags");
+        for (int i = 0; tags != null && i < tags.length(); i++) {
+            Object tag = tags.opt(i);
+            if (tag instanceof String && ((String)tag).startsWith("branch:")) return ((String)tag).substring(7);
+        }
+        return "";
+    }
+
+    /** Each displayed task belongs to its first branch tag, matching Web taskLanes. */
+    public static List<LineRow> lineRows(Map<String, List<JSONObject>> columns) {
+        Map<String, LineRow> rows = new java.util.TreeMap<>();
+        for (String state : LANES) {
+            List<JSONObject> items = columns.get(state);
+            if (items == null) continue;
+            for (JSONObject task : items) {
+                LineRow row = rows.computeIfAbsent(unitLine(task), LineRow::new);
+                row.cells.get(state).add(task);
+                row.total++;
+            }
+        }
+        LineRow unassigned = rows.remove("");
+        List<LineRow> ordered = new ArrayList<>(rows.values());
+        if (unassigned != null) ordered.add(unassigned);
+        return ordered;
+    }
+
+    public static final class LineRow {
+        public final String line;
+        public final Map<String, List<JSONObject>> cells = new LinkedHashMap<>();
+        public int total;
+
+        private LineRow(String line) {
+            this.line = line;
+            for (String state : LANES) cells.put(state, new ArrayList<>());
+        }
     }
 
     /** Request body for a note linked to a task (ARK has no task comments). */

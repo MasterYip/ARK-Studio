@@ -70,6 +70,7 @@ mod sidecar;
 mod tray_popup;
 mod update_progress;
 mod webkit;
+mod worker_bridge;
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -157,6 +158,11 @@ const SERVER_PERMISSIONS: &[&str] = &[
     // The download progress of "Update and restart" (About, the notice).
     "allow-update-progress",
     "allow-open-app-settings",
+    // Zero-command local computer bridge (T-0247 / worker_bridge.rs).
+    "allow-worker-status",
+    "allow-worker-start",
+    "allow-worker-stop",
+    "allow-worker-pick-dir",
 ];
 /// The desktop hub: only the local ARK page (and the bundled pages).
 const LOCAL_PERMISSIONS: &[&str] = &[
@@ -212,6 +218,8 @@ struct AppState {
     downloads: downloads::Downloads,
     /// The download manager's list and jobs (download_tasks.rs).
     download_manager: download_tasks::Manager,
+    /// Managed `ark-server worker` child processes for remote agent access (worker_bridge.rs).
+    worker_bridge: worker_bridge::WorkerManager,
     /// Linux: frames the main window's page reported (webkit.rs watchdog).
     stall: Mutex<webkit::Stall>,
     /// Linux: the main window's WebGL renderer (shell.js, webview_renderer).
@@ -2279,6 +2287,69 @@ fn device_id(app: AppHandle, webview: tauri::Webview) -> Result<Value, String> {
         .ok_or_else(|| "This computer has no machine id.".into())
 }
 
+// ------------------------------------------------------------ remote worker bridge
+
+fn worker_caller_server(app: &AppHandle, webview: &tauri::Webview) -> Result<String, String> {
+    match caller(app, webview) {
+        Caller::Remote(url) => Ok(url.origin().ascii_serialization()),
+        Caller::Local => sidecar_origin(app).ok_or_else(|| "Local ARK server is not running.".to_string()),
+        _ => Err("Only an ARK server page may control this computer's remote bridge.".into()),
+    }
+}
+
+#[tauri::command]
+fn worker_status(app: AppHandle, webview: tauri::Webview) -> Result<Value, String> {
+    let server = worker_caller_server(&app, &webview)?;
+    let root = settings_snapshot(&app).local_root;
+    state(&app).worker_bridge.status(&server, &root)
+}
+
+#[tauri::command]
+fn worker_start(
+    app: AppHandle,
+    webview: tauri::Webview,
+    dir: Option<String>,
+    token: Option<String>,
+    name: Option<String>,
+    worker_id: Option<String>,
+    allow_access: Option<bool>,
+) -> Result<Value, String> {
+    let server = worker_caller_server(&app, &webview)?;
+    let root = settings_snapshot(&app).local_root;
+    state(&app).worker_bridge.start(
+        &server,
+        &root,
+        dir,
+        token.unwrap_or_default(),
+        name,
+        worker_id,
+        allow_access.unwrap_or(false),
+    )
+}
+
+#[tauri::command]
+fn worker_stop(app: AppHandle, webview: tauri::Webview) -> Result<Value, String> {
+    let server = worker_caller_server(&app, &webview)?;
+    let root = settings_snapshot(&app).local_root;
+    state(&app).worker_bridge.stop(&server, &root)
+}
+
+#[tauri::command]
+async fn worker_pick_dir(app: AppHandle, webview: tauri::Webview, current: Option<String>) -> Result<Option<String>, String> {
+    let _ = worker_caller_server(&app, &webview)?;
+    let mut dialog = app
+        .dialog()
+        .file()
+        .set_title(if system_zh() { "选择允许智能体访问的本地目录" } else { "Choose local folder for agent access" });
+    if let Some(start) = picker_start(current.as_deref(), &paths::default_root()) {
+        dialog = dialog.set_directory(start);
+    }
+    Ok(dialog
+        .blocking_pick_folder()
+        .and_then(|p| p.into_path().ok())
+        .map(|p| p.to_string_lossy().to_string()))
+}
+
 static MEASURING: AtomicBool = AtomicBool::new(false);
 
 /// Sizes of this computer's registered resource paths (measure.rs): one
@@ -2878,6 +2949,10 @@ pub fn run() {
             webview_renderer,
             webview_frames,
             desktop_diagnostics,
+            worker_status,
+            worker_start,
+            worker_stop,
+            worker_pick_dir,
         ])
         .setup(|app| {
             let handle = app.handle().clone();
@@ -2887,6 +2962,8 @@ pub fn run() {
             spawn_monitor(handle.clone());
             spawn_render_watchdog(handle.clone());
             spawn_update_check(&handle);
+            // Auto-reconnect persistent remote-computer bridges so other devices can reach this PC.
+            state(&handle).worker_bridge.auto_start_saved();
             // Downloads waiting from the last run start again; the tray shows them.
             download_tasks::schedule(&handle);
             download_tasks::changed(&handle, true);
@@ -2927,6 +3004,7 @@ pub fn run() {
         RunEvent::Exit => {
             // Running downloads come back paused next time (their bytes so far).
             download_tasks::save(app);
+            state(app).worker_bridge.stop_all();
             stop_sidecar(app);
         }
         _ => {}

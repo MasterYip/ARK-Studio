@@ -15,9 +15,12 @@ package server
 //     task read token, the person's Linux account: D-0043), starting one
 //     through requireSessionLaunch;
 //   - automatic filing never starts a new session (D-0049 pending): a "new
-//     session" proposal falls back to an ARK message to the person's agents;
-//   - when the session cannot take it, the item still is filed and an ARK
-//     message to the agent target (or the person's agents) is left instead.
+//     session" proposal is filed without a delivery;
+//   - only the chosen session gets the item: when it cannot take it, the
+//     item still is filed and the failure is kept on the item; an ARK
+//     message goes out only to an agent target the person set.  Nothing
+//     falls back to all of the person's agents, and the filing itself
+//     wakes no other session (agentwatch: inbox filings are not for_you).
 
 import (
 	"context"
@@ -282,12 +285,9 @@ func (a *App) inboxDeliver(ctx context.Context, p *project.Project, user string,
 	default:
 		out.Set("mode", "none")
 	}
-	// Not delivered to a session: an ARK message to the agent target (the
-	// person's agents when a session was meant).
+	// Not delivered to a session: an ARK message to the agent target the
+	// person set (never a fallback to all of their agents).
 	target := d.agent
-	if target == "" && d.session != "" && pyjson.Str(out.Value("status")) != "sent" && pyjson.Str(out.Value("status")) != "queued" {
-		target = "mine"
-	}
 	if st := pyjson.Str(out.Value("status")); target != "" && st != "sent" && st != "queued" {
 		if _, err := p.Store.CreateMessage(ctx, store.MessageInput{Sender: user, Owner: user, Target: target, Unit: uid,
 			Body: "New from the Inbox: " + uid + " " + title + ". Please pick it up.", Actor: "human:" + user}); err == nil {
@@ -340,7 +340,7 @@ func inboxSetSession(out *pyjson.Object, cand inboxCandidate, session, provider 
 }
 
 // inboxHeuristicSession: the most recent running session of the project on
-// the proposal's line, else the most recent running one.
+// the proposal's line. A project match by itself cannot identify a session.
 func inboxHeuristicSession(cand inboxCandidate, line string) string {
 	if line != "" {
 		for _, s := range cand.sessions {
@@ -349,11 +349,6 @@ func inboxHeuristicSession(cand inboxCandidate, line string) string {
 					return s.ID
 				}
 			}
-		}
-	}
-	for _, s := range cand.sessions {
-		if s.Active {
-			return s.ID
 		}
 	}
 	return ""

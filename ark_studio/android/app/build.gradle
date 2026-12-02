@@ -8,12 +8,19 @@ android {
         applicationId 'com.masteryip.arkstudio'
         minSdk 26
         targetSdk 33
-        versionCode 28
-        versionName '2.1.13'
+        versionCode 29
+        versionName '2.1.14'
         // The app ships English and Chinese; keep library strings to the same languages.
         resourceConfigurations += ['en', 'zh']
     }
     buildTypes {
+        // The release workflow publishes assembleDebug. Install field-test builds alongside it.
+        preview {
+            initWith debug
+            applicationIdSuffix '.preview'
+            versionNameSuffix '-preview'
+            matchingFallbacks = ['debug']
+        }
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
@@ -36,3 +43,15 @@ dependencies {
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'org.json:json:20180813'
 }
+
+// The native document preview uses the same bundled renderers as the Web client.
+// Fonts and licenses are shared directly. document-renderer/build.py targets the minimum WebView.
+def documentAssets = tasks.register('copyDocumentRenderers', Sync) {
+    from('../../web/vendor') {
+        include 'katex/**', 'marked/LICENSE', 'dompurify/LICENSE', 'mermaid/LICENSE'
+        into 'document/vendor'
+    }
+    into layout.buildDirectory.dir('generated/documentAssets')
+}
+android.sourceSets.main.assets.srcDir(layout.buildDirectory.dir('generated/documentAssets'))
+tasks.named('preBuild').configure { dependsOn documentAssets }

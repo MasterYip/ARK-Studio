@@ -53,18 +53,18 @@ final class MorePage extends ShellActivity.Page {
 
         content.addView(Ui.heading(a, a.getString(R.string.native_workspaces)));
         addRow(a.getString(R.string.web_map), "",
-                v -> a.startActivity(NodeBrowserActivity.intent(a, WebRoutes.MAP)));
+                v -> WorkspaceMenu.open(a, WebRoutes.MAP));
         addRow(a.getString(R.string.web_editor), "",
-                v -> a.startActivity(NodeBrowserActivity.intent(a, WebRoutes.EDITOR)));
+                v -> WorkspaceMenu.open(a, WebRoutes.EDITOR));
         addRow(a.getString(R.string.web_ideas), "",
-                v -> a.startActivity(NodeBrowserActivity.intent(a, WebRoutes.IDEAS)));
+                v -> WorkspaceMenu.open(a, WebRoutes.IDEAS));
         addRow(a.getString(R.string.web_plan), "",
-                v -> a.startActivity(NodeBrowserActivity.intent(a, WebRoutes.PLAN)));
+                v -> WorkspaceMenu.open(a, WebRoutes.PLAN));
         addRow(a.getString(R.string.web_output), "",
-                v -> a.startActivity(NodeBrowserActivity.intent(a, WebRoutes.OUTPUT)));
+                v -> WorkspaceMenu.open(a, WebRoutes.OUTPUT));
         addRow(a.getString(R.string.web_assistant), "", v -> a.startActivity(new Intent(a, AssistantActivity.class)));
         addRow(a.getString(R.string.web_files), "", v -> a.startActivity(WorkspaceFilesActivity.intent(a)));
-        addRow(a.getString(R.string.web_settings), a.getString(R.string.web_short), v -> a.openWeb(WebRoutes.SETTINGS));
+        addRow(a.getString(R.string.web_settings), "", v -> a.startActivity(WorkspaceSettingsActivity.intent(a, "#/settings")));
 
         content.addView(Ui.heading(a, a.getString(R.string.notifications)));
         boolean on = Accounts.notificationsEnabled(a) && Notifications.permitted(a);
@@ -78,7 +78,7 @@ final class MorePage extends ShellActivity.Page {
                 Accounts.MODE_NATIVE.equals(Accounts.appMode(a))
                         ? a.getString(R.string.app_mode_native)
                         : a.getString(R.string.app_mode_web),
-                v -> chooseAppMode());
+                v -> chooseAppMode(a,this::render));
 
         content.addView(Ui.heading(a, a.getString(R.string.account)));
         LinearLayout buttons = Ui.column(a);
@@ -110,10 +110,10 @@ final class MorePage extends ShellActivity.Page {
         content.addView(Ui.divider(a));
     }
 
-    private void chooseAppMode() {
+    static void chooseAppMode(BaseActivity a, Runnable refresh) {
         String[] labels = {a.getString(R.string.app_mode_web), a.getString(R.string.app_mode_native)};
         int checked = Accounts.MODE_NATIVE.equals(Accounts.appMode(a)) ? 1 : 0;
-        new AlertDialog.Builder(a)
+        new ArkDialogs.Platform(a)
                 .setTitle(R.string.app_mode_label)
                 .setSingleChoiceItems(labels, checked, (dialog, which) -> {
                     String mode = which == 1 ? Accounts.MODE_NATIVE : Accounts.MODE_WEB;
@@ -123,7 +123,7 @@ final class MorePage extends ShellActivity.Page {
                         a.startActivity(WebActivity.intent(a, WebRoutes.HOME));
                         a.finish();
                     } else {
-                        render();
+                        refresh.run();
                     }
                 })
                 .setNegativeButton(R.string.cancel, null)
@@ -131,7 +131,7 @@ final class MorePage extends ShellActivity.Page {
     }
 
     private void confirmSignOut() {
-        new AlertDialog.Builder(a)
+        new ArkDialogs.Platform(a)
                 .setTitle(R.string.sign_out)
                 .setMessage(a.getString(R.string.sign_out_confirm, a.session.serverUrl))
                 .setNegativeButton(R.string.cancel, null)

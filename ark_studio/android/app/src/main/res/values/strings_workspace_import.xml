@@ -1,0 +1,16 @@
+<resources>
+    <string name="wi_title">Import from InfoHub</string>
+    <string name="wi_subtitle">Read-only import of InfoHub items into this project. Source keys are preserved.</string>
+    <string name="wi_source">InfoHub database</string>
+    <string name="wi_preview">Preview</string>
+    <string name="wi_mode">What to import</string>
+    <string name="wi_topics">Topics only (recommended)</string>
+    <string name="wi_all">All items</string>
+    <string name="wi_update">Refresh existing imports</string>
+    <string name="wi_import">Import into project</string>
+    <string name="wi_found">%1$d items found</string>
+    <string name="wi_topics_found">%1$d topics</string>
+    <string name="wi_links_found">%1$d links</string>
+    <string name="wi_tags_preserved">Tags, parent links and source keys are preserved.</string>
+    <string name="wi_done">Imported %1$d, skipped %2$d, linked %3$d.</string>
+</resources>

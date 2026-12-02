@@ -6,6 +6,7 @@ package wsock
 
 import (
 	"bufio"
+	"crypto/rand"
 	"crypto/sha1"
 	"encoding/base64"
 	"encoding/binary"
@@ -66,13 +67,14 @@ func AcceptKey(key string) string {
 	return base64.StdEncoding.EncodeToString(sum[:])
 }
 
-// Conn is an accepted WebSocket.
+// Conn is an accepted (server-side) or dialed (client-side) WebSocket.
 type Conn struct {
 	nc       net.Conn
 	br       *bufio.Reader
 	wmu      sync.Mutex
 	closeMu  sync.Mutex
 	closed   bool
+	isClient bool
 	MaxSize  int           // largest accepted message (default 1 MiB)
 	WriteTTL time.Duration // per-write deadline (default 30 s)
 }
@@ -149,19 +151,26 @@ func (c *Conn) readFrame(limit int) (frame, error) {
 	if n > uint64(limit) {
 		return f, c.fail(CloseTooBig, "message too big")
 	}
-	if !f.masked {
+	if !c.isClient && !f.masked {
 		return f, c.fail(CloseProtocol, "client frames must be masked")
 	}
+	if c.isClient && f.masked {
+		return f, c.fail(CloseProtocol, "server frames must not be masked")
+	}
 	var mask [4]byte
-	if _, err := io.ReadFull(c.br, mask[:]); err != nil {
-		return f, err
+	if f.masked {
+		if _, err := io.ReadFull(c.br, mask[:]); err != nil {
+			return f, err
+		}
 	}
 	f.data = make([]byte, n)
 	if _, err := io.ReadFull(c.br, f.data); err != nil {
 		return f, err
 	}
-	for i := range f.data {
-		f.data[i] ^= mask[i&3]
+	if f.masked {
+		for i := range f.data {
+			f.data[i] ^= mask[i&3]
+		}
 	}
 	return f, nil
 }
@@ -224,19 +233,37 @@ func (c *Conn) write(op byte, data []byte) error {
 	if closed {
 		return ErrClosed
 	}
-	hdr := make([]byte, 0, 10)
+	hdr := make([]byte, 0, 14)
 	hdr = append(hdr, 0x80|op)
+	maskBit := byte(0)
+	if c.isClient {
+		maskBit = 0x80
+	}
 	switch n := len(data); {
 	case n < 126:
-		hdr = append(hdr, byte(n))
+		hdr = append(hdr, maskBit|byte(n))
 	case n <= 0xFFFF:
-		hdr = append(hdr, 126, byte(n>>8), byte(n))
+		hdr = append(hdr, maskBit|126, byte(n>>8), byte(n))
 	default:
-		hdr = append(hdr, 127)
+		hdr = append(hdr, maskBit|127)
 		hdr = binary.BigEndian.AppendUint64(hdr, uint64(n))
 	}
+	var payload []byte
+	if c.isClient {
+		var mask [4]byte
+		if _, err := rand.Read(mask[:]); err != nil {
+			return err
+		}
+		hdr = append(hdr, mask[:]...)
+		payload = make([]byte, len(data))
+		for i := range data {
+			payload[i] = data[i] ^ mask[i&3]
+		}
+	} else {
+		payload = data
+	}
 	c.nc.SetWriteDeadline(time.Now().Add(c.WriteTTL)) //nolint:errcheck
-	if _, err := c.nc.Write(append(hdr, data...)); err != nil {
+	if _, err := c.nc.Write(append(hdr, payload...)); err != nil {
 		return err
 	}
 	return nil
@@ -263,9 +290,22 @@ func (c *Conn) Close(code int, reason string) error {
 	payload := binary.BigEndian.AppendUint16(nil, uint16(code))
 	// A writer stuck on a slow client holds the lock: then just close.
 	if c.wmu.TryLock() {
-		hdr := []byte{0x80 | opClose, byte(len(payload) + len(reason))}
-		c.nc.SetWriteDeadline(time.Now().Add(2 * time.Second)) //nolint:errcheck
-		c.nc.Write(append(append(hdr, payload...), reason...)) //nolint:errcheck
+		body := append(payload, reason...)
+		if c.isClient {
+			var mask [4]byte
+			rand.Read(mask[:]) //nolint:errcheck
+			hdr := []byte{0x80 | opClose, 0x80 | byte(len(body)), mask[0], mask[1], mask[2], mask[3]}
+			masked := make([]byte, len(body))
+			for i := range body {
+				masked[i] = body[i] ^ mask[i&3]
+			}
+			c.nc.SetWriteDeadline(time.Now().Add(2 * time.Second)) //nolint:errcheck
+			c.nc.Write(append(hdr, masked...))                     //nolint:errcheck
+		} else {
+			hdr := []byte{0x80 | opClose, byte(len(body))}
+			c.nc.SetWriteDeadline(time.Now().Add(2 * time.Second)) //nolint:errcheck
+			c.nc.Write(append(hdr, body...))                       //nolint:errcheck
+		}
 		c.wmu.Unlock()
 	}
 	return c.nc.Close()

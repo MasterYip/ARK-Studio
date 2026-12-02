@@ -12,7 +12,7 @@ import { assigneePicker, assigneeLabel } from "./assignee.js";
 import { commentsSection } from "./comments.js";
 import { NEEDS_CHANGED, acceptUnit, reviewPanel, sendBackUnit, markNeedsSeen, markOpened } from "./needs-ui.js";
 import { markAssignedRead, markRepliesRead, needsUnitKey, openedKeys } from "./needs-model.js";
-import { canDecideReview } from "./review-model.js";
+import { canDecideReview, reviewAcceptLabelKey } from "./review-model.js";
 import { openNodeHistory } from "./node-history.js";
 import { openContextMenu } from "./context-menu.js";
 import { unitMenuItems } from "./unit-menu.js";
@@ -470,7 +470,7 @@ function renderInspector(ctx, unit, {
   const mediaList = h("div", { class: "media-list" });
   const renderMedia = () => {
     clear(mediaList);
-    if (!media.length) { mediaList.appendChild(h("div", { class: "muted", style: { fontSize: "10.5px" } }, t("inspector.no_media"))); return; }
+    if (!media.length) { mediaList.appendChild(h("div", { class: "muted", style: { fontSize: "var(--fs-xs)" } }, t("inspector.no_media"))); return; }
     for (const item of media) {
       const isImg = item.is_image || isImageUrl(item.url);
       // Videos show their first frame (metadata only) with a play mark, not a file icon.
@@ -482,7 +482,7 @@ function renderInspector(ctx, unit, {
         : icon("file", "sm");
       const thumb = h("div", { class: "thumb", onclick: (event) => activateMedia(item, event) }, still);
       if (isImg) attachImageContextMenu(thumb, () => ({ src: mediaUrl(item), kind: "image", caption: item.caption }));
-      mediaList.appendChild(h("div", { class: "media-item" },
+      mediaList.appendChild(h("div", { class: "media-item", dataset: { mediaId: item.id } },
         thumb,
         h("div", { class: "txt" },
           h("button", { class: "t media-preview-trigger", type: "button", title: item.caption || item.kind || item.url,
@@ -514,10 +514,10 @@ function renderInspector(ctx, unit, {
   };
   renderMedia();
   const mediaUrlInput = h("input", {
-    class: "input", placeholder: t("inspector.url"), style: { fontSize: "11px" },
+    class: "input", placeholder: t("inspector.url"), style: { fontSize: "var(--fs-xs)" },
   });
-  const mediaKind = h("input", { class: "input", placeholder: t("inspector.kind"), style: { fontSize: "11px" } });
-  const mediaCaption = h("input", { class: "input", placeholder: t("inspector.caption"), style: { fontSize: "11px" } });
+  const mediaKind = h("input", { class: "input", placeholder: t("inspector.kind"), style: { fontSize: "var(--fs-xs)" } });
+  const mediaCaption = h("input", { class: "input", placeholder: t("inspector.caption"), style: { fontSize: "var(--fs-xs)" } });
   const mediaFileInput = h("input", { type: "file", class: "media-file-native" });
   let pendingFile = null;
   const fileChipName = h("span", { class: "media-file-name" });
@@ -646,8 +646,8 @@ function renderInspector(ctx, unit, {
   const incoming = unit.links_in || [];
   const linksOut = h("div", { class: "link-list" });
   const linksIn = h("div", { class: "link-list" });
-  if (!outgoing.length) linksOut.appendChild(h("div", { class: "muted", style: { fontSize: "10.5px" } }, t("inspector.no_links")));
-  if (!incoming.length) linksIn.appendChild(h("div", { class: "muted", style: { fontSize: "10.5px" } }, t("inspector.no_links")));
+  if (!outgoing.length) linksOut.appendChild(h("div", { class: "muted", style: { fontSize: "var(--fs-xs)" } }, t("inspector.no_links")));
+  if (!incoming.length) linksIn.appendChild(h("div", { class: "muted", style: { fontSize: "var(--fs-xs)" } }, t("inspector.no_links")));
   for (const link of outgoing) {
     linksOut.appendChild(linkRow(ctx, unit, link, link.target, "out", readOnly));
   }
@@ -664,7 +664,7 @@ function renderInspector(ctx, unit, {
           actorEl(ctx, item.actor, item)), " ",
         logLabel(item.action), item.detail?.title ? ` · ${item.detail.title}` : "")));
   }
-  if (!act.children.length) act.appendChild(h("div", { class: "muted", style: { fontSize: "10.5px" } }, t("inspector.no_activity")));
+  if (!act.children.length) act.appendChild(h("div", { class: "muted", style: { fontSize: "var(--fs-xs)" } }, t("inspector.no_activity")));
 
   async function save() {
     if (!title.value.trim()) {
@@ -833,6 +833,7 @@ function renderInspector(ctx, unit, {
   try { mobilePermission = localStorage.getItem("ark.mobile.permission") || ""; } catch { /* storage unavailable */ }
   const reopen = () => ctx.openUnit?.(unit.uid, null, { readOnly });
   const review = canDecideReview(unit, { permission: ctx.S.project?.permission, mobilePermission }) ? {
+    acceptLabel: t(reviewAcceptLabelKey(unit)),
     accept: (text, clearInput) => acceptUnit(ctx, unit, { initial: text, onDone: () => { clearInput(); reopen(); } }),
     sendBack: (text, clearInput) => sendBackUnit(ctx, unit, { initial: text, onDone: () => { clearInput(); reopen(); } }),
   } : null;
@@ -901,7 +902,7 @@ function renderInspector(ctx, unit, {
     unit.type === "topic" ? h("div", { class: "link-section" }, h("h4", null, t("topic.settings.title")), topicSettings(ctx, unit)) : null,
     unit.source_ref || unit.source_title ? h("div", { class: "provenance" },
       h("b", null, t("inspector.source")), ": ", unit.source_title || unit.source_ref,
-      unit.source_ref ? h("div", { class: "mono", style: { fontSize: "9.5px", marginTop: "2px" } }, unit.source_ref) : null,
+      unit.source_ref ? h("div", { class: "mono", style: { fontSize: "var(--fs-2xs)", marginTop: "2px" } }, unit.source_ref) : null,
       h("div", { style: { marginTop: "3px" } }, `${t("inspector.origin")}: ${originLabel(unit.origin)} · ${t("common.created")} ${fmtDate(unit.created_at)}`)) : null,
     crossProjectSection(unit) ? h("div", { class: "provenance" }, h("b", null, t("cross_project.title")), crossProjectSection(unit)) : null,
     unit.body ? h("details", { class: "report-preview", open: ["artifact", "note"].includes(unit.type) ? true : undefined },
@@ -918,9 +919,9 @@ function renderInspector(ctx, unit, {
     h("div", { class: "link-section" },
       h("h4", null, t("inspector.connections"),
         h("span", { style: { color: "var(--mute)", fontWeight: "400", textTransform: "none", letterSpacing: "0" } }, `${outgoing.length + incoming.length}`)),
-      h("div", { style: { fontSize: "10px", color: "var(--mute)", marginBottom: "5px" } }, t("inspector.outgoing")),
+      h("div", { style: { fontSize: "var(--fs-xs)", fontWeight: "var(--fw-medium)", color: "var(--mute)", marginBottom: "5px" } }, t("inspector.outgoing")),
       linksOut,
-      h("div", { style: { fontSize: "10px", color: "var(--mute)", margin: "7px 0 5px" } }, t("inspector.incoming")),
+      h("div", { style: { fontSize: "var(--fs-xs)", fontWeight: "var(--fw-medium)", color: "var(--mute)", margin: "7px 0 5px" } }, t("inspector.incoming")),
       linksIn,
       h("button", { class: "btn sm ghost", style: { marginTop: "7px" }, onclick: () => openLinkModal(ctx, unit) }, icon("link", "sm"), t("inspector.add_connection"))),
     h("div", { class: "link-section" },

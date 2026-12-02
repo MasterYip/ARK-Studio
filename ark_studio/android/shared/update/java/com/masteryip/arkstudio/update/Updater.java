@@ -73,8 +73,12 @@ public final class Updater {
         return c.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 
+    static boolean usesReleaseUpdates() {
+        return !"preview".equals(BuildConfig.BUILD_TYPE);
+    }
+
     public static boolean autoCheck(Context c) {
-        return prefs(c).getBoolean(KEY_AUTO, true);
+        return usesReleaseUpdates() && prefs(c).getBoolean(KEY_AUTO, true);
     }
 
     public static void setAutoCheck(Context c, boolean on) {

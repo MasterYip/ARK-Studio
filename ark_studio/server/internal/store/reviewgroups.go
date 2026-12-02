@@ -188,6 +188,11 @@ func (s *Store) CreateReviewGroup(ctx context.Context, data *pyjson.Object, acto
 	if err != nil {
 		return nil, err
 	}
+	kindRaw, err := cleanReviewKind(data.Value("review_kind"))
+	if err != nil {
+		return nil, err
+	}
+	reviewKind := normalizeReviewKind(kindRaw)
 	inputs, err := groupMembersInput(data.Value("members"))
 	if err != nil {
 		return nil, err
@@ -208,8 +213,8 @@ func (s *Store) CreateReviewGroup(ctx context.Context, data *pyjson.Object, acto
 			return err
 		}
 		now := clock.UTCNow()
-		res, err := w.q.ExecContext(ctx, `INSERT INTO review_groups(title,summary,note,status,round,created_at,created_by,
-                   opened_at,updated_at) VALUES(?,?,?,'review',1,?,?,?,?)`, title, summary, note, now, actor, now, now)
+		res, err := w.q.ExecContext(ctx, `INSERT INTO review_groups(title,summary,note,kind,status,round,created_at,created_by,
+                   opened_at,updated_at) VALUES(?,?,?,?,'review',1,?,?,?,?)`, title, summary, note, reviewKind, now, actor, now, now)
 		if err != nil {
 			return err
 		}
@@ -218,7 +223,7 @@ func (s *Store) CreateReviewGroup(ctx context.Context, data *pyjson.Object, acto
 			return err
 		}
 		return w.log(actor, "review.group.create", nil, pyjson.NewObject("review", groupRef(id), "title", title,
-			"created_by", actor, "members", memberUIDs(rows), "review_note", note))
+			"created_by", actor, "members", memberUIDs(rows), "review_note", note, "review_kind", reviewKind))
 	})
 	if err != nil {
 		return nil, err
@@ -259,6 +264,7 @@ func (s *Store) UpdateReviewGroup(ctx context.Context, ref string, patch *pyjson
 		}
 		id := g.Int("id")
 		title, summary, note := g.Str("title"), g.Str("summary"), g.Str("note")
+		reviewKind := normalizeReviewKind(g.Str("kind"))
 		if patch.Has("title") {
 			if title, err = cleanTextField(patch.Value("title"), "title", maxGroupTitle, true); err != nil {
 				return err
@@ -268,6 +274,13 @@ func (s *Store) UpdateReviewGroup(ctx context.Context, ref string, patch *pyjson
 			if summary, err = cleanTextField(patch.Value("summary"), "summary", maxGroupSummary, false); err != nil {
 				return err
 			}
+		}
+		if patch.Has("review_kind") {
+			k, err := cleanReviewKind(patch.Value("review_kind"))
+			if err != nil {
+				return err
+			}
+			reviewKind = normalizeReviewKind(k)
 		}
 		if patch.Has("review_note") || patch.Has("note") {
 			raw := patch.Value("review_note")
@@ -377,8 +390,11 @@ func (s *Store) UpdateReviewGroup(ctx context.Context, ref string, patch *pyjson
 				return err
 			}
 		}
-		if _, err := w.q.ExecContext(ctx, `UPDATE review_groups SET title=?, summary=?, note=?, status=?, round=?, opened_at=?,
-                   updated_at=? WHERE id=?`, title, summary, note, status, round, opened, now, id); err != nil {
+		if err := ensureReviewTables(ctx, w.q); err != nil {
+			return err
+		}
+		if _, err := w.q.ExecContext(ctx, `UPDATE review_groups SET title=?, summary=?, note=?, kind=?, status=?, round=?, opened_at=?,
+                   updated_at=? WHERE id=?`, title, summary, note, reviewKind, status, round, opened, now, id); err != nil {
 			return err
 		}
 		action := "review.group.update"
@@ -386,7 +402,7 @@ func (s *Store) UpdateReviewGroup(ctx context.Context, ref string, patch *pyjson
 			action = "review.group.resubmit"
 		}
 		return w.log(actor, action, nil, pyjson.NewObject("review", groupRef(id), "title", title,
-			"created_by", g.Get("created_by"), "round", round, "review_note", note))
+			"created_by", g.Get("created_by"), "round", round, "review_note", note, "review_kind", reviewKind))
 	})
 	if err != nil {
 		return nil, err
@@ -449,6 +465,7 @@ func (s *Store) DecideReviewGroup(ctx context.Context, ref string, data *pyjson.
 		return nil, storeErr("members must be an object {uid: accept | send_back}")
 	}
 	closed := false
+	closedKind := ReviewKindAcceptance
 	err = s.write(ctx, func(w *wtx) error {
 		w.full = true
 		g, err := groupRow(ctx, w.q, ref)
@@ -498,9 +515,11 @@ func (s *Store) DecideReviewGroup(ctx context.Context, ref string, data *pyjson.
 			}
 			results = append(results, pyjson.NewObject("uid", m.Get("uid"), "outcome", outcome))
 		}
+		reviewKind := normalizeReviewKind(g.Str("kind"))
+		closedKind = reviewKind
 		if err := w.log(actor, "review.group.decide", nil, pyjson.NewObject("review", groupRef(g.Int("id")),
-			"title", g.Get("title"), "created_by", g.Get("created_by"), "round", g.Get("round"), "action", action,
-			"note", note, "members", results)); err != nil {
+			"title", g.Get("title"), "created_by", g.Get("created_by"), "round", g.Get("round"), "review_kind", reviewKind,
+			"action", action, "note", note, "members", results)); err != nil {
 			return err
 		}
 		if allAccepted {
@@ -514,7 +533,7 @@ func (s *Store) DecideReviewGroup(ctx context.Context, ref string, data *pyjson.
 		return nil, err
 	}
 	if closed {
-		return pyjson.NewObject("id", ref, "closed", true, "outcome", "accepted"), nil
+		return pyjson.NewObject("id", ref, "closed", true, "outcome", "accepted", "review_kind", closedKind), nil
 	}
 	return s.ReviewGroup(ctx, ref)
 }
@@ -548,9 +567,16 @@ func (s *Store) decideMember(w *wtx, g, m sqlitedb.Row, outcome, note, author, a
 			return err
 		}
 	}
-	if row.Str("status") == "review" {
+	reviewKind := normalizeReviewKind(g.Str("kind"))
+	if row.Str("status") == "review" || (reviewKind == ReviewKindApproval && outcome == "accepted" && row.Str("status") == "open") {
 		status := "done"
-		if outcome == "sent-back" {
+		if reviewKind == ReviewKindApproval {
+			if outcome == "sent-back" {
+				status = "open"
+			} else {
+				status = "active"
+			}
+		} else if outcome == "sent-back" {
 			status = "active"
 		}
 		saved := w.units
@@ -560,6 +586,9 @@ func (s *Store) decideMember(w *wtx, g, m sqlitedb.Row, outcome, note, author, a
 		w.units = saved
 	} else {
 		// Not in review itself: record the decision as a closed round.
+		if err := ensureReviewTables(ctx, q); err != nil {
+			return err
+		}
 		r, _, err := sqlitedb.QueryOne(ctx, q, "SELECT COALESCE(MAX(round),0) n FROM review_rounds WHERE unit_id=?", unitID)
 		if err != nil {
 			return err
@@ -568,16 +597,16 @@ func (s *Store) decideMember(w *wtx, g, m sqlitedb.Row, outcome, note, author, a
 		if err != nil {
 			return err
 		}
-		if _, err := q.ExecContext(ctx, `INSERT INTO review_rounds(unit_id,round,opened_at,opened_by,note,note_by,base_kind,base_at,
-                   base_body,base_media,closed_at,closed_by,outcome,close_body,close_media) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		if _, err := q.ExecContext(ctx, `INSERT INTO review_rounds(unit_id,round,opened_at,opened_by,note,note_by,kind,base_kind,base_at,
+                   base_body,base_media,closed_at,closed_by,outcome,close_body,close_media) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 			unitID, r.Int("n")+1, g.Str("opened_at"), g.Str("created_by"), "["+label+"] "+g.Str("note"), g.Str("created_by"),
-			m.Str("base_kind"), m.Str("base_at"), m.Str("base_body"), m.Int("base_media"),
+			reviewKind, m.Str("base_kind"), m.Str("base_at"), m.Str("base_body"), m.Int("base_media"),
 			now, actor, outcome, row.Str("body"), media); err != nil {
 			return err
 		}
 	}
 	return w.log(actor, "review.group.member", unitID, pyjson.NewObject("uid", row.Get("uid"), "title", row.Get("title"),
-		"review", groupRef(g.Int("id")), "group_title", g.Get("title"), "outcome", outcome, "note", note))
+		"review", groupRef(g.Int("id")), "group_title", g.Get("title"), "review_kind", reviewKind, "outcome", outcome, "note", note))
 }
 
 // insertComment adds a comment row inside an open write (AddComment's insert
@@ -804,7 +833,8 @@ func (s *Store) groupObject(ctx context.Context, q sqlitedb.Querier, g sqlitedb.
 			"kind", c.Get("kind"), "body", c.Get("body"), "created_at", c.Get("created_at"), "resolved", resolved,
 			"resolved_at", c.Get("resolved_at")))
 	}
-	return pyjson.NewObject("id", groupRef(id), "kind", "review_group", "title", g.Get("title"), "summary", g.Get("summary"),
+	return pyjson.NewObject("id", groupRef(id), "kind", "review_group", "review_kind", normalizeReviewKind(g.Str("kind")),
+		"title", g.Get("title"), "summary", g.Get("summary"),
 		"review_note", g.Get("note"), "anchors", anchors, "warnings", warnings, "status", g.Get("status"),
 		"round", g.Get("round"), "created_at", g.Get("created_at"), "created_by", g.Get("created_by"),
 		"opened_at", g.Get("opened_at"), "updated_at", g.Get("updated_at"), "members", list, "pending", pending,
@@ -817,11 +847,12 @@ func groupsOfUnit(ctx context.Context, q sqlitedb.Querier, unitID int64) ([]any,
 	if has, err := hasReviewTables(ctx, q); err != nil || !has {
 		return out, err
 	}
-	rows, err := sqlitedb.Query(ctx, q, `SELECT g.id, g.title, g.status, g.round, m.outcome, m.note FROM review_group_members m
+	rows, err := sqlitedb.Query(ctx, q, `SELECT g.*, m.outcome, m.note AS mnote FROM review_group_members m
                    JOIN review_groups g ON g.id=m.group_id WHERE m.unit_id=? ORDER BY g.id`, unitID)
 	for _, r := range rows {
 		out = append(out, pyjson.NewObject("id", groupRef(r.Int("id")), "title", r.Get("title"), "status", r.Get("status"),
-			"round", r.Get("round"), "outcome", nilIfEmpty(r.Str("outcome")), "note", r.Get("note")))
+			"review_kind", normalizeReviewKind(r.Str("kind")),
+			"round", r.Get("round"), "outcome", nilIfEmpty(r.Str("outcome")), "note", r.Get("mnote")))
 	}
 	return out, err
 }

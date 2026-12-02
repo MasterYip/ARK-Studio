@@ -18,6 +18,7 @@ import {
   NEEDS_CHANGED, applyToEach, needsProjectKey, countBubbleEl, needsNewKeys, refreshNeedsNew, refreshAssigned,
   needsFilterBar, needsFilterFor, saveNeedsFilter, stripMd, markNoticesRead, clearNotices,
 } from "../needs-ui.js";
+import { reviewAcceptStatus, reviewSendBackStatus } from "../review-model.js";
 import { assigneeChip } from "../assignee.js";
 
 // The selection survives redraws (a filter change, an accept elsewhere) but
@@ -219,7 +220,9 @@ function acceptSelected(ctx, reviews, decisions, done) {
     label: t("needs.bulk_note"), required: false, action: t("needs.bulk_action"),
     onRun: async (note) => {
       done();
-      await applyToEach(ctx, reviews, { note, kind: "accepted", status: "done", doneKey: "needs.bulk_done", failedKey: "needs.bulk_failed" });
+      await applyToEach(ctx, reviews, {
+        note, kind: "accepted", status: (item) => reviewAcceptStatus(item), doneKey: "needs.bulk_done", failedKey: "needs.bulk_failed",
+      });
     },
   });
 }
@@ -230,7 +233,9 @@ function sendBackSelected(ctx, reviews, decisions, done) {
     label: t("review.reason_each"), required: true, action: t("needs.send_back"),
     onRun: async (note) => {
       done();
-      await applyToEach(ctx, reviews, { note, kind: "sent_back", status: "active", doneKey: "review.sent_back_n", failedKey: "review.sent_back_failed" });
+      await applyToEach(ctx, reviews, {
+        note, kind: "sent_back", status: (item) => reviewSendBackStatus(item), doneKey: "review.sent_back_n", failedKey: "review.sent_back_failed",
+      });
     },
   });
 }

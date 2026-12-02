@@ -242,7 +242,7 @@ function mediaElement(kind, resolved, label) {
   return h("img", { class: "rich-img", src: resolved.src, alt: label || "", loading: "lazy" });
 }
 
-const NOT_EMBEDDABLE = new Set(["file", "task", "anchor", "query", "mailto", "app", "unit"]);
+const NOT_EMBEDDABLE = new Set(["file", "task", "anchor", "query", "mailto", "app", "unit", "session"]);
 
 // A tiny, dependency-free highlighter. It only ever creates text nodes and
 // spans (no innerHTML), so code from an agent stays inert. Unknown languages
@@ -454,6 +454,9 @@ function htmlNodes(source, opts, slots = []) {
       // A unit (and a heading in it): opened in the app (ark-links.js).
       link.classList.add("rich-ark-link");
       link.dataset.unitRef = resolved.ref;
+    } else if (resolved.kind === "session") {
+      link.classList.add("rich-ark-link");
+      link.dataset.sessionRef = resolved.id;
     } else if (resolved.kind !== "anchor" && resolved.kind !== "query") link.target = "_blank";
     if (resolved.kind === "media") link.dataset.mediaId = resolved.mediaId;
   }
@@ -509,6 +512,12 @@ function inlineTokenNodes(token, opts) {
       // "[Round 3 results](F-0021#behavioral-acceptance)": opened in the app (ark-links.js).
       return [h("a", {
         href: resolved.href, class: "rich-ark-link", title: token.title || undefined, "data-unit-ref": resolved.ref,
+      }, children())];
+    }
+    if (resolved.kind === "session") {
+      // "[the run](session:s_…)": the session in the Sessions panel (ark-links.js).
+      return [h("a", {
+        href: resolved.href, class: "rich-ark-link", title: token.title || undefined, "data-session-ref": resolved.id,
       }, children())];
     }
     const local = resolved.kind === "file", app = resolved.kind === "app";

@@ -148,7 +148,7 @@ export async function confirmLinkDesktop({ hub = desktopHub(), modal, toast, req
     const settle = (value) => { if (!settled) { settled = true; resolve(value); } };
     const error = h("div", { class: "desktop-link-error", role: "alert", hidden: true });
     const body = h("div", { class: "desktop-link-body" },
-      h("div", { style: { fontSize: "13px", color: "var(--sub)", lineHeight: "1.6" } }, t("desktop.link.confirm")), error);
+      h("div", { style: { fontSize: "var(--fs-ui)", color: "var(--sub)", lineHeight: "1.6" } }, t("desktop.link.confirm")), error);
     const link = {
       label: t("desktop.link.action"), primary: true, close: false,
       onClick: async (_event, close) => {
@@ -246,7 +246,7 @@ export function newProjectLocation({ hub = desktopHub() } = {}) {
   if (!hub) return null;
   const select = h("select", { class: "select", "data-desktop-location": "" },
     h("option", { value: "local" }, t("desktop.location.local")));
-  const hint = h("div", { class: "muted desktop-location-hint", style: { fontSize: "10px", marginTop: "4px" } });
+  const hint = h("div", { class: "muted desktop-location-hint", style: { fontSize: "var(--fs-2xs)", marginTop: "4px" } });
   const field = h("div", { class: "field desktop-location", hidden: true },
     h("label", null, t("desktop.location")), select, hint);
   const servers = new Map();

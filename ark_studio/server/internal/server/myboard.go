@@ -170,6 +170,8 @@ func boardCards(ip *boardProject, cards []store.NeedsCard, seen store.NeedsSeen,
 		if card.Kind == "decision" {
 			kind = "decision"
 			item.Set("body", card.Body)
+		} else if card.ReviewKind != "" {
+			item.Set("review_kind", card.ReviewKind)
 		}
 		ip.add(kind, item, fresh, at)
 	}
@@ -396,10 +398,57 @@ func (c *reqCtx) getMeBoard() error {
 	if err := c.boardSessions(byID, user, auth, now); err != nil {
 		return err
 	}
+	pulses := map[string]*pyjson.Object{}
+	for _, ip := range list {
+		var gpuOv *pyjson.Object
+		if c.app.gpu() != nil {
+			if gsc, err := c.gpuScopeByID(ip.p.id); err == nil {
+				gpuOv = c.app.gpu().OverviewFor(gsc, ip.p.id)
+			}
+		}
+		det := pulseNeedsDetail{hasCardMetrics: true, hasAgentMetrics: true}
+		for _, raw := range ip.groups["review"] {
+			o, ok := raw.(*pyjson.Object)
+			if !ok {
+				continue
+			}
+			isNew := o.Value("new") == true
+			if strings.EqualFold(pyjson.Str(o.Value("review_kind")), store.ReviewKindApproval) {
+				det.approvalTotal++
+				if isNew {
+					det.approvalUnread++
+				}
+			} else {
+				det.acceptanceTotal++
+				if isNew {
+					det.acceptanceUnread++
+				}
+			}
+		}
+		det.decisionTotal = int64(len(ip.groups["decision"]))
+		det.decisionUnread = int64(ip.news["decision"])
+		det.repliesTotal = int64(len(ip.groups["reply"]))
+		det.repliesUnread = int64(ip.news["reply"])
+		det.assignedTotal = int64(len(ip.groups["assigned"]))
+		det.assignedUnread = int64(ip.news["assigned"])
+		det.agentTotal = int64(len(ip.groups["session"]))
+		det.agentUnread = int64(ip.news["session"])
+		needs := append([]any(nil), ip.groups["review"]...)
+		needs = append(needs, ip.groups["decision"]...)
+		pulses[ip.p.id] = c.buildRuntimePulseWithDetail(ip.p.id, gpuOv, needs, det.repliesUnread, 0, 0, det)
+	}
 	if only == "" {
 		kept := list[:0]
 		for _, ip := range list {
-			if ip.total() > 0 {
+			pulse := pulses[ip.p.id]
+			activeRuntime := false
+			if pulse != nil {
+				ag, _ := pulse.Value("agents").(*pyjson.Object)
+				gp, _ := pulse.Value("gpu").(*pyjson.Object)
+				activeRuntime = (ag != nil && (int64Of(ag.Value("running")) > 0 || int64Of(ag.Value("waiting")) > 0 || int64Of(ag.Value("errored")) > 0)) ||
+					(gp != nil && (int64Of(gp.Value("running")) > 0 || int64Of(gp.Value("queued")) > 0 || int64Of(gp.Value("failed")) > 0))
+			}
+			if ip.total() > 0 || activeRuntime {
 				kept = append(kept, ip)
 			}
 		}
@@ -422,8 +471,12 @@ func (c *reqCtx) getMeBoard() error {
 		}
 		total += ip.total()
 		fresh += ip.fresh()
-		out = append(out, pyjson.NewObject("id", ip.p.id, "name", ip.p.name, "may_review", ip.p.review,
-			"counts", counts, "groups", groups))
+		entry := pyjson.NewObject("id", ip.p.id, "name", ip.p.name, "may_review", ip.p.review,
+			"counts", counts, "groups", groups)
+		if pulse := pulses[ip.p.id]; pulse != nil {
+			entry.Set("pulse", pulse)
+		}
+		out = append(out, entry)
 	}
 	body := pyjson.NewObject("generated_at", store.MarkTimeOf(now), "scope", scope, "projects", out,
 		"totals", pyjson.NewObject("total", int64(total), "new", int64(fresh)))

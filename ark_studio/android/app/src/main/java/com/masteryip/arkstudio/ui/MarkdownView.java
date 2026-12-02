@@ -1,33 +1,75 @@
 package com.masteryip.arkstudio.ui;
 
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.text.SpannableString;
 import android.text.Spanned;
+import android.text.TextPaint;
 import android.text.method.LinkMovementMethod;
 import android.text.style.BackgroundColorSpan;
+import android.text.style.ClickableSpan;
 import android.text.style.ForegroundColorSpan;
 import android.text.style.RelativeSizeSpan;
+import android.text.style.ReplacementSpan;
 import android.text.style.StrikethroughSpan;
 import android.text.style.StyleSpan;
 import android.text.style.TypefaceSpan;
-import android.text.style.URLSpan;
+import android.view.Gravity;
 import android.view.View;
 import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.TableLayout;
+import android.widget.TableRow;
 import android.widget.TextView;
+import android.widget.Toast;
 
+import com.masteryip.arkstudio.R;
+import com.masteryip.arkstudio.SessionCode;
 import com.masteryip.arkstudio.model.Markdown;
 import com.masteryip.arkstudio.model.ReviewNote;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
-/** Renders {@link Markdown} blocks as native views. */
+/**
+ * Renders {@link Markdown} blocks as native views aligned with the desktop Web rich renderer:
+ * rounded unit/media/anchor pill bubbles, inline image figures, true multi-column tables,
+ * theme-aware syntax-highlighted code blocks, accented quotes/lists, and review anchors.
+ */
 public final class MarkdownView {
     /** Resolves relative links (e.g. {@code /api/media/3/raw}) and decides where they open. */
     public interface LinkHandler {
         void open(String href);
+    }
+
+    /** Optional loader for standalone inline Markdown images ({@code ![caption](media:123)}). */
+    public interface ImageHandler {
+        void load(String href, String caption, ImageView target);
+    }
+
+    /** Optional inline WebView renderer for Markdown containing LaTeX math or Mermaid diagrams. */
+    public interface RichRenderer {
+        View render(Context c, String source, LinkHandler links);
+    }
+
+    private static volatile RichRenderer richRenderer;
+
+    public static void setRichRenderer(RichRenderer renderer) {
+        richRenderer = renderer;
+    }
+
+    /** Returns an inline rich KaTeX/Mermaid view when available and needed, or {@code null}. */
+    public static View renderRich(Context c, String source, LinkHandler links) {
+        RichRenderer renderer = richRenderer;
+        if (renderer == null || !Markdown.needsWebRender(source)) return null;
+        return renderer.render(c, source, links);
     }
 
     private MarkdownView() {
@@ -37,26 +79,47 @@ public final class MarkdownView {
     public static final String ANCHOR_TAG = "anchor:";
 
     public static LinearLayout render(Context c, String source, LinkHandler links) {
+        return render(c, source, links, null);
+    }
+
+    public static LinearLayout render(Context c, String source, LinkHandler links, ImageHandler images) {
         LinearLayout column = Ui.column(c);
+        View rich = renderRich(c, source, links);
+        if (rich != null) {
+            column.addView(rich, Ui.lp(Ui.MATCH, Ui.WRAP));
+            return column;
+        }
         List<Markdown.Block> blocks = Markdown.parse(source);
         Map<Integer, String> ids = ReviewNote.blockIds(blocks);
         for (int i = 0; i < blocks.size(); i++) {
-            View view = blockView(c, blocks.get(i), links);
+            Markdown.Block block = blocks.get(i);
+            View view = blockView(c, block, links, images, i == 0);
             String id = ids.get(i);
             if (id != null) {
                 view.setTag(ANCHOR_TAG + id);
                 // The "{#id}" marker is for anchors only; the web hides it too.
-                if (view instanceof TextView && !ReviewNote.explicitId(blocks.get(i).inline.text).isEmpty()) {
-                    TextView text = (TextView) view;
-                    CharSequence value = text.getText();
-                    String plain = value.toString();
-                    String kept = ReviewNote.withoutExplicitId(plain);
-                    text.setText(value.subSequence(0, Math.min(kept.length(), value.length())));
+                if (block.inline != null && !ReviewNote.explicitId(block.inline.text).isEmpty()) {
+                    TextView text = findPrimaryText(view);
+                    if (text != null) {
+                        CharSequence value = text.getText();
+                        String plain = value.toString();
+                        String kept = ReviewNote.withoutExplicitId(plain);
+                        text.setText(value.subSequence(0, Math.min(kept.length(), value.length())));
+                    }
                 }
             }
             column.addView(view);
         }
         return column;
+    }
+
+    private static TextView findPrimaryText(View view) {
+        if (view instanceof TextView) return (TextView) view;
+        if (view instanceof LinearLayout && ((LinearLayout) view).getChildCount() > 0) {
+            View first = ((LinearLayout) view).getChildAt(0);
+            if (first instanceof TextView) return (TextView) first;
+        }
+        return null;
     }
 
     public static CharSequence spanned(Context c, Markdown.Inline inline, LinkHandler links) {
@@ -76,19 +139,57 @@ public final class MarkdownView {
                     break;
                 case Markdown.Span.CODE:
                     text.setSpan(new TypefaceSpan("monospace"), span.start, span.end, flags);
+                    text.setSpan(new ForegroundColorSpan(Ui.color(c, R.color.ark_link)), span.start, span.end, flags);
                     text.setSpan(new BackgroundColorSpan(Ui.codeBg(c)), span.start, span.end, flags);
-                    text.setSpan(new RelativeSizeSpan(0.92f), span.start, span.end, flags);
+                    text.setSpan(new RelativeSizeSpan(0.90f), span.start, span.end, flags);
                     break;
-                case Markdown.Span.LINK:
+                case Markdown.Span.LINK: {
                     final String href = span.href;
-                    text.setSpan(new URLSpan(href) {
+                    String kind = Markdown.linkKind(href);
+                    boolean pill = "unit".equals(kind) || "media".equals(kind)
+                            || "anchor".equals(kind) || "file".equals(kind);
+                    text.setSpan(new ClickableSpan() {
                         @Override
                         public void onClick(View widget) {
                             if (links != null) links.open(href);
                         }
+
+                        @Override
+                        public void updateDrawState(TextPaint ds) {
+                            if (!pill) {
+                                ds.setColor(Ui.color(c, R.color.ark_link));
+                                ds.setUnderlineText(true);
+                            } else {
+                                ds.setUnderlineText(false);
+                            }
+                        }
                     }, span.start, span.end, flags);
-                    text.setSpan(new ForegroundColorSpan(Ui.accent(c)), span.start, span.end, flags);
+                    if (pill) {
+                        int fill;
+                        int fg;
+                        int stroke;
+                        boolean boldPill;
+                        if ("unit".equals(kind)) {
+                            fill = Ui.color(c, R.color.ark_btn);
+                            fg = Ui.color(c, R.color.ark_btn_text);
+                            stroke = androidx.core.graphics.ColorUtils.setAlphaComponent(Ui.accent(c), 50);
+                            boldPill = true;
+                        } else if ("media".equals(kind) || "anchor".equals(kind)) {
+                            fill = Ui.accentSoft(c);
+                            fg = Ui.color(c, R.color.ark_link);
+                            stroke = androidx.core.graphics.ColorUtils.setAlphaComponent(Ui.accent(c), 42);
+                            boldPill = false;
+                        } else {
+                            fill = Ui.codeBg(c);
+                            fg = Ui.color(c, R.color.ark_link);
+                            stroke = Ui.border(c);
+                            boldPill = false;
+                        }
+                        text.setSpan(new PillSpan(c, fill, stroke, fg, boldPill, "file".equals(kind)),
+                                span.start, span.end, flags);
+                    }
                     break;
+                }
                 default:
                     break;
             }
@@ -96,60 +197,275 @@ public final class MarkdownView {
         return text;
     }
 
-    private static View blockView(Context c, Markdown.Block block, LinkHandler links) {
+    /** Desktop-style rounded pill bubble for inline unit/media/anchor/file references. */
+    private static final class PillSpan extends ReplacementSpan {
+        private final int fill;
+        private final int stroke;
+        private final int textColor;
+        private final float radiusPx;
+        private final float padHPx;
+        private final float padVPx;
+        private final float marginHPx;
+        private final float strokePx;
+        private final Typeface typeface;
+        private final float scale;
+
+        PillSpan(Context c, int fill, int stroke, int textColor, boolean bold, boolean mono) {
+            this.fill = fill;
+            this.stroke = stroke;
+            this.textColor = textColor;
+            this.radiusPx = Ui.dp(c, 999);
+            this.padHPx = Ui.dp(c, 6);
+            this.padVPx = Ui.dp(c, 1);
+            this.marginHPx = Ui.dp(c, 2);
+            this.strokePx = Math.max(1f, Ui.dp(c, 1) * 0.75f);
+            this.typeface = mono ? Typeface.MONOSPACE : (bold ? Ui.bold(c) : Ui.medium(c));
+            this.scale = mono ? 0.88f : 0.92f;
+        }
+
+        private Paint configure(Paint source) {
+            Paint p = new Paint(source);
+            p.setAntiAlias(true);
+            p.setTextSize(source.getTextSize() * scale);
+            p.setTypeface(typeface);
+            p.setUnderlineText(false);
+            return p;
+        }
+
+        @Override
+        public int getSize(Paint paint, CharSequence text, int start, int end, Paint.FontMetricsInt fm) {
+            Paint p = configure(paint);
+            return Math.round(p.measureText(text, start, end) + padHPx * 2 + marginHPx * 2);
+        }
+
+        @Override
+        public void draw(Canvas canvas, CharSequence text, int start, int end,
+                         float x, int top, int y, int bottom, Paint paint) {
+            Paint tp = configure(paint);
+            Paint.FontMetrics fm = tp.getFontMetrics();
+            float textWidth = tp.measureText(text, start, end);
+            float left = x + marginHPx;
+            float right = left + textWidth + padHPx * 2;
+            float rectTop = Math.max(top, y + fm.ascent - padVPx);
+            float rectBottom = Math.min(bottom, y + fm.descent + padVPx);
+            float radius = Math.min(radiusPx, (rectBottom - rectTop) / 2f);
+            RectF rect = new RectF(left, rectTop, right, rectBottom);
+
+            Paint bg = new Paint(Paint.ANTI_ALIAS_FLAG);
+            bg.setStyle(Paint.Style.FILL);
+            bg.setColor(fill);
+            canvas.drawRoundRect(rect, radius, radius, bg);
+
+            if (stroke != 0) {
+                Paint st = new Paint(Paint.ANTI_ALIAS_FLAG);
+                st.setStyle(Paint.Style.STROKE);
+                st.setStrokeWidth(strokePx);
+                st.setColor(stroke);
+                canvas.drawRoundRect(rect, radius, radius, st);
+            }
+
+            tp.setColor(textColor);
+            canvas.drawText(text, start, end, left + padHPx, y, tp);
+        }
+    }
+
+    private static View blockView(Context c, Markdown.Block block, LinkHandler links,
+                                  ImageHandler images, boolean first) {
         switch (block.kind) {
             case HEADING: {
-                float size = block.level <= 1 ? 22 : block.level == 2 ? 19 : block.level == 3 ? 17 : 15;
+                float size = block.level <= 1 ? 18.5f : block.level == 2 ? 16f : block.level == 3 ? 14.5f : 13.5f;
+                LinearLayout wrap = Ui.column(c);
                 TextView view = Ui.label(c, spanned(c, block.inline, links), size, Ui.text(c), true);
-                view.setPadding(0, Ui.dp(c, 10), 0, Ui.dp(c, 4));
-                return linkify(view);
+                view.setLetterSpacing(-0.012f);
+                view.setTextIsSelectable(true);
+                wrap.addView(linkify(view));
+                if (block.level <= 2) {
+                    wrap.addView(Ui.divider(c), Ui.margins(c, Ui.MATCH, Math.max(1, Ui.dp(c, 1) / 2), 0, 4, 0, 0));
+                }
+                wrap.setLayoutParams(Ui.margins(c, Ui.MATCH, Ui.WRAP, 0, first ? 0 : 10, 0, 5));
+                return wrap;
             }
             case CODE:
-            case TABLE: {
-                HorizontalScrollView scroll = new HorizontalScrollView(c);
-                scroll.setBackground(Ui.rounded(Ui.codeBg(c), Ui.border(c), c, 8));
-                TextView code = Ui.label(c, block.raw, 12.5f, Ui.text(c), false);
-                code.setTypeface(Typeface.MONOSPACE);
-                code.setTextIsSelectable(true);
-                code.setPadding(Ui.dp(c, 10), Ui.dp(c, 8), Ui.dp(c, 10), Ui.dp(c, 8));
-                scroll.addView(code);
-                scroll.setLayoutParams(Ui.margins(c, Ui.MATCH, Ui.WRAP, 0, 4, 0, 8));
-                return scroll;
-            }
+                return codeView(c, block);
+            case TABLE:
+                return tableView(c, block.raw, links);
+            case IMAGE:
+                return imageView(c, block, links, images);
             case LIST_ITEM: {
                 LinearLayout row = Ui.row(c);
-                row.setGravity(android.view.Gravity.TOP);
-                row.setPadding(Ui.dp(c, 4 + 16 * block.level), Ui.dp(c, 2), 0, Ui.dp(c, 2));
-                TextView marker = Ui.label(c, block.marker, 15, Ui.muted(c), false);
-                marker.setMinWidth(Ui.dp(c, 20));
-                row.addView(marker);
-                TextView body = linkify(Ui.body(c, spanned(c, block.inline, links)));
+                row.setGravity(Gravity.TOP);
+                row.setPadding(Ui.dp(c, 2 + 14 * block.level), Ui.dp(c, 2), 0, Ui.dp(c, 2));
+                int markerColor = "☑".equals(block.marker)
+                        ? Ui.ok(c)
+                        : "•".equals(block.marker) ? Ui.accent(c) : Ui.muted(c);
+                boolean boldMarker = "•".equals(block.marker) || "☑".equals(block.marker);
+                TextView marker = Ui.label(c, block.marker, 14, markerColor, boldMarker);
+                if (!boldMarker) marker.setTypeface(Ui.medium(c));
+                row.addView(marker, Ui.lp(Ui.dp(c, 18), Ui.WRAP));
+                TextView body = linkify(Ui.label(c, spanned(c, block.inline, links), 14, Ui.text(c), false));
+                body.setLineSpacing(0, 1.32f);
+                body.setTextIsSelectable(true);
                 row.addView(body, Ui.lp(0, Ui.WRAP, 1));
                 return row;
             }
             case QUOTE: {
                 LinearLayout row = Ui.row(c);
+                row.setBackground(Ui.rounded(Ui.color(c, R.color.ark_secondary_bg), 0, c, 8));
+                row.setPadding(Ui.dp(c, 8), Ui.dp(c, 6), Ui.dp(c, 10), Ui.dp(c, 6));
                 View bar = new View(c);
-                bar.setBackgroundColor(Ui.border(c));
+                bar.setBackground(Ui.rounded(Ui.accent(c), 0, c, 2));
                 row.addView(bar, Ui.lp(Ui.dp(c, 3), Ui.MATCH));
-                TextView body = linkify(Ui.label(c, spanned(c, block.inline, links), 15, Ui.muted(c), false));
-                body.setPadding(Ui.dp(c, 10), Ui.dp(c, 2), 0, Ui.dp(c, 2));
-                row.addView(body, Ui.lp(0, Ui.WRAP, 1));
+                TextView body = linkify(Ui.label(c, spanned(c, block.inline, links), 13.5f, Ui.muted(c), false));
+                body.setLineSpacing(0, 1.32f);
+                body.setTextIsSelectable(true);
+                row.addView(body, Ui.margins(c, 0, Ui.WRAP, 8, 0, 0, 0));
+                ((LinearLayout.LayoutParams) body.getLayoutParams()).weight = 1;
                 row.setLayoutParams(Ui.margins(c, Ui.MATCH, Ui.WRAP, 0, 4, 0, 6));
                 return row;
             }
             case RULE: {
                 View rule = Ui.divider(c);
-                rule.setLayoutParams(Ui.margins(c, Ui.MATCH, Ui.dp(c, 1), 0, 8, 0, 8));
+                rule.setLayoutParams(Ui.margins(c, Ui.MATCH, Math.max(1, Ui.dp(c, 1)), 0, 8, 0, 8));
                 return rule;
             }
             case PARAGRAPH:
             default: {
-                TextView view = linkify(Ui.body(c, spanned(c, block.inline, links)));
+                TextView view = linkify(Ui.label(c, spanned(c, block.inline, links), 14, Ui.text(c), false));
+                view.setLineSpacing(0, 1.34f);
+                view.setTextIsSelectable(true);
                 view.setPadding(0, Ui.dp(c, 2), 0, Ui.dp(c, 6));
                 return view;
             }
         }
+    }
+
+    private static View codeView(Context c, Markdown.Block block) {
+        LinearLayout box = Ui.column(c);
+        box.setBackground(Ui.rounded(Ui.codeBg(c), Ui.border(c), c, 10));
+        box.setLayoutParams(Ui.margins(c, Ui.MATCH, Ui.WRAP, 0, 4, 0, 8));
+        LinearLayout header = Ui.row(c);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(Ui.dp(c, 10), Ui.dp(c, 2), Ui.dp(c, 6), Ui.dp(c, 2));
+        boolean hasLang = block.lang != null && !block.lang.isEmpty();
+        TextView lang = Ui.label(c,
+                hasLang ? block.lang.toUpperCase(Locale.ROOT) : c.getString(R.string.sw_code),
+                10.5f, hasLang ? Ui.color(c, R.color.ark_link) : Ui.muted(c), true);
+        lang.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        header.addView(lang, Ui.lp(0, Ui.WRAP, 1));
+        TextView copy = Ui.mediumLabel(c, c.getString(android.R.string.copy), 10.5f, Ui.muted(c));
+        copy.setGravity(Gravity.CENTER);
+        copy.setBackground(Ui.rounded(Ui.cardColor(c), Ui.border(c), c, 5));
+        copy.setPadding(Ui.dp(c, 8), Ui.dp(c, 2), Ui.dp(c, 8), Ui.dp(c, 2));
+        Ui.clickable(copy, v -> {
+            ClipboardManager clip = (ClipboardManager) c.getSystemService(Context.CLIPBOARD_SERVICE);
+            if (clip != null) clip.setPrimaryClip(ClipData.newPlainText("code", block.raw));
+            Toast.makeText(c, c.getString(android.R.string.copy), Toast.LENGTH_SHORT).show();
+        });
+        header.addView(copy, Ui.margins(c, Ui.WRAP, Ui.dp(c, 24), 0, 3, 0, 3));
+        box.addView(header);
+        box.addView(Ui.divider(c));
+        HorizontalScrollView scroll = new HorizontalScrollView(c);
+        scroll.setHorizontalScrollBarEnabled(false);
+        boolean isDiff = "diff".equals(block.lang) || "patch".equals(block.lang);
+        CharSequence highlighted = isDiff
+                ? SessionCode.highlightDiff(c, block.raw)
+                : SessionCode.highlight(c, block.raw, block.lang);
+        TextView code = Ui.label(c, highlighted, 12f, Ui.text(c), false);
+        code.setTypeface(Typeface.MONOSPACE);
+        code.setTextIsSelectable(true);
+        code.setLineSpacing(0, 1.28f);
+        code.setPadding(Ui.dp(c, 11), Ui.dp(c, 8), Ui.dp(c, 11), Ui.dp(c, 9));
+        scroll.addView(code);
+        box.addView(scroll);
+        return box;
+    }
+
+    /** Splits one parsed table row into cells (supports both {@code │} from Markdown.parse and raw {@code |}). */
+    public static String[] tableCells(String line) {
+        if (line == null) return new String[0];
+        String trimmed = line.trim();
+        if (trimmed.indexOf('│') >= 0 && trimmed.indexOf('|') < 0) {
+            String[] cells = trimmed.split("\\s*│\\s*", -1);
+            for (int i = 0; i < cells.length; i++) cells[i] = cells[i].trim();
+            return cells;
+        }
+        if (trimmed.startsWith("|")) trimmed = trimmed.substring(1);
+        if (trimmed.endsWith("|")) trimmed = trimmed.substring(0, trimmed.length() - 1);
+        String[] cells = trimmed.split("(?<!\\\\)\\|", -1);
+        for (int i = 0; i < cells.length; i++) cells[i] = cells[i].trim().replace("\\|", "|");
+        return cells;
+    }
+
+    private static View tableView(Context c, String raw, LinkHandler links) {
+        HorizontalScrollView scroller = new HorizontalScrollView(c);
+        scroller.setHorizontalScrollBarEnabled(false);
+        scroller.setFillViewport(true);
+        scroller.setBackground(Ui.rounded(Ui.cardColor(c), Ui.border(c), c, 8));
+        scroller.setClipToOutline(true);
+        scroller.setLayoutParams(Ui.margins(c, Ui.MATCH, Ui.WRAP, 0, 4, 0, 8));
+        TableLayout table = new TableLayout(c);
+        table.setStretchAllColumns(true);
+        scroller.addView(table, new android.widget.FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP));
+        String[] rows = raw.split("\\n");
+        int rowIndex = 0;
+        int maxCols = 0;
+        for (int i = 0; i < rows.length; i++) {
+            String line = rows[i].trim();
+            if (line.isEmpty()) continue;
+            if (i == 1 && line.matches("[\\s|:\\-│]+")) continue;
+            TableRow row = new TableRow(c);
+            boolean header = rowIndex == 0;
+            int bg = header
+                    ? Ui.codeBg(c)
+                    : (rowIndex % 2 == 0 ? Ui.color(c, R.color.ark_secondary_bg) : Ui.cardColor(c));
+            String[] cells = tableCells(line);
+            if (cells.length > maxCols) maxCols = cells.length;
+            for (String cell : cells) {
+                TextView text = linkify(Ui.label(c, spanned(c, Markdown.inline(cell), links),
+                        12.5f, Ui.text(c), header));
+                text.setLineSpacing(0, 1.25f);
+                text.setTextIsSelectable(true);
+                text.setBackground(Ui.rounded(bg, Ui.border(c), c, 0));
+                text.setPadding(Ui.dp(c, 9), Ui.dp(c, 5), Ui.dp(c, 9), Ui.dp(c, 5));
+                row.addView(text, new TableRow.LayoutParams(Ui.WRAP, Ui.MATCH));
+            }
+            table.addView(row);
+            rowIndex++;
+        }
+        if (maxCols > 0 && maxCols <= 3) {
+            table.setShrinkAllColumns(true);
+        }
+        return scroller;
+    }
+
+    private static View imageView(Context c, Markdown.Block block, LinkHandler links, ImageHandler images) {
+        String caption = block.marker == null ? "" : block.marker;
+        String href = block.raw == null ? "" : block.raw;
+        if (images == null) {
+            TextView fallback = linkify(Ui.label(c,
+                    spanned(c, Markdown.inline("[" + (caption.isEmpty() ? c.getString(R.string.image) : caption) + "](" + href + ")"), links),
+                    13.5f, Ui.text(c), false));
+            fallback.setPadding(0, Ui.dp(c, 3), 0, Ui.dp(c, 5));
+            return fallback;
+        }
+        LinearLayout figure = Ui.column(c);
+        figure.setBackground(Ui.rounded(Ui.codeBg(c), Ui.border(c), c, 8));
+        figure.setPadding(Ui.dp(c, 6), Ui.dp(c, 6), Ui.dp(c, 6), Ui.dp(c, 6));
+        figure.setLayoutParams(Ui.margins(c, Ui.MATCH, Ui.WRAP, 0, 4, 0, 6));
+        ImageView preview = new ImageView(c);
+        preview.setAdjustViewBounds(true);
+        preview.setMaxHeight(Ui.dp(c, 210));
+        preview.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        preview.setContentDescription(caption.isEmpty() ? c.getString(R.string.image) : caption);
+        figure.addView(preview, Ui.lp(Ui.MATCH, Ui.WRAP));
+        if (!caption.isEmpty()) {
+            TextView cap = Ui.small(c, caption);
+            cap.setPadding(Ui.dp(c, 2), Ui.dp(c, 4), Ui.dp(c, 2), 0);
+            figure.addView(cap);
+        }
+        images.load(href, caption, preview);
+        if (links != null) Ui.clickable(figure, v -> links.open(href));
+        return figure;
     }
 
     private static TextView linkify(TextView view) {

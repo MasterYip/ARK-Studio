@@ -85,7 +85,8 @@ export function attachActivity(view) {
         // Shared with the other graphs and the filter rail (activity-data.js):
         // the first reply may come from that cache, later ones (the nodes
         // changed) are fresh.
-        const reply = await loadActivityData(settings.days, { fresh: Boolean(fetchedFor) && fetchedFor.split("|")[0] === String(settings.days) });
+        const load = view.opts.loadActivityData || loadActivityData;
+        const reply = await load(settings.days, { fresh: Boolean(fetchedFor) && fetchedFor.split("|")[0] === String(settings.days) });
         if (destroyed) return;
         data = reply && typeof reply === "object" ? reply : null;
         fetchedFor = key;

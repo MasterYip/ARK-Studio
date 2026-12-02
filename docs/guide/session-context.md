@@ -102,8 +102,8 @@ When uploads are on:
   `<project>.ark/sessions/internal/`, so a copied project keeps its
   conversations. If the original is no longer on the server, the copy is listed
   as **ARK copy** and can be read and continued as a new session.
-- Limits: 4 MB per upload, 256 KB per line (longer lines are replaced by a
-  marker), 50 MB per session and 500 MB per project. Server operators can
+- Limits: 4 MB per upload, 4 MiB per line (longer lines are replaced by a
+  marker), 200 MiB per session and 500 MB per project. Server operators can
   change the last three with `ARK_SESSION_LINE_KB`, `ARK_SESSION_MAX_MB` and
   `ARK_SESSION_PROJECT_MAX_MB`.
 - **Project export** leaves sessions out unless you tick **Include session

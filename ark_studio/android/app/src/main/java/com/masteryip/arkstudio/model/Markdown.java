@@ -18,7 +18,7 @@ public final class Markdown {
     private Markdown() {
     }
 
-    public enum Kind { HEADING, PARAGRAPH, CODE, LIST_ITEM, QUOTE, RULE, TABLE }
+    public enum Kind { HEADING, PARAGRAPH, CODE, LIST_ITEM, QUOTE, RULE, TABLE, IMAGE }
 
     public static final class Block {
         public final Kind kind;
@@ -75,6 +75,8 @@ public final class Markdown {
     private static final Pattern TASK = Pattern.compile("^\\[( |x|X)\\]\\s+(.*)$");
     private static final Pattern RULE = Pattern.compile("^\\s{0,3}([-*_])(\\s*\\1){2,}\\s*$");
     private static final Pattern TABLE_ROW = Pattern.compile("^\\s*\\|.*\\|\\s*$");
+    private static final Pattern STANDALONE_IMAGE = Pattern.compile(
+            "^\\s*!\\[([^\\]]*)\\]\\(\\s*<?([^)\\s>]+)>?(?:\\s+[\"'][^\"']*[\"'])?\\s*\\)\\s*$");
 
     public static List<Block> parse(String source) {
         List<Block> blocks = new ArrayList<>();
@@ -117,6 +119,13 @@ public final class Markdown {
             if (RULE.matcher(line).matches() && paragraph.length() == 0) {
                 flush(blocks, paragraph, quote);
                 blocks.add(new Block(Kind.RULE, 0, null, null, null, null));
+                i++;
+                continue;
+            }
+            Matcher standaloneImg = STANDALONE_IMAGE.matcher(line);
+            if (standaloneImg.matches()) {
+                flush(blocks, paragraph, quote);
+                blocks.add(new Block(Kind.IMAGE, 0, standaloneImg.group(1).trim(), null, null, standaloneImg.group(2).trim()));
                 i++;
                 continue;
             }
@@ -209,12 +218,37 @@ public final class Markdown {
     // ---------------------------------------------------------------- inline
 
     private static final Pattern BARE_URL = Pattern.compile("https?://[^\\s<>()\\[\\]]+[^\\s<>()\\[\\].,;:!?'\"]");
+    private static final Pattern BARE_UNIT_OR_MEDIA = Pattern.compile(
+            "(?<![A-Za-z0-9_/-])((?:T|TP|F|Q|N|I|D|M|E|R|RG|A|P|S|C|L|K|W)-\\d{2,8}(?:#[A-Za-z0-9_-]+)?|media:\\d{1,12}(?:@[0-9:.]+(?:-[0-9:.]+)?)?)(?![A-Za-z0-9_/-])");
+    private static final Pattern UNIT_HREF = Pattern.compile(
+            "^(?:unit:)?(?:prj_[A-Za-z0-9]+/)?[A-Z]{1,6}-\\d{1,8}(?:#.*)?$");
+    private static final Pattern UNIT_API_HREF = Pattern.compile(
+            "(?:^|/)api/(?:agent/v1/)?units/[A-Z]{1,6}-\\d{1,8}(?:[/?#].*)?$");
+    private static final Pattern MEDIA_HREF = Pattern.compile(
+            "^(?:media:\\d{1,18}(?:@[0-9:.]+(?:-[0-9:.]+)?)?|/api/(?:agent/v1/)?media/\\d{1,18}/raw(?:[?#].*)?)$");
+
+    /** Classifies a Markdown link target for pill/bubble vs hyperlink styling. */
+    public static String linkKind(String href) {
+        if (href == null) return "url";
+        String value = href.trim();
+        if (value.isEmpty()) return "url";
+        if (UNIT_HREF.matcher(value).matches()
+                || UNIT_API_HREF.matcher(value).find()
+                || value.matches(".*[?&]unit=[A-Z]{1,6}-\\d{1,8}(?:[&#].*)?")) {
+            return "unit";
+        }
+        if (MEDIA_HREF.matcher(value).matches()) return "media";
+        if (value.startsWith("#") && !value.startsWith("#/")) return "anchor";
+        if (value.toLowerCase(Locale.ROOT).startsWith("file:")) return "file";
+        return "url";
+    }
 
     public static Inline inline(String source) {
         StringBuilder out = new StringBuilder();
         List<Span> spans = new ArrayList<>();
         parseInline(source == null ? "" : source, out, spans);
         linkifyBare(out, spans);
+        linkifyUnitAndMediaRefs(out, spans);
         return new Inline(out.toString(), spans);
     }
 
@@ -350,13 +384,31 @@ public final class Markdown {
         }
     }
 
+    private static void linkifyUnitAndMediaRefs(StringBuilder out, List<Span> spans) {
+        Matcher m = BARE_UNIT_OR_MEDIA.matcher(out);
+        while (m.find()) {
+            boolean covered = false;
+            for (Span span : spans) {
+                if ((span.type == Span.LINK || span.type == Span.CODE)
+                        && m.start() < span.end && m.end() > span.start) {
+                    covered = true;
+                    break;
+                }
+            }
+            if (!covered) spans.add(new Span(m.start(), m.end(), Span.LINK, m.group(1)));
+        }
+    }
+
     // ---------------------------------------------------------- web fallback
 
     private static final Pattern HTML_BLOCK = Pattern.compile(
             "(?im)^\\s*<(div|table|iframe|details|svg|img|video|audio|section|figure|p|span|br|style|script)\\b");
     private static final Pattern MATH = Pattern.compile("(?s)\\$\\$.+?\\$\\$|\\\\\\[.+?\\\\\\]|\\\\\\(.+?\\\\\\)");
+    private static final Pattern INLINE_MATH = Pattern.compile(
+            "(?<!\\\\)\\$(?!\\s)((?:[^$\\n\\\\]|\\\\.)+?)(?<!\\s)\\$(?!\\d)");
+    private static final Pattern CURRENCY_INNER = Pattern.compile("^\\d[\\d,.]*(?:\\s+.*)?$");
 
-    /** True when the body has Mermaid, LaTeX math or raw HTML that only the web renderer handles. */
+    /** True when the body has Mermaid, LaTeX math (display or inline) or raw HTML for rich rendering. */
     public static boolean needsWebRender(String body) {
         if (body == null || body.isEmpty()) return false;
         for (Block block : parse(body)) {
@@ -365,7 +417,18 @@ public final class Markdown {
                 return true;
             }
         }
-        String withoutCode = body.replaceAll("(?s)```.*?```", "");
-        return MATH.matcher(withoutCode).find() || HTML_BLOCK.matcher(withoutCode).find();
+        String withoutCode = body.replaceAll("(?s)```.*?```", "")
+                .replaceAll("(?s)~~~.*?~~~", "")
+                .replaceAll("`[^`\\n]+`", "");
+        if (MATH.matcher(withoutCode).find() || HTML_BLOCK.matcher(withoutCode).find()) return true;
+        Matcher inline = INLINE_MATH.matcher(withoutCode);
+        while (inline.find()) {
+            String inner = inline.group(1);
+            if (inner != null && !inner.isEmpty() && !inner.endsWith("-")
+                    && !CURRENCY_INNER.matcher(inner).matches()) {
+                return true;
+            }
+        }
+        return false;
     }
 }

@@ -577,7 +577,7 @@ export function renderSettings(host, ctx) {
   const remoteLocalPort = h("input", { class: "input", placeholder: "8890", value: storeValue("ark.remoteLocalPort") || "8890" });
   const remoteMount = h("input", { class: "input", placeholder: "/tmp/ark-project", value: storeValue("ark.remoteMount") });
   const remoteFacts = h("div", { class: "settings-lead", style: { whiteSpace: "pre-wrap" } }, t("settings.remote.loading"));
-  const remoteCommand = h("textarea", { class: "input", rows: "3", readonly: true, style: { fontFamily: "ui-monospace, Consolas, monospace", fontSize: "10.5px" } });
+  const remoteCommand = h("textarea", { class: "input", rows: "3", readonly: true, style: { fontFamily: "var(--font-mono)", fontSize: "var(--fs-xs)" } });
   const remoteCopy = h("button", { class: "ghost-btn" }, icon("copy", "sm"), t("settings.remote.copy_tunnel"));
   const remoteMountCopy = h("button", { class: "ghost-btn" }, icon("copy", "sm"), t("settings.remote.copy_mount"));
   const refreshRemoteCommand = () => {
@@ -1561,7 +1561,7 @@ export function renderSettings(host, ctx) {
   const gpuWorkDir = h("input", { class: "input", placeholder: t("settings.gpu.workdir_placeholder") });
   const gpuCommand = h("textarea", {
     class: "input", rows: "3", placeholder: "python train.py --cfg config.yaml", // i18n-ignore: command sample
-    style: { fontFamily: "ui-monospace, Consolas, monospace", fontSize: "10.5px" },
+    style: { fontFamily: "var(--font-mono)", fontSize: "var(--fs-xs)" },
   });
   const gpuDispatchOut = h("pre", { class: "code-box" }, t("settings.gpu.no_request"));
   const gpuDispatchNote = h("div", { class: "settings-note" }, icon("shield", "sm"),
@@ -2337,7 +2337,7 @@ export function renderSettings(host, ctx) {
           class: "row", style: { alignItems: "center", gap: "8px", padding: "6px 0", borderTop: "1px solid var(--line-soft)" },
         },
           h("div", { style: { minWidth: "0", flex: "1" } },
-            h("div", { style: { fontWeight: "600", fontSize: "11px" } },
+            h("div", { style: { fontWeight: "600", fontSize: "var(--fs-xs)" } },
               `${blackboxReason(snapshot.reason)} · ${fmtDate(snapshot.created_at)}`),
             h("div", { class: "physics-hint" },
               t("settings.snapshot.meta", { units: snapshot.unit_count || 0, links: snapshot.link_count || 0, size: formatBytes(snapshot.snapshot_size) }))),

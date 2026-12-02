@@ -23,6 +23,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"time"
 
 	"arkstudio/go/internal/compat/pyjson"
 	"arkstudio/go/internal/compat/pytext"
@@ -69,8 +70,11 @@ func (m *Manager) startAccount(h *Hooks, actor, platform, requested string) (*mo
 	if id == "" && h.ModelAccountDefault != nil {
 		id = h.ModelAccountDefault(actor, platform)
 	}
+	if id == "" && h.ModelAccountPick != nil {
+		id = h.ModelAccountPick(actor, platform)
+	}
 	if id == "" || id == AccountServer {
-		return nil, nil
+		return serverLaunch(h, platform), nil
 	}
 	l, err := h.ModelAccount(actor, platform, id, isolatedActor(h, actor))
 	if err != nil {
@@ -85,12 +89,21 @@ func (m *Manager) spawnAccount(h *Hooks, s *Session, actor, platform string) (*m
 	id := strOr(s.Meta.Value("model_account"))
 	m.mu.Unlock()
 	if id == "" {
-		return nil, nil
+		return serverLaunch(h, platform), nil
 	}
 	if h == nil || h.ModelAccount == nil {
 		return nil, serr("model accounts are not available on this server", 409, "MODEL_ACCOUNT_UNAVAILABLE")
 	}
 	return h.ModelAccount(actor, platform, id, false) // isolation is checked once the Linux account is known
+}
+
+// serverLaunch is what the server's own setup of platform adds (its
+// proxy); nil when nothing.
+func serverLaunch(h *Hooks, platform string) *modelaccounts.Launch {
+	if h == nil || h.ModelAccountServer == nil || !accountPlatform(platform) {
+		return nil
+	}
+	return h.ModelAccountServer(platform)
 }
 
 // accountError is a session error for an account refusal.
@@ -202,7 +215,7 @@ func quotaExhaustedLocked(meta *pyjson.Object, status string) bool {
 // nil when none).  Problem: the newest session ended with an error that
 // says the account cannot be used (modelaccounts.ProblemOf).
 type AccountUsage struct {
-	Sessions                         int
+	Sessions, RecentSessions         int // RecentSessions: active in the last 7 days
 	InputTokens, OutputTokens, Total int64
 	LastUsed                         string
 	RateLimits                       *pyjson.Object
@@ -318,20 +331,11 @@ func (m *Manager) AccountUsage() map[string]*AccountUsage {
 		problem := sessionProblemLocked(s.Meta)
 		m.mu.Unlock()
 		if id == "" {
-			// The server's own setup: only whether it is usable.
+			// The server's own setup.
 			if !accountPlatform(platform) {
 				continue
 			}
-			key := ServerUsageKey(platform)
-			u := out[key]
-			if u == nil {
-				u = &AccountUsage{}
-				out[key] = u
-			}
-			if last >= u.LastUsed {
-				u.LastUsed, u.Problem = last, withAt(problem, last)
-			}
-			continue
+			id = ServerUsageKey(platform)
 		}
 		u := out[id]
 		if u == nil {
@@ -339,6 +343,9 @@ func (m *Manager) AccountUsage() map[string]*AccountUsage {
 			out[id] = u
 		}
 		u.Sessions++
+		if t, err := time.Parse(time.RFC3339Nano, last); err == nil && time.Since(t) < 7*24*time.Hour {
+			u.RecentSessions++
+		}
 		if last >= u.LastUsed {
 			u.LastUsed, u.Problem = last, withAt(problem, last)
 		}

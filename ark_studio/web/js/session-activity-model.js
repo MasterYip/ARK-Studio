@@ -20,19 +20,19 @@
 //   | stopped, startedAt, endedAt, durationMs, lastOutput, tokens, itemId,
 //   sessionId, background }
 
-const AGENT_TOOLS = new Set(["task", "agent", "spawn_agent", "subagent", "dispatch_agent"]);
-const COMMAND_TOOLS = new Set(["bash", "shell", "command", "exec", "execute", "terminal", "powershell", "monitor"]);
+const AGENT_TOOLS = new Set(["task", "agent", "spawn_agent", "subagent", "dispatch_agent", "invoke_subagent"]);
+const COMMAND_TOOLS = new Set(["bash", "shell", "command", "exec", "execute", "terminal", "powershell", "monitor", "run_command", "schedule"]);
 const KILL_TOOLS = new Set(["killshell", "killbash", "taskstop", "kill_shell", "stop_task"]);
 const OUTPUT_TOOLS = new Set(["bashoutput", "taskoutput", "bash_output", "task_output"]);
 const ACTIVE_SESSION = ["starting", "running", "idle", "stopping"];
 const STATUS_ORDER = { running: 0, failed: 1, stopped: 2, completed: 3 };
 // The ARK update watcher (feed listener) is plumbing: it shows in the
 // background-task chip but does not keep a session busy.
-const WATCHER_RE = /ark[-_ ]?watch|\/api\/agent\/v1\/updates|agentwatch|ark_wake/i;
+const WATCHER_RE = /ark[-_ ]?watch|ark[-_ ]?server(?:\.exe)?\s+agent\s+watch|\/api\/agent\/v1\/updates|agentwatch|ark_wake/i;
 
 /** Is this background entry the ARK watcher? */
 export function isWatcherEntry(entry) {
-  return entry?.kind === "background" && [entry.label, entry.detail, entry.command].some((text) => text && WATCHER_RE.test(text));
+  return entry?.kind === "background" && [entry.label, entry.detail, entry.command, entry.CommandLine].some((text) => text && WATCHER_RE.test(text));
 }
 
 const lower = (value) => String(value ?? "").trim().toLowerCase();
@@ -72,17 +72,32 @@ function backgroundId(item) {
   const meta = obj(item.meta);
   const task = obj(item.task);
   const direct = task.id || meta.backgroundTaskId || meta.background_task_id || meta.shellId || meta.bash_id || meta.task_id
-    || meta.agentId || meta.agent_id;
+    || meta.agentId || meta.agent_id || meta.conversationId || meta.conversation_id;
   if (direct) return String(direct);
   const output = textOf(item.output);
-  const match = output.match(/\bwith ID:\s*([A-Za-z0-9_.:-]+?)[.,]?(?:\s|$)/i) || output.match(/\bagentId:\s*([A-Za-z0-9_.:-]+)/i)
-    || output.match(/\b(?:shell|task) id:\s*([A-Za-z0-9_.:-]+)/i);
+  const match = output.match(/\bwith task id:\s*([A-Za-z0-9_./:-]+?)[.,]?(?:\s|$)/i)
+    || output.match(/(?:^|\n)Task:\s*([A-Za-z0-9_./:-]+?)[.,]?(?:\s|$)/i)
+    || output.match(/\bwith ID:\s*([A-Za-z0-9_./:-]+?)[.,]?(?:\s|$)/i)
+    || output.match(/\bagentId:\s*([A-Za-z0-9_./:-]+)/i)
+    || output.match(/\b(?:shell|task) id:\s*([A-Za-z0-9_./:-]+?)[.,]?(?:\s|$)/i)
+    || output.match(/\bconversation[_ ]?id:\s*([A-Za-z0-9_.-]+)/i);
   return match ? match[1] : "";
 }
 
 function targetId(input) {
   const src = obj(input);
-  return String(src.shell_id || src.bash_id || src.task_id || src.agent_id || src.id || "");
+  return String(
+    src.shell_id || src.bash_id || src.task_id || src.TaskId || src.taskId
+    || src.agent_id || src.conversation_id || src.conversationId || src.ConversationId
+    || src.id || ""
+  );
+}
+
+function manageTaskOutputLine(output) {
+  const text = textOf(output);
+  const match = text.match(/(?:^|\n)Log output:[ \t]*\r?\n?([\s\S]*)$/i);
+  if (match) return lastLine(match[1]);
+  return lastLine(text);
 }
 
 function outputStatus(output) {
@@ -99,13 +114,24 @@ function durationMs(start, end, now) {
   return Number.isFinite(from) && Number.isFinite(to) ? Math.max(0, to - from) : null;
 }
 
+function isBackgroundTool(item) {
+  const name = lower(item?.name);
+  const task = obj(item?.task);
+  const input = obj(item?.input);
+  const meta = obj(item?.meta);
+  return Boolean(
+    task.background || input.run_in_background || input.IsDaemon || input.is_daemon
+    || meta.isAsync || name === "schedule"
+    || /\bbackground task with task id:/i.test(textOf(item?.output))
+  );
+}
+
 /** Is this tool item a sub-agent call, a background command, or neither? */
 export function toolActivityKind(item) {
   const name = lower(item?.name);
   const task = obj(item?.task);
-  const input = obj(item?.input);
   if (AGENT_TOOLS.has(name) || lower(task.type) === "agent") return "subagent";
-  const background = Boolean(task.background || input.run_in_background || obj(item?.meta).isAsync);
+  const background = isBackgroundTool(item);
   if (background && (COMMAND_TOOLS.has(name) || lower(task.type) === "command" || !AGENT_TOOLS.has(name))) return "background";
   return "";
 }
@@ -163,6 +189,38 @@ export function sessionActivity(items = [], { session = null, sessions = [], now
       if (item.status !== "error") finish(byTask.get(targetId(input)), "stopped", item.completed_at || item.at);
       continue;
     }
+    if (name === "manage_task") {
+      const action = lower(input.Action ?? input.action);
+      const id = targetId(input) || backgroundId({ output: item.output });
+      const entry = id ? byTask.get(id) : null;
+      if (action === "kill") {
+        if (item.status !== "error") finish(entry, "stopped", item.completed_at || item.at);
+      } else if (action === "status") {
+        if (entry && item.output != null) {
+          const line = manageTaskOutputLine(item.output);
+          if (line) entry.lastOutput = line;
+          finish(entry, outputStatus(item.output), item.completed_at || item.at);
+        }
+      }
+      continue;
+    }
+    if (name === "manage_subagents") {
+      const action = lower(input.Action ?? input.action);
+      if (action === "kill" && item.status !== "error") {
+        const ids = [
+          ...(Array.isArray(input.ConversationIds) ? input.ConversationIds : []),
+          ...(Array.isArray(input.conversation_ids) ? input.conversation_ids : []),
+          ...(Array.isArray(input.conversationIds) ? input.conversationIds : []),
+        ];
+        const single = targetId(input);
+        if (single) ids.push(single);
+        for (const rawId of ids) {
+          const id = String(rawId || "").trim();
+          if (id) finish(byTask.get(id), "stopped", item.completed_at || item.at);
+        }
+      }
+      continue;
+    }
     if (OUTPUT_TOOLS.has(name)) {
       const entry = byTask.get(targetId(input));
       if (entry && item.output != null) {
@@ -176,18 +234,22 @@ export function sessionActivity(items = [], { session = null, sessions = [], now
     if (!kind) continue;
     const task = obj(item.task);
     const meta = obj(item.meta);
-    const background = kind === "background" || Boolean(task.background || input.run_in_background || meta.isAsync);
+    const background = kind === "background" || isBackgroundTool(item);
     const toolStatus = item.status === "error" ? "failed" : item.status === "running" ? "running" : "completed";
     // A task record knows best; a background call returned at once, so
     // without one it runs until a notification says otherwise.
     let status = normalizeTaskStatus(task.status) || (background ? (toolStatus === "failed" ? "failed" : "running") : toolStatus);
     if (!normalizeTaskStatus(task.status) && !background) status = toolStatus;
+    const command = String(input.command || input.CommandLine || "");
     const entry = {
       key: `tool:${item.id}`, id: backgroundId(item), kind, source: "tool", background,
-      label: kind === "subagent" ? firstLine(input.description || task.description || input.prompt || item.name)
-        : firstLine(input.description || task.description || input.command || item.name),
-      command: String(input.command || ""),
-      detail: kind === "subagent" ? String(input.subagent_type || input.agent_type || task.subagent_type || "") : firstLine(input.command || ""),
+      label: kind === "subagent"
+        ? firstLine(input.description || task.description || input.Role || input.role || input.prompt || input.Prompt || input.TypeName || input.type_name || item.name)
+        : firstLine(input.description || input.toolSummary || task.description || command || input.Prompt || input.prompt || item.name),
+      command,
+      detail: kind === "subagent"
+        ? String(input.subagent_type || input.agent_type || task.subagent_type || input.TypeName || input.type_name || input.Role || input.role || "")
+        : firstLine(command || input.CronExpression || input.Prompt || input.prompt || ""),
       model: String(input.model || meta.model || ""),
       status, startedAt: task.started_at || item.at || null,
       endedAt: status === "running" ? null : (task.ended_at || item.completed_at || null),
@@ -262,7 +324,7 @@ export function taskBadge(item) {
   if (!kind && !task.id) return null;
   const status = normalizeTaskStatus(task.status) || (item?.status === "running" ? "running" : "");
   return {
-    kind: kind || "command", background: Boolean(task.background || obj(item?.input).run_in_background),
+    kind: kind || "command", background: isBackgroundTool(item),
     status, text: lastLine(task.summary || task.last || item?.last_output || item?.child_tool || "", 160),
     tokens: Number(obj(item?.meta).totalTokens || task.total_tokens || item?.child_tokens) || null,
   };

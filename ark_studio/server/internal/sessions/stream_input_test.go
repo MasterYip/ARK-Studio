@@ -35,6 +35,10 @@ func TestMain(m *testing.M) {
 		fakeGemini()
 		return
 	}
+	if os.Getenv("ARK_FAKE_AGY_ACP") == "1" { // an Antigravity ACP server (antigravity_acp_test.go)
+		fakeAgyACP()
+		return
+	}
 	if os.Getenv("ARK_FAKE_AGY") == "1" { // a headless Antigravity CLI (antigravity_test.go)
 		fakeAgy()
 		return

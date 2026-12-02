@@ -133,8 +133,8 @@ func envInt(name string, def int64) int64 {
 func CurrentLimits() Limits {
 	return Limits{
 		Chunk:   4 * 1024 * 1024,
-		Line:    envInt("ARK_SESSION_LINE_KB", 256) * 1024,
-		Session: envInt("ARK_SESSION_MAX_MB", 50) * 1024 * 1024,
+		Line:    envInt("ARK_SESSION_LINE_KB", 4096) * 1024,
+		Session: envInt("ARK_SESSION_MAX_MB", 200) * 1024 * 1024,
 		Project: envInt("ARK_SESSION_PROJECT_MAX_MB", 500) * 1024 * 1024,
 	}
 }

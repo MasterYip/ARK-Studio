@@ -47,5 +47,5 @@ EOF
 
 mkdir -p "$out"
 deb="$out/ark-server_${version}_${arch}.deb"
-dpkg-deb --root-owner-group --build "$pkg" "$deb" >/dev/null
+dpkg-deb --root-owner-group -Zxz --build "$pkg" "$deb" >/dev/null
 echo "$deb"

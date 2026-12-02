@@ -437,7 +437,7 @@ func inboxProposalBrief(p *pyjson.Object) *pyjson.Object {
 		return nil
 	}
 	out := pyjson.NewObject()
-	for _, k := range []string{"project", "project_name", "parent", "parent_title", "line", "type", "title", "session", "agent", "confidence", "by"} {
+	for _, k := range []string{"project", "project_name", "parent", "parent_title", "line", "type", "title", "session", "agent", "confidence", "by", "unrelated"} {
 		if v := p.Value(k); v != nil && v != "" {
 			out.Set(k, v)
 		}
@@ -665,7 +665,7 @@ func (c *reqCtx) inboxPost(path string) error {
 		c.ok(pyjson.NewObject("unit", unit, "item", c.app.inboxItemReload(c.ctx, user, userID, id)))
 		return nil
 	case "reject":
-		done, err = o.RejectInboxItem(c.ctx, userID, id, user, pyjson.Str(orDefault(c.body.Value("note"), "")))
+		done, err = o.RejectInboxItem(c.ctx, userID, id, user, pyjson.Str(orDefault(c.body.Value("note"), "")), pyjson.Truthy(c.body.Value("if_unrelated")))
 	case "reopen":
 		done, err = o.ReopenInboxItem(c.ctx, userID, id)
 	case "unseen": // "Mark unread"
@@ -794,6 +794,18 @@ func (a *App) inboxAccept(ctx context.Context, user, userID, id string, choice *
 			return pytext.Strip(pyjson.Str(orDefault(choice.Value(key), "")))
 		}
 		return pytext.Strip(pyjson.Str(orDefault(proposal.Value(key), "")))
+	}
+	if pyjson.Truthy(proposal.Value("unrelated")) && (choice == nil || !choice.Has("project")) {
+		return nil, apiErr(400, "Choose a project first.", "INBOX_NO_PROJECT")
+	}
+	if by == "assistant:inbox" {
+		prefs, err := a.Org.GetInboxPrefs(ctx, userID)
+		if err != nil {
+			return nil, err
+		}
+		if !inboxAutoEligible(proposal, prefs) {
+			return nil, apiErr(409, "The suggestion requires confirmation.", "INBOX_CLOSED")
+		}
 	}
 	projectID := pick("project")
 	if projectID == "" {

@@ -35,13 +35,13 @@ export async function downloadBundle(uids, depth) {
   toast(t("export_bundle.started", { n: info.nodes, files: info.files, size: formatBytes(info.bytes) }));
 }
 
-export function exportBundleMenuItem(units) {
+export function exportBundleMenuItem(units, download = downloadBundle) {
   const uids = (units || []).map((unit) => String(unit?.uid || "")).filter(Boolean);
   if (!uids.length) return null;
   return {
     label: t("export_bundle.menu"), icon: "download", children: [
-      { label: t("export_bundle.with_refs"), icon: "link", onClick: () => downloadBundle(uids, 1) },
-      { label: t("export_bundle.selected_only"), icon: "file", onClick: () => downloadBundle(uids, 0) },
+      { label: t("export_bundle.with_refs"), icon: "link", onClick: () => download(uids, 1) },
+      { label: t("export_bundle.selected_only"), icon: "file", onClick: () => download(uids, 0) },
     ],
   };
 }

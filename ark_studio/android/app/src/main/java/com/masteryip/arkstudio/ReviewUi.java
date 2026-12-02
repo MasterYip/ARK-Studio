@@ -121,7 +121,7 @@ final class ReviewUi {
         if (note == null || note.trim().isEmpty()) {
             LinearLayout box = barBox(a, Ui.border(a), 0x00000000);
             TextView label = Ui.label(a, a.getString(R.string.review_no_note), 13, Ui.muted(a), false);
-            label.setTypeface(Typeface.defaultFromStyle(Typeface.ITALIC));
+            label.setTypeface(Typeface.create(Ui.regular(a), Typeface.ITALIC));
             box.addView(label);
             if (focus != null && !focus.trim().isEmpty()) {
                 TextView text = Ui.body(a, focus.trim());
@@ -352,7 +352,12 @@ final class ReviewUi {
             lp.setMargins(0, Ui.dp(a, 4), Ui.dp(a, 8), Ui.dp(a, 4));
             row.addView(thumb, lp);
             String c = caption;
-            Ui.clickable(thumb, v -> a.startActivity(MediaActivity.intent(a, url, c, image ? "image" : "video")));
+            String mediaKind = image ? "image" : "video";
+            int mediaId = m.optInt("id");
+            String mediaRef = mediaId > 0 ? "media:" + mediaId : MediaDownload.extractMediaRef(url);
+            Ui.clickable(thumb, v -> a.startActivity(MediaActivity.intent(a, url, c, mediaKind)));
+            MediaMenu.attach(a, thumb, url, c, mediaKind, mediaRef, true,
+                    () -> a.startActivity(MediaActivity.intent(a, url, c, mediaKind)), null);
             shown++;
         }
         scroll.addView(row);
@@ -460,6 +465,80 @@ final class ReviewUi {
 
     // ------------------------------------------------------------ actions
 
+    /** One Needs card action that adapts between full icon+text and compact icon-only buttons. */
+    static final class Action {
+        final int icon;
+        final String label;
+        final boolean primary;
+        final boolean enabled;
+        final View.OnClickListener listener;
+        Ui.IconButton view;
+        boolean compactIconOnly;
+
+        Action(int icon, String label, boolean primary, boolean enabled, View.OnClickListener listener) {
+            this.icon = icon;
+            this.label = label;
+            this.primary = primary;
+            this.enabled = enabled;
+            this.listener = listener;
+        }
+
+        Action(int icon, String label, boolean primary, View.OnClickListener listener) {
+            this(icon, label, primary, true, listener);
+        }
+
+        void update(int nextIcon, String nextLabel, boolean selected) {
+            if (view == null) return;
+            view.setIcon(nextIcon);
+            view.setLabel(compactIconOnly ? "" : nextLabel);
+            view.setDescription(nextLabel);
+            view.setSelected(selected);
+        }
+    }
+
+    /**
+     * Single-row width-adaptive card action bar: keeps full icon + text when width fits; on narrow
+     * phone widths, keeps the primary CTA labeled while switching secondary actions to crisp icon
+     * buttons so all actions sit comfortably on one row.
+     */
+    static LinearLayout actionBar(BaseActivity a, List<Action> actions) {
+        LinearLayout row = Ui.row(a);
+        row.setPadding(0, Ui.dp(a, 6), 0, 0);
+        if (actions == null || actions.isEmpty()) return row;
+        List<String> labels = new ArrayList<>(actions.size());
+        boolean hasPrimary = false;
+        for (Action action : actions) {
+            labels.add(action.label);
+            if (action.primary) hasPrimary = true;
+        }
+        int cardWidthDp = com.masteryip.arkstudio.model.NeedsToolbarLayout.availableCardWidthDp(
+                a.getResources().getConfiguration().screenWidthDp, !(a instanceof ResearchActivity));
+        boolean compact = com.masteryip.arkstudio.model.NeedsToolbarLayout.useCompactCardActions(cardWidthDp, labels);
+        for (int i = 0; i < actions.size(); i++) {
+            Action action = actions.get(i);
+            boolean keepLabel = !compact || action.primary || (!hasPrimary && i == 0);
+            action.compactIconOnly = !keepLabel;
+            Ui.IconButton btn = Ui.iconButton(a, action.icon, keepLabel ? action.label : "",
+                    action.label, action.primary, false);
+            btn.setEnabled(action.enabled);
+            btn.setOnClickListener(action.listener);
+            action.view = btn;
+            LinearLayout.LayoutParams lp;
+            if (!compact) {
+                lp = Ui.lp(0, Ui.WRAP, 1);
+            } else if (keepLabel) {
+                lp = Ui.lp(0, Ui.WRAP, 1);
+            } else {
+                btn.setMinWidthDp(44);
+                lp = Ui.lp(Ui.WRAP, Ui.WRAP);
+            }
+            int start = i == 0 ? 0 : Ui.dp(a, 6);
+            lp.setMargins(start, Ui.dp(a, 2), 0, Ui.dp(a, 2));
+            row.addView(btn, lp);
+        }
+        return row;
+    }
+
     /** A row of equal-width buttons that wraps two per line. */
     static LinearLayout buttonGrid(Context c, List<Button> buttons) {
         LinearLayout grid = Ui.column(c);
@@ -484,7 +563,7 @@ final class ReviewUi {
         EditText input = Ui.multiline(a, label);
         if (initial != null) input.setText(initial);
         body.addView(input);
-        AlertDialog dialog = new AlertDialog.Builder(a).setTitle(title).setView(body)
+        AlertDialog dialog = new ArkDialogs.Platform(a).setTitle(title).setView(body)
                 .setNegativeButton(R.string.cancel, null).setPositiveButton(action, null).create();
         dialog.setOnShowListener(d -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             String text = input.getText().toString().trim();
@@ -564,7 +643,7 @@ final class ReviewUi {
         body.addView(input);
         android.widget.ScrollView scroll = new android.widget.ScrollView(a);
         scroll.addView(body);
-        AlertDialog dialog = new AlertDialog.Builder(a).setTitle(title).setView(scroll)
+        AlertDialog dialog = new ArkDialogs.Platform(a).setTitle(title).setView(scroll)
                 .setNegativeButton(R.string.cancel, null).setPositiveButton(action, null).create();
         dialog.setOnShowListener(d -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             List<JSONObject> checked = new ArrayList<>();
@@ -715,73 +794,214 @@ final class ReviewUi {
     static void commentBox(NodeActivity a, LinearLayout content, JSONObject unit, Done done) {
         String uid = unit.optString("uid");
         JSONArray comments = unit.optJSONArray("comments");
-        content.addView(Ui.heading(a, a.getString(R.string.needs_comment)));
-        int from = comments == null ? 0 : Math.max(0, comments.length() - 5);
-        for (int i = from; comments != null && i < comments.length(); i++) {
-            JSONObject c = comments.optJSONObject(i);
-            if (c == null) continue;
-            LinearLayout row = Ui.column(a);
-            row.setPadding(0, Ui.dp(a, 6), 0, Ui.dp(a, 6));
-            String kind = str(c, "kind");
-            boolean decision = kind.equals("accepted") || kind.equals("sent_back") || kind.equals("decided");
-            String meta = str(c, "author") + (decision ? " · " + outcome(a, kind) : "")
-                    + " · " + Fmt.ago(a, str(c, "created_at"));
-            row.addView(Ui.small(a, meta));
-            boolean resolved = !str(c, "resolved_at").isEmpty() || c.optBoolean("resolved");
-            row.addView(Ui.label(a, str(c, "body"), 14, resolved ? Ui.muted(a) : Ui.text(a), false));
-            java.util.regex.Matcher images = COMMENT_IMAGE.matcher(str(c, "body"));
-            while (images.find()) {
-                String url = Links.absolute(a, "/api/media/" + images.group(1) + "/raw");
-                ImageView image = new ImageView(a);
-                image.setContentDescription(a.getString(R.string.node_open_image));
-                image.setScaleType(ImageView.ScaleType.FIT_CENTER);
-                row.addView(image, Ui.lp(Ui.MATCH, Ui.dp(a, 100)));
-                Images.load(a, a.api, a.session, url, 320, image);
-                Ui.clickable(image, v -> a.startActivity(MediaActivity.intent(a, url, a.getString(R.string.image), "image")));
-            }
-            content.addView(row);
+        int totalComments = comments == null ? 0 : comments.length();
+        int openCount = com.masteryip.arkstudio.model.CommentThreads.openUserCount(comments);
+
+        LinearLayout header = Ui.row(a);
+        header.setPadding(0, Ui.dp(a, 10), 0, Ui.dp(a, 4));
+        header.addView(Ui.label(a, a.getString(R.string.needs_comment), 14, Ui.text(a), true));
+        header.addView(Ui.chip(a, String.valueOf(totalComments), Ui.muted(a), Ui.codeBg(a)),
+                Ui.margins(a, Ui.WRAP, Ui.WRAP, 6, 0, 0, 0));
+        if (openCount > 0) {
+            header.addView(Ui.chip(a, a.getString(R.string.ni_comment_open_n, openCount),
+                    Ui.warn(a), Ui.warnSoft(a)), Ui.margins(a, Ui.WRAP, Ui.WRAP, 4, 0, 0, 0));
         }
+        content.addView(header);
+
+        List<com.masteryip.arkstudio.model.CommentThreads.Thread> threads =
+                com.masteryip.arkstudio.model.CommentThreads.threadComments(comments);
+        if (threads.isEmpty()) {
+            content.addView(Ui.small(a, a.getString(R.string.ni_comment_empty)));
+        } else {
+            for (com.masteryip.arkstudio.model.CommentThreads.Thread thread : threads) {
+                content.addView(commentCard(a, uid, thread.comment, false, done));
+                if (!thread.replies.isEmpty()) {
+                    LinearLayout repliesWrap = Ui.row(a);
+                    repliesWrap.setPadding(Ui.dp(a, 10), 0, 0, 0);
+                    View rail = new View(a);
+                    rail.setBackground(Ui.rounded(Ui.border(a), 0, a, 2));
+                    repliesWrap.addView(rail, Ui.margins(a, Ui.dp(a, 2), Ui.MATCH, 0, 2, 8, 4));
+                    LinearLayout repliesCol = Ui.column(a);
+                    for (JSONObject reply : thread.replies) {
+                        repliesCol.addView(commentCard(a, uid, reply, true, done));
+                    }
+                    repliesWrap.addView(repliesCol, Ui.lp(0, Ui.WRAP, 1));
+                    content.addView(repliesWrap);
+                }
+            }
+        }
+
         if (a.session.isReadOnly()) return;
         EditText box = Ui.multiline(a, a.getString(R.string.needs_comment_label));
         a.commentDraft = box;
         content.addView(box);
         content.addView(Ui.small(a, a.getString(R.string.review_comment_hint)));
         boolean inReview = "review".equals(unit.optString("status"));
-        List<Button> buttons = new ArrayList<>();
+        boolean openDecision = !inReview && "decision".equals(unit.optString("type"))
+                && !"done".equals(unit.optString("status"));
+        List<Action> actions = new ArrayList<>();
         Done after = () -> {
             box.setText("");
             if (done != null) done.run();
         };
         if (inReview) {
-            Button accept = Ui.button(a, a.getString(R.string.needs_accept), true, false);
-            accept.setOnClickListener(v -> { if (a.commentReady()) accept(a, uid, box.getText().toString().trim(), after); });
-            buttons.add(accept);
-            Button back = Ui.button(a, a.getString(R.string.needs_send_back), false, false);
-            back.setOnClickListener(v -> { if (a.commentReady()) sendBack(a, uid, box.getText().toString().trim(), after); });
-            buttons.add(back);
+            actions.add(new Action(R.drawable.ic_pulse_check, a.getString(R.string.needs_accept), true,
+                    v -> { if (a.commentReady()) accept(a, uid, box.getText().toString().trim(), after); }));
+            actions.add(new Action(R.drawable.ic_web_undo, a.getString(R.string.needs_send_back), false,
+                    v -> { if (a.commentReady()) sendBack(a, uid, box.getText().toString().trim(), after); }));
+        } else if (openDecision) {
+            actions.add(new Action(R.drawable.ic_pulse_check, a.getString(R.string.needs_decide), true,
+                    v -> { if (a.commentReady()) decide(a, uid, after); }));
         }
-        Button add = Ui.button(a, a.getString(R.string.needs_add_comment), !inReview, false);
-        add.setOnClickListener(v -> {
+        final Action[] addRef = new Action[1];
+        Action add = new Action(R.drawable.ic_web_send, a.getString(R.string.needs_add_comment),
+                !inReview && !openDecision, v -> {
             if (!a.commentReady()) return;
             String text = box.getText().toString().trim();
             if (text.isEmpty()) {
                 box.setError(a.getString(R.string.needs_reason_required));
                 return;
             }
-            add.setEnabled(false);
+            if (addRef[0].view != null) addRef[0].view.setEnabled(false);
             com.masteryip.arkstudio.ui.Async.run(a, () -> a.api.post("/api/units/" + ArkClient.enc(uid) + "/comments",
                     new JSONObject().put("body", text).put("kind", "comment")), result -> {
-                add.setEnabled(true);
+                if (addRef[0].view != null) addRef[0].view.setEnabled(true);
                 a.toast(a.getString(R.string.needs_commented, uid));
                 if (box.getText().toString().trim().equals(text)) box.setText("");
                 if (done != null) done.run();
-            }, error -> { add.setEnabled(true); a.toastError(error); });
+            }, error -> {
+                if (addRef[0].view != null) addRef[0].view.setEnabled(true);
+                a.toastError(error);
+            });
         });
-        buttons.add(add);
-        Button attach = Ui.button(a, a.getString(R.string.node_image), false, false);
-        attach.setOnClickListener(v -> a.pickCommentImage());
-        buttons.add(attach);
-        content.addView(buttonGrid(a, buttons));
+        addRef[0] = add;
+        actions.add(add);
+        actions.add(new Action(R.drawable.ic_web_overview, a.getString(R.string.node_image), false,
+                v -> a.pickCommentImage()));
+        content.addView(actionBar(a, actions));
+    }
+
+    private static View commentCard(NodeActivity a, String uid, JSONObject c, boolean isReply, Done done) {
+        String authorKind = com.masteryip.arkstudio.model.CommentThreads.authorKind(c);
+        boolean isAgent = "agent".equals(authorKind);
+        boolean resolved = com.masteryip.arkstudio.model.CommentThreads.isResolved(c);
+        String kind = str(c, "kind");
+        boolean decision = kind.equals("accepted") || kind.equals("sent_back") || kind.equals("decided");
+        long commentId = c.optLong("id", -1);
+
+        LinearLayout card = Ui.column(a);
+        int bg = isReply ? Ui.color(a, R.color.ark_secondary_bg) : Ui.cardColor(a);
+        int stroke = !isAgent && !resolved
+                ? androidx.core.graphics.ColorUtils.setAlphaComponent(Ui.warn(a), 110)
+                : Ui.border(a);
+        card.setBackground(Ui.rounded(bg, stroke, a, 10));
+        card.setPadding(Ui.dp(a, 10), Ui.dp(a, 7), Ui.dp(a, 8), Ui.dp(a, 7));
+        card.setLayoutParams(Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 3, 0, 3));
+
+        // Top meta row: [author icon + name] [kind pill] [resolved pill] ... [time] [Reply] [Resolve]
+        LinearLayout meta = Ui.row(a);
+        meta.setGravity(Gravity.CENTER_VERTICAL);
+        ImageView whoIcon = new ImageView(a);
+        whoIcon.setImageResource(isAgent ? R.drawable.ic_web_command : R.drawable.ic_web_user);
+        whoIcon.setColorFilter(isAgent ? Ui.color(a, R.color.ark_link) : Ui.muted(a));
+        meta.addView(whoIcon, Ui.margins(a, Ui.dp(a, 13), Ui.dp(a, 13), 0, 0, 4, 0));
+        String rawAuthor = com.masteryip.arkstudio.model.CommentThreads.authorName(c);
+        final String author = rawAuthor.isEmpty()
+                ? a.getString(isAgent ? R.string.ni_comment_agent : R.string.oe_unassigned) : rawAuthor;
+        TextView authorView = Ui.oneLine(Ui.label(a, author, 12,
+                resolved ? Ui.muted(a) : isAgent ? Ui.color(a, R.color.ark_link) : Ui.text(a), true));
+        meta.addView(authorView, Ui.lp(0, Ui.WRAP, 1));
+
+        if (decision) {
+            int pillFg = "sent_back".equals(kind) ? Ui.warn(a) : "accepted".equals(kind) ? Ui.ok(a) : Ui.accent(a);
+            int pillBg = "sent_back".equals(kind) ? Ui.warnSoft(a) : "accepted".equals(kind) ? Ui.okSoft(a) : Ui.accentSoft(a);
+            meta.addView(Ui.chip(a, outcome(a, kind), pillFg, pillBg),
+                    Ui.margins(a, Ui.WRAP, Ui.WRAP, 4, 0, 0, 0));
+        }
+        if (resolved) {
+            meta.addView(Ui.chip(a, "✓ " + a.getString(R.string.ni_comment_resolved), Ui.ok(a), Ui.okSoft(a)),
+                    Ui.margins(a, Ui.WRAP, Ui.WRAP, 4, 0, 0, 0));
+        }
+        meta.addView(Ui.label(a, Fmt.ago(a, str(c, "created_at")), 10.5f, Ui.faint(a), false),
+                Ui.margins(a, Ui.WRAP, Ui.WRAP, 4, 0, 2, 0));
+
+        if (!a.session.isReadOnly() && commentId > 0) {
+            ImageView replyBtn = commentActionIcon(a, R.drawable.ic_web_reply, Ui.muted(a),
+                    a.getString(R.string.ni_comment_reply),
+                    v -> replyToComment(a, uid, commentId, author, done));
+            meta.addView(replyBtn, Ui.lp(Ui.dp(a, 30), Ui.dp(a, 30)));
+            if (!isAgent) {
+                ImageView resolveBtn = commentActionIcon(a,
+                        resolved ? R.drawable.ic_web_refresh : R.drawable.ic_pulse_check,
+                        resolved ? Ui.muted(a) : Ui.ok(a),
+                        a.getString(resolved ? R.string.ni_comment_reopen : R.string.ni_comment_resolve),
+                        v -> toggleResolveComment(a, uid, commentId, !resolved, done));
+                meta.addView(resolveBtn, Ui.lp(Ui.dp(a, 30), Ui.dp(a, 30)));
+            }
+        }
+        card.addView(meta, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 0, 0, 4));
+
+        String commentBody = str(c, "body");
+        if (!commentBody.isEmpty()) {
+            boolean isLong = com.masteryip.arkstudio.model.CommentThreads.isLongComment(commentBody);
+            String shortPreview = isLong && commentBody.length() > 300
+                    ? commentBody.substring(0, 300).trim() + "…" : commentBody;
+            LinearLayout bodyWrap = Ui.column(a);
+            bodyWrap.addView(com.masteryip.arkstudio.ui.MarkdownView.render(
+                    a, isLong ? shortPreview : commentBody, href -> Links.open(a, href),
+                    (href, caption, target) -> NodeActivity.loadMarkdownImage(a, href, caption, target)));
+            if (resolved) bodyWrap.setAlpha(0.72f);
+            card.addView(bodyWrap);
+            if (isLong) {
+                final boolean[] expanded = {false};
+                TextView toggle = Ui.mediumLabel(a, a.getString(R.string.ni_comment_show_more),
+                        11.5f, Ui.color(a, R.color.ark_link));
+                toggle.setPadding(0, Ui.dp(a, 4), Ui.dp(a, 8), Ui.dp(a, 2));
+                Ui.clickable(toggle, v -> {
+                    expanded[0] = !expanded[0];
+                    bodyWrap.removeAllViews();
+                    bodyWrap.addView(com.masteryip.arkstudio.ui.MarkdownView.render(
+                            a, expanded[0] ? commentBody : shortPreview, href -> Links.open(a, href),
+                            (href, caption, target) -> NodeActivity.loadMarkdownImage(a, href, caption, target)));
+                    toggle.setText(expanded[0] ? R.string.ni_comment_show_less : R.string.ni_comment_show_more);
+                });
+                card.addView(toggle);
+            }
+        }
+        return card;
+    }
+
+    private static ImageView commentActionIcon(Context c, int iconRes, int tint, String desc, View.OnClickListener click) {
+        ImageView view = new ImageView(c);
+        view.setImageResource(iconRes);
+        view.setColorFilter(tint);
+        view.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        int pad = Ui.dp(c, 7);
+        view.setPadding(pad, pad, pad, pad);
+        view.setContentDescription(desc);
+        view.setTooltipText(desc);
+        Ui.clickable(view, click);
+        return view;
+    }
+
+    private static void replyToComment(BaseActivity a, String uid, long parentId, String author, Done done) {
+        noteDialog(a, a.getString(R.string.ni_comment_reply_to, author),
+                a.getString(R.string.needs_comment_label), false, "",
+                a.getString(R.string.ni_comment_reply), text -> {
+                    JSONObject payload = com.masteryip.arkstudio.model.CommentThreads.replyPayload(parentId, text);
+                    if (payload == null) return;
+                    a.call(() -> a.api.post("/api/units/" + ArkClient.enc(uid) + "/comments", payload), ok -> {
+                        a.toast(a.getString(R.string.home_reply_sent));
+                        if (done != null) done.run();
+                    });
+                });
+    }
+
+    private static void toggleResolveComment(BaseActivity a, String uid, long commentId, boolean resolved, Done done) {
+        a.call(() -> a.api.post("/api/units/" + ArkClient.enc(uid) + "/comments/" + commentId + "/resolve",
+                new JSONObject().put("resolved", resolved)), ok -> {
+            if (done != null) done.run();
+        });
     }
 
     private static final java.util.regex.Pattern COMMENT_IMAGE =

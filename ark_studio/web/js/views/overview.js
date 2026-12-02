@@ -6,15 +6,18 @@ import { actorEl, openModal, toast } from "../components.js";
 import { api } from "../api.js";
 import {
   bulkAcceptable, filterNeeds, groupNeeds, needsFacets, needsFilterActive, needsKind, normalizeNeedsFilter, sortMineFirst,
-  groupNeedsTree, itemBranches, cardKeys,
+  groupNeedsTree, itemBranches, cardKeys, cardUnseen,
 } from "../needs-model.js";
 import {
-  NEEDS_CHANGED, bulkAcceptDialog, closeNeedsFilters, needsEntryCard, needsFilterBar, needsFilterFor, needsProjectKey, saveNeedsFilter,
+  NEEDS_CHANGED, REVIEW_SEEN, bulkAcceptDialog, closeNeedsFilters, needsEntryCard, needsFilterBar, needsFilterFor, needsProjectKey, saveNeedsFilter,
   watchNeedsSeen, assignedSection, repliesSection, branchesData, refreshBranches,
   refreshScheduleFailing, scheduleFailingRows, storedNeedsLayout, needsLayoutToggle, lineTreeSections,
   countBubbleEl, needsNewKeys, refreshNeedsNew,
   lineFoldBar, registerLineTree,
 } from "../needs-ui.js";
+import { reviewKindOf } from "../review-model.js";
+import { centerEntries } from "../home-center-model.js";
+import { cachedBoard } from "../board-ui.js";
 import { currentUsername, displayName, userAvatar } from "../users.js";
 import { agentQuestionsSection } from "../agent-questions-ui.js";
 import { homeIsBoard } from "../home-flags.js";
@@ -30,6 +33,8 @@ import { backdropSample } from "../graph-core.js";
 import { heroBudget, heroGraphSample } from "../home-filter-model.js";
 import { homeFilterLine } from "../home-filter-ui.js";
 import { desktopUpdateBanner } from "../desktop-update.js";
+import { OPEN_AGENT_CONVERSATION } from "../agent-messages.js";
+import { runtimeCommandPanel } from "../home-widgets.js";
 
 // Home is a dashboard over GET /api/project/overview (see
 // docs/guide/home-overview.md): one card per question, numbers first, and every
@@ -49,6 +54,7 @@ export function renderOverview(host, ctx) {
   if (project.id === TUTORIAL_ID) page.appendChild(tutorialBanner(ctx));
   page.append(...[
     h("div", { class: "ov-top" }, heroCard(ctx, ov), pulsePanel(ctx, ov)),
+    monitorDeckPanel(ctx, ov),
     startPanel(ctx),
     // New projects: the getting-started steps, under Connect your agent.
     checklistPanel(ctx, ov),
@@ -300,7 +306,7 @@ function heroGraph(ctx, data) {
   requestAnimationFrame(() => setTimeout(() => {
     if (!stage.isConnected || hero) return;
     const graph = new GraphView(stage, {
-      compact: true, readOnly: true, persistLayout: false, backdrop: true,
+      compact: true, readOnly: true, persistLayout: false, backdrop: true, backdropPresence: true,
     });
     graph.showLabels = false;
     graph.setData(nodes, edges);
@@ -314,29 +320,156 @@ function heroGraph(ctx, data) {
 }
 
 // -------------------------------------------------------------------- pulse
-// Is the project moving?  Old-style stat tiles (icon + label, big number,
-// a sub-line with the change over 7 days) and the 14-day chart under them.
+// Live Runtime Command Panel (T-0237 / T-0239): replaces static stat tiles
+// with clickable Action Strip, Live Agent Activity (list / token-curve /
+// timeline), Live GPU Queue (queue-list / gpu-curve / gpu-slots), and a
+// collapsible 14-day rhythm footer.  heroCard and its backdrop remain intact.
+function openSessionFromHome(ctx, id) {
+  if (!id) return;
+  const event = new CustomEvent(OPEN_AGENT_CONVERSATION, { detail: { to: "session", id }, cancelable: true });
+  if (!window.dispatchEvent(event)) return;
+  ctx.S.selectedSessionId = id;
+  ctx.S.sessionThreadMode = "thread";
+  if (ctx.navigateWorkspace) ctx.navigateWorkspace("execute", "sessions");
+  else ctx.setTaskView?.("sessions");
+}
+
+function focusNeedsSection(ctx, kind) {
+  const needsEl = document.querySelector(".needs-panel, .home-center");
+  if (needsEl) {
+    needsEl.scrollIntoView({ block: "start", behavior: "smooth" });
+    const kindMap = {
+      approval: "review",
+      acceptance: "review",
+      decision: "decision",
+      replies: "reply",
+      session: "session",
+      assigned: "assigned",
+    };
+    const targetKind = kindMap[kind] || kind;
+    const btn = needsEl.querySelector(`[data-kind="${targetKind}"], [data-center-kind="${targetKind}"], .hc-tab-${targetKind}`);
+    if (btn) btn.click();
+    return;
+  }
+  ctx.navigateWorkspace?.("research", "review");
+}
+
+// Merge live client-side Needs You state (when loaded) onto runtime_pulse so
+// the top Action Strip and the Needs You panel below never disagree by even 1.
+let latestOverviewCtx = null;
+
+function syncedRuntimePulse(ctx, ov) {
+  const base = ov?.runtime_pulse;
+  if (!base || !ctx?.S) return base;
+  const projectId = ctx.S.project?.id || "";
+  const fresh = needsNewKeys(ctx);
+  if (!fresh) return base;
+  const boardData = projectId ? cachedBoard(projectId) : null;
+  const boardProj = (boardData?.projects || []).find((x) => x.id === projectId);
+  const liveSessions = boardProj ? (boardProj.groups?.session || []) : null;
+  const entries = centerEntries({
+    needs: ctx.S.needsYou || [],
+    assigned: ctx.S.needsAssigned || [],
+    replies: ctx.S.needsReplies || [],
+    sessions: liveSessions || [],
+    isNew: (item) => cardUnseen(cardKeys(item), fresh),
+  });
+  let approval = 0, approvalU = 0, acceptance = 0, acceptanceU = 0;
+  let decision = 0, decisionU = 0, replies = 0, repliesU = 0;
+  let assigned = 0, assignedU = 0, agent = 0, agentU = 0;
+  for (const e of entries) {
+    if (e.kind === "decision") {
+      decision += 1;
+      if (e.new) decisionU += 1;
+    } else if (e.kind === "review") {
+      if (reviewKindOf(e.data) === "approval") {
+        approval += 1;
+        if (e.new) approvalU += 1;
+      } else {
+        acceptance += 1;
+        if (e.new) acceptanceU += 1;
+      }
+    } else if (e.kind === "reply") {
+      replies += 1;
+      if (e.new) repliesU += 1;
+    } else if (e.kind === "assigned") {
+      assigned += 1;
+      if (e.new) assignedU += 1;
+    } else if (e.kind === "session") {
+      agent += 1;
+      if (e.new) agentU += 1;
+    }
+  }
+  const nbBase = base.needs_breakdown || {};
+  if (liveSessions == null) {
+    agent = Number(nbBase.agent) || 0;
+    agentU = Number(nbBase.agent_unread ?? nbBase.agent) || 0;
+  }
+  const total = approval + acceptance + decision + replies + assigned + agent;
+  const unread = approvalU + acceptanceU + decisionU + repliesU + assignedU + agentU;
+  return {
+    ...base,
+    needs_breakdown: {
+      ...nbBase,
+      approval,
+      approval_unread: approvalU,
+      acceptance,
+      acceptance_unread: acceptanceU,
+      decision,
+      decision_unread: decisionU,
+      replies: repliesU,
+      replies_unread: repliesU,
+      replies_total: replies,
+      assigned,
+      assigned_unread: assignedU,
+      agent,
+      agent_unread: agentU,
+      unread,
+      total,
+    },
+  };
+}
+
 function pulsePanel(ctx, ov) {
-  const stats = ctx.S.stats || {};
-  const block = h("section", { class: "stat-grid ov-pulse", "aria-label": t("home.pulse") });
-  if (!ov) { block.appendChild(unavailable()); return block; }
-  const k = ov.kpis || {};
-  const tiles = [
-    { key: "active", ic: "play", value: k.active?.now, delta: k.active?.delta, worse: 0,
-      onclick: () => mapWith(ctx, { statuses: ["active"] }) },
-    { key: "blocked", ic: "alert", value: k.blocked?.now, delta: k.blocked?.delta, worse: 1, tone: k.blocked?.now ? "warn" : "",
-      onclick: () => mapWith(ctx, { statuses: ["blocked"] }) },
-    { key: "overdue", ic: "clock", value: k.overdue?.now, delta: k.overdue?.delta, worse: 1, tone: k.overdue?.now ? "bad" : "",
-      onclick: () => mapWith(ctx, { timeMode: "overdue" }) },
-    { key: "review", ic: "check", value: k.review?.now, delta: k.review?.delta, worse: 0,
-      onclick: () => mapWith(ctx, { statuses: ["review"] }) },
-    { key: "open", ic: "tasks", value: k.open?.now, sub: t("home.kpi_open_hint"),
-      onclick: () => mapWith(ctx, { statuses: OPEN }) },
-    { key: "nodes", ic: "node", value: stats.total, sub: t("home.nodes_links", { n: count(stats.links) }),
-      label: t("home.kpi.nodes"), onclick: () => ctx.navigate("map") },
-  ];
-  block.append(...tiles.map(kpiTile), trend(ctx, ov));
-  return block;
+  latestOverviewCtx = ctx;
+  if (!ov) {
+    const block = h("section", { class: "ov-cmd is-summary", "aria-label": t("home.pulse") });
+    block.appendChild(unavailable());
+    return block;
+  }
+  return runtimeCommandPanel(ctx, {
+    pulse: syncedRuntimePulse(ctx, ov),
+    ov,
+    projectId: ctx.S.project?.id || "",
+    compact: false,
+    layout: "summary",
+    trendEl: trend(ctx, ov),
+    onOpenSession: (id) => openSessionFromHome(ctx, id),
+    onOpenUnit: (uid) => ctx.openUnit?.(uid),
+    onOpenGpu: () => ctx.navigateWorkspace?.("execute", "gpu"),
+    onOpenDevices: () => ctx.navigateWorkspace?.("execute", "resources"),
+    onOpenReview: (kind) => focusNeedsSection(ctx, kind),
+    onOpenMap: (filters) => (filters ? mapWith(ctx, filters) : ctx.navigate("map")),
+    onLaunchSession: () => ctx.openSessionLaunch?.(),
+  });
+}
+
+function monitorDeckPanel(ctx, ov) {
+  if (!ov) return null;
+  return runtimeCommandPanel(ctx, {
+    pulse: syncedRuntimePulse(ctx, ov),
+    ov,
+    projectId: ctx.S.project?.id || "",
+    compact: false,
+    layout: "monitors",
+    onOpenSession: (id) => openSessionFromHome(ctx, id),
+    onOpenUnit: (uid) => ctx.openUnit?.(uid),
+    onOpenGpu: () => ctx.navigateWorkspace?.("execute", "gpu"),
+    onOpenDevices: () => ctx.navigateWorkspace?.("execute", "resources"),
+    onOpenReview: (kind) => focusNeedsSection(ctx, kind),
+    onOpenMap: (filters) => (filters ? mapWith(ctx, filters) : ctx.navigate("map")),
+    onLaunchSession: () => ctx.openSessionLaunch?.(),
+  });
 }
 
 function kpiTile({ key, ic, value, delta, worse, tone = "", sub = "", label = "", onclick }) {
@@ -925,6 +1058,13 @@ function pruneNeedsRows(projectKey, entries, extraOf = () => null) {
   for (const key of needsRowCache.keys()) if (!live.has(key)) needsRowCache.delete(key);
 }
 
+function refreshHomeSummary(ctx) {
+  if (!ctx || ctx.base || !ctx.S?.overview) return;
+  const host = document.querySelector(".ov-top > .ov-cmd.is-summary");
+  if (!host) return;
+  host.replaceWith(pulsePanel(ctx, ctx.S.overview));
+}
+
 // After an accept / send back / comment: redraw only this panel, keeping the
 // row the user was looking at in place (no route change, no jump).
 document.addEventListener(NEEDS_CHANGED, (event) => {
@@ -933,6 +1073,7 @@ document.addEventListener(NEEDS_CHANGED, (event) => {
   const panel = document.querySelector(".ov-grid > .needs-panel");
   const ctx = event.detail?.ctx;
   if (!panel || !ctx || ctx.base) return;
+  refreshHomeSummary(ctx);
   const ROWS = ".hc-item, .needs-row:not([hidden])";
   const refOf = (row) => row.dataset.key || row.dataset.unitRef;
   const focusKey = document.activeElement?.closest?.(".hc-item")?.dataset.key || "";
@@ -947,5 +1088,13 @@ document.addEventListener(NEEDS_CHANGED, (event) => {
   if (anchor) {
     const row = rows.find((item) => item._ref === anchor.ref);
     window.scrollBy({ top: row.getBoundingClientRect().top - anchor.top, behavior: "instant" });
+  }
+});
+
+window.addEventListener(REVIEW_SEEN, () => refreshHomeSummary(latestOverviewCtx));
+window.addEventListener("ark:myboard", (event) => {
+  const pid = latestOverviewCtx?.S?.project?.id;
+  if (pid && (!event.detail?.project || event.detail.project === pid)) {
+    refreshHomeSummary(latestOverviewCtx);
   }
 });

@@ -7,4 +7,5 @@
   <string name="board_by_line">By line</string>
   <string name="board_without_line">No research line</string>
   <string name="board_no_insights">No issues found in the project graph.</string>
+  <string name="board_line_done">%1$d of %2$d done</string>
 </resources>

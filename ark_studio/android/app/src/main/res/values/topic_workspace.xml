@@ -1,0 +1,19 @@
+<resources>
+    <string name="tp_keyword">Keyword</string>
+    <string name="tp_explore">Topic explorer</string>
+    <string name="tp_filter">Filter topics and research lines</string>
+    <string name="tp_outline">Outline</string>
+    <string name="tp_line">Line</string>
+    <string name="tp_add_nodes">Add nodes</string>
+    <string name="tp_add_hint">Select the nodes to include in this topic.</string>
+    <string name="tp_add_title">Add nodes to %1$s</string>
+    <string name="tp_add_count">Add (%1$d)</string>
+    <string name="tp_filter_nodes">Search nodes</string>
+    <string name="tp_members">Members</string>
+    <string name="tp_clear_lines">Clear selection</string>
+    <string name="tp_pick_lines">Select lines</string>
+    <string name="tp_line_children">Includes child lines</string>
+    <string name="tp_line_direct">Only nodes tagged with this line</string>
+    <string name="tp_picked_n">%1$d selected</string>
+    <string name="tp_no_lines">No matching lines</string>
+</resources>

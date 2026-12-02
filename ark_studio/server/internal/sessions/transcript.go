@@ -931,23 +931,28 @@ type TranscriptInput struct {
 	Error, Notice, Platform   string
 	// Waiting: a live process between turns (long-lived Claude Code after a
 	// `result`).  Nothing is streaming then, whatever runs in the background.
-	Waiting bool
+	Waiting  bool
+	Forkable bool
 }
 
 type transcriptBuilder struct {
-	items         []*pyjson.Object
-	tools         map[string]*pyjson.Object
-	permissions   map[string]*pyjson.Object
-	openAssistant *pyjson.Object
-	n             int
-	reported      *pyjson.Object
-	usageEvents   int64
-	childEvents   int64 // sub-agent and background task events (transcript_claude.go)
-	tasks         map[string]*pyjson.Object
-	capped        map[*pyjson.Object]bool // tool items whose output was capped (finished)
-	agent         string                  // a sub-agent's own transcript: its Task call id
-	toolImages    map[string][]string     // image blocks of tool results (data URLs), by tool id
-	imageBytes    int
+	forkPoints           map[string]forkPoint
+	forkCursor, forkPrev [2]int64
+	forkPrefix           []*pyjson.Object
+	forkSession          string
+	items                []*pyjson.Object
+	tools                map[string]*pyjson.Object
+	permissions          map[string]*pyjson.Object
+	openAssistant        *pyjson.Object
+	n                    int
+	reported             *pyjson.Object
+	usageEvents          int64
+	childEvents          int64 // sub-agent and background task events (transcript_claude.go)
+	tasks                map[string]*pyjson.Object
+	capped               map[*pyjson.Object]bool // tool items whose output was capped (finished)
+	agent                string                  // a sub-agent's own transcript: its Task call id
+	toolImages           map[string][]string     // image blocks of tool results (data URLs), by tool id
+	imageBytes           int
 
 	// feed state between calls
 	reasoningStream, codexMode, codexUsageNumber, codexDone bool
@@ -974,11 +979,13 @@ func (b *transcriptBuilder) addMessage(role, text string, at any, source string,
 	if role == "assistant" && b.openAssistant != nil && markdown {
 		b.openAssistant.Set("text", truncate(pyjson.Str(b.openAssistant.Value("text"))+"\n"+text, maxTextChars))
 		b.openAssistant.Set("at", or(at, b.openAssistant.Value("at")))
+		b.markForkPoint(b.openAssistant)
 		return
 	}
 	item := pyjson.NewObject("id", b.nextID("m"), "type", "message", "role", role, "text", text,
 		"at", at, "markdown", markdown, "source", source)
 	b.items = append(b.items, item)
+	b.markForkPoint(item)
 	if role == "assistant" {
 		b.openAssistant = item
 	} else {
@@ -1009,8 +1016,10 @@ func (b *transcriptBuilder) addError(text string, at any, source string) {
 		return
 	}
 	b.openAssistant = nil
-	b.items = append(b.items, pyjson.NewObject("id", b.nextID("e"), "type", "error", "text", text,
-		"at", at, "source", source))
+	item := pyjson.NewObject("id", b.nextID("e"), "type", "error", "text", text,
+		"at", at, "source", source)
+	b.items = append(b.items, item)
+	b.markForkPoint(item)
 }
 
 func (b *transcriptBuilder) addToolCall(call *pyjson.Object) *pyjson.Object {
@@ -1116,7 +1125,11 @@ func withExtra(e *pyjson.Object, kv ...any) *pyjson.Object {
 }
 
 func (b *transcriptBuilder) handleEvents(events []*pyjson.Object, at any, source string) {
-	for _, e := range events {
+	for i, e := range events {
+		b.forkPrefix = nil
+		if b.forkPoints != nil && i+1 < len(events) {
+			b.forkPrefix = events[:i+1]
+		}
 		switch pytext.Lower(strOr(e.Value("event"))) {
 		case "message":
 			role := pytext.Lower(pyjson.Str(or(e.Value("role"), "assistant")))
@@ -1233,6 +1246,15 @@ func (b *transcriptBuilder) feed(combined []transcriptRow) {
 		b.reasoningStream, b.codexSpeaker, b.codexUsageNumber, b.codexDone = reasoningStream, codexSpeaker, codexUsageNumber, codexDone
 	}()
 	for _, r := range combined {
+		if b.forkPoints != nil {
+			b.forkPrev = b.forkCursor
+			b.forkPrefix = nil
+			idx := 0
+			if r.stream == "stderr" {
+				idx = 1
+			}
+			b.forkCursor[idx] = intOr(r.entry.Value("_record_end"), 0)
+		}
 		line := cleanLine(r.entry.Value("line"))
 		if pytext.Strip(line) == "" {
 			continue
@@ -1338,6 +1360,7 @@ func (b *transcriptBuilder) finalize(in TranscriptInput) *pyjson.Object {
 	if b.codexMode && (in.Status == "stopped" || in.Status == "errored") {
 		b.codexSettle(nil) // transcript_codex.go
 	}
+	b.forkPrefix = nil
 	keepN, keepItems, keepOpen := b.n, len(b.items), b.openAssistant
 	defer func() { b.n, b.items, b.openAssistant = keepN, b.items[:keepItems], keepOpen }()
 	for _, it := range b.items {

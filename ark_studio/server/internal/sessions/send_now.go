@@ -62,6 +62,14 @@ func (m *Manager) saveUpload(s *Session, name, data string) (string, error) {
 // recordMedia notes the media sent with a message, so the transcript shows
 // them with that turn.
 func (m *Manager) recordMedia(s *Session, entries []*pyjson.Object) {
+	if len(entries) == 0 {
+		return
+	}
+	// The visible transcript shows attachment labels. Preserve the material
+	// actually supplied on this turn for a later provider handoff.
+	s.logMu.Lock()
+	appendHandoffRecord(s, pyjson.NewObject("t", NowISO(), "context", renderContext(entries)))
+	s.logMu.Unlock()
 	var paths []any
 	for _, e := range entries {
 		if e.Value("kind") == "media" {
@@ -105,6 +113,18 @@ func (m *Manager) SendSteerNow(h *Hooks, id, steerID, actor string) (*pyjson.Obj
 		// A Codex app server: turn/steer into the running turn, or the next
 		// turn when it waits (codex_app.go).
 		got, err := m.codexAppSend(s, text, nil, text, item)
+		if err != nil {
+			return nil, serr("could not send the message: "+err.Error(), 409, "")
+		}
+		m.mu.Lock()
+		out := m.publicLocked(s, true)
+		m.mu.Unlock()
+		return pyjson.NewObject("session", out, "steer", steerPublic(item), "mode", got), nil
+	}
+	if m.IsActive(s) && m.isAntigravityACP(s) {
+		// An Antigravity ACP server: non-destructive mid-turn session/prompt
+		// steer, or starts the next turn when waiting (antigravity_acp.go).
+		got, err := m.antigravityACPSend(s, text, nil, text, item)
 		if err != nil {
 			return nil, serr("could not send the message: "+err.Error(), 409, "")
 		}

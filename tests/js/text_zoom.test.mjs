@@ -99,9 +99,9 @@ test("Markdown, the editor, the node body and comments scale; the graph does not
     assert.ok(TEXT_ZOOM_TARGETS.includes(sel), sel);
   }
   assert.doesNotMatch(TEXT_ZOOM_TARGETS, /graph|canvas/);
-  assert.match(css, /\.rich\{font-size:calc\(0\.78125rem \* var\(--text-zoom,1\)\)/);
-  assert.match(css, /\.ed-code \{[^}]*font: calc\(0\.78125rem \* var\(--text-zoom,1\)\)\/1\.6 var\(--mono\)/);
-  assert.match(css, /\.nd-source-input \{[^}]*font: calc\([^)]*var\(--text-zoom,1\)\)/);
+  assert.match(css, /\.rich\{font-size:calc\(var\(--fs-ui\) \* var\(--text-zoom,1\)\)/);
+  assert.match(css, /\.ed-code \{[^}]*font: calc\(var\(--fs-ui\) \* var\(--text-zoom,1\)\)\/1\.6 var\(--mono\)/);
+  assert.match(css, /\.nd-source-input \{[^}]*font: calc\(var\(--fs-ui\) \* var\(--text-zoom,1\)\)/);
   assert.match(css, /\.text-zoom-pill\{/);
   // Display › text size (--font-scale) is a separate setting.
   assert.match(css, /html\{height:100%;font-size:calc\(16px \* var\(--font-scale,1\)\)/);

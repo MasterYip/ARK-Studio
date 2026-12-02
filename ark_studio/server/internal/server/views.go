@@ -262,6 +262,7 @@ func (c *reqCtx) bootstrap() (*pyjson.Object, error) {
 	payload.Set("vocabulary", staticRaw("vocabulary")).Set("palette_presets", settings.PresetsObject()).
 		Set("server", pyjson.NewObject("started_at", c.app.StartedAt, "version", "2.0", "cache_schema", clientCacheSchema,
 			"hosts", stringsToAny(c.app.linkHosts())))
+	payload.Set("global_etag", bootstrapGlobalETag(payload))
 	return payload, nil
 }
 
@@ -329,6 +330,8 @@ func (c *reqCtx) projectOverview(p *project.Project) (*pyjson.Object, error) {
 	mark("runs")
 	data.Set("gpu", gpu)
 	mark("gpu")
+	data.Set("runtime_pulse", c.projectRuntimePulse(p, data, gpu))
+	mark("pulse")
 	data.Set("me", c.actor()).Set("timing", timing).Set("generated_ms", msSince(started))
 	return data, nil
 }

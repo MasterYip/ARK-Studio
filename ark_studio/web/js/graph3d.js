@@ -44,6 +44,9 @@ const QUAD = CELL / 2 / DISC; // quad half-size per unit of node radius
 const LABEL_BUDGET = 32;
 const LABEL_CACHE = 320;
 const TICK_BUDGET_MS = 7;
+const INITIAL_TICKS = 220;
+// Beyond this many nodes the pairwise warmup is intentionally time-limited.
+const SMALL_FIT_LIMIT = 32;
 const CLICK_SLOP = 4; // px between press and release that still count as a click
 
 const NODE_VERT = `
@@ -179,7 +182,10 @@ export class Graph3DView {
       return false;
     }
     this.renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
-    this.canvas.addEventListener("webglcontextlost", (event) => { event.preventDefault(); this.onFail?.(new Error("context lost")); });
+    this.canvas.addEventListener("webglcontextlost", (event) => {
+      event.preventDefault();
+      if (!this.destroyed) this.onFail?.(new Error("context lost"));
+    });
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(FOV, 1, 1, 100000);
     this.view = { target: new THREE.Vector3(), radius: 800, theta: 0.6, phi: 1.15 };
@@ -267,14 +273,20 @@ export class Graph3DView {
     this._buildNodes();
     this._buildEdges();
     if (this._atlasKeys) this._buildAtlas();
+    this._pendingWarmFit = false;
     const allNew = fresh === this.nodes.length;
     this._reheat(allNew ? 1 : fresh ? 0.4 : 0.12);
     if (allNew && this.nodes.length) {
       // A fresh layout: settle the first part synchronously (bounded), so
       // the first frame is not an exploding ball.
       const until = performance.now() + Math.min(450, 60 + this.nodes.length * 0.2);
-      while (performance.now() < until && this.sim.ticks < 220) stepForce3D(this.sim, this.nodes, this._physics());
+      const physics = this._physics();
+      while (performance.now() < until && this.sim.ticks < INITIAL_TICKS) stepForce3D(this.sim, this.nodes, physics);
       this.resetView(false);
+      // Desktop normally reaches the tick cap here. On slower phones the time
+      // budget can expire before the cloud contracts, leaving the view framed
+      // around a transient extent. Finish the same warmup across paint frames.
+      this._pendingWarmFit = this.nodes.length <= SMALL_FIT_LIMIT && this.sim.ticks < INITIAL_TICKS;
     } else if (!this._viewSet) this.resetView(false);
   }
 
@@ -393,6 +405,13 @@ export class Graph3DView {
     const cfg = this._physics();
     // Small graphs take two ticks a frame (within the budget), large ones one.
     const start = performance.now();
+    if (this._pendingWarmFit) {
+      do { stepForce3D(this.sim, this.nodes, cfg); }
+      while (this.sim.ticks < INITIAL_TICKS && performance.now() - start < TICK_BUDGET_MS);
+      if (this.sim.ticks >= INITIAL_TICKS) this.resetView(false);
+      this._posDirty = true;
+      return;
+    }
     const most = this.sim.n < 600 ? 2 : 1;
     for (let k = 0; k < most; k++) {
       const motion = stepForce3D(this.sim, this.nodes, cfg, { dragged: this.drag?.i ?? -1 });
@@ -680,6 +699,7 @@ export class Graph3DView {
   }
 
   resetView(animate = true) {
+    this._pendingWarmFit = false;
     if (!this.sim) return;
     const b = simBounds(this.sim);
     this.bounds = b;
@@ -697,6 +717,7 @@ export class Graph3DView {
   }
 
   _fly(target, radius, ms = 650, { theta, phi } = {}) {
+    this._pendingWarmFit = false;
     // Turn the shorter way round.
     const fromTheta = this.view.theta;
     const toTheta = theta === undefined ? undefined : fromTheta + Math.atan2(Math.sin(theta - fromTheta), Math.cos(theta - fromTheta));
@@ -726,6 +747,7 @@ export class Graph3DView {
   }
 
   zoomBy(factor) {
+    this._pendingWarmFit = false;
     this.flight = null;
     this.view.radius = Math.max(5, Math.min(1e5, this.view.radius / factor));
     this._kick();
@@ -741,6 +763,7 @@ export class Graph3DView {
     c.addEventListener("pointercancel", (e) => this._up(e, true));
     c.addEventListener("pointerleave", () => { if (!this.pointers.size) this._setHover(-1); });
     c.addEventListener("wheel", (e) => {
+      this._pendingWarmFit = false;
       e.preventDefault();
       this.flight = null;
       this._viewCheck = null;
@@ -788,6 +811,7 @@ export class Graph3DView {
   // double-click flies to a node.  Touch: one finger orbits, two zoom and
   // pan, a tap selects.
   _down(e) {
+    this._pendingWarmFit = false;
     this.graph.host.focus?.({ preventScroll: true });
     this.canvas.setPointerCapture?.(e.pointerId);
     const p = this._local(e);
@@ -919,6 +943,7 @@ export class Graph3DView {
   // ---- settings -------------------------------------------------------------
 
   setSettings(patch) {
+    this._pendingWarmFit = false;
     const before = this.settings;
     this.settings = normalizeGraph3DSettings({ ...this.settings, ...patch });
     this.onSettings?.(this.settings);

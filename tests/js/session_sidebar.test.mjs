@@ -73,14 +73,14 @@ test("dock side, width and open state persist with the workbench layout", () => 
 // -------------------------------------------------------------- stored state
 test("sidebar prefs: the open session and the provider/model for a new one", () => {
   const store = memoryStore();
-  assert.deepEqual(model.loadSidebarPrefs(store), { sessionId: "", platform: "", model: "", byProject: {} });
+  assert.deepEqual(model.loadSidebarPrefs(store), { sessionId: "", platform: "", model: "", model_account: "", byProject: {} });
   model.saveSidebarPrefs({ sessionId: "s_1" }, store);
-  model.rememberSessionChoice({ platform: "claude", model: "opus" }, store);
-  assert.deepEqual(model.loadSidebarPrefs(store), { sessionId: "s_1", platform: "claude", model: "opus", byProject: {} });
+  model.rememberSessionChoice({ platform: "claude", model: "opus", model_account: "ma_1" }, store);
+  assert.deepEqual(model.loadSidebarPrefs(store), { sessionId: "s_1", platform: "claude", model: "opus", model_account: "ma_1", byProject: {} });
   model.rememberSessionChoice({ platform: "", model: "x" }, store);
   assert.equal(model.loadSidebarPrefs(store).platform, "claude", "an empty choice keeps the last one");
   store.setItem(model.SIDEBAR_STORE_KEY, "{broken");
-  assert.deepEqual(model.loadSidebarPrefs(store), { sessionId: "", platform: "", model: "", byProject: {} });
+  assert.deepEqual(model.loadSidebarPrefs(store), { sessionId: "", platform: "", model: "", model_account: "", byProject: {} });
   assert.equal(model.normalizeSidebarPrefs({ sessionId: "x".repeat(200) }).sessionId.length, 80);
 });
 

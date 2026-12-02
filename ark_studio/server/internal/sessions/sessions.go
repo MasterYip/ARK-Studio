@@ -98,7 +98,9 @@ type Session struct {
 	// Context entries (pasted images) for the first message of the next spawn.
 	pendingEntries []*pyjson.Object
 	lastSave       time.Time
+	lastInputEnd   int64 // logMu; raw offset after the most recent user input
 	logMu          sync.Mutex
+	continueMu     sync.Mutex // serialize continuation and provider changes
 	stdinMu        sync.Mutex
 	ingestMu       sync.Mutex // one relayed output line at a time (relay.go)
 	// The run's agent token (Hooks.AgentToken), kept in memory only so
@@ -123,6 +125,10 @@ type Session struct {
 	// answer, and the turn to run with codex exec if it does not start.
 	codexWait  map[int64]chan *pyjson.Object
 	codexRetry func()
+	// An Antigravity ACP server (antigravity_acp.go): pending RPC waiters and
+	// fallback retry to `agy -p` if ACP fails to initialize.
+	agyACPWait  map[int64]chan *pyjson.Object
+	agyACPRetry func()
 	// Why the watchdog ended a stalled `codex exec` turn (codex_stall.go).
 	codexStalled string
 	// Lines of Codex sub-agents whose spawn call is not known yet (codex_app.go).
@@ -162,6 +168,9 @@ type Hooks struct {
 	// server adds the setup readiness of the session's device and the
 	// task's state to the input.  nil = no start section.
 	StartPoint func(in StartInput) *sessionstart.Start
+	// ResolveWorker maps a connected remote workstation worker_id belonging to
+	// actor to its server-side mirror directory and metadata (T-0247 / D-0104).
+	ResolveWorker func(actor, workerID string) (mirrorDir, name, osName string, allowExec bool, ok bool)
 	// TaskFolder is where a session's files go on this device: the exact
 	// task folder of taskRef (or of the task it belongs to), the task space
 	// and every registered place (taskfolder.go).  nil = not known.
@@ -177,6 +186,17 @@ type Hooks struct {
 	ModelAccountDefault func(actor, platform string) string
 	ModelAccountOptions func(actor, platform string) ([]any, string)
 	OnModelAccountUse   func(actor, sessionID, accountID, platform string)
+	// ModelAccountServer is the launch of the server's own setup of the
+	// platform (its proxy; nil = nothing to add).  ModelAccountPick picks
+	// the account of a new session that names none and has no default
+	// (round robin, least used; "" = the server's own setup).
+	// ModelAccountSwitch is the switching policy of the platform for
+	// actor's session that ran out of usage on account `current`: the
+	// mode (modelaccounts.SwitchAsk|Auto|Never) and, for auto, the next
+	// usable account not in tried (account_switch.go).
+	ModelAccountServer func(platform string) *modelaccounts.Launch
+	ModelAccountPick   func(actor, platform string) string
+	ModelAccountSwitch func(actor, platform, current string, tried []string) (mode, next, label string)
 }
 
 // FolderInput is what the folder of a session is resolved from.
@@ -216,6 +236,9 @@ type Manager struct {
 	// codexAppOff: an app server did not start; Codex runs with exec
 	// (codex_app.go).
 	codexAppOff atomic.Bool
+	// antigravityACPOff: an ACP server did not start; Antigravity runs with
+	// `agy -p` (antigravity_acp.go).
+	antigravityACPOff atomic.Bool
 	// TurnHooks are the hooks of a turn ARK starts on its own: the next
 	// turn from the queue (queue_drain.go); nil = none.
 	TurnHooks func(s *Session) *Hooks
@@ -443,8 +466,16 @@ func (m *Manager) Brief() []*pyjson.Object {
 		status, _ := m.displayStatus(meta)
 		item := pyjson.NewObject("id", or(meta.Value("id"), s.ID), "title", or(meta.Value("title"), ""),
 			"status", status, "agent", or(meta.Value("agent"), ""), "platform", or(meta.Value("platform"), ""),
+			"model", or(meta.Value("model"), ""), "turn_state", or(meta.Value("turn_state"), ""),
 			"task_ref", or(meta.Value("task_ref"), ""), "created_at", meta.Value("created_at"),
-			"last_activity_at", meta.Value("last_activity_at"), "project", objOr(meta.Value("project")))
+			"last_activity_at", meta.Value("last_activity_at"), "project", objOr(meta.Value("project")),
+			"counts", meta.Value("counts"), "session_type", or(meta.Value("session_type"), "standard"),
+			"remote_worker", meta.Value("remote_worker"))
+		if u, ok := meta.Value("usage").(*pyjson.Object); ok {
+			item.Set("usage", u)
+		} else if cu := m.cachedUsage(s.ID); cu != nil {
+			item.Set("usage", cu)
+		}
 		if b := m.Busy(s); b.Any() {
 			item.Set("busy", b.public())
 		}

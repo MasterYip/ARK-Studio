@@ -84,6 +84,21 @@ func (c *reqCtx) childLaunch(p *project.Project, body *pyjson.Object) error {
 	return nil
 }
 
+// prepareSessionLaunch applies the same parent permissions and pre-agent
+// snapshot to normal launches and launches seeded from the session library.
+func (c *reqCtx) prepareSessionLaunch(p *project.Project, body *pyjson.Object) error {
+	if err := c.childLaunch(p, body); err != nil {
+		return err
+	}
+	if accessToken(body.Value("access_mode")) == "full_access" && c.app.Blackbox != nil {
+		func() {
+			defer func() { _ = recover() }()
+			_, _ = c.app.Blackbox.Snapshot(c.ctx, bbProject{c.app, p}, "pre-agent", false)
+		}()
+	}
+	return nil
+}
+
 // launchOnceKey is the de-duplication key of a launch request, "" when the
 // request sent no usable client_request_id.
 func (c *reqCtx) launchOnceKey(p *project.Project, body *pyjson.Object) string {

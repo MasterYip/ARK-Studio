@@ -345,6 +345,8 @@ func (m *Manager) deliverPermissionResponse(s *Session, record *pyjson.Object, d
 	frame := BuildPermissionResponse(deepCopy(record).(*pyjson.Object), decision, scope, message)
 	if record.Value("protocol") == codexAppProtocol { // a JSON-RPC answer (codex_app.go)
 		frame = codexApprovalFrame(record, decision == "allow", scope)
+	} else if record.Value("protocol") == antigravityACPProtocol { // a JSON-RPC answer (antigravity_acp.go)
+		frame = antigravityACPApprovalFrame(record, decision == "allow", scope)
 	}
 	m.mu.Unlock()
 	if (decision != "allow" && decision != "deny") || frame == nil {
@@ -692,9 +694,11 @@ func (m *Manager) Steer(h *Hooks, id, text string, context any) (*pyjson.Object,
 	m.mu.Lock()
 	followup := pyjson.Truthy(s.Meta.Value("followup"))
 	codexLive := false
+	agyLive := false
 	if isStream(s) && s.Meta.Value("turn_state") != "waiting" {
 		followup = false                // queued in ARK until the turn ends ("Send now" writes it at once)
 		codexLive = isCodexAppLocked(s) // a Codex app server takes it into the running turn
+		agyLive = isAntigravityACPLocked(s)
 	}
 	channel := "next_turn"
 	if followup {
@@ -747,6 +751,9 @@ func (m *Manager) Steer(h *Hooks, id, text string, context any) (*pyjson.Object,
 	} else if codexLive {
 		// turn/steer; when Codex cannot take it, it stays queued (codex_app.go).
 		_, _ = m.codexAppSend(s, text, entries, shown+contextMarker(entries), item)
+	} else if agyLive {
+		// session/prompt mid-turn steer (antigravity_acp.go).
+		_, _ = m.antigravityACPSend(s, text, entries, shown+contextMarker(entries), item)
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -1021,7 +1028,7 @@ func (m *Manager) TranscriptPage(id string, o TranscriptOptions) (*pyjson.Object
 	cached, found := m.cachedTranscript(s, TranscriptInput{SessionID: s.ID, Status: pyjson.Str(payload.Value("status")),
 		Prompt: strOr(payload.Value("prompt")), PromptAt: or(payload.Value("started_at"), payload.Value("created_at")),
 		Error: strOr(payload.Value("error")), Platform: platform, Notice: strOr(payload.Value("notice")),
-		Waiting: m.streamTurnState(s) == "waiting"}, o.Item)
+		Waiting: m.streamTurnState(s) == "waiting", Forkable: true}, o.Item)
 	if o.Item != "" {
 		return shapeTranscript(cached, found, o), nil
 	}
@@ -1321,11 +1328,16 @@ func (m *Manager) outputTail(s *Session, lim int) (string, error) {
 // ContinueOptions are the optional overrides of continue_session (nil =
 // None, i.e. keep the session's value).
 type ContinueOptions struct {
-	Platform, Model, Effort, AccessMode any
-	Context                             any
-	Actor                               string
-	Resume                              bool
-	KeepQueue                           bool // send-now: other queued messages stay queued
+	Platform, Model, Effort, AccessMode, ModelAccount any
+	Context                                           any
+	Actor                                             string
+	Resume                                            bool
+	KeepQueue                                         bool // send-now: other queued messages stay queued
+	// Fresh: a new conversation seeded with the previous output, never a
+	// provider-native resume (another account cannot read the first
+	// one's history); AccountSwitch: ARK started it after switching the
+	// account (account_switch.go).
+	Fresh, AccountSwitch bool
 }
 
 func isNoneOrEmpty(v any) bool { return v == nil || v == "" }
@@ -1338,7 +1350,10 @@ func (m *Manager) ContinueSession(h *Hooks, id, text string, o ContinueOptions) 
 		return nil, err
 	}
 	actor := o.Actor
-	m.Reopen(s) // a new turn: the session is no longer closed
+	if !s.continueMu.TryLock() {
+		return nil, serr("another continuation is in progress", 409, "")
+	}
+	defer s.continueMu.Unlock()
 	m.mu.Lock()
 	if actor == "" {
 		actor = strOr(s.Meta.Value("actor"))
@@ -1347,7 +1362,7 @@ func (m *Manager) ContinueSession(h *Hooks, id, text string, o ContinueOptions) 
 	m.mu.Unlock()
 	// A long-lived Claude Code session that ended (idle, stopped, crashed,
 	// server restart) continues its own conversation.
-	if !o.Resume && pyEq(platformNow, "claude") && m.streamEnabled() && m.Resumable(s) && !m.IsActive(s) &&
+	if !o.Resume && !o.Fresh && pyEq(platformNow, "claude") && m.streamEnabled() && m.Resumable(s) && !m.IsActive(s) &&
 		(isNoneOrEmpty(o.Platform) || pyEq(o.Platform, "claude")) {
 		o.Resume = true
 	}
@@ -1355,7 +1370,7 @@ func (m *Manager) ContinueSession(h *Hooks, id, text string, o ContinueOptions) 
 	// Antigravity CLI with --conversation (antigravity.go), Codex its thread
 	// with `codex exec resume <id>`.
 	for _, p := range []string{"gemini", PlatformAntigravity, "codex"} {
-		if !o.Resume && pyEq(platformNow, p) && m.Resumable(s) && !m.IsActive(s) &&
+		if !o.Resume && !o.Fresh && pyEq(platformNow, p) && m.Resumable(s) && !m.IsActive(s) &&
 			(isNoneOrEmpty(o.Platform) || pyEq(o.Platform, p)) {
 			o.Resume = true
 		}
@@ -1378,18 +1393,50 @@ func (m *Manager) ContinueSession(h *Hooks, id, text string, o ContinueOptions) 
 		changes := func(v any, key string) bool {
 			return !isNoneOrEmpty(v) && pytext.Strip(strOr(v)) != strOr(s.Meta.Value(key))
 		}
-		overrides := changes(o.Platform, "platform") || changes(o.Model, "model") || changes(o.Effort, "effort") || changes(o.AccessMode, "access_mode")
+		accountOverride := false
+		if o.ModelAccount != nil {
+			reqAcct := pytext.Strip(strOr(o.ModelAccount))
+			curAcct := strOr(s.Meta.Value("model_account"))
+			switch reqAcct {
+			case "":
+				// Explicitly requested "follow policy" — check below once stopped if needed.
+				accountOverride = curAcct != ""
+			case AccountServer:
+				accountOverride = curAcct != ""
+			default:
+				accountOverride = reqAcct != curAcct
+			}
+		}
+		overrides := changes(o.Platform, "platform") || changes(o.Model, "model") || changes(o.Effort, "effort") || changes(o.AccessMode, "access_mode") || accountOverride
+		waitingStream := isStream(s) && s.Meta.Value("turn_state") == "waiting"
 		m.mu.Unlock()
-		if overrides {
+		if overrides && waitingStream {
+			// A parked long-lived process between turns can be recycled cleanly
+			// so a provider/account/model/effort change takes effect on this turn.
+			m.stopStream(s)
+			deadline := time.Now().Add(5 * time.Second)
+			for m.IsActive(s) && time.Now().Before(deadline) {
+				time.Sleep(50 * time.Millisecond)
+			}
+			if m.IsActive(s) {
+				return nil, serr("stop the running session before changing provider or access", 409, "")
+			}
+			// Preserve native resume when only model/effort/access changed on the same platform.
+			if !o.Resume && !o.Fresh && m.Resumable(s) && (isNoneOrEmpty(o.Platform) || pyEq(o.Platform, platformNow)) {
+				o.Resume = true
+			}
+		} else if overrides {
 			return nil, serr("stop the running session before changing provider or access", 409, "")
+		} else {
+			m.mu.Lock()
+			followup := pyjson.Truthy(s.Meta.Value("followup"))
+			m.mu.Unlock()
+			if followup {
+				m.Reopen(s)
+				return m.SendInput(h, id, text, o.Context)
+			}
+			return nil, serr("stop the running one-shot session before correcting it", 409, "")
 		}
-		m.mu.Lock()
-		followup := pyjson.Truthy(s.Meta.Value("followup"))
-		m.mu.Unlock()
-		if followup {
-			return m.SendInput(h, id, text, o.Context)
-		}
-		return nil, serr("stop the running one-shot session before correcting it", 409, "")
 	}
 	entries, err := m.contextEntries(h, s, o.Context)
 	if err != nil {
@@ -1406,21 +1453,56 @@ func (m *Manager) ContinueSession(h *Hooks, id, text string, o ContinueOptions) 
 	if !providers.Available(preset) {
 		return nil, serr(pyjson.Str(preset.Value("label"))+" is not installed or configured", 400, "")
 	}
+	switching := newPlatform != strOr(platformNow)
+	if switching && newPlatform == "shell" {
+		return nil, serr("select a model provider to continue this conversation", 400, "")
+	}
+	var accountID, accountLabel string
+	accountSwitched := false
+	if switching {
+		account, err := m.startAccount(h, actor, newPlatform, strOr(o.ModelAccount))
+		if err != nil {
+			return nil, err
+		}
+		if account != nil {
+			accountID, accountLabel = account.ID, account.Label
+		}
+	} else if o.ModelAccount != nil {
+		m.mu.Lock()
+		curAccount := strOr(s.Meta.Value("model_account"))
+		m.mu.Unlock()
+		account, err := m.startAccount(h, actor, newPlatform, strOr(o.ModelAccount))
+		if err != nil {
+			return nil, err
+		}
+		if account != nil {
+			accountID, accountLabel = account.ID, account.Label
+		}
+		if accountID != curAccount {
+			accountSwitched = true
+			o.Resume = false
+		}
+	}
 	m.mu.Lock()
 	accessIn := o.AccessMode
 	if isNoneOrEmpty(accessIn) {
 		accessIn = s.Meta.Value("access_mode")
 	}
 	newEffort := strOr(s.Meta.Value("effort"))
-	if o.Effort != nil {
+	if switching || o.Effort != nil {
 		newEffort = limit(pytext.Strip(strOr(o.Effort)), 40)
 	}
 	modelIn := o.Model
 	if modelIn == nil {
-		modelIn = or(s.Meta.Value("model"), "")
+		modelIn = ""
+		if !switching {
+			modelIn = or(s.Meta.Value("model"), "")
+		}
 	}
 	newModel := limit(pytext.Strip(pyjson.Str(modelIn)), 80)
 	original := pytext.Strip(strOr(s.Meta.Value("prompt")))
+	needsHandoff := switching || accountSwitched || o.Fresh || (!o.Resume && pyjson.Truthy(s.Meta.Value("provider_switched")))
+	awaitingFirst := pyjson.Truthy(s.Meta.Value("awaiting_first"))
 	m.mu.Unlock()
 	newAccess, err := m.validatePermissionMode(accessIn, preset)
 	if err != nil {
@@ -1429,18 +1511,31 @@ func (m *Manager) ContinueSession(h *Hooks, id, text string, o ContinueOptions) 
 	if err := m.checkEffort(preset, newModel, newEffort); err != nil {
 		return nil, err
 	}
-	tail, err := m.outputTail(s, 4000)
+	var handoff, tail string
+	if needsHandoff {
+		handoff, err = m.handoffContext(s, s.Folder)
+	} else if !o.Resume && !awaitingFirst {
+		tail, err = m.outputTail(s, 4000)
+	}
 	if err != nil {
 		return nil, err
 	}
 	m.mu.Lock()
 	var queued []string
+	var queueEntries []*pyjson.Object
 	if !o.KeepQueue {
-		queued = m.drainSteerLocked(s)
+		for _, entry := range objects(s.Meta.Value("steer_queue")) {
+			if entry.Value("status") != "delivered" {
+				queueEntries = append(queueEntries, entry)
+				if msg := strOr(entry.Value("text")); strings.TrimSpace(msg) != "" {
+					queued = append(queued, msg)
+				}
+			}
+		}
 	}
 	m.mu.Unlock()
 	var prompt string
-	if o.Resume {
+	if o.Resume || needsHandoff {
 		prompt = text
 		if len(queued) > 0 {
 			prompt += "\n\n## Queued interventions\n" + strings.Join(queued, "\n\n")
@@ -1449,7 +1544,10 @@ func (m *Manager) ContinueSession(h *Hooks, id, text string, o ContinueOptions) 
 			prompt += renderContext(entries)
 		}
 		prompt = pytext.Strip(prompt)
-	} else if pyjson.Truthy(s.Meta.Value("awaiting_first")) {
+		if needsHandoff {
+			prompt = handoff + "\n\n## Next user message\n" + prompt
+		}
+	} else if awaitingFirst {
 		prompt = text
 		if len(entries) > 0 {
 			prompt += renderContext(entries)
@@ -1473,15 +1571,7 @@ func (m *Manager) ContinueSession(h *Hooks, id, text string, o ContinueOptions) 
 	if err := checkPrompt("the message with its context", prompt); err != nil {
 		return nil, err
 	}
-	if text != "" {
-		m.appendEvent(s, "stdout", "› "+text, "input")
-		m.autoTitle(s, text)
-		m.recordMedia(s, entries)
-	}
 	m.mu.Lock()
-	if m.expirePendingLocked(s, "a new turn started before a decision") > 0 {
-		m.saveLocked(s)
-	}
 	worktreeMeta, _ := s.Meta.Value("worktree").(*pyjson.Object)
 	allowShared := pyjson.Truthy(s.Meta.Value("allow_shared_worktree"))
 	cwdMeta := or(s.Meta.Value("cwd"), "")
@@ -1496,8 +1586,33 @@ func (m *Manager) ContinueSession(h *Hooks, id, text string, o ContinueOptions) 
 	} else if cwd, err = safeRelative(cwdMeta, "cwd"); err != nil {
 		return nil, err
 	}
+	if text != "" {
+		m.appendEvent(s, "stdout", "› "+text, "input")
+		m.autoTitle(s, text)
+		m.recordMedia(s, entries)
+	}
+	m.Reopen(s)
 	m.mu.Lock()
+	if m.expirePendingLocked(s, "a new turn started before a decision") > 0 {
+		m.saveLocked(s)
+	}
 	meta := s.Meta
+	for _, entry := range queueEntries {
+		entry.Set("status", "delivered").Set("delivered_at", NowISO()).Set("channel", "continue").Set("error", "")
+	}
+	if switching || accountSwitched {
+		if switching {
+			meta.Set("provider_switched", true)
+		}
+		meta.Delete("native_session_id")
+		meta.Delete("resume_native_id")
+		meta.Delete("resumed_natively_at")
+		meta.Delete("model_account")
+		meta.Delete("model_account_label")
+		if accountID != "" {
+			meta.Set("model_account", accountID).Set("model_account_label", accountLabel)
+		}
+	}
 	turn := intOr(meta.Value("turn"), 1) + 1
 	meta.Set("platform", preset.Value("id")).Set("platform_label", preset.Value("label")).Set("actor", actor).
 		Set("model", newModel).Set("effort", newEffort).Set("access_mode", newAccess).Set("permission_mode", newAccess).
@@ -1507,6 +1622,9 @@ func (m *Manager) ContinueSession(h *Hooks, id, text string, o ContinueOptions) 
 		history = []any{}
 	}
 	meta.Set("permission_history", append(history, pyjson.NewObject("mode", newAccess, "at", NowISO(), "turn", turn, "source", "continue")))
+	if !o.AccountSwitch {
+		meta.Delete("account_switch_tried") // a turn the person started: every account may be tried again
+	}
 	meta.Set("followup", pyjson.Truthy(preset.Value("followup")))
 	if worktree != nil {
 		meta.Set("worktree", worktree.Copy())
@@ -1566,6 +1684,9 @@ func (m *Manager) ContinueSession(h *Hooks, id, text string, o ContinueOptions) 
 	s.Meta.Set("continued_at", NowISO())
 	m.saveLocked(s)
 	m.mu.Unlock()
+	if switching && accountID != "" && h != nil && h.OnModelAccountUse != nil {
+		h.OnModelAccountUse(actor, s.ID, accountID, newPlatform)
+	}
 	return m.Public(s, true), nil
 }
 
@@ -1650,6 +1771,9 @@ func (m *Manager) ForkSession(h *Hooks, id string, body *pyjson.Object, baseURL,
 		return nil, serr("a side-chat prompt is required", 400, "")
 	}
 	platform := strOr(or(body.Value("platform"), pm.Value("platform")))
+	if platform == "shell" {
+		return nil, serr("select a model provider to continue a conversation", 400, "")
+	}
 	preset, err := m.Preset(platform, AgentOverrides(h, actor))
 	if err != nil {
 		return nil, err
@@ -1696,7 +1820,17 @@ func (m *Manager) ForkSession(h *Hooks, id string, body *pyjson.Object, baseURL,
 	// A fork the provider can make itself starts with the parent's whole
 	// conversation; otherwise it is seeded with a summary of it.
 	native, nativeOK := "", false
-	if relation == "fork" && sameAccount {
+	var point *forkPoint
+	if body.Has("fork_at") {
+		if relation != "fork" {
+			return nil, serr("a message boundary requires fork mode", 400, "")
+		}
+		point, err = m.resolveForkPoint(parent, bodyStr(body, "fork_at"))
+		if err != nil {
+			return nil, err
+		}
+	}
+	if relation == "fork" && sameAccount && point == nil {
 		native, nativeOK = m.canForkNatively(parent, platform)
 	}
 	var composed string
@@ -1709,6 +1843,9 @@ func (m *Manager) ForkSession(h *Hooks, id string, body *pyjson.Object, baseURL,
 		if prompt == "" {
 			prompt = nativeForkPrompt
 		}
+		composed = prompt
+	}
+	if relation == "side_chat" {
 		forkCtx, err := m.forkContext(parent)
 		if err != nil {
 			return nil, err
@@ -1726,7 +1863,11 @@ func (m *Manager) ForkSession(h *Hooks, id string, body *pyjson.Object, baseURL,
 	if nativeOK {
 		startBody.Set("fork_native_id", native)
 	}
-	s, err := m.Start(h, startBody, baseURL, actor)
+	var history func(string) (string, error)
+	if relation == "fork" {
+		history = func(folder string) (string, error) { return m.handoffAt(parent, folder, point) }
+	}
+	s, err := m.startWithHistory(h, startBody, baseURL, actor, history, nativeOK)
 	if err != nil {
 		return nil, err
 	}

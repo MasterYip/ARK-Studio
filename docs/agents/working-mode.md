@@ -24,22 +24,27 @@ parts if your tools limit output, but do not stop at the first part.
 1. **Plan in a node first.** One request is one task node with the plan in
    its body, `part_of` the line, topic or parent task it belongs to (and
    `derived_from` the question it comes from). Create it when the work starts; if the user asked to see
-   the plan first, put it in the task with status `review` and wait. A
+   the plan first, put it in the task with status `review`,
+   `review_kind: "approval"` and an anchored `review_note`, then wait
+   (approving moves the task to `active`, not `done`). A
    plan for an idea is a small tree of nodes: question → plan task →
    1–3 claims → 1–3 tasks per claim (see [Planning graph](#planning-graph)).
 2. **Progress goes in the task body.** A dated line per step, written with
    the read, compare, write procedure. Never post progress, plans or answers
    as comments.
 3. **Hand-offs go to Needs you.** Whenever you deliver something or need
-   the user (a result, a plan to approve, versions to choose from), set that
-   node's status to `review` so it appears in **Needs you**, with a
-   `review_note` in the same request: one to three sentences on what to
-   check and what changed, at least one anchor into the body or its media,
-   and after a send-back what was fixed for each comment. The server
-   refuses `review` from an agent without it (422 `REVIEW_NOTE_REQUIRED`).
+   the user (a plan to approve, a result to accept, versions to choose from),
+   set that node's status to `review` so it appears in **Needs you**, with
+   `review_kind` (`"approval"` for plan approval: Approve → `active`, Send
+   back → `open`; `"acceptance"` by default for finished deliverables:
+   Accept → `done`, Send back → `active`) and a `review_note` in the same
+   request: one to three sentences on what to check and what changed, at
+   least one anchor into the body or its media, and after a send-back what
+   was fixed for each comment. The server refuses `review` from an agent
+   without it (422 `REVIEW_NOTE_REQUIRED`).
    A question is a `decision` node left open. Do not leave it only in chat, a comment or a
-   body, and never set a `review` node to `done` yourself: the user accepts
-   or sends it back. Before you end a turn while you wait on the user, put
+   body, and never set a `review` node to `done` yourself: the user approves,
+   accepts or sends it back. Before you end a turn while you wait on the user, put
    every open question in ARK, one open decision per question with the
    context in one or two lines and an `## Options` list, `part_of` the task
    (`POST /api/agent/v1/ask` does this in one call, see
@@ -109,8 +114,8 @@ and `GET /api/agent/v1/context`.
 | Read comments | `GET /api/agent/v1/units/<uid>/comments` (`comments`, `open_user_comments`) |
 | Create a unit | `POST /api/agent/v1/units` `{type, title, body, status, importance?, tags?}` |
 | Update a unit | `POST /api/agent/v1/units/<uid>` with only the fields to change (`body`, `status`, `title`, ...) |
-| Ask for a review | `POST /api/agent/v1/units/<uid>` `{status: "review", review_note}` ([Review requests](#review-requests)) |
-| Review a delivery of several units | `POST /api/agent/v1/reviews` `{title, summary, review_note, members}` ([Review groups](#review-groups)) |
+| Ask for a review | `POST /api/agent/v1/units/<uid>` `{status: "review", review_kind?: "approval"\|"acceptance", review_note}` ([Review requests](#review-requests)) |
+| Review a delivery of several units | `POST /api/agent/v1/reviews` `{title, summary, review_kind?: "approval"\|"acceptance", review_note, members}` ([Review groups](#review-groups)) |
 | Review rounds and changes | `GET /api/agent/v1/units/<uid>/review` |
 | Save a prompt for the person | `POST /api/agent/v1/prompts` `{title, description, body}` (personal; `scope: "project"` only for a project admin); `GET /api/agent/v1/prompts` lists them ([Prompt library](../guide/home-overview.md#more-prompts-the-prompt-library)) |
 | Link two units | `POST /api/agent/v1/links` `{source, target, relation, note?}` |
@@ -276,8 +281,9 @@ Before a new research branch, or any request that takes more than a few
 steps:
 
 1. **Create the task node first** (`type: "task"`, status `active`; status
-   `review` when the user asked to approve the plan first, and nothing runs
-   until they do) and write the plan into its body. One request is one task
+   `review` with `review_kind: "approval"` and an anchored `review_note` when
+   the user asked to approve the plan first, and nothing runs until they
+   approve it into `active`) and write the plan into its body. One request is one task
    node. Start with a short bullet summary, then:
    - the goal, and the user's request verbatim;
    - questions or hypotheses;
@@ -775,9 +781,9 @@ text.
 | `comment` | a person commented on a unit | treat it as an instruction: act on it, reply with `reply_to` set to `comment.id`, resolve it |
 | `reply` | a person replied to one of your comments | read the thread, act, reply, resolve |
 | `mention` | a comment says `@agent`, `@agents` or `@<your --name>` | as `comment` |
-| `sent_back` | Send back on a review node (its status is `active` again) | the comment says what is missing: fix it, add a dated progress line, reply to the comment, publish again with status `review` |
-| `accepted` | Accept on a review node (status `done`) | note it on the task, take any remark in the comment as an instruction, go on to the next step |
-| `sent_back` / `accepted` with `review` | a person decided on one of your review groups (`review.members` has each member's outcome) | members sent back also get a `sent_back` comment: fix them, then resubmit the group; accepted members are done |
+| `sent_back` | Send back on a review node (`open` for plan approval, `active` for delivery acceptance) | the comment says what is missing: fix it, add a dated progress line, reply to the comment, publish again with status `review` (keeping the right `review_kind`) |
+| `accepted` | Approve / Accept on a review node (`active` for approval, `done` for acceptance) | note it on the task, take any remark in the comment as an instruction, start or go on to the next step |
+| `sent_back` / `accepted` with `review` | a person decided on one of your review groups (`review.review_kind` and `review.members` have the stage and each member's outcome) | members sent back also get a `sent_back` comment: fix them, then resubmit the group; approved members are `active`, accepted members are `done` |
 | `comment` with `review` | a person commented on one of your review groups | answer with `POST /api/agent/v1/reviews/<id>/comments` `{body}` and act on it |
 | `decided` | a decision node was answered (status `done`) | follow the decision; if it changes the plan, update the task body and say so in a progress line |
 | `comment_reopened` | a resolved comment was reopened | the user is not satisfied: read it again and act |
@@ -838,10 +844,19 @@ than in your chat, so the answer stays in ARK.
 ### Review requests
 
 Every time a unit enters review, ARK opens a review round: Needs you shows
-the round number, what the reviewer said in the previous round (and whether
-it is resolved), and what changed in the body and attachments since the
-reviewer last accepted or sent the unit back.
+the stage (`approval` vs `acceptance`), the round number, what the reviewer
+said in the previous round (and whether it is resolved), and what changed in
+the body and attachments since the reviewer last decided.
 
+- **Approval vs acceptance (`review_kind`).** Both stages live in the
+  unified `review` queue so the user checks one place, while keeping their
+  lifecycle transitions distinct:
+  - `review_kind: "approval"` — plan or design approval before execution
+    begins. Approving moves the unit to `active` (ready to run); sending it
+    back returns it to `open`.
+  - `review_kind: "acceptance"` (default when omitted) — final acceptance of
+    completed work or results. Accepting marks the unit `done`; sending it
+    back returns it to `active`.
 - **Say what to look at.** Every hand-off to review carries a
   `review_note`, sent together with `status: "review"`: one to three
   sentences on what the person should check and what changed, with at
@@ -918,17 +933,22 @@ unit to review with its own anchored `review_note`.
 POST /api/agent/v1/reviews
 {"title": "HOI-215 B2: GPU simulation results",
  "summary": "Eight measurements from agent/HOI-215-b2-gpusim @ 0035966; independent review: accepted with fixes.",
+ "review_kind": "acceptance",
  "review_note": "Start with [latency](E-0050#results) and [the replay video](media:421@0:08-0:12)",
  "members": [{"uid": "E-0050", "note": "[the table](#results)"}, "E-0051", "E-0052"]}
 ```
 
-- The reply is `{review, warnings}`; `review.id` is `RG-<n>`. Members keep
-  their own status (they need not be in review). The group is one card in
-  Needs you with a row per member (claim, headline number, independent
+- The reply is `{review, warnings}`; `review.id` is `RG-<n>` and
+  `review.review_kind` is `"acceptance"` (default) or `"approval"`. Members
+  keep their own status (they need not be in review). The group is one card
+  in Needs you with a row per member (claim, headline number, independent
   review verdict, changes since the last review).
-- The person accepts the group, sends it back, or decides per member. A
-  member in status `review` is set `done` or `active` with the group. Every
-  member sent back gets a `sent_back` comment that names the group.
+- The person approves/accepts the group, sends it back, or decides per
+  member. For an `"acceptance"` group, a member in status `review` is set
+  `done` on accept or `active` on send-back; for an `"approval"` group, a
+  member in `review` or `open` is set `active` on approve and a `review`
+  member returns to `open` on send-back. Every member sent back gets a
+  `sent_back` comment that names the group.
 - After a send back, fix the members and resubmit:
   `POST /api/agent/v1/reviews/<id>` `{status: "review", review_note}` (a new
   round; accepted members stay accepted). The resubmission needs a new

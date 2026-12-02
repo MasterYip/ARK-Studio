@@ -133,8 +133,8 @@ token).
 
 ```json
 { "ok": true, "uploads_enabled": false, "exists": true,
-  "received_bytes": 123456, "limits": {"chunk_bytes": 4194304, "session_bytes": 52428800,
-  "project_bytes": 524288000, "line_bytes": 262144} }
+  "received_bytes": 123456, "limits": {"chunk_bytes": 4194304, "session_bytes": 209715200,
+  "project_bytes": 524288000, "line_bytes": 4194304} }
 ```
 
 `POST /api/agent/v1/sessions/{id}/upload` has the request body:
@@ -240,7 +240,7 @@ ark-server session-watch --id ark-ses-… [--file PATH] [--agent claude|codex|ds
 
 The watcher reads the token from the environment variable (default `ARK_TOKEN`),
 never from argv. Each pass it gets `received_bytes`, reads the file from that
-offset up to the last newline, and uploads in chunks of 1 MB or less. If the file
+offset up to the last newline, and uploads in chunks of 4 MiB or less. If the file
 shrank, it re-uploads with `replace`. On `409` it resyncs. On `403` it prints the
 consent hint and exits with code 3. Without `--file`, it searches the agent's
 default session folder for the newest JSONL that contains the id:
@@ -278,8 +278,8 @@ default session folder for the newest JSONL that contains the id:
   - the server's own legacy token.
 
   The redaction count is stored and shown.
-- **Default limits**: 4 MB per upload request, 256 KB per line (longer lines
-  are truncated with a marker), 50 MB per session and 500 MB per project. The
+- **Default limits**: 4 MB per upload request, 4 MiB per line (longer lines
+  are truncated with a marker), 200 MiB per session and 500 MB per project. The
   last three can be changed with `ARK_SESSION_LINE_KB`,
   `ARK_SESSION_MAX_MB` and `ARK_SESSION_PROJECT_MAX_MB`.
 - Stored only under `<project>.ark/sessions/`. Never served to task-agent read

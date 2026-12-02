@@ -13,7 +13,7 @@ const DEFAULT_INFO = {
   codex: { subscription: true, key_targets: ["OPENAI_API_KEY"], base_url: true, login_modes: true, lists_models: true },
   claude: { subscription: true, key_targets: ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"], base_url: true, lists_models: true },
   gemini: { subscription: true, key_targets: ["GEMINI_API_KEY"], base_url: true, lists_models: true },
-  antigravity: { subscription: true, key_targets: ["GEMINI_API_KEY"], lists_models: true },
+  antigravity: { subscription: true, key_targets: ["GEMINI_API_KEY"], base_url: true, lists_models: true },
   opencode: { subscription: true, key_targets: ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY", "DEEPSEEK_API_KEY", "GROQ_API_KEY"] },
   cursor: { subscription: false, key_targets: ["CURSOR_API_KEY"] },
   dsh: { subscription: false, key_targets: ["DEEPSEEK_API_KEY", "TENCENTHUB_API_KEY", "DSH_API_KEY"] },
@@ -114,9 +114,31 @@ export function accountKind(item = {}) {
   return "";
 }
 
-/** "ChatGPT", "Claude", "API key" for a kind ("" when unknown). */
-export function kindLabel(kind, t = (key) => key) {
+/** True for harnesses whose API-key accounts bill against Google AI Studio / Gemini API. */
+export function isAIStudioHarness(harness = "") {
+  const id = str(harness);
+  return id === "antigravity" || id === "gemini";
+}
+
+/** Optional contextual hint key for independent quota pools in the account form. */
+export function quotaPoolHintKey(harness = "", method = "") {
+  if (isAIStudioHarness(harness) && str(method) === "api_key") return "model_accounts.form.ai_studio_hint";
+  return "";
+}
+
+/** "ChatGPT", "Claude", "Google AI Studio", "API key" for a kind ("" when unknown). */
+export function kindLabel(kind, t = (key) => key, harness = "") {
   if (!str(kind)) return "";
+  if (isAIStudioHarness(harness) && kind === KIND_API) {
+    const aiKey = "model_accounts.kind.ai_studio";
+    const aiText = t(aiKey);
+    if (aiText !== aiKey) return aiText;
+  }
+  if (str(harness) === "antigravity" && kind === KIND_GOOGLE) {
+    const agyKey = "model_accounts.kind.antigravity_oauth";
+    const agyText = t(agyKey);
+    if (agyText !== agyKey) return agyText;
+  }
   const key = `model_accounts.kind.${kind}`;
   const text = t(key);
   return text === key ? str(kind) : text;
@@ -147,7 +169,10 @@ export function whoLine(item = {}, t = (key) => key) {
     }
     const base = str(login.base_url) || str(item.base_url);
     const provider = str(login.provider) || str(item.provider);
-    parts.push(hostOf(base) || provider || t("model_accounts.who.official_api"));
+    const defaultApi = isAIStudioHarness(item.harness)
+      ? t("model_accounts.who.ai_studio_api")
+      : t("model_accounts.who.official_api");
+    parts.push(hostOf(base) || provider || defaultApi);
     return parts.join(" · ");
   }
   const state = str(login.state);
@@ -177,7 +202,13 @@ export function accountOptionLabel(option = {}, t = (key) => key) {
   const label = str(option.label) || str(option.id);
   if (option.ready) {
     const kind = accountKind(option);
-    const short = kind ? t(`model_accounts.kind_short.${kind}`) : "";
+    const harness = str(option.harness);
+    const shortKey = kind === KIND_API && isAIStudioHarness(harness)
+      ? "model_accounts.kind_short.ai_studio"
+      : (kind === KIND_GOOGLE && harness === "antigravity"
+        ? "model_accounts.kind_short.antigravity"
+        : (kind ? `model_accounts.kind_short.${kind}` : ""));
+    const short = shortKey ? t(shortKey) : "";
     const detail = kind === KIND_API
       ? [short, hostOf(option.base_url) || str(option.provider)]
       : [short, str(option.email)];
@@ -238,6 +269,34 @@ export function accountChoices(preset = {}, t = (key) => key) {
 }
 
 /**
+ * Compact label for the Settings policy default account of `preset` ("" when
+ * dynamic or unknown).
+ */
+export function policyAccountLabel(preset = {}, t = (key) => key) {
+  const list = Array.isArray(preset && preset.account_options) ? preset.account_options : [];
+  const defId = str(preset && preset.default_account);
+  if (defId === ACCOUNT_SERVER) return t("model_accounts.option.server");
+  const found = defId ? list.find((item) => item && item.id === defId) : null;
+  if (found) return str(found.label) || str(found.id);
+  return "";
+}
+
+/**
+ * Composer account choices: "Follow settings policy" first (value "") so
+ * new/switched turns inherit the Settings strategy by default, followed by
+ * explicit Server default and each configured account for manual override.
+ */
+export function composerAccountChoices(preset = {}, t = (key) => key) {
+  const base = accountChoices(preset, t);
+  if (!base.length) return [];
+  const defLabel = policyAccountLabel(preset, t);
+  const policyLabel = defLabel
+    ? t("session.composer.account_policy_named", { label: defLabel })
+    : t("session.composer.account_policy");
+  return [{ value: "", label: policyLabel, disabled: false }, ...base];
+}
+
+/**
  * The account the dialog starts with: what the caller asks for, else the
  * one last used here, else the project's default, else the server's own
  * setup; never an account that cannot be used now.
@@ -258,7 +317,7 @@ export function initialAccount(preset = {}, { prefill = "", remembered = "" } = 
  * usable accounts of its provider except the one it used.
  */
 export function alternativeAccounts(session = {}, preset = {}) {
-  if (!session || !session.quota_exhausted) return [];
+  if (!session || !session.quota_exhausted || session.account_switch_mode === "never") return [];
   const list = Array.isArray(preset && preset.account_options) ? preset.account_options : [];
   const current = str(session.model_account);
   return list.filter((item) => item && item.id && item.ready && item.id !== current);
@@ -415,12 +474,154 @@ export function rateLimitLines(limits, { t = (key) => key, when = (iso) => iso }
   const out = [];
   for (const w of limits.windows) {
     if (!w) continue;
-    const name = windowLabel(w.window_minutes) || str(w.name).replace(/_/g, " ") || t("model_accounts.limits.window");
+    const span = windowLabel(w.window_minutes);
+    const name = (str(w.group) ? `${str(w.group)} ${span}`.trim() : span) || str(w.name).replace(/_/g, " ") || t("model_accounts.limits.window");
     const parts = [name];
-    if (w.used_percent !== undefined && w.used_percent !== null) parts.push(t("model_accounts.limits.used", { pct: Math.round(Number(w.used_percent)) }));
+    if (w.remaining_percent !== undefined && w.remaining_percent !== null) {
+      parts.push(t("model_accounts.limits.left", { pct: Math.round(Number(w.remaining_percent)) }));
+    } else if (w.used_percent !== undefined && w.used_percent !== null) parts.push(t("model_accounts.limits.used", { pct: Math.round(Number(w.used_percent)) }));
     if (str(w.resets_at)) parts.push(t("model_accounts.limits.resets", { time: when(w.resets_at) }));
     out.push(parts.join(" · "));
   }
   if (str(limits.status) && str(limits.status) !== "allowed") out.push(t("model_accounts.limits.status", { status: str(limits.status).replace(/_/g, " ") }));
+  return out;
+}
+
+// Public documentation of each agent CLI.
+export const PROVIDER_DOCS = {
+  codex: "https://developers.openai.com/codex/cli",
+  claude: "https://docs.anthropic.com/en/docs/claude-code/overview",
+  gemini: "https://github.com/google-gemini/gemini-cli",
+  antigravity: "https://antigravity.google/",
+  opencode: "https://opencode.ai/docs/",
+  cursor: "https://docs.cursor.com/en/cli/overview",
+};
+
+// ------------------------------------------------------------ switching
+
+export const SWITCH_MODES = ["ask", "auto", "never"];
+export const NEW_SESSION_PICKS = ["", "round_robin", "least_used"];
+
+/**
+ * The switching setting of a harness for its editor: { mode, ownMode,
+ * newSessions, ownNewSessions, defaultMode, defaultNewSessions, rows }
+ * where rows are the candidates in order ({ id, label, excluded }); the
+ * server's own setup is "server".  `serverLabel` names it.
+ */
+export function switchState(data = {}, harness = "", { serverLabel = "server" } = {}) {
+  const sw = (data && data.switching) || {};
+  const own = sw[harness] || {};
+  const def = sw.default || {};
+  const accounts = (Array.isArray(data && data.accounts) ? data.accounts : []).filter((a) => a && a.harness === harness);
+  const label = (id) => (id === ACCOUNT_SERVER ? serverLabel : (accounts.find((a) => a.id === id) || {}).label || id);
+  const excluded = new Set(Array.isArray(own.exclude) ? own.exclude : []);
+  const order = [];
+  const push = (id) => { if (id && !order.includes(id) && (id === ACCOUNT_SERVER || accounts.some((a) => a.id === id))) order.push(id); };
+  (Array.isArray(own.candidates) ? own.candidates : []).forEach(push);
+  (Array.isArray(own.order) ? own.order : []).forEach(push);
+  push(ACCOUNT_SERVER);
+  accounts.forEach((a) => push(a.id));
+  return {
+    mode: str(own.effective_mode) || str(own.mode) || str(def.mode) || "ask",
+    ownMode: str(own.mode),
+    newSessions: str(own.effective_new_sessions) || str(own.new_sessions) || str(def.new_sessions),
+    ownNewSessions: str(own.new_sessions),
+    defaultMode: str(def.mode) || "ask",
+    defaultNewSessions: str(def.new_sessions),
+    rows: order.map((id) => ({ id, label: label(id), excluded: excluded.has(id) })),
+  };
+}
+
+/** A copy of `list` with the item at `from` moved to `to` (clamped). */
+export function moveItem(list = [], from = 0, to = 0) {
+  const out = list.slice();
+  if (from < 0 || from >= out.length) return out;
+  const at = Math.max(0, Math.min(out.length - 1, to));
+  const [item] = out.splice(from, 1);
+  out.splice(at, 0, item);
+  return out;
+}
+
+/**
+ * The settings request of a harness's switching from the editor: rows in
+ * their order ({ id, excluded }), mode ("" = the server-wide default) and
+ * newSessions ("" = the default).
+ */
+export function switchRequest(harness, { mode = "", newSessions = "", rows = [] } = {}) {
+  const order = rows.map((r) => r.id);
+  const exclude = rows.filter((r) => r.excluded).map((r) => r.id);
+  return { switching: { [harness]: { mode: str(mode), new_sessions: str(newSessions), order, exclude } } };
+}
+
+/** "resets 14:00" style line while an account cools down ("" when not). */
+export function cooldownLine(item = {}, { t = (key) => key, when = (iso) => iso, now = Date.now() } = {}) {
+  const until = str(item && item.cooldown_until);
+  if (!until) return "";
+  const at = Date.parse(until);
+  if (Number.isFinite(at) && at <= now) return "";
+  return t("model_accounts.cooldown", { time: when(until) });
+}
+
+/**
+ * The facts of a provider's details: [{ section, rows: [[label key, value]] }]
+ * from the provider (GET /api/providers) and, when it has accounts, its
+ * group (harnessGroups) and the accounts' payload.  Values are plain text.
+ */
+export function providerDetails(provider = {}, group = null, { t = (key) => key, when = (iso) => iso } = {}) {
+  const caps = provider.capabilities || {};
+  const auth = provider.auth || {};
+  const label = (prefix, value) => {
+    const v = str(value);
+    if (!v) return "";
+    const text = t(prefix + v);
+    return text === prefix + v ? v : text;
+  };
+  const efforts = Array.isArray(caps.efforts) ? caps.efforts : [];
+  const models = Array.isArray(caps.models) ? caps.models : [];
+  const modelEfforts = caps.model_efforts && typeof caps.model_efforts === "object" ? caps.model_efforts : {};
+  const cli = [
+    ["providers.details.command", str(provider.command) || "—"],
+    ["providers.details.version", str(provider.version) || "—"],
+    ["providers.details.installed", t(provider.installed ? "common.yes" : "common.no")],
+    ["providers.details.auth", [label("providers.auth.", auth.state), (Array.isArray(auth.sources) ? auth.sources : []).join(", ")].filter(Boolean).join(" · ") || "—"],
+  ];
+  const caps2 = [
+    ["providers.details.modes", (Array.isArray(caps.permission_modes) ? caps.permission_modes : []).join(" / ") || "—"],
+    ["providers.details.efforts", efforts.join(" / ") || "—"],
+    ["providers.details.streaming", str(caps.streaming) || "—"],
+    ["providers.details.approvals", t(caps.approval && caps.approval.supported ? "common.yes" : "common.no")],
+  ];
+  const options = Array.isArray(caps.model_options) ? caps.model_options.filter((o) => o && o.id) : [];
+  const modelRows = options.length
+    ? options.map((o) => [str(o.label) && str(o.label) !== str(o.id) ? `${str(o.id)} (${str(o.label)})` : str(o.id),
+      (Array.isArray(o.efforts) && o.efforts.length ? o.efforts : efforts).join(" / ") || "—"])
+    : models.map((id) => [id, (Array.isArray(modelEfforts[id]) ? modelEfforts[id] : efforts).join(" / ") || "—"]);
+  const out = [
+    { section: "providers.details.cli", rows: cli },
+    { section: "providers.details.capabilities", rows: caps2 },
+    { section: "providers.details.models", rows: modelRows, raw: true },
+  ];
+  if (group) {
+    const accounts = [{ ...(group.setup || {}), id: ACCOUNT_SERVER, label: "" }, ...(group.accounts || [])];
+    let recent = 0;
+    const rows = accounts.map((item) => {
+      const usage = item.usage || {};
+      recent += Number(usage.recent_sessions) || 0;
+      const status = accountStatus(item);
+      const parts = [t(status.key), whoLine({ ...item, harness: item.harness || group.harness }, t)];
+      if (usage.sessions) parts.push(t("providers.details.sessions", { n: usage.sessions }));
+      if (usage.total_tokens) parts.push(`${formatTokens(usage.total_tokens)} tokens`);
+      const limits = rateLimitLines(item.rate_limits, { t, when });
+      if (limits.length) parts.push(limits.join(" · "));
+      const cool = cooldownLine(item, { t, when });
+      if (cool) parts.push(cool);
+      const problem = item.problem && str(item.problem.message);
+      if (problem) parts.push(t("providers.details.last_error", { message: problem }));
+      const quotaError = item.quota && str(item.quota.error);
+      if (quotaError) parts.push(t("providers.details.quota_error", { message: quotaError }));
+      return [item.id === ACCOUNT_SERVER ? t("model_accounts.server_row") : str(item.label) || str(item.id), parts.join(" · ")];
+    });
+    out.push({ section: "providers.details.accounts", rows, raw: true, recent });
+  }
   return out;
 }

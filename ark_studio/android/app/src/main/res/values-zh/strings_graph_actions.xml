@@ -1,0 +1,7 @@
+<resources>
+    <string name="graph_history_for">版本历史 · %1$s</string>
+    <string name="graph_no_versions">没有已保存的版本</string>
+    <string name="graph_history_unavailable">此服务器无法提供版本历史</string>
+    <string name="graph_export_bundle">保存 Markdown 资料包</string>
+    <string name="graph_empty_selection">请在当前项目中选择要导出的节点</string>
+</resources>

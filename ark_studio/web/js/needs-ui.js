@@ -22,6 +22,8 @@ import {
 import { FOLD_ACTIONS, getShortcut, matchChord, shortcutLabel } from "./shortcuts.js";
 import {
   anchorLabel, anchorUnit, resolveHeadingAnchor, changeSummary, changesText, clockLabel, diffBlocks, keyNumber, noteParts, reviewCardText,
+  isApprovalReview, reviewKindOf, reviewAcceptStatus, reviewSendBackStatus, reviewChipKey, reviewAcceptLabelKey,
+  reviewAcceptTitleKey, reviewAcceptNoteKey, reviewAcceptedToastKey, reviewGroupChipKey,
 } from "./review-model.js";
 import { authorName, plainExcerpt, replyNotice, replyPayload, threadComments } from "./comments-model.js";
 import { commentBody } from "./comments.js";
@@ -626,6 +628,7 @@ export function needsRow(ctx, item, { select = null, lines = [], plus = false, i
   const open = () => (first ? revealAnchor(ctx, first, item.uid) : ctx.openUnit(item.uid));
   const comment = h("button", { class: "btn sm ghost", type: "button", onclick: () => commentUnit(ctx, item) },
     icon("message", "sm"), t("needs.comment"));
+  const reviewStage = kind === "review" ? reviewKindOf(item) : "";
   const actions = inline ? [inlineComposer(ctx, item, kind, open)] : kind === "decision"
     ? [
       h("button", { class: "btn sm primary", type: "button", onclick: () => decideUnit(ctx, item) }, icon("check", "sm"), t("needs.decide")),
@@ -633,7 +636,7 @@ export function needsRow(ctx, item, { select = null, lines = [], plus = false, i
       h("button", { class: "btn sm ghost", type: "button", onclick: open }, t("needs.open")),
     ]
     : [
-      h("button", { class: "btn sm primary", type: "button", onclick: () => acceptUnit(ctx, item) }, icon("check", "sm"), t("needs.accept")),
+      h("button", { class: "btn sm primary", type: "button", onclick: () => acceptUnit(ctx, item) }, icon("check", "sm"), t(reviewAcceptLabelKey(item))),
       h("button", { class: "btn sm ghost", type: "button", onclick: () => sendBackUnit(ctx, item) }, icon("arrowLeft", "sm"), t("needs.send_back")),
       comment,
       h("button", { class: "btn sm ghost", type: "button", onclick: open }, t("needs.open")),
@@ -653,13 +656,15 @@ export function needsRow(ctx, item, { select = null, lines = [], plus = false, i
   }) : null;
   const keys = cardKeys(item);
   const dot = unseenDot(ctx, keys);
+  const chipClass = reviewStage ? `needs-chip kind-review stage-${reviewStage}` : `needs-chip kind-${kind}`;
+  const chipText = reviewStage ? t(reviewChipKey(item)) : t(`needs.kind.${kind}`);
   return attachSeenMenu(ctx, h("article", {
-    class: `needs-row kind-${kind} ${select?.checked ? "selected" : ""} ${dot ? "unseen" : ""}`.replace(/\s+/g, " ").trim(),
-    dataset: { unitRef: item.uid, needsKind: kind },
+    class: `needs-row kind-${kind}${reviewStage ? ` stage-${reviewStage}` : ""} ${select?.checked ? "selected" : ""} ${dot ? "unseen" : ""}`.replace(/\s+/g, " ").trim(),
+    dataset: reviewStage ? { unitRef: item.uid, needsKind: kind, reviewKind: reviewStage } : { unitRef: item.uid, needsKind: kind },
   },
     check,
     dot,
-    h("span", { class: `needs-chip kind-${kind}` }, t(`needs.kind.${kind}`)),
+    h("span", { class: chipClass }, chipText),
     h("div", { class: "needs-main" },
       h("div", { class: "needs-line" },
         h("button", { class: "needs-title", type: "button", onclick: open, title: `${item.uid} · ${item.title}` },
@@ -733,7 +738,7 @@ export function inlineComposer(ctx, item, kind, open) {
   };
   const primary = decision
     ? () => write("decided", "done", "needs.decided", { required: true })
-    : () => write("accepted", "done", "needs.accepted");
+    : () => write("accepted", reviewAcceptStatus(item), reviewAcceptedToastKey(item));
   note.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); run(primary)(); }
     if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); note.blur(); note.closest(".hc-item")?.focus(); }
@@ -744,8 +749,8 @@ export function inlineComposer(ctx, item, kind, open) {
   const wrap = h("div", { class: "needs-inline" }, picks, note, h("div", { class: "needs-inline-actions" },
     decision
       ? btn(t("needs.decide"), primary, { cls: "primary", iconName: "check", action: "decide" })
-      : btn(t("needs.accept"), primary, { cls: "primary", iconName: "check", action: "accept" }),
-    decision ? null : btn(t("needs.send_back"), () => write("sent_back", "active", "needs.sent_back", { required: true }), { iconName: "arrowLeft", action: "send-back" }),
+      : btn(t(reviewAcceptLabelKey(item)), primary, { cls: "primary", iconName: "check", action: "accept" }),
+    decision ? null : btn(t("needs.send_back"), () => write("sent_back", reviewSendBackStatus(item), "needs.sent_back", { required: true }), { iconName: "arrowLeft", action: "send-back" }),
     btn(t("needs.comment"), () => write("comment", null, "needs.commented", { required: true }), { iconName: "message", action: "comment" }),
     btn(t("needs.open"), async () => open(), { action: "open" }),
     h("span", { class: "needs-inline-hint muted" }, t("hc.submit_hint"))));
@@ -922,19 +927,19 @@ export function noteDialog(ctx, item, {
   });
 }
 
-// Accept closes the node; the note is optional.
+// Approve (plan -> active) or Accept (delivery -> done); the note is optional.
 export async function acceptUnit(ctx, item, { initial = "", onDone = null } = {}) {
   noteDialog(ctx, item, {
-    title: t("needs.accept_title", { uid: item.uid }), action: t("needs.accept"), label: t("needs.accept_note"),
-    kind: "accepted", status: "done", done: "needs.accepted", optional: true, history: await earlierComments(ctx, item),
-    initial, onDone,
+    title: t(reviewAcceptTitleKey(item), { uid: item.uid }), action: t(reviewAcceptLabelKey(item)), label: t(reviewAcceptNoteKey(item)),
+    kind: "accepted", status: reviewAcceptStatus(item), done: reviewAcceptedToastKey(item), optional: true,
+    history: await earlierComments(ctx, item), initial, onDone,
   });
 }
 
 export async function sendBackUnit(ctx, item, { initial = "", onDone = null } = {}) {
   noteDialog(ctx, item, {
     title: t("needs.send_back_title", { uid: item.uid }), action: t("needs.send_back"), label: t("needs.send_back_reason"),
-    kind: "sent_back", status: "active", done: "needs.sent_back", history: await earlierComments(ctx, item),
+    kind: "sent_back", status: reviewSendBackStatus(item), done: "needs.sent_back", history: await earlierComments(ctx, item),
     initial, onDone,
   });
 }
@@ -967,7 +972,8 @@ export async function commentUnit(ctx, item) {
 export async function applyToEach(ctx, items, { note = "", kind = "comment", status = null, doneKey, failedKey }) {
   const result = await runBatch(items, async (item) => {
     if (note) await apiFor(ctx).addComment(item.uid, { body: note, kind });
-    if (status) await apiFor(ctx).updateUnit(item.uid, { status });
+    const nextStatus = typeof status === "function" ? status(item) : status;
+    if (nextStatus) await apiFor(ctx).updateUnit(item.uid, { status: nextStatus });
   });
   const { done, failed } = result;
   const undo = status && done.length ? {
@@ -1017,7 +1023,7 @@ export function bulkAcceptDialog(ctx, items) {
           const chosen = selected();
           if (!chosen.length) { toast(t("needs.bulk_none"), "err"); return false; }
           await applyToEach(ctx, chosen, {
-            note: note.value.trim(), kind: "accepted", status: "done", doneKey: "needs.bulk_done", failedKey: "needs.bulk_failed",
+            note: note.value.trim(), kind: "accepted", status: (item) => reviewAcceptStatus(item), doneKey: "needs.bulk_done", failedKey: "needs.bulk_failed",
           });
         },
       },
@@ -1333,8 +1339,8 @@ function groupDecideDialog(ctx, { title, members, accept }) {
           if (!chosen.length) { toast(t("needs.bulk_none"), "err"); return false; }
           if (!accept && !text) { toast(t("needs.reason_required"), "err"); note.focus(); return false; }
           await applyToEach(ctx, chosen, accept
-            ? { note: text, kind: "accepted", status: "done", doneKey: "needs.bulk_done", failedKey: "needs.bulk_failed" }
-            : { note: text, kind: "sent_back", status: "active", doneKey: "review.sent_back_n", failedKey: "review.sent_back_failed" });
+            ? { note: text, kind: "accepted", status: (item) => reviewAcceptStatus(item), doneKey: "needs.bulk_done", failedKey: "needs.bulk_failed" }
+            : { note: text, kind: "sent_back", status: (item) => reviewSendBackStatus(item), doneKey: "review.sent_back_n", failedKey: "review.sent_back_failed" });
         },
       },
     ],
@@ -1348,11 +1354,13 @@ function reviewGroupCard(ctx, group) {
   const comments = (group.comments || []).filter((c) => c.kind !== "agent_reply");
   const keys = cardKeys(group);
   const dot = unseenDot(ctx, keys);
+  const stage = reviewKindOf(group);
   return attachSeenMenu(ctx, h("article", {
-    class: `needs-row needs-group review-group kind-review ${dot ? "unseen" : ""}`.trim(), dataset: { unitRef: group.id, needsKind: "review", reviewGroup: group.id },
+    class: `needs-row needs-group review-group kind-review stage-${stage} ${dot ? "unseen" : ""}`.trim(),
+    dataset: { unitRef: group.id, needsKind: "review", reviewKind: stage, reviewGroup: group.id },
   },
   dot,
-  h("span", { class: "needs-chip kind-review" }, t("review_req.group")),
+  h("span", { class: `needs-chip kind-review stage-${stage}` }, t(reviewGroupChipKey(group))),
   h("div", { class: "needs-main" },
     h("div", { class: "needs-line" },
       h("span", { class: "needs-title", title: group.title }, group.title, " ",
@@ -1373,32 +1381,37 @@ function reviewGroupCard(ctx, group) {
     h("div", { class: "needs-foot" },
       h("div", { class: "needs-actions" },
         h("button", { class: "btn sm primary", type: "button", disabled: !pending.length,
-          onclick: () => reviewGroupDialog(ctx, group, true) }, icon("check", "sm"), t("needs.accept")),
+          onclick: () => reviewGroupDialog(ctx, group, true) }, icon("check", "sm"), t(reviewAcceptLabelKey(group))),
         h("button", { class: "btn sm ghost", type: "button", disabled: !pending.length,
           onclick: () => reviewGroupDialog(ctx, group, false) }, icon("arrowLeft", "sm"), t("needs.send_back")),
         h("button", { class: "btn sm ghost", type: "button", onclick: () => reviewGroupComment(ctx, group) },
           icon("message", "sm"), t("needs.comment")))))), keys);
 }
 
-// Accept: checked members are accepted, unchecked ones sent back (with the
-// note).  Send back: every pending member goes back.
+// Accept / Approve: checked members are accepted (or approved -> active),
+// unchecked ones sent back (with the note).  Send back: every pending member goes back.
 function reviewGroupDialog(ctx, group, accept) {
   const pending = (group.members || []).filter((m) => !m.outcome);
   const boxes = pending.map((m) => h("input", { type: "checkbox", checked: true, value: m.uid }));
-  const label = accept ? t("needs.accept_note") : t("needs.send_back_reason");
+  const approval = isApprovalReview(group);
+  const acceptLabel = t(reviewAcceptLabelKey(group));
+  const label = accept ? t(reviewAcceptNoteKey(group)) : t("needs.send_back_reason");
   const note = h("textarea", { class: "textarea", style: { minHeight: "56px" }, placeholder: label, "aria-label": label });
   attachImagePaste(note, { project: ctx.S.project?.id || "" });
+  const hintKey = accept
+    ? (approval ? "review_req.group_approve_hint" : "review_req.group_accept_hint")
+    : (approval ? "review_req.group_approve_send_back_hint" : "review_req.group_send_back_hint");
   openModal({
-    title: `${accept ? t("needs.accept") : t("needs.send_back")} · ${group.title}`,
+    title: `${accept ? acceptLabel : t("needs.send_back")} · ${group.title}`,
     body: h("div", { class: "needs-bulk-dialog" },
-      h("p", { class: "muted" }, accept ? t("review_req.group_accept_hint") : t("review_req.group_send_back_hint")),
+      h("p", { class: "muted" }, t(hintKey)),
       accept ? h("div", { class: "needs-bulk-list" }, pending.map((m, i) => h("label", { class: "needs-bulk-row", title: `${m.uid} · ${m.title}` },
         boxes[i], h("span", { class: "needs-uid" }, m.uid), h("span", { class: "needs-bulk-title" }, m.title)))) : null,
       h("div", { class: "field" }, h("label", null, label), note)),
     actions: [
       { label: t("action.cancel"), ghost: true },
       {
-        label: accept ? t("needs.accept") : t("needs.send_back"), primary: true,
+        label: accept ? acceptLabel : t("needs.send_back"), primary: true,
         onClick: async () => {
           const text = note.value.trim();
           const back = accept ? pending.filter((_, i) => !boxes[i].checked) : pending;
@@ -1407,7 +1420,8 @@ function reviewGroupDialog(ctx, group, accept) {
           back.forEach((m) => { members[m.uid] = "send_back"; });
           try {
             const out = await apiFor(ctx).decideReviewGroup(group.id, { action: accept ? "accept" : "send_back", note: text, members });
-            toast(out?.closed ? t("review_req.group_closed", { title: group.title }) : t("review_req.group_decided", { title: group.title }), "ok");
+            const closedKey = approval ? "review_req.group_approved" : "review_req.group_closed";
+            toast(out?.closed ? t(closedKey, { title: group.title }) : t("review_req.group_decided", { title: group.title }), "ok");
           } catch (err) { toast(err.message, "err"); return false; }
           refreshNeeds(ctx);
         },
@@ -1472,7 +1486,10 @@ export function reviewPanel(ctx, unit) {
           t("review_req.in_group", { title: g.title, id: g.id })))));
       return;
     }
+    const stage = reviewKindOf(info);
+    unit.review_kind = stage;
     host.replaceChildren(h("h4", null, t("review_req.panel_title"),
+      h("span", { class: `needs-chip kind-review stage-${stage}` }, t(reviewChipKey(info))),
       info.round ? h("span", { class: "needs-round" }, t("review_req.round", { n: info.round })) : null));
     host.append(info.note
       ? h("div", { class: "needs-note" }, h("b", { class: "needs-note-label" }, t("review_req.look_here")),

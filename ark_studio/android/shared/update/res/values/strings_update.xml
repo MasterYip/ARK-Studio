@@ -38,4 +38,5 @@
     <string name="update_channel_desc">A new version of the app is available</string>
     <string name="update_notify_title">Update available</string>
     <string name="update_notify_text">Version %1$s is ready to install.</string>
+    <string name="update_preview_channel">Install subsequent preview APKs from the same ARK project to update this app.</string>
 </resources>

@@ -1,0 +1,159 @@
+:root {
+  color-scheme: light dark;
+  --doc-bg: #ffffff;
+  --doc-text: #1a2231;
+  --doc-muted: #5b6474;
+  --doc-border: #d6dce5;
+  --doc-code-bg: #f1f4f9;
+  --doc-alt-bg: #f7f9fc;
+  --doc-link: #1d4ed8;
+  --doc-accent: #2563eb;
+  --doc-accent-soft: #eaf1ff;
+}
+* { box-sizing: border-box; }
+html, body {
+  margin: 0;
+  padding: 0;
+  background: var(--doc-bg);
+  color: var(--doc-text);
+  font: 14px/1.62 "HarmonyOS Sans SC", "HarmonyOS Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  overflow-wrap: anywhere;
+  -webkit-font-smoothing: antialiased;
+}
+body { padding: 14px 16px 24px; }
+body.embedded { padding: 0; overflow-y: hidden; }
+main > :first-child { margin-top: 0; }
+main > :last-child { margin-bottom: 0; }
+h1, h2, h3, h4, h5, h6 {
+  margin: 14px 0 6px;
+  font-weight: 600;
+  line-height: 1.32;
+  letter-spacing: -0.012em;
+  color: var(--doc-text);
+}
+h1 { font-size: 18px; padding-bottom: 5px; border-bottom: 1px solid var(--doc-border); }
+h2 { font-size: 16px; padding-bottom: 4px; border-bottom: 1px solid var(--doc-border); }
+h3 { font-size: 14.5px; }
+h4 { font-size: 13.5px; }
+p { margin: 6px 0 8px; }
+ul, ol { margin: 6px 0 8px; padding-left: 20px; }
+li { margin: 3px 0; }
+a { color: var(--doc-link); text-decoration: none; }
+a:hover { text-decoration: underline; }
+a.ark-pill {
+  display: inline-block;
+  padding: 1px 7px;
+  margin: 0 2px;
+  border-radius: 999px;
+  background: var(--doc-accent-soft);
+  border: 1px solid color-mix(in srgb, var(--doc-accent) 26%, transparent);
+  color: var(--doc-link);
+  font-size: 0.9em;
+  font-weight: 500;
+  line-height: 1.4;
+  vertical-align: baseline;
+  text-decoration: none;
+}
+code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.88em;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--doc-code-bg);
+  color: var(--doc-link);
+}
+pre {
+  display: block;
+  margin: 8px 0;
+  padding: 10px 12px;
+  max-width: 100%;
+  overflow-x: auto;
+  border-radius: 9px;
+  background: var(--doc-code-bg);
+  border: 1px solid var(--doc-border);
+  white-space: pre;
+  line-height: 1.45;
+}
+pre code {
+  padding: 0;
+  background: transparent;
+  color: var(--doc-text);
+  font-size: 12px;
+}
+blockquote {
+  margin: 8px 0;
+  padding: 8px 12px;
+  border-left: 3px solid var(--doc-accent);
+  border-radius: 0 8px 8px 0;
+  background: var(--doc-code-bg);
+  color: var(--doc-muted);
+}
+blockquote p { margin: 2px 0; }
+hr { border: none; border-top: 1px solid var(--doc-border); margin: 12px 0; }
+table {
+  width: 100%;
+  max-width: 100%;
+  margin: 8px 0;
+  border-collapse: separate;
+  border-spacing: 0;
+  border: 1px solid var(--doc-border);
+  border-radius: 8px;
+  overflow: hidden;
+  font-size: 12.5px;
+}
+thead th {
+  background: var(--doc-code-bg);
+  font-weight: 600;
+  text-align: left;
+}
+th, td {
+  padding: 6px 9px;
+  border-bottom: 1px solid var(--doc-border);
+  border-right: 1px solid var(--doc-border);
+  vertical-align: top;
+}
+th:last-child, td:last-child { border-right: none; }
+tbody tr:last-child td { border-bottom: none; }
+tbody tr:nth-child(even) td { background: var(--doc-alt-bg); }
+.math {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  margin: 10px 0;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: var(--doc-alt-bg);
+  border: 1px solid var(--doc-border);
+  text-align: center;
+}
+.math-inline { display: inline-block; vertical-align: baseline; }
+.katex-display { margin: 0 !important; }
+.diagram {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  margin: 10px 0;
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--doc-alt-bg);
+  border: 1px solid var(--doc-border);
+  text-align: center;
+}
+.diagram svg {
+  display: block;
+  margin: 0 auto;
+  max-width: 100%;
+  height: auto;
+}
+a.ark-img-link { display: block; margin: 8px 0; }
+img {
+  display: block;
+  max-width: 100%;
+  max-height: 240px;
+  width: auto;
+  height: auto;
+  margin: 0 auto;
+  border-radius: 8px;
+  border: 1px solid var(--doc-border);
+}

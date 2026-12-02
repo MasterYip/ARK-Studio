@@ -17,4 +17,5 @@
     <string name="home_view_all">View all</string>
     <string name="home_filter_all">All</string>
     <string name="home_overdue_tasks">Overdue tasks</string>
+    <string name="home_edit_project">Edit project</string>
 </resources>

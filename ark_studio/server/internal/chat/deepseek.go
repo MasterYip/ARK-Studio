@@ -165,9 +165,17 @@ func request(ctx context.Context, body *pyjson.Object, config *pyjson.Object, ac
 	return resp, nil
 }
 
+// defaultMaxOutput is the completion limit of a request; a run may raise it
+// with the config key max_output_tokens (ScheduledRequest.MaxOutput).
+const defaultMaxOutput = int64(3000)
+
 func requestBody(messages []any, tools []any, config *pyjson.Object, stream bool) *pyjson.Object {
+	maxOut := defaultMaxOutput
+	if v, ok := config.Value("max_output_tokens").(int64); ok && v > 0 {
+		maxOut = v
+	}
 	body := pyjson.NewObject("model", config.Value("model"), "messages", messages,
-		"reasoning_effort", config.Value("reasoning_effort"), "temperature", 0.2, "max_tokens", int64(3000), "stream", stream)
+		"reasoning_effort", config.Value("reasoning_effort"), "temperature", 0.2, "max_tokens", maxOut, "stream", stream)
 	if len(tools) > 0 {
 		body.Set("tools", tools)
 		body.Set("tool_choice", "auto")

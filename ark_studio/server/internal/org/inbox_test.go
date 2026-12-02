@@ -71,7 +71,7 @@ func TestInboxTokensAndItems(t *testing.T) {
 	if ok, _ := m.FileInboxItem(ctx, tok.UserID, r1.Str("id"), "prj_x", "T-0001", "local"); !ok {
 		t.Fatal("file")
 	}
-	if ok, _ := m.RejectInboxItem(ctx, tok.UserID, r1.Str("id"), "local", ""); ok {
+	if ok, _ := m.RejectInboxItem(ctx, tok.UserID, r1.Str("id"), "local", "", false); ok {
 		t.Fatal("rejected a filed item")
 	}
 	if _, err := m.RevokeInboxToken(ctx, LocalUsername, tok.ID); err != nil {
@@ -79,5 +79,46 @@ func TestInboxTokensAndItems(t *testing.T) {
 	}
 	if _, ok, _ := m.AuthenticateInboxToken(ctx, secret, false); ok {
 		t.Fatal("revoked token works")
+	}
+}
+
+func TestInboxThresholdUpgradePreservesExistingUser(t *testing.T) {
+	m, err := Open(filepath.Join(t.TempDir(), "org.sqlite3"), 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	ctx := context.Background()
+	if err := m.Bootstrap(ctx, "owner", "correct horse battery", true, nil); err != nil {
+		t.Fatal(err)
+	}
+	owner, err := m.UserIDFor(ctx, "owner")
+	if err != nil || owner == "" {
+		t.Fatalf("owner: %v", err)
+	}
+	if err := m.exec(ctx, "DELETE FROM meta WHERE key='inbox_default_080'"); err != nil {
+		t.Fatal(err)
+	}
+	if err := migrateInbox(ctx, m.DB); err != nil {
+		t.Fatal(err)
+	}
+	prefs, err := m.GetInboxPrefs(ctx, owner)
+	if err != nil || !prefs.AutoApply || prefs.Threshold != 0.85 {
+		t.Fatalf("existing owner: %+v %v", prefs, err)
+	}
+	if len(AvatarColors) == 0 {
+		AvatarColors = []string{"#4f46e5"}
+		t.Cleanup(func() { AvatarColors = nil })
+	}
+	if _, err := m.CreateUser(ctx, "owner", pyjson.NewObject("username", "later", "password", "correct horse battery", "role", "member")); err != nil {
+		t.Fatal(err)
+	}
+	later, _ := m.UserIDFor(ctx, "later")
+	if err := migrateInbox(ctx, m.DB); err != nil {
+		t.Fatal(err)
+	}
+	prefs, err = m.GetInboxPrefs(ctx, later)
+	if err != nil || prefs.Threshold != 0.80 {
+		t.Fatalf("new member: %+v %v", prefs, err)
 	}
 }

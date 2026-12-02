@@ -161,6 +161,11 @@ cd android
 gradle clean testDebugUnitTest lintDebug assembleDebug
 ```
 
+For a test installation alongside the public app, run `gradle :app:assemblePreview`.
+Install `app/build/outputs/apk/preview/app-preview.apk`. **ARK Studio Preview**
+uses the application ID `com.masteryip.arkstudio.preview` and has its own sign-in.
+Install later preview APKs signed with the same key to update it.
+
 JVM tests (`app/src/test`) cover:
 - the API client against an in-process HTTP server: headers, PATCH, error codes,
   Retry-After, signed-out detection;

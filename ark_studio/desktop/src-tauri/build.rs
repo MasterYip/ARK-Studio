@@ -66,6 +66,10 @@ fn main() {
             "webview_renderer",
             "webview_frames",
             "desktop_diagnostics",
+            "worker_status",
+            "worker_start",
+            "worker_stop",
+            "worker_pick_dir",
         ]),
     ))
     .expect("failed to run tauri-build");

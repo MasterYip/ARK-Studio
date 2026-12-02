@@ -1,19 +1,28 @@
 // Links in rich text (unit bodies, comments, review notes) that point at
-// this ARK server open inside the app instead of a new browser tab (or, in
-// the desktop app, the system browser): units in the inspector (at the
-// linked heading), attachments in the media lightbox or the Editor, project
-// files in the Editor, app pages by in-app navigation, API JSON in a viewer.
-// Ctrl/Cmd/Shift-click and middle-click keep the browser's new tab.
-// Classification: ark-link-model.js.
+// this ARK server open in ARK itself, the way the place would be opened from
+// ARK's own views, instead of a browser tab (or, in the desktop app, the
+// system browser):
+//   unit         the node details (at the linked heading), and the node
+//                selected and pulsed in the current view (Map, board, topic)
+//   attachment   the file in the Editor (its viewer for PDF, video, image,
+//                HTML, text), and its unit's details with the attachment
+//                marked in the attachment list
+//   project file the Editor, with the file shown in the Explorer
+//   session      the Sessions panel (or Execute > Runs)
+//   app page     in-app navigation
+// Links to other sites keep the browser's new tab; Ctrl/Cmd/Shift-click and
+// middle-click too.  Classification: ark-link-model.js.
 import { h } from "./dom.js";
 import { t } from "./i18n.js";
 import { openModal, toast } from "./components.js";
-import { authenticatedUrl } from "./api.js";
-import { openMediaLightbox } from "./image-viewer.js";
-import { dispositionName, saveDownload } from "./download-link.js";
+import { api, authenticatedUrl } from "./api.js";
+import { dispositionName } from "./download-link.js";
 import { revealAnchor } from "./needs-ui.js";
 import { parseCrossRef } from "./import-ark-model.js";
-import { classifyArkLink, mediaKindOf, mediaOpenMode } from "./ark-link-model.js";
+import { revealElement } from "./comment-reveal.js";
+import { mediaSource } from "./editor-media.js";
+import { revealActiveFile } from "./editor-entry.js";
+import { classifyArkLink } from "./ark-link-model.js";
 
 let serverHosts = [];
 
@@ -34,48 +43,82 @@ export function arkLinkTarget(link) {
 }
 
 const SKIP = "a[download], a[data-local-href], a[data-task-ref], a.rich-unit-link";
-// Previews with their own handling of project files and attachments.
-const OWN_PREVIEW = ".ed-markdown, .nd-preview";
+// Rich text shown inside the Editor (Markdown files, node pages): project
+// files there resolve against the file's folder and are opened by the Editor
+// itself; an attachment opens as an Editor tab without the node details.
+const IN_EDITOR = ".ed-markdown, .nd-preview";
 
-async function openUnitAt(ctx, ref, anchor) {
+const failed = (err) => toast(t("links.ark.open_failed", { error: err?.message || String(err) }), "err");
+
+/** Switch to the project a link names (?project=) when it is not the open one. */
+async function inProject(ctx, project) {
+  if (project && project !== ctx.S.project?.id) await ctx.switchProject?.({ id: project });
+  return !project || ctx.S.project?.id === project;
+}
+
+async function openUnitAt(ctx, { ref, anchor = "", project = "" }) {
   const cross = parseCrossRef(ref);
-  if (cross && cross.project !== ctx.S.project?.id) {
-    await ctx.switchProject?.({ id: cross.project });
-    await ctx.openUnit?.(cross.uid, null, { revealPane: true });
-    return;
-  }
+  if (!await inProject(ctx, cross?.project || project)) return;
   const uid = cross ? cross.uid : ref;
   if (anchor) await revealAnchor(ctx, { kind: "heading", unit: uid, slug: anchor, label: "" });
   else await ctx.openUnit?.(uid, null, { revealPane: true });
+  ctx.revealUnitInView?.(uid);
 }
 
-async function openMedia(ctx, target, link) {
-  const src = authenticatedUrl(`/api/media/${target.mediaId}/raw`);
-  let response;
+/** Mark an attachment in the open node details' attachment list. */
+function markAttachment(mediaId) {
+  const find = () => document.querySelector(`.drawer .media-item[data-media-id="${Number(mediaId)}"]`);
+  return revealElement(find, { flashClass: "link-flash", flashMs: 1800 }).then((el) => {
+    if (!el) return;
+    for (const other of document.querySelectorAll(".drawer .media-item.is-linked")) other.classList.remove("is-linked");
+    el.classList.add("is-linked");
+  });
+}
+
+async function openAttachment(ctx, { mediaId, project = "" }, link) {
+  if (!await inProject(ctx, project)) return;
+  let item;
   try {
-    response = await fetch(src, { method: "HEAD", credentials: "same-origin" });
-  } catch (err) {
-    toast(t("links.ark.open_failed", { error: err?.message || String(err) }), "err");
-    return;
+    item = await api.mediaInfo(mediaId);
+  } catch (err) { failed(err); return; }
+  const unit = { uid: item.unit || "", title: item.unit_title || "" };
+  await ctx.openInEditor?.(mediaSource(item, unit), { preview: true });
+  if (link.closest(IN_EDITOR) || !unit.uid) return;
+  await ctx.openUnit?.(unit.uid, null, { revealPane: true });
+  markAttachment(item.id);
+}
+
+// An image of the project (no unit): its name (for the viewer) comes from
+// the response headers.
+async function openProjectMedia(ctx, { mediaId, project }) {
+  if (!await inProject(ctx, project)) return;
+  const path = `/api/media/project/${mediaId}/raw`;
+  let name = "";
+  try {
+    const response = await fetch(authenticatedUrl(path), { method: "HEAD", credentials: "same-origin" });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    name = dispositionName(response.headers.get("content-disposition")) || "";
+  } catch (err) { failed(err); return; }
+  const url = new URL(path.slice(1), new URL("./", document.baseURI)).href;
+  await ctx.openInEditor?.({ kind: "url", url, name: name || `image-${mediaId}.png`, title: name || undefined }, { preview: true });
+}
+
+async function openProjectFile(ctx, { path, project = "" }) {
+  if (!await inProject(ctx, project)) return;
+  await ctx.openInEditor?.({ kind: "ws", path }, { preview: true });
+  revealActiveFile();
+}
+
+async function openSession(ctx, target) {
+  if (!await inProject(ctx, target.project)) return;
+  if (target.kind === "session-context") {
+    const { session } = await api.sessionContext(target.id);
+    const { openTranscript } = await import("./session-library.js");
+    return openTranscript(session, ctx);
   }
-  if (!response.ok) {
-    toast(t("links.ark.open_failed", { error: `HTTP ${response.status}` }), "err");
-    return;
-  }
-  const type = response.headers.get("content-type") || "";
-  const name = dispositionName(response.headers.get("content-disposition")) || "";
-  const label = String(link.textContent || "").trim();
-  const mode = mediaOpenMode(type);
-  if (mode === "lightbox") {
-    openMediaLightbox({
-      items: [{ url: src, kind: mediaKindOf(type), caption: label || name }],
-      index: 0, srcOf: (item) => item.url,
-    });
-  } else if (mode === "editor" && ctx.openInEditor) {
-    ctx.openInEditor({ kind: "media", mediaId: target.mediaId, name: name || label, caption: label }, { preview: true });
-  } else {
-    saveDownload(src, { filename: name });
-  }
+  const { OPEN_AGENT_CONVERSATION } = await import("./agent-messages.js");
+  const detail = target.kind === "session" ? { to: "session", id: target.id } : { to: "conversation", target: target.target };
+  window.dispatchEvent(new CustomEvent(OPEN_AGENT_CONVERSATION, { detail, cancelable: true }));
 }
 
 async function showJson(target) {
@@ -84,10 +127,7 @@ async function showJson(target) {
   try {
     response = await fetch(src, { credentials: "same-origin", headers: { Accept: "application/json" } });
     text = await response.text();
-  } catch (err) {
-    toast(t("links.ark.open_failed", { error: err?.message || String(err) }), "err");
-    return;
-  }
+  } catch (err) { failed(err); return; }
   const type = response.headers.get("content-type") || "";
   if (!/json/i.test(type)) { location.assign(target.href); return; }
   try { text = JSON.stringify(JSON.parse(text), null, 2); } catch { /* show as sent */ }
@@ -109,6 +149,37 @@ function scrollToAnchor(link, anchor) {
   return true;
 }
 
+/** Open what a link to this server points at; false when the browser should follow it. */
+export function followArkLink(ctx, target, link) {
+  const run = (promise) => { Promise.resolve(promise).catch(failed); return true; };
+  switch (target.kind) {
+    case "anchor": return scrollToAnchor(link, target.anchor);
+    case "route":
+      if (target.hashOnly) location.hash = new URL(target.href).hash;
+      else location.assign(target.href);
+      return true;
+    case "unit": return run(openUnitAt(ctx, target));
+    case "media": return run(openAttachment(ctx, target, link));
+    case "project-media": return run(openProjectMedia(ctx, target));
+    case "workspace":
+      // The Editor's own previews resolve and open project files themselves.
+      if (link.dataset.wsPath && link.closest(IN_EDITOR)) return false;
+      return run(openProjectFile(ctx, target));
+    case "session-context":
+    case "session":
+    case "conversation": return run(openSession(ctx, target));
+    case "api": return run(showJson(target));
+    default: return false; // "download": the browser saves it
+  }
+}
+
+// A shared URL entered directly (including a return from login) opens the
+// same authorized library record as a link clicked inside the workspace.
+export function openSessionContextFromUrl(ctx, href) {
+  const target = classifyArkLink(href, { page: location.href, hosts: serverHosts, base: appBase() });
+  if (target?.kind === "session-context") followArkLink(ctx, target);
+}
+
 export function installArkLinks(ctx) {
   if (document.__arkLinks) return;
   document.__arkLinks = true;
@@ -118,22 +189,7 @@ export function installArkLinks(ctx) {
     if (!link || !link.closest(".rich") || link.matches(SKIP)) return;
     const target = arkLinkTarget(link);
     if (!target) return; // another site: new tab / system browser as before
-    const ownPreview = link.closest(OWN_PREVIEW);
-    if (ownPreview && (target.kind === "workspace" || target.kind === "media")) return;
-    if (target.kind === "anchor") {
-      if (!scrollToAnchor(link, target.anchor)) return;
-    } else if (target.kind === "route") {
-      if (target.hashOnly) location.hash = new URL(target.href).hash;
-      else location.assign(target.href);
-    } else if (target.kind === "unit") {
-      openUnitAt(ctx, target.ref, target.anchor);
-    } else if (target.kind === "media") {
-      openMedia(ctx, target, link);
-    } else if (target.kind === "workspace") {
-      ctx.openInEditor?.({ kind: "ws", path: target.path }, { preview: true });
-    } else if (target.kind === "api") {
-      showJson(target);
-    } else return;
+    if (!followArkLink(ctx, target, link)) return;
     event.preventDefault();
     event.stopPropagation();
   }, true);

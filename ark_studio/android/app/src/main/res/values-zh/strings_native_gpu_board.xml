@@ -1,0 +1,18 @@
+<resources>
+    <string name="gpu_show_all">显示所有服务器（项目占用 %1$d 台）</string>
+    <string name="gpu_occupied_only">仅显示本项目占用的服务器（%1$d 台）</string>
+    <string name="gpu_no_occupancy">当前没有本项目运行中的 GPU 进程。</string>
+    <string name="gpu_processes">GPU 进程</string>
+    <string name="gpu_no_processes">这次检测未发现进程。</string>
+    <string name="gpu_view_log">查看作业日志</string>
+    <string name="gpu_all_jobs">全部作业</string>
+    <string name="gpu_waiting_jobs">排队中的作业</string>
+    <string name="gpu_active_jobs">运行中的作业</string>
+    <string name="gpu_ended_jobs">已结束的作业</string>
+    <string name="board_task_actions">%1$s 的操作</string>
+    <string name="board_dispatch_session">派发智能体会话</string>
+    <string name="board_actions">任务操作</string>
+    <string name="board_review_note">审阅说明（含工作内容链接）</string>
+    <string name="gpu_refresh_failed">刷新失败，正在显示上次检查结果。点此重试。%1$s</string>
+    <string name="gpu_no_gpus">此服务器未报告 GPU。</string>
+</resources>

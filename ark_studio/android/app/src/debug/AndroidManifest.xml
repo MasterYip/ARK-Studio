@@ -5,7 +5,7 @@
     <application>
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter>
-                <action android:name="com.masteryip.arkstudio.DEBUG_PAIR" />
+                <action android:name="${applicationId}.DEBUG_PAIR" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>

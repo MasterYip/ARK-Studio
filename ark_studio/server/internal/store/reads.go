@@ -59,6 +59,11 @@ func (s *Store) GetUnit(ctx context.Context, ref string) (*pyjson.Object, error)
 		if len(groups) > 0 {
 			out.Set("review_groups", groups)
 		}
+		if row.Str("status") == "review" {
+			if rk, _, err := openRoundKind(ctx, q, id); err == nil {
+				out.Set("review_kind", rk)
+			}
+		}
 		return nil
 	})
 	return out, err

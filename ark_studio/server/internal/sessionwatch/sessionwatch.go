@@ -30,7 +30,7 @@ import (
 )
 
 const (
-	DefaultChunk  = 1024 * 1024
+	DefaultChunk  = 4 * 1024 * 1024
 	searchDays    = 14
 	searchLimit   = 400
 	ExitDisabled  = 3

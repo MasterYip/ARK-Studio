@@ -48,6 +48,7 @@ type NeedsMark struct {
 type NeedsCard struct {
 	Items              []NeedsMark
 	Kind, Ref, RefType string
+	ReviewKind         string
 	Title              string
 	// For the message board (server/myboard.go): the ref unit's lines of
 	// work ("branch:" tags without the prefix), a plain excerpt of its body
@@ -65,13 +66,13 @@ func NeedsCards(ctx context.Context, q sqlitedb.Querier) ([]NeedsCard, error) {
 	if has, err := hasReviewTables(ctx, q); err != nil {
 		return nil, err
 	} else if has {
-		groups, err := sqlitedb.Query(ctx, q, "SELECT id, title, created_by, opened_at FROM review_groups WHERE status='review' ORDER BY opened_at DESC, id DESC")
+		groups, err := sqlitedb.Query(ctx, q, "SELECT * FROM review_groups WHERE status='review' ORDER BY opened_at DESC, id DESC")
 		if err != nil {
 			return nil, err
 		}
 		for _, g := range groups {
 			ref := groupRef(g.Int("id"))
-			cards = append(cards, NeedsCard{Kind: "review_group", Ref: ref, Title: g.Str("title"),
+			cards = append(cards, NeedsCard{Kind: "review_group", Ref: ref, ReviewKind: normalizeReviewKind(g.Str("kind")), Title: g.Str("title"),
 				Items: []NeedsMark{{Key: "rg:" + ref, Since: markTime(g.Get("opened_at")), By: g.Str("created_by")}}})
 		}
 	}
@@ -101,6 +102,7 @@ func NeedsCards(ctx context.Context, q sqlitedb.Querier) ([]NeedsCard, error) {
 	}
 	cands := make([]*needsCandidate, len(rows))
 	marks := make([]NeedsMark, len(rows))
+	kinds := make([]string, len(rows))
 	for i, r := range rows {
 		id := r.Int("id")
 		since := r.Get("created_at")
@@ -109,6 +111,7 @@ func NeedsCards(ctx context.Context, q sqlitedb.Querier) ([]NeedsCard, error) {
 			st := stateOf(r, rounds[id], legacy[id])
 			since = st.since
 			by, _ = st.openedBy.(string)
+			kinds[i] = normalizeReviewKind(st.kind)
 		}
 		cands[i] = needsCandidateOf(r, since, deliveryOf(r.Str("title"), r.Str("body")), parents[id], links[id])
 		assignee, _ := r.Get("assignee").(string)
@@ -130,12 +133,14 @@ func NeedsCards(ctx context.Context, q sqlitedb.Querier) ([]NeedsCard, error) {
 			primary, _ := card.Value("primary").(string)
 			title, _ := card.Value("title").(string)
 			refType := rows[i].Str("type")
+			refKind := kinds[i]
 			for k := range rows {
 				if rows[k].Str("uid") == primary {
 					refType = rows[k].Str("type")
+					refKind = kinds[k]
 				}
 			}
-			cards = append(cards, NeedsCard{Kind: "auto_group", Ref: primary, RefType: refType, Title: title,
+			cards = append(cards, NeedsCard{Kind: "auto_group", Ref: primary, RefType: refType, ReviewKind: refKind, Title: title,
 				Items: []NeedsMark{marks[i]}})
 			continue
 		}
@@ -143,7 +148,7 @@ func NeedsCards(ctx context.Context, q sqlitedb.Querier) ([]NeedsCard, error) {
 		if cands[i].kind == "decision" {
 			kind = "decision"
 		}
-		cards = append(cards, NeedsCard{Kind: kind, Ref: rows[i].Str("uid"), RefType: rows[i].Str("type"),
+		cards = append(cards, NeedsCard{Kind: kind, Ref: rows[i].Str("uid"), RefType: rows[i].Str("type"), ReviewKind: kinds[i],
 			Title: rows[i].Str("title"), Items: []NeedsMark{marks[i]}})
 	}
 	return withCardDetails(ctx, q, cards, rows)

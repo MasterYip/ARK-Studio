@@ -5,6 +5,7 @@ import { contextSection } from "./session-sidebar-model.js";
 import { h, clear, richText, relativeTime, fmtDateTime, copyText, emptyState } from "./dom.js";
 import { t } from "./i18n.js";
 import { icon } from "./icons.js";
+import { openContextMenu } from "./context-menu.js";
 import { api, cachedThenFresh } from "./api.js";
 import { openModal, confirmDialog, toast } from "./components.js";
 import { saveDownload } from "./download-link.js";
@@ -89,7 +90,7 @@ function transcriptItem(item) {
   return null;
 }
 
-export async function openTranscript(item) {
+export async function openTranscript(item, ctx = null) {
   const body = h("div", { class: "ctx-transcript", "data-ctx-transcript": item.id }, h("p", { class: "muted" }, t("ctx.loading")));
   const meta = h("div", { class: "ctx-meta" },
     sourceChip(item),
@@ -99,10 +100,12 @@ export async function openTranscript(item) {
     item.cwd ? h("span", { class: "muted" }, item.cwd) : null);
   openModal({
     title: item.title || item.id,
-    wide: true,
+    wide: true, raised: true,
     body: h("div", { class: "stack" }, meta, body),
     actions: [
       { label: t("ctx.copy_context"), ghost: true, close: false, onClick: () => copyContext(item) },
+      ...(ctx && !item.active ? [{ label: t("ctx.continue"), primary: true, close: false,
+        onClick: () => openContinue(ctx, item) }] : []),
       { label: t("ctx.download"), ghost: true, close: false, onClick: () => { saveDownload(sessionContextApi.rawUrl(item.id), { filename: `${item.id}.jsonl` }); } },
       { label: t("action.close"), primary: true },
     ],
@@ -110,10 +113,10 @@ export async function openTranscript(item) {
   try {
     const data = await sessionContextApi.transcript(item.id);
     clear(body);
-    const nodes = (data.items || []).map(transcriptItem).filter(Boolean);
-    if (!nodes.length) body.appendChild(h("p", { class: "muted" }, t("ctx.transcript_empty")));
-    const shown = nodes.slice(-400);
-    if (nodes.length > shown.length) body.appendChild(h("p", { class: "muted" }, t("ctx.transcript_trimmed", { count: nodes.length - shown.length })));
+    const rows = (data.items || []).filter((row) => ["message", "tool", "error", "notice", "reasoning"].includes(row.type));
+    if (!rows.length) body.appendChild(h("p", { class: "muted" }, t("ctx.transcript_empty")));
+    const shown = rows.slice(-400).map(transcriptItem);
+    if (rows.length > shown.length) body.appendChild(h("p", { class: "muted" }, t("ctx.transcript_trimmed", { count: rows.length - shown.length })));
     body.append(...shown);
   } catch (err) {
     clear(body);
@@ -121,55 +124,51 @@ export async function openTranscript(item) {
   }
 }
 
-async function openContinue(ctx, item, reload) {
+function openContinue(ctx, item) {
   const options = continueOptions(item);
-  let presets = [];
-  try { presets = ((await api.sessionPresets()).presets || []).filter((p) => p.available); } catch { /* keep empty */ }
-  const text = h("textarea", { class: "input", rows: 4, "data-ctx-continue-text": "", placeholder: t("ctx.continue_placeholder") });
-  const platform = h("select", { class: "select", "data-ctx-platform": "" },
-    presets.map((p) => h("option", { value: p.id, selected: p.id === item.agent }, p.label || p.id)));
-  const start = async (mode) => {
-    try {
-      const body = { mode, text: text.value.trim() };
-      if (mode === "seed") body.platform = platform.value;
-      const data = await sessionContextApi.continue(item.id, body);
-      toast(t(data.mode === "resume" ? "ctx.resumed" : "ctx.seeded"), "ok");
-      ctx.S.selectedSessionId = data.session?.id || ctx.S.selectedSessionId;
-      ctx.S.sessionThreadMode = "thread";
-      reload();
-      ctx.refresh?.();
-      return true;
-    } catch (err) { toast(err.message, "err"); return false; }
-  };
-  const sections = [];
-  if (options.command) {
-    sections.push(h("div", { class: "stack tight" },
+  const title = t("ctx.continue_title", { title: item.title || item.id });
+  const terminal = () => options.command
+    ? h("div", { class: "stack tight full" },
       h("b", null, t(item.source === "external" ? "ctx.resume_terminal" : "ctx.resume_terminal_internal")),
-      commandBox(options.command)));
-  } else if (item.source === "external") {
-    sections.push(h("p", { class: "muted" }, t("ctx.no_native_command")));
-  }
-  sections.push(h("div", { class: "stack tight" },
-    h("b", null, t("ctx.continue_in_ark")),
-    h("p", { class: "muted" }, t(options.nativeResume ? "ctx.continue_native_hint" : "ctx.continue_seed_hint")),
-    text,
-    options.nativeResume ? null : h("label", { class: "row tight" }, h("span", null, t("ctx.platform")), platform)));
-  const actions = [
-    { label: t("ctx.copy_context"), ghost: true, close: false, onClick: () => copyContext(item) },
-    { spacer: true },
-    { label: t("action.cancel"), ghost: true },
-  ];
-  if (options.nativeResume) {
-    actions.push({ label: t("ctx.new_seeded"), ghost: true, onClick: () => openSeedOnly() });
-    actions.push({ label: t("ctx.resume_native"), primary: true, onClick: () => (text.value.trim() ? start("resume") : (toast(t("ctx.text_required"), "err"), false)) });
-  } else {
-    actions.push({ label: t("ctx.start_seeded"), primary: true, disabled: !presets.length, onClick: () => start("seed") });
-  }
-  function openSeedOnly() {
-    setTimeout(() => openContinue(ctx, { ...item, resume: { ...(item.resume || {}), native: false } }, reload), 0);
-  }
-  openModal({ title: t("ctx.continue_title", { title: item.title || item.id }), wide: true,
-    body: h("div", { class: "stack", "data-ctx-continue": item.id }, ...sections), actions });
+      commandBox(options.command))
+    : null;
+  const opened = (id) => {
+    ctx.S.selectedSessionId = id;
+    ctx.S.sessionThreadMode = "thread";
+    if (ctx.S.tab === "tasks" && ctx.S.taskView === "sessions") ctx.refresh();
+    else ctx.navigateWorkspace("execute", "sessions");
+  };
+  const seed = (prompt = "") => ctx.openSessionLaunch({
+    platform: item.agent, model: item.model || undefined, effort: item.effort || undefined,
+    model_account: item.model_account, access: item.access_mode, task: item.task_ref,
+    title, prompt, start: "free", notice: t("ctx.continue_seed_hint"),
+  }, {
+    title, details: terminal(), copy: () => copyContext(item), opened,
+    submit: (settings) => sessionContextApi.continue(item.id, { ...settings, mode: "seed" }),
+  });
+  if (!options.nativeResume) return seed();
+
+  const text = h("textarea", { class: "input", rows: 4, "data-ctx-continue-text": "", placeholder: t("ctx.continue_placeholder") });
+  openModal({ title, wide: true, raised: true,
+    body: h("div", { class: "stack", "data-ctx-continue": item.id }, terminal(),
+      h("b", null, t("ctx.continue_in_ark")), h("span", { class: "muted" }, agentText(item)),
+      h("p", { class: "muted" }, t("ctx.continue_native_hint")), text),
+    actions: [
+      { label: t("ctx.copy_context"), ghost: true, close: false, onClick: () => copyContext(item) },
+      { spacer: true }, { label: t("action.cancel"), ghost: true },
+      { label: t("ctx.new_seeded"), ghost: true, close: false, onClick: () => seed(text.value) },
+      { label: t("ctx.resume_native"), primary: true, onClick: async () => {
+        const message = text.value.trim();
+        if (!message) { text.focus(); toast(t("ctx.text_required"), "err"); return false; }
+        try {
+          const data = await sessionContextApi.continue(item.id, { mode: "resume", text: message });
+          toast(t("ctx.resumed"), "ok");
+          opened(data.session.id);
+          return true;
+        } catch (err) { toast(err.message, "err"); return false; }
+      } },
+    ],
+  });
 }
 
 function openEdit(item, field, reload) {
@@ -204,29 +203,30 @@ async function remove(item, reload) {
 
 function row(ctx, item, reload) {
   const links = contextLinks(item);
-  const more = h("details", { class: "ctx-more" },
-    h("summary", { class: "icon-btn", title: t("ctx.more"), "aria-label": t("ctx.more") }, icon("more", "sm")),
-    h("div", { class: "ctx-more-menu" },
-      item.can_manage ? h("button", { class: "btn sm ghost", type: "button", "data-ctx-share": item.shared ? "off" : "on",
-        onclick: () => setShared(item, !item.shared, reload) },
-        icon(item.shared ? "user" : "external", "sm"), t(item.shared ? "ctx.unshare" : "ctx.share")) : null,
-      item.can_manage ? h("button", { class: "btn sm ghost", type: "button", onclick: () => openEdit(item, "title", reload) }, icon("edit", "sm"), t("ctx.rename")) : null,
-      item.can_manage ? h("button", { class: "btn sm ghost", type: "button", onclick: () => openEdit(item, "links", reload) }, icon("link", "sm"), t("ctx.link")) : null,
-      h("a", { class: "btn sm ghost", href: sessionContextApi.rawUrl(item.id), download: `${item.id}.jsonl` }, icon("download", "sm"), t("ctx.download")),
-      item.can_manage ? h("button", { class: "btn sm ghost danger", type: "button", disabled: item.active, onclick: () => remove(item, reload) }, icon("trash", "sm"), t("action.delete")) : null));
-  // Open upward when the menu would run under the status bar / viewport edge.
-  more.addEventListener("toggle", () => {
-    if (!more.open) return;
-    more.classList.remove("up");
-    const menu = more.querySelector(".ctx-more-menu");
-    const rect = menu.getBoundingClientRect();
-    if (rect.bottom > window.innerHeight - 48) more.classList.add("up");
-  });
+  const more = h("button", {
+    class: "icon-btn", type: "button", title: t("ctx.more"), "aria-label": t("ctx.more"),
+    "aria-haspopup": "menu", onclick: () => {
+      const menu = [];
+      if (item.can_manage) {
+        menu.push(
+          { label: t(item.shared ? "ctx.unshare" : "ctx.share"), icon: item.shared ? "user" : "external",
+            onClick: () => setShared(item, !item.shared, reload) },
+          { label: t("ctx.rename"), icon: "edit", onClick: () => openEdit(item, "title", reload) },
+          { label: t("ctx.link"), icon: "link", onClick: () => openEdit(item, "links", reload) });
+      }
+      menu.push({ label: t("ctx.download"), icon: "download",
+        onClick: () => saveDownload(sessionContextApi.rawUrl(item.id), { filename: `${item.id}.jsonl` }) });
+      if (item.can_manage) menu.push({ label: t("action.delete"), danger: true, icon: "trash",
+        disabled: item.active, onClick: () => remove(item, reload) });
+      const rect = more.getBoundingClientRect();
+      openContextMenu({ x: rect.left, y: rect.bottom, items: menu, returnFocus: more });
+    },
+  }, icon("more", "sm"));
   return h("div", { class: "ctx-row", "data-ctx-row": item.id },
     h("div", { class: "ctx-row-main" },
-      h("div", { class: "ctx-row-title" }, sourceChip(item), visibilityChip(item), h("b", null, item.title || item.id),
-        item.title ? h("code", { class: "muted" }, item.id) : null),
-      h("div", { class: "ctx-row-sub muted" },
+      h("div", { class: "ctx-row-title" }, h("b", { title: item.title || item.id }, item.title || item.id),
+        item.title ? h("code", { class: "muted", title: item.id }, item.id) : null),
+      h("div", { class: "ctx-row-sub muted" }, sourceChip(item), visibilityChip(item),
         h("span", null, agentText(item)),
         item.owner && !item.can_manage ? h("span", null, t("ctx.owner", { name: item.owner })) : null,
         h("span", { title: fmtDateTime(item.updated_at) }, relativeTime(item.updated_at)),
@@ -237,9 +237,9 @@ function row(ctx, item, reload) {
           onclick: () => ctx.openUnit?.(uid),
         }, uid)))),
     h("div", { class: "ctx-row-actions" },
-      h("button", { class: "btn sm ghost", type: "button", "data-ctx-view": item.id, onclick: () => openTranscript(item) }, icon("eye", "sm"), t("ctx.view")),
+      h("button", { class: "btn sm ghost", type: "button", "data-ctx-view": item.id, onclick: () => openTranscript(item, ctx) }, icon("eye", "sm"), t("ctx.view")),
       h("button", { class: "btn sm primary", type: "button", "data-ctx-continue-btn": item.id, disabled: item.active,
-        title: item.active ? t("ctx.active_hint") : "", onclick: () => openContinue(ctx, item, reload) }, icon("play", "sm"), t("ctx.continue")),
+        title: item.active ? t("ctx.active_hint") : "", onclick: () => openContinue(ctx, item) }, icon("play", "sm"), t("ctx.continue")),
       more));
 }
 
@@ -252,7 +252,7 @@ export function sessionLibraryPanel(ctx, { listed = null, onData = null, compact
   let source = "all";
   let query = "";
   let open = localStorage.getItem(OPEN_KEY) !== "0";
-  const list = h("div", { class: "ctx-list" });
+  const list = h("div", { class: "ctx-list", tabindex: "0", role: "region", "aria-label": t("ctx.title") });
   const count = h("span", { class: "sw-count" });
   const usage = h("span", { class: "muted ctx-usage" });
   const consent = h("input", { type: "checkbox", "data-ctx-consent": "" });
@@ -294,6 +294,7 @@ export function sessionLibraryPanel(ctx, { listed = null, onData = null, compact
     if (!compact) toggle.textContent = open ? t("start.hide") : t("start.show");
     panel.classList.toggle("collapsed", !open);
     if (open && !data) load();
+    if (open && compact) requestAnimationFrame(() => panel.scrollIntoView({ block: "nearest" }));
   };
   const toggle = h("button", { class: compact ? "icon-btn ctx-chev" : "link", type: "button", "data-ctx-toggle": "",
     "aria-expanded": open ? "true" : "false", title: t(open ? "start.hide" : "start.show"),

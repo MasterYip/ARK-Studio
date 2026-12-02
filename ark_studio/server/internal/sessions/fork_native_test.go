@@ -52,6 +52,21 @@ func TestForkSessionNativeAndSeeded(t *testing.T) {
 	if !strings.HasPrefix(strOr(metaOf(m, fork, "title")), "Fork · ") {
 		t.Errorf("fork title: %v", metaOf(m, fork, "title"))
 	}
+	// An explicit message always uses its history boundary, even if a native
+	// fork could continue the live tip (which includes later events).
+	transcript, err := m.Transcript(parent.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := objects(transcript.Value("items"))[0]
+	historical, err := m.ForkSession(nil, parent.ID, pyjson.NewObject("mode", "fork", "fork_at", first.Value("fork_at")), "http://127.0.0.1:1", "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer killSession(m, historical)
+	if metaOf(m, historical, "fork_method") != "seeded" || strOr(metaOf(m, historical, "forked_native_from")) != "" {
+		t.Fatal("historical fork used native live history")
+	}
 	// Seeded: a parent without a native id gets the summary context.
 	m2 := streamManager(t)
 	t.Setenv("ARK_CLAUDE_STREAM", "0")
@@ -64,7 +79,7 @@ func TestForkSessionNativeAndSeeded(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer killSession(m2, f2)
-	if metaOf(m2, f2, "fork_method") != "seeded" || !strings.Contains(strOr(metaOf(m2, f2, "prompt")), "Side chat context") {
+	if metaOf(m2, f2, "fork_method") != "seeded" || !strings.Contains(strOr(metaOf(m2, f2, "prompt")), "Session handoff") {
 		t.Fatalf("seeded fork: %v", metaOf(m2, f2, "fork_method"))
 	}
 	// A side chat still needs a prompt.

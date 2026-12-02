@@ -285,3 +285,58 @@ export function reviewCardText(item = {}, tr = (key) => key) {
     changes: changesText(item.review_changes, item.review_base, tr),
   };
 }
+
+// ------------------------------------------------------ dual-stage review
+// Both stages sit in the unified "review" queue (T-0228):
+//   approval   plan / design approval: approve -> active, send back -> open
+//   acceptance delivery acceptance (default): accept -> done, send back -> active
+
+/** Normalizes a review item's or review group's review_kind ("approval" | "acceptance"). */
+export function reviewKindOf(item) {
+  return String(item?.review_kind || "").trim().toLowerCase() === "approval" ? "approval" : "acceptance";
+}
+
+/** True when the item is in the plan-approval stage (rather than final acceptance). */
+export function isApprovalReview(item) {
+  return reviewKindOf(item) === "approval";
+}
+
+/** Target status when the person approves / accepts a review item. */
+export function reviewAcceptStatus(item) {
+  return isApprovalReview(item) ? "active" : "done";
+}
+
+/** Target status when the person sends back a review item. */
+export function reviewSendBackStatus(item) {
+  return isApprovalReview(item) ? "open" : "active";
+}
+
+/** i18n key for the review stage badge ("Approval" vs "Acceptance"). */
+export function reviewChipKey(item) {
+  return isApprovalReview(item) ? "needs.kind.approval" : "needs.kind.acceptance";
+}
+
+/** i18n key for the primary action button ("Approve" vs "Accept"). */
+export function reviewAcceptLabelKey(item) {
+  return isApprovalReview(item) ? "needs.approve" : "needs.accept";
+}
+
+/** i18n key for the dialog title when approving / accepting a single unit. */
+export function reviewAcceptTitleKey(item) {
+  return isApprovalReview(item) ? "needs.approve_title" : "needs.accept_title";
+}
+
+/** i18n key for the optional note prompt when approving / accepting. */
+export function reviewAcceptNoteKey(item) {
+  return isApprovalReview(item) ? "needs.approve_note" : "needs.accept_note";
+}
+
+/** i18n key for the success toast after approving / accepting a single unit. */
+export function reviewAcceptedToastKey(item) {
+  return isApprovalReview(item) ? "needs.approved" : "needs.accepted";
+}
+
+/** i18n key for a review group's stage chip ("Approval group" vs "Acceptance group"). */
+export function reviewGroupChipKey(group) {
+  return isApprovalReview(group) ? "review_req.group_approval" : "review_req.group_acceptance";
+}

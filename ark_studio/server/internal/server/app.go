@@ -26,6 +26,7 @@ import (
 	"arkstudio/go/internal/presence"
 	"arkstudio/go/internal/project"
 	"arkstudio/go/internal/providers"
+	"arkstudio/go/internal/remoteworker"
 	"arkstudio/go/internal/sessions"
 	"arkstudio/go/internal/store"
 	"arkstudio/go/internal/stream"
@@ -114,6 +115,8 @@ type App struct {
 	reviews      projectNeedsCards // Needs you cards per project (project_reviews.go)
 	// Presence: which agent is on which node, memory only (routes_presence.go, Go only).
 	Presence *presence.Hub
+	// Workers: remote workstation mirror & non-blocking job bridge (T-0247 / D-0104, Go only).
+	Workers *remoteworker.Hub
 	invites  inviteLimiter // public invite routes (routes_invites.go, Go only)
 	// Phones through a Cloudflare Tunnel (mobile_tunnel.go, Go only).
 	cfTunnel mobileTunnel
@@ -188,6 +191,7 @@ func NewApp(cfg Config, authMgr *auth.Manager) (*App, error) {
 	if a.Sessions, err = sessions.Open(sessionsRoot); err != nil {
 		return nil, fmt.Errorf("agent sessions: %w", err)
 	}
+	a.Workers = remoteworker.NewHub(filepath.Join(sessionsRoot, "remote-mirrors"))
 	a.Sessions.Relay = a.Sessions.Relay && cfg.SessionRelay
 	// Sessions whose last turn ended before the waiting check: read once in
 	// the background, so an older "Still open" answer also reaches the person.

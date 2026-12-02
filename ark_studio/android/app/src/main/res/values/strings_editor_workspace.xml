@@ -1,0 +1,17 @@
+<resources>
+    <string name="ew_open_version">Open this version</string>
+    <string name="ew_compare">Compare with working file</string>
+    <string name="ew_copy_hash">Copy commit hash</string>
+    <string name="ew_story">Story</string>
+    <string name="ew_see_all">See all</string>
+    <string name="ew_recent">Recently updated</string>
+    <string name="ew_outline">Outline</string>
+    <string name="ew_no_outline">No headings or symbols</string>
+    <string name="ew_line">Line %1$d</string>
+    <string name="ew_expand">Expand %1$s</string>
+    <string name="ew_collapse">Collapse %1$s</string>
+    <string name="ew_wechat">WeChat</string>
+    <string name="ew_web">Web</string>
+    <string name="ew_talk">Talk</string>
+    <string name="ew_other">Other</string>
+</resources>

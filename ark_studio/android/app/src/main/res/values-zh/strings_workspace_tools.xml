@@ -1,0 +1,80 @@
+<resources>
+    <string name="picker_search">按工程名或 ID 搜索</string>
+    <string name="picker_mine">我创建的</string>
+    <string name="picker_current">当前</string>
+    <string name="picker_creator">%s 创建</string>
+    <string name="picker_updater">%s 更新</string>
+    <string name="picker_reviews">%1$d 条新消息 · %2$d 项待审</string>
+    <string name="picker_hidden">已隐藏</string>
+    <string name="picker_archived">已归档</string>
+    <string name="picker_options">%s 的选项</string>
+    <string name="picker_empty">没有匹配的工程</string>
+    <string name="picker_pin">置顶工程</string>
+    <string name="picker_unpin">取消置顶</string>
+    <string name="picker_hide">隐藏工程</string>
+    <string name="picker_reveal">恢复到工程列表</string>
+    <string name="main_menu">主菜单</string>
+    <string name="global_search">搜索工程</string>
+    <string name="new_unit">新建节点</string>
+    <string name="menu_export">导出工程</string>
+    <string name="menu_theme">切换主题</string>
+    <string name="menu_language">English</string>
+    <string name="distribution">分发</string>
+    <string name="field_title">标题</string>
+    <string name="field_body">正文</string>
+    <string name="field_tags">标签，以逗号分隔</string>
+    <string name="search_word">全词</string>
+    <string name="search_case">区分大小写</string>
+    <string name="search_regex">正则表达式</string>
+    <string name="search_nodes">节点</string>
+    <string name="board_unread">仅看未读</string>
+    <string name="board_all">所有消息</string>
+    <string name="resource_devices">设备</string>
+    <string name="resource_jobs">%1$d 个运行中 · %2$d 个排队中</string>
+    <string name="resource_library">资源库</string>
+    <string-array name="resource_kinds">
+        <item>仓库</item>
+        <item>任务空间</item>
+        <item>存储</item>
+        <item>数据库</item>
+        <item>环境</item>
+        <item>计算资源</item>
+        <item>工作树</item>
+    </string-array>
+    <string name="picker_create">新建工程</string>
+    <string name="picker_description">工程说明</string>
+    <string name="inbox_file">确认归入</string>
+    <string name="inbox_add">添加到收件箱</string>
+    <string name="inbox_parent">父节点 ID</string>
+    <string name="inbox_line">研究线</string>
+    <string name="inbox_source">来源链接</string>
+    <string name="inbox_seen">标为已读</string>
+    <string name="inbox_unseen">标为未读</string>
+    <string name="inbox_reject">拒绝</string>
+    <string name="inbox_reopen">重新打开</string>
+    <string name="inbox_remove">删除条目</string>
+    <string name="inbox_sort">请求分拣</string>
+    <string-array name="inbox_groups"><item>待处理</item><item>已归档</item><item>已拒绝</item></string-array>
+    <string name="graph_orbit">三维图 · 拖动旋转，双指缩放</string>
+    <string name="resource_count">%d 项资源</string>
+    <string name="resource_private">位置已隐藏</string>
+    <string name="resource_connections">设备连接</string>
+    <string name="route_unknown">未识别的工作区链接 · %s</string>
+    <string name="project_invitation">工程邀请</string>
+    <string name="invite_state">邀请状态 · %s</string>
+    <string name="invite_join">接受邀请</string>
+    <string name="invite_signin">请使用可写账号登录以接受邀请。</string>
+    <string name="search_include">包含文件的匹配式</string>
+    <string name="search_exclude">排除文件的匹配式</string>
+    <string name="search_options">文件筛选</string>
+    <string name="picker_open">打开工程</string>
+    <string name="picker_address">工程 ID、名称或邀请链接</string>
+    <string name="menu_theme_short">主题</string>
+    <string name="menu_export_short">导出</string>
+    <string-array name="project_templates"><item>空白</item><item>论文起步</item><item>示例 · PredActor</item></string-array>
+    <string name="picker_project">项目</string>
+    <string name="picker_projects">项目</string>
+    <string name="picker_recent">最近项目</string>
+    <string name="picker_submit">创建项目</string>
+    <string name="picker_template">项目模板</string>
+</resources>

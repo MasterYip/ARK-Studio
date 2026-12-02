@@ -175,7 +175,7 @@ export function renderAdminPanel(ctx) {
               }
             },
           }, icon("trash", "sm"), t("admin.delete")),
-          lockReason ? h("span", { class: "muted", style: { fontSize: "11px" } }, lockReason) : null),
+          lockReason ? h("span", { class: "muted", style: { fontSize: "var(--fs-xs)" } }, lockReason) : null),
         linuxDetails));
     }
   }
@@ -319,7 +319,7 @@ export function renderAdminPanel(ctx) {
           ? pill(t("admin.isolation.runs_blocked"), "warn")
           : pill(t("admin.isolation.runs_server"), "");
       const reason = member.reason && member.runs_as === "server"
-        ? h("span", { class: "muted", style: { fontSize: "11px" } }, t(`admin.isolation.reason.${member.reason}`)) : null;
+        ? h("span", { class: "muted", style: { fontSize: "var(--fs-xs)" } }, t(`admin.isolation.reason.${member.reason}`)) : null;
       const canMap = member.role !== "owner" && member.runs_as !== "linux";
       const mapButton = canMap ? h("button", {
         class: "ghost-btn sm", type: "button",

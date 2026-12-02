@@ -116,14 +116,14 @@ func TestAntigravityRegistered(t *testing.T) {
 		}
 	}
 
-	// An API-key account: GEMINI_API_KEY; models from agy.
+	// An API-key account: GEMINI_API_KEY + optional GOOGLE_GEMINI_BASE_URL; models from agy.
 	key, err := Normalize(Account{ID: "ma_a9e000004", Label: "Key", Harness: HarnessAntigravity, Method: MethodAPIKey,
 		KeyEnv: "TEAM_GEMINI", BaseURL: "https://relay.example"})
-	if err != nil || key.BaseURL != "" {
+	if err != nil || key.BaseURL != "https://relay.example" {
 		t.Fatalf("key account: %+v %v", key, err)
 	}
 	l, err = LaunchFor(root, key, "", false, getenv)
-	if err != nil || envOf(l)["GEMINI_API_KEY"] != "AIzaTestOnly" || l.ConfigDir != "" {
+	if err != nil || envOf(l)["GEMINI_API_KEY"] != "AIzaTestOnly" || envOf(l)["GOOGLE_GEMINI_BASE_URL"] != "https://relay.example" || l.ConfigDir != "" {
 		t.Fatalf("key launch: %+v %v", l, err)
 	}
 	old := AgyModels

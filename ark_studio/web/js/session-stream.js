@@ -49,22 +49,29 @@ export function clearSessionContext(sessionId) {
 }
 
 // Send `text` (and the attached context) to a session: a steer while it runs,
-// otherwise the next turn with `choices` ({ platform, model, effort,
-// access_mode }).  Returns { session, steer } from the server.
-export async function sendSessionMessage(session, text, { mode, context = [], choices = {}, now = false } = {}) {
-  if (mode === "steer") {
+// otherwise the next turn with `choices` ({ platform, model_account, model,
+// effort, access_mode }).  When a long-lived session waits between turns and
+// the user changed next-turn settings (`nextTurnOverride`), route to continue
+// so the backend recycles the parked process with the new settings.
+export async function sendSessionMessage(session, text, { mode, context = [], choices = {}, now = false, nextTurnOverride = false } = {}) {
+  const useContinue = mode !== "steer" || nextTurnOverride;
+  if (!useContinue) {
     const data = await api.sessionSteer(session.id, text, context, now);
     if (data.session) sessionStream.patchSession(data.session);
     if (data.mode) sessionStream.refreshSessions().catch(() => {});
     return { session: data.session || null, steer: data.steer || null, mode: data.mode || "" };
   }
-  const data = await api.continueSession(session.id, text, {
+  const opts = {
     context,
     platform: choices.platform ?? session.platform,
     model: choices.model ?? session.model ?? "",
     effort: choices.effort ?? session.effort ?? "",
     access_mode: choices.access_mode ?? session.access_mode ?? "read_only",
-  });
+  };
+  if (choices.model_account !== undefined) {
+    opts.model_account = choices.model_account;
+  }
+  const data = await api.continueSession(session.id, text, opts);
   if (data.session) sessionStream.patchSession(data.session);
   return { session: data.session || null, steer: null };
 }

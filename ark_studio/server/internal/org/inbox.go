@@ -79,7 +79,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS inbox_items_idem ON inbox_items(user_id, idemp
 CREATE TABLE IF NOT EXISTS inbox_prefs(
   user_id TEXT PRIMARY KEY,
   auto_apply INTEGER NOT NULL DEFAULT 0,
-  threshold REAL NOT NULL DEFAULT 0.85,
+  threshold REAL NOT NULL DEFAULT 0.80,
   updated_at TEXT NOT NULL
 );`
 
@@ -104,7 +104,18 @@ func migrateInbox(ctx context.Context, db *sqlitedb.DB) error {
 				}
 			}
 		}
-		return nil
+		// Preserve existing people's effective threshold when the default for
+		// newly created accounts changes. The marker and preferences commit together.
+		result, err := q.ExecContext(ctx, "INSERT OR IGNORE INTO meta(key,value) VALUES('inbox_default_080','1')")
+		if err != nil {
+			return err
+		}
+		changed, err := result.RowsAffected()
+		if err != nil || changed == 0 {
+			return err
+		}
+		_, err = q.ExecContext(ctx, "INSERT OR IGNORE INTO inbox_prefs(user_id,auto_apply,threshold,updated_at) SELECT id,1,0.85,? FROM users", clock.UTCNow())
+		return err
 	}, nil)
 }
 
@@ -656,10 +667,14 @@ func InboxGuidance(raw string) []*pyjson.Object {
 }
 
 // RejectInboxItem rejects an open item.
-func (m *Manager) RejectInboxItem(ctx context.Context, userID, id, by, note string) (bool, error) {
+func (m *Manager) RejectInboxItem(ctx context.Context, userID, id, by, note string, onlyUnrelated bool) (bool, error) {
+	condition := ""
+	if onlyUnrelated {
+		condition = " AND json_extract(proposal_json,'$.unrelated')=1"
+	}
 	now := clock.UTCNow()
 	n, err := m.execCount(ctx, "UPDATE inbox_items SET status='rejected', decided_by=?, decided_at=?, note=?, updated_at=?, seen_at=COALESCE(seen_at,?) "+
-		"WHERE id=? AND user_id=? AND status IN ('pending','proposed')", by, now, pytext.Prefix(note, 500), now, now, id, userID)
+		"WHERE id=? AND user_id=? AND status IN ('pending','proposed')"+condition, by, now, pytext.Prefix(note, 500), now, now, id, userID)
 	if err == nil && n > 0 {
 		err = m.Log(ctx, userID, "inbox.reject", "", pyjson.NewObject("item", id))
 	}
@@ -683,7 +698,7 @@ func (m *Manager) DeleteInboxItem(ctx context.Context, userID, id string) (bool,
 // at 40%); InboxDefaultThreshold is the default.
 const (
 	InboxMinThreshold     = 0.4
-	InboxDefaultThreshold = 0.85
+	InboxDefaultThreshold = 0.80
 )
 
 // InboxPrefs are a person's triage settings.
@@ -693,7 +708,7 @@ type InboxPrefs struct {
 }
 
 // GetInboxPrefs reads a person's settings.  Default: the Assistant files an
-// item itself when it is sure (confidence >= 0.85), else it proposes.
+// item itself when it is sure (confidence >= 0.80), else it proposes.
 func (m *Manager) GetInboxPrefs(ctx context.Context, userID string) (InboxPrefs, error) {
 	row, ok, err := m.row(ctx, "SELECT * FROM inbox_prefs WHERE user_id=?", userID)
 	if err != nil || !ok {

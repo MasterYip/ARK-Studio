@@ -437,7 +437,14 @@ func (v Viewer) groupItems(r store.UpdateRow) []*pyjson.Object {
 	var it *pyjson.Object
 	switch r.Action {
 	case "review.group.decide":
+		reviewKind := pyjson.Str(r.Detail.Value("review_kind"))
+		if reviewKind == "" {
+			reviewKind = store.ReviewKindAcceptance
+		}
 		kind, verb := KindAccepted, "accepted review group"
+		if reviewKind == store.ReviewKindApproval {
+			verb = "approved review group"
+		}
 		if list, ok := r.Detail.Value("members").([]any); ok {
 			for _, m := range list {
 				if o, ok := m.(*pyjson.Object); ok && o.Value("outcome") == "sent-back" {
@@ -446,8 +453,8 @@ func (v Viewer) groupItems(r store.UpdateRow) []*pyjson.Object {
 			}
 		}
 		it = v.item(r, kind, fmt.Sprintf("%s %s %s: %s", r.Actor, verb, label, excerpt(pyjson.Str(r.Detail.Value("note")))))
-		it.Set("review", pyjson.NewObject("id", ref, "title", r.Detail.Value("title"), "note", r.Detail.Value("note"),
-			"members", r.Detail.Value("members")))
+		it.Set("review", pyjson.NewObject("id", ref, "title", r.Detail.Value("title"), "review_kind", reviewKind,
+			"note", r.Detail.Value("note"), "members", r.Detail.Value("members")))
 	case "review.group.comment":
 		if pyjson.Str(r.Detail.Value("kind")) == "agent_reply" {
 			return nil

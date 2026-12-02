@@ -1,5 +1,5 @@
 import {
-  api, exportUrl, getMobileToken, setMobileToken, clearMobileToken, setTabProject, tabProjectId, setPairedDevice,
+  api, projectApi, exportUrl, getMobileToken, setMobileToken, clearMobileToken, setTabProject, tabProjectId, setPairedDevice,
   configureClientCache, clearClientData, clientCache, prefetchUnits, prefetchRoute, qs,
   startEarlyGet, adoptBootRequests, prefetchProject, dropProjectPrefetch, checkConnectivity, syncState,
 } from "./api.js";
@@ -19,7 +19,7 @@ import { t, getLang } from "./i18n.js";
 import { h, clear, copyText, fmtDate, relativeTime, typeColor, typeBadge, slug } from "./dom.js";
 import { fileUrlToPath, isLoopbackHost, isLikelyLocalPath, localOpenRoute, taskPathsFor } from "./rich-model.js";
 import { desktopDeviceId } from "./location-size.js";
-import { installArkLinks, setArkLinkHosts } from "./ark-links.js";
+import { installArkLinks, openSessionContextFromUrl, setArkLinkHosts } from "./ark-links.js";
 import { exportFileName, installDownloadLinks, saveDownload, setDownloadText } from "./download-link.js";
 import { installMediaFallback } from "./media-fallback.js";
 import { icon } from "./icons.js";
@@ -76,8 +76,11 @@ import { applyLayoutPrefs, mountSessionDock, relocalizeSessionDock, toggleSessio
 import {
   initWorkbench, viewHost, shellActive, render as renderWorkbench, toggleWorkbenchContainer,
   containerState, containerTitle, workbenchKeyDown, viewContainerVisible, WORKBENCH_CHANGED, showView, revealView,
-  setActivityFooter,
+  setActivityFooter, setImmersiveMode,
 } from "./workbench.js";
+import {
+  ProjectLRUPool, createPrefetchScheduler, extractGlobalBootstrap, mergeBootstrapWithGlobal,
+} from "./project-switch-model.js";
 import { createTerminalPanel } from "./terminal-panel.js";
 import { createSessionSidebar } from "./session-sidebar.js";
 import { OPEN_AGENT_CONVERSATION } from "./agent-messages.js";
@@ -334,6 +337,10 @@ const ctx = {
   // the inspector's "Show on map".
   locateInMap: (uid) => locateInMap(uid),
   showOnMap: (uid) => locateInMap(uid),
+  // A link to a unit (ark-links.js): the node in the view on screen is
+  // selected and pulsed (graphs) or scrolled to and flashed (board cards,
+  // topic sections, lists).  False when the current view does not show it.
+  revealUnitInView: (ref) => revealUnitInView(ref),
   clearMapReveal: () => {
     if (!S.mapReveal?.length) return;
     S.mapReveal = [];
@@ -386,7 +393,7 @@ const ctx = {
   },
   openDispatch: (unit) => openDispatchModal(ctx, unit),
   dispatchTaskSession: (unit, anchor) => loadTasks().then((view) => view.dispatchTaskSession(ctx, unit, anchor)).catch((err) => toast(err.message, "err")),
-  openSessionLaunch: (prefill) => loadTasks().then((view) => view.openLaunchSession(ctx, prefill)).catch((err) => toast(err.message, "err")),
+  openSessionLaunch: (prefill, history) => loadTasks().then((view) => view.openLaunchSession(ctx, prefill, history)).catch((err) => toast(err.message, "err")),
   openSettingsAt: (id) => openSettingsAt(id),
   openProject: () => openProjectModal(ctx, "open"),
   openPalette: () => openPalette(),
@@ -572,8 +579,9 @@ const ctx = {
     toast(t("toast.status", { status }), "ok");
     await renderRoute({ keepScroll: true });
   },
-  applyBootstrap: (data, reset = false) => applyBootstrap(data, reset),
+  applyBootstrap: (data, reset = false, options = {}) => applyBootstrap(data, reset, options),
   switchProject: (project, options) => switchProject(project, options),
+  prefetchProject: null, // assigned after prefetchScheduler is created
   applyProject: (data, opts) => applyProject(data, opts),
   applySettings: (data) => applySettings(data),
   applyPalette: (palette) => applyProjectPalette(palette),
@@ -727,7 +735,8 @@ function remoteUpdateText() {
 // `manual` (Sync now): waits for a background refresh instead of skipping,
 // and failures are thrown for the caller to report.
 async function refreshFromRemote({ manual = false } = {}) {
-  while (manual && remoteSyncBusy) await new Promise((resolve) => setTimeout(resolve, 100));
+  const waitUntil = Date.now() + 10_000;
+  while (manual && remoteSyncBusy && Date.now() < waitUntil) await new Promise((resolve) => setTimeout(resolve, 100));
   if (remoteSyncBusy || editingRemoteTarget({ manual })) return false;
   remoteSyncBusy = true;
   const routeSeq = loadSeq, projectId = S.project?.id;
@@ -900,6 +909,9 @@ window.addEventListener("ark:cache-updated", (event) => {
   // Execute/Editor panels (sessions, GPU, resources, files) poll and repaint
   // themselves; rebuilding the page for them would loop on their timestamps.
   if (cacheRoute(event.detail?.route || "")?.volatile) return;
+  // Fetches triggered by refreshFromRemote itself already repaint the view;
+  // re-scheduling from them would cause back-to-back refresh loops.
+  if (remoteSyncBusy) return;
   scheduleRefresh();
 });
 
@@ -1411,6 +1423,7 @@ window.addEventListener("ark:auth-required", () => {
 });
 
 async function bootWorkbench() {
+  const requestedUrl = location.href;
   window.ARKBoot?.progress(2);
   const data = await api.bootstrap();
   applyBootstrap(data);
@@ -1463,7 +1476,7 @@ async function bootWorkbench() {
   installArkLinks(ctx); // links to this server open in the app (after unit references and plan links)
   setLocateContext(ctx);
   // First run: the Welcome speaks first; the guide invitation waits for it.
-  if (!joining) maybeShowWelcome(ctx);
+  if (!joining && !new URL(requestedUrl).searchParams.has("session_context")) maybeShowWelcome(ctx);
   ctx.guidance = mountGuidance(ctx);
   window.ARKBoot?.finish();
   if (startGuard.safe) offerReopen();
@@ -1473,6 +1486,7 @@ async function bootWorkbench() {
   // Prepare offline assets after the initial view is usable.
   if (window.requestIdleCallback) requestIdleCallback(() => initPwa(), { timeout: 2000 });
   else setTimeout(() => initPwa(), 0);
+  openSessionContextFromUrl(ctx, requestedUrl);
   const unitRef = new URLSearchParams(location.search).get("unit");
   if (unitRef) setTimeout(() => ctx.openUnit(unitRef), 80);
   // ?ark_open_project= / ?ark_new_project=1 (the desktop app opening a server).
@@ -1563,9 +1577,52 @@ function applyViewQuery() {
 }
 
 // Project palettes and reading preferences share native theme tokens.
+const projectLRU = new ProjectLRUPool(3);
+let cachedGlobalBootstrap = null;
 
-function applyBootstrap(data, reset = false) {
+function snapshotCurrentProject() {
+  if (!S.project?.id) return null;
+  const snap = {
+    summary: { ...S.project },
+    stats: S.stats,
+    activity: S.activity,
+    next_actions: S.nextActions,
+    needs_you: S.needsYou,
+    updated_at: S.updatedAt,
+    dueTasks: S.dueTasks,
+    overview: S.overview,
+    global_unchanged: true,
+  };
+  projectLRU.set(S.project.id, snap);
+  return snap;
+}
+
+const prefetchScheduler = createPrefetchScheduler({
+  isSlow: () => slowConnection(),
+  fetchFn: async (projectId) => {
+    if (!projectId || S.session?.local || projectId === S.project?.id) return;
+    prefetchProject(projectId, SWITCH_ROUTES);
+    const pApi = projectApi(projectId);
+    const [boot, ov] = await Promise.all([
+      pApi.bootstrap().catch(() => null),
+      pApi.overview().catch(() => null),
+    ]);
+    if (boot?.summary?.id === projectId) {
+      const merged = mergeBootstrapWithGlobal(boot, cachedGlobalBootstrap);
+      projectLRU.set(projectId, { ...merged, overview: ov || merged.overview || null });
+    }
+  },
+});
+ctx.prefetchProject = prefetchScheduler;
+
+function applyBootstrap(raw, reset = false, { targetHash = "", afterReset = null } = {}) {
+  const data = mergeBootstrapWithGlobal(raw, cachedGlobalBootstrap) || {};
+  const globalSnap = extractGlobalBootstrap(data);
+  if (globalSnap) cachedGlobalBootstrap = globalSnap;
   const previous = S.project?.id;
+  if (previous && data?.summary?.id && previous !== data.summary.id) {
+    snapshotCurrentProject();
+  }
   bootstrapProject = data?.summary ? { at: Date.now(), data } : null;
   S.project = data.summary ? { ...data.summary } : null;
   // This tab keeps showing this project until the person switches here.
@@ -1585,6 +1642,21 @@ function applyBootstrap(data, reset = false) {
   refreshAssigned(ctx);
   S.updatedAt = data.updated_at || S.project?.updated;
   S.dueTasks = data.dueTasks || S.dueTasks || [];
+  if (data.overview) S.overview = data.overview;
+  if (S.project?.id) {
+    projectLRU.set(S.project.id, {
+      summary: { ...S.project },
+      stats: S.stats,
+      activity: S.activity,
+      next_actions: S.nextActions,
+      needs_you: S.needsYou,
+      updated_at: S.updatedAt,
+      dueTasks: S.dueTasks,
+      overview: data.overview || (previous === S.project.id ? S.overview : null),
+      global_unchanged: true,
+    });
+    prefetchScheduler.markFresh(S.project.id);
+  }
   if (!S.booted) installStandby({ rerender: () => renderTopbar() });
   S.booted = true;
   applyEffectiveAppearance();
@@ -1602,6 +1674,18 @@ function applyBootstrap(data, reset = false) {
     S.taskSessions = [];
     S.sessionsLoaded = false;
     S.selectedSessionId = null;
+    if (typeof afterReset === "function") afterReset();
+    if (targetHash) {
+      if (location.hash !== targetHash) history.pushState(null, "", targetHash);
+      const route = parseHash();
+      setTab(route.tab, route.sub);
+      S.workspace = route.workspace || workspaceForTab(route.tab);
+      if (route.taskView) S.taskView = route.taskView;
+      if (route.reviewView) S.reviewView = route.reviewView;
+      if (route.tab === "editor") S.editorKey = route.editorKey || "";
+      renderRoute();
+      return;
+    }
     // Back to a project seen before: its page as it was left.
     const plan = restorePlan(projectStates.get(S.project?.id));
     if (plan) {
@@ -1615,23 +1699,55 @@ function applyBootstrap(data, reset = false) {
 }
 
 // ------------------------------------------------------------ project switch
-// Clicking another project gives feedback at once (the menu closes, the
-// picker shows the target, the old page is inert), stops the old project's
-// graphs and route loads, and reads the new Home's data together with
-// POST /api/projects/open instead of after it.  The latest click wins: an
-// earlier switch that answers later is dropped.
+// Clicking another project switches seamlessly (T-0241 / T-0242):
+//   - Warm hit (in 3-project LRU pool): 0ms optimistic switch with subtle
+//     picker busy indicator, followed by silent slim POST /api/projects/open
+//     revalidation guarded by switchSeq + projectId.
+//   - Cold miss: slim POST /api/projects/open (with global_etag) in parallel
+//     with SWITCH_ROUTES prefetch.  The latest click always wins.
 const SWITCH_ROUTES = ["/api/project/overview", "/api/skills/setup/state", "/api/workspace/info"];
 let switchSeq = 0;
 
-async function switchProject(project, { beforeOpen = null } = {}) {
+async function switchProject(project, { beforeOpen = null, afterOpen = null, targetHash = "" } = {}) {
   const seq = ++switchSeq;
   // Back to the shown project while another switch is on its way counts as
   // a switch too: that one already stopped the page.
   const same = project.id === S.project?.id && !document.body.classList.contains("project-switching");
+  const prevSnapshot = !same ? snapshotCurrentProject() : null;
   // The page being left, for when the person comes back (before the menu
   // closes the inspector).
   if (!same && !document.body.classList.contains("project-switching")) saveProjectState();
   beforeOpen?.(project);
+  const warm = !same ? projectLRU.get(project.id) : null;
+  const openBody = { id: project.id, ...(cachedGlobalBootstrap?.global_etag ? { global_etag: cachedGlobalBootstrap.global_etag } : {}) };
+
+  if (warm) {
+    // SWR 0ms optimistic path: render immediately without locking the UI!
+    showPickerBusy(project);
+    ++loadSeq;
+    destroyVisuals();
+    if (!S.session?.local) prefetchProject(project.id, SWITCH_ROUTES);
+    applyBootstrap(warm, true, { targetHash, afterReset: () => afterOpen?.(project) });
+    try {
+      const data = await api.openProject(openBody);
+      if (seq !== switchSeq || S.project?.id !== project.id) return;
+      clearPickerBusy();
+      const changed = (data.updated_at && data.updated_at !== S.updatedAt)
+        || (Array.isArray(data.needs_you) && data.needs_you.length !== (S.needsYou || []).length);
+      applyBootstrap(data, false);
+      if (changed) renderRoute({ keepScroll: true });
+    } catch (err) {
+      if (seq !== switchSeq) return;
+      dropProjectPrefetch(project.id);
+      clearPickerBusy();
+      if (prevSnapshot && S.project?.id === project.id) {
+        applyBootstrap(prevSnapshot, true);
+      }
+      toast(err.message, "err");
+    }
+    return;
+  }
+
   if (!same) {
     showSwitching(project);
     // Nothing of the old project keeps running while the new one loads.
@@ -1642,10 +1758,10 @@ async function switchProject(project, { beforeOpen = null } = {}) {
     if (!S.session?.local && !projectStates.get(project.id)?.route) prefetchProject(project.id, SWITCH_ROUTES);
   }
   try {
-    const data = await api.openProject({ id: project.id });
+    const data = await api.openProject(openBody);
     if (seq !== switchSeq) return;
     endSwitching();
-    applyBootstrap(data, !same);
+    applyBootstrap(data, !same, { targetHash, afterReset: () => afterOpen?.(project) });
     toast(t("project.toast.opened", { name: project.name }), "ok");
   } catch (err) {
     if (seq !== switchSeq) return;
@@ -1660,8 +1776,7 @@ async function switchProject(project, { beforeOpen = null } = {}) {
   }
 }
 
-function showSwitching(project) {
-  document.body.classList.add("project-switching");
+function showPickerBusy(project) {
   const picker = topbar.querySelector(".project-picker");
   if (!picker) return;
   picker.setAttribute("aria-busy", "true");
@@ -1669,9 +1784,18 @@ function showSwitching(project) {
   picker.querySelector(".project-dot")?.classList.toggle("demo", Boolean(project.demo));
 }
 
+function clearPickerBusy() {
+  topbar.querySelector(".project-picker")?.removeAttribute("aria-busy");
+}
+
+function showSwitching(project) {
+  document.body.classList.add("project-switching");
+  showPickerBusy(project);
+}
+
 function endSwitching() {
   document.body.classList.remove("project-switching");
-  topbar.querySelector(".project-picker")?.removeAttribute("aria-busy");
+  clearPickerBusy();
 }
 
 // ------------------------------------------------------------ review badges
@@ -2065,6 +2189,30 @@ async function locateInMap(ref) {
   else navigate("map");
 }
 
+function revealUnitInView(ref) {
+  const uid = String(ref ?? "").trim();
+  if (!uid) return false;
+  const onScreen = (el) => Boolean(el?.isConnected && el.getClientRects().length);
+  let shown = false;
+  for (const graph of graphs) {
+    if (graph.opts?.backdrop || !onScreen(graph.host)) continue;
+    if (graph.locate?.(uid)) shown = true;
+  }
+  // Cards and rows of DOM views carry data-unit-ref (links in text do too).
+  const selector = `[data-unit-ref="${CSS.escape(uid)}"]`;
+  const el = [...document.querySelectorAll(selector)]
+    .find((node) => !node.closest("a, .rich, .drawer, #overlay-root, .modal-backdrop") && onScreen(node));
+  if (el) {
+    el.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    el.classList.remove("unit-link-flash");
+    void el.offsetWidth; // restart the animation
+    el.classList.add("unit-link-flash");
+    setTimeout(() => el.classList.remove("unit-link-flash"), 2000);
+    shown = true;
+  }
+  return shown;
+}
+
 function navigate(tab, sub = null, filters = null) {
   if (tab === "plan" && !PLAN_SUBS.includes(sub)) sub = S.sub || "story";
   setTab(tab, sub);
@@ -2120,6 +2268,9 @@ async function renderRoute({ keepScroll = false, preloaded = null } = {}) {
     return;
   }
   document.body.dataset.tab = S.tab;
+  // Auto-collapse left/right/bottom sidebars on full-bleed Global MyBoard
+  // without mutating persisted workbench visibility (T-0240).
+  setImmersiveMode(S.tab === "myboard");
   if (!filtersActive(S.filters)) {
     S.graphBase = null;
     S.unitsBase = null;

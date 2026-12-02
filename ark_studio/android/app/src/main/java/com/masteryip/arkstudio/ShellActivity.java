@@ -1,5 +1,7 @@
 package com.masteryip.arkstudio;
 
+import com.masteryip.arkstudio.api.ArkClient;
+
 import android.content.Context;
 import android.content.Intent;
 import android.os.Bundle;
@@ -31,13 +33,24 @@ public class ShellActivity extends BaseActivity {
             R.string.nav_gpu, R.string.shell_resources, R.string.web_editor};
 
     private final Page[] pages = new Page[5];
-    private boolean pendingProjectSwitcher;
+    private boolean pendingProjectSwitcher, pendingProjectManager;
     private int current = -1;
     private boolean resumed;
 
+    static final int CLEAR_TAB_FLAGS =
+            Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP;
+    static final int WORKSPACE_TAB_FLAGS =
+            Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+                    | Intent.FLAG_ACTIVITY_SINGLE_TOP
+                    | Intent.FLAG_ACTIVITY_NO_ANIMATION;
+
     public static Intent intent(Context c, int tab) {
         return new Intent(c, ShellActivity.class).putExtra(EXTRA_TAB, tab)
-                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                .addFlags(CLEAR_TAB_FLAGS);
+    }
+
+    static Intent workspaceTab(Context context, int tab) {
+        return intent(context, tab).setFlags(WORKSPACE_TAB_FLAGS);
     }
 
     static Intent projectSwitcher(Context context) {
@@ -61,7 +74,7 @@ public class ShellActivity extends BaseActivity {
             refresher = new SwipeRefreshLayout(a);
             refresher.setColorSchemeColors(Ui.accent(a));
             refresher.setProgressBackgroundColorSchemeColor(Ui.cardColor(a));
-            refresher.setOnRefreshListener(() -> load(true));
+            refresher.setOnRefreshListener(() -> { ArkClient.clearReadCache(); load(true); });
             scroll = new ScrollView(a);
             scroll.setFillViewport(true);
             content = Ui.column(a);
@@ -185,6 +198,7 @@ public class ShellActivity extends BaseActivity {
         super.onCreate(savedInstanceState);
         if (!ready()) return;
         buildWorkspaceFrame(getString(R.string.nav_home), MobileWorkspaceBar.Workspace.HOME);
+        pendingProjectManager = savedInstanceState == null && getIntent().getBooleanExtra("manage_projects", false);
         pendingProjectSwitcher = savedInstanceState == null && getIntent().getBooleanExtra(EXTRA_SWITCH_PROJECT, false);
         stage.removeAllViews();
         pages[TAB_HOME] = new HomePage(this);
@@ -229,6 +243,8 @@ public class ShellActivity extends BaseActivity {
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        overridePendingTransition(0, 0);
+        pendingProjectManager = intent.getBooleanExtra("manage_projects", false);
         pendingProjectSwitcher = intent.getBooleanExtra(EXTRA_SWITCH_PROJECT, false);
         if (ready() && intent.hasExtra(EXTRA_TAB)) select(intent.getIntExtra(EXTRA_TAB, TAB_HOME));
     }
@@ -236,7 +252,7 @@ public class ShellActivity extends BaseActivity {
     @Override
     protected void onResume() {
         super.onResume();
-        if (!ready() || current < 0) return;
+        if (!ensureThemeConsistent() || !ready() || current < 0) return;
         com.masteryip.arkstudio.data.AccountSession latest =
                 com.masteryip.arkstudio.platform.Accounts.active(this);
         if (latest == null) {
@@ -251,7 +267,10 @@ public class ShellActivity extends BaseActivity {
         resumed = true;
         if (switched) invalidatePages();
         pages[current].show();
-        if (pendingProjectSwitcher) {
+        if (pendingProjectManager) {
+            pendingProjectManager = false;
+            manageProjects();
+        } else if (pendingProjectSwitcher) {
             pendingProjectSwitcher = false;
             openProjectSwitcher();
         }
@@ -271,8 +290,11 @@ public class ShellActivity extends BaseActivity {
 
     @Override
     protected void openProjectSwitcher() {
-        if (current != TAB_HOME) select(TAB_HOME);
         ((HomePage) pages[TAB_HOME]).openSwitcher();
+    }
+
+    void manageProjects() {
+        ((HomePage)pages[TAB_HOME]).manageProjects();
     }
 
     /** After a project switch every page must refetch. */
@@ -286,6 +308,11 @@ public class ShellActivity extends BaseActivity {
         updateSubtitle();
         invalidatePages();
         if (resumed) pages[current].show();
+    }
+
+    @Override
+    boolean reopenActiveWorkspace() {
+        return current == TAB_MORE;
     }
 
     @Override
@@ -304,13 +331,14 @@ public class ShellActivity extends BaseActivity {
             case 0: select(TAB_RUNS); break;
             case 1: select(TAB_TASKS); break;
             case 2: select(TAB_GPU); break;
-            case 3: openWeb("#/execute/resources"); break;
-            case 4: startActivity(NodeBrowserActivity.intent(this, WebRoutes.EDITOR)); break;
+            case 3: WorkspaceMenu.open(this, "#/execute/resources"); break;
+            case 4: WorkspaceMenu.open(this, WebRoutes.EDITOR); break;
             default: break;
         }
     }
 
     void select(int index) {
+        if (!ensureThemeConsistent()) return;
         if (index < 0 || index >= pages.length) index = TAB_HOME;
         if (current >= 0) {
             pages[current].hide();

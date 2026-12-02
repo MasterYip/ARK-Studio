@@ -1,0 +1,80 @@
+<resources>
+    <string name="picker_search">Find a project by name or ID</string>
+    <string name="picker_mine">Created by me</string>
+    <string name="picker_current">Current</string>
+    <string name="picker_creator">Created by %s</string>
+    <string name="picker_updater">Updated by %s</string>
+    <string name="picker_reviews">%1$d new · %2$d to review</string>
+    <string name="picker_hidden">Hidden</string>
+    <string name="picker_archived">Archived</string>
+    <string name="picker_options">Options for %s</string>
+    <string name="picker_empty">No matching projects</string>
+    <string name="picker_pin">Pin project</string>
+    <string name="picker_unpin">Unpin project</string>
+    <string name="picker_hide">Hide project</string>
+    <string name="picker_reveal">Show in project list</string>
+    <string name="main_menu">Main menu</string>
+    <string name="global_search">Search project</string>
+    <string name="new_unit">Create node</string>
+    <string name="menu_export">Export project</string>
+    <string name="menu_theme">Switch theme</string>
+    <string name="menu_language">中文</string>
+    <string name="distribution">Distribution</string>
+    <string name="field_title">Title</string>
+    <string name="field_body">Body</string>
+    <string name="field_tags">Tags, separated by commas</string>
+    <string name="search_word">Whole word</string>
+    <string name="search_case">Case sensitive</string>
+    <string name="search_regex">Regular expression</string>
+    <string name="search_nodes">Nodes</string>
+    <string name="board_unread">Unread only</string>
+    <string name="board_all">All messages</string>
+    <string name="resource_devices">Devices</string>
+    <string name="resource_jobs">%1$d running · %2$d queued</string>
+    <string name="resource_library">Resource library</string>
+    <string-array name="resource_kinds">
+        <item>Repositories</item>
+        <item>Task spaces</item>
+        <item>Storage</item>
+        <item>Databases</item>
+        <item>Environments</item>
+        <item>Compute</item>
+        <item>Worktrees</item>
+    </string-array>
+    <string name="picker_create">New project</string>
+    <string name="picker_description">Project description</string>
+    <string name="inbox_file">Confirm filing</string>
+    <string name="inbox_add">Add to inbox</string>
+    <string name="inbox_parent">Parent node ID</string>
+    <string name="inbox_line">Research line</string>
+    <string name="inbox_source">Source link</string>
+    <string name="inbox_seen">Mark as read</string>
+    <string name="inbox_unseen">Mark as unread</string>
+    <string name="inbox_reject">Reject</string>
+    <string name="inbox_reopen">Reopen</string>
+    <string name="inbox_remove">Delete item</string>
+    <string name="inbox_sort">Request triage</string>
+    <string-array name="inbox_groups"><item>Open</item><item>Filed</item><item>Rejected</item></string-array>
+    <string name="graph_orbit">3D graph · drag to orbit, pinch to zoom</string>
+    <string name="resource_count">%d resources</string>
+    <string name="resource_private">Path withheld</string>
+    <string name="resource_connections">Connections</string>
+    <string name="route_unknown">Unknown workspace link · %s</string>
+    <string name="project_invitation">Project invitation</string>
+    <string name="invite_state">Invitation · %s</string>
+    <string name="invite_join">Accept invitation</string>
+    <string name="invite_signin">Sign in with a writable account to accept this invitation.</string>
+    <string name="search_include">Include file pattern</string>
+    <string name="search_exclude">Exclude file pattern</string>
+    <string name="search_options">File filters</string>
+    <string name="picker_open">Open project</string>
+    <string name="picker_address">Project ID, name, or invitation link</string>
+    <string name="menu_theme_short">Theme</string>
+    <string name="menu_export_short">Export</string>
+    <string-array name="project_templates"><item>Blank</item><item>Paper starter</item><item>Demo · PredActor</item></string-array>
+    <string name="picker_project">Project</string>
+    <string name="picker_projects">Projects</string>
+    <string name="picker_recent">Recent projects</string>
+    <string name="picker_submit">Create project</string>
+    <string name="picker_template">Project template</string>
+</resources>

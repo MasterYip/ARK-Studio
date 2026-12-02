@@ -46,6 +46,25 @@ type transcriptCaches struct {
 	m  map[string]*transcriptCache
 }
 
+// cachedUsage returns the last parsed usage object for session id if already
+// resident in memory (zero disk I/O), or nil otherwise.
+func (m *Manager) cachedUsage(id string) *pyjson.Object {
+	m.tcache.mu.Lock()
+	c := m.tcache.m[id]
+	m.tcache.mu.Unlock()
+	if c == nil {
+		return nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.last != nil {
+		if u, ok := c.last.Value("usage").(*pyjson.Object); ok && u != nil {
+			return u.Copy()
+		}
+	}
+	return nil
+}
+
 func (m *Manager) transcriptCacheFor(id string) *transcriptCache {
 	m.tcache.mu.Lock()
 	defer m.tcache.mu.Unlock()
@@ -104,10 +123,12 @@ func readNewEntries(s *Session, stream string, off int64) ([]*pyjson.Object, int
 		return nil, off, true
 	}
 	raw = raw[:end+1]
-	text := strings.ReplaceAll(strings.ReplaceAll(pyurl.DecodeReplace(raw), "\r\n", "\n"), "\r", "\n")
 	var out []*pyjson.Object
-	for _, line := range pytext.SplitLines(text, false) {
-		if o, ok := parseObject(line); ok {
+	endOffset := off
+	for _, line := range bytes.SplitAfter(raw, []byte{'\n'}) {
+		endOffset += int64(len(line))
+		if o, ok := parseObject(pyurl.DecodeReplace(line)); ok {
+			o.Set("_record_end", endOffset)
 			out = append(out, o)
 		}
 	}
@@ -131,9 +152,17 @@ func (m *Manager) cachedTranscriptFor(s *Session, in TranscriptInput, item, agen
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	m.syncCacheLocked(c, s, in, agent)
-	finalKey := strings.Join([]string{in.Status, in.Error, in.Notice, pyjson.Str(in.Waiting)}, "\x00")
+	if agent == "" && strings.EqualFold(in.Platform, PlatformAntigravity) {
+		if m.antigravityReconcileTranscript(s, c.b) {
+			c.last = nil
+		}
+	}
+	finalKey := strings.Join([]string{in.Status, in.Error, in.Notice, pyjson.Str(in.Waiting), pyjson.Str(in.Forkable)}, "\x00")
 	if c.last == nil || c.lastKey != finalKey {
 		c.last, c.lastKey = c.b.finalize(in), finalKey
+		if in.Forkable {
+			c.last = c.b.withForkPoints(c.last)
+		}
 	}
 	var found *pyjson.Object
 	if item != "" && c.b.tools[item] != nil {
@@ -157,6 +186,9 @@ func (m *Manager) syncCacheLocked(c *transcriptCache, s *Session, in TranscriptI
 		if c.b == nil || c.key != key {
 			c.b, c.key, c.outOff, c.errOff, c.outN, c.errN, c.last = newTranscriptBuilder(in), key, 0, 0, 0, 0, nil
 			c.b.agent = agent
+			if agent == "" {
+				c.b.enableForkPoints(in)
+			}
 		}
 		out, outOff, ok1 := readNewEntries(s, "stdout", c.outOff)
 		errs, errOff, ok2 := readNewEntries(s, "stderr", c.errOff)
@@ -192,9 +224,9 @@ type TranscriptOptions struct {
 }
 
 var (
-	activityAgentTools  = set("task", "agent", "spawn_agent", "subagent", "dispatch_agent")
-	activityCommandTool = set("bash", "shell", "command", "exec", "execute", "terminal", "powershell")
-	activityOtherTools  = set("killshell", "killbash", "taskstop", "kill_shell", "stop_task", "bashoutput", "taskoutput", "bash_output", "task_output")
+	activityAgentTools  = set("task", "agent", "spawn_agent", "subagent", "dispatch_agent", "invoke_subagent")
+	activityCommandTool = set("bash", "shell", "command", "exec", "execute", "terminal", "powershell", "run_command", "schedule")
+	activityOtherTools  = set("killshell", "killbash", "taskstop", "kill_shell", "stop_task", "bashoutput", "taskoutput", "bash_output", "task_output", "manage_task", "manage_subagents")
 )
 
 // activityItems are the items the sub-agent / background task model needs,
@@ -213,7 +245,7 @@ func activityItems(items []*pyjson.Object) []any {
 		name := pytext.Lower(strOr(it.Value("name")))
 		_, hasTask := it.Value("task").(*pyjson.Object)
 		input, _ := it.Value("input").(*pyjson.Object)
-		background := input != nil && pyjson.Truthy(input.Value("run_in_background"))
+		background := input != nil && (pyjson.Truthy(input.Value("run_in_background")) || pyjson.Truthy(input.Value("IsDaemon")))
 		if !activityAgentTools[name] && !activityOtherTools[name] && !hasTask && !background {
 			continue
 		}
@@ -232,7 +264,8 @@ func activityItems(items []*pyjson.Object) []any {
 		if input != nil {
 			slim := pyjson.NewObject()
 			for _, k := range []string{"description", "subagent_type", "agent_type", "model", "run_in_background", "command",
-				"shell_id", "bash_id", "task_id", "agent_id", "prompt"} {
+				"shell_id", "bash_id", "task_id", "agent_id", "prompt",
+				"role", "type_name", "Role", "TypeName", "Prompt", "Model", "conversation_id", "log_uri", "CommandLine", "toolSummary", "IsDaemon", "Action", "TaskId"} {
 				if v, ok := input.Get(k); ok {
 					if str, isStr := v.(string); isStr {
 						v = truncate(str, 300)
@@ -356,6 +389,9 @@ func (m *Manager) AgentTranscript(id, agent string, o TranscriptOptions) (*pyjso
 	}
 	_ = main
 	codexThread := codexChildThread(platform, call)
+	if agyRef, ok := antigravityChildRef(platform, call); ok {
+		return m.antigravityAgentTranscript(s, agent, agyRef, call, o)
+	}
 	input := objOr(call.Value("input"))
 	status := "stopped"
 	if call.Value("status") == "running" && activeStatuses[pyjson.Str(payload.Value("status"))] {

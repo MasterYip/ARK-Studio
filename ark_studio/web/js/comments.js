@@ -278,7 +278,7 @@ export function commentActionButtons(review, addBtn, text = () => "", clearInput
   if (!review) return [addBtn];
   return [
     h("button", { class: "btn sm primary", type: "button", dataset: { reviewAction: "accept" },
-      onclick: () => review.accept(text(), clearInput) }, icon("check", "sm"), t("needs.accept")),
+      onclick: () => review.accept(text(), clearInput) }, icon("check", "sm"), review.acceptLabel || t("needs.accept")),
     h("button", { class: "btn sm", type: "button", dataset: { reviewAction: "send-back" },
       onclick: () => review.sendBack(text(), clearInput) }, icon("arrowLeft", "sm"), t("needs.send_back")),
     addBtn,

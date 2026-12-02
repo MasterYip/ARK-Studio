@@ -33,6 +33,27 @@ const statusItems = new Map();  // app-wide status items (sync state), by id
 let activityFoot = null;        // bottom-of-activity-bar controls (setActivityFooter)
 let gitInfo = { project: "", data: null, loading: false };
 let shownViews = new Set();     // views displayed after the last render
+let immersiveMode = false;      // hides sidebars on full-bleed routes (e.g. #/myboard) without mutating stored visibility
+let immersiveBypass = new Set(); // containers temporarily opened by the user while on an immersive route
+
+function effectiveVisible(name) {
+  if (!layout?.containers[name]) return false;
+  if (immersiveMode) return immersiveBypass.has(name);
+  return Boolean(layout.containers[name].visible);
+}
+
+export function setImmersiveMode(on) {
+  const next = Boolean(on);
+  if (immersiveMode === next) return;
+  immersiveMode = next;
+  immersiveBypass = new Set();
+  document.body?.classList?.toggle("wb-immersive", immersiveMode);
+  if (layout && shell) render();
+}
+
+export function isImmersiveMode() {
+  return immersiveMode;
+}
 
 export const WORKBENCH_CHANGED = "ark:workbench-changed";
 
@@ -159,7 +180,7 @@ export function viewContainerVisible(id) {
 export function isViewDisplayed(id) {
   if (!layout || !shellActive()) return false;
   const name = containerOf(layout, id);
-  return Boolean(name && layout.containers[name].visible && displayedViews(layout, name, applies).includes(id));
+  return Boolean(name && effectiveVisible(name) && displayedViews(layout, name, applies).includes(id));
 }
 
 // Show (activate + open its container) or hide (close its container) a view.
@@ -167,6 +188,13 @@ export function showView(id, visible = true) {
   if (!layout) return;
   const name = containerOf(layout, id);
   if (!name) return;
+  if (immersiveMode) {
+    if (visible) immersiveBypass.add(name);
+    else immersiveBypass.delete(name);
+    if (visible) commit(activateView(layout, id), { reason: `view:${id}`, sync: false });
+    else render();
+    return;
+  }
   commit(visible ? activateView(layout, id) : setContainerVisible(layout, name, false), { reason: `view:${id}` });
 }
 
@@ -177,7 +205,7 @@ export function showView(id, visible = true) {
 export function revealView(id, { unless = [] } = {}) {
   if (!layout) return;
   const { container: name, index } = sectionOf(layout, id);
-  if (!name || !layout.containers[name].visible || displayedViews(layout, name, applies).includes(id)) return;
+  if (!name || !effectiveVisible(name) || displayedViews(layout, name, applies).includes(id)) return;
   const info = sectionDisplay(layout, name, applies).find((item) => item.index === index);
   if (info && !info.collapsed && unless.includes(info.shown)) return;
   commit(activateView(layout, id), { reason: `view:${id}` });
@@ -185,6 +213,13 @@ export function revealView(id, { unless = [] } = {}) {
 
 export function toggleWorkbenchContainer(name, force = null) {
   if (!layout?.containers[name]) return;
+  if (immersiveMode) {
+    const show = force === null ? !immersiveBypass.has(name) : Boolean(force);
+    if (show) immersiveBypass.add(name);
+    else immersiveBypass.delete(name);
+    render();
+    return;
+  }
   const next = force === null ? toggleContainer(layout, name) : setContainerVisible(layout, name, force);
   commit(next, { reason: `container:${name}` });
 }
@@ -194,7 +229,8 @@ export function toggleWorkbenchContainer(name, force = null) {
 export function containerState(name) {
   if (!layout?.containers[name]) return { visible: false, available: false, shown: false };
   const available = applicableViews(layout, name, applies).length > 0;
-  return { visible: layout.containers[name].visible, available, shown: containerShown(layout, name, applies) };
+  const visible = effectiveVisible(name);
+  return { visible, available, shown: visible && available };
 }
 
 export function containerTitle(name) {
@@ -868,7 +904,7 @@ function renderContainer(name) {
   const shellBox = shell.containers[name];
   const { el, head } = shellBox;
   const display = sectionDisplay(layout, name, applies);
-  const shown = box.visible && display.length > 0;
+  const shown = effectiveVisible(name) && display.length > 0;
   const stacked = display.length > 1;
   el.classList.toggle("open", shown);
   el.classList.toggle("stacked", stacked);
@@ -958,7 +994,7 @@ export function render() {
   for (const name of CONTAINERS) renderContainer(name);
   applySideWidths();
   // Tell views that just became visible (lazy loading, terminal resize).
-  const nowShown = new Set(CONTAINERS.filter((name) => layout.containers[name].visible)
+  const nowShown = new Set(CONTAINERS.filter((name) => effectiveVisible(name))
     .flatMap((name) => displayedViews(layout, name, applies)));
   for (const id of nowShown) {
     if (!shownViews.has(id)) {
@@ -971,7 +1007,7 @@ export function render() {
   clear(shell.activity);
   const leftShown = displayedViews(layout, "left", applies);
   for (const id of applicableViews(layout, "left", applies)) {
-    shell.activity.appendChild(activityButton(id, layout.containers.left.visible && leftShown.includes(id)));
+    shell.activity.appendChild(activityButton(id, effectiveVisible("left") && leftShown.includes(id)));
   }
   shell.activityLine.hidden = true;
   shell.activity.appendChild(shell.activityLine);

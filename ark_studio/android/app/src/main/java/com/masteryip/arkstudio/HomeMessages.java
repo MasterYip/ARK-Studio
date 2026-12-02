@@ -6,7 +6,9 @@ import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import com.masteryip.arkstudio.api.ApiException;
 import com.masteryip.arkstudio.api.ArkClient;
+import com.masteryip.arkstudio.model.NeedsInbox;
 import com.masteryip.arkstudio.ui.Async;
 import com.masteryip.arkstudio.ui.Labels;
 import com.masteryip.arkstudio.ui.Ui;
@@ -19,64 +21,81 @@ import java.util.List;
 
 /** Project-scoped assignments, replies and waiting sessions from the same inbox as Web Home. */
 final class HomeMessages {
-    private static final int FIRST = 6;
-
-    static void load(ShellActivity a, LinearLayout section, String project) {
-        load(a, section, project, false);
+    static JSONArray entries(ArkClient api, String project, JSONArray needs, boolean fresh)
+            throws Exception {
+        return entries(api::get, project, needs, fresh);
     }
 
-    private static void load(ShellActivity a, LinearLayout section, String project, boolean fresh) {
-        ArkClient api = a.api;
-        String path = "/api/me/board?project=" + ArkClient.enc(project) + (fresh ? "&fresh=1" : "");
-        Async.run(a, () -> api.get(path), result -> {
-            if (!section.isAttachedToWindow()) return;
-            section.removeAllViews();
-            JSONArray projects = result.optJSONArray("projects");
-            for (int i = 0; projects != null && i < projects.length(); i++) {
-                JSONObject entry = projects.optJSONObject(i);
-                if (entry == null || !project.equals(entry.optString("id"))) continue;
-                JSONObject groups = entry.optJSONObject("groups");
-                if (groups == null) return;
-                Runnable refresh = () -> load(a, section, project, true);
-                group(a, section, groups.optJSONArray("assigned"), "assigned", R.string.notify_kind_assigned, refresh);
-                group(a, section, groups.optJSONArray("reply"), "reply", R.string.home_replies, refresh);
-                group(a, section, groups.optJSONArray("session"), "session", R.string.nav_runs, refresh);
-                return;
+    interface Source {
+        JSONObject get(String path) throws ApiException;
+    }
+
+    static JSONArray entries(Source source, String project, JSONArray needs, boolean fresh)
+            throws Exception {
+        String boardPath =
+                "/api/me/board?project=" + ArkClient.enc(project) + (fresh ? "&fresh=1" : "");
+        Feeds feeds = new Feeds(source);
+        JSONObject groups = null;
+        JSONObject board = feeds.get(boardPath);
+        for (JSONObject entry :
+                SessionThread.objects(board == null ? null : board.optJSONArray("projects"))) {
+            if (project.equals(entry.optString("id"))) {
+                groups = entry.optJSONObject("groups");
+                break;
             }
-        }, error -> {
-            if (!section.isAttachedToWindow() || error.getStatus() == 404) return;
-            section.removeAllViews();
-            section.addView(BaseActivity.stateView(a, error, () -> load(a, section, project)));
-        });
+        }
+        JSONArray assigned = feeds.field("/api/needs/assigned", "items");
+        JSONArray replies = feeds.field("/api/needs/replies", "items");
+        if (groups == null && assigned == null && replies == null && feeds.failure != null)
+            throw feeds.failure;
+        JSONArray unread = feeds.field("/api/needs/new", "new_keys");
+        JSONArray entries = NeedsInbox.merge(needs, groups, assigned, replies, unread);
+        List<String> missing = new ArrayList<>(NeedsInbox.missingLines(entries));
+        for (int start = 0; start < missing.size(); start += 100) {
+            List<String> part = missing.subList(start, Math.min(missing.size(), start + 100));
+            String path = "/api/units/batch?units=" + ArkClient.enc(String.join(",", part));
+            JSONArray units = feeds.field(path, "units");
+            if (units == null) break;
+            NeedsInbox.enrichLines(entries, units);
+        }
+        return entries;
     }
 
-    private static void group(ShellActivity a, LinearLayout section, JSONArray items, String kind,
-                              int heading, Runnable refresh) {
-        JSONArray questions = new JSONArray();
-        List<JSONObject> list = new ArrayList<>();
-        for (int i = 0; items != null && i < items.length(); i++) {
-            JSONObject item = items.optJSONObject(i);
-            if (item == null || ("reply".equals(kind) && !item.optBoolean("new"))) continue;
-            if ("session".equals(kind) && "waiting".equals(item.optString("state"))) questions.put(item);
-            else list.add(item);
+    private static final class Feeds {
+        final Source source;
+        ApiException failure;
+
+        Feeds(Source source) {
+            this.source = source;
         }
-        if (questions.length() > 0) RunQuestions.render(a, section, questions, refresh);
-        if (list.isEmpty()) return;
-        section.addView(HomePulse.caption(a, heading), Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 10, 0, 3));
-        LinearLayout cards = Ui.column(a);
-        section.addView(cards);
-        for (int i = 0; i < Math.min(FIRST, list.size()); i++) card(a, cards, kind, list.get(i), refresh);
-        if (list.size() > FIRST) {
-            Button more = Ui.button(a, a.getString(R.string.needs_show_all, list.size()), false, false);
-            cards.addView(more);
-            more.setOnClickListener(v -> {
-                cards.removeView(more);
-                for (int i = FIRST; i < list.size(); i++) card(a, cards, kind, list.get(i), refresh);
-            });
+
+        JSONArray field(String path, String name) throws ApiException {
+            JSONObject response = get(path);
+            return response == null ? null : response.optJSONArray(name);
+        }
+
+        JSONObject get(String path) throws ApiException {
+            try {
+                return source.get(path);
+            } catch (ApiException error) {
+                if (error.getStatus() == 401 || "MOBILE_PROJECT_CHANGED".equals(error.getCode()))
+                    throw error;
+                if (failure == null || failure.getStatus() == 404) failure = error;
+                return null;
+            }
         }
     }
 
-    private static void card(ShellActivity a, LinearLayout group, String kind, JSONObject item, Runnable refresh) {
+    static android.view.View entry(BaseActivity a, String kind, JSONObject item, Runnable refresh) {
+        LinearLayout group = Ui.column(a);
+        if ("session".equals(kind) && "waiting".equals(item.optString("state")))
+            RunQuestions.render(a, group, new JSONArray().put(item), refresh);
+        else card(a, group, kind, item, refresh);
+        return group;
+    }
+
+    private static void card(
+            BaseActivity a, LinearLayout group, String kind, JSONObject item, Runnable refresh) {
         String uid = ReviewUi.str(item, "uid");
         String title = ReviewUi.str(item, "title");
         String name = title.isEmpty() ? item.optString("author_name", uid) : title;
@@ -96,7 +115,9 @@ final class HomeMessages {
                 preview.setMaxLines(3);
                 preview.setEllipsize(android.text.TextUtils.TruncateAt.END);
                 card.addView(preview);
-                Ui.clickable(card, v -> replyDialog(a, item, name, refresh));
+                if ("agent_reply".equals(item.optString("kind")) && !item.optString("target").isEmpty()) {
+                    Ui.clickable(card, v -> AgentConversationActivity.open(a,item));
+                } else Ui.clickable(card, v -> replyDialog(a, item, name, refresh));
                 break;
             case "session":
                 String id = ReviewUi.str(item, "id");
@@ -110,54 +131,80 @@ final class HomeMessages {
         group.addView(Ui.divider(a));
     }
 
-    private static void replyDialog(ShellActivity a, JSONObject item, String title, Runnable refresh) {
+    private static void replyDialog(
+            BaseActivity a, JSONObject item, String title, Runnable refresh) {
         String uid = ReviewUi.str(item, "uid");
         boolean agent = "agent_reply".equals(item.optString("kind"));
         EditText draft = Ui.multiline(a, a.getString(R.string.home_reply));
-        AlertDialog.Builder dialog = new AlertDialog.Builder(a).setTitle(title).setMessage(ReviewUi.str(item, "body"))
-                .setNegativeButton(android.R.string.cancel, null);
-        if (!uid.isEmpty()) dialog.setNeutralButton(R.string.open,
-                (d, w) -> ReviewUi.openUnit(a, uid, item.optString("type")));
+        AlertDialog.Builder dialog =
+                new ArkDialogs.Platform(a)
+                        .setTitle(title)
+                        .setMessage(ReviewUi.str(item, "body"))
+                        .setNegativeButton(android.R.string.cancel, null);
+        if (!uid.isEmpty())
+            dialog.setNeutralButton(
+                    R.string.open, (d, w) -> ReviewUi.openUnit(a, uid, item.optString("type")));
         boolean canReply = !a.session.isReadOnly() && (agent || !uid.isEmpty());
         if (canReply) dialog.setView(draft).setPositiveButton(R.string.send, null);
         AlertDialog editor = dialog.show();
         if (!canReply) return;
         Button send = editor.getButton(AlertDialog.BUTTON_POSITIVE);
-        send.setOnClickListener(v -> {
-            String text = draft.getText().toString().trim();
-            if (text.isEmpty()) {
-                draft.setError(a.getString(R.string.required));
-                return;
-            }
-            draft.setEnabled(false);
-            send.setEnabled(false);
-            editor.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(false);
-            if (!uid.isEmpty()) editor.getButton(AlertDialog.BUTTON_NEUTRAL).setEnabled(false);
-            editor.setCancelable(false);
-            ArkClient api = a.api;
-            Async.run(a, () -> {
-                JSONObject body = new JSONObject().put("body", text);
-                if (agent) {
-                    body.put("target", item.optString("target", "mine"));
-                    if (!uid.isEmpty()) body.put("unit", uid);
-                    return api.post("/api/agent-messages", body);
-                }
-                body.put("kind", "comment").put("reply_to", item.get("id"));
-                return api.post("/api/units/" + ArkClient.enc(uid) + "/comments", body);
-            }, ok -> {
-                editor.dismiss();
-                a.toast(a.getString(R.string.home_reply_sent));
-                Async.run(a, () -> api.post("/api/needs/seen", new JSONObject().put("items",
-                        new JSONArray().put(item.getString("key")))), seen -> refresh.run(), a::toastError);
-            }, error -> {
-                draft.setEnabled(true);
-                send.setEnabled(true);
-                editor.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(true);
-                if (!uid.isEmpty()) editor.getButton(AlertDialog.BUTTON_NEUTRAL).setEnabled(true);
-                editor.setCancelable(true);
-                a.toastError(error);
-            });
-        });
+        send.setOnClickListener(
+                v -> {
+                    String text = draft.getText().toString().trim();
+                    if (text.isEmpty()) {
+                        draft.setError(a.getString(R.string.required));
+                        return;
+                    }
+                    draft.setEnabled(false);
+                    send.setEnabled(false);
+                    editor.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(false);
+                    if (!uid.isEmpty())
+                        editor.getButton(AlertDialog.BUTTON_NEUTRAL).setEnabled(false);
+                    editor.setCancelable(false);
+                    ArkClient api = a.api;
+                    Async.run(
+                            a,
+                            () -> {
+                                JSONObject body = new JSONObject().put("body", text);
+                                if (agent) {
+                                    body.put("target", item.optString("target", "mine"));
+                                    if (!uid.isEmpty()) body.put("unit", uid);
+                                    return api.post("/api/agent-messages", body);
+                                }
+                                body.put("kind", "comment").put("reply_to", item.get("id"));
+                                return api.post(
+                                        "/api/units/" + ArkClient.enc(uid) + "/comments", body);
+                            },
+                            ok -> {
+                                editor.dismiss();
+                                a.toast(a.getString(R.string.home_reply_sent));
+                                Async.run(
+                                        a,
+                                        () ->
+                                                api.post(
+                                                        "/api/needs/seen",
+                                                        new JSONObject()
+                                                                .put(
+                                                                        "items",
+                                                                        new JSONArray()
+                                                                                .put(
+                                                                                        item
+                                                                                                .getString(
+                                                                                                        "key")))),
+                                        seen -> refresh.run(),
+                                        a::toastError);
+                            },
+                            error -> {
+                                draft.setEnabled(true);
+                                send.setEnabled(true);
+                                editor.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(true);
+                                if (!uid.isEmpty())
+                                    editor.getButton(AlertDialog.BUTTON_NEUTRAL).setEnabled(true);
+                                editor.setCancelable(true);
+                                a.toastError(error);
+                            });
+                });
     }
 
     private HomeMessages() {}

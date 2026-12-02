@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ark_dialog_close">Close</string>
+    <string name="checks_local">Local heuristics</string>
+    <string name="checks_insights">Insights</string>
+    <string name="checks_api">Agent API</string>
+    <string name="checks_api_hint">Coding agents use a personal access token. Changes appear under the account that owns the token.</string>
+    <string name="checks_tokens">Agent access tokens</string>
+    <string name="checks_refresh">Run again</string>
+    <string name="checks_apply">Apply links</string>
+    <string name="workspace_menu_heading">ARK Studio · go to</string>
+    <string name="workspace_menu_search">Search</string>
+    <string name="workspace_menu_create">New node</string>
+</resources>

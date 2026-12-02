@@ -1211,13 +1211,37 @@ function mediaViewer(tab, viewer, view) {
       h("div", { class: "ed-audio-name" }, tab.title),
       h("audio", { src: url, controls: true, preload: "metadata" }));
   }
-  if (viewer === "pdf") {
-    return h("div", { class: "ed-pdf-stage" },
-      h("iframe", { class: "ed-pdf", src: url, title: tab.title }),
-      h("div", { class: "ed-pdf-note" }, t("editor.pdf_note"), " ",
-        h("button", { class: "linklike", type: "button", onclick: () => openSystem(tab) }, t("editor.open_system"))));
-  }
+  if (viewer === "pdf") return pdfViewer(tab, url, setStatus);
   return null;
+}
+
+// PDFs: the browser's PDF viewer.  Unless the PDF is linearized it shows no
+// page (0 / 0, a progress bar) until it has the whole file, and the frame
+// gives no sign of that progress, so a large report over a slow link looked
+// stuck.  The file is checked first (an error shows as such, not as an empty
+// viewer), and its size is shown, with a note for large files.
+const PDF_LARGE_BYTES = 20 * 1024 * 1024;
+
+function pdfViewer(tab, url, setStatus) {
+  const frame = h("iframe", { class: "ed-pdf", title: tab.title });
+  const size = h("span", { class: "ed-pdf-size" });
+  const stage = h("div", { class: "ed-pdf-stage" }, frame,
+    h("div", { class: "ed-pdf-note" }, size, t("editor.pdf_note"), " ",
+      h("button", { class: "linklike", type: "button", onclick: () => openSystem(tab) }, t("editor.open_system"))));
+  const show = (bytes) => {
+    if (bytes) {
+      size.textContent = `${formatSize(bytes)} · ${bytes >= PDF_LARGE_BYTES ? `${t("editor.pdf_large")} ` : ""}`;
+      setStatus(formatSize(bytes));
+    }
+    frame.src = url;
+  };
+  fetch(url, { method: "HEAD", credentials: "same-origin" }).then((response) => {
+    if (response.ok) { show(Number(response.headers.get("content-length")) || 0); return; }
+    const message = response.status === 404 ? t("editor.missing") : `${t("editor.load_failed")} (HTTP ${response.status})`;
+    clear(stage);
+    stage.appendChild(infoCard(tab, { message, icon: "alert" }));
+  }, () => show(0));
+  return stage;
 }
 
 // Markdown files: relative links/images resolve against the file's folder;

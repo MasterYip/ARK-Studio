@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="graph_filter_active_desc">Filters (%1$d active)</string>
+</resources>
