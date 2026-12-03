@@ -115,7 +115,7 @@ The Timeline graph arranges nodes by date, with one lane per line.
 
 | Workspace | Purpose |
 | --- | --- |
-| **Home** | The project's message board: decisions, reviews, replies and agent questions, grouped by research line, beside the project summary. |
+| **Home** | Pairs the project hero and 14-day activity rhythm with a live runtime monitor deck (Agent Activity with child-session rollup and multi-session token curves, GPU queue and heatmap, and connected devices) above the research-line message board for decisions, reviews, replies and agent questions. |
 | **Research** | Develop ideas, organize research lines and topics, connect prior work and review results. |
 | **Map** | Explore and edit the graph in Force, Mind, node graph and Timeline layouts, with filters and a shared inspector. |
 | **Execute** | Track tasks and run agent sessions with conversations, approvals, files, terminals and artifacts. |
@@ -125,13 +125,16 @@ The Timeline graph arranges nodes by date, with one lane per line.
 
 Nodes share status, ownership, tags and relationships across these workspaces.
 Inline `[[references]]` open the same inspector used by the graph. **My Board**
-lists the items that need you across all projects, and the personal **Inbox**
-receives items pushed from scripts and other tools; the Assistant proposes a
-project, line and agent for each. The interface is available in English and
-Chinese, with light and dark themes and an interactive guide. On desktop, a
-VS Code style [workbench](docs/guide/workbench.md) hosts movable views (search
-over nodes and files, a local graph, Details, Explorer, Assistant, Terminal)
-and saved layout presets.
+brings cross-project runtime monitoring together with the items that need you
+across all projects—including an **Unread only** filter—while the personal
+**Inbox** receives items pushed from scripts and other tools, with the Assistant
+proposing a project, line and agent for each. The interface is available in
+English and Chinese, with light and dark themes and an interactive guide. On
+desktop, a VS Code style [workbench](docs/guide/workbench.md) hosts movable
+views (search over nodes and files, a local graph, Details, Explorer, Assistant,
+Terminal), saved layout presets, bottom-right toast notifications with a
+status-bar notification center, and zero-command multi-directory remote PC
+access over HTTPS/WSS (`ark-server worker`).
 
 ![Research map with the node inspector](docs/screenshots/readme-map.png)
 
