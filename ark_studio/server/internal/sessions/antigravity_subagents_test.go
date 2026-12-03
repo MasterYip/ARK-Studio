@@ -864,3 +864,126 @@ func TestAntigravityACPSubagentWithoutRawOutputResolvesFromParentTranscript(t *t
 		t.Fatalf("child 1 transcript items missing final answer: %v", pyjson.Str(subTr.Value("items")))
 	}
 }
+
+func TestAntigravityACPResetStepIndexAndTranscriptFullResolution(t *testing.T) {
+	gemDir := t.TempDir()
+	t.Setenv("AGY_GEMINI_DIR", gemDir)
+
+	parentConv := "6670d8c5-f314-422f-b2f6-d17da4ef57ee"
+	child1Conv := "aaaa1111-2222-4333-8444-555555550001"
+	child2Conv := "aaaa1111-2222-4333-8444-555555550002"
+
+	// Child 1 finishes by sending a final send_message (no trailing text PLANNER_RESPONSE).
+	child1Path := filepath.Join(gemDir, "antigravity-cli", "brain", child1Conv, ".system_generated", "logs", "transcript.jsonl")
+	writeAgyTranscript(t, filepath.Dir(child1Path), "transcript.jsonl",
+		`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-02T01:20:00Z","tool_calls":[{"name":"send_message","args":{"Recipient":"\"`+parentConv+`\"","Message":"\"All done\""}}]}`,
+		`{"step_index":2,"source":"MODEL","type":"GENERIC","status":"DONE","created_at":"2026-12-02T01:20:05Z","content":"Message delivered."}`,
+	)
+	// Child 2 finishes with a final PLANNER_RESPONSE text.
+	child2Path := filepath.Join(gemDir, "antigravity-cli", "brain", child2Conv, ".system_generated", "logs", "transcript.jsonl")
+	writeAgyTranscript(t, filepath.Dir(child2Path), "transcript.jsonl",
+		`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-02T03:55:00Z","content":"Completed typography pass."}`,
+	)
+
+	// Compact parent transcript.jsonl has truncated GENERIC outputs ("Crea"), while
+	// transcript_full.jsonl has the full JSON PLUS trailing prose after "}".
+	parentLogs := filepath.Join(gemDir, "antigravity-cli", "brain", parentConv, ".system_generated", "logs")
+	writeAgyTranscript(t, parentLogs, "transcript.jsonl",
+		`{"step_index":204,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-02T01:13:20Z","tool_calls":[{"name":"invoke_subagent","args":{"Role":"\"Track C1\"","TypeName":"\"agy-engineer\"","Prompt":"\"Probe steering\""}}]}`,
+		`{"step_index":205,"source":"MODEL","type":"GENERIC","status":"DONE","created_at":"2026-12-02T01:13:23Z","content":"Created At: 2026-12-02\nCompleted At: 2026-12-02\nCrea"}`,
+	)
+	writeAgyTranscript(t, parentLogs, "transcript_full.jsonl",
+		`{"step_index":204,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-02T01:13:20Z","tool_calls":[{"name":"invoke_subagent","args":{"Role":"\"Track C1\"","TypeName":"\"agy-engineer\"","Prompt":"\"Probe steering\""}}]}`,
+		`{"step_index":205,"source":"MODEL","type":"GENERIC","status":"DONE","created_at":"2026-12-02T01:13:23Z","content":"Created At: 2026-12-02\nCreated the following subagent:\n{\n  \"conversationId\": \"`+child1Conv+`\",\n  \"logAbsoluteUri\": \"file://`+child1Path+`\"\n}\nThe subagent will send you a message when it has completed its task."}`,
+		`{"step_index":1116,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-02T03:50:50Z","tool_calls":[{"name":"invoke_subagent","args":{"Role":"\"Typography Normalizer\"","TypeName":"\"typography-engineer\"","Prompt":"\"Normalize app.css\""}}]}`,
+		`{"step_index":1119,"source":"MODEL","type":"GENERIC","status":"DONE","created_at":"2026-12-02T03:50:54Z","content":"Created At: 2026-12-02\nCreated the following subagent:\n{\n  \"conversationId\": \"`+child2Conv+`\",\n  \"logAbsoluteUri\": \"file://`+child2Path+`\"\n}\nThe subagent will send you a message when it has completed its task."}`,
+	)
+
+	// Verify agyConvFromToolID handles both legacy and epoch-scoped tool IDs.
+	if got := agyConvFromToolID("agy-" + parentConv + "-205"); got != parentConv {
+		t.Fatalf("agyConvFromToolID legacy = %q, want %q", got, parentConv)
+	}
+	if got := agyConvFromToolID("agy-" + parentConv + "-r2-30"); got != parentConv {
+		t.Fatalf("agyConvFromToolID epoch = %q, want %q", got, parentConv)
+	}
+
+	m := &Manager{sessions: map[string]*Session{}}
+	id := "s_20261203000001abcdef"
+	s := &Session{
+		ID: id, Folder: t.TempDir(), m: m,
+		Meta: pyjson.NewObject("platform", PlatformAntigravity, "native_session_id", parentConv),
+	}
+	m.sessions[id] = s
+
+	// Epoch 0: step 205 launches Track C1.
+	// New init starts epoch 1 and resets step_index back to 30 (Typography Normalizer),
+	// AND later reuses step_index 205 for manage_task (must NOT overwrite Track C1!).
+	for _, line := range []string{
+		agyLogLine(map[string]any{"event": "init", "conversation_id": parentConv, "init": map[string]any{}}),
+		agyLogLine(map[string]any{
+			"event": "step_update",
+			"step_update": map[string]any{
+				"conversation_id": parentConv, "step_index": 205, "state": "DONE",
+				"step_type": "subagent", "tool_name": "invoke_subagent",
+				"subagent_info": map[string]any{
+					"subagents": []any{map[string]any{
+						"role": "Track C1", "type_name": "agy-engineer",
+						"conversation_id": child1Conv, "log_uri": "file://" + child1Path,
+					}},
+				},
+			},
+		}),
+		// New ACP process init settles prior running agents to stopped, then resets step_index.
+		agyLogLine(map[string]any{"event": "init", "conversation_id": parentConv, "init": map[string]any{}}),
+		agyLogLine(map[string]any{
+			"event": "step_update",
+			"step_update": map[string]any{
+				"conversation_id": parentConv, "step_index": 30, "state": "DONE",
+				"step_type": "tool", "tool_name": "invoke_subagent",
+				"tool_info": map[string]any{
+					"name": "invoke_subagent",
+					"parameters": map[string]any{
+						"Role": "Typography Normalizer", "TypeName": "typography-engineer", "Prompt": "Normalize app.css",
+					},
+				},
+			},
+		}),
+		// Step 205 reused in epoch 1 for manage_task — must NOT collide with Track C1!
+		agyLogLine(map[string]any{
+			"event": "step_update",
+			"step_update": map[string]any{
+				"conversation_id": parentConv, "step_index": 205, "state": "DONE",
+				"step_type": "tool", "tool_name": "manage_task",
+				"tool_info": map[string]any{"name": "manage_task", "parameters": map[string]any{"Action": "list"}},
+			},
+		}),
+	} {
+		m.appendEvent(s, "stdout", line, "")
+	}
+
+	tr, err := m.TranscriptPage(id, TranscriptOptions{Tail: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	subs := map[string]*pyjson.Object{}
+	for _, it := range objects(tr.Value("items")) {
+		if it.Value("type") == "tool" && strOr(it.Value("name")) == "invoke_subagent" {
+			role := firstString(objOr(it.Value("input")), "role", "Role")
+			subs[role] = it
+		}
+	}
+	if len(subs) != 2 {
+		t.Fatalf("want 2 preserved invoke_subagent items, got %d: %v", len(subs), subs)
+	}
+	// Track C1 survived step_index=205 reuse AND upgraded stopped -> completed via send_message!
+	c1Task := objOr(subs["Track C1"].Value("task"))
+	if strOr(c1Task.Value("status")) != "completed" {
+		t.Fatalf("Track C1 status = %q, want completed (task=%v)", strOr(c1Task.Value("status")), pyjson.Str(c1Task))
+	}
+	// Typography Normalizer resolved via transcript_full.jsonl despite trailing prose AND completed!
+	c2In := objOr(subs["Typography Normalizer"].Value("input"))
+	c2Task := objOr(subs["Typography Normalizer"].Value("task"))
+	if strOr(c2In.Value("conversation_id")) != child2Conv || strOr(c2Task.Value("status")) != "completed" {
+		t.Fatalf("Typography Normalizer not resolved/completed: input=%v task=%v", pyjson.Str(c2In), pyjson.Str(c2Task))
+	}
+}

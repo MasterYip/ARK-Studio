@@ -822,8 +822,20 @@ func agyACPSubagentInfo(args *pyjson.Object, rawOut any, outText string) *pyjson
 	}
 	if parsed == nil || (parsed["conversationId"] == nil && parsed["conversation_id"] == nil) {
 		trimmed := strings.TrimSpace(outText)
-		if i := strings.Index(trimmed, "{"); i >= 0 {
-			_ = json.Unmarshal([]byte(trimmed[i:]), &parsed)
+		for off := 0; off < len(trimmed); {
+			i := strings.IndexByte(trimmed[off:], '{')
+			if i < 0 {
+				break
+			}
+			off += i
+			var cand map[string]any
+			if err := json.NewDecoder(strings.NewReader(trimmed[off:])).Decode(&cand); err == nil && cand != nil {
+				if cand["conversationId"] != nil || cand["conversation_id"] != nil || cand["result"] != nil {
+					parsed = cand
+					break
+				}
+			}
+			off++
 		}
 	}
 	if parsed == nil {

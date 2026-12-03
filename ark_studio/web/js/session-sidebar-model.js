@@ -452,3 +452,38 @@ export function tabRoot(store, sessionId) {
 export function openForkTab(store, root, fork) {
   return openAgentTab(store, root, { id: fork.id, label: fork.label, kind: "session" });
 }
+
+// ------------------------------------------------- remote-PC worker list
+/**
+ * The composer's remote-PC list (GET /api/workers).  Painting asks for it
+ * with `ensure()`, which reads at most once per sidebar whether the read
+ * answers or fails; `refresh()` is an explicit read (open the drawer,
+ * Refresh).  `onSettled` runs after every read and may repaint.
+ *
+ * A failed read must still count as a read: a paired phone is refused
+ * /api/workers before any request goes out, so a paint that started the read
+ * again from `onSettled` would loop in microtasks and freeze the page.
+ */
+export function createWorkerListLoader({ load, onError = () => {}, onSettled = () => {} }) {
+  let loading = false;
+  let tried = false;
+  async function read(options = {}) {
+    if (loading) return;
+    loading = true;
+    tried = true;
+    try {
+      await load();
+    } catch (error) {
+      onError(error, options);
+    } finally {
+      loading = false;
+      onSettled();
+    }
+  }
+  return {
+    get loading() { return loading; },
+    get tried() { return tried; },
+    ensure() { return tried || loading ? Promise.resolve() : read(); },
+    refresh: read,
+  };
+}

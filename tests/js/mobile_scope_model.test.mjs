@@ -38,3 +38,10 @@ test("phoneMayCall follows the server's rules", () => {
     assert.equal(phoneMayCall(route, method), false, `${method} ${route}`);
   }
 });
+
+test("a paired phone lists and uses the account's computers but cannot register one", () => {
+  assert.equal(phoneMayCall("/api/workers"), true);
+  assert.equal(phoneMayCall("/api/workers/w1/jobs", "POST"), true);
+  assert.equal(phoneMayCall("/api/workers/w1/sync", "POST"), true);
+  assert.equal(phoneMayCall("/api/workers/token", "POST"), false);
+});

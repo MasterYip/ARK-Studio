@@ -36,6 +36,13 @@ const (
 	maxLabel          = 40
 )
 
+// forgetAfter: an empty project is forgotten only when no stream has asked
+// for its changes (Changed) for this long.  Streams re-subscribe every
+// second; forgetting a watched project wakes them at once and their next
+// Changed re-creates it, so they would never wait (a busy loop per open
+// /api/events?presence=1 stream).
+const forgetAfter = time.Minute
+
 // Kinds and states of an entry.
 const (
 	KindCursor  = "cursor"
@@ -98,6 +105,7 @@ type project struct {
 	lastPublish time.Time
 	pending     bool // a publish is scheduled
 	published   uint64
+	watched     time.Time // the last Changed call
 }
 
 // Hub holds the presence of every project.  The zero value is not usable;
@@ -292,9 +300,10 @@ func (h *Hub) Sweep(projectID string) {
 	if h.sweep(p, now) {
 		h.changedLocked(projectID, p, now)
 	}
-	if len(p.entries) == 0 && !p.pending && p.published == p.version {
-		// Nothing left to show or to announce: forget the project.  A
-		// watcher holding the old channel is woken so it re-subscribes.
+	if len(p.entries) == 0 && !p.pending && p.published == p.version && now.Sub(p.watched) >= forgetAfter {
+		// Nothing left to show or to announce and nobody watching: forget
+		// the project.  A watcher holding the old channel is woken so it
+		// re-subscribes.
 		close(p.changed)
 		delete(h.projects, projectID)
 	}
@@ -361,7 +370,9 @@ func (h *Hub) Snapshot(projectID string) ([]Entry, uint64) {
 func (h *Hub) Changed(projectID string) <-chan struct{} {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return h.proj(projectID).changed
+	p := h.proj(projectID)
+	p.watched = h.Now()
+	return p.changed
 }
 
 // Published is the version of the project's last publish (0 when none).

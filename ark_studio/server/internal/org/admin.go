@@ -1143,6 +1143,16 @@ func (m *Manager) UpdateProfile(ctx context.Context, username string, body *pyjs
 				return nil, orgErr(400, "highlight_others_reviews must be true or false", "PROFILE_INVALID")
 			}
 		}
+		if prefs.Has("default_session_access") {
+			switch v := prefs.Value("default_session_access"); v {
+			case "full_access", "read_only":
+				merged.Set("default_session_access", v)
+			case nil, "":
+				merged.Delete("default_session_access")
+			default:
+				return nil, orgErr(400, "default_session_access must be full_access or read_only", "PROFILE_INVALID")
+			}
+		}
 		// Go-only (D-0055): keyboard shortcuts, the guided tour's
 		// progress, editor preferences and experimental switches follow
 		// the account; the value replaces the stored one, null clears it.
@@ -1168,6 +1178,7 @@ func (m *Manager) UpdateProfile(ctx context.Context, username string, body *pyjs
 		for _, k := range prefs.Keys() {
 			if k != "lang" && k != "theme" && k != "display" && k != "appearance" && k != "workbench" && k != "projects" &&
 				k != "mind_layout" && k != "home_filter" && k != "seen_version" && k != "highlight_others_reviews" &&
+				k != "default_session_access" &&
 				k != "shortcuts" && k != "guidance" && k != "editor" && k != "experiments" {
 				extra = append(extra, k)
 			}

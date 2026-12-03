@@ -720,7 +720,11 @@ var (
 		// writes (mobile.Authenticate).
 		"/api/needs", "/api/me/board", "/api/agent-messages", "/api/agent-conversations",
 		"/api/agent-rules", "/api/reviews", "/api/presence", "/api/prompts", "/api/search",
-		"/api/session-contexts", "/api/task-handoff", "/api/plugins/ai", "/api/worktrees", "/api/inbox"}
+		"/api/session-contexts", "/api/task-handoff", "/api/plugins/ai", "/api/worktrees", "/api/inbox",
+		// The account's own computers (routes_workers.go lists only the
+		// caller's): a phone picks one for a session and works with it.
+		// Registering a computer (workersTokenPath) stays desktop only.
+		"/api/workers"}
 	mobileScopedGet = map[string]bool{"/api/org": true, "/api/projects": true, "/api/gpu/dashboard": true,
 		notificationsPath:  true, // Go only (notifications.go)
 		"/api/mobile/apps": true} // the app downloads (/download/android-apps.json lists them publicly)
@@ -737,6 +741,9 @@ func mobileDevicePathAllowed(path, method string) bool {
 	}
 	if mobileScopedGet[path] {
 		return verb == "GET" || verb == "HEAD"
+	}
+	if path == workersTokenPath {
+		return false
 	}
 	for _, prefix := range mobileDevicePrefixes {
 		if path == prefix || strings.HasPrefix(path, prefix+"/") {

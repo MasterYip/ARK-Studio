@@ -913,6 +913,7 @@ html[data-theme="dark"] .app-menu-mark{filter:brightness(1.35) saturate(1.12)}
 .desktop-groups>.project-list{margin:0}
 .desktop-group-head{font-size:var(--fs-2xs);font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--mute);margin:4px 2px 0}
 .desktop-list{max-height:min(220px,30dvh)}
+.desktop-local-list{max-height:none;overflow:visible;flex:none}
 .desktop-server-row .main{min-width:0}
 .desktop-server-state{font-size:var(--fs-2xs);font-weight:600;padding:1px 6px;border-radius:999px;border:1px solid var(--line);color:var(--mute);white-space:nowrap}
 .desktop-server-state[data-state=online]{color:#15803d;border-color:color-mix(in srgb,#15803d 40%,var(--line))}
@@ -5702,7 +5703,7 @@ body:not(.wb-on) .layout-presets-btn{display:none}
 .sync-chip .spinner{width:12px;height:12px;border-width:2px;margin:0}
 .sync-chip.offline{border-radius:10px;color:var(--ink);border-color:var(--warn,#c98a00);pointer-events:auto}
 .sync-chip.offline b{color:var(--warn,#c98a00);white-space:nowrap}
-@media (max-width:760px){.sync-chip{bottom:calc(env(safe-area-inset-bottom,0px) + 72px)}}
+@media (max-width:760px){.sync-chip{bottom:calc(env(safe-area-inset-bottom,0px) + 72px)}.sync-chip.syncing{display:none}}
 
 /* Desktop: sync state lives in the status bar (sync-status.js), not a chip.
    Offline tints the whole bar so it stays noticeable. */

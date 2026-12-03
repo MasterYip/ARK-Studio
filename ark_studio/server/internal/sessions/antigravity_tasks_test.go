@@ -324,3 +324,53 @@ func TestBusyAntigravityToolsAndWatchers(t *testing.T) {
 		t.Fatal("Antigravity run_command watchers alone must not count as busy")
 	}
 }
+
+func TestAntigravityBgTaskRejectsQuotedAndForeignIDsAndReconciles(t *testing.T) {
+	geminiDir := t.TempDir()
+	t.Setenv("AGY_GEMINI_DIR", geminiDir)
+	transcriptPath, _ := agyBrainPaths(t, geminiDir, testAgyConvID)
+	fullPath := filepath.Join(filepath.Dir(transcriptPath), "transcript_full.jsonl")
+	realTaskID := testAgyConvID + "/task-41"
+	foreignTaskID := "99999999-aaaa-4bbb-8ccc-dddddddddddd/task-27"
+
+	// Compact transcript.jsonl is empty; transcript_full.jsonl has:
+	// 1. A real GENERIC RUNNING background task launch, later finished via manage_task Status: DONE.
+	// 2. A DONE run_command output quoting the background task phrase (including corrupted \nTask).
+	// 3. A foreign conversation task ID.
+	appendFileLine(t, fullPath,
+		`{"step_index":41,"source":"MODEL","type":"GENERIC","status":"RUNNING","created_at":"2026-12-01T15:29:47Z","content":"Tool is running as a background task with task id: `+realTaskID+`\nTask Description: Run server build"}`)
+	appendFileLine(t, fullPath,
+		`{"step_index":42,"source":"MODEL","type":"GENERIC","status":"DONE","created_at":"2026-12-01T15:30:00Z","content":"Command output:\nTool is running as a background task with task id: `+testAgyConvID+`/task-99\\nTask\nTool is running as a background task with task id: `+foreignTaskID+`"}`)
+	appendFileLine(t, fullPath,
+		`{"step_index":43,"source":"MODEL","type":"GENERIC","status":"DONE","created_at":"2026-12-01T15:30:10Z","content":"Task: `+realTaskID+`\nStatus: DONE\nLog: /tmp/task-41.log"}`)
+
+	got := agyBgTasks(geminiDir, testAgyConvID)
+	if len(got) != 1 {
+		t.Fatalf("want exactly 1 valid bg task (no quoted/foreign tasks), got %+v", got)
+	}
+	if got[0].TaskID != realTaskID || got[0].Status != "completed" {
+		t.Fatalf("real task mismatch: %+v", got[0])
+	}
+
+	// Historical malformed ark_agy_bg_task events in stdout.jsonl must be ignored.
+	b := newTranscriptBuilder(TranscriptInput{Platform: PlatformAntigravity})
+	b.antigravityEventLine(`{"event":"ark_agy_bg_task","conversation_id":"`+testAgyConvID+`","task_id":"`+testAgyConvID+`/task-99\\nTask","status":"running","live":true}`, "2026-12-01T15:30:00Z")
+	b.antigravityEventLine(`{"event":"ark_agy_bg_task","conversation_id":"`+testAgyConvID+`","task_id":"`+foreignTaskID+`","status":"running","live":true}`, "2026-12-01T15:30:01Z")
+	b.antigravityEventLine(`{"event":"ark_agy_bg_task","conversation_id":"`+testAgyConvID+`","task_id":"`+realTaskID+`","description":"Run server build","status":"running","live":true,"started_at":"2026-12-01T15:29:47Z"}`, "2026-12-01T15:29:47Z")
+
+	if len(b.items) != 1 {
+		t.Fatalf("malformed/foreign ark_agy_bg_task events leaked into transcript: %d items", len(b.items))
+	}
+
+	// Reconcile against disk transcript_full.jsonl upgrades running -> completed!
+	m := &Manager{sessions: map[string]*Session{}}
+	s := &Session{
+		ID: "s_agy_bg_rec", Folder: t.TempDir(), m: m,
+		Meta: pyjson.NewObject("platform", PlatformAntigravity, "native_session_id", testAgyConvID),
+	}
+	m.antigravityReconcileTranscript(s, b)
+	taskObj := objOr(b.items[0].Value("task"))
+	if strOr(taskObj.Value("status")) != "completed" {
+		t.Fatalf("reconciled bg task status = %q, want completed (%v)", strOr(taskObj.Value("status")), pyjson.Str(taskObj))
+	}
+}

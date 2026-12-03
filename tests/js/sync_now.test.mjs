@@ -133,3 +133,18 @@ test("the button sits in the top bar's right group and the modules are in the of
   const sw = await readFile(new URL("sw.js", web), "utf8");
   for (const file of ["sync-now.js", "sync-now-model.js"]) assert.match(sw, new RegExp(`"\\./js/${file.replace(".", "\\.")}"`));
 });
+
+test("mobile hides the bottom syncing chip and spins the top-right sync icon during background sync", async () => {
+  const css = await readFile(new URL("css/app.css", web), "utf8");
+  const syncNow = await readFile(new URL("js/sync-now.js", web), "utf8");
+  assert.match(css, /@media\s*\(max-width:\s*760px\)\{[^\n]*\.sync-chip\.syncing\{display:none\}/);
+  assert.match(syncNow, /syncState\.syncing\s*>\s*0\s*&&\s*!syncState\.offline/);
+  assert.match(syncNow, /button\.classList\.toggle\("syncing",\s*spinning\)/);
+});
+
+test("desktop Projects dialog renders the local Back-to-home row without a scrollbar", async () => {
+  const css = await readFile(new URL("css/app.css", web), "utf8");
+  const hub = await readFile(new URL("js/desktop-hub.js", web), "utf8");
+  assert.match(hub, /class:\s*"project-list desktop-list desktop-local-list"/);
+  assert.match(css, /\.desktop-local-list\s*\{[^}]*max-height:\s*none[^}]*overflow:\s*visible/);
+});

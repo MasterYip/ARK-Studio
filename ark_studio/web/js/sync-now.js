@@ -33,13 +33,15 @@ function view() {
 function paint(button, v = view()) {
   // ark:syncing fires for every request: repaint only on a visible change,
   // so the spinning icon is not restarted.
-  const key = JSON.stringify(v);
+  const bgSpin = phase === "idle" && syncState.syncing > 0 && !syncState.offline;
+  const spinning = v.spinning || bgSpin;
+  const key = JSON.stringify({ ...v, spinning });
   if (button.dataset.syncView === key) return;
   button.dataset.syncView = key;
   button.disabled = v.disabled;
-  button.classList.toggle("syncing", v.spinning);
+  button.classList.toggle("syncing", spinning);
   button.classList.toggle("done", v.icon === "check");
-  if (v.busy) button.setAttribute("aria-busy", "true");
+  if (v.busy || bgSpin) button.setAttribute("aria-busy", "true");
   else button.removeAttribute("aria-busy");
   button.title = v.lines.map(([key, params]) => t(key, params)).join("\n");
   button.dataset.connection = v.dot || "live";

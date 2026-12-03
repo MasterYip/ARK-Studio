@@ -84,9 +84,21 @@ func (c *reqCtx) childLaunch(p *project.Project, body *pyjson.Object) error {
 	return nil
 }
 
-// prepareSessionLaunch applies the same parent permissions and pre-agent
-// snapshot to normal launches and launches seeded from the session library.
+// prepareSessionLaunch applies the user's preferred default access mode (when
+// omitted by a human caller), parent permissions and pre-agent snapshot to
+// normal launches and launches seeded from the session library.
 func (c *reqCtx) prepareSessionLaunch(p *project.Project, body *pyjson.Object) error {
+	if c.token == nil && (body.Value("access_mode") == nil || pytext.Strip(pyjson.Str(body.Value("access_mode"))) == "") && c.app.Org != nil {
+		if actor := pytext.Strip(c.actor()); actor != "" && actor != "local" {
+			if profile, err := c.app.Org.Profile(c.ctx, actor); err == nil && profile != nil {
+				if prefs, _ := profile.Value("prefs").(*pyjson.Object); prefs != nil {
+					if v, ok := prefs.Value("default_session_access").(string); ok && (v == "full_access" || v == "read_only") {
+						body.Set("access_mode", v)
+					}
+				}
+			}
+		}
+	}
 	if err := c.childLaunch(p, body); err != nil {
 		return err
 	}

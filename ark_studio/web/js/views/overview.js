@@ -248,13 +248,7 @@ function heroCard(ctx, ov) {
         h("button", { class: "ghost-btn hero-secondary", type: "button", onclick: () => editProject(ctx) },
           icon("edit", "sm"), t("overview.edit")),
         h("button", { class: "ghost-btn hero-secondary", type: "button", onclick: () => ctx.openCreate({ type: "idea" }) },
-          icon("bulb", "sm"), t("ideas.capture")),
-        // "New node" opens the full New dialog; Import stays a small icon.
-        h("span", { class: "hero-more" },
-          h("button", { class: "ghost-btn hero-secondary", type: "button", "data-home-new": "",
-            onclick: () => ctx.openCreate({}) }, icon("plus", "sm"), t("action.new_node")),
-          h("button", { class: "icon-btn", type: "button", "data-home-import": "", title: t("home.import"), "aria-label": t("home.import"),
-            onclick: () => ctx.openImport() }, icon("upload", "sm"))))));
+          icon("bulb", "sm"), t("ideas.capture")))));
 }
 
 // The header graph is built once per project and kept across Home renders:

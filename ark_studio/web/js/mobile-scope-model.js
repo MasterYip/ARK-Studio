@@ -15,7 +15,8 @@ export const PHONE_PREFIXES = ["/api/bootstrap", "/api/project", "/api/revision"
   "/api/trash",
   "/api/needs", "/api/me/board", "/api/agent-messages", "/api/agent-conversations",
   "/api/agent-rules", "/api/reviews", "/api/presence", "/api/prompts", "/api/search",
-  "/api/session-contexts", "/api/task-handoff", "/api/plugins/ai", "/api/worktrees", "/api/inbox"];
+  "/api/session-contexts", "/api/task-handoff", "/api/plugins/ai", "/api/worktrees", "/api/inbox",
+  "/api/workers"];
 
 // Read only (GET/HEAD).
 export const PHONE_GETS = ["/api/org", "/api/projects", "/api/gpu/dashboard", "/api/notifications", "/api/mobile/apps"];
@@ -33,7 +34,7 @@ export function phoneMayCall(path, method = "GET") {
   const verb = String(method || "GET").toUpperCase();
   const read = verb === "GET" || verb === "HEAD";
   if (ALWAYS.includes(route)) return true;
-  if (route === "/api/open" || route === "/api/me/password") return false;
+  if (route === "/api/open" || route === "/api/me/password" || route === "/api/workers/token") return false;
   if (route === "/api/me" || route === "/api/me/avatar") return true;
   if (AVATAR.test(route)) return read;
   if (PHONE_GETS.includes(route)) return read;

@@ -35,12 +35,16 @@ import (
 
 // agyState is the antigravity part of the transcript builder.
 type agyState struct {
-	open     *pyjson.Object // the assistant message of the step below
-	openStep int64
-	said     bool                        // this turn showed answer text
-	reported map[string]map[string]int64 // the last result's usage per conversation
-	byConv   map[string]*pyjson.Object   // child conversation_id -> invoke_subagent tool item
-	killed   map[string]any              // child conversation_id -> kill timestamp (for ACP late-resolved children)
+	open      *pyjson.Object // the assistant message of the step below
+	openStep  int64
+	said      bool                        // this turn showed answer text
+	reported  map[string]map[string]int64 // the last result's usage per conversation
+	byConv    map[string]*pyjson.Object   // child conversation_id -> invoke_subagent tool item
+	killed    map[string]any              // child conversation_id -> kill timestamp (for ACP late-resolved children)
+	runEpoch  int                         // incremented when an ACP restart resets step_index
+	seenStep  bool
+	afterInit bool
+	maxStep   int64
 }
 
 // agyTurnUsage is what a result adds to the conversation's usage: agy's
@@ -81,6 +85,35 @@ func (b *transcriptBuilder) agyTurnUsage(conversation string, u *pyjson.Object) 
 
 func agyToolKey(conversation string, step int64) string {
 	return "agy-" + conversation + "-" + strconv.FormatInt(step, 10)
+}
+
+func (b *transcriptBuilder) agyStepToolKey(conversation string, step int64) string {
+	if b.agy.runEpoch <= 0 {
+		return agyToolKey(conversation, step)
+	}
+	return "agy-" + conversation + "-r" + strconv.Itoa(b.agy.runEpoch) + "-" + strconv.FormatInt(step, 10)
+}
+
+func (b *transcriptBuilder) agyAdvanceEpoch(conversation string, step int64, toolName string) {
+	if b.agy.afterInit {
+		candidate := b.agyStepToolKey(conversation, step)
+		collision := false
+		if existing := b.tools[candidate]; existing != nil {
+			prevName := pytext.Lower(strOr(existing.Value("name")))
+			if prevName != pytext.Lower(toolName) || strOr(existing.Value("status")) != "running" {
+				collision = true
+			}
+		}
+		if step <= b.agy.maxStep || collision {
+			b.agy.runEpoch++
+			b.agy.maxStep = 0
+		}
+		b.agy.afterInit = false
+	}
+	b.agy.seenStep = true
+	if step > b.agy.maxStep {
+		b.agy.maxStep = step
+	}
 }
 
 // agyText adds a piece of a step's answer.
@@ -247,6 +280,14 @@ func agySubagentKey(conversation string, step int64, index int) string {
 	return base + "-" + strconv.Itoa(index)
 }
 
+func (b *transcriptBuilder) agyStepSubagentKey(conversation string, step int64, index int) string {
+	base := b.agyStepToolKey(conversation, step)
+	if index <= 0 {
+		return base
+	}
+	return base + "-" + strconv.Itoa(index)
+}
+
 func (b *transcriptBuilder) agyRememberSubagent(convID string, tool, task *pyjson.Object) {
 	if convID == "" {
 		return
@@ -297,7 +338,7 @@ func (b *transcriptBuilder) agySubagentStep(st, info, sub *pyjson.Object, conver
 		}
 	}
 	for i, sa := range subs {
-		id := agySubagentKey(conversation, step, i)
+		id := b.agyStepSubagentKey(conversation, step, i)
 		typeName := strOr(sa.Value("type_name"))
 		role := strOr(sa.Value("role"))
 		prompt := strOr(sa.Value("initial_prompt"))
@@ -675,11 +716,12 @@ func (b *transcriptBuilder) agySubagentEvent(obj *pyjson.Object, at any) {
 // its children with it).
 func (b *transcriptBuilder) agySettleAgents(at any) {
 	for _, it := range b.items {
-		if it.Value("type") != "tool" {
+		typ := it.Value("type")
+		if typ != "tool" && typ != "task" {
 			continue
 		}
 		task, _ := it.Value("task").(*pyjson.Object)
-		if task == nil || task.Value("status") != "running" {
+		if task == nil || !taskRunning(strOr(task.Value("status"))) {
 			continue
 		}
 		kind := pytext.Lower(strOr(task.Value("type")))
@@ -717,6 +759,7 @@ func (b *transcriptBuilder) agyStep(st *pyjson.Object, at any) {
 			name = strOr(info.Value("name"))
 		}
 		if stepType == "subagent" || pytext.Lower(name) == "invoke_subagent" {
+			b.agyAdvanceEpoch(conversation, step, "invoke_subagent")
 			b.agySubagentStep(st, info, sub, conversation, step, name, done, stepFailed, at)
 			return
 		}
@@ -726,7 +769,8 @@ func (b *transcriptBuilder) agyStep(st *pyjson.Object, at any) {
 		if name == "" {
 			name = "tool"
 		}
-		id := agyToolKey(conversation, step)
+		b.agyAdvanceEpoch(conversation, step, name)
+		id := b.agyStepToolKey(conversation, step)
 		var input any
 		if info != nil && info.Value("parameters") != nil {
 			input = safeJSON(info.Value("parameters"))
@@ -808,6 +852,9 @@ func (b *transcriptBuilder) antigravityEventLine(line string, at any) bool {
 	switch pytext.Lower(strOr(obj.Value("event"))) {
 	case "init":
 		b.agySettleAgents(at)
+		if b.agy.seenStep {
+			b.agy.afterInit = true
+		}
 		b.agy.open, b.agy.said = nil, false
 		return true
 	case "step_update":

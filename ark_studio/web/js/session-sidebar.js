@@ -24,7 +24,8 @@ import { transcriptKey } from "./session-stream-model.js";
 import { handoffMenuItems, messageForkButton } from "./session-handoff.js";
 import { openContextMenu } from "./context-menu.js";
 import { cachedSessionPresets, loadSessionPresets, onSessionPresetsChanged, presetLabel, switchedOffNote } from "./session-presets.js";
-import { composerProviders } from "./launch-dialog-model.js";
+import { accessChoices, composerProviders } from "./launch-dialog-model.js";
+import { defaultSessionAccess } from "./profile.js";
 import { closeDeleteItems } from "./session-menu.js";
 import { readImages, releaseImages, imageTray, bindImageInput, imagePicker, turnImages } from "./session-images.js";
 import {
@@ -40,7 +41,7 @@ import {
   withProjectSession, sessionForList,
   contextCandidates, pendingUnitContext, windowBlocks, composerAction, newSessionTitle, createPaintScheduler,
   BLOCK_WINDOW, NEW_SESSION, drawLimit, composerKeyAction, composerHintKey, sendNowMode, imageContext, turnRunning, stopLabelKey,
-  loadAgentTabs, saveAgentTabs, openAgentTab as openAgentTabIn, closeAgentTab, activateAgentTab,
+  loadAgentTabs, saveAgentTabs, openAgentTab as openAgentTabIn, closeAgentTab, activateAgentTab, createWorkerListLoader,
 } from "./session-sidebar-model.js";
 import { createAgentConversation } from "./agent-conversation.js";
 import { externalTarget, externalValue } from "./agent-conversation-model.js";
@@ -85,8 +86,25 @@ export function createSessionSidebar(ctx) {
   let pickerOpen = false;
   let configOpen = false;
   let workers = [];
-  let workersLoaded = false;
-  let workersLoading = false;
+  // Painting reads the list once (workerList.ensure); a failed read counts,
+  // so a refused call on a paired phone cannot restart itself from the paint.
+  const workerList = createWorkerListLoader({
+    load: async () => {
+      const bridge = desktopWorkerBridge();
+      const [data, bridgeStatus] = await Promise.all([
+        api.workers(),
+        bridge?.status ? bridge.status().catch(() => null) : Promise.resolve(null),
+      ]);
+      workers = Array.isArray(data?.workers) ? data.workers : [];
+      if (bridgeStatus) localBridge = bridgeStatus;
+      if (selectedWorkerId && !workers.some((w) => w.id === selectedWorkerId && w.online)) {
+        selectedWorkerId = "";
+      }
+    },
+    onError: (err, { toastErr = false } = {}) => { if (toastErr) ctx.toast?.(err.message, "err"); },
+    onSettled: () => paintComposer(true),
+  });
+  const refreshWorkers = (options) => workerList.refresh(options);
   let workerPanelOpen = false;
   let selectedWorkerId = "";
   let localBridge = null;
@@ -366,29 +384,6 @@ export function createSessionSidebar(ctx) {
     return typeof window !== "undefined" ? window.__ARK_DESKTOP__?.worker || null : null;
   }
 
-  async function refreshWorkers({ toastErr = false } = {}) {
-    if (workersLoading) return;
-    workersLoading = true;
-    try {
-      const bridge = desktopWorkerBridge();
-      const [data, bridgeStatus] = await Promise.all([
-        api.workers(),
-        bridge?.status ? bridge.status().catch(() => null) : Promise.resolve(null),
-      ]);
-      workers = Array.isArray(data?.workers) ? data.workers : [];
-      if (bridgeStatus) localBridge = bridgeStatus;
-      workersLoaded = true;
-      if (selectedWorkerId && !workers.some((w) => w.id === selectedWorkerId && w.online)) {
-        selectedWorkerId = "";
-      }
-    } catch (err) {
-      if (toastErr) ctx.toast?.(err.message, "err");
-    } finally {
-      workersLoading = false;
-      paintComposer(true);
-    }
-  }
-
   async function waitForWorkerOnline(targetId, maxAttempts = 14) {
     for (let i = 0; i < maxAttempts; i += 1) {
       await new Promise((r) => setTimeout(r, 300));
@@ -466,7 +461,7 @@ export function createSessionSidebar(ctx) {
   function newSession() {
     if (external.target) setExternal("");
     select(NEW_SESSION);
-    if (!workersLoaded) refreshWorkers();
+    workerList.ensure();
     requestAnimationFrame(() => input.focus());
   }
 
@@ -1074,7 +1069,7 @@ export function createSessionSidebar(ctx) {
       return;
     }
     choice.platform = preset.id;
-    if (!workersLoaded && !workersLoading) refreshWorkers();
+    workerList.ensure();
     const acctRows = composerAccountChoices(preset, t);
     if (choice.model_account && !acctRows.some((row) => row.value === choice.model_account && !row.disabled)) {
       choice.model_account = "";
@@ -1267,7 +1262,7 @@ export function createSessionSidebar(ctx) {
           h("button", {
             class: "link", type: "button",
             onclick: () => refreshWorkers({ toastErr: true }),
-          }, workersLoading ? t("action.loading") : t("action.refresh")),
+          }, workerList.loading ? t("action.loading") : t("action.refresh")),
           h("button", {
             class: "icon-btn", type: "button", title: t("action.close"), "aria-label": t("action.close"),
             onclick: () => { workerPanelOpen = false; paintComposer(true); },
@@ -1364,7 +1359,7 @@ export function createSessionSidebar(ctx) {
     const cur = session ? sessionChoices.get(session.id) : null;
     const signature = [
       selectedId, session?.status || "", busy, pickerOpen, configOpen, Boolean(presets),
-      workerPanelOpen, selectedWorkerId, workersLoading, workers.map((w) => `${w.id}:${w.online ? 1 : 0}`).join(","),
+      workerPanelOpen, selectedWorkerId, workerList.loading, workers.map((w) => `${w.id}:${w.online ? 1 : 0}`).join(","),
       choice.platform, choice.model_account, choice.model,
       cur ? `${cur.platform}:${cur.model_account}:${cur.model}:${cur.effort}:${cur.dirty ? 1 : 0}` : "",
       launchBlock()?.code || "",
@@ -1419,8 +1414,12 @@ export function createSessionSidebar(ctx) {
       if (action === "create") {
         const preset = pickPreset(composerProviders(presets || []).providers, choice.platform);
         if (!preset) throw new Error(t("session.sidebar.no_provider"));
+        const allowedAccess = accessChoices(preset);
+        const preferredAccess = defaultSessionAccess();
+        const accessMode = allowedAccess.includes(preferredAccess) ? preferredAccess : allowedAccess[0];
         const created = await startAgentSession({
           platform: preset.id, model: choice.model,
+          access_mode: accessMode,
           ...(choice.model_account ? { model_account: choice.model_account } : {}),
           ...(selectedWorkerId ? { worker_id: selectedWorkerId, session_type: "remote_worker" } : {}),
           title: newSessionTitle(text) || newSessionTitle(newContext[0]?.label || ""),
@@ -1533,7 +1532,7 @@ export function createSessionSidebar(ctx) {
       scheduler.request();
       scheduler.flush();
       if (!listLoaded) sessionStream.refreshSessions().catch(() => {});
-      if (!workersLoaded) refreshWorkers();
+      workerList.ensure();
     },
     relocalize() {
       activityChips.relocalize();

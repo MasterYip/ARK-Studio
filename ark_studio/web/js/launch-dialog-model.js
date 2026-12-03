@@ -8,6 +8,7 @@
 export const LAUNCH_DEFAULTS_KEY = "ark.launchDefaults.v1";
 export const CUSTOM_MODEL = "__custom__";
 export const ACCESS_CHOICES = ["read_only", "full_access"];
+export const DEFAULT_SESSION_ACCESS = "full_access";
 // Real coding agents first, in this order; demo and local presets last.
 const PROVIDER_ORDER = ["claude", "codex", "gemini", "antigravity", "dsh", "opencode", "cursor", "custom", "shell", "echo"];
 const MAX_REMEMBERED = 60;
@@ -166,7 +167,7 @@ export function saveLaunchDefaults(store, user, project, choice) {
  *   worktrees -> paths that can be chosen.
  */
 export function initialChoice({ providers = [], remembered = {}, prefill = {}, parent = null,
-  modelsFor = () => [], effortsFor = () => [], worktrees = [] } = {}) {
+  defaultAccess = "", modelsFor = () => [], effortsFor = () => [], worktrees = [] } = {}) {
   const ids = providers.map((preset) => preset.id);
   const wanted = [prefill.platform, parent && parent.platform, remembered.platform].map(str).find((id) => id && ids.includes(id));
   const platform = wanted || ids[0] || "";
@@ -179,7 +180,7 @@ export function initialChoice({ providers = [], remembered = {}, prefill = {}, p
   let effort = str(prefill.effort !== undefined ? prefill.effort : (same ? remembered.effort : ""));
   if (!efforts.includes(effort)) effort = "";
   const accesses = accessChoices(preset || {});
-  let access = str(prefill.access || remembered.access || "read_only");
+  let access = str(prefill.access || defaultAccess || remembered.access || DEFAULT_SESSION_ACCESS);
   if (!accesses.includes(access)) access = accesses.includes("read_only") ? "read_only" : accesses[0];
   let worktree = str(prefill.worktree !== undefined ? prefill.worktree : remembered.worktree);
   if (!worktrees.includes(worktree)) worktree = "";

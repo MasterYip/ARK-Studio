@@ -249,6 +249,38 @@ export async function saveHighlightOthersReviews(on) {
   prefsState.profile = data.profile;
 }
 
+// ----------------------------------------- default access for new sessions
+// prefs.default_session_access ("full_access" | "read_only"): preferred access
+// mode when starting a new coding-agent session.  Defaults to "full_access"
+// and follows a savable account across devices (localStorage fallback offline
+// or in local mode).
+const DEFAULT_SESSION_ACCESS_KEY = "ark.defaultSessionAccess";
+export const DEFAULT_SESSION_ACCESS = "full_access";
+
+function normalizeSessionAccess(value) {
+  return value === "read_only" || value === "full_access" ? value : "";
+}
+
+export function defaultSessionAccess() {
+  const fromProfile = normalizeSessionAccess(prefsState.profile?.prefs?.default_session_access);
+  if (fromProfile) return fromProfile;
+  try {
+    const local = normalizeSessionAccess(browserStorage()?.getItem(DEFAULT_SESSION_ACCESS_KEY));
+    if (local) return local;
+  } catch { /* storage unavailable */ }
+  return DEFAULT_SESSION_ACCESS;
+}
+
+export async function saveDefaultSessionAccess(mode) {
+  const value = normalizeSessionAccess(mode) || DEFAULT_SESSION_ACCESS;
+  try { browserStorage()?.setItem(DEFAULT_SESSION_ACCESS_KEY, value); } catch { /* storage unavailable */ }
+  if (prefsState.persist) {
+    const data = await api.updateMe({ prefs: { default_session_access: value } });
+    prefsState.profile = data.profile;
+  }
+  return value;
+}
+
 // ------------------------------------------------------------- Home shows
 // What the Home header graph draws (home-filter-model.js), one filter for
 // every project: on the account profile (prefs.home_filter), where the

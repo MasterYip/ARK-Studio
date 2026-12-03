@@ -54,7 +54,10 @@ import { mobileTunnelPanel } from "./mobile-tunnel-panel.js";
 import { remoteAccessPanel } from "./remote-access-panel.js";
 import { remoteAccessOffered } from "../remote-access-model.js";
 import { setupResourcesPanels } from "./setup-resources.js";
-import { renderProfilePanels, saveAppearanceOverride, highlightOthersReviews, saveHighlightOthersReviews, syncedToAccount } from "../profile.js";
+import {
+  renderProfilePanels, saveAppearanceOverride, highlightOthersReviews, saveHighlightOthersReviews,
+  defaultSessionAccess, saveDefaultSessionAccess, syncedToAccount,
+} from "../profile.js";
 import { refreshNeeds } from "../needs-ui.js";
 import { appearanceOverrides, APPEARANCE_CHANGED } from "../appearance-overrides.js";
 import { homeFilterPanel } from "../home-filter-ui.js";
@@ -2929,6 +2932,8 @@ export function renderSettings(host, ctx) {
       commonLink("display", "sun", t("settings.overview.language_theme"),
         `${getLang() === "zh" ? "中文" : "English"} · ${themeName()}`), // i18n-ignore: language names shown in their own language
       hasProject ? commonLink("assistant", "sparkles", t("settings.common.assistant"), t("settings.common.assistant_hint")) : null,
+      hasProject ? commonLink("personalAgents", "shield", t("settings.session_defaults.title"),
+        t(defaultSessionAccess() === "full_access" ? "tasks.launcher.access_full_access_title" : "tasks.launcher.access_read_only_title")) : null,
       canInvite ? commonLink("members", "user", t("settings.common.invite"), t("settings.common.invite_hint")) : null,
       isOrgAdmin ? commonLink("health", "activity", t("settings.tab.health"), t("settings.tab.health_hint")) : null,
       commonLink("mobile", "smartphone", t("settings.common.mobile"), t("settings.tab.mobile_hint")),
@@ -2956,6 +2961,47 @@ export function renderSettings(host, ctx) {
       h("div", { class: "panel-head" }, h("h3", null, t("needs.others.title")), status),
       h("label", { class: "row tight" }, box, t("needs.others.label")),
       h("p", { class: "muted small" }, t("needs.others.hint")));
+  }
+
+  // New coding-agent session defaults (prefs.default_session_access, synced across devices).
+  function sessionDefaultsPanel() {
+    const status = h("span", { class: "settings-status" });
+    const groupName = `settings-session-access-${Date.now()}`;
+    const modes = ["full_access", "read_only"];
+    let current = defaultSessionAccess();
+    const inputs = new Map();
+    const choices = h("div", { class: "launch-access", role: "radiogroup", "aria-label": t("settings.session_defaults.access_label") },
+      ...modes.map((mode) => {
+        const radio = h("input", {
+          type: "radio", name: groupName, value: mode, checked: mode === current,
+          "data-default-session-access": mode,
+          onchange: async () => {
+            if (!radio.checked) return;
+            const prev = current;
+            current = mode;
+            status.textContent = "";
+            try {
+              await saveDefaultSessionAccess(mode);
+              status.textContent = t("toast.saved");
+            } catch (err) {
+              current = prev;
+              const prevInput = inputs.get(prev);
+              if (prevInput) prevInput.checked = true;
+              status.textContent = err.message;
+            }
+          },
+        });
+        inputs.set(mode, radio);
+        return h("label", { class: `launch-access-option ${mode === "full_access" ? "risky" : ""}`.trim() },
+          radio,
+          h("span", null,
+            h("b", null, t(`tasks.launcher.access_${mode}_title`)),
+            h("small", null, t(`tasks.launcher.access_${mode}_line`))));
+      }));
+    return h("section", { class: "panel settings-panel", "data-session-defaults": "" },
+      h("div", { class: "panel-head" }, h("h3", null, t("settings.session_defaults.title")), status),
+      h("p", { class: "settings-lead" }, t("settings.session_defaults.lead")),
+      choices);
   }
 
   const projectOnly = (panels) => (hasProject ? panels : []);
@@ -2997,7 +3043,7 @@ export function renderSettings(host, ctx) {
     skills: projectOnly([skillsPanel]),
     worktrees: projectOnly([worktreesPanel]),
     assistant: projectOnly([assistantPanel]),
-    personalAgents: projectOnly([personalAgentsPanel]),
+    personalAgents: projectOnly([sessionDefaultsPanel(), personalAgentsPanel]),
     personalAgentRules: projectOnly([agentRulesPanel(ctx, "personal")]),
     setupResources: projectOnly(setupResourcesPanels(ctx)),
     data: projectOnly([exportPanel, infoPanel]),

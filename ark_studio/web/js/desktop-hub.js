@@ -202,7 +202,7 @@ export function withDesktopGroups(list, { close = null, toast = null, modal = nu
   hubContext(hub).then((context) => {
     if (!context) return;
     if (context.role === "remote") {
-      const local = h("div", { class: "project-list desktop-list" },
+      const local = h("div", { class: "project-list desktop-list desktop-local-list" },
         rowButton({
           cls: "desktop-local-row", iconName: "home", title: t("desktop.back_local"), detail: t("desktop.back_local_hint"),
           data: { "data-desktop-action": "local" },

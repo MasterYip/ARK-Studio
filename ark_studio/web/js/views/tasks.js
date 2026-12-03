@@ -33,6 +33,7 @@ import { openContextMenu } from "../context-menu.js";
 import { handoffEntries, skipMenu, handoffToast } from "../task-handoff-model.js";
 import { OPEN_AGENT_CONVERSATION } from "../agent-messages.js";
 import { loadSessionPresets } from "../session-presets.js";
+import { defaultSessionAccess } from "../profile.js";
 
 const COLUMNS = ["inbox", "open", "active", "review", "blocked", "done"];
 const SESSION_ACTIVE = ["starting", "running", "idle", "stopping"];
@@ -309,7 +310,7 @@ async function startTaskSession(ctx, unit) {
     }
     const free = freeWorktrees(worktreeData).filter((item) => !Number(item.active_count || 0)).map((item) => item.path);
     const remembered = loadLaunchDefaults(launchStore(), user, ctx.S.project?.id);
-    const choice = initialChoice({ providers: real, remembered, modelsFor, effortsFor, worktrees: free });
+    const choice = initialChoice({ providers: real, remembered, defaultAccess: defaultSessionAccess(), modelsFor, effortsFor, worktrees: free });
     const session = await api.createSession({
       platform: choice.platform,
       title: autoTitle({ task: unit }) || uid,
@@ -410,6 +411,7 @@ export async function openLaunchSession(ctx, prefill = {}, history = null) {
   const sourceAvailable = !history || catalog.providers.some((provider) => provider.id === prefill.platform);
   const choice = initialChoice({
     providers: catalog.providers, remembered, prefill: sourceAvailable ? prefill : { ...prefill, model: undefined, effort: undefined }, parent,
+    defaultAccess: defaultSessionAccess(),
     modelsFor: catalog.modelsFor, effortsFor: catalog.effortsFor, worktrees: pickableWorktrees,
   });
   const field = (name, label, ...children) => h("div", { class: "field", "data-launch-field": name },

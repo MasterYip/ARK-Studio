@@ -218,58 +218,79 @@ func (p *agyParentTasks) sync() {
 			continue
 		}
 		// 1. Background task launch record (GENERIC status RUNNING with task id).
-		if m := agyBgTaskStartRe.FindStringSubmatch(rec.Content); m != nil {
-			taskID := strings.TrimRight(strings.TrimSpace(m[1]), ".,;")
-			if taskID == "" {
-				continue
-			}
-			step := int64(-1)
-			if rec.StepIndex != nil {
-				step = *rec.StepIndex
-			} else if sm := agyTaskLogNameRe.FindStringSubmatch(taskID); sm != nil {
-				if n, err := strconv.ParseInt(sm[2], 10, 64); err == nil {
-					step = n
+		// Require GENERIC + RUNNING and a valid <this-convID>/task-<N> ID so
+		// quoted command output (e.g. printed logs or subagent messages) never
+		// creates phantom running tasks or corrupted IDs.
+		if strings.EqualFold(rec.Type, "GENERIC") && strings.EqualFold(rec.Status, "RUNNING") {
+			if m := agyBgTaskStartRe.FindStringSubmatch(rec.Content); m != nil {
+				taskID := strings.TrimRight(strings.TrimSpace(m[1]), ".,;")
+				if cm := agyTaskIDConvRe.FindStringSubmatch(taskID); cm == nil || (p.convID != "" && cm[1] != p.convID) {
+					continue
 				}
-			}
-			desc := matchGroup(agyTaskDescRe, rec.Content)
-			if desc != "" {
-				desc, _ = secretredact.Text(desc, nil)
-				desc = truncate(desc, maxTaskText)
-			}
-			startedAt := firstNonEmpty(rec.CreatedAt, matchGroup(agyCreatedAtRe, rec.Content))
-			outFile := agyTaskLogPath(p.brainDir, taskID, step)
-			if idx, known := p.byID[taskID]; known {
-				t := &p.tasks[idx]
-				if t.StepIndex < 0 && step >= 0 {
-					t.StepIndex = step
+				step := int64(-1)
+				if rec.StepIndex != nil {
+					step = *rec.StepIndex
+				} else if sm := agyTaskLogNameRe.FindStringSubmatch(taskID); sm != nil {
+					if n, err := strconv.ParseInt(sm[2], 10, 64); err == nil {
+						step = n
+					}
+				}
+				desc := matchGroup(agyTaskDescRe, rec.Content)
+				if desc != "" {
+					desc, _ = secretredact.Text(desc, nil)
+					desc = truncate(desc, maxTaskText)
+				}
+				startedAt := firstNonEmpty(rec.CreatedAt, matchGroup(agyCreatedAtRe, rec.Content))
+				outFile := agyTaskLogPath(p.brainDir, taskID, step)
+				if idx, known := p.byID[taskID]; known {
+					t := &p.tasks[idx]
+					if t.StepIndex < 0 && step >= 0 {
+						t.StepIndex = step
+						p.byStep[step] = idx
+					}
+					if t.Description == "" && desc != "" {
+						t.Description = desc
+					}
+					if t.StartedAt == "" && startedAt != "" {
+						t.StartedAt = startedAt
+					}
+					if t.OutputFile == "" && outFile != "" {
+						t.OutputFile = outFile
+					}
+					continue
+				}
+				idx := len(p.tasks)
+				p.tasks = append(p.tasks, agyBgTask{
+					ConvID:      p.convID,
+					StepIndex:   step,
+					TaskID:      taskID,
+					Description: desc,
+					Status:      "running",
+					StartedAt:   startedAt,
+					OutputFile:  outFile,
+				})
+				p.byID[taskID] = idx
+				if step >= 0 {
 					p.byStep[step] = idx
 				}
-				if t.Description == "" && desc != "" {
-					t.Description = desc
-				}
-				if t.StartedAt == "" && startedAt != "" {
-					t.StartedAt = startedAt
-				}
-				if t.OutputFile == "" && outFile != "" {
-					t.OutputFile = outFile
-				}
 				continue
 			}
-			idx := len(p.tasks)
-			p.tasks = append(p.tasks, agyBgTask{
-				ConvID:      p.convID,
-				StepIndex:   step,
-				TaskID:      taskID,
-				Description: desc,
-				Status:      "running",
-				StartedAt:   startedAt,
-				OutputFile:  outFile,
-			})
-			p.byID[taskID] = idx
-			if step >= 0 {
-				p.byStep[step] = idx
+		}
+
+		// 1b. manage_task status report in GENERIC output (e.g. "Task: <id>\nStatus: DONE").
+		if strings.EqualFold(rec.Type, "GENERIC") {
+			if mtID := matchGroup(agyManageTaskIDRe, rec.Content); mtID != "" {
+				if idx, ok := p.byID[mtID]; ok {
+					if norm := agyNormalizeTaskStatus(matchGroup(agyManageStatusRe, rec.Content)); norm != "" && !taskRunning(norm) {
+						t := &p.tasks[idx]
+						t.Status = norm
+						if endedAt := firstNonEmpty(rec.CompletedAt, rec.CreatedAt, matchGroup(agyCompletedAtRe, rec.Content)); endedAt != "" {
+							t.EndedAt = endedAt
+						}
+						continue
+					}
+				}
 			}
-			continue
 		}
 
 		// 2. Completion notification via SYSTEM_MESSAGE (or finished-with-result text).
@@ -362,7 +383,10 @@ func agyBgTasks(geminiDir, convID string) []agyBgTask {
 	if brainDir == "" {
 		return nil
 	}
-	path := filepath.Join(brainDir, ".system_generated", "logs", "transcript.jsonl")
+	path := agyParentTranscriptPath(geminiDir, convID)
+	if path == "" {
+		path = filepath.Join(brainDir, ".system_generated", "logs", "transcript.jsonl")
+	}
 	p := agyTasksCache.get(path, func() *agyParentTasks {
 		return &agyParentTasks{brainDir: brainDir, convID: convID, tail: rolloutTail{path: path}}
 	})
@@ -462,6 +486,16 @@ func applyAgyBgTaskEvent(b *transcriptBuilder, obj *pyjson.Object, at any) {
 	convID := strOr(obj.Value("conversation_id"))
 	step, hasStep := pyIntValue(obj.Value("step_index"))
 	taskID := firstString(obj, "task_id", "id")
+	// Drop malformed task IDs (e.g. historical stdout.jsonl lines that captured
+	// escaped "\nTask" text or subagent task IDs belonging to another conversation).
+	if taskID != "" {
+		if strings.ContainsAny(taskID, "\r\n\t \\") {
+			return
+		}
+		if cm := agyTaskIDConvRe.FindStringSubmatch(taskID); cm != nil && convID != "" && cm[1] != convID {
+			return
+		}
+	}
 	toolID := ""
 	if convID != "" && hasStep && step >= 0 {
 		toolID = agyToolKey(convID, step)

@@ -6,6 +6,34 @@ Notable changes to ARK Studio are recorded here. The format follows
 
 ## [Unreleased]
 
+## [2.1.15] - 2026-12-03
+
+### Added
+
+- **Configurable default session access permission**: new coding-agent sessions
+  (from the Sessions sidebar, Launch dialog, or one-click Run with agent) now
+  default to **Full access** (`full_access`) and can be switched between
+  **Full access** and **Read only** in **Settings › Agents & AI › Just me**
+  (with a shortcut on **Common**), synced across your devices via your account.
+
+### Fixed
+
+- **Paired phone stability & remote computers**: stopped the sidebar worker-list
+  read loop that could freeze paired phones, stopped `/api/events?presence=1`
+  from busy-looping on idle projects, and enabled paired phones to list and use
+  the account's remote computers for sessions.
+- **Antigravity subagents & background tasks**: fixed ACP `step_index` reset
+  collisions across restarts, full parent `transcript_full.jsonl` parsing
+  (including trailing prose after subagent JSON), `native_session_id` lookup,
+  `send_message` completion upgrades, and background-task reconciliation so
+  finished or prior-turn subagents and background commands never linger as
+  running.
+- **Mobile & desktop UI polish**: replaced the mobile bottom-right syncing
+  banner with top-right refresh-icon spinning during background sync, removed
+  the unnecessary scrollbar on the single-row local home button in the desktop
+  Projects dialog, and clarified Home's session pill label (`Pending sessions` /
+  `待处理会话`).
+
 ## [2.1.14] - 2026-12-02
 
 ### Added

@@ -183,6 +183,10 @@ func Prefs(r sqlitedb.Row) *pyjson.Object {
 	if data.Value("highlight_others_reviews") == true {
 		out.Set("highlight_others_reviews", true)
 	}
+	// Go-only: preferred default access mode for new coding-agent sessions.
+	if v, ok := data.Value("default_session_access").(string); ok && (v == "full_access" || v == "read_only") {
+		out.Set("default_session_access", v)
+	}
 	// Go-only (D-0055): keyboard shortcuts and the guided tour's progress.
 	if data.Has("shortcuts") {
 		if v, err := settings.ShortcutPrefs(data.Value("shortcuts")); err == nil {

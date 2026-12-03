@@ -153,3 +153,37 @@ func TestAgentStartsChildSession(t *testing.T) {
 		t.Fatalf("read token started a session: %d %s", r.code, r.raw)
 	}
 }
+
+func TestDefaultSessionAccessPreference(t *testing.T) {
+	app, team := permApp(t)
+	setIsolation(t, app, map[string]any{"enforced": false})
+	closeSessionsAtEnd(t, app)
+	owner := as(app, "owner", team)
+
+	// Invalid preference value must be rejected.
+	if r := gpuCall(t, app, "PATCH", "/api/me",
+		map[string]any{"prefs": map[string]any{"default_session_access": "admin"}}, owner); r.code != 400 {
+		t.Fatalf("invalid default_session_access: %d %s", r.code, r.raw)
+	}
+	// Save full_access to account prefs.
+	r := gpuCall(t, app, "PATCH", "/api/me",
+		map[string]any{"prefs": map[string]any{"default_session_access": "full_access"}}, owner)
+	if r.code != 200 {
+		t.Fatalf("save default_session_access: %d %s", r.code, r.raw)
+	}
+	profile, _ := r.body["profile"].(map[string]any)
+	prefs, _ := profile["prefs"].(map[string]any)
+	if prefs["default_session_access"] != "full_access" {
+		t.Fatalf("expected persisted full_access, got %v", prefs)
+	}
+	// Launching a session without explicit access_mode applies the user's preference.
+	s := startEcho(t, app, owner, nil)
+	if s["access_mode"] != "full_access" {
+		t.Fatalf("omitted access_mode = %v, want full_access", s["access_mode"])
+	}
+	// Explicit access_mode still overrides the preference.
+	s2 := startEcho(t, app, owner, map[string]any{"access_mode": "read_only"})
+	if s2["access_mode"] != "read_only" {
+		t.Fatalf("explicit access_mode = %v, want read_only", s2["access_mode"])
+	}
+}

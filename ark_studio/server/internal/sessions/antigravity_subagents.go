@@ -94,6 +94,21 @@ func agyFallbackTranscriptPath(geminiDir, convID string) string {
 	return filepath.Join(geminiDir, "antigravity-cli", "brain", convID, ".system_generated", "logs", "transcript.jsonl")
 }
 
+// agyParentTranscriptPath prefers transcript_full.jsonl (untruncated tool
+// outputs containing invoke_subagent conversationId/logAbsoluteUri and full
+// background task completion messages), falling back to transcript.jsonl.
+func agyParentTranscriptPath(geminiDir, convID string) string {
+	if geminiDir == "" || convID == "" || !nativeIDRe.MatchString(convID) || strings.Contains(convID, "..") {
+		return ""
+	}
+	logsDir := filepath.Join(geminiDir, "antigravity-cli", "brain", convID, ".system_generated", "logs")
+	full := filepath.Join(logsDir, "transcript_full.jsonl")
+	if fi, err := os.Stat(full); err == nil && fi.Mode().IsRegular() {
+		return full
+	}
+	return filepath.Join(logsDir, "transcript.jsonl")
+}
+
 // agyChildPath resolves a sub-agent's transcript.jsonl on disk from log_uri
 // first, falling back to <geminiDir>/antigravity-cli/brain/<convID>/....
 func agyChildPath(logURI, convID string) string {
@@ -159,6 +174,7 @@ type agyChild struct {
 	last, lastMessage          string
 	totalTokens                int64
 	seenPlanner                bool
+	sentFinalMsg               bool
 	pending                    []agyPendingTool
 
 	b       *transcriptBuilder
@@ -177,12 +193,19 @@ func agyChildFor(path, convID string) *agyChild {
 }
 
 func (c *agyChild) state() agyChildState {
+	status, endedAt := c.status, c.endedAt
+	if status == "running" && c.sentFinalMsg && len(c.pending) == 0 {
+		status = "completed"
+		if endedAt == "" {
+			endedAt = c.lastAt
+		}
+	}
 	return agyChildState{
-		Status:      c.status,
+		Status:      status,
 		Reason:      c.reason,
 		Model:       c.model,
 		StartedAt:   c.startedAt,
-		EndedAt:     c.endedAt,
+		EndedAt:     endedAt,
 		LastAt:      c.lastAt,
 		Last:        c.last,
 		LastMessage: c.lastMessage,
@@ -354,11 +377,14 @@ func (c *agyChild) consume(raw []byte) {
 			return
 		}
 		c.status, c.endedAt, c.reason = "running", "", ""
+		c.sentFinalMsg = false
 	case "USER_INPUT":
 		c.status, c.endedAt, c.reason = "running", "", ""
+		c.sentFinalMsg = false
 		c.addUserText(rec.Content, at)
 	case "PLANNER_RESPONSE":
 		c.seenPlanner = true
+		c.sentFinalMsg = false
 		c.pending = nil
 		stepTotal := rec.TotalTokens
 		if stepTotal <= 0 {
@@ -441,6 +467,9 @@ func (c *agyChild) consume(raw []byte) {
 		}
 		c.b.addToolResult(pyjson.NewObject("id", p.id, "name", p.name, "output", truncate(output, codexChildOutputChars),
 			"status", resStatus, "at", at))
+		if strings.EqualFold(p.name, "send_message") && !failed {
+			c.sentFinalMsg = true
+		}
 	case "ERROR_MESSAGE":
 		errMsg := strings.TrimSpace(rec.Error)
 		if errMsg == "" {
@@ -604,7 +633,7 @@ func agyResolveParentSubagent(parentConvID, geminiDir string, args *pyjson.Objec
 	if geminiDir == "" {
 		geminiDir = agyGeminiDir()
 	}
-	path := agyFallbackTranscriptPath(geminiDir, parentConvID)
+	path := agyParentTranscriptPath(geminiDir, parentConvID)
 	if path == "" {
 		return agyParentSubagentEntry{}, false
 	}
@@ -660,7 +689,8 @@ func agyResolveParentSubagent(parentConvID, geminiDir string, args *pyjson.Objec
 	return agyParentSubagentEntry{}, false
 }
 
-// agyConvFromToolID extracts the parent conversation_id from "agy-<convID>-<step>".
+// agyConvFromToolID extracts the parent conversation_id from "agy-<convID>-<step>"
+// or "agy-<convID>-r<epoch>-<step>".
 func agyConvFromToolID(id string) string {
 	if !strings.HasPrefix(id, "agy-") {
 		return ""
@@ -671,6 +701,18 @@ func agyConvFromToolID(id string) string {
 		return ""
 	}
 	cand := rest[:last]
+	if i := strings.LastIndex(cand, "-r"); i > 0 && i+2 < len(cand) {
+		allDigits := true
+		for _, ch := range cand[i+2:] {
+			if ch < '0' || ch > '9' {
+				allDigits = false
+				break
+			}
+		}
+		if allDigits {
+			cand = cand[:i]
+		}
+	}
 	if nativeIDRe.MatchString(cand) {
 		return cand
 	}
@@ -751,7 +793,7 @@ func (m *Manager) antigravityReconcileTranscript(s *Session, b *transcriptBuilde
 		return false
 	}
 	m.mu.Lock()
-	parentConv := strOr(s.Meta.Value("native_id"))
+	parentConv := firstNonEmpty(strOr(s.Meta.Value("native_session_id")), s.antigravity.native, strOr(s.Meta.Value("native_id")))
 	m.mu.Unlock()
 	geminiDir := agyGeminiDir()
 	alive, turnAt := m.antigravityProcessAlive(s)
@@ -819,17 +861,22 @@ func (m *Manager) antigravityReconcileTranscript(s *Session, b *transcriptBuilde
 			continue
 		}
 		curStatus := agyNormalizeStatus(strOr(task.Value("status")))
-		if curStatus != "" && curStatus != "running" {
+		curReason := pytext.Lower(strOr(task.Value("reason")))
+		// Allow upgrading "stopped" (interrupted) back to "completed"/"failed"
+		// when the child's disk transcript actually finished cleanly.
+		if curStatus != "" && curStatus != "running" && !(curStatus == "stopped" && (curReason == "" || curReason == "interrupted")) {
 			continue
 		}
 		// Check if manage_subagents killed this child before its conversation_id was known.
 		if ref.convID != "" && b.agy.killed != nil {
 			if killedAt, wasKilled := b.agy.killed[ref.convID]; wasKilled {
-				task.Set("status", "stopped").Set("reason", "killed")
-				if killedAt != nil && !pyjson.Truthy(task.Value("ended_at")) {
-					task.Set("ended_at", killedAt)
+				if curStatus != "stopped" || curReason != "killed" {
+					task.Set("status", "stopped").Set("reason", "killed")
+					if killedAt != nil && !pyjson.Truthy(task.Value("ended_at")) {
+						task.Set("ended_at", killedAt)
+					}
+					changed = true
 				}
-				changed = true
 				continue
 			}
 		}
@@ -844,6 +891,11 @@ func (m *Manager) antigravityReconcileTranscript(s *Session, b *transcriptBuilde
 				reason = cst.Reason
 			}
 			if status != "" && status != curStatus {
+				// Never downgrade an already-stopped subagent back to running
+				// unless the child transcript genuinely says running AND is live.
+				if curStatus == "stopped" && status == "running" {
+					continue
+				}
 				task.Set("status", status)
 				if status != "running" {
 					ended := cst.EndedAt
@@ -884,7 +936,91 @@ func (m *Manager) antigravityReconcileTranscript(s *Session, b *transcriptBuilde
 					changed = true
 				}
 			}
-		} else if !alive {
+		} else if curStatus == "running" {
+			stale := !alive
+			if !stale && !turnAt.IsZero() {
+				if stAt := strOr(or(task.Value("started_at"), it.Value("at"))); stAt != "" {
+					if t, err := time.Parse(time.RFC3339Nano, stAt); err == nil && t.Before(turnAt.Add(-5*time.Second)) {
+						stale = true
+					}
+				}
+			}
+			if stale {
+				task.Set("status", "stopped").Set("reason", "interrupted")
+				changed = true
+			}
+		}
+	}
+
+	// 3. Reconcile Antigravity background command tasks against disk transcript
+	// and live process state so finished or prior-process tasks never linger as running.
+	if m.reconcileAgyBgTasks(b, geminiDir, parentConv, alive, turnAt) {
+		changed = true
+	}
+	return changed
+}
+
+func (m *Manager) reconcileAgyBgTasks(b *transcriptBuilder, geminiDir, parentConv string, alive bool, turnAt time.Time) bool {
+	var running []*pyjson.Object
+	for _, it := range b.items {
+		typ := it.Value("type")
+		if typ != "tool" && typ != "task" {
+			continue
+		}
+		task, _ := it.Value("task").(*pyjson.Object)
+		if task == nil || !taskRunning(strOr(task.Value("status"))) {
+			continue
+		}
+		kind := pytext.Lower(strOr(task.Value("type")))
+		if kind == "agent" || pytext.Lower(strOr(it.Value("name"))) == "invoke_subagent" {
+			continue
+		}
+		running = append(running, it)
+	}
+	if len(running) == 0 {
+		return false
+	}
+	var diskByID map[string]agyBgTask
+	if parentConv != "" {
+		if tasks := agyBgTasks(geminiDir, parentConv); len(tasks) > 0 {
+			diskByID = make(map[string]agyBgTask, len(tasks))
+			for _, t := range tasks {
+				if t.TaskID != "" {
+					diskByID[t.TaskID] = t
+				}
+			}
+		}
+	}
+	changed := false
+	for _, it := range running {
+		task, _ := it.Value("task").(*pyjson.Object)
+		tid := strOr(task.Value("id"))
+		if dt, ok := diskByID[tid]; ok && !taskRunning(dt.Status) {
+			task.Set("status", dt.Status)
+			if dt.EndedAt != "" {
+				task.Set("ended_at", dt.EndedAt)
+			}
+			if dt.ExitCode != nil {
+				task.Set("exit_code", int64(*dt.ExitCode))
+			}
+			if dt.Summary != "" {
+				task.Set("summary", truncate(dt.Summary, maxTaskText))
+			}
+			if dt.LastOutput != "" {
+				task.Set("last", truncate(dt.LastOutput, maxTaskText))
+			}
+			changed = true
+			continue
+		}
+		stale := !alive
+		if !stale && !turnAt.IsZero() {
+			if stAt := strOr(or(task.Value("started_at"), it.Value("at"))); stAt != "" {
+				if t, err := time.Parse(time.RFC3339Nano, stAt); err == nil && t.Before(turnAt.Add(-5*time.Second)) {
+					stale = true
+				}
+			}
+		}
+		if stale {
 			task.Set("status", "stopped").Set("reason", "interrupted")
 			changed = true
 		}
@@ -900,7 +1036,7 @@ func (m *Manager) antigravityAgentTranscript(s *Session, agent string, ref agyCh
 	prompt := firstString(input, "prompt", "Prompt")
 	if ref.convID == "" && ref.logURI == "" {
 		m.mu.Lock()
-		parentConv := strOr(s.Meta.Value("native_id"))
+		parentConv := firstNonEmpty(strOr(s.Meta.Value("native_session_id")), s.antigravity.native, strOr(s.Meta.Value("native_id")))
 		m.mu.Unlock()
 		if parentConv == "" {
 			parentConv = agyConvFromToolID(strOr(call.Value("id")))

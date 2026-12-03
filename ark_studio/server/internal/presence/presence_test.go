@@ -190,11 +190,50 @@ func TestSweepPublishesExpiryAndForgets(t *testing.T) {
 	if got, _ := h.Snapshot("p1"); len(got) != 0 {
 		t.Fatalf("%+v", got)
 	}
+	// Watched a moment ago: kept, so its watchers can wait on it.
+	if !hasProject(h, "p1") {
+		t.Fatal("a watched project is forgotten")
+	}
+	c.advance(forgetAfter)
+	h.Sweep("p1")
+	if hasProject(h, "p1") {
+		t.Fatal("an empty project nobody watches is kept")
+	}
+}
+
+func hasProject(h *Hub, id string) bool {
 	h.mu.Lock()
-	_, kept := h.projects["p1"]
-	h.mu.Unlock()
-	if kept {
-		t.Fatal("an empty project is kept")
+	defer h.mu.Unlock()
+	_, ok := h.projects[id]
+	return ok
+}
+
+// The /api/events loop subscribes (Changed) and sweeps every pass.  On a
+// project without agents the sweep used to forget the project and close the
+// channel just handed out, so the stream never waited: one busy core per
+// open stream.
+func TestSweepDoesNotWakeWatchersOfAnEmptyProject(t *testing.T) {
+	h, c := testHub()
+	ch := h.Changed("p1")
+	h.Sweep("p1")
+	if closed(ch) {
+		t.Fatal("sweeping an empty watched project woke its watchers")
+	}
+	for i := 0; i < 120; i++ {
+		c.advance(time.Second)
+		if again := h.Changed("p1"); again != ch {
+			t.Fatal("a watched project was re-created")
+		}
+		h.Sweep("p1")
+		if closed(ch) {
+			t.Fatalf("woken after %d s without a change", i+1)
+		}
+	}
+	// A real change still wakes them.
+	h.Record("p1", Touch{Actor: "agent:a", Unit: 1, Action: "read"})
+	c.advance(DefaultInterval)
+	if !closed(ch) {
+		t.Fatal("a change did not wake the watcher")
 	}
 }
 

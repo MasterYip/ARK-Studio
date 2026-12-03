@@ -141,9 +141,15 @@ test("initial choice: remembered, validated against the providers", () => {
   const remembered = { platform: "codex", model: "gpt-5.5", effort: "low", access: "full_access", worktree: "/wt/gone" };
   const choice = m.initialChoice({ providers, remembered, modelsFor, effortsFor, worktrees: ["/wt/a"] });
   assert.deepEqual(choice, { platform: "codex", model: "gpt-5.5", custom: false, effort: "low", access: "full_access", worktree: "", agent: "" });
-  // Nothing remembered: first provider, defaults, read only.
+  // Nothing remembered: first provider, defaults, full access (configurable in Settings).
   assert.deepEqual(m.initialChoice({ providers, modelsFor, effortsFor }),
-    { platform: "claude", model: "", custom: false, effort: "", access: "read_only", worktree: "", agent: "" });
+    { platform: "claude", model: "", custom: false, effort: "", access: "full_access", worktree: "", agent: "" });
+  // Settings default overrides a stale remembered access mode, and falls back when unsupported.
+  assert.equal(m.initialChoice({ providers, remembered, defaultAccess: "read_only", modelsFor, effortsFor }).access, "read_only");
+  assert.equal(m.initialChoice({
+    providers: [{ id: "ro", available: true, permission_modes: ["read_only"] }],
+    defaultAccess: "full_access", modelsFor, effortsFor,
+  }).access, "read_only");
   // A level the model does not take is dropped; an unknown model is custom.
   const odd = m.initialChoice({ providers, remembered: { platform: "codex", model: "my-model", effort: "max" }, modelsFor, effortsFor });
   assert.equal(odd.custom, true);

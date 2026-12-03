@@ -158,6 +158,11 @@ func (m *Manager) Busy(s *Session) Busy {
 		c.mu.Lock()
 		m.syncCacheLocked(c, s, in, "")
 		if c.b != nil {
+			if strings.EqualFold(in.Platform, PlatformAntigravity) {
+				if m.antigravityReconcileTranscript(s, c.b) {
+					c.last = nil
+				}
+			}
 			b = busyFromItems(c.b.items)
 		}
 		c.mu.Unlock()
