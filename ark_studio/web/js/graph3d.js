@@ -15,6 +15,7 @@ import { icon } from "./icons.js";
 import { typeColor, drawForceNode, forceSettleStep } from "./graph-core.js";
 import { pointsOnScreen, viewportAction } from "./graph-viewport-model.js";
 import { createSim3D, setSimLinks, stepForce3D, simBounds, nodeRadius3D } from "./graph3d-force.js";
+import { loadForcePositions, saveForcePositions, clearForcePositions, nodePositionKey } from "./graph-layout-cache.js";
 import {
   nodeStates, pickLabels, pickNode, fitDistance, pixelRatioCap, normalizeGraph3DSettings,
 } from "./graph3d-model.js";
@@ -256,11 +257,51 @@ export class Graph3DView {
 
   _cellKey(node) { return `${node.type || ""}|${node.status || ""}|${node.for_me ? 1 : 0}`; }
 
+  _forceCacheScope() {
+    return this.graph?._forceCacheEnabled?.() ? this.graph.cameraKey : "";
+  }
+
+  _saveForcePositions3D() {
+    const scope = this._forceCacheScope();
+    if (!scope || !this.sim || !this.nodes?.length) return;
+    const entries = [];
+    for (let i = 0; i < this.sim.n; i++) {
+      const node = this.nodes[i];
+      const k = nodePositionKey(node);
+      if (k && Number.isFinite(this.sim.x[i]) && Number.isFinite(this.sim.y[i]) && Number.isFinite(this.sim.z[i])) {
+        entries.push([k, { x: this.sim.x[i], y: this.sim.y[i], z: this.sim.z[i] }]);
+      }
+    }
+    if (entries.length) saveForcePositions("3d", scope, entries);
+  }
+
+  _clearForcePositions3D() {
+    const scope = this._forceCacheScope();
+    if (scope) clearForcePositions("3d", scope);
+  }
+
   _setData() {
     const g = this.graph;
     this._nodesRef = g.nodes; this._edgesRef = g.edges;
     this._nodeCount = g.nodes.length; this._edgeCount = g.edges.length;
-    const previous = g._pos3d || new Map();
+    const previous = new Map();
+    let restoredFromDisk = 0;
+    const scope = this._forceCacheScope();
+    if (scope && !this._skipCacheOnce) {
+      const disk = loadForcePositions("3d", scope);
+      if (disk.size) {
+        for (const node of g.nodes) {
+          const saved = disk.get(nodePositionKey(node));
+          if (saved) {
+            previous.set(node.id, saved);
+            restoredFromDisk += 1;
+          }
+        }
+      }
+    }
+    if (g._pos3d) {
+      for (const [id, pos] of g._pos3d) previous.set(id, pos);
+    }
     if (this.sim) for (let i = 0; i < this.sim.n; i++) {
       previous.set(this.sim.ids[i], { x: this.sim.x[i], y: this.sim.y[i], z: this.sim.z[i] });
     }
@@ -268,6 +309,30 @@ export class Graph3DView {
     this.nodes = g.nodes;
     const fresh = this.nodes.filter((node) => !previous.has(node.id)).length;
     this.sim = createSim3D(this.nodes, { seed: this._relayoutSeed || SEED, previous });
+    // Place incremental new nodes near the 3D centroid of their already-positioned neighbours.
+    if (fresh > 0 && fresh < this.nodes.length && g.edges?.length) {
+      const adj = new Map();
+      for (const edge of g.edges) {
+        if (!adj.has(edge.source)) adj.set(edge.source, []);
+        if (!adj.has(edge.target)) adj.set(edge.target, []);
+        adj.get(edge.source).push(edge.target);
+        adj.get(edge.target).push(edge.source);
+      }
+      for (let i = 0; i < this.sim.n; i++) {
+        const id = this.sim.ids[i];
+        if (previous.has(id)) continue;
+        let sx = 0, sy = 0, sz = 0, cnt = 0;
+        for (const nid of adj.get(id) || []) {
+          const pos = previous.get(nid);
+          if (pos) { sx += pos.x; sy += pos.y; sz += pos.z; cnt += 1; }
+        }
+        if (cnt > 0) {
+          this.sim.x[i] = sx / cnt + (Math.random() - 0.5) * 40;
+          this.sim.y[i] = sy / cnt + (Math.random() - 0.5) * 40;
+          this.sim.z[i] = sz / cnt + (Math.random() - 0.5) * 40;
+        }
+      }
+    }
     for (let i = 0; i < this.sim.n; i++) this.sim.r[i] = nodeRadius3D(this.nodes[i]);
     setSimLinks(this.sim, g.edges, g.visibleRelations);
     this._buildNodes();
@@ -275,7 +340,15 @@ export class Graph3DView {
     if (this._atlasKeys) this._buildAtlas();
     this._pendingWarmFit = false;
     const allNew = fresh === this.nodes.length;
-    this._reheat(allNew ? 1 : fresh ? 0.4 : 0.12);
+    if (fresh === 0 && restoredFromDisk > 0 && !this._skipCacheOnce) {
+      this.sim.alpha = 0;
+      this.running = false;
+      this._posDirty = true;
+      if (!this._viewSet) this.resetView(false);
+      this._kick();
+      return;
+    }
+    this._reheat(allNew ? 1 : fresh ? 0.35 : 0.12);
     if (allNew && this.nodes.length) {
       // A fresh layout: settle the first part synchronously (bounded), so
       // the first frame is not an exploding ball.
@@ -387,9 +460,11 @@ export class Graph3DView {
 
   relayout() {
     this._relayoutSeed = (((this._relayoutSeed || SEED) + 1013904223) >>> 0) || 1;
+    this._clearForcePositions3D();
     this.graph._pos3d = null;
     this.sim = null;
-    this._setData();
+    this._skipCacheOnce = true;
+    try { this._setData(); } finally { this._skipCacheOnce = false; }
     this._kick();
   }
 
@@ -424,7 +499,7 @@ export class Graph3DView {
     for (let k = 0; k < most; k++) {
       const motion = stepForce3D(this.sim, this.nodes, cfg, { dragged: this.drag?.i ?? -1 });
       const verdict = forceSettleStep(this.settle, motion, this._pxPerUnit(), this.sim.alpha, Boolean(this.drag));
-      if (verdict !== "run") { this.running = false; break; }
+      if (verdict !== "run") { this.running = false; this._saveForcePositions3D(); break; }
       if (performance.now() - start > TICK_BUDGET_MS) break;
     }
     this._posDirty = true;
@@ -1055,6 +1130,7 @@ export class Graph3DView {
     if (this.sim && this.graph) {
       const map = this.graph._pos3d || (this.graph._pos3d = new Map());
       for (let i = 0; i < this.sim.n; i++) map.set(this.sim.ids[i], { x: this.sim.x[i], y: this.sim.y[i], z: this.sim.z[i] });
+      this._saveForcePositions3D();
     }
     for (const entry of this.labelCache.values()) entry.texture.dispose();
     for (const sprite of this.labels) sprite.material.dispose();

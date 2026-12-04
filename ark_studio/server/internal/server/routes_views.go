@@ -146,8 +146,9 @@ func (c *reqCtx) apiGetViews() (bool, error) {
 		}
 		// Go-only: the person's own activity per project (project_activity.go).
 		c.withMyActivity(projects)
-		c.withProjectPeople(projects) // project_people.go
-		c.withNewReviews(projects)    // project_reviews.go
+		c.withProjectPeople(projects)  // project_people.go
+		c.withNewReviews(projects)     // project_reviews.go
+		c.withProjectStorage(projects) // project_storage.go
 		session, err := c.sessionPayload()
 		if err == nil {
 			payload := pyjson.NewObject("projects", projects, "session", session)

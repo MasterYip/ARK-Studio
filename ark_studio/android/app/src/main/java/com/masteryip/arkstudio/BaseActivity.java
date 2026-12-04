@@ -71,7 +71,13 @@ public abstract class BaseActivity extends AppCompatActivity {
     protected FrameLayout stage;
     private int createdNightPref;
     private int createdNightMask;
+    private int createdFontSize;
     private boolean themeRecreating;
+
+    @Override
+    protected void attachBaseContext(android.content.Context newBase) {
+        super.attachBaseContext(UiModeStore.wrapFontScale(newBase));
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -79,6 +85,7 @@ public abstract class BaseActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         createdNightPref = ThemeGuard.savedNightMode(this);
         createdNightMask = ThemeGuard.currentNightMask(this);
+        createdFontSize = UiModeStore.getFontSize(this);
         session = Accounts.active(this);
         if (session == null) {
             if (needsSession()) toServers(null);
@@ -101,6 +108,12 @@ public abstract class BaseActivity extends AppCompatActivity {
      */
     protected boolean ensureThemeConsistent() {
         if (themeRecreating || isFinishing()) return false;
+        if (createdFontSize != UiModeStore.getFontSize(this)) {
+            themeRecreating = true;
+            recreate();
+            overridePendingTransition(0, 0);
+            return false;
+        }
         int currentPref = ThemeGuard.savedNightMode(this);
         int expectedMask = ThemeGuard.expectedNightMask(currentPref, ThemeGuard.systemNightMask(this));
         if (ThemeGuard.shouldRecreate(createdNightPref, currentPref, createdNightMask, expectedMask)) {
@@ -611,7 +624,7 @@ public abstract class BaseActivity extends AppCompatActivity {
 
         if (inboxBadgeView != null) {
             if (inbox.state == UnreadBadges.InboxBadge.State.NEW) {
-                Ui.styleBadgePill(inboxBadgeView, inbox.label, Ui.accent(this), Color.WHITE);
+                Ui.styleBadgePill(inboxBadgeView, inbox.label, Ui.primaryBtn(this), Color.WHITE);
             } else if (inbox.state == UnreadBadges.InboxBadge.State.SEEN) {
                 Ui.styleBadgePill(inboxBadgeView, inbox.label, Ui.muted(this), Color.WHITE);
             } else {

@@ -13,7 +13,7 @@ import { t } from "./i18n.js";
 import { keepDraft, dropDraft } from "./drafts.js";
 import { attachImagePaste } from "./image-paste.js";
 import { icon } from "./icons.js";
-import { api } from "./api.js";
+import { api, apiFor } from "./api.js";
 import { agentNameEl, toast } from "./components.js";
 import { authorKind, authorName, isLongComment, openUserCount, replyPayload, threadComments } from "./comments-model.js";
 import { displayName, userAvatar, userName } from "./users.js";
@@ -24,8 +24,9 @@ import { displayName, userAvatar, userName } from "./users.js";
  *   frame, `onChange(comments)` after a write, `ctx` to refresh Home counts.
  */
 export function commentsSection(unit, {
-  heading = "h4", className = "link-section", onChange = null, ctx = null, review = null,
+  heading = "h4", className = "link-section", onChange = null, ctx = null, review = null, hideHeading = false, foldThreads = true,
 } = {}) {
+  const client = apiFor(ctx);
   let comments = Array.isArray(unit.comments) ? unit.comments : [];
   const count = h("span", { class: "count comments-count" });
   const openBadge = h("span", { class: "comments-open-badge" });
@@ -46,7 +47,7 @@ export function commentsSection(unit, {
     // Home "Needs you" shows unresolved counts; keep them in step without
     // redrawing the page under the open panel.
     if (ctx?.applyProject && (ctx.S?.needsYou || []).some((item) => item.id === unit.id)) {
-      api.project().then((data) => ctx.applyProject(data, { render: false })).catch(() => {});
+      client.project().then((data) => ctx.applyProject(data, { render: false })).catch(() => {});
     }
   };
 
@@ -55,7 +56,7 @@ export function commentsSection(unit, {
     if (!text) { input.focus(); return; }
     addBtn.disabled = true;
     try {
-      const data = await api.addComment(unit.id, { body: text, kind: "comment" });
+      const data = await client.addComment(unit.id, { body: text, kind: "comment" });
       dropDraft(input);
       input.value = "";
       changed(data.comments || []);
@@ -92,7 +93,7 @@ export function commentsSection(unit, {
       if (!payload) { area.focus(); return; }
       send.disabled = true;
       try {
-        const data = await api.addComment(unit.id, payload);
+        const data = await client.addComment(unit.id, payload);
         dropDraft(area);
         replying = null;
         changed(data.comments || []);
@@ -121,7 +122,7 @@ export function commentsSection(unit, {
   const toggle = async (comment, button) => {
     button.disabled = true;
     try {
-      const data = await api.resolveComment(unit.id, comment.id, !comment.resolved);
+      const data = await client.resolveComment(unit.id, comment.id, !comment.resolved);
       changed(data.comments || []);
     } catch (err) {
       toast(err.message, "err");
@@ -147,7 +148,7 @@ export function commentsSection(unit, {
         const button = event.currentTarget;
         button.disabled = true;
         try {
-          await api.markNeedsSeen({ unopened: [notice.key] });
+          await client.markNeedsSeen({ unopened: [notice.key] });
           ctx.S.needsReplies = (ctx.S.needsReplies || []).map((r) => (r.key === notice.key ? { ...r, new: true } : r));
           document.dispatchEvent(new CustomEvent("ark:needs-changed", { detail: { ctx } }));
           ctx.syncNeedsBadge?.();
@@ -247,7 +248,7 @@ export function commentsSection(unit, {
     }
     replying = null; // a redraw (a write) closes the reply box
     const THREAD_KEEP = 4;
-    if (threads.length > THREAD_KEEP) {
+    if (foldThreads && threads.length > THREAD_KEEP) {
       const keepIdx = new Set();
       // Keep the newest 3 threads plus any unresolved user threads visible by default.
       for (let i = Math.max(0, threads.length - 3); i < threads.length; i += 1) keepIdx.add(i);
@@ -290,7 +291,7 @@ export function commentsSection(unit, {
   };
 
   const section = h("section", { class: `${className} comments-section`.trim(), dataset: { unitRef: unit.uid } },
-    h("div", { class: "comments-head-row" },
+    hideHeading ? null : h("div", { class: "comments-head-row" },
       h(heading, null, t("comments.title"), count, openBadge),
       collapseBtn),
     list,
@@ -301,7 +302,7 @@ export function commentsSection(unit, {
       // text typed above is the accept note, the send-back reason or the
       // comment (`review`: { accept(text, clear), sendBack(text, clear) }).
       h("div", { class: "comments-actions", dataset: review ? { reviewActions: unit.uid } : {} },
-        decideButton(unit, review, input, addBtn, changed),
+        decideButton(unit, review, input, addBtn, changed, client),
         // Accept / Send back reopen the panel: the draft goes too, or the new
         // box would bring the text back.
         ...commentActionButtons(review, addBtn, () => input.value.trim(), () => dropDraft(input)))));
@@ -341,7 +342,7 @@ export function commentBody(body = "", { cls = "comment-body", project = "" } = 
  * An open decision gets "Mark decided" before Add comment: the text typed
  * above (optional) is recorded as the decision and the node is closed.
  */
-function decideButton(unit, review, input, addBtn, changed) {
+function decideButton(unit, review, input, addBtn, changed, client = api) {
   if (review || unit.type !== "decision" || unit.status === "done") return null;
   const button = h("button", { class: "btn sm primary", type: "button", dataset: { commentAction: "decide" } },
     icon("check", "sm"), t("needs.decide"));
@@ -351,8 +352,8 @@ function decideButton(unit, review, input, addBtn, changed) {
     try {
       const text = input.value.trim();
       let comments = unit.comments || [];
-      if (text) comments = (await api.addComment(unit.id, { body: text, kind: "decided" })).comments || comments;
-      await api.updateUnit(unit.id, { status: "done" });
+      if (text) comments = (await client.addComment(unit.id, { body: text, kind: "decided" })).comments || comments;
+      await client.updateUnit(unit.id, { status: "done" });
       unit.status = "done";
       dropDraft(input);
       button.remove();

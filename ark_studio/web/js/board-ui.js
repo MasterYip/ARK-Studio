@@ -545,11 +545,50 @@ export async function openInProject(ctx, project, hash = "#/home", name = "", { 
  * runtime widgets (action strip + agents + GPU) and its Needs you stream.
  * Hovering a card warms that project's cache so clicking enters seamlessly.
  */
-export function globalBoard(ctx, { onModeChange = null } = {}) {
-  const root = h("section", { class: "mb mb-global", tabindex: "-1" });
+export function globalBoard(ctx, { onModeChange = null, simpleMode = false, createSimpleFeed = null } = {}) {
+  const root = h("section", { class: `mb mb-global${simpleMode ? " is-simple" : ""}`, tabindex: "-1" });
   const head = h("div", { class: "mb-head" });
   const body = h("div", { class: "mb-global-body" });
   root.append(head, body);
+  let simpleWrap = null;
+  let simpleTopSlot = null;
+  let simpleLinesSlot = null;
+  let simpleFeedEl = null;
+  // Pin item & project ordering during live interactions (unread -> read) and reset on explicit refresh / re-entry.
+  let pinnedEntryOrder = null; // Map<uKey, rankIndex>
+  let pinnedProjOrder = null;  // Map<projectId, rankIndex>
+  let pendingFreshSync = false;
+  let paintDebounceTimer = 0;
+  const schedulePaint = (delayMs = 80) => {
+    if (paintDebounceTimer) clearTimeout(paintDebounceTimer);
+    paintDebounceTimer = setTimeout(() => {
+      paintDebounceTimer = 0;
+      if (root.isConnected) paint();
+    }, delayMs);
+  };
+  const stabilizeUnifiedEntries = (sorted) => {
+    if (!sorted.length) return sorted;
+    if (!pinnedEntryOrder) {
+      pinnedEntryOrder = new Map(sorted.map((e, i) => [e.uKey || e.key, i]));
+      return sorted;
+    }
+    for (const e of sorted) {
+      const k = e.uKey || e.key;
+      if (!pinnedEntryOrder.has(k)) pinnedEntryOrder.set(k, pinnedEntryOrder.size);
+    }
+    return sorted.slice().sort((a, b) => (pinnedEntryOrder.get(a.uKey || a.key) ?? 0) - (pinnedEntryOrder.get(b.uKey || b.key) ?? 0));
+  };
+  const stabilizeProjGroups = (groups) => {
+    if (!groups.length) return groups;
+    if (!pinnedProjOrder) {
+      pinnedProjOrder = new Map(groups.map((g, i) => [g.project, i]));
+      return groups;
+    }
+    for (const g of groups) {
+      if (!pinnedProjOrder.has(g.project)) pinnedProjOrder.set(g.project, pinnedProjOrder.size);
+    }
+    return groups.slice().sort((a, b) => (pinnedProjOrder.get(a.project) ?? 0) - (pinnedProjOrder.get(b.project) ?? 0));
+  };
   let data = cachedBoard("");
   const prefs = loadPrefs();
   const foldKey = `ark.globalBoardFold:${currentUsername() || "-"}`;
@@ -969,6 +1008,9 @@ export function globalBoard(ctx, { onModeChange = null } = {}) {
     for (const s of aggPulse?.token_series?.sessions || []) if (s.id && s.project_id) sessionProjMap.set(s.id, s.project_id);
     const resolvePid = (item) => item?.project_id || fallbackPid;
     const focusUnifiedNeeds = (kind) => {
+      if (simpleMode && simpleFeedEl?.focusChannel && simpleFeedEl.focusChannel(kind)) {
+        return;
+      }
       const target = {
         approval: "review",
         acceptance: "review",
@@ -1033,20 +1075,20 @@ export function globalBoard(ctx, { onModeChange = null } = {}) {
             title: t("action.refresh"), "aria-label": t("action.refresh"),
             onclick: () => reload(true),
           }, icon("refresh", "sm"))),
-        h("h1", { class: "ov-title" }, singleProjObj ? (singleProjObj.name || singleProjObj.id) : t("mb.global_title")),
-        h("p", { class: "hero-desc", title: t("mb.global_sub") }, t("mb.global_sub")),
+        h("h1", { class: "ov-title", title: t("mb.global_sub") }, singleProjObj ? (singleProjObj.name || singleProjObj.id) : t("mb.global_title")),
         h("div", { class: "hero-meta" },
-          isFiltered
-            ? h("span", { class: "pill mb-hero-filter-pill" }, t("mb.projects_selected_n", { selected: scopedEntries.length, total: allEntries.length }))
-            : h("span", { class: "pill" }, t("mb.projects_n", { n: fmtNum(scopedEntries.length) })),
-          aggOv.hasData ? h("span", { class: "pill" }, `${fmtNum(aggOv.stats.total)} ${t("overview.stats.total")}`) : null,
-          aggOv.hasData ? h("span", { class: "pill" }, `${fmtNum(aggOv.stats.links)} ${t("common.links")}`) : null,
-          aggOv.hasData ? h("span", { class: "pill" }, `${fmtNum(aggOv.stats.by_type.claim)} ${typeLabel("claim")}`) : null,
-          aggOv.hasData ? h("span", { class: "pill" }, `${fmtNum(aggOv.stats.by_type.task)} ${typeLabel("task")}`) : null,
-          aggOv.updated ? h("span", { class: "dot-sep" }, "·") : null,
-          aggOv.updated ? h("span", { class: "muted" }, `${t("overview.updated")} ${relativeTime(aggOv.updated)}`) : null),
+          h("div", { class: "hero-meta-pills" },
+            isFiltered
+              ? h("span", { class: "pill mb-hero-filter-pill" }, t("mb.projects_selected_n", { selected: scopedEntries.length, total: allEntries.length }))
+              : h("span", { class: "pill" }, t("mb.projects_n", { n: fmtNum(scopedEntries.length) })),
+            aggOv.hasData ? h("span", { class: "pill" }, `${fmtNum(aggOv.stats.total)} ${t("overview.stats.total")}`) : null,
+            aggOv.hasData ? h("span", { class: "pill" }, `${fmtNum(aggOv.stats.links)} ${t("common.links")}`) : null,
+            aggOv.hasData ? h("span", { class: "pill" }, `${fmtNum(aggOv.stats.by_type.claim)} ${typeLabel("claim")}`) : null,
+            aggOv.hasData ? h("span", { class: "pill" }, `${fmtNum(aggOv.stats.by_type.task)} ${typeLabel("task")}`) : null),
+          aggOv.updated ? h("div", { class: "hero-meta-sub" },
+            h("span", { class: "muted" }, `${t("overview.updated")} ${relativeTime(aggOv.updated)}`)) : null),
         h("div", { class: "hero-actions ov-actions mb-hero-actions" },
-          buildViewSwitch("unified"),
+          simpleMode ? null : buildViewSwitch("unified"),
           buildProjectFilterBtn(allEntries, onlyUnread),
           buildUnreadToggle(onlyUnread),
           singleProjObj ? h("button", {
@@ -1056,15 +1098,15 @@ export function globalBoard(ctx, { onModeChange = null } = {}) {
           fallbackPid ? h("button", {
             class: "ghost-btn hero-secondary", type: "button",
             onclick: () => onOpenProject(fallbackPid, "#/map"),
-          }, icon("map", "sm"), t("overview.open_map")) : null)));
+          }, icon("map", "sm"), t("overview.map_short")) : null)));
 
     const topRow = h("div", { class: "ov-top mb-unified-top" },
       heroCard,
       sharedRuntimeOpts ? runtimeCommandPanel(ctx, { ...sharedRuntimeOpts, layout: "summary" }) : null);
-    wrap.appendChild(topRow);
+    if (!simpleMode) wrap.appendChild(topRow);
 
-    // 2. Home-layout 3-Column Live Runtime Monitor Deck (Agents / GPU / Devices)
-    if (sharedRuntimeOpts) {
+    // 2. Home-layout 3-Column Live Runtime Monitor Deck (Agents / GPU / Devices) — Full Mode only
+    if (!simpleMode && sharedRuntimeOpts) {
       wrap.appendChild(runtimeCommandPanel(ctx, { ...sharedRuntimeOpts, layout: "monitors" }));
     }
 
@@ -1075,14 +1117,13 @@ export function globalBoard(ctx, { onModeChange = null } = {}) {
     let loadingNeedsCount = 0;
     const rawCenterEntries = [];
     const allNeedsUnits = [];
+    const pendingLoads = [];
     for (const { project } of scopedEntries) {
       const p = projectCtx(ctx, project);
       pCtxMap.set(project.id, p);
       if (!p.loaded || p.stale) {
         loadingNeedsCount += 1;
-        ensureProjectNeeds(p).then(() => {
-          if (root.isConnected && normalizeGlobalBoardMode(prefs.viewMode) === "unified") paint();
-        }).catch(() => {});
+        pendingLoads.push(ensureProjectNeeds(p).catch(() => {}));
       }
       if (p.loaded) {
         const list = projectCenterEntries(p, { onlyUnread: false, sessions: project.groups?.session || [] });
@@ -1098,7 +1139,12 @@ export function globalBoard(ctx, { onModeChange = null } = {}) {
         allNeedsUnits.push(...(p.S.needsYou || []));
       }
     }
-    const allCenterEntries = sortEntries(rawCenterEntries);
+    if (pendingLoads.length) {
+      Promise.allSettled(pendingLoads).then(() => {
+        if (root.isConnected && (simpleMode || normalizeGlobalBoardMode(prefs.viewMode) === "unified")) schedulePaint(40);
+      });
+    }
+    const allCenterEntries = stabilizeUnifiedEntries(sortEntries(rawCenterEntries));
     const readScopedEntries = onlyUnread ? allCenterEntries.filter((e) => Boolean(e.new)) : allCenterEntries;
     const uFilter = normalizeNeedsFilter(prefs.unifiedFilter || {});
     const uFiltered = needsFilterActive(uFilter);
@@ -1289,7 +1335,7 @@ export function globalBoard(ctx, { onModeChange = null } = {}) {
       }, headEl);
       if (!isFolded) {
         if (node.items.length) {
-          const items = sortEntries(node.items.map((w) => w.entry));
+          const items = node.items.map((w) => w.entry);
           const listEl = showProj
             ? renderMixedCenterList(items, {
               linesOf: (e) => node.extra[e.uKey || e.key] || [],
@@ -1319,11 +1365,11 @@ export function globalBoard(ctx, { onModeChange = null } = {}) {
         if (!byProj.has(e.project)) byProj.set(e.project, { project: e.project, projectName: e.projectName, pCtx: e.pCtx, items: [] });
         byProj.get(e.project).items.push(e);
       }
-      const projGroups = [...byProj.values()].sort((a, b) => {
+      const projGroups = stabilizeProjGroups([...byProj.values()].sort((a, b) => {
         const an = a.items.filter((x) => x.new).length;
         const bn = b.items.filter((x) => x.new).length;
         return (bn - an) || a.projectName.localeCompare(b.projectName);
-      });
+      }));
       const treeWrap = h("div", { class: "needs-branches hc-lines mb-unified-tree" });
       for (const pg of projGroups) {
         const pfk = `ug:p:${pg.project}`;
@@ -1384,7 +1430,9 @@ export function globalBoard(ctx, { onModeChange = null } = {}) {
       if (tree.loose) treeWrap.appendChild(renderLineTreeNode("all", null, { ...tree.loose, children: [], depth: 0 }, 0, true));
       panel.appendChild(treeWrap);
     } else {
-      const groups = groupEntriesByKind(shownEntries);
+      const groups = MESSAGE_KINDS
+        .map((kind) => ({ kind, items: shownEntries.filter((e) => e.kind === kind) }))
+        .filter((g) => g.items.length);
       const kindsWrap = h("div", { class: "hc-kinds mb-unified-kinds" });
       for (const g of groups) {
         const fk = `ug:k:${g.kind}`;
@@ -1437,6 +1485,28 @@ export function globalBoard(ctx, { onModeChange = null } = {}) {
           class: "btn sm ghost", type: "button", dataset: { foldLevel: String(i + 1) }, title: t("topic.fold_level_hint", { n: i + 1 }),
           onclick: () => applyFoldLevel(i + 1),
         }, `L${i + 1}`))));
+    }
+
+    if (simpleMode && typeof createSimpleFeed === "function") {
+      if (!simpleWrap) {
+        simpleTopSlot = h("div", { class: "mb-simple-top-slot" });
+        simpleLinesSlot = h("div", { class: "mb-simple-lines-slot" });
+        simpleFeedEl = createSimpleFeed({ renderLinesView: () => simpleLinesSlot });
+        simpleWrap = h("div", { class: "mb-unified-wrap mb-unified-home ov-page mb-simple-wrap" }, simpleTopSlot, simpleFeedEl);
+      }
+      simpleTopSlot.replaceChildren(topRow);
+      simpleLinesSlot.replaceChildren(panel);
+      if (simpleWrap.parentElement !== body) {
+        body.replaceChildren(simpleWrap);
+      }
+      const needsByProject = new Map();
+      for (const [pid, p] of pCtxMap) {
+        if (p.loaded && Array.isArray(p.S?.needsYou)) needsByProject.set(pid, p.S.needsYou);
+      }
+      const freshSync = pendingFreshSync;
+      pendingFreshSync = false;
+      simpleFeedEl?.syncExternalBoard?.({ data, selectedProjects, onlyUnread, fresh: freshSync, needsByProject });
+      return;
     }
 
     wrap.appendChild(panel);
@@ -1501,9 +1571,9 @@ export function globalBoard(ctx, { onModeChange = null } = {}) {
 
   const paint = () => {
     clear(head);
-    clear(body);
+    if (!simpleMode || !simpleWrap || !data) clear(body);
     const onlyUnread = Boolean(prefs.onlyUnread);
-    const viewMode = normalizeGlobalBoardMode(prefs.viewMode);
+    const viewMode = simpleMode ? "unified" : normalizeGlobalBoardMode(prefs.viewMode);
     root.dataset.viewMode = viewMode;
     onModeChange?.(viewMode);
     const allEntries = boardProjects(data || {});
@@ -1681,10 +1751,10 @@ export function globalBoard(ctx, { onModeChange = null } = {}) {
   const boardSig = (boardData) => boardProjects(boardData || {}).map(({ project, messages }) => {
     const c = messageCounts(messages);
     const tokBuckets = project.pulse?.token_series?.buckets || [];
-    const tokSum = tokBuckets.reduce((s, b) => s + (Number(b?.total) || 0), 0);
-    const tokWin = project.pulse?.token_series?.window_label || project.pulse?.agents?.token_curve?.window_label || "";
+    const tokSum = simpleMode ? 0 : tokBuckets.reduce((s, b) => s + (Number(b?.total) || 0), 0);
+    const tokWin = simpleMode ? "" : (project.pulse?.token_series?.window_label || project.pulse?.agents?.token_curve?.window_label || "");
     const pulseSig = project.pulse
-      ? `${project.pulse.health || ""}:${project.pulse.needs_breakdown?.total ?? ""}:${project.pulse.needs_breakdown?.unread ?? ""}:${project.pulse.agents?.running ?? ""}:${project.pulse.agents?.waiting ?? ""}:${tokWin}:${tokBuckets.length}:${tokSum}`
+      ? `${project.pulse.health || ""}:${project.pulse.needs_breakdown?.total ?? ""}:${project.pulse.needs_breakdown?.unread ?? ""}:${project.pulse.agents?.running ?? ""}:${project.pulse.agents?.waiting ?? ""}:${tokWin}:${simpleMode ? 0 : tokBuckets.length}:${tokSum}`
       : "";
     return `${project.id}|${c.total}|${c.new}|${MESSAGE_KINDS.map((k) => c[k] || 0).join(",")}|${pulseSig}`;
   }).join(";");
@@ -1693,6 +1763,11 @@ export function globalBoard(ctx, { onModeChange = null } = {}) {
   let inFlightReload = null;
 
   const reload = async (fresh = false, pulseWindow = "") => {
+    if (fresh) {
+      pinnedEntryOrder = null;
+      pinnedProjOrder = null;
+      pendingFreshSync = true;
+    }
     const targetWin = normalizeCurveWindow(pulseWindow || getCurveWindow());
     if (inFlightReload && inFlightReload.fresh === Boolean(fresh) && inFlightReload.win === targetWin) {
       return inFlightReload.promise;
@@ -1715,7 +1790,7 @@ export function globalBoard(ctx, { onModeChange = null } = {}) {
           if (p) p.sig = sig;
         }
         const nextSig = boardSig(data);
-        const hasView = Boolean(body.querySelector(".mb-project-grid, .mb-unified-wrap, .mb-lanes-wrap"));
+        const hasView = Boolean(body.querySelector(".mb-project-grid, .mb-unified-wrap, .mb-lanes-wrap, .mb-simple-wrap"));
         const playingInlineVideo = [...root.querySelectorAll("video")].some((v) => !v.paused && !v.ended);
         if (!fresh && hasView && nextSig === lastSig) {
           if (normalizeGlobalBoardMode(prefs.viewMode) === "projects") {
@@ -1759,7 +1834,7 @@ export function globalBoard(ctx, { onModeChange = null } = {}) {
   root.reload = reload;
   activeGlobalBoardReload = (fresh = false) => (root.isConnected ? reload(fresh) : null);
   activeGlobalBoardRepaint = () => {
-    if (root.isConnected && normalizeGlobalBoardMode(prefs.viewMode) === "unified") paint();
+    if (root.isConnected && (simpleMode || normalizeGlobalBoardMode(prefs.viewMode) === "unified")) schedulePaint(80);
   };
   if (ctx) ctx.refreshMyBoard = activeGlobalBoardReload;
   return root;

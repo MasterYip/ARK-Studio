@@ -190,12 +190,13 @@ test("extractMediaRefs resolves cross-project media URLs and supports images, vi
   );
   assert.equal(refs.length, 5);
   assert.equal(refs[0].mediaKind, "image");
-  assert.equal(refs[0].thumb_url, "/api/p/prj_other/media/10/thumb");
+  assert.equal(refs[0].raw_url, "/api/media/10/raw?ark_project=prj_other");
+  assert.equal(refs[0].thumb_url, "/api/media/10/thumb?ark_project=prj_other");
   assert.equal(refs[1].mediaKind, "video");
-  assert.equal(refs[1].poster_url, "/api/p/prj_other/media/11/poster");
+  assert.equal(refs[1].poster_url, "/api/media/11/poster?ark_project=prj_other");
   assert.equal(refs[2].mediaKind, "audio");
   assert.equal(refs[3].mediaKind, "file");
-  assert.equal(refs[4].url, "/api/p/prj_other/media/77/raw");
+  assert.equal(refs[4].url, "/api/media/77/raw?ark_project=prj_other");
 });
 
 test("parseBoardFeed hydrates lightweight board items from needsLookup with full media and review notes", () => {
@@ -222,4 +223,47 @@ test("parseBoardFeed hydrates lightweight board items from needsLookup with full
   assert.equal(items[0].reviewNote, "Check BGM");
   assert.equal(items[0].round, 3);
   assert.equal(items[0].commentCount, 2);
+});
+
+test("parseBoardFeed hydrates review_group items with members, summary, review_note, and member media", () => {
+  const board = {
+    projects: [{
+      id: "prj_b",
+      name: "BrainStorm",
+      groups: {
+        review: [{
+          id: "rg_lyra",
+          kind: "review_group",
+          title: "Lyra delivery",
+          author: "agent:demo",
+          new: true,
+        }],
+      },
+    }],
+  };
+  const needsLookup = new Map([
+    ["prj_b\nrg_lyra", {
+      id: "rg_lyra",
+      kind: "review_group",
+      review_kind: "acceptance",
+      round: 2,
+      summary: "Completed analysis and three claim checks.",
+      review_note: "Focus on memory budget and SFT pipeline",
+      comments: [{ id: 1, body: "Added summary table", resolved: false }],
+      members: [
+        { uid: "C-0001", title: "Compute budget", type: "claim", media: [{ id: 901, preview_kind: "image", raw_url: "/api/media/901/raw", caption: "Memory comparison" }] },
+        { uid: "T-0004", title: "Technique breakdown", type: "task" },
+      ],
+    }],
+  ]);
+  const items = parseBoardFeed(board, { currentProjectId: "prj_a", needsLookup });
+  assert.equal(items.length, 1);
+  assert.equal(items[0].targetKind, "review_group");
+  assert.equal(items[0].members.length, 2);
+  assert.equal(items[0].reviewNote, "Focus on memory budget and SFT pipeline");
+  assert.equal(items[0].round, 2);
+  assert.equal(items[0].commentCount, 1);
+  assert.equal(items[0].media.length, 1);
+  assert.equal(items[0].media[0].raw_url, "/api/media/901/raw?ark_project=prj_b");
+  assert.equal(items[0].rawItem.members.length, 2);
 });

@@ -92,7 +92,15 @@ public final class NotifyOpenActivity extends Activity {
         Intent home = ShellActivity.intent(this, simple ? ShellActivity.SIMPLE_TAB_FEED : ShellActivity.TAB_HOME)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         Intent target = null;
-        if ("unit".equals(type) && ref != null && !ref.isEmpty()) {
+        if ("review_group".equals(type) && ref != null && !ref.isEmpty()) {
+            target = SimpleFeedDetailActivity.intentForReviewGroup(
+                    this,
+                    active == null ? "" : active.projectId,
+                    active == null ? "" : active.projectName,
+                    ref,
+                    in.getStringExtra(EXTRA_TITLE),
+                    "");
+        } else if ("unit".equals(type) && ref != null && !ref.isEmpty()) {
             if (simple) {
                 target = SimpleFeedDetailActivity.intentForUnit(
                         this,
@@ -102,8 +110,17 @@ public final class NotifyOpenActivity extends Activity {
                         in.getStringExtra(EXTRA_TITLE),
                         in.getStringExtra(EXTRA_UNIT_TYPE));
             } else {
-                target = "task".equals(in.getStringExtra(EXTRA_UNIT_TYPE)) ? TaskActivity.intent(this, ref)
-                        : NodeActivity.intent(this, ref);
+                target = SimpleFeedDetailActivity.isReviewGroupRef(ref)
+                        ? SimpleFeedDetailActivity.intentForReviewGroup(
+                                this,
+                                active == null ? "" : active.projectId,
+                                active == null ? "" : active.projectName,
+                                ref,
+                                in.getStringExtra(EXTRA_TITLE),
+                                "")
+                        : ("task".equals(in.getStringExtra(EXTRA_UNIT_TYPE))
+                                ? TaskActivity.intent(this, ref)
+                                : NodeActivity.intent(this, ref));
             }
         } else if ("session".equals(type) && ref != null && !ref.isEmpty()) {
             target = RunActivity.intent(this, ref, in.getStringExtra(EXTRA_TITLE));

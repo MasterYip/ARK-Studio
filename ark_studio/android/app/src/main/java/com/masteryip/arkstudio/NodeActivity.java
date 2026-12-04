@@ -509,12 +509,12 @@ public class NodeActivity extends BaseActivity {
 
         if (session != null && !session.isReadOnly()) {
             TextView writePill = Ui.oneLine(Ui.label(this, getString(R.string.simple_action_comment_pill),
-                    13f, ZhihuReviewCardView.zhihuMuted(this), false));
+                    13.5f, ZhihuReviewCardView.zhihuMuted(this), false));
             writePill.setGravity(Gravity.CENTER_VERTICAL);
             writePill.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuPillBg(this), 0, this, 999));
             writePill.setPadding(Ui.dp(this, 14), 0, Ui.dp(this, 14), 0);
             Ui.clickable(writePill, v -> openCommentComposer(-1L, -1L, "", ""));
-            LinearLayout.LayoutParams pillLp = Ui.margins(this, 0, Ui.dp(this, 36), 0, 0, 8, 0);
+            LinearLayout.LayoutParams pillLp = Ui.margins(this, 0, Ui.dp(this, 40), 0, 0, 8, 0);
             pillLp.weight = 1f;
             stickyBar.addView(writePill, pillLp);
         } else {
@@ -524,20 +524,20 @@ public class NodeActivity extends BaseActivity {
         int attachCount = collectDrawerAttachments().size();
         View attachBtn = ZhihuReviewCardView.iconActionFlat(this, R.drawable.ic_zhihu_attach,
                 String.valueOf(attachCount),
-                ZhihuReviewCardView.zhihuMuted(this), 13f, 16,
+                ZhihuReviewCardView.zhihuMuted(this), 14f, 20,
                 () -> openDrawer(DRAWER_TAB_ATTACHMENTS));
         attachBtn.setPadding(Ui.dp(this, 8), Ui.dp(this, 6), Ui.dp(this, 6), Ui.dp(this, 6));
         attachBtn.setContentDescription(getString(R.string.simple_drawer_attachments, attachCount));
-        stickyBar.addView(attachBtn, Ui.lp(Ui.WRAP, Ui.dp(this, 36)));
+        stickyBar.addView(attachBtn, Ui.lp(Ui.WRAP, Ui.dp(this, 40)));
 
         int commentCount = countUnitComments();
         View commentBtn = ZhihuReviewCardView.iconActionFlat(this, R.drawable.ic_zhihu_comment,
                 getString(R.string.simple_action_comment, commentCount),
-                ZhihuReviewCardView.zhihuMuted(this), 13f, 17,
+                ZhihuReviewCardView.zhihuMuted(this), 14f, 21,
                 () -> openDrawer(DRAWER_TAB_COMMENTS));
         commentBtn.setPadding(Ui.dp(this, 8), Ui.dp(this, 6), Ui.dp(this, 4), Ui.dp(this, 6));
         commentBtn.setContentDescription(getString(R.string.simple_drawer_comments, commentCount));
-        stickyBar.addView(commentBtn, Ui.lp(Ui.WRAP, Ui.dp(this, 36)));
+        stickyBar.addView(commentBtn, Ui.lp(Ui.WRAP, Ui.dp(this, 40)));
     }
 
     private int countUnitComments() {
@@ -1146,7 +1146,7 @@ public class NodeActivity extends BaseActivity {
                         new JSONObject().put("resolved", resolved)),
                 ok -> {
                     ArkClient.clearReadCache();
-                    SimpleFeedCache.invalidate();
+                    SimpleFeedCache.markStale();
                     BadgeStore.get().invalidate();
                 },
                 err -> {
@@ -1627,7 +1627,7 @@ public class NodeActivity extends BaseActivity {
             boolean hasImages = !pendingComposerImages.isEmpty();
             boolean canSend = !composerSending && (hasText || hasImages);
             sendBtn.setEnabled(canSend);
-            int blue = ZhihuReviewCardView.zhihuBrandBlue();
+            int blue = Ui.primaryBtn(this);
             if (composerSending) {
                 sendBtn.setText(R.string.simple_comment_sending);
                 sendBtn.setBackground(Ui.rounded(ColorUtils.setAlphaComponent(blue, 145), 0, this, 999));
@@ -1695,7 +1695,7 @@ public class NodeActivity extends BaseActivity {
                     if (expandId > 0) expandedReplyThreads.add(expandId);
                 }
                 ArkClient.clearReadCache();
-                SimpleFeedCache.invalidate();
+                SimpleFeedCache.markStale();
                 BadgeStore.get().invalidate();
                 if (replyToId > 0) {
                     toast(getString(R.string.home_reply_sent));

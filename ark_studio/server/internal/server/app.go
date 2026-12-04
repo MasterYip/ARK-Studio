@@ -111,6 +111,7 @@ type App struct {
 	failures     *failureLimiter
 	StartedAt    string
 	activity     projectActivity   // my_activity per project (project_activity.go)
+	storage      projectStorage    // db_bytes & attachments_bytes per project (project_storage.go)
 	writers      lastWriters       // latest writer per project (project_people.go)
 	reviews      projectNeedsCards // Needs you cards per project (project_reviews.go)
 	// Presence: which agent is on which node, memory only (routes_presence.go, Go only).

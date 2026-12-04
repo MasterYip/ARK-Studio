@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { projectRows, projectStatus, memberCount } from "../../ark_studio/web/js/projects-list-model.js";
+import { formatBytes, projectRows, projectStatus, memberCount } from "../../ark_studio/web/js/projects-list-model.js";
 
 const projects = [
   { id: "a", name: "Alpha", permission: "admin", updated: "2026-11-20T00:00:00Z", grants: [{}, {}], team_grants: [{}], path: "/srv/a.ark" },
@@ -35,4 +35,23 @@ test("local mode archives only the open project (requests act on it)", () => {
   assert.equal(rows.find((row) => row.id === "a").actions.archive, true);
   assert.equal(rows.find((row) => row.id === "c").actions.archive, false);
   assert.deepEqual(projectRows(null), []);
+});
+
+test("storage sizes and byte formatting", () => {
+  assert.equal(formatBytes(0), "0 B");
+  assert.equal(formatBytes(512), "512 B");
+  assert.equal(formatBytes(1024), "1 KB");
+  assert.equal(formatBytes(1536), "1.5 KB");
+  assert.equal(formatBytes(14.3 * 1024 * 1024), "14.3 MB");
+  assert.equal(formatBytes(null), "—");
+  const rows = projectRows([
+    { id: "s1", name: "Sized", permission: "admin", db_bytes: 2048, attachments_bytes: 4096, size_bytes: 6144 },
+    { id: "s2", name: "NoSize", permission: "read" },
+  ]);
+  const s1 = rows.find((r) => r.id === "s1");
+  const s2 = rows.find((r) => r.id === "s2");
+  assert.equal(s1.dbBytes, 2048);
+  assert.equal(s1.attachmentsBytes, 4096);
+  assert.equal(s1.sizeBytes, 6144);
+  assert.equal(s2.sizeBytes, null);
 });

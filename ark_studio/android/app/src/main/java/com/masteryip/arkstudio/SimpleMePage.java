@@ -36,6 +36,7 @@ final class SimpleMePage extends ShellActivity.Page {
     private JSONObject boardJson;
     private JSONObject overviewJson;
     private JSONObject bootJson;
+    private boolean overviewFetching;
 
     SimpleMePage(ShellActivity activity) {
         super(activity);
@@ -89,6 +90,7 @@ final class SimpleMePage extends ShellActivity.Page {
         boardJson = null;
         overviewJson = null;
         bootJson = null;
+        overviewFetching = false;
         meProfile = SimpleFeedCache.peekMeProfileFast(a.session);
         if (meProfile != null) {
             a.applyProfileAvatar(meProfile);
@@ -108,12 +110,15 @@ final class SimpleMePage extends ShellActivity.Page {
                 loaded = true;
             }
         }
+        overviewFetching = true;
         fetch(() -> SimpleFeedCache.fetchParallel(api, snapSession, user, true, true),
                 data -> {
+                    overviewFetching = false;
                     applySnapshot(data);
                     paint();
                     rendered();
                 }, error -> {
+                    overviewFetching = false;
                     paint();
                     rendered();
                     if (error.isSignedOut()) a.signedOut();
@@ -335,28 +340,50 @@ final class SimpleMePage extends ShellActivity.Page {
         return card;
     }
 
-    private void appendProjectMonitor(LinearLayout card) {
+    private HomePulseModel resolveProjectPulse() {
         HomePulseModel pulse = HomePulseModel.fromOverview(overviewJson);
+        if (pulse != null) return pulse;
+        // Fallback to /api/me/board's per-project runtime_pulse so the modern monitor deck renders at 0ms
+        // and NEVER regresses to the legacy 6-tile HomePulse grid while /api/project/overview is loading.
+        if (boardJson != null && a != null && a.session != null && !a.session.projectId.isEmpty()) {
+            org.json.JSONArray projects = boardJson.optJSONArray("projects");
+            for (int i = 0; projects != null && i < projects.length(); i++) {
+                JSONObject p = projects.optJSONObject(i);
+                if (p == null) continue;
+                if (a.session.projectId.equals(p.optString("id", ""))) {
+                    JSONObject projPulse = p.optJSONObject("pulse");
+                    if (projPulse != null) {
+                        HomePulseModel parsed = HomePulseModel.parse(projPulse);
+                        if (parsed != null) return parsed;
+                    }
+                    break;
+                }
+            }
+        }
+        return null;
+    }
+
+    private void appendProjectMonitor(LinearLayout card) {
+        HomePulseModel pulse = resolveProjectPulse();
         JSONObject stats = bootJson == null ? null : bootJson.optJSONObject("stats");
         if (pulse != null) {
             card.addView(new HomeCommandStrip(a, pulse, overviewJson, stats, true, kind -> {
                 if ("session".equals(kind) || "reply".equals(kind) || "replies".equals(kind)) {
                     a.select(ShellActivity.SIMPLE_TAB_SESSIONS);
                 } else {
-                    a.select(ShellActivity.SIMPLE_TAB_FEED);
+                    a.openSimpleFeedChannel(kind);
                 }
             }));
             card.addView(new HomeMonitorDeck(a, pulse));
-        } else if (overviewJson != null || stats != null) {
-            card.addView(HomePulse.panel(a, overviewJson, stats));
-        } else if (!loaded) {
-            card.addView(ShimmerSkeletonView.listRows(a, 2), Ui.lp(Ui.MATCH, Ui.WRAP));
+        } else if (!loaded || overviewFetching) {
+            card.addView(ShimmerSkeletonView.listRows(a, 3), Ui.lp(Ui.MATCH, Ui.WRAP));
         } else {
-            TextView empty = Ui.label(a, a.getString(R.string.pulse_agents_empty), 13f,
-                    ZhihuReviewCardView.zhihuMuted(a), false);
-            empty.setGravity(Gravity.CENTER);
-            empty.setPadding(0, Ui.dp(a, 14), 0, Ui.dp(a, 10));
-            card.addView(empty, Ui.lp(Ui.MATCH, Ui.WRAP));
+            TextView retry = Ui.label(a, a.getString(R.string.pulse_agents_empty) + " · " + a.getString(R.string.retry),
+                    13f, ZhihuReviewCardView.zhihuBlue(a), false);
+            retry.setGravity(Gravity.CENTER);
+            retry.setPadding(0, Ui.dp(a, 14), 0, Ui.dp(a, 10));
+            Ui.clickable(retry, v -> load(true));
+            card.addView(retry, Ui.lp(Ui.MATCH, Ui.WRAP));
         }
     }
 
@@ -411,6 +438,12 @@ final class SimpleMePage extends ShellActivity.Page {
                 a.getString(R.string.simple_me_appearance),
                 currentThemeLabel(),
                 v -> AppSettingsActivity.showLocalThemePicker(a));
+
+        // Row 3b: 字体大小 (device-local 紧凑 / 偏小 / 标准 / 偏大)
+        addNavRow(card,
+                a.getString(R.string.font_size_label),
+                UiModeStore.fontSizeLabel(a, UiModeStore.getFontSize(a)),
+                v -> UiModeStore.showFontSizePicker(a));
 
         // Row 4: 全部工作台设置 (ONLY row in Simple Mode that opens WorkspaceSettingsActivity)
         addNavRow(card,
@@ -507,7 +540,7 @@ final class SimpleMePage extends ShellActivity.Page {
         btn.setGravity(Gravity.CENTER);
         btn.setPadding(Ui.dp(a, 10), Ui.dp(a, 4.5f), Ui.dp(a, 10), Ui.dp(a, 4.5f));
         btn.setBackground(active
-                ? Ui.rounded(ZhihuReviewCardView.zhihuBlue(a), 0, a, 999)
+                ? Ui.rounded(Ui.primaryBtn(a), 0, a, 999)
                 : null);
         Ui.clickable(btn, v -> onTap.run());
         return btn;

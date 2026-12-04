@@ -13,24 +13,47 @@ let timer = 0;
 export function renderMyBoard(host, ctx) {
   clear(host);
   clearInterval(timer);
+  const simple = isSimpleMode(ctx.S?.session?.user);
+  if (simple) {
+    const page = h("div", { class: "page home-page ov-page myboard-page is-unified", dataset: { pulseWindow: getCurveWindow() } });
+    const board = globalBoard(ctx, {
+      simpleMode: true,
+      createSimpleFeed: ({ renderLinesView }) => renderSimpleHome(ctx, null, {
+        scope: "all",
+        externalBoard: true,
+        renderLinesView,
+      }),
+    });
+    page.append(board);
+    host.appendChild(page);
+    const onWindowChange = (e) => {
+      if (!page.isConnected) {
+        window.removeEventListener(PULSE_WINDOW_CHANGED, onWindowChange);
+        return;
+      }
+      page.dataset.pulseWindow = e?.detail?.window || getCurveWindow();
+    };
+    window.addEventListener(PULSE_WINDOW_CHANGED, onWindowChange);
+    timer = setInterval(() => {
+      if (!board.isConnected) {
+        clearInterval(timer);
+        window.removeEventListener(PULSE_WINDOW_CHANGED, onWindowChange);
+        return;
+      }
+      if (!document.hidden) board.reload(false);
+    }, 30000);
+    return;
+  }
   const head = h("div", { class: "page-head" },
     h("div", null,
       h("div", { class: "eyebrow" }, t("mb.global_eyebrow")),
       h("h1", { class: "page-title" }, t("mb.global_title")),
       h("p", { class: "page-sub" }, t("mb.global_sub"))));
-  if (isSimpleMode(ctx.S?.session?.user)) {
-    const simplePage = renderSimpleHome(ctx, null, { scope: "all", banners: [head], renderLinesView: () => globalBoard(ctx) });
-    simplePage.classList.add("myboard-page");
-    host.appendChild(simplePage);
-    timer = setInterval(() => {
-      if (!simplePage.isConnected) { clearInterval(timer); return; }
-      if (!document.hidden) simplePage.reload?.(false);
-    }, 30000);
-    return;
-  }
   const page = h("div", { class: "page myboard-page", dataset: { pulseWindow: getCurveWindow() } });
   const syncMode = (mode) => {
-    page.classList.toggle("is-unified", mode === "unified");
+    const unified = mode === "unified";
+    page.classList.toggle("is-unified", unified);
+    page.classList.toggle("ov-page", unified);
   };
   const board = globalBoard(ctx, { onModeChange: syncMode });
   syncMode(board.dataset.viewMode);

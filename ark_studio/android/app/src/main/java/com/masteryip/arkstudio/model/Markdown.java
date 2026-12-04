@@ -430,7 +430,7 @@ public final class Markdown {
 
     private static final Pattern BARE_URL = Pattern.compile("https?://[^\\s<>()\\[\\]]+[^\\s<>()\\[\\].,;:!?'\"]");
     private static final Pattern BARE_UNIT_OR_MEDIA = Pattern.compile(
-            "(?<![A-Za-z0-9_/-])((?:T|TP|F|Q|N|I|D|M|E|R|RG|A|P|S|C|L|K|W)-\\d{2,8}(?:#[A-Za-z0-9_-]+)?|media:\\d{1,12}(?:@[0-9:.]+(?:-[0-9:.]+)?)?)(?![A-Za-z0-9_/-])");
+            "(?<![A-Za-z0-9_/-])((?:T|TP|F|Q|N|I|D|M|E|R|RG|A|P|S|C|L|K|W|X|O|H|B|G|J)-\\d{2,8}(?:#[A-Za-z0-9_-]+)?|media:\\d{1,12}(?:@[0-9:.]+(?:-[0-9:.]+)?)?)(?![A-Za-z0-9_/-])");
     private static final Pattern UNIT_HREF = Pattern.compile(
             "^(?:unit:)?(?:prj_[A-Za-z0-9]+/)?[A-Z]{1,6}-\\d{1,8}(?:#.*)?$");
     private static final Pattern UNIT_API_HREF = Pattern.compile(

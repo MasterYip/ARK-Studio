@@ -1,12 +1,14 @@
 // Desktop Simple Mode Feed ("首页" for current project, "总看板" for all projects):
-// Combines Zhihu-style Reading Feed (with inline "阅读全文/收起" + inline Comments +
-// full media preview strip), Hot List, and Xiaohongshu Multi-Column Waterfall,
+// Combines Zhihu-style Reading Feed (with inline "阅读全文/收起" + floating Comments/Attachments
+// modal + visual media strip), Hot List, and Xiaohongshu Multi-Column Waterfall,
 // with full NeedsYou interactive actions and Property Inspector Drawer via ctx.openUnit.
 import { h, clear, relativeTime, fmtDateTime, richText } from "../dom.js";
 import { t } from "../i18n.js";
 import { icon } from "../icons.js";
 import { api, apiFor, projectApi, authenticatedUrl } from "../api.js";
 import { toast } from "../components.js";
+import { displayName, userAvatar } from "../users.js";
+import { assigneeChip } from "../assignee.js";
 import { keepDraft, dropDraft } from "../drafts.js";
 import { attachImagePaste } from "../image-paste.js";
 import { openMediaLightbox } from "../image-viewer.js";
@@ -39,6 +41,7 @@ import {
   parseBoardFeed,
   parseProjectFallbackFeed,
   extractProjectOptions,
+  extractBranchOptions,
   extractMediaRefs,
   filterFeedItems,
   channelCounts,
@@ -72,6 +75,11 @@ function coverPaletteFor(key) {
 }
 
 function kindLabel(item) {
+  if (item.targetKind === "review_group") {
+    if (item.reviewKind === "approval") return t("review_req.group_approval");
+    if (item.reviewKind === "acceptance") return t("review_req.group_acceptance");
+    return t("review_req.group");
+  }
   if (item.kind === "comment") {
     if (item.replyKind === "mention") return t("simple_feed.kind.mention");
     if (item.replyKind === "agent_reply") return t("simple_feed.kind.agent_reply");
@@ -84,20 +92,33 @@ function channelLabel(ch) {
   return t(`simple_feed.tab.${ch}`);
 }
 
-export function renderSimpleHome(ctx, ov, { banners = [], scope = "project", renderLinesView = null } = {}) {
+function fileExtLabel(mediaRef) {
+  const candidates = [mediaRef?.raw_url, mediaRef?.url, mediaRef?.caption];
+  for (const raw of candidates) {
+    const clean = String(raw || "").split("?")[0].split("#")[0];
+    const m = clean.match(/\.([A-Za-z0-9]{2,6})$/);
+    if (m) return m[1].toUpperCase();
+  }
+  return "";
+}
+
+export function renderSimpleHome(ctx, ov, { banners = [], scope = "project", renderLinesView = null, externalBoard = false } = {}) {
   const S = ctx.S;
   const currentProjectId = S.project?.id || "";
   const isLocal = Boolean(S.session?.local);
   const projectScoped = scope === "project" && Boolean(currentProjectId);
 
   const page = h("div", {
-    class: "page home-page ov-page sf-page",
+    class: externalBoard ? "sf-page sf-embedded" : "page home-page ov-page sf-page",
     "data-simple-home": "1",
     "data-simple-scope": projectScoped ? "project" : "all",
   });
   for (const b of banners) if (b) page.appendChild(b);
 
   let selectedChannel = "all";
+  let selectedBranch = "";
+  let externalOnlyUnread = false;
+  let externalSelectedProjects = null; // null = all, string[] = filtered project IDs
   let layout = loadSimpleFeedLayout();
   if (!renderLinesView && layout === "lines") layout = "reading";
   let mountedLinesEl = null;
@@ -108,12 +129,30 @@ export function renderSimpleHome(ctx, ov, { banners = [], scope = "project", ren
   let loading = false;
   let lastBoardData = null;
 
-  // Zhihu-style inline expand & inline comments state (preserved across filter toggles).
+  // Zhihu-style inline expand state (preserved across filter toggles).
   const expandedKeys = new Set();
-  const commentsOpenKeys = new Set();
   const unitDetailCache = new Map(); // `${projectId}\n${unitUid}` -> unit object
   const crossNeedsCache = new Map(); // `${projectId}\n${uid}` -> needs_you record
   const crossHydratedProjects = new Set();
+  // Pin displayed order per channel until next view entry, channel switch, or explicit refresh
+  // so clicking a card (unread -> read) never teleports items while reading.
+  const pinnedOrderByChannel = new Map(); // channel -> Map<stableKey, rankIndex>
+  let hasLoadedBoard = false;
+  let lastRenderedSig = "";
+
+  const stabilizeChannelOrder = (channel, items) => {
+    if (!items.length) return items;
+    let order = pinnedOrderByChannel.get(channel);
+    if (!order) {
+      order = new Map(items.map((it, idx) => [it.stableKey, idx]));
+      pinnedOrderByChannel.set(channel, order);
+      return items;
+    }
+    for (const it of items) {
+      if (!order.has(it.stableKey)) order.set(it.stableKey, order.size);
+    }
+    return items.slice().sort((a, b) => (order.get(a.stableKey) ?? 0) - (order.get(b.stableKey) ?? 0));
+  };
 
   const targetCtxFor = (item) => {
     if (!item?.projectId || item.projectId === currentProjectId) return ctx;
@@ -176,6 +215,31 @@ export function renderSimpleHome(ctx, ov, { banners = [], scope = "project", ren
     projectOptions = projectScoped ? [] : extractProjectOptions(null, fallback);
   };
 
+  const applyLinesSearchFilter = () => {
+    if (!mountedLinesEl || !mountedLinesEl.isConnected) return;
+    const needle = String(searchQuery || "").trim().toLowerCase();
+    const rows = mountedLinesEl.querySelectorAll(".needs-row, .needs-card, .hc-row, .mb-card, .needs-entry");
+    for (const row of rows) {
+      if (!needle) {
+        row.hidden = false;
+        continue;
+      }
+      const text = `${row.dataset?.unitRef || ""} ${row.textContent || ""}`.toLowerCase();
+      row.hidden = !text.includes(needle);
+    }
+    const groups = [...mountedLinesEl.querySelectorAll(".line-tree-node, .needs-group, .hc-group")].reverse();
+    for (const group of groups) {
+      if (!needle) {
+        group.hidden = false;
+        continue;
+      }
+      const groupRows = group.querySelectorAll(".needs-row, .needs-card, .hc-row, .mb-card, .needs-entry");
+      if (!groupRows.length) continue;
+      const anyVisible = [...groupRows].some((r) => !r.hidden);
+      group.hidden = !anyVisible;
+    }
+  };
+
   // Persistent top search & quick-action bar so live typing never loses focus
   const searchPlaceholder = projectScoped
     ? t("simple_feed.search_placeholder_project")
@@ -189,6 +253,10 @@ export function renderSimpleHome(ctx, ov, { banners = [], scope = "project", ren
     oninput: (e) => {
       searchQuery = e.target.value;
       clearBtn.hidden = !searchQuery;
+      if (layout === "lines" && renderLinesView) {
+        applyLinesSearchFilter();
+        return;
+      }
       renderChannels();
       renderBody();
     },
@@ -203,23 +271,17 @@ export function renderSimpleHome(ctx, ov, { banners = [], scope = "project", ren
       searchInput.value = "";
       clearBtn.hidden = true;
       searchInput.focus();
+      if (layout === "lines" && renderLinesView) {
+        applyLinesSearchFilter();
+        return;
+      }
       renderChannels();
       renderBody();
     },
   }, icon("x", "xs"));
 
   const statusPill = h("span", { class: "sf-status-pill" });
-  const refreshBtn = h("button", {
-    class: "ghost-btn sm",
-    type: "button",
-    title: t("action.refresh"),
-    onclick: () => {
-      unitDetailCache.clear();
-      mountedLinesEl = null;
-      if (layout === "lines" && projectScoped) refreshNeeds(ctx);
-      loadFeed(true);
-    },
-  }, icon("refresh", "sm"), t("action.refresh"));
+  const layoutToggle = h("div", { class: "sf-layout-toggle", role: "group", "aria-label": t("simple_feed.layout_aria") });
 
   const searchBox = h("div", { class: "sf-search-box" },
     icon("search", "sm"),
@@ -233,15 +295,15 @@ export function renderSimpleHome(ctx, ov, { banners = [], scope = "project", ren
       h("button", {
         class: "primary-btn sm",
         type: "button",
-        onclick: () => (ctx.openSessionSidebar ? ctx.openSessionSidebar() : ctx.navigateWorkspace?.("execute", "sessions")),
+        onclick: () => (ctx.openAssistantSidebar ? ctx.openAssistantSidebar() : ctx.navigate?.("chat")),
       }, icon("sparkles", "sm"), t("ui_mode.simple.ask_assistant")),
-      refreshBtn));
+      layoutToggle));
 
   const projectBar = h("div", { class: "sf-projects", "data-sf-projects": "1" });
   const channelBar = h("div", { class: "sf-channels-bar" });
   const channelTabs = h("div", { class: "sf-channels", role: "tablist" });
-  const layoutToggle = h("div", { class: "sf-layout-toggle", role: "group", "aria-label": t("simple_feed.layout_aria") });
-  channelBar.append(channelTabs, layoutToggle);
+  const channelTools = h("div", { class: "sf-channel-tools" });
+  channelBar.append(channelTabs, channelTools);
 
   const feedHost = h("div", { class: "sf-body", "data-sf-body": "1" });
 
@@ -264,7 +326,7 @@ export function renderSimpleHome(ctx, ov, { banners = [], scope = "project", ren
       raw_url: m.raw_url || m.url,
       caption: m.caption || item.title || item.uid || "",
     }));
-    const srcOf = (m) => authenticatedUrl(m.raw_url || m.url || "");
+    const srcOf = (m) => authenticatedUrl(m.raw_url || m.url || "", { project: item.projectId || "" });
     openMediaLightbox({
       items: lbItems,
       index,
@@ -442,7 +504,7 @@ export function renderSimpleHome(ctx, ov, { banners = [], scope = "project", ren
   };
 
   /** Builds the full NeedsYou-equivalent action buttons for any FeedItem. */
-  const buildCardActions = (item, cardEl, { compact = false, onToggleComments = null, commentsOpen = false } = {}) => {
+  const buildCardActions = (item, cardEl, { compact = false, onOpenModal = null } = {}) => {
     const pCtx = targetCtxFor(item);
     const stop = (fn) => (e) => { e.stopPropagation(); fn(e); };
     const sizeCls = compact ? "xs" : "sm";
@@ -462,17 +524,28 @@ export function renderSimpleHome(ctx, ov, { banners = [], scope = "project", ren
     const commentBtnForUnit = (raw) => {
       const cnt = Number(item.commentCount) || 0;
       const lbl = cnt > 0 ? t("simple_feed.comments_n", { n: cnt }) : t("needs.comment");
-      if (onToggleComments) {
-        return mkBtn(lbl, onToggleComments, { active: commentsOpen, iconName: "message", action: "toggle-comments" });
+      if (onOpenModal) {
+        return mkBtn(lbl, () => onOpenModal("comments"), { iconName: "message", action: "open-comments" });
       }
       return mkBtn(lbl, () => commentUnit(pCtx, raw), { iconName: "message", action: "comment" });
     };
 
+    const attachBtnForUnit = () => {
+      const mediaCnt = (item.media || []).length;
+      if (!onOpenModal || mediaCnt <= 0) return null;
+      return mkBtn(t("simple_feed.attachments_n", { n: mediaCnt }), () => onOpenModal("attachments"), {
+        iconName: "file",
+        action: "open-attachments",
+      });
+    };
+
     if (item.targetKind === "review_group" && item.rawItem) {
+      const cnt = Number(item.commentCount) || 0;
+      const commentLbl = cnt > 0 ? t("simple_feed.comments_n", { n: cnt }) : t("needs.comment");
       return [
         mkBtn(t(reviewAcceptLabelKey(item.rawItem)), () => reviewGroupDialog(pCtx, item.rawItem, true), { primary: true, iconName: "check", action: "accept" }),
         mkBtn(t("needs.send_back"), () => reviewGroupDialog(pCtx, item.rawItem, false), { iconName: "arrowLeft", action: "send-back" }),
-        compact ? null : mkBtn(t("needs.comment"), () => reviewGroupComment(pCtx, item.rawItem), { iconName: "message", action: "comment" }),
+        compact ? null : mkBtn(commentLbl, () => reviewGroupComment(pCtx, item.rawItem), { iconName: "message", action: "comment" }),
       ].filter(Boolean);
     }
 
@@ -480,7 +553,7 @@ export function renderSimpleHome(ctx, ov, { banners = [], scope = "project", ren
       return [
         mkBtn(t("needs.replies.reply"), () => toggleInlineReply(cardEl, item), { primary: true, iconName: "message", action: "reply" }),
         item.replyKey ? mkBtn(t("needs.replies.mark_read"), () => markReplyRead(item), { iconName: "check", action: "mark-read" }) : null,
-        compact ? null : mkBtn(t(item.replyKind === "agent_reply" ? "conv.open" : "needs.open"), () => openItem(item), { action: "open" }),
+        !compact && item.replyKind === "agent_reply" ? mkBtn(t("conv.open"), () => openItem(item), { action: "open" }) : null,
       ].filter(Boolean);
     }
 
@@ -489,7 +562,7 @@ export function renderSimpleHome(ctx, ov, { banners = [], scope = "project", ren
       return [
         mkBtn(t("needs.decide"), () => decideUnit(pCtx, raw), { primary: true, iconName: "check", action: "decide" }),
         compact ? null : commentBtnForUnit(raw),
-        compact ? null : mkBtn(t("needs.open"), () => openItem(item), { action: "open" }),
+        compact ? null : attachBtnForUnit(),
       ].filter(Boolean);
     }
 
@@ -499,16 +572,16 @@ export function renderSimpleHome(ctx, ov, { banners = [], scope = "project", ren
         mkBtn(t(reviewAcceptLabelKey(raw)), () => acceptUnit(pCtx, raw, { onDone: onMutated }), { primary: true, iconName: "check", action: "accept" }),
         mkBtn(t("needs.send_back"), () => sendBackUnit(pCtx, raw, { onDone: onMutated }), { iconName: "arrowLeft", action: "send-back" }),
         compact ? null : commentBtnForUnit(raw),
-        compact ? null : mkBtn(t("needs.open"), () => openItem(item), { action: "open" }),
+        compact ? null : attachBtnForUnit(),
       ].filter(Boolean);
     }
 
     if (item.kind === "assigned" && item.unitUid) {
       const raw = rawUnitFor(item);
       return [
-        mkBtn(t("needs.open"), () => openItem(item), { primary: true, action: "open" }),
         compact ? null : commentBtnForUnit(raw),
-        mkBtn(t("needs.assigned.clear"), () => clearAssignedItem(item), { iconName: "check", action: "clear-assigned" }),
+        compact ? null : attachBtnForUnit(),
+        mkBtn(t("needs.assigned.clear"), () => clearAssignedItem(item), { primary: true, iconName: "check", action: "clear-assigned" }),
       ].filter(Boolean);
     }
 
@@ -516,7 +589,7 @@ export function renderSimpleHome(ctx, ov, { banners = [], scope = "project", ren
       return [mkBtn(t("conv.open"), () => openItem(item), { primary: true, iconName: "external", action: "open-session" })];
     }
 
-    return [mkBtn(t("needs.open"), () => openItem(item), { action: "open" })];
+    return [];
   };
 
   // ------------------------------------------------------------------ Render
@@ -533,7 +606,7 @@ export function renderSimpleHome(ctx, ov, { banners = [], scope = "project", ren
 
   const renderProjects = () => {
     clear(projectBar);
-    if (layout === "lines" || projectScoped || projectOptions.length <= 1) {
+    if (externalBoard || layout === "lines" || projectScoped || projectOptions.length <= 1) {
       projectBar.hidden = true;
       return;
     }
@@ -572,12 +645,13 @@ export function renderSimpleHome(ctx, ov, { banners = [], scope = "project", ren
 
   const renderChannels = () => {
     const inLines = layout === "lines" && Boolean(renderLinesView);
-    searchBox.hidden = inLines;
-    channelTabs.hidden = inLines;
-    channelBar.classList.toggle("is-lines", inLines);
+    channelBar.hidden = inLines;
     clear(channelTabs);
+    clear(channelTools);
     if (!inLines) {
-      const counts = channelCounts(allItems, { projectIds: selectedProjects, query: searchQuery });
+      const branches = extractBranchOptions(allItems, { projectIds: selectedProjects });
+      if (selectedBranch && !branches.some((b) => b.name === selectedBranch)) selectedBranch = "";
+      const counts = channelCounts(allItems, { projectIds: selectedProjects, branch: selectedBranch, query: searchQuery });
       for (const ch of SIMPLE_FEED_CHANNELS) {
         const active = selectedChannel === ch;
         const n = counts[ch] || 0;
@@ -591,12 +665,28 @@ export function renderSimpleHome(ctx, ov, { banners = [], scope = "project", ren
           onclick: () => {
             if (selectedChannel === ch) return;
             selectedChannel = ch;
+            pinnedOrderByChannel.delete(ch);
             renderChannels();
             renderBody();
           },
         },
         channelLabel(ch),
         showCount ? h("span", { class: "sf-ch-cnt" }, String(n)) : null));
+      }
+      if (branches.length) {
+        const branchSel = h("select", {
+          class: `sf-branch-filter ${selectedBranch ? "is-active" : ""}`.trim(),
+          "aria-label": t("needs.filter.branch"),
+          title: t("needs.filter.branch"),
+          onchange: (e) => {
+            selectedBranch = e.target.value;
+            renderChannels();
+            renderBody();
+          },
+        },
+        h("option", { value: "", selected: !selectedBranch ? true : undefined }, `${t("needs.filter.branch")} · ${t("filters.all")}`),
+        ...branches.map((b) => h("option", { value: b.name, selected: selectedBranch === b.name ? true : undefined }, `${b.name} (${b.count})`)));
+        channelTools.appendChild(branchSel);
       }
     }
 
@@ -624,9 +714,10 @@ export function renderSimpleHome(ctx, ov, { banners = [], scope = "project", ren
 
   /** Clickable visual thumbnail (image/video) opening the full Media Lightbox across all visuals. */
   const renderMediaThumb = (item, visualMedia, mediaRef, index, extraCount = 0, cls = "sf-thumb") => {
-    const rawSrc = authenticatedUrl(mediaRef.raw_url || mediaRef.url || "");
-    const fallbackThumb = authenticatedUrl(mediaRef.thumb_url || "");
-    const posterSrc = authenticatedUrl(mediaRef.poster_url || "");
+    const authOpts = item.projectId ? { project: item.projectId } : {};
+    const rawSrc = authenticatedUrl(mediaRef.raw_url || mediaRef.url || "", authOpts);
+    const fallbackThumb = authenticatedUrl(mediaRef.thumb_url || "", authOpts);
+    const posterSrc = authenticatedUrl(mediaRef.poster_url || "", authOpts);
     let inner;
     if (mediaRef.isVideo) {
       const visual = posterSrc
@@ -658,7 +749,7 @@ export function renderSimpleHome(ctx, ov, { banners = [], scope = "project", ren
     },
     inner,
     mediaRef.isNew ? h("span", { class: "needs-new-badge" }, t("review_req.new_badge")) : null,
-    cap && cls === "sf-strip-item" ? h("span", { class: "sf-strip-cap" }, cap) : null,
+    cap && (cls === "sf-strip-item" || cls === "sf-ca-media-tile") ? h("span", { class: "sf-strip-cap" }, cap) : null,
     extraCount > 0 ? h("span", { class: "sf-thumb-more" }, `+${extraCount}`) : null);
     if (!mediaRef.isVideo) {
       attachImageContextMenu(btn, () => ({ src: rawSrc, kind: "image", caption: cap }));
@@ -666,38 +757,366 @@ export function renderSimpleHome(ctx, ov, { banners = [], scope = "project", ren
     return btn;
   };
 
-  /** Renders ALL media of a card: horizontal scrollable visual strip + audio/file attachment chips. */
-  const renderAllMediaStrip = (item, mediaList) => {
+  /** Renders ONLY visual previews (images & videos) as a clean horizontal scrollable strip. */
+  const renderVisualMediaStrip = (item, mediaList) => {
     const visuals = (mediaList || []).filter((m) => m.isImage || m.isVideo);
-    const others = (mediaList || []).filter((m) => !m.isImage && !m.isVideo);
-    if (!visuals.length && !others.length) return null;
+    if (!visuals.length) return null;
+    const strip = h("div", { class: "sf-media-strip", "data-sf-media-strip": "1" },
+      ...visuals.map((m, idx) => renderMediaThumb(item, visuals, m, idx, 0, "sf-strip-item")));
+    strip.addEventListener("wheel", (event) => stripWheel(strip, event), { passive: false });
+    return h("div", { class: "sf-media-block", onclick: (e) => e.stopPropagation() }, strip);
+  };
 
-    const wrap = h("div", { class: "sf-media-block", onclick: (e) => e.stopPropagation() });
-    if (visuals.length) {
-      const strip = h("div", { class: "sf-media-strip", "data-sf-media-strip": "1" },
-        ...visuals.map((m, idx) => renderMediaThumb(item, visuals, m, idx, 0, "sf-strip-item")));
-      strip.addEventListener("wheel", (event) => stripWheel(strip, event), { passive: false });
-      wrap.appendChild(strip);
-    }
-    if (others.length) {
-      wrap.appendChild(h("div", { class: "sf-file-strip" }, ...others.map((m) => {
-        const href = authenticatedUrl(m.raw_url || m.url || "");
-        const name = m.caption || String(m.url || "").split("/").pop() || t("inspector.media");
-        if (m.isAudio) {
-          return h("div", { class: "sf-audio-chip", title: name },
-            h("span", { class: "sf-audio-name" }, icon("play", "xs"), name),
-            h("audio", { src: href, controls: true, preload: "none" }));
+  const updateCardCommentButton = (item, cnt) => {
+    if (!feedHost.isConnected || !item?.uid) return;
+    const cards = feedHost.querySelectorAll(`[data-sf-uid="${CSS.escape(item.uid)}"]`);
+    const nextLabel = cnt > 0 ? t("simple_feed.comments_n", { n: cnt }) : t("needs.comment");
+      for (const cardEl of cards) {
+        const btn = cardEl.querySelector('[data-sf-action="open-comments"]');
+        if (btn) {
+          const ico = btn.querySelector("svg");
+          clear(btn);
+          if (ico) btn.appendChild(ico);
+          const isWf = cardEl.classList.contains("sf-wf-card");
+          const txt = isWf ? (cnt > 0 ? String(cnt) : "") : nextLabel;
+          if (txt) btn.appendChild(document.createTextNode(txt));
+          btn.title = nextLabel;
         }
-        return h("a", {
-          class: "sf-file-attach-chip",
-          href,
-          target: "_blank",
-          rel: "noopener",
-          title: name,
-        }, icon("file", "xs"), h("span", null, name));
-      })));
+      }
+  };
+
+  /** Compact quick-comment composer embedded in the sticky footer of expanded Reading Cards. */
+  const buildQuickCommentBox = (item) => {
+    const pCtx = targetCtxFor(item);
+    const input = h("input", {
+      type: "text",
+      class: "sf-quick-comment-input",
+      placeholder: t("simple_feed.quick_comment_placeholder"),
+      "aria-label": t("simple_feed.quick_comment_placeholder"),
+    });
+    keepDraft(input, `sf:quick:${item.unitUid}`, item.projectId || currentProjectId);
+    attachImagePaste(input, { unit: item.unitUid, project: item.projectId || currentProjectId });
+    const sendBtn = h("button", {
+      type: "button",
+      class: "sf-quick-comment-send",
+      title: t("simple_feed.quick_comment_send"),
+      "aria-label": t("simple_feed.quick_comment_send"),
+      disabled: !input.value.trim(),
+    }, icon("send", "xs"));
+    const syncBtn = () => { sendBtn.disabled = !input.value.trim(); };
+    input.addEventListener("input", syncBtn);
+    let sending = false;
+    const submit = async () => {
+      const text = input.value.trim();
+      if (!text || sending) { input.focus(); return; }
+      sending = true;
+      sendBtn.disabled = true;
+      try {
+        const data = await apiFor(pCtx).addComment(item.unitUid, { body: text, kind: "comment" });
+        const fresh = Array.isArray(data?.comments) ? data.comments : null;
+        dropDraft(input);
+        input.value = "";
+        const cachedKey = `${item.projectId || currentProjectId}\n${item.unitUid}`;
+        const cached = unitDetailCache.get(cachedKey);
+        if (cached && fresh) cached.comments = fresh;
+        const nextCnt = fresh ? fresh.length : (Number(item.commentCount) || 0) + 1;
+        item.commentCount = nextCnt;
+        updateCardCommentButton(item, nextCnt);
+        toast(t("comments.added"), "ok");
+      } catch (err) {
+        toast(err?.message || t("simple_feed.error"), "err");
+      } finally {
+        sending = false;
+        syncBtn();
+      }
+    };
+    sendBtn.addEventListener("click", (e) => { e.stopPropagation(); submit(); });
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+        e.preventDefault();
+        e.stopPropagation();
+        submit();
+      } else if (e.key === "Escape") {
+        e.stopPropagation();
+        input.blur();
+      }
+    });
+    return h("div", {
+      class: "sf-quick-comment",
+      "data-sf-quick-comment": "1",
+      onclick: (e) => e.stopPropagation(),
+    }, input, sendBtn);
+  };
+
+  /** Zhihu-style centered floating modal with dual tabs: Comments & Attachments. */
+  const openCommentsAttachmentsModal = (item, { initialTab = "comments" } = {}) => {
+    if (!item?.unitUid) return;
+    document.querySelector(".sf-ca-backdrop")?.__sfCaClose?.();
+    const pCtx = targetCtxFor(item);
+    const cachedKey = `${item.projectId || currentProjectId}\n${item.unitUid}`;
+    let loadedUnit = unitDetailCache.get(cachedKey) || null;
+    let activeTab = initialTab === "attachments" ? "attachments" : "comments";
+    let closed = false;
+    let loadErr = "";
+    const previousFocus = document.activeElement;
+
+    const getMediaList = () => {
+      if (loadedUnit) {
+        const extracted = extractMediaRefs(loadedUnit, loadedUnit.body || "", loadedUnit.review_note || "", {
+          projectId: item.projectId,
+          currentProjectId,
+        });
+        if (extracted.length) return extracted;
+      }
+      return Array.isArray(item.media) ? item.media : [];
+    };
+
+    const getCommentCount = () => (Array.isArray(loadedUnit?.comments)
+      ? loadedUnit.comments.length
+      : (Number(item.commentCount) || 0));
+
+    const commentsCntEl = h("span", { class: "sf-ca-tab-cnt" }, String(getCommentCount()));
+    const attachCntEl = h("span", { class: "sf-ca-tab-cnt" }, String(getMediaList().length));
+    const tabCommentsBtn = h("button", {
+      type: "button",
+      role: "tab",
+      class: "sf-ca-tab",
+      dataset: { sfCaTab: "comments" },
+      onclick: () => switchTab("comments"),
+    }, t("simple_feed.modal.tab_comments"), commentsCntEl);
+    const tabAttachmentsBtn = h("button", {
+      type: "button",
+      role: "tab",
+      class: "sf-ca-tab",
+      dataset: { sfCaTab: "attachments" },
+      onclick: () => switchTab("attachments"),
+    }, t("simple_feed.modal.tab_attachments"), attachCntEl);
+
+    const bodyEl = h("div", { class: "sf-ca-body" });
+
+    const syncCardCommentLabel = (cnt) => {
+      updateCardCommentButton(item, cnt);
+    };
+
+    const syncCounts = () => {
+      commentsCntEl.textContent = String(getCommentCount());
+      attachCntEl.textContent = String(getMediaList().length);
+    };
+
+    const syncTabState = () => {
+      const inComments = activeTab === "comments";
+      tabCommentsBtn.classList.toggle("is-active", inComments);
+      tabCommentsBtn.setAttribute("aria-selected", inComments ? "true" : "false");
+      tabAttachmentsBtn.classList.toggle("is-active", !inComments);
+      tabAttachmentsBtn.setAttribute("aria-selected", !inComments ? "true" : "false");
+    };
+
+    const renderAttachmentsPane = () => {
+      bodyEl.classList.remove("is-comments");
+      clear(bodyEl);
+      const media = getMediaList();
+      if (!loadedUnit && !loadErr && !media.length) {
+        bodyEl.appendChild(h("div", { class: "sf-ca-loading muted" }, icon("refresh", "sm"), t("action.loading")));
+        return;
+      }
+      const visuals = media.filter((m) => m.isImage || m.isVideo);
+      const others = media.filter((m) => !m.isImage && !m.isVideo);
+      const pane = h("div", { class: "sf-ca-attach-pane" });
+
+      if (!visuals.length && !others.length) {
+        pane.appendChild(h("div", { class: "sf-ca-empty muted" },
+          icon("file", "md"),
+          h("span", null, t("simple_feed.modal.attachments_empty"))));
+        bodyEl.appendChild(pane);
+        return;
+      }
+
+      if (visuals.length) {
+        pane.appendChild(h("div", { class: "sf-ca-section" },
+          h("div", { class: "sf-ca-section-head" },
+            h("span", null, t("simple_feed.modal.attachments_visuals")),
+            h("span", { class: "sf-ca-section-cnt" }, String(visuals.length))),
+          h("div", { class: "sf-ca-media-grid" },
+            ...visuals.map((m, idx) => renderMediaThumb(item, visuals, m, idx, 0, "sf-ca-media-tile")))));
+      }
+
+      if (others.length) {
+        pane.appendChild(h("div", { class: "sf-ca-section" },
+          h("div", { class: "sf-ca-section-head" },
+            h("span", null, t("simple_feed.modal.attachments_files")),
+            h("span", { class: "sf-ca-section-cnt" }, String(others.length))),
+          h("div", { class: "sf-ca-file-list" },
+            ...others.map((m) => {
+              const href = authenticatedUrl(m.raw_url || m.url || "", item.projectId ? { project: item.projectId } : {});
+              const fallbackName = String(m.url || m.raw_url || "").split("?")[0].split("/").pop() || t("inspector.media");
+              const name = m.caption || fallbackName;
+              const ext = fileExtLabel(m);
+              if (m.isAudio) {
+                return h("div", { class: "sf-ca-file-row is-audio" },
+                  h("div", { class: "sf-ca-file-main" },
+                    h("span", { class: "sf-ca-file-icon" }, icon("play", "sm")),
+                    h("div", { class: "sf-ca-file-info" },
+                      h("span", { class: "sf-ca-file-name", title: name }, name),
+                      ext ? h("span", { class: "sf-ca-file-ext" }, ext) : null),
+                    h("a", {
+                      class: "ghost-btn xs sf-ca-file-dl",
+                      href,
+                      target: "_blank",
+                      rel: "noopener",
+                      download: "",
+                      title: t("action.download"),
+                    }, icon("download", "xs"), t("action.download"))),
+                  h("audio", { class: "sf-ca-audio", src: href, controls: true, preload: "none" }));
+              }
+              return h("div", { class: "sf-ca-file-row" },
+                h("div", { class: "sf-ca-file-main" },
+                  h("span", { class: "sf-ca-file-icon" }, icon("file", "sm")),
+                  h("div", { class: "sf-ca-file-info" },
+                    h("span", { class: "sf-ca-file-name", title: name }, name),
+                    ext ? h("span", { class: "sf-ca-file-ext" }, ext) : null),
+                  h("a", {
+                    class: "ghost-btn xs sf-ca-file-dl",
+                    href,
+                    target: "_blank",
+                    rel: "noopener",
+                    download: "",
+                    title: t("action.download"),
+                  }, icon("download", "xs"), t("action.download"))));
+            }))));
+      }
+
+      bodyEl.appendChild(pane);
+    };
+
+    const renderCommentsPane = () => {
+      bodyEl.classList.add("is-comments");
+      clear(bodyEl);
+      if (!loadedUnit && !loadErr) {
+        bodyEl.appendChild(h("div", { class: "sf-ca-loading muted" }, icon("refresh", "sm"), t("action.loading")));
+        return;
+      }
+      if (!loadedUnit) {
+        bodyEl.appendChild(h("div", { class: "sf-ca-empty muted" }, loadErr || t("comments.empty")));
+        return;
+      }
+      bodyEl.appendChild(commentsSection(loadedUnit, {
+        heading: "h4",
+        hideHeading: true,
+        foldThreads: false,
+        className: "sf-ca-comments-sec",
+        ctx: pCtx,
+        onChange: (fresh) => {
+          loadedUnit.comments = fresh;
+          item.commentCount = fresh.length;
+          syncCounts();
+          syncCardCommentLabel(fresh.length);
+        },
+      }));
+    };
+
+    const renderModalBody = () => {
+      syncTabState();
+      syncCounts();
+      if (activeTab === "attachments") renderAttachmentsPane();
+      else renderCommentsPane();
+    };
+
+    const switchTab = (nextTab) => {
+      if (activeTab === nextTab) return;
+      activeTab = nextTab;
+      renderModalBody();
+    };
+
+    const close = () => {
+      if (closed) return;
+      closed = true;
+      backdrop.remove();
+      document.removeEventListener("keydown", onKey);
+      previousFocus?.focus?.({ preventScroll: true });
+    };
+
+    const onKey = (ev) => {
+      if (ev.key !== "Escape") return;
+      if (document.querySelector(".iv-overlay, .modal-backdrop, .mention-pop")) return;
+      ev.preventDefault();
+      close();
+    };
+
+    const closeBtn = h("button", {
+      type: "button",
+      class: "icon-btn sf-ca-close",
+      title: t("action.close"),
+      "aria-label": t("action.close"),
+      onclick: close,
+    }, icon("x", "sm"));
+
+    const modal = h("div", {
+      class: "sf-ca-modal",
+      role: "dialog",
+      "aria-modal": "true",
+      "aria-label": item.title || item.uid || t("simple_feed.modal.tab_comments"),
+      onclick: (ev) => ev.stopPropagation(),
+    },
+    h("div", { class: "sf-ca-head" },
+      h("div", { class: "sf-ca-tabs", role: "tablist" }, tabCommentsBtn, tabAttachmentsBtn),
+      h("div", { class: "sf-ca-head-right" },
+        item.unitUid ? h("code", { class: "sf-uid sf-ca-uid", title: item.title || item.unitUid }, item.unitUid) : null,
+        closeBtn)),
+    item.title ? h("div", { class: "sf-ca-subhead", title: item.title }, item.title) : null,
+    bodyEl);
+
+    const backdrop = h("div", {
+      class: "sf-ca-backdrop",
+      "data-sf-ca-modal": "1",
+      onclick: (ev) => { if (ev.target === backdrop) close(); },
+    }, modal);
+    backdrop.__sfCaClose = close;
+
+    (document.getElementById("overlay-root") || document.body).appendChild(backdrop);
+    document.addEventListener("keydown", onKey);
+    renderModalBody();
+
+    if (!loadedUnit) {
+      fetchFullUnit(item).then((unit) => {
+        if (closed) return;
+        loadedUnit = unit;
+        if (!unit) loadErr = t("comments.empty");
+        renderModalBody();
+      }).catch((err) => {
+        if (closed) return;
+        loadErr = err?.message || t("simple_feed.error");
+        renderModalBody();
+      });
     }
-    return wrap;
+  };
+
+  const renderSubmitterEl = (item) => {
+    const rawLabel = String(item.authorLabel || "").trim();
+    const user = String(item.authorUser || "").trim();
+    if (!rawLabel && !user) return null;
+    const isAgent = Boolean(item.authorIsAgent);
+    const shownName = rawLabel
+      ? (rawLabel.startsWith("agent:") && user ? displayName(user) : (rawLabel === user ? displayName(user) : rawLabel))
+      : displayName(user);
+    const avatarEl = user
+      ? userAvatar(user, { size: "xs", cls: "sf-submitter-avatar", title: false })
+      : h("span", { class: "sf-submitter-avatar sf-submitter-agent-ico", "aria-hidden": "true" }, icon(isAgent ? "cpu" : "user", "xs"));
+    return h("span", { class: `sf-submitter${isAgent ? " is-agent" : ""}`, title: rawLabel || shownName },
+      avatarEl,
+      h("span", { class: "sf-submitter-name" }, shownName));
+  };
+
+  const renderAssigneeEl = (item) => {
+    const name = item.assignee || item.rawItem?.assignee_effective || item.rawItem?.assignee || "";
+    if (!name) return null;
+    const chip = assigneeChip({
+      assignee: item.rawItem?.assignee || name,
+      assignee_effective: name,
+      assignee_from: item.assigneeFrom || item.rawItem?.assignee_from || null,
+    });
+    if (!chip) return null;
+    chip.classList.add("sf-assignee-avatar");
+    return chip;
   };
 
   const importanceBadge = (item) => {
@@ -738,18 +1157,32 @@ export function renderSimpleHome(ctx, ov, { banners = [], scope = "project", ren
         h("div", { class: "sf-card-foot" },
           h("div", { class: "sf-card-meta" },
             h("span", { class: "sf-heat" }, t("simple_feed.heat_value", { n: heat })),
-            item.commentCount > 0 ? h("span", { class: "muted" }, t("simple_feed.comments_n", { n: item.commentCount })) : null,
+            item.unitUid && item.commentCount > 0 ? h("button", {
+              type: "button",
+              class: "ghost-btn xs sf-meta-link-btn",
+              dataset: { sfAction: "open-comments" },
+              onclick: (e) => { e.stopPropagation(); openCommentsAttachmentsModal(item, { initialTab: "comments" }); },
+            }, icon("message", "xs"), t("simple_feed.comments_n", { n: item.commentCount })) : (
+              item.commentCount > 0 ? h("span", { class: "muted" }, t("simple_feed.comments_n", { n: item.commentCount })) : null
+            ),
+            item.unitUid && (item.media || []).length > 0 ? h("button", {
+              type: "button",
+              class: "ghost-btn xs sf-meta-link-btn",
+              dataset: { sfAction: "open-attachments" },
+              onclick: (e) => { e.stopPropagation(); openCommentsAttachmentsModal(item, { initialTab: "attachments" }); },
+            }, icon("file", "xs"), t("simple_feed.attachments_n", { n: item.media.length })) : null,
             item.updatedAt ? h("span", { class: "muted", title: fmtDateTime(item.updatedAt) }, relativeTime(item.updatedAt)) : null),
           actionsRow)),
       cover ? renderMediaThumb(item, visuals, cover, 0, Math.max(0, visuals.length - 1), "sf-hot-thumb") : null);
     return card;
   };
 
-  /** Zhihu-style Reading Card: folded excerpt + "阅读全文 ⌄ / 收起 ⌃", ALL media previews, inline comments. */
+  /** Zhihu-style Reading Card: folded excerpt + "阅读全文 ⌄ / 收起 ⌃", visual preview strip, floating Comments/Attachments modal, and full Review Group member cards. */
   const renderReadingCard = (item) => {
-    const canExpand = Boolean(item.unitUid);
+    const isGroup = item.targetKind === "review_group";
+    const groupMembers = isGroup ? (Array.isArray(item.members) ? item.members : (Array.isArray(item.rawItem?.members) ? item.rawItem.members : [])) : [];
+    const canExpand = Boolean(item.unitUid) || (isGroup && (groupMembers.length > 4 || Boolean(item.summary && item.summary.length > 160)));
     const expanded = canExpand && expandedKeys.has(item.stableKey);
-    const commentsOpen = canExpand && commentsOpenKeys.has(item.stableKey);
     const pCtx = targetCtxFor(item);
 
     const card = h("article", {
@@ -757,12 +1190,11 @@ export function renderSimpleHome(ctx, ov, { banners = [], scope = "project", ren
       tabindex: 0,
       "data-sf-uid": item.uid,
       "data-unit-ref": item.unitUid || "",
-      onclick: (e) => { if (!e.target.closest("button, a, textarea, input, audio, video, .sf-inline-comments, .sf-full-body")) openItem(item); },
+      onclick: (e) => { if (!e.target.closest("button, a, textarea, input, audio, video, .sf-full-body")) openItem(item); },
       onkeydown: (e) => { if ((e.key === "Enter" || e.key === " ") && e.target === card) { e.preventDefault(); openItem(item); } },
     });
 
     const bodySlot = h("div", { class: "sf-card-content-slot" });
-    const commentsSlot = h("div", { class: "sf-inline-comments", hidden: !commentsOpen, onclick: (e) => e.stopPropagation() });
 
     const renderFullMarkdown = (unit) => {
       const content = richText(unit?.body || item.bodyText || "", {
@@ -787,105 +1219,160 @@ export function renderSimpleHome(ctx, ov, { banners = [], scope = "project", ren
       return content;
     };
 
-    const mountExpanded = async () => {
+    const paintExpandedUnit = (unit) => {
       clear(bodySlot);
+      const fullMedia = unit ? extractMediaRefs(unit, unit.body || "", unit.review_note || "", {
+        projectId: item.projectId, currentProjectId,
+      }) : (item.media || []);
+      const mergedMedia = fullMedia.length ? fullMedia : (item.media || []);
+      const mediaEl = renderVisualMediaStrip(item, mergedMedia);
+      if (mediaEl) bodySlot.appendChild(mediaEl);
+      bodySlot.appendChild(h("div", { class: "sf-full-body read-body" }, renderFullMarkdown(unit)));
+    };
+
+    const mountExpanded = () => {
       const cachedKey = `${item.projectId || currentProjectId}\n${item.unitUid}`;
       const cached = unitDetailCache.get(cachedKey);
-      if (!cached) {
-        bodySlot.appendChild(h("div", { class: "sf-inline-loading muted" }, icon("refresh", "sm"), t("action.loading")));
+      if (cached) {
+        // Render synchronously before card insertion so expanded content never blanks out or collapses height.
+        paintExpandedUnit(cached);
+        return;
       }
-      try {
-        const unit = cached || await fetchFullUnit(item);
+      clear(bodySlot);
+      bodySlot.appendChild(h("div", { class: "sf-inline-loading muted" }, icon("refresh", "sm"), t("action.loading")));
+      fetchFullUnit(item).then((unit) => {
         if (!card.isConnected || !expandedKeys.has(item.stableKey)) return;
-        clear(bodySlot);
-        const fullMedia = unit ? extractMediaRefs(unit, unit.body || "", unit.review_note || "", {
-          projectId: item.projectId, currentProjectId,
-        }) : (item.media || []);
-        const mergedMedia = fullMedia.length ? fullMedia : (item.media || []);
-        const mediaEl = renderAllMediaStrip(item, mergedMedia);
-        if (mediaEl) bodySlot.appendChild(mediaEl);
-        bodySlot.appendChild(h("div", { class: "sf-full-body read-body" }, renderFullMarkdown(unit)));
-      } catch (err) {
+        paintExpandedUnit(unit);
+      }).catch((err) => {
         if (!card.isConnected) return;
         clear(bodySlot);
         bodySlot.appendChild(h("p", { class: "sf-card-excerpt" }, item.bodyText || item.excerpt || err.message));
-      }
-    };
-
-    const mountInlineComments = async () => {
-      commentsSlot.hidden = false;
-      clear(commentsSlot);
-      commentsSlot.appendChild(h("div", { class: "sf-inline-loading muted" }, icon("refresh", "sm"), t("action.loading")));
-      try {
-        const unit = await fetchFullUnit(item);
-        if (!card.isConnected || !commentsOpenKeys.has(item.stableKey)) return;
-        clear(commentsSlot);
-        if (!unit) {
-          commentsSlot.appendChild(h("p", { class: "muted small" }, t("comments.empty")));
-          return;
-        }
-        commentsSlot.appendChild(commentsSection(unit, {
-          heading: "h4",
-          className: "sf-inline-comments-inner",
-          ctx: pCtx,
-          onChange: (fresh) => {
-            unit.comments = fresh;
-            item.commentCount = fresh.length;
-          },
-        }));
-      } catch (err) {
-        if (!card.isConnected) return;
-        clear(commentsSlot);
-        commentsSlot.appendChild(h("p", { class: "muted small" }, err?.message || t("simple_feed.error")));
-      }
+      });
     };
 
     const toggleExpand = (e) => {
       e?.stopPropagation?.();
       if (!canExpand) return;
-      if (expandedKeys.has(item.stableKey)) expandedKeys.delete(item.stableKey);
+      const collapsing = expandedKeys.has(item.stableKey);
+      if (collapsing) expandedKeys.delete(item.stableKey);
       else expandedKeys.add(item.stableKey);
       renderBody();
+      if (collapsing) {
+        requestAnimationFrame(() => {
+          const el = feedHost.querySelector(`.sf-card[data-sf-uid="${CSS.escape(item.uid)}"]`);
+          if (el) {
+            const rect = el.getBoundingClientRect();
+            if (rect.top < 64) el.scrollIntoView({ block: "nearest", behavior: "smooth" });
+          }
+        });
+      }
     };
 
-    const toggleComments = () => {
+    const openModal = (tab = "comments") => {
       if (!canExpand) return;
-      if (commentsOpenKeys.has(item.stableKey)) commentsOpenKeys.delete(item.stableKey);
-      else commentsOpenKeys.add(item.stableKey);
-      renderBody();
+      openCommentsAttachmentsModal(item, { initialTab: tab });
     };
 
-    const reviewNoteEl = (item.kind === "acceptance" || item.kind === "approval") && item.reviewNote
+    const reviewNoteEl = (item.kind === "acceptance" || item.kind === "approval" || item.kind === "delivery" || isGroup) && item.reviewNote
       ? h("div", { class: "sf-review-note" },
         h("b", { class: "sf-review-note-label" }, t("review_req.look_here")),
         h("span", null, item.reviewNote))
       : null;
 
-    if (expanded) {
+    const renderGroupMembers = () => {
+      if (!isGroup || !groupMembers.length) return null;
+      const limit = expanded ? groupMembers.length : 4;
+      const visible = groupMembers.slice(0, limit);
+      const openMember = async (m) => {
+        if (!m?.uid) return;
+        const anchors = m.review_anchors || m.anchors || [];
+        const firstHeading = anchors.find((a) => a && a.ok !== false && a.kind === "heading" && (!a.unit || a.unit === m.uid));
+        if (firstHeading) await revealAnchor(pCtx, firstHeading, m.uid);
+        else await pCtx.openUnit?.(m.uid, null, { revealPane: true });
+      };
+      return h("div", { class: "sf-group-members", onclick: (e) => e.stopPropagation() },
+        ...visible.map((m) => {
+          const note = String(m.note || m.review_note || "").trim();
+          const verdict = String(m.verdict || "").trim();
+          return h("button", {
+            type: "button",
+            class: `sf-group-member-row${m.outcome ? ` is-outcome outcome-${m.outcome}` : ""}`,
+            "data-unit-ref": m.uid || "",
+            title: `${m.uid || ""} · ${m.title || ""}`,
+            onclick: () => openMember(m),
+          },
+          m.uid ? h("code", { class: "sf-uid sf-group-member-uid" }, m.uid) : null,
+          m.outcome ? h("span", { class: `sf-group-member-outcome outcome-${m.outcome}` }, t(`needs.value.${m.outcome}`)) : null,
+          h("span", { class: "sf-group-member-title" }, m.title || m.uid || ""),
+          verdict ? h("span", { class: "sf-group-member-verdict" }, verdict) : null,
+          note ? h("span", { class: "sf-group-member-note muted" }, note) : null);
+        }),
+        !expanded && groupMembers.length > limit ? h("button", {
+          type: "button",
+          class: "sf-read-more-inline sf-group-more-btn",
+          onclick: toggleExpand,
+        }, t("simple_feed.group_more_members", { n: groupMembers.length }), icon("chevron", "xs")) : null);
+    };
+
+    const renderGroupCommentsPreview = () => {
+      if (!isGroup) return null;
+      const list = (item.groupComments || item.rawItem?.comments || []).filter((c) => c && c.kind !== "agent_reply" && c.body);
+      if (!list.length) return null;
+      return h("div", { class: "sf-group-comments", onclick: (e) => e.stopPropagation() },
+        ...list.slice(-3).map((c) => h("span", { class: `sf-group-comment-pill ${c.resolved ? "is-resolved" : ""}`.trim() },
+          h("i", null, c.resolved ? "✓" : "●"),
+          " ",
+          String(c.body).replace(/\s+/g, " ").trim().slice(0, 120))));
+    };
+
+    if (isGroup) {
+      if (expanded && (item.summary || item.bodyText)) {
+        bodySlot.appendChild(h("div", { class: "sf-full-body read-body" }, richText(item.summary || item.bodyText || "", {
+          ...(item.projectId && item.projectId !== currentProjectId ? { project: item.projectId } : {}),
+        })));
+      } else if (item.excerpt && (!reviewNoteEl || item.excerpt !== item.reviewNote)) {
+        bodySlot.appendChild(h("p", { class: "sf-card-excerpt" }, item.excerpt));
+        if (canExpand && groupMembers.length <= 4) {
+          bodySlot.appendChild(h("div", { class: "sf-read-more-row" },
+            h("button", {
+              class: "sf-read-more-inline",
+              type: "button",
+              "data-sf-expand": "1",
+              onclick: toggleExpand,
+            }, t("simple_feed.read_full"), icon("chevron", "xs"))));
+        }
+      }
+      const mediaEl = renderVisualMediaStrip(item, item.media || []);
+      if (mediaEl) bodySlot.appendChild(mediaEl);
+      const membersEl = renderGroupMembers();
+      if (membersEl) bodySlot.appendChild(membersEl);
+      const commentsEl = renderGroupCommentsPreview();
+      if (commentsEl) bodySlot.appendChild(commentsEl);
+    } else if (expanded) {
       mountExpanded();
     } else {
       if (item.excerpt && (!reviewNoteEl || item.excerpt !== item.reviewNote)) {
-        bodySlot.appendChild(h("p", { class: "sf-card-excerpt" },
-          item.excerpt,
-          canExpand ? h("button", {
+        bodySlot.appendChild(h("p", { class: "sf-card-excerpt" }, item.excerpt));
+      }
+      if (canExpand) {
+        bodySlot.appendChild(h("div", { class: "sf-read-more-row" },
+          h("button", {
             class: "sf-read-more-inline",
             type: "button",
             "data-sf-expand": "1",
             onclick: toggleExpand,
-          }, t("simple_feed.read_full"), icon("chevron", "xs")) : null));
-      } else if (canExpand && item.bodyText) {
-        bodySlot.appendChild(h("button", {
-          class: "sf-read-more-inline",
-          type: "button",
-          "data-sf-expand": "1",
-          onclick: toggleExpand,
-        }, t("simple_feed.read_full"), icon("chevron", "xs")));
+          }, t("simple_feed.read_full"), icon("chevron", "xs"))));
       }
-      const mediaEl = renderAllMediaStrip(item, item.media || []);
+      const mediaEl = renderVisualMediaStrip(item, item.media || []);
       if (mediaEl) bodySlot.appendChild(mediaEl);
     }
 
-    if (commentsOpen) mountInlineComments();
+    const topCollapseBtn = expanded ? h("button", {
+      class: "ghost-btn xs sf-collapse-btn sf-collapse-top",
+      type: "button",
+      "data-sf-collapse-top": "1",
+      onclick: toggleExpand,
+    }, t("simple_feed.collapse_full"), icon("chevron", "xs")) : null;
 
     const collapseBtn = expanded ? h("button", {
       class: "ghost-btn sm sf-collapse-btn",
@@ -894,27 +1381,44 @@ export function renderSimpleHome(ctx, ov, { banners = [], scope = "project", ren
       onclick: toggleExpand,
     }, t("simple_feed.collapse_full"), icon("chevron", "xs")) : null;
 
+    const quickCommentEl = Boolean(item.unitUid) ? buildQuickCommentBox(item) : null;
+    const submitterEl = renderSubmitterEl(item);
+    const assigneeEl = renderAssigneeEl(item);
+    const updatedEl = item.updatedAt
+      ? h("span", { class: "sf-card-updated muted", title: fmtDateTime(item.updatedAt) }, relativeTime(item.updatedAt))
+      : null;
+
+    const topMetaRow = (submitterEl || updatedEl || assigneeEl || topCollapseBtn || item.unread)
+      ? h("div", { class: "sf-card-top" },
+        h("div", { class: "sf-card-top-left" },
+          item.unread ? h("i", { class: "sf-unread-dot" }) : null,
+          submitterEl,
+          submitterEl && updatedEl ? h("span", { class: "sf-meta-sep muted" }, "·") : null,
+          updatedEl),
+        h("div", { class: "sf-card-top-right" },
+          assigneeEl,
+          topCollapseBtn))
+      : null;
+
     card.append(
       h("div", { class: "sf-card-body" },
         h("div", { class: "sf-card-main" },
+          topMetaRow,
           h("div", { class: "sf-card-badges" },
-            item.unread ? h("i", { class: "sf-unread-dot" }) : null,
             h("span", { class: `sf-kind-pill ${KIND_TONE[item.kind] || ""}`.trim() }, kindLabel(item)),
             importanceBadge(item),
             item.unitUid ? h("code", { class: "sf-uid" }, item.unitUid) : null,
+            isGroup && groupMembers.length > 0 ? h("span", { class: "sf-round-pill" }, t("simple_feed.group_members_n", { n: groupMembers.length })) : null,
             item.round > 0 ? h("span", { class: "sf-round-pill" }, t("review_req.round", { n: item.round })) : null,
             !projectScoped && item.projectName ? h("span", { class: "sf-proj-tag" }, `#${item.projectName}`) : null),
           h("h3", { class: "sf-card-title" }, item.title),
           reviewNoteEl,
           bodySlot)),
       h("div", { class: `sf-card-foot ${expanded ? "is-sticky" : ""}`.trim() },
-        h("div", { class: "sf-card-meta" },
-          item.authorLabel ? h("span", { class: "sf-author" }, item.authorLabel) : null,
-          item.updatedAt ? h("span", { class: "muted", title: fmtDateTime(item.updatedAt) }, relativeTime(item.updatedAt)) : null),
-        h("div", { class: "sf-card-actions" },
-          ...buildCardActions(item, card, { compact: false, onToggleComments: canExpand ? toggleComments : null, commentsOpen }),
-          collapseBtn)),
-      commentsSlot);
+        quickCommentEl,
+        h("div", { class: `sf-card-actions${quickCommentEl ? "" : " is-right"}` },
+          ...buildCardActions(item, card, { compact: false, onOpenModal: item.unitUid ? openModal : null }),
+          collapseBtn)));
     return card;
   };
 
@@ -927,6 +1431,20 @@ export function renderSimpleHome(ctx, ov, { banners = [], scope = "project", ren
         h("span", { class: `sf-kind-pill ${KIND_TONE[item.kind] || ""}`.trim() }, kindLabel(item)),
         h("p", { class: "sf-wf-quote-text" }, item.reviewNote || item.excerpt || item.title));
 
+    const submitterEl = renderSubmitterEl(item);
+    const assigneeEl = renderAssigneeEl(item);
+    const updatedEl = item.updatedAt
+      ? h("span", { class: "sf-card-updated muted", title: fmtDateTime(item.updatedAt) }, relativeTime(item.updatedAt))
+      : null;
+
+    const wfTop = h("div", { class: "sf-wf-top" },
+      h("div", { class: "sf-card-top-left" },
+        item.unread ? h("i", { class: "sf-unread-dot" }) : null,
+        submitterEl,
+        submitterEl && updatedEl ? h("span", { class: "sf-meta-sep muted" }, "·") : null,
+        updatedEl),
+      h("div", { class: "sf-card-top-right" }, assigneeEl));
+
     const card = h("article", {
       class: `sf-wf-card ${item.unread ? "is-unread" : ""}`.trim(),
       tabindex: 0,
@@ -935,39 +1453,80 @@ export function renderSimpleHome(ctx, ov, { banners = [], scope = "project", ren
       onclick: (e) => { if (!e.target.closest("button, a, textarea, input")) openItem(item); },
       onkeydown: (e) => { if ((e.key === "Enter" || e.key === " ") && e.target === card) { e.preventDefault(); openItem(item); } },
     });
+    const wfQuickComment = Boolean(item.unitUid) ? buildQuickCommentBox(item) : null;
+    if (wfQuickComment) wfQuickComment.classList.add("is-compact");
+    const wfActions = buildCardActions(item, card, {
+      compact: true,
+      onOpenModal: item.unitUid ? (tab) => openCommentsAttachmentsModal(item, { initialTab: tab }) : null,
+    });
+    const wfCommentBtn = item.unitUid ? h("button", {
+      type: "button",
+      class: "ghost-btn xs",
+      dataset: { sfAction: "open-comments" },
+      title: item.commentCount > 0 ? t("simple_feed.comments_n", { n: item.commentCount }) : t("needs.comment"),
+      onclick: (e) => { e.stopPropagation(); openCommentsAttachmentsModal(item, { initialTab: "comments" }); },
+    }, icon("message", "xs"), item.commentCount > 0 ? String(item.commentCount) : null) : null;
+    const wfAttachBtn = item.unitUid && (item.media || []).length > 0 ? h("button", {
+      type: "button",
+      class: "ghost-btn xs",
+      dataset: { sfAction: "open-attachments" },
+      title: t("simple_feed.attachments_n", { n: item.media.length }),
+      onclick: (e) => { e.stopPropagation(); openCommentsAttachmentsModal(item, { initialTab: "attachments" }); },
+    }, icon("file", "xs"), String(item.media.length)) : null;
+
     card.append(
+      wfTop,
       coverEl,
       h("div", { class: "sf-wf-body" },
         h("div", { class: "sf-card-badges" },
-          item.unread ? h("i", { class: "sf-unread-dot" }) : null,
           cover ? h("span", { class: `sf-kind-pill ${KIND_TONE[item.kind] || ""}`.trim() }, kindLabel(item)) : null,
           importanceBadge(item),
-          item.unitUid ? h("code", { class: "sf-uid" }, item.unitUid) : null),
+          item.unitUid ? h("code", { class: "sf-uid" }, item.unitUid) : null,
+          !projectScoped && item.projectName ? h("span", { class: "sf-proj-tag" }, `#${item.projectName}`) : null),
         h("h3", { class: "sf-wf-title" }, item.title),
-        h("div", { class: "sf-wf-foot" },
-          h("span", { class: "sf-wf-proj" },
-            !projectScoped && item.projectName ? `#${item.projectName}` : (item.authorLabel || "")),
-          h("span", { class: "muted", title: item.updatedAt ? fmtDateTime(item.updatedAt) : "" },
-            item.updatedAt ? relativeTime(item.updatedAt) : "")),
-        h("div", { class: "sf-wf-actions" }, ...buildCardActions(item, card, { compact: true }))));
+        wfQuickComment,
+        h("div", { class: "sf-wf-actions" }, ...wfActions, wfCommentBtn, wfAttachBtn)));
     return card;
   };
 
-  const renderBody = () => {
+  const renderBody = ({ background = false } = {}) => {
     if (layout === "lines" && renderLinesView) {
-      if (mountedLinesEl && mountedLinesEl.parentElement === feedHost) return;
+      if (mountedLinesEl && mountedLinesEl.parentElement === feedHost) {
+        applyLinesSearchFilter();
+        return;
+      }
+      lastRenderedSig = "";
       clear(feedHost);
       mountedLinesEl = renderLinesView();
-      if (mountedLinesEl) feedHost.appendChild(mountedLinesEl);
+      if (mountedLinesEl) {
+        feedHost.appendChild(mountedLinesEl);
+        applyLinesSearchFilter();
+      }
       return;
     }
     mountedLinesEl = null;
-    clear(feedHost);
-    const filtered = filterFeedItems(allItems, {
+    const filtered = stabilizeChannelOrder(selectedChannel, filterFeedItems(allItems, {
       projectIds: selectedProjects,
       channel: selectedChannel,
+      branch: selectedBranch,
       query: searchQuery,
-    });
+    }));
+    const sig = [
+      layout,
+      selectedChannel,
+      selectedBranch,
+      searchQuery,
+      loading ? "1" : "0",
+      ...filtered.map((it) => `${it.stableKey}:${it.unread ? 1 : 0}:${it.commentCount || 0}:${(it.media || []).length}:${(it.members || []).length}:${it.reviewNote ? it.reviewNote.length : 0}:${expandedKeys.has(it.stableKey) ? 1 : 0}:${it.updatedAt || ""}`),
+    ].join("|");
+    // Skip redundant DOM teardown on background refreshes (e.g. 30s poll or NEEDS_CHANGED)
+    // so expanded reading cards & quick-comment inputs never jump or lose focus.
+    if (background && sig === lastRenderedSig && feedHost.childElementCount > 0) return;
+    // Also skip background DOM teardown while user is actively typing inside a card.
+    if (background && feedHost.contains(document.activeElement)
+        && document.activeElement?.closest?.(".sf-quick-comment, .sf-reply-box")) return;
+    lastRenderedSig = sig;
+    clear(feedHost);
     if (!filtered.length) {
       feedHost.appendChild(h("div", { class: "sf-empty" },
         icon(loading ? "refresh" : "check", "md"),
@@ -986,24 +1545,31 @@ export function renderSimpleHome(ctx, ov, { banners = [], scope = "project", ren
     feedHost.appendChild(h("div", { class: "sf-reading-list" }, ...filtered.map(renderReadingCard)));
   };
 
-  const renderAll = () => {
+  const renderAll = ({ background = false } = {}) => {
     renderStatus();
     renderProjects();
     renderChannels();
-    renderBody();
+    renderBody({ background });
   };
 
   const applyBoardData = (data) => {
     const unitLookup = new Map((S.units || []).map((u) => [u.uid || u.id, u]));
     const needsLookup = buildNeedsLookup();
-    const rawParsed = parseBoardFeed(data, { currentProjectId, unitLookup, needsLookup })
+    let rawParsed = parseBoardFeed(data, { currentProjectId, unitLookup, needsLookup })
       .filter((it) => it.kind !== "session" && it.targetKind !== "session");
+    if (Array.isArray(externalSelectedProjects)) {
+      const allowed = new Set(externalSelectedProjects);
+      rawParsed = rawParsed.filter((it) => allowed.has(it.projectId));
+    }
+    if (externalOnlyUnread) {
+      rawParsed = rawParsed.filter((it) => Boolean(it.unread));
+    }
     const parsed = projectScoped
       ? rawParsed.filter((it) => !it.projectId || it.projectId === currentProjectId)
       : rawParsed;
-    if (parsed.length) {
+    if (parsed.length || externalBoard) {
       allItems = parsed;
-      projectOptions = projectScoped ? [] : extractProjectOptions(data, parsed);
+      projectOptions = projectScoped || externalBoard ? [] : extractProjectOptions(data, parsed);
     } else {
       buildFallback();
       if (projectScoped) projectOptions = [];
@@ -1016,7 +1582,7 @@ export function renderSimpleHome(ctx, ov, { banners = [], scope = "project", ren
     const pids = data.projects
       .map((p) => p?.id)
       .filter((pid) => pid && pid !== currentProjectId && !crossHydratedProjects.has(pid))
-      .slice(0, 6);
+      .slice(0, 20);
     if (!pids.length) return;
     let changed = false;
     await Promise.all(pids.map(async (pid) => {
@@ -1033,21 +1599,25 @@ export function renderSimpleHome(ctx, ov, { banners = [], scope = "project", ren
     }));
     if (changed && page.isConnected && lastBoardData) {
       applyBoardData(lastBoardData);
-      renderAll();
+      renderAll({ background: true });
     }
   };
 
   const loadFeed = async (fresh = false) => {
+    if (fresh) pinnedOrderByChannel.clear();
     if (isLocal || typeof api?.meBoard !== "function") {
       buildFallback();
       renderAll();
       return;
     }
     loading = true;
-    refreshBtn.disabled = true;
     try {
       const data = await api.meBoard(projectScoped ? { project: currentProjectId, fresh } : { fresh });
       if (!page.isConnected) return;
+      if (!hasLoadedBoard) {
+        hasLoadedBoard = true;
+        pinnedOrderByChannel.clear();
+      }
       lastBoardData = data;
       applyBoardData(data);
       hydrateCrossProjectMedia(data);
@@ -1056,8 +1626,7 @@ export function renderSimpleHome(ctx, ov, { banners = [], scope = "project", ren
       if (projectScoped) projectOptions = [];
     } finally {
       loading = false;
-      refreshBtn.disabled = false;
-      if (page.isConnected) renderAll();
+      if (page.isConnected) renderAll({ background: !fresh });
     }
   };
 
@@ -1074,9 +1643,55 @@ export function renderSimpleHome(ctx, ov, { banners = [], scope = "project", ren
   const feedShell = h("section", { class: "sf-feed-shell" }, topBar, projectBar, channelBar, feedHost);
   page.append(feedShell);
   page.reload = loadFeed;
-  buildFallback();
-  if (projectScoped) projectOptions = [];
+  page.syncExternalBoard = ({ data = null, selectedProjects: extProjects = null, onlyUnread = false, fresh = false, needsByProject = null } = {}) => {
+    if (fresh) pinnedOrderByChannel.clear();
+    externalSelectedProjects = Array.isArray(extProjects) ? extProjects : null;
+    externalOnlyUnread = Boolean(onlyUnread);
+    if (needsByProject instanceof Map) {
+      for (const [pid, items] of needsByProject) {
+        if (!pid || !Array.isArray(items)) continue;
+        crossHydratedProjects.add(pid);
+        for (const n of items) {
+          const u = n?.uid || n?.unit_uid || n?.id;
+          if (!u) continue;
+          crossNeedsCache.set(`${pid}\n${u}`, n);
+        }
+      }
+    }
+    if (data) {
+      if (!hasLoadedBoard) {
+        hasLoadedBoard = true;
+        pinnedOrderByChannel.clear();
+      }
+      lastBoardData = data;
+      applyBoardData(data);
+      // When board-ui.js already supplies needsByProject, avoid firing a duplicate wave of project fetches.
+      if (!(needsByProject instanceof Map)) hydrateCrossProjectMedia(data);
+    }
+    renderAll({ background: !fresh });
+  };
+  page.focusChannel = (kind) => {
+    if (layout === "lines") return false;
+    const map = {
+      approval: "approval",
+      acceptance: "acceptance",
+      decision: "decision",
+      replies: "comment",
+      assigned: "assigned",
+    };
+    const targetCh = map[kind];
+    if (!targetCh) return false;
+    selectedChannel = targetCh;
+    renderChannels();
+    renderBody();
+    feedShell.scrollIntoView?.({ block: "start", behavior: "smooth" });
+    return true;
+  };
+  if (!externalBoard) {
+    buildFallback();
+    if (projectScoped) projectOptions = [];
+  }
   renderAll();
-  if (!isLocal) loadFeed(false);
+  if (!isLocal && !externalBoard) loadFeed(false);
   return page;
 }

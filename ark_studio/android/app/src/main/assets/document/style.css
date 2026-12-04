@@ -16,7 +16,7 @@ html, body {
   padding: 0;
   background: var(--doc-bg);
   color: var(--doc-text);
-  font: 15.5px/1.56 "HarmonyOS Sans SC", "HarmonyOS Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font: 15px/1.28 "HarmonyOS Sans SC", "HarmonyOS Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   overflow-wrap: anywhere;
   -webkit-font-smoothing: antialiased;
 }

@@ -368,6 +368,7 @@ func init() {
 		sub(func(c *reqCtx, path string) (bool, error) { return c.storePost(path, c.body, c.writer) }, storePorted...),
 		match(reComments, (*reqCtx).postComment, PortedRoute{`regex:^/api/units/([^/]+)/comments$`, "POST"}),
 		match(reResolve, (*reqCtx).postResolve, PortedRoute{`regex:^/api/units/([^/]+)/comments/(\d+)/resolve$`, "POST"}),
+		exact(serverSettingsAssistantTestPath, (*reqCtx).serverSettingsAssistantTest),
 		sub(func(c *reqCtx, path string) (bool, error) { return c.assistantConfigPost(path, c.body) }),
 		sub(func(c *reqCtx, path string) (bool, error) { return c.resourcesHandlers().DevicePost(c, path, c.body) },
 			PortedRoute{"fullmatch:/api/resources/devices/([^/]+)", "POST"}),
@@ -377,6 +378,7 @@ func init() {
 
 	writeProfileRoutes = []route{profile}
 	patchBeforeProject = []route{
+		exact(serverSettingsAssistantPath, (*reqCtx).serverSettingsAssistantPatch),
 		sub(func(c *reqCtx, path string) (bool, error) { return c.orgPatch(path, c.body) },
 			PortedRoute{`regex:^/api/org/users/([^/]+)$`, "PATCH"},
 			PortedRoute{`regex:^/api/org/teams/([^/]+)$`, "PATCH"}),

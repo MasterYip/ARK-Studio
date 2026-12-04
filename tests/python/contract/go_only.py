@@ -1073,10 +1073,11 @@ PROJECT_PEOPLE_MEMBERS = ("creator", "created_by_me", "last_actor")
 # New Needs you cards for the project picker badges
 # (ark_studio/server/internal/server/project_reviews.go; test project_reviews_test.go).
 PROJECT_REVIEW_MEMBERS = ("review_new", "review_total")
+PROJECT_STORAGE_MEMBERS = ("db_bytes", "attachments_bytes", "size_bytes")
 
 
 def _strip_my_activity(body: bytes) -> bytes:
-    """Remove the Go-only per-project activity, people and review badge members of /api/projects."""
+    """Remove the Go-only per-project activity, people, review badge and storage members of /api/projects."""
     try:
         payload = json.loads(body)
     except ValueError:
@@ -1086,7 +1087,7 @@ def _strip_my_activity(body: bytes) -> bytes:
         return body
     for item in items:
         if isinstance(item, dict):
-            for key in PROJECT_ACTIVITY_MEMBERS + PROJECT_PEOPLE_MEMBERS + PROJECT_REVIEW_MEMBERS:
+            for key in PROJECT_ACTIVITY_MEMBERS + PROJECT_PEOPLE_MEMBERS + PROJECT_REVIEW_MEMBERS + PROJECT_STORAGE_MEMBERS:
                 item.pop(key, None)
     return json.dumps(payload, ensure_ascii=False).encode()
 

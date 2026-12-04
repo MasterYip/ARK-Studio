@@ -1697,6 +1697,58 @@ public final class SimpleFeedModel {
         return UnreadBadges.NeedsBadge.withTotalLabel(total, unread);
     }
 
+    /**
+     * Computes per-channel sub-tab count bubbles ({@link UnreadBadges.NeedsBadge}) in a single
+     * pass over {@code sourceItems} using the exact same project, feed-scope, and channel
+     * predicates as {@link #filterItems}: amber ({@code NEW}) when any item in the channel is
+     * unread, grey ({@code SEEN}) when all items are read, and hidden ({@code NONE}) when empty.
+     */
+    public static UnreadBadges.NeedsBadge[] computeChannelBadges(
+            List<FeedItem> sourceItems,
+            Set<String> visibleProjectIds,
+            boolean allProjectsHidden,
+            String[] channels,
+            String feedScope) {
+        if (channels == null || channels.length == 0) {
+            return new UnreadBadges.NeedsBadge[0];
+        }
+        UnreadBadges.NeedsBadge[] out = new UnreadBadges.NeedsBadge[channels.length];
+        if (allProjectsHidden || sourceItems == null || sourceItems.isEmpty()) {
+            for (int i = 0; i < channels.length; i++) out[i] = UnreadBadges.NeedsBadge.EMPTY;
+            return out;
+        }
+        boolean filterProjects = visibleProjectIds != null && !visibleProjectIds.isEmpty();
+        String scope = (feedScope == null || feedScope.isEmpty())
+                ? FEED_SCOPE_PENDING : feedScope.toLowerCase(Locale.ROOT);
+        int[] totals = new int[channels.length];
+        int[] unreads = new int[channels.length];
+        for (FeedItem it : sourceItems) {
+            if (it == null) continue;
+            if (filterProjects && !visibleProjectIds.contains(it.projectId)) continue;
+            if (FEED_SCOPE_ALL.equals(scope)) {
+                if (!isHomeFeedKind(it.kind)) continue;
+            } else if (FEED_SCOPE_UNREAD.equals(scope)) {
+                if (!isActionableHomeItem(it) || !it.unread) continue;
+            } else {
+                if (!isActionableHomeItem(it)) continue;
+            }
+            for (int i = 0; i < channels.length; i++) {
+                String ch = channels[i] == null ? FILTER_ALL : channels[i].toLowerCase(Locale.ROOT);
+                boolean matched = FILTER_HOT.equals(ch)
+                        ? it.isReviewable()
+                        : matchesStatusPill(it, ch);
+                if (matched) {
+                    totals[i]++;
+                    if (it.unread) unreads[i]++;
+                }
+            }
+        }
+        for (int i = 0; i < channels.length; i++) {
+            out[i] = UnreadBadges.NeedsBadge.withTotalLabel(totals[i], unreads[i]);
+        }
+        return out;
+    }
+
     // ----------------------------------------- Smart 推荐 & Authentic 热榜 Ranking
 
     /**

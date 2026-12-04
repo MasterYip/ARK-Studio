@@ -180,11 +180,11 @@ final class MobileWorkspaceBar extends LinearLayout {
         holder.setClipToPadding(false);
         holder.setMinimumHeight(Ui.dp(a, 52));
 
-        // Iconic Zhihu solid #0066FF 40dp circular "+" button
+        // ARK logo blue 40dp circular "+" button
         FrameLayout fab = new FrameLayout(a);
         android.graphics.drawable.GradientDrawable circle = new android.graphics.drawable.GradientDrawable();
         circle.setShape(android.graphics.drawable.GradientDrawable.OVAL);
-        circle.setColor(ZhihuReviewCardView.zhihuBrandBlue());
+        circle.setColor(Ui.primaryBtn(a));
         fab.setBackground(circle);
         fab.setElevation(Ui.dp(a, 3));
         fab.setContentDescription(a.getString(R.string.simple_nav_add));

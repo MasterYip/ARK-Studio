@@ -345,7 +345,7 @@ public class MainActivity extends AppCompatActivity {
         dock.setPadding(Ui.dp(this, 14), Ui.dp(this, 12), Ui.dp(this, 14), Ui.dp(this, 14));
 
         TextView scan = pillButton(getString(R.string.sign_in_scan),
-                ZhihuReviewCardView.zhihuBrandBlue(), Color.WHITE, 14.5f, true, 44);
+                Ui.primaryBtn(this), Color.WHITE, 14.5f, true, 44);
         Ui.clickable(scan, v -> launchScanner());
         dock.addView(scan, Ui.lp(Ui.MATCH, Ui.dp(this, 44)));
 
@@ -535,7 +535,7 @@ public class MainActivity extends AppCompatActivity {
         // Action row: primary Zhihu Blue pill + secondary soft pill
         LinearLayout buttons = Ui.row(this);
         TextView open = pillButton(getString(session != null ? R.string.open : R.string.sign_in),
-                ZhihuReviewCardView.zhihuBrandBlue(), Color.WHITE, 13.5f, true, 38);
+                Ui.primaryBtn(this), Color.WHITE, 13.5f, true, 38);
         Ui.clickable(open, v -> openEntry(entry, session));
         buttons.addView(open, Ui.lp(0, Ui.dp(this, 38), 1f));
         if (session != null) {

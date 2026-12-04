@@ -8,6 +8,7 @@
     <color name="ark_border">#273243</color>
     <color name="ark_accent">#3B82F6</color>
     <color name="ark_accent_soft">#172554</color>
+    <color name="ark_primary_btn">#1D4ED8</color>
     <color name="ark_on_accent">#FFFFFF</color>
     <color name="ark_danger">#F87171</color>
     <color name="ark_danger_soft">#3B1219</color>

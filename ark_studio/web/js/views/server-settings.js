@@ -1,16 +1,19 @@
-// Settings › Server: what the machine ARK runs on provides, read-only
-// (GET /api/server/settings, routes_serversettings.go): the global Assistant
-// layer (assistant.json in the private folder and the DEEPSEEK_* variables,
-// the last fallback after a person's and a project's settings) and the
-// server environment.  Changed on the server itself; nothing here is a key.
+// Settings › Server: what the machine ARK runs on provides
+// (GET /api/server/settings, PATCH /api/server/settings/assistant,
+// POST /api/server/settings/assistant/test, routes_serversettings.go):
+// the global Assistant layer (editable by server operators, saved atomically
+// to $ARK_PRIVATE_DIR/assistant.json and hot-reloaded immediately) and the
+// read-only server environment summary.
 import { h, clear } from "../dom.js";
 import { t } from "../i18n.js";
 import { icon } from "../icons.js";
 import { api } from "../api.js";
+import { toast } from "../components.js";
 
 let pending = null;
 // One request for both panels of a Settings page.
-function load() {
+function load(force = false) {
+  if (force) pending = null;
   if (!pending) {
     pending = api.serverSettings().finally(() => { setTimeout(() => { pending = null; }, 0); });
   }
@@ -32,29 +35,159 @@ export function layerSource(source, envName) {
   return ["settings.server.source_default", {}];
 }
 
-export function serverAssistantPanel() {
-  const facts = h("div", { class: "sw-facts", "data-server-assistant": "" }, h("div", { class: "muted" }, t("action.loading")));
-  load().then((data) => {
-    const a = data.assistant || {};
-    clear(facts);
-    const row = (key, label) => {
-      const [k, params] = layerSource(a.sources?.[key], a.env_names?.[key]);
-      return fact(label, `${a[key] ?? ""} · ${t(k, params)}`);
+export function serverAssistantPanel(ctx = null) {
+  const notify = (msg, tone = "ok") => (ctx?.toast ? ctx.toast(msg, tone) : toast(msg, tone));
+  const body = h("div", { class: "server-assistant-body", "data-server-assistant": "" },
+    h("div", { class: "muted" }, t("action.loading")));
+
+  const baseInput = h("input", { class: "input", type: "url", placeholder: "https://tokenhub.tencentmaas.com/v1" });
+  const modelInput = h("input", { class: "input", type: "text", placeholder: "deepseek-v4.1-flash-1017" });
+  const effortSelect = h("select", { class: "select" },
+    ["", "low", "medium", "high", "max"].map((value) => h("option", { value }, // i18n-ignore: API values
+      value ? t(`settings.api.effort_${value}`) : t("settings.server.assistant_inherit"))));
+  const timeoutInput = h("input", { class: "input", type: "number", min: "5", max: "600", step: "1", placeholder: "90" });
+  const keyInput = h("input", { class: "input", type: "password", autocomplete: "new-password" });
+
+  const baseHint = h("span", { class: "muted small" });
+  const modelHint = h("span", { class: "muted small" });
+  const effortHint = h("span", { class: "muted small" });
+  const timeoutHint = h("span", { class: "muted small" });
+  const keyHint = h("span", { class: "muted small" });
+  const fileFact = h("div", { class: "sw-facts", style: { marginTop: "10px" } });
+  const testResult = h("span", { class: "muted small" });
+
+  const saveBtn = h("button", { class: "primary-btn sm", type: "button", "data-server-assistant-save": "" },
+    icon("check", "sm"), t("action.save"));
+  const testBtn = h("button", { class: "ghost-btn sm", type: "button", "data-server-assistant-test": "" },
+    icon("sparkles", "sm"), t("settings.api.test"));
+  const clearKeyBtn = h("button", { class: "ghost-btn sm", type: "button", hidden: true, "data-server-assistant-clear-key": "" },
+    t("settings.server.assistant_clear_key"));
+
+  let current = {};
+
+  const sourceText = (field) => {
+    const [k, params] = layerSource(current.sources?.[field], current.env_names?.[field]);
+    return t(k, params);
+  };
+
+  const paintData = (data) => {
+    current = data?.assistant || {};
+    baseInput.value = current.sources?.base_url === "file" ? (current.base_url || "") : "";
+    baseInput.placeholder = current.base_url || "https://tokenhub.tencentmaas.com/v1";
+    modelInput.value = current.sources?.model === "file" ? (current.model || "") : "";
+    modelInput.placeholder = current.model || "deepseek-v4.1-flash-1017";
+    effortSelect.value = current.sources?.reasoning_effort === "file" ? (current.reasoning_effort || "") : "";
+    timeoutInput.value = current.sources?.timeout === "file" && current.timeout != null ? String(current.timeout) : "";
+    timeoutInput.placeholder = current.timeout != null ? String(current.timeout) : "90";
+    keyInput.value = "";
+
+    baseHint.textContent = `${current.base_url || ""} · ${sourceText("base_url")}`;
+    modelHint.textContent = `${current.model || ""} · ${sourceText("model")}`;
+    effortHint.textContent = `${current.reasoning_effort || ""} · ${sourceText("reasoning_effort")}`;
+    timeoutHint.textContent = `${current.timeout ?? 90}s · ${sourceText("timeout")}`;
+
+    const keyText = !current.has_key ? t("settings.server.key_none")
+      : current.key_source === "file" ? t("settings.server.key_file") : t("settings.server.key_env", { name: current.key_env || "" });
+    keyHint.textContent = keyText;
+    keyInput.placeholder = current.has_key
+      ? t("settings.server.assistant_key_keep")
+      : t("settings.server.assistant_key_placeholder");
+    clearKeyBtn.hidden = current.key_source !== "file";
+
+    clear(fileFact);
+    fileFact.append(
+      fact(t("settings.server.file"),
+        `${current.file || ""} · ${t(current.file_present ? "settings.server.file_present" : "settings.server.file_missing")}`,
+        current.file || ""));
+
+    if (!body.querySelector(".server-assistant-form")) {
+      clear(body);
+      const fieldRow = (label, inputEl, hintEl) => h("label", { class: "field" },
+        h("span", { class: "field-label" }, label),
+        inputEl,
+        hintEl);
+      body.append(
+        h("div", { class: "server-assistant-form form-grid" },
+          fieldRow(t("settings.api.base_url"), baseInput, baseHint),
+          fieldRow(t("tasks.models.label"), modelInput, modelHint),
+          fieldRow(t("settings.api.effort"), effortSelect, effortHint),
+          fieldRow(t("settings.server.assistant_timeout"), timeoutInput, timeoutHint),
+          fieldRow(t("settings.api.key"), keyInput, keyHint)),
+        h("div", { class: "row", style: { marginTop: "12px", flexWrap: "wrap", gap: "8px", alignItems: "center" } },
+          saveBtn,
+          testBtn,
+          clearKeyBtn,
+          testResult),
+        fileFact);
+    }
+  };
+
+  const buildPayload = ({ clearKey = false } = {}) => {
+    const payload = {
+      base_url: baseInput.value.trim(),
+      model: modelInput.value.trim(),
+      reasoning_effort: effortSelect.value,
+      timeout: timeoutInput.value.trim(),
     };
-    const keyText = !a.has_key ? t("settings.server.key_none")
-      : a.key_source === "file" ? t("settings.server.key_file") : t("settings.server.key_env", { name: a.key_env || "" });
-    facts.append(
-      row("base_url", t("settings.api.base_url")),
-      row("model", t("tasks.models.label")),
-      row("reasoning_effort", t("settings.api.effort")),
-      fact(t("settings.api.key"), keyText),
-      fact(t("settings.server.file"), `${a.file || ""} · ${t(a.file_present ? "settings.server.file_present" : "settings.server.file_missing")}`, a.file || ""));
-  }).catch((err) => failed(facts, err));
+    if (clearKey) payload.clear_api_key = true;
+    else if (keyInput.value.trim()) payload.api_key = keyInput.value.trim();
+    return payload;
+  };
+
+  saveBtn.onclick = async () => {
+    saveBtn.disabled = true;
+    testBtn.disabled = true;
+    testResult.textContent = "";
+    try {
+      const data = await api.saveServerAssistant(buildPayload());
+      paintData(data);
+      notify(t("settings.server.assistant_saved"), "ok");
+    } catch (err) {
+      notify(err.message || t("simple_feed.error"), "err");
+    } finally {
+      saveBtn.disabled = false;
+      testBtn.disabled = false;
+    }
+  };
+
+  clearKeyBtn.onclick = async () => {
+    saveBtn.disabled = true;
+    clearKeyBtn.disabled = true;
+    testResult.textContent = "";
+    try {
+      const data = await api.saveServerAssistant({ clear_api_key: true });
+      paintData(data);
+      notify(t("settings.server.assistant_saved"), "ok");
+    } catch (err) {
+      notify(err.message || t("simple_feed.error"), "err");
+    } finally {
+      saveBtn.disabled = false;
+      clearKeyBtn.disabled = false;
+    }
+  };
+
+  testBtn.onclick = async () => {
+    testBtn.disabled = true;
+    testResult.textContent = t("action.loading");
+    try {
+      const res = await api.testServerAssistant(buildPayload());
+      const ms = res?.elapsed_ms != null ? ` (${res.elapsed_ms}ms)` : "";
+      testResult.textContent = `${t("settings.server.assistant_test_ok", { model: res?.model || current.model || "" })}${ms}`;
+      notify(testResult.textContent, "ok");
+    } catch (err) {
+      testResult.textContent = t("settings.api.test_failed", { error: err.message || t("simple_feed.error") });
+      notify(testResult.textContent, "err");
+    } finally {
+      testBtn.disabled = false;
+    }
+  };
+
+  load().then(paintData).catch((err) => failed(body, err));
+
   return h("section", { class: "panel settings-panel", "data-server-assistant-panel": "" },
-    h("div", { class: "panel-head" }, h("h3", null, t("settings.server.assistant_title")),
-      h("span", { class: "pill" }, t("settings.server.read_only"))),
+    h("div", { class: "panel-head" }, h("h3", null, t("settings.server.assistant_title"))),
     h("p", { class: "settings-lead" }, t("settings.server.assistant_lead")),
-    facts);
+    body);
 }
 
 export function serverEnvironmentPanel() {

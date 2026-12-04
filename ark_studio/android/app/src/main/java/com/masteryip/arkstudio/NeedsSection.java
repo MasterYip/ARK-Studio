@@ -394,9 +394,20 @@ final class NeedsSection {
                     false, true, v -> ReviewUi.groupComment(a, group, refresh)));
         }
         if (!actions.isEmpty()) card.addView(ReviewUi.actionBar(a, actions));
+        final String rgId = group.optString("id", group.optString("uid", ""));
+        final String rgTitle = group.optString("title", rgId);
+        final String rgKind = group.optString("review_kind", "");
+        Runnable openGroup = () -> {
+            if (!rgId.isEmpty()) {
+                a.startActivity(SimpleFeedDetailActivity.intentForReviewGroup(
+                        a, a.session.projectId, a.session.projectName, rgId, rgTitle, rgKind));
+            } else {
+                a.startActivity(ResearchActivity.intent(a, "#/research/review"));
+            }
+        };
+        Ui.clickable(card, v -> openGroup.run());
         ActionSheet.bindLongPress(card, () -> NodeMenu.showForReviewGroup(
-                a, group,
-                () -> a.startActivity(ResearchActivity.intent(a, "#/research/review")),
+                a, group, openGroup,
                 refresh == null ? null : refresh::run));
         card.setTag("needs:" + group.optString("id"));
         return card;

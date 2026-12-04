@@ -15,6 +15,7 @@ import { locateInMapItem, isLocateShortcut, locateShortcut, locateUnit } from ".
 import { locateCamera } from "./locate-map-model.js";
 import { authenticatedUrl } from "./api.js";
 import { applyRepulsion } from "./graph-force.js";
+import { loadForcePositions, saveForcePositions, clearForcePositions, nodePositionKey } from "./graph-layout-cache.js";
 import {
   displayColor, darkSoftActive,
   stepForce, forceSettleStep, forceTicksForFrame, slowCanvas, thinLink, FORCE_SETTLE, forceNodeRadius, drawForceNode, focusNeighborhood, arrowSize, addArrowhead, arrowInset,
@@ -1167,6 +1168,32 @@ export class GraphView {
     }
   }
 
+  _forceCacheEnabled() {
+    return Boolean(this.cameraKey && this.opts.persistForcePositions !== false && !this.opts.sandbox && !this.opts.backdrop && !this.opts.localGraph);
+  }
+
+  _loadForcePositions() {
+    if (!this._forceCacheEnabled()) return new Map();
+    return loadForcePositions("2d", this.cameraKey);
+  }
+
+  _saveForcePositions() {
+    if (!this._forceCacheEnabled() || this.layout !== "force" || !this.nodes.length) return;
+    const entries = [];
+    for (const node of this.nodes) {
+      if (Number.isFinite(node.x) && Number.isFinite(node.y)) {
+        const k = nodePositionKey(node);
+        if (k) entries.push([k, { x: node.x, y: node.y }]);
+      }
+    }
+    if (entries.length) saveForcePositions("2d", this.cameraKey, entries);
+  }
+
+  _clearForcePositions() {
+    if (!this._forceCacheEnabled()) return;
+    clearForcePositions("2d", this.cameraKey);
+  }
+
   _loadNodeGraphState() {
     try {
       const parsed = this.opts.nodeLayoutStore
@@ -2185,6 +2212,9 @@ export class GraphView {
       ? { before: new Map(shownBefore.filter((n) => Number.isFinite(n.x) && Number.isFinite(n.y)).map((n) => [n.id, { x: n.x, y: n.y }])),
         centre: this._world(this.width / 2, this.height / 2) }
       : null;
+    const targetLayout = layout ? graphLayoutOf(layout) : this.layout;
+    const persistedForce = targetLayout === "force" ? this._loadForcePositions() : new Map();
+    let restoredFromDisk = 0;
     let entered = 0;
     this.nodes = nodes.map((raw) => {
       const node = { ...raw };
@@ -2193,6 +2223,12 @@ export class GraphView {
         node.x = prev.x; node.y = prev.y;
         // A card dragged in Mind keeps its place through data refreshes.
         if (prev.mindManual) node.mindManual = true;
+      } else if (persistedForce.size) {
+        const saved = persistedForce.get(nodePositionKey(node));
+        if (saved && Number.isFinite(saved.x) && Number.isFinite(saved.y)) {
+          node.x = saved.x; node.y = saved.y;
+          restoredFromDisk += 1;
+        }
       }
       if (animate) {
         if (old.has(node.id)) node._appear = 1;
@@ -2231,25 +2267,31 @@ export class GraphView {
       this._syncNodeTools();
     }
     const missing = this.nodes.filter((n) => !Number.isFinite(n.x));
+    const missingIds = new Set(missing.map((n) => n.id));
     if (missing.length === this.nodes.length) {
       if (this.layout === "force") randomStartPositions(this.nodes, this.width, this.height);
       else circlePositions(this.nodes, 230);
     } else if (missing.length) {
-      // New nodes start near their first neighbour, or in a small ring.
-      const firstEdge = new Map();
+      // New nodes start near the centroid of their already-positioned neighbours, or view centre.
+      const neighbours = new Map();
       for (const edge of this.edges) {
-        if (!firstEdge.has(edge.source)) firstEdge.set(edge.source, edge);
-        if (!firstEdge.has(edge.target)) firstEdge.set(edge.target, edge);
+        if (!neighbours.has(edge.source)) neighbours.set(edge.source, []);
+        if (!neighbours.has(edge.target)) neighbours.set(edge.target, []);
+        neighbours.get(edge.source).push(edge.target);
+        neighbours.get(edge.target).push(edge.source);
       }
-      // Unrelated new nodes appear in the middle of the view, not at the
-      // world origin (which may be far off screen).
       const centre = this.width ? this._world(this.width / 2, this.height / 2) : { x: 0, y: 0 };
       for (const node of missing) {
-        const edge = firstEdge.get(node.id);
-        const other = edge ? this.byId.get(edge.source === node.id ? edge.target : edge.source) : null;
-        const anchor = other && Number.isFinite(other.x) ? other : centre;
-        node.x = anchor.x + (Math.random() - 0.5) * 90;
-        node.y = anchor.y + (Math.random() - 0.5) * 90;
+        let sx = 0, sy = 0, cnt = 0;
+        for (const nid of neighbours.get(node.id) || []) {
+          const other = this.byId.get(nid);
+          if (other && !missingIds.has(other.id) && Number.isFinite(other.x) && Number.isFinite(other.y)) {
+            sx += other.x; sy += other.y; cnt += 1;
+          }
+        }
+        const anchorPt = cnt > 0 ? { x: sx / cnt, y: sy / cnt } : centre;
+        node.x = anchorPt.x + (Math.random() - 0.5) * 90;
+        node.y = anchorPt.y + (Math.random() - 0.5) * 90;
       }
     }
     this.countEl && (this.countEl.textContent = `${this.nodes.length} ${t("overview.stats.total")} · ${this.edges.length} ${t("common.links")}`);
@@ -2257,6 +2299,8 @@ export class GraphView {
     this._rebuildLegend();
     this.emptyEl?.classList.toggle("hidden", this.nodes.length > 0);
     if (this.opts.allRelations) this.visibleRelations = this._initialRelations(this.layout);
+    const restoredAllForce = this.layout === "force" && restoredFromDisk > 0 && missing.length === 0;
+    const restoredPartialForce = this.layout === "force" && restoredFromDisk > 0 && missing.length > 0 && missing.length < this.nodes.length;
     if (this.layout === "mind") {
       this._applyLayout(!preserveCamera, { anchor });
     } else if (this._isNode()) {
@@ -2264,8 +2308,16 @@ export class GraphView {
     } else if (remote) {
       // Only new nodes move: existing ones are held while they settle.  (A
       // simulation still running just takes the new nodes along.)
-      this._held = missing.length && !this.running ? new Set(this.nodes.filter((node) => !missing.includes(node)).map((node) => node.id)) : null;
+      this._held = missing.length && !this.running ? new Set(this.nodes.filter((node) => !missingIds.has(node.id)).map((node) => node.id)) : null;
       if (this._held) this.alpha = Math.max(this.alpha, 0.3);
+    } else if (restoredAllForce) {
+      // Every node restored from the local layout cache: render immediately with zero shake.
+      this._held = null;
+      this.alpha = 0;
+    } else if (restoredPartialForce) {
+      // Incremental new nodes settle gently around their neighbours while saved nodes stay anchored.
+      this._held = new Set(this.nodes.filter((node) => !missingIds.has(node.id)).map((node) => node.id));
+      this.alpha = Math.max(this.alpha, 0.3);
     } else if (!warm) {
       // Do not run the synchronous warm-up during a filter transition: it
       // moves every existing node before the first painted frame.  A gentle
@@ -2312,6 +2364,8 @@ export class GraphView {
         this._remoteStart = true;
         try { this._start(); } finally { this._remoteStart = false; }
       } else this._draw();
+    } else if (restoredAllForce) {
+      this._draw();
     } else this._start();
     if (animate && (entered || this._ghosts.length)) this._animateTransition();
   }
@@ -2564,6 +2618,8 @@ export class GraphView {
       this._view3d.relayout?.();
       return;
     }
+    this._clearForcePositions();
+    this._held = null;
     randomStartPositions(this.nodes, this.width, this.height);
     this._pendingForceFit = true;
     this.alpha = 1;
@@ -2841,6 +2897,8 @@ export class GraphView {
         this.frame = requestAnimationFrame(step);
       } else {
         this.running = false;
+        this._held = null;
+        if (this.layout === "force") this._saveForcePositions();
         const shouldFit = this._pendingForceFit && this.layout === "force" && !this._userInteracted;
         this._pendingForceFit = false;
         const recheck = this._viewRecheck;
@@ -6688,6 +6746,7 @@ export class GraphView {
 
   destroy() {
     this._destroyed = true;
+    if (this.layout === "force" && this.nodes.length) this._saveForcePositions();
     if (this._drawFrame) {
       cancelAnimationFrame(this._drawFrame);
       this._drawFrame = 0;

@@ -212,4 +212,44 @@ public class NotifyFeedTest {
         assertEquals("Other", back.projects.get("p2"));
         assertEquals(0, NotifyFeed.State.fromJson("{broken").posted.size());
     }
+
+    @Test
+    public void conciseTitleBodyAndPreviewUrlParsing() throws Exception {
+        assertEquals("[决策] 允许公网吞吐压测",
+                NotifyFeed.formatConciseTitle("决策", "决策：允许公网吞吐压测", 1, "D-1"));
+        assertEquals("[验收组·4] 阶段 3A-1",
+                NotifyFeed.formatConciseTitle("验收组", "阶段 3A-1", 4, "RG-1"));
+        assertEquals("[验收] 阶段 3A-1",
+                NotifyFeed.formatConciseTitle("验收", "[验收] 阶段 3A-1", 1, "T-1"));
+        assertEquals("[待回复] ARK_Develop_Continue",
+                NotifyFeed.formatConciseTitle("待回复", "", 1, "ARK_Develop_Continue"));
+
+        JSONObject withPreview = item("review:p1:pv", "p1", "review", "Card", 1)
+                .put("preview_url", "/api/media/99/raw")
+                .put("body", "等你回复：**Arm D2** 指标翻倍，请查看 [总览](#overview)");
+        NotifyFeed.Reply r1 = reply("c1", list(withPreview), "review:p1:pv");
+        NotifyFeed.Item it1 = r1.items.get(0);
+        assertEquals("/api/media/99/raw", it1.previewUrl);
+        String b1 = NotifyFeed.formatConciseBody(it1, "fallback excerpt", "fallback");
+        assertTrue("should fold markdown bold/links cleanly: " + b1,
+                b1.contains("Arm D2") && !b1.contains("**") && !b1.startsWith("等你回复"));
+
+        JSONObject assigned = item("assigned:p1:a1", "p1", "assigned", "Write intro", 1)
+                .put("body", "Assigned to you by Ana")
+                .put("media", new JSONArray().put(new JSONObject()
+                        .put("kind", "video")
+                        .put("url", "/api/media/50/raw")
+                        .put("poster_url", "/api/media/50/poster")));
+        NotifyFeed.Reply r2 = reply("c2", list(assigned), "assigned:p1:a1");
+        NotifyFeed.Item it2 = r2.items.get(0);
+        assertEquals("/api/media/50/poster", it2.previewUrl);
+        assertEquals("Enriched summary text",
+                NotifyFeed.formatConciseBody(it2, "Enriched summary text", "From Ana"));
+
+        assertEquals(NotifyFeed.CH_SESSION_DONE, NotifyFeed.channelOf(NotifyFeed.KIND_SESSION_WAITING));
+        assertEquals(NotifyFeed.CH_ASSIGNED, NotifyFeed.channelOf(NotifyFeed.KIND_REPLY));
+        NotifyFeed.Settings s = new NotifyFeed.Settings();
+        assertTrue(s.wants(NotifyFeed.KIND_SESSION_WAITING));
+        assertTrue(s.wants(NotifyFeed.KIND_REPLY));
+    }
 }

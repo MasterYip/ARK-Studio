@@ -134,7 +134,7 @@ public class NodeSeaBackdropView extends View {
         } else {
             this.bgCenterColor = 0xFFFAFBFD;
             this.bgEdgeColor = 0xFFF0F5FC;
-            this.palette = new int[] {0xFF0066FF, 0xFF0284C7, 0xFF6366F1};
+            this.palette = new int[] {0xFF2563EB, 0xFF0284C7, 0xFF6366F1};
         }
 
         edgePaint.setStyle(Paint.Style.STROKE);

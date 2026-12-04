@@ -47,6 +47,7 @@ async function fixture() {
     "./image-copy.js": ["imageCopyMenuItems"],
     "./api.js": ["authenticatedUrl"],
     "./graph-force.js": ["applyRepulsion"],
+    "./graph-layout-cache.js": ["loadForcePositions", "saveForcePositions", "clearForcePositions", "nodePositionKey"],
     "./assign-menu.js": ["assignMenuItem"],
     "./export-menu.js": ["exportBundleMenuItem"],
     "./node-history.js": ["historyMenuItem"],

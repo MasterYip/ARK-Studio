@@ -121,4 +121,13 @@ public class UiModeStoreTest {
         Set<String> stale = new LinkedHashSet<>(Arrays.asList("deleted_proj", "other_proj"));
         assertTrue(UiModeStore.resolveVisibleProjectIds(projects, stale).isEmpty());
     }
+
+    @Test
+    public void fontScalePresetsAreMonotonicAndDefaultToOne() {
+        assertEquals(0.86f, UiModeStore.fontScaleForLevel(UiModeStore.FONT_SIZE_COMPACT), 0.001f);
+        assertEquals(0.93f, UiModeStore.fontScaleForLevel(UiModeStore.FONT_SIZE_SMALL), 0.001f);
+        assertEquals(1.00f, UiModeStore.fontScaleForLevel(UiModeStore.FONT_SIZE_NORMAL), 0.001f);
+        assertEquals(1.10f, UiModeStore.fontScaleForLevel(UiModeStore.FONT_SIZE_LARGE), 0.001f);
+        assertEquals(1.00f, UiModeStore.fontScaleForLevel(99), 0.001f);
+    }
 }

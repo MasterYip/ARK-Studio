@@ -19,6 +19,23 @@ export function memberCount(project) {
   return users === null ? null : users + teams;
 }
 
+/** Human-readable byte size ("0 B", "428 KB", "14.3 MB", "1.25 GB"). */
+export function formatBytes(bytes) {
+  if (bytes === null || bytes === undefined || bytes === "") return "—";
+  const n = Number(bytes);
+  if (!Number.isFinite(n) || n < 0) return "—";
+  if (n < 1024) return `${Math.round(n)} B`;
+  const units = ["KB", "MB", "GB", "TB"];
+  let val = n / 1024;
+  let u = 0;
+  while (val >= 1024 && u < units.length - 1) {
+    val /= 1024;
+    u += 1;
+  }
+  const fixed = val >= 100 ? val.toFixed(0) : val >= 10 ? val.toFixed(1) : val.toFixed(2);
+  return `${fixed.replace(/\.0+$/, "").replace(/(\.\d*[1-9])0+$/, "$1")} ${units[u]}`;
+}
+
 /**
  * Rows for the list.  `admin` (Admin › Project storage) adds the folder;
  * `local` (one shared current project) limits archiving to the open project,
@@ -30,6 +47,11 @@ export function projectRows(projects, { admin = false, local = false, openId = "
     const permission = p.permission || (local ? "admin" : "read");
     const status = projectStatus(p);
     const isAdmin = (RANK[permission] || 0) >= RANK.admin;
+    const dbBytes = typeof p.db_bytes === "number" && Number.isFinite(p.db_bytes) ? p.db_bytes : null;
+    const attachmentsBytes = typeof p.attachments_bytes === "number" && Number.isFinite(p.attachments_bytes) ? p.attachments_bytes : null;
+    const sizeBytes = typeof p.size_bytes === "number" && Number.isFinite(p.size_bytes)
+      ? p.size_bytes
+      : (dbBytes !== null || attachmentsBytes !== null ? (dbBytes || 0) + (attachmentsBytes || 0) : null);
     return {
       id: p.id,
       name: p.name || p.id,
@@ -37,6 +59,9 @@ export function projectRows(projects, { admin = false, local = false, openId = "
       permission,
       lastActive: p.my_last_active_at || p.updated || p.created || "",
       members: memberCount(p),
+      dbBytes,
+      attachmentsBytes,
+      sizeBytes,
       location: admin ? (p.path || p.folder || "") : "",
       open: p.id === openId,
       actions: {

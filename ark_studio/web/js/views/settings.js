@@ -3069,7 +3069,7 @@ export function renderSettings(host, ctx) {
     // Admin: server
     health: operator([h("section", { class: "panel settings-panel settings-health-panel" }, setupHealthCard(ctx))]),
     serverEnv: operator([serverEnvironmentPanel()]),
-    globalAssistant: operator([serverAssistantPanel()]),
+    globalAssistant: operator([serverAssistantPanel(ctx)]),
     providers: operator([providersPanel]),
     gpu: operator([gpuPanel]),
     tunnel: operator([tunnelSection]),

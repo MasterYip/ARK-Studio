@@ -27,6 +27,7 @@ async function fixture(layout = "mind") {
     "./image-copy.js": { imageCopyMenuItems: () => [] },
     "./api.js": { authenticatedUrl() {} },
     "./graph-force.js": { applyRepulsion() {} },
+    "./graph-layout-cache.js": { loadForcePositions: () => new Map(), saveForcePositions: () => false, clearForcePositions: () => {}, nodePositionKey: (n) => n?.uid || String(n?.id ?? "") },
     "./assign-menu.js": { assignMenuItem() {} },
     "./export-menu.js": { exportBundleMenuItem() {} },
     "./node-history.js": { historyMenuItem() {} },

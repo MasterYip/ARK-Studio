@@ -35,10 +35,17 @@ public final class UiModeStore {
     public static final String FEED_SCOPE_ALL = SimpleFeedModel.FEED_SCOPE_ALL;
     public static final String HIDDEN_SENTINEL_NONE = "__none__";
 
+    /** Device-local font size presets (never synced to desktop). */
+    public static final int FONT_SIZE_COMPACT = 0;
+    public static final int FONT_SIZE_SMALL = 1;
+    public static final int FONT_SIZE_NORMAL = 2;
+    public static final int FONT_SIZE_LARGE = 3;
+
     private static final String PREFS = "ark_ui_mode";
     private static final String KEY_MODE = "ui_mode";
     private static final String KEY_LAYOUT = "simple_feed_layout";
     private static final String KEY_FEED_SCOPE = "simple_feed_scope";
+    private static final String KEY_FONT_SIZE = "local_font_size";
     private static final String KEY_CHOSEN = "ui_mode_chosen";
     private static final String KEY_FEED_HIDDEN_PROJECTS = "feed_hidden_projects";
 
@@ -182,6 +189,82 @@ public final class UiModeStore {
         SharedPreferences.Editor ed = prefs(c).edit().putString(KEY_FEED_SCOPE, clean);
         if (!prefix.isEmpty()) ed.putString(prefix + KEY_FEED_SCOPE, clean);
         ed.apply();
+    }
+
+    /** Device-local font size preset ({@link #FONT_SIZE_COMPACT}..{@link #FONT_SIZE_LARGE}). */
+    public static int getFontSize(Context c) {
+        if (c == null) return FONT_SIZE_NORMAL;
+        int raw = prefs(c).getInt(KEY_FONT_SIZE, FONT_SIZE_NORMAL);
+        if (raw < FONT_SIZE_COMPACT || raw > FONT_SIZE_LARGE) return FONT_SIZE_NORMAL;
+        return raw;
+    }
+
+    public static void setFontSize(Context c, int level) {
+        if (c == null) return;
+        int clean = Math.max(FONT_SIZE_COMPACT, Math.min(FONT_SIZE_LARGE, level));
+        prefs(c).edit().putInt(KEY_FONT_SIZE, clean).apply();
+    }
+
+    public static float fontScaleForLevel(int level) {
+        switch (level) {
+            case FONT_SIZE_COMPACT: return 0.86f;
+            case FONT_SIZE_SMALL: return 0.93f;
+            case FONT_SIZE_LARGE: return 1.10f;
+            case FONT_SIZE_NORMAL:
+            default: return 1.00f;
+        }
+    }
+
+    public static float fontScaleMultiplier(Context c) {
+        return fontScaleForLevel(getFontSize(c));
+    }
+
+    /** Wraps an Activity base context with the user's device-local font scale multiplier. */
+    public static Context wrapFontScale(Context base) {
+        if (base == null) return null;
+        float mult = fontScaleMultiplier(base);
+        if (Math.abs(mult - 1.0f) < 0.005f) return base;
+        android.content.res.Configuration cfg = new android.content.res.Configuration(
+                base.getResources().getConfiguration());
+        float sys = cfg.fontScale > 0f ? cfg.fontScale : 1.0f;
+        cfg.fontScale = Math.max(0.75f, Math.min(1.50f, sys * mult));
+        return base.createConfigurationContext(cfg);
+    }
+
+    public static String fontSizeLabel(Context c, int level) {
+        if (c == null) return "";
+        switch (level) {
+            case FONT_SIZE_COMPACT: return c.getString(R.string.font_size_compact);
+            case FONT_SIZE_SMALL: return c.getString(R.string.font_size_small);
+            case FONT_SIZE_LARGE: return c.getString(R.string.font_size_large);
+            case FONT_SIZE_NORMAL:
+            default: return c.getString(R.string.font_size_normal);
+        }
+    }
+
+    /** Presents a modern ActionSheet to pick device-local font size and recreates the Activity smoothly. */
+    public static void showFontSizePicker(android.app.Activity activity) {
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
+        int current = getFontSize(activity);
+        int[] levels = {FONT_SIZE_COMPACT, FONT_SIZE_SMALL, FONT_SIZE_NORMAL, FONT_SIZE_LARGE};
+        String[] scales = {"86%", "93%", "100%", "110%"};
+        com.masteryip.arkstudio.ui.ActionSheet.Builder sheet = com.masteryip.arkstudio.ui.ActionSheet.with(activity)
+                .title(activity.getString(R.string.font_size_label))
+                .subtitle(activity.getString(R.string.font_size_hint));
+        for (int i = 0; i < levels.length; i++) {
+            final int lvl = levels[i];
+            String label = fontSizeLabel(activity, lvl) + "  (" + scales[i] + ")";
+            sheet.add(com.masteryip.arkstudio.ui.ActionSheet.Item.of(
+                    "font_" + lvl, label,
+                    lvl == current ? R.drawable.ic_pulse_check : 0, 0,
+                    () -> {
+                        if (getFontSize(activity) == lvl) return;
+                        setFontSize(activity, lvl);
+                        activity.recreate();
+                        activity.overridePendingTransition(0, 0);
+                    }));
+        }
+        sheet.show();
     }
 
     public static boolean hasChosenUiMode(Context c) {

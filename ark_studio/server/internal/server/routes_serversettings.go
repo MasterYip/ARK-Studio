@@ -21,29 +21,35 @@ package server
 // say whether they exist and where they come from.
 
 import (
+	"errors"
 	"os"
 	"runtime"
 	"strings"
 
 	"arkstudio/go/internal/assistcfg"
+	"arkstudio/go/internal/chat"
 	"arkstudio/go/internal/compat/pyjson"
 	"arkstudio/go/internal/settings"
 )
 
-const serverSettingsPath = "/api/server/settings"
+const (
+	serverSettingsPath              = "/api/server/settings"
+	serverSettingsAssistantPath     = "/api/server/settings/assistant"
+	serverSettingsAssistantTestPath = "/api/server/settings/assistant/test"
+)
 
-var serverSettingsGoOnly = []PortedRoute{{"goonly:exact:" + serverSettingsPath, "GET,HEAD"}}
+var serverSettingsGoOnly = []PortedRoute{
+	{"goonly:exact:" + serverSettingsPath, "GET,HEAD"},
+	{"goonly:exact:" + serverSettingsAssistantPath, "PATCH"},
+	{"goonly:exact:" + serverSettingsAssistantTestPath, "POST"},
+}
 
 func init() { GoOnlyRoutes = append(GoOnlyRoutes, serverSettingsGoOnly...) }
 
-// serverSettingsGet answers GET /api/server/settings.
-func (c *reqCtx) serverSettingsGet() error {
-	if err := c.requireServerOperator(); err != nil {
-		return err
-	}
+func (c *reqCtx) serverSettingsPayload() (*pyjson.Object, error) {
 	layer, err := assistcfg.Describe()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	sources, envNames := pyjson.NewObject(), pyjson.NewObject()
 	for _, key := range []string{"base_url", "model", "reasoning_effort", "timeout"} {
@@ -68,6 +74,88 @@ func (c *reqCtx) serverSettingsGet() error {
 	environment := pyjson.NewObject("mode", mode, "platform", runtime.GOOS, "version", c.app.Cfg.ReleaseVersion,
 		"private_dir", assistcfg.PrivateDir(), "projects_root", c.app.Root, "proxy_var", setupProxyVar(),
 		"key_envs", keys)
-	c.ok(pyjson.NewObject("assistant", assistant, "environment", environment))
+	return pyjson.NewObject("assistant", assistant, "environment", environment), nil
+}
+
+// serverSettingsGet answers GET /api/server/settings.
+func (c *reqCtx) serverSettingsGet() error {
+	if err := c.requireServerOperator(); err != nil {
+		return err
+	}
+	payload, err := c.serverSettingsPayload()
+	if err != nil {
+		return err
+	}
+	c.ok(payload)
+	return nil
+}
+
+// serverSettingsAssistantPatch answers PATCH /api/server/settings/assistant.
+func (c *reqCtx) serverSettingsAssistantPatch() error {
+	if err := c.requireServerOperator(); err != nil {
+		return err
+	}
+	if err := assistcfg.Save(c.body); err != nil {
+		var ae *assistcfg.Error
+		if errors.As(err, &ae) {
+			return apiErr(400, ae.Message, "INVALID_CONFIG")
+		}
+		return err
+	}
+	payload, err := c.serverSettingsPayload()
+	if err != nil {
+		return err
+	}
+	c.ok(payload)
+	return nil
+}
+
+// serverSettingsAssistantTest answers POST /api/server/settings/assistant/test.
+func (c *reqCtx) serverSettingsAssistantTest() error {
+	if err := c.requireServerOperator(); err != nil {
+		return err
+	}
+	cfg, err := assistcfg.Load()
+	if err != nil {
+		return err
+	}
+	if c.body != nil {
+		if v := strings.TrimRight(strings.TrimSpace(pyjson.Str(c.body.Value("base_url"))), "/"); v != "" {
+			if !strings.HasPrefix(v, "http://") && !strings.HasPrefix(v, "https://") {
+				return apiErr(400, "base_url must start with http:// or https://", "INVALID_CONFIG")
+			}
+			cfg.Set("base_url", v)
+		}
+		if v := strings.TrimSpace(pyjson.Str(c.body.Value("model"))); v != "" {
+			cfg.Set("model", v)
+		}
+		if v := strings.ToLower(strings.TrimSpace(pyjson.Str(c.body.Value("reasoning_effort")))); v != "" {
+			cfg.Set("reasoning_effort", v)
+		}
+		if raw := c.body.Value("timeout"); raw != nil && strings.TrimSpace(pyjson.Str(raw)) != "" {
+			n, err := assistcfg.PyInt(raw)
+			if err != nil || n < 5 || n > 600 {
+				return apiErr(400, "timeout must be between 5 and 600 seconds", "INVALID_CONFIG")
+			}
+			cfg.Set("timeout", n)
+		}
+		if pyjson.Truthy(c.body.Value("clear_api_key")) {
+			cfg.Set("api_key", "")
+		} else if v := strings.TrimSpace(pyjson.Str(c.body.Value("api_key"))); v != "" {
+			cfg.Set("api_key", v)
+		}
+	}
+	if !pyjson.Truthy(cfg.Value("api_key")) {
+		return apiErr(409, "No global Assistant API key is configured.", "GLOBAL_CONFIG_REQUIRED")
+	}
+	out, err := chat.TestConnection(c.ctx, cfg)
+	if err != nil {
+		var pe *chat.PyError
+		if errors.As(err, &pe) && chat.IsValueError(pe) {
+			return apiErr(400, pe.Message, "")
+		}
+		return err
+	}
+	c.ok(out)
 	return nil
 }

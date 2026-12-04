@@ -10,6 +10,7 @@
     <color name="ark_border">#E1E5EB</color>
     <color name="ark_accent">#2563EB</color>
     <color name="ark_accent_soft">#EAF1FF</color>
+    <color name="ark_primary_btn">#2563EB</color>
     <color name="ark_on_accent">#FFFFFF</color>
     <color name="ark_danger">#DC2626</color>
     <color name="ark_danger_soft">#FEF2F2</color>

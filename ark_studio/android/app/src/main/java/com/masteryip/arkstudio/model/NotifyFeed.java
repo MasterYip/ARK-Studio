@@ -26,7 +26,9 @@ public final class NotifyFeed {
     public static final String KIND_APPROVAL = "approval";
     public static final String KIND_SESSION_ERROR = "session_error";
     public static final String KIND_SESSION_DONE = "session_done";
+    public static final String KIND_SESSION_WAITING = "session_waiting";
     public static final String KIND_ASSIGNED = "assigned";
+    public static final String KIND_REPLY = "reply";
 
     /** Notification channels; decisions and approvals share one. */
     public static final String CH_REVIEW = "ark_review";
@@ -54,8 +56,10 @@ public final class NotifyFeed {
             case KIND_SESSION_ERROR:
                 return CH_SESSION;
             case KIND_SESSION_DONE:
+            case KIND_SESSION_WAITING:
                 return CH_SESSION_DONE;
             case KIND_ASSIGNED:
+            case KIND_REPLY:
                 return CH_ASSIGNED;
             default:
                 return CH_OTHER;
@@ -77,9 +81,11 @@ public final class NotifyFeed {
         public final String linkRef;
         public final String unitType;
         public final String route;
-        /** assigned: who assigned (username and display name). */
+        /** assigned/reply: who acted (username and display name). */
         public final String by;
         public final String byName;
+        /** Optional server-provided preview image URL (empty if none). */
+        public final String previewUrl;
 
         Item(JSONObject o) {
             JSONObject p = o.optJSONObject("project");
@@ -100,7 +106,83 @@ public final class NotifyFeed {
             by = o.isNull("by") ? "" : o.optString("by");
             String name = o.isNull("by_name") ? "" : o.optString("by_name");
             byName = name.isEmpty() ? by : name;
+            String pv = firstNonEmpty(
+                    optClean(o, "preview_url"),
+                    optClean(o, "image_url"),
+                    optClean(o, "thumbnail_url"));
+            if (pv.isEmpty()) {
+                List<SimpleFeedModel.MediaRef> media = SimpleFeedModel.extractMedia(o);
+                if (!media.isEmpty()) {
+                    SimpleFeedModel.MediaRef first = media.get(0);
+                    pv = first.isVideo && !first.posterUrl.isEmpty() ? first.posterUrl : first.url;
+                }
+            }
+            previewUrl = pv;
         }
+
+        private static String optClean(JSONObject o, String key) {
+            if (o == null || o.isNull(key)) return "";
+            String v = o.optString(key, "").trim();
+            return "null".equals(v) ? "" : v;
+        }
+
+        private static String firstNonEmpty(String... values) {
+            for (String v : values) {
+                if (v != null && !v.isEmpty()) return v;
+            }
+            return "";
+        }
+    }
+
+    /**
+     * Builds a cut-to-the-point notification headline: {@code [Tag] Core title} (or
+     * {@code [Tag·N] Core title} for multi-item batches), deduplicating any leading prefix that
+     * repeats the tag (e.g. {@code 决策：}).
+     */
+    public static String formatConciseTitle(String shortTag, String rawTitle, int count, String fallback) {
+        String tag = shortTag == null ? "" : shortTag.trim();
+        String title = rawTitle == null ? "" : rawTitle.trim().replaceAll("\\s+", " ");
+        if (!tag.isEmpty() && !title.isEmpty()) {
+            String stripped = title.replaceFirst("^(?:\\[" + java.util.regex.Pattern.quote(tag) + "\\]\\s*|"
+                    + java.util.regex.Pattern.quote(tag) + "[：:]\\s*)", "").trim();
+            if (!stripped.isEmpty()) title = stripped;
+        }
+        if (title.isEmpty()) title = fallback == null ? "" : fallback.trim();
+        if (tag.isEmpty()) return title;
+        String badge = count > 1 ? ("[" + tag + "·" + count + "]") : ("[" + tag + "]");
+        return title.isEmpty() ? badge : (badge + " " + title);
+    }
+
+    /**
+     * Cleans notification body prose to cut straight to the point: strips Markdown syntax and
+     * boilerplate phrases ("Assigned to you by ...", "等你回复："), falling back cleanly to the
+     * enriched unit/session excerpt or short fallback.
+     */
+    public static String formatConciseBody(Item item, String enrichedExcerpt, String fallback) {
+        String rawBody = item == null ? "" : (item.body == null ? "" : item.body.trim());
+        String cleanedBody = cleanBodyBoilerplate(rawBody);
+        if (!cleanedBody.isEmpty()) {
+            return SimpleFeedModel.foldExcerpt(cleanedBody, 110);
+        }
+        String cleanExcerpt = enrichedExcerpt == null ? "" : SimpleFeedModel.foldExcerpt(enrichedExcerpt, 110);
+        if (!cleanExcerpt.isEmpty()) {
+            return cleanExcerpt;
+        }
+        return fallback == null ? "" : fallback.trim();
+    }
+
+    private static String cleanBodyBoilerplate(String raw) {
+        if (raw == null || raw.isEmpty()) return "";
+        String s = raw.trim();
+        if (s.startsWith("Assigned to you by ") || s.startsWith("assigned to you by ")) {
+            return "";
+        }
+        if (s.startsWith("等你回复：") || s.startsWith("等你回复:")) {
+            s = s.substring(5).trim();
+        } else if (s.startsWith("Waiting for reply:")) {
+            s = s.substring("Waiting for reply:".length()).trim();
+        }
+        return s;
     }
 
     /** A parsed reply. */
@@ -163,8 +245,10 @@ public final class NotifyFeed {
                 case KIND_SESSION_ERROR:
                     return sessionErrors;
                 case KIND_SESSION_DONE:
+                case KIND_SESSION_WAITING:
                     return sessionsDone;
                 case KIND_ASSIGNED:
+                case KIND_REPLY:
                     return assigned;
                 default:
                     return false;

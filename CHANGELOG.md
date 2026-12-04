@@ -6,6 +6,56 @@ Notable changes to ARK Studio are recorded here. The format follows
 
 ## [Unreleased]
 
+## [2.1.18] - 2026-12-04
+
+### Added
+
+- **Android Native App (`T-0273 R26–R30`)**:
+  - Rich Markdown rendering with clickable links and anchors inside callouts
+    and comments, plus full native **Review Group** (`RG`) detail, member
+    navigation, and decision support.
+  - **Me** page stability fixes (legacy UI fallback & single-project collapse),
+    4-level font size setting, and 1.25× Markdown line spacing.
+  - Concise push notifications with preview thumbnails and direct Review Group
+    deep-links.
+  - Aligned primary blue buttons & active capsules with the ARK Logo palette
+    (`#2563EB` / `#1D4ED8`), enlarged sticky bottom icon buttons (125%), and
+    added channel sub-tab unread/read bubbles.
+- **Simple Mode & My Board UX Overhaul**:
+  - Unified topbar across **Reading / Waterfall / Research Lines** with live
+    search and branch filter; pinned My Board Hero & Summary consistently above
+    the Simple Feed without redundant outer titles.
+  - Replaced inline comments & disclosure lists with a **Zhihu-style centered
+    Comments & Attachments dual-tab modal** and added a persistent **quick
+    comment box** right in card footers (while removing the redundant Open
+    button).
+  - Moved submitter avatar, name & last-updated timestamp to the card header
+    with the **assignee avatar** pinned top-right, and added full **Review
+    Group** hydration (summary, review note, media, and clickable members).
+- **2D & 3D Force Graph Layout Persistence & Sub-tab Memory**:
+  - Local `localStorage` persistence for 2D and 3D Force graph coordinates
+    (with LRU eviction, neighbor-centroid placement for incremental new nodes,
+    and clean reset on **Re-layout**).
+  - Remember the last visited sub-tab independently for **Research**,
+    **Execute**, and **Output** primary workspace tabs.
+- **Settings Enhancements**:
+  - Made the **Global Assistant layer** in Settings › Server editable and
+    testable directly from the UI (atomic `0600` write to `assistant.json`
+    with immediate hot-reload, no restart required).
+  - Fixed **My Projects** column alignment, removed redundant Open buttons,
+    and added per-project **Database & Attachments storage size** reporting.
+
+### Fixed
+
+- **Feed & My Board Stability**: pinned list order during live unread→read
+  clicks (re-sorting only on re-entry, channel switch, or explicit refresh),
+  eliminated My Board multi-project repaint cascades & 30s token-tick redraws,
+  switched Waterfall to a fixed-aspect-ratio CSS Grid to prevent image-load
+  reflows, fixed expanded Reading Card blank/jump on cached re-renders, lifted
+  sticky expanded footers above the workbench status bar, fixed cross-project
+  media `?ark_project=` URLs, and restored **Read full** buttons on multi-line
+  approval/acceptance excerpts.
+
 ## [2.1.17] - 2026-12-04
 
 ### Added

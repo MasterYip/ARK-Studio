@@ -32,7 +32,7 @@ import java.util.List;
  */
 final class ZhihuReviewCardView {
     private static final int[] AVATAR_PALETTE = {
-            0xFF0066FF, 0xFF059669, 0xFFD97706, 0xFF7C3AED, 0xFF0891B2, 0xFFDB2777
+            0xFF2563EB, 0xFF059669, 0xFFD97706, 0xFF7C3AED, 0xFF0891B2, 0xFFDB2777
     };
 
     private ZhihuReviewCardView() {}
@@ -64,11 +64,16 @@ final class ZhihuReviewCardView {
     }
 
     static int zhihuBlue(Context c) {
-        return Ui.isDark(c) ? Ui.color(c, R.color.ark_link) : 0xFF0066FF;
+        return Ui.isDark(c) ? Ui.color(c, R.color.ark_link) : Ui.color(c, R.color.ark_blue);
+    }
+
+    /** Primary solid button fill aligned with the ARK prism logo (#2563EB light / #1D4ED8 dark). */
+    static int zhihuBrandBlue(Context c) {
+        return Ui.primaryBtn(c);
     }
 
     static int zhihuBrandBlue() {
-        return 0xFF0066FF;
+        return 0xFF2563EB;
     }
 
     static int zhihuBlueSoft(Context c) {
@@ -324,6 +329,11 @@ final class ZhihuReviewCardView {
      * Displays outline star when unmarked and colored filled star (+ count if 2+) when marked.
      */
     static View markerStarButton(BaseActivity a, String projectId, String unitUid, org.json.JSONObject rawUnit) {
+        return markerStarButton(a, projectId, unitUid, rawUnit, 16, 12f);
+    }
+
+    static View markerStarButton(BaseActivity a, String projectId, String unitUid,
+                                 org.json.JSONObject rawUnit, int iconDp, float textSp) {
         LinearLayout btn = Ui.row(a);
         btn.setGravity(Gravity.CENTER_VERTICAL);
         btn.setPadding(Ui.dp(a, 4), Ui.dp(a, 5), Ui.dp(a, 5), Ui.dp(a, 5));
@@ -331,9 +341,9 @@ final class ZhihuReviewCardView {
 
         ImageView starIv = new ImageView(a);
         starIv.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        btn.addView(starIv, Ui.lp(Ui.dp(a, 16), Ui.dp(a, 16)));
+        btn.addView(starIv, Ui.lp(Ui.dp(a, iconDp), Ui.dp(a, iconDp)));
 
-        TextView countTv = Ui.oneLine(Ui.mediumLabel(a, "", 12f, zhihuMuted(a)));
+        TextView countTv = Ui.oneLine(Ui.mediumLabel(a, "", textSp, zhihuMuted(a)));
         countTv.setVisibility(View.GONE);
         btn.addView(countTv, Ui.margins(a, Ui.WRAP, Ui.WRAP, 3, 0, 0, 0));
 

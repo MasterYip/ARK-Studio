@@ -112,6 +112,7 @@ final class SimpleFeedPage extends ShellActivity.Page {
     private LinearLayout searchBarHost;
     private LinearLayout channelTabsHost;
     private final TextView[] channelLabels = new TextView[CHANNELS.length];
+    private final TextView[] channelBadges = new TextView[CHANNELS.length];
     private final View[] channelUnderlines = new View[CHANNELS.length];
     private View filterActiveDot;
     private EditText searchInput;
@@ -182,6 +183,21 @@ final class SimpleFeedPage extends ShellActivity.Page {
 
     com.masteryip.arkstudio.model.UnreadBadges.NeedsBadge latestHomeBadge() {
         return latestHomeBadge;
+    }
+
+    List<SimpleFeedModel.ProjectOption> currentProjectOptions() {
+        return projectOptions == null ? Collections.emptyList() : new ArrayList<>(projectOptions);
+    }
+
+    void selectChannel(String channel) {
+        if (channel == null || channel.isEmpty()) return;
+        if (!channel.equals(selectedChannel)) {
+            selectedChannel = channel;
+            updateChannelTabStyles();
+            if (dynamicBody != null) {
+                paintDynamicBody();
+            }
+        }
     }
 
     void refreshFromScopeOrLayout() {
@@ -294,8 +310,13 @@ final class SimpleFeedPage extends ShellActivity.Page {
     private void applyParsedFeed(ParsedFeed parsed) {
         seenMutationVersion = SimpleFeedDetailActivity.mutationVersion;
         seenLocalReadVersion = SimpleFeedCache.localReadVersion;
-        allItems = parsed.items;
-        projectOptions = parsed.projects;
+        boolean hasBoard = parsed.snap != null && parsed.snap.board != null;
+        if (hasBoard || allItems.isEmpty()) {
+            allItems = parsed.items;
+        }
+        if (hasBoard || projectOptions.isEmpty() || parsed.projects.size() > projectOptions.size()) {
+            projectOptions = parsed.projects;
+        }
         if (parsed.snap != null && parsed.snap.me != null) {
             JSONObject profile = parsed.snap.me.optJSONObject("profile");
             if (profile != null) a.applyProfileAvatar(profile);
@@ -462,7 +483,9 @@ final class SimpleFeedPage extends ShellActivity.Page {
         GradientDrawable capsuleBg = new GradientDrawable();
         capsuleBg.setColor(Ui.isDark(a) ? Ui.color(a, R.color.ark_input) : ZhihuReviewCardView.zhihuSurface(a));
         capsuleBg.setCornerRadius(Ui.dp(a, 999));
-        capsuleBg.setStroke(Math.max(2, Ui.dp(a, 1.4f)), ZhihuReviewCardView.zhihuBlue(a));
+        int searchBorder = ColorUtils.setAlphaComponent(
+                Ui.color(a, R.color.ark_blue), Ui.isDark(a) ? 185 : 215);
+        capsuleBg.setStroke(Math.max(2, Ui.dp(a, 1.3f)), searchBorder);
         capsule.setBackground(capsuleBg);
         capsule.setPadding(Ui.dp(a, 12), Ui.dp(a, 3), Ui.dp(a, 3), Ui.dp(a, 3));
 
@@ -524,11 +547,11 @@ final class SimpleFeedPage extends ShellActivity.Page {
         });
         capsule.addView(clearSearchBtn, Ui.lp(Ui.WRAP, Ui.dp(a, 30)));
 
-        // Solid Zhihu Blue #0066FF "搜索" pill anchored inside right edge
+        // ARK logo blue "搜索" pill anchored inside right edge
         TextView searchBtn = Ui.oneLine(Ui.label(a, a.getString(R.string.simple_search_btn),
                 12.5f, Color.WHITE, true));
         searchBtn.setGravity(Gravity.CENTER);
-        searchBtn.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuBrandBlue(), 0, a, 999));
+        searchBtn.setBackground(Ui.rounded(Ui.primaryBtn(a), 0, a, 999));
         searchBtn.setPadding(Ui.dp(a, 14), 0, Ui.dp(a, 14), 0);
         Ui.clickable(searchBtn, v -> {
             Async.main().removeCallbacks(searchDebounceTask);
@@ -603,6 +626,7 @@ final class SimpleFeedPage extends ShellActivity.Page {
                 sourceItems = mergeWithExtraNodes(allItems, extraAllNodes);
             }
         }
+        updateChannelTabBadges(sourceItems, visibleProjIds, allProjectsHidden, feedScope);
         List<SimpleFeedModel.FeedItem> visible = allProjectsHidden
                 ? Collections.emptyList()
                 : SimpleFeedModel.filterItems(
@@ -703,16 +727,24 @@ final class SimpleFeedPage extends ShellActivity.Page {
             LinearLayout tab = Ui.column(a);
             tab.setGravity(Gravity.CENTER_HORIZONTAL);
             tab.setMinimumWidth(Ui.dp(a, 48));
-            tab.setPadding(Ui.dp(a, 11), Ui.dp(a, 6), Ui.dp(a, 11), Ui.dp(a, 4));
+            tab.setPadding(Ui.dp(a, 9), Ui.dp(a, 6), Ui.dp(a, 9), Ui.dp(a, 4));
 
             // Explicit WRAP_CONTENT width is critical inside HorizontalScrollView so text never collapses!
+            LinearLayout labelRow = Ui.row(a);
+            labelRow.setGravity(Gravity.CENTER_VERTICAL);
             TextView lbl = Ui.label(a, a.getString(CHANNEL_LABELS[i]),
                     active ? 15.5f : 14.5f,
                     active ? ZhihuReviewCardView.zhihuTitle(a) : ZhihuReviewCardView.zhihuMuted(a),
                     active);
             lbl.setSingleLine(true);
             channelLabels[i] = lbl;
-            tab.addView(lbl, Ui.lp(Ui.WRAP, Ui.WRAP));
+            labelRow.addView(lbl, Ui.lp(Ui.WRAP, Ui.WRAP));
+
+            TextView badge = Ui.badgePill(a);
+            channelBadges[i] = badge;
+            labelRow.addView(badge, Ui.margins(a, Ui.WRAP, Ui.dp(a, 15), 4, 0, 0, 0));
+
+            tab.addView(labelRow, Ui.lp(Ui.WRAP, Ui.WRAP));
 
             View underline = new View(a);
             int underlineColor = Ui.isDark(a) ? ZhihuReviewCardView.zhihuTitle(a) : ZhihuReviewCardView.zhihuBlue(a);
@@ -755,6 +787,31 @@ final class SimpleFeedPage extends ShellActivity.Page {
             View ul = channelUnderlines[i];
             if (ul != null) {
                 ul.setBackground(Ui.rounded(active ? underlineCol : Color.TRANSPARENT, 0, a, 999));
+            }
+        }
+    }
+
+    /** Updates per-channel count bubbles in place: amber when any item is unread, grey when all read. */
+    private void updateChannelTabBadges(
+            List<SimpleFeedModel.FeedItem> sourceItems,
+            Set<String> visibleProjIds,
+            boolean allProjectsHidden,
+            String feedScope) {
+        com.masteryip.arkstudio.model.UnreadBadges.NeedsBadge[] badges =
+                SimpleFeedModel.computeChannelBadges(
+                        sourceItems, visibleProjIds, allProjectsHidden, CHANNELS, feedScope);
+        int warnBg = Ui.warn(a);
+        int seenBg = Ui.muted(a);
+        for (int i = 0; i < CHANNELS.length; i++) {
+            TextView pill = channelBadges[i];
+            if (pill == null) continue;
+            com.masteryip.arkstudio.model.UnreadBadges.NeedsBadge b = i < badges.length ? badges[i] : null;
+            if (b == null || b.state == com.masteryip.arkstudio.model.UnreadBadges.NeedsBadge.State.NONE) {
+                Ui.styleBadgePill(pill, "", 0, Color.WHITE);
+            } else if (b.state == com.masteryip.arkstudio.model.UnreadBadges.NeedsBadge.State.NEW) {
+                Ui.styleBadgePill(pill, b.label, warnBg, Color.WHITE);
+            } else {
+                Ui.styleBadgePill(pill, b.label, seenBg, Color.WHITE);
             }
         }
     }

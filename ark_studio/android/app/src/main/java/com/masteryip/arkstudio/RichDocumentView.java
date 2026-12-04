@@ -61,17 +61,18 @@ final class RichDocumentView extends WebView {
         int link = Ui.color(c, R.color.ark_link);
         int accent = Ui.accent(c);
         int accentSoft = Ui.accentSoft(c);
+        float fontPx = 15.0f * UiModeStore.fontScaleMultiplier(c);
         return String.format(Locale.ROOT,
                 ":root{color-scheme:%s;"
                         + "--doc-bg:#%06x;--doc-text:#%06x;--doc-muted:#%06x;--doc-border:#%06x;"
                         + "--doc-code-bg:#%06x;--doc-alt-bg:#%06x;--doc-link:#%06x;"
                         + "--doc-accent:#%06x;--doc-accent-soft:#%06x;"
-                        + "background:#%06x;color:#%06x}a{color:#%06x}",
+                        + "background:#%06x;color:#%06x}html,body{font-size:%.2fpx;line-height:1.28}a{color:#%06x}",
                 dark ? "dark" : "light",
                 bg & 0xffffff, text & 0xffffff, muted & 0xffffff, border & 0xffffff,
                 codeBg & 0xffffff, altBg & 0xffffff, link & 0xffffff,
                 accent & 0xffffff, accentSoft & 0xffffff,
-                bg & 0xffffff, text & 0xffffff, link & 0xffffff);
+                bg & 0xffffff, text & 0xffffff, fontPx, link & 0xffffff);
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -151,7 +152,7 @@ final class RichDocumentView extends WebView {
                         if ("/open".equals(uri.getPath())) {
                             target = uri.getQueryParameter("ref");
                         } else if ("/index.html".equals(uri.getPath()) && uri.getFragment() != null) {
-                            return false;
+                            target = "#" + uri.getFragment();
                         }
                     } else {
                         target = uri.toString();
@@ -257,6 +258,44 @@ final class RichDocumentView extends WebView {
             if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(false);
         }
         return super.onTouchEvent(event);
+    }
+
+    /**
+     * Resolves an in-document heading/section anchor (e.g. {@code overview}, {@code arm_d1})
+     * inside the rendered WebView DOM and reports its vertical pixel offset relative to this view,
+     * or {@code -1} if not found.
+     */
+    void findAnchorOffsetPx(String anchorId, java.util.function.IntConsumer onOffsetPx) {
+        if (released || anchorId == null || anchorId.trim().isEmpty() || onOffsetPx == null) {
+            if (onOffsetPx != null) onOffsetPx.accept(-1);
+            return;
+        }
+        String quoted = JSONObject.quote(anchorId.trim());
+        String js = "(function(id){"
+                + "var el=document.getElementById(id);"
+                + "if(!el){var low=id.toLowerCase();var all=document.querySelectorAll('[id]');"
+                + "for(var i=0;i<all.length;i++){if((all[i].id||'').toLowerCase()===low){el=all[i];break;}}}"
+                + "if(!el) return -1;"
+                + "var r=el.getBoundingClientRect();"
+                + "return Math.max(0, Math.round(r.top + (window.scrollY||0)));"
+                + "})(" + quoted + ");";
+        evaluateJavascript(js, value -> {
+            if (released || value == null) {
+                onOffsetPx.accept(-1);
+                return;
+            }
+            try {
+                float cssTop = Float.parseFloat(value.replace("\"", "").trim());
+                if (cssTop < 0f) {
+                    onOffsetPx.accept(-1);
+                    return;
+                }
+                int px = Math.round(cssTop * getResources().getDisplayMetrics().density);
+                onOffsetPx.accept(px);
+            } catch (NumberFormatException ignored) {
+                onOffsetPx.accept(-1);
+            }
+        });
     }
 
     @Override

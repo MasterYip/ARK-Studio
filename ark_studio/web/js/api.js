@@ -93,6 +93,7 @@ export function projectApi(project) {
     updateUnit: (id, body) => call(`/api/units/${u(id)}`, { method: "PATCH", body }),
     unitReview: (id) => call(`/api/units/${u(id)}/review`).then((data) => scopeMediaUrls(data, project)),
     addComment: (id, body) => call(`/api/units/${u(id)}/comments`, { method: "POST", body }),
+    resolveComment: (id, commentId, resolved = true) => call(`/api/units/${u(id)}/comments/${u(commentId)}/resolve`, { method: "POST", body: { resolved } }),
     sendAgentMessage: (body) => call("/api/agent-messages", { method: "POST", body }),
     decideReviewGroup: (id, body) => call(`/api/reviews/${u(id)}/decide`, { method: "POST", body }),
     reviewGroupComment: (id, body) => call(`/api/reviews/${u(id)}/comments`, { method: "POST", body }),
@@ -933,6 +934,8 @@ export const api = {
   setupStatus: (refresh = false) => request(`/api/setup/status${refresh ? "?refresh=1" : ""}`),
   // Settings › Server: global Assistant layer and server environment (Go only).
   serverSettings: () => request("/api/server/settings"),
+  saveServerAssistant: (body) => request("/api/server/settings/assistant", { method: "PATCH", body, write: false }),
+  testServerAssistant: (body) => request("/api/server/settings/assistant/test", { method: "POST", body, write: false }),
   // Model accounts (routes_modelaccounts.go, D-0064).
   modelAccounts: () => request("/api/server/model-accounts", { noCache: true }),
   saveModelAccountSettings: (body) => request("/api/server/model-accounts/settings", { method: "POST", body, write: false }),

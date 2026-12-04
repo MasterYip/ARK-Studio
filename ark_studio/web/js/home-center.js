@@ -122,7 +122,20 @@ function linesIndex(ctx, entriesUids) {
 // with its own ctx (ctx.api for the project's requests).
 const panels = new Map(); // project key -> { ctx, opts }
 const panelPrefs = new Map(); // project key -> { kind, mode } (multi-project #/myboard isolation)
+const panelOrder = new Map(); // project key -> Map<entryKey, rankIndex> (stabilizes order during in-place redraws)
 let consumedReviewKindHash = "";
+
+function stabilizePanelEntries(panelKey, sorted, preserveOrder) {
+  if (!preserveOrder || !panelOrder.has(panelKey)) {
+    panelOrder.set(panelKey, new Map(sorted.map((e, i) => [e.key, i])));
+    return sorted;
+  }
+  const order = panelOrder.get(panelKey);
+  for (const e of sorted) {
+    if (!order.has(e.key)) order.set(e.key, order.size);
+  }
+  return sorted.slice().sort((a, b) => (order.get(a.key) ?? 0) - (order.get(b.key) ?? 0));
+}
 
 function hashReviewKind() {
   try {
@@ -144,7 +157,8 @@ export function redraw(ctx) {
   const panel = panelOf(ctx);
   if (!panel) return;
   const focusKey = panel.contains(document.activeElement) ? document.activeElement?.closest?.(".hc-item")?.dataset.key || "" : "";
-  const next = homeCenterPanel(ctx, panels.get(needsProjectKey(ctx))?.opts || {});
+  const savedOpts = panels.get(needsProjectKey(ctx))?.opts || {};
+  const next = homeCenterPanel(ctx, { ...savedOpts, _preserveOrder: true });
   panel.replaceWith(next);
   if (focusKey) next.querySelector(`.hc-item[data-key="${CSS.escape(focusKey)}"]`)?.focus({ preventScroll: true });
 }
@@ -167,7 +181,9 @@ function redrawAll() {
  */
 export function homeCenterPanel(ctx, opts = {}) {
   const panelKey = needsProjectKey(ctx);
-  panels.set(panelKey, { ctx, opts });
+  const preserveOrder = Boolean(opts._preserveOrder);
+  const { _preserveOrder, ...storedOpts } = opts;
+  panels.set(panelKey, { ctx, opts: storedOpts });
   liveRows = new Set();
   rowProject = panelKey;
   rowSelect = opts.select || null;
@@ -192,14 +208,14 @@ export function homeCenterPanel(ctx, opts = {}) {
     ...(S.needsAssigned || []).flatMap((b) => (b?.units || []).map((u) => u.uid)),
     ...sessions.items.map((x) => x.task_ref),
   ];
-  const all = sortEntries(centerEntries({
+  const all = stabilizePanelEntries(panelKey, sortEntries(centerEntries({
     needs: S.needsYou || [],
     assigned: S.needsAssigned || [],
     replies: S.needsReplies || [],
     sessions: sessions.items,
     linesOf: linesIndex(ctx, uids),
     isNew: (item) => cardUnseen(cardKeys(item), fresh),
-  }));
+  })), preserveOrder);
   const scopedAll = opts.onlyUnread ? all.filter((e) => Boolean(e.new)) : all;
   // Needs you's filters (type / 种类 / assignee / line), per person and project.
   const projectKey = needsProjectKey(ctx);
@@ -283,7 +299,9 @@ export function homeCenterPanel(ctx, opts = {}) {
     attachKeys(panel);
     return panel;
   }
-  const body = prefs.mode === "kind" ? byKind(ctx, shown, panelKey) : byLine(ctx, shown, rerender, opts.headExtra, panelKey);
+  const body = prefs.mode === "kind"
+    ? byKind(ctx, shown, panelKey, preserveOrder)
+    : byLine(ctx, shown, rerender, opts.headExtra, panelKey, preserveOrder);
   pruneRows(panelKey);
   // The line tree's fold buttons join the filters' row.
   const foldBar = body.querySelector(":scope > .needs-fold-bar");
@@ -389,7 +407,7 @@ function bubble(entries, total = 0) {
 }
 
 // ------------------------------------------------------------ by line
-function byLine(ctx, entries, rerender, headExtra = null, panelKey = needsProjectKey(ctx)) {
+function byLine(ctx, entries, rerender, headExtra = null, panelKey = needsProjectKey(ctx), preserveOrder = false) {
   refreshBranches(ctx);
   // The line tree takes items with `uid`, `branches` and a time.
   const wrapped = entries.map((e) => ({ uid: e.key, branches: e.branches, review_since: e.at, entry: e }));
@@ -400,7 +418,8 @@ function byLine(ctx, entries, rerender, headExtra = null, panelKey = needsProjec
   if (tree.loose) nodes.set("", { ...tree.loose, children: [] });
   const cards = (node) => {
     const list = h("div", { class: "hc-list" });
-    const items = sortEntries(node.items.map((w) => w.entry));
+    const rawItems = node.items.map((w) => w.entry);
+    const items = preserveOrder ? rawItems : sortEntries(rawItems);
     appendFoldedLazy(list, renderEntries(ctx, items, (e) => node.extra[e.key] || [], true), buildRow, { limit: LINE_FOLD_AT, key: `hc-line:${panelKey}:${node.key}` });
     return list;
   };
@@ -432,9 +451,12 @@ function kindMinis(entries) {
 }
 
 // ------------------------------------------------------------ by kind
-function byKind(ctx, entries, panelKey = needsProjectKey(ctx)) {
+function byKind(ctx, entries, panelKey = needsProjectKey(ctx), preserveOrder = false) {
   const out = h("div", { class: "hc-kinds" });
-  for (const group of groupEntriesByKind(entries)) {
+  const groups = preserveOrder
+    ? CENTER_KINDS.map((kind) => ({ kind, items: entries.filter((e) => e.kind === kind) })).filter((g) => g.items.length)
+    : groupEntriesByKind(entries);
+  for (const group of groups) {
     const list = h("div", { class: "hc-list" });
     appendFoldedLazy(list, renderEntries(ctx, group.items, (e) => e.branches, false), buildRow, { limit: KIND_FOLD_AT, key: `hc-kind:${panelKey}:${group.kind}` });
     out.appendChild(h("section", { class: `hc-kind kind-${group.kind}`, dataset: { kind: group.kind } },

@@ -190,10 +190,11 @@ export function foldExcerpt(raw, maxChars = 220) {
 export function mediaRawUrl(mediaId, projectId = "", currentProjectId = "") {
   const id = String(mediaId || "").trim();
   if (!id) return "";
-  if (projectId && currentProjectId && projectId !== currentProjectId) {
-    return `/api/p/${encodeURIComponent(projectId)}/media/${encodeURIComponent(id)}/raw`;
+  const base = `/api/media/${encodeURIComponent(id)}/raw`;
+  if (projectId && projectId !== currentProjectId) {
+    return `${base}?ark_project=${encodeURIComponent(projectId)}`;
   }
-  return `/api/media/${encodeURIComponent(id)}/raw`;
+  return base;
 }
 
 function scopeProjectApiUrl(href, projectId, currentProjectId) {
@@ -201,8 +202,8 @@ function scopeProjectApiUrl(href, projectId, currentProjectId) {
   if (!raw) return "";
   const m = /^media:(\d+)/.exec(raw);
   if (m) return mediaRawUrl(m[1], projectId, currentProjectId);
-  if (projectId && currentProjectId && projectId !== currentProjectId && /^\/api\/media\//.test(raw)) {
-    return `/api/p/${encodeURIComponent(projectId)}${raw.slice(4)}`;
+  if (projectId && projectId !== currentProjectId && raw.startsWith("/api/") && !/[?&]ark_project=/.test(raw)) {
+    return `${raw}${raw.includes("?") ? "&" : "?"}ark_project=${encodeURIComponent(projectId)}`;
   }
   return raw;
 }
@@ -292,6 +293,25 @@ export function extractMediaRefs(item, bodyText = "", reviewNote = "", { project
   return out;
 }
 
+function extractAuthorUser(rawAuthor = "", authorLabel = "") {
+  const clean = (s) => {
+    const t = String(s || "").trim();
+    if (!t) return "";
+    const noPrefix = t.replace(/^agent:/i, "").trim();
+    if (!noPrefix) return "";
+    const slash = noPrefix.indexOf("/");
+    return (slash > 0 ? noPrefix.slice(0, slash) : noPrefix).trim();
+  };
+  return clean(rawAuthor) || clean(authorLabel);
+}
+
+function isAgentAuthor(item, rawAuthor = "", authorLabel = "") {
+  if (String(rawAuthor || "").trim().toLowerCase().startsWith("agent:")) return true;
+  if (String(authorLabel || "").includes("/")) return true;
+  if (item?.agent || item?.agent_session || item?.platform || item?.platform_label) return true;
+  return false;
+}
+
 function extractUnitUid(item) {
   for (const key of ["uid", "unit_uid", "unit", "unit_id", "ref_id"]) {
     const v = str(item, key);
@@ -300,6 +320,42 @@ function extractUnitUid(item) {
   const id = str(item, "id");
   if (UNIT_UID_RE.test(id)) return id;
   return "";
+}
+
+function extractBranches(item) {
+  const out = [];
+  const seen = new Set();
+  const add = (raw) => {
+    const clean = String(raw || "").trim().replace(/^branch:/i, "").trim();
+    if (!clean || seen.has(clean)) return;
+    seen.add(clean);
+    out.push(clean);
+  };
+  if (Array.isArray(item?.branches)) {
+    for (const b of item.branches) add(b);
+  }
+  if (Array.isArray(item?.tags)) {
+    for (const tag of item.tags) {
+      if (typeof tag === "string" && /^branch:/i.test(tag.trim())) add(tag);
+    }
+  }
+  return out;
+}
+
+export function extractBranchOptions(items, { projectIds = null } = {}) {
+  if (!Array.isArray(items) || !items.length) return [];
+  const projSet = projectIds && projectIds.size ? projectIds : null;
+  const counts = new Map();
+  for (const it of items) {
+    if (!it || !Array.isArray(it.branches) || !it.branches.length) continue;
+    if (projSet && !projSet.has(it.projectId)) continue;
+    for (const b of it.branches) {
+      counts.set(b, (counts.get(b) || 0) + 1);
+    }
+  }
+  return [...counts.entries()]
+    .map(([name, count]) => ({ name, count }))
+    .sort((a, b) => (b.count - a.count) || a.name.localeCompare(b.name));
 }
 
 export function fromBoardItem(rawProject, item, groupKey, { currentProjectId = "" } = {}) {
@@ -350,6 +406,13 @@ export function fromBoardItem(rawProject, item, groupKey, { currentProjectId = "
     }
   }
 
+  const rawAuthor = firstNonEmpty(
+    str(item, "author"),
+    str(item, "by"),
+    str(item, "actor"),
+    str(item, "author_name"),
+    str(item, "by_name"),
+  );
   const authorLabel = firstNonEmpty(
     str(item, "author_label"),
     str(item, "author_name"),
@@ -361,8 +424,13 @@ export function fromBoardItem(rawProject, item, groupKey, { currentProjectId = "
     str(item, "agent"),
     str(item, "platform_label"),
     str(item, "platform"),
+    str(item, "assignee_effective"),
     str(item, "assignee"),
   );
+  const authorUser = extractAuthorUser(rawAuthor, authorLabel);
+  const authorIsAgent = isAgentAuthor(item, rawAuthor, authorLabel);
+  const assignee = firstNonEmpty(str(item, "assignee_effective"), str(item, "assignee"));
+  const assigneeFrom = item.assignee_from || null;
   const title = firstNonEmpty(
     str(item, "title"),
     str(item, "unit_title"),
@@ -373,16 +441,32 @@ export function fromBoardItem(rawProject, item, groupKey, { currentProjectId = "
   if (!uid && !title) return null;
 
   const reviewNote = firstNonEmpty(str(item, "review_note"), str(item, "note"), str(item, "reason"));
+  const summary = str(item, "summary");
+  const members = Array.isArray(item.members) ? item.members : [];
+  const groupComments = Array.isArray(item.comments) ? item.comments : [];
   const bodyText = firstNonEmpty(
     str(item, "body"),
     str(item, "review_focus"),
-    str(item, "summary"),
+    summary,
     str(item, "excerpt_plain"),
     str(item, "excerpt"),
     str(item, "preview"),
     reviewNote,
   );
-  const media = extractMediaRefs(item, bodyText, reviewNote, { projectId, currentProjectId });
+  let media = extractMediaRefs(item, bodyText, reviewNote, { projectId, currentProjectId });
+  if (looksLikeReviewGroup && members.length) {
+    const memberItems = [];
+    for (const m of members) {
+      if (!m || !Array.isArray(m.media) || !m.media.length) continue;
+      for (const entry of m.media) {
+        if (entry && typeof entry === "object") memberItems.push({ ...entry, from: entry.from || { uid: m.uid, title: m.title } });
+      }
+    }
+    if (memberItems.length) {
+      const merged = extractMediaRefs({ media: [...(Array.isArray(item.media) ? item.media : []), ...memberItems] }, bodyText, reviewNote, { projectId, currentProjectId });
+      if (merged.length > media.length) media = merged;
+    }
+  }
   const excerptSource = isCommentNotice
     ? firstNonEmpty(bodyText, reviewNote)
     : (reviewNote && bodyText && !bodyText.includes(reviewNote)
@@ -424,6 +508,7 @@ export function fromBoardItem(rawProject, item, groupKey, { currentProjectId = "
     projectId,
     projectName,
     title,
+    summary,
     reviewNote,
     bodyText,
     excerpt,
@@ -433,7 +518,13 @@ export function fromBoardItem(rawProject, item, groupKey, { currentProjectId = "
     status,
     unread,
     media,
+    members,
+    groupComments,
     authorLabel,
+    authorUser,
+    authorIsAgent,
+    assignee,
+    assigneeFrom,
     updatedAt,
     commentCount,
     round,
@@ -443,6 +534,7 @@ export function fromBoardItem(rawProject, item, groupKey, { currentProjectId = "
     pendingCount,
     reviewKind: str(item, "review_kind").toLowerCase(),
     reviewAnchors: Array.isArray(item.review_anchors) ? item.review_anchors : (Array.isArray(item.anchors) ? item.anchors : []),
+    branches: extractBranches(item),
     replyKind: isCommentNotice ? (itemKind || "reply") : "",
     replyId: isCommentNotice ? (item.id ?? null) : null,
     replyKey,
@@ -485,10 +577,22 @@ export function parseBoardFeed(boardJson, { currentProjectId = "", unitLookup = 
             if (Array.isArray(needsRec.review_anchors) && needsRec.review_anchors.length) {
               parsed.reviewAnchors = needsRec.review_anchors;
             }
+            const needsBranches = extractBranches(needsRec);
+            if (needsBranches.length) parsed.branches = [...new Set([...(parsed.branches || []), ...needsBranches])];
             if (needsRec.review_kind) {
               const rk = String(needsRec.review_kind).toLowerCase();
               parsed.reviewKind = rk;
               if (rk === "approval" && parsed.kind === "acceptance") parsed.kind = "approval";
+            }
+            if (!parsed.assignee && (needsRec.assignee_effective || needsRec.assignee)) {
+              parsed.assignee = String(needsRec.assignee_effective || needsRec.assignee).trim();
+              parsed.assigneeFrom = needsRec.assignee_from || null;
+            }
+            if (!parsed.authorLabel && (needsRec.author_label || needsRec.author || needsRec.by_label || needsRec.by)) {
+              const rawA = firstNonEmpty(str(needsRec, "author"), str(needsRec, "by"), str(needsRec, "actor"));
+              parsed.authorLabel = firstNonEmpty(str(needsRec, "author_label"), str(needsRec, "by_label"), rawA);
+              parsed.authorUser = extractAuthorUser(rawA, parsed.authorLabel);
+              parsed.authorIsAgent = isAgentAuthor(needsRec, rawA, parsed.authorLabel);
             }
             parsed.rawItem = { ...needsRec, ...(parsed.rawItem || {}), media: needsRec.media || parsed.rawItem?.media };
           }
@@ -504,7 +608,66 @@ export function parseBoardFeed(boardJson, { currentProjectId = "", unitLookup = 
               if (!parsed.excerpt && fullUnit.body) {
                 parsed.excerpt = foldExcerpt(fullUnit.body, 220);
               }
+              if (!parsed.assignee && (fullUnit.assignee_effective || fullUnit.assignee)) {
+                parsed.assignee = String(fullUnit.assignee_effective || fullUnit.assignee).trim();
+                parsed.assigneeFrom = fullUnit.assignee_from || null;
+              }
+              const unitBranches = extractBranches(fullUnit);
+              if (unitBranches.length) parsed.branches = [...new Set([...(parsed.branches || []), ...unitBranches])];
             }
+          }
+        } else if (parsed.targetKind === "review_group" && parsed.reviewGroupId) {
+          const needsRec = needsLookup?.get(`${parsed.projectId}\n${parsed.reviewGroupId}`)
+            || (parsed.projectId === currentProjectId ? needsLookup?.get(parsed.reviewGroupId) : null);
+          if (needsRec) {
+            const members = Array.isArray(needsRec.members) ? needsRec.members : (parsed.members || []);
+            parsed.members = members;
+            parsed.pendingCount = Math.max(parsed.pendingCount || 0, members.length);
+            if (needsRec.summary) parsed.summary = String(needsRec.summary).trim();
+            if (!parsed.reviewNote && needsRec.review_note) parsed.reviewNote = String(needsRec.review_note).trim();
+            if (!parsed.bodyText && (parsed.summary || parsed.reviewNote)) {
+              parsed.bodyText = parsed.summary || parsed.reviewNote;
+            }
+            if (!parsed.excerpt && (parsed.summary || parsed.reviewNote)) {
+              parsed.excerpt = foldExcerpt(parsed.summary || parsed.reviewNote, 220);
+            }
+            if (!parsed.round && (needsRec.round || needsRec.review_round)) {
+              parsed.round = Number(needsRec.round || needsRec.review_round) || 0;
+            }
+            if (needsRec.review_kind) parsed.reviewKind = String(needsRec.review_kind).toLowerCase();
+            const gComments = Array.isArray(needsRec.comments) ? needsRec.comments : (parsed.groupComments || []);
+            parsed.groupComments = gComments;
+            parsed.commentCount = Math.max(
+              parsed.commentCount || 0,
+              Number(needsRec.comments_open) || 0,
+              gComments.length,
+            );
+            if (Array.isArray(needsRec.anchors) && needsRec.anchors.length) parsed.reviewAnchors = needsRec.anchors;
+            const needsBranches = extractBranches(needsRec);
+            if (needsBranches.length) parsed.branches = [...new Set([...(parsed.branches || []), ...needsBranches])];
+            const memberMedia = [];
+            for (const m of members) {
+              if (!m || !Array.isArray(m.media) || !m.media.length) continue;
+              for (const entry of m.media) {
+                if (entry && typeof entry === "object") memberMedia.push({ ...entry, from: entry.from || { uid: m.uid, title: m.title } });
+              }
+            }
+            const richMedia = extractMediaRefs(
+              { ...needsRec, media: [...(Array.isArray(needsRec.media) ? needsRec.media : []), ...memberMedia] },
+              parsed.summary || "",
+              parsed.reviewNote || "",
+              { projectId: parsed.projectId, currentProjectId },
+            );
+            if (richMedia.length) parsed.media = richMedia;
+            parsed.rawItem = {
+              ...needsRec,
+              ...(parsed.rawItem || {}),
+              members,
+              summary: needsRec.summary ?? parsed.rawItem?.summary,
+              review_note: needsRec.review_note ?? parsed.rawItem?.review_note,
+              comments: needsRec.comments ?? parsed.rawItem?.comments,
+              review_kind: needsRec.review_kind ?? parsed.rawItem?.review_kind,
+            };
           }
         }
         const prev = dedup.get(parsed.stableKey);
@@ -520,6 +683,7 @@ export function parseBoardFeed(boardJson, { currentProjectId = "", unitLookup = 
             unread: winner.unread || loser.unread,
             assignedKey: winner.assignedKey || loser.assignedKey,
             media: winner.media?.length ? winner.media : loser.media,
+            branches: [...new Set([...(winner.branches || []), ...(loser.branches || [])])],
           });
         }
       }
@@ -707,8 +871,14 @@ export function matchesChannel(item, channel) {
   return item.kind === channel;
 }
 
+function matchesBranch(item, branch) {
+  if (!branch) return true;
+  const list = Array.isArray(item?.branches) ? item.branches : [];
+  return list.some((b) => b === branch || b.startsWith(`${branch}/`));
+}
+
 /** Count matching items per channel for tab badges. */
-export function channelCounts(items, { projectIds = null, query = "" } = {}) {
+export function channelCounts(items, { projectIds = null, branch = "", query = "" } = {}) {
   const counts = {};
   for (const ch of SIMPLE_FEED_CHANNELS) counts[ch] = 0;
   if (!Array.isArray(items) || !items.length) return counts;
@@ -717,6 +887,7 @@ export function channelCounts(items, { projectIds = null, query = "" } = {}) {
   for (const it of items) {
     if (!it) continue;
     if (projSet && !projSet.has(it.projectId)) continue;
+    if (!matchesBranch(it, branch)) continue;
     if (!matchesQuery(it, needle)) continue;
     for (const ch of SIMPLE_FEED_CHANNELS) {
       if (matchesChannel(it, ch)) counts[ch] += 1;
@@ -727,13 +898,16 @@ export function channelCounts(items, { projectIds = null, query = "" } = {}) {
 
 function matchesQuery(item, needle) {
   if (!needle) return true;
-  const hay = [item.title, item.uid, item.excerpt, item.bodyText, item.projectName, item.authorLabel, item.kind]
+  const hay = [
+    item.title, item.uid, item.excerpt, item.bodyText, item.projectName, item.authorLabel, item.kind,
+    ...(Array.isArray(item.branches) ? item.branches : []),
+  ]
     .join(" ")
     .toLowerCase();
   return hay.includes(needle);
 }
 
-export function filterFeedItems(items, { projectIds = null, channel = "all", query = "", nowMs = Date.now() } = {}) {
+export function filterFeedItems(items, { projectIds = null, channel = "all", branch = "", query = "", nowMs = Date.now() } = {}) {
   if (!Array.isArray(items) || !items.length) return [];
   const projSet = projectIds && projectIds.size ? projectIds : null;
   const ch = SIMPLE_FEED_CHANNELS.includes(channel) ? channel : "all";
@@ -742,6 +916,7 @@ export function filterFeedItems(items, { projectIds = null, channel = "all", que
   const out = items.filter((it) => {
     if (!it) return false;
     if (projSet && !projSet.has(it.projectId)) return false;
+    if (!matchesBranch(it, branch)) return false;
     if (!matchesChannel(it, ch)) return false;
     if (!matchesQuery(it, needle)) return false;
     return true;

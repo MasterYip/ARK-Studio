@@ -69,4 +69,27 @@ public class NodeRichMarkdownTest {
         assertArrayEquals(new String[]{"单测", "**175/175**"}, MarkdownView.tableCells(rows[1]));
         assertArrayEquals(new String[]{"X", "Y|Z"}, MarkdownView.tableCells("| X | Y\\|Z |"));
     }
+
+    @Test
+    public void reviewNoteAnchorLinksAndExperimentReviewGroupRefsParseCleanly() {
+        String note = "请查收 [总览对照](#overview)、[Arm D1/D2 6-split 明细](#arm_d1) 与 [Arm D3 配对曲线](#arm_d3)，"
+                + "并在 [下一步建议](#next) 中拍板。详见 X-0142 与 RG-12。";
+        Markdown.Inline inline = Markdown.inline(note);
+        assertEquals("请查收 总览对照、Arm D1/D2 6-split 明细 与 Arm D3 配对曲线，并在 下一步建议 中拍板。详见 X-0142 与 RG-12。",
+                inline.text);
+        List<String> hrefs = new ArrayList<>();
+        for (Markdown.Span span : inline.spans) {
+            if (span.type == Markdown.Span.LINK) hrefs.add(span.href);
+        }
+        assertEquals(6, hrefs.size());
+        assertEquals("#overview", hrefs.get(0));
+        assertEquals("#arm_d1", hrefs.get(1));
+        assertEquals("#arm_d3", hrefs.get(2));
+        assertEquals("#next", hrefs.get(3));
+        assertEquals("X-0142", hrefs.get(4));
+        assertEquals("RG-12", hrefs.get(5));
+        assertEquals("anchor", Markdown.linkKind("#arm_d1"));
+        assertEquals("unit", Markdown.linkKind("X-0142"));
+        assertEquals("unit", Markdown.linkKind("RG-12"));
+    }
 }

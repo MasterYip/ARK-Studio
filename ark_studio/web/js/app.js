@@ -4,6 +4,7 @@ import {
   startEarlyGet, adoptBootRequests, prefetchProject, dropProjectPrefetch, checkConnectivity, syncState,
 } from "./api.js";
 import { homeIsBoard } from "./home-flags.js";
+import { rememberRouteSubtab, savedWorkspaceSubtab } from "./workspace-subtab-cache.js";
 import "./mention-picker.js"; // @ member picker in comment, reply and note boxes
 import { liveSync } from "./live-sync.js";
 import { loadPresence, setPresenceEnabled } from "./presence.js";
@@ -217,13 +218,15 @@ function navigateWorkspace(workspace, detail = null) {
   let sub = "story";
   let taskView = null;
   let review = null;
+  const simpleMode = getUiMode(S.session?.user) === "simple";
+  const resolvedDetail = detail != null ? detail : savedWorkspaceSubtab(workspace, { simpleMode });
   if (workspace === "research") {
-    const stage = String(detail || "").replace(/^plan\//, "");
-    if (detail === "idea" || detail === "capture") tab = "ideas";
-    else if (/^review(\/|$)/.test(String(detail || ""))) {
+    const stage = String(resolvedDetail || "").replace(/^plan\//, "");
+    if (resolvedDetail === "idea" || resolvedDetail === "capture") tab = "ideas";
+    else if (/^review(\/|$)/.test(String(resolvedDetail || ""))) {
       // Research › Review: "review" (waiting) or "review/history".
       tab = "review";
-      review = reviewView(String(detail).split("/")[1]);
+      review = reviewView(String(resolvedDetail).split("/")[1]);
     } else if (PLAN_SUBS.includes(stage)) {
       tab = "plan";
       sub = stage;
@@ -234,11 +237,11 @@ function navigateWorkspace(workspace, detail = null) {
   } else if (workspace === "map") tab = "map";
   else if (workspace === "execute") {
     tab = "tasks";
-    // Simple Mode's 3rd tab is "Sessions"; in Full Mode, Execute opens Runs first when Home is the message center.
-    taskView = EXECUTE_VIEW_ALIASES[detail]
-      || (getUiMode(S.session?.user) === "simple" ? "sessions" : (homeIsBoard() ? "sessions" : "board"));
+    // Simple Mode's 3rd tab is "Sessions"; in Full Mode, Execute remembers the last sub-tab (defaulting to Runs/Board).
+    taskView = EXECUTE_VIEW_ALIASES[resolvedDetail]
+      || (simpleMode ? "sessions" : (homeIsBoard() ? "sessions" : "board"));
   } else if (workspace === "output") {
-    tab = detail === "distribution" ? "distribution" : "production";
+    tab = resolvedDetail === "distribution" ? "distribution" : "production";
   } else if (workspace === "assistant") tab = "chat";
   else if (workspace === "settings") tab = "settings";
   else if (workspace === "editor") {
@@ -254,6 +257,7 @@ function navigateWorkspace(workspace, detail = null) {
       && (!taskView || S.taskView === taskView)
       && (!review || reviewView(S.reviewView) === review)
       && workspaceForTab(S.tab) === workspace) {
+    rememberRouteSubtab({ tab, sub, taskView: taskView || S.taskView, reviewView: review || S.reviewView });
     syncTopbar();
     return;
   }
@@ -261,6 +265,7 @@ function navigateWorkspace(workspace, detail = null) {
   if (taskView) S.taskView = EXECUTE_VIEWS.includes(taskView) ? taskView : "board";
   if (review) S.reviewView = review;
   S.workspace = workspace;
+  rememberRouteSubtab(S);
   const hash = workspace === "research"
     ? (tab === "ideas" ? "#/research/idea" : tab === "review" ? reviewHash(S.reviewView) : `#/research/${sub}`)
     : workspace === "execute" ? `#/execute/${S.taskView}`
@@ -321,6 +326,7 @@ const ctx = {
   },
   closeUnit: () => closeInspector(ctx),
   openSessionSidebar: () => openSessionSidebar(),
+  openAssistantSidebar: () => openAssistantSidebar(),
   navigateWorkspace: (workspace, detail = null) => navigateWorkspace(workspace, detail),
   openInEditor: (source, options = {}) => openInEditor(ctx, source, options),
   openUnitInEditor: (unit, options = {}) => openUnitInEditor(ctx, unit, options),
@@ -2307,6 +2313,7 @@ async function renderRoute({ keepScroll = false, preloaded = null } = {}) {
     return;
   }
   document.body.dataset.tab = S.tab;
+  rememberRouteSubtab(S);
   // Auto-collapse left/right/bottom sidebars on full-bleed Global MyBoard
   // without mutating persisted workbench visibility (T-0240).
   setImmersiveMode(S.tab === "myboard");
@@ -3866,6 +3873,11 @@ window.addEventListener(OPEN_AGENT_CONVERSATION, (event) => {
 function openSessionSidebar() {
   if (shellActive()) showView("sessions", true);
   else navigateWorkspace("execute", "sessions");
+}
+
+function openAssistantSidebar() {
+  if (shellActive()) showView("assistant", true);
+  else navigate("chat");
 }
 
 // Ctrl+Shift+F: Search view (prefilled with the selected text); F4 /

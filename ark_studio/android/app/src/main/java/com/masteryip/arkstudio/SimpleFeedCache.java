@@ -56,6 +56,7 @@ final class SimpleFeedCache {
     private static volatile long boardAtMs = 0L;
     private static volatile JSONObject cachedBoard;
     private static volatile JSONObject cachedMe;
+    private static volatile List<SimpleFeedModel.ProjectOption> cachedProjects = Collections.emptyList();
     static volatile long localReadVersion = 0L;
     private static boolean diskBoardHydrated = false;
     private static boolean diskMeHydrated = false;
@@ -133,6 +134,7 @@ final class SimpleFeedCache {
         cachedBoard = null;
         cachedBoot = null;
         cachedMe = null;
+        cachedProjects = Collections.emptyList();
         cachedOverview = null;
         cachedRuns = null;
         cachedMapGraph = null;
@@ -277,11 +279,70 @@ final class SimpleFeedCache {
     }
 
     static List<SimpleFeedModel.ProjectOption> knownProjects(AccountSession s) {
+        if (s == null) return Collections.emptyList();
+        String uk = userKeyOf(s);
+        if (!uk.isEmpty() && uk.equals(userScopeKey)) {
+            List<SimpleFeedModel.ProjectOption> memo = cachedProjects;
+            if (memo != null && !memo.isEmpty()) return memo;
+        }
         Snapshot snap = peekFast(s);
         if (snap == null || snap.board == null) return Collections.emptyList();
         List<SimpleFeedModel.ProjectOption> list = SimpleFeedModel.extractPendingProjects(
                 snap.board, SimpleFeedModel.parseBoard(snap.board));
+        if (list != null && !list.isEmpty() && uk.equals(userScopeKey)) {
+            cachedProjects = list;
+        }
         return list == null ? Collections.emptyList() : list;
+    }
+
+    /**
+     * Fetches the multi-project list asynchronously (preferring {@code /api/me/board}, falling back
+     * to {@code /api/projects}) so the Quick Menu project filter never collapses to 1 project.
+     */
+    static List<SimpleFeedModel.ProjectOption> fetchKnownProjects(ArkClient api, AccountSession session) {
+        if (api == null || session == null) return Collections.emptyList();
+        final String uk = userKeyOf(session);
+        final ArkClient bounded = api.copyWithTimeouts(8000, 20000);
+        try {
+            JSONObject board = bounded.get("/api/me/board");
+            if (board != null) {
+                List<SimpleFeedModel.ProjectOption> list = SimpleFeedModel.extractPendingProjects(
+                        board, SimpleFeedModel.parseBoard(board));
+                synchronized (SimpleFeedCache.class) {
+                    ensureUserScopeLocked(uk, false, false);
+                    cachedBoard = board;
+                    boardAtMs = System.currentTimeMillis();
+                    diskBoardHydrated = true;
+                    if (list != null && !list.isEmpty()) cachedProjects = list;
+                }
+                writeJsonAsync(userFile(uk, "board.json"), board);
+                if (list != null && !list.isEmpty()) return list;
+            }
+        } catch (Throwable ignored) {}
+        try {
+            JSONObject res = bounded.get("/api/projects");
+            org.json.JSONArray arr = res == null ? null : res.optJSONArray("projects");
+            if (arr != null && arr.length() > 0) {
+                List<SimpleFeedModel.ProjectOption> out = new java.util.ArrayList<>(arr.length());
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject p = arr.optJSONObject(i);
+                    if (p == null) continue;
+                    String id = p.optString("id", "").trim();
+                    if (id.isEmpty()) continue;
+                    String name = p.optString("name", "").trim();
+                    out.add(new SimpleFeedModel.ProjectOption(id, name.isEmpty() ? id : name, 0, 0, 0));
+                }
+                if (!out.isEmpty()) {
+                    synchronized (SimpleFeedCache.class) {
+                        if (uk.equals(userScopeKey) && (cachedProjects == null || cachedProjects.size() < out.size())) {
+                            cachedProjects = out;
+                        }
+                    }
+                    return out;
+                }
+            }
+        } catch (Throwable ignored) {}
+        return knownProjects(session);
     }
 
     /** Runs board + bootstrap (+ optional me/overview) concurrently on an 8-thread pool. */
@@ -289,7 +350,7 @@ final class SimpleFeedCache {
                                   boolean includeMe, boolean includeOverview) throws Exception {
         final String uk = userKeyOf(session);
         final String pk = projectKeyOf(session);
-        final ArkClient bounded = api.copyWithTimeouts(6000, 12000);
+        final ArkClient bounded = api.copyWithTimeouts(8000, 25000);
         Future<JSONObject> boardFut = POOL.submit(() -> bounded.get(forceFresh ? "/api/me/board?fresh=1" : "/api/me/board"));
         Future<JSONObject> bootFut = POOL.submit(() -> bounded.get("/api/bootstrap"));
         Future<JSONObject> meFut = includeMe ? POOL.submit(() -> bounded.get("/api/me")) : null;
@@ -346,6 +407,11 @@ final class SimpleFeedCache {
                 cachedBoard = board;
                 boardAtMs = now;
                 diskBoardHydrated = true;
+                List<SimpleFeedModel.ProjectOption> extracted = SimpleFeedModel.extractPendingProjects(
+                        board, SimpleFeedModel.parseBoard(board));
+                if (extracted != null && !extracted.isEmpty()) {
+                    cachedProjects = extracted;
+                }
             }
             if (me != null) {
                 cachedMe = me;
@@ -958,6 +1024,7 @@ final class SimpleFeedCache {
             boardAtMs = 0L;
             cachedBoard = null;
             cachedMe = null;
+            cachedProjects = Collections.emptyList();
             diskBoardHydrated = false;
             diskMeHydrated = false;
         }
@@ -966,6 +1033,13 @@ final class SimpleFeedCache {
             diskBoardHydrated = true;
             if (cachedBoard == null) {
                 cachedBoard = readJson(userFile(uk, "board.json"));
+                if (cachedBoard != null) {
+                    List<SimpleFeedModel.ProjectOption> extracted = SimpleFeedModel.extractPendingProjects(
+                            cachedBoard, SimpleFeedModel.parseBoard(cachedBoard));
+                    if (extracted != null && !extracted.isEmpty()) {
+                        cachedProjects = extracted;
+                    }
+                }
             }
         }
         if (hydrateMe && !diskMeHydrated) {

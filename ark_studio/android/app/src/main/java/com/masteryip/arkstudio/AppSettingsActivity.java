@@ -35,10 +35,16 @@ public class AppSettingsActivity extends AppCompatActivity {
     private LinearLayout content;
     private int createdNightPref;
     private int createdNightMask;
+    private int createdFontSize;
     private boolean themeRecreating;
 
     public static Intent intent(Context c) {
         return new Intent(c, AppSettingsActivity.class);
+    }
+
+    @Override
+    protected void attachBaseContext(Context newBase) {
+        super.attachBaseContext(UiModeStore.wrapFontScale(newBase));
     }
 
     @Override
@@ -47,6 +53,7 @@ public class AppSettingsActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         createdNightPref = ThemeGuard.savedNightMode(this);
         createdNightMask = ThemeGuard.currentNightMask(this);
+        createdFontSize = UiModeStore.getFontSize(this);
 
         int chrome = ZhihuReviewCardView.zhihuChrome(this);
         getWindow().setStatusBarColor(chrome);
@@ -104,6 +111,12 @@ public class AppSettingsActivity extends AppCompatActivity {
     protected void onResume() {
         super.onResume();
         if (themeRecreating || isFinishing()) return;
+        if (createdFontSize != UiModeStore.getFontSize(this)) {
+            themeRecreating = true;
+            recreate();
+            overridePendingTransition(0, 0);
+            return;
+        }
         int currentPref = ThemeGuard.savedNightMode(this);
         int expectedMask = ThemeGuard.expectedNightMask(currentPref, ThemeGuard.systemNightMask(this));
         if (ThemeGuard.shouldRecreate(createdNightPref, currentPref, createdNightMask, expectedMask)) {
@@ -147,6 +160,12 @@ public class AppSettingsActivity extends AppCompatActivity {
                 getString(R.string.simple_me_appearance),
                 currentThemeLabel(),
                 v -> showThemePicker());
+
+        // 4. 字体大小 (Device-local Font Size ActionSheet picker)
+        addNavRow(card,
+                getString(R.string.font_size_label),
+                UiModeStore.fontSizeLabel(this, UiModeStore.getFontSize(this)),
+                v -> UiModeStore.showFontSizePicker(this));
 
         // 4. 语言
         addNavRow(card,
@@ -266,7 +285,7 @@ public class AppSettingsActivity extends AppCompatActivity {
         btn.setGravity(Gravity.CENTER);
         btn.setPadding(Ui.dp(this, 10), Ui.dp(this, 5f), Ui.dp(this, 10), Ui.dp(this, 5f));
         btn.setBackground(active
-                ? Ui.rounded(ZhihuReviewCardView.zhihuBrandBlue(), 0, this, 999)
+                ? Ui.rounded(Ui.primaryBtn(this), 0, this, 999)
                 : null);
         Ui.clickable(btn, v -> onTap.run());
         return btn;

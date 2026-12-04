@@ -89,7 +89,7 @@ public class ShellActivity extends BaseActivity {
             refresher.setProgressBackgroundColorSchemeColor(Ui.cardColor(a));
             refresher.setOnRefreshListener(() -> {
                 ArkClient.clearReadCache();
-                SimpleFeedCache.invalidate();
+                SimpleFeedCache.markStale();
                 load(true);
             });
             scroll = new ScrollView(a);
@@ -419,6 +419,32 @@ public class ShellActivity extends BaseActivity {
 
     void openSimpleQuickMenu() {
         SimpleQuickMenu.show(this);
+    }
+
+    java.util.List<com.masteryip.arkstudio.model.SimpleFeedModel.ProjectOption> simpleFeedProjectOptions() {
+        if (simpleMode && pages != null && pages.length > SIMPLE_TAB_FEED
+                && pages[SIMPLE_TAB_FEED] instanceof SimpleFeedPage) {
+            return ((SimpleFeedPage) pages[SIMPLE_TAB_FEED]).currentProjectOptions();
+        }
+        return java.util.Collections.emptyList();
+    }
+
+    void openSimpleFeedChannel(String kind) {
+        if (!simpleMode || pages == null || pages.length <= SIMPLE_TAB_FEED) return;
+        String ch = com.masteryip.arkstudio.model.SimpleFeedModel.FILTER_ALL;
+        if ("acceptance".equals(kind) || "review".equals(kind)) {
+            ch = com.masteryip.arkstudio.model.SimpleFeedModel.FILTER_ACCEPTANCE;
+        } else if ("approval".equals(kind)) {
+            ch = com.masteryip.arkstudio.model.SimpleFeedModel.FILTER_APPROVAL;
+        } else if ("decision".equals(kind)) {
+            ch = com.masteryip.arkstudio.model.SimpleFeedModel.FILTER_DECISION;
+        } else if ("assigned".equals(kind)) {
+            ch = com.masteryip.arkstudio.model.SimpleFeedModel.FILTER_ASSIGNED;
+        }
+        if (pages[SIMPLE_TAB_FEED] instanceof SimpleFeedPage) {
+            ((SimpleFeedPage) pages[SIMPLE_TAB_FEED]).selectChannel(ch);
+        }
+        select(SIMPLE_TAB_FEED);
     }
 
     void notifySimpleScopeOrLayoutChanged() {

@@ -41,7 +41,6 @@ final class SimpleMessagesPage extends ShellActivity.Page {
     private static final int COLOR_BADGE_RED = 0xFFEF4444;
     private static final int COLOR_RUN_GREEN = 0xFF10B981;
     private static final int COLOR_WAIT_AMBER = 0xFFF59E0B;
-    private static final int COLOR_ZHIHU_BLUE = 0xFF0066FF;
 
     private static final class Payload {
         final JSONObject runs;
@@ -480,7 +479,7 @@ final class SimpleMessagesPage extends ShellActivity.Page {
                     int pillFg = Ui.isDark(a) ? 0xFFFBBF24 : 0xFFD97706;
                     int pillBg = ColorUtils.setAlphaComponent(pillFg, Ui.isDark(a) ? 44 : 26);
                     host.addView(buildHighlightRow(
-                            buildIconCircle(COLOR_ZHIHU_BLUE, R.drawable.ic_zhihu_waiting, 20),
+                            buildIconCircle(Ui.primaryBtn(a), R.drawable.ic_zhihu_waiting, 20),
                             title,
                             sub,
                             ZhihuReviewCardView.zhihuMuted(a),
@@ -494,7 +493,7 @@ final class SimpleMessagesPage extends ShellActivity.Page {
                 host.addView(insetDivider(16));
                 String sub = formatBannerSub(R.string.simple_msg_waiting_sub, waiting.size());
                 host.addView(buildHighlightRow(
-                        buildIconCircle(COLOR_ZHIHU_BLUE, R.drawable.ic_zhihu_waiting, 20),
+                        buildIconCircle(Ui.primaryBtn(a), R.drawable.ic_zhihu_waiting, 20),
                         a.getString(R.string.simple_msg_waiting),
                         sub,
                         ZhihuReviewCardView.zhihuMuted(a),

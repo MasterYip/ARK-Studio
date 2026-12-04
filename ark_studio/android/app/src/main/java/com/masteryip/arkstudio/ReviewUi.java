@@ -770,7 +770,17 @@ final class ReviewUi {
             for (int i = 0; gs != null && i < gs.length(); i++) {
                 JSONObject g = gs.optJSONObject(i);
                 if (g == null) continue;
-                section.addView(Ui.small(a, a.getString(R.string.review_in_group, g.optString("title", g.optString("id")))));
+                String rgId = g.optString("id", "");
+                String rgTitle = g.optString("title", rgId);
+                String rgKind = g.optString("review_kind", "");
+                TextView row = Ui.label(a, a.getString(R.string.review_in_group, rgTitle) + " ›",
+                        13f, Ui.color(a, R.color.ark_link), false);
+                row.setPadding(0, Ui.dp(a, 4), 0, Ui.dp(a, 4));
+                if (!rgId.isEmpty()) {
+                    Ui.clickable(row, v -> a.startActivity(SimpleFeedDetailActivity.intentForReviewGroup(
+                            a, a.session.projectId, a.session.projectName, rgId, rgTitle, rgKind)));
+                }
+                section.addView(row);
             }
             JSONObject diff = info.optJSONObject("diff");
             if (inReview && diff != null) {

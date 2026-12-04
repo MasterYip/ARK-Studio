@@ -3,6 +3,7 @@
 package assistcfg
 
 import (
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -187,4 +188,105 @@ func Describe() (Layer, error) {
 		}
 	}
 	return out, nil
+}
+
+var validReasoningEfforts = map[string]bool{
+	"none": true, "minimal": true, "low": true, "medium": true, "high": true, "max": true, "xhigh": true,
+}
+
+// Save updates $ARK_PRIVATE_DIR/assistant.json atomically (0600 permissions),
+// preserving unknown fields. Empty string values clear that override from the
+// file so it falls back to environment variables or defaults. api_key is only
+// modified when non-empty or when clear_api_key is true.
+func Save(patch *pyjson.Object) error {
+	if patch == nil {
+		return nil
+	}
+	cur := fileValues()
+	if patch.Has("base_url") {
+		v := strings.TrimRight(strip(pyjson.Str(patch.Value("base_url"))), "/")
+		if v == "" {
+			cur.Delete("base_url")
+		} else {
+			if !strings.HasPrefix(v, "http://") && !strings.HasPrefix(v, "https://") {
+				return &Error{"ValueError", "base_url must start with http:// or https://"}
+			}
+			cur.Set("base_url", v)
+		}
+	}
+	if patch.Has("model") {
+		v := strip(pyjson.Str(patch.Value("model")))
+		if v == "" {
+			cur.Delete("model")
+		} else {
+			cur.Set("model", v)
+		}
+	}
+	if patch.Has("reasoning_effort") {
+		v := pytext.Lower(strip(pyjson.Str(patch.Value("reasoning_effort"))))
+		if v == "" {
+			cur.Delete("reasoning_effort")
+		} else {
+			if !validReasoningEfforts[v] {
+				return &Error{"ValueError", fmt.Sprintf("invalid reasoning_effort %q", v)}
+			}
+			cur.Set("reasoning_effort", v)
+		}
+	}
+	if patch.Has("timeout") {
+		raw := patch.Value("timeout")
+		if raw == nil || strip(pyjson.Str(raw)) == "" {
+			cur.Delete("timeout")
+		} else {
+			n, err := PyInt(raw)
+			if err != nil {
+				return err
+			}
+			if n < 5 || n > 600 {
+				return &Error{"ValueError", "timeout must be between 5 and 600 seconds"}
+			}
+			cur.Set("timeout", n)
+		}
+	}
+	if pyjson.Truthy(patch.Value("clear_api_key")) {
+		cur.Delete("api_key")
+	} else if patch.Has("api_key") {
+		v := strip(pyjson.Str(patch.Value("api_key")))
+		if v != "" {
+			cur.Set("api_key", v)
+		}
+	}
+	path := ConfigPath()
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	encoded := pyjson.DumpsIndent(cur, 2)
+	tmp, err := os.CreateTemp(dir, ".assistant-*.json.tmp")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpName)
+		}
+	}()
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(append(encoded, '\n')); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
 }

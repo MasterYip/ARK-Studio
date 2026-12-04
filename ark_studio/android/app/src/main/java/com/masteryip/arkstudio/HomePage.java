@@ -371,7 +371,7 @@ final class HomePage extends ShellActivity.Page {
         LinearLayout map = Ui.row(a);
         map.setMinimumHeight(Ui.dp(a, 44));
         map.setGravity(Gravity.CENTER);
-        map.setBackground(Ui.rounded(Ui.accent(a), 0, a, 8));
+        map.setBackground(Ui.rounded(Ui.primaryBtn(a), 0, a, 8));
         ImageView mapIcon = new ImageView(a);
         mapIcon.setImageResource(R.drawable.ic_web_map);
         int onAccent = Ui.color(a, R.color.ark_on_accent);

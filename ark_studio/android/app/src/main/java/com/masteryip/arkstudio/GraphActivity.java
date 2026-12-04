@@ -249,7 +249,7 @@ public class GraphActivity extends BaseActivity implements GraphCanvas.Listener 
             toolbarFilterBadge.setGravity(Gravity.CENTER);
             toolbarFilterBadge.setMinWidth(Ui.dp(this, 14));
             toolbarFilterBadge.setPadding(Ui.dp(this, 3), 0, Ui.dp(this, 3), 0);
-            toolbarFilterBadge.setBackground(Ui.rounded(Ui.accent(this), 0, this, 9));
+            toolbarFilterBadge.setBackground(Ui.rounded(Ui.primaryBtn(this), 0, this, 9));
             toolbarFilterBadge.setVisibility(View.GONE);
             FrameLayout.LayoutParams badgeLp = new FrameLayout.LayoutParams(
                     Ui.WRAP, Ui.dp(this, 14), Gravity.TOP | Gravity.END);

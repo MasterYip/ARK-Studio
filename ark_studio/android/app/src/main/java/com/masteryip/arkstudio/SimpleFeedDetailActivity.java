@@ -141,6 +141,7 @@ public class SimpleFeedDetailActivity extends BaseActivity {
 
     private JSONObject loadedUnit;
     private JSONObject loadedReview;
+    private JSONObject loadedReviewGroup;
     private int loadGeneration;
 
     private static final int DRAWER_TAB_COMMENTS = 0;
@@ -233,17 +234,43 @@ public class SimpleFeedDetailActivity extends BaseActivity {
     /** Convenience launcher for opening a known unit inside Simple Mode (e.g. links, create, notifications). */
     public static Intent intentForUnit(Context c, String projectId, String projectName,
                                        String uid, String title, String unitType) {
+        String cleanUid = safe(uid);
+        if (isReviewGroupRef(cleanUid)) {
+            return intentForReviewGroup(c, projectId, projectName, cleanUid, title, "");
+        }
         Intent in = new Intent(c, SimpleFeedDetailActivity.class);
         in.putExtra(EXTRA_TARGET_KIND, SimpleFeedModel.TargetKind.UNIT.name());
         in.putExtra(EXTRA_PROJECT_ID, safe(projectId));
         in.putExtra(EXTRA_PROJECT_NAME, safe(projectName));
-        in.putExtra(EXTRA_UID, safe(uid));
-        in.putExtra(EXTRA_UNIT_UID, safe(uid));
-        in.putExtra(EXTRA_TITLE, safe(title).isEmpty() ? safe(uid) : safe(title));
+        in.putExtra(EXTRA_UID, cleanUid);
+        in.putExtra(EXTRA_UNIT_UID, cleanUid);
+        in.putExtra(EXTRA_TITLE, safe(title).isEmpty() ? cleanUid : safe(title));
         in.putExtra(EXTRA_UNIT_TYPE, safe(unitType));
         in.putExtra(EXTRA_KIND, "decision".equalsIgnoreCase(unitType)
                 ? SimpleFeedModel.KIND_DECISION : SimpleFeedModel.KIND_OTHER);
         return in;
+    }
+
+    /** Convenience launcher for opening a Review Group ({@code RG-n}) natively via {@code GET /api/reviews/{id}}. */
+    public static Intent intentForReviewGroup(Context c, String projectId, String projectName,
+                                              String rgId, String title, String reviewKind) {
+        String cleanId = safe(rgId);
+        Intent in = new Intent(c, SimpleFeedDetailActivity.class);
+        in.putExtra(EXTRA_TARGET_KIND, SimpleFeedModel.TargetKind.REVIEW_GROUP.name());
+        in.putExtra(EXTRA_PROJECT_ID, safe(projectId));
+        in.putExtra(EXTRA_PROJECT_NAME, safe(projectName));
+        in.putExtra(EXTRA_UID, cleanId);
+        in.putExtra(EXTRA_REVIEW_GROUP_ID, cleanId);
+        in.putExtra(EXTRA_TITLE, safe(title).isEmpty() ? cleanId : safe(title));
+        in.putExtra(EXTRA_UNIT_TYPE, "review_group");
+        in.putExtra(EXTRA_KIND, "approval".equalsIgnoreCase(safe(reviewKind))
+                ? SimpleFeedModel.KIND_APPROVAL : SimpleFeedModel.KIND_DELIVERY);
+        return in;
+    }
+
+    static boolean isReviewGroupRef(String ref) {
+        if (ref == null) return false;
+        return ref.trim().toUpperCase(Locale.ROOT).matches("^RG-\\d{1,10}$");
     }
 
     @Override
@@ -374,7 +401,7 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         stickyBar = Ui.row(this);
         stickyBar.setGravity(Gravity.CENTER_VERTICAL);
         stickyBar.setBackgroundColor(ZhihuReviewCardView.zhihuSurface(this));
-        stickyBar.setPadding(Ui.dp(this, 14), Ui.dp(this, 9), Ui.dp(this, 14), Ui.dp(this, 11));
+        stickyBar.setPadding(Ui.dp(this, 12), Ui.dp(this, 8), Ui.dp(this, 12), Ui.dp(this, 10));
         stickyBar.setVisibility(View.GONE);
         root.addView(stickyBar, Ui.lp(Ui.MATCH, Ui.WRAP));
     }
@@ -400,10 +427,15 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         AccountSession switchedSession;
         JSONObject unit;
         JSONObject review;
+        JSONObject reviewGroup;
     }
 
     @Override
     protected void reload() {
+        if (targetKind == SimpleFeedModel.TargetKind.REVIEW_GROUP && !reviewGroupId.isEmpty()) {
+            reloadReviewGroup();
+            return;
+        }
         if (targetKind != SimpleFeedModel.TargetKind.UNIT || unitUid.isEmpty()) {
             doneRefreshing();
             renderPreviewOrReviewGroup();
@@ -494,6 +526,121 @@ public class SimpleFeedDetailActivity extends BaseActivity {
             }
             renderPreviewOrReviewGroup();
         });
+    }
+
+    /** Loads a Review Group ({@code RG-n}) natively via {@code GET /api/reviews/{id}}. */
+    private void reloadReviewGroup() {
+        final int ticket = ++loadGeneration;
+        final String requestedRgId = reviewGroupId;
+        Async.run(this, () -> {
+            DetailBundle bundle = new DetailBundle();
+            ArkClient client = api;
+            AccountSession active = session;
+            if (!targetProjectId.isEmpty() && !targetProjectId.equals(active.projectId)) {
+                try {
+                    JSONObject switched = client.post("/api/mobile/session/project",
+                            new JSONObject()
+                                    .put("project_id", targetProjectId)
+                                    .put("permission", active.permission));
+                    AccountSession updated = active.withProject(
+                            switched.optString("project_id", targetProjectId),
+                            switched.optString("project", targetProjectName),
+                            switched.optString("permission", active.permission),
+                            switched.optString("access", active.projectAccess));
+                    bundle.switchedSession = updated;
+                    client = Accounts.client(updated);
+                } catch (ApiException switchErr) {
+                    if (switchErr.isSignedOut()) throw switchErr;
+                    return bundle;
+                }
+            }
+            JSONObject res = client.get("/api/reviews/" + ArkClient.enc(requestedRgId));
+            JSONObject rg = res.optJSONObject("review");
+            if (rg == null && (res.has("members") || res.has("id"))) {
+                rg = res;
+            }
+            bundle.reviewGroup = rg;
+            return bundle;
+        }, bundle -> {
+            if (ticket != loadGeneration) return;
+            doneRefreshing();
+            if (bundle.switchedSession != null) {
+                session = bundle.switchedSession;
+                api = Accounts.client(session);
+                Accounts.update(this, session);
+                BadgeStore.get().invalidate();
+            }
+            if (bundle.reviewGroup == null) {
+                renderPreviewOrReviewGroup();
+                return;
+            }
+            loadedReviewGroup = bundle.reviewGroup;
+            BadgeStore.get().markUnitOpened(session, api, "rg:" + requestedRgId);
+            renderLoadedReviewGroup();
+        }, error -> {
+            if (ticket != loadGeneration) return;
+            doneRefreshing();
+            if (error.isSignedOut()) {
+                signedOut();
+                return;
+            }
+            renderPreviewOrReviewGroup();
+        });
+    }
+
+    private void renderLoadedReviewGroup() {
+        JSONObject g = loadedReviewGroup;
+        if (g == null) {
+            renderPreviewOrReviewGroup();
+            return;
+        }
+        String titleStr = ReviewUi.str(g, "title");
+        if (titleStr.isEmpty()) titleStr = initialTitle.isEmpty() ? reviewGroupId : initialTitle;
+        String reviewKind = ReviewUi.str(g, "review_kind");
+        String resolvedKind = "approval".equalsIgnoreCase(reviewKind)
+                ? SimpleFeedModel.KIND_APPROVAL
+                : SimpleFeedModel.KIND_DELIVERY;
+        String reviewNote = ReviewUi.str(g, "review_note");
+        if (reviewNote.isEmpty()) reviewNote = initialReviewNote;
+        String summary = ReviewUi.str(g, "summary");
+        if (summary.isEmpty()) summary = initialBody;
+        int round = Math.max(1, g.optInt("round", 1));
+        String author = ReviewUi.str(g, "created_by");
+        if (author.isEmpty()) author = initialAuthor;
+        String projDisplay = targetProjectName.isEmpty() ? session.projectName : targetProjectName;
+        String updatedAt = ReviewUi.str(g, "opened_at");
+        if (updatedAt.isEmpty()) updatedAt = ReviewUi.str(g, "updated_at");
+        if (updatedAt.isEmpty()) updatedAt = initialUpdatedAt;
+        JSONArray members = g.optJSONArray("members");
+        JSONArray comments = g.optJSONArray("comments");
+        List<SimpleFeedModel.MediaRef> media = collectReviewGroupMedia(g, reviewNote, summary);
+
+        renderZhihuArticle(titleStr, author, projDisplay, resolvedKind, round, updatedAt,
+                reviewNote, summary, media, members, comments);
+        renderStickyBarForReviewGroup(comments == null ? 0 : comments.length());
+        consumePendingIntentActions(null);
+    }
+
+    private List<SimpleFeedModel.MediaRef> collectReviewGroupMedia(JSONObject g, String reviewNote, String summary) {
+        List<SimpleFeedModel.MediaRef> out = new ArrayList<>();
+        Set<String> seen = new LinkedHashSet<>();
+        if (g != null) {
+            for (SimpleFeedModel.MediaRef ref : SimpleFeedModel.extractMedia(g, summary, reviewNote)) {
+                if (seen.add(ref.url)) out.add(ref);
+            }
+            JSONArray members = g.optJSONArray("members");
+            for (int i = 0; members != null && i < members.length(); i++) {
+                JSONObject m = members.optJSONObject(i);
+                if (m == null) continue;
+                for (SimpleFeedModel.MediaRef ref : SimpleFeedModel.extractMedia(m, ReviewUi.str(m, "note"))) {
+                    if (seen.add(ref.url)) out.add(ref);
+                }
+            }
+        }
+        for (SimpleFeedModel.MediaRef ref : initialMedia) {
+            if (seen.add(ref.url)) out.add(ref);
+        }
+        return out;
     }
 
     // --------------------------------------------------- Zhihu Editorial Render
@@ -677,7 +824,8 @@ public class SimpleFeedDetailActivity extends BaseActivity {
                     Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, 14));
         }
 
-        boolean waitingFullUnit = (targetKind == SimpleFeedModel.TargetKind.UNIT && loadedUnit == null);
+        boolean waitingFullUnit = (targetKind == SimpleFeedModel.TargetKind.UNIT && loadedUnit == null)
+                || (targetKind == SimpleFeedModel.TargetKind.REVIEW_GROUP && loadedReviewGroup == null);
         // Long-form reading body: crisp Zhihu reading density (15sp, 1.42x) preserving full Markdown pills/tables/code/LaTeX/Mermaid
         if (bodyStr != null && !bodyStr.trim().isEmpty()) {
             LinearLayout md = MarkdownView.render(this, bodyStr,
@@ -758,11 +906,11 @@ public class SimpleFeedDetailActivity extends BaseActivity {
             }
             float sp = tv.getTextSize() / getResources().getDisplayMetrics().scaledDensity;
             if (sp >= 13f && sp <= 15.5f) {
-                tv.setTextSize(16f);
+                tv.setTextSize(15f);
                 tv.setTextColor(ZhihuReviewCardView.zhihuBody(this));
-                tv.setLineSpacing(0f, 1.54f);
+                tv.setLineSpacing(0f, 1.25f);
             } else if (sp > 15.5f) {
-                tv.setLineSpacing(0f, 1.36f);
+                tv.setLineSpacing(0f, 1.20f);
             }
         } else if (rootView instanceof ViewGroup) {
             ViewGroup vg = (ViewGroup) rootView;
@@ -792,8 +940,9 @@ public class SimpleFeedDetailActivity extends BaseActivity {
             row.setGravity(Gravity.CENTER_VERTICAL);
             row.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuSurface(this), Ui.border(this), this, 8));
             row.setPadding(Ui.dp(this, 12), Ui.dp(this, 10), Ui.dp(this, 12), Ui.dp(this, 10));
-            TextView lbl = Ui.label(this, opt, 14f, ZhihuReviewCardView.zhihuTitle(this), false);
-            lbl.setLineSpacing(0f, 1.35f);
+            CharSequence optRich = MarkdownView.spanned(this, com.masteryip.arkstudio.model.Markdown.inline(opt), null);
+            TextView lbl = Ui.label(this, optRich, 14f, ZhihuReviewCardView.zhihuTitle(this), false);
+            lbl.setLineSpacing(0f, 1.25f);
             row.addView(lbl, Ui.lp(0, Ui.WRAP, 1));
             row.addView(Ui.mediumLabel(this, "›", 16f, ZhihuReviewCardView.zhihuBlue(this)),
                     Ui.margins(this, Ui.WRAP, Ui.WRAP, 8, 0, 0, 0));
@@ -805,7 +954,7 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         return box;
     }
 
-    /** Soft #F0F6FF Zhihu review focus callout with 3dp left #0066FF accent bar. */
+    /** Soft #F0F6FF Zhihu review focus callout with 3dp left #0066FF accent bar and full rich Markdown + clickable links/anchors. */
     private View buildZhihuCallout(String note) {
         LinearLayout box = Ui.column(this);
         GradientDrawable fill = Ui.rounded(ZhihuReviewCardView.zhihuCalloutBg(this), 0, this, 8);
@@ -820,10 +969,37 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         box.addView(Ui.label(this, getString(R.string.simple_review_focus_title),
                 12.5f, ZhihuReviewCardView.zhihuBlue(this), true));
 
-        TextView body = Ui.label(this, note, 15f, ZhihuReviewCardView.zhihuTitle(this), false);
-        body.setLineSpacing(0f, 1.55f);
-        box.addView(body, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 5, 0, 0));
+        LinearLayout md = MarkdownView.render(this, note,
+                this::handleSimpleLink,
+                this::loadSimpleMarkdownImage);
+        applyCalloutProseStyle(md);
+        box.addView(md, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 5, 0, 0));
         return box;
+    }
+
+    /** Styles review-callout Markdown blocks cleanly without breaking monospace, tables, pills, or RichDocumentView. */
+    private void applyCalloutProseStyle(View rootView) {
+        if (rootView instanceof RichDocumentView || rootView instanceof android.widget.TableLayout) {
+            return;
+        }
+        if (rootView instanceof TextView) {
+            TextView tv = (TextView) rootView;
+            android.graphics.Typeface tf = tv.getTypeface();
+            if (tf != null && tf.equals(android.graphics.Typeface.MONOSPACE)) {
+                return;
+            }
+            float sp = tv.getTextSize() / getResources().getDisplayMetrics().scaledDensity;
+            if (sp >= 13f && sp <= 15.5f) {
+                tv.setTextSize(14.5f);
+                tv.setTextColor(ZhihuReviewCardView.zhihuTitle(this));
+                tv.setLineSpacing(0f, 1.25f);
+            }
+        } else if (rootView instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) rootView;
+            for (int i = 0; i < vg.getChildCount(); i++) {
+                applyCalloutProseStyle(vg.getChildAt(i));
+            }
+        }
     }
 
     private View buildMediaGallery(List<SimpleFeedModel.MediaRef> media, String fallbackTitle) {
@@ -1050,27 +1226,115 @@ public class SimpleFeedDetailActivity extends BaseActivity {
 
     private View buildReviewGroupMembers(JSONArray members) {
         LinearLayout box = Ui.column(this);
-        box.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuPillBg(this), 0, this, 10));
-        box.setPadding(Ui.dp(this, 12), Ui.dp(this, 10), Ui.dp(this, 12), Ui.dp(this, 10));
-        box.addView(Ui.label(this, getString(R.string.simple_detail_members, members.length()),
-                13.5f, ZhihuReviewCardView.zhihuTitle(this), true),
-                Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, 6));
+        box.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuPillBg(this), Ui.border(this), this, 12));
+        box.setPadding(Ui.dp(this, 12), Ui.dp(this, 12), Ui.dp(this, 12), Ui.dp(this, 10));
+
+        int pendingCount = 0;
+        for (int i = 0; i < members.length(); i++) {
+            JSONObject m = members.optJSONObject(i);
+            if (m != null && ReviewUi.str(m, "outcome").isEmpty()) pendingCount++;
+        }
+        LinearLayout headerRow = Ui.row(this);
+        headerRow.setGravity(Gravity.CENTER_VERTICAL);
+        headerRow.addView(Ui.label(this, getString(R.string.simple_detail_members, members.length()),
+                14f, ZhihuReviewCardView.zhihuTitle(this), true), Ui.lp(0, Ui.WRAP, 1f));
+        if (pendingCount > 0) {
+            headerRow.addView(Ui.chip(this,
+                    getString(R.string.simple_topic_meta_pending, pendingCount),
+                    ZhihuReviewCardView.zhihuBlue(this), ZhihuReviewCardView.zhihuBlueSoft(this)));
+        }
+        box.addView(headerRow, Ui.margins(this, Ui.MATCH, Ui.WRAP, 2, 0, 2, 10));
+
         for (int i = 0; i < members.length(); i++) {
             JSONObject m = members.optJSONObject(i);
             if (m == null) continue;
-            String mUid = SimpleFeedModel.extractUnitUid(m);
-            String mTitle = m.optString("title", mUid);
-            LinearLayout row = Ui.row(this);
-            row.setPadding(0, Ui.dp(this, 8), 0, Ui.dp(this, 8));
-            row.addView(Ui.oneLine(Ui.label(this, mTitle, 14f, ZhihuReviewCardView.zhihuTitle(this), false)),
-                    Ui.lp(0, Ui.WRAP, 1));
-            row.addView(Ui.label(this, " ›", 16f, ZhihuReviewCardView.zhihuMuted(this), false));
+            final String mUid = SimpleFeedModel.extractUnitUid(m);
+            final String mTitle = ReviewUi.str(m, "title").isEmpty() ? mUid : ReviewUi.str(m, "title");
+            final String mType = ReviewUi.str(m, "type");
+            final String outcome = ReviewUi.str(m, "outcome");
+            final String mNote = ReviewUi.str(m, "note");
+            final String mExcerpt = ReviewUi.str(m, "excerpt_plain");
+            final JSONObject changes = m.optJSONObject("changes");
+
+            LinearLayout card = Ui.column(this);
+            card.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuSurface(this), Ui.border(this), this, 10));
+            card.setPadding(Ui.dp(this, 12), Ui.dp(this, 10), Ui.dp(this, 12), Ui.dp(this, 10));
+
+            // Top row: UID chip + outcome/status pill + diff summary + chevron
+            LinearLayout top = Ui.row(this);
+            top.setGravity(Gravity.CENTER_VERTICAL);
             if (!mUid.isEmpty()) {
-                Ui.clickable(row, v -> startActivity(intentForUnit(
-                        this, targetProjectId, targetProjectName, mUid, mTitle, m.optString("type", ""))));
+                top.addView(Ui.chip(this, mUid,
+                        ZhihuReviewCardView.zhihuBlue(this), ZhihuReviewCardView.zhihuBlueSoft(this)));
             }
-            box.addView(row);
-            if (i < members.length() - 1) box.addView(Ui.divider(this));
+            if (!outcome.isEmpty()) {
+                boolean sentBack = "sent_back".equals(outcome) || "sent-back".equals(outcome);
+                top.addView(Ui.chip(this, ReviewUi.outcome(this, outcome),
+                        sentBack ? Ui.warn(this) : Ui.ok(this),
+                        sentBack ? Ui.warnSoft(this) : Ui.okSoft(this)));
+            } else {
+                String st = ReviewUi.str(m, "status");
+                if (!st.isEmpty()) {
+                    top.addView(Ui.chip(this, Labels.of(this, st),
+                            ZhihuReviewCardView.zhihuMuted(this), ZhihuReviewCardView.zhihuPillBg(this)));
+                }
+            }
+            if (changes != null) {
+                int added = changes.optInt("added", 0);
+                int removed = changes.optInt("removed", 0);
+                int newMedia = changes.optInt("media", 0);
+                StringBuilder diffSb = new StringBuilder();
+                if (added > 0 || removed > 0) {
+                    diffSb.append("+").append(added).append("/-").append(removed);
+                }
+                if (newMedia > 0) {
+                    if (diffSb.length() > 0) diffSb.append(" · ");
+                    diffSb.append(newMedia).append(" 媒体");
+                }
+                if (diffSb.length() > 0) {
+                    top.addView(Ui.oneLine(Ui.label(this, diffSb.toString(), 11f,
+                            ZhihuReviewCardView.zhihuMuted(this), false)),
+                            Ui.margins(this, Ui.WRAP, Ui.WRAP, 4, 0, 0, 0));
+                }
+            }
+            top.addView(new View(this), Ui.lp(0, 1, 1f));
+            top.addView(Ui.label(this, "›", 17f, ZhihuReviewCardView.zhihuMuted(this), false));
+            card.addView(top, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, 5));
+
+            // Member title
+            TextView titleTv = Ui.label(this, mTitle, 14.5f, ZhihuReviewCardView.zhihuTitle(this), true);
+            titleTv.setMaxLines(2);
+            titleTv.setEllipsize(TextUtils.TruncateAt.END);
+            titleTv.setLineSpacing(0f, 1.3f);
+            card.addView(titleTv, Ui.lp(Ui.MATCH, Ui.WRAP));
+
+            // Member review note (rendered as rich Markdown!) or excerpt fallback
+            if (!mNote.isEmpty()) {
+                LinearLayout noteMd = MarkdownView.render(this, mNote,
+                        this::handleSimpleLink, this::loadSimpleMarkdownImage);
+                applyCalloutProseStyle(noteMd);
+                card.addView(noteMd, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 6, 0, 0));
+            } else if (!mExcerpt.isEmpty()) {
+                TextView ex = Ui.label(this, SimpleFeedModel.foldExcerpt(mExcerpt, 140),
+                        13f, ZhihuReviewCardView.zhihuMuted(this), false);
+                ex.setMaxLines(2);
+                ex.setEllipsize(TextUtils.TruncateAt.END);
+                ex.setLineSpacing(0f, 1.35f);
+                card.addView(ex, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 4, 0, 0));
+            }
+
+            // Member media thumbnails
+            List<SimpleFeedModel.MediaRef> memberMedia = SimpleFeedModel.extractMedia(m);
+            if (!memberMedia.isEmpty()) {
+                card.addView(buildCommentMediaStrip(memberMedia, mTitle),
+                        Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 8, 0, 0));
+            }
+
+            if (!mUid.isEmpty()) {
+                Ui.clickable(card, v -> startActivity(intentForUnit(
+                        this, targetProjectId, targetProjectName, mUid, mTitle, mType)));
+            }
+            box.addView(card, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, i < members.length() - 1 ? 8 : 0));
         }
         return box;
     }
@@ -1125,6 +1389,19 @@ public class SimpleFeedDetailActivity extends BaseActivity {
 
     private List<AttachmentInfo> collectAttachmentItems() {
         JSONArray raw = loadedUnit != null ? loadedUnit.optJSONArray("media") : null;
+        if (raw == null && loadedReviewGroup != null) {
+            JSONArray combined = new JSONArray();
+            JSONArray members = loadedReviewGroup.optJSONArray("members");
+            for (int i = 0; members != null && i < members.length(); i++) {
+                JSONObject m = members.optJSONObject(i);
+                JSONArray mm = m == null ? null : m.optJSONArray("media");
+                for (int j = 0; mm != null && j < mm.length(); j++) {
+                    JSONObject item = mm.optJSONObject(j);
+                    if (item != null) combined.put(item);
+                }
+            }
+            if (combined.length() > 0) raw = combined;
+        }
         if ((raw == null || raw.length() == 0) && loadedReview != null) {
             raw = loadedReview.optJSONArray("media");
             if (raw == null || raw.length() == 0) {
@@ -1563,10 +1840,17 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         String author = node.authorName.isEmpty()
                 ? getString(node.isAgent ? R.string.ni_comment_agent : R.string.oe_unassigned)
                 : node.authorName;
-        boolean canMutateUnit = targetKind == SimpleFeedModel.TargetKind.UNIT
-                && !unitUid.isEmpty() && !session.isReadOnly() && node.id > 0;
+        boolean canMutateUnit = ((targetKind == SimpleFeedModel.TargetKind.UNIT && !unitUid.isEmpty())
+                || (targetKind == SimpleFeedModel.TargetKind.REVIEW_GROUP && !reviewGroupId.isEmpty()))
+                && !session.isReadOnly() && node.id > 0;
         Runnable openReply = canMutateUnit
-                ? () -> showReplyDialog(node.id, rootThreadId, author, node.body) : null;
+                ? () -> {
+                    if (targetKind == SimpleFeedModel.TargetKind.REVIEW_GROUP) {
+                        openCommentComposer(true, -1L, -1L, "", "");
+                    } else {
+                        showReplyDialog(node.id, rootThreadId, author, node.body);
+                    }
+                } : null;
         Runnable openActionSheet = () -> showCommentActionSheet(node, isNested, rootThreadId, author, canMutateUnit);
 
         if (!isNested) {
@@ -1687,6 +1971,9 @@ public class SimpleFeedDetailActivity extends BaseActivity {
             if (!hasClickableLinks) {
                 tv.setMovementMethod(null);
                 if (onTap != null) Ui.clickable(tv, v -> onTap.run());
+            } else {
+                tv.setMovementMethod(android.text.method.LinkMovementMethod.getInstance());
+                tv.setLinksClickable(true);
             }
             ActionSheet.bindLongPress(tv, onLongPress);
         } else if (view instanceof ViewGroup) {
@@ -1971,7 +2258,7 @@ public class SimpleFeedDetailActivity extends BaseActivity {
             boolean hasImages = !pendingComposerImages.isEmpty();
             boolean canSend = !composerSending && (hasText || hasImages);
             publishBtn.setEnabled(canSend);
-            int blue = ZhihuReviewCardView.zhihuBrandBlue();
+            int blue = Ui.primaryBtn(this);
             if (composerSending) {
                 publishBtn.setText(R.string.simple_comment_sending);
                 publishBtn.setBackground(Ui.rounded(ColorUtils.setAlphaComponent(blue, 145), 0, this, 999));
@@ -2024,7 +2311,8 @@ public class SimpleFeedDetailActivity extends BaseActivity {
                     throw new IOException(getString(R.string.needs_reason_required));
                 }
                 if (isReviewGroup) {
-                    return api.post("/api/reviews/" + ArkClient.enc(reviewGroupId) + "/comments",
+                    return api.forProject(effectiveProjectId()).post(
+                            "/api/reviews/" + ArkClient.enc(reviewGroupId) + "/comments",
                             new JSONObject().put("body", finalBody));
                 }
                 JSONObject payload = replyToId > 0
@@ -2045,7 +2333,7 @@ public class SimpleFeedDetailActivity extends BaseActivity {
                     if (expandId > 0) expandedReplyThreads.add(expandId);
                 }
                 ArkClient.clearReadCache();
-                SimpleFeedCache.invalidate();
+                SimpleFeedCache.markStale();
                 BadgeStore.get().invalidate();
                 mutationVersion++;
                 if (replyToId > 0) {
@@ -2053,9 +2341,7 @@ public class SimpleFeedDetailActivity extends BaseActivity {
                 } else {
                     toast(getString(R.string.needs_commented, isReviewGroup ? reviewGroupId : unitUid));
                 }
-                if (!isReviewGroup) {
-                    reload();
-                }
+                reload();
             }, err -> {
                 composerSending = false;
                 input.setEnabled(true);
@@ -2283,8 +2569,12 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         mutateLocalCommentResolved(commentId, resolved);
         paintZhihuComments();
         mutationVersion++;
+        final boolean isGroup = targetKind == SimpleFeedModel.TargetKind.REVIEW_GROUP && !reviewGroupId.isEmpty();
         Async.run(this,
-                () -> api.post("/api/units/" + ArkClient.enc(unitUid) + "/comments/" + commentId + "/resolve",
+                () -> api.forProject(effectiveProjectId()).post(
+                        isGroup
+                                ? ("/api/reviews/" + ArkClient.enc(reviewGroupId) + "/comments/" + commentId + "/resolve")
+                                : ("/api/units/" + ArkClient.enc(unitUid) + "/comments/" + commentId + "/resolve"),
                         new JSONObject().put("resolved", resolved)),
                 ok -> {
                     ArkClient.clearReadCache();
@@ -2361,7 +2651,7 @@ public class SimpleFeedDetailActivity extends BaseActivity {
                             approval ? R.string.simple_action_approve : R.string.simple_action_accept,
                             R.string.needs_accept_note, true, "accepted",
                             approval ? "active" : "done", null)),
-                    Ui.margins(this, Ui.WRAP, Ui.dp(this, 36), 0, 0, 6, 0));
+                    Ui.margins(this, Ui.WRAP, Ui.dp(this, 40), 0, 0, 6, 0));
 
             stickyBar.addView(zhihuCapsule(
                     R.drawable.ic_zhihu_downvote,
@@ -2373,7 +2663,7 @@ public class SimpleFeedDetailActivity extends BaseActivity {
                             R.string.simple_action_send_back,
                             R.string.needs_send_back_reason, false, "sent_back",
                             approval ? "open" : "active", null)),
-                    Ui.margins(this, Ui.WRAP, Ui.dp(this, 36), 0, 0, 10, 0));
+                    Ui.margins(this, Ui.WRAP, Ui.dp(this, 40), 0, 0, 8, 0));
         } else if (openDecision) {
             List<String> options = InlineReview.options(unit.optString("body", ""));
             stickyBar.addView(zhihuCapsule(
@@ -2385,7 +2675,7 @@ public class SimpleFeedDetailActivity extends BaseActivity {
                     () -> showUnitActionDialog(
                             R.string.simple_action_decide,
                             R.string.needs_decide_answer, false, "decided", "done", options)),
-                    Ui.margins(this, Ui.WRAP, Ui.dp(this, 36), 0, 0, 10, 0));
+                    Ui.margins(this, Ui.WRAP, Ui.dp(this, 40), 0, 0, 8, 0));
         } else if (SimpleFeedModel.KIND_QUESTION.equals(initialKind) || "question".equals(type)) {
             stickyBar.addView(zhihuCapsule(
                     R.drawable.ic_zhihu_reply,
@@ -2394,40 +2684,35 @@ public class SimpleFeedDetailActivity extends BaseActivity {
                     ZhihuReviewCardView.zhihuBlueSoft(this),
                     true,
                     () -> openCommentComposer(false, -1L, -1L, "", "")),
-                    Ui.margins(this, Ui.WRAP, Ui.dp(this, 36), 0, 0, 10, 0));
+                    Ui.margins(this, Ui.WRAP, Ui.dp(this, 40), 0, 0, 8, 0));
         }
 
-        // Right side: faux "写批注…" input pill + attachment drawer trigger + comment drawer trigger
-        TextView writePill = Ui.oneLine(Ui.label(this, getString(R.string.simple_action_comment_pill),
-                13f, ZhihuReviewCardView.zhihuMuted(this), false));
-        writePill.setGravity(Gravity.CENTER_VERTICAL);
-        writePill.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuPillBg(this), 0, this, 999));
-        writePill.setPadding(Ui.dp(this, 12), 0, Ui.dp(this, 12), 0);
-        Ui.clickable(writePill, v -> openCommentComposer(false, -1L, -1L, "", ""));
-        stickyBar.addView(writePill, Ui.lp(0, Ui.dp(this, 36), 1f));
-
         int attachCount = collectAttachmentItems().size();
+        boolean compactWrite = inReview && attachCount > 0;
+        addStickyWriteControl(compactWrite, () -> openCommentComposer(false, -1L, -1L, "", ""));
+
         if (attachCount > 0) {
             View attachBtn = ZhihuReviewCardView.iconActionFlat(this, R.drawable.ic_zhihu_attach,
                     String.valueOf(attachCount),
-                    ZhihuReviewCardView.zhihuMuted(this), 13f, 16,
+                    ZhihuReviewCardView.zhihuMuted(this), 14f, 20,
                     () -> openDrawer(DRAWER_TAB_ATTACHMENTS));
-            attachBtn.setPadding(Ui.dp(this, 8), Ui.dp(this, 6), Ui.dp(this, 4), Ui.dp(this, 6));
-            stickyBar.addView(attachBtn, Ui.lp(Ui.WRAP, Ui.dp(this, 36)));
+            attachBtn.setPadding(Ui.dp(this, 7), Ui.dp(this, 6), Ui.dp(this, 5), Ui.dp(this, 6));
+            stickyBar.addView(attachBtn, Ui.lp(Ui.WRAP, Ui.dp(this, 40)));
         }
 
         if (!unitUid.isEmpty()) {
-            View starBtn = ZhihuReviewCardView.markerStarButton(this, effectiveProjectId(), unitUid, loadedUnit);
-            starBtn.setPadding(Ui.dp(this, 8), Ui.dp(this, 6), Ui.dp(this, 4), Ui.dp(this, 6));
-            stickyBar.addView(starBtn, Ui.lp(Ui.WRAP, Ui.dp(this, 36)));
+            View starBtn = ZhihuReviewCardView.markerStarButton(
+                    this, effectiveProjectId(), unitUid, loadedUnit, 20, 13.5f);
+            starBtn.setPadding(Ui.dp(this, 7), Ui.dp(this, 6), Ui.dp(this, 5), Ui.dp(this, 6));
+            stickyBar.addView(starBtn, Ui.lp(Ui.WRAP, Ui.dp(this, 40)));
         }
 
         View countBtn = ZhihuReviewCardView.iconActionFlat(this, R.drawable.ic_zhihu_comment,
                 getString(R.string.simple_action_comment, commentCount),
-                ZhihuReviewCardView.zhihuMuted(this), 13f, 17,
+                ZhihuReviewCardView.zhihuMuted(this), 14f, 21,
                 () -> openDrawer(DRAWER_TAB_COMMENTS));
-        countBtn.setPadding(Ui.dp(this, 8), Ui.dp(this, 6), Ui.dp(this, 4), Ui.dp(this, 6));
-        stickyBar.addView(countBtn, Ui.lp(Ui.WRAP, Ui.dp(this, 36)));
+        countBtn.setPadding(Ui.dp(this, 7), Ui.dp(this, 6), Ui.dp(this, 4), Ui.dp(this, 6));
+        stickyBar.addView(countBtn, Ui.lp(Ui.WRAP, Ui.dp(this, 40)));
     }
 
     private void renderStickyBarForReviewGroup(int commentCount) {
@@ -2440,55 +2725,83 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         stickyDivider.setVisibility(View.VISIBLE);
         stickyBar.setVisibility(View.VISIBLE);
 
-        boolean isApproval = SimpleFeedModel.KIND_APPROVAL.equals(initialKind);
-        stickyBar.addView(zhihuCapsule(
-                R.drawable.ic_zhihu_upvote,
-                getString(isApproval ? R.string.simple_action_approve : R.string.simple_action_accept),
-                ZhihuReviewCardView.zhihuBlue(this),
-                ZhihuReviewCardView.zhihuBlueSoft(this),
-                true,
-                () -> showReviewGroupDialog(true, isApproval)),
-                Ui.margins(this, Ui.WRAP, Ui.dp(this, 36), 0, 0, 6, 0));
+        String rgStatus = loadedReviewGroup == null ? "" : ReviewUi.str(loadedReviewGroup, "status");
+        boolean rgClosed = "closed".equalsIgnoreCase(rgStatus) || "done".equalsIgnoreCase(rgStatus);
+        boolean isApproval = SimpleFeedModel.KIND_APPROVAL.equals(initialKind)
+                || (loadedReviewGroup != null
+                && "approval".equalsIgnoreCase(ReviewUi.str(loadedReviewGroup, "review_kind")));
+        if (!rgClosed) {
+            stickyBar.addView(zhihuCapsule(
+                    R.drawable.ic_zhihu_upvote,
+                    getString(isApproval ? R.string.simple_action_approve : R.string.simple_action_accept),
+                    ZhihuReviewCardView.zhihuBlue(this),
+                    ZhihuReviewCardView.zhihuBlueSoft(this),
+                    true,
+                    () -> showReviewGroupDialog(true, isApproval)),
+                    Ui.margins(this, Ui.WRAP, Ui.dp(this, 40), 0, 0, 6, 0));
 
-        stickyBar.addView(zhihuCapsule(
-                R.drawable.ic_zhihu_downvote,
-                getString(R.string.simple_action_send_back),
-                ZhihuReviewCardView.zhihuMuted(this),
-                ZhihuReviewCardView.zhihuPillBg(this),
-                false,
-                () -> showReviewGroupDialog(false, isApproval)),
-                Ui.margins(this, Ui.WRAP, Ui.dp(this, 36), 0, 0, 8, 0));
-
-        TextView writePill = Ui.oneLine(Ui.label(this, getString(R.string.simple_action_comment_pill),
-                13f, ZhihuReviewCardView.zhihuMuted(this), false));
-        writePill.setGravity(Gravity.CENTER_VERTICAL);
-        writePill.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuPillBg(this), 0, this, 999));
-        writePill.setPadding(Ui.dp(this, 12), 0, Ui.dp(this, 12), 0);
-        Ui.clickable(writePill, v -> showReviewGroupCommentDialog());
-        stickyBar.addView(writePill, Ui.lp(0, Ui.dp(this, 36), 1f));
+            stickyBar.addView(zhihuCapsule(
+                    R.drawable.ic_zhihu_downvote,
+                    getString(R.string.simple_action_send_back),
+                    ZhihuReviewCardView.zhihuMuted(this),
+                    ZhihuReviewCardView.zhihuPillBg(this),
+                    false,
+                    () -> showReviewGroupDialog(false, isApproval)),
+                    Ui.margins(this, Ui.WRAP, Ui.dp(this, 40), 0, 0, 8, 0));
+        }
 
         int attachCount = collectAttachmentItems().size();
+        boolean compactWrite = !rgClosed && attachCount > 0;
+        addStickyWriteControl(compactWrite, this::showReviewGroupCommentDialog);
+
         if (attachCount > 0) {
             View attachBtn = ZhihuReviewCardView.iconActionFlat(this, R.drawable.ic_zhihu_attach,
                     String.valueOf(attachCount),
-                    ZhihuReviewCardView.zhihuMuted(this), 13f, 16,
+                    ZhihuReviewCardView.zhihuMuted(this), 14f, 20,
                     () -> openDrawer(DRAWER_TAB_ATTACHMENTS));
-            attachBtn.setPadding(Ui.dp(this, 8), Ui.dp(this, 6), Ui.dp(this, 4), Ui.dp(this, 6));
-            stickyBar.addView(attachBtn, Ui.lp(Ui.WRAP, Ui.dp(this, 36)));
+            attachBtn.setPadding(Ui.dp(this, 7), Ui.dp(this, 6), Ui.dp(this, 5), Ui.dp(this, 6));
+            stickyBar.addView(attachBtn, Ui.lp(Ui.WRAP, Ui.dp(this, 40)));
         }
 
         if (!unitUid.isEmpty()) {
-            View starBtn = ZhihuReviewCardView.markerStarButton(this, effectiveProjectId(), unitUid, loadedUnit);
-            starBtn.setPadding(Ui.dp(this, 8), Ui.dp(this, 6), Ui.dp(this, 4), Ui.dp(this, 6));
-            stickyBar.addView(starBtn, Ui.lp(Ui.WRAP, Ui.dp(this, 36)));
+            View starBtn = ZhihuReviewCardView.markerStarButton(
+                    this, effectiveProjectId(), unitUid, loadedUnit, 20, 13.5f);
+            starBtn.setPadding(Ui.dp(this, 7), Ui.dp(this, 6), Ui.dp(this, 5), Ui.dp(this, 6));
+            stickyBar.addView(starBtn, Ui.lp(Ui.WRAP, Ui.dp(this, 40)));
         }
 
         View countBtn = ZhihuReviewCardView.iconActionFlat(this, R.drawable.ic_zhihu_comment,
                 getString(R.string.simple_action_comment, commentCount),
-                ZhihuReviewCardView.zhihuMuted(this), 13f, 17,
+                ZhihuReviewCardView.zhihuMuted(this), 14f, 21,
                 () -> openDrawer(DRAWER_TAB_COMMENTS));
-        countBtn.setPadding(Ui.dp(this, 8), Ui.dp(this, 6), Ui.dp(this, 4), Ui.dp(this, 6));
-        stickyBar.addView(countBtn, Ui.lp(Ui.WRAP, Ui.dp(this, 36)));
+        countBtn.setPadding(Ui.dp(this, 7), Ui.dp(this, 6), Ui.dp(this, 4), Ui.dp(this, 6));
+        stickyBar.addView(countBtn, Ui.lp(Ui.WRAP, Ui.dp(this, 40)));
+    }
+
+    private void addStickyWriteControl(boolean compactIconOnly, Runnable onTap) {
+        if (compactIconOnly) {
+            stickyBar.addView(new View(this), Ui.lp(0, 1, 1f));
+            FrameLayout editBtn = new FrameLayout(this);
+            editBtn.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuPillBg(this), 0, this, 999));
+            editBtn.setContentDescription(getString(R.string.simple_action_comment_pill));
+            editBtn.setTooltipText(getString(R.string.simple_action_comment_pill));
+            ImageView icon = new ImageView(this);
+            icon.setImageResource(R.drawable.ic_web_edit);
+            icon.setColorFilter(ZhihuReviewCardView.zhihuMuted(this));
+            icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            editBtn.addView(icon, new FrameLayout.LayoutParams(
+                    Ui.dp(this, 20), Ui.dp(this, 20), Gravity.CENTER));
+            Ui.clickable(editBtn, v -> onTap.run());
+            stickyBar.addView(editBtn, Ui.margins(this, Ui.dp(this, 40), Ui.dp(this, 40), 0, 0, 4, 0));
+            return;
+        }
+        TextView writePill = Ui.oneLine(Ui.label(this, getString(R.string.simple_action_comment_pill),
+                13.5f, ZhihuReviewCardView.zhihuMuted(this), false));
+        writePill.setGravity(Gravity.CENTER_VERTICAL);
+        writePill.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuPillBg(this), 0, this, 999));
+        writePill.setPadding(Ui.dp(this, 12), 0, Ui.dp(this, 12), 0);
+        Ui.clickable(writePill, v -> onTap.run());
+        stickyBar.addView(writePill, Ui.lp(0, Ui.dp(this, 40), 1f));
     }
 
     // ----------------------------- Zhihu Fig 3/4 Draggable Bottom-Sheet Drawer (Comments + Attachments)
@@ -2745,12 +3058,12 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         LinearLayout pill = Ui.row(this);
         pill.setGravity(Gravity.CENTER);
         pill.setBackground(Ui.rounded(bg, 0, this, 999));
-        pill.setPadding(Ui.dp(this, 12), 0, Ui.dp(this, 13), 0);
+        pill.setPadding(Ui.dp(this, 10), 0, Ui.dp(this, 11), 0);
         if (iconRes != 0) {
             ImageView iv = new ImageView(this);
             iv.setImageResource(iconRes);
             iv.setColorFilter(fg);
-            pill.addView(iv, Ui.margins(this, Ui.dp(this, 14), Ui.dp(this, 14), 0, 0, 5, 0));
+            pill.addView(iv, Ui.margins(this, Ui.dp(this, 17), Ui.dp(this, 17), 0, 0, 5, 0));
         }
         TextView tv = Ui.oneLine(Ui.label(this, label, 13.5f, fg, bold));
         pill.addView(tv, Ui.lp(Ui.WRAP, Ui.WRAP));
@@ -2860,14 +3173,46 @@ public class SimpleFeedDetailActivity extends BaseActivity {
                 ? (approval ? R.string.simple_action_approve : R.string.simple_action_accept)
                 : R.string.simple_action_send_back;
         int hintRes = accept ? R.string.needs_accept_note : R.string.needs_send_back_reason;
+
+        List<JSONObject> pendingMembers = new ArrayList<>();
+        JSONArray ms = loadedReviewGroup != null
+                ? loadedReviewGroup.optJSONArray("members")
+                : (initialRawItem != null ? initialRawItem.optJSONArray("members") : null);
+        for (int i = 0; ms != null && i < ms.length(); i++) {
+            JSONObject m = ms.optJSONObject(i);
+            if (m != null && ReviewUi.str(m, "outcome").isEmpty()) pendingMembers.add(m);
+        }
+
         LinearLayout body = Ui.column(this);
         body.setPadding(Ui.dp(this, 20), Ui.dp(this, 10), Ui.dp(this, 20), 0);
+
+        final List<android.widget.CheckBox> boxes = new ArrayList<>();
+        if (accept && pendingMembers.size() > 1) {
+            TextView hint = Ui.label(this, getString(R.string.review_group_accept_hint),
+                    12.5f, ZhihuReviewCardView.zhihuMuted(this), false);
+            body.addView(hint, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, 8));
+            for (JSONObject m : pendingMembers) {
+                android.widget.CheckBox cb = new android.widget.CheckBox(this);
+                String mUid = SimpleFeedModel.extractUnitUid(m);
+                String mTitle = ReviewUi.str(m, "title");
+                cb.setText(mTitle.isEmpty() ? mUid : (mUid + " · " + mTitle));
+                cb.setTextSize(13.5f);
+                cb.setTextColor(ZhihuReviewCardView.zhihuTitle(this));
+                cb.setChecked(true);
+                boxes.add(cb);
+                body.addView(cb, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, 4));
+            }
+        }
+
         EditText input = Ui.multiline(this, getString(hintRes));
-        body.addView(input);
+        body.addView(input, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, boxes.isEmpty() ? 0 : 8, 0, 0));
+
+        android.widget.ScrollView scroller = new android.widget.ScrollView(this);
+        scroller.addView(body);
 
         AlertDialog dialog = new ArkDialogs.Platform(this)
                 .setTitle(titleRes)
-                .setView(body)
+                .setView(scroller)
                 .setNegativeButton(R.string.cancel, null)
                 .setPositiveButton(titleRes, null)
                 .create();
@@ -2875,7 +3220,20 @@ public class SimpleFeedDetailActivity extends BaseActivity {
             Button pos = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
             pos.setOnClickListener(v -> {
                 String text = input.getText().toString().trim();
-                if (!accept && text.isEmpty()) {
+                JSONObject memberDecisions = new JSONObject();
+                boolean hasSendBack = !accept;
+                if (!boxes.isEmpty()) {
+                    for (int i = 0; i < pendingMembers.size() && i < boxes.size(); i++) {
+                        if (!boxes.get(i).isChecked()) {
+                            String mUid = SimpleFeedModel.extractUnitUid(pendingMembers.get(i));
+                            if (!mUid.isEmpty()) {
+                                try { memberDecisions.put(mUid, "send_back"); } catch (JSONException ignored) {}
+                                hasSendBack = true;
+                            }
+                        }
+                    }
+                }
+                if (hasSendBack && text.isEmpty()) {
                     input.setError(getString(R.string.needs_reason_required));
                     input.requestFocus();
                     return;
@@ -2883,19 +3241,23 @@ public class SimpleFeedDetailActivity extends BaseActivity {
                 pos.setEnabled(false);
                 input.setEnabled(false);
                 Async.run(this, () -> {
-                    ensureProjectSelected();
-                    return api.post("/api/reviews/" + ArkClient.enc(reviewGroupId) + "/decide",
+                    ArkClient scoped = api.forProject(effectiveProjectId());
+                    return scoped.post("/api/reviews/" + ArkClient.enc(reviewGroupId) + "/decide",
                             new JSONObject()
                                     .put("action", accept ? "accept" : "send_back")
                                     .put("note", text)
-                                    .put("members", new JSONObject()));
+                                    .put("members", memberDecisions));
                 }, ok -> {
                     dialog.dismiss();
                     ArkClient.clearReadCache();
                     SimpleFeedCache.removeFeedItem(session, effectiveProjectId(), unitUid, reviewGroupId);
                     BadgeStore.get().invalidate();
                     mutationVersion++;
-                    toast(getString(R.string.review_group_decided, initialTitle));
+                    String title = loadedReviewGroup != null && !ReviewUi.str(loadedReviewGroup, "title").isEmpty()
+                            ? ReviewUi.str(loadedReviewGroup, "title")
+                            : (initialTitle.isEmpty() ? reviewGroupId : initialTitle);
+                    boolean closed = ok != null && ok.optBoolean("closed", false);
+                    toast(getString(closed ? R.string.review_group_closed : R.string.review_group_decided, title));
                     finish();
                 }, err -> {
                     pos.setEnabled(true);
@@ -3019,6 +3381,13 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         Matcher unit = UNIT_REF.matcher(baseRef);
         if (unit.matches()) {
             String linkedUid = unit.group(1);
+            if (isReviewGroupRef(linkedUid)) {
+                if (!linkedUid.equalsIgnoreCase(reviewGroupId)) {
+                    startActivity(intentForReviewGroup(this, targetProjectId, targetProjectName,
+                            linkedUid, linkedUid, ""));
+                }
+                return;
+            }
             if (linkedUid.equalsIgnoreCase(unitUid)) {
                 if (hash > 0) scrollToAnchor(stripped.substring(hash + 1));
                 return;
@@ -3036,14 +3405,94 @@ public class SimpleFeedDetailActivity extends BaseActivity {
     }
 
     private void scrollToAnchor(String id) {
-        if (id == null || id.isEmpty()) return;
-        View target = content.findViewWithTag(MarkdownView.ANCHOR_TAG + id);
-        if (target == null) return;
-        scroll.post(() -> {
-            int y = 0;
-            for (View v = target; v != null && v != content; v = (View) v.getParent()) y += v.getTop();
-            scroll.smoothScrollTo(0, Math.max(0, y - Ui.dp(this, 20)));
-        });
+        if (id == null || id.trim().isEmpty()) return;
+        String cleanId = id.trim();
+        View target = content.findViewWithTag(MarkdownView.ANCHOR_TAG + cleanId);
+        if (target == null) {
+            String slugged = ReviewNote.slug(cleanId);
+            if (!slugged.isEmpty()) {
+                target = content.findViewWithTag(MarkdownView.ANCHOR_TAG + slugged);
+            }
+        }
+        if (target == null) {
+            target = findAnchorViewIgnoreCase(content, cleanId);
+        }
+        if (target != null) {
+            final View found = target;
+            scroll.post(() -> {
+                int y = 0;
+                for (View v = found; v != null && v != content; v = (View) v.getParent()) y += v.getTop();
+                scroll.smoothScrollTo(0, Math.max(0, y - Ui.dp(this, 20)));
+            });
+            return;
+        }
+        // Fallback: if the article body is rendered in RichDocumentView (KaTeX/Mermaid WebView), query DOM anchor offset
+        RichDocumentView richDoc = findRichDocumentView(content);
+        if (richDoc != null) {
+            richDoc.findAnchorOffsetPx(cleanId, offsetPx -> {
+                if (offsetPx >= 0 && !isFinishing() && !isDestroyed()) {
+                    scroll.post(() -> {
+                        int base = 0;
+                        for (View v = richDoc; v != null && v != content; v = (View) v.getParent()) base += v.getTop();
+                        scroll.smoothScrollTo(0, Math.max(0, base + offsetPx - Ui.dp(this, 20)));
+                    });
+                } else {
+                    openReviewGroupMemberForAnchor(cleanId);
+                }
+            });
+            return;
+        }
+        openReviewGroupMemberForAnchor(cleanId);
+    }
+
+    /** In a Review Group, a bare {@code #slug} anchor in the group's review note can point to a member unit's heading. */
+    private void openReviewGroupMemberForAnchor(String slug) {
+        if (loadedReviewGroup == null || slug == null || slug.isEmpty()) return;
+        JSONArray anchors = loadedReviewGroup.optJSONArray("anchors");
+        if (anchors == null) return;
+        for (int i = 0; i < anchors.length(); i++) {
+            JSONObject a = anchors.optJSONObject(i);
+            if (a == null) continue;
+            String aSlug = ReviewUi.str(a, "slug");
+            String aUnit = ReviewUi.str(a, "unit");
+            if (!aUnit.isEmpty() && (aSlug.equalsIgnoreCase(slug)
+                    || ReviewNote.slug(aSlug).equalsIgnoreCase(ReviewNote.slug(slug)))) {
+                startActivity(intentForUnit(this, targetProjectId, targetProjectName, aUnit, aUnit, ""));
+                return;
+            }
+        }
+    }
+
+    private static View findAnchorViewIgnoreCase(View root, String id) {
+        if (root == null || id == null) return null;
+        Object tag = root.getTag();
+        if (tag instanceof String) {
+            String s = (String) tag;
+            if (s.startsWith(MarkdownView.ANCHOR_TAG)
+                    && s.substring(MarkdownView.ANCHOR_TAG.length()).equalsIgnoreCase(id)) {
+                return root;
+            }
+        }
+        if (root instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) root;
+            for (int i = 0; i < vg.getChildCount(); i++) {
+                View hit = findAnchorViewIgnoreCase(vg.getChildAt(i), id);
+                if (hit != null) return hit;
+            }
+        }
+        return null;
+    }
+
+    private static RichDocumentView findRichDocumentView(View root) {
+        if (root instanceof RichDocumentView) return (RichDocumentView) root;
+        if (root instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) root;
+            for (int i = 0; i < vg.getChildCount(); i++) {
+                RichDocumentView hit = findRichDocumentView(vg.getChildAt(i));
+                if (hit != null) return hit;
+            }
+        }
+        return null;
     }
 
     // -------------------------------------------------------- Helpers

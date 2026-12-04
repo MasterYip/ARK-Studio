@@ -82,7 +82,7 @@ function simpleHomePage(ctx, ov) {
             t("home.start.show"))
           : null),
       h("div", { class: "hero-actions ov-actions" },
-        h("button", { class: "primary-btn", type: "button", onclick: () => (ctx.openSessionSidebar ? ctx.openSessionSidebar() : ctx.navigate?.("chat")) },
+        h("button", { class: "primary-btn", type: "button", onclick: () => (ctx.openAssistantSidebar ? ctx.openAssistantSidebar() : ctx.navigate?.("chat")) },
           icon("spark", "sm"), t("ui_mode.simple.ask_assistant")),
         h("button", { class: "ghost-btn hero-secondary", type: "button", onclick: () => ctx.openCreate?.({ type: "idea" }) },
           icon("bulb", "sm"), t("ideas.capture")))));
@@ -1011,7 +1011,7 @@ function editProject(ctx) {
 // The row, filters and dialogs are shared with Research › Review (needs-ui.js).
 // The panel Home shows for what waits for you: the message center, or the
 // classic Needs you list when home-flags.js is off.
-function needsPanel(ctx) {
+function needsPanel(ctx, extraOpts = {}) {
   if (!homeIsBoard()) return needsYouPanel(ctx, ctx.S.needsYou || []);
   refreshScheduleFailing(ctx);
   return homeCenterPanel(ctx, {
@@ -1019,6 +1019,7 @@ function needsPanel(ctx) {
       setupNeedsRow({ onShown: () => {}, onChange: () => ctx.refresh?.() }),
       scheduleFailingRows(ctx),
     ],
+    ...extraOpts,
   });
 }
 
@@ -1264,7 +1265,7 @@ function refreshHomeSummary(ctx) {
 document.addEventListener(NEEDS_CHANGED, (event) => {
   // Home's own panel only: Research › Review and the board across projects
   // (a project's ctx with `base`) draw theirs.
-  const panel = document.querySelector(".ov-grid > .needs-panel");
+  const panel = document.querySelector(".ov-grid > .needs-panel, .sf-body > .needs-panel");
   const ctx = event.detail?.ctx;
   if (!panel || !ctx || ctx.base) return;
   refreshHomeSummary(ctx);
@@ -1274,7 +1275,7 @@ document.addEventListener(NEEDS_CHANGED, (event) => {
   const anchors = [...panel.querySelectorAll(ROWS)].map((row) => ({
     ref: refOf(row), top: row.getBoundingClientRect().top, bottom: row.getBoundingClientRect().bottom,
   })).filter((row) => row.bottom > 58 && row.top < innerHeight);
-  const replacement = needsPanel(ctx);
+  const replacement = needsPanel(ctx, { _preserveOrder: true });
   panel.replaceWith(replacement);
   if (focusKey) replacement.querySelector(`.hc-item[data-key="${CSS.escape(focusKey)}"]`)?.focus({ preventScroll: true });
   const rows = [...replacement.querySelectorAll(ROWS)].map((row) => Object.assign(row, { _ref: refOf(row) }));

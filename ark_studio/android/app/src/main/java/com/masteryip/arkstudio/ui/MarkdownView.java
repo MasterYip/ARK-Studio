@@ -144,8 +144,10 @@ public final class MarkdownView {
                 case Markdown.Span.LINK: {
                     final String href = span.href;
                     String kind = Markdown.linkKind(href);
-                    boolean pill = "unit".equals(kind) || "media".equals(kind)
+                    boolean pillKind = "unit".equals(kind) || "media".equals(kind)
                             || "anchor".equals(kind) || "file".equals(kind);
+                    // Guard against very long link labels clipping off-screen inside non-wrapping ReplacementSpan
+                    boolean pill = pillKind && (span.end - span.start) <= 26;
                     text.setSpan(new ClickableSpan() {
                         @Override
                         public void onClick(View widget) {
@@ -276,7 +278,7 @@ public final class MarkdownView {
                 TextView view = Ui.label(c, spanned(c, block.inline, links), size, Ui.text(c), true);
                 view.setLetterSpacing(-0.012f);
                 view.setTextIsSelectable(true);
-                wrap.addView(linkify(view));
+                wrap.addView(hasLinks(block.inline) ? linkify(view) : view);
                 if (block.level <= 2) {
                     wrap.addView(Ui.divider(c), Ui.margins(c, Ui.MATCH, Math.max(1, Ui.dp(c, 1) / 2), 0, 4, 0, 0));
                 }
@@ -300,9 +302,10 @@ public final class MarkdownView {
                 TextView marker = Ui.label(c, block.marker, 14, markerColor, boldMarker);
                 if (!boldMarker) marker.setTypeface(Ui.medium(c));
                 row.addView(marker, Ui.lp(Ui.dp(c, 18), Ui.WRAP));
-                TextView body = linkify(Ui.label(c, spanned(c, block.inline, links), 14, Ui.text(c), false));
-                body.setLineSpacing(0, 1.32f);
+                TextView body = Ui.label(c, spanned(c, block.inline, links), 14, Ui.text(c), false);
+                body.setLineSpacing(0, 1.25f);
                 body.setTextIsSelectable(true);
+                if (hasLinks(block.inline)) linkify(body);
                 row.addView(body, Ui.lp(0, Ui.WRAP, 1));
                 return row;
             }
@@ -313,9 +316,10 @@ public final class MarkdownView {
                 View bar = new View(c);
                 bar.setBackground(Ui.rounded(Ui.accent(c), 0, c, 2));
                 row.addView(bar, Ui.lp(Ui.dp(c, 3), Ui.MATCH));
-                TextView body = linkify(Ui.label(c, spanned(c, block.inline, links), 13.5f, Ui.muted(c), false));
-                body.setLineSpacing(0, 1.32f);
+                TextView body = Ui.label(c, spanned(c, block.inline, links), 13.5f, Ui.muted(c), false);
+                body.setLineSpacing(0, 1.25f);
                 body.setTextIsSelectable(true);
+                if (hasLinks(block.inline)) linkify(body);
                 row.addView(body, Ui.margins(c, 0, Ui.WRAP, 8, 0, 0, 0));
                 ((LinearLayout.LayoutParams) body.getLayoutParams()).weight = 1;
                 row.setLayoutParams(Ui.margins(c, Ui.MATCH, Ui.WRAP, 0, 4, 0, 6));
@@ -328,10 +332,11 @@ public final class MarkdownView {
             }
             case PARAGRAPH:
             default: {
-                TextView view = linkify(Ui.label(c, spanned(c, block.inline, links), 14, Ui.text(c), false));
-                view.setLineSpacing(0, 1.34f);
+                TextView view = Ui.label(c, spanned(c, block.inline, links), 14, Ui.text(c), false);
+                view.setLineSpacing(0, 1.25f);
                 view.setTextIsSelectable(true);
-                view.setPadding(0, Ui.dp(c, 2), 0, Ui.dp(c, 6));
+                if (hasLinks(block.inline)) linkify(view);
+                view.setPadding(0, Ui.dp(c, 1), 0, Ui.dp(c, 4));
                 return view;
             }
         }
@@ -371,7 +376,7 @@ public final class MarkdownView {
         TextView code = Ui.label(c, highlighted, 12f, Ui.text(c), false);
         code.setTypeface(Typeface.MONOSPACE);
         code.setTextIsSelectable(true);
-        code.setLineSpacing(0, 1.28f);
+        code.setLineSpacing(0, 1.22f);
         code.setPadding(Ui.dp(c, 11), Ui.dp(c, 8), Ui.dp(c, 11), Ui.dp(c, 9));
         scroll.addView(code);
         box.addView(scroll);
@@ -421,6 +426,14 @@ public final class MarkdownView {
         images.load(href, caption, preview);
         if (links != null) Ui.clickable(figure, v -> links.open(href));
         return figure;
+    }
+
+    private static boolean hasLinks(Markdown.Inline inline) {
+        if (inline == null || inline.spans == null) return false;
+        for (Markdown.Span s : inline.spans) {
+            if (s.type == Markdown.Span.LINK) return true;
+        }
+        return false;
     }
 
     private static TextView linkify(TextView view) {

@@ -104,6 +104,8 @@ public final class Ui {
     public static int border(Context c) { return color(c, R.color.ark_border); }
     public static int accent(Context c) { return color(c, R.color.ark_accent); }
     public static int accentSoft(Context c) { return color(c, R.color.ark_accent_soft); }
+    /** Primary filled button/pill color aligned with the ARK prism logo (#2563EB light, #1D4ED8 dark). */
+    public static int primaryBtn(Context c) { return color(c, R.color.ark_primary_btn); }
     public static int danger(Context c) { return color(c, R.color.ark_danger); }
     public static int dangerSoft(Context c) { return color(c, R.color.ark_danger_soft); }
     public static int ok(Context c) { return color(c, R.color.ark_ok); }
@@ -227,7 +229,7 @@ public final class Ui {
         view.setClickable(true);
         view.setFocusable(true);
         if (view.getBackground() != null) {
-            view.setForeground(new RippleDrawable(ColorStateList.valueOf(0x283b82f6), null,
+            view.setForeground(new RippleDrawable(ColorStateList.valueOf(0x282563eb), null,
                     view.getBackground()));
         }
     }
@@ -287,7 +289,7 @@ public final class Ui {
         button.setLetterSpacing(0);
         button.setBackgroundTintList(null);
         button.setStateListAnimator(null);
-        int fill = primary ? (danger ? danger(c) : accent(c)) : selected ? accentSoft(c) : color(c, R.color.ark_modal);
+        int fill = primary ? (danger ? danger(c) : primaryBtn(c)) : selected ? accentSoft(c) : color(c, R.color.ark_modal);
         int stroke = primary ? 0 : selected ? accent(c) : danger ? danger(c) : border(c);
         int textColor = primary ? color(c, R.color.ark_on_accent) : (danger ? danger(c) : selected ? color(c, R.color.ark_link) : muted(c));
         if (primary) fill = legible(fill,textColor);
@@ -298,7 +300,7 @@ public final class Ui {
         StateListDrawable background = new StateListDrawable();
         background.addState(disabled, rounded(codeBg(c), border(c), c, 7));
         background.addState(new int[]{android.R.attr.state_focused}, rounded(fill, accent(c), c, 7));
-        background.addState(StateSet.WILD_CARD, new RippleDrawable(ColorStateList.valueOf(0x303b82f6),
+        background.addState(StateSet.WILD_CARD, new RippleDrawable(ColorStateList.valueOf(0x302563eb),
                 rounded(fill, stroke, c, 7), null));
         // Keep the mobile Web's compact visual height inside a 44dp touch target, with comfortable
         // vertical breathing room when narrow screens wrap a button label onto two lines.
@@ -396,7 +398,7 @@ public final class Ui {
         private void applyVisuals() {
             Context c = getContext();
             boolean enabled = isEnabled();
-            int fill = primary ? accent(c) : selectedState ? accentSoft(c) : color(c, R.color.ark_modal);
+            int fill = primary ? primaryBtn(c) : selectedState ? accentSoft(c) : color(c, R.color.ark_modal);
             int stroke = primary ? 0 : selectedState ? accent(c) : border(c);
             int fg = primary ? color(c, R.color.ark_on_accent)
                     : selectedState ? color(c, R.color.ark_link) : muted(c);
@@ -409,7 +411,7 @@ public final class Ui {
             StateListDrawable bg = new StateListDrawable();
             bg.addState(disabled, rounded(codeBg(c), border(c), c, 7));
             bg.addState(new int[]{android.R.attr.state_focused}, rounded(fill, accent(c), c, 7));
-            bg.addState(StateSet.WILD_CARD, new RippleDrawable(ColorStateList.valueOf(0x303b82f6),
+            bg.addState(StateSet.WILD_CARD, new RippleDrawable(ColorStateList.valueOf(0x302563eb),
                     rounded(fill, stroke, c, 7), null));
             int inset = dp(c, 4);
             setBackground(new android.graphics.drawable.InsetDrawable(bg, dp(c, 1), inset, dp(c, 1), inset));

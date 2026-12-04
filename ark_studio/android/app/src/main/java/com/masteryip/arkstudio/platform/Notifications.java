@@ -8,6 +8,13 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.PorterDuff;
+import android.graphics.PorterDuffXfermode;
+import android.graphics.Rect;
+import android.graphics.RectF;
 import android.os.Build;
 
 import androidx.annotation.NonNull;
@@ -33,7 +40,9 @@ import com.masteryip.arkstudio.data.AccountSession;
 import com.masteryip.arkstudio.data.ServerEntry;
 import com.masteryip.arkstudio.data.ServerUrl;
 import com.masteryip.arkstudio.model.NotifyFeed;
+import com.masteryip.arkstudio.model.SimpleFeedModel;
 import com.masteryip.arkstudio.model.Watch;
+import com.masteryip.arkstudio.ui.Images;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -283,6 +292,18 @@ public final class Notifications {
         }
     }
 
+    private static final int MAX_ENRICH_PER_POLL = 6;
+
+    private static final class Enriched {
+        final String excerpt;
+        final Bitmap preview;
+
+        Enriched(String excerpt, Bitmap preview) {
+            this.excerpt = excerpt == null ? "" : excerpt;
+            this.preview = preview;
+        }
+    }
+
     /** Posts and withdraws per plan and refreshes the project summaries. */
     static void show(Context c, AccountSession session, NotifyFeed.Plan plan) {
         NotificationManagerCompat manager = NotificationManagerCompat.from(c);
@@ -291,9 +312,15 @@ public final class Notifications {
         for (String project : plan.emptied) manager.cancel(summaryId(server, project));
         if (!permitted(c)) return;
         ensureChannels(c);
+        ArkClient fastClient = Accounts.client(session).withTimeouts(3500, 5000);
         try {
+            int enrichedCount = 0;
             for (NotifyFeed.Item item : plan.post) {
-                manager.notify(notificationId(server, item.id), build(c, session, item, plan.silent).build());
+                Enriched extra = enrichedCount < MAX_ENRICH_PER_POLL
+                        ? enrichItem(fastClient, item) : new Enriched("", null);
+                enrichedCount++;
+                manager.notify(notificationId(server, item.id),
+                        build(c, session, item, extra, plan.silent).build());
             }
             for (NotifyFeed.Group group : plan.groups.values()) {
                 manager.notify(summaryId(server, group.projectId), summary(c, session, group, plan.silent).build());
@@ -303,12 +330,150 @@ public final class Notifications {
         }
     }
 
+    /**
+     * Best-effort fast enrichment for a newly posted notification: grabs a concise prose excerpt
+     * and the first visual preview image (or video thumbnail) so lock-screen alerts are visual
+     * and cut straight to the point.
+     */
+    private static Enriched enrichItem(ArkClient client, NotifyFeed.Item item) {
+        if (client == null || item == null) return new Enriched("", null);
+        String excerpt = "";
+        String mediaUrl = item.previewUrl;
+        boolean mediaIsVideo = !mediaUrl.isEmpty() && SimpleFeedModel.isVideoUrl("", mediaUrl);
+        String mediaPoster = "";
+        try {
+            ArkClient scoped = (item.projectId != null && !item.projectId.isEmpty())
+                    ? client.forProject(item.projectId) : client;
+            if ("unit".equals(item.linkType) && !item.linkRef.isEmpty()) {
+                JSONObject res = scoped.get("/api/units/" + ArkClient.enc(item.linkRef));
+                JSONObject unit = res == null ? null : res.optJSONObject("unit");
+                if (unit != null) {
+                    String note = optClean(unit, "review_note");
+                    String body = optClean(unit, "body");
+                    excerpt = !note.isEmpty() ? note : body;
+                    if (mediaUrl.isEmpty()) {
+                        List<SimpleFeedModel.MediaRef> refs = SimpleFeedModel.extractMedia(unit, note, body);
+                        if (!refs.isEmpty()) {
+                            SimpleFeedModel.MediaRef first = refs.get(0);
+                            mediaUrl = first.url;
+                            mediaIsVideo = first.isVideo;
+                            mediaPoster = first.posterUrl;
+                        }
+                    }
+                }
+            } else if ("review_group".equals(item.linkType) && !item.linkRef.isEmpty()) {
+                JSONObject res = scoped.get("/api/reviews/" + ArkClient.enc(item.linkRef));
+                JSONObject rg = res == null ? null : res.optJSONObject("review");
+                if (rg == null && res != null && (res.has("members") || res.has("id"))) rg = res;
+                if (rg != null) {
+                    String note = optClean(rg, "review_note");
+                    String sum = optClean(rg, "summary");
+                    excerpt = !note.isEmpty() ? note : sum;
+                    if (mediaUrl.isEmpty()) {
+                        List<SimpleFeedModel.MediaRef> refs = SimpleFeedModel.extractMedia(rg, note, sum);
+                        JSONArray members = rg.optJSONArray("members");
+                        for (int i = 0; refs.isEmpty() && members != null && i < members.length(); i++) {
+                            JSONObject m = members.optJSONObject(i);
+                            if (m != null) refs = SimpleFeedModel.extractMedia(m, optClean(m, "note"));
+                        }
+                        if (!refs.isEmpty()) {
+                            SimpleFeedModel.MediaRef first = refs.get(0);
+                            mediaUrl = first.url;
+                            mediaIsVideo = first.isVideo;
+                            mediaPoster = first.posterUrl;
+                        }
+                    }
+                }
+            } else if ("session".equals(item.linkType) && !item.linkRef.isEmpty() && item.body.isEmpty()) {
+                JSONObject tr = scoped.get("/api/agent-sessions/" + ArkClient.enc(item.linkRef) + "/transcript?tail=6");
+                JSONArray items = tr == null ? null : tr.optJSONArray("items");
+                for (int i = items == null ? -1 : items.length() - 1; i >= 0; i--) {
+                    JSONObject msg = items.optJSONObject(i);
+                    if (msg != null && "message".equals(msg.optString("type"))
+                            && "assistant".equals(msg.optString("role"))) {
+                        String t = optClean(msg, "text");
+                        if (!t.isEmpty()) {
+                            excerpt = t;
+                            break;
+                        }
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
+
+        Bitmap preview = null;
+        String fetchTarget = mediaIsVideo
+                ? (!mediaPoster.isEmpty() ? mediaPoster : Images.videoThumbUrl(mediaUrl))
+                : mediaUrl;
+        if (fetchTarget != null && !fetchTarget.isEmpty()) {
+            try {
+                String fullUrl = fetchTarget.startsWith("http://") || fetchTarget.startsWith("https://")
+                        ? fetchTarget : client.url(fetchTarget);
+                preview = Images.fetch(client, fullUrl, 720, item.projectId);
+            } catch (Throwable ignored) {}
+        }
+        return new Enriched(excerpt, preview);
+    }
+
+    private static String optClean(JSONObject o, String key) {
+        if (o == null || o.isNull(key)) return "";
+        String v = o.optString(key, "").trim();
+        return "null".equals(v) ? "" : v;
+    }
+
+    /** Creates a center-cropped rounded-square thumbnail for {@code setLargeIcon}. */
+    private static Bitmap roundedSquareThumbnail(Bitmap src, int sizePx, float radiusPx) {
+        if (src == null || src.isRecycled() || src.getWidth() <= 0 || src.getHeight() <= 0) return null;
+        try {
+            Bitmap out = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888);
+            Canvas canvas = new Canvas(out);
+            Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+            RectF dst = new RectF(0, 0, sizePx, sizePx);
+            canvas.drawRoundRect(dst, radiusPx, radiusPx, paint);
+            paint.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.SRC_IN));
+            int sw = src.getWidth();
+            int sh = src.getHeight();
+            int side = Math.min(sw, sh);
+            int left = (sw - side) / 2;
+            int top = (sh - side) / 2;
+            canvas.drawBitmap(src, new Rect(left, top, left + side, top + side),
+                    new Rect(0, 0, sizePx, sizePx), paint);
+            return out;
+        } catch (OutOfMemoryError | RuntimeException ignored) {
+            return null;
+        }
+    }
+
     static int notificationId(String server, String id) {
         return (server + "|" + id).hashCode();
     }
 
     static int summaryId(String server, String project) {
         return (GROUP_PREFIX + server + "|" + project).hashCode();
+    }
+
+    static String shortTag(Context c, NotifyFeed.Item item) {
+        if (item == null) return "";
+        if ("review_group".equals(item.linkType) && NotifyFeed.KIND_REVIEW.equals(item.kind)) {
+            return c.getString(R.string.notify_tag_review_group);
+        }
+        switch (item.kind) {
+            case NotifyFeed.KIND_REVIEW:
+                return c.getString(R.string.notify_tag_review);
+            case NotifyFeed.KIND_DECISION:
+                return c.getString(R.string.notify_tag_decision);
+            case NotifyFeed.KIND_APPROVAL:
+                return c.getString(R.string.notify_tag_approval);
+            case NotifyFeed.KIND_SESSION_ERROR:
+                return c.getString(R.string.notify_tag_session_error);
+            case NotifyFeed.KIND_ASSIGNED:
+                return c.getString(R.string.notify_tag_assigned);
+            case NotifyFeed.KIND_REPLY:
+                return c.getString(R.string.notify_tag_reply);
+            case NotifyFeed.KIND_SESSION_WAITING:
+            default:
+                return c.getString(R.string.notify_tag_session_done);
+        }
     }
 
     static String kindLabel(Context c, String kind) {
@@ -329,18 +494,22 @@ public final class Notifications {
     }
 
     private static NotificationCompat.Builder build(Context c, AccountSession session, NotifyFeed.Item item,
-                                                    boolean silent) {
+                                                    Enriched extra, boolean silent) {
         String server = serverKey(session);
         Intent open = NotifyOpenActivity.intent(c, session.serverUrl, item);
         PendingIntent pending = PendingIntent.getActivity(c, notificationId(server, item.id), open,
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-        String title = item.projectName.isEmpty() ? kindLabel(c, item.kind)
-                : c.getString(R.string.notify_item_title, item.projectName, kindLabel(c, item.kind));
-        String text = itemText(c, item);
+
+        // Cut to the point: bold headline = "[短标签] 核心标题", header subText = 工程名, body = 核心摘要
+        String title = NotifyFeed.formatConciseTitle(shortTag(c, item), item.title, item.count, item.linkRef);
+        String fallbackBody = fallbackBody(c, item);
+        String body = NotifyFeed.formatConciseBody(item, extra == null ? "" : extra.excerpt, fallbackBody);
+        String subText = buildSubText(item);
+
         NotificationCompat.Builder b = new NotificationCompat.Builder(c, NotifyFeed.channelOf(item.kind))
                 .setSmallIcon(R.drawable.ic_stat_ark)
                 .setContentTitle(title)
-                .setContentText(text)
+                .setContentText(body)
                 .setAutoCancel(true)
                 .setContentIntent(pending)
                 .setGroup(GROUP_PREFIX + server + "|" + item.projectId)
@@ -350,24 +519,61 @@ public final class Notifications {
                 .setPriority("high".equals(item.priority) ? NotificationCompat.PRIORITY_HIGH
                         : "low".equals(item.priority) ? NotificationCompat.PRIORITY_LOW
                         : NotificationCompat.PRIORITY_DEFAULT);
-        if (!item.body.isEmpty()) {
-            b.setStyle(new NotificationCompat.BigTextStyle().bigText(text + "\n" + item.body));
+        if (!subText.isEmpty()) {
+            b.setSubText(subText);
+        }
+
+        Bitmap preview = extra == null ? null : extra.preview;
+        if (preview != null && !preview.isRecycled()) {
+            Bitmap thumb = roundedSquareThumbnail(preview, 128, 18f);
+            if (thumb != null) {
+                b.setLargeIcon(thumb);
+            }
+            NotificationCompat.BigPictureStyle picStyle = new NotificationCompat.BigPictureStyle()
+                    .bigPicture(preview)
+                    .bigLargeIcon((Bitmap) null)
+                    .setBigContentTitle(title);
+            if (!body.isEmpty()) {
+                picStyle.setSummaryText(body);
+            }
+            b.setStyle(picStyle);
+        } else if (body.length() > 32) {
+            b.setStyle(new NotificationCompat.BigTextStyle()
+                    .setBigContentTitle(title)
+                    .bigText(body));
         }
         return b;
     }
 
-    /** The notification's line: the title (with a count), or who assigned what. */
-    static String itemText(Context c, NotifyFeed.Item item) {
-        if (NotifyFeed.KIND_SESSION_DONE.equals(item.kind)) return c.getString(R.string.notify_session_done, item.title);
+    private static String buildSubText(NotifyFeed.Item item) {
+        String proj = item.projectName == null ? "" : item.projectName.trim();
+        String actor = (NotifyFeed.KIND_ASSIGNED.equals(item.kind) || NotifyFeed.KIND_REPLY.equals(item.kind))
+                ? (item.byName == null ? "" : item.byName.trim()) : "";
+        if (!proj.isEmpty() && !actor.isEmpty()) return proj + " · " + actor;
+        if (!proj.isEmpty()) return proj;
+        return actor;
+    }
+
+    private static String fallbackBody(Context c, NotifyFeed.Item item) {
+        if (NotifyFeed.KIND_SESSION_DONE.equals(item.kind) || NotifyFeed.KIND_SESSION_WAITING.equals(item.kind)) {
+            return c.getString(R.string.notify_session_done);
+        }
         if (NotifyFeed.KIND_SESSION_ERROR.equals(item.kind)) {
-            return item.body.isEmpty() ? c.getString(R.string.notify_session_error, item.title)
-                    : c.getString(R.string.notify_session_error_reason, item.title, item.body);
+            return c.getString(R.string.notify_session_error);
         }
         if (NotifyFeed.KIND_ASSIGNED.equals(item.kind) && !item.byName.isEmpty()) {
-            return item.count > 1 ? c.getString(R.string.notify_assigned_many, item.byName, item.count)
-                    : c.getString(R.string.notify_assigned_one, item.byName, item.title);
+            return c.getString(R.string.notify_assigned_by, item.byName);
         }
-        return item.count > 1 ? c.getString(R.string.notify_item_count, item.title, item.count) : item.title;
+        if (!item.linkRef.isEmpty() && !item.projectName.isEmpty()) {
+            return item.projectName + " · " + item.linkRef;
+        }
+        if (!item.linkRef.isEmpty()) return item.linkRef;
+        return item.projectName;
+    }
+
+    /** Concise single-line summary used inside grouped InboxStyle summaries. */
+    static String itemText(Context c, NotifyFeed.Item item) {
+        return NotifyFeed.formatConciseTitle(shortTag(c, item), item.title, item.count, item.linkRef);
     }
 
     /** "PredActor_Rebuttal: 3 new for review · 1 decision" with one line per item. */

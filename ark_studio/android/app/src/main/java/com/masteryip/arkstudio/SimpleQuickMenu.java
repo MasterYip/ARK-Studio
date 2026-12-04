@@ -79,7 +79,7 @@ final class SimpleQuickMenu {
         LinearLayout projectCard = roundedCard(a);
         container.addView(projectCard, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 0, 0, 14));
 
-        List<SimpleFeedModel.ProjectOption> projects = resolveProjects(a);
+        final List<SimpleFeedModel.ProjectOption> projects = new ArrayList<>(resolveProjects(a));
         final boolean[] scopeDirty = {false};
         Runnable syncScopeHeader = () -> {
             boolean allSelected = isAllProjectsSelected(a, projects);
@@ -115,6 +115,20 @@ final class SimpleQuickMenu {
             renderProjectList.run();
         });
         renderProjectList.run();
+        // If cache was cold/partial (<= 1 project), hydrate the full multi-project list asynchronously
+        // so the Quick Menu never stays stuck on only the current project.
+        if (projects.size() <= 1 && a.api != null && a.session != null) {
+            final com.masteryip.arkstudio.data.AccountSession snapSession = a.session;
+            com.masteryip.arkstudio.ui.Async.run(a,
+                    () -> SimpleFeedCache.fetchKnownProjects(a.api, snapSession),
+                    fetched -> {
+                        if (fetched == null || fetched.size() <= projects.size()) return;
+                        if (a.isFinishing() || a.isDestroyed() || !projectCard.isAttachedToWindow()) return;
+                        projects.clear();
+                        projects.addAll(mergeWithCurrentProject(a, fetched));
+                        renderProjectList.run();
+                    }, err -> {});
+        }
         sheet.setOnDismissListener(d -> {
             if (scopeDirty[0]) {
                 a.notifySimpleScopeOrLayoutChanged();
@@ -173,17 +187,31 @@ final class SimpleQuickMenu {
     }
 
     private static List<SimpleFeedModel.ProjectOption> resolveProjects(ShellActivity a) {
+        List<SimpleFeedModel.ProjectOption> live = a.simpleFeedProjectOptions();
         List<SimpleFeedModel.ProjectOption> known = SimpleFeedCache.knownProjects(a.session);
-        if (known != null && !known.isEmpty()) {
-            return known;
+        List<SimpleFeedModel.ProjectOption> best = (live != null && live.size() >= (known == null ? 0 : known.size()))
+                ? live : known;
+        return mergeWithCurrentProject(a, best);
+    }
+
+    private static List<SimpleFeedModel.ProjectOption> mergeWithCurrentProject(
+            ShellActivity a, List<SimpleFeedModel.ProjectOption> source) {
+        List<SimpleFeedModel.ProjectOption> out = new ArrayList<>();
+        boolean hasCur = false;
+        String curId = (a != null && a.session != null && a.session.projectId != null)
+                ? a.session.projectId : "";
+        if (source != null) {
+            for (SimpleFeedModel.ProjectOption opt : source) {
+                if (opt == null || opt.id.isEmpty()) continue;
+                out.add(opt);
+                if (opt.id.equals(curId)) hasCur = true;
+            }
         }
-        if (a.session != null && a.session.projectId != null && !a.session.projectId.isEmpty()) {
-            List<SimpleFeedModel.ProjectOption> fallback = new ArrayList<>(1);
-            fallback.add(new SimpleFeedModel.ProjectOption(
-                    a.session.projectId, a.session.projectName, 0, 0, 0));
-            return fallback;
+        if (!curId.isEmpty() && !hasCur) {
+            out.add(new SimpleFeedModel.ProjectOption(
+                    curId, a.session.projectName, 0, 0, 0));
         }
-        return Collections.emptyList();
+        return out;
     }
 
     private static void populateProjectCheckboxes(
@@ -365,6 +393,15 @@ final class SimpleQuickMenu {
                     AppSettingsActivity.showLocalThemePicker(a);
                 });
 
+        // Row 3b: 字体大小 (device-local Compact / Small / Standard / Large picker)
+        addNavRow(a, card,
+                a.getString(R.string.font_size_label),
+                UiModeStore.fontSizeLabel(a, UiModeStore.getFontSize(a)),
+                v -> {
+                    sheet.dismiss();
+                    UiModeStore.showFontSizePicker(a);
+                });
+
         // Row 4: 常用设置 -> jumps to 「我的」 settings tab (only 「我的」 has 全部工作台设置)
         addNavRow(a, card,
                 a.getString(R.string.simple_me_settings_heading),
@@ -418,7 +455,7 @@ final class SimpleQuickMenu {
         btn.setTextColor(active ? Color.WHITE : ZhihuReviewCardView.zhihuMuted(a));
         btn.setTypeface(active ? Ui.bold(a) : Ui.regular(a));
         btn.setBackground(active
-                ? Ui.rounded(ZhihuReviewCardView.zhihuBlue(a), 0, a, 999)
+                ? Ui.rounded(Ui.primaryBtn(a), 0, a, 999)
                 : null);
     }
 

@@ -220,7 +220,7 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
         filterBadge.setGravity(Gravity.CENTER);
         filterBadge.setMinWidth(Ui.dp(a, 13));
         filterBadge.setPadding(Ui.dp(a, 2.5f), 0, Ui.dp(a, 2.5f), 0);
-        filterBadge.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuBlue(a), 0, a, 9));
+        filterBadge.setBackground(Ui.rounded(Ui.primaryBtn(a), 0, a, 9));
         filterBadge.setVisibility(View.GONE);
         FrameLayout.LayoutParams badgeLp = new FrameLayout.LayoutParams(
                 Ui.WRAP, Ui.dp(a, 13), Gravity.TOP | Gravity.END);

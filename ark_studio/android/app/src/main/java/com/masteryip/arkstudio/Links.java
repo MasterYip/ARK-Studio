@@ -43,12 +43,24 @@ final class Links {
         String unitRef = value.startsWith("unit:") ? value.substring(5) : value;
         int hash = unitRef.indexOf('#');
         if (hash > 0 && UNIT_REF.matcher(unitRef.substring(0, hash)).matches()) {
-            a.startActivity(NodeActivity.intent(a, unitRef.substring(0, hash), android.net.Uri.decode(unitRef.substring(hash + 1))));
+            String ref = unitRef.substring(0, hash);
+            if (SimpleFeedDetailActivity.isReviewGroupRef(ref)) {
+                a.startActivity(SimpleFeedDetailActivity.intentForReviewGroup(
+                        a, a.session.projectId, a.session.projectName, ref, ref, ""));
+                return;
+            }
+            a.startActivity(NodeActivity.intent(a, ref, android.net.Uri.decode(unitRef.substring(hash + 1))));
             return;
         }
         Matcher unit = UNIT_REF.matcher(value);
         if (unit.matches()) {
-            a.startActivity(NodeActivity.intent(a, unit.group(1)));
+            String ref = unit.group(1);
+            if (SimpleFeedDetailActivity.isReviewGroupRef(ref)) {
+                a.startActivity(SimpleFeedDetailActivity.intentForReviewGroup(
+                        a, a.session.projectId, a.session.projectName, ref, ref, ""));
+                return;
+            }
+            a.startActivity(NodeActivity.intent(a, ref));
             return;
         }
         if (value.startsWith("#")) {
@@ -83,9 +95,21 @@ final class Links {
                 a.openProjectDestination(project,project,AttachmentActivity.intent(a,"/api/media/"+id+"/raw","media-"+id));
                 return;
             }
+            Matcher reviewPath = Pattern.compile("^/api/(?:agent/v1/)?reviews/([^/]+)/?$").matcher(path);
+            if (reviewPath.matches()) {
+                String rgRef = android.net.Uri.decode(reviewPath.group(1));
+                a.openProjectDestination(project, project,
+                        SimpleFeedDetailActivity.intentForReviewGroup(a, project, project, rgRef, rgRef, ""));
+                return;
+            }
             Matcher item=Pattern.compile("^/api/(?:agent/v1/)?units/([^/]+)/?$").matcher(path);
             String ref=item.matches()?android.net.Uri.decode(item.group(1)):uri.getQueryParameter("unit");
             if(ref!=null && UNIT_REF.matcher(ref).matches()) {
+                if (SimpleFeedDetailActivity.isReviewGroupRef(ref)) {
+                    a.openProjectDestination(project, project,
+                            SimpleFeedDetailActivity.intentForReviewGroup(a, project, project, ref, ref, ""));
+                    return;
+                }
                 a.openProjectDestination(project,project,NodeActivity.intent(a,ref,uri.getFragment()));return;
             }
             String target=uri.getQueryParameter("path");

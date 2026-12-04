@@ -49,4 +49,50 @@ func TestServerSettings(t *testing.T) {
 	if r := gpuCall(t, app, "GET", serverSettingsPath, nil, sessionCookie(app, "ana")); r.code != 403 {
 		t.Fatalf("member: %d %s", r.code, r.raw)
 	}
+	if r := gpuCall(t, app, "PATCH", serverSettingsAssistantPath, map[string]any{"model": "hacked"}, sessionCookie(app, "ana")); r.code != 403 {
+		t.Fatalf("member patch: %d %s", r.code, r.raw)
+	}
+
+	// Owner can update assistant.json directly from Settings › Server.
+	up := gpuCall(t, app, "PATCH", serverSettingsAssistantPath, map[string]any{
+		"base_url":         "https://example.invalid/v1/",
+		"model":            "custom-global-model",
+		"reasoning_effort": "medium",
+		"timeout":          120,
+		"api_key":          "sk-test-saved-from-ui",
+	}, sessionCookie(app, "owner"))
+	if up.code != 200 {
+		t.Fatalf("owner patch: %d %s", up.code, up.raw)
+	}
+	if strings.Contains(up.raw, "sk-test-saved-from-ui") {
+		t.Fatalf("saved key leaked in response: %s", up.raw)
+	}
+	ua, _ := up.body["assistant"].(map[string]any)
+	usrc, _ := ua["sources"].(map[string]any)
+	if ua["base_url"] != "https://example.invalid/v1" || ua["model"] != "custom-global-model" ||
+		ua["reasoning_effort"] != "medium" || ua["has_key"] != true || ua["key_source"] != "file" || usrc["model"] != "file" {
+		t.Fatalf("updated assistant: %+v", ua)
+	}
+
+	// Omitting api_key preserves the saved key; clear_api_key falls back to env.
+	keep := gpuCall(t, app, "PATCH", serverSettingsAssistantPath, map[string]any{
+		"model": "second-model",
+	}, sessionCookie(app, "owner"))
+	if keep.code != 200 || keep.body["assistant"].(map[string]any)["key_source"] != "file" {
+		t.Fatalf("preserve key failed: %d %s", keep.code, keep.raw)
+	}
+	cleared := gpuCall(t, app, "PATCH", serverSettingsAssistantPath, map[string]any{
+		"clear_api_key": true,
+	}, sessionCookie(app, "owner"))
+	if cleared.code != 200 || cleared.body["assistant"].(map[string]any)["key_source"] != "env" {
+		t.Fatalf("clear key failed: %d %s", cleared.code, cleared.raw)
+	}
+
+	// Invalid base_url is rejected with 400.
+	bad := gpuCall(t, app, "PATCH", serverSettingsAssistantPath, map[string]any{
+		"base_url": "ftp://bad.invalid",
+	}, sessionCookie(app, "owner"))
+	if bad.code != 400 {
+		t.Fatalf("expected 400 for bad base_url, got %d %s", bad.code, bad.raw)
+	}
 }

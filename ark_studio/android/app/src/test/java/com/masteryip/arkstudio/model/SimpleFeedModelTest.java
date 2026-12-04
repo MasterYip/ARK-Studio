@@ -1104,6 +1104,49 @@ public class SimpleFeedModelTest {
         assertEquals(1, pendingProjs.get(0).unreadCount);
     }
 
+    @Test
+    public void computeChannelBadgesMarksUnreadAmberAndReadGrey() {
+        List<SimpleFeedModel.FeedItem> items = Arrays.asList(
+                makeUnit("T-1", "p1", SimpleFeedModel.KIND_ACCEPTANCE, true),
+                makeUnit("T-2", "p1", SimpleFeedModel.KIND_ACCEPTANCE, false),
+                makeUnit("D-1", "p1", SimpleFeedModel.KIND_DECISION, false),
+                makeUnit("A-1", "p2", SimpleFeedModel.KIND_APPROVAL, true));
+        String[] channels = {
+                SimpleFeedModel.FILTER_ALL,
+                SimpleFeedModel.FILTER_HOT,
+                SimpleFeedModel.FILTER_ACCEPTANCE,
+                SimpleFeedModel.FILTER_APPROVAL,
+                SimpleFeedModel.FILTER_DECISION,
+                SimpleFeedModel.FILTER_ASSIGNED
+        };
+
+        UnreadBadges.NeedsBadge[] badges = SimpleFeedModel.computeChannelBadges(
+                items, null, false, channels, SimpleFeedModel.FEED_SCOPE_PENDING);
+        assertEquals(6, badges.length);
+        // 推荐: 4 total, 2 unread -> NEW ("4")
+        assertEquals(UnreadBadges.NeedsBadge.State.NEW, badges[0].state);
+        assertEquals("4", badges[0].label);
+        // 验收: 2 total, 1 unread -> NEW ("2")
+        assertEquals(UnreadBadges.NeedsBadge.State.NEW, badges[2].state);
+        assertEquals("2", badges[2].label);
+        // 审批: 1 total, 1 unread -> NEW ("1")
+        assertEquals(UnreadBadges.NeedsBadge.State.NEW, badges[3].state);
+        assertEquals("1", badges[3].label);
+        // 决策: 1 total, 0 unread -> SEEN ("1")
+        assertEquals(UnreadBadges.NeedsBadge.State.SEEN, badges[4].state);
+        assertEquals("1", badges[4].label);
+        // 分配: 0 -> NONE ("")
+        assertEquals(UnreadBadges.NeedsBadge.State.NONE, badges[5].state);
+        assertEquals("", badges[5].label);
+
+        // Project scope filter (p1 only) excludes p2 approval
+        Set<String> onlyP1 = new HashSet<>(Collections.singletonList("p1"));
+        UnreadBadges.NeedsBadge[] scoped = SimpleFeedModel.computeChannelBadges(
+                items, onlyP1, false, channels, SimpleFeedModel.FEED_SCOPE_PENDING);
+        assertEquals("3", scoped[0].label);
+        assertEquals(UnreadBadges.NeedsBadge.State.NONE, scoped[3].state);
+    }
+
     private static SimpleFeedModel.FeedItem makeUnit(String uid, String projectId, String kind, boolean unread) {
         return new SimpleFeedModel.FeedItem(
                 uid, SimpleFeedModel.TargetKind.UNIT, uid, "", "",
