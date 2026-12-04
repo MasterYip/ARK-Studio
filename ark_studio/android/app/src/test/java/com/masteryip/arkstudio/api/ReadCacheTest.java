@@ -52,7 +52,8 @@ public class ReadCacheTest {
 
     @Test public void queuePermissionsAndFreshReadsBypassCache(){
         for(String path:new String[]{"/api/mobile/session","/api/agent-sessions/s1","/api/agent-sessions/notices",
-                "/api/gpu/jobs","/api/me/board","/api/needs/assigned","/api/bootstrap?fresh=1"})assertEquals(0,ReadCache.lifetime(path));
+                "/api/gpu/jobs","/api/me/board?fresh=1","/api/needs/assigned","/api/bootstrap?fresh=1"})assertEquals(0,ReadCache.lifetime(path));
         assertTrue(ReadCache.lifetime("/api/project/overview?graph_limit=32")>0);
+        assertEquals(12000,ReadCache.lifetime("/api/me/board"));
     }
 }

@@ -3701,6 +3701,8 @@ export const ZH = {
   // Account profile (Settings -> Personal -> Profile, account menu)
   "profile.title": "个人资料",
   "profile.account_menu": "账户",
+  "profile.current_account": "已登录",
+  "profile.connect_phone": "连接我的手机",
   "profile.switch_to": "切换到 {name}",
   "profile.add_account": "添加账号",
   "profile.accounts_full": "此处最多同时登录 {n} 个账号",

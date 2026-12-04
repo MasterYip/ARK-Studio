@@ -107,8 +107,9 @@ public class RunActivity extends BaseActivity {
         String title = getIntent().getStringExtra(EXTRA_TITLE);
         controls = new SessionControls(this, id);
         options = new SessionOptions(this);
+        options.prefetch();
         raw = new SessionRawLog(this, id);
-        RunsPage.buildFrame(this);
+        buildFrame("", true);
         buildSessionHeader(title == null || title.isEmpty() ? id : title);
         content.setPadding(dp(10), dp(6), dp(10), dp(12));
         root.setBackgroundColor(Ui.bg(this));
@@ -144,15 +145,16 @@ public class RunActivity extends BaseActivity {
     }
 
     private void showMenu(View anchor) {
-        android.widget.PopupMenu menu = new android.widget.PopupMenu(this, anchor);
-        controls.populate(menu, run, rootTranscript);
+        ActionSheet.Builder sheet =
+                ActionSheet.with(this)
+                        .title(run == null ? getString(R.string.nav_more) : SessionDialogs.title(run));
+        controls.populate(sheet, run, rootTranscript);
         if (Transcript.isActive(run) && !session.isReadOnly()) {
-            menu.getMenu().add(R.string.stop).setOnMenuItemClickListener(item -> {
-                confirmStop();
-                return true;
-            });
+            sheet.add(
+                    ActionSheet.Item.danger(
+                            "stop", getString(R.string.stop), 0, 3, this::confirmStop));
         }
-        menu.show();
+        sheet.show();
     }
 
     @Override protected String workspaceWebRoute() { return WebRoutes.RUNS; }
@@ -171,36 +173,41 @@ public class RunActivity extends BaseActivity {
     void setSessionTitle(String name) { sessionTitle.setText(name); }
 
     private void buildSessionHeader(String name) {
-        LinearLayout header = Ui.row(this);
-        header.setBackgroundColor(Ui.cardColor(this));
-        header.setPadding(dp(6),0,dp(6),0);
-        header.setGravity(Gravity.CENTER_VERTICAL);
-        header.addView(icon(LIST,getString(R.string.session_switch),19,controls::switchSession), Ui.lp(dp(38),dp(44)));
-        statusDot = Ui.label(this,"●",10,Ui.faint(this),true);
-        header.addView(statusDot,Ui.lp(dp(14),Ui.WRAP));
-        sessionTitle=Ui.oneLine(Ui.label(this,name,15.5f,Ui.text(this),true));
-        header.addView(sessionTitle,Ui.lp(0,Ui.WRAP,1));
+        // Merge session header directly into the single topBar (no duplicate 2nd bar).
+        if (titles != null) titles.setVisibility(View.GONE);
+        if (actions != null) actions.setVisibility(View.GONE);
+        topBar.setBackgroundColor(ZhihuReviewCardView.zhihuChrome(this));
+        topBar.setPadding(dp(4), 0, dp(4), 0);
+        topBar.setGravity(Gravity.CENTER_VERTICAL);
+        topBar.setMinimumHeight(dp(48));
+
+        topBar.addView(icon(LIST, getString(R.string.session_switch), 19, controls::switchSession),
+                Ui.lp(dp(36), dp(44)));
+        statusDot = Ui.label(this, "●", 10, Ui.faint(this), true);
+        statusDot.setGravity(Gravity.CENTER);
+        topBar.addView(statusDot, Ui.margins(this, Ui.WRAP, Ui.WRAP, 2, 0, 6, 0));
+        sessionTitle = Ui.oneLine(Ui.label(this, name, 15.5f, Ui.text(this), true));
+        topBar.addView(sessionTitle, Ui.lp(0, Ui.WRAP, 1));
         statusBadge = Ui.chip(this, "", Ui.muted(this), Ui.codeBg(this));
         statusBadge.setVisibility(View.GONE);
-        header.addView(statusBadge, Ui.margins(this, Ui.WRAP, Ui.WRAP, 6, 0, 2, 0));
-        pendingButton = Ui.label(this,"",12,Ui.warn(this),true);
-        pendingButton.setCompoundDrawables(new SessionIcons(this,SHIELD,Ui.warn(this),16),null,null,null);
-        pendingButton.setCompoundDrawablePadding(dp(3));pendingButton.setGravity(Gravity.CENTER);
-        pendingButton.setPadding(dp(7),0,dp(7),0);
-        Ui.clickable(pendingButton,v->{if(run!=null) controls.approvals(run);});
+        topBar.addView(statusBadge, Ui.margins(this, Ui.WRAP, Ui.WRAP, 6, 0, 2, 0));
+        pendingButton = Ui.label(this, "", 12, Ui.warn(this), true);
+        pendingButton.setCompoundDrawables(new SessionIcons(this, SHIELD, Ui.warn(this), 16), null, null, null);
+        pendingButton.setCompoundDrawablePadding(dp(3));
+        pendingButton.setGravity(Gravity.CENTER);
+        pendingButton.setPadding(dp(7), 0, dp(7), 0);
+        Ui.clickable(pendingButton, v -> { if (run != null) controls.approvals(run); });
         pendingButton.setVisibility(View.GONE);
-        header.addView(pendingButton,Ui.lp(Ui.WRAP,dp(38)));
-        ImageView more=icon(MORE,getString(R.string.nav_more),20,()->{});
-        Ui.clickable(more,this::showMenu);
-        header.addView(more,Ui.lp(dp(40),dp(44)));
+        topBar.addView(pendingButton, Ui.lp(Ui.WRAP, dp(38)));
+        ImageView more = icon(MORE, getString(R.string.nav_more), 20, () -> {});
+        Ui.clickable(more, this::showMenu);
+        topBar.addView(more, Ui.lp(dp(38), dp(44)));
+
         Runnable headerLongPress = () -> {
             if (run != null) SessionMenu.show(this, run, null, false, this::reload, this::finish);
         };
-        ActionSheet.bindLongPress(header, headerLongPress);
+        ActionSheet.bindLongPress(topBar, headerLongPress);
         ActionSheet.bindLongPress(sessionTitle, headerLongPress);
-        int index=root.indexOfChild(stage);
-        root.addView(header,index,Ui.lp(Ui.MATCH,dp(46)));
-        root.addView(Ui.divider(this),index+1);
     }
 
     private void buildComposer() {
@@ -247,10 +254,22 @@ public class RunActivity extends BaseActivity {
         });
     }
 
-    private boolean turnRunning(){
-        if(!Transcript.isActive(run)) return false;
-        JSONObject caps=run.optJSONObject("capabilities");
-        return !("idle".equals(run.optString("status")) && caps!=null && caps.optBoolean("stream_input"));
+    private boolean turnRunning() {
+        return turnRunning(run);
+    }
+
+    boolean turnRunning(JSONObject sessionObj) {
+        if (!Transcript.isActive(sessionObj)) return false;
+        JSONObject caps = sessionObj.optJSONObject("capabilities");
+        return !("idle".equals(sessionObj.optString("status"))
+                && caps != null && caps.optBoolean("stream_input"));
+    }
+
+    boolean shouldUseContinueForOptions(JSONObject latest) {
+        return Transcript.isActive(latest)
+                && !turnRunning(latest)
+                && options != null
+                && options.hasPendingChanges(latest);
     }
     private boolean emptyComposer(){return composer.getText().toString().trim().isEmpty() && controls.count()==0;}
     private void paintSend(){
@@ -381,7 +400,7 @@ public class RunActivity extends BaseActivity {
                 }
             }
             setSessionTitle(SessionDialogs.title(run));
-            modelButton.setText(options.modelLabel(run));
+            updateModelChip();
             JSONObject cap=run.optJSONObject("capabilities");
             String provider=run.optString("platform_label",run.optString("platform"));
             composer.setHint(getString(Transcript.isActive(run) && cap!=null && "next_turn".equals(cap.optString("steer_channel"))?R.string.sw_queue_hint:R.string.sw_message_hint,provider));
@@ -1057,8 +1076,22 @@ public class RunActivity extends BaseActivity {
         if (controls != null) controls.imageResult(request, result, data);
     }
 
-    void applyOptions(JSONObject latest,JSONObject body) throws org.json.JSONException {options.apply(latest,body);}
-    void optionsChanged(){if(run!=null)modelButton.setText(options.modelLabel(run));}
+    void applyOptions(JSONObject latest, JSONObject body) throws org.json.JSONException {
+        options.apply(latest, body);
+    }
+
+    void optionsChanged() {
+        updateModelChip();
+    }
+
+    private void updateModelChip() {
+        if (run == null || modelButton == null) return;
+        boolean pending = options.hasPendingChanges(run);
+        int tint = pending ? Ui.accent(this) : Ui.muted(this);
+        modelButton.setText(options.modelLabel(run));
+        modelButton.setTextColor(tint);
+        modelButton.setCompoundDrawables(new SessionIcons(this, SPARKLES, tint, 15), null, null, null);
+    }
 
     private void sendMessage() {
         String text = composer.getText().toString().trim();
@@ -1081,6 +1114,7 @@ public class RunActivity extends BaseActivity {
             composer.setText("");
             updateAttachments();
             JSONObject steer = result.optJSONObject("steer");
+            if (steer == null) options.clearPending();
             sentText = "";
             if (steer == null || "delivered".equals(steer.optString("status"))) {
                 sentText = text;

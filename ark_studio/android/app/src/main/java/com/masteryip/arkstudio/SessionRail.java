@@ -4,12 +4,11 @@ import android.text.Editable;
 import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
-import android.widget.ArrayAdapter;
+import android.widget.Button;
 import android.widget.EditText;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
-import android.widget.Spinner;
 import android.widget.TextView;
 
 import com.masteryip.arkstudio.model.Transcript;
@@ -78,23 +77,22 @@ final class SessionRail {
                     renderRuns();
                 });
         filters = strip(body);
-        Spinner grouping = new Spinner(a);
         String[] groups = a.getResources().getStringArray(R.array.rail_groups);
-        grouping.setAdapter(
-                new ArrayAdapter<>(a, android.R.layout.simple_spinner_dropdown_item, groups));
+        Button grouping = Ui.button(a, groups[group] + " ▾", false, false);
         grouping.setContentDescription(a.getString(R.string.rail_group));
-        grouping.setMinimumHeight(Ui.dp(a, 44));
-        grouping.setOnItemSelectedListener(
-                new android.widget.AdapterView.OnItemSelectedListener() {
-                    public void onNothingSelected(android.widget.AdapterView<?> p) {}
-
-                    public void onItemSelected(
-                            android.widget.AdapterView<?> p, View v, int position, long id) {
-                        group = position;
-                        renderRuns();
-                    }
-                });
-        body.addView(grouping);
+        grouping.setOnClickListener(
+                v ->
+                        ActionSheet.choose(
+                                a,
+                                R.string.rail_group,
+                                groups,
+                                group,
+                                position -> {
+                                    group = position;
+                                    grouping.setText(groups[position] + " ▾");
+                                    renderRuns();
+                                }));
+        body.addView(grouping, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 4, 0, 4));
         live = Ui.column(a);
         body.addView(live);
         body.addView(Ui.divider(a));

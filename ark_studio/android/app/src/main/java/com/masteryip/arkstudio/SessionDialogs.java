@@ -11,6 +11,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 
 import com.masteryip.arkstudio.model.Transcript;
+import com.masteryip.arkstudio.ui.ActionSheet;
 import com.masteryip.arkstudio.ui.Ui;
 
 import org.json.JSONObject;
@@ -46,6 +47,23 @@ final class SessionDialogs {
         boolean sheet = title == R.string.session_approvals;
         if (items.isEmpty() && !sheet) {
             message(a.getString(title), a.getString(R.string.session_empty));
+            return;
+        }
+        if (!search && !sheet) {
+            ActionSheet.Builder b = ActionSheet.with(a).title(title);
+            for (int i = 0; i < items.size(); i++) {
+                Choice choice = items.get(i);
+                String raw = choice.label == null ? "" : choice.label;
+                boolean checked = raw.startsWith("✓  ") || raw.startsWith("✓ ");
+                if (checked) raw = raw.substring(1).trim();
+                String[] parts = raw.split("\n", 2);
+                ActionSheet.Item item =
+                        ActionSheet.Item.of("c_" + i, parts[0], 0, 0, choice.open);
+                if (parts.length > 1) item = item.withSubtitle(parts[1]);
+                if (checked) item = item.withBadge("✓");
+                b.add(item);
+            }
+            b.show();
             return;
         }
         LinearLayout layout = Ui.column(a);
@@ -322,32 +340,66 @@ final class SessionDialogs {
         SessionMenu.show(a, run, context, true, reload, reload);
     }
 
-    void managementMenu(android.widget.PopupMenu menu, JSONObject run, Runnable afterClose, Runnable afterDelete) {
+    void managementMenu(ActionSheet.Builder sheet, JSONObject run, Runnable afterClose, Runnable afterDelete) {
         if (a.session.isReadOnly()) return;
         String path = "/api/agent-sessions/" + com.masteryip.arkstudio.api.ArkClient.enc(run.optString("id"));
         if (!run.optBoolean("closed")) {
-            menu.getMenu().add(R.string.run_close).setOnMenuItemClickListener(item -> {
-                confirm(R.string.run_close, title(run), () -> a.call(
-                        () -> a.api.patch(path, new JSONObject().put("closed", true)), ok -> afterClose.run()));
-                return true;
-            });
+            sheet.add(
+                    ActionSheet.Item.of(
+                            "close",
+                            a.getString(R.string.run_close),
+                            0,
+                            3,
+                            () ->
+                                    confirm(
+                                            R.string.run_close,
+                                            title(run),
+                                            () ->
+                                                    a.call(
+                                                            () ->
+                                                                    a.api.patch(
+                                                                            path,
+                                                                            new JSONObject()
+                                                                                    .put(
+                                                                                            "closed",
+                                                                                            true)),
+                                                            ok -> afterClose.run()))));
         }
-        menu.getMenu().add(R.string.run_delete).setOnMenuItemClickListener(item -> {
-            LinearLayout form = Ui.column(a);
-            form.addView(Ui.body(a, a.getString(R.string.run_delete_note)));
-            android.widget.CheckBox files = new android.widget.CheckBox(a);
-            files.setText(R.string.run_delete_files);
-            form.addView(files);
-            new ArkDialogs.Platform(a).setTitle(title(run)).setView(form)
-                    .setNegativeButton(R.string.cancel, null)
-                    .setPositiveButton(R.string.delete, (dialog, which) -> {
-                        boolean withFiles = files.isChecked();
-                        a.call(() -> withFiles ? a.api.delete(path + "?end=1")
-                                        : a.api.post(path + "/archive", new JSONObject().put("end", true)),
-                                ok -> afterDelete.run());
-                    }).show();
-            return true;
-        });
+        sheet.add(
+                ActionSheet.Item.danger(
+                        "delete",
+                        a.getString(R.string.run_delete),
+                        0,
+                        3,
+                        () -> {
+                            LinearLayout form = Ui.column(a);
+                            form.addView(Ui.body(a, a.getString(R.string.run_delete_note)));
+                            android.widget.CheckBox files = new android.widget.CheckBox(a);
+                            files.setText(R.string.run_delete_files);
+                            form.addView(files);
+                            new ArkDialogs.Platform(a)
+                                    .setTitle(title(run))
+                                    .setView(form)
+                                    .setNegativeButton(R.string.cancel, null)
+                                    .setPositiveButton(
+                                            R.string.delete,
+                                            (dialog, which) -> {
+                                                boolean withFiles = files.isChecked();
+                                                a.call(
+                                                        () ->
+                                                                withFiles
+                                                                        ? a.api.delete(
+                                                                                path + "?end=1")
+                                                                        : a.api.post(
+                                                                                path + "/archive",
+                                                                                new JSONObject()
+                                                                                        .put(
+                                                                                                "end",
+                                                                                                true)),
+                                                        ok -> afterDelete.run());
+                                            })
+                                    .show();
+                        }));
     }
 
     void sideChat(JSONObject run, String path) {

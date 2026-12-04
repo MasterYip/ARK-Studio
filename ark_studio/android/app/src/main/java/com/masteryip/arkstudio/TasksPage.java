@@ -12,13 +12,12 @@ import android.view.View;
 import android.view.Window;
 import android.widget.Button;
 import android.widget.EditText;
-import android.widget.Spinner;
-import android.widget.ArrayAdapter;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import com.masteryip.arkstudio.api.ArkClient;
 import com.masteryip.arkstudio.model.Board;
+import com.masteryip.arkstudio.ui.ActionSheet;
 import com.masteryip.arkstudio.ui.Labels;
 import com.masteryip.arkstudio.ui.Ui;
 
@@ -334,21 +333,27 @@ final class TasksPage extends ShellActivity.Page {
         EditText input = Ui.input(a, a.getString(R.string.board_search_hint), InputType.TYPE_CLASS_TEXT);
         input.setSingleLine(true);
         input.setText(query);
-        Spinner status = new Spinner(a, Spinner.MODE_DROPDOWN);
-        ArrayAdapter<String> choices = new ArrayAdapter<>(a, android.R.layout.simple_spinner_item, labels);
-        choices.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-        status.setAdapter(choices);
-        status.setSelection(names.indexOf(column));
-        status.setMinimumHeight(Ui.dp(a, 48));
-        body.addView(status);
+        final int[] selectedIndex = {Math.max(0, names.indexOf(column))};
+        Button status = Ui.button(a, labels[selectedIndex[0]] + " ▾", false, false);
+        status.setOnClickListener(
+                v ->
+                        ActionSheet.choose(
+                                a,
+                                R.string.board_filter,
+                                labels,
+                                selectedIndex[0],
+                                i -> {
+                                    selectedIndex[0] = i;
+                                    status.setText(labels[i] + " ▾");
+                                }));
+        body.addView(status, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 0, 0, 8));
         body.addView(input);
         AlertDialog picker = new ArkDialogs.Platform(a)
                 .setTitle(R.string.board_filter)
                 .setView(body)
                 .setNegativeButton(R.string.cancel, null)
                 .setPositiveButton(android.R.string.ok, (dialog, which) -> {
-                    int index = status.getSelectedItemPosition();
-                    applyFilter(names.get(index), input.getText().toString().trim());
+                    applyFilter(names.get(selectedIndex[0]), input.getText().toString().trim());
                 }).create();
         picker.show();
         Window window = picker.getWindow();

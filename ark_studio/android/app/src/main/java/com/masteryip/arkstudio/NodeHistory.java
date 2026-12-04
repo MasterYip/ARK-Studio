@@ -114,9 +114,11 @@ final class NodeHistory {
         int selected=keys.indexOf(value);
         Button b=Ui.button(a,a.getString(label)+" · "+labels.get(selected),false,false);
         box.addView(b);
-        b.setOnClickListener(v->new ArkDialogs.Platform(a).setTitle(label).setSingleChoiceItems(
-                labels.toArray(new String[0]),selected,(d,index)->{d.dismiss();if(before) from=keys.get(index);else to=keys.get(index);paint();})
-                .setNegativeButton(R.string.cancel,null).show());
+        b.setOnClickListener(v -> ActionSheet.choose(a, label, labels.toArray(new String[0]), selected,
+                index -> {
+                    if (before) from = keys.get(index); else to = keys.get(index);
+                    paint();
+                }));
     }
 
     private void loadSelection() {
@@ -168,12 +170,12 @@ final class NodeHistory {
             int start=text.length();text.append(line).append("\n");
             if(edit)text.setSpan(new ForegroundColorSpan(line.startsWith("+")?Ui.ok(a):Ui.danger(a)),start,text.length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         }
-        if(editable && !files.isEmpty())button(controls,R.string.ni_apply,()->new ArkDialogs.Platform(a).setTitle(R.string.ni_apply)
-                .setItems(labels.toArray(new String[0]),(d,i)->confirm(R.string.ni_apply,labels.get(i),()->{
+        if(editable && !files.isEmpty())button(controls,R.string.ni_apply,()->ActionSheet.pick(a,R.string.ni_apply,
+                labels.toArray(new String[0]),i->confirm(R.string.ni_apply,labels.get(i),()->{
                     JSONObject body=new JSONObject();put(body,"from",diff.optString("from"));put(body,"to",diff.optString("to"));
                     put(body,"file",files.get(i));if(indexes.get(i)>=0)put(body,"change",indexes.get(i));
                     change(path+"/apply",body,"expected_hash",diff.optString("current_hash"));
-                })).setNegativeButton(R.string.cancel,null).show()).setEnabled(!hasDraft());
+                }))).setEnabled(!hasDraft());
         TextView view=Ui.body(a,text);
         view.setTypeface(Typeface.MONOSPACE);view.setTextIsSelectable(true);report.addView(view);
     }

@@ -75,15 +75,8 @@ final class MorePage extends ShellActivity.Page {
 
         content.addView(Ui.heading(a, a.getString(R.string.app_mode_heading)));
         addRow(a.getString(R.string.ui_mode_label),
-                UiModeStore.isSimpleMode(a, a.session)
-                        ? a.getString(R.string.ui_mode_simple)
-                        : a.getString(R.string.ui_mode_full),
-                v -> chooseUiMode(a));
-        addRow(a.getString(R.string.app_mode_label),
-                Accounts.MODE_NATIVE.equals(Accounts.appMode(a))
-                        ? a.getString(R.string.app_mode_native)
-                        : a.getString(R.string.app_mode_web),
-                v -> chooseAppMode(a,this::render));
+                UiModeStore.experienceModeLabel(a, UiModeStore.getExperienceMode(a, a.session)),
+                v -> UiModeStore.showExperienceModePicker(a));
 
         content.addView(Ui.heading(a, a.getString(R.string.account)));
         LinearLayout buttons = Ui.column(a);
@@ -116,36 +109,11 @@ final class MorePage extends ShellActivity.Page {
     }
 
     static void chooseUiMode(BaseActivity a) {
-        String[] labels = {a.getString(R.string.ui_mode_simple), a.getString(R.string.ui_mode_full)};
-        int checked = UiModeStore.isSimpleMode(a, a.session) ? 0 : 1;
-        new ArkDialogs.Platform(a)
-                .setTitle(R.string.ui_mode_label)
-                .setSingleChoiceItems(labels, checked, (dialog, which) -> {
-                    dialog.dismiss();
-                    UiModeStore.applyModeChange(a, which == 0);
-                })
-                .setNegativeButton(R.string.cancel, null)
-                .show();
+        UiModeStore.showExperienceModePicker(a);
     }
 
     static void chooseAppMode(BaseActivity a, Runnable refresh) {
-        String[] labels = {a.getString(R.string.app_mode_web), a.getString(R.string.app_mode_native)};
-        int checked = Accounts.MODE_NATIVE.equals(Accounts.appMode(a)) ? 1 : 0;
-        new ArkDialogs.Platform(a)
-                .setTitle(R.string.app_mode_label)
-                .setSingleChoiceItems(labels, checked, (dialog, which) -> {
-                    String mode = which == 1 ? Accounts.MODE_NATIVE : Accounts.MODE_WEB;
-                    Accounts.setAppMode(a, mode);
-                    dialog.dismiss();
-                    if (Accounts.MODE_WEB.equals(mode)) {
-                        a.startActivity(WebActivity.intent(a, WebRoutes.HOME));
-                        a.finish();
-                    } else {
-                        refresh.run();
-                    }
-                })
-                .setNegativeButton(R.string.cancel, null)
-                .show();
+        UiModeStore.showExperienceModePicker(a);
     }
 
     private void confirmSignOut() {

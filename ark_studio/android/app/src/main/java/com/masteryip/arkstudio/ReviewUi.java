@@ -320,8 +320,8 @@ final class ReviewUi {
 
     /** Thumbnails of images and videos; tap opens the viewer. */
     static View thumbStrip(BaseActivity a, JSONArray media, String title) {
-        HorizontalScrollView scroll = new HorizontalScrollView(a);
-        scroll.setHorizontalScrollBarEnabled(false);
+        com.masteryip.arkstudio.ui.HorizontalStripScrollView scroll =
+                new com.masteryip.arkstudio.ui.HorizontalStripScrollView(a);
         LinearLayout row = Ui.row(a);
         int shown = 0;
         for (int i = 0; media != null && i < media.length() && shown < 8; i++) {

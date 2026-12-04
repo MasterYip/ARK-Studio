@@ -113,15 +113,12 @@ final class ResearchGraph implements GraphCanvas.Listener {
                         controls,
                         modes[mode.ordinal()],
                         () ->
-                                new ArkDialogs.Platform(owner)
-                                        .setSingleChoiceItems(
-                                                modes,
-                                                mode.ordinal(),
-                                                (d, i) -> {
-                                                    d.dismiss();
-                                                    switchMode(GraphModel.Mode.values()[i]);
-                                                })
-                                        .show());
+                                ActionSheet.choose(
+                                        owner,
+                                        null,
+                                        modes,
+                                        mode.ordinal(),
+                                        i -> switchMode(GraphModel.Mode.values()[i])));
         owner.button(
                 controls,
                 R.string.graph_fit,

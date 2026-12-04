@@ -5,6 +5,7 @@ import android.widget.*;
 import android.text.Editable;
 import android.text.TextWatcher;
 import com.masteryip.arkstudio.api.ArkClient;
+import com.masteryip.arkstudio.ui.ActionSheet;
 import com.masteryip.arkstudio.ui.Async;
 import com.masteryip.arkstudio.ui.Ui;
 import org.json.JSONArray;
@@ -126,8 +127,9 @@ final class WorkspaceImport {
             if (!choices.isEmpty() && path.length()==0) path.setText(choices.get(0));
             if (choices.size()>1) {
                 Button select=Ui.button(a,a.getString(R.string.wi_source),false,false);
-                select.setOnClickListener(v -> new ArkDialogs.Platform(a).setTitle(R.string.wi_source)
-                        .setItems(choices.toArray(new String[0]),(d,i)->path.setText(choices.get(i))).show());
+                select.setOnClickListener(v -> ActionSheet.choose(a, R.string.wi_source,
+                        choices.toArray(new String[0]), choices.indexOf(path.getText().toString().trim()),
+                        i -> path.setText(choices.get(i))));
                 sources.addView(select);
             }
         },error -> { if (dialog.isShowing()) a.toastError(error); });

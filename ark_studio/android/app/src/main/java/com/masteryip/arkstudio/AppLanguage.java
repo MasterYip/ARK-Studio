@@ -5,6 +5,8 @@ import android.content.Context;
 import androidx.appcompat.app.AppCompatDelegate;
 import androidx.core.os.LocaleListCompat;
 
+import com.masteryip.arkstudio.ui.ActionSheet;
+
 import java.util.Locale;
 
 /**
@@ -91,15 +93,15 @@ final class AppLanguage {
                 "English"
         };
         int checked = checkedIndex(currentMode(c));
-        new ArkDialogs.Platform(c)
-                .setTitle(R.string.language)
-                .setSingleChoiceItems(labels, checked, (dialog, which) -> {
+        ActionSheet.choose(
+                c,
+                R.string.language,
+                labels,
+                checked,
+                which -> {
                     String chosen = modeForIndex(which);
-                    dialog.dismiss();
                     if (onSelected != null) onSelected.accept(chosen);
                     else setMode(c, chosen);
-                })
-                .setNegativeButton(R.string.cancel, null)
-                .show();
+                });
     }
 }

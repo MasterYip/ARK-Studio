@@ -531,16 +531,13 @@ public final class ResearchActivity extends BaseActivity {
         if (!session.isReadOnly())
             ideaAction(tools, R.string.rs_capture, R.string.rs_capture, true, () -> create("idea"));
         Button more = ideaAction(tools, R.string.ri_more, R.string.nav_more, false, () -> {});
-        more.setOnClickListener(v -> {
-            PopupMenu menu = new PopupMenu(this, more);
-            menu.getMenu().add(R.string.web_map).setOnMenuItemClickListener(item -> {
-                startActivity(GraphActivity.map(this).putExtra("type", "idea")); return true;
-            });
-            menu.getMenu().add(R.string.ri_checks).setOnMenuItemClickListener(item -> {
-                ResearchIdeas.checks(this); return true;
-            });
-            menu.show();
-        });
+        more.setOnClickListener(v -> ActionSheet.with(this)
+                .title(R.string.nav_more)
+                .add(ActionSheet.Item.of("map", getString(R.string.web_map), 0, 0,
+                        () -> startActivity(GraphActivity.map(this).putExtra("type", "idea"))))
+                .add(ActionSheet.Item.of("checks", getString(R.string.ri_checks), 0, 0,
+                        () -> ResearchIdeas.checks(this)))
+                .show());
         LinearLayout tabs = Ui.row(this);
         content.addView(tabs, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 4, 0, 6));
         for (boolean list : new boolean[]{false, true}) {

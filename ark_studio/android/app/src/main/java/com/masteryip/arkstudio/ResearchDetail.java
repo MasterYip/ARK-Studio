@@ -58,10 +58,7 @@ final class ResearchDetail {
                         }
                         if (targets.length == 1) a.openRef(targets[0]);
                         else
-                            new ArkDialogs.Platform(a)
-                                    .setTitle(R.string.rs_lines)
-                                    .setItems(labels, (d, i) -> a.openRef(targets[i]))
-                                    .show();
+                            ActionSheet.pick(a, R.string.rs_lines, labels, i -> a.openRef(targets[i]));
                     });
             titleBar.addView(chip);
         }
@@ -152,50 +149,54 @@ final class ResearchDetail {
         more.setContentDescription(a.getString(R.string.nav_more));
         more.setOnClickListener(
                 v -> {
-                    PopupMenu menu = new PopupMenu(a, more);
-                    if (!line)
-                        menu.getMenu()
-                                .add(R.string.map_open_details)
-                                .setOnMenuItemClickListener(
-                                        item -> {
-                                            a.startActivity(NodeActivity.intent(a, ref));
-                                            return true;
-                                        });
-                    menu.getMenu()
-                            .add(R.string.rs_open_graph)
-                            .setOnMenuItemClickListener(
-                                    item -> {
-                                        a.startActivity(GraphActivity.topic(a, ref, a.exact));
-                                        return true;
-                                    });
-                    if (a.topicGraph != null)
-                        menu.getMenu()
-                                .add(R.string.graph_find)
-                                .setOnMenuItemClickListener(
-                                        item -> {
-                                            a.topicGraph.find();
-                                            return true;
-                                        });
-                    if (!a.session.isReadOnly() && !multi) {
-                        if (line && linked.isEmpty())
-                            menu.getMenu()
-                                    .add(R.string.rs_pin)
-                                    .setOnMenuItemClickListener(
-                                            item -> {
-                                                pin(a, topic);
-                                                return true;
-                                            });
-                        String tag = lineTag(ref, a.branches);
-                        if (!tag.isEmpty())
-                            menu.getMenu()
-                                    .add(R.string.rs_rename)
-                                    .setOnMenuItemClickListener(
-                                            item -> {
-                                                ResearchLineMove.edit(a, tag);
-                                                return true;
-                                            });
+                    ActionSheet.Builder sheet = ActionSheet.with(a).title(title);
+                    if (!line) {
+                        sheet.add(
+                                ActionSheet.Item.of(
+                                        "details",
+                                        a.getString(R.string.map_open_details),
+                                        0,
+                                        0,
+                                        () -> a.startActivity(NodeActivity.intent(a, ref))));
                     }
-                    menu.show();
+                    sheet.add(
+                            ActionSheet.Item.of(
+                                    "graph",
+                                    a.getString(R.string.rs_open_graph),
+                                    0,
+                                    0,
+                                    () -> a.startActivity(GraphActivity.topic(a, ref, a.exact))));
+                    if (a.topicGraph != null) {
+                        sheet.add(
+                                ActionSheet.Item.of(
+                                        "find",
+                                        a.getString(R.string.graph_find),
+                                        0,
+                                        0,
+                                        () -> a.topicGraph.find()));
+                    }
+                    if (!a.session.isReadOnly() && !multi) {
+                        if (line && linked.isEmpty()) {
+                            sheet.add(
+                                    ActionSheet.Item.of(
+                                            "pin",
+                                            a.getString(R.string.rs_pin),
+                                            0,
+                                            1,
+                                            () -> pin(a, topic)));
+                        }
+                        String tag = lineTag(ref, a.branches);
+                        if (!tag.isEmpty()) {
+                            sheet.add(
+                                    ActionSheet.Item.of(
+                                            "rename",
+                                            a.getString(R.string.rs_rename),
+                                            0,
+                                            1,
+                                            () -> ResearchLineMove.edit(a, tag)));
+                        }
+                    }
+                    sheet.show();
                 });
         toolsHead.addView(more, Ui.lp(Ui.dp(a, 42), Ui.WRAP));
         a.content.addView(toolsHead);
@@ -410,24 +411,30 @@ final class ResearchDetail {
                     memberMenu.setContentDescription(
                             a.getString(R.string.board_task_actions, text(m, "title")));
                     memberMenu.setOnClickListener(
-                            v -> {
-                                PopupMenu popup = new PopupMenu(a, memberMenu);
-                                popup.getMenu()
-                                        .add(R.string.map_open_details)
-                                        .setOnMenuItemClickListener(
-                                                item -> {
-                                                    a.unit(m);
-                                                    return true;
-                                                });
-                                popup.getMenu()
-                                        .add(R.string.rs_remove)
-                                        .setOnMenuItemClickListener(
-                                                item -> {
-                                                    confirmRemoveMember(a, ref, title, uid, text(m, "title"));
-                                                    return true;
-                                                });
-                                popup.show();
-                            });
+                            v ->
+                                    ActionSheet.with(a)
+                                            .title(text(m, "title"))
+                                            .add(
+                                                    ActionSheet.Item.of(
+                                                            "details",
+                                                            a.getString(R.string.map_open_details),
+                                                            0,
+                                                            0,
+                                                            () -> a.unit(m)))
+                                            .add(
+                                                    ActionSheet.Item.danger(
+                                                            "remove",
+                                                            a.getString(R.string.rs_remove),
+                                                            0,
+                                                            1,
+                                                            () ->
+                                                                    confirmRemoveMember(
+                                                                            a,
+                                                                            ref,
+                                                                            title,
+                                                                            uid,
+                                                                            text(m, "title"))))
+                                            .show());
                     head.addView(memberMenu, Ui.lp(Ui.dp(a, 36), Ui.WRAP));
                 }
             }

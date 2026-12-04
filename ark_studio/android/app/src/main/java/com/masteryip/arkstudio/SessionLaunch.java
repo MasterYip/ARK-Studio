@@ -4,10 +4,10 @@ import android.app.AlertDialog;
 import android.content.SharedPreferences;
 import android.text.InputType;
 import android.view.View;
-import android.view.ViewGroup;
 import android.widget.*;
 import com.masteryip.arkstudio.api.ApiException;
 import com.masteryip.arkstudio.api.ArkClient;
+import com.masteryip.arkstudio.ui.ActionSheet;
 import com.masteryip.arkstudio.ui.Async;
 import com.masteryip.arkstudio.ui.Ui;
 import com.masteryip.arkstudio.ui.Labels;
@@ -101,17 +101,19 @@ final class SessionLaunch {
             button.setText(selected.label);button.setEnabled(first!=null);
         }
         void choose(){
-            ArrayAdapter<LaunchCatalog.Option> adapter=new ArrayAdapter<LaunchCatalog.Option>(a,android.R.layout.simple_list_item_single_choice,options){
-                @Override public boolean areAllItemsEnabled(){return false;}
-                @Override public boolean isEnabled(int pos){return getItem(pos).enabled;}
-                @Override public View getView(int pos,View existing,ViewGroup parent){
-                    View v=super.getView(pos,existing,parent);v.setEnabled(isEnabled(pos));v.setAlpha(isEnabled(pos)?1f:.5f);return v;
-                }
-            };
-            new ArkDialogs.Platform(a).setTitle(name).setSingleChoiceItems(adapter,options.indexOf(selected),(d,i)->{
-                if(!options.get(i).enabled)return;
-                selected=options.get(i);button.setText(selected.label);d.dismiss();change.run();
-            }).setNegativeButton(R.string.cancel,null).show();
+            ActionSheet.Builder sheet=ActionSheet.with(a).title(name);
+            for(int i=0;i<options.size();i++){
+                LaunchCatalog.Option opt=options.get(i);
+                String[] parts=opt.label.split(" · ",2);
+                ActionSheet.Item item=ActionSheet.Item.of("opt_"+i,parts[0],0,0,()->{
+                    if(!opt.enabled)return;
+                    selected=opt;button.setText(selected.label);change.run();
+                }).withEnabled(opt.enabled);
+                if(parts.length>1) item=item.withSubtitle(parts[1]);
+                if(opt==selected) item=item.withBadge("✓");
+                sheet.add(item);
+            }
+            sheet.show();
         }
         String id(){return selected.id;}
     }

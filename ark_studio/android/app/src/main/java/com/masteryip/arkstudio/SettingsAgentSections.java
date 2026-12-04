@@ -9,6 +9,7 @@ import android.widget.LinearLayout;
 
 import com.masteryip.arkstudio.api.ApiException;
 import com.masteryip.arkstudio.api.ArkClient;
+import com.masteryip.arkstudio.ui.ActionSheet;
 import com.masteryip.arkstudio.ui.Async;
 import com.masteryip.arkstudio.ui.Labels;
 import com.masteryip.arkstudio.ui.Ui;
@@ -468,22 +469,22 @@ final class SettingsAgentSections {
                             curVal,
                             editable,
                             () ->
-                                    new ArkDialogs.Platform(a)
-                                            .setTitle(plabel.isEmpty() ? pid : plabel)
-                                            .setItems(
-                                                    opts,
-                                                    (d, which) -> {
-                                                        setRuleParam(
-                                                                rulesMap, id, pid, pdef, opts[which]);
-                                                        renderRulesEditor(
-                                                                host,
-                                                                preferences,
-                                                                draft,
-                                                                scope,
-                                                                lang,
-                                                                editable);
-                                                    })
-                                            .show());
+                                    ActionSheet.choose(
+                                            a,
+                                            plabel.isEmpty() ? pid : plabel,
+                                            opts,
+                                            java.util.Arrays.asList(opts).indexOf(curVal),
+                                            which -> {
+                                                setRuleParam(
+                                                        rulesMap, id, pid, pdef, opts[which]);
+                                                renderRulesEditor(
+                                                        host,
+                                                        preferences,
+                                                        draft,
+                                                        scope,
+                                                        lang,
+                                                        editable);
+                                            }));
                 } else {
                     SettingsUi.selectRow(
                             a,

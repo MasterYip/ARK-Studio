@@ -3,15 +3,18 @@ package com.masteryip.arkstudio;
 import android.app.AlertDialog;
 import android.content.Context;
 import android.content.Intent;
-import android.os.Build;
+import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
-import android.provider.Settings;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
-import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -19,6 +22,8 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 
 import com.google.zxing.integration.android.IntentIntegrator;
 import com.google.zxing.integration.android.IntentResult;
@@ -32,6 +37,7 @@ import com.masteryip.arkstudio.data.ServerUrl;
 import com.masteryip.arkstudio.data.SessionStatus;
 import com.masteryip.arkstudio.platform.Accounts;
 import com.masteryip.arkstudio.platform.Notifications;
+import com.masteryip.arkstudio.ui.ActionSheet;
 import com.masteryip.arkstudio.ui.Async;
 import com.masteryip.arkstudio.ui.Ui;
 
@@ -40,7 +46,6 @@ import org.json.JSONObject;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Set;
 
 /**
@@ -67,9 +72,12 @@ public class MainActivity extends AppCompatActivity {
     static final String ACTION_DEBUG_PAIR = BuildConfig.APPLICATION_ID + ".DEBUG_PAIR";
     static final String ACTION_RELINK = BuildConfig.APPLICATION_ID + ".RELINK";
     private static final String EXTRA_SERVER = "server";
+    private static final long SPLASH_DURATION_MS = 750L;
+    private static final long SPLASH_FADE_MS = 220L;
 
+    private FrameLayout rootFrame;
     private LinearLayout list;
-    private LinearLayout settings;
+    private TextView serverCountPill;
     private boolean busy;
     private boolean refreshedOnOpen;
     private final Set<String> refreshing = new HashSet<>();
@@ -79,6 +87,15 @@ public class MainActivity extends AppCompatActivity {
     /** The next scan re-links this server (Scan QR in the re-link dialog). */
     private boolean relinkScan;
     private String relinkFrom;
+
+    // Splash lifecycle & theme guard state
+    private final Handler splashHandler = new Handler(Looper.getMainLooper());
+    private NodeSeaBackdropView.SplashOverlay splashOverlay;
+    private Runnable splashTimeout;
+    private boolean splashDismissed;
+    private int createdNightPref;
+    private int createdNightMask;
+    private boolean themeRecreating;
 
     /** The server list, shown even when a server is signed in (back from the site). */
     public static Intent serverList(Context c) {
@@ -96,6 +113,8 @@ public class MainActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         ThemeGuard.applySavedNightMode(this);
         super.onCreate(savedInstanceState);
+        createdNightPref = ThemeGuard.savedNightMode(this);
+        createdNightMask = ThemeGuard.currentNightMask(this);
         Notifications.sync(this);
         Notifications.checkSoon(this);
         com.masteryip.arkstudio.update.UpdateWorker.sync(this);
@@ -123,11 +142,19 @@ public class MainActivity extends AppCompatActivity {
         });
         boolean setup = ACTION_SETUP.equals(getIntent().getAction()) || message != null
                 || ACTION_DEBUG_PAIR.equals(getIntent().getAction()) || ACTION_RELINK.equals(getIntent().getAction());
-        if (!setup && savedInstanceState == null && Accounts.active(this) != null) {
+        AccountSession active = Accounts.active(this);
+        boolean showSplash = savedInstanceState == null && !setup;
+
+        if (showSplash && active != null) {
+            warmUpSimpleCache(active);
+            showSplashOnly();
+            return;
+        }
+        if (!setup && savedInstanceState == null && active != null) {
             openPreferred();
             return;
         }
-        build();
+        build(showSplash);
         handleDebugPairing(getIntent());
         handleRelinkIntent(getIntent());
     }
@@ -135,49 +162,220 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        if (themeRecreating || isFinishing()) return;
+        int currentPref = ThemeGuard.savedNightMode(this);
+        int expectedMask = ThemeGuard.expectedNightMask(currentPref, ThemeGuard.systemNightMask(this));
+        if (ThemeGuard.shouldRecreate(createdNightPref, currentPref, createdNightMask, expectedMask)) {
+            themeRecreating = true;
+            ThemeGuard.applySavedNightMode(this);
+            recreate();
+            overridePendingTransition(0, 0);
+            return;
+        }
         if (list != null) render();
     }
 
-    private void build() {
-        ScrollView scroll = new ScrollView(this);
-        scroll.setFillViewport(true);
-        scroll.setBackgroundColor(Ui.bg(this));
-        LinearLayout page = Ui.column(this);
-        page.setPadding(Ui.dp(this, 18), Ui.dp(this, 24), Ui.dp(this, 18), Ui.dp(this, 24));
-        scroll.addView(page);
+    @Override
+    protected void onDestroy() {
+        cancelSplashImmediate();
+        super.onDestroy();
+    }
 
-        LinearLayout brand = Ui.row(this);
+    // -------------------------------------------------------------- splash
+
+    private void applySystemBarColors(int color) {
+        getWindow().setStatusBarColor(color);
+        getWindow().setNavigationBarColor(color);
+        WindowInsetsControllerCompat bars =
+                WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+        if (bars != null) {
+            boolean lightBars = !Ui.isDark(this);
+            bars.setAppearanceLightStatusBars(lightBars);
+            bars.setAppearanceLightNavigationBars(lightBars);
+        }
+    }
+
+    private void warmUpSimpleCache(AccountSession active) {
+        if (active == null) return;
+        Context app = getApplicationContext();
+        Thread t = new Thread(() -> {
+            try {
+                SimpleFeedCache.init(app);
+                SimpleFeedCache.peek(active);
+                SimpleFeedCache.peekMeProfile(active);
+            } catch (Exception ignored) {
+            }
+        }, "ark-splash-warmup");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private void showSplashOnly() {
+        applySystemBarColors(Ui.isDark(this) ? 0xFF0B101B : 0xFFF0F5FC);
+        splashDismissed = false;
+        splashOverlay = NodeSeaBackdropView.createSplashOverlay(this);
+        splashOverlay.root.setOnClickListener(v -> finishSplash(true));
+        setContentView(splashOverlay.root);
+        splashTimeout = () -> finishSplash(true);
+        splashHandler.postDelayed(splashTimeout, SPLASH_DURATION_MS);
+    }
+
+    private void finishSplash(boolean openActive) {
+        if (splashDismissed || isFinishing() || isDestroyed()) return;
+        splashDismissed = true;
+        if (splashTimeout != null) {
+            splashHandler.removeCallbacks(splashTimeout);
+            splashTimeout = null;
+        }
+        if (openActive) {
+            if (splashOverlay != null) splashOverlay.backdrop.stopAnimation();
+            openPreferred();
+            overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out);
+            return;
+        }
+        applySystemBarColors(ZhihuReviewCardView.zhihuChrome(this));
+        NodeSeaBackdropView.SplashOverlay overlay = splashOverlay;
+        splashOverlay = null;
+        if (overlay == null) return;
+        overlay.root.setOnClickListener(null);
+        overlay.root.animate()
+                .alpha(0f)
+                .setDuration(SPLASH_FADE_MS)
+                .withEndAction(() -> {
+                    overlay.backdrop.stopAnimation();
+                    if (rootFrame != null) rootFrame.removeView(overlay.root);
+                })
+                .start();
+    }
+
+    private void cancelSplashImmediate() {
+        splashDismissed = true;
+        if (splashTimeout != null) {
+            splashHandler.removeCallbacks(splashTimeout);
+            splashTimeout = null;
+        }
+        if (splashOverlay != null) {
+            splashOverlay.root.animate().cancel();
+            splashOverlay.backdrop.stopAnimation();
+            if (rootFrame != null) rootFrame.removeView(splashOverlay.root);
+            splashOverlay = null;
+        }
+    }
+
+    // ------------------------------------------------------------- switcher
+
+    private void build() {
+        build(false);
+    }
+
+    private void build(boolean withSplash) {
+        applySystemBarColors(withSplash
+                ? (Ui.isDark(this) ? 0xFF0B101B : 0xFFF0F5FC)
+                : ZhihuReviewCardView.zhihuChrome(this));
+
+        rootFrame = new FrameLayout(this);
+        LinearLayout page = Ui.column(this);
+        page.setBackgroundColor(ZhihuReviewCardView.zhihuCanvas(this));
+
+        // 1. Fixed Top Header Bar (ARK prism + title/subtitle + compact gray gear icon button)
+        LinearLayout header = Ui.row(this);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setBackgroundColor(ZhihuReviewCardView.zhihuChrome(this));
+        header.setPadding(Ui.dp(this, 16), Ui.dp(this, 14), Ui.dp(this, 14), Ui.dp(this, 14));
+
         ImageView logo = new ImageView(this);
         logo.setImageResource(R.drawable.ic_ark_prism);
-        brand.addView(logo, Ui.lp(Ui.dp(this, 40), Ui.dp(this, 40)));
+        logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        logo.setContentDescription(getString(R.string.app_name));
+        header.addView(logo, Ui.lp(Ui.dp(this, 34), Ui.dp(this, 34)));
+
         LinearLayout names = Ui.column(this);
-        names.setPadding(Ui.dp(this, 12), 0, 0, 0);
-        names.addView(Ui.label(this, getString(R.string.app_name), 22, Ui.text(this), true));
-        names.addView(Ui.small(this, getString(R.string.servers_subtitle)));
-        brand.addView(names, Ui.lp(0, Ui.WRAP, 1));
-        page.addView(brand);
+        names.setPadding(Ui.dp(this, 10), 0, 0, 0);
+        names.addView(Ui.oneLine(Ui.label(this, getString(R.string.app_name), 19f,
+                ZhihuReviewCardView.zhihuTitle(this), true)));
+        TextView sub = Ui.oneLine(Ui.label(this, getString(R.string.servers_subtitle), 12f,
+                ZhihuReviewCardView.zhihuMuted(this), false));
+        names.addView(sub, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 2, 0, 0));
+        header.addView(names, Ui.lp(0, Ui.WRAP, 1f));
 
-        page.addView(Ui.heading(this, getString(R.string.servers_heading)));
+        FrameLayout settingsBtn = new FrameLayout(this);
+        settingsBtn.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuPillBg(this), 0, this, 999));
+        settingsBtn.setContentDescription(getString(R.string.app_settings));
+        settingsBtn.setTooltipText(getString(R.string.app_settings));
+        ImageView gear = new ImageView(this);
+        gear.setImageResource(R.drawable.ic_web_settings);
+        gear.setColorFilter(ZhihuReviewCardView.zhihuMuted(this));
+        gear.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        settingsBtn.addView(gear, new FrameLayout.LayoutParams(
+                Ui.dp(this, 19), Ui.dp(this, 19), Gravity.CENTER));
+        Ui.clickable(settingsBtn, v -> startActivity(AppSettingsActivity.intent(this)));
+        header.addView(settingsBtn, Ui.margins(this, Ui.dp(this, 38), Ui.dp(this, 38), 10, 0, 0, 0));
+
+        page.addView(header, Ui.lp(Ui.MATCH, Ui.WRAP));
+        page.addView(Ui.divider(this));
+
+        // 2. Middle Flexible Server List Region (scrollbar ONLY appears here when server list overflows)
+        LinearLayout midSection = Ui.column(this);
+        LinearLayout sectionHeader = Ui.row(this);
+        sectionHeader.setGravity(Gravity.CENTER_VERTICAL);
+        sectionHeader.setPadding(Ui.dp(this, 16), Ui.dp(this, 14), Ui.dp(this, 16), Ui.dp(this, 8));
+        sectionHeader.addView(Ui.label(this, getString(R.string.servers_heading), 14.5f,
+                ZhihuReviewCardView.zhihuTitle(this), true), Ui.lp(0, Ui.WRAP, 1f));
+        serverCountPill = Ui.oneLine(Ui.mediumLabel(this, "0", 11.5f,
+                ZhihuReviewCardView.zhihuMuted(this)));
+        serverCountPill.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuPillBg(this), 0, this, 999));
+        serverCountPill.setPadding(Ui.dp(this, 9), Ui.dp(this, 2.5f), Ui.dp(this, 9), Ui.dp(this, 2.5f));
+        sectionHeader.addView(serverCountPill, Ui.lp(Ui.WRAP, Ui.WRAP));
+        midSection.addView(sectionHeader, Ui.lp(Ui.MATCH, Ui.WRAP));
+
+        ScrollView serverScroll = new ScrollView(this);
+        serverScroll.setClipToPadding(false);
+        serverScroll.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
         list = Ui.column(this);
-        page.addView(list);
+        list.setPadding(Ui.dp(this, 14), Ui.dp(this, 2), Ui.dp(this, 14), Ui.dp(this, 12));
+        serverScroll.addView(list, new ScrollView.LayoutParams(Ui.MATCH, Ui.WRAP));
+        midSection.addView(serverScroll, Ui.lp(Ui.MATCH, 0, 1f));
 
-        page.addView(Ui.space(this, 12));
-        Button scan = Ui.button(this, getString(R.string.sign_in_scan), true, false);
-        scan.setOnClickListener(v -> launchScanner());
-        page.addView(scan, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 4, 0, 4));
-        Button account = Ui.button(this, getString(R.string.sign_in_account), false, false);
-        account.setOnClickListener(v -> showSignIn(null, null));
-        page.addView(account, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 4, 0, 4));
+        page.addView(midSection, Ui.lp(Ui.MATCH, 0, 1f));
+
+        // 3. Fixed Bottom Action Dock
+        page.addView(Ui.divider(this));
+        LinearLayout dock = Ui.column(this);
+        dock.setBackgroundColor(ZhihuReviewCardView.zhihuChrome(this));
+        dock.setPadding(Ui.dp(this, 14), Ui.dp(this, 12), Ui.dp(this, 14), Ui.dp(this, 14));
+
+        TextView scan = pillButton(getString(R.string.sign_in_scan),
+                ZhihuReviewCardView.zhihuBrandBlue(), Color.WHITE, 14.5f, true, 44);
+        Ui.clickable(scan, v -> launchScanner());
+        dock.addView(scan, Ui.lp(Ui.MATCH, Ui.dp(this, 44)));
+
+        TextView account = pillButton(getString(R.string.sign_in_account),
+                ZhihuReviewCardView.zhihuBlueSoft(this), ZhihuReviewCardView.zhihuBlue(this),
+                14f, false, 42);
+        Ui.clickable(account, v -> showSignIn(null, null));
+        dock.addView(account, Ui.margins(this, Ui.MATCH, Ui.dp(this, 42), 0, 8, 0, 0));
+
         relinkBox = Ui.column(this);
-        page.addView(relinkBox);
-        TextView tip = Ui.small(this, getString(R.string.pairing_tip));
-        tip.setPadding(0, Ui.dp(this, 10), 0, 0);
-        page.addView(tip);
+        dock.addView(relinkBox, Ui.lp(Ui.MATCH, Ui.WRAP));
 
-        page.addView(Ui.heading(this, getString(R.string.app_settings)));
-        settings = Ui.column(this);
-        page.addView(settings);
-        setContentView(scroll);
+        TextView tip = Ui.label(this, getString(R.string.pairing_tip), 11.5f,
+                ZhihuReviewCardView.zhihuMuted(this), false);
+        tip.setGravity(Gravity.CENTER);
+        dock.addView(tip, Ui.margins(this, Ui.MATCH, Ui.WRAP, 4, 8, 4, 0));
+
+        page.addView(dock, Ui.lp(Ui.MATCH, Ui.WRAP));
+
+        rootFrame.addView(page, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
+        if (withSplash) {
+            splashDismissed = false;
+            splashOverlay = NodeSeaBackdropView.createSplashOverlay(this);
+            splashOverlay.root.setOnClickListener(v -> finishSplash(false));
+            rootFrame.addView(splashOverlay.root, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
+            splashTimeout = () -> finishSplash(false);
+            splashHandler.postDelayed(splashTimeout, SPLASH_DURATION_MS);
+        }
+
+        setContentView(rootFrame);
         render();
         if (!refreshedOnOpen) {
             refreshedOnOpen = true;
@@ -187,89 +385,39 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    // ------------------------------------------------------------- settings
-
-    /** The native app's settings (also under More in native mode). */
-    private void renderSettings() {
-        if (settings == null) return;
-        settings.removeAllViews();
-        LinearLayout card = Ui.card(this);
-        settingRow(card, getString(R.string.app_mode_label), getString(Accounts.MODE_NATIVE.equals(Accounts.appMode(this))
-                ? R.string.app_mode_native : R.string.app_mode_web), v -> chooseAppMode());
-        settingRow(card, getString(R.string.ui_mode_label), getString(UiModeStore.isSimpleMode(this)
-                ? R.string.ui_mode_simple : R.string.ui_mode_full), v -> chooseUiMode());
-        settingRow(card, getString(R.string.language), AppLanguage.displayLabel(this), v -> chooseLanguage());
-        boolean on = Accounts.notificationsEnabled(this) && Notifications.permitted(this);
-        settingRow(card, getString(R.string.notify_settings), getString(on ? R.string.notify_state_on : R.string.notify_state_off),
-                v -> startActivity(NotifySettingsActivity.intent(this)));
-        settingRow(card, getString(R.string.update_title), getString(R.string.version_short, BuildConfig.VERSION_NAME),
-                v -> startActivity(new Intent(this, com.masteryip.arkstudio.update.UpdateActivity.class)));
-        settings.addView(card);
-        TextView version = Ui.small(this, getString(R.string.version_line, BuildConfig.VERSION_NAME,
-                BuildConfig.VERSION_CODE));
-        version.setPadding(0, Ui.dp(this, 10), 0, 0);
-        settings.addView(version);
-    }
-
-    private void settingRow(LinearLayout card, String label, String value, View.OnClickListener open) {
-        if (card.getChildCount() > 0) card.addView(Ui.divider(this));
-        LinearLayout row = Ui.row(this);
-        row.setPadding(0, Ui.dp(this, 10), 0, Ui.dp(this, 10));
-        row.addView(Ui.body(this, label), Ui.lp(0, Ui.WRAP, 1));
-        row.addView(Ui.small(this, value));
-        row.addView(Ui.label(this, "  ›", 20, Ui.faint(this), false));
-        Ui.clickable(row, open);
-        card.addView(row);
-    }
-
-    private void chooseUiMode() {
-        String[] labels = {getString(R.string.ui_mode_simple), getString(R.string.ui_mode_full)};
-        int checked = UiModeStore.isSimpleMode(this) ? 0 : 1;
-        new ArkDialogs.Platform(this)
-                .setTitle(R.string.ui_mode_label)
-                .setSingleChoiceItems(labels, checked, (dialog, which) -> {
-                    UiModeStore.setSimpleMode(this, which == 0);
-                    dialog.dismiss();
-                    renderSettings();
-                })
-                .setNegativeButton(R.string.cancel, null)
-                .show();
-    }
-
-    private void chooseAppMode() {
-        String[] labels = {getString(R.string.app_mode_web), getString(R.string.app_mode_native)};
-        int checked = Accounts.MODE_NATIVE.equals(Accounts.appMode(this)) ? 1 : 0;
-        new ArkDialogs.Platform(this)
-                .setTitle(R.string.app_mode_label)
-                .setSingleChoiceItems(labels, checked, (dialog, which) -> {
-                    Accounts.setAppMode(this, which == 1 ? Accounts.MODE_NATIVE : Accounts.MODE_WEB);
-                    dialog.dismiss();
-                    renderSettings();
-                })
-                .setNegativeButton(R.string.cancel, null)
-                .show();
-    }
-
-    /** In-app language selector: Follow system, Chinese, or English (no jump to System Settings). */
-    private void chooseLanguage() {
-        AppLanguage.showPicker(this, mode -> {
-            AppLanguage.setMode(this, mode);
-            renderSettings();
-        });
+    private TextView pillButton(String label, int fill, int textColor, float textSp,
+                                boolean bold, int heightDp) {
+        TextView btn = Ui.oneLine(bold
+                ? Ui.label(this, label, textSp, textColor, true)
+                : Ui.mediumLabel(this, label, textSp, textColor));
+        btn.setGravity(Gravity.CENTER);
+        btn.setMinHeight(Ui.dp(this, heightDp));
+        btn.setPadding(Ui.dp(this, 14), 0, Ui.dp(this, 14), 0);
+        btn.setBackground(Ui.rounded(fill, 0, this, 999));
+        return btn;
     }
 
     private void render() {
-        renderSettings();
         list.removeAllViews();
         ServerStore store = Accounts.servers(this);
         List<ServerEntry> entries = new ArrayList<>(store.entries());
+        if (serverCountPill != null) {
+            serverCountPill.setText(String.valueOf(entries.size()));
+            serverCountPill.setVisibility(entries.isEmpty() ? View.GONE : View.VISIBLE);
+        }
         renderRelinkButton(entries);
         entries.sort((a, b) -> Long.compare(b.getLastUsedAt(), a.getLastUsedAt()));
         if (entries.isEmpty()) {
-            LinearLayout empty = Ui.card(this);
-            empty.addView(Ui.label(this, getString(R.string.no_servers_title), 16, Ui.text(this), true));
-            empty.addView(Ui.small(this, getString(R.string.no_servers_body)));
-            list.addView(empty);
+            LinearLayout empty = Ui.column(this);
+            empty.setBackground(Ui.rounded(
+                    ZhihuReviewCardView.zhihuSurface(this), Ui.border(this), this, 14));
+            empty.setPadding(Ui.dp(this, 18), Ui.dp(this, 18), Ui.dp(this, 18), Ui.dp(this, 18));
+            empty.addView(Ui.label(this, getString(R.string.no_servers_title), 15.5f,
+                    ZhihuReviewCardView.zhihuTitle(this), true));
+            TextView body = Ui.label(this, getString(R.string.no_servers_body), 13f,
+                    ZhihuReviewCardView.zhihuMuted(this), false);
+            empty.addView(body, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 6, 0, 0));
+            list.addView(empty, Ui.lp(Ui.MATCH, Ui.WRAP));
             return;
         }
         for (ServerEntry entry : entries) list.addView(card(store, entry));
@@ -281,31 +429,62 @@ public class MainActivity extends AppCompatActivity {
         relinkBox.removeAllViews();
         for (ServerEntry entry : entries) {
             if (!entry.isTunnel()) continue;
-            Button relink = Ui.button(this, getString(R.string.relink), false, false);
-            relink.setOnClickListener(v -> tunnel.showRelink(null, null, null));
-            relinkBox.addView(relink, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 4, 0, 4));
+            TextView relink = pillButton(getString(R.string.relink),
+                    ZhihuReviewCardView.zhihuPillBg(this), ZhihuReviewCardView.zhihuTitle(this),
+                    13.5f, false, 40);
+            Ui.clickable(relink, v -> tunnel.showRelink(null, null, null));
+            relinkBox.addView(relink, Ui.margins(this, Ui.MATCH, Ui.dp(this, 40), 0, 8, 0, 0));
             return;
         }
     }
 
     private View card(ServerStore store, ServerEntry entry) {
         AccountSession session = Accounts.session(this, entry.getUrl());
-        LinearLayout card = Ui.card(this);
-        LinearLayout top = Ui.row(this);
-        String name = entry.getName().isEmpty() ? ServerUrl.defaultName(entry.getUrl()) : entry.getName();
-        top.addView(Ui.oneLine(Ui.label(this, name, 16, Ui.text(this), true)), Ui.lp(0, Ui.WRAP, 1));
-        TextView more = Ui.label(this, "⋯", 20, Ui.muted(this), true);
-        more.setPadding(Ui.dp(this, 10), 0, Ui.dp(this, 4), 0);
-        more.setContentDescription(getString(R.string.server_options));
-        Ui.clickable(more, v -> options(entry, session));
-        top.addView(more);
-        card.addView(top);
-        card.addView(Ui.oneLine(Ui.small(this, entry.getUrl())));
+        LinearLayout card = Ui.column(this);
+        card.setBackground(Ui.rounded(
+                ZhihuReviewCardView.zhihuSurface(this), Ui.border(this), this, 14));
+        card.setPadding(Ui.dp(this, 14), Ui.dp(this, 13), Ui.dp(this, 14), Ui.dp(this, 13));
+        card.setLayoutParams(Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, 10));
 
+        // Top row: status dot + server name + ic_web_more button
+        LinearLayout top = Ui.row(this);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+
+        View dot = new View(this);
+        GradientDrawable dotBg = new GradientDrawable();
+        dotBg.setShape(GradientDrawable.OVAL);
+        dotBg.setColor(entry.getLastError() != null ? Ui.danger(this)
+                : session != null ? Ui.ok(this) : Ui.faint(this));
+        dot.setBackground(dotBg);
+        top.addView(dot, Ui.margins(this, Ui.dp(this, 8), Ui.dp(this, 8), 0, 0, 8, 0));
+
+        String name = entry.getName().isEmpty() ? ServerUrl.defaultName(entry.getUrl()) : entry.getName();
+        top.addView(Ui.oneLine(Ui.label(this, name, 16f, ZhihuReviewCardView.zhihuTitle(this), true)),
+                Ui.lp(0, Ui.WRAP, 1f));
+
+        ImageView more = new ImageView(this);
+        more.setImageResource(R.drawable.ic_web_more);
+        more.setColorFilter(ZhihuReviewCardView.zhihuMuted(this));
+        more.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        int morePad = Ui.dp(this, 6);
+        more.setPadding(morePad, morePad, morePad, morePad);
+        more.setBackground(Ui.rounded(Color.TRANSPARENT, 0, this, 999));
+        more.setContentDescription(getString(R.string.server_options));
+        more.setTooltipText(getString(R.string.server_options));
+        Ui.clickable(more, v -> options(entry, session));
+        top.addView(more, Ui.margins(this, Ui.dp(this, 32), Ui.dp(this, 32), 6, 0, 0, 0));
+        card.addView(top, Ui.lp(Ui.MATCH, Ui.WRAP));
+
+        // Second row: server URL
+        TextView urlView = Ui.oneLine(Ui.label(this, entry.getUrl(), 12.5f,
+                ZhihuReviewCardView.zhihuMuted(this), false));
+        card.addView(urlView, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 3, 0, 0));
+
+        // Status chips row (horizontally scrollable without scrollbar so 4+ chips never clip)
         LinearLayout chips = Ui.row(this);
-        chips.setPadding(0, Ui.dp(this, 6), 0, 0);
         if (store.isSelected(entry) && session != null) {
-            chips.addView(Ui.chip(this, getString(R.string.server_active), Ui.accent(this), Ui.accentSoft(this)));
+            chips.addView(Ui.chip(this, getString(R.string.server_active),
+                    ZhihuReviewCardView.zhihuBlue(this), ZhihuReviewCardView.zhihuBlueSoft(this)));
         }
         if (session != null) {
             chips.addView(Ui.chip(this, getString(session.isReadOnly() ? R.string.perm_read_only : R.string.perm_full),
@@ -316,50 +495,64 @@ public class MainActivity extends AppCompatActivity {
             chips.addView(Ui.chip(this, getString(R.string.chip_unencrypted), Ui.danger(this), Ui.dangerSoft(this)));
         }
         if (entry.isTunnel()) {
-            chips.addView(Ui.chip(this, getString(R.string.chip_tunnel), Ui.accent(this), Ui.accentSoft(this)));
+            chips.addView(Ui.chip(this, getString(R.string.chip_tunnel),
+                    ZhihuReviewCardView.zhihuBlue(this), ZhihuReviewCardView.zhihuBlueSoft(this)));
         }
         if (entry.getLastError() != null) {
             chips.addView(Ui.chip(this, getString(R.string.server_unreachable), Ui.danger(this), Ui.dangerSoft(this)));
         }
-        if (chips.getChildCount() > 0) card.addView(chips);
+        if (chips.getChildCount() > 0) {
+            HorizontalScrollView chipScroll = new HorizontalScrollView(this);
+            chipScroll.setHorizontalScrollBarEnabled(false);
+            chipScroll.addView(chips);
+            card.addView(chipScroll, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 7, 0, 0));
+        }
 
-        TextView who = Ui.small(this, session == null ? getString(R.string.not_signed_in)
+        // Account line
+        TextView who = Ui.label(this, session == null ? getString(R.string.not_signed_in)
                 : session.projectName.isEmpty() ? getString(R.string.signed_in_user, displayUser(session))
                 : getString(R.string.signed_in_as, displayUser(session), session.projectName,
                 getString(AccountSession.SOURCE_PASSWORD.equals(session.source)
-                        ? R.string.via_password : R.string.via_qr)));
-        who.setPadding(0, Ui.dp(this, 6), 0, 0);
-        card.addView(who);
+                        ? R.string.via_password : R.string.via_qr)),
+                12.5f, ZhihuReviewCardView.zhihuBody(this), false);
+        card.addView(who, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 7, 0, 0));
+
         if (entry.getLastError() != null) {
-            TextView error = Ui.oneLine(Ui.small(this, entry.getLastError()));
-            error.setTextColor(Ui.danger(this));
-            card.addView(error);
+            TextView error = Ui.oneLine(Ui.label(this, entry.getLastError(), 12f, Ui.danger(this), false));
+            card.addView(error, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 4, 0, 0));
             if (entry.isTunnel()) {
-                TextView prompt = Ui.label(this, getString(R.string.relink_prompt) + "  ›", 14, Ui.accent(this), true);
-                prompt.setPadding(0, Ui.dp(this, 8), 0, Ui.dp(this, 2));
+                TextView prompt = Ui.label(this, getString(R.string.relink_prompt) + "  ›", 13.5f,
+                        ZhihuReviewCardView.zhihuBlue(this), true);
+                prompt.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 2));
                 Ui.clickable(prompt, v -> tunnel.showRelink(entry.getUrl(), null, null));
                 card.addView(prompt);
-                TextView note = Ui.small(this, getString(R.string.relink_network_note));
-                note.setTextColor(Ui.faint(this));
+                TextView note = Ui.label(this, getString(R.string.relink_network_note), 11.5f,
+                        ZhihuReviewCardView.zhihuMuted(this), false);
                 card.addView(note);
             }
         }
 
+        // Action row: primary Zhihu Blue pill + secondary soft pill
         LinearLayout buttons = Ui.row(this);
-        buttons.setPadding(0, Ui.dp(this, 10), 0, 0);
-        Button open = Ui.button(this, getString(session != null ? R.string.open : R.string.sign_in), true, false);
-        open.setOnClickListener(v -> openEntry(entry, session));
-        buttons.addView(open, Ui.lp(0, Ui.WRAP, 1));
+        TextView open = pillButton(getString(session != null ? R.string.open : R.string.sign_in),
+                ZhihuReviewCardView.zhihuBrandBlue(), Color.WHITE, 13.5f, true, 38);
+        Ui.clickable(open, v -> openEntry(entry, session));
+        buttons.addView(open, Ui.lp(0, Ui.dp(this, 38), 1f));
         if (session != null) {
             boolean busyHere = refreshing.contains(entry.getUrl());
-            Button refresh = Ui.button(this, getString(busyHere ? R.string.refreshing : R.string.refresh), false, false);
+            TextView refresh = pillButton(getString(busyHere ? R.string.refreshing : R.string.refresh),
+                    ZhihuReviewCardView.zhihuPillBg(this),
+                    busyHere ? ZhihuReviewCardView.zhihuMuted(this) : ZhihuReviewCardView.zhihuTitle(this),
+                    13.5f, false, 38);
             refresh.setEnabled(!busyHere);
-            refresh.setOnClickListener(v -> refresh(entry, true));
-            LinearLayout.LayoutParams lp = Ui.lp(0, Ui.WRAP, 1);
+            if (!busyHere) {
+                Ui.clickable(refresh, v -> refresh(entry, true));
+            }
+            LinearLayout.LayoutParams lp = Ui.lp(0, Ui.dp(this, 38), 1f);
             lp.leftMargin = Ui.dp(this, 8);
             buttons.addView(refresh, lp);
         }
-        card.addView(buttons);
+        card.addView(buttons, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 11, 0, 0));
         Ui.clickable(card, v -> openEntry(entry, session));
         return card;
     }
@@ -429,29 +622,30 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void options(ServerEntry entry, AccountSession session) {
-        List<String> labels = new ArrayList<>();
-        List<Runnable> handlers = new ArrayList<>();
+        String title = entry.getName().isEmpty() ? ServerUrl.displayHost(entry.getUrl()) : entry.getName();
+        ActionSheet.Builder sheet = ActionSheet.with(this)
+                .title(title)
+                .subtitle(entry.getUrl());
         if (session != null) {
-            labels.add(getString(R.string.open));
-            handlers.add(() -> openEntry(entry, session));
-            labels.add(getString(R.string.refresh));
-            handlers.add(() -> refresh(entry, true));
-            labels.add(getString(R.string.sign_out));
-            handlers.add(() -> signOut(session));
+            sheet.add(ActionSheet.Item.of("open", getString(R.string.open),
+                    R.drawable.ic_web_external, 0, () -> openEntry(entry, session)));
+            sheet.add(ActionSheet.Item.of("refresh", getString(R.string.refresh),
+                    R.drawable.ic_web_refresh, 0, () -> refresh(entry, true)));
         } else {
-            labels.add(getString(R.string.sign_in_account));
-            handlers.add(() -> showSignIn(entry.getUrl(), null));
+            sheet.add(ActionSheet.Item.of("sign_in", getString(R.string.sign_in_account),
+                    R.drawable.ic_web_user, 0, () -> showSignIn(entry.getUrl(), null)));
         }
         if (entry.isTunnel()) {
-            labels.add(getString(R.string.relink));
-            handlers.add(() -> tunnel.showRelink(entry.getUrl(), null, null));
+            sheet.add(ActionSheet.Item.of("relink", getString(R.string.relink),
+                    R.drawable.ic_web_route, 0, () -> tunnel.showRelink(entry.getUrl(), null, null)));
         }
-        labels.add(getString(R.string.delete));
-        handlers.add(() -> confirmDelete(entry, session));
-        new ArkDialogs.Platform(this)
-                .setTitle(entry.getName().isEmpty() ? ServerUrl.displayHost(entry.getUrl()) : entry.getName())
-                .setItems(labels.toArray(new String[0]), (d, which) -> handlers.get(which).run())
-                .show();
+        if (session != null) {
+            sheet.add(ActionSheet.Item.of("sign_out", getString(R.string.sign_out),
+                    R.drawable.ic_web_back, 1, () -> signOut(session)));
+        }
+        sheet.add(ActionSheet.Item.danger("delete", getString(R.string.delete),
+                R.drawable.ic_web_trash, 1, () -> confirmDelete(entry, session)));
+        sheet.show();
     }
 
     private void confirmDelete(ServerEntry entry, AccountSession session) {
@@ -711,7 +905,8 @@ public class MainActivity extends AppCompatActivity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        if (list == null) build();
+        cancelSplashImmediate();
+        if (list == null) build(false);
         handleDebugPairing(intent);
         handleRelinkIntent(intent);
     }

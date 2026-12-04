@@ -210,18 +210,15 @@ public final class EditorActivity extends BaseActivity {
         more.setMinimumWidth(0);
         more.setContentDescription(getString(R.string.nav_more));
         more.setOnClickListener(v -> {
-            PopupMenu menu = new PopupMenu(this, more);
-            if (!session.isReadOnly())
-                menu.getMenu().add(R.string.er_replace).setOnMenuItemClickListener(item -> {
-                    replace(tabs.query);
-                    return true;
-                });
-            menu.getMenu().add(R.string.oe_open_node).setOnMenuItemClickListener(item -> {
-                startActivityForResult(NodeBrowserActivity.intent(this, "#/editor")
-                        .putExtra(NodeBrowserActivity.PICK_FOR, ""), PICK);
-                return true;
-            });
-            menu.show();
+            ActionSheet.Builder sheet = ActionSheet.with(this).title(R.string.nav_more);
+            if (!session.isReadOnly()) {
+                sheet.add(ActionSheet.Item.of("replace", getString(R.string.er_replace),
+                        0, 0, () -> replace(tabs.query)));
+            }
+            sheet.add(ActionSheet.Item.of("open_node", getString(R.string.oe_open_node),
+                    0, 0, () -> startActivityForResult(NodeBrowserActivity.intent(this, "#/editor")
+                            .putExtra(NodeBrowserActivity.PICK_FOR, ""), PICK)));
+            sheet.show();
         });
         LinearLayout tabBar = tabs.docs.isEmpty() ? null : strip();
         for (Map.Entry<String, EditorBuffer> entry : tabs.docs.entrySet()) {
@@ -821,12 +818,11 @@ public final class EditorActivity extends BaseActivity {
                                 text(entries.get(i), "short")
                                         + "  "
                                         + text(entries.get(i), "subject");
-                    new ArkDialogs.Platform(this)
-                            .setTitle(R.string.rs_history)
-                            .setItems(
-                                    labels,
-                                    (d, i) -> version(path, entries.get(i), labels[i]))
-                            .show();
+                    ActionSheet.pick(
+                            this,
+                            R.string.rs_history,
+                            labels,
+                            i -> version(path, entries.get(i), labels[i]));
                 });
     }
 

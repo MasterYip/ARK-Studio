@@ -3705,6 +3705,8 @@ export const EN = {
   // Account profile (Settings -> Personal -> Profile, account menu)
   "profile.title": "Profile",
   "profile.account_menu": "Account",
+  "profile.current_account": "Signed in",
+  "profile.connect_phone": "Connect my phone",
   "profile.switch_to": "Switch to {name}",
   "profile.add_account": "Add account",
   "profile.accounts_full": "At most {n} accounts can be signed in here",

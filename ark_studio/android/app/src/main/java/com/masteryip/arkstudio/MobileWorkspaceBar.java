@@ -14,6 +14,8 @@ import com.masteryip.arkstudio.model.UnreadBadges;
 import com.masteryip.arkstudio.model.WebRoutes;
 import com.masteryip.arkstudio.ui.Ui;
 
+import org.json.JSONObject;
+
 import java.util.function.IntConsumer;
 
 /** Native equivalents of the Web phone's MOBILE_PRIMARY_TABS with crisp active pill indicator. */
@@ -23,6 +25,7 @@ final class MobileWorkspaceBar extends LinearLayout {
     private boolean simpleMode;
     private final LinearLayout[] simpleTabs = new LinearLayout[4];
     private FrameLayout simpleMeAvatarRing;
+    private UserAvatar simpleMeAvatar;
 
     enum Workspace {
         HOME(R.string.nav_home, R.drawable.ic_web_home),
@@ -87,7 +90,7 @@ final class MobileWorkspaceBar extends LinearLayout {
 
     /**
      * Simple Mode 4+1 bottom navigation bar (T-0273):
-     * {@code 动态 (Feed) · 审阅 (Review) · [+] · 消息 (Sessions) · 我的 (Me)}.
+     * {@code 首页 (Feed) · 地图 (Map) · [+] · 消息 (Sessions) · 我的 (Me)}.
      * No Dashboard/Board tab on the bottom bar — boards live inside 「我的」.
      */
     static MobileWorkspaceBar simpleBar(BaseActivity a, int currentTab,
@@ -103,13 +106,13 @@ final class MobileWorkspaceBar extends LinearLayout {
         setGravity(Gravity.CENTER_VERTICAL);
         setClipChildren(false);
         setClipToPadding(false);
-        setBackgroundColor(ZhihuReviewCardView.zhihuSurface(a));
+        setBackgroundColor(ZhihuReviewCardView.zhihuChrome(a));
         setPadding(Ui.dp(a, 4), Ui.dp(a, 5), Ui.dp(a, 4), Ui.dp(a, 5));
 
         addSimpleTab(a, ShellActivity.SIMPLE_TAB_FEED, R.string.simple_nav_feed,
-                R.drawable.ic_web_home, false, false, false, onSelect);
-        addSimpleTab(a, ShellActivity.SIMPLE_TAB_REVIEW, R.string.simple_nav_review,
-                R.drawable.ic_pulse_check, true, false, false, onSelect);
+                R.drawable.ic_web_home, true, false, false, onSelect);
+        addSimpleTab(a, ShellActivity.SIMPLE_TAB_MAP, R.string.simple_nav_map,
+                R.drawable.ic_web_map, false, false, false, onSelect);
         addCenterQuickAddButton(a, onQuickAdd);
         addSimpleTab(a, ShellActivity.SIMPLE_TAB_SESSIONS, R.string.simple_nav_sessions,
                 R.drawable.ic_web_message, false, true, false, onSelect);
@@ -135,8 +138,12 @@ final class MobileWorkspaceBar extends LinearLayout {
             simpleMeAvatarRing = new FrameLayout(a);
             simpleMeAvatarRing.setPadding(Ui.dp(a, 1.5f), Ui.dp(a, 1.5f), Ui.dp(a, 1.5f), Ui.dp(a, 1.5f));
             String userLabel = a.session == null ? "Me" : MainActivity.displayUser(a.session);
-            TextView av = ZhihuReviewCardView.monogramAvatar(a, userLabel, 20);
-            simpleMeAvatarRing.addView(av, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH, Gravity.CENTER));
+            simpleMeAvatar = new UserAvatar(a, userLabel, 21);
+            JSONObject cachedProfile = SimpleFeedCache.peekMeProfile(a.session);
+            if (cachedProfile != null) {
+                simpleMeAvatar.bind(userLabel, cachedProfile);
+            }
+            simpleMeAvatarRing.addView(simpleMeAvatar, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH, Gravity.CENTER));
             pill.addView(simpleMeAvatarRing, new FrameLayout.LayoutParams(Ui.dp(a, 24), Ui.dp(a, 24), Gravity.CENTER));
         } else {
             ImageView icon = new ImageView(a);
@@ -193,6 +200,12 @@ final class MobileWorkspaceBar extends LinearLayout {
 
         holder.addView(fab, new FrameLayout.LayoutParams(Ui.dp(a, 40), Ui.dp(a, 40), Gravity.CENTER));
         addView(holder, Ui.lp(0, Ui.WRAP, 1));
+    }
+
+    void bindProfileAvatar(String userLabel, JSONObject profile) {
+        if (simpleMeAvatar != null && userLabel != null) {
+            simpleMeAvatar.bind(userLabel, profile);
+        }
     }
 
     void selectSimpleTab(int tabIndex) {

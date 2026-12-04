@@ -2,9 +2,17 @@ package com.masteryip.arkstudio;
 
 import static org.junit.Assert.*;
 
+import com.masteryip.arkstudio.model.SimpleFeedModel;
+
 import org.junit.Test;
 
-/** JVM unit tests for T-0273 {@link UiModeStore} scope normalization and strict tab isolation. */
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
+
+/** JVM unit tests for T-0273 {@link UiModeStore} scope normalization, tab isolation, and project filter resolution. */
 public class UiModeStoreTest {
 
     @Test
@@ -27,7 +35,8 @@ public class UiModeStoreTest {
     public void mapTabForModeIsolatesSimpleAndFullTabsStrictly() {
         // Simple Mode always maps into [0..3]
         assertEquals(ShellActivity.SIMPLE_TAB_FEED, UiModeStore.mapTabForMode(ShellActivity.TAB_HOME, true));
-        assertEquals(ShellActivity.SIMPLE_TAB_REVIEW, UiModeStore.mapTabForMode(ShellActivity.TAB_TASKS, true));
+        assertEquals(ShellActivity.SIMPLE_TAB_MAP, UiModeStore.mapTabForMode(ShellActivity.TAB_TASKS, true));
+        assertEquals(ShellActivity.SIMPLE_TAB_MAP, UiModeStore.mapTabForMode(ShellActivity.SIMPLE_TAB_MAP, true));
         assertEquals(ShellActivity.SIMPLE_TAB_SESSIONS, UiModeStore.mapTabForMode(ShellActivity.TAB_RUNS, true));
         assertEquals(ShellActivity.SIMPLE_TAB_ME, UiModeStore.mapTabForMode(ShellActivity.TAB_GPU, true));
         assertEquals(ShellActivity.SIMPLE_TAB_ME, UiModeStore.mapTabForMode(ShellActivity.TAB_MORE, true));
@@ -42,5 +51,74 @@ public class UiModeStoreTest {
         assertEquals(ShellActivity.TAB_MORE, UiModeStore.mapTabForMode(ShellActivity.TAB_MORE, false));
         assertEquals(ShellActivity.TAB_HOME, UiModeStore.mapTabForMode(-5, false));
         assertEquals(ShellActivity.TAB_HOME, UiModeStore.mapTabForMode(42, false));
+    }
+
+    @Test
+    public void resolveVisibleProjectIdsShowsAllWhenEmptyOrNull() {
+        List<SimpleFeedModel.ProjectOption> projects = Arrays.asList(
+                new SimpleFeedModel.ProjectOption("p1", "Alpha", 3, 1),
+                new SimpleFeedModel.ProjectOption("p2", "Beta", 2, 0)
+        );
+        assertTrue(UiModeStore.resolveVisibleProjectIds(projects, null).isEmpty());
+        assertTrue(UiModeStore.resolveVisibleProjectIds(projects, Collections.emptySet()).isEmpty());
+        assertTrue(UiModeStore.resolveVisibleProjectIds(null, Collections.singleton("p1")).isEmpty());
+        assertTrue(UiModeStore.resolveVisibleProjectIds(Collections.emptyList(), Collections.singleton("p1")).isEmpty());
+    }
+
+    @Test
+    public void resolveVisibleProjectIdsFiltersPartialHiddenProjects() {
+        List<SimpleFeedModel.ProjectOption> projects = Arrays.asList(
+                new SimpleFeedModel.ProjectOption("p1", "Alpha", 3, 1),
+                new SimpleFeedModel.ProjectOption("p2", "Beta", 2, 0),
+                new SimpleFeedModel.ProjectOption("p3", "Gamma", 1, 0)
+        );
+        Set<String> hiddenOne = Collections.singleton("p2");
+        assertEquals(new LinkedHashSet<>(Arrays.asList("p1", "p3")),
+                UiModeStore.resolveVisibleProjectIds(projects, hiddenOne));
+
+        Set<String> hiddenTwoWithStale = new LinkedHashSet<>(Arrays.asList("p1", "p3", "stale_99"));
+        assertEquals(Collections.singleton("p2"),
+                UiModeStore.resolveVisibleProjectIds(projects, hiddenTwoWithStale));
+    }
+
+    @Test
+    public void resolveVisibleProjectIdsReturnsSentinelWhenAllHidden() {
+        List<SimpleFeedModel.ProjectOption> projects = Arrays.asList(
+                new SimpleFeedModel.ProjectOption("p1", "Alpha", 3, 1),
+                new SimpleFeedModel.ProjectOption("p2", "Beta", 2, 0)
+        );
+        Set<String> hiddenAll = new LinkedHashSet<>(Arrays.asList("p1", "p2"));
+        Set<String> resolved = UiModeStore.resolveVisibleProjectIds(projects, hiddenAll);
+        assertEquals(Collections.singleton(UiModeStore.HIDDEN_SENTINEL_NONE), resolved);
+
+        // Verify SimpleFeedModel.filterItems returns 0 items instead of falling back to "all"
+        SimpleFeedModel.FeedItem item1 = new SimpleFeedModel.FeedItem(
+                "T-1", SimpleFeedModel.TargetKind.UNIT, "T-1", "", "",
+                "p1", "Alpha", "Task 1", "", "", "",
+                SimpleFeedModel.KIND_ACCEPTANCE, "review", "task", "review", true,
+                Collections.emptyList(), "agent", "2026-12-04T00:00:00Z", 0, 1, null, null);
+        SimpleFeedModel.FeedItem item2 = new SimpleFeedModel.FeedItem(
+                "T-2", SimpleFeedModel.TargetKind.UNIT, "T-2", "", "",
+                "p2", "Beta", "Task 2", "", "", "",
+                SimpleFeedModel.KIND_DECISION, "decision", "decision", "open", false,
+                Collections.emptyList(), "agent", "2026-12-04T00:00:00Z", 0, 1, null, null);
+        List<SimpleFeedModel.FeedItem> items = Arrays.asList(item1, item2);
+
+        assertTrue(SimpleFeedModel.filterItems(items, resolved, SimpleFeedModel.FILTER_ALL, "").isEmpty());
+        assertEquals(2, SimpleFeedModel.filterItems(items, Collections.emptySet(), SimpleFeedModel.FILTER_ALL, "").size());
+        assertEquals(1, SimpleFeedModel.filterItems(
+                items,
+                UiModeStore.resolveVisibleProjectIds(projects, Collections.singleton("p1")),
+                SimpleFeedModel.FILTER_ALL, "").size());
+    }
+
+    @Test
+    public void resolveVisibleProjectIdsIgnoresStaleHiddenIds() {
+        List<SimpleFeedModel.ProjectOption> projects = Arrays.asList(
+                new SimpleFeedModel.ProjectOption("p1", "Alpha", 3, 1),
+                new SimpleFeedModel.ProjectOption("p2", "Beta", 2, 0)
+        );
+        Set<String> stale = new LinkedHashSet<>(Arrays.asList("deleted_proj", "other_proj"));
+        assertTrue(UiModeStore.resolveVisibleProjectIds(projects, stale).isEmpty());
     }
 }

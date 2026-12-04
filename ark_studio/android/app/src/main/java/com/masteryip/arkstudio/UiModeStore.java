@@ -6,9 +6,16 @@ import android.content.SharedPreferences;
 
 import com.masteryip.arkstudio.api.ArkClient;
 import com.masteryip.arkstudio.data.AccountSession;
+import com.masteryip.arkstudio.model.SimpleFeedModel;
+import com.masteryip.arkstudio.model.WebRoutes;
 import com.masteryip.arkstudio.platform.Accounts;
+import com.masteryip.arkstudio.ui.ActionSheet;
 
+import java.util.Collections;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
 /**
  * Persistence and strict tab-isolation helpers for Dual Mode ({@code "simple"} / {@code "full"}),
@@ -18,13 +25,22 @@ import java.util.Locale;
 public final class UiModeStore {
     public static final String MODE_SIMPLE = "simple";
     public static final String MODE_FULL = "full";
+    public static final int EXPERIENCE_DEFAULT = 0;
+    public static final int EXPERIENCE_ADVANCED = 1;
+    public static final int EXPERIENCE_WEB = 2;
     public static final String LAYOUT_WATERFALL = "waterfall";
     public static final String LAYOUT_ZHIHU = "zhihu";
+    public static final String FEED_SCOPE_PENDING = SimpleFeedModel.FEED_SCOPE_PENDING;
+    public static final String FEED_SCOPE_UNREAD = SimpleFeedModel.FEED_SCOPE_UNREAD;
+    public static final String FEED_SCOPE_ALL = SimpleFeedModel.FEED_SCOPE_ALL;
+    public static final String HIDDEN_SENTINEL_NONE = "__none__";
 
     private static final String PREFS = "ark_ui_mode";
     private static final String KEY_MODE = "ui_mode";
     private static final String KEY_LAYOUT = "simple_feed_layout";
+    private static final String KEY_FEED_SCOPE = "simple_feed_scope";
     private static final String KEY_CHOSEN = "ui_mode_chosen";
+    private static final String KEY_FEED_HIDDEN_PROJECTS = "feed_hidden_projects";
 
     private UiModeStore() {}
 
@@ -51,8 +67,8 @@ public final class UiModeStore {
             switch (tab) {
                 case ShellActivity.SIMPLE_TAB_FEED:
                     return ShellActivity.SIMPLE_TAB_FEED;
-                case ShellActivity.SIMPLE_TAB_REVIEW:
-                    return ShellActivity.SIMPLE_TAB_REVIEW;
+                case ShellActivity.SIMPLE_TAB_MAP:
+                    return ShellActivity.SIMPLE_TAB_MAP;
                 case ShellActivity.SIMPLE_TAB_SESSIONS:
                     return ShellActivity.SIMPLE_TAB_SESSIONS;
                 case ShellActivity.SIMPLE_TAB_ME:
@@ -142,7 +158,30 @@ public final class UiModeStore {
         String prefix = scopePrefix(session);
         SharedPreferences.Editor ed = prefs(c).edit().putString(KEY_LAYOUT, normalized);
         if (!prefix.isEmpty()) ed.putString(prefix + KEY_LAYOUT, normalized);
-        ed.commit();
+        ed.apply();
+    }
+
+    /** Device-local Home feed content scope: {@code pending} (default) / {@code unread} / {@code all}. */
+    public static String getFeedScope(Context c, AccountSession session) {
+        if (c == null) return FEED_SCOPE_PENDING;
+        SharedPreferences p = prefs(c);
+        String prefix = scopePrefix(session);
+        String val = prefix.isEmpty() ? null : p.getString(prefix + KEY_FEED_SCOPE, null);
+        if (val == null) val = p.getString(KEY_FEED_SCOPE, FEED_SCOPE_PENDING);
+        if (FEED_SCOPE_UNREAD.equals(val)) return FEED_SCOPE_UNREAD;
+        if (FEED_SCOPE_ALL.equals(val)) return FEED_SCOPE_ALL;
+        return FEED_SCOPE_PENDING;
+    }
+
+    public static void setFeedScope(Context c, AccountSession session, String scope) {
+        if (c == null) return;
+        String clean = FEED_SCOPE_UNREAD.equals(scope) ? FEED_SCOPE_UNREAD
+                : FEED_SCOPE_ALL.equals(scope) ? FEED_SCOPE_ALL
+                : FEED_SCOPE_PENDING;
+        String prefix = scopePrefix(session);
+        SharedPreferences.Editor ed = prefs(c).edit().putString(KEY_FEED_SCOPE, clean);
+        if (!prefix.isEmpty()) ed.putString(prefix + KEY_FEED_SCOPE, clean);
+        ed.apply();
     }
 
     public static boolean hasChosenUiMode(Context c) {
@@ -168,7 +207,216 @@ public final class UiModeStore {
         String prefix = scopePrefix(session);
         SharedPreferences.Editor ed = prefs(c).edit().putBoolean(KEY_CHOSEN, true);
         if (!prefix.isEmpty()) ed.putBoolean(prefix + KEY_CHOSEN, true);
-        ed.commit();
+        ed.apply();
+    }
+
+    /**
+     * Returns a mutable set of project IDs hidden (unchecked) in the Simple Mode multi-project
+     * Feed, scoped per {@code serverUrl|user|}. An empty set means all projects are visible.
+     */
+    public static Set<String> getHiddenFeedProjectIds(Context c, AccountSession session) {
+        Set<String> out = new LinkedHashSet<>();
+        if (c == null) return out;
+        String prefix = scopePrefix(session);
+        String raw = prefs(c).getString(prefix + KEY_FEED_HIDDEN_PROJECTS, "");
+        if (raw == null || raw.isEmpty()) return out;
+        String[] parts = raw.split("\n");
+        for (String part : parts) {
+            if (part == null) continue;
+            String trimmed = part.trim();
+            if (!trimmed.isEmpty()) out.add(trimmed);
+        }
+        return out;
+    }
+
+    /** Synchronously persists hidden (unchecked) Feed project IDs per {@code serverUrl|user|}. */
+    public static void setHiddenFeedProjectIds(Context c, AccountSession session, Set<String> hiddenIds) {
+        if (c == null) return;
+        String prefix = scopePrefix(session);
+        String key = prefix + KEY_FEED_HIDDEN_PROJECTS;
+        StringBuilder sb = new StringBuilder();
+        if (hiddenIds != null) {
+            Set<String> dedup = new LinkedHashSet<>();
+            for (String id : hiddenIds) {
+                if (id == null) continue;
+                String trimmed = id.trim();
+                if (!trimmed.isEmpty()) dedup.add(trimmed);
+            }
+            for (String id : dedup) {
+                if (sb.length() > 0) sb.append('\n');
+                sb.append(id);
+            }
+        }
+        SharedPreferences.Editor ed = prefs(c).edit();
+        if (sb.length() == 0) {
+            ed.remove(key);
+        } else {
+            ed.putString(key, sb.toString());
+        }
+        ed.apply();
+    }
+
+    /** Toggles a single project's visibility in the Simple Mode Feed. */
+    public static void setProjectVisibleInFeed(Context c, AccountSession session, String projectId, boolean visible) {
+        if (c == null || projectId == null) return;
+        String id = projectId.trim();
+        if (id.isEmpty()) return;
+        Set<String> hidden = getHiddenFeedProjectIds(c, session);
+        if (visible) {
+            hidden.remove(id);
+        } else {
+            hidden.add(id);
+        }
+        setHiddenFeedProjectIds(c, session, hidden);
+    }
+
+    /** Clears all hidden Feed project IDs so every project becomes visible again. */
+    public static void clearHiddenFeedProjects(Context c, AccountSession session) {
+        setHiddenFeedProjectIds(c, session, Collections.emptySet());
+    }
+
+    /** Hides all given Feed project IDs (used by the "Clear all" toggle in project scope filter). */
+    public static void hideAllFeedProjects(Context c, AccountSession session, List<SimpleFeedModel.ProjectOption> projects) {
+        Set<String> all = new LinkedHashSet<>();
+        if (projects != null) {
+            for (SimpleFeedModel.ProjectOption opt : projects) {
+                if (opt != null && opt.id != null && !opt.id.trim().isEmpty()) {
+                    all.add(opt.id.trim());
+                }
+            }
+        }
+        setHiddenFeedProjectIds(c, session, all);
+    }
+
+    /** Returns {@code true} if at least one project is currently unchecked/hidden in the Feed. */
+    public static boolean hasHiddenFeedProjects(Context c, AccountSession session) {
+        return !getHiddenFeedProjectIds(c, session).isEmpty();
+    }
+
+    /**
+     * Resolves the set of visible project IDs to pass to {@link SimpleFeedModel#filterItems} from
+     * the known project list and the persisted hidden (unchecked) project IDs:
+     * <ul>
+     *   <li>Empty result = show ALL projects (no hidden IDs, empty project list, or only stale IDs).</li>
+     *   <li>Non-empty subset = show only those visible projects.</li>
+     *   <li>Singleton {@link #HIDDEN_SENTINEL_NONE} = every known project was unchecked (0 items).</li>
+     * </ul>
+     */
+    public static Set<String> resolveVisibleProjectIds(
+            List<SimpleFeedModel.ProjectOption> allProjects,
+            Set<String> hiddenIds) {
+        if (hiddenIds == null || hiddenIds.isEmpty()
+                || allProjects == null || allProjects.isEmpty()) {
+            return Collections.emptySet();
+        }
+        Set<String> visible = new LinkedHashSet<>();
+        boolean anyHiddenMatched = false;
+        for (SimpleFeedModel.ProjectOption opt : allProjects) {
+            if (opt == null || opt.id == null || opt.id.isEmpty()) continue;
+            if (hiddenIds.contains(opt.id)) {
+                anyHiddenMatched = true;
+            } else {
+                visible.add(opt.id);
+            }
+        }
+        if (!anyHiddenMatched) {
+            return Collections.emptySet();
+        }
+        if (visible.isEmpty()) {
+            return Collections.singleton(HIDDEN_SENTINEL_NONE);
+        }
+        return visible;
+    }
+
+    /** Returns the unified experience mode: Default (native simple), Advanced (native full), or Web. */
+    public static int getExperienceMode(Context c) {
+        return getExperienceMode(c, resolveSession(c));
+    }
+
+    public static int getExperienceMode(Context c, AccountSession session) {
+        if (c == null) return EXPERIENCE_DEFAULT;
+        if (Accounts.MODE_WEB.equals(Accounts.appMode(c))) return EXPERIENCE_WEB;
+        return isSimpleMode(c, session) ? EXPERIENCE_DEFAULT : EXPERIENCE_ADVANCED;
+    }
+
+    /** Display label for the unified experience mode ({@code 默认 / 高级 / Web}). */
+    public static String experienceModeLabel(Context c, int mode) {
+        if (c == null) return "";
+        if (mode == EXPERIENCE_ADVANCED) return c.getString(R.string.ui_mode_advanced);
+        if (mode == EXPERIENCE_WEB) return c.getString(R.string.ui_mode_web);
+        return c.getString(R.string.ui_mode_default);
+    }
+
+    /** Persists the unified experience mode without relaunching (for pre-workspace Settings). */
+    public static void setExperienceMode(Context c, AccountSession session, int mode) {
+        if (c == null) return;
+        if (mode == EXPERIENCE_WEB) {
+            Accounts.setAppMode(c, Accounts.MODE_WEB);
+        } else {
+            Accounts.setAppMode(c, Accounts.MODE_NATIVE);
+            setSimpleMode(c, session, mode == EXPERIENCE_DEFAULT);
+        }
+    }
+
+    /** Persists the unified experience mode and switches workspace cleanly. */
+    public static void applyExperienceModeChange(BaseActivity a, int mode) {
+        if (a == null) return;
+        if (mode == EXPERIENCE_WEB) {
+            Accounts.setAppMode(a, Accounts.MODE_WEB);
+            a.toast(a.getString(R.string.ui_mode_switched_web));
+            Intent web = WebActivity.intent(a, WebRoutes.HOME)
+                    .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+            a.startActivity(web);
+            a.finishAffinity();
+            return;
+        }
+        Accounts.setAppMode(a, Accounts.MODE_NATIVE);
+        applyModeChange(a, mode == EXPERIENCE_DEFAULT);
+    }
+
+    /** Modern bottom-sheet picker for the unified Default / Advanced / Web experience mode. */
+    public static void showExperienceModePicker(BaseActivity a) {
+        if (a == null) return;
+        int current = getExperienceMode(a, a.session);
+        ActionSheet.with(a)
+                .title(a.getString(R.string.ui_mode_label))
+                .add(ActionSheet.Item.of(
+                                "default",
+                                a.getString(R.string.ui_mode_default),
+                                R.drawable.ic_web_smartphone,
+                                0,
+                                () -> {
+                                    if (current != EXPERIENCE_DEFAULT) {
+                                        applyExperienceModeChange(a, EXPERIENCE_DEFAULT);
+                                    }
+                                })
+                        .withSubtitle(a.getString(R.string.ui_mode_simple_desc))
+                        .withBadge(current == EXPERIENCE_DEFAULT ? "✓" : ""))
+                .add(ActionSheet.Item.of(
+                                "advanced",
+                                a.getString(R.string.ui_mode_advanced),
+                                R.drawable.ic_web_layers,
+                                0,
+                                () -> {
+                                    if (current != EXPERIENCE_ADVANCED) {
+                                        applyExperienceModeChange(a, EXPERIENCE_ADVANCED);
+                                    }
+                                })
+                        .withSubtitle(a.getString(R.string.ui_mode_full_desc))
+                        .withBadge(current == EXPERIENCE_ADVANCED ? "✓" : ""))
+                .add(ActionSheet.Item.of(
+                                "web",
+                                a.getString(R.string.ui_mode_web),
+                                R.drawable.ic_web_globe,
+                                0,
+                                () -> {
+                                    if (current != EXPERIENCE_WEB) {
+                                        applyExperienceModeChange(a, EXPERIENCE_WEB);
+                                    }
+                                })
+                        .withSubtitle(a.getString(R.string.ui_mode_web_desc))
+                        .withBadge(current == EXPERIENCE_WEB ? "✓" : ""))
+                .show();
     }
 
     /**
@@ -177,6 +425,7 @@ public final class UiModeStore {
      */
     public static void applyModeChange(BaseActivity a, boolean simple) {
         if (a == null) return;
+        Accounts.setAppMode(a, Accounts.MODE_NATIVE);
         setSimpleMode(a, a.session, simple);
         a.toast(a.getString(simple ? R.string.ui_mode_switched_simple : R.string.ui_mode_switched_full));
         int startTab = simple ? ShellActivity.SIMPLE_TAB_FEED : ShellActivity.TAB_HOME;

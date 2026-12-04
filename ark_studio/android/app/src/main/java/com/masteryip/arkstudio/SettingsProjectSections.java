@@ -11,6 +11,7 @@ import android.widget.TextView;
 
 import com.masteryip.arkstudio.api.ApiException;
 import com.masteryip.arkstudio.api.ArkClient;
+import com.masteryip.arkstudio.ui.ActionSheet;
 import com.masteryip.arkstudio.ui.Async;
 import com.masteryip.arkstudio.ui.Ui;
 
@@ -1288,18 +1289,18 @@ final class SettingsProjectSections {
             Ui.clickable(
                     kindText,
                     v ->
-                            new ArkDialogs.Platform(a)
-                                    .setTitle(R.string.setp_res_kind)
-                                    .setItems(
-                                            RESOURCE_KINDS,
-                                            (d, i) -> {
-                                                kindHolder[0] = RESOURCE_KINDS[i];
-                                                kindText.setText(
-                                                        a.getString(R.string.setp_res_kind)
-                                                                + ": "
-                                                                + kindHolder[0]);
-                                            })
-                                    .show());
+                            ActionSheet.choose(
+                                    a,
+                                    R.string.setp_res_kind,
+                                    RESOURCE_KINDS,
+                                    java.util.Arrays.asList(RESOURCE_KINDS).indexOf(kindHolder[0]),
+                                    i -> {
+                                        kindHolder[0] = RESOURCE_KINDS[i];
+                                        kindText.setText(
+                                                a.getString(R.string.setp_res_kind)
+                                                        + ": "
+                                                        + kindHolder[0]);
+                                    }));
         }
         form.addView(kindText);
 

@@ -30,4 +30,15 @@
     <string name="sw_children">%1$d sub-agents running</string>
     <string name="sw_writing">Writing</string>
     <string name="sw_waiting">%1$d waiting</string>
+    <string name="sw_next_turn_badge">Next turn</string>
+    <string name="sw_reset_next">Reset</string>
+    <string name="sw_next_turn_running_hint">Changes take effect on the next turn after the current one finishes.</string>
+    <string name="sw_next_turn_idle_hint">Changes will be applied when you send your next message.</string>
+    <string name="sw_next_turn_default_hint">Changes apply on the next message you send.</string>
+    <string name="sw_account">Account</string>
+    <string name="sw_account_policy">Follow policy</string>
+    <string name="sw_account_server">Server default</string>
+    <string name="sw_custom_model">Custom model…</string>
+    <string name="sw_custom_model_hint">Enter model ID</string>
+    <string name="sw_effort_unsupported">Not supported</string>
 </resources>

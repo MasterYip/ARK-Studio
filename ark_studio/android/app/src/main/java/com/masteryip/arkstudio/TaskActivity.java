@@ -8,6 +8,7 @@ import android.widget.LinearLayout;
 
 import com.masteryip.arkstudio.api.ArkClient;
 import com.masteryip.arkstudio.model.Board;
+import com.masteryip.arkstudio.ui.ActionSheet;
 import com.masteryip.arkstudio.ui.Ui;
 
 import org.json.JSONObject;
@@ -56,15 +57,10 @@ public class TaskActivity extends NodeActivity {
             labels[i] = TasksPage.statusLabel(this, Board.STATUSES.get(i));
             if (Board.STATUSES.get(i).equals(currentStatus)) checked = i;
         }
-        new ArkDialogs.Platform(this)
-                .setTitle(R.string.change_status)
-                .setSingleChoiceItems(labels, checked, (d, which) -> {
-                    d.dismiss();
-                    String next = Board.STATUSES.get(which);
-                    if (!next.equals(currentStatus)) setStatus(next);
-                })
-                .setNegativeButton(R.string.cancel, null)
-                .show();
+        ActionSheet.choose(this, R.string.change_status, labels, checked, which -> {
+            String next = Board.STATUSES.get(which);
+            if (!next.equals(currentStatus)) setStatus(next);
+        });
     }
 
     private void setStatus(String status) {

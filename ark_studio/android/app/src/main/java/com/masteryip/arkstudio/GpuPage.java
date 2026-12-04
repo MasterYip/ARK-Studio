@@ -12,6 +12,7 @@ import android.widget.TextView;
 import com.masteryip.arkstudio.api.ApiException;
 import com.masteryip.arkstudio.api.ArkClient;
 import com.masteryip.arkstudio.platform.Accounts;
+import com.masteryip.arkstudio.ui.ActionSheet;
 import com.masteryip.arkstudio.ui.Async;
 import androidx.lifecycle.Lifecycle;
 import androidx.lifecycle.LifecycleEventObserver;
@@ -363,17 +364,15 @@ final class GpuPage extends ShellActivity.Page {
                     String[] options = new String[labels.length];
                     for (int i = 0; i < labels.length; i++)
                         options[i] = a.getString(labels[i]) + " · " + counts[i];
-                    new ArkDialogs.Platform(a)
-                            .setTitle(R.string.gpu_queue)
-                            .setSingleChoiceItems(
-                                    options,
-                                    category,
-                                    (d, i) -> {
-                                        d.dismiss();
-                                        category = i;
-                                        render(latest);
-                                    })
-                            .show();
+                    ActionSheet.choose(
+                            a,
+                            R.string.gpu_queue,
+                            options,
+                            category,
+                            i -> {
+                                category = i;
+                                render(latest);
+                            });
                 });
         content.addView(filter);
         int queued = 0;

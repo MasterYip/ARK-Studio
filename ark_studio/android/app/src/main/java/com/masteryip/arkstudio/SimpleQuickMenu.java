@@ -1,0 +1,453 @@
+package com.masteryip.arkstudio;
+
+import android.content.res.ColorStateList;
+import android.graphics.Color;
+import android.text.TextUtils;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.CheckBox;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+import androidx.appcompat.app.AppCompatDelegate;
+
+import com.masteryip.arkstudio.model.SimpleFeedModel;
+import com.masteryip.arkstudio.ui.Ui;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Set;
+
+/**
+ * Unified Simple Mode top-left {@code ≡} Quick-Settings & Scope Menu (T-0273 R12):
+ * lets the user switch active project, multi-select which projects appear in the Home feed
+ * with instant live updates, toggle feed layout / UI mode, and jump directly to Appearance
+ * or full Workspace Settings.
+ */
+final class SimpleQuickMenu {
+    private SimpleQuickMenu() {}
+
+    static void show(ShellActivity a) {
+        if (a == null || a.isFinishing() || a.isDestroyed() || a.session == null) return;
+
+        WorkspaceSheet sheet = new WorkspaceSheet(a, R.string.simple_quick_menu_title);
+        int screenHeightDp = a.getResources().getConfiguration().screenHeightDp;
+        int maxHeightDp = screenHeightDp > 0
+                ? Math.min(500, Math.round(screenHeightDp * 0.68f))
+                : 500;
+        final int maxHeightPx = Math.min(
+                Ui.dp(a, maxHeightDp),
+                (int) (a.getResources().getDisplayMetrics().heightPixels * 0.68f));
+
+        ScrollView scroll = new ScrollView(a) {
+            @Override
+            protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+                super.onMeasure(
+                        widthMeasureSpec,
+                        MeasureSpec.makeMeasureSpec(maxHeightPx, MeasureSpec.AT_MOST));
+            }
+        };
+        scroll.setVerticalScrollBarEnabled(true);
+        scroll.setClipToPadding(false);
+
+        LinearLayout container = Ui.column(a);
+        container.setPadding(Ui.dp(a, 2), Ui.dp(a, 2), Ui.dp(a, 2), Ui.dp(a, 8));
+
+        // -------------------------------- 1. 当前工作工程
+        container.addView(sectionHeading(a, a.getString(R.string.simple_scope_current_project)),
+                Ui.margins(a, Ui.MATCH, Ui.WRAP, 2, 2, 2, 6));
+        container.addView(buildCurrentProjectCard(a, sheet),
+                Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 0, 0, 14));
+
+        // -------------------------------- 2. 首页工程筛选
+        LinearLayout scopeHeader = Ui.row(a);
+        scopeHeader.setGravity(Gravity.CENTER_VERTICAL);
+        scopeHeader.addView(sectionHeading(a, a.getString(R.string.simple_scope_feed_projects)),
+                Ui.lp(0, Ui.WRAP, 1f));
+
+        TextView toggleAllChip = Ui.oneLine(Ui.label(a,
+                a.getString(R.string.simple_scope_clear_all),
+                12f, ZhihuReviewCardView.zhihuBlue(a), true));
+        toggleAllChip.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuBlueSoft(a), 0, a, 999));
+        toggleAllChip.setPadding(Ui.dp(a, 10), Ui.dp(a, 4f), Ui.dp(a, 10), Ui.dp(a, 4f));
+        scopeHeader.addView(toggleAllChip, Ui.margins(a, Ui.WRAP, Ui.WRAP, 8, 0, 0, 0));
+
+        container.addView(scopeHeader, Ui.margins(a, Ui.MATCH, Ui.WRAP, 2, 0, 2, 6));
+
+        LinearLayout projectCard = roundedCard(a);
+        container.addView(projectCard, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 0, 0, 14));
+
+        List<SimpleFeedModel.ProjectOption> projects = resolveProjects(a);
+        final boolean[] scopeDirty = {false};
+        Runnable syncScopeHeader = () -> {
+            boolean allSelected = isAllProjectsSelected(a, projects);
+            if (projects.isEmpty()) {
+                toggleAllChip.setVisibility(View.GONE);
+                return;
+            }
+            toggleAllChip.setVisibility(View.VISIBLE);
+            if (allSelected) {
+                toggleAllChip.setText(R.string.simple_scope_clear_all);
+                toggleAllChip.setTextColor(ZhihuReviewCardView.zhihuMuted(a));
+                toggleAllChip.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuPillBg(a), 0, a, 999));
+            } else {
+                toggleAllChip.setText(R.string.simple_scope_select_all);
+                toggleAllChip.setTextColor(ZhihuReviewCardView.zhihuBlue(a));
+                toggleAllChip.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuBlueSoft(a), 0, a, 999));
+            }
+        };
+        Runnable renderProjectList = () -> {
+            populateProjectCheckboxes(a, projectCard, projects, () -> {
+                scopeDirty[0] = true;
+                syncScopeHeader.run();
+            });
+            syncScopeHeader.run();
+        };
+        Ui.clickable(toggleAllChip, v -> {
+            if (isAllProjectsSelected(a, projects)) {
+                UiModeStore.hideAllFeedProjects(a, a.session, projects);
+            } else {
+                UiModeStore.clearHiddenFeedProjects(a, a.session);
+            }
+            scopeDirty[0] = true;
+            renderProjectList.run();
+        });
+        renderProjectList.run();
+        sheet.setOnDismissListener(d -> {
+            if (scopeDirty[0]) {
+                a.notifySimpleScopeOrLayoutChanged();
+            }
+        });
+
+        // -------------------------------- 3. 显示与模式
+        container.addView(sectionHeading(a, a.getString(R.string.simple_quick_display)),
+                Ui.margins(a, Ui.MATCH, Ui.WRAP, 2, 0, 2, 6));
+        container.addView(buildDisplayCard(a, sheet),
+                Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 0, 0, 4));
+
+        scroll.addView(container, new ScrollView.LayoutParams(Ui.MATCH, Ui.WRAP));
+        sheet.body.addView(scroll, Ui.lp(Ui.MATCH, Ui.WRAP));
+        sheet.show();
+    }
+
+    private static View buildCurrentProjectCard(ShellActivity a, WorkspaceSheet sheet) {
+        LinearLayout card = roundedCard(a);
+        LinearLayout row = Ui.row(a);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(Ui.dp(a, 14), Ui.dp(a, 12), Ui.dp(a, 12), Ui.dp(a, 12));
+
+        String projectName = a.session.projectName == null || a.session.projectName.trim().isEmpty()
+                ? a.session.projectId
+                : a.session.projectName.trim();
+        TextView nameView = Ui.oneLine(Ui.label(a, "#" + projectName, 15f,
+                ZhihuReviewCardView.zhihuTitle(a), true));
+        nameView.setEllipsize(TextUtils.TruncateAt.END);
+        row.addView(nameView, Ui.lp(0, Ui.WRAP, 1f));
+
+        TextView switchPill = Ui.oneLine(Ui.mediumLabel(a,
+                a.getString(R.string.simple_me_switch_project) + " ›",
+                12f, ZhihuReviewCardView.zhihuBlue(a)));
+        switchPill.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuBlueSoft(a), 0, a, 999));
+        switchPill.setPadding(Ui.dp(a, 10), Ui.dp(a, 4.5f), Ui.dp(a, 10), Ui.dp(a, 4.5f));
+        row.addView(switchPill, Ui.margins(a, Ui.WRAP, Ui.WRAP, 10, 0, 0, 0));
+
+        Ui.clickable(row, v -> {
+            sheet.dismiss();
+            a.openProjectSwitcher();
+        });
+        card.addView(row, Ui.lp(Ui.MATCH, Ui.WRAP));
+        return card;
+    }
+
+    private static boolean isAllProjectsSelected(ShellActivity a, List<SimpleFeedModel.ProjectOption> projects) {
+        Set<String> hidden = UiModeStore.getHiddenFeedProjectIds(a, a.session);
+        if (hidden == null || hidden.isEmpty()) return true;
+        for (SimpleFeedModel.ProjectOption opt : projects) {
+            if (opt != null && !opt.id.isEmpty() && hidden.contains(opt.id)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static List<SimpleFeedModel.ProjectOption> resolveProjects(ShellActivity a) {
+        List<SimpleFeedModel.ProjectOption> known = SimpleFeedCache.knownProjects(a.session);
+        if (known != null && !known.isEmpty()) {
+            return known;
+        }
+        if (a.session != null && a.session.projectId != null && !a.session.projectId.isEmpty()) {
+            List<SimpleFeedModel.ProjectOption> fallback = new ArrayList<>(1);
+            fallback.add(new SimpleFeedModel.ProjectOption(
+                    a.session.projectId, a.session.projectName, 0, 0, 0));
+            return fallback;
+        }
+        return Collections.emptyList();
+    }
+
+    private static void populateProjectCheckboxes(
+            ShellActivity a,
+            LinearLayout card,
+            List<SimpleFeedModel.ProjectOption> projects,
+            Runnable onSelectionChanged) {
+        card.removeAllViews();
+        Set<String> hidden = UiModeStore.getHiddenFeedProjectIds(a, a.session);
+        ColorStateList tint = checkBoxTint(a);
+
+        for (int i = 0; i < projects.size(); i++) {
+            final SimpleFeedModel.ProjectOption opt = projects.get(i);
+            if (opt == null || opt.id.isEmpty()) continue;
+            if (card.getChildCount() > 0) {
+                card.addView(Ui.divider(a), Ui.margins(a, Ui.MATCH, Ui.hairline(a), 12, 0, 12, 0));
+            }
+            boolean checked = hidden == null || !hidden.contains(opt.id);
+
+            LinearLayout row = Ui.row(a);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(Ui.dp(a, 8), Ui.dp(a, 8), Ui.dp(a, 12), Ui.dp(a, 8));
+
+            CheckBox cb = new CheckBox(a);
+            cb.setButtonTintList(tint);
+            cb.setChecked(checked);
+            row.addView(cb, Ui.margins(a, Ui.WRAP, Ui.WRAP, 0, 0, 6, 0));
+
+            LinearLayout textCol = Ui.column(a);
+            TextView nameTv = Ui.oneLine(Ui.mediumLabel(a, "#" + opt.name, 14f,
+                    checked ? ZhihuReviewCardView.zhihuTitle(a) : ZhihuReviewCardView.zhihuMuted(a)));
+            nameTv.setEllipsize(TextUtils.TruncateAt.END);
+            textCol.addView(nameTv, Ui.lp(Ui.MATCH, Ui.WRAP));
+
+            TextView subTv = Ui.oneLine(Ui.label(a,
+                    a.getString(R.string.simple_me_project_summary, opt.itemCount, opt.runningAgents),
+                    11.5f, ZhihuReviewCardView.zhihuMuted(a), false));
+            subTv.setEllipsize(TextUtils.TruncateAt.END);
+            textCol.addView(subTv, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 1, 0, 0));
+
+            row.addView(textCol, Ui.lp(0, Ui.WRAP, 1f));
+
+            Runnable applyChange = () -> {
+                boolean nextChecked = cb.isChecked();
+                nameTv.setTextColor(nextChecked
+                        ? ZhihuReviewCardView.zhihuTitle(a)
+                        : ZhihuReviewCardView.zhihuMuted(a));
+                UiModeStore.setProjectVisibleInFeed(a, a.session, opt.id, nextChecked);
+                if (onSelectionChanged != null) onSelectionChanged.run();
+            };
+
+            cb.setOnClickListener(v -> applyChange.run());
+            Ui.clickable(row, v -> {
+                cb.setChecked(!cb.isChecked());
+                applyChange.run();
+            });
+            card.addView(row, Ui.lp(Ui.MATCH, Ui.WRAP));
+        }
+    }
+
+    private static View buildDisplayCard(ShellActivity a, WorkspaceSheet sheet) {
+        LinearLayout card = roundedCard(a);
+        card.setPadding(Ui.dp(a, 12), Ui.dp(a, 2), Ui.dp(a, 12), Ui.dp(a, 2));
+
+        // Row 0: 首页内容范围 (待处理 | 仅未读 | 全部节点) — default 待处理
+        boolean initialWaterfall = UiModeStore.LAYOUT_WATERFALL.equals(
+                UiModeStore.getFeedLayout(a, a.session));
+        String initialScope = UiModeStore.getFeedScope(a, a.session);
+        LinearLayout scopeRow = Ui.row(a);
+        scopeRow.setGravity(Gravity.CENTER_VERTICAL);
+        scopeRow.setPadding(Ui.dp(a, 2), Ui.dp(a, 10), Ui.dp(a, 2), Ui.dp(a, 10));
+        scopeRow.addView(Ui.label(a, a.getString(R.string.simple_feed_scope_label), 14f,
+                ZhihuReviewCardView.zhihuTitle(a), false), Ui.lp(0, Ui.WRAP, 1f));
+
+        LinearLayout scopeGroup = pillContainer(a);
+        TextView pendingPill = createTogglePill(a, a.getString(R.string.simple_feed_scope_pending));
+        TextView unreadPill = createTogglePill(a, a.getString(R.string.simple_feed_scope_unread));
+        TextView allNodesPill = createTogglePill(a, a.getString(R.string.simple_feed_scope_all));
+        styleTogglePill(a, pendingPill, UiModeStore.FEED_SCOPE_PENDING.equals(initialScope));
+        styleTogglePill(a, unreadPill, UiModeStore.FEED_SCOPE_UNREAD.equals(initialScope));
+        styleTogglePill(a, allNodesPill, UiModeStore.FEED_SCOPE_ALL.equals(initialScope));
+        Ui.clickable(pendingPill, v -> {
+            if (UiModeStore.FEED_SCOPE_PENDING.equals(UiModeStore.getFeedScope(a, a.session))) return;
+            UiModeStore.setFeedScope(a, a.session, UiModeStore.FEED_SCOPE_PENDING);
+            styleTogglePill(a, pendingPill, true);
+            styleTogglePill(a, unreadPill, false);
+            styleTogglePill(a, allNodesPill, false);
+            a.notifySimpleScopeOrLayoutChanged();
+        });
+        Ui.clickable(unreadPill, v -> {
+            if (UiModeStore.FEED_SCOPE_UNREAD.equals(UiModeStore.getFeedScope(a, a.session))) return;
+            UiModeStore.setFeedScope(a, a.session, UiModeStore.FEED_SCOPE_UNREAD);
+            styleTogglePill(a, pendingPill, false);
+            styleTogglePill(a, unreadPill, true);
+            styleTogglePill(a, allNodesPill, false);
+            a.notifySimpleScopeOrLayoutChanged();
+        });
+        Ui.clickable(allNodesPill, v -> {
+            if (UiModeStore.FEED_SCOPE_ALL.equals(UiModeStore.getFeedScope(a, a.session))) return;
+            UiModeStore.setFeedScope(a, a.session, UiModeStore.FEED_SCOPE_ALL);
+            styleTogglePill(a, pendingPill, false);
+            styleTogglePill(a, unreadPill, false);
+            styleTogglePill(a, allNodesPill, true);
+            a.notifySimpleScopeOrLayoutChanged();
+        });
+        scopeGroup.addView(pendingPill);
+        scopeGroup.addView(unreadPill);
+        scopeGroup.addView(allNodesPill);
+        scopeRow.addView(scopeGroup, Ui.margins(a, Ui.WRAP, Ui.WRAP, 8, 0, 0, 0));
+        card.addView(scopeRow, Ui.lp(Ui.MATCH, Ui.WRAP));
+
+        // Row 1: 动态页布局 (阅读流 | 瀑布流)
+        card.addView(Ui.divider(a));
+        LinearLayout layoutRow = Ui.row(a);
+        layoutRow.setGravity(Gravity.CENTER_VERTICAL);
+        layoutRow.setPadding(Ui.dp(a, 2), Ui.dp(a, 10), Ui.dp(a, 2), Ui.dp(a, 10));
+        layoutRow.addView(Ui.label(a, a.getString(R.string.ui_mode_feed_layout), 14f,
+                ZhihuReviewCardView.zhihuTitle(a), false), Ui.lp(0, Ui.WRAP, 1f));
+
+        LinearLayout layoutGroup = pillContainer(a);
+        TextView zhihuPill = createTogglePill(a, a.getString(R.string.simple_me_layout_zhihu_short));
+        TextView waterfallPill = createTogglePill(a, a.getString(R.string.simple_me_layout_waterfall_short));
+        styleTogglePill(a, zhihuPill, !initialWaterfall);
+        styleTogglePill(a, waterfallPill, initialWaterfall);
+        Ui.clickable(zhihuPill, v -> {
+            if (UiModeStore.LAYOUT_ZHIHU.equals(UiModeStore.getFeedLayout(a, a.session))) return;
+            UiModeStore.setFeedLayout(a, a.session, UiModeStore.LAYOUT_ZHIHU);
+            styleTogglePill(a, zhihuPill, true);
+            styleTogglePill(a, waterfallPill, false);
+            a.notifySimpleScopeOrLayoutChanged();
+        });
+        Ui.clickable(waterfallPill, v -> {
+            if (UiModeStore.LAYOUT_WATERFALL.equals(UiModeStore.getFeedLayout(a, a.session))) return;
+            UiModeStore.setFeedLayout(a, a.session, UiModeStore.LAYOUT_WATERFALL);
+            styleTogglePill(a, zhihuPill, false);
+            styleTogglePill(a, waterfallPill, true);
+            a.notifySimpleScopeOrLayoutChanged();
+        });
+        layoutGroup.addView(zhihuPill);
+        layoutGroup.addView(waterfallPill);
+        layoutRow.addView(layoutGroup, Ui.margins(a, Ui.WRAP, Ui.WRAP, 8, 0, 0, 0));
+        card.addView(layoutRow, Ui.lp(Ui.MATCH, Ui.WRAP));
+
+        // Row 2: 使用模式 (默认 | 高级 | Web)
+        card.addView(Ui.divider(a));
+        LinearLayout modeRow = Ui.row(a);
+        modeRow.setGravity(Gravity.CENTER_VERTICAL);
+        modeRow.setPadding(Ui.dp(a, 2), Ui.dp(a, 10), Ui.dp(a, 2), Ui.dp(a, 10));
+        modeRow.addView(Ui.label(a, a.getString(R.string.ui_mode_label), 14f,
+                ZhihuReviewCardView.zhihuTitle(a), false), Ui.lp(0, Ui.WRAP, 1f));
+
+        LinearLayout modeGroup = pillContainer(a);
+        TextView defaultPill = createTogglePill(a, a.getString(R.string.ui_mode_default));
+        TextView advPill = createTogglePill(a, a.getString(R.string.ui_mode_advanced));
+        TextView webPill = createTogglePill(a, a.getString(R.string.ui_mode_web));
+        styleTogglePill(a, defaultPill, true);
+        styleTogglePill(a, advPill, false);
+        styleTogglePill(a, webPill, false);
+        Ui.clickable(advPill, v -> {
+            sheet.dismiss();
+            UiModeStore.applyExperienceModeChange(a, UiModeStore.EXPERIENCE_ADVANCED);
+        });
+        Ui.clickable(webPill, v -> {
+            sheet.dismiss();
+            UiModeStore.applyExperienceModeChange(a, UiModeStore.EXPERIENCE_WEB);
+        });
+        modeGroup.addView(defaultPill);
+        modeGroup.addView(advPill);
+        modeGroup.addView(webPill);
+        modeRow.addView(modeGroup, Ui.margins(a, Ui.WRAP, Ui.WRAP, 8, 0, 0, 0));
+        card.addView(modeRow, Ui.lp(Ui.MATCH, Ui.WRAP));
+
+        // Row 3: 外观与主题 (device-local Light/Dark/System picker — stays in Simple Mode)
+        addNavRow(a, card,
+                a.getString(R.string.simple_me_appearance),
+                currentThemeLabel(a),
+                v -> {
+                    sheet.dismiss();
+                    AppSettingsActivity.showLocalThemePicker(a);
+                });
+
+        // Row 4: 常用设置 -> jumps to 「我的」 settings tab (only 「我的」 has 全部工作台设置)
+        addNavRow(a, card,
+                a.getString(R.string.simple_me_settings_heading),
+                "",
+                v -> {
+                    sheet.dismiss();
+                    a.select(ShellActivity.SIMPLE_TAB_ME);
+                });
+
+        return card;
+    }
+
+    private static void addNavRow(
+            ShellActivity a,
+            LinearLayout card,
+            String label,
+            String value,
+            View.OnClickListener onClick) {
+        card.addView(Ui.divider(a));
+        LinearLayout row = Ui.row(a);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(Ui.dp(a, 2), Ui.dp(a, 11), Ui.dp(a, 2), Ui.dp(a, 11));
+        row.addView(Ui.label(a, label, 14f, ZhihuReviewCardView.zhihuTitle(a), false),
+                Ui.lp(0, Ui.WRAP, 1f));
+        if (value != null && !value.isEmpty()) {
+            row.addView(Ui.oneLine(Ui.label(a, value, 12.5f,
+                    ZhihuReviewCardView.zhihuMuted(a), false)),
+                    Ui.margins(a, Ui.WRAP, Ui.WRAP, 8, 0, 2, 0));
+        }
+        row.addView(Ui.label(a, "  ›", 18f, Ui.faint(a), false));
+        Ui.clickable(row, onClick);
+        card.addView(row, Ui.lp(Ui.MATCH, Ui.WRAP));
+    }
+
+    private static LinearLayout pillContainer(ShellActivity a) {
+        LinearLayout box = Ui.row(a);
+        box.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuPillBg(a), 0, a, 999));
+        int pad = Ui.dp(a, 2.5f);
+        box.setPadding(pad, pad, pad, pad);
+        return box;
+    }
+
+    private static TextView createTogglePill(ShellActivity a, String text) {
+        TextView btn = Ui.oneLine(Ui.label(a, text, 12f, ZhihuReviewCardView.zhihuMuted(a), false));
+        btn.setGravity(Gravity.CENTER);
+        btn.setPadding(Ui.dp(a, 10), Ui.dp(a, 4.5f), Ui.dp(a, 10), Ui.dp(a, 4.5f));
+        return btn;
+    }
+
+    private static void styleTogglePill(ShellActivity a, TextView btn, boolean active) {
+        btn.setTextColor(active ? Color.WHITE : ZhihuReviewCardView.zhihuMuted(a));
+        btn.setTypeface(active ? Ui.bold(a) : Ui.regular(a));
+        btn.setBackground(active
+                ? Ui.rounded(ZhihuReviewCardView.zhihuBlue(a), 0, a, 999)
+                : null);
+    }
+
+    private static TextView sectionHeading(ShellActivity a, String text) {
+        return Ui.oneLine(Ui.mediumLabel(a, text, 12f, ZhihuReviewCardView.zhihuMuted(a)));
+    }
+
+    private static LinearLayout roundedCard(ShellActivity a) {
+        LinearLayout card = Ui.column(a);
+        card.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuSurface(a), Ui.border(a), a, 12));
+        return card;
+    }
+
+    private static ColorStateList checkBoxTint(ShellActivity a) {
+        int[][] states = new int[][]{
+                new int[]{android.R.attr.state_checked},
+                new int[]{-android.R.attr.state_checked}
+        };
+        int[] colors = new int[]{
+                ZhihuReviewCardView.zhihuBlue(a),
+                ZhihuReviewCardView.zhihuMuted(a)
+        };
+        return new ColorStateList(states, colors);
+    }
+
+    private static String currentThemeLabel(ShellActivity a) {
+        int mode = ThemeGuard.savedNightMode(a);
+        if (mode == AppCompatDelegate.MODE_NIGHT_NO) return a.getString(R.string.prefs_light);
+        if (mode == AppCompatDelegate.MODE_NIGHT_YES) return a.getString(R.string.prefs_dark);
+        return a.getString(R.string.prefs_system);
+    }
+}

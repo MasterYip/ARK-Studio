@@ -31,7 +31,7 @@ final class SettingsDeviceSections {
     // ------------------------------------------------------------- App (This device)
 
     void renderApp() {
-        boolean nativeMode = Accounts.MODE_NATIVE.equals(Accounts.appMode(a));
+        int expMode = UiModeStore.getExperienceMode(a, a.session);
         LinearLayout modeCard =
                 SettingsUi.sectionCard(
                         a,
@@ -40,10 +40,10 @@ final class SettingsDeviceSections {
         SettingsUi.selectRow(
                 a,
                 modeCard,
-                a.getString(R.string.app_mode_label),
-                a.getString(nativeMode ? R.string.app_mode_native : R.string.app_mode_web),
+                a.getString(R.string.ui_mode_label),
+                UiModeStore.experienceModeLabel(a, expMode),
                 true,
-                () -> MorePage.chooseAppMode(a, a::reload));
+                () -> UiModeStore.showExperienceModePicker(a));
         modeCard.addView(Ui.divider(a));
         SettingsUi.factRow(a, modeCard, a.getString(R.string.account), a.session.user);
         SettingsUi.factRow(a, modeCard, a.getString(R.string.setp_account_server), a.session.serverUrl);

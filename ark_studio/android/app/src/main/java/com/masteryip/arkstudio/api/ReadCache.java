@@ -35,23 +35,27 @@ final class ReadCache {
 
     ReadCache(Clock clock){this.clock=clock;}
 
-    // Like the Web client, only explicit read models qualify. Auth, alerts, sessions,
-    // steer queues, device/GPU leases, downloads and mutations always reach the server.
+    // Like the Web client, only explicit read models qualify. Auth, alerts, live session
+    // detail/notices, steer queues, device/GPU leases, downloads and mutations always reach the server.
     static long lifetime(String path) {
         if (path.contains("fresh=1") || path.contains("no_cache=")) return 0;
         String route=path.split("\\?",2)[0];
         switch(route) {
             case "/api/bootstrap": case "/api/project/overview": case "/api/project/support":
                 return 15000;
+            case "/api/me/board":
+                return 12000;
             case "/api/project": case "/api/units": case "/api/units/batch":
             case "/api/graph/snapshot": case "/api/graph/bodies": case "/api/graph":
             case "/api/topics": case "/api/timeline": case "/api/projects":
                 return 8000;
+            case "/api/agent-sessions":
+                return 5000;
             case "/api/me": case "/api/project/settings": case "/api/project/branches":
             case "/api/skills/setup/state": case "/api/project/assignees": case "/api/workspace/info":
                 return 15000;
             default:
-                return route.matches("/api/units/[A-Za-z]+-[0-9]+(?:/members)?") ? 8000 : 0;
+                return route.matches("/api/units/[A-Za-z]+-[0-9]+(?:/members|/review)?") ? 8000 : 0;
         }
     }
 

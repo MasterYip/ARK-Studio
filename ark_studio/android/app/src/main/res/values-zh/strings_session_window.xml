@@ -30,4 +30,15 @@
     <string name="sw_children">%1$d 个子智能体运行中</string>
     <string name="sw_writing">正在输出</string>
     <string name="sw_waiting">%1$d 条等待中</string>
+    <string name="sw_next_turn_badge">下一轮生效</string>
+    <string name="sw_reset_next">恢复当前</string>
+    <string name="sw_next_turn_running_hint">已更改配置，将在本轮结束后的下一轮生效。</string>
+    <string name="sw_next_turn_idle_hint">发送下一条消息时将应用以上配置。</string>
+    <string name="sw_next_turn_default_hint">切换后将在下一条消息生效。</string>
+    <string name="sw_account">模型账号</string>
+    <string name="sw_account_policy">遵循默认策略</string>
+    <string name="sw_account_server">服务器默认</string>
+    <string name="sw_custom_model">自定义模型…</string>
+    <string name="sw_custom_model_hint">输入模型 ID</string>
+    <string name="sw_effort_unsupported">不支持</string>
 </resources>

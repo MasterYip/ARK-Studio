@@ -29,6 +29,7 @@ import com.masteryip.arkstudio.data.ServerEntry;
 import com.masteryip.arkstudio.model.UnreadBadges;
 import com.masteryip.arkstudio.model.WebRoutes;
 import com.masteryip.arkstudio.platform.Accounts;
+import com.masteryip.arkstudio.ui.ActionSheet;
 import com.masteryip.arkstudio.ui.Async;
 import com.masteryip.arkstudio.ui.Ui;
 
@@ -44,15 +45,18 @@ public abstract class BaseActivity extends AppCompatActivity {
     protected LinearLayout topBar;
     private View topBarDivider;
     protected TextView titleView;
-    private LinearLayout titles;
+    protected LinearLayout titles;
     private HorizontalScrollView workspaceTabs;
     private MobileWorkspaceBar.Workspace workspace;
     private boolean workspaceFrame;
     protected MobileWorkspaceBar workspaceBar;
+    protected View simpleMenuFilterDot;
     private ImageView projectButton;
     private View projectPrismDot;
     private View projectTitleDot;
     private ImageView refreshIconView;
+    private ImageView simpleMarkAllReadView;
+    private Runnable simpleMarkAllReadAction;
     private TextView inboxBadgeView;
     private TextView boardBadgeView;
     private TextView runsTabBadge;
@@ -177,15 +181,54 @@ public abstract class BaseActivity extends AppCompatActivity {
      */
     protected void buildSimpleWorkspaceFrame(CharSequence title, int initialTab,
                                              IntConsumer onSelect, Runnable onQuickAdd) {
+        buildSimpleWorkspaceFrame(title, initialTab, onSelect, onQuickAdd, null);
+    }
+
+    protected void buildSimpleWorkspaceFrame(CharSequence title, int initialTab,
+                                             IntConsumer onSelect, Runnable onQuickAdd,
+                                             Runnable onQuickMenu) {
         workspace = MobileWorkspaceBar.Workspace.HOME;
         workspaceFrame = true;
+        simpleMenuFilterDot = null;
 
         root = Ui.column(this);
         root.setBackgroundColor(ZhihuReviewCardView.zhihuCanvas(this));
+        int chrome = ZhihuReviewCardView.zhihuChrome(this);
+        getWindow().setStatusBarColor(chrome);
+        getWindow().setNavigationBarColor(chrome);
+        androidx.core.view.WindowInsetsControllerCompat bars =
+                androidx.core.view.WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+        if (bars != null) {
+            boolean lightBars = !Ui.isDark(this);
+            bars.setAppearanceLightStatusBars(lightBars);
+            bars.setAppearanceLightNavigationBars(lightBars);
+        }
         topBar = Ui.row(this);
-        topBar.setBackgroundColor(ZhihuReviewCardView.zhihuSurface(this));
-        topBar.setPadding(Ui.dp(this, 16), Ui.dp(this, 4), Ui.dp(this, 6), Ui.dp(this, 4));
+        topBar.setGravity(Gravity.CENTER_VERTICAL);
+        topBar.setBackgroundColor(chrome);
+        topBar.setPadding(Ui.dp(this, onQuickMenu != null ? 8 : 16), Ui.dp(this, 4), Ui.dp(this, 6), Ui.dp(this, 4));
         topBar.setMinimumHeight(Ui.dp(this, 48));
+
+        if (onQuickMenu != null) {
+            FrameLayout menuWrap = new FrameLayout(this);
+            menuWrap.setClipChildren(false);
+            menuWrap.setContentDescription(getString(R.string.simple_quick_menu_title));
+            menuWrap.setTooltipText(getString(R.string.simple_quick_menu_title));
+            ImageView burger = new ImageView(this);
+            burger.setImageResource(R.drawable.ic_zhihu_menu);
+            burger.setColorFilter(ZhihuReviewCardView.zhihuTitle(this));
+            burger.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+            menuWrap.addView(burger, new FrameLayout.LayoutParams(
+                    Ui.dp(this, 21), Ui.dp(this, 21), Gravity.CENTER));
+            simpleMenuFilterDot = Ui.unreadDot(this, ZhihuReviewCardView.zhihuBlue(this), false);
+            simpleMenuFilterDot.setVisibility(View.GONE);
+            FrameLayout.LayoutParams dotLp = new FrameLayout.LayoutParams(
+                    Ui.dp(this, 7), Ui.dp(this, 7), Gravity.TOP | Gravity.END);
+            dotLp.setMargins(0, Ui.dp(this, 6), Ui.dp(this, 5), 0);
+            menuWrap.addView(simpleMenuFilterDot, dotLp);
+            Ui.clickable(menuWrap, v -> onQuickMenu.run());
+            topBar.addView(menuWrap, Ui.margins(this, Ui.dp(this, 38), Ui.dp(this, 38), 0, 0, 6, 0));
+        }
 
         titles = Ui.column(this);
         titleView = Ui.oneLine(Ui.label(this, title, 18f, ZhihuReviewCardView.zhihuTitle(this), true));
@@ -229,10 +272,29 @@ public abstract class BaseActivity extends AppCompatActivity {
         setContentView(outer);
 
         refreshIconView = addIconAction(R.drawable.ic_web_refresh, getString(R.string.refresh), v -> refreshNow());
+        simpleMarkAllReadView = addIconAction(R.drawable.ic_zhihu_broom,
+                getString(R.string.simple_msg_mark_all_read), v -> {
+                    if (simpleMarkAllReadAction != null) simpleMarkAllReadAction.run();
+                });
+        simpleMarkAllReadView.setVisibility(View.GONE);
         Ui.BadgedIcon inboxAction = Ui.iconActionWithBadge(this, R.drawable.ic_web_inbox,
                 getString(R.string.status_inbox), true, v -> showInbox());
         inboxBadgeView = inboxAction.badge;
         actions.addView(inboxAction.container, Ui.lp(Ui.dp(this, 36), Ui.dp(this, 44)));
+        updateAccountHeader();
+    }
+
+    void updateSimpleFilterDot(boolean active) {
+        if (simpleMenuFilterDot != null) {
+            simpleMenuFilterDot.setVisibility(active ? View.VISIBLE : View.GONE);
+        }
+    }
+
+    protected void setSimpleMarkAllReadAction(Runnable action) {
+        simpleMarkAllReadAction = action;
+        if (simpleMarkAllReadView != null) {
+            simpleMarkAllReadView.setVisibility(action != null ? View.VISIBLE : View.GONE);
+        }
     }
 
     /** Hides generic top bar on Simple Mode Home tab where Zhihu search header owns the top edge. */
@@ -340,6 +402,11 @@ public abstract class BaseActivity extends AppCompatActivity {
         });
         setContentView(outer);
         refreshIconView = addIconAction(R.drawable.ic_web_refresh, getString(R.string.refresh), v -> refreshNow());
+        simpleMarkAllReadView = addIconAction(R.drawable.ic_zhihu_broom,
+                getString(R.string.simple_msg_mark_all_read), v -> {
+                    if (simpleMarkAllReadAction != null) simpleMarkAllReadAction.run();
+                });
+        simpleMarkAllReadView.setVisibility(View.GONE);
         Ui.BadgedIcon inboxAction = Ui.iconActionWithBadge(this, R.drawable.ic_web_inbox,
                 getString(R.string.status_inbox), true, v -> showInbox());
         inboxBadgeView = inboxAction.badge;
@@ -359,22 +426,48 @@ public abstract class BaseActivity extends AppCompatActivity {
     }
 
     void applyProfileAvatar(org.json.JSONObject profile) {
-        if (accountButton != null && session != null && profile != null)
-            accountButton.bind(MainActivity.displayUser(session), profile);
+        if (session == null || profile == null) return;
+        org.json.JSONObject resolved = profile.has("profile") && profile.optJSONObject("profile") != null
+                ? profile.optJSONObject("profile")
+                : profile;
+        String userLabel = MainActivity.displayUser(session);
+        if (accountButton != null) {
+            accountButton.bind(userLabel, resolved);
+        }
+        if (workspaceBar != null) {
+            workspaceBar.bindProfileAvatar(userLabel, resolved);
+        }
     }
 
     protected void updateAccountHeader() {
-        if (accountButton == null || session == null) return;
+        if (session == null || (accountButton == null && workspaceBar == null)) return;
         final UserAvatar display = accountButton;
+        final MobileWorkspaceBar bar = workspaceBar;
         final com.masteryip.arkstudio.data.AccountSession account = session;
-        com.masteryip.arkstudio.ui.Async.run(this, () -> api.get("/api/me"), response -> {
-            if (display == accountButton && session == account)
-                display.bind(MainActivity.displayUser(account),response.optJSONObject("profile"));
-        }, error -> { /* Initials remain available on an offline header. */ });
-        projectButton.setContentDescription(getString(R.string.main_menu));
-        titles.setContentDescription(getString(R.string.shell_projects) + " · " + session.projectName);
-        subtitleView.setText(session.projectName + " ▾");
-        subtitleView.setVisibility(getResources().getConfiguration().screenWidthDp <= 760 ? View.GONE : View.VISIBLE);
+        org.json.JSONObject cachedProfile = SimpleFeedCache.peekMeProfile(account);
+        if (cachedProfile != null) {
+            applyProfileAvatar(cachedProfile);
+        } else if (bar != null) {
+            bar.bindProfileAvatar(MainActivity.displayUser(account), null);
+        }
+        if (api != null) {
+            com.masteryip.arkstudio.ui.Async.run(this, () -> api.get("/api/me"), response -> {
+                if (session == account && (display == accountButton || bar == workspaceBar)) {
+                    org.json.JSONObject profile = response == null ? null : response.optJSONObject("profile");
+                    if (profile != null) applyProfileAvatar(profile);
+                }
+            }, error -> { /* Initials remain available on an offline header. */ });
+        }
+        if (projectButton != null) {
+            projectButton.setContentDescription(getString(R.string.main_menu));
+            if (titles != null) {
+                titles.setContentDescription(getString(R.string.shell_projects) + " · " + session.projectName);
+            }
+            if (subtitleView != null) {
+                subtitleView.setText(session.projectName + " ▾");
+                subtitleView.setVisibility(getResources().getConfiguration().screenWidthDp <= 760 ? View.GONE : View.VISIBLE);
+            }
+        }
     }
 
     protected String workspaceWebRoute() {
@@ -385,11 +478,10 @@ public abstract class BaseActivity extends AppCompatActivity {
 
     private void showAccountMenu() {
         String[] labels = {getString(R.string.web_settings), getString(R.string.web_short)};
-        new ArkDialogs.Compat(this).setTitle(MainActivity.displayUser(session))
-                .setItems(labels, (dialog, which) -> {
-                    if (which == 1) openWeb(workspaceWebRoute());
-                    else WorkspaceMenu.open(this, WebRoutes.SETTINGS);
-                }).show();
+        ActionSheet.pick(this, MainActivity.displayUser(session), labels, which -> {
+            if (which == 1) openWeb(workspaceWebRoute());
+            else WorkspaceMenu.open(this, WebRoutes.SETTINGS);
+        });
     }
 
     protected void openProjectSwitcher() {
@@ -500,6 +592,11 @@ public abstract class BaseActivity extends AppCompatActivity {
         applyBadges();
     }
 
+    /** Subclasses (e.g. Simple Mode Home) may override how the bottom Home-tab badge is derived. */
+    protected UnreadBadges.NeedsBadge resolveHomeTabBadge(UnreadBadges.NeedsBadge fallback) {
+        return fallback;
+    }
+
     /** Applies the latest {@link BadgeStore} state across bottom nav, top bar, header dot and Runs chip. */
     protected void applyBadges() {
         if (!workspaceFrame || isFinishing() || isDestroyed()) return;
@@ -510,7 +607,7 @@ public abstract class BaseActivity extends AppCompatActivity {
         UnreadBadges.BoardBadge board = store.board();
         int otherNew = store.otherProjectsNew();
 
-        if (workspaceBar != null) workspaceBar.updateBadges(needs, sessions);
+        if (workspaceBar != null) workspaceBar.updateBadges(resolveHomeTabBadge(needs), sessions);
 
         if (inboxBadgeView != null) {
             if (inbox.state == UnreadBadges.InboxBadge.State.NEW) {

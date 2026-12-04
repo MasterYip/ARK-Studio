@@ -177,13 +177,12 @@ final class GlobalBoardView {
 
         int selected = Math.max(0, Arrays.asList(KINDS).indexOf(globalKind));
         android.widget.Button kindBtn = Ui.button(a, kindLabels[selected] + " ▾", false, false);
-        kindBtn.setOnClickListener(v -> new ArkDialogs.Compat(a)
-                .setItems(kindLabels, (d, which) -> {
-                    globalKind = KINDS[which];
-                    projectKindFilter.clear();
-                    callbacks.onFilterChanged(globalKind, unreadOnly);
-                    paint();
-                }).show());
+        kindBtn.setOnClickListener(v -> ActionSheet.choose(a, null, kindLabels, selected, which -> {
+            globalKind = KINDS[which];
+            projectKindFilter.clear();
+            callbacks.onFilterChanged(globalKind, unreadOnly);
+            paint();
+        }));
         filters.addView(kindBtn);
         host.addView(filters, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 0, 0, 6));
 

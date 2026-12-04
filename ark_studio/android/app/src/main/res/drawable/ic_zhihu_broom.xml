@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Crisp upright cleaning brush icon for 1-tap Mark All Read in Messages top bar -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="22dp"
+    android:height="22dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Brush handle -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="#FF000000"
+        android:strokeWidth="1.9"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M10,3.2 C10,2.54 10.54,2 11.2,2 H12.8 C13.46,2 14,2.54 14,3.2 V9 H10 Z" />
+    <!-- Brush collar / ferrule + bristle head -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="#FF000000"
+        android:strokeWidth="1.9"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M5.5,9 H18.5 C19.33,9 20,9.67 20,10.5 V13.2 H4 V10.5 C4,9.67 4.67,9 5.5,9 Z" />
+    <!-- Wide bristles with clear notches -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="#FF000000"
+        android:strokeWidth="1.9"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M4.6,13.2 L3.8,20.2 C3.74,20.75 4.17,21.2 4.72,21.2 H19.28 C19.83,21.2 20.26,20.75 20.2,20.2 L19.4,13.2" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="#FF000000"
+        android:strokeWidth="1.8"
+        android:strokeLineCap="round"
+        android:pathData="M9.4,16.8 V21.2 M14.6,16.8 V21.2" />
+</vector>

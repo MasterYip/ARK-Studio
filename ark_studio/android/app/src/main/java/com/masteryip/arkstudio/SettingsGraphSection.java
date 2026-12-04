@@ -5,6 +5,7 @@ import android.widget.LinearLayout;
 import android.widget.SeekBar;
 import android.widget.TextView;
 
+import com.masteryip.arkstudio.ui.ActionSheet;
 import com.masteryip.arkstudio.ui.Async;
 import com.masteryip.arkstudio.ui.Labels;
 import com.masteryip.arkstudio.ui.Ui;
@@ -323,16 +324,16 @@ final class SettingsGraphSection {
                             for (int i = 0; i < CLUSTER_BY_LABELS.length; i++) {
                                 items[i] = a.getString(CLUSTER_BY_LABELS[i]);
                             }
-                            new ArkDialogs.Platform(a)
-                                    .setTitle(R.string.setp_graphs_cluster_by)
-                                    .setItems(
-                                            items,
-                                            (d, which) -> {
-                                                clusterBy[0] = CLUSTER_BY[which];
-                                                if (byValueRef[0] != null)
-                                                    byValueRef[0].setText(items[which]);
-                                            })
-                                    .show();
+                            ActionSheet.choose(
+                                    a,
+                                    R.string.setp_graphs_cluster_by,
+                                    items,
+                                    Arrays.asList(CLUSTER_BY).indexOf(clusterBy[0]),
+                                    which -> {
+                                        clusterBy[0] = CLUSTER_BY[which];
+                                        if (byValueRef[0] != null)
+                                            byValueRef[0].setText(items[which]);
+                                    });
                         });
         if (byRow.getChildAt(0) instanceof LinearLayout
                 && ((LinearLayout) byRow.getChildAt(0)).getChildCount() > 1) {
@@ -439,18 +440,18 @@ final class SettingsGraphSection {
                 editable,
                 () -> {
                     String[] labels = labelsFor(ARROW_HEAD_LABELS);
-                    new ArkDialogs.Platform(a)
-                            .setTitle(R.string.setp_arrows_head)
-                            .setItems(
-                                    labels,
-                                    (d, i) -> {
-                                        try {
-                                            st.put("head", ARROW_HEADS[i]);
-                                        } catch (JSONException ignored) {
-                                        }
-                                        renderArrowsBody(body, draft, hasPersonal);
-                                    })
-                            .show();
+                    ActionSheet.choose(
+                            a,
+                            R.string.setp_arrows_head,
+                            labels,
+                            Arrays.asList(ARROW_HEADS).indexOf(head),
+                            i -> {
+                                try {
+                                    st.put("head", ARROW_HEADS[i]);
+                                } catch (JSONException ignored) {
+                                }
+                                renderArrowsBody(body, draft, hasPersonal);
+                            });
                 });
 
         body.addView(Ui.divider(a));
@@ -462,18 +463,18 @@ final class SettingsGraphSection {
                 editable,
                 () -> {
                     String[] labels = labelsFor(ARROW_PLACE_LABELS);
-                    new ArkDialogs.Platform(a)
-                            .setTitle(R.string.setp_arrows_placement)
-                            .setItems(
-                                    labels,
-                                    (d, i) -> {
-                                        try {
-                                            st.put("placement", ARROW_PLACEMENTS[i]);
-                                        } catch (JSONException ignored) {
-                                        }
-                                        renderArrowsBody(body, draft, hasPersonal);
-                                    })
-                            .show();
+                    ActionSheet.choose(
+                            a,
+                            R.string.setp_arrows_placement,
+                            labels,
+                            Arrays.asList(ARROW_PLACEMENTS).indexOf(placement),
+                            i -> {
+                                try {
+                                    st.put("placement", ARROW_PLACEMENTS[i]);
+                                } catch (JSONException ignored) {
+                                }
+                                renderArrowsBody(body, draft, hasPersonal);
+                            });
                 });
 
         body.addView(Ui.divider(a));
@@ -660,19 +661,23 @@ final class SettingsGraphSection {
                             labels[0] = a.getString(R.string.setp_arrows_inherit);
                             for (int i = 0; i < ARROW_HEAD_LABELS.length; i++)
                                 labels[i + 1] = a.getString(ARROW_HEAD_LABELS[i]);
-                            new ArkDialogs.Platform(a)
-                                    .setTitle(R.string.setp_arrows_head)
-                                    .setItems(
-                                            labels,
-                                            (d, idx) -> {
-                                                updateRelField(
-                                                        rels,
-                                                        rel,
-                                                        "head",
-                                                        idx == 0 ? null : ARROW_HEADS[idx - 1]);
-                                                onDone.run();
-                                            })
-                                    .show();
+                            int curHead =
+                                    existing != null && existing.has("head")
+                                            ? 1 + Arrays.asList(ARROW_HEADS).indexOf(existing.optString("head"))
+                                            : 0;
+                            ActionSheet.choose(
+                                    a,
+                                    R.string.setp_arrows_head,
+                                    labels,
+                                    curHead,
+                                    idx -> {
+                                        updateRelField(
+                                                rels,
+                                                rel,
+                                                "head",
+                                                idx == 0 ? null : ARROW_HEADS[idx - 1]);
+                                        onDone.run();
+                                    });
                         }));
         choices.add(
                 new SessionDialogs.Choice(
@@ -682,21 +687,23 @@ final class SettingsGraphSection {
                             labels[0] = a.getString(R.string.setp_arrows_inherit);
                             for (int i = 0; i < ARROW_PLACE_LABELS.length; i++)
                                 labels[i + 1] = a.getString(ARROW_PLACE_LABELS[i]);
-                            new ArkDialogs.Platform(a)
-                                    .setTitle(R.string.setp_arrows_placement)
-                                    .setItems(
-                                            labels,
-                                            (d, idx) -> {
-                                                updateRelField(
-                                                        rels,
-                                                        rel,
-                                                        "placement",
-                                                        idx == 0
-                                                                ? null
-                                                                : ARROW_PLACEMENTS[idx - 1]);
-                                                onDone.run();
-                                            })
-                                    .show();
+                            int curPlace =
+                                    existing != null && existing.has("placement")
+                                            ? 1 + Arrays.asList(ARROW_PLACEMENTS).indexOf(existing.optString("placement"))
+                                            : 0;
+                            ActionSheet.choose(
+                                    a,
+                                    R.string.setp_arrows_placement,
+                                    labels,
+                                    curPlace,
+                                    idx -> {
+                                        updateRelField(
+                                                rels,
+                                                rel,
+                                                "placement",
+                                                idx == 0 ? null : ARROW_PLACEMENTS[idx - 1]);
+                                        onDone.run();
+                                    });
                         }));
         choices.add(
                 new SessionDialogs.Choice(
@@ -707,19 +714,23 @@ final class SettingsGraphSection {
                                 a.getString(R.string.setp_arrows_reverse_on),
                                 a.getString(R.string.setp_arrows_reverse_off)
                             };
-                            new ArkDialogs.Platform(a)
-                                    .setTitle(R.string.setp_arrows_reverse)
-                                    .setItems(
-                                            labels,
-                                            (d, idx) -> {
-                                                updateRelField(
-                                                        rels,
-                                                        rel,
-                                                        "reverse",
-                                                        idx == 0 ? null : (idx == 1));
-                                                onDone.run();
-                                            })
-                                    .show();
+                            int curRev =
+                                    existing != null && existing.has("reverse")
+                                            ? (existing.optBoolean("reverse") ? 1 : 2)
+                                            : 0;
+                            ActionSheet.choose(
+                                    a,
+                                    R.string.setp_arrows_reverse,
+                                    labels,
+                                    curRev,
+                                    idx -> {
+                                        updateRelField(
+                                                rels,
+                                                rel,
+                                                "reverse",
+                                                idx == 0 ? null : (idx == 1));
+                                        onDone.run();
+                                    });
                         }));
         if (existing != null && existing.length() > 0) {
             choices.add(
@@ -866,19 +877,20 @@ final class SettingsGraphSection {
                                     a.getString(R.string.setp_gd_align_left),
                                     a.getString(R.string.setp_gd_align_center)
                                 };
-                                new ArkDialogs.Platform(a)
-                                        .setTitle(R.string.setp_gd_mind_align)
-                                        .setItems(
-                                                labels,
-                                                (d, i) -> {
-                                                    putSafe(
-                                                            tabValues,
-                                                            "align",
-                                                            i == 1 ? "center" : "left");
-                                                    if (alignValRef[0] != null)
-                                                        alignValRef[0].setText(labels[i]);
-                                                })
-                                        .show();
+                                String curAlign = tabValues.optString("align", align);
+                                ActionSheet.choose(
+                                        a,
+                                        R.string.setp_gd_mind_align,
+                                        labels,
+                                        "center".equals(curAlign) ? 1 : 0,
+                                        i -> {
+                                            putSafe(
+                                                    tabValues,
+                                                    "align",
+                                                    i == 1 ? "center" : "left");
+                                            if (alignValRef[0] != null)
+                                                alignValRef[0].setText(labels[i]);
+                                        });
                             });
             if (alignRow.getChildAt(0) instanceof LinearLayout
                     && ((LinearLayout) alignRow.getChildAt(0)).getChildCount() > 1) {

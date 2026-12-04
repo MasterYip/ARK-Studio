@@ -218,7 +218,7 @@ final class HomeMonitorDeck extends LinearLayout {
         }
         scroll.addView(chips);
         bar.addView(scroll, Ui.lp(0, Ui.WRAP, 1));
-        if (!showTitle) {
+        if (!showTitle && onViewAll != null) {
             bar.addView(viewAllLink(onViewAll));
         }
         host.addView(bar, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 0, 0, 8));
@@ -244,13 +244,12 @@ final class HomeMonitorDeck extends LinearLayout {
         int fg = ag.errored > 0 ? Ui.danger(a) : ag.running > 0 ? Ui.ok(a) : Ui.muted(a);
         int bg = ag.errored > 0 ? Ui.dangerSoft(a) : ag.running > 0 ? Ui.okSoft(a) : Ui.codeBg(a);
 
-        boolean simple = UiModeStore.isSimpleMode(a, a.session);
         widgetHeader(host, R.string.pulse_tab_agents, badge, fg, bg,
                 new String[]{"list", "token-curve", "timeline"},
                 new int[]{R.string.pulse_var_agent_list, R.string.pulse_var_token_curve, R.string.pulse_var_timeline},
                 varAgents,
                 next -> { varAgents = next; prefs.edit().putString(KEY_VAR_AGENTS, next).apply(); paint(); },
-                () -> a.select(simple ? ShellActivity.SIMPLE_TAB_SESSIONS : ShellActivity.TAB_RUNS),
+                null,
                 showTitle);
 
         // Status summary chips

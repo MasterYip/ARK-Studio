@@ -1,49 +1,59 @@
 package com.masteryip.arkstudio;
 
 import android.content.Intent;
+import android.graphics.Color;
+import android.net.Uri;
+import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
-import com.masteryip.arkstudio.api.ApiException;
+import androidx.appcompat.app.AppCompatDelegate;
+import androidx.core.graphics.ColorUtils;
+
 import com.masteryip.arkstudio.api.ArkClient;
 import com.masteryip.arkstudio.data.AccountSession;
-import com.masteryip.arkstudio.data.PairingLink;
 import com.masteryip.arkstudio.model.HomePulseModel;
-import com.masteryip.arkstudio.model.SimpleFeedModel;
 import com.masteryip.arkstudio.platform.Accounts;
 import com.masteryip.arkstudio.platform.Notifications;
 import com.masteryip.arkstudio.ui.Async;
+import com.masteryip.arkstudio.ui.ShimmerSkeletonView;
 import com.masteryip.arkstudio.ui.Ui;
 
-import org.json.JSONArray;
 import org.json.JSONObject;
 
-import java.util.List;
-
 /**
- * Simple Mode Tab 5 — "我的 (Me)": profile & metrics strip, embedded 「我的看板」
- * ({@link GlobalBoardView} & {@link HomeMonitorDeck}) via a clean segmented switch
- * ({@code 我的概览 | 总看板 | 工程监控}), project switcher, Simple/Full mode toggle,
- * settings, and server switcher (T-0273).
+ * Simple Mode Tab 4 — "我的 (Me)": streamlined around a compact profile header,
+ * 「历史 / 收藏夹」 shortcut bar, glanceable 「看板」 (live Project Monitor),
+ * and grouped 「常用设置」 with inline mode/layout toggles (T-0273).
  */
 final class SimpleMePage extends ShellActivity.Page {
-    private static final int SEG_OVERVIEW = 0;
-    private static final int SEG_GLOBAL_BOARD = 1;
-    private static final int SEG_PROJECT_MONITOR = 2;
-
-    private int activeSegment = SEG_OVERVIEW;
     private JSONObject meProfile;
     private JSONObject boardJson;
     private JSONObject overviewJson;
     private JSONObject bootJson;
-    private String boardKindFilter = "";
-    private boolean boardUnreadOnly = false;
 
     SimpleMePage(ShellActivity activity) {
         super(activity);
+        hydrateProfileFromCache();
+    }
+
+    private void hydrateProfileFromCache() {
+        JSONObject warmProfile = SimpleFeedCache.peekMeProfileFast(a.session);
+        if (warmProfile != null) {
+            meProfile = warmProfile;
+            a.applyProfileAvatar(warmProfile);
+        }
+    }
+
+    void refreshFromScopeOrLayout() {
+        if (loaded || boardJson != null || content.getChildCount() > 0) {
+            paint();
+        }
     }
 
     @Override
@@ -52,364 +62,506 @@ final class SimpleMePage extends ShellActivity.Page {
     }
 
     @Override
+    void show() {
+        if (meProfile == null) {
+            hydrateProfileFromCache();
+        }
+        if (loaded) {
+            paint();
+        }
+        super.show();
+    }
+
+    @Override
+    void loading() {
+        // Never flash a blank "加载中…" screen or block on disk I/O: paint immediately from RAM + shimmer board.
+        hydrateProfileFromCache();
+        SimpleFeedCache.Snapshot warm = SimpleFeedCache.peekFast(a.session);
+        if (warm != null) {
+            applySnapshot(warm);
+        }
+        paint();
+    }
+
+    @Override
     void invalidate() {
         super.invalidate();
         boardJson = null;
         overviewJson = null;
         bootJson = null;
-    }
-
-    private static final class MeBundle {
-        JSONObject me;
-        JSONObject board;
-        JSONObject overview;
-        JSONObject boot;
+        meProfile = SimpleFeedCache.peekMeProfileFast(a.session);
+        if (meProfile != null) {
+            a.applyProfileAvatar(meProfile);
+        }
     }
 
     @Override
     void load(boolean user) {
         final ArkClient api = a.api;
-        fetch(() -> {
-            MeBundle out = new MeBundle();
-            try { out.me = api.get("/api/me"); } catch (ApiException e) { if (e.isSignedOut()) throw e; }
-            try { out.board = api.get(user ? "/api/me/board?fresh=1" : "/api/me/board"); } catch (ApiException e) { if (e.isSignedOut()) throw e; }
-            try { out.overview = api.get("/api/project/overview?graph_limit=32"); } catch (ApiException e) { if (e.isSignedOut()) throw e; }
-            try { out.boot = api.get("/api/bootstrap"); } catch (ApiException e) { if (e.isSignedOut()) throw e; }
-            return out;
-        }, data -> {
-            meProfile = data.me == null ? null : data.me.optJSONObject("profile");
-            boardJson = data.board;
-            overviewJson = data.overview;
-            bootJson = data.boot;
-            paint();
-            rendered();
-        }, error -> {
-            // Even offline, render the account & mode switcher cleanly
-            paint();
-            rendered();
-            if (error.isSignedOut()) a.signedOut();
-        });
+        final AccountSession snapSession = a.session;
+        hydrateProfileFromCache();
+        if (!user) {
+            SimpleFeedCache.Snapshot warm = SimpleFeedCache.peekFast(snapSession);
+            if (warm != null) {
+                applySnapshot(warm);
+                paint();
+                loaded = true;
+            }
+        }
+        fetch(() -> SimpleFeedCache.fetchParallel(api, snapSession, user, true, true),
+                data -> {
+                    applySnapshot(data);
+                    paint();
+                    rendered();
+                }, error -> {
+                    paint();
+                    rendered();
+                    if (error.isSignedOut()) a.signedOut();
+                });
+    }
+
+    private void applySnapshot(SimpleFeedCache.Snapshot data) {
+        if (data == null) return;
+        if (data.me != null) {
+            JSONObject profile = data.me.optJSONObject("profile");
+            if (profile != null) {
+                meProfile = profile;
+                a.applyProfileAvatar(profile);
+            }
+        }
+        if (meProfile == null) {
+            hydrateProfileFromCache();
+        }
+        if (data.board != null) boardJson = data.board;
+        if (data.overview != null) overviewJson = data.overview;
+        if (data.boot != null) bootJson = data.boot;
     }
 
     private void paint() {
         content.removeAllViews();
-        content.setPadding(Ui.dp(a, 12), Ui.dp(a, 8), Ui.dp(a, 12), Ui.dp(a, 24));
+        scroll.setClipToPadding(false);
+        scroll.setBackgroundColor(ZhihuReviewCardView.zhihuCanvas(a));
+        content.setBackgroundColor(ZhihuReviewCardView.zhihuCanvas(a));
+        content.setPadding(Ui.dp(a, 12), Ui.dp(a, 8), Ui.dp(a, 12), Ui.dp(a, 32));
 
-        // 1. User profile + quick metrics card
-        content.addView(buildProfileAndMetricsCard());
+        // 1. Compact Profile Header Card
+        content.addView(buildCompactProfileCard(), Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 0, 0, 10));
 
-        // 2. Segmented switch: 我的概览 | 总看板 | 工程监控
-        content.addView(buildSegmentBar(), Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 8, 0, 8));
+        // 2. History & Bookmarks 2-column horizontal shortcut card
+        content.addView(buildHistoryAndBookmarksBar(), Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 0, 0, 10));
 
-        // 3. Segment body
-        if (activeSegment == SEG_GLOBAL_BOARD) {
-            renderEmbeddedGlobalBoard();
-        } else if (activeSegment == SEG_PROJECT_MONITOR) {
-            renderEmbeddedProjectMonitor();
-        } else {
-            renderOverviewSection();
-        }
+        // 3. 「看板」 Card (live Project Monitor)
+        content.addView(buildSimpleBoardCard(), Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 0, 0, 10));
+
+        // 4. 「常用设置」 Card (grouped Zhihu/iOS-style rows with inline toggles)
+        content.addView(buildCommonSettingsCard(), Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 0, 0, 12));
+
+        // 5. Compact Account Footer Row + centered version
+        content.addView(buildAccountFooter());
     }
 
-    private View buildProfileAndMetricsCard() {
+    // ------------------------------------------------- 1. Compact Profile Card
+
+    private View buildCompactProfileCard() {
         AccountSession s = a.session;
-        LinearLayout card = Ui.card(a);
+        LinearLayout card = surfaceCard();
         card.setPadding(Ui.dp(a, 14), Ui.dp(a, 12), Ui.dp(a, 14), Ui.dp(a, 12));
 
-        LinearLayout top = Ui.row(a);
-        UserAvatar avatar = new UserAvatar(a, MainActivity.displayUser(s), 44);
+        LinearLayout row = Ui.row(a);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+
+        UserAvatar avatar = new UserAvatar(a, MainActivity.displayUser(s), 40);
         if (meProfile != null) avatar.bind(MainActivity.displayUser(s), meProfile);
-        top.addView(avatar, Ui.margins(a, Ui.dp(a, 44), Ui.dp(a, 44), 0, 0, 12, 0));
+        row.addView(avatar, Ui.margins(a, Ui.dp(a, 40), Ui.dp(a, 40), 0, 0, 11, 0));
 
         LinearLayout info = Ui.column(a);
-        info.addView(Ui.oneLine(Ui.label(a, MainActivity.displayUser(s), 17.5f, Ui.text(a), true)));
-        info.addView(Ui.oneLine(Ui.small(a, s.serverUrl)));
-        LinearLayout chips = Ui.row(a);
-        chips.setPadding(0, Ui.dp(a, 5), 0, 0);
-        chips.addView(Ui.chip(a, a.getString(s.isReadOnly() ? R.string.perm_read_only : R.string.perm_full),
-                s.isReadOnly() ? Ui.warn(a) : Ui.ok(a), s.isReadOnly() ? Ui.warnSoft(a) : Ui.okSoft(a)));
-        if (!s.projectName.isEmpty()) {
-            chips.addView(Ui.chip(a, s.projectName, Ui.accent(a), Ui.accentSoft(a)));
+        TextView nameTv = Ui.oneLine(Ui.label(a, MainActivity.displayUser(s), 16.5f,
+                ZhihuReviewCardView.zhihuTitle(a), true));
+        nameTv.setEllipsize(TextUtils.TruncateAt.END);
+        info.addView(nameTv, Ui.lp(Ui.MATCH, Ui.WRAP));
+
+        LinearLayout metaLine = Ui.row(a);
+        metaLine.setGravity(Gravity.CENTER_VERTICAL);
+        String host = compactServerLabel(s.serverUrl);
+        if (!host.isEmpty()) {
+            TextView hostTv = Ui.oneLine(Ui.label(a, host, 11.5f,
+                    ZhihuReviewCardView.zhihuMuted(a), false));
+            hostTv.setEllipsize(TextUtils.TruncateAt.END);
+            metaLine.addView(hostTv, Ui.margins(a, 0, Ui.WRAP, 0, 0, 6, 0));
+            ((LinearLayout.LayoutParams) hostTv.getLayoutParams()).weight = 1f;
         }
-        info.addView(chips);
-        top.addView(info, Ui.lp(0, Ui.WRAP, 1));
-        card.addView(top);
+        TextView permPill = Ui.oneLine(Ui.mediumLabel(a,
+                a.getString(s.isReadOnly() ? R.string.perm_read_only : R.string.perm_full),
+                10.5f, s.isReadOnly() ? Ui.warn(a) : Ui.ok(a)));
+        permPill.setBackground(Ui.rounded(
+                s.isReadOnly() ? Ui.warnSoft(a) : Ui.okSoft(a), 0, a, 999));
+        permPill.setPadding(Ui.dp(a, 6), Ui.dp(a, 1.5f), Ui.dp(a, 6), Ui.dp(a, 1.5f));
+        metaLine.addView(permPill, Ui.lp(Ui.WRAP, Ui.WRAP));
+        info.addView(metaLine, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 3, 0, 0));
 
-        // Quick metrics strip: 待我处理 / 运行中 Agent / 工程数
-        int pendingCount = computePendingCount();
-        int runningAgents = computeRunningAgents();
-        int projectCount = computeProjectCount();
+        row.addView(info, Ui.lp(0, Ui.WRAP, 1f));
 
-        LinearLayout metrics = Ui.row(a);
-        metrics.setPadding(0, Ui.dp(a, 12), 0, 0);
-        metrics.addView(metricTile(
-                String.valueOf(pendingCount),
-                a.getString(R.string.simple_me_metric_pending),
-                pendingCount > 0 ? Ui.warn(a) : Ui.text(a),
-                () -> { activeSegment = SEG_GLOBAL_BOARD; paint(); }),
-                Ui.margins(a, 0, Ui.WRAP, 0, 0, 6, 0));
-        ((LinearLayout.LayoutParams) metrics.getChildAt(0).getLayoutParams()).weight = 1f;
+        String projLabel = s.projectName.isEmpty()
+                ? a.getString(R.string.simple_me_switch_project)
+                : "#" + s.projectName + " ▾";
+        TextView projPill = Ui.oneLine(Ui.mediumLabel(a, projLabel, 12f,
+                ZhihuReviewCardView.zhihuBlue(a)));
+        projPill.setMaxWidth(Ui.dp(a, 132));
+        projPill.setEllipsize(TextUtils.TruncateAt.END);
+        projPill.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuBlueSoft(a), 0, a, 999));
+        projPill.setPadding(Ui.dp(a, 10), Ui.dp(a, 6), Ui.dp(a, 10), Ui.dp(a, 6));
+        Ui.clickable(projPill, v -> a.openProjectSwitcher());
+        row.addView(projPill, Ui.margins(a, Ui.WRAP, Ui.WRAP, 8, 0, 0, 0));
 
-        metrics.addView(metricTile(
-                String.valueOf(runningAgents),
-                a.getString(R.string.simple_me_metric_agents),
-                runningAgents > 0 ? Ui.ok(a) : Ui.text(a),
-                () -> { activeSegment = SEG_PROJECT_MONITOR; paint(); }),
-                Ui.margins(a, 0, Ui.WRAP, 0, 0, 6, 0));
-        ((LinearLayout.LayoutParams) metrics.getChildAt(1).getLayoutParams()).weight = 1f;
-
-        metrics.addView(metricTile(
-                String.valueOf(projectCount),
-                a.getString(R.string.simple_me_metric_projects),
-                Ui.accent(a),
-                a::openProjectSwitcher),
-                Ui.lp(0, Ui.WRAP, 1f));
-        card.addView(metrics);
+        card.addView(row, Ui.lp(Ui.MATCH, Ui.WRAP));
         return card;
     }
 
-    private View metricTile(String value, String label, int valueColor, Runnable onTap) {
-        LinearLayout tile = Ui.column(a);
-        tile.setGravity(Gravity.CENTER);
-        tile.setBackground(Ui.rounded(Ui.codeBg(a), Ui.border(a), a, 10));
-        tile.setPadding(Ui.dp(a, 8), Ui.dp(a, 9), Ui.dp(a, 8), Ui.dp(a, 9));
-        tile.addView(Ui.label(a, value, 18f, valueColor, true));
-        TextView lbl = Ui.oneLine(Ui.label(a, label, 11f, Ui.muted(a), false));
-        lbl.setPadding(0, Ui.dp(a, 2), 0, 0);
-        tile.addView(lbl);
-        Ui.clickable(tile, v -> onTap.run());
+    private static String compactServerLabel(String url) {
+        if (url == null || url.trim().isEmpty()) return "";
+        try {
+            Uri u = Uri.parse(url.trim());
+            String authority = u.getAuthority();
+            if (authority != null && !authority.isEmpty()) return authority;
+        } catch (Exception ignored) {}
+        return url.trim();
+    }
+
+    // --------------------------------------------------- 2. History & Bookmarks Bar
+
+    private View buildHistoryAndBookmarksBar() {
+        LinearLayout card = surfaceCard();
+        int pad = Ui.dp(a, 10);
+        card.setPadding(pad, pad, pad, pad);
+
+        LinearLayout row = Ui.row(a);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+
+        int blue = ZhihuReviewCardView.zhihuBlue(a);
+        int blueBg = ZhihuReviewCardView.zhihuBlueSoft(a);
+        View historyBtn = buildShortcutTile(
+                R.drawable.ic_zhihu_history,
+                blue,
+                blueBg,
+                a.getString(R.string.simple_me_history_title),
+                a.getString(R.string.simple_me_history_sub),
+                v -> a.startActivity(SimpleReviewHistoryActivity.intent(a)));
+        LinearLayout.LayoutParams leftLp = Ui.margins(a, 0, Ui.WRAP, 0, 0, 8, 0);
+        leftLp.weight = 1f;
+        row.addView(historyBtn, leftLp);
+
+        int starColor = 0xFFF59E0B;
+        int starBg = ColorUtils.setAlphaComponent(starColor, Ui.isDark(a) ? 46 : 28);
+        View bookmarksBtn = buildShortcutTile(
+                R.drawable.ic_zhihu_star_filled,
+                starColor,
+                starBg,
+                a.getString(R.string.simple_me_bookmarks_title),
+                a.getString(R.string.simple_me_bookmarks_sub),
+                v -> a.startActivity(SimpleBookmarksActivity.intent(a)));
+        row.addView(bookmarksBtn, Ui.lp(0, Ui.WRAP, 1f));
+
+        card.addView(row, Ui.lp(Ui.MATCH, Ui.WRAP));
+        return card;
+    }
+
+    private View buildShortcutTile(
+            int iconRes,
+            int iconTint,
+            int iconBgColor,
+            String title,
+            String subtitle,
+            View.OnClickListener onClick) {
+        LinearLayout tile = Ui.row(a);
+        tile.setGravity(Gravity.CENTER_VERTICAL);
+        tile.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuPillBg(a), 0, a, 10));
+        tile.setPadding(Ui.dp(a, 10), Ui.dp(a, 10), Ui.dp(a, 9), Ui.dp(a, 10));
+
+        FrameLayout badge = new FrameLayout(a);
+        badge.setBackground(Ui.rounded(iconBgColor, 0, a, 999));
+        ImageView iv = new ImageView(a);
+        iv.setImageResource(iconRes);
+        iv.setColorFilter(iconTint);
+        iv.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        iv.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        int iconSize = Ui.dp(a, 18);
+        badge.addView(iv, new FrameLayout.LayoutParams(iconSize, iconSize, Gravity.CENTER));
+        int badgeSize = Ui.dp(a, 34);
+        tile.addView(badge, Ui.margins(a, badgeSize, badgeSize, 0, 0, 9, 0));
+
+        LinearLayout textCol = Ui.column(a);
+        TextView titleTv = Ui.oneLine(Ui.label(a, title, 14.5f,
+                ZhihuReviewCardView.zhihuTitle(a), true));
+        textCol.addView(titleTv, Ui.lp(Ui.MATCH, Ui.WRAP));
+        TextView subTv = Ui.oneLine(Ui.label(a, subtitle, 11.5f,
+                ZhihuReviewCardView.zhihuMuted(a), false));
+        textCol.addView(subTv, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 2, 0, 0));
+        tile.addView(textCol, Ui.lp(0, Ui.WRAP, 1f));
+
+        TextView chevron = Ui.label(a, "›", 17f, Ui.faint(a), false);
+        tile.addView(chevron, Ui.margins(a, Ui.WRAP, Ui.WRAP, 4, 0, 0, 0));
+
+        Ui.clickable(tile, onClick);
         return tile;
     }
 
-    private View buildSegmentBar() {
-        LinearLayout bar = Ui.row(a);
-        bar.setBackground(Ui.rounded(Ui.cardColor(a), Ui.border(a), a, 10));
-        bar.setPadding(Ui.dp(a, 4), Ui.dp(a, 4), Ui.dp(a, 4), Ui.dp(a, 4));
-        bar.addView(segmentBtn(SEG_OVERVIEW, R.string.simple_me_tab_overview), Ui.lp(0, Ui.WRAP, 1f));
-        bar.addView(segmentBtn(SEG_GLOBAL_BOARD, R.string.simple_me_tab_global_board),
-                Ui.margins(a, 0, Ui.WRAP, 4, 0, 4, 0));
-        ((LinearLayout.LayoutParams) bar.getChildAt(1).getLayoutParams()).weight = 1f;
-        bar.addView(segmentBtn(SEG_PROJECT_MONITOR, R.string.simple_me_tab_project_monitor), Ui.lp(0, Ui.WRAP, 1f));
-        return bar;
+    // --------------------------------------------------- 3. 「看板」 Card
+
+    private View buildSimpleBoardCard() {
+        LinearLayout card = surfaceCard();
+        card.setPadding(Ui.dp(a, 14), Ui.dp(a, 12), Ui.dp(a, 14), Ui.dp(a, 12));
+
+        // Top header row: 「看板」 + compact current-project pill
+        LinearLayout header = Ui.row(a);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.addView(Ui.label(a, a.getString(R.string.simple_me_simple_board), 15.5f,
+                ZhihuReviewCardView.zhihuTitle(a), true), Ui.lp(0, Ui.WRAP, 1f));
+
+        String projLabel = a.session.projectName.isEmpty()
+                ? a.getString(R.string.simple_me_switch_project)
+                : "#" + a.session.projectName;
+        TextView projPill = Ui.oneLine(Ui.mediumLabel(a, projLabel, 12f,
+                ZhihuReviewCardView.zhihuBlue(a)));
+        projPill.setMaxWidth(Ui.dp(a, 156));
+        projPill.setEllipsize(TextUtils.TruncateAt.END);
+        projPill.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuBlueSoft(a), 0, a, 999));
+        projPill.setPadding(Ui.dp(a, 10), Ui.dp(a, 4.5f), Ui.dp(a, 10), Ui.dp(a, 4.5f));
+        Ui.clickable(projPill, v -> a.openProjectSwitcher());
+        header.addView(projPill, Ui.margins(a, Ui.WRAP, Ui.WRAP, 8, 0, 0, 0));
+
+        card.addView(header, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 0, 0, 10));
+
+        appendProjectMonitor(card);
+        return card;
     }
 
-    private View segmentBtn(int seg, int labelRes) {
-        boolean active = activeSegment == seg;
-        TextView btn = Ui.oneLine(Ui.mediumLabel(a, a.getString(labelRes), 12.5f,
-                active ? Ui.color(a, R.color.ark_on_accent) : Ui.muted(a)));
-        btn.setGravity(Gravity.CENTER);
-        btn.setMinHeight(Ui.dp(a, 36));
-        btn.setPadding(Ui.dp(a, 8), Ui.dp(a, 7), Ui.dp(a, 8), Ui.dp(a, 7));
-        btn.setBackground(active ? Ui.rounded(Ui.accent(a), 0, a, 7) : null);
-        Ui.clickable(btn, v -> {
-            if (activeSegment != seg) {
-                activeSegment = seg;
-                paint();
-            }
-        });
-        return btn;
-    }
-
-    // --------------------------------------------------- Segment 0: Overview
-
-    private void renderOverviewSection() {
-        // My Boards entry card (embedded right inside 「我的」!)
-        LinearLayout boardCard = Ui.card(a);
-        boardCard.addView(Ui.label(a, a.getString(R.string.simple_me_board_heading), 15f, Ui.text(a), true));
-        boardCard.addView(Ui.small(a, a.getString(R.string.simple_me_board_desc)),
-                Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 2, 0, 10));
-        LinearLayout boardBtns = Ui.row(a);
-        Button globalBtn = Ui.button(a, a.getString(R.string.simple_me_open_global_board), true, false);
-        globalBtn.setOnClickListener(v -> {
-            activeSegment = SEG_GLOBAL_BOARD;
-            paint();
-        });
-        boardBtns.addView(globalBtn, Ui.margins(a, 0, Ui.WRAP, 0, 0, 8, 0));
-        ((LinearLayout.LayoutParams) globalBtn.getLayoutParams()).weight = 1f;
-
-        Button monitorBtn = Ui.button(a, a.getString(R.string.simple_me_open_monitor), false, false);
-        monitorBtn.setOnClickListener(v -> {
-            activeSegment = SEG_PROJECT_MONITOR;
-            paint();
-        });
-        boardBtns.addView(monitorBtn, Ui.lp(0, Ui.WRAP, 1f));
-        boardCard.addView(boardBtns);
-        content.addView(boardCard);
-
-        // Mode switcher card: 简单版 / 完整版
-        LinearLayout modeCard = Ui.card(a);
-        modeCard.addView(Ui.label(a, a.getString(R.string.ui_mode_label), 15f, Ui.text(a), true));
-        modeCard.addView(Ui.small(a, a.getString(R.string.ui_mode_simple_desc)),
-                Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 2, 0, 10));
-        LinearLayout modeRow = Ui.row(a);
-        Button simpleBtn = Ui.segment(a, a.getString(R.string.ui_mode_simple), true);
-        simpleBtn.setOnClickListener(v -> {});
-        Button fullBtn = Ui.segment(a, a.getString(R.string.ui_mode_full), false);
-        fullBtn.setOnClickListener(v -> UiModeStore.applyModeChange(a, false));
-        modeRow.addView(simpleBtn, Ui.margins(a, 0, Ui.WRAP, 0, 0, 8, 0));
-        ((LinearLayout.LayoutParams) simpleBtn.getLayoutParams()).weight = 1f;
-        modeRow.addView(fullBtn, Ui.lp(0, Ui.WRAP, 1f));
-        modeCard.addView(modeRow);
-        content.addView(modeCard);
-
-        // Project & Settings list
-        LinearLayout settingsCard = Ui.card(a);
-        addRow(settingsCard, a.getString(R.string.simple_me_switch_project), a.session.projectName,
-                v -> a.openProjectSwitcher());
-        addRow(settingsCard, a.getString(R.string.web_settings), "",
-                v -> a.startActivity(WorkspaceSettingsActivity.intent(a, "#/settings")));
-        boolean notifyOn = Accounts.notificationsEnabled(a) && Notifications.permitted(a);
-        addRow(settingsCard, a.getString(R.string.notify_settings),
-                a.getString(notifyOn ? R.string.notify_state_on : R.string.notify_state_off),
-                v -> a.startActivity(NotifySettingsActivity.intent(a)));
-        addRow(settingsCard, a.getString(R.string.update_title),
-                a.getString(R.string.version_short, BuildConfig.VERSION_NAME),
-                v -> a.startActivity(new Intent(a, com.masteryip.arkstudio.update.UpdateActivity.class)));
-        content.addView(settingsCard);
-
-        // Account actions
-        LinearLayout buttons = Ui.column(a);
-        buttons.setPadding(0, Ui.dp(a, 6), 0, 0);
-        Button switchServer = Ui.button(a, a.getString(R.string.switch_server), false, false);
-        switchServer.setOnClickListener(v -> a.startActivity(
-                new Intent(a, MainActivity.class).setAction(MainActivity.ACTION_SETUP)));
-        buttons.addView(switchServer, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 4, 0, 4));
-
-        Button signOut = Ui.button(a, a.getString(R.string.sign_out), false, true);
-        signOut.setOnClickListener(v -> confirmSignOut());
-        buttons.addView(signOut, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 4, 0, 4));
-        content.addView(buttons);
-
-        TextView version = Ui.small(a, a.getString(R.string.version_line,
-                BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE));
-        version.setPadding(Ui.dp(a, 4), Ui.dp(a, 12), 0, 0);
-        content.addView(version);
-    }
-
-    // ------------------------------------------- Segment 1: Embedded Global Board
-
-    private void renderEmbeddedGlobalBoard() {
-        if (boardJson == null) {
-            LinearLayout empty = Ui.card(a);
-            empty.addView(Ui.small(a, a.getString(R.string.loading)));
-            content.addView(empty);
-            return;
-        }
-        LinearLayout boardHost = Ui.column(a);
-        content.addView(boardHost, Ui.lp(Ui.MATCH, Ui.WRAP));
-        new GlobalBoardView(a, boardHost, boardJson, boardKindFilter, boardUnreadOnly,
-                new GlobalBoardView.Callbacks() {
-                    @Override
-                    public void onOpenItem(JSONObject project, JSONObject item, String kind) {
-                        openGlobalBoardItem(project, item, kind);
-                    }
-
-                    @Override
-                    public void onEnterProject(JSONObject project) {
-                        HomePage.switchProject(a, project, a::sessionChanged);
-                    }
-
-                    @Override
-                    public void onFilterChanged(String kind, boolean unreadOnly) {
-                        boardKindFilter = kind;
-                        boardUnreadOnly = unreadOnly;
-                    }
-                });
-    }
-
-    private void openGlobalBoardItem(JSONObject project, JSONObject item, String kind) {
-        SimpleFeedModel.FeedItem feedItem = SimpleFeedModel.fromBoardItem(project, item, kind);
-        if (feedItem != null) {
-            SimpleFeedPage.openFeedItem(a, feedItem);
-        }
-    }
-
-    // ----------------------------------------- Segment 2: Embedded Project Monitor
-
-    private void renderEmbeddedProjectMonitor() {
-        // Project header strip with quick switch + open Full mode
-        LinearLayout header = Ui.card(a);
-        LinearLayout row = Ui.row(a);
-        LinearLayout left = Ui.column(a);
-        left.addView(Ui.small(a, a.getString(R.string.home_workspace)));
-        left.addView(Ui.oneLine(Ui.label(a, a.session.projectName, 16.5f, Ui.text(a), true)));
-        row.addView(left, Ui.lp(0, Ui.WRAP, 1));
-        Button switchBtn = Ui.button(a, a.getString(R.string.simple_me_switch_project), false, false);
-        switchBtn.setOnClickListener(v -> a.openProjectSwitcher());
-        row.addView(switchBtn);
-        header.addView(row);
-        content.addView(header);
-
+    private void appendProjectMonitor(LinearLayout card) {
         HomePulseModel pulse = HomePulseModel.fromOverview(overviewJson);
         JSONObject stats = bootJson == null ? null : bootJson.optJSONObject("stats");
         if (pulse != null) {
-            content.addView(new HomeCommandStrip(a, pulse, overviewJson, stats, true, kind -> {
-                a.select(ShellActivity.SIMPLE_TAB_REVIEW);
+            card.addView(new HomeCommandStrip(a, pulse, overviewJson, stats, true, kind -> {
+                if ("session".equals(kind) || "reply".equals(kind) || "replies".equals(kind)) {
+                    a.select(ShellActivity.SIMPLE_TAB_SESSIONS);
+                } else {
+                    a.select(ShellActivity.SIMPLE_TAB_FEED);
+                }
             }));
-            content.addView(new HomeMonitorDeck(a, pulse));
+            card.addView(new HomeMonitorDeck(a, pulse));
         } else if (overviewJson != null || stats != null) {
-            content.addView(HomePulse.panel(a, overviewJson, stats));
+            card.addView(HomePulse.panel(a, overviewJson, stats));
+        } else if (!loaded) {
+            card.addView(ShimmerSkeletonView.listRows(a, 2), Ui.lp(Ui.MATCH, Ui.WRAP));
         } else {
-            LinearLayout empty = Ui.card(a);
-            empty.addView(Ui.small(a, a.getString(R.string.pulse_agents_empty)));
-            content.addView(empty);
+            TextView empty = Ui.label(a, a.getString(R.string.pulse_agents_empty), 13f,
+                    ZhihuReviewCardView.zhihuMuted(a), false);
+            empty.setGravity(Gravity.CENTER);
+            empty.setPadding(0, Ui.dp(a, 14), 0, Ui.dp(a, 10));
+            card.addView(empty, Ui.lp(Ui.MATCH, Ui.WRAP));
         }
-
-        LinearLayout footer = Ui.row(a);
-        footer.setPadding(0, Ui.dp(a, 6), 0, 0);
-        Button fullBtn = Ui.button(a, a.getString(R.string.simple_me_open_full_home), true, false);
-        fullBtn.setOnClickListener(v -> UiModeStore.applyModeChange(a, false));
-        footer.addView(fullBtn, Ui.lp(Ui.MATCH, Ui.WRAP));
-        content.addView(footer);
     }
 
-    // -------------------------------------------------------- Metric helpers
+    // --------------------------------------------------- 4. 「常用设置」 Card
 
-    private int computePendingCount() {
-        List<SimpleFeedModel.FeedItem> items = SimpleFeedModel.parseBoard(boardJson);
-        if (!items.isEmpty()) {
-            int n = 0;
-            for (SimpleFeedModel.FeedItem it : items) {
-                if (it.isReviewable()) n++;
-            }
-            return n;
-        }
-        JSONArray needs = bootJson == null ? null : bootJson.optJSONArray("needs_you");
-        return needs == null ? 0 : needs.length();
+    private View buildCommonSettingsCard() {
+        LinearLayout card = surfaceCard();
+        card.setPadding(Ui.dp(a, 14), Ui.dp(a, 12), Ui.dp(a, 14), Ui.dp(a, 6));
+
+        card.addView(Ui.label(a, a.getString(R.string.simple_me_settings_heading), 15f,
+                ZhihuReviewCardView.zhihuTitle(a), true),
+                Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 0, 0, 4));
+
+        // Row 1: 使用模式 (inline 默认 / 高级 / Web 3-way segmented pills)
+        addInlineSegmentedRow(card, false,
+                a.getString(R.string.ui_mode_label),
+                new String[]{
+                        a.getString(R.string.ui_mode_default),
+                        a.getString(R.string.ui_mode_advanced),
+                        a.getString(R.string.ui_mode_web)
+                },
+                UiModeStore.EXPERIENCE_DEFAULT,
+                idx -> {
+                    if (idx != UiModeStore.EXPERIENCE_DEFAULT) {
+                        UiModeStore.applyExperienceModeChange(a, idx);
+                    }
+                });
+
+        // Row 2: 动态页布局 (inline 阅读流 / 瀑布流 toggle pills)
+        boolean isWaterfall = UiModeStore.LAYOUT_WATERFALL.equals(
+                UiModeStore.getFeedLayout(a, a.session));
+        addInlineToggleRow(card, true,
+                a.getString(R.string.ui_mode_feed_layout),
+                a.getString(R.string.simple_me_layout_zhihu_short),
+                a.getString(R.string.simple_me_layout_waterfall_short),
+                !isWaterfall,
+                () -> {
+                    if (isWaterfall) {
+                        UiModeStore.setFeedLayout(a, a.session, UiModeStore.LAYOUT_ZHIHU);
+                        a.notifySimpleScopeOrLayoutChanged();
+                    }
+                },
+                () -> {
+                    if (!isWaterfall) {
+                        UiModeStore.setFeedLayout(a, a.session, UiModeStore.LAYOUT_WATERFALL);
+                        a.notifySimpleScopeOrLayoutChanged();
+                    }
+                });
+
+        // Row 3: 外观与主题 (device-local Light/Dark/System picker — never jumps to WorkspaceSettingsActivity)
+        addNavRow(card,
+                a.getString(R.string.simple_me_appearance),
+                currentThemeLabel(),
+                v -> AppSettingsActivity.showLocalThemePicker(a));
+
+        // Row 4: 全部工作台设置 (ONLY row in Simple Mode that opens WorkspaceSettingsActivity)
+        addNavRow(card,
+                a.getString(R.string.simple_me_all_settings),
+                "",
+                v -> a.startActivity(WorkspaceSettingsActivity.intent(a, "#/settings")));
+
+        // Row 5: 消息通知
+        boolean notifyOn = Accounts.notificationsEnabled(a) && Notifications.permitted(a);
+        addNavRow(card,
+                a.getString(R.string.notify_settings),
+                a.getString(notifyOn ? R.string.notify_state_on : R.string.notify_state_off),
+                v -> a.startActivity(NotifySettingsActivity.intent(a)));
+
+        // Row 6: 检查更新
+        addNavRow(card,
+                a.getString(R.string.update_title),
+                a.getString(R.string.version_short, BuildConfig.VERSION_NAME),
+                v -> a.startActivity(new Intent(a, com.masteryip.arkstudio.update.UpdateActivity.class)));
+
+        return card;
     }
 
-    private int computeRunningAgents() {
-        int total = 0;
-        if (boardJson != null) {
-            JSONArray projects = boardJson.optJSONArray("projects");
-            for (int i = 0; projects != null && i < projects.length(); i++) {
-                JSONObject p = projects.optJSONObject(i);
-                HomePulseModel pulse = p == null ? null : HomePulseModel.parse(p.optJSONObject("pulse"));
-                if (pulse != null) total += pulse.agents.running;
-            }
-            if (total > 0) return total;
-        }
-        HomePulseModel local = HomePulseModel.fromOverview(overviewJson);
-        return local == null ? 0 : local.agents.running;
+    private String currentThemeLabel() {
+        int mode = ThemeGuard.savedNightMode(a);
+        if (mode == AppCompatDelegate.MODE_NIGHT_NO) return a.getString(R.string.prefs_light);
+        if (mode == AppCompatDelegate.MODE_NIGHT_YES) return a.getString(R.string.prefs_dark);
+        return a.getString(R.string.prefs_system);
     }
 
-    private int computeProjectCount() {
-        if (boardJson != null) {
-            JSONArray projects = boardJson.optJSONArray("projects");
-            if (projects != null && projects.length() > 0) return projects.length();
-        }
-        return a.session.projectId.isEmpty() ? 0 : 1;
-    }
-
-    private void addRow(LinearLayout card, String label, String value, View.OnClickListener open) {
-        if (card.getChildCount() > 0) card.addView(Ui.divider(a));
+    private void addInlineSegmentedRow(
+            LinearLayout card,
+            boolean withDivider,
+            String label,
+            String[] options,
+            int activeIndex,
+            java.util.function.IntConsumer onSelect) {
+        if (withDivider) card.addView(Ui.divider(a));
         LinearLayout row = Ui.row(a);
-        row.setPadding(Ui.dp(a, 2), Ui.dp(a, 11), Ui.dp(a, 2), Ui.dp(a, 11));
-        row.addView(Ui.body(a, label), Ui.lp(0, Ui.WRAP, 1));
-        if (value != null && !value.isEmpty()) row.addView(Ui.oneLine(Ui.small(a, value)));
-        row.addView(Ui.label(a, "  ›", 20, Ui.faint(a), false));
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(Ui.dp(a, 2), Ui.dp(a, 10), Ui.dp(a, 2), Ui.dp(a, 10));
+        row.addView(Ui.label(a, label, 14.5f, ZhihuReviewCardView.zhihuTitle(a), false),
+                Ui.lp(0, Ui.WRAP, 1f));
+        LinearLayout box = Ui.row(a);
+        box.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuPillBg(a), 0, a, 999));
+        int pad = Ui.dp(a, 2.5f);
+        box.setPadding(pad, pad, pad, pad);
+        for (int i = 0; i < options.length; i++) {
+            final int idx = i;
+            box.addView(inlineTogglePill(options[i], i == activeIndex, () -> onSelect.accept(idx)));
+        }
+        row.addView(box, Ui.margins(a, Ui.WRAP, Ui.WRAP, 8, 0, 0, 0));
+        card.addView(row, Ui.lp(Ui.MATCH, Ui.WRAP));
+    }
+
+    private void addInlineToggleRow(
+            LinearLayout card,
+            boolean withDivider,
+            String label,
+            String leftOption,
+            String rightOption,
+            boolean leftActive,
+            Runnable onLeft,
+            Runnable onRight) {
+        if (withDivider) card.addView(Ui.divider(a));
+        LinearLayout row = Ui.row(a);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(Ui.dp(a, 2), Ui.dp(a, 10), Ui.dp(a, 2), Ui.dp(a, 10));
+        row.addView(Ui.label(a, label, 14.5f, ZhihuReviewCardView.zhihuTitle(a), false),
+                Ui.lp(0, Ui.WRAP, 1f));
+        row.addView(inlineToggleGroup(leftOption, rightOption, leftActive, onLeft, onRight),
+                Ui.margins(a, Ui.WRAP, Ui.WRAP, 8, 0, 0, 0));
+        card.addView(row, Ui.lp(Ui.MATCH, Ui.WRAP));
+    }
+
+    private View inlineToggleGroup(
+            String leftLabel,
+            String rightLabel,
+            boolean leftActive,
+            Runnable onLeft,
+            Runnable onRight) {
+        LinearLayout box = Ui.row(a);
+        box.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuPillBg(a), 0, a, 999));
+        int pad = Ui.dp(a, 2.5f);
+        box.setPadding(pad, pad, pad, pad);
+        box.addView(inlineTogglePill(leftLabel, leftActive, onLeft));
+        box.addView(inlineTogglePill(rightLabel, !leftActive, onRight));
+        return box;
+    }
+
+    private View inlineTogglePill(String text, boolean active, Runnable onTap) {
+        TextView btn = Ui.oneLine(Ui.label(a, text, 12f,
+                active ? Color.WHITE : ZhihuReviewCardView.zhihuMuted(a), active));
+        btn.setGravity(Gravity.CENTER);
+        btn.setPadding(Ui.dp(a, 10), Ui.dp(a, 4.5f), Ui.dp(a, 10), Ui.dp(a, 4.5f));
+        btn.setBackground(active
+                ? Ui.rounded(ZhihuReviewCardView.zhihuBlue(a), 0, a, 999)
+                : null);
+        Ui.clickable(btn, v -> onTap.run());
+        return btn;
+    }
+
+    private void addNavRow(LinearLayout card, String label, String value, View.OnClickListener open) {
+        card.addView(Ui.divider(a));
+        LinearLayout row = Ui.row(a);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(Ui.dp(a, 2), Ui.dp(a, 12), Ui.dp(a, 2), Ui.dp(a, 12));
+        row.addView(Ui.label(a, label, 14.5f, ZhihuReviewCardView.zhihuTitle(a), false),
+                Ui.lp(0, Ui.WRAP, 1f));
+        if (value != null && !value.isEmpty()) {
+            row.addView(Ui.oneLine(Ui.label(a, value, 13f,
+                    ZhihuReviewCardView.zhihuMuted(a), false)),
+                    Ui.margins(a, Ui.WRAP, Ui.WRAP, 8, 0, 2, 0));
+        }
+        row.addView(Ui.label(a, "  ›", 19f, Ui.faint(a), false));
         Ui.clickable(row, open);
-        card.addView(row);
+        card.addView(row, Ui.lp(Ui.MATCH, Ui.WRAP));
+    }
+
+    // --------------------------------------------------- 4. Compact Footer
+
+    private View buildAccountFooter() {
+        LinearLayout footer = Ui.column(a);
+
+        LinearLayout btnRow = Ui.row(a);
+        Button switchServer = Ui.button(a, a.getString(R.string.switch_server), false, false);
+        switchServer.setOnClickListener(v -> a.startActivity(
+                new Intent(a, MainActivity.class).setAction(MainActivity.ACTION_SETUP)));
+        btnRow.addView(switchServer, Ui.margins(a, 0, Ui.WRAP, 0, 0, 8, 0));
+        ((LinearLayout.LayoutParams) switchServer.getLayoutParams()).weight = 1f;
+
+        Button signOut = Ui.button(a, a.getString(R.string.sign_out), false, true);
+        signOut.setOnClickListener(v -> confirmSignOut());
+        btnRow.addView(signOut, Ui.lp(0, Ui.WRAP, 1f));
+        footer.addView(btnRow, Ui.lp(Ui.MATCH, Ui.WRAP));
+
+        TextView version = Ui.label(a, a.getString(R.string.version_line,
+                BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE),
+                11.5f, ZhihuReviewCardView.zhihuMuted(a), false);
+        version.setGravity(Gravity.CENTER);
+        version.setPadding(0, Ui.dp(a, 12), 0, Ui.dp(a, 4));
+        footer.addView(version, Ui.lp(Ui.MATCH, Ui.WRAP));
+        return footer;
+    }
+
+    // ------------------------------------------------------- UI & Data Helpers
+
+    private LinearLayout surfaceCard() {
+        LinearLayout card = Ui.column(a);
+        card.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuSurface(a), Ui.border(a), a, 12));
+        return card;
     }
 
     private void confirmSignOut() {

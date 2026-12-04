@@ -456,12 +456,16 @@ public class GraphActivity extends BaseActivity implements GraphCanvas.Listener 
                 return;
             case "edge":
                 GraphModel.Node destination = graph.nodes.get(event.optString("other"));
-                if (node != null && destination != null)
-                    new ArkDialogs.Platform(this).setTitle(Labels.of(this, event.optString("relation")))
-                            .setItems(new String[]{node.uid + " · " + node.title,
-                                    destination.uid + " · " + destination.title},
-                                    (d, i) -> open(i == 0 ? node : destination))
-                            .setNegativeButton(android.R.string.cancel, null).show();
+                if (node != null && destination != null) {
+                    ActionSheet.pick(
+                            this,
+                            Labels.of(this, event.optString("relation")),
+                            new String[] {
+                                node.uid + " · " + node.title,
+                                destination.uid + " · " + destination.title
+                            },
+                            i -> open(i == 0 ? node : destination));
+                }
                 return;
             case "error": toast(event.optString("message")); return;
         }
@@ -757,15 +761,12 @@ public class GraphActivity extends BaseActivity implements GraphCanvas.Listener 
     }
 
     private void chooseMode() {
-        new ArkDialogs.Platform(this)
-                .setSingleChoiceItems(
-                        R.array.graph_modes,
-                        mode.ordinal(),
-                        (d, i) -> {
-                            d.dismiss();
-                            switchLayout(GraphModel.Mode.values()[i]);
-                        })
-                .show();
+        ActionSheet.choose(
+                this,
+                null,
+                getResources().getStringArray(R.array.graph_modes),
+                mode.ordinal(),
+                i -> switchLayout(GraphModel.Mode.values()[i]));
     }
 
     private void summary() {
@@ -817,17 +818,15 @@ public class GraphActivity extends BaseActivity implements GraphCanvas.Listener 
             toast(getString(R.string.graph_choose));
             return;
         }
-        new ArkDialogs.Platform(this)
-                .setTitle(R.string.graph_direction)
-                .setSingleChoiceItems(
-                        R.array.graph_directions,
-                        direction.ordinal(),
-                        (d, i) -> {
-                            direction = GraphModel.Direction.values()[i];
-                            d.dismiss();
-                            render(true);
-                        })
-                .show();
+        ActionSheet.choose(
+                this,
+                R.string.graph_direction,
+                getResources().getStringArray(R.array.graph_directions),
+                direction.ordinal(),
+                i -> {
+                    direction = GraphModel.Direction.values()[i];
+                    render(true);
+                });
     }
 
     private List<String> options(Set<String> set) {
@@ -995,11 +994,11 @@ public class GraphActivity extends BaseActivity implements GraphCanvas.Listener 
                                 + other.title);
             }
         }
-        new ArkDialogs.Platform(this)
-                .setTitle(getString(R.string.graph_neighbors) + " · " + n.uid)
-                .setItems(labels.toArray(new String[0]), (d, i) -> open(others.get(i)))
-                .setNegativeButton(R.string.cancel, null)
-                .show();
+        ActionSheet.pick(
+                this,
+                getString(R.string.graph_neighbors) + " · " + n.uid,
+                labels.toArray(new String[0]),
+                i -> open(others.get(i)));
     }
 
     private void link(String source, String target) {
@@ -1018,24 +1017,20 @@ public class GraphActivity extends BaseActivity implements GraphCanvas.Listener 
                             names.add(Labels.of(this, key));
                         }
                     }
-                    new ArkDialogs.Platform(this)
-                            .setTitle(getString(R.string.node_relation, source, target))
-                            .setItems(
-                                    names.toArray(new String[0]),
-                                    (d, i) ->
-                                            call(
-                                                    () ->
-                                                            api.post(
-                                                                    "/api/links",
-                                                                    new JSONObject()
-                                                                            .put("source", source)
-                                                                            .put("target", target)
-                                                                            .put(
-                                                                                    "relation",
-                                                                                    keys.get(i))),
-                                                    done -> reload()))
-                            .setNegativeButton(R.string.cancel, null)
-                            .show();
+                    ActionSheet.pick(
+                            this,
+                            getString(R.string.node_relation, source, target),
+                            names.toArray(new String[0]),
+                            i ->
+                                    call(
+                                            () ->
+                                                    api.post(
+                                                            "/api/links",
+                                                            new JSONObject()
+                                                                    .put("source", source)
+                                                                    .put("target", target)
+                                                                    .put("relation", keys.get(i))),
+                                            done -> reload()));
                 });
     }
 

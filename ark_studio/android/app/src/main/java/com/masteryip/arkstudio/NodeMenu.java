@@ -336,27 +336,23 @@ public final class NodeMenu {
                                     .withLabel(a.getString(R.string.graph_export_bundle))
                                     .withAction(
                                             () ->
-                                                    new ArkDialogs.Platform(a)
-                                                            .setTitle(R.string.graph_export_bundle)
-                                                            .setItems(
-                                                                    new String[] {
-                                                                        a.getString(
-                                                                                R.string
-                                                                                        .ni_bundle_node),
-                                                                        a.getString(
-                                                                                R.string
-                                                                                        .ni_bundle_neighbors)
-                                                                    },
-                                                                    (d, depth) ->
-                                                                            GraphNodeActions.export(
-                                                                                    a,
-                                                                                    Collections
-                                                                                            .singletonList(
-                                                                                                    uid),
-                                                                                    depth))
-                                                            .setNegativeButton(
-                                                                    R.string.cancel, null)
-                                                            .show()));
+                                                    ActionSheet.pick(
+                                                            a,
+                                                            R.string.graph_export_bundle,
+                                                            new String[] {
+                                                                a.getString(
+                                                                        R.string.ni_bundle_node),
+                                                                a.getString(
+                                                                        R.string
+                                                                                .ni_bundle_neighbors)
+                                                            },
+                                                            depth ->
+                                                                    GraphNodeActions.export(
+                                                                            a,
+                                                                            Collections
+                                                                                    .singletonList(
+                                                                                            uid),
+                                                                            depth))));
                     break;
                 case ID_COPY_UID:
                     hydrated.add(
@@ -704,13 +700,11 @@ public final class NodeMenu {
             a.startActivity(ResearchActivity.topic(a, refs.get(0)));
             return;
         }
-        new ArkDialogs.Platform(a)
-                .setTitle(R.string.ni_topics)
-                .setItems(
-                        labels.toArray(new String[0]),
-                        (d, which) -> a.startActivity(ResearchActivity.topic(a, refs.get(which))))
-                .setNegativeButton(R.string.cancel, null)
-                .show();
+        ActionSheet.pick(
+                a,
+                R.string.ni_topics,
+                labels.toArray(new String[0]),
+                which -> a.startActivity(ResearchActivity.topic(a, refs.get(which))));
     }
 
     private static void chooseStatus(
@@ -727,31 +721,28 @@ public final class NodeMenu {
                         + (projectId == null || projectId.isEmpty()
                                 ? ""
                                 : "?project=" + ArkClient.enc(projectId));
-        new ArkDialogs.Platform(a)
-                .setTitle(R.string.change_status)
-                .setSingleChoiceItems(
-                        labels,
-                        checked,
-                        (d, which) -> {
-                            d.dismiss();
-                            String next = Board.STATUSES.get(which);
-                            if (!next.equals(current)) {
-                                a.call(
-                                        () ->
-                                                a.api.patch(
-                                                        path,
-                                                        new JSONObject().put("status", next)),
-                                        result -> {
-                                            a.toast(
-                                                    a.getString(
-                                                            R.string.status_changed,
-                                                            TasksPage.statusLabel(a, next)));
-                                            if (onDone != null) onDone.run();
-                                        });
-                            }
-                        })
-                .setNegativeButton(R.string.cancel, null)
-                .show();
+        ActionSheet.choose(
+                a,
+                R.string.change_status,
+                labels,
+                checked,
+                which -> {
+                    String next = Board.STATUSES.get(which);
+                    if (!next.equals(current)) {
+                        a.call(
+                                () ->
+                                        a.api.patch(
+                                                path,
+                                                new JSONObject().put("status", next)),
+                                result -> {
+                                    a.toast(
+                                            a.getString(
+                                                    R.string.status_changed,
+                                                    TasksPage.statusLabel(a, next)));
+                                    if (onDone != null) onDone.run();
+                                });
+                    }
+                });
     }
 
     private static void assign(BaseActivity a, String uid) {
@@ -779,30 +770,27 @@ public final class NodeMenu {
                                         ? name
                                         : display + " (" + name + ")");
                     }
-                    new ArkDialogs.Platform(a)
-                            .setTitle(R.string.oe_assignee)
-                            .setSingleChoiceItems(
-                                    labels.toArray(new String[0]),
-                                    names.indexOf(current),
-                                    (d, index) -> {
-                                        d.dismiss();
-                                        String next = names.get(index);
-                                        if (!current.equals(next))
-                                            a.call(
-                                                    () ->
-                                                            a.api.patch(
-                                                                    path,
-                                                                    new JSONObject()
-                                                                            .put(
-                                                                                    "assignee",
-                                                                                    next.isEmpty()
-                                                                                            ? JSONObject
-                                                                                                    .NULL
-                                                                                            : next)),
-                                                    result -> a.reload());
-                                    })
-                            .setNegativeButton(R.string.cancel, null)
-                            .show();
+                    ActionSheet.choose(
+                            a,
+                            R.string.oe_assignee,
+                            labels.toArray(new String[0]),
+                            names.indexOf(current),
+                            index -> {
+                                String next = names.get(index);
+                                if (!current.equals(next))
+                                    a.call(
+                                            () ->
+                                                    a.api.patch(
+                                                            path,
+                                                            new JSONObject()
+                                                                    .put(
+                                                                            "assignee",
+                                                                            next.isEmpty()
+                                                                                    ? JSONObject
+                                                                                            .NULL
+                                                                                    : next)),
+                                            result -> a.reload());
+                            });
                 });
     }
 }

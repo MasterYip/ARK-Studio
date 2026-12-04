@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Simple Mode Me tab: History & Bookmarks shortcut bar -->
+    <string name="simple_me_history_title">History</string>
+    <string name="simple_me_history_sub">Reviews &amp; decisions</string>
+    <string name="simple_me_bookmarks_title">Bookmarks</string>
+    <string name="simple_me_bookmarks_sub">Marked nodes</string>
+
+    <!-- Review History screen -->
+    <string name="simple_history_filter_all">All</string>
+    <string name="simple_history_filter_review">Reviews</string>
+    <string name="simple_history_filter_decision">Decisions</string>
+    <string name="simple_history_filter_assigned">Assigned</string>
+    <string name="simple_history_filter_reply">Replies</string>
+
+    <string name="simple_history_kind_review">Review</string>
+    <string name="simple_history_kind_decision">Decision</string>
+    <string name="simple_history_kind_assigned">Assigned to me</string>
+    <string name="simple_history_kind_reply">Reply</string>
+    <string name="simple_history_kind_mention">\@Me</string>
+
+    <string name="simple_history_outcome_accepted">Accepted</string>
+    <string name="simple_history_outcome_sent_back">Sent back</string>
+    <string name="simple_history_outcome_decided">Decided</string>
+    <string name="simple_history_outcome_dismissed">Dismissed</string>
+    <string name="simple_history_outcome_answered">Replied</string>
+    <string name="simple_history_outcome_resolved">Resolved</string>
+    <string name="simple_history_outcome_done">Done</string>
+    <string name="simple_history_outcome_read">Read</string>
+    <string name="simple_history_outcome_cleared">Cleared</string>
+
+    <string name="simple_history_empty">No review or decision history yet</string>
+    <string name="simple_history_empty_filter">No records in this category</string>
+
+    <!-- Bookmarks screen -->
+    <string name="simple_bookmarks_filter_all">All</string>
+    <string name="simple_bookmarks_empty">No bookmarked nodes yet</string>
+    <string name="simple_bookmarks_empty_hint">Star or add markers to any node to find it quickly here.</string>
+    <string name="simple_bookmarks_empty_filter">No nodes in this marker group</string>
+</resources>

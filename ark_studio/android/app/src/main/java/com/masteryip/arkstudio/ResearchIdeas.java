@@ -20,13 +20,11 @@ final class ResearchIdeas {
         String[] labels = a.getResources().getStringArray(R.array.idea_order_labels);
         int selected = Math.max(0, Arrays.asList(orders).indexOf(a.ideaSort));
         Button sort = Ui.button(a, a.getString(R.string.ri_sort, labels[selected]), false, false);
-        sort.setOnClickListener(v -> new ArkDialogs.Platform(a)
-                .setSingleChoiceItems(labels, selected, (dialog, index) -> {
-                    dialog.dismiss();
-                    a.ideaSort = orders[index];
-                    a.offset = 0;
-                    a.reload();
-                }).show());
+        sort.setOnClickListener(v -> ActionSheet.choose(a, null, labels, selected, index -> {
+            a.ideaSort = orders[index];
+            a.offset = 0;
+            a.reload();
+        }));
         a.content.addView(sort, Ui.lp(Ui.WRAP, Ui.WRAP));
     }
 

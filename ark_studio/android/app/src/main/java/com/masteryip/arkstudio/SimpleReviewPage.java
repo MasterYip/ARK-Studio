@@ -9,6 +9,7 @@ import android.widget.TextView;
 import com.masteryip.arkstudio.api.ApiException;
 import com.masteryip.arkstudio.api.ArkClient;
 import com.masteryip.arkstudio.model.SimpleFeedModel;
+import com.masteryip.arkstudio.ui.HorizontalStripScrollView;
 import com.masteryip.arkstudio.ui.Ui;
 
 import org.json.JSONObject;
@@ -66,44 +67,45 @@ final class SimpleReviewPage extends ShellActivity.Page {
         seenMutationVersion = -1L;
     }
 
-    private static final class ReviewLoad {
-        JSONObject board;
-        JSONObject boot;
-    }
-
     @Override
     void load(boolean user) {
         final ArkClient api = a.api;
-        final String curProjId = a.session.projectId;
-        final String curProjName = a.session.projectName;
-        fetch(() -> {
-            ReviewLoad out = new ReviewLoad();
-            try {
-                out.board = api.get(user ? "/api/me/board?fresh=1" : "/api/me/board");
-            } catch (ApiException e) {
-                if (e.isSignedOut()) throw e;
+        final com.masteryip.arkstudio.data.AccountSession snapSession = a.session;
+        final String curProjId = snapSession.projectId;
+        final String curProjName = snapSession.projectName;
+
+        if (!user) {
+            SimpleFeedCache.Snapshot warm = SimpleFeedCache.peek(snapSession);
+            if (warm != null && !loaded) {
+                applySnapshot(warm, curProjId, curProjName);
+                if (SimpleFeedCache.isFresh(snapSession)) {
+                    rendered();
+                    return;
+                }
             }
-            try {
-                out.boot = api.get("/api/bootstrap");
-            } catch (ApiException e) {
-                if (out.board == null) throw e;
-            }
-            return out;
-        }, data -> {
-            seenMutationVersion = SimpleFeedDetailActivity.mutationVersion;
-            List<SimpleFeedModel.FeedItem> all =
-                    SimpleFeedPage.mergeBoardAndBootstrap(data.board, data.boot, curProjId, curProjName);
-            reviewItems = SimpleFeedModel.filterReviewQueue(all, null);
-            paint();
-            rendered();
-        }, this::failed);
+        }
+
+        fetch(() -> SimpleFeedCache.fetchParallel(api, snapSession, user, false, false),
+                data -> {
+                    applySnapshot(data, curProjId, curProjName);
+                    rendered();
+                }, this::failed);
+    }
+
+    private void applySnapshot(SimpleFeedCache.Snapshot data, String curProjId, String curProjName) {
+        seenMutationVersion = SimpleFeedDetailActivity.mutationVersion;
+        List<SimpleFeedModel.FeedItem> all =
+                SimpleFeedPage.mergeBoardAndBootstrap(data.board, data.boot, curProjId, curProjName);
+        reviewItems = SimpleFeedModel.filterReviewQueue(all, null);
+        paint();
     }
 
     private void paint() {
         content.removeAllViews();
         scroll.setBackgroundColor(ZhihuReviewCardView.zhihuCanvas(a));
+        scroll.setClipToPadding(false);
         content.setBackgroundColor(ZhihuReviewCardView.zhihuCanvas(a));
-        content.setPadding(0, 0, 0, Ui.dp(a, 24));
+        content.setPadding(0, 0, 0, Ui.dp(a, 36));
 
         Set<String> scope = currentProjectOnly && !a.session.projectId.isEmpty()
                 ? Collections.singleton(a.session.projectId) : null;
@@ -142,8 +144,7 @@ final class SimpleReviewPage extends ShellActivity.Page {
         head.addView(scopeToggle);
         headerBox.addView(head, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 0, 0, 8));
 
-        HorizontalScrollView scroller = new HorizontalScrollView(a);
-        scroller.setHorizontalScrollBarEnabled(false);
+        HorizontalStripScrollView scroller = new HorizontalStripScrollView(a);
         LinearLayout pills = Ui.row(a);
         for (int i = 0; i < REVIEW_PILLS.length; i++) {
             final String key = REVIEW_PILLS[i];

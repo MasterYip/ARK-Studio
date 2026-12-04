@@ -9,8 +9,11 @@ import android.graphics.Matrix;
 import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
+import android.media.MediaPlayer;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.SystemClock;
+import android.util.Log;
 import android.view.GestureDetector;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -31,12 +34,26 @@ import androidx.core.view.WindowInsetsControllerCompat;
 
 import com.masteryip.arkstudio.api.ArkClient;
 import com.masteryip.arkstudio.data.PairingLink;
+import com.masteryip.arkstudio.ui.Images;
 import com.masteryip.arkstudio.ui.Ui;
 
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Immersive full-screen media viewer: pinch/double-tap zoom image lightbox and sleek full-screen
@@ -55,6 +72,11 @@ public class MediaActivity extends BaseActivity {
     /** Review anchors (media:12@0:08-0:12): start the video here, pause at the end (ms, 0 = none). */
     static final String EXTRA_START_MS = "start_ms";
     static final String EXTRA_END_MS = "end_ms";
+    private static final String VIDEO_CACHE_DIR = "video_cache";
+    private static final long VIDEO_CACHE_MAX_BYTES = 64L * 1024 * 1024;
+    private static final long VIDEO_CACHE_MAX_FILE_BYTES = 24L * 1024 * 1024;
+    private static final Set<String> IN_FLIGHT_VIDEO_CACHE = Collections.synchronizedSet(new HashSet<>());
+    private static final Pattern MEDIA_RAW_URL = Pattern.compile("^(.*?/api/media/\\d+)/raw(?:[?#].*)?$");
 
     private FrameLayout viewerRoot;
     private FrameLayout mediaStage;
@@ -62,7 +84,7 @@ public class MediaActivity extends BaseActivity {
     private LinearLayout videoControls;
     private TextView overlayTitleView;
     private TextView galleryCounterView;
-    private TextView prevBtn, nextBtn;
+    private LinearLayout galleryDotsBar;
     private ImageView fullscreenBtn, playPauseBtn, videoFullscreenBtn;
     private SeekBar seekBar;
     private TextView timeNow, timeTotal;
@@ -80,6 +102,9 @@ public class MediaActivity extends BaseActivity {
     private int position;
     private int endMs;
     private final Runnable hideChrome = () -> setChromeVisible(false);
+    private final Runnable preloadAdjacent = this::preloadAdjacentGalleryItems;
+    private Runnable pendingPosterHide;
+    private Runnable pendingVideoCache;
     private final Runnable progressTick = new Runnable() {
         @Override
         public void run() {
@@ -211,7 +236,7 @@ public class MediaActivity extends BaseActivity {
         viewerRoot.addView(mediaStage, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
 
         buildTopOverlay(mediaCaption.isEmpty() ? getString(R.string.media) : mediaCaption, mediaUrl);
-        buildGalleryNavButtons();
+        buildGalleryDots();
         bindCurrentMedia();
         applyFullscreenState();
     }
@@ -220,33 +245,27 @@ public class MediaActivity extends BaseActivity {
         return galleryUrls != null && galleryUrls.size() > 1;
     }
 
-    private void buildGalleryNavButtons() {
-        if (!hasGallery()) return;
-        prevBtn = galleryArrowButton("‹", v -> stepGallery(-1));
-        FrameLayout.LayoutParams prevLp = new FrameLayout.LayoutParams(
-                Ui.dp(this, 42), Ui.dp(this, 42), Gravity.START | Gravity.CENTER_VERTICAL);
-        prevLp.setMargins(Ui.dp(this, 10), 0, 0, 0);
-        viewerRoot.addView(prevBtn, prevLp);
-
-        nextBtn = galleryArrowButton("›", v -> stepGallery(1));
-        FrameLayout.LayoutParams nextLp = new FrameLayout.LayoutParams(
-                Ui.dp(this, 42), Ui.dp(this, 42), Gravity.END | Gravity.CENTER_VERTICAL);
-        nextLp.setMargins(0, 0, Ui.dp(this, 10), 0);
-        viewerRoot.addView(nextBtn, nextLp);
+    private void buildGalleryDots() {
+        if (!hasGallery() || galleryUrls.size() > 10) return;
+        galleryDotsBar = Ui.row(this);
+        galleryDotsBar.setGravity(Gravity.CENTER);
+        galleryDotsBar.setPadding(Ui.dp(this, 10), Ui.dp(this, 6), Ui.dp(this, 10), Ui.dp(this, 6));
+        galleryDotsBar.setBackground(Ui.rounded(0x66090D14, 0, this, 999));
+        for (int i = 0; i < galleryUrls.size(); i++) {
+            View dot = new View(this);
+            galleryDotsBar.addView(dot, Ui.margins(this, Ui.dp(this, 6), Ui.dp(this, 6), 3, 0, 3, 0));
+        }
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                Ui.WRAP, Ui.WRAP, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        lp.setMargins(0, 0, 0, Ui.dp(this, 22));
+        viewerRoot.addView(galleryDotsBar, lp);
     }
 
-    private TextView galleryArrowButton(String glyph, View.OnClickListener click) {
-        TextView btn = Ui.label(this, glyph, 24f, Color.WHITE, true);
-        btn.setGravity(Gravity.CENTER);
-        btn.setBackground(Ui.rounded(0x99090D14, 0x55FFFFFF, this, 999));
-        Ui.clickable(btn, click);
-        return btn;
-    }
-
-    private void stepGallery(int delta) {
+    private void stepGalleryAnimated(int delta) {
         if (!hasGallery()) return;
         int next = galleryIndex + delta;
         if (next < 0 || next >= galleryUrls.size()) return;
+        final int width = Math.max(1, mediaStage.getWidth());
         galleryIndex = next;
         mediaUrl = galleryUrls.get(galleryIndex);
         mediaCaption = (galleryCaptions != null && galleryIndex < galleryCaptions.size())
@@ -258,15 +277,30 @@ public class MediaActivity extends BaseActivity {
         position = 0;
         endMs = 0;
         bindCurrentMedia();
+        mediaStage.setTranslationX(delta > 0 ? width * 0.28f : -width * 0.28f);
+        mediaStage.setAlpha(0.75f);
+        mediaStage.animate()
+                .translationX(0f)
+                .alpha(1f)
+                .setDuration(190)
+                .setInterpolator(new android.view.animation.DecelerateInterpolator())
+                .start();
     }
 
     private void bindCurrentMedia() {
-        if (viewerRoot != null) viewerRoot.removeCallbacks(hideChrome);
+        if (viewerRoot != null) {
+            viewerRoot.removeCallbacks(hideChrome);
+            viewerRoot.removeCallbacks(preloadAdjacent);
+        }
         if (video != null) {
             video.removeCallbacks(progressTick);
+            if (pendingPosterHide != null) video.removeCallbacks(pendingPosterHide);
+            if (pendingVideoCache != null) video.removeCallbacks(pendingVideoCache);
             try { video.stopPlayback(); } catch (Exception ignored) {}
             video = null;
         }
+        pendingPosterHide = null;
+        pendingVideoCache = null;
         videoControls = null;
         playPauseBtn = null;
         videoFullscreenBtn = null;
@@ -274,6 +308,13 @@ public class MediaActivity extends BaseActivity {
         timeNow = null;
         timeTotal = null;
         loading = null;
+        for (int i = 0; i < mediaStage.getChildCount(); i++) {
+            View child = mediaStage.getChildAt(i);
+            if (child != null) child.animate().cancel();
+        }
+        mediaStage.animate().cancel();
+        mediaStage.setTranslationX(0f);
+        mediaStage.setAlpha(1f);
         mediaStage.removeAllViews();
 
         if (!isVideoMode) showImage(mediaUrl, mediaCaption);
@@ -285,16 +326,187 @@ public class MediaActivity extends BaseActivity {
         if (galleryCounterView != null && hasGallery()) {
             galleryCounterView.setText((galleryIndex + 1) + " / " + galleryUrls.size());
         }
-        syncGalleryButtons();
+        syncGalleryDots();
+        // Never compete with VideoView buffering by preloading 2560px adjacent images during video mode.
+        if (hasGallery() && !isVideoMode && viewerRoot != null) {
+            viewerRoot.postDelayed(preloadAdjacent, 150);
+        }
     }
 
-    private void syncGalleryButtons() {
-        if (!hasGallery()) return;
-        if (prevBtn != null) {
-            prevBtn.setVisibility(chromeVisible && galleryIndex > 0 ? View.VISIBLE : View.GONE);
+    private void preloadAdjacentGalleryItems() {
+        if (isVideoMode || isFinishing() || isDestroyed() || !hasGallery() || api == null || session == null) return;
+        int[] offsets = new int[]{1, -1};
+        for (int delta : offsets) {
+            int idx = galleryIndex + delta;
+            if (idx < 0 || idx >= galleryUrls.size()) continue;
+            String adjUrl = galleryUrls.get(idx);
+            if (adjUrl == null || adjUrl.isEmpty()) continue;
+            String adjCap = (galleryCaptions != null && idx < galleryCaptions.size())
+                    ? galleryCaptions.get(idx) : "";
+            String adjKind = (galleryKinds != null && idx < galleryKinds.size())
+                    ? galleryKinds.get(idx) : null;
+            boolean adjIsVideo = !("image".equals(adjKind) || (adjKind == null && !isVideo(null, adjUrl)));
+            if (!adjIsVideo) {
+                if (ProjectMessageImages.vector(adjCap)) continue;
+                Images.loadForProject(this, api, session, mediaProjectId, adjUrl, 2560, new ImageView(this));
+            } else {
+                String thumbUrl = deriveVideoThumbUrl(adjUrl);
+                if (thumbUrl != null) {
+                    if (thumbUrl.startsWith("/")) thumbUrl = api.url(thumbUrl);
+                    Images.loadForProject(this, api, session, mediaProjectId, thumbUrl, 1080, new ImageView(this));
+                }
+            }
         }
-        if (nextBtn != null) {
-            nextBtn.setVisibility(chromeVisible && galleryIndex < galleryUrls.size() - 1 ? View.VISIBLE : View.GONE);
+    }
+
+    private static String deriveVideoThumbUrl(String url) {
+        if (url == null || url.isEmpty()) return null;
+        Matcher m = MEDIA_RAW_URL.matcher(url);
+        if (m.matches()) {
+            return m.group(1) + "/thumb";
+        }
+        return null;
+    }
+
+    private static String videoCacheKey(String url, String projectId) {
+        String raw = (url == null ? "" : url) + "\n" + (projectId == null ? "" : projectId);
+        return sha256Hex(raw);
+    }
+
+    private static String sha256Hex(String input) {
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            byte[] digest = md.digest(input.getBytes(StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder(digest.length * 2);
+            for (byte b : digest) {
+                sb.append(Character.forDigit((b >> 4) & 0xF, 16));
+                sb.append(Character.forDigit(b & 0xF, 16));
+            }
+            return sb.toString();
+        } catch (Exception e) {
+            return Integer.toHexString(input.hashCode());
+        }
+    }
+
+    private static File videoCacheFile(Context ctx, String cacheKey) {
+        File dir = new File(ctx.getCacheDir(), VIDEO_CACHE_DIR);
+        return new File(dir, cacheKey + ".mp4");
+    }
+
+    private static void prefetchVideoToCache(Context appCtx, String url, Map<String, String> headers, String cacheKey) {
+        if (!IN_FLIGHT_VIDEO_CACHE.add(cacheKey)) return;
+        final Map<String, String> headerCopy = new HashMap<>(headers);
+        Thread worker = new Thread(() -> {
+            File dir = new File(appCtx.getCacheDir(), VIDEO_CACHE_DIR);
+            File finalFile = new File(dir, cacheKey + ".mp4");
+            File tmpFile = new File(dir, cacheKey + ".tmp");
+            HttpURLConnection conn = null;
+            boolean success = false;
+            try {
+                if (finalFile.isFile() && finalFile.length() > 0) {
+                    //noinspection ResultOfMethodCallIgnored
+                    finalFile.setLastModified(System.currentTimeMillis());
+                    return;
+                }
+                if (!dir.exists() && !dir.mkdirs() && !dir.isDirectory()) return;
+                conn = (HttpURLConnection) new URL(url).openConnection();
+                conn.setConnectTimeout(10000);
+                conn.setReadTimeout(30000);
+                conn.setInstanceFollowRedirects(false);
+                conn.setRequestProperty("User-Agent", ArkClient.USER_AGENT);
+                for (Map.Entry<String, String> entry : headerCopy.entrySet()) {
+                    if (!"android-allow-cross-domain-redirect".equals(entry.getKey())) {
+                        conn.setRequestProperty(entry.getKey(), entry.getValue());
+                    }
+                }
+                int status = conn.getResponseCode();
+                if (status < 200 || status >= 300) return;
+                long contentLength = conn.getContentLengthLong();
+                if (contentLength <= 0 || contentLength > VIDEO_CACHE_MAX_FILE_BYTES) return;
+                long total = 0;
+                try (InputStream in = conn.getInputStream();
+                     FileOutputStream out = new FileOutputStream(tmpFile)) {
+                    byte[] buf = new byte[32768];
+                    int n;
+                    while ((n = in.read(buf)) != -1) {
+                        total += n;
+                        if (total > VIDEO_CACHE_MAX_FILE_BYTES) return;
+                        out.write(buf, 0, n);
+                    }
+                }
+                if (total == contentLength && total > 0) {
+                    if (finalFile.exists() && finalFile.length() == 0) {
+                        //noinspection ResultOfMethodCallIgnored
+                        finalFile.delete();
+                    }
+                    if (tmpFile.renameTo(finalFile)) {
+                        //noinspection ResultOfMethodCallIgnored
+                        finalFile.setLastModified(System.currentTimeMillis());
+                        success = true;
+                        pruneVideoCache(dir);
+                    }
+                }
+            } catch (Exception ignored) {
+            } finally {
+                if (conn != null) conn.disconnect();
+                if (!success && tmpFile.exists()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    tmpFile.delete();
+                }
+                IN_FLIGHT_VIDEO_CACHE.remove(cacheKey);
+            }
+        }, "ark-video-cache");
+        worker.setDaemon(true);
+        worker.setPriority(Thread.MIN_PRIORITY);
+        worker.start();
+    }
+
+    private static synchronized void pruneVideoCache(File dir) {
+        if (dir == null || !dir.isDirectory()) return;
+        File[] files = dir.listFiles();
+        if (files == null || files.length == 0) return;
+        long total = 0;
+        List<File> cached = new ArrayList<>();
+        long now = System.currentTimeMillis();
+        for (File f : files) {
+            if (!f.isFile()) continue;
+            String name = f.getName();
+            if (name.endsWith(".tmp")) {
+                if (now - f.lastModified() > 10L * 60 * 1000) {
+                    //noinspection ResultOfMethodCallIgnored
+                    f.delete();
+                }
+                continue;
+            }
+            if (name.endsWith(".mp4")) {
+                total += f.length();
+                cached.add(f);
+            }
+        }
+        if (total <= VIDEO_CACHE_MAX_BYTES) return;
+        cached.sort((a, b) -> Long.compare(a.lastModified(), b.lastModified()));
+        for (File f : cached) {
+            if (total <= VIDEO_CACHE_MAX_BYTES) break;
+            long len = f.length();
+            if (f.delete()) {
+                total -= len;
+            }
+        }
+    }
+
+    private void syncGalleryDots() {
+        if (galleryDotsBar == null || !hasGallery()) return;
+        galleryDotsBar.setVisibility(chromeVisible && !isVideoMode ? View.VISIBLE : View.GONE);
+        for (int i = 0; i < galleryDotsBar.getChildCount(); i++) {
+            View dot = galleryDotsBar.getChildAt(i);
+            boolean active = i == galleryIndex;
+            dot.setBackground(Ui.rounded(active ? Color.WHITE : 0x66FFFFFF, 0, this, 999));
+            LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) dot.getLayoutParams();
+            int w = Ui.dp(this, active ? 14 : 6);
+            if (lp.width != w) {
+                lp.width = w;
+                dot.setLayoutParams(lp);
+            }
         }
     }
 
@@ -374,16 +586,41 @@ public class MediaActivity extends BaseActivity {
         image.setContentDescription(getString(R.string.image));
         mediaStage.addView(image, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
         ProjectMessageImages.loadRasterForProject(this, mediaProjectId, url, caption, 2560, image);
-        new Zoom(image, () -> setChromeVisible(!chromeVisible), () -> {
-            image.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
-            openMediaMenu();
-        });
+        new Zoom(
+                image,
+                () -> setChromeVisible(!chromeVisible),
+                () -> {
+                    image.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
+                    openMediaMenu();
+                },
+                hasGallery() ? this::canSwipeGallery : null,
+                hasGallery() ? delta -> mediaStage.post(() -> stepGalleryAnimated(delta)) : null);
+    }
+
+    private boolean canSwipeGallery(int delta) {
+        if (!hasGallery()) return false;
+        int next = galleryIndex + delta;
+        return next >= 0 && next < galleryUrls.size();
     }
 
     private void showVideo(String url) {
         video = new VideoView(this);
+        final VideoView currentVideo = video;
         FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH, Gravity.CENTER);
         mediaStage.addView(video, params);
+
+        final ImageView posterView = new ImageView(this);
+        posterView.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        posterView.setClickable(false);
+        posterView.setFocusable(false);
+        mediaStage.addView(posterView, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH, Gravity.CENTER));
+        String thumbUrl = deriveVideoThumbUrl(url);
+        if (thumbUrl != null && api != null && session != null) {
+            if (thumbUrl.startsWith("/")) thumbUrl = api.url(thumbUrl);
+            Images.loadForProject(this, api, session, mediaProjectId, thumbUrl, 1080, posterView);
+        } else {
+            posterView.setVisibility(View.GONE);
+        }
 
         loading = new ProgressBar(this);
         loading.setIndeterminateTintList(ColorStateList.valueOf(Color.WHITE));
@@ -391,19 +628,58 @@ public class MediaActivity extends BaseActivity {
 
         buildVideoControls();
 
-        video.setOnClickListener(v -> {
-            setChromeVisible(!chromeVisible);
-            if (chromeVisible) scheduleAutoHide();
-        });
-        video.setOnLongClickListener(v -> {
-            v.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
-            setChromeVisible(true);
-            openMediaMenu();
-            return true;
-        });
+        if (hasGallery()) {
+            final GestureDetector videoGestures = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
+                @Override
+                public boolean onSingleTapConfirmed(MotionEvent e) {
+                    setChromeVisible(!chromeVisible);
+                    if (chromeVisible) scheduleAutoHide();
+                    return true;
+                }
 
+                @Override
+                public void onLongPress(MotionEvent e) {
+                    video.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
+                    setChromeVisible(true);
+                    openMediaMenu();
+                }
+
+                @Override
+                public boolean onFling(MotionEvent e1, MotionEvent e2, float vx, float vy) {
+                    if (e1 == null || e2 == null) return false;
+                    float dx = e2.getX() - e1.getX();
+                    float dy = e2.getY() - e1.getY();
+                    if (Math.abs(dx) > Math.abs(dy) * 1.15f
+                            && (Math.abs(dx) > Ui.dp(MediaActivity.this, 56) || Math.abs(vx) > 650f)) {
+                        int delta = dx < 0 ? 1 : -1;
+                        if (canSwipeGallery(delta)) {
+                            mediaStage.post(() -> stepGalleryAnimated(delta));
+                            return true;
+                        }
+                    }
+                    return false;
+                }
+            });
+            video.setOnTouchListener((v, event) -> {
+                videoGestures.onTouchEvent(event);
+                return true;
+            });
+        } else {
+            video.setOnClickListener(v -> {
+                setChromeVisible(!chromeVisible);
+                if (chromeVisible) scheduleAutoHide();
+            });
+            video.setOnLongClickListener(v -> {
+                v.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
+                setChromeVisible(true);
+                openMediaMenu();
+                return true;
+            });
+        }
+
+        final boolean sameOrigin = session != null && PairingLink.sameOrigin(session.serverUrl, url);
         Map<String, String> headers = new HashMap<>();
-        if (PairingLink.sameOrigin(session.serverUrl, url)) {
+        if (sameOrigin) {
             headers.put(ArkClient.TOKEN_HEADER, session.token);
             headers.put(ArkClient.DEVICE_HEADER, ArkClient.deviceId());
             if (mediaProjectId != null && !mediaProjectId.isEmpty()) {
@@ -411,8 +687,61 @@ public class MediaActivity extends BaseActivity {
             }
             headers.put("android-allow-cross-domain-redirect", "0");
         }
-        video.setVideoURI(Uri.parse(url), headers);
+
+        final long videoStartMs = SystemClock.elapsedRealtime();
+        final String cacheKey = videoCacheKey(url, mediaProjectId);
+        final File cachedFile = videoCacheFile(this, cacheKey);
+        final boolean[] playingFromCache = {false};
+        final boolean[] cacheScheduled = {false};
+        if (cachedFile.isFile() && cachedFile.length() > 0) {
+            //noinspection ResultOfMethodCallIgnored
+            cachedFile.setLastModified(System.currentTimeMillis());
+            playingFromCache[0] = true;
+            video.setVideoPath(cachedFile.getAbsolutePath());
+        } else {
+            // Give 100% bandwidth to VideoView during startup/buffering; defer cache download until playing.
+            video.setVideoURI(Uri.parse(url), headers);
+        }
+
+        final Runnable scheduleVideoCache = () -> {
+            if (cacheScheduled[0] || playingFromCache[0] || !sameOrigin || url == null || url.isEmpty()) return;
+            cacheScheduled[0] = true;
+            pendingVideoCache = () -> {
+                if (video == currentVideo && !isFinishing() && !isDestroyed() && currentVideo.isPlaying()) {
+                    prefetchVideoToCache(getApplicationContext(), url, headers, cacheKey);
+                }
+            };
+            currentVideo.postDelayed(pendingVideoCache, 1500);
+        };
+
         video.setOnPreparedListener(player -> {
+            if (video != currentVideo || isFinishing()) return;
+            Log.i("ARK_PERF", "video_prepared_ms="
+                    + (SystemClock.elapsedRealtime() - videoStartMs)
+                    + " cached=" + playingFromCache[0]);
+            final Runnable revealVideo = () -> {
+                if (video != currentVideo || isFinishing()) return;
+                posterView.setVisibility(View.GONE);
+                if (loading != null) loading.setVisibility(View.GONE);
+                if (currentVideo.isPlaying()) scheduleVideoCache.run();
+            };
+            pendingPosterHide = revealVideo;
+            player.setOnInfoListener((mp, what, extra) -> {
+                if (video != currentVideo || isFinishing()) return false;
+                if (what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) {
+                    currentVideo.removeCallbacks(revealVideo);
+                    revealVideo.run();
+                    scheduleVideoCache.run();
+                    return true;
+                } else if (what == MediaPlayer.MEDIA_INFO_BUFFERING_START) {
+                    if (loading != null) loading.setVisibility(View.VISIBLE);
+                    return true;
+                } else if (what == MediaPlayer.MEDIA_INFO_BUFFERING_END) {
+                    if (loading != null) loading.setVisibility(View.GONE);
+                    return true;
+                }
+                return false;
+            });
             if (loading != null) loading.setVisibility(View.GONE);
             if (position > 0) video.seekTo(position);
             int dur = video.getDuration();
@@ -421,6 +750,7 @@ public class MediaActivity extends BaseActivity {
                 timeTotal.setText(formatMs(dur));
             }
             video.start();
+            currentVideo.postDelayed(revealVideo, 150);
             syncPlayIcon();
             video.removeCallbacks(progressTick);
             video.post(progressTick);
@@ -431,7 +761,17 @@ public class MediaActivity extends BaseActivity {
             setChromeVisible(true);
         });
         video.setOnErrorListener((player, what, extra) -> {
+            if (video != currentVideo) return true;
+            if (playingFromCache[0]) {
+                playingFromCache[0] = false;
+                //noinspection ResultOfMethodCallIgnored
+                cachedFile.delete();
+                if (loading != null) loading.setVisibility(View.VISIBLE);
+                video.setVideoURI(Uri.parse(url), headers);
+                return true;
+            }
             if (loading != null) loading.setVisibility(View.GONE);
+            posterView.setVisibility(View.GONE);
             TextView error = Ui.label(this, getString(R.string.video_failed), 14, Color.WHITE, false);
             error.setGravity(Gravity.CENTER);
             error.setPadding(Ui.dp(this, 16), Ui.dp(this, 12), Ui.dp(this, 16), Ui.dp(this, 12));
@@ -542,7 +882,7 @@ public class MediaActivity extends BaseActivity {
         int vis = visible ? View.VISIBLE : View.GONE;
         if (topOverlay != null) topOverlay.setVisibility(vis);
         if (videoControls != null) videoControls.setVisibility(vis);
-        syncGalleryButtons();
+        syncGalleryDots();
         setSystemBarsHidden(fullscreen || !visible);
     }
 
@@ -575,9 +915,14 @@ public class MediaActivity extends BaseActivity {
     @Override
     protected void onPause() {
         super.onPause();
-        if (viewerRoot != null) viewerRoot.removeCallbacks(hideChrome);
+        if (viewerRoot != null) {
+            viewerRoot.removeCallbacks(hideChrome);
+            viewerRoot.removeCallbacks(preloadAdjacent);
+        }
         if (video != null) {
             video.removeCallbacks(progressTick);
+            if (pendingPosterHide != null) video.removeCallbacks(pendingPosterHide);
+            if (pendingVideoCache != null) video.removeCallbacks(pendingVideoCache);
             position = video.getCurrentPosition();
             video.pause();
             syncPlayIcon();
@@ -597,20 +942,40 @@ public class MediaActivity extends BaseActivity {
         doneRefreshing();
     }
 
-    /** Fit-to-screen, pinch zoom (1x-5x), pan, double-tap zoom toggle, and single-tap chrome toggle. */
+    /** Fit-to-screen, pinch zoom (1x-5x), pan, double-tap zoom toggle, long-press menu, and smooth horizontal swipe gallery switching. */
     private static final class Zoom {
+        interface CanSwipe {
+            boolean can(int delta);
+        }
+
+        interface OnSwipe {
+            void swipe(int delta);
+        }
+
         private final ImageView view;
         private final Matrix matrix = new Matrix();
         private final ScaleGestureDetector scaler;
         private final GestureDetector gestures;
+        private final CanSwipe canSwipe;
+        private final OnSwipe onSwipe;
+        private final int touchSlop;
         private float currentScale = 1f;
-        private float lastX, lastY;
+        private float downRawX, downRawY, lastX, lastY;
+        private long downTimeMs;
+        private boolean swipingGallery;
+        private boolean swipeCommitted;
 
-        Zoom(ImageView view, Runnable onSingleTap, Runnable onLongPress) {
+        Zoom(ImageView view, Runnable onSingleTap, Runnable onLongPress,
+             CanSwipe canSwipe, OnSwipe onSwipe) {
             this.view = view;
+            this.canSwipe = canSwipe;
+            this.onSwipe = onSwipe;
+            this.touchSlop = Math.max(8, android.view.ViewConfiguration.get(view.getContext()).getScaledTouchSlop());
             scaler = new ScaleGestureDetector(view.getContext(), new ScaleGestureDetector.SimpleOnScaleGestureListener() {
                 @Override
                 public boolean onScale(ScaleGestureDetector detector) {
+                    swipingGallery = false;
+                    view.setTranslationX(0f);
                     float factor = detector.getScaleFactor();
                     float next = Math.max(0.8f, Math.min(5f, currentScale * factor));
                     float applied = next / currentScale;
@@ -629,7 +994,7 @@ public class MediaActivity extends BaseActivity {
 
                 @Override
                 public void onLongPress(MotionEvent e) {
-                    if (!scaler.isInProgress() && onLongPress != null) onLongPress.run();
+                    if (!scaler.isInProgress() && !swipingGallery && onLongPress != null) onLongPress.run();
                 }
 
                 @Override
@@ -653,19 +1018,61 @@ public class MediaActivity extends BaseActivity {
                 gestures.onTouchEvent(event);
                 switch (event.getActionMasked()) {
                     case MotionEvent.ACTION_DOWN:
+                        downRawX = event.getRawX();
+                        downRawY = event.getRawY();
+                        downTimeMs = event.getEventTime();
                         lastX = event.getX();
                         lastY = event.getY();
+                        swipingGallery = false;
+                        swipeCommitted = false;
+                        view.animate().cancel();
                         break;
                     case MotionEvent.ACTION_MOVE:
-                        if (!scaler.isInProgress() && event.getPointerCount() == 1 && currentScale > 1.02f) {
-                            matrix.postTranslate(event.getX() - lastX, event.getY() - lastY);
-                            view.setImageMatrix(matrix);
+                        if (!scaler.isInProgress() && event.getPointerCount() == 1) {
+                            if (currentScale > 1.03f) {
+                                matrix.postTranslate(event.getX() - lastX, event.getY() - lastY);
+                                view.setImageMatrix(matrix);
+                            } else if (onSwipe != null && canSwipe != null) {
+                                float totalDx = event.getRawX() - downRawX;
+                                float totalDy = event.getRawY() - downRawY;
+                                if (!swipingGallery && Math.abs(totalDx) > touchSlop
+                                        && Math.abs(totalDx) > Math.abs(totalDy) * 1.1f) {
+                                    swipingGallery = true;
+                                }
+                                if (swipingGallery) {
+                                    int delta = totalDx < 0 ? 1 : -1;
+                                    float visualDx = canSwipe.can(delta) ? totalDx : totalDx * 0.25f;
+                                    view.setTranslationX(visualDx);
+                                }
+                            }
                         }
                         lastX = event.getX();
                         lastY = event.getY();
                         break;
                     case MotionEvent.ACTION_UP:
+                    case MotionEvent.ACTION_CANCEL:
                         if (currentScale < 1f) fit();
+                        if (event.getActionMasked() == MotionEvent.ACTION_UP
+                                && swipingGallery && !swipeCommitted && onSwipe != null && canSwipe != null) {
+                            float totalDx = event.getRawX() - downRawX;
+                            long dt = Math.max(1L, event.getEventTime() - downTimeMs);
+                            float velocityPxPerSec = Math.abs(totalDx) * 1000f / dt;
+                            float distThreshold = Math.max(Ui.dp(view.getContext(), 56), view.getWidth() * 0.16f);
+                            float flingMinDist = Ui.dp(view.getContext(), 32);
+                            int delta = totalDx < 0 ? 1 : -1;
+                            boolean commit = (Math.abs(totalDx) >= distThreshold
+                                    || (Math.abs(totalDx) >= flingMinDist && velocityPxPerSec >= 320f))
+                                    && canSwipe.can(delta);
+                            if (commit) {
+                                swipeCommitted = true;
+                                onSwipe.swipe(delta);
+                            } else {
+                                view.animate().translationX(0f).setDuration(160).start();
+                            }
+                        } else if (!swipeCommitted && view.getTranslationX() != 0f) {
+                            view.animate().translationX(0f).setDuration(140).start();
+                        }
+                        swipingGallery = false;
                         break;
                     default:
                         break;

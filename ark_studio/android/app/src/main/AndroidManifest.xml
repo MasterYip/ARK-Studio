@@ -85,6 +85,19 @@
             android:name=".SimpleFeedDetailActivity"
             android:exported="false"
             android:windowSoftInputMode="adjustResize" />
+        <activity
+            android:name=".SimpleMessageCategoryActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+        <activity
+            android:name=".SimpleReviewHistoryActivity"
+            android:exported="false" />
+        <activity
+            android:name=".SimpleBookmarksActivity"
+            android:exported="false" />
+        <activity
+            android:name=".AppSettingsActivity"
+            android:exported="false" />
         <activity android:name=".NotifySettingsActivity" android:exported="false" />
         <activity
             android:name=".NotifyOpenActivity"

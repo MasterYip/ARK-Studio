@@ -1,10 +1,10 @@
 package com.masteryip.arkstudio;
 
 import android.content.Intent;
-import android.widget.PopupMenu;
 
 import com.masteryip.arkstudio.api.ArkClient;
 import com.masteryip.arkstudio.model.Transcript;
+import com.masteryip.arkstudio.ui.ActionSheet;
 import com.masteryip.arkstudio.ui.Labels;
 
 import org.json.JSONArray;
@@ -59,52 +59,55 @@ final class SessionControls {
     JSONObject send(String text) throws Exception {
         JSONObject run = a.api.get(path).getJSONObject("session");
         String mode = Transcript.composerMode(run);
+        boolean nextTurnOverride = a.shouldUseContinueForOptions(run);
+        boolean useContinue = "continue".equals(mode) || nextTurnOverride;
+        String endpoint = useContinue ? "continue" : mode;
         JSONObject body = new JSONObject().put("text", text).put("context", context.payload());
-        if ("continue".equals(mode)) {
+        if (useContinue) {
             a.applyOptions(run, body);
         }
-        return a.api.post(path + "/" + mode, body);
+        return a.api.post(path + "/" + endpoint, body);
     }
 
-    private void menu(PopupMenu menu, int label, Runnable run) {
-        menu.getMenu()
-                .add(label)
-                .setOnMenuItemClickListener(
-                        item -> {
-                            run.run();
-                            return true;
-                        });
+    private void menu(ActionSheet.Builder sheet, int label, int group, Runnable run) {
+        sheet.add(ActionSheet.Item.of("m_" + label, a.getString(label), 0, group, run));
     }
 
     void switchSession() {
         dialogs.sessions(null);
     }
 
-    void populate(PopupMenu menu, JSONObject run, JSONObject transcript) {
+    void populate(ActionSheet.Builder sheet, JSONObject run, JSONObject transcript) {
         if (run == null) return;
-        menu(menu, R.string.sw_props, () -> new SessionProperties(a, run, transcript,this).show());
-        if (!run.isNull("task_ref")&&!run.optString("task_ref").isEmpty())
-            menu.getMenu().add(run.optString("task_ref")+" · "+a.getString(R.string.task)).setOnMenuItemClickListener(it->{
-                a.startActivity(TaskActivity.intent(a, run.optString("task_ref")));return true;
-            });
-        menu(menu,R.string.sw_copy_id,()->a.copyText(id));
-        menu(menu,R.string.sw_copy_replies,()->{
-            List<String> replies=new ArrayList<>();
-            for(JSONObject item:SessionThread.objects(transcript==null?null:transcript.optJSONArray("items")))
-                if("message".equals(item.optString("type"))&&!"user".equals(item.optString("role"))&&!item.optString("text").isEmpty())replies.add(item.optString("text"));
-            if(replies.isEmpty()) a.toast(a.getString(R.string.session_empty));else a.copyText(android.text.TextUtils.join("\n\n",replies));
+        menu(sheet, R.string.sw_props, 0, () -> new SessionProperties(a, run, transcript, this).show());
+        if (!run.isNull("task_ref") && !run.optString("task_ref").isEmpty()) {
+            sheet.add(
+                    ActionSheet.Item.of(
+                            "task_ref",
+                            run.optString("task_ref") + " · " + a.getString(R.string.task),
+                            0,
+                            0,
+                            () -> a.startActivity(TaskActivity.intent(a, run.optString("task_ref")))));
+        }
+        menu(sheet, R.string.sw_copy_id, 0, () -> a.copyText(id));
+        menu(sheet, R.string.sw_copy_replies, 0, () -> {
+            List<String> replies = new ArrayList<>();
+            for (JSONObject item : SessionThread.objects(transcript == null ? null : transcript.optJSONArray("items")))
+                if ("message".equals(item.optString("type")) && !"user".equals(item.optString("role")) && !item.optString("text").isEmpty()) replies.add(item.optString("text"));
+            if (replies.isEmpty()) a.toast(a.getString(R.string.session_empty)); else a.copyText(android.text.TextUtils.join("\n\n", replies));
         });
-        menu(menu, R.string.web_files, () -> a.startActivity(WorkspaceFilesActivity.forRun(a, id)));
-        menu(menu, R.string.session_switch, () -> dialogs.sessions(null));
-        menu(menu, R.string.session_history, dialogs::history);
-        menu(menu, R.string.session_agent, () -> agents(transcript));
-        menu(menu, R.string.session_queue, () -> queue(run));
-        menu(menu, R.string.session_approvals, () -> approvals(run));
-        menu(menu, a.rawMode() ? R.string.run_chat_view : R.string.run_raw, a::toggleRaw);
+        menu(sheet, R.string.web_files, 0, () -> a.startActivity(WorkspaceFilesActivity.forRun(a, id)));
+        menu(sheet, R.string.session_switch, 1, () -> dialogs.sessions(null));
+        menu(sheet, R.string.session_history, 1, dialogs::history);
+        menu(sheet, R.string.session_agent, 1, () -> agents(transcript));
+        menu(sheet, R.string.session_queue, 1, () -> queue(run));
+        menu(sheet, R.string.session_approvals, 1, () -> approvals(run));
+        menu(sheet, a.rawMode() ? R.string.run_chat_view : R.string.run_raw, 1, a::toggleRaw);
         if (a.session.isReadOnly()) return;
         menu(
-                menu,
+                sheet,
                 R.string.session_rename,
+                2,
                 () ->
                         dialogs.prompt(
                                 R.string.session_rename,
@@ -120,14 +123,14 @@ final class SessionControls {
                                                     a.setSessionTitle(name);
                                                     a.reload();
                                                 })));
-        menu(menu,R.string.session_fork,()->dialogs.confirm(R.string.session_fork,SessionDialogs.title(run),
-                ()->a.call(()->a.api.post(path+"/fork",new JSONObject().put("mode","fork")),result->dialogs.open(result.optJSONObject("session")))));
-        menu(menu, R.string.sw_side_chat, () -> dialogs.sideChat(run, path));
-        dialogs.managementMenu(menu, run, a::reload, a::finish);
+        menu(sheet, R.string.session_fork, 2, () -> dialogs.confirm(R.string.session_fork, SessionDialogs.title(run),
+                () -> a.call(() -> a.api.post(path + "/fork", new JSONObject().put("mode", "fork")), result -> dialogs.open(result.optJSONObject("session")))));
+        menu(sheet, R.string.sw_side_chat, 2, () -> dialogs.sideChat(run, path));
         if (!Transcript.isActive(run)) {
             menu(
-                    menu,
+                    sheet,
                     R.string.session_relaunch,
+                    2,
                     () ->
                             dialogs.confirm(
                                     R.string.session_relaunch,
@@ -148,8 +151,9 @@ final class SessionControls {
                                                     })));
             if (!"archived".equals(run.optString("status")))
                 menu(
-                        menu,
+                        sheet,
                         R.string.session_archive,
+                        2,
                         () ->
                                 dialogs.confirm(
                                         R.string.session_archive,
@@ -162,6 +166,7 @@ final class SessionControls {
                                                                         new JSONObject()),
                                                         ok -> a.finish())));
         }
+        dialogs.managementMenu(sheet, run, a::reload, a::finish);
     }
 
     void agents(JSONObject transcript) {

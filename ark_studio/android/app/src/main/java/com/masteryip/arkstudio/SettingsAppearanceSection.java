@@ -12,6 +12,7 @@ import android.widget.TextView;
 import androidx.appcompat.app.AppCompatDelegate;
 import androidx.core.os.LocaleListCompat;
 
+import com.masteryip.arkstudio.ui.ActionSheet;
 import com.masteryip.arkstudio.ui.Async;
 import com.masteryip.arkstudio.ui.Ui;
 
@@ -205,27 +206,21 @@ final class SettingsAppearanceSection {
                 labels[checked],
                 true,
                 () ->
-                        new ArkDialogs.Platform(a)
-                                .setTitle(R.string.prefs_theme)
-                                .setSingleChoiceItems(
-                                        labels,
-                                        checked,
-                                        (d, i) -> {
-                                            d.dismiss();
-                                            a.changePref(
-                                                    "theme",
-                                                    vals[i],
-                                                    () -> {
-                                                        a.getSharedPreferences("appearance", 0)
-                                                                .edit()
-                                                                .putInt("night", modes[i])
-                                                                .apply();
-                                                        AppCompatDelegate.setDefaultNightMode(
-                                                                modes[i]);
-                                                        a.reload();
-                                                    });
-                                        })
-                                .show());
+                        ActionSheet.choose(
+                                a,
+                                R.string.prefs_theme,
+                                labels,
+                                checked,
+                                i -> {
+                                    // Keep Android Light/Dark theme strictly device-local
+                                    // so it never conflicts with Desktop Web preferences.
+                                    a.getSharedPreferences("appearance", 0)
+                                            .edit()
+                                            .putInt("night", modes[i])
+                                            .apply();
+                                    AppCompatDelegate.setDefaultNightMode(modes[i]);
+                                    a.recreate();
+                                }));
 
         card.addView(Ui.divider(a));
         SettingsUi.selectRow(
@@ -248,29 +243,15 @@ final class SettingsAppearanceSection {
                                 }));
 
         card.addView(Ui.divider(a));
-        boolean isSimple = UiModeStore.isSimpleMode(a, a.session);
-        String[] uiModeLabels = {
-            a.getString(R.string.ui_mode_simple),
-            a.getString(R.string.ui_mode_full)
-        };
+        int expMode = UiModeStore.getExperienceMode(a, a.session);
+        boolean isSimple = expMode == UiModeStore.EXPERIENCE_DEFAULT;
         SettingsUi.selectRow(
                 a,
                 card,
                 a.getString(R.string.ui_mode_label),
-                a.getString(isSimple ? R.string.ui_mode_simple : R.string.ui_mode_full),
+                UiModeStore.experienceModeLabel(a, expMode),
                 true,
-                () ->
-                        new ArkDialogs.Platform(a)
-                                .setTitle(R.string.ui_mode_label)
-                                .setSingleChoiceItems(
-                                        uiModeLabels,
-                                        isSimple ? 0 : 1,
-                                        (d, which) -> {
-                                            d.dismiss();
-                                            UiModeStore.applyModeChange(a, which == 0);
-                                        })
-                                .setNegativeButton(R.string.cancel, null)
-                                .show());
+                () -> UiModeStore.showExperienceModePicker(a));
         if (isSimple) {
             card.addView(Ui.divider(a));
             boolean isWaterfall = UiModeStore.LAYOUT_WATERFALL.equals(UiModeStore.getFeedLayout(a, a.session));
@@ -285,24 +266,21 @@ final class SettingsAppearanceSection {
                     a.getString(isWaterfall ? R.string.ui_mode_layout_waterfall : R.string.ui_mode_layout_zhihu),
                     true,
                     () ->
-                            new ArkDialogs.Platform(a)
-                                    .setTitle(R.string.ui_mode_feed_layout)
-                                    .setSingleChoiceItems(
-                                            layoutLabels,
-                                            isWaterfall ? 1 : 0,
-                                            (d, which) -> {
-                                                d.dismiss();
-                                                UiModeStore.setFeedLayout(
-                                                        a,
-                                                        a.session,
-                                                        which == 1
-                                                                ? UiModeStore.LAYOUT_WATERFALL
-                                                                : UiModeStore.LAYOUT_ZHIHU);
-                                                a.toast(a.getString(R.string.setp_saved));
-                                                a.reload();
-                                            })
-                                    .setNegativeButton(R.string.cancel, null)
-                                    .show());
+                            ActionSheet.choose(
+                                    a,
+                                    R.string.ui_mode_feed_layout,
+                                    layoutLabels,
+                                    isWaterfall ? 1 : 0,
+                                    which -> {
+                                        UiModeStore.setFeedLayout(
+                                                a,
+                                                a.session,
+                                                which == 1
+                                                        ? UiModeStore.LAYOUT_WATERFALL
+                                                        : UiModeStore.LAYOUT_ZHIHU);
+                                        a.toast(a.getString(R.string.setp_saved));
+                                        a.reload();
+                                    }));
         }
 
         card.addView(Ui.divider(a));
@@ -514,19 +492,19 @@ final class SettingsAppearanceSection {
                 displayPreset,
                 editable,
                 () ->
-                        new ArkDialogs.Platform(a)
-                                .setTitle(R.string.setp_palette_preset)
-                                .setItems(
-                                        choiceLabels,
-                                        (d, which) -> {
-                                            try {
-                                                draft.put(editMode, presetObject(choices[which]));
-                                                draft.put("enabled", true);
-                                            } catch (JSONException ignored) {
-                                            }
-                                            renderPaletteBody(body, draft, hasPersonal);
-                                        })
-                                .show());
+                        ActionSheet.choose(
+                                a,
+                                R.string.setp_palette_preset,
+                                choiceLabels,
+                                java.util.Arrays.asList(choiceLabels).indexOf(displayPreset),
+                                which -> {
+                                    try {
+                                        draft.put(editMode, presetObject(choices[which]));
+                                        draft.put("enabled", true);
+                                    } catch (JSONException ignored) {
+                                    }
+                                    renderPaletteBody(body, draft, hasPersonal);
+                                }));
 
         body.addView(Ui.divider(a));
         for (int i = 0; i < EDIT_KEYS.length; i++) {

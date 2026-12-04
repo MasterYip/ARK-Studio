@@ -26,6 +26,8 @@ import org.json.JSONObject;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Future;
 import java.util.function.Consumer;
 
 /** A packaged graph canvas. Only the app's own document receives the native action port. */
@@ -48,6 +50,7 @@ final class ForceSurface extends WebView {
     }
 
     private final String pageUrl;
+    private final boolean simpleMapChrome;
     private final Consumer<JSONObject> events;
     private final OnBackPressedCallback graphBack;
     private WebMessagePort port;
@@ -56,12 +59,17 @@ final class ForceSurface extends WebView {
     private boolean ready, released, threeOpen, filtersOpen, overlayBackEnabled;
 
     ForceSurface(BaseActivity owner, Consumer<JSONObject> events) {
-        this(owner, events, false);
+        this(owner, events, false, false);
+    }
+
+    ForceSurface(BaseActivity owner, Consumer<JSONObject> events, boolean resources) {
+        this(owner, events, resources, false);
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-    ForceSurface(BaseActivity owner, Consumer<JSONObject> events, boolean resources) {
+    ForceSurface(BaseActivity owner, Consumer<JSONObject> events, boolean resources, boolean simpleMapChrome) {
         super(owner);
+        this.simpleMapChrome = simpleMapChrome;
         ThemeGuard.afterWebViewCreated(owner);
         setLayerType(LAYER_TYPE_HARDWARE, null);
         setBackgroundColor(Ui.bg(owner));
@@ -113,13 +121,19 @@ final class ForceSurface extends WebView {
                         : path.endsWith(".woff2") ? "font/woff2" : "application/octet-stream";
                 try {
                     java.io.InputStream stream = owner.getAssets().open(path.substring("/assets/".length()));
-                    if (initialDark && "text/html".equals(mime)) {
+                    if ("text/html".equals(mime) && (initialDark || simpleMapChrome)) {
                         try (java.io.BufferedReader reader = new java.io.BufferedReader(
                                 new java.io.InputStreamReader(stream, java.nio.charset.StandardCharsets.UTF_8))) {
                             StringBuilder html = new StringBuilder();
                             for (String line; (line = reader.readLine()) != null;) html.append(line).append('\n');
-                            String darkHtml = html.toString().replace("data-theme=\"light\"", "data-theme=\"dark\"");
-                            stream = new java.io.ByteArrayInputStream(darkHtml.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                            String patched = html.toString();
+                            if (initialDark) {
+                                patched = patched.replace("data-theme=\"light\"", "data-theme=\"dark\"");
+                            }
+                            if (simpleMapChrome) {
+                                patched = patched.replace("<html ", "<html class=\"ark-simple-map\" ");
+                            }
+                            stream = new java.io.ByteArrayInputStream(patched.getBytes(java.nio.charset.StandardCharsets.UTF_8));
                         }
                     }
                     return new WebResourceResponse(mime, mime.startsWith("text/") ? "utf-8" : null, stream);
@@ -201,6 +215,20 @@ final class ForceSurface extends WebView {
         }
     }
 
+    private static JSONObject awaitOptional(Future<JSONObject> fut) throws Exception {
+        if (fut == null) return new JSONObject();
+        try {
+            JSONObject out = fut.get();
+            return out == null ? new JSONObject() : out;
+        } catch (ExecutionException e) {
+            Throwable cause = e.getCause();
+            if (cause instanceof ApiException && ((ApiException) cause).isSignedOut()) {
+                throw (ApiException) cause;
+            }
+            return new JSONObject();
+        }
+    }
+
     private void syncBackCallback() {
         graphBack.setEnabled(threeOpen || filtersOpen || overlayBackEnabled);
     }
@@ -248,19 +276,31 @@ final class ForceSurface extends WebView {
                 return;
             }
         }
+        final boolean isResources = pageUrl.endsWith("/resources.html");
         Async.run(owner, () -> {
-            JSONObject prefs = optional(client, "/api/me").optJSONObject("profile");
+            Future<JSONObject> meFut = SimpleFeedCache.submit(() -> optional(client, "/api/me"));
+            Future<JSONObject> settingsFut = SimpleFeedCache.submit(() -> optional(client, "/api/project/settings"));
+            Future<JSONObject> bootFut = isResources ? null
+                    : SimpleFeedCache.submit(() -> optional(client, "/api/bootstrap"));
+            Future<JSONObject> activityFut = isResources ? null
+                    : SimpleFeedCache.submit(() -> optional(client, "/api/graph/activity?days=7"));
+            Future<JSONObject> presenceFut = isResources ? null
+                    : SimpleFeedCache.submit(() -> optional(client, "/api/presence"));
+
+            JSONObject meResp = awaitOptional(meFut);
+            JSONObject settingsResp = awaitOptional(settingsFut);
+            JSONObject prefs = meResp.optJSONObject("profile");
             prefs = prefs == null ? null : prefs.optJSONObject("prefs");
             JSONObject appearance = new JSONObject()
                     .put("displayPrefs", prefs == null ? null : prefs.optJSONObject("display"))
-                    .put("settings", optional(client, "/api/project/settings").optJSONObject("settings"))
+                    .put("settings", settingsResp.optJSONObject("settings"))
                     .put("personalAppearance", prefs == null ? null : prefs.optJSONObject("appearance"));
-            if (pageUrl.endsWith("/resources.html")) return appearance;
-            JSONObject boot = optional(client, "/api/bootstrap");
+            if (isResources) return appearance;
+            JSONObject boot = awaitOptional(bootFut);
             return appearance.put("vocab", boot.optJSONObject("vocabulary"))
                     .put("users", boot.optJSONArray("users"))
-                    .put("activity", optional(client, "/api/graph/activity?days=7"))
-                    .put("presence", optional(client, "/api/presence"));
+                    .put("activity", awaitOptional(activityFut))
+                    .put("presence", awaitOptional(presenceFut));
         }, data -> {
             if (released || client != owner.api) return;
             String nextSignature = appearanceSignature(data);

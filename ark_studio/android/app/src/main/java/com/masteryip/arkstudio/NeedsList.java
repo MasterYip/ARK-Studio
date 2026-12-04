@@ -7,6 +7,7 @@ import android.widget.*;
 import com.masteryip.arkstudio.model.NeedsCards;
 import com.masteryip.arkstudio.model.NeedsLines;
 import com.masteryip.arkstudio.model.NeedsToolbarLayout;
+import com.masteryip.arkstudio.ui.ActionSheet;
 import com.masteryip.arkstudio.ui.Async;
 import com.masteryip.arkstudio.ui.Ui;
 import org.json.*;
@@ -427,13 +428,25 @@ final class NeedsList {
             labels[i] = name + "  " + f.choices.get(value);
             shown[i] = !f.excluded.contains(value);
         }
-        Set<String> changed = new HashSet<>(f.excluded);
-        new ArkDialogs.Platform(a).setTitle(f.labelRes).setMultiChoiceItems(labels, shown, (dlg, which, on) -> {
-            if (on) changed.remove(keys.get(which)); else changed.add(keys.get(which));
-        }).setNegativeButton(android.R.string.cancel, null)
-                .setNeutralButton(R.string.home_filter_all, (dlg, which) -> { prefs.edit().remove(key).apply(); paint(); })
-                .setPositiveButton(android.R.string.ok, (dlg, which) -> { prefs.edit().putStringSet(key, changed).apply(); paint(); })
-                .show();
+        ActionSheet.multiChoose(
+                a,
+                a.getString(f.labelRes),
+                labels,
+                shown,
+                a.getString(R.string.home_filter_all),
+                () -> {
+                    prefs.edit().remove(key).apply();
+                    paint();
+                },
+                checked -> {
+                    Set<String> changed = new HashSet<>(f.excluded);
+                    for (int i = 0; i < keys.size(); i++) {
+                        if (checked[i]) changed.remove(keys.get(i));
+                        else changed.add(keys.get(i));
+                    }
+                    prefs.edit().putStringSet(key, changed).apply();
+                    paint();
+                });
     }
 
     private void section(NeedsLines.Line n, int depth, boolean compactLineAction) {

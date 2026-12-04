@@ -1,10 +1,10 @@
 package com.masteryip.arkstudio;
 
-import android.app.AlertDialog;
 import android.widget.Button;
 import android.widget.LinearLayout;
 
 import com.masteryip.arkstudio.model.Transcript;
+import com.masteryip.arkstudio.ui.ActionSheet;
 import com.masteryip.arkstudio.ui.Async;
 import com.masteryip.arkstudio.ui.Ui;
 
@@ -23,23 +23,29 @@ final class LinkedRuns {
                 button.setEnabled(true);
                 List<JSONObject> matches = Transcript.sortSessions(result.optJSONArray("sessions"));
                 matches.removeIf(s -> !Transcript.linkedTo(s, uid) || s.optString("id").isEmpty());
-                AlertDialog.Builder dialog = new ArkDialogs.Platform(a)
-                        .setTitle(R.string.linked_sessions).setNegativeButton(R.string.cancel, null);
                 if (matches.isEmpty()) {
-                    dialog.setMessage(R.string.no_linked_sessions);
+                    new ArkDialogs.Platform(a)
+                            .setTitle(R.string.linked_sessions)
+                            .setMessage(R.string.no_linked_sessions)
+                            .setNegativeButton(R.string.cancel, null)
+                            .show();
                 } else {
-                    String[] titles = new String[matches.size()];
-                    for (int i = 0; i < titles.length; i++) {
+                    ActionSheet.Builder sheet = ActionSheet.with(a).title(R.string.linked_sessions);
+                    for (int i = 0; i < matches.size(); i++) {
                         JSONObject s = matches.get(i);
-                        titles[i] = s.optString("title", s.optString("id")) + "\n"
-                                + RunActivity.statusLabel(a, s.optString("status")) + " · " + s.optString("id");
+                        String id = s.optString("id");
+                        String title = s.optString("title", id);
+                        String sub = RunActivity.statusLabel(a, s.optString("status")) + " · " + id;
+                        sheet.add(ActionSheet.Item.of(
+                                        "session_" + i,
+                                        title,
+                                        0,
+                                        0,
+                                        () -> a.startActivity(RunActivity.intent(a, id, s.optString("title"))))
+                                .withSubtitle(sub));
                     }
-                    dialog.setItems(titles, (d, i) -> {
-                        JSONObject s = matches.get(i);
-                        a.startActivity(RunActivity.intent(a, s.optString("id"), s.optString("title")));
-                    });
+                    sheet.show();
                 }
-                dialog.show();
             }, error -> {
                 button.setEnabled(true);
                 a.toastError(error);

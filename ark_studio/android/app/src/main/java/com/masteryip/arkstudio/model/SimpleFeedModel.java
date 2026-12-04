@@ -33,8 +33,12 @@ public final class SimpleFeedModel {
     public static final String KIND_ACCEPTANCE = "acceptance";
     public static final String KIND_APPROVAL = "approval";
     public static final String KIND_DECISION = "decision";
+    public static final String KIND_ASSIGNED = "assigned";
     public static final String KIND_QUESTION = "question";
+    public static final String KIND_REPLY = "reply";
+    public static final String KIND_MENTION = "mention";
     public static final String KIND_SESSION = "session";
+    public static final String KIND_SESSION_ERROR = "session_error";
     public static final String KIND_DELIVERY = "delivery";
     public static final String KIND_OTHER = "other";
 
@@ -45,8 +49,18 @@ public final class SimpleFeedModel {
     public static final String FILTER_ACCEPTANCE = KIND_ACCEPTANCE;
     public static final String FILTER_APPROVAL = KIND_APPROVAL;
     public static final String FILTER_DECISION = KIND_DECISION;
+    public static final String FILTER_ASSIGNED = KIND_ASSIGNED;
     public static final String FILTER_QUESTION = KIND_QUESTION;
     public static final String FILTER_SESSION = KIND_SESSION;
+
+    public static final String FEED_SCOPE_PENDING = "pending";
+    public static final String FEED_SCOPE_UNREAD = "unread";
+    public static final String FEED_SCOPE_ALL = "all";
+
+    public static final String MSG_CATEGORY_REPLY = "reply";
+    public static final String MSG_CATEGORY_MENTION = "mention";
+    public static final String MSG_CATEGORY_WAITING = "waiting";
+    public static final String MSG_CATEGORY_ERROR = "error";
 
     public static final String IMPORTANCE_P0 = "P0";
     public static final String IMPORTANCE_P1 = "P1";
@@ -66,14 +80,26 @@ public final class SimpleFeedModel {
             Pattern.compile("\\[([^\\]\\n]+)\\]\\(([^)\\s]+)\\)");
     private static final Pattern CODE_FENCE =
             Pattern.compile("(?s)```[^\\n]*\\n?(.*?)```");
+    private static final Pattern UNCLOSED_CODE_FENCE =
+            Pattern.compile("(?s)```[^\\n]*\\n?.*$");
+    private static final Pattern HTML_TAG =
+            Pattern.compile("</?[A-Za-z][A-Za-z0-9-]*(?:\\s[^<>]{0,200})?/?>");
+    private static final Pattern LATEX_BLOCK =
+            Pattern.compile("(?s)\\$\\$.*?\\$\\$|\\\\\\[.*?\\\\\\]");
+    private static final Pattern FILE_URI_OR_ABS_PATH =
+            Pattern.compile("(?:file://)?/(?:data|home|usr|var|tmp|etc|opt)/[^\\s)\\]\"'<>]+");
+    private static final Pattern HEX_HASH =
+            Pattern.compile("\\b[0-9a-fA-F]{24,64}\\b");
     private static final Pattern EXPLICIT_ANCHOR_ID =
             Pattern.compile("\\s*\\{#[A-Za-z0-9_-]+\\}");
     private static final Pattern REVIEW_ANCHOR =
             Pattern.compile("\\b(?:unit:[A-Z]{1,6}-\\d+|media:\\d+(?:@[0-9:.-]+)?)");
-    private static final Pattern STANDALONE_MEDIA_REF =
-            Pattern.compile("(?<![A-Za-z0-9_])media:([0-9]{1,18})(@[0-9:.]+(?:-[0-9:.]+)?)?");
+    private static final Pattern STANDALONE_VIDEO_ANCHOR =
+            Pattern.compile("(?<![A-Za-z0-9_])media:([0-9]{1,18})(@[0-9:.]+(?:-[0-9:.]+)?)");
     private static final Pattern RAW_MEDIA_API_URL =
             Pattern.compile("/api/(?:agent/v1/)?media/(?:project/)?[0-9]{1,18}/raw(?:\\?[^\\s)\\]\"'<>]*)?");
+    private static final Pattern NON_MEDIA_EXT =
+            Pattern.compile(".*\\.(?:apk|pdf|zip|tar|gz|tgz|bz2|xz|7z|rar|json|jsonl|xml|yaml|yml|toml|ini|cfg|conf|log|txt|md|csv|tsv|py|java|kt|go|rs|js|jsx|ts|tsx|css|html|sh|bash|c|cpp|h|hpp|sql|db|sqlite|bin|exe|dmg|whl|jar|aar)$");
     private static final Pattern UNIT_UID_PATTERN =
             Pattern.compile("^[A-Za-z]{1,8}-\\d{1,10}$");
     private static final Pattern PURE_DIGITS =
@@ -111,17 +137,24 @@ public final class SimpleFeedModel {
         public final int itemCount;
         public final int unreadCount;
         public final int runningAgents;
+        public final long latestActivityMs;
 
         public ProjectOption(String id, String name, int itemCount, int unreadCount) {
-            this(id, name, itemCount, unreadCount, 0);
+            this(id, name, itemCount, unreadCount, 0, 0L);
         }
 
         public ProjectOption(String id, String name, int itemCount, int unreadCount, int runningAgents) {
+            this(id, name, itemCount, unreadCount, runningAgents, 0L);
+        }
+
+        public ProjectOption(String id, String name, int itemCount, int unreadCount,
+                             int runningAgents, long latestActivityMs) {
             this.id = id == null ? "" : id;
             this.name = (name == null || name.isEmpty()) ? this.id : name;
             this.itemCount = Math.max(0, itemCount);
             this.unreadCount = Math.max(0, unreadCount);
             this.runningAgents = Math.max(0, runningAgents);
+            this.latestActivityMs = Math.max(0L, latestActivityMs);
         }
     }
 
@@ -168,6 +201,8 @@ public final class SimpleFeedModel {
         public final boolean overdue;
         public final int pendingCount;
         public final String reviewKind;
+        /** Optional AI agent session ID that authored this post (for avatar tap -> dialog). */
+        public final String authorSessionId;
         public final JSONObject rawItem;
         public final JSONObject rawProject;
 
@@ -264,6 +299,9 @@ public final class SimpleFeedModel {
             this.overdue = overdue;
             this.pendingCount = Math.max(0, pendingCount);
             this.reviewKind = reviewKind == null ? "" : reviewKind.trim().toLowerCase(Locale.ROOT);
+            this.authorSessionId = !this.sessionId.isEmpty()
+                    ? this.sessionId
+                    : extractAuthorSessionId(rawItem);
             this.rawItem = rawItem;
             this.rawProject = rawProject;
         }
@@ -324,15 +362,215 @@ public final class SimpleFeedModel {
         }
 
         public boolean isReviewable() {
-            return KIND_ACCEPTANCE.equals(kind)
-                    || KIND_APPROVAL.equals(kind)
-                    || KIND_DECISION.equals(kind)
-                    || KIND_QUESTION.equals(kind)
-                    || KIND_DELIVERY.equals(kind);
+            return isHomeFeedKind(kind);
         }
 
         public String stableKey() {
             return projectId + "\n" + targetKind.name() + "\n" + uid;
+        }
+
+        /**
+         * Enriches this authoritative {@code /api/me/board} item with richer media/excerpt/note/status
+         * fields from {@code /api/bootstrap} ({@code needs_you}) while preserving {@code board}'s
+         * authoritative {@code unread}, {@code kind}, {@code rawBoardKind}, {@code reviewKind}, and
+         * {@code rawItem} ({@code keys}).
+         */
+        public FeedItem enrichFrom(FeedItem rich) {
+            if (rich == null) return this;
+            List<MediaRef> nextMedia = rich.mediaCount() > mediaCount() ? rich.mediaUrls : mediaUrls;
+            String nextNote = !reviewNote.isEmpty() ? reviewNote : rich.reviewNote;
+            String nextBody = bodyText.length() >= rich.bodyText.length() ? bodyText : rich.bodyText;
+            String nextExcerpt = excerpt.length() >= rich.excerpt.length() ? excerpt : rich.excerpt;
+            String nextStatus = !status.isEmpty() ? status : rich.status;
+            String nextReviewKind = !reviewKind.isEmpty() ? reviewKind : rich.reviewKind;
+            String nextAuthor = !authorLabel.isEmpty() ? authorLabel : rich.authorLabel;
+            String nextUpdated = !updatedAt.isEmpty() ? updatedAt : rich.updatedAt;
+            int nextComments = Math.max(commentCount, rich.commentCount);
+            int nextRound = Math.max(round, rich.round);
+            String nextImportance = !importance.isEmpty() ? importance : rich.importance;
+            int nextPending = Math.max(pendingCount, rich.pendingCount);
+            return new FeedItem(
+                    uid, targetKind, unitUid, sessionId, reviewGroupId,
+                    projectId, projectName, title, nextNote, nextBody, nextExcerpt,
+                    kind, rawBoardKind, !unitType.isEmpty() ? unitType : rich.unitType,
+                    nextStatus, unread, nextMedia, nextAuthor, nextUpdated,
+                    nextComments, nextRound, nextImportance,
+                    blocked || rich.blocked, overdue || rich.overdue,
+                    nextPending, nextReviewKind, rawItem, rawProject);
+        }
+    }
+
+    /** Single message entry for Simple Mode Tab 3 (Messages: replies, mentions, waiting, errors). */
+    public static final class MessageItem {
+        public final String key;
+        public final String category;
+        public final String rawKind;
+        public final String projectId;
+        public final String projectName;
+        public final String unitUid;
+        public final String sessionId;
+        public final String agentTarget;
+        public final String title;
+        public final String authorName;
+        public final String body;
+        public final String parentBody;
+        public final String updatedAt;
+        public final boolean unread;
+        public final List<MediaRef> mediaUrls;
+        public final JSONObject rawItem;
+        public final JSONObject rawProject;
+
+        public MessageItem(
+                String key,
+                String category,
+                String rawKind,
+                String projectId,
+                String projectName,
+                String unitUid,
+                String sessionId,
+                String agentTarget,
+                String title,
+                String authorName,
+                String body,
+                String parentBody,
+                String updatedAt,
+                boolean unread,
+                List<MediaRef> mediaUrls,
+                JSONObject rawItem,
+                JSONObject rawProject) {
+            this.key = key == null ? "" : key.trim();
+            this.category = category == null ? "" : category.trim();
+            this.rawKind = rawKind == null ? "" : rawKind.trim();
+            this.projectId = projectId == null ? "" : projectId.trim();
+            this.projectName = (projectName == null || projectName.trim().isEmpty())
+                    ? this.projectId : projectName.trim();
+            this.unitUid = unitUid == null ? "" : unitUid.trim();
+            this.sessionId = sessionId == null ? "" : sessionId.trim();
+            this.agentTarget = agentTarget == null ? "" : agentTarget.trim();
+            this.title = title == null ? "" : title.trim();
+            this.authorName = authorName == null ? "" : authorName.trim();
+            this.body = body == null ? "" : body.trim();
+            this.parentBody = parentBody == null ? "" : parentBody.trim();
+            this.updatedAt = updatedAt == null ? "" : updatedAt.trim();
+            this.unread = unread;
+            this.mediaUrls = mediaUrls == null
+                    ? Collections.emptyList()
+                    : Collections.unmodifiableList(new ArrayList<>(mediaUrls));
+            this.rawItem = rawItem;
+            this.rawProject = rawProject;
+        }
+
+        public boolean isSessionTarget() {
+            return !sessionId.isEmpty();
+        }
+
+        public boolean isAgentReply() {
+            return "agent_reply".equals(rawKind) && !agentTarget.isEmpty();
+        }
+
+        public FeedItem toFeedItem() {
+            String groupKey;
+            if (MSG_CATEGORY_ERROR.equals(category)
+                    || (MSG_CATEGORY_WAITING.equals(category) && isSessionTarget())) {
+                groupKey = "session";
+            } else if (MSG_CATEGORY_WAITING.equals(category)) {
+                groupKey = "question";
+            } else {
+                groupKey = "reply";
+            }
+            return fromBoardItem(rawProject, rawItem, groupKey);
+        }
+    }
+
+    /** Partitioned message queues parsed directly from {@code /api/me/board}. */
+    public static final class MessageQueues {
+        public static final MessageQueues EMPTY = new MessageQueues(
+                Collections.emptyList(),
+                Collections.emptyList(),
+                Collections.emptyList(),
+                Collections.emptyList(),
+                Collections.emptySet(),
+                Collections.emptyMap());
+
+        public final List<MessageItem> replies;
+        public final List<MessageItem> mentions;
+        public final List<MessageItem> waiting;
+        public final List<MessageItem> errors;
+        public final Set<String> unseenDoneSessionIds;
+        public final Map<String, String> sessionBoardState;
+
+        public MessageQueues(
+                List<MessageItem> replies,
+                List<MessageItem> mentions,
+                List<MessageItem> waiting,
+                List<MessageItem> errors,
+                Set<String> unseenDoneSessionIds,
+                Map<String, String> sessionBoardState) {
+            this.replies = replies == null
+                    ? Collections.emptyList()
+                    : Collections.unmodifiableList(new ArrayList<>(replies));
+            this.mentions = mentions == null
+                    ? Collections.emptyList()
+                    : Collections.unmodifiableList(new ArrayList<>(mentions));
+            this.waiting = waiting == null
+                    ? Collections.emptyList()
+                    : Collections.unmodifiableList(new ArrayList<>(waiting));
+            this.errors = errors == null
+                    ? Collections.emptyList()
+                    : Collections.unmodifiableList(new ArrayList<>(errors));
+            this.unseenDoneSessionIds = unseenDoneSessionIds == null
+                    ? Collections.emptySet()
+                    : Collections.unmodifiableSet(new LinkedHashSet<>(unseenDoneSessionIds));
+            this.sessionBoardState = sessionBoardState == null
+                    ? Collections.emptyMap()
+                    : Collections.unmodifiableMap(new LinkedHashMap<>(sessionBoardState));
+        }
+
+        public int unreadReplyCount() {
+            int n = 0;
+            for (MessageItem it : replies) {
+                if (it.unread) n++;
+            }
+            return n;
+        }
+
+        public int unreadMentionCount() {
+            int n = 0;
+            for (MessageItem it : mentions) {
+                if (it.unread) n++;
+            }
+            return n;
+        }
+
+        public int waitingCount() {
+            return waiting.size();
+        }
+
+        public int errorCount() {
+            return errors.size();
+        }
+
+        public List<MessageItem> itemsForCategory(String category) {
+            if (MSG_CATEGORY_REPLY.equals(category)) return replies;
+            if (MSG_CATEGORY_MENTION.equals(category)) return mentions;
+            if (MSG_CATEGORY_WAITING.equals(category)) return waiting;
+            if (MSG_CATEGORY_ERROR.equals(category)) return errors;
+            return Collections.emptyList();
+        }
+    }
+
+    /** Returns true only for actionable Home Feed kinds (验收/交付包/审批/决策/分配给你). */
+    public static boolean isHomeFeedKind(String kind) {
+        if (kind == null) return false;
+        switch (kind.toLowerCase(Locale.ROOT)) {
+            case KIND_ACCEPTANCE:
+            case KIND_DELIVERY:
+            case KIND_APPROVAL:
+            case KIND_DECISION:
+            case KIND_ASSIGNED:
+                return true;
+            default:
+                return false;
         }
     }
 
@@ -389,7 +627,10 @@ public final class SimpleFeedModel {
         String itemKind = str(item, "kind").toLowerCase(Locale.ROOT);
         String kind = classifyKind(groupKey, item);
         String unitType = str(item, "type");
-        String status = firstNonEmpty(str(item, "status"), "review".equals(g) ? "review" : "");
+        String status = firstNonEmpty(
+                str(item, "state"),
+                str(item, "status"),
+                "review".equals(g) ? "review" : "");
         boolean unread = item.optBoolean("new", false) || item.optBoolean("unread", false);
 
         // Strict target routing: never confuse numeric comment/message IDs or project IDs for unit UIDs
@@ -400,21 +641,27 @@ public final class SimpleFeedModel {
         String displayUid;
 
         boolean looksLikeSession = "session".equals(g) || "session".equals(itemKind)
-                || !str(item, "session_id").isEmpty() && str(item, "uid").isEmpty();
-        boolean looksLikeReviewGroup = itemKind.contains("group")
-                || ("review".equals(g) && item.optJSONArray("members") != null && extractUnitUid(item).isEmpty());
+                || (!str(item, "session_id").isEmpty() && str(item, "uid").isEmpty());
+        String extractedUid = extractUnitUid(item);
+        boolean isExplicitReviewGroup = "review_group".equals(itemKind)
+                || extractedUid.startsWith("RG-")
+                || extractedUid.startsWith("rg-");
+        boolean looksLikeReviewGroup = isExplicitReviewGroup
+                || ("review".equals(g) && item.optJSONArray("members") != null && extractedUid.isEmpty());
 
         if (looksLikeSession) {
             sessionId = firstNonEmpty(str(item, "session_id"), str(item, "run_id"), str(item, "id"));
             targetKind = sessionId.isEmpty() ? TargetKind.PREVIEW_ONLY : TargetKind.SESSION;
             displayUid = sessionId;
-            kind = KIND_SESSION;
+            if (KIND_OTHER.equals(kind)) {
+                kind = classifyKind("session", item);
+            }
         } else if (looksLikeReviewGroup) {
             reviewGroupId = firstNonEmpty(str(item, "id"), str(item, "group_id"), str(item, "uid"));
             targetKind = reviewGroupId.isEmpty() ? TargetKind.PREVIEW_ONLY : TargetKind.REVIEW_GROUP;
             displayUid = reviewGroupId;
         } else {
-            unitUid = extractUnitUid(item);
+            unitUid = extractedUid;
             if (!unitUid.isEmpty()) {
                 targetKind = TargetKind.UNIT;
                 displayUid = unitUid;
@@ -424,30 +671,30 @@ public final class SimpleFeedModel {
             }
         }
 
-        String title = firstNonEmpty(str(item, "title"), str(item, "author_name"), displayUid);
+        String title = cleanTitle(firstNonEmpty(str(item, "title"), str(item, "author_name"), displayUid));
         if (displayUid.isEmpty() && title.isEmpty()) return null;
 
         String reviewNote = firstNonEmpty(
-                str(item, "review_note"),
-                str(item, "note"),
-                str(item, "reason"));
+                extractTextField(item, "review_note"),
+                extractTextField(item, "note"),
+                extractTextField(item, "reason"));
         String bodyText = firstNonEmpty(
-                str(item, "body"),
-                str(item, "review_focus"),
-                str(item, "summary"),
-                str(item, "excerpt_plain"),
-                str(item, "excerpt"),
-                str(item, "preview"),
+                extractTextField(item, "body"),
+                extractTextField(item, "review_focus"),
+                extractTextField(item, "summary"),
+                extractTextField(item, "excerpt_plain"),
+                extractTextField(item, "excerpt"),
+                extractTextField(item, "preview"),
                 reviewNote);
 
         List<MediaRef> media = extractMedia(item, bodyText, reviewNote);
 
         String excerptSource = !reviewNote.isEmpty() && !bodyText.isEmpty() && !bodyText.contains(reviewNote)
-                ? reviewNote + " " + bodyText
+                ? reviewNote + "\n" + bodyText
                 : firstNonEmpty(reviewNote, bodyText);
         String excerpt = foldExcerpt(excerptSource, 220);
 
-        String author = firstNonEmpty(
+        String author = cleanAuthorLabel(firstNonEmpty(
                 str(item, "author_label"),
                 str(item, "author_name"),
                 str(item, "author"),
@@ -455,12 +702,13 @@ public final class SimpleFeedModel {
                 str(item, "agent"),
                 str(item, "platform_label"),
                 str(item, "platform"),
-                str(item, "assignee"));
+                str(item, "assignee")));
         String updatedAt = firstNonEmpty(
                 str(item, "review_since"),
                 str(item, "last_activity_at"),
                 str(item, "updated_at"),
                 str(item, "opened_at"),
+                str(item, "since"),
                 str(item, "created_at"),
                 str(item, "at"));
         int comments = Math.max(
@@ -492,6 +740,26 @@ public final class SimpleFeedModel {
      * Extracts a real ARK unit UID from an item while rejecting numeric message/comment row IDs
      * (e.g. {@code id: 61}) and non-unit identifiers.
      */
+    /** Extracts the authoring AI session ID (e.g. {@code s_2026...}) from board/unit JSON if present. */
+    public static String extractAuthorSessionId(JSONObject item) {
+        if (item == null) return "";
+        String[] directKeys = {"session", "session_id", "run_id", "writer_session"};
+        for (String k : directKeys) {
+            String v = str(item, k);
+            if (!v.isEmpty()) return v;
+        }
+        String[] actorKeys = {"actor", "by", "author", "writer"};
+        for (String k : actorKeys) {
+            String v = str(item, k);
+            int hash = v.indexOf('#');
+            if (hash >= 0 && hash + 1 < v.length()) {
+                String tail = v.substring(hash + 1).trim();
+                if (!tail.isEmpty()) return tail;
+            }
+        }
+        return "";
+    }
+
     public static String extractUnitUid(JSONObject item) {
         if (item == null) return "";
         String[] explicitFields = {"uid", "unit_uid", "unit_id", "unit", "target_uid"};
@@ -579,15 +847,30 @@ public final class SimpleFeedModel {
         return out;
     }
 
-    /** Extracts distinct project filter options from board JSON and parsed feed items. */
+    /** Extracts distinct project filter options sorted by latest activity descending. */
     public static List<ProjectOption> extractProjects(JSONObject boardJson, List<FeedItem> items) {
+        return extractProjects(boardJson, items, false);
+    }
+
+    /**
+     * Extracts project filter options counting ONLY actionable pending Home items (Desktop Needs you
+     * + Assigned), matching Full Mode / Desktop per-project pending counts.
+     */
+    public static List<ProjectOption> extractPendingProjects(JSONObject boardJson, List<FeedItem> items) {
+        return extractProjects(boardJson, items, true);
+    }
+
+    private static List<ProjectOption> extractProjects(
+            JSONObject boardJson, List<FeedItem> items, boolean onlyActionableHome) {
         Map<String, String> names = new LinkedHashMap<>();
         Map<String, Integer> counts = new HashMap<>();
         Map<String, Integer> unreads = new HashMap<>();
         Map<String, Integer> running = new HashMap<>();
+        Map<String, Long> latestMs = new HashMap<>();
 
         if (boardJson != null) {
             JSONArray projects = boardJson.optJSONArray("projects");
+            String[] groupKeys = {"decision", "review", "reply", "question", "assigned", "session"};
             for (int i = 0; projects != null && i < projects.length(); i++) {
                 JSONObject p = projects.optJSONObject(i);
                 if (p == null) continue;
@@ -600,12 +883,43 @@ public final class SimpleFeedModel {
                 if (agents != null) {
                     running.put(id, Math.max(0, agents.optInt("running", 0)));
                 }
+                long best = Math.max(
+                        parseTimestampMs(firstNonEmpty(
+                                str(p, "last_activity_at"),
+                                str(p, "updated_at"),
+                                str(p, "latest_at"))),
+                        latestMs.getOrDefault(id, 0L));
+                JSONObject groups = p.optJSONObject("groups");
+                if (groups != null) {
+                    for (String gk : groupKeys) {
+                        JSONArray arr = groups.optJSONArray(gk);
+                        if (arr == null) continue;
+                        for (int j = 0; j < arr.length(); j++) {
+                            JSONObject entry = arr.optJSONObject(j);
+                            if (entry == null) continue;
+                            long ts = parseTimestampMs(firstNonEmpty(
+                                    str(entry, "last_activity_at"),
+                                    str(entry, "review_since"),
+                                    str(entry, "updated_at"),
+                                    str(entry, "at"),
+                                    str(entry, "since"),
+                                    str(entry, "created_at")));
+                            if (ts > best) best = ts;
+                        }
+                    }
+                }
+                latestMs.put(id, best);
             }
         }
         if (items != null) {
             for (FeedItem it : items) {
                 if (it == null || it.projectId.isEmpty()) continue;
                 if (!names.containsKey(it.projectId)) names.put(it.projectId, it.projectName);
+                long ts = parseTimestampMs(it.updatedAt);
+                if (ts > latestMs.getOrDefault(it.projectId, 0L)) {
+                    latestMs.put(it.projectId, ts);
+                }
+                if (onlyActionableHome && !isActionableHomeItem(it)) continue;
                 counts.put(it.projectId, counts.getOrDefault(it.projectId, 0) + 1);
                 if (it.unread) unreads.put(it.projectId, unreads.getOrDefault(it.projectId, 0) + 1);
             }
@@ -616,9 +930,220 @@ public final class SimpleFeedModel {
             out.add(new ProjectOption(id, e.getValue(),
                     counts.getOrDefault(id, 0),
                     unreads.getOrDefault(id, 0),
-                    running.getOrDefault(id, 0)));
+                    running.getOrDefault(id, 0),
+                    latestMs.getOrDefault(id, 0L)));
         }
+        out.sort((a, b) -> Long.compare(b.latestActivityMs, a.latestActivityMs));
         return out;
+    }
+
+    /**
+     * Parses {@code /api/me/board} directly into partitioned Message queues ({@code replies},
+     * {@code mentions}, {@code waiting}, {@code errors}) plus unseen done session IDs and session
+     * board states, without being shadowed by Home Feed unit-UID deduplication.
+     */
+    public static MessageQueues parseMessageQueues(JSONObject boardJson) {
+        if (boardJson == null) return MessageQueues.EMPTY;
+        JSONArray projects = boardJson.optJSONArray("projects");
+        if (projects == null || projects.length() == 0) return MessageQueues.EMPTY;
+
+        List<MessageItem> replies = new ArrayList<>();
+        List<MessageItem> mentions = new ArrayList<>();
+        List<MessageItem> waiting = new ArrayList<>();
+        List<MessageItem> errors = new ArrayList<>();
+        Set<String> unseenDoneSessionIds = new LinkedHashSet<>();
+        Map<String, String> sessionBoardState = new LinkedHashMap<>();
+
+        for (int i = 0; i < projects.length(); i++) {
+            JSONObject proj = projects.optJSONObject(i);
+            if (proj == null) continue;
+            String projectId = firstNonEmpty(str(proj, "id"), str(proj, "project_id"));
+            String projectName = str(proj, "name");
+            if (projectName.isEmpty()) projectName = projectId;
+            JSONObject groups = proj.optJSONObject("groups");
+            if (groups == null) continue;
+
+            // 1. groups.reply -> replies & mentions
+            JSONArray replyArr = groups.optJSONArray("reply");
+            if (replyArr != null) {
+                for (int j = 0; j < replyArr.length(); j++) {
+                    JSONObject item = replyArr.optJSONObject(j);
+                    if (item == null) continue;
+                    String itemKind = str(item, "kind").toLowerCase(Locale.ROOT);
+                    boolean isMention = "mention".equals(itemKind);
+                    String category = isMention ? MSG_CATEGORY_MENTION : MSG_CATEGORY_REPLY;
+                    JSONObject parentObj = item.optJSONObject("parent");
+                    String parentBody = parentObj != null
+                            ? foldExcerpt(extractTextField(parentObj, "body"), 160) : "";
+                    String body = firstNonEmpty(
+                            extractTextField(item, "body"),
+                            extractTextField(item, "excerpt"),
+                            extractTextField(item, "preview"));
+                    String author = cleanAuthorLabel(firstNonEmpty(
+                            str(item, "author_name"), str(item, "author"), str(item, "actor")));
+                    String unitUid = extractUnitUid(item);
+                    String agentTarget = str(item, "target");
+                    String title = cleanTitle(firstNonEmpty(str(item, "title"), unitUid, author));
+                    String at = firstNonEmpty(
+                            str(item, "at"), str(item, "updated_at"),
+                            str(item, "since"), str(item, "created_at"));
+                    boolean unread = item.optBoolean("new", false) || item.optBoolean("unread", false);
+                    List<MediaRef> media = extractMedia(item, body);
+                    String key = firstNonEmpty(
+                            str(item, "key"),
+                            projectId + ":" + category + ":"
+                                    + firstNonEmpty(str(item, "id"), unitUid, agentTarget, String.valueOf(j)));
+                    MessageItem msg = new MessageItem(
+                            key, category, itemKind, projectId, projectName,
+                            unitUid, "", agentTarget, title, author, body, parentBody,
+                            at, unread, media, item, proj);
+                    if (isMention) {
+                        mentions.add(msg);
+                    } else {
+                        replies.add(msg);
+                    }
+                }
+            }
+
+            // 2. groups.question -> waiting
+            JSONArray questionArr = groups.optJSONArray("question");
+            if (questionArr != null) {
+                for (int j = 0; j < questionArr.length(); j++) {
+                    JSONObject item = questionArr.optJSONObject(j);
+                    if (item == null) continue;
+                    String sid = firstNonEmpty(str(item, "session_id"), str(item, "run_id"));
+                    String unitUid = sid.isEmpty() ? extractUnitUid(item) : "";
+                    String body = firstNonEmpty(
+                            joinQuestionLines(item.optJSONArray("questions")),
+                            extractTextField(item, "body"),
+                            extractTextField(item, "reason"),
+                            extractTextField(item, "excerpt"),
+                            extractTextField(item, "preview"));
+                    String author = cleanAuthorLabel(firstNonEmpty(
+                            str(item, "author_name"), str(item, "author"), str(item, "actor"),
+                            str(item, "agent"), str(item, "platform_label"), str(item, "platform")));
+                    String title = cleanTitle(firstNonEmpty(str(item, "title"), unitUid, sid, author));
+                    String at = firstNonEmpty(
+                            str(item, "at"), str(item, "updated_at"),
+                            str(item, "since"), str(item, "last_activity_at"), str(item, "created_at"));
+                    boolean unread = item.optBoolean("new", true) || item.optBoolean("unread", false);
+                    List<MediaRef> media = extractMedia(item, body);
+                    String rawKind = firstNonEmpty(str(item, "kind").toLowerCase(Locale.ROOT), "question");
+                    String key = firstNonEmpty(
+                            str(item, "key"),
+                            projectId + ":waiting:"
+                                    + firstNonEmpty(sid, unitUid, str(item, "id"), String.valueOf(j)));
+                    waiting.add(new MessageItem(
+                            key, MSG_CATEGORY_WAITING, rawKind, projectId, projectName,
+                            unitUid, sid, "", title, author, body, "",
+                            at, unread, media, item, proj));
+                }
+            }
+
+            // 3. groups.session -> waiting, errors, unseenDoneSessionIds, sessionBoardState
+            JSONArray sessionArr = groups.optJSONArray("session");
+            if (sessionArr != null) {
+                for (int j = 0; j < sessionArr.length(); j++) {
+                    JSONObject item = sessionArr.optJSONObject(j);
+                    if (item == null) continue;
+                    String sid = firstNonEmpty(str(item, "id"), str(item, "session_id"), str(item, "run_id"));
+                    String state = firstNonEmpty(str(item, "state"), str(item, "status")).toLowerCase(Locale.ROOT);
+                    if (!sid.isEmpty() && !state.isEmpty()) {
+                        sessionBoardState.put(sid, state);
+                    }
+                    String author = cleanAuthorLabel(firstNonEmpty(
+                            str(item, "author_label"), str(item, "author_name"),
+                            str(item, "author"), str(item, "actor"),
+                            str(item, "agent"), str(item, "platform_label"), str(item, "platform")));
+                    String title = cleanTitle(firstNonEmpty(str(item, "title"), sid, author));
+                    String at = firstNonEmpty(
+                            str(item, "since"), str(item, "last_activity_at"),
+                            str(item, "updated_at"), str(item, "at"), str(item, "created_at"));
+
+                    if ("waiting".equals(state) || "waiting_user".equals(state)) {
+                        String body = firstNonEmpty(
+                                joinQuestionLines(item.optJSONArray("questions")),
+                                extractTextField(item, "reason"),
+                                extractTextField(item, "preview"),
+                                title);
+                        boolean unread = item.optBoolean("new", true);
+                        List<MediaRef> media = extractMedia(item, body);
+                        String key = firstNonEmpty(
+                                str(item, "key"),
+                                projectId + ":waiting:" + firstNonEmpty(sid, String.valueOf(j)));
+                        waiting.add(new MessageItem(
+                                key, MSG_CATEGORY_WAITING, "waiting", projectId, projectName,
+                                "", sid, "", title, author, body, "",
+                                at, unread, media, item, proj));
+                    } else if ("error".equals(state) || "failed".equals(state)) {
+                        String body = firstNonEmpty(
+                                extractTextField(item, "reason"),
+                                extractTextField(item, "error"),
+                                extractTextField(item, "preview"));
+                        boolean unread = item.optBoolean("new", true);
+                        List<MediaRef> media = extractMedia(item, body);
+                        String key = firstNonEmpty(
+                                str(item, "key"),
+                                projectId + ":error:" + firstNonEmpty(sid, String.valueOf(j)));
+                        errors.add(new MessageItem(
+                                key, MSG_CATEGORY_ERROR, "error", projectId, projectName,
+                                "", sid, "", title, author, body, "",
+                                at, unread, media, item, proj));
+                    } else if ("done".equals(state)) {
+                        if (!sid.isEmpty() && item.optBoolean("new", true)) {
+                            unseenDoneSessionIds.add(sid);
+                        }
+                    }
+                }
+            }
+        }
+
+        sortMessagesUnreadFirst(replies);
+        sortMessagesUnreadFirst(mentions);
+        sortMessagesByTimeDesc(waiting);
+        sortMessagesByTimeDesc(errors);
+
+        return new MessageQueues(replies, mentions, waiting, errors, unseenDoneSessionIds, sessionBoardState);
+    }
+
+    private static String joinQuestionLines(JSONArray arr) {
+        if (arr == null || arr.length() == 0) return "";
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < arr.length(); i++) {
+            Object el = arr.opt(i);
+            String line;
+            if (el instanceof JSONObject) {
+                line = extractFromTextObject((JSONObject) el);
+            } else if (el != null && el != JSONObject.NULL) {
+                line = unwrapStructuredText(el.toString());
+            } else {
+                line = "";
+            }
+            if (line != null && !line.trim().isEmpty()) {
+                if (sb.length() > 0) sb.append('\n');
+                sb.append(line.trim());
+            }
+        }
+        return sb.toString();
+    }
+
+    private static void sortMessagesUnreadFirst(List<MessageItem> list) {
+        if (list == null || list.size() <= 1) return;
+        list.sort((a, b) -> {
+            if (a.unread != b.unread) return a.unread ? -1 : 1;
+            return compareMessageTimeDesc(a, b);
+        });
+    }
+
+    private static void sortMessagesByTimeDesc(List<MessageItem> list) {
+        if (list == null || list.size() <= 1) return;
+        list.sort(SimpleFeedModel::compareMessageTimeDesc);
+    }
+
+    private static int compareMessageTimeDesc(MessageItem a, MessageItem b) {
+        int cmpTs = Long.compare(parseTimestampMs(b.updatedAt), parseTimestampMs(a.updatedAt));
+        if (cmpTs != 0) return cmpTs;
+        return b.updatedAt.compareTo(a.updatedAt);
     }
 
     // ------------------------------------------------------ Classification
@@ -629,23 +1154,62 @@ public final class SimpleFeedModel {
         String reviewKind = str(item, "review_kind").toLowerCase(Locale.ROOT);
         String type = str(item, "type").toLowerCase(Locale.ROOT);
 
-        if ("session".equals(g) || "session".equals(itemKind)) return KIND_SESSION;
-        if ("decision".equals(g) || "decision".equals(itemKind) || "decision".equals(type)) return KIND_DECISION;
-        if ("question".equals(g) || "reply".equals(g)
-                || "question".equals(type) || "question".equals(itemKind)
-                || itemKind.contains("question") || itemKind.contains("reply")) {
+        // Strict board-group precedence (mirrors server/myboard.go & Full Mode Needs breakdown):
+        // 1. Messages-tab groups (session / reply / question) NEVER leak into Home decision/approval queues,
+        //    even if a reply targets a closed decision node or a session awaits tool approval (智能体).
+        if ("session".equals(g) || "session".equals(itemKind)) {
+            String state = firstNonEmpty(str(item, "state"), str(item, "status")).toLowerCase(Locale.ROOT);
+            if ("waiting".equals(state) || "waiting_user".equals(state)) {
+                return KIND_QUESTION;
+            }
+            if ("error".equals(state) || "failed".equals(state)) {
+                return KIND_SESSION_ERROR;
+            }
+            return KIND_SESSION;
+        }
+        if ("reply".equals(g)) {
+            if ("mention".equals(itemKind)) return KIND_MENTION;
+            return KIND_REPLY;
+        }
+        if ("question".equals(g)) {
             return KIND_QUESTION;
         }
-        if ("approval".equals(reviewKind) || "approval".equals(itemKind)) return KIND_APPROVAL;
-        if (itemKind.contains("delivery") || itemKind.contains("review_group") || item.optJSONArray("members") != null) {
-            return KIND_DELIVERY;
+        // 2. Home-tab groups (assigned / decision / review)
+        if ("assigned".equals(g)) {
+            return KIND_ASSIGNED;
         }
-        if ("review".equals(g) || "review".equals(itemKind) || "review".equals(str(item, "status"))) {
+        if ("decision".equals(g)) {
+            return KIND_DECISION;
+        }
+        if ("review".equals(g)) {
+            if ("approval".equals(reviewKind) || "approval".equals(itemKind)) return KIND_APPROVAL;
+            if ("review_group".equals(itemKind) || itemKind.contains("delivery")
+                    || (item != null && item.optJSONArray("members") != null)) {
+                return KIND_DELIVERY;
+            }
             return KIND_ACCEPTANCE;
         }
-        if ("assigned".equals(g)) {
+        if ("unit".equals(g)) {
+            if ("decision".equals(type)) return KIND_DECISION;
             if ("approval".equals(reviewKind)) return KIND_APPROVAL;
-            return KIND_OTHER;
+            return KIND_ACCEPTANCE;
+        }
+        // 3. Fallback when groupKey is empty (e.g. standalone unit / bootstrap item)
+        if ("mention".equals(itemKind)) return KIND_MENTION;
+        if (itemKind.contains("reply")) return KIND_REPLY;
+        if ("question".equals(type) || "question".equals(itemKind) || itemKind.contains("question")) {
+            return KIND_QUESTION;
+        }
+        if ("decision".equals(itemKind) || "decision".equals(type)) {
+            return KIND_DECISION;
+        }
+        if ("approval".equals(reviewKind) || "approval".equals(itemKind)) return KIND_APPROVAL;
+        if ("review_group".equals(itemKind) || itemKind.contains("delivery")
+                || (item != null && item.optJSONArray("members") != null)) {
+            return KIND_DELIVERY;
+        }
+        if ("review".equals(itemKind) || "review".equals(str(item, "status"))) {
+            return KIND_ACCEPTANCE;
         }
         return KIND_OTHER;
     }
@@ -656,8 +1220,12 @@ public final class SimpleFeedModel {
             case KIND_ACCEPTANCE: return KIND_ACCEPTANCE;
             case KIND_APPROVAL: return KIND_APPROVAL;
             case KIND_DECISION: return KIND_DECISION;
+            case KIND_ASSIGNED: return KIND_ASSIGNED;
             case KIND_QUESTION: return KIND_QUESTION;
+            case KIND_REPLY: return KIND_REPLY;
+            case KIND_MENTION: return KIND_MENTION;
             case KIND_SESSION: return KIND_SESSION;
+            case KIND_SESSION_ERROR: return KIND_SESSION_ERROR;
             case KIND_DELIVERY: return KIND_DELIVERY;
             default: return KIND_OTHER;
         }
@@ -669,7 +1237,11 @@ public final class SimpleFeedModel {
             case KIND_APPROVAL: return 5;
             case KIND_ACCEPTANCE: return 4;
             case KIND_DELIVERY: return 4;
+            case KIND_ASSIGNED: return 4;
             case KIND_QUESTION: return 3;
+            case KIND_MENTION: return 3;
+            case KIND_REPLY: return 3;
+            case KIND_SESSION_ERROR: return 3;
             case KIND_SESSION: return 2;
             default: return 1;
         }
@@ -678,13 +1250,17 @@ public final class SimpleFeedModel {
     // --------------------------------------------------- Excerpt & Markdown
 
     /**
-     * Strips markdown headers, code fences, image tags, links, and formatting into crisp readable
-     * prose for Zhihu 3-line folded cards, capped cleanly at {@code maxChars}.
+     * Strips markdown headers, code fences, raw JSON objects, HTML tags, shell/code lines, image
+     * tags, links, and formatting into crisp readable prose for Feed cards, capped cleanly at
+     * {@code maxChars}.
      */
     public static String foldExcerpt(String text, int maxChars) {
         if (text == null || text.trim().isEmpty()) return "";
         if (maxChars <= 0) return "";
-        String cleaned = stripMarkdownLines(text)
+        String unwrapped = unwrapStructuredText(text);
+        String cleaned = stripMarkdownLines(unwrapped)
+                .replaceAll("\\((?:gpu|s|prj|job)_[0-9a-fA-F]{8,}\\)", "")
+                .replaceAll("\\b(?:gpu|s|prj|job)_[0-9a-fA-F]{10,}\\b", "")
                 .replace('\r', ' ')
                 .replace('\n', ' ')
                 .replaceAll("\\s+", " ")
@@ -699,19 +1275,123 @@ public final class SimpleFeedModel {
         return cleaned.substring(0, cut).trim() + "…";
     }
 
+    /** Extracts human prose from a JSON field that may be a String or nested JSONObject (e.g. {@code preview: {"text":...}}). */
+    public static String extractTextField(JSONObject item, String key) {
+        if (item == null || key == null || !item.has(key) || item.isNull(key)) return "";
+        Object raw = item.opt(key);
+        if (raw == null || raw == JSONObject.NULL) return "";
+        if (raw instanceof JSONObject) {
+            return extractFromTextObject((JSONObject) raw);
+        }
+        if (raw instanceof JSONArray) {
+            JSONArray arr = (JSONArray) raw;
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < arr.length() && sb.length() < 400; i++) {
+                Object el = arr.opt(i);
+                String part = (el instanceof JSONObject)
+                        ? extractFromTextObject((JSONObject) el)
+                        : (el == null ? "" : unwrapStructuredText(el.toString()));
+                if (!part.isEmpty()) {
+                    if (sb.length() > 0) sb.append('\n');
+                    sb.append(part);
+                }
+            }
+            return sb.toString().trim();
+        }
+        String s = raw.toString().trim();
+        if ("null".equals(s)) return "";
+        return unwrapStructuredText(s);
+    }
+
+    private static String extractFromTextObject(JSONObject obj) {
+        if (obj == null) return "";
+        String[] keys = {"text", "summary", "excerpt", "body", "message", "content", "reason", "prompt", "title"};
+        for (String k : keys) {
+            if (!obj.has(k) || obj.isNull(k)) continue;
+            Object v = obj.opt(k);
+            if (v instanceof JSONObject) {
+                String nested = extractFromTextObject((JSONObject) v);
+                if (!nested.isEmpty()) return nested;
+            } else if (v != null) {
+                String s = unwrapStructuredText(v.toString());
+                if (!s.isEmpty()) return s;
+            }
+        }
+        return "";
+    }
+
+    /** If a string is a serialized JSON payload (e.g. {@code {"text":"..."}}), unwraps its human prose. */
+    public static String unwrapStructuredText(String raw) {
+        if (raw == null) return "";
+        String s = raw.trim();
+        if (s.isEmpty() || "null".equals(s)) return "";
+        if (s.startsWith("{") && s.contains("\"")) {
+            try {
+                JSONObject parsed = new JSONObject(s);
+                String extracted = extractFromTextObject(parsed);
+                if (!extracted.isEmpty()) return extracted;
+                return "";
+            } catch (Exception ignored) {
+                // Truncated JSON blob like {"text":"T-0203 ...
+                Matcher m = Pattern.compile("\"(?:text|summary|message|content|title|reason|prompt)\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)").matcher(s);
+                if (m.find()) {
+                    return m.group(1)
+                            .replace("\\n", "\n")
+                            .replace("\\r", " ")
+                            .replace("\\t", " ")
+                            .replace("\\\"", "\"")
+                            .replace("\\\\", "\\")
+                            .trim();
+                }
+                if (s.matches("^\\{\\s*\"[A-Za-z0-9_.-]+\"\\s*:.*")) return "";
+            }
+        }
+        return s;
+    }
+
+    static String cleanTitle(String raw) {
+        String s = unwrapStructuredText(raw);
+        if (s.isEmpty()) return "";
+        s = EXPLICIT_ANCHOR_ID.matcher(s).replaceAll("");
+        s = HTML_TAG.matcher(s).replaceAll("");
+        s = s.replaceAll("\\s+", " ").trim();
+        return s;
+    }
+
+    static String cleanAuthorLabel(String raw) {
+        if (raw == null) return "";
+        String s = raw.trim();
+        if (s.isEmpty()) return "";
+        int hash = s.indexOf('#');
+        if (hash > 0) s = s.substring(0, hash);
+        if (s.startsWith("agent:") && s.length() > 6) s = s.substring(6);
+        else if (s.startsWith("human:") && s.length() > 6) s = s.substring(6);
+        if ("ui".equalsIgnoreCase(s)) return "ARK";
+        if ("antigravity".equalsIgnoreCase(s)) return "Antigravity";
+        if ("codex".equalsIgnoreCase(s)) return "Codex";
+        if ("claude".equalsIgnoreCase(s)) return "Claude";
+        return s.trim();
+    }
+
     static String stripMarkdownLines(String raw) {
         if (raw == null || raw.trim().isEmpty()) return "";
         String s = CODE_FENCE.matcher(raw).replaceAll(" ");
+        s = UNCLOSED_CODE_FENCE.matcher(s).replaceAll(" ");
+        s = LATEX_BLOCK.matcher(s).replaceAll(" ");
         s = MD_IMAGE.matcher(s).replaceAll("");
         s = MD_LINK.matcher(s).replaceAll("$1");
+        s = HTML_TAG.matcher(s).replaceAll(" ");
         s = EXPLICIT_ANCHOR_ID.matcher(s).replaceAll("");
         s = REVIEW_ANCHOR.matcher(s).replaceAll("");
+        s = FILE_URI_OR_ABS_PATH.matcher(s).replaceAll(" ");
+        s = HEX_HASH.matcher(s).replaceAll("");
 
         StringBuilder out = new StringBuilder();
         for (String rawLine : s.split("\\r?\\n")) {
             String line = rawLine.trim();
             if (line.isEmpty()) continue;
             if (line.matches("^[-*_]{3,}$") || line.matches("^\\|?[\\s:-]+\\|?[\\s|:-]*$")) continue;
+            if (looksLikeCodeOrJsonLine(line)) continue;
             line = line.replaceFirst("^#{1,6}\\s+", "");
             line = line.replaceFirst("^>+\\s*", "");
             line = line.replaceFirst("^(?:[-*+]|\\d+[.)])\\s+", "");
@@ -724,11 +1404,39 @@ public final class SimpleFeedModel {
                     .replace('|', ' ')
                     .replaceAll("\\s+", " ")
                     .trim();
-            if (line.isEmpty()) continue;
+            if (line.isEmpty() || looksLikeCodeOrJsonLine(line)) continue;
             if (out.length() > 0) out.append('\n');
             out.append(line);
         }
         return out.toString();
+    }
+
+    /** Returns true for lines that are raw code, JSON, shell commands, stack traces, or logs. */
+    static boolean looksLikeCodeOrJsonLine(String line) {
+        if (line == null || line.isEmpty()) return true;
+        String t = line.trim();
+        if ((t.startsWith("{") && t.contains("\":")) || (t.startsWith("[{") && t.contains("\":"))) return true;
+        if (t.startsWith("```") || t.startsWith("~~~")) return true;
+        if (t.matches("^(?:import|package|public|private|protected|class|interface|enum|func|def|const|let|var|return|from|export|typedef|struct|async|await)\\s+.*")) {
+            return true;
+        }
+        if (t.matches("^(?:\\$\\s+|git\\s+|cd\\s+|python3?\\s+|bash\\s+|sh\\s+|adb\\s+|curl\\s+|npm\\s+|gradle\\s+|./gradlew\\s+|go\\s+test\\s+|pytest\\s+).*")) {
+            return true;
+        }
+        if (t.startsWith("at ") && t.contains("(") && t.endsWith(")")) return true;
+        if (t.startsWith("Traceback (most recent call last)")) return true;
+        if (t.endsWith(";") && (t.contains("(") || t.contains("="))) return true;
+        // High code-punctuation density on non-CJK lines (e.g. "foo.bar(baz, qux) => { ... }")
+        boolean hasCjk = false;
+        int codePunct = 0;
+        for (int i = 0; i < t.length(); i++) {
+            char ch = t.charAt(i);
+            if (ch >= 0x4E00 && ch <= 0x9FFF) { hasCjk = true; break; }
+            if (ch == '{' || ch == '}' || ch == ';' || ch == '<' || ch == '>' || ch == '=' || ch == '[' || ch == ']') {
+                codePunct++;
+            }
+        }
+        return !hasCjk && t.length() >= 12 && codePunct >= 4 && (codePunct * 100 / t.length()) >= 18;
     }
 
     // --------------------------------------------------- Waterfall & Filtering
@@ -802,14 +1510,46 @@ public final class SimpleFeedModel {
             String channel,
             String searchQuery,
             long nowMs) {
+        return filterItems(items, selectedProjectIds, channel, searchQuery, nowMs, FEED_SCOPE_PENDING);
+    }
+
+    /**
+     * Full Home-feed filter overload supporting device-local feed scope:
+     * {@link #FEED_SCOPE_PENDING} (default — excludes decided decisions and closed items),
+     * {@link #FEED_SCOPE_UNREAD} (unread pending items only), or
+     * {@link #FEED_SCOPE_ALL} (includes handled/closed items).
+     */
+    public static List<FeedItem> filterItems(
+            List<FeedItem> items,
+            Set<String> selectedProjectIds,
+            String channel,
+            String searchQuery,
+            long nowMs,
+            String feedScope) {
         if (items == null || items.isEmpty()) return Collections.emptyList();
         boolean filterProjects = selectedProjectIds != null && !selectedProjectIds.isEmpty();
         String ch = (channel == null || channel.isEmpty()) ? FILTER_RECOMMEND : channel.toLowerCase(Locale.ROOT);
         String needle = searchQuery == null ? "" : searchQuery.trim().toLowerCase(Locale.ROOT);
+        String scope = (feedScope == null || feedScope.isEmpty()) ? FEED_SCOPE_PENDING : feedScope.toLowerCase(Locale.ROOT);
+        boolean isHomeChannel = FILTER_ALL.equals(ch)
+                || FILTER_HOT.equals(ch)
+                || FILTER_ACCEPTANCE.equals(ch)
+                || FILTER_APPROVAL.equals(ch)
+                || FILTER_DECISION.equals(ch)
+                || FILTER_ASSIGNED.equals(ch);
         List<FeedItem> out = new ArrayList<>();
         for (FeedItem it : items) {
             if (it == null) continue;
             if (filterProjects && !selectedProjectIds.contains(it.projectId)) continue;
+            if (isHomeChannel) {
+                if (FEED_SCOPE_ALL.equals(scope)) {
+                    if (!isHomeFeedKind(it.kind)) continue;
+                } else if (FEED_SCOPE_UNREAD.equals(scope)) {
+                    if (!isActionableHomeItem(it) || !it.unread) continue;
+                } else {
+                    if (!isActionableHomeItem(it)) continue;
+                }
+            }
             if (FILTER_FOLLOWING.equals(ch)) {
                 if (!filterProjects && !it.unread) continue;
             } else if (FILTER_HOT.equals(ch)) {
@@ -820,12 +1560,141 @@ public final class SimpleFeedModel {
             if (!needle.isEmpty() && !matchesQuery(it, needle)) continue;
             out.add(it);
         }
-        if (FILTER_HOT.equals(ch)) {
+        if (!needle.isEmpty()) {
+            out.sort((a, b) -> {
+                int cmpRel = Integer.compare(smartQueryScore(b, needle), smartQueryScore(a, needle));
+                if (cmpRel != 0) return cmpRel;
+                int cmpBase = FILTER_HOT.equals(ch)
+                        ? Integer.compare(hotScore(b, nowMs), hotScore(a, nowMs))
+                        : Integer.compare(recommendScore(b, nowMs), recommendScore(a, nowMs));
+                if (cmpBase != 0) return cmpBase;
+                return Long.compare(parseTimestampMs(b.updatedAt), parseTimestampMs(a.updatedAt));
+            });
+        } else if (FILTER_HOT.equals(ch)) {
             sortForHotList(out, nowMs);
         } else if (FILTER_RECOMMEND.equals(ch)) {
             sortForRecommend(out, nowMs);
+        } else {
+            out.sort((a, b) -> {
+                int cmpUnread = Boolean.compare(b.unread, a.unread);
+                if (cmpUnread != 0) return cmpUnread;
+                int cmpTs = Long.compare(parseTimestampMs(b.updatedAt), parseTimestampMs(a.updatedAt));
+                if (cmpTs != 0) return cmpTs;
+                int cmpStr = b.updatedAt.compareTo(a.updatedAt);
+                if (cmpStr != 0) return cmpStr;
+                return a.uid.compareTo(b.uid);
+            });
         }
         return out;
+    }
+
+    /**
+     * Exact Android mirror of Desktop {@code Needs you} ({@code store/needsopen.go}
+     * {@code needsYouCond} &amp; {@code web/js/needs-model.js} {@code inNeedsYou}) plus
+     * open {@code Assigned to me} ({@code store/assignments.go} {@code AssignedTo}):
+     * <ul>
+     *   <li>Excludes all Messages-tab groups ({@code reply}, {@code question}, {@code session}).</li>
+     *   <li>Excludes archived, closed, decided, or dismissed items ({@code done}, {@code abandoned},
+     *       {@code archived}, etc.).</li>
+     *   <li><b>Decision</b>: pending iff {@code !archived && !isClosedStatus(status)}
+     *       ({@code store.IsOpenDecision}).</li>
+     *   <li><b>Acceptance / Approval / Delivery</b>: pending iff {@code status == "review"}
+     *       ({@code store.needsYouCond}), or omitted status strictly when sourced from the
+     *       server-filtered {@code review} queue. Any unit whose status is {@code active},
+     *       {@code open}, {@code blocked}, {@code done}, etc. is strictly excluded.</li>
+     *   <li><b>Assigned</b>: pending iff sourced from {@code groups.assigned} and not closed.</li>
+     * </ul>
+     */
+    public static boolean isActionableHomeItem(FeedItem item) {
+        if (item == null || !isHomeFeedKind(item.kind)) return false;
+        String rawGroup = item.rawBoardKind == null ? "" : item.rawBoardKind.trim().toLowerCase(Locale.ROOT);
+        if ("reply".equals(rawGroup) || "question".equals(rawGroup) || "session".equals(rawGroup)) {
+            return false;
+        }
+        String st = item.status == null ? "" : item.status.trim().toLowerCase(Locale.ROOT);
+        if (isClosedHomeStatus(st)) return false;
+        if (item.rawItem != null) {
+            if (item.rawItem.optBoolean("archived", false)
+                    || item.rawItem.optBoolean("closed", false)
+                    || item.rawItem.optBoolean("decided", false)) {
+                return false;
+            }
+            if (item.rawItem.has("open") && !item.rawItem.isNull("open")
+                    && !item.rawItem.optBoolean("open", true)) {
+                return false;
+            }
+            String rawSt = item.rawItem.optString("status", "").trim().toLowerCase(Locale.ROOT);
+            if (isClosedHomeStatus(rawSt)) return false;
+            if (st.isEmpty()) st = rawSt;
+            String rawState = item.rawItem.optString("state", "").trim().toLowerCase(Locale.ROOT);
+            if (isClosedHomeStatus(rawState)) return false;
+            if (st.isEmpty()) st = rawState;
+        }
+        if (KIND_DECISION.equals(item.kind)) {
+            return true;
+        }
+        if (KIND_ASSIGNED.equals(item.kind)) {
+            return !"unit".equals(rawGroup);
+        }
+        // Acceptance / Approval / Delivery: Desktop Needs you strictly requires status == "review"
+        if (!st.isEmpty()) {
+            return "review".equals(st);
+        }
+        return "review".equals(rawGroup)
+                || KIND_ACCEPTANCE.equals(rawGroup)
+                || KIND_APPROVAL.equals(rawGroup)
+                || KIND_DELIVERY.equals(rawGroup)
+                || "review_group".equals(rawGroup)
+                || "auto_group".equals(rawGroup);
+    }
+
+    private static boolean isClosedHomeStatus(String st) {
+        if (st == null || st.isEmpty()) return false;
+        switch (st) {
+            case "done":
+            case "decided":
+            case "abandoned":
+            case "archived":
+            case "closed":
+            case "dismissed":
+            case "resolved":
+            case "completed":
+            case "accepted":
+            case "sent_back":
+            case "sent-back":
+            case "answered":
+            case "cleared":
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    /**
+     * Computes the Simple Mode Home bottom-bar badge across the currently selected projects:
+     * counts ALL pending Home-feed items (acceptance, approval, decision, assigned — excluding
+     * Messages-tab items and already-decided/closed items), displaying total pending count
+     * in amber ({@link UnreadBadges.NeedsBadge.State#NEW}) when any visible item is unread and
+     * grey ({@link UnreadBadges.NeedsBadge.State#SEEN}) when all are read.
+     */
+    public static UnreadBadges.NeedsBadge computeHomeBadge(
+            List<FeedItem> allItems,
+            Set<String> visibleProjectIds,
+            boolean allProjectsHidden) {
+        if (allProjectsHidden || allItems == null || allItems.isEmpty()) {
+            return UnreadBadges.NeedsBadge.EMPTY;
+        }
+        boolean filterProjects = visibleProjectIds != null && !visibleProjectIds.isEmpty();
+        int total = 0;
+        int unread = 0;
+        for (FeedItem it : allItems) {
+            if (it == null) continue;
+            if (!isActionableHomeItem(it)) continue;
+            if (filterProjects && !visibleProjectIds.contains(it.projectId)) continue;
+            total++;
+            if (it.unread) unread++;
+        }
+        return UnreadBadges.NeedsBadge.withTotalLabel(total, unread);
     }
 
     // ----------------------------------------- Smart 推荐 & Authentic 热榜 Ranking
@@ -857,6 +1726,9 @@ public final class SimpleFeedModel {
                 break;
             case KIND_ACCEPTANCE:
                 score += 28;
+                break;
+            case KIND_ASSIGNED:
+                score += 26;
                 break;
             case KIND_QUESTION:
                 score += 26;
@@ -911,10 +1783,12 @@ public final class SimpleFeedModel {
         sortForRecommend(items, System.currentTimeMillis());
     }
 
-    /** Deterministic in-place sort for the Zhihu 「推荐」 tab using {@code nowMs}. */
+    /** Deterministic in-place sort for the Zhihu 「推荐」 tab using {@code nowMs}: unread pinned first, then smart score. */
     public static void sortForRecommend(List<FeedItem> items, long nowMs) {
         if (items == null || items.size() <= 1) return;
         items.sort((a, b) -> {
+            int cmpUnread = Boolean.compare(b.unread, a.unread);
+            if (cmpUnread != 0) return cmpUnread;
             int cmpScore = Integer.compare(recommendScore(b, nowMs), recommendScore(a, nowMs));
             if (cmpScore != 0) return cmpScore;
             int cmpTs = Long.compare(parseTimestampMs(b.updatedAt), parseTimestampMs(a.updatedAt));
@@ -1089,26 +1963,256 @@ public final class SimpleFeedModel {
         }
     }
 
-    public static boolean matchesQuery(FeedItem item, String lowerNeedle) {
-        if (item == null || lowerNeedle == null || lowerNeedle.isEmpty()) return true;
-        return containsLower(item.title, lowerNeedle)
-                || containsLower(item.uid, lowerNeedle)
-                || containsLower(item.unitUid, lowerNeedle)
-                || containsLower(item.excerpt, lowerNeedle)
-                || containsLower(item.reviewNote, lowerNeedle)
-                || containsLower(item.bodyText, lowerNeedle)
-                || containsLower(item.projectName, lowerNeedle)
-                || containsLower(item.authorLabel, lowerNeedle);
+    /**
+     * Smart fuzzy + multi-token search matcher (non-rigid): supports multi-word out-of-order
+     * queries, separator-insensitive UID matching ({@code t273} -> {@code T-0273}), non-contiguous
+     * CJK matching ({@code 评论折叠} -> {@code 评论区的折叠}), kind aliases ({@code 验收/审批/决策/分配}),
+     * ordered subsequence matching, and 1-edit-distance Latin typo tolerance.
+     */
+    public static boolean matchesQuery(FeedItem item, String query) {
+        if (item == null || query == null || query.trim().isEmpty()) return true;
+        return smartQueryScore(item, query) > 0;
     }
 
-    private static boolean containsLower(String haystack, String lowerNeedle) {
-        return haystack != null && !haystack.isEmpty()
-                && haystack.toLowerCase(Locale.ROOT).contains(lowerNeedle);
+    /** Returns a positive relevance score when {@code item} smartly matches {@code query}, else 0. */
+    public static int smartQueryScore(FeedItem item, String query) {
+        if (item == null || query == null) return 0;
+        String trimmed = query.trim().toLowerCase(Locale.ROOT);
+        if (trimmed.isEmpty()) return 1;
+
+        String title = safeLower(item.title);
+        String uid = safeLower(item.uid);
+        String unitUid = safeLower(item.unitUid);
+        String project = safeLower(item.projectName);
+        String author = safeLower(item.authorLabel);
+        String kindAliases = kindSearchAliases(item.kind);
+        String secondary = safeLower(item.excerpt) + " " + safeLower(item.reviewNote) + " " + safeLower(item.bodyText);
+        String primaryCombined = title + " " + uid + " " + unitUid + " " + project + " " + author + " " + kindAliases;
+        String allCombined = primaryCombined + " " + secondary;
+
+        // Direct full-phrase boost
+        int phraseBonus = 0;
+        if (uid.equals(trimmed) || unitUid.equals(trimmed) || title.equals(trimmed)) {
+            phraseBonus = 140;
+        } else if (title.contains(trimmed) || uid.contains(trimmed) || unitUid.contains(trimmed)) {
+            phraseBonus = 80;
+        } else if (project.contains(trimmed) || author.contains(trimmed) || kindAliases.contains(trimmed)) {
+            phraseBonus = 50;
+        } else if (secondary.contains(trimmed)) {
+            phraseBonus = 25;
+        }
+
+        // Tokenize on whitespace & common punctuation; every token must match smartly
+        String[] rawTokens = trimmed.split("[\\s,，、/;:：]+");
+        List<String> tokens = new ArrayList<>();
+        for (String tok : rawTokens) {
+            if (!tok.isEmpty()) tokens.add(tok);
+        }
+        if (tokens.isEmpty()) return phraseBonus > 0 ? phraseBonus : 1;
+
+        String compactUid = compactAlnum(uid + " " + unitUid);
+        String compactPrimary = compactAlnum(primaryCombined);
+        String compactAll = compactAlnum(allCombined);
+        String[] primaryWords = splitAsciiWords(primaryCombined);
+        String[] allWords = splitAsciiWords(allCombined);
+
+        int total = phraseBonus;
+        for (String tok : tokens) {
+            int tokScore = scoreToken(
+                    tok, title, uid, unitUid, project, author, kindAliases, secondary,
+                    compactUid, compactPrimary, compactAll, primaryWords, allWords);
+            if (tokScore <= 0) {
+                return 0;
+            }
+            total += tokScore;
+        }
+        return total;
+    }
+
+    private static int scoreToken(
+            String tok,
+            String title,
+            String uid,
+            String unitUid,
+            String project,
+            String author,
+            String kindAliases,
+            String secondary,
+            String compactUid,
+            String compactPrimary,
+            String compactAll,
+            String[] primaryWords,
+            String[] allWords) {
+        // 1. Direct substring match with field weighting
+        if (uid.equals(tok) || unitUid.equals(tok)) return 100;
+        if (title.startsWith(tok) || uid.startsWith(tok) || unitUid.startsWith(tok)) return 75;
+        if (title.contains(tok) || uid.contains(tok) || unitUid.contains(tok)) return 62;
+        if (project.contains(tok) || author.contains(tok) || kindAliases.contains(tok)) return 46;
+        if (secondary.contains(tok)) return 28;
+
+        // 2. Separator-insensitive & leading-zero-flexible UID match (e.g. "t273" -> "T-0273", "androidui" -> "Android UI")
+        String compactTok = compactAlnum(tok);
+        if (compactTok.length() >= 2) {
+            if (compactUid.contains(compactTok) || matchesLooseUid(compactTok, uid) || matchesLooseUid(compactTok, unitUid)) {
+                return 58;
+            }
+            if (compactPrimary.contains(compactTok)) return 44;
+            if (compactAll.contains(compactTok)) return 24;
+        }
+
+        // 3. CJK non-contiguous character coverage / ordered subsequence (e.g. "评论折叠" -> "评论区的折叠")
+        if (containsCjk(tok)) {
+            int cjkPrimary = cjkFuzzyScore(tok, title + " " + project + " " + author + " " + kindAliases);
+            if (cjkPrimary > 0) return 30 + cjkPrimary;
+            int cjkAll = cjkFuzzyScore(tok, title + " " + project + " " + secondary);
+            if (cjkAll > 0) return 18 + cjkAll;
+            return 0;
+        }
+
+        // 4. Ordered subsequence for Latin acronyms / partial words (len >= 3, e.g. "akst" -> "ARK Studio")
+        if (compactTok.length() >= 3) {
+            if (isSubsequence(compactTok, compactPrimary)) return 26;
+        }
+
+        // 5. 1-edit-distance typo tolerance for Latin words (len >= 4, e.g. "andriod" -> "android")
+        if (compactTok.length() >= 4 && isAsciiAlnum(compactTok)) {
+            for (String w : primaryWords) {
+                if (withinEditDistanceOne(compactTok, w)) return 24;
+            }
+            for (String w : allWords) {
+                if (withinEditDistanceOne(compactTok, w)) return 14;
+            }
+        }
+        return 0;
+    }
+
+    private static String safeLower(String s) {
+        return s == null ? "" : s.toLowerCase(Locale.ROOT);
+    }
+
+    private static String kindSearchAliases(String kind) {
+        if (kind == null) return "";
+        switch (kind) {
+            case KIND_ACCEPTANCE: return "验收 待验收 acceptance review";
+            case KIND_DELIVERY: return "交付 交付包 验收 delivery acceptance";
+            case KIND_APPROVAL: return "审批 待审批 approval";
+            case KIND_DECISION: return "决策 待决策 拍板 decision";
+            case KIND_ASSIGNED: return "分配 分配给你 指派 assigned";
+            case KIND_QUESTION: return "提问 等待回答 问题 question waiting";
+            case KIND_REPLY: return "评论 回复 评论回复 reply comment";
+            case KIND_MENTION: return "@ @我的 提及 mention";
+            default: return kind;
+        }
+    }
+
+    private static String compactAlnum(String s) {
+        if (s == null || s.isEmpty()) return "";
+        StringBuilder sb = new StringBuilder(s.length());
+        for (int i = 0; i < s.length(); i++) {
+            char ch = s.charAt(i);
+            if (Character.isLetterOrDigit(ch)) sb.append(ch);
+        }
+        return sb.toString();
+    }
+
+    private static boolean matchesLooseUid(String compactTok, String rawUid) {
+        if (compactTok.length() < 2 || rawUid == null || rawUid.isEmpty()) return false;
+        String normUid = compactAlnum(rawUid);
+        if (normUid.equals(compactTok)) return true;
+        // Strip leading zeros between prefix letters and digits: "t0273" -> "t273"
+        String strippedUid = normUid.replaceFirst("^([a-z]+)0+(\\d+)$", "$1$2");
+        String strippedTok = compactTok.replaceFirst("^([a-z]+)0+(\\d+)$", "$1$2");
+        return !strippedUid.isEmpty() && strippedUid.equals(strippedTok);
+    }
+
+    private static boolean containsCjk(String s) {
+        for (int i = 0; i < s.length(); i++) {
+            char ch = s.charAt(i);
+            if (ch >= 0x4E00 && ch <= 0x9FFF) return true;
+        }
+        return false;
+    }
+
+    private static int cjkFuzzyScore(String tok, String haystack) {
+        if (tok.isEmpty() || haystack.isEmpty()) return 0;
+        if (isSubsequence(tok, haystack)) return 14;
+        int matched = 0;
+        int significant = 0;
+        for (int i = 0; i < tok.length(); i++) {
+            char ch = tok.charAt(i);
+            if (Character.isWhitespace(ch)) continue;
+            significant++;
+            if (haystack.indexOf(ch) >= 0) matched++;
+        }
+        if (significant == 0) return 0;
+        if (matched == significant) return 10;
+        if (significant >= 4 && matched * 4 >= significant * 3) return 6;
+        return 0;
+    }
+
+    private static boolean isSubsequence(String needle, String haystack) {
+        if (needle.isEmpty()) return true;
+        int j = 0;
+        for (int i = 0; i < haystack.length() && j < needle.length(); i++) {
+            if (haystack.charAt(i) == needle.charAt(j)) j++;
+        }
+        return j == needle.length();
+    }
+
+    private static boolean isAsciiAlnum(String s) {
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'))) return false;
+        }
+        return true;
+    }
+
+    private static String[] splitAsciiWords(String s) {
+        if (s == null || s.isEmpty()) return new String[0];
+        return s.split("[^a-z0-9]+");
+    }
+
+    private static boolean withinEditDistanceOne(String a, String b) {
+        if (a == null || b == null) return false;
+        int la = a.length();
+        int lb = b.length();
+        if (lb < 3 || Math.abs(la - lb) > 1) return false;
+        if (a.equals(b)) return true;
+        int i = 0;
+        int j = 0;
+        int edits = 0;
+        while (i < la && j < lb) {
+            if (a.charAt(i) == b.charAt(j)) {
+                i++;
+                j++;
+            } else {
+                // Allow adjacent transposition (e.g. "andriod" <-> "android") as 1 typo
+                if (edits == 0 && i + 1 < la && j + 1 < lb
+                        && a.charAt(i) == b.charAt(j + 1)
+                        && a.charAt(i + 1) == b.charAt(j)) {
+                    edits++;
+                    i += 2;
+                    j += 2;
+                    continue;
+                }
+                if (++edits > 1) return false;
+                if (la > lb) i++;
+                else if (lb > la) j++;
+                else {
+                    i++;
+                    j++;
+                }
+            }
+        }
+        if (i < la || j < lb) edits++;
+        return edits <= 1;
     }
 
     public static boolean matchesStatusPill(FeedItem item, String pill) {
         if (item == null) return false;
-        if (pill == null || pill.isEmpty() || FILTER_ALL.equals(pill)) return true;
+        if (pill == null || pill.isEmpty() || FILTER_ALL.equals(pill)) {
+            return isHomeFeedKind(item.kind);
+        }
         if (FILTER_ACCEPTANCE.equals(pill)) {
             return KIND_ACCEPTANCE.equals(item.kind) || KIND_DELIVERY.equals(item.kind);
         }
@@ -1285,6 +2389,7 @@ public final class SimpleFeedModel {
             String caption = m.group(1) == null ? "" : m.group(1).trim();
             String href = m.group(2) == null ? "" : m.group(2).trim();
             if (href.isEmpty()) continue;
+            if (isNonVisualFile(href) || isNonVisualFile(caption)) continue;
             boolean timestampedAnchor = href.startsWith("media:") && href.contains("@");
             String resolved = normalizeMediaHref(href);
             if (resolved.isEmpty() || !seen.add(resolved)) continue;
@@ -1294,40 +2399,50 @@ public final class SimpleFeedModel {
             out.add(new MediaRef(resolved, caption, isVideo));
         }
 
-        // 2. Markdown links pointing directly to media URLs or video files: [caption](url)
+        // 2. Markdown links pointing directly to image/video files or video anchors: [caption](url)
         Matcher linkM = MD_LINK.matcher(markdown);
         while (linkM.find()) {
             String caption = linkM.group(1) == null ? "" : linkM.group(1).trim();
             String href = linkM.group(2) == null ? "" : linkM.group(2).trim();
             if (href.isEmpty()) continue;
+            if (isNonVisualFile(href) || isNonVisualFile(caption)) continue;
             boolean timestampedAnchor = href.startsWith("media:") && href.contains("@");
             String resolved = normalizeMediaHref(href);
             if (resolved.isEmpty()) continue;
-            boolean isVideo = timestampedAnchor || isVideoMedia("", "", "", resolved);
+            boolean isVideo = timestampedAnchor
+                    || isVideoMedia("", "", "", resolved)
+                    || isVideoMedia("", "", "", caption);
             boolean isImage = !isVideo && (isImageMedia("", "", "", resolved)
-                    || href.matches("media:[0-9]{1,18}"));
+                    || isImageMedia("", "", "", caption));
             if (!isImage && !isVideo) continue;
             if (!seen.add(resolved)) continue;
             out.add(new MediaRef(resolved, caption, isVideo));
         }
 
-        // 3. Standalone media:<id> or media:<id>@0:08-0:12 anchors in prose
-        Matcher refM = STANDALONE_MEDIA_REF.matcher(markdown);
+        // 3. Standalone timestamped video anchors in prose: media:<id>@0:08-0:12
+        // (Bare media:<id> without timestamp may be an .apk/.pdf/.zip document and must NOT become a blank grey cover!)
+        Matcher refM = STANDALONE_VIDEO_ANCHOR.matcher(markdown);
         while (refM.find()) {
             String id = refM.group(1);
-            boolean hasRange = refM.group(2) != null && !refM.group(2).isEmpty();
             String resolved = "/api/media/" + id + "/raw";
             if (!seen.add(resolved)) continue;
-            out.add(new MediaRef(resolved, "media:" + id, hasRange));
+            out.add(new MediaRef(resolved, "media:" + id, true));
         }
 
-        // 4. Bare /api/media/{id}/raw or /api/media/project/{id}/raw references
+        // 4. Bare /api/media/project/{id}/raw references (always uploaded project images)
         Matcher rawM = RAW_MEDIA_API_URL.matcher(markdown);
         while (rawM.find()) {
             String resolved = rawM.group();
+            if (!resolved.contains("/project/")) continue;
             if (!seen.add(resolved)) continue;
             out.add(new MediaRef(resolved, "", isVideoMedia("", "", "", resolved)));
         }
+    }
+
+    private static boolean isNonVisualFile(String nameOrUrl) {
+        if (nameOrUrl == null || nameOrUrl.trim().isEmpty()) return false;
+        String clean = stripUrlQueryAndFragment(nameOrUrl);
+        return NON_MEDIA_EXT.matcher(clean).matches();
     }
 
     private static void sortFeed(List<FeedItem> items) {

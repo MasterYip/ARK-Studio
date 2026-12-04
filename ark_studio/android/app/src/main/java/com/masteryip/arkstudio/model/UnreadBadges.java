@@ -36,11 +36,15 @@ public final class UnreadBadges {
         public final String label;
 
         public NeedsBadge(int total, int unseen) {
+            this(total, unseen, false);
+        }
+
+        private NeedsBadge(int total, int unseen, boolean labelUsesTotal) {
             this.total = Math.max(0, total);
             this.unseen = Math.max(0, Math.min(this.total, unseen));
             if (this.unseen > 0) {
                 this.state = State.NEW;
-                this.label = cap(this.unseen);
+                this.label = cap(labelUsesTotal ? this.total : this.unseen);
             } else if (this.total > 0) {
                 this.state = State.SEEN;
                 this.label = cap(this.total);
@@ -48,6 +52,15 @@ public final class UnreadBadges {
                 this.state = State.NONE;
                 this.label = "";
             }
+        }
+
+        /**
+         * Home-tab badge variant whose pill number always reflects total pending items across the
+         * filtered scope, highlighted amber ({@link State#NEW}) whenever any item is unread and
+         * grey ({@link State#SEEN}) once all pending items have been read.
+         */
+        public static NeedsBadge withTotalLabel(int total, int unseen) {
+            return new NeedsBadge(total, unseen, true);
         }
 
         public NeedsBadge decrementUnseen() {

@@ -1,19 +1,36 @@
 package com.masteryip.arkstudio;
 
 import android.app.AlertDialog;
+import android.content.ClipData;
 import android.content.Context;
 import android.content.Intent;
+import android.database.Cursor;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Rect;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.LayerDrawable;
+import android.net.Uri;
 import android.os.Bundle;
+import android.provider.OpenableColumns;
+import android.text.Editable;
+import android.text.InputType;
 import android.text.Spanned;
 import android.text.TextUtils;
+import android.text.TextWatcher;
 import android.text.style.ClickableSpan;
+import android.util.Base64;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowManager;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
@@ -21,6 +38,9 @@ import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+
+import androidx.appcompat.app.AppCompatDialog;
+import androidx.core.graphics.ColorUtils;
 
 import com.masteryip.arkstudio.api.ApiException;
 import com.masteryip.arkstudio.api.ArkClient;
@@ -33,7 +53,9 @@ import com.masteryip.arkstudio.platform.Accounts;
 import com.masteryip.arkstudio.ui.ActionSheet;
 import com.masteryip.arkstudio.ui.Async;
 import com.masteryip.arkstudio.ui.Fmt;
+import com.masteryip.arkstudio.ui.HorizontalStripScrollView;
 import com.masteryip.arkstudio.ui.Images;
+import com.masteryip.arkstudio.ui.Labels;
 import com.masteryip.arkstudio.ui.MarkdownView;
 import com.masteryip.arkstudio.ui.Ui;
 
@@ -41,10 +63,15 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.URLDecoder;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -77,8 +104,16 @@ public class SimpleFeedDetailActivity extends BaseActivity {
     static final String EXTRA_BODY = "body";
     static final String EXTRA_UPDATED_AT = "updated_at";
     static final String EXTRA_AUTHOR = "author";
+    static final String EXTRA_AUTHOR_SESSION_ID = "author_session_id";
     static final String EXTRA_MEDIA_JSON = "media_json";
     static final String EXTRA_RAW_ITEM_JSON = "raw_item_json";
+    static final String EXTRA_SCROLL_TO_COMMENTS = "scroll_to_comments";
+    static final String EXTRA_AUTO_ACTION = "auto_action";
+    static final String ACTION_APPROVE = "approve";
+    static final String ACTION_ACCEPT = "accept";
+    static final String ACTION_SEND_BACK = "send_back";
+    static final String ACTION_DECIDE = "decide";
+    static final String ACTION_REPLY = "reply";
 
     private static final Pattern UNIT_REF = Pattern.compile("^(?:unit:)?([A-Za-z]{1,8}-\\d{1,10})$");
 
@@ -98,12 +133,21 @@ public class SimpleFeedDetailActivity extends BaseActivity {
     private String initialBody = "";
     private String initialUpdatedAt = "";
     private String initialAuthor = "";
+    private String initialAuthorSessionId = "";
+    private boolean pendingScrollToComments = false;
+    private String pendingAutoAction = "";
     private final List<SimpleFeedModel.MediaRef> initialMedia = new ArrayList<>();
     private JSONObject initialRawItem;
 
     private JSONObject loadedUnit;
     private JSONObject loadedReview;
     private int loadGeneration;
+
+    private static final int DRAWER_TAB_COMMENTS = 0;
+    private static final int DRAWER_TAB_ATTACHMENTS = 1;
+    private static final int REQ_PICK_COMMENT_IMAGES = 4108;
+    private static final int MAX_COMPOSER_IMAGES = 6;
+    private static final long MAX_RAW_IMAGE_BYTES = 3L * 1024 * 1024;
 
     private TextView scrollJumpBtn;
     private boolean nearBottom;
@@ -117,7 +161,31 @@ public class SimpleFeedDetailActivity extends BaseActivity {
     private boolean showResolvedComments = false;
     private SimpleCommentModel.SortMode commentSortMode = SimpleCommentModel.SortMode.DEFAULT;
 
+    // Zhihu bottom-docked reply & comment composer with multi-image attachments
+    private final List<Uri> pendingComposerImages = new ArrayList<>();
+    private AppCompatDialog activeComposerDialog;
+    private HorizontalScrollView composerImageStripScroll;
+    private LinearLayout composerImageStripRow;
+    private ImageView composerImageBtn;
+    private Runnable composerStateUpdater;
+    private boolean composerSending = false;
+
+    // Zhihu Fig 3/4 draggable half-expanded -> full bottom-sheet drawer for Comments & Attachments
+    private View drawerScrim;
+    private LinearLayout drawerSheet;
+    private LinearLayout drawerHeaderTabs;
+    private LinearLayout drawerBody;
+    private LinearLayout drawerFooter;
+    private boolean drawerOpen = false;
+    private boolean drawerFullExpanded = false;
+    private int drawerTab = DRAWER_TAB_COMMENTS;
+    private float drawerDragStartRawY;
+    private int drawerDragStartHeight;
+
     public static Intent intent(Context c, SimpleFeedModel.FeedItem item) {
+        if (c instanceof BaseActivity && item != null && item.unread) {
+            SimpleFeedPage.markFeedItemReadAsync((BaseActivity) c, item);
+        }
         Intent in = new Intent(c, SimpleFeedDetailActivity.class);
         if (item == null) return in;
         in.putExtra(EXTRA_TARGET_KIND, item.targetKind.name());
@@ -133,6 +201,7 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         in.putExtra(EXTRA_BODY, item.bodyText);
         in.putExtra(EXTRA_UPDATED_AT, item.updatedAt);
         in.putExtra(EXTRA_AUTHOR, item.authorLabel);
+        in.putExtra(EXTRA_AUTHOR_SESSION_ID, item.authorSessionId);
         if (!item.mediaUrls.isEmpty()) {
             JSONArray arr = new JSONArray();
             for (SimpleFeedModel.MediaRef ref : item.mediaUrls) {
@@ -149,6 +218,15 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         if (item.rawItem != null) {
             in.putExtra(EXTRA_RAW_ITEM_JSON, item.rawItem.toString());
         }
+        return in;
+    }
+
+    /** Launches detail view optionally scrolled to comments or triggering an inline Zhihu action. */
+    public static Intent intentWithAction(Context c, SimpleFeedModel.FeedItem item,
+                                          String autoAction, boolean scrollToComments) {
+        Intent in = intent(c, item);
+        if (autoAction != null && !autoAction.isEmpty()) in.putExtra(EXTRA_AUTO_ACTION, autoAction);
+        if (scrollToComments) in.putExtra(EXTRA_SCROLL_TO_COMMENTS, true);
         return in;
     }
 
@@ -175,9 +253,20 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         readExtras();
         String barTitle = targetProjectName.isEmpty() ? getString(R.string.simple_nav_feed) : targetProjectName;
         buildFrame(barTitle, true);
-        topBar.setBackgroundColor(ZhihuReviewCardView.zhihuSurface(this));
-        scroll.setBackgroundColor(ZhihuReviewCardView.zhihuSurface(this));
-        content.setBackgroundColor(ZhihuReviewCardView.zhihuSurface(this));
+        int surface = ZhihuReviewCardView.zhihuSurface(this);
+        int chrome = ZhihuReviewCardView.zhihuChrome(this);
+        getWindow().setStatusBarColor(chrome);
+        getWindow().setNavigationBarColor(chrome);
+        androidx.core.view.WindowInsetsControllerCompat bars =
+                androidx.core.view.WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+        if (bars != null) {
+            boolean lightBars = !Ui.isDark(this);
+            bars.setAppearanceLightStatusBars(lightBars);
+            bars.setAppearanceLightNavigationBars(lightBars);
+        }
+        topBar.setBackgroundColor(chrome);
+        scroll.setBackgroundColor(surface);
+        content.setBackgroundColor(surface);
         if (!displayUid.isEmpty()) setSubtitle(displayUid);
         installOverlayAndStickyBar();
 
@@ -214,6 +303,9 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         initialBody = safe(in.getStringExtra(EXTRA_BODY));
         initialUpdatedAt = safe(in.getStringExtra(EXTRA_UPDATED_AT));
         initialAuthor = safe(in.getStringExtra(EXTRA_AUTHOR));
+        initialAuthorSessionId = safe(in.getStringExtra(EXTRA_AUTHOR_SESSION_ID));
+        pendingScrollToComments = in.getBooleanExtra(EXTRA_SCROLL_TO_COMMENTS, false);
+        pendingAutoAction = safe(in.getStringExtra(EXTRA_AUTO_ACTION));
 
         // Guard against any legacy caller that only passed EXTRA_UID
         if (targetKind == SimpleFeedModel.TargetKind.UNIT && unitUid.isEmpty()
@@ -272,6 +364,8 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         scroll.setOnScrollChangeListener((v, sx, sy, osx, osy) -> updateScrollJumpState());
         content.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) ->
                 scroll.post(this::updateScrollJumpState));
+
+        installBottomSheetDrawer();
 
         stickyDivider = Ui.divider(this);
         stickyDivider.setVisibility(View.GONE);
@@ -340,19 +434,38 @@ public class SimpleFeedDetailActivity extends BaseActivity {
                     return bundle;
                 }
             }
-            JSONObject res = client.get("/api/units/" + ArkClient.enc(requestedUid));
+            final ArkClient finalClient = client;
+            boolean maybeReview = SimpleFeedModel.KIND_ACCEPTANCE.equals(initialKind)
+                    || SimpleFeedModel.KIND_APPROVAL.equals(initialKind)
+                    || SimpleFeedModel.KIND_DELIVERY.equals(initialKind);
+            java.util.concurrent.Future<JSONObject> reviewFut = maybeReview
+                    ? SimpleFeedCache.submit(() -> {
+                        try {
+                            return finalClient.get("/api/units/" + ArkClient.enc(requestedUid) + "/review");
+                        } catch (ApiException ignored) {
+                            return null;
+                        }
+                    })
+                    : null;
+            JSONObject res = finalClient.get("/api/units/" + ArkClient.enc(requestedUid));
             JSONObject unit = res.optJSONObject("unit");
             // Strict identity guard: never render an unrelated unit
             if (unit != null) {
                 String returnedUid = ReviewUi.str(unit, "uid");
                 if (returnedUid.isEmpty() || returnedUid.equalsIgnoreCase(requestedUid)) {
                     bundle.unit = unit;
+                    MarkerPickerSheet.rememberTags(effectiveProjectId(), requestedUid,
+                            com.masteryip.arkstudio.model.NodeMarkers.tagsFromJson(unit));
                 }
             }
             if (bundle.unit != null && "review".equals(bundle.unit.optString("status"))) {
-                try {
-                    bundle.review = client.get("/api/units/" + ArkClient.enc(requestedUid) + "/review");
-                } catch (ApiException ignored) {}
+                if (reviewFut != null) {
+                    try { bundle.review = reviewFut.get(); } catch (Exception ignored) {}
+                } else {
+                    try {
+                        bundle.review = finalClient.get("/api/units/" + ArkClient.enc(requestedUid) + "/review");
+                    } catch (ApiException ignored) {}
+                }
             }
             return bundle;
         }, bundle -> {
@@ -404,6 +517,50 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         renderZhihuArticle(titleStr, author, projDisplay, resolvedKind, round, updatedAt,
                 reviewNote, bodyStr, media, null, comments);
         renderStickyBarForUnit(loadedUnit, comments == null ? 0 : comments.length());
+        consumePendingIntentActions(loadedUnit);
+    }
+
+    private void consumePendingIntentActions(JSONObject unit) {
+        if (pendingScrollToComments) {
+            pendingScrollToComments = false;
+            scroll.postDelayed(() -> openDrawer(DRAWER_TAB_COMMENTS), 120);
+        }
+        if (pendingAutoAction.isEmpty() || session.isReadOnly()) return;
+        String action = pendingAutoAction;
+        pendingAutoAction = "";
+        if (ACTION_REPLY.equals(action)) {
+            boolean isGroup = targetKind == SimpleFeedModel.TargetKind.REVIEW_GROUP && unitUid.isEmpty();
+            scroll.postDelayed(() -> openCommentComposer(isGroup, -1L, -1L, "", ""), 140);
+            return;
+        }
+        if (targetKind == SimpleFeedModel.TargetKind.REVIEW_GROUP && !reviewGroupId.isEmpty()) {
+            boolean isApproval = SimpleFeedModel.KIND_APPROVAL.equals(initialKind);
+            if (ACTION_APPROVE.equals(action) || ACTION_ACCEPT.equals(action)) {
+                scroll.postDelayed(() -> showReviewGroupDialog(true, isApproval), 140);
+            } else if (ACTION_SEND_BACK.equals(action)) {
+                scroll.postDelayed(() -> showReviewGroupDialog(false, isApproval), 140);
+            }
+            return;
+        }
+        if (unit == null || unitUid.isEmpty()) return;
+        boolean approval = "approval".equalsIgnoreCase(unit.optString("review_kind", ""))
+                || SimpleFeedModel.KIND_APPROVAL.equals(initialKind);
+        if (ACTION_APPROVE.equals(action) || ACTION_ACCEPT.equals(action)) {
+            scroll.postDelayed(() -> showUnitActionDialog(
+                    approval ? R.string.simple_action_approve : R.string.simple_action_accept,
+                    R.string.needs_accept_note, true, "accepted",
+                    approval ? "active" : "done", null), 140);
+        } else if (ACTION_SEND_BACK.equals(action)) {
+            scroll.postDelayed(() -> showUnitActionDialog(
+                    R.string.simple_action_send_back,
+                    R.string.needs_send_back_reason, false, "sent_back",
+                    approval ? "open" : "active", null), 140);
+        } else if (ACTION_DECIDE.equals(action)) {
+            List<String> options = InlineReview.options(unit.optString("body", ""));
+            scroll.postDelayed(() -> showUnitActionDialog(
+                    R.string.simple_action_decide,
+                    R.string.needs_decide_answer, false, "decided", "done", options), 140);
+        }
     }
 
     private void renderPreviewOrReviewGroup() {
@@ -419,6 +576,7 @@ public class SimpleFeedDetailActivity extends BaseActivity {
 
         if (targetKind == SimpleFeedModel.TargetKind.REVIEW_GROUP && !reviewGroupId.isEmpty()) {
             renderStickyBarForReviewGroup(comments == null ? 0 : comments.length());
+            consumePendingIntentActions(null);
         } else {
             stickyDivider.setVisibility(View.GONE);
             stickyBar.setVisibility(View.GONE);
@@ -451,15 +609,30 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         headline.setLineSpacing(Ui.dp(this, 4), 1f);
         article.addView(headline, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, 14));
 
-        // 36dp circular avatar + Author & Project block + right status pill (Zhihu header row)
+        // 36dp clickable AI avatar + Author & Project block -> opens agent dialog directly!
         LinearLayout authorBar = Ui.row(this);
         authorBar.setGravity(Gravity.CENTER_VERTICAL);
         String who = !author.isEmpty() ? author : (!projDisplay.isEmpty() ? projDisplay : "ARK");
-        authorBar.addView(ZhihuReviewCardView.monogramAvatar(this, who, 36),
+
+        LinearLayout authorTap = Ui.row(this);
+        authorTap.setGravity(Gravity.CENTER_VERTICAL);
+        authorTap.setPadding(0, Ui.dp(this, 2), Ui.dp(this, 6), Ui.dp(this, 2));
+        authorTap.setBackground(Ui.rounded(Color.TRANSPARENT, 0, this, 8));
+        authorTap.addView(ZhihuReviewCardView.monogramAvatar(this, who, 36),
                 Ui.margins(this, Ui.dp(this, 36), Ui.dp(this, 36), 0, 0, 10, 0));
 
         LinearLayout authorInfo = Ui.column(this);
-        authorInfo.addView(Ui.oneLine(Ui.label(this, who, 14.5f, ZhihuReviewCardView.zhihuTitle(this), true)));
+        LinearLayout nameLine = Ui.row(this);
+        nameLine.setGravity(Gravity.CENTER_VERTICAL);
+        nameLine.addView(Ui.oneLine(Ui.label(this, who, 14.5f, ZhihuReviewCardView.zhihuTitle(this), true)),
+                Ui.lp(Ui.WRAP, Ui.WRAP));
+        TextView chatHint = Ui.oneLine(Ui.mediumLabel(this, getString(R.string.simple_author_chat_pill),
+                11f, ZhihuReviewCardView.zhihuBlue(this)));
+        chatHint.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuBlueSoft(this), 0, this, 999));
+        chatHint.setPadding(Ui.dp(this, 6), Ui.dp(this, 1.5f), Ui.dp(this, 6), Ui.dp(this, 1.5f));
+        nameLine.addView(chatHint, Ui.margins(this, Ui.WRAP, Ui.WRAP, 6, 0, 0, 0));
+        authorInfo.addView(nameLine);
+
         StringBuilder subLine = new StringBuilder();
         if (!projDisplay.isEmpty() && !projDisplay.equals(who)) subLine.append(projDisplay);
         if (!displayUid.isEmpty()) {
@@ -480,7 +653,14 @@ public class SimpleFeedDetailActivity extends BaseActivity {
                     ZhihuReviewCardView.zhihuMuted(this), false)),
                     Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 2, 0, 0));
         }
-        authorBar.addView(authorInfo, Ui.lp(0, Ui.WRAP, 1));
+        authorTap.addView(authorInfo, Ui.lp(0, Ui.WRAP, 1));
+        String resolvedSessionId = !initialAuthorSessionId.isEmpty()
+                ? initialAuthorSessionId
+                : SimpleFeedModel.extractAuthorSessionId(loadedUnit != null ? loadedUnit : initialRawItem);
+        authorTap.setContentDescription(getString(R.string.simple_open_author_dialog, who));
+        Ui.clickable(authorTap, v -> SimpleFeedPage.openAuthorDialog(
+                this, targetProjectId, projDisplay, resolvedSessionId, unitUid, titleStr));
+        authorBar.addView(authorTap, Ui.lp(0, Ui.WRAP, 1));
         authorBar.addView(ZhihuReviewCardView.kindChip(this, kind),
                 Ui.margins(this, Ui.WRAP, Ui.WRAP, 8, 0, 0, 0));
         article.addView(authorBar, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, 14));
@@ -497,22 +677,51 @@ public class SimpleFeedDetailActivity extends BaseActivity {
                     Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, 14));
         }
 
-        // Long-form reading body: 16sp, 1.65x line spacing, safe Simple Mode links
+        boolean waitingFullUnit = (targetKind == SimpleFeedModel.TargetKind.UNIT && loadedUnit == null);
+        // Long-form reading body: crisp Zhihu reading density (15sp, 1.42x) preserving full Markdown pills/tables/code/LaTeX/Mermaid
         if (bodyStr != null && !bodyStr.trim().isEmpty()) {
             LinearLayout md = MarkdownView.render(this, bodyStr,
                     this::handleSimpleLink,
                     this::loadSimpleMarkdownImage);
             applyEditorialProseStyle(md);
             article.addView(md, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 2, 0, 6));
+            if (waitingFullUnit) {
+                article.addView(com.masteryip.arkstudio.ui.ShimmerSkeletonView.listRows(this, 2),
+                        Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 8, 0, 0));
+            }
+        } else if (waitingFullUnit) {
+            // Zhihu-style shimmer skeleton while full unit body & comments fetch over network
+            article.addView(com.masteryip.arkstudio.ui.ShimmerSkeletonView.detailBody(this),
+                    Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 4, 0, 4));
         } else if (members == null || members.length() == 0) {
             article.addView(Ui.label(this, getString(R.string.empty_body), 14f,
                     ZhihuReviewCardView.zhihuMuted(this), false));
+        }
+
+        // Direct Zhihu-styled Decision Options card (like Needs You) when this is an open decision!
+        boolean isOpenDecision = SimpleFeedModel.KIND_DECISION.equals(kind)
+                && !session.isReadOnly()
+                && !unitUid.isEmpty()
+                && (loadedUnit == null || !"done".equals(loadedUnit.optString("status", "")));
+        if (isOpenDecision && bodyStr != null && !bodyStr.isEmpty()) {
+            List<String> opts = InlineReview.options(bodyStr);
+            if (!opts.isEmpty()) {
+                article.addView(buildDecisionOptionsCard(opts),
+                        Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 10, 0, 4));
+            }
         }
 
         // Review group member items (tapping stays inside SimpleFeedDetailActivity!)
         if (members != null && members.length() > 0) {
             article.addView(buildReviewGroupMembers(members),
                     Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 12, 0, 4));
+        }
+
+        // Full Attachments section (view + download for images, videos, APKs, PDFs, documents)
+        List<AttachmentInfo> attachments = collectAttachmentItems();
+        if (!attachments.isEmpty()) {
+            article.addView(buildAttachmentsSection(attachments),
+                    Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 14, 0, 4));
         }
 
         content.addView(article, Ui.lp(Ui.MATCH, Ui.WRAP));
@@ -529,24 +738,71 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         paintZhihuComments();
         content.addView(commentsHostContainer, Ui.lp(Ui.MATCH, Ui.WRAP));
 
+        if (drawerOpen) {
+            paintDrawerContents();
+        }
+
         scroll.post(this::updateScrollJumpState);
     }
 
-    /** Applies comfortable 16sp / 1.65x editorial prose styling to rendered Markdown TextViews. */
+    /** Applies crisp Zhihu Fig 1 reading typography (16sp, 1.54x) to prose while preserving code, tables & RichDocumentView. */
     private void applyEditorialProseStyle(View rootView) {
+        if (rootView instanceof RichDocumentView || rootView instanceof android.widget.TableLayout) {
+            return;
+        }
         if (rootView instanceof TextView) {
             TextView tv = (TextView) rootView;
-            if (tv.getTextSize() <= Ui.dp(this, 15.5f)) {
+            android.graphics.Typeface tf = tv.getTypeface();
+            if (tf != null && tf.equals(android.graphics.Typeface.MONOSPACE)) {
+                return;
+            }
+            float sp = tv.getTextSize() / getResources().getDisplayMetrics().scaledDensity;
+            if (sp >= 13f && sp <= 15.5f) {
                 tv.setTextSize(16f);
                 tv.setTextColor(ZhihuReviewCardView.zhihuBody(this));
+                tv.setLineSpacing(0f, 1.54f);
+            } else if (sp > 15.5f) {
+                tv.setLineSpacing(0f, 1.36f);
             }
-            tv.setLineSpacing(0f, 1.65f);
         } else if (rootView instanceof ViewGroup) {
             ViewGroup vg = (ViewGroup) rootView;
             for (int i = 0; i < vg.getChildCount(); i++) {
                 applyEditorialProseStyle(vg.getChildAt(i));
             }
         }
+    }
+
+    /** Renders Needs-You decision options directly inside the Zhihu detail article for 1-tap selection. */
+    private View buildDecisionOptionsCard(List<String> options) {
+        LinearLayout box = Ui.column(this);
+        box.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuCalloutBg(this), Ui.border(this), this, 10));
+        box.setPadding(Ui.dp(this, 14), Ui.dp(this, 12), Ui.dp(this, 14), Ui.dp(this, 12));
+        LinearLayout heading = Ui.row(this);
+        heading.setGravity(Gravity.CENTER_VERTICAL);
+        ImageView tri = new ImageView(this);
+        tri.setImageResource(R.drawable.ic_zhihu_upvote);
+        tri.setColorFilter(ZhihuReviewCardView.zhihuBlue(this));
+        heading.addView(tri, Ui.margins(this, Ui.dp(this, 14), Ui.dp(this, 14), 0, 0, 5, 0));
+        heading.addView(Ui.label(this, getString(R.string.simple_action_decide),
+                13.5f, ZhihuReviewCardView.zhihuBlue(this), true), Ui.lp(Ui.WRAP, Ui.WRAP));
+        box.addView(heading, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, 8));
+        for (int i = 0; i < options.size(); i++) {
+            final String opt = options.get(i);
+            LinearLayout row = Ui.row(this);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuSurface(this), Ui.border(this), this, 8));
+            row.setPadding(Ui.dp(this, 12), Ui.dp(this, 10), Ui.dp(this, 12), Ui.dp(this, 10));
+            TextView lbl = Ui.label(this, opt, 14f, ZhihuReviewCardView.zhihuTitle(this), false);
+            lbl.setLineSpacing(0f, 1.35f);
+            row.addView(lbl, Ui.lp(0, Ui.WRAP, 1));
+            row.addView(Ui.mediumLabel(this, "›", 16f, ZhihuReviewCardView.zhihuBlue(this)),
+                    Ui.margins(this, Ui.WRAP, Ui.WRAP, 8, 0, 0, 0));
+            Ui.clickable(row, v -> showUnitActionDialog(
+                    R.string.simple_action_decide,
+                    R.string.needs_decide_answer, false, "decided", "done", options, opt));
+            box.addView(row, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, i < options.size() - 1 ? 6 : 0));
+        }
+        return box;
     }
 
     /** Soft #F0F6FF Zhihu review focus callout with 3dp left #0066FF accent bar. */
@@ -580,13 +836,13 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         frame.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuPillBg(this), 0, this, 10));
         frame.setClipToOutline(true);
 
-        HorizontalScrollView pager = new HorizontalScrollView(this);
-        pager.setHorizontalScrollBarEnabled(false);
+        HorizontalStripScrollView pager = new HorizontalStripScrollView(this);
         LinearLayout track = Ui.row(this);
+        final ImageView[] slideImages = new ImageView[media.size()];
+        final boolean[] loadedSlides = new boolean[media.size()];
         for (int i = 0; i < media.size(); i++) {
             final int slideIdx = i;
             final SimpleFeedModel.MediaRef ref = media.get(i);
-            final String absUrl = Links.absolute(this, ref.url);
             final String cap = ref.caption.isEmpty() ? fallbackTitle : ref.caption;
             FrameLayout slide = new FrameLayout(this);
             slide.setBackgroundColor(ZhihuReviewCardView.zhihuPillBg(this));
@@ -594,14 +850,10 @@ public class SimpleFeedDetailActivity extends BaseActivity {
             ImageView img = new ImageView(this);
             img.setScaleType(ImageView.ScaleType.CENTER_CROP);
             img.setContentDescription(cap);
+            slideImages[i] = img;
             slide.addView(img, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
             if (ref.isVideo) {
-                if (!ref.posterUrl.isEmpty()) {
-                    Images.loadForProject(this, api, session, projScope,
-                            Links.absolute(this, ref.posterUrl), 1080, img);
-                } else {
-                    img.setBackground(ZhihuReviewCardView.videoTileGradient(this));
-                }
+                img.setBackground(ZhihuReviewCardView.videoTileGradient(this));
                 TextView vTag = Ui.label(this, getString(R.string.simple_video_tag), 10f, Color.WHITE, true);
                 vTag.setBackground(Ui.rounded(0xB30F172A, 0, this, 5));
                 vTag.setPadding(Ui.dp(this, 7), Ui.dp(this, 2.5f), Ui.dp(this, 7), Ui.dp(this, 2.5f));
@@ -615,13 +867,39 @@ public class SimpleFeedDetailActivity extends BaseActivity {
                 play.setBackground(Ui.rounded(0xB80F172A, 0xCCFFFFFF, this, 999));
                 play.setPadding(Ui.dp(this, 18), Ui.dp(this, 10), Ui.dp(this, 18), Ui.dp(this, 10));
                 slide.addView(play, new FrameLayout.LayoutParams(Ui.WRAP, Ui.WRAP, Gravity.CENTER));
-            } else if (!absUrl.isEmpty()) {
-                Images.loadForProject(this, api, session, projScope, absUrl, 1080, img);
             }
             Ui.clickable(slide, v -> ZhihuReviewCardView.openMediaPreview(
                     this, media, slideIdx, fallbackTitle, projScope));
             track.addView(slide, new LinearLayout.LayoutParams(slideW, slideH));
         }
+        java.util.function.IntConsumer loadOneSlide = idx -> {
+            if (idx < 0 || idx >= media.size() || loadedSlides[idx]) return;
+            loadedSlides[idx] = true;
+            SimpleFeedModel.MediaRef ref = media.get(idx);
+            ImageView img = slideImages[idx];
+            if (img == null) return;
+            if (ref.isVideo) {
+                String poster = !ref.posterUrl.isEmpty() ? ref.posterUrl : Images.videoThumbUrl(ref.url);
+                if (!poster.isEmpty()) {
+                    Images.loadForProject(this, api, session, projScope,
+                            Links.absolute(this, poster), 1080, img);
+                }
+            } else if (!ref.url.isEmpty()) {
+                String absUrl = Links.absolute(this, ref.url);
+                if (!absUrl.isEmpty()) {
+                    Images.loadForProject(this, api, session, projScope, absUrl, 1080, img);
+                }
+            }
+        };
+        java.util.function.IntConsumer ensureSlideWindow = center -> {
+            loadOneSlide.accept(center);
+            loadOneSlide.accept(center - 1);
+            loadOneSlide.accept(center + 1);
+        };
+        // Lazy-load only slides 0 and 1 initially to avoid flooding the network on large galleries
+        loadOneSlide.accept(0);
+        if (media.size() > 1) loadOneSlide.accept(1);
+
         pager.addView(track);
         frame.addView(pager, new FrameLayout.LayoutParams(Ui.MATCH, slideH));
 
@@ -650,11 +928,35 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         wrap.addView(captionView, Ui.margins(this, Ui.MATCH, Ui.WRAP, 2, 6, 2, 0));
 
         if (media.size() > 1) {
-            // Interactive thumbnail strip selector + indicator dots
-            HorizontalScrollView thumbScroll = new HorizontalScrollView(this);
-            thumbScroll.setHorizontalScrollBarEnabled(false);
+            // Interactive thumbnail strip selector + indicator dots (lazy-loaded thumbs)
+            HorizontalStripScrollView thumbScroll = new HorizontalStripScrollView(this);
             LinearLayout thumbRow = Ui.row(this);
             List<FrameLayout> thumbCards = new ArrayList<>();
+            final ImageView[] thumbImages = new ImageView[media.size()];
+            final boolean[] loadedThumbs = new boolean[media.size()];
+            final int thumbSlotPx = Ui.dp(this, 62);
+            java.util.function.IntConsumer loadOneThumb = idx -> {
+                if (idx < 0 || idx >= media.size() || loadedThumbs[idx]) return;
+                loadedThumbs[idx] = true;
+                SimpleFeedModel.MediaRef ref = media.get(idx);
+                ImageView iv = thumbImages[idx];
+                if (iv == null) return;
+                if (ref.isVideo) {
+                    String poster = !ref.posterUrl.isEmpty() ? ref.posterUrl : Images.videoThumbUrl(ref.url);
+                    if (!poster.isEmpty()) {
+                        Images.loadForProject(this, api, session, projScope,
+                                Links.absolute(this, poster), 220, iv);
+                    }
+                } else if (!ref.url.isEmpty()) {
+                    Images.loadForProject(this, api, session, projScope,
+                            Links.absolute(this, ref.url), 220, iv);
+                }
+            };
+            java.util.function.IntConsumer ensureThumbWindow = center -> {
+                for (int j = Math.max(0, center - 3); j <= Math.min(media.size() - 1, center + 5); j++) {
+                    loadOneThumb.accept(j);
+                }
+            };
             for (int i = 0; i < media.size(); i++) {
                 final int idx = i;
                 SimpleFeedModel.MediaRef ref = media.get(i);
@@ -668,27 +970,31 @@ public class SimpleFeedDetailActivity extends BaseActivity {
                 inner.setClipToOutline(true);
                 ImageView iv = new ImageView(this);
                 iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                thumbImages[i] = iv;
                 inner.addView(iv, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
                 if (ref.isVideo) {
-                    if (!ref.posterUrl.isEmpty()) {
-                        Images.loadForProject(this, api, session, projScope,
-                                Links.absolute(this, ref.posterUrl), 220, iv);
-                    } else {
-                        iv.setBackground(ZhihuReviewCardView.videoTileGradient(this));
-                    }
+                    iv.setBackground(ZhihuReviewCardView.videoTileGradient(this));
                     TextView miniPlay = Ui.label(this, "▶", 10f, Color.WHITE, true);
                     miniPlay.setGravity(Gravity.CENTER);
                     inner.addView(miniPlay, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
-                } else if (!ref.url.isEmpty()) {
-                    Images.loadForProject(this, api, session, projScope,
-                            Links.absolute(this, ref.url), 220, iv);
                 }
                 thumbWrap.addView(inner, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
-                Ui.clickable(thumbWrap, v -> pager.smoothScrollTo(idx * slideW, 0));
+                Ui.clickable(thumbWrap, v -> {
+                    ensureSlideWindow.accept(idx);
+                    ensureThumbWindow.accept(idx);
+                    pager.snapToPage(idx, true);
+                });
                 thumbRow.addView(thumbWrap, Ui.margins(this, Ui.dp(this, 56), Ui.dp(this, 42), 0, 0, 6, 0));
                 thumbCards.add(thumbWrap);
             }
-            thumbScroll.addView(thumbRow);
+            for (int i = 0; i < Math.min(media.size(), 8); i++) {
+                loadOneThumb.accept(i);
+            }
+            thumbScroll.addView(thumbRow, new FrameLayout.LayoutParams(Ui.WRAP, Ui.WRAP));
+            thumbScroll.setOnScrollChangeListener((v, sx, sy, osx, osy) -> {
+                int first = Math.max(0, sx / Math.max(1, thumbSlotPx));
+                ensureThumbWindow.accept(first + 2);
+            });
             wrap.addView(thumbScroll, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 8, 0, 0));
 
             LinearLayout dots = Ui.row(this);
@@ -704,8 +1010,9 @@ public class SimpleFeedDetailActivity extends BaseActivity {
             wrap.addView(dots, Ui.lp(Ui.MATCH, Ui.WRAP));
 
             final int[] lastIdx = {0};
-            pager.setOnScrollChangeListener((v, sx, sy, osx, osy) -> {
-                int idx = Math.max(0, Math.min(media.size() - 1, Math.round(sx / (float) slideW)));
+            java.util.function.IntConsumer syncSlideUi = idx -> {
+                ensureSlideWindow.accept(idx);
+                ensureThumbWindow.accept(idx);
                 if (idx == lastIdx[0]) return;
                 lastIdx[0] = idx;
                 counter.setText((idx + 1) + " / " + media.size());
@@ -731,15 +1038,11 @@ public class SimpleFeedDetailActivity extends BaseActivity {
                                 active ? ZhihuReviewCardView.zhihuBlue(this) : Color.TRANSPARENT, this, 7));
                     }
                 }
-            });
-
-            // Gentle snap-to-slide when finger lifts
-            pager.setOnTouchListener((v, event) -> {
-                if (event.getAction() == MotionEvent.ACTION_UP || event.getAction() == MotionEvent.ACTION_CANCEL) {
-                    int idx = Math.max(0, Math.min(media.size() - 1, Math.round(pager.getScrollX() / (float) slideW)));
-                    pager.post(() -> pager.smoothScrollTo(idx * slideW, 0));
-                }
-                return false;
+            };
+            pager.enablePageSnapping(slideW, media.size(), syncSlideUi);
+            pager.setOnScrollChangeListener((v, sx, sy, osx, osy) -> {
+                int idx = Math.max(0, Math.min(media.size() - 1, Math.round(sx / (float) slideW)));
+                syncSlideUi.accept(idx);
             });
         }
         return wrap;
@@ -772,66 +1075,403 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         return box;
     }
 
+    private static final class AttachmentInfo {
+        final long id;
+        final String absUrl;
+        final String cleanFileName;
+        final String displayTitle;
+        final String downloadCaption;
+        final String mediaRef;
+        final String resolvedKind;
+        final String ext;
+        final String posterUrl;
+        final boolean isImage;
+        final boolean isVideo;
+
+        AttachmentInfo(long id, String absUrl, String cleanFileName,
+                       String displayTitle, String downloadCaption, String mediaRef,
+                       String resolvedKind, String ext, String posterUrl,
+                       boolean isImage, boolean isVideo) {
+            this.id = id;
+            this.absUrl = absUrl;
+            this.cleanFileName = cleanFileName;
+            this.displayTitle = displayTitle;
+            this.downloadCaption = downloadCaption;
+            this.mediaRef = mediaRef;
+            this.resolvedKind = resolvedKind;
+            this.ext = ext;
+            this.posterUrl = posterUrl;
+            this.isImage = isImage;
+            this.isVideo = isVideo;
+        }
+
+        String subtitle(Context c) {
+            String typeLabel = !ext.isEmpty()
+                    ? ext
+                    : Labels.of(c, resolvedKind.isEmpty() ? "file" : resolvedKind);
+            StringBuilder sb = new StringBuilder();
+            if (!mediaRef.isEmpty()) sb.append(mediaRef);
+            if (!typeLabel.isEmpty()) {
+                if (sb.length() > 0) sb.append(" · ");
+                sb.append(typeLabel);
+            }
+            if (!cleanFileName.isEmpty() && !cleanFileName.equals(displayTitle)) {
+                if (sb.length() > 0) sb.append(" · ");
+                sb.append(cleanFileName);
+            }
+            return sb.toString();
+        }
+    }
+
+    private List<AttachmentInfo> collectAttachmentItems() {
+        JSONArray raw = loadedUnit != null ? loadedUnit.optJSONArray("media") : null;
+        if ((raw == null || raw.length() == 0) && loadedReview != null) {
+            raw = loadedReview.optJSONArray("media");
+            if (raw == null || raw.length() == 0) {
+                raw = loadedReview.optJSONArray("attachments");
+            }
+        }
+        if ((raw == null || raw.length() == 0) && loadedUnit == null && initialRawItem != null) {
+            raw = initialRawItem.optJSONArray("media");
+            if (raw == null || raw.length() == 0) {
+                raw = initialRawItem.optJSONArray("attachments");
+            }
+        }
+        List<AttachmentInfo> out = new ArrayList<>();
+        if (raw == null || raw.length() == 0) return out;
+        for (int i = 0; i < raw.length(); i++) {
+            JSONObject item = raw.optJSONObject(i);
+            AttachmentInfo info = parseAttachmentItem(item);
+            if (info != null) out.add(info);
+        }
+        return out;
+    }
+
+    private AttachmentInfo parseAttachmentItem(JSONObject item) {
+        if (item == null) return null;
+        long id = item.optLong("id", 0L);
+        String rawField = safe(item.optString("raw_url", ""));
+        String urlField = safe(item.optString("url", ""));
+        if (urlField.isEmpty()) urlField = safe(item.optString("src", ""));
+        if (urlField.isEmpty()) urlField = safe(item.optString("href", ""));
+        String candidateUrl = !rawField.isEmpty() ? rawField
+                : (!urlField.isEmpty() ? urlField : (id > 0 ? "/api/media/" + id + "/raw" : ""));
+        if (candidateUrl.isEmpty()) return null;
+        String absUrl = Links.absolute(this, candidateUrl);
+        if (absUrl.isEmpty()) return null;
+
+        String kind = safe(item.optString("kind", ""));
+        String previewKind = safe(item.optString("preview_kind", ""));
+        String mime = safe(item.optString("mime", ""));
+        if (mime.isEmpty()) mime = safe(item.optString("mime_type", ""));
+        if (mime.isEmpty()) mime = safe(item.optString("content_type", ""));
+        String caption = safe(item.optString("caption", ""));
+        if (caption.isEmpty()) caption = safe(item.optString("title", ""));
+        String cleanFileName = extractCleanAttachmentFileName(item, urlField, rawField);
+        String nameHint = !cleanFileName.isEmpty() ? cleanFileName : (!urlField.isEmpty() ? urlField : caption);
+
+        String mimeLower = mime.toLowerCase(Locale.ROOT);
+        boolean isImage = item.optBoolean("is_image", false)
+                || "image".equalsIgnoreCase(kind)
+                || mimeLower.startsWith("image/")
+                || SimpleFeedModel.isImageMedia(kind, previewKind, mime, nameHint);
+        boolean isVideo = !isImage && (MediaActivity.isVideo(kind, absUrl)
+                || MediaActivity.isVideo(kind, nameHint)
+                || mimeLower.startsWith("video/")
+                || SimpleFeedModel.isVideoMedia(kind, previewKind, mime, caption));
+
+        String mediaRef = id > 0 ? "media:" + id : MediaDownload.extractMediaRef(absUrl);
+        if (mediaRef.isEmpty()) mediaRef = MediaDownload.extractMediaRef(rawField);
+        if (mediaRef.isEmpty()) mediaRef = MediaDownload.extractMediaRef(urlField);
+
+        String resolvedKind = isImage ? "image" : (isVideo ? "video" : (kind.isEmpty() ? "file" : kind));
+        String displayTitle = !caption.isEmpty() ? caption
+                : (!cleanFileName.isEmpty() ? cleanFileName
+                : (!mediaRef.isEmpty() ? mediaRef : Labels.of(this, resolvedKind)));
+        String downloadCaption = !cleanFileName.isEmpty() ? cleanFileName : displayTitle;
+        String ext = extractAttachmentExtension(cleanFileName, caption, urlField, mime);
+        String posterUrl = safe(item.optString("poster_url", ""));
+        if (posterUrl.isEmpty()) posterUrl = safe(item.optString("thumbnail_url", ""));
+        if (posterUrl.isEmpty()) posterUrl = safe(item.optString("thumb_url", ""));
+
+        return new AttachmentInfo(id, absUrl, cleanFileName, displayTitle, downloadCaption,
+                mediaRef, resolvedKind, ext, posterUrl, isImage, isVideo);
+    }
+
+    private static String extractCleanAttachmentFileName(JSONObject item, String urlField, String rawField) {
+        String direct = safe(item.optString("filename", ""));
+        if (direct.isEmpty()) direct = safe(item.optString("name", ""));
+        if (!direct.isEmpty()) return MediaDownload.stripUuidPrefix(direct);
+        String tail = decodedUrlTail(urlField);
+        if (tail.isEmpty()) tail = decodedUrlTail(rawField);
+        return tail.isEmpty() ? "" : MediaDownload.stripUuidPrefix(tail);
+    }
+
+    private static String decodedUrlTail(String url) {
+        if (url == null || url.trim().isEmpty()) return "";
+        String clean = url.trim();
+        int q = clean.indexOf('?');
+        if (q >= 0) clean = clean.substring(0, q);
+        int h = clean.indexOf('#');
+        if (h >= 0) clean = clean.substring(0, h);
+        int slash = clean.lastIndexOf('/');
+        String tail = slash >= 0 && slash + 1 < clean.length() ? clean.substring(slash + 1) : clean;
+        if (tail.isEmpty() || "raw".equalsIgnoreCase(tail) || "download".equalsIgnoreCase(tail)) return "";
+        try {
+            tail = URLDecoder.decode(tail, "UTF-8");
+        } catch (Exception ignored) {}
+        return tail.trim();
+    }
+
+    private static String extractAttachmentExtension(String fileName, String caption, String urlField, String mime) {
+        String[] candidates = {fileName, caption, decodedUrlTail(urlField)};
+        for (String c : candidates) {
+            if (c == null || c.isEmpty()) continue;
+            int dot = c.lastIndexOf('.');
+            if (dot > 0 && dot < c.length() - 1) {
+                String ext = c.substring(dot + 1).trim();
+                if (ext.length() >= 1 && ext.length() <= 6 && ext.matches("[A-Za-z0-9]+")) {
+                    return ext.toUpperCase(Locale.ROOT);
+                }
+            }
+        }
+        String cleanMime = MediaDownload.cleanMime(mime);
+        switch (cleanMime) {
+            case "application/vnd.android.package-archive": return "APK";
+            case "application/pdf": return "PDF";
+            case "application/zip": return "ZIP";
+            case "application/json": return "JSON";
+            case "text/markdown": return "MD";
+            case "text/plain": return "TXT";
+            case "text/csv": return "CSV";
+            case "image/svg+xml": return "SVG";
+            default: return "";
+        }
+    }
+
+    private AttachmentInfo findAttachmentById(long mediaId) {
+        if (mediaId <= 0) return null;
+        for (AttachmentInfo info : collectAttachmentItems()) {
+            if (info.id == mediaId || ("media:" + mediaId).equals(info.mediaRef)) {
+                return info;
+            }
+        }
+        return null;
+    }
+
+    private View buildAttachmentsSection(List<AttachmentInfo> attachments) {
+        LinearLayout section = Ui.column(this);
+
+        LinearLayout header = Ui.row(this);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.addView(Ui.label(this, getString(R.string.simple_detail_attachments),
+                14.5f, ZhihuReviewCardView.zhihuTitle(this), true), Ui.lp(Ui.WRAP, Ui.WRAP));
+        TextView countBadge = Ui.oneLine(Ui.mediumLabel(this, String.valueOf(attachments.size()),
+                11.5f, ZhihuReviewCardView.zhihuBlue(this)));
+        countBadge.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuBlueSoft(this), 0, this, 999));
+        countBadge.setPadding(Ui.dp(this, 7), Ui.dp(this, 1.5f), Ui.dp(this, 7), Ui.dp(this, 1.5f));
+        header.addView(countBadge, Ui.margins(this, Ui.WRAP, Ui.WRAP, 6, 0, 0, 0));
+        section.addView(header, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, 10));
+
+        appendAttachmentRows(section, attachments);
+        return section;
+    }
+
+    private void appendAttachmentRows(LinearLayout section, List<AttachmentInfo> attachments) {
+        String projScope = effectiveProjectId();
+        for (int i = 0; i < attachments.size(); i++) {
+            final AttachmentInfo info = attachments.get(i);
+            LinearLayout row = Ui.row(this);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuNestedReplyBg(this), Ui.border(this), this, 10));
+            row.setPadding(Ui.dp(this, 8), Ui.dp(this, 8), Ui.dp(this, 4), Ui.dp(this, 8));
+
+            // Left 48x36dp rounded thumbnail / video poster / extension pill badge
+            FrameLayout thumbBox = new FrameLayout(this);
+            thumbBox.setClipToOutline(true);
+            if (info.isImage && !"SVG".equals(info.ext)) {
+                thumbBox.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuPillBg(this), 0, this, 6));
+                ImageView thumb = new ImageView(this);
+                thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                thumb.setContentDescription(info.displayTitle);
+                thumbBox.addView(thumb, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
+                Images.loadForProject(this, api, session, projScope, info.absUrl, 240, thumb);
+            } else if (info.isVideo) {
+                thumbBox.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuPillBg(this), 0, this, 6));
+                ImageView thumb = new ImageView(this);
+                thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                thumb.setBackground(ZhihuReviewCardView.videoTileGradient(this));
+                thumb.setContentDescription(info.displayTitle);
+                thumbBox.addView(thumb, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
+                String poster = !info.posterUrl.isEmpty() ? info.posterUrl : Images.videoThumbUrl(info.absUrl);
+                if (!poster.isEmpty()) {
+                    Images.loadForProject(this, api, session, projScope,
+                            Links.absolute(this, poster), 240, thumb);
+                }
+                FrameLayout playCircle = new FrameLayout(this);
+                GradientDrawable circle = new GradientDrawable();
+                circle.setShape(GradientDrawable.OVAL);
+                circle.setColor(0xA60F172A);
+                playCircle.setBackground(circle);
+                ImageView playIcon = new ImageView(this);
+                playIcon.setImageResource(R.drawable.ic_web_play);
+                playIcon.setColorFilter(Color.WHITE);
+                playIcon.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+                int pPad = Ui.dp(this, 4);
+                playIcon.setPadding(pPad, pPad, pPad, pPad);
+                playCircle.addView(playIcon, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
+                thumbBox.addView(playCircle, new FrameLayout.LayoutParams(
+                        Ui.dp(this, 20), Ui.dp(this, 20), Gravity.CENTER));
+            } else if (!info.ext.isEmpty()) {
+                int badgeFg;
+                int badgeBg;
+                if ("APK".equals(info.ext)) {
+                    badgeFg = Ui.ok(this);
+                    badgeBg = Ui.okSoft(this);
+                } else if ("PDF".equals(info.ext)) {
+                    badgeFg = Ui.warn(this);
+                    badgeBg = Ui.warnSoft(this);
+                } else {
+                    badgeFg = ZhihuReviewCardView.zhihuBlue(this);
+                    badgeBg = ZhihuReviewCardView.zhihuBlueSoft(this);
+                }
+                thumbBox.setBackground(Ui.rounded(badgeBg, 0, this, 6));
+                String badgeText = info.ext.length() > 4 ? info.ext.substring(0, 4) : info.ext;
+                TextView extBadge = Ui.oneLine(Ui.label(this, badgeText, 10.5f, badgeFg, true));
+                extBadge.setGravity(Gravity.CENTER);
+                extBadge.setLetterSpacing(0.03f);
+                thumbBox.addView(extBadge, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
+            } else {
+                thumbBox.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuPillBg(this), 0, this, 6));
+                ImageView fileIcon = new ImageView(this);
+                fileIcon.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+                fileIcon.setImageResource(R.drawable.ic_web_overview);
+                fileIcon.setColorFilter(ZhihuReviewCardView.zhihuMuted(this));
+                int fPad = Ui.dp(this, 8);
+                fileIcon.setPadding(fPad, fPad, fPad, fPad);
+                fileIcon.setContentDescription(info.displayTitle);
+                thumbBox.addView(fileIcon, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
+            }
+            row.addView(thumbBox, Ui.margins(this, Ui.dp(this, 48), Ui.dp(this, 36), 0, 0, 10, 0));
+
+            // Middle column: filename/caption + muted subtitle
+            LinearLayout textCol = Ui.column(this);
+            TextView titleTv = Ui.oneLine(Ui.mediumLabel(this, info.displayTitle, 13.5f,
+                    ZhihuReviewCardView.zhihuTitle(this)));
+            titleTv.setEllipsize(TextUtils.TruncateAt.END);
+            textCol.addView(titleTv, Ui.lp(Ui.MATCH, Ui.WRAP));
+
+            String subText = info.subtitle(this);
+            if (!subText.isEmpty()) {
+                TextView subTv = Ui.oneLine(Ui.label(this, subText, 11.5f,
+                        ZhihuReviewCardView.zhihuMuted(this), false));
+                subTv.setEllipsize(TextUtils.TruncateAt.END);
+                textCol.addView(subTv, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 2, 0, 0));
+            }
+            row.addView(textCol, Ui.lp(0, Ui.WRAP, 1));
+
+            Runnable openRunnable = () -> {
+                if (info.isImage || info.isVideo) {
+                    startActivity(MediaActivity.intent(
+                            this, info.absUrl, info.displayTitle,
+                            info.isImage ? "image" : "video", projScope));
+                } else {
+                    MediaDownload.openWith(this, info.absUrl, info.downloadCaption, info.resolvedKind, projScope);
+                }
+            };
+
+            Ui.clickable(row, v -> openRunnable.run());
+            MediaMenu.attach(this, row, info.absUrl, info.downloadCaption, info.resolvedKind,
+                    info.mediaRef, true, openRunnable, null);
+
+            // Right actions: Download + More
+            ImageView downloadBtn = attachmentActionIcon(
+                    R.drawable.ic_web_download,
+                    ZhihuReviewCardView.zhihuBlue(this),
+                    getString(R.string.media_action_download),
+                    v -> MediaDownload.download(
+                            this, info.absUrl, info.downloadCaption, info.resolvedKind, projScope));
+            row.addView(downloadBtn, Ui.lp(Ui.dp(this, 36), Ui.dp(this, 36)));
+
+            ImageView moreBtn = attachmentActionIcon(
+                    R.drawable.ic_web_more,
+                    ZhihuReviewCardView.zhihuMuted(this),
+                    getString(R.string.media_action_more),
+                    v -> MediaMenu.show(this, new MediaMenu.Item(
+                            info.absUrl, info.downloadCaption, info.resolvedKind, info.mediaRef,
+                            true, openRunnable, null)));
+            row.addView(moreBtn, Ui.lp(Ui.dp(this, 36), Ui.dp(this, 36)));
+
+            section.addView(row, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, i < attachments.size() - 1 ? 7 : 0));
+        }
+    }
+
+    private ImageView attachmentActionIcon(int iconRes, int tint, String desc, View.OnClickListener click) {
+        ImageView view = new ImageView(this);
+        view.setImageResource(iconRes);
+        view.setColorFilter(tint);
+        view.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        int pad = Ui.dp(this, 9);
+        view.setPadding(pad, pad, pad, pad);
+        view.setContentDescription(desc);
+        view.setTooltipText(desc);
+        Ui.clickable(view, click);
+        return view;
+    }
+
     private void paintZhihuComments() {
-        if (commentsHostContainer == null) return;
-        commentsHostContainer.removeAllViews();
-        commentsHostContainer.setBackgroundColor(ZhihuReviewCardView.zhihuSurface(this));
-        commentsHostContainer.setPadding(Ui.dp(this, 18), Ui.dp(this, 16), Ui.dp(this, 18), Ui.dp(this, 18));
+        if (commentsHostContainer != null) {
+            paintZhihuCommentsInto(commentsHostContainer, true);
+        }
+        if (drawerOpen && drawerTab == DRAWER_TAB_COMMENTS) {
+            paintDrawerContents();
+        }
+    }
+
+    private void paintZhihuCommentsInto(LinearLayout container, boolean showHeader) {
+        if (container == null) return;
+        container.removeAllViews();
+        container.setBackgroundColor(ZhihuReviewCardView.zhihuSurface(this));
+        if (showHeader) {
+            container.setPadding(Ui.dp(this, 18), Ui.dp(this, 16), Ui.dp(this, 18), Ui.dp(this, 18));
+        } else {
+            container.setPadding(Ui.dp(this, 16), Ui.dp(this, 10), Ui.dp(this, 16), Ui.dp(this, 20));
+        }
 
         SimpleCommentModel.GroupedComments grouped = SimpleCommentModel.group(latestComments, commentSortMode);
 
-        LinearLayout head = Ui.row(this);
-        head.setGravity(Gravity.CENTER_VERTICAL);
-        head.addView(Ui.label(this, getString(R.string.simple_comments_title) + "  " + grouped.totalCount,
-                15.5f, ZhihuReviewCardView.zhihuTitle(this), true), Ui.lp(0, Ui.WRAP, 1));
-        if (grouped.totalCount > 1) {
-            head.addView(buildCommentSortToggle(), Ui.lp(Ui.WRAP, Ui.WRAP));
+        if (showHeader) {
+            LinearLayout head = Ui.row(this);
+            head.setGravity(Gravity.CENTER_VERTICAL);
+            head.addView(Ui.label(this, getString(R.string.simple_comments_title) + "  " + grouped.totalCount,
+                    15.5f, ZhihuReviewCardView.zhihuTitle(this), true), Ui.lp(0, Ui.WRAP, 1));
+            if (grouped.totalCount > 1) {
+                head.addView(buildCommentSortToggle(), Ui.lp(Ui.WRAP, Ui.WRAP));
+            }
+            container.addView(head, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, 12));
         }
-        commentsHostContainer.addView(head, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, 12));
 
         if (grouped.isEmpty()) {
-            commentsHostContainer.addView(Ui.label(this, getString(R.string.ni_comment_empty),
+            container.addView(Ui.label(this, getString(R.string.ni_comment_empty),
                     13.5f, ZhihuReviewCardView.zhihuMuted(this), false));
             return;
         }
 
-        // Active (unresolved) comment threads first
-        for (int i = 0; i < grouped.activeThreads.size(); i++) {
-            commentsHostContainer.addView(buildZhihuThread(grouped.activeThreads.get(i)));
-            if (i < grouped.activeThreads.size() - 1) {
-                commentsHostContainer.addView(Ui.divider(this),
+        // Render all top-level threads directly (active first, then resolved) so tapping from a
+        // new-comment notification never lands on a collapsed/empty view. Resolved threads fold
+        // only their child replies by default.
+        List<SimpleCommentModel.CommentThread> allThreads = new ArrayList<>(
+                grouped.activeThreads.size() + grouped.resolvedThreads.size());
+        allThreads.addAll(grouped.activeThreads);
+        allThreads.addAll(grouped.resolvedThreads);
+        for (int i = 0; i < allThreads.size(); i++) {
+            SimpleCommentModel.CommentThread thread = allThreads.get(i);
+            View tv = buildZhihuThread(thread);
+            if (thread.isResolvedThread()) tv.setAlpha(0.86f);
+            container.addView(tv);
+            if (i < allThreads.size() - 1) {
+                container.addView(Ui.divider(this),
                         Ui.margins(this, Ui.MATCH, Ui.hairline(this), 38, 10, 0, 10));
-            }
-        }
-
-        // Folded resolved comments section (Zhihu "折叠评论" pattern)
-        if (!grouped.resolvedThreads.isEmpty()) {
-            LinearLayout foldBar = Ui.row(this);
-            foldBar.setGravity(Gravity.CENTER);
-            foldBar.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuNestedReplyBg(this), 0, this, 8));
-            foldBar.setPadding(Ui.dp(this, 12), Ui.dp(this, 10), Ui.dp(this, 12), Ui.dp(this, 10));
-            TextView foldLbl = Ui.mediumLabel(this,
-                    showResolvedComments
-                            ? getString(R.string.simple_comment_hide_resolved)
-                            : getString(R.string.simple_comment_folded_resolved, grouped.resolvedThreads.size()),
-                    13f, ZhihuReviewCardView.zhihuMuted(this));
-            foldBar.addView(foldLbl);
-            Ui.clickable(foldBar, v -> {
-                showResolvedComments = !showResolvedComments;
-                paintZhihuComments();
-            });
-            commentsHostContainer.addView(foldBar, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 14, 0, 8));
-
-            if (showResolvedComments) {
-                for (int i = 0; i < grouped.resolvedThreads.size(); i++) {
-                    View tv = buildZhihuThread(grouped.resolvedThreads.get(i));
-                    tv.setAlpha(0.76f);
-                    commentsHostContainer.addView(tv);
-                    if (i < grouped.resolvedThreads.size() - 1) {
-                        commentsHostContainer.addView(Ui.divider(this),
-                                Ui.margins(this, Ui.MATCH, Ui.hairline(this), 38, 8, 0, 8));
-                    }
-                }
             }
         }
     }
@@ -875,8 +1515,11 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         container.addView(buildZhihuCommentRow(root, false, root.id));
 
         if (!thread.replies.isEmpty()) {
+            boolean resolvedThread = thread.isResolvedThread();
             boolean expanded = expandedReplyThreads.contains(root.id);
-            List<SimpleCommentModel.CommentNode> shown = thread.visibleReplies(expanded);
+            List<SimpleCommentModel.CommentNode> shown = (resolvedThread && !expanded)
+                    ? java.util.Collections.emptyList()
+                    : thread.visibleReplies(expanded);
 
             LinearLayout nestedBox = Ui.column(this);
             nestedBox.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuNestedReplyBg(this), 0, this, 8));
@@ -890,14 +1533,17 @@ public class SimpleFeedDetailActivity extends BaseActivity {
                 }
             }
 
-            int hidden = thread.hiddenReplyCount();
+            int hidden = resolvedThread ? thread.replies.size() : thread.hiddenReplyCount();
             if (hidden > 0) {
-                TextView toggleReplies = Ui.mediumLabel(this,
-                        expanded
-                                ? getString(R.string.simple_comment_collapse_replies)
-                                : getString(R.string.simple_comment_expand_replies, hidden),
+                String toggleText = expanded
+                        ? getString(R.string.simple_comment_collapse_replies)
+                        : getString(resolvedThread
+                                ? R.string.simple_comment_expand_resolved_replies
+                                : R.string.simple_comment_expand_replies, hidden);
+                TextView toggleReplies = Ui.mediumLabel(this, toggleText,
                         12.5f, ZhihuReviewCardView.zhihuBlue(this));
-                toggleReplies.setPadding(0, Ui.dp(this, 8), Ui.dp(this, 8), Ui.dp(this, 2));
+                toggleReplies.setPadding(0, shown.isEmpty() ? Ui.dp(this, 2) : Ui.dp(this, 8),
+                        Ui.dp(this, 8), Ui.dp(this, 2));
                 Ui.clickable(toggleReplies, v -> {
                     if (expanded) expandedReplyThreads.remove(root.id);
                     else expandedReplyThreads.add(root.id);
@@ -939,6 +1585,10 @@ public class SimpleFeedDetailActivity extends BaseActivity {
                 node.isAgent ? ZhihuReviewCardView.zhihuBlue(this) : ZhihuReviewCardView.zhihuTitle(this),
                 true)), Ui.lp(0, Ui.WRAP, 1));
 
+        if (!isNested && node.resolved) {
+            meta.addView(Ui.chip(this, getString(R.string.simple_comment_resolved_badge),
+                    ZhihuReviewCardView.zhihuMuted(this), ZhihuReviewCardView.zhihuPillBg(this)));
+        }
         if ("accepted".equals(node.kind) || "sent_back".equals(node.kind) || "decided".equals(node.kind)) {
             int fg = "sent_back".equals(node.kind) ? Ui.warn(this)
                     : "accepted".equals(node.kind) ? Ui.ok(this) : ZhihuReviewCardView.zhihuBlue(this);
@@ -1143,67 +1793,523 @@ public class SimpleFeedDetailActivity extends BaseActivity {
     }
 
     private void showReplyDialog(long replyToId, long rootThreadId, String targetAuthor, String targetBody) {
-        LinearLayout box = Ui.column(this);
-        box.setPadding(Ui.dp(this, 20), Ui.dp(this, 10), Ui.dp(this, 20), 0);
-        String quoted = SimpleFeedModel.foldExcerpt(targetBody, 90);
-        if (!quoted.isEmpty()) {
-            TextView quoteView = Ui.oneLine(Ui.label(this, "“" + quoted + "”",
-                    12.5f, ZhihuReviewCardView.zhihuMuted(this), false));
-            quoteView.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuNestedReplyBg(this), 0, this, 6));
-            quoteView.setPadding(Ui.dp(this, 10), Ui.dp(this, 6), Ui.dp(this, 10), Ui.dp(this, 6));
-            box.addView(quoteView, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, 8));
-        }
-        EditText input = Ui.multiline(this, getString(R.string.simple_action_comment_hint));
-        box.addView(input);
+        openCommentComposer(false, replyToId, rootThreadId, targetAuthor, targetBody);
+    }
 
-        AlertDialog dialog = new ArkDialogs.Platform(this)
-                .setTitle(getString(R.string.simple_comment_reply_to, targetAuthor))
-                .setView(box)
-                .setNegativeButton(R.string.cancel, null)
-                .setPositiveButton(R.string.send, null)
-                .create();
-        dialog.setOnShowListener(d -> {
-            Button pos = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
-            pos.setOnClickListener(v -> {
-                String text = input.getText().toString().trim();
-                if (text.isEmpty()) {
-                    input.setError(getString(R.string.needs_reason_required));
-                    input.requestFocus();
-                    return;
+    /**
+     * Zhihu-style bottom-docked reply & comment composer floating right above the soft keyboard
+     * with user avatar, expandable multiline box, {@code @} mention trigger, multi-image local
+     * gallery picker + live removable thumbnail strip, and capsule {@code 发布} submit button.
+     */
+    private void openCommentComposer(
+            boolean isReviewGroup,
+            long replyToId,
+            long rootThreadId,
+            String targetAuthor,
+            String targetBody) {
+        if (session == null || session.isReadOnly()) return;
+        if (isReviewGroup && reviewGroupId.isEmpty()) return;
+        if (!isReviewGroup && unitUid.isEmpty()) return;
+
+        if (activeComposerDialog != null) {
+            try { activeComposerDialog.dismiss(); } catch (Exception ignored) {}
+            activeComposerDialog = null;
+        }
+        pendingComposerImages.clear();
+        composerSending = false;
+
+        final AppCompatDialog dialog = new AppCompatDialog(this);
+        dialog.supportRequestWindowFeature(Window.FEATURE_NO_TITLE);
+        dialog.setCanceledOnTouchOutside(true);
+        activeComposerDialog = dialog;
+
+        LinearLayout sheet = Ui.column(this);
+        GradientDrawable fill = new GradientDrawable();
+        fill.setColor(ZhihuReviewCardView.zhihuSurface(this));
+        float r = Ui.dp(this, 16);
+        fill.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
+        fill.setStroke(Ui.hairline(this), Ui.border(this));
+        sheet.setBackground(fill);
+        sheet.setPadding(Ui.dp(this, 14), Ui.dp(this, 12), Ui.dp(this, 14), Ui.dp(this, 12));
+
+        // Optional 1-line muted quoted parent pill when replying to a comment
+        String cleanAuthor = safe(targetAuthor);
+        if (replyToId > 0 && !cleanAuthor.isEmpty()) {
+            String quoted = SimpleFeedModel.foldExcerpt(targetBody, 72);
+            String quoteLabel = quoted.isEmpty()
+                    ? getString(R.string.simple_comment_reply_to, cleanAuthor)
+                    : getString(R.string.simple_composer_reply_quote, cleanAuthor, quoted);
+            TextView quotePill = Ui.oneLine(Ui.label(this, quoteLabel, 12f,
+                    ZhihuReviewCardView.zhihuMuted(this), false));
+            quotePill.setEllipsize(TextUtils.TruncateAt.END);
+            quotePill.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuNestedReplyBg(this), 0, this, 8));
+            quotePill.setPadding(Ui.dp(this, 10), Ui.dp(this, 5), Ui.dp(this, 10), Ui.dp(this, 5));
+            sheet.addView(quotePill, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, 8));
+        }
+
+        // Main rounded input card (24dp avatar + multiline EditText + top-right expand toggle)
+        int inputBoxBg = Ui.isDark(this)
+                ? Ui.color(this, R.color.ark_input)
+                : ZhihuReviewCardView.zhihuPillBg(this);
+        LinearLayout inputCard = Ui.row(this);
+        inputCard.setGravity(Gravity.TOP);
+        inputCard.setBackground(Ui.rounded(inputBoxBg, 0, this, 12));
+        inputCard.setPadding(Ui.dp(this, 10), Ui.dp(this, 10), Ui.dp(this, 8), Ui.dp(this, 10));
+
+        String meDisplay = MainActivity.displayUser(session);
+        View avatar = ZhihuReviewCardView.monogramAvatar(this, meDisplay, 24);
+        inputCard.addView(avatar, Ui.margins(this, Ui.dp(this, 24), Ui.dp(this, 24), 0, 2, 8, 0));
+
+        final EditText input = new EditText(this);
+        input.setBackground(null);
+        input.setTextSize(15f);
+        input.setTextColor(ZhihuReviewCardView.zhihuTitle(this));
+        input.setHintTextColor(ZhihuReviewCardView.zhihuMuted(this));
+        input.setGravity(Gravity.TOP | Gravity.START);
+        input.setInputType(InputType.TYPE_CLASS_TEXT
+                | InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        input.setMinLines(3);
+        input.setMaxLines(3);
+        input.setMinHeight(Ui.dp(this, 68));
+        input.setPadding(0, Ui.dp(this, 1), Ui.dp(this, 4), Ui.dp(this, 2));
+        input.setLineSpacing(0f, 1.25f);
+        String hintText = (replyToId > 0 && !cleanAuthor.isEmpty())
+                ? getString(R.string.simple_composer_reply_hint, meDisplay, cleanAuthor)
+                : getString(R.string.simple_action_comment_hint);
+        input.setHint(hintText);
+        inputCard.addView(input, Ui.lp(0, Ui.WRAP, 1f));
+
+        final boolean[] expanded = {false};
+        final ImageView expandBtn = new ImageView(this);
+        expandBtn.setImageResource(R.drawable.ic_zhihu_expand);
+        expandBtn.setColorFilter(ZhihuReviewCardView.zhihuMuted(this));
+        expandBtn.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        int expPad = Ui.dp(this, 5);
+        expandBtn.setPadding(expPad, expPad, expPad, expPad);
+        expandBtn.setContentDescription(getString(R.string.simple_composer_expand_desc));
+        Ui.clickable(expandBtn, v -> {
+            expanded[0] = !expanded[0];
+            if (expanded[0]) {
+                input.setMinLines(7);
+                input.setMaxLines(7);
+                input.setMinHeight(Ui.dp(this, 160));
+                expandBtn.setColorFilter(ZhihuReviewCardView.zhihuBlue(this));
+            } else {
+                input.setMinLines(3);
+                input.setMaxLines(3);
+                input.setMinHeight(Ui.dp(this, 68));
+                expandBtn.setColorFilter(ZhihuReviewCardView.zhihuMuted(this));
+            }
+            input.requestLayout();
+        });
+        inputCard.addView(expandBtn, Ui.lp(Ui.dp(this, 28), Ui.dp(this, 28)));
+        sheet.addView(inputCard, Ui.lp(Ui.MATCH, Ui.WRAP));
+
+        // Attached image preview strip (visible when >= 1 local image is attached)
+        composerImageStripScroll = new HorizontalScrollView(this);
+        composerImageStripScroll.setHorizontalScrollBarEnabled(false);
+        composerImageStripScroll.setVisibility(View.GONE);
+        composerImageStripRow = Ui.row(this);
+        composerImageStripScroll.addView(composerImageStripRow,
+                new FrameLayout.LayoutParams(Ui.WRAP, Ui.WRAP));
+        sheet.addView(composerImageStripScroll, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 10, 0, 0));
+
+        // Bottom toolbar row: [@] [Image] ... [发布]
+        LinearLayout toolbar = Ui.row(this);
+        toolbar.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView mentionBtn = Ui.mediumLabel(this, "@", 20f, ZhihuReviewCardView.zhihuMuted(this));
+        mentionBtn.setGravity(Gravity.CENTER);
+        mentionBtn.setContentDescription(getString(R.string.simple_composer_mention_desc));
+        Ui.clickable(mentionBtn, v -> {
+            if (composerSending) return;
+            Editable ed = input.getText();
+            int start = Math.max(0, input.getSelectionStart());
+            int end = Math.max(0, input.getSelectionEnd());
+            int left = Math.min(start, end);
+            int right = Math.max(start, end);
+            ed.replace(left, right, "@");
+            input.setSelection(left + 1);
+            input.requestFocus();
+        });
+        toolbar.addView(mentionBtn, Ui.lp(Ui.dp(this, 36), Ui.dp(this, 36)));
+
+        composerImageBtn = new ImageView(this);
+        composerImageBtn.setImageResource(R.drawable.ic_zhihu_image);
+        composerImageBtn.setColorFilter(ZhihuReviewCardView.zhihuMuted(this));
+        composerImageBtn.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        int imgPad = Ui.dp(this, 7);
+        composerImageBtn.setPadding(imgPad, imgPad, imgPad, imgPad);
+        composerImageBtn.setContentDescription(getString(R.string.simple_composer_image_desc));
+        Ui.clickable(composerImageBtn, v -> {
+            if (composerSending) return;
+            if (pendingComposerImages.size() >= MAX_COMPOSER_IMAGES) {
+                toast(getString(R.string.simple_composer_max_images, MAX_COMPOSER_IMAGES));
+                return;
+            }
+            Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                    .addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType("image/*")
+                    .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+            startActivityForResult(pick, REQ_PICK_COMMENT_IMAGES);
+        });
+        toolbar.addView(composerImageBtn, Ui.margins(this, Ui.dp(this, 36), Ui.dp(this, 36), 8, 0, 0, 0));
+
+        toolbar.addView(new View(this), Ui.lp(0, 1, 1f));
+
+        final TextView publishBtn = Ui.oneLine(Ui.label(this,
+                getString(R.string.simple_comment_publish), 14f, Color.WHITE, true));
+        publishBtn.setGravity(Gravity.CENTER);
+        publishBtn.setMinWidth(Ui.dp(this, 68));
+        publishBtn.setPadding(Ui.dp(this, 18), 0, Ui.dp(this, 18), 0);
+        toolbar.addView(publishBtn, Ui.lp(Ui.WRAP, Ui.dp(this, 34)));
+        sheet.addView(toolbar, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 10, 0, 0));
+
+        composerStateUpdater = () -> {
+            boolean hasText = !input.getText().toString().trim().isEmpty();
+            boolean hasImages = !pendingComposerImages.isEmpty();
+            boolean canSend = !composerSending && (hasText || hasImages);
+            publishBtn.setEnabled(canSend);
+            int blue = ZhihuReviewCardView.zhihuBrandBlue();
+            if (composerSending) {
+                publishBtn.setText(R.string.simple_comment_sending);
+                publishBtn.setBackground(Ui.rounded(ColorUtils.setAlphaComponent(blue, 145), 0, this, 999));
+                publishBtn.setTextColor(Color.WHITE);
+            } else {
+                publishBtn.setText(R.string.simple_comment_publish);
+                if (canSend) {
+                    publishBtn.setBackground(Ui.rounded(blue, 0, this, 999));
+                    publishBtn.setTextColor(Color.WHITE);
+                } else {
+                    publishBtn.setBackground(Ui.rounded(
+                            ColorUtils.setAlphaComponent(blue, Ui.isDark(this) ? 84 : 96), 0, this, 999));
+                    publishBtn.setTextColor(ColorUtils.setAlphaComponent(Color.WHITE, 185));
                 }
-                JSONObject payload = SimpleCommentModel.buildReplyPayload(replyToId, text);
-                if (payload == null) return;
-                pos.setEnabled(false);
-                input.setEnabled(false);
-                Async.run(this, () -> api.post("/api/units/" + ArkClient.enc(unitUid) + "/comments", payload),
-                        ok -> {
-                            dialog.dismiss();
-                            // Automatically expand that root comment's replies so the new reply is immediately visible
-                            long expandId = rootThreadId > 0 ? rootThreadId : replyToId;
-                            if (expandId > 0) expandedReplyThreads.add(expandId);
-                            ArkClient.clearReadCache();
-                            BadgeStore.get().invalidate();
-                            mutationVersion++;
-                            toast(getString(R.string.home_reply_sent));
-                            reload();
-                        }, err -> {
-                            pos.setEnabled(true);
-                            input.setEnabled(true);
-                            toastError(err);
-                        });
+            }
+        };
+        composerStateUpdater.run();
+
+        input.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(Editable s) {
+                if (composerStateUpdater != null) composerStateUpdater.run();
+            }
+        });
+
+        publishBtn.setOnClickListener(v -> {
+            if (composerSending) return;
+            final String text = input.getText().toString().trim();
+            final List<Uri> pickedUris = new ArrayList<>(pendingComposerImages);
+            if (text.isEmpty() && pickedUris.isEmpty()) return;
+
+            composerSending = true;
+            input.setEnabled(false);
+            if (composerStateUpdater != null) composerStateUpdater.run();
+
+            final String targetUnit = isReviewGroup ? null : (unitUid.isEmpty() ? null : unitUid);
+            Async.run(this, () -> {
+                ensureProjectSelected();
+                StringBuilder bodyBuilder = new StringBuilder(text);
+                for (Uri uri : pickedUris) {
+                    String mdImage = uploadCommentImage(targetUnit, uri);
+                    if (!mdImage.isEmpty()) {
+                        if (bodyBuilder.length() > 0) bodyBuilder.append('\n');
+                        bodyBuilder.append(mdImage);
+                    }
+                }
+                String finalBody = bodyBuilder.toString().trim();
+                if (finalBody.isEmpty()) {
+                    throw new IOException(getString(R.string.needs_reason_required));
+                }
+                if (isReviewGroup) {
+                    return api.post("/api/reviews/" + ArkClient.enc(reviewGroupId) + "/comments",
+                            new JSONObject().put("body", finalBody));
+                }
+                JSONObject payload = replyToId > 0
+                        ? SimpleCommentModel.buildReplyPayload(replyToId, finalBody)
+                        : new JSONObject().put("body", finalBody).put("kind", "comment");
+                if (payload == null) {
+                    throw new IOException(getString(R.string.needs_reason_required));
+                }
+                return api.post("/api/units/" + ArkClient.enc(unitUid) + "/comments", payload);
+            }, ok -> {
+                composerSending = false;
+                pendingComposerImages.clear();
+                if (activeComposerDialog == dialog) {
+                    dialog.dismiss();
+                }
+                if (!isReviewGroup && replyToId > 0) {
+                    long expandId = rootThreadId > 0 ? rootThreadId : replyToId;
+                    if (expandId > 0) expandedReplyThreads.add(expandId);
+                }
+                ArkClient.clearReadCache();
+                SimpleFeedCache.invalidate();
+                BadgeStore.get().invalidate();
+                mutationVersion++;
+                if (replyToId > 0) {
+                    toast(getString(R.string.home_reply_sent));
+                } else {
+                    toast(getString(R.string.needs_commented, isReviewGroup ? reviewGroupId : unitUid));
+                }
+                if (!isReviewGroup) {
+                    reload();
+                }
+            }, err -> {
+                composerSending = false;
+                input.setEnabled(true);
+                if (composerStateUpdater != null) composerStateUpdater.run();
+                toastError(err);
             });
+        });
+
+        dialog.setContentView(sheet);
+        Window win = dialog.getWindow();
+        if (win != null) {
+            win.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            win.setGravity(Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+            int maxW = Ui.dp(this, 560);
+            int screenW = getResources().getDisplayMetrics().widthPixels;
+            win.setLayout(screenW > maxW ? maxW : ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            win.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+                    | WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+        }
+        dialog.setOnShowListener(d -> {
+            input.requestFocus();
+            input.post(() -> {
+                InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+                if (imm != null) imm.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT);
+            });
+        });
+        dialog.setOnDismissListener(d -> {
+            if (activeComposerDialog == dialog) {
+                activeComposerDialog = null;
+                composerImageStripScroll = null;
+                composerImageStripRow = null;
+                composerImageBtn = null;
+                composerStateUpdater = null;
+                pendingComposerImages.clear();
+                composerSending = false;
+            }
         });
         dialog.show();
     }
 
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQ_PICK_COMMENT_IMAGES || resultCode != RESULT_OK || data == null) return;
+        if (activeComposerDialog == null || !activeComposerDialog.isShowing()) return;
+
+        List<Uri> incoming = new ArrayList<>();
+        ClipData clip = data.getClipData();
+        if (clip != null && clip.getItemCount() > 0) {
+            for (int i = 0; i < clip.getItemCount(); i++) {
+                Uri u = clip.getItemAt(i).getUri();
+                if (u != null) incoming.add(u);
+            }
+        } else if (data.getData() != null) {
+            incoming.add(data.getData());
+        }
+        boolean hitCap = false;
+        for (Uri uri : incoming) {
+            if (pendingComposerImages.contains(uri)) continue;
+            if (pendingComposerImages.size() >= MAX_COMPOSER_IMAGES) {
+                hitCap = true;
+                break;
+            }
+            pendingComposerImages.add(uri);
+        }
+        if (hitCap) {
+            toast(getString(R.string.simple_composer_max_images, MAX_COMPOSER_IMAGES));
+        }
+        refreshComposerImageStrip();
+    }
+
+    private void refreshComposerImageStrip() {
+        if (composerImageStripRow == null || composerImageStripScroll == null) return;
+        composerImageStripRow.removeAllViews();
+        if (pendingComposerImages.isEmpty()) {
+            composerImageStripScroll.setVisibility(View.GONE);
+            if (composerImageBtn != null) {
+                composerImageBtn.setColorFilter(ZhihuReviewCardView.zhihuMuted(this));
+            }
+            if (composerStateUpdater != null) composerStateUpdater.run();
+            return;
+        }
+        composerImageStripScroll.setVisibility(View.VISIBLE);
+        if (composerImageBtn != null) {
+            composerImageBtn.setColorFilter(ZhihuReviewCardView.zhihuBlue(this));
+        }
+        int tilePx = Ui.dp(this, 64);
+        for (int i = 0; i < pendingComposerImages.size(); i++) {
+            final Uri uri = pendingComposerImages.get(i);
+            FrameLayout tile = new FrameLayout(this);
+            tile.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuPillBg(this), Ui.border(this), this, 8));
+            tile.setClipToOutline(true);
+
+            final ImageView thumb = new ImageView(this);
+            thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            tile.addView(thumb, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
+            Async.run(this, () -> decodeComposerThumbnail(uri, tilePx * 2), bmp -> {
+                if (bmp != null) thumb.setImageBitmap(bmp);
+            }, err -> {});
+
+            TextView removeBtn = Ui.label(this, "×", 12f, Color.WHITE, true);
+            removeBtn.setGravity(Gravity.CENTER);
+            GradientDrawable badgeBg = new GradientDrawable();
+            badgeBg.setShape(GradientDrawable.OVAL);
+            badgeBg.setColor(0xB80F172A);
+            removeBtn.setBackground(badgeBg);
+            removeBtn.setContentDescription(getString(R.string.simple_composer_remove_image));
+            Ui.clickable(removeBtn, v -> {
+                if (composerSending) return;
+                pendingComposerImages.remove(uri);
+                refreshComposerImageStrip();
+            });
+            FrameLayout.LayoutParams rLp = new FrameLayout.LayoutParams(
+                    Ui.dp(this, 20), Ui.dp(this, 20), Gravity.TOP | Gravity.END);
+            rLp.setMargins(0, Ui.dp(this, 3), Ui.dp(this, 3), 0);
+            tile.addView(removeBtn, rLp);
+
+            composerImageStripRow.addView(tile, Ui.margins(this, tilePx, tilePx, 0, 0, 8, 0));
+        }
+        if (composerStateUpdater != null) composerStateUpdater.run();
+    }
+
+    private Bitmap decodeComposerThumbnail(Uri uri, int targetPx) {
+        try {
+            BitmapFactory.Options bounds = new BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            try (InputStream in = getContentResolver().openInputStream(uri)) {
+                if (in == null) return null;
+                BitmapFactory.decodeStream(in, null, bounds);
+            }
+            int longest = Math.max(bounds.outWidth, bounds.outHeight);
+            if (longest <= 0) return null;
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inSampleSize = 1;
+            while (longest / (opts.inSampleSize * 2) >= Math.max(64, targetPx)) {
+                opts.inSampleSize *= 2;
+            }
+            try (InputStream in = getContentResolver().openInputStream(uri)) {
+                return in == null ? null : BitmapFactory.decodeStream(in, null, opts);
+            }
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private String uploadCommentImage(String targetUnit, Uri uri) throws Exception {
+        String rawMime = getContentResolver().getType(uri);
+        String mime = (rawMime == null || rawMime.trim().isEmpty())
+                ? "image/jpeg" : rawMime.trim().toLowerCase(Locale.ROOT);
+        String fileName = UnitImageUpload.fileName(this, uri, mime);
+        long fileSize = queryUriSize(uri);
+        boolean compressible = mime.matches("image/(png|jpe?g|webp)");
+
+        JSONObject res = (fileSize > MAX_RAW_IMAGE_BYTES && compressible)
+                ? uploadCompressedJpeg(targetUnit, uri, fileName)
+                : UnitImageUpload.upload(this, targetUnit, uri, mime, fileName);
+        int mediaId = res.optInt("id",
+                res.optJSONObject("media") != null ? res.optJSONObject("media").optInt("id", 0) : 0);
+        if (mediaId <= 0) {
+            throw new IOException(getString(R.string.session_attach_invalid));
+        }
+        String alt = ProjectMessageImages.alt(fileName);
+        return targetUnit != null
+                ? "![" + alt + "](/api/media/" + mediaId + "/raw)"
+                : "![" + alt + "](/api/media/project/" + mediaId + "/raw)";
+    }
+
+    private long queryUriSize(Uri uri) {
+        try (Cursor c = getContentResolver().query(uri, new String[]{OpenableColumns.SIZE}, null, null, null)) {
+            if (c != null && c.moveToFirst() && !c.isNull(0)) return c.getLong(0);
+        } catch (Exception ignored) {}
+        return 0L;
+    }
+
+    private JSONObject uploadCompressedJpeg(String targetUnit, Uri uri, String name) throws Exception {
+        BitmapFactory.Options bounds = new BitmapFactory.Options();
+        bounds.inJustDecodeBounds = true;
+        try (InputStream in = getContentResolver().openInputStream(uri)) {
+            if (in == null) throw new IOException(getString(R.string.share_image_unreadable));
+            BitmapFactory.decodeStream(in, null, bounds);
+        }
+        int longest = Math.max(bounds.outWidth, bounds.outHeight);
+        if (longest <= 0) throw new IOException(getString(R.string.share_image_unreadable));
+        BitmapFactory.Options decode = new BitmapFactory.Options();
+        decode.inSampleSize = 1;
+        while (longest / decode.inSampleSize > 4800) decode.inSampleSize *= 2;
+        Bitmap source;
+        try (InputStream in = getContentResolver().openInputStream(uri)) {
+            source = in == null ? null : BitmapFactory.decodeStream(in, null, decode);
+        }
+        if (source == null) throw new IOException(getString(R.string.share_image_unreadable));
+        float scale = Math.min(1f, 2400f / Math.max(source.getWidth(), source.getHeight()));
+        Bitmap outBmp = Bitmap.createBitmap(
+                Math.max(1, Math.round(source.getWidth() * scale)),
+                Math.max(1, Math.round(source.getHeight() * scale)),
+                Bitmap.Config.ARGB_8888);
+        try {
+            Canvas canvas = new Canvas(outBmp);
+            canvas.drawColor(Color.WHITE);
+            canvas.drawBitmap(source, null, new Rect(0, 0, outBmp.getWidth(), outBmp.getHeight()),
+                    new Paint(Paint.FILTER_BITMAP_FLAG));
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            if (!outBmp.compress(Bitmap.CompressFormat.JPEG, 82, out)) {
+                throw new IOException(getString(R.string.share_image_unreadable));
+            }
+            if (out.size() > 12 * 1024 * 1024) {
+                throw new IOException(getString(R.string.share_image_too_large));
+            }
+            JSONObject payload = new JSONObject()
+                    .put("filename", name.replaceFirst("\\.[^.]+$", "") + ".jpg")
+                    .put("mime", "image/jpeg")
+                    .put("caption", name)
+                    .put("data", Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP));
+            if (targetUnit != null) payload.put("unit", targetUnit);
+            return api.post(targetUnit == null ? "/api/media/project/upload" : "/api/media/upload", payload);
+        } finally {
+            outBmp.recycle();
+            source.recycle();
+        }
+    }
+
     private void toggleResolveComment(long commentId, boolean resolved) {
-        call(() -> api.post("/api/units/" + ArkClient.enc(unitUid) + "/comments/" + commentId + "/resolve",
-                new JSONObject().put("resolved", resolved)), ok -> {
-            ArkClient.clearReadCache();
-            BadgeStore.get().invalidate();
-            mutationVersion++;
-            reload();
-        });
+        // Optimistic instant local UI update, synced asynchronously to server
+        mutateLocalCommentResolved(commentId, resolved);
+        paintZhihuComments();
+        mutationVersion++;
+        Async.run(this,
+                () -> api.post("/api/units/" + ArkClient.enc(unitUid) + "/comments/" + commentId + "/resolve",
+                        new JSONObject().put("resolved", resolved)),
+                ok -> {
+                    ArkClient.clearReadCache();
+                    BadgeStore.get().invalidate();
+                },
+                err -> {
+                    mutateLocalCommentResolved(commentId, !resolved);
+                    paintZhihuComments();
+                    toastError(err);
+                });
+    }
+
+    private void mutateLocalCommentResolved(long commentId, boolean resolved) {
+        JSONArray arr = loadedUnit != null ? loadedUnit.optJSONArray("comments")
+                : (initialRawItem != null ? initialRawItem.optJSONArray("comments") : null);
+        if (arr == null) return;
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject c = arr.optJSONObject(i);
+            if (c != null && c.optLong("id", -1L) == commentId) {
+                try {
+                    c.put("resolved", resolved);
+                } catch (org.json.JSONException ignored) {}
+                break;
+            }
+        }
     }
 
     private void scrollToCommentsSection() {
@@ -1235,35 +2341,43 @@ public class SimpleFeedDetailActivity extends BaseActivity {
 
         String status = unit.optString("status", "");
         String type = unit.optString("type", "");
-        boolean inReview = "review".equals(status);
-        boolean openDecision = !inReview && "decision".equals(type) && !"done".equals(status);
+        boolean openDecision = ("decision".equals(type) || SimpleFeedModel.KIND_DECISION.equals(initialKind))
+                && !"done".equals(status);
+        boolean inReview = !openDecision && "review".equals(status);
         boolean approval = "approval".equalsIgnoreCase(unit.optString("review_kind", ""))
                 || SimpleFeedModel.KIND_APPROVAL.equals(initialKind);
 
         if (inReview) {
-            // Iconic asymmetric Zhihu Blue capsule pair: [▲ 接受/批准] [▼ 退回]
+            // Iconic asymmetric Zhihu Blue capsule pair:
+            //   approval   -> approve -> active, send back -> open
+            //   acceptance -> accept  -> done,   send back -> active
             stickyBar.addView(zhihuCapsule(
+                    R.drawable.ic_zhihu_upvote,
                     getString(approval ? R.string.simple_action_approve : R.string.simple_action_accept),
                     ZhihuReviewCardView.zhihuBlue(this),
                     ZhihuReviewCardView.zhihuBlueSoft(this),
                     true,
                     () -> showUnitActionDialog(
                             approval ? R.string.simple_action_approve : R.string.simple_action_accept,
-                            R.string.needs_accept_note, true, "accepted", "done", null)),
+                            R.string.needs_accept_note, true, "accepted",
+                            approval ? "active" : "done", null)),
                     Ui.margins(this, Ui.WRAP, Ui.dp(this, 36), 0, 0, 6, 0));
 
             stickyBar.addView(zhihuCapsule(
+                    R.drawable.ic_zhihu_downvote,
                     getString(R.string.simple_action_send_back),
-                    ZhihuReviewCardView.zhihuBlue(this),
-                    ZhihuReviewCardView.zhihuBlueSoft(this),
+                    ZhihuReviewCardView.zhihuMuted(this),
+                    ZhihuReviewCardView.zhihuPillBg(this),
                     false,
                     () -> showUnitActionDialog(
                             R.string.simple_action_send_back,
-                            R.string.needs_send_back_reason, false, "sent_back", "active", null)),
+                            R.string.needs_send_back_reason, false, "sent_back",
+                            approval ? "open" : "active", null)),
                     Ui.margins(this, Ui.WRAP, Ui.dp(this, 36), 0, 0, 10, 0));
         } else if (openDecision) {
             List<String> options = InlineReview.options(unit.optString("body", ""));
             stickyBar.addView(zhihuCapsule(
+                    R.drawable.ic_zhihu_upvote,
                     getString(R.string.simple_action_decide),
                     ZhihuReviewCardView.zhihuBlue(this),
                     ZhihuReviewCardView.zhihuBlueSoft(this),
@@ -1272,24 +2386,47 @@ public class SimpleFeedDetailActivity extends BaseActivity {
                             R.string.simple_action_decide,
                             R.string.needs_decide_answer, false, "decided", "done", options)),
                     Ui.margins(this, Ui.WRAP, Ui.dp(this, 36), 0, 0, 10, 0));
+        } else if (SimpleFeedModel.KIND_QUESTION.equals(initialKind) || "question".equals(type)) {
+            stickyBar.addView(zhihuCapsule(
+                    R.drawable.ic_zhihu_reply,
+                    getString(R.string.simple_action_reply),
+                    ZhihuReviewCardView.zhihuBlue(this),
+                    ZhihuReviewCardView.zhihuBlueSoft(this),
+                    true,
+                    () -> openCommentComposer(false, -1L, -1L, "", "")),
+                    Ui.margins(this, Ui.WRAP, Ui.dp(this, 36), 0, 0, 10, 0));
         }
 
-        // Right side: faux "写批注…" input pill + 💬 comment count
+        // Right side: faux "写批注…" input pill + attachment drawer trigger + comment drawer trigger
         TextView writePill = Ui.oneLine(Ui.label(this, getString(R.string.simple_action_comment_pill),
                 13f, ZhihuReviewCardView.zhihuMuted(this), false));
         writePill.setGravity(Gravity.CENTER_VERTICAL);
         writePill.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuPillBg(this), 0, this, 999));
-        writePill.setPadding(Ui.dp(this, 14), 0, Ui.dp(this, 14), 0);
-        Ui.clickable(writePill, v -> showUnitActionDialog(
-                R.string.simple_comments_title,
-                R.string.simple_action_comment_hint, false, "comment", null, null));
+        writePill.setPadding(Ui.dp(this, 12), 0, Ui.dp(this, 12), 0);
+        Ui.clickable(writePill, v -> openCommentComposer(false, -1L, -1L, "", ""));
         stickyBar.addView(writePill, Ui.lp(0, Ui.dp(this, 36), 1f));
 
-        TextView countBtn = Ui.mediumLabel(this, getString(R.string.simple_action_comment, commentCount),
-                13f, ZhihuReviewCardView.zhihuMuted(this));
-        countBtn.setGravity(Gravity.CENTER);
-        countBtn.setPadding(Ui.dp(this, 10), Ui.dp(this, 6), Ui.dp(this, 4), Ui.dp(this, 6));
-        Ui.clickable(countBtn, v -> scrollToCommentsSection());
+        int attachCount = collectAttachmentItems().size();
+        if (attachCount > 0) {
+            View attachBtn = ZhihuReviewCardView.iconActionFlat(this, R.drawable.ic_zhihu_attach,
+                    String.valueOf(attachCount),
+                    ZhihuReviewCardView.zhihuMuted(this), 13f, 16,
+                    () -> openDrawer(DRAWER_TAB_ATTACHMENTS));
+            attachBtn.setPadding(Ui.dp(this, 8), Ui.dp(this, 6), Ui.dp(this, 4), Ui.dp(this, 6));
+            stickyBar.addView(attachBtn, Ui.lp(Ui.WRAP, Ui.dp(this, 36)));
+        }
+
+        if (!unitUid.isEmpty()) {
+            View starBtn = ZhihuReviewCardView.markerStarButton(this, effectiveProjectId(), unitUid, loadedUnit);
+            starBtn.setPadding(Ui.dp(this, 8), Ui.dp(this, 6), Ui.dp(this, 4), Ui.dp(this, 6));
+            stickyBar.addView(starBtn, Ui.lp(Ui.WRAP, Ui.dp(this, 36)));
+        }
+
+        View countBtn = ZhihuReviewCardView.iconActionFlat(this, R.drawable.ic_zhihu_comment,
+                getString(R.string.simple_action_comment, commentCount),
+                ZhihuReviewCardView.zhihuMuted(this), 13f, 17,
+                () -> openDrawer(DRAWER_TAB_COMMENTS));
+        countBtn.setPadding(Ui.dp(this, 8), Ui.dp(this, 6), Ui.dp(this, 4), Ui.dp(this, 6));
         stickyBar.addView(countBtn, Ui.lp(Ui.WRAP, Ui.dp(this, 36)));
     }
 
@@ -1303,43 +2440,320 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         stickyDivider.setVisibility(View.VISIBLE);
         stickyBar.setVisibility(View.VISIBLE);
 
+        boolean isApproval = SimpleFeedModel.KIND_APPROVAL.equals(initialKind);
         stickyBar.addView(zhihuCapsule(
-                getString(R.string.simple_action_accept),
+                R.drawable.ic_zhihu_upvote,
+                getString(isApproval ? R.string.simple_action_approve : R.string.simple_action_accept),
                 ZhihuReviewCardView.zhihuBlue(this),
                 ZhihuReviewCardView.zhihuBlueSoft(this),
                 true,
-                () -> showReviewGroupDialog(true)),
+                () -> showReviewGroupDialog(true, isApproval)),
                 Ui.margins(this, Ui.WRAP, Ui.dp(this, 36), 0, 0, 6, 0));
 
         stickyBar.addView(zhihuCapsule(
+                R.drawable.ic_zhihu_downvote,
                 getString(R.string.simple_action_send_back),
-                ZhihuReviewCardView.zhihuBlue(this),
-                ZhihuReviewCardView.zhihuBlueSoft(this),
+                ZhihuReviewCardView.zhihuMuted(this),
+                ZhihuReviewCardView.zhihuPillBg(this),
                 false,
-                () -> showReviewGroupDialog(false)),
-                Ui.margins(this, Ui.WRAP, Ui.dp(this, 36), 0, 0, 10, 0));
+                () -> showReviewGroupDialog(false, isApproval)),
+                Ui.margins(this, Ui.WRAP, Ui.dp(this, 36), 0, 0, 8, 0));
 
         TextView writePill = Ui.oneLine(Ui.label(this, getString(R.string.simple_action_comment_pill),
                 13f, ZhihuReviewCardView.zhihuMuted(this), false));
         writePill.setGravity(Gravity.CENTER_VERTICAL);
         writePill.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuPillBg(this), 0, this, 999));
-        writePill.setPadding(Ui.dp(this, 14), 0, Ui.dp(this, 14), 0);
+        writePill.setPadding(Ui.dp(this, 12), 0, Ui.dp(this, 12), 0);
         Ui.clickable(writePill, v -> showReviewGroupCommentDialog());
         stickyBar.addView(writePill, Ui.lp(0, Ui.dp(this, 36), 1f));
 
-        TextView countBtn = Ui.mediumLabel(this, getString(R.string.simple_action_comment, commentCount),
-                13f, ZhihuReviewCardView.zhihuMuted(this));
-        countBtn.setGravity(Gravity.CENTER);
-        countBtn.setPadding(Ui.dp(this, 10), Ui.dp(this, 6), Ui.dp(this, 4), Ui.dp(this, 6));
-        Ui.clickable(countBtn, v -> showReviewGroupCommentDialog());
+        int attachCount = collectAttachmentItems().size();
+        if (attachCount > 0) {
+            View attachBtn = ZhihuReviewCardView.iconActionFlat(this, R.drawable.ic_zhihu_attach,
+                    String.valueOf(attachCount),
+                    ZhihuReviewCardView.zhihuMuted(this), 13f, 16,
+                    () -> openDrawer(DRAWER_TAB_ATTACHMENTS));
+            attachBtn.setPadding(Ui.dp(this, 8), Ui.dp(this, 6), Ui.dp(this, 4), Ui.dp(this, 6));
+            stickyBar.addView(attachBtn, Ui.lp(Ui.WRAP, Ui.dp(this, 36)));
+        }
+
+        if (!unitUid.isEmpty()) {
+            View starBtn = ZhihuReviewCardView.markerStarButton(this, effectiveProjectId(), unitUid, loadedUnit);
+            starBtn.setPadding(Ui.dp(this, 8), Ui.dp(this, 6), Ui.dp(this, 4), Ui.dp(this, 6));
+            stickyBar.addView(starBtn, Ui.lp(Ui.WRAP, Ui.dp(this, 36)));
+        }
+
+        View countBtn = ZhihuReviewCardView.iconActionFlat(this, R.drawable.ic_zhihu_comment,
+                getString(R.string.simple_action_comment, commentCount),
+                ZhihuReviewCardView.zhihuMuted(this), 13f, 17,
+                () -> openDrawer(DRAWER_TAB_COMMENTS));
+        countBtn.setPadding(Ui.dp(this, 8), Ui.dp(this, 6), Ui.dp(this, 4), Ui.dp(this, 6));
         stickyBar.addView(countBtn, Ui.lp(Ui.WRAP, Ui.dp(this, 36)));
     }
 
-    private TextView zhihuCapsule(String label, int fg, int bg, boolean bold, Runnable onClick) {
-        TextView pill = Ui.oneLine(Ui.label(this, label, 13.5f, fg, bold));
+    // ----------------------------- Zhihu Fig 3/4 Draggable Bottom-Sheet Drawer (Comments + Attachments)
+
+    private void installBottomSheetDrawer() {
+        drawerScrim = new View(this);
+        drawerScrim.setBackgroundColor(0x88000000);
+        drawerScrim.setVisibility(View.GONE);
+        drawerScrim.setAlpha(0f);
+        drawerScrim.setOnClickListener(v -> closeDrawer());
+        stage.addView(drawerScrim, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
+
+        drawerSheet = Ui.column(this);
+        GradientDrawable sheetBg = new GradientDrawable();
+        sheetBg.setColor(ZhihuReviewCardView.zhihuSurface(this));
+        float r = Ui.dp(this, 16);
+        sheetBg.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
+        drawerSheet.setBackground(sheetBg);
+        drawerSheet.setElevation(Ui.dp(this, 10));
+        drawerSheet.setVisibility(View.GONE);
+        drawerSheet.setClickable(true);
+
+        // Drag handle + header tabs area (supports smooth vertical drag between half & full height)
+        LinearLayout dragHead = Ui.column(this);
+        dragHead.setGravity(Gravity.CENTER_HORIZONTAL);
+        dragHead.setPadding(Ui.dp(this, 16), Ui.dp(this, 8), Ui.dp(this, 12), Ui.dp(this, 8));
+
+        View handle = new View(this);
+        handle.setBackground(Ui.rounded(
+                androidx.core.graphics.ColorUtils.setAlphaComponent(ZhihuReviewCardView.zhihuMuted(this), 110), 0, this, 999));
+        dragHead.addView(handle, Ui.margins(this, Ui.dp(this, 36), Ui.dp(this, 4), 0, 0, 0, 10));
+
+        drawerHeaderTabs = Ui.row(this);
+        drawerHeaderTabs.setGravity(Gravity.CENTER_VERTICAL);
+        dragHead.addView(drawerHeaderTabs, Ui.lp(Ui.MATCH, Ui.WRAP));
+
+        dragHead.setOnTouchListener((v, ev) -> handleDrawerDrag(ev));
+        drawerSheet.addView(dragHead, Ui.lp(Ui.MATCH, Ui.WRAP));
+        drawerSheet.addView(Ui.divider(this));
+
+        android.widget.ScrollView sheetScroll = new android.widget.ScrollView(this);
+        sheetScroll.setFillViewport(true);
+        drawerBody = Ui.column(this);
+        sheetScroll.addView(drawerBody, new FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP));
+        drawerSheet.addView(sheetScroll, Ui.lp(Ui.MATCH, 0, 1f));
+
+        drawerFooter = Ui.column(this);
+        drawerSheet.addView(drawerFooter, Ui.lp(Ui.MATCH, Ui.WRAP));
+
+        FrameLayout.LayoutParams sheetLp = new FrameLayout.LayoutParams(Ui.MATCH, Ui.dp(this, 420), Gravity.BOTTOM);
+        stage.addView(drawerSheet, sheetLp);
+    }
+
+    private int drawerHalfHeightPx() {
+        return drawerFullHeightPx();
+    }
+
+    private int drawerFullHeightPx() {
+        int h = stage != null && stage.getHeight() > 0
+                ? stage.getHeight()
+                : getResources().getDisplayMetrics().heightPixels;
+        return Math.max(Ui.dp(this, 420), Math.round(h * 0.96f));
+    }
+
+    private boolean handleDrawerDrag(android.view.MotionEvent ev) {
+        if (drawerSheet == null) return false;
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) drawerSheet.getLayoutParams();
+        int defaultH = drawerHalfHeightPx();
+        int fullH = drawerFullHeightPx();
+        switch (ev.getActionMasked()) {
+            case android.view.MotionEvent.ACTION_DOWN:
+                drawerDragStartRawY = ev.getRawY();
+                drawerDragStartHeight = lp.height;
+                return true;
+            case android.view.MotionEvent.ACTION_MOVE: {
+                int deltaUp = Math.round(drawerDragStartRawY - ev.getRawY());
+                int nextH = Math.max(Ui.dp(this, 140), Math.min(fullH, drawerDragStartHeight + deltaUp));
+                lp.height = nextH;
+                drawerSheet.setLayoutParams(lp);
+                return true;
+            }
+            case android.view.MotionEvent.ACTION_UP:
+            case android.view.MotionEvent.ACTION_CANCEL: {
+                int curH = lp.height;
+                if (curH < Math.round(defaultH * 0.68f)) {
+                    closeDrawer();
+                } else if (curH > Math.round((defaultH + fullH) * 0.5f)) {
+                    drawerFullExpanded = true;
+                    animateDrawerHeight(fullH);
+                } else {
+                    drawerFullExpanded = false;
+                    animateDrawerHeight(defaultH);
+                }
+                return true;
+            }
+            default:
+                return false;
+        }
+    }
+
+    private void animateDrawerHeight(int targetHeight) {
+        if (drawerSheet == null) return;
+        final FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) drawerSheet.getLayoutParams();
+        android.animation.ValueAnimator anim = android.animation.ValueAnimator.ofInt(lp.height, targetHeight);
+        anim.setDuration(190);
+        anim.setInterpolator(new android.view.animation.DecelerateInterpolator());
+        anim.addUpdateListener(a -> {
+            lp.height = (Integer) a.getAnimatedValue();
+            drawerSheet.setLayoutParams(lp);
+        });
+        anim.start();
+    }
+
+    private void openDrawer(int tab) {
+        if (drawerSheet == null || drawerScrim == null) return;
+        drawerTab = tab;
+        drawerOpen = true;
+        drawerFullExpanded = false;
+        int halfH = drawerHalfHeightPx();
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) drawerSheet.getLayoutParams();
+        lp.height = halfH;
+        drawerSheet.setLayoutParams(lp);
+        paintDrawerContents();
+
+        drawerScrim.setVisibility(View.VISIBLE);
+        drawerScrim.animate().cancel();
+        drawerScrim.animate().alpha(1f).setDuration(180).start();
+
+        drawerSheet.setVisibility(View.VISIBLE);
+        drawerSheet.animate().cancel();
+        drawerSheet.setTranslationY(halfH);
+        drawerSheet.animate()
+                .translationY(0f)
+                .setDuration(220)
+                .setInterpolator(new android.view.animation.DecelerateInterpolator())
+                .start();
+    }
+
+    private void closeDrawer() {
+        if (!drawerOpen || drawerSheet == null || drawerScrim == null) return;
+        drawerOpen = false;
+        drawerScrim.animate().cancel();
+        drawerScrim.animate().alpha(0f).setDuration(160)
+                .withEndAction(() -> {
+                    if (!drawerOpen) drawerScrim.setVisibility(View.GONE);
+                }).start();
+        int h = drawerSheet.getHeight() > 0 ? drawerSheet.getHeight() : drawerHalfHeightPx();
+        drawerSheet.animate().cancel();
+        drawerSheet.animate().translationY(h).setDuration(180)
+                .withEndAction(() -> {
+                    if (!drawerOpen) {
+                        drawerSheet.setVisibility(View.GONE);
+                        drawerSheet.setTranslationY(0f);
+                    }
+                }).start();
+    }
+
+    private void paintDrawerContents() {
+        if (drawerHeaderTabs == null || drawerBody == null || drawerFooter == null) return;
+        SimpleCommentModel.GroupedComments grouped = SimpleCommentModel.group(latestComments, commentSortMode);
+        List<AttachmentInfo> attachments = collectAttachmentItems();
+
+        drawerHeaderTabs.removeAllViews();
+        drawerHeaderTabs.addView(drawerTabLabel(
+                getString(R.string.simple_drawer_comments, grouped.totalCount),
+                drawerTab == DRAWER_TAB_COMMENTS,
+                () -> {
+                    drawerTab = DRAWER_TAB_COMMENTS;
+                    paintDrawerContents();
+                }), Ui.margins(this, Ui.WRAP, Ui.WRAP, 0, 0, 18, 0));
+
+        drawerHeaderTabs.addView(drawerTabLabel(
+                getString(R.string.simple_drawer_attachments, attachments.size()),
+                drawerTab == DRAWER_TAB_ATTACHMENTS,
+                () -> {
+                    drawerTab = DRAWER_TAB_ATTACHMENTS;
+                    paintDrawerContents();
+                }), Ui.margins(this, Ui.WRAP, Ui.WRAP, 0, 0, 8, 0));
+
+        drawerHeaderTabs.addView(new View(this), Ui.lp(0, 1, 1f));
+
+        if (drawerTab == DRAWER_TAB_COMMENTS && grouped.totalCount > 1) {
+            drawerHeaderTabs.addView(buildCommentSortToggle(), Ui.margins(this, Ui.WRAP, Ui.WRAP, 0, 0, 8, 0));
+        }
+
+        // Circular "×" close button matching Fig 3 top-right
+        TextView closeBtn = Ui.label(this, "×", 18f, ZhihuReviewCardView.zhihuMuted(this), false);
+        closeBtn.setGravity(Gravity.CENTER);
+        closeBtn.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuPillBg(this), 0, this, 999));
+        closeBtn.setContentDescription(getString(R.string.cancel));
+        Ui.clickable(closeBtn, v -> closeDrawer());
+        drawerHeaderTabs.addView(closeBtn, Ui.lp(Ui.dp(this, 28), Ui.dp(this, 28)));
+
+        drawerBody.removeAllViews();
+        drawerFooter.removeAllViews();
+
+        if (drawerTab == DRAWER_TAB_COMMENTS) {
+            paintZhihuCommentsInto(drawerBody, false);
+            if (!session.isReadOnly() && (!unitUid.isEmpty() || !reviewGroupId.isEmpty())) {
+                drawerFooter.addView(Ui.divider(this));
+                LinearLayout inputRow = Ui.row(this);
+                inputRow.setGravity(Gravity.CENTER_VERTICAL);
+                inputRow.setBackgroundColor(ZhihuReviewCardView.zhihuSurface(this));
+                inputRow.setPadding(Ui.dp(this, 14), Ui.dp(this, 8), Ui.dp(this, 14), Ui.dp(this, 10));
+                TextView inputPill = Ui.oneLine(Ui.label(this, getString(R.string.simple_action_comment_hint),
+                        13.5f, ZhihuReviewCardView.zhihuMuted(this), false));
+                inputPill.setGravity(Gravity.CENTER_VERTICAL);
+                inputPill.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuPillBg(this), 0, this, 999));
+                inputPill.setPadding(Ui.dp(this, 14), 0, Ui.dp(this, 14), 0);
+                Ui.clickable(inputPill, v -> {
+                    if (!unitUid.isEmpty()) {
+                        openCommentComposer(false, -1L, -1L, "", "");
+                    } else {
+                        showReviewGroupCommentDialog();
+                    }
+                });
+                inputRow.addView(inputPill, Ui.lp(Ui.MATCH, Ui.dp(this, 36)));
+                drawerFooter.addView(inputRow, Ui.lp(Ui.MATCH, Ui.WRAP));
+            }
+        } else {
+            drawerBody.setPadding(Ui.dp(this, 16), Ui.dp(this, 12), Ui.dp(this, 16), Ui.dp(this, 24));
+            if (attachments.isEmpty()) {
+                TextView empty = Ui.label(this, getString(R.string.simple_drawer_no_attachments),
+                        13.5f, ZhihuReviewCardView.zhihuMuted(this), false);
+                empty.setGravity(Gravity.CENTER);
+                empty.setPadding(0, Ui.dp(this, 32), 0, Ui.dp(this, 32));
+                drawerBody.addView(empty, Ui.lp(Ui.MATCH, Ui.WRAP));
+            } else {
+                appendAttachmentRows(drawerBody, attachments);
+            }
+        }
+    }
+
+    private TextView drawerTabLabel(String text, boolean active, Runnable onTap) {
+        TextView tv = Ui.oneLine(Ui.label(this, text,
+                active ? 15.5f : 14.5f,
+                active ? ZhihuReviewCardView.zhihuTitle(this) : ZhihuReviewCardView.zhihuMuted(this),
+                active));
+        tv.setPadding(Ui.dp(this, 2), Ui.dp(this, 4), Ui.dp(this, 2), Ui.dp(this, 4));
+        Ui.clickable(tv, v -> onTap.run());
+        return tv;
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (drawerOpen) {
+            closeDrawer();
+            return;
+        }
+        super.onBackPressed();
+    }
+
+    private View zhihuCapsule(int iconRes, String label, int fg, int bg, boolean bold, Runnable onClick) {
+        LinearLayout pill = Ui.row(this);
         pill.setGravity(Gravity.CENTER);
         pill.setBackground(Ui.rounded(bg, 0, this, 999));
-        pill.setPadding(Ui.dp(this, 14), 0, Ui.dp(this, 14), 0);
+        pill.setPadding(Ui.dp(this, 12), 0, Ui.dp(this, 13), 0);
+        if (iconRes != 0) {
+            ImageView iv = new ImageView(this);
+            iv.setImageResource(iconRes);
+            iv.setColorFilter(fg);
+            pill.addView(iv, Ui.margins(this, Ui.dp(this, 14), Ui.dp(this, 14), 0, 0, 5, 0));
+        }
+        TextView tv = Ui.oneLine(Ui.label(this, label, 13.5f, fg, bold));
+        pill.addView(tv, Ui.lp(Ui.WRAP, Ui.WRAP));
         Ui.clickable(pill, v -> onClick.run());
         return pill;
     }
@@ -1351,9 +2765,24 @@ public class SimpleFeedDetailActivity extends BaseActivity {
             String commentKind,
             String nextStatus,
             List<String> quickOptions) {
+        showUnitActionDialog(titleRes, hintRes, optional, commentKind, nextStatus, quickOptions, "");
+    }
+
+    private void showUnitActionDialog(
+            int titleRes,
+            int hintRes,
+            boolean optional,
+            String commentKind,
+            String nextStatus,
+            List<String> quickOptions,
+            String prefillText) {
         LinearLayout body = Ui.column(this);
         body.setPadding(Ui.dp(this, 20), Ui.dp(this, 10), Ui.dp(this, 20), 0);
         EditText input = Ui.multiline(this, getString(hintRes));
+        if (prefillText != null && !prefillText.isEmpty()) {
+            input.setText(prefillText);
+            input.setSelection(prefillText.length());
+        }
 
         if (quickOptions != null && !quickOptions.isEmpty()) {
             for (String opt : quickOptions) {
@@ -1388,22 +2817,29 @@ public class SimpleFeedDetailActivity extends BaseActivity {
                 positive.setEnabled(false);
                 input.setEnabled(false);
                 Async.run(this, () -> {
+                    ArkClient scoped = api.forProject(effectiveProjectId());
                     String path = "/api/units/" + ArkClient.enc(unitUid);
                     if (!text.isEmpty()) {
-                        api.post(path + "/comments", new JSONObject()
+                        scoped.post(path + "/comments", new JSONObject()
                                 .put("body", text)
                                 .put("kind", commentKind));
                     }
                     if (nextStatus != null) {
-                        api.patch(path, new JSONObject().put("status", nextStatus));
+                        scoped.patch(path, new JSONObject().put("status", nextStatus));
                     }
                     return Boolean.TRUE;
                 }, ok -> {
                     dialog.dismiss();
                     ArkClient.clearReadCache();
+                    if (nextStatus != null) {
+                        SimpleFeedCache.removeFeedItem(session, effectiveProjectId(), unitUid, "");
+                    } else {
+                        SimpleFeedCache.markStale();
+                    }
                     BadgeStore.get().invalidate();
                     mutationVersion++;
-                    int toastRes = "accepted".equals(commentKind) ? R.string.needs_accepted
+                    int toastRes = "accepted".equals(commentKind)
+                            ? ("active".equals(nextStatus) ? R.string.simple_approved_toast : R.string.needs_accepted)
                             : "sent_back".equals(commentKind) ? R.string.needs_sent_back
                             : "decided".equals(commentKind) ? R.string.needs_decided
                             : R.string.needs_commented;
@@ -1419,8 +2855,10 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         dialog.show();
     }
 
-    private void showReviewGroupDialog(boolean accept) {
-        int titleRes = accept ? R.string.simple_action_accept : R.string.simple_action_send_back;
+    private void showReviewGroupDialog(boolean accept, boolean approval) {
+        int titleRes = accept
+                ? (approval ? R.string.simple_action_approve : R.string.simple_action_accept)
+                : R.string.simple_action_send_back;
         int hintRes = accept ? R.string.needs_accept_note : R.string.needs_send_back_reason;
         LinearLayout body = Ui.column(this);
         body.setPadding(Ui.dp(this, 20), Ui.dp(this, 10), Ui.dp(this, 20), 0);
@@ -1454,6 +2892,7 @@ public class SimpleFeedDetailActivity extends BaseActivity {
                 }, ok -> {
                     dialog.dismiss();
                     ArkClient.clearReadCache();
+                    SimpleFeedCache.removeFeedItem(session, effectiveProjectId(), unitUid, reviewGroupId);
                     BadgeStore.get().invalidate();
                     mutationVersion++;
                     toast(getString(R.string.review_group_decided, initialTitle));
@@ -1469,41 +2908,7 @@ public class SimpleFeedDetailActivity extends BaseActivity {
     }
 
     private void showReviewGroupCommentDialog() {
-        LinearLayout body = Ui.column(this);
-        body.setPadding(Ui.dp(this, 20), Ui.dp(this, 10), Ui.dp(this, 20), 0);
-        EditText input = Ui.multiline(this, getString(R.string.simple_action_comment_hint));
-        body.addView(input);
-
-        AlertDialog dialog = new ArkDialogs.Platform(this)
-                .setTitle(R.string.simple_comments_title)
-                .setView(body)
-                .setNegativeButton(R.string.cancel, null)
-                .setPositiveButton(R.string.needs_add_comment, null)
-                .create();
-        dialog.setOnShowListener(d -> {
-            Button pos = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
-            pos.setOnClickListener(v -> {
-                String text = input.getText().toString().trim();
-                if (text.isEmpty()) {
-                    input.setError(getString(R.string.needs_reason_required));
-                    return;
-                }
-                pos.setEnabled(false);
-                Async.run(this, () -> {
-                    ensureProjectSelected();
-                    return api.post("/api/reviews/" + ArkClient.enc(reviewGroupId) + "/comments",
-                            new JSONObject().put("body", text));
-                }, ok -> {
-                    dialog.dismiss();
-                    mutationVersion++;
-                    toast(getString(R.string.needs_commented, reviewGroupId));
-                }, err -> {
-                    pos.setEnabled(true);
-                    toastError(err);
-                });
-            });
-        });
-        dialog.show();
+        openCommentComposer(true, -1L, -1L, "", "");
     }
 
     private void ensureProjectSelected() throws Exception {
@@ -1559,6 +2964,22 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         if (value.matches("media:[0-9]{1,18}(?:@[0-9:.]+(?:-[0-9:.]+)?)?")) {
             ReviewNote.Anchor media = ReviewNote.parse(value);
             if (media == null) return;
+            AttachmentInfo matched = findAttachmentById(media.media);
+            if (matched != null) {
+                if (media.start < 0 && !matched.isImage && !matched.isVideo) {
+                    MediaDownload.openWith(this, matched.absUrl, matched.downloadCaption,
+                            matched.resolvedKind, projScope);
+                    return;
+                }
+                Intent in = MediaActivity.intent(this, matched.absUrl, matched.displayTitle,
+                        (media.start >= 0 || matched.isVideo) ? "video" : "image", projScope);
+                if (media.start >= 0) {
+                    in.putExtra(MediaActivity.EXTRA_START_MS, (int) Math.round(media.start * 1000));
+                    in.putExtra(MediaActivity.EXTRA_END_MS, media.end < 0 ? 0 : (int) Math.round(media.end * 1000));
+                }
+                startActivity(in);
+                return;
+            }
             String path = "/api/media/" + media.media + "/raw";
             Intent in = MediaActivity.intent(this, api.url(path), value,
                     media.start >= 0 ? "video" : "image", projScope);
@@ -1571,6 +2992,17 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         }
         if (value.startsWith("/api/") && value.contains("/media/")) {
             String absUrl = Links.absolute(this, value);
+            String ref = MediaDownload.extractMediaRef(value);
+            if (ref.startsWith("media:")) {
+                try {
+                    AttachmentInfo matched = findAttachmentById(Long.parseLong(ref.substring(6)));
+                    if (matched != null && !matched.isImage && !matched.isVideo) {
+                        MediaDownload.openWith(this, matched.absUrl, matched.downloadCaption,
+                                matched.resolvedKind, projScope);
+                        return;
+                    }
+                } catch (NumberFormatException ignored) {}
+            }
             String kind = SimpleFeedModel.isVideoUrl("", absUrl) ? "video" : "image";
             startActivity(MediaActivity.intent(this, absUrl, initialTitle, kind, projScope));
             return;

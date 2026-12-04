@@ -1,10 +1,13 @@
 package com.masteryip.arkstudio.api;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
+
+import com.masteryip.arkstudio.ui.Images;
 
 import org.json.JSONObject;
 import org.junit.After;
@@ -12,6 +15,7 @@ import org.junit.Before;
 import org.junit.Test;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -200,5 +204,89 @@ public class ArkClientTest {
         assertEquals("http://h:1/api/x", new ArkClient("http://h:1", null).url("/api/x"));
         assertEquals("a%20b%2Fc", ArkClient.enc("a b/c"));
         assertNull(null);
+    }
+
+    @Test
+    public void imageThumbUrlHelpersRewriteMediaRawUrls() {
+        assertEquals("https://ark.example/api/media/42/thumb",
+                Images.thumbCandidateUrl("https://ark.example/api/media/42/raw", 360));
+        assertEquals("https://ark.example/sub/api/media/42/thumb",
+                Images.thumbCandidateUrl("https://ark.example/sub/api/media/42/raw?project=p1#t=2", 480));
+        assertEquals("/api/media/7/thumb",
+                Images.thumbCandidateUrl("/api/media/7/raw?v=1", 200));
+        assertEquals("", Images.thumbCandidateUrl("https://ark.example/api/media/42/raw", 520));
+        assertEquals("", Images.thumbCandidateUrl("https://ark.example/api/media/42/raw", 0));
+        assertEquals("", Images.thumbCandidateUrl("https://ark.example/api/media/42/thumb", 360));
+        assertEquals("", Images.thumbCandidateUrl("https://ark.example/api/workspace/file?path=a.png", 360));
+        assertEquals("", Images.thumbCandidateUrl(null, 360));
+
+        assertEquals("https://ark.example/sub/api/media/99/thumb",
+                Images.videoThumbUrl("https://ark.example/sub/api/media/99/raw?foo=bar"));
+        assertEquals("/api/media/99/thumb", Images.videoThumbUrl("/api/media/99/raw"));
+        assertEquals("", Images.videoThumbUrl("https://cdn.example/video.mp4"));
+        assertEquals("", Images.videoThumbUrl(""));
+    }
+
+    @Test
+    public void readCacheLifetimesCoverBoardReviewAndSessionsList() {
+        assertEquals(12000L, ReadCache.lifetime("/api/me/board"));
+        assertEquals(12000L, ReadCache.lifetime("/api/me/board?scope=all"));
+        assertEquals(0L, ReadCache.lifetime("/api/me/board?fresh=1"));
+        assertEquals(8000L, ReadCache.lifetime("/api/units/T-0209/review"));
+        assertEquals(8000L, ReadCache.lifetime("/api/units/T-0209/members"));
+        assertEquals(8000L, ReadCache.lifetime("/api/units/T-0209"));
+        assertEquals(5000L, ReadCache.lifetime("/api/agent-sessions"));
+        assertEquals(5000L, ReadCache.lifetime("/api/agent-sessions?limit=20"));
+        assertEquals(0L, ReadCache.lifetime("/api/agent-sessions/s_1"));
+        assertEquals(0L, ReadCache.lifetime("/api/agent-sessions/notices"));
+    }
+
+    @Test
+    public void sequentialRequestsAndImageBytesDrainCleanly() throws Exception {
+        ArkClient client = new ArkClient(base, "arkm_keepalive", "p1");
+        for (int i = 0; i < 3; i++) {
+            JSONObject res = client.getFresh("/api/ping?n=" + i);
+            assertTrue(res.getBoolean("ok"));
+        }
+        byte[] raw = Images.bytes(client, base + "api/media/42/thumb", "p1");
+        assertArrayEquals("{\"ok\":true,\"path\":\"/api/media/42/thumb\"}".getBytes(StandardCharsets.UTF_8), raw);
+        try {
+            Images.bytes(client, base + "api/html", "p1");
+            fail();
+        } catch (ApiException expected) {
+            assertEquals(500, expected.getStatus());
+        }
+    }
+
+    @Test
+    public void postNoInvalidatePreservesReadCacheWhilePostClearsIt() throws Exception {
+        ArkClient.clearReadCache();
+        ArkClient client = new ArkClient(base, "arkm_cache", "p1");
+        seen.clear();
+
+        client.get("/api/me/board");
+        client.get("/api/me/board");
+        assertEquals("cached read should hit network once", 1, seen.size());
+
+        // Lightweight seen/badge POST must NOT wipe ReadCache.
+        client.postNoInvalidate("/api/needs/seen", new JSONObject());
+        client.get("/api/me/board");
+        assertEquals("postNoInvalidate must preserve cached board", 2, seen.size());
+
+        // copyWithTimeouts must share the same ReadCache key.
+        client.copyWithTimeouts(3000, 5000).get("/api/me/board");
+        assertEquals("copyWithTimeouts should reuse ReadCache entry", 2, seen.size());
+
+        // Regular mutating POST must still clear ReadCache.
+        client.post("/api/units/u1", new JSONObject());
+        client.get("/api/me/board");
+        assertEquals("regular post must invalidate ReadCache", 4, seen.size());
+    }
+
+    @Test
+    public void imagesBytesSupportsShortTimeoutOverload() throws Exception {
+        ArkClient client = new ArkClient(base, "arkm_img", "p1");
+        byte[] raw = Images.bytes(client, base + "api/media/7/thumb", "p1", 4000, 5000);
+        assertArrayEquals("{\"ok\":true,\"path\":\"/api/media/7/thumb\"}".getBytes(StandardCharsets.UTF_8), raw);
     }
 }

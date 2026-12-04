@@ -327,6 +327,19 @@ function goToProfile(ctx) {
   else ctx.navigateWorkspace?.("settings");
 }
 
+function goToMobile(ctx) {
+  if (typeof ctx?.openSettingsAt === "function") {
+    ctx.openSettingsAt("mobile");
+    return;
+  }
+  try {
+    localStorage.setItem("ark.settingsScope", "personal");
+    localStorage.setItem("ark.settingsTab", "mobile");
+  } catch { /* ignore */ }
+  if (S.tab === "settings") ctx.refresh?.();
+  else ctx.navigateWorkspace?.("settings");
+}
+
 // Accounts signed in on this browser (GET /api/auth/accounts): the server
 // keeps their sessions in an HttpOnly cookie, the page only sees profile
 // cards.  Cached for the next open; refreshed every time the menu opens.
@@ -405,7 +418,13 @@ export function accountMenuButton(ctx, { side = false } = {}) {
         className: "account-menu",
         returnFocus: target,
         items: [
-          { label: accountLabel(username), lead: userAvatar(username, { size: "xs", title: false }), disabled: true, id: "account:current" },
+          {
+            label: accountLabel(username),
+            hint: t("profile.current_account"),
+            lead: userAvatar(username, { size: "xs", title: false }),
+            disabled: true,
+            id: "account:current",
+          },
           ...others.map((card) => ({
             label: accountLabel(card.username), lead: userAvatar(card.username, { size: "xs", title: false }),
             title: t("profile.switch_to", { name: displayName(card.username) }),
@@ -419,6 +438,7 @@ export function accountMenuButton(ctx, { side = false } = {}) {
             onClick: addAccount,
           } : null,
           { separator: true },
+          { label: t("profile.connect_phone"), icon: "smartphone", id: "account:connect-phone", onClick: () => goToMobile(ctx) },
           { label: t("profile.title"), icon: "settings", onClick: () => goToProfile(ctx) },
           local ? null : { label: t("settings.sign_out"), icon: "external", id: "account:sign-out", onClick: () => signOut() },
           !local && others.length ? {

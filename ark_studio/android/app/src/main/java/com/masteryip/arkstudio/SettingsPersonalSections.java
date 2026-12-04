@@ -11,6 +11,7 @@ import com.masteryip.arkstudio.api.ArkClient;
 import com.masteryip.arkstudio.data.AccountSession;
 import com.masteryip.arkstudio.data.PairingLink;
 import com.masteryip.arkstudio.platform.Accounts;
+import com.masteryip.arkstudio.ui.ActionSheet;
 import com.masteryip.arkstudio.ui.Async;
 import com.masteryip.arkstudio.ui.Fmt;
 import com.masteryip.arkstudio.ui.Ui;
@@ -160,28 +161,27 @@ final class SettingsPersonalSections {
                             "#475569", "#2563eb", "#7c3aed", "#db2777", "#dc2626", "#d97706",
                             "#059669", "#0891b2"
                         };
-                        new ArkDialogs.Platform(a)
-                                .setTitle(R.string.prefs_avatar)
-                                .setItems(
-                                        swatches,
-                                        (dlg, i) ->
-                                                a.call(
-                                                        () ->
-                                                                a.api.patch(
-                                                                        "/api/me",
-                                                                        new JSONObject()
-                                                                                .put(
-                                                                                        "avatar",
-                                                                                        new JSONObject()
-                                                                                                .put(
-                                                                                                        "kind",
-                                                                                                        "initials")
-                                                                                                .put(
-                                                                                                        "color",
-                                                                                                        swatches[
-                                                                                                                i]))),
-                                                        ok -> a.reload()))
-                                .show();
+                        ActionSheet.pick(
+                                a,
+                                R.string.prefs_avatar,
+                                swatches,
+                                i ->
+                                        a.call(
+                                                () ->
+                                                        a.api.patch(
+                                                                "/api/me",
+                                                                new JSONObject()
+                                                                        .put(
+                                                                                "avatar",
+                                                                                new JSONObject()
+                                                                                        .put(
+                                                                                                "kind",
+                                                                                                "initials")
+                                                                                        .put(
+                                                                                                "color",
+                                                                                                swatches[
+                                                                                                        i]))),
+                                                ok -> a.reload()));
                     });
             card.addView(avatarActions);
 
@@ -287,22 +287,21 @@ final class SettingsPersonalSections {
                     selected.isEmpty() ? a.getString(R.string.setp_env_not_selected) : selected,
                     true,
                     () ->
-                            new ArkDialogs.Platform(a)
-                                    .setTitle(R.string.setp_env_linux_account)
-                                    .setItems(
-                                            accounts,
-                                            (d, idx) ->
-                                                    a.call(
-                                                            () ->
-                                                                    a.api.post(
-                                                                            "/api/personal/settings?scope=environment",
-                                                                            new JSONObject()
-                                                                                    .put(
-                                                                                            "linux_account",
-                                                                                            accounts[
-                                                                                                    idx])),
-                                                            ok -> a.reload()))
-                                    .show());
+                            ActionSheet.choose(
+                                    a,
+                                    R.string.setp_env_linux_account,
+                                    accounts,
+                                    java.util.Arrays.asList(accounts).indexOf(selected),
+                                    idx ->
+                                            a.call(
+                                                    () ->
+                                                            a.api.post(
+                                                                    "/api/personal/settings?scope=environment",
+                                                                    new JSONObject()
+                                                                            .put(
+                                                                                    "linux_account",
+                                                                                    accounts[idx])),
+                                                    ok -> a.reload())));
             SettingsUi.actionButton(
                     a,
                     card,

@@ -46,23 +46,44 @@ public final class ArkClient {
     private final String base;
     private final String token;
     private final String expectedProject;
+    private final String targetProject;
     private int connectTimeoutMs = 8000;
     private int readTimeoutMs = 20000;
 
     public ArkClient(String baseUrl, String token) {
-        this(baseUrl, token, "");
+        this(baseUrl, token, "", "");
     }
 
     public ArkClient(String baseUrl, String token, String expectedProject) {
+        this(baseUrl, token, expectedProject, "");
+    }
+
+    private ArkClient(String baseUrl, String token, String expectedProject, String targetProject) {
         this.expectedProject = expectedProject == null ? "" : expectedProject;
+        this.targetProject = targetProject == null ? "" : targetProject;
         this.base = normalizeBase(baseUrl);
         this.token = token == null ? "" : token;
+    }
+
+    /**
+     * Returns a client scoped to {@code projectId} via {@code X-ARK-Project} (matching web
+     * {@code projectRequest}), allowing cross-project reads/writes without switching active project.
+     */
+    public ArkClient forProject(String projectId) {
+        String pid = projectId == null ? "" : projectId.trim();
+        if (pid.isEmpty() || pid.equals(expectedProject)) return this;
+        return new ArkClient(base, token, "", pid).withTimeouts(connectTimeoutMs, readTimeoutMs);
     }
 
     public ArkClient withTimeouts(int connectMs, int readMs) {
         this.connectTimeoutMs = connectMs;
         this.readTimeoutMs = readMs;
         return this;
+    }
+
+    /** Returns a copy sharing the same credentials/project scope with custom timeouts. */
+    public ArkClient copyWithTimeouts(int connectMs, int readMs) {
+        return new ArkClient(base, token, expectedProject, targetProject).withTimeouts(connectMs, readMs);
     }
 
     public String getBase() {
@@ -112,6 +133,15 @@ public final class ArkClient {
 
     public JSONObject post(String path, JSONObject body) throws ApiException {
         return request("POST", path, body == null ? new JSONObject() : body);
+    }
+
+    /**
+     * Posts a lightweight side-effect (such as marking a unit/session seen) without wiping the
+     * shared read cache for {@code /api/me/board}, {@code /api/bootstrap}, {@code /api/topics},
+     * or {@code /api/graph/snapshot}.
+     */
+    public JSONObject postNoInvalidate(String path, JSONObject body) throws ApiException {
+        return request("POST", path, body == null ? new JSONObject() : body, null, false);
     }
 
     /** Choose steer or continue using the current state, even when the displayed card is stale. */
@@ -255,7 +285,13 @@ public final class ArkClient {
     private JSONObject request(String method, String path, JSONObject body,
                                java.util.function.Consumer<JSONObject> onEvent) throws ApiException {
         boolean mutation = !("GET".equals(method) || "HEAD".equals(method));
-        if (mutation) clearReadCache();
+        return request(method, path, body, onEvent, mutation);
+    }
+
+    private JSONObject request(String method, String path, JSONObject body,
+                               java.util.function.Consumer<JSONObject> onEvent,
+                               boolean invalidateCache) throws ApiException {
+        if (invalidateCache) clearReadCache();
         HttpURLConnection connection = null;
         try {
             connection = (HttpURLConnection) new URL(url(path)).openConnection();
@@ -268,6 +304,7 @@ public final class ArkClient {
             connection.setRequestProperty("User-Agent", USER_AGENT);
             if (!token.isEmpty()) connection.setRequestProperty(TOKEN_HEADER, token);
             if (!expectedProject.isEmpty()) connection.setRequestProperty("X-ARK-Expected-Project", expectedProject);
+            if (!targetProject.isEmpty()) connection.setRequestProperty("X-ARK-Project", targetProject);
             if (!deviceId.isEmpty()) connection.setRequestProperty(DEVICE_HEADER, deviceId);
             if (body != null) {
                 byte[] bytes = body.toString().getBytes(StandardCharsets.UTF_8);
@@ -306,7 +343,7 @@ public final class ArkClient {
                     failed.getMessage() == null ? failed.getClass().getSimpleName() : failed.getMessage(),
                     0, failed);
         } finally {
-            if (mutation) clearReadCache();
+            if (invalidateCache) clearReadCache();
             if (connection != null) connection.disconnect();
         }
     }

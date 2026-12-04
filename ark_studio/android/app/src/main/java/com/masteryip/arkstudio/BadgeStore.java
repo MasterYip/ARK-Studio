@@ -119,10 +119,11 @@ final class BadgeStore {
         if (scopeReset) notifyListeners();
 
         final String projectId = session.projectId;
-        CompletableFuture<JSONObject> fNotices = bestEffort(api, "/api/agent-sessions/notices", force);
-        CompletableFuture<JSONObject> fInbox = bestEffort(api, "/api/inbox/count", force);
-        CompletableFuture<JSONObject> fBoard = bestEffort(api, "/api/me/board" + (force ? "?fresh=1" : ""), force);
-        CompletableFuture<JSONObject> fProjects = bestEffort(api, "/api/projects", force);
+        final ArkClient boundedApi = api.copyWithTimeouts(6000, 12000);
+        CompletableFuture<JSONObject> fNotices = bestEffort(boundedApi, "/api/agent-sessions/notices", force);
+        CompletableFuture<JSONObject> fInbox = bestEffort(boundedApi, "/api/inbox/count", force);
+        CompletableFuture<JSONObject> fBoard = bestEffort(boundedApi, "/api/me/board" + (force ? "?fresh=1" : ""), force);
+        CompletableFuture<JSONObject> fProjects = bestEffort(boundedApi, "/api/projects", force);
 
         CompletableFuture.allOf(fNotices, fInbox, fBoard, fProjects).whenComplete((ignored, err) -> {
             JSONObject noticesResp = fNotices.getNow(null);
@@ -202,7 +203,7 @@ final class BadgeStore {
         if (changed) notifyListeners();
         POOL.execute(() -> {
             try {
-                JSONObject resp = api.post("/api/agent-sessions/notices",
+                JSONObject resp = api.postNoInvalidate("/api/agent-sessions/notices",
                         new JSONObject().put("seen", new JSONArray().put(id)));
                 if (resp != null) {
                     boolean updated = false;
@@ -240,7 +241,7 @@ final class BadgeStore {
         POOL.execute(() -> {
             try {
                 JSONArray arr = new JSONArray().put(normKey);
-                JSONObject resp = api.post("/api/needs/seen",
+                JSONObject resp = api.postNoInvalidate("/api/needs/seen",
                         new JSONObject().put("items", arr).put("opened", arr));
                 boolean changed = false;
                 synchronized (this) {

@@ -4,7 +4,9 @@ import android.view.View;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import com.masteryip.arkstudio.api.ApiException;
 import com.masteryip.arkstudio.api.ArkClient;
+import com.masteryip.arkstudio.data.AccountSession;
 import com.masteryip.arkstudio.model.Transcript;
 import com.masteryip.arkstudio.model.WebRoutes;
 import com.masteryip.arkstudio.ui.ActionSheet;
@@ -14,6 +16,8 @@ import com.masteryip.arkstudio.ui.Ui;
 import org.json.JSONObject;
 
 import java.util.List;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Future;
 
 /** Agent runs (sessions) list, refreshed while visible like the web Runs view. */
 final class RunsPage extends ShellActivity.Page {
@@ -39,17 +43,76 @@ final class RunsPage extends ShellActivity.Page {
     }
 
     @Override
+    void loading() {
+        SimpleFeedCache.init(a);
+        JSONObject warm = SimpleFeedCache.peekRuns(a.session);
+        if (warm != null) {
+            render(warm);
+            return;
+        }
+        super.loading();
+    }
+
+    @Override
     void load(boolean user) {
-        ArkClient api = a.api;
-        fetch(() -> {
-            JSONObject runs = api.get("/api/agent-sessions");
-            try {
-                runs.put("conversations",api.get("/api/agent-conversations").optJSONArray("conversations"));
-            } catch (com.masteryip.arkstudio.api.ApiException error) {
-                if (error.isSignedOut()) throw error;
+        SimpleFeedCache.init(a);
+        final ArkClient api = a.api;
+        final AccountSession snapSession = a.session;
+        if (!user && !loaded) {
+            JSONObject warm = SimpleFeedCache.peekRuns(snapSession);
+            if (warm != null) {
+                render(warm);
             }
+        }
+        final boolean silentRefresh = !user && loaded;
+        fetch(() -> {
+            Future<JSONObject> sessionsFut = SimpleFeedCache.submit(() -> api.get("/api/agent-sessions"));
+            Future<JSONObject> convsFut = SimpleFeedCache.submit(() -> {
+                try {
+                    return api.get("/api/agent-conversations");
+                } catch (ApiException error) {
+                    if (error.isSignedOut()) throw error;
+                    return null;
+                }
+            });
+            JSONObject runs = awaitRequired(sessionsFut);
+            JSONObject convs = awaitOptional(convsFut);
+            if (convs != null) {
+                runs.put("conversations", convs.optJSONArray("conversations"));
+            }
+            SimpleFeedCache.saveRuns(snapSession, runs);
             return runs;
-        }, this::render, this::failed);
+        }, this::render, err -> {
+            if (silentRefresh) {
+                a.setTopRefreshSpinning(false);
+                refresher.setRefreshing(false);
+                if (err.isSignedOut()) a.signedOut();
+            } else {
+                failed(err);
+            }
+        }, !silentRefresh);
+    }
+
+    private static JSONObject awaitRequired(Future<JSONObject> fut) throws Exception {
+        try {
+            return fut.get();
+        } catch (ExecutionException e) {
+            Throwable cause = e.getCause();
+            if (cause instanceof Exception) throw (Exception) cause;
+            throw e;
+        }
+    }
+
+    private static JSONObject awaitOptional(Future<JSONObject> fut) throws Exception {
+        try {
+            return fut.get();
+        } catch (ExecutionException e) {
+            Throwable cause = e.getCause();
+            if (cause instanceof ApiException && ((ApiException) cause).isSignedOut()) {
+                throw (ApiException) cause;
+            }
+            return null;
+        }
     }
 
     private void render(JSONObject result) {

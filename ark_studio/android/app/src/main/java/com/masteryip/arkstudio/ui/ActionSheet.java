@@ -24,6 +24,8 @@ import com.masteryip.arkstudio.R;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Consumer;
+import java.util.function.IntConsumer;
 
 /**
  * Unified native bottom action sheet (phone bottom-docked 18dp rounded sheet / tablet centered
@@ -180,6 +182,244 @@ public final class ActionSheet {
         return new Builder(context);
     }
 
+    /** Zero-boilerplate action sheet picker for a simple list of labels. */
+    public static AppCompatDialog pick(
+            Context c, CharSequence title, CharSequence[] labels, IntConsumer onPick) {
+        return pick(c, title, null, labels, onPick);
+    }
+
+    /** Zero-boilerplate action sheet picker using a string resource title. */
+    public static AppCompatDialog pick(
+            Context c, int titleRes, CharSequence[] labels, IntConsumer onPick) {
+        return pick(c, c == null ? null : c.getText(titleRes), null, labels, onPick);
+    }
+
+    /** Zero-boilerplate action sheet picker with optional subtitle. */
+    public static AppCompatDialog pick(
+            Context c,
+            CharSequence title,
+            CharSequence subtitle,
+            CharSequence[] labels,
+            IntConsumer onPick) {
+        return choose(c, title, subtitle, labels, -1, onPick);
+    }
+
+    /** Zero-boilerplate single-choice action sheet highlighting {@code checkedIndex} with a ✓ badge. */
+    public static AppCompatDialog choose(
+            Context c,
+            CharSequence title,
+            CharSequence[] labels,
+            int checkedIndex,
+            IntConsumer onPick) {
+        return choose(c, title, null, labels, checkedIndex, onPick);
+    }
+
+    /** Zero-boilerplate single-choice action sheet using a string resource title. */
+    public static AppCompatDialog choose(
+            Context c, int titleRes, CharSequence[] labels, int checkedIndex, IntConsumer onPick) {
+        return choose(c, c == null ? null : c.getText(titleRes), null, labels, checkedIndex, onPick);
+    }
+
+    /** Zero-boilerplate single-choice action sheet with optional subtitle and ✓ badge. */
+    public static AppCompatDialog choose(
+            Context c,
+            CharSequence title,
+            CharSequence subtitle,
+            CharSequence[] labels,
+            int checkedIndex,
+            IntConsumer onPick) {
+        if (c == null || labels == null || labels.length == 0) return null;
+        Builder b = with(c);
+        if (title != null && title.length() > 0) b.title(title.toString());
+        if (subtitle != null && subtitle.length() > 0) b.subtitle(subtitle.toString());
+        for (int i = 0; i < labels.length; i++) {
+            final int index = i;
+            CharSequence raw = labels[i];
+            String text = raw == null ? "" : raw.toString();
+            Item item =
+                    Item.of(
+                            "opt_" + index,
+                            text,
+                            0,
+                            0,
+                            () -> {
+                                if (onPick != null) onPick.accept(index);
+                            });
+            if (index == checkedIndex) {
+                item = item.withBadge("✓");
+            }
+            b.add(item);
+        }
+        return b.show();
+    }
+
+    /** Modern multi-choice action sheet with toggleable ✓ rows and bottom action footer. */
+    public static AppCompatDialog multiChoose(
+            Context c,
+            CharSequence title,
+            CharSequence[] labels,
+            boolean[] initialChecked,
+            CharSequence resetLabel,
+            Runnable onReset,
+            Consumer<boolean[]> onConfirm) {
+        if (c == null || labels == null || labels.length == 0) return null;
+        if (c instanceof Activity) {
+            Activity act = (Activity) c;
+            if (act.isFinishing() || act.isDestroyed()) return null;
+        }
+        boolean[] state = new boolean[labels.length];
+        if (initialChecked != null) {
+            System.arraycopy(
+                    initialChecked, 0, state, 0, Math.min(initialChecked.length, state.length));
+        }
+
+        AppCompatDialog sheet = new AppCompatDialog(c);
+        sheet.supportRequestWindowFeature(Window.FEATURE_NO_TITLE);
+
+        boolean phoneSheet = c.getResources().getDisplayMetrics().widthPixels < Ui.dp(c, 600);
+        LinearLayout container = createSheetContainer(c, phoneSheet);
+
+        if (title != null && title.length() > 0) {
+            TextView titleView =
+                    Ui.oneLine(Ui.label(c, title.toString(), 14.5f, Ui.text(c), true));
+            container.addView(titleView, Ui.margins(c, Ui.MATCH, Ui.WRAP, 4, 0, 4, 8));
+            container.addView(
+                    Ui.divider(c), Ui.margins(c, Ui.MATCH, Ui.hairline(c), 0, 2, 0, 4));
+        }
+
+        ScrollView scroll = createCappedScrollView(c, 0.60f);
+        LinearLayout list = Ui.column(c);
+        scroll.addView(list);
+        container.addView(scroll, Ui.lp(Ui.MATCH, Ui.WRAP));
+
+        for (int i = 0; i < labels.length; i++) {
+            final int index = i;
+            String text = labels[i] == null ? "" : labels[i].toString();
+            LinearLayout row = Ui.row(c);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setMinimumHeight(Ui.dp(c, 46));
+            row.setPadding(Ui.dp(c, 10), Ui.dp(c, 7), Ui.dp(c, 10), Ui.dp(c, 7));
+
+            TextView labelView = Ui.oneLine(Ui.mediumLabel(c, text, 14, Ui.text(c)));
+            row.addView(labelView, Ui.lp(0, Ui.WRAP, 1));
+
+            TextView checkView = Ui.label(c, "✓", 15, Ui.accent(c), true);
+            row.addView(checkView, Ui.margins(c, Ui.WRAP, Ui.WRAP, 8, 0, 2, 0));
+
+            Runnable applyVisual =
+                    () -> {
+                        boolean on = state[index];
+                        row.setBackground(
+                                Ui.rounded(
+                                        on ? Ui.accentSoft(c) : Color.TRANSPARENT, 0, c, 10));
+                        labelView.setTextColor(on ? Ui.accent(c) : Ui.text(c));
+                        checkView.setVisibility(on ? View.VISIBLE : View.INVISIBLE);
+                    };
+            applyVisual.run();
+            Ui.clickable(
+                    row,
+                    v -> {
+                        state[index] = !state[index];
+                        applyVisual.run();
+                    });
+            list.addView(row, Ui.margins(c, Ui.MATCH, Ui.WRAP, 0, 1, 0, 1));
+        }
+
+        container.addView(Ui.divider(c), Ui.margins(c, Ui.MATCH, Ui.hairline(c), 0, 6, 0, 8));
+        LinearLayout footer = Ui.row(c);
+        footer.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        if (resetLabel != null && resetLabel.length() > 0 && onReset != null) {
+            TextView resetBtn = Ui.button(c, resetLabel, false, false);
+            resetBtn.setOnClickListener(
+                    v -> {
+                        sheet.dismiss();
+                        onReset.run();
+                    });
+            footer.addView(resetBtn, Ui.margins(c, Ui.WRAP, Ui.WRAP, 0, 0, 8, 0));
+            View spacer = new View(c);
+            footer.addView(spacer, Ui.lp(0, 1, 1));
+        }
+        TextView cancelBtn = Ui.button(c, c.getString(android.R.string.cancel), false, false);
+        cancelBtn.setOnClickListener(v -> sheet.dismiss());
+        footer.addView(cancelBtn, Ui.margins(c, Ui.WRAP, Ui.WRAP, 0, 0, 8, 0));
+
+        TextView okBtn = Ui.button(c, c.getString(android.R.string.ok), true, false);
+        okBtn.setOnClickListener(
+                v -> {
+                    sheet.dismiss();
+                    if (onConfirm != null) onConfirm.accept(state);
+                });
+        footer.addView(okBtn, Ui.lp(Ui.WRAP, Ui.WRAP));
+        container.addView(footer, Ui.margins(c, Ui.MATCH, Ui.WRAP, 4, 0, 4, 0));
+
+        presentSheet(c, sheet, container, phoneSheet);
+        return sheet;
+    }
+
+    private static LinearLayout createSheetContainer(Context context, boolean phoneSheet) {
+        LinearLayout container = Ui.column(context);
+        if (phoneSheet) {
+            GradientDrawable bg = new GradientDrawable();
+            bg.setColor(Ui.color(context, R.color.ark_modal));
+            float r = Ui.dp(context, 18);
+            bg.setCornerRadii(new float[] {r, r, r, r, 0, 0, 0, 0});
+            bg.setStroke(Ui.hairline(context), Ui.border(context));
+            container.setBackground(bg);
+            container.setPadding(
+                    Ui.dp(context, 12), Ui.dp(context, 8), Ui.dp(context, 12), Ui.dp(context, 18));
+        } else {
+            container.setBackground(
+                    Ui.rounded(
+                            Ui.color(context, R.color.ark_modal), Ui.border(context), context, 18));
+            container.setPadding(
+                    Ui.dp(context, 12), Ui.dp(context, 8), Ui.dp(context, 12), Ui.dp(context, 14));
+        }
+
+        // Drag handle bar
+        View grip = new View(context);
+        grip.setBackground(Ui.rounded(Ui.border(context), 0, context, 8));
+        LinearLayout.LayoutParams gripLp = Ui.lp(Ui.dp(context, 36), Ui.dp(context, 4));
+        gripLp.gravity = Gravity.CENTER_HORIZONTAL;
+        gripLp.setMargins(0, Ui.dp(context, 2), 0, Ui.dp(context, 10));
+        container.addView(grip, gripLp);
+        return container;
+    }
+
+    private static ScrollView createCappedScrollView(Context context, float maxHeightRatio) {
+        return new ScrollView(context) {
+            @Override
+            protected void onMeasure(int widthSpec, int heightSpec) {
+                int maxH =
+                        Math.round(
+                                context.getResources().getDisplayMetrics().heightPixels
+                                        * maxHeightRatio);
+                if (MeasureSpec.getMode(heightSpec) != MeasureSpec.UNSPECIFIED) {
+                    maxH = Math.min(maxH, MeasureSpec.getSize(heightSpec));
+                }
+                super.onMeasure(
+                        widthSpec, MeasureSpec.makeMeasureSpec(maxH, MeasureSpec.AT_MOST));
+            }
+        };
+    }
+
+    private static void presentSheet(
+            Context context, AppCompatDialog sheet, View container, boolean phoneSheet) {
+        sheet.setContentView(container);
+        sheet.setCanceledOnTouchOutside(true);
+        sheet.setCancelable(true);
+        if (sheet.getWindow() != null) sheet.getWindow().setWindowAnimations(0);
+        sheet.show();
+        Window window = sheet.getWindow();
+        if (window != null) {
+            int width = context.getResources().getDisplayMetrics().widthPixels;
+            int sheetWidth =
+                    phoneSheet ? width : Math.min(width - Ui.dp(context, 32), Ui.dp(context, 420));
+            window.setLayout(sheetWidth, WindowManager.LayoutParams.WRAP_CONTENT);
+            window.setGravity(phoneSheet ? Gravity.BOTTOM : Gravity.CENTER);
+            window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        }
+    }
+
     public static final class Builder {
         private final Context context;
         private String title = "";
@@ -193,6 +433,11 @@ public final class ActionSheet {
 
         public Builder title(String title) {
             this.title = title == null ? "" : title;
+            return this;
+        }
+
+        public Builder title(int titleRes) {
+            this.title = context == null ? "" : context.getString(titleRes);
             return this;
         }
 
@@ -236,30 +481,7 @@ public final class ActionSheet {
 
             boolean phoneSheet =
                     context.getResources().getDisplayMetrics().widthPixels < Ui.dp(context, 600);
-            LinearLayout container = Ui.column(context);
-            if (phoneSheet) {
-                GradientDrawable bg = new GradientDrawable();
-                bg.setColor(Ui.color(context, R.color.ark_modal));
-                float r = Ui.dp(context, 18);
-                bg.setCornerRadii(new float[] {r, r, r, r, 0, 0, 0, 0});
-                bg.setStroke(Ui.hairline(context), Ui.border(context));
-                container.setBackground(bg);
-                container.setPadding(
-                        Ui.dp(context, 12), Ui.dp(context, 8), Ui.dp(context, 12), Ui.dp(context, 18));
-            } else {
-                container.setBackground(
-                        Ui.rounded(Ui.color(context, R.color.ark_modal), Ui.border(context), context, 18));
-                container.setPadding(
-                        Ui.dp(context, 12), Ui.dp(context, 8), Ui.dp(context, 12), Ui.dp(context, 14));
-            }
-
-            // Drag handle bar
-            View grip = new View(context);
-            grip.setBackground(Ui.rounded(Ui.border(context), 0, context, 8));
-            LinearLayout.LayoutParams gripLp = Ui.lp(Ui.dp(context, 36), Ui.dp(context, 4));
-            gripLp.gravity = Gravity.CENTER_HORIZONTAL;
-            gripLp.setMargins(0, Ui.dp(context, 2), 0, Ui.dp(context, 10));
-            container.addView(grip, gripLp);
+            LinearLayout container = createSheetContainer(context, phoneSheet);
 
             // Optional header (pills, title, subtitle)
             boolean hasHeader = !pills.isEmpty() || !title.isEmpty() || !subtitle.isEmpty();
@@ -289,22 +511,7 @@ public final class ActionSheet {
             }
 
             // Scrollable grouped item list capped at ~72% of viewport height
-            ScrollView scroll =
-                    new ScrollView(context) {
-                        @Override
-                        protected void onMeasure(int widthSpec, int heightSpec) {
-                            int maxH =
-                                    Math.round(
-                                            context.getResources().getDisplayMetrics().heightPixels
-                                                    * 0.72f);
-                            if (MeasureSpec.getMode(heightSpec) != MeasureSpec.UNSPECIFIED) {
-                                maxH = Math.min(maxH, MeasureSpec.getSize(heightSpec));
-                            }
-                            super.onMeasure(
-                                    widthSpec,
-                                    MeasureSpec.makeMeasureSpec(maxH, MeasureSpec.AT_MOST));
-                        }
-                    };
+            ScrollView scroll = createCappedScrollView(context, 0.72f);
             LinearLayout list = Ui.column(context);
             scroll.addView(list);
             container.addView(scroll, Ui.lp(Ui.MATCH, Ui.WRAP));
@@ -316,23 +523,11 @@ public final class ActionSheet {
                             Ui.margins(context, Ui.MATCH, Ui.hairline(context), 4, 4, 4, 4));
                 }
                 for (Item item : groups.get(g)) {
-                    list.addView(buildRow(context, sheet, item));
+                    list.addView(buildRow(context, sheet, item), Ui.margins(context, Ui.MATCH, Ui.WRAP, 0, 1, 0, 1));
                 }
             }
 
-            sheet.setContentView(container);
-            sheet.setCanceledOnTouchOutside(true);
-            sheet.setCancelable(true);
-            if (sheet.getWindow() != null) sheet.getWindow().setWindowAnimations(0);
-            sheet.show();
-            Window window = sheet.getWindow();
-            if (window != null) {
-                int width = context.getResources().getDisplayMetrics().widthPixels;
-                int sheetWidth = phoneSheet ? width : Math.min(width - Ui.dp(context, 32), Ui.dp(context, 420));
-                window.setLayout(sheetWidth, WindowManager.LayoutParams.WRAP_CONTENT);
-                window.setGravity(phoneSheet ? Gravity.BOTTOM : Gravity.CENTER);
-                window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-            }
+            presentSheet(context, sheet, container, phoneSheet);
             return sheet;
         }
 
@@ -340,11 +535,14 @@ public final class ActionSheet {
             LinearLayout row = Ui.row(c);
             row.setGravity(Gravity.CENTER_VERTICAL);
             row.setMinimumHeight(Ui.dp(c, 46));
-            row.setPadding(Ui.dp(c, 8), Ui.dp(c, 7), Ui.dp(c, 8), Ui.dp(c, 7));
-            row.setBackground(Ui.rounded(Color.TRANSPARENT, 0, c, 8));
+            row.setPadding(Ui.dp(c, 10), Ui.dp(c, 7), Ui.dp(c, 10), Ui.dp(c, 7));
 
-            int fgColor = item.danger ? Ui.danger(c) : Ui.text(c);
-            int iconTint = item.danger ? Ui.danger(c) : Ui.muted(c);
+            boolean active = "✓".equals(item.badge);
+            row.setBackground(
+                    Ui.rounded(active ? Ui.accentSoft(c) : Color.TRANSPARENT, 0, c, 10));
+
+            int fgColor = item.danger ? Ui.danger(c) : (active ? Ui.accent(c) : Ui.text(c));
+            int iconTint = item.danger ? Ui.danger(c) : (active ? Ui.accent(c) : Ui.muted(c));
 
             if (item.iconRes != 0) {
                 ImageView icon = new ImageView(c);
@@ -363,13 +561,18 @@ public final class ActionSheet {
             row.addView(textCol, Ui.lp(0, Ui.WRAP, 1));
 
             if (!item.badge.isEmpty()) {
-                TextView badge =
-                        Ui.chip(
-                                c,
-                                item.badge,
-                                item.danger ? Ui.danger(c) : Ui.muted(c),
-                                item.danger ? Ui.dangerSoft(c) : Ui.codeBg(c));
-                row.addView(badge, Ui.margins(c, Ui.WRAP, Ui.WRAP, 8, 0, 0, 0));
+                if (active) {
+                    TextView check = Ui.label(c, "✓", 15, Ui.accent(c), true);
+                    row.addView(check, Ui.margins(c, Ui.WRAP, Ui.WRAP, 8, 0, 2, 0));
+                } else {
+                    TextView badge =
+                            Ui.chip(
+                                    c,
+                                    item.badge,
+                                    item.danger ? Ui.danger(c) : Ui.muted(c),
+                                    item.danger ? Ui.dangerSoft(c) : Ui.codeBg(c));
+                    row.addView(badge, Ui.margins(c, Ui.WRAP, Ui.WRAP, 8, 0, 0, 0));
+                }
             }
 
             if (item.enabled) {

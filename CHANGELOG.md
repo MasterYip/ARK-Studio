@@ -6,6 +6,28 @@ Notable changes to ARK Studio are recorded here. The format follows
 
 ## [Unreleased]
 
+## [2.1.17] - 2026-12-04
+
+### Added
+
+- **Android Native App major upgrade (`T-0273 R7–R25`)**:
+  - Unified **Default / Advanced / Web** mode switcher, official SVG lockup +
+    3D node-sea splash screen, server switcher, and compact gear App Settings.
+  - **Home / Messages / Map / Me** architecture: Home pending badges & items
+    strictly aligned with desktop Needs You (with unread pinning, immediate
+    `/api/needs/seen` read sync, and scope select/clear toggle), dedicated
+    Messages page with assistant + broom clear actions, read-only Map parity
+    (Topics, Full Map, Graph Modes & Research Lines), and Me Board monitor with
+    Review History & Bookmarks.
+  - **Zhihu-style Reader & Smooth Performance**: disk SWR cache + tab preload,
+    Zhihu shimmer skeletons, zero-jank tab/tap switching, draggable 90%–96%
+    Comments & Attachments bottom sheet with photo composer, node markers star
+    picker, swipe galleries, and live-switchable RunActivity Model & Reasoning
+    panel matching desktop next-turn parity.
+- **Activity Bar Account Menu**: added a prominent **Connect my phone**
+  (`连接我的手机`) shortcut directly inside the avatar menu and highlighted the
+  currently signed-in account with an active badge and tinted card.
+
 ## [2.1.16] - 2026-12-04
 
 ### Added

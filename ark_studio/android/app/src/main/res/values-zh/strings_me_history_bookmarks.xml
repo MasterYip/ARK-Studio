@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Simple Mode Me tab: History & Bookmarks shortcut bar -->
+    <string name="simple_me_history_title">历史</string>
+    <string name="simple_me_history_sub">审批与决策记录</string>
+    <string name="simple_me_bookmarks_title">收藏夹</string>
+    <string name="simple_me_bookmarks_sub">带标记的节点</string>
+
+    <!-- Review History screen -->
+    <string name="simple_history_filter_all">全部</string>
+    <string name="simple_history_filter_review">验收</string>
+    <string name="simple_history_filter_decision">决策</string>
+    <string name="simple_history_filter_assigned">分配</string>
+    <string name="simple_history_filter_reply">回复</string>
+
+    <string name="simple_history_kind_review">验收</string>
+    <string name="simple_history_kind_decision">决策</string>
+    <string name="simple_history_kind_assigned">分配给我</string>
+    <string name="simple_history_kind_reply">回复</string>
+    <string name="simple_history_kind_mention">\@我的</string>
+
+    <string name="simple_history_outcome_accepted">已接受</string>
+    <string name="simple_history_outcome_sent_back">已退回</string>
+    <string name="simple_history_outcome_decided">已决定</string>
+    <string name="simple_history_outcome_dismissed">已撤销</string>
+    <string name="simple_history_outcome_answered">已回复</string>
+    <string name="simple_history_outcome_resolved">已解决</string>
+    <string name="simple_history_outcome_done">已完成</string>
+    <string name="simple_history_outcome_read">已读</string>
+    <string name="simple_history_outcome_cleared">已移除</string>
+
+    <string name="simple_history_empty">暂无审批与决策历史</string>
+    <string name="simple_history_empty_filter">该分类下暂无记录</string>
+
+    <!-- Bookmarks screen -->
+    <string name="simple_bookmarks_filter_all">全部</string>
+    <string name="simple_bookmarks_empty">暂无收藏的节点</string>
+    <string name="simple_bookmarks_empty_hint">为节点添加星标或标记后，即可在这里快速查找。</string>
+    <string name="simple_bookmarks_empty_filter">该标记分组下暂无节点</string>
+</resources>

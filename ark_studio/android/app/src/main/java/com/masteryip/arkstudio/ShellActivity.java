@@ -28,7 +28,8 @@ public class ShellActivity extends BaseActivity {
     public static final int TAB_MORE = 4;
 
     public static final int SIMPLE_TAB_FEED = 0;
-    public static final int SIMPLE_TAB_REVIEW = 1;
+    public static final int SIMPLE_TAB_MAP = 1;
+    public static final int SIMPLE_TAB_REVIEW = SIMPLE_TAB_MAP;
     public static final int SIMPLE_TAB_SESSIONS = 2;
     public static final int SIMPLE_TAB_ME = 3;
 
@@ -43,6 +44,11 @@ public class ShellActivity extends BaseActivity {
     private boolean pendingProjectSwitcher, pendingProjectManager;
     private int current = -1;
     private boolean resumed;
+    private boolean preloadScheduled;
+    private final Runnable preloadTabsTask = () -> {
+        if (!simpleMode || isFinishing() || isDestroyed() || session == null || api == null) return;
+        SimpleFeedCache.preloadSimpleTabs(this, api, session, this::applyProfileAvatar);
+    };
 
     static final int CLEAR_TAB_FLAGS =
             Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP;
@@ -81,7 +87,11 @@ public class ShellActivity extends BaseActivity {
             refresher = new SwipeRefreshLayout(a);
             refresher.setColorSchemeColors(Ui.accent(a));
             refresher.setProgressBackgroundColorSchemeColor(Ui.cardColor(a));
-            refresher.setOnRefreshListener(() -> { ArkClient.clearReadCache(); load(true); });
+            refresher.setOnRefreshListener(() -> {
+                ArkClient.clearReadCache();
+                SimpleFeedCache.invalidate();
+                load(true);
+            });
             scroll = new ScrollView(a);
             scroll.setFillViewport(true);
             content = Ui.column(a);
@@ -101,9 +111,13 @@ public class ShellActivity extends BaseActivity {
 
         // A project switch invalidates even a request already in the HTTP client.
         final <T> void fetch(Async.Work<T> work, Async.Done<T> done, Async.Failed failed) {
+            fetch(work, done, failed, true);
+        }
+
+        final <T> void fetch(Async.Work<T> work, Async.Done<T> done, Async.Failed failed, boolean showSpinner) {
             if (fetching) return;
             fetching = true;
-            a.setTopRefreshSpinning(true);
+            if (showSpinner) a.setTopRefreshSpinning(true);
             int version = requestVersion;
             Async.run(a, work, result -> {
                 if (version != requestVersion) return;
@@ -143,8 +157,10 @@ public class ShellActivity extends BaseActivity {
 
         void show() {
             if (!loaded) {
-                loading();
-                load(false);
+                if (!fetching) {
+                    loading();
+                    load(false);
+                }
             } else if (periodMs() > 0 || this instanceof HomePage) {
                 load(false);
             }
@@ -154,6 +170,8 @@ public class ShellActivity extends BaseActivity {
         void hide() {
             Async.main().removeCallbacks(ticker);
         }
+
+        void release() {}
 
         private void schedule() {
             Async.main().removeCallbacks(ticker);
@@ -209,17 +227,19 @@ public class ShellActivity extends BaseActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         if (!ready()) return;
+        SimpleFeedCache.init(this);
         simpleMode = UiModeStore.isSimpleMode(this, session);
         pendingProjectManager = savedInstanceState == null && getIntent().getBooleanExtra("manage_projects", false);
         pendingProjectSwitcher = savedInstanceState == null && getIntent().getBooleanExtra(EXTRA_SWITCH_PROJECT, false);
         if (simpleMode) {
             buildSimpleWorkspaceFrame(getString(R.string.simple_nav_feed), SIMPLE_TAB_FEED,
-                    this::select, this::showQuickCreateSheet);
+                    this::select, this::showQuickCreateSheet, this::openSimpleQuickMenu);
+            updateSimpleFilterDot(UiModeStore.hasHiddenFeedProjects(this, session));
             stage.removeAllViews();
             pages = new Page[]{
                     new SimpleFeedPage(this),
-                    new SimpleReviewPage(this),
-                    new RunsPage(this),
+                    new SimpleMapPage(this),
+                    new SimpleMessagesPage(this),
                     new SimpleMePage(this)
             };
         } else {
@@ -318,16 +338,24 @@ public class ShellActivity extends BaseActivity {
         resumed = true;
         if (switched) {
             BadgeStore.get().invalidate();
+            resetSimplePreload();
             if (simpleMode && !serverOrAccountChanged) {
-                // In Simple Mode, Feed & Review are cross-project; only invalidate project-scoped pages
+                // In Simple Mode, Feed is cross-project; invalidate project-scoped pages
+                pages[SIMPLE_TAB_MAP].invalidate();
                 pages[SIMPLE_TAB_SESSIONS].invalidate();
                 pages[SIMPLE_TAB_ME].invalidate();
             } else {
                 invalidatePages();
             }
         }
+        if (simpleMode) {
+            updateSimpleFilterDot(UiModeStore.hasHiddenFeedProjects(this, session));
+        }
         BadgeStore.get().refresh(session, api, switched);
         pages[current].show();
+        if (simpleMode) {
+            scheduleSimplePreload();
+        }
         if (pendingProjectManager) {
             pendingProjectManager = false;
             manageProjects();
@@ -339,10 +367,87 @@ public class ShellActivity extends BaseActivity {
     }
 
     @Override
+    protected com.masteryip.arkstudio.model.UnreadBadges.NeedsBadge resolveHomeTabBadge(
+            com.masteryip.arkstudio.model.UnreadBadges.NeedsBadge fallback) {
+        if (!simpleMode) return fallback;
+        if (pages != null && pages.length > SIMPLE_TAB_FEED && pages[SIMPLE_TAB_FEED] instanceof SimpleFeedPage) {
+            com.masteryip.arkstudio.model.UnreadBadges.NeedsBadge live =
+                    ((SimpleFeedPage) pages[SIMPLE_TAB_FEED]).latestHomeBadge();
+            if (live != null) return live;
+        }
+        if (session != null) {
+            // Lock-free RAM-only peek: never block main thread with disk I/O inside applyBadges()
+            SimpleFeedCache.Snapshot snap = SimpleFeedCache.peekFast(session);
+            if (snap != null && (snap.board != null || snap.boot != null)) {
+                java.util.List<com.masteryip.arkstudio.model.SimpleFeedModel.FeedItem> items =
+                        SimpleFeedPage.mergeBoardAndBootstrap(snap.board, snap.boot,
+                                session.projectId, session.projectName);
+                java.util.List<com.masteryip.arkstudio.model.SimpleFeedModel.ProjectOption> opts =
+                        snap.board != null
+                                ? com.masteryip.arkstudio.model.SimpleFeedModel.extractPendingProjects(snap.board, items)
+                                : com.masteryip.arkstudio.model.SimpleFeedModel.extractPendingProjects(null, items);
+                java.util.Set<String> hidden = UiModeStore.getHiddenFeedProjectIds(this, session);
+                java.util.Set<String> visible = UiModeStore.resolveVisibleProjectIds(opts, hidden);
+                int visCount = 0;
+                for (com.masteryip.arkstudio.model.SimpleFeedModel.ProjectOption opt : opts) {
+                    if (!hidden.contains(opt.id)) visCount++;
+                }
+                boolean allHidden = !opts.isEmpty() && visCount == 0;
+                return com.masteryip.arkstudio.model.SimpleFeedModel.computeHomeBadge(items, visible, allHidden);
+            }
+        }
+        return fallback;
+    }
+
+    @Override
     protected void onPause() {
         super.onPause();
         resumed = false;
         if (current >= 0) pages[current].hide();
+    }
+
+    @Override
+    protected void onDestroy() {
+        resetSimplePreload();
+        if (pages != null) {
+            for (Page page : pages) {
+                if (page != null) page.release();
+            }
+        }
+        super.onDestroy();
+    }
+
+    void openSimpleQuickMenu() {
+        SimpleQuickMenu.show(this);
+    }
+
+    void notifySimpleScopeOrLayoutChanged() {
+        updateSimpleFilterDot(UiModeStore.hasHiddenFeedProjects(this, session));
+        if (simpleMode && pages != null) {
+            if (pages.length > SIMPLE_TAB_FEED && pages[SIMPLE_TAB_FEED] instanceof SimpleFeedPage) {
+                ((SimpleFeedPage) pages[SIMPLE_TAB_FEED]).refreshFromScopeOrLayout();
+            }
+            if (pages.length > SIMPLE_TAB_MAP && pages[SIMPLE_TAB_MAP] instanceof SimpleMapPage) {
+                ((SimpleMapPage) pages[SIMPLE_TAB_MAP]).syncFilterDot();
+            }
+            if (pages.length > SIMPLE_TAB_ME && pages[SIMPLE_TAB_ME] instanceof SimpleMePage) {
+                ((SimpleMePage) pages[SIMPLE_TAB_ME]).refreshFromScopeOrLayout();
+            }
+        }
+    }
+
+    void scheduleSimplePreload() {
+        if (!simpleMode || preloadScheduled || isFinishing() || isDestroyed() || session == null || api == null) {
+            return;
+        }
+        preloadScheduled = true;
+        Async.main().removeCallbacks(preloadTabsTask);
+        Async.main().postDelayed(preloadTabsTask, 350L);
+    }
+
+    private void resetSimplePreload() {
+        preloadScheduled = false;
+        Async.main().removeCallbacks(preloadTabsTask);
     }
 
     void updateSubtitle() {
@@ -399,6 +504,7 @@ public class ShellActivity extends BaseActivity {
 
     /** After a project switch every page must refetch. */
     void invalidatePages() {
+        resetSimplePreload();
         for (Page page : pages) page.invalidate();
     }
 
@@ -407,9 +513,15 @@ public class ShellActivity extends BaseActivity {
         api = com.masteryip.arkstudio.platform.Accounts.client(updated);
         BadgeStore.get().invalidate();
         updateSubtitle();
+        if (simpleMode) {
+            updateSimpleFilterDot(UiModeStore.hasHiddenFeedProjects(this, session));
+        }
         invalidatePages();
         BadgeStore.get().refresh(session, api, true);
-        if (resumed) pages[current].show();
+        if (resumed) {
+            pages[current].show();
+            if (simpleMode) scheduleSimplePreload();
+        }
     }
 
     @Override
@@ -421,6 +533,7 @@ public class ShellActivity extends BaseActivity {
     protected String workspaceWebRoute() {
         if (simpleMode) {
             switch (current) {
+                case SIMPLE_TAB_MAP: return WebRoutes.MAP;
                 case SIMPLE_TAB_SESSIONS: return WebRoutes.RUNS;
                 case SIMPLE_TAB_ME: return WebRoutes.SETTINGS;
                 default: return WebRoutes.HOME;
@@ -450,18 +563,26 @@ public class ShellActivity extends BaseActivity {
         if (!ensureThemeConsistent()) return;
         index = UiModeStore.mapTabForMode(index, simpleMode);
         if (index < 0 || index >= pages.length) index = TAB_HOME;
-        if (current >= 0 && current < pages.length) {
-            pages[current].hide();
-            pages[current].view().setVisibility(View.GONE);
+        if (index == current && pages[index].view().getVisibility() == View.VISIBLE) {
+            return;
         }
+        Page prev = (current >= 0 && current < pages.length) ? pages[current] : null;
         current = index;
-        Page page = pages[index];
-        page.view().setVisibility(View.VISIBLE);
+        final int target = index;
+        final Page page = pages[index];
         if (simpleMode) {
             workspaceBar.selectSimpleTab(index);
+            setSimpleTopBarVisible(index != SIMPLE_TAB_FEED && index != SIMPLE_TAB_MAP);
+            setSimpleMarkAllReadAction(index == SIMPLE_TAB_SESSIONS && page instanceof SimpleMessagesPage
+                    ? ((SimpleMessagesPage) page)::markAllRead
+                    : null);
             titleView.setText(page.title());
-            setSimpleTopBarVisible(index != SIMPLE_TAB_FEED);
-        } else {
+        }
+        if (prev != null) {
+            prev.view().setVisibility(View.GONE);
+        }
+        page.view().setVisibility(View.VISIBLE);
+        if (!simpleMode) {
             MobileWorkspaceBar.Workspace workspace = index == TAB_HOME ? MobileWorkspaceBar.Workspace.HOME
                     : index == TAB_MORE ? MobileWorkspaceBar.Workspace.SETTINGS : MobileWorkspaceBar.Workspace.EXECUTE;
             workspaceBar.select(workspace);
@@ -469,7 +590,21 @@ public class ShellActivity extends BaseActivity {
                     index == TAB_RUNS ? 0 : index == TAB_TASKS ? 1 : 2, this::selectExecuteTab);
             titleView.setText(workspace.label);
         }
-        if (resumed) page.show();
+        if (prev != null) {
+            prev.hide();
+        }
+        if (resumed) {
+            if (simpleMode) {
+                // Defer page.show() by 1 frame so bottom-nav highlight, ripple & visibility switch at 0ms
+                Async.main().post(() -> {
+                    if (resumed && current == target && !isFinishing() && !isDestroyed()) {
+                        page.show();
+                    }
+                });
+            } else {
+                page.show();
+            }
+        }
     }
 
     @Override

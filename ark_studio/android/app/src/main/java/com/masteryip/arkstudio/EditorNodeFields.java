@@ -59,17 +59,15 @@ final class EditorNodeFields {
                 }
                 String current = ResearchModel.text(b.unitInfo, "assignee");
                 if (!ids.contains(current)) { ids.add(current); labels.add(current); }
-                new ArkDialogs.Platform(a).setTitle(R.string.oe_assignee)
-                        .setSingleChoiceItems(labels.toArray(new String[0]), ids.indexOf(current), (d, index) -> {
-                            d.dismiss();
-                            String next = ids.get(index);
-                            if (next.equals(current)) return;
-                            owner.setEnabled(false);
-                            Async.run(a, () -> a.api.patch("/api/units/" + ArkClient.enc(b.key),
-                                            new JSONObject().put("assignee", next.isEmpty() ? JSONObject.NULL : next)).getJSONObject("unit"),
-                                    saved -> { b.unitInfo = saved; paint.run(); },
-                                    error -> { paint.run(); a.toastError(error); });
-                        }).setNegativeButton(R.string.cancel, null).show();
+                ActionSheet.choose(a, R.string.oe_assignee, labels.toArray(new String[0]), ids.indexOf(current), index -> {
+                    String next = ids.get(index);
+                    if (next.equals(current)) return;
+                    owner.setEnabled(false);
+                    Async.run(a, () -> a.api.patch("/api/units/" + ArkClient.enc(b.key),
+                                    new JSONObject().put("assignee", next.isEmpty() ? JSONObject.NULL : next)).getJSONObject("unit"),
+                            saved -> { b.unitInfo = saved; paint.run(); },
+                            error -> { paint.run(); a.toastError(error); });
+                });
             });
         });
         group.addView(Ui.small(a, a.getString(R.string.oe_agents)),

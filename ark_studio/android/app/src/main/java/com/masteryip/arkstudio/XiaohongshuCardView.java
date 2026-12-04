@@ -1,8 +1,12 @@
 package com.masteryip.arkstudio;
 
+import android.annotation.SuppressLint;
 import android.content.Context;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.text.LineBreaker;
+import android.os.Build;
+import android.text.Layout;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
@@ -66,37 +70,54 @@ final class XiaohongshuCardView {
             card.addView(buildPosterCover(a, item), Ui.lp(Ui.MATCH, Ui.WRAP));
         }
 
-        // Card body below cover: padding 8dp top, 10dp sides & bottom
+        // Card body below cover: compact 9dp sides, 8dp top, 9dp bottom
         LinearLayout body = Ui.column(a);
-        body.setPadding(Ui.dp(a, 10), Ui.dp(a, 8), Ui.dp(a, 10), Ui.dp(a, 10));
+        body.setPadding(Ui.dp(a, 9), Ui.dp(a, 8), Ui.dp(a, 9), Ui.dp(a, 9));
 
-        // 14sp Bold title, maxLines=2, 2dp line spacing
-        TextView title = Ui.label(a, item.title, 14f, xhsTitle(a), true);
+        // 13.5sp Bold title with balanced wrapping so ASCII/snake_case names don't strand 1 char
+        TextView title = Ui.label(a, item.title, 13.5f, xhsTitle(a), true);
         title.setMaxLines(2);
         title.setEllipsize(TextUtils.TruncateAt.END);
         title.setLineSpacing(Ui.dp(a, 2), 1f);
+        applyBalancedWrapping(title);
         body.addView(title, Ui.lp(Ui.MATCH, Ui.WRAP));
 
-        // Footer row (marginTop 8dp): 16dp avatar + author/project | right comment/time
+        // Footer row (marginTop 7dp): clickable 18dp AI avatar + author -> opens dialog | right comment/time
         LinearLayout footer = Ui.row(a);
         footer.setGravity(Gravity.CENTER_VERTICAL);
         String source = !item.authorLabel.isEmpty() ? item.authorLabel : item.projectName;
         if (source.isEmpty()) source = "ARK";
 
-        footer.addView(ZhihuReviewCardView.monogramAvatar(a, source, 16),
-                Ui.margins(a, Ui.dp(a, 16), Ui.dp(a, 16), 0, 0, 5, 0));
+        LinearLayout authorTap = Ui.row(a);
+        authorTap.setGravity(Gravity.CENTER_VERTICAL);
+        authorTap.setPadding(0, Ui.dp(a, 2), Ui.dp(a, 4), Ui.dp(a, 2));
+        authorTap.setBackground(Ui.rounded(Color.TRANSPARENT, 0, a, 6));
+        authorTap.addView(ZhihuReviewCardView.monogramAvatar(a, source, 17),
+                Ui.margins(a, Ui.dp(a, 17), Ui.dp(a, 17), 0, 0, 5, 0));
+        TextView authorView = Ui.oneLine(Ui.label(a, source, 11f, xhsAuthor(a), false));
+        authorTap.addView(authorView, Ui.lp(0, Ui.WRAP, 1));
+        authorTap.setContentDescription(a.getString(R.string.simple_open_author_dialog, source));
+        Ui.clickable(authorTap, v -> SimpleFeedPage.openAuthorDialog(a, item));
+        footer.addView(authorTap, Ui.lp(0, Ui.WRAP, 1));
 
-        TextView authorView = Ui.oneLine(Ui.label(a, source, 11.5f, xhsAuthor(a), false));
-        footer.addView(authorView, Ui.lp(0, Ui.WRAP, 1));
-
-        String rightMeta = item.commentCount > 0
-                ? "💬 " + item.commentCount
-                : Fmt.ago(a, item.updatedAt);
-        if (!rightMeta.isEmpty()) {
-            TextView metaView = Ui.oneLine(Ui.label(a, rightMeta, 11f, xhsMeta(a), false));
-            footer.addView(metaView, Ui.margins(a, Ui.WRAP, Ui.WRAP, 6, 0, 0, 0));
+        if (item.commentCount > 0) {
+            LinearLayout commentMeta = Ui.row(a);
+            commentMeta.setGravity(Gravity.CENTER_VERTICAL);
+            ImageView bubble = new ImageView(a);
+            bubble.setImageResource(R.drawable.ic_zhihu_comment);
+            bubble.setColorFilter(xhsMeta(a));
+            commentMeta.addView(bubble, Ui.margins(a, Ui.dp(a, 12.5f), Ui.dp(a, 12.5f), 0, 0, 3, 0));
+            commentMeta.addView(Ui.oneLine(Ui.label(a, String.valueOf(item.commentCount), 10.5f, xhsMeta(a), false)),
+                    Ui.lp(Ui.WRAP, Ui.WRAP));
+            footer.addView(commentMeta, Ui.margins(a, Ui.WRAP, Ui.WRAP, 4, 0, 0, 0));
+        } else {
+            String ago = Fmt.ago(a, item.updatedAt);
+            if (!ago.isEmpty()) {
+                TextView metaView = Ui.oneLine(Ui.label(a, ago, 10.5f, xhsMeta(a), false));
+                footer.addView(metaView, Ui.margins(a, Ui.WRAP, Ui.WRAP, 4, 0, 0, 0));
+            }
         }
-        body.addView(footer, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 8, 0, 0));
+        body.addView(footer, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 7, 0, 0));
 
         card.addView(body, Ui.lp(Ui.MATCH, Ui.WRAP));
         Ui.clickable(card, v -> {
@@ -116,29 +137,44 @@ final class XiaohongshuCardView {
             aspectHeightOverWidth = bucket == 0 ? 1.30f : bucket == 1 ? 1.02f : 0.78f;
         }
         StaggeredCoverFrame frame = new StaggeredCoverFrame(a, aspectHeightOverWidth);
-        frame.setBackgroundColor(ZhihuReviewCardView.zhihuPillBg(a));
+        frame.setBackground(pastelGradient(a, item.kind));
+
+        // Rich poster fallback underneath so loading or non-decodable URLs NEVER show a dead grey slab
+        View posterFallback = buildPosterBody(a, item, true);
+        frame.addView(posterFallback, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
 
         ImageView image = new ImageView(a);
         image.setScaleType(ImageView.ScaleType.CENTER_CROP);
         image.setContentDescription(item.title);
         frame.addView(image, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
 
+        Runnable hideFallback = () -> {
+            posterFallback.setVisibility(View.GONE);
+            frame.setBackgroundColor(ZhihuReviewCardView.zhihuPillBg(a));
+        };
+
         if (cover != null && !cover.url.isEmpty()) {
             if (cover.isVideo) {
                 if (!cover.posterUrl.isEmpty()) {
                     String absPoster = Links.absolute(a, cover.posterUrl);
-                    Images.loadForProject(a, a.api, a.session, item.projectId, absPoster, 520, image);
+                    Images.loadForProject(a, a.api, a.session, item.projectId, absPoster, 520, image, hideFallback);
                 } else {
+                    posterFallback.setVisibility(View.GONE);
                     image.setBackground(ZhihuReviewCardView.videoTileGradient(a));
+                    String fallbackPoster = Images.videoThumbUrl(cover.url);
+                    if (!fallbackPoster.isEmpty()) {
+                        Images.loadForProject(a, a.api, a.session, item.projectId,
+                                Links.absolute(a, fallbackPoster), 520, image);
+                    }
                 }
             } else {
                 String abs = Links.absolute(a, cover.url);
-                Images.loadForProject(a, a.api, a.session, item.projectId, abs, 520, image);
+                Images.loadForProject(a, a.api, a.session, item.projectId, abs, 520, image, hideFallback);
             }
         }
 
         // Top-left actionable status pill (ONLY when actionable)
-        if (isActionableBadge(item.kind)) {
+        if (isActionableBadge(item.kind) || item.unread) {
             frame.addView(buildActionableOverlayBadge(a, item), topStartLp(a));
         }
 
@@ -181,16 +217,29 @@ final class XiaohongshuCardView {
         return frame;
     }
 
-    /** Xiaohongshu 大字报 / text-note pastel poster cover (120–150dp compact height). */
+    /** Xiaohongshu 大字报 / text-note pastel poster cover (124–156dp compact height). */
     private static View buildPosterCover(BaseActivity a, SimpleFeedModel.FeedItem item) {
         FrameLayout frame = new FrameLayout(a);
         frame.setBackground(pastelGradient(a, item.kind));
-        int heightDp = item.excerpt.length() > 70 ? 148 : item.excerpt.length() > 30 ? 134 : 122;
+        boolean hasTopBadge = isActionableBadge(item.kind) || item.unread;
+        int heightDp = item.excerpt.length() > 70 ? 148 : item.excerpt.length() > 30 ? 136 : 124;
+        if (hasTopBadge) heightDp += 8;
         frame.setMinimumHeight(Ui.dp(a, heightDp));
 
+        frame.addView(buildPosterBody(a, item, false),
+                new FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP, Gravity.CENTER));
+
+        if (hasTopBadge) {
+            frame.addView(buildActionableOverlayBadge(a, item), topStartLp(a));
+        }
+        return frame;
+    }
+
+    private static View buildPosterBody(BaseActivity a, SimpleFeedModel.FeedItem item, boolean compact) {
         LinearLayout center = Ui.column(a);
         center.setGravity(Gravity.CENTER);
-        int topPad = isActionableBadge(item.kind) ? 34 : 16;
+        boolean hasTopBadge = isActionableBadge(item.kind) || item.unread;
+        int topPad = hasTopBadge ? 38 : 16;
         center.setPadding(Ui.dp(a, 12), Ui.dp(a, topPad), Ui.dp(a, 12), Ui.dp(a, 16));
 
         String eyebrow = !item.projectName.isEmpty() ? item.projectName : item.uid;
@@ -202,25 +251,34 @@ final class XiaohongshuCardView {
         }
 
         String quoteText = !item.excerpt.isEmpty() ? item.excerpt : item.title;
-        TextView quote = Ui.label(a, quoteText, 13.5f, xhsTitle(a), true);
-        quote.setGravity(Gravity.CENTER);
-        quote.setMaxLines(3);
-        quote.setEllipsize(TextUtils.TruncateAt.END);
-        quote.setLineSpacing(Ui.dp(a, 3), 1f);
-        center.addView(quote, Ui.lp(Ui.MATCH, Ui.WRAP));
-
-        frame.addView(center, new FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP, Gravity.CENTER));
-
-        if (isActionableBadge(item.kind)) {
-            frame.addView(buildActionableOverlayBadge(a, item), topStartLp(a));
+        if (quoteText.equals(item.title) && !item.uid.isEmpty() && !item.uid.equals(item.title)) {
+            quoteText = item.uid + " · " + ZhihuReviewCardView.kindLabel(a, item.kind);
         }
-        return frame;
+        TextView quote = Ui.label(a, quoteText, compact ? 12.5f : 13f, xhsTitle(a), true);
+        quote.setGravity(Gravity.CENTER);
+        quote.setMaxLines(4);
+        quote.setEllipsize(TextUtils.TruncateAt.END);
+        quote.setLineSpacing(Ui.dp(a, 2.5f), 1f);
+        applyBalancedWrapping(quote);
+        center.addView(quote, Ui.lp(Ui.MATCH, Ui.WRAP));
+        return center;
+    }
+
+    @SuppressLint("WrongConstant")
+    private static void applyBalancedWrapping(TextView tv) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            tv.setBreakStrategy(LineBreaker.BREAK_STRATEGY_HIGH_QUALITY);
+        } else {
+            tv.setBreakStrategy(Layout.BREAK_STRATEGY_HIGH_QUALITY);
+        }
+        tv.setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE);
     }
 
     private static boolean isActionableBadge(String kind) {
         return SimpleFeedModel.KIND_ACCEPTANCE.equals(kind)
                 || SimpleFeedModel.KIND_APPROVAL.equals(kind)
                 || SimpleFeedModel.KIND_DECISION.equals(kind)
+                || SimpleFeedModel.KIND_ASSIGNED.equals(kind)
                 || SimpleFeedModel.KIND_QUESTION.equals(kind)
                 || SimpleFeedModel.KIND_DELIVERY.equals(kind);
     }
@@ -228,17 +286,27 @@ final class XiaohongshuCardView {
     private static View buildActionableOverlayBadge(Context c, SimpleFeedModel.FeedItem item) {
         LinearLayout pill = Ui.row(c);
         pill.setGravity(Gravity.CENTER_VERTICAL);
-        int bg = ColorUtils.setAlphaComponent(ZhihuReviewCardView.kindSoft(c, item.kind), Ui.isDark(c) ? 225 : 235);
-        pill.setBackground(Ui.rounded(bg, 0, c, 999));
-        pill.setPadding(Ui.dp(c, 7), Ui.dp(c, 2.5f), Ui.dp(c, 7), Ui.dp(c, 2.5f));
+        boolean dark = Ui.isDark(c);
+        boolean actionable = isActionableBadge(item.kind);
+        int fg = actionable
+                ? ZhihuReviewCardView.kindColor(c, item.kind)
+                : (dark ? 0xFFFCA5A5 : 0xFFDC2626);
+        int base = dark ? 0xFF0E131D : 0xFFFFFFFF;
+        int blended = ColorUtils.blendARGB(base, fg, dark ? 0.24f : 0.14f);
+        int bg = ColorUtils.setAlphaComponent(blended, dark ? 238 : 244);
+        int stroke = ColorUtils.setAlphaComponent(fg, dark ? 96 : 64);
+        pill.setBackground(Ui.rounded(bg, stroke, c, 999));
+        pill.setPadding(Ui.dp(c, 7.5f), Ui.dp(c, 2.5f), Ui.dp(c, 7.5f), Ui.dp(c, 2.5f));
         if (item.unread) {
-            View dot = Ui.unreadDot(c, Ui.warn(c), false);
+            View dot = Ui.unreadDot(c, actionable ? Ui.warn(c) : fg, false);
             LinearLayout.LayoutParams dotLp = (LinearLayout.LayoutParams) dot.getLayoutParams();
             dotLp.setMargins(0, 0, Ui.dp(c, 4), 0);
             pill.addView(dot, dotLp);
         }
-        TextView lbl = Ui.oneLine(Ui.label(c, ZhihuReviewCardView.kindLabel(c, item.kind),
-                10.5f, ZhihuReviewCardView.kindColor(c, item.kind), true));
+        String text = actionable
+                ? ZhihuReviewCardView.kindLabel(c, item.kind)
+                : c.getString(R.string.simple_unread_badge);
+        TextView lbl = Ui.oneLine(Ui.label(c, text, 10.5f, fg, true));
         pill.addView(lbl);
         return pill;
     }

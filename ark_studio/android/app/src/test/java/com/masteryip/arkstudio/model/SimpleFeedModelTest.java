@@ -85,7 +85,7 @@ public class SimpleFeedModelTest {
         assertEquals("Q-7", items.get(0).uid);
         assertEquals(SimpleFeedModel.TargetKind.UNIT, items.get(0).targetKind);
         assertEquals("Q-7", items.get(0).unitUid); // Never picks comment numeric id 61!
-        assertEquals(SimpleFeedModel.KIND_QUESTION, items.get(0).kind);
+        assertEquals(SimpleFeedModel.KIND_REPLY, items.get(0).kind);
         assertEquals("proj_beta", items.get(0).projectId);
         assertEquals("Beta Vision", items.get(0).projectName);
         assertEquals("codex-agent", items.get(0).authorLabel);
@@ -118,9 +118,14 @@ public class SimpleFeedModelTest {
 
         List<SimpleFeedModel.ProjectOption> projects = SimpleFeedModel.extractProjects(board, items);
         assertEquals(2, projects.size());
-        assertEquals("proj_alpha", projects.get(0).id);
-        assertEquals(3, projects.get(0).itemCount);
-        assertEquals(2, projects.get(0).unreadCount);
+        // Sorted by latest activity descending: proj_beta (12:10Z) before proj_alpha (11:30Z)
+        assertEquals("proj_beta", projects.get(0).id);
+        assertEquals(2, projects.get(0).itemCount);
+        assertEquals(1, projects.get(0).unreadCount);
+        assertEquals("proj_alpha", projects.get(1).id);
+        assertEquals(3, projects.get(1).itemCount);
+        assertEquals(2, projects.get(1).unreadCount);
+        assertTrue(projects.get(0).latestActivityMs > projects.get(1).latestActivityMs);
     }
 
     @Test
@@ -172,6 +177,7 @@ public class SimpleFeedModelTest {
         assertNotNull(unitItem);
         assertEquals(SimpleFeedModel.TargetKind.UNIT, unitItem.targetKind);
         assertEquals("T-273", unitItem.unitUid);
+        assertEquals(SimpleFeedModel.KIND_ASSIGNED, unitItem.kind);
     }
 
     @Test
@@ -244,6 +250,14 @@ public class SimpleFeedModelTest {
         assertTrue(shortFold.length() <= 36);
         assertEquals("", SimpleFeedModel.foldExcerpt(null, 80));
         assertEquals("", SimpleFeedModel.foldExcerpt("   \n\t ", 80));
+
+        // Internal GPU/session hash IDs like (gpu_31bee38aa6354e34) must be stripped from feed cards
+        String gpuMsg = "T-0129 选项 A 任务空间前瞻快测 (gpu_31bee38aa6354e34) 立即启动";
+        String cleaned = SimpleFeedModel.foldExcerpt(gpuMsg, 120);
+        assertFalse(cleaned.contains("gpu_31bee38aa6354e34"));
+        assertTrue(cleaned.contains("T-0129"));
+        assertTrue(cleaned.contains("任务空间前瞻快测"));
+        assertTrue(cleaned.contains("立即启动"));
     }
 
     @Test
@@ -252,17 +266,20 @@ public class SimpleFeedModelTest {
         SimpleFeedModel.FeedItem deliv = makeUnit("U-2", "p1", SimpleFeedModel.KIND_DELIVERY, false);
         SimpleFeedModel.FeedItem appr = makeUnit("U-3", "p2", SimpleFeedModel.KIND_APPROVAL, true);
         SimpleFeedModel.FeedItem dec = makeUnit("D-1", "p2", SimpleFeedModel.KIND_DECISION, false);
+        SimpleFeedModel.FeedItem assigned = makeUnit("A-1", "p1", SimpleFeedModel.KIND_ASSIGNED, true);
         SimpleFeedModel.FeedItem q = makeUnit("Q-1", "p3", SimpleFeedModel.KIND_QUESTION, true);
         SimpleFeedModel.FeedItem sess = new SimpleFeedModel.FeedItem(
                 "S-1", SimpleFeedModel.TargetKind.SESSION, "", "S-1", "",
                 "p1", "Project p1", "Session S-1", "", "", "Running",
                 SimpleFeedModel.KIND_SESSION, "session", "", "running", false,
                 Collections.emptyList(), "", "2026-12-03T10:00:00Z", 0, 0, null, null);
-        List<SimpleFeedModel.FeedItem> all = Arrays.asList(acc, deliv, appr, dec, q, sess);
+        List<SimpleFeedModel.FeedItem> all = Arrays.asList(acc, deliv, appr, dec, assigned, q, sess);
 
-        assertEquals(6, SimpleFeedModel.filter(all, null, SimpleFeedModel.FILTER_ALL).size());
-        assertEquals(6, SimpleFeedModel.filter(all, Collections.emptySet(), SimpleFeedModel.FILTER_ALL).size());
+        // Home Feed FILTER_ALL includes ONLY Home kinds (acceptance/delivery/approval/decision/assigned)
+        assertEquals(5, SimpleFeedModel.filter(all, null, SimpleFeedModel.FILTER_ALL).size());
+        assertEquals(5, SimpleFeedModel.filter(all, Collections.emptySet(), SimpleFeedModel.FILTER_ALL).size());
         assertEquals(2, SimpleFeedModel.filter(all, null, SimpleFeedModel.FILTER_ACCEPTANCE).size());
+        assertEquals(1, SimpleFeedModel.filter(all, null, SimpleFeedModel.FILTER_ASSIGNED).size());
 
         Set<String> p2Only = new HashSet<>(Collections.singletonList("p2"));
         assertEquals(2, SimpleFeedModel.filter(all, p2Only, SimpleFeedModel.FILTER_ALL).size());
@@ -273,7 +290,7 @@ public class SimpleFeedModelTest {
         List<SimpleFeedModel.FeedItem> review = SimpleFeedModel.filterReviewQueue(all, null);
         assertEquals(5, review.size());
         for (SimpleFeedModel.FeedItem it : review) {
-            assertNotEquals(SimpleFeedModel.KIND_SESSION, it.kind);
+            assertTrue(SimpleFeedModel.isHomeFeedKind(it.kind));
         }
     }
 
@@ -354,11 +371,12 @@ public class SimpleFeedModelTest {
         List<SimpleFeedModel.FeedItem> all = SimpleFeedModel.parseBoard(board);
         assertEquals(3, all.size());
 
-        // ProjectOption extracts runningAgents from pulse
+        // ProjectOption extracts runningAgents from pulse and sorts by latest activity descending
         List<SimpleFeedModel.ProjectOption> projects = SimpleFeedModel.extractProjects(board, all);
         assertEquals(2, projects.size());
-        assertEquals(3, projects.get(0).runningAgents);
-        assertEquals(0, projects.get(1).runningAgents);
+        assertEquals("p_web", projects.get(0).id);
+        assertEquals(0, projects.get(0).runningAgents);
+        assertEquals(3, projects.get(1).runningAgents);
 
         // Following channel without project selection filters unread items
         List<SimpleFeedModel.FeedItem> following = SimpleFeedModel.filterItems(
@@ -570,6 +588,520 @@ public class SimpleFeedModelTest {
         // Wait: all has 9 unique items: 1, 2, 3, chart.png, sim.mov, demo.mkv, 9, 10, project/11!
         assertTrue(foundClip10);
         assertTrue(foundProject11);
+    }
+
+    @Test
+    public void unwrapsJsonPreviewStripsCodeAndIgnoresApkMediaRefs() throws Exception {
+        JSONObject proj = new JSONObject().put("id", "p1").put("name", "PredActorV2");
+        JSONObject sessionItem = new JSONObject()
+                .put("id", "s_20261204_abc")
+                .put("title", "TextDiffusionScaleUp")
+                .put("preview", new JSONObject()
+                        .put("text", "T-0203 Stage B3a 止损门控已完成。\n```java\npublic class Foo { return 1; }\n```\n$ git push origin main\n已上传新版 APK：[app-r6.apk](media:1245) 以及 bare media:1186。")
+                        .put("prompt", "继续推进"))
+                .put("actor", "agent:MasterYip#s_20261204_abc")
+                .put("new", true);
+
+        SimpleFeedModel.FeedItem item = SimpleFeedModel.fromBoardItem(proj, sessionItem, "session");
+        assertNotNull(item);
+        assertFalse("Must never leak raw JSON object", item.excerpt.contains("{\"text\""));
+        assertFalse("Must strip code blocks & shell commands", item.excerpt.contains("public class") || item.excerpt.contains("git push"));
+        assertTrue("Must retain clean Chinese prose", item.excerpt.contains("T-0203 Stage B3a 止损门控已完成"));
+        assertEquals("Bare media:1186 and .apk links must NOT become blank image covers", 0, item.mediaCount());
+        assertEquals("s_20261204_abc", item.authorSessionId);
+        assertEquals("MasterYip", item.authorLabel);
+
+        // Truncated raw JSON string fallback
+        assertEquals("T-0203 Stage B3a 止损门控",
+                SimpleFeedModel.foldExcerpt("{\"text\":\"T-0203 Stage B3a 止损门控", 100));
+
+        // Unit item carrying writer session key for avatar -> dialog routing
+        JSONObject unitItem = new JSONObject()
+                .put("uid", "T-0273")
+                .put("title", "Simple Mode")
+                .put("session", "s_202612011527280dc2ee")
+                .put("actor", "agent:MasterYip")
+                .put("body", "核心进展已完成验证。");
+        SimpleFeedModel.FeedItem unitFeed = SimpleFeedModel.fromBoardItem(proj, unitItem, "review");
+        assertEquals("s_202612011527280dc2ee", unitFeed.authorSessionId);
+        assertEquals("MasterYip", unitFeed.authorLabel);
+    }
+
+    @Test
+    public void homeFeedChannelsIncludeOnlyHomeKindsAndSessionApprovals() throws Exception {
+        long nowMs = SimpleFeedModel.parseTimestampMs("2026-12-04T08:00:00Z");
+        JSONObject board = new JSONObject().put("projects", new JSONArray()
+                .put(new JSONObject()
+                        .put("id", "p1")
+                        .put("name", "ARK")
+                        .put("groups", new JSONObject()
+                                .put("review", new JSONArray()
+                                        .put(new JSONObject()
+                                                .put("uid", "U-1")
+                                                .put("title", "Acceptance item")
+                                                .put("review_kind", "acceptance")
+                                                .put("new", true)
+                                                .put("updated_at", "2026-12-04T07:50:00Z"))
+                                        .put(new JSONObject()
+                                                .put("uid", "U-2")
+                                                .put("title", "Unit approval item")
+                                                .put("review_kind", "approval")
+                                                .put("new", true)
+                                                .put("updated_at", "2026-12-04T07:45:00Z"))
+                                        .put(new JSONObject()
+                                                .put("id", "rg-1")
+                                                .put("kind", "review_group")
+                                                .put("title", "Delivery group")
+                                                .put("members", new JSONArray().put(new JSONObject().put("uid", "U-9")))
+                                                .put("updated_at", "2026-12-04T07:40:00Z")))
+                                .put("decision", new JSONArray()
+                                        .put(new JSONObject()
+                                                .put("uid", "D-1")
+                                                .put("title", "Decision item")
+                                                .put("new", true)
+                                                .put("updated_at", "2026-12-04T07:35:00Z")))
+                                .put("assigned", new JSONArray()
+                                        .put(new JSONObject()
+                                                .put("uid", "T-88")
+                                                .put("title", "Assigned task")
+                                                .put("new", false)
+                                                .put("updated_at", "2026-12-04T07:30:00Z")))
+                                .put("reply", new JSONArray()
+                                        .put(new JSONObject()
+                                                .put("id", 101)
+                                                .put("uid", "R-1")
+                                                .put("kind", "comment_reply")
+                                                .put("title", "Comment reply")
+                                                .put("body", "Replying here")
+                                                .put("new", true)
+                                                .put("updated_at", "2026-12-04T07:55:00Z"))
+                                        .put(new JSONObject()
+                                                .put("id", 102)
+                                                .put("uid", "M-1")
+                                                .put("kind", "mention")
+                                                .put("title", "Mention item")
+                                                .put("body", "@you check this")
+                                                .put("new", true)
+                                                .put("updated_at", "2026-12-04T07:56:00Z")))
+                                .put("session", new JSONArray()
+                                        .put(new JSONObject()
+                                                .put("id", "s_appr")
+                                                .put("title", "Session waiting approval")
+                                                .put("state", "approval")
+                                                .put("new", true)
+                                                .put("last_activity_at", "2026-12-04T07:52:00Z"))
+                                        .put(new JSONObject()
+                                                .put("id", "s_wait")
+                                                .put("title", "Session waiting answer")
+                                                .put("state", "waiting")
+                                                .put("new", true)
+                                                .put("last_activity_at", "2026-12-04T07:53:00Z"))
+                                        .put(new JSONObject()
+                                                .put("id", "s_err")
+                                                .put("title", "Session errored")
+                                                .put("state", "error")
+                                                .put("new", true)
+                                                .put("last_activity_at", "2026-12-04T07:54:00Z"))
+                                        .put(new JSONObject()
+                                                .put("id", "s_done")
+                                                .put("title", "Session done")
+                                                .put("state", "done")
+                                                .put("new", true)
+                                                .put("last_activity_at", "2026-12-04T07:51:00Z"))))));
+
+        List<SimpleFeedModel.FeedItem> parsed = SimpleFeedModel.parseBoard(board);
+        assertEquals(11, parsed.size());
+
+        List<SimpleFeedModel.FeedItem> recommend = SimpleFeedModel.filterItems(
+                parsed, null, SimpleFeedModel.FILTER_RECOMMEND, "", nowMs);
+        List<SimpleFeedModel.FeedItem> hot = SimpleFeedModel.filterItems(
+                parsed, null, SimpleFeedModel.FILTER_HOT, "", nowMs);
+
+        // Desktop Needs you parity: Home includes ONLY decision/review/assigned units & review groups
+        // (excludes replies, mentions, waiting/error/done/approval sessions which belong in Messages).
+        Set<String> expectedHomeUids = new HashSet<>(Arrays.asList("U-1", "U-2", "rg-1", "D-1", "T-88"));
+        Set<String> actualRecUids = new HashSet<>();
+        for (SimpleFeedModel.FeedItem it : recommend) {
+            assertTrue("Non-home kind leaked into Recommend: " + it.kind,
+                    SimpleFeedModel.isHomeFeedKind(it.kind));
+            actualRecUids.add(it.uid);
+        }
+        assertEquals(expectedHomeUids, actualRecUids);
+
+        Set<String> actualHotUids = new HashSet<>();
+        for (SimpleFeedModel.FeedItem it : hot) {
+            assertTrue("Non-home kind leaked into Hot: " + it.kind,
+                    SimpleFeedModel.isHomeFeedKind(it.kind));
+            actualHotUids.add(it.uid);
+        }
+        assertEquals(expectedHomeUids, actualHotUids);
+
+        // Approval channel returns ONLY unit/review approval items (not session tool-approval alerts)
+        List<SimpleFeedModel.FeedItem> approvals = SimpleFeedModel.filterItems(
+                parsed, null, SimpleFeedModel.FILTER_APPROVAL, "", nowMs);
+        assertEquals(1, approvals.size());
+        assertEquals("U-2", approvals.get(0).uid);
+
+        // Assigned channel returns only KIND_ASSIGNED
+        List<SimpleFeedModel.FeedItem> assigned = SimpleFeedModel.filterItems(
+                parsed, null, SimpleFeedModel.FILTER_ASSIGNED, "", nowMs);
+        assertEquals(1, assigned.size());
+        assertEquals("T-88", assigned.get(0).uid);
+        assertEquals(SimpleFeedModel.KIND_ASSIGNED, assigned.get(0).kind);
+    }
+
+    @Test
+    public void parseMessageQueuesSeparatesRepliesMentionsWaitingErrorsAndUnseenDone() throws Exception {
+        JSONObject board = new JSONObject().put("projects", new JSONArray()
+                .put(new JSONObject()
+                        .put("id", "p1")
+                        .put("name", "ARK Studio")
+                        .put("groups", new JSONObject()
+                                // Same UID U-50 exists in review AND in reply/mention -> must NOT be shadowed!
+                                .put("review", new JSONArray()
+                                        .put(new JSONObject()
+                                                .put("uid", "U-50")
+                                                .put("title", "Shared review unit")
+                                                .put("review_kind", "acceptance")
+                                                .put("new", true)
+                                                .put("updated_at", "2026-12-04T07:00:00Z")))
+                                .put("reply", new JSONArray()
+                                        .put(new JSONObject()
+                                                .put("id", 501)
+                                                .put("uid", "U-50")
+                                                .put("kind", "comment_reply")
+                                                .put("title", "Shared review unit")
+                                                .put("author_name", "agent:Codex")
+                                                .put("body", "Updated the plot as requested.")
+                                                .put("parent", new JSONObject().put("body", "**Please** fix the axis labels."))
+                                                .put("new", false)
+                                                .put("at", "2026-12-04T07:10:00Z"))
+                                        .put(new JSONObject()
+                                                .put("id", 502)
+                                                .put("kind", "agent_reply")
+                                                .put("target", "conv_agent_1")
+                                                .put("title", "Agent follow-up")
+                                                .put("author", "agent:Claude")
+                                                .put("body", "Done checking tests.")
+                                                .put("new", true)
+                                                .put("at", "2026-12-04T07:05:00Z"))
+                                        .put(new JSONObject()
+                                                .put("id", 503)
+                                                .put("uid", "U-50")
+                                                .put("kind", "mention")
+                                                .put("title", "Shared review unit")
+                                                .put("author_name", "Alice")
+                                                .put("body", "@MasterYip please check ![fig](media:77)")
+                                                .put("new", true)
+                                                .put("at", "2026-12-04T07:20:00Z")))
+                                .put("question", new JSONArray()
+                                        .put(new JSONObject()
+                                                .put("uid", "Q-9")
+                                                .put("title", "Confirm dataset path")
+                                                .put("body", "Should we use v2 splits?")
+                                                .put("new", true)
+                                                .put("at", "2026-12-04T07:08:00Z")))
+                                .put("session", new JSONArray()
+                                        .put(new JSONObject()
+                                                .put("id", "s_wait_1")
+                                                .put("title", "Train policy")
+                                                .put("state", "waiting")
+                                                .put("questions", new JSONArray()
+                                                        .put("Enable FP16 mixed precision?")
+                                                        .put("Keep batch size 32?"))
+                                                .put("new", true)
+                                                .put("since", "2026-12-04T07:30:00Z"))
+                                        .put(new JSONObject()
+                                                .put("id", "s_err_1")
+                                                .put("title", "Eval checkpoint")
+                                                .put("state", "error")
+                                                .put("reason", "CUDA out of memory on GPU 0")
+                                                .put("new", true)
+                                                .put("since", "2026-12-04T07:25:00Z"))
+                                        .put(new JSONObject()
+                                                .put("id", "s_done_unseen")
+                                                .put("title", "Finished build")
+                                                .put("state", "done")
+                                                .put("new", true)
+                                                .put("since", "2026-12-04T07:40:00Z"))
+                                        .put(new JSONObject()
+                                                .put("id", "s_done_seen")
+                                                .put("title", "Earlier build")
+                                                .put("state", "done")
+                                                .put("new", false)
+                                                .put("since", "2026-12-04T06:00:00Z"))))));
+
+        SimpleFeedModel.MessageQueues q = SimpleFeedModel.parseMessageQueues(board);
+
+        // Replies: unread-first (agent_reply new=true before U-50 new=false)
+        assertEquals(2, q.replies.size());
+        assertEquals(1, q.unreadReplyCount());
+        assertTrue(q.replies.get(0).unread);
+        assertTrue(q.replies.get(0).isAgentReply());
+        assertEquals("conv_agent_1", q.replies.get(0).agentTarget);
+        assertEquals("Claude", q.replies.get(0).authorName);
+
+        SimpleFeedModel.MessageItem unitReply = q.replies.get(1);
+        assertEquals("U-50", unitReply.unitUid);
+        assertEquals("Please fix the axis labels.", unitReply.parentBody);
+        assertEquals("Codex", unitReply.authorName);
+        assertFalse(unitReply.isSessionTarget());
+        assertEquals(SimpleFeedModel.TargetKind.UNIT, unitReply.toFeedItem().targetKind);
+
+        // Mentions: U-50 mention NOT shadowed by review group, extracts media
+        assertEquals(1, q.mentions.size());
+        assertEquals(1, q.unreadMentionCount());
+        assertEquals("U-50", q.mentions.get(0).unitUid);
+        assertEquals(1, q.mentions.get(0).mediaUrls.size());
+        assertEquals("/api/media/77/raw", q.mentions.get(0).mediaUrls.get(0).url);
+
+        // Waiting: s_wait_1 (07:30) before Q-9 (07:08); questions[] joined
+        assertEquals(2, q.waitingCount());
+        SimpleFeedModel.MessageItem sessWait = q.waiting.get(0);
+        assertEquals("s_wait_1", sessWait.sessionId);
+        assertTrue(sessWait.isSessionTarget());
+        assertEquals("Enable FP16 mixed precision?\nKeep batch size 32?", sessWait.body);
+        assertEquals(SimpleFeedModel.TargetKind.SESSION, sessWait.toFeedItem().targetKind);
+        assertEquals(SimpleFeedModel.TargetKind.UNIT, q.waiting.get(1).toFeedItem().targetKind);
+
+        // Errors: s_err_1 only
+        assertEquals(1, q.errorCount());
+        assertEquals("s_err_1", q.errors.get(0).sessionId);
+        assertEquals("CUDA out of memory on GPU 0", q.errors.get(0).body);
+        assertTrue(q.errors.get(0).isSessionTarget());
+        assertEquals(SimpleFeedModel.KIND_SESSION_ERROR, q.errors.get(0).toFeedItem().kind);
+
+        // Done sessions: tracked in unseenDoneSessionIds (only new=true) & sessionBoardState, NEVER in message lists
+        assertEquals(Collections.singleton("s_done_unseen"), q.unseenDoneSessionIds);
+        assertEquals("waiting", q.sessionBoardState.get("s_wait_1"));
+        assertEquals("error", q.sessionBoardState.get("s_err_1"));
+        assertEquals("done", q.sessionBoardState.get("s_done_unseen"));
+        assertEquals("done", q.sessionBoardState.get("s_done_seen"));
+
+        assertEquals(q.replies, q.itemsForCategory(SimpleFeedModel.MSG_CATEGORY_REPLY));
+        assertEquals(q.mentions, q.itemsForCategory(SimpleFeedModel.MSG_CATEGORY_MENTION));
+        assertEquals(q.waiting, q.itemsForCategory(SimpleFeedModel.MSG_CATEGORY_WAITING));
+        assertEquals(q.errors, q.itemsForCategory(SimpleFeedModel.MSG_CATEGORY_ERROR));
+    }
+
+    @Test
+    public void smartQuerySupportsFuzzyMultiTokenLooseUidCjkAndRanking() {
+        SimpleFeedModel.FeedItem apkItem = new SimpleFeedModel.FeedItem(
+                "T-0273", SimpleFeedModel.TargetKind.UNIT, "T-0273", "", "",
+                "prj_ark", "ARK_Develop", "Android 原生 APK 评论区的折叠与审阅",
+                "", "支持瀑布流与知乎排版", "支持瀑布流与知乎排版",
+                SimpleFeedModel.KIND_ACCEPTANCE, "review", "task", "review", true,
+                Collections.emptyList(), "MasterYip", "2026-12-04T10:00:00Z",
+                3, 2, null, null);
+        SimpleFeedModel.FeedItem decisionItem = new SimpleFeedModel.FeedItem(
+                "D-0042", SimpleFeedModel.TargetKind.UNIT, "D-0042", "", "",
+                "prj_ark", "ARK_Develop", "选择传感器标定方案",
+                "", "对比 Android 端实测数据", "对比 Android 端实测数据",
+                SimpleFeedModel.KIND_DECISION, "decision", "decision", "open", false,
+                Collections.emptyList(), "Antigravity", "2026-12-04T09:00:00Z",
+                1, 1, null, null);
+
+        // 1. Multi-token out-of-order match
+        assertTrue(SimpleFeedModel.matchesQuery(apkItem, "审阅 apk"));
+        assertFalse(SimpleFeedModel.matchesQuery(decisionItem, "审阅 apk"));
+
+        // 2. Separator-insensitive & leading-zero-flexible UID match
+        assertTrue(SimpleFeedModel.matchesQuery(apkItem, "t273"));
+        assertTrue(SimpleFeedModel.matchesQuery(apkItem, "t0273"));
+        assertTrue(SimpleFeedModel.matchesQuery(decisionItem, "d42"));
+
+        // 3. Non-contiguous CJK smart match ("评论折叠" -> "评论区的折叠")
+        assertTrue(SimpleFeedModel.matchesQuery(apkItem, "评论折叠"));
+        assertFalse(SimpleFeedModel.matchesQuery(decisionItem, "评论折叠"));
+
+        // 4. 1-edit-distance typo tolerance ("andriod" -> "Android")
+        assertTrue(SimpleFeedModel.matchesQuery(apkItem, "andriod"));
+
+        // 5. Kind alias matching ("决策" matches KIND_DECISION even if not in title)
+        assertTrue(SimpleFeedModel.matchesQuery(decisionItem, "决策"));
+        assertFalse(SimpleFeedModel.matchesQuery(apkItem, "决策"));
+
+        // 6. Relevance ranking puts title match ahead of body-only match
+        List<SimpleFeedModel.FeedItem> ranked = SimpleFeedModel.filterItems(
+                Arrays.asList(decisionItem, apkItem), null, SimpleFeedModel.FILTER_ALL, "android");
+        assertEquals(2, ranked.size());
+        assertEquals("T-0273", ranked.get(0).uid);
+        assertEquals("D-0042", ranked.get(1).uid);
+    }
+
+    @Test
+    public void homeBadgeScopeUnreadPinningAndDecidedDecisionFiltering() throws Exception {
+        long nowMs = SimpleFeedModel.parseTimestampMs("2026-12-04T12:00:00Z");
+        JSONObject p1 = new JSONObject().put("id", "p1").put("name", "Alpha");
+        JSONObject p2 = new JSONObject().put("id", "p2").put("name", "Beta");
+
+        SimpleFeedModel.FeedItem readHighPriority = SimpleFeedModel.fromBoardItem(p1, new JSONObject()
+                .put("uid", "T-1").put("title", "Read P0 approval").put("priority", "P0")
+                .put("review_kind", "approval").put("status", "review").put("new", false)
+                .put("comment_count", 15).put("round", 4)
+                .put("updated_at", "2026-12-04T11:55:00Z"), "review");
+        SimpleFeedModel.FeedItem unreadLower = SimpleFeedModel.fromBoardItem(p1, new JSONObject()
+                .put("uid", "T-2").put("title", "Unread normal approval").put("priority", "P2")
+                .put("review_kind", "approval").put("status", "review").put("new", true)
+                .put("comment_count", 0).put("round", 1)
+                .put("updated_at", "2026-12-04T10:00:00Z"), "review");
+        SimpleFeedModel.FeedItem decidedDecision = SimpleFeedModel.fromBoardItem(p1, new JSONObject()
+                .put("uid", "D-9").put("title", "Already decided").put("type", "decision")
+                .put("status", "done").put("new", false)
+                .put("updated_at", "2026-12-04T11:50:00Z"), "decision");
+        SimpleFeedModel.FeedItem openDecisionP2 = SimpleFeedModel.fromBoardItem(p2, new JSONObject()
+                .put("uid", "D-10").put("title", "Open decision").put("type", "decision")
+                .put("status", "open").put("new", false)
+                .put("updated_at", "2026-12-04T11:30:00Z"), "decision");
+        SimpleFeedModel.FeedItem msgReplyP1 = SimpleFeedModel.fromBoardItem(p1, new JSONObject()
+                .put("key", "c:101").put("uid", "T-1").put("title", "Comment reply")
+                .put("kind", "reply").put("new", true)
+                .put("updated_at", "2026-12-04T11:58:00Z"), "reply");
+
+        List<SimpleFeedModel.FeedItem> all = Arrays.asList(
+                readHighPriority, unreadLower, decidedDecision, openDecisionP2, msgReplyP1);
+
+        // 1. Default scope (pending): excludes already-decided D-9 & excludes msg reply; pins unread T-2 to top of 推荐 & 审批!
+        List<SimpleFeedModel.FeedItem> rec = SimpleFeedModel.filterItems(
+                all, null, SimpleFeedModel.FILTER_RECOMMEND, "", nowMs, SimpleFeedModel.FEED_SCOPE_PENDING);
+        assertEquals(3, rec.size());
+        assertEquals("T-2", rec.get(0).uid); // unread pinned ahead of read P0!
+
+        List<SimpleFeedModel.FeedItem> approvals = SimpleFeedModel.filterItems(
+                all, null, SimpleFeedModel.FILTER_APPROVAL, "", nowMs, SimpleFeedModel.FEED_SCOPE_PENDING);
+        assertEquals(2, approvals.size());
+        assertEquals("T-2", approvals.get(0).uid); // unread pinned ahead of read!
+
+        // 2. 热榜 does NOT pin unread ahead of higher-heat item
+        List<SimpleFeedModel.FeedItem> hot = SimpleFeedModel.filterItems(
+                all, null, SimpleFeedModel.FILTER_HOT, "", nowMs, SimpleFeedModel.FEED_SCOPE_PENDING);
+        assertEquals("T-1", hot.get(0).uid);
+
+        // 3. Unread-only scope returns ONLY unread actionable items
+        List<SimpleFeedModel.FeedItem> unreadOnly = SimpleFeedModel.filterItems(
+                all, null, SimpleFeedModel.FILTER_RECOMMEND, "", nowMs, SimpleFeedModel.FEED_SCOPE_UNREAD);
+        assertEquals(1, unreadOnly.size());
+        assertEquals("T-2", unreadOnly.get(0).uid);
+
+        // 4. All-nodes scope includes already-decided D-9
+        List<SimpleFeedModel.FeedItem> allScope = SimpleFeedModel.filterItems(
+                all, null, SimpleFeedModel.FILTER_DECISION, "", nowMs, SimpleFeedModel.FEED_SCOPE_ALL);
+        assertEquals(2, allScope.size());
+
+        // 5. Home badge: counts ALL pending Home items across filtered projects (excluding reply & decided D-9);
+        //    amber (NEW) when unread > 0, grey (SEEN) when unread == 0, label = total pending!
+        UnreadBadges.NeedsBadge allProjBadge = SimpleFeedModel.computeHomeBadge(all, null, false);
+        assertEquals(UnreadBadges.NeedsBadge.State.NEW, allProjBadge.state);
+        assertEquals("3", allProjBadge.label); // T-1, T-2, D-10 (excludes D-9 & msgReplyP1)
+
+        UnreadBadges.NeedsBadge onlyP2Badge = SimpleFeedModel.computeHomeBadge(
+                all, Collections.singleton("p2"), false);
+        assertEquals(UnreadBadges.NeedsBadge.State.SEEN, onlyP2Badge.state);
+        assertEquals("1", onlyP2Badge.label); // D-10 only (read -> grey)
+
+        UnreadBadges.NeedsBadge hiddenBadge = SimpleFeedModel.computeHomeBadge(all, Collections.emptySet(), true);
+        assertEquals(UnreadBadges.NeedsBadge.State.NONE, hiddenBadge.state);
+    }
+
+    @Test
+    public void desktopNeedsYouParityExcludesDecisionRepliesSessionApprovalsAndNonReviewUnits() throws Exception {
+        long nowMs = SimpleFeedModel.parseTimestampMs("2026-12-04T19:30:00Z");
+        JSONObject board = new JSONObject().put("projects", new JSONArray()
+                .put(new JSONObject()
+                        .put("id", "prj_ark")
+                        .put("name", "ARK_Develop")
+                        .put("groups", new JSONObject()
+                                .put("decision", new JSONArray())
+                                .put("review", new JSONArray()
+                                        .put(new JSONObject()
+                                                .put("key", "u:T-0273")
+                                                .put("kind", "auto_group")
+                                                .put("uid", "T-0273")
+                                                .put("type", "task")
+                                                .put("title", "Android Simple Mode")
+                                                .put("new", true)
+                                                .put("since", "2026-12-04T19:20:00Z"))
+                                        .put(new JSONObject()
+                                                .put("key", "u:N-0005")
+                                                .put("kind", "review")
+                                                .put("uid", "N-0005")
+                                                .put("type", "note")
+                                                .put("title", "Promo groups")
+                                                .put("new", false)
+                                                .put("since", "2026-12-04T18:00:00Z")))
+                                // Reply on an ALREADY-DECIDED decision node (no status field, type=decision):
+                                // MUST stay KIND_REPLY and NEVER appear as a pending decision on Home!
+                                .put("reply", new JSONArray()
+                                        .put(new JSONObject()
+                                                .put("key", "r:99")
+                                                .put("kind", "reply")
+                                                .put("uid", "D-0108")
+                                                .put("type", "decision")
+                                                .put("title", "Already decided domain routing")
+                                                .put("body", "Got it, thanks!")
+                                                .put("new", true)
+                                                .put("at", "2026-12-04T19:10:00Z")))
+                                // Session awaiting tool approval belongs in Messages (智能体), NEVER Home 审批!
+                                .put("session", new JSONArray()
+                                        .put(new JSONObject()
+                                                .put("id", "s_tool_1")
+                                                .put("state", "approval")
+                                                .put("title", "Agent run waiting approval")
+                                                .put("approvals", new JSONArray().put(new JSONObject().put("id", "ap1")))
+                                                .put("new", true)
+                                                .put("at", "2026-12-04T19:25:00Z"))))));
+
+        List<SimpleFeedModel.FeedItem> parsed = SimpleFeedModel.parseBoard(board);
+
+        // Verify auto_group resolves to UNIT (not REVIEW_GROUP)
+        SimpleFeedModel.FeedItem autoGroup = null;
+        SimpleFeedModel.FeedItem decisionReply = null;
+        SimpleFeedModel.FeedItem approvalSession = null;
+        for (SimpleFeedModel.FeedItem it : parsed) {
+            if ("T-0273".equals(it.uid)) autoGroup = it;
+            if ("D-0108".equals(it.uid)) decisionReply = it;
+            if ("s_tool_1".equals(it.uid)) approvalSession = it;
+        }
+        assertNotNull(autoGroup);
+        assertEquals(SimpleFeedModel.TargetKind.UNIT, autoGroup.targetKind);
+        assertEquals("T-0273", autoGroup.unitUid);
+        assertEquals(SimpleFeedModel.KIND_ACCEPTANCE, autoGroup.kind);
+
+        assertNotNull(decisionReply);
+        assertEquals(SimpleFeedModel.KIND_REPLY, decisionReply.kind);
+        assertFalse(SimpleFeedModel.isActionableHomeItem(decisionReply));
+
+        assertNotNull(approvalSession);
+        assertEquals(SimpleFeedModel.KIND_SESSION, approvalSession.kind);
+        assertFalse(SimpleFeedModel.isActionableHomeItem(approvalSession));
+
+        // Active / open / done / abandoned non-decision units are NOT in Needs you (only status == "review")
+        JSONObject stubProj = new JSONObject().put("id", "prj_ark").put("name", "ARK_Develop");
+        SimpleFeedModel.FeedItem activeTask = SimpleFeedModel.fromBoardItem(stubProj,
+                new JSONObject().put("uid", "T-0300").put("type", "task").put("status", "active").put("title", "Sent back task"), "unit");
+        SimpleFeedModel.FeedItem openTask = SimpleFeedModel.fromBoardItem(stubProj,
+                new JSONObject().put("uid", "T-0301").put("type", "task").put("status", "open").put("title", "Open task"), "unit");
+        SimpleFeedModel.FeedItem reviewTask = SimpleFeedModel.fromBoardItem(stubProj,
+                new JSONObject().put("uid", "T-0302").put("type", "task").put("status", "review").put("title", "In review task"), "unit");
+        assertFalse(SimpleFeedModel.isActionableHomeItem(activeTask));
+        assertFalse(SimpleFeedModel.isActionableHomeItem(openTask));
+        assertTrue(SimpleFeedModel.isActionableHomeItem(reviewTask));
+
+        // Home pending feed & badge & project counts ONLY count the 2 true Needs you items (T-0273, N-0005)
+        List<SimpleFeedModel.FeedItem> pending = SimpleFeedModel.filterItems(
+                parsed, null, SimpleFeedModel.FILTER_RECOMMEND, "", nowMs, SimpleFeedModel.FEED_SCOPE_PENDING);
+        assertEquals(2, pending.size());
+        assertEquals("T-0273", pending.get(0).uid);
+        assertEquals("N-0005", pending.get(1).uid);
+
+        UnreadBadges.NeedsBadge badge = SimpleFeedModel.computeHomeBadge(parsed, null, false);
+        assertEquals(UnreadBadges.NeedsBadge.State.NEW, badge.state);
+        assertEquals("2", badge.label);
+
+        List<SimpleFeedModel.ProjectOption> pendingProjs = SimpleFeedModel.extractPendingProjects(board, parsed);
+        assertEquals(1, pendingProjs.size());
+        assertEquals(2, pendingProjs.get(0).itemCount);
+        assertEquals(1, pendingProjs.get(0).unreadCount);
     }
 
     private static SimpleFeedModel.FeedItem makeUnit(String uid, String projectId, String kind, boolean unread) {

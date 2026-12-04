@@ -539,16 +539,12 @@ public final class InboxActivity extends BaseActivity {
             String selected,
             java.util.function.Consumer<String> chosen) {
         List<String> ids = new ArrayList<>(options.keySet());
-        new ArkDialogs.Compat(this)
-                .setSingleChoiceItems(
-                        options.values().toArray(new String[0]),
-                        ids.indexOf(selected),
-                        (d, i) -> {
-                            d.dismiss();
-                            chosen.accept(ids.get(i));
-                        })
-                .setNegativeButton(R.string.cancel, null)
-                .show();
+        ActionSheet.choose(
+                this,
+                null,
+                options.values().toArray(new String[0]),
+                ids.indexOf(selected),
+                i -> chosen.accept(ids.get(i)));
     }
 
     private Spinner picker(

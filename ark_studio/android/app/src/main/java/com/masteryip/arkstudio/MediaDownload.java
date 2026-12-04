@@ -68,22 +68,32 @@ public final class MediaDownload {
 
     /** Downloads a media URL straight to the device (Gallery for images/videos, Downloads for files). */
     static void download(BaseActivity a, String url, String caption, String kind) {
+        download(a, url, caption, kind, null);
+    }
+
+    /** Downloads a media URL scoped to {@code projectId} (falling back to {@code a.session.projectId}). */
+    static void download(BaseActivity a, String url, String caption, String kind, String projectId) {
         if (url == null || url.trim().isEmpty()) return;
         String resolvedUrl = Links.absolute(a, url);
         String displayName = fallbackTitle(resolvedUrl, caption, kind);
         a.toast(a.getString(R.string.media_downloading, displayName));
-        Async.run(a, () -> downloadToDevice(a, resolvedUrl, caption, kind),
+        Async.run(a, () -> downloadToDevice(a, resolvedUrl, caption, kind, projectId),
                 res -> a.toast(a.getString(R.string.media_downloaded_to, res.displayPath)),
                 a::toastError);
     }
 
     /** Downloads an authenticated copy to cache and opens Android's share sheet. */
     static void share(BaseActivity a, String url, String caption, String kind) {
+        share(a, url, caption, kind, null);
+    }
+
+    /** Downloads an authenticated copy scoped to {@code projectId} and opens Android's share sheet. */
+    static void share(BaseActivity a, String url, String caption, String kind, String projectId) {
         if (url == null || url.trim().isEmpty()) return;
         String resolvedUrl = Links.absolute(a, url);
         String displayName = fallbackTitle(resolvedUrl, caption, kind);
         a.toast(a.getString(R.string.media_preparing_share, displayName));
-        Async.run(a, () -> downloadToShareCache(a, resolvedUrl, caption, kind), cached -> {
+        Async.run(a, () -> downloadToShareCache(a, resolvedUrl, caption, kind, projectId), cached -> {
             Uri uri = FileProvider.getUriForFile(a, a.getPackageName() + ".fileprovider", cached.file);
             Intent send = new Intent(Intent.ACTION_SEND)
                     .setType(cached.mime)
@@ -104,11 +114,16 @@ public final class MediaDownload {
 
     /** Downloads an authenticated copy to cache and opens it with an external app (PDF, APK, video, etc.). */
     static void openWith(BaseActivity a, String url, String caption, String kind) {
+        openWith(a, url, caption, kind, null);
+    }
+
+    /** Downloads an authenticated copy scoped to {@code projectId} and opens it with an external app. */
+    static void openWith(BaseActivity a, String url, String caption, String kind, String projectId) {
         if (url == null || url.trim().isEmpty()) return;
         String resolvedUrl = Links.absolute(a, url);
         String displayName = fallbackTitle(resolvedUrl, caption, kind);
         a.toast(a.getString(R.string.media_preparing_share, displayName));
-        Async.run(a, () -> downloadToShareCache(a, resolvedUrl, caption, kind), cached -> {
+        Async.run(a, () -> downloadToShareCache(a, resolvedUrl, caption, kind, projectId), cached -> {
             Uri uri = FileProvider.getUriForFile(a, a.getPackageName() + ".fileprovider", cached.file);
             boolean apk = isApk(cached.mime, cached.filename);
             if (apk && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
@@ -154,7 +169,7 @@ public final class MediaDownload {
         }
     }
 
-    private static HttpURLConnection openAuthenticated(BaseActivity a, String targetUrl)
+    private static HttpURLConnection openAuthenticated(BaseActivity a, String targetUrl, String projectId)
             throws IOException, ApiException {
         String current = targetUrl;
         for (int hop = 0; hop <= MAX_REDIRECTS; hop++) {
@@ -166,8 +181,11 @@ public final class MediaDownload {
             if (a.session != null && PairingLink.sameOrigin(a.session.serverUrl, current)) {
                 conn.setRequestProperty(ArkClient.TOKEN_HEADER, a.session.token);
                 conn.setRequestProperty(ArkClient.DEVICE_HEADER, ArkClient.deviceId());
-                if (a.session.projectId != null && !a.session.projectId.isEmpty()) {
-                    conn.setRequestProperty("X-ARK-Expected-Project", a.session.projectId);
+                String expectedProject = (projectId != null && !projectId.trim().isEmpty())
+                        ? projectId.trim()
+                        : a.session.projectId;
+                if (expectedProject != null && !expectedProject.isEmpty()) {
+                    conn.setRequestProperty("X-ARK-Expected-Project", expectedProject);
                 }
             }
             int code = conn.getResponseCode();
@@ -190,9 +208,10 @@ public final class MediaDownload {
         throw new IOException("Too many redirects");
     }
 
-    private static CachedFile downloadToShareCache(BaseActivity a, String url, String caption, String kind)
+    private static CachedFile downloadToShareCache(BaseActivity a, String url, String caption, String kind,
+                                                   String projectId)
             throws IOException, ApiException {
-        HttpURLConnection conn = openAuthenticated(a, url);
+        HttpURLConnection conn = openAuthenticated(a, url, projectId);
         try {
             String disposition = conn.getHeaderField("Content-Disposition");
             String contentType = cleanMime(conn.getContentType());
@@ -218,9 +237,10 @@ public final class MediaDownload {
         }
     }
 
-    private static SavedResult downloadToDevice(BaseActivity a, String url, String caption, String kind)
+    private static SavedResult downloadToDevice(BaseActivity a, String url, String caption, String kind,
+                                                String projectId)
             throws IOException, ApiException {
-        HttpURLConnection conn = openAuthenticated(a, url);
+        HttpURLConnection conn = openAuthenticated(a, url, projectId);
         try {
             String disposition = conn.getHeaderField("Content-Disposition");
             String contentType = cleanMime(conn.getContentType());
