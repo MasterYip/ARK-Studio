@@ -88,8 +88,16 @@ final class WorkspaceForms {
                                         dialog.dismiss();
                                         done.run();
                                         JSONObject unit = result.optJSONObject("unit");
-                                        if (unit != null)
-                                            ReviewUi.openUnit(a, unit.optString("uid"), selected);
+                                        if (unit != null) {
+                                            String createdUid = unit.optString("uid");
+                                            if (UiModeStore.isSimpleMode(a, a.session)) {
+                                                a.startActivity(SimpleFeedDetailActivity.intentForUnit(
+                                                        a, a.session.projectId, a.session.projectName,
+                                                        createdUid, name, selected));
+                                            } else {
+                                                ReviewUi.openUnit(a, createdUid, selected);
+                                            }
+                                        }
                                     },
                                     error -> {
                                         dialog.getButton(-1).setEnabled(true);

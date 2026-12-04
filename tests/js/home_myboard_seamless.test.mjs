@@ -10,14 +10,26 @@ import {
   mergeBootstrapWithGlobal,
 } from "../../ark_studio/web/js/project-switch-model.js";
 import {
+  CURVE_WINDOWS,
   HOME_WIDGET_REGISTRY,
   buildCurvePath,
+  curveXAxisTicks,
+  curveYAxisTicks,
+  filterDevicesList,
+  filterGpuServers,
+  fmtAxisTokens,
   fmtTokens,
   healthMeta,
+  loadCurveWindow,
   loadWidgetVariants,
+  niceScaleMax,
+  normalizeCurveWindow,
   normalizePulse,
   normalizeVariant,
+  resolveDeviceLabel,
+  saveCurveWindow,
   saveWidgetVariant,
+  setDeviceAlias,
 } from "../../ark_studio/web/js/home-widgets-model.js";
 import { createPresenceOverlay } from "../../ark_studio/web/js/graph-presence.js";
 import { boardProjects } from "../../ark_studio/web/js/board-model.js";
@@ -165,6 +177,73 @@ test("HOME_WIDGET_REGISTRY, variant persistence, normalizePulse, buildCurvePath 
   assert.equal(fmtTokens(850), "850");
   assert.equal(fmtTokens(12500), "12.5k");
   assert.equal(fmtTokens(2400000), "2.4M");
+
+  // T-0275: niceScaleMax, axis ticks, time windows, filters, and device alias helpers.
+  assert.equal(niceScaleMax(0), 1);
+  assert.equal(niceScaleMax(42), 50);
+  assert.equal(niceScaleMax(120), 200);
+  assert.equal(niceScaleMax(850_000), 1_000_000);
+  assert.equal(niceScaleMax(2_400_000), 5_000_000);
+  assert.equal(fmtAxisTokens(0), "0");
+  assert.equal(fmtAxisTokens(500_000), "500k");
+  assert.equal(fmtAxisTokens(2_500_000), "2.5M");
+  assert.equal(fmtAxisTokens(5_000_000), "5M");
+
+  const yTicks = curveYAxisTicks(2_400_000);
+  assert.equal(yTicks.scaleMax, 5_000_000);
+  assert.deepEqual(yTicks.ticks.map((tk) => tk.label), ["0", "2.5M", "5M"]);
+
+  assert.deepEqual(CURVE_WINDOWS, ["1h", "6h", "24h", "7d", "30d"]);
+  assert.equal(normalizeCurveWindow("15m"), "1h");
+  assert.equal(normalizeCurveWindow(15), "1h");
+  assert.equal(normalizeCurveWindow("1h"), "1h");
+  assert.equal(normalizeCurveWindow("6h"), "6h");
+  assert.equal(normalizeCurveWindow("24h"), "24h");
+  assert.equal(normalizeCurveWindow("7d"), "7d");
+  assert.equal(normalizeCurveWindow(10080), "7d");
+  assert.equal(normalizeCurveWindow("30d"), "30d");
+  assert.equal(normalizeCurveWindow(43200), "30d");
+  assert.equal(normalizeCurveWindow("bogus"), "1h");
+  assert.deepEqual(curveXAxisTicks("15m").map((x) => x.label), ["-1h", "-30m", "now"]);
+  assert.deepEqual(curveXAxisTicks("1h").map((x) => x.label), ["-1h", "-30m", "now"]);
+  assert.deepEqual(curveXAxisTicks("6h").map((x) => x.label), ["-6h", "-3h", "now"]);
+  assert.deepEqual(curveXAxisTicks("24h", { nowLabel: "现在" }).map((x) => x.label), ["-24h", "-12h", "现在"]);
+  assert.deepEqual(curveXAxisTicks("7d").map((x) => x.label), ["-7d", "-3.5d", "now"]);
+  assert.deepEqual(curveXAxisTicks("30d", "zh").map((x) => x.label), ["-30d", "-15d", "现在"]);
+
+  saveCurveWindow(storage, "15m");
+  assert.equal(loadCurveWindow(storage), "1h");
+  saveCurveWindow(storage, "30d");
+  assert.equal(loadCurveWindow(storage), "30d");
+  assert.equal(mem.get("ark.home.curveWindow"), "30d");
+  assert.equal(EN["home.widget.curve_window.15m"], undefined);
+  assert.equal(ZH["home.widget.curve_window.15m"], undefined);
+  assert.equal(EN["home.widget.curve_window.7d"], "7 days");
+  assert.equal(ZH["home.widget.curve_window.7d"], "7 天");
+  assert.equal(EN["home.widget.curve_window.30d"], "30 days");
+  assert.equal(ZH["home.widget.curve_window.30d"], "30 天");
+
+  const servers = [
+    { id: "s1", name: "gpu-a", free_gpus: 2, occupied_by_us: false, slots: [{ free: true, ours: false }] },
+    { id: "s2", name: "gpu-b", free_gpus: 0, occupied_by_us: true, ours_gpus: 1, slots: [{ free: false, ours: true }] },
+  ];
+  assert.equal(filterGpuServers(servers, "all").length, 2);
+  assert.deepEqual(filterGpuServers(servers, "free").map((s) => s.id), ["s1"]);
+  assert.deepEqual(filterGpuServers(servers, "running").map((s) => s.id), ["s2"]);
+
+  const devs = [
+    { id: "d1", label: "Android phone", state: "online" },
+    { id: "d2", label: "Old laptop", state: "offline" },
+  ];
+  assert.deepEqual(filterDevicesList(devs, { hideOffline: true }).map((d) => d.id), ["d1"]);
+
+  const aliases = setDeviceAlias(storage, "d1", "Pixel 9 Pro");
+  const resolved = resolveDeviceLabel(devs[0], aliases);
+  assert.equal(resolved.label, "Pixel 9 Pro");
+  assert.equal(resolved.defaultLabel, "Android phone");
+  assert.equal(resolved.hasAlias, true);
+  const restored = setDeviceAlias(storage, "d1", "");
+  assert.equal(resolveDeviceLabel(devs[0], restored).hasAlias, false);
 });
 
 test("graph-presence simplified mode draws rings + dot without text badges/pills and respects backdropParked", () => {

@@ -113,3 +113,56 @@ func TestExcerptTailKeepsTheEnd(t *testing.T) {
 		t.Errorf("tail: %q", got)
 	}
 }
+
+func TestMyBoardCrossProjectPairedPhoneAccess(t *testing.T) {
+	app, projA := authDesktopApp(t)
+	app.Bind("0.0.0.0", 8765)
+	owner := sessionCookie(app, "owner")
+
+	// Create a second project B that owner also has access to, plus a task in review there.
+	rB := mustOK(t, gpuCall(t, app, "POST", "/api/projects", map[string]any{"name": "Project B"}, owner), "create B")
+	projB := rB.body["summary"].(map[string]any)["id"].(string)
+	ownerB := sessionCookie(app, "owner")
+	ownerB["X-ARK-Project"] = projB
+	uB := mustOK(t, gpuCall(t, app, "POST", "/api/units",
+		map[string]any{"type": "task", "title": "Task in B", "status": "review"}, ownerB), "create task B").body["unit"].(map[string]any)["uid"].(string)
+
+	// Pair a full-access phone pinned to Project A.
+	ownerA := sessionCookie(app, "owner")
+	ownerA["X-ARK-Project"] = projA
+	pair := mustOK(t, gpuCall(t, app, "POST", "/api/mobile/pair",
+		map[string]any{"permission": "full", "device_name": "Phone"}, ownerA), "pair")
+	code := pair.body["code"].(string)
+	claim := mustOK(t, gpuCall(t, app, "POST", "/api/mobile/pair/claim",
+		map[string]any{"code": code, "device_name": "Phone"}, nil), "claim")
+	token := claim.body["mobile_token"].(string)
+
+	// Acting on Project B from My Board via X-ARK-Project must work without switching the phone's project.
+	phoneOnB := map[string]string{"X-ARK-Mobile-Token": token, "X-ARK-Project": projB}
+	mustOK(t, gpuCall(t, app, "GET", "/api/project", nil, phoneOnB), "phone read B")
+	mustOK(t, gpuCall(t, app, "POST", "/api/units/"+uB+"/comments",
+		map[string]any{"body": "Looks good from My Board", "kind": "accepted"}, phoneOnB), "phone comment B")
+	patched := mustOK(t, gpuCall(t, app, "PATCH", "/api/units/"+uB,
+		map[string]any{"status": "done"}, phoneOnB), "phone accept B")
+	if patched.body["unit"].(map[string]any)["status"] != "done" {
+		t.Fatalf("expected done in B, got %v", patched.body)
+	}
+
+	// Unknown/unauthorized project via X-ARK-Project must still be refused (not fall back to A).
+	phoneOnBad := map[string]string{"X-ARK-Mobile-Token": token, "X-ARK-Project": "prj_nope"}
+	if bad := gpuCall(t, app, "GET", "/api/project", nil, phoneOnBad); bad.code != 404 && bad.code != 409 {
+		t.Fatalf("unknown X-ARK-Project should be refused (404/409), got %d %s", bad.code, bad.raw)
+	}
+
+	// A read-only paired phone must still be refused writes on Project B.
+	roPair := mustOK(t, gpuCall(t, app, "POST", "/api/mobile/pair",
+		map[string]any{"permission": "read_only", "device_name": "RO Phone"}, ownerA), "ro pair")
+	roCode := roPair.body["code"].(string)
+	roClaim := mustOK(t, gpuCall(t, app, "POST", "/api/mobile/pair/claim",
+		map[string]any{"code": roCode, "device_name": "RO Phone"}, nil), "ro claim")
+	roOnB := map[string]string{"X-ARK-Mobile-Token": roClaim.body["mobile_token"].(string), "X-ARK-Project": projB}
+	mustOK(t, gpuCall(t, app, "GET", "/api/project", nil, roOnB), "ro phone read B")
+	if wr := gpuCall(t, app, "PATCH", "/api/units/"+uB, map[string]any{"status": "active"}, roOnB); wr.code != 403 {
+		t.Fatalf("read-only phone write on B should 403, got %d %s", wr.code, wr.raw)
+	}
+}

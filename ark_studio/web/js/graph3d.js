@@ -267,7 +267,7 @@ export class Graph3DView {
     g._pos3d = previous;
     this.nodes = g.nodes;
     const fresh = this.nodes.filter((node) => !previous.has(node.id)).length;
-    this.sim = createSim3D(this.nodes, { seed: SEED, previous });
+    this.sim = createSim3D(this.nodes, { seed: this._relayoutSeed || SEED, previous });
     for (let i = 0; i < this.sim.n; i++) this.sim.r[i] = nodeRadius3D(this.nodes[i]);
     setSimLinks(this.sim, g.edges, g.visibleRelations);
     this._buildNodes();
@@ -384,6 +384,14 @@ export class Graph3DView {
   }
 
   // ---- simulation -----------------------------------------------------------
+
+  relayout() {
+    this._relayoutSeed = (((this._relayoutSeed || SEED) + 1013904223) >>> 0) || 1;
+    this.graph._pos3d = null;
+    this.sim = null;
+    this._setData();
+    this._kick();
+  }
 
   _reheat(alpha) {
     if (!this.sim) return;

@@ -741,6 +741,10 @@ func (m *Manager) agyACPResponse(s *Session, obj *pyjson.Object) ([]string, func
 		sid := strOr(st.Value("session_id"))
 		lastText := strOr(st.Value("last_text"))
 		st.Set("active_prompt_id", int64(0)).Set("text_step", int64(0)).Set("last_text", "")
+		st.Delete("tool_steps")
+		st.Delete("tool_names")
+		st.Delete("tool_args")
+		st.Delete("subagent_seen")
 		stopReason := pytext.Lower(strOr(result.Value("stopReason")))
 		interrupted := s.Meta.Value("turn_state") == "interrupting" || stopReason == "cancelled" || stopReason == "canceled"
 		failed := failure != ""
@@ -986,6 +990,10 @@ func (m *Manager) agyACPUpdate(s *Session, params *pyjson.Object) []string {
 					su.Set("step_type", "subagent").Set("subagent_info", saInfo)
 				}
 			}
+		}
+		if state == "DONE" || state == "ERROR" {
+			argsMap.Delete(callID)
+			names.Delete(callID)
 		}
 		m.mu.Unlock()
 		return []string{agyEventLine("event", "step_update", "step_update", su)}

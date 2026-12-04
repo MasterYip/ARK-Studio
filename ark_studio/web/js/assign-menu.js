@@ -2,7 +2,7 @@
 // the shared row/card menu).  Writes the same single-field PATCH as the
 // inspector picker (assignee.js), then refreshes the route and announces the
 // save so the inspector and Editor tabs pick it up.
-import { api, getMobileToken } from "./api.js";
+import { api, getMobileToken, projectApi, tabProjectId } from "./api.js";
 import { t } from "./i18n.js";
 import { cachedAssignees, loadAssignees } from "./assignee.js";
 import { announceUnitSaved } from "./unit-edit.js";
@@ -26,19 +26,26 @@ export function canAssign(S) {
 /** PATCH {assignee} on every unit, then sync caches, toast and refresh. */
 export async function assignUnits(ctx, units, name) {
   const saved = [];
+  const pid = ctx?.S?.project?.id || "";
+  const cross = Boolean(pid && pid !== tabProjectId());
+  const update = ctx?.api?.updateUnit
+    ? (id, body) => ctx.api.updateUnit(id, body)
+    : (cross ? (id, body) => projectApi(pid).updateUnit(id, body) : (id, body) => api.updateUnit(id, body));
   try {
     for (const unit of units) {
-      const data = await api.updateUnit(unit.uid || unit.id, { assignee: name || null });
+      const data = await update(unit.uid || unit.id, { assignee: name || null });
       saved.push(data.unit);
     }
   } catch (err) {
     ctx?.toast?.(err.message || String(err), "err");
   }
-  for (const unit of saved) {
-    const local = (ctx?.S?.units || []).find((item) => item.id === unit.id);
-    if (local) Object.assign(local, unit);
-    if (ctx?.S?.detail?.id === unit.id) ctx.S.detail = { ...ctx.S.detail, ...unit };
-    announceUnitSaved(unit, "assign");
+  if (!cross) {
+    for (const unit of saved) {
+      const local = (ctx?.S?.units || []).find((item) => item.id === unit.id);
+      if (local) Object.assign(local, unit);
+      if (ctx?.S?.detail?.id === unit.id) ctx.S.detail = { ...ctx.S.detail, ...unit };
+      announceUnitSaved(unit, "assign");
+    }
   }
   if (saved.length) {
     ctx?.toast?.(name ? t("assign.done", { n: saved.length, name: displayName(name) }) : t("assign.cleared", { n: saved.length }), "ok");

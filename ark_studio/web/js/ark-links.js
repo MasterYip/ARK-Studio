@@ -189,6 +189,11 @@ export function installArkLinks(ctx) {
     if (!link || !link.closest(".rich") || link.matches(SKIP)) return;
     const target = arkLinkTarget(link);
     if (!target) return; // another site: new tab / system browser as before
+    if (!target.project) {
+      const host = link.closest("[data-project], [data-hc-project]");
+      const inferred = host?.dataset?.project || host?.dataset?.hcProject || "";
+      if (inferred) target.project = inferred;
+    }
     if (!followArkLink(ctx, target, link)) return;
     event.preventDefault();
     event.stopPropagation();

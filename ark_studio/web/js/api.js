@@ -82,16 +82,16 @@ export function projectApi(project) {
     // Previews load from the tab's project unless the URL names one.
     project: () => call("/api/project").then((data) => ({ ...data, needs_you: scopeMediaUrls(data?.needs_you || [], project) })),
     bootstrap: (options = {}) => call("/api/bootstrap", options),
-    overview: (options = {}) => call("/api/project/overview", options),
+    overview: (options = {}, query = {}) => call(`/api/project/overview${qs(query)}`, options),
     branches: () => call("/api/project/branches"),
     needsNew: () => call("/api/needs/new"),
     needsAssigned: () => call("/api/needs/assigned"),
     needsReplies: () => call("/api/needs/replies"),
     needsHistory: () => call("/api/needs/history"),
     markNeedsSeen: (body) => call("/api/needs/seen", { method: "POST", body, write: false }),
-    unit: (id) => call(`/api/units/${u(id)}`),
+    unit: (id, options = {}) => call(`/api/units/${u(id)}`, options).then((data) => scopeMediaUrls(data, project)),
     updateUnit: (id, body) => call(`/api/units/${u(id)}`, { method: "PATCH", body }),
-    unitReview: (id) => call(`/api/units/${u(id)}/review`),
+    unitReview: (id) => call(`/api/units/${u(id)}/review`).then((data) => scopeMediaUrls(data, project)),
     addComment: (id, body) => call(`/api/units/${u(id)}/comments`, { method: "POST", body }),
     sendAgentMessage: (body) => call("/api/agent-messages", { method: "POST", body }),
     decideReviewGroup: (id, body) => call(`/api/reviews/${u(id)}/decide`, { method: "POST", body }),
@@ -154,7 +154,7 @@ function authHeaders(headers = {}) {
 let mediaResolver = null;
 export function setRendererMediaResolver(resolve) { mediaResolver = resolve; }
 
-export function authenticatedUrl(value) {
+export function authenticatedUrl(value, { project = "" } = {}) {
   if (!value) return value;
   const text = String(value);
   const local = mediaResolver?.(text);
@@ -169,6 +169,8 @@ export function authenticatedUrl(value) {
   }
   const token = getMobileToken();
   if (token) url.searchParams.set("mobile_token", token);
+  const explicitProject = String(project || "").trim();
+  if (explicitProject) url.searchParams.set("ark_project", explicitProject);
   else if (tabProject && !url.searchParams.has("ark_project")) url.searchParams.set("ark_project", tabProject);
   return url.toString();
 }
@@ -381,7 +383,8 @@ async function request(path, options = {}) {
   }
   let result;
   try {
-    const pre = method === "GET" && !options.signal ? takeEarly(path, tabProject) : null;
+    const reqProject = options.headers?.["X-ARK-Project"] || "";
+    const pre = method === "GET" && !options.signal && (!reqProject || reqProject === tabProject) ? takeEarly(path, tabProject) : null;
     const early304 = pre && await pre;
     if (early304?.result && early304.result.response.status !== 304) result = early304.result;
     result ||= await exchange(path, opts);
@@ -839,8 +842,11 @@ export const api = {
   needsReplies: () => request("/api/needs/replies"),
   needsHistory: () => request("/api/needs/history", { noCache: true }),
   // The person's message board across projects (myboard.go); `project` limits it to one.
-  meBoard: ({ project = "", fresh = false } = {}) => request(`/api/me/board${qs({ project: project || undefined, fresh: fresh ? 1 : undefined })}`,
-    { noCache: true }),
+  meBoard: ({ project = "", fresh = false, pulseWindow = "" } = {}) => request(`/api/me/board${qs({
+    project: project || undefined,
+    fresh: fresh ? 1 : undefined,
+    pulse_window: pulseWindow || undefined,
+  })}`, { noCache: true }),
   updateProject: (body) => request("/api/project", { method: "PATCH", body }),
   deleteProject: (body) => request("/api/project", { method: "DELETE", body }),
   // Archive or unarchive the open project (project admins; server routes_projectarchive.go).
@@ -1375,11 +1381,15 @@ export const api = {
 
 export function mediaUrl(media) {
   if (!media) return "";
-  if (/^file:\/\//i.test(media.url) && media.raw_url) return authenticatedUrl(media.raw_url);
-  if (/^[a-z][a-z0-9+.-]*:/i.test(media.url) || /^data:/i.test(media.url)) {
-    return authenticatedUrl(media.url);
+  const url = String(media.url || "");
+  if (/^(?:https?:\/\/|data:|blob:)/i.test(url)) {
+    return authenticatedUrl(url);
   }
-  return authenticatedUrl(media.raw_url || "");
+  if (media.raw_url) return authenticatedUrl(media.raw_url);
+  if (/^[a-z][a-z0-9+.-]*:/i.test(url)) {
+    return authenticatedUrl(url);
+  }
+  return "";
 }
 
 export function exportUrl(format, project = "") {

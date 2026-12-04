@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"arkstudio/go/internal/compat/pyjson"
@@ -17,46 +18,73 @@ import (
 // queued message.
 
 const (
-	maxUploadBytes = 8 << 20
+	maxUploadBytes = 20 << 20
 	sendNowWait    = 20 * time.Second
 )
 
-var uploadNameRe = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
+var (
+	uploadNameRe = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
+	uploadSeq    atomic.Uint64
+)
 
-// saveUpload stores a pasted image (base64, optionally a data: URL) in the
-// session workspace under uploads/ and returns its workspace path.
-func (m *Manager) saveUpload(s *Session, name, data string) (string, error) {
+var blockedFileExts = map[string]bool{
+	".exe": true, ".bat": true, ".cmd": true, ".com": true,
+	".msi": true, ".scr": true, ".vbs": true, ".dll": true, ".ps1": true,
+}
+
+func (m *Manager) writeUploadBlob(s *Session, base, data string, imagesOnly bool) (string, error) {
 	if i := strings.Index(data, ","); strings.HasPrefix(data, "data:") && i > 0 {
 		data = data[i+1:]
 	}
 	if base64.StdEncoding.DecodedLen(len(data)) > maxUploadBytes+3 {
-		return "", serr("the image is larger than "+strconv.Itoa(maxUploadBytes>>20)+" MB", 413, "UPLOAD_TOO_LARGE")
+		return "", serr("the attachment is larger than "+strconv.Itoa(maxUploadBytes>>20)+" MB", 413, "UPLOAD_TOO_LARGE")
 	}
 	blob, err := base64.StdEncoding.DecodeString(strings.TrimSpace(data))
 	if err != nil || len(blob) == 0 {
-		return "", serr("the image data is not valid base64", 400, "")
+		return "", serr("the attachment data is not valid base64", 400, "")
 	}
 	if len(blob) > maxUploadBytes {
-		return "", serr("the image is larger than "+strconv.Itoa(maxUploadBytes>>20)+" MB", 413, "UPLOAD_TOO_LARGE")
+		return "", serr("the attachment is larger than "+strconv.Itoa(maxUploadBytes>>20)+" MB", 413, "UPLOAD_TOO_LARGE")
 	}
-	base := uploadNameRe.ReplaceAllString(filepath.Base(pytext.Strip(name)), "-")
-	base = strings.Trim(base, "-.")
-	if base == "" {
-		base = "image.png"
+	clean := uploadNameRe.ReplaceAllString(filepath.Base(pytext.Strip(base)), "-")
+	clean = strings.Trim(clean, "-.")
+	if clean == "" {
+		if imagesOnly {
+			clean = "image.png"
+		} else {
+			clean = "attachment.bin"
+		}
 	}
-	ext := strings.ToLower(filepath.Ext(base))
-	if !map[string]bool{".png": true, ".jpg": true, ".jpeg": true, ".gif": true, ".webp": true, ".bmp": true, ".svg": true}[ext] {
-		return "", serr("only images can be pasted (png, jpg, gif, webp, bmp, svg)", 400, "")
+	ext := strings.ToLower(filepath.Ext(clean))
+	if imagesOnly {
+		if !map[string]bool{".png": true, ".jpg": true, ".jpeg": true, ".gif": true, ".webp": true, ".bmp": true, ".svg": true}[ext] {
+			return "", serr("only images can be pasted (png, jpg, gif, webp, bmp, svg)", 400, "")
+		}
+	} else if blockedFileExts[ext] {
+		return "", serr("executable file type is not allowed as an attachment: "+ext, 400, "")
 	}
 	dir := filepath.Join(s.Workspace(), "uploads")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return "", serr("cannot save the image: "+err.Error(), 500, "")
+		return "", serr("cannot save the attachment: "+err.Error(), 500, "")
 	}
-	rel := "uploads/" + time.Now().UTC().Format("20060102-150405") + "-" + limit(base, 80)
+	seq := uploadSeq.Add(1)
+	rel := "uploads/" + time.Now().UTC().Format("20060102-150405") + "-" + strconv.FormatUint(seq, 10) + "-" + limit(clean, 80)
 	if err := os.WriteFile(filepath.Join(s.Workspace(), filepath.FromSlash(rel)), blob, 0o644); err != nil {
-		return "", serr("cannot save the image: "+err.Error(), 500, "")
+		return "", serr("cannot save the attachment: "+err.Error(), 500, "")
 	}
 	return rel, nil
+}
+
+// saveUpload stores a pasted image (base64, optionally a data: URL) in the
+// session workspace under uploads/ and returns its unique workspace path.
+func (m *Manager) saveUpload(s *Session, name, data string) (string, error) {
+	return m.writeUploadBlob(s, name, data, true)
+}
+
+// saveFileUpload stores a general attached file (base64 / data: URL) in the
+// session workspace under uploads/ and returns its unique workspace path.
+func (m *Manager) saveFileUpload(s *Session, name, data string) (string, error) {
+	return m.writeUploadBlob(s, name, data, false)
 }
 
 // recordMedia notes the media sent with a message, so the transcript shows

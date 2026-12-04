@@ -8,9 +8,11 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"arkstudio/go/internal/compat/pyjson"
 	"arkstudio/go/internal/compat/pyos"
@@ -23,8 +25,10 @@ const (
 	defaultConfigName = "gpu_servers.yaml"
 	minTimeoutSeconds = 2
 	maxTimeoutSeconds = 30
-	maxParallelProbes = 8
+	maxParallelProbes = 32
 	vendorVersion     = "0.1.0"
+	probeFreshTTL     = 15 * time.Second
+	probeStaleTTL     = 5 * time.Minute
 )
 
 // Error is gpu_probe.GpuError.
@@ -43,6 +47,12 @@ func truthy(v string) bool {
 	return false
 }
 
+type serverProbeEntry struct {
+	result      *pyjson.Object
+	probedAt    time.Time
+	probedAtStr string
+}
+
 // Service is GpuService.
 type Service struct {
 	// ConfigPathOverride is GpuService(config_path=...) (tests).
@@ -57,13 +67,13 @@ type Service struct {
 	Replay bool
 
 	summaryMu sync.Mutex
-	// LastProbeSummary is last_probe_summary (Home); lastProbe is last_probe
-	// (servers with GPUs/system data, read by the resources graph).
+	// LastProbeSummary is last_probe_summary (Home); serverCache holds the
+	// per-server merged probe results so single-project probes and queue
+	// ticks upsert per server without wiping other projects' servers.
 	LastProbeSummary *pyjson.Object
-	lastProbe        *pyjson.Object
-	// summaryServers are the servers of LastProbeSummary's probe: a
-	// project's overview shows the summary only when it may see them all.
-	summaryServers []string
+	serverCache      map[string]serverProbeEntry
+	serverOrder      []string
+	lastProbedAtStr  string
 
 	// AllowedFor is the queue worker's per-job scope (project id, owner);
 	// nil: every server (unit tests).  The server sets it (routes_gpu.go).
@@ -77,6 +87,9 @@ type Service struct {
 	// opening its own SSH connections.
 	probingMu sync.Mutex
 	probing   map[string]*probeCall
+
+	bgRefreshMu sync.Mutex
+	bgRefresh   map[string]bool
 }
 
 // probeCall is one server probe in flight (Service.probeShared).
@@ -359,8 +372,18 @@ func (s *Service) Probe(body *pyjson.Object) (*pyjson.Object, error) {
 // ProbeFor is Probe for one project and viewer: a named server the project
 // does not register is refused (404 GPU_SERVER_NOT_REGISTERED); without
 // names only the registered servers are probed (none: an empty reply with
-// the registration hint, nothing is probed).
+// the registration hint, nothing is probed).  When body sets fresh=false,
+// SWR caching serves fresh/stale per-server entries immediately and refreshes
+// stale servers asynchronously.
 func (s *Service) ProbeFor(sc Scope, body *pyjson.Object, projectID string) (*pyjson.Object, error) {
+	fresh := true
+	if body != nil && body.Has("fresh") {
+		fresh = pyjson.Truthy(body.Value("fresh"))
+	}
+	return s.probeFor(sc, body, projectID, fresh)
+}
+
+func (s *Service) probeFor(sc Scope, body *pyjson.Object, projectID string, fresh bool) (*pyjson.Object, error) {
 	cfg, path, err := s.requireEnabled()
 	if err != nil {
 		return nil, sc.redactErr(err)
@@ -449,6 +472,83 @@ func (s *Service) ProbeFor(sc Scope, body *pyjson.Object, projectID string) (*py
 			system = RunRemoteSystem
 		}
 	}
+
+	results := make([]*pyjson.Object, len(active))
+	probedAtStr := ""
+	if !fresh && override == 0 {
+		now := clock.Now()
+		allHit := true
+		var staleServers []*pyjson.Object
+		var newestAt time.Time
+		s.summaryMu.Lock()
+		for i, server := range active {
+			name := pyjson.Str(server.Value("name"))
+			entry, ok := s.serverCache[name]
+			if !ok || now.Sub(entry.probedAt) >= probeStaleTTL {
+				allHit = false
+				continue
+			}
+			results[i] = entry.result
+			if entry.probedAt.After(newestAt) || probedAtStr == "" {
+				newestAt = entry.probedAt
+				probedAtStr = entry.probedAtStr
+			}
+			if now.Sub(entry.probedAt) >= probeFreshTTL {
+				staleServers = append(staleServers, server)
+			}
+		}
+		s.summaryMu.Unlock()
+		if allHit {
+			if len(staleServers) > 0 {
+				s.refreshServersAsync(cfg, staleServers, runner, system)
+			}
+			return s.buildProbePayload(sc, path, probedAtStr, override, targets, skipped, results)
+		}
+		// Partial cache hit: keep fresh (<15s) entries and probe missing/stale ones.
+		var toProbe []*pyjson.Object
+		var toProbeIdx []int
+		s.summaryMu.Lock()
+		for i, server := range active {
+			name := pyjson.Str(server.Value("name"))
+			entry, ok := s.serverCache[name]
+			if ok && now.Sub(entry.probedAt) < probeFreshTTL {
+				results[i] = entry.result
+			} else {
+				results[i] = nil
+				toProbe = append(toProbe, server)
+				toProbeIdx = append(toProbeIdx, i)
+			}
+		}
+		s.summaryMu.Unlock()
+		if len(toProbe) > 0 {
+			freshResults, err := s.runServerProbes(cfg, toProbe, runner, system, override)
+			if err != nil {
+				return nil, err
+			}
+			nowTime := clock.Now()
+			probedAtStr = clock.Format(nowTime)
+			s.upsertProbeResults(freshResults, nowTime, probedAtStr, false)
+			for j, idx := range toProbeIdx {
+				results[idx] = freshResults[j]
+			}
+		}
+		if probedAtStr == "" {
+			probedAtStr = clock.UTCNow()
+		}
+		return s.buildProbePayload(sc, path, probedAtStr, override, targets, skipped, results)
+	}
+
+	probed, err := s.runServerProbes(cfg, active, runner, system, override)
+	if err != nil {
+		return nil, err
+	}
+	nowTime := clock.Now()
+	probedAtStr = clock.Format(nowTime)
+	s.upsertProbeResults(probed, nowTime, probedAtStr, false)
+	return s.buildProbePayload(sc, path, probedAtStr, override, targets, skipped, probed)
+}
+
+func (s *Service) runServerProbes(cfg *pyjson.Object, active []*pyjson.Object, runner, system Runner, override int64) ([]*pyjson.Object, error) {
 	results := make([]*pyjson.Object, len(active))
 	errs := make([]error, len(active))
 	slots := make(chan struct{}, min(maxParallelProbes, len(active)))
@@ -460,11 +560,11 @@ func (s *Service) ProbeFor(sc Scope, body *pyjson.Object, projectID string) (*py
 			slots <- struct{}{}
 			defer func() { <-slots }()
 			limit := intOr(server.Value("timeout_seconds"), 8)
-			cap := int64(maxTimeoutSeconds)
+			capVal := int64(maxTimeoutSeconds)
 			if override != 0 {
-				cap = override
+				capVal = override
 			}
-			results[i], errs[i] = s.probeShared(server, runner, int(max(minTimeoutSeconds, min(limit, cap))), system,
+			results[i], errs[i] = s.probeShared(server, runner, int(max(minTimeoutSeconds, min(limit, capVal))), system,
 				DataPaths(cfg, pyjson.Str(server.Value("name"))))
 		}(i, server)
 	}
@@ -474,6 +574,46 @@ func (s *Service) ProbeFor(sc Scope, body *pyjson.Object, projectID string) (*py
 			return nil, err
 		}
 	}
+	return results, nil
+}
+
+func (s *Service) refreshServersAsync(cfg *pyjson.Object, servers []*pyjson.Object, runner, system Runner) {
+	if len(servers) == 0 {
+		return
+	}
+	names := make([]string, len(servers))
+	for i, srv := range servers {
+		names[i] = pyjson.Str(srv.Value("name"))
+	}
+	sort.Strings(names)
+	key := strings.Join(names, "\x00")
+	s.bgRefreshMu.Lock()
+	if s.bgRefresh == nil {
+		s.bgRefresh = map[string]bool{}
+	}
+	if s.bgRefresh[key] {
+		s.bgRefreshMu.Unlock()
+		return
+	}
+	s.bgRefresh[key] = true
+	s.bgRefreshMu.Unlock()
+
+	go func() {
+		defer func() {
+			_ = recover()
+			s.bgRefreshMu.Lock()
+			delete(s.bgRefresh, key)
+			s.bgRefreshMu.Unlock()
+		}()
+		results, err := s.runServerProbes(cfg, servers, runner, system, 0)
+		if err == nil && len(results) > 0 {
+			nowTime := clock.Now()
+			s.upsertProbeResults(results, nowTime, clock.Format(nowTime), false)
+		}
+	}()
+}
+
+func (s *Service) buildProbePayload(sc Scope, path, probedAtStr string, override int64, targets []*pyjson.Object, skipped []any, results []*pyjson.Object) (*pyjson.Object, error) {
 	ranked, err := RankGPUs(results)
 	if err != nil {
 		return nil, err
@@ -489,30 +629,116 @@ func (s *Service) ProbeFor(sc Scope, body *pyjson.Object, projectID string) (*py
 		}
 		resultList[i] = r
 	}
-	probedNames := make([]string, len(results))
-	for i, r := range results {
-		probedNames[i] = pyjson.Str(r.Value("server"))
-	}
-	s.summaryMu.Lock()
-	s.LastProbeSummary = pyjson.NewObject("probed_at", clock.UTCNow(), "free_gpus", int64(len(ranked)), "gpus", gpus)
-	s.summaryServers = probedNames
-	s.summaryMu.Unlock()
 	var timeout any
 	if override != 0 {
 		timeout = override
 	}
 	payload := pyjson.NewObject("enabled", true, "read_only", true, "config_path", path,
-		"probed_at", clock.UTCNow(), "timeout_seconds", timeout, "servers", resultList, "skipped", skipped,
+		"probed_at", probedAtStr, "timeout_seconds", timeout, "servers", resultList, "skipped", skipped,
 		"ranked", ranked, "summary", pyjson.NewObject("configured", int64(len(targets)),
 			"probed", int64(len(results)), "ok", okCount, "failed", int64(len(results))-okCount,
 			"gpus", gpus, "free_gpus", int64(len(ranked))))
-	s.summaryMu.Lock()
-	s.lastProbe = pyjson.NewObject("probed_at", payload.Value("probed_at"), "servers", resultList)
-	s.summaryMu.Unlock()
 	if !sc.Admin {
 		memberProbe(payload)
 	}
 	return payload, nil
+}
+
+// mergePartialProbeResult preserves host-level system metrics and storage from
+// an earlier full probe when a lightweight queue allocation probe updates a server.
+func mergePartialProbeResult(prev, next *pyjson.Object) *pyjson.Object {
+	if prev == nil || next == nil || !pyjson.Truthy(next.Value("ok")) {
+		return next
+	}
+	out := next.Copy()
+	if !out.Has("storage") && prev.Has("storage") {
+		out.Set("storage", prev.Value("storage"))
+	}
+	prevSys, prevOK := prev.Value("system").(*pyjson.Object)
+	if prevOK && prevSys != nil {
+		nextSys, nextOK := out.Value("system").(*pyjson.Object)
+		if !nextOK || nextSys == nil {
+			out.Set("system", prevSys)
+		} else {
+			mergedSys := nextSys.Copy()
+			for _, field := range []string{"load1", "load5", "load15", "cores", "cpu_load_pct", "cpu_percent",
+				"memory_total_mb", "memory_used_mb", "memory_free_mb", "memory_available_mb"} {
+				if mergedSys.Value(field) == nil && prevSys.Value(field) != nil {
+					mergedSys.Set(field, prevSys.Value(field))
+				}
+			}
+			out.Set("system", mergedSys)
+		}
+	}
+	return out
+}
+
+func (s *Service) upsertProbeResults(results []*pyjson.Object, probedAt time.Time, probedAtStr string, partial bool) {
+	if len(results) == 0 {
+		return
+	}
+	s.summaryMu.Lock()
+	defer s.summaryMu.Unlock()
+	if s.serverCache == nil {
+		s.serverCache = map[string]serverProbeEntry{}
+	}
+	for _, r := range results {
+		if r == nil {
+			continue
+		}
+		name := pyjson.Str(r.Value("server"))
+		if name == "" {
+			continue
+		}
+		prev, existed := s.serverCache[name]
+		stored := r
+		if partial && existed {
+			stored = mergePartialProbeResult(prev.result, r)
+		}
+		s.serverCache[name] = serverProbeEntry{result: stored, probedAt: probedAt, probedAtStr: probedAtStr}
+		if !existed {
+			s.serverOrder = append(s.serverOrder, name)
+		}
+	}
+	s.lastProbedAtStr = probedAtStr
+	all := make([]*pyjson.Object, 0, len(s.serverOrder))
+	var gpus int64
+	for _, name := range s.serverOrder {
+		if entry, ok := s.serverCache[name]; ok && entry.result != nil {
+			all = append(all, entry.result)
+			if list, ok := entry.result.Value("gpus").([]any); ok {
+				gpus += int64(len(list))
+			}
+		}
+	}
+	ranked, _ := RankGPUs(all)
+	s.LastProbeSummary = pyjson.NewObject("probed_at", probedAtStr, "free_gpus", int64(len(ranked)), "gpus", gpus)
+}
+
+// NeedsProbeRefresh reports whether any enabled server in sc is missing from
+// the per-server cache or has a cached probe older than maxAge.  Never opens SSH.
+func (s *Service) NeedsProbeRefresh(sc Scope, maxAge time.Duration) bool {
+	st := s.inspect()
+	if st.fatal != nil || !s.enabled(st.config) || st.config == nil {
+		return false
+	}
+	all, _ := st.config.Value("servers").([]any)
+	scoped := sc.filter(all)
+	now := clock.Now()
+	s.summaryMu.Lock()
+	defer s.summaryMu.Unlock()
+	for _, item := range scoped {
+		srv, ok := item.(*pyjson.Object)
+		if !ok || !serverEnabled(srv) {
+			continue
+		}
+		name := pyjson.Str(srv.Value("name"))
+		entry, cached := s.serverCache[name]
+		if !cached || now.Sub(entry.probedAt) >= maxAge {
+			return true
+		}
+	}
+	return false
 }
 
 // LastProbe is GpuService.last_probe: nil until an explicit probe, then
@@ -521,29 +747,45 @@ func (s *Service) ProbeFor(sc Scope, body *pyjson.Object, projectID string) (*py
 func (s *Service) LastProbe() *pyjson.Object {
 	s.summaryMu.Lock()
 	defer s.summaryMu.Unlock()
-	return s.lastProbe
+	if len(s.serverCache) == 0 {
+		return nil
+	}
+	servers := make([]any, 0, len(s.serverOrder))
+	for _, name := range s.serverOrder {
+		if entry, ok := s.serverCache[name]; ok && entry.result != nil {
+			servers = append(servers, entry.result)
+		}
+	}
+	return pyjson.NewObject("probed_at", s.lastProbedAtStr, "servers", servers)
 }
 
 // LastProbeFor is LastProbe with only the servers the scope allows, without
 // addresses for non-admins.
 func (s *Service) LastProbeFor(sc Scope) *pyjson.Object {
-	last := s.LastProbe()
-	if last == nil || (sc.All && sc.Admin) {
-		return last
+	s.summaryMu.Lock()
+	defer s.summaryMu.Unlock()
+	if len(s.serverCache) == 0 {
+		return nil
 	}
-	list, _ := last.Value("servers").([]any)
 	out := []any{}
-	for _, item := range list {
-		r, ok := item.(*pyjson.Object)
-		if !ok || !sc.Allows(pyjson.Str(r.Value("server"))) {
+	var newestAt time.Time
+	var newestStr any
+	for _, name := range s.serverOrder {
+		entry, ok := s.serverCache[name]
+		if !ok || entry.result == nil || !sc.Allows(name) {
 			continue
 		}
+		var item any = entry.result
 		if !sc.Admin {
-			item = memberProbeResult(r)
+			item = memberProbeResult(entry.result)
 		}
 		out = append(out, item)
+		if newestStr == nil || entry.probedAt.After(newestAt) {
+			newestAt = entry.probedAt
+			newestStr = entry.probedAtStr
+		}
 	}
-	return pyjson.NewObject("probed_at", last.Value("probed_at"), "servers", out)
+	return pyjson.NewObject("probed_at", newestStr, "servers", out)
 }
 
 // QueueJobs is the resources graph's queue read: the "jobs" of
@@ -570,19 +812,64 @@ func (s *Service) Summary() *pyjson.Object {
 	return s.LastProbeSummary
 }
 
+// QueueListWithActive fetches active jobs (queued, starting, running; up to
+// 200) and merges/dedupes them with the most recent recentLimit jobs so
+// long-running jobs older than recent short jobs never disappear.
+func (s *Service) QueueListWithActive(project string, recentLimit int64) (*pyjson.Object, error) {
+	if recentLimit <= 0 {
+		recentLimit = 50
+	}
+	activeOut, err := s.QueueList(ListFilters{Project: project, Status: "queued,starting,running", Limit: int64(200)})
+	if err != nil {
+		return nil, err
+	}
+	recentOut, err := s.QueueList(ListFilters{Project: project, Limit: recentLimit})
+	if err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{}
+	merged := make([]any, 0)
+	addList := func(raw any) {
+		items, _ := raw.([]any)
+		for _, item := range items {
+			obj, ok := item.(*pyjson.Object)
+			if !ok {
+				continue
+			}
+			id := pyjson.Str(obj.Value("id"))
+			if id != "" {
+				if seen[id] {
+					continue
+				}
+				seen[id] = true
+			}
+			merged = append(merged, obj)
+		}
+	}
+	addList(activeOut.Value("jobs"))
+	addList(recentOut.Value("jobs"))
+	return pyjson.NewObject("jobs", merged, "count", int64(len(merged)),
+		"queue_enabled", pyjson.Truthy(recentOut.Value("queue_enabled"))), nil
+}
+
 // Dashboard is GpuService.dashboard(project=...).
 func (s *Service) Dashboard(project string) (*pyjson.Object, error) {
 	return s.DashboardFor(Unscoped(), project)
 }
 
-// DashboardFor is Dashboard over ProbeFor; the scoped reply carries
+// DashboardFor is Dashboard over SWR-cached ProbeFor; the scoped reply carries
 // "registration" at the top level.
 func (s *Service) DashboardFor(sc Scope, project string) (*pyjson.Object, error) {
-	probe, err := s.ProbeFor(sc, pyjson.NewObject(), project)
+	return s.DashboardForFresh(sc, project, false)
+}
+
+// DashboardForFresh is DashboardFor with explicit control over SWR cache bypass.
+func (s *Service) DashboardForFresh(sc Scope, project string, fresh bool) (*pyjson.Object, error) {
+	probe, err := s.probeFor(sc, pyjson.NewObject(), project, fresh)
 	if err != nil {
 		return nil, err
 	}
-	jobs, err := s.QueueList(ListFilters{Project: project, Limit: int64(200)})
+	jobs, err := s.QueueListWithActive(project, 200)
 	if err != nil {
 		return nil, err
 	}
@@ -641,6 +928,10 @@ func (s *Service) queueService() (*Queue, error) {
 		}
 		q.allowed = s.AllowedFor
 		q.OnFinished = s.OnFinished
+		q.onProbe = func(results []*pyjson.Object) {
+			nowTime := clock.Now()
+			s.upsertProbeResults(results, nowTime, clock.Format(nowTime), true)
+		}
 		if !s.Replay {
 			q.Start()
 		}
@@ -866,9 +1157,9 @@ func (s *Service) PrepareDispatchFor(sc Scope, body *pyjson.Object) (*pyjson.Obj
 // Overview is overview.gpu_summary(gpu, project=...).
 func (s *Service) Overview(project string) *pyjson.Object { return s.OverviewFor(Unscoped(), project) }
 
-// OverviewFor is Overview for one project: the registered servers are
-// counted, and the last probe summary is shown only when that probe covered
-// registered servers only.
+// OverviewFor is Overview for one project: the registered servers are counted,
+// and free_gpus / gpus / probed_at are computed directly from the per-server
+// cache for the requested scope so multi-project probes never wipe summaries.
 func (s *Service) OverviewFor(sc Scope, project string) *pyjson.Object {
 	out := pyjson.NewObject("available", false, "configured", false, "enabled", false, "queue_enabled", false,
 		"servers", int64(0), "jobs", pyjson.NewObject(), "free_gpus", nil, "gpus", nil, "probed_at", nil)
@@ -886,12 +1177,12 @@ func (s *Service) OverviewFor(sc Scope, project string) *pyjson.Object {
 	}
 	q := queueConfig(cfg)
 	out.Set("queue_enabled", q != nil && pyjson.Truthy(q.Value("enabled")))
-	if last := s.Summary(); last != nil && s.summaryAllowed(sc) {
-		out.Set("free_gpus", last.Value("free_gpus")).Set("gpus", last.Value("gpus")).Set("probed_at", last.Value("probed_at"))
+	if freeGPUs, totalGPUs, probedAt, ok := s.scopedCacheSummary(sc); ok {
+		out.Set("free_gpus", freeGPUs).Set("gpus", totalGPUs).Set("probed_at", probedAt)
 	}
 	if out.Value("queue_enabled") == true && out.Value("enabled") == true {
 		var jobs []any
-		if list, err := s.QueueList(ListFilters{Project: project, Limit: int64(200)}); err == nil {
+		if list, err := s.QueueListWithActive(project, 200); err == nil {
 			jobs, _ = list.Value("jobs").([]any)
 		}
 		counts := pyjson.NewObject()
@@ -906,13 +1197,31 @@ func (s *Service) OverviewFor(sc Scope, project string) *pyjson.Object {
 	return out
 }
 
-func (s *Service) summaryAllowed(sc Scope) bool {
+func (s *Service) scopedCacheSummary(sc Scope) (freeGPUs, totalGPUs int64, probedAtStr string, ok bool) {
 	s.summaryMu.Lock()
-	defer s.summaryMu.Unlock()
-	for _, name := range s.summaryServers {
-		if !sc.Allows(name) {
-			return false
+	var results []*pyjson.Object
+	var newestAt time.Time
+	for _, name := range s.serverOrder {
+		entry, exists := s.serverCache[name]
+		if !exists || entry.result == nil || !sc.Allows(name) {
+			continue
+		}
+		results = append(results, entry.result)
+		if !ok || entry.probedAt.After(newestAt) {
+			newestAt = entry.probedAt
+			probedAtStr = entry.probedAtStr
+			ok = true
 		}
 	}
-	return true
+	s.summaryMu.Unlock()
+	if !ok {
+		return 0, 0, "", false
+	}
+	for _, r := range results {
+		if list, listOK := r.Value("gpus").([]any); listOK {
+			totalGPUs += int64(len(list))
+		}
+	}
+	ranked, _ := RankGPUs(results)
+	return int64(len(ranked)), totalGPUs, probedAtStr, true
 }

@@ -213,6 +213,10 @@ func (m *Manager) publicLocked(s *Session, detail bool) *pyjson.Object {
 	for _, r := range objects(meta.Value("steer_queue")) {
 		steer = append(steer, steerPublic(r))
 	}
+	var remoteWorker any
+	if rw, ok := meta.Value("remote_worker").(*pyjson.Object); ok && pyjson.Truthy(rw.Value("id")) {
+		remoteWorker = rw.Copy()
+	}
 	var worktree any
 	if wt, ok := meta.Value("worktree").(*pyjson.Object); ok && pyjson.Truthy(wt.Value("path")) {
 		pub := wt.Copy()
@@ -261,6 +265,7 @@ func (m *Manager) publicLocked(s *Session, detail bool) *pyjson.Object {
 		"forked_from", or(meta.Value("forked_from"), ""), "depth", intOr(meta.Value("depth"), 0),
 		"status", status, "raw_status", rawStatus, "cwd", or(meta.Value("cwd"), "."),
 		"linux_account", or(meta.Value("linux_account"), ""), "worktree", worktree,
+		"session_type", or(meta.Value("session_type"), "standard"), "remote_worker", remoteWorker,
 		"allow_shared_worktree", pyjson.Truthy(meta.Value("allow_shared_worktree")),
 		"created_at", meta.Value("created_at"), "started_at", meta.Value("started_at"),
 		"last_activity_at", meta.Value("last_activity_at"), "ended_at", meta.Value("ended_at"),

@@ -1,9 +1,13 @@
 package com.masteryip.arkstudio;
 
 import android.content.Intent;
+import android.graphics.Color;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.view.View;
+import android.view.animation.Animation;
+import android.view.animation.LinearInterpolator;
+import android.view.animation.RotateAnimation;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
@@ -22,6 +26,7 @@ import com.masteryip.arkstudio.api.ApiException;
 import com.masteryip.arkstudio.api.ArkClient;
 import com.masteryip.arkstudio.data.AccountSession;
 import com.masteryip.arkstudio.data.ServerEntry;
+import com.masteryip.arkstudio.model.UnreadBadges;
 import com.masteryip.arkstudio.model.WebRoutes;
 import com.masteryip.arkstudio.platform.Accounts;
 import com.masteryip.arkstudio.ui.Async;
@@ -37,6 +42,7 @@ public abstract class BaseActivity extends AppCompatActivity {
     protected ArkClient api;
     protected LinearLayout root;
     protected LinearLayout topBar;
+    private View topBarDivider;
     protected TextView titleView;
     private LinearLayout titles;
     private HorizontalScrollView workspaceTabs;
@@ -44,6 +50,14 @@ public abstract class BaseActivity extends AppCompatActivity {
     private boolean workspaceFrame;
     protected MobileWorkspaceBar workspaceBar;
     private ImageView projectButton;
+    private View projectPrismDot;
+    private View projectTitleDot;
+    private ImageView refreshIconView;
+    private TextView inboxBadgeView;
+    private TextView boardBadgeView;
+    private TextView runsTabBadge;
+    private boolean refreshSpinning;
+    private final BadgeStore.Listener badgeListener = this::applyBadges;
     private UserAvatar accountButton;
     protected TextView subtitleView;
     protected LinearLayout actions;
@@ -105,7 +119,19 @@ public abstract class BaseActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
-        ensureThemeConsistent();
+        if (!ensureThemeConsistent()) return;
+        if (workspaceFrame && session != null && api != null) {
+            BadgeStore.get().addListener(badgeListener);
+            applyBadges();
+            BadgeStore.get().refresh(session, api, false);
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        BadgeStore.get().removeListener(badgeListener);
+        setTopRefreshSpinning(false);
+        super.onPause();
     }
 
     @Override
@@ -132,9 +158,88 @@ public abstract class BaseActivity extends AppCompatActivity {
     }
 
     protected void buildWorkspaceFrame(CharSequence title, MobileWorkspaceBar.Workspace current) {
+        // Strict mode isolation: secondary activities opened in Simple Mode use a clean Back bar
+        // and NEVER mount Full Mode's 6-tab bottom bar, prism menu, or MyBoard shortcuts.
+        if (!(this instanceof ShellActivity) && UiModeStore.isSimpleMode(this, session)) {
+            workspace = null;
+            workspaceFrame = false;
+            buildFrame(title, true);
+            return;
+        }
         workspace = current;
         workspaceFrame = true;
         buildFrame(title, false);
+    }
+
+    /**
+     * Clean Simple Mode frame with 4+1 bottom bar ({@link MobileWorkspaceBar#simpleBar}) and
+     * minimal top chrome (title + refresh + inbox, no MyBoard icon since boards live inside Me).
+     */
+    protected void buildSimpleWorkspaceFrame(CharSequence title, int initialTab,
+                                             IntConsumer onSelect, Runnable onQuickAdd) {
+        workspace = MobileWorkspaceBar.Workspace.HOME;
+        workspaceFrame = true;
+
+        root = Ui.column(this);
+        root.setBackgroundColor(ZhihuReviewCardView.zhihuCanvas(this));
+        topBar = Ui.row(this);
+        topBar.setBackgroundColor(ZhihuReviewCardView.zhihuSurface(this));
+        topBar.setPadding(Ui.dp(this, 16), Ui.dp(this, 4), Ui.dp(this, 6), Ui.dp(this, 4));
+        topBar.setMinimumHeight(Ui.dp(this, 48));
+
+        titles = Ui.column(this);
+        titleView = Ui.oneLine(Ui.label(this, title, 18f, ZhihuReviewCardView.zhihuTitle(this), true));
+        subtitleView = Ui.oneLine(Ui.small(this, ""));
+        subtitleView.setVisibility(View.GONE);
+        titles.addView(titleView);
+        titles.addView(subtitleView);
+        topBar.addView(titles, Ui.lp(0, Ui.WRAP, 1));
+
+        actions = Ui.row(this);
+        topBar.addView(actions);
+        root.addView(topBar, Ui.lp(Ui.MATCH, Ui.WRAP));
+        topBarDivider = Ui.divider(this);
+        root.addView(topBarDivider);
+
+        stage = new FrameLayout(this);
+        refresher = new SwipeRefreshLayout(this);
+        refresher.setColorSchemeColors(Ui.accent(this));
+        refresher.setProgressBackgroundColorSchemeColor(Ui.cardColor(this));
+        refresher.setOnRefreshListener(this::refreshNow);
+        scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        content = Ui.column(this);
+        content.setPadding(Ui.dp(this, 12), Ui.dp(this, 8), Ui.dp(this, 12), Ui.dp(this, 24));
+        scroll.addView(content, new FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP));
+        refresher.addView(scroll);
+        stage.addView(refresher, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
+        root.addView(stage, Ui.lp(Ui.MATCH, 0, 1));
+
+        LinearLayout outer = Ui.column(this);
+        outer.addView(root, Ui.lp(Ui.MATCH, 0, 1));
+        LinearLayout navigation = Ui.column(this);
+        navigation.addView(Ui.divider(this));
+        workspaceBar = MobileWorkspaceBar.simpleBar(this, initialTab, onSelect, onQuickAdd);
+        navigation.addView(workspaceBar);
+        outer.addView(navigation);
+        ViewCompat.setOnApplyWindowInsetsListener(outer, (view, insets) -> {
+            navigation.setVisibility(insets.isVisible(WindowInsetsCompat.Type.ime()) ? View.GONE : View.VISIBLE);
+            return insets;
+        });
+        setContentView(outer);
+
+        refreshIconView = addIconAction(R.drawable.ic_web_refresh, getString(R.string.refresh), v -> refreshNow());
+        Ui.BadgedIcon inboxAction = Ui.iconActionWithBadge(this, R.drawable.ic_web_inbox,
+                getString(R.string.status_inbox), true, v -> showInbox());
+        inboxBadgeView = inboxAction.badge;
+        actions.addView(inboxAction.container, Ui.lp(Ui.dp(this, 36), Ui.dp(this, 44)));
+    }
+
+    /** Hides generic top bar on Simple Mode Home tab where Zhihu search header owns the top edge. */
+    protected void setSimpleTopBarVisible(boolean visible) {
+        int vis = visible ? View.VISIBLE : View.GONE;
+        if (topBar != null) topBar.setVisibility(vis);
+        if (topBarDivider != null) topBarDivider.setVisibility(vis);
     }
 
     /** Builds the frame; {@code back} shows the up arrow. */
@@ -158,18 +263,36 @@ public abstract class BaseActivity extends AppCompatActivity {
             topBar.addView(up, Ui.lp(Ui.dp(this, 42), Ui.dp(this, 42)));
         }
         if (workspaceFrame) {
+            FrameLayout prismWrap = new FrameLayout(this);
+            prismWrap.setClipChildren(false);
             projectButton = new ImageView(this);
             projectButton.setImageResource(R.drawable.ic_ark_prism);
             int inset = Ui.dp(this, 7);
             projectButton.setPadding(inset, inset, inset, inset);
-            Ui.clickable(projectButton, v -> WorkspaceMenu.show(this));
-            topBar.addView(projectButton, Ui.lp(Ui.dp(this, 42), Ui.dp(this, 42)));
+            prismWrap.addView(projectButton, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH, Gravity.CENTER));
+            projectPrismDot = Ui.unreadDot(this, Ui.warn(this), false);
+            projectPrismDot.setVisibility(View.GONE);
+            projectPrismDot.setContentDescription(getString(R.string.badge_other_projects));
+            FrameLayout.LayoutParams dotLp = new FrameLayout.LayoutParams(
+                    Ui.dp(this, 7), Ui.dp(this, 7), Gravity.TOP | Gravity.END);
+            dotLp.setMargins(0, Ui.dp(this, 8), Ui.dp(this, 6), 0);
+            prismWrap.addView(projectPrismDot, dotLp);
+            Ui.clickable(prismWrap, v -> WorkspaceMenu.show(this));
+            topBar.addView(prismWrap, Ui.lp(Ui.dp(this, 42), Ui.dp(this, 42)));
         }
         titles = Ui.column(this);
+        LinearLayout titleLine = Ui.row(this);
         titleView = Ui.oneLine(Ui.label(this, title, 16, Ui.text(this), true));
+        titleLine.addView(titleView, Ui.lp(Ui.WRAP, Ui.WRAP));
+        if (workspaceFrame) {
+            projectTitleDot = Ui.unreadDot(this, Ui.warn(this), false);
+            projectTitleDot.setVisibility(View.GONE);
+            projectTitleDot.setContentDescription(getString(R.string.badge_other_projects));
+            titleLine.addView(projectTitleDot, Ui.margins(this, Ui.dp(this, 7), Ui.dp(this, 7), 6, 0, 0, 0));
+        }
         subtitleView = Ui.oneLine(Ui.small(this, ""));
         subtitleView.setVisibility(View.GONE);
-        titles.addView(titleView);
+        titles.addView(titleLine);
         titles.addView(subtitleView);
         topBar.addView(titles, Ui.lp(0, Ui.WRAP, 1));
         if (workspaceFrame) Ui.clickable(titles, v -> openProjectSwitcher());
@@ -184,7 +307,8 @@ public abstract class BaseActivity extends AppCompatActivity {
         actions = Ui.row(this);
         topBar.addView(actions);
         root.addView(topBar, Ui.lp(Ui.MATCH, Ui.WRAP));
-        root.addView(Ui.divider(this));
+        topBarDivider = Ui.divider(this);
+        root.addView(topBarDivider);
 
         stage = new FrameLayout(this);
         refresher = new SwipeRefreshLayout(this);
@@ -215,9 +339,15 @@ public abstract class BaseActivity extends AppCompatActivity {
             return insets;
         });
         setContentView(outer);
-        addIconAction(R.drawable.ic_web_refresh, getString(R.string.refresh), v -> refreshNow());
-        addIconAction(R.drawable.ic_web_inbox, getString(R.string.status_inbox), v -> showInbox());
-        addIconAction(R.drawable.ic_web_overview, getString(R.string.shell_my_board), v -> WorkspaceMenu.open(this, "#/myboard"));
+        refreshIconView = addIconAction(R.drawable.ic_web_refresh, getString(R.string.refresh), v -> refreshNow());
+        Ui.BadgedIcon inboxAction = Ui.iconActionWithBadge(this, R.drawable.ic_web_inbox,
+                getString(R.string.status_inbox), true, v -> showInbox());
+        inboxBadgeView = inboxAction.badge;
+        actions.addView(inboxAction.container, Ui.lp(Ui.dp(this, 32), Ui.dp(this, 44)));
+        Ui.BadgedIcon boardAction = Ui.iconActionWithBadge(this, R.drawable.ic_web_overview,
+                getString(R.string.shell_my_board), true, v -> WorkspaceMenu.open(this, "#/myboard"));
+        boardBadgeView = boardAction.badge;
+        actions.addView(boardAction.container, Ui.lp(Ui.dp(this, 32), Ui.dp(this, 44)));
         accountButton = new UserAvatar(this, MainActivity.displayUser(session), 24);
         FrameLayout accountAction = new FrameLayout(this);
         accountAction.setContentDescription(getString(R.string.account));
@@ -306,16 +436,23 @@ public abstract class BaseActivity extends AppCompatActivity {
 
     void openProjectDestination(String id, String projectName, Intent destination) {
         if (session.projectId.equals(id)) { startActivity(destination); return; }
+        boolean simple = UiModeStore.isSimpleMode(this, session);
         new ArkDialogs.Compat(this).setTitle(R.string.switch_project).setMessage(projectName)
                 .setPositiveButton(android.R.string.ok,(d,w) -> call(() -> api.post("/api/mobile/session/project",
                         new org.json.JSONObject().put("project_id",id).put("permission",session.permission)), data -> {
                     session = session.withProject(id,data.optString("project",projectName),
                             data.optString("permission",session.permission),data.optString("access"));
+                    api = Accounts.client(session);
                     Accounts.update(this,session);
-                    Intent home = ShellActivity.intent(this, ShellActivity.TAB_HOME)
-                            .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
-                    startActivities(new Intent[]{home,destination});
-                    finish();
+                    BadgeStore.get().invalidate();
+                    if (simple) {
+                        startActivity(destination);
+                    } else {
+                        Intent home = ShellActivity.intent(this, ShellActivity.TAB_HOME)
+                                .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+                        startActivities(new Intent[]{home,destination});
+                        finish();
+                    }
                 })).setNegativeButton(R.string.cancel,null).show();
     }
 
@@ -324,29 +461,109 @@ public abstract class BaseActivity extends AppCompatActivity {
     }
 
     protected void setWorkspaceTabs(int[] labels, int selected, IntConsumer onSelect) {
+        if (workspaceTabs == null || titles == null) return;
         workspaceTabs.removeAllViews();
+        runsTabBadge = null;
 
         titles.setVisibility(labels == null ? View.VISIBLE : View.GONE);
         workspaceTabs.setVisibility(labels == null ? View.GONE : View.VISIBLE);
-        if (labels == null) return;
+        if (labels == null) {
+            applyBadges();
+            return;
+        }
         LinearLayout row = Ui.row(this);
         workspaceTabs.addView(row);
         for (int i = 0; i < labels.length; i++) {
             final int index = i;
             boolean active = selected == i;
-            TextView chip = Ui.oneLine(Ui.label(this, getString(labels[i]), 13f,
-                    active ? Ui.color(this, R.color.ark_link) : Ui.muted(this), true));
+            LinearLayout chip = Ui.row(this);
             chip.setGravity(Gravity.CENTER);
             chip.setPadding(Ui.dp(this, 8), 0, Ui.dp(this, 8), 0);
             chip.setBackground(Ui.rounded(active ? Ui.color(this, R.color.ark_accent_soft)
                     : android.graphics.Color.TRANSPARENT, 0, this, 18));
             chip.setSelected(active);
+            TextView labelView = Ui.oneLine(Ui.label(this, getString(labels[i]), 13f,
+                    active ? Ui.color(this, R.color.ark_link) : Ui.muted(this), true));
+            labelView.setGravity(Gravity.CENTER);
+            chip.addView(labelView, Ui.lp(Ui.WRAP, Ui.WRAP));
+            if (labels[i] == R.string.nav_runs) {
+                runsTabBadge = Ui.badgePill(this);
+                chip.addView(runsTabBadge, Ui.margins(this, Ui.WRAP, Ui.dp(this, 15), 4, 0, 0, 0));
+            }
             Ui.clickable(chip, v -> onSelect.accept(index));
             row.addView(chip, Ui.lp(Ui.WRAP, Ui.dp(this, 36)));
             if (active) chip.post(() -> {
                 int middle = (chip.getLeft() + chip.getRight()) / 2;
                 workspaceTabs.scrollTo(Math.max(0, middle - workspaceTabs.getWidth() / 2), 0);
             });
+        }
+        applyBadges();
+    }
+
+    /** Applies the latest {@link BadgeStore} state across bottom nav, top bar, header dot and Runs chip. */
+    protected void applyBadges() {
+        if (!workspaceFrame || isFinishing() || isDestroyed()) return;
+        BadgeStore store = BadgeStore.get();
+        UnreadBadges.NeedsBadge needs = store.needs();
+        UnreadBadges.SessionBadge sessions = store.sessions();
+        UnreadBadges.InboxBadge inbox = store.inbox();
+        UnreadBadges.BoardBadge board = store.board();
+        int otherNew = store.otherProjectsNew();
+
+        if (workspaceBar != null) workspaceBar.updateBadges(needs, sessions);
+
+        if (inboxBadgeView != null) {
+            if (inbox.state == UnreadBadges.InboxBadge.State.NEW) {
+                Ui.styleBadgePill(inboxBadgeView, inbox.label, Ui.accent(this), Color.WHITE);
+            } else if (inbox.state == UnreadBadges.InboxBadge.State.SEEN) {
+                Ui.styleBadgePill(inboxBadgeView, inbox.label, Ui.muted(this), Color.WHITE);
+            } else {
+                Ui.styleBadgePill(inboxBadgeView, "", 0, Color.WHITE);
+            }
+        }
+        if (boardBadgeView != null) {
+            if (board.totalNew > 0) {
+                Ui.styleBadgePill(boardBadgeView, board.label, Ui.warn(this), Color.WHITE);
+            } else {
+                Ui.styleBadgePill(boardBadgeView, "", 0, Color.WHITE);
+            }
+        }
+        boolean showOther = otherNew > 0;
+        boolean titlesShown = titles != null && titles.getVisibility() == View.VISIBLE;
+        if (projectTitleDot != null) {
+            projectTitleDot.setVisibility(showOther && titlesShown ? View.VISIBLE : View.GONE);
+        }
+        if (projectPrismDot != null) {
+            projectPrismDot.setVisibility(showOther && !titlesShown ? View.VISIBLE : View.GONE);
+        }
+        if (runsTabBadge != null) {
+            if (sessions.state == UnreadBadges.SessionBadge.State.ERROR) {
+                Ui.styleBadgePill(runsTabBadge, sessions.label, Ui.danger(this), Color.WHITE);
+            } else if (sessions.state == UnreadBadges.SessionBadge.State.NEW) {
+                Ui.styleBadgePill(runsTabBadge, sessions.label, Ui.warn(this), Color.WHITE);
+            } else {
+                Ui.styleBadgePill(runsTabBadge, "", 0, Color.WHITE);
+            }
+        }
+    }
+
+    /** Animates the top-bar refresh icon while a load/refresh is active (T-0257 Phase 2). */
+    protected void setTopRefreshSpinning(boolean spinning) {
+        if (refreshIconView == null || refreshSpinning == spinning) return;
+        refreshSpinning = spinning;
+        if (spinning) {
+            RotateAnimation anim = new RotateAnimation(
+                    0f, 360f,
+                    Animation.RELATIVE_TO_SELF, 0.5f,
+                    Animation.RELATIVE_TO_SELF, 0.5f);
+            anim.setDuration(850L);
+            anim.setRepeatCount(Animation.INFINITE);
+            anim.setInterpolator(new LinearInterpolator());
+            refreshIconView.startAnimation(anim);
+            refreshIconView.setColorFilter(Ui.accent(this));
+        } else {
+            refreshIconView.clearAnimation();
+            refreshIconView.setColorFilter(!workspaceFrame ? Ui.text(this) : Ui.muted(this));
         }
     }
 
@@ -390,6 +607,10 @@ public abstract class BaseActivity extends AppCompatActivity {
 
     void refreshNow() {
         ArkClient.clearReadCache();
+        setTopRefreshSpinning(true);
+        if (workspaceFrame && session != null && api != null) {
+            BadgeStore.get().refresh(session, api, true);
+        }
         reload();
     }
 
@@ -413,6 +634,7 @@ public abstract class BaseActivity extends AppCompatActivity {
     }
 
     protected void doneRefreshing() {
+        setTopRefreshSpinning(false);
         if (refresher != null) refresher.setRefreshing(false);
     }
 

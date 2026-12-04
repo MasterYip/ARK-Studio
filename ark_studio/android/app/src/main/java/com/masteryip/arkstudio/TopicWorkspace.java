@@ -198,11 +198,16 @@ final class TopicWorkspace {
                         if (selecting) toggle.run();
                         else open.accept(row.key);
                     });
-            labels.setOnLongClickListener(
-                    v -> {
-                        toggle.run();
-                        return true;
-                    });
+            boolean isPicked = picked.contains(row.key);
+            String lineName = row.data != null && !text(row.data, "name").isEmpty()
+                    ? text(row.data, "name") : row.key;
+            List<ActionSheet.Item> lineExtra = Collections.singletonList(ActionSheet.Item.of(
+                    "select_line",
+                    a.getString(isPicked ? R.string.cm_unselect_line : R.string.cm_select_line),
+                    R.drawable.ic_pulse_check, 0, toggle));
+            LineMenu.attach(
+                    a, labels, lineName, row.key, true, a.session.isReadOnly(),
+                    () -> open.accept(row.key), null, lineExtra);
             entry.addView(labels, Ui.lp(0, Ui.WRAP, 1));
             JSONObject linked = row.data == null ? null : row.data.optJSONObject("topic");
             if (linked != null && !selecting) {
@@ -342,6 +347,9 @@ final class TopicWorkspace {
                                             if (scope == 2) a.unit(entry.data);
                                             else a.openRef(entry.key);
                                         });
+                                if (entry.data != null) {
+                                    NodeMenu.attach(a, label, entry.data);
+                                }
                                 list.addView(row);
                             }
                         }

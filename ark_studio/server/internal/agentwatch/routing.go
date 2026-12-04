@@ -6,11 +6,13 @@ package agentwatch
 // watcher scripts) wake only for items meant for the agent.
 //
 //   - A person's answer on a unit (comment, Accept, Send back, decision,
-//     status, importance, delete, move) goes to the agents that wrote the
-//     unit: the one that last handed it to review, the one that created it
-//     and the one that last wrote it.  Writers are told apart by the ARK
-//     session, else the agent's own session id (X-ARK-Agent-Session), else
-//     the token and device (store.Writer).
+//     status, importance, delete, move) goes to the single active agent that
+//     currently owns the unit, in strict handoff precedence: the one that last
+//     handed it to review, else the one that last edited it, else the one that
+//     created it.  When another session takes over and submits a new round,
+//     previous creators/editors are no longer woken unless the latest owner
+//     ended.  Writers are told apart by the ARK session, else the agent's own
+//     session id (X-ARK-Agent-Session), else the token and device (store.Writer).
 //   - A reply goes to the writer of the comment it answers.
 //   - When no such writer is known, or every ARK session among them ended,
 //     the update goes to the project as before (audience "project"): it is
@@ -82,20 +84,20 @@ func (v Viewer) owners(r store.UpdateRow) []owner {
 			return []owner{{w, "comment"}}
 		}
 	}
-	var out []owner
-	for _, o := range []owner{{uw.Review, "submitted"}, {uw.Created, "created"}, {uw.Edited, "last edited"}} {
+	// Strict single-owner precedence ("谁最后一轮提交反给谁"):
+	// 1. Latest review submitter (`uw.Review`)
+	// 2. Latest editor (`uw.Edited`) — preserving "created" reason when still the creator
+	// 3. Creator (`uw.Created`) — fallback only when submitter/editor is no longer alive
+	for _, o := range []owner{{uw.Review, "submitted"}, {uw.Edited, "last edited"}, {uw.Created, "created"}} {
 		if !v.alive(o.w) {
 			continue
 		}
-		dup := false
-		for _, have := range out {
-			dup = dup || have.w == o.w
+		if o.why == "last edited" && o.w == uw.Created {
+			o.why = "created"
 		}
-		if !dup {
-			out = append(out, o)
-		}
+		return []owner{o}
 	}
-	return out
+	return nil
 }
 
 // owns reports whether the viewer is one of the writers an update on r goes to.

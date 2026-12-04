@@ -236,7 +236,10 @@ final class ResearchReviews {
             if (!text(item, "who_label").isEmpty())
                 row.addView(Ui.small(a, text(item, "who_label")));
             if (!text(item, "body").isEmpty()) row.addView(Ui.body(a, text(item, "body")));
-            if (!text(item, "uid").isEmpty()) Ui.clickable(row, v -> a.unit(item));
+            if (!text(item, "uid").isEmpty()) {
+                Ui.clickable(row, v -> a.unit(item));
+                NodeMenu.attach(a, row, item);
+            }
             a.content.addView(row);
         }
         a.paging(list.size(), false);

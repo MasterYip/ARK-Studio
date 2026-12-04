@@ -102,6 +102,7 @@ const PATHS = {
   qr: ["M4 4h6v6H4z", "M14 4h6v6h-6z", "M4 14h6v6H4z", "M14 14h2v2h-2z", "M18 18h2v2h-2z", "M14 18h2v2h-2z", "M18 14h2v2h-2z"],
   smartphone: ["M7 3h10v18H7z", "M11 18h2"],
   arrowUpRight: ["M7 17 17 7", "M7 7h10v10"],
+  bell: ["M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9", "M10.3 21a1.94 1.94 0 0 0 3.4 0"],
 };
 
 export function icon(name, cls = "") {

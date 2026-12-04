@@ -55,22 +55,29 @@ func TestRoutingMatchesTheWriter(t *testing.T) {
 	}
 }
 
-// Review hand-off beats creation in the reason; a reply goes to the
-// comment's writer; an ended ARK session or an unknown writer falls back
-// to the project.
+// Review hand-off routes exclusively to the latest submitter (never waking the
+// original creator while the submitter is alive); a reply goes to the comment's
+// writer; when the submitter ends, routing falls back to the creator, and when
+// all writers end, falls back to the project.
 func TestRoutingReasonsAndFallback(t *testing.T) {
 	a, b := store.Writer{Session: "s_aaaaaaaa"}, store.Writer{Session: "s_bbbbbbbb"}
 	w := &store.UnitWriters{Created: b, Review: a, Edited: a, Comments: map[int64]store.Writer{42: b}}
 	it := routed(t, Viewer{User: "alice", Self: a}, commentRow(w, 0))
-	if it.Value("reason") != "you submitted T-0007" {
-		t.Fatalf("reason: %v", it.Value("reason"))
+	if it.Value("for_you") != true || it.Value("reason") != "you submitted T-0007" {
+		t.Fatalf("submitter routing: for_you=%v reason=%v", it.Value("for_you"), it.Value("reason"))
 	}
 	targets, _ := it.Value("target_sessions").([]any)
-	if len(targets) != 2 {
-		t.Fatalf("targets: %v", targets)
+	if len(targets) != 1 || targets[0] != a.Session {
+		t.Fatalf("targets should contain only latest submitter %s: %v", a.Session, targets)
 	}
-	if it = routed(t, Viewer{User: "alice", Self: b}, commentRow(w, 0)); it.Value("reason") != "you created T-0007" {
-		t.Fatalf("creator reason: %v", it.Value("reason"))
+	// Original creator b must NOT receive for_you while latest submitter a is alive.
+	if it = routed(t, Viewer{User: "alice", Self: b}, commentRow(w, 0)); it.Value("for_you") != false || it.Value("reason") != "for the agent that submitted T-0007" {
+		t.Fatalf("creator should not be woken after handoff: for_you=%v reason=%v", it.Value("for_you"), it.Value("reason"))
+	}
+	// If latest submitter a ends while creator b is still alive, fall back to creator b.
+	onlyBAlive := func(sid string) bool { return sid == b.Session }
+	if it = routed(t, Viewer{User: "alice", Self: b, SessionAlive: onlyBAlive}, commentRow(w, 0)); it.Value("for_you") != true || it.Value("reason") != "you created T-0007" {
+		t.Fatalf("fallback to live creator when submitter ended: for_you=%v reason=%v", it.Value("for_you"), it.Value("reason"))
 	}
 
 	reply := commentRow(w, 42)

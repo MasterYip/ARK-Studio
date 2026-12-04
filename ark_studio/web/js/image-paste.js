@@ -129,13 +129,18 @@ export function attachImagePaste(area, { unit = "", project = "" } = {}) {
  * `renderText` (default: as is), images become thumbnails that open the
  * full image.
  */
-export function textWithImages(text, renderText = (s) => [s]) {
+export function textWithImages(text, renderText = (s) => [s], opts = {}) {
+  if (renderText && typeof renderText === "object") { opts = renderText; renderText = (s) => [s]; }
+  const project = opts?.project || "";
   const out = [];
   for (const part of splitImages(text)) {
     if (part.image) {
-      const src = authenticatedUrl(part.image.href);
-      out.push(h("a", { class: "msg-image", href: src, target: "_blank", rel: "noopener", title: part.image.alt },
-        h("img", { class: "rich-img", src, alt: part.image.alt, loading: "lazy", decoding: "async" })));
+      const src = authenticatedUrl(part.image.href, project ? { project } : undefined);
+      out.push(h("a", {
+        class: "msg-image", href: src, target: "_blank", rel: "noopener", title: part.image.alt,
+        dataset: project ? { project } : undefined,
+      },
+      h("img", { class: "rich-img", src, alt: part.image.alt, loading: "lazy", decoding: "async" })));
     } else out.push(...renderText(part.text));
   }
   return out;

@@ -55,17 +55,29 @@ echo __ARK_GPU__
 const SystemCommand = `echo __ARK_LOAD__; cut -d' ' -f1-3 /proc/loadavg
 echo __ARK_NPROC__; nproc
 echo __ARK_MEM__; free -m | awk 'NR==2 {print $2, $3, $4, $7}'
-echo __ARK_CPU__; top -bn2 -d 0.5 2>/dev/null | grep 'Cpu(s)' | tail -1
+echo __ARK_CPU__
+if [ -r /proc/stat ]; then
+  c1=$(head -1 /proc/stat); sleep 0.1; c2=$(head -1 /proc/stat)
+  awk -v a="$c1" -v b="$c2" 'BEGIN{na=split(a,x);nb=split(b,y);t1=t2=0;for(i=2;i<=na&&i<=9;i++)t1+=x[i];for(i=2;i<=nb&&i<=9;i++)t2+=y[i];dt=t2-t1;if(dt>0)printf "%.1f id\n",((y[5]+y[6])-(x[5]+x[6]))*100.0/dt}'
+else
+  top -bn2 -d 0.1 2>/dev/null | grep 'Cpu(s)' | tail -1
+fi
 echo __ARK_BUS__; nvidia-smi --query-gpu=index,pci.bus_id --format=csv,noheader,nounits 2>/dev/null || true
-echo __ARK_PROC__; nvidia-smi --query-compute-apps=pid,gpu_bus_id,used_gpu_memory --format=csv,noheader,nounits 2>/dev/null || true
-echo __ARK_PMON__; timeout 5 nvidia-smi pmon -c 1 -s u 2>/dev/null || true
+echo __ARK_PROC__
+apps=$(nvidia-smi --query-compute-apps=pid,gpu_bus_id,used_gpu_memory --format=csv,noheader,nounits 2>/dev/null) || apps=''
+apps_trim=${apps//[$' \t\r\n']/}
+[ -n "$apps_trim" ] && printf '%s\n' "$apps"
+echo __ARK_PMON__
+[ -n "$apps_trim" ] && (timeout 2 nvidia-smi pmon -c 1 -s u 2>/dev/null || true)
 echo __ARK_ENV__
-for pid in $(nvidia-smi --query-compute-apps=pid --format=csv,noheader 2>/dev/null | tr -d ' '); do
-  if [ -r /proc/$pid/environ ]; then
-    jid=$(tr '\0' '\n' < /proc/$pid/environ 2>/dev/null | sed -n 's/^ARK_GPU_JOB_ID=//p' | head -1)
-    [ -n "$jid" ] && echo "$pid $jid"
-  fi
-done
+if [ -n "$apps_trim" ]; then
+  for pid in $(printf '%s\n' "$apps" | cut -d, -f1 | tr -d ' ' | sort -u); do
+    if [ -r "/proc/$pid/environ" ]; then
+      jid=$(tr '\0' '\n' < "/proc/$pid/environ" 2>/dev/null | sed -n 's/^ARK_GPU_JOB_ID=//p' | head -1)
+      [ -n "$jid" ] && echo "$pid $jid"
+    fi
+  done
+fi
 ` + StorageCommand + `
 true`
 
@@ -168,11 +180,17 @@ func orEmpty(v any) any {
 	return v
 }
 
+const (
+	maxConnectTimeoutSeconds = 5
+	sshWaitDelay             = 100 * time.Millisecond
+)
+
 func baseArgv(server *pyjson.Object, binary string, timeout int) []string {
 	port, target := sshTarget(server)
+	connectTimeout := min(max(1, timeout), maxConnectTimeoutSeconds)
 	argv := []string{binary,
 		"-o", "BatchMode=yes",
-		"-o", "ConnectTimeout=" + strconv.Itoa(max(1, timeout)),
+		"-o", "ConnectTimeout=" + strconv.Itoa(connectTimeout),
 		"-o", "StrictHostKeyChecking=accept-new",
 		"-o", "ServerAliveInterval=5",
 		"-o", "ServerAliveCountMax=2"}
@@ -218,9 +236,11 @@ func BuildSSHArgv(server *pyjson.Object, binary string, timeout int) []string {
 	return append(baseArgv(server, binary, timeout), ProbeCommand...)
 }
 
-// BuildCommandArgv is ssh.build_command_argv.
+// BuildCommandArgv is ssh.build_command_argv (non-login bash -c with a safe
+// PATH fallback so slow remote .bashrc/conda init scripts never stall probes).
 func BuildCommandArgv(server *pyjson.Object, binary string, timeout int, command string) []string {
-	return append(baseArgv(server, binary, timeout), "bash", "-lc", ShlexQuote(command))
+	wrapped := `PATH="/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"; ` + command
+	return append(baseArgv(server, binary, timeout), "bash", "-c", ShlexQuote(wrapped))
 }
 
 // ProbeCommandText is ssh.probe_command_text().
@@ -279,6 +299,13 @@ func timeoutOf(server *pyjson.Object, timeout int) int {
 
 // run is the shared body of ssh.run_remote / run_remote_command.
 func run(server *pyjson.Object, argvOf func(binary string, limit int) []string, timeout int, binary string) CommandResult {
+	return runContext(context.Background(), server, argvOf, timeout, binary)
+}
+
+func runContext(parent context.Context, server *pyjson.Object, argvOf func(binary string, limit int) []string, timeout int, binary string) CommandResult {
+	if parent == nil {
+		parent = context.Background()
+	}
 	limit := timeoutOf(server, timeout)
 	if binary == "" {
 		binary = SSHBinary()
@@ -287,16 +314,22 @@ func run(server *pyjson.Object, argvOf func(binary string, limit int) []string, 
 	if binary == "" {
 		return CommandResult{ReturnCode: -1, ErrorKind: "missing_ssh", Message: MissingSSHHint}
 	}
+	if err := parent.Err(); err != nil {
+		return CommandResult{ReturnCode: -1, ErrorKind: "canceled", Message: "remote command canceled", DurationMS: 0}
+	}
 	argv := argvOf(binary, limit)
 	elapsed := func() int64 { return time.Since(started).Milliseconds() }
-	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(limit+5)*time.Second)
+	ctx, cancel := context.WithTimeout(parent, time.Duration(limit+5)*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	procx.SetArgvCmdline(cmd, argv)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	cmd.WaitDelay = 2 * time.Second
+	cmd.WaitDelay = sshWaitDelay
 	err := cmd.Run()
+	if parent.Err() != nil {
+		return CommandResult{ReturnCode: -1, ErrorKind: "canceled", Message: "remote command canceled", DurationMS: elapsed()}
+	}
 	if ctx.Err() == context.DeadlineExceeded {
 		name := pyjson.Str(server.Value("name"))
 		if !pyjson.Truthy(server.Value("name")) {
@@ -348,6 +381,9 @@ func isNotFound(err error) bool {
 // Runner runs one remote command for a server (probe, system or queue).
 type Runner func(server *pyjson.Object, timeout int) CommandResult
 
+// ContextRunner runs one remote command with cancellation support.
+type ContextRunner func(ctx context.Context, server *pyjson.Object, timeout int) CommandResult
+
 // RunRemote is ssh.run_remote (the read-only GPU probe).
 func RunRemote(server *pyjson.Object, timeout int) CommandResult {
 	return run(server, func(binary string, limit int) []string { return BuildSSHArgv(server, binary, limit) },
@@ -356,14 +392,24 @@ func RunRemote(server *pyjson.Object, timeout int) CommandResult {
 
 // RunRemoteCommand is ssh.run_remote_command.
 func RunRemoteCommand(server *pyjson.Object, command string, timeout int) CommandResult {
-	return run(server, func(binary string, limit int) []string {
+	return RunRemoteCommandContext(context.Background(), server, command, timeout)
+}
+
+// RunRemoteCommandContext is RunRemoteCommand with context cancellation.
+func RunRemoteCommandContext(ctx context.Context, server *pyjson.Object, command string, timeout int) CommandResult {
+	return runContext(ctx, server, func(binary string, limit int) []string {
 		return BuildCommandArgv(server, binary, limit, command)
 	}, timeout, "")
 }
 
 // RunRemoteSystem is ssh.run_remote_system.
 func RunRemoteSystem(server *pyjson.Object, timeout int) CommandResult {
-	return RunRemoteCommand(server, SystemCommand, timeout)
+	return RunRemoteSystemContext(context.Background(), server, timeout)
+}
+
+// RunRemoteSystemContext is RunRemoteSystem with context cancellation.
+func RunRemoteSystemContext(ctx context.Context, server *pyjson.Object, timeout int) CommandResult {
+	return RunRemoteCommandContext(ctx, server, SystemCommand, timeout)
 }
 
 // RunRemoteAllocation is ssh.run_remote_allocation.

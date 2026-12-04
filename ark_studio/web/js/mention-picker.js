@@ -54,7 +54,9 @@ function paint() {
 async function update(box) {
   const q = mentionQuery(box.value, box.selectionStart);
   if (!q) { if (state?.box === box) close(); return; }
-  const data = await loadAssignees(tabProjectId()).catch(() => null);
+  const host = box.closest?.("[data-project], [data-hc-project]");
+  const projectId = host?.dataset?.project || host?.dataset?.hcProject || tabProjectId();
+  const data = await loadAssignees(projectId).catch(() => null);
   if (document.activeElement !== box) return;
   const again = mentionQuery(box.value, box.selectionStart);
   if (!again) return;

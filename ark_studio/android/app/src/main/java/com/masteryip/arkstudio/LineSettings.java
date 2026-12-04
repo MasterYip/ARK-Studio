@@ -71,6 +71,8 @@ final class LineSettings {
             if (line.optInt("pending")>0) stats += " · "+a.getString(R.string.ls_pending,line.optInt("pending"));
             card.addView(Ui.small(a,stats));
             Ui.clickable(card,v -> a.startActivity(ResearchActivity.topic(a,tag)));
+            LineMenu.attach(a, card, name, tag, true, !write,
+                    () -> a.startActivity(ResearchActivity.topic(a, tag)), null, null);
             if (write) {
                 Button rename = Ui.button(a,a.getString(R.string.rs_rename),false,false);
                 rename.setOnClickListener(v -> ResearchLineMove.edit(a,tag));

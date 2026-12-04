@@ -6,6 +6,48 @@ Notable changes to ARK Studio are recorded here. The format follows
 
 ## [Unreleased]
 
+## [2.1.16] - 2026-12-04
+
+### Added
+
+- **Simple Mode & Full Mode (Desktop Web & Android APK)**: choose between
+  **Simple Mode** (focused Home, Research Map, Research Lines, Sessions, and
+  cross-project My Board with Zhihu-style Reading Feed, Hot List, Xiaohongshu
+  multi-column Waterfall, and one-click Research Lines / Needs You switcher) and
+  **Full Mode** in Settings. Reading cards support full-resolution media strips,
+  inline **Read full / Collapse**, and inline expandable comments.
+- **Unified My Board & Monitor Deck**: 3-mode view switcher with unified
+  Needs-You layout, cross-project multi-select filters, 1h–30d Token Curve time
+  windows with pixel-crisp grid/ticks, right-click menus, and narrow-column
+  responsive cards.
+- **One-command remote server & worker deploy**: interactive **Deploy Command**
+  modal in Settings generating copy-paste `install.sh` commands for `ark-server`
+  and `ark-worker` (systemd or container `nohup` fallback), with self-hosted
+  `/install.sh` and gzip + 8 MiB Range-chunked `/downloads/ark-server` mirrors
+  plus GitHub Releases toggle.
+- **Multi-image & general file session attachments**: attach multiple pasted,
+  dragged, or picked images and non-executable files (up to 12 files, 20 MiB
+  each) in a single agent turn without same-second filename collisions.
+- **Node Details & Graph UX**: borderless top image/video preview carousel above
+  Markdown body, long Markdown & comment thread folding with automatic expand on
+  anchor jumps, streamlined `⋯` / right-click inspector menu, `Alt+Enter` from
+  focused Details sidebar, and a one-click **Re-layout** button on all 2D/3D
+  force-directed graphs.
+- **Opt-in Debug Usage Telemetry**: optional local trajectory recording with REC
+  indicator and analytics panel in Settings.
+
+### Fixed
+
+- **Review send-back routing & shared composer state**: send-backs now route
+  strictly to the single active owner (`Review` → `Edited` → `Created`), and
+  Session Sidebar / Runs share one reactive composer store.
+- **Service Worker & offline shell self-healing**: `/sw.js` cleanly completes
+  `skipWaiting` across rollouts, unregisters stale workers on `/login`, and
+  avoids caching redirected auth HTML.
+- **WebKit / Safari compatibility & multi-dir remote workers**: eliminated
+  regex lookbehind for older Safari/WebKit engines, improved Antigravity
+  subagent/task counting, and stabilized multi-directory worker bridging.
+
 ## [2.1.15] - 2026-12-03
 
 ### Added

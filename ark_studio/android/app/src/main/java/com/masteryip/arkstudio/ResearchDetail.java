@@ -73,6 +73,12 @@ final class ResearchDetail {
                             Labels.of(a, status),
                             Ui.statusColor(a, status),
                             Ui.statusSoft(a, status)));
+        if (!line) {
+            NodeMenu.attach(a, titleBar, topic);
+            NodeMenu.attach(a, name, topic);
+        } else if (!multi) {
+            LineMenu.attach(a, titleBar, title, ref, false, a.session.isReadOnly(), null, null, null);
+        }
         a.content.addView(titleBar, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 7, 0, 3));
         if (line) {
             JSONArray members = a.detail.optJSONArray("members");
@@ -355,7 +361,22 @@ final class ResearchDetail {
                         if (!closed.remove(uid)) closed.add(uid);
                         save.run();
                     });
-            NodeMenu.attach(a, memberTitle, m);
+            List<ActionSheet.Item> memberExtra = null;
+            boolean canRemoveMember = !a.session.isReadOnly() && !multi;
+            if (canRemoveMember) {
+                String associatedTag = lineTag(ref, a.branches);
+                canRemoveMember = associatedTag.isEmpty() || hasTag(m, associatedTag);
+            }
+            if (canRemoveMember) {
+                memberExtra = Collections.singletonList(ActionSheet.Item.danger(
+                        "remove_from_topic",
+                        a.getString(R.string.rs_remove),
+                        R.drawable.ic_web_trash,
+                        0,
+                        () -> confirmRemoveMember(a, ref, title, uid, text(m, "title"))));
+            }
+            NodeMenu.attach(a, memberTitle, m, memberExtra);
+            NodeMenu.attach(a, section, m, memberExtra);
             head.addView(memberTitle, Ui.lp(0, Ui.WRAP, 1));
             section.addView(head);
             if (a.showMemberInfo && !closed.contains(uid))
@@ -402,31 +423,7 @@ final class ResearchDetail {
                                         .add(R.string.rs_remove)
                                         .setOnMenuItemClickListener(
                                                 item -> {
-                                                    new ArkDialogs.Platform(a)
-                                                            .setTitle(R.string.rs_remove)
-                                                            .setMessage(
-                                                                    a.getString(
-                                                                            R.string
-                                                                                    .rs_confirm_remove,
-                                                                            text(m, "title"),
-                                                                            title))
-                                                            .setNegativeButton(
-                                                                    android.R.string.cancel, null)
-                                                            .setPositiveButton(
-                                                                    android.R.string.ok,
-                                                                    (d, w) ->
-                                                                            a.call(
-                                                                                    () ->
-                                                                                            changeMember(
-                                                                                                    a.api,
-                                                                                                    ref,
-                                                                                                    a.branches,
-                                                                                                    uid,
-                                                                                                    false),
-                                                                                    result ->
-                                                                                            a
-                                                                                                    .reload()))
-                                                            .show();
+                                                    confirmRemoveMember(a, ref, title, uid, text(m, "title"));
                                                     return true;
                                                 });
                                 popup.show();
@@ -438,6 +435,21 @@ final class ResearchDetail {
             article.addView(Ui.divider(a));
         }
         a.paging(shown.size(), false);
+    }
+
+    private static void confirmRemoveMember(
+            ResearchActivity a, String ref, String topicTitle, String uid, String memberTitle) {
+        new ArkDialogs.Platform(a)
+                .setTitle(R.string.rs_remove)
+                .setMessage(a.getString(R.string.rs_confirm_remove, memberTitle, topicTitle))
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(
+                        android.R.string.ok,
+                        (d, w) ->
+                                a.call(
+                                        () -> changeMember(a.api, ref, a.branches, uid, false),
+                                        result -> a.reload()))
+                .show();
     }
 
     static String lineTag(String ref, JSONObject branches) {

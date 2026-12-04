@@ -1,0 +1,556 @@
+package com.masteryip.arkstudio;
+
+import android.content.Context;
+import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
+import android.text.TextUtils;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+import androidx.core.graphics.ColorUtils;
+
+import com.masteryip.arkstudio.model.SimpleFeedModel;
+import com.masteryip.arkstudio.ui.Fmt;
+import com.masteryip.arkstudio.ui.Images;
+import com.masteryip.arkstudio.ui.Ui;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Authentic Zhihu Mobile App-style content card and design tokens for Simple Mode (T-0273).
+ *
+ * <p>Full-width edge-to-edge pure white (or dark surface) card separated by 8dp {@code #F6F6F6}
+ * feed bands, 17sp bold headline, 20dp circular author monogram + project row, strictly 3-line
+ * folded prose excerpt with Zhihu Blue {@code … 阅读全文} cue, classic right 104×72dp rounded
+ * thumbnail (or 3-slot multi-media strip for 2+ images/videos) opening {@link MediaActivity}
+ * directly on tap, and muted metadata footer.
+ */
+final class ZhihuReviewCardView {
+    private static final int[] AVATAR_PALETTE = {
+            0xFF0066FF, 0xFF059669, 0xFFD97706, 0xFF7C3AED, 0xFF0891B2, 0xFFDB2777
+    };
+
+    private ZhihuReviewCardView() {}
+
+    // ------------------------------------------- Authentic Zhihu UI tokens
+
+    static int zhihuCanvas(Context c) {
+        return Ui.isDark(c) ? 0xFF121212 : 0xFFF6F6F6;
+    }
+
+    static int zhihuSurface(Context c) {
+        return Ui.isDark(c) ? 0xFF191B1F : 0xFFFFFFFF;
+    }
+
+    static int zhihuTopicCardBg(Context c) {
+        return Ui.isDark(c) ? 0xFF22252A : 0xFFF3F4F6;
+    }
+
+    static int zhihuNestedReplyBg(Context c) {
+        return Ui.isDark(c) ? 0xFF22252A : 0xFFF6F7F9;
+    }
+
+    static int zhihuBlue(Context c) {
+        return Ui.isDark(c) ? 0xFF3B82F6 : 0xFF0066FF;
+    }
+
+    static int zhihuBrandBlue() {
+        return 0xFF0066FF;
+    }
+
+    static int zhihuBlueSoft(Context c) {
+        return Ui.isDark(c) ? 0x2E3B82F6 : 0xFFE5F1FF;
+    }
+
+    static int zhihuCalloutBg(Context c) {
+        return Ui.isDark(c) ? 0x1F3B82F6 : 0xFFF0F6FF;
+    }
+
+    static int zhihuTitle(Context c) {
+        return Ui.isDark(c) ? 0xFFECEEF2 : 0xFF1A1A1A;
+    }
+
+    static int zhihuBody(Context c) {
+        return Ui.isDark(c) ? 0xFFC7CCD6 : 0xFF444444;
+    }
+
+    static int zhihuMuted(Context c) {
+        return Ui.isDark(c) ? 0xFF8A93A5 : 0xFF8590A6;
+    }
+
+    static int zhihuPillBg(Context c) {
+        return Ui.isDark(c) ? 0xFF262A31 : 0xFFF2F3F5;
+    }
+
+    // --------------------------------------------------- Card renderer
+
+    static View create(BaseActivity a, SimpleFeedModel.FeedItem item, Runnable onClick) {
+        return create(a, item, false, System.currentTimeMillis(), onClick);
+    }
+
+    static View create(
+            BaseActivity a,
+            SimpleFeedModel.FeedItem item,
+            boolean showRecommendBadges,
+            long nowMs,
+            Runnable onClick) {
+        LinearLayout card = Ui.column(a);
+        card.setBackgroundColor(zhihuSurface(a));
+        card.setPadding(Ui.dp(a, 16), Ui.dp(a, 14), Ui.dp(a, 16), Ui.dp(a, 13));
+        card.setLayoutParams(Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 0, 0, 8));
+
+        // Row 1: 17sp Bold title + inline status badge + orange unread dot
+        LinearLayout titleRow = Ui.row(a);
+        titleRow.setGravity(Gravity.TOP);
+        if (item.unread) {
+            View dot = Ui.unreadDot(a, Ui.warn(a), false);
+            LinearLayout.LayoutParams dotLp = (LinearLayout.LayoutParams) dot.getLayoutParams();
+            dotLp.topMargin = Ui.dp(a, 7);
+            titleRow.addView(dot, dotLp);
+        }
+        TextView title = Ui.label(a, item.title, 17f, zhihuTitle(a), true);
+        title.setMaxLines(2);
+        title.setEllipsize(TextUtils.TruncateAt.END);
+        title.setLineSpacing(Ui.dp(a, 3), 1f);
+        titleRow.addView(title, Ui.lp(0, Ui.WRAP, 1));
+
+        TextView badge = kindChip(a, item.kind);
+        titleRow.addView(badge, Ui.margins(a, Ui.WRAP, Ui.WRAP, 8, 2, 0, 0));
+        card.addView(titleRow, Ui.lp(Ui.MATCH, Ui.WRAP));
+
+        // Row 2 (8dp below title): 20dp circular monogram + 13sp Medium author + · projectName + smart 推荐 pills
+        LinearLayout authorRow = Ui.row(a);
+        authorRow.setGravity(Gravity.CENTER_VERTICAL);
+        String sourceName = !item.authorLabel.isEmpty() ? item.authorLabel : item.projectName;
+        if (sourceName.isEmpty()) sourceName = "ARK";
+        authorRow.addView(monogramAvatar(a, sourceName, 20),
+                Ui.margins(a, Ui.dp(a, 20), Ui.dp(a, 20), 0, 0, 7, 0));
+
+        TextView authorView = Ui.oneLine(Ui.mediumLabel(a, sourceName, 13f, zhihuTitle(a)));
+        authorRow.addView(authorView, Ui.lp(Ui.WRAP, Ui.WRAP));
+
+        if (!item.projectName.isEmpty() && !item.projectName.equals(sourceName)) {
+            TextView projView = Ui.oneLine(Ui.label(a, "  ·  " + item.projectName, 12.5f, zhihuMuted(a), false));
+            authorRow.addView(projView, Ui.lp(0, Ui.WRAP, 1));
+        } else if (!item.uid.isEmpty()) {
+            TextView uidView = Ui.oneLine(Ui.label(a, "  ·  " + item.uid, 12.5f, zhihuMuted(a), false));
+            authorRow.addView(uidView, Ui.lp(0, Ui.WRAP, 1));
+        } else {
+            authorRow.addView(new View(a), Ui.lp(0, 1, 1));
+        }
+
+        if (showRecommendBadges) {
+            if (item.isCriticalImportance()) {
+                String impText = SimpleFeedModel.IMPORTANCE_P0.equals(item.importance)
+                        ? SimpleFeedModel.IMPORTANCE_P0
+                        : a.getString(R.string.simple_badge_important);
+                int redFg = 0xFFFF4D4F;
+                int redBg = ColorUtils.setAlphaComponent(redFg, Ui.isDark(a) ? 46 : 24);
+                authorRow.addView(compactPill(a, impText, redFg, redBg),
+                        Ui.margins(a, Ui.WRAP, Ui.WRAP, 6, 0, 0, 0));
+            } else if (item.isHighImportance()) {
+                String impText = SimpleFeedModel.IMPORTANCE_P1.equals(item.importance)
+                        ? SimpleFeedModel.IMPORTANCE_P1
+                        : a.getString(R.string.simple_badge_important);
+                int amberFg = 0xFFD97706;
+                int amberBg = ColorUtils.setAlphaComponent(amberFg, Ui.isDark(a) ? 46 : 24);
+                authorRow.addView(compactPill(a, impText, amberFg, amberBg),
+                        Ui.margins(a, Ui.WRAP, Ui.WRAP, 6, 0, 0, 0));
+            }
+            if (item.unread && item.isFresh(nowMs)) {
+                int freshFg = 0xFFEF4444;
+                int freshBg = ColorUtils.setAlphaComponent(freshFg, Ui.isDark(a) ? 44 : 22);
+                authorRow.addView(compactPill(a, a.getString(R.string.simple_badge_new), freshFg, freshBg),
+                        Ui.margins(a, Ui.WRAP, Ui.WRAP, 4, 0, 0, 0));
+            }
+        }
+        card.addView(authorRow, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 8, 0, 0));
+
+        // Row 3 (8dp below author): Strictly 3-line folded prose (15sp, #444444, +4dp spacing)
+        // + Zhihu Blue "… 阅读全文"
+        // Media rule: 1 item -> classic right 104×72dp thumb; 2+ items -> 3-slot 86dp strip below excerpt.
+        String previewText = item.excerpt;
+        if (previewText.isEmpty() && !item.reviewNote.isEmpty()) {
+            previewText = SimpleFeedModel.foldExcerpt(item.reviewNote, 200);
+        }
+        int mediaCount = item.mediaCount();
+        boolean singleRightThumb = mediaCount == 1;
+        boolean multiStrip = mediaCount >= 2;
+        if (!previewText.isEmpty() || singleRightThumb) {
+            LinearLayout bodyRow = Ui.row(a);
+            bodyRow.setGravity(Gravity.TOP);
+
+            LinearLayout textCol = Ui.column(a);
+            if (!previewText.isEmpty()) {
+                TextView excerptView = Ui.label(a, previewText, 15f, zhihuBody(a), false);
+                excerptView.setMaxLines(3);
+                excerptView.setEllipsize(TextUtils.TruncateAt.END);
+                excerptView.setLineSpacing(Ui.dp(a, 4), 1f);
+                textCol.addView(excerptView, Ui.lp(Ui.MATCH, Ui.WRAP));
+            }
+            TextView readMore = Ui.mediumLabel(a, a.getString(R.string.simple_read_more),
+                    13.5f, zhihuBlue(a));
+            readMore.setPadding(0, Ui.dp(a, 5), 0, 0);
+            textCol.addView(readMore, Ui.lp(Ui.WRAP, Ui.WRAP));
+
+            bodyRow.addView(textCol, Ui.lp(0, Ui.WRAP, 1));
+
+            if (singleRightThumb) {
+                View thumb = buildMediaTile(a, item, 0, 0, true);
+                bodyRow.addView(thumb, Ui.margins(a, Ui.dp(a, 104), Ui.dp(a, 72), 12, 2, 0, 0));
+            }
+            card.addView(bodyRow, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 8, 0, 0));
+        }
+
+        if (multiStrip) {
+            card.addView(buildMultiMediaStrip(a, item),
+                    Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 10, 0, 0));
+        }
+
+        // Row 4 (10dp below body): Muted 12.5sp #8590A6 footer (round · comments · relative time)
+        LinearLayout footer = Ui.row(a);
+        footer.setGravity(Gravity.CENTER_VERTICAL);
+        StringBuilder metaParts = new StringBuilder();
+        if (item.round > 0) {
+            metaParts.append(a.getString(R.string.review_round, item.round));
+        }
+        if (item.commentCount > 0) {
+            if (metaParts.length() > 0) metaParts.append(" · ");
+            metaParts.append(a.getString(R.string.simple_comment_count, item.commentCount));
+        }
+        if (mediaCount > 0) {
+            if (metaParts.length() > 0) metaParts.append(" · ");
+            metaParts.append(a.getString(R.string.simple_media_count, mediaCount));
+        }
+        String ago = Fmt.ago(a, item.updatedAt);
+        if (!ago.isEmpty()) {
+            if (metaParts.length() > 0) metaParts.append(" · ");
+            metaParts.append(ago);
+        }
+        if (metaParts.length() == 0 && !item.uid.isEmpty()) {
+            metaParts.append(item.uid);
+        }
+        TextView footerMeta = Ui.oneLine(Ui.label(a, metaParts.toString(), 12.5f, zhihuMuted(a), false));
+        footer.addView(footerMeta, Ui.lp(0, Ui.WRAP, 1));
+
+        TextView cta = Ui.mediumLabel(a,
+                a.getString(item.isReviewable() ? R.string.simple_tap_review : R.string.simple_tap_view),
+                12.5f, zhihuBlue(a));
+        footer.addView(cta, Ui.margins(a, Ui.WRAP, Ui.WRAP, 8, 0, 0, 0));
+        card.addView(footer, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 10, 0, 0));
+
+        Ui.clickable(card, v -> {
+            if (onClick != null) onClick.run();
+        });
+        return card;
+    }
+
+    /**
+     * Authentic Zhihu Hot-List row for the {@code 热榜} channel:
+     * Top 1 red + {@code 热}, Top 2 orange + {@code 热}/{@code 新}, Top 3 gold, 4+ muted gray;
+     * 16.5sp bold 2-3 line title + {@code {heat} 热度} + soft-blue {@code +N 批注} + optional
+     * {@code 🔥} teaser pill + crisp right 96×68dp rounded thumbnail.
+     */
+    static View createHotRow(BaseActivity a, int rank, SimpleFeedModel.FeedItem item, Runnable onClick) {
+        return createHotRow(a, rank, item, System.currentTimeMillis(), onClick);
+    }
+
+    static View createHotRow(
+            BaseActivity a,
+            int rank,
+            SimpleFeedModel.FeedItem item,
+            long nowMs,
+            Runnable onClick) {
+        LinearLayout row = Ui.row(a);
+        row.setGravity(Gravity.TOP);
+        row.setBackgroundColor(zhihuSurface(a));
+        row.setPadding(Ui.dp(a, 12), Ui.dp(a, 13), Ui.dp(a, 16), Ui.dp(a, 13));
+        row.setLayoutParams(Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 0, 0, 1));
+
+        // Left rank column: bold colored rank + tiny 热 / 新 badge for top 3
+        LinearLayout rankCol = Ui.column(a);
+        rankCol.setGravity(Gravity.CENTER_HORIZONTAL);
+        int rankColor = rank == 1 ? 0xFFFF4D4F
+                : rank == 2 ? 0xFFFF8A00
+                : rank == 3 ? 0xFFF5B400
+                : zhihuMuted(a);
+        TextView rankView = Ui.label(a, String.valueOf(rank), rank <= 3 ? 18f : 16f, rankColor, true);
+        rankView.setGravity(Gravity.CENTER_HORIZONTAL);
+        rankCol.addView(rankView);
+
+        boolean freshHot = item.unread && item.isFresh(nowMs);
+        if (rank == 1) {
+            rankCol.addView(hotRankTag(a, a.getString(R.string.simple_hot_tag_hot), 0xFFFF4D4F),
+                    Ui.margins(a, Ui.WRAP, Ui.WRAP, 0, 3, 0, 0));
+        } else if (rank == 2) {
+            rankCol.addView(hotRankTag(a,
+                            a.getString(freshHot ? R.string.simple_hot_tag_new : R.string.simple_hot_tag_hot),
+                            freshHot ? 0xFFEF4444 : 0xFFFF8A00),
+                    Ui.margins(a, Ui.WRAP, Ui.WRAP, 0, 3, 0, 0));
+        } else if (rank == 3 && freshHot) {
+            rankCol.addView(hotRankTag(a, a.getString(R.string.simple_hot_tag_new), 0xFFF5B400),
+                    Ui.margins(a, Ui.WRAP, Ui.WRAP, 0, 3, 0, 0));
+        }
+        row.addView(rankCol, Ui.margins(a, Ui.dp(a, 30), Ui.WRAP, 0, 1, 8, 0));
+
+        // Center content column
+        LinearLayout center = Ui.column(a);
+        TextView title = Ui.label(a, item.title, 16.5f, zhihuTitle(a), true);
+        title.setMaxLines(3);
+        title.setEllipsize(TextUtils.TruncateAt.END);
+        title.setLineSpacing(Ui.dp(a, 2.5f), 1f);
+        center.addView(title, Ui.lp(Ui.MATCH, Ui.WRAP));
+
+        // Metric row: {heat} 热度 + soft-blue +N 批注 + project/kind
+        LinearLayout metaRow = Ui.row(a);
+        metaRow.setGravity(Gravity.CENTER_VERTICAL);
+        int heat = SimpleFeedModel.hotHeatValue(item, nowMs);
+        TextView heatView = Ui.oneLine(Ui.mediumLabel(a,
+                a.getString(R.string.simple_hot_heat, heat), 12f, zhihuMuted(a)));
+        metaRow.addView(heatView, Ui.margins(a, Ui.WRAP, Ui.WRAP, 0, 0, 8, 0));
+
+        if (item.commentCount > 0) {
+            metaRow.addView(compactPill(a, a.getString(R.string.simple_hot_comments, item.commentCount),
+                    zhihuBlue(a), zhihuBlueSoft(a)),
+                    Ui.margins(a, Ui.WRAP, Ui.WRAP, 0, 0, 6, 0));
+        }
+        String tail = item.projectName;
+        String ago = Fmt.ago(a, item.updatedAt);
+        if (!ago.isEmpty()) tail = tail.isEmpty() ? ago : (tail + " · " + ago);
+        if (!tail.isEmpty()) {
+            metaRow.addView(Ui.oneLine(Ui.label(a, tail, 11.5f, zhihuMuted(a), false)),
+                    Ui.lp(0, Ui.WRAP, 1));
+        }
+        center.addView(metaRow, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 7, 0, 0));
+
+        // Optional 1-line hottest review-note / excerpt teaser pill with subtle 🔥 icon
+        String teaserSource = !item.reviewNote.isEmpty() ? item.reviewNote : item.excerpt;
+        String teaser = SimpleFeedModel.foldExcerpt(teaserSource, 72);
+        if (!teaser.isEmpty()) {
+            TextView teaserPill = Ui.oneLine(Ui.label(a, "🔥 " + teaser, 12f, zhihuBody(a), false));
+            teaserPill.setBackground(Ui.rounded(zhihuNestedReplyBg(a), 0, a, 6));
+            teaserPill.setPadding(Ui.dp(a, 8), Ui.dp(a, 4), Ui.dp(a, 8), Ui.dp(a, 4));
+            center.addView(teaserPill, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 7, 0, 0));
+        }
+        row.addView(center, Ui.lp(0, Ui.WRAP, 1));
+
+        // Right 96×68dp rounded thumbnail (tapping opens MediaActivity directly)
+        if (item.hasMedia()) {
+            View thumb = buildMediaTile(a, item, 0, 0, false);
+            row.addView(thumb, Ui.margins(a, Ui.dp(a, 96), Ui.dp(a, 68), 10, 2, 0, 0));
+        }
+        Ui.clickable(row, v -> {
+            if (onClick != null) onClick.run();
+        });
+        return row;
+    }
+
+    /** Horizontal 3-slot rounded thumbnail strip (86dp tall, 6dp gap, +N scrim on 3rd tile if >3). */
+    private static View buildMultiMediaStrip(BaseActivity a, SimpleFeedModel.FeedItem item) {
+        LinearLayout strip = Ui.row(a);
+        int total = item.mediaCount();
+        int shown = Math.min(3, total);
+        for (int i = 0; i < 3; i++) {
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, Ui.dp(a, 86), 1f);
+            if (i > 0) lp.setMarginStart(Ui.dp(a, 6));
+            if (i < shown) {
+                int extraMore = (i == 2 && total > 3) ? (total - 3) : 0;
+                strip.addView(buildMediaTile(a, item, i, extraMore, true), lp);
+            } else {
+                View spacer = new View(a);
+                spacer.setVisibility(View.INVISIBLE);
+                strip.addView(spacer, lp);
+            }
+        }
+        return strip;
+    }
+
+    /** Builds one rounded media thumbnail tile that opens {@link MediaActivity} directly on tap. */
+    static View buildMediaTile(
+            BaseActivity a,
+            SimpleFeedModel.FeedItem item,
+            int index,
+            int overflowMoreCount,
+            boolean showVideoTag) {
+        FrameLayout frame = new FrameLayout(a);
+        frame.setBackground(Ui.rounded(zhihuPillBg(a), 0, a, 6));
+        frame.setClipToOutline(true);
+
+        SimpleFeedModel.MediaRef ref = (index >= 0 && index < item.mediaUrls.size())
+                ? item.mediaUrls.get(index) : item.coverMedia();
+
+        ImageView thumb = new ImageView(a);
+        thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        thumb.setContentDescription(ref != null && !ref.caption.isEmpty() ? ref.caption : item.title);
+        frame.addView(thumb, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
+
+        if (ref != null) {
+            if (ref.isVideo) {
+                if (!ref.posterUrl.isEmpty()) {
+                    String absPoster = Links.absolute(a, ref.posterUrl);
+                    Images.loadForProject(a, a.api, a.session, item.projectId, absPoster, 360, thumb);
+                } else {
+                    thumb.setBackground(videoTileGradient(a));
+                }
+            } else if (!ref.url.isEmpty()) {
+                String abs = Links.absolute(a, ref.url);
+                Images.loadForProject(a, a.api, a.session, item.projectId, abs, 360, thumb);
+            }
+        }
+
+        if (ref != null && ref.isVideo && overflowMoreCount <= 0) {
+            TextView play = Ui.label(a, "▶", 13f, Color.WHITE, true);
+            play.setGravity(Gravity.CENTER);
+            GradientDrawable circle = new GradientDrawable();
+            circle.setShape(GradientDrawable.OVAL);
+            circle.setColor(0xA60F172A);
+            play.setBackground(circle);
+            frame.addView(play, new FrameLayout.LayoutParams(
+                    Ui.dp(a, 30), Ui.dp(a, 30), Gravity.CENTER));
+
+            if (showVideoTag) {
+                TextView vTag = Ui.label(a, a.getString(R.string.simple_video_tag), 9f, Color.WHITE, true);
+                vTag.setBackground(Ui.rounded(0xB80F172A, 0, a, 4));
+                vTag.setPadding(Ui.dp(a, 4.5f), Ui.dp(a, 1.5f), Ui.dp(a, 4.5f), Ui.dp(a, 1.5f));
+                FrameLayout.LayoutParams vLp = new FrameLayout.LayoutParams(
+                        Ui.WRAP, Ui.WRAP, Gravity.BOTTOM | Gravity.START);
+                vLp.setMargins(Ui.dp(a, 4), 0, 0, Ui.dp(a, 4));
+                frame.addView(vTag, vLp);
+            }
+        }
+
+        if (overflowMoreCount > 0) {
+            TextView scrim = Ui.label(a, "+" + overflowMoreCount, 17f, Color.WHITE, true);
+            scrim.setGravity(Gravity.CENTER);
+            scrim.setBackgroundColor(0x8A0F172A);
+            frame.addView(scrim, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
+        } else if (!showVideoTag && item.mediaCount() > 1) {
+            TextView countBadge = Ui.label(a, "1/" + item.mediaCount(), 10f, Color.WHITE, true);
+            countBadge.setBackground(Ui.rounded(0xA60F172A, 0, a, 999));
+            countBadge.setPadding(Ui.dp(a, 5), Ui.dp(a, 1.5f), Ui.dp(a, 5), Ui.dp(a, 1.5f));
+            FrameLayout.LayoutParams cLp = new FrameLayout.LayoutParams(
+                    Ui.WRAP, Ui.WRAP, Gravity.BOTTOM | Gravity.END);
+            cLp.setMargins(0, 0, Ui.dp(a, 4), Ui.dp(a, 4));
+            frame.addView(countBadge, cLp);
+        }
+
+        Ui.clickable(frame, v -> openMediaPreview(a, item.mediaUrls, index, item.title, item.projectId));
+        return frame;
+    }
+
+    /** Opens full-screen zoom/video preview in {@link MediaActivity} with gallery & project context. */
+    static void openMediaPreview(
+            BaseActivity a,
+            List<SimpleFeedModel.MediaRef> media,
+            int startIndex,
+            String fallbackTitle,
+            String projectId) {
+        if (a == null || media == null || media.isEmpty()) return;
+        ArrayList<String> urls = new ArrayList<>(media.size());
+        ArrayList<String> captions = new ArrayList<>(media.size());
+        ArrayList<String> kinds = new ArrayList<>(media.size());
+        for (SimpleFeedModel.MediaRef ref : media) {
+            if (ref == null || ref.url.isEmpty()) continue;
+            urls.add(Links.absolute(a, ref.url));
+            captions.add(ref.caption.isEmpty() ? (fallbackTitle == null ? "" : fallbackTitle) : ref.caption);
+            kinds.add(ref.isVideo ? "video" : "image");
+        }
+        if (urls.isEmpty()) return;
+        int safeIdx = Math.max(0, Math.min(startIndex, urls.size() - 1));
+        String scope = (projectId == null || projectId.isEmpty())
+                ? (a.session == null ? "" : a.session.projectId)
+                : projectId;
+        a.startActivity(MediaActivity.intentGallery(a, urls, captions, kinds, safeIdx, scope));
+    }
+
+    static GradientDrawable videoTileGradient(Context c) {
+        int top = Ui.isDark(c) ? 0xFF1E293B : 0xFF334155;
+        int bottom = Ui.isDark(c) ? 0xFF0F172A : 0xFF1E293B;
+        return new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{top, bottom});
+    }
+
+    private static TextView compactPill(Context c, String label, int fg, int bg) {
+        TextView tv = Ui.oneLine(Ui.label(c, label, 10.5f, fg, true));
+        tv.setBackground(Ui.rounded(bg, 0, c, 4));
+        tv.setPadding(Ui.dp(c, 5.5f), Ui.dp(c, 1.5f), Ui.dp(c, 5.5f), Ui.dp(c, 1.5f));
+        return tv;
+    }
+
+    private static TextView hotRankTag(Context c, String label, int bg) {
+        TextView tv = Ui.oneLine(Ui.label(c, label, 9f, Color.WHITE, true));
+        tv.setGravity(Gravity.CENTER);
+        tv.setBackground(Ui.rounded(bg, 0, c, 3));
+        tv.setPadding(Ui.dp(c, 3.5f), Ui.dp(c, 0.5f), Ui.dp(c, 3.5f), Ui.dp(c, 0.5f));
+        return tv;
+    }
+
+    // --------------------------------------------------- Shared UI helpers
+
+    static TextView monogramAvatar(Context c, String label, int sizeDp) {
+        String clean = label == null ? "" : label.trim();
+        String initial = clean.isEmpty() ? "A" : clean.substring(0, 1).toUpperCase(java.util.Locale.ROOT);
+        int bg = AVATAR_PALETTE[Math.abs(clean.hashCode()) % AVATAR_PALETTE.length];
+        TextView view = Ui.label(c, initial, Math.max(9.5f, sizeDp * 0.48f), Color.WHITE, true);
+        view.setGravity(Gravity.CENTER);
+        GradientDrawable circle = new GradientDrawable();
+        circle.setShape(GradientDrawable.OVAL);
+        circle.setColor(bg);
+        view.setBackground(circle);
+        return view;
+    }
+
+    static String kindLabel(Context c, String kind) {
+        switch (kind == null ? "" : kind) {
+            case SimpleFeedModel.KIND_ACCEPTANCE: return c.getString(R.string.simple_kind_acceptance);
+            case SimpleFeedModel.KIND_APPROVAL: return c.getString(R.string.simple_kind_approval);
+            case SimpleFeedModel.KIND_DECISION: return c.getString(R.string.simple_kind_decision);
+            case SimpleFeedModel.KIND_QUESTION: return c.getString(R.string.simple_kind_question);
+            case SimpleFeedModel.KIND_SESSION: return c.getString(R.string.simple_kind_session);
+            case SimpleFeedModel.KIND_DELIVERY: return c.getString(R.string.simple_kind_delivery);
+            default: return c.getString(R.string.simple_kind_other);
+        }
+    }
+
+    static int kindColor(Context c, String kind) {
+        switch (kind == null ? "" : kind) {
+            case SimpleFeedModel.KIND_ACCEPTANCE:
+            case SimpleFeedModel.KIND_DELIVERY:
+                return Ui.ok(c);
+            case SimpleFeedModel.KIND_APPROVAL:
+            case SimpleFeedModel.KIND_SESSION:
+                return zhihuBlue(c);
+            case SimpleFeedModel.KIND_DECISION:
+                return Ui.warn(c);
+            case SimpleFeedModel.KIND_QUESTION:
+                return Ui.isDark(c) ? 0xFFA78BFA : 0xFF7C3AED;
+            default:
+                return zhihuMuted(c);
+        }
+    }
+
+    static int kindSoft(Context c, String kind) {
+        switch (kind == null ? "" : kind) {
+            case SimpleFeedModel.KIND_ACCEPTANCE:
+            case SimpleFeedModel.KIND_DELIVERY:
+                return Ui.okSoft(c);
+            case SimpleFeedModel.KIND_APPROVAL:
+            case SimpleFeedModel.KIND_SESSION:
+                return zhihuBlueSoft(c);
+            case SimpleFeedModel.KIND_DECISION:
+                return Ui.warnSoft(c);
+            case SimpleFeedModel.KIND_QUESTION:
+                return ColorUtils.setAlphaComponent(kindColor(c, kind), Ui.isDark(c) ? 44 : 26);
+            default:
+                return zhihuPillBg(c);
+        }
+    }
+
+    static TextView kindChip(Context c, String kind) {
+        return Ui.chip(c, kindLabel(c, kind), kindColor(c, kind), kindSoft(c, kind));
+    }
+}

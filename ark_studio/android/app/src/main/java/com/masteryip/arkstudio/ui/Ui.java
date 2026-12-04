@@ -569,4 +569,92 @@ public final class Ui {
             default: return codeBg(c);
         }
     }
+
+    // ------------------------------------------------------ unread badges
+
+    /** Compact 15dp rounded pill (9.5sp bold) for unread/open counts; hidden by default. */
+    public static TextView badgePill(Context c) {
+        TextView pill = label(c, "", 9.5f, android.graphics.Color.WHITE, true);
+        pill.setGravity(Gravity.CENTER);
+        pill.setSingleLine(true);
+        pill.setIncludeFontPadding(false);
+        pill.setMinHeight(dp(c, 15));
+        pill.setMinWidth(dp(c, 15));
+        pill.setPadding(dp(c, 4), 0, dp(c, 4), 0);
+        pill.setVisibility(View.GONE);
+        return pill;
+    }
+
+    /** Updates a {@link #badgePill(Context)} text, fill, foreground color and visibility. */
+    public static void styleBadgePill(TextView pill, CharSequence text, int fillColor, int textColor) {
+        if (pill == null) return;
+        if (text == null || text.length() == 0) {
+            pill.setText("");
+            pill.setVisibility(View.GONE);
+            return;
+        }
+        Context c = pill.getContext();
+        pill.setText(text);
+        pill.setTextColor(textColor);
+        pill.setBackground(rounded(fillColor, 0, c, 999));
+        pill.setVisibility(View.VISIBLE);
+    }
+
+    /** 7dp circle unread dot, or a crisp hollow ring when {@code ring == true} (waiting sessions). */
+    public static View unreadDot(Context c, int color, boolean ring) {
+        View dot = new View(c);
+        GradientDrawable d = new GradientDrawable();
+        d.setShape(GradientDrawable.OVAL);
+        if (ring) {
+            d.setColor(android.graphics.Color.TRANSPARENT);
+            d.setStroke(Math.max(2, dp(c, 1.8f)), color);
+        } else {
+            d.setColor(color);
+        }
+        dot.setBackground(d);
+        int size = dp(c, 7);
+        LinearLayout.LayoutParams params = lp(size, size);
+        params.setMargins(0, 0, dp(c, 6), 0);
+        dot.setLayoutParams(params);
+        return dot;
+    }
+
+    /** Top-bar or toolbar icon action paired with a live overlay badge pill. */
+    public static final class BadgedIcon {
+        public final FrameLayout container;
+        public final ImageView icon;
+        public final TextView badge;
+
+        public BadgedIcon(FrameLayout container, ImageView icon, TextView badge) {
+            this.container = container;
+            this.icon = icon;
+            this.badge = badge;
+        }
+    }
+
+    /** Builds an icon action wrapped in a {@link FrameLayout} with a top-end {@link #badgePill}. */
+    public static BadgedIcon iconActionWithBadge(Context c, int iconRes, CharSequence description,
+                                                 boolean compact, View.OnClickListener listener) {
+        FrameLayout frame = new FrameLayout(c);
+        frame.setClipChildren(false);
+        frame.setClipToPadding(false);
+        frame.setContentDescription(description);
+        frame.setTooltipText(description);
+
+        ImageView icon = new ImageView(c);
+        icon.setImageResource(iconRes);
+        icon.setColorFilter(compact ? muted(c) : text(c));
+        int inset = dp(c, compact ? 7 : 10);
+        int vertical = dp(c, compact ? 13 : 10);
+        icon.setPadding(inset, vertical, inset, vertical);
+        frame.addView(icon, new FrameLayout.LayoutParams(MATCH, MATCH, Gravity.CENTER));
+
+        TextView badge = badgePill(c);
+        FrameLayout.LayoutParams badgeLp = new FrameLayout.LayoutParams(WRAP, dp(c, 15), Gravity.TOP | Gravity.END);
+        badgeLp.setMargins(0, dp(c, 5), dp(c, 1), 0);
+        frame.addView(badge, badgeLp);
+
+        clickable(frame, listener);
+        return new BadgedIcon(frame, icon, badge);
+    }
 }

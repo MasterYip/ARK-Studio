@@ -374,3 +374,16 @@ func TestAntigravityBgTaskRejectsQuotedAndForeignIDsAndReconciles(t *testing.T) 
 		t.Fatalf("reconciled bg task status = %q, want completed (%v)", strOr(taskObj.Value("status")), pyjson.Str(taskObj))
 	}
 }
+
+func TestAntigravityBgTaskBeforeProcessStartSettled(t *testing.T) {
+	procStart := maxRFC3339Time("2026-12-02T03:45:31+00:00", "2026-12-02T01:00:00Z")
+	if !isBeforeProcessStart("2026-12-02T01:03:51Z", procStart) {
+		t.Fatalf("expected task from earlier process run to be settled")
+	}
+	if isBeforeProcessStart("2026-12-02T03:45:29Z", procStart) {
+		t.Fatalf("expected task within 5s clock-skew window not to be settled")
+	}
+	if isBeforeProcessStart("2026-12-02T04:00:00Z", procStart) {
+		t.Fatalf("expected task started after process start to stay running")
+	}
+}

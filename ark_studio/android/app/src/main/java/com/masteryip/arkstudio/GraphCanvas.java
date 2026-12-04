@@ -10,6 +10,7 @@ import android.os.Bundle;
 import android.text.TextPaint;
 import android.text.TextUtils;
 import android.view.GestureDetector;
+import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.ScaleGestureDetector;
 import android.view.View;
@@ -116,6 +117,7 @@ final class GraphCanvas extends View {
                                 if (!pinched) {
                                     GraphModel.Box b = hit(e.getX(), e.getY());
                                     if (b != null) {
+                                        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
                                         listener.select(b.node);
                                         listener.menu(b.node);
                                     }

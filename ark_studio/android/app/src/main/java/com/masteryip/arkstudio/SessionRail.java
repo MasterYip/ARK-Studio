@@ -13,6 +13,7 @@ import android.widget.Spinner;
 import android.widget.TextView;
 
 import com.masteryip.arkstudio.model.Transcript;
+import com.masteryip.arkstudio.ui.ActionSheet;
 import com.masteryip.arkstudio.ui.Async;
 import com.masteryip.arkstudio.ui.Ui;
 
@@ -345,7 +346,18 @@ final class SessionRail {
     private void item(LinearLayout list, JSONObject record, String detail, Runnable open) {
         LinearLayout row = Ui.card(a);
         row.setMinimumHeight(Ui.dp(a, 44));
-        row.addView(Ui.label(a, SessionDialogs.title(record), 14, Ui.text(a), true));
+        LinearLayout titleLine = Ui.row(a);
+        if (list == live) {
+            String unseenOutcome = BadgeStore.get().sessionUnseen(record.optString("id"));
+            if (!unseenOutcome.isEmpty()) {
+                boolean errDot = "error".equals(unseenOutcome);
+                boolean waitRing = "waiting".equals(unseenOutcome);
+                titleLine.addView(Ui.unreadDot(a, errDot ? Ui.danger(a) : Ui.warn(a), waitRing));
+            }
+        }
+        titleLine.addView(Ui.oneLine(Ui.label(a, SessionDialogs.title(record), 14, Ui.text(a), true)),
+                Ui.lp(0, Ui.WRAP, 1));
+        row.addView(titleLine);
         if (!detail.isEmpty()) row.addView(Ui.small(a, detail));
         Ui.clickable(
                 row,
@@ -353,12 +365,24 @@ final class SessionRail {
                     sheet.dismiss();
                     open.run();
                 });
-        if (list==live) row.setOnLongClickListener(anchor -> {
-            JSONObject saved=null;
-            for (JSONObject c : contexts) if (record.optString("id").equals(c.optString("id"))) { saved=c; break; }
-            dialogs.listMenu(anchor,record,saved,this::load);
-            return true;
-        });
+        if (list == live) {
+            ActionSheet.bindLongPress(row, () -> {
+                JSONObject saved = null;
+                for (JSONObject c : contexts) {
+                    if (record.optString("id").equals(c.optString("id"))) { saved = c; break; }
+                }
+                SessionMenu.show(a, record, saved, true, () -> {
+                    sheet.dismiss();
+                    open.run();
+                }, this::load, this::load);
+            });
+        } else {
+            ActionSheet.bindLongPress(row, () -> SessionMenu.showForHistory(
+                    a, record, () -> {
+                        sheet.dismiss();
+                        open.run();
+                    }, this::load));
+        }
         list.addView(row);
     }
 

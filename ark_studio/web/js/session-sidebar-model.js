@@ -293,26 +293,58 @@ export function stopLabelKey(session) {
   return session.status === "idle" ? "session.stop_end" : "session.stop_turn";
 }
 
-// ------------------------------------------------------------------ images
-export const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
-export const MAX_IMAGES = 6;
+// ------------------------------------------------------------------ images & files
+export const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
+export const MAX_IMAGES = 12;
 const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp", "image/svg+xml"]);
 const IMAGE_EXT = { "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp", "image/bmp": "bmp", "image/svg+xml": "svg" };
+const BLOCKED_FILE_EXTS = new Set([".exe", ".bat", ".cmd", ".com", ".msi", ".scr", ".vbs", ".dll", ".ps1"]);
 
-/** Can this file be attached?  { ok, reason: "" | "type" | "size" | "count", name } */
+function safeUploadName(rawName, fallback = "attachment.bin") {
+  let name = String(rawName || "").trim().replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^[-.]+|[-.]+$/g, "");
+  if (!name) name = fallback;
+  return name.slice(0, 80);
+}
+
+/** Can this image file be attached?  { ok, reason: "" | "type" | "size" | "count", name } */
 export function acceptImage(file = {}, current = 0) {
   const type = String(file.type || "").toLowerCase();
   if (!IMAGE_TYPES.has(type)) return { ok: false, reason: "type" };
   if (current >= MAX_IMAGES) return { ok: false, reason: "count" };
   if (!(Number(file.size) > 0) || Number(file.size) > MAX_IMAGE_BYTES) return { ok: false, reason: "size" };
-  let name = String(file.name || "").trim().replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^[-.]+|[-.]+$/g, "");
-  if (!name || !/\.[a-z0-9]+$/i.test(name)) name = `${name || "pasted"}.${IMAGE_EXT[type]}`;
+  let name = safeUploadName(file.name, `pasted.${IMAGE_EXT[type]}`);
+  if (!/\.[a-z0-9]+$/i.test(name)) name = `${name}.${IMAGE_EXT[type]}`;
   return { ok: true, reason: "", name: name.slice(0, 80) };
 }
 
-/** Context attachments for images read as data URLs. */
+/** Can this image or general file be attached to a session turn? */
+export function acceptAttachment(file = {}, current = 0) {
+  const type = String(file.type || "").toLowerCase();
+  const isImage = IMAGE_TYPES.has(type) || /\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(String(file.name || ""));
+  if (isImage) {
+    if (current >= MAX_IMAGES) return { ok: false, reason: "count" };
+    if (!(Number(file.size) > 0) || Number(file.size) > MAX_IMAGE_BYTES) return { ok: false, reason: "size" };
+    const ext = IMAGE_EXT[type] || (String(file.name || "").split(".").pop() || "png").toLowerCase();
+    let name = safeUploadName(file.name, `pasted.${ext}`);
+    if (!/\.[a-z0-9]+$/i.test(name)) name = `${name}.${ext}`;
+    return { ok: true, reason: "", name: name.slice(0, 80), isImage: true };
+  }
+  if (current >= MAX_IMAGES) return { ok: false, reason: "count" };
+  if (!(Number(file.size) > 0) || Number(file.size) > MAX_IMAGE_BYTES) return { ok: false, reason: "size" };
+  const name = safeUploadName(file.name, "attachment.txt");
+  const dot = name.lastIndexOf(".");
+  const ext = dot >= 0 ? name.slice(dot).toLowerCase() : "";
+  if (BLOCKED_FILE_EXTS.has(ext)) return { ok: false, reason: "type" };
+  return { ok: true, reason: "", name, isImage: false };
+}
+
+/** Context attachments for images and files read as data URLs. */
 export function imageContext(images = []) {
-  return images.map((image) => ({ kind: "image_data", name: image.name, data: image.data }));
+  return images.map((item) => ({
+    kind: item.isImage === false ? "file_data" : "image_data",
+    name: item.name,
+    data: item.data,
+  }));
 }
 
 // ---------------------------------------------------------- sub-agent tabs

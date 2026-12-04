@@ -15,10 +15,15 @@ import java.util.*;
 /** Shared Home and Research review list, including per-project line preferences. */
 final class NeedsList {
     interface Row { View build(NeedsCards.Card card); }
+    interface LiveCountsListener {
+        void onLiveCounts(List<JSONObject> entries, boolean hasLiveSessions, int total, int unseen);
+    }
     private final BaseActivity a;
     private final JSONArray needs;
     private JSONArray items;
     private final java.util.function.IntConsumer countChanged;
+    private final LiveCountsListener liveCounts;
+    private boolean messagesLoaded;
     private static final String[] KINDS = {"decision","review","assigned","reply","session"};
     private static final int[] LABELS = {R.string.center_decision,R.string.center_review,R.string.center_assigned,R.string.center_reply,R.string.center_session};
     private static final int[] KIND_ICONS = {
@@ -49,11 +54,17 @@ final class NeedsList {
     private final Set<String> expanded = new HashSet<>();
 
     NeedsList(BaseActivity a, LinearLayout parent, JSONArray items, Row row, java.util.function.IntConsumer countChanged) {
+        this(a, parent, items, row, countChanged, null);
+    }
+
+    NeedsList(BaseActivity a, LinearLayout parent, JSONArray items, Row row,
+              java.util.function.IntConsumer countChanged, LiveCountsListener liveCounts) {
         this.a = a;
         this.items = items == null ? new JSONArray() : items;
         this.needs = this.items;
         this.row = row;
         this.countChanged = countChanged;
+        this.liveCounts = liveCounts;
         panel = Ui.column(a);
         parent.addView(panel);
         prefs = a.getSharedPreferences("needs-layout", 0);
@@ -61,6 +72,28 @@ final class NeedsList {
         kind = prefs.getString(scope + ":kind", "");
         paint();
         refresh(false);
+    }
+
+    /** Selects a category filter (mapping HomeCommandStrip pills onto NeedsList kinds) and repaints. */
+    void selectKind(String targetKind) {
+        String mapped = targetKind == null ? "" : targetKind;
+        switch (mapped) {
+            case "approval":
+            case "acceptance":
+                mapped = "review";
+                break;
+            case "replies":
+                mapped = "reply";
+                break;
+            case "agent":
+                mapped = "session";
+                break;
+            default:
+                break;
+        }
+        kind = mapped;
+        prefs.edit().putString(scope + ":kind", kind).apply();
+        paint();
     }
 
     void refresh(boolean fresh) {
@@ -83,7 +116,9 @@ final class NeedsList {
         Async.run(a, () -> HomeMessages.entries(api, project, needs, fresh), entries -> {
             if (request != messageRequest || !panel.isAttachedToWindow() || !project.equals(a.session.projectId)) return;
             if (messageError != null) { panel.removeView(messageError); messageError = null; }
-            if (String.valueOf(items).equals(String.valueOf(entries))) return;
+            boolean wasLoaded = messagesLoaded;
+            messagesLoaded = true;
+            if (wasLoaded && String.valueOf(items).equals(String.valueOf(entries))) return;
             items = entries;
             refreshWhenIdle();
         }, err -> {
@@ -130,7 +165,18 @@ final class NeedsList {
 
     private void iconOption(LinearLayout bar, int iconRes, String visibleLabel, String description,
                             boolean on, Runnable action) {
+        iconOption(bar, iconRes, visibleLabel, description, on, false, action);
+    }
+
+    private void iconOption(LinearLayout bar, int iconRes, String visibleLabel, String description,
+                            boolean on, boolean hasUnread, Runnable action) {
         Ui.IconButton button = Ui.iconButton(a, iconRes, visibleLabel, description, false, on);
+        if (hasUnread) {
+            View dot = Ui.unreadDot(a, Ui.warn(a), false);
+            LinearLayout.LayoutParams dlp = Ui.lp(Ui.dp(a, 6), Ui.dp(a, 6));
+            dlp.setMargins(Ui.dp(a, 4), 0, 0, 0);
+            button.addView(dot, dlp);
+        }
         button.setOnClickListener(v -> action.run());
         bar.addView(button, Ui.margins(a, Ui.WRAP, Ui.WRAP, 0, 2, 4, 2));
     }
@@ -140,13 +186,15 @@ final class NeedsList {
         final String label;
         final int icon;
         final int count;
+        final int unseen;
         final boolean selected;
 
-        VisibleKind(String value, String label, int icon, int count, boolean selected) {
+        VisibleKind(String value, String label, int icon, int count, int unseen, boolean selected) {
             this.value = value;
             this.label = label;
             this.icon = icon;
             this.count = count;
+            this.unseen = unseen;
             this.selected = selected;
         }
     }
@@ -172,29 +220,44 @@ final class NeedsList {
         int widthDp = availableWidthDp();
         boolean byLine = prefs.getBoolean(scope + ":byLine", true);
         Map<String,Integer> counts = new LinkedHashMap<>();
+        Map<String,Integer> unseenByKind = new LinkedHashMap<>();
         List<JSONObject> matching = new ArrayList<>();
         List<JSONObject> all = SessionThread.objects(items);
         int total = 0;
+        int totalUnseen = 0;
+        int allTotal = 0;
+        int allUnseen = 0;
         for (JSONObject item : all) {
+            allTotal++;
+            boolean itemNew = item.optBoolean("new", false);
+            if (itemNew) allUnseen++;
             if (item.has("_center_kind") && a instanceof ResearchActivity
                     && !ResearchModel.matches(item, ((ResearchActivity)a).query)) continue;
             if (!matchesFacets(item)) continue;
             String type = centerKind(item);
             counts.put(type, counts.getOrDefault(type, 0) + 1);
+            if (itemNew) {
+                unseenByKind.put(type, unseenByKind.getOrDefault(type, 0) + 1);
+                totalUnseen++;
+            }
             total++;
             if (kind.isEmpty() || kind.equals(type)) matching.add(item);
         }
         if (countChanged != null) countChanged.accept(total);
+        if (liveCounts != null) liveCounts.onLiveCounts(all, messagesLoaded, total, totalUnseen);
+        if (!(a instanceof ResearchActivity)) {
+            BadgeStore.get().updateNeeds(a.session, allTotal, allUnseen);
+        }
 
         // Row 1: Category filter tabs (icon + count on narrow screens, full labels when width fits).
         List<VisibleKind> visibleKinds = new ArrayList<>();
         visibleKinds.add(new VisibleKind("", a.getString(R.string.home_filter_all),
-                R.drawable.ic_web_inbox, total, kind.isEmpty()));
+                R.drawable.ic_web_inbox, total, totalUnseen, kind.isEmpty()));
         for (int i = 0; i < KINDS.length; i++) {
             int count = counts.getOrDefault(KINDS[i], 0);
             if (count == 0 && !kind.equals(KINDS[i])) continue;
             visibleKinds.add(new VisibleKind(KINDS[i], a.getString(LABELS[i]),
-                    KIND_ICONS[i], count, kind.equals(KINDS[i])));
+                    KIND_ICONS[i], count, unseenByKind.getOrDefault(KINDS[i], 0), kind.equals(KINDS[i])));
         }
         List<NeedsToolbarLayout.KindTab> kindTabs = new ArrayList<>(visibleKinds.size());
         for (VisibleKind vk : visibleKinds) {
@@ -207,7 +270,7 @@ final class NeedsList {
                     || (kindMode == NeedsToolbarLayout.KindDisplayMode.ACTIVE_LABEL_ONLY && vk.selected);
             String pillLabel = showLabel ? (vk.label + " " + vk.count) : String.valueOf(vk.count);
             String description = vk.label + " · " + vk.count;
-            iconOption(kinds, vk.icon, pillLabel, description, vk.selected, () -> {
+            iconOption(kinds, vk.icon, pillLabel, description, vk.selected, vk.unseen > 0, () -> {
                 kind = vk.value;
                 prefs.edit().putString(scope + ":kind", kind).apply();
                 paint();
@@ -388,10 +451,19 @@ final class NeedsList {
         titleView.setMaxLines(2);
         titleView.setEllipsize(android.text.TextUtils.TruncateAt.END);
         heading.addView(titleView, Ui.lp(0, Ui.WRAP, 1));
-        heading.addView(Ui.chip(a, String.valueOf(n.total), "stalled".equals(n.status) ? Ui.warn(a) : Ui.muted(a), Ui.codeBg(a)));
+        boolean lineHasUnread = lineHasNew(n);
+        boolean lineAmber = lineHasUnread || "stalled".equals(n.status);
+        heading.addView(Ui.chip(a, String.valueOf(n.total),
+                lineAmber ? Ui.warn(a) : Ui.muted(a),
+                lineHasUnread ? Ui.warnSoft(a) : Ui.codeBg(a)));
         heading.setContentDescription((n.path.isEmpty() ? title : n.path) + " · " + n.total);
         Ui.clickable(heading, v -> { prefs.edit().putBoolean(key, !folded).apply(); paint(); });
         boolean loose = n.path.isEmpty();
+        if (!loose) {
+            String resolvedTag = resolveLineTag(n.path);
+            LineMenu.attach(a, heading, n.path, resolvedTag,
+                    () -> a.startActivity(ResearchActivity.topic(a, resolvedTag)), null);
+        }
         String actionLabel = a.getString(loose ? R.string.needs_sort_lines : R.string.needs_view_line);
         int actionIcon = loose ? R.drawable.ic_web_settings : R.drawable.ic_web_external;
         int linkColor = Ui.color(a, R.color.ark_link);
@@ -440,5 +512,32 @@ final class NeedsList {
             more.setOnClickListener(v -> { if (all) expanded.remove(key); else expanded.add(key); paint(); });
             list.addView(more);
         }
+    }
+
+    private String resolveLineTag(String path) {
+        if (metadata != null) {
+            for (int i = 0; i < metadata.length(); i++) {
+                JSONObject b = metadata.optJSONObject(i);
+                if (b != null && path.equals(b.optString("name"))) {
+                    String tag = b.optString("tag");
+                    if (!tag.isEmpty()) return tag;
+                }
+            }
+        }
+        return "branch:" + path;
+    }
+
+    private static boolean lineHasNew(NeedsLines.Line n) {
+        if (n == null) return false;
+        if (n.items != null) {
+            for (int i = 0; i < n.items.length(); i++) {
+                JSONObject it = n.items.optJSONObject(i);
+                if (it != null && it.optBoolean("new", false)) return true;
+            }
+        }
+        for (NeedsLines.Line child : n.children) {
+            if (lineHasNew(child)) return true;
+        }
+        return false;
     }
 }

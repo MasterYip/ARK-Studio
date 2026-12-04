@@ -12,6 +12,7 @@ import android.widget.TextView;
 import com.masteryip.arkstudio.api.ApiException;
 import com.masteryip.arkstudio.api.ArkClient;
 import com.masteryip.arkstudio.data.AccountSession;
+import com.masteryip.arkstudio.model.HomePulseModel;
 import com.masteryip.arkstudio.model.WebRoutes;
 import com.masteryip.arkstudio.platform.HomePreview;
 import java.util.concurrent.CompletableFuture;
@@ -74,7 +75,7 @@ final class HomePage extends ShellActivity.Page {
             fields.put(boot.opt(name));
         fields.put(setup);
         if (dashboard != null)
-            for (String name : new String[]{"graph","kpis","days","stages","members","unassigned","due","blocked","research"})
+            for (String name : new String[]{"graph","kpis","days","stages","members","unassigned","due","blocked","research","runtime_pulse"})
                 fields.put(dashboard.opt(name));
         if (support != null)
             for (String name : new String[]{"agents","hosts","gpu","deadlines"})
@@ -115,7 +116,14 @@ final class HomePage extends ShellActivity.Page {
                     if (!mayShowSummary(generation, verified) || bootstrapShown != null) return;
                     content.removeAllViews();
                     content.addView(projectCard(preview.optJSONObject("summary"),null));
-                    content.addView(HomePulse.panel(a,preview.optJSONObject("metrics"),preview.optJSONObject("stats")));
+                    JSONObject cachedMetrics = preview.optJSONObject("metrics");
+                    HomePulseModel cachedPulse = HomePulseModel.fromOverview(cachedMetrics);
+                    if (cachedPulse != null) {
+                        content.addView(new HomeCommandStrip(a, cachedPulse, cachedMetrics,
+                                preview.optJSONObject("stats"), false, null));
+                    } else {
+                        content.addView(HomePulse.panel(a, cachedMetrics, preview.optJSONObject("stats")));
+                    }
                 });
             });
             CompletableFuture<JSONObject> setup = optional(api, "/api/skills/setup/state");
@@ -235,7 +243,20 @@ final class HomePage extends ShellActivity.Page {
         }
         bootstrapShown = null;
         bootstrapCard = null;
-        content.addView(HomePulse.panel(a, dashboard, boot.optJSONObject("stats")));
+        HomePulseModel pulse = HomePulseModel.fromOverview(dashboard);
+        final LinearLayout[] inboxRef = new LinearLayout[1];
+        final HomeCommandStrip[] stripRef = new HomeCommandStrip[1];
+        if (pulse != null) {
+            HomeCommandStrip strip = new HomeCommandStrip(a, pulse, dashboard, boot.optJSONObject("stats"), false, kind -> {
+                if (inboxList != null) inboxList.selectKind(kind);
+                if (inboxRef[0] != null) scrollToChild(inboxRef[0]);
+            });
+            stripRef[0] = strip;
+            content.addView(strip);
+            content.addView(new HomeMonitorDeck(a, pulse));
+        } else {
+            content.addView(HomePulse.panel(a, dashboard, boot.optJSONObject("stats")));
+        }
         LinearLayout work = content;
         LinearLayout overview = content;
         if (a.getResources().getConfiguration().screenWidthDp >= 760) {
@@ -250,9 +271,15 @@ final class HomePage extends ShellActivity.Page {
             content.addView(panes);
         }
         LinearLayout inbox = Ui.card(a);
+        inboxRef[0] = inbox;
         work.addView(inbox);
-        inboxList = NeedsSection.render(a, inbox, boot.optJSONArray("needs_you"), () -> load(true));
-        HomeOverviewPanels.append(a, overview, dashboard, support, boot.optJSONArray("users"));
+        inboxList = NeedsSection.render(a, inbox, boot.optJSONArray("needs_you"), () -> load(true),
+                (entries, hasLiveSessions, tot, unseen) -> {
+                    if (stripRef[0] != null && pulse != null) {
+                        stripRef[0].updateNeeds(pulse.needs.reconcile(entries, hasLiveSessions));
+                    }
+                });
+        HomeOverviewPanels.append(a, overview, dashboard, support, boot.optJSONArray("users"), pulse != null);
         LinearLayout feed = Ui.card(a);
         overview.addView(feed);
         feed.addView(HomePulse.caption(a, R.string.recent_activity));
@@ -269,6 +296,19 @@ final class HomePage extends ShellActivity.Page {
         if (shown == 0) feed.addView(Ui.small(a, a.getString(R.string.no_activity)));
         if (setup != null) overview.addView(setupCard(setup));
         rendered();
+    }
+
+    private void scrollToChild(View target) {
+        scroll.post(() -> {
+            int y = 0;
+            View cur = target;
+            while (cur != null && cur != content) {
+                y += cur.getTop();
+                android.view.ViewParent p = cur.getParent();
+                cur = p instanceof View ? (View) p : null;
+            }
+            scroll.smoothScrollTo(0, Math.max(0, y - Ui.dp(a, 8)));
+        });
     }
 
     private void addHeroAction(LinearLayout row, int label, Runnable onClick) {
@@ -344,8 +384,6 @@ final class HomePage extends ShellActivity.Page {
             LinearLayout actions = Ui.row(a);
             addHeroAction(actions, R.string.home_edit_project, () -> editProject(name, description));
             addHeroAction(actions, R.string.rs_capture, () -> WorkspaceForms.create(a, "idea", a::refreshNow));
-            addHeroAction(actions, R.string.workspace_menu_create, () -> WorkspaceForms.create(a, "", a::refreshNow));
-            addHeroAction(actions, R.string.wi_title, () -> WorkspaceImport.show(a));
             card.addView(actions);
         }
         frame.addView(card);
@@ -381,6 +419,15 @@ final class HomePage extends ShellActivity.Page {
         String uid = ReviewUi.str(item, "unit_uid");
         if (!uid.isEmpty()) {
             Ui.clickable(row, v -> ReviewUi.openUnit(a, uid, item.optString("unit_type")));
+            try {
+                JSONObject unitStub = new JSONObject()
+                        .put("uid", uid)
+                        .put("title", title.isEmpty() ? uid : title)
+                        .put("type", item.optString("unit_type", ""));
+                NodeMenu.attach(a, row, unitStub);
+            } catch (org.json.JSONException ignored) {
+                // Non-null literal keys never throw.
+            }
         }
         LinearLayout holder = Ui.column(a);
         holder.addView(row);

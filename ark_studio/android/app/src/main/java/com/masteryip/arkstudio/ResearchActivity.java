@@ -412,6 +412,13 @@ public final class ResearchActivity extends BaseActivity {
                         Ui.small(this, getString(R.string.rs_members_n, count) + "  ·  " + meta));
             }
             Ui.clickable(label, v -> openRef(row.key));
+            if (lines) {
+                String lineName = row.data != null && !text(row.data, "name").isEmpty()
+                        ? text(row.data, "name") : row.key;
+                LineMenu.attach(this, label, lineName, row.key, () -> openRef(row.key), null);
+            } else if (row.data != null) {
+                NodeMenu.attach(this, label, row.data);
+            }
             item.addView(label, Ui.lp(0, Ui.WRAP, 1));
             if (lines) {
                 CheckBox pick = new CheckBox(this);

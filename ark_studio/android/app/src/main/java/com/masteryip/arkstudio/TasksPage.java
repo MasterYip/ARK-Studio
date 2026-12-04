@@ -407,6 +407,9 @@ final class TasksPage extends ShellActivity.Page {
             progress.setMax(line.total);
             progress.setProgress(done);
             label.addView(progress, Ui.lp(Ui.MATCH, dp(4)));
+            if (!line.line.isEmpty()) {
+                LineMenu.attach(a, label, line.line, "branch:" + line.line, null, null);
+            }
             matrixCell(row, label, true);
             for (String lane : LANES) {
                 LinearLayout cell = Ui.column(a);
@@ -472,7 +475,7 @@ final class TasksPage extends ShellActivity.Page {
         card.addView(title);
         card.setMinimumHeight(dp(44));
         Ui.clickable(card, v -> a.startActivity(TaskActivity.intent(a, uid)));
-        card.setOnLongClickListener(v -> { taskActions(task); return true; });
+        NodeMenu.attach(a, card, task);
         if (!a.session.isReadOnly()) {
             id.setOnClickListener(v -> a.startActivity(TaskActivity.intent(a, uid)));
             id.setOnLongClickListener(v -> card.startDragAndDrop(android.content.ClipData.newPlainText("uid", uid),
@@ -559,34 +562,8 @@ final class TasksPage extends ShellActivity.Page {
         if (!due.isEmpty()) footer.add(due.substring(0, Math.min(10, due.length())));
         if (!footer.isEmpty()) card.addView(Ui.label(a, TextUtils.join("  ·  ", footer), 11, Ui.faint(a), false));
         Ui.clickable(card, v -> a.startActivity(TaskActivity.intent(a, task.optString("uid"))));
-        card.setOnLongClickListener(v -> { NodeMenu.show(a, card, task, true); return true; });
+        NodeMenu.attach(a, card, task);
         return card;
-    }
-
-    private void taskActions(JSONObject task) {
-        String uid = task.optString("uid");
-        SessionDialogs dialogs = new SessionDialogs(a);
-        List<SessionDialogs.Choice> options = new ArrayList<>();
-        options.add(new SessionDialogs.Choice(uid + " · " + task.optString("title"), () -> a.startActivity(TaskActivity.intent(a, uid))));
-        options.add(dialogs.choice(R.string.web_editor, () -> a.startActivity(EditorActivity.unit(a,uid))));
-        options.add(dialogs.choice(R.string.web_map, () -> a.startActivity(GraphActivity.local(a,uid))));
-        if (!a.session.isReadOnly()) {
-            options.add(dialogs.choice(R.string.change_status, () -> moveTask(dialogs,task)));
-            options.add(dialogs.choice(R.string.board_dispatch_session, () -> dialogs.launch(uid)));
-        }
-        dialogs.choices(R.string.board_actions, options, false);
-    }
-
-    private void moveTask(SessionDialogs dialogs, JSONObject task) {
-        List<SessionDialogs.Choice> choices = new ArrayList<>();
-        for (String status : Board.STATUSES) {
-            if (status.equals(task.optString("status"))) continue;
-            choices.add(new SessionDialogs.Choice(statusLabel(a,status), () -> {
-                if ("review".equals(status)) dialogs.prompt(R.string.board_review_note,"",note -> updateStatus(task,status,note));
-                else updateStatus(task,status,"");
-            }));
-        }
-        dialogs.choices(R.string.change_status,choices,false);
     }
 
     private void updateStatus(JSONObject task,String status,String note) {

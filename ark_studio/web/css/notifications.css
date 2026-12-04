@@ -1,0 +1,551 @@
+/* ==========================================================================
+   VSCode-style desktop bottom-right notifications & status bar center
+   Loaded after app.css and before mobile.css so phone toast rules stay intact.
+   ========================================================================== */
+
+/* Keep desktop-only toast chrome hidden on phones (<= 760px). */
+.toast-icon,
+.toast-controls {
+  display: none;
+}
+
+@media (min-width: 761px) {
+  #toast-root,
+  body.wb-on #toast-root,
+  body.wb-on.assistant-dock-open #toast-root {
+    left: auto;
+    right: 14px;
+    bottom: calc(var(--wb-status-h, 0px) + var(--wb-bottom-h, 0px) + 10px);
+    transform: none;
+    align-items: flex-end;
+    gap: 8px;
+    max-width: min(390px, calc(100vw - 28px));
+  }
+
+  body:not(.wb-on).assistant-dock-open #toast-root {
+    bottom: calc(var(--session-h, 0px) + 12px);
+  }
+
+  #toast-root .toast {
+    width: auto;
+    max-width: 100%;
+    align-items: flex-start;
+    gap: 9px;
+    padding: 10px 10px 10px 12px;
+    border-radius: var(--radius-sm);
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-left: 3px solid var(--accent);
+    box-shadow: var(--shadow);
+    color: var(--ink);
+    font-size: var(--fs-sm);
+    line-height: var(--lh-normal);
+    pointer-events: auto;
+    animation: notifToastIn .18s cubic-bezier(.22, 1, .36, 1);
+    transition: opacity .18s ease, transform .18s ease, border-color .15s ease;
+  }
+
+  #toast-root .toast.info {
+    border-left-color: var(--accent);
+  }
+
+  #toast-root .toast.ok {
+    border-left-color: var(--green);
+  }
+
+  #toast-root .toast.warn {
+    border-left-color: var(--amber);
+  }
+
+  #toast-root .toast.err {
+    border-left-color: var(--red);
+  }
+
+  #toast-root .toast.leaving {
+    opacity: 0;
+    transform: translateX(12px);
+  }
+
+  #toast-root .toast-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    width: 16px;
+    height: 18px;
+    margin-top: 1px;
+    color: var(--accent-2);
+  }
+
+  #toast-root .toast.ok .toast-icon {
+    color: var(--green);
+  }
+
+  #toast-root .toast.warn .toast-icon {
+    color: var(--amber);
+  }
+
+  #toast-root .toast.err .toast-icon {
+    color: var(--red);
+  }
+
+  #toast-root .toast-icon .icon {
+    width: 14px;
+    height: 14px;
+  }
+
+  #toast-root .toast-msg {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+
+  #toast-root .toast-action {
+    flex: 0 0 auto;
+    align-self: center;
+    border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+    background: var(--accent-soft);
+    color: var(--accent-2);
+    font-size: var(--fs-xs);
+    font-weight: var(--fw-semibold);
+    line-height: var(--lh-tight);
+    padding: 3px 8px;
+    border-radius: 6px;
+  }
+
+  #toast-root .toast-action:hover {
+    background: color-mix(in srgb, var(--accent) 22%, transparent);
+  }
+
+  #toast-root .toast-controls {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    flex: 0 0 auto;
+    margin: -2px -2px -2px 2px;
+  }
+
+  #toast-root .toast-ctrl-btn {
+    display: grid;
+    place-items: center;
+    width: 22px;
+    height: 22px;
+    border-radius: 5px;
+    color: var(--mute);
+    transition: background .12s ease, color .12s ease;
+  }
+
+  #toast-root .toast-ctrl-btn:hover {
+    background: var(--hover, color-mix(in srgb, var(--ink) 8%, transparent));
+    color: var(--ink);
+  }
+
+  #toast-root .toast-ctrl-btn.copied {
+    color: var(--green);
+  }
+
+  #toast-root .toast-ctrl-btn .icon {
+    width: 13px;
+    height: 13px;
+  }
+}
+
+@keyframes notifToastIn {
+  from {
+    transform: translateX(14px);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+
+/* ----------------------------------------------------- status bar bell */
+.wb-status-item.wb-notif-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 4px;
+  color: var(--mute);
+  font-size: var(--fs-xs);
+  line-height: 1;
+  flex: 0 0 auto;
+  overflow: visible;
+  cursor: pointer;
+  transition: background .12s ease, color .12s ease;
+}
+
+.wb-status-item.wb-notif-btn:hover,
+.wb-status-item.wb-notif-btn.open {
+  color: var(--ink);
+  background: var(--hover, color-mix(in srgb, var(--ink) 8%, transparent));
+}
+
+.wb-status-item.wb-notif-btn.open {
+  color: var(--accent-2);
+}
+
+.wb-status-item.wb-notif-btn .icon {
+  width: 12px;
+  height: 12px;
+  flex: 0 0 auto;
+}
+
+.wb-status-item.wb-notif-btn[data-severity="err"] .icon {
+  color: var(--red);
+}
+
+.wb-status-item.wb-notif-btn[data-severity="warn"] .icon {
+  color: var(--amber);
+}
+
+.wb-status-item.wb-notif-btn[data-severity="ok"] .icon {
+  color: var(--green);
+}
+
+.wb-status-item.wb-notif-btn[data-severity="info"] .icon {
+  color: var(--accent-2);
+}
+
+.wb-notif-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 15px;
+  height: 14px;
+  padding: 0 4px;
+  border-radius: 99px;
+  background: var(--accent-soft);
+  color: var(--accent-2);
+  font-size: var(--fs-2xs);
+  font-weight: var(--fw-semibold);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.wb-status-item.wb-notif-btn[data-severity="err"] .wb-notif-badge {
+  background: color-mix(in srgb, var(--red) 18%, transparent);
+  color: var(--red);
+}
+
+.wb-status-item.wb-notif-btn[data-severity="warn"] .wb-notif-badge {
+  background: color-mix(in srgb, var(--amber) 20%, transparent);
+  color: var(--amber);
+}
+
+.wb-status-item.wb-notif-btn[data-severity="ok"] .wb-notif-badge {
+  background: color-mix(in srgb, var(--green) 18%, transparent);
+  color: var(--green);
+}
+
+/* ------------------------------------------- notification center drawer */
+.wb-notif-drawer {
+  position: fixed;
+  right: 10px;
+  bottom: calc(var(--wb-status-h, 24px) + 6px);
+  width: min(400px, calc(100vw - 20px));
+  max-height: min(60vh, 520px);
+  z-index: 105;
+  display: flex;
+  flex-direction: column;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  color: var(--ink);
+  overflow: hidden;
+  animation: notifDrawerIn .15s cubic-bezier(.22, 1, .36, 1);
+}
+
+@keyframes notifDrawerIn {
+  from {
+    transform: translateY(8px);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+
+.wb-notif-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 10px 9px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg2);
+  flex: 0 0 auto;
+}
+
+.wb-notif-title {
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-bold);
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  color: var(--sub);
+}
+
+.wb-notif-total {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 99px;
+  background: var(--chip-bg);
+  color: var(--chip-ink);
+  font-size: var(--fs-2xs);
+  font-weight: var(--fw-semibold);
+  font-variant-numeric: tabular-nums;
+}
+
+.wb-notif-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.wb-notif-head-btn {
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 5px;
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-medium);
+  color: var(--sub);
+  transition: background .12s ease, color .12s ease;
+}
+
+.wb-notif-head-btn:hover:not(:disabled) {
+  background: var(--hover, color-mix(in srgb, var(--ink) 8%, transparent));
+  color: var(--ink);
+}
+
+.wb-notif-head-btn:disabled {
+  opacity: .38;
+  cursor: default;
+}
+
+.wb-notif-close {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+  color: var(--mute);
+  transition: background .12s ease, color .12s ease;
+}
+
+.wb-notif-close:hover {
+  background: var(--hover, color-mix(in srgb, var(--ink) 8%, transparent));
+  color: var(--ink);
+}
+
+.wb-notif-close .icon {
+  width: 13px;
+  height: 13px;
+}
+
+.wb-notif-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.wb-notif-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 32px 16px;
+  color: var(--mute);
+  font-size: var(--fs-sm);
+  text-align: center;
+}
+
+.wb-notif-empty .icon {
+  width: 18px;
+  height: 18px;
+  opacity: .55;
+}
+
+.wb-notif-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 9px 10px 9px 12px;
+  border-bottom: 1px solid var(--line-soft);
+  border-left: 3px solid var(--accent);
+  transition: background .12s ease;
+}
+
+.wb-notif-item:last-child {
+  border-bottom: 0;
+}
+
+.wb-notif-item:hover {
+  background: var(--card2);
+}
+
+.wb-notif-item.unread {
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+}
+
+.wb-notif-item.unread:hover {
+  background: color-mix(in srgb, var(--accent) 10%, var(--card2));
+}
+
+.wb-notif-item.ok {
+  border-left-color: var(--green);
+}
+
+.wb-notif-item.warn {
+  border-left-color: var(--amber);
+}
+
+.wb-notif-item.err {
+  border-left-color: var(--red);
+}
+
+.wb-notif-item-icon {
+  flex: 0 0 auto;
+  width: 16px;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-top: 1px;
+  color: var(--accent-2);
+}
+
+.wb-notif-item.ok .wb-notif-item-icon {
+  color: var(--green);
+}
+
+.wb-notif-item.warn .wb-notif-item-icon {
+  color: var(--amber);
+}
+
+.wb-notif-item.err .wb-notif-item-icon {
+  color: var(--red);
+}
+
+.wb-notif-item-icon .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.wb-notif-item-body {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.wb-notif-item-msg {
+  font-size: var(--fs-sm);
+  line-height: var(--lh-normal);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  white-space: pre-wrap;
+}
+
+.wb-notif-item-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+  font-size: var(--fs-2xs);
+  color: var(--mute);
+  line-height: var(--lh-tight);
+}
+
+.wb-notif-count {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 5px;
+  height: 15px;
+  border-radius: 99px;
+  background: var(--chip-bg);
+  color: var(--sub);
+  font-size: var(--fs-2xs);
+  font-weight: var(--fw-semibold);
+  font-variant-numeric: tabular-nums;
+}
+
+.wb-notif-action-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 5px;
+  height: 15px;
+  border-radius: 4px;
+  background: var(--accent-soft);
+  color: var(--accent-2);
+  font-size: var(--fs-2xs);
+  font-weight: var(--fw-medium);
+}
+
+.wb-notif-item-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: 0 0 auto;
+  opacity: .72;
+  transition: opacity .12s ease;
+}
+
+.wb-notif-item:hover .wb-notif-item-actions,
+.wb-notif-item:focus-within .wb-notif-item-actions {
+  opacity: 1;
+}
+
+.wb-notif-item-btn {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+  color: var(--mute);
+  transition: background .12s ease, color .12s ease;
+}
+
+.wb-notif-item-btn:hover {
+  background: var(--hover, color-mix(in srgb, var(--ink) 8%, transparent));
+  color: var(--ink);
+}
+
+.wb-notif-item-btn.copied {
+  color: var(--green);
+}
+
+.wb-notif-item-btn .icon {
+  width: 13px;
+  height: 13px;
+}
+
+html[data-contrast="high"] .wb-notif-drawer,
+html[data-contrast="high"] #toast-root .toast {
+  border-color: var(--ink);
+}
+
+@media (max-width: 980px) {
+  .wb-notif-drawer {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #toast-root .toast,
+  .wb-notif-drawer {
+    animation: none;
+    transition: none;
+  }
+}

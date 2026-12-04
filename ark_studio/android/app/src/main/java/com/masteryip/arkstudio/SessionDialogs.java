@@ -319,27 +319,7 @@ final class SessionDialogs {
     }
 
     void listMenu(android.view.View anchor, JSONObject run, JSONObject context, Runnable reload) {
-        android.widget.PopupMenu menu=new android.widget.PopupMenu(a,anchor);
-        String id=run.optString("id");
-        if (!a.session.isReadOnly()) {
-            menu.getMenu().add(R.string.session_rename).setOnMenuItemClickListener(it -> {
-                prompt(R.string.session_rename,title(run),name -> a.call(() -> a.api.patch(
-                        "/api/agent-sessions/"+com.masteryip.arkstudio.api.ArkClient.enc(id),
-                        new JSONObject().put("title",name)),ok -> reload.run()));
-                return true;
-            });
-        }
-        if (context!=null) menu.getMenu().add(R.string.session_history).setOnMenuItemClickListener(it -> {
-            historyActions(context);
-            return true;
-        });
-        menu.getMenu().add(R.string.sw_copy_id).setOnMenuItemClickListener(it -> {
-            android.content.ClipboardManager clipboard=(android.content.ClipboardManager)a.getSystemService(android.content.Context.CLIPBOARD_SERVICE);
-            if (clipboard!=null) clipboard.setPrimaryClip(android.content.ClipData.newPlainText("ARK",id));
-            return true;
-        });
-        managementMenu(menu,run,reload,reload);
-        menu.show();
+        SessionMenu.show(a, run, context, true, reload, reload);
     }
 
     void managementMenu(android.widget.PopupMenu menu, JSONObject run, Runnable afterClose, Runnable afterDelete) {

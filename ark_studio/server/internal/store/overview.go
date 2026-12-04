@@ -772,3 +772,129 @@ func sortedKeys(m map[int64]bool) []int64 {
 	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
 	return out
 }
+
+// BoardOverviewSummary returns the lightweight Hero stats, KPIs, and 14-day
+// created/completed trend buckets for one project, used by GET /api/me/board
+// to power the Home-equivalent unified MyBoard view without extra per-project
+// round-trips.
+func BoardOverviewSummary(ctx context.Context, q sqlitedb.Querier) (*pyjson.Object, error) {
+	now := clock.Now().UTC()
+	todayD := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	today := isoDay(todayD)
+	twoWeeks := isoDay(todayD.AddDate(0, 0, -14))
+
+	live, err := sqlitedb.Query(ctx, q, "SELECT id, type, status, end_at, updated_at FROM units WHERE archived=0")
+	if err != nil {
+		return nil, err
+	}
+	tagRows, err := sqlitedb.Query(ctx, q, "SELECT unit_id FROM unit_tags WHERE tag='status:blocked'")
+	if err != nil {
+		return nil, err
+	}
+	blockedTag := map[int64]bool{}
+	for _, r := range tagRows {
+		blockedTag[r.Int("unit_id")] = true
+	}
+	linkRow, _, err := sqlitedb.QueryOne(ctx, q, "SELECT COUNT(*) n FROM unit_links")
+	if err != nil {
+		return nil, err
+	}
+	var total, claims, tasks int64
+	var activeN, reviewN, blockedN, overdueN, openN int64
+	latestUpdated := ""
+	for _, r := range live {
+		total++
+		typ := r.Str("type")
+		if typ == "claim" {
+			claims++
+		} else if typ == "task" {
+			tasks++
+		}
+		if u := r.Str("updated_at"); u > latestUpdated {
+			latestUpdated = u
+		}
+		st := r.Str("status")
+		if st == "active" {
+			activeN++
+		}
+		if st == "review" {
+			reviewN++
+		}
+		if st == "blocked" || blockedTag[r.Int("id")] {
+			blockedN++
+		}
+		isOpen := st != "done" && st != "archived" && st != "dismissed"
+		if isOpen {
+			openN++
+			if end := r.Str("end_at"); len(end) >= 10 && end[:10] < today {
+				overdueN++
+			}
+		}
+	}
+
+	createdDays := map[string]int64{}
+	cRows, err := sqlitedb.Query(ctx, q, "SELECT substr(created_at,1,10) d, COUNT(*) n FROM units WHERE created_at >= ? GROUP BY d", twoWeeks)
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range cRows {
+		createdDays[pyjson.Str(r.Get("d"))] = r.Int("n")
+	}
+
+	completedDays := map[string]map[int64]bool{}
+	aRows, err := sqlitedb.Query(ctx, q, "SELECT substr(a.at,1,10) d, a.unit_id, a.detail_json, u.status "+
+		"FROM activity a LEFT JOIN units u ON u.id=a.unit_id WHERE a.at >= ? AND a.action='unit.update' AND a.unit_id IS NOT NULL", twoWeeks)
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range aRows {
+		detail := parseDetail(r.Get("detail_json"))
+		_, nw := statusChange(detail)
+		done := false
+		if nw == "done" {
+			done = true
+		} else if nw == nil && r.Str("status") == "done" {
+			if ch, ok := detail.Value("changes").(*pyjson.Object); ok {
+				if _, has := ch.Value("status").([]any); has {
+					done = true
+				}
+			}
+		}
+		if done {
+			day := pyjson.Str(r.Get("d"))
+			if completedDays[day] == nil {
+				completedDays[day] = map[int64]bool{}
+			}
+			completedDays[day][r.Int("unit_id")] = true
+		}
+	}
+
+	days := make([]any, 0, ovDays)
+	for offset := ovDays - 1; offset >= 0; offset-- {
+		day := isoDay(todayD.AddDate(0, 0, -offset))
+		days = append(days, pyjson.NewObject(
+			"date", day,
+			"created", createdDays[day],
+			"completed", int64(len(completedDays[day])),
+		))
+	}
+
+	kpis := pyjson.NewObject(
+		"active", pyjson.NewObject("now", activeN),
+		"review", pyjson.NewObject("now", reviewN),
+		"blocked", pyjson.NewObject("now", blockedN),
+		"overdue", pyjson.NewObject("now", overdueN),
+		"open", pyjson.NewObject("now", openN),
+	)
+	stats := pyjson.NewObject(
+		"total", total,
+		"links", linkRow.Int("n"),
+		"by_type", pyjson.NewObject("claim", claims, "task", tasks),
+	)
+	return pyjson.NewObject(
+		"stats", stats,
+		"kpis", kpis,
+		"days", days,
+		"updated", latestUpdated,
+	), nil
+}

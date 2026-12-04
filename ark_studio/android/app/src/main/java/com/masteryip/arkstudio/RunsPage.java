@@ -7,6 +7,7 @@ import android.widget.TextView;
 import com.masteryip.arkstudio.api.ArkClient;
 import com.masteryip.arkstudio.model.Transcript;
 import com.masteryip.arkstudio.model.WebRoutes;
+import com.masteryip.arkstudio.ui.ActionSheet;
 import com.masteryip.arkstudio.ui.Fmt;
 import com.masteryip.arkstudio.ui.Ui;
 
@@ -87,7 +88,14 @@ final class RunsPage extends ShellActivity.Page {
         LinearLayout card = Ui.card(a);
         card.setPadding(Ui.dp(a, 11), Ui.dp(a, 8), Ui.dp(a, 8), Ui.dp(a, 9));
         String status = s.optString("status");
+        String sessionId = s.optString("id");
         LinearLayout row = Ui.row(a);
+        String unseenOutcome = BadgeStore.get().sessionUnseen(sessionId);
+        if (!unseenOutcome.isEmpty()) {
+            boolean errDot = "error".equals(unseenOutcome);
+            boolean waitRing = "waiting".equals(unseenOutcome);
+            row.addView(Ui.unreadDot(a, errDot ? Ui.danger(a) : Ui.warn(a), waitRing));
+        }
         row.addView(Ui.chip(a, "● " + RunActivity.statusLabel(a, status),
                 Ui.statusColor(a, status), Ui.statusSoft(a, status)));
         row.addView(Ui.oneLine(Ui.label(a, s.optString("title", s.optString("id")), 14.5f, Ui.text(a), true)),
@@ -136,10 +144,7 @@ final class RunsPage extends ShellActivity.Page {
             card.addView(err, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 3, 0, 0));
         }
         Ui.clickable(card, v -> a.startActivity(RunActivity.intent(a, s.optString("id"), s.optString("title"))));
-        card.setOnLongClickListener(v -> {
-            new SessionDialogs(a).listMenu(card, s, null, () -> load(true));
-            return true;
-        });
+        ActionSheet.bindLongPress(card, () -> SessionMenu.show(a, s, null, true, () -> load(true), () -> load(true)));
         return card;
     }
 }

@@ -54,9 +54,16 @@ func TestAttachMediaAndUpload(t *testing.T) {
 	if _, err := m.saveUpload(s, "x.png", big); err == nil || !strings.Contains(err.Error(), "MB") {
 		t.Errorf("size limit: %v", err)
 	}
-	entries, err := m.contextEntries(nil, s, []any{pyjson.NewObject("kind", "image_data", "name", "shot.png", "data", png)})
-	if err != nil || len(entries) != 1 || entries[0].Value("kind") != "media" || !strings.Contains(strOr(entries[0].Value("text")), "- file: ") {
-		t.Fatalf("image_data context: %v %v", entries, err)
+	entries, err := m.contextEntries(nil, s, []any{
+		pyjson.NewObject("kind", "image_data", "name", "image.png", "data", png),
+		pyjson.NewObject("kind", "image_data", "name", "image.png", "data", png),
+		pyjson.NewObject("kind", "file_data", "name", "notes.md", "data", base64.StdEncoding.EncodeToString([]byte("# hello"))),
+	})
+	if err != nil || len(entries) != 3 || entries[0].Value("kind") != "media" || !strings.Contains(strOr(entries[0].Value("text")), "- file: ") {
+		t.Fatalf("multi image_data + file_data context: %v %v", entries, err)
+	}
+	if entries[0].Value("path") == entries[1].Value("path") {
+		t.Fatalf("duplicate pasted images collided on same path: %v", entries[0].Value("path"))
 	}
 }
 

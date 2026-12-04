@@ -43,10 +43,22 @@ export function unfoldComment(el) {
   return true;
 }
 
-/** Opens what hides the target: closed <details> around it and its folded body. */
+/** Opens what hides the target: closed <details>, folded Markdown body, folded comments/replies. */
 export function expandAround(el) {
   for (let up = el?.parentElement; up; up = up.parentElement) {
     if (up.tagName === "DETAILS" && !up.open) up.open = true;
+    if (up.classList?.contains("read-body")) {
+      if (typeof up.expandFoldedBody === "function") up.expandFoldedBody();
+      else up.classList.remove("is-folded");
+    }
+    if (up.classList?.contains("comments-section") && up.classList.contains("is-collapsed")) {
+      up.expandSection?.();
+    }
+    if (up.hidden && up.dataset?.foldedGroup) {
+      const btn = up.previousElementSibling;
+      if (btn?.dataset?.foldToggle && btn.click) btn.click();
+      else up.hidden = false;
+    }
   }
   return unfoldComment(el);
 }
@@ -133,7 +145,10 @@ export function revealElement(find, {
     const started = now();
     const wait = () => {
       const el = find();
-      if (shown(el)) { settle(el); resolve(el); return; }
+      if (el && el.isConnected !== false) {
+        if (!shown(el)) expandAround(el);
+        if (shown(el)) { settle(el); resolve(el); return; }
+      }
       if (now() - started > waitMs) { resolve(null); done(null); return; }
       frame(wait);
     };
@@ -182,9 +197,9 @@ export function revealElement(find, {
         if (!shown(el)) {
           // Repainted (a live refresh): follow the new copy.
           const again = find();
+          if (again && again.isConnected !== false) expandAround(again);
           if (!shown(again)) { frame(tick); return; }
           el = again;
-          expandAround(el);
           quietSince = t;
           place();
           flash();

@@ -19,8 +19,8 @@ export function historyMenuItem(unit, ctx = null) {
 
 export function openNodeHistory(unit, ctx = null) {
   ctx ||= appContext;
-  const uid = unit.uid || unit.id, project = S.project?.id;
-  const writable = canAssign(S);
+  const uid = unit.uid || unit.id, project = ctx?.S?.project?.id || S.project?.id;
+  const writable = canAssign(ctx?.S || S);
   let state = null, offset = 0, from = "", to = "", view = "diff", busy = false, sequence = 0;
   const enabled = h("input", { type: "checkbox", disabled: true, onchange: async () => {
     enabled.disabled = true;
@@ -129,7 +129,7 @@ export function openNodeHistory(unit, ctx = null) {
       clear(content);
       if (view === "preview") {
         content.append(h("h4", null, data.revision.title), richText(data.revision.body, {
-          vizScope: `history:${uid}:${to}`, mediaKinds: state.media_kinds,
+          vizScope: `history:${uid}:${to}`, mediaKinds: state.media_kinds, project,
         }));
       } else {
         if (!data.diff) content.append(h("div", { class: "empty" }, t("history.no_diff")));

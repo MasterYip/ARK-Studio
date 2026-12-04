@@ -225,13 +225,15 @@ public final class EditorActivity extends BaseActivity {
         });
         LinearLayout tabBar = tabs.docs.isEmpty() ? null : strip();
         for (Map.Entry<String, EditorBuffer> entry : tabs.docs.entrySet()) {
+            String tabKey = entry.getKey();
             EditorBuffer b = entry.getValue();
             String label = (b.dirty() ? "• " : "") + (b.unit ? b.key : b.title);
-            action(
+            Button tabBtn = action(
                     tabBar,
                     label,
-                    entry.getKey().equals(tabs.active),
-                    () -> activate(entry.getKey()));
+                    tabKey.equals(tabs.active),
+                    () -> activate(tabKey));
+            ActionSheet.bindLongPress(tabBtn, () -> showTabMenu(tabKey, b));
         }
         EditorBuffer doc = tabs.docs.get(tabs.active);
         if (doc != null) {
@@ -307,11 +309,111 @@ public final class EditorActivity extends BaseActivity {
                         } else if (tabs.mode.equals("changes")) diff(path);
                         else openFile(path);
                     });
+            ActionSheet.bindLongPress(row, () -> showFileRowMenu(path, dir, tabs.mode.equals("changes")));
             content.addView(row);
             content.addView(Ui.divider(this));
         }
         if (listing.optBoolean("truncated"))
             content.addView(Ui.small(this, getString(R.string.folder_truncated)));
+    }
+
+    private void showTabMenu(String tabKey, EditorBuffer b) {
+        boolean hasOthers = tabs.docs.size() > 1;
+        boolean hasSaved = false;
+        for (EditorBuffer buf : tabs.docs.values()) {
+            if (!buf.dirty() && !buf.saving) { hasSaved = true; break; }
+        }
+        ActionSheet.Builder sheet = ActionSheet.with(this)
+                .title(b.unit ? b.title : b.key)
+                .subtitle(b.unit ? b.key : "");
+        sheet.add(ActionSheet.Item.of("close", getString(R.string.oe_close),
+                R.drawable.ic_web_fold, 1, () -> confirmDiscard(b, () -> {
+                    tabs.docs.remove(tabKey);
+                    if (tabKey.equals(tabs.active)) tabs.active = "";
+                    reload();
+                })));
+        sheet.add(ActionSheet.Item.of("close_others", getString(R.string.cm_close_other_tabs),
+                R.drawable.ic_web_fold, 1, () -> closeTabs(key -> !key.equals(tabKey)))
+                .withEnabled(hasOthers));
+        sheet.add(ActionSheet.Item.of("close_saved", getString(R.string.cm_close_saved_tabs),
+                R.drawable.ic_pulse_check, 1, () -> {
+                    List<String> toRemove = new ArrayList<>();
+                    for (Map.Entry<String, EditorBuffer> e : tabs.docs.entrySet()) {
+                        if (!e.getValue().dirty() && !e.getValue().saving) toRemove.add(e.getKey());
+                    }
+                    for (String k : toRemove) tabs.docs.remove(k);
+                    if (!tabs.docs.containsKey(tabs.active)) tabs.active = "";
+                    reload();
+                }).withEnabled(hasSaved));
+        sheet.add(ActionSheet.Item.danger("close_all", getString(R.string.cm_close_all_tabs),
+                R.drawable.ic_web_trash, 1, () -> closeTabs(k -> true)));
+        sheet.add(ActionSheet.Item.of("copy", getString(b.unit ? R.string.ni_copy : R.string.run_copy_path),
+                R.drawable.ic_web_copy, 2, () -> {
+                    ActionSheet.copyToClipboard(this, b.unit ? "UID" : "Path", b.key);
+                    toast(getString(R.string.cm_copied, b.key));
+                }));
+        if (b.unit) {
+            sheet.add(ActionSheet.Item.of("details", getString(R.string.map_open_details),
+                    R.drawable.ic_web_overview, 2,
+                    () -> startActivity(NodeActivity.intent(this, b.key))));
+        }
+        sheet.add(ActionSheet.Item.of("reload", getString(R.string.oe_reload),
+                R.drawable.ic_web_refresh, 2, () -> confirmDiscard(b, () -> loadDoc(tabKey))));
+        sheet.show();
+    }
+
+    private void closeTabs(java.util.function.Predicate<String> filter) {
+        List<String> targets = new ArrayList<>();
+        boolean anyDirty = false;
+        for (Map.Entry<String, EditorBuffer> e : tabs.docs.entrySet()) {
+            if (!filter.test(e.getKey())) continue;
+            if (e.getValue().saving) return;
+            if (e.getValue().dirty()) anyDirty = true;
+            targets.add(e.getKey());
+        }
+        if (targets.isEmpty()) return;
+        Runnable apply = () -> {
+            for (String k : targets) tabs.docs.remove(k);
+            if (!tabs.docs.containsKey(tabs.active)) tabs.active = "";
+            reload();
+        };
+        if (!anyDirty) {
+            apply.run();
+            return;
+        }
+        new ArkDialogs.Platform(this)
+                .setMessage(R.string.oe_discard)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(android.R.string.ok, (d, w) -> apply.run())
+                .show();
+    }
+
+    private void showFileRowMenu(String path, boolean dir, boolean isDiffMode) {
+        if (path == null || path.isEmpty()) return;
+        ActionSheet.Builder sheet = ActionSheet.with(this).title(path);
+        if (dir) {
+            sheet.add(ActionSheet.Item.of("open_dir", getString(R.string.cm_open_folder),
+                    R.drawable.ic_web_folder, 1, () -> {
+                        tabs.dir = path;
+                        tabs.query = "";
+                        reload();
+                    }));
+        } else {
+            sheet.add(ActionSheet.Item.of("open", getString(R.string.cm_open_in_editor),
+                    R.drawable.ic_web_edit, 1, () -> openFile(path)));
+            sheet.add(ActionSheet.Item.of("diff", getString(R.string.oe_diff),
+                    R.drawable.ic_web_branch, 1, () -> diff(path)));
+            if (!isDiffMode) {
+                sheet.add(ActionSheet.Item.of("history", getString(R.string.rs_history),
+                        R.drawable.ic_web_history, 1, () -> history(path)));
+            }
+        }
+        sheet.add(ActionSheet.Item.of("copy_path", getString(R.string.run_copy_path),
+                R.drawable.ic_web_copy, 2, () -> {
+                    ActionSheet.copyToClipboard(this, "Path", path);
+                    toast(getString(R.string.cm_copied, path));
+                }));
+        sheet.show();
     }
 
     private void openFile(String path) {

@@ -84,6 +84,7 @@ type needsCardsEntry struct {
 	assigned []store.AssignedCard // every person's; AssignedTo picks one
 	replies  []store.ReplyCard    // every person's; RepliesTo picks one
 	lines    map[string][]string  // uid -> lines of work (store.BranchLines)
+	overview *pyjson.Object       // lightweight Hero stats, KPIs & 14-day trend for MyBoard
 }
 
 // projectNeedsCards caches the cards per database; the zero value is ready.
@@ -122,7 +123,11 @@ func readNeeds(ctx context.Context, q sqlitedb.Querier) (needsCardsEntry, error)
 		return e, err
 	}
 	e.lines, err = store.BranchLines(ctx, q)
-	return e, err
+	if err != nil {
+		return e, err
+	}
+	e.overview, _ = store.BoardOverviewSummary(ctx, q)
+	return e, nil
 }
 
 // readNeedsCards runs readNeeds on the open project's read pool, or on a
@@ -154,10 +159,11 @@ func (a *App) readNeedsCards(ctx context.Context, folder, db string) (needsCards
 // folder; ok=false when they cannot be read.
 func (a *App) needsFor(ctx context.Context, folder string) (needsCardsEntry, bool) {
 	db := filepath.Join(folder, "ark.sqlite3")
-	sig, _, ok := dbSignature(db)
+	rawSig, _, ok := dbSignature(db)
 	if !ok {
 		return needsCardsEntry{}, false
 	}
+	sig := rawSig + "|" + clock.Now().UTC().Format("2006-01-02")
 	if e, ok := a.reviews.get(db); ok && e.sig == sig {
 		return e, true
 	}

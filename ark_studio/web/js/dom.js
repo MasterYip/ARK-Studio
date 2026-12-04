@@ -44,6 +44,8 @@ export function h(tag, props, ...children) {
         el.addEventListener(key.slice(2).toLowerCase(), value);
       } else if (key === "value") el.value = value;
       else if (key === "checked" || key === "disabled" || key === "selected") el[key] = Boolean(value);
+      else if (key === "muted") { el.muted = Boolean(value); if (value) el.setAttribute("muted", ""); }
+      else if (key === "playsInline" || key === "playsinline") { el.playsInline = Boolean(value); if (value) el.setAttribute("playsinline", ""); }
       else if (key === "ref" && typeof value === "function") value(el);
       else if (value === true) el.setAttribute(key, "");
       else el.setAttribute(key, value);
@@ -59,22 +61,41 @@ export function h(tag, props, ...children) {
  * Size a textarea to its content (shown whole by default) and keep it in
  * step while typing; the person can still drag it taller or shorter.
  */
-export function autoGrowTextarea(el, { max = 0 } = {}) {
+export function autoGrowTextarea(el, { max = 0, resizable = false } = {}) {
   let dragged = false;
+  let lastWidth = -1;
   const fit = () => {
     if (dragged) return;
     if (!el.isConnected) { requestAnimationFrame(fit); return; }
+    if (el.offsetParent === null && el.clientWidth === 0) return;
     el.style.height = "auto";
     const full = el.scrollHeight + 2;
-    el.style.height = `${max ? Math.min(max, full) : full}px`;
+    if (full <= 2) return;
+    const capped = max && full > max;
+    el.style.height = `${capped ? max : full}px`;
+    el.style.overflowY = capped ? "auto" : "hidden";
   };
   el.classList.add("autogrow");
+  if (!resizable) el.classList.add("autogrow-auto");
   el.addEventListener("input", fit);
-  // A drag on the resize handle wins over auto-fit for this textarea.
-  el.addEventListener("pointerdown", (event) => {
-    const r = el.getBoundingClientRect();
-    if (event.clientX > r.right - 18 && event.clientY > r.bottom - 18) dragged = true;
-  });
+  if (resizable) {
+    // A drag on the resize handle wins over auto-fit for this textarea.
+    el.addEventListener("pointerdown", (event) => {
+      const r = el.getBoundingClientRect();
+      if (event.clientX > r.right - 18 && event.clientY > r.bottom - 18) dragged = true;
+    });
+  }
+  if (typeof ResizeObserver === "function") {
+    const ro = new ResizeObserver(() => {
+      if (!el.isConnected) { ro.disconnect(); return; }
+      const w = el.clientWidth;
+      if (w > 0 && w !== lastWidth) {
+        lastWidth = w;
+        fit();
+      }
+    });
+    ro.observe(el);
+  }
   requestAnimationFrame(fit);
   return el;
 }
@@ -226,7 +247,8 @@ function richUrl(raw, opts) {
   const resolved = resolveRichUrl(raw, { baseDir: opts?.baseDir || "" });
   if (!resolved) return null;
   const apiPath = /^\/api\//.test(resolved.href);
-  return { ...resolved, src: apiPath ? authenticatedUrl(resolved.href) : resolved.href };
+  const project = opts?.project || "";
+  return { ...resolved, src: apiPath ? authenticatedUrl(resolved.href, project ? { project } : undefined) : resolved.href };
 }
 
 function mediaElement(kind, resolved, label) {
@@ -856,7 +878,7 @@ export function richText(text = "", opts = {}) {
     if (token.type === "text") return inline(token.tokens || [{ type: "text", text: token.text }]);
     return slot([document.createTextNode(token.raw || "")]);
   };
-  const root = h("div", { class: "rich" }, htmlNodes(markup(tokens), opts, slots));
+  const root = h("div", { class: "rich", dataset: opts.project ? { project: opts.project } : undefined }, htmlNodes(markup(tokens), opts, slots));
   if (lines) applySourceLines(root);
   applyAnchors(root);
   typesetMath(root);

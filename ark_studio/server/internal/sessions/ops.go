@@ -177,6 +177,18 @@ func (m *Manager) contextEntries(h *Hooks, s *Session, attachments any) ([]*pyjs
 			}
 			raw = pyjson.NewObject("kind", "media", "path", rel)
 			fallthrough
+		case "file_data":
+			if pytext.Lower(strOr(raw.Value("kind"))) == "file_data" {
+				if s == nil {
+					return nil, serr("files can be attached once the session has a workspace", 400, "")
+				}
+				rel, err := m.saveFileUpload(s, strOr(raw.Value("name")), strOr(raw.Value("data")))
+				if err != nil {
+					return nil, err
+				}
+				raw = pyjson.NewObject("kind", "media", "path", rel)
+			}
+			fallthrough
 		case "media", "image", "video", "audio":
 			kind = "media"
 			rawPath := pytext.Strip(strOr(raw.Value("path")))
@@ -737,17 +749,30 @@ func (m *Manager) Steer(h *Hooks, id, text string, context any) (*pyjson.Object,
 	m.mu.Unlock()
 	if followup {
 		display := shown + contextMarker(entries)
-		if err := m.sendUserMessage(s, text, entries, display, true); err != nil {
+		var sendErr error
+		handledItem := false
+		if m.isAntigravityACP(s) {
+			handledItem = true
+			_, sendErr = m.antigravityACPSend(s, text, entries, display, item)
+		} else if m.isCodexApp(s) {
+			handledItem = true
+			_, sendErr = m.codexAppSend(s, text, entries, display, item)
+		} else {
+			sendErr = m.sendUserMessage(s, text, entries, display, true)
+		}
+		if sendErr != nil {
 			m.mu.Lock()
-			item.Set("status", "failed").Set("error", err.Error())
+			item.Set("status", "failed").Set("error", sendErr.Error())
 			m.saveLocked(s)
 			m.mu.Unlock()
-			return nil, serr("steer queued but delivery failed: "+err.Error(), 409, "")
+			return nil, serr("steer queued but delivery failed: "+sendErr.Error(), 409, "")
 		}
-		m.mu.Lock()
-		item.Set("status", "delivered").Set("delivered_at", NowISO())
-		m.saveLocked(s)
-		m.mu.Unlock()
+		if !handledItem {
+			m.mu.Lock()
+			item.Set("status", "delivered").Set("delivered_at", NowISO())
+			m.saveLocked(s)
+			m.mu.Unlock()
+		}
 	} else if codexLive {
 		// turn/steer; when Codex cannot take it, it stays queued (codex_app.go).
 		_, _ = m.codexAppSend(s, text, entries, shown+contextMarker(entries), item)
@@ -1338,6 +1363,12 @@ type ContinueOptions struct {
 	// one's history); AccountSwitch: ARK started it after switching the
 	// account (account_switch.go).
 	Fresh, AccountSwitch bool
+	// WorkerID and WorkerExplicit allow switching, attaching, or detaching a
+	// remote workstation mirror on the next turn (T-0262). When WorkerExplicit
+	// is false the session keeps its current remote worker (if any); when true
+	// and WorkerID is "", any attached remote worker is detached.
+	WorkerID       string
+	WorkerExplicit bool
 }
 
 func isNoneOrEmpty(v any) bool { return v == nil || v == "" }
@@ -1359,10 +1390,46 @@ func (m *Manager) ContinueSession(h *Hooks, id, text string, o ContinueOptions) 
 		actor = strOr(s.Meta.Value("actor"))
 	}
 	platformNow := s.Meta.Value("platform")
+	curWorkerObj, _ := s.Meta.Value("remote_worker").(*pyjson.Object)
+	if curWorkerObj != nil {
+		curWorkerObj = curWorkerObj.Copy()
+	}
+	curWorkerID := ""
+	if curWorkerObj != nil {
+		curWorkerID = strOr(curWorkerObj.Value("id"))
+	}
+	curWorktreeMeta, _ := s.Meta.Value("worktree").(*pyjson.Object)
+	hasWorktree := curWorktreeMeta != nil && pyjson.Truthy(curWorktreeMeta.Value("path"))
 	m.mu.Unlock()
+	if o.WorkerExplicit {
+		o.WorkerID = limit(pytext.Strip(o.WorkerID), 80)
+	}
+	workerChanged := o.WorkerExplicit && o.WorkerID != curWorkerID
+	var resolvedWorker *pyjson.Object
+	if workerChanged && o.WorkerID != "" {
+		if hasWorktree {
+			return nil, serr("cannot combine worktree and remote worker_id in the same session", 400, "")
+		}
+		if h == nil || h.ResolveWorker == nil {
+			return nil, serr("remote worker bridge is not configured on this server", 503, "")
+		}
+		mirrorDir, wName, wOS, wAllowExec, ok := h.ResolveWorker(actor, o.WorkerID)
+		if !ok || !isDir(mirrorDir) {
+			return nil, serr("remote worker is offline or not found: "+o.WorkerID, 409, "WORKER_OFFLINE")
+		}
+		resolvedWorker = pyjson.NewObject(
+			"id", o.WorkerID, "name", wName, "os", wOS,
+			"mirror_dir", mirrorDir, "allow_exec", wAllowExec,
+		)
+	}
+	if workerChanged {
+		// Switching working directories requires a fresh process with handoff,
+		// not a provider-native resume tied to the previous cwd.
+		o.Resume = false
+	}
 	// A long-lived Claude Code session that ended (idle, stopped, crashed,
 	// server restart) continues its own conversation.
-	if !o.Resume && !o.Fresh && pyEq(platformNow, "claude") && m.streamEnabled() && m.Resumable(s) && !m.IsActive(s) &&
+	if !o.Resume && !o.Fresh && !workerChanged && pyEq(platformNow, "claude") && m.streamEnabled() && m.Resumable(s) && !m.IsActive(s) &&
 		(isNoneOrEmpty(o.Platform) || pyEq(o.Platform, "claude")) {
 		o.Resume = true
 	}
@@ -1370,7 +1437,7 @@ func (m *Manager) ContinueSession(h *Hooks, id, text string, o ContinueOptions) 
 	// Antigravity CLI with --conversation (antigravity.go), Codex its thread
 	// with `codex exec resume <id>`.
 	for _, p := range []string{"gemini", PlatformAntigravity, "codex"} {
-		if !o.Resume && !o.Fresh && pyEq(platformNow, p) && m.Resumable(s) && !m.IsActive(s) &&
+		if !o.Resume && !o.Fresh && !workerChanged && pyEq(platformNow, p) && m.Resumable(s) && !m.IsActive(s) &&
 			(isNoneOrEmpty(o.Platform) || pyEq(o.Platform, p)) {
 			o.Resume = true
 		}
@@ -1407,12 +1474,12 @@ func (m *Manager) ContinueSession(h *Hooks, id, text string, o ContinueOptions) 
 				accountOverride = reqAcct != curAcct
 			}
 		}
-		overrides := changes(o.Platform, "platform") || changes(o.Model, "model") || changes(o.Effort, "effort") || changes(o.AccessMode, "access_mode") || accountOverride
+		overrides := changes(o.Platform, "platform") || changes(o.Model, "model") || changes(o.Effort, "effort") || changes(o.AccessMode, "access_mode") || accountOverride || workerChanged
 		waitingStream := isStream(s) && s.Meta.Value("turn_state") == "waiting"
 		m.mu.Unlock()
 		if overrides && waitingStream {
 			// A parked long-lived process between turns can be recycled cleanly
-			// so a provider/account/model/effort change takes effect on this turn.
+			// so a provider/account/model/effort/worker change takes effect on this turn.
 			m.stopStream(s)
 			deadline := time.Now().Add(5 * time.Second)
 			for m.IsActive(s) && time.Now().Before(deadline) {
@@ -1422,7 +1489,7 @@ func (m *Manager) ContinueSession(h *Hooks, id, text string, o ContinueOptions) 
 				return nil, serr("stop the running session before changing provider or access", 409, "")
 			}
 			// Preserve native resume when only model/effort/access changed on the same platform.
-			if !o.Resume && !o.Fresh && m.Resumable(s) && (isNoneOrEmpty(o.Platform) || pyEq(o.Platform, platformNow)) {
+			if !o.Resume && !o.Fresh && !workerChanged && m.Resumable(s) && (isNoneOrEmpty(o.Platform) || pyEq(o.Platform, platformNow)) {
 				o.Resume = true
 			}
 		} else if overrides {
@@ -1501,8 +1568,8 @@ func (m *Manager) ContinueSession(h *Hooks, id, text string, o ContinueOptions) 
 	}
 	newModel := limit(pytext.Strip(pyjson.Str(modelIn)), 80)
 	original := pytext.Strip(strOr(s.Meta.Value("prompt")))
-	needsHandoff := switching || accountSwitched || o.Fresh || (!o.Resume && pyjson.Truthy(s.Meta.Value("provider_switched")))
 	awaitingFirst := pyjson.Truthy(s.Meta.Value("awaiting_first"))
+	needsHandoff := switching || accountSwitched || (workerChanged && !awaitingFirst) || o.Fresh || (!o.Resume && pyjson.Truthy(s.Meta.Value("provider_switched")))
 	m.mu.Unlock()
 	newAccess, err := m.validatePermissionMode(accessIn, preset)
 	if err != nil {
@@ -1576,13 +1643,26 @@ func (m *Manager) ContinueSession(h *Hooks, id, text string, o ContinueOptions) 
 	allowShared := pyjson.Truthy(s.Meta.Value("allow_shared_worktree"))
 	cwdMeta := or(s.Meta.Value("cwd"), "")
 	m.mu.Unlock()
+	var effectiveWorker *pyjson.Object
+	if workerChanged {
+		effectiveWorker = resolvedWorker
+	} else if curWorkerObj != nil && curWorkerID != "" {
+		effectiveWorker = curWorkerObj.Copy()
+	}
 	var worktree *pyjson.Object
 	cwd := ""
-	if worktreeMeta != nil && pyjson.Truthy(worktreeMeta.Value("path")) {
+	if effectiveWorker != nil {
+		if !isDir(strOr(effectiveWorker.Value("mirror_dir"))) {
+			return nil, serr("remote worker is offline or not found: "+strOr(effectiveWorker.Value("id")), 409, "WORKER_OFFLINE")
+		}
+		cwd = "."
+	} else if worktreeMeta != nil && pyjson.Truthy(worktreeMeta.Value("path")) {
 		if worktree, err = m.resolveWorktree(h, pyjson.Str(worktreeMeta.Value("path")), allowShared, s.ID); err != nil {
 			return nil, err
 		}
 		cwd = "."
+	} else if workerChanged {
+		cwd = ""
 	} else if cwd, err = safeRelative(cwdMeta, "cwd"); err != nil {
 		return nil, err
 	}
@@ -1611,6 +1691,18 @@ func (m *Manager) ContinueSession(h *Hooks, id, text string, o ContinueOptions) 
 		meta.Delete("model_account_label")
 		if accountID != "" {
 			meta.Set("model_account", accountID).Set("model_account_label", accountLabel)
+		}
+	}
+	if workerChanged {
+		meta.Delete("native_session_id")
+		meta.Delete("resume_native_id")
+		meta.Delete("resumed_natively_at")
+		meta.Set("worker_switched", true)
+		if resolvedWorker != nil {
+			meta.Set("remote_worker", resolvedWorker.Copy()).Set("session_type", "remote_worker").Set("cwd", ".")
+		} else {
+			meta.Delete("remote_worker")
+			meta.Set("session_type", "standard").Set("cwd", ".")
 		}
 	}
 	turn := intOr(meta.Value("turn"), 1) + 1
@@ -1652,7 +1744,9 @@ func (m *Manager) ContinueSession(h *Hooks, id, text string, o ContinueOptions) 
 	artifacts := filepath.Join(workspace, "artifacts")
 	_ = os.MkdirAll(artifacts, 0o755)
 	var cwdDir string
-	if worktree != nil {
+	if effectiveWorker != nil {
+		cwdDir = strOr(effectiveWorker.Value("mirror_dir"))
+	} else if worktree != nil {
 		cwdDir = pyjson.Str(worktree.Value("path"))
 	} else {
 		cwdDir = workspace

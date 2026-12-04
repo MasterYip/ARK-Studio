@@ -31,8 +31,15 @@ public final class Images {
     }
 
     public static void load(Activity owner, ArkClient api, AccountSession session, String url, int maxPx, ImageView target) {
+        loadForProject(owner, api, session, session == null ? "" : session.projectId, url, maxPx, target);
+    }
+
+    public static void loadForProject(Activity owner, ArkClient api, AccountSession session,
+                                      String projectId, String url, int maxPx, ImageView target) {
+        if (session == null || api == null || url == null || url.isEmpty()) return;
+        String scopeProject = (projectId == null || projectId.isEmpty()) ? session.projectId : projectId;
         // Unit ids and project-relative file paths can repeat across projects.
-        String key = session.serverUrl + "\n" + session.user + "\n" + session.projectId + "\n"
+        String key = session.serverUrl + "\n" + session.user + "\n" + scopeProject + "\n"
                 + session.signedInAt + "\n" + url + "@" + maxPx;
         target.setTag(key);
         Bitmap cached = CACHE.get(key);
@@ -40,7 +47,7 @@ public final class Images {
             target.setImageBitmap(cached);
             return;
         }
-        Async.run(owner, () -> fetch(api, url, maxPx, session.projectId), bitmap -> {
+        Async.run(owner, () -> fetch(api, url, maxPx, scopeProject), bitmap -> {
             if (bitmap == null) return;
             CACHE.put(key, bitmap);
             if (key.equals(target.getTag())) target.setImageBitmap(bitmap);

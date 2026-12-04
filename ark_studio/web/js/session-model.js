@@ -322,6 +322,11 @@ export function hasNextTurnChanges(session, choices = {}) {
       return true;
     }
   }
+  if (choices.worker_explicit) {
+    const curWorker = norm(session.remote_worker?.id);
+    const nextWorker = norm(choices.worker_id);
+    if (nextWorker !== curWorker) return true;
+  }
   return false;
 }
 

@@ -2,7 +2,7 @@
 // and the session actions both the Sessions page and the Sessions sidebar
 // view use: attach context, send a message, stop, start a new session.
 
-import { api, tabProjectId } from "./api.js";
+import { api, projectRequest, tabProjectId } from "./api.js";
 import { t } from "./i18n.js";
 import { createSessionStream, splitTranscriptKey } from "./session-stream-model.js";
 
@@ -71,6 +71,9 @@ export async function sendSessionMessage(session, text, { mode, context = [], ch
   if (choices.model_account !== undefined) {
     opts.model_account = choices.model_account;
   }
+  if (choices.worker_explicit) {
+    opts.worker_id = String(choices.worker_id || "").trim();
+  }
   const data = await api.continueSession(session.id, text, opts);
   if (data.session) sessionStream.patchSession(data.session);
   return { session: data.session || null, steer: null };
@@ -115,9 +118,12 @@ export async function toolImage(sessionId, itemId, n, agent = "") {
 }
 
 // Rename a session (an empty title returns to the default); both views see it.
-export async function renameAgentSession(sessionId, title) {
-  const data = await api.renameSession(sessionId, title);
-  if (data.session) sessionStream.patchSession(data.session);
+export async function renameAgentSession(sessionId, title, { project = "" } = {}) {
+  const pid = String(project || "").trim();
+  const data = pid && pid !== tabProjectId()
+    ? await projectRequest(pid, `/api/agent-sessions/${encodeURIComponent(sessionId)}`, { method: "PATCH", body: { title } })
+    : await api.renameSession(sessionId, title);
+  if (data.session && (!pid || pid === tabProjectId())) sessionStream.patchSession(data.session);
   return data.session;
 }
 

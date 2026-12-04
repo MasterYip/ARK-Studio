@@ -11,6 +11,7 @@ import android.widget.TextView;
 
 import com.masteryip.arkstudio.api.ApiException;
 import com.masteryip.arkstudio.api.ArkClient;
+import com.masteryip.arkstudio.ui.ActionSheet;
 import com.masteryip.arkstudio.ui.Async;
 import com.masteryip.arkstudio.ui.Ui;
 
@@ -111,9 +112,52 @@ public class WorkspaceFilesActivity extends BaseActivity {
             row.addView(Ui.body(this, name), Ui.lp(0, Ui.WRAP, 1));
             row.addView(Ui.small(this, dir ? "›" : Formatter.formatShortFileSize(this, item.optLong("size"))));
             Ui.clickable(row, v -> open(target, dir));
-            if (!dir) {
+            if (dir) {
+                ActionSheet.bindLongPress(row, () -> ActionSheet.with(this)
+                        .title(name)
+                        .subtitle(target)
+                        .add(ActionSheet.Item.of("open", getString(R.string.cm_open_folder),
+                                R.drawable.ic_web_folder, 1, () -> open(target, true)))
+                        .add(ActionSheet.Item.of("copy_path", getString(R.string.run_copy_path),
+                                R.drawable.ic_web_copy, 2, () -> {
+                                    ActionSheet.copyToClipboard(this, "Path", target);
+                                    toast(getString(R.string.cm_copied, target));
+                                }))
+                        .show());
+            } else {
                 String rawUrl = api.url(endpoint("raw", "/download", target));
-                MediaMenu.attach(this, row, rawUrl, name, "", "", true, () -> open(target, false), null);
+                String ext = target.substring(target.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT);
+                boolean isMedia = ext.equals("png") || ext.equals("jpg") || ext.equals("jpeg")
+                        || ext.equals("gif") || ext.equals("webp") || ext.equals("bmp")
+                        || MediaActivity.isVideo(null, target);
+                if (isMedia) {
+                    MediaMenu.attach(this, row, rawUrl, name, "", "", true, () -> open(target, false), null);
+                } else {
+                    ActionSheet.bindLongPress(row, () -> {
+                        ActionSheet.Builder sheet = ActionSheet.with(this)
+                                .title(name)
+                                .subtitle(target)
+                                .add(ActionSheet.Item.of("open", getString(R.string.cm_open_file),
+                                        R.drawable.ic_web_overview, 1, () -> open(target, false)));
+                        if (runId == null) {
+                            sheet.add(ActionSheet.Item.of("editor", getString(R.string.cm_open_in_editor),
+                                    R.drawable.ic_web_edit, 1, () -> startActivity(
+                                            EditorActivity.intent(this, "#/editor?path=" + Uri.encode(target)))));
+                        }
+                        sheet.add(ActionSheet.Item.of("download", getString(R.string.media_action_download),
+                                R.drawable.ic_web_download, 2,
+                                () -> MediaDownload.download(this, rawUrl, name, "file")));
+                        sheet.add(ActionSheet.Item.of("share", getString(R.string.media_action_share),
+                                R.drawable.ic_web_send, 2,
+                                () -> MediaDownload.share(this, rawUrl, name, "file")));
+                        sheet.add(ActionSheet.Item.of("copy_path", getString(R.string.run_copy_path),
+                                R.drawable.ic_web_copy, 3, () -> {
+                                    ActionSheet.copyToClipboard(this, "Path", target);
+                                    toast(getString(R.string.cm_copied, target));
+                                }));
+                        sheet.show();
+                    });
+                }
             }
             content.addView(row);
             content.addView(Ui.divider(this));

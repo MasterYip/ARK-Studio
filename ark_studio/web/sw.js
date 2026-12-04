@@ -5,7 +5,7 @@
 // The shell list is intentionally explicit.  A Python test compares it with the
 // files under web/js so a new module cannot silently be missing from offline
 // mode.  Bump CACHE_VERSION whenever the shell changes.
-const CACHE_VERSION = "ark-shell-v514";
+const CACHE_VERSION = "ark-shell-v549";
 const SHELL_ASSETS = [
   "./vendor/dompurify/purify.es.js",
   "./vendor/marked/marked.esm.js",
@@ -36,6 +36,7 @@ const SHELL_ASSETS = [
   "./brand/icon-512.png",
   "./brand/icon-maskable-512.png",
   "./css/app.css",
+  "./css/notifications.css",
   "./css/login.css",
   "./css/startup.css",
   "./css/mobile.css",
@@ -56,6 +57,7 @@ const SHELL_ASSETS = [
   "./js/agent-rules-model.js",
   "./js/api.js",
   "./js/device-merge.js",
+  "./js/deploy-command-model.js",
   "./js/client-cache.js",
   "./js/client-cache-model.js",
   "./js/live-sync.js",
@@ -95,6 +97,11 @@ const SHELL_ASSETS = [
   "./js/assignee.js",
   "./js/profile.js",
   "./js/users.js",
+  "./js/ui-mode.js",
+  "./js/simple-feed-model.js",
+  "./js/usage-telemetry-model.js",
+  "./js/usage-telemetry.js",
+  "./js/usage-telemetry-panel.js",
   "./js/comments.js",
   "./js/comment-reveal.js",
   "./js/comments-model.js",
@@ -222,7 +229,10 @@ const SHELL_ASSETS = [
   "./js/session-workspace.js",
   "./js/session-handoff.js",
   "./js/session-sidebar.js",
+  "./js/remote-worker-card.js",
+  "./js/notifications-center.js",
   "./js/session-presets.js",
+  "./js/session-composer-store.js",
   "./js/rename-dialogs.js",
   "./js/session-sidebar-model.js",
   "./js/launch-dialog-model.js",
@@ -321,6 +331,7 @@ const SHELL_ASSETS = [
   "./js/views/onboarding.js",
   "./js/views/prompt-library.js",
   "./js/views/overview.js",
+  "./js/views/simple-home.js",
   "./js/views/plan.js",
   "./js/views/production.js",
   "./js/views/review.js",
@@ -332,6 +343,7 @@ const SHELL_ASSETS = [
   "./js/views/setup-health.js",
   "./js/views/server-settings.js",
   "./js/views/setup-resources.js",
+  "./js/views/deploy-command-panel.js",
   "./js/views/tasks.js",
   "./js/views/topics.js",
   "./js/views/welcome.js",
@@ -355,7 +367,7 @@ async function cacheShell() {
   if (!response.ok || response.redirected) return;
   const html = await response.clone().text();
   const version = html.match(/name="ark-build" content="([A-Za-z0-9_.-]+)"/)?.[1];
-  if (!version) return; // Never store a sign-in form/CSRF token as the shell.
+  if (!version || html.includes('class="login-form"')) return; // Never store a sign-in form/CSRF token as the shell.
   // Reuse versioned HTTP-cache entries from the completed first visit. Bound
   // concurrency so offline preparation cannot saturate a slow connection.
   const assets = SHELL_ASSETS.filter((path) => path !== "./" && path !== "./index.html");
@@ -374,7 +386,7 @@ async function cacheShell() {
 
 self.addEventListener("install", (event) => {
   event.waitUntil((async () => {
-    await cacheShell();
+    await cacheShell().catch(() => {});
     await self.skipWaiting();
   })());
 });
@@ -523,15 +535,24 @@ async function networkFirstNavigation(request, event) {
   const cache = await caches.open(CACHE_VERSION);
   const network = (async () => {
     const response = await fetch(request, { cache: "no-store" });
+    if (response.redirected && response.url) return Response.redirect(response.url, 302);
     if (response.ok && !response.redirected && response.headers.get("Content-Type")?.includes("text/html")) {
       const html = await response.clone().text();
-      if (html.includes('name="ark-build"')) await cache.put(INDEX, response.clone());
+      if (html.includes('name="ark-build"') && !html.includes('class="login-form"')) {
+        await cache.put(INDEX, response.clone());
+      }
     }
     return response;
   })();
   event.waitUntil(network.catch(() => {}));
   const fallback = await cache.match(INDEX);
-  if (!fallback) return network;
+  if (!fallback) {
+    return network.catch(async (err) => {
+      const anyCached = await caches.match(INDEX);
+      if (anyCached) return anyCached;
+      throw err;
+    });
+  }
   let timer;
   try {
     return await Promise.race([

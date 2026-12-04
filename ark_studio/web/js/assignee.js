@@ -5,30 +5,34 @@
 // Not to be confused with `unit.assignees`, the agent/person *units* attached
 // through assigned_to links; those keep their own UI.
 
-import { api } from "./api.js";
+import { api, projectRequest, tabProjectId } from "./api.js";
 import { h } from "./dom.js";
 import { t } from "./i18n.js";
 import { railChip } from "./filter-chip-menu.js";
 import { displayName, paintAvatar, registerUserPainter, userCard, userLabel, userName } from "./users.js";
 
-const cache = { project: "", data: null, promise: null };
+const caches = new Map(); // projectId -> { data, promise }
 
-/** Picker users for the current project: { users: [{username, display_name}], me }. */
+/** Picker users for the current (or named) project: { users: [{username, display_name}], me }. */
 export function loadAssignees(projectId = "", { refresh = false } = {}) {
-  if (cache.project === projectId && cache.promise) return cache.promise;
-  if (cache.project === projectId && cache.data && !refresh) return Promise.resolve(cache.data);
-  // refresh: fetch again but keep serving the old list until the reply lands.
-  if (cache.project !== projectId) cache.data = null;
-  cache.project = projectId;
-  cache.promise = api.assignees()
-    .catch(() => (cache.project === projectId && cache.data) || { users: [], me: "" })
-    .then((data) => { if (cache.project === projectId) cache.data = data; return data; })
-    .finally(() => { if (cache.project === projectId) cache.promise = null; });
-  return cache.promise;
+  const key = String(projectId || tabProjectId() || "");
+  let entry = caches.get(key);
+  if (!entry) { entry = { data: null, promise: null }; caches.set(key, entry); }
+  if (entry.promise) return entry.promise;
+  if (entry.data && !refresh) return Promise.resolve(entry.data);
+  const req = key && key !== tabProjectId()
+    ? projectRequest(key, "/api/project/assignees")
+    : api.assignees();
+  entry.promise = req
+    .catch(() => entry.data || { users: [], me: "" })
+    .then((data) => { entry.data = data; return data; })
+    .finally(() => { entry.promise = null; });
+  return entry.promise;
 }
 
 export function cachedAssignees(projectId = "") {
-  return cache.project === projectId ? cache.data : null;
+  const key = String(projectId || tabProjectId() || "");
+  return caches.get(key)?.data || null;
 }
 
 function hue(name = "") {

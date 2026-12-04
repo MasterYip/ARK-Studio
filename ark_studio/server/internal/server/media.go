@@ -218,6 +218,9 @@ func (c *reqCtx) sendFile(path, ctype string, download bool) error {
 		return nil // headers are out; nothing useful left to report
 	}
 	defer f.Close()
+	// Release the admission slot before streaming bytes so active video Range
+	// requests cannot starve concurrent API calls.
+	c.detachFromRequestLimits()
 	f.Seek(start, io.SeekStart) //nolint:errcheck
 	io.CopyN(c.w, f, length)    //nolint:errcheck // client may abort a seek
 	return nil

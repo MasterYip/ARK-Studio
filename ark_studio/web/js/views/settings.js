@@ -63,7 +63,7 @@ import { appearanceOverrides, APPEARANCE_CHANGED } from "../appearance-overrides
 import { homeFilterPanel } from "../home-filter-ui.js";
 import {
   SETTINGS_TABS, DEFAULT_SETTINGS_TAB, GRAPH_SECTION, resolveSettingsTab, settingsLink, settingsTabScope,
-  visibleScopes, visibleSections, defaultView, searchTerms, matchesSearch,
+  visibleScopes, visibleSections, isTabVisibleInMode, defaultView, searchTerms, matchesSearch,
   SECTION_POLICY,
 } from "../settings-tabs.js";
 import { serverAssistantPanel, serverEnvironmentPanel } from "./server-settings.js";
@@ -83,6 +83,8 @@ import { projectStoragePanel } from "../project-storage-panel.js";
 import { aboutOverviewCard, aboutUpdateBlock, appOverviewCard, appSettingsPanel, settingsScopeLine } from "../about.js";
 import { setupHealthCard } from "./setup-health.js";
 import { inDesktopApp } from "../desktop-update-model.js";
+import { getUiMode, setUiMode } from "../ui-mode.js";
+import { usageTelemetryBlock } from "../usage-telemetry-panel.js";
 
 const FIELDS = [
   {
@@ -2912,7 +2914,8 @@ export function renderSettings(host, ctx) {
       h("input", { type: "checkbox", checked: agentMessagesEnabled(), "data-agent-messages-toggle": "1",
         onchange: (event) => setAgentMessagesEnabled(event.target.checked) }),
       h("span", null, t("settings.advanced.messages"))),
-    h("p", { class: "muted small" }, t("settings.advanced.messages_hint")));
+    h("p", { class: "muted small" }, t("settings.advanced.messages_hint")),
+    usageTelemetryBlock(ctx));
 
   // ------------------------------------------------------------ common
   // The landing page: the few things people look for first, one click each.
@@ -2922,25 +2925,28 @@ export function renderSettings(host, ctx) {
     selectTab(resolved.tab, resolved.section || "", resolved.view || "");
   };
   const themeName = () => t(`profile.theme_${themePref()}`);
+  const uiModeName = () => t(`ui_mode.badge.${getUiMode(ctx.S.session?.user || "local")}`);
   const commonLink = (id, iconName, label, value) => h("button", {
     class: "settings-common-link", type: "button", "data-settings-jump": id, onclick: () => jump(id),
   }, icon(iconName, "sm"), h("span", { class: "settings-common-copy" }, h("b", null, label), value ? h("small", null, value) : null),
   icon("chevronRight", "sm"));
+  const simpleMode = getUiMode(ctx.S.session?.user) === "simple";
   const canInvite = hasProject && canManageInvites(ctx.S.session, ctx.S.project);
   const commonPanel = h("section", { class: "panel settings-panel settings-common", "data-settings-common": "" },
     h("div", { class: "settings-common-list" },
       commonLink("display", "sun", t("settings.overview.language_theme"),
-        `${getLang() === "zh" ? "中文" : "English"} · ${themeName()}`), // i18n-ignore: language names shown in their own language
+        `${getLang() === "zh" ? "中文" : "English"} · ${themeName()} · ${uiModeName()}`), // i18n-ignore: language names shown in their own language
       hasProject ? commonLink("assistant", "sparkles", t("settings.common.assistant"), t("settings.common.assistant_hint")) : null,
       hasProject ? commonLink("personalAgents", "shield", t("settings.session_defaults.title"),
         t(defaultSessionAccess() === "full_access" ? "tasks.launcher.access_full_access_title" : "tasks.launcher.access_read_only_title")) : null,
+      hasProject ? commonLink("resources", "folder", t("settings.tab.resources"), t("settings.tab.resources_hint")) : null,
       canInvite ? commonLink("members", "user", t("settings.common.invite"), t("settings.common.invite_hint")) : null,
-      isOrgAdmin ? commonLink("health", "activity", t("settings.tab.health"), t("settings.tab.health_hint")) : null,
+      !simpleMode && isOrgAdmin ? commonLink("health", "activity", t("settings.tab.health"), t("settings.tab.health_hint")) : null,
       commonLink("mobile", "smartphone", t("settings.common.mobile"), t("settings.tab.mobile_hint")),
-      commonLink("agentAccess", "key", t("settings.overview.agent_access"), t("settings.overview.agent_access_hint")),
-      commonLink("shortcuts", "command", t("settings.shortcuts"), t("settings.common.shortcuts_hint")),
-      hasProject && visibleSections(["trash"], ctx.S.session).length ? commonLink("trash", "trash", t("trash.title"), t("trash.hint")) : null,
-      commonLink("guidance", "play", t("tour.title"), t("settings.overview.guide_hint")),
+      !simpleMode ? commonLink("agentAccess", "key", t("settings.overview.agent_access"), t("settings.overview.agent_access_hint")) : null,
+      !simpleMode ? commonLink("shortcuts", "command", t("settings.shortcuts"), t("settings.common.shortcuts_hint")) : null,
+      !simpleMode && hasProject && visibleSections(["trash"], ctx.S.session).length ? commonLink("trash", "trash", t("trash.title"), t("trash.hint")) : null,
+      !simpleMode ? commonLink("guidance", "play", t("tour.title"), t("settings.overview.guide_hint")) : null,
       // App and About close the same list, as rows like the others.
       desktopApp ? appOverviewCard(() => jump("app")) : null,
       aboutOverviewCard(() => jump("about"))));
@@ -3018,7 +3024,7 @@ export function renderSettings(host, ctx) {
     account: [accountPanel],
     // Own Linux account for terminals: servers with sign-in only.
     environment: [linuxPanel, ...(!sessionInfo.local && sessionInfo.authenticated ? [terminalAccountPanel()] : [])],
-    display: [appearancePanel()],
+    display: [appearancePanel(ctx.S.session?.user || "local")],
     uiTheme: [personalPaletteEditor.panel],
     homeFilter: projectOnly([homeFilterPanel(ctx)]),
     graph: [graphLayout],
@@ -3106,8 +3112,9 @@ export function renderSettings(host, ctx) {
     browser: { label: t("settings.browser_scope"), icon: "globe", hint: t("settings.tab.browser_hint") },
     about: { label: t("about.title"), icon: "info", hint: t("about.hint") },
   };
-  const scopes = visibleScopes({ hasProject, orgAdmin: isOrgAdmin });
+  const scopes = visibleScopes({ hasProject, orgAdmin: isOrgAdmin, simpleMode });
   const tabs = SETTINGS_TABS
+    .filter((tab) => isTabVisibleInMode(tab.id, simpleMode))
     .filter((tab) => tab.scope === "home" || tab.scope === "about" || scopes.includes(tab.scope))
     .map((tab) => ({ ...tab, ...tabMeta[tab.id],
       // Only what this person may change (and what has panels here).
@@ -3198,6 +3205,15 @@ export function renderSettings(host, ctx) {
     if (atTop || atBottom) event.preventDefault();
   }, { passive: false });
   const navFoot = h("div", { class: "settings-nav-foot" });
+  if (simpleMode) {
+    navFoot.appendChild(h("div", { class: "settings-simple-hint", "data-settings-simple-hint": "1" },
+      h("span", { class: "muted small" }, t("settings.simple_hidden_hint")),
+      h("button", {
+        class: "link settings-simple-switch",
+        type: "button",
+        onclick: () => setUiMode("full", ctx.S.session?.user || "local"),
+      }, t("settings.simple_switch_full"))));
+  }
   for (const tab of tabs.filter((item) => item.scope === "about")) navFoot.appendChild(navItem(tab, { withIcon: true }));
   navFoot.appendChild(settingsScopeLine(() => jump("app")));
   nav.appendChild(navFoot);

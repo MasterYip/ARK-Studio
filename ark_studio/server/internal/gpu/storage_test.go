@@ -94,8 +94,8 @@ func TestParseStorageSection(t *testing.T) {
 			t.Errorf("%q: want no storage, got %v", text, got)
 		}
 	}
-	if !strings.Contains(SystemCommand, StorageCommand) || !strings.Contains(StorageCommand, "df -PB1") {
-		t.Error("SystemCommand must run the df section")
+	if !strings.Contains(SystemCommand, StorageCommand) || !strings.Contains(StorageCommand, "timeout 2 df -PlB1") {
+		t.Error("SystemCommand must run the local-only timed df section")
 	}
 }
 

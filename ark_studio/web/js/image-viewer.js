@@ -283,6 +283,15 @@ export function mediaLightboxKind(item = {}) {
  * Other files show their name and an Open button (`onOpen(item)`).
  * @param {object} opts { items, index, title, srcOf(item) -> url, onOpen(item) }
  */
+function releaseMedia(root) {
+  if (!root?.querySelectorAll) return;
+  for (const el of root.querySelectorAll("video, audio")) {
+    try { el.pause?.(); } catch { /* noop */ }
+    try { el.removeAttribute?.("src"); } catch { /* noop */ }
+    try { el.load?.(); } catch { /* noop */ }
+  }
+}
+
 export function openMediaLightbox({ items = [], index = 0, title = "", srcOf = (item) => item.url, onOpen = null } = {}) {
   if (!items.length) return null;
   document.querySelector(".iv-overlay")?.__ivClose?.();
@@ -301,6 +310,7 @@ export function openMediaLightbox({ items = [], index = 0, title = "", srcOf = (
     if (closed) return;
     closed = true;
     viewer?.destroy();
+    releaseMedia(stage);
     overlay.remove();
     document.removeEventListener("keydown", onKey, true);
     previousFocus?.focus?.({ preventScroll: true });
@@ -309,6 +319,7 @@ export function openMediaLightbox({ items = [], index = 0, title = "", srcOf = (
     current = i;
     viewer?.destroy();
     viewer = null;
+    releaseMedia(stage);
     stage.replaceChildren();
     const item = items[current];
     const label = item.caption || item.title || String(item.url || "").split(/[\/]/).pop() || t("viewer.image");
@@ -323,7 +334,25 @@ export function openMediaLightbox({ items = [], index = 0, title = "", srcOf = (
       stage.appendChild(viewer.el);
       viewer.focus();
     } else if (kind === "video") {
-      stage.appendChild(h("video", { class: "iv-video", src, controls: true, autoplay: true, playsinline: true, preload: "metadata" }));
+      const video = h("video", { class: "iv-video", src, controls: true, autoplay: true, playsinline: true, preload: "metadata" });
+      if (item.startTime != null) {
+        const startAt = Number(item.startTime);
+        const endAt = item.endTime != null ? Number(item.endTime) : null;
+        if (Number.isFinite(startAt)) {
+          video.dataset.anchorSeekBound = "1";
+          const start = () => { video.currentTime = startAt; video.play?.()?.catch?.(() => {}); };
+          if (video.readyState >= 1) start();
+          else video.addEventListener("loadedmetadata", start, { once: true });
+          if (endAt != null && Number.isFinite(endAt)) {
+            const stop = () => {
+              if (video.currentTime >= endAt) { video.pause?.(); video.removeEventListener("timeupdate", stop); }
+            };
+            video.addEventListener("timeupdate", stop);
+          }
+          if (item.timeLabel) video.title = item.timeLabel;
+        }
+      }
+      stage.appendChild(video);
     } else if (kind === "audio") {
       stage.appendChild(h("audio", { class: "iv-audio", src, controls: true, autoplay: true, preload: "metadata" }));
     } else if (kind === "pdf") {

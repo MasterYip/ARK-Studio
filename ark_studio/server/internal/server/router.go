@@ -209,6 +209,8 @@ func init() {
 		exact(needsHistoryPath, (*reqCtx).getNeedsHistory),
 		// Go only (myboard.go; ids in GoOnlyRoutes).
 		exact(meBoardPath, (*reqCtx).getMeBoard),
+		// Go only (routes_device_aliases.go, T-0275: user custom device names).
+		exact(deviceAliasesPath, (*reqCtx).deviceAliasesGet),
 		// Go only (routes_importark.go, T-0070: import from another ARK project).
 		when(isImportArkPath, (*reqCtx).importArkGet),
 		// Go only (routes_reviews.go; ids in GoOnlyRoutes).
@@ -285,6 +287,8 @@ func init() {
 		exact(presenceAnnouncePath, func(c *reqCtx) error { return c.presenceAnnounce(c.body) }),
 		// Go only (routes_workers.go, T-0247 remote workstation bridge).
 		when(isWorkersPostPath, func(c *reqCtx, path string) error { return c.workersPost(path, c.body) }),
+		// Go only (routes_device_aliases.go, T-0275: user custom device names).
+		exact(deviceAliasesPath, func(c *reqCtx) error { return c.deviceAliasesPost(c.body) }),
 		// Go only (routes_agentwatch.go, T-0044 experimental messages).
 		exact(humanMessagesPath, (*reqCtx).humanMessages),
 		// Go only (routes_agentrules.go, T-0053).

@@ -1,4 +1,4 @@
-import { api } from "./api.js";
+import { api, projectApi } from "./api.js";
 import { h } from "./dom.js";
 import { t } from "./i18n.js";
 import { createInspectorPreview, placeFloating } from "./inspector.js";
@@ -11,6 +11,10 @@ export function installUnitReferences(ctx) {
   let anchor = null, card = null, showTimer = null, hideTimer = null, request = null;
   let project = null, version = 0, point = null;
   const projectKey = () => ctx.S.project?.id;
+  const linkProject = (el) => {
+    const host = el?.closest?.("[data-project], [data-hc-project]");
+    return host?.dataset?.project || host?.dataset?.hcProject || "";
+  };
   const linkAt = (target) => target instanceof Element ? target.closest(SELECTOR) : null;
   const inside = (target) => target instanceof Node && (anchor?.contains(target) || card?.contains(target));
 
@@ -36,17 +40,19 @@ export function installUnitReferences(ctx) {
   function openDetails(ref, point = null, link = null) {
     close();
     // [[prj_xxx/T-0042]]: a node in another project (an import's source, or where a moved node went).
+    // Also honor an ancestor [data-project]/[data-hc-project] on #/myboard.
     const cross = parseCrossRef(ref);
-    if (cross) {
-      if (cross.project === ctx.S.project?.id) ctx.openUnit?.(cross.uid, point, { revealPane: true });
-      else Promise.resolve(ctx.switchProject?.({ id: cross.project })).then(() => {
-        if (cross.project === projectKey()) ctx.openUnit?.(cross.uid, null, { revealPane: true });
+    const targetProject = cross ? cross.project : linkProject(link);
+    const uid = cross ? cross.uid : ref;
+    if (targetProject && targetProject !== projectKey()) {
+      Promise.resolve(ctx.switchProject?.({ id: targetProject })).then(() => {
+        if (targetProject === projectKey()) ctx.openUnit?.(uid, null, { revealPane: true });
       });
       return;
     }
     // The node is also selected in the view on screen (Map, board, topic).
-    Promise.resolve(ctx.openUnit?.(ref, point, { revealPane: true, ...(link?.closest(".read-view") ? { readOnly: true } : {}) }))
-      .then(() => ctx.revealUnitInView?.(ref));
+    Promise.resolve(ctx.openUnit?.(uid, point, { revealPane: true, ...(link?.closest(".read-view") ? { readOnly: true } : {}) }))
+      .then(() => ctx.revealUnitInView?.(uid));
   }
 
   function bindCard(link) {
@@ -70,11 +76,25 @@ export function installUnitReferences(ctx) {
       request = null;
       return;
     }
+    const pid = cross ? cross.project : linkProject(link);
+    const uid = cross ? cross.uid : ref;
+    const isOther = Boolean(pid && pid !== projectKey());
     try {
-      const { unit } = await api.unit(cross ? cross.uid : ref, { signal: controller.signal });
+      const { unit } = isOther
+        ? await projectApi(pid).unit(uid, { signal: controller.signal })
+        : await api.unit(uid, { signal: controller.signal });
       if (current !== version || project !== projectKey() || !link.isConnected) return;
       card.remove();
-      card = createInspectorPreview(ctx, unit, point, () => { link.focus({ preventScroll: true }); close(); });
+      const previewCtx = isOther
+        ? {
+          ...ctx,
+          S: { ...ctx.S, project: { id: pid, name: (ctx.S?.projects || []).find((p) => p.id === pid)?.name || pid } },
+          openUnit: (u) => Promise.resolve(ctx.switchProject?.({ id: pid })).then(() => {
+            if (pid === projectKey()) ctx.openUnit?.(u, null, { revealPane: true });
+          }),
+        }
+        : ctx;
+      card = createInspectorPreview(previewCtx, unit, point, () => { link.focus({ preventScroll: true }); close(); });
       bindCard(link);
     } catch (error) {
       if (current !== version || error.name === "AbortError") return;

@@ -3,12 +3,47 @@ import { t } from "./i18n.js";
 import { icon } from "./icons.js";
 import { displayPrefs, setDisplayPrefs } from "./appearance.js";
 import { applyThemePref, themePref } from "./profile.js";
+import { getUiMode, setUiMode } from "./ui-mode.js";
 
 // Theme preference values; the visible option labels are profile.theme_<mode>.
 const THEME_MODES = ["system", "light", "dark"];
+const UI_MODE_OPTIONS = ["simple", "full"]; // i18n-ignore: mode ids, labels from t()
 
-export function appearancePanel() {
+export function appearancePanel(user = "local") {
   const prefs = displayPrefs();
+  let currentUiMode = getUiMode(user);
+  const modeButtons = [];
+  const syncModeButtons = () => {
+    for (const btn of modeButtons) {
+      const on = btn.dataset.uiModeOption === currentUiMode;
+      btn.classList.toggle("is-on", on);
+      btn.setAttribute("aria-pressed", String(on));
+    }
+  };
+  const modePicker = h("div", { class: "ui-mode-settings", "data-ui-mode-settings": "" },
+    h("div", { class: "ui-mode-settings-head" },
+      h("span", { class: "physics-name" }, t("ui_mode.pick_title")),
+      h("span", { class: "muted small" }, t("ui_mode.settings_hint"))),
+    h("div", { class: "ui-mode-settings-grid", role: "group", "aria-label": t("ui_mode.pick_title") },
+      ...UI_MODE_OPTIONS.map((mode) => {
+        const btn = h("button", {
+          class: `ui-mode-settings-card${currentUiMode === mode ? " is-on" : ""}`,
+          type: "button",
+          dataset: { uiModeOption: mode },
+          "aria-pressed": String(currentUiMode === mode),
+          onclick: () => {
+            if (currentUiMode === mode) return;
+            currentUiMode = setUiMode(mode, user);
+            syncModeButtons();
+          },
+        },
+          h("div", { class: "ui-mode-settings-title" },
+            h("strong", null, t(`ui_mode.${mode}.title`)),
+            h("span", { class: "ui-mode-settings-tag" }, t(`ui_mode.${mode}.tag`))),
+          h("p", { class: "muted small" }, t(`ui_mode.${mode}.desc`)));
+        modeButtons.push(btn);
+        return btn;
+      })));
   const theme = h("select", { class: "input", "data-theme-pref": "", "aria-label": t("profile.theme") },
     ...THEME_MODES.map(mode => h("option", {
       value: mode, selected: themePref() === mode,
@@ -38,6 +73,7 @@ export function appearancePanel() {
   // box before the name.
   return h("section", { class: "panel settings-panel", "data-display-settings": "" },
     h("div", { class: "panel-head" }, h("h3", null, t("settings.display.title")), reset),
+    modePicker,
     h("label", { class: "display-row" }, h("span", { class: "physics-name" }, t("profile.theme")), theme),
     h("label", { class: "display-toggle" }, high, h("span", null, t("settings.display.high_contrast"))),
     h("label", { class: "display-toggle", title: t("settings.display.dark_soft_hint") }, soft,

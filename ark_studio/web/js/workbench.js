@@ -8,10 +8,22 @@
 // its state.  The shell is a desktop feature: at 980px and below (and on
 // phones) the classic layout applies unchanged.
 
-import { h, clear } from "./dom.js";
+import { h, clear, relativeTime, fmtDateTime, copyText } from "./dom.js";
 import { t } from "./i18n.js";
 import { icon } from "./icons.js";
 import { openContextMenu } from "./context-menu.js";
+import { TELEMETRY_CHANGED, isTelemetryEnabled } from "./usage-telemetry.js";
+import {
+  listNotifications,
+  unreadCount,
+  highestUnreadSeverity,
+  markAllRead,
+  dismissNotification,
+  clearNotifications,
+  setDrawerOpen,
+  isDrawerOpen,
+  subscribeNotifications,
+} from "./notifications-center.js";
 import {
   WORKBENCH_STORE_KEY, VIEW_DEFAULTS, CONTAINERS, DEFAULT_SIZES, SECTION_AXIS, parseWorkbench, serializeWorkbench,
   moveViewToSection, splitView, moveSection, mergeSection, activateView, setContainerVisible, toggleContainer,
@@ -987,6 +999,7 @@ export function render() {
   if (!on) {
     shownViews = new Set();
     for (const name of ["left-w", "right-w", "bottom-h"]) root.setProperty(`--wb-${name}`, "0px");
+    if (isDrawerOpen()) setDrawerOpen(false);
     // Classic layout: hand every view element back (hidden) so panels that
     // mounted into it can be re-mounted elsewhere by their owners.
     return;
@@ -1050,6 +1063,212 @@ function loadGitInfo() {
     .finally(() => renderStatus());
 }
 
+// -------------------------------------------------- notification center
+let notifUi = null;
+
+function notifSeverityIcon(kind) {
+  if (kind === "ok") return "check";
+  if (kind === "warn" || kind === "err") return "alert";
+  return "info";
+}
+
+function attachNotifDismissListeners(on) {
+  if (!notifUi) return;
+  if (on && !notifUi.listenersAttached) {
+    document.addEventListener("pointerdown", notifUi.onOutsidePointer, true);
+    document.addEventListener("keydown", notifUi.onKeyDown);
+    notifUi.listenersAttached = true;
+    if (!notifUi.timeRefreshTimer) {
+      notifUi.timeRefreshTimer = setInterval(() => {
+        if (isDrawerOpen()) renderNotifDrawer();
+      }, 30_000);
+    }
+  } else if (!on && notifUi.listenersAttached) {
+    document.removeEventListener("pointerdown", notifUi.onOutsidePointer, true);
+    document.removeEventListener("keydown", notifUi.onKeyDown);
+    notifUi.listenersAttached = false;
+    if (notifUi.timeRefreshTimer) {
+      clearInterval(notifUi.timeRefreshTimer);
+      notifUi.timeRefreshTimer = 0;
+    }
+  }
+}
+
+function renderNotifDrawer() {
+  if (!notifUi) return;
+  const open = isDrawerOpen() && shellActive();
+  notifUi.drawer.hidden = !open;
+  notifUi.drawer.setAttribute("aria-label", t("notif.title"));
+  attachNotifDismissListeners(open);
+  if (!open) return;
+
+  const items = listNotifications();
+  const unread = unreadCount();
+  clear(notifUi.drawer);
+
+  const head = h("div", { class: "wb-notif-head" },
+    h("span", { class: "wb-notif-title" }, t("notif.title")),
+    items.length ? h("span", { class: "wb-notif-total" }, String(items.length)) : null,
+    h("div", { class: "wb-notif-actions" },
+      h("button", {
+        class: "wb-notif-head-btn",
+        type: "button",
+        disabled: unread === 0,
+        onclick: () => markAllRead(),
+      }, t("notif.mark_all_read")),
+      h("button", {
+        class: "wb-notif-head-btn",
+        type: "button",
+        disabled: items.length === 0,
+        onclick: () => clearNotifications(),
+      }, t("notif.clear_all")),
+      h("button", {
+        class: "wb-notif-close",
+        type: "button",
+        title: t("action.close"),
+        "aria-label": t("action.close"),
+        onclick: () => setDrawerOpen(false),
+      }, icon("x", "sm")),
+    ),
+  );
+
+  const list = h("div", { class: "wb-notif-list" });
+  if (!items.length) {
+    list.appendChild(h("div", { class: "wb-notif-empty" },
+      icon("bell", "sm"),
+      h("span", null, t("notif.empty")),
+    ));
+  } else {
+    for (const item of items) {
+      let copyTimer = 0;
+      const copyBtn = h("button", {
+        class: "wb-notif-item-btn",
+        type: "button",
+        title: t("notif.copy"),
+        "aria-label": t("notif.copy"),
+        onclick: async (event) => {
+          event.stopPropagation();
+          const ok = await copyText(item.message);
+          if (!ok) return;
+          copyBtn.classList.add("copied");
+          copyBtn.title = t("notif.copied");
+          copyBtn.setAttribute("aria-label", t("notif.copied"));
+          clear(copyBtn);
+          copyBtn.appendChild(icon("check", "sm"));
+          clearTimeout(copyTimer);
+          copyTimer = setTimeout(() => {
+            if (!copyBtn.isConnected) return;
+            copyBtn.classList.remove("copied");
+            copyBtn.title = t("notif.copy");
+            copyBtn.setAttribute("aria-label", t("notif.copy"));
+            clear(copyBtn);
+            copyBtn.appendChild(icon("copy", "sm"));
+          }, 1500);
+        },
+      }, icon("copy", "sm"));
+
+      const dismissBtn = h("button", {
+        class: "wb-notif-item-btn",
+        type: "button",
+        title: t("notif.dismiss"),
+        "aria-label": t("notif.dismiss"),
+        onclick: (event) => {
+          event.stopPropagation();
+          dismissNotification(item.id);
+        },
+      }, icon("x", "sm"));
+
+      list.appendChild(h("div", {
+        class: `wb-notif-item ${item.kind} ${item.read ? "" : "unread"}`.trim(),
+      },
+        h("span", { class: "wb-notif-item-icon", "aria-hidden": "true" }, icon(notifSeverityIcon(item.kind), "sm")),
+        h("div", { class: "wb-notif-item-body" },
+          h("div", { class: "wb-notif-item-msg" }, item.message),
+          h("div", { class: "wb-notif-item-meta" },
+            h("span", { class: "wb-notif-item-time", title: fmtDateTime(item.ts) }, relativeTime(item.ts)),
+            item.count > 1 ? h("span", {
+              class: "wb-notif-count",
+              title: t("notif.repeat_count", { n: item.count }),
+            }, `×${item.count}`) : null,
+            item.actionLabel ? h("span", { class: "wb-notif-action-tag" }, item.actionLabel) : null,
+          ),
+        ),
+        h("div", { class: "wb-notif-item-actions" }, copyBtn, dismissBtn),
+      ));
+    }
+  }
+
+  notifUi.drawer.append(head, list);
+}
+
+function updateNotifUi() {
+  if (!notifUi) return;
+  const unread = unreadCount();
+  const severity = highestUnreadSeverity();
+  const open = isDrawerOpen() && shellActive();
+  const label = unread > 0 ? t("notif.bell_unread", { n: unread }) : t("notif.bell_title");
+
+  notifUi.btn.classList.toggle("open", open);
+  notifUi.btn.classList.toggle("has-unread", unread > 0);
+  notifUi.btn.dataset.severity = severity;
+  notifUi.btn.title = label;
+  notifUi.btn.setAttribute("aria-label", label);
+  notifUi.btn.setAttribute("aria-expanded", open ? "true" : "false");
+
+  notifUi.badge.hidden = unread === 0;
+  notifUi.badge.textContent = unread > 99 ? "99+" : String(unread);
+
+  renderNotifDrawer();
+}
+
+function ensureNotifUi() {
+  if (notifUi) return notifUi;
+  const badge = h("span", { class: "wb-notif-badge", hidden: true });
+  const btn = h("button", {
+    class: "wb-status-item wb-notif-btn",
+    type: "button",
+    "aria-haspopup": "dialog",
+    "aria-expanded": "false",
+    onclick: (event) => {
+      event.stopPropagation();
+      const next = !isDrawerOpen();
+      if (next) markAllRead();
+      setDrawerOpen(next);
+    },
+  }, icon("bell", "sm"), badge);
+  const drawer = h("section", {
+    class: "wb-notif-drawer",
+    role: "dialog",
+    hidden: true,
+  });
+  document.body.appendChild(drawer);
+
+  notifUi = {
+    btn,
+    badge,
+    drawer,
+    listenersAttached: false,
+    timeRefreshTimer: 0,
+    onOutsidePointer: (event) => {
+      if (!isDrawerOpen()) return;
+      const target = event.target;
+      if (drawer.contains(target) || btn.contains(target)) return;
+      setDrawerOpen(false);
+    },
+    onKeyDown: (event) => {
+      if (event.key !== "Escape" || !isDrawerOpen()) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setDrawerOpen(false);
+      btn.focus();
+    },
+  };
+
+  subscribeNotifications(updateNotifUi);
+  updateNotifUi();
+  return notifUi;
+}
+
 function renderStatus() {
   if (!shell) return;
   const bar = shell.status;
@@ -1069,6 +1288,21 @@ function renderStatus() {
   const right = h("div", { class: "wb-status-right" });
   if (statusSegment && S.tab === "editor") right.appendChild(statusSegment);
   for (const el of statusItems.values()) right.appendChild(el);
+  if (isTelemetryEnabled()) {
+    right.appendChild(h("button", {
+      class: "wb-status-item wb-telemetry-rec",
+      type: "button",
+      "data-telemetry-rec": "1",
+      title: t("telemetry.rec_title"),
+      "aria-label": t("telemetry.rec_title"),
+      onclick: () => {
+        if (appCtx?.openSettingsAt) appCtx.openSettingsAt("experimental");
+        else location.hash = "#/settings/experimental";
+      },
+    },
+      h("span", { class: "wb-rec-dot", "aria-hidden": "true" }),
+      h("span", { class: "wb-rec-label" }, t("telemetry.rec_badge"))));
+  }
   const toggles = h("div", { class: "wb-status-toggles" });
   for (const name of CONTAINERS) {
     const state = containerState(name);
@@ -1080,6 +1314,9 @@ function renderStatus() {
     }, icon(`panel-${name}`, "sm")));
   }
   right.appendChild(toggles);
+  const notif = ensureNotifUi();
+  updateNotifUi();
+  right.appendChild(notif.btn);
   bar.append(left, right);
 }
 
@@ -1107,6 +1344,9 @@ export function initWorkbench(ctx, { onLayoutChange } = {}) {
       render();
       onChange?.({ previous: layout, layout, reason: "breakpoint" });
       window.dispatchEvent(new CustomEvent(WORKBENCH_CHANGED, { detail: { reason: "breakpoint" } }));
+    });
+    window.addEventListener(TELEMETRY_CHANGED, (event) => {
+      if (event?.detail?.reason === "toggle") renderStatus();
     });
   }
   render();

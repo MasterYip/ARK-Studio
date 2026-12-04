@@ -17,6 +17,7 @@ import android.widget.TextView;
 
 import com.masteryip.arkstudio.model.Markdown;
 import com.masteryip.arkstudio.model.WebRoutes;
+import com.masteryip.arkstudio.ui.ActionSheet;
 import com.masteryip.arkstudio.ui.Async;
 import com.masteryip.arkstudio.ui.Fmt;
 import com.masteryip.arkstudio.ui.Images;
@@ -69,6 +70,7 @@ public class NodeActivity extends BaseActivity {
         if (savedInstanceState != null) attachmentCaption = savedInstanceState.getString("attachment_caption", "");
         restoredDraft = (NodeTextEditor.Draft) getLastCustomNonConfigurationInstance();
         buildFrame(uid, true);
+        ActionSheet.bindLongPress(titleView, () -> { if (unit != null) NodeMenu.show(this, titleView, unit, false); });
         addIconAction(R.drawable.ic_web_edit, getString(R.string.web_editor),
                 v -> startActivity(EditorActivity.unit(this, uid)));
         addIconAction(R.drawable.ic_web_more, getString(R.string.ni_actions),
@@ -92,6 +94,7 @@ public class NodeActivity extends BaseActivity {
                     unit = result.optJSONObject("unit");
                     doneRefreshing();
                     if (unit == null) return;
+                    BadgeStore.get().markUnitOpened(session, api, "u:" + uid);
                     if (commentDraft != null) pendingComment = commentDraft.getText().toString();
                     commentDraft = null;
                     content.removeAllViews();
@@ -245,6 +248,7 @@ public class NodeActivity extends BaseActivity {
         if (!uid.isEmpty()) {
             TextView uidChip = Ui.chip(a, uid, Ui.muted(a), Ui.codeBg(a));
             uidChip.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+            ActionSheet.bindLongPress(uidChip, () -> NodeMenu.show(a, uidChip, unit, false));
             identity.addView(uidChip);
         }
         String status = unit.optString("status", "");
@@ -257,6 +261,7 @@ public class NodeActivity extends BaseActivity {
             identity.addView(Ui.chip(a, importance.toUpperCase(Locale.ROOT),
                     Ui.importanceColor(a, importance), Ui.importanceSoft(a, importance)));
         }
+        ActionSheet.bindLongPress(identity, () -> NodeMenu.show(a, identity, unit, false));
         idStrip.addView(identity);
         content.addView(idStrip, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 0, 0, 6));
 
@@ -264,6 +269,7 @@ public class NodeActivity extends BaseActivity {
         title.setLetterSpacing(-0.015f);
         title.setLineSpacing(0, 1.26f);
         title.setTextIsSelectable(true);
+        ActionSheet.bindLongPress(title, () -> NodeMenu.show(a, title, unit, false));
         content.addView(title, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 0, 0, 4));
     }
 

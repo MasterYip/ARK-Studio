@@ -140,28 +140,32 @@ export function openPromptPreview(idOrEntry, project, { onCopy, unit = "", user 
   return handle;
 }
 
-export function startPanel(ctx) {
+export function startPanel(ctx, { externalToggle = false, onToggle = null } = {}) {
   const project = ctx.S.project || {};
   loadComposedRules(project.id || "");
-  // "Connect your agent" (UI line A, UX-03): open until an agent first wrote
-  // to this project, then folded to one row with the connection state.  The
-  // person's own Show/Hide for this project wins.  On an example project it
-  // stays open ("try your agent on this example").
+  // "Connect your agent" / Starter prompts: expanded by default so users can
+  // immediately copy prompts; folds only when the user explicitly hides it.
   const hideKey = `${HIDE_KEY}:${project.id || "local"}`;
   let stored = null;
   try { stored = localStorage.getItem(hideKey); } catch { /* storage unavailable */ }
-  const hidden = stored === "1" || (stored === null && !project.demo && Boolean(ctx.S.overview?.agents?.first_at));
+  const hidden = stored === "1";
   const panel = h("section", { class: `panel start-panel ${hidden ? "collapsed" : ""}`.trim() });
+  if (externalToggle && hidden) panel.hidden = true;
   const status = h("div", { class: "start-status" });
   const connection = connectionStatus(ctx);
   let setupState = null;
 
-  const toggle = () => {
-    const now = !panel.classList.contains("collapsed");
+  const setCollapsed = (now) => {
     panel.classList.toggle("collapsed", now);
+    if (externalToggle) panel.hidden = now;
     try { localStorage.setItem(hideKey, now ? "1" : "0"); } catch { /* storage unavailable */ }
     toggleBtn.textContent = now ? t("start.show") : t("start.hide");
+    onToggle?.(now);
   };
+  const toggle = () => setCollapsed(!panel.classList.contains("collapsed"));
+  panel.isCollapsed = () => panel.classList.contains("collapsed");
+  panel.toggleStarter = toggle;
+  panel.setStarterCollapsed = setCollapsed;
   const toggleBtn = h("button", { class: "link", "data-start-toggle": "", onclick: toggle }, hidden ? t("start.show") : t("start.hide"));
 
   // One level: a title with one line of context, one setup element, and two
@@ -184,7 +188,9 @@ export function startPanel(ctx) {
   const copyEntry = (entry, unit = "") => copyPromptWithToken(
     (token) => entryPromptText(entry, project, { token, sessionId: newArkSessionId(), unit, user }),
     { projectId: project.id || "", user: ctx.S.session?.user || "local" })
-    .then((result) => { if (result?.copied) connection.refresh(); });
+    .then((result) => {
+      if (result?.copied) connection.refresh();
+    });
   const previewEntry = (entry, unit = "") => openPromptPreview(entry, project,
     { unit, user, onCopy: () => copyEntry(entry, unit) });
 
@@ -254,6 +260,7 @@ export function startPanel(ctx) {
     if (!pinned.length) cards.appendChild(h("p", { class: "muted start-none" }, t("prompts.none_pinned")));
   };
   renderCards();
+
   const more = h("div", { class: "start-more" },
     h("button", { class: "btn sm ghost", type: "button", "data-more-prompts": "", onclick: () => openPromptLibrary(lib) },
       icon("book", "sm"), t("prompts.more")));

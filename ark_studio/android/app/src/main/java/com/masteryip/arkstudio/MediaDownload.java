@@ -10,6 +10,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
 import android.provider.MediaStore;
+import android.provider.Settings;
 import android.webkit.MimeTypeMap;
 
 import androidx.core.content.FileProvider;
@@ -93,6 +94,14 @@ public final class MediaDownload {
         }, a::toastError);
     }
 
+    /** Returns true when a downloaded attachment is an Android APK package. */
+    static boolean isApk(String mime, String filename) {
+        if ("application/vnd.android.package-archive".equalsIgnoreCase(mime == null ? "" : mime.trim())) {
+            return true;
+        }
+        return filename != null && filename.trim().toLowerCase(Locale.ROOT).endsWith(".apk");
+    }
+
     /** Downloads an authenticated copy to cache and opens it with an external app (PDF, APK, video, etc.). */
     static void openWith(BaseActivity a, String url, String caption, String kind) {
         if (url == null || url.trim().isEmpty()) return;
@@ -101,9 +110,30 @@ public final class MediaDownload {
         a.toast(a.getString(R.string.media_preparing_share, displayName));
         Async.run(a, () -> downloadToShareCache(a, resolvedUrl, caption, kind), cached -> {
             Uri uri = FileProvider.getUriForFile(a, a.getPackageName() + ".fileprovider", cached.file);
+            boolean apk = isApk(cached.mime, cached.filename);
+            if (apk && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                    && !a.getPackageManager().canRequestPackageInstalls()) {
+                a.toast(a.getString(R.string.media_install_permission_needed));
+                try {
+                    a.startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                            Uri.parse("package:" + a.getPackageName())));
+                } catch (ActivityNotFoundException ignored) {
+                }
+                return;
+            }
+            String mime = apk ? "application/vnd.android.package-archive" : cached.mime;
             Intent view = new Intent(Intent.ACTION_VIEW)
-                    .setDataAndType(uri, cached.mime)
+                    .setDataAndType(uri, mime)
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            if (apk) {
+                view.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                try {
+                    a.startActivity(view);
+                    return;
+                } catch (ActivityNotFoundException ignored) {
+                    // Fall through to chooser below.
+                }
+            }
             try {
                 a.startActivity(Intent.createChooser(view, a.getString(R.string.media_action_open_with)));
             } catch (ActivityNotFoundException none) {

@@ -65,6 +65,15 @@ func fakeClaude() {
 		b, _ := json.Marshal(os.Args[1:])
 		_ = os.WriteFile(path, b, 0o644)
 	}
+	if path := os.Getenv("ARK_FAKE_CWD_FILE"); path != "" { // child cwd, worker env & pid for worker-switch tests
+		wd, _ := os.Getwd()
+		b, _ := json.Marshal(map[string]any{
+			"cwd":       wd,
+			"worker_id": os.Getenv("ARK_WORKER_ID"),
+			"pid":       os.Getpid(),
+		})
+		_ = os.WriteFile(path, b, 0o644)
+	}
 	if os.Getenv("ARK_FAKE_CLAUDE_OLD") == "1" && strings.Contains(args, "--input-format") {
 		fmt.Fprintln(os.Stderr, "error: unknown option '--input-format'")
 		os.Exit(1)

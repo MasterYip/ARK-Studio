@@ -141,6 +141,12 @@ func (c *reqCtx) doGet() error {
 	if c.path == appManifestPath { // Go only (app_manifest.go)
 		return c.getAppManifest()
 	}
+	if c.path == installScriptPath { // Go only (install_serve.go)
+		return c.getInstallScript()
+	}
+	if c.path == installBinaryPath { // Go only (install_serve.go)
+		return c.getInstallBinary()
+	}
 	return c.static()
 }
 

@@ -4,9 +4,12 @@ package gpu
 // system metrics query and the free-GPU ranking.
 
 import (
+	"context"
+	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"arkstudio/go/internal/compat/pyjson"
 	"arkstudio/go/internal/compat/pytext"
@@ -370,22 +373,46 @@ func splitStrip(raw string) []string {
 // parses; dataPaths are the remote data folders whose mounts are marked.
 //
 // The system query runs on its own SSH connection at the same time as the
-// GPU query (it takes the longer of the two, ~2.5 s with top and pmon,
-// instead of their sum); its result is used only when the GPU query works.
+// GPU query (it takes the longer of the two instead of their sum); its result
+// is used only when the GPU query works, and its context is canceled
+// immediately if the GPU query fails fast.
 func ProbeServer(server *pyjson.Object, runner Runner, timeout int, systemRunner Runner, dataPaths ...string) (*pyjson.Object, error) {
+	var sysCtxRunner ContextRunner
+	if systemRunner != nil {
+		if reflect.ValueOf(systemRunner).Pointer() == reflect.ValueOf(RunRemoteSystem).Pointer() {
+			sysCtxRunner = RunRemoteSystemContext
+		} else {
+			sysCtxRunner = func(_ context.Context, srv *pyjson.Object, limit int) CommandResult {
+				return systemRunner(srv, limit)
+			}
+		}
+	}
+	return ProbeServerContext(context.Background(), server, runner, timeout, sysCtxRunner, dataPaths...)
+}
+
+// ProbeServerContext is ProbeServer with a cancellable ContextRunner for the
+// concurrent system metrics query.
+func ProbeServerContext(parent context.Context, server *pyjson.Object, runner Runner, timeout int, systemRunner ContextRunner, dataPaths ...string) (*pyjson.Object, error) {
+	if parent == nil {
+		parent = context.Background()
+	}
+	started := time.Now()
 	limit := timeoutOf(server, timeout)
 	public := PublicServer(server)
 	payload := pyjson.NewObject("server", public.Value("name"), "host", public.Value("host"),
 		"port", public.Value("port"), "user", public.Value("user"), "ok", false, "gpus", []any{},
 		"warnings", []any{}, "error", nil, "duration_ms", int64(0), "command", ProbeCommandText())
+	sysCtx, cancelSys := context.WithCancel(parent)
+	defer cancelSys()
 	var sysDone chan CommandResult
 	if systemRunner != nil {
 		sysDone = make(chan CommandResult, 1) // buffered: a failed GPU query does not wait for it
-		go func() { sysDone <- systemRunner(server, limit) }()
+		go func() { sysDone <- systemRunner(sysCtx, server, limit) }()
 	}
 	result := runner(server, limit)
-	payload.Set("duration_ms", result.DurationMS)
 	if !result.OK() {
+		cancelSys()
+		payload.Set("duration_ms", max(result.DurationMS, time.Since(started).Milliseconds()))
 		kind, message := result.ErrorKind, result.Message
 		if kind == "" {
 			kind = "ssh_error"
@@ -400,6 +427,7 @@ func ProbeServer(server *pyjson.Object, runner Runner, timeout int, systemRunner
 	if i := strings.Index(metrics, "__ARK_GPU__\n"); i >= 0 {
 		system, err := ParseSystem(metrics[:i])
 		if err != nil {
+			cancelSys()
 			return nil, err
 		}
 		payload.Set("system", system)
@@ -407,14 +435,17 @@ func ProbeServer(server *pyjson.Object, runner Runner, timeout int, systemRunner
 	}
 	gpus, warnings, err := ParseNvidiaSMI(metrics)
 	if err != nil {
+		cancelSys()
 		return nil, err
 	}
 	payload.Set("gpus", gpus).Set("warnings", warnings).Set("ok", true)
 	if len(gpus) == 0 {
 		payload.Set("warnings", append(warnings, "nvidia-smi returned no GPU rows"))
 	}
+	var sysDuration int64
 	if sysDone != nil {
 		sys := <-sysDone
+		sysDuration = sys.DurationMS
 		if sys.OK() {
 			system, err := ParseSystem(sys.Stdout)
 			if err != nil {
@@ -433,6 +464,7 @@ func ProbeServer(server *pyjson.Object, runner Runner, timeout int, systemRunner
 			payload.Set("system", pyjson.NewObject("error", msg))
 		}
 	}
+	payload.Set("duration_ms", max(max(result.DurationMS, sysDuration), time.Since(started).Milliseconds()))
 	return payload, nil
 }
 

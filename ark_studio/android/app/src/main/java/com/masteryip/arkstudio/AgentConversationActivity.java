@@ -17,6 +17,7 @@ import android.widget.EditText;
 import android.widget.LinearLayout;
 
 import com.masteryip.arkstudio.api.ArkClient;
+import com.masteryip.arkstudio.ui.ActionSheet;
 import com.masteryip.arkstudio.ui.Async;
 import com.masteryip.arkstudio.ui.Fmt;
 import com.masteryip.arkstudio.ui.MarkdownView;
@@ -72,16 +73,51 @@ public final class AgentConversationActivity extends BaseActivity {
 
     static View addRow(BaseActivity a, LinearLayout parent, JSONObject conversation) {
         LinearLayout row = Ui.card(a);
-        row.addView(Ui.label(a, label(a, conversation), 15, Ui.text(a), true));
+        int unread = conversation.optInt("unread");
+        LinearLayout head = Ui.row(a);
+        if (unread > 0) head.addView(Ui.unreadDot(a, Ui.warn(a), false));
+        head.addView(Ui.oneLine(Ui.label(a, label(a, conversation), 15, Ui.text(a), true)),
+                Ui.lp(0, Ui.WRAP, 1));
+        if (unread > 0) {
+            android.widget.TextView pill = Ui.badgePill(a);
+            Ui.styleBadgePill(pill, com.masteryip.arkstudio.model.UnreadBadges.cap(unread),
+                    Ui.warn(a), android.graphics.Color.WHITE);
+            head.addView(pill, Ui.margins(a, Ui.WRAP, Ui.dp(a, 15), 6, 0, 0, 0));
+        }
+        row.addView(head);
         JSONObject last = conversation.optJSONObject("last");
         if (last != null) row.addView(Ui.oneLine(Ui.small(a, last.optString("body"))));
         String seen = conversation.optString("last_seen");
         String status = conversation.optBoolean("online") ? a.getString(R.string.ext_online)
                 : seen.isEmpty() ? "" : Fmt.ago(a, seen);
-        if (conversation.optInt("unread") > 0) status = (status.isEmpty() ? "" : status + " · ")
-                + a.getString(R.string.ext_unread, conversation.optInt("unread"));
+        if (unread > 0) status = (status.isEmpty() ? "" : status + " · ")
+                + a.getString(R.string.ext_unread, unread);
         if (!status.isEmpty()) row.addView(Ui.small(a,status));
         Ui.clickable(row, v -> open(a, conversation));
+        ActionSheet.bindLongPress(row, () -> {
+            String targetId = conversation.optString("target", "");
+            String convLabel = label(a, conversation);
+            String linkedUid = SessionJobs.text(conversation, "uid");
+            ActionSheet.Builder sheet = ActionSheet.with(a)
+                    .pill(a.getString(R.string.ext_agents), Ui.accent(a), Ui.accentSoft(a), false)
+                    .title(convLabel);
+            if (!targetId.isEmpty()) sheet.subtitle(targetId);
+            sheet.add(ActionSheet.Item.of("open", a.getString(R.string.cm_open_conversation),
+                    R.drawable.ic_web_message, 1, () -> open(a, conversation)));
+            if (!linkedUid.isEmpty()) {
+                sheet.add(ActionSheet.Item.of("open_unit", a.getString(R.string.ni_details),
+                        R.drawable.ic_web_overview, 1,
+                        () -> a.startActivity(NodeActivity.intent(a, linkedUid))));
+            }
+            if (!targetId.isEmpty()) {
+                sheet.add(ActionSheet.Item.of("copy_target", a.getString(R.string.cm_copy_agent_target),
+                        R.drawable.ic_web_copy, 2, () -> {
+                            ActionSheet.copyToClipboard(a, "Agent Target", targetId);
+                            a.toast(a.getString(R.string.cm_copied, targetId));
+                        }));
+            }
+            sheet.show();
+        });
         parent.addView(row);
         return row;
     }
@@ -100,6 +136,18 @@ public final class AgentConversationActivity extends BaseActivity {
         switcher.setOnClickListener(v -> new SessionDialogs(this).sessions(null));
         header.addView(switcher,Ui.lp(Ui.dp(this,48),Ui.dp(this,44)));
         header.addView(Ui.oneLine(Ui.label(this,title,16,Ui.text(this),true)),Ui.lp(0,Ui.WRAP,1));
+        ActionSheet.bindLongPress(header, () -> ActionSheet.with(this)
+                .pill(getString(R.string.ext_agents), Ui.accent(this), Ui.accentSoft(this), false)
+                .title(title == null ? target : title)
+                .subtitle(target)
+                .add(ActionSheet.Item.of("switch", getString(R.string.session_switch),
+                        R.drawable.ic_web_list, 1, () -> new SessionDialogs(this).sessions(null)))
+                .add(ActionSheet.Item.of("copy_target", getString(R.string.cm_copy_agent_target),
+                        R.drawable.ic_web_copy, 2, () -> {
+                            ActionSheet.copyToClipboard(this, "Agent Target", target);
+                            toast(getString(R.string.cm_copied, target));
+                        }))
+                .show());
         root.addView(header,root.indexOfChild(stage));
 
         if (!session.isReadOnly()) {
@@ -236,6 +284,9 @@ public final class AgentConversationActivity extends BaseActivity {
         for (String uid : linked) {
             Button b = Ui.button(this,uid,false,false);
             b.setOnClickListener(v -> startActivity(NodeActivity.intent(this,uid)));
+            try {
+                NodeMenu.attach(this, b, new JSONObject().put("uid", uid));
+            } catch (org.json.JSONException ignored) {}
             line.addView(b);
         }
         if (person) {

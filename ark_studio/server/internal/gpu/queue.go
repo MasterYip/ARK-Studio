@@ -236,7 +236,10 @@ type Queue struct {
 	// (completed, errored, canceled) and names someone to wake (wake.go).
 	// An error leaves the job to the next look.
 	OnFinished func(job *pyjson.Object, wake Wake) error
-	notifyMu   sync.Mutex
+	// onProbe, when attached by Service, feeds queue probe results back into
+	// the shared per-server cache.
+	onProbe  func(results []*pyjson.Object)
+	notifyMu sync.Mutex
 }
 
 const queueDDL = `CREATE TABLE IF NOT EXISTS gpu_jobs (
@@ -917,18 +920,39 @@ func (q *Queue) reservedByGPU(results []*pyjson.Object) (map[gpuKey]int64, error
 
 func (q *Queue) probe(cfg *pyjson.Object) ([]*pyjson.Object, error) {
 	servers, _ := cfg.Value("servers").([]any)
-	var results []*pyjson.Object
+	var active []*pyjson.Object
 	for _, item := range servers {
 		server := item.(*pyjson.Object)
 		if v, ok := server.Get("enabled"); ok && !pyjson.Truthy(v) {
 			continue
 		}
-		timeout, _ := server.Value("timeout_seconds").(int64)
-		result, err := ProbeServer(server, q.ProbeRunner, int(timeout), nil)
+		active = append(active, server)
+	}
+	if len(active) == 0 {
+		return nil, nil
+	}
+	results := make([]*pyjson.Object, len(active))
+	errs := make([]error, len(active))
+	slots := make(chan struct{}, min(maxParallelProbes, len(active)))
+	var wg sync.WaitGroup
+	for i, server := range active {
+		wg.Add(1)
+		go func(i int, server *pyjson.Object) {
+			defer wg.Done()
+			slots <- struct{}{}
+			defer func() { <-slots }()
+			timeout, _ := server.Value("timeout_seconds").(int64)
+			results[i], errs[i] = ProbeServer(server, q.ProbeRunner, int(timeout), nil)
+		}(i, server)
+	}
+	wg.Wait()
+	for _, err := range errs {
 		if err != nil {
 			return nil, err
 		}
-		results = append(results, result)
+	}
+	if q.onProbe != nil {
+		q.onProbe(results)
 	}
 	return results, nil
 }
@@ -1120,6 +1144,104 @@ func (q *Queue) launch(job, server *pyjson.Object, gpus []*pyjson.Object, cfg *p
                           started_at=?, log_path=? WHERE id=?`, now, pid, now, logPath, job.Value("id"))
 }
 
+const startingStaleAfter = 90 * time.Second
+
+// reapStarting reconciles stale status='starting' jobs (e.g. left behind by a
+// server restart during launch) whose updated_at is older than startingStaleAfter.
+func (q *Queue) reapStarting(cfg *pyjson.Object) error {
+	rows, err := q.query("SELECT * FROM gpu_jobs WHERE status='starting'")
+	if err != nil || len(rows) == 0 {
+		return err
+	}
+	queue := cfg.Value("queue").(*pyjson.Object)
+	nowTime := clock.Now()
+	for _, row := range rows {
+		job := public(row)
+		stamp := pyjson.Str(orEmpty(job.Value("updated_at")))
+		if stamp == "" {
+			stamp = pyjson.Str(orEmpty(job.Value("started_at")))
+		}
+		if stamp == "" {
+			stamp = pyjson.Str(orEmpty(job.Value("created_at")))
+		}
+		if ts, ok := parseISO(stamp); ok && nowTime.Sub(ts) < startingStaleAfter {
+			continue
+		}
+		now := clock.UTCNow()
+		server := findServer(cfg, job.Value("server"))
+		if server == nil {
+			if err := q.exec(`UPDATE gpu_jobs SET status='errored', exit_code=-1, updated_at=?, ended_at=?, error=?
+				WHERE id=? AND status='starting'`,
+				now, now, "stale starting job: server not configured", job.Value("id")); err != nil {
+				return err
+			}
+			continue
+		}
+		state := strings.TrimRight(pyjson.Str(queue.Value("state_dir")), "/") + "/" + pyjson.Str(job.Value("id"))
+		statusPath := ShlexQuote(state + "/status")
+		pidPath := ShlexQuote(state + "/pid")
+		logPath := state + "/job.log"
+		failureTail := `printf '\n` + logTailMarker + `\n'; ` +
+			"tail -n 20 " + ShlexQuote(logPath) + " 2>/dev/null | tail -c 8192"
+		command := "if [ -f " + statusPath + " ]; then code=$(cat " + statusPath + "); echo DONE:$code; " +
+			`if [ "$code" != 0 ]; then ` + failureTail + "; fi; " +
+			"elif [ -s " + pidPath + " ]; then pid=$(cat " + pidPath + " 2>/dev/null | tr -dc '0-9'); " +
+			`if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then echo RUNNING:$pid; else echo LOST; ` + failureTail + "; fi; " +
+			"else echo LOST; " + failureTail + "; fi"
+		result := q.CommandRunner(server, command, 12)
+		if !result.OK() {
+			msg := "stale starting job: launch interrupted"
+			if result.Message != "" {
+				msg += " (" + result.Message + ")"
+			}
+			if err := q.exec(`UPDATE gpu_jobs SET status='errored', exit_code=-1, updated_at=?, ended_at=?, error=?
+				WHERE id=? AND status='starting'`,
+				now, now, pytext.Prefix(msg, 500), job.Value("id")); err != nil {
+				return err
+			}
+			continue
+		}
+		output, log := result.Stdout, ""
+		if i := strings.Index(output, logTailMarker); i >= 0 {
+			output, log = output[:i], output[i+len(logTailMarker):]
+		}
+		output = pytext.Strip(output)
+		log = logTail(pytext.Strip(log), 20)
+		if strings.HasPrefix(output, "RUNNING:") {
+			if pid, err := pytext.Int(strings.TrimPrefix(output, "RUNNING:")); err == nil && pid > 0 {
+				if err := q.exec(`UPDATE gpu_jobs SET status='running', pid=?, updated_at=?, log_path=?
+					WHERE id=? AND status='starting'`,
+					pid, now, logPath, job.Value("id")); err != nil {
+					return err
+				}
+				continue
+			}
+		}
+		status, errText := "errored", "stale starting job: remote process not found"
+		code := int64(-1)
+		if strings.HasPrefix(output, "DONE:") {
+			if n, err := pytext.Int(strings.TrimPrefix(output, "DONE:")); err == nil {
+				code = n
+				if code == 0 {
+					status, errText = "completed", ""
+				} else {
+					errText = "remote process exited with code " + strconv.FormatInt(code, 10)
+				}
+			}
+		}
+		if status == "errored" && log != "" {
+			lines := pytext.SplitLines(log, false)
+			errText += ": " + lines[len(lines)-1]
+		}
+		if err := q.exec(`UPDATE gpu_jobs SET status=?, exit_code=?, updated_at=?, ended_at=?, error=?, log=?, log_path=?
+			WHERE id=? AND status='starting'`,
+			status, code, now, now, pytext.Prefix(errText, 500), log, logPath, job.Value("id")); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // reap is GpuQueue._reap.
 func (q *Queue) reap(cfg *pyjson.Object) error {
 	rows, err := q.query("SELECT * FROM gpu_jobs WHERE status='running'")
@@ -1193,7 +1315,7 @@ func (q *Queue) reap(cfg *pyjson.Object) error {
 			return err
 		}
 	}
-	return nil
+	return q.reapStarting(cfg)
 }
 
 // Tick is GpuQueue.tick.

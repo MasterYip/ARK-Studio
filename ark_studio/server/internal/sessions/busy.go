@@ -23,15 +23,16 @@ import (
 
 // Busy is the running background work of one session.
 type Busy struct {
-	Subagents  int
-	Background int
+	Subagents       int
+	NativeSubagents int
+	Background      int
 }
 
 // Any reports whether anything runs.
 func (b Busy) Any() bool { return b.Subagents+b.Background > 0 }
 
 func (b Busy) public() *pyjson.Object {
-	return pyjson.NewObject("subagents", int64(b.Subagents), "background", int64(b.Background))
+	return pyjson.NewObject("subagents", int64(b.Subagents), "native_subagents", int64(b.NativeSubagents), "background", int64(b.Background))
 }
 
 // watcherRe matches the ARK update watcher by its command or description.
@@ -115,6 +116,7 @@ func busyFromItems(items []*pyjson.Object) Busy {
 		agent := pytext.Lower(strOr(task.Value("type"))) == "agent" || activityAgentTools[name] || name == "invoke_subagent"
 		if agent {
 			b.Subagents++
+			b.NativeSubagents++
 			continue
 		}
 		in, _ := it.Value("input").(*pyjson.Object)

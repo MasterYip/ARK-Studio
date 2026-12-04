@@ -22,7 +22,9 @@ import { currentUsername, displayName, userAvatar } from "../users.js";
 import { agentQuestionsSection } from "../agent-questions-ui.js";
 import { homeIsBoard } from "../home-flags.js";
 import { homeCenterPanel } from "../home-center.js";
-import { startPanel, setupNeedsRow } from "./onboarding.js";
+import { startPanel, setupNeedsRow, loadSetupState } from "./onboarding.js";
+import { openSetupReview } from "./setup-resources.js";
+import { needsConfirm } from "../setup-review-model.js";
 import { homeSupportCard, homeDeadlines } from "../support-panel.js";
 import {
   agentConnection, checklistCard, checklistItems, checklistRestorable, dismissChecklist, restoreChecklist, tutorialChapters, tutorialTopic,
@@ -34,7 +36,11 @@ import { heroBudget, heroGraphSample } from "../home-filter-model.js";
 import { homeFilterLine } from "../home-filter-ui.js";
 import { desktopUpdateBanner } from "../desktop-update.js";
 import { OPEN_AGENT_CONVERSATION } from "../agent-messages.js";
-import { runtimeCommandPanel } from "../home-widgets.js";
+import { getCurveWindow, runtimeCommandPanel } from "../home-widgets.js";
+import { normalizeCurveWindow } from "../home-widgets-model.js";
+import { homeFilterQuery } from "../profile.js";
+import { isSimpleMode } from "../ui-mode.js";
+import { renderSimpleHome } from "./simple-home.js";
 
 // Home is a dashboard over GET /api/project/overview (see
 // docs/guide/home-overview.md): one card per question, numbers first, and every
@@ -43,19 +49,116 @@ import { runtimeCommandPanel } from "../home-widgets.js";
 const OPEN = ["inbox", "open", "active", "review", "blocked"];
 const STAGE_ICONS = { capture: "bulb", plan: "route", evidence: "target", execute: "tasks", make: "palette", share: "send" };
 
+function simpleHomePage(ctx, ov) {
+  const S = ctx.S;
+  const project = S.project || {};
+  const stats = S.stats || {};
+  const kpis = ov?.kpis || {};
+  const needsCount = (S.needsYou || []).length;
+  const activeCount = kpis.active?.now ?? 0;
+  const done14 = (ov?.days || []).reduce((acc, d) => acc + (Number(d.completed) || 0), 0);
+  const page = h("div", { class: "page home-page ov-page" });
+  page.appendChild(desktopUpdateBanner());
+  if (project.id === TUTORIAL_ID) page.appendChild(tutorialBanner(ctx));
+
+  // Uses the exact same .ov-top > .hero + .stat-grid.ov-pulse design system as Full Mode
+  // (opaque var(--lane) gradient card, subtle graph backdrop, identical KPI & trend surfaces).
+  const simpleHero = h("section", { class: "hero ov-head" },
+    heroGraph(ctx, ov?.graph),
+    h("div", { class: "hero-content" },
+      h("div", { class: "hero-kicker" },
+        h("span", { class: "dot" }),
+        t("ui_mode.simple.kicker"),
+        project.demo ? h("span", { class: "demo-badge" }, t("common.demo")) : null),
+      h("h1", { class: "ov-title" }, project.name || t("overview.project_fallback")),
+      project.description ? h("p", { class: "hero-desc", title: project.description }, project.description) : null,
+      h("div", { class: "hero-meta" },
+        h("span", { class: "pill" }, `${count(stats.total)} ${t("overview.stats.total")}`),
+        h("span", { class: "pill" }, `${count(stats.by_type?.task)} ${typeLabel("task")}`),
+        h("span", { class: "dot-sep" }, "·"),
+        h("span", { class: "muted" }, `${t("overview.updated")} ${relativeTime(project.updated || new Date().toISOString())}`),
+        checklistRestorable({ project, record: loadChecklistRecord(ctx) })
+          ? h("button", { class: "link hero-start-link", type: "button", "data-show-checklist": "", onclick: () => showChecklist(ctx) },
+            t("home.start.show"))
+          : null),
+      h("div", { class: "hero-actions ov-actions" },
+        h("button", { class: "primary-btn", type: "button", onclick: () => (ctx.openSessionSidebar ? ctx.openSessionSidebar() : ctx.navigate?.("chat")) },
+          icon("spark", "sm"), t("ui_mode.simple.ask_assistant")),
+        h("button", { class: "ghost-btn hero-secondary", type: "button", onclick: () => ctx.openCreate?.({ type: "idea" }) },
+          icon("bulb", "sm"), t("ideas.capture")))));
+
+  const simplePulse = h("div", { class: "stat-grid ov-pulse", "aria-label": t("ui_mode.simple.progress_aria") },
+    kpiTile({
+      key: "active",
+      ic: "play",
+      value: activeCount,
+      label: t("ui_mode.simple.tile_active"),
+      onclick: () => ctx.navigateWorkspace?.("execute", "sessions"),
+    }),
+    kpiTile({
+      key: "review",
+      ic: "check",
+      value: needsCount,
+      tone: needsCount ? "warn" : "",
+      label: t("ui_mode.simple.tile_needs"),
+      onclick: () => focusNeedsSection(ctx, "all"),
+    }),
+    kpiTile({
+      key: "done",
+      ic: "spark",
+      value: done14,
+      tone: "ok",
+      label: t("ui_mode.simple.tile_done"),
+      onclick: () => ctx.navigateWorkspace?.("execute", "board"),
+    }),
+    ov?.days?.length ? trend(ctx, ov) : null);
+
+  page.append(...[
+    h("div", { class: "ov-top" }, simpleHero, simplePulse),
+    startPanel(ctx),
+    checklistPanel(ctx, ov),
+    needsPanel(ctx),
+  ].filter(Boolean));
+  return page;
+}
+
 export function renderOverview(host, ctx) {
   const S = ctx.S;
   clear(host);
   const ov = S.overview || null;
+  if (isSimpleMode(S.session?.user)) {
+    const project = S.project || {};
+    let syncStarterBtn = null;
+    const starter = startPanel(ctx, { externalToggle: true, onToggle: (collapsed) => syncStarterBtn?.(collapsed) });
+    const heroEl = heroCard(ctx, ov, {
+      starterPanel: starter,
+      onBindStarterSync: (fn) => { syncStarterBtn = fn; },
+    });
+    const banners = [
+      desktopUpdateBanner(),
+      project.id === TUTORIAL_ID ? tutorialBanner(ctx) : null,
+      h("div", { class: "ov-top" }, heroEl, pulsePanel(ctx, ov)),
+      starter,
+      checklistPanel(ctx, ov),
+    ].filter(Boolean);
+    host.appendChild(renderSimpleHome(ctx, ov, { banners, renderLinesView: () => needsPanel(ctx) }));
+    return;
+  }
   const project = S.project || {};
   const page = h("div", { class: "page home-page ov-page" });
   // ARK Studio desktop app, local Home: a newer version (desktop-update.js).
   page.appendChild(desktopUpdateBanner());
   if (project.id === TUTORIAL_ID) page.appendChild(tutorialBanner(ctx));
+  let syncStarterBtn = null;
+  const starter = startPanel(ctx, { externalToggle: true, onToggle: (collapsed) => syncStarterBtn?.(collapsed) });
+  const heroEl = heroCard(ctx, ov, {
+    starterPanel: starter,
+    onBindStarterSync: (fn) => { syncStarterBtn = fn; },
+  });
   page.append(...[
-    h("div", { class: "ov-top" }, heroCard(ctx, ov), pulsePanel(ctx, ov)),
+    h("div", { class: "ov-top" }, heroEl, pulsePanel(ctx, ov)),
+    starter,
     monitorDeckPanel(ctx, ov),
-    startPanel(ctx),
     // New projects: the getting-started steps, under Connect your agent.
     checklistPanel(ctx, ov),
     // What waits for you leads (the message center when home-flags.js is
@@ -71,6 +174,22 @@ export function renderOverview(host, ctx) {
       activityPanel(ctx, ov)),
   ].filter(Boolean));
   host.appendChild(page);
+  const desiredWin = getCurveWindow();
+  const tsWin = ov?.runtime_pulse?.token_series?.window_label;
+  const tcWin = ov?.runtime_pulse?.agents?.token_curve?.window_label;
+  const payloadWin = normalizeCurveWindow(tsWin || tcWin || "1h");
+  const winMismatch = Boolean(ov?.runtime_pulse) && (
+    payloadWin !== desiredWin
+    || (tsWin && normalizeCurveWindow(tsWin) !== desiredWin)
+    || (tcWin && normalizeCurveWindow(tcWin) !== desiredWin)
+  );
+  if (winMismatch) {
+    const syncKey = `${project.id || ""}:${desiredWin}:${ov.runtime_pulse.generated_at || ""}`;
+    if (lastPulseWindowSyncKey !== syncKey) {
+      lastPulseWindowSyncKey = syncKey;
+      reloadHomePulse(ctx, { window: desiredWin });
+    }
+  }
 }
 
 const TUTORIAL_ID = "ark-demo";
@@ -157,6 +276,19 @@ function checklistPanel(ctx, ov) {
         h("b", null, t(`home.start.${item.id}.title`), item.optional ? h("small", null, ` · ${t("home.start.optional")}`) : null),
         h("span", { class: "muted" }, t(`home.start.${item.id}.hint`))),
       item.done ? h("span", { class: "ov-step-done" }, t("home.start.done")) : (actions[item.id]?.() || null)))));
+  // If an agent already proposed a setup draft waiting for approval, surface a 1-click
+  // "Approve" button right on the Connect your agent step inside the dismissible checklist.
+  loadSetupState().then((state) => {
+    if (!panel.isConnected || !state || !needsConfirm(state)) return;
+    const agentLi = panel.querySelector('.ov-step[data-step="agent"]');
+    if (!agentLi) return;
+    agentLi.querySelector("button")?.remove();
+    agentLi.querySelector(".ov-step-done")?.remove();
+    agentLi.appendChild(h("button", {
+      class: "btn sm primary", type: "button", dataset: { setupReview: "" },
+      onclick: () => openSetupReview(state, () => ctx.refresh?.()),
+    }, icon("check", "sm"), t("start.loop.approve_btn")));
+  }).catch(() => {});
   return panel;
 }
 
@@ -217,10 +349,30 @@ function unavailable() {
 }
 
 // --------------------------------------------------------------------- hero
-function heroCard(ctx, ov) {
+function heroCard(ctx, ov, { starterPanel = null, onBindStarterSync = null } = {}) {
   const S = ctx.S;
   const project = S.project || {};
   const stats = S.stats || {};
+  let starterBtn = null;
+  if (starterPanel) {
+    const labelSpan = h("span", { class: "hero-starter-label" });
+    const syncBtn = (collapsed) => {
+      if (!starterBtn) return;
+      const open = !collapsed;
+      starterBtn.classList.toggle("is-open", open);
+      starterBtn.setAttribute("aria-expanded", open ? "true" : "false");
+      starterBtn.title = open ? t("start.hide") : t("start.show");
+      labelSpan.textContent = t("overview.starter_btn");
+    };
+    starterBtn = h("button", {
+      class: "ghost-btn hero-starter-btn",
+      type: "button",
+      "data-hero-starter-toggle": "1",
+      onclick: () => starterPanel.toggleStarter?.(),
+    }, icon("terminal", "sm"), labelSpan);
+    syncBtn(starterPanel.isCollapsed?.() ?? false);
+    onBindStarterSync?.(syncBtn);
+  }
   return h("section", { class: "hero ov-head" },
     heroGraph(ctx, ov?.graph),
     h("div", { class: "hero-content" },
@@ -230,25 +382,27 @@ function heroCard(ctx, ov) {
       h("h1", { class: "ov-title" }, project.name || t("overview.project_fallback")),
       project.description ? h("p", { class: "hero-desc", title: project.description }, project.description) : null,
       h("div", { class: "hero-meta" },
-        h("span", { class: "pill" }, `${count(stats.total)} ${t("overview.stats.total")}`),
-        h("span", { class: "pill" }, `${count(stats.links)} ${t("common.links")}`),
-        h("span", { class: "pill" }, `${count(stats.by_type?.claim)} ${typeLabel("claim")}`),
-        h("span", { class: "pill" }, `${count(stats.by_type?.task)} ${typeLabel("task")}`),
-        h("span", { class: "dot-sep" }, "·"),
-        h("span", { class: "muted" }, `${t("overview.updated")} ${relativeTime(project.updated || new Date().toISOString())}`),
-        ov?.graph ? h("span", { class: "dot-sep" }, "·") : null,
-        ov?.graph ? homeFilterLine(ctx, ov.graph) : null,
-        checklistRestorable({ project, record: loadChecklistRecord(ctx) })
-          ? h("button", { class: "link hero-start-link", type: "button", "data-show-checklist": "", onclick: () => showChecklist(ctx) },
-            t("home.start.show"))
-          : null),
+        h("div", { class: "hero-meta-pills" },
+          h("span", { class: "pill" }, `${count(stats.total)} ${t("overview.stats.total")}`),
+          h("span", { class: "pill" }, `${count(stats.links)} ${t("common.links")}`),
+          h("span", { class: "pill" }, `${count(stats.by_type?.claim)} ${typeLabel("claim")}`),
+          h("span", { class: "pill" }, `${count(stats.by_type?.task)} ${typeLabel("task")}`)),
+        h("div", { class: "hero-meta-sub" },
+          h("span", { class: "muted" }, `${t("overview.updated")} ${relativeTime(project.updated || new Date().toISOString())}`),
+          ov?.graph ? h("span", { class: "dot-sep" }, "·") : null,
+          ov?.graph ? homeFilterLine(ctx, ov.graph) : null,
+          checklistRestorable({ project, record: loadChecklistRecord(ctx) })
+            ? h("button", { class: "link hero-start-link", type: "button", "data-show-checklist": "", onclick: () => showChecklist(ctx) },
+              t("home.start.show"))
+            : null)),
       h("div", { class: "hero-actions ov-actions" },
-        h("button", { class: "primary-btn", type: "button", onclick: () => ctx.navigate("map") },
-          icon("map", "sm"), t("overview.open_map")),
-        h("button", { class: "ghost-btn hero-secondary", type: "button", onclick: () => editProject(ctx) },
-          icon("edit", "sm"), t("overview.edit")),
-        h("button", { class: "ghost-btn hero-secondary", type: "button", onclick: () => ctx.openCreate({ type: "idea" }) },
-          icon("bulb", "sm"), t("ideas.capture")))));
+        h("button", { class: "primary-btn hero-primary", type: "button", title: t("overview.open_map"), onclick: () => ctx.navigate("map") },
+          icon("map", "sm"), h("span", null, t("overview.map_short"))),
+        starterBtn,
+        h("button", { class: "ghost-btn hero-secondary", type: "button", title: t("overview.edit"), "aria-label": t("overview.edit"), onclick: () => editProject(ctx) },
+          icon("edit", "sm"), h("span", { class: "hero-btn-label" }, t("overview.edit"))),
+        h("button", { class: "ghost-btn hero-secondary", type: "button", title: t("ideas.capture"), "aria-label": t("ideas.capture"), onclick: () => ctx.openCreate({ type: "idea" }) },
+          icon("bulb", "sm"), h("span", { class: "hero-btn-label" }, t("ideas.capture"))))));
 }
 
 // The header graph is built once per project and kept across Home renders:
@@ -342,7 +496,23 @@ function focusNeedsSection(ctx, kind) {
     };
     const targetKind = kindMap[kind] || kind;
     const btn = needsEl.querySelector(`[data-kind="${targetKind}"], [data-center-kind="${targetKind}"], .hc-tab-${targetKind}`);
-    if (btn) btn.click();
+    if (btn && btn.getAttribute("aria-pressed") !== "true") btn.click();
+    return;
+  }
+  const simpleFeed = document.querySelector("[data-simple-home]");
+  if (simpleFeed) {
+    const channelMap = {
+      approval: "approval",
+      acceptance: "acceptance",
+      decision: "decision",
+      replies: "comment",
+      assigned: "assigned",
+      session: "all",
+    };
+    const ch = channelMap[kind] || "all";
+    const tabBtn = simpleFeed.querySelector(`[data-sf-channel="${ch}"]`);
+    if (tabBtn) tabBtn.click();
+    (simpleFeed.querySelector(".sf-feed-shell") || simpleFeed).scrollIntoView({ block: "start", behavior: "smooth" });
     return;
   }
   ctx.navigateWorkspace?.("research", "review");
@@ -351,6 +521,30 @@ function focusNeedsSection(ctx, kind) {
 // Merge live client-side Needs You state (when loaded) onto runtime_pulse so
 // the top Action Strip and the Needs You panel below never disagree by even 1.
 let latestOverviewCtx = null;
+let lastPulseWindowSyncKey = "";
+let pulseReloadSeq = 0;
+
+async function reloadHomePulse(ctx, { window: win } = {}) {
+  const reqProjectId = ctx?.S?.project?.id;
+  if (!reqProjectId) return;
+  const reqSeq = ++pulseReloadSeq;
+  const pulseWindow = normalizeCurveWindow(win || getCurveWindow());
+  try {
+    const next = await api.overview(
+      { noCache: true },
+      { ...homeFilterQuery(reqProjectId), pulse_window: pulseWindow },
+    );
+    if (!next || reqSeq !== pulseReloadSeq || ctx?.S?.project?.id !== reqProjectId) return;
+    lastPulseWindowSyncKey = "";
+    ctx.S.overview = next;
+    refreshHomeSummary(ctx);
+    const monHosts = document.querySelectorAll(".ov-page .ov-cmd.is-monitors");
+    for (const monHost of monHosts) {
+      const nextMon = monitorDeckPanel(ctx, next);
+      if (nextMon) monHost.replaceWith(nextMon);
+    }
+  } catch { /* keep existing panel on transient failure */ }
+}
 
 function syncedRuntimePulse(ctx, ov) {
   const base = ov?.runtime_pulse;
@@ -439,12 +633,15 @@ function pulsePanel(ctx, ov) {
     layout: "summary",
     trendEl: trend(ctx, ov),
     onOpenSession: (id) => openSessionFromHome(ctx, id),
+    onOpenSessions: () => (ctx.navigateWorkspace ? ctx.navigateWorkspace("execute", "sessions") : ctx.setTaskView?.("sessions")),
     onOpenUnit: (uid) => ctx.openUnit?.(uid),
     onOpenGpu: () => ctx.navigateWorkspace?.("execute", "gpu"),
     onOpenDevices: () => ctx.navigateWorkspace?.("execute", "resources"),
+    onOpenDeviceSettings: () => (ctx.openSettingsAt ? ctx.openSettingsAt("mobile") : ctx.navigateWorkspace?.("execute", "resources")),
     onOpenReview: (kind) => focusNeedsSection(ctx, kind),
     onOpenMap: (filters) => (filters ? mapWith(ctx, filters) : ctx.navigate("map")),
     onLaunchSession: () => ctx.openSessionLaunch?.(),
+    onRefreshPulse: (opts) => reloadHomePulse(ctx, opts),
   });
 }
 
@@ -457,12 +654,15 @@ function monitorDeckPanel(ctx, ov) {
     compact: false,
     layout: "monitors",
     onOpenSession: (id) => openSessionFromHome(ctx, id),
+    onOpenSessions: () => (ctx.navigateWorkspace ? ctx.navigateWorkspace("execute", "sessions") : ctx.setTaskView?.("sessions")),
     onOpenUnit: (uid) => ctx.openUnit?.(uid),
     onOpenGpu: () => ctx.navigateWorkspace?.("execute", "gpu"),
     onOpenDevices: () => ctx.navigateWorkspace?.("execute", "resources"),
+    onOpenDeviceSettings: () => (ctx.openSettingsAt ? ctx.openSettingsAt("mobile") : ctx.navigateWorkspace?.("execute", "resources")),
     onOpenReview: (kind) => focusNeedsSection(ctx, kind),
     onOpenMap: (filters) => (filters ? mapWith(ctx, filters) : ctx.navigate("map")),
     onLaunchSession: () => ctx.openSessionLaunch?.(),
+    onRefreshPulse: (opts) => reloadHomePulse(ctx, opts),
   });
 }
 

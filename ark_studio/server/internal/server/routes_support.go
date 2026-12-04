@@ -115,7 +115,7 @@ func (c *reqCtx) projectSupport(p *project.Project, perm string) (*pyjson.Object
 	gpuSvc := c.app.gpu()
 	var jobs []*pyjson.Object
 	if q := gpuSvc.QueueIfStarted(); q != nil {
-		if list, err := q.List(gpu.ListFilters{Project: p.ID(), Status: "queued,pending,starting,running", Limit: int64(200)}); err == nil {
+		if list, err := q.List(gpu.ListFilters{Project: p.ID(), Status: "queued,starting,running", Limit: int64(200)}); err == nil {
 			jobs = objectList(list.Value("jobs"))
 		}
 	}

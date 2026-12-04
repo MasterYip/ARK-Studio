@@ -440,12 +440,18 @@ test("the auto layout button is shown for Mind and the node graph only; 3D for F
   const button = { classList: { toggle: (name, on) => (on ? classes.add(name) : classes.delete(name)) }, setAttribute: (k, v) => { attrs[k] = v; } };
   graph.tools = { querySelector: (selector) => (selector === ".graph-node-auto" ? button : null) };
   graph.view3dBtn = { hidden: false };
+  graph.forceRelayoutBtn = { hidden: false };
+  graph.zoomInBtn = { hidden: false };
+  graph.zoomOutBtn = { hidden: false };
   for (const [layout, hidden, label] of [["mind", false, "graph.auto_layout_mind"], ["node", false, "graph.auto_layout_node"], ["force", true], ["timeline", true]]) {
     graph.layout = layout;
     graph._syncNodeTools();
     assert.equal(classes.has("hidden"), hidden, layout);
     if (label) assert.equal(button.title, label);
     assert.equal(graph.view3dBtn.hidden, layout !== "force", `3D button with ${layout}`);
+    assert.equal(graph.forceRelayoutBtn.hidden, layout !== "force", `force relayout button with ${layout}`);
+    assert.equal(graph.zoomInBtn.hidden, layout === "force", `zoom in button hidden with ${layout}`);
+    assert.equal(graph.zoomOutBtn.hidden, layout === "force", `zoom out button hidden with ${layout}`);
   }
 });
 

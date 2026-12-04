@@ -307,6 +307,7 @@ public final class OutputActivity extends BaseActivity {
                     if (report) report(item);
                     else ReviewUi.openUnit(this, text(item, "uid"), text(item, "type"));
                 });
+                NodeMenu.attach(this, card, item);
             }
         }
         pager(list.size());
@@ -321,6 +322,7 @@ public final class OutputActivity extends BaseActivity {
             recent.addView(label);
             recent.addView(Ui.small(this, Labels.of(this,text(row,"status")) + "  ·  " + text(row,"updated_at")));
             Ui.clickable(label, v -> ReviewUi.openUnit(this,text(row,"uid"),"production"));
+            NodeMenu.attach(this, label, row);
             if (++count == 6) break;
         }
         if (count == 0) recent.addView(Ui.small(this, getString(R.string.in_none)));
@@ -482,6 +484,7 @@ public final class OutputActivity extends BaseActivity {
                                 Ui.warn(this),
                                 Ui.warnSoft(this)));
             Ui.clickable(card, v -> ReviewUi.openUnit(this, text(item, "uid"), text(item, "type")));
+            NodeMenu.attach(this, card, item);
             content.addView(card);
         }
         pager(list.size());

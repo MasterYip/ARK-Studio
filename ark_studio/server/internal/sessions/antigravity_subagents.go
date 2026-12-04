@@ -219,11 +219,52 @@ func (c *agyChild) reset(prompt string) {
 	c.last, c.lastMessage = "", ""
 	c.totalTokens = 0
 	c.seenPlanner = false
+	c.sentFinalMsg = false
 	c.pending = nil
 	c.n = 0
 	c.lastObj, c.lastKey = nil, ""
 	c.prompt = prompt
 	c.b = newTranscriptBuilder(TranscriptInput{Platform: PlatformAntigravity, Prompt: prompt})
+}
+
+// agyIsErrorStepStatus reports whether a child transcript.jsonl step status
+// indicates an execution error / crash.
+func agyIsErrorStepStatus(s string) bool {
+	switch strings.ToUpper(strings.TrimSpace(s)) {
+	case "ERROR", "ERRORED", "FAILED", "EXECUTION_ERROR":
+		return true
+	}
+	return false
+}
+
+// agyMapManageSubagentState maps a manage_subagents(Action="list") state string
+// onto ARK's four task states. In manage_subagents list output, "idle" means
+// the sub-agent finished its turn and is waiting ("completed").
+func agyMapManageSubagentState(v string) string {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "idle":
+		return "completed"
+	case "errored", "error", "failed", "failure", "timeout", "timed_out":
+		return "failed"
+	case "killed", "stopped", "cancelled", "canceled", "interrupted", "aborted":
+		return "stopped"
+	default:
+		return agyNormalizeStatus(v)
+	}
+}
+
+func agyParseTime(s string) (time.Time, bool) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return time.Time{}, false
+	}
+	if t, err := time.Parse(time.RFC3339Nano, s); err == nil {
+		return t, true
+	}
+	if t, err := time.Parse(time.RFC3339, s); err == nil {
+		return t, true
+	}
+	return time.Time{}, false
 }
 
 // sync reads complete lines appended to the sub-agent's transcript.jsonl since
@@ -436,7 +477,7 @@ func (c *agyChild) consume(raw []byte) {
 		}
 		stUpper := strings.ToUpper(strings.TrimSpace(rec.Status))
 		switch {
-		case stUpper == "ERROR" || strings.TrimSpace(rec.Error) != "":
+		case agyIsErrorStepStatus(rec.Status) || strings.TrimSpace(rec.Error) != "":
 			errMsg := strings.TrimSpace(rec.Error)
 			if errMsg != "" {
 				c.b.addError(errMsg, at, "stdout")
@@ -470,7 +511,7 @@ func (c *agyChild) consume(raw []byte) {
 		if strings.EqualFold(p.name, "send_message") && !failed {
 			c.sentFinalMsg = true
 		}
-	case "ERROR_MESSAGE":
+	case "ERROR_MESSAGE", "ERROR", "EXECUTION_ERROR", "FAILED":
 		errMsg := strings.TrimSpace(rec.Error)
 		if errMsg == "" {
 			errMsg = strings.TrimSpace(rec.Content)
@@ -479,6 +520,17 @@ func (c *agyChild) consume(raw []byte) {
 			c.b.addError(errMsg, at, "stdout")
 		}
 		c.status, c.endedAt, c.reason = "failed", at, errMsg
+	default:
+		if agyIsErrorStepStatus(rec.Status) || strings.TrimSpace(rec.Error) != "" {
+			errMsg := strings.TrimSpace(rec.Error)
+			if errMsg == "" {
+				errMsg = strings.TrimSpace(rec.Content)
+			}
+			if errMsg != "" {
+				c.b.addError(errMsg, at, "stdout")
+			}
+			c.status, c.endedAt, c.reason = "failed", at, errMsg
+		}
 	}
 }
 
@@ -516,11 +568,21 @@ type agyParentSubagentEntry struct {
 	CreatedAt      string
 }
 
+type agyManagedSubagentState struct {
+	Status     string // running | completed | failed | stopped
+	Detail     string // stateDetail / error message
+	LastAt     string // lastStepTime or tool result CreatedAt
+	LogURI     string // transcript / log_uri if reported
+	ObservedAt string // tool result CreatedAt when manage_subagents ran
+}
+
 type agyParentPending struct {
 	name     string
 	role     string
 	typeName string
 	prompt   string
+	action   string
+	killIDs  []string
 }
 
 type agyParentIndex struct {
@@ -529,13 +591,18 @@ type agyParentIndex struct {
 	pending []agyParentPending
 	entries []agyParentSubagentEntry
 	seenIDs map[string]bool
+	states  map[string]agyManagedSubagentState
 }
 
 var agyParentIndexes rolloutCache[agyParentIndex]
 
 func agyParentIndexFor(path string) *agyParentIndex {
 	return agyParentIndexes.get(path, func() *agyParentIndex {
-		return &agyParentIndex{tail: rolloutTail{path: path}, seenIDs: map[string]bool{}}
+		return &agyParentIndex{
+			tail:    rolloutTail{path: path},
+			seenIDs: map[string]bool{},
+			states:  map[string]agyManagedSubagentState{},
+		}
 	})
 }
 
@@ -545,6 +612,10 @@ func (idx *agyParentIndex) sync() {
 		idx.pending = nil
 		idx.entries = nil
 		idx.seenIDs = map[string]bool{}
+		idx.states = map[string]agyManagedSubagentState{}
+	}
+	if idx.states == nil {
+		idx.states = map[string]agyManagedSubagentState{}
 	}
 	for _, raw := range lines {
 		var rec agyTranscriptStep
@@ -556,11 +627,19 @@ func (idx *agyParentIndex) sync() {
 			idx.pending = nil
 			for _, tc := range rec.ToolCalls {
 				args := agyUnquoteArgs(tc.Args)
+				action := ""
+				var killIDs []string
+				if strings.EqualFold(tc.Name, "manage_subagents") {
+					action = strings.ToLower(firstString(args, "Action", "action"))
+					killIDs = agyParamStrings(args, "ConversationIds", "conversation_ids", "conversationIds", "ConversationId", "conversation_id", "conversationId")
+				}
 				idx.pending = append(idx.pending, agyParentPending{
 					name:     tc.Name,
 					role:     firstString(args, "Role", "role", "description"),
 					typeName: firstString(args, "TypeName", "type_name", "subagent_type"),
 					prompt:   firstString(args, "Prompt", "prompt", "initial_prompt"),
+					action:   action,
+					killIDs:  killIDs,
 				})
 			}
 		case "GENERIC":
@@ -572,39 +651,256 @@ func (idx *agyParentIndex) sync() {
 			}
 			isSub := strings.EqualFold(p.name, "invoke_subagent") ||
 				(!hasPending && strings.Contains(rec.Content, `"conversationId"`) && strings.Contains(rec.Content, `"logAbsoluteUri"`))
-			if !isSub {
+			if isSub {
+				saInfo := agyACPSubagentInfo(nil, nil, rec.Content)
+				if saInfo == nil {
+					continue
+				}
+				list, _ := saInfo.Value("subagents").([]any)
+				for _, item := range list {
+					sa, ok := item.(*pyjson.Object)
+					if !ok {
+						continue
+					}
+					cid := strOr(sa.Value("conversation_id"))
+					uri := strOr(sa.Value("log_uri"))
+					if cid == "" && uri == "" {
+						continue
+					}
+					if cid != "" && idx.seenIDs[cid] {
+						continue
+					}
+					if cid != "" {
+						idx.seenIDs[cid] = true
+					}
+					idx.entries = append(idx.entries, agyParentSubagentEntry{
+						Role:           p.role,
+						TypeName:       p.typeName,
+						Prompt:         p.prompt,
+						ConversationID: cid,
+						LogURI:         uri,
+						CreatedAt:      rec.CreatedAt,
+					})
+				}
 				continue
 			}
-			saInfo := agyACPSubagentInfo(nil, nil, rec.Content)
-			if saInfo == nil {
+			isManage := strings.EqualFold(p.name, "manage_subagents") ||
+				(!hasPending && strings.Contains(rec.Content, `"conversationId"`) && strings.Contains(rec.Content, `"state"`))
+			if !isManage || agyIsErrorStepStatus(rec.Status) {
 				continue
 			}
-			list, _ := saInfo.Value("subagents").([]any)
-			for _, item := range list {
-				sa, ok := item.(*pyjson.Object)
+			switch p.action {
+			case "kill":
+				for _, cid := range p.killIDs {
+					idx.states[cid] = agyManagedSubagentState{
+						Status:     "stopped",
+						Detail:     "killed",
+						LastAt:     rec.CreatedAt,
+						ObservedAt: rec.CreatedAt,
+					}
+				}
+			case "kill_all":
+				for _, e := range idx.entries {
+					if e.ConversationID == "" {
+						continue
+					}
+					if prev, ok := idx.states[e.ConversationID]; !ok || prev.Status == "" || prev.Status == "running" {
+						idx.states[e.ConversationID] = agyManagedSubagentState{
+							Status:     "stopped",
+							Detail:     "killed",
+							LastAt:     rec.CreatedAt,
+							ObservedAt: rec.CreatedAt,
+						}
+					}
+				}
+			default: // "list" or ""
+				for _, rawElem := range agyExtractJSONArray(rec.Content) {
+					elem, ok := rawElem.(*pyjson.Object)
+					if !ok {
+						continue
+					}
+					cid := firstString(elem, "conversationId", "conversation_id", "id")
+					st := agyMapManageSubagentState(firstString(elem, "state", "status"))
+					if cid == "" || st == "" {
+						continue
+					}
+					detail := firstString(elem, "stateDetail", "state_detail", "error")
+					lastAt := firstString(elem, "lastStepTime", "last_step_time")
+					uri := firstString(elem, "transcript", "log_uri", "logAbsoluteUri")
+					idx.states[cid] = agyManagedSubagentState{
+						Status:     st,
+						Detail:     detail,
+						LastAt:     firstNonEmpty(lastAt, rec.CreatedAt),
+						LogURI:     uri,
+						ObservedAt: rec.CreatedAt,
+					}
+				}
+			}
+		}
+	}
+}
+
+func agyParentManagedStates(parentConvID, geminiDir string) map[string]agyManagedSubagentState {
+	if parentConvID == "" {
+		return nil
+	}
+	if geminiDir == "" {
+		geminiDir = agyGeminiDir()
+	}
+	path := agyParentTranscriptPath(geminiDir, parentConvID)
+	if path == "" {
+		return nil
+	}
+	if fi, err := os.Stat(path); err != nil || !fi.Mode().IsRegular() {
+		return nil
+	}
+	idx := agyParentIndexFor(path)
+	idx.mu.Lock()
+	idx.sync()
+	var out map[string]agyManagedSubagentState
+	if len(idx.states) > 0 {
+		out = make(map[string]agyManagedSubagentState, len(idx.states))
+		for k, v := range idx.states {
+			out[k] = v
+		}
+	}
+	idx.mu.Unlock()
+	return out
+}
+
+func agyMergeManagedStates(dst, src map[string]agyManagedSubagentState) {
+	for cid, ms := range src {
+		if cid == "" || ms.Status == "" {
+			continue
+		}
+		cur, exists := dst[cid]
+		if !exists {
+			dst[cid] = ms
+			continue
+		}
+		tNew, okNew := agyParseTime(firstNonEmpty(ms.ObservedAt, ms.LastAt))
+		tCur, okCur := agyParseTime(firstNonEmpty(cur.ObservedAt, cur.LastAt))
+		replace := false
+		switch {
+		case okNew && okCur:
+			if tNew.After(tCur) {
+				replace = true
+			} else if tNew.Equal(tCur) && cur.Status == "running" && ms.Status != "running" {
+				replace = true
+			}
+		case !okCur && okNew:
+			replace = true
+		case cur.Status == "running" && ms.Status != "running":
+			replace = true
+		}
+		if replace {
+			if ms.LogURI == "" {
+				ms.LogURI = cur.LogURI
+			}
+			dst[cid] = ms
+		} else if cur.LogURI == "" && ms.LogURI != "" {
+			cur.LogURI = ms.LogURI
+			dst[cid] = cur
+		}
+	}
+}
+
+func agyManagedStatesFromItems(items []*pyjson.Object) map[string]agyManagedSubagentState {
+	out := map[string]agyManagedSubagentState{}
+	var seenOrder []string
+	seen := map[string]bool{}
+	for _, it := range items {
+		if it == nil || it.Value("type") != "tool" {
+			continue
+		}
+		name := pytext.Lower(strOr(it.Value("name")))
+		if name == "invoke_subagent" {
+			if ref, ok := antigravityChildRef(PlatformAntigravity, it); ok && ref.convID != "" && !seen[ref.convID] {
+				seen[ref.convID] = true
+				seenOrder = append(seenOrder, ref.convID)
+			}
+			continue
+		}
+		if name != "manage_subagents" || strOr(it.Value("status")) == "error" {
+			continue
+		}
+		in := objOr(it.Value("input"))
+		action := pytext.Lower(firstString(in, "Action", "action"))
+		at := strOr(or(it.Value("completed_at"), it.Value("at")))
+		switch action {
+		case "kill":
+			for _, cid := range agyParamStrings(in, "ConversationIds", "conversation_ids", "conversationIds", "ConversationId", "conversation_id", "conversationId") {
+				out[cid] = agyManagedSubagentState{
+					Status:     "stopped",
+					Detail:     "killed",
+					LastAt:     at,
+					ObservedAt: at,
+				}
+			}
+		case "kill_all":
+			for _, cid := range seenOrder {
+				if prev, ok := out[cid]; !ok || prev.Status == "" || prev.Status == "running" {
+					out[cid] = agyManagedSubagentState{
+						Status:     "stopped",
+						Detail:     "killed",
+						LastAt:     at,
+						ObservedAt: at,
+					}
+				}
+			}
+		case "list", "":
+			for _, rawElem := range agyExtractJSONArray(strOr(it.Value("output"))) {
+				elem, ok := rawElem.(*pyjson.Object)
 				if !ok {
 					continue
 				}
-				cid := strOr(sa.Value("conversation_id"))
-				uri := strOr(sa.Value("log_uri"))
-				if cid == "" && uri == "" {
+				cid := firstString(elem, "conversationId", "conversation_id", "id")
+				st := agyMapManageSubagentState(firstString(elem, "state", "status"))
+				if cid == "" || st == "" {
 					continue
 				}
-				if cid != "" && idx.seenIDs[cid] {
-					continue
+				detail := firstString(elem, "stateDetail", "state_detail", "error")
+				lastAt := firstString(elem, "lastStepTime", "last_step_time")
+				uri := firstString(elem, "transcript", "log_uri", "logAbsoluteUri")
+				out[cid] = agyManagedSubagentState{
+					Status:     st,
+					Detail:     detail,
+					LastAt:     firstNonEmpty(lastAt, at),
+					LogURI:     uri,
+					ObservedAt: at,
 				}
-				if cid != "" {
-					idx.seenIDs[cid] = true
-				}
-				idx.entries = append(idx.entries, agyParentSubagentEntry{
-					Role:           p.role,
-					TypeName:       p.typeName,
-					Prompt:         p.prompt,
-					ConversationID: cid,
-					LogURI:         uri,
-					CreatedAt:      rec.CreatedAt,
-				})
 			}
+		}
+	}
+	return out
+}
+
+func agyChildNewerThanManaged(childLastAt string, ms agyManagedSubagentState) bool {
+	ct, okC := agyParseTime(childLastAt)
+	mt, okM := agyParseTime(firstNonEmpty(ms.ObservedAt, ms.LastAt))
+	return okC && okM && ct.After(mt.Add(time.Second))
+}
+
+func agyApplyManagedState(cst *agyChildState, ms agyManagedSubagentState) {
+	if ms.Status == "" || ms.Status == "running" {
+		return
+	}
+	if cst.Status != "" && cst.Status != "running" {
+		return
+	}
+	if agyChildNewerThanManaged(cst.LastAt, ms) {
+		return
+	}
+	cst.Status = ms.Status
+	if cst.EndedAt == "" {
+		cst.EndedAt = firstNonEmpty(ms.LastAt, ms.ObservedAt, cst.LastAt)
+	}
+	if ms.Detail != "" {
+		if cst.Reason == "" {
+			cst.Reason = ms.Detail
+		}
+		if ms.Status == "failed" || cst.Last == "" {
+			cst.Last = ms.Detail
 		}
 	}
 }
@@ -759,6 +1055,11 @@ func (m *Manager) antigravityProcessAlive(s *Session) (bool, time.Time) {
 	acpSt := agyACPStateLocked(s)
 	turnState := pytext.Lower(strOr(s.Meta.Value("turn_state")))
 	status := pytext.Lower(strOr(s.Meta.Value("status")))
+	procStart := maxRFC3339Time(
+		strOr(s.Meta.Value("started_at")),
+		strOr(s.Meta.Value("continued_at")),
+		strOr(s.Meta.Value("resumed_natively_at")),
+	)
 	m.mu.Unlock()
 	if p == nil || !p.running() {
 		return false, time.Time{}
@@ -782,6 +1083,9 @@ func (m *Manager) antigravityProcessAlive(s *Session) (bool, time.Time) {
 		}
 		st.mu.Unlock()
 	}
+	if at.IsZero() {
+		at = procStart
+	}
 	return true, at
 }
 
@@ -799,13 +1103,22 @@ func (m *Manager) antigravityReconcileTranscript(s *Session, b *transcriptBuilde
 	alive, turnAt := m.antigravityProcessAlive(s)
 
 	used := map[string]bool{}
+	fallbackParentConv := parentConv
 	for _, it := range b.items {
 		if it.Value("type") != "tool" || pytext.Lower(strOr(it.Value("name"))) != "invoke_subagent" {
 			continue
 		}
+		if fallbackParentConv == "" {
+			fallbackParentConv = agyConvFromToolID(strOr(it.Value("id")))
+		}
 		if ref, ok := antigravityChildRef(PlatformAntigravity, it); ok && ref.convID != "" {
 			used[ref.convID] = true
 		}
+	}
+
+	managed := agyManagedStatesFromItems(b.items)
+	if pm := agyParentManagedStates(fallbackParentConv, geminiDir); len(pm) > 0 {
+		agyMergeManagedStates(managed, pm)
 	}
 
 	changed := false
@@ -856,14 +1169,21 @@ func (m *Manager) antigravityReconcileTranscript(s *Session, b *transcriptBuilde
 			}
 		}
 
-		// 2. Reconcile status & metrics from child disk transcript + kill map.
+		// 2. Reconcile status & metrics from child disk transcript + manage_subagents + kill map.
 		if task == nil {
 			continue
+		}
+		ms, hasManaged := managed[ref.convID]
+		if hasManaged && ms.LogURI != "" && ref.logURI == "" {
+			ref.logURI = ms.LogURI
+			input.Set("log_uri", ms.LogURI)
+			task.Set("log_uri", ms.LogURI)
+			changed = true
 		}
 		curStatus := agyNormalizeStatus(strOr(task.Value("status")))
 		curReason := pytext.Lower(strOr(task.Value("reason")))
 		// Allow upgrading "stopped" (interrupted) back to "completed"/"failed"
-		// when the child's disk transcript actually finished cleanly.
+		// when the child's disk transcript or manage_subagents reports a terminal result.
 		if curStatus != "" && curStatus != "running" && !(curStatus == "stopped" && (curReason == "" || curReason == "interrupted")) {
 			continue
 		}
@@ -886,6 +1206,9 @@ func (m *Manager) antigravityReconcileTranscript(s *Session, b *transcriptBuilde
 			c.sync(firstString(input, "prompt", "Prompt"))
 			cst := c.state()
 			c.mu.Unlock()
+			if hasManaged {
+				agyApplyManagedState(&cst, ms)
+			}
 			status, reason := agyEffectiveStatus(cst.Status, cst.LastAt, alive, turnAt)
 			if reason == "" {
 				reason = cst.Reason
@@ -933,6 +1256,26 @@ func (m *Manager) antigravityReconcileTranscript(s *Session, b *transcriptBuilde
 				sum := codexSummary(cst.LastMessage)
 				if strOr(task.Value("summary")) != sum {
 					task.Set("summary", sum)
+					changed = true
+				}
+			}
+		} else if hasManaged && ms.Status != "" && ms.Status != "running" {
+			if ms.Status != curStatus {
+				task.Set("status", ms.Status)
+				if ended := firstNonEmpty(ms.LastAt, ms.ObservedAt); ended != "" {
+					task.Set("ended_at", ended)
+				}
+				if ms.Detail != "" {
+					task.Set("reason", ms.Detail)
+				} else if ms.Status == "completed" {
+					task.Delete("reason")
+				}
+				changed = true
+			}
+			if ms.Detail != "" {
+				last := truncate(ms.Detail, maxTaskText)
+				if strOr(task.Value("last")) != last {
+					task.Set("last", last)
 					changed = true
 				}
 			}
@@ -1058,11 +1401,16 @@ func (m *Manager) antigravityAgentTranscript(s *Session, agent string, ref agyCh
 		c.sync(prompt)
 		st = c.state()
 		status, reason = agyEffectiveStatus(st.Status, st.LastAt, alive, turnAt)
-		// Respect an explicit kill recorded by manage_subagents while parent runs.
+		// Respect terminal states already reconciled from manage_subagents (kill,
+		// errored, idle->completed) while the parent process is still running.
 		if status == "running" && task != nil {
-			if ts := agyNormalizeStatus(strOr(task.Value("status"))); ts == "stopped" || ts == "failed" {
-				if r := strOr(task.Value("reason")); r == "killed" || ts == "failed" {
-					status, reason = ts, r
+			if ts := agyNormalizeStatus(strOr(task.Value("status"))); ts == "stopped" || ts == "failed" || ts == "completed" {
+				r := strOr(task.Value("reason"))
+				if ts == "failed" || ts == "completed" || r == "killed" {
+					endedAt := strOr(task.Value("ended_at"))
+					if !agyChildNewerThanManaged(st.LastAt, agyManagedSubagentState{Status: ts, LastAt: endedAt}) {
+						status, reason = ts, r
+					}
 				}
 			}
 		}
@@ -1151,6 +1499,7 @@ type agyTrackedSubagent struct {
 	Prompt         string
 	StartedAt      string
 	Killed         bool
+	Managed        agyManagedSubagentState
 }
 
 type agyLiveState struct {
@@ -1396,6 +1745,7 @@ func (m *Manager) observeAntigravityActivity(s *Session, line string) {
 				}
 			case "list":
 				out, _ := agyToolOutput(info)
+				nowAt := NowISO()
 				for _, raw := range agyExtractJSONArray(out) {
 					elem, ok := raw.(*pyjson.Object)
 					if !ok {
@@ -1403,8 +1753,17 @@ func (m *Manager) observeAntigravityActivity(s *Session, line string) {
 					}
 					cid := firstString(elem, "conversationId", "conversation_id", "id")
 					if tr := st.byConv[cid]; tr != nil {
-						if uri := firstString(elem, "transcript", "log_uri"); uri != "" && tr.LogURI == "" {
+						if uri := firstString(elem, "transcript", "log_uri", "logAbsoluteUri"); uri != "" && tr.LogURI == "" {
 							tr.LogURI = uri
+						}
+						if mapped := agyMapManageSubagentState(firstString(elem, "state", "status")); mapped != "" {
+							tr.Managed = agyManagedSubagentState{
+								Status:     mapped,
+								Detail:     firstString(elem, "stateDetail", "state_detail", "error"),
+								LastAt:     firstNonEmpty(firstString(elem, "lastStepTime", "last_step_time"), nowAt),
+								LogURI:     tr.LogURI,
+								ObservedAt: nowAt,
+							}
 						}
 					}
 				}
@@ -1484,6 +1843,7 @@ func (m *Manager) antigravitySubagentsScanLocked(s *Session, st *agyLiveState, l
 			used[a.ConversationID] = true
 		}
 	}
+	parentManaged := agyParentManagedStates(st.convID, st.geminiDir)
 	for _, a := range st.agents {
 		if a.ConversationID == "" && a.LogURI == "" && st.convID != "" {
 			args := pyjson.NewObject("Role", a.Role, "TypeName", a.TypeName, "Prompt", a.Prompt)
@@ -1517,6 +1877,16 @@ func (m *Manager) antigravitySubagentsScanLocked(s *Session, st *agyLiveState, l
 			cst = c.state()
 			c.mu.Unlock()
 		}
+		ms := a.Managed
+		if pm, ok := parentManaged[a.ConversationID]; ok {
+			merged := map[string]agyManagedSubagentState{}
+			if ms.Status != "" {
+				merged[a.ConversationID] = ms
+			}
+			agyMergeManagedStates(merged, map[string]agyManagedSubagentState{a.ConversationID: pm})
+			ms = merged[a.ConversationID]
+		}
+		agyApplyManagedState(&cst, ms)
 		var status, reason string
 		if a.Killed && (cst.Status == "" || cst.Status == "running") {
 			status, reason = "stopped", "killed"

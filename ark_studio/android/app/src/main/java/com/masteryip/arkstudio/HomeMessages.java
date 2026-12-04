@@ -9,6 +9,7 @@ import android.widget.TextView;
 import com.masteryip.arkstudio.api.ApiException;
 import com.masteryip.arkstudio.api.ArkClient;
 import com.masteryip.arkstudio.model.NeedsInbox;
+import com.masteryip.arkstudio.ui.ActionSheet;
 import com.masteryip.arkstudio.ui.Async;
 import com.masteryip.arkstudio.ui.Labels;
 import com.masteryip.arkstudio.ui.Ui;
@@ -103,32 +104,195 @@ final class HomeMessages {
         int pad = Ui.dp(a, 7);
         card.setPadding(0, pad, 0, pad);
         card.setMinimumHeight(Ui.dp(a, 48));
-        card.addView(Ui.label(a, name, 14, Ui.text(a), true));
+        LinearLayout titleRow = Ui.row(a);
+        if (item.optBoolean("new", false)) {
+            titleRow.addView(Ui.unreadDot(a, Ui.warn(a), false));
+        }
+        titleRow.addView(Ui.oneLine(Ui.label(a, name, 14, Ui.text(a), true)), Ui.lp(0, Ui.WRAP, 1));
+        card.addView(titleRow);
         switch (kind) {
             case "assigned":
                 if (uid.isEmpty()) return;
                 card.addView(Ui.small(a, uid + " · " + Labels.of(a, item.optString("status"))));
                 Ui.clickable(card, v -> ReviewUi.openUnit(a, uid, item.optString("type")));
+                String assignedKey = ReviewUi.str(item, "key");
+                if (assignedKey.isEmpty()) assignedKey = "a:" + uid;
+                final String targetAssignedKey = assignedKey;
+                List<ActionSheet.Item> assignedExtra = new ArrayList<>();
+                if (!"read_only".equals(a.session.permission)) {
+                    boolean assignedNew = item.optBoolean("new", false);
+                    assignedExtra.add(ActionSheet.Item.of(
+                            assignedNew ? NodeMenu.ID_MARK_READ : NodeMenu.ID_MARK_UNREAD,
+                            a.getString(assignedNew ? R.string.badge_mark_read : R.string.badge_mark_unread),
+                            R.drawable.ic_pulse_check, 0,
+                            () -> BadgeStore.get().setUnitUnread(a, targetAssignedKey, !assignedNew, () -> {
+                                a.toast(a.getString(assignedNew ? R.string.badge_marked_read : R.string.badge_marked_unread));
+                                refresh.run();
+                            })));
+                }
+                if (!a.session.isReadOnly()) {
+                    assignedExtra.add(ActionSheet.Item.of("clear_assigned", a.getString(R.string.needs_clear),
+                            R.drawable.ic_pulse_check, 0, () -> Async.run(a, () -> a.api.post("/api/needs/seen",
+                                    new JSONObject().put("clear", new JSONArray().put(targetAssignedKey))), ok -> {
+                                a.toast(a.getString(R.string.needs_cleared));
+                                BadgeStore.get().invalidate();
+                                BadgeStore.get().refresh(a.session, a.api, true);
+                                refresh.run();
+                            }, a::toastError)));
+                    List<ReviewUi.Action> actions = new ArrayList<>();
+                    actions.add(new ReviewUi.Action(R.drawable.ic_pulse_check,
+                            a.getString(R.string.needs_clear), false, v -> {
+                        v.setEnabled(false);
+                        Async.run(a, () -> a.api.post("/api/needs/seen",
+                                new JSONObject().put("clear", new JSONArray().put(targetAssignedKey))), ok -> {
+                            a.toast(a.getString(R.string.needs_cleared));
+                            BadgeStore.get().invalidate();
+                            BadgeStore.get().refresh(a.session, a.api, true);
+                            refresh.run();
+                        }, err -> {
+                            v.setEnabled(true);
+                            a.toastError(err);
+                        });
+                    }));
+                    card.addView(ReviewUi.actionBar(a, actions));
+                }
+                NodeMenu.attach(a, card, item, assignedExtra);
                 break;
             case "reply":
-                TextView preview = Ui.small(a, ReviewUi.str(item, "body"));
+                String replyBody = ReviewUi.str(item, "body");
+                TextView preview = Ui.small(a, replyBody);
                 preview.setMaxLines(3);
                 preview.setEllipsize(android.text.TextUtils.TruncateAt.END);
                 card.addView(preview);
-                if ("agent_reply".equals(item.optString("kind")) && !item.optString("target").isEmpty()) {
-                    Ui.clickable(card, v -> AgentConversationActivity.open(a,item));
+                boolean agentReply = "agent_reply".equals(item.optString("kind")) && !item.optString("target").isEmpty();
+                if (agentReply) {
+                    Ui.clickable(card, v -> AgentConversationActivity.open(a, item));
                 } else Ui.clickable(card, v -> replyDialog(a, item, name, refresh));
+                ActionSheet.bindLongPress(card, () -> {
+                    ActionSheet.Builder sheet = ActionSheet.with(a)
+                            .title(name)
+                            .subtitle(replyBody);
+                    if (agentReply) {
+                        sheet.add(ActionSheet.Item.of("open_conv", a.getString(R.string.cm_open_conversation),
+                                R.drawable.ic_web_message, 1,
+                                () -> AgentConversationActivity.open(a, item)));
+                    } else if (!a.session.isReadOnly()) {
+                        sheet.add(ActionSheet.Item.of("reply", a.getString(R.string.cm_reply),
+                                R.drawable.ic_web_reply, 1,
+                                () -> replyDialog(a, item, name, refresh)));
+                    }
+                    if (!uid.isEmpty()) {
+                        sheet.add(ActionSheet.Item.of("open_unit", a.getString(R.string.ni_details),
+                                R.drawable.ic_web_overview, 1,
+                                () -> ReviewUi.openUnit(a, uid, item.optString("type"))));
+                        sheet.add(ActionSheet.Item.of("node_actions", a.getString(R.string.ni_actions),
+                                R.drawable.ic_web_more, 1,
+                                () -> NodeMenu.show(a, card, item, true)));
+                    }
+                    if (!replyBody.isEmpty()) {
+                        sheet.add(ActionSheet.Item.of("copy_text", a.getString(R.string.cm_copy_text),
+                                R.drawable.ic_web_copy, 2, () -> {
+                                    ActionSheet.copyToClipboard(a, "Reply", replyBody);
+                                    a.toast(a.getString(R.string.cm_copied_plain));
+                                }));
+                    }
+                    sheet.show();
+                });
                 break;
             case "session":
                 String id = ReviewUi.str(item, "id");
                 if (id.isEmpty()) return;
+                String state = ReviewUi.str(item, "state");
+                if (!state.isEmpty()) {
+                    titleRow.addView(Ui.chip(a, Labels.of(a, state),
+                            Ui.statusColor(a, state), Ui.statusSoft(a, state)));
+                }
                 String reason = ReviewUi.str(item, "reason");
-                if (!reason.isEmpty()) card.addView(Ui.small(a, reason));
+                String previewText = ReviewUi.str(item, "preview");
+                String summary = !reason.isEmpty() ? reason : previewText;
+                if (!summary.isEmpty()) {
+                    TextView sub = Ui.small(a, summary);
+                    sub.setMaxLines(2);
+                    sub.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                    card.addView(sub);
+                }
                 Ui.clickable(card, v -> a.startActivity(RunActivity.intent(a, id, name)));
+                SessionMenu.attach(a, card, item, null, true, refresh, refresh);
+                List<ReviewUi.Action> sessionActions = new ArrayList<>();
+                JSONArray approvals = item.optJSONArray("approvals");
+                JSONObject firstApproval = approvals != null && approvals.length() > 0 ? approvals.optJSONObject(0) : null;
+                if (firstApproval != null && !a.session.isReadOnly()) {
+                    String approvalId = ReviewUi.str(firstApproval, "id");
+                    if (!approvalId.isEmpty()) {
+                        sessionActions.add(new ReviewUi.Action(R.drawable.ic_pulse_check,
+                                a.getString(R.string.needs_approve), true, v -> {
+                            v.setEnabled(false);
+                            Async.run(a, () -> a.api.post(
+                                    "/api/agent-sessions/" + ArkClient.enc(id) + "/approvals/" + ArkClient.enc(approvalId),
+                                    new JSONObject().put("decision", "allow").put("message", "")), ok -> {
+                                a.toast(a.getString(R.string.needs_approved));
+                                BadgeStore.get().refresh(a.session, a.api, true);
+                                refresh.run();
+                            }, err -> {
+                                v.setEnabled(true);
+                                a.toastError(err);
+                            });
+                        }));
+                    }
+                }
+                if (!a.session.isReadOnly()) {
+                    sessionActions.add(new ReviewUi.Action(R.drawable.ic_web_send,
+                            a.getString(R.string.needs_continue), false,
+                            v -> continueSessionDialog(a, id, name, refresh)));
+                }
+                if (!"read_only".equals(a.session.permission)) {
+                    sessionActions.add(new ReviewUi.Action(R.drawable.ic_pulse_check,
+                            a.getString(R.string.badge_mark_read), false, v -> {
+                        v.setEnabled(false);
+                        BadgeStore.get().markSessionSeen(a.session, a.api, id);
+                        refresh.run();
+                    }));
+                }
+                if (!sessionActions.isEmpty()) {
+                    card.addView(ReviewUi.actionBar(a, sessionActions));
+                }
                 break;
         }
         group.addView(card);
         group.addView(Ui.divider(a));
+    }
+
+    private static void continueSessionDialog(BaseActivity a, String id, String title, Runnable refresh) {
+        EditText draft = Ui.multiline(a, a.getString(R.string.composer_hint));
+        AlertDialog dialog = new ArkDialogs.Platform(a)
+                .setTitle(title)
+                .setView(draft)
+                .setNegativeButton(R.string.cancel, null)
+                .setPositiveButton(R.string.send, null)
+                .create();
+        dialog.show();
+        Button send = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+        send.setOnClickListener(v -> {
+            String text = draft.getText().toString().trim();
+            if (text.isEmpty()) {
+                draft.setError(a.getString(R.string.required));
+                return;
+            }
+            send.setEnabled(false);
+            draft.setEnabled(false);
+            dialog.setCancelable(false);
+            Async.run(a, () -> a.api.replyToSession(id, text), result -> {
+                dialog.dismiss();
+                a.toast(a.getString(R.string.run_answer_sent));
+                BadgeStore.get().markSessionSeen(a.session, a.api, id);
+                refresh.run();
+            }, err -> {
+                draft.setEnabled(true);
+                send.setEnabled(true);
+                dialog.setCancelable(true);
+                a.toastError(err);
+            });
+        });
     }
 
     private static void replyDialog(

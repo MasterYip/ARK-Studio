@@ -43,6 +43,10 @@ import {
   tabRoot, openForkTab,
 } from "./session-sidebar-model.js";
 import { readImages, releaseImages, imageTray, bindImageInput, imagePicker, turnImages } from "./session-images.js";
+import {
+  broadcastWorkerBridge, dirMatchKey, isLocalWorker, isWorkerBridgeBusy, markWorkerSelectChanged,
+  mergeAddedDir, normalizeWorkerDirs, patchBridgeDirs, removeDirAt, renderLocalWorkerCard, runWorkerBridgeOp,
+} from "./remote-worker-card.js";
 import { handoffMenuItems, messageForkButton } from "./session-handoff.js";
 import { openContextMenu, contextMenuOpen } from "./context-menu.js";
 import { closeDeleteItems, stopBackgroundItems } from "./session-menu.js";
@@ -57,6 +61,9 @@ import { contextCandidates } from "./session-sidebar-model.js";
 import { accountModelOptions, alternativeAccounts, chosenAccountOption, composerAccountChoices } from "./model-accounts-model.js";
 import { composerProviders } from "./launch-dialog-model.js";
 import { cachedSessionPresets, loadSessionPresets, onSessionPresetsChanged, switchedOffNote } from "./session-presets.js";
+import {
+  getSessionChoices, notifySessionChoicesChanged, resetSessionChoices, subscribeSessionChoices,
+} from "./session-composer-store.js";
 
 // session-model.js is dependency-free; inject the app translator here.
 const withT = { t };
@@ -177,12 +184,19 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
   let presetsLoaded = false;
   let presetsError = "";
   let draftBySession = {};
-  // Shared with the Sessions sidebar view: context attached there shows here.
+  // Shared with the Sessions sidebar view: context attached there shows here,
+  // and per-session composer settings bind to the exact same store (session-composer-store.js).
   const contextBySession = sessionStream.contexts;
-  const composerChoices = new Map();
   let contextPickerOpen = false;
   let composerConfigOpen = false;
   let reasoningOpen = false;
+  let workers = [];
+  let workersLoaded = false;
+  let workersLoading = false;
+  let localBridge = null;
+  let localBridgeBusy = false;
+  let manualCmdToken = "";
+  let selectedConfigWorkerId = "";
   const fileTabs = loadTabStore();
   const fileCache = new Map();
   const fileModes = new Map();
@@ -1071,6 +1085,26 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
         h("h2", { title }, title),
         session.parent_id ? h("span", { class: "sw-mini-tag sub" }, t("session.tag.subagent")) : null,
         forkRelationLabel(session) ? h("span", { class: "sw-mini-tag side" }, forkRelationLabel(session)) : null,
+        session.remote_worker && (session.remote_worker.id || session.remote_worker.name)
+          ? h("span", {
+            class: "sw-mini-tag remote-worker",
+            title: session.remote_worker.mirror_dir || session.remote_worker.id || "",
+          }, icon("link", "sm"), t("session.tag.remote_worker", { name: session.remote_worker.name || session.remote_worker.id || "PC" }))
+          : null,
+        session.remote_worker?.id
+          ? h("button", {
+            class: "icon-btn sw-worker-sync-btn", type: "button",
+            title: t("session.remote_worker.sync_now"), "aria-label": t("session.remote_worker.sync_now"),
+            onclick: async () => {
+              try {
+                const res = await api.syncWorker(session.remote_worker.id);
+                ctx.toast(t("session.remote_worker.synced", { p: res?.pushed || 0, d: res?.deleted || 0 }), "ok");
+              } catch (err) {
+                ctx.toast(err.message, "err");
+              }
+            },
+          }, icon("refresh", "sm"))
+          : null,
         h("div", { class: "sw-head-status" },
           head.state === "approval"
             ? h("button", {
@@ -2085,28 +2119,13 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
   }
 
   function choicesFor(session) {
-    let choices = composerChoices.get(session.id);
-    const source = JSON.stringify([session.platform, session.model, session.effort, session.access_mode, session.model_account]);
-    // Keep pending mid-turn user edits (`dirty`) intact across background polls.
-    if (!choices || (!choices.dirty && choices.source !== source)) {
-      choices = {
-        source,
-        platform: session.platform || "",
-        model_account: session.model_account || "",
-        account_explicit: false,
-        model: session.model || "",
-        effort: session.effort || "",
-        access_mode: session.access_mode || "read_only",
-        dirty: false,
-      };
-      composerChoices.set(session.id, choices);
-    }
-    return choices;
+    return getSessionChoices(session);
   }
 
   function resetChoices(session) {
-    composerChoices.delete(session.id);
+    selectedConfigWorkerId = "";
     customModelSessions.delete(session.id);
+    resetSessionChoices(session.id);
     composerSignature = "";
     syncComposer();
   }
@@ -2163,6 +2182,14 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
     adoptPresets();
   });
 
+  const stopChoicesWatch = subscribeSessionChoices((sid) => {
+    if (destroyed) return;
+    if (!sid || sid === selectedId) {
+      composerSignature = "";
+      syncComposer();
+    }
+  });
+
   function modelSourceLabel(source) {
     return t(`tasks.models.group.${source}`);
   }
@@ -2208,8 +2235,7 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
         choices.dirty = true;
         const nextEfforts = modelEfforts(preset, capabilities, choices.model);
         if (choices.effort && !nextEfforts.includes(choices.effort)) choices.effort = "";
-        composerSignature = "";
-        syncComposer();
+        notifySessionChoicesChanged(session.id);
         if (value === CUSTOM_MODEL_VALUE) composerHost.querySelector(".sw-model-input")?.focus();
       },
     },
@@ -2228,7 +2254,7 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
       "aria-label": t("tasks.models.custom_label"), autocomplete: "off", spellcheck: "false",
       disabled: locked,
       oninput: (event) => { choices.model = event.target.value.trim(); choices.dirty = true; },
-      onchange: () => { composerSignature = ""; syncComposer(); },
+      onchange: () => { notifySessionChoicesChanged(session.id); },
     }) : null;
     const status = info.error ? h("div", { class: "sw-config-note error" }, icon("alert", "sm"), h("span", null, info.error)) : null;
     return { control: h("div", { class: "sw-model-picker" }, select, input), status, fallback };
@@ -2472,6 +2498,10 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
       contextItemsFor(session).map((item) => item.id).join(","),
       (sessionImages.get(session.id) || []).map((item) => item.id).join(","),
       choices.platform, choices.model_account, choices.account_explicit ? "1" : "0", choices.model, choices.effort, choices.access_mode,
+      choices.worker_id || "", choices.worker_explicit ? "1" : "0", selectedConfigWorkerId, session.remote_worker?.id || "",
+      workersLoading ? "wl" : "", localBridgeBusy ? "lb" : "",
+      localBridge?.running ? "lr" : "", localBridge?.allowAccess ? "la" : "",
+      workers.map((w) => `${w.id}:${w.online ? 1 : 0}`).join(","),
       choices.dirty ? "d" : "",
       customModelSessions.has(session.id), modelClock, session.quota_exhausted ? "q" : "", session.model_account || "",
       contextPickerOpen, composerConfigOpen, steerEditing?.id || "", String(steerEditing?.text || "").slice(0, 24),
@@ -2531,8 +2561,7 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
         if (choices.model && nextOpts.length && !nextOpts.some((item) => item.id === choices.model)) {
           choices.model = "";
         }
-        composerSignature = "";
-        syncComposer();
+        notifySessionChoicesChanged(session.id);
       },
     }, accountRows.map((row) => h("option", {
       value: row.value,
@@ -2557,8 +2586,7 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
         const nextModes = next.permission_modes || next.access_modes || ["read_only"];
         choices.access_mode = nextModes.includes(choices.access_mode) ? choices.access_mode
           : nextModes.includes("read_only") ? "read_only" : (nextModes[0] || "read_only");
-        composerSignature = "";
-        syncComposer();
+        notifySessionChoicesChanged(session.id);
       },
     },
       !presetsLoaded
@@ -2587,8 +2615,7 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
       onchange: (event) => {
         choices.effort = event.target.value;
         choices.dirty = true;
-        composerSignature = "";
-        syncComposer();
+        notifySessionChoicesChanged(session.id);
       },
     },
       efforts.length
@@ -2606,8 +2633,7 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
       onchange: (event) => {
         choices.access_mode = event.target.value;
         choices.dirty = true;
-        composerSignature = "";
-        syncComposer();
+        notifySessionChoicesChanged(session.id);
       },
     }, allowedAccess.map((modeValue) => h("option", {
       value: modeValue, selected: modeValue === choices.access_mode,
@@ -2703,6 +2729,7 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
           effort: choices.effort,
           access_mode: choices.access_mode,
           ...(choices.account_explicit || choices.platform !== session.platform ? { model_account: choices.model_account } : {}),
+          ...(choices.worker_explicit ? { worker_id: choices.worker_id || "", worker_explicit: true } : {}),
         };
         const data = await sendSessionMessage(session, text, {
           mode: mode.mode, context, choices: sendChoices, now: now && mode.mode === "steer", nextTurnOverride,
@@ -2715,7 +2742,8 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
           ctx.toast(t(status === "delivered" ? "session.toast.steer_delivered"
             : status === "queued" ? "session.toast.steer_queued" : "session.toast.steer_failed"), status === "failed" ? "err" : "ok");
         } else {
-          composerChoices.delete(session.id);
+          selectedConfigWorkerId = "";
+          resetSessionChoices(session.id);
           ctx.toast(t("session.toast.continue_started"), "ok");
         }
         if (payload) patchSessionPayload(payload);
@@ -2791,13 +2819,362 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
       ? (chosenAccountOption(preset, choices.model_account)?.label || session.model_account_label || "")
       : "";
     const configLabel = [providerName, acctShort, `${modelShort}${choices.effort ? ` · ${choices.effort}` : ""}`].filter(Boolean).join(" · ");
+    const desktopWorkerBridge = () => (typeof window !== "undefined" ? window.__ARK_DESKTOP__?.worker || null : null);
+
+    async function refreshWorkers({ toastErr = false } = {}) {
+      if (workersLoading) return;
+      workersLoading = true;
+      composerSignature = "";
+      syncComposer();
+      try {
+        const bridge = desktopWorkerBridge();
+        const [data, br] = await Promise.all([
+          api.workers().catch((err) => { if (toastErr) ctx.toast(err.message, "err"); return null; }),
+          bridge?.status ? bridge.status().catch(() => null) : Promise.resolve(null),
+        ]);
+        if (data && Array.isArray(data.workers)) workers = data.workers;
+        if (br) localBridge = br;
+        workersLoaded = true;
+      } finally {
+        workersLoading = false;
+        composerSignature = "";
+        syncComposer();
+      }
+    }
+
+    async function startLocalDeviceWorker({
+      allowAccess = null,
+      dir = null,
+      dirs = null,
+      addDir = null,
+      removeDir = null,
+      toastKey = "",
+    } = {}) {
+      const bridge = desktopWorkerBridge();
+      if (!bridge?.start) {
+        ctx.toast(t("session.sidebar.worker_desktop_needed"), "err");
+        return;
+      }
+      if (localBridgeBusy || isWorkerBridgeBusy()) return;
+      await runWorkerBridgeOp(async () => {
+        localBridgeBusy = true;
+        composerSignature = "";
+        syncComposer();
+        try {
+          const prevBridge = localBridge;
+          const cur = localBridge || (await bridge.status().catch(() => null)) || {};
+          const nextAllow = allowAccess != null ? Boolean(allowAccess) : Boolean(cur.allowAccess);
+          const curDirs = normalizeWorkerDirs(cur).dirs;
+          const targetDirs = Array.isArray(dirs) ? dirs : (dir ? [dir] : (curDirs.length ? curDirs : null));
+          if (Array.isArray(targetDirs) && targetDirs.length === 0) {
+            localBridge = await bridge.start({
+              dirs: [],
+              ...(removeDir ? { removeDir } : {}),
+              allowAccess: false,
+            });
+            if (selectedConfigWorkerId && isLocalWorker({ id: selectedConfigWorkerId }, prevBridge)) {
+              selectedConfigWorkerId = "";
+            }
+            await new Promise((r) => setTimeout(r, 250));
+            const res = await api.workers().catch(() => null);
+            if (res && Array.isArray(res.workers)) workers = res.workers;
+            broadcastWorkerBridge({ localBridge, workers });
+            ctx.toast(t(toastKey || "session.sidebar.worker_dir_removed_toast"), "ok");
+            return;
+          }
+          const name = cur.name || cur.hostname || "";
+          const workerId = cur.workerId || "";
+          const tokRes = await api.workerToken({ name, worker_id: workerId, persistent: nextAllow });
+          const startOpts = {
+            dir: addDir || (Array.isArray(targetDirs) ? targetDirs[0] : "") || cur.dir || cur.defaultDir || "",
+            token: tokRes?.token || "",
+            name: tokRes?.name || name,
+            workerId: tokRes?.worker_id || workerId,
+            allowAccess: nextAllow,
+          };
+          if (Array.isArray(targetDirs)) startOpts.dirs = targetDirs;
+          if (addDir) startOpts.addDir = addDir;
+          if (removeDir) startOpts.removeDir = removeDir;
+          localBridge = await bridge.start(startOpts);
+          if (removeDir) {
+            await new Promise((r) => setTimeout(r, 250));
+            const res = await api.workers().catch(() => null);
+            if (res && Array.isArray(res.workers)) workers = res.workers;
+            if (selectedConfigWorkerId && !workers.some((w) => w && w.online && w.id === selectedConfigWorkerId)) {
+              selectedConfigWorkerId = "";
+            }
+            broadcastWorkerBridge({ localBridge, workers });
+            ctx.toast(t(toastKey || "session.sidebar.worker_dir_removed_toast"), "ok");
+            return;
+          }
+          const addedEntry = addDir
+            ? normalizeWorkerDirs(localBridge).entries.find((e) => dirMatchKey(e.dir) === dirMatchKey(addDir))
+            : null;
+          const expectedId = addedEntry?.workerId || localBridge?.workerId || workerId;
+          for (let i = 0; i < 14; i += 1) {
+            await new Promise((r) => setTimeout(r, 300));
+            const res = await api.workers().catch(() => null);
+            if (res && Array.isArray(res.workers)) {
+              workers = res.workers;
+              if (workers.some((w) => w && w.online && w.id === expectedId)) {
+                selectedConfigWorkerId = expectedId;
+                choices.worker_id = expectedId;
+                choices.worker_explicit = true;
+                choices.dirty = true;
+                notifySessionChoicesChanged(session.id);
+                break;
+              }
+            }
+          }
+          broadcastWorkerBridge({ localBridge, workers });
+          ctx.toast(t(toastKey || (nextAllow ? "session.sidebar.worker_allow_on_toast" : "session.sidebar.worker_attached_toast")), "ok");
+        } catch (err) {
+          ctx.toast(err?.message || String(err), "err");
+        } finally {
+          localBridgeBusy = false;
+          composerSignature = "";
+          syncComposer();
+        }
+      });
+    }
+
+    async function stopLocalDeviceWorker() {
+      const bridge = desktopWorkerBridge();
+      if (!bridge?.stop || localBridgeBusy || isWorkerBridgeBusy()) return;
+      await runWorkerBridgeOp(async () => {
+        localBridgeBusy = true;
+        composerSignature = "";
+        syncComposer();
+        try {
+          const prevBridge = localBridge;
+          localBridge = await bridge.stop();
+          if (selectedConfigWorkerId && isLocalWorker({ id: selectedConfigWorkerId }, prevBridge)) {
+            selectedConfigWorkerId = "";
+          }
+          if (choices.worker_id && isLocalWorker({ id: choices.worker_id }, prevBridge)) {
+            choices.worker_id = "";
+            choices.worker_explicit = Boolean(session.remote_worker?.id);
+            notifySessionChoicesChanged(session.id);
+          }
+          await new Promise((r) => setTimeout(r, 250));
+          const res = await api.workers().catch(() => null);
+          if (res && Array.isArray(res.workers)) workers = res.workers;
+          broadcastWorkerBridge({ localBridge, workers });
+          ctx.toast(t("session.sidebar.worker_allow_off_toast"), "ok");
+        } catch (err) {
+          ctx.toast(err?.message || String(err), "err");
+        } finally {
+          localBridgeBusy = false;
+          composerSignature = "";
+          syncComposer();
+        }
+      });
+    }
+
+    const renderWorkerConfigSection = () => {
+      const bridge = desktopWorkerBridge();
+      const onlineWorkers = workers.filter((w) => w && w.online);
+      const activeWorkerId = choices.worker_explicit
+        ? (choices.worker_id || "")
+        : (selectedConfigWorkerId || session.remote_worker?.id || "");
+      const chosenWorker = onlineWorkers.find((w) => w.id === activeWorkerId) || null;
+      const origin = typeof window !== "undefined" && window.location?.origin ? window.location.origin : "https://ark.example.com";
+      const localOnline = onlineWorkers.find((w) => isLocalWorker(w, localBridge)) || null;
+      const tokenArg = manualCmdToken ? `"${manualCmdToken}"` : '"$ARK_TOKEN"';
+      const cmdText = `ark-server worker --server ${origin} --dir . --token ${tokenArg} --name MyLaptop`; // i18n-ignore: CLI command template
+
+      const wSel = h("select", {
+        class: "sw-select ssb-worker-select",
+        "aria-label": t("tasks.launcher.worker_select"),
+        disabled: localBridgeBusy,
+        onchange: (e) => {
+          markWorkerSelectChanged();
+          const val = e.target.value;
+          if (val === "__this_device__") {
+            setTimeout(() => startLocalDeviceWorker(), 0);
+            return;
+          }
+          selectedConfigWorkerId = val;
+          choices.worker_id = val;
+          choices.worker_explicit = true;
+          choices.dirty = true;
+          // Defer DOM rebuild past the native <select> click cycle so Windows
+          // WebView2 cannot click-through onto the toggle checkbox underneath (T-0262).
+          setTimeout(() => {
+            if (destroyed) return;
+            notifySessionChoicesChanged(session.id);
+          }, 0);
+        },
+      },
+        h("option", { value: "", selected: !activeWorkerId }, t("session.sidebar.worker_server_only")),
+        bridge && !localOnline
+          ? h("option", { value: "__this_device__" },
+            localBridgeBusy
+              ? t("session.sidebar.worker_connecting_this")
+              : t("session.sidebar.worker_this_device_opt", { name: localBridge?.name || localBridge?.hostname || t("session.sidebar.worker_this_device") }))
+          : null,
+        ...workers.map((w) => {
+          const isHere = isLocalWorker(w, localBridge);
+          const tag = isHere
+            ? `${t("session.sidebar.worker_this_device")} · ${t(w.online ? "tasks.launcher.worker_state_online" : "tasks.launcher.worker_state_offline")}`
+            : t(w.online ? "tasks.launcher.worker_state_online" : "tasks.launcher.worker_state_offline");
+          return h("option", {
+            value: w.id,
+            selected: w.id === activeWorkerId,
+            disabled: !w.online,
+          }, `${w.name || w.id} · ${w.os || "?"}${w.root_name ? ` · ${w.root_name}` : ""} (${tag})`);
+        }));
+
+      const allowOn = Boolean(localBridge?.allowAccess);
+      const localRunning = Boolean(localBridge?.running || localOnline);
+      const desktopBox = renderLocalWorkerCard({
+        bridge,
+        info: localBridge,
+        busy: localBridgeBusy,
+        onlineWorkers,
+        onToggleAllow: (checked) => {
+          if (checked) startLocalDeviceWorker({ allowAccess: true });
+          else stopLocalDeviceWorker();
+        },
+        onAddDir: async () => {
+          try {
+            const cur = localBridge || (await bridge.status().catch(() => null)) || {};
+            const { dirs } = normalizeWorkerDirs(cur);
+            const picked = await bridge.pickDir(dirs[dirs.length - 1] || cur.defaultDir || "");
+            if (!picked) return;
+            const merged = mergeAddedDir(dirs, picked);
+            if (!merged.added) {
+              ctx.toast(t("session.sidebar.worker_dir_exists"));
+              return;
+            }
+            if (localRunning || allowOn) {
+              await startLocalDeviceWorker({
+                dirs: merged.dirs,
+                addDir: picked,
+                allowAccess: allowOn,
+                toastKey: "session.sidebar.worker_dir_added_toast",
+              });
+            } else {
+              localBridge = patchBridgeDirs(cur, merged.dirs);
+              composerSignature = "";
+              syncComposer();
+            }
+          } catch (err) {
+            ctx.toast(err?.message || String(err), "err");
+          }
+        },
+        onRemoveDir: async (target) => {
+          try {
+            const cur = localBridge || (await bridge.status().catch(() => null)) || {};
+            const { dirs } = normalizeWorkerDirs(cur);
+            const nextDirs = removeDirAt(dirs, target);
+            if (localRunning || allowOn) {
+              await startLocalDeviceWorker({
+                dirs: nextDirs,
+                removeDir: target,
+                allowAccess: nextDirs.length > 0 ? allowOn : false,
+                toastKey: "session.sidebar.worker_dir_removed_toast",
+              });
+            } else {
+              localBridge = patchBridgeDirs(cur, nextDirs);
+              composerSignature = "";
+              syncComposer();
+            }
+          } catch (err) {
+            ctx.toast(err?.message || String(err), "err");
+          }
+        },
+      });
+
+      const manualDisclosure = h("details", { class: "ssb-worker-manual", open: manualCmdToken ? true : undefined },
+        h("summary", { class: "ssb-worker-manual-sum muted" }, t("session.sidebar.worker_manual_toggle")),
+        h("div", { class: "ssb-worker-cmd-box" },
+          h("div", { class: "ssb-worker-cmd-head" },
+            h("button", {
+              class: "link", type: "button",
+              onclick: async () => {
+                try {
+                  const res = await api.workerToken({ name: "cli" });
+                  manualCmdToken = res?.token || "";
+                  composerSignature = "";
+                  syncComposer();
+                  ctx.toast(t("session.sidebar.worker_token_ready"), "ok");
+                } catch (err) {
+                  ctx.toast(err?.message || String(err), "err");
+                }
+              },
+            }, t("session.sidebar.worker_mint_cmd")),
+            h("button", {
+              class: "link", type: "button",
+              onclick: async () => {
+                const ok = await copyText(cmdText);
+                ctx.toast(ok ? t("action.copied") : t("action.copy"), ok ? "ok" : "err");
+              },
+            }, t("action.copy"))),
+          h("pre", { class: "launch-worker-cmd" }, cmdText)));
+
+      return h("div", { class: "sw-worker-config ssb-worker-drawer", "data-sw-worker-config": "" },
+        h("div", { class: "sw-config-head" },
+          h("span", { class: "sw-config-title" }, icon("link", "sm"), t("session.sidebar.worker_drawer_title")),
+          onlineWorkers.length
+            ? h("span", { class: "ssb-worker-dot", title: t("tasks.launcher.worker_online_n", { n: onlineWorkers.length }) }, String(onlineWorkers.length))
+            : null,
+          h("span", { class: "spacer" }),
+          session.remote_worker?.id
+            ? h("button", {
+              class: "link", type: "button",
+              onclick: async () => {
+                try {
+                  const res = await api.syncWorker(session.remote_worker.id);
+                  ctx.toast(t("session.remote_worker.synced", { p: res?.pushed || 0, d: res?.deleted || 0 }), "ok");
+                } catch (err) {
+                  ctx.toast(err.message, "err");
+                }
+              },
+            }, t("session.remote_worker.sync_now"))
+            : null,
+          h("button", {
+            class: "link", type: "button",
+            onclick: () => refreshWorkers({ toastErr: true }),
+          }, workersLoading ? t("action.loading") : t("action.refresh"))),
+        h("div", { class: "ssb-worker-drawer-row" },
+          wSel,
+          chosenWorker
+            ? h("button", {
+              class: "btn sm ghost", type: "button",
+              onclick: () => onLaunch({
+                session_type: "remote_worker",
+                worker_id: chosenWorker.id,
+                platform: choices.platform,
+                model_account: choices.model_account || "",
+                model: choices.model || "",
+              }),
+            }, icon("plus", "sm"), t("tasks.launch_remote_pc"))
+            : null),
+        chosenWorker
+          ? h("div", { class: "sw-config-note" }, icon("check", "sm"),
+            h("span", null, t("tasks.launcher.worker_selected_hint", {
+              files: chosenWorker.synced_files ?? 0,
+              exec: chosenWorker.allow_exec ? t("tasks.launcher.worker_exec_on") : t("tasks.launcher.worker_exec_off"),
+            })))
+          : null,
+        desktopBox,
+        manualDisclosure);
+    };
+
     const configButton = h("button", {
       class: `sw-chip sw-config-btn ${composerConfigOpen ? "on" : ""} ${active && nextTurnPending ? "has-next" : ""}`.trim(),
       type: "button",
       title: `${configLabel} · ${t("session.composer.config_next")}`,
       "aria-expanded": composerConfigOpen ? "true" : "false",
       dataset: { composerConfigBtn: "" },
-      onclick: () => { composerConfigOpen = !composerConfigOpen; contextPickerOpen = false; composerSignature = ""; syncComposer(); },
+      onclick: () => {
+        composerConfigOpen = !composerConfigOpen;
+        contextPickerOpen = false;
+        composerSignature = "";
+        syncComposer();
+        if (composerConfigOpen && !workersLoaded) refreshWorkers();
+      },
     },
       icon("sparkles", "sm"),
       h("span", { class: "sw-config-label" }, configLabel),
@@ -2821,7 +3198,7 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
           class: "icon-btn sw-provider-refresh", type: "button",
           title: t("session.composer.recheck"),
           disabled: presetsLoading,
-          onclick: () => loadPresets(true),
+          onclick: () => { loadPresets(true); refreshWorkers(); },
         }, icon("refresh", "sm"))),
       h("div", { class: "sw-config-grid" },
         configField("session.composer.sel_provider", providerSelect),
@@ -2829,7 +3206,8 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
         configField("session.composer.sel_model", modelPicker.control, accountSelect ? "" : "span-2"),
         efforts.length ? configField("session.composer.sel_effort", effortSelect) : null),
       modelPicker.status,
-      compactNote) : null;
+      compactNote,
+      renderWorkerConfigSection()) : null;
     for (const option of accessSelect.options) option.textContent = capFirst(option.textContent);
     // Narrow panes show only the icon: the mode is in the tooltip.
     const accessLabel = accessSelect.selectedOptions?.[0]?.textContent || "";
@@ -3935,6 +4313,7 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
       stopLiveTimer();
       stopContextWatch();
       stopPresetWatch();
+      stopChoicesWatch();
       for (const off of follows.values()) off();
       follows.clear();
     },

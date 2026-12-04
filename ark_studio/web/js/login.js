@@ -497,3 +497,18 @@ function loginDeviceId() {
     unusable(serverText(err.message));
   });
 })();
+
+// Unregister stale service workers on the sign-in page so browsers stuck on an
+// older SW (e.g. ERR_FAILED after session expiry on staging/prod) recover
+// automatically without wiping localStorage. Boot re-registers fresh sw.js after sign-in.
+(function () {
+  try {
+    if ("serviceWorker" in navigator && navigator.serviceWorker && typeof navigator.serviceWorker.getRegistrations === "function") {
+      navigator.serviceWorker.getRegistrations().then(function (regs) {
+        regs.forEach(function (r) {
+          try { Promise.resolve(r.unregister()).catch(function () {}); } catch (_) {}
+        });
+      }).catch(function () {});
+    }
+  } catch (_) {}
+})();

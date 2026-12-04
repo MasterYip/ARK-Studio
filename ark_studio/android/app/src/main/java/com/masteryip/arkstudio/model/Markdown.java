@@ -27,14 +27,20 @@ public final class Markdown {
         public final String lang;    // code language
         public final Inline inline;  // formatted text (not for CODE/TABLE/RULE)
         public final String raw;     // code/table text
+        public final String source;  // raw GFM table source (preserves alignment row & escapes)
 
         Block(Kind kind, int level, String marker, String lang, Inline inline, String raw) {
+            this(kind, level, marker, lang, inline, raw, null);
+        }
+
+        Block(Kind kind, int level, String marker, String lang, Inline inline, String raw, String source) {
             this.kind = kind;
             this.level = level;
             this.marker = marker;
             this.lang = lang;
             this.inline = inline;
             this.raw = raw;
+            this.source = source;
         }
     }
 
@@ -129,18 +135,39 @@ public final class Markdown {
                 i++;
                 continue;
             }
-            if (TABLE_ROW.matcher(line).matches()) {
+            if (TABLE_ROW.matcher(line).matches() || isGfmTableStart(lines, i)) {
                 flush(blocks, paragraph, quote);
                 StringBuilder table = new StringBuilder();
-                while (i < lines.length && TABLE_ROW.matcher(lines[i]).matches()) {
-                    String row = lines[i].trim();
-                    if (!row.replaceAll("[|:\\-\\s]", "").isEmpty()) {
-                        if (table.length() > 0) table.append('\n');
-                        table.append(tableRow(row));
+                StringBuilder rawSource = new StringBuilder();
+                boolean outerPipeLess = !TABLE_ROW.matcher(line).matches();
+                boolean hasDelimiterRow = false;
+                int tableLineIndex = 0;
+                while (i < lines.length) {
+                    String candidate = lines[i];
+                    if (tableLineIndex == 0) {
+                        // First line already verified above.
+                    } else if (tableLineIndex == 1 && isTableDelimiterRow(candidate)) {
+                        // Delimiter row belongs to rawSource for alignment parsing.
+                        hasDelimiterRow = true;
+                    } else if (TABLE_ROW.matcher(candidate).matches()) {
+                        // Standard pipe-wrapped row.
+                    } else if ((outerPipeLess || hasDelimiterRow) && isTableBodyLine(candidate)) {
+                        // Outer-pipe-less GFM body row inside a table with a valid delimiter row.
+                    } else {
+                        break;
                     }
+                    String trimmed = candidate.trim();
+                    if (rawSource.length() > 0) rawSource.append('\n');
+                    rawSource.append(trimmed);
+                    boolean skipDelimiter = tableLineIndex == 1 && isTableDelimiterRow(trimmed);
+                    if (!skipDelimiter) {
+                        if (table.length() > 0) table.append('\n');
+                        table.append(formatTableRow(trimmed));
+                    }
+                    tableLineIndex++;
                     i++;
                 }
-                blocks.add(new Block(Kind.TABLE, 0, null, null, null, table.toString()));
+                blocks.add(new Block(Kind.TABLE, 0, null, null, null, table.toString(), rawSource.toString()));
                 continue;
             }
             if (line.trim().startsWith(">")) {
@@ -193,15 +220,199 @@ public final class Markdown {
         return blocks;
     }
 
-    private static String tableRow(String row) {
-        String inner = row.substring(1, row.length() - 1);
-        String[] cells = inner.split("\\|", -1);
+    private static boolean isGfmTableStart(String[] lines, int index) {
+        if (index + 1 >= lines.length) return false;
+        String header = lines[index];
+        String delimiter = lines[index + 1];
+        if (!isTableBodyLine(header) || !isTableDelimiterRow(delimiter)) return false;
+        String[] headerCells = splitTableCells(header);
+        String[] delimCells = splitTableCells(delimiter);
+        return headerCells.length >= 2 && delimCells.length >= 2;
+    }
+
+    private static boolean isTableBodyLine(String line) {
+        if (line == null) return false;
+        String trimmed = line.trim();
+        if (trimmed.isEmpty()) return false;
+        if (trimmed.startsWith(">")) return false;
+        if (FENCE.matcher(line).matches()
+                || HEADING.matcher(line).matches()
+                || RULE.matcher(line).matches()
+                || STANDALONE_IMAGE.matcher(line).matches()
+                || BULLET.matcher(line).matches()
+                || ORDERED.matcher(line).matches()) {
+            return false;
+        }
+        return hasUnescapedPipeOutsideCode(trimmed);
+    }
+
+    private static String formatTableRow(String row) {
+        String[] cells = splitTableCells(row);
         StringBuilder out = new StringBuilder();
         for (int c = 0; c < cells.length; c++) {
             if (c > 0) out.append("  │  ");
-            out.append(cells[c].trim());
+            out.append(cells[c]);
         }
         return out.toString();
+    }
+
+    /** Returns true when {@code line} is a valid GFM table delimiter row (e.g. {@code | :--- | :---: | ---: |}). */
+    public static boolean isTableDelimiterRow(String line) {
+        if (line == null) return false;
+        String trimmed = line.trim();
+        if (trimmed.isEmpty()) return false;
+        if (trimmed.indexOf('|') < 0 || trimmed.indexOf('-') < 0) return false;
+        String[] cells = splitTableCells(trimmed);
+        if (cells.length == 0) return false;
+        for (String cell : cells) {
+            if (!isDelimiterCell(cell)) return false;
+        }
+        return true;
+    }
+
+    private static boolean isDelimiterCell(String cell) {
+        if (cell == null || cell.isEmpty()) return false;
+        int start = cell.charAt(0) == ':' ? 1 : 0;
+        int end = cell.charAt(cell.length() - 1) == ':' ? cell.length() - 1 : cell.length();
+        if (end <= start) return false;
+        for (int i = start; i < end; i++) {
+            if (cell.charAt(i) != '-') return false;
+        }
+        return true;
+    }
+
+    /**
+     * Splits a single Markdown table row into trimmed cell strings.
+     * Supports both GFM {@code |} rows (with or without outer pipes, respecting {@code \|} escapes
+     * and backtick code spans) and legacy {@code │}-joined rows from {@link Block#raw}.
+     */
+    public static String[] splitTableCells(String line) {
+        if (line == null) return new String[0];
+        String trimmed = line.trim();
+        if (trimmed.isEmpty()) return new String[0];
+        boolean hasPipe = hasUnescapedPipeOutsideCode(trimmed);
+        boolean legacyUnicode = trimmed.indexOf('│') >= 0
+                && (!hasPipe || (!trimmed.startsWith("|") && trimmed.contains("  │  ")));
+        if (legacyUnicode) {
+            return splitByDelimiter(trimmed, '│', false);
+        }
+        if (!hasPipe) {
+            return new String[]{unescapePipes(trimmed)};
+        }
+        return splitByDelimiter(trimmed, '|', true);
+    }
+
+    private static boolean hasUnescapedPipeOutsideCode(String s) {
+        int len = s.length();
+        int i = 0;
+        while (i < len) {
+            char c = s.charAt(i);
+            if (c == '`') {
+                int ticks = countRun(s, i, len, '`');
+                int close = findClosingTicks(s, i + ticks, len, ticks);
+                if (close >= 0) {
+                    i = close + ticks;
+                    continue;
+                }
+                i += ticks;
+                continue;
+            }
+            if (c == '\\' && i + 1 < len) {
+                i += 2;
+                continue;
+            }
+            if (c == '|') return true;
+            i++;
+        }
+        return false;
+    }
+
+    private static String[] splitByDelimiter(String trimmed, char delimiter, boolean stripOuter) {
+        int start = 0;
+        int end = trimmed.length();
+        if (stripOuter) {
+            if (start < end && trimmed.charAt(start) == delimiter) start++;
+            if (end > start && trimmed.charAt(end - 1) == delimiter && !isEscaped(trimmed, end - 1)) {
+                end--;
+            }
+            if (start >= end && trimmed.equals(String.valueOf(delimiter))) {
+                return new String[0];
+            }
+        }
+        List<String> cells = new ArrayList<>();
+        StringBuilder cell = new StringBuilder();
+        int i = start;
+        while (i < end) {
+            char c = trimmed.charAt(i);
+            if (c == '`') {
+                int ticks = countRun(trimmed, i, end, '`');
+                int close = findClosingTicks(trimmed, i + ticks, end, ticks);
+                if (close >= 0) {
+                    String span = trimmed.substring(i, close + ticks);
+                    cell.append(delimiter == '|' ? span.replace("\\|", "|") : span);
+                    i = close + ticks;
+                    continue;
+                }
+                cell.append(trimmed, i, i + ticks);
+                i += ticks;
+                continue;
+            }
+            if (delimiter == '|' && c == '\\' && i + 1 < end) {
+                char next = trimmed.charAt(i + 1);
+                if (next == '|') {
+                    cell.append('|');
+                    i += 2;
+                    continue;
+                }
+                if (next == '\\') {
+                    cell.append("\\\\");
+                    i += 2;
+                    continue;
+                }
+            }
+            if (c == delimiter) {
+                cells.add(cell.toString().trim());
+                cell.setLength(0);
+                i++;
+                continue;
+            }
+            cell.append(c);
+            i++;
+        }
+        cells.add(cell.toString().trim());
+        return cells.toArray(new String[0]);
+    }
+
+    private static int countRun(String s, int from, int end, char ch) {
+        int i = from;
+        while (i < end && s.charAt(i) == ch) i++;
+        return i - from;
+    }
+
+    private static int findClosingTicks(String s, int from, int end, int ticks) {
+        int i = from;
+        while (i < end) {
+            if (s.charAt(i) == '`') {
+                int run = countRun(s, i, end, '`');
+                if (run == ticks) return i;
+                i += run;
+            } else {
+                i++;
+            }
+        }
+        return -1;
+    }
+
+    private static boolean isEscaped(String s, int index) {
+        int backslashes = 0;
+        for (int i = index - 1; i >= 0 && s.charAt(i) == '\\'; i--) {
+            backslashes++;
+        }
+        return (backslashes & 1) == 1;
+    }
+
+    private static String unescapePipes(String s) {
+        return s.replace("\\|", "|");
     }
 
     private static void flush(List<Block> blocks, StringBuilder paragraph, StringBuilder quote) {

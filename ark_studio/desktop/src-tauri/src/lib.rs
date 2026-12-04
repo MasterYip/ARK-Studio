@@ -2309,6 +2309,9 @@ fn worker_start(
     app: AppHandle,
     webview: tauri::Webview,
     dir: Option<String>,
+    dirs: Option<Vec<String>>,
+    add_dir: Option<String>,
+    remove_dir: Option<String>,
     token: Option<String>,
     name: Option<String>,
     worker_id: Option<String>,
@@ -2319,11 +2322,16 @@ fn worker_start(
     state(&app).worker_bridge.start(
         &server,
         &root,
-        dir,
-        token.unwrap_or_default(),
-        name,
-        worker_id,
-        allow_access.unwrap_or(false),
+        worker_bridge::StartOptions {
+            dir,
+            dirs,
+            add_dir,
+            remove_dir,
+            token: token.unwrap_or_default(),
+            name,
+            worker_id,
+            allow_access: allow_access.unwrap_or(false),
+        },
     )
 }
 

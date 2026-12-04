@@ -26,9 +26,14 @@ final class RunQuestions {
             heading = true;
             String title = item.optString("title", id);
             LinearLayout card = Ui.card(a);
+            LinearLayout head = Ui.row(a);
+            if (item.optBoolean("new", true)) {
+                head.addView(Ui.unreadDot(a, Ui.warn(a), false));
+            }
             TextView name = Ui.label(a, title, 16, Ui.accent(a), true);
             name.setOnClickListener(v -> a.startActivity(RunActivity.intent(a, id, title)));
-            card.addView(name);
+            head.addView(name, Ui.lp(0, Ui.WRAP, 1));
+            card.addView(head);
             if (!decisionLinks(a, card, item.optJSONArray("decisions"))) {
                 JSONArray questions = item.optJSONArray("questions");
                 if (questions == null || questions.length() == 0) card.addView(Ui.body(a, item.optString("reason")));
@@ -47,6 +52,7 @@ final class RunQuestions {
                 handled.setEnabled(false);
                 Async.run(a, () -> a.api.post("/api/agent-sessions/notices",
                         new JSONObject().put("seen", new JSONArray().put(id))), ok -> {
+                    BadgeStore.get().markSessionSeen(a.session, a.api, id);
                     card.setVisibility(View.GONE);
                     refresh.run();
                 }, err -> {
@@ -56,6 +62,7 @@ final class RunQuestions {
             });
             actions.addView(handled, Ui.lp(0, Ui.WRAP, 1));
             card.addView(actions);
+            SessionMenu.attach(a, card, item, null, true, refresh, refresh);
             parent.addView(card);
         }
     }
@@ -69,6 +76,7 @@ final class RunQuestions {
             TextView link = Ui.label(a, uid + " · " + d.optString("title"), 14, Ui.accent(a), false);
             link.setMinHeight(Ui.dp(a, 44));
             Ui.clickable(link, v -> a.startActivity(NodeActivity.intent(a, uid)));
+            NodeMenu.attach(a, link, d);
             card.addView(link);
             added = true;
         }

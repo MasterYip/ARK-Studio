@@ -987,3 +987,191 @@ func TestAntigravityACPResetStepIndexAndTranscriptFullResolution(t *testing.T) {
 		t.Fatalf("Typography Normalizer not resolved/completed: input=%v task=%v", pyjson.Str(c2In), pyjson.Str(c2Task))
 	}
 }
+
+func TestAntigravityChildTranscriptErrorStepsFailImmediately(t *testing.T) {
+	cases := []struct {
+		name string
+		line string
+		want string
+	}{
+		{
+			name: "EXECUTION_ERROR step type",
+			line: `{"step_index":2,"source":"SYSTEM","type":"EXECUTION_ERROR","status":"ERROR","created_at":"2026-12-03T10:00:05Z","error":"transport error (NotFound, HTTP 404)"}`,
+			want: "transport error (NotFound, HTTP 404)",
+		},
+		{
+			name: "ERROR step type with content",
+			line: `{"step_index":2,"source":"SYSTEM","type":"ERROR","status":"ERROR","created_at":"2026-12-03T10:00:05Z","content":"stream aborted"}`,
+			want: "stream aborted",
+		},
+		{
+			name: "FAILED step type",
+			line: `{"step_index":2,"source":"SYSTEM","type":"FAILED","status":"FAILED","created_at":"2026-12-03T10:00:05Z","content":"model call failed"}`,
+			want: "model call failed",
+		},
+		{
+			name: "PLANNER_RESPONSE with FAILED status",
+			line: `{"step_index":2,"source":"MODEL","type":"PLANNER_RESPONSE","status":"FAILED","created_at":"2026-12-03T10:00:05Z","error":"HTTP 500"}`,
+			want: "HTTP 500",
+		},
+		{
+			name: "unknown step type with EXECUTION_ERROR status",
+			line: `{"step_index":2,"source":"SYSTEM","type":"TURN_STATUS","status":"EXECUTION_ERROR","created_at":"2026-12-03T10:00:05Z","content":"connection reset"}`,
+			want: "connection reset",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			p := writeAgyTranscript(t, dir, "transcript.jsonl",
+				`{"step_index":0,"source":"USER","type":"SYSTEM_MESSAGE","status":"DONE","created_at":"2026-12-03T10:00:00Z","content":"Do work"}`,
+				`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-03T10:00:01Z","tool_calls":[{"name":"run_command","args":{"CommandLine":"\"ls\""}}]}`,
+				tc.line,
+			)
+			c := &agyChild{tail: rolloutTail{path: p}, convID: "test-child"}
+			c.sync("Do work")
+			st := c.state()
+			if st.Status != "failed" {
+				t.Fatalf("status = %q, want failed (state=%+v)", st.Status, st)
+			}
+			if !strings.Contains(st.Reason, tc.want) {
+				t.Fatalf("reason = %q, want substring %q", st.Reason, tc.want)
+			}
+		})
+	}
+}
+
+func TestAntigravityManageSubagentsListReconcilesErroredIdleKilled(t *testing.T) {
+	gemDir := t.TempDir()
+	t.Setenv("AGY_GEMINI_DIR", gemDir)
+
+	parentConv := "6670d8c5-f314-422f-b2f6-d17da4ef57ee"
+	cErrored := "22d73086-1111-4222-8333-444444440001"
+	cIdle := "22d73086-1111-4222-8333-444444440002"
+	cKilled := "22d73086-1111-4222-8333-444444440003"
+	cRunning := "22d73086-1111-4222-8333-444444440004"
+
+	now := time.Now().UTC()
+	tStart := now.Add(-20 * time.Second).Format(time.RFC3339)
+	tStep := now.Add(-15 * time.Second).Format(time.RFC3339)
+	tList := now.Add(-10 * time.Second).Format(time.RFC3339)
+
+	// All 4 children have disk transcripts that still look "running" (no final
+	// PLANNER_RESPONSE, e.g. crashed mid-turn before flushing a final step).
+	for _, cid := range []string{cErrored, cIdle, cKilled, cRunning} {
+		p := agyFallbackTranscriptPath(gemDir, cid)
+		writeAgyTranscript(t, filepath.Dir(p), filepath.Base(p),
+			`{"step_index":0,"source":"USER","type":"SYSTEM_MESSAGE","status":"DONE","created_at":"`+tStart+`","content":"work"}`,
+			`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"`+tStep+`","tool_calls":[{"name":"read_file","args":{"Path":"\"a.go\""}}]}`,
+			`{"step_index":2,"source":"MODEL","type":"GENERIC","status":"DONE","created_at":"`+tStep+`","content":"ok"}`,
+		)
+	}
+
+	// Parent transcript_full.jsonl holds manage_subagents(Action="list") output
+	// (ACP mode omits rawOutput on stdout, so the parent disk transcript is authoritative).
+	listJSON, _ := json.Marshal([]map[string]any{
+		{
+			"conversationId": cErrored,
+			"state":          "errored",
+			"stateDetail":    "execution error: transport error (NotFound, HTTP 404)",
+			"lastStepTime":   tStep,
+		},
+		{
+			"conversationId": cIdle,
+			"state":          "idle",
+			"stateDetail":    "waiting for input",
+			"lastStepTime":   tStep,
+		},
+		{
+			"conversationId": cKilled,
+			"state":          "killed",
+			"lastStepTime":   tStep,
+		},
+		{
+			"conversationId": cRunning,
+			"state":          "running",
+			"stateDetail":    "running tests",
+			"lastStepTime":   tList,
+		},
+	})
+	parentLogs := filepath.Join(gemDir, "antigravity-cli", "brain", parentConv, ".system_generated", "logs")
+	writeAgyTranscript(t, parentLogs, "transcript_full.jsonl",
+		agyLogLine(map[string]any{
+			"step_index": 50, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE",
+			"created_at": tList,
+			"tool_calls": []any{
+				map[string]any{"name": "manage_subagents", "args": map[string]any{"Action": `"list"`}},
+			},
+		}),
+		agyLogLine(map[string]any{
+			"step_index": 51, "source": "MODEL", "type": "GENERIC", "status": "DONE",
+			"created_at": tList,
+			"content":    "Created At: " + tList + "\n" + string(listJSON),
+		}),
+	)
+
+	// Simulate a LIVE parent Antigravity process so agyEffectiveStatus would
+	// otherwise keep every stuck child as "running".
+	liveProc := &process{done: make(chan struct{})}
+	m := &Manager{sessions: map[string]*Session{}}
+	s := &Session{
+		ID:     "s_20261203120000abcdef",
+		Folder: t.TempDir(),
+		m:      m,
+		proc:   liveProc,
+		Meta: pyjson.NewObject(
+			"id", "s_20261203120000abcdef",
+			"status", "running",
+			"turn_state", "running",
+			"started_at", tStart,
+			"platform", PlatformAntigravity,
+			"native_session_id", parentConv,
+		),
+	}
+	m.sessions[s.ID] = s
+
+	b := newTranscriptBuilder(TranscriptInput{SessionID: s.ID, Platform: PlatformAntigravity})
+	makeSub := func(step int, cid, role string) {
+		b.agyStep(pyjson.NewObject(
+			"conversation_id", parentConv, "step_index", int64(step), "state", "DONE",
+			"step_type", "subagent", "tool_name", "invoke_subagent",
+			"subagent_info", pyjson.NewObject("subagents", []any{
+				pyjson.NewObject("role", role, "type_name", "self", "conversation_id", cid),
+			}),
+		), tStart)
+	}
+	makeSub(1, cErrored, "Crashed Worker")
+	makeSub(2, cIdle, "Idle Worker")
+	makeSub(3, cKilled, "Killed Worker")
+	makeSub(4, cRunning, "Active Worker")
+
+	if !m.antigravityReconcileTranscript(s, b) {
+		t.Fatalf("expected antigravityReconcileTranscript to reconcile manage_subagents list states")
+	}
+
+	gotByID := map[string]*pyjson.Object{}
+	for _, it := range b.items {
+		if it.Value("type") == "tool" && strOr(it.Value("name")) == "invoke_subagent" {
+			tk := objOr(it.Value("task"))
+			gotByID[strOr(tk.Value("id"))] = tk
+		}
+	}
+	if st := strOr(gotByID[cErrored].Value("status")); st != "failed" {
+		t.Fatalf("errored child status = %q, want failed (task=%v)", st, pyjson.Str(gotByID[cErrored]))
+	}
+	if reason := strOr(gotByID[cErrored].Value("reason")); !strings.Contains(reason, "HTTP 404") {
+		t.Fatalf("errored child reason = %q, want HTTP 404 detail", reason)
+	}
+	if st := strOr(gotByID[cIdle].Value("status")); st != "completed" {
+		t.Fatalf("idle child status = %q, want completed (task=%v)", st, pyjson.Str(gotByID[cIdle]))
+	}
+	if st := strOr(gotByID[cKilled].Value("status")); st != "stopped" {
+		t.Fatalf("killed child status = %q, want stopped (task=%v)", st, pyjson.Str(gotByID[cKilled]))
+	}
+	if st := strOr(gotByID[cRunning].Value("status")); st != "running" {
+		t.Fatalf("running child status = %q, want running (task=%v)", st, pyjson.Str(gotByID[cRunning]))
+	}
+	if busy := busyFromItems(b.items); busy.Subagents != 1 {
+		t.Fatalf("busyFromItems.Subagents = %d, want 1", busy.Subagents)
+	}
+}

@@ -208,6 +208,11 @@ final class ProjectMessageImages {
 
     /** SVG is decoded in the platform's image context, with network, file access and scripts disabled. */
     static android.webkit.WebView vectorView(BaseActivity a,String url,boolean zoom){
+        return vectorView(a,url,zoom,a.session==null?"":a.session.projectId);
+    }
+
+    static android.webkit.WebView vectorView(BaseActivity a,String url,boolean zoom,String projectId){
+        String scope=(projectId==null||projectId.isEmpty())?(a.session==null?"":a.session.projectId):projectId;
         android.webkit.WebView view=new android.webkit.WebView(a);
         view.setContentDescription(a.getString(R.string.image));
         view.setBackgroundColor(android.graphics.Color.TRANSPARENT);
@@ -215,7 +220,7 @@ final class ProjectMessageImages {
         settings.setAllowFileAccess(false);settings.setAllowContentAccess(false);
         settings.setBlockNetworkLoads(true);settings.setJavaScriptEnabled(false);
         settings.setBuiltInZoomControls(zoom);settings.setDisplayZoomControls(false);
-        Async.run(a,() -> Images.bytes(a.api,url,a.session.projectId),bytes -> {
+        Async.run(a,() -> Images.bytes(a.api,url,scope),bytes -> {
             String image=Base64.encodeToString(bytes,Base64.NO_WRAP);
             String html="<!doctype html><meta name='viewport' content='width=device-width,initial-scale=1'>"
                     +"<meta http-equiv='Content-Security-Policy' content=\"default-src 'none'; img-src data:; style-src 'unsafe-inline'\">"
@@ -227,10 +232,15 @@ final class ProjectMessageImages {
     }
 
     static void loadRaster(BaseActivity a,String url,String name,int limit,ImageView image){
+        loadRasterForProject(a,a.session==null?"":a.session.projectId,url,name,limit,image);
+    }
+
+    static void loadRasterForProject(BaseActivity a,String projectId,String url,String name,int limit,ImageView image){
+        String scope=(projectId==null||projectId.isEmpty())?(a.session==null?"":a.session.projectId):projectId;
         String suffix=name==null?"":name.toLowerCase(Locale.ROOT);
         if(android.os.Build.VERSION.SDK_INT>=28 && (suffix.endsWith(".gif")||suffix.endsWith(".webp"))){
             Async.run(a,() -> android.graphics.ImageDecoder.decodeDrawable(
-                    android.graphics.ImageDecoder.createSource(java.nio.ByteBuffer.wrap(Images.bytes(a.api,url,a.session.projectId))),
+                    android.graphics.ImageDecoder.createSource(java.nio.ByteBuffer.wrap(Images.bytes(a.api,url,scope))),
                     (decoder,info,source) -> {
                         android.util.Size size=info.getSize();
                         float scale=Math.min(1f,(float)limit/Math.max(size.getWidth(),size.getHeight()));
@@ -239,7 +249,7 @@ final class ProjectMessageImages {
                 image.setImageDrawable(drawable);
                 if(drawable instanceof android.graphics.drawable.Animatable)((android.graphics.drawable.Animatable)drawable).start();
             },a::toastError);
-        }else Images.load(a,a.api,a.session,url,limit,image);
+        }else Images.loadForProject(a,a.api,a.session,scope,url,limit,image);
     }
 
     private static void text(BaseActivity activity,LinearLayout parent,String text){

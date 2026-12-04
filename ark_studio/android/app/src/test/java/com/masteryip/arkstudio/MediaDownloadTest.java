@@ -62,5 +62,8 @@ public class MediaDownloadTest {
         assertTrue(MediaDownload.isGalleryImageMime("image/webp"));
         assertFalse(MediaDownload.isGalleryImageMime("image/svg+xml"));
         assertFalse(MediaDownload.isGalleryImageMime("video/mp4"));
+        assertTrue(MediaDownload.isApk("application/vnd.android.package-archive", "release.bin"));
+        assertTrue(MediaDownload.isApk("application/octet-stream", "ark-studio-preview.APK"));
+        assertFalse(MediaDownload.isApk("application/pdf", "paper.pdf"));
     }
 }

@@ -92,8 +92,13 @@ public final class HomePreview {
                     value.put("summary", new JSONObject().put("name", summary.optString("name", session.projectName))
                             .put("description", summary.optString("description")));
                 value.put("stats", boot.optJSONObject("stats"));
-                if (dashboard != null)
-                    value.put("metrics", new JSONObject().put("kpis", dashboard.optJSONObject("kpis")));
+                if (dashboard != null) {
+                    JSONObject metrics = new JSONObject().put("kpis", dashboard.optJSONObject("kpis"));
+                    com.masteryip.arkstudio.model.HomePulseModel pulse =
+                            com.masteryip.arkstudio.model.HomePulseModel.fromOverview(dashboard);
+                    if (pulse != null) metrics.put("runtime_pulse", pulse.toCompactCacheJson());
+                    value.put("metrics", metrics);
+                }
                 String plain = value.toString();
                 if (plain.length() > 96 * 1024) return;
                 long now = System.currentTimeMillis();

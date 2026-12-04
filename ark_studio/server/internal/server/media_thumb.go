@@ -36,7 +36,8 @@ const (
 	thumbMaxSource   = 40 << 20 // larger images are not decoded for a preview
 	thumbMaxPixels   = 40_000_000
 	thumbVideoWait   = 20 * time.Second
-	thumbConcurrency = 2
+	thumbSlotWait    = 5 * time.Second
+	thumbConcurrency = 4
 )
 
 var (
@@ -92,9 +93,14 @@ func (c *reqCtx) mediaThumb(idText string) error {
 	key := path + "\x00" + etag
 	data, ok := thumbs.get(key)
 	if !ok {
+		slotTimer := time.NewTimer(thumbSlotWait)
 		select {
 		case thumbSlots <- struct{}{}:
+			slotTimer.Stop()
+		case <-slotTimer.C:
+			return apiErr(404, "Preview busy", "")
 		case <-c.ctx.Done():
+			slotTimer.Stop()
 			return c.ctx.Err()
 		}
 		data, ok = thumbs.get(key) // made by a request that held the slot

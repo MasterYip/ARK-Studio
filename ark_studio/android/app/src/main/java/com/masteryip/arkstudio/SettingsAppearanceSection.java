@@ -248,6 +248,64 @@ final class SettingsAppearanceSection {
                                 }));
 
         card.addView(Ui.divider(a));
+        boolean isSimple = UiModeStore.isSimpleMode(a, a.session);
+        String[] uiModeLabels = {
+            a.getString(R.string.ui_mode_simple),
+            a.getString(R.string.ui_mode_full)
+        };
+        SettingsUi.selectRow(
+                a,
+                card,
+                a.getString(R.string.ui_mode_label),
+                a.getString(isSimple ? R.string.ui_mode_simple : R.string.ui_mode_full),
+                true,
+                () ->
+                        new ArkDialogs.Platform(a)
+                                .setTitle(R.string.ui_mode_label)
+                                .setSingleChoiceItems(
+                                        uiModeLabels,
+                                        isSimple ? 0 : 1,
+                                        (d, which) -> {
+                                            d.dismiss();
+                                            UiModeStore.applyModeChange(a, which == 0);
+                                        })
+                                .setNegativeButton(R.string.cancel, null)
+                                .show());
+        if (isSimple) {
+            card.addView(Ui.divider(a));
+            boolean isWaterfall = UiModeStore.LAYOUT_WATERFALL.equals(UiModeStore.getFeedLayout(a, a.session));
+            String[] layoutLabels = {
+                a.getString(R.string.ui_mode_layout_zhihu),
+                a.getString(R.string.ui_mode_layout_waterfall)
+            };
+            SettingsUi.selectRow(
+                    a,
+                    card,
+                    a.getString(R.string.ui_mode_feed_layout),
+                    a.getString(isWaterfall ? R.string.ui_mode_layout_waterfall : R.string.ui_mode_layout_zhihu),
+                    true,
+                    () ->
+                            new ArkDialogs.Platform(a)
+                                    .setTitle(R.string.ui_mode_feed_layout)
+                                    .setSingleChoiceItems(
+                                            layoutLabels,
+                                            isWaterfall ? 1 : 0,
+                                            (d, which) -> {
+                                                d.dismiss();
+                                                UiModeStore.setFeedLayout(
+                                                        a,
+                                                        a.session,
+                                                        which == 1
+                                                                ? UiModeStore.LAYOUT_WATERFALL
+                                                                : UiModeStore.LAYOUT_ZHIHU);
+                                                a.toast(a.getString(R.string.setp_saved));
+                                                a.reload();
+                                            })
+                                    .setNegativeButton(R.string.cancel, null)
+                                    .show());
+        }
+
+        card.addView(Ui.divider(a));
         JSONObject display = prefs == null ? null : prefs.optJSONObject("display");
         boolean highContrast = display != null && display.optBoolean("high_contrast", false);
         double fontScale = display == null ? 1.0 : display.optDouble("font_scale", 1.0);

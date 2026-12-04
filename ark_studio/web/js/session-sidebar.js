@@ -31,8 +31,17 @@ import { readImages, releaseImages, imageTray, bindImageInput, imagePicker, turn
 import {
   threadBlocks, blockSignature, liveActivity, isActiveSession, shownStatus, busyReason, pendingSteerItems, toolGroupSummary, modelOptions,
   modelEfforts, hasNextTurnChanges, composerMode as composerModeEn, sessionTitle as sessionTitleEn, sessionLaunchBlock,
+  permissionModeLabel as permissionModeLabelEn, permissionModeDescription as permissionModeDescriptionEn,
+  sessionPermissionModes, sessionAccessMode,
 } from "./session-model.js";
+import {
+  getSessionChoices, peekSessionChoices, notifySessionChoicesChanged, resetSessionChoices, subscribeSessionChoices,
+} from "./session-composer-store.js";
 import { accountModelOptions, chosenAccountOption, composerAccountChoices } from "./model-accounts-model.js";
+import {
+  broadcastWorkerBridge, dirMatchKey, isLocalWorker, isWorkerBridgeBusy, markWorkerSelectChanged,
+  mergeAddedDir, normalizeWorkerDirs, patchBridgeDirs, removeDirAt, renderLocalWorkerCard, runWorkerBridgeOp,
+} from "./remote-worker-card.js";
 import { createActivityChips } from "./session-activity.js";
 import { blockKeyFor } from "./session-activity-model.js";
 import { fmtDuration, renderToolGroup as renderToolGroupRow, inlineRename } from "./session-thread-parts.js";
@@ -50,6 +59,8 @@ export const SESSIONS_VIEW = "sessions";
 const UNIT_REF = /\b([A-Z]{1,4}-\d{3,5})\b/g;
 const withT = { t };
 const sessionTitle = (session) => sessionTitleEn(session, withT);
+const permissionModeLabel = (mode) => permissionModeLabelEn(mode, withT);
+const permissionModeDescription = (mode) => permissionModeDescriptionEn(mode, withT);
 
 function statusText(status) {
   const key = `tasks.status.${status}`;
@@ -118,26 +129,9 @@ export function createSessionSidebar(ctx) {
   const blockNodes = new Map();
   const openTools = new Set();
   const choice = { platform: prefs.platform, model: prefs.model, model_account: prefs.model_account || "" };
-  const sessionChoices = new Map();
-
-  function choicesFor(session) {
-    let cur = sessionChoices.get(session.id);
-    const source = JSON.stringify([session.platform, session.model, session.effort, session.access_mode, session.model_account]);
-    if (!cur || (!cur.dirty && cur.source !== source)) {
-      cur = {
-        source,
-        platform: session.platform || "",
-        model_account: session.model_account || "",
-        account_explicit: false,
-        model: session.model || "",
-        effort: session.effort || "",
-        access_mode: session.access_mode || "read_only",
-        dirty: false,
-      };
-      sessionChoices.set(session.id, cur);
-    }
-    return cur;
-  }
+  // Shared with the Runs workspace (session-workspace.js) via session-composer-store.js:
+  // edits in either surface bind to the exact same per-session object.
+  const choicesFor = (session) => getSessionChoices(session);
 
   // ------------------------------------------------------------------ DOM
   const switcher = h("select", {
@@ -256,6 +250,10 @@ export function createSessionSidebar(ctx) {
 
   sessionStream.subscribeContext((id) => {
     if (id === selectedId) paintComposer(true);
+  });
+
+  subscribeSessionChoices((sid) => {
+    if (!sid || sid === selectedId) paintComposer(true);
   });
 
   // Follow the open session (and its open sub-agent tab) while the view is
@@ -397,65 +395,113 @@ export function createSessionSidebar(ctx) {
     return null;
   }
 
-  async function startLocalDeviceWorker({ allowAccess = null, dir = null, selectAfter = true } = {}) {
+  async function startLocalDeviceWorker({
+    allowAccess = null,
+    dir = null,
+    dirs = null,
+    addDir = null,
+    removeDir = null,
+    selectAfter = true,
+    toastKey = "",
+  } = {}) {
     const bridge = desktopWorkerBridge();
     if (!bridge?.start) {
       ctx.toast?.(t("session.sidebar.worker_desktop_needed"), "err");
       return;
     }
-    if (localBridgeBusy) return;
-    localBridgeBusy = true;
-    paintComposer(true);
-    try {
-      const cur = localBridge || (await bridge.status().catch(() => null)) || {};
-      const nextAllow = allowAccess != null ? Boolean(allowAccess) : Boolean(cur.allowAccess);
-      const nextDir = dir != null ? dir : (cur.dir || cur.defaultDir || "");
-      const name = cur.name || cur.hostname || "";
-      const workerId = cur.workerId || "";
-      const tokRes = await api.workerToken({ name, worker_id: workerId, persistent: nextAllow });
-      localBridge = await bridge.start({
-        dir: nextDir,
-        token: tokRes?.token || "",
-        name: tokRes?.name || name,
-        workerId: tokRes?.worker_id || workerId,
-        allowAccess: nextAllow,
-      });
-      const expectedId = localBridge?.workerId || workerId;
-      const online = await waitForWorkerOnline(expectedId);
-      if (online && selectAfter) {
-        selectedWorkerId = online.id;
-      }
-      ctx.toast?.(
-        nextAllow ? t("session.sidebar.worker_allow_on_toast") : t("session.sidebar.worker_attached_toast"),
-        "ok",
-      );
-    } catch (err) {
-      ctx.toast?.(err?.message || String(err), "err");
-    } finally {
-      localBridgeBusy = false;
+    if (localBridgeBusy || isWorkerBridgeBusy()) return;
+    await runWorkerBridgeOp(async () => {
+      localBridgeBusy = true;
       paintComposer(true);
-    }
+      try {
+        const prevBridge = localBridge;
+        const cur = localBridge || (await bridge.status().catch(() => null)) || {};
+        const nextAllow = allowAccess != null ? Boolean(allowAccess) : Boolean(cur.allowAccess);
+        const curDirs = normalizeWorkerDirs(cur).dirs;
+        const targetDirs = Array.isArray(dirs) ? dirs : (dir ? [dir] : (curDirs.length ? curDirs : null));
+        if (Array.isArray(targetDirs) && targetDirs.length === 0) {
+          localBridge = await bridge.start({
+            dirs: [],
+            ...(removeDir ? { removeDir } : {}),
+            allowAccess: false,
+          });
+          if (selectedWorkerId && isLocalWorker({ id: selectedWorkerId }, prevBridge)) selectedWorkerId = "";
+          await new Promise((r) => setTimeout(r, 250));
+          const data = await api.workers().catch(() => null);
+          if (data) workers = Array.isArray(data.workers) ? data.workers : [];
+          broadcastWorkerBridge({ localBridge, workers });
+          ctx.toast?.(t(toastKey || "session.sidebar.worker_dir_removed_toast"), "ok");
+          return;
+        }
+        const name = cur.name || cur.hostname || "";
+        const workerId = cur.workerId || "";
+        const tokRes = await api.workerToken({ name, worker_id: workerId, persistent: nextAllow });
+        const startOpts = {
+          dir: addDir || (Array.isArray(targetDirs) ? targetDirs[0] : "") || cur.dir || cur.defaultDir || "",
+          token: tokRes?.token || "",
+          name: tokRes?.name || name,
+          workerId: tokRes?.worker_id || workerId,
+          allowAccess: nextAllow,
+        };
+        if (Array.isArray(targetDirs)) startOpts.dirs = targetDirs;
+        if (addDir) startOpts.addDir = addDir;
+        if (removeDir) startOpts.removeDir = removeDir;
+        localBridge = await bridge.start(startOpts);
+        if (removeDir) {
+          await new Promise((r) => setTimeout(r, 250));
+          const data = await api.workers().catch(() => null);
+          if (data) workers = Array.isArray(data.workers) ? data.workers : [];
+          if (selectedWorkerId && !workers.some((w) => w && w.online && w.id === selectedWorkerId)) {
+            selectedWorkerId = "";
+          }
+          broadcastWorkerBridge({ localBridge, workers });
+          ctx.toast?.(t(toastKey || "session.sidebar.worker_dir_removed_toast"), "ok");
+          return;
+        }
+        const addedEntry = addDir
+          ? normalizeWorkerDirs(localBridge).entries.find((e) => dirMatchKey(e.dir) === dirMatchKey(addDir))
+          : null;
+        const expectedId = addedEntry?.workerId || localBridge?.workerId || workerId;
+        const online = await waitForWorkerOnline(expectedId);
+        if (online && selectAfter) {
+          selectedWorkerId = online.id;
+        }
+        broadcastWorkerBridge({ localBridge, workers });
+        ctx.toast?.(
+          t(toastKey || (nextAllow ? "session.sidebar.worker_allow_on_toast" : "session.sidebar.worker_attached_toast")),
+          "ok",
+        );
+      } catch (err) {
+        ctx.toast?.(err?.message || String(err), "err");
+      } finally {
+        localBridgeBusy = false;
+        paintComposer(true);
+      }
+    });
   }
 
   async function stopLocalDeviceWorker() {
     const bridge = desktopWorkerBridge();
-    if (!bridge?.stop || localBridgeBusy) return;
-    localBridgeBusy = true;
-    paintComposer(true);
-    try {
-      const prevId = localBridge?.workerId || "";
-      localBridge = await bridge.stop();
-      if (prevId && selectedWorkerId === prevId) selectedWorkerId = "";
-      await new Promise((r) => setTimeout(r, 250));
-      const data = await api.workers().catch(() => null);
-      if (data) workers = Array.isArray(data.workers) ? data.workers : [];
-      ctx.toast?.(t("session.sidebar.worker_allow_off_toast"), "ok");
-    } catch (err) {
-      ctx.toast?.(err?.message || String(err), "err");
-    } finally {
-      localBridgeBusy = false;
+    if (!bridge?.stop || localBridgeBusy || isWorkerBridgeBusy()) return;
+    await runWorkerBridgeOp(async () => {
+      localBridgeBusy = true;
       paintComposer(true);
-    }
+      try {
+        const prevBridge = localBridge;
+        localBridge = await bridge.stop();
+        if (selectedWorkerId && isLocalWorker({ id: selectedWorkerId }, prevBridge)) selectedWorkerId = "";
+        await new Promise((r) => setTimeout(r, 250));
+        const data = await api.workers().catch(() => null);
+        if (data) workers = Array.isArray(data.workers) ? data.workers : [];
+        broadcastWorkerBridge({ localBridge, workers });
+        ctx.toast?.(t("session.sidebar.worker_allow_off_toast"), "ok");
+      } catch (err) {
+        ctx.toast?.(err?.message || String(err), "err");
+      } finally {
+        localBridgeBusy = false;
+        paintComposer(true);
+      }
+    });
   }
 
   function newSession() {
@@ -504,7 +550,7 @@ export function createSessionSidebar(ctx) {
     if (external.target) {
       statusSignature = "";
       clear(statusLine);
-      statusLine.append(...external.status().filter(Boolean));
+      statusLine.append(h("div", { class: "ssb-status-top" }, ...external.status().filter(Boolean)));
       return;
     }
     const session = current();
@@ -514,36 +560,18 @@ export function createSessionSidebar(ctx) {
     statusSignature = signature;
     clear(statusLine);
     if (!session) {
-      statusLine.append(h("span", { class: "ssb-muted" }, t("session.sidebar.new_hint")));
+      statusLine.append(h("div", { class: "ssb-status-top" }, h("span", { class: "ssb-muted" }, t("session.sidebar.new_hint"))));
       return;
     }
     const active = isActiveSession(session);
     const rw = session.remote_worker && (session.remote_worker.id || session.remote_worker.name) ? session.remote_worker : null;
-    statusLine.append(...[
+    const metaText = [session.platform_label || session.platform, session.model].filter(Boolean).join(" · ");
+    const busyItems = busyReason(session);
+    const topRow = h("div", { class: "ssb-status-top" }, ...[
       h("span", { class: `sw-status ${shownStatus(session)}`.trim() }, h("i"), statusText(shownStatus(session))),
-      rw ? h("span", {
-        class: "sw-mini-tag remote-worker ssb-worker-tag",
-        title: rw.mirror_dir || rw.id || "",
-      }, icon("link", "sm"), rw.name || rw.id) : null,
-      rw ? h("button", {
-        class: "icon-btn ssb-worker-sync", type: "button",
-        title: t("session.remote_worker.sync_now"), "aria-label": t("session.remote_worker.sync_now"),
-        onclick: async () => {
-          try {
-            const res = await api.syncWorker(rw.id);
-            ctx.toast?.(t("session.remote_worker.synced", { p: res?.pushed || 0, d: res?.deleted || 0 }), "ok");
-          } catch (err) {
-            ctx.toast?.(err.message, "err");
-          }
-        },
-      }, icon("refresh", "sm")) : null,
-      busyReason(session).length ? h("span", { class: "sw-busy-note", "data-busy-note": "" },
-        busyReason(session).map((r) => t(r.key, { n: r.n })).join(" · ")) : null,
-      h("span", { class: "ssb-meta", title: [session.platform_label || session.platform, session.model].filter(Boolean).join(" · ") },
-        [session.platform_label || session.platform, session.model].filter(Boolean).join(" · ")),
       session.task_ref ? unitReference(session.task_ref) : null,
       h("span", { class: "spacer" }),
-      session.last_activity_at ? h("span", { class: "ssb-muted" }, relativeTime(session.last_activity_at)) : null,
+      session.last_activity_at ? h("span", { class: "ssb-muted ssb-time", title: relativeTime(session.last_activity_at) }, relativeTime(session.last_activity_at)) : null,
       active ? h("button", {
         class: "btn sm danger ssb-stop", type: "button", "data-ssb-stop": "", onclick: stop,
         title: t(`${stopLabelKey(session)}_hint`),
@@ -555,7 +583,31 @@ export function createSessionSidebar(ctx) {
           const rect = event.currentTarget.getBoundingClientRect();
           openMenu(rect.left, rect.bottom + 4, event.currentTarget);
         },
-      }, icon("more", "sm"))].filter(Boolean));
+      }, icon("more", "sm")),
+    ].filter(Boolean));
+    const subItems = [
+      metaText ? h("span", { class: "ssb-meta", title: metaText }, metaText) : null,
+      busyItems.length ? h("span", { class: "sw-busy-note", "data-busy-note": "" },
+        busyItems.map((r) => t(r.key, { n: r.n })).join(" · ")) : null,
+      rw ? h("span", { class: "ssb-worker-inline" },
+        h("span", {
+          class: "sw-mini-tag remote-worker ssb-worker-tag",
+          title: rw.mirror_dir || rw.id || "",
+        }, icon("link", "sm"), rw.name || rw.id),
+        h("button", {
+          class: "icon-btn ssb-worker-sync", type: "button",
+          title: t("session.remote_worker.sync_now"), "aria-label": t("session.remote_worker.sync_now"),
+          onclick: async () => {
+            try {
+              const res = await api.syncWorker(rw.id);
+              ctx.toast?.(t("session.remote_worker.synced", { p: res?.pushed || 0, d: res?.deleted || 0 }), "ok");
+            } catch (err) {
+              ctx.toast?.(err.message, "err");
+            }
+          },
+        }, icon("refresh", "sm"))) : null,
+    ].filter(Boolean);
+    statusLine.append(topRow, ...(subItems.length ? [h("div", { class: "ssb-status-sub" }, ...subItems)] : []));
   }
 
   // The session's actions: "⋯", right-click on the header, Shift+F10.
@@ -984,12 +1036,22 @@ export function createSessionSidebar(ctx) {
       const pending = hasNextTurnChanges(session, cur);
       const list = presets ? composerProviders(session.platform === "shell" ? presets : presets.filter((item) => item.id !== "shell"), cur.platform).providers : [];
       const preset = (presets || []).find((item) => item.id === cur.platform) || null;
+      const allowedAccess = sessionPermissionModes(session, preset);
+      if (!allowedAccess.length) allowedAccess.push("read_only");
+      if (!allowedAccess.includes(cur.access_mode)) {
+        cur.access_mode = sessionAccessMode(session, allowedAccess);
+      }
       const acctRows = preset ? composerAccountChoices(preset, t) : [];
       const caps = preset?.provider_capabilities || {};
       const models = preset ? accountModelOptions(modelOptions(preset, caps), chosenAccountOption(preset, cur.model_account), t) : [];
       const efforts = preset ? modelEfforts(preset, caps, cur.model) : [];
+      if (cur.effort && !efforts.includes(cur.effort)) cur.effort = "";
       const provLabel = preset ? presetLabel(preset) : (session.platform_label || cur.platform || "");
-      const chipText = [provLabel, cur.model || t("tasks.thread.default_model")].filter(Boolean).join(" · ");
+      const acctShort = cur.model_account && cur.model_account !== "server"
+        ? (chosenAccountOption(preset, cur.model_account)?.label || session.model_account_label || "")
+        : "";
+      const modelShort = cur.model || t("tasks.thread.default_model");
+      const chipText = [provLabel, acctShort, `${modelShort}${cur.effort ? ` · ${cur.effort}` : ""}`].filter(Boolean).join(" · ");
 
       options.append(h("button", {
         class: `sw-chip ssb-config-btn ${configOpen ? "on" : ""} ${active && pending ? "has-next" : ""}`.trim(),
@@ -1005,16 +1067,23 @@ export function createSessionSidebar(ctx) {
 
       if (configOpen) {
         configHost.hidden = false;
+        workerList.ensure();
         const provSel = h("select", {
           class: "sw-select", "aria-label": t("session.provider"), disabled: !presets,
           onchange: (event) => {
+            const nextPreset = (presets || []).find((item) => item.id === event.target.value) || null;
             cur.platform = event.target.value;
             cur.model_account = "";
             cur.account_explicit = false;
             cur.model = "";
             cur.effort = "";
+            if (nextPreset) {
+              const nextModes = nextPreset.permission_modes || nextPreset.access_modes || ["read_only"];
+              cur.access_mode = nextModes.includes(cur.access_mode) ? cur.access_mode
+                : nextModes.includes("read_only") ? "read_only" : (nextModes[0] || "read_only");
+            }
             cur.dirty = true;
-            paintComposer(true);
+            notifySessionChoicesChanged(session.id);
           },
         }, ...(list.length ? list : (preset ? [preset] : [])).map((item) => h("option", { value: item.id, selected: item.id === cur.platform }, presetLabel(item))));
         const acctSel = acctRows.length ? h("select", {
@@ -1022,21 +1091,62 @@ export function createSessionSidebar(ctx) {
           onchange: (event) => {
             cur.model_account = event.target.value;
             cur.account_explicit = true;
+            const nextOpts = preset
+              ? accountModelOptions(modelOptions(preset, caps), chosenAccountOption(preset, cur.model_account), t)
+              : [];
+            if (cur.model && nextOpts.length && !nextOpts.some((item) => item.id === cur.model)) {
+              cur.model = "";
+            }
             cur.dirty = true;
-            paintComposer(true);
+            notifySessionChoicesChanged(session.id);
           },
         }, acctRows.map((row) => h("option", { value: row.value, selected: row.value === (cur.model_account || ""), disabled: Boolean(row.disabled) }, row.label))) : null;
         if (cur.model && !models.some((item) => item.id === cur.model)) models.unshift({ id: cur.model, label: cur.model });
         const modelSel = h("select", {
           class: "sw-select", "aria-label": t("session.composer.sel_model"),
-          onchange: (event) => { cur.model = event.target.value; cur.dirty = true; paintComposer(true); },
+          onchange: (event) => {
+            cur.model = event.target.value;
+            const nextEfforts = preset ? modelEfforts(preset, caps, cur.model) : [];
+            if (cur.effort && !nextEfforts.includes(cur.effort)) cur.effort = "";
+            cur.dirty = true;
+            notifySessionChoicesChanged(session.id);
+          },
         }, h("option", { value: "", selected: !cur.model }, t("tasks.thread.default_model")),
         ...models.map((item) => h("option", { value: item.id, selected: item.id === cur.model }, item.label || item.id)));
         const effortSel = efforts.length ? h("select", {
           class: "sw-select", "aria-label": t("session.composer.effort_label"),
-          onchange: (event) => { cur.effort = event.target.value; cur.dirty = true; paintComposer(true); },
+          onchange: (event) => { cur.effort = event.target.value; cur.dirty = true; notifySessionChoicesChanged(session.id); },
         }, h("option", { value: "", selected: !cur.effort }, t("session.composer.effort_default")),
         ...efforts.map((lv) => h("option", { value: lv, selected: lv === cur.effort }, t("session.effort_option", { effort: lv })))) : null;
+        const accessSel = h("select", {
+          class: `sw-select sw-access-select ${cur.access_mode}`.trim(),
+          "aria-label": t("session.permission_mode"),
+          disabled: allowedAccess.length < 2,
+          onchange: (event) => {
+            cur.access_mode = event.target.value;
+            cur.dirty = true;
+            notifySessionChoicesChanged(session.id);
+          },
+        }, allowedAccess.map((modeValue) => h("option", {
+          value: modeValue, selected: modeValue === cur.access_mode,
+          title: permissionModeDescription(modeValue),
+        }, permissionModeLabel(modeValue))));
+        const activeWorkerId = cur.worker_explicit ? (cur.worker_id || "") : (session.remote_worker?.id || "");
+        const workerSel = (workers.length || activeWorkerId) ? h("select", {
+          class: "sw-select ssb-worker-select",
+          "aria-label": t("tasks.launcher.worker_select"),
+          onchange: (event) => {
+            cur.worker_id = event.target.value;
+            cur.worker_explicit = true;
+            cur.dirty = true;
+            notifySessionChoicesChanged(session.id);
+          },
+        },
+          h("option", { value: "", selected: !activeWorkerId }, t("session.sidebar.worker_server_only")),
+          ...workers.map((w) => h("option", {
+            value: w.id, selected: w.id === activeWorkerId, disabled: !w.online,
+          }, `${w.name || w.id}${w.root_name ? ` · ${w.root_name}` : ""} (${t(w.online ? "tasks.launcher.worker_state_online" : "tasks.launcher.worker_state_offline")})`)),
+        ) : null;
         const field = (labelKey, ctrl) => h("label", { class: "sw-config-field" }, h("span", { class: "sw-config-field-label" }, t(labelKey)), ctrl);
         configHost.append(h("div", { class: "sw-composer-config ssb-config" },
           h("div", { class: "sw-config-head" },
@@ -1045,13 +1155,15 @@ export function createSessionSidebar(ctx) {
             h("span", { class: "spacer" }),
             pending ? h("button", {
               class: "btn sm ghost sw-config-reset", type: "button",
-              onclick: () => { sessionChoices.delete(session.id); paintComposer(true); },
+              onclick: () => { resetSessionChoices(session.id); },
             }, t("session.composer.reset_next")) : null),
           h("div", { class: "sw-config-grid compact" },
             field("session.composer.sel_provider", provSel),
             acctSel ? field("session.composer.sel_account", acctSel) : null,
             field("session.composer.sel_model", modelSel),
-            effortSel ? field("session.composer.sel_effort", effortSel) : null),
+            effortSel ? field("session.composer.sel_effort", effortSel) : null,
+            field("session.composer.sel_access", accessSel),
+            workerSel ? field("tasks.launcher.worker_select", workerSel) : null),
           active && pending ? h("div", { class: "sw-config-note next-turn" }, icon("clock", "sm"), h("span", null, t("session.composer.next_turn_running_hint"))) : null));
       }
       return;
@@ -1146,8 +1258,7 @@ export function createSessionSidebar(ctx) {
       configHost.hidden = false;
       const bridge = desktopWorkerBridge();
       const origin = typeof window !== "undefined" && window.location?.origin ? window.location.origin : "https://ark.example.com";
-      const localId = localBridge?.workerId || "";
-      const localOnline = localId ? onlineWorkers.find((w) => w.id === localId) : null;
+      const localOnline = onlineWorkers.find((w) => isLocalWorker(w, localBridge)) || null;
       const tokenArg = manualCmdToken ? `"${manualCmdToken}"` : '"$ARK_TOKEN"';
       const cmdText = `ark-server worker --server ${origin} --dir . --token ${tokenArg} --name MyLaptop`;
 
@@ -1156,13 +1267,14 @@ export function createSessionSidebar(ctx) {
         "aria-label": t("tasks.launcher.worker_select"),
         disabled: localBridgeBusy,
         onchange: (e) => {
+          markWorkerSelectChanged();
           const val = e.target.value;
           if (val === "__this_device__") {
-            startLocalDeviceWorker({ selectAfter: true });
+            setTimeout(() => startLocalDeviceWorker({ selectAfter: true }), 0);
             return;
           }
           selectedWorkerId = val;
-          paintComposer(true);
+          setTimeout(() => paintComposer(true), 0);
         },
       },
         h("option", { value: "", selected: !selectedWorkerId }, t("session.sidebar.worker_server_only")),
@@ -1173,7 +1285,7 @@ export function createSessionSidebar(ctx) {
               : t("session.sidebar.worker_this_device_opt", { name: localBridge?.name || localBridge?.hostname || t("session.sidebar.worker_this_device") }))
           : null,
         ...workers.map((w) => {
-          const isHere = Boolean(localId && w.id === localId);
+          const isHere = isLocalWorker(w, localBridge);
           const tag = isHere
             ? `${t("session.sidebar.worker_this_device")} · ${t(w.online ? "tasks.launcher.worker_state_online" : "tasks.launcher.worker_state_offline")}`
             : t(w.online ? "tasks.launcher.worker_state_online" : "tasks.launcher.worker_state_offline");
@@ -1186,48 +1298,64 @@ export function createSessionSidebar(ctx) {
 
       const allowOn = Boolean(localBridge?.allowAccess);
       const localRunning = Boolean(localBridge?.running || localOnline);
-      const desktopBox = bridge
-        ? h("div", { class: "ssb-worker-local-card" },
-          h("label", { class: "ssb-worker-toggle" },
-            h("input", {
-              type: "checkbox",
-              checked: allowOn,
-              disabled: localBridgeBusy,
-              onchange: (e) => {
-                if (e.target.checked) startLocalDeviceWorker({ allowAccess: true, selectAfter: !selectedWorkerId });
-                else stopLocalDeviceWorker();
-              },
-            }),
-            h("span", { class: "ssb-worker-toggle-text" },
-              h("b", null, t("session.sidebar.worker_allow_label")),
-              h("small", { class: "muted" }, t("session.sidebar.worker_allow_hint")))),
-          h("div", { class: "ssb-worker-dir-row" },
-            h("span", { class: `ssb-worker-state ${localRunning ? "is-on" : ""}`.trim() },
-              h("i"),
-              localBridgeBusy
-                ? t("session.sidebar.worker_state_starting")
-                : (localRunning ? t("session.sidebar.worker_state_running") : t("session.sidebar.worker_state_stopped"))),
-            h("span", { class: "ssb-worker-dir-path muted", title: localBridge?.dir || "" }, localBridge?.dir || localBridge?.defaultDir || "."),
-            h("button", {
-              class: "link", type: "button", disabled: localBridgeBusy,
-              onclick: async () => {
-                try {
-                  const picked = await bridge.pickDir(localBridge?.dir || localBridge?.defaultDir || "");
-                  if (!picked) return;
-                  if (localRunning || allowOn) {
-                    await startLocalDeviceWorker({ dir: picked, allowAccess: allowOn, selectAfter: true });
-                  } else {
-                    localBridge = { ...(localBridge || {}), dir: picked };
-                    paintComposer(true);
-                  }
-                } catch (err) {
-                  ctx.toast?.(err?.message || String(err), "err");
-                }
-              },
-            }, t("session.sidebar.worker_pick_dir"))))
-        : h("div", { class: "ssb-worker-web-hint muted" },
-          icon("info", "sm"),
-          h("span", null, t("session.sidebar.worker_desktop_tip")));
+      const desktopBox = renderLocalWorkerCard({
+        bridge,
+        info: localBridge,
+        busy: localBridgeBusy,
+        onlineWorkers,
+        onToggleAllow: (checked) => {
+          if (checked) startLocalDeviceWorker({ allowAccess: true, selectAfter: !selectedWorkerId });
+          else stopLocalDeviceWorker();
+        },
+        onAddDir: async () => {
+          try {
+            const cur = localBridge || (await bridge.status().catch(() => null)) || {};
+            const { dirs } = normalizeWorkerDirs(cur);
+            const picked = await bridge.pickDir(dirs[dirs.length - 1] || cur.defaultDir || "");
+            if (!picked) return;
+            const merged = mergeAddedDir(dirs, picked);
+            if (!merged.added) {
+              ctx.toast?.(t("session.sidebar.worker_dir_exists"));
+              return;
+            }
+            if (localRunning || allowOn) {
+              await startLocalDeviceWorker({
+                dirs: merged.dirs,
+                addDir: picked,
+                allowAccess: allowOn,
+                selectAfter: true,
+                toastKey: "session.sidebar.worker_dir_added_toast",
+              });
+            } else {
+              localBridge = patchBridgeDirs(cur, merged.dirs);
+              paintComposer(true);
+            }
+          } catch (err) {
+            ctx.toast?.(err?.message || String(err), "err");
+          }
+        },
+        onRemoveDir: async (target) => {
+          try {
+            const cur = localBridge || (await bridge.status().catch(() => null)) || {};
+            const { dirs } = normalizeWorkerDirs(cur);
+            const nextDirs = removeDirAt(dirs, target);
+            if (localRunning || allowOn) {
+              await startLocalDeviceWorker({
+                dirs: nextDirs,
+                removeDir: target,
+                allowAccess: nextDirs.length > 0 ? allowOn : false,
+                selectAfter: false,
+                toastKey: "session.sidebar.worker_dir_removed_toast",
+              });
+            } else {
+              localBridge = patchBridgeDirs(cur, nextDirs);
+              paintComposer(true);
+            }
+          } catch (err) {
+            ctx.toast?.(err?.message || String(err), "err");
+          }
+        },
+      });
 
       const manualDisclosure = h("details", { class: "ssb-worker-manual", open: manualCmdToken ? true : undefined },
         h("summary", { class: "ssb-worker-manual-sum muted" }, t("session.sidebar.worker_manual_toggle")),
@@ -1356,12 +1484,12 @@ export function createSessionSidebar(ctx) {
 
   function paintComposer(force = false) {
     const session = current();
-    const cur = session ? sessionChoices.get(session.id) : null;
+    const cur = session ? peekSessionChoices(session.id) : null;
     const signature = [
       selectedId, session?.status || "", busy, pickerOpen, configOpen, Boolean(presets),
       workerPanelOpen, selectedWorkerId, workerList.loading, workers.map((w) => `${w.id}:${w.online ? 1 : 0}`).join(","),
       choice.platform, choice.model_account, choice.model,
-      cur ? `${cur.platform}:${cur.model_account}:${cur.model}:${cur.effort}:${cur.dirty ? 1 : 0}` : "",
+      cur ? `${cur.platform}:${cur.model_account}:${cur.account_explicit ? 1 : 0}:${cur.model}:${cur.effort}:${cur.access_mode}:${cur.worker_id || ""}:${cur.worker_explicit ? 1 : 0}:${cur.dirty ? 1 : 0}` : "",
       launchBlock()?.code || "",
       images().map((image) => image.id).join(","),
       (session?.steer_queue || []).map((item) => `${item.id}:${item.status}`).join(","),
@@ -1444,6 +1572,7 @@ export function createSessionSidebar(ctx) {
         const sendChoices = {
           platform: cur.platform, model: cur.model, effort: cur.effort, access_mode: cur.access_mode,
           ...(cur.account_explicit || cur.platform !== session.platform ? { model_account: cur.model_account } : {}),
+          ...(cur.worker_explicit ? { worker_id: cur.worker_id || "", worker_explicit: true } : {}),
         };
         const data = await sendSessionMessage(session, text, {
           mode, context: [...contextPayload(session.id), ...imageContext(images())],
@@ -1458,7 +1587,7 @@ export function createSessionSidebar(ctx) {
           if (status === "failed") ctx.toast?.(t("session.toast.steer_failed"), "err");
           else if (status === "queued") ctx.toast?.(t("session.toast.steer_queued"), "ok");
         } else {
-          sessionChoices.delete(session.id);
+          resetSessionChoices(session.id);
           configOpen = false;
         }
         clearSessionContext(session.id);

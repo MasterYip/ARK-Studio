@@ -1,0 +1,33 @@
+# systemd user unit for ark-server worker (one instance per env file).
+#
+#   mkdir -p ~/.config/systemd/user ~/.config/arkstudio
+#   cp ark-worker@.service ~/.config/systemd/user/
+#   # Create ~/.config/arkstudio/worker-<name>.env (chmod 600) with:
+#   #   ARK_URL=https://ark.example.com
+#   #   ARK_TOKEN=arka_...
+#   #   ARK_WORKER_DIR=/path/to/workspace
+#   #   ARK_WORKER_NAME=my-workstation
+#   #   ARK_WORKER_EXTRA_FLAGS=
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now ark-worker@<name>.service
+#   loginctl enable-linger "$USER"
+[Unit]
+Description=ARK Studio remote worker (%i)
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=60
+StartLimitBurst=10
+
+[Service]
+Type=simple
+WorkingDirectory=%h
+EnvironmentFile=%h/.config/arkstudio/worker-%i.env
+ExecStart=/bin/sh -lc 'exec "${ARK_BIN:-$HOME/.local/bin/ark-server}" worker --server "$ARK_URL" --dir "$ARK_WORKER_DIR" --name "${ARK_WORKER_NAME:-%i}" ${ARK_WORKER_EXTRA_FLAGS:-}'
+Restart=always
+RestartSec=3
+TimeoutStopSec=15
+KillMode=control-group
+UMask=0077
+
+[Install]
+WantedBy=default.target

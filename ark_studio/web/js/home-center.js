@@ -121,6 +121,17 @@ function linesIndex(ctx, entriesUids) {
 // board across projects (board-ui.js globalBoard) one per project, each
 // with its own ctx (ctx.api for the project's requests).
 const panels = new Map(); // project key -> { ctx, opts }
+const panelPrefs = new Map(); // project key -> { kind, mode } (multi-project #/myboard isolation)
+let consumedReviewKindHash = "";
+
+function hashReviewKind() {
+  try {
+    const hash = String(location.hash || "");
+    const q = hash.split("?")[1] || "";
+    const k = new URLSearchParams(q).get("kind");
+    return k ? { hash, kind: normalizeKind(k) } : null;
+  } catch { return null; }
+}
 
 function panelOf(ctx) {
   const key = needsProjectKey(ctx);
@@ -161,7 +172,18 @@ export function homeCenterPanel(ctx, opts = {}) {
   rowProject = panelKey;
   rowSelect = opts.select || null;
   const S = ctx.S;
-  const prefs = loadPrefs();
+  const isMultiProject = Boolean(ctx?.base);
+  const prefs = isMultiProject
+    ? (panelPrefs.get(panelKey) || (() => { const init = loadPrefs(); panelPrefs.set(panelKey, init); return init; })())
+    : loadPrefs();
+  if (opts.inReview && !isMultiProject) {
+    const hk = hashReviewKind();
+    if (hk && hk.hash !== consumedReviewKindHash) {
+      consumedReviewKindHash = hk.hash;
+      prefs.kind = hk.kind;
+      savePrefs(prefs);
+    }
+  }
   const fresh = needsNewKeys(ctx);
   if (!fresh) refreshNeedsNew(ctx);
   const sessions = boardSessions(ctx);
@@ -178,11 +200,12 @@ export function homeCenterPanel(ctx, opts = {}) {
     linesOf: linesIndex(ctx, uids),
     isNew: (item) => cardUnseen(cardKeys(item), fresh),
   }));
+  const scopedAll = opts.onlyUnread ? all.filter((e) => Boolean(e.new)) : all;
   // Needs you's filters (type / 种类 / assignee / line), per person and project.
   const projectKey = needsProjectKey(ctx);
   const filter = needsFilterFor(ctx, projectKey);
   const filtered = needsFilterActive(filter);
-  const entries = filterByNeedsFilter(all, filter, needsFacetValues);
+  const entries = filterByNeedsFilter(scopedAll, filter, needsFacetValues);
   const needsItems = S.needsYou || [];
   const facets = needsFacets([...needsItems, ...all.filter((e) => e.kind !== "decision" && e.kind !== "review")
     .map((e) => ({ type: e.data?.type || "", branches: e.branches }))]);
@@ -192,7 +215,16 @@ export function homeCenterPanel(ctx, opts = {}) {
   const counts = entryCounts(entries);
   const shown = filterEntries(entries, prefs.kind);
   const rerender = () => redraw(ctx);
-  const set = (patch) => { Object.assign(prefs, patch); savePrefs(prefs); redrawAll(); };
+  const set = (patch) => {
+    Object.assign(prefs, patch);
+    if (isMultiProject) {
+      panelPrefs.set(panelKey, prefs);
+      rerender();
+    } else {
+      savePrefs(prefs);
+      redrawAll();
+    }
+  };
   const setFilter = (next) => { saveNeedsFilter(ctx, projectKey, next); rerender(); };
 
   // The decisions and reviews on screen (seen marks, Review's selection).
@@ -238,18 +270,20 @@ export function homeCenterPanel(ctx, opts = {}) {
   // are read only with their own notice).
   // One entry per item is enough for the seen keys (no grouping pass).
   watchNeedsSeen(ctx, panel, null, needsShown.map((item) => ({ kind: "item", item })),
-    { filtered: filtered || prefs.kind !== "all", shownCount: () => needsShown.length });
+    { filtered: filtered || prefs.kind !== "all" || Boolean(opts.onlyUnread), shownCount: () => needsShown.length });
 
   if (!shown.length) {
     panel.appendChild(h("div", { class: "empty sm hc-empty" }, icon("check", "sm"), " ",
-      all.length ? (filtered && !entries.length ? t("needs.filter.empty") : t("mb.empty_kind")) : t("needs.empty"),
+      opts.onlyUnread && !scopedAll.length && all.length
+        ? t("mb.unread_empty")
+        : (all.length ? (filtered && !entries.length ? t("needs.filter.empty") : t("mb.empty_kind")) : t("needs.empty")),
       filtered ? h("button", { class: "link needs-filter-clear", type: "button",
         onclick: () => { closeNeedsFilters(); setFilter(normalizeNeedsFilter({})); } }, t("filters.clear")) : null,
       sessions.loading ? h("span", { class: "muted" }, ` · ${t("hc.loading_sessions")}`) : null));
     attachKeys(panel);
     return panel;
   }
-  const body = prefs.mode === "kind" ? byKind(ctx, shown, prefs) : byLine(ctx, shown, rerender, opts.headExtra);
+  const body = prefs.mode === "kind" ? byKind(ctx, shown, panelKey) : byLine(ctx, shown, rerender, opts.headExtra, panelKey);
   pruneRows(panelKey);
   // The line tree's fold buttons join the filters' row.
   const foldBar = body.querySelector(":scope > .needs-fold-bar");
@@ -257,6 +291,74 @@ export function homeCenterPanel(ctx, opts = {}) {
   panel.appendChild(body);
   attachKeys(panel);
   return panel;
+}
+
+/**
+ * Builds native Needs You entries for a single project's ctx (`pCtx`),
+ * reusing home-center's exact sorting, unseen keys, lines index, and sessions.
+ * Shared with Global MyBoard's unified Home-aligned mode (T-0269 R6).
+ */
+export function projectCenterEntries(pCtx, { onlyUnread = false, sessions = null } = {}) {
+  const S = pCtx.S;
+  const fresh = needsNewKeys(pCtx);
+  if (!fresh) refreshNeedsNew(pCtx);
+  const sessItems = Array.isArray(sessions) ? sessions : boardSessions(pCtx).items;
+  const uids = [
+    ...(S.needsReplies || []).filter((r) => r?.new).map((r) => r.uid),
+    ...(S.needsAssigned || []).flatMap((b) => (b?.units || []).map((u) => u.uid)),
+    ...sessItems.map((x) => x.task_ref),
+  ];
+  const all = sortEntries(centerEntries({
+    needs: S.needsYou || [],
+    assigned: S.needsAssigned || [],
+    replies: S.needsReplies || [],
+    sessions: sessItems,
+    linesOf: linesIndex(pCtx, uids),
+    isNew: (item) => cardUnseen(cardKeys(item), fresh),
+  }));
+  return onlyUnread ? all.filter((e) => Boolean(e.new)) : all;
+}
+
+/**
+ * Renders native Needs You entries for `pCtx` into a `.hc-list` with lazy folding,
+ * keeping full media previews, review highlights, review anchors, review groups,
+ * inline composers, reply rows, and session cards.
+ */
+export function renderCenterList(pCtx, entries, {
+  linesOf = (e) => e.branches,
+  plus = false,
+  limit = LINE_FOLD_AT,
+  foldKey = "",
+  projectBadge = "",
+  onOpenProject = null,
+} = {}) {
+  const prevProject = rowProject;
+  const prevSelect = rowSelect;
+  rowProject = needsProjectKey(pCtx);
+  rowSelect = null;
+  const specs = renderEntries(pCtx, entries, linesOf, plus);
+  rowProject = prevProject;
+  rowSelect = prevSelect;
+  const list = h("div", { class: "hc-list" });
+  const build = (spec) => {
+    const el = buildRow(spec);
+    if (projectBadge) {
+      const host = el.querySelector(".needs-top, .hc-row, .mb-card-head");
+      if (host && !host.querySelector(".mb-unified-proj-tag")) {
+        const tag = onOpenProject
+          ? h("button", {
+            class: "mb-proj is-link mb-unified-proj-tag", type: "button",
+            title: t("mb.enter_project"),
+            onclick: (ev) => { ev.stopPropagation(); onOpenProject(); },
+          }, projectBadge)
+          : h("span", { class: "mb-proj mb-unified-proj-tag" }, projectBadge);
+        host.insertBefore(tag, host.firstChild);
+      }
+    }
+    return el;
+  };
+  appendFoldedLazy(list, specs, build, { limit, key: foldKey });
+  return list;
 }
 
 /**
@@ -287,7 +389,7 @@ function bubble(entries, total = 0) {
 }
 
 // ------------------------------------------------------------ by line
-function byLine(ctx, entries, rerender, headExtra = null) {
+function byLine(ctx, entries, rerender, headExtra = null, panelKey = needsProjectKey(ctx)) {
   refreshBranches(ctx);
   // The line tree takes items with `uid`, `branches` and a time.
   const wrapped = entries.map((e) => ({ uid: e.key, branches: e.branches, review_since: e.at, entry: e }));
@@ -299,7 +401,7 @@ function byLine(ctx, entries, rerender, headExtra = null) {
   const cards = (node) => {
     const list = h("div", { class: "hc-list" });
     const items = sortEntries(node.items.map((w) => w.entry));
-    appendFoldedLazy(list, renderEntries(ctx, items, (e) => node.extra[e.key] || [], true), buildRow, { limit: LINE_FOLD_AT, key: `hc-line:${node.key}` });
+    appendFoldedLazy(list, renderEntries(ctx, items, (e) => node.extra[e.key] || [], true), buildRow, { limit: LINE_FOLD_AT, key: `hc-line:${panelKey}:${node.key}` });
     return list;
   };
   const wrap = h("div", { class: "needs-branches hc-lines" }, lineFoldBar(ctx, tree, rerender), lineTreeSections(ctx, tree, {
@@ -330,11 +432,11 @@ function kindMinis(entries) {
 }
 
 // ------------------------------------------------------------ by kind
-function byKind(ctx, entries) {
+function byKind(ctx, entries, panelKey = needsProjectKey(ctx)) {
   const out = h("div", { class: "hc-kinds" });
   for (const group of groupEntriesByKind(entries)) {
     const list = h("div", { class: "hc-list" });
-    appendFoldedLazy(list, renderEntries(ctx, group.items, (e) => e.branches, false), buildRow, { limit: KIND_FOLD_AT, key: `hc-kind:${group.kind}` });
+    appendFoldedLazy(list, renderEntries(ctx, group.items, (e) => e.branches, false), buildRow, { limit: KIND_FOLD_AT, key: `hc-kind:${panelKey}:${group.kind}` });
     out.appendChild(h("section", { class: `hc-kind kind-${group.kind}`, dataset: { kind: group.kind } },
       h("div", { class: "hc-kind-head" }, icon(KIND_ICON[group.kind], "sm"), h("span", null, t(`mb.kind.${group.kind}`)), bubble(group.items)),
       list));
@@ -379,7 +481,10 @@ function groupedNeeds(items) {
 
 function needsSig(m) {
   return [m.uid, m.updated_at, m.status, m.title, m.kind, m.review_note, m.review_round, m.review_changes, m.comments, m.comments_open,
-    m.assignee_effective, (m.media || []).map((x) => x.id), (m.members || []).map(needsSig)];
+    m.assignee_effective,
+    (m.media || []).map((x) => [x.id, x.raw_url || "", x.poster_url || "", x.thumb_url || ""]),
+    (m.review_anchors || []).map((a) => [a.kind || "", a.slug || "", a.start ?? "", a.end ?? "", a.media_item?.raw_url || ""]),
+    (m.members || []).map(needsSig)];
 }
 
 /**
@@ -495,7 +600,7 @@ function withRenameMenu(ctx, e, el) {
     if (event.target.closest("textarea, input")) return;
     event.preventDefault();
     const item = renameSessionItem(ctx, {
-      id, title: e.data.title || "", onDone: () => { reloadSessions(ctx); setTimeout(() => redraw(ctx), 50); },
+      id, title: e.data.title || "", project: ctx.S.project?.id || "", onDone: () => { reloadSessions(ctx); setTimeout(() => redraw(ctx), 50); },
     });
     openContextMenu({ x: event.clientX, y: event.clientY, items: [item] });
   });

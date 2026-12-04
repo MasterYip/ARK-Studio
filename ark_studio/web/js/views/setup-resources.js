@@ -15,6 +15,7 @@ import { openContextMenu } from "../context-menu.js";
 import { openRenameDevice, renameDeviceItem, DEVICE_RENAMED } from "../rename-dialogs.js";
 import { connectionStore, openMenuItems } from "../resource-open.js";
 import { openRelocateDialog, openLogicalDialog } from "./setup-relocate.js";
+import { openDeployCommandModal } from "./deploy-command-panel.js";
 import { reviewPages, visiblePages, stepLabel, reviewOutcome, plainSummary, confirmPlan, confirmLabelKey,
   changeGroups } from "../setup-review-model.js";
 
@@ -454,26 +455,37 @@ function moreButton(items) {
 function resourceRow(item, { actions = [], showOwner = true, reason = "", sizeRefresh = null, more = null } = {}) {
   const needsLoc = item.details && !NO_LOCATION.has(item.kind) && !item.location
     && !(item.kind === "compute" && item.details?.kind !== "local");
+  const ownerBadge = showOwner && item.owner ? h("span", { class: "setupres-owner" }, userBadge(item.owner)) : null;
+  const needsBadge = needsLoc ? h("span", { class: "pill warn" }, icon("alert", "sm"), t("setupres.no_location_here")) : null;
+  const locItems = (item.locations || []).map((loc) => {
+    const statsEl = isLocalPath(loc.path_or_ref)
+      ? sizeBadge(loc.stats, { onRefresh: sizeRefresh ? (button) => sizeRefresh(item, loc, button) : null })
+      : null;
+    const sideEl = (loc.added_by || (more && loc.path_or_ref))
+      ? h("span", { class: "setupres-loc-side" },
+        loc.added_by ? userBadge(loc.added_by) : null,
+        more && loc.path_or_ref ? more(loc) : null)
+      : null;
+    return h("div", { class: "setupres-loc-item" },
+      h("div", { class: "setupres-loc-top" },
+        h("span", { class: "setupres-loc-host", "data-loc-host": loc.host_id || "", oncontextmenu: hostMenu(loc) }, loc.host_label),
+        h("code", { class: "setupres-loc" }, loc.path_or_ref),
+        sideEl),
+      statsEl ? h("div", { class: "setupres-loc-stats" }, statsEl) : null);
+  });
   return h("div", { class: "setupres-row", "data-resource-key": item.key, "data-reason": reason || item.reason || "" },
-    h("span", { class: "setupres-ic" }, icon(KIND_ICON[item.kind] || "layers", "sm")),
-    h("div", { class: "setupres-main" },
-      h("div", { class: "setupres-title" },
-        h("b", null, item.name || item.id),
-        h("span", { class: "muted" }, kindLabel(item.kind)),
-        reason ? h("span", { class: "pill" }, t(`setupres.reason.${reason}`)) : null),
-      item.purpose ? h("div", { class: "muted setupres-purpose" }, item.purpose) : null,
-      h("div", { class: "setupres-meta" },
-        showOwner && item.owner ? h("span", { class: "setupres-owner" }, userBadge(item.owner)) : null,
-        needsLoc ? h("span", { class: "pill warn" }, icon("alert", "sm"), t("setupres.no_location_here")) : null),
-      h("div", { class: "stack setupres-locations" }, ...(item.locations || []).map((loc) =>
-        h("div", { class: "setupres-meta" },
-          h("span", { class: "muted", "data-loc-host": loc.host_id || "", oncontextmenu: hostMenu(loc) }, loc.host_label),
-          h("code", { class: "setupres-loc" }, loc.path_or_ref),
-          isLocalPath(loc.path_or_ref) ? sizeBadge(loc.stats, {
-            onRefresh: sizeRefresh ? (button) => sizeRefresh(item, loc, button) : null }) : null,
-          loc.added_by ? userBadge(loc.added_by) : null,
-          more && loc.path_or_ref ? more(loc) : null)))),
-    h("div", { class: "setupres-actions" }, ...actions));
+    h("div", { class: "setupres-row-head" },
+      h("span", { class: "setupres-ic" }, icon(KIND_ICON[item.kind] || "layers", "sm")),
+      h("div", { class: "setupres-main" },
+        h("div", { class: "setupres-title" },
+          h("b", null, item.name || item.id),
+          h("span", { class: "setupres-kind" }, kindLabel(item.kind)),
+          reason ? h("span", { class: "pill" }, t(`setupres.reason.${reason}`)) : null,
+          ownerBadge,
+          needsBadge)),
+      actions.length ? h("div", { class: "setupres-actions" }, ...actions) : null),
+    item.purpose ? h("div", { class: "setupres-purpose" }, item.purpose) : null,
+    locItems.length ? h("div", { class: "setupres-locations" }, ...locItems) : null);
 }
 
 // Right-click on a device name: "Rename this device" (rename-dialogs.js),
@@ -505,6 +517,9 @@ export function setupResourcesPanels(ctx) {
   const othersPanel = h("section", { class: "panel settings-panel setupres-panel", "data-setup-panel": "others" });
   const devicesPanel = h("section", { class: "panel settings-panel setupres-panel", "data-setup-panel": "devices" });
   let state = null;
+  let suggestedPaths = [];
+  const openDeployBtn = () => btn(t("deploy_cmd.open_btn"), "terminal",
+    () => openDeployCommandModal(ctx, { suggestedDirs: suggestedPaths }));
   // SSH connections of the project's devices (resource-open.js).
   const connections = connectionStore();
   const deviceOf = (hostId, label) => {
@@ -525,9 +540,16 @@ export function setupResourcesPanels(ctx) {
       return;
     }
     const hosts = new Map();
+    const paths = [];
     for (const item of [...(state.accessible || []), ...(state.known_but_inaccessible || [])]) {
-      for (const loc of item.locations || []) if (loc.host_id) hosts.set(loc.host_id, loc.host_label);
+      for (const loc of item.locations || []) {
+        if (loc.host_id) hosts.set(loc.host_id, loc.host_label);
+        if (loc.path_or_ref && isLocalPath(loc.path_or_ref) && !NO_LOCATION.has(item.kind)) {
+          paths.push(loc.path_or_ref);
+        }
+      }
     }
+    suggestedPaths = paths;
     for (const device of state.devices || []) if (device.id) hosts.set(device.id, device.label);
     connections.refresh([...hosts].map(([id, label]) => deviceOf(id, label)));
     renderProject();
@@ -578,9 +600,10 @@ export function setupResourcesPanels(ctx) {
     const head = h("div", { class: "panel-head" },
       h("h3", null, t("setupres.project_title")), statePill(info.state),
       h("span", { class: "spacer" }),
+      openDeployBtn(),
       info.can_confirm && REVIEWABLE.has(info.state)
         ? btn(t("start.review"), "check", () => openSetupReview(state, reload), "primary-btn sm") : null);
-    const objective = h("textarea", { class: "input", rows: 2, maxlength: 4000, value: profile.objective || "",
+    const objective = h("textarea", { class: "input setupres-objective", rows: 1, maxlength: 4000, value: profile.objective || "",
       disabled: !info.can_confirm });
     objective.value = profile.objective || "";
     autoGrowTextarea(objective);
@@ -729,37 +752,53 @@ export function setupResourcesPanels(ctx) {
     devicesPanel.hidden = !rows.length;
     if (!rows.length) return;
     const canEdit = Boolean(state.layers?.user?.can_edit);
-    const list = h("div", { class: "setupres-list" }, ...rows.map((device) => h("div", {
+    const list = h("div", { class: "setupres-device-list" }, ...rows.map((device) => h("div", {
       class: "setupres-device", "data-device": device.id },
-    h("div", { class: "setupres-host", oncontextmenu: canEdit ? deviceMenu(device.id, device.label) : undefined },
-      icon("cpu", "sm"),
-      h("b", null, device.label),
-      h("code", { class: "muted" }, device.id),
-      device.current ? h("span", { class: "pill ok" }, t("setupres.device_current")) : null,
-      since(device.lastSeen) ? h("span", { class: "muted" }, t(`setupres.device_seen_${since(device.lastSeen).unit}`,
-        { n: since(device.lastSeen).n })) : null,
-      h("span", { class: `pill ${device.missing ? "warn" : "ok"}` },
-        device.missing ? t("setupres.device_missing", { n: device.missing }) : t("setupres.device_complete")),
-      canEdit ? btn(t("relocate.button"), "folder", () => openRelocateDialog({ device, reload: () => reload(),
-        from: device.paths.find((p) => p.kind === "task_space" && isLocalPath(p.path_or_ref))?.path_or_ref || "" })) : null,
-      moreButton(() => openMenuItems(connections, { device: deviceOf(device.id, device.label), onChange: () => reload() }))),
-    h("div", { class: "stack tight" }, ...device.paths.map((p) => h("div", { class: "row tight setupres-device-path",
-      "data-device-path": p.resource },
-    h("span", null, p.name), h("span", { class: "muted" }, kindLabel(p.kind)),
-    p.path_or_ref ? h("code", null, p.path_or_ref)
-      : h("span", { class: p.missing ? "bad" : "muted" }, t("setupres.device_no_path")),
-    isLocalPath(p.path_or_ref) ? sizeBadge(p.stats, { onRefresh: (button) => refreshSize({
-      resource: p.resource, path: p.path_or_ref, hostId: device.id, deviceLabel: device.label }, button) }) : null,
-    canEdit ? btn(p.path_or_ref ? t("setupres.edit_location") : t("setupres.add_path"), p.path_or_ref ? "edit" : "plus",
-      () => openLocationForm(state, { key: p.resource, name: p.name, path_or_ref: p.path_or_ref }, reload, device)) : null,
-    p.path_or_ref ? moreButton(() => openMenuItems(connections,
-      { device: deviceOf(device.id, device.label), path: p.path_or_ref })) : null))))));
+    h("div", { class: "setupres-device-head", oncontextmenu: canEdit ? deviceMenu(device.id, device.label) : undefined },
+      h("div", { class: "setupres-device-title" },
+        h("span", { class: "setupres-ic" }, icon("cpu", "sm")),
+        h("b", null, device.label),
+        h("code", { class: "setupres-device-id" }, device.id),
+        device.current ? h("span", { class: "pill ok" }, t("setupres.device_current")) : null,
+        h("span", { class: `pill ${device.missing ? "warn" : "ok"}` },
+          device.missing ? t("setupres.device_missing", { n: device.missing }) : t("setupres.device_complete")),
+        since(device.lastSeen) ? h("span", { class: "muted small" }, t(`setupres.device_seen_${since(device.lastSeen).unit}`,
+          { n: since(device.lastSeen).n })) : null),
+      h("div", { class: "setupres-actions" },
+        canEdit ? btn(t("relocate.button"), "folder", () => openRelocateDialog({ device, reload: () => reload(),
+          from: device.paths.find((p) => p.kind === "task_space" && isLocalPath(p.path_or_ref))?.path_or_ref || "" })) : null,
+        moreButton(() => openMenuItems(connections, { device: deviceOf(device.id, device.label), onChange: () => reload() })))),
+    h("div", { class: "setupres-device-paths" }, ...device.paths.map((p) => {
+      const statsEl = isLocalPath(p.path_or_ref) ? sizeBadge(p.stats, {
+        onRefresh: (button) => refreshSize({
+          resource: p.resource, path: p.path_or_ref, hostId: device.id, deviceLabel: device.label }, button) }) : null;
+      return h("div", {
+        class: `setupres-device-path ${p.missing ? "is-missing" : ""}`.trim(),
+        "data-device-path": p.resource,
+      },
+      h("div", { class: "setupres-device-path-main" },
+        h("div", { class: "setupres-device-path-top" },
+          h("span", { class: "setupres-device-path-name" }, p.name),
+          h("span", { class: "setupres-kind" }, kindLabel(p.kind))),
+        p.path_or_ref
+          ? h("code", { class: "setupres-device-code" }, p.path_or_ref)
+          : h("span", { class: `setupres-device-empty ${p.missing ? "bad" : "muted"}` }, t("setupres.device_no_path")),
+        statsEl ? h("div", { class: "setupres-loc-stats" }, statsEl) : null),
+      h("div", { class: "setupres-device-path-actions" },
+        canEdit ? btn(p.path_or_ref ? t("setupres.edit_location") : t("setupres.add_path"), p.path_or_ref ? "edit" : "plus",
+          () => openLocationForm(state, { key: p.resource, name: p.name, path_or_ref: p.path_or_ref }, reload, device)) : null,
+        p.path_or_ref ? moreButton(() => openMenuItems(connections,
+          { device: deviceOf(device.id, device.label), path: p.path_or_ref })) : null));
+    })))));
     devicesPanel.append(
       h("div", { class: "panel-head" }, h("h3", null, t("setupres.devices_title")),
-        h("span", { class: "pill" }, String(rows.length))),
+        h("span", { class: "pill" }, String(rows.length)),
+        h("span", { class: "spacer" }),
+        openDeployBtn()),
       h("p", { class: "settings-lead" }, t("setupres.devices_lead")),
-      canEdit ? h("div", { class: "row tight" }, btn(t("relocate.logical_button"), "link", () => openLogicalDialog({ reload: () => reload() })),
-        h("span", { class: "muted" }, t("relocate.logical_hint"))) : null,
+      canEdit ? h("div", { class: "setupres-logical-bar" },
+        btn(t("relocate.logical_button"), "link", () => openLogicalDialog({ reload: () => reload() })),
+        h("span", { class: "muted small" }, t("relocate.logical_hint"))) : null,
       list);
     autoMeasure(rows);
   }

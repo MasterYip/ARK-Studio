@@ -12,6 +12,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import com.masteryip.arkstudio.model.WebRoutes;
+import com.masteryip.arkstudio.ui.ActionSheet;
 import com.masteryip.arkstudio.ui.Labels;
 import com.masteryip.arkstudio.ui.Ui;
 
@@ -29,11 +30,17 @@ final class HomeOverviewPanels {
 
     static void append(
             ShellActivity a, LinearLayout parent, JSONObject overview, JSONObject support, JSONArray directory) {
+        append(a, parent, overview, support, directory, false);
+    }
+
+    static void append(
+            ShellActivity a, LinearLayout parent, JSONObject overview, JSONObject support,
+            JSONArray directory, boolean skipDevices) {
         HomeOverviewPanels cards = new HomeOverviewPanels(a, parent);
         for (JSONObject person : SessionThread.objects(directory))
             cards.people.put(person.optString("username"), person);
         if (overview != null) cards.due(overview, support);
-        cards.devices(support);
+        if (!skipDevices) cards.devices(support);
         if (overview != null) {
             cards.pipeline(overview.optJSONArray("stages"));
             cards.team(overview);
@@ -68,7 +75,7 @@ final class HomeOverviewPanels {
         return box;
     }
 
-    private void row(LinearLayout box, String label, String value, Runnable action) {
+    private LinearLayout row(LinearLayout box, String label, String value, Runnable action) {
         LinearLayout line = Ui.row(a);
         line.setGravity(Gravity.CENTER_VERTICAL);
         line.setMinimumHeight(Ui.dp(a, 44));
@@ -84,6 +91,7 @@ final class HomeOverviewPanels {
         }
         if (action != null) Ui.clickable(line, v -> action.run());
         box.addView(line);
+        return line;
     }
 
     private void grouped(LinearLayout box, int title, int n) {
@@ -306,15 +314,24 @@ final class HomeOverviewPanels {
             JSONObject d = deadlines.optJSONObject(i);
             if (d == null) continue;
             String uid = d.optString("unit_uid", ""), session = d.optString("session", "");
-            row(
+            String labelText = d.optString("label", d.optString("title"));
+            LinearLayout line = row(
                     box,
-                    d.optString("label", d.optString("title")),
+                    labelText,
                     d.optString("at", "").split("T")[0],
                     !uid.isEmpty()
                             ? () -> ReviewUi.openUnit(a, uid, "")
                             : !session.isEmpty()
                                     ? () -> a.startActivity(RunActivity.intent(a, session, session))
                                     : null);
+            try {
+                if (!uid.isEmpty()) {
+                    NodeMenu.attach(a, line, new JSONObject().put("uid", uid).put("title", labelText));
+                } else if (!session.isEmpty()) {
+                    SessionMenu.attach(a, line, new JSONObject().put("id", session).put("title", labelText),
+                            null, true, a::refreshNow, a::refreshNow);
+                }
+            } catch (org.json.JSONException ignored) {}
         }
     }
 
@@ -326,11 +343,12 @@ final class HomeOverviewPanels {
         for (int i = 0; rows != null && i < Math.min(rows.length(), 3); i++) {
             JSONObject u = rows.optJSONObject(i);
             if (u == null) continue;
-            row(
+            LinearLayout line = row(
                     box,
                     u.optString("title"),
                     u.optString("uid"),
                     () -> ReviewUi.openUnit(a, u.optString("uid"), u.optString("type")));
+            NodeMenu.attach(a, line, u);
         }
         return data.optInt(count);
     }
@@ -410,11 +428,12 @@ final class HomeOverviewPanels {
             if (s == null) continue;
             shown++;
             String id = s.optString("id"), label = s.optString("title", id);
-            row(
+            LinearLayout line = row(
                     box,
                     label,
                     Labels.of(a, s.optString("status")),
                     () -> a.startActivity(RunActivity.intent(a, id, label)));
+            SessionMenu.attach(a, line, s, null, true, a::refreshNow, a::refreshNow);
         }
         for (int i = 0; external != null && i < external.length() && shown < 4; i++) {
             JSONObject ext = external.optJSONObject(i);
@@ -428,15 +447,38 @@ final class HomeOverviewPanels {
             String id =
                     ext.optString(
                             "agent_session", live == null ? "" : live.optString("agent_session"));
-            row(
+            String extLabel = ext.optString("label", ext.optString("actor"));
+            LinearLayout line = row(
                     box,
-                    ext.optString("label", ext.optString("actor")),
+                    extLabel,
                     uid,
                     () -> {
                         if (!id.isEmpty()) a.startActivity(RunActivity.intent(a, id, id));
                         else if (!uid.isEmpty()) ReviewUi.openUnit(a, uid, "");
                         else link("#/settings/agents");
                     });
+            ActionSheet.bindLongPress(line, () -> {
+                ActionSheet.Builder sheet = ActionSheet.with(a).title(extLabel);
+                if (!id.isEmpty()) {
+                    sheet.add(ActionSheet.Item.of("open_session", a.getString(R.string.cm_open_session),
+                            R.drawable.ic_web_external, 1,
+                            () -> a.startActivity(RunActivity.intent(a, id, extLabel))));
+                }
+                if (!uid.isEmpty()) {
+                    sheet.add(ActionSheet.Item.of("open_unit", a.getString(R.string.ni_details),
+                            R.drawable.ic_web_overview, 1,
+                            () -> ReviewUi.openUnit(a, uid, "")));
+                }
+                String copyVal = !id.isEmpty() ? id : (!uid.isEmpty() ? uid : extLabel);
+                if (!copyVal.isEmpty()) {
+                    sheet.add(ActionSheet.Item.of("copy", a.getString(R.string.cm_copy_id),
+                            R.drawable.ic_web_copy, 2, () -> {
+                                ActionSheet.copyToClipboard(a, "Agent", copyVal);
+                                a.toast(a.getString(R.string.cm_copied, copyVal));
+                            }));
+                }
+                sheet.show();
+            });
         }
         if (shown == 0)
             row(
@@ -449,11 +491,35 @@ final class HomeOverviewPanels {
         for (int i = 0; hosts != null && i < Math.min(hosts.length(), 3); i++) {
             JSONObject h = hosts.optJSONObject(i);
             if (h == null) continue;
-            row(
+            String hostId = h.optString("id");
+            String hostLabel = h.optString("label", hostId);
+            String hostState = h.optString("state");
+            boolean hasGpu = h.optJSONObject("gpu") != null;
+            LinearLayout line = row(
                     box,
-                    h.optString("label", h.optString("id")),
-                    Labels.of(a, h.optString("state")) + " · " + hostKind(h.optString("kind")),
+                    hostLabel,
+                    Labels.of(a, hostState) + " · " + hostKind(h.optString("kind")),
                     () -> link("#/execute/resources"));
+            ActionSheet.bindLongPress(line, () -> {
+                ActionSheet.Builder sheet = ActionSheet.with(a)
+                        .pill(Labels.of(a, hostState), Ui.statusColor(a, hostState), Ui.statusSoft(a, hostState), false)
+                        .title(hostLabel)
+                        .subtitle(hostKind(h.optString("kind")));
+                sheet.add(ActionSheet.Item.of("resources", a.getString(R.string.cm_open_resources),
+                        R.drawable.ic_web_overview, 1, () -> link("#/execute/resources")));
+                if (hasGpu) {
+                    sheet.add(ActionSheet.Item.of("gpu", a.getString(R.string.cm_open_gpu),
+                            R.drawable.ic_nav_gpu, 1, () -> link(WebRoutes.GPU)));
+                }
+                if (!hostId.isEmpty()) {
+                    sheet.add(ActionSheet.Item.of("copy_host", a.getString(R.string.cm_copy_host_id),
+                            R.drawable.ic_web_copy, 2, () -> {
+                                ActionSheet.copyToClipboard(a, "Host", hostId);
+                                a.toast(a.getString(R.string.cm_copied, hostId));
+                            }));
+                }
+                sheet.show();
+            });
         }
         if (hosts == null || hosts.length() == 0)
             row(

@@ -33,6 +33,9 @@ import { openContextMenu } from "../context-menu.js";
 import { handoffEntries, skipMenu, handoffToast } from "../task-handoff-model.js";
 import { OPEN_AGENT_CONVERSATION } from "../agent-messages.js";
 import { loadSessionPresets } from "../session-presets.js";
+import {
+  dirMatchKey, isLocalWorker, mergeAddedDir, normalizeWorkerDirs, patchBridgeDirs, removeDirAt, renderLocalWorkerCard,
+} from "../remote-worker-card.js";
 import { defaultSessionAccess } from "../profile.js";
 
 const COLUMNS = ["inbox", "open", "active", "review", "blocked", "done"];
@@ -755,27 +758,70 @@ export async function openLaunchSession(ctx, prefill = {}, history = null) {
     h("label", null, t("tasks.launcher.session_type")),
     h("div", { class: "launch-type-bar", role: "group", "aria-label": t("tasks.launcher.session_type") }, stdTypeBtn, remoteTypeBtn));
 
-  async function launchStartLocalDevice({ allowAccess = null, dir = null } = {}) {
+  let localBridgeBusy = false;
+
+  async function launchStartLocalDevice({
+    allowAccess = null,
+    dir = null,
+    dirs = null,
+    addDir = null,
+    removeDir = null,
+    toastKey = "",
+  } = {}) {
     if (!desktopWorker?.start) {
       ctx.toast(t("session.sidebar.worker_desktop_needed"), "err");
       return;
     }
+    if (localBridgeBusy) return;
+    localBridgeBusy = true;
     workerSelect.disabled = true;
+    renderLocalDeviceCard();
     try {
       const cur = localBridgeInfo || (await desktopWorker.status().catch(() => null)) || {};
       const nextAllow = allowAccess != null ? Boolean(allowAccess) : Boolean(cur.allowAccess);
-      const nextDir = dir != null ? dir : (cur.dir || cur.defaultDir || "");
+      const curDirs = normalizeWorkerDirs(cur).dirs;
+      const targetDirs = Array.isArray(dirs) ? dirs : (dir ? [dir] : (curDirs.length ? curDirs : null));
+      if (Array.isArray(targetDirs) && targetDirs.length === 0) {
+        localBridgeInfo = await desktopWorker.start({
+          dirs: [],
+          ...(removeDir ? { removeDir } : {}),
+          allowAccess: false,
+        });
+        await new Promise((r) => setTimeout(r, 250));
+        const res = await api.workers().catch(() => null);
+        if (res && Array.isArray(res.workers)) workersList = res.workers;
+        fillWorkers("");
+        renderLocalDeviceCard();
+        ctx.toast(t(toastKey || "session.sidebar.worker_dir_removed_toast"), "ok");
+        return;
+      }
       const name = cur.name || cur.hostname || "";
       const workerId = cur.workerId || "";
       const tokRes = await api.workerToken({ name, worker_id: workerId, persistent: nextAllow });
-      localBridgeInfo = await desktopWorker.start({
-        dir: nextDir,
+      const startOpts = {
+        dir: addDir || (Array.isArray(targetDirs) ? targetDirs[0] : "") || cur.dir || cur.defaultDir || "",
         token: tokRes?.token || "",
         name: tokRes?.name || name,
         workerId: tokRes?.worker_id || workerId,
         allowAccess: nextAllow,
-      });
-      const expectedId = localBridgeInfo?.workerId || workerId;
+      };
+      if (Array.isArray(targetDirs)) startOpts.dirs = targetDirs;
+      if (addDir) startOpts.addDir = addDir;
+      if (removeDir) startOpts.removeDir = removeDir;
+      localBridgeInfo = await desktopWorker.start(startOpts);
+      if (removeDir) {
+        await new Promise((r) => setTimeout(r, 250));
+        const res = await api.workers().catch(() => null);
+        if (res && Array.isArray(res.workers)) workersList = res.workers;
+        fillWorkers(workerSelect.value);
+        renderLocalDeviceCard();
+        ctx.toast(t(toastKey || "session.sidebar.worker_dir_removed_toast"), "ok");
+        return;
+      }
+      const addedEntry = addDir
+        ? normalizeWorkerDirs(localBridgeInfo).entries.find((e) => dirMatchKey(e.dir) === dirMatchKey(addDir))
+        : null;
+      const expectedId = addedEntry?.workerId || localBridgeInfo?.workerId || workerId;
       for (let i = 0; i < 14; i += 1) {
         await new Promise((r) => setTimeout(r, 300));
         const res = await api.workers().catch(() => null);
@@ -786,69 +832,104 @@ export async function openLaunchSession(ctx, prefill = {}, history = null) {
       }
       fillWorkers(expectedId);
       renderLocalDeviceCard();
-      ctx.toast(nextAllow ? t("session.sidebar.worker_allow_on_toast") : t("session.sidebar.worker_attached_toast"), "ok");
+      ctx.toast(t(toastKey || (nextAllow ? "session.sidebar.worker_allow_on_toast" : "session.sidebar.worker_attached_toast")), "ok");
     } catch (err) {
       ctx.toast(err?.message || String(err), "err");
     } finally {
+      localBridgeBusy = false;
       workerSelect.disabled = false;
+      renderLocalDeviceCard();
     }
   }
 
   function renderLocalDeviceCard() {
     clear(workerLocalHost);
-    if (!desktopWorker) {
-      workerLocalHost.appendChild(h("div", { class: "ssb-worker-web-hint muted" },
-        icon("info", "sm"),
-        h("span", null, t("session.sidebar.worker_desktop_tip"))));
-      return;
-    }
+    const online = onlineWorkers();
     const allowOn = Boolean(localBridgeInfo?.allowAccess);
-    const localRunning = Boolean(localBridgeInfo?.running || onlineWorkers().some((w) => w.id === localBridgeInfo?.workerId));
-    workerLocalHost.appendChild(h("div", { class: "ssb-worker-local-card" },
-      h("label", { class: "ssb-worker-toggle" },
-        h("input", {
-          type: "checkbox",
-          checked: allowOn,
-          onchange: async (e) => {
-            if (e.target.checked) {
-              await launchStartLocalDevice({ allowAccess: true });
-            } else {
-              try {
-                localBridgeInfo = await desktopWorker.stop();
-                const res = await api.workers().catch(() => null);
-                if (res && Array.isArray(res.workers)) workersList = res.workers;
-                fillWorkers("");
-                renderLocalDeviceCard();
-                ctx.toast(t("session.sidebar.worker_allow_off_toast"), "ok");
-              } catch (err) {
-                ctx.toast(err?.message || String(err), "err");
-              }
-            }
-          },
-        }),
-        h("span", { class: "ssb-worker-toggle-text" },
-          h("b", null, t("session.sidebar.worker_allow_label")),
-          h("small", { class: "muted" }, t("session.sidebar.worker_allow_hint")))),
-      h("div", { class: "ssb-worker-dir-row" },
-        h("span", { class: `ssb-worker-state ${localRunning ? "is-on" : ""}`.trim() },
-          h("i"),
-          localRunning ? t("session.sidebar.worker_state_running") : t("session.sidebar.worker_state_stopped")),
-        h("span", { class: "ssb-worker-dir-path muted", title: localBridgeInfo?.dir || "" }, localBridgeInfo?.dir || localBridgeInfo?.defaultDir || "."),
-        h("button", {
-          class: "link", type: "button",
-          onclick: async () => {
-            const picked = await desktopWorker.pickDir(localBridgeInfo?.dir || localBridgeInfo?.defaultDir || "");
-            if (!picked) return;
-            if (localRunning || allowOn) await launchStartLocalDevice({ dir: picked, allowAccess: allowOn });
-            else { localBridgeInfo = { ...(localBridgeInfo || {}), dir: picked }; renderLocalDeviceCard(); }
-          },
-        }, t("session.sidebar.worker_pick_dir")))));
+    const localRunning = Boolean(localBridgeInfo?.running || online.some((w) => isLocalWorker(w, localBridgeInfo)));
+    workerLocalHost.appendChild(renderLocalWorkerCard({
+      bridge: desktopWorker,
+      info: localBridgeInfo,
+      busy: localBridgeBusy,
+      onlineWorkers: online,
+      onToggleAllow: async (checked) => {
+        if (checked) {
+          await launchStartLocalDevice({ allowAccess: true });
+        } else {
+          if (localBridgeBusy) return;
+          localBridgeBusy = true;
+          workerSelect.disabled = true;
+          renderLocalDeviceCard();
+          try {
+            localBridgeInfo = await desktopWorker.stop();
+            await new Promise((r) => setTimeout(r, 250));
+            const res = await api.workers().catch(() => null);
+            if (res && Array.isArray(res.workers)) workersList = res.workers;
+            fillWorkers("");
+            ctx.toast(t("session.sidebar.worker_allow_off_toast"), "ok");
+          } catch (err) {
+            ctx.toast(err?.message || String(err), "err");
+          } finally {
+            localBridgeBusy = false;
+            workerSelect.disabled = false;
+            renderLocalDeviceCard();
+          }
+        }
+      },
+      onAddDir: async () => {
+        if (localBridgeBusy) return;
+        try {
+          const cur = localBridgeInfo || (await desktopWorker.status().catch(() => null)) || {};
+          const { dirs } = normalizeWorkerDirs(cur);
+          const picked = await desktopWorker.pickDir(dirs[dirs.length - 1] || cur.defaultDir || "");
+          if (!picked) return;
+          const merged = mergeAddedDir(dirs, picked);
+          if (!merged.added) {
+            ctx.toast(t("session.sidebar.worker_dir_exists"));
+            return;
+          }
+          if (localRunning || allowOn) {
+            await launchStartLocalDevice({
+              dirs: merged.dirs,
+              addDir: picked,
+              allowAccess: allowOn,
+              toastKey: "session.sidebar.worker_dir_added_toast",
+            });
+          } else {
+            localBridgeInfo = patchBridgeDirs(cur, merged.dirs);
+            renderLocalDeviceCard();
+          }
+        } catch (err) {
+          ctx.toast(err?.message || String(err), "err");
+        }
+      },
+      onRemoveDir: async (target) => {
+        if (localBridgeBusy) return;
+        try {
+          const cur = localBridgeInfo || (await desktopWorker.status().catch(() => null)) || {};
+          const { dirs } = normalizeWorkerDirs(cur);
+          const nextDirs = removeDirAt(dirs, target);
+          if (localRunning || allowOn) {
+            await launchStartLocalDevice({
+              dirs: nextDirs,
+              removeDir: target,
+              allowAccess: nextDirs.length > 0 ? allowOn : false,
+              toastKey: "session.sidebar.worker_dir_removed_toast",
+            });
+          } else {
+            localBridgeInfo = patchBridgeDirs(cur, nextDirs);
+            renderLocalDeviceCard();
+          }
+        } catch (err) {
+          ctx.toast(err?.message || String(err), "err");
+        }
+      },
+    }));
   }
 
   function fillWorkers(keepId = workerSelect.value || prefill.worker_id || "") {
     const online = onlineWorkers();
-    const localId = localBridgeInfo?.workerId || "";
-    const localOnline = localId ? online.some((w) => w.id === localId) : false;
+    const localOnline = online.some((w) => isLocalWorker(w, localBridgeInfo));
     workerOnlineCount.textContent = online.length
       ? t("tasks.launcher.worker_online_n", { n: online.length })
       : t("tasks.launcher.worker_none_short");
@@ -865,7 +946,7 @@ export async function openLaunchSession(ctx, prefill = {}, history = null) {
       return;
     }
     for (const w of workersList) {
-      const here = Boolean(localId && w.id === localId);
+      const here = isLocalWorker(w, localBridgeInfo);
       const st = here
         ? `${t("session.sidebar.worker_this_device")} · ${t(w.online ? "tasks.launcher.worker_state_online" : "tasks.launcher.worker_state_offline")}`
         : t(w.online ? "tasks.launcher.worker_state_online" : "tasks.launcher.worker_state_offline");

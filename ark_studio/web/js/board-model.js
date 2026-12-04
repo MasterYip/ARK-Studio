@@ -6,6 +6,19 @@
 export const MESSAGE_KINDS = ["decision", "review", "assigned", "reply", "session"];
 /** Kinds the board can show. */
 export const ALL_KINDS = MESSAGE_KINDS;
+/** Global MyBoard layout modes (Unified is the default). */
+export const GLOBAL_BOARD_MODES = ["unified", "projects", "lanes"];
+/** Grouping modes inside the unified Home-style view. */
+export const UNIFIED_GROUP_MODES = ["project-line", "kind", "line"];
+
+export function normalizeGlobalBoardMode(mode) {
+  return GLOBAL_BOARD_MODES.includes(mode) ? mode : "unified";
+}
+
+export function normalizeUnifiedGroupMode(mode) {
+  if (mode === "project") return "project-line";
+  return UNIFIED_GROUP_MODES.includes(mode) ? mode : "project-line";
+}
 
 function time(value) {
   const t = Date.parse(value || "");
@@ -67,6 +80,563 @@ export function messageCounts(list = []) {
 /** Only the messages of `kind` ("all" keeps every one). */
 export function filterKind(list = [], kind = "all") {
   return kind && kind !== "all" ? list.filter((m) => m.kind === kind) : list;
+}
+
+/** Keeps only unread messages when `onlyUnread` is true. */
+export function filterUnreadMessages(list = [], onlyUnread = false) {
+  return onlyUnread ? list.filter((m) => Boolean(m?.new)) : list;
+}
+
+/** Keeps only projects with at least one unread message when `onlyUnread` is true. */
+export function filterUnreadProjects(entries = [], onlyUnread = false) {
+  return onlyUnread ? entries.filter((entry) => (entry?.messages || []).some((m) => Boolean(m?.new))) : entries;
+}
+
+/**
+ * Normalizes a multi-select project filter against the currently available project IDs.
+ * Returns `null` when all projects are selected (unfiltered), or a deduplicated `string[]`
+ * subset (including `[]` when the user explicitly cleared every project).
+ */
+export function normalizeSelectedProjects(selected, availableIds = []) {
+  const avail = Array.isArray(availableIds) ? [...new Set(availableIds.filter(Boolean))] : [];
+  if (selected === null || selected === undefined || selected === "all") return null;
+  const rawList = typeof selected === "string"
+    ? (selected ? [selected] : [])
+    : (Array.isArray(selected) ? selected : null);
+  if (rawList === null) return null;
+  const unique = [...new Set(rawList.filter((id) => typeof id === "string" && id))];
+  if (!avail.length) return unique;
+  const availSet = new Set(avail);
+  const kept = unique.filter((id) => availSet.has(id));
+  // If previously saved IDs are all gone (e.g. deleted/renamed projects), fall back to all.
+  if (unique.length > 0 && kept.length === 0) return null;
+  if (kept.length >= avail.length) return null;
+  return kept;
+}
+
+/** Toggles one project ID inside a multi-select filter, collapsing back to `null` when all are selected. */
+export function toggleSelectedProject(selected, projectId, availableIds = []) {
+  const avail = Array.isArray(availableIds) ? [...new Set(availableIds.filter(Boolean))] : [];
+  if (!projectId) return normalizeSelectedProjects(selected, avail);
+  const current = normalizeSelectedProjects(selected, avail);
+  const set = new Set(current === null ? avail : current);
+  if (set.has(projectId)) set.delete(projectId);
+  else set.add(projectId);
+  return normalizeSelectedProjects([...set], avail);
+}
+
+/** Filters `{ project, messages }` entries to the selected project IDs (`null` = keep all). */
+export function filterEntriesByProjects(entries = [], selected = null) {
+  if (selected === null || selected === undefined) return entries;
+  const set = new Set(Array.isArray(selected) ? selected : []);
+  return entries.filter((entry) => set.has(entry?.project?.id));
+}
+
+/** Flattens every project's messages into one sorted list, optionally scoped to project(s) / unread only. */
+export function allBoardMessages(data = {}, { onlyUnread = false, project = "all", projects = null } = {}) {
+  const allProjects = Array.isArray(data?.projects) ? data.projects : [];
+  const allowSet = Array.isArray(projects) ? new Set(projects) : null;
+  let list = [];
+  for (const p of allProjects) {
+    if (allowSet !== null) {
+      if (!allowSet.has(p.id)) continue;
+    } else if (project && project !== "all" && p.id !== project) {
+      continue;
+    }
+    list.push(...projectMessages(p));
+  }
+  if (onlyUnread) list = filterUnreadMessages(list, true);
+  return sortMessages(list);
+}
+
+/**
+ * Counts shaped for home-center.js `kindChip`:
+ * `{ all, new, decision, decision_new, review, review_new, assigned, assigned_new, reply, reply_new, mention, session, session_new }`.
+ */
+export function unifiedKindCounts(list = []) {
+  const out = { all: list.length, new: 0, mention: 0 };
+  for (const k of MESSAGE_KINDS) { out[k] = 0; out[`${k}_new`] = 0; }
+  for (const m of list) {
+    out[m.kind] = (out[m.kind] || 0) + 1;
+    if (m.new) {
+      out.new += 1;
+      out[`${m.kind}_new`] = (out[`${m.kind}_new`] || 0) + 1;
+    }
+    if (m.kind === "reply" && m.item?.kind === "mention") out.mention += 1;
+  }
+  return out;
+}
+
+/** `[{ project, projectName, items }]` sorted unseen-first, newest-first, then by name. */
+export function groupByProject(list = []) {
+  const map = new Map();
+  for (const m of list) {
+    const id = m.project || "";
+    if (!map.has(id)) map.set(id, { project: id, projectName: m.projectName || id, items: [] });
+    map.get(id).items.push(m);
+  }
+  return [...map.values()].sort((a, b) => {
+    const an = a.items.filter((m) => m.new).length;
+    const bn = b.items.filter((m) => m.new).length;
+    return (bn - an) || (time(b.items[0]?.at) - time(a.items[0]?.at)) || a.projectName.localeCompare(b.projectName);
+  });
+}
+
+/**
+ * Two-level Home-style Needs You grouping across projects:
+ * outer level = project (`groupByProject`), inner level = that project's research lines (`groupByLine`).
+ * Returns `[{ project, projectName, items, lines: [{ line, items }] }]`.
+ */
+export function groupByProjectLine(list = []) {
+  return groupByProject(list).map((pg) => ({
+    ...pg,
+    lines: groupByLine(pg.items),
+  }));
+}
+
+const HEALTH_PRIORITY = { alert: 3, attention: 2, healthy: 1, idle: 0 };
+const AGENT_STATE_PRIORITY = { running: 4, error: 3, errored: 3, waiting: 2, done: 1, idle: 0 };
+const DEVICE_STATE_PRIORITY = { online: 3, stale: 2, offline: 1, unknown: 0 };
+
+/**
+ * Merges multiple projects' `runtime_pulse` payloads into a single Home-shaped
+ * `runtime_pulse` for the unified MyBoard view:
+ *  - sums needs breakdown & agent/GPU counters
+ *  - combines all agents & guarantees every running session across all projects
+ *    appears in `token_series.sessions` alongside summed 5-minute token buckets
+ *  - deduplicates shared GPU servers (merging per-GPU slot ownership & tasks)
+ *  - deduplicates connected devices by id/label while summing running_jobs
+ */
+export function aggregateRuntimePulse(projects = []) {
+  const list = (Array.isArray(projects) ? projects : []).filter((p) => p && typeof p === "object");
+  let health = "idle";
+  let healthReason = "idle";
+  let generatedAt = "";
+
+  const nb = {
+    approval: 0, approval_unread: 0,
+    acceptance: 0, acceptance_unread: 0,
+    decision: 0, decision_unread: 0,
+    replies: 0, replies_unread: 0, replies_total: 0,
+    agent: 0, agent_unread: 0,
+    assigned: 0, assigned_unread: 0,
+    blocked: 0, overdue: 0,
+    unread: 0, total: 0,
+  };
+
+  let agRunning = 0, agWaiting = 0, agErrored = 0, agStalled = 0, agTotal = 0;
+  const agentMap = new Map();
+
+  let tokWindowMin = 60, tokBucketMin = 5;
+  const tokBucketMap = new Map();
+  let tokBucketLen = 0;
+  const tokSessionMap = new Map();
+
+  let gpuConfigured = false, gpuEnabled = false, gpuQueueEnabled = false;
+  let gpuRunning = 0, gpuQueued = 0, gpuFailed = 0;
+  let gpuProbedAt = "";
+  const gpuItemMap = new Map();
+  const gpuServerMap = new Map();
+  let gpuSeriesWindow = 60;
+  const gpuSeriesMap = new Map();
+
+  const deviceMap = new Map();
+
+  for (const proj of list) {
+    const p = proj.pulse;
+    if (!p || typeof p !== "object") continue;
+    const pid = proj.id || "";
+    const pname = proj.name || pid;
+
+    const ph = String(p.health || "idle").toLowerCase();
+    if ((HEALTH_PRIORITY[ph] ?? 0) > (HEALTH_PRIORITY[health] ?? 0)) {
+      health = ph;
+      healthReason = p.health_reason || ph;
+    }
+    if (p.generated_at && (!generatedAt || time(p.generated_at) > time(generatedAt))) {
+      generatedAt = p.generated_at;
+    }
+
+    const pnb = p.needs_breakdown || {};
+    for (const k of Object.keys(nb)) {
+      nb[k] += Number(pnb[k]) || 0;
+    }
+
+    const ag = p.agents || {};
+    agRunning += Number(ag.running) || 0;
+    agWaiting += Number(ag.waiting) || 0;
+    agErrored += Number(ag.errored) || 0;
+    agStalled += Number(ag.stalled) || 0;
+    agTotal += Number(ag.total) || 0;
+    for (const it of Array.isArray(ag.items) ? ag.items : []) {
+      if (!it?.id) continue;
+      const prev = agentMap.get(it.id);
+      const next = { ...it, project_id: it.project_id || pid, project_name: it.project_name || pname };
+      if (!prev || (AGENT_STATE_PRIORITY[String(next.state || "").toLowerCase()] ?? 0) > (AGENT_STATE_PRIORITY[String(prev.state || "").toLowerCase()] ?? 0)) {
+        agentMap.set(it.id, next);
+      }
+    }
+
+    const ts = p.token_series || {};
+    if (ts.window_min) tokWindowMin = Number(ts.window_min) || tokWindowMin;
+    if (ts.bucket_min) tokBucketMin = Number(ts.bucket_min) || tokBucketMin;
+    const pBuckets = Array.isArray(ts.buckets) ? ts.buckets : [];
+    if (pBuckets.length > tokBucketLen) tokBucketLen = pBuckets.length;
+    pBuckets.forEach((b, idx) => {
+      const bKey = b?.at || `idx:${idx}`;
+      const acc = tokBucketMap.get(bKey) || { at: b?.at || "", idx, input: 0, output: 0, cache_read: 0, total: 0, events: 0 };
+      acc.input += Number(b?.input) || 0;
+      acc.output += Number(b?.output) || 0;
+      acc.cache_read += Number(b?.cache_read) || 0;
+      acc.total += Number(b?.total) || 0;
+      acc.events += Number(b?.events) || 0;
+      tokBucketMap.set(bKey, acc);
+    });
+    for (const s of Array.isArray(ts.sessions) ? ts.sessions : []) {
+      if (!s?.id) continue;
+      const bVals = Array.isArray(s.buckets) ? s.buckets.map((v) => Math.max(0, Number(v) || 0)) : [];
+      if (bVals.length > tokBucketLen) tokBucketLen = bVals.length;
+      const next = {
+        ...s,
+        project_id: s.project_id || pid,
+        project_name: s.project_name || pname,
+        buckets: bVals,
+        tokens_1h: Number(s.tokens_1h) || bVals.reduce((a, v) => a + v, 0),
+        total_tokens: Number(s.total_tokens) || Number(s.tokens_1h) || 0,
+      };
+      const prev = tokSessionMap.get(s.id);
+      if (!prev || next.tokens_1h > prev.tokens_1h || (next.state === "running" && prev.state !== "running")) {
+        tokSessionMap.set(s.id, next);
+      }
+    }
+
+    const gp = p.gpu || {};
+    if (gp.configured) gpuConfigured = true;
+    if (gp.enabled) gpuEnabled = true;
+    if (gp.queue_enabled) gpuQueueEnabled = true;
+    gpuRunning += Number(gp.running) || 0;
+    gpuQueued += Number(gp.queued) || 0;
+    gpuFailed += Number(gp.failed) || 0;
+    if (gp.probed_at && (!gpuProbedAt || time(gp.probed_at) > time(gpuProbedAt))) gpuProbedAt = gp.probed_at;
+
+    for (const job of Array.isArray(gp.items) ? gp.items : []) {
+      if (!job) continue;
+      const jKey = job.id || job.job_id || `${pid}:${job.name || ""}:${job.server_name || job.server || ""}`;
+      if (!gpuItemMap.has(jKey)) {
+        gpuItemMap.set(jKey, { ...job, project_id: job.project_id || pid, project_name: job.project_name || pname });
+      }
+    }
+
+    for (const srv of Array.isArray(gp.servers) ? gp.servers : []) {
+      if (!srv) continue;
+      const sName = srv.name || srv.server || srv.id || "GPU";
+      let acc = gpuServerMap.get(sName);
+      const rawSlots = Array.isArray(srv.slots) ? srv.slots : (Array.isArray(srv.gpus) ? srv.gpus : []);
+      if (!acc) {
+        acc = {
+          ...srv,
+          name: sName,
+          occupied_by_us: Boolean(srv.occupied_by_us),
+          slotMap: new Map(),
+        };
+        gpuServerMap.set(sName, acc);
+      } else if (srv.occupied_by_us) {
+        acc.occupied_by_us = true;
+      }
+      rawSlots.forEach((slot, idx) => {
+        const sIdx = slot.index ?? idx;
+        const prev = acc.slotMap.get(sIdx);
+        const util = Number(slot.util_pct ?? slot.utilization_pct ?? slot.utilization) || 0;
+        const ownUtil = Number(slot.own_util_pct) || 0;
+        const mem = Number(slot.mem_pct ?? slot.occupancy_pct) || 0;
+        const ownMem = Number(slot.own_mem_pct) || 0;
+        const memUsed = Number(slot.mem_used_mb ?? slot.memory_used_mb) || 0;
+        const memTotal = Number(slot.mem_total_mb ?? slot.memory_total_mb) || 0;
+        const ownMemMb = Number(slot.own_mem_mb) || 0;
+        const ours = Boolean(slot.ours || slot.state === "ours");
+        const tasks = Array.isArray(slot.tasks) ? slot.tasks.filter(Boolean) : [];
+        if (!prev) {
+          acc.slotMap.set(sIdx, {
+            ...slot,
+            index: sIdx,
+            util_pct: Math.max(util, ownUtil),
+            own_util_pct: ownUtil,
+            mem_pct: Math.max(mem, ownMem),
+            own_mem_pct: ownMem,
+            mem_used_mb: memUsed,
+            mem_total_mb: memTotal,
+            own_mem_mb: ownMemMb,
+            ours,
+            tasks: [...new Set(tasks)],
+          });
+        } else {
+          prev.util_pct = Math.max(prev.util_pct, util, ownUtil);
+          prev.own_util_pct = Math.min(100, prev.own_util_pct + ownUtil);
+          prev.mem_pct = Math.max(prev.mem_pct, mem, ownMem);
+          prev.own_mem_pct = Math.min(100, prev.own_mem_pct + ownMem);
+          prev.mem_used_mb = Math.max(prev.mem_used_mb, memUsed);
+          prev.mem_total_mb = Math.max(prev.mem_total_mb, memTotal);
+          prev.own_mem_mb = Math.min(prev.mem_total_mb || Infinity, prev.own_mem_mb + ownMemMb);
+          prev.ours = prev.ours || ours;
+          for (const tk of tasks) if (!prev.tasks.includes(tk)) prev.tasks.push(tk);
+        }
+      });
+    }
+
+    const gs = p.gpu_series || {};
+    if (gs.window_min) gpuSeriesWindow = Number(gs.window_min) || gpuSeriesWindow;
+    (Array.isArray(gs.buckets) ? gs.buckets : []).forEach((b, idx) => {
+      const bKey = b?.at || `idx:${idx}`;
+      const acc = gpuSeriesMap.get(bKey) || { at: b?.at || "", idx, util_pct: 0, own_util_pct: 0, mem_pct: 0, running: 0, queued: 0 };
+      acc.util_pct = Math.max(acc.util_pct, Number(b?.util_pct) || 0);
+      acc.own_util_pct = Math.min(100, acc.own_util_pct + (Number(b?.own_util_pct) || 0));
+      acc.mem_pct = Math.max(acc.mem_pct, Number(b?.mem_pct) || 0);
+      acc.running += Number(b?.running) || 0;
+      acc.queued += Number(b?.queued) || 0;
+      gpuSeriesMap.set(bKey, acc);
+    });
+
+    const dev = p.devices || {};
+    for (const d of Array.isArray(dev.items) ? dev.items : []) {
+      if (!d) continue;
+      const dKey = d.id || d.label || d.name;
+      if (!dKey) continue;
+      const prev = deviceMap.get(dKey);
+      if (!prev) {
+        deviceMap.set(dKey, { ...d, running_jobs: Number(d.running_jobs) || 0 });
+      } else {
+        const nextPri = DEVICE_STATE_PRIORITY[String(d.state || "").toLowerCase()] ?? 0;
+        const prevPri = DEVICE_STATE_PRIORITY[String(prev.state || "").toLowerCase()] ?? 0;
+        const mergedJobs = (Number(prev.running_jobs) || 0) + (Number(d.running_jobs) || 0);
+        if (nextPri > prevPri || (nextPri === prevPri && time(d.last_seen_at) > time(prev.last_seen_at))) {
+          deviceMap.set(dKey, { ...d, running_jobs: mergedJobs });
+        } else {
+          prev.running_jobs = mergedJobs;
+        }
+      }
+    }
+  }
+
+  // Sort merged agents: running -> error -> waiting -> done -> idle, then newest activity.
+  const agentItems = [...agentMap.values()].sort((a, b) => {
+    const pa = AGENT_STATE_PRIORITY[String(a.state || "").toLowerCase()] ?? 0;
+    const pb = AGENT_STATE_PRIORITY[String(b.state || "").toLowerCase()] ?? 0;
+    return (pb - pa) || (time(b.last_at) - time(a.last_at)) || String(a.id).localeCompare(String(b.id));
+  });
+
+  // Guarantee EVERY running session across all projects is included in token_series.sessions
+  // and enrich provider/model metadata from agents.items when absent on older payloads.
+  const bucketCount = Math.max(tokBucketLen, tokBucketMap.size, 12);
+  for (const it of agentItems) {
+    const existing = tokSessionMap.get(it.id);
+    if (existing) {
+      if (String(it.state || "").toLowerCase() === "running") existing.state = "running";
+      if (!existing.project_id && it.project_id) existing.project_id = it.project_id;
+      if (!existing.project_name && it.project_name) existing.project_name = it.project_name;
+      if (!existing.provider && (it.provider || it.platform)) existing.provider = it.provider || it.platform;
+      if (!existing.platform && it.platform) existing.platform = it.platform;
+      if (!existing.model && it.model) existing.model = it.model;
+      continue;
+    }
+    if (String(it.state || "").toLowerCase() !== "running") continue;
+    tokSessionMap.set(it.id, {
+      id: it.id,
+      title: it.title || it.id,
+      provider: it.provider || it.platform || it.agent || "",
+      platform: it.platform || "",
+      model: it.model || "",
+      state: "running",
+      stalled: Boolean(it.stalled),
+      child_sessions: Number(it.child_sessions) || 0,
+      total_tokens: Number(it.tokens) || 0,
+      tokens_1h: 0,
+      project_id: it.project_id || "",
+      project_name: it.project_name || "",
+      buckets: Array(bucketCount).fill(0),
+    });
+  }
+
+  const tokSessions = [...tokSessionMap.values()].sort((a, b) => {
+    const ra = String(a.state || "").toLowerCase() === "running" ? 1 : 0;
+    const rb = String(b.state || "").toLowerCase() === "running" ? 1 : 0;
+    return (rb - ra) || ((Number(b.tokens_1h) || 0) - (Number(a.tokens_1h) || 0))
+      || ((Number(b.total_tokens) || 0) - (Number(a.total_tokens) || 0))
+      || String(a.id).localeCompare(String(b.id));
+  });
+
+  // Assign consistent color_index across agentItems & tokSessions by session id.
+  const colorById = new Map();
+  let nextColor = 0;
+  for (const s of tokSessions) {
+    if (!colorById.has(s.id)) colorById.set(s.id, nextColor++ % 8);
+    s.color_index = colorById.get(s.id);
+  }
+  for (const it of agentItems) {
+    if (!colorById.has(it.id)) colorById.set(it.id, nextColor++ % 8);
+    it.color_index = colorById.get(it.id);
+  }
+
+  const tokBuckets = [...tokBucketMap.values()]
+    .sort((a, b) => (a.at && b.at ? time(a.at) - time(b.at) : a.idx - b.idx))
+    .map(({ at, input, output, cache_read, total, events }) => ({ at, input, output, cache_read, total, events }));
+
+  // Finalize deduplicated GPU servers & totals.
+  const gpuServers = [...gpuServerMap.values()].map((srv) => {
+    const slots = [...srv.slotMap.values()].sort((a, b) => a.index - b.index).map((sl) => {
+      const free = !sl.ours && sl.util_pct < 15 && sl.mem_pct < 20;
+      return { ...sl, free, state: sl.ours ? "ours" : (free ? "free" : "busy") };
+    });
+    const totalG = slots.length || Number(srv.total_gpus) || 0;
+    const oursG = slots.filter((s) => s.ours).length;
+    const freeG = slots.filter((s) => s.free).length;
+    const avgUtil = slots.length ? Math.round(slots.reduce((s, x) => s + x.util_pct, 0) / slots.length) : (Number(srv.avg_util_pct) || 0);
+    const ownUtil = slots.length ? Math.round(slots.reduce((s, x) => s + x.own_util_pct, 0) / slots.length) : (Number(srv.own_util_pct) || 0);
+    const avgMem = slots.length ? Math.round(slots.reduce((s, x) => s + x.mem_pct, 0) / slots.length) : (Number(srv.avg_mem_pct) || 0);
+    const ownMem = slots.length ? Math.round(slots.reduce((s, x) => s + x.own_mem_pct, 0) / slots.length) : (Number(srv.own_mem_pct) || 0);
+    const { slotMap, ...rest } = srv;
+    return {
+      ...rest,
+      occupied_by_us: Boolean(srv.occupied_by_us || oursG > 0),
+      total_gpus: totalG,
+      ours_gpus: oursG,
+      free_gpus: freeG,
+      avg_util_pct: avgUtil,
+      own_util_pct: ownUtil,
+      avg_mem_pct: avgMem,
+      own_mem_pct: ownMem,
+      slots,
+    };
+  });
+  const allSlots = gpuServers.flatMap((s) => s.slots);
+  const totalGpus = gpuServers.length ? gpuServers.reduce((s, x) => s + x.total_gpus, 0) : null;
+  const freeGpus = gpuServers.length ? gpuServers.reduce((s, x) => s + x.free_gpus, 0) : null;
+  const oursGpus = gpuServers.reduce((s, x) => s + x.ours_gpus, 0);
+  const gpuAvgUtil = allSlots.length ? Math.round(allSlots.reduce((s, x) => s + x.util_pct, 0) / allSlots.length) : 0;
+  const gpuOwnUtil = allSlots.length ? Math.round(allSlots.reduce((s, x) => s + x.own_util_pct, 0) / allSlots.length) : 0;
+  const gpuAvgMem = allSlots.length ? Math.round(allSlots.reduce((s, x) => s + x.mem_pct, 0) / allSlots.length) : 0;
+  const gpuOwnMem = allSlots.length ? Math.round(allSlots.reduce((s, x) => s + x.own_mem_pct, 0) / allSlots.length) : 0;
+
+  const gpuSeriesBuckets = [...gpuSeriesMap.values()]
+    .sort((a, b) => (a.at && b.at ? time(a.at) - time(b.at) : a.idx - b.idx))
+    .map(({ at, util_pct, own_util_pct, mem_pct, running, queued }) => ({ at, util_pct, own_util_pct, mem_pct, running, queued }));
+
+  const deviceItems = [...deviceMap.values()].sort((a, b) => {
+    const pa = DEVICE_STATE_PRIORITY[String(a.state || "").toLowerCase()] ?? 0;
+    const pb = DEVICE_STATE_PRIORITY[String(b.state || "").toLowerCase()] ?? 0;
+    return (pb - pa) || String(a.label || a.id).localeCompare(String(b.label || b.id));
+  });
+  let devOnline = 0, devStale = 0, devOffline = 0, devUnknown = 0, devWorkers = 0;
+  for (const d of deviceItems) {
+    const st = String(d.state || "").toLowerCase();
+    if (st === "online") devOnline += 1;
+    else if (st === "stale") devStale += 1;
+    else if (st === "offline") devOffline += 1;
+    else devUnknown += 1;
+    if (String(d.kind || "").toLowerCase() === "worker") devWorkers += 1;
+  }
+
+  return {
+    health,
+    health_reason: healthReason,
+    generated_at: generatedAt,
+    needs_breakdown: nb,
+    agents: {
+      running: agRunning,
+      waiting: agWaiting,
+      errored: agErrored,
+      stalled: agStalled,
+      total: Math.max(agTotal, agentItems.length),
+      items: agentItems,
+    },
+    token_series: {
+      window_min: tokWindowMin,
+      bucket_min: tokBucketMin,
+      buckets: tokBuckets,
+      sessions: tokSessions,
+    },
+    gpu: {
+      configured: gpuConfigured,
+      enabled: gpuEnabled,
+      queue_enabled: gpuQueueEnabled,
+      scoped_servers: gpuServers.length,
+      occupied_servers: gpuServers.filter((s) => s.occupied_by_us).length,
+      ours_gpus: oursGpus,
+      running: gpuRunning,
+      queued: gpuQueued,
+      failed: gpuFailed,
+      free_gpus: freeGpus,
+      total_gpus: totalGpus,
+      avg_util_pct: gpuAvgUtil,
+      own_util_pct: gpuOwnUtil,
+      avg_mem_pct: gpuAvgMem,
+      own_mem_pct: gpuOwnMem,
+      probed_at: gpuProbedAt || null,
+      servers: gpuServers,
+      items: [...gpuItemMap.values()],
+    },
+    gpu_series: {
+      window_min: gpuSeriesWindow,
+      buckets: gpuSeriesBuckets,
+    },
+    devices: {
+      online: devOnline,
+      stale: devStale,
+      offline: devOffline,
+      unknown: devUnknown,
+      workers: devWorkers,
+      total: deviceItems.length,
+      items: deviceItems,
+    },
+  };
+}
+
+/**
+ * Merges multiple projects' lightweight `overview` summaries (from GET /api/me/board)
+ * into a single Home-shaped `{ stats, kpis, days, updated, projectCount }` object
+ * for the unified MyBoard Hero, KPI grid, and 14-day rhythm bar chart.
+ */
+export function aggregateOverview(projects = []) {
+  const list = (Array.isArray(projects) ? projects : []).filter((p) => p && typeof p === "object");
+  const stats = { total: 0, links: 0, by_type: { claim: 0, task: 0 } };
+  const kpis = {
+    active: { now: 0 },
+    review: { now: 0 },
+    blocked: { now: 0 },
+    overdue: { now: 0 },
+    open: { now: 0 },
+  };
+  const dayMap = new Map();
+  let updated = "";
+  let hasData = false;
+
+  for (const proj of list) {
+    const ov = proj.overview;
+    if (!ov || typeof ov !== "object") continue;
+    hasData = true;
+    const st = ov.stats || {};
+    stats.total += Number(st.total) || 0;
+    stats.links += Number(st.links) || 0;
+    stats.by_type.claim += Number(st.by_type?.claim) || 0;
+    stats.by_type.task += Number(st.by_type?.task) || 0;
+
+    const kp = ov.kpis || {};
+    for (const k of Object.keys(kpis)) {
+      kpis[k].now += Number(kp[k]?.now) || 0;
+    }
+    if (ov.updated && (!updated || time(ov.updated) > time(updated))) {
+      updated = ov.updated;
+    }
+    for (const d of Array.isArray(ov.days) ? ov.days : []) {
+      if (!d?.date) continue;
+      const acc = dayMap.get(d.date) || { date: d.date, created: 0, completed: 0 };
+      acc.created += Number(d.created) || 0;
+      acc.completed += Number(d.completed) || 0;
+      dayMap.set(d.date, acc);
+    }
+  }
+
+  const days = [...dayMap.values()].sort((a, b) => String(a.date).localeCompare(String(b.date)));
+  return { hasData, projectCount: list.length, stats, kpis, days, updated };
 }
 
 /** `[{ kind, items }]` in MESSAGE_KINDS order, empty kinds kept (columns stay put). */

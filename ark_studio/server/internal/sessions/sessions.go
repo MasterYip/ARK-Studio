@@ -215,8 +215,9 @@ type StartInput struct {
 
 // Manager is SessionManager.
 type Manager struct {
-	tcache    transcriptCaches
-	stream    streamState
+	tcache     transcriptCaches
+	tokBuckets tokenBucketCaches
+	stream     streamState
 	Root      string
 	IdleAfter time.Duration
 	// Set by the server after Open.
@@ -470,7 +471,10 @@ func (m *Manager) Brief() []*pyjson.Object {
 			"task_ref", or(meta.Value("task_ref"), ""), "created_at", meta.Value("created_at"),
 			"last_activity_at", meta.Value("last_activity_at"), "project", objOr(meta.Value("project")),
 			"counts", meta.Value("counts"), "session_type", or(meta.Value("session_type"), "standard"),
-			"remote_worker", meta.Value("remote_worker"))
+			"remote_worker", meta.Value("remote_worker"),
+			"parent_id", or(meta.Value("parent_id"), ""), "side_chat_of", or(meta.Value("side_chat_of"), ""),
+			"forked_from", or(meta.Value("forked_from"), ""), "relation", or(meta.Value("relation"), ""),
+			"depth", intOr(meta.Value("depth"), 0))
 		if u, ok := meta.Value("usage").(*pyjson.Object); ok {
 			item.Set("usage", u)
 		} else if cu := m.cachedUsage(s.ID); cu != nil {

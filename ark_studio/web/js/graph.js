@@ -436,7 +436,8 @@ export class GraphView {
     this._build();
     this._bind();
     if (this.modeReadBtn) this.setMode(this.mode, { persist: false });
-    if (!this.opts.compact) { this._syncEdgeFilter(); this._syncNodeTools(); }
+    if (!this.opts.compact) this._syncEdgeFilter();
+    if (!this.opts.compact || this.opts.sidebarToolbar) this._syncNodeTools();
     if (this.activityBtn) this._loadActivity();
     this._resize();
     if (this.layout === "force" && this._saved3D()) {
@@ -582,8 +583,18 @@ export class GraphView {
           onclick: () => this._activity?.toggleMenu(),
         }, icon("activity", "sm")) : null,
       h("span", { class: "sep" }),
-      h("button", { title: t("graph.zoom_in"), "aria-label": t("graph.zoom_in"), onclick: () => this.zoomBy(1.2) }, icon("zoomIn", "sm")),
-      h("button", { title: t("graph.zoom_out"), "aria-label": t("graph.zoom_out"), onclick: () => this.zoomBy(1 / 1.2) }, icon("zoomOut", "sm")),
+      this.forceRelayoutBtn = h("button", {
+        class: "graph-force-relayout", type: "button", title: t("settings.relayout"), "aria-label": t("settings.relayout"),
+        onclick: () => this.reheat(),
+      }, icon("refresh", "sm")),
+      this.zoomInBtn = h("button", {
+        class: "graph-zoom-btn", type: "button", title: t("graph.zoom_in"), "aria-label": t("graph.zoom_in"),
+        onclick: () => this.zoomBy(1.2),
+      }, icon("zoomIn", "sm")),
+      this.zoomOutBtn = h("button", {
+        class: "graph-zoom-btn", type: "button", title: t("graph.zoom_out"), "aria-label": t("graph.zoom_out"),
+        onclick: () => this.zoomBy(1 / 1.2),
+      }, icon("zoomOut", "sm")),
       h("button", { title: t("graph.fit"), "aria-label": t("graph.fit"), onclick: () => this.fit({ animate: true }) }, icon("fit", "sm")),
       this.fullscreenBtn = h("button", {
         class: "graph-fullscreen-btn", type: "button", title: t("graph.fullscreen"), "aria-label": t("graph.fullscreen"),
@@ -613,11 +624,20 @@ export class GraphView {
     const tool = (title, content, onClick, extra = "") => h("button", {
       class: `graph-tool-opt ${extra}`.trim(), type: "button", title, "aria-label": title, onclick: onClick,
     }, content);
-    const actions = [
-      { label: t("graph.zoom_in"), icon: "zoomIn", run: () => this.zoomBy(1.2) },
-      { label: t("graph.zoom_out"), icon: "zoomOut", run: () => this.zoomBy(1 / 1.2) },
-      { label: t("graph.fit"), icon: "fit", run: () => this.fit({ animate: true }) },
-    ];
+    this.forceRelayoutBtn = tool(t("settings.relayout"), icon("refresh", "sm"), () => this.reheat(), "graph-force-relayout");
+    this.zoomInBtn = tool(t("graph.zoom_in"), icon("zoomIn", "sm"), () => this.zoomBy(1.2), "graph-zoom-btn");
+    this.zoomOutBtn = tool(t("graph.zoom_out"), icon("zoomOut", "sm"), () => this.zoomBy(1 / 1.2), "graph-zoom-btn");
+    const fitBtn = tool(t("graph.fit"), icon("fit", "sm"), () => this.fit({ animate: true }));
+    const menuActions = () => (this.layout === "force"
+      ? [
+        { label: t("settings.relayout"), icon: "refresh", onClick: () => this.reheat() },
+        { label: t("graph.fit"), icon: "fit", onClick: () => this.fit({ animate: true }) },
+      ]
+      : [
+        { label: t("graph.zoom_in"), icon: "zoomIn", onClick: () => this.zoomBy(1.2) },
+        { label: t("graph.zoom_out"), icon: "zoomOut", onClick: () => this.zoomBy(1 / 1.2) },
+        { label: t("graph.fit"), icon: "fit", onClick: () => this.fit({ animate: true }) },
+      ]);
     this.tools = h("div", { class: "graph-tools graph-tools-sidebar" },
       h("select", {
         class: "graph-sel", title: t("graph.layout"), "aria-label": t("graph.layout"),
@@ -625,14 +645,14 @@ export class GraphView {
       }, layouts.map((id) => h("option", { value: id, selected: id === this.layout ? true : undefined }, t(labels[id])))),
       ...(spec.extra || []),
       h("span", { class: "sep" }),
-      ...actions.map((action) => tool(action.label, icon(action.icon, "sm"), action.run)),
+      this.forceRelayoutBtn, this.zoomInBtn, this.zoomOutBtn, fitBtn,
       tool(t("graph.help.title"), "?", () => this._toggleHelp(), "graph-help-btn"),
       h("button", {
         class: "graph-more-btn", type: "button", title: t("graph.more_tools"), "aria-label": t("graph.more_tools"),
         onclick: (event) => {
           const rect = event.currentTarget.getBoundingClientRect();
           openContextMenu({ x: rect.left, y: rect.bottom + 4, items: [
-            ...actions.map((action) => ({ label: action.label, icon: action.icon, onClick: action.run })),
+            ...menuActions(),
             { label: t("graph.help.title"), icon: "info", onClick: () => this._toggleHelp(true) },
           ] });
         },
@@ -1132,8 +1152,12 @@ export class GraphView {
   _syncNodeTools() {
     const select = this.tools?.querySelector("select.graph-sel");
     if (select) select.value = this.layout;
-    // 3D is offered with the force layout only.
-    if (this.view3dBtn) this.view3dBtn.hidden = this.layout !== "force";
+    const isForce = this.layout === "force";
+    // 3D and Re-layout (replacing Zoom +/-) are offered with the force layout only.
+    if (this.view3dBtn) this.view3dBtn.hidden = !isForce;
+    if (this.forceRelayoutBtn) this.forceRelayoutBtn.hidden = !isForce;
+    if (this.zoomInBtn) this.zoomInBtn.hidden = isForce;
+    if (this.zoomOutBtn) this.zoomOutBtn.hidden = isForce;
     const auto = this.tools?.querySelector(".graph-node-auto");
     if (auto) {
       auto.classList.toggle("hidden", this.layout !== "node" && this.layout !== "mind");
@@ -2535,7 +2559,13 @@ export class GraphView {
       else this._applyLayout(true);
       return;
     }
+    if (this._view3d) {
+      this._pos3d = null;
+      this._view3d.relayout?.();
+      return;
+    }
     randomStartPositions(this.nodes, this.width, this.height);
+    this._pendingForceFit = true;
     this.alpha = 1;
     this.fit();
     this._start();
@@ -2697,7 +2727,10 @@ export class GraphView {
     this.visibleRelations = this._initialRelations(layout);
     if (!this.opts.compact && this.opts.persistLayout !== false) localStorage.setItem("ark.graphLayout", layout);
     this._closeEditor();
-    if (this.opts.compact) return;
+    if (this.opts.compact) {
+      if (this.opts.sidebarToolbar) this._syncNodeTools();
+      return;
+    }
     this.setMode(savedGraphMode(), { persist: false });
     this._syncEdgeFilter();
     this._syncNodeTools();

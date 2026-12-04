@@ -596,7 +596,7 @@ func (m *Manager) spawn(h *Hooks, s *Session, preset *pyjson.Object, prompt, cwd
 	userPrompt := prompt
 	m.mu.Lock()
 	firstTurn := intOr(meta.Value("turn"), 1) <= 1
-	freshProvider := pyjson.Truthy(meta.Value("provider_switched")) && resumeID == ""
+	freshProvider := (pyjson.Truthy(meta.Value("provider_switched")) || pyjson.Truthy(meta.Delete("worker_switched"))) && resumeID == ""
 	start := s.start
 	s.start = nil
 	m.mu.Unlock()
@@ -928,9 +928,12 @@ func splitImageContext(raw any) (any, []any) {
 	}
 	var rest, images []any
 	for _, x := range list {
-		if o, ok := x.(*pyjson.Object); ok && pytext.Lower(strOr(o.Value("kind"))) == "image_data" {
-			images = append(images, x)
-			continue
+		if o, ok := x.(*pyjson.Object); ok {
+			k := pytext.Lower(strOr(o.Value("kind")))
+			if k == "image_data" || k == "file_data" {
+				images = append(images, x)
+				continue
+			}
 		}
 		rest = append(rest, x)
 	}
@@ -976,7 +979,8 @@ func isCredentialEnv(name string) bool {
 // inheritedWakeEnv are not passed on from the server's own environment:
 // they name the session to wake, and a stale value would wake another one.
 var inheritedWakeEnv = map[string]bool{"ARK_WAKE": true, "ARK_SESSION_ID": true, "ARK_CODEX_THREAD": true,
-	"CODEX_THREAD_ID": true, "ARK_OWNER_PID": true, "ARK_WATCH_DETACHED_OWNER": true}
+	"CODEX_THREAD_ID": true, "ARK_OWNER_PID": true, "ARK_WATCH_DETACHED_OWNER": true,
+	"ARK_WORKER_ID": true, "ARK_WORKER_NAME": true, "ARK_WORKER_OS": true, "ARK_WORKER_MIRROR_DIR": true}
 
 type envMap struct {
 	keys []string

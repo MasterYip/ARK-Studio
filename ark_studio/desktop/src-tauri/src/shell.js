@@ -134,13 +134,19 @@
         status: function () { return invoke("worker_status"); },
         start: function (opts) {
           opts = opts || {};
-          return invoke("worker_start", {
+          var payload = {
             dir: opts.dir ? String(opts.dir) : null,
             token: opts.token ? String(opts.token) : null,
             name: opts.name ? String(opts.name) : null,
             workerId: opts.workerId ? String(opts.workerId) : null,
             allowAccess: !!opts.allowAccess
-          });
+          };
+          if (Array.isArray(opts.dirs)) {
+            payload.dirs = opts.dirs.map(function (d) { return String(d || ""); });
+          }
+          if (opts.addDir) payload.addDir = String(opts.addDir);
+          if (opts.removeDir) payload.removeDir = String(opts.removeDir);
+          return invoke("worker_start", payload);
         },
         stop: function () { return invoke("worker_stop"); },
         pickDir: function (current) { return invoke("worker_pick_dir", { current: current ? String(current) : null }); }

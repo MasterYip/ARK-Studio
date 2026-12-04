@@ -1,18 +1,29 @@
 package com.masteryip.arkstudio;
 
+import android.content.Context;
 import android.content.Intent;
 import android.graphics.Color;
 import android.view.Gravity;
+import android.view.View;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import com.masteryip.arkstudio.model.UnreadBadges;
 import com.masteryip.arkstudio.model.WebRoutes;
 import com.masteryip.arkstudio.ui.Ui;
 
+import java.util.function.IntConsumer;
+
 /** Native equivalents of the Web phone's MOBILE_PRIMARY_TABS with crisp active pill indicator. */
 final class MobileWorkspaceBar extends LinearLayout {
+    private TextView homeBadge;
+    private TextView executeBadge;
+    private boolean simpleMode;
+    private final LinearLayout[] simpleTabs = new LinearLayout[4];
+    private FrameLayout simpleMeAvatarRing;
+
     enum Workspace {
         HOME(R.string.nav_home, R.drawable.ic_web_home),
         RESEARCH(R.string.shell_research, R.drawable.ic_web_bulb),
@@ -32,17 +43,32 @@ final class MobileWorkspaceBar extends LinearLayout {
         super(a);
         setOrientation(HORIZONTAL);
         setGravity(Gravity.CENTER_VERTICAL);
+        setClipChildren(false);
+        setClipToPadding(false);
         setBackgroundColor(Ui.cardColor(a));
         setPadding(Ui.dp(a, 2), Ui.dp(a, 4), Ui.dp(a, 2), Ui.dp(a, 4));
         for (Workspace item : Workspace.values()) {
             LinearLayout tab = Ui.column(a);
             tab.setGravity(Gravity.CENTER);
+            tab.setClipChildren(false);
+            tab.setClipToPadding(false);
             tab.setMinimumHeight(Ui.dp(a, 50));
             FrameLayout pill = new FrameLayout(a);
+            pill.setClipChildren(false);
+            pill.setClipToPadding(false);
             ImageView icon = new ImageView(a);
             icon.setImageResource(item.icon);
             FrameLayout.LayoutParams iconLp = new FrameLayout.LayoutParams(Ui.dp(a, 19), Ui.dp(a, 19), Gravity.CENTER);
             pill.addView(icon, iconLp);
+            if (item == Workspace.HOME || item == Workspace.EXECUTE) {
+                TextView badge = Ui.badgePill(a);
+                FrameLayout.LayoutParams badgeLp = new FrameLayout.LayoutParams(
+                        Ui.WRAP, Ui.dp(a, 15), Gravity.TOP | Gravity.END);
+                badgeLp.setMargins(0, -Ui.dp(a, 2), -Ui.dp(a, 2), 0);
+                pill.addView(badge, badgeLp);
+                if (item == Workspace.HOME) homeBadge = badge;
+                else executeBadge = badge;
+            }
             tab.addView(pill, Ui.lp(Ui.dp(a, 44), Ui.dp(a, 26)));
             TextView label = Ui.oneLine(Ui.mediumLabel(a, a.getString(item.label), 9.5f, Ui.muted(a)));
             label.setGravity(Gravity.CENTER);
@@ -59,7 +85,167 @@ final class MobileWorkspaceBar extends LinearLayout {
         select(current);
     }
 
+    /**
+     * Simple Mode 4+1 bottom navigation bar (T-0273):
+     * {@code 动态 (Feed) · 审阅 (Review) · [+] · 消息 (Sessions) · 我的 (Me)}.
+     * No Dashboard/Board tab on the bottom bar — boards live inside 「我的」.
+     */
+    static MobileWorkspaceBar simpleBar(BaseActivity a, int currentTab,
+                                        IntConsumer onSelect, Runnable onQuickAdd) {
+        return new MobileWorkspaceBar(a, currentTab, onSelect, onQuickAdd);
+    }
+
+    private MobileWorkspaceBar(BaseActivity a, int currentTab,
+                               IntConsumer onSelect, Runnable onQuickAdd) {
+        super(a);
+        this.simpleMode = true;
+        setOrientation(HORIZONTAL);
+        setGravity(Gravity.CENTER_VERTICAL);
+        setClipChildren(false);
+        setClipToPadding(false);
+        setBackgroundColor(ZhihuReviewCardView.zhihuSurface(a));
+        setPadding(Ui.dp(a, 4), Ui.dp(a, 5), Ui.dp(a, 4), Ui.dp(a, 5));
+
+        addSimpleTab(a, ShellActivity.SIMPLE_TAB_FEED, R.string.simple_nav_feed,
+                R.drawable.ic_web_home, false, false, false, onSelect);
+        addSimpleTab(a, ShellActivity.SIMPLE_TAB_REVIEW, R.string.simple_nav_review,
+                R.drawable.ic_pulse_check, true, false, false, onSelect);
+        addCenterQuickAddButton(a, onQuickAdd);
+        addSimpleTab(a, ShellActivity.SIMPLE_TAB_SESSIONS, R.string.simple_nav_sessions,
+                R.drawable.ic_web_message, false, true, false, onSelect);
+        addSimpleTab(a, ShellActivity.SIMPLE_TAB_ME, R.string.simple_nav_me,
+                R.drawable.ic_web_user, false, false, true, onSelect);
+
+        selectSimpleTab(currentTab);
+    }
+
+    private void addSimpleTab(BaseActivity a, int tabIndex, int labelRes, int iconRes,
+                              boolean attachNeedsBadge, boolean attachSessionBadge,
+                              boolean useProfileAvatar, IntConsumer onSelect) {
+        LinearLayout tab = Ui.column(a);
+        tab.setGravity(Gravity.CENTER);
+        tab.setClipChildren(false);
+        tab.setClipToPadding(false);
+        tab.setMinimumHeight(Ui.dp(a, 52));
+
+        FrameLayout pill = new FrameLayout(a);
+        pill.setClipChildren(false);
+        pill.setClipToPadding(false);
+        if (useProfileAvatar) {
+            simpleMeAvatarRing = new FrameLayout(a);
+            simpleMeAvatarRing.setPadding(Ui.dp(a, 1.5f), Ui.dp(a, 1.5f), Ui.dp(a, 1.5f), Ui.dp(a, 1.5f));
+            String userLabel = a.session == null ? "Me" : MainActivity.displayUser(a.session);
+            TextView av = ZhihuReviewCardView.monogramAvatar(a, userLabel, 20);
+            simpleMeAvatarRing.addView(av, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH, Gravity.CENTER));
+            pill.addView(simpleMeAvatarRing, new FrameLayout.LayoutParams(Ui.dp(a, 24), Ui.dp(a, 24), Gravity.CENTER));
+        } else {
+            ImageView icon = new ImageView(a);
+            icon.setImageResource(iconRes);
+            pill.addView(icon, new FrameLayout.LayoutParams(Ui.dp(a, 21), Ui.dp(a, 21), Gravity.CENTER));
+        }
+        if (attachNeedsBadge || attachSessionBadge) {
+            TextView badge = Ui.badgePill(a);
+            FrameLayout.LayoutParams badgeLp = new FrameLayout.LayoutParams(
+                    Ui.WRAP, Ui.dp(a, 15), Gravity.TOP | Gravity.END);
+            badgeLp.setMargins(0, -Ui.dp(a, 2), -Ui.dp(a, 2), 0);
+            pill.addView(badge, badgeLp);
+            if (attachNeedsBadge) homeBadge = badge;
+            if (attachSessionBadge) executeBadge = badge;
+        }
+        tab.addView(pill, Ui.lp(Ui.dp(a, 46), Ui.dp(a, 26)));
+
+        TextView label = Ui.oneLine(Ui.mediumLabel(a, a.getString(labelRes), 10f, ZhihuReviewCardView.zhihuMuted(a)));
+        label.setGravity(Gravity.CENTER);
+        label.setPadding(0, Ui.dp(a, 2), 0, 0);
+        tab.addView(label, Ui.lp(Ui.MATCH, Ui.WRAP));
+        tab.setContentDescription(a.getString(labelRes));
+        tab.setBackground(Ui.rounded(Color.TRANSPARENT, 0, a, 10));
+        Ui.clickable(tab, v -> {
+            if (onSelect != null) onSelect.accept(tabIndex);
+        });
+        simpleTabs[tabIndex] = tab;
+        addView(tab, Ui.lp(0, Ui.WRAP, 1));
+    }
+
+    private void addCenterQuickAddButton(BaseActivity a, Runnable onQuickAdd) {
+        FrameLayout holder = new FrameLayout(a);
+        holder.setClipChildren(false);
+        holder.setClipToPadding(false);
+        holder.setMinimumHeight(Ui.dp(a, 52));
+
+        // Iconic Zhihu solid #0066FF 40dp circular "+" button
+        FrameLayout fab = new FrameLayout(a);
+        android.graphics.drawable.GradientDrawable circle = new android.graphics.drawable.GradientDrawable();
+        circle.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+        circle.setColor(ZhihuReviewCardView.zhihuBrandBlue());
+        fab.setBackground(circle);
+        fab.setElevation(Ui.dp(a, 3));
+        fab.setContentDescription(a.getString(R.string.simple_nav_add));
+        fab.setTooltipText(a.getString(R.string.simple_nav_add));
+
+        ImageView plus = new ImageView(a);
+        plus.setImageResource(R.drawable.ic_web_plus);
+        plus.setColorFilter(Color.WHITE);
+        fab.addView(plus, new FrameLayout.LayoutParams(Ui.dp(a, 20), Ui.dp(a, 20), Gravity.CENTER));
+        Ui.clickable(fab, v -> {
+            if (onQuickAdd != null) onQuickAdd.run();
+        });
+
+        holder.addView(fab, new FrameLayout.LayoutParams(Ui.dp(a, 40), Ui.dp(a, 40), Gravity.CENTER));
+        addView(holder, Ui.lp(0, Ui.WRAP, 1));
+    }
+
+    void selectSimpleTab(int tabIndex) {
+        if (!simpleMode) return;
+        for (int i = 0; i < simpleTabs.length; i++) {
+            LinearLayout tab = simpleTabs[i];
+            if (tab == null) continue;
+            boolean active = i == tabIndex;
+            int color = active ? ZhihuReviewCardView.zhihuBlue(getContext()) : ZhihuReviewCardView.zhihuMuted(getContext());
+            tab.setSelected(active);
+            FrameLayout pill = (FrameLayout) tab.getChildAt(0);
+            View primary = pill.getChildAt(0);
+            if (primary instanceof ImageView) {
+                pill.setBackground(active ? Ui.rounded(ZhihuReviewCardView.zhihuBlueSoft(getContext()), 0, getContext(), 999) : null);
+                ((ImageView) primary).setColorFilter(color);
+            } else if (simpleMeAvatarRing != null) {
+                android.graphics.drawable.GradientDrawable ring = new android.graphics.drawable.GradientDrawable();
+                ring.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+                ring.setColor(Color.TRANSPARENT);
+                if (active) ring.setStroke(Ui.dp(getContext(), 1.8f), color);
+                simpleMeAvatarRing.setBackground(ring);
+            }
+            TextView label = (TextView) tab.getChildAt(1);
+            label.setTextColor(color);
+            label.setTypeface(active ? Ui.bold(getContext()) : Ui.medium(getContext()));
+        }
+    }
+
+    /** Updates bottom-bar unread pills on HOME (amber/grey) and EXECUTE (red/amber). */
+    void updateBadges(UnreadBadges.NeedsBadge needs, UnreadBadges.SessionBadge sessions) {
+        Context c = getContext();
+        if (homeBadge != null) {
+            if (needs == null || needs.state == UnreadBadges.NeedsBadge.State.NONE) {
+                Ui.styleBadgePill(homeBadge, "", 0, Color.WHITE);
+            } else if (needs.state == UnreadBadges.NeedsBadge.State.NEW) {
+                Ui.styleBadgePill(homeBadge, needs.label, Ui.warn(c), Color.WHITE);
+            } else {
+                Ui.styleBadgePill(homeBadge, needs.label, Ui.muted(c), Color.WHITE);
+            }
+        }
+        if (executeBadge != null) {
+            if (sessions == null || sessions.state == UnreadBadges.SessionBadge.State.NONE) {
+                Ui.styleBadgePill(executeBadge, "", 0, Color.WHITE);
+            } else if (sessions.state == UnreadBadges.SessionBadge.State.ERROR) {
+                Ui.styleBadgePill(executeBadge, sessions.label, Ui.danger(c), Color.WHITE);
+            } else {
+                Ui.styleBadgePill(executeBadge, sessions.label, Ui.warn(c), Color.WHITE);
+            }
+        }
+    }
+
     void select(Workspace current) {
+        if (simpleMode) return;
         for (Workspace item : Workspace.values()) {
             LinearLayout tab = (LinearLayout) getChildAt(item.ordinal());
             boolean active = item == current;

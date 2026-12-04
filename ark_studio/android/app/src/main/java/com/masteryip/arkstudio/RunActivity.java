@@ -20,6 +20,7 @@ import android.widget.TextView;
 
 import com.masteryip.arkstudio.api.ArkClient;
 import com.masteryip.arkstudio.model.Transcript;
+import com.masteryip.arkstudio.ui.ActionSheet;
 import com.masteryip.arkstudio.ui.Async;
 import com.masteryip.arkstudio.ui.Fmt;
 import com.masteryip.arkstudio.ui.Labels;
@@ -192,6 +193,11 @@ public class RunActivity extends BaseActivity {
         ImageView more=icon(MORE,getString(R.string.nav_more),20,()->{});
         Ui.clickable(more,this::showMenu);
         header.addView(more,Ui.lp(dp(40),dp(44)));
+        Runnable headerLongPress = () -> {
+            if (run != null) SessionMenu.show(this, run, null, false, this::reload, this::finish);
+        };
+        ActionSheet.bindLongPress(header, headerLongPress);
+        ActionSheet.bindLongPress(sessionTitle, headerLongPress);
         int index=root.indexOfChild(stage);
         root.addView(header,index,Ui.lp(Ui.MATCH,dp(46)));
         root.addView(Ui.divider(this),index+1);
@@ -288,6 +294,7 @@ public class RunActivity extends BaseActivity {
         super.onResume();
         if (raw != null) raw.resume();
         if (!ready()) return;
+        BadgeStore.get().markSessionSeenIfClears(session, api, id);
         polling = true;
         poll();
     }

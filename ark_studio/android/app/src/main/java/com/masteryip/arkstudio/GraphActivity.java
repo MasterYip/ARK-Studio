@@ -22,6 +22,7 @@ import android.widget.TextView;
 import com.masteryip.arkstudio.api.ApiException;
 import com.masteryip.arkstudio.api.ArkClient;
 import com.masteryip.arkstudio.model.WebRoutes;
+import com.masteryip.arkstudio.ui.ActionSheet;
 import com.masteryip.arkstudio.ui.Async;
 import com.masteryip.arkstudio.ui.Labels;
 import com.masteryip.arkstudio.ui.Ui;
@@ -961,32 +962,20 @@ public class GraphActivity extends BaseActivity implements GraphCanvas.Listener 
 
     @Override
     public void menu(GraphModel.Node n) {
-        boolean readonly = session.isReadOnly();
-        int[] choices =
-                readonly
-                        ? new int[] {R.string.graph_open, R.string.graph_neighbors}
-                        : new int[] {
-                            R.string.graph_open,
-                            R.string.graph_neighbors,
-                            R.string.graph_link,
-                            R.string.graph_rename
-                        };
-        String[] names = new String[choices.length];
-        for (int i = 0; i < choices.length; i++) names[i] = getString(choices[i]);
-        new ArkDialogs.Platform(this)
-                .setTitle(n.uid + " · " + n.title)
-                .setItems(
-                        names,
-                        (d, i) -> {
-                            if (i == 0) open(n);
-                            if (i == 1) neighbors(n);
-                            if (i == 2) {
-                                linkSource = n.uid;
-                                find(true);
-                            }
-                            if (i == 3) rename(n);
-                        })
-                .show();
+        if (n == null) return;
+        List<ActionSheet.Item> extraTop = new ArrayList<>();
+        extraTop.add(ActionSheet.Item.of("neighbors", getString(R.string.graph_neighbors),
+                R.drawable.ic_web_branch, 0, () -> neighbors(n)));
+        if (!session.isReadOnly()) {
+            extraTop.add(ActionSheet.Item.of("link", getString(R.string.graph_link),
+                    R.drawable.ic_web_plus, 0, () -> {
+                        linkSource = n.uid;
+                        find(true);
+                    }));
+            extraTop.add(ActionSheet.Item.of("rename", getString(R.string.graph_rename),
+                    R.drawable.ic_web_edit, 0, () -> rename(n)));
+        }
+        NodeMenu.show(this, frame, n.record, true, extraTop);
     }
 
     private void neighbors(GraphModel.Node n) {

@@ -74,6 +74,11 @@ final class MorePage extends ShellActivity.Page {
                 v -> a.startActivity(new Intent(a, com.masteryip.arkstudio.update.UpdateActivity.class)));
 
         content.addView(Ui.heading(a, a.getString(R.string.app_mode_heading)));
+        addRow(a.getString(R.string.ui_mode_label),
+                UiModeStore.isSimpleMode(a, a.session)
+                        ? a.getString(R.string.ui_mode_simple)
+                        : a.getString(R.string.ui_mode_full),
+                v -> chooseUiMode(a));
         addRow(a.getString(R.string.app_mode_label),
                 Accounts.MODE_NATIVE.equals(Accounts.appMode(a))
                         ? a.getString(R.string.app_mode_native)
@@ -108,6 +113,19 @@ final class MorePage extends ShellActivity.Page {
         Ui.clickable(row, open);
         content.addView(row);
         content.addView(Ui.divider(a));
+    }
+
+    static void chooseUiMode(BaseActivity a) {
+        String[] labels = {a.getString(R.string.ui_mode_simple), a.getString(R.string.ui_mode_full)};
+        int checked = UiModeStore.isSimpleMode(a, a.session) ? 0 : 1;
+        new ArkDialogs.Platform(a)
+                .setTitle(R.string.ui_mode_label)
+                .setSingleChoiceItems(labels, checked, (dialog, which) -> {
+                    dialog.dismiss();
+                    UiModeStore.applyModeChange(a, which == 0);
+                })
+                .setNegativeButton(R.string.cancel, null)
+                .show();
     }
 
     static void chooseAppMode(BaseActivity a, Runnable refresh) {

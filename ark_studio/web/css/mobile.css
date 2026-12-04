@@ -2595,23 +2595,22 @@ html[data-theme="dark"] .btn.primary {
   .home-page > .ov-checklist { order: 4; }
   .home-page > .start-panel { order: 5; margin: 0; }
   .home-page .ov-grid > .needs-panel { order: 1; }
-  .home-page .ov-pulse { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .home-page .ov-grid > .ov-due { order: 3; }
   .home-page .ov-grid > .ov-runs { order: 4; }
   .home-page .ov-side { order: 5; display: flex; flex-direction: column; gap: 12px; }
   .home-page .ov-grid > .ov-research { order: 6; }
   .home-page .ov-grid > .ov-activity { order: 7; }
 
-  /* Compact hero: kicker, name, two-line description, one primary button. */
-  .home-page .ov-top > .hero { padding: 14px; }
-  .home-page .hero-kicker { margin-bottom: 6px; font-size: var(--fs-xs); }
+  /* Compact hero: kicker, name, two-line description, single-row primary action bar. */
+  .home-page .ov-top > .hero { padding: 12px; }
+  .home-page .hero-kicker { margin-bottom: 4px; font-size: var(--fs-xs); }
   .home-page .hero h1 { font-size: calc(var(--fs-page) * 1.1); margin-bottom: 4px; }
   .home-page .hero-desc { font-size: var(--fs-body); margin-bottom: 0; }
   .home-page .hero-meta,
   .home-page .hero-secondary,
   .home-page .hero-more { display: none; }
-  .home-page .hero-actions { padding-top: 10px; }
-  .home-page .hero-actions .primary-btn { width: 100%; min-height: 44px; justify-content: center; font-size: var(--fs-body); }
+  .home-page .hero-actions { padding-top: 8px; flex-wrap: nowrap; gap: 6px; }
+  .home-page .hero-actions .primary-btn { width: 100%; min-height: 40px; justify-content: center; font-size: var(--fs-ui); }
 
   /* Panel chrome: readable headings, 44 px targets for the header links. */
   .home-page .panel { padding: 12px; border-radius: 12px; }
@@ -2626,13 +2625,134 @@ html[data-theme="dark"] .btn.primary {
   .home-page .start-card-head b { font-size: var(--fs-body); }
   .home-page .start-actions .btn { min-height: 44px; font-size: var(--fs-ui); }
 
-  /* Pulse: 3 tiles per row, the 14-day chart full width. */
-  .home-page .ov-kpi { min-height: 64px; padding: 8px 10px; }
-  .home-page .ov-kpi-v { font-size: calc(var(--fs-page) * 1.2); }
-  .home-page .ov-kpi-k, .home-page .ov-kpi-d { font-size: var(--fs-sm); }
+  /* 14-day rhythm trend chart inside Home summary. */
   .home-page .ov-trend { grid-column: 1 / -1; }
+  .home-page .ov-trend .ov-kpi-k { font-size: var(--fs-sm); }
   .home-page .ov-legend { flex-wrap: wrap; white-space: normal; font-size: var(--fs-sm); }
   .home-page .ov-trend-head { flex-direction: column; gap: 2px; }
+
+  /* Live Runtime Command widgets & Mobile Monitor Deck (T-0257). */
+  .ov-cmd { gap: 8px; }
+  .ov-cmd.is-summary .hw-action-strip,
+  .ov-cmd.is-summary .hw-health-grid,
+  .hw-action-strip,
+  .hw-health-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-auto-rows: auto;
+    gap: 6px;
+  }
+  .ov-cmd.is-summary .hw-action-pill,
+  .ov-cmd.is-summary .hw-mini-tile,
+  .hw-action-pill,
+  .hw-mini-tile {
+    height: auto;
+    min-height: 40px;
+    padding: 6px 9px;
+    font-size: var(--fs-sm);
+  }
+  .hw-pill-sep,
+  .hw-pill-tot { font-size: var(--fs-xs); }
+  .hw-mini-k { font-size: var(--fs-xs); }
+  .hw-mini-v { font-size: var(--fs-heading); }
+  .hw-variants {
+    padding: 2px;
+    gap: 2px;
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .hw-variants::-webkit-scrollbar { display: none; }
+  .hw-var-btn {
+    min-height: 32px;
+    padding: 4px 8px;
+    font-size: var(--fs-xs);
+  }
+  .ov-cmd.is-monitors .hw-card,
+  .ov-cmd.is-compact .hw-runtime-grid .hw-card,
+  .hw-mobile-deck .hw-card {
+    height: auto;
+    max-height: none;
+    overflow: visible;
+    padding: 10px;
+  }
+  .ov-cmd.is-monitors .hw-body,
+  .ov-cmd.is-compact .hw-runtime-grid .hw-body,
+  .hw-mobile-deck .hw-body {
+    overflow: visible;
+    padding-right: 0;
+  }
+  .hw-row {
+    min-height: 44px;
+    padding: 7px 9px;
+    gap: 8px;
+  }
+  .hw-row-title { font-size: var(--fs-sm); }
+  .hw-row-meta,
+  .hw-row-time { font-size: var(--fs-xs); }
+  .hw-lane {
+    grid-template-columns: minmax(0, 96px) 1fr auto;
+    min-height: 36px;
+    padding: 5px 8px;
+    gap: 6px;
+  }
+  .hw-lane-name,
+  .hw-lane-val { font-size: var(--fs-xs); }
+  .hw-legend-chip {
+    min-height: 32px;
+    padding: 4px 8px;
+    font-size: var(--fs-xs);
+    max-width: 100%;
+  }
+  .hw-rhythm { padding: 8px 10px; }
+  .hw-rhythm-bar { font-size: var(--fs-xs); gap: 6px; }
+  .hw-rhythm-toggle { min-height: 32px; padding: 4px 6px; font-size: var(--fs-xs); }
+  .hw-deck-tabs { padding: 3px; gap: 3px; }
+  .hw-deck-tab { min-height: 38px; padding: 5px 6px; font-size: var(--fs-sm); }
+  .hw-deck-toggle { min-width: 40px; min-height: 40px; }
+  .hw-deck-summary { min-height: 40px; padding: 7px 10px; font-size: var(--fs-sm); }
+
+  /* Home Center chips & segmented mode toggle: touch-friendly targets. */
+  .hc-panel .hc-chip,
+  .hc-chip {
+    height: auto;
+    min-height: 36px;
+    padding: 4px 10px;
+    font-size: var(--fs-sm);
+  }
+  .hc-chip b { font-size: var(--fs-xs); }
+  .hc-tools .hc-mode .seg-btn {
+    height: auto;
+    min-height: 34px;
+    padding: 4px 10px;
+    font-size: var(--fs-xs);
+  }
+
+  /* Global MyBoard project cards: clean 2-line header wrap on mobile. */
+  .mb-project-card {
+    padding: 10px 12px;
+    border-radius: 12px;
+  }
+  .mb-project-card .mb-project-head {
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 8px;
+    padding-bottom: 8px;
+    margin-bottom: 8px;
+  }
+  .mb-project-card .mb-project-fold {
+    min-width: 32px;
+    min-height: 32px;
+  }
+  .mb-project-card .mb-project-name {
+    flex: 1 1 140px;
+    min-width: 0;
+    font-size: var(--fs-body);
+  }
+  .mb-project-card .mb-project-open {
+    margin-left: auto;
+    min-height: 34px;
+  }
+  .mb-project-pulse { margin-bottom: 8px; }
 
   /* Tappable rows. */
   .home-page .ov-row, .home-page .ov-stage, .home-page .ov-team-row:not(.head), .home-page .ov-feed-row { min-height: 44px; font-size: var(--fs-body); }
@@ -2645,6 +2765,14 @@ html[data-theme="dark"] .btn.primary {
   .home-page .ov-rstat span { font-size: var(--fs-sm); }
   .home-page .ov-gpu, .home-page .ov-hint { min-height: 44px; font-size: var(--fs-ui); }
   .home-page .needs-summary { font-size: var(--fs-sm); flex-basis: 100%; order: 3; }
+}
+
+@media (max-width: 480px) {
+  .hw-dev-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-width: 420px) {
+  .hw-gpu-chip-grid { grid-template-columns: minmax(0, 1fr); }
 }
 
 /* Review requests on phones (needs-ui.js; the same cards as on a desktop):

@@ -100,6 +100,8 @@ import { installDesktopShell } from "./desktop-shell.js";
 import { installTextZoom } from "./text-zoom.js";
 import { withDesktopGroups, applyDesktopQuery, confirmLinkDesktop } from "./desktop-hub.js";
 import { advancedEnabled, ADVANCED_CHANGED } from "./advanced.js";
+import { UI_MODE_CHANGED, applyUiModeAttr, getUiMode, setUiMode, visibleWorkspaces, workspaceLabelKey } from "./ui-mode.js";
+import { initUsageTelemetry } from "./usage-telemetry.js";
 import { liveProjectPicker, initProjectPrefs, withKnownActivity, PROJECTS_LISTED } from "./project-picker.js";
 import { contextMenuOpen, openContextMenu } from "./context-menu.js";
 import { reviewHash, reviewView } from "./needs-model.js";
@@ -112,6 +114,15 @@ import { settingsNeedsRepaint, settingsViewKey } from "./settings-sync-model.js"
 import { rememberMode } from "./read-edit-mode.js";
 import { installStandby, refreshStandby, standbyChip } from "./standby.js";
 import { inboxButton, openInbox } from "./inbox.js";
+import { getCurveWindow } from "./home-widgets.js";
+
+function overviewQuery(projectId = S.project?.id) {
+  return { ...homeFilterQuery(projectId), pulse_window: getCurveWindow() };
+}
+
+function switchRoutesFor(projectId) {
+  return [`/api/project/overview${qs(overviewQuery(projectId))}`, "/api/skills/setup/state", "/api/workspace/info"];
+}
 
 // Drafts (reply / comment / review boxes) are kept per signed-in account
 // (several can be signed in on one browser) and open project.
@@ -223,8 +234,9 @@ function navigateWorkspace(workspace, detail = null) {
   } else if (workspace === "map") tab = "map";
   else if (workspace === "execute") {
     tab = "tasks";
-    // Plain Execute opens Runs first when Home is the message center (home-flags.js).
-    taskView = EXECUTE_VIEW_ALIASES[detail] || (homeIsBoard() ? "sessions" : "board");
+    // Simple Mode's 3rd tab is "Sessions"; in Full Mode, Execute opens Runs first when Home is the message center.
+    taskView = EXECUTE_VIEW_ALIASES[detail]
+      || (getUiMode(S.session?.user) === "simple" ? "sessions" : (homeIsBoard() ? "sessions" : "board"));
   } else if (workspace === "output") {
     tab = detail === "distribution" ? "distribution" : "production";
   } else if (workspace === "assistant") tab = "chat";
@@ -308,6 +320,7 @@ const ctx = {
     await openInspector(ctx, S.detail.id, S.drawerAnchor, { forceFloating: S.drawerFloating });
   },
   closeUnit: () => closeInspector(ctx),
+  openSessionSidebar: () => openSessionSidebar(),
   navigateWorkspace: (workspace, detail = null) => navigateWorkspace(workspace, detail),
   openInEditor: (source, options = {}) => openInEditor(ctx, source, options),
   openUnitInEditor: (unit, options = {}) => openUnitInEditor(ctx, unit, options),
@@ -582,6 +595,7 @@ const ctx = {
   applyBootstrap: (data, reset = false, options = {}) => applyBootstrap(data, reset, options),
   switchProject: (project, options) => switchProject(project, options),
   prefetchProject: null, // assigned after prefetchScheduler is created
+  refreshMyBoard: null, // assigned by globalBoard while #/myboard is mounted
   applyProject: (data, opts) => applyProject(data, opts),
   applySettings: (data) => applySettings(data),
   applyPalette: (palette) => applyProjectPalette(palette),
@@ -768,6 +782,10 @@ async function refreshFromRemote({ manual = false } = {}) {
       const rail = document.querySelector(".rail");
       if (rail) renderFilterRail(rail, ctx);
       syncTopbar();
+    } else if (S.tab === "myboard") {
+      // Keep #/myboard mounted in place so active video playback and open dialogs survive remote sync.
+      syncTopbar();
+      await ctx.refreshMyBoard?.(true);
     } else if (S.tab === "settings" && ctx.settingsPage?.mounted()
         && !settingsNeedsRepaint({ key: settingsViewKey(S), shownKey: ctx.settingsPage.shownKey,
           dirty: ctx.settingsPage.dirty(), manual })) {
@@ -1021,7 +1039,7 @@ function prefetchWorkspaces() {
     // blocks the page for a moment) waits until the Map is opened.
     const smallGraph = Number(S.stats?.total || 0) <= PREFETCH_SNAPSHOT_MAX_NODES;
     const paths = [
-      `/api/project/overview${qs(homeFilterQuery(S.project?.id))}`, "/api/topics",
+      `/api/project/overview${qs(overviewQuery(S.project?.id))}`, "/api/topics",
       ...(smallGraph ? ["/api/graph/snapshot?bodies=0"] : []),
       units("ideas", "updated", { origins: "infohub", slim: 1 }),
       units("tasks", "importance", { slim: 1 }),
@@ -1042,6 +1060,9 @@ document.addEventListener("pointerover", (event) => {
   const el = event.target.closest?.("[data-unit-ref], [data-unit-id]");
   clearTimeout(hoverTimer);
   if (!el) return;
+  const host = el.closest?.("[data-project], [data-hc-project]");
+  const cardProject = host?.dataset?.project || host?.dataset?.hcProject || "";
+  if (cardProject && cardProject !== S.project?.id) return;
   const ref = el.dataset.unitRef || el.dataset.unitId;
   hoverTimer = setTimeout(() => {
     if (!clientCache.cachedUnitIds().has(String(ref))) prefetchUnits([ref]).catch(() => {});
@@ -1259,7 +1280,9 @@ async function init() {
       guessTabProject();
       adoptBootRequests();
       startEarlyGet("/api/bootstrap");
-      if (tabProjectId() && parseHash().tab === "overview") startEarlyGet("/api/project/overview");
+      if (tabProjectId() && parseHash().tab === "overview") {
+        startEarlyGet(`/api/project/overview${qs(overviewQuery(tabProjectId()))}`);
+      }
     }
     let unreachable = false;
     const session = await api.mobileSession().catch((error) => { unreachable = Boolean(error.network); return null; });
@@ -1457,6 +1480,7 @@ async function bootWorkbench() {
   if (bootPlan?.view) S.view = bootPlan.view;
   window.ARKBoot?.progress(3);
   setupWorkbench();
+  initUsageTelemetry({ getUiMode: () => getUiMode(S.session?.user || "local") });
   initLayoutPresets(data.profile);
   initProjectPrefs(data.profile, { toast });
   // The picker ranks projects by the person's own activity, which only GET
@@ -1504,6 +1528,13 @@ async function bootWorkbench() {
   window.addEventListener("ark:theme-applied", () => { renderTopbar(); graphs.forEach((g) => g._draw?.()); });
   // Advanced features shown/hidden: sub-tabs and page panels change.
   window.addEventListener(ADVANCED_CHANGED, () => { renderTopbar(); if (S.tab !== "settings") renderRoute({ keepScroll: true }); });
+  window.addEventListener(UI_MODE_CHANGED, () => {
+    applyUiModeAttr(getUiMode(S.session?.user));
+    renderTopbar();
+    renderMobileNav();
+    renderWorkbench();
+    renderRoute({ keepScroll: true });
+  });
   window.addEventListener("keydown", onKeyDown);
   // Ctrl+wheel over the editor and Markdown text: its text size (text-zoom.js).
   installTextZoom();
@@ -1601,11 +1632,11 @@ const prefetchScheduler = createPrefetchScheduler({
   isSlow: () => slowConnection(),
   fetchFn: async (projectId) => {
     if (!projectId || S.session?.local || projectId === S.project?.id) return;
-    prefetchProject(projectId, SWITCH_ROUTES);
+    prefetchProject(projectId, switchRoutesFor(projectId));
     const pApi = projectApi(projectId);
     const [boot, ov] = await Promise.all([
       pApi.bootstrap().catch(() => null),
-      pApi.overview().catch(() => null),
+      pApi.overview({}, overviewQuery(projectId)).catch(() => null),
     ]);
     if (boot?.summary?.id === projectId) {
       const merged = mergeBootstrapWithGlobal(boot, cachedGlobalBootstrap);
@@ -1615,7 +1646,7 @@ const prefetchScheduler = createPrefetchScheduler({
 });
 ctx.prefetchProject = prefetchScheduler;
 
-function applyBootstrap(raw, reset = false, { targetHash = "", afterReset = null } = {}) {
+function applyBootstrap(raw, reset = false, { targetHash = "", keepPage = false, afterReset = null } = {}) {
   const data = mergeBootstrapWithGlobal(raw, cachedGlobalBootstrap) || {};
   const globalSnap = extractGlobalBootstrap(data);
   if (globalSnap) cachedGlobalBootstrap = globalSnap;
@@ -1674,6 +1705,11 @@ function applyBootstrap(raw, reset = false, { targetHash = "", afterReset = null
     S.taskSessions = [];
     S.sessionsLoaded = false;
     S.selectedSessionId = null;
+    if (keepPage) {
+      syncTopbar();
+      if (typeof afterReset === "function") afterReset();
+      return;
+    }
     if (typeof afterReset === "function") afterReset();
     if (targetHash) {
       if (location.hash !== targetHash) history.pushState(null, "", targetHash);
@@ -1708,7 +1744,7 @@ function applyBootstrap(raw, reset = false, { targetHash = "", afterReset = null
 const SWITCH_ROUTES = ["/api/project/overview", "/api/skills/setup/state", "/api/workspace/info"];
 let switchSeq = 0;
 
-async function switchProject(project, { beforeOpen = null, afterOpen = null, targetHash = "" } = {}) {
+async function switchProject(project, { beforeOpen = null, afterOpen = null, targetHash = "", keepPage = false, silent = false } = {}) {
   const seq = ++switchSeq;
   // Back to the shown project while another switch is on its way counts as
   // a switch too: that one already stopped the page.
@@ -1716,7 +1752,7 @@ async function switchProject(project, { beforeOpen = null, afterOpen = null, tar
   const prevSnapshot = !same ? snapshotCurrentProject() : null;
   // The page being left, for when the person comes back (before the menu
   // closes the inspector).
-  if (!same && !document.body.classList.contains("project-switching")) saveProjectState();
+  if (!same && !keepPage && !document.body.classList.contains("project-switching")) saveProjectState();
   beforeOpen?.(project);
   const warm = !same ? projectLRU.get(project.id) : null;
   const openBody = { id: project.id, ...(cachedGlobalBootstrap?.global_etag ? { global_etag: cachedGlobalBootstrap.global_etag } : {}) };
@@ -1725,23 +1761,23 @@ async function switchProject(project, { beforeOpen = null, afterOpen = null, tar
     // SWR 0ms optimistic path: render immediately without locking the UI!
     showPickerBusy(project);
     ++loadSeq;
-    destroyVisuals();
-    if (!S.session?.local) prefetchProject(project.id, SWITCH_ROUTES);
-    applyBootstrap(warm, true, { targetHash, afterReset: () => afterOpen?.(project) });
+    if (!keepPage) destroyVisuals();
+    if (!S.session?.local) prefetchProject(project.id, switchRoutesFor(project.id));
+    applyBootstrap(warm, true, { targetHash, keepPage, afterReset: () => afterOpen?.(project) });
     try {
       const data = await api.openProject(openBody);
       if (seq !== switchSeq || S.project?.id !== project.id) return;
       clearPickerBusy();
       const changed = (data.updated_at && data.updated_at !== S.updatedAt)
         || (Array.isArray(data.needs_you) && data.needs_you.length !== (S.needsYou || []).length);
-      applyBootstrap(data, false);
-      if (changed) renderRoute({ keepScroll: true });
+      applyBootstrap(data, false, { keepPage });
+      if (changed && !keepPage) renderRoute({ keepScroll: true });
     } catch (err) {
       if (seq !== switchSeq) return;
       dropProjectPrefetch(project.id);
       clearPickerBusy();
       if (prevSnapshot && S.project?.id === project.id) {
-        applyBootstrap(prevSnapshot, true);
+        applyBootstrap(prevSnapshot, true, { keepPage });
       }
       toast(err.message, "err");
     }
@@ -1749,28 +1785,31 @@ async function switchProject(project, { beforeOpen = null, afterOpen = null, tar
   }
 
   if (!same) {
-    showSwitching(project);
+    if (keepPage) showPickerBusy(project);
+    else showSwitching(project);
     // Nothing of the old project keeps running while the new one loads.
     ++loadSeq;
-    destroyVisuals();
+    if (!keepPage) destroyVisuals();
     // A first visit lands on Home: read its data in parallel with the open.
     // (A local server has one current project for every tab: nothing to gain.)
-    if (!S.session?.local && !projectStates.get(project.id)?.route) prefetchProject(project.id, SWITCH_ROUTES);
+    if (!S.session?.local && !projectStates.get(project.id)?.route) prefetchProject(project.id, switchRoutesFor(project.id));
   }
   try {
     const data = await api.openProject(openBody);
     if (seq !== switchSeq) return;
-    endSwitching();
-    applyBootstrap(data, !same, { targetHash, afterReset: () => afterOpen?.(project) });
-    toast(t("project.toast.opened", { name: project.name }), "ok");
+    if (keepPage) clearPickerBusy();
+    else endSwitching();
+    applyBootstrap(data, !same, { targetHash, keepPage, afterReset: () => afterOpen?.(project) });
+    if (!silent) toast(t("project.toast.opened", { name: project.name }), "ok");
   } catch (err) {
     if (seq !== switchSeq) return;
     dropProjectPrefetch(project.id);
-    endSwitching();
+    if (keepPage) clearPickerBusy();
+    else endSwitching();
     if (!same) {
       // Back to the project this tab still shows.
       syncTopbar();
-      renderRoute({ keepScroll: true });
+      if (!keepPage) renderRoute({ keepScroll: true });
     }
     toast(err.message, "err");
   }
@@ -2477,7 +2516,7 @@ async function loadRouteData({ fresh = false } = {}) {
     // must never replace a topic's curated subgraph when filters change.
     return { units: [], total: 0, graphIndex: null, facets: {} };
   }
-  if (S.tab === "chat" || S.tab === "editor") {
+  if (S.tab === "chat" || S.tab === "editor" || S.tab === "myboard") {
     return { units: [], total: 0 };
   }
   if (S.tab === "review") {
@@ -2501,7 +2540,7 @@ async function loadRouteData({ fresh = false } = {}) {
     // older server without it still gets Needs you and the header.
     const [project, overview] = await Promise.all([
       projectData(opts),
-      api.overview(opts, homeFilterQuery(S.project?.id)).catch(() => null),
+      api.overview(opts, overviewQuery(S.project?.id)).catch(() => null),
     ]);
     return {
       stats: project.stats,
@@ -2929,7 +2968,15 @@ function renderMobileNav() {
   if (!mobileTabbar) return;
   clear(mobileTabbar);
   mobileTabbar.setAttribute("aria-label", t("app.mobile.tabbar_label"));
-  for (const item of MOBILE_PRIMARY_TABS) {
+  const uiMode = getUiMode(S.session?.user);
+  const mobileTabs = uiMode === "simple"
+    ? [
+      { id: "home", workspace: "home", labelKey: "nav.home", icon: "home" },
+      { id: "map", workspace: "map", labelKey: "nav.map", icon: "map" },
+      { id: "execute", workspace: "execute", labelKey: "nav.sessions", icon: "message" },
+    ]
+    : MOBILE_PRIMARY_TABS;
+  for (const item of mobileTabs) {
     mobileTabbar.appendChild(h("button", {
       class: "mobile-tab", type: "button", "data-tab": item.id,
       "aria-label": t(item.labelKey),
@@ -3365,21 +3412,24 @@ function renderTopbar() {
   renderMobileNavTitle(mobileTitle);
   topbar.appendChild(mobileTitle);
 
+  const uiMode = getUiMode(S.session?.user);
+  applyUiModeAttr(uiMode);
   const tabs = h("nav", { class: "tabs", "aria-label": t("app.nav_primary") });
   const mainTabs = h("div", { class: "tabs-main" });
   tabs.appendChild(mainTabs);
-  for (const [id, label, iconName] of WORKSPACES) {
+  for (const [id, label, iconName] of visibleWorkspaces(WORKSPACES, uiMode)) {
+    const labelKey = workspaceLabelKey(id, uiMode, label);
     mainTabs.appendChild(h("button", {
       class: `tab ${topTabWorkspace() === id ? "active" : ""}`.trim(),
       "data-workspace": id,
       onclick: () => navigateWorkspace(id),
       "aria-current": topTabWorkspace() === id ? "page" : undefined,
-      title: t(label),
+      title: t(labelKey),
     },
-      h("span", { class: "tab-label" }, t(label)),
+      h("span", { class: "tab-label" }, t(labelKey)),
       id === "home" ? needsBadge() : id === "execute" ? sessionBubble() : null));
   }
-  const subnav = topbarWorkspaceSubnav(workspaceForTab(S.tab));
+  const subnav = uiMode === "simple" ? null : topbarWorkspaceSubnav(workspaceForTab(S.tab));
   if (subnav) tabs.appendChild(subnav);
   topbar.appendChild(tabs);
   topbar.dataset.workspace = workspaceForTab(S.tab);
@@ -3645,6 +3695,7 @@ function setupWorkbench() {
     if (topicsHost && topicsView.el.parentElement !== topicsHost) topicsHost.appendChild(topicsView.el);
     topicsView.applyShown();
   };
+  const isFullWorkbench = () => getUiMode(S.session?.user) !== "simple";
   registerBuiltinView("topics", {
     mount: (container) => { topicsHost = container; ctx.reattachTopicsView(); },
     update: (state) => {
@@ -3671,13 +3722,13 @@ function setupWorkbench() {
     onOpenDiff: (path, base) => openInEditor(ctx, { kind: "diff", path, base }, { preview: true }),
     onCount: () => renderWorkbench(),
   });
-  registerBuiltinView("changes", panelPlugin(changes), { applies: (state) => state.tab === "editor", badge: () => changes.count() || "" });
+  registerBuiltinView("changes", panelPlugin(changes), { applies: (state) => isFullWorkbench() && state.tab === "editor", badge: () => changes.count() || "" });
   // Local graph sits with Details (right sidebar): both follow the selection.
   const localGraph = createLocalGraphPanel(ctx);
   registerBuiltinView("localgraph", panelPlugin(localGraph), {
-    // In the Editor only while a node tab is open (or a node is in Details).
-    applies: (state) => Boolean(state.drawerOpen)
-      || (state.tab === "editor" ? String(state.editorKey || "").startsWith("unit:") : !["tasks", "settings", "chat"].includes(state.tab)),
+    // Hidden in Simple mode; in Full mode shown beside Details / unit tabs.
+    applies: (state) => isFullWorkbench() && (Boolean(state.drawerOpen)
+      || (state.tab === "editor" ? String(state.editorKey || "").startsWith("unit:") : !["tasks", "settings", "chat"].includes(state.tab))),
   });
   window.addEventListener("ark:selection", () => renderWorkbench());
   searchPanel = createSearchPanel(ctx, { onReplaced: (paths) => workspaceFilesChanged(paths) });
@@ -3692,9 +3743,9 @@ function setupWorkbench() {
       if (searchHost && searchPanel.el.parentElement !== searchHost) searchHost.appendChild(searchPanel.el);
       searchPanel.shown?.();
     },
-  }, { applies: (state) => state.tab !== "editor" });
+  }, { applies: (state) => isFullWorkbench() && state.tab !== "editor" });
   const terminal = createTerminalPanel();
-  registerBuiltinView("terminal", panelPlugin(terminal), { applies: (state) => ["editor", "tasks"].includes(state.tab) });
+  registerBuiltinView("terminal", panelPlugin(terminal), { applies: (state) => isFullWorkbench() && ["editor", "tasks"].includes(state.tab) });
   // "Open in Terminal" (Explorer, editor tabs): a new shell in that folder.
   ctx.openTerminal = (folder) => {
     showView("terminal", true);
@@ -3749,10 +3800,8 @@ let sessionSidebar = null;
 // "Message agent" (agent-messages.js messageAgent): an ARK session or a
 // conversation with an agent, in the Sessions sidebar; on narrow windows,
 // and while the sidebar holds the Runs list, on Execute › Runs.
-window.addEventListener(OPEN_AGENT_CONVERSATION, (event) => {
-  const route = event.detail || {};
+function openAgentConversationRoute(route) {
   if (route.to === "session" && route.id) {
-    event.preventDefault();
     if (shellActive() && sessionSidebar && !sessionSidebar.listMode) {
       showView("sessions", true);
       sessionSidebar.openSession(route.id, { unit: route.unit || "" });
@@ -3764,7 +3813,6 @@ window.addEventListener(OPEN_AGENT_CONVERSATION, (event) => {
     return;
   }
   if (route.to === "conversation" && route.target) {
-    event.preventDefault();
     const unit = route.unit || "";
     if (shellActive() && sessionSidebar && !sessionSidebar.listMode) {
       showView("sessions", true);
@@ -3778,6 +3826,39 @@ window.addEventListener(OPEN_AGENT_CONVERSATION, (event) => {
     S.pendingConversationUnit = unit;
     navigateWorkspace("execute", "sessions");
   }
+}
+
+window.addEventListener(OPEN_AGENT_CONVERSATION, (event) => {
+  const route = event.detail || {};
+  const isSession = Boolean(route.to === "session" && route.id);
+  const isConv = Boolean(route.to === "conversation" && route.target);
+  if (!isSession && !isConv) return;
+  event.preventDefault();
+  if (route.projectId && route.projectId !== S.project?.id) {
+    const name = (S.projects || []).find((p) => p.id === route.projectId)?.name || route.projectId;
+    const useSidebar = Boolean(shellActive() && sessionSidebar && !sessionSidebar.listMode);
+    const targetHash = isSession || !useSidebar ? "#/execute/sessions" : "#/home";
+    switchProject({ id: route.projectId, name }, {
+      targetHash,
+      afterOpen: () => {
+        if (isSession) {
+          S.selectedSessionId = route.id;
+          S.sessionThreadMode = "thread";
+        } else {
+          S.selectedConversation = route.target;
+          S.pendingConversationUnit = route.unit || "";
+        }
+      },
+    }).then(() => {
+      if (S.project?.id === route.projectId && shellActive() && sessionSidebar && !sessionSidebar.listMode) {
+        showView("sessions", true);
+        if (isSession) sessionSidebar.openSession(route.id, { unit: route.unit || "" });
+        else sessionSidebar.openConversation(route.target, { unit: route.unit || "" });
+      }
+    });
+    return;
+  }
+  openAgentConversationRoute(route);
 });
 
 // Palette "Sessions sidebar": the docked chat on a wide window, the
@@ -4038,6 +4119,12 @@ function openPalette() {
     { id: "assistant", label: t("palette.cmd.assistant"), cat: t("palette.commands"), run: () => openAssistant(ctx) },
     { id: "sessions-view", label: t("palette.cmd.sessions_view"), cat: t("palette.commands"), run: () => openSessionSidebar() },
     { id: "theme", label: t("palette.cmd.theme"), cat: t("palette.commands"), run: () => { toggleTheme(); renderTopbar(); } },
+    { id: "ui-mode", label: t("palette.cmd.ui_mode"), cat: t("palette.commands"), run: () => {
+      const next = getUiMode(S.session?.user) === "simple" ? "full" : "simple";
+      setUiMode(next, S.session?.user);
+      toast(t(`ui_mode.toast.${next}`), "ok");
+    } },
+    { id: "welcome", label: t("palette.cmd.welcome"), cat: t("palette.commands"), run: () => openWelcome(ctx) },
     { id: "lang", label: t("palette.cmd.lang"), cat: t("palette.commands"), run: () => changeLanguage(getLang() === "zh" ? "en" : "zh") },
     { id: "export", label: t("palette.cmd.export"), cat: t("palette.commands"), run: () => openExport() },
     ...presetCommands(t("workbench.preset.menu")),

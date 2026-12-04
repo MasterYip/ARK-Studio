@@ -63,6 +63,27 @@ export const SETTINGS_TABS = [
 
 export const DEFAULT_SETTINGS_TAB = "common";
 
+// Tabs shown in Simple Mode: everyday personal, project, and about controls;
+// hides advanced graph physics, plugins, tokens, cron schedules, admin/server
+// plumbing, and browser internals unless the user switches to Full Mode.
+export const SIMPLE_SETTINGS_TAB_IDS = new Set([
+  "common",
+  "profile",
+  "display",
+  "notifications",
+  "projects",
+  "mobile",
+  "resources",
+  "agents",
+  "members",
+  "app",
+  "about",
+]);
+
+export function isTabVisibleInMode(tabId, simpleMode = false) {
+  return !simpleMode || SIMPLE_SETTINGS_TAB_IDS.has(String(tabId || ""));
+}
+
 // The section that owns the graph Save/Discard/Reset controls.
 export const GRAPH_SECTION = "graph";
 
@@ -197,9 +218,9 @@ export function settingsLink(search = "", hash = "") {
  * The scopes a session sees: Project needs an open project; Admin needs an
  * organization admin or owner (everyone in local mode).
  */
-export function visibleScopes({ hasProject = true, orgAdmin = false } = {}) {
+export function visibleScopes({ hasProject = true, orgAdmin = false, simpleMode = false } = {}) {
   return SETTINGS_SCOPES.filter((scope) => (scope === "project" ? hasProject
-    : scope === "admin" ? orgAdmin : true));
+    : scope === "admin" ? (orgAdmin && !simpleMode) : true));
 }
 
 /**

@@ -20,10 +20,10 @@ function formatBytes(bytes) {
   return `${Math.max(1, Math.round(n / 1024))} KB`;
 }
 
-export async function downloadBundle(uids, depth) {
+export async function downloadBundle(uids, depth, project = "") {
   const list = [...new Set((uids || []).filter(Boolean))];
   if (!list.length) return;
-  const options = { depth, project: S.project?.id || "" };
+  const options = { depth, project: project || S.project?.id || "" };
   let info;
   try {
     info = await checkBundleExport(list, options);
@@ -35,13 +35,13 @@ export async function downloadBundle(uids, depth) {
   toast(t("export_bundle.started", { n: info.nodes, files: info.files, size: formatBytes(info.bytes) }));
 }
 
-export function exportBundleMenuItem(units, download = downloadBundle) {
+export function exportBundleMenuItem(units, download = downloadBundle, { project = "" } = {}) {
   const uids = (units || []).map((unit) => String(unit?.uid || "")).filter(Boolean);
   if (!uids.length) return null;
   return {
     label: t("export_bundle.menu"), icon: "download", children: [
-      { label: t("export_bundle.with_refs"), icon: "link", onClick: () => download(uids, 1) },
-      { label: t("export_bundle.selected_only"), icon: "file", onClick: () => download(uids, 0) },
+      { label: t("export_bundle.with_refs"), icon: "link", onClick: () => download(uids, 1, project) },
+      { label: t("export_bundle.selected_only"), icon: "file", onClick: () => download(uids, 0, project) },
     ],
   };
 }

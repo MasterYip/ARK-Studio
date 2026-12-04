@@ -26,13 +26,20 @@ public class ShellActivity extends BaseActivity {
     public static final int TAB_RUNS = 2;
     public static final int TAB_GPU = 3;
     public static final int TAB_MORE = 4;
+
+    public static final int SIMPLE_TAB_FEED = 0;
+    public static final int SIMPLE_TAB_REVIEW = 1;
+    public static final int SIMPLE_TAB_SESSIONS = 2;
+    public static final int SIMPLE_TAB_ME = 3;
+
     private static final String EXTRA_TAB = "tab";
 
     private static final String EXTRA_SWITCH_PROJECT = "switch_project";
     private static final int[] EXECUTE_TABS = {R.string.nav_runs, R.string.nav_tasks,
             R.string.nav_gpu, R.string.shell_resources, R.string.web_editor};
 
-    private final Page[] pages = new Page[5];
+    private Page[] pages = new Page[5];
+    private boolean simpleMode;
     private boolean pendingProjectSwitcher, pendingProjectManager;
     private int current = -1;
     private boolean resumed;
@@ -96,6 +103,7 @@ public class ShellActivity extends BaseActivity {
         final <T> void fetch(Async.Work<T> work, Async.Done<T> done, Async.Failed failed) {
             if (fetching) return;
             fetching = true;
+            a.setTopRefreshSpinning(true);
             int version = requestVersion;
             Async.run(a, work, result -> {
                 if (version != requestVersion) return;
@@ -104,6 +112,7 @@ public class ShellActivity extends BaseActivity {
             }, error -> {
                 if (version != requestVersion) return;
                 fetching = false;
+                a.setTopRefreshSpinning(false);
                 failed.error(error);
             });
         }
@@ -113,6 +122,7 @@ public class ShellActivity extends BaseActivity {
             fetching = false;
             loaded = false;
             restoreScroll = 0;
+            a.setTopRefreshSpinning(false);
             refresher.setRefreshing(false);
             content.removeAllViews();
             scroll.scrollTo(0, 0);
@@ -165,6 +175,7 @@ public class ShellActivity extends BaseActivity {
         }
 
         void failed(ApiException error) {
+            a.setTopRefreshSpinning(false);
             refresher.setRefreshing(false);
             if (error.isSignedOut()) {
                 a.signedOut();
@@ -189,6 +200,7 @@ public class ShellActivity extends BaseActivity {
                 restoreScroll = 0;
             }
             loaded = true;
+            a.setTopRefreshSpinning(false);
             refresher.setRefreshing(false);
         }
     }
@@ -197,21 +209,37 @@ public class ShellActivity extends BaseActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         if (!ready()) return;
-        buildWorkspaceFrame(getString(R.string.nav_home), MobileWorkspaceBar.Workspace.HOME);
+        simpleMode = UiModeStore.isSimpleMode(this, session);
         pendingProjectManager = savedInstanceState == null && getIntent().getBooleanExtra("manage_projects", false);
         pendingProjectSwitcher = savedInstanceState == null && getIntent().getBooleanExtra(EXTRA_SWITCH_PROJECT, false);
-        stage.removeAllViews();
-        pages[TAB_HOME] = new HomePage(this);
-        pages[TAB_TASKS] = new TasksPage(this);
-        pages[TAB_RUNS] = new RunsPage(this);
-        pages[TAB_GPU] = new GpuPage(this);
-        pages[TAB_MORE] = new MorePage(this);
+        if (simpleMode) {
+            buildSimpleWorkspaceFrame(getString(R.string.simple_nav_feed), SIMPLE_TAB_FEED,
+                    this::select, this::showQuickCreateSheet);
+            stage.removeAllViews();
+            pages = new Page[]{
+                    new SimpleFeedPage(this),
+                    new SimpleReviewPage(this),
+                    new RunsPage(this),
+                    new SimpleMePage(this)
+            };
+        } else {
+            buildWorkspaceFrame(getString(R.string.nav_home), MobileWorkspaceBar.Workspace.HOME);
+            stage.removeAllViews();
+            pages = new Page[]{
+                    new HomePage(this),
+                    new TasksPage(this),
+                    new RunsPage(this),
+                    new GpuPage(this),
+                    new MorePage(this)
+            };
+        }
         for (Page page : pages) {
             page.view().setVisibility(View.GONE);
             stage.addView(page.view(), new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
         }
         updateSubtitle();
         boolean restore = savedInstanceState != null
+                && simpleMode == savedInstanceState.getBoolean("simple_mode", false)
                 && session.serverUrl.equals(savedInstanceState.getString("server"))
                 && session.projectId.equals(savedInstanceState.getString("project"))
                 && session.user.equals(savedInstanceState.getString("user"));
@@ -221,14 +249,16 @@ public class ShellActivity extends BaseActivity {
                 if (state != null) pages[i].restoreState(state);
             }
         }
-        select(restore ? savedInstanceState.getInt(EXTRA_TAB, TAB_HOME)
-                : getIntent().getIntExtra(EXTRA_TAB, TAB_HOME));
+        int rawTab = restore ? savedInstanceState.getInt(EXTRA_TAB, TAB_HOME)
+                : getIntent().getIntExtra(EXTRA_TAB, TAB_HOME);
+        select(UiModeStore.mapTabForMode(rawTab, simpleMode));
     }
 
     @Override
     protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
         if (current < 0) return;
+        state.putBoolean("simple_mode", simpleMode);
         state.putInt(EXTRA_TAB, current);
         state.putString("server", session.serverUrl);
         state.putString("project", session.projectId);
@@ -243,10 +273,19 @@ public class ShellActivity extends BaseActivity {
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        setIntent(intent);
         overridePendingTransition(0, 0);
         pendingProjectManager = intent.getBooleanExtra("manage_projects", false);
         pendingProjectSwitcher = intent.getBooleanExtra(EXTRA_SWITCH_PROJECT, false);
-        if (ready() && intent.hasExtra(EXTRA_TAB)) select(intent.getIntExtra(EXTRA_TAB, TAB_HOME));
+        if (!ready()) return;
+        if (UiModeStore.isSimpleMode(this, session) != simpleMode) {
+            recreate();
+            overridePendingTransition(0, 0);
+            return;
+        }
+        if (intent.hasExtra(EXTRA_TAB)) {
+            select(UiModeStore.mapTabForMode(intent.getIntExtra(EXTRA_TAB, TAB_HOME), simpleMode));
+        }
     }
 
     @Override
@@ -259,13 +298,35 @@ public class ShellActivity extends BaseActivity {
             toServers(null);
             return;
         }
-        boolean switched = !latest.serverUrl.equals(session.serverUrl) || !latest.projectId.equals(session.projectId)
-                || !latest.token.equals(session.token) || latest.isReadOnly() != session.isReadOnly();
+        if (UiModeStore.isSimpleMode(this, latest) != simpleMode) {
+            boolean nextSimple = UiModeStore.isSimpleMode(this, latest);
+            Intent relaunch = ShellActivity.intent(this, nextSimple ? SIMPLE_TAB_FEED : TAB_HOME)
+                    .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+            startActivity(relaunch);
+            finishAffinity();
+            overridePendingTransition(0, 0);
+            return;
+        }
+        boolean serverOrAccountChanged = !latest.serverUrl.equals(session.serverUrl)
+                || !latest.token.equals(session.token)
+                || latest.isReadOnly() != session.isReadOnly();
+        boolean projectChanged = !latest.projectId.equals(session.projectId);
+        boolean switched = serverOrAccountChanged || projectChanged;
         session = latest;
         api = com.masteryip.arkstudio.platform.Accounts.client(latest);
         updateSubtitle();
         resumed = true;
-        if (switched) invalidatePages();
+        if (switched) {
+            BadgeStore.get().invalidate();
+            if (simpleMode && !serverOrAccountChanged) {
+                // In Simple Mode, Feed & Review are cross-project; only invalidate project-scoped pages
+                pages[SIMPLE_TAB_SESSIONS].invalidate();
+                pages[SIMPLE_TAB_ME].invalidate();
+            } else {
+                invalidatePages();
+            }
+        }
+        BadgeStore.get().refresh(session, api, switched);
         pages[current].show();
         if (pendingProjectManager) {
             pendingProjectManager = false;
@@ -290,11 +351,50 @@ public class ShellActivity extends BaseActivity {
 
     @Override
     protected void openProjectSwitcher() {
+        if (simpleMode) {
+            new ProjectPicker(this, project -> HomePage.switchProject(this, project, this::sessionChanged)).show(false);
+            return;
+        }
         ((HomePage) pages[TAB_HOME]).openSwitcher();
     }
 
     void manageProjects() {
+        if (simpleMode) {
+            new ProjectPicker(this, project -> HomePage.switchProject(this, project, this::sessionChanged)).show(true);
+            return;
+        }
         ((HomePage)pages[TAB_HOME]).manageProjects();
+    }
+
+    private void showQuickCreateSheet() {
+        boolean writable = !session.isReadOnly();
+        com.masteryip.arkstudio.ui.ActionSheet.with(this)
+                .title(getString(R.string.simple_add_title))
+                .subtitle(session.projectName)
+                .add(com.masteryip.arkstudio.ui.ActionSheet.Item.of(
+                        "idea", getString(R.string.simple_add_idea),
+                        R.drawable.ic_web_bulb, 1,
+                        () -> WorkspaceForms.create(this, "idea", this::refreshNow))
+                        .withSubtitle(getString(R.string.simple_add_idea_sub))
+                        .withEnabled(writable))
+                .add(com.masteryip.arkstudio.ui.ActionSheet.Item.of(
+                        "assistant", getString(R.string.simple_add_assistant),
+                        R.drawable.ic_web_message, 1,
+                        () -> startActivity(new Intent(this, AssistantActivity.class)))
+                        .withSubtitle(getString(R.string.simple_add_assistant_sub)))
+                .add(com.masteryip.arkstudio.ui.ActionSheet.Item.of(
+                        "task", getString(R.string.simple_add_task),
+                        R.drawable.ic_pulse_tasks, 2,
+                        () -> WorkspaceForms.create(this, "task", this::refreshNow))
+                        .withSubtitle(getString(R.string.simple_add_task_sub))
+                        .withEnabled(writable))
+                .add(com.masteryip.arkstudio.ui.ActionSheet.Item.of(
+                        "session", getString(R.string.simple_add_session),
+                        R.drawable.ic_web_play, 2,
+                        () -> new SessionDialogs(this).launch())
+                        .withSubtitle(getString(R.string.simple_add_session_sub))
+                        .withEnabled(writable))
+                .show();
     }
 
     /** After a project switch every page must refetch. */
@@ -305,8 +405,10 @@ public class ShellActivity extends BaseActivity {
     void sessionChanged(com.masteryip.arkstudio.data.AccountSession updated) {
         session = updated;
         api = com.masteryip.arkstudio.platform.Accounts.client(updated);
+        BadgeStore.get().invalidate();
         updateSubtitle();
         invalidatePages();
+        BadgeStore.get().refresh(session, api, true);
         if (resumed) pages[current].show();
     }
 
@@ -317,6 +419,13 @@ public class ShellActivity extends BaseActivity {
 
     @Override
     protected String workspaceWebRoute() {
+        if (simpleMode) {
+            switch (current) {
+                case SIMPLE_TAB_SESSIONS: return WebRoutes.RUNS;
+                case SIMPLE_TAB_ME: return WebRoutes.SETTINGS;
+                default: return WebRoutes.HOME;
+            }
+        }
         switch (current) {
             case TAB_TASKS: return WebRoutes.BOARD;
             case TAB_RUNS: return WebRoutes.RUNS;
@@ -339,20 +448,27 @@ public class ShellActivity extends BaseActivity {
 
     void select(int index) {
         if (!ensureThemeConsistent()) return;
+        index = UiModeStore.mapTabForMode(index, simpleMode);
         if (index < 0 || index >= pages.length) index = TAB_HOME;
-        if (current >= 0) {
+        if (current >= 0 && current < pages.length) {
             pages[current].hide();
             pages[current].view().setVisibility(View.GONE);
         }
         current = index;
-        MobileWorkspaceBar.Workspace workspace = index == TAB_HOME ? MobileWorkspaceBar.Workspace.HOME
-                : index == TAB_MORE ? MobileWorkspaceBar.Workspace.SETTINGS : MobileWorkspaceBar.Workspace.EXECUTE;
-        workspaceBar.select(workspace);
-        setWorkspaceTabs(workspace == MobileWorkspaceBar.Workspace.EXECUTE ? EXECUTE_TABS : null,
-                index == TAB_RUNS ? 0 : index == TAB_TASKS ? 1 : 2, this::selectExecuteTab);
         Page page = pages[index];
         page.view().setVisibility(View.VISIBLE);
-        titleView.setText(workspace.label);
+        if (simpleMode) {
+            workspaceBar.selectSimpleTab(index);
+            titleView.setText(page.title());
+            setSimpleTopBarVisible(index != SIMPLE_TAB_FEED);
+        } else {
+            MobileWorkspaceBar.Workspace workspace = index == TAB_HOME ? MobileWorkspaceBar.Workspace.HOME
+                    : index == TAB_MORE ? MobileWorkspaceBar.Workspace.SETTINGS : MobileWorkspaceBar.Workspace.EXECUTE;
+            workspaceBar.select(workspace);
+            setWorkspaceTabs(workspace == MobileWorkspaceBar.Workspace.EXECUTE ? EXECUTE_TABS : null,
+                    index == TAB_RUNS ? 0 : index == TAB_TASKS ? 1 : 2, this::selectExecuteTab);
+            titleView.setText(workspace.label);
+        }
         if (resumed) page.show();
     }
 

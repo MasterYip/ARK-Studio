@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 
 	"arkstudio/go/internal/assistcfg"
 	"arkstudio/go/internal/compat/pyjson"
@@ -109,6 +110,64 @@ func (a *App) sessionTurnHooks(s *sessions.Session) *sessions.Hooks {
 	return a.inboxSessionCtx(ctx, p, user, "").sessionHooks()
 }
 
+// sessionMirrorQueue runs MirrorInternal off the HTTP request path for active
+// session updates, coalescing back-to-back updates for the same session folder
+// so large sessions never stall send/steer/approve responses.
+type sessionMirrorQueue struct {
+	mu       sync.Mutex
+	inFlight map[string]chan struct{}
+	pending  map[string]string // folder -> projectPath
+}
+
+func (q *sessionMirrorQueue) schedule(projectPath, folder string, mirrorFn func(proj, dir string)) {
+	q.mu.Lock()
+	if q.inFlight == nil {
+		q.inFlight = map[string]chan struct{}{}
+		q.pending = map[string]string{}
+	}
+	if _, running := q.inFlight[folder]; running {
+		q.pending[folder] = projectPath
+		q.mu.Unlock()
+		return
+	}
+	done := make(chan struct{})
+	q.inFlight[folder] = done
+	q.mu.Unlock()
+	go func(proj, dir string, doneCh chan struct{}) {
+		defer close(doneCh)
+		for {
+			mirrorFn(proj, dir)
+			q.mu.Lock()
+			nextProj, ok := q.pending[dir]
+			if ok {
+				delete(q.pending, dir)
+				proj = nextProj
+				q.mu.Unlock()
+				continue
+			}
+			delete(q.inFlight, dir)
+			q.mu.Unlock()
+			return
+		}
+	}(projectPath, folder, done)
+}
+
+func (q *sessionMirrorQueue) cancelAndWait(folder string) {
+	q.mu.Lock()
+	delete(q.pending, folder)
+	done := q.inFlight[folder]
+	q.mu.Unlock()
+	if done != nil {
+		<-done
+	}
+}
+
+func (a *App) scheduleSessionMirror(projectPath, folder string) {
+	a.mirrors.schedule(projectPath, folder, func(proj, dir string) {
+		_, _ = sessionctx.MirrorInternal(proj, dir, []string{a.AgentToken()})
+	})
+}
+
 // onSessionChange is App._on_session_change: keep the redacted mirror in step.
 func (a *App) onSessionChange(s *sessions.Session, event string) {
 	if event == "finish" || event == "delete" {
@@ -123,9 +182,13 @@ func (a *App) onSessionChange(s *sessions.Session, event string) {
 		if a.Org != nil {
 			_ = a.Org.ForgetSession(context.Background(), s.ID) // session_notices.go
 		}
+		a.mirrors.cancelAndWait(s.Folder)
 		_, _ = sessionctx.RemoveMirror(p.Path, s.ID)
-	} else if !a.Sessions.IsActive(s) || event == "update" {
+	} else if !a.Sessions.IsActive(s) {
+		a.mirrors.cancelAndWait(s.Folder)
 		_, _ = sessionctx.MirrorInternal(p.Path, s.Folder, []string{a.AgentToken()})
+	} else if event == "update" {
+		a.scheduleSessionMirror(p.Path, s.Folder)
 	}
 }
 
@@ -738,9 +801,15 @@ func (c *reqCtx) sessionsPost(path string, body *pyjson.Object, actor string) (b
 		if err := feed(g[1]); err != nil {
 			return true, err
 		}
-		s, err := m.ContinueSession(h, g[1], bodyText(body, "text", "message"), sessions.ContinueOptions{
+		opts := sessions.ContinueOptions{
 			Platform: body.Value("platform"), Model: body.Value("model"), Effort: body.Value("effort"), ModelAccount: body.Value("model_account"),
-			AccessMode: body.Value("access_mode"), Context: body.Value("context"), Actor: c.actor()})
+			AccessMode: body.Value("access_mode"), Context: body.Value("context"), Actor: c.actor(),
+		}
+		if body.Has("worker_id") || pyjson.Truthy(body.Value("worker_explicit")) {
+			opts.WorkerExplicit = true
+			opts.WorkerID = pytext.Prefix(pytext.Strip(strOrEmpty(body.Value("worker_id"))), 80)
+		}
+		s, err := m.ContinueSession(h, g[1], bodyText(body, "text", "message"), opts)
 		if err != nil {
 			return true, err
 		}

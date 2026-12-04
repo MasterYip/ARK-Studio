@@ -1435,6 +1435,9 @@ func (b *transcriptBuilder) finalize(in TranscriptInput) *pyjson.Object {
 			usage.Set(k, v)
 		}
 	}
+	if subTok := subagentTokens(items); subTok > 0 {
+		usage.Set("subagent_tokens", subTok)
+	}
 	count := func(pred func(*pyjson.Object) bool) int64 {
 		n := int64(0)
 		for _, it := range items {
@@ -1479,6 +1482,60 @@ func (b *transcriptBuilder) finalize(in TranscriptInput) *pyjson.Object {
 	}
 	return pyjson.NewObject("session", in.SessionID, "status", in.Status, "active", active,
 		"generated_at", NowISO(), "items", list, "stats", stats, "usage", usage, "signature", signature)
+}
+
+// subagentTokens sums native sub-agent tokens across tool/task items,
+// deduplicated per task/tool so meta.totalTokens, task.total_tokens, and
+// item.child_tokens never double-count the same sub-agent run.
+func subagentTokens(items []*pyjson.Object) int64 {
+	seen := map[string]int64{}
+	var anon int64
+	for _, it := range items {
+		typ := strOr(it.Value("type"))
+		if typ != "tool" && typ != "task" {
+			continue
+		}
+		var best int64
+		if meta, ok := it.Value("meta").(*pyjson.Object); ok && meta != nil {
+			if n, ok := pyIntValue(meta.Value("totalTokens")); ok && n > best {
+				best = n
+			}
+			if n, ok := pyIntValue(meta.Value("total_tokens")); ok && n > best {
+				best = n
+			}
+		}
+		var taskID string
+		if task, ok := it.Value("task").(*pyjson.Object); ok && task != nil {
+			taskID = strOr(task.Value("id"))
+			if n, ok := pyIntValue(task.Value("total_tokens")); ok && n > best {
+				best = n
+			}
+		}
+		if n, ok := pyIntValue(it.Value("child_tokens")); ok && n > best {
+			best = n
+		}
+		if best <= 0 {
+			continue
+		}
+		key := ""
+		if taskID != "" {
+			key = "task:" + taskID
+		} else if tid := strOr(it.Value("tool_use_id")); tid != "" {
+			key = "tool:" + tid
+		} else if id := strOr(it.Value("id")); id != "" {
+			key = "tool:" + id
+		}
+		if key == "" {
+			anon += best
+		} else if best > seen[key] {
+			seen[key] = best
+		}
+	}
+	total := anon
+	for _, v := range seen {
+		total += v
+	}
+	return total
 }
 
 // lastErrorIs: the transcript already ends its last turn with this error

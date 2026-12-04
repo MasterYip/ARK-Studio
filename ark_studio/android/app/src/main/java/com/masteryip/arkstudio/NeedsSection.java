@@ -8,6 +8,7 @@ import android.widget.TextView;
 
 import com.masteryip.arkstudio.model.NeedsCards;
 import com.masteryip.arkstudio.model.NeedsToolbarLayout;
+import com.masteryip.arkstudio.ui.ActionSheet;
 import com.masteryip.arkstudio.ui.Fmt;
 import com.masteryip.arkstudio.ui.Ui;
 
@@ -29,6 +30,11 @@ final class NeedsSection {
     }
 
     static NeedsList render(BaseActivity a, LinearLayout content, JSONArray needs, ReviewUi.Done refresh) {
+        return render(a, content, needs, refresh, null);
+    }
+
+    static NeedsList render(BaseActivity a, LinearLayout content, JSONArray needs,
+                            ReviewUi.Done refresh, NeedsList.LiveCountsListener liveListener) {
         int total = needs == null ? 0 : needs.length();
         LinearLayout head = Ui.row(a);
         head.addView(HomePulse.caption(a, R.string.needs_you));
@@ -61,7 +67,14 @@ final class NeedsSection {
         head.addView(all);
         content.addView(head);
 
-        return new NeedsList(a, content, needs, c -> card(a, c, refresh), n -> count.setText(String.valueOf(n)));
+        return new NeedsList(a, content, needs, c -> card(a, c, refresh), n -> count.setText(String.valueOf(n)),
+                (entries, hasLiveSessions, tot, unseen) -> {
+                    count.setText(String.valueOf(tot));
+                    boolean hasNew = unseen > 0;
+                    count.setTextColor(hasNew ? Ui.warn(a) : Ui.muted(a));
+                    count.setBackground(Ui.rounded(hasNew ? Ui.warnSoft(a) : Ui.codeBg(a), 0, a, 999));
+                    if (liveListener != null) liveListener.onLiveCounts(entries, hasLiveSessions, tot, unseen);
+                });
     }
 
     static View card(BaseActivity a, NeedsCards.Card card, ReviewUi.Done refresh) {
@@ -108,8 +121,19 @@ final class NeedsSection {
         LinearLayout card = Ui.card(a);
         String uid = item.optString("uid");
         boolean decision = "decision".equals(NeedsCards.kind(item));
+        boolean approval = !decision && "approval".equalsIgnoreCase(item.optString("review_kind", ""));
         LinearLayout badgeRow = Ui.row(a);
-        badgeRow.addView(kindChip(a, a.getString(decision ? R.string.needs_kind_decision : R.string.needs_kind_review), decision));
+        if (item.optBoolean("new", false)) {
+            badgeRow.addView(Ui.unreadDot(a, Ui.warn(a), false));
+        }
+        if (decision) {
+            badgeRow.addView(kindChip(a, a.getString(R.string.needs_kind_decision), true));
+        } else if (approval) {
+            badgeRow.addView(Ui.chip(a, a.getString(R.string.needs_stage_approval),
+                    Ui.accent(a), Ui.accentSoft(a)));
+        } else {
+            badgeRow.addView(kindChip(a, a.getString(R.string.needs_stage_acceptance), false));
+        }
         String unitType = item.optString("type", "");
         if (!unitType.isEmpty()) {
             badgeRow.addView(Ui.chip(a, com.masteryip.arkstudio.ui.Labels.of(a, unitType),
@@ -127,6 +151,20 @@ final class NeedsSection {
                     Ui.importanceColor(a, imp), Ui.importanceSoft(a, imp)));
         }
         badgeRow.addView(new View(a), Ui.lp(0, 1, 1));
+        List<ActionSheet.Item> extraTop = null;
+        if (!uid.isEmpty() && !"read_only".equals(a.session.permission)) {
+            boolean isNew = item.optBoolean("new", false);
+            extraTop = Collections.singletonList(ActionSheet.Item.of(
+                    isNew ? NodeMenu.ID_MARK_READ : NodeMenu.ID_MARK_UNREAD,
+                    a.getString(isNew ? R.string.badge_mark_read : R.string.badge_mark_unread),
+                    R.drawable.ic_pulse_check, 0,
+                    () -> BadgeStore.get().setUnitUnread(a, uid, !isNew, () -> {
+                        a.toast(a.getString(isNew ? R.string.badge_marked_read : R.string.badge_marked_unread));
+                        if (refresh != null) refresh.run();
+                        else a.reload();
+                    })));
+        }
+        final List<ActionSheet.Item> itemExtra = extraTop;
         if (!uid.isEmpty()) {
             ImageView more = new ImageView(a);
             more.setImageResource(R.drawable.ic_web_more);
@@ -136,7 +174,7 @@ final class NeedsSection {
             more.setPadding(pad, pad, pad, pad);
             more.setContentDescription(a.getString(R.string.ni_actions));
             more.setTooltipText(a.getString(R.string.ni_actions));
-            Ui.clickable(more, v -> NodeMenu.show(a, v, item, true));
+            Ui.clickable(more, v -> NodeMenu.show(a, v, item, true, itemExtra));
             badgeRow.addView(more, Ui.lp(Ui.dp(a, 34), Ui.dp(a, 34)));
         }
         card.addView(badgeRow);
@@ -173,7 +211,7 @@ final class NeedsSection {
                     new ReviewUi.Action(R.drawable.ic_web_external, a.getString(R.string.needs_open), false,
                             v -> ReviewUi.openUnit(a, uid, item.optString("type"))))));
         }
-        if (!uid.isEmpty()) NodeMenu.attach(a, card, item);
+        if (!uid.isEmpty()) NodeMenu.attach(a, card, item, itemExtra);
         card.setTag("needs:" + uid);
         return card;
     }
@@ -182,7 +220,16 @@ final class NeedsSection {
 
     static View deliveryCard(BaseActivity a, NeedsCards.Card group, ReviewUi.Done refresh) {
         LinearLayout card = Ui.card(a);
-        card.addView(kindChip(a, a.getString(R.string.review_delivery), false));
+        boolean anyNew = group.item != null && group.item.optBoolean("new", false);
+        if (!anyNew) {
+            for (JSONObject m : group.members) {
+                if (m.optBoolean("new", false)) { anyNew = true; break; }
+            }
+        }
+        LinearLayout topRow = Ui.row(a);
+        if (anyNew) topRow.addView(Ui.unreadDot(a, Ui.warn(a), false));
+        topRow.addView(kindChip(a, a.getString(R.string.review_delivery), false));
+        card.addView(topRow);
         LinearLayout title = titleRow(a, "", group.title + "  ·  " + ReviewUi.countLabel(a, group.members));
         String parent = group.parent == null ? "" : group.parent.optString("uid");
         Ui.clickable(title, v -> ReviewUi.openUnit(a, parent.isEmpty() ? group.uid() : parent,
@@ -221,8 +268,72 @@ final class NeedsSection {
         actions.add(oneByOne);
         card.addView(ReviewUi.actionBar(a, actions));
         card.addView(rows);
+        final boolean deliveryAnyNew = anyNew;
+        final String deliveryTargetUid = parent.isEmpty() ? group.uid() : parent;
+        final String deliveryTargetType = parent.isEmpty()
+                ? (group.item == null ? "" : group.item.optString("type")) : "task";
+        ActionSheet.bindLongPress(card, () -> showDeliveryMenu(
+                a, group, deliveryTargetUid, deliveryTargetType, deliveryAnyNew, refresh));
         card.setTag("needs:" + group.key);
         return card;
+    }
+
+    private static void showDeliveryMenu(
+            BaseActivity a,
+            NeedsCards.Card group,
+            String primaryUid,
+            String primaryType,
+            boolean anyNew,
+            ReviewUi.Done refresh) {
+        ActionSheet.Builder sheet = ActionSheet.with(a)
+                .pill(a.getString(R.string.review_delivery), Ui.ok(a), Ui.okSoft(a), false)
+                .title(group.title)
+                .subtitle(ReviewUi.countLabel(a, group.members));
+        if (!primaryUid.isEmpty()) {
+            sheet.add(ActionSheet.Item.of("open", a.getString(R.string.ni_details),
+                    R.drawable.ic_web_overview, 1,
+                    () -> ReviewUi.openUnit(a, primaryUid, primaryType)));
+        }
+        if (!"read_only".equals(a.session.permission) && !group.members.isEmpty()) {
+            sheet.add(ActionSheet.Item.of(
+                    anyNew ? NodeMenu.ID_MARK_READ : NodeMenu.ID_MARK_UNREAD,
+                    a.getString(anyNew ? R.string.badge_mark_read : R.string.badge_mark_unread),
+                    R.drawable.ic_pulse_check, 1, () -> {
+                        JSONArray keys = new JSONArray();
+                        for (JSONObject m : group.members) {
+                            String mUid = m.optString("uid");
+                            if (!mUid.isEmpty()) keys.put("u:" + mUid);
+                        }
+                        if (keys.length() == 0) return;
+                        a.call(() -> {
+                            JSONObject body = new JSONObject();
+                            if (anyNew) body.put("items", keys).put("opened", keys);
+                            else body.put("unopened", keys);
+                            return a.api.post("/api/needs/seen", body);
+                        }, ok -> {
+                            BadgeStore.get().invalidate();
+                            a.toast(a.getString(anyNew ? R.string.badge_marked_read : R.string.badge_marked_unread));
+                            if (refresh != null) refresh.run();
+                            else a.reload();
+                        });
+                    }));
+        }
+        if (!a.session.isReadOnly()) {
+            sheet.add(ActionSheet.Item.of("accept_all", a.getString(R.string.review_accept_all),
+                    R.drawable.ic_pulse_check, 2,
+                    () -> ReviewUi.deliveryDecide(a, group.title, group.members, true, refresh)));
+            sheet.add(ActionSheet.Item.of("send_back", a.getString(R.string.needs_send_back),
+                    R.drawable.ic_web_undo, 2,
+                    () -> ReviewUi.deliveryDecide(a, group.title, group.members, false, refresh)));
+        }
+        if (!primaryUid.isEmpty()) {
+            sheet.add(ActionSheet.Item.of("copy_uid", a.getString(R.string.ni_copy),
+                    R.drawable.ic_web_copy, 3, () -> {
+                        ActionSheet.copyToClipboard(a, "UID", primaryUid);
+                        a.toast(a.getString(R.string.ni_copied_uid, primaryUid));
+                    }));
+        }
+        sheet.show();
     }
 
     static String explain(BaseActivity a, NeedsCards.Card group) {
@@ -245,7 +356,12 @@ final class NeedsSection {
             JSONObject m = ms.optJSONObject(i);
             if (m != null) members.add(m);
         }
-        card.addView(kindChip(a, a.getString(R.string.review_group), false));
+        LinearLayout topRow = Ui.row(a);
+        if (group.optBoolean("new", false)) {
+            topRow.addView(Ui.unreadDot(a, Ui.warn(a), false));
+        }
+        topRow.addView(kindChip(a, a.getString(R.string.review_group), false));
+        card.addView(topRow);
         card.addView(titleRow(a, "", group.optString("title") + "  ·  " + ReviewUi.countLabel(a, members)));
         card.addView(metaRow(a, Math.max(1, group.optInt("round")), group.optInt("comments_open"), ReviewUi.str(group, "opened_at")));
         String summary = ReviewUi.str(group, "summary");
@@ -278,6 +394,10 @@ final class NeedsSection {
                     false, true, v -> ReviewUi.groupComment(a, group, refresh)));
         }
         if (!actions.isEmpty()) card.addView(ReviewUi.actionBar(a, actions));
+        ActionSheet.bindLongPress(card, () -> NodeMenu.showForReviewGroup(
+                a, group,
+                () -> a.startActivity(ResearchActivity.intent(a, "#/research/review")),
+                refresh == null ? null : refresh::run));
         card.setTag("needs:" + group.optString("id"));
         return card;
     }

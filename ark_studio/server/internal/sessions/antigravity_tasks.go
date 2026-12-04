@@ -31,6 +31,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"arkstudio/go/internal/compat/pyjson"
 	"arkstudio/go/internal/compat/pyos"
@@ -642,6 +643,41 @@ func agyTaskSeenFor(s *Session) *agyTaskSeenState {
 	return actual.(*agyTaskSeenState)
 }
 
+// maxRFC3339Time returns the latest valid RFC3339 timestamp among candidates.
+func maxRFC3339Time(candidates ...string) time.Time {
+	var best time.Time
+	for _, s := range candidates {
+		s = strings.TrimSpace(s)
+		if s == "" {
+			continue
+		}
+		for _, layout := range []string{time.RFC3339Nano, time.RFC3339} {
+			if ts, err := time.Parse(layout, s); err == nil {
+				if best.IsZero() || ts.After(best) {
+					best = ts
+				}
+				break
+			}
+		}
+	}
+	return best
+}
+
+// isBeforeProcessStart reports whether a background task started before the
+// current agy OS process launched (with a 5s clock-skew tolerance); a child
+// command from an earlier process run cannot still be running after resume.
+func isBeforeProcessStart(startedAt string, procStart time.Time) bool {
+	if procStart.IsZero() || strings.TrimSpace(startedAt) == "" {
+		return false
+	}
+	for _, layout := range []string{time.RFC3339Nano, time.RFC3339} {
+		if ts, err := time.Parse(layout, strings.TrimSpace(startedAt)); err == nil {
+			return ts.Before(procStart.Add(-5 * time.Second))
+		}
+	}
+	return false
+}
+
 // antigravityTasksScan reads the background tasks of `convID` from disk and
 // appends any changed `ark_agy_bg_task` event lines to `s`'s stdout log.
 // `live` is true while the agy process runs; false after the turn ends (any
@@ -658,6 +694,11 @@ func (m *Manager) antigravityTasksScan(s *Session, convID, geminiDir string, liv
 	if convID == "" {
 		convID = strOr(s.Meta.Value("native_session_id"))
 	}
+	procStart := maxRFC3339Time(
+		strOr(s.Meta.Value("started_at")),
+		strOr(s.Meta.Value("continued_at")),
+		strOr(s.Meta.Value("resumed_natively_at")),
+	)
 	m.mu.Unlock()
 	if platform != PlatformAntigravity || convID == "" {
 		return
@@ -668,7 +709,7 @@ func (m *Manager) antigravityTasksScan(s *Session, convID, geminiDir string, liv
 	}
 	seen := agyTaskSeenFor(s)
 	for _, t := range tasks {
-		if !live && taskRunning(t.Status) {
+		if taskRunning(t.Status) && (!live || isBeforeProcessStart(t.StartedAt, procStart)) {
 			t.Status = "stopped"
 		}
 		line := agyBgTaskLine(t, live)

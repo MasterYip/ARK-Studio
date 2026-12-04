@@ -243,7 +243,10 @@ export const STARTER_PROMPTS = [
     icon: "settings",
     title: { en: "Set up this project", zh: "配置此项目" },
     when: { en: "Once per project and device", zh: "每个项目、每个设备一次" },
-    desc: { en: "The agent records repositories, paths and servers for you to confirm.", zh: "智能体登记仓库、路径和服务器，由你确认。" },
+    desc: {
+      en: "The agent discovers repos, paths and servers—including initializing or importing an existing non-ARK project—and proposes a draft for your one-click approval.",
+      zh: "智能体探测仓库、路径和服务器（支持从现有第三方工程初始化导入），生成草案后由你一键审批确认。",
+    },
     sections: {
       setup: [
         {
@@ -255,8 +258,8 @@ export const STARTER_PROMPTS = [
           zh: "1. GET /api/agent/v1/setup（发送 \"X-ARK-Host: <本设备 ID>\"，设备 ID 的算法见核心规则）。读取 resources、policies.effective 和 readiness.needs_location。配置按人、按设备进行：如果项目层和我的个人层都已确认且没有变化，只需登记本设备：readiness.needs_location 中的每一项，问我它在本设备上的路径，用 POST /api/agent/v1/setup/location 添加（不会影响任何确认），然后告诉我并进入“接下来”。已登记的路径不代表你能访问：使用前先验证。known_but_inaccessible 中的资源，去问登记它的成员，不要重新创建。",
         },
         {
-          en: "2. Before asking me anything, POST /api/agent/v1/setup/discover with the paths I gave (or paths: [] if none). Then ask only about missing, conflicting or changed details, one question at a time, in the areas scope, code, team, compute, commands and authority. I may answer, point you at a file or folder, say \"don't know\" (record an unknown and what it blocks) or say \"skip\" (add the area to profile.skipped). Do not crawl my disk; use only the paths I give you.",
-          zh: "2. 向我提问之前，先用我给出的路径调用 POST /api/agent/v1/setup/discover（如果没有，用 paths: []）。然后只就 scope、code、team、compute、commands、authority 这几个方面中缺失、冲突或有变化的细节提问，每次只问一个。我可以直接回答、给你指一个文件或文件夹、说“不知道”（记为未知项，并注明它阻塞了什么），或说“跳过”（把该方面加入 profile.skipped）。不要遍历我的磁盘；只使用我给你的路径。",
+          en: "2. Before asking me anything, POST /api/agent/v1/setup/discover with the paths I gave (or paths: [] if none). Then ask only about missing, conflicting or changed details, one question at a time—starting by asking whether I want to initialize from an existing non-ARK project / third-party repository or task folder (and which path to start from), followed by scope, code, team, compute, commands and authority. I may answer, point you at a file or folder, say \"don't know\" (record an unknown and what it blocks) or say \"skip\" (add the area to profile.skipped). Do not crawl my disk or modify the third-party repo; use only the paths I give you.",
+          zh: "2. 向我提问之前，先用我给出的路径调用 POST /api/agent/v1/setup/discover（如果没有，用 paths: []）。然后只就缺失、冲突或有变化的细节提问，每次只问一个——先询问我是否希望从现有第三方工程（非 ARK 代码库或任务目录）开始初始化接入（以及从哪个工程路径开始），再依次补齐 scope、code、team、compute、commands、authority。我可以直接回答、给你指一个文件或文件夹、说“不知道”（记为未知项，并注明它阻塞了什么），或说“跳过”（把该方面加入 profile.skipped）。不要遍历我的磁盘或修改原第三方仓库；只使用我给你的路径。",
         },
         {
           en: "3. POST /api/agent/v1/setup/draft with {resources: [...], propose: true} for my layer; drafts merge by ID. Project-wide objective and policies use {layer: \"project\", profile: {...}, propose: true}. Add this machine's location to an existing resource with POST /api/agent/v1/setup/location. propose: true sends every changed layer in one call; do not propose layer by layer. Never delete another member's records.",
@@ -297,8 +300,8 @@ export const STARTER_PROMPTS = [
           zh: "- “把我们刚才做的记录下来”：把这次对话中完成的工作整理成 ARK 中的任务更新、评论、证据和关联。",
         },
         {
-          en: "- \"Import my existing task folder <path>\": register it as a task_space resource, then create units for its tasks with their status and history, linked to the plan; show me the mapping before writing.",
-          zh: "- “导入我现有的任务目录 <路径>”：把它登记为 task_space 资源，然后为其中的任务创建节点（带上状态和历史）并关联到计划；写入之前先把对应关系给我看。",
+          en: "- \"Import my existing task folder <path>\": inspect the existing non-ARK project or task folder read-only, register it as a repo/task_space resource, and propose a mapping to turn its milestones, docs or tasks into initial ARK units; show me the mapping for approval before writing.",
+          zh: "- “导入我现有的任务目录 <路径>”：只读扫描现有非 ARK 第三方工程或任务目录，登记为 repo / task_space 资源，并整理其中里程碑、文档或待办的导入映射；写入节点之前先把对应关系发给我审批确认。",
         },
       ],
     },

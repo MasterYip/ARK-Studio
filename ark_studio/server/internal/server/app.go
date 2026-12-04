@@ -117,7 +117,8 @@ type App struct {
 	Presence *presence.Hub
 	// Workers: remote workstation mirror & non-blocking job bridge (T-0247 / D-0104, Go only).
 	Workers *remoteworker.Hub
-	invites  inviteLimiter // public invite routes (routes_invites.go, Go only)
+	mirrors sessionMirrorQueue // async coalesced redacted mirrors on active session updates
+	invites inviteLimiter      // public invite routes (routes_invites.go, Go only)
 	// Phones through a Cloudflare Tunnel (mobile_tunnel.go, Go only).
 	cfTunnel mobileTunnel
 	// Server mode of a personal ARK (remote_access.go, Go only).

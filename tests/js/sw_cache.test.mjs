@@ -127,3 +127,46 @@ test("project images are cached per account, served without a request and droppe
   assert.equal([...w.stores.keys()].filter((name) => /^ark-media-acct/.test(name)).length, 0);
 });
 
+test("redirected navigation converts to a real 302 redirect and login-form HTML is never cached", async () => {
+  const w = worker();
+  const redirected = new Response('<!doctype html><meta name="ark-build" content="r1"><form class="login-form"></form>', {
+    headers: { "Content-Type": "text/html" },
+  });
+  Object.defineProperty(redirected, "redirected", { value: true });
+  Object.defineProperty(redirected, "url", { value: "https://ark.test/prefix/login?next=%2Fprefix%2F" });
+  w.fetch = async () => redirected;
+
+  const res = await w.request("./", "document", "navigate");
+  assert.equal(res.status, 302);
+  assert.equal(res.redirected, false);
+  assert.equal(res.headers.get("location"), "https://ark.test/prefix/login?next=%2Fprefix%2F");
+  assert.equal([...w.stores.values()].reduce((n, entries) => n + entries.size, 0), 0);
+
+  // Even a non-redirected HTML response carrying ark-build + login-form must never be cached as INDEX.
+  const loginHtml = new Response('<!doctype html><meta name="ark-build" content="r1"><form class="login-form"><input name="csrf" value="s"></form>', {
+    headers: { "Content-Type": "text/html" },
+  });
+  w.fetch = async () => loginHtml;
+  const direct = await w.request("./", "document", "navigate");
+  assert.equal(direct.status, 200);
+  assert.equal(await w.caches.match("https://ark.test/prefix/index.html"), undefined);
+
+  // Cross-cache fallback: if CACHE_VERSION lacks INDEX and network fails, fall back to any older cached INDEX.
+  const oldCache = await w.caches.open("ark-shell-v529");
+  await oldCache.put("https://ark.test/prefix/index.html", new Response("cached-old-shell", { headers: { "Content-Type": "text/html" } }));
+  w.fetch = async () => { throw new Error("offline"); };
+  const offlineRes = await w.request("./", "document", "navigate");
+  assert.equal(await offlineRes.text(), "cached-old-shell");
+});
+
+test("install still calls skipWaiting when precache fails during sign-out or rollout", async () => {
+  const w = worker();
+  let skipped = false;
+  w.self.skipWaiting = async () => { skipped = true; };
+  w.fetch = async () => { throw new Error("transient network error"); };
+  let installed;
+  w.handlers.install({ waitUntil(value) { installed = value; } });
+  await installed;
+  assert.equal(skipped, true);
+});
+

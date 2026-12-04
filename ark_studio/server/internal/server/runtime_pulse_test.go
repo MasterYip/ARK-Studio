@@ -3,7 +3,12 @@ package server
 // Runtime pulse & slim openProject tests (T-0237 / T-0238 / T-0241).
 
 import (
+	"path/filepath"
 	"testing"
+	"time"
+
+	"arkstudio/go/internal/platform/clock"
+	"arkstudio/go/internal/sessions"
 )
 
 func TestRuntimePulseOverviewBoardAndSlimOpen(t *testing.T) {
@@ -92,5 +97,209 @@ func TestRuntimePulseOverviewBoardAndSlimOpen(t *testing.T) {
 	}
 	if slim.body["summary"].(map[string]any)["id"] != pid {
 		t.Fatalf("slim open must still return project summary")
+	}
+}
+
+func TestRuntimePulseWindowsAndDeviceAliases(t *testing.T) {
+	app := homeApp(t)
+	homeCreate(t, app, "WindowAliasProj", "")
+	agent := agentHeaders(app)
+
+	// Create 1 open decision so /api/me/board always lists this project.
+	mustOK(t, gpuCall(t, app, "POST", "/api/agent/v1/units", map[string]any{
+		"type": "decision", "title": "Pick scale", "body": "A or B", "status": "open",
+	}, agent), "decision")
+
+	cases := []struct {
+		query     string
+		wantLabel string
+		wantMin   float64
+		wantBkt   float64
+		wantCnt   int
+	}{
+		{"1h", "1h", 60, 5, 12},
+		{"6h", "6h", 360, 30, 12},
+		{"24h", "24h", 1440, 120, 12},
+		{"7d", "7d", 10080, 720, 14},
+		{"30d", "30d", 43200, 1440, 30},
+		{"15m", "1h", 60, 5, 12},
+		{"invalid", "1h", 60, 5, 12},
+	}
+
+	for _, tc := range cases {
+		ov := mustOK(t, gpuCall(t, app, "GET", "/api/project/overview?pulse_window="+tc.query, nil, nil), "ov "+tc.query)
+		pulse := ov.body["runtime_pulse"].(map[string]any)
+		ts := pulse["token_series"].(map[string]any)
+		if ts["window_label"] != tc.wantLabel || ts["window_minutes"] != tc.wantMin || ts["bucket_min"] != tc.wantBkt {
+			t.Fatalf("overview pulse_window=%s token_series mismatch: %v", tc.query, ts)
+		}
+		if bk, _ := ts["buckets"].([]any); len(bk) != tc.wantCnt {
+			t.Fatalf("overview pulse_window=%s expected %d buckets, got %d", tc.query, tc.wantCnt, len(bk))
+		}
+		ag := pulse["agents"].(map[string]any)
+		curveMeta := ag["token_curve"].(map[string]any)
+		if curveMeta["window_label"] != tc.wantLabel || curveMeta["window_minutes"] != tc.wantMin {
+			t.Fatalf("overview pulse_window=%s agents.token_curve mismatch: %v", tc.query, curveMeta)
+		}
+
+		// Verify /api/me/board honors pulse_window without cache collision across windows.
+		mb := mustOK(t, gpuCall(t, app, "GET", "/api/me/board?pulse_window="+tc.query, nil, nil), "board "+tc.query)
+		projs := mb.body["projects"].([]any)
+		if len(projs) == 0 {
+			t.Fatalf("expected project in /api/me/board for %s", tc.query)
+		}
+		bp := projs[0].(map[string]any)["pulse"].(map[string]any)
+		bts := bp["token_series"].(map[string]any)
+		if bts["window_label"] != tc.wantLabel || bts["window_minutes"] != tc.wantMin {
+			t.Fatalf("board pulse_window=%s token_series mismatch: %v", tc.query, bts)
+		}
+		if bk, _ := bts["buckets"].([]any); len(bk) != tc.wantCnt {
+			t.Fatalf("board pulse_window=%s expected %d buckets, got %d", tc.query, tc.wantCnt, len(bk))
+		}
+	}
+
+	// Verify device alias persistence API + GoOnlyRoutes registration.
+	foundRoute := false
+	for _, r := range GoOnlyRoutes {
+		if r.ID == "goonly:exact:"+deviceAliasesPath {
+			foundRoute = true
+			break
+		}
+	}
+	if !foundRoute {
+		t.Fatalf("expected %s in GoOnlyRoutes", deviceAliasesPath)
+	}
+
+	initial := mustOK(t, gpuCall(t, app, "GET", deviceAliasesPath, nil, nil), "get initial aliases")
+	if m, _ := initial.body["aliases"].(map[string]any); len(m) != 0 {
+		t.Fatalf("expected empty aliases initially, got %v", m)
+	}
+
+	saved := mustOK(t, gpuCall(t, app, "POST", deviceAliasesPath, map[string]any{
+		"device_id": "phone:android-1",
+		"alias":     "Pixel 9 Pro",
+	}, nil), "save alias")
+	if saved.body["aliases"].(map[string]any)["phone:android-1"] != "Pixel 9 Pro" {
+		t.Fatalf("unexpected saved aliases: %v", saved.body)
+	}
+
+	reloaded := mustOK(t, gpuCall(t, app, "GET", deviceAliasesPath, nil, nil), "reload aliases")
+	if reloaded.body["aliases"].(map[string]any)["phone:android-1"] != "Pixel 9 Pro" {
+		t.Fatalf("alias did not persist: %v", reloaded.body)
+	}
+
+	ovWithAlias := mustOK(t, gpuCall(t, app, "GET", "/api/project/overview", nil, nil), "overview with alias")
+	devs := ovWithAlias.body["runtime_pulse"].(map[string]any)["devices"].(map[string]any)
+	if devs["aliases"].(map[string]any)["phone:android-1"] != "Pixel 9 Pro" {
+		t.Fatalf("overview runtime_pulse.devices.aliases missing saved alias: %v", devs)
+	}
+
+	// Clearing alias reverts to empty.
+	cleared := mustOK(t, gpuCall(t, app, "POST", deviceAliasesPath, map[string]any{
+		"device_id": "phone:android-1",
+		"alias":     "",
+	}, nil), "clear alias")
+	if m, _ := cleared.body["aliases"].(map[string]any); len(m) != 0 {
+		t.Fatalf("expected cleared aliases, got %v", m)
+	}
+}
+
+func TestRuntimePulseHistorical7dAnd30dSessions(t *testing.T) {
+	app := homeApp(t)
+	created := homeCreate(t, app, "HistPulseProj", "")
+	pid := created.ID()
+	proj := map[string]any{"id": pid, "name": "HistPulseProj"}
+
+	now := clock.Now().UTC().Truncate(time.Minute)
+	tRecent := now.Add(-15 * time.Minute).Format(time.RFC3339)
+	t3Days := now.Add(-3 * 24 * time.Hour).Format(time.RFC3339)
+	t20Days := now.Add(-20 * 24 * time.Hour).Format(time.RFC3339)
+
+	sessRoot := filepath.Join(filepath.Dir(app.Root), "sessions")
+
+	writeRollupSession(t, sessRoot, "s_hist000001", map[string]any{
+		"title": "Recent Session", "platform": "claude", "status": "stopped",
+		"project": proj, "created_at": tRecent, "last_activity_at": tRecent,
+		"usage": map[string]any{"input_tokens": 100, "output_tokens": 50, "total_tokens": 150},
+	}, []map[string]any{
+		{"t": tRecent, "line": `{"type":"result","result":"ok","usage":{"input_tokens":100,"output_tokens":50}}`},
+	})
+	writeRollupSession(t, sessRoot, "s_hist000003", map[string]any{
+		"title": "Three Days Ago", "platform": "codex", "status": "stopped",
+		"project": proj, "created_at": t3Days, "last_activity_at": t3Days,
+		"usage": map[string]any{"input_tokens": 700, "output_tokens": 300, "total_tokens": 1000},
+	}, []map[string]any{
+		{"t": t3Days, "line": `{"type":"result","result":"ok","usage":{"input_tokens":700,"output_tokens":300}}`},
+	})
+	writeRollupSession(t, sessRoot, "s_hist000020", map[string]any{
+		"title": "Twenty Days Ago", "platform": "gemini", "status": "stopped",
+		"project": proj, "created_at": t20Days, "last_activity_at": t20Days,
+		"usage": map[string]any{"input_tokens": 4000, "output_tokens": 1000, "total_tokens": 5000},
+	}, []map[string]any{
+		{"t": t20Days, "line": `{"type":"result","result":"ok","usage":{"input_tokens":4000,"output_tokens":1000}}`},
+	})
+	mgr, err := sessions.Open(sessRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.Sessions = mgr
+
+	sumBuckets := func(ts map[string]any) float64 {
+		var tot float64
+		for _, raw := range ts["buckets"].([]any) {
+			b := raw.(map[string]any)
+			tot += b["total"].(float64)
+		}
+		return tot
+	}
+	sessIDs := func(ts map[string]any) map[string]bool {
+		out := map[string]bool{}
+		for _, raw := range ts["sessions"].([]any) {
+			s := raw.(map[string]any)
+			out[s["id"].(string)] = true
+		}
+		return out
+	}
+
+	ov1h := mustOK(t, gpuCall(t, app, "GET", "/api/project/overview?pulse_window=1h", nil, nil), "ov 1h")
+	ts1h := ov1h.body["runtime_pulse"].(map[string]any)["token_series"].(map[string]any)
+	if got := sumBuckets(ts1h); got != 150 {
+		t.Fatalf("1h expected 150 tokens, got %v", got)
+	}
+	ids1h := sessIDs(ts1h)
+	if !ids1h["s_hist000001"] || ids1h["s_hist000003"] || ids1h["s_hist000020"] {
+		t.Fatalf("1h unexpected session set: %v", ids1h)
+	}
+
+	ov7d := mustOK(t, gpuCall(t, app, "GET", "/api/project/overview?pulse_window=7d", nil, nil), "ov 7d")
+	ts7d := ov7d.body["runtime_pulse"].(map[string]any)["token_series"].(map[string]any)
+	if len(ts7d["buckets"].([]any)) != 14 {
+		t.Fatalf("7d expected 14 buckets, got %d", len(ts7d["buckets"].([]any)))
+	}
+	if got := sumBuckets(ts7d); got != 1150 {
+		t.Fatalf("7d expected 1150 tokens (150+1000), got %v", got)
+	}
+	ids7d := sessIDs(ts7d)
+	if !ids7d["s_hist000001"] || !ids7d["s_hist000003"] || ids7d["s_hist000020"] {
+		t.Fatalf("7d unexpected session set: %v", ids7d)
+	}
+
+	ov30d := mustOK(t, gpuCall(t, app, "GET", "/api/project/overview?pulse_window=30d", nil, nil), "ov 30d")
+	ts30d := ov30d.body["runtime_pulse"].(map[string]any)["token_series"].(map[string]any)
+	if len(ts30d["buckets"].([]any)) != 30 {
+		t.Fatalf("30d expected 30 buckets, got %d", len(ts30d["buckets"].([]any)))
+	}
+	if got := sumBuckets(ts30d); got != 6150 {
+		t.Fatalf("30d expected 6150 tokens (150+1000+5000), got %v", got)
+	}
+	ids30d := sessIDs(ts30d)
+	if !ids30d["s_hist000001"] || !ids30d["s_hist000003"] || !ids30d["s_hist000020"] {
+		t.Fatalf("30d unexpected session set: %v", ids30d)
+	}
+	for _, raw := range ts30d["sessions"].([]any) {
+		s := raw.(map[string]any)
+		if bk := s["buckets"].([]any); len(bk) != 30 {
+			t.Fatalf("30d session %v expected 30 buckets, got %d", s["id"], len(bk))
+		}
 	}
 }

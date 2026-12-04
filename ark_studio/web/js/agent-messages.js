@@ -11,7 +11,7 @@
 
 import { h, relativeTime } from "./dom.js";
 import { t } from "./i18n.js";
-import { api } from "./api.js";
+import { api, projectRequest, tabProjectId } from "./api.js";
 import { agentNameEl, openModal, toast, tWho } from "./components.js";
 import { agentDisplay } from "./agent-names.js";
 import {
@@ -32,10 +32,13 @@ export const OPEN_AGENT_CONVERSATION = "ark:open-agent-conversation";
  * the dialog.
  */
 export async function messageAgent({ uid = "", title = "", projectId = "", preset = null } = {}) {
-  const sessions = preset ? [] : await api.agentSessions().then((r) => r.sessions || []).catch(() => []);
+  const cross = Boolean(projectId && projectId !== tabProjectId());
+  const sessions = preset ? []
+    : await (cross ? projectRequest(projectId, "/api/agent-sessions") : api.agentSessions())
+      .then((r) => r.sessions || []).catch(() => []);
   const route = routeMessage({ preset, unitUid: uid, sessions, projectId });
   if (route.to === "dialog") return openAgentMessage({ uid, title, projectId, preset });
-  const event = new CustomEvent(OPEN_AGENT_CONVERSATION, { detail: route, cancelable: true });
+  const event = new CustomEvent(OPEN_AGENT_CONVERSATION, { detail: { ...route, projectId }, cancelable: true });
   // Nobody took it (no sidebar in this view): the dialog.
   if (window.dispatchEvent(event)) return openAgentMessage({ uid, title, projectId, preset });
   return null;
@@ -54,9 +57,11 @@ export function setAgentMessagesEnabled(on) {
  * Open the conversation with `target` (an agent reply on the board or in
  * Needs you: "Open conversation"): the Sessions sidebar or Execute › Runs.
  */
-export function openConversation(target, { unit = "" } = {}) {
+export function openConversation(target, { unit = "", projectId = "", label = "" } = {}) {
   if (!target) return;
-  window.dispatchEvent(new CustomEvent(OPEN_AGENT_CONVERSATION, { detail: { to: "conversation", target, unit }, cancelable: true }));
+  window.dispatchEvent(new CustomEvent(OPEN_AGENT_CONVERSATION, {
+    detail: { to: "conversation", target, unit, projectId, label }, cancelable: true,
+  }));
 }
 
 /** The node menu entry, or null while the switch is off. */
@@ -88,7 +93,7 @@ export function agentMessageButton(ctx) {
     t("agent_msg.button"));
 }
 
-function threadView(messages) {
+function threadView(messages, project = "") {
   if (!messages.length) return h("p", { class: "muted" }, t("agent_msg.none_yet"));
   return h("div", { class: "agent-msg-thread" }, ...messages.slice(0, 8).map((m) => h("div", { class: "agent-msg-item" },
     h("div", { class: "row" },
@@ -97,15 +102,19 @@ function threadView(messages) {
     h("div", { class: "agent-msg-body" }, ...textWithImages(m.body)),
     ...(Array.isArray(m.thread) ? m.thread : []).map((r) => h("div", { class: "agent-msg-reply" },
       h("b", null, ...tWho("agent_msg.reply_from", r.author_label ? agentNameEl(null, r.author_label, r) : agentDisplay(r.by))), " ",
-      ...textWithImages(r.body))))));
+      ...textWithImages(r.body, undefined, { project }))))));
 }
 
 /** The dialog; `uid` ties the message to a node ("Message the agent working on this"). */
 export async function openAgentMessage({ uid = "", title = "", projectId = "", preset = null } = {}) {
+  const cross = Boolean(projectId && projectId !== tabProjectId());
+  const enc = encodeURIComponent;
   const [tokens, sessions, history] = await Promise.all([
     api.agentTokens().then((r) => r.tokens || []).catch(() => []),
-    api.agentSessions().then((r) => r.sessions || []).catch(() => []),
-    api.agentMessages(uid).then((r) => r.messages || []).catch(() => []),
+    (cross ? projectRequest(projectId, "/api/agent-sessions") : api.agentSessions()).then((r) => r.sessions || []).catch(() => []),
+    (cross
+      ? projectRequest(projectId, `/api/agent-messages${uid ? `?unit=${enc(uid)}` : ""}`)
+      : api.agentMessages(uid)).then((r) => r.messages || []).catch(() => []),
   ]);
   const targets = withPreset(messageTargets({ tokens, sessions, projectId, unitUid: uid }), preset);
   const byValue = new Map(targets.map((x) => [x.value, x]));
@@ -130,7 +139,7 @@ export async function openAgentMessage({ uid = "", title = "", projectId = "", p
   const paintHow = () => { how.textContent = t(sessionOf(select.value) ? "agent_msg.how_session" : "agent_msg.how_queue"); };
   select.addEventListener("change", paintHow);
   paintHow();
-  const threadHost = h("div", null, threadView(history));
+  const threadHost = h("div", null, threadView(history, projectId));
   const body = h("div", { class: "agent-msg" },
     uid ? h("p", null, t("agent_msg.about", { uid, title })) : null,
     h("label", { class: "field" }, h("span", null, t("agent_msg.to")), select),
@@ -154,11 +163,18 @@ export async function openAgentMessage({ uid = "", title = "", projectId = "", p
             const session = sessionOf(select.value);
             if (session) {
               const message = uid ? `${text}\n\n${t("agent_msg.session_node", { uid })}` : text;
-              if (byValue.get(select.value)?.resume) await api.continueSession(session, message);
-              else await api.sessionSteer(session, message);
+              if (byValue.get(select.value)?.resume) {
+                if (cross) await projectRequest(projectId, `/api/agent-sessions/${enc(session)}/continue`, { method: "POST", body: { text: message } });
+                else await api.continueSession(session, message);
+              } else {
+                if (cross) await projectRequest(projectId, `/api/agent-sessions/${enc(session)}/steer`, { method: "POST", body: { text: message } });
+                else await api.sessionSteer(session, message);
+              }
               toast(t("agent_msg.sent_session"));
             } else {
-              await api.sendAgentMessage({ body: text, unit: uid || undefined, target: select.value });
+              const payload = { body: text, unit: uid || undefined, target: select.value };
+              if (cross) await projectRequest(projectId, "/api/agent-messages", { method: "POST", body: payload });
+              else await api.sendAgentMessage(payload);
               toast(t("agent_msg.sent_queue"));
             }
           } catch (err) {

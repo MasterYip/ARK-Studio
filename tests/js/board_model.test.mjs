@@ -123,3 +123,358 @@ test("actorName reads actors and falls back for the browser actor", () => {
   assert.equal(m.actorName("bob"), "bob");
   assert.equal(m.actorName("", "x"), "x");
 });
+
+test("T-0264 filterUnreadMessages and filterUnreadProjects filter only when enabled", () => {
+  const msgs = [
+    { key: "review:T-1", new: true },
+    { key: "review:T-2", new: false },
+    { key: "decision:D-1", new: true },
+  ];
+  assert.equal(m.filterUnreadMessages(msgs, false).length, 3);
+  assert.deepEqual(m.filterUnreadMessages(msgs, true).map((x) => x.key), ["review:T-1", "decision:D-1"]);
+
+  const entries = [
+    { project: { id: "p1" }, messages: [{ key: "a", new: false }] },
+    { project: { id: "p2" }, messages: [{ key: "b", new: true }, { key: "c", new: false }] },
+    { project: { id: "p3" }, messages: [] },
+  ];
+  assert.equal(m.filterUnreadProjects(entries, false).length, 3);
+  assert.deepEqual(m.filterUnreadProjects(entries, true).map((e) => e.project.id), ["p2"]);
+});
+
+test("T-0269 global board modes, allBoardMessages, unifiedKindCounts, and groupByProject", () => {
+  assert.equal(m.normalizeGlobalBoardMode("unified"), "unified");
+  assert.equal(m.normalizeGlobalBoardMode("projects"), "projects");
+  assert.equal(m.normalizeGlobalBoardMode("lanes"), "lanes");
+  assert.equal(m.normalizeGlobalBoardMode("bogus"), "unified");
+  assert.equal(m.normalizeUnifiedGroupMode("line"), "line");
+  assert.equal(m.normalizeUnifiedGroupMode("project"), "project-line");
+  assert.equal(m.normalizeUnifiedGroupMode("project-line"), "project-line");
+  assert.equal(m.normalizeUnifiedGroupMode("unknown"), "project-line");
+
+  const board = {
+    projects: [
+      {
+        id: "p1", name: "Alpha",
+        groups: {
+          decision: [{ uid: "D-1", title: "Pick A", lines: ["vision"], since: "2026-12-03T08:00:00Z", new: true }],
+          review: [{ uid: "T-1", title: "Review 1", lines: ["vision"], since: "2026-12-03T07:00:00Z", new: false }],
+          reply: [{ id: 10, uid: "T-1", kind: "mention", at: "2026-12-03T09:00:00Z", new: true }],
+        },
+      },
+      {
+        id: "p2", name: "Beta",
+        groups: {
+          session: [{ id: "s1", state: "waiting", lines: ["audio"], at: "2026-12-03T09:30:00Z", new: true }],
+          assigned: [{ uid: "T-9", title: "Assigned task", since: "2026-12-03T06:00:00Z", new: false }],
+        },
+      },
+    ],
+  };
+
+  const all = m.allBoardMessages(board);
+  assert.equal(all.length, 5);
+  assert.equal(all[0].project, "p2"); // newest unseen first
+  assert.equal(m.allBoardMessages(board, { onlyUnread: true }).length, 3);
+  assert.equal(m.allBoardMessages(board, { project: "p1" }).length, 3);
+
+  const counts = m.unifiedKindCounts(all);
+  assert.equal(counts.all, 5);
+  assert.equal(counts.new, 3);
+  assert.equal(counts.decision, 1);
+  assert.equal(counts.decision_new, 1);
+  assert.equal(counts.review, 1);
+  assert.equal(counts.review_new, 0);
+  assert.equal(counts.reply, 1);
+  assert.equal(counts.mention, 1);
+  assert.equal(counts.session, 1);
+  assert.equal(counts.assigned, 1);
+
+  const byProj = m.groupByProject(all);
+  assert.deepEqual(byProj.map((g) => g.project), ["p1", "p2"]); // p1 has 2 unseen, p2 has 1 unseen
+  assert.equal(byProj[0].items.length, 3);
+  assert.equal(byProj[1].items.length, 2);
+
+  // Two-level Project -> Research Line hierarchy
+  const byProjLine = m.groupByProjectLine(all);
+  assert.deepEqual(byProjLine.map((g) => g.project), ["p1", "p2"]);
+  assert.deepEqual(byProjLine[0].lines.map((l) => l.line), ["vision"]); // reply on T-1 inherits "vision"
+  assert.equal(byProjLine[0].lines[0].items.length, 3);
+  assert.deepEqual(byProjLine[1].lines.map((l) => l.line), ["audio", ""]); // no-line last
+});
+
+test("aggregateRuntimePulse merges needs, all running agent curves, shared GPU servers and devices", () => {
+  const agg = m.aggregateRuntimePulse([
+    {
+      id: "p1", name: "Alpha",
+      pulse: {
+        health: "attention",
+        needs_breakdown: { approval: 1, approval_unread: 1, decision: 2, decision_unread: 1, total: 3, unread: 2 },
+        agents: {
+          running: 2, waiting: 1, errored: 0, stalled: 0, total: 3,
+          items: [
+            { id: "s_run_1", title: "Alpha Run 1", state: "running", tokens: 5000, last_at: "2026-12-03T10:00:00Z" },
+            { id: "s_run_0tok", title: "Alpha Fresh Run", state: "running", tokens: 0, last_at: "2026-12-03T10:05:00Z" },
+          ],
+        },
+        token_series: {
+          window_min: 60, bucket_min: 5,
+          buckets: [
+            { at: "2026-12-03T09:55:00Z", total: 1000, cache_read: 200, events: 2 },
+            { at: "2026-12-03T10:00:00Z", total: 2000, cache_read: 400, events: 4 },
+          ],
+          sessions: [
+            { id: "s_run_1", title: "Alpha Run 1", state: "running", tokens_1h: 3000, buckets: [1000, 2000] },
+          ],
+        },
+        gpu: {
+          configured: true, enabled: true, running: 1, queued: 1, failed: 0,
+          items: [{ id: "j1", name: "train-a", status: "running", server_name: "gpu-01" }],
+          servers: [{
+            name: "gpu-01", occupied_by_us: true,
+            slots: [
+              { index: 0, util_pct: 80, own_util_pct: 80, mem_pct: 60, own_mem_pct: 60, ours: true, tasks: ["T-1"] },
+              { index: 1, util_pct: 5, own_util_pct: 0, mem_pct: 5, own_mem_pct: 0, ours: false, tasks: [] },
+            ],
+          }],
+        },
+        devices: {
+          items: [{ id: "d1", label: "gpu-01", kind: "gpu-server", state: "online", running_jobs: 1 }],
+        },
+      },
+    },
+    {
+      id: "p2", name: "Beta",
+      pulse: {
+        health: "alert",
+        needs_breakdown: { acceptance: 4, acceptance_unread: 3, total: 4, unread: 3 },
+        agents: {
+          running: 1, waiting: 0, errored: 1, stalled: 0, total: 2,
+          items: [
+            { id: "s_run_2", title: "Beta Run", state: "running", tokens: 9000, last_at: "2026-12-03T10:02:00Z" },
+            { id: "s_err_1", title: "Beta Err", state: "error", tokens: 1200, last_at: "2026-12-03T09:50:00Z" },
+          ],
+        },
+        token_series: {
+          window_min: 60, bucket_min: 5,
+          buckets: [
+            { at: "2026-12-03T09:55:00Z", total: 500, cache_read: 100, events: 1 },
+            { at: "2026-12-03T10:00:00Z", total: 4000, cache_read: 800, events: 6 },
+          ],
+          sessions: [
+            { id: "s_run_2", title: "Beta Run", state: "running", tokens_1h: 4500, buckets: [500, 4000] },
+          ],
+        },
+        gpu: {
+          configured: true, enabled: true, running: 1, queued: 0, failed: 1,
+          items: [{ id: "j2", name: "eval-b", status: "running", server_name: "gpu-01" }],
+          servers: [{
+            name: "gpu-01", occupied_by_us: true,
+            slots: [
+              { index: 0, util_pct: 80, own_util_pct: 0, mem_pct: 60, own_mem_pct: 0, ours: false, tasks: [] },
+              { index: 1, util_pct: 70, own_util_pct: 70, mem_pct: 50, own_mem_pct: 50, ours: true, tasks: ["T-2"] },
+            ],
+          }],
+        },
+        devices: {
+          items: [
+            { id: "d1", label: "gpu-01", kind: "gpu-server", state: "online", running_jobs: 1 },
+            { id: "d2", label: "pc-01", kind: "worker", state: "online", running_jobs: 0 },
+          ],
+        },
+      },
+    },
+  ]);
+
+  // Health & needs totals
+  assert.equal(agg.health, "alert");
+  assert.equal(agg.needs_breakdown.total, 7);
+  assert.equal(agg.needs_breakdown.unread, 5);
+  assert.equal(agg.needs_breakdown.approval, 1);
+  assert.equal(agg.needs_breakdown.acceptance, 4);
+  assert.equal(agg.needs_breakdown.decision, 2);
+
+  // Agents & token curves: ALL 3 running sessions (including 0-tok fresh running session!) appear
+  assert.equal(agg.agents.running, 3);
+  assert.equal(agg.agents.errored, 1);
+  assert.deepEqual(agg.token_series.buckets.map((b) => b.total), [1500, 6000]);
+  assert.deepEqual(agg.token_series.sessions.map((s) => s.id), ["s_run_2", "s_run_1", "s_run_0tok"]);
+  assert.equal(agg.token_series.sessions[0].project_name, "Beta");
+  assert.equal(agg.token_series.sessions[2].project_name, "Alpha");
+  // Color index synced between agent items and token curves
+  const colorMap = new Map(agg.token_series.sessions.map((s) => [s.id, s.color_index]));
+  for (const it of agg.agents.items) {
+    if (colorMap.has(it.id)) assert.equal(it.color_index, colorMap.get(it.id));
+  }
+
+  // GPU server deduplicated & slot ownership merged across projects
+  assert.equal(agg.gpu.servers.length, 1);
+  assert.equal(agg.gpu.total_gpus, 2);
+  assert.equal(agg.gpu.ours_gpus, 2);
+  assert.equal(agg.gpu.free_gpus, 0);
+  assert.equal(agg.gpu.running, 2);
+  assert.equal(agg.gpu.queued, 1);
+  assert.equal(agg.gpu.failed, 1);
+
+  // Devices deduplicated & running_jobs summed
+  assert.equal(agg.devices.total, 2);
+  assert.equal(agg.devices.online, 2);
+  assert.equal(agg.devices.workers, 1);
+  assert.equal(agg.devices.items.find((d) => d.id === "d1").running_jobs, 2);
+});
+
+test("aggregateOverview merges Hero stats, KPIs and 14-day trend bars across projects", () => {
+  const ov = m.aggregateOverview([
+    {
+      id: "p1",
+      overview: {
+        stats: { total: 100, links: 140, by_type: { claim: 12, task: 50 } },
+        kpis: { active: { now: 10 }, review: { now: 3 }, blocked: { now: 1 }, overdue: { now: 0 }, open: { now: 22 } },
+        days: [
+          { date: "2026-12-02", created: 4, completed: 2 },
+          { date: "2026-12-03", created: 6, completed: 5 },
+        ],
+        updated: "2026-12-03T10:00:00Z",
+      },
+    },
+    {
+      id: "p2",
+      overview: {
+        stats: { total: 40, links: 60, by_type: { claim: 4, task: 18 } },
+        kpis: { active: { now: 5 }, review: { now: 2 }, blocked: { now: 2 }, overdue: { now: 1 }, open: { now: 11 } },
+        days: [
+          { date: "2026-12-02", created: 3, completed: 1 },
+          { date: "2026-12-03", created: 2, completed: 4 },
+        ],
+        updated: "2026-12-03T11:30:00Z",
+      },
+    },
+  ]);
+  assert.equal(ov.hasData, true);
+  assert.equal(ov.projectCount, 2);
+  assert.equal(ov.stats.total, 140);
+  assert.equal(ov.stats.links, 200);
+  assert.equal(ov.stats.by_type.claim, 16);
+  assert.equal(ov.stats.by_type.task, 68);
+  assert.equal(ov.kpis.active.now, 15);
+  assert.equal(ov.kpis.review.now, 5);
+  assert.equal(ov.kpis.blocked.now, 3);
+  assert.equal(ov.kpis.overdue.now, 1);
+  assert.equal(ov.kpis.open.now, 33);
+  assert.deepEqual(ov.days, [
+    { date: "2026-12-02", created: 7, completed: 3 },
+    { date: "2026-12-03", created: 8, completed: 9 },
+  ]);
+  assert.equal(ov.updated, "2026-12-03T11:30:00Z");
+});
+
+test("groupTokenSeries splits sessions by provider, model, and project with independent peaks", async () => {
+  const hw = await import("../../ark_studio/web/js/home-widgets-model.js");
+  const sessions = [
+    { id: "s1", title: "Big", provider: "antigravity", model: "gemini-3-pro", project_id: "p1", project_name: "ARK", state: "running", tokens_1h: 2800000, buckets: [0, 2500000, 300000] },
+    { id: "s2", title: "Small", provider: "claude", model: "claude-sonnet", project_id: "p2", project_name: "FPS", state: "running", tokens_1h: 1700, buckets: [500, 1200, 0] },
+    { id: "s3", title: "Second", provider: "antigravity", model: "gemini-3-flash", project_id: "p2", project_name: "FPS", state: "idle", tokens_1h: 4000, buckets: [1000, 2000, 1000] },
+  ];
+  const byProv = hw.groupTokenSeries(sessions, "provider", { bucketLen: 3 });
+  assert.deepEqual(byProv.map((g) => g.label), ["Antigravity", "Claude"]);
+  assert.equal(byProv[0].sessions.length, 2);
+  assert.equal(byProv[0].peak, 2502000);
+  assert.equal(byProv[1].sessions.length, 1);
+  assert.equal(byProv[1].peak, 1200); // independent scale, not squashed by 2.5M!
+
+  const byProj = hw.groupTokenSeries(sessions, "project", { bucketLen: 3 });
+  assert.deepEqual(byProj.map((g) => g.label), ["ARK", "FPS"]);
+  assert.equal(byProj[1].sessions.length, 2);
+
+  // Regression: literal "None" / "null" provider strings (from pyjson.Str(nil)) must fall back to platform/model
+  const withNone = hw.groupTokenSeries([
+    { id: "s4", title: "A", provider: "None", platform: "antigravity", model: "gemini-4-neon-high", state: "running", tokens_1h: 1000, buckets: [1000] },
+    { id: "s5", title: "B", provider: "None", platform: "", model: "claude-opus-4", state: "idle", tokens_1h: 500, buckets: [500] },
+  ], "provider", { bucketLen: 1 });
+  assert.deepEqual(withNone.map((g) => g.label), ["Antigravity", "Claude"]);
+});
+
+test("T-0269 R5 multi-select project filter helpers (normalize, toggle, filterEntries, allBoardMessages)", () => {
+  const avail = ["p1", "p2", "p3"];
+  assert.equal(m.normalizeSelectedProjects(null, avail), null);
+  assert.equal(m.normalizeSelectedProjects("all", avail), null);
+  assert.deepEqual(m.normalizeSelectedProjects("p2", avail), ["p2"]);
+  assert.deepEqual(m.normalizeSelectedProjects(["p1", "p2", "p1"], avail), ["p1", "p2"]);
+  // All available selected collapses to null (unfiltered)
+  assert.equal(m.normalizeSelectedProjects(["p1", "p2", "p3"], avail), null);
+  // Explicit empty array stays empty (none selected)
+  assert.deepEqual(m.normalizeSelectedProjects([], avail), []);
+  // Stale IDs that no longer exist fall back to null (all)
+  assert.equal(m.normalizeSelectedProjects(["deleted_1"], avail), null);
+
+  // Toggle from all -> removes one project
+  const afterUncheck = m.toggleSelectedProject(null, "p2", avail);
+  assert.deepEqual(afterUncheck, ["p1", "p3"]);
+  // Toggle back -> collapses back to null (all)
+  assert.equal(m.toggleSelectedProject(afterUncheck, "p2", avail), null);
+  // Toggle another off -> leaves single project
+  assert.deepEqual(m.toggleSelectedProject(afterUncheck, "p3", avail), ["p1"]);
+
+  const data = {
+    projects: [
+      { id: "p1", name: "One", groups: { decision: [{ uid: "D-1", title: "A", new: true, since: "2026-12-03T10:00:00Z" }] } },
+      { id: "p2", name: "Two", groups: { review: [{ uid: "T-2", title: "B", new: false, since: "2026-12-03T11:00:00Z" }] } },
+      { id: "p3", name: "Three", groups: { decision: [{ uid: "D-3", title: "C", new: true, since: "2026-12-03T12:00:00Z" }] } },
+    ],
+  };
+  const entries = m.boardProjects(data);
+  assert.deepEqual(m.filterEntriesByProjects(entries, null).map((e) => e.project.id).sort(), ["p1", "p2", "p3"]);
+  assert.deepEqual(m.filterEntriesByProjects(entries, ["p1", "p3"]).map((e) => e.project.id).sort(), ["p1", "p3"]);
+  assert.deepEqual(m.filterEntriesByProjects(entries, []).map((e) => e.project.id), []);
+
+  assert.deepEqual(m.allBoardMessages(data, { projects: ["p1", "p3"] }).map((x) => x.project).sort(), ["p1", "p3"]);
+  assert.deepEqual(m.allBoardMessages(data, { projects: [] }), []);
+});
+
+test("aggregateRuntimePulse preserves 7d/30d token series windows and MyBoard/Home pulse_window wiring", async () => {
+  const hw = await import("../../ark_studio/web/js/home-widgets-model.js");
+  const buckets30 = Array.from({ length: 30 }, (_, i) => ({
+    at: new Date(Date.UTC(2026, 10, 5 + i)).toISOString(),
+    total: i === 29 ? 4000 : 100,
+    cache_read: 0,
+    events: 1,
+  }));
+  const agg = m.aggregateRuntimePulse([
+    {
+      id: "p1", name: "Alpha",
+      pulse: {
+        health: "healthy",
+        agents: { running: 1, total: 1, items: [{ id: "s1", title: "A", state: "running", tokens: 6900 }] },
+        token_series: {
+          window_label: "30d",
+          window_min: 43200,
+          bucket_min: 1440,
+          buckets: buckets30,
+          sessions: [{ id: "s1", title: "A", state: "running", tokens_1h: 6900, buckets: buckets30.map((b) => b.total) }],
+        },
+      },
+    },
+  ]);
+  assert.equal(agg.token_series.window_min, 43200);
+  assert.equal(agg.token_series.bucket_min, 1440);
+  assert.equal(agg.token_series.buckets.length, 30);
+  const norm = hw.normalizePulse(agg);
+  assert.equal(norm.token_series.window_label, "30d");
+  assert.equal(norm.agents.token_curve.window_label, "30d");
+
+  // Verify MyBoard + Overview + App pulse_window wiring is intact.
+  const apiSrc = await readFile(new URL("../../ark_studio/web/js/api.js", import.meta.url), "utf8");
+  assert.match(apiSrc, /meBoard:\s*\(\{\s*project\s*=\s*"",\s*fresh\s*=\s*false,\s*pulseWindow\s*=\s*""\s*\}/);
+  assert.match(apiSrc, /pulse_window:\s*pulseWindow\s*\|\|\s*undefined/);
+
+  const boardUiSrc = await readFile(new URL("../../ark_studio/web/js/board-ui.js", import.meta.url), "utf8");
+  assert.match(boardUiSrc, /api\.meBoard\(\{\s*project,\s*fresh,\s*pulseWindow:/);
+  assert.match(boardUiSrc, /onRefreshPulse:\s*\(\{\s*window:\s*win\s*\}\s*=\s*\{\}\)\s*=>\s*reload\(true,\s*win\)/);
+  assert.match(boardUiSrc, /PULSE_WINDOW_CHANGED/);
+
+  const overviewSrc = await readFile(new URL("../../ark_studio/web/js/views/overview.js", import.meta.url), "utf8");
+  assert.match(overviewSrc, /api\.overview\(\s*\{\s*noCache:\s*true\s*\}/);
+
+  const appSrc = await readFile(new URL("../../ark_studio/web/js/app.js", import.meta.url), "utf8");
+  assert.match(appSrc, /pulse_window:\s*getCurveWindow\(\)/);
+});

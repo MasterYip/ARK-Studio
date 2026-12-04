@@ -41,12 +41,52 @@ export function openInEditorItem(ctx, unit) {
   };
 }
 
+function cardProjectOf(el) {
+  const host = el?.closest?.("[data-project], [data-hc-project]");
+  return host?.dataset?.project || host?.dataset?.hcProject || "";
+}
+
+function crossProjectCtx(ctx, projectId) {
+  const proj = (ctx.S?.projects || []).find((p) => p.id === projectId);
+  const name = proj?.name || projectId;
+  const enc = encodeURIComponent;
+  const openEditorHash = (uid) => `#/editor/${enc(`unit:${uid}`)}`;
+  const session = proj?.permission
+    ? { ...(ctx.S?.session || {}), project_permission: proj.permission }
+    : { ...(ctx.S?.session || {}) };
+  return {
+    ...ctx,
+    crossProject: true,
+    S: { ...(ctx.S || {}), project: { id: projectId, name }, session, units: [], detail: null },
+    openUnit: (uid) => ctx.switchProject?.({ id: projectId, name }, { targetHash: openEditorHash(uid) }),
+    openInEditor: (source) => (source?.uid
+      ? ctx.switchProject?.({ id: projectId, name }, { targetHash: openEditorHash(source.uid) })
+      : null),
+    locateInMap: (uid) => ctx.switchProject?.({ id: projectId, name }, { afterOpen: () => ctx.locateInMap?.(uid) }),
+    refresh: () => ctx.refreshMyBoard?.(true),
+    unitsChanged: () => ctx.refreshMyBoard?.(true),
+  };
+}
+
+function contextForRow(ctx, row) {
+  const cardProject = cardProjectOf(row);
+  if (cardProject && cardProject !== ctx.S?.project?.id) return crossProjectCtx(ctx, cardProject);
+  return ctx;
+}
+
 export function unitMenuItems(ctx, unit, event = null) {
   const uid = String(unit?.uid || unit?.id || "");
+  if (unit?.reviewGroup) {
+    return [
+      locateInMapItem(unit, ctx),
+      { label: t("unit_menu.copy_uid"), icon: "copy", onClick: () => copyText(uid) },
+    ];
+  }
+  const project = ctx?.S?.project?.id || "";
   return [
     {
       id: "open-details", label: t("unit_menu.open_details"), icon: "search",
-      onClick: () => ctx.openUnit?.(uid, event ? { x: event.clientX, y: event.clientY } : null),
+      onClick: () => ctx.openUnit?.(uid, event ? { x: event.clientX, y: event.clientY } : null, { revealPane: true }),
     },
     openInEditorItem(ctx, unit),
     locateInMapItem(unit, ctx),
@@ -54,8 +94,8 @@ export function unitMenuItems(ctx, unit, event = null) {
     { separator: true },
     assignMenuItem([unit], ctx),
     agentMessageMenuItem(ctx, unit), // experimental, null while off
-    exportBundleMenuItem([{ uid }]),
-    projectSplitMenuItem(ctx, unit),
+    exportBundleMenuItem([{ uid }], undefined, { project }),
+    ctx?.crossProject ? null : projectSplitMenuItem(ctx, unit),
     { label: t("unit_menu.copy_uid"), icon: "copy", onClick: () => copyText(uid) },
   ];
 }
@@ -76,10 +116,11 @@ export function installUnitContextMenu(ctx) {
     const uid = row?.dataset.unitRef;
     if (!uid) return;
     event.preventDefault();
+    const menuCtx = contextForRow(ctx, row);
     // A row may add its own items first (Needs you: Mark as read / unread).
     const extras = typeof row.menuExtras === "function" ? row.menuExtras() : [];
     openContextMenu({ x: event.clientX, y: event.clientY,
-      items: [...extras, ...(extras.length ? [{ separator: true }] : []), ...unitMenuItems(ctx, rowUnit(row), event)] });
+      items: [...extras, ...(extras.length ? [{ separator: true }] : []), ...unitMenuItems(menuCtx, rowUnit(row), event)] });
   });
   // Phones: a long press on a row or card raises the same menu.
   installLongPress();
@@ -89,26 +130,42 @@ export function installUnitContextMenu(ctx) {
     const target = event.target instanceof Element ? event.target : null;
     if (!target || target.closest("button, a, input, textarea, select")) return;
     const row = target.closest("[data-unit-ref]");
-    if (!row?.dataset.unitRef) return;
-    openUnitInEditor(ctx, { uid: row.dataset.unitRef });
+    if (!row?.dataset.unitRef || row.dataset.reviewGroup) return;
+    openUnitInEditor(contextForRow(ctx, row), { uid: row.dataset.unitRef });
   });
   // Alt+M (Settings › Shortcuts): locate the focused row's node, else the
   // node open in the inspector, in the research map.  Canvas graphs and the
   // command palette handle the key themselves.
+  const activeDrawerUnit = (el) => {
+    const drawer = el?.closest?.(".drawer[data-unit-uid]");
+    const uid = drawer?.dataset.unitUid || "";
+    if (uid) return { uid, title: ctx.S?.detail?.uid === uid ? ctx.S.detail.title : "" };
+    return ctx.S?.drawerOpen && ctx.S.detail?.uid ? ctx.S.detail : null;
+  };
   document.addEventListener("keydown", (event) => {
     if (event.defaultPrevented || !isLocateShortcut(event)) return;
     const target = event.target instanceof Element ? event.target : null;
     if (target?.closest("input, textarea, select, [contenteditable='true'], .graph-focusable")) return;
-    const row = document.activeElement?.closest?.("[data-unit-ref]");
-    const unit = row ? rowUnit(row) : ctx.S?.drawerOpen && ctx.S.detail?.uid ? ctx.S.detail : null;
-    if (unit && locateUnit(unit, ctx)) event.preventDefault();
+    const active = document.activeElement instanceof Element ? document.activeElement : target;
+    const row = active?.closest?.("[data-unit-ref]");
+    if (row?.dataset.reviewGroup) return;
+    const unit = row ? rowUnit(row) : activeDrawerUnit(active);
+    const locateCtx = row ? contextForRow(ctx, row) : ctx;
+    if (unit && locateUnit(unit, locateCtx)) event.preventDefault();
   });
   document.addEventListener("keydown", (event) => {
-    if (event.key !== "Enter" || !event.altKey || event.ctrlKey || event.metaKey) return;
-    const row = document.activeElement?.closest?.("[data-unit-ref]");
-    if (!row?.dataset.unitRef) return;
-    event.preventDefault();
-    openUnitInEditor(ctx, { uid: row.dataset.unitRef });
+    if (event.defaultPrevented || event.key !== "Enter" || !event.altKey || event.ctrlKey || event.metaKey) return;
+    const target = event.target instanceof Element ? event.target : null;
+    if (target?.closest("input, textarea, select, [contenteditable='true'], .graph-focusable")) return;
+    const active = document.activeElement instanceof Element ? document.activeElement : target;
+    const row = active?.closest?.("[data-unit-ref]");
+    if (row?.dataset.unitRef && !row.dataset.reviewGroup) {
+      event.preventDefault();
+      openUnitInEditor(contextForRow(ctx, row), { uid: row.dataset.unitRef });
+      return;
+    }
+    const unit = activeDrawerUnit(active);
+    if (unit?.uid && openUnitInEditor(ctx, unit)) event.preventDefault();
   });
 }
 

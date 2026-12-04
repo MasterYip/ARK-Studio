@@ -77,9 +77,14 @@ export function gpuResourcesPanel(ctx, S, tasks) {
         ? t("tasks.gpu.checked", { time: relativeTime(data.checked_at) }) : t("tasks.gpu.probe");
     };
     try {
-      // First paint from the last probe this account saw (its time is shown).
+      // First paint from the last probe this account saw (its time is shown);
+      // manual Refresh forces a fresh probe before reading the dashboard so
+      // SWR cache is refreshed on demand while tab opens remain instant.
       if (host) show(await host.read());
-      else if (first) await cachedThenFresh("/api/gpu/dashboard", (options) => api.gpuDashboard(options), show);
+      else if (manual) {
+        await api.gpuProbe({ fresh: true }).catch(() => null);
+        show(await api.gpuDashboard({ fresh: true }));
+      } else if (first) await cachedThenFresh("/api/gpu/dashboard", (options) => api.gpuDashboard(options), show);
       else show(await api.gpuDashboard({ fresh: true }));
     } catch (err) {
       if (!lastData) {

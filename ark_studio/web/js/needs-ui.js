@@ -693,7 +693,7 @@ export function needsRow(ctx, item, { select = null, lines = [], plus = false, i
 // a one-line note that grows on focus, the decision's options as quick
 // picks, Ctrl+Enter for the main action.  Same writes as the dialogs
 // (a comment of kind decided / accepted / sent_back, then the status).
-const decisionBodies = new Map(); // uid|updated_at -> options, so a redraw does not ask again
+const decisionBodies = new Map(); // project|uid|updated_at -> options, so a redraw does not ask again
 
 export function inlineComposer(ctx, item, kind, open) {
   const decision = kind === "decision";
@@ -705,7 +705,7 @@ export function inlineComposer(ctx, item, kind, open) {
   autoGrowTextarea(note, { max: 320 });
   const picks = h("div", { class: "needs-inline-options", hidden: true });
   if (decision) {
-    const key = `${item.uid}|${item.updated_at || ""}`;
+    const key = `${ctx.S.project?.id || ""}|${item.uid}|${item.updated_at || ""}`;
     const show = (options) => {
       picks.replaceChildren(...options.slice(0, 6).map((o) => h("button", {
         class: "needs-inline-option", type: "button", title: o,
@@ -776,10 +776,15 @@ export function stripMd(text) {
 // once it is on screen (a hidden or scrolled-away row loads nothing): every
 // review of a project with hundreds of videos each starting a media player
 // froze the page.
+function openLightboxMedia(item) {
+  const src = mediaUrl(item);
+  if (src) window.open(src, "_blank", "noopener");
+}
+
 function needsStrip(ctx, item, media) {
   const preview = (index) => openMediaLightbox({
     items: needsLightboxItems(media, (uid) => t("needs.from", { uid })),
-    index, title: item.title || item.uid || "", srcOf: mediaUrl,
+    index, title: item.title || item.uid || "", srcOf: mediaUrl, onOpen: openLightboxMedia,
   });
   const strip = h("div", { class: "needs-media" }, media.map((m, index) => needsThumb(ctx, m, index, preview)));
   strip.addEventListener("wheel", (event) => stripWheel(strip, event), { passive: false });
@@ -865,11 +870,13 @@ function needsThumb(ctx, media, index, preview) {
   if (kind === "image") attachImageContextMenu(thumb, () => ({ src: mediaUrl(media), kind: "image", caption: label }));
   if (!media.from) return thumb;
   // Borrowed from a linked node: say which, and link to it.
+  const pid = ctx.S.project?.id || "";
+  const href = `?${pid ? `project=${encodeURIComponent(pid)}&` : ""}unit=${encodeURIComponent(media.from.uid)}#/home`;
   return h("span", { class: "needs-thumb-wrap borrowed" }, thumb,
     h("a", {
-      class: "needs-from", href: `?unit=${encodeURIComponent(media.from.uid)}#/home`,
+      class: "needs-from", href,
       title: t("needs.from_title", { uid: media.from.uid, title: media.from.title || "" }),
-      dataset: { unitRef: media.from.uid },
+      dataset: { unitRef: media.from.uid, ...(pid ? { project: pid } : {}) },
       onclick: (event) => { event.preventDefault(); ctx.openUnit(media.from.uid); },
     }, from));
 }
@@ -890,9 +897,10 @@ export function noteDialog(ctx, item, {
   input.value = initial;
   attachImagePaste(input, { unit: item.uid, project: ctx.S.project?.id || "" });
   const threads = threadComments(history).slice(-5);
+  const project = ctx.S.project?.id || "";
   const line = (c) => h("div", { class: `needs-history-item kind-${c.kind}${c.resolved ? " resolved" : ""}` },
     h("b", null, `${t(`comments.kind.${c.kind}`)} · ${displayName(authorName(c)) || t(`comments.author.${c.kind === "agent_reply" ? "agent" : "user"}`)} · ${fmtDate(c.created_at)}`),
-    commentBody(c.body));
+    commentBody(c.body, { project }));
   const past = threads.length ? h("div", { class: "needs-history" },
     h("div", { class: "muted" }, t("needs.previous_notes")),
     threads.map((thread) => h("div", { class: "needs-history-thread" },
@@ -1127,9 +1135,10 @@ export function diffView(ctx, info) {
   const blocks = diffBlocks(info?.diff?.hunks);
   const media = (info?.media_new || []).filter((m) => previewKind(m));
   const body = h("div", { class: "review-diff" });
+  const project = ctx.S.project?.id || "";
   appendFolded(body, blocks.map((block) => {
     if (block.op === "skip") return h("div", { class: "review-diff-skip" }, t("review_req.unchanged_lines", { n: block.n }));
-    if (block.op === "add") return h("div", { class: "review-diff-add" }, richText(block.text));
+    if (block.op === "add") return h("div", { class: "review-diff-add" }, richText(block.text, project ? { project } : {}));
     if (block.op === "del") return h("div", { class: "review-diff-del" }, block.text);
     return h("div", { class: "review-diff-same" }, block.text);
   }), { limit: 40 }); // a long diff folds instead of scrolling inside the page
@@ -1148,10 +1157,11 @@ export async function revealAnchor(ctx, anchor, selfUid = "") {
   if (anchor.kind === "media") { openMediaAnchor(anchor); return; }
   const uid = anchorUnit(anchor, selfUid);
   if (!uid) return;
-  await ctx.openUnit(uid, null, { readOnly: true });
+  const crossProject = Boolean(ctx?.base && ctx.base.S?.project?.id !== ctx.S?.project?.id);
+  await ctx.openUnit(uid, null, { readOnly: true, revealPane: true });
   if (anchor.kind !== "heading" || !anchor.slug) return;
-  const deadline = Date.now() + 2500;
-  const all = () => [...document.querySelectorAll(".drawer [data-anchor]")];
+  const deadline = Date.now() + (crossProject ? 8000 : 2500);
+  const all = () => [...document.querySelectorAll(".drawer [data-anchor], .nd-preview [data-anchor], .editor-node-preview [data-anchor]")];
   const find = () => all().find((el) => el.dataset.anchor === anchor.slug);
   let target = find();
   while (!target && Date.now() < deadline) {
@@ -1173,16 +1183,25 @@ export async function revealAnchor(ctx, anchor, selfUid = "") {
   revealElement(() => all().find((el) => el.dataset.anchor === slug) || target, { flashClass: "anchor-flash", flashMs: 2000 });
 }
 
-function openMediaAnchor(anchor) {
+export function openMediaAnchor(anchor) {
   const item = anchor.media_item;
   if (!item) { toast(t("review_req.anchor_missing"), "err"); return; }
   const kind = item.preview_kind || previewKind(item) || (anchor.start != null ? "video" : "image");
-  openMediaLightbox({ items: [{ ...item, kind }], index: 0, title: item.caption || item.unit || "", srcOf: mediaUrl });
+  const timeLabel = anchor.start != null
+    ? `${clockLabel(anchor.start)}${anchor.end != null ? `–${clockLabel(anchor.end)}` : ""}`
+    : "";
+  openMediaLightbox({
+    items: [{ ...item, kind, startTime: anchor.start, endTime: anchor.end, timeLabel }],
+    index: 0, title: item.caption || item.unit || "", srcOf: mediaUrl, onOpen: openLightboxMedia,
+  });
   if (kind !== "video" || anchor.start == null) return;
   const seek = (tries = 0) => {
-    const videos = [...document.querySelectorAll("video")].filter((v) => v.closest("[class*='lightbox']"));
+    const videos = [...document.querySelectorAll(".iv-media-overlay video, .iv-overlay video")];
     const video = videos[videos.length - 1];
     if (!video) { if (tries < 30) setTimeout(() => seek(tries + 1), 60); return; }
+    if (timeLabel) video.title = timeLabel;
+    if (video.dataset.anchorSeekBound) return;
+    video.dataset.anchorSeekBound = "1";
     const start = () => { video.currentTime = anchor.start; video.play?.()?.catch?.(() => {}); };
     if (video.readyState >= 1) start(); else video.addEventListener("loadedmetadata", start, { once: true });
     if (anchor.end != null) {
@@ -1191,7 +1210,6 @@ function openMediaAnchor(anchor) {
       };
       video.addEventListener("timeupdate", stop);
     }
-    video.title = `${clockLabel(anchor.start)}${anchor.end != null ? `–${clockLabel(anchor.end)}` : ""}`;
   };
   seek();
 }
@@ -1390,7 +1408,7 @@ function reviewGroupCard(ctx, group) {
 
 // Accept / Approve: checked members are accepted (or approved -> active),
 // unchecked ones sent back (with the note).  Send back: every pending member goes back.
-function reviewGroupDialog(ctx, group, accept) {
+export function reviewGroupDialog(ctx, group, accept) {
   const pending = (group.members || []).filter((m) => !m.outcome);
   const boxes = pending.map((m) => h("input", { type: "checkbox", checked: true, value: m.uid }));
   const approval = isApprovalReview(group);
@@ -1430,15 +1448,16 @@ function reviewGroupDialog(ctx, group, accept) {
   });
 }
 
-function reviewGroupComment(ctx, group) {
+export function reviewGroupComment(ctx, group) {
   const input = h("textarea", { class: "textarea", style: { minHeight: "72px" }, placeholder: t("needs.comment_placeholder"), "aria-label": t("needs.comment_label") });
   attachImagePaste(input, { project: ctx.S.project?.id || "" });
+  const project = ctx.S.project?.id || "";
   const past = (group.comments || []).slice(-5);
   openModal({
     title: t("review_req.group_comment_title", { title: group.title }),
     body: h("div", null,
       past.length ? h("div", { class: "needs-history" }, past.map((c) => h("div", { class: `needs-history-item kind-${c.kind}${c.resolved ? " resolved" : ""}` },
-        h("b", null, `${displayName(authorName(c)) || authorName(c)} · ${fmtDate(c.created_at)}`), " ", ...textWithImages(c.body)))) : null,
+        h("b", null, `${displayName(authorName(c)) || authorName(c)} · ${fmtDate(c.created_at)}`), " ", ...textWithImages(c.body, undefined, { project })))) : null,
       h("div", { class: "field" }, h("label", null, t("needs.comment_label")), input)),
     actions: [
       { label: t("action.cancel"), ghost: true },
@@ -1688,7 +1707,12 @@ export function runLineFold(ctx, tree, command, rerender) {
   try { localStorage.setItem(lineFoldKey(ctx), JSON.stringify([...next])); } catch { /* storage unavailable */ }
   rerender();
   if (command.focus != null) {
-    requestAnimationFrame(() => document.querySelector(`.needs-branch-head[data-branch="${CSS.escape(command.focus)}"]`)?.focus({ preventScroll: true }));
+    const projectKey = needsProjectKey(ctx);
+    requestAnimationFrame(() => {
+      const scope = (projectKey && document.querySelector(`.hc-panel[data-hc-project="${CSS.escape(projectKey)}"]`))
+        || document;
+      scope.querySelector(`.needs-branch-head[data-branch="${CSS.escape(command.focus)}"]`)?.focus({ preventScroll: true });
+    });
   }
 }
 

@@ -113,6 +113,28 @@ test("expandAround opens closed details around the target", () => {
   assert.equal(el.body.classList.contains("folded"), false);
 });
 
+test("expandAround expands folded read-body and preempts deferred auto-fold", () => {
+  let calls = 0;
+  const readBody = {
+    tagName: "DIV",
+    classList: classList(["read-body"]),
+    parentElement: null,
+    expandFoldedBody() {
+      calls += 1;
+      this.classList.remove("is-folded");
+    },
+  };
+  const heading = { tagName: "H2", parentElement: readBody };
+  // Even before deferred measure() adds .is-folded, expandAround must lock it expanded.
+  expandAround(heading);
+  assert.equal(calls, 1);
+  // And when already folded, it removes .is-folded via expandFoldedBody.
+  readBody.classList.add("is-folded");
+  expandAround(heading);
+  assert.equal(calls, 2);
+  assert.equal(readBody.classList.contains("is-folded"), false);
+});
+
 test("anchorScrollTop puts the target just under the box top and below sticky bars", () => {
   // Target 900 px below the box top, scrolled 200: content offset 1100.
   assert.equal(anchorScrollTop({ scrollTop: 200, targetTop: 1000, boxTop: 100, gap: 12 }), 1088);

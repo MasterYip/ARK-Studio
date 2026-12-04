@@ -155,7 +155,7 @@ public final class WorkspaceToolsActivity extends BaseActivity {
         b.setOnClickListener(v -> action.run());
     }
 
-    private void row(LinearLayout parent, String title, String detail, Runnable open) {
+    private LinearLayout row(LinearLayout parent, String title, String detail, Runnable open) {
         LinearLayout card = Ui.card(this);
         card.addView(Ui.label(this, title, 15, Ui.text(this), true));
         if (!detail.isEmpty()) {
@@ -164,6 +164,7 @@ public final class WorkspaceToolsActivity extends BaseActivity {
         }
         if (open != null) Ui.clickable(card, v -> open.run());
         parent.addView(card, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 3, 0, 3));
+        return card;
     }
 
     private void searchPage() {
@@ -313,7 +314,7 @@ public final class WorkspaceToolsActivity extends BaseActivity {
                                                                     "text",
                                                                     line.optString("preview", "")));
                                         }
-                                        row(
+                                        LinearLayout card = row(
                                                 section,
                                                 item.optString(files ? "path" : "title"),
                                                 preview.toString(),
@@ -332,6 +333,30 @@ public final class WorkspaceToolsActivity extends BaseActivity {
                                                                 item.optString("uid"),
                                                                 item.optString("type"));
                                                 });
+                                        if (files) {
+                                            String filePath = item.optString("path");
+                                            if (!filePath.isEmpty()) {
+                                                ActionSheet.bindLongPress(card, () -> ActionSheet.with(this)
+                                                        .title(filePath)
+                                                        .add(ActionSheet.Item.of("open", getString(R.string.cm_open_file),
+                                                                R.drawable.ic_web_overview, 1,
+                                                                () -> startActivity(WorkspaceFilesActivity.intent(this)
+                                                                        .putExtra("path", filePath)
+                                                                        .putExtra("preview", true))))
+                                                        .add(ActionSheet.Item.of("editor", getString(R.string.cm_open_in_editor),
+                                                                R.drawable.ic_web_edit, 1,
+                                                                () -> startActivity(EditorActivity.intent(this,
+                                                                        "#/editor?path=" + Uri.encode(filePath)))))
+                                                        .add(ActionSheet.Item.of("copy_path", getString(R.string.run_copy_path),
+                                                                R.drawable.ic_web_copy, 2, () -> {
+                                                                    ActionSheet.copyToClipboard(this, "Path", filePath);
+                                                                    toast(getString(R.string.cm_copied, filePath));
+                                                                }))
+                                                        .show());
+                                            }
+                                        } else {
+                                            NodeMenu.attach(this, card, item);
+                                        }
                                     }
                                 },
                                 e -> {
@@ -359,64 +384,40 @@ public final class WorkspaceToolsActivity extends BaseActivity {
 
     private void showBoard() {
         content.removeAllViews();
-        CheckBox only = option(content, getString(R.string.board_unread), unread);
-        only.setOnClickListener(
-                v -> {
-                    unread = only.isChecked();
-                    showBoard();
-                });
-        String[] kinds = {"", "decision", "review", "assigned", "reply", "session"};
-        String[] labels = {
-            getString(R.string.board_all),
-            getString(R.string.label_decision),
-            getString(R.string.review_title),
-            getString(R.string.notify_kind_assigned),
-            getString(R.string.home_replies),
-            getString(R.string.nav_runs)
-        };
-        int selected = java.util.Arrays.asList(kinds).indexOf(filterKind);
-        button(
-                content,
-                labels[Math.max(0, selected)],
-                () ->
-                        new ArkDialogs.Compat(this)
-                                .setItems(
-                                        labels,
-                                        (d, i) -> {
-                                            filterKind = kinds[i];
-                                            showBoard();
-                                        })
-                                .show());
-        JSONArray projects = board.optJSONArray("projects");
-        int count = 0;
-        for (int i = 0; projects != null && i < projects.length(); i++) {
-            JSONObject project = projects.optJSONObject(i);
-            if (project == null || project.optJSONObject("groups") == null) continue;
-            LinearLayout group = Ui.column(this);
-            for (int j = 1; j < kinds.length; j++) {
-                String kind = kinds[j];
-                if (!filterKind.isEmpty() && !filterKind.equals(kind)) continue;
-                JSONArray items = project.optJSONObject("groups").optJSONArray(kind);
-                for (int k = 0; items != null && k < items.length(); k++) {
-                    JSONObject item = items.optJSONObject(k);
-                    if (item == null || (unread && !item.optBoolean("new"))) continue;
-                    count++;
-                    String title =
-                            item.optString("title", item.optString("uid", item.optString("id")));
-                    String excerpt = item.optString("excerpt", item.optString("reason", ""));
-                    row(
-                            group,
-                            (item.optBoolean("new") ? "● " : "") + title,
-                            labels[j] + " · " + excerpt,
-                            () -> selectBoardItem(project, item, kind));
-                }
+        if (board == null) return;
+        new GlobalBoardView(this, content, board, filterKind, unread, new GlobalBoardView.Callbacks() {
+            @Override
+            public void onOpenItem(JSONObject project, JSONObject item, String kind) {
+                selectBoardItem(project, item, kind);
             }
-            if (group.getChildCount() > 0) {
-                content.addView(Ui.heading(this, project.optString("name")));
-                content.addView(group);
+
+            @Override
+            public void onEnterProject(JSONObject project) {
+                enterBoardProject(project);
             }
+
+            @Override
+            public void onFilterChanged(String kind, boolean unreadOnly) {
+                filterKind = kind;
+                unread = unreadOnly;
+            }
+        });
+    }
+
+    private void enterBoardProject(JSONObject project) {
+        String id = project.optString("id");
+        if (id.isEmpty()) return;
+        if (session.projectId.equals(id)) {
+            startActivity(ShellActivity.intent(this, ShellActivity.TAB_HOME));
+            finish();
+            return;
         }
-        if (count == 0) content.addView(Ui.small(this, getString(R.string.shell_empty_inbox)));
+        HomePage.switchProject(this, project, updated -> {
+            BadgeStore.get().invalidate();
+            startActivity(ShellActivity.intent(this, ShellActivity.TAB_HOME)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
+            finish();
+        });
     }
 
     private void selectBoardItem(JSONObject project, JSONObject item, String kind) {

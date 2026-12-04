@@ -6,11 +6,10 @@ import android.view.Gravity;
 import android.view.View;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
-import android.widget.TableLayout;
-import android.widget.TableRow;
 import android.widget.TextView;
 
 import com.masteryip.arkstudio.model.Markdown;
+import com.masteryip.arkstudio.ui.MarkdownTables;
 import com.masteryip.arkstudio.ui.MarkdownView;
 import com.masteryip.arkstudio.ui.Ui;
 
@@ -97,7 +96,7 @@ final class SessionProse {
                     after = 7;
                     break;
                 case TABLE:
-                    view = table(block.raw);
+                    view = table(block.source != null ? block.source : block.raw);
                     before = 4;
                     after = 7;
                     break;
@@ -230,18 +229,7 @@ final class SessionProse {
 
     /** Splits one parsed table row into cells, handling both Markdown.parse's {@code │} and raw {@code |}. */
     static String[] tableCells(String line) {
-        if (line == null) return new String[0];
-        String trimmed = line.trim();
-        if (trimmed.indexOf('│') >= 0 && trimmed.indexOf('|') < 0) {
-            String[] cells = trimmed.split("\\s*│\\s*", -1);
-            for (int i = 0; i < cells.length; i++) cells[i] = cells[i].trim();
-            return cells;
-        }
-        if (trimmed.startsWith("|")) trimmed = trimmed.substring(1);
-        if (trimmed.endsWith("|")) trimmed = trimmed.substring(0, trimmed.length() - 1);
-        String[] cells = trimmed.split("(?<!\\\\)\\|", -1);
-        for (int i = 0; i < cells.length; i++) cells[i] = cells[i].trim().replace("\\|", "|");
-        return cells;
+        return MarkdownTables.splitCells(line);
     }
 
     private View image(Markdown.Block block) {
@@ -286,40 +274,13 @@ final class SessionProse {
     }
 
     private View table(String raw) {
-        HorizontalScrollView scroller = new HorizontalScrollView(a);
-        scroller.setHorizontalScrollBarEnabled(false);
-        scroller.setFillViewport(true);
-        scroller.setBackground(Ui.rounded(Ui.cardColor(a), Ui.border(a), a, 8));
-        scroller.setClipToOutline(true);
-        TableLayout table = new TableLayout(a);
-        table.setStretchAllColumns(true);
-        scroller.addView(table, new android.widget.FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP));
-        String[] rows = raw.split("\\n");
-        int rowIndex = 0;
-        int maxCols = 0;
-        for (int i = 0; i < rows.length; i++) {
-            String line = rows[i].trim();
-            if (line.isEmpty()) continue;
-            if (i == 1 && line.matches("[\\s|:\\-│]+")) continue;
-            TableRow row = new TableRow(a);
-            boolean header = rowIndex == 0;
-            int bg = header
-                    ? Ui.codeBg(a)
-                    : (rowIndex % 2 == 0 ? Ui.color(a, R.color.ark_secondary_bg) : Ui.cardColor(a));
-            String[] cells = tableCells(line);
-            if (cells.length > maxCols) maxCols = cells.length;
-            for (String cell : cells) {
-                TextView text = inline(Markdown.inline(cell), 12.5f, header, Ui.text(a));
-                text.setBackground(Ui.rounded(bg, Ui.border(a), a, 0));
-                text.setPadding(dp(9), dp(5), dp(9), dp(5));
-                row.addView(text, new TableRow.LayoutParams(Ui.WRAP, Ui.MATCH));
-            }
-            table.addView(row);
-            rowIndex++;
-        }
-        if (maxCols > 0 && maxCols <= 3) {
-            table.setShrinkAllColumns(true);
-        }
-        return scroller;
+        return MarkdownTables.build(
+                a,
+                raw,
+                cell -> MarkdownView.spanned(a, Markdown.inline(cell), href -> Links.open(a, href)),
+                tv -> {
+                    tv.setMovementMethod(LinkMovementMethod.getInstance());
+                    tv.setLinksClickable(true);
+                });
     }
 }

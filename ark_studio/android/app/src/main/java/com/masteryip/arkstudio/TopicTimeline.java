@@ -92,12 +92,14 @@ final class TopicTimeline {
             title.setMaxLines(2);
             title.setEllipsize(android.text.TextUtils.TruncateAt.END);
             Ui.clickable(title, v -> a.unit(item));
+            NodeMenu.attach(a, title, item);
             names.addView(title, Ui.lp(Ui.MATCH, dp(HEIGHT)));
             names.addView(Ui.divider(a));
             Track bar = new Track(item);
             bar.setContentDescription(
                     text(item, "title") + " · " + date(item, false) + " – " + date(item, true));
             Ui.clickable(bar, v -> a.unit(item));
+            NodeMenu.attach(a, bar, item);
             chart.addView(bar, Ui.lp(Ui.MATCH, dp(HEIGHT)));
             chart.addView(Ui.divider(a));
         }

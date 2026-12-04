@@ -10,6 +10,7 @@ import { t, getLang } from "../i18n.js";
 import { icon } from "../icons.js";
 import { api } from "../api.js";
 import { shouldShowWelcome, tutorialChapters } from "../home-model.js";
+import { getUiMode, setUiMode } from "../ui-mode.js";
 
 const TUTORIAL_ID = "ark-demo";
 
@@ -117,6 +118,38 @@ export function openWelcome(ctx, key = welcomeKey(ctx.S.session?.user)) {
     });
   }
 
+  const user = ctx.S.session?.user || "local";
+  let selectedMode = getUiMode(user);
+  const modePicker = h("div", { class: "welcome-mode-picker", role: "radiogroup", "aria-label": t("ui_mode.pick_title") });
+  const renderModePicker = () => {
+    modePicker.replaceChildren(
+      h("div", { class: "welcome-mode-head" },
+        h("b", null, t("ui_mode.pick_title")),
+        h("span", { class: "muted" }, t("ui_mode.pick_hint"))),
+      h("div", { class: "welcome-mode-grid" },
+        ...["simple", "full"].map((m) => { // i18n-ignore: mode ids, labels from t()
+          const on = selectedMode === m;
+          return h("button", {
+            class: `welcome-mode-card${on ? " is-selected" : ""}`,
+            type: "button",
+            role: "radio",
+            "aria-checked": String(on),
+            dataset: { uiModeOption: m },
+            onclick: () => {
+              selectedMode = m;
+              setUiMode(m, user);
+              renderModePicker();
+            },
+          },
+            h("div", { class: "welcome-mode-card-top" },
+              icon(m === "simple" ? "spark" : "layers", "sm"),
+              h("b", null, t(`ui_mode.${m}.title`)),
+              h("span", { class: `welcome-mode-tag${m === "simple" ? " is-rec" : ""}` }, t(`ui_mode.${m}.tag`))),
+            h("p", { class: "muted" }, t(`ui_mode.${m}.desc`)));
+        })));
+  };
+  renderModePicker();
+
   const card = (id, ic, title, body, ...content) => h("section", { class: `welcome-card welcome-${id}` },
     h("div", { class: "welcome-card-head" }, h("span", { class: "welcome-ic" }, icon(ic, "sm")), h("h2", null, title)),
     h("p", { class: "muted" }, body), ...content);
@@ -128,6 +161,7 @@ export function openWelcome(ctx, key = welcomeKey(ctx.S.session?.user)) {
       h("div", { class: "welcome-head" },
         h("h1", { id: "welcome-title" }, t("welcome.title")),
         h("p", { class: "muted" }, t("welcome.lead"))),
+      modePicker,
       h("div", { class: "welcome-cards" },
         card("mine", "bulb", t("welcome.mine.title"), t("welcome.mine.body"),
           h("div", { class: "welcome-fields" }, name, question), h("div", { class: "welcome-actions" }, create)),

@@ -85,10 +85,11 @@ func boardStore(key string, now time.Time, body *pyjson.Object) {
 }
 
 type boardProject struct {
-	p      notifyProject
-	groups map[string][]any
-	news   map[string]int
-	latest time.Time
+	p        notifyProject
+	groups   map[string][]any
+	news     map[string]int
+	latest   time.Time
+	overview *pyjson.Object
 }
 
 var boardKinds = []string{"decision", "review", "reply", "session", "assigned"}
@@ -328,8 +329,9 @@ func (c *reqCtx) getMeBoard() error {
 		return apiErr(401, "Sign in with the ARK account to continue.", "AUTH_REQUIRED")
 	}
 	only := strings.TrimSpace(c.query.First("project", ""))
+	pw := parsePulseWindow(c.query.First("pulse_window", "")).Label
 	now := clock.Now().UTC()
-	key := strings.ToLower(user) + "\x00" + only
+	key := strings.ToLower(user) + "\x00" + only + "\x00" + pw
 	if c.query.First("fresh", "") == "" {
 		if body := boardCached(key, now); body != nil {
 			c.ok(body)
@@ -370,6 +372,7 @@ func (c *reqCtx) getMeBoard() error {
 					if !ok {
 						continue
 					}
+					ip.overview = e.overview
 					mine := org.Viewer(seen, ip.p.id, user, others)
 					if ip.p.review {
 						boardCards(ip, e.cards, mine, user, auth)
@@ -475,6 +478,9 @@ func (c *reqCtx) getMeBoard() error {
 			"counts", counts, "groups", groups)
 		if pulse := pulses[ip.p.id]; pulse != nil {
 			entry.Set("pulse", pulse)
+		}
+		if ip.overview != nil {
+			entry.Set("overview", ip.overview)
 		}
 		out = append(out, entry)
 	}

@@ -58,6 +58,13 @@ final class HomePulse {
     }
 
     static LinearLayout panel(ShellActivity a, JSONObject dashboard, JSONObject stats) {
+        LinearLayout panel = tiles(a, dashboard, stats);
+        JSONArray days = dashboard == null ? null : dashboard.optJSONArray("days");
+        if (days != null && days.length() > 0) panel.addView(trend(a, days));
+        return panel;
+    }
+
+    static LinearLayout tiles(ShellActivity a, JSONObject dashboard, JSONObject stats) {
         LinearLayout panel = Ui.column(a);
         JSONObject kpis = dashboard == null ? null : dashboard.optJSONObject("kpis");
         LinearLayout row = null;
@@ -77,8 +84,6 @@ final class HomePulse {
             position.setMargins(0, Ui.dp(a, 4), col == columns-1 ? 0 : Ui.dp(a, 8), Ui.dp(a, 4));
             row.addView(tile(a, metric, value, data, stats), position);
         }
-        JSONArray days = dashboard == null ? null : dashboard.optJSONArray("days");
-        if (days != null && days.length() > 0) panel.addView(trend(a, days));
         return panel;
     }
 
@@ -147,7 +152,7 @@ final class HomePulse {
         return card;
     }
 
-    private static View trend(ShellActivity a, JSONArray days) {
+    static View trend(ShellActivity a, JSONArray days) {
         LinearLayout card = Ui.card(a);
         card.setPadding(Ui.dp(a, 12), Ui.dp(a, 6), Ui.dp(a, 12), Ui.dp(a, 5));
         card.addView(caption(a, R.string.home_trend));

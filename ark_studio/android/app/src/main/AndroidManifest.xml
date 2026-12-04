@@ -81,6 +81,10 @@
         <activity android:name=".NodeBrowserActivity" android:exported="false" android:theme="@style/Theme.ARK.Workspace" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".WorkspaceFilesActivity" android:exported="false" />
         <activity android:name=".NodeActivity" android:exported="false" />
+        <activity
+            android:name=".SimpleFeedDetailActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
         <activity android:name=".NotifySettingsActivity" android:exported="false" />
         <activity
             android:name=".NotifyOpenActivity"

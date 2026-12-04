@@ -18,31 +18,164 @@ import { liveProjectPicker } from "./project-picker.js";
 import { fallbackNotice } from "./project-storage-model.js";
 import { keepView, scrollParent } from "./scroll-keep.js";
 import { singleFlight } from "./single-flight.js";
+import {
+  pushNotification,
+  isDrawerOpen,
+  normalizeNotificationKind,
+  defaultToastDuration,
+} from "./notifications-center.js";
 
 const KIND_COLORS = {topic: "#3b82f6", todo: "#ef4444", event: "#a855f7", decision: "#f59e0b",
   question: "#eab308", announcement: "#14b8a6", resource: "#10b981", digest: "#64748b", note: "#94a3b8"};
 
 const OVERLAY = () => document.getElementById("overlay-root");
 const TOASTS = () => document.getElementById("toast-root");
+const MAX_VISIBLE_TOASTS = 5;
+
+function toastSeverityIcon(kind) {
+  if (kind === "ok") return "check";
+  if (kind === "warn" || kind === "err") return "alert";
+  return "info";
+}
+
+function isDesktopToastViewport() {
+  if (typeof window === "undefined") return false;
+  if (window.matchMedia) return window.matchMedia("(min-width: 761px)").matches;
+  return window.innerWidth > 760;
+}
 
 // `action` ({ label, onClick }) adds a button (e.g. Undo) that closes the
-// toast; `duration` (ms) keeps it longer than the default 3 s.
-export function toast(message, kind = "", { action = null, duration = 3000 } = {}) {
+// toast; `duration` (ms) overrides the per-severity default (err 6.5s, warn 4.8s, others 3.5s).
+export function toast(message, kind = "", { action = null, duration } = {}) {
+  const text = String(message ?? "");
+  if (!text.trim()) return;
+  // A paired phone's skipped desktop-only call: the section says so itself.
+  if (text.includes(t("mobile.desktop_only"))) return;
+  const normalizedKind = normalizeNotificationKind(kind);
+  pushNotification({
+    message: text,
+    kind: normalizedKind,
+    actionLabel: action?.label || "",
+  });
   const root = TOASTS();
   if (!root) return;
-  // A paired phone's skipped desktop-only call: the section says so itself.
-  if (String(message).includes(t("mobile.desktop_only"))) return;
-  const el = h("div", { class: `toast ${kind} ${action ? "has-action" : ""}`.trim() }, h("span", null, message));
-  const remove = () => el.remove();
-  if (action) {
-    el.appendChild(h("button", {
-      class: "toast-action", type: "button",
-      onclick: () => { remove(); action.onClick?.(); },
-    }, action.label));
+  // When the desktop notification center drawer is open, it already updates live.
+  if (isDesktopToastViewport() && isDrawerOpen()) return;
+
+  const effectiveDuration = Number.isFinite(duration) && duration > 0
+    ? duration
+    : defaultToastDuration(normalizedKind);
+
+  const visible = [...root.querySelectorAll(":scope > .toast:not(.toast-download)")];
+  while (visible.length >= MAX_VISIBLE_TOASTS) {
+    visible.shift()?.remove();
   }
+
+  let remaining = effectiveDuration;
+  let startedAt = 0;
+  let fadeTimer = 0;
+  let removeTimer = 0;
+  let copyResetTimer = 0;
+  let closed = false;
+
+  const clearTimers = () => {
+    clearTimeout(fadeTimer);
+    clearTimeout(removeTimer);
+    fadeTimer = 0;
+    removeTimer = 0;
+  };
+
+  const cleanup = () => {
+    clearTimers();
+    clearTimeout(copyResetTimer);
+    copyResetTimer = 0;
+    el.remove();
+  };
+
+  const dismissNow = () => {
+    if (closed) return;
+    closed = true;
+    clearTimers();
+    el.classList.add("leaving");
+    setTimeout(cleanup, 180);
+  };
+
+  const startTimers = () => {
+    if (closed) return;
+    clearTimers();
+    startedAt = Date.now();
+    const ms = Math.max(300, remaining);
+    fadeTimer = setTimeout(() => {
+      el.classList.add("leaving");
+    }, Math.max(120, ms - 260));
+    removeTimer = setTimeout(() => {
+      closed = true;
+      cleanup();
+    }, ms);
+  };
+
+  const pauseTimers = () => {
+    if (closed || !removeTimer) return;
+    const elapsed = Date.now() - startedAt;
+    remaining = Math.max(900, remaining - elapsed);
+    clearTimers();
+    el.classList.remove("leaving");
+  };
+
+  const copyBtn = normalizedKind === "err" ? h("button", {
+    class: "toast-ctrl-btn toast-copy",
+    type: "button",
+    title: t("notif.copy"),
+    "aria-label": t("notif.copy"),
+    onclick: async (event) => {
+      event.stopPropagation();
+      const ok = await copyText(text);
+      if (!ok) return;
+      copyBtn.classList.add("copied");
+      copyBtn.title = t("notif.copied");
+      copyBtn.setAttribute("aria-label", t("notif.copied"));
+      clear(copyBtn);
+      copyBtn.appendChild(icon("check", "sm"));
+      clearTimeout(copyResetTimer);
+      copyResetTimer = setTimeout(() => {
+        copyBtn.classList.remove("copied");
+        copyBtn.title = t("notif.copy");
+        copyBtn.setAttribute("aria-label", t("notif.copy"));
+        clear(copyBtn);
+        copyBtn.appendChild(icon("copy", "sm"));
+      }, 1500);
+    },
+  }, icon("copy", "sm")) : null;
+
+  const closeBtn = h("button", {
+    class: "toast-ctrl-btn toast-close",
+    type: "button",
+    title: t("notif.dismiss"),
+    "aria-label": t("notif.dismiss"),
+    onclick: (event) => { event.stopPropagation(); dismissNow(); },
+  }, icon("x", "sm"));
+
+  const el = h("div", {
+    class: `toast ${normalizedKind} ${action ? "has-action" : ""}`.trim(),
+    role: normalizedKind === "err" ? "alert" : "status",
+  },
+    h("span", { class: "toast-icon", "aria-hidden": "true" }, icon(toastSeverityIcon(normalizedKind), "sm")),
+    h("span", { class: "toast-msg" }, text),
+    action ? h("button", {
+      class: "toast-action",
+      type: "button",
+      onclick: () => { dismissNow(); action.onClick?.(); },
+    }, action.label) : null,
+    h("span", { class: "toast-controls" }, copyBtn, closeBtn),
+  );
+
+  el.addEventListener("mouseenter", pauseTimers);
+  el.addEventListener("mouseleave", startTimers);
+  el.addEventListener("focusin", pauseTimers);
+  el.addEventListener("focusout", startTimers);
+
   root.appendChild(el);
-  setTimeout(() => { el.style.opacity = "0"; el.style.transform = "translateY(6px)"; }, Math.max(400, duration - 400));
-  setTimeout(remove, duration);
+  startTimers();
 }
 
 export function openModal({ title, body, actions = [], wide = false, onClose = null, dismissable = true, enterConfirm = false, raised = false }) {
@@ -1560,8 +1693,21 @@ export function typeLegend(units) {
 /** Open an ARK session in the Sessions view. */
 export function openAgentSession(ctx, id) {
   if (!ctx?.S || !id) return;
-  ctx.S.selectedSessionId = id;
-  ctx.S.sessionThreadMode = "thread";
+  const app = ctx.base || ctx;
+  const pid = ctx.S.project?.id || "";
+  const select = () => {
+    app.S.selectedSessionId = id;
+    app.S.sessionThreadMode = "thread";
+  };
+  if (pid && app.S?.project?.id && pid !== app.S.project.id && ctx.openProject) {
+    ctx.openProject(pid, "#/execute/sessions", { afterOpen: select });
+    return;
+  }
+  select();
+  if (ctx.base && ctx.openProject) {
+    ctx.openProject(pid || app.S?.project?.id || "", "#/execute/sessions", { afterOpen: select });
+    return;
+  }
   if (ctx.navigateWorkspace) ctx.navigateWorkspace("execute", "sessions");
   else ctx.setTaskView?.("sessions");
 }

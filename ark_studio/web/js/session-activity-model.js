@@ -71,8 +71,10 @@ export function normalizeTaskStatus(value) {
 function backgroundId(item) {
   const meta = obj(item.meta);
   const task = obj(item.task);
+  const input = obj(item.input);
   const direct = task.id || meta.backgroundTaskId || meta.background_task_id || meta.shellId || meta.bash_id || meta.task_id
-    || meta.agentId || meta.agent_id || meta.conversationId || meta.conversation_id;
+    || meta.agentId || meta.agent_id || meta.conversationId || meta.conversation_id
+    || input.conversation_id || input.conversationId;
   if (direct) return String(direct);
   const output = textOf(item.output);
   const match = output.match(/\bwith task id:\s*([A-Za-z0-9_./:-]+?)[.,]?(?:\s|$)/i)
@@ -80,8 +82,54 @@ function backgroundId(item) {
     || output.match(/\bwith ID:\s*([A-Za-z0-9_./:-]+?)[.,]?(?:\s|$)/i)
     || output.match(/\bagentId:\s*([A-Za-z0-9_./:-]+)/i)
     || output.match(/\b(?:shell|task) id:\s*([A-Za-z0-9_./:-]+?)[.,]?(?:\s|$)/i)
+    || output.match(/"conversation(?:Id|_id)"\s*:\s*"([A-Za-z0-9_.-]+)"/i)
     || output.match(/\bconversation[_ ]?id:\s*([A-Za-z0-9_.-]+)/i);
   return match ? match[1] : "";
+}
+
+function extractJsonArray(value) {
+  const text = textOf(value).trim();
+  if (!text) return [];
+  try {
+    const parsed = JSON.parse(text);
+    if (Array.isArray(parsed)) return parsed;
+  } catch {}
+  const start = text.indexOf("[");
+  const end = text.lastIndexOf("]");
+  if (start >= 0 && end > start) {
+    try {
+      const parsed = JSON.parse(text.slice(start, end + 1));
+      if (Array.isArray(parsed)) return parsed;
+    } catch {}
+  }
+  return [];
+}
+
+function mapSubagentListState(value) {
+  const status = lower(value);
+  if (status === "idle") return "completed";
+  return normalizeTaskStatus(status);
+}
+
+const AGY_TASK_NOTICE_RE = /Task id "([^"]+)" (finished with result:|was cancel+ed(?:\s+with result:)?)/gi;
+const AGY_NONZERO_EXIT_RE = /Command exited with code\s+(?!0\b)-?\d+/i;
+
+function applySystemTaskNotices(text, at, byTask, finish) {
+  if (!text || !text.includes("Task")) return;
+  const matches = [...text.matchAll(AGY_TASK_NOTICE_RE)];
+  for (let i = 0; i < matches.length; i++) {
+    const m = matches[i];
+    const entry = byTask.get(m[1]);
+    if (!entry) continue;
+    const bodyStart = m.index + m[0].length;
+    const bodyEnd = i + 1 < matches.length ? matches[i + 1].index : text.length;
+    const body = text.slice(bodyStart, bodyEnd).replace(/<\/?SYSTEM_MESSAGE>/gi, "");
+    if (lower(m[2]).startsWith("was cancel")) {
+      finish(entry, "stopped", at, body);
+    } else {
+      finish(entry, AGY_NONZERO_EXIT_RE.test(body) ? "failed" : "completed", at, body);
+    }
+  }
 }
 
 function targetId(input) {
@@ -154,7 +202,8 @@ export function sessionActivity(items = [], { session = null, sessions = [], now
   const finish = (entry, status, at, summary = "") => {
     if (!entry || !status) return;
     entry.status = status;
-    if (status !== "running") entry.endedAt = at || entry.endedAt || null;
+    if (status === "running") entry.endedAt = null;
+    else entry.endedAt = at || entry.endedAt || null;
     if (summary) entry.lastOutput = lastLine(summary);
   };
 
@@ -180,6 +229,12 @@ export function sessionActivity(items = [], { session = null, sessions = [], now
       // Older transcripts kept task events as notices.
       const entry = byTask.get(String(item.task_id || ""));
       finish(entry, normalizeTaskStatus(item.task_status), item.at, item.summary || item.text);
+      if (!entry) applySystemTaskNotices(textOf(item.text ?? item.summary ?? ""), item.at, byTask, finish);
+      continue;
+    }
+    if (item.type === "user" || item.type === "notice" || item.type === "system"
+        || (item.type === "message" && (item.role === "user" || item.role === "system"))) {
+      applySystemTaskNotices(textOf(item.text ?? item.content ?? item.summary ?? ""), item.at, byTask, finish);
       continue;
     }
     if (item.type !== "tool") continue;
@@ -192,9 +247,17 @@ export function sessionActivity(items = [], { session = null, sessions = [], now
     if (name === "manage_task") {
       const action = lower(input.Action ?? input.action);
       const id = targetId(input) || backgroundId({ output: item.output });
-      const entry = id ? byTask.get(id) : null;
+      let entry = id ? byTask.get(id) : null;
       if (action === "kill") {
-        if (item.status !== "error") finish(entry, "stopped", item.completed_at || item.at);
+        if (item.status !== "error") {
+          finish(entry, "stopped", item.completed_at || item.at);
+        } else {
+          const m = textOf(item.output).match(/task(?:\s+"([^"]+)")?\s+is not running\s*\(\s*status:\s*([A-Za-z_]+)\s*\)/i);
+          if (m) {
+            if (!entry && m[1]) entry = byTask.get(m[1]);
+            finish(entry, normalizeTaskStatus(m[2]) || "completed", item.completed_at || item.at);
+          }
+        }
       } else if (action === "status") {
         if (entry && item.output != null) {
           const line = manageTaskOutputLine(item.output);
@@ -206,17 +269,40 @@ export function sessionActivity(items = [], { session = null, sessions = [], now
     }
     if (name === "manage_subagents") {
       const action = lower(input.Action ?? input.action);
-      if (action === "kill" && item.status !== "error") {
-        const ids = [
-          ...(Array.isArray(input.ConversationIds) ? input.ConversationIds : []),
-          ...(Array.isArray(input.conversation_ids) ? input.conversation_ids : []),
-          ...(Array.isArray(input.conversationIds) ? input.conversationIds : []),
-        ];
-        const single = targetId(input);
-        if (single) ids.push(single);
-        for (const rawId of ids) {
-          const id = String(rawId || "").trim();
-          if (id) finish(byTask.get(id), "stopped", item.completed_at || item.at);
+      if (item.status !== "error") {
+        if (action === "kill") {
+          const ids = [
+            ...(Array.isArray(input.ConversationIds) ? input.ConversationIds : []),
+            ...(Array.isArray(input.conversation_ids) ? input.conversation_ids : []),
+            ...(Array.isArray(input.conversationIds) ? input.conversationIds : []),
+          ];
+          const single = targetId(input);
+          if (single) ids.push(single);
+          for (const rawId of ids) {
+            const id = String(rawId || "").trim();
+            if (id) finish(byTask.get(id), "stopped", item.completed_at || item.at);
+          }
+        } else if (action === "kill_all") {
+          for (const entry of entries) {
+            if (entry.kind === "subagent" && entry.status === "running") {
+              finish(entry, "stopped", item.completed_at || item.at);
+            }
+          }
+        } else if (action === "list" || !action) {
+          for (const row of extractJsonArray(item.output)) {
+            if (!row || typeof row !== "object") continue;
+            const id = String(row.conversationId || row.conversation_id || row.id || "").trim();
+            if (!id) continue;
+            const mappedStatus = mapSubagentListState(row.state ?? row.status);
+            if (mappedStatus) {
+              finish(
+                byTask.get(id),
+                mappedStatus,
+                item.completed_at || item.at || row.lastStepTime || row.last_step_time,
+                row.stateDetail || row.state_detail || "",
+              );
+            }
+          }
         }
       }
       continue;

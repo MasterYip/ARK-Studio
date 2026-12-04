@@ -196,6 +196,8 @@ public class MainActivity extends AppCompatActivity {
         LinearLayout card = Ui.card(this);
         settingRow(card, getString(R.string.app_mode_label), getString(Accounts.MODE_NATIVE.equals(Accounts.appMode(this))
                 ? R.string.app_mode_native : R.string.app_mode_web), v -> chooseAppMode());
+        settingRow(card, getString(R.string.ui_mode_label), getString(UiModeStore.isSimpleMode(this)
+                ? R.string.ui_mode_simple : R.string.ui_mode_full), v -> chooseUiMode());
         settingRow(card, getString(R.string.language), AppLanguage.displayLabel(this), v -> chooseLanguage());
         boolean on = Accounts.notificationsEnabled(this) && Notifications.permitted(this);
         settingRow(card, getString(R.string.notify_settings), getString(on ? R.string.notify_state_on : R.string.notify_state_off),
@@ -218,6 +220,20 @@ public class MainActivity extends AppCompatActivity {
         row.addView(Ui.label(this, "  ›", 20, Ui.faint(this), false));
         Ui.clickable(row, open);
         card.addView(row);
+    }
+
+    private void chooseUiMode() {
+        String[] labels = {getString(R.string.ui_mode_simple), getString(R.string.ui_mode_full)};
+        int checked = UiModeStore.isSimpleMode(this) ? 0 : 1;
+        new ArkDialogs.Platform(this)
+                .setTitle(R.string.ui_mode_label)
+                .setSingleChoiceItems(labels, checked, (dialog, which) -> {
+                    UiModeStore.setSimpleMode(this, which == 0);
+                    dialog.dismiss();
+                    renderSettings();
+                })
+                .setNegativeButton(R.string.cancel, null)
+                .show();
     }
 
     private void chooseAppMode() {

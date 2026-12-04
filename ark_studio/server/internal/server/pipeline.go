@@ -105,7 +105,9 @@ func (c *reqCtx) guardPublicAuth() error {
 		return nil
 	}
 	// The Android update manifest is as public as the APKs (app_manifest.go).
-	if publicAuthPaths[c.path] || loginAssets[c.path] || c.path == appManifestPath || session != nil || ms != nil {
+	// /sw.js is also public (zero secrets, Cache-Control: no-store) so browsers
+	// with an expired session can still update a stale service worker and self-heal.
+	if publicAuthPaths[c.path] || loginAssets[c.path] || c.path == appManifestPath || c.path == "/sw.js" || c.path == installScriptPath || c.path == installBinaryPath || session != nil || ms != nil {
 		return nil
 	}
 	if ts := c.taskReadSession(); ts != nil && strings.HasPrefix(c.path, "/api/task-agent/") {
@@ -185,6 +187,21 @@ func (c *reqCtx) currentProject() (*project.Project, error) {
 	}
 	a := c.app
 	if a.Auth() == nil {
+		if c.forcedProject != "" {
+			p, err := c.projectByID(c.forcedProject)
+			c.project, c.resolved = p, err == nil
+			return p, err
+		}
+		if tabID := c.tabProjectID(); tabID != "" {
+			p, err := c.projectByID(tabID)
+			if err != nil {
+				return nil, err
+			}
+			if p != nil {
+				c.project, c.resolved = p, true
+				return p, nil
+			}
+		}
 		a.mu.Lock()
 		c.project = a.project
 		a.mu.Unlock()
@@ -202,7 +219,8 @@ func (c *reqCtx) currentProject() (*project.Project, error) {
 		return p, err
 	}
 	// The browser tab's X-ARK-Project (a preference, only when readable).
-	if c.session != nil {
+	// Also covers personal-server local owner requests where c.session is nil.
+	if c.session != nil || (c.mobileSession == nil && c.token == nil && c.task == nil) {
 		tab, err := c.readableProject(c.tabProjectID(), user)
 		if err != nil {
 			return nil, err
@@ -277,8 +295,11 @@ func (c *reqCtx) tabProjectID() string {
 	if c.tabProjectSet {
 		return c.tabProject
 	}
-	value := c.header("X-ARK-Project")
-	if value == "" {
+	value := ""
+	if c.r != nil {
+		value = c.header("X-ARK-Project")
+	}
+	if value == "" && c.query != nil {
 		value = c.query.First("ark_project", "")
 	}
 	return pytext.Prefix(pytext.Strip(value), 120)

@@ -2,7 +2,7 @@ import { h, clear, fmtDate, fmtDateTime, relativeTime, typeColor, statusColor, r
 import { crossProjectSection } from "./project-move.js";
 import { t, typeLabel, statusLabel, impLabel, relLabel, originLabel, logLabel, nsLabel } from "./i18n.js";
 import { icon } from "./icons.js";
-import { createImageViewer, openImageLightbox } from "./image-viewer.js";
+import { createImageViewer, openImageLightbox, openMediaLightbox } from "./image-viewer.js";
 import { attachImageContextMenu } from "./image-copy.js";
 import { api, mediaUrl } from "./api.js";
 import { confirmDialog, openLinkModal, openDispatchModal, openModal, toast, actorEl, canRunWithAgent } from "./components.js";
@@ -10,10 +10,9 @@ import { mediaSource, mediaPreviewable } from "./editor-media.js";
 import { draftFromUnit, mediaKinds } from "./node-model.js";
 import { assigneePicker, assigneeLabel } from "./assignee.js";
 import { commentsSection } from "./comments.js";
-import { NEEDS_CHANGED, acceptUnit, reviewPanel, sendBackUnit, markNeedsSeen, markOpened } from "./needs-ui.js";
+import { NEEDS_CHANGED, acceptUnit, reviewPanel, sendBackUnit, markNeedsSeen, markOpened, stripWheel } from "./needs-ui.js";
 import { markAssignedRead, markRepliesRead, needsUnitKey, openedKeys } from "./needs-model.js";
 import { canDecideReview, reviewAcceptLabelKey } from "./review-model.js";
-import { openNodeHistory } from "./node-history.js";
 import { openContextMenu } from "./context-menu.js";
 import { unitMenuItems } from "./unit-menu.js";
 import { openAddToTopic, topicSettings } from "./topic-actions.js";
@@ -26,7 +25,7 @@ import { INSPECTOR_WIDTH_KEY, clampInspectorWidth, dragInspectorWidth } from "./
 import {
   UNIT_SAVED_EVENT, UNIT_RESTORE_CHECK_EVENT, saveUnitDraft, compressImage, fileToBase64, openMediaExternal,
 } from "./unit-edit.js";
-import { shellActive, viewHost, revealView, render as renderWorkbench } from "./workbench.js";
+import { shellActive, viewHost, revealView, showView, render as renderWorkbench } from "./workbench.js";
 import { presenceDetailsLine } from "./presence-ui.js";
 import { inspectorReadOnly, savedMode } from "./read-edit-mode.js";
 import { markersFor, markerMenuChildren, removeMarkersChange, isMarkerTag } from "./markers.js";
@@ -201,7 +200,11 @@ export async function openInspector(ctx, ref, anchor = null, options = {}) {
     mobileSheet: isPhone && !layer, layer,
   });
   // A chat in the Sessions view keeps its place: the node waits in the Details tab.
-  if (docked && shellActive()) revealView("details", { unless: ["localgraph", "sessions"] });
+  // Explicit pin / revealPane opens the closed right sidebar and brings Details forward.
+  if (docked && shellActive()) {
+    if (options.revealPane) showView("details", true);
+    else revealView("details", { unless: ["localgraph", "sessions"] });
+  }
   renderWorkbench();
   window.dispatchEvent(new CustomEvent("ark:selection"));
 }
@@ -467,8 +470,79 @@ function renderInspector(ctx, unit, {
     if (mediaPreviewable(item) && openMediaInEditor(item, { preview: true })) return;
     openMediaPreview(item, event);
   };
+  const mediaCarouselHost = h("div", { class: "inspector-media-carousel-host", hidden: true });
   const mediaList = h("div", { class: "media-list" });
+  const renderMediaCarousel = () => {
+    clear(mediaCarouselHost);
+    if (!media.length) {
+      mediaCarouselHost.hidden = true;
+      return;
+    }
+    const isVideoItem = (item) => {
+      const k = String(item.kind || "").toLowerCase();
+      return item.preview_kind === "video" || k === "video" || /\.(mp4|webm|mov|m4v|ogv)(\?|#|$)/i.test(String(item.url || ""));
+    };
+    const isImageItem = (item) => !isVideoItem(item) && (item.preview_kind === "image" || item.is_image || isImageUrl(item.url) || Boolean(item.thumb_url));
+    const visualItems = media.filter((m) => isImageItem(m) || isVideoItem(m));
+    if (!visualItems.length) {
+      mediaCarouselHost.hidden = true;
+      return;
+    }
+    mediaCarouselHost.hidden = false;
+    const openVisualAt = (item) => {
+      const idx = visualItems.indexOf(item);
+      if (idx < 0) return;
+      openMediaLightbox({
+        items: visualItems.map((m) => ({
+          ...m,
+          kind: isVideoItem(m) ? "video" : "image",
+          caption: m.caption || m.kind || unit.title || "",
+        })),
+        index: idx,
+        title: unit.title || unit.uid || "",
+        srcOf: mediaUrl,
+        onOpen: (m) => openMediaExternal(m),
+      });
+    };
+
+    const track = h("div", { class: "inspector-media-track", "data-inspector-media-carousel": "1" });
+    track.addEventListener("wheel", (event) => stripWheel(track, event), { passive: false });
+    for (const item of visualItems) {
+      const isVid = isVideoItem(item);
+      const isImg = !isVid;
+      const label = item.caption || String(item.url || "").split("/").pop() || item.kind || t("inspector.media");
+      const rawSrc = mediaUrl(item);
+      const posterSrc = item.poster_url ? mediaUrl({ ...item, raw_url: item.poster_url, url: item.poster_url }) : "";
+      const fallbackThumb = item.thumb_url ? mediaUrl({ ...item, raw_url: item.thumb_url, url: item.thumb_url }) : "";
+      let stage;
+      if (isImg) {
+        const img = h("img", { src: rawSrc || fallbackThumb, alt: label, loading: "lazy", decoding: "async" });
+        if (fallbackThumb && rawSrc && fallbackThumb !== rawSrc) {
+          img.addEventListener("error", () => { if (img.getAttribute("src") !== fallbackThumb) img.src = fallbackThumb; }, { once: true });
+        }
+        stage = img;
+      } else {
+        const poster = posterSrc
+          ? h("img", { src: posterSrc, alt: label, loading: "lazy", decoding: "async" })
+          : reuseMedia(keptMedia, h("video", { src: `${rawSrc}#t=0.1`, muted: true, playsinline: true, preload: "metadata" }));
+        stage = h("span", { class: "inspector-carousel-video" },
+          poster,
+          h("span", { class: "inspector-carousel-play", "aria-hidden": "true" }, icon("play", "sm")));
+      }
+      const slide = h("button", {
+        class: `inspector-carousel-slide ${isVid ? "is-video" : "is-image"}`,
+        type: "button",
+        title: label,
+        onclick: () => openVisualAt(item),
+      }, stage, h("span", { class: "inspector-carousel-cap" }, label));
+      if (isImg) attachImageContextMenu(slide, () => ({ src: rawSrc, kind: "image", caption: label }));
+      track.appendChild(slide);
+    }
+
+    mediaCarouselHost.appendChild(track);
+  };
   const renderMedia = () => {
+    renderMediaCarousel();
     clear(mediaList);
     if (!media.length) { mediaList.appendChild(h("div", { class: "muted", style: { fontSize: "var(--fs-xs)" } }, t("inspector.no_media"))); return; }
     for (const item of media) {
@@ -710,7 +784,8 @@ function renderInspector(ctx, unit, {
   const drawer = h("aside", {
     class: `drawer ${docked ? "docked" : "floating"} ${mobileSheet ? "mobile-sheet" : ""} ${preview ? "unit-ref-preview" : ""} ${layer ? "graph-popover" : ""}`.trim(),
     role: layer ? "dialog" : "complementary", "aria-label": t("inspector.details"),
-    dataset: preview ? undefined : { unitId: String(unit.id) },
+    tabindex: "-1",
+    dataset: preview ? { unitUid: String(unit.uid || "") } : { unitId: String(unit.id), unitUid: String(unit.uid || "") },
   });
   drawer.appendChild(inspectorResizer(ctx));
   if (!docked) {
@@ -759,7 +834,7 @@ function renderInspector(ctx, unit, {
       }
       ctx.S.inspectorPane = !docked;
       localStorage.setItem("ark.inspectorPane", ctx.S.inspectorPane ? "1" : "0");
-      await openInspector(ctx, unit.uid, ctx.S.drawerAnchor, { forceFloating: false });
+      await openInspector(ctx, unit.uid, ctx.S.drawerAnchor, { forceFloating: false, revealPane: !docked });
       ctx.renderTopbar?.();
     },
   }, icon("pin", "sm"));
@@ -797,37 +872,6 @@ function renderInspector(ctx, unit, {
       title: t("inspector.read_attributes"), "aria-label": t("inspector.read_attributes"),
       onclick: enterRead,
     }, icon("book", "sm"), t("inspector.read"));
-  const head = h("div", { class: "drawer-head" },
-    h("div", { class: "drawer-identity" },
-      h("span", { class: "type-badge", style: { "--type-color": typeColor(unit.type) } }, typeLabel(unit.type)),
-      h("span", { class: "uid" }, unit.uid),
-      h("span", { class: "status-pill", style: { "--status-color": statusColor(unit.status) } }, h("i"), statusLabel(unit.status))),
-    h("div", { class: "drawer-actions" },
-    modeButton,
-    h("button", { class: "icon-btn", type: "button", title: t("history.title"), "aria-label": t("history.title"),
-      onclick: () => openNodeHistory(unit, ctx) }, icon("clock", "sm")),
-    ctx.openUnitInEditor ? h("button", {
-      class: "icon-btn inspector-open-editor", type: "button",
-      title: t("editor.open_in_editor"), "aria-label": t("editor.open_in_editor"),
-      onclick: () => ctx.openUnitInEditor(unit),
-    }, icon("file", "sm")) : null,
-    layer ? null : pinBtn,
-    // On the Map the node is already in view; elsewhere this opens the Map
-    // with the node selected and centred.
-    ctx.S.tab === "map" ? null : h("button", {
-      class: "icon-btn", title: t("inspector.open_map"), "aria-label": t("inspector.open_map"),
-      onclick: () => { if (preview) onClose?.(); else closeInspector(ctx); ctx.showOnMap ? ctx.showOnMap(unit.uid) : ctx.navigate("map"); },
-    }, icon("map", "sm")),
-    // ⋯: the node's menu (the same as a right click on its row or card).
-    h("button", {
-      class: "icon-btn inspector-more", type: "button", title: t("inspector.more"), "aria-label": t("inspector.more"), "aria-haspopup": "menu",
-      onclick: (event) => {
-        const rect = event.currentTarget.getBoundingClientRect();
-        const items = unitMenuItems(ctx, unit).filter((item) => !item?.id || item.id !== "open-details");
-        openContextMenu({ x: rect.right - 240, y: rect.bottom + 4, items, returnFocus: event.currentTarget });
-      },
-    }, icon("more", "sm")),
-    h("button", { class: "icon-btn drawer-close", title: t("action.close"), onclick: () => close(false) }, icon("x"))));
   // Accept / Send back under the comment box for a unit in review.
   let mobilePermission = "";
   try { mobilePermission = localStorage.getItem("ark.mobile.permission") || ""; } catch { /* storage unavailable */ }
@@ -837,10 +881,70 @@ function renderInspector(ctx, unit, {
     accept: (text, clearInput) => acceptUnit(ctx, unit, { initial: text, onDone: () => { clearInput(); reopen(); } }),
     sendBack: (text, clearInput) => sendBackUnit(ctx, unit, { initial: text, onDone: () => { clearInput(); reopen(); } }),
   } : null;
+  const jumpCountEl = h("span", { class: "inspector-jump-cnt" });
+  const syncJumpCount = (list) => {
+    const n = Array.isArray(list) ? list.length : 0;
+    jumpCountEl.textContent = n > 0 ? String(n) : "";
+    jumpCountEl.hidden = n <= 0;
+  };
+  syncJumpCount(unit.comments);
   const comments = commentsSection(unit, {
     heading: "h4", className: readOnly ? "read-section" : "link-section", ctx, review,
-    onChange: (list) => { if (ctx.S.detail?.id === unit.id) ctx.S.detail.comments = list; },
+    onChange: (list) => {
+      if (ctx.S.detail?.id === unit.id) ctx.S.detail.comments = list;
+      syncJumpCount(list);
+    },
   });
+  const jumpCommentsBtn = h("button", {
+    class: "btn sm ghost inspector-jump-comments",
+    type: "button",
+    title: t("inspector.jump_comments"),
+    "aria-label": t("inspector.jump_comments"),
+    "data-inspector-jump-comments": "1",
+    onclick: () => {
+      comments.expandSection?.();
+      comments.scrollIntoView?.({ behavior: "smooth", block: "start" });
+      comments.classList.remove("anchor-flash");
+      void comments.offsetWidth;
+      comments.classList.add("anchor-flash");
+      setTimeout(() => comments.classList.remove("anchor-flash"), 1600);
+    },
+  }, icon("message", "sm"), jumpCountEl);
+  const buildInspectorMenuItems = () => {
+    const base = unitMenuItems(ctx, unit).filter((item) => item && item.id !== "open-details");
+    const modeItem = readOnly
+      ? { id: "inspector-edit", label: t("inspector.edit_attributes"), icon: "pen", onClick: enterEdit }
+      : { id: "inspector-read", label: t("inspector.read_attributes"), icon: "book", onClick: enterRead };
+    return [modeItem, ...base];
+  };
+  const openInspectorMenu = (x, y, returnFocus = null) => {
+    openContextMenu({ x, y, items: buildInspectorMenuItems(), returnFocus });
+  };
+  const head = h("div", {
+    class: "drawer-head",
+    oncontextmenu: (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      openInspectorMenu(event.clientX, event.clientY, null);
+    },
+  },
+    h("div", { class: "drawer-identity" },
+      h("span", { class: "type-badge", style: { "--type-color": typeColor(unit.type) } }, typeLabel(unit.type)),
+      h("span", { class: "uid" }, unit.uid),
+      h("span", { class: "status-pill", style: { "--status-color": statusColor(unit.status) } }, h("i"), statusLabel(unit.status))),
+    h("div", { class: "drawer-actions" },
+    jumpCommentsBtn,
+    readOnly ? null : modeButton,
+    layer ? null : pinBtn,
+    // ⋯: Edit, History, Open in Editor/Map, plus standard unit actions (same as right-clicking the header).
+    h("button", {
+      class: "icon-btn inspector-more", type: "button", title: t("inspector.more"), "aria-label": t("inspector.more"), "aria-haspopup": "menu",
+      onclick: (event) => {
+        const rect = event.currentTarget.getBoundingClientRect();
+        openInspectorMenu(rect.right - 240, rect.bottom + 4, event.currentTarget);
+      },
+    }, icon("more", "sm")),
+    h("button", { class: "icon-btn drawer-close", title: t("action.close"), onclick: () => close(false) }, icon("x"))));
   const readSection = (heading, content) => h("section", { class: "read-section" },
     heading ? h("h4", null, heading) : null, content);
   // Topics: a topic opens its subgraph; any node lists the topics showing it.
@@ -855,7 +959,15 @@ function renderInspector(ctx, unit, {
   const readFact = (label, value) => h("div", { class: "read-fact" },
     h("span", null, label), h("b", null, value));
   const readBody = h("div", { class: "drawer-body read-view" },
-    h("div", { class: "read-title" }, unit.title),
+    h("div", {
+      class: "read-title",
+      oncontextmenu: (event) => {
+        if (window.getSelection?.()?.toString?.().trim()) return;
+        event.preventDefault();
+        event.stopPropagation();
+        openInspectorMenu(event.clientX, event.clientY, null);
+      },
+    }, unit.title),
     reviewPanel(ctx, unit),
     h("div", { class: "read-facts" },
       readFact(t("common.type"), typeLabel(unit.type)),
@@ -864,6 +976,7 @@ function renderInspector(ctx, unit, {
       readFact(t("assignee.label"), assigneeLabel(unit)),
       unit.start_at ? readFact(t("common.start"), fmtDate(unit.start_at)) : null,
       unit.end_at ? readFact(t("common.end"), fmtDate(unit.end_at)) : null),
+    readOnly ? mediaCarouselHost : null,
     unit.type === "topic" ? readSection(t("topic.settings.title"), topicSettings(ctx, unit)) : null,
     unit.source_ref || unit.source_title ? readSection(t("inspector.source"),
       h("div", { class: "read-source" },
@@ -871,7 +984,7 @@ function renderInspector(ctx, unit, {
         unit.source_ref ? h("div", { class: "mono" }, unit.source_ref) : null,
         h("div", { class: "muted" }, `${t("inspector.origin")}: ${originLabel(unit.origin)} · ${t("common.created")} ${fmtDate(unit.created_at)}`))) : null,
     crossProjectSection(unit) ? readSection(t("cross_project.title"), crossProjectSection(unit)) : null,
-    unit.body && readOnly ? readSection(t("inspector.body"), h("div", { class: "read-body" }, inspectorRichBody(unit, keptMedia))) : null,
+    unit.body && readOnly ? collapsibleReadBodySection(unit, keptMedia) : null,
     readOnly ? comments : null,
     markersFor({ tags }).length ? readSection(t("inspector.markers"),
       h("div", { class: "marker-editor read-markers" }, markerChips(false))) : null,
@@ -990,6 +1103,72 @@ function renderInspector(ctx, unit, {
       if (ctx.refreshData) ctx.refreshData(); else ctx.refresh();
     } catch (err) { toast(err.message, "err"); }
   }
+}
+
+function collapsibleReadBodySection(unit, keptMedia = null) {
+  const FOLD_THRESHOLD_PX = 460;
+  const bodyEl = h("div", { class: "read-body" }, inspectorRichBody(unit, keptMedia));
+  let userToggled = false;
+  let folded = false;
+  const headToggle = h("button", {
+    class: "link read-body-head-toggle",
+    type: "button",
+    hidden: true,
+    onclick: () => setFolded(!folded, true),
+  });
+  const footToggle = h("button", {
+    class: "btn sm ghost read-body-toggle",
+    type: "button",
+    hidden: true,
+    "data-read-body-toggle": "1",
+    onclick: () => setFolded(!folded, true),
+  });
+
+  const syncLabels = () => {
+    bodyEl.classList.toggle("is-folded", folded);
+    footToggle.setAttribute("aria-expanded", folded ? "false" : "true");
+    footToggle.replaceChildren(
+      icon("chevron", "sm"),
+      h("span", null, t(folded ? "inspector.body_expand" : "inspector.body_collapse")),
+    );
+    headToggle.textContent = t(folded ? "inspector.body_expand" : "inspector.body_collapse");
+  };
+
+  const setFolded = (next, byUser = false) => {
+    if (byUser) userToggled = true;
+    folded = Boolean(next);
+    syncLabels();
+  };
+
+  const measure = () => {
+    if (!bodyEl.isConnected) return;
+    const prevFolded = bodyEl.classList.contains("is-folded");
+    if (prevFolded) bodyEl.classList.remove("is-folded");
+    const fullHeight = bodyEl.scrollHeight;
+    if (prevFolded) bodyEl.classList.add("is-folded");
+    const longBody = fullHeight > FOLD_THRESHOLD_PX;
+    headToggle.hidden = !longBody;
+    footToggle.hidden = !longBody;
+    if (userToggled) {
+      syncLabels();
+      return;
+    }
+    if (longBody && !folded) {
+      folded = true;
+      syncLabels();
+    }
+  };
+
+  // Expose auto-expand hook for anchor jumps (comment-reveal.js expandAround).
+  bodyEl.expandFoldedBody = () => setFolded(false, true);
+  requestAnimationFrame(measure);
+  setTimeout(measure, 180);
+
+  return h("section", { class: "read-section read-body-section" },
+    h("div", { class: "read-section-head" },
+      h("h4", null, t("inspector.body")),
+      headToggle),
+    h("div", { class: "read-body-frame" }, bodyEl, footToggle));
 }
 
 function inspectorRichBody(unit, keptMedia = null) {

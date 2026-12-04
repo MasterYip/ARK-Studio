@@ -178,6 +178,60 @@ export function commentsSection(unit, {
       commentBody(comment.body));
   };
 
+  let sectionCollapsed = false;
+  const collapseBtn = h("button", {
+    class: "link comments-section-toggle",
+    type: "button",
+    hidden: true,
+    "aria-expanded": "true",
+    onclick: () => setSectionCollapsed(!sectionCollapsed),
+  });
+  const setSectionCollapsed = (collapsed) => {
+    sectionCollapsed = Boolean(collapsed);
+    section.classList.toggle("is-collapsed", sectionCollapsed);
+    list.hidden = sectionCollapsed;
+    collapseBtn.setAttribute("aria-expanded", sectionCollapsed ? "false" : "true");
+    collapseBtn.textContent = t(sectionCollapsed ? "comments.expand_section" : "comments.collapse_section");
+  };
+
+  const renderThreadEl = (thread) => {
+    const threadEl = h("div", { class: "comment-thread", dataset: { threadId: String(thread.comment.id) } });
+    threadEl.append(item(thread.comment, false, threadEl));
+    const replies = thread.replies || [];
+    if (replies.length) {
+      const REPLY_KEEP_TAIL = 2;
+      const repliesBox = h("div", { class: "comment-replies" });
+      if (replies.length > REPLY_KEEP_TAIL) {
+        const hiddenReplies = replies.slice(0, replies.length - REPLY_KEEP_TAIL);
+        const shownReplies = replies.slice(replies.length - REPLY_KEEP_TAIL);
+        const foldedWrap = h("div", {
+          class: "comment-replies-folded",
+          hidden: true,
+          "data-folded-group": "replies",
+        }, ...hiddenReplies.map((r) => item(r, true, threadEl)));
+        const foldBtn = h("button", {
+          class: "link comment-fold-btn",
+          type: "button",
+          "aria-expanded": "false",
+          "data-fold-toggle": "replies",
+          onclick: () => {
+            const opening = foldedWrap.hidden;
+            foldedWrap.hidden = !opening;
+            foldBtn.setAttribute("aria-expanded", opening ? "true" : "false");
+            foldBtn.textContent = opening
+              ? t("comments.hide_replies")
+              : t("comments.show_more_replies", { n: hiddenReplies.length });
+          },
+        }, t("comments.show_more_replies", { n: hiddenReplies.length }));
+        repliesBox.append(foldBtn, foldedWrap, ...shownReplies.map((r) => item(r, true, threadEl)));
+      } else {
+        repliesBox.append(...replies.map((r) => item(r, true, threadEl)));
+      }
+      threadEl.append(repliesBox);
+    }
+    return threadEl;
+  };
+
   const paint = () => {
     clear(list);
     const threads = threadComments(comments);
@@ -185,22 +239,60 @@ export function commentsSection(unit, {
     const n = openUserCount(comments);
     openBadge.textContent = n ? t("comments.open_count", { n }) : "";
     openBadge.hidden = !n;
+    collapseBtn.hidden = !threads.length;
+    collapseBtn.textContent = t(sectionCollapsed ? "comments.expand_section" : "comments.collapse_section");
     if (!threads.length) {
       list.appendChild(h("p", { class: "muted comments-empty" }, t("comments.empty")));
       return;
     }
     replying = null; // a redraw (a write) closes the reply box
+    const THREAD_KEEP = 4;
+    if (threads.length > THREAD_KEEP) {
+      const keepIdx = new Set();
+      // Keep the newest 3 threads plus any unresolved user threads visible by default.
+      for (let i = Math.max(0, threads.length - 3); i < threads.length; i += 1) keepIdx.add(i);
+      threads.forEach((th, idx) => {
+        if (authorKind(th.comment) === "user" && !th.comment.resolved) keepIdx.add(idx);
+      });
+      const foldedThreads = [];
+      const visibleThreads = [];
+      threads.forEach((th, idx) => {
+        if (keepIdx.has(idx)) visibleThreads.push(th);
+        else foldedThreads.push(th);
+      });
+      if (foldedThreads.length) {
+        const foldedWrap = h("div", {
+          class: "comment-threads-folded",
+          hidden: true,
+          "data-folded-group": "threads",
+        }, ...foldedThreads.map(renderThreadEl));
+        const foldBtn = h("button", {
+          class: "link comment-fold-btn comment-threads-fold-btn",
+          type: "button",
+          "aria-expanded": "false",
+          "data-fold-toggle": "threads",
+          onclick: () => {
+            const opening = foldedWrap.hidden;
+            foldedWrap.hidden = !opening;
+            foldBtn.setAttribute("aria-expanded", opening ? "true" : "false");
+            foldBtn.textContent = opening
+              ? t("comments.hide_threads")
+              : t("comments.show_more_threads", { n: foldedThreads.length });
+          },
+        }, t("comments.show_more_threads", { n: foldedThreads.length }));
+        list.append(foldBtn, foldedWrap, ...visibleThreads.map(renderThreadEl));
+        return;
+      }
+    }
     for (const thread of threads) {
-      const threadEl = h("div", { class: "comment-thread", dataset: { threadId: String(thread.comment.id) } });
-      threadEl.append(item(thread.comment, false, threadEl),
-        thread.replies.length ? h("div", { class: "comment-replies" }, thread.replies.map((r) => item(r, true, threadEl))) : "");
-      list.appendChild(threadEl);
+      list.appendChild(renderThreadEl(thread));
     }
   };
-  paint();
 
-  return h("section", { class: `${className} comments-section`.trim(), dataset: { unitRef: unit.uid } },
-    h(heading, null, t("comments.title"), count, openBadge),
+  const section = h("section", { class: `${className} comments-section`.trim(), dataset: { unitRef: unit.uid } },
+    h("div", { class: "comments-head-row" },
+      h(heading, null, t("comments.title"), count, openBadge),
+      collapseBtn),
     list,
     h("div", { class: "comments-add" },
       input,
@@ -213,6 +305,9 @@ export function commentsSection(unit, {
         // Accept / Send back reopen the panel: the draft goes too, or the new
         // box would bring the text back.
         ...commentActionButtons(review, addBtn, () => input.value.trim(), () => dropDraft(input)))));
+  section.expandSection = () => { if (sectionCollapsed) setSectionCollapsed(false); };
+  paint();
+  return section;
 }
 
 /** Who wrote the comment, as the reply box names them. */
@@ -228,9 +323,9 @@ function commentAuthorLabel(comment) {
  * sanitised like every rich text).  A long one starts folded with
  * "Show more" under it.
  */
-export function commentBody(body = "", { cls = "comment-body" } = {}) {
-  const content = richText(body || "");
-  const wrap = h("div", { class: `${cls} rich-wrap` }, content);
+export function commentBody(body = "", { cls = "comment-body", project = "" } = {}) {
+  const content = richText(body || "", project ? { project } : {});
+  const wrap = h("div", { class: `${cls} rich-wrap`, dataset: project ? { project } : undefined }, content);
   if (!isLongComment(body)) return wrap;
   wrap.classList.add("folded");
   const more = h("button", { class: "link comment-more", type: "button", "aria-expanded": "false" }, t("comments.show_more"));

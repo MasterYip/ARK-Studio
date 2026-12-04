@@ -198,8 +198,10 @@ def prepare(page: Page, base: str, project: str, theme: str) -> None:
       localStorage.clear();
       for (const [k, v] of Object.entries({{"ark.theme": {json.dumps(theme)}, "ark.themePref": {json.dumps(theme)},
           "ark.loginTheme": {json.dumps(theme)}, "ark.lang": "en"}})) localStorage.setItem(k, v);
-      for (const user of ["local", "Local user", "local-user"])
+      for (const user of ["local", "Local user", "local-user"]) {{
         localStorage.setItem("ark.guidance.v3:" + encodeURIComponent(user), JSON.stringify({{status: "dismissed", step: 0}}));
+        localStorage.setItem("ark.welcome.v1:" + encodeURIComponent(user), "dismissed");
+      }}
       sessionStorage.setItem("ark.tabProject", {json.dumps(project)});
       return true; }})()""")
     # Opening materializes the per-visit tutorial copy and makes it current.
@@ -213,8 +215,12 @@ def open_view(page: Page, base: str, hash_: str) -> None:
     page.goto(base + "/" + hash_)
     page.wait("document.querySelector('.topbar, header, nav') && !document.querySelector('.boot, .boot-screen')", 40)
     time.sleep(SETTLE)
+    try:
+        page.wait("![...document.querySelectorAll('.wb-status, .status-bar, [data-sync-status]')].some((e) => /Syncing/i.test(e.textContent || ''))", 6)
+    except CdpError:
+        pass
     # A first-visit invitation or starter popover must not cover the view.
-    page.js("""(() => { document.querySelectorAll('.guidance-layer, .guidance-invite, .toast').forEach((e) => e.remove()); return true; })()""")
+    page.js("""(() => { document.querySelectorAll('.guidance-layer, .guidance-invite, .welcome-layer, .toast').forEach((e) => e.remove()); return true; })()""")
     time.sleep(0.3)
 
 
@@ -222,8 +228,8 @@ def capture(server: Path, out: dict[str, Path], keep: bool) -> None:
     temp = Path(tempfile.mkdtemp(prefix="ark-shots-"))
     port, debug = free_port(), free_port()
     base = f"http://127.0.0.1:{port}"
-    env = dict(os.environ, ARK_WEB_ROOT=str(ROOT / "ark_studio" / "web"))
-    env.pop("ARK_PUBLIC", None)
+    env = {k: v for k, v in os.environ.items() if not k.startswith("ARK_")}
+    env["ARK_WEB_ROOT"] = str(ROOT / "ark_studio" / "web")
     serve = subprocess.Popen([str(server), "serve", "--root", str(temp / "data" / "projects"), "--port", str(port)],
                              cwd=temp, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     browser = None
@@ -251,6 +257,7 @@ def capture(server: Path, out: dict[str, Path], keep: bool) -> None:
                 time.sleep(0.3)
         page = Page(target["webSocketDebuggerUrl"])
         page.call("Page.enable")
+        page.call("Page.addScriptToEvaluateOnNewDocument", {"source": demo_pulse_hook()})
         page.call("Emulation.setDeviceMetricsOverride", {"width": WIDTH, "height": HEIGHT, "deviceScaleFactor": 1, "mobile": False})
         for name, (project, theme, hash_, action) in SHOTS.items():
             if name not in out:
@@ -292,8 +299,106 @@ def hide_side_panels(page: Page) -> None:
     time.sleep(1)
 
 
+def demo_pulse_hook() -> str:
+    """Populate realistic PredActor demo runtime monitor cards and 14-day bars on /api/project/overview."""
+    import datetime as _dt
+    now = _dt.datetime.now(_dt.timezone.utc)
+    iso = lambda mins: (now - _dt.timedelta(minutes=mins)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    pattern = [(2, 1), (3, 2), (1, 2), (4, 3), (5, 2), (2, 3), (3, 2), (4, 4), (2, 2), (3, 1), (5, 3), (4, 3), (3, 2), (4, 3)]
+    days = [
+        {"date": (now - _dt.timedelta(days=13 - i)).strftime("%Y-%m-%d"), "created": c, "completed": d}
+        for i, (c, d) in enumerate(pattern)
+    ]
+    patch = {
+        "days": days,
+        "agents": {
+            "running": 2, "waiting": 1, "total": 3,
+            "items": [
+                {"id": "s_demo_01", "title": "Q1 fair benchmark 4-scenario sweep", "state": "running", "provider": "claude-code", "model": "Claude Sonnet 4.6", "task_ref": "T-0004", "subagents_running": 2, "tokens": 42800, "last_at": iso(2), "color_index": 0},
+                {"id": "s_demo_02", "title": "Verify tactile fusion paired-seed table", "state": "waiting", "provider": "codex", "model": "GPT-5.3-Codex", "task_ref": "E-0001", "tokens": 19400, "last_at": iso(6), "color_index": 1},
+                {"id": "s_demo_03", "title": "Compile failure-case rollout clips", "state": "running", "provider": "opencode", "model": "Gemini 2.5 Pro", "task_ref": "T-0009", "tokens": 28100, "last_at": iso(9), "color_index": 2},
+            ],
+        },
+        "gpu": {
+            "running": 2, "queued": 1,
+            "servers": [
+                {
+                    "name": "gpu-01", "occupied_by_us": True, "ours_gpus": 3, "free_gpus": 1, "total_gpus": 4,
+                    "avg_util_pct": 62, "own_util_pct": 58, "avg_mem_pct": 59, "own_mem_pct": 55,
+                    "slots": [
+                        {"index": 0, "util_pct": 86, "own_util_pct": 86, "mem_pct": 78, "own_mem_pct": 78, "mem_used_mb": 19100, "mem_total_mb": 24576, "ours": True, "free": False, "tasks": ["T-0004"]},
+                        {"index": 1, "util_pct": 82, "own_util_pct": 82, "mem_pct": 74, "own_mem_pct": 74, "mem_used_mb": 18200, "mem_total_mb": 24576, "ours": True, "free": False, "tasks": ["T-0004"]},
+                        {"index": 2, "util_pct": 68, "own_util_pct": 68, "mem_pct": 62, "own_mem_pct": 62, "mem_used_mb": 15200, "mem_total_mb": 24576, "ours": True, "free": False, "tasks": ["T-0007"]},
+                        {"index": 3, "util_pct": 4, "own_util_pct": 0, "mem_pct": 6, "own_mem_pct": 0, "mem_used_mb": 1400, "mem_total_mb": 24576, "ours": False, "free": True, "tasks": []},
+                    ],
+                },
+                {
+                    "name": "gpu-02", "occupied_by_us": False, "ours_gpus": 0, "free_gpus": 4, "total_gpus": 4,
+                    "avg_util_pct": 12, "own_util_pct": 0, "avg_mem_pct": 14, "own_mem_pct": 0,
+                    "slots": [
+                        {"index": i, "util_pct": 8 + i * 2, "own_util_pct": 0, "mem_pct": 10, "own_mem_pct": 0, "mem_used_mb": 2400, "mem_total_mb": 24576, "ours": False, "free": True, "tasks": []}
+                        for i in range(4)
+                    ],
+                },
+            ],
+            "items": [
+                {"id": "J-041", "name": "predactor-q1-seed3", "status": "running", "server_name": "gpu-01", "gpu_indices": [0, 1], "gpus": 2, "task_ref": "T-0004", "task_title": "Q1 fair benchmark 390-cell grid", "command_summary": "python eval_grid.py --seed 3 --gpus 2", "updated_at": iso(12)},
+                {"id": "J-042", "name": "tactile-fusion-eval", "status": "running", "server_name": "gpu-01", "gpu_indices": [2], "gpus": 1, "task_ref": "T-0007", "task_title": "Tactile fusion latency ablation", "command_summary": "python eval_tactile.py --horizon 16", "updated_at": iso(7)},
+                {"id": "J-043", "name": "ood-rollout-seed5", "status": "queued", "server_name": "gpu-02", "gpu_indices": [], "gpus": 2, "task_ref": "T-0011", "task_title": "OOD stress evaluation", "command_summary": "python eval_ood.py --seed 5", "updated_at": iso(2)},
+            ],
+        },
+        "devices": {
+            "online": 3, "offline": 0, "total": 3,
+            "items": [
+                {"id": "gpu-01", "label": "gpu-01", "kind": "gpu_server", "state": "online", "load1": 2.41, "disk_pct": 46, "cpu_pct": 34, "ram_pct": 52, "running_jobs": 2, "last_seen_at": iso(1)},
+                {"id": "gpu-02", "label": "gpu-02", "kind": "gpu_server", "state": "online", "load1": 1.18, "disk_pct": 39, "cpu_pct": 22, "ram_pct": 41, "running_jobs": 0, "last_seen_at": iso(1)},
+                {"id": "workstation-1", "label": "workstation-1", "kind": "remote_worker", "state": "online", "load1": 0.85, "disk_pct": 38, "cpu_pct": 19, "ram_pct": 44, "owner": "Local PC", "last_seen_at": iso(1)},
+            ],
+        },
+    }
+    return f"""(() => {{
+      const PATCH = {json.dumps(patch)};
+      const origFetch = window.fetch.bind(window);
+      window.fetch = async (input, init) => {{
+        const res = await origFetch(input, init);
+        const url = typeof input === 'string' ? input : (input && input.url) || '';
+        if (url.includes('/api/project/overview')) {{
+          try {{
+            const data = await res.clone().json();
+            data.days = PATCH.days;
+            data.runtime_pulse = Object.assign({{}}, data.runtime_pulse || {{}}, {{
+              agents: PATCH.agents,
+              gpu: PATCH.gpu,
+              devices: PATCH.devices,
+            }});
+            return new Response(JSON.stringify(data), {{
+              status: res.status, statusText: res.statusText, headers: res.headers,
+            }});
+          }} catch (_) {{}}
+        }}
+        return res;
+      }};
+    }})();"""
+
+
 def home(page: Page) -> None:
     hide_side_panels(page)
+    # Never leak the capture machine's real hostname or live system metrics into screenshots.
+    real_host = socket.gethostname()
+    page.js(f"""(() => {{
+      const host = {json.dumps(real_host)};
+      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      let node;
+      while ((node = walker.nextNode())) {{
+        let v = node.nodeValue || "";
+        let next = v;
+        if (host && next.includes(host)) next = next.split(host).join("ark-workstation");
+        next = next.replace(/load\\s+[0-9.]+\\s*·\\s*disk\\s+\\d+%/g, "load 0.42 · disk 38%");
+        if (next !== v) node.nodeValue = next;
+      }}
+      return true;
+    }})()""")
+    time.sleep(0.2)
 
 
 def map_force(page: Page) -> None:

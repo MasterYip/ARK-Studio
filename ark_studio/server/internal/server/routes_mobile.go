@@ -699,6 +699,15 @@ func (c *reqCtx) mobileProjectOf(s *mobile.Session) (*project.Project, error) {
 func (c *reqCtx) bindMobile(user string, s *mobile.Session) {
 	c.user = user
 	c.forcedProject = s.ProjectID
+	// Allow a paired phone to act on another project explicitly named via
+	// X-ARK-Project (e.g. from My Board #/myboard) without switching the phone's
+	// pinned project.  Desktop links stay scoped; checkProjectAccess still
+	// enforces the account's grant and read-only phone restrictions on the target.
+	if !c.app.Mobile.IsDesktopLink(s) {
+		if wanted := c.tabProjectID(); wanted != "" && wanted != s.ProjectID {
+			c.forcedProject = wanted
+		}
+	}
 	c.mobileSession = s
 	c.resolved = false
 }

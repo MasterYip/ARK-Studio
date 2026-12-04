@@ -435,6 +435,7 @@ final class ReviewUi {
                 if (first != null) openAnchor(a, first, memberUid, null);
                 else openUnit(a, memberUid, m.optString("type"));
             });
+            if (!memberUid.isEmpty()) NodeMenu.attach(a, row, m);
             table.addView(row);
         }
         return table;
@@ -460,6 +461,7 @@ final class ReviewUi {
 
     static void openUnit(BaseActivity a, String uid, String type) {
         if (uid == null || uid.isEmpty()) return;
+        BadgeStore.get().markUnitOpened(a.session, a.api, "u:" + uid);
         a.startActivity("task".equals(type) ? TaskActivity.intent(a, uid) : NodeActivity.intent(a, uid));
     }
 

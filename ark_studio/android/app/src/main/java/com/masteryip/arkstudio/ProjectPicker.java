@@ -13,6 +13,7 @@ import androidx.appcompat.app.AlertDialog;
 
 import com.masteryip.arkstudio.api.ApiException;
 import com.masteryip.arkstudio.api.ArkClient;
+import com.masteryip.arkstudio.ui.ActionSheet;
 import com.masteryip.arkstudio.ui.Async;
 import com.masteryip.arkstudio.ui.Ui;
 import com.masteryip.arkstudio.ui.Fmt;
@@ -227,17 +228,25 @@ final class ProjectPicker {
         if (list == null) return;
         list.removeAllViews();
         updaterAvatars.clear();
-        TextView board = Ui.label(a, a.getString(R.string.shell_my_board), 15, Ui.accent(a), true);
-        board.setBackground(Ui.rounded(Ui.accentSoft(a), Ui.border(a), a, 10));
+        LinearLayout boardRow = Ui.row(a);
+        boardRow.setBackground(Ui.rounded(Ui.accentSoft(a), Ui.border(a), a, 10));
         int pad = Ui.dp(a, 12);
-        board.setPadding(pad, pad, pad, pad);
+        boardRow.setPadding(pad, pad, pad, pad);
+        TextView board = Ui.label(a, a.getString(R.string.shell_my_board), 15, Ui.accent(a), true);
+        boardRow.addView(board, Ui.lp(0, Ui.WRAP, 1));
+        com.masteryip.arkstudio.model.UnreadBadges.BoardBadge boardBadge = BadgeStore.get().board();
+        if (boardBadge.totalNew > 0) {
+            TextView pill = Ui.chip(a, a.getString(R.string.badge_new_n, boardBadge.totalNew),
+                    Ui.warn(a), Ui.warnSoft(a));
+            boardRow.addView(pill);
+        }
         Ui.clickable(
-                board,
+                boardRow,
                 v -> {
                     dialog.dismiss();
                     WorkspaceMenu.open(a, "#/myboard");
                 });
-        list.addView(board);
+        list.addView(boardRow, Ui.lp(Ui.MATCH, Ui.WRAP));
         CheckBox onlyMine = new CheckBox(a);
         onlyMine.setText(R.string.picker_mine);
         onlyMine.setChecked(mine);
@@ -375,11 +384,7 @@ final class ProjectPicker {
                     dialog.dismiss();
                     if (!current) open.accept(p);
                 });
-        card.setOnLongClickListener(
-                v -> {
-                    if (!saving) options(more, p);
-                    return true;
-                });
+        ActionSheet.bindLongPress(card, () -> { if (!saving) options(more, p); });
         list.addView(card, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 2, 0, 5));
     }
 
@@ -550,34 +555,68 @@ final class ProjectPicker {
 
     private void options(android.view.View anchor, JSONObject p) {
         String id = p.optString("id");
-        String[] choices = {
-            a.getString(pins.contains(id) ? R.string.picker_unpin : R.string.picker_pin),
-            a.getString(hidden.contains(id) ? R.string.picker_reveal : R.string.picker_hide)
-        };
-        android.widget.PopupMenu menu = new android.widget.PopupMenu(a, anchor);
-        menu.getMenu().add(R.string.open).setOnMenuItemClickListener(item -> {
-            dialog.dismiss();
-            if (!id.equals(a.session.projectId)) open.accept(p);
-            return true;
-        });
-        for (int i = 0; i < choices.length; i++) {
-            final boolean pin = i == 0;
-            menu.getMenu()
-                    .add(choices[i])
-                    .setOnMenuItemClickListener(
-                            action -> {
-                                change(
-                                        () -> {
-                                            List<String> target = pin ? pins : hidden;
-                                            if (!target.remove(id)) {
-                                                (pin ? hidden : pins).remove(id);
-                                                target.add(id);
-                                            }
-                                        });
-                                return true;
-                            });
+        String name = p.optString("name", id);
+        boolean isPinned = pins.contains(id);
+        boolean isHidden = hidden.contains(id);
+        ActionSheet.Builder sheet =
+                ActionSheet.with(a)
+                        .pill(id, Ui.muted(a), Ui.codeBg(a), true)
+                        .title(name.equals(id) ? "" : name);
+        if (p.optBoolean("demo")) {
+            sheet.pill(a.getString(R.string.picker_demo), Ui.warn(a), Ui.warnSoft(a), false);
         }
-        menu.show();
+        if (id.equals(a.session.projectId)) {
+            sheet.pill(a.getString(R.string.picker_current), Ui.accent(a), Ui.accentSoft(a), false);
+        }
+        sheet.add(
+                        ActionSheet.Item.of(
+                                "open",
+                                a.getString(R.string.open),
+                                R.drawable.ic_web_external,
+                                1,
+                                () -> {
+                                    dialog.dismiss();
+                                    if (!id.equals(a.session.projectId)) open.accept(p);
+                                }))
+                .add(
+                        ActionSheet.Item.of(
+                                "pin",
+                                a.getString(isPinned ? R.string.picker_unpin : R.string.picker_pin),
+                                R.drawable.ic_web_tag,
+                                2,
+                                () ->
+                                        change(
+                                                () -> {
+                                                    if (!pins.remove(id)) {
+                                                        hidden.remove(id);
+                                                        pins.add(id);
+                                                    }
+                                                })))
+                .add(
+                        ActionSheet.Item.of(
+                                "hide",
+                                a.getString(isHidden ? R.string.picker_reveal : R.string.picker_hide),
+                                isHidden ? R.drawable.ic_web_unfold : R.drawable.ic_web_fold,
+                                2,
+                                () ->
+                                        change(
+                                                () -> {
+                                                    if (!hidden.remove(id)) {
+                                                        pins.remove(id);
+                                                        hidden.add(id);
+                                                    }
+                                                })))
+                .add(
+                        ActionSheet.Item.of(
+                                "copy_id",
+                                a.getString(R.string.cm_copy_project_id),
+                                R.drawable.ic_web_copy,
+                                3,
+                                () -> {
+                                    ActionSheet.copyToClipboard(a, "Project ID", id);
+                                    a.toast(a.getString(R.string.cm_copied, id));
+                                }))
+                .show();
     }
 
     private JSONObject prefs() throws JSONException {

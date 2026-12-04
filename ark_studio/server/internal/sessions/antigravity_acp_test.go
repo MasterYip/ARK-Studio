@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -624,4 +625,207 @@ func TestAntigravityPrintInitPersistsNativeID(t *testing.T) {
 	if got := strOr(s.Meta.Value("native_session_id")); got != "7241d0bd-52d8-427c-947d-6404e78e4be1" {
 		t.Fatalf("native_session_id not persisted on init: %q", got)
 	}
+}
+
+func TestAntigravityACPSteerWaitingDeliveredBeforeOnChange(t *testing.T) {
+	m, _ := agyACPManager(t)
+
+	var (
+		watchSteer   atomic.Bool
+		cbMu         sync.Mutex
+		seenStatuses []string
+		seenChannels []string
+	)
+	m.OnChange = func(sess *Session, event string) {
+		if !watchSteer.Load() || event != "update" {
+			return
+		}
+		m.mu.Lock()
+		var status, channel string
+		for _, item := range objects(sess.Meta.Value("steer_queue")) {
+			if strOr(item.Value("text")) == "follow up via steer" {
+				status = strOr(item.Value("status"))
+				channel = strOr(item.Value("channel"))
+			}
+		}
+		m.mu.Unlock()
+		if status != "" {
+			cbMu.Lock()
+			seenStatuses = append(seenStatuses, status)
+			seenChannels = append(seenChannels, channel)
+			cbMu.Unlock()
+		}
+	}
+
+	s, err := m.Start(nil, pyjson.NewObject(
+		"platform", PlatformAntigravity,
+		"prompt", "initial greeting",
+		"access_mode", "full_access",
+	), "http://127.0.0.1:1", "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "first turn reaches waiting", func() bool {
+		return m.streamTurnState(s) == "waiting"
+	})
+
+	watchSteer.Store(true)
+	res, err := m.Steer(nil, s.ID, "follow up via steer", nil)
+	if err != nil {
+		t.Fatalf("Steer on waiting ACP session: %v", err)
+	}
+	steerItem := res.Value("steer").(*pyjson.Object)
+	if got := strOr(steerItem.Value("status")); got != "delivered" {
+		t.Fatalf("returned steer.status = %q, want delivered", got)
+	}
+
+	cbMu.Lock()
+	statuses := append([]string(nil), seenStatuses...)
+	channels := append([]string(nil), seenChannels...)
+	cbMu.Unlock()
+	if len(statuses) == 0 {
+		t.Fatal("expected OnChange(\"update\") to fire during Steer")
+	}
+	for i, st := range statuses {
+		if st != "delivered" {
+			t.Fatalf("OnChange(\"update\") #%d observed steer_queue status=%q (channel=%q), want \"delivered\" (not \"queued\")", i, st, channels[i])
+		}
+	}
+
+	waitFor(t, "steered turn finishes", func() bool {
+		return m.streamTurnState(s) == "waiting"
+	})
+}
+
+func TestAntigravityACPMetaPruning(t *testing.T) {
+	// 1. Unit check of agyACPUpdate (per-tool cleanup) and agyACPResponse (end-of-turn pruning).
+	m, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sid := "ac123456-7890-4abc-8def-000000000099"
+	s := &Session{
+		ID:     "s_agy_prune",
+		Folder: t.TempDir(),
+		Meta: pyjson.NewObject(
+			"id", "s_agy_prune",
+			"platform", PlatformAntigravity,
+			"turn_state", "running",
+			"antigravity_acp", pyjson.NewObject(
+				"phase", "ready",
+				"session_id", sid,
+				"active_prompt_id", int64(7),
+				"pending", pyjson.NewObject("7", pyjson.NewObject("method", "session/prompt")),
+				"superseded", pyjson.NewObject(),
+				"step_seq", int64(0),
+				"text_step", int64(0),
+				"tool_steps", pyjson.NewObject(),
+				"tool_names", pyjson.NewObject(),
+				"tool_args", pyjson.NewObject(),
+				"subagent_seen", pyjson.NewObject(),
+			),
+		),
+	}
+
+	m.agyACPUpdate(s, pyjson.NewObject(
+		"sessionId", sid,
+		"update", pyjson.NewObject(
+			"sessionUpdate", "tool_call",
+			"toolCallId", "call_1",
+			"name", "run_command",
+			"args", pyjson.NewObject("CommandLine", "echo hi"),
+			"status", "in_progress",
+		),
+	))
+	st := agyACPStateLocked(s)
+	if !objOr(st.Value("tool_args")).Has("call_1") || !objOr(st.Value("tool_names")).Has("call_1") || !objOr(st.Value("tool_steps")).Has("call_1") {
+		t.Fatalf("expected tool_args/tool_names/tool_steps to track in-progress call_1: %v", st)
+	}
+
+	m.agyACPUpdate(s, pyjson.NewObject(
+		"sessionId", sid,
+		"update", pyjson.NewObject(
+			"sessionUpdate", "tool_call_update",
+			"toolCallId", "call_1",
+			"name", "run_command",
+			"status", "completed",
+			"rawOutput", pyjson.NewObject("output", "hi\n", "exit_code", int64(0)),
+		),
+	))
+	if objOr(st.Value("tool_args")).Has("call_1") {
+		t.Fatalf("tool_args still retains completed call_1: %v", st.Value("tool_args"))
+	}
+	if objOr(st.Value("tool_names")).Has("call_1") {
+		t.Fatalf("tool_names still retains completed call_1: %v", st.Value("tool_names"))
+	}
+
+	// Populate subagent_seen too so end-of-turn pruning covers all four maps.
+	m.agyACPUpdate(s, pyjson.NewObject(
+		"sessionId", sid,
+		"update", pyjson.NewObject(
+			"sessionUpdate", "tool_call",
+			"toolCallId", "call_sa",
+			"name", "invoke_subagent",
+			"args", pyjson.NewObject("TypeName", "research", "Role", "tester", "Prompt", "check"),
+			"status", "in_progress",
+		),
+	))
+	m.agyACPUpdate(s, pyjson.NewObject(
+		"sessionId", sid,
+		"update", pyjson.NewObject(
+			"sessionUpdate", "tool_call_update",
+			"toolCallId", "call_sa",
+			"name", "invoke_subagent",
+			"status", "completed",
+			"rawOutput", pyjson.NewObject("conversationId", "sub-prune-1", "logAbsoluteUri", "file:///tmp/sub.jsonl"),
+		),
+	))
+	if objOr(st.Value("tool_args")).Has("call_sa") || objOr(st.Value("tool_names")).Has("call_sa") {
+		t.Fatalf("tool_args/tool_names still retain completed call_sa: args=%v names=%v", st.Value("tool_args"), st.Value("tool_names"))
+	}
+	if !objOr(st.Value("subagent_seen")).Has("call_sa") {
+		t.Fatalf("expected subagent_seen to record call_sa before turn end: %v", st)
+	}
+
+	// Finish the turn via session/prompt response.
+	m.agyACPResponse(s, pyjson.NewObject(
+		"id", int64(7),
+		"result", pyjson.NewObject("stopReason", "end_turn"),
+	))
+	if got := strOr(s.Meta.Value("turn_state")); got != "waiting" {
+		t.Fatalf("turn_state = %q, want waiting", got)
+	}
+	for _, key := range []string{"tool_steps", "tool_args", "tool_names", "subagent_seen"} {
+		if st.Has(key) {
+			t.Fatalf("s.Meta[antigravity_acp] still retains %q after turn finished: %v", key, st.Value(key))
+		}
+	}
+
+	// 2. End-to-end check on a live fakeAgyACP turn with a subagent tool call.
+	liveMgr, _ := agyACPManager(t)
+	subLog := filepath.Join(t.TempDir(), "transcript.jsonl")
+	_ = os.WriteFile(subLog, []byte(`{"step_index":1,"type":"PLANNER_RESPONSE","content":"done"}`+"\n"), 0o644)
+	t.Setenv("ARK_FAKE_ACP_SUBAGENT_LOG", subLog)
+
+	liveSess, err := liveMgr.Start(nil, pyjson.NewObject(
+		"platform", PlatformAntigravity,
+		"prompt", "run subagent prune check",
+		"access_mode", "full_access",
+	), "http://127.0.0.1:1", "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "live ACP turn reaches waiting", func() bool {
+		return liveMgr.streamTurnState(liveSess) == "waiting"
+	})
+	liveMgr.mu.Lock()
+	liveSt := agyACPStateLocked(liveSess)
+	for _, key := range []string{"tool_steps", "tool_args", "tool_names", "subagent_seen"} {
+		if liveSt != nil && liveSt.Has(key) {
+			val := liveSt.Value(key)
+			liveMgr.mu.Unlock()
+			t.Fatalf("live ACP session still retains %q after turn finished: %v", key, val)
+		}
+	}
+	liveMgr.mu.Unlock()
 }

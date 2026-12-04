@@ -87,11 +87,24 @@ public final class NotifyOpenActivity extends Activity {
     private void open(Intent in) {
         String type = in.getStringExtra(EXTRA_TYPE);
         String ref = in.getStringExtra(EXTRA_REF);
-        Intent home = ShellActivity.intent(this, ShellActivity.TAB_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        AccountSession active = Accounts.active(this);
+        boolean simple = UiModeStore.isSimpleMode(this, active);
+        Intent home = ShellActivity.intent(this, simple ? ShellActivity.SIMPLE_TAB_FEED : ShellActivity.TAB_HOME)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         Intent target = null;
         if ("unit".equals(type) && ref != null && !ref.isEmpty()) {
-            target = "task".equals(in.getStringExtra(EXTRA_UNIT_TYPE)) ? TaskActivity.intent(this, ref)
-                    : NodeActivity.intent(this, ref);
+            if (simple) {
+                target = SimpleFeedDetailActivity.intentForUnit(
+                        this,
+                        active == null ? "" : active.projectId,
+                        active == null ? "" : active.projectName,
+                        ref,
+                        in.getStringExtra(EXTRA_TITLE),
+                        in.getStringExtra(EXTRA_UNIT_TYPE));
+            } else {
+                target = "task".equals(in.getStringExtra(EXTRA_UNIT_TYPE)) ? TaskActivity.intent(this, ref)
+                        : NodeActivity.intent(this, ref);
+            }
         } else if ("session".equals(type) && ref != null && !ref.isEmpty()) {
             target = RunActivity.intent(this, ref, in.getStringExtra(EXTRA_TITLE));
         }

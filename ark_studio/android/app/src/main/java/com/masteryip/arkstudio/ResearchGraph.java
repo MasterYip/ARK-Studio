@@ -8,6 +8,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import com.masteryip.arkstudio.api.ArkClient;
+import com.masteryip.arkstudio.ui.ActionSheet;
 import com.masteryip.arkstudio.ui.Async;
 import com.masteryip.arkstudio.ui.Ui;
 
@@ -353,14 +354,44 @@ final class ResearchGraph implements GraphCanvas.Listener {
     @Override
     public void menu(GraphModel.Node node) {
         if (node == null) return;
-        List<SessionDialogs.Choice> actions = new ArrayList<>();
-        actions.add(
-                new SessionDialogs.Choice(owner.getString(R.string.graph_open), () -> open(node)));
-        if (preview == null)
-            actions.add(
-                    new SessionDialogs.Choice(
-                            owner.getString(R.string.rs_open_graph),
-                            () -> owner.startActivity(fullGraph())));
-        new SessionDialogs(owner).choices(R.string.graph_menu, actions, false);
+        if (preview != null) {
+            ActionSheet.with(owner)
+                    .pill(node.uid, Ui.muted(owner), Ui.codeBg(owner), true)
+                    .title(node.title)
+                    .add(ActionSheet.Item.of("open", owner.getString(R.string.graph_open),
+                            R.drawable.ic_web_overview, 1, () -> open(node)))
+                    .add(ActionSheet.Item.of("copy", owner.getString(R.string.ni_copy),
+                            R.drawable.ic_web_copy, 2, () -> {
+                                ActionSheet.copyToClipboard(owner, "UID", node.uid);
+                                owner.toast(owner.getString(R.string.ni_copied_uid, node.uid));
+                            }))
+                    .show();
+            return;
+        }
+        List<ActionSheet.Item> extraTop = new ArrayList<>();
+        extraTop.add(ActionSheet.Item.of("open_graph", owner.getString(R.string.rs_open_graph),
+                R.drawable.ic_web_map, 0, () -> owner.startActivity(fullGraph())));
+        if (!owner.session.isReadOnly()) {
+            extraTop.add(ActionSheet.Item.of("rename", owner.getString(R.string.graph_rename),
+                    R.drawable.ic_web_edit, 0, () -> renameNode(node)));
+        }
+        NodeMenu.show(owner, frame, node.record, true, extraTop);
+    }
+
+    private void renameNode(GraphModel.Node node) {
+        android.widget.EditText input = Ui.input(owner, node.title, android.text.InputType.TYPE_CLASS_TEXT);
+        input.setText(node.title);
+        input.selectAll();
+        new ArkDialogs.Platform(owner)
+                .setTitle(R.string.graph_rename)
+                .setView(input)
+                .setNegativeButton(R.string.cancel, null)
+                .setPositiveButton(R.string.graph_apply, (d, i) -> {
+                    String title = input.getText().toString().trim();
+                    if (!title.isEmpty() && !title.equals(node.title)) {
+                        owner.call(() -> owner.api.patch("/api/units/" + ArkClient.enc(node.uid),
+                                new JSONObject().put("title", title)), ok -> owner.reload());
+                    }
+                }).show();
     }
 }

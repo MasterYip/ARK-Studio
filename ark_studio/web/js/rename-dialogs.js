@@ -55,7 +55,7 @@ export function renameDeviceItem(ctx, { hostId = "", label = "", onDone = null }
 }
 
 /** The session rename as a dialog, for rows that have no inline title editor. */
-export function openRenameSession(ctx, { id, title = "", onDone = null } = {}) {
+export function openRenameSession(ctx, { id, title = "", project = "", onDone = null } = {}) {
   const input = h("input", { class: "input", maxlength: 200, value: title || "", "aria-label": t("session.menu.rename_session") });
   openModal({
     title: t("session.menu.rename_session"),
@@ -68,7 +68,7 @@ export function openRenameSession(ctx, { id, title = "", onDone = null } = {}) {
         if (!name) { input.focus(); return false; }
         if (name === title) return true;
         try {
-          const session = await renameAgentSession(id, name);
+          const session = await renameAgentSession(id, name, { project: project || ctx?.S?.project?.id || "" });
           onDone?.(session);
         } catch (err) {
           toast(ctx, err.message, "err");
@@ -82,7 +82,7 @@ export function openRenameSession(ctx, { id, title = "", onDone = null } = {}) {
 }
 
 /** Context menu item "Rename session" (null without an id). */
-export function renameSessionItem(ctx, { id = "", title = "", onDone = null } = {}) {
+export function renameSessionItem(ctx, { id = "", title = "", project = "", onDone = null } = {}) {
   if (!id) return null;
-  return { label: t("session.menu.rename_session"), icon: "edit", onClick: () => openRenameSession(ctx, { id, title, onDone }) };
+  return { label: t("session.menu.rename_session"), icon: "edit", onClick: () => openRenameSession(ctx, { id, title, project, onDone }) };
 }
