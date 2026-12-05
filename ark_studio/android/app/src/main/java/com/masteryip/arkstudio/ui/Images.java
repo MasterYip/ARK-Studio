@@ -346,7 +346,9 @@ public final class Images {
             if (PairingLink.sameOrigin(api.getBase(), url) && !api.getToken().isEmpty()) {
                 connection.setInstanceFollowRedirects(false);
                 connection.setRequestProperty(ArkClient.TOKEN_HEADER, api.getToken());
-                connection.setRequestProperty("X-ARK-Expected-Project", expectedProject);
+                if (expectedProject != null && !expectedProject.trim().isEmpty()) {
+                    connection.setRequestProperty("X-ARK-Project", expectedProject.trim());
+                }
                 connection.setRequestProperty(ArkClient.DEVICE_HEADER, ArkClient.deviceId());
             }
             int status = connection.getResponseCode();

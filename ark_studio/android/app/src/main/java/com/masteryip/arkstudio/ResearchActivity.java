@@ -408,8 +408,11 @@ public final class ResearchActivity extends BaseActivity {
                                 ? row.data.optInt("subtree_units", row.data.optInt("units"))
                                 : row.data.optInt("member_count");
                 String meta = lines ? Labels.of(this, text(row.data, "status")) : row.key;
+                String ago = com.masteryip.arkstudio.ui.Fmt.updatedAgo(this, row.data);
                 label.addView(
-                        Ui.small(this, getString(R.string.rs_members_n, count) + "  ·  " + meta));
+                        Ui.small(this, getString(R.string.rs_members_n, count)
+                                + "  ·  " + meta
+                                + (ago.isEmpty() ? "" : ("  ·  " + ago))));
             }
             Ui.clickable(label, v -> openRef(row.key));
             if (lines) {
@@ -573,6 +576,7 @@ public final class ResearchActivity extends BaseActivity {
     void nodeRow(JSONObject item, LinearLayout group) {
         LinearLayout row = Ui.card(this);
         row.addView(Ui.label(this, text(item, "title"), 16, Ui.text(this), true));
+        String ago = com.masteryip.arkstudio.ui.Fmt.updatedAgo(this, item);
         row.addView(
                 Ui.small(
                         this,
@@ -580,7 +584,8 @@ public final class ResearchActivity extends BaseActivity {
                                 + "  ·  "
                                 + Labels.of(this, text(item, "type"))
                                 + "  ·  "
-                                + Labels.of(this, text(item, "status"))));
+                                + Labels.of(this, text(item, "status"))
+                                + (ago.isEmpty() ? "" : ("  ·  " + ago))));
         Ui.clickable(row, v -> unit(item));
         NodeMenu.attach(this, row, item);
         group.addView(row);

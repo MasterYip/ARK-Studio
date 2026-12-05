@@ -12,7 +12,12 @@ import { foldSection } from "./fold-section.js";
 import { BUILTIN_MANIFESTS, PLUGIN_PERMISSIONS, pluginTitle, pluginViewId, confirmMode } from "./view-plugins.js";
 import { BundleError, parseTextBundle, parseZipBundle, browserInflate } from "./plugin-bundle.js";
 import { listPlugins, savePlugin, removePlugin, userPluginsEnabled, setUserPluginsEnabled, persistent } from "./plugin-store.js";
-import { loadUserPlugins, unregisterViewPlugin, forgetPluginData, writeGrants, PLUGINS_CHANGED } from "./plugin-host.js";
+import { loadUserPlugins, unregisterViewPlugin, forgetPluginData, writeGrants, refreshOfficialPlugins, PLUGINS_CHANGED } from "./plugin-host.js";
+import { pluginRegistry, loadPluginConfig, setPluginConfigValue } from "./plugin-core.js";
+import {
+  SHOWCASE_PLUGIN_ID, SHOWCASE_CONFIG_SCHEMA,
+  isShowcaseReviewEnabled, setShowcaseReviewEnabled, openMultiPaneReviewStudio,
+} from "./plugin-showcase-review.js";
 
 export const EXAMPLE_PLUGIN_URL = "plugins-examples/node-word-count.html";
 // The examples the Plugins page can add in one click.
@@ -137,8 +142,103 @@ function askUrl() {
   });
 }
 
+function renderPluginConfigForm(pluginId, schema) {
+  if (!schema?.properties || !Object.keys(schema.properties).length) return null;
+  const values = loadPluginConfig(pluginId, schema);
+  const rows = [];
+  for (const [key, prop] of Object.entries(schema.properties)) {
+    const label = prop.label || key;
+    const desc = prop.description || "";
+    const cur = values[key];
+    let control = null;
+    if (prop.type === "boolean") {
+      const cb = h("input", { type: "checkbox", checked: Boolean(cur), "aria-label": label });
+      cb.addEventListener("change", () => {
+        setPluginConfigValue(pluginId, key, cb.checked, schema);
+        toast(t("plugins.config_saved"), "ok");
+      });
+      control = h("label", { class: "plugin-toggle" }, cb, h("span", null, label));
+    } else if (prop.type === "enum" && Array.isArray(prop.enum)) {
+      const sel = h("select", { class: "input sm", "aria-label": label },
+        ...prop.enum.map((opt) => h("option", { value: opt, selected: String(cur) === opt }, opt)));
+      sel.addEventListener("change", () => {
+        setPluginConfigValue(pluginId, key, sel.value, schema);
+        toast(t("plugins.config_saved"), "ok");
+      });
+      control = h("div", { class: "plugin-cfg-field" }, h("label", null, label), sel);
+    } else if (prop.type === "number") {
+      const input = h("input", {
+        class: "input sm", type: "number", step: "0.05",
+        value: cur !== undefined ? String(cur) : "", "aria-label": label,
+      });
+      input.addEventListener("change", () => {
+        setPluginConfigValue(pluginId, key, Number(input.value), schema);
+        toast(t("plugins.config_saved"), "ok");
+      });
+      control = h("div", { class: "plugin-cfg-field" }, h("label", null, label), input);
+    } else {
+      const input = h("input", {
+        class: "input sm", type: "text",
+        value: cur !== undefined ? String(cur) : "", "aria-label": label,
+      });
+      input.addEventListener("change", () => {
+        setPluginConfigValue(pluginId, key, input.value, schema);
+        toast(t("plugins.config_saved"), "ok");
+      });
+      control = h("div", { class: "plugin-cfg-field" }, h("label", null, label), input);
+    }
+    rows.push(h("div", { class: "plugin-cfg-row", dataset: { configKey: key } },
+      control,
+      desc ? h("div", { class: "muted plugin-cfg-desc" }, desc) : null));
+  }
+  return h("details", { class: "plugin-config-box", dataset: { pluginConfig: pluginId } },
+    h("summary", null, icon("settings", "sm"), h("span", null, schema.title || t("plugins.config_title"))),
+    h("div", { class: "plugin-config-fields" }, ...rows));
+}
+
 export function pluginsPanel(ctx) {
   const user = String(ctx.S.session?.user || "");
+  const officialHost = h("div", { class: "plugin-official" });
+  const renderOfficial = () => {
+    clear(officialHost);
+    const enabled = isShowcaseReviewEnabled();
+    const toggle = h("input", {
+      type: "checkbox",
+      checked: enabled,
+      "aria-label": t("plugins.enabled"),
+      "data-official-plugin-toggle": SHOWCASE_PLUGIN_ID,
+    });
+    toggle.addEventListener("change", () => {
+      setShowcaseReviewEnabled(toggle.checked);
+      refreshOfficialPlugins();
+      renderOfficial();
+      toast(t(toggle.checked ? "plugins.showcase.review.enabled_toast" : "plugins.showcase.review.disabled_toast"), "ok");
+    });
+    const schema = pluginRegistry.getConfigSchema(SHOWCASE_PLUGIN_ID) || {
+      title: t(SHOWCASE_CONFIG_SCHEMA.title),
+      properties: Object.fromEntries(Object.entries(SHOWCASE_CONFIG_SCHEMA.properties).map(([k, p]) => [
+        k, { ...p, label: t(p.label), description: t(p.description) },
+      ])),
+    };
+    const cfgForm = enabled ? renderPluginConfigForm(SHOWCASE_PLUGIN_ID, schema) : null;
+    officialHost.appendChild(h("div", { class: "plugin-list" },
+      h("div", { class: `plugin-item ${enabled ? "" : "off"}`.trim(), dataset: { pluginId: SHOWCASE_PLUGIN_ID } },
+        icon("columns", "sm"),
+        h("div", { class: "plugin-main" },
+          h("div", null,
+            h("b", null, t("plugins.showcase.review.title")),
+            h("span", { class: "pill" }, t("plugins.official_badge"))),
+          h("div", { class: "muted" }, t("plugins.showcase.review.desc")),
+          cfgForm),
+        enabled ? h("button", {
+          class: "btn ghost sm",
+          type: "button",
+          onclick: () => openMultiPaneReviewStudio(ctx),
+        }, icon("columns", "sm"), t("plugins.showcase.review.open_now")) : null,
+        h("label", { class: "plugin-toggle" }, toggle, h("span", null, t("plugins.enabled"))))));
+  };
+  renderOfficial();
+
   const builtins = h("div", { class: "plugin-list" },
     ...BUILTIN_MANIFESTS.map((manifest) => h("div", { class: "plugin-item builtin" },
       icon(manifest.icon, "sm"),
@@ -209,6 +309,8 @@ export function pluginsPanel(ctx) {
     for (const item of items) {
       const toggle = h("input", { type: "checkbox", checked: item.enabled, "aria-label": t("plugins.enabled") });
       toggle.addEventListener("change", () => setEnabled(item, toggle.checked));
+      const cfgSchema = item.manifest?.contributes?.configuration || pluginRegistry.getConfigSchema(item.id);
+      const cfgForm = cfgSchema ? renderPluginConfigForm(item.id, cfgSchema) : null;
       list.appendChild(h("div", { class: `plugin-item ${item.enabled ? "" : "off"}`.trim(), dataset: { pluginId: item.id } },
         icon(item.manifest.icon, "sm"),
         h("div", { class: "plugin-main" },
@@ -218,7 +320,8 @@ export function pluginsPanel(ctx) {
             ...(item.granted.length ? item.granted : ["none"]).map((permission) => h("span", {
               class: `pill ${confirmMode(permission) === "none" ? "" : "plugin-confirm"}`.trim(),
               title: PLUGIN_PERMISSIONS.includes(permission) ? t(`plugins.perm.${permission}.hint`) : "",
-            }, PLUGIN_PERMISSIONS.includes(permission) ? t(`plugins.perm.${permission}`) : t("plugins.no_permissions"))))),
+            }, PLUGIN_PERMISSIONS.includes(permission) ? t(`plugins.perm.${permission}`) : t("plugins.no_permissions")))),
+          cfgForm),
         h("label", { class: "plugin-toggle" }, toggle, h("span", null, t("plugins.enabled"))),
         h("button", { class: "ghost-btn danger sm", type: "button", onclick: () => remove(item) }, icon("trash", "sm"), t("plugins.remove"))));
     }
@@ -229,6 +332,7 @@ export function pluginsPanel(ctx) {
 
   const onPluginsChanged = () => {
     if (!mine.isConnected) { window.removeEventListener(PLUGINS_CHANGED, onPluginsChanged); return; }
+    renderOfficial();
     render();
   };
   window.addEventListener(PLUGINS_CHANGED, onPluginsChanged);
@@ -242,6 +346,8 @@ export function pluginsPanel(ctx) {
   return h("section", { class: "panel settings-panel plugins-panel" },
     h("div", { class: "panel-head" }, h("h3", null, t("plugins.title"))),
     h("p", { class: "settings-lead" }, t("plugins.lead")),
+    h("div", { class: "settings-sub" }, t("plugins.official_title")),
+    officialHost,
     h("div", { class: "settings-sub" }, t("plugins.mine_title")),
     h("div", { class: "settings-list" },
       h("label", { class: "settings-toggle-row plugin-opt-in" }, optIn,

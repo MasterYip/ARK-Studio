@@ -22,15 +22,24 @@ import java.util.Locale;
 
 /** Authenticated project attachment preview. No navigation or auth header crosses origins. */
 public final class AttachmentActivity extends BaseActivity {
-    private String path, name;
+    static final String EXTRA_PROJECT_ID = "project_id";
+    private String path, name, targetProjectId;
     private File pdf;
     private int pageIndex, pages;
     private static final int TEXT_LIMIT = 192 * 1024;
 
     static Intent intent(Context c, String path, String name) {
-        return new Intent(c, AttachmentActivity.class)
+        return intent(c, path, name, null);
+    }
+
+    static Intent intent(Context c, String path, String name, String projectId) {
+        Intent in = new Intent(c, AttachmentActivity.class)
                 .putExtra("path", path)
                 .putExtra("name", name);
+        if (projectId != null && !projectId.trim().isEmpty()) {
+            in.putExtra(EXTRA_PROJECT_ID, projectId.trim());
+        }
+        return in;
     }
 
     @Override
@@ -39,6 +48,9 @@ public final class AttachmentActivity extends BaseActivity {
         if (!ready()) return;
         path = getIntent().getStringExtra("path");
         name = getIntent().getStringExtra("name");
+        String extraProj = getIntent().getStringExtra(EXTRA_PROJECT_ID);
+        targetProjectId = (extraProj != null && !extraProj.trim().isEmpty())
+                ? extraProj.trim() : session.projectId;
         if (path == null || !path.startsWith("/") || path.startsWith("//")) {
             finish();
             return;
@@ -47,10 +59,11 @@ public final class AttachmentActivity extends BaseActivity {
         buildFrame(name, true);
         setSubtitle(session.projectName);
         addIconAction(R.drawable.ic_web_download, getString(R.string.media_action_download),
-                v -> MediaDownload.download(this, api.url(path), name, ""));
+                v -> MediaDownload.download(this, api.url(path), name, "", targetProjectId));
         addIconAction(R.drawable.ic_web_more, getString(R.string.media_action_more),
                 v -> MediaMenu.show(this, new MediaMenu.Item(
-                        api.url(path), name, "", MediaDownload.extractMediaRef(path), false, null, null)));
+                        api.url(path), name, "", MediaDownload.extractMediaRef(path),
+                        false, null, null, targetProjectId)));
         reload();
     }
 
@@ -81,7 +94,9 @@ public final class AttachmentActivity extends BaseActivity {
                     connection.setReadTimeout(30000);
                     connection.setInstanceFollowRedirects(false);
                     connection.setRequestProperty(ArkClient.TOKEN_HEADER, session.token);
-                    connection.setRequestProperty("X-ARK-Expected-Project", session.projectId);
+                    if (targetProjectId != null && !targetProjectId.isEmpty()) {
+                        connection.setRequestProperty("X-ARK-Project", targetProjectId);
+                    }
                     try {
                         int code = connection.getResponseCode();
                         if (code != 200)
@@ -152,7 +167,8 @@ public final class AttachmentActivity extends BaseActivity {
                                         this,
                                         api.url(path),
                                         name,
-                                        doc.type.startsWith("image/") ? "image" : "video"));
+                                        doc.type.startsWith("image/") ? "image" : "video",
+                                        targetProjectId));
                         finish();
                         return;
                     }

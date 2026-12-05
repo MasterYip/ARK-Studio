@@ -1378,6 +1378,136 @@ public class SimpleFeedModelTest {
         assertEquals(2, fast.count);
     }
 
+    @Test
+    public void assigneeFilterAttributesReviewGroupsAssignedAndScopesCountsToSelectedProjects() throws Exception {
+        JSONObject board = new JSONObject().put("projects", new JSONArray()
+                .put(new JSONObject().put("id", "prj_pred").put("name", "PredActorV2")
+                        .put("groups", new JSONObject()
+                                .put("review", new JSONArray()
+                                        .put(new JSONObject().put("uid", "T-1").put("title", "Pred 1")
+                                                .put("assignee", "MasterYip").put("new", false)))))
+                .put(new JSONObject().put("id", "prj_ark").put("name", "ARK_Develop")
+                        .put("groups", new JSONObject()
+                                .put("review", new JSONArray()
+                                        .put(new JSONObject().put("kind", "review_group").put("uid", "RG-25")
+                                                .put("title", "RG-25 Delivery").put("assignee", "")
+                                                .put("by", "agent:MasterYip").put("new", true)))
+                                .put("assigned", new JSONArray()
+                                        .put(new JSONObject().put("uid", "T-99").put("title", "Assigned to me")
+                                                .put("status", "active").put("new", true)))))
+                .put(new JSONObject().put("id", "prj_hidden").put("name", "OtherProj")
+                        .put("groups", new JSONObject()
+                                .put("review", new JSONArray()
+                                        .put(new JSONObject().put("uid", "T-50").put("title", "Hidden proj item")
+                                                .put("assignee", "MasterYip").put("new", true))
+                                        .put(new JSONObject().put("uid", "T-51").put("title", "Teammate item")
+                                                .put("assignee", "ChenZiyan").put("new", false))))));
+
+        List<SimpleFeedModel.FeedItem> items = SimpleFeedModel.parseBoard(board);
+        Set<String> selectedProjects = new java.util.LinkedHashSet<>(Arrays.asList("prj_pred", "prj_ark"));
+        Set<String> selectedAssignees = Collections.singleton("masteryip");
+
+        // Assignee counts are scoped strictly to the selected projects (3 items in prj_pred+prj_ark, NOT 4 across all projects)
+        List<SimpleFeedModel.AssigneeOption> scopedAssignees = SimpleFeedModel.extractAssignees(
+                items, selectedProjects, false, SimpleFeedModel.FEED_SCOPE_PENDING, "MasterYip", "未指派");
+        assertEquals(1, scopedAssignees.size());
+        assertEquals("masteryip", scopedAssignees.get(0).key);
+        assertEquals(3, scopedAssignees.get(0).count);
+
+        // RG-25 and groups.assigned are both retained when filtering by MasterYip (not dropped to unassigned)
+        List<SimpleFeedModel.FeedItem> filtered = SimpleFeedModel.filterItems(
+                items, selectedProjects, selectedAssignees, SimpleFeedModel.FILTER_ALL, "",
+                System.currentTimeMillis(), SimpleFeedModel.FEED_SCOPE_PENDING, "MasterYip");
+        assertEquals(3, filtered.size());
+        UnreadBadges.NeedsBadge homeBadge = SimpleFeedModel.computeHomeBadge(
+                items, selectedProjects, selectedAssignees, false,
+                SimpleFeedModel.FEED_SCOPE_PENDING, "MasterYip");
+        assertEquals(3, homeBadge.total);
+        assertEquals(2, homeBadge.unseen);
+    }
+
+    @Test
+    public void boardSessionPrefsDoneUnreadControlsFinishedSessionUnreadCounts() throws Exception {
+        JSONObject baseProjects = new JSONObject().put("projects", new JSONArray()
+                .put(new JSONObject().put("id", "prj_a").put("name", "Proj A")
+                        .put("groups", new JSONObject()
+                                .put("session", new JSONArray()
+                                        .put(new JSONObject().put("id", "s_done").put("state", "done").put("new", true))
+                                        .put(new JSONObject().put("id", "s_wait").put("state", "waiting").put("new", true))))));
+
+        JSONObject offBoard = new JSONObject(baseProjects.toString())
+                .put("session_prefs", new JSONObject().put("done_unread", false).put("show_done_unread", false));
+        SimpleFeedModel.MessageQueues offQueues = SimpleFeedModel.parseMessageQueues(offBoard);
+        assertTrue(offQueues.unseenDoneSessionIds.isEmpty());
+        assertEquals(1, offQueues.waiting.size());
+
+        UnreadBadges.SessionBadge fallbackWithDone = UnreadBadges.SessionBadge.fromNotices(new JSONObject()
+                .put("items", new JSONArray()
+                        .put(new JSONObject().put("id", "s_done").put("outcome", "done"))
+                        .put(new JSONObject().put("id", "s_done_extra").put("outcome", "done"))));
+        UnreadBadges.SessionBadge offFast = SimpleFeedModel.computeMessagesBadgeFast(
+                offBoard, "prj_a", true, fallbackWithDone, sid -> false);
+        assertEquals(1, offFast.count);
+
+        JSONObject onBoard = new JSONObject(baseProjects.toString())
+                .put("session_prefs", new JSONObject().put("done_unread", true).put("show_done_unread", true));
+        SimpleFeedModel.MessageQueues onQueues = SimpleFeedModel.parseMessageQueues(onBoard);
+        assertEquals(Collections.singleton("s_done"), onQueues.unseenDoneSessionIds);
+        UnreadBadges.SessionBadge onFast = SimpleFeedModel.computeMessagesBadgeFast(
+                onBoard, "prj_a", true, fallbackWithDone, sid -> false);
+        assertEquals(3, onFast.count);
+    }
+
+    @Test
+    public void resolveItemAssigneeLabelHandlesDirectMembersAndReviewGroupOpener() throws Exception {
+        JSONObject direct = new JSONObject().put("uid", "T-1").put("assignee_effective", "MasterYip");
+        assertEquals("MasterYip", SimpleFeedModel.resolveItemAssigneeLabel(direct));
+
+        JSONObject rgFromMembers = new JSONObject()
+                .put("uid", "RG-27")
+                .put("is_review_group", true)
+                .put("members", new JSONArray()
+                        .put(new JSONObject().put("uid", "T-10").put("assignee", "MasterYip"))
+                        .put(new JSONObject().put("uid", "F-10").put("assignee_effective", "")));
+        assertEquals("MasterYip", SimpleFeedModel.resolveItemAssigneeLabel(rgFromMembers));
+
+        JSONObject rgFromOpener = new JSONObject()
+                .put("uid", "RG-28")
+                .put("is_review_group", true)
+                .put("opened_by", "MasterYip")
+                .put("members", new JSONArray().put(new JSONObject().put("uid", "T-11")));
+        assertEquals("MasterYip", SimpleFeedModel.resolveItemAssigneeLabel(rgFromOpener));
+
+        JSONObject unassigned = new JSONObject().put("uid", "T-12");
+        assertEquals("", SimpleFeedModel.resolveItemAssigneeLabel(unassigned));
+    }
+
+    @Test
+    public void pickNewestTimestampAndReviewGroupMembersPreferLatestUpdateTime() throws Exception {
+        assertEquals("2026-12-05T15:30:00Z", SimpleFeedModel.pickNewestTimestamp(
+                "2026-12-05T10:00:00Z", "2026-12-05T15:30:00Z", "2026-12-04T09:00:00Z"));
+
+        JSONObject proj = new JSONObject().put("id", "prj_1").put("name", "ARK_Develop");
+        JSONObject rg = new JSONObject()
+                .put("uid", "RG-30")
+                .put("kind", "review_group")
+                .put("title", "Updated RG")
+                .put("opened_at", "2026-12-05T08:00:00Z")
+                .put("members", new JSONArray()
+                        .put(new JSONObject().put("uid", "T-1").put("updated_at", "2026-12-05T12:15:00Z"))
+                        .put(new JSONObject().put("uid", "F-1").put("updated_at", "2026-12-05T14:45:00Z")));
+        SimpleFeedModel.FeedItem parsed = SimpleFeedModel.fromBoardItem(proj, rg, "review");
+        assertEquals("2026-12-05T14:45:00Z", parsed.updatedAt);
+
+        assertEquals(com.masteryip.arkstudio.ui.Fmt.parseIso("2026-12-05T15:00:00Z"),
+                com.masteryip.arkstudio.ui.Fmt.newestTimestampMs(rg, "opened_at") > 0
+                        ? com.masteryip.arkstudio.ui.Fmt.parseIso("2026-12-05T15:00:00Z") : 0L);
+        assertEquals(com.masteryip.arkstudio.ui.Fmt.parseIso("2026-12-05T14:45:00Z"),
+                com.masteryip.arkstudio.ui.Fmt.newestTimestampMs(rg));
+        assertTrue(com.masteryip.arkstudio.ui.Fmt.parseIso("2026-12-05 15:30:00") > 0L);
+        assertEquals(1796455800000L, com.masteryip.arkstudio.ui.Fmt.parseIso("1796455800"));
+    }
+
     private static SimpleFeedModel.FeedItem makeUnit(String uid, String projectId, String kind, boolean unread) {
         return new SimpleFeedModel.FeedItem(
                 uid, SimpleFeedModel.TargetKind.UNIT, uid, "", "",

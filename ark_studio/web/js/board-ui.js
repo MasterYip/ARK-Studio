@@ -1846,7 +1846,7 @@ export function globalBoard(ctx, { onModeChange = null, simpleMode = false, crea
         }
         const nextSig = boardSig(data);
         const hasView = Boolean(body.querySelector(".mb-project-grid, .mb-unified-wrap, .mb-lanes-wrap, .mb-simple-wrap"));
-        const playingInlineVideo = [...root.querySelectorAll("video")].some((v) => !v.paused && !v.ended);
+        const playingInlineVideo = [...root.querySelectorAll("video")].some((v) => !v.paused && !v.ended && v.dataset.arkAutoPreview !== "1");
         if (!fresh && hasView && nextSig === lastSig) {
           if (normalizeGlobalBoardMode(prefs.viewMode) === "projects") {
             for (const p of staleCtxs) {

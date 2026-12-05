@@ -51,4 +51,39 @@ public class NeedsInboxTest {
         assertEquals("[\"x\",\"y\"]", rows.getJSONObject(0).getJSONArray("branches").toString());
         assertTrue(NeedsInbox.missingLines(rows).isEmpty());
     }
+
+    @Test
+    public void mergeFiltersDoneSessionsWhenDisabledAndDeduplicatesReviewGroupBatchReplies() throws Exception {
+        JSONObject board = new JSONObject()
+                .put("reply", new JSONArray()
+                        .put(new JSONObject()
+                                .put("key", "c:101")
+                                .put("uid", "T-1")
+                                .put("review_group", "RG-23")
+                                .put("author_name", "MasterYip")
+                                .put("body", "Same RG comment")
+                                .put("at", "2026-12-05T10:00:00Z")
+                                .put("new", true))
+                        .put(new JSONObject()
+                                .put("key", "c:102")
+                                .put("uid", "T-2")
+                                .put("review_group", "RG-23")
+                                .put("author_name", "MasterYip")
+                                .put("body", "Same RG comment")
+                                .put("at", "2026-12-05T10:00:00Z")
+                                .put("new", true)))
+                .put("session", new JSONArray()
+                        .put(new JSONObject().put("id", "s_done").put("state", "done").put("new", true))
+                        .put(new JSONObject().put("id", "s_wait").put("state", "waiting").put("new", true)));
+
+        JSONArray rowsOff = NeedsInbox.merge(null, board, new JSONArray(), null, null, false);
+        assertEquals(2, rowsOff.length());
+        assertEquals("c:101", rowsOff.getJSONObject(0).getString("key"));
+        assertEquals("s_wait", rowsOff.getJSONObject(1).getString("id"));
+
+        JSONArray rowsOn = NeedsInbox.merge(null, board, new JSONArray(), null, null, true);
+        assertEquals(3, rowsOn.length());
+        assertEquals("s_done", rowsOn.getJSONObject(1).getString("id"));
+        assertEquals("s_wait", rowsOn.getJSONObject(2).getString("id"));
+    }
 }

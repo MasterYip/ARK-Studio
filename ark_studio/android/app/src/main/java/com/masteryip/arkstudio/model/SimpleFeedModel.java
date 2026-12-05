@@ -217,6 +217,8 @@ public final class SimpleFeedModel {
         public final String reviewKind;
         /** Optional AI agent session ID that authored this post (for avatar tap -> dialog). */
         public final String authorSessionId;
+        /** Resolved effective assignee inherited from board/bootstrap enrichment when available. */
+        public final String effectiveAssignee;
         public final JSONObject rawItem;
         public final JSONObject rawProject;
 
@@ -280,6 +282,43 @@ public final class SimpleFeedModel {
                 String reviewKind,
                 JSONObject rawItem,
                 JSONObject rawProject) {
+            this(uid, targetKind, unitUid, sessionId, reviewGroupId,
+                    projectId, projectName, title, reviewNote, bodyText, excerpt,
+                    kind, rawBoardKind, unitType, status, unread, mediaUrls, authorLabel,
+                    updatedAt, commentCount, round, importance, blocked, overdue,
+                    pendingCount, reviewKind, "", rawItem, rawProject);
+        }
+
+        public FeedItem(
+                String uid,
+                TargetKind targetKind,
+                String unitUid,
+                String sessionId,
+                String reviewGroupId,
+                String projectId,
+                String projectName,
+                String title,
+                String reviewNote,
+                String bodyText,
+                String excerpt,
+                String kind,
+                String rawBoardKind,
+                String unitType,
+                String status,
+                boolean unread,
+                List<MediaRef> mediaUrls,
+                String authorLabel,
+                String updatedAt,
+                int commentCount,
+                int round,
+                String importance,
+                boolean blocked,
+                boolean overdue,
+                int pendingCount,
+                String reviewKind,
+                String effectiveAssignee,
+                JSONObject rawItem,
+                JSONObject rawProject) {
             this.targetKind = targetKind == null ? TargetKind.PREVIEW_ONLY : targetKind;
             this.unitUid = unitUid == null ? "" : unitUid.trim();
             this.sessionId = sessionId == null ? "" : sessionId.trim();
@@ -316,6 +355,14 @@ public final class SimpleFeedModel {
             this.authorSessionId = !this.sessionId.isEmpty()
                     ? this.sessionId
                     : extractAuthorSessionId(rawItem);
+            String resolvedAssignee = effectiveAssignee == null ? "" : effectiveAssignee.trim();
+            if (resolvedAssignee.isEmpty() && rawItem != null) {
+                resolvedAssignee = firstNonEmpty(
+                        parseAssigneeLabel(rawItem.opt("assignee_effective")),
+                        parseAssigneeLabel(rawItem.opt("assignee")),
+                        parseAssigneeLabel(rawItem.opt("owner")));
+            }
+            this.effectiveAssignee = resolvedAssignee;
             this.rawItem = rawItem;
             this.rawProject = rawProject;
         }
@@ -403,6 +450,7 @@ public final class SimpleFeedModel {
             int nextRound = Math.max(round, rich.round);
             String nextImportance = !importance.isEmpty() ? importance : rich.importance;
             int nextPending = Math.max(pendingCount, rich.pendingCount);
+            String nextAssignee = !effectiveAssignee.isEmpty() ? effectiveAssignee : rich.effectiveAssignee;
             return new FeedItem(
                     uid, targetKind, unitUid, sessionId, reviewGroupId,
                     projectId, projectName, title, nextNote, nextBody, nextExcerpt,
@@ -410,7 +458,7 @@ public final class SimpleFeedModel {
                     nextStatus, unread, nextMedia, nextAuthor, nextUpdated,
                     nextComments, nextRound, nextImportance,
                     blocked || rich.blocked, overdue || rich.overdue,
-                    nextPending, nextReviewKind, rawItem, rawProject);
+                    nextPending, nextReviewKind, nextAssignee, rawItem, rawProject);
         }
     }
 
@@ -773,14 +821,27 @@ public final class SimpleFeedModel {
                 str(item, "platform_label"),
                 str(item, "platform"),
                 str(item, "assignee")));
-        String updatedAt = firstNonEmpty(
-                str(item, "review_since"),
-                str(item, "last_activity_at"),
+        String updatedAt = pickNewestTimestamp(
                 str(item, "updated_at"),
+                str(item, "last_activity_at"),
+                str(item, "review_since"),
                 str(item, "opened_at"),
                 str(item, "since"),
-                str(item, "created_at"),
-                str(item, "at"));
+                str(item, "at"),
+                str(item, "created_at"));
+        JSONArray rgMembers = item.optJSONArray("members");
+        if (rgMembers != null) {
+            for (int mi = 0; mi < rgMembers.length(); mi++) {
+                JSONObject m = rgMembers.optJSONObject(mi);
+                if (m == null) continue;
+                updatedAt = pickNewestTimestamp(
+                        updatedAt,
+                        str(m, "updated_at"),
+                        str(m, "review_since"),
+                        str(m, "last_activity_at"),
+                        str(m, "created_at"));
+            }
+        }
         int comments = Math.max(
                 item.optInt("comment_count", 0),
                 Math.max(item.optInt("comments_open", 0),
@@ -1008,6 +1069,19 @@ public final class SimpleFeedModel {
     }
 
     /**
+     * Reports whether cleanly finished ({@code state == "done"}) sessions should count as unread
+     * according to {@code /api/me/board}'s {@code session_prefs.done_unread} flag (T-0300, default
+     * {@code false} on v581+ servers; falls back to {@code true} only when {@code session_prefs} is
+     * absent on pre-v581 servers).
+     */
+    public static boolean isBoardDoneUnreadEnabled(JSONObject boardJson) {
+        if (boardJson == null) return true;
+        JSONObject sp = boardJson.optJSONObject("session_prefs");
+        if (sp == null || !sp.has("done_unread")) return true;
+        return sp.optBoolean("done_unread", false);
+    }
+
+    /**
      * Parses {@code /api/me/board} directly into partitioned Message queues ({@code replies},
      * {@code mentions}, {@code waiting}, {@code errors}) plus unseen done session IDs and session
      * board states, without being shadowed by Home Feed unit-UID deduplication.
@@ -1016,6 +1090,7 @@ public final class SimpleFeedModel {
         if (boardJson == null) return MessageQueues.EMPTY;
         JSONArray projects = boardJson.optJSONArray("projects");
         if (projects == null || projects.length() == 0) return MessageQueues.EMPTY;
+        boolean allowDoneUnread = isBoardDoneUnreadEnabled(boardJson);
 
         List<MessageItem> replies = new ArrayList<>();
         List<MessageItem> mentions = new ArrayList<>();
@@ -1160,7 +1235,7 @@ public final class SimpleFeedModel {
                                 "", sid, "", title, author, body, "",
                                 at, unread, media, item, proj));
                     } else if ("done".equals(state)) {
-                        if (!sid.isEmpty() && item.optBoolean("new", true)) {
+                        if (allowDoneUnread && !sid.isEmpty() && item.optBoolean("new", true)) {
                             unseenDoneSessionIds.add(sid);
                         }
                     }
@@ -1204,6 +1279,85 @@ public final class SimpleFeedModel {
                 + "|" + rgId
                 + "|" + normAuthor
                 + "|" + normBody;
+    }
+
+    private static String extractReviewGroupIdFromItem(JSONObject item) {
+        if (item == null) return "";
+        JSONObject parentObj = item.optJSONObject("parent");
+        String parentText = parentObj != null ? parentObj.optString("body", "") : "";
+        String fromParent = extractReviewGroupId(parentText);
+        if (!fromParent.isEmpty()) return fromParent;
+        String direct = firstNonEmpty(str(item, "review_group"), str(item, "group_uid"), str(item, "rg_uid"));
+        if (!direct.isEmpty()) {
+            String upper = direct.trim().toUpperCase(Locale.ROOT);
+            if (upper.startsWith("RG-")) return upper;
+            return extractReviewGroupId(upper);
+        }
+        return "";
+    }
+
+    /**
+     * Computes the shared Review Group batch-reply deduplication key for a raw {@code groups.reply}
+     * JSON object, or {@code ""} if the item is not a review-group batch reply. Shared by Simple
+     * Mode and Full Mode ({@link UnreadBadges.BoardBadge}, {@link NeedsInbox}, {@code GlobalBoardView}).
+     */
+    public static String reviewGroupReplyDedupKeyForJson(String projectId, JSONObject item) {
+        if (item == null) return "";
+        String rgId = extractReviewGroupIdFromItem(item);
+        if (rgId.isEmpty()) return "";
+        String kind = str(item, "kind").toLowerCase(Locale.ROOT);
+        String cat = "mention".equals(kind) ? MSG_CATEGORY_MENTION : MSG_CATEGORY_REPLY;
+        String author = cleanAuthorLabel(firstNonEmpty(
+                str(item, "author_name"), str(item, "author"), str(item, "actor")));
+        String bodyText = firstNonEmpty(
+                extractTextField(item, "body"),
+                extractTextField(item, "excerpt"),
+                extractTextField(item, "preview"));
+        String normBody = normalizeBatchBody(bodyText);
+        if (normBody.isEmpty()) return "";
+        String normAuthor = author == null ? "" : author.trim().toLowerCase(Locale.ROOT);
+        return (projectId == null ? "" : projectId.trim())
+                + "|" + cat
+                + "|" + rgId
+                + "|" + normAuthor
+                + "|" + normBody;
+    }
+
+    /**
+     * Resolves a human assignee display name from a raw unit or review-group JSON object
+     * (checking {@code assignee_effective}, {@code assignee}, {@code owner}, review-group
+     * {@code members[]}, and opener {@code by}/{@code created_by}/{@code opened_by}), or {@code ""} if unassigned.
+     */
+    public static String resolveItemAssigneeLabel(JSONObject item) {
+        if (item == null) return "";
+        String direct = firstNonEmpty(
+                parseAssigneeLabel(item.opt("assignee_effective")),
+                parseAssigneeLabel(item.opt("assignee")),
+                parseAssigneeLabel(item.opt("owner")));
+        if (!direct.isEmpty()) return direct;
+        boolean isRg = "review_group".equalsIgnoreCase(str(item, "kind"))
+                || str(item, "uid").toUpperCase(Locale.ROOT).startsWith("RG-")
+                || item.optJSONArray("members") != null;
+        if (isRg) {
+            JSONArray members = item.optJSONArray("members");
+            for (int i = 0; members != null && i < members.length(); i++) {
+                JSONObject m = members.optJSONObject(i);
+                if (m == null) continue;
+                String mAsg = firstNonEmpty(
+                        parseAssigneeLabel(m.opt("assignee_effective")),
+                        parseAssigneeLabel(m.opt("assignee")));
+                if (!mAsg.isEmpty()) return mAsg;
+            }
+            Map<String, String> fallback = new LinkedHashMap<>();
+            addPersonFallbackAssignee(fallback, item.opt("by"));
+            addPersonFallbackAssignee(fallback, item.opt("created_by"));
+            addPersonFallbackAssignee(fallback, item.opt("opened_by"));
+            addPersonFallbackAssignee(fallback, item.opt("author"));
+            if (!fallback.isEmpty()) {
+                return fallback.values().iterator().next();
+            }
+        }
+        return "";
     }
 
     /**
@@ -1280,6 +1434,7 @@ public final class SimpleFeedModel {
         int repliesAndMentionsUnread = 0;
         int waitingCount = 0;
         boolean hasErr = fallback != null && fallback.errors > 0;
+        boolean allowDoneUnread = isBoardDoneUnreadEnabled(boardJson);
         Set<String> waitingSessionIds = new LinkedHashSet<>();
         Set<String> extraUnreadSessions = new LinkedHashSet<>();
         Set<String> seenUnreadRgReplies = new LinkedHashSet<>();
@@ -1344,15 +1499,20 @@ public final class SimpleFeedModel {
                 if (isErr) hasErr = true;
                 if (!sessionInScope || sid.isEmpty() || waitingSessionIds.contains(sid)) continue;
                 if (isOptimisticallyReadSession != null && isOptimisticallyReadSession.test(sid)) continue;
-                boolean isDoneUnread = "done".equals(st) && item.optBoolean("new", true);
-                boolean isExplicitNew = item.optBoolean("new", false) || item.optBoolean("unread", false);
+                boolean isDone = "done".equals(st);
+                if (isDone && !allowDoneUnread) continue;
+                boolean isDoneUnread = isDone && item.optBoolean("new", true);
+                boolean isExplicitNew = !isDone && (item.optBoolean("new", false) || item.optBoolean("unread", false));
                 if (isDoneUnread || isErr || isExplicitNew) {
                     extraUnreadSessions.add(sid);
                 }
             }
         }
         if (fallback != null && fallback.unseenById != null) {
-            for (String sid : fallback.unseenById.keySet()) {
+            for (Map.Entry<String, String> entry : fallback.unseenById.entrySet()) {
+                String sid = entry.getKey();
+                String outcome = entry.getValue();
+                if (!allowDoneUnread && "done".equals(outcome)) continue;
                 if (sid != null && !sid.isEmpty()
                         && !waitingSessionIds.contains(sid)
                         && (isOptimisticallyReadSession == null || !isOptimisticallyReadSession.test(sid))) {
@@ -1800,6 +1960,23 @@ public final class SimpleFeedModel {
             String searchQuery,
             long nowMs,
             String feedScope) {
+        return filterItems(items, selectedProjectIds, selectedAssignees, channel, searchQuery, nowMs, feedScope, "");
+    }
+
+    /**
+     * Full Home-feed filter overload supporting project filter, assignee filter (with signed-in
+     * {@code currentUser} fallback for {@code assigned} cards and member/author resolution for
+     * {@code review_group} cards), channel tab, and feed scope.
+     */
+    public static List<FeedItem> filterItems(
+            List<FeedItem> items,
+            Set<String> selectedProjectIds,
+            Set<String> selectedAssignees,
+            String channel,
+            String searchQuery,
+            long nowMs,
+            String feedScope,
+            String currentUser) {
         if (items == null || items.isEmpty()) return Collections.emptyList();
         boolean filterProjects = selectedProjectIds != null && !selectedProjectIds.isEmpty();
         boolean filterAssignees = selectedAssignees != null && !selectedAssignees.isEmpty();
@@ -1822,7 +1999,7 @@ public final class SimpleFeedModel {
                 continue;
             }
             if (filterProjects && !selectedProjectIds.contains(it.projectId)) continue;
-            if (filterAssignees && !matchesAssignees(it, selectedAssignees)) continue;
+            if (filterAssignees && !matchesAssignees(it, selectedAssignees, currentUser)) continue;
             if (isHomeChannel) {
                 if (FEED_SCOPE_ALL.equals(scope)) {
                     if (!isHomeFeedKind(it.kind)) continue;
@@ -1869,33 +2046,59 @@ public final class SimpleFeedModel {
 
     /** Extracts normalized assignee keys for a feed item, or {@link #UNASSIGNED_ASSIGNEE_KEY} if none. */
     public static Set<String> extractItemAssigneeKeys(FeedItem item) {
-        Set<String> keys = new LinkedHashSet<>();
-        if (item == null) return keys;
-        if (item.rawItem != null) {
-            addAssigneeValue(keys, item.rawItem.opt("assignee_effective"));
-            addAssigneeValue(keys, item.rawItem.opt("assignee"));
-            JSONArray arr = item.rawItem.optJSONArray("assignees");
-            for (int i = 0; arr != null && i < arr.length(); i++) {
-                addAssigneeValue(keys, arr.opt(i));
-            }
-            addAssigneeValue(keys, item.rawItem.opt("owner"));
-        }
+        return extractItemAssigneeKeys(item, "");
+    }
+
+    /**
+     * Extracts normalized assignee keys for a feed item, resolving inherited {@code effectiveAssignee},
+     * review-group member/owner attribution, and {@code currentUser} for {@code groups.assigned}
+     * cards (which {@code myboard.go} scopes to the signed-in user without repeating {@code assignee}).
+     */
+    public static Set<String> extractItemAssigneeKeys(FeedItem item, String currentUser) {
+        Map<String, String> map = extractItemAssigneeDisplayMap(item, currentUser);
+        Set<String> keys = new LinkedHashSet<>(map.keySet());
         if (keys.isEmpty()) {
             keys.add(UNASSIGNED_ASSIGNEE_KEY);
         }
         return keys;
     }
 
-    /** Extracts sorted assignee filter options from the feed list. */
+    /** Extracts sorted assignee filter options from the feed list (all projects, pending scope). */
     public static List<AssigneeOption> extractAssignees(List<FeedItem> items, String unassignedLabel) {
-        if (items == null || items.isEmpty()) return Collections.emptyList();
+        return extractAssignees(items, null, false, FEED_SCOPE_PENDING, "", unassignedLabel);
+    }
+
+    /**
+     * Extracts sorted assignee filter options scoped to the currently selected projects and active
+     * {@code feedScope} so every count matches the visible Home feed 1:1 (parity with Desktop
+     * {@code simple-feed-model.js:extractAssigneeOptions}).
+     */
+    public static List<AssigneeOption> extractAssignees(
+            List<FeedItem> items,
+            Set<String> visibleProjectIds,
+            boolean allProjectsHidden,
+            String feedScope,
+            String currentUser,
+            String unassignedLabel) {
+        if (allProjectsHidden || items == null || items.isEmpty()) return Collections.emptyList();
+        boolean filterProjects = visibleProjectIds != null && !visibleProjectIds.isEmpty();
+        String scope = (feedScope == null || feedScope.isEmpty())
+                ? FEED_SCOPE_PENDING : feedScope.toLowerCase(Locale.ROOT);
         Map<String, String> display = new LinkedHashMap<>();
         Map<String, Integer> counts = new LinkedHashMap<>();
         String fallbackUnassigned = (unassignedLabel == null || unassignedLabel.trim().isEmpty())
                 ? "Unassigned" : unassignedLabel.trim();
         for (FeedItem it : items) {
-            if (it == null || !isHomeFeedKind(it.kind)) continue;
-            Map<String, String> itemNames = extractItemAssigneeDisplayMap(it);
+            if (it == null) continue;
+            if (filterProjects && !visibleProjectIds.contains(it.projectId)) continue;
+            if (FEED_SCOPE_ALL.equals(scope)) {
+                if (!isHomeFeedKind(it.kind)) continue;
+            } else if (FEED_SCOPE_UNREAD.equals(scope)) {
+                if (!isActionableHomeItem(it) || !it.unread) continue;
+            } else {
+                if (!isActionableHomeItem(it)) continue;
+            }
+            Map<String, String> itemNames = extractItemAssigneeDisplayMap(it, currentUser);
             if (itemNames.isEmpty()) {
                 display.putIfAbsent(UNASSIGNED_ASSIGNEE_KEY, fallbackUnassigned);
                 counts.put(UNASSIGNED_ASSIGNEE_KEY, counts.getOrDefault(UNASSIGNED_ASSIGNEE_KEY, 0) + 1);
@@ -1922,26 +2125,64 @@ public final class SimpleFeedModel {
     }
 
     public static boolean matchesAssignees(FeedItem item, Set<String> selectedAssignees) {
+        return matchesAssignees(item, selectedAssignees, "");
+    }
+
+    public static boolean matchesAssignees(FeedItem item, Set<String> selectedAssignees, String currentUser) {
         if (selectedAssignees == null || selectedAssignees.isEmpty()) return true;
         if (item == null) return false;
-        Set<String> itemKeys = extractItemAssigneeKeys(item);
+        Set<String> itemKeys = extractItemAssigneeKeys(item, currentUser);
         for (String k : itemKeys) {
             if (selectedAssignees.contains(k)) return true;
         }
         return false;
     }
 
-    private static Map<String, String> extractItemAssigneeDisplayMap(FeedItem item) {
+    private static Map<String, String> extractItemAssigneeDisplayMap(FeedItem item, String currentUser) {
         Map<String, String> out = new LinkedHashMap<>();
-        if (item == null || item.rawItem == null) return out;
-        addAssigneeDisplay(out, item.rawItem.opt("assignee_effective"));
-        addAssigneeDisplay(out, item.rawItem.opt("assignee"));
-        JSONArray arr = item.rawItem.optJSONArray("assignees");
-        for (int i = 0; arr != null && i < arr.length(); i++) {
-            addAssigneeDisplay(out, arr.opt(i));
+        if (item == null) return out;
+        addAssigneeDisplay(out, item.effectiveAssignee);
+        if (item.rawItem != null) {
+            addAssigneeDisplay(out, item.rawItem.opt("assignee_effective"));
+            addAssigneeDisplay(out, item.rawItem.opt("assignee"));
+            JSONArray arr = item.rawItem.optJSONArray("assignees");
+            for (int i = 0; arr != null && i < arr.length(); i++) {
+                addAssigneeDisplay(out, arr.opt(i));
+            }
+            addAssigneeDisplay(out, item.rawItem.opt("owner"));
         }
-        addAssigneeDisplay(out, item.rawItem.opt("owner"));
+        // Review groups (RG-xx) omit top-level assignee in /api/me/board; infer from members or opener (e.g. agent:MasterYip -> MasterYip).
+        if (out.isEmpty() && item.isReviewGroup() && item.rawItem != null) {
+            JSONArray members = item.rawItem.optJSONArray("members");
+            for (int i = 0; members != null && i < members.length(); i++) {
+                JSONObject m = members.optJSONObject(i);
+                if (m == null) continue;
+                addAssigneeDisplay(out, m.opt("assignee_effective"));
+                addAssigneeDisplay(out, m.opt("assignee"));
+            }
+            if (out.isEmpty()) {
+                addPersonFallbackAssignee(out, item.rawItem.opt("by"));
+                addPersonFallbackAssignee(out, item.rawItem.opt("created_by"));
+                addPersonFallbackAssignee(out, item.rawItem.opt("opened_by"));
+                addPersonFallbackAssignee(out, item.rawItem.opt("author"));
+            }
+        }
+        // groups.assigned items in /api/me/board are already filtered to the signed-in user without an assignee field.
+        if (out.isEmpty() && KIND_ASSIGNED.equals(item.kind) && currentUser != null && !currentUser.trim().isEmpty()) {
+            addPersonFallbackAssignee(out, currentUser);
+        }
         return out;
+    }
+
+    private static void addPersonFallbackAssignee(Map<String, String> dest, Object raw) {
+        String label = parseAssigneeLabel(raw);
+        if (label.isEmpty()) return;
+        String lower = label.toLowerCase(Locale.ROOT);
+        if ("ark".equals(lower) || "antigravity".equals(lower) || "codex".equals(lower)
+                || "claude".equals(lower) || "system".equals(lower) || "bot".equals(lower)) {
+            return;
+        }
+        dest.putIfAbsent(lower, label);
     }
 
     private static void addAssigneeValue(Set<String> dest, Object raw) {
@@ -2073,6 +2314,16 @@ public final class SimpleFeedModel {
             Set<String> selectedAssignees,
             boolean allProjectsHidden,
             String feedScope) {
+        return computeHomeBadge(allItems, visibleProjectIds, selectedAssignees, allProjectsHidden, feedScope, "");
+    }
+
+    public static UnreadBadges.NeedsBadge computeHomeBadge(
+            List<FeedItem> allItems,
+            Set<String> visibleProjectIds,
+            Set<String> selectedAssignees,
+            boolean allProjectsHidden,
+            String feedScope,
+            String currentUser) {
         if (allProjectsHidden || allItems == null || allItems.isEmpty()) {
             return UnreadBadges.NeedsBadge.EMPTY;
         }
@@ -2085,7 +2336,7 @@ public final class SimpleFeedModel {
         for (FeedItem it : allItems) {
             if (it == null) continue;
             if (filterProjects && !visibleProjectIds.contains(it.projectId)) continue;
-            if (filterAssignees && !matchesAssignees(it, selectedAssignees)) continue;
+            if (filterAssignees && !matchesAssignees(it, selectedAssignees, currentUser)) continue;
             if (FEED_SCOPE_ALL.equals(scope)) {
                 if (!isHomeFeedKind(it.kind)) continue;
             } else if (FEED_SCOPE_UNREAD.equals(scope)) {
@@ -2121,6 +2372,17 @@ public final class SimpleFeedModel {
             boolean allProjectsHidden,
             String[] channels,
             String feedScope) {
+        return computeChannelBadges(sourceItems, visibleProjectIds, selectedAssignees, allProjectsHidden, channels, feedScope, "");
+    }
+
+    public static UnreadBadges.NeedsBadge[] computeChannelBadges(
+            List<FeedItem> sourceItems,
+            Set<String> visibleProjectIds,
+            Set<String> selectedAssignees,
+            boolean allProjectsHidden,
+            String[] channels,
+            String feedScope,
+            String currentUser) {
         if (channels == null || channels.length == 0) {
             return new UnreadBadges.NeedsBadge[0];
         }
@@ -2138,7 +2400,7 @@ public final class SimpleFeedModel {
         for (FeedItem it : sourceItems) {
             if (it == null) continue;
             if (filterProjects && !visibleProjectIds.contains(it.projectId)) continue;
-            if (filterAssignees && !matchesAssignees(it, selectedAssignees)) continue;
+            if (filterAssignees && !matchesAssignees(it, selectedAssignees, currentUser)) continue;
             if (FEED_SCOPE_ALL.equals(scope)) {
                 if (!isHomeFeedKind(it.kind)) continue;
             } else if (FEED_SCOPE_UNREAD.equals(scope)) {
@@ -2950,5 +3212,25 @@ public final class SimpleFeedModel {
             if (v != null && !v.trim().isEmpty()) return v.trim();
         }
         return "";
+    }
+
+    /** Returns the candidate with the newest parsed timestamp (falling back to first non-empty). */
+    public static String pickNewestTimestamp(String... values) {
+        String best = "";
+        long bestMs = 0L;
+        for (String v : values) {
+            if (v == null) continue;
+            String clean = v.trim();
+            if (clean.isEmpty() || "null".equalsIgnoreCase(clean)) continue;
+            long ms = parseTimestampMs(clean);
+            if (best.isEmpty()) {
+                best = clean;
+                bestMs = ms;
+            } else if (ms > bestMs) {
+                best = clean;
+                bestMs = ms;
+            }
+        }
+        return best;
     }
 }

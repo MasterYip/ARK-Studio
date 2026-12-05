@@ -108,3 +108,63 @@ func TestOpenDecisionHelpers(t *testing.T) {
 		t.Fatalf("cond %s", got)
 	}
 }
+
+func TestNeedsCardsReviewGroupInheritsAssigneeAndLines(t *testing.T) {
+	st := reviewStore(t)
+	ctx := context.Background()
+	u1 := mkUnit(t, st, pyjson.NewObject(
+		"type", "task", "title", "Member 1", "status", "review",
+		"assignee", "MasterYip", "tags", []any{"branch:桌面端"},
+		"body", "# Result\nok", "review_note", "Check [Result](#result).",
+	), "agent")
+	u2 := mkUnit(t, st, pyjson.NewObject(
+		"type", "task", "title", "Member 2", "status", "review",
+		"tags", []any{"branch:安卓与手机端"},
+		"body", "# Result\nok", "review_note", "Check [Result](#result).",
+	), "agent")
+	rg, err := st.CreateReviewGroup(ctx, pyjson.NewObject(
+		"title", "Delivery RG",
+		"summary", "Combined delivery summary",
+		"review_note", "Check [Member 1]("+u1+"#result).",
+		"members", []any{u1, u2},
+	), "agent:MasterYip")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rgID := pyjson.Str(rg.Value("id"))
+	if got := pyjson.Str(rg.Value("assignee")); got != "MasterYip" {
+		t.Fatalf("groupObject assignee = %q, want MasterYip", got)
+	}
+	var found *NeedsCard
+	if err := st.read(ctx, func(q sqlitedb.Querier) error {
+		cards, err := NeedsCards(ctx, q)
+		for i := range cards {
+			if cards[i].Kind == "review_group" && cards[i].Ref == rgID {
+				c := cards[i]
+				found = &c
+			}
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if found == nil {
+		t.Fatalf("review_group card %s not found in NeedsCards", rgID)
+	}
+	if found.Assignee != "MasterYip" || len(found.Items) == 0 || found.Items[0].Assignee != "MasterYip" {
+		t.Fatalf("expected review_group Assignee=MasterYip on card and mark, got %+v", found)
+	}
+	if len(found.Lines) != 2 {
+		t.Fatalf("expected 2 inherited branch lines, got %v", found.Lines)
+	}
+	if !strings.Contains(found.Excerpt, "Combined delivery summary") {
+		t.Fatalf("expected review_group Excerpt from summary, got %q", found.Excerpt)
+	}
+	// Fallback when members have no assignee: infer from created_by "agent:<user>".
+	if got := reviewGroupAssignee(nil, "agent:Alice"); got != "Alice" {
+		t.Fatalf("fallback assignee from agent:Alice = %q", got)
+	}
+	if got := reviewGroupAssignee(nil, "agent:api"); got != "" {
+		t.Fatalf("agent:api must not become an assignee, got %q", got)
+	}
+}

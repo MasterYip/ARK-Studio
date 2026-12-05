@@ -428,7 +428,42 @@ public final class Markdown {
 
     // ---------------------------------------------------------------- inline
 
-    private static final Pattern BARE_URL = Pattern.compile("https?://[^\\s<>()\\[\\]]+[^\\s<>()\\[\\].,;:!?'\"]");
+    // A bare URL stops at CJK characters and full-width punctuation ("https://example.com（点击）").
+    private static final String CJK_STOP_CLASS = "\u2018-\u201F\u2026\u3000-\u303F\u3400-\u4DBF\u4E00-\u9FFF\uFF00-\uFFEF";
+    private static final Pattern CJK_STOP = Pattern.compile("[" + CJK_STOP_CLASS + "]");
+    private static final String URL_BODY_STOP = "[^\\s<>\"'`" + CJK_STOP_CLASS + "]";
+    // Public web TLDs recognised for scheme-less bare URLs (aligned with Desktop rich-model.js T-0301).
+    private static final String BARE_TLD_ALL =
+            "(?:com|org|net|edu|gov|cn|io|dev|ai|app|co|me|gg|xyz|top|tech|cloud|site|info|tv|cc|"
+                    + "hk|tw|jp|uk|de|fr|ca|au|ru|kr|sg|eu|so|im|wiki|page|link|work|pro|live|news|"
+                    + "blog|shop|store|online|icu|run|fun|pub|club|design|studio|space|world|today|"
+                    + "tools|network|digital|media|art|ch|es|fi|in|it|nl|no|nz|pl|se|us)";
+    private static final Pattern BARE_TLD_ALL_RE = Pattern.compile("^" + BARE_TLD_ALL + "$", Pattern.CASE_INSENSITIVE);
+    private static final Pattern BARE_TLD_HOST_ONLY = Pattern.compile(
+            "^(?:com|org|net|edu|gov|cn|hk|tw|jp|uk|de|fr|ca|au|kr|sg|eu|wiki|xyz|top|site|online|cloud|tech)$",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern HTTP_SCHEME_RE = Pattern.compile("^https?://", Pattern.CASE_INSENSITIVE);
+    private static final Pattern HTTP_VALID_HOST_RE = Pattern.compile("^https?://[^\\s<>\"'`/]+", Pattern.CASE_INSENSITIVE);
+    private static final Pattern WWW_URL_RE = Pattern.compile(
+            "^www\\.[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)+(?::(\\d{1,5}))?(?:[/?#].*)?$",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern LOCAL_URL_RE = Pattern.compile(
+            "^(localhost|(?:\\d{1,3}\\.){3}\\d{1,3}):(\\d{1,5})(?:[/?#].*)?$",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern DOMAIN_URL_RE = Pattern.compile(
+            "^((?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.)+)([A-Za-z]{2,12})(?::(\\d{1,5}))?([/?#].*)?$");
+    private static final Pattern ALL_CAPS_HOST_RE = Pattern.compile("^[A-Z0-9_-]+\\.[A-Z]+$");
+    private static final Pattern TRAILING_URL_PUNCT_RE = Pattern.compile("[.,;:!?\"'*_~]+$");
+    private static final Pattern BARE_WEB_URL_RE = Pattern.compile(
+            "(^|[^\\w/.#@\\-])("
+                    + "https?://" + URL_BODY_STOP + "+|"
+                    + "www\\.[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)+(?::\\d{1,5})?(?:[/?#]" + URL_BODY_STOP + "*)?|"
+                    + "(?:localhost|(?:\\d{1,3}\\.){3}\\d{1,3}):\\d{1,5}(?:[/?#]" + URL_BODY_STOP + "*)?|"
+                    + "(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.)+" + BARE_TLD_ALL
+                    + "(?::\\d{1,5})?(?:[/?#]" + URL_BODY_STOP + "*)?"
+                    + ")",
+            Pattern.CASE_INSENSITIVE);
+
     private static final Pattern BARE_UNIT_OR_MEDIA = Pattern.compile(
             "(?<![A-Za-z0-9_/-])((?:T|TP|F|Q|N|I|D|M|E|R|RG|A|P|S|C|L|K|W|X|O|H|B|G|J)-\\d{2,8}(?:#[A-Za-z0-9_-]+)?|media:\\d{1,12}(?:@[0-9:.]+(?:-[0-9:.]+)?)?)(?![A-Za-z0-9_/-])");
     private static final Pattern UNIT_HREF = Pattern.compile(
@@ -437,6 +472,121 @@ public final class Markdown {
             "(?:^|/)api/(?:agent/v1/)?units/[A-Z]{1,6}-\\d{1,8}(?:[/?#].*)?$");
     private static final Pattern MEDIA_HREF = Pattern.compile(
             "^(?:media:\\d{1,18}(?:@[0-9:.]+(?:-[0-9:.]+)?)?|/api/(?:agent/v1/)?media/\\d{1,18}/raw(?:[?#].*)?)$");
+
+    private static boolean isValidPort(String port) {
+        if (port == null || port.isEmpty()) return false;
+        try {
+            int n = Integer.parseInt(port);
+            return n >= 1 && n <= 65535;
+        } catch (NumberFormatException ignored) {
+            return false;
+        }
+    }
+
+    private static boolean isValidIpv4(String host) {
+        if (host == null || host.isEmpty()) return false;
+        String[] parts = host.split("\\.", -1);
+        if (parts.length != 4) return false;
+        for (String p : parts) {
+            if (p.isEmpty() || p.length() > 3) return false;
+            try {
+                int v = Integer.parseInt(p);
+                if (v < 0 || v > 255) return false;
+            } catch (NumberFormatException ignored) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** Trims a candidate bare URL at CJK/full-width boundaries, trailing punctuation, and unmatched closing brackets. */
+    public static String bareUrlEnd(String candidate) {
+        if (candidate == null || candidate.isEmpty()) return "";
+        Matcher cjk = CJK_STOP.matcher(candidate);
+        String url = cjk.find() ? candidate.substring(0, cjk.start()) : candidate;
+        String prev = "";
+        while (!url.equals(prev)) {
+            prev = url;
+            url = TRAILING_URL_PUNCT_RE.matcher(url).replaceAll("");
+            url = stripUnmatchedTrailingBracket(url, '(', ')');
+            url = stripUnmatchedTrailingBracket(url, '[', ']');
+            url = stripUnmatchedTrailingBracket(url, '{', '}');
+        }
+        return url;
+    }
+
+    private static String stripUnmatchedTrailingBracket(String url, char open, char close) {
+        while (!url.isEmpty() && url.charAt(url.length() - 1) == close) {
+            int opens = 0;
+            int closes = 0;
+            for (int i = 0; i < url.length(); i++) {
+                char ch = url.charAt(i);
+                if (ch == open) opens++;
+                else if (ch == close) closes++;
+            }
+            if (closes > opens) {
+                url = url.substring(0, url.length() - 1);
+            } else {
+                break;
+            }
+        }
+        return url;
+    }
+
+    /** Normalizes a bare web URL into {@code https://} or {@code http://}, or {@code ""} if not a web URL. */
+    public static String normalizeBareWebUrl(String candidate) {
+        if (candidate == null) return "";
+        String url = candidate.trim();
+        if (url.isEmpty()) return "";
+        if (HTTP_SCHEME_RE.matcher(url).find()) {
+            return HTTP_VALID_HOST_RE.matcher(url).find() ? url : "";
+        }
+        Matcher www = WWW_URL_RE.matcher(url);
+        if (www.matches()) {
+            String port = www.group(1);
+            if (port != null && !isValidPort(port)) return "";
+            return "https://" + url;
+        }
+        Matcher local = LOCAL_URL_RE.matcher(url);
+        if (local.matches()) {
+            String host = local.group(1);
+            String port = local.group(2);
+            if (!"localhost".equalsIgnoreCase(host) && !isValidIpv4(host)) return "";
+            if (!isValidPort(port)) return "";
+            return "http://" + url;
+        }
+        Matcher dom = DOMAIN_URL_RE.matcher(url);
+        if (dom.matches()) {
+            String prefix = dom.group(1);
+            String tld = dom.group(2);
+            String port = dom.group(3);
+            String rest = dom.group(4) == null ? "" : dom.group(4);
+            if (!BARE_TLD_ALL_RE.matcher(tld).matches()) return "";
+            if (port != null && !isValidPort(port)) return "";
+            String host = prefix + tld;
+            boolean hasPath = rest.startsWith("/");
+            if (port == null && !hasPath) {
+                if (!BARE_TLD_HOST_ONLY.matcher(tld).matches()) return "";
+                if (ALL_CAPS_HOST_RE.matcher(host).matches()) return "";
+            }
+            return "https://" + url;
+        }
+        return "";
+    }
+
+    /** Returns a normalized web href when {@code raw} is a standalone web URL (e.g. in inline backticks), else {@code ""}. */
+    public static String standaloneWebUrl(String raw) {
+        if (raw == null) return "";
+        String text = raw.trim();
+        if (text.isEmpty() || CJK_STOP.matcher(text).find()) return "";
+        for (int i = 0; i < text.length(); i++) {
+            char ch = text.charAt(i);
+            if (Character.isWhitespace(ch) || ch == '<' || ch == '>' || ch == '"' || ch == '\'' || ch == '`') {
+                return "";
+            }
+        }
+        return normalizeBareWebUrl(text);
+    }
 
     /** Classifies a Markdown link target for pill/bubble vs hyperlink styling. */
     public static String linkKind(String href) {
@@ -479,8 +629,13 @@ public final class Markdown {
                 int close = s.indexOf(fence, i + ticks);
                 if (close > 0) {
                     int start = out.length();
-                    out.append(s.substring(i + ticks, close).trim());
+                    String codeText = s.substring(i + ticks, close).trim();
+                    out.append(codeText);
                     spans.add(new Span(start, out.length(), Span.CODE, null));
+                    String codeWebHref = standaloneWebUrl(codeText);
+                    if (!codeWebHref.isEmpty()) {
+                        spans.add(new Span(start, out.length(), Span.LINK, codeWebHref));
+                    }
                     i = close + ticks;
                     continue;
                 }
@@ -497,6 +652,10 @@ public final class Markdown {
                         int space = href.indexOf(' ');
                         if (space > 0) href = href.substring(0, space);
                         if (href.startsWith("<") && href.endsWith(">")) href = href.substring(1, href.length() - 1);
+                        if (!image && !href.startsWith("/") && !href.startsWith("#") && !href.startsWith("?")) {
+                            String normalizedWeb = standaloneWebUrl(href);
+                            if (!normalizedWeb.isEmpty()) href = normalizedWeb;
+                        }
                         int start = out.length();
                         if (image) {
                             out.append("[").append(label.isEmpty() ? "image" : label).append("]");
@@ -581,17 +740,36 @@ public final class Markdown {
     }
 
     private static void linkifyBare(StringBuilder out, List<Span> spans) {
-        Matcher m = BARE_URL.matcher(out);
-        while (m.find()) {
+        String source = out.toString();
+        Matcher m = BARE_WEB_URL_RE.matcher(source);
+        int cursor = 0;
+        while (cursor < source.length() && m.find(cursor)) {
+            String lead = m.group(1);
+            int start = m.start() + (lead == null ? 0 : lead.length());
+            String raw = m.group(2);
+            if (":".equals(lead) && !HTTP_SCHEME_RE.matcher(raw).find()) {
+                cursor = start + 1;
+                continue;
+            }
+            String url = bareUrlEnd(raw);
+            String href = url.isEmpty() ? "" : normalizeBareWebUrl(url);
+            int end = start + url.length();
+            if (href.isEmpty() || (end < source.length() && source.charAt(end) == '@')) {
+                cursor = start + 1;
+                continue;
+            }
             boolean covered = false;
             for (Span span : spans) {
                 if ((span.type == Span.LINK || span.type == Span.CODE)
-                        && m.start() < span.end && m.end() > span.start) {
+                        && start < span.end && end > span.start) {
                     covered = true;
                     break;
                 }
             }
-            if (!covered) spans.add(new Span(m.start(), m.end(), Span.LINK, m.group()));
+            if (!covered) {
+                spans.add(new Span(start, end, Span.LINK, href));
+            }
+            cursor = Math.max(end, start + 1);
         }
     }
 

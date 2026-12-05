@@ -5,6 +5,7 @@ import { saveDownload } from "./download-link.js";
 import { resolveRichUrl, embedKind, hashText, isVizLang, EXPLICIT_ANCHOR_RE, headingAnchors, mermaidNaturalSize, bareWebLinks, standaloneWebUrl } from "./rich-model.js";
 import { vizBlock } from "./viz.js";
 import { sanitizeRichHtml } from "./rich-html.js";
+import { attachInlineVideoAutoplay } from "./video-preview.js";
 import { markdownTokens, markdownInlineTokens, unitLinkRef, bareUnitRefs } from "./markdown.js";
 
 import { displayColor } from "./dark-soft.js";
@@ -253,10 +254,12 @@ function richUrl(raw, opts) {
 
 function mediaElement(kind, resolved, label) {
   if (kind === "video") {
-    return h("video", {
+    const video = h("video", {
       class: "rich-video", src: resolved.src, controls: true, preload: "metadata",
       playsinline: true, title: label || undefined,
     });
+    attachInlineVideoAutoplay(video);
+    return video;
   }
   if (kind === "audio") {
     return h("audio", { class: "rich-audio", src: resolved.src, controls: true, preload: "metadata", title: label || undefined });
@@ -484,7 +487,10 @@ function htmlNodes(source, opts, slots = []) {
     media.classList.add(`rich-${media.localName}`);
     media.controls = true;
     media.preload = "metadata";
-    if (media.localName === "video") media.playsInline = true;
+    if (media.localName === "video") {
+      media.playsInline = true;
+      attachInlineVideoAutoplay(media);
+    }
     // Players parsed from raw HTML (<video src>, <source> children) ran
     // their load in the inert document; start it again here.
     media.load?.();

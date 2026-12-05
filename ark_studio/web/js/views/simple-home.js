@@ -13,6 +13,7 @@ import { keepDraft, dropDraft } from "../drafts.js";
 import { attachImagePaste } from "../image-paste.js";
 import { openMediaLightbox } from "../image-viewer.js";
 import { attachImageContextMenu } from "../image-copy.js";
+import { attachVideoPreview } from "../video-preview.js";
 import { openConversation } from "../agent-messages.js";
 import { revealComment } from "../comment-reveal.js";
 import { replyPayload } from "../comments-model.js";
@@ -54,6 +55,7 @@ import {
   extractBranchTree,
   extractAssigneeOptions,
   extractMediaRefs,
+  fileExtensionInfo,
   sortMediaAttachments,
   foldExcerpt,
   fuzzyTextScore,
@@ -132,13 +134,13 @@ function channelLabel(ch) {
 }
 
 function fileExtLabel(mediaRef) {
-  const candidates = [mediaRef?.raw_url, mediaRef?.url, mediaRef?.caption];
-  for (const raw of candidates) {
-    const clean = String(raw || "").split("?")[0].split("#")[0];
-    const m = clean.match(/\.([A-Za-z0-9]{2,6})$/);
-    if (m) return m[1].toUpperCase();
-  }
-  return "";
+  return fileExtensionInfo(mediaRef).label;
+}
+
+function createFilePreviewTile(mediaRef, cls = "sf-thumb-file") {
+  const info = fileExtensionInfo(mediaRef);
+  return h("div", { class: `${cls} is-ext-${info.kind}`, "data-file-ext": info.label },
+    h("span", { class: "sf-file-ext-badge" }, info.label));
 }
 
 export function renderSimpleHome(ctx, ov, {
@@ -544,11 +546,12 @@ export function renderSimpleHome(ctx, ov, {
     renderAll();
   };
 
-  const openLightbox = (item, visualMedia, index = 0) => {
-    if (!visualMedia?.length) return;
-    const lbItems = visualMedia.map((m) => ({
+  const openLightbox = (item, mediaList, index = 0) => {
+    if (!mediaList?.length) return;
+    const lbItems = mediaList.map((m) => ({
       ...m,
-      kind: m.isVideo ? "video" : "image",
+      kind: m.isVideo ? "video" : m.isImage ? "image" : m.isAudio ? "audio" : "file",
+      is_image: Boolean(m.isImage),
       raw_url: m.raw_url || m.url,
       caption: m.caption || item.title || item.uid || "",
     }));
@@ -880,6 +883,7 @@ export function renderSimpleHome(ctx, ov, {
               toastKey: "needs.decided",
               required: true,
               requiredToastKey: "hc.decide_required",
+              triggerAction: "decide",
               onDone: onMutated,
             })
             : decideUnit(pCtx, raw)),
@@ -891,6 +895,7 @@ export function renderSimpleHome(ctx, ov, {
             status: null,
             toastKey: "needs.commented",
             required: true,
+            triggerAction: "comment",
           }), { iconName: "pen", action: "comment", hideLabelOnCompact: true })
           : null,
       ].filter(Boolean);
@@ -907,6 +912,7 @@ export function renderSimpleHome(ctx, ov, {
               status: reviewAcceptStatus(raw),
               toastKey: reviewAcceptedToastKey(raw),
               required: false,
+              triggerAction: "accept",
               onDone: onMutated,
             })
             : acceptUnit(pCtx, raw, { onDone: onMutated })),
@@ -921,6 +927,7 @@ export function renderSimpleHome(ctx, ov, {
               toastKey: "needs.sent_back",
               required: true,
               requiredToastKey: "needs.reason_required",
+              triggerAction: "send-back",
               onDone: onMutated,
             })
             : sendBackUnit(pCtx, raw, { onDone: onMutated })),
@@ -932,6 +939,7 @@ export function renderSimpleHome(ctx, ov, {
             status: null,
             toastKey: "needs.commented",
             required: true,
+            triggerAction: "comment",
           }), { iconName: "pen", action: "comment", hideLabelOnCompact: true })
           : null,
       ].filter(Boolean);
@@ -1370,12 +1378,13 @@ export function renderSimpleHome(ctx, ov, {
     }
   };
 
-  /** Clickable visual thumbnail (image/video) opening the full Media Lightbox across all visuals. */
-  const renderMediaThumb = (item, visualMedia, mediaRef, index, extraCount = 0, cls = "sf-thumb") => {
+  /** Clickable media/file thumbnail opening the full Media Lightbox across all attachments. */
+  const renderMediaThumb = (item, mediaList, mediaRef, index, extraCount = 0, cls = "sf-thumb") => {
     const authOpts = item.projectId ? { project: item.projectId } : {};
     const rawSrc = authenticatedUrl(mediaRef.raw_url || mediaRef.url || "", authOpts);
     const fallbackThumb = authenticatedUrl(mediaRef.thumb_url || "", authOpts);
     const posterSrc = authenticatedUrl(mediaRef.poster_url || "", authOpts);
+    const isFile = !mediaRef.isVideo && !mediaRef.isImage;
     let inner;
     if (mediaRef.isVideo) {
       const visual = posterSrc
@@ -1384,43 +1393,55 @@ export function renderSimpleHome(ctx, ov, {
       inner = h("div", { class: "sf-thumb-video" },
         visual,
         h("span", { class: "sf-video-badge" }, icon("play", "xs"), t("simple_feed.video_tag")));
+      if (rawSrc) attachVideoPreview(inner, { src: rawSrc, poster: posterSrc });
+    } else if (isFile) {
+      inner = createFilePreviewTile(mediaRef);
     } else {
       // Always prefer full-resolution rawSrc so waterfall covers & strips stay crisp on HiDPI screens.
       const imgSrc = rawSrc || fallbackThumb;
       const img = h("img", { src: imgSrc, alt: mediaRef.caption || "", loading: "lazy", decoding: "async" });
-      if (fallbackThumb && imgSrc !== fallbackThumb) {
-        img.addEventListener("error", () => { if (img.getAttribute("src") !== fallbackThumb) img.src = fallbackThumb; }, { once: true });
-      }
+      let triedFallback = !fallbackThumb || imgSrc === fallbackThumb;
+      img.addEventListener("error", () => {
+        if (!triedFallback) {
+          triedFallback = true;
+          img.src = fallbackThumb;
+          return;
+        }
+        // Non-image media:N or broken image -> replace with crisp file extension tile (never a "?").
+        const tile = createFilePreviewTile(mediaRef);
+        btn.classList.add("is-file-thumb");
+        img.replaceWith(tile);
+      });
       inner = img;
     }
     const cap = mediaRef.caption || (mediaRef.from ? t("needs.from", { uid: mediaRef.from.uid }) : "");
     const btn = h("button", {
       type: "button",
-      class: `${cls} sf-thumb-btn`,
+      class: `${cls} sf-thumb-btn ${isFile ? "is-file-thumb" : ""}`.trim(),
       title: cap || (mediaRef.isVideo ? t("needs.play_video") : t("simple_feed.preview_media")),
       "aria-label": cap || (mediaRef.isVideo ? t("needs.play_video") : t("simple_feed.preview_media")),
       dataset: { sfMediaIndex: String(index) },
       onclick: (e) => {
         e.stopPropagation();
-        openLightbox(item, visualMedia, index);
+        openLightbox(item, mediaList, index);
       },
     },
     inner,
     mediaRef.isNew ? h("span", { class: "needs-new-badge" }, t("review_req.new_badge")) : null,
     cap && (cls === "sf-strip-item" || cls === "sf-ca-media-tile") ? h("span", { class: "sf-strip-cap" }, cap) : null,
     extraCount > 0 ? h("span", { class: "sf-thumb-more" }, `+${extraCount}`) : null);
-    if (!mediaRef.isVideo) {
+    if (mediaRef.isImage) {
       attachImageContextMenu(btn, () => ({ src: rawSrc, kind: "image", caption: cap }));
     }
     return btn;
   };
 
-  /** Renders ONLY visual previews (images & videos) as a clean horizontal scrollable strip. */
+  /** Renders media & file previews (images, videos, and extension badges for non-media files) as a clean horizontal strip. */
   const renderVisualMediaStrip = (item, mediaList) => {
-    const visuals = (mediaList || []).filter((m) => m.isImage || m.isVideo);
-    if (!visuals.length) return null;
+    const list = Array.isArray(mediaList) ? mediaList.filter(Boolean) : [];
+    if (!list.length) return null;
     const strip = h("div", { class: "sf-media-strip", "data-sf-media-strip": "1" },
-      ...visuals.map((m, idx) => renderMediaThumb(item, visuals, m, idx, 0, "sf-strip-item")));
+      ...list.map((m, idx) => renderMediaThumb(item, list, m, idx, 0, "sf-strip-item")));
     strip.addEventListener("wheel", (event) => stripWheel(strip, event), { passive: false });
     return h("div", { class: "sf-media-block", onclick: (e) => e.stopPropagation() }, strip);
   };
@@ -1479,10 +1500,42 @@ export function renderSimpleHome(ctx, ov, {
       onclick: (e) => e.stopPropagation(),
     }, input);
 
-    const setFooterBusy = (busy) => {
+    let blurTimer = 0;
+    const syncComposerActive = (focused = document.activeElement === input) => {
+      const foot = el.closest(".sf-card-foot, .sf-wf-body");
+      if (!foot || isComment) return;
+      const active = Boolean(focused || input.value.trim().length > 0);
+      foot.classList.toggle("is-composer-active", active);
+    };
+    input.addEventListener("focus", () => {
+      if (blurTimer) { clearTimeout(blurTimer); blurTimer = 0; }
+      syncComposerActive(true);
+    });
+    input.addEventListener("input", () => syncComposerActive(true));
+    input.addEventListener("blur", () => {
+      if (blurTimer) clearTimeout(blurTimer);
+      blurTimer = setTimeout(() => { blurTimer = 0; syncComposerActive(false); }, 120);
+    });
+    if (input.value.trim().length > 0) {
+      requestAnimationFrame(() => syncComposerActive(false));
+    }
+
+    const flashActionButton = (actionName) => {
+      if (!actionName) return;
+      const foot = el.closest(".sf-card-foot, .sf-wf-body");
+      const btn = foot?.querySelector?.(`.sf-act-btn[data-sf-action="${actionName}"]`);
+      if (!btn) return;
+      btn.classList.add("is-enter-pressed");
+      setTimeout(() => btn.classList.remove("is-enter-pressed"), 220);
+    };
+
+    const setFooterBusy = (busy, triggerAction = "") => {
       const foot = el.closest(".sf-card-foot, .sf-wf-body");
       if (!foot) return;
-      for (const b of foot.querySelectorAll(".sf-act-btn")) b.disabled = busy;
+      for (const b of foot.querySelectorAll(".sf-act-btn")) {
+        b.disabled = busy;
+        b.classList.toggle("is-submitting", Boolean(busy && triggerAction && b.dataset.sfAction === triggerAction));
+      }
       input.disabled = busy;
     };
 
@@ -1492,6 +1545,7 @@ export function renderSimpleHome(ctx, ov, {
       toastKey = "needs.commented",
       required = false,
       requiredToastKey = "needs.reason_required",
+      triggerAction = "",
       onDone = null,
     } = {}) => {
       const text = input.value.trim();
@@ -1502,7 +1556,8 @@ export function renderSimpleHome(ctx, ov, {
         return false;
       }
       sending = true;
-      setFooterBusy(true);
+      const act = triggerAction || (commentKind === "comment" ? "comment" : commentKind === "sent_back" ? "send-back" : commentKind === "decided" ? "decide" : "accept");
+      setFooterBusy(true, act);
       try {
         if (text) {
           const data = await apiFor(pCtx).addComment(item.unitUid, { body: text, kind: commentKind });
@@ -1519,6 +1574,7 @@ export function renderSimpleHome(ctx, ov, {
         }
         dropDraft(input);
         input.value = "";
+        syncComposerActive(document.activeElement === input);
         toast(t(toastKey, { uid: item.unitUid }), "ok");
         if (status) {
           onDone?.();
@@ -1542,7 +1598,7 @@ export function renderSimpleHome(ctx, ov, {
         return false;
       }
       sending = true;
-      setFooterBusy(true);
+      setFooterBusy(true, "reply");
       try {
         const replyObj = { ...(item.rawItem || {}), id: item.replyId, kind: item.replyKind, uid: item.unitUid };
         const payload = replyPayload(replyObj, text) || { body: text, kind: "comment" };
@@ -1588,34 +1644,40 @@ export function renderSimpleHome(ctx, ov, {
         e.preventDefault();
         e.stopPropagation();
         if (isComment) {
+          flashActionButton("reply");
           submitReply();
           return;
         }
         if (e.ctrlKey || e.metaKey) {
           if (isDecision) {
+            flashActionButton("decide");
             submitAction({
               commentKind: "decided",
               status: "done",
               toastKey: "needs.decided",
               required: true,
               requiredToastKey: "hc.decide_required",
+              triggerAction: "decide",
               onDone: onMutated,
             });
             return;
           }
           if (isReviewable) {
             const raw = rawUnitFor(item);
+            flashActionButton("accept");
             submitAction({
               commentKind: "accepted",
               status: reviewAcceptStatus(raw),
               toastKey: reviewAcceptedToastKey(raw),
               required: false,
+              triggerAction: "accept",
               onDone: onMutated,
             });
             return;
           }
         }
-        submitAction({ commentKind: "comment", status: null, toastKey: "needs.commented", required: true });
+        flashActionButton("comment");
+        submitAction({ commentKind: "comment", status: null, toastKey: "needs.commented", required: true, triggerAction: "comment" });
       } else if (e.key === "Escape") {
         e.stopPropagation();
         input.blur();
@@ -1769,7 +1831,8 @@ export function renderSimpleHome(ctx, ov, {
               const href = authenticatedUrl(m.raw_url || m.url || "", item.projectId ? { project: item.projectId } : {});
               const fallbackName = String(m.url || m.raw_url || "").split("?")[0].split("/").pop() || t("inspector.media");
               const name = m.caption || fallbackName;
-              const ext = fileExtLabel(m);
+              const extInfo = fileExtensionInfo(m);
+              const ext = extInfo.label;
               if (m.isAudio) {
                 return h("div", { class: "sf-ca-file-row is-audio" },
                   h("div", { class: "sf-ca-file-main" },
@@ -1789,10 +1852,9 @@ export function renderSimpleHome(ctx, ov, {
               }
               return h("div", { class: "sf-ca-file-row" },
                 h("div", { class: "sf-ca-file-main" },
-                  h("span", { class: "sf-ca-file-icon" }, icon("file", "sm")),
+                  h("span", { class: `sf-ca-file-icon is-ext is-ext-${extInfo.kind}` }, ext),
                   h("div", { class: "sf-ca-file-info" },
-                    h("span", { class: "sf-ca-file-name", title: name }, name),
-                    ext ? h("span", { class: "sf-ca-file-ext" }, ext) : null),
+                    h("span", { class: "sf-ca-file-name", title: name }, name)),
                   h("a", {
                     class: "ghost-btn xs sf-ca-file-dl",
                     href,
@@ -1964,8 +2026,10 @@ export function renderSimpleHome(ctx, ov, {
     const rank = idx + 1;
     const rankCls = rank === 1 ? "r1" : rank === 2 ? "r2" : rank === 3 ? "r3" : "";
     const heat = hotHeatValue(item);
-    const visuals = (item.media || []).filter((m) => m.isImage || m.isVideo);
-    const cover = visuals[0] || null;
+    const allMedia = item.media || [];
+    const visuals = allMedia.filter((m) => m.isImage || m.isVideo);
+    const coverList = visuals.length ? visuals : allMedia;
+    const cover = coverList[0] || null;
     const card = attachFeedCardContextMenu(h("article", {
       class: `sf-hot-row ${item.unread ? "is-unread" : ""}`.trim(),
       tabindex: 0,
@@ -2007,7 +2071,7 @@ export function renderSimpleHome(ctx, ov, {
             }, icon("file", "xs"), t("simple_feed.attachments_n", { n: item.media.length })) : null,
             item.updatedAt ? h("span", { class: "muted", title: fmtDateTime(item.updatedAt) }, relativeTime(item.updatedAt)) : null),
           actionsRow)),
-      cover ? renderMediaThumb(item, visuals, cover, 0, Math.max(0, visuals.length - 1), "sf-hot-thumb") : null);
+      cover ? renderMediaThumb(item, coverList, cover, 0, Math.max(0, coverList.length - 1), "sf-hot-thumb") : null);
     return card;
   };
 
@@ -2338,10 +2402,12 @@ export function renderSimpleHome(ctx, ov, {
   };
 
   const renderWaterfallCard = (item) => {
-    const visuals = (item.media || []).filter((m) => m.isImage || m.isVideo);
-    const cover = visuals[0] || null;
+    const allMedia = item.media || [];
+    const visuals = allMedia.filter((m) => m.isImage || m.isVideo);
+    const coverList = visuals.length ? visuals : allMedia;
+    const cover = coverList[0] || null;
     const coverEl = cover
-      ? renderMediaThumb(item, visuals, cover, 0, Math.max(0, visuals.length - 1), "sf-wf-cover")
+      ? renderMediaThumb(item, coverList, cover, 0, Math.max(0, coverList.length - 1), "sf-wf-cover")
       : h("div", { class: `sf-wf-quote ${coverPaletteFor(item.stableKey)}` },
         h("span", { class: `sf-kind-pill ${KIND_TONE[item.kind] || ""}`.trim() }, kindLabel(item)),
         h("p", { class: "sf-wf-quote-text" }, foldExcerpt(item.reviewNote, 180) || item.excerpt || item.title));

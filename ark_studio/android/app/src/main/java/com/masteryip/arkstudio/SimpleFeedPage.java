@@ -624,21 +624,23 @@ final class SimpleFeedPage extends ShellActivity.Page {
         }
 
         // 1. Immediately update bottom-bar & sub-tab unread bubbles
+        List<SimpleFeedModel.ProjectOption> effectiveProjects = resolveEffectiveProjects();
         Set<String> hidden = UiModeStore.getHiddenFeedProjectIds(a, a.session);
-        Set<String> visibleProjIds = UiModeStore.resolveVisibleProjectIds(projectOptions, hidden);
+        Set<String> visibleProjIds = UiModeStore.resolveVisibleProjectIds(effectiveProjects, hidden);
         int visibleProjectCount = 0;
-        for (SimpleFeedModel.ProjectOption opt : projectOptions) {
+        for (SimpleFeedModel.ProjectOption opt : effectiveProjects) {
             if (!hidden.contains(opt.id)) visibleProjectCount++;
         }
-        boolean allProjectsHidden = !projectOptions.isEmpty() && visibleProjectCount == 0;
+        boolean allProjectsHidden = !effectiveProjects.isEmpty() && visibleProjectCount == 0;
         String feedScope = UiModeStore.getFeedScope(a, a.session);
         Set<String> selectedAssignees = UiModeStore.getSelectedFeedAssignees(a, a.session);
+        String currentUser = a.session != null && a.session.user != null ? a.session.user : "";
         latestHomeBadge = SimpleFeedModel.computeHomeBadge(
-                freshItems, visibleProjIds, selectedAssignees, allProjectsHidden, feedScope);
+                freshItems, visibleProjIds, selectedAssignees, allProjectsHidden, feedScope, currentUser);
         latestHomeBadgeBoardRef = fresh.snap != null ? fresh.snap.board : null;
         a.applyBadges();
 
-        updateChannelTabBadges(freshItems, visibleProjIds, selectedAssignees, allProjectsHidden, feedScope);
+        updateChannelTabBadges(freshItems, visibleProjIds, selectedAssignees, allProjectsHidden, feedScope, currentUser);
 
         // 2. Immediately update visible cards' unread markers, status badges & counts IN PLACE
         long nowMs = System.currentTimeMillis();
@@ -663,7 +665,7 @@ final class SimpleFeedPage extends ShellActivity.Page {
         List<SimpleFeedModel.FeedItem> freshVisible = allProjectsHidden
                 ? Collections.emptyList()
                 : SimpleFeedModel.filterItems(
-                        freshItems, visibleProjIds, selectedAssignees, selectedChannel, "", nowMs, feedScope);
+                        freshItems, visibleProjIds, selectedAssignees, selectedChannel, "", nowMs, feedScope, currentUser);
         int newItemsCount = 0;
         for (SimpleFeedModel.FeedItem it : freshVisible) {
             if (it != null && !knownVisibleKeys.contains(it.stableKey())) {
@@ -1298,21 +1300,19 @@ final class SimpleFeedPage extends ShellActivity.Page {
         scroll.setBackgroundColor(canvasBg);
         content.setBackgroundColor(canvasBg);
 
+        List<SimpleFeedModel.ProjectOption> effectiveProjects = resolveEffectiveProjects();
         Set<String> hidden = UiModeStore.getHiddenFeedProjectIds(a, a.session);
-        Set<String> visibleProjIds = UiModeStore.resolveVisibleProjectIds(projectOptions, hidden);
+        Set<String> visibleProjIds = UiModeStore.resolveVisibleProjectIds(effectiveProjects, hidden);
         int visibleProjectCount = 0;
-        for (SimpleFeedModel.ProjectOption opt : projectOptions) {
+        for (SimpleFeedModel.ProjectOption opt : effectiveProjects) {
             if (!hidden.contains(opt.id)) visibleProjectCount++;
         }
-        boolean allProjectsHidden = !projectOptions.isEmpty() && visibleProjectCount == 0;
+        boolean allProjectsHidden = !effectiveProjects.isEmpty() && visibleProjectCount == 0;
+        boolean projectsFiltered = !effectiveProjects.isEmpty() && visibleProjectCount < effectiveProjects.size();
         long nowMs = System.currentTimeMillis();
         String feedScope = UiModeStore.getFeedScope(a, a.session);
         Set<String> selectedAssignees = UiModeStore.getSelectedFeedAssignees(a, a.session);
-        latestHomeBadge = SimpleFeedModel.computeHomeBadge(
-                allItems, visibleProjIds, selectedAssignees, allProjectsHidden, feedScope);
-        SimpleFeedCache.Snapshot curSnap = SimpleFeedCache.peekFast(a.session);
-        latestHomeBadgeBoardRef = curSnap != null ? curSnap.board : null;
-        a.applyBadges();
+        String currentUser = a.session != null && a.session.user != null ? a.session.user : "";
 
         if (filterActiveDot != null) {
             filterActiveDot.setVisibility(
@@ -1325,8 +1325,9 @@ final class SimpleFeedPage extends ShellActivity.Page {
         String trimmedQuery = searchQuery == null ? "" : searchQuery.trim();
         boolean searching = !trimmedQuery.isEmpty();
 
-        // 1. Unread ticker row (newest unread item within visible project scope)
-        SimpleFeedModel.FeedItem newestUnread = findNewestUnread(visibleProjIds, allProjectsHidden);
+        // 1. Unread ticker row (newest unread item within visible project & assignee scope)
+        SimpleFeedModel.FeedItem newestUnread = findNewestUnread(
+                visibleProjIds, selectedAssignees, allProjectsHidden, currentUser);
         if (newestUnread != null && !searching) {
             dynamicBody.addView(buildUnreadTicker(newestUnread), Ui.lp(Ui.MATCH, Ui.WRAP));
         }
@@ -1356,11 +1357,19 @@ final class SimpleFeedPage extends ShellActivity.Page {
                 sourceItems = mergeWithExtraNodes(sourceItems, remoteSearchResults);
             }
         }
-        updateChannelTabBadges(allItems, visibleProjIds, selectedAssignees, allProjectsHidden, feedScope);
+        List<SimpleFeedModel.FeedItem> badgeSource = UiModeStore.FEED_SCOPE_ALL.equals(feedScope)
+                ? sourceItems : allItems;
+        latestHomeBadge = SimpleFeedModel.computeHomeBadge(
+                badgeSource, visibleProjIds, selectedAssignees, allProjectsHidden, feedScope, currentUser);
+        SimpleFeedCache.Snapshot curSnap = SimpleFeedCache.peekFast(a.session);
+        latestHomeBadgeBoardRef = curSnap != null ? curSnap.board : null;
+        a.applyBadges();
+
+        updateChannelTabBadges(badgeSource, visibleProjIds, selectedAssignees, allProjectsHidden, feedScope, currentUser);
         List<SimpleFeedModel.FeedItem> visible = (!searching && allProjectsHidden)
                 ? Collections.emptyList()
                 : SimpleFeedModel.filterItems(
-                        sourceItems, visibleProjIds, selectedAssignees, selectedChannel, trimmedQuery, nowMs, feedScope);
+                        sourceItems, visibleProjIds, selectedAssignees, selectedChannel, trimmedQuery, nowMs, feedScope, currentUser);
         if (searching) {
             String bannerText = remoteSearching
                     ? a.getString(R.string.simple_search_all_nodes_loading)
@@ -1616,16 +1625,34 @@ final class SimpleFeedPage extends ShellActivity.Page {
         }
     }
 
+    private List<SimpleFeedModel.ProjectOption> resolveEffectiveProjects() {
+        List<SimpleFeedModel.ProjectOption> known = a != null && a.session != null
+                ? SimpleFeedCache.knownProjects(a.session) : Collections.emptyList();
+        if (known == null || known.isEmpty()) return projectOptions;
+        if (projectOptions == null || projectOptions.isEmpty()) return known;
+        java.util.Map<String, SimpleFeedModel.ProjectOption> map = new java.util.LinkedHashMap<>();
+        for (SimpleFeedModel.ProjectOption opt : projectOptions) {
+            if (opt != null && !opt.id.isEmpty()) map.put(opt.id, opt);
+        }
+        for (SimpleFeedModel.ProjectOption opt : known) {
+            if (opt != null && !opt.id.isEmpty() && !map.containsKey(opt.id)) {
+                map.put(opt.id, opt);
+            }
+        }
+        return new ArrayList<>(map.values());
+    }
+
     /** Updates per-channel count bubbles synced with Desktop Semantic Color System (unread orange, seen slate). */
     private void updateChannelTabBadges(
             List<SimpleFeedModel.FeedItem> sourceItems,
             Set<String> visibleProjIds,
             Set<String> selectedAssignees,
             boolean allProjectsHidden,
-            String feedScope) {
+            String feedScope,
+            String currentUser) {
         com.masteryip.arkstudio.model.UnreadBadges.NeedsBadge[] badges =
                 SimpleFeedModel.computeChannelBadges(
-                        sourceItems, visibleProjIds, selectedAssignees, allProjectsHidden, CHANNELS, feedScope);
+                        sourceItems, visibleProjIds, selectedAssignees, allProjectsHidden, CHANNELS, feedScope, currentUser);
         int unreadBg = Ui.semUnreadSolid(a);
         int onUnread = Ui.semOnUnread(a);
         int seenBg = Ui.semSeenBg(a);
@@ -1644,45 +1671,6 @@ final class SimpleFeedPage extends ShellActivity.Page {
         }
     }
 
-    /** Ultra-compact subtle scope filter banner shown right below channel tabs only when filtered. */
-    private View buildScopeFilterBanner(int visibleCount, int totalCount) {
-        LinearLayout host = Ui.row(a);
-        host.setBackgroundColor(ZhihuReviewCardView.zhihuChrome(a));
-        host.setPadding(Ui.dp(a, 14), Ui.dp(a, 2), Ui.dp(a, 14), Ui.dp(a, 8));
-
-        LinearLayout strip = Ui.row(a);
-        strip.setGravity(Gravity.CENTER_VERTICAL);
-        strip.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuBlueSoft(a), 0, a, 10));
-        strip.setPadding(Ui.dp(a, 10), Ui.dp(a, 6), Ui.dp(a, 10), Ui.dp(a, 6));
-
-        int blue = ZhihuReviewCardView.zhihuBlue(a);
-        View dot = Ui.unreadDot(a, blue, false);
-        strip.addView(dot, Ui.margins(a, Ui.dp(a, 6), Ui.dp(a, 6), 0, 0, 7, 0));
-
-        TextView hint = Ui.oneLine(Ui.mediumLabel(a,
-                a.getString(R.string.simple_scope_filtered_hint, visibleCount, totalCount),
-                12f, blue));
-        strip.addView(hint, Ui.lp(0, Ui.WRAP, 1f));
-
-        TextView manageBtn = Ui.oneLine(Ui.mediumLabel(a,
-                a.getString(R.string.simple_scope_manage), 12f, blue));
-        manageBtn.setPadding(Ui.dp(a, 8), Ui.dp(a, 2), Ui.dp(a, 6), Ui.dp(a, 2));
-        Ui.clickable(manageBtn, v -> a.openSimpleQuickMenu());
-        strip.addView(manageBtn, Ui.lp(Ui.WRAP, Ui.WRAP));
-
-        TextView allBtn = Ui.oneLine(Ui.mediumLabel(a,
-                a.getString(R.string.simple_filter_all), 12f, ZhihuReviewCardView.zhihuMuted(a)));
-        allBtn.setPadding(Ui.dp(a, 6), Ui.dp(a, 2), Ui.dp(a, 2), Ui.dp(a, 2));
-        Ui.clickable(allBtn, v -> {
-            UiModeStore.clearHiddenFeedProjects(a, a.session);
-            a.notifySimpleScopeOrLayoutChanged();
-        });
-        strip.addView(allBtn, Ui.lp(Ui.WRAP, Ui.WRAP));
-
-        host.addView(strip, Ui.lp(Ui.MATCH, Ui.WRAP));
-        return host;
-    }
-
     /** Sleek 1-line unread ticker row below channel tabs (like Zhihu's top live notice strip). */
     private View buildUnreadTicker(SimpleFeedModel.FeedItem item) {
         LinearLayout row = Ui.row(a);
@@ -1698,18 +1686,30 @@ final class SimpleFeedPage extends ShellActivity.Page {
         TextView title = Ui.oneLine(Ui.mediumLabel(a, item.title, 13f, ZhihuReviewCardView.zhihuTitle(a)));
         row.addView(title, Ui.lp(0, Ui.WRAP, 1f));
 
+        String ago = com.masteryip.arkstudio.ui.Fmt.ago(a, item.updatedAt);
+        if (!ago.isEmpty()) {
+            row.addView(Ui.oneLine(Ui.label(a, ago, 11.5f, ZhihuReviewCardView.zhihuMuted(a), false)),
+                    Ui.margins(a, Ui.WRAP, Ui.WRAP, 6, 0, 2, 0));
+        }
+
         row.addView(Ui.label(a, " ›", 15f, ZhihuReviewCardView.zhihuMuted(a), false));
         Ui.clickable(row, v -> openFeedItem(a, item));
         return row;
     }
 
-    private SimpleFeedModel.FeedItem findNewestUnread(Set<String> visibleProjIds, boolean allProjectsHidden) {
+    private SimpleFeedModel.FeedItem findNewestUnread(
+            Set<String> visibleProjIds,
+            Set<String> selectedAssignees,
+            boolean allProjectsHidden,
+            String currentUser) {
         if (allProjectsHidden) return null;
         boolean filterProjects = visibleProjIds != null && !visibleProjIds.isEmpty();
+        boolean filterAssignees = selectedAssignees != null && !selectedAssignees.isEmpty();
         for (SimpleFeedModel.FeedItem it : allItems) {
             if (!it.unread) continue;
             if (!SimpleFeedModel.isActionableHomeItem(it)) continue;
             if (filterProjects && !visibleProjIds.contains(it.projectId)) continue;
+            if (filterAssignees && !SimpleFeedModel.matchesAssignees(it, selectedAssignees, currentUser)) continue;
             return it;
         }
         return null;

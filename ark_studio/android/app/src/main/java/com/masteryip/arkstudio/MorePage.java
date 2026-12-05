@@ -6,6 +6,8 @@ import android.view.View;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import androidx.appcompat.app.AppCompatDelegate;
+
 import com.masteryip.arkstudio.data.AccountSession;
 import com.masteryip.arkstudio.data.PairingLink;
 import com.masteryip.arkstudio.model.WebRoutes;
@@ -68,6 +70,8 @@ final class MorePage extends ShellActivity.Page {
 
         content.addView(Ui.heading(a, a.getString(R.string.notifications)));
         boolean on = Accounts.notificationsEnabled(a) && Notifications.permitted(a);
+        addRow(a.getString(R.string.web_settings_notify_title), "",
+                v -> a.startActivity(WorkspaceSettingsActivity.intent(a, "#/settings/notifications")));
         addRow(a.getString(R.string.notify_settings), a.getString(on ? R.string.notify_state_on : R.string.notify_state_off),
                 v -> a.startActivity(NotifySettingsActivity.intent(a)));
         addRow(a.getString(R.string.update_title), a.getString(R.string.version_short, BuildConfig.VERSION_NAME),
@@ -77,6 +81,14 @@ final class MorePage extends ShellActivity.Page {
         addRow(a.getString(R.string.ui_mode_label),
                 UiModeStore.experienceModeLabel(a, UiModeStore.getExperienceMode(a, a.session)),
                 v -> UiModeStore.showExperienceModePicker(a));
+        addRow(a.getString(R.string.simple_me_appearance),
+                currentThemeLabel(),
+                v -> AppSettingsActivity.showLocalThemePicker(a));
+        addRow(a.getString(R.string.font_size_label),
+                UiModeStore.fontSizeLabel(a, UiModeStore.getFontSize(a)),
+                v -> UiModeStore.showFontSizePicker(a));
+        addRow(a.getString(R.string.web_settings_tab_display), "",
+                v -> a.startActivity(WorkspaceSettingsActivity.intent(a, "#/settings/appearance")));
 
         content.addView(Ui.heading(a, a.getString(R.string.account)));
         LinearLayout buttons = Ui.column(a);
@@ -106,6 +118,13 @@ final class MorePage extends ShellActivity.Page {
         Ui.clickable(row, open);
         content.addView(row);
         content.addView(Ui.divider(a));
+    }
+
+    private String currentThemeLabel() {
+        int mode = ThemeGuard.savedNightMode(a);
+        if (mode == AppCompatDelegate.MODE_NIGHT_NO) return a.getString(R.string.prefs_light);
+        if (mode == AppCompatDelegate.MODE_NIGHT_YES) return a.getString(R.string.prefs_dark);
+        return a.getString(R.string.prefs_system);
     }
 
     static void chooseUiMode(BaseActivity a) {

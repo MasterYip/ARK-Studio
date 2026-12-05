@@ -477,7 +477,7 @@ public class ShellActivity extends BaseActivity {
             boolean allHidden = !opts.isEmpty() && visCount == 0;
             com.masteryip.arkstudio.model.UnreadBadges.NeedsBadge computed =
                     com.masteryip.arkstudio.model.SimpleFeedModel.computeHomeBadge(
-                            items, visible, selectedAssignees, allHidden, feedScope);
+                            items, visible, selectedAssignees, allHidden, feedScope, session.user);
             memoHomeBoardRef = snap.board;
             memoHomeBootRef = snap.boot;
             memoHomeReadVer = readVer;
@@ -580,7 +580,7 @@ public class ShellActivity extends BaseActivity {
     }
 
     void notifySimpleScopeOrLayoutChanged() {
-        updateSimpleFilterDot(UiModeStore.hasHiddenFeedProjects(this, session));
+        updateSimpleFilterDot(UiModeStore.hasActiveFeedFilters(this, session));
         if (simpleMode && pages != null) {
             if (pages.length > SIMPLE_TAB_FEED && pages[SIMPLE_TAB_FEED] instanceof SimpleFeedPage) {
                 ((SimpleFeedPage) pages[SIMPLE_TAB_FEED]).refreshFromScopeOrLayout();

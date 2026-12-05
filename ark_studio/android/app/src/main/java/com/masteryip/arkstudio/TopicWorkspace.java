@@ -191,6 +191,8 @@ final class TopicWorkspace {
             String state = text(row.data, "status");
             String sub = a.getString(R.string.rs_members_n, lineMemberCount(row, a.branches));
             if (!state.isEmpty() && !"active".equals(state)) sub += " · " + Labels.of(a, state);
+            String lineAgo = com.masteryip.arkstudio.ui.Fmt.updatedAgo(a, row.data);
+            if (!lineAgo.isEmpty()) sub += " · " + lineAgo;
             labels.addView(Ui.small(a, sub));
             Ui.clickable(
                     labels,

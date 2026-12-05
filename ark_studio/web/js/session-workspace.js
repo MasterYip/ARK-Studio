@@ -10,6 +10,7 @@ import { h, clear, richText, emptyState, fmtDateTime, relativeTime, copyText, do
 import { t, locale, localizeServer } from "./i18n.js";
 import { icon } from "./icons.js";
 import { openImageLightbox as openSharedLightbox } from "./image-viewer.js";
+import { tryAutoplayVideo } from "./video-preview.js";
 import { api, peekCached } from "./api.js";
 import { confirmDialog, openModal } from "./components.js";
 import {
@@ -4115,6 +4116,7 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
         class: "sw-file-video", src: api.sessionArtifactUrl(session.id, path, true),
         controls: true, playsinline: true, preload: "metadata",
       });
+      tryAutoplayVideo(body);
     } else if (viewKind === "audio") {
       body = h("audio", {
         class: "sw-file-audio", src: api.sessionArtifactUrl(session.id, path, true), controls: true,

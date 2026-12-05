@@ -66,4 +66,12 @@ public class MediaDownloadTest {
         assertTrue(MediaDownload.isApk("application/octet-stream", "ark-studio-preview.APK"));
         assertFalse(MediaDownload.isApk("application/pdf", "paper.pdf"));
     }
+
+    @Test
+    public void resolveProjectHeaderPrefersExplicitCrossProjectScope() {
+        assertEquals("prj_target", MediaDownload.resolveProjectHeader("prj_active", "prj_target"));
+        assertEquals("prj_active", MediaDownload.resolveProjectHeader("prj_active", ""));
+        assertEquals("prj_active", MediaDownload.resolveProjectHeader("prj_active", null));
+        assertEquals("", MediaDownload.resolveProjectHeader(null, null));
+    }
 }

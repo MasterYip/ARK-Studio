@@ -22,6 +22,10 @@
     <string name="web_trash_hint" formatted="false">已删除的节点：恢复或彻底删除</string>
     <string name="web_settings_notify_title" formatted="false">会话提醒</string>
     <string name="web_settings_notify_lead" formatted="false">会话停止时提醒你。设置随账号保存，网页、桌面应用和手机 App 都按它提醒。</string>
+    <string name="web_settings_notify_done_unread" formatted="false">把已完成会话当作未读</string>
+    <string name="web_settings_notify_done_unread_hint" formatted="false">关闭时，正常结束的会话不会计入消息、执行与项目未读气泡；仅出错或等待回复的会话会计入未读</string>
+    <string name="web_settings_notify_show_done_unread" formatted="false">显示提醒已完成未读会话</string>
+    <string name="web_settings_notify_show_done_unread_hint" formatted="false">开启后，未读的已完成会话会显示未读标记并弹出提醒（会自动开启「把已完成会话当作未读」）</string>
     <string name="web_settings_notify_done" formatted="false">完成提醒</string>
     <string name="web_settings_notify_done_hint" formatted="false">主会话完成一轮、等待你回复时</string>
     <string name="web_settings_notify_error" formatted="false">出错提醒</string>

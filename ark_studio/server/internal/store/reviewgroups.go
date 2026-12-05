@@ -746,7 +746,7 @@ func (s *Store) reviewGroups(ctx context.Context, q sqlitedb.Querier, status str
 
 func (s *Store) groupObject(ctx context.Context, q sqlitedb.Querier, g sqlitedb.Row, full bool) (*pyjson.Object, error) {
 	id := g.Int("id")
-	members, err := sqlitedb.Query(ctx, q, `SELECT m.*, u.uid, u.title, u.type, u.status, u.body, u.updated_at uupdated
+	members, err := sqlitedb.Query(ctx, q, `SELECT m.*, u.uid, u.title, u.type, u.status, u.body, u.assignee, u.updated_at uupdated
                    FROM review_group_members m JOIN units u ON u.id=m.unit_id
                    WHERE m.group_id=? AND u.archived=0 ORDER BY m.position`, id)
 	if err != nil {
@@ -778,8 +778,12 @@ func (s *Store) groupObject(ctx context.Context, q sqlitedb.Querier, g sqlitedb.
 		mediaIDs[m.Int("unit_id")] = append(mediaIDs[m.Int("unit_id")], m.Int("id"))
 	}
 	list := []any{}
+	memberAssignees := make([]string, 0, len(members))
 	pending := int64(0)
 	for _, m := range members {
+		if ma := strings.TrimSpace(m.Str("assignee")); ma != "" {
+			memberAssignees = append(memberAssignees, ma)
+		}
 		uid := m.Str("uid")
 		manchors, mwarn, err := resolveAnchors(ctx, q, m.Str("note"), uid, m.Str("body"))
 		if err != nil {
@@ -798,6 +802,7 @@ func (s *Store) groupObject(ctx context.Context, q sqlitedb.Querier, g sqlitedb.
 		}
 		text, _ := pytext.MarkdownExcerpt(m.Str("body"), 400)
 		item := pyjson.NewObject("uid", uid, "title", m.Get("title"), "type", m.Get("type"), "status", m.Get("status"),
+			"assignee", nilIfEmpty(strings.TrimSpace(m.Str("assignee"))),
 			"updated_at", m.Get("uupdated"), "note", m.Get("note"), "anchors", manchors,
 			"outcome", nilIfEmpty(m.Str("outcome")), "decided_at", m.Get("decided_at"), "decided_by", m.Get("decided_by"),
 			"excerpt", text, "excerpt_plain", pytext.Excerpt(pytext.NoteLineRe.ReplaceAllString(m.Str("body"), ""), 320),
@@ -833,8 +838,10 @@ func (s *Store) groupObject(ctx context.Context, q sqlitedb.Querier, g sqlitedb.
 			"kind", c.Get("kind"), "body", c.Get("body"), "created_at", c.Get("created_at"), "resolved", resolved,
 			"resolved_at", c.Get("resolved_at")))
 	}
+	groupAssignee := reviewGroupAssignee(memberAssignees, g.Str("created_by"))
 	return pyjson.NewObject("id", groupRef(id), "kind", "review_group", "review_kind", normalizeReviewKind(g.Str("kind")),
 		"title", g.Get("title"), "summary", g.Get("summary"),
+		"assignee", nilIfEmpty(groupAssignee), "assignee_effective", nilIfEmpty(groupAssignee),
 		"review_note", g.Get("note"), "anchors", anchors, "warnings", warnings, "status", g.Get("status"),
 		"round", g.Get("round"), "created_at", g.Get("created_at"), "created_by", g.Get("created_by"),
 		"opened_at", g.Get("opened_at"), "updated_at", g.Get("updated_at"), "members", list, "pending", pending,

@@ -579,10 +579,21 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         String author = ReviewUi.str(g, "created_by");
         if (author.isEmpty()) author = initialAuthor;
         String projDisplay = targetProjectName.isEmpty() ? session.projectName : targetProjectName;
-        String updatedAt = ReviewUi.str(g, "opened_at");
-        if (updatedAt.isEmpty()) updatedAt = ReviewUi.str(g, "updated_at");
-        if (updatedAt.isEmpty()) updatedAt = initialUpdatedAt;
+        String updatedAt = SimpleFeedModel.pickNewestTimestamp(
+                ReviewUi.str(g, "updated_at"),
+                ReviewUi.str(g, "opened_at"),
+                initialUpdatedAt);
         JSONArray members = g.optJSONArray("members");
+        if (members != null) {
+            for (int mi = 0; mi < members.length(); mi++) {
+                JSONObject m = members.optJSONObject(mi);
+                if (m == null) continue;
+                updatedAt = SimpleFeedModel.pickNewestTimestamp(
+                        updatedAt,
+                        ReviewUi.str(m, "updated_at"),
+                        ReviewUi.str(m, "review_since"));
+            }
+        }
         JSONArray comments = g.optJSONArray("comments");
         List<SimpleFeedModel.MediaRef> media = collectReviewGroupMedia(g, reviewNote, summary);
 
@@ -630,7 +641,11 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         List<SimpleFeedModel.MediaRef> media = collectUnitMedia(loadedUnit, reviewNote);
         String author = resolveAuthor(loadedUnit);
         String projDisplay = targetProjectName.isEmpty() ? session.projectName : targetProjectName;
-        String updatedAt = loadedUnit.optString("updated_at", initialUpdatedAt);
+        String updatedAt = SimpleFeedModel.pickNewestTimestamp(
+                ReviewUi.str(loadedUnit, "updated_at"),
+                ReviewUi.str(loadedUnit, "review_since"),
+                ReviewUi.str(loadedUnit, "created_at"),
+                initialUpdatedAt);
         JSONArray comments = loadedUnit.optJSONArray("comments");
 
         renderZhihuArticle(titleStr, author, projDisplay, resolvedKind, round, updatedAt,
@@ -1322,6 +1337,12 @@ public class SimpleFeedDetailActivity extends BaseActivity {
                 }
             }
             top.addView(new View(this), Ui.lp(0, 1, 1f));
+            String mAgo = Fmt.updatedAgo(this, m);
+            if (!mAgo.isEmpty()) {
+                top.addView(Ui.oneLine(Ui.label(this, mAgo, 11f,
+                        ZhihuReviewCardView.zhihuMuted(this), false)),
+                        Ui.margins(this, Ui.WRAP, Ui.WRAP, 4, 0, 4, 0));
+            }
             top.addView(Ui.label(this, "›", 17f, ZhihuReviewCardView.zhihuMuted(this), false));
             card.addView(top, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, 5));
 
@@ -1411,6 +1432,11 @@ public class SimpleFeedDetailActivity extends BaseActivity {
                 if (sb.length() > 0) sb.append(" · ");
                 sb.append(cleanFileName);
             }
+            String ago = Fmt.ago(c, createdAtMs);
+            if (!ago.isEmpty()) {
+                if (sb.length() > 0) sb.append(" · ");
+                sb.append(ago);
+            }
             return sb.toString();
         }
     }
@@ -1419,13 +1445,22 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         JSONArray raw = loadedUnit != null ? loadedUnit.optJSONArray("media") : null;
         if (raw == null && loadedReviewGroup != null) {
             JSONArray combined = new JSONArray();
+            java.util.Set<String> seenIds = new java.util.LinkedHashSet<>();
             JSONArray members = loadedReviewGroup.optJSONArray("members");
             for (int i = 0; members != null && i < members.length(); i++) {
                 JSONObject m = members.optJSONObject(i);
-                JSONArray mm = m == null ? null : m.optJSONArray("media");
-                for (int j = 0; mm != null && j < mm.length(); j++) {
-                    JSONObject item = mm.optJSONObject(j);
-                    if (item != null) combined.put(item);
+                if (m == null) continue;
+                for (String key : new String[]{"media", "attachments"}) {
+                    JSONArray mm = m.optJSONArray(key);
+                    for (int j = 0; mm != null && j < mm.length(); j++) {
+                        JSONObject item = mm.optJSONObject(j);
+                        if (item == null) continue;
+                        long id = item.optLong("id", 0L);
+                        String dedup = id > 0 ? ("id:" + id) : item.optString("raw_url", item.optString("url", ""));
+                        if (dedup.isEmpty() || seenIds.add(dedup)) {
+                            combined.put(item);
+                        }
+                    }
                 }
             }
             if (combined.length() > 0) raw = combined;
@@ -1716,7 +1751,7 @@ public class SimpleFeedDetailActivity extends BaseActivity {
 
             Ui.clickable(row, v -> openRunnable.run());
             MediaMenu.attach(this, row, info.absUrl, info.downloadCaption, info.resolvedKind,
-                    info.mediaRef, true, openRunnable, null);
+                    info.mediaRef, true, openRunnable, null, projScope);
 
             // Right actions: Download + More
             ImageView downloadBtn = attachmentActionIcon(
@@ -1733,7 +1768,7 @@ public class SimpleFeedDetailActivity extends BaseActivity {
                     getString(R.string.media_action_more),
                     v -> MediaMenu.show(this, new MediaMenu.Item(
                             info.absUrl, info.downloadCaption, info.resolvedKind, info.mediaRef,
-                            true, openRunnable, null)));
+                            true, openRunnable, null, projScope)));
             row.addView(moreBtn, Ui.lp(Ui.dp(this, 36), Ui.dp(this, 36)));
 
             section.addView(row, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, i < attachments.size() - 1 ? 7 : 0));
@@ -3384,7 +3419,7 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         View host = target.getParent() instanceof View ? (View) target.getParent() : target;
         Runnable openPreview = () -> startActivity(MediaActivity.intent(this, url, caption, kind, projScope));
         Ui.clickable(host, v -> openPreview.run());
-        MediaMenu.attach(this, host, url, caption, kind, ref, true, openPreview, null);
+        MediaMenu.attach(this, host, url, caption, kind, ref, true, openPreview, null, projScope);
     }
 
     /**
@@ -3415,13 +3450,14 @@ public class SimpleFeedDetailActivity extends BaseActivity {
                 return;
             }
             String path = "/api/media/" + media.media + "/raw";
-            Intent in = MediaActivity.intent(this, api.url(path), value,
-                    media.start >= 0 ? "video" : "image", projScope);
             if (media.start >= 0) {
+                Intent in = MediaActivity.intent(this, api.url(path), value, "video", projScope);
                 in.putExtra(MediaActivity.EXTRA_START_MS, (int) Math.round(media.start * 1000));
                 in.putExtra(MediaActivity.EXTRA_END_MS, media.end < 0 ? 0 : (int) Math.round(media.end * 1000));
+                startActivity(in);
+            } else {
+                startActivity(AttachmentActivity.intent(this, path, "media-" + media.media, projScope));
             }
-            startActivity(in);
             return;
         }
         if (value.startsWith("/api/") && value.contains("/media/")) {
@@ -3470,6 +3506,15 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         if (value.startsWith("#") && !value.startsWith("#/")) {
             scrollToAnchor(value.substring(1));
             return;
+        }
+        if (value.toLowerCase(java.util.Locale.ROOT).startsWith("mailto:")) {
+            ExternalLinks.mail(this, value);
+            return;
+        }
+        if (!value.startsWith("http://") && !value.startsWith("https://")
+                && !value.startsWith("/") && !value.startsWith("#") && !value.startsWith("?")) {
+            String bareWeb = com.masteryip.arkstudio.model.Markdown.standaloneWebUrl(value);
+            if (!bareWeb.isEmpty()) value = bareWeb;
         }
         if (value.startsWith("http://") || value.startsWith("https://")) {
             ExternalLinks.browser(this, value);

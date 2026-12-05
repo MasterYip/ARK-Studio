@@ -451,6 +451,8 @@ final class HomeMonitorDeck extends LinearLayout {
             if (!job.serverName.isEmpty()) meta.append(job.serverName);
             if (job.gpus > 0) meta.append(meta.length() > 0 ? " · " : "").append(job.gpus).append(" GPU");
             if (!job.taskRef.isEmpty()) meta.append(meta.length() > 0 ? " · " : "").append(job.taskRef);
+            String jobAgo = Fmt.ago(a, job.updatedAt);
+            if (!jobAgo.isEmpty()) meta.append(meta.length() > 0 ? " · " : "").append(jobAgo);
             if (!job.commandSummary.isEmpty()) meta.append(meta.length() > 0 ? " · " : "").append(job.commandSummary);
             if (meta.length() > 0) {
                 row.addView(Ui.oneLine(Ui.small(a, meta.toString())),

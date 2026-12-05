@@ -540,7 +540,7 @@ public class MediaActivity extends BaseActivity {
 
         if (url != null && !url.isEmpty()) {
             topOverlay.addView(overlayIcon(R.drawable.ic_web_download, getString(R.string.media_action_download),
-                    v -> MediaDownload.download(this, mediaUrl, mediaCaption, mediaKind)),
+                    v -> MediaDownload.download(this, mediaUrl, mediaCaption, mediaKind, mediaProjectId)),
                     Ui.lp(Ui.dp(this, 42), Ui.dp(this, 42)));
             topOverlay.addView(overlayIcon(R.drawable.ic_web_more, getString(R.string.media_action_more),
                     v -> openMediaMenu()),
@@ -554,7 +554,7 @@ public class MediaActivity extends BaseActivity {
         if (mediaUrl == null || mediaUrl.isEmpty()) return;
         if (viewerRoot != null) viewerRoot.removeCallbacks(hideChrome);
         MediaMenu.show(this, new MediaMenu.Item(
-                mediaUrl, mediaCaption, mediaKind, "", false, null, null));
+                mediaUrl, mediaCaption, mediaKind, "", false, null, null, mediaProjectId));
     }
 
     private ImageView overlayIcon(int iconRes, String desc, View.OnClickListener click) {
@@ -683,7 +683,7 @@ public class MediaActivity extends BaseActivity {
             headers.put(ArkClient.TOKEN_HEADER, session.token);
             headers.put(ArkClient.DEVICE_HEADER, ArkClient.deviceId());
             if (mediaProjectId != null && !mediaProjectId.isEmpty()) {
-                headers.put("X-ARK-Expected-Project", mediaProjectId);
+                headers.put("X-ARK-Project", mediaProjectId);
             }
             headers.put("android-allow-cross-domain-redirect", "0");
         }

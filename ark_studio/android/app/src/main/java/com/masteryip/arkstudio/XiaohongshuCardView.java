@@ -100,6 +100,7 @@ final class XiaohongshuCardView {
         Ui.clickable(authorTap, v -> SimpleFeedPage.openAuthorDialog(a, item));
         footer.addView(authorTap, Ui.lp(0, Ui.WRAP, 1));
 
+        String ago = Fmt.ago(a, item.updatedAt);
         if (item.commentCount > 0) {
             LinearLayout commentMeta = Ui.row(a);
             commentMeta.setGravity(Gravity.CENTER_VERTICAL);
@@ -110,12 +111,10 @@ final class XiaohongshuCardView {
             commentMeta.addView(Ui.oneLine(Ui.label(a, String.valueOf(item.commentCount), 10.5f, xhsMeta(a), false)),
                     Ui.lp(Ui.WRAP, Ui.WRAP));
             footer.addView(commentMeta, Ui.margins(a, Ui.WRAP, Ui.WRAP, 4, 0, 0, 0));
-        } else {
-            String ago = Fmt.ago(a, item.updatedAt);
-            if (!ago.isEmpty()) {
-                TextView metaView = Ui.oneLine(Ui.label(a, ago, 10.5f, xhsMeta(a), false));
-                footer.addView(metaView, Ui.margins(a, Ui.WRAP, Ui.WRAP, 4, 0, 0, 0));
-            }
+        }
+        if (!ago.isEmpty()) {
+            TextView metaView = Ui.oneLine(Ui.label(a, ago, 10.5f, xhsMeta(a), false));
+            footer.addView(metaView, Ui.margins(a, Ui.WRAP, Ui.WRAP, item.commentCount > 0 ? 5 : 4, 0, 0, 0));
         }
         body.addView(footer, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 7, 0, 0));
 

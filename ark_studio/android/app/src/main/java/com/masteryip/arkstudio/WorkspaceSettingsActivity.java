@@ -1146,13 +1146,18 @@ public final class WorkspaceSettingsActivity extends BaseActivity {
                         Ui.text(this),
                         true));
         box.addView(Ui.small(this, getString(R.string.web_settings_notify_lead)));
-        final String[] keys = {"done", "error", "waiting"};
+        final String[] keys = {"done_unread", "show_done_unread", "done", "error", "waiting"};
+        final boolean[] defaults = {false, false, true, true, true};
         final int[] labels = {
+            R.string.web_settings_notify_done_unread,
+            R.string.web_settings_notify_show_done_unread,
             R.string.web_settings_notify_done,
             R.string.web_settings_notify_error,
             R.string.web_settings_notify_waiting
         };
         final int[] hints = {
+            R.string.web_settings_notify_done_unread_hint,
+            R.string.web_settings_notify_show_done_unread_hint,
             R.string.web_settings_notify_done_hint,
             R.string.web_settings_notify_error_hint,
             R.string.web_settings_notify_waiting_hint
@@ -1163,20 +1168,44 @@ public final class WorkspaceSettingsActivity extends BaseActivity {
                 data -> {
                     if (current != generation) return;
                     JSONObject prefs = data.optJSONObject("prefs");
+                    final android.widget.CheckBox[] boxes = new android.widget.CheckBox[keys.length];
                     for (int i = 0; i < keys.length; i++) {
-                        String key = keys[i];
-                        notificationToggle(
+                        final int idx = i;
+                        final String key = keys[i];
+                        boolean checked = prefs == null ? defaults[i] : prefs.optBoolean(key, defaults[i]);
+                        boxes[i] = notificationToggle(
                                 box,
                                 labels[i],
                                 hints[i],
-                                prefs == null || prefs.optBoolean(key, true),
-                                value ->
-                                        api.post(
-                                                "/api/agent-sessions/notices",
-                                                new JSONObject()
-                                                        .put(
-                                                                "prefs",
-                                                                new JSONObject().put(key, value))));
+                                checked,
+                                value -> {
+                                    JSONObject patch = new JSONObject().put(key, value);
+                                    if ("done_unread".equals(key) && !value) {
+                                        patch.put("show_done_unread", false);
+                                    } else if ("show_done_unread".equals(key) && value) {
+                                        patch.put("done_unread", true);
+                                    }
+                                    JSONObject resp = api.post(
+                                            "/api/agent-sessions/notices",
+                                            new JSONObject().put("prefs", patch));
+                                    BadgeStore.get().invalidate();
+                                    SimpleFeedCache.invalidate();
+                                    return resp;
+                                },
+                                ok -> {
+                                    JSONObject updated = ok == null ? null : ok.optJSONObject("prefs");
+                                    if (updated != null) {
+                                        for (int k = 0; k < keys.length; k++) {
+                                            if (boxes[k] != null && updated.has(keys[k])) {
+                                                boxes[k].setChecked(updated.optBoolean(keys[k], defaults[k]));
+                                            }
+                                        }
+                                    } else if (idx == 0 && !boxes[0].isChecked() && boxes[1] != null) {
+                                        boxes[1].setChecked(false);
+                                    } else if (idx == 1 && boxes[1].isChecked() && boxes[0] != null) {
+                                        boxes[0].setChecked(true);
+                                    }
+                                });
                     }
                 },
                 err -> {
@@ -1231,8 +1260,18 @@ public final class WorkspaceSettingsActivity extends BaseActivity {
         JSONObject save(boolean enabled) throws Exception;
     }
 
-    private void notificationToggle(
+    private android.widget.CheckBox notificationToggle(
             LinearLayout group, int label, int hint, boolean enabled, SaveFlag save) {
+        return notificationToggle(group, label, hint, enabled, save, null);
+    }
+
+    private android.widget.CheckBox notificationToggle(
+            LinearLayout group,
+            int label,
+            int hint,
+            boolean enabled,
+            SaveFlag save,
+            java.util.function.Consumer<JSONObject> onSaved) {
         android.widget.CheckBox item = new android.widget.CheckBox(this);
         item.setText(label);
         item.setTextColor(Ui.text(this));
@@ -1249,13 +1288,17 @@ public final class WorkspaceSettingsActivity extends BaseActivity {
                     Async.run(
                             this,
                             () -> save.save(next),
-                            ok -> item.setEnabled(true),
+                            ok -> {
+                                item.setEnabled(true);
+                                if (onSaved != null) onSaved.accept(ok);
+                            },
                             err -> {
                                 item.setChecked(!next);
                                 item.setEnabled(true);
                                 toastError(err);
                             });
                 });
+        return item;
     }
 
     private void project(JSONObject result) {

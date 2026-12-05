@@ -169,6 +169,14 @@ public final class MediaDownload {
         }
     }
 
+    /** Resolves the target project ID for {@code X-ARK-Project} media requests (explicit scope first, then session project). */
+    static String resolveProjectHeader(String sessionProjectId, String explicitProjectId) {
+        if (explicitProjectId != null && !explicitProjectId.trim().isEmpty()) {
+            return explicitProjectId.trim();
+        }
+        return sessionProjectId == null ? "" : sessionProjectId.trim();
+    }
+
     private static HttpURLConnection openAuthenticated(BaseActivity a, String targetUrl, String projectId)
             throws IOException, ApiException {
         String current = targetUrl;
@@ -181,11 +189,11 @@ public final class MediaDownload {
             if (a.session != null && PairingLink.sameOrigin(a.session.serverUrl, current)) {
                 conn.setRequestProperty(ArkClient.TOKEN_HEADER, a.session.token);
                 conn.setRequestProperty(ArkClient.DEVICE_HEADER, ArkClient.deviceId());
-                String expectedProject = (projectId != null && !projectId.trim().isEmpty())
-                        ? projectId.trim()
-                        : a.session.projectId;
-                if (expectedProject != null && !expectedProject.isEmpty()) {
-                    conn.setRequestProperty("X-ARK-Expected-Project", expectedProject);
+                // Use X-ARK-Project (matching ArkClient.forProject) so cross-project Review Group /
+                // feed attachment downloads never collide with the active working project (HTTP 409).
+                String targetProject = resolveProjectHeader(a.session.projectId, projectId);
+                if (!targetProject.isEmpty()) {
+                    conn.setRequestProperty("X-ARK-Project", targetProject);
                 }
             }
             int code = conn.getResponseCode();

@@ -2185,6 +2185,8 @@ public class NodeActivity extends BaseActivity {
             String rawUrl = item.optString("url", "");
             String displayTitle = !caption.isEmpty() ? caption : mediaFileName(rawUrl, kind, a);
             String displaySub = rawUrl.isEmpty() ? Labels.of(a, kind.isEmpty() ? "file" : kind) : rawUrl;
+            String mediaAgo = Fmt.updatedAgo(a, item);
+            if (!mediaAgo.isEmpty()) displaySub = displaySub + " · " + mediaAgo;
 
             LinearLayout row = Ui.row(a);
             row.setGravity(Gravity.CENTER_VERTICAL);
@@ -2321,6 +2323,12 @@ public class NodeActivity extends BaseActivity {
             TextView titleView = Ui.oneLine(Ui.label(a, targetTitle, 13, Ui.text(a), false));
             titleView.setEllipsize(TextUtils.TruncateAt.END);
             row.addView(titleView, Ui.lp(0, Ui.WRAP, 1));
+
+            String otherAgo = Fmt.updatedAgo(a, other);
+            if (!otherAgo.isEmpty()) {
+                row.addView(Ui.oneLine(Ui.label(a, otherAgo, 10.5f, Ui.faint(a), false)),
+                        Ui.margins(a, Ui.WRAP, Ui.WRAP, 6, 0, 2, 0));
+            }
 
             Ui.clickable(row, v -> a.startActivity("task".equals(targetType)
                     ? TaskActivity.intent(a, targetUid) : NodeActivity.intent(a, targetUid)));

@@ -157,8 +157,110 @@
           if (o.note !== undefined) params.note = str(o.note);
           return call("review:decide", params);
         }
+      },
+      // P1 extension SDK (T-0289 / D-0121): commands, statusBar, config, split UI, views
+      commands: {
+        register: function (id, title, handler, options) {
+          var o = options || {};
+          if (typeof title === "function") { handler = title; title = id; }
+          if (typeof handler === "function") commandHandlers[str(id)] = handler;
+          var params = { id: str(id), title: str(title || id) };
+          if (o.icon) params.icon = str(o.icon);
+          if (o.category) params.category = str(o.category);
+          if (o.when) params.when = str(o.when);
+          return call("commands.register", params);
+        },
+        execute: function (id) {
+          var args = Array.prototype.slice.call(arguments, 1);
+          return call("commands.execute", args.length ? { id: str(id), args: args } : { id: str(id) });
+        }
+      },
+      statusBar: {
+        set: function (id, spec) {
+          if (spec === null || spec === false) return call("statusbar.set", { id: str(id), remove: true });
+          var o = typeof spec === "string" ? { text: spec } : (spec || {});
+          var params = { id: str(id), text: str(o.text || "") };
+          if (o.tooltip) params.tooltip = str(o.tooltip);
+          if (o.command) params.command = str(o.command);
+          if (o.alignment) params.alignment = str(o.alignment);
+          if (o.priority !== undefined) params.priority = Number(o.priority);
+          if (o.when) params.when = str(o.when);
+          return call("statusbar.set", params);
+        }
+      },
+      config: {
+        get: function (key) { return call("config.get", key ? { key: str(key) } : {}); },
+        set: function (key, value) { return call("config.set", { key: str(key), value: value }); }
+      },
+      ui: {
+        openSplitWorkspace: function (spec) {
+          return call("ui.split.open", spec || {});
+        },
+        createSplitLayout: function (container, spec) {
+          var root = container || document.getElementById("app") || document.body;
+          function renderNode(node) {
+            if (!node) return document.createElement("div");
+            if (node.type === "split") {
+              var horiz = node.direction !== "vertical";
+              var ratio = Math.max(0.15, Math.min(0.85, Number(node.ratio) || 0.5));
+              var wrap = document.createElement("div");
+              wrap.style.cssText = "display:flex;width:100%;height:100%;min-width:0;min-height:0;flex-direction:" + (horiz ? "row" : "column");
+              var a = document.createElement("div");
+              var b = document.createElement("div");
+              a.style.cssText = "min-width:0;min-height:0;overflow:auto;flex:" + ratio + " 1 0%";
+              b.style.cssText = "min-width:0;min-height:0;overflow:auto;flex:" + (1 - ratio) + " 1 0%";
+              a.appendChild(renderNode(node.first));
+              b.appendChild(renderNode(node.second));
+              var sash = document.createElement("div");
+              sash.style.cssText = "flex:0 0 5px;background:var(--ark-line);cursor:" + (horiz ? "col-resize" : "row-resize");
+              sash.addEventListener("pointerdown", function (ev) {
+                ev.preventDefault();
+                var rect = wrap.getBoundingClientRect();
+                var size = horiz ? rect.width : rect.height;
+                if (size <= 0) return;
+                function move(m) {
+                  var r = Math.max(0.15, Math.min(0.85, (horiz ? m.clientX - rect.left : m.clientY - rect.top) / size));
+                  a.style.flex = r + " 1 0%";
+                  b.style.flex = (1 - r) + " 1 0%";
+                }
+                function up() { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); }
+                window.addEventListener("pointermove", move);
+                window.addEventListener("pointerup", up);
+              });
+              wrap.append(a, sash, b);
+              return wrap;
+            }
+            var pane = document.createElement("div");
+            pane.style.cssText = "display:flex;flex-direction:column;width:100%;height:100%;min-width:0;min-height:0";
+            if (node.title) {
+              var hd = document.createElement("div");
+              hd.textContent = String(node.title);
+              hd.style.cssText = "padding:4px 8px;font-weight:600;background:var(--ark-bg2);border-bottom:1px solid var(--ark-line)";
+              pane.appendChild(hd);
+            }
+            var body = document.createElement("div");
+            body.style.cssText = "flex:1;min-height:0;overflow:auto;padding:8px";
+            if (typeof node.render === "function") node.render(body);
+            else if (node.text) body.textContent = String(node.text);
+            pane.appendChild(body);
+            return pane;
+          }
+          root.textContent = "";
+          root.appendChild(renderNode(spec));
+          return { el: root, destroy: function () { root.textContent = ""; } };
+        }
+      },
+      views: {
+        openInSplit: function (viewId, options) {
+          var o = options || {};
+          var params = { direction: str(o.direction || "right") };
+          if (viewId) params.viewId = str(viewId);
+          if (o.ratio !== undefined) params.ratio = Number(o.ratio);
+          return call("views.split", params);
+        }
       }
     };
+    var commandHandlers = {};
     Object.defineProperty(api, "state", { get: function () { return state; } });
     window.addEventListener("message", function (event) {
       if (event.source !== window.parent) return;
@@ -173,6 +275,9 @@
           error.code = data.error;
           waiting.reject(error);
         }
+      } else if (data.type === "ark-plugin-command") {
+        var fn = commandHandlers[data.id];
+        if (typeof fn === "function") { try { fn.apply(null, data.args || []); } catch (e) { console.error(e); } }
       } else if (data.type === "ark-plugin-event" && listeners[data.event]) {
         listeners[data.event].slice().forEach(function (fn) { try { fn(data.data || {}); } catch (e) { console.error(e); } });
       } else if (data.type === "ark-plugin-update") {
@@ -187,6 +292,11 @@
     window.ark = {
       apiVersion: 1,
       api: api,
+      commands: api.commands,
+      statusBar: api.statusBar,
+      config: api.config,
+      ui: api.ui,
+      views: api.views,
       // ark.view({ mount(container, api), update(state), unmount() })
       view: function (definition) {
         impl = definition || {};

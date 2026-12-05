@@ -871,6 +871,7 @@ final class SimpleMessagesPage extends ShellActivity.Page {
                             title,
                             sub,
                             ZhihuReviewCardView.zhihuMuted(a),
+                            Fmt.ago(a, item.updatedAt),
                             a.getString(R.string.simple_msg_badge_waiting),
                             pillFg,
                             pillBg,
@@ -885,6 +886,7 @@ final class SimpleMessagesPage extends ShellActivity.Page {
                         a.getString(R.string.simple_msg_waiting),
                         sub,
                         ZhihuReviewCardView.zhihuMuted(a),
+                        Fmt.ago(a, waiting.get(0).updatedAt),
                         UnreadBadges.cap(waiting.size()),
                         Ui.semOnUnread(a),
                         Ui.semUnreadSolid(a),
@@ -909,6 +911,7 @@ final class SimpleMessagesPage extends ShellActivity.Page {
                             title,
                             sub,
                             Ui.semError(a),
+                            Fmt.ago(a, item.updatedAt),
                             a.getString(R.string.simple_msg_badge_error),
                             redFg,
                             redBg,
@@ -923,6 +926,7 @@ final class SimpleMessagesPage extends ShellActivity.Page {
                         a.getString(R.string.simple_msg_errors),
                         sub,
                         Ui.semError(a),
+                        Fmt.ago(a, errors.get(0).updatedAt),
                         UnreadBadges.cap(errors.size()),
                         Ui.semOnError(a),
                         Ui.semErrorSolid(a),
@@ -946,6 +950,7 @@ final class SimpleMessagesPage extends ShellActivity.Page {
             String titleText,
             CharSequence subText,
             int subColor,
+            String agoText,
             String pillText,
             int pillFg,
             int pillBg,
@@ -958,8 +963,15 @@ final class SimpleMessagesPage extends ShellActivity.Page {
         row.addView(leadingCircle, Ui.margins(a, Ui.dp(a, 40), Ui.dp(a, 40), 0, 0, 12, 0));
 
         LinearLayout center = Ui.column(a);
+        LinearLayout titleLine = Ui.row(a);
+        titleLine.setGravity(Gravity.CENTER_VERTICAL);
         TextView title = Ui.oneLine(Ui.label(a, titleText, 15f, ZhihuReviewCardView.zhihuTitle(a), true));
-        center.addView(title, Ui.lp(Ui.MATCH, Ui.WRAP));
+        titleLine.addView(title, Ui.lp(0, Ui.WRAP, 1f));
+        if (agoText != null && !agoText.isEmpty()) {
+            titleLine.addView(Ui.oneLine(Ui.label(a, agoText, 11f, ZhihuReviewCardView.zhihuMuted(a), false)),
+                    Ui.margins(a, Ui.WRAP, Ui.WRAP, 6, 0, 0, 0));
+        }
+        center.addView(titleLine, Ui.lp(Ui.MATCH, Ui.WRAP));
         if (subText != null && subText.length() > 0) {
             TextView sub = Ui.oneLine(Ui.label(a, subText, 13f, subColor, false));
             center.addView(sub, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 3, 0, 0));
@@ -1106,7 +1118,7 @@ final class SimpleMessagesPage extends ShellActivity.Page {
         TextView titleView = Ui.oneLine(Ui.label(a, title, 15.5f, ZhihuReviewCardView.zhihuTitle(a), true));
         line1.addView(titleView, Ui.lp(0, Ui.WRAP, 1f));
 
-        String ago = Fmt.ago(a, s.optString("last_activity_at", s.optString("started_at", "")));
+        String ago = Fmt.updatedAgo(a, s);
         if (!ago.isEmpty()) {
             TextView timeView = Ui.oneLine(Ui.label(a, ago, 11.5f, ZhihuReviewCardView.zhihuMuted(a), false));
             line1.addView(timeView, Ui.margins(a, Ui.WRAP, Ui.WRAP, 10, 0, 0, 0));

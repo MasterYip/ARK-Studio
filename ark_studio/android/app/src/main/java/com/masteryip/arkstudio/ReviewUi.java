@@ -403,6 +403,12 @@ final class ReviewUi {
                 num.setPadding(Ui.dp(a, 8), Ui.dp(a, 2), 0, 0);
                 top.addView(num);
             }
+            String memberAgo = Fmt.updatedAgo(a, m);
+            if (!memberAgo.isEmpty()) {
+                TextView agoView = Ui.oneLine(Ui.label(a, memberAgo, 11f, Ui.faint(a), false));
+                agoView.setPadding(Ui.dp(a, 8), Ui.dp(a, 2), 0, 0);
+                top.addView(agoView);
+            }
             row.addView(top);
             String verdict = str(m, "verdict");
             JSONObject changes = m.optJSONObject("review_changes");

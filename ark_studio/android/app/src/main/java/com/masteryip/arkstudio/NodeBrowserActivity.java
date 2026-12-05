@@ -284,7 +284,9 @@ public final class NodeBrowserActivity extends BaseActivity {
         if (!relation.isEmpty()) row.addView(Ui.small(this, relation));
         row.addView(Ui.label(this, name, 16, Ui.text(this), true));
         String type = u.optString("type", openTopic ? "topic" : "");
-        TextView meta = Ui.small(this, uid + " · " + Labels.of(this, type));
+        String ago = com.masteryip.arkstudio.ui.Fmt.updatedAgo(this, u);
+        String metaText = uid + " · " + Labels.of(this, type) + (ago.isEmpty() ? "" : (" · " + ago));
+        TextView meta = Ui.small(this, metaText);
         row.addView(meta);
         if (!u.isNull("status")) {
             row.addView(Ui.chip(this, TasksPage.statusLabel(this, u.optString("status")),

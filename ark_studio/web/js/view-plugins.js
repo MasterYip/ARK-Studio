@@ -18,6 +18,8 @@ import {
   isUid, nodeRefParams, searchParams, openParams, clipboardParams, linkParams, chatParams, mediaParams,
   eventsParams, storageKeyParams, storageSetParams, validateWriteOps,
   commentAddParams, commentResolveParams, reviewDecideParams,
+  commandRegisterParams, commandExecuteParams, statusBarSetParams,
+  configGetParams, configSetParams, splitOpenParams, viewsSplitParams,
 } from "./plugin-api.js";
 
 export { isUid };
@@ -32,6 +34,7 @@ export const PLUGIN_PERMISSIONS = [
   "selection:read", "graph:read", "events", "project:read", "storage", "node:open", "notify",
   "clipboard:write", "comment:write", "node:write", "link:open", "ai:chat",
   "comments:read", "comments:write", "comments:resolve", "review:read", "review:decide",
+  "commands:register", "ui:split", "ui:statusbar", "config:write",
 ];
 
 // Native inspector sections an enabled plugin may ask to hide via manifest
@@ -39,6 +42,16 @@ export const PLUGIN_PERMISSIONS = [
 export const INSPECTOR_HIDE_SECTIONS = [
   "body", "comments", "review", "metadata", "media", "links", "activity",
 ];
+
+// Manifest v2 extension point allow-lists (mirrors server/internal/plugins/manifest.go).
+export const PLUGIN_MENU_LOCATIONS = ["node/context", "inspector/title", "editor/title", "statusBar/menu"];
+export const PLUGIN_SLOT_TARGETS = [
+  "inspector.header", "inspector.body", "inspector.comments", "inspector.media",
+  "inspector.footer", "workbench.status", "workbench.panel",
+];
+export const PLUGIN_SLOT_MODES = ["before", "after", "replace"];
+export const PLUGIN_CONFIG_TYPES = ["string", "boolean", "number", "enum"];
+export const PLUGIN_STATUSBAR_ALIGNMENTS = ["left", "right"];
 
 // Permissions that still ask the user after install: "each" every call,
 // "session" before the first write (allow once, or for this session).
@@ -49,7 +62,7 @@ export const confirmMode = (permission) => PERMISSION_CONFIRM[permission] || "no
 // the plugin icon.
 export const PLUGIN_ICONS = [
   "puzzle", "file", "folder", "search", "graph", "info", "list", "layers", "sparkles", "terminal",
-  "message", "check", "clock", "link", "pen", "filter", "eye",
+  "message", "check", "clock", "link", "pen", "filter", "eye", "columns",
 ];
 export const DEFAULT_PLUGIN_ICON = "puzzle";
 
@@ -79,6 +92,263 @@ export const BUILTIN_MANIFESTS = VIEW_DEFAULTS.map((view) => Object.freeze({
 
 const str = (value) => (typeof value === "string" ? value.trim() : "");
 
+const CONTRIB_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,80}$/;
+const CONFIG_KEY_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$/;
+const ACTIVATION_EVENT_RE = /^(?:\*|onStartupFinished|onCommand:[A-Za-z0-9._:/-]{1,80}|onView:[A-Za-z0-9._-]{1,80}|onUnitType:[a-z][a-z0-9_]{0,31})$/;
+const ENTRY_PATH_RE = /^[A-Za-z0-9._/-]{1,120}$/;
+const ENTRY_EXT_RE = /\.(html?|js)$/i;
+const MAX_CONTRIB_ITEMS = 100;
+const MAX_WHEN_LEN = 200;
+
+function validEntryPath(entry) {
+  return ENTRY_PATH_RE.test(entry) && !entry.includes("..") && !entry.startsWith("/") && ENTRY_EXT_RE.test(entry);
+}
+
+function optionalIcon(raw) {
+  const s = str(raw);
+  if (!s) return "";
+  return PLUGIN_ICONS.includes(s) ? s : DEFAULT_PLUGIN_ICON;
+}
+
+function validConfigDefault(type, val, enumVals) {
+  if (type === "string") return typeof val === "string";
+  if (type === "boolean") return typeof val === "boolean";
+  if (type === "number") return typeof val === "number" && Number.isFinite(val);
+  if (type === "enum") return typeof val === "string" && Array.isArray(enumVals) && enumVals.includes(val);
+  return false;
+}
+
+function parseContributes(raw, fail) {
+  const out = {};
+  if (raw.commands !== undefined) {
+    if (!Array.isArray(raw.commands) || raw.commands.length > MAX_CONTRIB_ITEMS) {
+      fail("plugins.err.contributes", "contributes.commands");
+    } else {
+      const cmds = [];
+      const seen = new Set();
+      for (const item of raw.commands) {
+        if (!item || typeof item !== "object" || Array.isArray(item)) {
+          fail("plugins.err.contributes", "contributes.commands"); continue;
+        }
+        const id = str(item.id);
+        const title = str(item.title);
+        if (!CONTRIB_ID_RE.test(id) || seen.has(id)) { fail("plugins.err.contributes", "contributes.commands.id"); continue; }
+        if (!title || title.length > 80) { fail("plugins.err.contributes", "contributes.commands.title"); continue; }
+        seen.add(id);
+        const entry = { id, title };
+        const ic = optionalIcon(item.icon);
+        if (ic) entry.icon = ic;
+        const cat = str(item.category).slice(0, MAX_TITLE);
+        if (cat) entry.category = cat;
+        cmds.push(entry);
+      }
+      if (cmds.length) out.commands = cmds;
+    }
+  }
+  if (raw.menus !== undefined) {
+    if (!raw.menus || typeof raw.menus !== "object" || Array.isArray(raw.menus)) {
+      fail("plugins.err.contributes", "contributes.menus");
+    } else {
+      const menus = {};
+      for (const [loc, list] of Object.entries(raw.menus)) {
+        if (!PLUGIN_MENU_LOCATIONS.includes(loc)) { fail("plugins.err.contributes", `contributes.menus.${loc}`); continue; }
+        if (!Array.isArray(list) || list.length > MAX_CONTRIB_ITEMS) { fail("plugins.err.contributes", `contributes.menus.${loc}`); continue; }
+        const items = [];
+        for (const item of list) {
+          if (!item || typeof item !== "object" || Array.isArray(item)) { fail("plugins.err.contributes", `contributes.menus.${loc}`); continue; }
+          const command = str(item.command);
+          const when = str(item.when);
+          if (!CONTRIB_ID_RE.test(command)) { fail("plugins.err.contributes", "contributes.menus.command"); continue; }
+          if (when.length > MAX_WHEN_LEN) { fail("plugins.err.contributes", "contributes.menus.when"); continue; }
+          const entry = { command };
+          if (when) entry.when = when;
+          const group = str(item.group).slice(0, 40);
+          if (group) entry.group = group;
+          const title = str(item.title).slice(0, 80);
+          if (title) entry.title = title;
+          const ic = optionalIcon(item.icon);
+          if (ic) entry.icon = ic;
+          items.push(entry);
+        }
+        if (items.length) menus[loc] = items;
+      }
+      if (Object.keys(menus).length) out.menus = menus;
+    }
+  }
+  if (raw.keybindings !== undefined) {
+    if (!Array.isArray(raw.keybindings) || raw.keybindings.length > MAX_CONTRIB_ITEMS) {
+      fail("plugins.err.contributes", "contributes.keybindings");
+    } else {
+      const kbs = [];
+      for (const item of raw.keybindings) {
+        if (!item || typeof item !== "object" || Array.isArray(item)) { fail("plugins.err.contributes", "contributes.keybindings"); continue; }
+        const command = str(item.command);
+        const key = str(item.key);
+        const mac = str(item.mac);
+        const when = str(item.when);
+        if (!CONTRIB_ID_RE.test(command) || !key || key.length > 60 || mac.length > 60 || when.length > MAX_WHEN_LEN) {
+          fail("plugins.err.contributes", "contributes.keybindings"); continue;
+        }
+        const entry = { command, key };
+        if (mac) entry.mac = mac;
+        if (when) entry.when = when;
+        kbs.push(entry);
+      }
+      if (kbs.length) out.keybindings = kbs;
+    }
+  }
+  if (raw.viewsContainers !== undefined) {
+    if (!Array.isArray(raw.viewsContainers) || raw.viewsContainers.length > MAX_CONTRIB_ITEMS) {
+      fail("plugins.err.contributes", "contributes.viewsContainers");
+    } else {
+      const vcs = [];
+      const seen = new Set();
+      for (const item of raw.viewsContainers) {
+        if (!item || typeof item !== "object" || Array.isArray(item)) { fail("plugins.err.contributes", "contributes.viewsContainers"); continue; }
+        const id = str(item.id);
+        const title = str(item.title);
+        const location = str(item.location || "right");
+        if (!CONTRIB_ID_RE.test(id) || seen.has(id) || !title || title.length > 60 || !PLUGIN_LOCATIONS.includes(location)) {
+          fail("plugins.err.contributes", "contributes.viewsContainers"); continue;
+        }
+        seen.add(id);
+        const entry = { id, title, location };
+        const ic = optionalIcon(item.icon);
+        if (ic) entry.icon = ic;
+        vcs.push(entry);
+      }
+      if (vcs.length) out.viewsContainers = vcs;
+    }
+  }
+  if (raw.views !== undefined) {
+    if (!Array.isArray(raw.views) || raw.views.length > MAX_CONTRIB_ITEMS) {
+      fail("plugins.err.contributes", "contributes.views");
+    } else {
+      const views = [];
+      const seen = new Set();
+      for (const item of raw.views) {
+        if (!item || typeof item !== "object" || Array.isArray(item)) { fail("plugins.err.contributes", "contributes.views"); continue; }
+        const id = str(item.id);
+        const name = str(item.name);
+        const entry = str(item.entry);
+        const slot = str(item.slot);
+        const when = str(item.when);
+        if (!CONTRIB_ID_RE.test(id) || seen.has(id) || !name || name.length > 60 || when.length > MAX_WHEN_LEN) {
+          fail("plugins.err.contributes", "contributes.views"); continue;
+        }
+        if (entry && !validEntryPath(entry)) { fail("plugins.err.contributes", "contributes.views.entry"); continue; }
+        if (slot && !PLUGIN_SLOT_TARGETS.includes(slot)) { fail("plugins.err.contributes", "contributes.views.slot"); continue; }
+        seen.add(id);
+        const v = { id, name };
+        const container = str(item.container).slice(0, 60);
+        if (container) v.container = container;
+        if (slot) v.slot = slot;
+        if (entry) v.entry = entry;
+        if (when) v.when = when;
+        views.push(v);
+      }
+      if (views.length) out.views = views;
+    }
+  }
+  if (raw.statusBar !== undefined) {
+    if (!Array.isArray(raw.statusBar) || raw.statusBar.length > MAX_CONTRIB_ITEMS) {
+      fail("plugins.err.contributes", "contributes.statusBar");
+    } else {
+      const items = [];
+      const seen = new Set();
+      for (const item of raw.statusBar) {
+        if (!item || typeof item !== "object" || Array.isArray(item)) { fail("plugins.err.contributes", "contributes.statusBar"); continue; }
+        const id = str(item.id);
+        const label = str(item.text);
+        const alignment = str(item.alignment || "right");
+        const command = str(item.command);
+        const when = str(item.when);
+        const priority = item.priority === undefined ? 0 : Number(item.priority);
+        if (!CONTRIB_ID_RE.test(id) || seen.has(id) || !label || label.length > 60
+          || !PLUGIN_STATUSBAR_ALIGNMENTS.includes(alignment) || !Number.isInteger(priority)
+          || when.length > MAX_WHEN_LEN || (command && !CONTRIB_ID_RE.test(command))) {
+          fail("plugins.err.contributes", "contributes.statusBar"); continue;
+        }
+        seen.add(id);
+        const sb = { id, text: label, alignment, priority };
+        const tooltip = str(item.tooltip).slice(0, 160);
+        if (tooltip) sb.tooltip = tooltip;
+        if (command) sb.command = command;
+        if (when) sb.when = when;
+        items.push(sb);
+      }
+      if (items.length) out.statusBar = items;
+    }
+  }
+  if (raw.configuration !== undefined) {
+    const cfg = raw.configuration;
+    if (!cfg || typeof cfg !== "object" || Array.isArray(cfg)
+      || !cfg.properties || typeof cfg.properties !== "object" || Array.isArray(cfg.properties)
+      || !Object.keys(cfg.properties).length || Object.keys(cfg.properties).length > MAX_CONTRIB_ITEMS) {
+      fail("plugins.err.contributes", "contributes.configuration");
+    } else {
+      const properties = {};
+      for (const [key, prop] of Object.entries(cfg.properties)) {
+        if (!CONFIG_KEY_RE.test(key) || !prop || typeof prop !== "object" || Array.isArray(prop)) {
+          fail("plugins.err.contributes", `contributes.configuration.${key}`); continue;
+        }
+        const type = str(prop.type);
+        if (!PLUGIN_CONFIG_TYPES.includes(type)) { fail("plugins.err.contributes", `contributes.configuration.${key}`); continue; }
+        const clean = { type };
+        const label = str(prop.label).slice(0, 80);
+        if (label) clean.label = label;
+        const desc = str(prop.description).slice(0, 240);
+        if (desc) clean.description = desc;
+        if (type === "enum") {
+          if (!Array.isArray(prop.enum) || !prop.enum.length || prop.enum.length > 50 || prop.enum.some((e) => !str(e))) {
+            fail("plugins.err.contributes", `contributes.configuration.${key}.enum`); continue;
+          }
+          clean.enum = prop.enum.map((e) => str(e));
+        }
+        if (prop.default !== undefined && prop.default !== null) {
+          if (!validConfigDefault(type, prop.default, clean.enum)) {
+            fail("plugins.err.contributes", `contributes.configuration.${key}.default`); continue;
+          }
+          clean.default = prop.default;
+        }
+        properties[key] = clean;
+      }
+      if (Object.keys(properties).length) {
+        out.configuration = {
+          ...(str(cfg.title) ? { title: str(cfg.title).slice(0, 80) } : {}),
+          properties,
+        };
+      }
+    }
+  }
+  if (raw.slots !== undefined) {
+    if (!Array.isArray(raw.slots) || raw.slots.length > MAX_CONTRIB_ITEMS) {
+      fail("plugins.err.contributes", "contributes.slots");
+    } else {
+      const slots = [];
+      for (const item of raw.slots) {
+        if (!item || typeof item !== "object" || Array.isArray(item)) { fail("plugins.err.contributes", "contributes.slots"); continue; }
+        const target = str(item.target);
+        const mode = str(item.mode);
+        const entry = str(item.entry);
+        const component = str(item.component).slice(0, 80);
+        const when = str(item.when);
+        if (!PLUGIN_SLOT_TARGETS.includes(target) || !PLUGIN_SLOT_MODES.includes(mode) || when.length > MAX_WHEN_LEN) {
+          fail("plugins.err.contributes", "contributes.slots"); continue;
+        }
+        if (entry && !validEntryPath(entry)) { fail("plugins.err.contributes", "contributes.slots.entry"); continue; }
+        const sl = { target, mode };
+        if (entry) sl.entry = entry;
+        if (component) sl.component = component;
+        if (when) sl.when = when;
+        slots.push(sl);
+      }
+      if (slots.length) out.slots = slots;
+    }
+  }
+  return Object.keys(out).length ? out : null;
+}
+
 // Validate a user plugin manifest.  Returns { ok, manifest, errors } where
 // `manifest` is a clean copy (only known fields) and `errors` lists message
 // keys with their parameters ({ key, field }).  `reserved`: plugin ids that
@@ -88,6 +358,11 @@ export function validateManifest(raw, { reserved = [] } = {}) {
   const fail = (key, field) => errors.push({ key, field });
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     return { ok: false, manifest: null, errors: [{ key: "plugins.err.manifest", field: "" }] };
+  }
+  const hasMV = raw.manifest_version !== undefined && raw.manifest_version !== null;
+  const manifestVersion = hasMV ? Number(raw.manifest_version) : 1;
+  if (!Number.isInteger(manifestVersion) || (manifestVersion !== 1 && manifestVersion !== 2)) {
+    fail("plugins.err.manifest_version", "manifest_version");
   }
   const id = str(raw.id);
   if (!PLUGIN_ID_RE.test(id)) fail("plugins.err.id", "id");
@@ -112,7 +387,7 @@ export function validateManifest(raw, { reserved = [] } = {}) {
   }
   if (!Object.keys(titles).length) fail("plugins.err.titles", "titles");
   const entry = str(raw.entry || "index.html");
-  if (!/^[A-Za-z0-9._/-]{1,120}$/.test(entry) || entry.includes("..") || entry.startsWith("/") || !/\.(html?|js)$/i.test(entry)) {
+  if (!validEntryPath(entry)) {
     fail("plugins.err.entry", "entry");
   }
   const permissions = [];
@@ -141,9 +416,35 @@ export function validateManifest(raw, { reserved = [] } = {}) {
       }
     }
   }
+  // Optional Manifest v2 activationEvents.
+  const activationEvents = [];
+  if (raw.activationEvents !== undefined && raw.activationEvents !== null) {
+    if (!Array.isArray(raw.activationEvents) || raw.activationEvents.length > MAX_CONTRIB_ITEMS) {
+      fail("plugins.err.activation_events", "activationEvents");
+    } else {
+      for (const item of raw.activationEvents) {
+        const ev = str(item);
+        if (!ACTIVATION_EVENT_RE.test(ev)) { fail("plugins.err.activation_events", ev); continue; }
+        if (!activationEvents.includes(ev)) activationEvents.push(ev);
+      }
+    }
+  }
+  // Optional Manifest v2 contributes.
+  let contributes = null;
+  if (raw.contributes !== undefined && raw.contributes !== null) {
+    if (typeof raw.contributes !== "object" || Array.isArray(raw.contributes)) {
+      fail("plugins.err.contributes", "contributes");
+    } else {
+      contributes = parseContributes(raw.contributes, fail);
+    }
+  }
+  const effectiveMV = hasMV ? manifestVersion : ((activationEvents.length || contributes) ? 2 : 0);
   const manifest = {
+    ...(effectiveMV ? { manifest_version: effectiveMV } : {}),
     id, name, version, icon, location, titles, entry, permissions, description, apiVersion: PLUGIN_API_VERSION,
     ...(hideSections.length ? { hide_sections: hideSections } : {}),
+    ...(activationEvents.length ? { activationEvents } : {}),
+    ...(contributes ? { contributes } : {}),
   };
   return { ok: errors.length === 0, manifest: errors.length ? null : manifest, errors };
 }
@@ -269,6 +570,14 @@ export const BRIDGE_METHODS = {
   "comments:resolve": { permission: "comments:resolve", bucket: "comments", params: commentResolveParams },
   "review:get": { permission: "review:read", params: nodeRefParams },
   "review:decide": { permission: "review:decide", bucket: "write", params: reviewDecideParams },
+  // Plugin Platform v2 (P1 / T-0289, D-0121): commands, statusBar, config, split workspace.
+  "commands.register": { permission: "commands:register", params: commandRegisterParams },
+  "commands.execute": { permission: "commands:register", params: commandExecuteParams },
+  "statusbar.set": { permission: "ui:statusbar", params: statusBarSetParams },
+  "config.get": { permission: "config:write", params: configGetParams },
+  "config.set": { permission: "config:write", params: configSetParams },
+  "ui.split.open": { permission: "ui:split", params: splitOpenParams },
+  "views.split": { permission: "ui:split", params: viewsSplitParams },
 };
 
 export const MAX_MESSAGE_BYTES = 64 * 1024;

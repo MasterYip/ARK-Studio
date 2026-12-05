@@ -1,0 +1,99 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>VS Code Multi-Pane Review Studio</title>
+<script type="application/ark-plugin+json">
+{
+  "manifest_version": 2,
+  "id": "multi-pane-review",
+  "name": "VS Code Multi-Pane Review Studio",
+  "version": "1.0.0",
+  "icon": "columns",
+  "location": "right",
+  "titles": { "en": "Multi-Pane Review Studio", "zh": "多栏审阅台" },
+  "description": "VS Code-style arbitrary multi-pane review workspace with draggable split sashes and native ARK Body, Comments, Media, and Outline widgets.",
+  "entry": "index.html",
+  "permissions": [
+    "selection:read", "comments:read", "comments:write", "comments:resolve",
+    "review:read", "review:decide", "commands:register", "ui:split", "ui:statusbar", "config:write"
+  ],
+  "activationEvents": ["onStartupFinished", "onCommand:multi-pane-review.open"],
+  "contributes": {
+    "commands": [{ "id": "multi-pane-review.open", "title": "Open Multi-Pane Review Studio", "icon": "columns", "category": "Review" }],
+    "menus": {
+      "inspector/title": [{ "command": "multi-pane-review.open", "icon": "columns", "title": "Multi-Pane Review" }],
+      "node/context": [{ "command": "multi-pane-review.open", "icon": "columns", "title": "Open in Multi-Pane Review Studio" }]
+    },
+    "keybindings": [{ "command": "multi-pane-review.open", "key": "Ctrl+Shift+M", "mac": "Cmd+Shift+M", "when": "inspectorOpen" }],
+    "statusBar": [{ "id": "multi-pane-review.status", "text": "Review Studio", "tooltip": "Open VS Code Multi-Pane Review Studio", "command": "multi-pane-review.open", "alignment": "right", "priority": 50 }],
+    "configuration": {
+      "title": "Multi-Pane Review Studio",
+      "properties": {
+        "defaultSplitRatio": { "type": "number", "default": 0.55, "label": "Main Split Ratio (0.2-0.8)", "description": "Default horizontal split ratio between Body and Comments." },
+        "showMediaPane": { "type": "boolean", "default": true, "label": "Show bottom Media strip pane", "description": "Include the native Media strip pane at the bottom." },
+        "showOutlinePane": { "type": "boolean", "default": true, "label": "Show left Outline & Metadata pane", "description": "Include the Outline & Metadata pane on the left." }
+      }
+    }
+  }
+}
+</script>
+<style>
+  body { padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+  h1 { margin: 0; font-size: 14px; font-weight: 600; }
+  p { margin: 0; color: var(--ark-sub); font-size: 12px; }
+  button { padding: 7px 12px; border: 1px solid var(--ark-line); border-radius: 6px; background: var(--ark-accent); color: #fff; font: inherit; cursor: pointer; align-self: flex-start; }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script>
+(function () {
+  function openStudio(api, unitUid) {
+    return api.config.get().then(function (cfg) {
+      var ratio = Math.max(0.2, Math.min(0.8, Number(cfg && cfg.defaultSplitRatio) || 0.55));
+      var showMedia = cfg ? cfg.showMediaPane !== false : true;
+      var showOutline = cfg ? cfg.showOutlinePane !== false : true;
+      var mainSplit = {
+        type: "split", id: "mpr-main", direction: "horizontal", ratio: ratio,
+        first: { type: "pane", id: "mpr-body", widget: { kind: "body" } },
+        second: { type: "pane", id: "mpr-comments", widget: { kind: "comments" } }
+      };
+      var topRow = showOutline ? {
+        type: "split", id: "mpr-top", direction: "horizontal", ratio: 0.24,
+        first: { type: "pane", id: "mpr-outline", widget: { kind: "outline" } },
+        second: mainSplit
+      } : mainSplit;
+      var tree = showMedia ? {
+        type: "split", id: "mpr-root", direction: "vertical", ratio: 0.74,
+        first: topRow,
+        second: { type: "pane", id: "mpr-media", widget: { kind: "media" } }
+      } : topRow;
+      return api.ui.openSplitWorkspace({
+        id: "multi-pane-review-studio",
+        title: "Multi-Pane Review Studio",
+        tree: tree,
+        unit: unitUid || undefined
+      });
+    });
+  }
+  window.ark.view({
+    mount: function (container, api) {
+      api.commands.register("multi-pane-review.open", "Open Multi-Pane Review Studio", function (unitUid) {
+        openStudio(api, typeof unitUid === "string" ? unitUid : "");
+      });
+      var h1 = document.createElement("h1");
+      h1.textContent = "VS Code Multi-Pane Review Studio";
+      var p = document.createElement("p");
+      p.textContent = "Launch the multi-pane review workspace with native ARK Body, Comments, Media, and Outline panes.";
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.textContent = "Open Multi-Pane Review Studio";
+      btn.addEventListener("click", function () { openStudio(api, ""); });
+      container.append(h1, p, btn);
+    }
+  });
+})();
+</script>
+</body>
+</html>

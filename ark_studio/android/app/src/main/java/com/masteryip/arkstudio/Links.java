@@ -72,6 +72,13 @@ final class Links {
             return;
         }
         String scheme = LinkPolicy.scheme(value);
+        if (scheme.isEmpty() && !value.startsWith("/") && !value.startsWith("#") && !value.startsWith("?")) {
+            String bareWeb = com.masteryip.arkstudio.model.Markdown.standaloneWebUrl(value);
+            if (!bareWeb.isEmpty()) {
+                value = bareWeb;
+                scheme = LinkPolicy.scheme(value);
+            }
+        }
         if (!scheme.isEmpty() && !"http".equals(scheme) && !"https".equals(scheme)) {
             // mailto: to a mail app, file: shows the path, other schemes are dropped.
             ExternalLinks.handle(a, value, LinkPolicy.decide(value, true, a.session.serverUrl));

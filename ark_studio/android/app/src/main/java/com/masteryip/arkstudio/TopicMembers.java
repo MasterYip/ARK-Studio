@@ -151,7 +151,9 @@ final class TopicMembers {
                         row.addView(box);
                         row.addView(
                                 Ui.label(a, title, 14, Ui.text(a), false), Ui.lp(0, Ui.WRAP, 1));
-                        row.addView(Ui.small(a, uid + " · " + Labels.of(a, text(item, "type"))));
+                        String mAgo = com.masteryip.arkstudio.ui.Fmt.updatedAgo(a, item);
+                        row.addView(Ui.small(a, uid + " · " + Labels.of(a, text(item, "type"))
+                                + (mAgo.isEmpty() ? "" : (" · " + mAgo))));
                         Ui.clickable(row, v -> box.toggle());
                         results.addView(row);
                         results.addView(Ui.divider(a));

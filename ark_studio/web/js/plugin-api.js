@@ -340,8 +340,110 @@ export function reviewDecideParams(p) {
   return out;
 }
 
+// -------------------------------------------------- P1 extension parameters
+const CONTRIB_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,80}$/;
+const CONFIG_KEY_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$/;
+
+export function commandRegisterParams(p) {
+  const id = text(p?.id);
+  const title = text(p?.title);
+  if (!CONTRIB_ID_RE.test(id) || !title || title.length > 80 || CONTROL_RE.test(title)) return null;
+  const out = { id, title };
+  if (p?.icon !== undefined) out.icon = text(p.icon).slice(0, 40);
+  if (p?.category !== undefined) out.category = text(p.category).slice(0, 40);
+  if (p?.when !== undefined) {
+    const when = text(p.when);
+    if (when.length > 200) return null;
+    if (when) out.when = when;
+  }
+  return out;
+}
+
+export function commandExecuteParams(p) {
+  const id = text(p?.id);
+  if (!CONTRIB_ID_RE.test(id)) return null;
+  const out = { id };
+  if (p?.args !== undefined) {
+    if (!Array.isArray(p.args) || p.args.length > 10) return null;
+    out.args = p.args;
+  }
+  return out;
+}
+
+export function statusBarSetParams(p) {
+  const id = text(p?.id);
+  if (!CONTRIB_ID_RE.test(id)) return null;
+  if (p?.remove === true) return { id, remove: true };
+  const label = text(p?.text);
+  if (!label || label.length > 60 || CONTROL_RE.test(label)) return null;
+  const alignment = p?.alignment === "left" ? "left" : "right";
+  const priority = p?.priority === undefined ? 0 : Number(p.priority);
+  if (!Number.isFinite(priority)) return null;
+  const out = { id, text: label, alignment, priority: Math.round(priority) };
+  if (p?.tooltip !== undefined) out.tooltip = text(p.tooltip).slice(0, 160);
+  if (p?.command !== undefined) {
+    const cmd = text(p.command);
+    if (cmd && !CONTRIB_ID_RE.test(cmd)) return null;
+    if (cmd) out.command = cmd;
+  }
+  if (p?.when !== undefined) {
+    const when = text(p.when);
+    if (when.length > 200) return null;
+    if (when) out.when = when;
+  }
+  return out;
+}
+
+export function configGetParams(p) {
+  if (p?.key === undefined || p?.key === null || p?.key === "") return {};
+  const key = text(p.key);
+  if (!CONFIG_KEY_RE.test(key)) return null;
+  return { key };
+}
+
+export function configSetParams(p) {
+  const key = text(p?.key);
+  if (!CONFIG_KEY_RE.test(key) || p?.value === undefined) return null;
+  const t = typeof p.value;
+  if (t !== "string" && t !== "boolean" && t !== "number") return null;
+  if (t === "number" && !Number.isFinite(p.value)) return null;
+  if (t === "string" && (p.value.length > 1000 || CONTROL_RE.test(p.value))) return null;
+  return { key, value: p.value };
+}
+
+export function splitOpenParams(p) {
+  if (!p || typeof p !== "object" || Array.isArray(p)) return null;
+  const id = text(p.id || "workspace");
+  if (!CONTRIB_ID_RE.test(id)) return null;
+  const title = text(p.title || "").slice(0, 80);
+  if (!p.tree || typeof p.tree !== "object" || Array.isArray(p.tree)) return null;
+  const out = { id, title, tree: p.tree };
+  if (p.unit !== undefined && p.unit !== null && p.unit !== "") {
+    if (!isUid(p.unit)) return null;
+    out.unit = p.unit;
+  }
+  return out;
+}
+
+export function viewsSplitParams(p) {
+  const direction = text(p?.direction || "right");
+  if (!["right", "down", "tab"].includes(direction)) return null;
+  const out = { direction };
+  if (p?.viewId !== undefined && p?.viewId !== "") {
+    const vid = text(p.viewId);
+    if (!CONTRIB_ID_RE.test(vid)) return null;
+    out.viewId = vid;
+  }
+  if (p?.ratio !== undefined) {
+    const ratio = Number(p.ratio);
+    if (!Number.isFinite(ratio) || ratio <= 0.05 || ratio >= 0.95) return null;
+    out.ratio = ratio;
+  }
+  return out;
+}
+
 // ------------------------------------------------------------------ events
-export const PLUGIN_EVENTS = ["selection", "graph", "project", "comments:changed", "review:changed"];
+export const PLUGIN_EVENTS = ["selection", "graph", "project", "comments:changed", "review:changed", "command"];
 
 export function eventsParams(p, { optional = false } = {}) {
   if (p?.events === undefined && optional) return { events: [...PLUGIN_EVENTS] };

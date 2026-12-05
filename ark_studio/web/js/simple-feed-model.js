@@ -247,31 +247,130 @@ function scopeProjectApiUrl(href, projectId, currentProjectId) {
   return raw;
 }
 
+const FILE_EXT_MIME_MAP = {
+  "application/vnd.android.package-archive": "APK",
+  "application/pdf": "PDF",
+  "application/json": "JSON",
+  "application/zip": "ZIP",
+  "application/x-zip-compressed": "ZIP",
+  "application/gzip": "GZ",
+  "application/x-gzip": "GZ",
+  "application/x-tar": "TAR",
+  "text/plain": "TXT",
+  "text/markdown": "MD",
+  "text/csv": "CSV",
+  "text/html": "HTML",
+  "text/css": "CSS",
+  "text/javascript": "JS",
+  "application/javascript": "JS",
+  "text/x-python": "PY",
+  "application/xml": "XML",
+  "text/xml": "XML",
+};
+
+const FILE_EXT_KIND_MAP = {
+  APK: "apk", IPA: "apk", AAB: "apk", DMG: "apk", DEB: "apk", RPM: "apk", EXE: "apk", MSI: "apk",
+  PY: "code", JS: "code", MJS: "code", CJS: "code", TS: "code", TSX: "code", JSX: "code",
+  GO: "code", RS: "code", JAVA: "code", KT: "code", KTS: "code", C: "code", H: "code",
+  CC: "code", CPP: "code", HPP: "code", CS: "code", RB: "code", PHP: "code", SWIFT: "code",
+  SH: "code", BASH: "code", ZSH: "code", SQL: "code", HTML: "code", CSS: "code", SCSS: "code",
+  VUE: "code", SVELTE: "code", DART: "code", LUA: "code", R: "code", M: "code", GRADLE: "code",
+  LOG: "log", OUT: "log", ERR: "log", TRACE: "log", DIFF: "log", PATCH: "log",
+  JSON: "data", JSONL: "data", YAML: "data", YML: "data", TOML: "data", INI: "data",
+  XML: "data", CSV: "data", TSV: "data", PARQUET: "data", DB: "data", SQLITE: "data",
+  MD: "doc", TXT: "doc", PDF: "doc", DOC: "doc", DOCX: "doc", XLS: "doc", XLSX: "doc", PPT: "doc", PPTX: "doc",
+  ZIP: "archive", TAR: "archive", GZ: "archive", TGZ: "archive", BZ2: "archive", XZ: "archive", "7Z": "archive", RAR: "archive", WHL: "archive",
+  MP3: "audio", WAV: "audio", OGG: "audio", OGA: "audio", M4A: "audio", AAC: "audio", FLAC: "audio", OPUS: "audio",
+};
+
+/**
+ * Extracts a clean uppercase file extension badge (e.g. ".APK", ".PY", ".LOG")
+ * and semantic category ("apk" | "code" | "log" | "data" | "doc" | "archive" |
+ * "audio" | "file") for non-media attachments so UI cards never show a broken "?".
+ */
+export function fileExtensionInfo(media = {}) {
+  const pathCandidates = [media?.sourceUrl, media?.source_url, media?.filename, media?.url, media?.raw_url];
+  let ext = "";
+  for (const raw of pathCandidates) {
+    const clean = String(raw || "").split(/[?#]/)[0].trim();
+    if (!clean || /\/api\/media\/\d+\/(raw|thumb|poster)$/i.test(clean)) continue;
+    const base = clean.split("/").pop() || "";
+    const match = /\.([a-z][a-z0-9]{0,7}|7z)$/i.exec(base);
+    if (match) {
+      ext = match[1].toUpperCase();
+      break;
+    }
+  }
+  if (!ext && media?.caption) {
+    const cap = String(media.caption);
+    const match = /(?:^|[\s([{"'`/])[^\s/()[\]{}"'`]+\.([a-z][a-z0-9]{0,7}|7z)(?=$|[\s)\]}"'`,;:])/i.exec(cap);
+    if (match) ext = match[1].toUpperCase();
+  }
+  if (!ext && media?.mime) {
+    const mime = String(media.mime).split(";")[0].trim().toLowerCase();
+    ext = FILE_EXT_MIME_MAP[mime] || "";
+  }
+  if (!ext && media?.caption) {
+    const cap = String(media.caption);
+    if (/\bapk\b/i.test(cap)) ext = "APK";
+    else if (/\bpdf\b/i.test(cap)) ext = "PDF";
+    else if (/\blog\b/i.test(cap)) ext = "LOG";
+  }
+  if (!ext) {
+    const kind = String(media?.mediaKind || media?.kind || "").toLowerCase();
+    if (kind === "audio") return { ext: "AUDIO", label: "AUDIO", kind: "audio" };
+    if (kind === "pdf") return { ext: "PDF", label: "PDF", kind: "doc" };
+    return { ext: "", label: "FILE", kind: "file" };
+  }
+  return {
+    ext,
+    label: ext,
+    kind: FILE_EXT_KIND_MAP[ext] || "file",
+  };
+}
+
 export function extractMediaRefs(item, bodyText = "", reviewNote = "", { projectId = "", currentProjectId = "" } = {}) {
   const seen = new Set();
+  const seenIds = new Set();
   const out = [];
   const push = (url, meta = {}) => {
     const resolved = scopeProjectApiUrl(url, projectId, currentProjectId);
+    const numId = Number(meta.id);
     if (!resolved || seen.has(resolved)) return;
+    if (meta.inferred && Number.isFinite(numId) && numId > 0 && seenIds.has(numId)) return;
     seen.add(resolved);
-    const isVideo = Boolean(meta.isVideo || VIDEO_EXT_RE.test(resolved));
-    const isAudio = !isVideo && Boolean(meta.isAudio || AUDIO_EXT_RE.test(resolved));
-    const isImage = !isVideo && !isAudio && Boolean(meta.isImage || IMAGE_EXT_RE.test(resolved));
+    if (Number.isFinite(numId) && numId > 0) seenIds.add(numId);
+    const sourceUrl = String(meta.sourceUrl || "");
+    const hint = sourceUrl || resolved;
+    const isVideo = Boolean(meta.isVideo || VIDEO_EXT_RE.test(hint));
+    const isAudio = !isVideo && Boolean(meta.isAudio || AUDIO_EXT_RE.test(hint));
+    const isImage = !isVideo && !isAudio && Boolean(meta.isImage || IMAGE_EXT_RE.test(hint));
     const mediaKind = isVideo ? "video" : isImage ? "image" : isAudio ? "audio" : "file";
     const thumb = meta.thumb_url ? scopeProjectApiUrl(meta.thumb_url, projectId, currentProjectId) : "";
     const poster = meta.poster_url ? scopeProjectApiUrl(meta.poster_url, projectId, currentProjectId) : "";
+    const extInfo = fileExtensionInfo({
+      sourceUrl,
+      url: resolved,
+      caption: meta.caption,
+      mime: meta.mime,
+      mediaKind,
+    });
     out.push({
       id: meta.id ?? null,
       url: resolved,
       raw_url: resolved,
+      sourceUrl,
       thumb_url: thumb,
       poster_url: poster,
       caption: String(meta.caption || "").trim(),
       isVideo,
       isImage,
       isAudio,
+      inferred: Boolean(meta.inferred),
       mediaKind,
       kind: mediaKind,
+      ext: extInfo.label,
+      extKind: extInfo.kind,
       mime: String(meta.mime || ""),
       from: meta.from || null,
       isNew: Boolean(meta.new),
@@ -279,59 +378,134 @@ export function extractMediaRefs(item, bodyText = "", reviewNote = "", { project
     });
   };
 
+  const pushStructured = (entry) => {
+    if (!entry) return;
+    if (typeof entry === "string") {
+      push(entry, { sourceUrl: entry });
+      return;
+    }
+    const pkind = String(entry.preview_kind || "").toLowerCase();
+    const kind = String(entry.kind || entry.type || "").toLowerCase();
+    const mime = String(entry.mime || entry.content_type || "").toLowerCase();
+    const sourceUrl = String(entry.sourceUrl || entry.url || entry.filename || "");
+    const urlHint = `${sourceUrl} ${String(entry.raw_url || "")}`;
+    const isVideo = pkind === "video" || kind === "video" || mime.startsWith("video/") || VIDEO_EXT_RE.test(urlHint);
+    const isAudio = !isVideo && (kind === "audio" || mime.startsWith("audio/") || AUDIO_EXT_RE.test(urlHint));
+    const isImage = !isVideo && !isAudio && (
+      pkind === "image" || kind === "image" || Boolean(entry.is_image) || Boolean(entry.thumb_url)
+      || mime.startsWith("image/") || IMAGE_EXT_RE.test(urlHint)
+    );
+    const u = entry.raw_url
+      || (entry.id != null ? mediaRawUrl(entry.id, projectId, currentProjectId) : "")
+      || entry.url || "";
+    if (!u) return;
+    const fallbackName = String(entry.url || entry.filename || "").split("/").pop() || "";
+    push(u, {
+      id: entry.id ?? null,
+      sourceUrl,
+      thumb_url: entry.thumb_url || "",
+      poster_url: entry.poster_url || "",
+      caption: entry.caption || entry.filename || entry.from?.title || fallbackName,
+      isVideo,
+      isImage,
+      isAudio,
+      mime,
+      from: entry.from || null,
+      new: Boolean(entry.new),
+      created_at: entry.created_at || entry.updated_at || entry.at || "",
+    });
+  };
+
   for (const key of ["media", "attachments", "images", "preview_media", "previews", "files"]) {
     const arr = item?.[key];
     if (!Array.isArray(arr)) continue;
-    for (const entry of arr) {
-      if (!entry) continue;
-      if (typeof entry === "string") {
-        push(entry);
-        continue;
-      }
-      const pkind = String(entry.preview_kind || "").toLowerCase();
-      const kind = String(entry.kind || entry.type || "").toLowerCase();
-      const mime = String(entry.mime || entry.content_type || "").toLowerCase();
-      const urlHint = String(entry.url || entry.filename || entry.raw_url || "");
-      const isVideo = pkind === "video" || kind === "video" || mime.startsWith("video/") || VIDEO_EXT_RE.test(urlHint);
-      const isAudio = !isVideo && (kind === "audio" || mime.startsWith("audio/") || AUDIO_EXT_RE.test(urlHint));
-      const isImage = !isVideo && !isAudio && (
-        pkind === "image" || kind === "image" || Boolean(entry.is_image) || Boolean(entry.thumb_url)
-        || mime.startsWith("image/") || IMAGE_EXT_RE.test(urlHint)
-      );
-      const u = entry.raw_url
-        || (entry.id != null ? mediaRawUrl(entry.id, projectId, currentProjectId) : "")
-        || entry.url || "";
-      if (!u) continue;
-      const fallbackName = String(entry.url || entry.filename || "").split("/").pop() || "";
-      push(u, {
-        id: entry.id ?? null,
-        thumb_url: entry.thumb_url || "",
-        poster_url: entry.poster_url || "",
-        caption: entry.caption || entry.filename || entry.from?.title || fallbackName,
-        isVideo,
-        isImage,
-        isAudio,
-        mime,
-        from: entry.from || null,
-        new: Boolean(entry.new),
-        created_at: entry.created_at || entry.updated_at || entry.at || "",
-      });
+    for (const entry of arr) pushStructured(entry);
+  }
+  // Structured media anchors (from review_anchors[].media_item) carry authoritative
+  // url/kind/is_image/caption even for non-visual attachments such as .apk/.log/.py.
+  if (Array.isArray(item?.review_anchors)) {
+    for (const anchor of item.review_anchors) {
+      if (anchor?.media_item) pushStructured(anchor.media_item);
     }
   }
 
   const combined = `${reviewNote || ""}\n${bodyText || ""}`;
   for (const m of combined.matchAll(MD_IMAGE_RE)) {
-    push(m[2], { caption: m[1], isVideo: VIDEO_EXT_RE.test(m[2]), isImage: !VIDEO_EXT_RE.test(m[2]) });
+    push(m[2], { sourceUrl: m[2], caption: m[1], isVideo: VIDEO_EXT_RE.test(m[2]), isImage: !VIDEO_EXT_RE.test(m[2]) });
   }
   for (const m of combined.matchAll(STANDALONE_MEDIA_RE)) {
     if (out.length < 8) {
-      push(mediaRawUrl(m[1], projectId, currentProjectId), { isImage: true });
+      push(mediaRawUrl(m[1], projectId, currentProjectId), { id: Number(m[1]), isImage: true, inferred: true });
     }
   }
   for (const m of combined.matchAll(RAW_MEDIA_URL_RE)) {
-    push(mediaRawUrl(m[1], projectId, currentProjectId), { isImage: true });
+    push(mediaRawUrl(m[1], projectId, currentProjectId), { id: Number(m[1]), isImage: true, inferred: true });
   }
   return out;
+}
+
+/**
+ * Enriches bare `media:N` text references (e.g. from another card's review_note)
+ * with rich metadata (`isVideo`, `isImage`, `sourceUrl`, `ext`, `poster_url`,
+ * `thumb_url`, `caption`, `isNew`) known from any item in the same feed/project
+ * so sibling acceptance cards render identical video/image/file previews.
+ */
+export function enrichFeedMediaFromCatalog(items = []) {
+  const catalog = new Map();
+  const idOf = (m) => {
+    const n = Number(m?.id);
+    if (Number.isFinite(n) && n > 0) return n;
+    const match = /\/api\/media\/(\d+)\/raw\b/.exec(String(m?.raw_url || m?.url || ""));
+    return match ? Number(match[1]) : 0;
+  };
+  const richness = (m) => (!m?.inferred ? 10 : 0) + (m?.isVideo ? 4 : 0) + (m?.sourceUrl ? 3 : 0) + (m?.poster_url ? 2 : 0) + (m?.thumb_url ? 1 : 0) + (m?.caption ? 2 : 0) + (m?.isNew ? 1 : 0);
+  for (const item of items) {
+    const pid = String(item?.projectId || "");
+    for (const m of item?.media || []) {
+      const id = idOf(m);
+      if (!id) continue;
+      const key = `${pid}\n${id}`;
+      const prev = catalog.get(key);
+      if (!prev || richness(m) > richness(prev)) catalog.set(key, m);
+    }
+  }
+  if (!catalog.size) return items;
+  for (const item of items) {
+    if (!Array.isArray(item?.media) || !item.media.length) continue;
+    const pid = String(item.projectId || "");
+    item.media = item.media.map((m) => {
+      const id = idOf(m);
+      if (!id) return m;
+      const ref = catalog.get(`${pid}\n${id}`);
+      if (!ref || ref === m) return m;
+      const authoritativeRef = Boolean(m.inferred && !ref.inferred);
+      const isVideo = authoritativeRef ? Boolean(ref.isVideo) : Boolean(m.isVideo || ref.isVideo);
+      const isAudio = !isVideo && (authoritativeRef ? Boolean(ref.isAudio) : Boolean(m.isAudio || ref.isAudio));
+      const isImage = !isVideo && !isAudio && (authoritativeRef ? Boolean(ref.isImage) : Boolean(m.isImage || ref.isImage));
+      const mediaKind = isVideo ? "video" : isImage ? "image" : isAudio ? "audio" : (ref.mediaKind || m.mediaKind || "file");
+      const sourceUrl = m.sourceUrl || ref.sourceUrl || "";
+      const caption = m.caption || ref.caption || "";
+      const extInfo = fileExtensionInfo({ sourceUrl, url: m.url, caption, mime: m.mime || ref.mime, mediaKind });
+      return {
+        ...m,
+        id,
+        inferred: Boolean(m.inferred && ref.inferred),
+        sourceUrl,
+        isVideo,
+        isAudio,
+        isImage,
+        mediaKind,
+        kind: mediaKind,
+        ext: extInfo.label,
+        extKind: extInfo.kind,
+        caption,
+        poster_url: m.poster_url || ref.poster_url || "",
+        thumb_url: m.thumb_url || ref.thumb_url || "",
+        isNew: Boolean(m.isNew || ref.isNew),
+      };
+    });
+  }
+  return items;
 }
 
 /**
@@ -606,7 +780,27 @@ export function fromBoardItem(rawProject, item, groupKey, { currentProjectId = "
   );
   const authorUser = extractAuthorUser(rawAuthor, authorLabel);
   const authorIsAgent = isAgentAuthor(item, rawAuthor, authorLabel);
-  const assignee = firstNonEmpty(str(item, "assignee_effective"), str(item, "assignee"));
+  const reviewGroupFallbackAssignee = (mList, byVal) => {
+    for (const m of mList || []) {
+      const a = String(m?.assignee_effective || m?.assignee || "").trim();
+      if (a) return a;
+    }
+    const rawBy = String(byVal || "").trim();
+    const low = rawBy.toLowerCase();
+    for (const prefix of ["agent:", "human:"]) {
+      if (low.startsWith(prefix)) {
+        const cand = rawBy.slice(prefix.length).trim();
+        const cl = cand.toLowerCase();
+        if (cand && cl !== "api" && cl !== "ui" && cl !== "system" && !cl.startsWith("plugin:")) return cand;
+        return "";
+      }
+    }
+    return "";
+  };
+  let assignee = firstNonEmpty(str(item, "assignee_effective"), str(item, "assignee"));
+  if (!assignee && looksLikeReviewGroup) {
+    assignee = reviewGroupFallbackAssignee(Array.isArray(item.members) ? item.members : [], firstNonEmpty(str(item, "by"), str(item, "created_by"), str(item, "author")));
+  }
   const assigneeFrom = item.assignee_from || null;
   const title = firstNonEmpty(
     str(item, "title"),
@@ -838,6 +1032,14 @@ export function parseBoardFeed(boardJson, { currentProjectId = "", unitLookup = 
               parsed.round = Number(needsRec.round || needsRec.review_round) || 0;
             }
             if (needsRec.review_kind) parsed.reviewKind = String(needsRec.review_kind).toLowerCase();
+            if (!parsed.assignee) {
+              const rgAssignee = firstNonEmpty(
+                str(needsRec, "assignee_effective"),
+                str(needsRec, "assignee"),
+                ...(members || []).map((m) => firstNonEmpty(str(m, "assignee_effective"), str(m, "assignee"))),
+              );
+              if (rgAssignee) parsed.assignee = rgAssignee;
+            }
             const gComments = Array.isArray(needsRec.comments) ? needsRec.comments : (parsed.groupComments || []);
             parsed.groupComments = gComments;
             parsed.commentCount = Math.max(
@@ -898,7 +1100,7 @@ export function parseBoardFeed(boardJson, { currentProjectId = "", unitLookup = 
       }
     }
   }
-  return [...dedup.values()];
+  return enrichFeedMediaFromCatalog([...dedup.values()]);
 }
 
 /** Fallback feed built directly from current project's `needsYou`, `needsReplies`, `needsAssigned`, `units`, and `sessions`. */
@@ -970,7 +1172,7 @@ export function parseProjectFallbackFeed({
     if (!s || !["running", "waiting", "waiting_user", "active"].includes(String(s.state || s.status || "").toLowerCase())) continue;
     upsert(fromBoardItem({ id: projectId, name: projectName }, s, "session", { currentProjectId: projectId }));
   }
-  return [...dedup.values()];
+  return enrichFeedMediaFromCatalog([...dedup.values()]);
 }
 
 export function extractProjectOptions(boardJson, items = []) {

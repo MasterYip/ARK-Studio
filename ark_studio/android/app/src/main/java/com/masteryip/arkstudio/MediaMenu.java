@@ -38,9 +38,15 @@ final class MediaMenu {
         final boolean offerOpen;
         final Runnable onOpen;
         final Runnable onRemove;
+        final String projectId;
 
         Item(String url, String caption, String kind, String mediaRef,
              boolean offerOpen, Runnable onOpen, Runnable onRemove) {
+            this(url, caption, kind, mediaRef, offerOpen, onOpen, onRemove, null);
+        }
+
+        Item(String url, String caption, String kind, String mediaRef,
+             boolean offerOpen, Runnable onOpen, Runnable onRemove, String projectId) {
             this.url = url == null ? "" : url;
             this.caption = caption == null ? "" : caption;
             this.kind = kind == null ? "" : kind;
@@ -48,21 +54,27 @@ final class MediaMenu {
             this.offerOpen = offerOpen;
             this.onOpen = onOpen;
             this.onRemove = onRemove;
+            this.projectId = projectId == null ? "" : projectId.trim();
         }
     }
 
     /** Attaches a long-press listener to any thumbnail, attachment row, or inline media figure. */
     static void attach(BaseActivity a, View view, String url, String caption, String kind) {
-        attach(a, view, url, caption, kind, "", true, null, null);
+        attach(a, view, url, caption, kind, "", true, null, null, null);
     }
 
     static void attach(BaseActivity a, View view, String url, String caption, String kind,
                        String mediaRef, boolean offerOpen, Runnable onOpen, Runnable onRemove) {
+        attach(a, view, url, caption, kind, mediaRef, offerOpen, onOpen, onRemove, null);
+    }
+
+    static void attach(BaseActivity a, View view, String url, String caption, String kind,
+                       String mediaRef, boolean offerOpen, Runnable onOpen, Runnable onRemove, String projectId) {
         if (view == null || url == null || url.trim().isEmpty()) return;
         view.setLongClickable(true);
         view.setOnLongClickListener(v -> {
             v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
-            show(a, new Item(url, caption, kind, mediaRef, offerOpen, onOpen, onRemove));
+            show(a, new Item(url, caption, kind, mediaRef, offerOpen, onOpen, onRemove, projectId));
             return true;
         });
     }
@@ -115,7 +127,11 @@ final class MediaMenu {
         thumb.setContentDescription(title);
         if (isImage && !ProjectMessageImages.vector(title)) {
             thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            Images.load(a, a.api, a.session, resolvedUrl, 240, thumb);
+            if (!item.projectId.isEmpty()) {
+                Images.loadForProject(a, a.api, a.session, item.projectId, resolvedUrl, 240, thumb);
+            } else {
+                Images.load(a, a.api, a.session, resolvedUrl, 240, thumb);
+            }
         } else {
             thumb.setScaleType(ImageView.ScaleType.CENTER);
             thumb.setImageResource(isVideo ? R.drawable.ic_web_play : R.drawable.ic_web_overview);
@@ -146,7 +162,8 @@ final class MediaMenu {
         if (item.offerOpen) {
             Runnable openAction = item.onOpen != null ? item.onOpen : () -> {
                 if (isImage || isVideo) {
-                    a.startActivity(MediaActivity.intent(a, resolvedUrl, item.caption, isImage ? "image" : "video"));
+                    a.startActivity(MediaActivity.intent(a, resolvedUrl, item.caption,
+                            isImage ? "image" : "video", item.projectId));
                 } else {
                     Links.open(a, resolvedUrl);
                 }
@@ -158,15 +175,15 @@ final class MediaMenu {
 
         addRow(a, list, sheet, R.drawable.ic_web_download,
                 a.getString(R.string.media_action_download), false,
-                () -> MediaDownload.download(a, resolvedUrl, item.caption, kindKey));
+                () -> MediaDownload.download(a, resolvedUrl, item.caption, kindKey, item.projectId));
 
         addRow(a, list, sheet, R.drawable.ic_web_send,
                 a.getString(R.string.media_action_share), false,
-                () -> MediaDownload.share(a, resolvedUrl, item.caption, kindKey));
+                () -> MediaDownload.share(a, resolvedUrl, item.caption, kindKey, item.projectId));
 
         addRow(a, list, sheet, R.drawable.ic_web_external,
                 a.getString(R.string.media_action_open_with), false,
-                () -> MediaDownload.openWith(a, resolvedUrl, item.caption, kindKey));
+                () -> MediaDownload.openWith(a, resolvedUrl, item.caption, kindKey, item.projectId));
 
         list.addView(Ui.divider(a), Ui.margins(a, Ui.MATCH, Ui.hairline(a), 4, 4, 4, 4));
 

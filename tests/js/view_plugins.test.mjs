@@ -274,15 +274,23 @@ const VALID_PARAMS = {
   "comments:resolve": { uid: "S-0001", commentId: 12, resolved: true },
   "review:get": { uid: "S-0001" },
   "review:decide": { uid: "S-0001", action: "accept", note: "Approved" },
+  "commands.register": { id: "demo.cmd", title: "Demo" },
+  "commands.execute": { id: "demo.cmd" },
+  "statusbar.set": { id: "demo.sb", text: "Ready" },
+  "config.get": { key: "ratio" },
+  "config.set": { key: "ratio", value: 0.5 },
+  "ui.split.open": { id: "ws", title: "Split", tree: { type: "pane", id: "p1", widget: { kind: "body" } } },
+  "views.split": { direction: "right" },
 };
 
 test("D-0003 permissions: manifest validation and confirmation modes", () => {
   assert.deepEqual(vp.PLUGIN_PERMISSIONS, ["selection:read", "graph:read", "events", "project:read", "storage", "node:open", "notify",
     "clipboard:write", "comment:write", "node:write", "link:open", "ai:chat",
-    "comments:read", "comments:write", "comments:resolve", "review:read", "review:decide"]);
+    "comments:read", "comments:write", "comments:resolve", "review:read", "review:decide",
+    "commands:register", "ui:split", "ui:statusbar", "config:write"]);
   const all = vp.validateManifest({ ...good(), permissions: [...vp.PLUGIN_PERMISSIONS].reverse() });
   assert.equal(all.ok, true);
-  assert.equal(all.manifest.permissions.length, 17);
+  assert.equal(all.manifest.permissions.length, 21);
   for (const bad of ["cookies:read", "node:delete", "project:write", "settings:write", "token:read", "ai", "Node:write"]) {
     assert.deepEqual(vp.validateManifest({ ...good(), permissions: ["notify", bad] }).errors.map((e) => [e.key, e.field]), [["plugins.err.permission", bad]]);
   }

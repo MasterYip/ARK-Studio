@@ -95,6 +95,7 @@ async function loadDom({ mermaid, failImport = false } = {}) {
     "./download-link.js": { saveDownload: () => {} },
     "./viz.js": { vizBlock: () => new FakeElement("div") },
     "./rich-html.js": { sanitizeRichHtml: () => null },
+    "./video-preview.js": { attachInlineVideoAutoplay: () => {}, attachVideoPreview: () => {}, tryAutoplayVideo: () => {} },
     "./markdown.js": { markdownTokens: () => [], markdownInlineTokens: () => [], unitLinkRef: () => "", bareUnitRefs: (s) => [s] },
     "./graph-core.js": { TYPE_COLORS: {}, typeColor: () => "#000" },
     "./dark-soft.js": { displayColor: (color) => color },

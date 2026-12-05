@@ -381,7 +381,7 @@ public final class UiModeStore {
         } else {
             ed.putString(key, sb.toString());
         }
-        ed.apply();
+        ed.commit();
     }
 
     /** Toggles a single project's visibility in the Simple Mode Feed. */

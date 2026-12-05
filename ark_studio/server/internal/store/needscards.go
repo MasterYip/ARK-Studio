@@ -63,6 +63,7 @@ type NeedsCard struct {
 // NeedsCards lists the Needs you cards of the database, groups first.
 func NeedsCards(ctx context.Context, q sqlitedb.Querier) ([]NeedsCard, error) {
 	var cards []NeedsCard
+	groupSummaries := map[string]string{}
 	if has, err := hasReviewTables(ctx, q); err != nil {
 		return nil, err
 	} else if has {
@@ -72,14 +73,25 @@ func NeedsCards(ctx context.Context, q sqlitedb.Querier) ([]NeedsCard, error) {
 		}
 		for _, g := range groups {
 			ref := groupRef(g.Int("id"))
+			sum := strings.TrimSpace(g.Str("summary"))
+			if sum == "" {
+				sum = strings.TrimSpace(g.Str("note"))
+			}
+			groupSummaries[ref] = sum
 			cards = append(cards, NeedsCard{Kind: "review_group", Ref: ref, ReviewKind: normalizeReviewKind(g.Str("kind")), Title: g.Str("title"),
 				Items: []NeedsMark{{Key: "rg:" + ref, Since: markTime(g.Get("opened_at")), By: g.Str("created_by")}}})
 		}
 	}
 	rows, err := sqlitedb.Query(ctx, q, "SELECT id, uid, type, status, title, body, assignee, created_at, updated_at FROM units WHERE "+
 		needsYouWhere+needsYouOrder)
-	if err != nil || len(rows) == 0 {
+	if err != nil {
 		return cards, err
+	}
+	if len(rows) == 0 {
+		if len(cards) == 0 {
+			return cards, nil
+		}
+		return withCardDetails(ctx, q, cards, rows, groupSummaries)
 	}
 	var reviewIDs []int64
 	for _, r := range rows {
@@ -151,17 +163,80 @@ func NeedsCards(ctx context.Context, q sqlitedb.Querier) ([]NeedsCard, error) {
 		cards = append(cards, NeedsCard{Kind: kind, Ref: rows[i].Str("uid"), RefType: rows[i].Str("type"), ReviewKind: kinds[i],
 			Title: rows[i].Str("title"), Items: []NeedsMark{marks[i]}})
 	}
-	return withCardDetails(ctx, q, cards, rows)
+	return withCardDetails(ctx, q, cards, rows, groupSummaries)
 }
 
-// withCardDetails fills Lines, Excerpt and Assignee of the unit cards from
-// rows (the Needs you units) and one query of their "branch:" tags.
-func withCardDetails(ctx context.Context, q sqlitedb.Querier, cards []NeedsCard, rows []sqlitedb.Row) ([]NeedsCard, error) {
+// reviewGroupAssignee infers a review group's assignee from its member units'
+// assignees (in member order), falling back to stripping "agent:" / "human:"
+// from createdBy when it names a real user (not "api", "ui", or "system").
+func reviewGroupAssignee(memberAssignees []string, createdBy string) string {
+	for _, a := range memberAssignees {
+		if a = strings.TrimSpace(a); a != "" {
+			return a
+		}
+	}
+	by := strings.TrimSpace(createdBy)
+	lower := strings.ToLower(by)
+	for _, prefix := range []string{"agent:", "human:"} {
+		if strings.HasPrefix(lower, prefix) {
+			cand := strings.TrimSpace(by[len(prefix):])
+			cl := strings.ToLower(cand)
+			if cand != "" && cl != "api" && cl != "ui" && cl != "system" && !strings.HasPrefix(cl, "plugin:") {
+				return cand
+			}
+			return ""
+		}
+	}
+	return ""
+}
+
+// withCardDetails fills Lines, Excerpt and Assignee of both unit cards and
+// review_group cards from rows, review_group_members and their "branch:" tags.
+func withCardDetails(ctx context.Context, q sqlitedb.Querier, cards []NeedsCard, rows []sqlitedb.Row, groupSummaries map[string]string) ([]NeedsCard, error) {
 	byUID := map[string]sqlitedb.Row{}
 	ids := make([]int64, 0, len(rows))
+	idSeen := map[int64]bool{}
 	for _, r := range rows {
 		byUID[r.Str("uid")] = r
-		ids = append(ids, r.Int("id"))
+		id := r.Int("id")
+		if !idSeen[id] {
+			idSeen[id] = true
+			ids = append(ids, id)
+		}
+	}
+	groupIDs := make([]int64, 0)
+	groupCardIdx := map[int64]int{}
+	for i := range cards {
+		if cards[i].Kind != "review_group" {
+			continue
+		}
+		if gid, err := parseGroupRef(cards[i].Ref); err == nil {
+			groupIDs = append(groupIDs, gid)
+			groupCardIdx[gid] = i
+		}
+	}
+	groupMemberAssignees := map[int64][]string{}
+	groupMemberUnitIDs := map[int64][]int64{}
+	if len(groupIDs) > 0 {
+		mrows, err := groupRows(ctx, q, `SELECT m.group_id, u.id AS unit_id, u.assignee
+			FROM review_group_members m JOIN units u ON u.id = m.unit_id
+			WHERE m.group_id IN ({marks}) AND u.archived = 0
+			ORDER BY m.position, m.unit_id`, sqlitedb.Args(groupIDs))
+		if err != nil {
+			return nil, err
+		}
+		for _, mr := range mrows {
+			gid := mr.Int("group_id")
+			uid := mr.Int("unit_id")
+			if a := strings.TrimSpace(mr.Str("assignee")); a != "" {
+				groupMemberAssignees[gid] = append(groupMemberAssignees[gid], a)
+			}
+			groupMemberUnitIDs[gid] = append(groupMemberUnitIDs[gid], uid)
+			if !idSeen[uid] {
+				idSeen[uid] = true
+				ids = append(ids, uid)
+			}
+		}
 	}
 	lines := map[int64][]string{}
 	if len(ids) > 0 {
@@ -172,6 +247,29 @@ func withCardDetails(ctx context.Context, q sqlitedb.Querier, cards []NeedsCard,
 		}
 		for _, t := range tags {
 			lines[t.Int("unit_id")] = append(lines[t.Int("unit_id")], strings.TrimPrefix(t.Str("tag"), "branch:"))
+		}
+	}
+	for gid, idx := range groupCardIdx {
+		createdBy := ""
+		if len(cards[idx].Items) > 0 {
+			createdBy = cards[idx].Items[0].By
+		}
+		assignee := reviewGroupAssignee(groupMemberAssignees[gid], createdBy)
+		cards[idx].Assignee = assignee
+		if len(cards[idx].Items) > 0 {
+			cards[idx].Items[0].Assignee = assignee
+		}
+		if sum := groupSummaries[cards[idx].Ref]; sum != "" {
+			cards[idx].Excerpt = pytext.Excerpt(pytext.NoteLineRe.ReplaceAllString(sum, ""), 600)
+		}
+		seenLine := map[string]bool{}
+		for _, uid := range groupMemberUnitIDs[gid] {
+			for _, ln := range lines[uid] {
+				if !seenLine[ln] {
+					seenLine[ln] = true
+					cards[idx].Lines = append(cards[idx].Lines, ln)
+				}
+			}
 		}
 	}
 	for i := range cards {

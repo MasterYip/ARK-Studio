@@ -13,6 +13,7 @@ import { t } from "./i18n.js";
 import { icon } from "./icons.js";
 import { openContextMenu } from "./context-menu.js";
 import { TELEMETRY_CHANGED, isTelemetryEnabled } from "./usage-telemetry.js";
+import { pluginRegistry } from "./plugin-core.js";
 import {
   listNotifications,
   unreadCount,
@@ -257,6 +258,20 @@ export function ensureViewContainerMinWidth(id, minWidth) {
   const current = Number(layout.containers[name]?.size) || 0;
   if (current >= minWidth) return false;
   commit(setContainerSize(layout, name, minWidth), { reason: `resize:${name}` });
+  return true;
+}
+
+/** Open or split a registered view in the workbench (P1 `ark.views.openInSplit`, opt-in). */
+export function splitViewInWorkbench(id, { direction = "right" } = {}) {
+  if (!layout || !views.has(id)) return false;
+  const target = direction === "down" ? "bottom" : (containerOf(layout, id) || "right");
+  if (direction === "tab") {
+    commit(activateView(layout, id), { reason: `view:${id}` });
+    return true;
+  }
+  const box = layout.containers[target];
+  if (!box) return false;
+  commit(splitView(layout, id, target, box.sections.length), { reason: `split:${id}` });
   return true;
 }
 
@@ -1280,11 +1295,63 @@ function ensureNotifUi() {
   return notifUi;
 }
 
+function pluginStatusContext() {
+  const S = appCtx?.S || {};
+  return {
+    inspectorOpen: Boolean(S.drawerOpen),
+    unitType: String(S.detail?.type || ""),
+    unitStatus: String(S.detail?.status || ""),
+    unitUid: String(S.detail?.uid || ""),
+    view: String(S.tab || ""),
+    tab: String(S.tab || ""),
+    layoutMode: shellActive() ? "workbench" : "classic",
+  };
+}
+
+function buildPluginStatusButton(item) {
+  const tag = item.command || item.onClick ? "button" : "span";
+  const props = {
+    class: `wb-status-item ark-plugin-status-item${tag === "button" ? " clickable" : ""}`,
+    title: item.tooltip || item.text,
+    dataset: { pluginId: item.pluginId, statusId: item.id },
+    ...(tag === "button" ? {
+      type: "button",
+      onclick: () => {
+        if (typeof item.onClick === "function") item.onClick();
+        else if (item.command) pluginRegistry.executeCommand(item.command);
+      },
+    } : {}),
+  };
+  return h(tag, props, icon("puzzle", "sm"), h("span", null, item.text));
+}
+
+function syncFallbackPluginStatusBar(items) {
+  const existing = document.querySelector(".ark-plugin-statusbar");
+  if (!items.length) {
+    existing?.remove();
+    return;
+  }
+  const strip = existing || h("div", { class: "ark-plugin-statusbar", role: "status" });
+  clear(strip);
+  const left = h("div", { class: "wb-status-left" });
+  const right = h("div", { class: "wb-status-right" });
+  for (const item of items) {
+    (item.alignment === "left" ? left : right).appendChild(buildPluginStatusButton(item));
+  }
+  strip.append(left, right);
+  if (!strip.isConnected) document.body.appendChild(strip);
+}
+
 function renderStatus() {
   if (!shell) return;
   const bar = shell.status;
   clear(bar);
-  if (!shellActive()) return;
+  const pluginItems = pluginRegistry.getStatusBarItems(pluginStatusContext());
+  if (!shellActive()) {
+    syncFallbackPluginStatusBar(pluginItems);
+    return;
+  }
+  syncFallbackPluginStatusBar([]);
   loadGitInfo();
   const S = appCtx?.S || {};
   const left = h("div", { class: "wb-status-left" });
@@ -1296,8 +1363,14 @@ function renderStatus() {
   if (git?.is_repo && git.branch) {
     left.appendChild(h("span", { class: "wb-status-item", title: git.root || "" }, icon("git", "sm"), git.branch));
   }
+  for (const item of pluginItems) {
+    if (item.alignment === "left") left.appendChild(buildPluginStatusButton(item));
+  }
   const right = h("div", { class: "wb-status-right" });
   if (statusSegment && S.tab === "editor") right.appendChild(statusSegment);
+  for (const item of pluginItems) {
+    if (item.alignment !== "left") right.appendChild(buildPluginStatusButton(item));
+  }
   for (const el of statusItems.values()) right.appendChild(el);
   if (isTelemetryEnabled()) {
     right.appendChild(h("button", {
@@ -1359,6 +1432,7 @@ export function initWorkbench(ctx, { onLayoutChange } = {}) {
     window.addEventListener(TELEMETRY_CHANGED, (event) => {
       if (event?.detail?.reason === "toggle") renderStatus();
     });
+    pluginRegistry.onChange(() => renderStatus());
   }
   render();
   return layout;

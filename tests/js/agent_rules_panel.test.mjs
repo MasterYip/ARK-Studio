@@ -55,6 +55,7 @@ const STUBS = {
   "./rich-model.js": "export const resolveRichUrl = 0, embedKind = 0, hashText = 0, isVizLang = 0, EXPLICIT_ANCHOR_RE = /x/, headingAnchors = 0, mermaidNaturalSize = 0, bareWebLinks = (s) => [s], standaloneWebUrl = () => '';",
   "./viz.js": "export const vizBlock = 0;",
   "./rich-html.js": "export const sanitizeRichHtml = 0;",
+  "./video-preview.js": "export const attachInlineVideoAutoplay = () => {}, attachVideoPreview = () => {}, tryAutoplayVideo = () => {};",
   "./markdown.js": "export const markdownTokens = 0, markdownInlineTokens = 0, unitLinkRef = 0, bareUnitRefs = 0;",
   "./dark-soft.js": "export const displayColor = (x) => x;",
   "./graph-core.js": "export const TYPE_COLORS = {}; export const typeColor = () => '';",

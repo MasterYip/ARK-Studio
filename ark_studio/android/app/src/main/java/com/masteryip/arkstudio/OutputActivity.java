@@ -294,12 +294,14 @@ public final class OutputActivity extends BaseActivity {
                     card.addView(placeholder, Ui.margins(this, Ui.MATCH, thumbnailHeight, 0, 0, 0, 8));
                 }
                 card.addView(Ui.label(this, text(item, "title"), 16, Ui.text(this), true));
+                String itemAgo = com.masteryip.arkstudio.ui.Fmt.updatedAgo(this, item);
                 card.addView(
                         Ui.small(
                                 this,
                                 Labels.of(this, text(item, "status"))
                                         + "  ·  "
-                                        + Labels.of(this, tag(item, "role", text(item, "type")))));
+                                        + Labels.of(this, tag(item, "role", text(item, "type")))
+                                        + (itemAgo.isEmpty() ? "" : ("  ·  " + itemAgo))));
                 boolean report = !text(item, "body").isEmpty() || Arrays.asList("artifact", "resource").contains(text(item, "type"));
                 if (report) card.addView(Ui.label(this, getString(R.string.oe_report), 12, Ui.accent(this), true),
                         Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 8, 0, 0));
@@ -320,7 +322,10 @@ public final class OutputActivity extends BaseActivity {
             if (!"production".equals(text(row,"type"))) continue;
             TextView label = Ui.body(this, text(row,"title"));
             recent.addView(label);
-            recent.addView(Ui.small(this, Labels.of(this,text(row,"status")) + "  ·  " + text(row,"updated_at")));
+            String rowAgo = com.masteryip.arkstudio.ui.Fmt.updatedAgo(this, row);
+            if (rowAgo.isEmpty()) rowAgo = text(row, "updated_at");
+            recent.addView(Ui.small(this, Labels.of(this, text(row, "status"))
+                    + (rowAgo.isEmpty() ? "" : ("  ·  " + rowAgo))));
             Ui.clickable(label, v -> ReviewUi.openUnit(this,text(row,"uid"),"production"));
             NodeMenu.attach(this, label, row);
             if (++count == 6) break;

@@ -15,6 +15,7 @@ import { setNodeReveal } from "./node-reveal.js";
 import { agentMessageMenuItem } from "./agent-messages.js";
 import { installMovePlanLinks, projectSplitMenuItem } from "./project-move.js";
 import { isLocateShortcut, locateInMapItem, locateUnit } from "./locate-map.js";
+import { pluginUnitMenuItems } from "./plugin-host.js";
 
 export const OPEN_IN_EDITOR_SHORTCUT = "Alt+Enter";
 
@@ -83,6 +84,7 @@ export function unitMenuItems(ctx, unit, event = null) {
     ];
   }
   const project = ctx?.S?.project?.id || "";
+  const pluginItems = pluginUnitMenuItems(unit);
   return [
     {
       id: "open-details", label: t("unit_menu.open_details"), icon: "search",
@@ -97,6 +99,7 @@ export function unitMenuItems(ctx, unit, event = null) {
     exportBundleMenuItem([{ uid }], undefined, { project }),
     ctx?.crossProject ? null : projectSplitMenuItem(ctx, unit),
     { label: t("unit_menu.copy_uid"), icon: "copy", onClick: () => copyText(uid) },
+    ...(pluginItems.length ? [{ separator: true }, ...pluginItems] : []),
   ];
 }
 

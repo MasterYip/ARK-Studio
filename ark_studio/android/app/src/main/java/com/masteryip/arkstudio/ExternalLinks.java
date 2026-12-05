@@ -48,16 +48,21 @@ final class ExternalLinks {
         }
     }
 
-    /** http(s) in the browser: a Custom Tab when the default browser offers one. */
+    /** http(s) in the browser: a Custom Tab when the default browser offers one, with plain ACTION_VIEW fallback. */
     static void browser(Activity a, String url) {
         String scheme = LinkPolicy.scheme(url);
         if (!"http".equals(scheme) && !"https".equals(scheme)) return;
-        Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url.trim()));
+        Uri uri = Uri.parse(url.trim());
+        Intent intent = new Intent(Intent.ACTION_VIEW, uri);
         intent.addCategory(Intent.CATEGORY_BROWSABLE);
         Bundle extras = new Bundle();
         extras.putBinder(EXTRA_CUSTOM_TABS_SESSION, null);
         intent.putExtras(extras);
-        start(a, intent);
+        try {
+            a.startActivity(intent);
+        } catch (Exception customTabFailed) {
+            start(a, new Intent(Intent.ACTION_VIEW, uri));
+        }
     }
 
     static void mail(Activity a, String url) {

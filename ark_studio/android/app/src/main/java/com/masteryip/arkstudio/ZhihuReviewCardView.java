@@ -189,14 +189,11 @@ final class ZhihuReviewCardView {
     }
 
     private static String formatFooterMeta(Context c, SimpleFeedModel.FeedItem item) {
+        String ago = Fmt.ago(c, item.updatedAt);
+        if (!ago.isEmpty()) return ago;
         StringBuilder metaParts = new StringBuilder();
         if (item.round > 0) {
             metaParts.append(c.getString(R.string.review_round, item.round));
-        }
-        String ago = Fmt.ago(c, item.updatedAt);
-        if (!ago.isEmpty()) {
-            if (metaParts.length() > 0) metaParts.append(" · ");
-            metaParts.append(ago);
         }
         if (metaParts.length() == 0 && !item.uid.isEmpty()) {
             metaParts.append(item.uid);
@@ -265,12 +262,18 @@ final class ZhihuReviewCardView {
         Ui.clickable(authorTap, v -> SimpleFeedPage.openAuthorDialog(a, item));
         authorRow.addView(authorTap, Ui.lp(Ui.WRAP, Ui.WRAP));
 
+        StringBuilder authorSuffix = new StringBuilder();
         if (!item.projectName.isEmpty() && !item.projectName.equals(sourceName)) {
-            TextView projView = Ui.oneLine(Ui.label(a, "  ·  " + item.projectName, 12.5f, zhihuMuted(a), false));
-            authorRow.addView(projView, Ui.lp(0, Ui.WRAP, 1));
+            authorSuffix.append("  ·  ").append(item.projectName);
         } else if (!item.uid.isEmpty()) {
-            TextView uidView = Ui.oneLine(Ui.label(a, "  ·  " + item.uid, 12.5f, zhihuMuted(a), false));
-            authorRow.addView(uidView, Ui.lp(0, Ui.WRAP, 1));
+            authorSuffix.append("  ·  ").append(item.uid);
+        }
+        if (item.round > 0) {
+            authorSuffix.append("  ·  ").append(a.getString(R.string.review_round, item.round));
+        }
+        if (authorSuffix.length() > 0) {
+            TextView projView = Ui.oneLine(Ui.label(a, authorSuffix.toString(), 12.5f, zhihuMuted(a), false));
+            authorRow.addView(projView, Ui.lp(0, Ui.WRAP, 1));
         } else {
             authorRow.addView(new View(a), Ui.lp(0, 1, 1));
         }
@@ -408,9 +411,10 @@ final class ZhihuReviewCardView {
             }
         }
 
+        footer.addView(new View(a), Ui.lp(0, 1, 1));
         TextView footerMeta = Ui.oneLine(Ui.label(a, formatFooterMeta(a, item), 11.5f, zhihuMuted(a), false));
         footerMeta.setGravity(Gravity.END);
-        footer.addView(footerMeta, Ui.lp(0, Ui.WRAP, 1));
+        footer.addView(footerMeta, Ui.margins(a, Ui.WRAP, Ui.WRAP, 4, 0, 0, 0));
         card.addView(footer, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 9, 0, 0));
 
         card.setTag(new LiveStateHandle(

@@ -105,13 +105,15 @@ final class NeedsSection {
         return row;
     }
 
-    private static LinearLayout metaRow(BaseActivity a, int round, int comments, String at) {
+    private static LinearLayout metaRow(BaseActivity a, int round, int comments, String atText) {
         LinearLayout row = Ui.row(a);
         row.setPadding(0, Ui.dp(a, 2), 0, Ui.dp(a, 2));
         if (round > 0) row.addView(ReviewUi.roundChip(a, round));
         if (comments > 0) row.addView(Ui.chip(a, "✎ " + comments, Ui.accent(a), Ui.accentSoft(a)));
         row.addView(new View(a), Ui.lp(0, 1, 1));
-        row.addView(Ui.small(a, Fmt.ago(a, at)));
+        String ago = Fmt.ago(a, atText);
+        if (ago.isEmpty()) ago = atText == null ? "" : atText;
+        row.addView(Ui.small(a, ago));
         return row;
     }
 
@@ -181,9 +183,8 @@ final class NeedsSection {
         LinearLayout title = titleRow(a, "", item.optString("title", uid));
         Ui.clickable(title, v -> ReviewUi.openUnit(a, uid, item.optString("type")));
         card.addView(title);
-        String since = ReviewUi.str(item, "review_since");
         card.addView(metaRow(a, item.optInt("review_round"), item.optInt("comments_open"),
-                since.isEmpty() ? ReviewUi.str(item, "updated_at") : since));
+                Fmt.updatedAgo(a, item)));
         if (!decision) {
             String focus = ReviewUi.str(item, "review_focus");
             if (focus.isEmpty()) focus = ReviewUi.str(item, "excerpt_plain");
@@ -363,7 +364,8 @@ final class NeedsSection {
         topRow.addView(kindChip(a, a.getString(R.string.review_group), false));
         card.addView(topRow);
         card.addView(titleRow(a, "", group.optString("title") + "  ·  " + ReviewUi.countLabel(a, members)));
-        card.addView(metaRow(a, Math.max(1, group.optInt("round")), group.optInt("comments_open"), ReviewUi.str(group, "opened_at")));
+        card.addView(metaRow(a, Math.max(1, group.optInt("round")), group.optInt("comments_open"),
+                Fmt.updatedAgo(a, group)));
         String summary = ReviewUi.str(group, "summary");
         if (!summary.isEmpty()) card.addView(Ui.small(a, summary));
         card.addView(ReviewUi.noteBox(a, ReviewUi.str(group, "review_note"), "", "", group.optJSONArray("anchors")));

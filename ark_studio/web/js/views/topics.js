@@ -13,6 +13,7 @@ import { filtersToParams } from "../state.js";
 import { GraphView } from "../graph.js";
 import { GanttView } from "../gantt.js";
 import { galleryKind } from "../node-model.js";
+import { attachInlineVideoAutoplay } from "../video-preview.js";
 import { mindGraphOptions } from "../mind.js";
 import { openModal, viewToggle, attachGraphHeight } from "../components.js";
 import { openNewTopic, openMemberPicker } from "../topic-actions.js";
@@ -819,7 +820,11 @@ function mediaGallery(unit) {
     const label = item.caption || item.url || "";
     let el;
     if (kind === "image") el = h("figure", { class: "topic-art-figure" }, h("img", { src: url, alt: label, loading: "lazy" }), label ? h("figcaption", null, label) : null);
-    else if (kind === "video") el = h("figure", { class: "topic-art-figure" }, h("video", { src: url, controls: true, preload: "metadata" }), label ? h("figcaption", null, label) : null);
+    else if (kind === "video") {
+      const video = h("video", { src: url, controls: true, preload: "metadata", playsinline: true });
+      attachInlineVideoAutoplay(video);
+      el = h("figure", { class: "topic-art-figure" }, video, label ? h("figcaption", null, label) : null);
+    }
     else if (kind === "audio") el = h("figure", { class: "topic-art-figure" }, h("audio", { src: url, controls: true, preload: "metadata" }), label ? h("figcaption", null, label) : null);
     else if (kind === "pdf") el = h("figure", { class: "topic-art-figure" }, h("iframe", { src: url, class: "topic-art-frame", loading: "lazy", title: label }), h("figcaption", null, label));
     else if (kind === "html") el = h("figure", { class: "topic-art-figure" }, h("iframe", { src: url, class: "topic-art-frame", loading: "lazy", sandbox: "allow-scripts", title: label }), h("figcaption", null, label));

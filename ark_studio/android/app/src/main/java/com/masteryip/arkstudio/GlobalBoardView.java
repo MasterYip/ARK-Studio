@@ -10,6 +10,7 @@ import android.widget.TextView;
 
 import com.masteryip.arkstudio.model.HomePulseModel;
 import com.masteryip.arkstudio.ui.ActionSheet;
+import com.masteryip.arkstudio.ui.Fmt;
 import com.masteryip.arkstudio.ui.Labels;
 import com.masteryip.arkstudio.ui.Ui;
 
@@ -20,6 +21,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -116,10 +118,12 @@ final class GlobalBoardView {
         // Parse and retain projects with matching items OR active runtime (agents.running > 0 || gpu.running > 0)
         List<ProjectEntry> entries = new ArrayList<>();
         int grandNew = 0;
+        boolean allowDoneUnread = com.masteryip.arkstudio.model.SimpleFeedModel.isBoardDoneUnreadEnabled(board);
         JSONArray projects = board.optJSONArray("projects");
         for (int i = 0; projects != null && i < projects.length(); i++) {
             JSONObject proj = projects.optJSONObject(i);
             if (proj == null) continue;
+            String projId = proj.optString("id", "").trim();
             HomePulseModel pulse = HomePulseModel.parse(proj.optJSONObject("pulse"));
             JSONObject groups = proj.optJSONObject("groups");
             List<MessageRow> msgs = new ArrayList<>();
@@ -128,9 +132,20 @@ final class GlobalBoardView {
                 for (int j = 1; j < KINDS.length; j++) {
                     String k = KINDS[j];
                     JSONArray items = groups.optJSONArray(k);
+                    Set<String> seenRgReplies = "reply".equals(k) ? new LinkedHashSet<>() : null;
                     for (int m = 0; items != null && m < items.length(); m++) {
                         JSONObject item = items.optJSONObject(m);
                         if (item == null) continue;
+                        if ("session".equals(k) && !allowDoneUnread) {
+                            String st = item.optString("state", item.optString("status", ""))
+                                    .trim().toLowerCase(java.util.Locale.ROOT);
+                            if ("done".equals(st)) continue;
+                        }
+                        if (seenRgReplies != null) {
+                            String rgDedup = com.masteryip.arkstudio.model.SimpleFeedModel
+                                    .reviewGroupReplyDedupKeyForJson(projId, item);
+                            if (!rgDedup.isEmpty() && !seenRgReplies.add(rgDedup)) continue;
+                        }
                         if (item.optBoolean("new", false)) projNew++;
                         msgs.add(new MessageRow(k, kindLabels[j], item));
                     }
@@ -148,7 +163,7 @@ final class GlobalBoardView {
                 14.5f, Ui.text(a), true), Ui.lp(0, Ui.WRAP, 1));
         if (grandNew > 0) {
             topBar.addView(Ui.chip(a, a.getString(R.string.badge_new_n, grandNew),
-                    Ui.warn(a), Ui.warnSoft(a)));
+                    Ui.semUnread(a), Ui.semUnreadBg(a)));
         }
         if (entries.size() > 1) {
             Ui.IconButton unfoldAll = Ui.iconButton(a, R.drawable.ic_web_unfold, "",
@@ -372,6 +387,11 @@ final class GlobalBoardView {
                 row.addView(Ui.unreadDot(a, HomePulseModel.seriesColor(it.colorIndex, dark), false));
                 row.addView(Ui.oneLine(Ui.label(a, it.title, 12.5f, Ui.text(a), false)),
                         Ui.lp(0, Ui.WRAP, 1));
+                String itAgo = Fmt.ago(a, it.lastAt);
+                if (!itAgo.isEmpty()) {
+                    row.addView(Ui.oneLine(Ui.label(a, itAgo, 11f, Ui.faint(a), false)),
+                            Ui.margins(a, Ui.WRAP, Ui.WRAP, 6, 0, 6, 0));
+                }
                 row.addView(Ui.chip(a, RunActivity.statusLabel(a, it.state),
                         Ui.statusColor(a, it.state), Ui.statusSoft(a, it.state)));
                 if (!it.id.isEmpty()) {
@@ -397,6 +417,11 @@ final class GlobalBoardView {
                 row.setMinimumHeight(Ui.dp(a, 36));
                 row.addView(Ui.oneLine(Ui.label(a, "GPU · " + job.name, 12.5f, Ui.text(a), false)),
                         Ui.lp(0, Ui.WRAP, 1));
+                String jobAgo = Fmt.ago(a, job.updatedAt);
+                if (!jobAgo.isEmpty()) {
+                    row.addView(Ui.oneLine(Ui.label(a, jobAgo, 11f, Ui.faint(a), false)),
+                            Ui.margins(a, Ui.WRAP, Ui.WRAP, 6, 0, 6, 0));
+                }
                 row.addView(Ui.chip(a, Labels.of(a, job.state),
                         Ui.statusColor(a, job.state), Ui.statusSoft(a, job.state)));
                 Runnable openJob = () -> {
@@ -447,6 +472,11 @@ final class GlobalBoardView {
         LinearLayout head = Ui.row(a);
         if (msg.isNew) head.addView(Ui.unreadDot(a, Ui.unreadBadge(a), false));
         head.addView(Ui.oneLine(Ui.label(a, title, 14f, Ui.text(a), true)), Ui.lp(0, Ui.WRAP, 1));
+        String rowAgo = Fmt.updatedAgo(a, msg.item);
+        if (!rowAgo.isEmpty()) {
+            head.addView(Ui.oneLine(Ui.label(a, rowAgo, 11f, Ui.faint(a), false)),
+                    Ui.margins(a, Ui.WRAP, Ui.WRAP, 6, 0, 6, 0));
+        }
         head.addView(Ui.chip(a, msg.kindLabel,
                 msg.isNew ? Ui.warn(a) : Ui.muted(a),
                 msg.isNew ? Ui.warnSoft(a) : Ui.codeBg(a)));

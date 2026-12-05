@@ -110,7 +110,12 @@ public class WorkspaceFilesActivity extends BaseActivity {
             LinearLayout row = Ui.row(this);
             row.setMinimumHeight(Ui.dp(this, 48));
             row.addView(Ui.body(this, name), Ui.lp(0, Ui.WRAP, 1));
-            row.addView(Ui.small(this, dir ? "›" : Formatter.formatShortFileSize(this, item.optLong("size"))));
+            String ago = com.masteryip.arkstudio.ui.Fmt.updatedAgo(this, item);
+            String trailing = dir
+                    ? (ago.isEmpty() ? "›" : (ago + "  ›"))
+                    : (Formatter.formatShortFileSize(this, item.optLong("size"))
+                            + (ago.isEmpty() ? "" : (" · " + ago)));
+            row.addView(Ui.small(this, trailing));
             Ui.clickable(row, v -> open(target, dir));
             if (dir) {
                 ActionSheet.bindLongPress(row, () -> ActionSheet.with(this)
@@ -191,6 +196,10 @@ public class WorkspaceFilesActivity extends BaseActivity {
             connection.setRequestProperty("User-Agent", ArkClient.USER_AGENT);
             connection.setRequestProperty(ArkClient.TOKEN_HEADER, api.getToken());
             connection.setRequestProperty(ArkClient.DEVICE_HEADER, ArkClient.deviceId());
+            String projectScope = api.getProjectScope();
+            if (projectScope != null && !projectScope.isEmpty()) {
+                connection.setRequestProperty("X-ARK-Project", projectScope);
+            }
             int status = connection.getResponseCode();
             if (status != 200) throw new ApiException(status, "HTTP_" + status, connection.getResponseMessage());
             try (InputStream in = connection.getInputStream();

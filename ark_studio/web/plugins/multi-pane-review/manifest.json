@@ -1,0 +1,97 @@
+{
+  "manifest_version": 2,
+  "id": "multi-pane-review",
+  "name": "VS Code Multi-Pane Review Studio",
+  "version": "1.0.0",
+  "icon": "columns",
+  "location": "right",
+  "titles": {
+    "en": "Multi-Pane Review Studio",
+    "zh": "多栏审阅台"
+  },
+  "description": "VS Code-style arbitrary multi-pane review workspace with draggable split sashes and native ARK Body, Comments, Media, and Outline widgets.",
+  "entry": "index.html",
+  "permissions": [
+    "selection:read",
+    "comments:read",
+    "comments:write",
+    "comments:resolve",
+    "review:read",
+    "review:decide",
+    "commands:register",
+    "ui:split",
+    "ui:statusbar",
+    "config:write"
+  ],
+  "activationEvents": [
+    "onStartupFinished",
+    "onCommand:multi-pane-review.open"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "id": "multi-pane-review.open",
+        "title": "Open Multi-Pane Review Studio",
+        "icon": "columns",
+        "category": "Review"
+      }
+    ],
+    "menus": {
+      "inspector/title": [
+        {
+          "command": "multi-pane-review.open",
+          "icon": "columns",
+          "title": "Multi-Pane Review"
+        }
+      ],
+      "node/context": [
+        {
+          "command": "multi-pane-review.open",
+          "icon": "columns",
+          "title": "Open in Multi-Pane Review Studio"
+        }
+      ]
+    },
+    "keybindings": [
+      {
+        "command": "multi-pane-review.open",
+        "key": "Ctrl+Shift+M",
+        "mac": "Cmd+Shift+M",
+        "when": "inspectorOpen"
+      }
+    ],
+    "statusBar": [
+      {
+        "id": "multi-pane-review.status",
+        "text": "Review Studio",
+        "tooltip": "Open VS Code Multi-Pane Review Studio",
+        "command": "multi-pane-review.open",
+        "alignment": "right",
+        "priority": 50
+      }
+    ],
+    "configuration": {
+      "title": "Multi-Pane Review Studio",
+      "properties": {
+        "defaultSplitRatio": {
+          "type": "number",
+          "default": 0.55,
+          "label": "Main Split Ratio (0.2-0.8)",
+          "description": "Default horizontal split ratio between the Markdown body and Comments panes."
+        },
+        "showMediaPane": {
+          "type": "boolean",
+          "default": true,
+          "label": "Show bottom Media strip pane",
+          "description": "Include the native Media strip pane at the bottom of the review workspace."
+        },
+        "showOutlinePane": {
+          "type": "boolean",
+          "default": true,
+          "label": "Show left Outline & Metadata pane",
+          "description": "Include the Outline & Metadata pane on the left."
+        }
+      }
+    }
+  }
+}

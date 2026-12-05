@@ -19,7 +19,7 @@ Notable changes to ARK Studio are recorded here. The format follows
     indicators onto `--sem-unread*` / `--sem-error*` tokens, eliminating legacy
     ghost color values, and added collapsible semantic color customization with
     a live preview bar in Appearance settings.
-- **Android Native App (`R31–R47` & Semantic Palette)**:
+- **Android Native App (`R31–R47`, Semantic Palette, & Multi-Project Sync)**:
   - Runtime semantic palette engine (`ArkTheme`) with WCAG AA contrast
     guardrails, aligned node status and 21-type colors, and Appearance settings
     semantic slots with live preview.
@@ -27,15 +27,35 @@ Notable changes to ARK Studio are recorded here. The format follows
     standalone Zhihu Search + AI Search + Assistant suggestions, sticky
     collapsing Home header, swipeable sub-tabs, and Default/Latest attachment
     sorting.
+  - Unified multi-project / assignee & `done_unread` session counts aligned
+    with desktop, Markdown bare URL autolinking, relative last-updated
+    timestamps across all Android content views, synced Advanced Mode upgrades,
+    and `X-ARK-Project` header propagation on cross-project media/APK downloads
+    (eliminating HTTP 409 conflicts).
   - Major navigation and cache performance overhaul: RAM session cache,
     lock-free SWR cache, off-main parsing, 0ms instant back/nav transitions,
     and foreground auto-sync with in-place badge/status updates.
   - Collapsed duplicate Review Group batch replies, rich Markdown comment
     previews, and unified Messages/Home unread badges aligned with desktop
     `/api/needs/new`.
-- **Plugin Platform P0 & Split Inspector**:
-  - Added view-plugin manifest v1 infrastructure, Split Inspector support, and
-    static ESM named-import verification across the web codebase.
+- **Plugin Platform P0 + P1 (Reversible Microkernel & Split-Pane Engine)**:
+  - Added Cordis-inspired reversible microkernel (`PluginScope` zero-residue
+    disposal), VS Code-style Manifest v2 extension points (`commands`, `menus`,
+    `keybindings`, `statusBar`, `configuration`, `slots`, `views`, `when`
+    expression engine), arbitrary nested horizontal/vertical split-pane layout
+    engine, Split Inspector support, and an opt-in official Multi-Pane Review
+    showcase plugin.
+- **Performance-Adaptive Video Previews & File Extension Preview Tiles**:
+  - Added muted looping video preview autoplay across Reading Feed, Waterfall,
+    Needs You, Inspector carousel, Markdown rich videos, and Editor viewers
+    with a hardware & transport-aware ceiling (up to 4 concurrent streams over
+    HTTP/2+3 or loopback; hard cap 2 over HTTP/1.1) and a closed-loop AIMD
+    governor monitoring main-thread frame delta, decoder drop rate, buffer
+    stalls, and live API latency, plus instant stream abort on reload/navigation.
+  - Replaced broken `?` image placeholders for non-media attachments (`.apk`,
+    `.txt`, `.json`, `.log`, `.py`, etc.) with clean uppercase file-extension
+    preview tiles (`APK`, `TXT`, `JSON`, `LOG`, `PY`) across all feed, modal,
+    Inspector, Needs You, and Lightbox surfaces.
 - **Session Unread & Notification Controls**:
   - Added two server-persisted switches in Personal › Notifications:
     **Count finished sessions as unread** (`done_unread`, default off) and
@@ -63,6 +83,13 @@ Notable changes to ARK Studio are recorded here. The format follows
   - Kept the full-width search bar across Research Lines and top-aligned
     **Needs you** with **Research pipeline**; preserved scroll position on
     My Board clicks, layout switches, and masonry reflows.
+  - Fixed Go backend `review_group` Assignee / Lines / Excerpt inheritance from
+    member units (`store/needscards.go`, `store/reviewgroups.go`) and enriched
+    cross-referenced `media:N` links across sibling acceptance cards.
+  - Enabled the built-in **Search** sidebar plugin (`Ctrl+Shift+F`) in Simple
+    Mode, aligned inline composer visual primary highlight with `Enter`
+    (Comment) vs `Ctrl/Cmd+Enter` (Accept), and fixed the Simple feed channel
+    bar so hovering/scrolling never jiggles vertically.
   - Extended session login token TTL to 6 months and locked mid-reading feed
     order to prevent card jumping while reading.
 

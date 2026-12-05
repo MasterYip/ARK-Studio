@@ -98,6 +98,37 @@ public class UnreadBadgesTest {
     }
 
     @Test
+    public void sessionBadgeRespectsDoneUnreadPref() throws Exception {
+        JSONObject offResp = new JSONObject()
+                .put("prefs", new JSONObject().put("done_unread", false).put("show_done_unread", false))
+                .put("items", new JSONArray()
+                        .put(new JSONObject().put("id", "s_done").put("outcome", "done"))
+                        .put(new JSONObject().put("id", "s_wait").put("outcome", "waiting"))
+                        .put(new JSONObject().put("id", "s_err").put("outcome", "error")))
+                .put("done", 1).put("waiting", 1).put("errors", 1);
+        UnreadBadges.SessionBadge off = UnreadBadges.SessionBadge.fromNotices(offResp);
+        assertEquals(2, off.count);
+        assertEquals(0, off.done);
+        assertEquals(1, off.waiting);
+        assertEquals(1, off.errors);
+        assertEquals("", off.outcomeOf("s_done"));
+
+        JSONObject countsOnlyOff = new JSONObject()
+                .put("prefs", new JSONObject().put("done_unread", false))
+                .put("done", 5).put("waiting", 1).put("errors", 0);
+        UnreadBadges.SessionBadge offCounts = UnreadBadges.SessionBadge.fromNotices(countsOnlyOff);
+        assertEquals(1, offCounts.count);
+        assertEquals(0, offCounts.done);
+
+        JSONObject onResp = new JSONObject(offResp.toString())
+                .put("prefs", new JSONObject().put("done_unread", true).put("show_done_unread", true));
+        UnreadBadges.SessionBadge on = UnreadBadges.SessionBadge.fromNotices(onResp);
+        assertEquals(3, on.count);
+        assertEquals(1, on.done);
+        assertEquals("done", on.outcomeOf("s_done"));
+    }
+
+    @Test
     public void inboxBadgeDistinguishesNewSeenAndNone() throws Exception {
         UnreadBadges.InboxBadge none = UnreadBadges.InboxBadge.fromCount(new JSONObject().put("open", 0).put("unseen", 0));
         assertEquals(UnreadBadges.InboxBadge.State.NONE, none.state);
@@ -152,5 +183,49 @@ public class UnreadBadgesTest {
         assertNotNull(curFallback);
         assertEquals(9, curFallback.total);
         assertEquals(5, curFallback.unseen);
+    }
+
+    @Test
+    public void boardBadgeRespectsDoneUnreadAndDeduplicatesReviewGroupBatchReplies() throws Exception {
+        JSONObject groups = new JSONObject()
+                .put("session", new JSONArray()
+                        .put(new JSONObject().put("id", "s_done").put("state", "done").put("new", true))
+                        .put(new JSONObject().put("id", "s_wait").put("state", "waiting").put("new", true)))
+                .put("reply", new JSONArray()
+                        .put(new JSONObject()
+                                .put("id", 101)
+                                .put("uid", "T-1")
+                                .put("review_group", "RG-23")
+                                .put("author_name", "MasterYip")
+                                .put("body", "Batch review comment")
+                                .put("at", "2026-12-05T10:00:00Z")
+                                .put("new", true))
+                        .put(new JSONObject()
+                                .put("id", 102)
+                                .put("uid", "T-2")
+                                .put("review_group", "RG-23")
+                                .put("author_name", "MasterYip")
+                                .put("body", "Batch review comment")
+                                .put("at", "2026-12-05T10:00:01Z")
+                                .put("new", true)));
+        JSONObject p1 = new JSONObject().put("id", "proj_a").put("groups", groups);
+
+        JSONObject respOff = new JSONObject()
+                .put("session_prefs", new JSONObject().put("done_unread", false).put("show_done_unread", false))
+                .put("projects", new JSONArray().put(p1));
+        UnreadBadges.BoardBadge off = UnreadBadges.BoardBadge.fromBoard(respOff);
+        // Only s_wait + 1 deduplicated RG-23 reply = 2
+        assertEquals(2, off.totalNew);
+        assertEquals(2, off.ofProject("proj_a").unseen);
+        assertEquals(2, off.ofProject("proj_a").total);
+
+        JSONObject respOn = new JSONObject()
+                .put("session_prefs", new JSONObject().put("done_unread", true).put("show_done_unread", true))
+                .put("projects", new JSONArray().put(p1));
+        UnreadBadges.BoardBadge on = UnreadBadges.BoardBadge.fromBoard(respOn);
+        // s_done + s_wait + 1 deduplicated RG-23 reply = 3
+        assertEquals(3, on.totalNew);
+        assertEquals(3, on.ofProject("proj_a").unseen);
+        assertEquals(3, on.ofProject("proj_a").total);
     }
 }

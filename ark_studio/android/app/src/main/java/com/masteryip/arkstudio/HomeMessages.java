@@ -50,7 +50,8 @@ final class HomeMessages {
         if (groups == null && assigned == null && replies == null && feeds.failure != null)
             throw feeds.failure;
         JSONArray unread = feeds.field("/api/needs/new", "new_keys");
-        JSONArray entries = NeedsInbox.merge(needs, groups, assigned, replies, unread);
+        boolean allowDoneSessions = com.masteryip.arkstudio.model.SimpleFeedModel.isBoardDoneUnreadEnabled(board);
+        JSONArray entries = NeedsInbox.merge(needs, groups, assigned, replies, unread, allowDoneSessions);
         List<String> missing = new ArrayList<>(NeedsInbox.missingLines(entries));
         for (int start = 0; start < missing.size(); start += 100) {
             List<String> part = missing.subList(start, Math.min(missing.size(), start + 100));

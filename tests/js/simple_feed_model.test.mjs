@@ -23,6 +23,7 @@ import {
   commentSubUnreadCounts,
   foldExcerpt,
   extractMediaRefs,
+  fileExtensionInfo,
   sortMediaAttachments,
 } from "../../ark_studio/web/js/simple-feed-model.js";
 import { isTabVisibleInMode, visibleScopes } from "../../ark_studio/web/js/settings-tabs.js";
@@ -473,4 +474,92 @@ test("parseBoardFeed extracts replyId from id, comment_id, or replyKey fallback 
   assert.equal(byKey.get("r:546")?.replyId, 546);
   assert.equal(byKey.get("m:789")?.replyId, 789);
   assert.equal(byKey.get("r:901")?.replyId, 901);
+});
+
+test("parseBoardFeed enriches cross-referenced media:N video refs from sibling items in the same project", () => {
+  const board = {
+    projects: [{
+      id: "prj_1",
+      name: "Demo",
+      groups: {
+        review: [
+          {
+            key: "u:T-0278", uid: "T-0278", title: "Promo master", review_kind: "acceptance",
+            media: [
+              { id: 1348, kind: "video", preview_kind: "video", raw_url: "/api/media/1348/raw", poster_url: "/api/media/1348/poster", caption: "ZH 1080p60", new: true },
+            ],
+          },
+          {
+            key: "u:T-0279", uid: "T-0279", title: "Promo scenes", review_kind: "acceptance",
+            review_note: "Check media:1348 for the updated clip.",
+            media: [],
+          },
+        ],
+      },
+    }],
+  };
+  const items = parseBoardFeed(board, { currentProjectId: "prj_1" });
+  const t279 = items.find((it) => it.uid === "T-0279");
+  assert.equal(t279.media.length, 1);
+  assert.equal(t279.media[0].isVideo, true);
+  assert.equal(t279.media[0].caption, "ZH 1080p60");
+  assert.equal(t279.media[0].poster_url, "/api/media/1348/poster");
+  assert.equal(t279.media[0].isNew, true);
+});
+
+test("fileExtensionInfo extracts crisp uppercase extension badges for non-media files", () => {
+  assert.deepEqual(fileExtensionInfo({ sourceUrl: "assets/files/abc-ark-studio-2.1.15-preview.apk" }), { ext: "APK", label: "APK", kind: "apk" });
+  assert.deepEqual(fileExtensionInfo({ url: "assets/files/train_run.log" }), { ext: "LOG", label: "LOG", kind: "log" });
+  assert.deepEqual(fileExtensionInfo({ url: "scripts/solver.py" }), { ext: "PY", label: "PY", kind: "code" });
+  assert.deepEqual(fileExtensionInfo({ url: "src/main.c" }), { ext: "C", label: "C", kind: "code" });
+  assert.deepEqual(fileExtensionInfo({ url: "/api/media/1351/raw", mime: "application/vnd.android.package-archive" }), { ext: "APK", label: "APK", kind: "apk" });
+  assert.deepEqual(fileExtensionInfo({ url: "/api/media/1351/raw", caption: "Android Preview APK (T-0302)" }), { ext: "APK", label: "APK", kind: "apk" });
+  assert.deepEqual(fileExtensionInfo({ url: "/api/media/999/raw" }), { ext: "", label: "FILE", kind: "file" });
+});
+
+test("parseBoardFeed resolves non-image media:N from review_anchors as file extension preview instead of broken image", () => {
+  const board = {
+    projects: [{
+      id: "prj_1",
+      name: "Demo",
+      groups: {
+        review: [
+          {
+            key: "g:RG-27", uid: "RG-27", kind: "review_group", title: "Android Preview APK",
+            review_note: "Install media:1351 to verify.",
+            review_anchors: [{
+              media: 1351,
+              media_item: {
+                id: 1351,
+                url: "assets/files/ark-studio-2.1.15-preview-r2.apk",
+                kind: "document",
+                caption: "Android Preview APK (T-0302 R2)",
+                is_image: false,
+                raw_url: "/api/media/1351/raw",
+                preview_kind: null,
+              },
+            }],
+            media: [],
+          },
+          {
+            key: "u:T-0302", uid: "T-0302", title: "Cross-ref APK",
+            review_note: "See media:1351",
+            media: [],
+          },
+        ],
+      },
+    }],
+  };
+  const items = parseBoardFeed(board, { currentProjectId: "prj_1" });
+  const rg = items.find((it) => it.uid === "RG-27");
+  assert.equal(rg.media.length, 1);
+  assert.equal(rg.media[0].isImage, false);
+  assert.equal(rg.media[0].mediaKind, "file");
+  assert.equal(rg.media[0].ext, "APK");
+  assert.equal(rg.media[0].extKind, "apk");
+  const t302 = items.find((it) => it.uid === "T-0302");
+  assert.equal(t302.media.length, 1);
+  assert.equal(t302.media[0].isImage, false);
+  assert.equal(t302.media[0].mediaKind, "file");
+  assert.equal(t302.media[0].ext, "APK");
 });

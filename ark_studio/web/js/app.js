@@ -86,7 +86,7 @@ import { createTerminalPanel } from "./terminal-panel.js";
 import { createSessionSidebar } from "./session-sidebar.js";
 import { OPEN_AGENT_CONVERSATION } from "./agent-messages.js";
 import { CONVERSATION_READ } from "./agent-conversation-model.js";
-import { initPluginHost, registerBuiltinView, loadUserPlugins } from "./plugin-host.js";
+import { initPluginHost, registerBuiltinView, loadUserPlugins, pluginPaletteCommands, pluginKeyDown } from "./plugin-host.js";
 import { createChangesPanel } from "./changes-panel.js";
 import { createSearchPanel } from "./search-view.js";
 import { createLocalGraphPanel } from "./local-graph-view.js";
@@ -3750,7 +3750,7 @@ function setupWorkbench() {
       if (searchHost && searchPanel.el.parentElement !== searchHost) searchHost.appendChild(searchPanel.el);
       searchPanel.shown?.();
     },
-  }, { applies: (state) => isFullWorkbench() && state.tab !== "editor" });
+  }, { applies: (state) => state.tab !== "editor" });
   const terminal = createTerminalPanel();
   registerBuiltinView("terminal", panelPlugin(terminal), { applies: (state) => isFullWorkbench() && ["editor", "tasks"].includes(state.tab) });
   // "Open in Terminal" (Explorer, editor tabs): a new shell in that folder.
@@ -4055,6 +4055,7 @@ function onKeyDown(e) {
   if (editorKeyDown(e)) return;
   if (workbenchKeyDown(e)) return;
   if (searchKeyDown(e)) return;
+  if (pluginKeyDown(e)) return;
   if (shortcutMatches(e, getShortcut("palette"))) {
     e.preventDefault();
     openPalette();
@@ -4143,6 +4144,7 @@ function openPalette() {
     ...projectMoveCommands(ctx),
     ...editorPaletteCommands(),
     ...needsPaletteCommands(),
+    ...pluginPaletteCommands(),
   ];
   let items = commands.map((c) => ({ type: "command", ...c }));
   let active = 0;

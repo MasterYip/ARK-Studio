@@ -80,8 +80,10 @@ final class SimpleQuickMenu {
         container.addView(projectCard, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 0, 0, 12));
 
         final List<SimpleFeedModel.ProjectOption> projects = new ArrayList<>(resolveProjects(a));
+        final List<SimpleFeedModel.FeedItem> allFeedItems = a.simpleFeedAllItems();
         final boolean[] scopeDirty = {false};
         final boolean[] projectsExpanded = {projects.size() <= 3};
+        final Runnable[] renderAssigneesRef = new Runnable[1];
         Runnable syncScopeHeader = () -> {
             boolean allSelected = isAllProjectsSelected(a, projects);
             if (projects.isEmpty()) {
@@ -105,6 +107,7 @@ final class SimpleQuickMenu {
                     () -> {
                         scopeDirty[0] = true;
                         syncScopeHeader.run();
+                        if (renderAssigneesRef[0] != null) renderAssigneesRef[0].run();
                     },
                     () -> renderProjectListRef[0].run());
             syncScopeHeader.run();
@@ -117,6 +120,7 @@ final class SimpleQuickMenu {
             }
             scopeDirty[0] = true;
             renderProjectListRef[0].run();
+            if (renderAssigneesRef[0] != null) renderAssigneesRef[0].run();
         });
         renderProjectListRef[0].run();
         // If cache was cold/partial (<= 1 project), hydrate the full multi-project list asynchronously
@@ -132,13 +136,16 @@ final class SimpleQuickMenu {
                         projects.addAll(mergeWithCurrentProject(a, fetched));
                         if (projects.size() > 3) projectsExpanded[0] = false;
                         renderProjectListRef[0].run();
+                        if (renderAssigneesRef[0] != null) renderAssigneesRef[0].run();
                     }, err -> {});
         }
 
-        // -------------------------------- 2b. 负责人筛选（可折叠）
-        final List<SimpleFeedModel.AssigneeOption> assignees = SimpleFeedModel.extractAssignees(
-                a.simpleFeedAllItems(), a.getString(R.string.simple_scope_unassigned));
-        if (!assignees.isEmpty()) {
+        // -------------------------------- 2b. 负责人筛选（可折叠，按已选工程实时联动计数）
+        final String currentUser = a.session != null && a.session.user != null ? a.session.user : "";
+        final String unassignedLabel = a.getString(R.string.simple_scope_unassigned);
+        final List<SimpleFeedModel.AssigneeOption> initialAssignees = computeScopedAssignees(
+                a, projects, allFeedItems, currentUser, unassignedLabel);
+        if (!initialAssignees.isEmpty() || UiModeStore.hasActiveFeedAssigneeFilter(a, a.session)) {
             LinearLayout assigneeHeader = Ui.row(a);
             assigneeHeader.setGravity(Gravity.CENTER_VERTICAL);
             assigneeHeader.addView(sectionHeading(a, a.getString(R.string.simple_scope_assignees)),
@@ -157,13 +164,14 @@ final class SimpleQuickMenu {
             container.addView(assigneeCard, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 0, 0, 12));
 
             final boolean[] assigneesExpanded = {
-                    UiModeStore.hasActiveFeedAssigneeFilter(a, a.session) || assignees.size() <= 3
+                    UiModeStore.hasActiveFeedAssigneeFilter(a, a.session) || initialAssignees.size() <= 3
             };
             Runnable syncAssigneeReset = () -> resetAssigneeChip.setVisibility(
                     UiModeStore.hasActiveFeedAssigneeFilter(a, a.session) ? View.VISIBLE : View.GONE);
-            final Runnable[] renderAssigneesRef = new Runnable[1];
             renderAssigneesRef[0] = () -> {
-                populateCollapsibleAssignees(a, assigneeCard, assignees, assigneesExpanded,
+                List<SimpleFeedModel.AssigneeOption> liveAssignees = computeScopedAssignees(
+                        a, projects, allFeedItems, currentUser, unassignedLabel);
+                populateCollapsibleAssignees(a, assigneeCard, liveAssignees, assigneesExpanded,
                         () -> {
                             scopeDirty[0] = true;
                             syncAssigneeReset.run();
@@ -240,12 +248,65 @@ final class SimpleQuickMenu {
         return true;
     }
 
+    private static List<SimpleFeedModel.AssigneeOption> computeScopedAssignees(
+            ShellActivity a,
+            List<SimpleFeedModel.ProjectOption> projects,
+            List<SimpleFeedModel.FeedItem> allFeedItems,
+            String currentUser,
+            String unassignedLabel) {
+        Set<String> hidden = UiModeStore.getHiddenFeedProjectIds(a, a.session);
+        Set<String> visibleProjIds = UiModeStore.resolveVisibleProjectIds(projects, hidden);
+        int visibleCount = 0;
+        for (SimpleFeedModel.ProjectOption opt : projects) {
+            if (opt != null && !opt.id.isEmpty() && (hidden == null || !hidden.contains(opt.id))) {
+                visibleCount++;
+            }
+        }
+        boolean allHidden = !projects.isEmpty() && visibleCount == 0;
+        String feedScope = UiModeStore.getFeedScope(a, a.session);
+        List<SimpleFeedModel.AssigneeOption> scoped = new ArrayList<>(
+                SimpleFeedModel.extractAssignees(
+                        allFeedItems, visibleProjIds, allHidden, feedScope, currentUser, unassignedLabel));
+
+        // Keep any currently checked assignee visible (with 0 items) so the user can always uncheck it
+        Set<String> selected = UiModeStore.getSelectedFeedAssignees(a, a.session);
+        if (!selected.isEmpty()) {
+            java.util.Set<String> present = new java.util.LinkedHashSet<>();
+            for (SimpleFeedModel.AssigneeOption opt : scoped) present.add(opt.key);
+            java.util.Map<String, String> allLabels = new java.util.LinkedHashMap<>();
+            for (SimpleFeedModel.AssigneeOption opt : SimpleFeedModel.extractAssignees(
+                    allFeedItems, null, false, feedScope, currentUser, unassignedLabel)) {
+                allLabels.putIfAbsent(opt.key, opt.label);
+            }
+            for (String selKey : selected) {
+                if (!present.contains(selKey)) {
+                    String lbl = SimpleFeedModel.UNASSIGNED_ASSIGNEE_KEY.equals(selKey)
+                            ? unassignedLabel
+                            : allLabels.getOrDefault(selKey, selKey);
+                    scoped.add(new SimpleFeedModel.AssigneeOption(selKey, lbl, 0));
+                }
+            }
+        }
+        return scoped;
+    }
+
     private static List<SimpleFeedModel.ProjectOption> resolveProjects(ShellActivity a) {
         List<SimpleFeedModel.ProjectOption> live = a.simpleFeedProjectOptions();
         List<SimpleFeedModel.ProjectOption> known = SimpleFeedCache.knownProjects(a.session);
-        List<SimpleFeedModel.ProjectOption> best = (live != null && live.size() >= (known == null ? 0 : known.size()))
-                ? live : known;
-        return mergeWithCurrentProject(a, best);
+        java.util.Map<String, SimpleFeedModel.ProjectOption> merged = new java.util.LinkedHashMap<>();
+        if (live != null) {
+            for (SimpleFeedModel.ProjectOption opt : live) {
+                if (opt != null && !opt.id.isEmpty()) merged.put(opt.id, opt);
+            }
+        }
+        if (known != null) {
+            for (SimpleFeedModel.ProjectOption opt : known) {
+                if (opt != null && !opt.id.isEmpty() && !merged.containsKey(opt.id)) {
+                    merged.put(opt.id, opt);
+                }
+            }
+        }
+        return mergeWithCurrentProject(a, new ArrayList<>(merged.values()));
     }
 
     private static List<SimpleFeedModel.ProjectOption> mergeWithCurrentProject(

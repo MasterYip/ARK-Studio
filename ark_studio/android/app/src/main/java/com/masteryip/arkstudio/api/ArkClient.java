@@ -94,6 +94,11 @@ public final class ArkClient {
         return token;
     }
 
+    /** Returns the active project header scope ({@code targetProject} if set, else {@code expectedProject}). */
+    public String getProjectScope() {
+        return !targetProject.isEmpty() ? targetProject : expectedProject;
+    }
+
     /** Base URL with exactly one trailing slash and no query/fragment. */
     public static String normalizeBase(String raw) {
         String value = raw == null ? "" : raw.trim();

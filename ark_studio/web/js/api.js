@@ -190,6 +190,10 @@ if (typeof window !== "undefined") {
 function logNet(entry) {
   netLog.push({ at: Math.round(performance.now()), view: currentViewName(), ...entry });
   if (netLog.length > NET_LOG_LIMIT) netLog.splice(0, netLog.length - NET_LOG_LIMIT);
+  if (entry.served !== "cache" && entry.served !== "cache-stale" && Number.isFinite(entry.ms) && entry.ms > 0) {
+    syncState.lastApiMs = Math.round(entry.ms);
+    syncState.lastApiAt = Date.now();
+  }
 }
 
 function currentViewName() {
@@ -209,7 +213,7 @@ export function perfMark(name) {
 // before it are read from the server).  offline: the server is unreachable;
 // cached data is shown read-only.  ownUnits: unit id -> when this tab last
 // wrote it (live-sync-model.js: a pushed change of only these is its own).
-export const syncState = { live: false, liveSince: 0, ownWriteAt: 0, syncRequestedAt: 0, offline: false, syncing: 0, connectivity: "online", ownUnits: new Map() };
+export const syncState = { live: false, liveSince: 0, ownWriteAt: 0, syncRequestedAt: 0, offline: false, syncing: 0, lastApiMs: 0, lastApiAt: 0, connectivity: "online", ownUnits: new Map() };
 if (typeof window !== "undefined") window.__ARK_SYNC__ = syncState; // diagnostics and smoke tests
 
 // Server reachability (connectivity.js).  Every response clears it; a

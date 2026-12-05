@@ -94,3 +94,116 @@ func TestPluginManifestReservedAndValidation(t *testing.T) {
 		t.Fatalf("bad entry errors = %+v", badEntry)
 	}
 }
+
+func TestPluginManifestV1BackwardCompatible(t *testing.T) {
+	m, errs := ParseManifest(validJSON(``))
+	if len(errs) != 0 {
+		t.Fatalf("v1 manifest failed: %v", errs)
+	}
+	if m.ManifestVersion != 0 || m.Contributes != nil || len(m.ActivationEvents) != 0 {
+		t.Fatalf("v1 manifest should omit v2 fields by default: %+v", m)
+	}
+	m1, errs1 := ParseManifest(validJSON(`"manifest_version":1`))
+	if len(errs1) != 0 || m1.ManifestVersion != 1 {
+		t.Fatalf("explicit manifest_version=1 failed: m=%+v errs=%v", m1, errs1)
+	}
+}
+
+func TestPluginManifestV2FullContributionsAndPermissions(t *testing.T) {
+	v2 := `"manifest_version":2,` +
+		`"permissions":["selection:read","comments:read","commands:register","ui:split","ui:statusbar","config:write"],` +
+		`"activationEvents":["onStartupFinished","onCommand:review.open","onView:review.pane","onUnitType:task","*","onStartupFinished"],` +
+		`"contributes":{` +
+		`  "commands":[{"id":"review.open","title":"Open Review Studio","icon":"columns","category":"Review"}],` +
+		`  "menus":{` +
+		`    "node/context":[{"command":"review.open","when":"unitType == 'task'","group":"navigation","title":"Review in Split","icon":"columns"}],` +
+		`    "inspector/title":[{"command":"review.open","when":"inspectorOpen","icon":"columns"}]` +
+		`  },` +
+		`  "keybindings":[{"command":"review.open","key":"Ctrl+Shift+M","mac":"Cmd+Shift+M","when":"inspectorOpen"}],` +
+		`  "viewsContainers":[{"id":"review-studio","title":"Review Studio","icon":"columns","location":"right"}],` +
+		`  "views":[{"id":"review.pane","name":"Review Pane","container":"review-studio","slot":"inspector.body","entry":"pane.html","when":"inspectorOpen"}],` +
+		`  "statusBar":[{"id":"review.status","text":"Review Studio","tooltip":"Open Multi-Pane Review","command":"review.open","alignment":"right","priority":50,"when":"inspectorOpen"}],` +
+		`  "configuration":{"title":"Review Studio Settings","properties":{` +
+		`    "splitRatio":{"type":"number","default":0.55,"label":"Split Ratio","description":"Default horizontal split"},` +
+		`    "showMedia":{"type":"boolean","default":true,"label":"Show Media"},` +
+		`    "layoutPreset":{"type":"enum","enum":["triple","quad"],"default":"quad","label":"Preset"},` +
+		`    "customLabel":{"type":"string","default":"Studio","label":"Label"}` +
+		`  }},` +
+		`  "slots":[{"target":"inspector.header","mode":"after","entry":"slot.html","component":"review-badge","when":"inspectorOpen"}]` +
+		`}`
+
+	m, errs := ParseManifest(validJSON(v2))
+	if len(errs) != 0 {
+		t.Fatalf("unexpected v2 errors: %v", errs)
+	}
+	if m.ManifestVersion != 2 {
+		t.Fatalf("ManifestVersion = %d, want 2", m.ManifestVersion)
+	}
+	for _, perm := range []string{"commands:register", "ui:split", "ui:statusbar", "config:write"} {
+		if !HasPermission(m, perm) {
+			t.Errorf("expected permission %s", perm)
+		}
+		if ConfirmMode(perm) != "none" {
+			t.Errorf("expected ConfirmMode(%s) == none (D-0116)", perm)
+		}
+	}
+	wantEvents := []string{"onStartupFinished", "onCommand:review.open", "onView:review.pane", "onUnitType:task", "*"}
+	if !reflect.DeepEqual(m.ActivationEvents, wantEvents) {
+		t.Fatalf("activationEvents = %v, want %v", m.ActivationEvents, wantEvents)
+	}
+	if m.Contributes == nil {
+		t.Fatalf("Contributes is nil")
+	}
+	if len(m.Contributes.Commands) != 1 || m.Contributes.Commands[0].ID != "review.open" {
+		t.Fatalf("Commands = %+v", m.Contributes.Commands)
+	}
+	if len(m.Contributes.Menus["node/context"]) != 1 || len(m.Contributes.Menus["inspector/title"]) != 1 {
+		t.Fatalf("Menus = %+v", m.Contributes.Menus)
+	}
+	if len(m.Contributes.Keybindings) != 1 || m.Contributes.Keybindings[0].Mac != "Cmd+Shift+M" {
+		t.Fatalf("Keybindings = %+v", m.Contributes.Keybindings)
+	}
+	if len(m.Contributes.ViewsContainers) != 1 || len(m.Contributes.Views) != 1 {
+		t.Fatalf("Views = %+v / %+v", m.Contributes.ViewsContainers, m.Contributes.Views)
+	}
+	if len(m.Contributes.StatusBar) != 1 || m.Contributes.StatusBar[0].Priority != 50 {
+		t.Fatalf("StatusBar = %+v", m.Contributes.StatusBar)
+	}
+	if m.Contributes.Configuration == nil || len(m.Contributes.Configuration.Properties) != 4 {
+		t.Fatalf("Configuration = %+v", m.Contributes.Configuration)
+	}
+	if len(m.Contributes.Slots) != 1 || m.Contributes.Slots[0].Mode != "after" {
+		t.Fatalf("Slots = %+v", m.Contributes.Slots)
+	}
+}
+
+func TestPluginManifestV2RejectsInvalidFields(t *testing.T) {
+	cases := []struct {
+		name  string
+		extra string
+		key   string
+	}{
+		{"bad manifest_version", `"manifest_version":3`, "plugins.err.manifest_version"},
+		{"bad activationEvent", `"activationEvents":["onHack:evil"]`, "plugins.err.activation_events"},
+		{"bad menu location", `"contributes":{"menus":{"topbar/hack":[{"command":"a.b"}]}}`, "plugins.err.contributes"},
+		{"bad slot target", `"contributes":{"slots":[{"target":"topbar.root","mode":"after"}]}`, "plugins.err.contributes"},
+		{"bad slot mode", `"contributes":{"slots":[{"target":"inspector.body","mode":"inject"}]}`, "plugins.err.contributes"},
+		{"bad slot entry traversal", `"contributes":{"slots":[{"target":"inspector.body","mode":"after","entry":"../pwn.html"}]}`, "plugins.err.contributes"},
+		{"bad config type", `"contributes":{"configuration":{"properties":{"x":{"type":"object"}}}}`, "plugins.err.contributes"},
+		{"bad config enum default", `"contributes":{"configuration":{"properties":{"x":{"type":"enum","enum":["a","b"],"default":"c"}}}}`, "plugins.err.contributes"},
+		{"bad statusBar alignment", `"contributes":{"statusBar":[{"id":"s1","text":"hi","alignment":"center"}]}`, "plugins.err.contributes"},
+		{"duplicate command id", `"contributes":{"commands":[{"id":"c.1","title":"One"},{"id":"c.1","title":"Two"}]}`, "plugins.err.contributes"},
+		{"empty keybinding key", `"contributes":{"keybindings":[{"command":"c.1","key":""}]}`, "plugins.err.contributes"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, errs := ParseManifest(validJSON(tc.extra))
+			if len(errs) == 0 {
+				t.Fatalf("expected error %q, got none", tc.key)
+			}
+			if errs[0].Key != tc.key {
+				t.Fatalf("got error %+v, want key %q", errs[0], tc.key)
+			}
+		})
+	}
+}

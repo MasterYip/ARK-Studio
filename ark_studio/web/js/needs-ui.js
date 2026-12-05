@@ -12,6 +12,8 @@ import { appendFolded } from "./show-more.js";
 import { apiFor, authenticatedUrl, mediaUrl } from "./api.js";
 import { openMediaLightbox } from "./image-viewer.js";
 import { attachImageContextMenu } from "./image-copy.js";
+import { attachVideoPreview } from "./video-preview.js";
+import { fileExtensionInfo } from "./simple-feed-model.js";
 import {
   borrowedSources, decisionOptions, groupExplain, groupNeeds, needsFilterActive, needsKind, needsLightboxItems,
   normalizeNeedsFilter, previewKind, runBatch, setNeedsGroupAll, toggleNeedsValue, NEEDS_FILTER_GROUPS,
@@ -890,11 +892,22 @@ function needsThumb(ctx, media, index, preview) {
   let stage;
   if (kind === "image") {
     stage = h("img", { src: still, alt: label, loading: "lazy", decoding: "async" });
-    // A thumbnail the server could not make: the original.
-    if (still !== src) stage.addEventListener("error", () => { if (stage.getAttribute("src") !== src) stage.src = src; }, { once: true });
+    // A thumbnail the server could not make: try original, else fall back to extension badge (never "?").
+    let triedOrig = still === src;
+    stage.addEventListener("error", () => {
+      if (!triedOrig) {
+        triedOrig = true;
+        stage.src = src;
+        return;
+      }
+      const extInfo = fileExtensionInfo(media);
+      stage.replaceWith(h("span", { class: `needs-thumb-file is-ext-${extInfo.kind}` },
+        h("span", { class: "sf-file-ext-badge" }, extInfo.label)));
+    });
   } else {
     const poster = still ? h("img", { src: still, alt: label, loading: "lazy", decoding: "async" }) : lazyVideo();
     stage = h("span", { class: "needs-video" }, poster, h("span", { class: "needs-play", "aria-hidden": "true" }, icon("play", "sm")));
+    if (src) attachVideoPreview(stage, { src, poster: still });
     if (still) {
       poster.addEventListener("error", () => {
         const video = lazyVideo();
@@ -1265,7 +1278,8 @@ export async function revealAnchor(ctx, anchor, selfUid = "") {
 export function openMediaAnchor(anchor) {
   const item = anchor.media_item;
   if (!item) { toast(t("review_req.anchor_missing"), "err"); return; }
-  const kind = item.preview_kind || previewKind(item) || (anchor.start != null ? "video" : "image");
+  const detected = item.preview_kind || previewKind(item);
+  const kind = detected || (anchor.start != null ? "video" : (item.is_image === false || item.url ? "file" : "image"));
   const timeLabel = anchor.start != null
     ? `${clockLabel(anchor.start)}${anchor.end != null ? `–${clockLabel(anchor.end)}` : ""}`
     : "";

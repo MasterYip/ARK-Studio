@@ -15,7 +15,7 @@ import { t, getLang } from "./i18n.js";
 import { api, apiFor, pluginRequest, authenticatedUrl } from "./api.js";
 import { toast, openModal } from "./components.js";
 import { icon } from "./icons.js";
-import { registerView, unregisterView, setViewCatalog, isViewDisplayed, WORKBENCH_CHANGED } from "./workbench.js";
+import { registerView, unregisterView, setViewCatalog, isViewDisplayed, splitViewInWorkbench, shellActive, WORKBENCH_CHANGED } from "./workbench.js";
 import { refreshNeeds } from "./needs-ui.js";
 import { reviewAcceptStatus, reviewSendBackStatus } from "./review-model.js";
 import {
@@ -27,6 +27,13 @@ import {
   createRateLimits, publicNodeDetail, publicTheme, publicComments, publicReview, MAX_MEDIA_BYTES,
 } from "./plugin-api.js";
 import { listPlugins, userPluginsEnabled, pluginDataBackend } from "./plugin-store.js";
+import {
+  pluginRegistry, matchesKeybinding, hasModifierShortcut,
+  loadPluginConfig, getPluginConfigValue, setPluginConfigValue, clearPluginConfig,
+} from "./plugin-core.js";
+import { validateSplitTree } from "./split-layout-model.js";
+import { openSplitWorkspace, closeAllSplitWorkspacesForPlugin } from "./split-layout-ui.js";
+import { syncShowcaseReviewPlugin } from "./plugin-showcase-review.js";
 
 export const registry = createRegistry();
 export const PLUGINS_CHANGED = "ark:plugins-changed";
@@ -92,6 +99,10 @@ export function unregisterViewPlugin(viewId, { forget = false } = {}) {
   const record = registry.unregister(viewId);
   if (!record) return;
   if (record.mounted) safely(() => record.impl.unmount?.());
+  if (!record.manifest?.builtin) {
+    disposePluginScope(record.manifest.id);
+    if (forget) clearPluginConfig(record.manifest.id);
+  }
   unregisterView(viewId, { forget });
   setViewCatalog(registry.viewDefaults());
 }
@@ -152,6 +163,41 @@ export function hiddenInspectorSectionsForActivePlugins() {
 
 // ------------------------------------------------------------ user plugins
 const userViews = new Set();
+const pluginScopes = new Map(); // pluginId -> Cordis PluginScope
+
+function disposePluginScope(pluginId) {
+  const pid = String(pluginId || "");
+  const scope = pluginScopes.get(pid);
+  if (scope) {
+    pluginScopes.delete(pid);
+    scope.dispose();
+  }
+  closeAllSplitWorkspacesForPlugin(pid);
+}
+
+function ensurePluginScope(pluginId) {
+  const pid = String(pluginId || "");
+  let scope = pluginScopes.get(pid);
+  if (!scope || scope.disposed) {
+    scope = pluginRegistry.createScope(pid);
+    pluginScopes.set(pid, scope);
+  }
+  return scope;
+}
+
+function dispatchCommandToFrame(viewId, commandId, args = []) {
+  const frameCtl = frames.get(viewId);
+  if (frameCtl) {
+    frameCtl.command(commandId, args);
+    return true;
+  }
+  return false;
+}
+
+export function refreshOfficialPlugins() {
+  syncShowcaseReviewPlugin(hostCtx);
+  window.dispatchEvent(new CustomEvent(PLUGINS_CHANGED));
+}
 
 function currentUser() {
   return String(hostCtx?.S?.session?.user || "");
@@ -160,20 +206,137 @@ function currentUser() {
 export async function loadUserPlugins() {
   for (const viewId of [...userViews]) unregisterViewPlugin(viewId);
   userViews.clear();
+  syncShowcaseReviewPlugin(hostCtx);
   if (!userPluginsEnabled()) { window.dispatchEvent(new CustomEvent(PLUGINS_CHANGED)); return []; }
   let records = [];
   try { records = await listPlugins(currentUser()); } catch { records = []; }
   for (const item of records) {
     if (!item.enabled) continue;
     try {
+      const viewId = pluginViewId(item.manifest);
+      const scope = ensurePluginScope(item.manifest.id);
+      scope.registerContributions(item.manifest, {
+        executeCommand: (cmdId, ...args) => dispatchCommandToFrame(viewId, cmdId, args),
+      });
       registerViewPlugin(item.manifest, sandboxAdapter(item));
-      userViews.add(pluginViewId(item.manifest));
+      userViews.add(viewId);
     } catch (err) {
       console.error("[ark plugin]", item.manifest?.id, err);
     }
   }
   window.dispatchEvent(new CustomEvent(PLUGINS_CHANGED));
   return records;
+}
+
+// ------------------------------------------------ P1 host extension queries
+
+export function getPluginWhenContext(unitOverride = null) {
+  const S = hostCtx?.S || {};
+  const unit = unitOverride || S.detail || (S.units || []).find((u) => u.id === S.selectedId) || null;
+  return {
+    inspectorOpen: Boolean(S.drawerOpen),
+    unitType: String(unit?.type || ""),
+    unitStatus: String(unit?.status || ""),
+    unitUid: String(unit?.uid || ""),
+    view: String(S.tab || ""),
+    tab: String(S.tab || ""),
+    layoutMode: shellActive() ? "workbench" : "classic",
+    theme: document.documentElement.dataset.theme === "dark" ? "dark" : "light",
+    lang: getLang(),
+  };
+}
+
+export function pluginPaletteCommands() {
+  if (!pluginRegistry.hasActiveExtensions()) return [];
+  const ctxObj = getPluginWhenContext();
+  return pluginRegistry.getCommands(ctxObj).map((cmd) => ({
+    id: `plugin:${cmd.id}`,
+    label: cmd.title,
+    cat: cmd.category || t("plugins.title"),
+    run: () => pluginRegistry.executeCommand(cmd.id),
+  }));
+}
+
+export function pluginUnitMenuItems(unit) {
+  if (!pluginRegistry.hasActiveExtensions()) return [];
+  const ctxObj = getPluginWhenContext(unit);
+  const menus = pluginRegistry.getMenus("node/context", ctxObj);
+  if (!menus.length) return [];
+  return menus.map((item) => {
+    const cmd = pluginRegistry.getCommand(item.command);
+    return {
+      id: `plugin-menu:${item.uid}`,
+      label: item.title || cmd?.title || item.command,
+      icon: item.icon || cmd?.icon || "puzzle",
+      onClick: () => {
+        if (typeof item.handler === "function") item.handler(unit);
+        else pluginRegistry.executeCommand(item.command, unit);
+      },
+    };
+  });
+}
+
+export function pluginInspectorTitleActions(unit) {
+  if (!pluginRegistry.hasActiveExtensions()) return [];
+  const ctxObj = getPluginWhenContext(unit);
+  const menus = pluginRegistry.getMenus("inspector/title", ctxObj);
+  if (!menus.length) return [];
+  return menus.map((item) => {
+    const cmd = pluginRegistry.getCommand(item.command);
+    const label = item.title || cmd?.title || item.command;
+    const iconName = item.icon || cmd?.icon || "puzzle";
+    return h("button", {
+      class: "icon-btn plugin-inspector-action",
+      type: "button",
+      title: label,
+      "aria-label": label,
+      dataset: { pluginId: item.pluginId, command: item.command },
+      onclick: () => {
+        if (typeof item.handler === "function") item.handler(unit);
+        else pluginRegistry.executeCommand(item.command, unit);
+      },
+    }, icon(iconName, "sm"));
+  });
+}
+
+export function pluginInspectorSlots(target, unit) {
+  if (!pluginRegistry.hasActiveExtensions()) return [];
+  const ctxObj = getPluginWhenContext(unit);
+  const matching = pluginRegistry.getSlots(target, ctxObj);
+  if (!matching.length) return [];
+  const out = [];
+  for (const slot of matching) {
+    let el = null;
+    if (typeof slot.render === "function") {
+      el = safely(() => slot.render({ ctx: hostCtx, unit, target }));
+    }
+    if (!el) continue;
+    const wrap = h("div", {
+      class: "plugin-slot-mount",
+      dataset: { pluginId: slot.pluginId, slotTarget: target, slotMode: slot.mode },
+    }, el);
+    out.push({ mode: slot.mode, el: wrap });
+  }
+  return out;
+}
+
+export function pluginKeyDown(event) {
+  if (!pluginRegistry.hasActiveExtensions()) return false;
+  const target = event?.target;
+  const typing = Boolean(target && (["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName) || target.isContentEditable));
+  const isMac = /mac/i.test(String(globalThis.navigator?.platform || globalThis.navigator?.userAgent || ""));
+  const ctxObj = getPluginWhenContext();
+  const bindings = pluginRegistry.getKeybindings(ctxObj);
+  for (const kb of bindings) {
+    const rawCombo = isMac && kb.mac ? kb.mac : kb.key;
+    if (typing && !hasModifierShortcut(rawCombo)) continue;
+    if (matchesKeybinding(event, kb, { isMac })) {
+      event.preventDefault();
+      pluginRegistry.executeCommand(kb.command);
+      return true;
+    }
+  }
+  return false;
 }
 
 // ----------------------------------------------------- the sandbox adapter
@@ -471,6 +634,74 @@ const HANDLERS = {
     }));
     return { uid: params.uid, action: params.action, status: nextStatus, ok: true };
   },
+  // Plugin Platform v2 (P1 / T-0289, D-0121): commands, statusBar, config, split layout & view split.
+  "commands.register": (record, params, plugin) => {
+    const scope = ensurePluginScope(plugin.id);
+    scope.registerCommand({
+      id: params.id,
+      title: params.title,
+      icon: params.icon || "",
+      category: params.category || plugin.name,
+      when: params.when || "",
+      handler: (...args) => dispatchCommandToFrame(plugin.viewId, params.id, args),
+    });
+    return { id: params.id, ok: true };
+  },
+  "commands.execute": (record, params) => {
+    const ran = pluginRegistry.executeCommand(params.id, ...(params.args || []));
+    return { id: params.id, ok: Boolean(ran) };
+  },
+  "statusbar.set": (record, params, plugin) => {
+    const scope = ensurePluginScope(plugin.id);
+    if (params.remove) {
+      // Disposing only this statusBar item by re-registering/removing via registry snapshot is handled cleanly:
+      const existing = pluginRegistry.getStatusBarItems().find((s) => s.pluginId === plugin.id && s.id === params.id);
+      if (existing) scope.registerStatusBar({ ...existing, text: "", when: "false" });
+      return { id: params.id, removed: true };
+    }
+    scope.registerStatusBar({
+      id: params.id,
+      text: params.text,
+      tooltip: params.tooltip || "",
+      command: params.command || "",
+      alignment: params.alignment || "right",
+      priority: params.priority || 0,
+      when: params.when || "",
+    });
+    return { id: params.id, ok: true };
+  },
+  "config.get": (record, params, plugin) => {
+    const schema = pluginRegistry.getConfigSchema(plugin.id);
+    return params.key ? getPluginConfigValue(plugin.id, params.key, schema) : loadPluginConfig(plugin.id, schema);
+  },
+  "config.set": (record, params, plugin) => {
+    const schema = pluginRegistry.getConfigSchema(plugin.id);
+    const value = setPluginConfigValue(plugin.id, params.key, params.value, schema);
+    return { key: params.key, value, ok: true };
+  },
+  "ui.split.open": async (record, params, plugin) => {
+    const valid = validateSplitTree(params.tree);
+    if (!valid.ok) throw fail("bad_params", valid.errors[0] || "invalid split tree");
+    let unit = hostCtx?.S?.detail || null;
+    if (params.unit && params.unit !== unit?.uid) {
+      try { const data = await apiFor(hostCtx).unit(params.unit); unit = data?.unit || data || unit; } catch { /* fallback */ }
+    }
+    const ws = openSplitWorkspace({
+      id: `${plugin.id}:${params.id}`,
+      title: params.title || plugin.name,
+      tree: params.tree,
+      defaultTree: params.tree,
+      unit,
+      ctx: hostCtx,
+      pluginId: plugin.id,
+    });
+    return { id: ws.id, ok: true };
+  },
+  "views.split": (record, params, plugin) => {
+    const targetViewId = params.viewId || plugin.viewId;
+    const ok = splitViewInWorkbench(targetViewId, { direction: params.direction });
+    return { viewId: targetViewId, ok };
+  },
 };
 
 // The bar above a plugin's view while it may write without asking (drawn by
@@ -534,6 +765,9 @@ function sandboxAdapter(item) {
       frames.set(viewId, {
         event(event, data) {
           if (loaded) send({ type: "ark-plugin-event", event, data: eventData(event, data) });
+        },
+        command(id, args = []) {
+          if (loaded) send({ type: "ark-plugin-command", id, args });
         },
       });
       listener = async (event) => {

@@ -386,7 +386,9 @@ final class NeedsList {
             case "kind":
                 return notice ? Collections.emptyList() : Collections.singletonList(centerKind(item));
             case "assignee":
-                return notice ? Collections.emptyList() : Collections.singletonList(ReviewUi.str(item, "assignee_effective"));
+                return notice ? Collections.emptyList()
+                        : Collections.singletonList(
+                                com.masteryip.arkstudio.model.SimpleFeedModel.resolveItemAssigneeLabel(item));
             default:
                 String type = ReviewUi.str(item, "type");
                 return notice && type.isEmpty() ? Collections.emptyList() : Collections.singletonList(type);

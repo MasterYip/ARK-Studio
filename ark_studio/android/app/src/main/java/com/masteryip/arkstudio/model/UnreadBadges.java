@@ -121,9 +121,17 @@ public final class UnreadBadges {
             this.label = cap(this.count);
         }
 
-        /** Parses {@code GET/POST /api/agent-sessions/notices}. */
+        /**
+         * Parses {@code GET/POST /api/agent-sessions/notices}.
+         * Respects Desktop {@code prefs.done_unread} (T-0300): when {@code prefs} explicitly
+         * sets {@code done_unread=false}, cleanly finished ({@code outcome=="done"}) sessions
+         * are excluded from unread badge counts and {@link #unseenById}.
+         */
         public static SessionBadge fromNotices(JSONObject resp) {
             if (resp == null) return EMPTY;
+            JSONObject prefs = resp.optJSONObject("prefs");
+            boolean allowDone = prefs == null || !prefs.has("done_unread")
+                    || prefs.optBoolean("done_unread", false);
             Map<String, String> byId = new LinkedHashMap<>();
             int done = 0;
             int errors = 0;
@@ -137,14 +145,15 @@ public final class UnreadBadges {
                     if (id.isEmpty()) continue;
                     String outcome = item.optString("outcome", "").trim();
                     if (outcome.isEmpty()) outcome = "done";
+                    if (!allowDone && "done".equals(outcome)) continue;
                     byId.put(id, outcome);
                     if ("error".equals(outcome)) errors++;
                     else if ("waiting".equals(outcome)) waiting++;
                     else done++;
                 }
             }
-            if (byId.isEmpty()) {
-                done = Math.max(0, resp.optInt("done", 0));
+            if (items == null && byId.isEmpty()) {
+                done = allowDone ? Math.max(0, resp.optInt("done", 0)) : 0;
                 errors = Math.max(0, resp.optInt("errors", 0));
                 waiting = Math.max(0, resp.optInt("waiting", 0));
                 int total = done + errors + waiting;
@@ -283,11 +292,16 @@ public final class UnreadBadges {
             this.perProject = Collections.unmodifiableMap(new LinkedHashMap<>(perProject));
         }
 
-        /** Parses {@code GET /api/me/board} into cross-project unread count and per-project counts. */
+        /**
+         * Parses {@code GET /api/me/board} into cross-project unread count and per-project counts,
+         * aligned with Desktop T-0300 ({@code session_prefs.done_unread}) and Review Group batch
+         * reply deduplication so Full Mode and Simple Mode counts never diverge.
+         */
         public static BoardBadge fromBoard(JSONObject resp) {
             if (resp == null) return EMPTY;
             JSONArray projects = resp.optJSONArray("projects");
             if (projects == null) return EMPTY;
+            boolean allowDoneUnread = SimpleFeedModel.isBoardDoneUnreadEnabled(resp);
             Map<String, ProjectCount> byProject = new LinkedHashMap<>();
             int grandNew = 0;
             for (int i = 0; i < projects.length(); i++) {
@@ -303,9 +317,22 @@ public final class UnreadBadges {
                         String kind = keys.next();
                         JSONArray items = groups.optJSONArray(kind);
                         if (items == null) continue;
+                        java.util.Set<String> seenRgReplies = "reply".equals(kind)
+                                ? new java.util.LinkedHashSet<>() : null;
                         for (int j = 0; j < items.length(); j++) {
                             JSONObject item = items.optJSONObject(j);
                             if (item == null) continue;
+                            if ("session".equals(kind) && !allowDoneUnread) {
+                                String st = item.optString("state", item.optString("status", ""))
+                                        .trim().toLowerCase(java.util.Locale.ROOT);
+                                if ("done".equals(st)) continue;
+                            }
+                            if (seenRgReplies != null) {
+                                String dedupKey = SimpleFeedModel.reviewGroupReplyDedupKeyForJson(id, item);
+                                if (!dedupKey.isEmpty() && !seenRgReplies.add(dedupKey)) {
+                                    continue;
+                                }
+                            }
                             projTotal++;
                             if (item.optBoolean("new", false)) projNew++;
                         }

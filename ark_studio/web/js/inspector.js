@@ -4,6 +4,8 @@ import { t, typeLabel, statusLabel, impLabel, relLabel, originLabel, logLabel, n
 import { icon } from "./icons.js";
 import { createImageViewer, openImageLightbox, openMediaLightbox } from "./image-viewer.js";
 import { attachImageContextMenu } from "./image-copy.js";
+import { attachVideoPreview } from "./video-preview.js";
+import { fileExtensionInfo } from "./simple-feed-model.js";
 import { api, mediaUrl } from "./api.js";
 import { confirmDialog, openLinkModal, openDispatchModal, openModal, toast, actorEl, canRunWithAgent } from "./components.js";
 import { mediaSource, mediaPreviewable } from "./editor-media.js";
@@ -30,7 +32,9 @@ import {
   UNIT_SAVED_EVENT, UNIT_RESTORE_CHECK_EVENT, saveUnitDraft, compressImage, fileToBase64, openMediaExternal,
 } from "./unit-edit.js";
 import { shellActive, viewHost, revealView, showView, ensureViewContainerMinWidth, render as renderWorkbench } from "./workbench.js";
-import { hiddenInspectorSectionsForActivePlugins, PLUGINS_CHANGED } from "./plugin-host.js";
+import {
+  hiddenInspectorSectionsForActivePlugins, pluginInspectorTitleActions, pluginInspectorSlots, PLUGINS_CHANGED,
+} from "./plugin-host.js";
 import { presenceDetailsLine } from "./presence-ui.js";
 import { inspectorReadOnly, savedMode } from "./read-edit-mode.js";
 import { markersFor, markerMenuChildren, removeMarkersChange, isMarkerTag } from "./markers.js";
@@ -501,19 +505,20 @@ function renderInspector(ctx, unit, {
       return item.preview_kind === "video" || k === "video" || /\.(mp4|webm|mov|m4v|ogv)(\?|#|$)/i.test(String(item.url || ""));
     };
     const isImageItem = (item) => !isVideoItem(item) && (item.preview_kind === "image" || item.is_image || isImageUrl(item.url) || Boolean(item.thumb_url));
-    const visualItems = media.filter((m) => isImageItem(m) || isVideoItem(m));
-    if (!visualItems.length) {
+    const carouselItems = media;
+    if (!carouselItems.length) {
       mediaCarouselHost.hidden = true;
       return;
     }
     mediaCarouselHost.hidden = false;
-    const openVisualAt = (item) => {
-      const idx = visualItems.indexOf(item);
+    const openCarouselAt = (item) => {
+      const idx = carouselItems.indexOf(item);
       if (idx < 0) return;
       openMediaLightbox({
-        items: visualItems.map((m) => ({
+        items: carouselItems.map((m) => ({
           ...m,
-          kind: isVideoItem(m) ? "video" : "image",
+          kind: isVideoItem(m) ? "video" : isImageItem(m) ? "image" : "file",
+          is_image: isImageItem(m),
           caption: m.caption || m.kind || unit.title || "",
         })),
         index: idx,
@@ -525,33 +530,45 @@ function renderInspector(ctx, unit, {
 
     const track = h("div", { class: "inspector-media-track", "data-inspector-media-carousel": "1" });
     track.addEventListener("wheel", (event) => stripWheel(track, event), { passive: false });
-    for (const item of visualItems) {
+    for (const item of carouselItems) {
       const isVid = isVideoItem(item);
-      const isImg = !isVid;
+      const isImg = isImageItem(item);
+      const extInfo = fileExtensionInfo(item);
       const label = item.caption || String(item.url || "").split("/").pop() || item.kind || t("inspector.media");
       const rawSrc = mediaUrl(item);
       const posterSrc = item.poster_url ? mediaUrl({ ...item, raw_url: item.poster_url, url: item.poster_url }) : "";
       const fallbackThumb = item.thumb_url ? mediaUrl({ ...item, raw_url: item.thumb_url, url: item.thumb_url }) : "";
+      const makeFileStage = () => h("span", { class: `inspector-carousel-file is-ext-${extInfo.kind}`, "data-file-ext": extInfo.label },
+        h("span", { class: "sf-file-ext-badge" }, extInfo.label));
       let stage;
       if (isImg) {
         const img = h("img", { src: rawSrc || fallbackThumb, alt: label, loading: "lazy", decoding: "async" });
-        if (fallbackThumb && rawSrc && fallbackThumb !== rawSrc) {
-          img.addEventListener("error", () => { if (img.getAttribute("src") !== fallbackThumb) img.src = fallbackThumb; }, { once: true });
-        }
+        let triedFallback = !fallbackThumb || (rawSrc || fallbackThumb) === fallbackThumb;
+        img.addEventListener("error", () => {
+          if (!triedFallback) {
+            triedFallback = true;
+            img.src = fallbackThumb;
+            return;
+          }
+          img.replaceWith(makeFileStage());
+        });
         stage = img;
-      } else {
+      } else if (isVid) {
         const poster = posterSrc
           ? h("img", { src: posterSrc, alt: label, loading: "lazy", decoding: "async" })
           : reuseMedia(keptMedia, h("video", { src: `${rawSrc}#t=0.1`, muted: true, playsinline: true, preload: "metadata" }));
         stage = h("span", { class: "inspector-carousel-video" },
           poster,
           h("span", { class: "inspector-carousel-play", "aria-hidden": "true" }, icon("play", "sm")));
+        if (rawSrc) attachVideoPreview(stage, { src: rawSrc, poster: posterSrc, priority: true });
+      } else {
+        stage = makeFileStage();
       }
       const slide = h("button", {
-        class: `inspector-carousel-slide ${isVid ? "is-video" : "is-image"}`,
+        class: `inspector-carousel-slide ${isVid ? "is-video" : isImg ? "is-image" : "is-file"}`,
         type: "button",
         title: label,
-        onclick: () => openVisualAt(item),
+        onclick: () => openCarouselAt(item),
       }, stage, h("span", { class: "inspector-carousel-cap" }, label));
       if (isImg) attachImageContextMenu(slide, () => ({ src: rawSrc, kind: "image", caption: label }));
       track.appendChild(slide);
@@ -565,13 +582,22 @@ function renderInspector(ctx, unit, {
     if (!media.length) { mediaList.appendChild(h("div", { class: "muted", style: { fontSize: "var(--fs-xs)" } }, t("inspector.no_media"))); return; }
     for (const item of media) {
       const isImg = item.is_image || isImageUrl(item.url);
-      // Videos show their first frame (metadata only) with a play mark, not a file icon.
+      // Videos show their first frame (metadata only) with a play mark; other files show their extension badge.
       const isVideo = !isImg && (item.kind === "video" || /\.(mp4|webm|mov|m4v|ogv)(\?|#|$)/i.test(String(item.url || "")));
-      const still = isImg ? h("img", { src: mediaUrl(item), alt: item.caption || "" })
-        : isVideo ? h("span", { class: "thumb-video" },
+      const extInfo = fileExtensionInfo(item);
+      const makeExtBadge = () => h("span", { class: `thumb-file-ext is-ext-${extInfo.kind}`, title: extInfo.label }, extInfo.label);
+      let still;
+      if (isImg) {
+        const img = h("img", { src: mediaUrl(item), alt: item.caption || "" });
+        img.addEventListener("error", () => { img.replaceWith(makeExtBadge()); }, { once: true });
+        still = img;
+      } else if (isVideo) {
+        still = h("span", { class: "thumb-video" },
           reuseMedia(keptMedia, h("video", { src: `${mediaUrl(item)}#t=0.1`, muted: true, playsinline: true, preload: "metadata" })),
-          h("span", { class: "thumb-play", "aria-hidden": "true" }, icon("play", "sm")))
-        : icon("file", "sm");
+          h("span", { class: "thumb-play", "aria-hidden": "true" }, icon("play", "sm")));
+      } else {
+        still = makeExtBadge();
+      }
       const thumb = h("div", { class: "thumb", onclick: (event) => activateMedia(item, event) }, still);
       if (isImg) attachImageContextMenu(thumb, () => ({ src: mediaUrl(item), kind: "image", caption: item.caption }));
       mediaList.appendChild(h("div", { class: "media-item", dataset: { mediaId: item.id } },
@@ -963,6 +989,7 @@ function renderInspector(ctx, unit, {
   const openInspectorMenu = (x, y, returnFocus = null) => {
     openContextMenu({ x, y, items: buildInspectorMenuItems(), returnFocus });
   };
+  const pluginTitleActions = preview ? [] : pluginInspectorTitleActions(unit);
   const head = h("div", {
     class: "drawer-head",
     oncontextmenu: (event) => {
@@ -976,6 +1003,7 @@ function renderInspector(ctx, unit, {
       h("span", { class: "uid" }, unit.uid),
       h("span", { class: "status-pill", style: { "--status-color": statusColor(unit.status) } }, h("i"), statusLabel(unit.status))),
     h("div", { class: "drawer-actions" },
+    ...pluginTitleActions,
     jumpCommentsBtn,
     splitCommentsBtn,
     readOnly ? null : modeButton,
@@ -1033,6 +1061,14 @@ function renderInspector(ctx, unit, {
     crossProjectSection(unit) ? readSection(t("cross_project.title"), crossProjectSection(unit)) : null,
     !hideBody && unit.body && readOnly ? collapsibleReadBodySection(unit, keptMedia) : null,
   ].filter(Boolean);
+  const withSlot = (target, nodes) => {
+    const items = preview ? [] : pluginInspectorSlots(target, unit);
+    if (!items.length) return nodes;
+    const before = items.filter((s) => s.mode === "before").map((s) => s.el);
+    const replace = items.filter((s) => s.mode === "replace").map((s) => s.el);
+    const after = items.filter((s) => s.mode === "after").map((s) => s.el);
+    return replace.length ? [...before, ...replace, ...after] : [...before, ...nodes, ...after];
+  };
   const readAfterComments = [
     markersFor({ tags }).length ? readSection(t("inspector.markers"),
       h("div", { class: "marker-editor read-markers" }, markerChips(false))) : null,
@@ -1042,7 +1078,7 @@ function renderInspector(ctx, unit, {
     hideLinks ? null : readSection(t("inspector.connections"), h("div", { class: "read-links" },
       h("div", { class: "muted" }, t("inspector.outgoing")), linksOut,
       h("div", { class: "muted", style: { marginTop: "7px" } }, t("inspector.incoming")), linksIn)),
-    hideMedia ? null : readSection(t("inspector.media"), mediaList, "media"),
+    ...(hideMedia ? [] : withSlot("inspector.media", [readSection(t("inspector.media"), mediaList, "media")])),
     hideActivity ? null : readSection(t("inspector.activity"), act),
   ].filter(Boolean);
   // Read mode has no footer: Edit is the header's mode button (also the
@@ -1087,7 +1123,7 @@ function renderInspector(ctx, unit, {
       h("div", { style: { fontSize: "var(--fs-xs)", fontWeight: "var(--fw-medium)", color: "var(--mute)", margin: "7px 0 5px" } }, t("inspector.incoming")),
       linksIn,
       h("button", { class: "btn sm ghost", style: { marginTop: "7px" }, onclick: () => openLinkModal(ctx, unit) }, icon("link", "sm"), t("inspector.add_connection"))),
-    hideMedia ? null : h("div", { class: "link-section", "data-inspector-section": "media" },
+    ...(hideMedia ? [] : withSlot("inspector.media", [h("div", { class: "link-section", "data-inspector-section": "media" },
       h("h4", null, t("inspector.media"), h("span", { style: { color: "var(--mute)", fontWeight: "400", textTransform: "none", letterSpacing: "0" } }, media.length)),
       mediaList,
       h("div", { class: "media-composer" },
@@ -1096,7 +1132,7 @@ function renderInspector(ctx, unit, {
         h("div", { class: "media-source-row" }, chooseMediaBtn, addMediaBtn),
         h("div", { class: "field-row" }, mediaKind, mediaCaption),
         h("div", { class: "muted media-hint" }, t("inspector.media_hint")),
-        mediaFileInput)),
+        mediaFileInput))])),
     hideActivity ? null : h("div", { class: "link-section" },
       h("h4", null, t("inspector.activity")),
       act),
@@ -1115,13 +1151,14 @@ function renderInspector(ctx, unit, {
       splitCommentsBtn.setAttribute("aria-pressed", splitActive ? "true" : "false");
     }
     bodyEl.replaceChildren();
+    const commentsNodes = hideComments ? [] : withSlot("inspector.comments", [comments]);
     if (splitActive && !hideComments) {
-      const mainCol = h("div", { class: "inspector-split-main" }, ...mainBefore, ...mainAfter);
-      const commentsCol = h("div", { class: "inspector-split-comments" }, comments);
+      const mainCol = h("div", { class: "inspector-split-main" }, ...withSlot("inspector.body", [...mainBefore, ...mainAfter]));
+      const commentsCol = h("div", { class: "inspector-split-comments" }, ...commentsNodes);
       comments.expandSection?.();
       bodyEl.append(mainCol, commentsCol);
     } else {
-      bodyEl.append(...mainBefore, ...(hideComments ? [] : [comments]), ...mainAfter);
+      bodyEl.append(...withSlot("inspector.body", [...mainBefore, ...commentsNodes, ...mainAfter]));
     }
   };
   setSplitMode = (next, { widen = false } = {}) => {
@@ -1153,7 +1190,12 @@ function renderInspector(ctx, unit, {
     }
   };
   applySplitLayout(splitActive);
-  drawer.append(...[head, presenceDetailsLine(unit), bodyEl, foot].filter(Boolean));
+  drawer.append(...[
+    ...withSlot("inspector.header", [head]),
+    presenceDetailsLine(unit),
+    bodyEl,
+    ...withSlot("inspector.footer", foot ? [foot] : []),
+  ].filter(Boolean));
   if (!docked) {
     head.addEventListener("pointerdown", (event) => {
       if (event.button !== 0 || event.target.closest("button,input,textarea,select,a")) return;

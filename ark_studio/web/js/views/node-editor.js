@@ -20,6 +20,7 @@ import {
 } from "../node-model.js";
 import { hashText } from "../rich-model.js";
 import { openImageLightbox } from "../image-viewer.js";
+import { attachInlineVideoAutoplay } from "../video-preview.js";
 import { attachImageContextMenu, delegateImageContextMenu } from "../image-copy.js";
 import {
   UNIT_SAVED_EVENT, saveUnitDraft, uploadUnitFile, addUnitMediaUrl, openMediaExternal,
@@ -716,6 +717,7 @@ function mediaCard(state, item) {
     attachImageContextMenu(stage, () => ({ src, kind: "image", caption: label }));
   } else if (kind === "video") {
     stage = h("video", { class: "nd-video", src, controls: true, preload: "metadata", playsinline: true, dataset: { mediaId: item.id } });
+    attachInlineVideoAutoplay(stage);
   } else if (kind === "audio") {
     stage = h("div", { class: "nd-audio" }, icon("play", "lg"), h("audio", { src, controls: true, preload: "metadata" }));
   } else {

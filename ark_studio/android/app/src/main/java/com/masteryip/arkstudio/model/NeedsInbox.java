@@ -25,6 +25,17 @@ public final class NeedsInbox {
             JSONArray replies,
             JSONArray unread)
             throws JSONException {
+        return merge(needs, groups, batches, replies, unread, true);
+    }
+
+    public static JSONArray merge(
+            JSONArray needs,
+            JSONObject groups,
+            JSONArray batches,
+            JSONArray replies,
+            JSONArray unread,
+            boolean allowDoneSessions)
+            throws JSONException {
         if (groups == null) groups = new JSONObject();
         JSONArray result = new JSONArray();
         Set<String> listed = new HashSet<>();
@@ -65,12 +76,12 @@ public final class NeedsInbox {
         }
 
         if (batches == null) {
-            append(result, "assigned", groups.optJSONArray("assigned"), null, listed, lines);
+            append(result, "assigned", groups.optJSONArray("assigned"), null, listed, lines, allowDoneSessions);
         } else {
             for (int i = 0; i < batches.length(); i++) {
                 JSONObject batch = batches.optJSONObject(i);
                 if (batch != null)
-                    append(result, "assigned", batch.optJSONArray("units"), batch, listed, lines);
+                    append(result, "assigned", batch.optJSONArray("units"), batch, listed, lines, allowDoneSessions);
             }
         }
         append(
@@ -79,8 +90,9 @@ public final class NeedsInbox {
                 replies == null ? groups.optJSONArray("reply") : replies,
                 null,
                 new HashSet<>(),
-                lines);
-        append(result, "session", groups.optJSONArray("session"), null, new HashSet<>(), lines);
+                lines,
+                allowDoneSessions);
+        append(result, "session", groups.optJSONArray("session"), null, new HashSet<>(), lines, allowDoneSessions);
         return result;
     }
 
@@ -90,11 +102,18 @@ public final class NeedsInbox {
             JSONArray entries,
             JSONObject batch,
             Set<String> seen,
-            Map<String, JSONArray> lines)
+            Map<String, JSONArray> lines,
+            boolean allowDoneSessions)
             throws JSONException {
+        Set<String> seenRgReplies = "reply".equals(kind) ? new LinkedHashSet<>() : null;
         for (int i = 0; entries != null && i < entries.length(); i++) {
             JSONObject raw = entries.optJSONObject(i);
             if (raw == null) continue;
+            if ("session".equals(kind) && !allowDoneSessions) {
+                String st = value(raw, "state");
+                if (st.isEmpty()) st = value(raw, "status");
+                if ("done".equalsIgnoreCase(st)) continue;
+            }
             String uid = value(raw, "session".equals(kind) ? "task_ref" : "uid");
             String key;
             switch (kind) {
@@ -109,6 +128,10 @@ public final class NeedsInbox {
                     key = uid;
             }
             if (key.isEmpty() || !seen.add(key)) continue;
+            if (seenRgReplies != null) {
+                String rgDedup = SimpleFeedModel.reviewGroupReplyDedupKeyForJson("", raw);
+                if (!rgDedup.isEmpty() && !seenRgReplies.add(rgDedup)) continue;
+            }
             JSONObject item = new JSONObject(raw.toString());
             item.put("_center_kind", kind);
             if (batch != null) {

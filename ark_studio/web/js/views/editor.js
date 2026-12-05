@@ -27,6 +27,7 @@ import { h, clear, richText, highlightCode, fmtDateTime, typesetMermaid, mermaid
 import { dirOf } from "../rich-model.js";
 import { vizBlock, vizFrame } from "../viz.js";
 import { createImageViewer, openImageLightbox } from "../image-viewer.js";
+import { tryAutoplayVideo } from "../video-preview.js";
 import { t, localizeServer } from "../i18n.js";
 import { icon } from "../icons.js";
 import { api, authenticatedUrl, mediaUrl, appUrl } from "../api.js";
@@ -1199,6 +1200,7 @@ function mediaViewer(tab, viewer, view) {
   }
   if (viewer === "video") {
     const video = h("video", { class: "ed-video", src: url, controls: true, preload: "metadata", playsinline: true });
+    tryAutoplayVideo(video);
     video.addEventListener("loadedmetadata", () => {
       const secs = Math.round(video.duration || 0);
       setStatus(`${video.videoWidth} × ${video.videoHeight} · ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`);

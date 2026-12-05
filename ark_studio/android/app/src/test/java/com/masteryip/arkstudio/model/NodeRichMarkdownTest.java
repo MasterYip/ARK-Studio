@@ -92,4 +92,42 @@ public class NodeRichMarkdownTest {
         assertEquals("unit", Markdown.linkKind("X-0142"));
         assertEquals("unit", Markdown.linkKind("RG-12"));
     }
+
+    @Test
+    public void bareWebUrlsAndInlineCodeUrlsLinkifyWithCjkCutoffAndFilenameExclusion() {
+        assertEquals("https://example.com/a", Markdown.bareUrlEnd("https://example.com/a（点击查看）"));
+        assertEquals("https://en.wikipedia.org/wiki/Foo_(bar)",
+                Markdown.bareUrlEnd("https://en.wikipedia.org/wiki/Foo_(bar))."));
+        assertEquals("https://www.example.com/docs", Markdown.normalizeBareWebUrl("www.example.com/docs"));
+        assertEquals("http://localhost:8890/home", Markdown.normalizeBareWebUrl("localhost:8890/home"));
+        assertEquals("http://127.0.0.1:8890", Markdown.normalizeBareWebUrl("127.0.0.1:8890"));
+        assertEquals("https://github.com/MasterYip/ARK-Studio",
+                Markdown.normalizeBareWebUrl("github.com/MasterYip/ARK-Studio"));
+        assertEquals("https://arxiv.org", Markdown.normalizeBareWebUrl("arxiv.org"));
+
+        // Filenames and unsafe schemes must NOT become web URLs
+        assertEquals("", Markdown.normalizeBareWebUrl("app.js"));
+        assertEquals("", Markdown.normalizeBareWebUrl("manifest.go"));
+        assertEquals("", Markdown.normalizeBareWebUrl("README.md"));
+        assertEquals("", Markdown.normalizeBareWebUrl("color-tokens.json"));
+        assertEquals("", Markdown.normalizeBareWebUrl("model.ai"));
+        assertEquals("", Markdown.normalizeBareWebUrl("javascript:alert(1)"));
+
+        Markdown.Inline inline = Markdown.inline(
+                "访问 https://example.com/docs（中文） 或 www.example.com/guide 和 github.com/MasterYip/ARK-Studio，"
+                        + "行内 `https://example.com/code` 与 `arxiv.org`，"
+                        + "省略协议 [官网](example.com/home)；"
+                        + "排除 app.js、README.md、alice@example.com。");
+        List<String> hrefs = new ArrayList<>();
+        for (Markdown.Span span : inline.spans) {
+            if (span.type == Markdown.Span.LINK) hrefs.add(span.href);
+        }
+        assertTrue(hrefs.contains("https://example.com/docs"));
+        assertTrue(hrefs.contains("https://www.example.com/guide"));
+        assertTrue(hrefs.contains("https://github.com/MasterYip/ARK-Studio"));
+        assertTrue(hrefs.contains("https://example.com/code"));
+        assertTrue(hrefs.contains("https://arxiv.org"));
+        assertTrue(hrefs.contains("https://example.com/home"));
+        assertEquals(6, hrefs.size());
+    }
 }

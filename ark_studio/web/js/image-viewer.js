@@ -18,6 +18,7 @@ import { t } from "./i18n.js";
 import { icon } from "./icons.js";
 import { contextMenuOpen } from "./context-menu.js";
 import { attachImageContextMenu } from "./image-copy.js";
+import { fileExtensionInfo } from "./simple-feed-model.js";
 import {
   clampPan, distance, fitScale, fitView, formatZoom, midpoint, panBy, pinchView, stepScale, wheelFactor, zoomAt,
 } from "./image-viewer-model.js";
@@ -265,14 +266,15 @@ export function openImageLightbox({ src, alt = "", title = "", meta = "", action
 
 /** What the media lightbox shows for an attachment. */
 export function mediaLightboxKind(item = {}) {
-  const url = String(item.url || item.raw_url || "").split(/[?#]/)[0].toLowerCase();
-  const ext = (/\.([a-z0-9]+)$/.exec(url) || [])[1] || "";
+  const pathHint = String(item.sourceUrl || item.filename || item.url || item.raw_url || "").split(/[?#]/)[0].toLowerCase();
+  const ext = (/\.([a-z0-9]+)$/.exec(pathHint) || [])[1] || "";
   const kind = String(item.kind || "").toLowerCase();
-  if (item.is_image || kind === "image" || /^data:image\//i.test(item.url || "")
-    || ["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "avif"].includes(ext)) return "image";
   if (kind === "video" || ["mp4", "webm", "mov", "m4v", "ogv"].includes(ext)) return "video";
   if (kind === "audio" || ["mp3", "wav", "ogg", "oga", "m4a", "aac", "flac", "opus"].includes(ext)) return "audio";
   if (kind === "pdf" || ext === "pdf") return "pdf";
+  if (kind === "file" || item.is_image === false) return "file";
+  if (item.is_image || kind === "image" || /^data:image\//i.test(item.url || "")
+    || ["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "avif"].includes(ext)) return "image";
   return "file";
 }
 
@@ -329,8 +331,28 @@ export function openMediaLightbox({ items = [], index = 0, title = "", srcOf = (
     const src = srcOf(item);
     const kind = mediaLightboxKind(item);
     stage.dataset.kind = kind;
+    const renderFileCard = () => {
+      const extInfo = fileExtensionInfo(item);
+      stage.dataset.kind = "file";
+      stage.replaceChildren(
+        h("div", { class: "iv-file" },
+          h("span", { class: `iv-file-ext is-ext-${extInfo.kind}` }, extInfo.label),
+          h("div", { class: "iv-file-name" }, label),
+          openBtn ? h("button", { class: "btn primary sm", type: "button", onclick: () => onOpen(item) }, icon("external", "sm"), t("action.open")) : null),
+      );
+    };
     if (kind === "image") {
-      viewer = createImageViewer({ src, alt: label, mode: "lightbox", onClose: close });
+      viewer = createImageViewer({
+        src,
+        alt: label,
+        mode: "lightbox",
+        onClose: close,
+        onError: () => {
+          viewer?.destroy();
+          viewer = null;
+          renderFileCard();
+        },
+      });
       stage.appendChild(viewer.el);
       viewer.focus();
     } else if (kind === "video") {
@@ -358,8 +380,7 @@ export function openMediaLightbox({ items = [], index = 0, title = "", srcOf = (
     } else if (kind === "pdf") {
       stage.appendChild(h("iframe", { class: "iv-pdf", src, title: label }));
     } else {
-      stage.appendChild(h("div", { class: "iv-file" }, icon("file", "lg"), h("div", null, label),
-        openBtn ? h("button", { class: "btn primary sm", type: "button", onclick: () => onOpen(item) }, icon("external", "sm"), t("action.open")) : null));
+      renderFileCard();
     }
     prev.disabled = next.disabled = items.length < 2;
   }
