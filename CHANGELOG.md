@@ -6,6 +6,37 @@ Notable changes to ARK Studio are recorded here. The format follows
 
 ## [Unreleased]
 
+## [2.2.1] - 2026-12-05
+
+### Added
+
+- **Mode-Adaptive Interactive Onboarding Guide (`Simple` & `Full` Modes + Connect Phone)**:
+  - Redesigned the interactive guide (`guidance-model.js`, `guidance.js`) to
+    automatically tailor its steps, spotlight targets, and copy to the active
+    UI mode:
+    - **Simple Mode (5 steps)**: Connect agent → Home feed → Map → Sessions →
+      Connect phone (`Settings › Mobile`).
+    - **Full / Advanced Mode (6 steps)**: Capture & connect → Plan & topics →
+      Evidence & map → Execute & resources → Review & accept → Connect phone.
+  - On local computers (`local` / loopback), the **Connect phone** step guides
+    users to activate the one-click **Cloudflare Tunnel** right from Simple or
+    Full mode (`Settings › Mobile` callout or `Server › Cloudflare Tunnel`),
+    and smoothly tracks the spotlight onto the tunnel panel when enabled.
+  - Added a mode badge to the guide coach & invite card, live re-adaptation on
+    `UI_MODE_CHANGED`, automatic temporary reveal of collapsed/hidden starter
+    panels, and direct **Interactive guide** relaunch access inside Simple Mode
+    `Settings › Common`.
+- **Global Persistence for My Board Research Line & Assignee Filters**:
+  - Persisted the **Research Line** (`研究线`) and **Assignee** (`负责人`)
+    dropdown filters on My Board (`scope: "all"`) and per-project Home feeds
+    (`ark.simpleFeed.filters.v1`), keeping remembered selections intact across
+    reloads and tab switches without wiping them during initial loading.
+
+### Fixed
+
+- Fixed the legacy onboarding tour dead-ending in Simple Mode on the hidden
+  `research` workspace and missing `.needs-panel` selector.
+
 ## [2.2.0] - 2026-12-05
 
 ### Added

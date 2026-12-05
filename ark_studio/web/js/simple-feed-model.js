@@ -72,6 +72,48 @@ export function loadSimpleFeedLayout(
   }
 }
 
+export const SIMPLE_FEED_FILTERS_KEY = "ark.simpleFeed.filters.v1";
+
+export function simpleFeedFiltersKey(scope = "all", projectId = "") {
+  return scope === "project"
+    ? `${SIMPLE_FEED_FILTERS_KEY}:project:${encodeURIComponent(String(projectId || "local"))}`
+    : `${SIMPLE_FEED_FILTERS_KEY}:all`;
+}
+
+export function loadSimpleFeedFilters(
+  storage = typeof localStorage !== "undefined" ? localStorage : null,
+  { scope = "all", projectId = "" } = {},
+) {
+  const empty = { branch: "", assignee: "" };
+  try {
+    const raw = storage?.getItem?.(simpleFeedFiltersKey(scope, projectId));
+    if (!raw) return empty;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") return empty;
+    return {
+      branch: typeof parsed.branch === "string" ? parsed.branch.trim() : "",
+      assignee: typeof parsed.assignee === "string" ? parsed.assignee.trim() : "",
+    };
+  } catch {
+    return empty;
+  }
+}
+
+export function saveSimpleFeedFilters(
+  { branch = "", assignee = "" } = {},
+  storage = typeof localStorage !== "undefined" ? localStorage : null,
+  { scope = "all", projectId = "" } = {},
+) {
+  const next = {
+    branch: typeof branch === "string" ? branch.trim() : "",
+    assignee: typeof assignee === "string" ? assignee.trim() : "",
+  };
+  try {
+    storage?.setItem?.(simpleFeedFiltersKey(scope, projectId), JSON.stringify(next));
+  } catch { /* ignore */ }
+  return next;
+}
+
 export function saveSimpleFeedLayout(
   layout,
   storage = typeof localStorage !== "undefined" ? localStorage : null,

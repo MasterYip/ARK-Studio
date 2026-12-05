@@ -2,29 +2,43 @@ import { h, clear } from "./dom.js";
 import { t, getLang } from "./i18n.js";
 import { icon } from "./icons.js";
 import { api } from "./api.js";
-import { GUIDANCE_STEPS, guidanceFinish, guidanceKey, readGuidance, saveGuidance } from "./guidance-model.js";
+import {
+  guidanceStepsForMode, guidanceFinish, guidanceKey, readGuidance, saveGuidance,
+} from "./guidance-model.js";
 import { tutorialTopic } from "./home-model.js";
+import { getUiMode, UI_MODE_CHANGED } from "./ui-mode.js";
+import { remoteAccessOffered } from "./remote-access-model.js";
 
-// The interactive guide: five steps around the core loop (guidance-model.js).
-// Each step opens a workspace and frames the whole page or one element of it.
+// Mode-adaptive interactive guide: adapts its steps, spotlight targets, and copy
+// to Simple Mode (5 steps) or Full/Advanced Mode (6 steps), including Connect Phone.
 export function mountGuidance(ctx) {
   const key = guidanceKey(ctx.S.session?.user);
   let storage;
   try { storage = localStorage; } catch { storage = null; }
-  let state = readGuidance(storage, key);
+  const activeMode = () => getUiMode(ctx.S.session?.user);
+  const currentSteps = () => guidanceStepsForMode(activeMode());
+  let state = readGuidance(storage, key, activeMode());
   let root = null, coach = null, spotlight = null, next = null, feedback = null;
   let timer = null, step = 0;
   let previousFocus = null, invitation = null;
   let pending = false;
-  let promptPanel = null, promptWasCollapsed = false, framed = null;
+  let promptPanel = null, promptWasCollapsed = false, promptWasHidden = false, framed = null;
 
-  const save = (status) => { state = saveGuidance(storage, key, { status, step }); };
+  const save = (status) => { state = saveGuidance(storage, key, { status, step }, activeMode()); };
   const button = (label, symbol, action, className = "btn") => h("button", {
     type: "button", class: className, onclick: action,
   }, symbol ? icon(symbol, "sm") : null, label);
   const tool = (label, symbol, action) => h("button", {
     type: "button", class: "icon-btn", title: label, "aria-label": label, onclick: action,
   }, icon(symbol, "sm"));
+
+  function openStepTarget(item) {
+    if (item.settingsTab && typeof ctx.openSettingsAt === "function") {
+      ctx.openSettingsAt(item.settingsTab);
+      return;
+    }
+    ctx.navigateWorkspace(item.workspace);
+  }
 
   function close(status = "paused") {
     if (!root) return;
@@ -50,29 +64,57 @@ export function mountGuidance(ctx) {
     invitation?.remove();
     // The first-run Welcome screen speaks first; the guide waits for it.
     if (document.querySelector(".welcome-layer")) return;
+    const mode = activeMode();
     const resume = state.status === "paused";
-    invitation = h("aside", { class: "guidance-invite", "aria-label": t("tour.title") },
-      h("div", { class: "guidance-invite-copy" }, h("b", null, t("tour.title")),
-        h("p", null, t(resume ? "tour.resume_hint" : "tour.loop.welcome"))),
+    const welcomeKey = mode === "simple" ? "tour.loop.welcome.simple" : "tour.loop.welcome";
+    invitation = h("aside", { class: "guidance-invite", "aria-label": t("tour.title"), dataset: { uiMode: mode } },
+      h("div", { class: "guidance-invite-copy" },
+        h("div", { class: "guidance-invite-head" },
+          h("b", null, t("tour.title")),
+          h("span", { class: "guidance-mode-pill" }, t(`ui_mode.badge.${mode}`))),
+        h("p", null, t(resume ? "tour.resume_hint" : welcomeKey))),
       h("div", { class: "guidance-actions" },
         button(t("tour.later"), null, () => { if (!resume) save("dismissed"); invitation.remove(); }, "btn ghost"),
         button(t(resume ? "tour.resume" : "tour.start"), "play", () => start(), "btn primary")));
     document.body.appendChild(invitation);
   }
 
+  function queryTarget(selector) {
+    if (!selector) return null;
+    for (const part of String(selector).split(",")) {
+      const sel = part.trim();
+      if (!sel) continue;
+      for (const el of document.querySelectorAll(sel)) {
+        if (el.matches(".start-panel")) return el;
+        const r = el.getBoundingClientRect();
+        if (el.offsetParent !== null || (r.width > 0 && r.height > 0)) return el;
+      }
+    }
+    return null;
+  }
+
   function visibleTarget() {
-    const item = GUIDANCE_STEPS[step];
-    if (ctx.S.workspace !== item.workspace) return null;
+    const steps = currentSteps();
+    const item = steps[Math.min(step, steps.length - 1)];
+    if (!item) return null;
+    const onSettings = ctx.S.tab === "settings" || ctx.S.workspace === "settings";
+    if (item.settingsTab) {
+      if (!onSettings) return null;
+    } else if (ctx.S.workspace !== item.workspace) {
+      return null;
+    }
     if (item.target) {
-      const el = document.querySelector(item.target);
+      const el = queryTarget(item.target);
       if (!el) return null;
       if (el !== framed) {
         restorePrompts();
         framed = el;
-        // The agent card may be folded; open it for this step only.
+        // The agent card may be folded or hidden via externalToggle; open it for this step only.
         if (el.matches(".start-panel")) {
           promptPanel = el;
           promptWasCollapsed = el.classList.contains("collapsed");
+          promptWasHidden = Boolean(el.hidden);
+          el.hidden = false;
           el.classList.remove("collapsed");
         }
         el.scrollIntoView({ block: "start" });
@@ -85,8 +127,12 @@ export function mountGuidance(ctx) {
   }
 
   function restorePrompts() {
-    if (promptPanel?.isConnected) promptPanel.classList.toggle("collapsed", promptWasCollapsed);
+    if (promptPanel?.isConnected) {
+      promptPanel.classList.toggle("collapsed", promptWasCollapsed);
+      promptPanel.hidden = promptWasHidden;
+    }
     promptPanel = null;
+    promptWasHidden = false;
     framed = null;
   }
 
@@ -108,32 +154,45 @@ export function mountGuidance(ctx) {
 
   function renderStep() {
     restorePrompts();
-    const item = GUIDANCE_STEPS[step];
+    const mode = activeMode();
+    const steps = guidanceStepsForMode(mode);
+    step = Math.max(0, Math.min(steps.length - 1, step));
+    const item = steps[step];
     save("paused");
-    ctx.navigateWorkspace(item.workspace);
+    openStepTarget(item);
     root.dataset.step = item.id;
+    root.dataset.uiMode = mode;
     clear(coach);
     feedback = h("p", { class: "guidance-feedback", role: "status", "aria-live": "polite" }, t("tour.explore"));
-    const last = step === GUIDANCE_STEPS.length - 1;
+    const last = step === steps.length - 1;
     const finish = guidanceFinish(ctx.S.project) === "tutorial-topic" ? "tour.finish_tutorial" : "tour.finish";
     next = button(t(last ? finish : "tour.next"),
       "arrowRight", () => advance(), "btn primary");
     next.dataset.tourNext = "";
     next.disabled = true;
     const back = tool(t("tour.back"), "arrowLeft", async () => {
-      if (step > 0 && await ctx.canStartGuidance()) { step--; renderStep(); }
+      if (step > 0 && (!ctx.canStartGuidance || await ctx.canStartGuidance())) { step--; renderStep(); }
     });
     back.disabled = step === 0;
+    const isLocalMachine = remoteAccessOffered({
+      local: ctx.S.session?.local,
+      hostname: typeof window !== "undefined" ? window.location?.hostname : "",
+    });
+    const bodyKey = item.id === "connect_phone"
+      ? (isLocalMachine ? "tour.loop.connect_phone.body_local" : (mode === "simple" ? "tour.loop.connect_phone.body_simple" : "tour.loop.connect_phone.body"))
+      : `tour.loop.${item.id}.body`;
     coach.append(
       h("div", { class: "guidance-coach-head" },
-        h("span", null, t("tour.progress", { current: step + 1, total: GUIDANCE_STEPS.length })),
+        h("div", { class: "guidance-coach-meta" },
+          h("span", { class: "guidance-mode-pill" }, t(`ui_mode.badge.${mode}`)),
+          h("span", null, t("tour.progress", { current: step + 1, total: steps.length }))),
         tool(t("tour.pause"), "x", () => close())),
-      h("progress", { max: GUIDANCE_STEPS.length, value: step + 1, "aria-label": t("tour.title") }),
-      h("h2", { id: "guidance-heading" }, t(`tour.loop.${item.id}.title`)),
-      h("p", { class: "guidance-task" }, t(`tour.loop.${item.id}.body`)),
+      h("progress", { max: steps.length, value: step + 1, "aria-label": t("tour.title") }),
+      h("h2", { id: "guidance-heading" }, t(`tour.loop.${item.id}.title`, { n: step + 1 })),
+      h("p", { class: "guidance-task" }, t(bodyKey)),
       feedback,
       h("div", { class: "guidance-actions" }, back,
-        button(t("tour.open_tab"), "external", () => ctx.navigateWorkspace(item.workspace), "btn ghost"),
+        button(t("tour.open_tab"), "external", () => openStepTarget(item), "btn ghost"),
         next));
     tick();
     coach.focus({ preventScroll: true });
@@ -141,7 +200,8 @@ export function mountGuidance(ctx) {
 
   async function advance() {
     if (ctx.canStartGuidance && !await ctx.canStartGuidance()) return;
-    if (step < GUIDANCE_STEPS.length - 1) { step++; renderStep(); }
+    const steps = currentSteps();
+    if (step < steps.length - 1) { step++; renderStep(); }
     else {
       close("completed");
       ctx.toast(t("tour.finished"), "ok");
@@ -166,7 +226,8 @@ export function mountGuidance(ctx) {
       if (ctx.canStartGuidance && !await ctx.canStartGuidance()) return;
       if (root) close("paused");
       invitation?.remove();
-      step = restart || state.status !== "paused" ? 0 : state.step;
+      const steps = currentSteps();
+      step = restart || state.status !== "paused" ? 0 : Math.min(state.step, steps.length - 1);
       previousFocus = document.activeElement;
       spotlight = h("div", { class: "guidance-spotlight", "aria-hidden": "true" });
       coach = h("section", { class: "guidance-coach", tabindex: "-1", role: "region",
@@ -179,9 +240,28 @@ export function mountGuidance(ctx) {
     } finally { pending = false; }
   }
 
+  if (typeof window !== "undefined") {
+    window.addEventListener(UI_MODE_CHANGED, () => {
+      if (root) {
+        const steps = currentSteps();
+        step = Math.max(0, Math.min(steps.length - 1, step));
+        renderStep();
+      } else if (invitation?.isConnected) {
+        invite();
+      }
+    });
+  }
+
   if (ctx.S.project && (state.status === "new" || state.status === "paused")) invite();
-  return { start, pause: () => close(), invite: () => { if (!root && (state.status === "new" || state.status === "paused")) invite(); },
+  return {
+    start,
+    pause: () => close(),
+    invite: () => { if (!root && (state.status === "new" || state.status === "paused")) invite(); },
     get active() { return !!root; },
-    get step() { return GUIDANCE_STEPS[step].id; },
-    relocalize() { if (root) renderStep(); else if (invitation?.isConnected) invite(); } };
+    get step() {
+      const steps = currentSteps();
+      return steps[Math.min(step, steps.length - 1)]?.id || "";
+    },
+    relocalize() { if (root) renderStep(); else if (invitation?.isConnected) invite(); },
+  };
 }

@@ -1,6 +1,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { GUIDANCE_STEPS, guidanceFinish, guidanceKey, guidanceState, readGuidance, saveGuidance } from "../../ark_studio/web/js/guidance-model.js";
+import {
+  GUIDANCE_STEPS,
+  SIMPLE_GUIDANCE_STEPS,
+  FULL_GUIDANCE_STEPS,
+  guidanceStepsForMode,
+  guidanceFinish,
+  guidanceKey,
+  guidanceState,
+  readGuidance,
+  saveGuidance,
+} from "../../ark_studio/web/js/guidance-model.js";
 
 test("resume survives a reload without leaking progress between accounts", () => {
   const data = new Map();
@@ -13,7 +23,7 @@ test("resume survives a reload without leaking progress between accounts", () =>
   assert.equal(readGuidance(storage, first).status, "completed");
 });
 
-test("corrupt or unavailable storage leaves a usable guide", () => {
+test("corrupt or unavailable storage leaves a usable guide and clamps per active UI mode", () => {
   assert.deepEqual(readGuidance({ getItem: () => "invalid JSON" }, "k"), { status: "new", step: 0 });
   assert.deepEqual(readGuidance(null, "k"), { status: "new", step: 0 });
   assert.deepEqual(saveGuidance(null, "k", { status: "paused", step: 4 }), { status: "paused", step: 4 });
@@ -21,18 +31,30 @@ test("corrupt or unavailable storage leaves a usable guide", () => {
     assert.deepEqual(guidanceState(input), { status: "new", step: 0 });
   }
   assert.equal(guidanceState({ status: "paused", step: -100 }).step, 0);
-  assert.equal(guidanceState({ status: "paused", step: 999 }).step, GUIDANCE_STEPS.length - 1);
+  assert.equal(guidanceState({ status: "paused", step: 999 }, "full").step, FULL_GUIDANCE_STEPS.length - 1);
+  assert.equal(guidanceState({ status: "paused", step: 999 }, "simple").step, SIMPLE_GUIDANCE_STEPS.length - 1);
   assert.equal(guidanceState({ status: "paused", step: 1.5 }).step, 0);
 });
 
-test("five steps walk the core loop: capture, plan, evidence, execute, review", () => {
-  assert.deepEqual(GUIDANCE_STEPS.map((step) => step.id), ["capture", "plan", "evidence", "execute", "review"]);
-  assert.deepEqual(GUIDANCE_STEPS.map((step) => step.workspace), ["home", "research", "map", "execute", "home"]);
-  // The agent card and Needs you are framed on Home.
-  assert.equal(GUIDANCE_STEPS[0].target, ".start-panel");
-  assert.equal(GUIDANCE_STEPS[4].target, ".needs-panel");
-  // No sandbox exercises or settings detours any more.
-  assert.ok(GUIDANCE_STEPS.every((step) => !step.practice && !step.surface && !step.settingsTab));
+test("Simple mode walks 5 Simple-mode steps (never dead-ending on research or .needs-panel) and ends with Connect phone", () => {
+  const steps = guidanceStepsForMode("simple");
+  assert.deepEqual(steps.map((s) => s.id), ["connect_agent", "simple_feed", "simple_map", "simple_sessions", "connect_phone"]);
+  assert.deepEqual(steps.map((s) => s.workspace), ["home", "home", "map", "execute", "settings"]);
+  assert.equal(steps[0].target, ".start-panel, .ov-top");
+  assert.equal(steps[1].target, ".sf-feed-shell");
+  assert.equal(steps[4].settingsTab, "mobile");
+  assert.equal(steps[4].target, ".mobile-panel, [data-tunnel-section], .settings-content");
+});
+
+test("Full mode walks 6 core-loop steps including Connect phone", () => {
+  const steps = guidanceStepsForMode("full");
+  assert.equal(steps, GUIDANCE_STEPS);
+  assert.deepEqual(steps.map((s) => s.id), ["capture", "plan", "evidence", "execute", "review", "connect_phone"]);
+  assert.deepEqual(steps.map((s) => s.workspace), ["home", "research", "map", "execute", "home", "settings"]);
+  assert.equal(steps[0].target, ".start-panel, .ov-top");
+  assert.equal(steps[4].target, ".needs-panel, .sf-feed-shell");
+  assert.equal(steps[5].settingsTab, "mobile");
+  assert.equal(steps[5].target, ".mobile-panel, [data-tunnel-section], .settings-content");
 });
 
 test("the last step opens the tutorial graph in the tutorial project only", () => {

@@ -3197,9 +3197,10 @@ export function renderSettings(host, ctx) {
       h("div", { class: "stack settings-graph-controls" }, ...Object.values(personalGraphPanes)),
       h("div", { class: "stack settings-graph-preview" }, previewPanel)));
 
+  const isSimpleGuide = getUiMode(ctx.S.session?.user) === "simple";
   const guidancePanel = h("section", { class: "panel settings-panel", "data-guidance-settings": "" },
     h("div", { class: "panel-head" }, h("h3", null, t("tour.title")), syncedToAccount() ? null : localOnlyBadge()),
-    h("p", { class: "settings-lead" }, t("tour.loop.settings_hint")),
+    h("p", { class: "settings-lead" }, t(isSimpleGuide ? "tour.loop.settings_hint.simple" : "tour.loop.settings_hint")),
     h("div", { class: "head-actions" },
       h("button", { class: "btn primary", type: "button", "data-restart-guidance": "",
         onclick: () => ctx.guidance?.start({ restart: true }) }, icon("refresh", "sm"), t("tour.restart")),
@@ -3261,7 +3262,16 @@ export function renderSettings(host, ctx) {
       !simpleMode ? commonLink("agentAccess", "key", t("settings.overview.agent_access"), t("settings.overview.agent_access_hint")) : null,
       !simpleMode ? commonLink("shortcuts", "command", t("settings.shortcuts"), t("settings.common.shortcuts_hint")) : null,
       !simpleMode && hasProject && visibleSections(["trash"], ctx.S.session).length ? commonLink("trash", "trash", t("trash.title"), t("trash.hint")) : null,
-      !simpleMode ? commonLink("guidance", "play", t("tour.title"), t("settings.overview.guide_hint")) : null,
+      simpleMode
+        ? h("button", {
+          class: "settings-common-link", type: "button", "data-restart-guidance": "",
+          onclick: () => ctx.guidance?.start({ restart: true }),
+        }, icon("play", "sm"),
+        h("span", { class: "settings-common-copy" },
+          h("b", null, t("tour.title")),
+          h("small", null, t("tour.loop.settings_hint.simple"))),
+        icon("chevronRight", "sm"))
+        : commonLink("guidance", "play", t("tour.title"), t("settings.overview.guide_hint")),
       // App and About close the same list, as rows like the others.
       desktopApp ? appOverviewCard(() => jump("app")) : null,
       aboutOverviewCard(() => jump("about"))));

@@ -48,6 +48,8 @@ import {
   NO_ASSIGNEE_VALUE,
   loadSimpleFeedLayout,
   saveSimpleFeedLayout,
+  loadSimpleFeedFilters,
+  saveSimpleFeedFilters,
   parseBoardFeed,
   parseProjectFallbackFeed,
   extractProjectOptions,
@@ -167,10 +169,19 @@ export function renderSimpleHome(ctx, ov, {
   });
   for (const b of banners) if (b) page.appendChild(b);
 
+  const filterScopeOpts = { scope: projectScoped ? "project" : "all", projectId: currentProjectId };
+  const initialFilters = loadSimpleFeedFilters(typeof localStorage !== "undefined" ? localStorage : null, filterScopeOpts);
   let selectedChannel = "all";
   let selectedCommentSub = "all";
-  let selectedBranch = "";
-  let selectedAssignee = "";
+  let selectedBranch = initialFilters.branch;
+  let selectedAssignee = initialFilters.assignee;
+  const persistSimpleFilters = () => {
+    saveSimpleFeedFilters(
+      { branch: selectedBranch, assignee: selectedAssignee },
+      typeof localStorage !== "undefined" ? localStorage : null,
+      filterScopeOpts,
+    );
+  };
   let openToolPop = ""; // "" | "branch" | "assignee"
   const foldedBranches = new Set();
   let masonryObserver = null;
@@ -1091,6 +1102,7 @@ export function renderSimpleHome(ctx, ov, {
 
     const selectBranch = (val) => {
       selectedBranch = val;
+      persistSimpleFilters();
       openToolPop = "";
       renderChannels();
       renderBody();
@@ -1185,6 +1197,7 @@ export function renderSimpleHome(ctx, ov, {
 
     const selectAssignee = (val) => {
       selectedAssignee = val;
+      persistSimpleFilters();
       openToolPop = "";
       renderChannels();
       renderBody();
@@ -1249,18 +1262,7 @@ export function renderSimpleHome(ctx, ov, {
     commentSubBar.hidden = inLines || selectedChannel !== "comment";
     if (!inLines) {
       const branchTree = extractBranchTree(allItems, { projectIds: selectedProjects, assignee: selectedAssignee });
-      if (selectedBranch && selectedBranch !== NO_BRANCH_VALUE && !branchPathExists(branchTree.roots, selectedBranch)) {
-        selectedBranch = "";
-      } else if (selectedBranch === NO_BRANCH_VALUE && branchTree.unassignedCount === 0) {
-        selectedBranch = "";
-      }
       const assigneeInfo = extractAssigneeOptions(allItems, { projectIds: selectedProjects, branch: selectedBranch });
-      if (selectedAssignee && selectedAssignee !== NO_ASSIGNEE_VALUE
-          && !assigneeInfo.assignees.some((a) => a.name === selectedAssignee)) {
-        selectedAssignee = "";
-      } else if (selectedAssignee === NO_ASSIGNEE_VALUE && assigneeInfo.unassignedCount === 0) {
-        selectedAssignee = "";
-      }
 
       const filterArgs = {
         projectIds: selectedProjects,
@@ -1332,10 +1334,10 @@ export function renderSimpleHome(ctx, ov, {
           }, String(cnt)) : null));
         }
       }
-      if (branchTree.roots.length) {
+      if (branchTree.roots.length || selectedBranch) {
         channelTools.appendChild(renderBranchTreeFilter(branchTree));
       }
-      if (assigneeInfo.assignees.length) {
+      if (assigneeInfo.assignees.length || selectedAssignee) {
         channelTools.appendChild(renderAssigneeFilter(assigneeInfo));
       }
       if (selectedBranch || selectedAssignee) {
@@ -1345,6 +1347,7 @@ export function renderSimpleHome(ctx, ov, {
           onclick: () => {
             selectedBranch = "";
             selectedAssignee = "";
+            persistSimpleFilters();
             openToolPop = "";
             renderChannels();
             renderBody();

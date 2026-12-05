@@ -24,6 +24,8 @@ import {
   foldExcerpt,
   extractMediaRefs,
   fileExtensionInfo,
+  loadSimpleFeedFilters,
+  saveSimpleFeedFilters,
   sortMediaAttachments,
 } from "../../ark_studio/web/js/simple-feed-model.js";
 import { isTabVisibleInMode, visibleScopes } from "../../ark_studio/web/js/settings-tabs.js";
@@ -562,4 +564,19 @@ test("parseBoardFeed resolves non-image media:N from review_anchors as file exte
   assert.equal(t302.media[0].isImage, false);
   assert.equal(t302.media[0].mediaKind, "file");
   assert.equal(t302.media[0].ext, "APK");
+});
+
+test("loadSimpleFeedFilters and saveSimpleFeedFilters persist global My Board and per-project branch/assignee filters", () => {
+  const data = new Map();
+  const storage = { getItem: (k) => data.get(k) ?? null, setItem: (k, v) => data.set(k, v) };
+  assert.deepEqual(loadSimpleFeedFilters(storage, { scope: "all" }), { branch: "", assignee: "" });
+  saveSimpleFeedFilters({ branch: "前端 / UI", assignee: "MasterYip" }, storage, { scope: "all" });
+  assert.deepEqual(loadSimpleFeedFilters(storage, { scope: "all" }), { branch: "前端 / UI", assignee: "MasterYip" });
+  // Project scope is isolated from global My Board scope.
+  assert.deepEqual(loadSimpleFeedFilters(storage, { scope: "project", projectId: "prj_1" }), { branch: "", assignee: "" });
+  saveSimpleFeedFilters({ branch: "后端", assignee: "__unassigned__" }, storage, { scope: "project", projectId: "prj_1" });
+  assert.deepEqual(loadSimpleFeedFilters(storage, { scope: "project", projectId: "prj_1" }), { branch: "后端", assignee: "__unassigned__" });
+  assert.deepEqual(loadSimpleFeedFilters(storage, { scope: "all" }), { branch: "前端 / UI", assignee: "MasterYip" });
+  // Corrupt storage falls back cleanly.
+  assert.deepEqual(loadSimpleFeedFilters({ getItem: () => "{bad" }, { scope: "all" }), { branch: "", assignee: "" });
 });
