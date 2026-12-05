@@ -350,7 +350,7 @@ final class SessionRail {
             if (!unseenOutcome.isEmpty()) {
                 boolean errDot = "error".equals(unseenOutcome);
                 boolean waitRing = "waiting".equals(unseenOutcome);
-                titleLine.addView(Ui.unreadDot(a, errDot ? Ui.danger(a) : Ui.warn(a), waitRing));
+                titleLine.addView(Ui.unreadDot(a, Ui.unreadBadge(a), waitRing));
             }
         }
         titleLine.addView(Ui.oneLine(Ui.label(a, SessionDialogs.title(record), 14, Ui.text(a), true)),

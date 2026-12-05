@@ -44,7 +44,7 @@ export const VIEW_DEFAULTS = [
 ];
 
 export const DEFAULT_SIZES = { left: 288, right: 430, bottom: 260 };
-export const SIZE_LIMITS = { left: [200, 560], right: [320, 760], bottom: [120, 900] };
+export const SIZE_LIMITS = { left: [200, 560], right: [320, 1100], bottom: [120, 900] };
 // Section sizes are relative weights in px (the height, or the width in the
 // bottom panel, at the last resize); a section is never smaller than
 // SECTION_MIN while expanded.

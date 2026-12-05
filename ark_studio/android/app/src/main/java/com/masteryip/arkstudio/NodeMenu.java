@@ -585,10 +585,8 @@ public final class NodeMenu {
                                                                 else
                                                                     body.put("items", arr)
                                                                             .put("opened", arr);
-                                                                return a.api.post(
-                                                                        "/api/needs/seen?project="
-                                                                                + ArkClient.enc(
-                                                                                        projectId),
+                                                                return a.api.forProject(projectId).post(
+                                                                        "/api/needs/seen",
                                                                         body);
                                                             },
                                                             ok -> {

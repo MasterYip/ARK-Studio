@@ -14,9 +14,12 @@ import java.util.Locale;
  * page.
  */
 final class SessionThread {
-    static final int PAGE = 80;
+    /** Initial tail size kept lightweight (16 items) so tapping into a session paints immediately. */
+    static final int INITIAL_TAIL = 16;
+    /** Number of additional older items fetched on each upward scroll or "Load older" tap. */
+    static final int PAGE = 30;
     private String agent = "";
-    private int tail = PAGE;
+    private int tail = INITIAL_TAIL;
     private JSONObject page;
 
     String agent() {
@@ -29,7 +32,7 @@ final class SessionThread {
 
     void select(String item) {
         agent = item;
-        tail = PAGE;
+        tail = INITIAL_TAIL;
         page = null;
     }
 

@@ -125,6 +125,12 @@ const panelPrefs = new Map(); // project key -> { kind, mode } (multi-project #/
 const panelOrder = new Map(); // project key -> Map<entryKey, rankIndex> (stabilizes order during in-place redraws)
 let consumedReviewKindHash = "";
 
+/** Clears pinned order for a project (called on page entry or explicit refresh). */
+export function resetPanelOrder(projectKey = "") {
+  if (projectKey) panelOrder.delete(projectKey);
+  else panelOrder.clear();
+}
+
 function stabilizePanelEntries(panelKey, sorted, preserveOrder) {
   if (!preserveOrder || !panelOrder.has(panelKey)) {
     panelOrder.set(panelKey, new Map(sorted.map((e, i) => [e.key, i])));
@@ -181,8 +187,10 @@ function redrawAll() {
  */
 export function homeCenterPanel(ctx, opts = {}) {
   const panelKey = needsProjectKey(ctx);
-  const preserveOrder = Boolean(opts._preserveOrder);
-  const { _preserveOrder, ...storedOpts } = opts;
+  // Keep current page session's pinned order across unread->read clicks and layout switches;
+  // re-order only when resetPanelOrder() ran on page entry/refresh or _resetOrder is passed.
+  const preserveOrder = opts._resetOrder ? false : (Boolean(opts._preserveOrder) || panelOrder.has(panelKey));
+  const { _preserveOrder, _resetOrder, ...storedOpts } = opts;
   panels.set(panelKey, { ctx, opts: storedOpts });
   liveRows = new Set();
   rowProject = panelKey;

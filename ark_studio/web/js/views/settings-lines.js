@@ -10,6 +10,7 @@ import { t, getLang } from "../i18n.js";
 import { icon } from "../icons.js";
 import { api } from "../api.js";
 import { openModal, toast, confirmDialog } from "../components.js";
+import { foldSection } from "../fold-section.js";
 import {
   validPrefix, suggestionRows, applyBatches, scheduleLabel, taskFromForm, formFor, runStatus, browserOffset, SCHEDULE_KINDS,
   projectKeyState, enableToggle, taskBlocked,
@@ -53,10 +54,13 @@ export function linesPanel(ctx) {
   return h("section", { class: "panel settings-panel lines-panel", "data-lines-panel": "" },
     h("div", { class: "panel-head" }, h("h3", null, t("lines.title"))),
     h("p", { class: "settings-lead" }, t("lines.lead")),
-    h("div", { class: "settings-row" },
-      h("label", { class: "settings-label" }, t("lines.prefix")),
-      h("div", { class: "row tight" }, input, h("code", { class: "muted" }, `${input.value || "branch"}:<${t("lines.name")}>`), save, status)),
-    h("p", { class: "muted small" }, admin ? t("lines.prefix_hint") : t("lines.prefix_admin")),
+    h("div", { class: "settings-list" },
+      h("div", { class: "settings-row" },
+        h("div", { class: "settings-row-main" },
+          h("label", { class: "settings-row-title settings-label" }, t("lines.prefix")),
+          h("div", { class: "settings-row-desc" }, admin ? t("lines.prefix_hint") : t("lines.prefix_admin"))),
+        h("div", { class: "settings-row-control" },
+          input, h("code", { class: "muted" }, `${input.value || "branch"}:<${t("lines.name")}>`), save, status))),
     h("div", { class: "settings-sub" }, t("lines.list_title")),
     linesList(ctx),
     h("div", { class: "settings-sub" }, t("lines.suggest_title")),
@@ -184,8 +188,7 @@ function paintSchedules(ctx, host, data, reload) {
   }
   const runs = data.runs || [];
   if (runs.length) {
-    host.appendChild(h("div", { class: "settings-sub" }, t("schedule.log")));
-    host.appendChild(h("div", { class: "schedule-runs" }, runs.map((run) => h("div", { class: `schedule-run status-${run.status}`, dataset: { run: run.id } },
+    const runsEl = h("div", { class: "schedule-runs" }, runs.map((run) => h("div", { class: `schedule-run status-${run.status}`, dataset: { run: run.id } },
       h("div", { class: "schedule-line" },
         statusPill(run.status === "running" ? "running" : run.status),
         h("b", null, run.name),
@@ -196,7 +199,15 @@ function paintSchedules(ctx, host, data, reload) {
       run.error ? h("div", { class: "schedule-error" }, run.error) : null,
       run.summary ? h("div", { class: "schedule-summary" }, run.summary) : null,
       (run.touched || []).length ? h("div", { class: "muted small" }, run.touched.slice(0, 20).map((uid) =>
-        h("button", { class: "linklike", type: "button", onclick: () => ctx.openUnit?.(uid) }, uid, " "))) : null))));
+        h("button", { class: "linklike", type: "button", onclick: () => ctx.openUnit?.(uid) }, uid, " "))) : null)));
+    if (runs.length > 3) {
+      host.appendChild(h("div", { class: "settings-fold-stack" },
+        foldSection({ id: "schedule-runs", title: t("schedule.log"),
+          summary: t("settings.fold.count", { n: runs.length }), body: runsEl }).el));
+    } else {
+      host.appendChild(h("div", { class: "settings-sub" }, t("schedule.log")));
+      host.appendChild(runsEl);
+    }
   }
 }
 

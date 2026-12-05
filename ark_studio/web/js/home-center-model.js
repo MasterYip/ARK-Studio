@@ -78,6 +78,8 @@ export function centerEntries({ needs = [], assigned = [], replies = [], session
   }
   for (const s of Array.isArray(sessions) ? sessions : []) {
     if (!s?.id) continue;
+    const st = String(s.state || s.status || "").toLowerCase();
+    if (st === "done" || st === "completed") continue;
     const ref = s.task_ref || "";
     out.push({ key: s.key || `s:${s.id}`, kind: "session", sub: s.state || "", uid: ref, branches: lines(s.lines, ref),
       at: s.at || "", new: s.new !== false, data: s });

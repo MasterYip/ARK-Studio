@@ -131,6 +131,32 @@
         var params = { messages: list, tools: o.tools !== false };
         if (o.system) params.system = str(o.system);
         return call("ai.chat", params);
+      },
+      // comments:read, comments:write, comments:resolve (install-time granted, D-0116)
+      comments: {
+        list: function (ref) { return call("comments:list", nodeRef(ref)); },
+        add: function (uid, body, options) {
+          var o = (body && typeof body === "object") ? body : (options || {});
+          var params = { uid: str(uid), body: str(typeof body === "string" ? body : (o.body || "")) };
+          if (o.kind) params.kind = str(o.kind);
+          if (o.reply_to !== undefined || o.replyTo !== undefined) {
+            params.reply_to = Number(o.reply_to !== undefined ? o.reply_to : o.replyTo);
+          }
+          return call("comments:add", params);
+        },
+        resolve: function (uid, commentId, resolved) {
+          return call("comments:resolve", { uid: str(uid), commentId: Number(commentId), resolved: resolved !== false });
+        }
+      },
+      // review:read, review:decide (install-time granted, D-0116)
+      review: {
+        get: function (ref) { return call("review:get", nodeRef(ref)); },
+        decide: function (uid, action, note) {
+          var o = (action && typeof action === "object") ? action : { action: action, note: note };
+          var params = { uid: str(uid), action: str(o.action || "") };
+          if (o.note !== undefined) params.note = str(o.note);
+          return call("review:decide", params);
+        }
       }
     };
     Object.defineProperty(api, "state", { get: function () { return state; } });

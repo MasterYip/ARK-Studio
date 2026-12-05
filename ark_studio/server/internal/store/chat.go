@@ -103,22 +103,33 @@ func chatRow(r sqlitedb.Row) *pyjson.Object {
 }
 
 // ChatHistory is Store.chat_history(limit, user); user nil is every message.
+// limit <= 0 returns the full thread without artificial truncation.
 // legacy adds the pre-v10 rows (empty user): local single-user mode only.
 func (s *Store) ChatHistory(ctx context.Context, limit int64, user *string, legacy bool) ([]*pyjson.Object, error) {
-	limit = max(1, min(limit, 400))
+	if limit > 0 {
+		limit = min(limit, 400)
+	}
 	var out []*pyjson.Object
 	err := s.read(ctx, func(q sqlitedb.Querier) error {
 		var rows []sqlitedb.Row
 		var err error
 		if user == nil {
-			rows, err = sqlitedb.Query(ctx, q, "SELECT * FROM (SELECT * FROM chat_messages ORDER BY id DESC LIMIT ?) ORDER BY id ASC", limit)
+			if limit <= 0 {
+				rows, err = sqlitedb.Query(ctx, q, "SELECT * FROM chat_messages ORDER BY id ASC")
+			} else {
+				rows, err = sqlitedb.Query(ctx, q, "SELECT * FROM (SELECT * FROM chat_messages ORDER BY id DESC LIMIT ?) ORDER BY id ASC", limit)
+			}
 		} else {
 			var cleared int64
 			if cleared, err = metaInt(ctx, q, chatClearedKey(*user)); err != nil {
 				return err
 			}
-			rows, err = sqlitedb.Query(ctx, q, "SELECT * FROM (SELECT * FROM chat_messages WHERE "+chatScope(legacy)+" AND id>? "+
-				"ORDER BY id DESC LIMIT ?) ORDER BY id ASC", *user, cleared, limit)
+			if limit <= 0 {
+				rows, err = sqlitedb.Query(ctx, q, "SELECT * FROM chat_messages WHERE "+chatScope(legacy)+" AND id>? ORDER BY id ASC", *user, cleared)
+			} else {
+				rows, err = sqlitedb.Query(ctx, q, "SELECT * FROM (SELECT * FROM chat_messages WHERE "+chatScope(legacy)+" AND id>? "+
+					"ORDER BY id DESC LIMIT ?) ORDER BY id ASC", *user, cleared, limit)
+			}
 		}
 		if err != nil {
 			return err

@@ -6,6 +6,7 @@ import android.content.SharedPreferences;
 
 import com.masteryip.arkstudio.api.ArkClient;
 import com.masteryip.arkstudio.data.AccountSession;
+import com.masteryip.arkstudio.model.SimpleCommentModel;
 import com.masteryip.arkstudio.model.SimpleFeedModel;
 import com.masteryip.arkstudio.model.WebRoutes;
 import com.masteryip.arkstudio.platform.Accounts;
@@ -43,9 +44,12 @@ public final class UiModeStore {
 
     private static final String PREFS = "ark_ui_mode";
     private static final String KEY_MODE = "ui_mode";
+    private static final String KEY_BOARD_ALL_PROJECTS = "board_all_projects";
+    private static final String KEY_FEED_ASSIGNEES = "feed_assignees";
     private static final String KEY_LAYOUT = "simple_feed_layout";
     private static final String KEY_FEED_SCOPE = "simple_feed_scope";
     private static final String KEY_FONT_SIZE = "local_font_size";
+    private static final String KEY_CONTENT_SORT_LATEST = "content_sort_latest";
     private static final String KEY_CHOSEN = "ui_mode_chosen";
     private static final String KEY_FEED_HIDDEN_PROJECTS = "feed_hidden_projects";
 
@@ -205,6 +209,19 @@ public final class UiModeStore {
         prefs(c).edit().putInt(KEY_FONT_SIZE, clean).apply();
     }
 
+    /** Global device-local sort mode ({@code 默认 / 最新}) shared across comments and attachments everywhere. */
+    public static SimpleCommentModel.SortMode getContentSortMode(Context c) {
+        if (c == null) return SimpleCommentModel.SortMode.DEFAULT;
+        boolean latest = prefs(c).getBoolean(KEY_CONTENT_SORT_LATEST, false);
+        return latest ? SimpleCommentModel.SortMode.LATEST : SimpleCommentModel.SortMode.DEFAULT;
+    }
+
+    public static void setContentSortMode(Context c, SimpleCommentModel.SortMode mode) {
+        if (c == null) return;
+        boolean latest = mode == SimpleCommentModel.SortMode.LATEST;
+        prefs(c).edit().putBoolean(KEY_CONTENT_SORT_LATEST, latest).apply();
+    }
+
     public static float fontScaleForLevel(int level) {
         switch (level) {
             case FONT_SIZE_COMPACT: return 0.86f;
@@ -265,6 +282,34 @@ public final class UiModeStore {
                     }));
         }
         sheet.show();
+    }
+
+    /** Unified device-local Simple Mode scope: when true, Messages & Me Board aggregate ALL projects. */
+    public static boolean isAllProjectsScope(Context c, AccountSession session) {
+        if (c == null) return false;
+        SharedPreferences p = prefs(c);
+        String prefix = scopePrefix(session);
+        if (!prefix.isEmpty() && p.contains(prefix + KEY_BOARD_ALL_PROJECTS)) {
+            return p.getBoolean(prefix + KEY_BOARD_ALL_PROJECTS, false);
+        }
+        return p.getBoolean(KEY_BOARD_ALL_PROJECTS, false);
+    }
+
+    public static void setAllProjectsScope(Context c, AccountSession session, boolean allProjects) {
+        if (c == null) return;
+        SharedPreferences.Editor ed = prefs(c).edit();
+        String prefix = scopePrefix(session);
+        if (!prefix.isEmpty()) ed.putBoolean(prefix + KEY_BOARD_ALL_PROJECTS, allProjects);
+        ed.putBoolean(KEY_BOARD_ALL_PROJECTS, allProjects);
+        ed.commit();
+    }
+
+    public static boolean isBoardAllProjects(Context c, AccountSession session) {
+        return isAllProjectsScope(c, session);
+    }
+
+    public static void setBoardAllProjects(Context c, AccountSession session, boolean allProjects) {
+        setAllProjectsScope(c, session, allProjects);
     }
 
     public static boolean hasChosenUiMode(Context c) {
@@ -374,6 +419,55 @@ public final class UiModeStore {
     /** Returns {@code true} if at least one project is currently unchecked/hidden in the Feed. */
     public static boolean hasHiddenFeedProjects(Context c, AccountSession session) {
         return !getHiddenFeedProjectIds(c, session).isEmpty();
+    }
+
+    /** Device-local selected assignee keys for the Home feed (empty = all assignees). */
+    public static Set<String> getSelectedFeedAssignees(Context c, AccountSession session) {
+        if (c == null) return new LinkedHashSet<>();
+        SharedPreferences p = prefs(c);
+        String prefix = scopePrefix(session);
+        String key = prefix.isEmpty() ? KEY_FEED_ASSIGNEES : (prefix + KEY_FEED_ASSIGNEES);
+        Set<String> raw = p.getStringSet(key, null);
+        if (raw == null && !prefix.isEmpty()) {
+            raw = p.getStringSet(KEY_FEED_ASSIGNEES, null);
+        }
+        return raw == null ? new LinkedHashSet<>() : new LinkedHashSet<>(raw);
+    }
+
+    public static void setSelectedFeedAssignees(Context c, AccountSession session, Set<String> assignees) {
+        if (c == null) return;
+        Set<String> clean = new LinkedHashSet<>();
+        if (assignees != null) {
+            for (String s : assignees) {
+                if (s != null && !s.trim().isEmpty()) clean.add(s.trim().toLowerCase(Locale.ROOT));
+            }
+        }
+        SharedPreferences.Editor ed = prefs(c).edit();
+        String prefix = scopePrefix(session);
+        if (!prefix.isEmpty()) ed.putStringSet(prefix + KEY_FEED_ASSIGNEES, clean);
+        ed.putStringSet(KEY_FEED_ASSIGNEES, clean);
+        ed.commit();
+    }
+
+    public static void toggleFeedAssignee(Context c, AccountSession session, String assigneeKey, boolean selected) {
+        if (c == null || assigneeKey == null || assigneeKey.trim().isEmpty()) return;
+        String k = assigneeKey.trim().toLowerCase(Locale.ROOT);
+        Set<String> cur = getSelectedFeedAssignees(c, session);
+        if (selected) cur.add(k);
+        else cur.remove(k);
+        setSelectedFeedAssignees(c, session, cur);
+    }
+
+    public static void clearSelectedFeedAssignees(Context c, AccountSession session) {
+        setSelectedFeedAssignees(c, session, Collections.emptySet());
+    }
+
+    public static boolean hasActiveFeedAssigneeFilter(Context c, AccountSession session) {
+        return !getSelectedFeedAssignees(c, session).isEmpty();
+    }
+
+    public static boolean hasActiveFeedFilters(Context c, AccountSession session) {
+        return hasHiddenFeedProjects(c, session) || hasActiveFeedAssigneeFilter(c, session);
     }
 
     /**

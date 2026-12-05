@@ -66,12 +66,14 @@ export function remoteAccessPanel(ctx) {
     const acc = status.accounts || {};
     if (!userInput.value && acc.previous_owner) userInput.value = acc.previous_owner;
     syncForm();
-    return h("div", { class: "stack", style: { gap: "8px" }, "data-ra-account-form": "" },
-      h("h4", { class: "ra-step" }, t("settings.remote_access.step_account")),
+    return h("div", { class: "settings-step", "data-ra-account-form": "" },
+      h("div", { class: "settings-step-head" },
+        h("span", { class: "settings-step-num" }, "1"),
+        h("h4", { class: "ra-step" }, t("settings.remote_access.step_account"))),
       h("p", { class: "physics-hint", style: { margin: 0 } }, t("settings.remote_access.account_lead")),
       acc.dormant ? h("div", { class: "settings-note" }, icon("info", "sm"),
         h("div", null, t("settings.remote_access.dormant", { owner: acc.previous_owner || "" }))) : null,
-      h("div", { class: "assistant-api-grid" },
+      h("div", { class: "settings-grid-3" },
         h("div", { class: "field" }, h("label", null, t("settings.remote_access.username")), userInput),
         h("div", { class: "field" }, h("label", null, t("settings.remote_access.password")), passInput),
         h("div", { class: "field" }, h("label", null, t("settings.remote_access.password_confirm")), confirmInput)),
@@ -93,14 +95,16 @@ export function remoteAccessPanel(ctx) {
       }
     });
     const signedIn = (acc.signed_in || []).join(", ");
-    return h("div", { class: "stack", style: { gap: "6px" }, "data-ra-account": "" },
-      h("h4", { class: "ra-step" }, t("settings.remote_access.step_account")),
+    return h("div", { class: "settings-step", "data-ra-account": "" },
+      h("div", { class: "settings-step-head" },
+        h("span", { class: "settings-step-num" }, "1"),
+        h("h4", { class: "ra-step" }, t("settings.remote_access.step_account")),
+        h("div", { class: "panel-head-actions" }, disable)),
       h("div", { class: "row tight", style: { gap: "8px", flexWrap: "wrap" } },
         icon("check", "sm"), h("span", null, t("settings.remote_access.accounts_summary", { owner: acc.owner || "" }))),
       h("div", { class: "physics-hint" }, t("settings.remote_access.members_hint")),
       acc.sessions ? h("div", { class: "physics-hint", "data-ra-sessions": "" },
-        t("settings.remote_access.sessions", { n: acc.sessions, users: signedIn })) : null,
-      h("div", { class: "mobile-actions" }, disable));
+        t("settings.remote_access.sessions", { n: acc.sessions, users: signedIn })) : null);
   }
 
   // ---------------------------------------------------------- tunnel
@@ -122,8 +126,10 @@ export function remoteAccessPanel(ctx) {
     const tunnel = status.tunnel || {};
     const view = remoteAccessView(status);
     const on = view.step === "on";
-    const host = h("div", { class: "stack", style: { gap: "8px" }, "data-ra-tunnel": "" },
-      h("h4", { class: "ra-step" }, t("settings.remote_access.step_tunnel")));
+    const host = h("div", { class: "settings-step", "data-ra-tunnel": "" },
+      h("div", { class: "settings-step-head" },
+        h("span", { class: "settings-step-num" }, "2"),
+        h("h4", { class: "ra-step" }, t("settings.remote_access.step_tunnel"))));
     if (view.step === "account") {
       host.append(h("p", { class: "physics-hint", style: { margin: 0 } }, t("settings.remote_access.tunnel_needs_account")));
       return host;
@@ -137,11 +143,15 @@ export function remoteAccessPanel(ctx) {
         : t("settings.tunnel.named_hint");
     }
     syncMode();
-    const modes = h("div", { class: "ra-modes" },
-      h("label", { class: "display-toggle" }, modeQuick, h("span", null, t("settings.remote_access.mode_quick"))),
-      h("p", null, t("settings.remote_access.mode_quick_hint")),
-      h("label", { class: "display-toggle" }, modeNamed, h("span", null, t("settings.remote_access.mode_named"))),
-      h("p", null, t("settings.remote_access.mode_named_hint")));
+    const modes = h("div", { class: "ra-modes ra-mode-grid" },
+      h("label", { class: "ra-mode-card" }, modeQuick,
+        h("div", { class: "settings-toggle-copy" },
+          h("span", { class: "settings-toggle-title" }, t("settings.remote_access.mode_quick")),
+          h("span", { class: "settings-toggle-desc" }, t("settings.remote_access.mode_quick_hint")))),
+      h("label", { class: "ra-mode-card" }, modeNamed,
+        h("div", { class: "settings-toggle-copy" },
+          h("span", { class: "settings-toggle-title" }, t("settings.remote_access.mode_named")),
+          h("span", { class: "settings-toggle-desc" }, t("settings.remote_access.mode_named_hint")))));
     for (const input of [modeQuick, modeNamed, hostInput, tokenInput]) input.disabled = on || busy;
     host.append(modes, namedFields);
 

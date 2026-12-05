@@ -336,7 +336,7 @@ func sessionItems(alerts []sessions.Alert, unseen map[string]sessions.Finish, fi
 			} else if f.Outcome == "waiting" && prefs.Waiting {
 				out = append(out, notifyItem{id: "session_waiting:" + a.ID + ":" + f.At, kind: "session_waiting",
 					priority: "high", title: title, body: waitingBody(f), project: p, link: link, at: at, count: 1})
-			} else if f.Outcome == "done" && prefs.Done {
+			} else if f.Outcome == "done" && prefs.Done && prefs.DoneUnread && prefs.ShowDoneUnread {
 				out = append(out, notifyItem{id: "session_done:" + a.ID + ":" + f.At, kind: "session_done",
 					priority: "default", title: title, project: p, link: link, at: at, count: 1})
 			}

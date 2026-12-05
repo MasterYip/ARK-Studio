@@ -61,7 +61,7 @@ final class SimpleQuickMenu {
         container.addView(buildCurrentProjectCard(a, sheet),
                 Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 0, 0, 14));
 
-        // -------------------------------- 2. 首页工程筛选
+        // -------------------------------- 2. 首页工程筛选（可折叠）
         LinearLayout scopeHeader = Ui.row(a);
         scopeHeader.setGravity(Gravity.CENTER_VERTICAL);
         scopeHeader.addView(sectionHeading(a, a.getString(R.string.simple_scope_feed_projects)),
@@ -77,10 +77,11 @@ final class SimpleQuickMenu {
         container.addView(scopeHeader, Ui.margins(a, Ui.MATCH, Ui.WRAP, 2, 0, 2, 6));
 
         LinearLayout projectCard = roundedCard(a);
-        container.addView(projectCard, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 0, 0, 14));
+        container.addView(projectCard, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 0, 0, 12));
 
         final List<SimpleFeedModel.ProjectOption> projects = new ArrayList<>(resolveProjects(a));
         final boolean[] scopeDirty = {false};
+        final boolean[] projectsExpanded = {projects.size() <= 3};
         Runnable syncScopeHeader = () -> {
             boolean allSelected = isAllProjectsSelected(a, projects);
             if (projects.isEmpty()) {
@@ -98,11 +99,14 @@ final class SimpleQuickMenu {
                 toggleAllChip.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuBlueSoft(a), 0, a, 999));
             }
         };
-        Runnable renderProjectList = () -> {
-            populateProjectCheckboxes(a, projectCard, projects, () -> {
-                scopeDirty[0] = true;
-                syncScopeHeader.run();
-            });
+        final Runnable[] renderProjectListRef = new Runnable[1];
+        renderProjectListRef[0] = () -> {
+            populateCollapsibleProjects(a, projectCard, projects, projectsExpanded,
+                    () -> {
+                        scopeDirty[0] = true;
+                        syncScopeHeader.run();
+                    },
+                    () -> renderProjectListRef[0].run());
             syncScopeHeader.run();
         };
         Ui.clickable(toggleAllChip, v -> {
@@ -112,9 +116,9 @@ final class SimpleQuickMenu {
                 UiModeStore.clearHiddenFeedProjects(a, a.session);
             }
             scopeDirty[0] = true;
-            renderProjectList.run();
+            renderProjectListRef[0].run();
         });
-        renderProjectList.run();
+        renderProjectListRef[0].run();
         // If cache was cold/partial (<= 1 project), hydrate the full multi-project list asynchronously
         // so the Quick Menu never stays stuck on only the current project.
         if (projects.size() <= 1 && a.api != null && a.session != null) {
@@ -126,9 +130,55 @@ final class SimpleQuickMenu {
                         if (a.isFinishing() || a.isDestroyed() || !projectCard.isAttachedToWindow()) return;
                         projects.clear();
                         projects.addAll(mergeWithCurrentProject(a, fetched));
-                        renderProjectList.run();
+                        if (projects.size() > 3) projectsExpanded[0] = false;
+                        renderProjectListRef[0].run();
                     }, err -> {});
         }
+
+        // -------------------------------- 2b. 负责人筛选（可折叠）
+        final List<SimpleFeedModel.AssigneeOption> assignees = SimpleFeedModel.extractAssignees(
+                a.simpleFeedAllItems(), a.getString(R.string.simple_scope_unassigned));
+        if (!assignees.isEmpty()) {
+            LinearLayout assigneeHeader = Ui.row(a);
+            assigneeHeader.setGravity(Gravity.CENTER_VERTICAL);
+            assigneeHeader.addView(sectionHeading(a, a.getString(R.string.simple_scope_assignees)),
+                    Ui.lp(0, Ui.WRAP, 1f));
+
+            TextView resetAssigneeChip = Ui.oneLine(Ui.label(a,
+                    a.getString(R.string.simple_scope_reset),
+                    12f, ZhihuReviewCardView.zhihuBlue(a), true));
+            resetAssigneeChip.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuBlueSoft(a), 0, a, 999));
+            resetAssigneeChip.setPadding(Ui.dp(a, 10), Ui.dp(a, 4f), Ui.dp(a, 10), Ui.dp(a, 4f));
+            assigneeHeader.addView(resetAssigneeChip, Ui.margins(a, Ui.WRAP, Ui.WRAP, 8, 0, 0, 0));
+
+            container.addView(assigneeHeader, Ui.margins(a, Ui.MATCH, Ui.WRAP, 2, 0, 2, 6));
+
+            LinearLayout assigneeCard = roundedCard(a);
+            container.addView(assigneeCard, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 0, 0, 12));
+
+            final boolean[] assigneesExpanded = {
+                    UiModeStore.hasActiveFeedAssigneeFilter(a, a.session) || assignees.size() <= 3
+            };
+            Runnable syncAssigneeReset = () -> resetAssigneeChip.setVisibility(
+                    UiModeStore.hasActiveFeedAssigneeFilter(a, a.session) ? View.VISIBLE : View.GONE);
+            final Runnable[] renderAssigneesRef = new Runnable[1];
+            renderAssigneesRef[0] = () -> {
+                populateCollapsibleAssignees(a, assigneeCard, assignees, assigneesExpanded,
+                        () -> {
+                            scopeDirty[0] = true;
+                            syncAssigneeReset.run();
+                        },
+                        () -> renderAssigneesRef[0].run());
+                syncAssigneeReset.run();
+            };
+            Ui.clickable(resetAssigneeChip, v -> {
+                UiModeStore.clearSelectedFeedAssignees(a, a.session);
+                scopeDirty[0] = true;
+                renderAssigneesRef[0].run();
+            });
+            renderAssigneesRef[0].run();
+        }
+
         sheet.setOnDismissListener(d -> {
             if (scopeDirty[0]) {
                 a.notifySimpleScopeOrLayoutChanged();
@@ -152,10 +202,14 @@ final class SimpleQuickMenu {
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(Ui.dp(a, 14), Ui.dp(a, 12), Ui.dp(a, 12), Ui.dp(a, 12));
 
+        boolean allProjects = UiModeStore.isAllProjectsScope(a, a.session);
         String projectName = a.session.projectName == null || a.session.projectName.trim().isEmpty()
                 ? a.session.projectId
                 : a.session.projectName.trim();
-        TextView nameView = Ui.oneLine(Ui.label(a, "#" + projectName, 15f,
+        String label = allProjects
+                ? a.getString(R.string.picker_all_projects)
+                : ("#" + projectName);
+        TextView nameView = Ui.oneLine(Ui.label(a, label, 15f,
                 ZhihuReviewCardView.zhihuTitle(a), true));
         nameView.setEllipsize(TextUtils.TruncateAt.END);
         row.addView(nameView, Ui.lp(0, Ui.WRAP, 1f));
@@ -214,15 +268,38 @@ final class SimpleQuickMenu {
         return out;
     }
 
-    private static void populateProjectCheckboxes(
+    private static void populateCollapsibleProjects(
             ShellActivity a,
             LinearLayout card,
             List<SimpleFeedModel.ProjectOption> projects,
-            Runnable onSelectionChanged) {
+            boolean[] expandedRef,
+            Runnable onSelectionChanged,
+            Runnable onToggleExpand) {
         card.removeAllViews();
         Set<String> hidden = UiModeStore.getHiddenFeedProjectIds(a, a.session);
-        ColorStateList tint = checkBoxTint(a);
+        int totalCount = 0;
+        int checkedCount = 0;
+        for (SimpleFeedModel.ProjectOption opt : projects) {
+            if (opt == null || opt.id.isEmpty()) continue;
+            totalCount++;
+            if (hidden == null || !hidden.contains(opt.id)) checkedCount++;
+        }
 
+        // Collapsible summary header row so long project lists never overwhelm the sheet
+        final boolean hasSummary = totalCount > 2;
+        if (hasSummary) {
+            boolean expanded = expandedRef[0];
+            String summaryText = checkedCount == totalCount
+                    ? a.getString(R.string.simple_scope_projects_all_summary, totalCount)
+                    : a.getString(R.string.simple_scope_projects_selected_summary, checkedCount, totalCount);
+            card.addView(buildCollapsibleSummaryRow(a, summaryText, expanded, () -> {
+                expandedRef[0] = !expandedRef[0];
+                if (onToggleExpand != null) onToggleExpand.run();
+            }), Ui.lp(Ui.MATCH, Ui.WRAP));
+            if (!expanded) return;
+        }
+
+        ColorStateList tint = checkBoxTint(a);
         for (int i = 0; i < projects.size(); i++) {
             final SimpleFeedModel.ProjectOption opt = projects.get(i);
             if (opt == null || opt.id.isEmpty()) continue;
@@ -233,7 +310,7 @@ final class SimpleQuickMenu {
 
             LinearLayout row = Ui.row(a);
             row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(Ui.dp(a, 8), Ui.dp(a, 8), Ui.dp(a, 12), Ui.dp(a, 8));
+            row.setPadding(Ui.dp(a, 8), Ui.dp(a, 7), Ui.dp(a, 12), Ui.dp(a, 7));
 
             CheckBox cb = new CheckBox(a);
             cb.setButtonTintList(tint);
@@ -261,6 +338,7 @@ final class SimpleQuickMenu {
                         : ZhihuReviewCardView.zhihuMuted(a));
                 UiModeStore.setProjectVisibleInFeed(a, a.session, opt.id, nextChecked);
                 if (onSelectionChanged != null) onSelectionChanged.run();
+                if (hasSummary && onToggleExpand != null) onToggleExpand.run();
             };
 
             cb.setOnClickListener(v -> applyChange.run());
@@ -270,6 +348,94 @@ final class SimpleQuickMenu {
             });
             card.addView(row, Ui.lp(Ui.MATCH, Ui.WRAP));
         }
+    }
+
+    private static void populateCollapsibleAssignees(
+            ShellActivity a,
+            LinearLayout card,
+            List<SimpleFeedModel.AssigneeOption> assignees,
+            boolean[] expandedRef,
+            Runnable onSelectionChanged,
+            Runnable onToggleExpand) {
+        card.removeAllViews();
+        Set<String> selected = UiModeStore.getSelectedFeedAssignees(a, a.session);
+        boolean expanded = expandedRef[0];
+        if (assignees.size() > 2) {
+            String summaryText = selected.isEmpty()
+                    ? a.getString(R.string.simple_scope_all_assignees)
+                    : a.getString(R.string.simple_scope_selected_assignees, selected.size());
+            card.addView(buildCollapsibleSummaryRow(a, summaryText, expanded, () -> {
+                expandedRef[0] = !expandedRef[0];
+                if (onToggleExpand != null) onToggleExpand.run();
+            }), Ui.lp(Ui.MATCH, Ui.WRAP));
+            if (!expanded) return;
+        }
+
+        ColorStateList tint = checkBoxTint(a);
+        for (int i = 0; i < assignees.size(); i++) {
+            final SimpleFeedModel.AssigneeOption opt = assignees.get(i);
+            if (opt == null || opt.key.isEmpty()) continue;
+            if (card.getChildCount() > 0) {
+                card.addView(Ui.divider(a), Ui.margins(a, Ui.MATCH, Ui.hairline(a), 12, 0, 12, 0));
+            }
+            boolean checked = selected.contains(opt.key);
+
+            LinearLayout row = Ui.row(a);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(Ui.dp(a, 8), Ui.dp(a, 6.5f), Ui.dp(a, 12), Ui.dp(a, 6.5f));
+
+            CheckBox cb = new CheckBox(a);
+            cb.setButtonTintList(tint);
+            cb.setChecked(checked);
+            row.addView(cb, Ui.margins(a, Ui.WRAP, Ui.WRAP, 0, 0, 6, 0));
+
+            TextView nameTv = Ui.oneLine(Ui.mediumLabel(a, opt.label, 14f,
+                    checked || selected.isEmpty()
+                            ? ZhihuReviewCardView.zhihuTitle(a)
+                            : ZhihuReviewCardView.zhihuMuted(a)));
+            nameTv.setEllipsize(TextUtils.TruncateAt.END);
+            row.addView(nameTv, Ui.lp(0, Ui.WRAP, 1f));
+
+            TextView countTv = Ui.oneLine(Ui.label(a,
+                    a.getString(R.string.simple_scope_assignee_count, opt.count),
+                    11.5f, ZhihuReviewCardView.zhihuMuted(a), false));
+            row.addView(countTv, Ui.margins(a, Ui.WRAP, Ui.WRAP, 8, 0, 0, 0));
+
+            Runnable applyChange = () -> {
+                UiModeStore.toggleFeedAssignee(a, a.session, opt.key, cb.isChecked());
+                if (onSelectionChanged != null) onSelectionChanged.run();
+                if (onToggleExpand != null) onToggleExpand.run();
+            };
+
+            cb.setOnClickListener(v -> applyChange.run());
+            Ui.clickable(row, v -> {
+                cb.setChecked(!cb.isChecked());
+                applyChange.run();
+            });
+            card.addView(row, Ui.lp(Ui.MATCH, Ui.WRAP));
+        }
+    }
+
+    private static View buildCollapsibleSummaryRow(
+            ShellActivity a,
+            String summaryText,
+            boolean expanded,
+            Runnable onTap) {
+        LinearLayout row = Ui.row(a);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(Ui.dp(a, 14), Ui.dp(a, 11), Ui.dp(a, 12), Ui.dp(a, 11));
+
+        TextView summaryTv = Ui.oneLine(Ui.mediumLabel(a, summaryText, 13.5f,
+                ZhihuReviewCardView.zhihuTitle(a)));
+        row.addView(summaryTv, Ui.lp(0, Ui.WRAP, 1f));
+
+        String cue = a.getString(expanded ? R.string.simple_scope_collapse : R.string.simple_scope_expand)
+                + (expanded ? " ▴" : " ▾");
+        TextView cueTv = Ui.oneLine(Ui.mediumLabel(a, cue, 12f, ZhihuReviewCardView.zhihuBlue(a)));
+        row.addView(cueTv, Ui.margins(a, Ui.WRAP, Ui.WRAP, 8, 0, 0, 0));
+
+        Ui.clickable(row, v -> onTap.run());
+        return row;
     }
 
     private static View buildDisplayCard(ShellActivity a, WorkspaceSheet sheet) {

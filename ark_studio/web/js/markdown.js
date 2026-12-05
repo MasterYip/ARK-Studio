@@ -1,4 +1,6 @@
 import { Marked, Lexer } from "../vendor/marked/marked.esm.js";
+import { CJK_STOP, bareUrlEnd, bareWebLinks, normalizeBareWebUrl, standaloneWebUrl } from "./rich-model.js";
+export { bareUrlEnd, bareWebLinks, standaloneWebUrl };
 
 // Let Marked handle Markdown delimiters; ARK only adds its domain syntax.
 const markdown = new Marked({ gfm: true, breaks: true }, {
@@ -50,6 +52,31 @@ const markdown = new Marked({ gfm: true, breaks: true }, {
       },
     },
     {
+      // Bare web URLs without scheme (www.example.com after CJK, localhost:8890,
+      // 127.0.0.1:8890, github.com/a/b, ark-staging.example.com:8443, arxiv.org).
+      name: "arkBareUrl", level: "inline",
+      start(source) {
+        const parts = bareWebLinks(source);
+        let offset = 0;
+        for (const part of parts) {
+          if (typeof part === "string") offset += part.length;
+          else if (!/^https?:\/\//i.test(part.text)) return offset;
+          else offset += part.text.length;
+        }
+        return undefined;
+      },
+      tokenizer(source) {
+        if (/^https?:\/\//i.test(source)) return undefined;
+        const match = /^[^\s<>"'`‘-‟…　-〿㐀-䶿一-鿿＀-￯]+/.exec(source);
+        if (!match) return undefined;
+        const url = bareUrlEnd(match[0]);
+        if (!url || source[url.length] === "@") return undefined;
+        const href = normalizeBareWebUrl(url);
+        if (!href) return undefined;
+        return { type: "link", raw: url, text: url, href, tokens: [{ type: "text", raw: url, text: url }] };
+      },
+    },
+    {
       name: "arkMathBlock", level: "block", start: (source) => source.indexOf("$$"),
       tokenizer(source) {
         const match = /^ {0,3}\$\$([\s\S]*?)\$\$[ \t]*(?:\n|$)/.exec(source);
@@ -59,26 +86,17 @@ const markdown = new Marked({ gfm: true, breaks: true }, {
   ],
 });
 
-// A bare URL ends at the first CJK character or full-width punctuation:
-// "https://a.example:8443（Let's …" links only the address.  Marked's GFM
-// autolink stops at whitespace only, which Chinese text rarely has.
-const CJK_STOP = /[‘-‟…　-〿㐀-䶿一-鿿＀-￯]/;
-export function bareUrlEnd(candidate) {
-  const cut = candidate.search(CJK_STOP);
-  let url = cut < 0 ? candidate : candidate.slice(0, cut);
-  url = url.replace(/[.,;:!?'"*_~]+$/, "");
-  // Keep a closing ")" only when the URL itself opened one.
-  while (url.endsWith(")") && (url.match(/\(/g) || []).length < (url.match(/\)/g) || []).length) url = url.slice(0, -1);
-  return url;
-}
 markdown.use({
   tokenizer: {
     url(src) {
-      const match = /^(?:https?:\/\/|www\.)[^\s<]+/i.exec(src);
-      if (!match || !CJK_STOP.test(match[0])) return false; // Marked's own rule
+      const match = /^(?:https?:\/\/|www\.)[^\s<>"'`]+/i.exec(src);
+      if (!match) return false;
       const url = bareUrlEnd(match[0]);
-      if (!url || /^(?:https?:\/\/|www\.)$/i.test(url)) return false;
-      const href = /^www\./i.test(url) ? `http://${url}` : url;
+      const href = normalizeBareWebUrl(url);
+      if (!href) return false;
+      // Preserve Marked's own email autolink or ASCII behaviour only if unchanged;
+      // always run for CJK termination, unmatched brackets, or www. -> https://.
+      if (!CJK_STOP.test(match[0]) && url === match[0] && !/^www\./i.test(url)) return false;
       return { type: "link", raw: url, text: url, href, tokens: [{ type: "text", raw: url, text: url }] };
     },
   },

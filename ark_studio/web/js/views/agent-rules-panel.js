@@ -122,9 +122,11 @@ export function agentRulesPanel(ctx, scope) {
       const on = ruleEnabled(draft, rule);
       const text = on || !rule.off_text ? rule.text : rule.off_text;
       return h("div", { class: "agent-rule" },
-        h("label", { class: "row tight" }, box, h("b", null, pickText(rule.title, lang))),
-        text?.en ? h("p", { class: "muted" }, pickText(text, lang)) : null,
-        ...params);
+        h("label", { class: "settings-toggle-row", style: { padding: "0" } }, box,
+          h("div", { class: "settings-toggle-copy" },
+            h("span", { class: "settings-toggle-title" }, pickText(rule.title, lang)),
+            text?.en ? h("span", { class: "settings-toggle-desc" }, pickText(text, lang)) : null)),
+        params.length ? h("div", { class: "agent-rule-params" }, ...params) : null);
     }));
     const customList = h("div", { class: "stack agent-rules-custom" }, (draft.custom || []).map((item, index) => {
       const box = h("input", { type: "checkbox", checked: item.enabled !== false, disabled,
@@ -159,7 +161,9 @@ export function agentRulesPanel(ctx, scope) {
       prefs,
       h("div", { class: "settings-sub" }, t("settings.agent_rules.custom")),
       customList,
-      h("div", { class: "row tight" }, add, save, status),
+      h("div", { class: "agent-rule-actions" },
+        add,
+        h("div", { class: "agent-rule-save-group" }, status, save)),
       disabled ? h("p", { class: "muted" }, t("settings.agent_rules.admin_only")) : null,
       h("div", { class: "agent-rules-summary" },
         h("div", null, h("div", { class: "physics-name" }, t("settings.agent_rules.preview")), previewMeta, previewOutline),

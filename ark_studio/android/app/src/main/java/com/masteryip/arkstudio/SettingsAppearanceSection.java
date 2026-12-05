@@ -30,11 +30,11 @@ import java.util.Map;
 final class SettingsAppearanceSection {
     private static final String[] PALETTE_KEYS = {
         "accent", "accent2", "accent_soft", "background", "surface", "text", "muted", "line",
-        "success", "warning", "danger"
+        "success", "warning", "danger", "unread", "running", "comment", "assigned"
     };
     private static final String[] EDIT_KEYS = {
-        "accent", "accent2", "background", "surface", "text", "muted", "line", "success", "warning",
-        "danger"
+        "accent", "accent2", "background", "surface", "text", "muted", "line",
+        "unread", "running", "success", "warning", "danger", "comment", "assigned"
     };
     private static final int[] EDIT_LABELS = {
         R.string.setp_palette_accent,
@@ -44,9 +44,13 @@ final class SettingsAppearanceSection {
         R.string.setp_palette_text,
         R.string.setp_palette_muted,
         R.string.setp_palette_line,
+        R.string.setp_palette_unread,
+        R.string.setp_palette_running,
         R.string.setp_palette_success,
         R.string.setp_palette_warning,
-        R.string.setp_palette_danger
+        R.string.setp_palette_danger,
+        R.string.setp_palette_comment,
+        R.string.setp_palette_assigned
     };
     private static final String[] LIGHT_PRESETS = {
         "ark-light", "indigo-light", "forest-light", "sunset-light", "mono-light"
@@ -55,65 +59,76 @@ final class SettingsAppearanceSection {
     private static final Map<String, String[]> PRESETS = new LinkedHashMap<>();
 
     static {
+        // Exact 10 built-in presets synced 1:1 with design/color-tokens.json (T-0281 / T-0285)
         PRESETS.put(
                 "ark-light",
                 new String[] {
                     "#2563eb", "#1d4ed8", "#eaf1ff", "#f5f6f8", "#ffffff", "#1a2231", "#5b6474",
-                    "#d6dce5", "#047857", "#b45309", "#dc2626"
+                    "#d6dce5", "#15803d", "#b45309", "#dc2626", "#c2410c", "#0369a1", "#7c3aed",
+                    "#0f766e"
                 });
         PRESETS.put(
                 "indigo-light",
                 new String[] {
                     "#4f46e5", "#6d28d9", "#eeecff", "#f6f5fb", "#ffffff", "#24213b", "#625c7b",
-                    "#dcd8eb", "#047857", "#b45309", "#be123c"
+                    "#dcd8eb", "#15803d", "#b45309", "#be123c", "#c2410c", "#0369a1", "#7c3aed",
+                    "#0f766e"
                 });
         PRESETS.put(
                 "forest-light",
                 new String[] {
                     "#047857", "#0f766e", "#e1f3ec", "#f3f8f5", "#ffffff", "#172c24", "#536c60",
-                    "#d1e0d7", "#047857", "#b45309", "#b91c1c"
+                    "#d1e0d7", "#15803d", "#b45309", "#b91c1c", "#c2410c", "#0369a1", "#7c3aed",
+                    "#0f766e"
                 });
         PRESETS.put(
                 "sunset-light",
                 new String[] {
                     "#c2410c", "#9a3412", "#fff0e5", "#fbf6f3", "#ffffff", "#35251f", "#765e52",
-                    "#e6d8cf", "#047857", "#b45309", "#b91c1c"
+                    "#e6d8cf", "#15803d", "#b45309", "#b91c1c", "#be123c", "#0369a1", "#7c3aed",
+                    "#0f766e"
                 });
         PRESETS.put(
                 "mono-light",
                 new String[] {
                     "#475569", "#334155", "#e8ecf0", "#f6f7f8", "#ffffff", "#20252c", "#59616c",
-                    "#d5d9de", "#047857", "#a16207", "#b91c1c"
+                    "#d5d9de", "#15803d", "#a16207", "#b91c1c", "#c2410c", "#0369a1", "#7c3aed",
+                    "#0f766e"
                 });
         PRESETS.put(
                 "ark",
                 new String[] {
                     "#3b82f6", "#60a5fa", "#172554", "#0f141c", "#1d2532", "#e8eef6", "#93a2b6",
-                    "#273243", "#34d399", "#f59e0b", "#ef4444"
+                    "#273243", "#34d399", "#f59e0b", "#ef4444", "#fb923c", "#38bdf8", "#a78bfa",
+                    "#2dd4bf"
                 });
         PRESETS.put(
                 "indigo",
                 new String[] {
                     "#6366f1", "#a78bfa", "#211a4d", "#101222", "#1c1f36", "#ecebff", "#a5a3c4",
-                    "#303456", "#34d399", "#fbbf24", "#fb7185"
+                    "#303456", "#34d399", "#fbbf24", "#fb7185", "#fb923c", "#38bdf8", "#a78bfa",
+                    "#2dd4bf"
                 });
         PRESETS.put(
                 "forest",
                 new String[] {
                     "#10b981", "#6ee7b7", "#062e25", "#0d1714", "#172722", "#e7f7ef", "#94b8a8",
-                    "#28443a", "#34d399", "#f59e0b", "#f87171"
+                    "#28443a", "#34d399", "#f59e0b", "#f87171", "#fb923c", "#38bdf8", "#a78bfa",
+                    "#2dd4bf"
                 });
         PRESETS.put(
                 "sunset",
                 new String[] {
                     "#f97316", "#fbbf24", "#451a03", "#1a1110", "#2a1b18", "#fff1e8", "#c4a294",
-                    "#4a2d24", "#34d399", "#fbbf24", "#ef4444"
+                    "#4a2d24", "#34d399", "#fbbf24", "#ef4444", "#fb7185", "#38bdf8", "#a78bfa",
+                    "#2dd4bf"
                 });
         PRESETS.put(
                 "mono",
                 new String[] {
                     "#94a3b8", "#cbd5e1", "#1e293b", "#0f1216", "#1b2028", "#f1f5f9", "#94a3b8",
-                    "#303845", "#a7f3d0", "#fde68a", "#fecaca"
+                    "#303845", "#a7f3d0", "#fde68a", "#fecaca", "#fdba74", "#7dd3fc", "#c4b5fd",
+                    "#5eead4"
                 });
     }
 
@@ -393,6 +408,9 @@ final class SettingsAppearanceSection {
                                                                                 "high_contrast",
                                                                                 highContrast)))),
                 ok -> {
+                    if (ok != null) {
+                        SimpleFeedCache.saveMe(a.session, ok);
+                    }
                     a.toast(a.getString(R.string.setp_saved));
                     a.reload();
                 });
@@ -506,6 +524,8 @@ final class SettingsAppearanceSection {
                                     renderPaletteBody(body, draft, hasPersonal);
                                 }));
 
+        body.addView(buildSemanticPreviewStrip(currentColors, "dark".equals(editMode)),
+                Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 6, 0, 6));
         body.addView(Ui.divider(a));
         for (int i = 0; i < EDIT_KEYS.length; i++) {
             final String key = EDIT_KEYS[i];
@@ -589,9 +609,62 @@ final class SettingsAppearanceSection {
                     return a.api.patch("/api/me", body);
                 },
                 ok -> {
+                    if (ok != null) {
+                        SimpleFeedCache.saveMe(a.session, ok);
+                    } else if (paletteOrNull == null) {
+                        com.masteryip.arkstudio.ui.ArkTheme.reset();
+                    }
                     a.toast(a.getString(R.string.setp_saved));
                     a.reload();
                 });
+    }
+
+    /** Live semantic preview strip synced with Desktop D-0114 (Unread / Seen / Running / Done / Warn / Error). */
+    private LinearLayout buildSemanticPreviewStrip(JSONObject modeColors, boolean darkMode) {
+        LinearLayout wrap = Ui.column(a);
+        wrap.setBackground(Ui.rounded(Ui.codeBg(a), Ui.border(a), a, 10));
+        wrap.setPadding(Ui.dp(a, 10), Ui.dp(a, 8), Ui.dp(a, 10), Ui.dp(a, 8));
+        wrap.addView(Ui.label(a, a.getString(R.string.setp_sem_preview_label), 11f, Ui.muted(a), true),
+                Ui.margins(a, Ui.WRAP, Ui.WRAP, 0, 0, 0, 6));
+
+        Map<String, com.masteryip.arkstudio.ui.ArkTheme.ResolvedRole> roles =
+                com.masteryip.arkstudio.ui.ArkTheme.buildRoleMap(modeColors, darkMode, false);
+        com.masteryip.arkstudio.ui.ArkTheme.ResolvedRole unread = roles.get(com.masteryip.arkstudio.ui.ArkTheme.ROLE_UNREAD);
+        com.masteryip.arkstudio.ui.ArkTheme.ResolvedRole run = roles.get(com.masteryip.arkstudio.ui.ArkTheme.ROLE_RUNNING);
+        com.masteryip.arkstudio.ui.ArkTheme.ResolvedRole okR = roles.get(com.masteryip.arkstudio.ui.ArkTheme.ROLE_OK);
+        com.masteryip.arkstudio.ui.ArkTheme.ResolvedRole warn = roles.get(com.masteryip.arkstudio.ui.ArkTheme.ROLE_WARN);
+        com.masteryip.arkstudio.ui.ArkTheme.ResolvedRole err = roles.get(com.masteryip.arkstudio.ui.ArkTheme.ROLE_ERROR);
+
+        android.widget.HorizontalScrollView hScroll = new android.widget.HorizontalScrollView(a);
+        hScroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout chips = Ui.row(a);
+        chips.addView(Ui.chip(a, a.getString(R.string.setp_sem_preview_unread),
+                unread != null ? unread.on : Ui.semOnUnread(a),
+                unread != null ? unread.solid : Ui.semUnreadSolid(a)),
+                Ui.margins(a, Ui.WRAP, Ui.WRAP, 0, 0, 6, 0));
+        chips.addView(Ui.chip(a, a.getString(R.string.setp_sem_preview_seen),
+                darkMode ? 0xFF93A2B6 : 0xFF475569,
+                darkMode ? 0xFF232D3D : 0xFFEEF1F5),
+                Ui.margins(a, Ui.WRAP, Ui.WRAP, 0, 0, 6, 0));
+        chips.addView(Ui.chip(a, a.getString(R.string.setp_sem_preview_running),
+                run != null ? run.base : Ui.semRunning(a),
+                run != null ? run.bg : Ui.semRunningBg(a)),
+                Ui.margins(a, Ui.WRAP, Ui.WRAP, 0, 0, 6, 0));
+        chips.addView(Ui.chip(a, a.getString(R.string.setp_sem_preview_ok),
+                okR != null ? okR.base : Ui.semOk(a),
+                okR != null ? okR.bg : Ui.semOkBg(a)),
+                Ui.margins(a, Ui.WRAP, Ui.WRAP, 0, 0, 6, 0));
+        chips.addView(Ui.chip(a, a.getString(R.string.setp_sem_preview_warn),
+                warn != null ? warn.base : Ui.semWarn(a),
+                warn != null ? warn.bg : Ui.semWarnBg(a)),
+                Ui.margins(a, Ui.WRAP, Ui.WRAP, 0, 0, 6, 0));
+        chips.addView(Ui.chip(a, a.getString(R.string.setp_sem_preview_error),
+                err != null ? err.base : Ui.semError(a),
+                err != null ? err.bg : Ui.semErrorBg(a)),
+                Ui.lp(Ui.WRAP, Ui.WRAP));
+        hScroll.addView(chips);
+        wrap.addView(hScroll, Ui.lp(Ui.MATCH, Ui.WRAP));
+        return wrap;
     }
 
     static JSONObject presetObject(String name) {

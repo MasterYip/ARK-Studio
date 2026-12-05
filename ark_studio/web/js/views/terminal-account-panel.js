@@ -23,12 +23,13 @@ export function terminalAccountPanel() {
   });
   const statusEl = h("span", { class: "settings-status" });
   const notes = h("div", { class: "stack" });
-  const linkBtn = h("button", { class: "primary-btn", type: "button", "data-terminal-link": "" },
+  const linkBtn = h("button", { class: "primary-btn sm", type: "button", "data-terminal-link": "" },
     icon("link", "sm"), t("settings.terminal_account.link"));
-  const unlinkBtn = h("button", { class: "ghost-btn", type: "button", "data-terminal-unlink": "" },
+  const unlinkBtn = h("button", { class: "ghost-btn sm", type: "button", "data-terminal-unlink": "" },
     t("settings.terminal_account.unlink"));
 
-  const note = (iconName, text) => h("div", { class: "settings-note" }, icon(iconName, "sm"), h("div", null, text));
+  const note = (iconName, text, warn = false) => h("div", { class: `settings-note${warn ? " warn" : ""}` }, icon(iconName, "sm"), h("div", null, text));
+  const footnote = (iconName, text) => h("div", { class: "settings-footnote" }, icon(iconName, "sm"), h("span", null, text));
 
   function render() {
     const state = data || {};
@@ -45,16 +46,16 @@ export function terminalAccountPanel() {
       notes.append(note("info", t("settings.terminal_account.unsupported")));
       return;
     }
-    if (state.status === "pending") notes.append(note("clock", t("settings.terminal_account.pending_hint")));
+    if (state.status === "pending") notes.append(note("clock", t("settings.terminal_account.pending_hint"), true));
     if (state.account && state.signin_available === false) {
-      notes.append(note("alert", localizeServer(state.signin_unavailable || "")));
+      notes.append(note("alert", localizeServer(state.signin_unavailable || ""), true));
     }
     if (state.locked_seconds > 0) {
       notes.append(note("alert", t("settings.terminal_account.locked",
-        { n: Math.max(1, Math.ceil(state.locked_seconds / 60)) })));
+        { n: Math.max(1, Math.ceil(state.locked_seconds / 60)) }), true));
     }
     if (state.terminal_enabled === false) notes.append(note("info", t("server.error.TERMINAL_DISABLED")));
-    notes.append(note("shield", t("settings.terminal_account.password_hint")));
+    notes.append(footnote("shield", t("settings.terminal_account.password_hint")));
   }
 
   async function load() {
@@ -94,12 +95,15 @@ export function terminalAccountPanel() {
   const panel = h("section", { class: "panel settings-panel", "data-terminal-account-panel": "" },
     h("div", { class: "panel-head" },
       h("h3", null, t("settings.terminal_account.title")),
-      h("div", { class: "row tight" }, statusEl,
-        h("button", { class: "ghost-btn", type: "button", onclick: () => load() },
+      h("div", { class: "panel-head-actions" }, statusEl,
+        h("button", { class: "ghost-btn sm", type: "button", onclick: () => load() },
           icon("refresh", "sm"), t("admin.refresh")))),
-    h("p", { class: "settings-lead" }, t("settings.terminal_account.lead")),
-    h("div", { class: "field" }, h("label", null, t("settings.terminal_account.name")), input),
-    h("div", { class: "assistant-api-actions" }, linkBtn, unlinkBtn),
+    h("div", { class: "settings-list" },
+      h("div", { class: "settings-row" },
+        h("div", { class: "settings-row-main" },
+          h("div", { class: "settings-row-title" }, t("settings.terminal_account.name")),
+          h("div", { class: "settings-row-desc" }, t("settings.terminal_account.lead"))),
+        h("div", { class: "settings-row-control" }, input, linkBtn, unlinkBtn))),
     notes);
   load();
   return panel;

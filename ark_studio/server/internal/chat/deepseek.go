@@ -165,17 +165,18 @@ func request(ctx context.Context, body *pyjson.Object, config *pyjson.Object, ac
 	return resp, nil
 }
 
-// defaultMaxOutput is the completion limit of a request; a run may raise it
-// with the config key max_output_tokens (ScheduledRequest.MaxOutput).
-const defaultMaxOutput = int64(3000)
-
+// requestBody builds the OpenAI-compatible /chat/completions payload.
+// No artificial max_tokens cap is sent by default so reasoning models and long
+// replies can finish naturally; callers that explicitly need a cap (e.g.
+// ScheduledRequest.MaxOutput) set max_output_tokens > 0 in config.
 func requestBody(messages []any, tools []any, config *pyjson.Object, stream bool) *pyjson.Object {
-	maxOut := defaultMaxOutput
-	if v, ok := config.Value("max_output_tokens").(int64); ok && v > 0 {
-		maxOut = v
-	}
 	body := pyjson.NewObject("model", config.Value("model"), "messages", messages,
-		"reasoning_effort", config.Value("reasoning_effort"), "temperature", 0.2, "max_tokens", maxOut, "stream", stream)
+		"reasoning_effort", config.Value("reasoning_effort"), "temperature", 0.2, "stream", stream)
+	if raw := config.Value("max_output_tokens"); pyjson.Truthy(raw) {
+		if v, err := assistcfg.PyInt(raw); err == nil && v > 0 {
+			body.Set("max_tokens", v)
+		}
+	}
 	if len(tools) > 0 {
 		body.Set("tools", tools)
 		body.Set("tool_choice", "auto")
@@ -192,14 +193,20 @@ func jsonError(text string) string {
 
 // deepseekChat is _deepseek_chat: the assistant message of one completion.
 func deepseekChat(ctx context.Context, messages, tools []any, config *pyjson.Object) (any, error) {
-	msg, _, err := deepseekChatUsage(ctx, messages, tools, config)
+	msg, _, _, err := deepseekChatFull(ctx, messages, tools, config)
 	return msg, err
 }
 
 // deepseekChatUsage is deepseekChat plus the completion's usage.total_tokens
 // (0 when the provider sends none; Go only, scheduled tasks' cost cap).
 func deepseekChatUsage(ctx context.Context, messages, tools []any, config *pyjson.Object) (any, int64, error) {
+	msg, tokens, _, err := deepseekChatFull(ctx, messages, tools, config)
+	return msg, tokens, err
+}
+
+func deepseekChatFull(ctx context.Context, messages, tools []any, config *pyjson.Object) (any, int64, string, error) {
 	var tokens int64
+	var finishReason string
 	msg, err := func() (any, error) {
 		resp, err := request(ctx, requestBody(messages, tools, config, false), config, "application/json")
 		if err != nil {
@@ -243,6 +250,9 @@ func deepseekChatUsage(ctx context.Context, messages, tools []any, config *pyjso
 		if !ok {
 			return nil, unexpected
 		}
+		if fr := fo.Value("finish_reason"); pyjson.Truthy(fr) {
+			finishReason = strings.TrimSpace(pyjson.Str(fr))
+		}
 		msg, present := fo.Get("message")
 		if !present {
 			return nil, unexpected
@@ -254,7 +264,7 @@ func deepseekChatUsage(ctx context.Context, messages, tools []any, config *pyjso
 		}
 		return msg, nil
 	}()
-	return msg, tokens, err
+	return msg, tokens, finishReason, err
 }
 
 // isZero is `value != 0` being false in Python (0, 0.0, False).
@@ -270,21 +280,23 @@ func isZero(v any) bool {
 	return false
 }
 
-// deepseekStream is _deepseek_stream: calls fn with every delta of choice 0.
-func deepseekStream(ctx context.Context, messages, tools []any, config *pyjson.Object, fn func(delta any) error) error {
+// deepseekStream is _deepseek_stream: calls fn with every delta of choice 0
+// and returns the final non-empty finish_reason (e.g. "stop", "tool_calls", "length").
+func deepseekStream(ctx context.Context, messages, tools []any, config *pyjson.Object, fn func(delta any) error) (string, error) {
 	resp, err := request(ctx, requestBody(messages, tools, config, true), config, "text/event-stream")
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer resp.Body.Close()
 	reader := bufio.NewReader(resp.Body)
 	finished := false
+	finishReason := ""
 	for {
 		raw, rerr := reader.ReadBytes('\n')
 		if len(raw) > 0 {
 			text := pyurl.DecodeStrict(raw)
 			if text == nil {
-				return deepseekErr("'utf-8' codec can't decode the stream")
+				return finishReason, deepseekErr("'utf-8' codec can't decode the stream")
 			}
 			line := pytext.Strip(*text)
 			if strings.HasPrefix(line, "data:") {
@@ -295,35 +307,35 @@ func deepseekStream(ctx context.Context, messages, tools []any, config *pyjson.O
 				}
 				chunk, jerr := pyjson.Loads(payload)
 				if jerr != nil {
-					return deepseekErr(jsonError(payload))
+					return finishReason, deepseekErr(jsonError(payload))
 				}
 				errV, err := get(chunk, "error")
 				if err != nil {
-					return err
+					return finishReason, err
 				}
 				if pyjson.Truthy(errV) {
 					m, err := get(errV, "message")
 					if err != nil {
-						return err
+						return finishReason, err
 					}
 					msg := "AI endpoint error"
 					if pyjson.Truthy(m) {
 						msg = pyjson.Str(m)
 					}
-					return deepseekErr(msg)
+					return finishReason, deepseekErr(msg)
 				}
 				choicesV, _ := get(chunk, "choices")
 				var choices []any
 				if pyjson.Truthy(choicesV) {
 					if choices, err = iterate(choicesV); err != nil {
-						return err
+						return finishReason, err
 					}
 				}
 				for _, choice := range choices {
 					co, ok := choice.(*pyjson.Object)
 					if !ok {
 						_, err := get(choice, "index")
-						return err
+						return finishReason, err
 					}
 					if idx, present := co.Get("index"); present && !isZero(idx) {
 						continue
@@ -333,29 +345,36 @@ func deepseekStream(ctx context.Context, messages, tools []any, config *pyjson.O
 						delta = pyjson.NewObject()
 					}
 					if err := fn(delta); err != nil {
-						return err
+						return finishReason, err
 					}
-					finished = finished || co.Value("finish_reason") != nil
+					// Only a non-empty finish_reason marks completion; gateways that
+					// emit `"finish_reason": ""` on intermediate deltas must not mask drops.
+					if fr := co.Value("finish_reason"); pyjson.Truthy(fr) {
+						if s := strings.TrimSpace(pyjson.Str(fr)); s != "" {
+							finishReason = s
+							finished = true
+						}
+					}
 				}
 			}
 		}
 		if rerr != nil {
 			if rerr != io.EOF {
-				return deepseekErr(urlError(rerr))
+				return finishReason, deepseekErr(urlError(rerr))
 			}
 			break
 		}
 	}
 	if !finished {
-		return deepseekErr("AI stream ended before the assistant finished")
+		return finishReason, deepseekErr("AI stream ended before the assistant finished")
 	}
-	return nil
+	return finishReason, nil
 }
 
 var (
-	reMarker  = compile(`<[\s/]*[|｜]`, 0)
+	reMarker  = compile(`<[\s/]*[|｜]\s*[|｜]\s*DSML`, reI)
 	reSpace   = compile(`\s`, 0)
-	rePartial = fullCompile(`[|｜]{0,2}(?:D(?:S(?:M(?:L)?)?)?)?`, 0)
+	rePartial = fullCompile(`[|｜]{0,2}(?:D(?:S(?:M(?:L)?)?)?)?`, reI)
 	dsmlTag   = `<\s*/?\s*[|｜]\s*[|｜]\s*DSML\s*[|｜]\s*[|｜]\s*`
 	reCalls   = compile(dsmlTag+`calls\s*>.*?`+dsmlTag+`calls\s*>`, reS|reI)
 	reInvokeW = compile(dsmlTag+`invoke\s*[^>]*>.*?`+dsmlTag+`invoke\s*>`, reS|reI)
@@ -497,18 +516,18 @@ func (e *Env) systemPrompt() (string, error) {
 		return "", err
 	}
 	lines = append(lines, scope...)
-	lines = append(lines, "Use at most 4-6 tool calls; do not repeatedly read the same unit. After inspecting enough evidence, answer the user directly.")
+	lines = append(lines, "Do not repeatedly read the same unit unchanged; after inspecting enough evidence, answer the user directly.")
 	return strings.Join(lines, "\n"), nil
 }
 
-// history is the prompt history of both DeepSeek loops.
+// history is the prompt history of both DeepSeek loops (full thread, no artificial cap).
 func (e *Env) history(text string, strip bool) ([]any, error) {
 	prompt, err := e.systemPrompt()
 	if err != nil {
 		return nil, err
 	}
 	messages := []any{pyjson.NewObject("role", "system", "content", prompt)}
-	rows, err := e.Store.ChatHistory(e.Ctx, 24, e.HistoryUser, e.HistoryLegacy)
+	rows, err := e.Store.ChatHistory(e.Ctx, 0, e.HistoryUser, e.HistoryLegacy)
 	if err != nil {
 		return nil, err
 	}
@@ -522,7 +541,7 @@ func (e *Env) history(text string, strip bool) ([]any, error) {
 			content = pytext.Strip(content)
 		}
 		if content != "" {
-			messages = append(messages, pyjson.NewObject("role", role, "content", pytext.Prefix(content, 6000)))
+			messages = append(messages, pyjson.NewObject("role", role, "content", content))
 		}
 	}
 	found := false
@@ -539,17 +558,34 @@ func (e *Env) history(text string, strip bool) ([]any, error) {
 	return messages, nil
 }
 
-func lastChars(s string, n int) string {
-	r := []rune(s)
-	if len(r) <= n {
-		return s
-	}
-	return string(r[len(r)-n:])
+// toolMessage is the "tool" role reply with the full JSON result (no artificial truncation).
+func toolMessage(id any, result *pyjson.Object) *pyjson.Object {
+	return pyjson.NewObject("role", "tool", "tool_call_id", id, "content", string(pyjson.Dumps(result)))
 }
 
-// toolMessage is the "tool" role reply with the JSON result (12,000 code points).
-func toolMessage(id any, result *pyjson.Object) *pyjson.Object {
-	return pyjson.NewObject("role", "tool", "tool_call_id", id, "content", pytext.Prefix(string(pyjson.Dumps(result)), 12000))
+const (
+	maxLengthContinuations = 6
+	maxIdenticalToolRepeats = 3
+	continueProsePrompt     = "Continue directly from where your previous response was cut off, without repeating prior text."
+)
+
+func toolCallsSignature(calls []any) string {
+	var b strings.Builder
+	for _, call := range calls {
+		co, ok := call.(*pyjson.Object)
+		if !ok {
+			continue
+		}
+		fn, _ := co.Value("function").(*pyjson.Object)
+		if fn == nil {
+			continue
+		}
+		b.WriteString(pyjson.Str(fn.Value("name")))
+		b.WriteByte('(')
+		b.WriteString(pyjson.Str(fn.Value("arguments")))
+		b.WriteString(");")
+	}
+	return b.String()
 }
 
 // runDeepseek is _run_deepseek.
@@ -570,13 +606,14 @@ func (e *Env) runDeepseek(text string, status *pyjson.Object) (*pyjson.Object, e
 	}
 	tools := toolSpecs(e.Scope != nil)
 	used := []any{}
-	reasoning, refresh := "", false
-	for round := 0; round < 8; round++ {
-		var roundTools []any
-		if round < 7 {
-			roundTools = tools
+	reasoning, answer, refresh := "", "", false
+	continuations := 0
+	lastSig, repeatCount := "", 0
+	for {
+		if err := e.Ctx.Err(); err != nil {
+			return nil, err
 		}
-		message, err := deepseekChat(e.Ctx, messages, roundTools, config)
+		message, _, finishReason, err := deepseekChatFull(e.Ctx, messages, tools, config)
 		if err != nil {
 			return nil, err
 		}
@@ -587,7 +624,10 @@ func (e *Env) runDeepseek(text string, status *pyjson.Object) (*pyjson.Object, e
 		content := pytext.Strip(orEmpty(contentV))
 		m := message.(*pyjson.Object)
 		if rc := m.Value("reasoning_content"); pyjson.Truthy(rc) {
-			reasoning = lastChars(pyjson.Str(rc), 12000)
+			if reasoning != "" {
+				reasoning += "\n\n"
+			}
+			reasoning += pyjson.Str(rc)
 		}
 		var toolCalls []any
 		callsV := m.Value("tool_calls")
@@ -599,16 +639,51 @@ func (e *Env) runDeepseek(text string, status *pyjson.Object) (*pyjson.Object, e
 			toolCalls, content = parseDSMLToolCalls(content)
 		}
 		content = stripDSML(content)
+		toolCalls, cut := dropCutCalls(toolCalls)
+		if cut > 0 && len(toolCalls) == 0 {
+			messages = append(messages,
+				pyjson.NewObject("role", "assistant", "content", content),
+				pyjson.NewObject("role", "user", "content", cutNotice(cut)))
+			continue
+		}
 		if len(toolCalls) == 0 {
-			msg := content
+			if content != "" {
+				if answer != "" {
+					answer += content
+				} else {
+					answer = content
+				}
+			}
+			if finishReason == "length" && content != "" && continuations < maxLengthContinuations {
+				continuations++
+				messages = append(messages,
+					pyjson.NewObject("role", "assistant", "content", content),
+					pyjson.NewObject("role", "user", "content", continueProsePrompt))
+				continue
+			}
+			msg := answer
 			if msg == "" {
 				msg = "I updated the project."
 			}
 			return pyjson.NewObject("message", msg, "tools", used, "refresh", refresh, "suggestions", suggestions(),
 				"harness", status.Value("label"), "reasoning", reasoning), nil
 		}
+		sig := toolCallsSignature(toolCalls)
+		if sig != "" && sig == lastSig {
+			repeatCount++
+			if repeatCount >= maxIdenticalToolRepeats {
+				msg := answer
+				if msg == "" {
+					msg = "Stopped because the assistant repeated the exact same tool call without progress."
+				}
+				return pyjson.NewObject("message", msg, "tools", used, "refresh", refresh, "suggestions", suggestions(),
+					"harness", status.Value("label"), "reasoning", reasoning), nil
+			}
+		} else {
+			lastSig, repeatCount = sig, 0
+		}
 		var storedCalls any = toolCalls
-		if pyjson.Truthy(callsV) {
+		if pyjson.Truthy(callsV) && cut == 0 {
 			storedCalls = callsV
 		}
 		messages = append(messages, pyjson.NewObject("role", "assistant", "content", content, "tool_calls", storedCalls))
@@ -650,9 +725,10 @@ func (e *Env) runDeepseek(text string, status *pyjson.Object) (*pyjson.Object, e
 			}
 			messages = append(messages, toolMessage(id, result))
 		}
+		if cut > 0 {
+			messages = append(messages, pyjson.NewObject("role", "user", "content", cutNotice(cut)))
+		}
 	}
-	return pyjson.NewObject("message", "I reached the tool-call limit before finishing. Check the tools above and ask me to continue.",
-		"tools", used, "refresh", refresh, "suggestions", suggestions(), "harness", status.Value("label"), "reasoning", reasoning), nil
 }
 
 // Run is run_chat.
@@ -729,20 +805,24 @@ func (e *Env) Stream(message string, emit func(*pyjson.Object)) (*pyjson.Object,
 	}
 	used := []any{}
 	reasoning, answer, refresh := "", "", false
-	for round := 0; round < 8; round++ {
+	tools := toolSpecs(e.Scope != nil)
+	continuations := 0
+	lastSig, repeatCount := "", 0
+	continuingProse := false
+	for round := 0; ; round++ {
+		if err := e.Ctx.Err(); err != nil {
+			return nil, err
+		}
 		emit(pyjson.NewObject("type", "status", "phase", "thinking"))
 		raw, sent, roundReasoning := "", "", ""
 		var callKeys []any
 		calls := map[string]*pyjson.Object{}
 		prefix := ""
-		if answer != "" {
+		if answer != "" && !continuingProse {
 			prefix = "\n\n"
 		}
-		var roundTools []any
-		if round < 7 {
-			roundTools = toolSpecs(e.Scope != nil)
-		}
-		err := deepseekStream(e.Ctx, messages, roundTools, config, func(delta any) error {
+		continuingProse = false
+		finishReason, err := deepseekStream(e.Ctx, messages, tools, config, func(delta any) error {
 			d, ok := delta.(*pyjson.Object)
 			if !ok {
 				_, err := get(delta, "reasoning_content")
@@ -843,13 +923,44 @@ func (e *Env) Stream(message string, emit func(*pyjson.Object)) (*pyjson.Object,
 			answer += text
 			emit(pyjson.NewObject("type", "content", "text", text))
 		}
+		toolCalls, cut := dropCutCalls(toolCalls)
+		if cut > 0 && len(toolCalls) == 0 {
+			assistantMessage := pyjson.NewObject("role", "assistant", "content", clean)
+			if roundReasoning != "" {
+				assistantMessage.Set("reasoning_content", strings.TrimLeft(roundReasoning, "\n"))
+			}
+			messages = append(messages, assistantMessage, pyjson.NewObject("role", "user", "content", cutNotice(cut)))
+			continue
+		}
 		if len(toolCalls) == 0 {
+			if finishReason == "length" && pytext.Strip(clean) != "" && continuations < maxLengthContinuations {
+				continuations++
+				continuingProse = true
+				assistantMessage := pyjson.NewObject("role", "assistant", "content", clean)
+				if roundReasoning != "" {
+					assistantMessage.Set("reasoning_content", strings.TrimLeft(roundReasoning, "\n"))
+				}
+				messages = append(messages, assistantMessage, pyjson.NewObject("role", "user", "content", continueProsePrompt))
+				continue
+			}
 			if pytext.Strip(answer) == "" {
 				answer = "The model returned no answer. Please try again."
 				emit(pyjson.NewObject("type", "content", "text", answer))
 			}
-			return pyjson.NewObject("message", answer, "reasoning", lastChars(reasoning, 24000), "tools", used,
+			return pyjson.NewObject("message", answer, "reasoning", reasoning, "tools", used,
 				"refresh", refresh, "suggestions", suggestions(), "harness", status.Value("label")), nil
+		}
+		sig := toolCallsSignature(toolCalls)
+		if sig != "" && sig == lastSig {
+			repeatCount++
+			if repeatCount >= maxIdenticalToolRepeats {
+				ending := "Stopped because the assistant repeated the exact same tool call without progress."
+				emit(pyjson.NewObject("type", "content", "text", "\n\n"+ending))
+				return pyjson.NewObject("message", answer+"\n\n"+ending, "reasoning", reasoning,
+					"tools", used, "refresh", refresh, "suggestions", suggestions(), "harness", status.Value("label")), nil
+			}
+		} else {
+			lastSig, repeatCount = sig, 0
 		}
 		assistantMessage := pyjson.NewObject("role", "assistant", "content", clean, "tool_calls", toolCalls)
 		if roundReasoning != "" {
@@ -894,11 +1005,10 @@ func (e *Env) Stream(message string, emit func(*pyjson.Object)) (*pyjson.Object,
 				"ok", !result.Has("error"), "result", result))
 			messages = append(messages, toolMessage(toolID, result))
 		}
+		if cut > 0 {
+			messages = append(messages, pyjson.NewObject("role", "user", "content", cutNotice(cut)))
+		}
 	}
-	ending := "I reached the tool-call limit before finishing. Please ask me to continue."
-	emit(pyjson.NewObject("type", "content", "text", "\n\n"+ending))
-	return pyjson.NewObject("message", answer+"\n\n"+ending, "reasoning", lastChars(reasoning, 24000),
-		"tools", used, "refresh", refresh, "suggestions", suggestions(), "harness", status.Value("label")), nil
 }
 
 // hashKey is a dict key for a decoded JSON value (0 == 0.0 == False).

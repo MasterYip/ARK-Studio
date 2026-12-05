@@ -269,14 +269,20 @@ const VALID_PARAMS = {
   "nodes.write": { ops: [{ op: "create", title: "New" }] },
   "link.open": { url: "https://example.org/a?b=1" },
   "ai.chat": { messages: [{ role: "user", content: "hi" }] },
+  "comments:list": { uid: "S-0001" },
+  "comments:add": { uid: "S-0001", body: "Looks good", kind: "comment", reply_to: 12 },
+  "comments:resolve": { uid: "S-0001", commentId: 12, resolved: true },
+  "review:get": { uid: "S-0001" },
+  "review:decide": { uid: "S-0001", action: "accept", note: "Approved" },
 };
 
 test("D-0003 permissions: manifest validation and confirmation modes", () => {
   assert.deepEqual(vp.PLUGIN_PERMISSIONS, ["selection:read", "graph:read", "events", "project:read", "storage", "node:open", "notify",
-    "clipboard:write", "comment:write", "node:write", "link:open", "ai:chat"]);
+    "clipboard:write", "comment:write", "node:write", "link:open", "ai:chat",
+    "comments:read", "comments:write", "comments:resolve", "review:read", "review:decide"]);
   const all = vp.validateManifest({ ...good(), permissions: [...vp.PLUGIN_PERMISSIONS].reverse() });
   assert.equal(all.ok, true);
-  assert.equal(all.manifest.permissions.length, 12);
+  assert.equal(all.manifest.permissions.length, 17);
   for (const bad of ["cookies:read", "node:delete", "project:write", "settings:write", "token:read", "ai", "Node:write"]) {
     assert.deepEqual(vp.validateManifest({ ...good(), permissions: ["notify", bad] }).errors.map((e) => [e.key, e.field]), [["plugins.err.permission", bad]]);
   }
@@ -285,6 +291,9 @@ test("D-0003 permissions: manifest validation and confirmation modes", () => {
   assert.equal(vp.confirmMode("link:open"), "each");
   assert.equal(vp.confirmMode("node:write"), "session");
   assert.equal(vp.confirmMode("ai:chat"), "none");
+  for (const v2Perm of ["comments:read", "comments:write", "comments:resolve", "review:read", "review:decide"]) {
+    assert.equal(vp.confirmMode(v2Perm), "none", `${v2Perm} is install-time grant (D-0116)`);
+  }
 });
 
 test("D-0003 gate: every method needs its own permission (a plugin without it is denied)", () => {
@@ -594,7 +603,7 @@ test("D-0003 the assistant example imports with the permissions it needs; the SD
   assert.match(bundle.html, /api\.chat\(/);
   assert.match(bundle.html, /api\.writeNodes\(/);
   const frame = await readFile(new URL("../../ark_studio/web/plugin-frame.html", import.meta.url), "utf8");
-  const called = new Set([...frame.matchAll(/call\("([a-z.]+)"/g)].map((m) => m[1]));
+  const called = new Set([...frame.matchAll(/call\("([a-z.:]+)"/g)].map((m) => m[1]));
   for (const method of called) assert.ok(Object.hasOwn(vp.BRIDGE_METHODS, method), `SDK calls unknown ${method}`);
   assert.deepEqual([...called].sort(), Object.keys(vp.BRIDGE_METHODS).sort(), "the SDK covers every method");
   assert.match(frame, /ark-plugin-event/);

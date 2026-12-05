@@ -20,6 +20,23 @@ test("tunnel state labels and polling", () => {
   assert.equal(m.tunnelBusy({ enabled: false, state: "starting" }), false);
 });
 
+test("tunnelPromptState prompts only for local ARK without a public/tunnel URL", () => {
+  const loopback = { mode: "loopback", loopback_only: true, public_url: null, pairing_auto: false };
+  const pub = { mode: "public", loopback_only: false, public_url: "https://ark.example.com", pairing_auto: true };
+  // Local loopback with tunnel off -> prompt to enable
+  assert.equal(m.tunnelPromptState(loopback, { available: true, enabled: false, state: "off", url: "" }, { local: true }), "enable");
+  assert.equal(m.tunnelPromptState(loopback, null, { local: false, hostname: "127.0.0.1" }), "enable");
+  // Tunnel starting -> show starting state
+  assert.equal(m.tunnelPromptState(loopback, { available: true, enabled: true, state: "starting", url: "" }, { local: true }), "starting");
+  assert.equal(m.tunnelPromptState(loopback, { available: true, enabled: true, state: "downloading", url: "" }, { local: true }), "starting");
+  // Tunnel already running or explicit public URL -> no prompt
+  assert.equal(m.tunnelPromptState(loopback, { available: true, enabled: true, state: "running", url: "https://a.trycloudflare.com" }, { local: true }), "none");
+  assert.equal(m.tunnelPromptState(pub, { available: true, enabled: false, state: "off", url: "" }, { local: true }), "none");
+  // Remote server -> never prompt
+  assert.equal(m.tunnelPromptState(loopback, { available: false, enabled: false, state: "off", url: "" }, { local: true }), "none");
+  assert.equal(m.tunnelPromptState(loopback, { available: true, enabled: false, state: "off", url: "" }, { local: false, hostname: "ark.example.com" }), "none");
+});
+
 test("re-link notice only after the address changed", () => {
   const base = { state: "running", url: "https://b.trycloudflare.com/", relink_code: "b-c-d-e", relink_qr_svg: "<svg/>" };
   assert.equal(m.relinkNotice(base), null);

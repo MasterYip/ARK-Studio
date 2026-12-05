@@ -194,4 +194,104 @@ public class HomePulseModelTest {
         assertFalse(idle.hasActiveRuntime());
         assertEquals(0, idle.needs.reconcile(Collections.emptyList(), true).total);
     }
+
+    @Test
+    public void aggregateAllMergesNeedsAgentsTokensAndDeduplicatesGpusAndDevices() throws Exception {
+        JSONObject p1Pulse = new JSONObject()
+                .put("health", "attention")
+                .put("needs_breakdown", new JSONObject()
+                        .put("approval", 1).put("approval_unread", 1)
+                        .put("acceptance", 2).put("acceptance_unread", 0)
+                        .put("decision", 1).put("decision_unread", 1)
+                        .put("agent", 1).put("agent_unread", 1)
+                        .put("total", 5).put("unread", 3))
+                .put("agents", new JSONObject()
+                        .put("running", 1).put("waiting", 1).put("total", 2)
+                        .put("items", new JSONArray()
+                                .put(new JSONObject().put("id", "s1").put("title", "Agent A").put("state", "running").put("tokens", 1000))
+                                .put(new JSONObject().put("id", "s2").put("title", "Agent B").put("state", "waiting").put("tokens", 500))))
+                .put("token_series", new JSONObject()
+                        .put("window_min", 60).put("bucket_min", 5)
+                        .put("buckets", new JSONArray().put(100).put(200))
+                        .put("sessions", new JSONArray()
+                                .put(new JSONObject().put("id", "s1").put("title", "Agent A").put("tokens_1h", 300).put("buckets", new JSONArray().put(100).put(200)))))
+                .put("gpu", new JSONObject()
+                        .put("configured", true).put("enabled", true).put("running", 1)
+                        .put("servers", new JSONArray().put(new JSONObject()
+                                .put("name", "qz_server").put("total_gpus", 2)
+                                .put("slots", new JSONArray()
+                                        .put(new JSONObject().put("index", 0).put("ours", true).put("free", false).put("util_pct", 80).put("own_util_pct", 80).put("tasks", new JSONArray().put("T-1")))
+                                        .put(new JSONObject().put("index", 1).put("ours", false).put("free", true).put("util_pct", 0)))))
+                        .put("items", new JSONArray().put(new JSONObject().put("id", "j1").put("name", "train1").put("state", "running").put("server", "qz_server"))))
+                .put("devices", new JSONObject()
+                        .put("online", 1).put("workers", 1).put("total", 1)
+                        .put("items", new JSONArray().put(new JSONObject().put("id", "host-1").put("label", "qz_server").put("kind", "worker").put("state", "online").put("running_jobs", 1))));
+
+        JSONObject p2Pulse = new JSONObject()
+                .put("health", "alert")
+                .put("needs_breakdown", new JSONObject()
+                        .put("acceptance", 3).put("acceptance_unread", 2)
+                        .put("total", 3).put("unread", 2))
+                .put("agents", new JSONObject()
+                        .put("running", 0).put("errored", 1).put("total", 1)
+                        .put("items", new JSONArray()
+                                .put(new JSONObject().put("id", "s3").put("title", "Agent C").put("state", "error").put("tokens", 200))))
+                .put("token_series", new JSONObject()
+                        .put("window_min", 60).put("bucket_min", 5)
+                        .put("buckets", new JSONArray().put(50).put(75))
+                        .put("sessions", new JSONArray()
+                                .put(new JSONObject().put("id", "s3").put("title", "Agent C").put("tokens_1h", 125).put("buckets", new JSONArray().put(50).put(75)))))
+                .put("gpu", new JSONObject()
+                        .put("configured", true).put("enabled", true).put("queued", 1)
+                        .put("servers", new JSONArray().put(new JSONObject()
+                                .put("name", "qz_server").put("total_gpus", 2)
+                                .put("slots", new JSONArray()
+                                        .put(new JSONObject().put("index", 0).put("ours", false).put("free", false).put("util_pct", 80))
+                                        .put(new JSONObject().put("index", 1).put("ours", true).put("free", false).put("util_pct", 60).put("own_util_pct", 60).put("tasks", new JSONArray().put("T-2"))))))
+                        .put("items", new JSONArray().put(new JSONObject().put("id", "j2").put("name", "eval2").put("state", "queued").put("server", "qz_server"))))
+                .put("devices", new JSONObject()
+                        .put("online", 1).put("workers", 1).put("total", 1)
+                        .put("items", new JSONArray().put(new JSONObject().put("id", "host-1").put("label", "qz_server").put("kind", "worker").put("state", "online").put("running_jobs", 2))));
+
+        JSONObject p3FallbackNoPulse = new JSONObject()
+                .put("id", "p3").put("name", "LegacyProj")
+                .put("groups", new JSONObject()
+                        .put("decision", new JSONArray().put(new JSONObject().put("uid", "D-9").put("new", true)))
+                        .put("session", new JSONArray().put(new JSONObject().put("id", "s4").put("title", "Waiter").put("state", "waiting").put("new", true))));
+
+        JSONObject board = new JSONObject().put("projects", new JSONArray()
+                .put(new JSONObject().put("id", "p1").put("name", "P1").put("pulse", p1Pulse))
+                .put(new JSONObject().put("id", "p2").put("name", "P2").put("pulse", p2Pulse))
+                .put(p3FallbackNoPulse));
+
+        HomePulseModel agg = HomePulseModel.aggregateAll(board, null, "p1");
+        assertNotNull(agg);
+        assertEquals(HomePulseModel.Health.ALERT, agg.health);
+        // Needs: p1(5/3) + p2(3/2) + p3(2/2) = 10 total, 7 unread
+        assertEquals(10, agg.needs.total);
+        assertEquals(7, agg.needs.unread);
+        assertEquals(5, agg.needs.acceptance);
+        assertEquals(2, agg.needs.decision);
+        assertEquals(2, agg.needs.agent);
+        // Agents: s1(running), s2(waiting), s3(error), s4(waiting)
+        assertEquals(4, agg.agents.total);
+        assertEquals(1, agg.agents.running);
+        assertEquals(2, agg.agents.waiting);
+        assertEquals(1, agg.agents.errored);
+        // Token buckets summed element-wise: [150, 275]
+        assertEquals(2, agg.tokenSeries.buckets.length);
+        assertEquals(150L, agg.tokenSeries.buckets[0]);
+        assertEquals(275L, agg.tokenSeries.buckets[1]);
+        // GPU physical server deduplicated (1 server, 2 GPUs total, both ours across p1+p2, 0 free)
+        assertEquals(1, agg.gpu.servers.size());
+        assertEquals(Integer.valueOf(2), agg.gpu.totalGpus);
+        assertEquals(2, agg.gpu.oursGpus);
+        assertEquals(Integer.valueOf(0), agg.gpu.freeGpus);
+        assertEquals(1, agg.gpu.running);
+        assertEquals(1, agg.gpu.queued);
+        // Device deduplicated (1 physical host, runningJobs summed = 3)
+        assertEquals(1, agg.devices.total);
+        assertEquals(1, agg.devices.online);
+        assertEquals(3, agg.devices.items.get(0).runningJobs);
+    }
 }

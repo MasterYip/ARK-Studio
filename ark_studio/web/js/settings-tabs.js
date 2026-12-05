@@ -63,9 +63,10 @@ export const SETTINGS_TABS = [
 
 export const DEFAULT_SETTINGS_TAB = "common";
 
-// Tabs shown in Simple Mode: everyday personal, project, and about controls;
-// hides advanced graph physics, plugins, tokens, cron schedules, admin/server
-// plumbing, and browser internals unless the user switches to Full Mode.
+// Tabs shown in Simple Mode: everyday personal, project, local tunnel, and
+// about controls; hides advanced graph physics, plugins, tokens, cron
+// schedules, server admin plumbing, and browser internals unless the user
+// switches to Full Mode.
 export const SIMPLE_SETTINGS_TAB_IDS = new Set([
   "common",
   "profile",
@@ -76,6 +77,7 @@ export const SIMPLE_SETTINGS_TAB_IDS = new Set([
   "resources",
   "agents",
   "members",
+  "tunnel",
   "app",
   "about",
 ]);
@@ -216,11 +218,13 @@ export function settingsLink(search = "", hash = "") {
 
 /**
  * The scopes a session sees: Project needs an open project; Admin needs an
- * organization admin or owner (everyone in local mode).
+ * organization admin or owner (everyone in local mode).  In Simple Mode,
+ * Admin is only shown for a local ARK so the Cloudflare Tunnel tab remains
+ * reachable without exposing server-admin plumbing on remote servers.
  */
-export function visibleScopes({ hasProject = true, orgAdmin = false, simpleMode = false } = {}) {
+export function visibleScopes({ hasProject = true, orgAdmin = false, simpleMode = false, local = false } = {}) {
   return SETTINGS_SCOPES.filter((scope) => (scope === "project" ? hasProject
-    : scope === "admin" ? (orgAdmin && !simpleMode) : true));
+    : scope === "admin" ? (orgAdmin && (!simpleMode || local)) : true));
 }
 
 /**

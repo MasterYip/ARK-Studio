@@ -15,21 +15,22 @@ import {
 
 /** The browser's permission for system notifications (this device). */
 export function systemNotificationsPanel() {
-  const line = h("div", { class: "session-notice-browser" });
+  const line = h("div", { class: "settings-list session-notice-browser" });
   const paint = () => {
     clear(line);
     const state = systemNotificationState();
-    line.append(h("span", null, t("settings.notify.browser")));
-    if (state === "default") {
-      line.append(h("button", {
-        class: "btn sm", type: "button",
+    const control = state === "default"
+      ? h("button", {
+        class: "btn sm primary", type: "button",
         onclick: async () => { await requestSystemNotifications(); paint(); },
-      }, t("settings.notify.browser_allow")));
-    } else {
-      line.append(h("span", { class: `pill ${state === "granted" ? "ok" : "warn"}` },
-        t(`settings.notify.browser_${state}`)));
-    }
-    line.append(h("p", { class: "muted small" }, t("settings.notify.browser_hint")));
+      }, t("settings.notify.browser_allow"))
+      : h("span", { class: `pill ${state === "granted" ? "ok" : "warn"}` },
+        t(`settings.notify.browser_${state}`));
+    line.append(h("div", { class: "settings-row" },
+      h("div", { class: "settings-row-main" },
+        h("div", { class: "settings-row-title" }, t("settings.notify.browser")),
+        h("div", { class: "settings-row-desc" }, t("settings.notify.browser_hint"))),
+      h("div", { class: "settings-row-control" }, control)));
   };
   paint();
   return h("section", { class: "panel settings-panel", "data-notify-permission": "" },
@@ -45,10 +46,15 @@ export function sessionNoticesPanel(ctx) {
       type: "checkbox", checked: prefs[key], "data-session-notice": key,
       onchange: async (event) => {
         const on = event.target.checked;
+        const patch = { [key]: on };
+        if (key === "show_done_unread" && on) patch.done_unread = true;
+        if (key === "done_unread" && !on) patch.show_done_unread = false;
         input.disabled = true;
         try {
-          const saved = await setSessionNoticePrefs(ctx, { [key]: on });
-          Object.assign(prefs, saved);
+          const saved = await setSessionNoticePrefs(ctx, patch);
+          showSaved(saved);
+          window.dispatchEvent(new CustomEvent("ark:session-prefs-changed", { detail: saved }));
+          ctx.syncNeedsBadge?.();
           toast(t("settings.pref_saved"), "ok");
         } catch (err) {
           event.target.checked = !on;
@@ -59,14 +65,15 @@ export function sessionNoticesPanel(ctx) {
       },
     });
     toggles[key] = input;
-    return h("div", null,
-      h("label", { class: "display-toggle session-notice-toggle" }, input, h("span", null, t(`settings.notify.${key}`))),
-      h("p", { class: "muted small" }, t(`settings.notify.${key}_hint`)));
+    return h("label", { class: "settings-toggle-row session-notice-toggle" }, input,
+      h("div", { class: "settings-toggle-copy" },
+        h("span", { class: "settings-toggle-title" }, t(`settings.notify.${key}`)),
+        h("span", { class: "settings-toggle-desc" }, t(`settings.notify.${key}_hint`))));
   };
   // The switches as saved (another device may have changed them).  Without
   // an open project the server still answers them (the list is empty).
   const showSaved = (saved) => {
-    for (const [key, input] of Object.entries(toggles)) input.checked = saved[key];
+    for (const [key, input] of Object.entries(toggles)) input.checked = Boolean(saved[key]);
     Object.assign(prefs, saved);
   };
   const pending = refreshSessionNotices(ctx);
@@ -74,8 +81,11 @@ export function sessionNoticesPanel(ctx) {
   else api.sessionNotices().then((data) => showSaved(noticePrefs(data))).catch(() => {});
   return h("section", { class: "panel settings-panel", "data-session-notices": "" },
     h("div", { class: "panel-head" }, h("h3", null, t("settings.notify.title"))),
-    h("p", { class: "muted small" }, t("settings.notify.lead")),
-    toggle("done"),
-    toggle("error"),
-    toggle("waiting"));
+    h("p", { class: "settings-lead" }, t("settings.notify.lead")),
+    h("div", { class: "settings-list" },
+      toggle("done_unread"),
+      toggle("show_done_unread"),
+      toggle("done"),
+      toggle("error"),
+      toggle("waiting")));
 }

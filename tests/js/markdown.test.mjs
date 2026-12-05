@@ -14,7 +14,7 @@ async function load(url) {
 }
 const module = await load(new URL("../../ark_studio/web/js/markdown.js", import.meta.url));
 await module.evaluate();
-const { markdownTokens, markdownInlineTokens, bareUrlEnd } = module.namespace;
+const { markdownTokens, markdownInlineTokens, bareUrlEnd, bareWebLinks, standaloneWebUrl } = module.namespace;
 
 test("Marked handles combined and nested emphasis, escapes and punctuation", () => {
   for (const source of ["***both***", "**_both_**", "__*both*__"]) {
@@ -55,13 +55,26 @@ test("bare URL stops at CJK and full-width punctuation", () => {
   assert.equal(autoLinks("备用地址：https://ark-bkp.example.com:8443（Let's Encrypt 证书"), "https://ark-bkp.example.com:8443");
   assert.equal(autoLinks("见 https://example.com/a，然后"), "https://example.com/a");
   assert.equal(autoLinks("打开https://example.com/x。"), "https://example.com/x");
-  assert.equal(autoLinks("www.example.com中文"), "http://www.example.com");
+  assert.equal(autoLinks("www.example.com中文"), "https://www.example.com");
+  assert.equal(autoLinks("见www.example.com/docs和https://a.example.com/b。"), "https://www.example.com/docs | https://a.example.com/b");
 });
 
-test("ASCII bare URLs keep Marked's behaviour", () => {
+test("ASCII bare URLs, bare domains and host:port become clickable links without matching filenames", () => {
   assert.equal(autoLinks("see https://example.com/a_(b) now"), "https://example.com/a_(b)");
   assert.equal(autoLinks("see https://example.com/path."), "https://example.com/path");
+  assert.equal(autoLinks("[https://example.com/bracket]"), "https://example.com/bracket");
+  assert.equal(autoLinks("访问 github.com/MasterYip/ARK-Studio 和 ark-staging.example.com:8443"), "https://github.com/MasterYip/ARK-Studio | https://ark-staging.example.com:8443");
+  assert.equal(autoLinks("本地服务 localhost:8890 或 127.0.0.1:8890/api/health"), "http://localhost:8890 | http://127.0.0.1:8890/api/health");
+  assert.equal(autoLinks("参考 arxiv.org 和 docs.python.org/3/"), "https://arxiv.org | https://docs.python.org/3/");
+  assert.equal(autoLinks("files: app.js manifest.go README.md color-tokens.json model.ai data.py"), "");
   assert.equal(bareUrlEnd("https://x.example/a)。"), "https://x.example/a");
+  assert.equal(bareUrlEnd("https://x.example/a]"), "https://x.example/a");
+  assert.equal(standaloneWebUrl("https://ark-staging.example.com:8443"), "https://ark-staging.example.com:8443");
+  assert.equal(standaloneWebUrl("github.com/MasterYip/ARK-Studio"), "https://github.com/MasterYip/ARK-Studio");
+  assert.equal(standaloneWebUrl("app.js"), "");
+  assert.equal(standaloneWebUrl("javascript:alert(1)"), "");
+  const split = bareWebLinks("见https://a.example.com，再看github.com/x/y和T-0150");
+  assert.equal(split.filter((p) => typeof p !== "string").map((p) => p.href).join("|"), "https://a.example.com|https://github.com/x/y");
 });
 test("a bare task: path is a link; a word ending in task: is not", () => {
   const tokens = markdownInlineTokens("see task:20261124_T-0117/artifacts/out.mp4。然后 multitask:x");

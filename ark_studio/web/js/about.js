@@ -150,7 +150,9 @@ export function aboutUpdateBlock() {
             }
           },
         });
-        toggles.push(h("label", { class: "row tight about-update-toggle" }, input, h("span", null, t("about.auto_check"))));
+        toggles.push(h("label", { class: "settings-toggle-row about-update-toggle", style: { padding: "4px 0" } }, input,
+          h("div", { class: "settings-toggle-copy" },
+            h("span", { class: "settings-toggle-title" }, t("about.auto_check")))));
       }
     } else if (state.kind === "desktop" && role === "remote" && openApp) {
       // A server page cannot install: the app's settings window can.
@@ -173,7 +175,7 @@ export function aboutUpdateBlock() {
       progressSlot,
       actions.length ? h("div", { class: "settings-actions about-update-actions" }, actions) : null,
       ...toggles,
-      state.kind === "server" ? h("p", { class: "muted small about-update-note" }, t("about.update.server")) : null,
+      state.kind === "server" ? h("div", { class: "settings-footnote about-update-note" }, icon("info", "sm"), h("span", null, t("about.update.server"))) : null,
     ].filter(Boolean));
     drawProgress();
   };

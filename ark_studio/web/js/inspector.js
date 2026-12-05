@@ -10,6 +10,7 @@ import { mediaSource, mediaPreviewable } from "./editor-media.js";
 import { draftFromUnit, mediaKinds } from "./node-model.js";
 import { assigneePicker, assigneeLabel } from "./assignee.js";
 import { commentsSection } from "./comments.js";
+import { revealComment, revealElement } from "./comment-reveal.js";
 import { NEEDS_CHANGED, acceptUnit, reviewPanel, sendBackUnit, markNeedsSeen, markOpened, stripWheel } from "./needs-ui.js";
 import { markAssignedRead, markRepliesRead, needsUnitKey, openedKeys } from "./needs-model.js";
 import { canDecideReview, reviewAcceptLabelKey } from "./review-model.js";
@@ -21,11 +22,15 @@ import { collectLiveMedia, reuseMedia } from "./media-keep.js";
 // Re-exported for callers that already import it from here; modules that
 // inspector.js depends on import it from floating-position.js (no cycle).
 export { placeFloating };
-import { INSPECTOR_WIDTH_KEY, clampInspectorWidth, dragInspectorWidth } from "./inspector-width.js";
+import {
+  INSPECTOR_WIDTH_KEY, INSPECTOR_SPLIT_RECOMMENDED_W, clampInspectorWidth, dragInspectorWidth,
+  loadSplitComments, saveSplitComments, isSplitCommentsActive,
+} from "./inspector-width.js";
 import {
   UNIT_SAVED_EVENT, UNIT_RESTORE_CHECK_EVENT, saveUnitDraft, compressImage, fileToBase64, openMediaExternal,
 } from "./unit-edit.js";
-import { shellActive, viewHost, revealView, showView, render as renderWorkbench } from "./workbench.js";
+import { shellActive, viewHost, revealView, showView, ensureViewContainerMinWidth, render as renderWorkbench } from "./workbench.js";
+import { hiddenInspectorSectionsForActivePlugins, PLUGINS_CHANGED } from "./plugin-host.js";
 import { presenceDetailsLine } from "./presence-ui.js";
 import { inspectorReadOnly, savedMode } from "./read-edit-mode.js";
 import { markersFor, markerMenuChildren, removeMarkersChange, isMarkerTag } from "./markers.js";
@@ -120,6 +125,17 @@ window.addEventListener(UNIT_SAVED_EVENT, (event) => {
   if (!document.querySelector("#overlay-root .drawer:not(.inspector-empty)")) return;
   openInspector(live.ctx, unit.uid || unit.id, live.ctx.S.drawerAnchor);
 });
+window.addEventListener("ark:comments-changed", (event) => {
+  const detail = event.detail || {};
+  const live = liveInspector;
+  if (detail.origin !== "plugin" || !live || !detail.uid || live.unitUid !== detail.uid) return;
+  if (Array.isArray(detail.comments)) live.syncComments?.(detail.comments);
+});
+window.addEventListener(PLUGINS_CHANGED, () => {
+  const live = liveInspector;
+  if (!live || !live.ctx?.S?.drawerOpen || live.isDirty()) return;
+  if (live.unitUid) openInspector(live.ctx, live.unitUid, live.ctx.S.drawerAnchor, { quiet: true });
+});
 
 // Floating inspector size is a browser preference. It is applied before the
 // drawer is created so reopening (or reloading) uses the last dragged size.
@@ -198,6 +214,8 @@ export async function openInspector(ctx, ref, anchor = null, options = {}) {
   renderInspector(ctx, unit, {
     docked, anchor: ctx.S.drawerAnchor, readOnly, graph,
     mobileSheet: isPhone && !layer, layer,
+    focusSection: options.focusSection || "",
+    focusCommentId: options.focusCommentId ?? null,
   });
   // A chat in the Sessions view keeps its place: the node waits in the Details tab.
   // Explicit pin / revealPane opens the closed right sidebar and brings Details forward.
@@ -288,7 +306,7 @@ export function createInspectorPreview(ctx, unit, anchor, onClose) {
 
 function renderInspector(ctx, unit, {
   docked = true, anchor = null, readOnly = false, graph = null, mobileSheet = false,
-  preview = false, onClose = null, layer = null,
+  preview = false, onClose = null, layer = null, focusSection = "", focusCommentId = null,
 } = {}) {
   const root = layer || (docked && !mobileSheet ? dockRoot() : overlayRoot());
   // Players of this node's open panel move into the rebuilt one (media-keep.js).
@@ -781,11 +799,23 @@ function renderInspector(ctx, unit, {
     closeInspector(ctx);
   };
 
+  const hiddenSections = preview ? new Set() : hiddenInspectorSectionsForActivePlugins();
+  const hideBody = hiddenSections.has("body");
+  const hideComments = hiddenSections.has("comments");
+  const hideReview = hiddenSections.has("review");
+  const hideMetadata = hiddenSections.has("metadata");
+  const hideMedia = hiddenSections.has("media");
+  const hideLinks = hiddenSections.has("links");
+  const hideActivity = hiddenSections.has("activity");
+
   const drawer = h("aside", {
     class: `drawer ${docked ? "docked" : "floating"} ${mobileSheet ? "mobile-sheet" : ""} ${preview ? "unit-ref-preview" : ""} ${layer ? "graph-popover" : ""}`.trim(),
     role: layer ? "dialog" : "complementary", "aria-label": t("inspector.details"),
     tabindex: "-1",
-    dataset: preview ? { unitUid: String(unit.uid || "") } : { unitId: String(unit.id), unitUid: String(unit.uid || "") },
+    dataset: {
+      ...(preview ? { unitUid: String(unit.uid || "") } : { unitId: String(unit.id), unitUid: String(unit.uid || "") }),
+      ...(hiddenSections.size ? { hiddenSections: [...hiddenSections].join(",") } : {}),
+    },
   });
   drawer.appendChild(inspectorResizer(ctx));
   if (!docked) {
@@ -895,7 +925,7 @@ function renderInspector(ctx, unit, {
       syncJumpCount(list);
     },
   });
-  const jumpCommentsBtn = h("button", {
+  const jumpCommentsBtn = hideComments ? null : h("button", {
     class: "btn sm ghost inspector-jump-comments",
     type: "button",
     title: t("inspector.jump_comments"),
@@ -910,6 +940,19 @@ function renderInspector(ctx, unit, {
       setTimeout(() => comments.classList.remove("anchor-flash"), 1600);
     },
   }, icon("message", "sm"), jumpCountEl);
+  let splitEnabled = loadSplitComments();
+  const canSplitComments = !mobileSheet && !preview && !hideComments;
+  let splitActive = isSplitCommentsActive({ enabled: splitEnabled, mobileSheet, preview, commentsHidden: hideComments });
+  let setSplitMode = () => {};
+  const splitCommentsBtn = canSplitComments ? h("button", {
+    class: `icon-btn inspector-split-toggle${splitActive ? " on" : ""}`,
+    type: "button",
+    title: t("inspector.split_comments"),
+    "aria-label": t("inspector.split_comments"),
+    "aria-pressed": splitActive ? "true" : "false",
+    "data-inspector-split-comments": "1",
+    onclick: () => setSplitMode(!splitEnabled, { widen: true }),
+  }, icon("columns", "sm")) : null;
   const buildInspectorMenuItems = () => {
     const base = unitMenuItems(ctx, unit).filter((item) => item && item.id !== "open-details");
     const modeItem = readOnly
@@ -934,6 +977,7 @@ function renderInspector(ctx, unit, {
       h("span", { class: "status-pill", style: { "--status-color": statusColor(unit.status) } }, h("i"), statusLabel(unit.status))),
     h("div", { class: "drawer-actions" },
     jumpCommentsBtn,
+    splitCommentsBtn,
     readOnly ? null : modeButton,
     layer ? null : pinBtn,
     // ⋯: Edit, History, Open in Editor/Map, plus standard unit actions (same as right-clicking the header).
@@ -945,8 +989,11 @@ function renderInspector(ctx, unit, {
       },
     }, icon("more", "sm")),
     h("button", { class: "icon-btn drawer-close", title: t("action.close"), onclick: () => close(false) }, icon("x"))));
-  const readSection = (heading, content) => h("section", { class: "read-section" },
-    heading ? h("h4", null, heading) : null, content);
+  const readSection = (heading, content, sectionId = "") => h("section", {
+    class: "read-section",
+    ...(sectionId ? { "data-inspector-section": sectionId } : {}),
+  },
+  heading ? h("h4", null, heading) : null, content);
   // Topics: a topic opens its subgraph; any node lists the topics showing it.
   const topicsBlock = () => h("div", { class: "inspector-topics" },
     ...(unit.topics || []).map((topic) => h("button", {
@@ -958,7 +1005,7 @@ function renderInspector(ctx, unit, {
     }, icon("plus", "sm"), t("topic.add_to")));
   const readFact = (label, value) => h("div", { class: "read-fact" },
     h("span", null, label), h("b", null, value));
-  const readBody = h("div", { class: "drawer-body read-view" },
+  const readBeforeComments = [
     h("div", {
       class: "read-title",
       oncontextmenu: (event) => {
@@ -968,15 +1015,15 @@ function renderInspector(ctx, unit, {
         openInspectorMenu(event.clientX, event.clientY, null);
       },
     }, unit.title),
-    reviewPanel(ctx, unit),
-    h("div", { class: "read-facts" },
+    hideReview ? null : reviewPanel(ctx, unit),
+    hideMetadata ? null : h("div", { class: "read-facts" },
       readFact(t("common.type"), typeLabel(unit.type)),
       readFact(t("common.status"), statusLabel(unit.status)),
       readFact(t("common.importance"), impLabel(unit.importance)),
       readFact(t("assignee.label"), assigneeLabel(unit)),
       unit.start_at ? readFact(t("common.start"), fmtDate(unit.start_at)) : null,
       unit.end_at ? readFact(t("common.end"), fmtDate(unit.end_at)) : null),
-    readOnly ? mediaCarouselHost : null,
+    readOnly && !hideMedia ? mediaCarouselHost : null,
     unit.type === "topic" ? readSection(t("topic.settings.title"), topicSettings(ctx, unit)) : null,
     unit.source_ref || unit.source_title ? readSection(t("inspector.source"),
       h("div", { class: "read-source" },
@@ -984,18 +1031,20 @@ function renderInspector(ctx, unit, {
         unit.source_ref ? h("div", { class: "mono" }, unit.source_ref) : null,
         h("div", { class: "muted" }, `${t("inspector.origin")}: ${originLabel(unit.origin)} · ${t("common.created")} ${fmtDate(unit.created_at)}`))) : null,
     crossProjectSection(unit) ? readSection(t("cross_project.title"), crossProjectSection(unit)) : null,
-    unit.body && readOnly ? collapsibleReadBodySection(unit, keptMedia) : null,
-    readOnly ? comments : null,
+    !hideBody && unit.body && readOnly ? collapsibleReadBodySection(unit, keptMedia) : null,
+  ].filter(Boolean);
+  const readAfterComments = [
     markersFor({ tags }).length ? readSection(t("inspector.markers"),
       h("div", { class: "marker-editor read-markers" }, markerChips(false))) : null,
     tags.some((tag) => !isMarkerTag(tag)) ? readSection(t("inspector.tags"),
       h("div", { class: "read-tags" }, tags.filter((tag) => !isMarkerTag(tag)).map((tag) => h("span", { class: "tag static" }, tag)))) : null,
     readSection(t("nav.topic"), topicsBlock()),
-    readSection(t("inspector.connections"), h("div", { class: "read-links" },
+    hideLinks ? null : readSection(t("inspector.connections"), h("div", { class: "read-links" },
       h("div", { class: "muted" }, t("inspector.outgoing")), linksOut,
       h("div", { class: "muted", style: { marginTop: "7px" } }, t("inspector.incoming")), linksIn)),
-    readSection(t("inspector.media"), mediaList),
-    readSection(t("inspector.activity"), act));
+    hideMedia ? null : readSection(t("inspector.media"), mediaList, "media"),
+    hideActivity ? null : readSection(t("inspector.activity"), act),
+  ].filter(Boolean);
   // Read mode has no footer: Edit is the header's mode button (also the
   // node editor and the context menu) and the header closes the panel.
   const foot = readOnly
@@ -1005,7 +1054,7 @@ function renderInspector(ctx, unit, {
       h("div", { class: "spacer" }),
       h("button", { class: "btn ghost drawer-close", onclick: () => close(false) }, t("action.close")),
       saveState);
-  const bodyEl = readOnly ? readBody : h("div", { class: "drawer-body" },
+  const editBeforeComments = readOnly ? [] : [
     title,
     h("div", { class: "field-row three" },
       field(t("common.type"), typeSel),
@@ -1018,18 +1067,19 @@ function renderInspector(ctx, unit, {
       unit.source_ref ? h("div", { class: "mono", style: { fontSize: "var(--fs-2xs)", marginTop: "2px" } }, unit.source_ref) : null,
       h("div", { style: { marginTop: "3px" } }, `${t("inspector.origin")}: ${originLabel(unit.origin)} · ${t("common.created")} ${fmtDate(unit.created_at)}`)) : null,
     crossProjectSection(unit) ? h("div", { class: "provenance" }, h("b", null, t("cross_project.title")), crossProjectSection(unit)) : null,
-    unit.body ? h("details", { class: "report-preview", open: ["artifact", "note"].includes(unit.type) ? true : undefined },
+    !hideBody && unit.body ? h("details", { class: "report-preview", open: ["artifact", "note"].includes(unit.type) ? true : undefined },
       h("summary", null, t("inspector.rendered_report")),
       inspectorRichBody(unit, keptMedia)) : null,
-    field(t("inspector.body"), body, t("inspector.body_hint")),
-    readOnly ? null : reviewPanel(ctx, unit),
-    readOnly ? null : comments,
+    hideBody ? null : field(t("inspector.body"), body, t("inspector.body_hint")),
+    hideReview ? null : reviewPanel(ctx, unit),
+  ].filter(Boolean);
+  const editAfterComments = readOnly ? [] : [
     field(t("inspector.markers"), markerWrap),
     field(t("inspector.tags"), tagWrap, t("inspector.tags_hint")),
     h("div", { class: "field-row" },
       field(t("common.start"), start), field(t("common.end"), end)),
     h("div", { class: "link-section" }, h("h4", null, t("nav.topic")), topicsBlock()),
-    h("div", { class: "link-section" },
+    hideLinks ? null : h("div", { class: "link-section" },
       h("h4", null, t("inspector.connections"),
         h("span", { style: { color: "var(--mute)", fontWeight: "400", textTransform: "none", letterSpacing: "0" } }, `${outgoing.length + incoming.length}`)),
       h("div", { style: { fontSize: "var(--fs-xs)", fontWeight: "var(--fw-medium)", color: "var(--mute)", marginBottom: "5px" } }, t("inspector.outgoing")),
@@ -1037,7 +1087,7 @@ function renderInspector(ctx, unit, {
       h("div", { style: { fontSize: "var(--fs-xs)", fontWeight: "var(--fw-medium)", color: "var(--mute)", margin: "7px 0 5px" } }, t("inspector.incoming")),
       linksIn,
       h("button", { class: "btn sm ghost", style: { marginTop: "7px" }, onclick: () => openLinkModal(ctx, unit) }, icon("link", "sm"), t("inspector.add_connection"))),
-    h("div", { class: "link-section" },
+    hideMedia ? null : h("div", { class: "link-section", "data-inspector-section": "media" },
       h("h4", null, t("inspector.media"), h("span", { style: { color: "var(--mute)", fontWeight: "400", textTransform: "none", letterSpacing: "0" } }, media.length)),
       mediaList,
       h("div", { class: "media-composer" },
@@ -1047,11 +1097,62 @@ function renderInspector(ctx, unit, {
         h("div", { class: "field-row" }, mediaKind, mediaCaption),
         h("div", { class: "muted media-hint" }, t("inspector.media_hint")),
         mediaFileInput)),
-    h("div", { class: "link-section" },
+    hideActivity ? null : h("div", { class: "link-section" },
       h("h4", null, t("inspector.activity")),
       act),
     canRunWithAgent(unit) ? h("div", { style: { marginTop: "10px" } },
-      h("button", { class: "btn", "data-run-with-agent": "", "aria-haspopup": "menu", onclick: (e) => (ctx.dispatchTaskSession ? ctx.dispatchTaskSession(unit, e.currentTarget) : openDispatchModal(ctx, unit)) }, icon("send", "sm"), t("inspector.dispatch"))) : null);
+      h("button", { class: "btn", "data-run-with-agent": "", "aria-haspopup": "menu", onclick: (e) => (ctx.dispatchTaskSession ? ctx.dispatchTaskSession(unit, e.currentTarget) : openDispatchModal(ctx, unit)) }, icon("send", "sm"), t("inspector.dispatch"))) : null,
+  ].filter(Boolean);
+  const mainBefore = readOnly ? readBeforeComments : editBeforeComments;
+  const mainAfter = readOnly ? readAfterComments : editAfterComments;
+  const bodyEl = h("div", { class: `drawer-body inspector-body${readOnly ? " read-view" : ""}` });
+  const applySplitLayout = (active) => {
+    splitActive = Boolean(active);
+    bodyEl.classList.toggle("is-split-comments", splitActive);
+    drawer.classList.toggle("is-split-comments", splitActive);
+    if (splitCommentsBtn) {
+      splitCommentsBtn.classList.toggle("on", splitActive);
+      splitCommentsBtn.setAttribute("aria-pressed", splitActive ? "true" : "false");
+    }
+    bodyEl.replaceChildren();
+    if (splitActive && !hideComments) {
+      const mainCol = h("div", { class: "inspector-split-main" }, ...mainBefore, ...mainAfter);
+      const commentsCol = h("div", { class: "inspector-split-comments" }, comments);
+      comments.expandSection?.();
+      bodyEl.append(mainCol, commentsCol);
+    } else {
+      bodyEl.append(...mainBefore, ...(hideComments ? [] : [comments]), ...mainAfter);
+    }
+  };
+  setSplitMode = (next, { widen = false } = {}) => {
+    splitEnabled = saveSplitComments(next);
+    const active = isSplitCommentsActive({ enabled: splitEnabled, mobileSheet, preview, commentsHidden: hideComments });
+    applySplitLayout(active);
+    if (active && widen) {
+      if (docked) {
+        if (shellActive()) {
+          ensureViewContainerMinWidth("details", INSPECTOR_SPLIT_RECOMMENDED_W);
+        } else {
+          const targetW = clampInspectorWidth(Math.max(ctx.S.inspectorWidth || 0, INSPECTOR_SPLIT_RECOMMENDED_W));
+          if (targetW > (ctx.S.inspectorWidth || 0)) {
+            ctx.S.inspectorWidth = targetW;
+            document.documentElement.style.setProperty("--inspector-w", `${targetW}px`);
+            try { localStorage.setItem(INSPECTOR_WIDTH_KEY, String(targetW)); } catch { /* storage disabled */ }
+          }
+        }
+      } else if (!layer && !mobileSheet) {
+        const rect = drawer.getBoundingClientRect();
+        const targetW = Math.round(Math.min(Math.max(rect.width, INSPECTOR_SPLIT_RECOMMENDED_W), window.innerWidth - 32));
+        if (targetW > rect.width) {
+          drawer.style.width = `${targetW}px`;
+          document.documentElement.style.setProperty("--inspector-float-w", `${targetW}px`);
+          try { localStorage.setItem("ark.inspectorFloatW", String(targetW)); } catch { /* storage disabled */ }
+          placeFloating(drawer, ctx.S.drawerAnchor, {});
+        }
+      }
+    }
+  };
+  applySplitLayout(splitActive);
   drawer.append(...[head, presenceDetailsLine(unit), bodyEl, foot].filter(Boolean));
   if (!docked) {
     head.addEventListener("pointerdown", (event) => {
@@ -1084,8 +1185,33 @@ function renderInspector(ctx, unit, {
     });
   }
   root.append(drawer);
+  const findLiveDrawer = () => {
+    const uidSel = unit.uid ? `.drawer[data-unit-uid="${CSS.escape(unit.uid)}"]` : ".drawer";
+    return drawerRoots().map((r) => r.querySelector(uidSel)).find(Boolean) || (drawer.isConnected ? drawer : null);
+  };
+  if (focusCommentId != null && !hideComments) {
+    comments.expandSection?.();
+    revealComment(focusCommentId);
+  } else if (focusSection === "comments" && !hideComments) {
+    comments.expandSection?.();
+    revealElement(() => {
+      const live = findLiveDrawer();
+      const sec = live?.querySelector?.(".comments-section") || null;
+      sec?.expandSection?.();
+      return sec;
+    }, { flashClass: "anchor-flash", flashMs: 1600 });
+  } else if (focusSection === "media" && !hideMedia) {
+    revealElement(() => findLiveDrawer()?.querySelector?.('[data-inspector-section="media"]') || null, {
+      flashClass: "anchor-flash",
+      flashMs: 1600,
+    });
+  }
   keptMedia.clear(); // later media list repaints build their own thumbnails
-  if (!preview) liveInspector = { ctx, projectId: ctx.S.project?.id, unitId: unit.id, isDirty: () => dirty || saving || Boolean(saveTimer) };
+  if (!preview) liveInspector = {
+    ctx, projectId: ctx.S.project?.id, unitId: unit.id, unitUid: unit.uid,
+    isDirty: () => dirty || saving || Boolean(saveTimer),
+    syncComments: (list) => comments.setComments?.(list),
+  };
   if (!docked && !mobileSheet) placeFloating(drawer, anchor, layer ? { topbar: 0 } : {});
   if (layer) lockEscape(true);
   autoGrow();

@@ -31,21 +31,29 @@ export function noticeItems(data) {
     });
 }
 
-/** The notification switches (all on unless turned off). */
+/** The notification switches (done/error/waiting default on; done_unread & show_done_unread default off). */
 export function noticePrefs(data) {
   const prefs = data?.prefs || {};
-  return { done: prefs.done !== false, error: prefs.error !== false, waiting: prefs.waiting !== false };
+  return {
+    done: prefs.done !== false,
+    error: prefs.error !== false,
+    waiting: prefs.waiting !== false,
+    done_unread: prefs.done_unread === true,
+    show_done_unread: prefs.show_done_unread === true,
+  };
 }
 
 /**
  * The count bubble of Execute and Runs: hidden without notices, red while a
  * failed session waits, orange otherwise (a session waiting on the person
- * counts like a finished one).
+ * counts like a finished one; finished "done" sessions only count when
+ * `prefs.done_unread` is on if `prefs` is provided).
  */
-export function noticeBubble(items = []) {
-  const errors = items.filter((item) => item.outcome === "error").length;
-  const waiting = items.filter((item) => item.outcome === "waiting").length;
-  const n = items.length;
+export function noticeBubble(items = [], prefs = null) {
+  const visible = prefs && !prefs.done_unread ? items.filter((item) => item.outcome !== "done") : items;
+  const errors = visible.filter((item) => item.outcome === "error").length;
+  const waiting = visible.filter((item) => item.outcome === "waiting").length;
+  const n = visible.length;
   return { n, errors, waiting, done: n - errors - waiting, state: !n ? "none" : errors ? "error" : "new",
     text: n > 99 ? "99+" : String(n) };
 }
@@ -84,9 +92,10 @@ export function clearsOnView(item) {
  * "" when their switch is off, else "toast" while the page has focus and
  * "system" when it does not.
  */
-export function noticeAction(item, { prefs = { done: true, error: true, waiting: true }, viewing = "", visible = true, focused = true } = {}) {
+export function noticeAction(item, { prefs = { done: true, error: true, waiting: true, done_unread: false, show_done_unread: false }, viewing = "", visible = true, focused = true } = {}) {
   if (viewing && viewing === item.id && visible && focused) return clearsOnView(item) ? "seen" : "";
-  const on = item.outcome === "error" ? prefs.error : item.outcome === "waiting" ? prefs.waiting !== false : prefs.done;
+  const doneAllowed = Boolean(prefs.done) && (prefs.done_unread === undefined ? true : Boolean(prefs.done_unread)) && (prefs.show_done_unread === undefined ? true : Boolean(prefs.show_done_unread));
+  const on = item.outcome === "error" ? prefs.error : item.outcome === "waiting" ? prefs.waiting !== false : doneAllowed;
   if (!on) return "";
   return visible && focused ? "toast" : "system";
 }

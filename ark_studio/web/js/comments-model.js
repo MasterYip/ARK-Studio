@@ -55,6 +55,35 @@ export function threadComments(comments) {
 }
 
 /**
+ * Orders threaded comments for display:
+ * - "default": chronological root order (oldest first, natural reading order).
+ * - "latest": newest activity first (max timestamp of root or its replies, descending).
+ */
+export function sortCommentThreads(threads, sort = "default") {
+  const list = Array.isArray(threads) ? threads.slice() : [];
+  if (sort !== "latest" || list.length <= 1) return list;
+  const latestOf = (thread) => {
+    let bestTime = String(thread?.comment?.created_at || "");
+    let bestId = Number(thread?.comment?.id) || 0;
+    for (const r of thread?.replies || []) {
+      const rt = String(r?.created_at || "");
+      const rid = Number(r?.id) || 0;
+      if (rt > bestTime || (rt === bestTime && rid > bestId)) {
+        bestTime = rt;
+        bestId = rid;
+      }
+    }
+    return { t: bestTime, id: bestId };
+  };
+  return list.sort((a, b) => {
+    const la = latestOf(a);
+    const lb = latestOf(b);
+    if (la.t !== lb.t) return lb.t < la.t ? -1 : 1;
+    return lb.id - la.id;
+  });
+}
+
+/**
  * Author label: "agent:codex" -> "codex", or the server's
  * "Person/SessionShortName" (author_label); people keep their username.
  */

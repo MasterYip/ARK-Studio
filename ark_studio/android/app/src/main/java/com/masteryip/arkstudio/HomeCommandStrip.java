@@ -244,7 +244,7 @@ final class HomeCommandStrip extends LinearLayout {
         else ratio = String.valueOf(spec.total);
 
         if (hasUnread) {
-            pill.addView(Ui.unreadDot(a, Ui.warn(a), false));
+            pill.addView(Ui.unreadDot(a, Ui.unreadBadge(a), false));
         }
         TextView count = Ui.label(a, ratio, 12.5f,
                 hasUnread ? Ui.warn(a) : (hasAny ? Ui.text(a) : Ui.muted(a)), hasUnread || hasAny);

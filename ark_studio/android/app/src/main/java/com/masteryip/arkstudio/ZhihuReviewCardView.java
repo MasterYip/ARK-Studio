@@ -100,6 +100,110 @@ final class ZhihuReviewCardView {
         return Ui.isDark(c) ? Ui.codeBg(c) : 0xFFF0F2F6;
     }
 
+    /**
+     * In-place live-sync view handle attached via {@link View#setTag(Object)} so background auto-sync
+     * updates unread markers, status badges, comment counts, and round/time labels immediately
+     * without reordering cards or disturbing scroll position.
+     */
+    static final class LiveStateHandle {
+        final View unreadDot;
+        final TextView unreadPill;
+        final View freshBadge;
+        final TextView kindBadge;
+        final TextView commentLabel;
+        final TextView footerMeta;
+        final TextView heatView;
+        final boolean isHotCommentPill;
+
+        LiveStateHandle(
+                View unreadDot,
+                TextView unreadPill,
+                View freshBadge,
+                TextView kindBadge,
+                TextView commentLabel,
+                TextView footerMeta,
+                TextView heatView,
+                boolean isHotCommentPill) {
+            this.unreadDot = unreadDot;
+            this.unreadPill = unreadPill;
+            this.freshBadge = freshBadge;
+            this.kindBadge = kindBadge;
+            this.commentLabel = commentLabel;
+            this.footerMeta = footerMeta;
+            this.heatView = heatView;
+            this.isHotCommentPill = isHotCommentPill;
+        }
+
+        void updateInPlace(Context c, SimpleFeedModel.FeedItem item, long nowMs) {
+            if (c == null || item == null) return;
+            int unreadVis = item.unread ? View.VISIBLE : View.GONE;
+            if (unreadDot != null) unreadDot.setVisibility(unreadVis);
+            if (unreadPill != null) unreadPill.setVisibility(unreadVis);
+            if (freshBadge != null) {
+                freshBadge.setVisibility(item.unread && item.isFresh(nowMs) ? View.VISIBLE : View.GONE);
+            }
+            if (kindBadge != null) {
+                kindBadge.setText(kindLabel(c, item.kind));
+                kindBadge.setTextColor(kindColor(c, item.kind));
+                kindBadge.setBackground(Ui.rounded(kindSoft(c, item.kind), 0, c, 999));
+            }
+            if (commentLabel != null) {
+                if (isHotCommentPill) {
+                    if (item.commentCount > 0) {
+                        commentLabel.setText(c.getString(R.string.simple_hot_comments, item.commentCount));
+                        commentLabel.setVisibility(View.VISIBLE);
+                    } else {
+                        commentLabel.setVisibility(View.GONE);
+                    }
+                } else {
+                    commentLabel.setText(item.commentCount > 0
+                            ? c.getString(R.string.simple_action_comment, item.commentCount)
+                            : c.getString(R.string.simple_comment_reply));
+                }
+            }
+            if (footerMeta != null) {
+                footerMeta.setText(formatFooterMeta(c, item));
+            }
+            if (heatView != null) {
+                heatView.setText(c.getString(R.string.simple_hot_heat, SimpleFeedModel.hotHeatValue(item, nowMs)));
+            }
+        }
+
+        void markHandled(Context c) {
+            if (c == null) return;
+            if (unreadDot != null) unreadDot.setVisibility(View.GONE);
+            if (unreadPill != null) unreadPill.setVisibility(View.GONE);
+            if (freshBadge != null) freshBadge.setVisibility(View.GONE);
+            if (kindBadge != null) {
+                kindBadge.setText(c.getString(R.string.simple_card_status_handled));
+                kindBadge.setTextColor(zhihuMuted(c));
+                kindBadge.setBackground(Ui.rounded(zhihuPillBg(c), 0, c, 999));
+            }
+        }
+    }
+
+    static LiveStateHandle liveHandleOf(View card) {
+        if (card == null) return null;
+        Object tag = card.getTag();
+        return tag instanceof LiveStateHandle ? (LiveStateHandle) tag : null;
+    }
+
+    private static String formatFooterMeta(Context c, SimpleFeedModel.FeedItem item) {
+        StringBuilder metaParts = new StringBuilder();
+        if (item.round > 0) {
+            metaParts.append(c.getString(R.string.review_round, item.round));
+        }
+        String ago = Fmt.ago(c, item.updatedAt);
+        if (!ago.isEmpty()) {
+            if (metaParts.length() > 0) metaParts.append(" · ");
+            metaParts.append(ago);
+        }
+        if (metaParts.length() == 0 && !item.uid.isEmpty()) {
+            metaParts.append(item.uid);
+        }
+        return metaParts.toString();
+    }
+
     // --------------------------------------------------- Card renderer
 
     static View create(BaseActivity a, SimpleFeedModel.FeedItem item, Runnable onClick) {
@@ -118,27 +222,26 @@ final class ZhihuReviewCardView {
         card.setPadding(Ui.dp(a, 16), Ui.dp(a, dark ? 14 : 15), Ui.dp(a, 16), Ui.dp(a, dark ? 13 : 14));
         card.setLayoutParams(Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 0, 0, dark ? 6 : 0));
 
-        // Row 1: 17sp Bold title + inline status badge + orange unread dot
+        // Row 1: 17sp Bold title + inline status badge + red unread dot
         LinearLayout titleRow = Ui.row(a);
         titleRow.setGravity(Gravity.TOP);
-        if (item.unread) {
-            View dot = Ui.unreadDot(a, Ui.warn(a), false);
-            LinearLayout.LayoutParams dotLp = (LinearLayout.LayoutParams) dot.getLayoutParams();
-            dotLp.topMargin = Ui.dp(a, 7);
-            titleRow.addView(dot, dotLp);
-        }
+        View unreadDot = Ui.unreadDot(a, Ui.semUnread(a), false);
+        LinearLayout.LayoutParams dotLp = (LinearLayout.LayoutParams) unreadDot.getLayoutParams();
+        dotLp.topMargin = Ui.dp(a, 7);
+        unreadDot.setVisibility(item.unread ? View.VISIBLE : View.GONE);
+        titleRow.addView(unreadDot, dotLp);
+
         TextView title = Ui.label(a, item.title, 16.5f, zhihuTitle(a), true);
         title.setMaxLines(2);
         title.setEllipsize(TextUtils.TruncateAt.END);
         title.setLineSpacing(Ui.dp(a, 2.5f), 1f);
         titleRow.addView(title, Ui.lp(0, Ui.WRAP, 1));
 
-        if (item.unread) {
-            int redFg = Ui.isDark(a) ? 0xFFF87171 : 0xFFEF4444;
-            int redBg = ColorUtils.setAlphaComponent(redFg, Ui.isDark(a) ? 46 : 24);
-            titleRow.addView(compactPill(a, a.getString(R.string.simple_unread_badge), redFg, redBg),
-                    Ui.margins(a, Ui.WRAP, Ui.WRAP, 6, 3, 0, 0));
-        }
+        int redFg = Ui.isDark(a) ? 0xFFF87171 : 0xFFEF4444;
+        int redBg = ColorUtils.setAlphaComponent(redFg, Ui.isDark(a) ? 46 : 24);
+        TextView unreadPill = compactPill(a, a.getString(R.string.simple_unread_badge), redFg, redBg);
+        unreadPill.setVisibility(item.unread ? View.VISIBLE : View.GONE);
+        titleRow.addView(unreadPill, Ui.margins(a, Ui.WRAP, Ui.WRAP, 6, 3, 0, 0));
 
         TextView badge = kindChip(a, item.kind);
         titleRow.addView(badge, Ui.margins(a, Ui.WRAP, Ui.WRAP, 6, 2, 0, 0));
@@ -172,14 +275,15 @@ final class ZhihuReviewCardView {
             authorRow.addView(new View(a), Ui.lp(0, 1, 1));
         }
 
+        View freshBadgeView = null;
         if (showRecommendBadges) {
             if (item.isCriticalImportance()) {
                 String impText = SimpleFeedModel.IMPORTANCE_P0.equals(item.importance)
                         ? SimpleFeedModel.IMPORTANCE_P0
                         : a.getString(R.string.simple_badge_important);
-                int redFg = 0xFFFF4D4F;
-                int redBg = ColorUtils.setAlphaComponent(redFg, Ui.isDark(a) ? 46 : 24);
-                authorRow.addView(compactPill(a, impText, redFg, redBg),
+                int critFg = 0xFFFF4D4F;
+                int critBg = ColorUtils.setAlphaComponent(critFg, Ui.isDark(a) ? 46 : 24);
+                authorRow.addView(compactPill(a, impText, critFg, critBg),
                         Ui.margins(a, Ui.WRAP, Ui.WRAP, 6, 0, 0, 0));
             } else if (item.isHighImportance()) {
                 String impText = SimpleFeedModel.IMPORTANCE_P1.equals(item.importance)
@@ -190,12 +294,11 @@ final class ZhihuReviewCardView {
                 authorRow.addView(compactPill(a, impText, amberFg, amberBg),
                         Ui.margins(a, Ui.WRAP, Ui.WRAP, 6, 0, 0, 0));
             }
-            if (item.unread && item.isFresh(nowMs)) {
-                int freshFg = 0xFFEF4444;
-                int freshBg = ColorUtils.setAlphaComponent(freshFg, Ui.isDark(a) ? 44 : 22);
-                authorRow.addView(compactPill(a, a.getString(R.string.simple_badge_new), freshFg, freshBg),
-                        Ui.margins(a, Ui.WRAP, Ui.WRAP, 4, 0, 0, 0));
-            }
+            int freshFg = 0xFFEF4444;
+            int freshBg = ColorUtils.setAlphaComponent(freshFg, Ui.isDark(a) ? 44 : 22);
+            freshBadgeView = compactPill(a, a.getString(R.string.simple_badge_new), freshFg, freshBg);
+            freshBadgeView.setVisibility(item.unread && item.isFresh(nowMs) ? View.VISIBLE : View.GONE);
+            authorRow.addView(freshBadgeView, Ui.margins(a, Ui.WRAP, Ui.WRAP, 4, 0, 0, 0));
         }
         card.addView(authorRow, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 8, 0, 0));
 
@@ -286,14 +389,18 @@ final class ZhihuReviewCardView {
                     Ui.margins(a, Ui.WRAP, Ui.WRAP, 0, 0, 10, 0));
         }
 
+        TextView commentCountLabel = null;
         if (!item.isSession()) {
             String commentPillText = item.commentCount > 0
                     ? a.getString(R.string.simple_action_comment, item.commentCount)
                     : a.getString(R.string.simple_comment_reply);
-            footer.addView(iconActionFlat(a, R.drawable.ic_zhihu_comment,
+            LinearLayout commentBtn = (LinearLayout) iconActionFlat(a, R.drawable.ic_zhihu_comment,
                     commentPillText, zhihuMuted(a),
-                    () -> a.startActivity(SimpleFeedDetailActivity.intentWithAction(a, item, "", true))),
-                    Ui.margins(a, Ui.WRAP, Ui.WRAP, 0, 0, 6, 0));
+                    () -> a.startActivity(SimpleFeedDetailActivity.intentWithAction(a, item, "", true)));
+            if (commentBtn.getChildCount() > 0 && commentBtn.getChildAt(commentBtn.getChildCount() - 1) instanceof TextView) {
+                commentCountLabel = (TextView) commentBtn.getChildAt(commentBtn.getChildCount() - 1);
+            }
+            footer.addView(commentBtn, Ui.margins(a, Ui.WRAP, Ui.WRAP, 0, 0, 6, 0));
 
             if (!item.unitUid.isEmpty()) {
                 footer.addView(markerStarButton(a, item.projectId, item.unitUid, item.rawItem),
@@ -301,23 +408,13 @@ final class ZhihuReviewCardView {
             }
         }
 
-        StringBuilder metaParts = new StringBuilder();
-        if (item.round > 0) {
-            metaParts.append(a.getString(R.string.review_round, item.round));
-        }
-        String ago = Fmt.ago(a, item.updatedAt);
-        if (!ago.isEmpty()) {
-            if (metaParts.length() > 0) metaParts.append(" · ");
-            metaParts.append(ago);
-        }
-        if (metaParts.length() == 0 && !item.uid.isEmpty()) {
-            metaParts.append(item.uid);
-        }
-        TextView footerMeta = Ui.oneLine(Ui.label(a, metaParts.toString(), 11.5f, zhihuMuted(a), false));
+        TextView footerMeta = Ui.oneLine(Ui.label(a, formatFooterMeta(a, item), 11.5f, zhihuMuted(a), false));
         footerMeta.setGravity(Gravity.END);
         footer.addView(footerMeta, Ui.lp(0, Ui.WRAP, 1));
         card.addView(footer, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 9, 0, 0));
 
+        card.setTag(new LiveStateHandle(
+                unreadDot, unreadPill, freshBadgeView, badge, commentCountLabel, footerMeta, null, false));
         Ui.clickable(card, v -> {
             if (onClick != null) onClick.run();
         });
@@ -399,9 +496,9 @@ final class ZhihuReviewCardView {
         // Left rank column: bold colored rank + tiny 热 / 新 badge for top 3
         LinearLayout rankCol = Ui.column(a);
         rankCol.setGravity(Gravity.CENTER_HORIZONTAL);
-        int rankColor = rank == 1 ? 0xFFFF4D4F
-                : rank == 2 ? 0xFFFF8A00
-                : rank == 3 ? 0xFFF5B400
+        int rankColor = rank == 1 ? Ui.semRank1(a)
+                : rank == 2 ? Ui.semRank2(a)
+                : rank == 3 ? Ui.semRank3(a)
                 : zhihuMuted(a);
         TextView rankView = Ui.label(a, String.valueOf(rank), rank <= 3 ? 18f : 16f, rankColor, true);
         rankView.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -409,15 +506,15 @@ final class ZhihuReviewCardView {
 
         boolean freshHot = item.unread && item.isFresh(nowMs);
         if (rank == 1) {
-            rankCol.addView(hotRankTag(a, a.getString(R.string.simple_hot_tag_hot), 0xFFFF4D4F),
+            rankCol.addView(hotRankTag(a, a.getString(R.string.simple_hot_tag_hot), Ui.semErrorSolid(a)),
                     Ui.margins(a, Ui.WRAP, Ui.WRAP, 0, 3, 0, 0));
         } else if (rank == 2) {
             rankCol.addView(hotRankTag(a,
                             a.getString(freshHot ? R.string.simple_hot_tag_new : R.string.simple_hot_tag_hot),
-                            freshHot ? 0xFFEF4444 : 0xFFFF8A00),
+                            Ui.semUnreadSolid(a)),
                     Ui.margins(a, Ui.WRAP, Ui.WRAP, 0, 3, 0, 0));
         } else if (rank == 3 && freshHot) {
-            rankCol.addView(hotRankTag(a, a.getString(R.string.simple_hot_tag_new), 0xFFF5B400),
+            rankCol.addView(hotRankTag(a, a.getString(R.string.simple_hot_tag_new), Ui.semWarnSolid(a)),
                     Ui.margins(a, Ui.WRAP, Ui.WRAP, 0, 3, 0, 0));
         }
         row.addView(rankCol, Ui.margins(a, Ui.dp(a, 30), Ui.WRAP, 0, 1, 8, 0));
@@ -438,17 +535,17 @@ final class ZhihuReviewCardView {
                 a.getString(R.string.simple_hot_heat, heat), 12f, zhihuMuted(a)));
         metaRow.addView(heatView, Ui.margins(a, Ui.WRAP, Ui.WRAP, 0, 0, 8, 0));
 
-        if (item.unread) {
-            int redFg = Ui.isDark(a) ? 0xFFF87171 : 0xFFEF4444;
-            int redBg = ColorUtils.setAlphaComponent(redFg, Ui.isDark(a) ? 46 : 24);
-            metaRow.addView(compactPill(a, a.getString(R.string.simple_unread_badge), redFg, redBg),
-                    Ui.margins(a, Ui.WRAP, Ui.WRAP, 0, 0, 6, 0));
-        }
-        if (item.commentCount > 0) {
-            metaRow.addView(compactPill(a, a.getString(R.string.simple_hot_comments, item.commentCount),
-                    zhihuBlue(a), zhihuBlueSoft(a)),
-                    Ui.margins(a, Ui.WRAP, Ui.WRAP, 0, 0, 6, 0));
-        }
+        int hotRedFg = Ui.isDark(a) ? 0xFFF87171 : 0xFFEF4444;
+        int hotRedBg = ColorUtils.setAlphaComponent(hotRedFg, Ui.isDark(a) ? 46 : 24);
+        TextView hotUnreadPill = compactPill(a, a.getString(R.string.simple_unread_badge), hotRedFg, hotRedBg);
+        hotUnreadPill.setVisibility(item.unread ? View.VISIBLE : View.GONE);
+        metaRow.addView(hotUnreadPill, Ui.margins(a, Ui.WRAP, Ui.WRAP, 0, 0, 6, 0));
+
+        TextView hotCommentsPill = compactPill(a,
+                a.getString(R.string.simple_hot_comments, Math.max(1, item.commentCount)),
+                zhihuBlue(a), zhihuBlueSoft(a));
+        hotCommentsPill.setVisibility(item.commentCount > 0 ? View.VISIBLE : View.GONE);
+        metaRow.addView(hotCommentsPill, Ui.margins(a, Ui.WRAP, Ui.WRAP, 0, 0, 6, 0));
         String tail = item.projectName;
         String ago = Fmt.ago(a, item.updatedAt);
         if (!ago.isEmpty()) tail = tail.isEmpty() ? ago : (tail + " · " + ago);
@@ -474,6 +571,7 @@ final class ZhihuReviewCardView {
             View thumb = buildMediaTile(a, item, 0, 0, false);
             row.addView(thumb, Ui.margins(a, Ui.dp(a, 96), Ui.dp(a, 68), 10, 2, 0, 0));
         }
+        row.setTag(new LiveStateHandle(null, hotUnreadPill, null, null, hotCommentsPill, null, heatView, true));
         Ui.clickable(row, v -> {
             if (onClick != null) onClick.run();
         });
@@ -699,20 +797,22 @@ final class ZhihuReviewCardView {
         switch (kind == null ? "" : kind) {
             case SimpleFeedModel.KIND_ACCEPTANCE:
             case SimpleFeedModel.KIND_DELIVERY:
-                return Ui.ok(c);
+                return Ui.semOk(c);
             case SimpleFeedModel.KIND_APPROVAL:
-            case SimpleFeedModel.KIND_REPLY:
+                return Ui.semInfo(c);
             case SimpleFeedModel.KIND_SESSION:
-                return zhihuBlue(c);
+                return Ui.semRunning(c);
             case SimpleFeedModel.KIND_DECISION:
+                return Ui.semWarn(c);
             case SimpleFeedModel.KIND_MENTION:
-                return Ui.warn(c);
+                return Ui.semUnread(c);
             case SimpleFeedModel.KIND_ASSIGNED:
-                return Ui.isDark(c) ? 0xFF38BDF8 : 0xFF0284C7;
+                return Ui.semAssigned(c);
             case SimpleFeedModel.KIND_SESSION_ERROR:
-                return Ui.danger(c);
+                return Ui.semError(c);
+            case SimpleFeedModel.KIND_REPLY:
             case SimpleFeedModel.KIND_QUESTION:
-                return Ui.isDark(c) ? 0xFFC4B5FD : 0xFF7C3AED;
+                return Ui.semComment(c);
             default:
                 return zhihuMuted(c);
         }
@@ -722,20 +822,22 @@ final class ZhihuReviewCardView {
         switch (kind == null ? "" : kind) {
             case SimpleFeedModel.KIND_ACCEPTANCE:
             case SimpleFeedModel.KIND_DELIVERY:
-                return Ui.okSoft(c);
+                return Ui.semOkBg(c);
             case SimpleFeedModel.KIND_APPROVAL:
-            case SimpleFeedModel.KIND_REPLY:
+                return Ui.semInfoBg(c);
             case SimpleFeedModel.KIND_SESSION:
-                return zhihuBlueSoft(c);
+                return Ui.semRunningBg(c);
             case SimpleFeedModel.KIND_DECISION:
+                return Ui.semWarnBg(c);
             case SimpleFeedModel.KIND_MENTION:
-                return Ui.warnSoft(c);
+                return Ui.semUnreadBg(c);
             case SimpleFeedModel.KIND_ASSIGNED:
-                return ColorUtils.blendARGB(zhihuSurface(c), kindColor(c, kind), Ui.isDark(c) ? 0.22f : 0.12f);
+                return Ui.semAssignedBg(c);
             case SimpleFeedModel.KIND_SESSION_ERROR:
-                return Ui.dangerSoft(c);
+                return Ui.semErrorBg(c);
+            case SimpleFeedModel.KIND_REPLY:
             case SimpleFeedModel.KIND_QUESTION:
-                return ColorUtils.blendARGB(zhihuSurface(c), kindColor(c, kind), Ui.isDark(c) ? 0.22f : 0.12f);
+                return Ui.semCommentBg(c);
             default:
                 return zhihuPillBg(c);
         }

@@ -2,7 +2,7 @@ import { icon } from "./icons.js";
 import { t, locale, typeLabel } from "./i18n.js";
 import { authenticatedUrl } from "./api.js";
 import { saveDownload } from "./download-link.js";
-import { resolveRichUrl, embedKind, hashText, isVizLang, EXPLICIT_ANCHOR_RE, headingAnchors, mermaidNaturalSize } from "./rich-model.js";
+import { resolveRichUrl, embedKind, hashText, isVizLang, EXPLICIT_ANCHOR_RE, headingAnchors, mermaidNaturalSize, bareWebLinks, standaloneWebUrl } from "./rich-model.js";
 import { vizBlock } from "./viz.js";
 import { sanitizeRichHtml } from "./rich-html.js";
 import { markdownTokens, markdownInlineTokens, unitLinkRef, bareUnitRefs } from "./markdown.js";
@@ -358,6 +358,24 @@ function inlineNodes(text, opts = {}) {
   return [...htmlNodes(source, opts, slots).childNodes];
 }
 
+/**
+ * Renders inline Markdown (bold, italic, inline code, links, unit capsules,
+ * task/workspace links, inline KaTeX math, and line breaks) into a fragment
+ * suitable for embedding inside compact single-block summaries like review notes.
+ */
+export function inlineRichText(text = "", opts = {}) {
+  const source = String(text ?? "").replace(/\r\n/g, "\n");
+  const frag = document.createDocumentFragment();
+  if (!source) return frag;
+  const lines = source.split("\n");
+  lines.forEach((line, idx) => {
+    if (idx > 0) frag.appendChild(h("br"));
+    if (!line) return;
+    for (const node of inlineNodes(line, opts)) frag.appendChild(node);
+  });
+  return frag;
+}
+
 // Block tokens that get a source-line marker.
 const BLOCK_TOKENS = new Set(["heading", "paragraph", "list", "table", "code", "blockquote", "hr", "html", "arkMathBlock"]);
 
@@ -423,13 +441,29 @@ function htmlNodes(source, opts, slots = []) {
   for (const text of texts) {
     if (text.parentElement?.closest("a,code,pre,kbd,samp,ark-md-slot")) continue;
     const nodes = [], pattern = /\\?\[\[([A-Za-z0-9][A-Za-z0-9_-]*)\]\]/g;
-    let last = 0;
+    let last = 0, changed = false;
+    const pushTextWithUrls = (chunk) => {
+      if (!chunk) return;
+      for (const seg of bareWebLinks(chunk)) {
+        if (typeof seg === "string") {
+          if (seg) nodes.push(document.createTextNode(seg));
+        } else {
+          changed = true;
+          nodes.push(h("a", {
+            href: seg.href, target: "_blank", rel: "noreferrer noopener",
+            class: "rich-ext-link", title: seg.href,
+          }, seg.text));
+        }
+      }
+    };
     for (const match of text.data.matchAll(pattern)) {
-      nodes.push(document.createTextNode(text.data.slice(last, match.index)),
-        match[0].startsWith("\\") ? document.createTextNode(match[0].slice(1)) : unitReference(match[1]));
+      changed = true;
+      pushTextWithUrls(text.data.slice(last, match.index));
+      nodes.push(match[0].startsWith("\\") ? document.createTextNode(match[0].slice(1)) : unitReference(match[1]));
       last = match.index + match[0].length;
     }
-    if (last) text.replaceWith(...nodes, document.createTextNode(text.data.slice(last)));
+    pushTextWithUrls(text.data.slice(last));
+    if (changed) text.replaceWith(...nodes);
   }
   for (const slot of fragment.querySelectorAll("ark-md-slot")) {
     slot.replaceWith(...(slots[Number(slot.getAttribute("data-ark-slot"))] || []));
@@ -479,7 +513,10 @@ function htmlNodes(source, opts, slots = []) {
     } else if (resolved.kind === "session") {
       link.classList.add("rich-ark-link");
       link.dataset.sessionRef = resolved.id;
-    } else if (resolved.kind !== "anchor" && resolved.kind !== "query") link.target = "_blank";
+    } else if (resolved.kind !== "anchor" && resolved.kind !== "query") {
+      link.target = "_blank";
+      if (resolved.kind === "remote") link.classList.add("rich-ext-link");
+    }
     if (resolved.kind === "media") link.dataset.mediaId = resolved.mediaId;
   }
   for (const table of fragment.querySelectorAll("table")) table.classList.add("md-table");
@@ -504,6 +541,15 @@ function inlineTokenNodes(token, opts) {
     // `task:...` in code is still a task-space link (agents often quote paths).
     const task = /^task:\S+$/i.test(token.text) ? richUrl(token.text, opts) : null;
     if (task?.kind === "task") return [taskLink(task, [h("code", null, token.text)])];
+    // Backtick-quoted web URLs (`https://...`, `www....`, `host:port`, `github.com/a/b`)
+    // are clickable external links too (agents and people frequently quote URLs in code spans).
+    const webHref = standaloneWebUrl(token.text);
+    if (webHref) {
+      return [h("a", {
+        href: webHref, target: "_blank", rel: "noreferrer noopener",
+        class: "rich-ext-link rich-code-link", title: webHref,
+      }, h("code", null, token.text))];
+    }
     return [h("code", null, token.text)];
   }
   if (token.type === "arkReference") return [unitReference(token.text)];
@@ -542,12 +588,12 @@ function inlineTokenNodes(token, opts) {
         href: resolved.href, class: "rich-ark-link", title: token.title || undefined, "data-session-ref": resolved.id,
       }, children())];
     }
-    const local = resolved.kind === "file", app = resolved.kind === "app";
+    const local = resolved.kind === "file", app = resolved.kind === "app", external = resolved.kind === "remote";
     return [h("a", {
       href: local ? resolved.href : resolved.src,
       target: local || app || resolved.kind === "anchor" || resolved.kind === "query" ? undefined : "_blank",
-      rel: "noreferrer noopener", title: token.title || (local || app ? resolved.href : undefined),
-      class: local ? "rich-local-link" : app ? "rich-app-link" : resolved.kind === "workspace" ? "rich-ws-link" : undefined,
+      rel: "noreferrer noopener", title: token.title || (local || app ? resolved.href : external ? resolved.src : undefined),
+      class: local ? "rich-local-link" : app ? "rich-app-link" : resolved.kind === "workspace" ? "rich-ws-link" : external ? "rich-ext-link" : undefined,
       "data-local-href": local ? resolved.href : undefined,
       "data-ws-path": resolved.kind === "workspace" ? resolved.path : undefined,
       "data-media-id": resolved.kind === "media" ? resolved.mediaId : undefined,
@@ -557,7 +603,15 @@ function inlineTokenNodes(token, opts) {
   const decoder = document.createElement("textarea");
   decoder.innerHTML = String(token.text ?? token.raw ?? "").replace(/</g, "&lt;");
   if (token.type !== "text") return [document.createTextNode(decoder.value)];
-  return bareUnitRefs(decoder.value).map((part) => typeof part === "string" ? document.createTextNode(part) : unitReference(part.ref));
+  return bareWebLinks(decoder.value).flatMap((seg) => {
+    if (typeof seg !== "string") {
+      return [h("a", {
+        href: seg.href, target: "_blank", rel: "noreferrer noopener",
+        class: "rich-ext-link", title: seg.href,
+      }, seg.text)];
+    }
+    return bareUnitRefs(seg).map((part) => (typeof part === "string" ? document.createTextNode(part) : unitReference(part.ref)));
+  });
 }
 
 let katexPromise = null;

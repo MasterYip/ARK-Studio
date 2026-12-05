@@ -17,6 +17,7 @@ import { VIEW_DEFAULTS, CONTAINERS } from "./workbench-model.js";
 import {
   isUid, nodeRefParams, searchParams, openParams, clipboardParams, linkParams, chatParams, mediaParams,
   eventsParams, storageKeyParams, storageSetParams, validateWriteOps,
+  commentAddParams, commentResolveParams, reviewDecideParams,
 } from "./plugin-api.js";
 
 export { isUid };
@@ -26,10 +27,17 @@ export const PLUGIN_LOCATIONS = CONTAINERS;   // left | right | bottom
 
 // What a user plugin may ask for.  The manifest declares them; the user
 // confirms them on install; the bridge refuses anything else
-// (docs/development/plugin-api.md, decision D-0003).
+// (docs/development/plugin-api.md, decisions D-0003 & D-0116).
 export const PLUGIN_PERMISSIONS = [
   "selection:read", "graph:read", "events", "project:read", "storage", "node:open", "notify",
   "clipboard:write", "comment:write", "node:write", "link:open", "ai:chat",
+  "comments:read", "comments:write", "comments:resolve", "review:read", "review:decide",
+];
+
+// Native inspector sections an enabled plugin may ask to hide via manifest
+// `hide_sections` (or `inspector.hide_sections`) to avoid duplicating UI.
+export const INSPECTOR_HIDE_SECTIONS = [
+  "body", "comments", "review", "metadata", "media", "links", "activity",
 ];
 
 // Permissions that still ask the user after install: "each" every call,
@@ -117,8 +125,41 @@ export function validateManifest(raw, { reserved = [] } = {}) {
   const description = str(raw.description).slice(0, MAX_DESCRIPTION);
   const apiVersion = raw.apiVersion === undefined ? PLUGIN_API_VERSION : Number(raw.apiVersion);
   if (apiVersion !== PLUGIN_API_VERSION) fail("plugins.err.api_version", "apiVersion");
-  const manifest = { id, name, version, icon, location, titles, entry, permissions, description, apiVersion: PLUGIN_API_VERSION };
+  // Optional inspector section hiding (`hide_sections` or `inspector.hide_sections`).
+  const hideSections = [];
+  const rawHide = raw.hide_sections !== undefined
+    ? raw.hide_sections
+    : (raw.inspector && typeof raw.inspector === "object" && !Array.isArray(raw.inspector) ? raw.inspector.hide_sections : undefined);
+  if (rawHide !== undefined) {
+    if (!Array.isArray(rawHide)) {
+      fail("plugins.err.hide_sections", "hide_sections");
+    } else {
+      for (const item of rawHide) {
+        const section = str(item);
+        if (!INSPECTOR_HIDE_SECTIONS.includes(section)) { fail("plugins.err.hide_sections", section); continue; }
+        if (!hideSections.includes(section)) hideSections.push(section);
+      }
+    }
+  }
+  const manifest = {
+    id, name, version, icon, location, titles, entry, permissions, description, apiVersion: PLUGIN_API_VERSION,
+    ...(hideSections.length ? { hide_sections: hideSections } : {}),
+  };
   return { ok: errors.length === 0, manifest: errors.length ? null : manifest, errors };
+}
+
+// Collect the union of inspector sections hidden by enabled user plugins.
+export function hiddenInspectorSections(manifests = []) {
+  const hidden = new Set();
+  for (const item of Array.isArray(manifests) ? manifests : []) {
+    const manifest = item?.manifest || item;
+    if (!manifest || manifest.builtin) continue;
+    const list = Array.isArray(manifest.hide_sections) ? manifest.hide_sections : [];
+    for (const section of list) {
+      if (INSPECTOR_HIDE_SECTIONS.includes(section)) hidden.add(section);
+    }
+  }
+  return hidden;
 }
 
 // The title shown for a plugin in `lang` (user plugins: their titles, with
@@ -222,6 +263,12 @@ export const BRIDGE_METHODS = {
   "nodes.write": { permission: "node:write", bucket: "write", params: (p) => { const ops = validateWriteOps(p?.ops); return ops ? { ops } : null; } },
   "link.open": { permission: "link:open", bucket: "link", params: linkParams },
   "ai.chat": { permission: "ai:chat", bucket: "ai", params: chatParams },
+  // Plugin Platform v2 (P0 / D-0116): install-time granted comments & review APIs.
+  "comments:list": { permission: "comments:read", params: nodeRefParams },
+  "comments:add": { permission: "comments:write", bucket: "comments", params: commentAddParams },
+  "comments:resolve": { permission: "comments:resolve", bucket: "comments", params: commentResolveParams },
+  "review:get": { permission: "review:read", params: nodeRefParams },
+  "review:decide": { permission: "review:decide", bucket: "write", params: reviewDecideParams },
 };
 
 export const MAX_MESSAGE_BYTES = 64 * 1024;

@@ -84,6 +84,17 @@
     <string name="setp_palette_success">Success</string>
     <string name="setp_palette_warning">Warning</string>
     <string name="setp_palette_danger">Danger</string>
+    <string name="setp_palette_unread">Unread / New</string>
+    <string name="setp_palette_running">Running / Active</string>
+    <string name="setp_palette_comment">Comment / Reply</string>
+    <string name="setp_palette_assigned">Assigned to me</string>
+    <string name="setp_sem_preview_label">Semantic preview</string>
+    <string name="setp_sem_preview_unread">Unread 3</string>
+    <string name="setp_sem_preview_seen">Seen 5</string>
+    <string name="setp_sem_preview_running">Running</string>
+    <string name="setp_sem_preview_ok">Done</string>
+    <string name="setp_sem_preview_warn">Warn</string>
+    <string name="setp_sem_preview_error">Error</string>
     <string name="setp_palette_hex_hint">Hex colour (#rrggbb)</string>
     <string name="setp_palette_invalid_hex">Enter a 6-digit hex colour such as #2563eb.</string>
     <string name="setp_home_filter_lead">Control which nodes load on the Home graph by default.</string>

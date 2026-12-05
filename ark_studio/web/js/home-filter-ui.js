@@ -87,8 +87,10 @@ export function homeFilterFields(ctx, value, onChange) {
   sync();
   const field = (label, control) => h("div", { class: "field" }, h("label", null, label), control);
   const element = h("div", { class: "home-filter-fields" },
-    field(t("home.filter.count"), limit), warning,
-    field(t("home.filter.time"), days),
+    h("div", { class: "assistant-api-grid", style: { marginTop: 0 } },
+      field(t("home.filter.count"), limit),
+      field(t("home.filter.time"), days)),
+    warning,
     field(t("home.filter.types"), types),
     field(t("home.filter.statuses"), statuses));
   return {
@@ -149,9 +151,12 @@ export function homeFilterPanel(ctx) {
     }, 300);
   });
   return h("section", { class: "panel settings-panel", "data-home-filter-settings": "" },
-    h("div", { class: "panel-head" }, h("h3", null, t("home.filter.title")), status),
+    h("div", { class: "panel-head" },
+      h("h3", null, t("home.filter.title")),
+      h("div", { class: "panel-head-actions" },
+        status,
+        h("button", { class: "ghost-btn sm", type: "button", onclick: () => fields.reset() },
+          icon("refresh", "sm"), t("home.filter.reset")))),
     h("p", { class: "settings-lead" }, t("home.filter.lead")),
-    fields.element,
-    h("div", { class: "settings-actions" }, h("button", { class: "ghost-btn", type: "button", onclick: () => fields.reset() },
-      icon("refresh", "sm"), t("home.filter.reset"))));
+    fields.element);
 }

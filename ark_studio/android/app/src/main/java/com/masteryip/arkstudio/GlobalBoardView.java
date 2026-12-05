@@ -244,7 +244,7 @@ final class GlobalBoardView {
 
         LinearLayout nameCol = Ui.row(a);
         if (entry.newCount > 0) {
-            nameCol.addView(Ui.unreadDot(a, Ui.warn(a), false));
+            nameCol.addView(Ui.unreadDot(a, Ui.unreadBadge(a), false));
         }
         nameCol.addView(Ui.oneLine(Ui.label(a, entry.name, 15f, Ui.text(a), true)),
                 Ui.lp(0, Ui.WRAP, 1));
@@ -445,7 +445,7 @@ final class GlobalBoardView {
         String title = msg.item.optString("title",
                 msg.item.optString("uid", msg.item.optString("id", "")));
         LinearLayout head = Ui.row(a);
-        if (msg.isNew) head.addView(Ui.unreadDot(a, Ui.warn(a), false));
+        if (msg.isNew) head.addView(Ui.unreadDot(a, Ui.unreadBadge(a), false));
         head.addView(Ui.oneLine(Ui.label(a, title, 14f, Ui.text(a), true)), Ui.lp(0, Ui.WRAP, 1));
         head.addView(Ui.chip(a, msg.kindLabel,
                 msg.isNew ? Ui.warn(a) : Ui.muted(a),

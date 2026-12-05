@@ -298,7 +298,7 @@ final class XiaohongshuCardView {
         pill.setBackground(Ui.rounded(bg, stroke, c, 999));
         pill.setPadding(Ui.dp(c, 7.5f), Ui.dp(c, 2.5f), Ui.dp(c, 7.5f), Ui.dp(c, 2.5f));
         if (item.unread) {
-            View dot = Ui.unreadDot(c, actionable ? Ui.warn(c) : fg, false);
+            View dot = Ui.unreadDot(c, actionable ? Ui.unreadBadge(c) : fg, false);
             LinearLayout.LayoutParams dotLp = (LinearLayout.LayoutParams) dot.getLayoutParams();
             dotLp.setMargins(0, 0, Ui.dp(c, 4), 0);
             pill.addView(dot, dotLp);

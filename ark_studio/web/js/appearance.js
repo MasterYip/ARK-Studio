@@ -55,6 +55,155 @@ export function readable(color, surfaces, minimum = 4.5) {
   return target;
 }
 
+export const SEMANTIC_PALETTE_KEYS = ["unread", "running", "comment", "assigned"];
+
+export const SEMANTIC_DEFAULTS = {
+  light: {
+    unread: "#c2410c",
+    seen: "#475569",
+    warn: "#b45309",
+    error: "#dc2626",
+    ok: "#15803d",
+    running: "#0369a1",
+    info: "#2563eb",
+    comment: "#7c3aed",
+    assigned: "#0f766e",
+  },
+  dark: {
+    unread: "#fb923c",
+    seen: "#93a2b6",
+    warn: "#f59e0b",
+    error: "#f87171",
+    ok: "#34d399",
+    running: "#38bdf8",
+    info: "#60a5fa",
+    comment: "#a78bfa",
+    assigned: "#2dd4bf",
+  },
+};
+
+// Saturated deep fills for dark-mode solid badges whose text foreground is bright.
+const DARK_SOLID_FALLBACKS = {
+  "#fb923c": "#c2410c",
+  "#fdba74": "#c2410c",
+  "#fb7185": "#be123c",
+  "#f87171": "#dc2626",
+  "#ef4444": "#dc2626",
+  "#fecaca": "#dc2626",
+  "#60a5fa": "#2563eb",
+  "#3b82f6": "#2563eb",
+  "#a78bfa": "#7c3aed",
+  "#c4b5fd": "#7c3aed",
+};
+
+const DARK_WHITE_SOLID_ROLES = new Set(["unread", "error", "info", "comment"]);
+
+/** Pick a contrast-safe foreground (#ffffff or dark ink) on `bgHex`. */
+export function onColor(bgHex, minimum = 4.5, highContrast = false) {
+  if (typeof bgHex !== "string" || !HEX.test(bgHex)) return "#ffffff";
+  const darkInk = highContrast ? "#000000" : "#0b1017";
+  const w = contrast("#ffffff", bgHex);
+  const d = contrast(darkInk, bgHex);
+  if (w >= d) return w >= minimum ? "#ffffff" : (contrast("#000000", bgHex) > w ? "#000000" : "#ffffff");
+  return d >= minimum ? darkInk : "#000000";
+}
+
+function deriveSoftBg(base, surface, mode, minimum, highContrast) {
+  let weight = mode === "dark" ? (highContrast ? 0.22 : 0.18) : (highContrast ? 0.08 : 0.11);
+  let bg = mix(surface, base, weight);
+  while (weight > 0.01 && contrast(base, bg) < minimum) {
+    weight = Math.max(0, weight - 0.02);
+    bg = mix(surface, base, weight);
+  }
+  return bg;
+}
+
+/**
+ * Derive a full 5-token semantic role (`base`, `solid`, `on`, `bg`, `border`)
+ * from an arbitrary hex color with WCAG contrast guarantees.
+ */
+export function deriveSemanticRole(role, rawColor, {
+  mode = "light",
+  surfaces = mode === "dark" ? ["#0f141c", "#1d2532"] : ["#f5f6f8", "#ffffff"],
+  line = mode === "dark" ? "#273243" : "#d6dce5",
+  highContrast = false,
+} = {}) {
+  const defaults = SEMANTIC_DEFAULTS[mode === "dark" ? "dark" : "light"];
+  const color = typeof rawColor === "string" && HEX.test(rawColor) ? rawColor.toLowerCase() : (defaults[role] || defaults.info);
+  const minContrast = highContrast ? 7.0 : 4.5;
+  const surface = surfaces[surfaces.length - 1] || (mode === "dark" ? "#1d2532" : "#ffffff");
+  const base = readable(color, surfaces, minContrast);
+  const bg = deriveSoftBg(base, surface, mode, minContrast, highContrast);
+  const border = highContrast ? base : mix(line, base, mode === "dark" ? 0.45 : 0.35);
+
+  let solid;
+  let on;
+  if (role === "seen") {
+    solid = mode === "dark"
+      ? (highContrast ? "#e2e8f0" : "#334155")
+      : base;
+    on = onColor(solid, minContrast, highContrast);
+    if (contrast(solid, on) < minContrast) solid = readable(solid, [on], minContrast);
+  } else if (mode === "light") {
+    solid = readable(color, ["#ffffff"], minContrast);
+    on = onColor(solid, minContrast, highContrast);
+  } else if (highContrast) {
+    solid = base;
+    on = onColor(solid, minContrast, true);
+    if (contrast(solid, on) < minContrast) solid = readable(solid, [on], minContrast);
+  } else {
+    const mapped = DARK_WHITE_SOLID_ROLES.has(role) ? DARK_SOLID_FALLBACKS[color] : null;
+    solid = mapped || color;
+    on = onColor(solid, minContrast, false);
+    if (contrast(solid, on) < minContrast) solid = readable(solid, [on], minContrast);
+  }
+
+  return { base, solid, on, bg, border };
+}
+
+/**
+ * Derive all `--sem-*`, `--sem-*-solid`, `--sem-on-*`, `--sem-*-bg`,
+ * `--sem-*-soft`, and `--sem-*-border` CSS custom properties for a palette.
+ */
+export function deriveSemanticTokens(colors = {}, { mode = null, highContrast = false } = {}) {
+  const c = Object.fromEntries(Object.entries(colors || {}).filter(([, v]) => typeof v === "string" && HEX.test(v)));
+  const resolvedMode = mode === "dark" || mode === "light" ? mode : paletteMode(c);
+  const defaults = SEMANTIC_DEFAULTS[resolvedMode];
+  const bg = c.background || (resolvedMode === "dark" ? "#0f141c" : "#f5f6f8");
+  const surface = c.surface || (resolvedMode === "dark" ? "#1d2532" : "#ffffff");
+  const line = c.line || (resolvedMode === "dark" ? "#273243" : "#d6dce5");
+  const surfaces = [bg, surface];
+  const presetName = typeof colors?.preset === "string" ? colors.preset.toLowerCase() : "";
+  const unreadFallback = (presetName === "sunset" || presetName === "sunset-light")
+    ? (resolvedMode === "dark" ? "#fb7185" : "#be123c")
+    : defaults.unread;
+
+  const inputs = {
+    unread: c.unread || unreadFallback,
+    seen: c.muted || defaults.seen,
+    warn: c.warning || defaults.warn,
+    error: c.danger || defaults.error,
+    ok: c.success || defaults.ok,
+    running: c.running || defaults.running,
+    info: c.accent || defaults.info,
+    comment: c.comment || defaults.comment,
+    assigned: c.assigned || defaults.assigned,
+  };
+
+  const out = {};
+  for (const [role, raw] of Object.entries(inputs)) {
+    const derived = deriveSemanticRole(role, raw, { mode: resolvedMode, surfaces, line, highContrast });
+    out[`--sem-${role}`] = derived.base;
+    out[`--sem-${role}-solid`] = derived.solid;
+    out[`--sem-on-${role}`] = derived.on;
+    out[`--sem-${role}-bg`] = derived.bg;
+    out[`--sem-${role}-soft`] = derived.bg;
+    out[`--sem-${role}-border`] = derived.border;
+  }
+  out["--sem-seen-ink"] = out["--sem-seen"];
+  return out;
+}
+
 /** The colours of `value` ({enabled, light, dark}) for `mode`, or null. */
 export function resolvePalette(value, mode) {
   if (!value?.enabled) return null;
@@ -67,11 +216,13 @@ export function paletteTokens(colors, highContrast = false) {
   if (!["background", "surface", "text", "muted", "accent", "line"].every(key => c[key])) return {};
   const bg = c.background, surface = c.surface;
   const surfaces = [bg, surface];
+  const mode = paletteMode(c);
   const ink = highContrast ? readable(c.text, surfaces, 10) : c.text;
   const sub = highContrast ? readable(c.muted, surfaces, 10) : c.muted;
   const line = highContrast ? readable(c.line, surfaces, 3) : c.line;
   const accent = c.accent;
   const soft = c.accent_soft || mix(surface, accent, .12);
+  const semantic = deriveSemanticTokens(colors, { mode, highContrast });
   return {
     "--bg": bg, "--bg2": mix(bg, surface, .3), "--bg3": mix(surface, bg, .15),
     "--lane": surface, "--card": surface, "--card2": mix(surface, bg, .25),
@@ -88,6 +239,7 @@ export function paletteTokens(colors, highContrast = false) {
     "--scroll": mix(surface, ink, .3), "--scroll-hover": mix(surface, ink, .5),
     "--dash": line, "--stripe": mix(surface, bg, .5),
     "--grid-line": mix(bg, line, .45),
+    ...semantic,
   };
 }
 

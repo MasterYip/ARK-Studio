@@ -51,6 +51,7 @@ import {
   AGENT_ENV_DEFAULT, projectListed, projectPayload, personalListed, addable,
 } from "../agent-list-model.js";
 import { mobileTunnelPanel } from "./mobile-tunnel-panel.js";
+import { tunnelPromptState } from "../mobile-tunnel-model.js";
 import { remoteAccessPanel } from "./remote-access-panel.js";
 import { remoteAccessOffered } from "../remote-access-model.js";
 import { setupResourcesPanels } from "./setup-resources.js";
@@ -67,12 +68,16 @@ import {
   SECTION_POLICY,
 } from "../settings-tabs.js";
 import { serverAssistantPanel, serverEnvironmentPanel } from "./server-settings.js";
+import {
+  personalAssistantFieldState, personalAssistantKeyState, projectAssistantFieldState,
+} from "../assistant-inherit-model.js";
 import { projectModelAccountsPanel } from "../model-accounts-panel.js";
 import { markerSettingsPanel } from "./settings-markers.js";
 import { linesPanel, schedulesPanel } from "./settings-lines.js";
 import { appearancePanel } from "../appearance-panel.js";
-import { paletteMode } from "../appearance.js";
-import { applyAppearance } from "../appearance.js";
+import {
+  applyAppearance, deriveSemanticTokens, displayPrefs, paletteMode, paletteTokens, SEMANTIC_DEFAULTS,
+} from "../appearance.js";
 import { agentMessagesEnabled, setAgentMessagesEnabled } from "../agent-messages.js";
 import { getLang } from "../i18n.js";
 import { themePref } from "../profile.js";
@@ -209,11 +214,13 @@ function arrowControls({ getDraft, onChange, relations = ARROW_RELATIONS }) {
         else entry[key] = key === "size" ? Number(select.value) : key === "reverse" ? select.value === "true" : select.value;
         if (Object.keys(entry).length) draft.relations[relation] = entry;
         else delete draft.relations[relation];
+        select.classList.toggle("is-inherited", select.value === "");
         changed();
       });
       syncs.push(() => {
         const value = getDraft().relations[relation]?.[key];
         select.value = value === undefined ? "" : String(value);
+        select.classList.toggle("is-inherited", select.value === "");
         rowEl.classList.toggle("custom", Boolean(getDraft().relations[relation]));
       });
       inputs.push(select);
@@ -581,7 +588,8 @@ export function renderSettings(host, ctx) {
   const remoteSshPort = h("input", { class: "input", placeholder: "22", value: storeValue("ark.remoteSshPort") || "22" });
   const remoteLocalPort = h("input", { class: "input", placeholder: "8890", value: storeValue("ark.remoteLocalPort") || "8890" });
   const remoteMount = h("input", { class: "input", placeholder: "/tmp/ark-project", value: storeValue("ark.remoteMount") });
-  const remoteFacts = h("div", { class: "settings-lead", style: { whiteSpace: "pre-wrap" } }, t("settings.remote.loading"));
+  const remoteFacts = h("div", { class: "stack" },
+    h("div", { class: "muted small" }, t("settings.remote.loading")));
   const remoteCommand = h("textarea", { class: "input", rows: "3", readonly: true, style: { fontFamily: "var(--font-mono)", fontSize: "var(--fs-xs)" } });
   const remoteCopy = h("button", { class: "ghost-btn" }, icon("copy", "sm"), t("settings.remote.copy_tunnel"));
   const remoteMountCopy = h("button", { class: "ghost-btn" }, icon("copy", "sm"), t("settings.remote.copy_mount"));
@@ -626,16 +634,18 @@ export function renderSettings(host, ctx) {
   api.remoteInfo().then((info) => {
     const urls = [info.request_url, ...(info.urls || [])].filter(Boolean);
     remoteFold.setSummary(t("settings.fold.urls", { n: new Set(urls).size }));
-    remoteFacts.textContent = [
+    renderKvLines(remoteFacts, [
       t("settings.remote.fact_project", { name: info.project }),
       t("settings.remote.fact_path", { path: info.path }),
       t("settings.remote.fact_urls", { urls: [...new Set(urls)].join("  ") }),
       info.media_roots?.length ? t("settings.remote.fact_media_roots", { roots: info.media_roots.join("  ") }) : t("settings.remote.fact_media_project_only"),
       t("settings.remote.fact_shared"),
       t("settings.remote.fact_streamed"),
-    ].join("\n");
+    ]);
   }).catch((err) => {
-    remoteFacts.textContent = t("settings.remote.unavailable", { error: err.message });
+    clear(remoteFacts);
+    remoteFacts.appendChild(h("div", { class: "settings-note warn" }, icon("alert", "sm"),
+      h("div", null, t("settings.remote.unavailable", { error: err.message }))));
     remoteFold.setSummary(t("settings.gpu.unavailable"));
   });
   const remotePanel = h("section", { class: "panel settings-panel" },
@@ -650,11 +660,11 @@ export function renderSettings(host, ctx) {
       h("div", { class: "field" }, h("label", null, t("settings.remote.ssh_user")), remoteUser),
       h("div", { class: "field" }, h("label", null, t("settings.remote.ssh_port")), remoteSshPort),
       h("div", { class: "field" }, h("label", null, t("settings.remote.local_port")), remoteLocalPort)),
-    h("div", { class: "field" }, h("label", null, t("settings.remote.mirror_folder")), remoteMount),
+    h("div", { class: "field", style: { marginTop: "8px" } }, h("label", null, t("settings.remote.mirror_folder")), remoteMount),
     remoteCommand,
     h("div", { class: "assistant-api-actions" }, remoteCopy, remoteMountCopy),
-    h("p", { class: "settings-lead" },
-      t("settings.remote.mirror_hint")));
+    h("div", { class: "settings-footnote" }, icon("info", "sm"),
+      h("span", null, t("settings.remote.mirror_hint"))));
   registerSave("remote", { section: "remote", label: t("settings.remote.title"), save: saveRemote,
     discard: () => {
       remoteHost.value = storeValue("ark.remoteSshHost");
@@ -675,9 +685,13 @@ export function renderSettings(host, ctx) {
     checked: sessionUploadsSaved(), disabled: !sessionUploadsAdmin });
   const sessionUploadsPanel = h("section", { class: "panel settings-panel", "data-session-uploads-panel": "" },
     h("div", { class: "panel-head" }, h("h3", null, t("settings.session_uploads.title"))),
-    h("p", { class: "settings-lead" }, t("settings.session_uploads.lead")),
-    h("label", { class: "row tight settings-session-uploads" }, sessionUploadsBox, h("span", null, t("ctx.consent"))),
-    sessionUploadsAdmin ? null : h("p", { class: "muted" }, t("settings.session_uploads.admin_only")));
+    h("div", { class: "settings-list" },
+      h("label", { class: "settings-toggle-row settings-session-uploads" }, sessionUploadsBox,
+        h("div", { class: "settings-toggle-copy" },
+          h("span", { class: "settings-toggle-title" }, t("ctx.consent")),
+          h("span", { class: "settings-toggle-desc" }, t("settings.session_uploads.lead"))))),
+    sessionUploadsAdmin ? null : h("div", { class: "settings-footnote" }, icon("shield", "sm"),
+      h("span", null, t("settings.session_uploads.admin_only"))));
   registerSave("sessionUploads", {
     section: "sessionUploads", label: t("settings.session_uploads.title"), root: sessionUploadsPanel,
     save: async () => {
@@ -696,13 +710,14 @@ export function renderSettings(host, ctx) {
 
   // ------------------------------------------------------ mobile / pair phone
   const mobileState = {
-    connection: null, pairs: [], created: null, timer: null,
+    connection: null, pairs: [], tunnel: null, created: null, timer: null,
     autoAttempted: false, autoBusy: false,
   };
   const mobileMode = h("span", { class: "pill" }, t("settings.mobile.checking"));
   const mobileFacts = h("div", { class: "sw-facts" });
   const mobileConnectionNote = h("p", { class: "settings-lead" });
   const mobileTunnelBox = h("div", { class: "stack", style: { gap: "5px" } });
+  const mobileTunnelCallout = h("div", { class: "stack", "data-mobile-tunnel-callout": "" });
   const mobileQrHost = h("div", { class: "mobile-pair-grid" });
   const mobilePairsHost = h("div", { class: "stack", style: { gap: "6px" } });
   const mobileError = h("div", { class: "settings-lead" });
@@ -739,7 +754,7 @@ export function renderSettings(host, ctx) {
   const generateQrBtn = h("button", { class: "primary-btn", type: "button", disabled: true },
     icon("qr", "sm"), t("settings.mobile.generate_qr"));
   const refreshMobileBtn = h("button", {
-    class: "ghost-btn", type: "button",
+    class: "ghost-btn sm", type: "button",
     onclick: () => loadMobile(),
   }, icon("refresh", "sm"), t("action.refresh"));
 
@@ -772,7 +787,49 @@ export function renderSettings(host, ctx) {
     clear(mobileFacts);
     clear(mobileTunnelBox);
     clear(mobileAccountBox);
+    clear(mobileTunnelCallout);
     if (!connection) return;
+    const promptKind = tunnelPromptState(connection, mobileState.tunnel, {
+      local: ctx.S.session?.local,
+      hostname: location.hostname,
+    });
+    if (promptKind === "enable") {
+      const enableBtn = h("button", {
+        class: "btn sm primary", type: "button", "data-mobile-enable-tunnel": "1",
+        onclick: async () => {
+          enableBtn.disabled = true;
+          try {
+            mobileState.tunnel = await api.setMobileTunnel({ enabled: true });
+            ctx.toast(t("profile.connect_phone_tunnel_starting"), "ok");
+            tunnelPanel.refresh();
+            selectTab("tunnel");
+          } catch (err) {
+            ctx.toast(err.message, "err");
+            enableBtn.disabled = false;
+          }
+        },
+      }, icon("link", "sm"), t("settings.mobile.tunnel_callout_enable"));
+      const openBtn = h("button", {
+        class: "btn sm ghost", type: "button", "data-mobile-open-tunnel": "1",
+        onclick: () => selectTab("tunnel"),
+      }, t("settings.mobile.tunnel_callout_open"));
+      mobileTunnelCallout.appendChild(h("div", { class: "settings-note warn mobile-tunnel-callout" },
+        icon("alert", "sm"),
+        h("div", { class: "mobile-tunnel-callout-body" },
+          h("div", null, h("b", null, t("settings.mobile.tunnel_callout_title")), " ",
+            t("settings.mobile.tunnel_callout_body")),
+          h("div", { class: "mobile-tunnel-callout-actions" }, enableBtn, openBtn))));
+    } else if (promptKind === "starting") {
+      mobileTunnelCallout.appendChild(h("div", { class: "settings-note mobile-tunnel-callout" },
+        h("span", { class: "spinner" }),
+        h("div", { class: "mobile-tunnel-callout-body" },
+          h("div", null, t("settings.mobile.tunnel_callout_starting")),
+          h("div", { class: "mobile-tunnel-callout-actions" },
+            h("button", {
+              class: "btn sm ghost", type: "button", "data-mobile-open-tunnel": "1",
+              onclick: () => selectTab("tunnel"),
+            }, t("settings.mobile.tunnel_callout_status"))))));
+    }
     const autoMode = connection.mode !== "loopback";
     mobileMode.textContent = connection.mode === "public"
       ? t(connection.public_url ? "settings.mobile.mode_public_url" : "settings.mobile.mode_public_bind")
@@ -835,8 +892,8 @@ export function renderSettings(host, ctx) {
     if (connection.auth_required) {
       // Sign out lives in Personal > Profile & account and the account menu.
       mobileAccountBox.append(
-        h("div", { class: "settings-note" }, icon("shield", "sm"),
-          h("div", null, h("b", null, t("settings.mobile.signed_in_label")),
+        h("div", { class: "settings-footnote", style: { marginTop: 0 } }, icon("shield", "sm"),
+          h("span", null, h("b", null, t("settings.mobile.signed_in_label")),
             t("settings.mobile.signed_in_detail", { user: connection.auth_user || t("settings.mobile.account") }))));
     }
     const pwa = pwaSnapshot();
@@ -858,12 +915,16 @@ export function renderSettings(host, ctx) {
     clear(mobileError);
     mobileError.appendChild(h("div", { class: "settings-lead" }, t("settings.mobile.reading_state")));
     try {
-      const [connection, pairs] = await Promise.all([api.connectionInfo(), api.pairings()]);
+      const [connection, pairs, tunnel] = await Promise.all([
+        api.connectionInfo(),
+        api.pairings(),
+        isOrgAdmin && !pairedDevice ? api.mobileTunnel().catch(() => null) : Promise.resolve(null),
+      ]);
       mobileState.connection = connection;
       mobileState.pairs = pairs.pairs || [];
+      mobileState.tunnel = tunnel;
       renderConnection();
       renderMobilePairs();
-      clear(mobileError);
     } catch (err) {
       clear(mobileError);
       mobileError.appendChild(h("div", { class: "settings-note" }, icon("alert", "sm"),
@@ -1061,11 +1122,10 @@ export function renderSettings(host, ctx) {
         ? t("settings.mobile.scan_auto")
         : t("settings.mobile.scan"))));
     if (data.requires_login) {
-      qrHost.appendChild(h("div", { class: "settings-note" }, icon("shield", "sm"),
-        h("div", null, h("b", null, t("settings.mobile.passwordless_label")),
+      qrHost.appendChild(h("div", { class: "settings-footnote", style: { marginTop: "2px" } }, icon("shield", "sm"),
+        h("span", null, h("b", null, t("settings.mobile.passwordless_label")),
           t("settings.mobile.passwordless_detail"))));
     }
-    mobileQrHost.appendChild(qrHost);
     tick();
     mobileState.timer = setInterval(tick, 1000);
 
@@ -1087,19 +1147,21 @@ export function renderSettings(host, ctx) {
     }, icon("external", "sm"), t("editor.open_link"));
     const revoke = h("button", { class: "btn sm danger", type: "button" }, icon("trash", "sm"), t("settings.mobile.revoke_now"));
     revoke.onclick = () => revokeMobilePair(data.pair.id);
-    mobileQrHost.appendChild(h("div", { class: "stack", style: { gap: "6px" } },
-      h("div", { class: "physics-name" }, t("settings.mobile.code_title")),
-      h("div", { class: "physics-hint" }, t("settings.mobile.code_hint")),
-      codeEl,
-      h("div", { class: "mobile-actions" }, copyCode, copyUrl, openBtn, revoke),
-      h("div", { class: "physics-name", style: { marginTop: "5px" } }, t("settings.mobile.connection_url")),
-      urlEl,
-      httpQr ? h("div", { class: "settings-note" }, icon("alert", "sm"),
-        h("div", null, h("b", null, t("settings.mobile.plain_http_label")),
-          t("settings.mobile.plain_http_detail"))) : null,
-      h("div", { class: "settings-note" }, icon("shield", "sm"),
-        h("div", null, h("b", null, t("settings.mobile.scope_label")),
-          t(data.pair.permission === "full" ? "settings.mobile.scope_full" : "settings.mobile.scope_read_only")))));
+    mobileQrHost.appendChild(h("div", { class: "mobile-qr-card" },
+      qrHost,
+      h("div", { class: "mobile-qr-details" },
+        h("div", { class: "physics-name" }, t("settings.mobile.code_title")),
+        h("div", { class: "physics-hint" }, t("settings.mobile.code_hint")),
+        codeEl,
+        h("div", { class: "mobile-actions" }, copyCode, copyUrl, openBtn, revoke),
+        h("div", { class: "physics-name", style: { marginTop: "4px" } }, t("settings.mobile.connection_url")),
+        urlEl,
+        httpQr ? h("div", { class: "settings-note warn" }, icon("alert", "sm"),
+          h("div", null, h("b", null, t("settings.mobile.plain_http_label")),
+            t("settings.mobile.plain_http_detail"))) : null,
+        h("div", { class: "settings-footnote", style: { marginTop: "2px" } }, icon("shield", "sm"),
+          h("span", null, h("b", null, t("settings.mobile.scope_label")),
+            t(data.pair.permission === "full" ? "settings.mobile.scope_full" : "settings.mobile.scope_read_only"))))));
   }
 
   generateQrBtn.addEventListener("click", async () => {
@@ -1122,6 +1184,19 @@ export function renderSettings(host, ctx) {
 
   // Server facts, the pairing history and the app downloads are status, not
   // settings: they fold.  The QR controls stay visible.
+  const mobilePwaActions = h("div", { class: "assistant-api-actions" },
+    h("button", {
+      class: "btn sm ghost", type: "button",
+      onclick: async () => {
+        const ok = await promptInstall();
+        ctx.toast(t(ok ? "settings.mobile.install_prompt_shown" : "settings.mobile.install_use_menu"),
+          ok ? "ok" : "err");
+      },
+    }, icon("smartphone", "sm"), t("settings.mobile.install_web_app")),
+    h("button", {
+      class: "btn sm ghost", type: "button",
+      onclick: () => { window.open("./manifest.webmanifest", "_blank", "noopener"); },
+    }, icon("file", "sm"), t("settings.mobile.open_manifest")));
   const mobilePwaRow = pwaStatusRow();
   const mobileFolds = {
     connection: foldSection({ id: "mobile-connection", title: t("settings.fold.mobile_connection"),
@@ -1135,7 +1210,8 @@ export function renderSettings(host, ctx) {
         androidAppsBox((apps) => {
           if (!apps?.native?.available) return;
           mobileFolds.apps.setSummary([mobilePwaRow, h("span", null, t("settings.fold.apps"))]);
-        })] }),
+        }),
+        mobilePwaActions] }),
   };
   // A local server can let phones in through a Cloudflare Tunnel; a new
   // tunnel address makes the QR code below use it.
@@ -1157,34 +1233,22 @@ export function renderSettings(host, ctx) {
     h("div", { class: "settings-fold-stack" }, mobileFolds.apps.el)) : h("section", { class: "panel settings-panel mobile-panel" },
     h("div", { class: "panel-head" },
       h("h3", null, t("settings.mobile.title")),
-      mobileMode),
+      h("div", { class: "panel-head-actions" }, mobileMode, refreshMobileBtn)),
     h("p", { class: "settings-lead" },
       t("settings.mobile.lead")),
     mobileAccountBox,
+    mobileTunnelCallout,
     mobileTunnelFields,
-    h("div", { class: "assistant-api-grid", style: { marginTop: "8px" } },
+    h("div", { class: "settings-grid-3" },
       h("div", { class: "field" }, h("label", null, t("settings.mobile.permission")), permissionSelect),
       h("div", { class: "field" }, h("label", null, t("settings.mobile.session")), sessionSelect),
       h("div", { class: "field" }, h("label", null, t("settings.mobile.qr_valid_for")), expirySelect)),
-    h("div", { class: "assistant-api-actions" }, generateQrBtn, refreshMobileBtn),
+    h("div", { class: "assistant-api-actions" }, generateQrBtn),
     mobileError,
     mobileQrHost,
     h("div", { class: "settings-fold-stack" }, mobileFolds.connection.el, mobileFolds.pairs.el, mobileFolds.apps.el),
-    h("div", { class: "assistant-api-actions" },
-      h("button", {
-        class: "btn ghost", type: "button",
-        onclick: async () => {
-          const ok = await promptInstall();
-          ctx.toast(t(ok ? "settings.mobile.install_prompt_shown" : "settings.mobile.install_use_menu"),
-            ok ? "ok" : "err");
-        },
-      }, icon("smartphone", "sm"), t("settings.mobile.install_web_app")),
-      h("button", {
-        class: "btn ghost", type: "button",
-        onclick: () => { window.open("./manifest.webmanifest", "_blank", "noopener"); },
-      }, icon("file", "sm"), t("settings.mobile.open_manifest"))),
-    h("div", { class: "settings-note" }, icon("shield", "sm"),
-      h("div", null,
+    h("div", { class: "settings-footnote" }, icon("shield", "sm"),
+      h("span", null,
         h("b", null, t("settings.mobile.security_boundary_label")),
         t("settings.mobile.security_boundary"))));
   if (!pairedDevice) loadMobile();
@@ -1193,7 +1257,12 @@ export function renderSettings(host, ctx) {
   const tunnelElsewhere = h("div", { class: "settings-note", "data-tunnel-elsewhere": "" }, icon("info", "sm"),
     h("div", null, t("settings.tunnel.local_only")));
   const tunnelSection = h("section", { class: "panel settings-panel", "data-tunnel-section": "" },
-    h("div", { class: "panel-head" }, h("h3", null, t("settings.tunnel.title"))),
+    h("div", { class: "panel-head" },
+      h("h3", null, t("settings.tunnel.title")),
+      !pairedDevice ? h("button", {
+        class: "ghost-btn sm", type: "button",
+        onclick: () => selectTab("mobile"),
+      }, icon("qr", "sm"), t("settings.tunnel.open_mobile_qr")) : null),
     tunnelElsewhere, tunnelPanel.el);
   if (isOrgAdmin && !pairedDevice) {
     tunnelPanel.refresh().finally(() => {
@@ -1205,15 +1274,18 @@ export function renderSettings(host, ctx) {
   // How files open in the Editor (this browser): view first, reveal in Explorer.
   const editorPrefsPanel = h("section", { class: "panel settings-panel", "data-editor-prefs": "" },
     h("div", { class: "panel-head" }, h("h3", null, t("settings.editor.title")), syncedToAccount() ? null : localOnlyBadge()),
-    h("label", { class: "display-toggle" },
-      h("input", { type: "checkbox", checked: viewFirstEnabled(), "data-view-first": "1",
-        onchange: (event) => setViewFirst(event.target.checked) }),
-      h("span", null, t("settings.editor.view_first"))),
-    h("p", { class: "muted small" }, t("settings.editor.view_first_hint")),
-    h("label", { class: "display-toggle" },
-      h("input", { type: "checkbox", checked: editorAutoReveal(), "data-auto-reveal": "1",
-        onchange: (event) => setEditorAutoReveal(event.target.checked) }),
-      h("span", null, t("editor.auto_reveal"))));
+    h("div", { class: "settings-list" },
+      h("label", { class: "settings-toggle-row" },
+        h("input", { type: "checkbox", checked: viewFirstEnabled(), "data-view-first": "1",
+          onchange: (event) => setViewFirst(event.target.checked) }),
+        h("div", { class: "settings-toggle-copy" },
+          h("span", { class: "settings-toggle-title" }, t("settings.editor.view_first")),
+          h("span", { class: "settings-toggle-desc" }, t("settings.editor.view_first_hint")))),
+      h("label", { class: "settings-toggle-row" },
+        h("input", { type: "checkbox", checked: editorAutoReveal(), "data-auto-reveal": "1",
+          onchange: (event) => setEditorAutoReveal(event.target.checked) }),
+        h("div", { class: "settings-toggle-copy" },
+          h("span", { class: "settings-toggle-title" }, t("editor.auto_reveal"))))));
 
   const shortcutPanel = h("section", { class: "panel settings-panel" },
     h("div", { class: "panel-head" },
@@ -1241,9 +1313,9 @@ export function renderSettings(host, ctx) {
             actions: [{ label: t("action.close") }],
           }),
         }, "?"))),
-    h("div", { class: "settings-note" },
+    h("div", { class: "settings-footnote" },
       icon("info", "sm"),
-      h("div", null, t("settings.shortcuts_note"))));
+      h("span", null, t("settings.shortcuts_note"))));
 
   // ------------------------------------------------------- common tag shortcuts
   const tagInput = h("input", { class: "input", placeholder: "topic:validation" });
@@ -1335,10 +1407,10 @@ export function renderSettings(host, ctx) {
       syncedToAccount() ? null : localOnlyBadge()),
     h("p", { class: "settings-lead" },
       t("settings.tag_shortcuts.lead")),
-    h("div", { class: "field-row" },
+    h("div", { class: "tag-shortcut-bar" },
       h("div", { class: "field" }, h("label", null, t("settings.tag_shortcuts.tag")), tagInput),
-      h("div", { class: "field" }, h("label", null, t("settings.tag_shortcuts.shortcut")),
-        h("div", { class: "row tight" }, tagCaptureBtn, tagAddBtn))),
+      h("div", { class: "field" }, h("label", null, t("settings.tag_shortcuts.shortcut")), tagCaptureBtn),
+      tagAddBtn),
     tagList);
 
   const shortcutGuideRow = (keys, text) => h("div", { class: "shortcut-guide-row" },
@@ -1414,30 +1486,125 @@ export function renderSettings(host, ctx) {
     h("div", { class: "settings-preview-note" }, t("settings.preview_hint")),
     previewHost);
   const infoPanel = h("section", { class: "panel settings-project" },
-    h("div", { class: "panel-head" }, h("h3", null, t("settings.project"))),
-    h("div", { class: "settings-project-body" },
-      h("div", { class: "settings-project-name" }, project.name || t("common.untitled")),
-      h("div", { class: "settings-project-path", title: project.path || "" }, project.path || "—"),
-      h("div", { class: "settings-project-meta" },
-        h("span", { class: "pill" }, `${t("common.updated")} ${relativeTime(project.updated)}`),
-        h("span", { class: "pill" }, t("settings.travels"))),
-      h("p", { class: "settings-project-note" }, t("settings.travels_hint"))));
+    h("div", { class: "panel-head" },
+      h("h3", null, t("settings.project")),
+      h("span", { class: "pill" }, t("settings.travels"))),
+    h("div", { class: "settings-kv" },
+      h("span", { class: "settings-kv-k" }, t("settings.project")),
+      h("span", { class: "settings-kv-v" }, h("b", null, project.name || t("common.untitled"))),
+      h("span", { class: "settings-kv-k" }, t("setupres.path_or_ref")),
+      h("span", { class: "settings-kv-v mono", title: project.path || "" }, project.path || "—"),
+      h("span", { class: "settings-kv-k" }, t("common.updated")),
+      h("span", { class: "settings-kv-v" }, relativeTime(project.updated))),
+    h("div", { class: "settings-footnote" }, icon("info", "sm"), h("span", null, t("settings.travels_hint"))));
 
   // ------------------------------------------------------------ assistant API
+  let globalAssistant = null;
+  const sourceNameFor = (src) => {
+    if (src === "personal") return t("settings.source_personal");
+    if (src === "project") return t("settings.source_project");
+    if (src === "global") return t("settings.source_global");
+    if (src === "default") return t("settings.source_default");
+    return t("settings.source_none");
+  };
+  const effortDisplay = (val) => (["low", "medium", "high", "max"].includes(val) ? t(`settings.api.effort_${val}`) : (val || ""));
+  const setSourceTag = (tagEl, { own, ownSource, inheritedSource }) => {
+    if (own) {
+      tagEl.textContent = sourceNameFor(ownSource);
+      tagEl.className = "inherit-source-tag is-own";
+    } else if (inheritedSource && inheritedSource !== "none") {
+      tagEl.textContent = t("settings.inherit_badge", { source: sourceNameFor(inheritedSource) });
+      tagEl.className = "inherit-source-tag";
+    } else {
+      tagEl.textContent = sourceNameFor("none");
+      tagEl.className = "inherit-source-tag";
+    }
+  };
+
   const apiBaseInput = h("input", { class: "input", placeholder: "https://tokenhub.tencentmaas.com/v1" });
   const apiModelInput = h("input", { class: "input", placeholder: "deepseek-v4.1-flash-1017" });
   const apiKeyInput = h("input", {
     class: "input", type: "password", autocomplete: "new-password",
     placeholder: t("settings.api.key_placeholder"),
   });
-  const apiEffort = h("select", { class: "select" },
+  const apiEffortInheritOpt = h("option", { value: "" }, t("settings.inherit_placeholder"));
+  const apiEffort = h("select", { class: "select is-inherited" },
+    apiEffortInheritOpt,
     // i18n-ignore: API values; labels come from settings.api.effort_*
     ["low", "medium", "high", "max"].map((value) => h("option", { value }, t(`settings.api.effort_${value}`))));
+  const apiBaseTag = h("span", { class: "inherit-source-tag" });
+  const apiModelTag = h("span", { class: "inherit-source-tag" });
+  const apiEffortTag = h("span", { class: "inherit-source-tag" });
+  const apiKeyTag = h("span", { class: "inherit-source-tag" });
   const apiStatus = h("span", { class: "settings-status" });
   const apiMessage = h("div", { class: "settings-note" });
   const apiTest = h("button", { class: "ghost-btn" }, icon("check", "sm"), t("settings.api.test"));
-  const apiClear = h("button", { class: "ghost-btn danger" }, t("settings.api.clear_key"));
+  const apiClear = h("button", { class: "ghost-btn danger", hidden: true }, t("settings.api.clear_key"));
   let apiConfig = null;
+  let apiPersonal = null;
+
+  function assistantLayerInputs() {
+    return {
+      personal: apiPersonal,
+      projectAssistant: effectiveSettings?.project_settings?.assistant || project.settings?.assistant || null,
+      globalAssistant,
+      effectiveAssistant: apiConfig || effectiveSettings?.assistant || null,
+    };
+  }
+
+  function syncPersonalAssistantInherited({ updateValues = false } = {}) {
+    const layers = assistantLayerInputs();
+    const baseSt = personalAssistantFieldState("base_url", layers);
+    const modelSt = personalAssistantFieldState("model", layers);
+    const effortSt = personalAssistantFieldState("reasoning_effort", layers);
+    const keySt = personalAssistantKeyState(layers);
+
+    if (updateValues) {
+      apiBaseInput.value = baseSt.ownValue;
+      apiModelInput.value = modelSt.ownValue;
+      apiEffort.value = effortSt.ownValue;
+      apiKeyInput.value = "";
+    }
+
+    apiBaseInput.placeholder = t("settings.inherit_from_value", {
+      source: sourceNameFor(baseSt.inheritedSource),
+      value: baseSt.inheritedValue,
+    });
+    apiModelInput.placeholder = t("settings.inherit_from_value", {
+      source: sourceNameFor(modelSt.inheritedSource),
+      value: modelSt.inheritedValue,
+    });
+    apiEffortInheritOpt.textContent = t("settings.inherit_from_value", {
+      source: sourceNameFor(effortSt.inheritedSource),
+      value: effortDisplay(effortSt.inheritedValue),
+    });
+    apiEffort.classList.toggle("is-inherited", !apiEffort.value);
+
+    if (keySt.ownHasKey) {
+      apiKeyInput.placeholder = t("settings.api.key_personal_saved", { hint: keySt.ownHint || "••••" });
+    } else if (keySt.inheritedHasKey) {
+      apiKeyInput.placeholder = keySt.inheritedHint
+        ? t("settings.api.key_inherited", { source: sourceNameFor(keySt.inheritedSource), hint: keySt.inheritedHint })
+        : t("settings.api.key_inherited_no_hint", { source: sourceNameFor(keySt.inheritedSource) });
+    } else {
+      apiKeyInput.placeholder = t("settings.api.paste_key");
+    }
+    apiClear.hidden = !keySt.ownHasKey;
+
+    setSourceTag(apiBaseTag, { own: Boolean(apiBaseInput.value.trim()), ownSource: "personal", inheritedSource: baseSt.inheritedSource });
+    setSourceTag(apiModelTag, { own: Boolean(apiModelInput.value.trim()), ownSource: "personal", inheritedSource: modelSt.inheritedSource });
+    setSourceTag(apiEffortTag, { own: Boolean(apiEffort.value), ownSource: "personal", inheritedSource: effortSt.inheritedSource });
+    setSourceTag(apiKeyTag, {
+      own: keySt.ownHasKey || Boolean(apiKeyInput.value.trim()),
+      ownSource: "personal",
+      inheritedSource: keySt.inheritedHasKey ? keySt.inheritedSource : "none",
+    });
+  }
+
+  for (const el of [apiBaseInput, apiModelInput, apiKeyInput]) {
+    el.addEventListener("input", () => syncPersonalAssistantInherited({ updateValues: false }));
+  }
+  apiEffort.addEventListener("change", () => syncPersonalAssistantInherited({ updateValues: false }));
 
   function renderApiStatus() {
     clear(apiStatus);
@@ -1457,18 +1624,18 @@ export function renderSettings(host, ctx) {
     }
   }
 
-  async function loadAssistantConfig() {
+  async function loadAssistantConfig({ preserveDirty = false } = {}) {
     try {
       const data = await api.assistantConfig();
       apiConfig = data.config;
-      apiBaseInput.value = apiConfig.base_url || "";
-      apiModelInput.value = apiConfig.model || "";
-      apiEffort.value = apiConfig.reasoning_effort || "high";
-      apiKeyInput.value = "";
-      apiKeyInput.placeholder = apiConfig.has_key ? t("settings.api.saved_key", { hint: apiConfig.key_hint }) : t("settings.api.paste_key");
+      apiPersonal = data.personal || null;
+      const keepDraft = preserveDirty && Boolean(saveSources.get("assistant")?.dirty);
+      syncPersonalAssistantInherited({ updateValues: !keepDraft });
       renderApiStatus();
     } catch (err) {
       apiConfig = { configured: false, path: "", has_key: false };
+      apiPersonal = null;
+      syncPersonalAssistantInherited({ updateValues: !preserveDirty });
       renderApiStatus();
       apiStatus.append(h("span", { class: "pill warn" }, err.message));
     }
@@ -1485,8 +1652,8 @@ export function renderSettings(host, ctx) {
       if (apiKeyInput.value.trim()) body.api_key = apiKeyInput.value.trim();
       const data = await api.saveAssistantConfig(body);
       apiConfig = data.config;
-      apiKeyInput.value = "";
-      apiKeyInput.placeholder = apiConfig.has_key ? t("settings.api.saved_key", { hint: apiConfig.key_hint }) : t("settings.api.paste_key");
+      apiPersonal = data.personal || null;
+      syncPersonalAssistantInherited({ updateValues: true });
       renderApiStatus();
       ctx.toast(t("settings.api.saved"), "ok");
       return true;
@@ -1499,8 +1666,10 @@ export function renderSettings(host, ctx) {
   }
 
   apiTest.addEventListener("click", async () => {
-    if (!(await saveAssistantConfig())) return;
-    setDirty("assistant", false);
+    if (saveSources.get("assistant")?.dirty) {
+      if (!(await saveAssistantConfig())) return;
+      setDirty("assistant", false);
+    }
     apiTest.disabled = true;
     try {
       const data = await api.testAssistantConfig();
@@ -1516,22 +1685,28 @@ export function renderSettings(host, ctx) {
     try {
       const data = await api.saveAssistantConfig({ clear_key: true });
       apiConfig = data.config;
-      apiKeyInput.value = "";
+      apiPersonal = data.personal || null;
+      syncPersonalAssistantInherited({ updateValues: true });
       renderApiStatus();
       ctx.toast(t("settings.api.key_cleared"), "ok");
     } catch (err) { ctx.toast(err.message, "err"); }
   });
 
+  const labeledField = (labelText, tagEl, controlEl, full = false) => h("div", { class: `field${full ? " full" : ""}` },
+    h("div", { class: "field-label-row" }, h("label", null, labelText), tagEl),
+    controlEl);
+
   const assistantPanel = h("section", { class: "panel settings-panel" },
     h("div", { class: "panel-head" },
-      h("h3", null, t("settings.personal_assistant"))),
+      h("h3", null, t("settings.personal_assistant")),
+      h("div", { class: "panel-head-actions" }, apiStatus)),
     h("div", { class: "assistant-api-grid", "data-assistant-form": "" },
-      h("div", { class: "field full" }, h("label", null, t("settings.api.base_url")), apiBaseInput),
-      h("div", { class: "field" }, h("label", null, t("tasks.models.label")), apiModelInput),
-      h("div", { class: "field" }, h("label", null, t("settings.api.effort")), apiEffort),
-      h("div", { class: "field full" }, h("label", null, t("settings.api.key")), apiKeyInput)),
+      labeledField(t("settings.api.base_url"), apiBaseTag, apiBaseInput, true),
+      labeledField(t("tasks.models.label"), apiModelTag, apiModelInput),
+      labeledField(t("settings.api.effort"), apiEffortTag, apiEffort),
+      labeledField(t("settings.api.key"), apiKeyTag, apiKeyInput, true)),
     h("div", { class: "assistant-api-actions" }, apiTest, apiClear),
-    apiStatus, apiMessage);
+    apiMessage);
   registerSave("assistant", { section: "assistant", label: t("settings.personal_assistant"),
     save: saveAssistantConfig, discard: () => { loadAssistantConfig(); },
     root: assistantPanel.querySelector("[data-assistant-form]") });
@@ -1543,9 +1718,9 @@ export function renderSettings(host, ctx) {
   const gpuState = { status: null, servers: [], registration: null, probe: null, queue: null, jobs: [] };
   const gpuPill = (text, kind = "") => h("span", { class: `pill ${kind}`.trim() }, text);
   const gpuStatus = h("span", { class: "settings-status" });
-  const gpuFacts = h("div", { class: "settings-lead", style: { whiteSpace: "pre-wrap" } },
-    t("settings.gpu.loading"));
-  const gpuHint = h("div", { class: "settings-note" });
+  const gpuFacts = h("div", { class: "stack" },
+    h("div", { class: "muted small" }, t("settings.gpu.loading")));
+  const gpuHint = h("div", { class: "settings-footnote" });
   const gpuServerList = h("div", { class: "gpu-list" });
   const gpuQueueStatus = h("span", { class: "settings-status" });
   const gpuQueueHost = h("div", { class: "stack" });
@@ -1553,7 +1728,7 @@ export function renderSettings(host, ctx) {
     icon("refresh", "sm"), t("settings.gpu.refresh_queue"));
   const gpuProbeMsg = h("span", { class: "settings-status" });
   const gpuProbeLabel = h("span", null, t("settings.gpu.probe"));
-  const gpuProbeBtn = h("button", { class: "primary-btn", type: "button", disabled: true },
+  const gpuProbeBtn = h("button", { class: "primary-btn sm", type: "button", disabled: true },
     icon("cpu", "sm"), gpuProbeLabel);
   const gpuProbeResults = h("div", { class: "gpu-results" },
     h("div", { class: "settings-note" }, icon("info", "sm"),
@@ -1584,7 +1759,9 @@ export function renderSettings(host, ctx) {
     clear(gpuStatus);
     if (!status) {
       gpuStatus.append(gpuPill(t("settings.gpu.unavailable"), "bad"));
-      gpuFacts.textContent = t("settings.gpu.status_unavailable");
+      clear(gpuFacts);
+      gpuFacts.appendChild(h("div", { class: "settings-note warn" }, icon("alert", "sm"),
+        h("div", null, t("settings.gpu.status_unavailable"))));
       return;
     }
     const stateLabel = t(!status.available ? "settings.gpu.adapter_missing"
@@ -1604,11 +1781,12 @@ export function renderSettings(host, ctx) {
     lines.push(status.ssh.available ? t("settings.gpu.fact_ssh", { binary: status.ssh.binary }) : t("settings.gpu.fact_ssh_missing", { hint: gpuText(status.ssh.hint) }));
     lines.push(t("settings.gpu.fact_servers", { n: status.server_count }));
     lines.push(t(status.asyncssh.available ? "settings.gpu.fact_asyncssh" : "settings.gpu.fact_asyncssh_missing"));
-    gpuFacts.textContent = lines.join("\n");
+    renderKvLines(gpuFacts, lines);
     gpuFolds.adapter.setSummary(`${stateLabel} · ${t("settings.gpu.fact_servers", { n: status.server_count })}`);
 
     clear(gpuHint);
     if (!status.enabled) {
+      gpuHint.className = "settings-note warn";
       gpuHint.append(icon("info", "sm"), h("div", null,
         h("b", null, t("settings.gpu.disabled_label")),
         ...tNodes("settings.gpu.disabled_hint", {
@@ -1616,7 +1794,8 @@ export function renderSettings(host, ctx) {
           env: h("code", null, "ARK_GPU_PROBE=1"),
         })));
     } else {
-      gpuHint.append(icon("shield", "sm"), h("div", null,
+      gpuHint.className = "settings-footnote";
+      gpuHint.append(icon("shield", "sm"), h("span", null,
         h("b", null, t("settings.gpu.readonly_label")),
         t("settings.gpu.readonly_detail")));
     }
@@ -1791,6 +1970,7 @@ export function renderSettings(host, ctx) {
       gpuState.status = null;
       renderGpuStatus();
       clear(gpuHint);
+      gpuHint.className = "settings-note warn";
       gpuHint.append(icon("alert", "sm"), h("div", null, err.message));
     }
   }
@@ -1894,11 +2074,10 @@ export function renderSettings(host, ctx) {
   const gpuPanel = h("section", { class: "panel settings-panel" },
     h("div", { class: "panel-head" },
       h("h3", null, t("settings.gpu.title")),
-      gpuStatus),
+      h("div", { class: "panel-head-actions" }, gpuStatus, gpuProbeMsg, gpuProbeBtn)),
     h("p", { class: "settings-lead" },
       t("settings.gpu.lead")),
     gpuHint,
-    h("div", { class: "assistant-api-actions" }, gpuProbeBtn, gpuProbeMsg),
     h("div", { class: "settings-fold-stack" }, ...Object.values(gpuFolds).map((fold) => fold.el)));
   if (isOrgAdmin) loadGpu();
 
@@ -2052,6 +2231,8 @@ export function renderSettings(host, ctx) {
       ctx.toast(t("settings.effective_unavailable", { error: err.message }), "err");
     }
     renderAgentEditors();
+    syncProjectAssistantInherited();
+    syncPersonalAssistantInherited({ updateValues: false });
   }
 
   async function savePersonalAgents() {
@@ -2109,15 +2290,61 @@ export function renderSettings(host, ctx) {
   // ----------------------------------------------- project assistant settings
   const projectAssistant = project.settings?.assistant || {};
   const paBase = h("input", { class: "input", value: projectAssistant.base_url || "",
-    placeholder: "https://project-endpoint.example/v1" });
+    placeholder: "https://tokenhub.tencentmaas.com/v1" });
   const paModel = h("input", { class: "input", value: projectAssistant.model || "",
-    placeholder: "project-model" });
+    placeholder: "deepseek-v4.1-flash-1017" });
+  const paEffortInheritOpt = h("option", { value: "" }, t("settings.inherit_placeholder"));
   const paEffort = h("select", { class: "select" },
-    ["", "low", "medium", "high", "max"].map((value) => h("option", { value }, // i18n-ignore: API values
-      value ? t(`settings.api.effort_${value}`) : t("settings.inherit_placeholder"))));
+    paEffortInheritOpt,
+    ["low", "medium", "high", "max"].map((value) => h("option", { value }, // i18n-ignore: API values
+      t(`settings.api.effort_${value}`))));
   paEffort.value = projectAssistant.reasoning_effort || "";
   const paEnv = h("input", { class: "input", value: projectAssistant.api_key_env || "",
     placeholder: t("settings.api.env_placeholder") });
+  const paBaseTag = h("span", { class: "inherit-source-tag" });
+  const paModelTag = h("span", { class: "inherit-source-tag" });
+  const paEffortTag = h("span", { class: "inherit-source-tag" });
+  const paEnvTag = h("span", { class: "inherit-source-tag" });
+
+  function syncProjectAssistantInherited() {
+    const layers = {
+      projectAssistant: effectiveSettings?.project_settings?.assistant || projectAssistant,
+      globalAssistant,
+      effectiveAssistant: effectiveSettings?.assistant || apiConfig || null,
+    };
+    const baseSt = projectAssistantFieldState("base_url", layers);
+    const modelSt = projectAssistantFieldState("model", layers);
+    const effortSt = projectAssistantFieldState("reasoning_effort", layers);
+
+    paBase.placeholder = t("settings.inherit_from_value", {
+      source: sourceNameFor(baseSt.inheritedSource),
+      value: baseSt.inheritedValue,
+    });
+    paModel.placeholder = t("settings.inherit_from_value", {
+      source: sourceNameFor(modelSt.inheritedSource),
+      value: modelSt.inheritedValue,
+    });
+    paEffortInheritOpt.textContent = t("settings.inherit_from_value", {
+      source: sourceNameFor(effortSt.inheritedSource),
+      value: effortDisplay(effortSt.inheritedValue),
+    });
+    paEffort.classList.toggle("is-inherited", !paEffort.value);
+    const globalHasKey = Boolean(globalAssistant?.has_key || effectiveSettings?.assistant?.sources?.api_key === "global");
+    paEnv.placeholder = globalHasKey ? t("settings.api.env_inherited") : t("settings.api.env_placeholder");
+
+    setSourceTag(paBaseTag, { own: Boolean(paBase.value.trim()), ownSource: "project", inheritedSource: baseSt.inheritedSource });
+    setSourceTag(paModelTag, { own: Boolean(paModel.value.trim()), ownSource: "project", inheritedSource: modelSt.inheritedSource });
+    setSourceTag(paEffortTag, { own: Boolean(paEffort.value), ownSource: "project", inheritedSource: effortSt.inheritedSource });
+    setSourceTag(paEnvTag, {
+      own: Boolean(paEnv.value.trim()),
+      ownSource: "project",
+      inheritedSource: globalHasKey ? "global" : "none",
+    });
+  }
+  for (const el of [paBase, paModel, paEnv]) el.addEventListener("input", syncProjectAssistantInherited);
+  paEffort.addEventListener("change", syncProjectAssistantInherited);
+  syncProjectAssistantInherited();
+
   async function saveProjectAssistant() {
     try {
       await api.updateSettings({ assistant: {
@@ -2127,18 +2354,19 @@ export function renderSettings(host, ctx) {
       ctx.toast(t("settings.saved"), "ok");
       await ctx.refresh();
       await loadEffective();
+      await loadAssistantConfig({ preserveDirty: true });
       return true;
     } catch (err) { ctx.toast(err.message, "err"); return false; }
   }
   const projectAssistantForm = h("div", { class: "assistant-api-grid" },
-      h("div", { class: "field full" }, h("label", null, t("settings.api.base_url")), paBase),
-      h("div", { class: "field" }, h("label", null, t("tasks.models.label")), paModel),
-      h("div", { class: "field" }, h("label", null, t("settings.api.effort")), paEffort),
-      h("div", { class: "field full" }, h("label", null, t("settings.credential")), paEnv));
+      labeledField(t("settings.api.base_url"), paBaseTag, paBase, true),
+      labeledField(t("tasks.models.label"), paModelTag, paModel),
+      labeledField(t("settings.api.effort"), paEffortTag, paEffort),
+      labeledField(t("settings.credential"), paEnvTag, paEnv, true));
   const projectAssistantPanel = h("section", { class: "panel settings-panel" },
     h("div", { class: "panel-head" }, h("h3", null, t("settings.project_assistant"))),
-    h("div", { class: "settings-note" }, icon("info", "sm"), h("div", null, t("settings.project_assistant_key_note"))),
-    projectAssistantForm);
+    projectAssistantForm,
+    h("div", { class: "settings-footnote" }, icon("info", "sm"), h("span", null, t("settings.project_assistant_key_note"))));
   registerSave("projectAssistant", { section: "projectAssistant", label: t("settings.project_assistant"),
     save: saveProjectAssistant, root: projectAssistantForm,
     discard: () => {
@@ -2146,46 +2374,51 @@ export function renderSettings(host, ctx) {
       paModel.value = projectAssistant.model || "";
       paEffort.value = projectAssistant.reasoning_effort || "";
       paEnv.value = projectAssistant.api_key_env || "";
+      syncProjectAssistantInherited();
     } });
 
   // --------------------------------------------------------- personal account
   const sessionInfo = authSession;
   const roleText = (role) => labelOr(`admin.role.${role}`, role);
+  const projectPermValue = sessionInfo.project_permission
+    ? labelOr(`admin.permission.${sessionInfo.project_permission}`, sessionInfo.project_permission)
+    : t("settings.account.permission_none");
+  const projectPermLine = t("settings.account.project_permission", { permission: projectPermValue });
+  const permMatch = /^([^:：]+)[：:]\s*(.+)$/.exec(projectPermLine);
   const accountPanel = h("section", { class: "panel settings-panel" },
     h("div", { class: "panel-head" },
       h("h3", null, t("settings.personal_account")),
-      h("span", { class: "pill ok" }, roleText(sessionInfo.role || "member"))),
-    h("div", { class: "settings-lead" },
-      h("div", null, sessionInfo.user ? userBadge(sessionInfo.user, { size: "sm", showUsername: true })
+      h("div", { class: "panel-head-actions" },
+        h("span", { class: "pill ok" }, roleText(sessionInfo.role || "member")),
+        !sessionInfo.local && sessionInfo.authenticated
+          ? h("button", {
+            class: "ghost-btn sm", type: "button",
+            onclick: async () => {
+              try { await api.logout(); } catch { /* cookie may already be gone */ }
+              location.replace("./login");
+            },
+          }, icon("external", "sm"), t("settings.sign_out"))
+          : null)),
+    h("div", { class: "settings-kv" },
+      h("span", { class: "settings-kv-k" }, t("admin.user")),
+      h("span", { class: "settings-kv-v" }, sessionInfo.user ? userBadge(sessionInfo.user, { size: "sm", showUsername: true })
         : h("b", null, "—")),
-      h("div", null, `${sessionInfo.org?.name || "ARK"} · ` +
+      h("span", { class: "settings-kv-k" }, t("settings.scope.admin.label")),
+      h("span", { class: "settings-kv-v" }, `${sessionInfo.org?.name || "ARK"} · ` +
         t(sessionInfo.is_admin ? "admin.role.admin" : "admin.role.member")),
-      h("div", null, t("settings.account.project_permission", {
-        permission: sessionInfo.project_permission
-          ? labelOr(`admin.permission.${sessionInfo.project_permission}`, sessionInfo.project_permission)
-          : t("settings.account.permission_none"),
-      }))),
+      h("span", { class: "settings-kv-k" }, permMatch ? permMatch[1] : t("invite.access")),
+      h("span", { class: "settings-kv-v" }, permMatch ? permMatch[2] : projectPermValue)),
     !sessionInfo.local && sessionInfo.authenticated
-      ? h("div", { class: "assistant-api-actions" },
-        h("button", {
-          class: "ghost-btn", type: "button",
-          onclick: async () => {
-            try { await api.logout(); } catch { /* cookie may already be gone */ }
-            location.replace("./login");
-          },
-        }, icon("external", "sm"), t("settings.sign_out")))
-      : null,
-    !sessionInfo.local && sessionInfo.authenticated
-      ? h("div", { class: "settings-note" }, icon("info", "sm"),
-        h("div", null, t("settings.account_switch_hint")))
+      ? h("div", { class: "settings-footnote" }, icon("info", "sm"),
+        h("span", null, t("settings.account_switch_hint")))
       : null);
 
   // -------------------------------------------------- personal Linux account
   const linuxState = { data: null, loading: false };
   const linuxSelect = h("select", { class: "select" });
   const linuxStatus = h("span", { class: "settings-status" });
-  const linuxNote = h("div", { class: "settings-note" });
-  const linuxTest = h("button", { class: "ghost-btn", type: "button", disabled: true },
+  const linuxNote = h("div", { class: "settings-footnote" });
+  const linuxTest = h("button", { class: "ghost-btn sm", type: "button", disabled: true },
     icon("check", "sm"), t("settings.linux_test"));
   function renderLinuxAccount() {
     const data = linuxState.data || {};
@@ -2205,14 +2438,14 @@ export function renderSettings(host, ctx) {
       class: `pill ${data.selected ? "ok" : "warn"}`.trim(),
     }, data.selected ? data.selected : t("settings.linux_not_selected")));
     if (capability.linux === false) {
-      linuxNote.append(icon("info", "sm"), h("div", null,
+      linuxNote.append(icon("info", "sm"), h("span", null,
         h("b", null, t("common.sentence_lead", { text: t("settings.linux_only") })),
         t("settings.linux_capability_hint")));
     } else if (!assigned.length) {
-      linuxNote.append(icon("info", "sm"), h("div", null,
+      linuxNote.append(icon("info", "sm"), h("span", null,
         t("settings.linux_no_assignment")));
     } else {
-      linuxNote.append(icon("shield", "sm"), h("div", null,
+      linuxNote.append(icon("shield", "sm"), h("span", null,
         h("b", null, t("common.sentence_lead", { text: t("settings.linux_selected_hint") })),
         t("settings.linux_sudo_hint")));
     }
@@ -2256,14 +2489,17 @@ export function renderSettings(host, ctx) {
   const linuxPanel = h("section", { class: "panel settings-panel" },
     h("div", { class: "panel-head" },
       h("h3", null, t("settings.linux_account")),
-      h("div", { class: "row tight" }, linuxStatus,
+      h("div", { class: "panel-head-actions" }, linuxStatus,
         h("button", {
-          class: "ghost-btn", type: "button",
+          class: "ghost-btn sm", type: "button",
           onclick: () => loadLinuxAccount(),
         }, icon("refresh", "sm"), t("admin.refresh")))),
-    h("p", { class: "settings-lead" }, t("settings.linux_hint")),
-    h("div", { class: "field" }, h("label", null, t("settings.linux_account")), linuxSelect),
-    h("div", { class: "assistant-api-actions" }, linuxTest),
+    h("div", { class: "settings-list" },
+      h("div", { class: "settings-row" },
+        h("div", { class: "settings-row-main" },
+          h("div", { class: "settings-row-title" }, t("settings.linux_account")),
+          h("div", { class: "settings-row-desc" }, t("settings.linux_hint"))),
+        h("div", { class: "settings-row-control" }, linuxSelect, linuxTest))),
     linuxNote);
   registerSave("environment", { section: "environment", label: t("settings.linux_account"),
     save: saveLinuxAccount, discard: () => renderLinuxAccount(), root: linuxSelect });
@@ -2309,7 +2545,7 @@ export function renderSettings(host, ctx) {
     h("div", { class: "settings-lead" }, t("settings.snapshot.loading")));
   const blackboxNote = h("p", { class: "settings-lead" },
     t("settings.snapshot.lead"));
-  const blackboxCreate = h("button", { class: "primary-btn", type: "button" },
+  const blackboxCreate = h("button", { class: "primary-btn sm", type: "button" },
     icon("archive", "sm"), t("settings.snapshot.create"));
   const formatBytes = (value) => {
     const size = Number(value) || 0;
@@ -2338,11 +2574,9 @@ export function renderSettings(host, ctx) {
       }
       for (const snapshot of snapshots) {
         const canRestore = ctx.S.session?.project_permission === "admin";
-        blackboxList.appendChild(h("div", {
-          class: "row", style: { alignItems: "center", gap: "8px", padding: "6px 0", borderTop: "1px solid var(--line-soft)" },
-        },
-          h("div", { style: { minWidth: "0", flex: "1" } },
-            h("div", { style: { fontWeight: "600", fontSize: "var(--fs-xs)" } },
+        blackboxList.appendChild(h("div", { class: "blackbox-row" },
+          h("div", { class: "blackbox-row-main" },
+            h("div", { class: "blackbox-row-title" },
               `${blackboxReason(snapshot.reason)} · ${fmtDate(snapshot.created_at)}`),
             h("div", { class: "physics-hint" },
               t("settings.snapshot.meta", { units: snapshot.unit_count || 0, links: snapshot.link_count || 0, size: formatBytes(snapshot.snapshot_size) }))),
@@ -2385,9 +2619,10 @@ export function renderSettings(host, ctx) {
     }
   });
   const blackboxPanel = h("section", { class: "panel settings-panel" },
-    h("div", { class: "panel-head" }, h("h3", null, t("settings.snapshot.title"))),
+    h("div", { class: "panel-head" },
+      h("h3", null, t("settings.snapshot.title")),
+      h("div", { class: "panel-head-actions" }, blackboxCreate)),
     blackboxNote,
-    h("div", { class: "assistant-api-actions" }, blackboxCreate),
     blackboxFold.el);
   loadBlackbox();
 
@@ -2396,7 +2631,7 @@ export function renderSettings(host, ctx) {
   // override (Settings > Personal); only the save target differs.  A personal
   // editor can pick the project's saved themes but never writes the library.
   const palettePresets = ctx.S.palettePresets || {};
-  const paletteFields = [
+  const basePaletteFields = [
     ["accent", t("settings.palette.accent")],
     ["accent2", t("settings.palette.accent2")],
     ["background", t("settings.palette.background")],
@@ -2404,10 +2639,38 @@ export function renderSettings(host, ctx) {
     ["text", t("settings.palette.text")],
     ["muted", t("settings.palette.muted")],
     ["line", t("settings.palette.line")],
-    ["success", t("settings.palette.success")],
+  ];
+  const semanticPaletteFields = [
+    ["unread", t("settings.palette.unread")],
     ["warning", t("settings.palette.warning")],
     ["danger", t("settings.palette.danger")],
+    ["success", t("settings.palette.success")],
+    ["running", t("settings.palette.running")],
+    ["comment", t("settings.palette.comment")],
+    ["assigned", t("settings.palette.assigned")],
   ];
+  const paletteFields = [...basePaletteFields, ...semanticPaletteFields];
+  const semanticPreviewItems = [
+    ["unread", "settings.palette.preview_unread", false],
+    ["seen", "settings.palette.preview_seen", false],
+    ["running", "settings.palette.preview_running", true],
+    ["ok", "settings.palette.preview_ok", true],
+    ["warn", "settings.palette.preview_warn", false],
+    ["error", "settings.palette.preview_error", false],
+    ["comment", "settings.palette.preview_comment", false],
+    ["assigned", "settings.palette.preview_assigned", false],
+  ];
+  const semanticDefaultValue = (draftMode, mode, key) => {
+    const raw = draftMode?.[key];
+    if (typeof raw === "string" && /^#[0-9a-f]{6}$/i.test(raw)) return raw;
+    const defaults = SEMANTIC_DEFAULTS[mode === "dark" ? "dark" : "light"];
+    const presetName = typeof draftMode?.preset === "string" ? draftMode.preset.toLowerCase() : "";
+    if (key === "unread" && (presetName === "sunset" || presetName === "sunset-light")) {
+      return mode === "dark" ? "#fb7185" : "#be123c";
+    }
+    const roleMap = { success: "ok", warning: "warn", danger: "error" };
+    return defaults[roleMap[key] || key] || "#000000";
+  };
   const draftFromPalette = (value) => {
     const source = value || {};
     const out = { enabled: Boolean(source.enabled) };
@@ -2454,9 +2717,33 @@ export function renderSettings(host, ctx) {
     const modeTabs = h("div", { class: "segmented palette-mode-tabs", role: "group", "aria-label": t("profile.theme") });
     const paletteInputs = new Map();
     const paletteGrid = h("div", { class: "palette-grid" });
-    for (const [key, label] of paletteFields) {
-      const input = h("input", { type: "color", class: "palette-color", value: paletteDraft[paletteEditMode][key] || "#000000",
-        "aria-label": label });
+    const semanticGrid = h("div", { class: "palette-grid", "data-semantic-grid": "" });
+    const semPreviewBar = h("div", {
+      class: "sem-preview-bar", role: "group", "data-sem-preview-bar": "",
+      "aria-label": t("settings.palette.preview_label"),
+    },
+      h("span", { class: "sem-preview-label" }, t("settings.palette.preview_label")),
+      ...semanticPreviewItems.map(([role, key, withDot]) => h("span", {
+        class: `sem-preview-chip is-${role}`, "data-sem-preview": role,
+      }, withDot ? h("i", { class: "sem-preview-dot", "aria-hidden": "true" }) : null, t(key))));
+    const syncSemanticPreview = () => {
+      const active = paletteDraft[paletteEditMode] || {};
+      const highContrast = displayPrefs().high_contrast;
+      const baseToks = paletteTokens(active, highContrast);
+      const semToks = deriveSemanticTokens(active, { mode: paletteEditMode, highContrast });
+      for (const key of ["--bg2", "--line-soft", "--mute"]) {
+        if (baseToks[key]) semPreviewBar.style.setProperty(key, baseToks[key]);
+      }
+      for (const [key, val] of Object.entries(semToks)) {
+        if (val) semPreviewBar.style.setProperty(key, val);
+      }
+    };
+    const appendPaletteField = (container, key, label) => {
+      const input = h("input", {
+        type: "color", class: "palette-color",
+        value: semanticDefaultValue(paletteDraft[paletteEditMode], paletteEditMode, key),
+        "data-palette-key": key, "aria-label": label,
+      });
       input.addEventListener("input", () => {
         if (key === "background" && paletteMode({ background: input.value }) !== paletteEditMode) {
           input.value = paletteDraft[paletteEditMode].background;
@@ -2466,18 +2753,28 @@ export function renderSettings(host, ctx) {
         paletteDraft[paletteEditMode][key] = input.value;
         paletteDraft[paletteEditMode].preset = "custom";
         palettePreset.value = "custom";
+        syncSemanticPreview();
         preview();
       });
       paletteInputs.set(key, input);
-      paletteGrid.appendChild(h("label", { class: "palette-field" }, h("span", null, label), input));
-    }
+      container.appendChild(h("label", { class: "palette-field" }, h("span", null, label), input));
+    };
+    for (const [key, label] of basePaletteFields) appendPaletteField(paletteGrid, key, label);
+    for (const [key, label] of semanticPaletteFields) appendPaletteField(semanticGrid, key, label);
+    const semanticDetails = h("details", { class: "sem-group-details", "data-semantic-colors": "" },
+      h("summary", null, t("settings.palette.semantic_group")),
+      h("p", { class: "sem-group-hint" }, t("settings.palette.semantic_hint")),
+      semanticGrid);
     const applyPresetDraft = (key) => {
       const preset = palettePresets[key];
       if (!preset) return;
       paletteDraft[paletteEditMode] = { preset: key, ...preset };
       paletteDraft.enabled = true;
       paletteEnabled.checked = true;
-      for (const [field, input] of paletteInputs) input.value = paletteDraft[paletteEditMode][field] || "#000000";
+      for (const [field, input] of paletteInputs) {
+        input.value = semanticDefaultValue(paletteDraft[paletteEditMode], paletteEditMode, field);
+      }
+      syncSemanticPreview();
       preview();
     };
     palettePreset.addEventListener("change", () => {
@@ -2493,11 +2790,14 @@ export function renderSettings(host, ctx) {
       for (const key of [...keys, "custom"]) palettePreset.appendChild(h("option", { value: key },
         key === "custom" ? t("settings.palette.custom") : key.replace(/-light$/, "")));
       palettePreset.value = paletteDraft[paletteEditMode].preset || "custom";
-      for (const [field, input] of paletteInputs) input.value = paletteDraft[paletteEditMode][field] || "#000000";
+      for (const [field, input] of paletteInputs) {
+        input.value = semanticDefaultValue(paletteDraft[paletteEditMode], paletteEditMode, field);
+      }
       for (const [mode, button] of paletteModeButtons) {
         button.classList.toggle("active", mode === paletteEditMode);
         button.setAttribute("aria-pressed", String(mode === paletteEditMode));
       }
+      syncSemanticPreview();
     };
     for (const mode of ["light", "dark"]) {
       // Picks which colour set you edit.  The page previews that set without
@@ -2513,6 +2813,11 @@ export function renderSettings(host, ctx) {
       modeTabs.appendChild(button);
     }
     syncPaletteMode();
+    const onThemeApplied = () => {
+      if (!page.isConnected) { window.removeEventListener("ark:theme-applied", onThemeApplied); return; }
+      syncSemanticPreview();
+    };
+    window.addEventListener("ark:theme-applied", onThemeApplied);
     let savedPalettes = { ...(ctx.S.project?.settings?.palette?.saved || {}) };
     const savedSelect = h("select", { class: "input", "aria-label": t("settings.palette.saved"), "data-palette-saved": "1" });
     const savedName = personal ? null : h("input", { class: "input", maxlength: 64, placeholder: t("settings.palette.name"),
@@ -2589,11 +2894,16 @@ export function renderSettings(host, ctx) {
       // (personal) starts from the presets.
       personal ? null : h("div", { class: "field" }, h("label", null, t("settings.palette.saved")),
         h("div", { class: "palette-library-row" }, savedSelect, savedDelete)),
-      h("label", { class: "shortcut-row palette-enabled-row" },
-        h("span", { class: "physics-name" }, enabledLabel), paletteEnabled),
-      modeTabs,
-      h("div", { class: "field" }, h("label", null, t("settings.palette.preset")), palettePreset),
+      h("div", { class: "palette-toolbar" },
+        h("label", { class: "settings-toggle-row palette-enabled-row", style: { padding: "0" } },
+          paletteEnabled,
+          h("span", { class: "settings-toggle-title" }, enabledLabel)),
+        modeTabs,
+        h("div", { class: "palette-toolbar-preset" },
+          h("label", null, t("settings.palette.preset")), palettePreset)),
+      semPreviewBar,
       paletteGrid,
+      semanticDetails,
       personal ? null : h("div", { class: "palette-library-row" }, savedName, saveNamed));
     return {
       panel,
@@ -2662,12 +2972,15 @@ export function renderSettings(host, ctx) {
     },
   });
   const exportPanel = h("section", { class: "panel settings-panel", "data-project-export": "" },
-    h("div", { class: "panel-head" }, h("h3", null, t("settings.export.title"))),
+    h("div", { class: "panel-head" },
+      h("h3", null, t("settings.export.title")),
+      h("div", { class: "panel-head-actions" }, exportLink)),
     h("p", { class: "settings-lead" }, t("settings.export.contents")),
-    h("label", { class: "row tight settings-export-sessions" }, exportSessions,
-      h("span", null, t("settings.export.sessions")),
-      h("span", { class: "muted" }, t("settings.export.sessions_hint"))),
-    h("div", { class: "settings-actions" }, exportLink));
+    h("div", { class: "settings-list" },
+      h("label", { class: "settings-toggle-row settings-export-sessions" }, exportSessions,
+        h("div", { class: "settings-toggle-copy" },
+          h("span", { class: "settings-toggle-title" }, t("settings.export.sessions")),
+          h("span", { class: "settings-toggle-desc" }, t("settings.export.sessions_hint"))))));
 
   // ------------------------------------------- your interface theme and graphs
   // Personal › Appearance (interface theme) and Personal › Graphs.  These are
@@ -2910,12 +3223,14 @@ export function renderSettings(host, ctx) {
   // this browser.  Message agent (T-0044) on Home and in the node menu.
   const experimentalPanel = h("section", { class: "panel settings-panel", "data-experimental-settings": "" },
     h("div", { class: "panel-head" }, h("h3", null, t("settings.experimental.title")), syncedToAccount() ? null : localOnlyBadge()),
-    h("label", { class: "display-toggle" },
-      h("input", { type: "checkbox", checked: agentMessagesEnabled(), "data-agent-messages-toggle": "1",
-        onchange: (event) => setAgentMessagesEnabled(event.target.checked) }),
-      h("span", null, t("settings.advanced.messages"))),
-    h("p", { class: "muted small" }, t("settings.advanced.messages_hint")),
-    usageTelemetryBlock(ctx));
+    h("div", { class: "settings-list" },
+      h("label", { class: "settings-toggle-row" },
+        h("input", { type: "checkbox", checked: agentMessagesEnabled(), "data-agent-messages-toggle": "1",
+          onchange: (event) => setAgentMessagesEnabled(event.target.checked) }),
+        h("div", { class: "settings-toggle-copy" },
+          h("span", { class: "settings-toggle-title" }, t("settings.advanced.messages")),
+          h("span", { class: "settings-toggle-desc" }, t("settings.advanced.messages_hint")))),
+      usageTelemetryBlock(ctx)));
 
   // ------------------------------------------------------------ common
   // The landing page: the few things people look for first, one click each.
@@ -2965,8 +3280,11 @@ export function renderSettings(host, ctx) {
       } });
     return h("section", { class: "panel settings-panel", "data-others-reviews": "" },
       h("div", { class: "panel-head" }, h("h3", null, t("needs.others.title")), status),
-      h("label", { class: "row tight" }, box, t("needs.others.label")),
-      h("p", { class: "muted small" }, t("needs.others.hint")));
+      h("div", { class: "settings-list" },
+        h("label", { class: "settings-toggle-row" }, box,
+          h("div", { class: "settings-toggle-copy" },
+            h("span", { class: "settings-toggle-title" }, t("needs.others.label")),
+            h("span", { class: "settings-toggle-desc" }, t("needs.others.hint"))))));
   }
 
   // New coding-agent session defaults (prefs.default_session_access, synced across devices).
@@ -3069,7 +3387,17 @@ export function renderSettings(host, ctx) {
     // Admin: server
     health: operator([h("section", { class: "panel settings-panel settings-health-panel" }, setupHealthCard(ctx))]),
     serverEnv: operator([serverEnvironmentPanel()]),
-    globalAssistant: operator([serverAssistantPanel(ctx)]),
+    globalAssistant: operator([serverAssistantPanel(ctx, {
+      onChange: (data, { saved = false } = {}) => {
+        globalAssistant = data?.assistant || null;
+        syncProjectAssistantInherited();
+        syncPersonalAssistantInherited({ updateValues: false });
+        if (saved) {
+          loadEffective();
+          loadAssistantConfig({ preserveDirty: true });
+        }
+      },
+    })]),
     providers: operator([providersPanel]),
     gpu: operator([gpuPanel]),
     tunnel: operator([tunnelSection]),
@@ -3112,7 +3440,8 @@ export function renderSettings(host, ctx) {
     browser: { label: t("settings.browser_scope"), icon: "globe", hint: t("settings.tab.browser_hint") },
     about: { label: t("about.title"), icon: "info", hint: t("about.hint") },
   };
-  const scopes = visibleScopes({ hasProject, orgAdmin: isOrgAdmin, simpleMode });
+  const localMachine = remoteAccessOffered({ local: ctx.S.session?.local, hostname: location.hostname });
+  const scopes = visibleScopes({ hasProject, orgAdmin: isOrgAdmin, simpleMode, local: localMachine });
   const tabs = SETTINGS_TABS
     .filter((tab) => isTabVisibleInMode(tab.id, simpleMode))
     .filter((tab) => tab.scope === "home" || tab.scope === "about" || scopes.includes(tab.scope))
@@ -3480,6 +3809,30 @@ export function renderSettings(host, ctx) {
     }
   }
   setTimeout(reloadPreviewData, 20);
+}
+
+// Renders localized "Key: Value" / "键：值" lines as a structured .settings-kv grid.
+function renderKvLines(host, lines) {
+  clear(host);
+  const kv = h("div", { class: "settings-kv" });
+  const footnotes = [];
+  let hasKv = false;
+  for (const line of lines) {
+    const text = String(line || "").trim();
+    if (!text) continue;
+    const match = /^([^:：]+)[：:]\s*(.+)$/.exec(text);
+    if (match) {
+      hasKv = true;
+      kv.append(
+        h("span", { class: "settings-kv-k" }, match[1]),
+        h("span", { class: "settings-kv-v mono" }, match[2]),
+      );
+    } else {
+      footnotes.push(h("div", { class: "settings-footnote" }, icon("info", "sm"), h("span", null, text)));
+    }
+  }
+  if (hasKv) host.appendChild(kv);
+  for (const fn of footnotes) host.appendChild(fn);
 }
 
 // Translates a dynamic key, falling back to the raw value when no key exists.

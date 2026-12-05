@@ -127,7 +127,7 @@ final class SimpleReviewPage extends ShellActivity.Page {
                 15f, ZhihuReviewCardView.zhihuTitle(a), true));
         if (unreadCount > 0) {
             head.addView(Ui.chip(a, a.getString(R.string.badge_new_n, unreadCount),
-                    Ui.warn(a), Ui.warnSoft(a)), Ui.margins(a, Ui.WRAP, Ui.WRAP, 8, 0, 0, 0));
+                    android.graphics.Color.WHITE, Ui.unreadBadge(a)), Ui.margins(a, Ui.WRAP, Ui.WRAP, 8, 0, 0, 0));
         }
         head.addView(new View(a), Ui.lp(0, 1, 1));
         TextView scopeToggle = Ui.oneLine(Ui.mediumLabel(a,

@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  anchorKey, anchorLabel, changesText, clockLabel, diffBlocks, keyNumber, noteParts, parseAnchors, parseClock,
+  anchorKey, anchorLabel, changesText, clockLabel, diffBlocks, keyNumber, noteParts, richNoteParts, parseAnchors, parseClock,
   resolveHeadingAnchor, reviewCardText,
 } from "../../ark_studio/web/js/review-model.js";
 import {
@@ -248,4 +248,18 @@ test("adaptive anchors: explicit id, slug, normalized, fuzzy, else none", () => 
   for (const slug of ["missing", "x", "contact"]) assert.equal(r(slug), null, slug);
   // Two equally good headings: ambiguous, no guess.
   assert.equal(resolveHeadingAnchor("notes", "", [{ id: "notes-a", text: "Notes (a)" }, { id: "notes-b", text: "Notes (b)" }]), null);
+});
+
+test("richNoteParts preserves markdown links/formatting while extracting anchors and unwrapping bold wrappers", () => {
+  const parts = richNoteParts("请看 **[对比结果](#results)**、**重点指标** `FPS=60`、[报告](https://example.com/r) 和 media:42@0:08");
+  assert.equal(parts.length, 4);
+  assert.deepEqual(parts[0], { markdown: "请看 " });
+  assert.equal(parts[1].anchor.kind, "heading");
+  assert.equal(parts[1].anchor.slug, "results");
+  assert.equal(parts[1].anchor.label, "对比结果");
+  assert.equal(parts[1].wrap, "strong");
+  assert.equal(parts[2].markdown, "、**重点指标** `FPS=60`、[报告](https://example.com/r) 和 ");
+  assert.equal(parts[3].anchor.kind, "media");
+  assert.equal(parts[3].anchor.media, 42);
+  assert.equal(parts[3].anchor.start, 8);
 });

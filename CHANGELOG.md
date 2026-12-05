@@ -6,6 +6,66 @@ Notable changes to ARK Studio are recorded here. The format follows
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-05
+
+### Added
+
+- **Cross-Platform Unified Semantic Color System (Web & Android)**:
+  - Introduced a single source of truth (`design/color-tokens.json`) covering
+    9 semantic roles (`unread`, `seen`, `warn`, `error`, `ok`, `running`,
+    `info`, `comment`, `assigned`) across Light, Dark, Dark-Soft, and
+    High-Contrast modes with automatic WCAG AA contrast derivation.
+  - Unified all desktop and mobile unread bubbles, unseen dots, and status
+    indicators onto `--sem-unread*` / `--sem-error*` tokens, eliminating legacy
+    ghost color values, and added collapsible semantic color customization with
+    a live preview bar in Appearance settings.
+- **Android Native App (`R31–R47` & Semantic Palette)**:
+  - Runtime semantic palette engine (`ArkTheme`) with WCAG AA contrast
+    guardrails, aligned node status and 21-type colors, and Appearance settings
+    semantic slots with live preview.
+  - Global **All Projects** scope with cross-project Messages sessions,
+    standalone Zhihu Search + AI Search + Assistant suggestions, sticky
+    collapsing Home header, swipeable sub-tabs, and Default/Latest attachment
+    sorting.
+  - Major navigation and cache performance overhaul: RAM session cache,
+    lock-free SWR cache, off-main parsing, 0ms instant back/nav transitions,
+    and foreground auto-sync with in-place badge/status updates.
+  - Collapsed duplicate Review Group batch replies, rich Markdown comment
+    previews, and unified Messages/Home unread badges aligned with desktop
+    `/api/needs/new`.
+- **Plugin Platform P0 & Split Inspector**:
+  - Added view-plugin manifest v1 infrastructure, Split Inspector support, and
+    static ESM named-import verification across the web codebase.
+- **Session Unread & Notification Controls**:
+  - Added two server-persisted switches in Personal › Notifications:
+    **Count finished sessions as unread** (`done_unread`, default off) and
+    **Show & alert unread finished sessions** (`show_done_unread`, default off),
+    synchronized across Execute badges, My Board, Project Picker, Home feed,
+    and the Home top action strip ("Pending sessions").
+- **Markdown Bare URL Recognition & Hyperlink Jumping**:
+  - Automatically recognizes and linkifies bare web URLs (`https://`,
+    `http://`, `www.`, `localhost:port`, IPv4 `host:port`, and public bare
+    domains), backtick-quoted URLs, and URLs inside raw HTML blocks while
+    stopping cleanly at CJK characters, full-width punctuation, and unmatched
+    brackets without falsely matching code filenames or email addresses.
+
+### Fixed
+
+- **ARK Assistant**: Removed artificial context, `max_tokens`, and round caps
+  and fixed stream interruption handling.
+- **Simple Feed, Comments & Research Lines**:
+  - Added full right-click context menus to Reading Feed, Waterfall, Hot List,
+    and Review Group member rows.
+  - Clicking any item in the **Comments** channel immediately clears its unread
+    state and prunes it on the next channel/layout/project switch or refresh.
+  - Fixed comment/section reveal settling in Node Inspector (eliminating
+    snap-back-to-top and `ReferenceError` on `focusSection`/`focusCommentId`).
+  - Kept the full-width search bar across Research Lines and top-aligned
+    **Needs you** with **Research pipeline**; preserved scroll position on
+    My Board clicks, layout switches, and masonry reflows.
+  - Extended session login token TTL to 6 months and locked mid-reading feed
+    order to prevent card jumping while reading.
+
 ## [2.1.18] - 2026-12-04
 
 ### Added

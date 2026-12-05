@@ -72,44 +72,62 @@ public final class SecureStorage {
 
     static final class KeystoreCipher implements SessionVault.Cipher {
         private static final String TRANSFORM = "AES/GCM/NoPadding";
+        private volatile SecretKey cachedKey;
 
         private SecretKey key() throws Exception {
-            KeyStore store = KeyStore.getInstance("AndroidKeyStore");
-            store.load(null);
-            KeyStore.Entry entry = store.getEntry(ALIAS, null);
-            if (entry instanceof KeyStore.SecretKeyEntry) {
-                return ((KeyStore.SecretKeyEntry) entry).getSecretKey();
+            SecretKey existing = cachedKey;
+            if (existing != null) return existing;
+            synchronized (this) {
+                if (cachedKey != null) return cachedKey;
+                KeyStore store = KeyStore.getInstance("AndroidKeyStore");
+                store.load(null);
+                KeyStore.Entry entry = store.getEntry(ALIAS, null);
+                if (entry instanceof KeyStore.SecretKeyEntry) {
+                    cachedKey = ((KeyStore.SecretKeyEntry) entry).getSecretKey();
+                    return cachedKey;
+                }
+                KeyGenerator generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
+                generator.init(new KeyGenParameterSpec.Builder(ALIAS,
+                        KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
+                        .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                        .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                        .setKeySize(256)
+                        .build());
+                cachedKey = generator.generateKey();
+                return cachedKey;
             }
-            KeyGenerator generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
-            generator.init(new KeyGenParameterSpec.Builder(ALIAS,
-                    KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
-                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                    .setKeySize(256)
-                    .build());
-            return generator.generateKey();
         }
 
         @Override
         public String encrypt(String plain) throws Exception {
-            javax.crypto.Cipher cipher = javax.crypto.Cipher.getInstance(TRANSFORM);
-            cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, key());
-            byte[] iv = cipher.getIV();
-            byte[] sealed = cipher.doFinal(plain.getBytes(StandardCharsets.UTF_8));
-            byte[] out = new byte[iv.length + sealed.length];
-            System.arraycopy(iv, 0, out, 0, iv.length);
-            System.arraycopy(sealed, 0, out, iv.length, sealed.length);
-            return "v1:" + Base64.encodeToString(out, Base64.NO_WRAP);
+            try {
+                javax.crypto.Cipher cipher = javax.crypto.Cipher.getInstance(TRANSFORM);
+                cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, key());
+                byte[] iv = cipher.getIV();
+                byte[] sealed = cipher.doFinal(plain.getBytes(StandardCharsets.UTF_8));
+                byte[] out = new byte[iv.length + sealed.length];
+                System.arraycopy(iv, 0, out, 0, iv.length);
+                System.arraycopy(sealed, 0, out, iv.length, sealed.length);
+                return "v1:" + Base64.encodeToString(out, Base64.NO_WRAP);
+            } catch (Exception e) {
+                cachedKey = null;
+                throw e;
+            }
         }
 
         @Override
         public String decrypt(String sealed) throws Exception {
             if (sealed == null || !sealed.startsWith("v1:")) throw new IllegalArgumentException("format");
-            byte[] raw = Base64.decode(sealed.substring(3), Base64.NO_WRAP);
-            javax.crypto.Cipher cipher = javax.crypto.Cipher.getInstance(TRANSFORM);
-            cipher.init(javax.crypto.Cipher.DECRYPT_MODE, key(), new GCMParameterSpec(128, raw, 0, 12));
-            byte[] plain = cipher.doFinal(raw, 12, raw.length - 12);
-            return new String(plain, StandardCharsets.UTF_8);
+            try {
+                byte[] raw = Base64.decode(sealed.substring(3), Base64.NO_WRAP);
+                javax.crypto.Cipher cipher = javax.crypto.Cipher.getInstance(TRANSFORM);
+                cipher.init(javax.crypto.Cipher.DECRYPT_MODE, key(), new GCMParameterSpec(128, raw, 0, 12));
+                byte[] plain = cipher.doFinal(raw, 12, raw.length - 12);
+                return new String(plain, StandardCharsets.UTF_8);
+            } catch (Exception e) {
+                cachedKey = null;
+                throw e;
+            }
         }
     }
 }

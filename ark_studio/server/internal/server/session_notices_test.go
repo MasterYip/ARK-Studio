@@ -131,13 +131,21 @@ func TestSessionNoticesPerUser(t *testing.T) {
 		}
 		return out
 	}
-	o := read("owner")
-	if o.Done != 1 || o.Errors != 1 || len(o.Items) != 2 || o.Items[0].ID != "s_ownerdone1" ||
-		o.Items[1].Reason != "API Error: 529 overloaded" || !o.Prefs["done"] || !o.Prefs["error"] {
-		t.Fatalf("owner notices: %+v", o)
+	// By default done_unread and show_done_unread are off so finished sessions do not create ghost unread counts.
+	o0 := read("owner")
+	if o0.Done != 0 || o0.Errors != 1 || len(o0.Items) != 1 || o0.Items[0].Reason != "API Error: 529 overloaded" ||
+		!o0.Prefs["done"] || !o0.Prefs["error"] || o0.Prefs["done_unread"] || o0.Prefs["show_done_unread"] {
+		t.Fatalf("owner default notices (done_unread off): %+v", o0)
 	}
-	a := read("ana")
-	if a.Done != 1 || a.Errors != 0 || a.Items[0].ID != "s_anadone001" {
+	// Turning on show_done_unread automatically enables done_unread as well.
+	o := post("owner", map[string]any{"prefs": map[string]any{"show_done_unread": true}})
+	if o.Done != 1 || o.Errors != 1 || len(o.Items) != 2 || o.Items[0].ID != "s_ownerdone1" ||
+		o.Items[1].Reason != "API Error: 529 overloaded" || !o.Prefs["done"] || !o.Prefs["error"] ||
+		!o.Prefs["done_unread"] || !o.Prefs["show_done_unread"] {
+		t.Fatalf("owner notices (done_unread+show_done_unread on): %+v", o)
+	}
+	a := post("ana", map[string]any{"prefs": map[string]any{"done_unread": true}})
+	if a.Done != 1 || a.Errors != 0 || a.Items[0].ID != "s_anadone001" || !a.Prefs["done_unread"] || a.Prefs["show_done_unread"] {
 		t.Fatalf("ana notices: %+v", a)
 	}
 

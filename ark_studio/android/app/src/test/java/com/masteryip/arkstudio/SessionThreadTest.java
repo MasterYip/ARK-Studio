@@ -16,9 +16,9 @@ public class SessionThreadTest {
         assertTrue(thread.query().contains("&known=abc"));
         assertSame(first, thread.accept(new JSONObject().put("unchanged", true)));
         thread.older();
-        assertEquals("/transcript?tail=160", thread.query());
+        assertEquals("/transcript?tail=" + (SessionThread.INITIAL_TAIL + SessionThread.PAGE), thread.query());
         thread.select("tool/1");
-        assertEquals("/transcript?tail=80&agent=tool%2F1", thread.query());
+        assertEquals("/transcript?tail=" + SessionThread.INITIAL_TAIL + "&agent=tool%2F1", thread.query());
         assertNull(thread.page());
     }
 

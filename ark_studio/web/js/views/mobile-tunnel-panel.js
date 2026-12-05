@@ -34,8 +34,8 @@ export function mobileTunnelPanel(ctx, { onUrlChange } = {}) {
   const saveAdvanced = h("button", { class: "btn sm", type: "button" }, t("settings.tunnel.save_advanced"));
   const advanced = h("details", { class: "tunnel-advanced" },
     h("summary", null, t("settings.tunnel.advanced")),
-    h("div", { class: "stack", style: { gap: "8px", marginTop: "8px" } },
-      h("div", { class: "assistant-api-grid" },
+    h("div", { class: "tunnel-advanced-body" },
+      h("div", { class: "settings-grid-3" },
         h("div", { class: "field" }, h("label", null, t("settings.tunnel.mode")), modeSelect),
         h("div", { class: "field" }, h("label", null, t("settings.tunnel.hostname")), hostInput),
         h("div", { class: "field" }, h("label", null, t("settings.tunnel.token")), tokenInput)),
@@ -44,18 +44,21 @@ export function mobileTunnelPanel(ctx, { onUrlChange } = {}) {
       binaryHint,
       h("div", { class: "mobile-actions" }, saveAdvanced)));
 
-  const el = h("div", { class: "stack mobile-tunnel hidden", style: { gap: "8px", marginTop: "10px" }, "data-mobile-tunnel": "" },
-    h("div", { class: "tunnel-head" },
-      h("label", null, enabledBox, h("b", null, t("settings.tunnel.switch"))), pill),
-    h("p", { class: "settings-lead", style: { margin: 0 } }, t("settings.tunnel.lead")),
-    h("div", { class: "settings-note" }, icon("alert", "sm"), h("div", null, t("settings.tunnel.network_note"))),
+  const el = h("div", { class: "stack mobile-tunnel hidden", style: { gap: "8px", marginTop: "6px" }, "data-mobile-tunnel": "" },
+    h("div", { class: "settings-list" },
+      h("label", { class: "settings-toggle-row tunnel-head" }, enabledBox,
+        h("div", { class: "settings-toggle-copy" },
+          h("span", { class: "settings-toggle-title" }, t("settings.tunnel.switch"), pill),
+          h("span", { class: "settings-toggle-desc" }, t("settings.tunnel.lead")))),
+      h("label", { class: "settings-toggle-row", title: t("settings.tunnel.confirm_hint") }, confirmBox,
+        h("div", { class: "settings-toggle-copy" },
+          h("span", { class: "settings-toggle-title" }, t("settings.tunnel.confirm")),
+          h("span", { class: "settings-toggle-desc" }, t("settings.tunnel.confirm_hint"))))),
     statusHost,
     pendingHost,
     relinkHost,
-    h("label", { class: "row tight", title: t("settings.tunnel.confirm_hint") }, confirmBox,
-      h("span", null, t("settings.tunnel.confirm"))),
-    h("div", { class: "physics-hint" }, t("settings.tunnel.confirm_hint")),
-    advanced);
+    advanced,
+    h("div", { class: "settings-footnote" }, icon("info", "sm"), h("span", null, t("settings.tunnel.network_note"))));
 
   async function save(body, { quiet = false } = {}) {
     if (saving) return;

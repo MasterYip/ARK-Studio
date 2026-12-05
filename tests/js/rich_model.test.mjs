@@ -128,3 +128,28 @@ test("task: references resolve per device from the setup payload", async () => {
   assert.deepEqual(out.rows.map((r) => r.path), ["E:/work/tasks/20261124_T-1/artifacts/", "/data/tasks/20261124_T-1/artifacts/", null]);
   assert.equal(M.taskPathsFor(state, "task:T-9/?space=old").rows[0].path, "E:/old/T-9/");
 });
+
+test("bare web URLs and backtick/Markdown bare domains resolve to remote links without matching filenames", () => {
+  assert.deepEqual(m.resolveRichUrl("www.github.com/MasterYip"), { kind: "remote", href: "https://www.github.com/MasterYip" });
+  assert.deepEqual(m.resolveRichUrl("ark-staging.example.com:8443"), { kind: "remote", href: "https://ark-staging.example.com:8443" });
+  assert.deepEqual(m.resolveRichUrl("github.com/MasterYip/ARK-Studio"), { kind: "remote", href: "https://github.com/MasterYip/ARK-Studio" });
+  assert.deepEqual(m.resolveRichUrl("localhost:8890/api/health"), { kind: "remote", href: "http://localhost:8890/api/health" });
+  assert.deepEqual(m.resolveRichUrl("127.0.0.1:8890"), { kind: "remote", href: "http://127.0.0.1:8890" });
+  assert.equal(m.resolveRichUrl("app.js").kind, "workspace");
+  assert.equal(m.resolveRichUrl("README.md").kind, "workspace");
+  assert.equal(m.resolveRichUrl("docs/notes/plan.md").kind, "workspace");
+  assert.equal(m.standaloneWebUrl("https://example.com/a"), "https://example.com/a");
+  assert.equal(m.standaloneWebUrl("ark-staging.example.com:8443"), "https://ark-staging.example.com:8443");
+  assert.equal(m.standaloneWebUrl("user@example.com"), "");
+  assert.equal(m.standaloneWebUrl("manifest.go"), "");
+  assert.equal(m.standaloneWebUrl("model.ai"), "");
+  assert.equal(m.standaloneWebUrl("javascript:alert(1)"), "");
+  const parts = m.bareWebLinks("地址：https://a.example/x（备注）和 www.example.com，以及 user@example.com 与 app.js");
+  assert.deepEqual(
+    parts.filter((p) => typeof p !== "string"),
+    [
+      { text: "https://a.example/x", href: "https://a.example/x" },
+      { text: "www.example.com", href: "https://www.example.com" },
+    ],
+  );
+});

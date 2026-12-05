@@ -90,6 +90,13 @@ public final class UnreadBadges {
         public static final SessionBadge EMPTY = new SessionBadge(
                 0, 0, 0, 0, Collections.emptyMap());
 
+        /** Lightweight aggregate badge for Simple Mode Messages tab (replies + mentions + waiting + unseen sessions). */
+        public static SessionBadge ofCount(int totalCount, boolean hasError) {
+            int n = Math.max(0, totalCount);
+            if (n == 0) return EMPTY;
+            return new SessionBadge(n, hasError ? 0 : n, hasError ? 1 : 0, 0, Collections.emptyMap());
+        }
+
         public final int count;
         public final int done;
         public final int errors;

@@ -35,16 +35,22 @@ export function layerSource(source, envName) {
   return ["settings.server.source_default", {}];
 }
 
-export function serverAssistantPanel(ctx = null) {
+export function serverAssistantPanel(ctx = null, { onChange = null } = {}) {
   const notify = (msg, tone = "ok") => (ctx?.toast ? ctx.toast(msg, tone) : toast(msg, tone));
   const body = h("div", { class: "server-assistant-body", "data-server-assistant": "" },
     h("div", { class: "muted" }, t("action.loading")));
 
   const baseInput = h("input", { class: "input", type: "url", placeholder: "https://tokenhub.tencentmaas.com/v1" });
   const modelInput = h("input", { class: "input", type: "text", placeholder: "deepseek-v4.1-flash-1017" });
+  const effortInheritOption = h("option", { value: "" }, t("settings.server.assistant_inherit"));
   const effortSelect = h("select", { class: "select" },
-    ["", "low", "medium", "high", "max"].map((value) => h("option", { value }, // i18n-ignore: API values
-      value ? t(`settings.api.effort_${value}`) : t("settings.server.assistant_inherit"))));
+    effortInheritOption,
+    ["low", "medium", "high", "max"].map((value) => h("option", { value }, // i18n-ignore: API values
+      t(`settings.api.effort_${value}`))));
+  const syncEffortStyle = () => {
+    effortSelect.classList.toggle("is-inherited", !effortSelect.value);
+  };
+  effortSelect.addEventListener("change", syncEffortStyle);
   const timeoutInput = h("input", { class: "input", type: "number", min: "5", max: "600", step: "1", placeholder: "90" });
   const keyInput = h("input", { class: "input", type: "password", autocomplete: "new-password" });
 
@@ -53,7 +59,7 @@ export function serverAssistantPanel(ctx = null) {
   const effortHint = h("span", { class: "muted small" });
   const timeoutHint = h("span", { class: "muted small" });
   const keyHint = h("span", { class: "muted small" });
-  const fileFact = h("div", { class: "sw-facts", style: { marginTop: "10px" } });
+  const fileFact = h("div", { class: "settings-footnote" });
   const testResult = h("span", { class: "muted small" });
 
   const saveBtn = h("button", { class: "primary-btn sm", type: "button", "data-server-assistant-save": "" },
@@ -77,6 +83,12 @@ export function serverAssistantPanel(ctx = null) {
     modelInput.value = current.sources?.model === "file" ? (current.model || "") : "";
     modelInput.placeholder = current.model || "deepseek-v4.1-flash-1017";
     effortSelect.value = current.sources?.reasoning_effort === "file" ? (current.reasoning_effort || "") : "";
+    const inheritedEffortVal = current.reasoning_effort && ["low", "medium", "high", "max"].includes(current.reasoning_effort)
+      ? t(`settings.api.effort_${current.reasoning_effort}`) : (current.reasoning_effort || "");
+    effortInheritOption.textContent = inheritedEffortVal
+      ? t("settings.inherit_from_value", { source: sourceText("reasoning_effort"), value: inheritedEffortVal })
+      : t("settings.server.assistant_inherit");
+    syncEffortStyle();
     timeoutInput.value = current.sources?.timeout === "file" && current.timeout != null ? String(current.timeout) : "";
     timeoutInput.placeholder = current.timeout != null ? String(current.timeout) : "90";
     keyInput.value = "";
@@ -96,24 +108,26 @@ export function serverAssistantPanel(ctx = null) {
 
     clear(fileFact);
     fileFact.append(
-      fact(t("settings.server.file"),
-        `${current.file || ""} · ${t(current.file_present ? "settings.server.file_present" : "settings.server.file_missing")}`,
-        current.file || ""));
+      icon("file", "sm"),
+      h("span", { title: current.file || "" },
+        h("b", null, t("settings.server.file")), " ",
+        h("code", null, current.file || "—"), " · ",
+        t(current.file_present ? "settings.server.file_present" : "settings.server.file_missing")));
 
     if (!body.querySelector(".server-assistant-form")) {
       clear(body);
-      const fieldRow = (label, inputEl, hintEl) => h("label", { class: "field" },
+      const fieldRow = (label, inputEl, hintEl, full = false) => h("label", { class: `field${full ? " full" : ""}` },
         h("span", { class: "field-label" }, label),
         inputEl,
         hintEl);
       body.append(
-        h("div", { class: "server-assistant-form form-grid" },
-          fieldRow(t("settings.api.base_url"), baseInput, baseHint),
+        h("div", { class: "server-assistant-form assistant-api-grid" },
+          fieldRow(t("settings.api.base_url"), baseInput, baseHint, true),
           fieldRow(t("tasks.models.label"), modelInput, modelHint),
           fieldRow(t("settings.api.effort"), effortSelect, effortHint),
           fieldRow(t("settings.server.assistant_timeout"), timeoutInput, timeoutHint),
           fieldRow(t("settings.api.key"), keyInput, keyHint)),
-        h("div", { class: "row", style: { marginTop: "12px", flexWrap: "wrap", gap: "8px", alignItems: "center" } },
+        h("div", { class: "assistant-api-actions" },
           saveBtn,
           testBtn,
           clearKeyBtn,
@@ -141,6 +155,7 @@ export function serverAssistantPanel(ctx = null) {
     try {
       const data = await api.saveServerAssistant(buildPayload());
       paintData(data);
+      onChange?.(data, { saved: true });
       notify(t("settings.server.assistant_saved"), "ok");
     } catch (err) {
       notify(err.message || t("simple_feed.error"), "err");
@@ -157,6 +172,7 @@ export function serverAssistantPanel(ctx = null) {
     try {
       const data = await api.saveServerAssistant({ clear_api_key: true });
       paintData(data);
+      onChange?.(data, { saved: true });
       notify(t("settings.server.assistant_saved"), "ok");
     } catch (err) {
       notify(err.message || t("simple_feed.error"), "err");
@@ -182,7 +198,10 @@ export function serverAssistantPanel(ctx = null) {
     }
   };
 
-  load().then(paintData).catch((err) => failed(body, err));
+  load().then((data) => {
+    paintData(data);
+    onChange?.(data, { saved: false });
+  }).catch((err) => failed(body, err));
 
   return h("section", { class: "panel settings-panel", "data-server-assistant-panel": "" },
     h("div", { class: "panel-head" }, h("h3", null, t("settings.server.assistant_title"))),
@@ -214,7 +233,7 @@ export function serverEnvironmentPanel() {
       h("span", { class: "pill" }, t("settings.server.read_only"))),
     h("p", { class: "settings-lead" }, t("settings.server.env_lead")),
     facts,
-    h("div", { class: "physics-name", style: { marginTop: "12px" } }, t("settings.server.key_envs")),
-    h("p", { class: "physics-hint", style: { maxWidth: "none", margin: "2px 0 8px" } }, t("settings.server.key_envs_hint")),
+    h("div", { class: "settings-sub" }, t("settings.server.key_envs")),
+    h("p", { class: "settings-lead" }, t("settings.server.key_envs_hint")),
     keys);
 }

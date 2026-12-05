@@ -60,11 +60,13 @@ test("the CSS gives each state its colour", async () => {
   assert.match(css, /\.sw-dot\.done\{background:var\(--green\)/);
   assert.match(css, /\.sw-dot\.errored\{background:var\(--red\)/);
   assert.match(css, /\.sw-dot\.running,\.sw-dot\.starting\{animation:swpulse/);
-  assert.match(css, /\.tab-badge\.session-badge\.error\{background:var\(--red\)/);
+  assert.match(css, /\.tab-badge\.session-badge\.error\{background:var\(--sem-error-solid\)/);
   for (const lang of ["en", "zh"]) {
     const text = await read(`ark_studio/web/js/i18n-${lang}.js`);
     for (const key of ["tasks.status.done", "session.notice.done", "session.notice.error", "session.notice.bubble",
-      "settings.notify.done", "settings.notify.error"]) assert.ok(text.includes(`"${key}"`), `${lang} ${key}`);
+      "settings.notify.done", "settings.notify.error", "settings.notify.done_unread", "settings.notify.show_done_unread"]) {
+      assert.ok(text.includes(`"${key}"`), `${lang} ${key}`);
+    }
   }
 });
 
@@ -84,9 +86,11 @@ test("bubbles: hidden without notices, orange for finished, red once one failed"
   assert.equal(unseen.get("s_a"), "done");
   assert.equal(unseen.get("s_c"), "error");
   assert.equal(unseen.has("s_zz"), false);
-  assert.deepEqual(noticePrefs({}), { done: true, error: true, waiting: true }, "every switch defaults on");
-  assert.deepEqual(noticePrefs({ prefs: { done: false } }), { done: false, error: true, waiting: true });
-  assert.deepEqual(noticePrefs({ prefs: { waiting: false } }), { done: true, error: true, waiting: false });
+  assert.deepEqual(noticePrefs({}), { done: true, error: true, waiting: true, done_unread: false, show_done_unread: false }, "done_unread & show_done_unread default off");
+  assert.deepEqual(noticePrefs({ prefs: { done: false } }), { done: false, error: true, waiting: true, done_unread: false, show_done_unread: false });
+  assert.deepEqual(noticePrefs({ prefs: { waiting: false, done_unread: true, show_done_unread: true } }), { done: true, error: true, waiting: false, done_unread: true, show_done_unread: true });
+  assert.deepEqual(noticeBubble(withError, { done_unread: false }), { n: 1, errors: 1, waiting: 0, done: 0, state: "error", text: "1" });
+  assert.deepEqual(noticeBubble(withError, { done_unread: true }), { n: 3, errors: 1, waiting: 0, done: 2, state: "error", text: "3" });
 });
 
 test("waiting on you: amber dot, counted in the bubble, kept when viewed, own switch and text", async () => {
@@ -98,7 +102,7 @@ test("waiting on you: amber dot, counted in the bubble, kept when viewed, own sw
   assert.equal(model.shownStatus({ ...stream, status: "running", turn_state: "running" }), "running", "answered: a new turn runs");
   const css = await read("ark_studio/web/css/app.css");
   assert.match(css, /\.sw-dot\.waiting\{background:var\(--amber\)/);
-  assert.match(css, /\.sw-unseen-dot\.waiting\{background:var\(--amber\)/);
+  assert.match(css, /\.sw-unseen-dot\.waiting\{background:var\(--sem-unread\)/);
   for (const lang of ["en", "zh"]) {
     const text = await read(`ark_studio/web/js/i18n-${lang}.js`);
     for (const key of ["tasks.status.waiting", "session.notice.waiting", "session.notice.waiting_title", "session.notice.unseen_waiting",
@@ -164,10 +168,12 @@ test("only new finishes notify; the first reply of a project only records", () =
 test("what to do with a new finish: seen when on screen, toast with focus, system notification without", () => {
   const done = { id: "s_a", outcome: "done", at: "1" };
   const failed = { id: "s_b", outcome: "error", at: "1" };
+  const doneOn = { done: true, error: true, waiting: true, done_unread: true, show_done_unread: true };
   assert.equal(noticeAction(done, { viewing: "s_a" }), "seen", "the person is looking at it: no notification");
-  assert.equal(noticeAction(done, { viewing: "s_a", visible: false }), "system", "in a hidden tab it notifies");
-  assert.equal(noticeAction(done, { viewing: "s_b" }), "toast");
-  assert.equal(noticeAction(done, { focused: false }), "system");
+  assert.equal(noticeAction(done, { viewing: "s_a", visible: false }), "", "default done_unread/show_done_unread off mutes done alerts");
+  assert.equal(noticeAction(done, { prefs: doneOn, viewing: "s_a", visible: false }), "system", "in a hidden tab it notifies when opted in");
+  assert.equal(noticeAction(done, { prefs: doneOn, viewing: "s_b" }), "toast");
+  assert.equal(noticeAction(done, { prefs: doneOn, focused: false }), "system");
   assert.equal(noticeAction(done, { prefs: { done: false, error: true } }), "", "finished alerts off");
   assert.equal(noticeAction(failed, { prefs: { done: false, error: true }, focused: false }), "system", "errors still notify");
   assert.equal(noticeAction(failed, { prefs: { done: true, error: false } }), "", "error alerts off");

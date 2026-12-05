@@ -19,7 +19,7 @@ const (
 	DefaultBaseURL         = "https://tokenhub.tencentmaas.com/v1"
 	DefaultModel           = "deepseek-v4.1-flash-1017"
 	DefaultReasoningEffort = "high"
-	DefaultTimeout         = int64(90)
+	DefaultTimeout         = int64(300)
 )
 
 func strip(s string) string { return pytext.Strip(s) }

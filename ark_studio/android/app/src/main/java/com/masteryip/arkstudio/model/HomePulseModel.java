@@ -774,6 +774,525 @@ public final class HomePulseModel {
         return parse(overview.optJSONObject("runtime_pulse"));
     }
 
+    /**
+     * Aggregates full runtime statistics across ALL projects from {@code /api/me/board} (plus
+     * the active project's {@code /api/project/overview} if fresher or absent from board):
+     * sums pending needs, merges all agent sessions and token curves, and deduplicates shared
+     * physical GPU servers and host devices so every monitor panel reflects true global totals.
+     */
+    public static HomePulseModel aggregateAll(
+            JSONObject boardJson,
+            JSONObject currentProjectOverview,
+            String currentProjectId) {
+        List<HomePulseModel> pulses = new ArrayList<>();
+        HomePulseModel currentOverviewPulse = fromOverview(currentProjectOverview);
+        String curId = currentProjectId == null ? "" : currentProjectId.trim();
+        boolean includedCurrent = false;
+
+        JSONArray projects = boardJson == null ? null : boardJson.optJSONArray("projects");
+        for (int i = 0; projects != null && i < projects.length(); i++) {
+            JSONObject p = projects.optJSONObject(i);
+            if (p == null) continue;
+            String pid = str(p, "id");
+            if (!curId.isEmpty() && curId.equals(pid)) {
+                includedCurrent = true;
+                if (currentOverviewPulse != null) {
+                    pulses.add(reconcileProjectNeedsFromBoard(currentOverviewPulse, p));
+                    continue;
+                }
+            }
+            JSONObject pulseObj = p.optJSONObject("pulse");
+            if (pulseObj != null) {
+                HomePulseModel parsed = parse(pulseObj);
+                if (parsed != null) {
+                    pulses.add(reconcileProjectNeedsFromBoard(parsed, p));
+                    continue;
+                }
+            }
+            HomePulseModel synthesized = synthesizeFromBoardProject(p);
+            if (synthesized != null) pulses.add(synthesized);
+        }
+        if (!includedCurrent && currentOverviewPulse != null) {
+            pulses.add(currentOverviewPulse);
+        }
+        if (pulses.isEmpty()) return null;
+        if (pulses.size() == 1) return pulses.get(0);
+        return mergePulses(pulses);
+    }
+
+    /**
+     * Reconciles a single-project {@link HomePulseModel}'s {@link NeedsBreakdown} against the
+     * matching project's live {@code groups} in {@code boardJson} (which carry {@code /api/needs/new}
+     * overlay + optimistic read clears) so the Me Board always agrees 1:1 with Home Feed unread counts.
+     */
+    public static HomePulseModel reconcileWithBoardProject(
+            HomePulseModel pulse, JSONObject boardJson, String projectId) {
+        if (pulse == null || boardJson == null || projectId == null || projectId.trim().isEmpty()) {
+            return pulse;
+        }
+        String target = projectId.trim();
+        JSONArray projects = boardJson.optJSONArray("projects");
+        for (int i = 0; projects != null && i < projects.length(); i++) {
+            JSONObject p = projects.optJSONObject(i);
+            if (p != null && target.equals(str(p, "id"))) {
+                return reconcileProjectNeedsFromBoard(pulse, p);
+            }
+        }
+        return pulse;
+    }
+
+    private static HomePulseModel reconcileProjectNeedsFromBoard(HomePulseModel pulse, JSONObject proj) {
+        if (pulse == null || proj == null) return pulse;
+        JSONObject groups = proj.optJSONObject("groups");
+        if (groups == null) return pulse;
+        int app = 0, appU = 0, acc = 0, accU = 0, dec = 0, decU = 0;
+        int rep = 0, repU = 0, asg = 0, asgU = 0, ag = 0, agU = 0;
+
+        JSONArray reviews = groups.optJSONArray("review");
+        for (int i = 0; reviews != null && i < reviews.length(); i++) {
+            JSONObject o = reviews.optJSONObject(i);
+            if (o == null) continue;
+            boolean isNew = o.optBoolean("new", false) || o.optBoolean("unread", false);
+            if ("approval".equalsIgnoreCase(str(o, "review_kind"))) {
+                app++;
+                if (isNew) appU++;
+            } else {
+                acc++;
+                if (isNew) accU++;
+            }
+        }
+        JSONArray decisions = groups.optJSONArray("decision");
+        for (int i = 0; decisions != null && i < decisions.length(); i++) {
+            JSONObject o = decisions.optJSONObject(i);
+            if (o == null) continue;
+            dec++;
+            if (o.optBoolean("new", false) || o.optBoolean("unread", false)) decU++;
+        }
+        JSONArray replies = groups.optJSONArray("reply");
+        for (int i = 0; replies != null && i < replies.length(); i++) {
+            JSONObject o = replies.optJSONObject(i);
+            if (o == null) continue;
+            rep++;
+            if (o.optBoolean("new", false) || o.optBoolean("unread", false)) repU++;
+        }
+        JSONArray assigned = groups.optJSONArray("assigned");
+        for (int i = 0; assigned != null && i < assigned.length(); i++) {
+            JSONObject o = assigned.optJSONObject(i);
+            if (o == null) continue;
+            asg++;
+            if (o.optBoolean("new", false) || o.optBoolean("unread", false)) asgU++;
+        }
+        JSONArray sessions = groups.optJSONArray("session");
+        if (sessions != null) {
+            for (int i = 0; i < sessions.length(); i++) {
+                JSONObject o = sessions.optJSONObject(i);
+                if (o == null) continue;
+                ag++;
+                String st = firstNonEmpty(str(o, "state"), "waiting");
+                if (o.optBoolean("new", false) || o.optBoolean("unread", false)
+                        || "waiting".equals(st) || "approval".equals(st)) {
+                    agU++;
+                }
+            }
+        } else {
+            ag = pulse.needs.agent;
+            agU = pulse.needs.agentUnread;
+        }
+        int total = app + acc + dec + rep + asg + ag;
+        int unread = appU + accU + decU + repU + asgU + agU;
+        return pulse.withNeeds(new NeedsBreakdown(
+                app, appU, acc, accU, dec, decU,
+                repU, repU, rep,
+                ag, agU, asg, asgU,
+                pulse.needs.blocked, pulse.needs.overdue,
+                unread, total));
+    }
+
+    private static HomePulseModel synthesizeFromBoardProject(JSONObject proj) {
+        if (proj == null) return null;
+        JSONObject groups = proj.optJSONObject("groups");
+        if (groups == null) return null;
+        int app = 0, appU = 0, acc = 0, accU = 0, dec = 0, decU = 0;
+        int rep = 0, repU = 0, asg = 0, asgU = 0, ag = 0, agU = 0;
+        int agWaiting = 0, agErrored = 0;
+        List<AgentItem> agentItems = new ArrayList<>();
+
+        JSONArray reviews = groups.optJSONArray("review");
+        for (int i = 0; reviews != null && i < reviews.length(); i++) {
+            JSONObject o = reviews.optJSONObject(i);
+            if (o == null) continue;
+            boolean isNew = o.optBoolean("new", false);
+            if ("approval".equalsIgnoreCase(str(o, "review_kind"))) {
+                app++;
+                if (isNew) appU++;
+            } else {
+                acc++;
+                if (isNew) accU++;
+            }
+        }
+        JSONArray decisions = groups.optJSONArray("decision");
+        for (int i = 0; decisions != null && i < decisions.length(); i++) {
+            JSONObject o = decisions.optJSONObject(i);
+            if (o == null) continue;
+            dec++;
+            if (o.optBoolean("new", false)) decU++;
+        }
+        JSONArray replies = groups.optJSONArray("reply");
+        for (int i = 0; replies != null && i < replies.length(); i++) {
+            JSONObject o = replies.optJSONObject(i);
+            if (o == null) continue;
+            rep++;
+            if (o.optBoolean("new", false)) repU++;
+        }
+        JSONArray assigned = groups.optJSONArray("assigned");
+        for (int i = 0; assigned != null && i < assigned.length(); i++) {
+            JSONObject o = assigned.optJSONObject(i);
+            if (o == null) continue;
+            asg++;
+            if (o.optBoolean("new", false)) asgU++;
+        }
+        JSONArray sessions = groups.optJSONArray("session");
+        for (int i = 0; sessions != null && i < sessions.length(); i++) {
+            JSONObject o = sessions.optJSONObject(i);
+            if (o == null) continue;
+            ag++;
+            String st = firstNonEmpty(str(o, "state"), "waiting");
+            if (o.optBoolean("new", false) || "waiting".equals(st) || "approval".equals(st)) agU++;
+            if ("error".equals(st) || "errored".equals(st)) agErrored++;
+            else agWaiting++;
+            String sid = str(o, "id");
+            agentItems.add(new AgentItem(
+                    sid, firstNonEmpty(str(o, "title"), sid), st,
+                    str(o, "platform"), str(o, "model"), str(o, "at"), str(o, "task_ref"),
+                    false, 0, 0, 0, 0, i, 0L, 0L, 0L));
+        }
+        int total = app + acc + dec + rep + asg + ag;
+        int unread = appU + accU + decU + repU + asgU + agU;
+        if (total == 0 && agentItems.isEmpty()) return null;
+        Health health = agErrored > 0 ? Health.ALERT : unread > 0 ? Health.ATTENTION : Health.IDLE;
+        return new HomePulseModel(
+                health, "", "",
+                new NeedsBreakdown(app, appU, acc, accU, dec, decU, repU, repU, rep,
+                        ag, agU, asg, asgU, 0, 0, unread, total),
+                new AgentsSummary(0, agWaiting, agErrored, 0, agentItems.size(), agentItems),
+                new TokenSeries(60, 5, new long[0], Collections.emptyList()),
+                new GpuSummary(false, false, false, 0, 0, 0, 0, 0, 0, null, null,
+                        0, 0, 0, 0, Collections.emptyList(), Collections.emptyList()),
+                new DevicesSummary(0, 0, 0, 0, 0, 0, Collections.emptyList()));
+    }
+
+    private static HomePulseModel mergePulses(List<HomePulseModel> pulses) {
+        // 1. Health (highest severity wins)
+        Health bestHealth = Health.IDLE;
+        String healthReason = "";
+        String generatedAt = "";
+        for (HomePulseModel m : pulses) {
+            if (healthRank(m.health) > healthRank(bestHealth)) {
+                bestHealth = m.health;
+                healthReason = m.healthReason;
+            }
+            if (m.generatedAt.compareTo(generatedAt) > 0) generatedAt = m.generatedAt;
+        }
+
+        // 2. NeedsBreakdown (sum across all projects)
+        int app = 0, appU = 0, acc = 0, accU = 0, dec = 0, decU = 0;
+        int rep = 0, repU = 0, repT = 0, agN = 0, agNU = 0, asg = 0, asgU = 0;
+        int blk = 0, ovd = 0, unrd = 0, tot = 0;
+        for (HomePulseModel m : pulses) {
+            NeedsBreakdown nb = m.needs;
+            app += nb.approval; appU += nb.approvalUnread;
+            acc += nb.acceptance; accU += nb.acceptanceUnread;
+            dec += nb.decision; decU += nb.decisionUnread;
+            rep += nb.replies; repU += nb.repliesUnread; repT += nb.repliesTotal;
+            agN += nb.agent; agNU += nb.agentUnread;
+            asg += nb.assigned; asgU += nb.assignedUnread;
+            blk += nb.blocked; ovd += nb.overdue;
+            unrd += nb.unread; tot += nb.total;
+        }
+        NeedsBreakdown mergedNeeds = new NeedsBreakdown(
+                app, appU, acc, accU, dec, decU, rep, repU, repT,
+                agN, agNU, asg, asgU, blk, ovd, unrd, tot);
+
+        // 3. AgentsSummary (merge & deduplicate sessions by id)
+        java.util.LinkedHashMap<String, AgentItem> agentById = new java.util.LinkedHashMap<>();
+        int sumRunning = 0, sumWaiting = 0, sumErrored = 0, sumStalled = 0, sumTotal = 0;
+        int anonIdx = 0;
+        for (HomePulseModel m : pulses) {
+            AgentsSummary ag = m.agents;
+            if (ag.items.isEmpty()) {
+                sumRunning += ag.running;
+                sumWaiting += ag.waiting;
+                sumErrored += ag.errored;
+                sumStalled += ag.stalled;
+                sumTotal += ag.total;
+            } else {
+                for (AgentItem it : ag.items) {
+                    String key = it.id.isEmpty() ? ("anon_" + (anonIdx++)) : it.id;
+                    if (!agentById.containsKey(key)) {
+                        agentById.put(key, it);
+                    }
+                }
+            }
+        }
+        List<AgentItem> rawAgents = new ArrayList<>(agentById.values());
+        rawAgents.sort((a, b) -> {
+            int rCmp = Integer.compare(agentStateRank(b), agentStateRank(a));
+            if (rCmp != 0) return rCmp;
+            int tCmp = b.lastAt.compareTo(a.lastAt);
+            if (tCmp != 0) return tCmp;
+            return Long.compare(b.tokens, a.tokens);
+        });
+        List<AgentItem> mergedAgentsList = new ArrayList<>(rawAgents.size());
+        java.util.HashMap<String, Integer> colorBySession = new java.util.HashMap<>();
+        for (int i = 0; i < rawAgents.size(); i++) {
+            AgentItem it = rawAgents.get(i);
+            int cIdx = i % SERIES_COUNT;
+            if (!it.id.isEmpty()) colorBySession.put(it.id, cIdx);
+            mergedAgentsList.add(new AgentItem(
+                    it.id, it.title, it.state, it.provider, it.model, it.lastAt, it.taskRef,
+                    it.stalled, it.subagentsRunning, it.bgTasksRunning,
+                    it.childSessions, it.childSessionsRunning, cIdx,
+                    it.tokensIn, it.tokensOut, it.tokens));
+            String st = it.state.toLowerCase(Locale.ROOT);
+            if ("running".equals(st) || "active".equals(st)) sumRunning++;
+            else if ("error".equals(st) || "errored".equals(st)) sumErrored++;
+            else if ("waiting".equals(st) || "approval".equals(st)) sumWaiting++;
+            if (it.stalled) sumStalled++;
+            sumTotal++;
+        }
+        AgentsSummary mergedAgents = new AgentsSummary(
+                sumRunning, sumWaiting, sumErrored, sumStalled, sumTotal, mergedAgentsList);
+
+        // 4. TokenSeries (sum buckets element-by-element & deduplicate session curves)
+        int windowMin = 60, bucketMin = 5, maxBuckets = 0;
+        for (HomePulseModel m : pulses) {
+            if (m.tokenSeries.buckets.length > maxBuckets) {
+                maxBuckets = m.tokenSeries.buckets.length;
+                windowMin = m.tokenSeries.windowMin;
+                bucketMin = m.tokenSeries.bucketMin;
+            }
+        }
+        long[] mergedBuckets = new long[maxBuckets];
+        java.util.LinkedHashMap<String, TokenSessionSeries> seriesById = new java.util.LinkedHashMap<>();
+        for (HomePulseModel m : pulses) {
+            TokenSeries ts = m.tokenSeries;
+            int offset = maxBuckets - ts.buckets.length;
+            for (int i = 0; i < ts.buckets.length; i++) {
+                mergedBuckets[offset + i] += ts.buckets[i];
+            }
+            for (TokenSessionSeries s : ts.sessions) {
+                String key = s.id.isEmpty() ? s.title : s.id;
+                if (!seriesById.containsKey(key)) {
+                    seriesById.put(key, s);
+                }
+            }
+        }
+        List<TokenSessionSeries> sortedSeries = new ArrayList<>(seriesById.values());
+        sortedSeries.sort((a, b) -> Long.compare(b.tokens1h, a.tokens1h));
+        List<TokenSessionSeries> mergedSeries = new ArrayList<>(sortedSeries.size());
+        for (int i = 0; i < sortedSeries.size(); i++) {
+            TokenSessionSeries s = sortedSeries.get(i);
+            Integer cIdx = colorBySession.get(s.id);
+            int assignedColor = cIdx != null ? cIdx : (i % SERIES_COUNT);
+            mergedSeries.add(new TokenSessionSeries(
+                    s.id, s.title, s.state, s.stalled, s.childSessions,
+                    assignedColor, s.totalTokens, s.tokens1h, s.buckets));
+        }
+        TokenSeries mergedTokenSeries = new TokenSeries(windowMin, bucketMin, mergedBuckets, mergedSeries);
+
+        // 5. GpuSummary (deduplicate physical servers & slots by name/index, deduplicate jobs)
+        boolean gpuConfigured = false, gpuEnabled = false, gpuQueueEnabled = false;
+        java.util.LinkedHashMap<String, GpuServer> serverByName = new java.util.LinkedHashMap<>();
+        java.util.LinkedHashMap<String, GpuJob> jobByKey = new java.util.LinkedHashMap<>();
+        int fallbackRunning = 0, fallbackQueued = 0, fallbackFailed = 0;
+        for (HomePulseModel m : pulses) {
+            GpuSummary g = m.gpu;
+            gpuConfigured |= g.configured;
+            gpuEnabled |= g.enabled;
+            gpuQueueEnabled |= g.queueEnabled;
+            for (GpuServer srv : g.servers) {
+                GpuServer existing = serverByName.get(srv.name);
+                serverByName.put(srv.name, existing == null ? srv : mergeGpuServer(existing, srv));
+            }
+            if (g.items.isEmpty()) {
+                fallbackRunning += g.running;
+                fallbackQueued += g.queued;
+                fallbackFailed += g.failed;
+            } else {
+                for (GpuJob job : g.items) {
+                    String key = !job.id.isEmpty() ? job.id : (job.serverName + "|" + job.name);
+                    if (!jobByKey.containsKey(key)) jobByKey.put(key, job);
+                }
+            }
+        }
+        List<GpuServer> mergedServers = new ArrayList<>(serverByName.values());
+        List<GpuJob> mergedJobs = new ArrayList<>(jobByKey.values());
+        int gpuRunning = fallbackRunning, gpuQueued = fallbackQueued, gpuFailed = fallbackFailed;
+        for (GpuJob job : mergedJobs) {
+            String st = job.state.toLowerCase(Locale.ROOT);
+            if ("running".equals(st)) gpuRunning++;
+            else if ("queued".equals(st) || "pending".equals(st)) gpuQueued++;
+            else if ("failed".equals(st) || "error".equals(st)) gpuFailed++;
+        }
+        int occServers = 0, oursGpus = 0, totalGpusSum = 0, freeGpusSum = 0;
+        double utilSum = 0.0, ownUtilSum = 0.0, memSum = 0.0, ownMemSum = 0.0;
+        for (GpuServer srv : mergedServers) {
+            if (srv.occupiedByUs) occServers++;
+            oursGpus += srv.oursGpus;
+            totalGpusSum += srv.totalGpus;
+            freeGpusSum += srv.freeGpus;
+            utilSum += srv.avgUtilPct * Math.max(1, srv.totalGpus);
+            ownUtilSum += srv.ownUtilPct * Math.max(1, srv.totalGpus);
+            memSum += srv.avgMemPct * Math.max(1, srv.totalGpus);
+            ownMemSum += srv.ownMemPct * Math.max(1, srv.totalGpus);
+        }
+        int denom = Math.max(1, totalGpusSum);
+        Integer totalGpusObj = mergedServers.isEmpty() ? null : totalGpusSum;
+        Integer freeGpusObj = mergedServers.isEmpty() ? null : freeGpusSum;
+        GpuSummary mergedGpu = new GpuSummary(
+                gpuConfigured, gpuEnabled, gpuQueueEnabled,
+                mergedServers.size(), occServers, oursGpus,
+                gpuRunning, gpuQueued, gpuFailed,
+                freeGpusObj, totalGpusObj,
+                mergedServers.isEmpty() ? 0.0 : utilSum / denom,
+                mergedServers.isEmpty() ? 0.0 : Math.min(100.0, ownUtilSum / denom),
+                mergedServers.isEmpty() ? 0.0 : memSum / denom,
+                mergedServers.isEmpty() ? 0.0 : Math.min(100.0, ownMemSum / denom),
+                mergedServers, mergedJobs);
+
+        // 6. DevicesSummary (deduplicate physical devices by id/label)
+        java.util.LinkedHashMap<String, DeviceItem> devByKey = new java.util.LinkedHashMap<>();
+        int maxWorkers = 0;
+        for (HomePulseModel m : pulses) {
+            maxWorkers = Math.max(maxWorkers, m.devices.workers);
+            for (DeviceItem d : m.devices.items) {
+                String key = !d.id.isEmpty() ? d.id : d.label;
+                DeviceItem existing = devByKey.get(key);
+                devByKey.put(key, existing == null ? d : mergeDeviceItem(existing, d));
+            }
+        }
+        List<DeviceItem> mergedDevicesList = new ArrayList<>(devByKey.values());
+        int dOnline = 0, dStale = 0, dOffline = 0, dUnknown = 0, workerItems = 0;
+        for (DeviceItem d : mergedDevicesList) {
+            String st = d.state.toLowerCase(Locale.ROOT);
+            if ("online".equals(st)) dOnline++;
+            else if ("stale".equals(st)) dStale++;
+            else if ("offline".equals(st)) dOffline++;
+            else dUnknown++;
+            if ("worker".equalsIgnoreCase(d.kind)) workerItems++;
+        }
+        DevicesSummary mergedDevices = new DevicesSummary(
+                dOnline, dStale, dOffline, dUnknown,
+                Math.max(maxWorkers, workerItems), mergedDevicesList.size(), mergedDevicesList);
+
+        if (bestHealth == Health.IDLE) {
+            if (mergedAgents.errored > 0 || mergedGpu.failed > 0 || mergedDevices.offline > 0) {
+                bestHealth = Health.ALERT;
+            } else if (mergedNeeds.unread > 0 || mergedAgents.waiting > 0) {
+                bestHealth = Health.ATTENTION;
+            } else if (mergedAgents.running > 0 || mergedGpu.running > 0 || mergedDevices.online > 0) {
+                bestHealth = Health.HEALTHY;
+            }
+        }
+        return new HomePulseModel(bestHealth, healthReason, generatedAt,
+                mergedNeeds, mergedAgents, mergedTokenSeries, mergedGpu, mergedDevices);
+    }
+
+    private static int healthRank(Health h) {
+        if (h == null) return 0;
+        switch (h) {
+            case ALERT: return 3;
+            case ATTENTION: return 2;
+            case HEALTHY: return 1;
+            default: return 0;
+        }
+    }
+
+    private static int agentStateRank(AgentItem it) {
+        String st = it.state.toLowerCase(Locale.ROOT);
+        if ("error".equals(st) || "errored".equals(st)) return 4;
+        if ("waiting".equals(st) || "approval".equals(st)) return 3;
+        if ("running".equals(st) || "active".equals(st)) return 2;
+        return 1;
+    }
+
+    private static GpuServer mergeGpuServer(GpuServer a, GpuServer b) {
+        java.util.TreeMap<Integer, GpuSlot> byIndex = new java.util.TreeMap<>();
+        for (GpuSlot s : a.slots) byIndex.put(s.index, s);
+        for (GpuSlot s : b.slots) {
+            GpuSlot prev = byIndex.get(s.index);
+            if (prev == null) {
+                byIndex.put(s.index, s);
+            } else {
+                boolean ours = prev.ours || s.ours;
+                boolean free = !ours && prev.free && s.free;
+                java.util.LinkedHashSet<String> tasks = new java.util.LinkedHashSet<>(prev.tasks);
+                tasks.addAll(s.tasks);
+                byIndex.put(s.index, new GpuSlot(
+                        s.index,
+                        Math.max(prev.utilPct, s.utilPct),
+                        Math.min(100.0, prev.ownUtilPct + s.ownUtilPct),
+                        Math.max(prev.memPct, s.memPct),
+                        Math.min(100.0, prev.ownMemPct + s.ownMemPct),
+                        Math.max(prev.memUsedMb, s.memUsedMb),
+                        Math.max(prev.memTotalMb, s.memTotalMb),
+                        prev.ownMemMb + s.ownMemMb,
+                        ours, free, new ArrayList<>(tasks)));
+            }
+        }
+        List<GpuSlot> slots = new ArrayList<>(byIndex.values());
+        int total = Math.max(slots.size(), Math.max(a.totalGpus, b.totalGpus));
+        int oursCount = 0, freeCount = 0;
+        double utilSum = 0.0, ownUtilSum = 0.0, memSum = 0.0, ownMemSum = 0.0;
+        for (GpuSlot s : slots) {
+            if (s.ours) oursCount++;
+            if (s.free) freeCount++;
+            utilSum += s.utilPct;
+            ownUtilSum += s.ownUtilPct;
+            memSum += s.memPct;
+            ownMemSum += s.ownMemPct;
+        }
+        int denom = Math.max(1, slots.size());
+        return new GpuServer(
+                a.name,
+                a.occupiedByUs || b.occupiedByUs || oursCount > 0,
+                slots.isEmpty() ? Math.min(total, a.oursGpus + b.oursGpus) : oursCount,
+                slots.isEmpty() ? Math.min(a.freeGpus, b.freeGpus) : freeCount,
+                total,
+                slots.isEmpty() ? Math.max(a.avgUtilPct, b.avgUtilPct) : utilSum / denom,
+                slots.isEmpty() ? Math.min(100.0, a.ownUtilPct + b.ownUtilPct) : Math.min(100.0, ownUtilSum / denom),
+                slots.isEmpty() ? Math.max(a.avgMemPct, b.avgMemPct) : memSum / denom,
+                slots.isEmpty() ? Math.min(100.0, a.ownMemPct + b.ownMemPct) : Math.min(100.0, ownMemSum / denom),
+                slots);
+    }
+
+    private static DeviceItem mergeDeviceItem(DeviceItem a, DeviceItem b) {
+        boolean bBetter = deviceStateRank(b.state) > deviceStateRank(a.state);
+        DeviceItem primary = bBetter ? b : a;
+        DeviceItem secondary = bBetter ? a : b;
+        return new DeviceItem(
+                primary.id, primary.label, primary.kind, primary.state,
+                firstNonEmpty(primary.owner, secondary.owner),
+                firstNonEmpty(primary.reason, secondary.reason),
+                firstNonEmpty(primary.platform, secondary.platform),
+                primary.lastSeenAt.compareTo(secondary.lastSeenAt) >= 0 ? primary.lastSeenAt : secondary.lastSeenAt,
+                a.runningJobs + b.runningJobs,
+                primary.cpuPct != null ? primary.cpuPct : secondary.cpuPct,
+                primary.ramPct != null ? primary.ramPct : secondary.ramPct,
+                primary.diskPct != null ? primary.diskPct : secondary.diskPct,
+                primary.load1 != null ? primary.load1 : secondary.load1);
+    }
+
+    private static int deviceStateRank(String state) {
+        if (state == null) return 0;
+        switch (state.trim().toLowerCase(Locale.ROOT)) {
+            case "online": return 3;
+            case "stale": return 2;
+            case "offline": return 1;
+            default: return 0;
+        }
+    }
+
     /** Returns a copy with reconciled {@link NeedsBreakdown}. */
     public HomePulseModel withNeeds(NeedsBreakdown reconciled) {
         if (reconciled == null) return this;

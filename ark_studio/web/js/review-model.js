@@ -102,6 +102,71 @@ export function noteParts(note) {
     : part));
 }
 
+// Paired inline emphasis wrappers that may surround a review anchor link,
+// e.g. `**[Results](#results)**` or `_[T-1](T-1)_`.
+const ANCHOR_WRAPPERS = [
+  { open: "**", close: "**", wrap: "strong" },
+  { open: "__", close: "__", wrap: "strong" },
+  { open: "~~", close: "~~", wrap: "del" },
+  { open: "*", close: "*", wrap: "em" },
+  { open: "_", close: "_", wrap: "em" },
+];
+
+/**
+ * Splits a review note into `{ markdown }` runs and `{ anchor }` chips while
+ * keeping non-anchor Markdown links (https://, workspace, task:, file:) and
+ * inline formatting (`**bold**`, `` `code` ``, `$math$`, `[[UID]]`) intact
+ * for rich inline rendering.
+ */
+export function richNoteParts(note) {
+  const text = String(note || "");
+  if (!text) return [];
+  const tokens = [];
+  for (const m of text.matchAll(LINK_RE)) {
+    const anchor = parseAnchor(m[2]);
+    if (!anchor) continue;
+    tokens.push({ index: m.index, length: m[0].length, anchor: { ...anchor, label: m[1].trim() } });
+  }
+  for (const m of text.matchAll(BARE_MEDIA_RE)) {
+    const index = m.index + m[1].length;
+    if (tokens.some((tok) => index >= tok.index && index < tok.index + tok.length)) continue;
+    const anchor = parseAnchor(m[2]);
+    if (anchor) tokens.push({ index, length: m[2].length, anchor: { ...anchor, label: "" } });
+  }
+  if (!tokens.length) return [{ markdown: text }];
+  tokens.sort((a, b) => a.index - b.index);
+
+  const rawSlices = [];
+  let last = 0;
+  for (const tok of tokens) {
+    if (tok.index < last) continue;
+    rawSlices.push({ markdown: text.slice(last, tok.index) });
+    rawSlices.push({ anchor: tok.anchor, wrap: "" });
+    last = tok.index + tok.length;
+  }
+  rawSlices.push({ markdown: text.slice(last) });
+
+  // Unwrap paired formatting delimiters like `**[Results](#results)**` so the
+  // anchor chip renders cleanly without stray `**` markers on either side.
+  for (let i = 1; i < rawSlices.length - 1; i += 1) {
+    const cur = rawSlices[i];
+    if (!cur.anchor) continue;
+    const prev = rawSlices[i - 1];
+    const next = rawSlices[i + 1];
+    if (prev?.markdown == null || next?.markdown == null) continue;
+    for (const w of ANCHOR_WRAPPERS) {
+      if (prev.markdown.endsWith(w.open) && next.markdown.startsWith(w.close)) {
+        prev.markdown = prev.markdown.slice(0, -w.open.length);
+        next.markdown = next.markdown.slice(w.close.length);
+        cur.wrap = w.wrap;
+        break;
+      }
+    }
+  }
+
+  return rawSlices.filter((part) => (part.anchor ? true : Boolean(part.markdown)));
+}
+
 /** A short label for an anchor chip when the link has no text. */
 export function anchorLabel(anchor = {}, selfUid = "") {
   if (anchor.label) return anchor.label;

@@ -138,6 +138,7 @@ public class NodeActivity extends BaseActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         if (!ready()) return;
+        commentSortMode = UiModeStore.getContentSortMode(this);
         uid = getIntent().getStringExtra(EXTRA_UID);
         String anchor = getIntent().getStringExtra(EXTRA_ANCHOR);
         pendingAnchor = anchor == null ? "" : anchor;
@@ -149,6 +150,7 @@ public class NodeActivity extends BaseActivity {
         installScrollJumpButton();
         installBottomSheetDrawer();
         installStickyBar();
+        updateStickyBar();
         ActionSheet.bindLongPress(titleView, () -> { if (unit != null) NodeMenu.show(this, titleView, unit, false); });
         addIconAction(R.drawable.ic_web_edit, getString(R.string.web_editor),
                 v -> startActivity(EditorActivity.unit(this, uid)));
@@ -156,6 +158,21 @@ public class NodeActivity extends BaseActivity {
                 v -> { if (unit != null) NodeMenu.show(this, v, unit, false); });
         showLoading();
         reload();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (!ready()) return;
+        SimpleCommentModel.SortMode saved = UiModeStore.getContentSortMode(this);
+        if (saved != commentSortMode) {
+            commentSortMode = saved;
+            if (showingContent && unit != null) {
+                content.removeAllViews();
+                render();
+                if (drawerOpen) paintDrawerContents();
+            }
+        }
     }
 
     @Override
@@ -373,8 +390,6 @@ public class NodeActivity extends BaseActivity {
         showingContent = false;
         commentsSectionAnchor = null;
         if (scrollJumpBtn != null) scrollJumpBtn.setVisibility(View.GONE);
-        if (stickyDivider != null) stickyDivider.setVisibility(View.GONE);
-        if (stickyBar != null) stickyBar.setVisibility(View.GONE);
         if (drawerOpen) closeDrawer();
         super.showLoading();
     }
@@ -498,7 +513,7 @@ public class NodeActivity extends BaseActivity {
 
     private void updateStickyBar() {
         if (stickyBar == null || stickyDivider == null) return;
-        if (!showingContent || unit == null) {
+        if (uid == null || uid.trim().isEmpty()) {
             stickyDivider.setVisibility(View.GONE);
             stickyBar.setVisibility(View.GONE);
             return;
@@ -734,7 +749,8 @@ public class NodeActivity extends BaseActivity {
 
         drawerHeaderTabs.addView(new View(this), Ui.lp(0, 1, 1f));
 
-        if (drawerTab == DRAWER_TAB_COMMENTS && grouped.totalCount > 1) {
+        if ((drawerTab == DRAWER_TAB_COMMENTS && grouped.totalCount > 1)
+                || (drawerTab == DRAWER_TAB_ATTACHMENTS && attachments.size() > 1)) {
             drawerHeaderTabs.addView(buildDrawerCommentSortToggle(), Ui.margins(this, Ui.WRAP, Ui.WRAP, 0, 0, 8, 0));
         }
 
@@ -810,20 +826,27 @@ public class NodeActivity extends BaseActivity {
         box.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuPillBg(this), 0, this, 999));
         box.setPadding(Ui.dp(this, 2.5f), Ui.dp(this, 2.5f), Ui.dp(this, 2.5f), Ui.dp(this, 2.5f));
         box.addView(drawerSortOption(R.string.simple_comment_sort_default,
-                commentSortMode == SimpleCommentModel.SortMode.DEFAULT, () -> {
-                    if (commentSortMode != SimpleCommentModel.SortMode.DEFAULT) {
-                        commentSortMode = SimpleCommentModel.SortMode.DEFAULT;
-                        paintDrawerContents();
-                    }
-                }));
+                commentSortMode == SimpleCommentModel.SortMode.DEFAULT,
+                () -> applyGlobalSortMode(SimpleCommentModel.SortMode.DEFAULT)));
         box.addView(drawerSortOption(R.string.simple_comment_sort_latest,
-                commentSortMode == SimpleCommentModel.SortMode.LATEST, () -> {
-                    if (commentSortMode != SimpleCommentModel.SortMode.LATEST) {
-                        commentSortMode = SimpleCommentModel.SortMode.LATEST;
-                        paintDrawerContents();
-                    }
-                }));
+                commentSortMode == SimpleCommentModel.SortMode.LATEST,
+                () -> applyGlobalSortMode(SimpleCommentModel.SortMode.LATEST)));
         return box;
+    }
+
+    private void applyGlobalSortMode(SimpleCommentModel.SortMode nextMode) {
+        if (commentSortMode == nextMode) return;
+        commentSortMode = nextMode;
+        UiModeStore.setContentSortMode(this, nextMode);
+        if (showingContent && unit != null) {
+            int savedScrollY = scroll.getScrollY();
+            content.removeAllViews();
+            render();
+            scroll.post(() -> scroll.scrollTo(0, savedScrollY));
+        }
+        if (drawerOpen) {
+            paintDrawerContents();
+        }
     }
 
     private View drawerSortOption(int labelRes, boolean active, Runnable onTap) {
@@ -870,11 +893,9 @@ public class NodeActivity extends BaseActivity {
         container.addView(buildDrawerCommentRow(rootNode, false, rootNode.id));
 
         if (!thread.replies.isEmpty()) {
-            boolean resolvedThread = thread.isResolvedThread();
+            boolean collapseByDefault = thread.shouldCollapseRepliesByDefault();
             boolean expanded = expandedReplyThreads.contains(rootNode.id);
-            List<SimpleCommentModel.CommentNode> shown = (resolvedThread && !expanded)
-                    ? java.util.Collections.emptyList()
-                    : thread.visibleReplies(expanded);
+            List<SimpleCommentModel.CommentNode> shown = thread.visibleReplies(expanded);
 
             LinearLayout nestedBox = Ui.column(this);
             nestedBox.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuNestedReplyBg(this), 0, this, 8));
@@ -888,13 +909,11 @@ public class NodeActivity extends BaseActivity {
                 }
             }
 
-            int hidden = resolvedThread ? thread.replies.size() : thread.hiddenReplyCount();
-            if (hidden > 0) {
+            int hidden = thread.hiddenReplyCount();
+            if (collapseByDefault && hidden > 0) {
                 String toggleText = expanded
                         ? getString(R.string.simple_comment_collapse_replies)
-                        : getString(resolvedThread
-                                ? R.string.simple_comment_expand_resolved_replies
-                                : R.string.simple_comment_expand_replies, hidden);
+                        : getString(R.string.simple_comment_expand_resolved_replies, hidden);
                 TextView toggleReplies = Ui.mediumLabel(this, toggleText,
                         12.5f, ZhihuReviewCardView.zhihuBlue(this));
                 toggleReplies.setPadding(0, shown.isEmpty() ? Ui.dp(this, 2) : Ui.dp(this, 8),
@@ -955,9 +974,9 @@ public class NodeActivity extends BaseActivity {
         if (!node.body.isEmpty()) {
             boolean bodyExpanded = expandedLongComments.contains(node.id);
             if (node.isLong && !bodyExpanded) {
-                TextView folded = Ui.label(this, SimpleFeedModel.foldExcerpt(node.body, 220),
+                TextView folded = Ui.label(this, MarkdownView.spannedPreview(this, node.body),
                         isNested ? 13.5f : 14.5f, ZhihuReviewCardView.zhihuBody(this), false);
-                folded.setMaxLines(4);
+                folded.setMaxLines(8);
                 folded.setEllipsize(TextUtils.TruncateAt.END);
                 folded.setLineSpacing(Ui.dp(this, 3), 1f);
                 if (openReply != null) Ui.clickable(folded, v -> openReply.run());
@@ -1184,11 +1203,14 @@ public class NodeActivity extends BaseActivity {
         final String posterUrl;
         final boolean isImage;
         final boolean isVideo;
+        final long createdAtMs;
+        final int order;
 
         DrawerAttachment(
                 long id, String absUrl, String cleanFileName, String displayTitle,
                 String downloadCaption, String mediaRef, String resolvedKind,
-                String ext, String posterUrl, boolean isImage, boolean isVideo) {
+                String ext, String posterUrl, boolean isImage, boolean isVideo,
+                long createdAtMs, int order) {
             this.id = id;
             this.absUrl = absUrl;
             this.cleanFileName = cleanFileName;
@@ -1200,6 +1222,8 @@ public class NodeActivity extends BaseActivity {
             this.posterUrl = posterUrl;
             this.isImage = isImage;
             this.isVideo = isVideo;
+            this.createdAtMs = createdAtMs;
+            this.order = order;
         }
 
         String subtitle(Context c) {
@@ -1225,13 +1249,24 @@ public class NodeActivity extends BaseActivity {
         JSONArray media = unit == null ? null : unit.optJSONArray("media");
         if (media == null || media.length() == 0) return out;
         for (int i = 0; i < media.length(); i++) {
-            DrawerAttachment info = parseDrawerAttachment(media.optJSONObject(i));
+            DrawerAttachment info = parseDrawerAttachment(media.optJSONObject(i), i);
             if (info != null) out.add(info);
+        }
+        if (commentSortMode == SimpleCommentModel.SortMode.LATEST && out.size() > 1) {
+            out.sort((a, b) -> {
+                if (a.createdAtMs != b.createdAtMs && (a.createdAtMs > 0L || b.createdAtMs > 0L)) {
+                    return Long.compare(b.createdAtMs, a.createdAtMs);
+                }
+                if (a.id != b.id && (a.id > 0L || b.id > 0L)) {
+                    return Long.compare(b.id, a.id);
+                }
+                return Integer.compare(b.order, a.order);
+            });
         }
         return out;
     }
 
-    private DrawerAttachment parseDrawerAttachment(JSONObject item) {
+    private DrawerAttachment parseDrawerAttachment(JSONObject item, int order) {
         if (item == null) return null;
         long id = item.optLong("id", 0L);
         String rawField = safeTrim(item.optString("raw_url", ""));
@@ -1278,8 +1313,14 @@ public class NodeActivity extends BaseActivity {
         if (posterUrl.isEmpty()) posterUrl = safeTrim(item.optString("thumbnail_url", ""));
         if (posterUrl.isEmpty()) posterUrl = safeTrim(item.optString("thumb_url", ""));
 
+        String createdRaw = safeTrim(item.optString("created_at", ""));
+        if (createdRaw.isEmpty()) createdRaw = safeTrim(item.optString("uploaded_at", ""));
+        if (createdRaw.isEmpty()) createdRaw = safeTrim(item.optString("updated_at", ""));
+        if (createdRaw.isEmpty()) createdRaw = safeTrim(item.optString("at", ""));
+        long createdAtMs = SimpleFeedModel.parseTimestampMs(createdRaw);
+
         return new DrawerAttachment(id, absUrl, cleanFileName, displayTitle, downloadCaption,
-                mediaRef, resolvedKind, ext, posterUrl, isImage, isVideo);
+                mediaRef, resolvedKind, ext, posterUrl, isImage, isVideo, createdAtMs, order);
     }
 
     private static String extractCleanAttachmentFileName(JSONObject item, String urlField, String rawField) {
@@ -2097,20 +2138,44 @@ public class NodeActivity extends BaseActivity {
     static void media(NodeActivity a, LinearLayout content, JSONObject unit) {
         JSONArray media = unit.optJSONArray("media");
         int count = media == null ? 0 : media.length();
-        Ui.IconButton addBtn = null;
+        LinearLayout trailing = Ui.row(a);
+        trailing.setGravity(Gravity.CENTER_VERTICAL);
+        if (count > 1) {
+            trailing.addView(a.buildDrawerCommentSortToggle(), Ui.margins(a, Ui.WRAP, Ui.WRAP, 0, 0, 6, 0));
+        }
         if (!a.session.isReadOnly()) {
-            addBtn = Ui.iconButton(a, R.drawable.ic_web_plus,
+            Ui.IconButton addBtn = Ui.iconButton(a, R.drawable.ic_web_plus,
                     a.getString(R.string.ni_add_media), a.getString(R.string.ni_add_media), false, false);
             addBtn.setOnClickListener(v -> NodeAttachments.add(a));
+            trailing.addView(addBtn);
         }
-        content.addView(sectionHeader(a, a.getString(R.string.media_count, count), addBtn));
+        content.addView(sectionHeader(a, a.getString(R.string.media_count, count),
+                trailing.getChildCount() > 0 ? trailing : null));
         if (count == 0) {
             content.addView(Ui.small(a, a.getString(R.string.ni_no_media)));
             return;
         }
+        List<JSONObject> ordered = new ArrayList<>(count);
         for (int i = 0; i < count; i++) {
             JSONObject item = media.optJSONObject(i);
-            if (item == null) continue;
+            if (item != null) ordered.add(item);
+        }
+        if (a.commentSortMode == SimpleCommentModel.SortMode.LATEST && ordered.size() > 1) {
+            java.util.Collections.reverse(ordered);
+            ordered.sort((x, y) -> {
+                long tx = SimpleFeedModel.parseTimestampMs(x.optString("created_at",
+                        x.optString("uploaded_at", x.optString("updated_at", x.optString("at", "")))));
+                long ty = SimpleFeedModel.parseTimestampMs(y.optString("created_at",
+                        y.optString("uploaded_at", y.optString("updated_at", y.optString("at", "")))));
+                if (tx != ty && (tx > 0L || ty > 0L)) return Long.compare(ty, tx);
+                long ix = x.optLong("id", 0L);
+                long iy = y.optLong("id", 0L);
+                if (ix != iy && (ix > 0L || iy > 0L)) return Long.compare(iy, ix);
+                return 0;
+            });
+        }
+        for (int i = 0; i < ordered.size(); i++) {
+            JSONObject item = ordered.get(i);
             String raw = item.optString("raw_url", "");
             String url = raw.isEmpty() ? item.optString("url") : Links.absolute(a, raw);
             String kind = item.optString("kind", "");

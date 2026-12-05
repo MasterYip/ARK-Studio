@@ -89,3 +89,16 @@ test("replyNotice is one line: who, node, flattened start of the reply", () => {
   assert.equal(a.who, "codex");
   assert.equal(a.agent, true);
 });
+
+test("sortCommentThreads supports default (chronological) and latest (most recent activity first)", () => {
+  const list = [
+    c(1, "comment", "2026-11-04T09:00:00+00:00"),
+    c(2, "comment", "2026-11-04T12:00:00+00:00"),
+    c(3, "agent_reply", "2026-11-06T08:00:00+00:00", { reply_to: 1, author: "agent:codex" }),
+    c(4, "comment", "2026-11-05T10:00:00+00:00"),
+  ];
+  const threads = m.threadComments(list);
+  assert.deepEqual(m.sortCommentThreads(threads, "default").map((t) => t.comment.id), [1, 2, 4]);
+  // Thread 1 has the latest reply (Nov 6), then thread 4 (Nov 5), then thread 2 (Nov 4).
+  assert.deepEqual(m.sortCommentThreads(threads, "latest").map((t) => t.comment.id), [1, 4, 2]);
+});

@@ -249,6 +249,17 @@ export function containerTitle(name) {
   return containerLabel(name);
 }
 
+/** Ensure the sidebar holding `id` is at least `minWidth` px wide (e.g. split comments). */
+export function ensureViewContainerMinWidth(id, minWidth) {
+  if (!layout) return false;
+  const name = containerOf(layout, id);
+  if (name !== "left" && name !== "right") return false;
+  const current = Number(layout.containers[name]?.size) || 0;
+  if (current >= minWidth) return false;
+  commit(setContainerSize(layout, name, minWidth), { reason: `resize:${name}` });
+  return true;
+}
+
 // ------------------------------------------------------------ rendering
 const splitKeys = (name) => (SECTION_AXIS[name] === "x"
   ? ["workbench.split_left", "workbench.split_right"] : ["workbench.split_above", "workbench.split_below"]);

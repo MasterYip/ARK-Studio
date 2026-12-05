@@ -135,13 +135,21 @@ export function resourcesGraphPanel(ctx) {
   }, content);
   const modeReadBtn = tool(t("graph.mode.read_title"), t("graph.mode.read"), () => setMode("read"), { class: "graph-mode-btn" });
   const modeEditBtn = tool(t("graph.mode.edit_title"), t("graph.mode.edit"), () => setMode("edit"), { class: "graph-mode-btn" });
+  const foldToggleBtn = h("button", {
+    type: "button",
+    class: "resources-fold-toggle",
+    "data-resources-tool": "fold-toggle",
+    title: t("resources.collapse_all_title"),
+    "aria-label": t("topic.fold_all"),
+    "aria-pressed": "false",
+    onclick: () => toggleFoldAll(),
+  }, icon("chevronRight", "sm"), h("span", null, t("topic.fold_all")));
   const fullscreenBtn = tool(t("graph.fullscreen"), icon("expand", "sm"), () => toggleFullscreen(),
     { "data-resources-tool": "fullscreen" });
   const tools = h("div", { class: "graph-tools resources-tools", "data-resources-tools": "" },
     h("div", { class: "graph-mode" }, modeReadBtn, modeEditBtn),
     h("span", { class: "sep" }),
-    tool(t("resources.expand_all_title"), "+", () => foldAll(false), { "data-resources-tool": "expand-all", class: "resources-fold-btn" }),
-    tool(t("resources.collapse_all_title"), "−", () => foldAll(true), { "data-resources-tool": "collapse-all", class: "resources-fold-btn" }),
+    foldToggleBtn,
     tool(t("resources.reset_layout"), icon("refresh", "sm"), () => resetLayout(), { "data-resources-tool": "reset-layout" }),
     h("span", { class: "sep" }),
     tool(t("graph.zoom_in"), icon("zoomIn", "sm"), () => zoomBy(1.2), { "data-resources-tool": "zoom-in" }),
@@ -233,6 +241,7 @@ export function resourcesGraphPanel(ctx) {
     }
     state.waypoints = pristine ? waypoints : null;
     reroute();
+    syncFoldToggleBtn();
     renderFilters();
     renderUnknowns();
     if (!state.fitted) {
@@ -468,8 +477,30 @@ export function resourcesGraphPanel(ctx) {
     applyFold(setCollapsed(state.collapsed, ids, collapse));
   }
 
+  function allCardsCollapsed() {
+    const ids = collapsibleIds(state.model?.cards || []);
+    return ids.length > 0 && ids.every((id) => state.collapsed.has(id));
+  }
+
+  function syncFoldToggleBtn() {
+    const ids = collapsibleIds(state.model?.cards || []);
+    const collapsed = allCardsCollapsed();
+    const label = collapsed ? t("topic.unfold_all") : t("topic.fold_all");
+    const tip = collapsed ? t("resources.expand_all_title") : t("resources.collapse_all_title");
+    foldToggleBtn.disabled = ids.length === 0;
+    foldToggleBtn.classList.toggle("active", collapsed);
+    foldToggleBtn.setAttribute("aria-pressed", collapsed ? "true" : "false");
+    foldToggleBtn.setAttribute("aria-label", label);
+    foldToggleBtn.title = tip;
+    foldToggleBtn.replaceChildren(icon(collapsed ? "chevron" : "chevronRight", "sm"), h("span", null, label));
+  }
+
   function foldAll(collapse) {
     applyFold(setCollapsed(state.collapsed, collapsibleIds(state.model?.cards), collapse));
+  }
+
+  function toggleFoldAll() {
+    foldAll(!allCardsCollapsed());
   }
 
   function toggleFold(id) {

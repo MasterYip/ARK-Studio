@@ -11,9 +11,11 @@ import { h } from "./dom.js";
 import { t, getLang } from "./i18n.js";
 import { icon } from "./icons.js";
 import { api, authenticatedUrl, clearClientData, getMobileToken, setTabProject } from "./api.js";
-import { toast } from "./components.js";
+import { openModal, toast } from "./components.js";
 import { S, setLanguage, setTheme } from "./state.js";
 import { openContextMenu } from "./context-menu.js";
+import { remoteAccessOffered } from "./remote-access-model.js";
+import { tunnelPromptState } from "./mobile-tunnel-model.js";
 import { readThemePref, resolveTheme, setDisplayPrefs, systemPrefersDark, writeThemePref } from "./appearance.js";
 import { setAppearanceOverrides } from "./appearance-overrides.js";
 import { adoptShortcutPrefs, hasCustomShortcuts, onShortcutsChange, shortcutPrefs } from "./shortcuts.js";
@@ -327,17 +329,65 @@ function goToProfile(ctx) {
   else ctx.navigateWorkspace?.("settings");
 }
 
-function goToMobile(ctx) {
+function openSettingsTab(ctx, tabId, fallbackScope = "personal") {
   if (typeof ctx?.openSettingsAt === "function") {
-    ctx.openSettingsAt("mobile");
+    ctx.openSettingsAt(tabId);
     return;
   }
   try {
-    localStorage.setItem("ark.settingsScope", "personal");
-    localStorage.setItem("ark.settingsTab", "mobile");
+    localStorage.setItem("ark.settingsScope", fallbackScope);
+    localStorage.setItem("ark.settingsTab", tabId);
   } catch { /* ignore */ }
   if (S.tab === "settings") ctx.refresh?.();
   else ctx.navigateWorkspace?.("settings");
+}
+
+async function goToMobile(ctx) {
+  const hostname = typeof location !== "undefined" ? location.hostname : "";
+  const localMachine = remoteAccessOffered({ local: S.session?.local, hostname });
+  if (localMachine && !getMobileToken()) {
+    try {
+      const [connection, tunnel] = await Promise.all([
+        api.connectionInfo().catch(() => null),
+        api.mobileTunnel().catch(() => null),
+      ]);
+      const promptKind = tunnelPromptState(connection, tunnel, {
+        local: S.session?.local,
+        hostname,
+      });
+      if (promptKind === "enable") {
+        openModal({
+          title: t("profile.connect_phone_tunnel_title"),
+          body: h("div", { class: "stack", style: { gap: "10px" } },
+            h("p", { style: { margin: 0 } }, t("profile.connect_phone_tunnel_body")),
+            h("div", { class: "settings-note", style: { marginTop: 0 } }, icon("info", "sm"),
+              h("div", null, t("profile.connect_phone_tunnel_hint")))),
+          actions: [
+            { label: t("profile.connect_phone_still_open"), ghost: true, onClick: () => openSettingsTab(ctx, "mobile", "personal") },
+            { label: t("profile.connect_phone_open_tunnel"), ghost: true, onClick: () => openSettingsTab(ctx, "tunnel", "admin") },
+            {
+              label: t("profile.connect_phone_enable_tunnel"),
+              primary: true,
+              onClick: async () => {
+                try {
+                  await api.setMobileTunnel({ enabled: true });
+                  toast(t("profile.connect_phone_tunnel_starting"), "ok");
+                } catch (err) {
+                  toast(err.message, "err");
+                }
+                openSettingsTab(ctx, "tunnel", "admin");
+              },
+            },
+          ],
+        });
+        return;
+      }
+      if (promptKind === "starting") {
+        toast(t("profile.connect_phone_tunnel_starting"), "ok");
+      }
+    } catch { /* fall through to mobile settings */ }
+  }
+  openSettingsTab(ctx, "mobile", "personal");
 }
 
 // Accounts signed in on this browser (GET /api/auth/accounts): the server
@@ -773,13 +823,13 @@ function renderPasswordPanel(ctx) {
   const panel = h("section", { class: "panel settings-panel profile-password", "data-password-panel": "1" },
     h("div", { class: "panel-head" }, h("h3", null, t("profile.change_password"))));
   if (session.local) {
-    panel.append(h("div", { class: "settings-note" }, icon("info", "sm"),
-      h("div", null, t("profile.password_local"))));
+    panel.append(h("div", { class: "settings-footnote" }, icon("info", "sm"),
+      h("span", null, t("profile.password_local"))));
     return panel;
   }
   if (prefsState.profile?.permissions?.device) {
-    panel.append(h("div", { class: "settings-note" }, icon("info", "sm"),
-      h("div", null, t("profile.password_device"))));
+    panel.append(h("div", { class: "settings-footnote" }, icon("info", "sm"),
+      h("span", null, t("profile.password_device"))));
     return panel;
   }
   const current = h("input", { class: "input", type: "password", autocomplete: "current-password",
@@ -830,8 +880,9 @@ function renderPasswordPanel(ctx) {
       field(t("profile.current_password"), current, { full: true }),
       field(t("profile.new_password"), next, { hint: t("profile.password_short", { n: MIN_PASSWORD }) }),
       field(t("profile.confirm_password"), confirm)),
-    h("label", { class: "row tight profile-revoke-tokens" }, revokeTokens,
-      h("span", null, t("tokens.password_revoke"))),
+    h("label", { class: "settings-toggle-row profile-revoke-tokens", style: { padding: "6px 0" } }, revokeTokens,
+      h("div", { class: "settings-toggle-copy" },
+        h("span", { class: "settings-toggle-title" }, t("tokens.password_revoke")))),
     error,
     h("div", { class: "assistant-api-actions" }, button, status));
   return panel;

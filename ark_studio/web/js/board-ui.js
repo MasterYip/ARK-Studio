@@ -245,17 +245,41 @@ export function messageBoard(ctx, { project = "", title = "", onOpenProject = nu
 }
 
 /** Opens a unit in the right-hand Inspector side drawer without leaving #/myboard. */
+function findBoardScrollParent(el) {
+  let node = el?.parentElement;
+  while (node && node !== document.body && node !== document.documentElement) {
+    const ov = getComputedStyle(node).overflowY;
+    if ((ov === "auto" || ov === "scroll" || ov === "overlay") && node.scrollHeight > node.clientHeight + 1) {
+      return node;
+    }
+    node = node.parentElement;
+  }
+  return document.scrollingElement || document.documentElement;
+}
+
 async function openUnitInSideDrawer(baseCtx, projectId, projectName, uid, anchor = null, opts = {}) {
   if (!uid || !baseCtx) return;
+  const boardEl = document.querySelector(".myboard-page, .mb-global");
+  const sp = boardEl ? findBoardScrollParent(boardEl) : null;
+  const savedTop = sp ? sp.scrollTop : null;
+  const restore = () => {
+    if (sp && savedTop != null && Math.abs(sp.scrollTop - savedTop) > 1) sp.scrollTop = savedTop;
+  };
   if (baseCtx.S?.project?.id === projectId || !projectId) {
-    return baseCtx.openUnit?.(uid, anchor, { revealPane: true, ...(opts || {}) });
+    const res = await baseCtx.openUnit?.(uid, anchor, { revealPane: true, ...(opts || {}) });
+    restore();
+    return res;
   }
   if (baseCtx.switchProject) {
     await baseCtx.switchProject({ id: projectId, name: projectName || projectId }, {
       keepPage: true,
       silent: true,
-      afterOpen: () => { baseCtx.openUnit?.(uid, anchor, { revealPane: true, ...(opts || {}) }); },
+      afterOpen: () => {
+        baseCtx.openUnit?.(uid, anchor, { revealPane: true, ...(opts || {}) });
+        restore();
+      },
     });
+    restore();
     return;
   }
   return openInProject(baseCtx, projectId, `#/editor/${enc(`unit:${uid}`)}`, projectName || projectId);
@@ -552,6 +576,7 @@ export function globalBoard(ctx, { onModeChange = null, simpleMode = false, crea
   root.append(head, body);
   let simpleWrap = null;
   let simpleTopSlot = null;
+  let simpleMonitorSlot = null;
   let simpleLinesSlot = null;
   let simpleFeedEl = null;
   // Pin item & project ordering during live interactions (unread -> read) and reset on explicit refresh / re-entry.
@@ -984,8 +1009,13 @@ export function globalBoard(ctx, { onModeChange = null, simpleMode = false, crea
     const isFiltered = selectedProjects !== null;
     const scopedEntries = filterEntriesByProjects(allEntries, selectedProjects);
     const scopedProjects = scopedEntries.map((e) => e.project);
-    const scopedAllUnfilteredRead = allBoardMessages(data || {}, { onlyUnread: false, projects: selectedProjects });
-    const scopedAll = allBoardMessages(data || {}, { onlyUnread, projects: selectedProjects });
+    const dropDoneSessions = (list) => list.filter((m) => {
+      if (m?.kind !== "session") return true;
+      const st = String(m.item?.state || m.item?.status || "").toLowerCase();
+      return st !== "done" && st !== "completed";
+    });
+    const scopedAllUnfilteredRead = dropDoneSessions(allBoardMessages(data || {}, { onlyUnread: false, projects: selectedProjects }));
+    const scopedAll = dropDoneSessions(allBoardMessages(data || {}, { onlyUnread, projects: selectedProjects }));
     const scopedCounts = messageCounts(scopedAllUnfilteredRead);
     const visibleWithMsgs = filterUnreadProjects(scopedEntries, onlyUnread).length;
     const counts = unifiedKindCounts(scopedAll);
@@ -1008,7 +1038,7 @@ export function globalBoard(ctx, { onModeChange = null, simpleMode = false, crea
     for (const s of aggPulse?.token_series?.sessions || []) if (s.id && s.project_id) sessionProjMap.set(s.id, s.project_id);
     const resolvePid = (item) => item?.project_id || fallbackPid;
     const focusUnifiedNeeds = (kind) => {
-      if (simpleMode && simpleFeedEl?.focusChannel && simpleFeedEl.focusChannel(kind)) {
+      if (simpleFeedEl?.focusChannel && simpleFeedEl.focusChannel(kind)) {
         return;
       }
       const target = {
@@ -1103,11 +1133,12 @@ export function globalBoard(ctx, { onModeChange = null, simpleMode = false, crea
     const topRow = h("div", { class: "ov-top mb-unified-top" },
       heroCard,
       sharedRuntimeOpts ? runtimeCommandPanel(ctx, { ...sharedRuntimeOpts, layout: "summary" }) : null);
-    if (!simpleMode) wrap.appendChild(topRow);
-
-    // 2. Home-layout 3-Column Live Runtime Monitor Deck (Agents / GPU / Devices) — Full Mode only
-    if (!simpleMode && sharedRuntimeOpts) {
-      wrap.appendChild(runtimeCommandPanel(ctx, { ...sharedRuntimeOpts, layout: "monitors" }));
+    const monitorDeckEl = (!simpleMode && sharedRuntimeOpts)
+      ? runtimeCommandPanel(ctx, { ...sharedRuntimeOpts, layout: "monitors" })
+      : null;
+    if (!simpleMode && typeof createSimpleFeed !== "function") {
+      wrap.appendChild(topRow);
+      if (monitorDeckEl) wrap.appendChild(monitorDeckEl);
     }
 
     // 3. Home-layout Needs You panel (hc-panel): strictly aligned 1:1 with NeedsYou
@@ -1250,12 +1281,47 @@ export function globalBoard(ctx, { onModeChange = null, simpleMode = false, crea
       }
     }
 
+    const finishUnifiedMount = (unifiedPanel) => {
+      if (typeof createSimpleFeed === "function") {
+        if (!simpleWrap) {
+          simpleTopSlot = h("div", { class: "mb-simple-top-slot" });
+          simpleMonitorSlot = h("div", { class: "mb-simple-monitor-slot" });
+          simpleLinesSlot = h("div", { class: "mb-simple-lines-slot" });
+          simpleFeedEl = createSimpleFeed({ renderLinesView: () => simpleLinesSlot });
+          simpleWrap = h("div", {
+            class: `mb-unified-wrap mb-unified-home ov-page${simpleMode ? " mb-simple-wrap" : " mb-full-feed-wrap"}`,
+          }, simpleTopSlot, simpleMonitorSlot, simpleFeedEl);
+        }
+        simpleTopSlot.replaceChildren(topRow);
+        if (monitorDeckEl) {
+          simpleMonitorSlot.hidden = false;
+          simpleMonitorSlot.replaceChildren(monitorDeckEl);
+        } else {
+          simpleMonitorSlot.hidden = true;
+          clear(simpleMonitorSlot);
+        }
+        simpleLinesSlot.replaceChildren(unifiedPanel);
+        if (simpleWrap.parentElement !== body || body.childElementCount !== 1) {
+          body.replaceChildren(simpleWrap);
+        }
+        const needsByProject = new Map();
+        for (const [pid, p] of pCtxMap) {
+          if (p.loaded && Array.isArray(p.S?.needsYou)) needsByProject.set(pid, p.S.needsYou);
+        }
+        const freshSync = pendingFreshSync;
+        pendingFreshSync = false;
+        simpleFeedEl?.syncExternalBoard?.({ data, selectedProjects, onlyUnread, fresh: freshSync, needsByProject });
+        return;
+      }
+      wrap.appendChild(unifiedPanel);
+      body.replaceChildren(wrap);
+    };
+
     if (!shownEntries.length) {
       const noProjectsPicked = isFiltered && selectedProjects.length === 0;
       if (loadingNeedsCount > 0 && !noProjectsPicked) {
         panel.appendChild(h("div", { class: "empty sm hc-empty muted" }, t("action.loading")));
-        wrap.appendChild(panel);
-        body.appendChild(wrap);
+        finishUnifiedMount(panel);
         return;
       }
       const emptyMsg = noProjectsPicked
@@ -1281,8 +1347,7 @@ export function globalBoard(ctx, { onModeChange = null, simpleMode = false, crea
             class: "btn sm ghost mb-show-all-btn", type: "button",
             onclick: () => setSelectedProjects(null, availableIds),
           }, t("mb.all_projects")) : null));
-      wrap.appendChild(panel);
-      body.appendChild(wrap);
+      finishUnifiedMount(panel);
       return;
     }
 
@@ -1487,30 +1552,7 @@ export function globalBoard(ctx, { onModeChange = null, simpleMode = false, crea
         }, `L${i + 1}`))));
     }
 
-    if (simpleMode && typeof createSimpleFeed === "function") {
-      if (!simpleWrap) {
-        simpleTopSlot = h("div", { class: "mb-simple-top-slot" });
-        simpleLinesSlot = h("div", { class: "mb-simple-lines-slot" });
-        simpleFeedEl = createSimpleFeed({ renderLinesView: () => simpleLinesSlot });
-        simpleWrap = h("div", { class: "mb-unified-wrap mb-unified-home ov-page mb-simple-wrap" }, simpleTopSlot, simpleFeedEl);
-      }
-      simpleTopSlot.replaceChildren(topRow);
-      simpleLinesSlot.replaceChildren(panel);
-      if (simpleWrap.parentElement !== body) {
-        body.replaceChildren(simpleWrap);
-      }
-      const needsByProject = new Map();
-      for (const [pid, p] of pCtxMap) {
-        if (p.loaded && Array.isArray(p.S?.needsYou)) needsByProject.set(pid, p.S.needsYou);
-      }
-      const freshSync = pendingFreshSync;
-      pendingFreshSync = false;
-      simpleFeedEl?.syncExternalBoard?.({ data, selectedProjects, onlyUnread, fresh: freshSync, needsByProject });
-      return;
-    }
-
-    wrap.appendChild(panel);
-    body.appendChild(wrap);
+    finishUnifiedMount(panel);
   };
 
   const paintLanes = (onlyUnread, selectedProjects, availableIds) => {
@@ -1519,7 +1561,7 @@ export function globalBoard(ctx, { onModeChange = null, simpleMode = false, crea
     const scoped = filterUnreadMessages(allMsgs, onlyUnread);
     if (!scoped.length) {
       if (isFiltered && selectedProjects.length === 0) {
-        body.appendChild(h("div", { class: "mb-empty" }, icon("check", "sm"), " ", t("mb.filter_project_empty"),
+        body.replaceChildren(h("div", { class: "mb-empty" }, icon("check", "sm"), " ", t("mb.filter_project_empty"),
           h("button", {
             class: "btn sm ghost mb-show-all-btn", type: "button",
             onclick: () => setSelectedProjects(null, availableIds),
@@ -1527,14 +1569,14 @@ export function globalBoard(ctx, { onModeChange = null, simpleMode = false, crea
         return;
       }
       if (onlyUnread && allMsgs.length) {
-        body.appendChild(h("div", { class: "mb-empty" }, icon("check", "sm"), " ", t("mb.unread_empty"),
+        body.replaceChildren(h("div", { class: "mb-empty" }, icon("check", "sm"), " ", t("mb.unread_empty"),
           h("button", {
             class: "btn sm ghost mb-show-all-btn", type: "button",
             onclick: () => { prefs.onlyUnread = false; savePrefs(prefs); paint(); },
           }, t("mb.show_all"))));
         return;
       }
-      body.appendChild(h("div", { class: "mb-empty" }, icon("check", "sm"), " ", t("mb.global_empty"),
+      body.replaceChildren(h("div", { class: "mb-empty" }, icon("check", "sm"), " ", t("mb.global_empty"),
         isFiltered
           ? h("button", {
             class: "btn sm ghost mb-show-all-btn", type: "button",
@@ -1566,12 +1608,17 @@ export function globalBoard(ctx, { onModeChange = null, simpleMode = false, crea
             : h("div", { class: "mb-col-cards" }, h("div", { class: "mb-col-empty muted" }, t("mb.col_empty"))))
           : null);
     }));
-    body.appendChild(cols);
+    body.replaceChildren(cols);
   };
 
   const paint = () => {
-    clear(head);
-    if (!simpleMode || !simpleWrap || !data) clear(body);
+    const scrollParent = root.isConnected ? findBoardScrollParent(root) : null;
+    const savedScrollTop = scrollParent ? scrollParent.scrollTop : null;
+    const restoreScroll = () => {
+      if (scrollParent && savedScrollTop != null && Math.abs(scrollParent.scrollTop - savedScrollTop) > 1) {
+        scrollParent.scrollTop = savedScrollTop;
+      }
+    };
     const onlyUnread = Boolean(prefs.onlyUnread);
     const viewMode = simpleMode ? "unified" : normalizeGlobalBoardMode(prefs.viewMode);
     root.dataset.viewMode = viewMode;
@@ -1590,7 +1637,7 @@ export function globalBoard(ctx, { onModeChange = null, simpleMode = false, crea
     // In unified mode, Hero is pinned directly at the top and hosts all header controls.
     head.hidden = viewMode === "unified" && Boolean(data);
     if (!head.hidden) {
-      head.append(...[
+      head.replaceChildren(...[
         h("div", { class: "mb-title" },
           h("span", { class: "mb-title-text" }, t("mb.global_summary", { n: entries.length })),
           totalCounts.new ? h("span", { class: "mb-new" }, t("mb.new_n", { n: totalCounts.new })) : null,
@@ -1611,43 +1658,50 @@ export function globalBoard(ctx, { onModeChange = null, simpleMode = false, crea
             }, icon("arrowRight", "sm"), h("span", { class: "fold-label" }, t("topic.fold_all"))))
           : null,
       ].filter(Boolean));
+    } else {
+      clear(head);
     }
-    if (!data) { body.appendChild(h("div", { class: "mb-empty muted" }, t("action.loading"))); return; }
+    if (!data) { body.replaceChildren(h("div", { class: "mb-empty muted" }, t("action.loading"))); restoreScroll(); return; }
     if (viewMode === "unified") {
       paintUnified(allEntries, onlyUnread);
+      restoreScroll();
       if (filterOpen) requestAnimationFrame(() => renderFilterPopover());
       return;
     }
     if (viewMode === "lanes") {
       paintLanes(onlyUnread, selectedProjects, availableIds);
+      restoreScroll();
       if (filterOpen) requestAnimationFrame(() => renderFilterPopover());
       return;
     }
     if (!entries.length) {
       if (isFiltered && selectedProjects.length === 0) {
-        body.appendChild(h("div", { class: "mb-empty" }, icon("check", "sm"), " ", t("mb.filter_project_empty"),
+        body.replaceChildren(h("div", { class: "mb-empty" }, icon("check", "sm"), " ", t("mb.filter_project_empty"),
           h("button", {
             class: "btn sm ghost mb-show-all-btn", type: "button",
             onclick: () => setSelectedProjects(null, availableIds),
           }, t("mb.all_projects"))));
+        restoreScroll();
         if (filterOpen) requestAnimationFrame(() => renderFilterPopover());
         return;
       }
       if (onlyUnread && projectScopedEntries.length) {
-        body.appendChild(h("div", { class: "mb-empty" }, icon("check", "sm"), " ", t("mb.unread_empty"),
+        body.replaceChildren(h("div", { class: "mb-empty" }, icon("check", "sm"), " ", t("mb.unread_empty"),
           h("button", {
             class: "btn sm ghost mb-show-all-btn", type: "button",
             onclick: () => { prefs.onlyUnread = false; savePrefs(prefs); paint(); },
           }, t("mb.show_all"))));
+        restoreScroll();
         if (filterOpen) requestAnimationFrame(() => renderFilterPopover());
         return;
       }
-      body.appendChild(h("div", { class: "mb-empty" }, icon("check", "sm"), " ", t("mb.global_empty"),
+      body.replaceChildren(h("div", { class: "mb-empty" }, icon("check", "sm"), " ", t("mb.global_empty"),
         isFiltered
           ? h("button", {
             class: "btn sm ghost mb-show-all-btn", type: "button",
             onclick: () => setSelectedProjects(null, availableIds),
           }, t("mb.all_projects")) : null));
+      restoreScroll();
       if (filterOpen) requestAnimationFrame(() => renderFilterPopover());
       return;
     }
@@ -1723,7 +1777,8 @@ export function globalBoard(ctx, { onModeChange = null, simpleMode = false, crea
         grid.appendChild(section);
       }
     }
-    body.appendChild(grid);
+    body.replaceChildren(grid);
+    restoreScroll();
     if (filterOpen) requestAnimationFrame(() => renderFilterPopover());
     // Warm the top 3 projects in the background for 0ms seamless entry (T-0242).
     if (ids.length && ctx.prefetchProject?.prefetchTop) {
@@ -1982,6 +2037,11 @@ document.addEventListener("ark:needs-changed", (event) => {
     activeGlobalBoardRepaint?.();
     scheduleGlobalBoardReload();
   }
+});
+
+window.addEventListener("ark:session-prefs-changed", () => {
+  boards.clear();
+  loadBoard("", { fresh: true }).catch(() => {});
 });
 
 // ------------------------------------------------------------- entry points

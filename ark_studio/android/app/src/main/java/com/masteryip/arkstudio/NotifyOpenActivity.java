@@ -57,6 +57,12 @@ public final class NotifyOpenActivity extends Activity {
             return;
         }
         Accounts.select(this, session.serverUrl);
+        if (UiModeStore.isSimpleMode(this, session)) {
+            // In Simple Mode, never auto-switch the user's active working project when opening another
+            // project's notification; SimpleFeedDetailActivity and RunActivity scope via X-ARK-Project.
+            open(in);
+            return;
+        }
         if (project == null || project.isEmpty() || project.equals(session.projectId) || !session.canSwitchProjects()) {
             open(in);
             return;
@@ -87,7 +93,14 @@ public final class NotifyOpenActivity extends Activity {
     private void open(Intent in) {
         String type = in.getStringExtra(EXTRA_TYPE);
         String ref = in.getStringExtra(EXTRA_REF);
+        String targetProject = in.getStringExtra(EXTRA_PROJECT);
         AccountSession active = Accounts.active(this);
+        String effectiveProj = (targetProject != null && !targetProject.isEmpty())
+                ? targetProject
+                : (active == null ? "" : active.projectId);
+        String effectiveProjName = (active != null && effectiveProj.equals(active.projectId))
+                ? active.projectName
+                : effectiveProj;
         boolean simple = UiModeStore.isSimpleMode(this, active);
         Intent home = ShellActivity.intent(this, simple ? ShellActivity.SIMPLE_TAB_FEED : ShellActivity.TAB_HOME)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -95,8 +108,8 @@ public final class NotifyOpenActivity extends Activity {
         if ("review_group".equals(type) && ref != null && !ref.isEmpty()) {
             target = SimpleFeedDetailActivity.intentForReviewGroup(
                     this,
-                    active == null ? "" : active.projectId,
-                    active == null ? "" : active.projectName,
+                    effectiveProj,
+                    effectiveProjName,
                     ref,
                     in.getStringExtra(EXTRA_TITLE),
                     "");
@@ -104,8 +117,8 @@ public final class NotifyOpenActivity extends Activity {
             if (simple) {
                 target = SimpleFeedDetailActivity.intentForUnit(
                         this,
-                        active == null ? "" : active.projectId,
-                        active == null ? "" : active.projectName,
+                        effectiveProj,
+                        effectiveProjName,
                         ref,
                         in.getStringExtra(EXTRA_TITLE),
                         in.getStringExtra(EXTRA_UNIT_TYPE));
@@ -113,8 +126,8 @@ public final class NotifyOpenActivity extends Activity {
                 target = SimpleFeedDetailActivity.isReviewGroupRef(ref)
                         ? SimpleFeedDetailActivity.intentForReviewGroup(
                                 this,
-                                active == null ? "" : active.projectId,
-                                active == null ? "" : active.projectName,
+                                effectiveProj,
+                                effectiveProjName,
                                 ref,
                                 in.getStringExtra(EXTRA_TITLE),
                                 "")
@@ -123,7 +136,7 @@ public final class NotifyOpenActivity extends Activity {
                                 : NodeActivity.intent(this, ref));
             }
         } else if ("session".equals(type) && ref != null && !ref.isEmpty()) {
-            target = RunActivity.intent(this, ref, in.getStringExtra(EXTRA_TITLE));
+            target = RunActivity.intent(this, ref, in.getStringExtra(EXTRA_TITLE), effectiveProj);
         }
         if (target == null) startActivity(home);
         else startActivities(new Intent[]{home, target});

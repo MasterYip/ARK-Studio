@@ -7,11 +7,20 @@ export const SIMPLE_FEED_CHANNELS = [
   "approval",   // 审批
   "acceptance", // 验收
   "decision",   // 决策
-  "comment",    // 评论（包括 @、评论回复、agent 评论回复）
   "assigned",   // 分配给我
+  "comment",    // 评论（位于最后，与前面内容隔离）
+];
+
+export const COMMENT_SUB_CHANNELS = [
+  "all",     // 全部
+  "reply",   // 评论回复
+  "mention", // @我的
+  "waiting", // 等待回答
 ];
 
 export const SIMPLE_FEED_LAYOUTS = ["reading", "waterfall", "lines"];
+export const NO_BRANCH_VALUE = "__none__";
+export const NO_ASSIGNEE_VALUE = "__unassigned__";
 const LAYOUT_STORAGE_KEY = "ark.simpleFeed.layout.v1";
 
 const KIND_PRIORITY = {
@@ -50,19 +59,28 @@ function firstNonEmpty(...vals) {
   return "";
 }
 
-export function loadSimpleFeedLayout(storage = typeof localStorage !== "undefined" ? localStorage : null) {
+export function loadSimpleFeedLayout(
+  storage = typeof localStorage !== "undefined" ? localStorage : null,
+  { storageKey = LAYOUT_STORAGE_KEY, defaultLayout = "reading" } = {},
+) {
+  const fallback = SIMPLE_FEED_LAYOUTS.includes(defaultLayout) ? defaultLayout : "reading";
   try {
-    const v = storage?.getItem?.(LAYOUT_STORAGE_KEY);
-    return SIMPLE_FEED_LAYOUTS.includes(v) ? v : "reading";
+    const v = storage?.getItem?.(storageKey);
+    return SIMPLE_FEED_LAYOUTS.includes(v) ? v : fallback;
   } catch {
-    return "reading";
+    return fallback;
   }
 }
 
-export function saveSimpleFeedLayout(layout, storage = typeof localStorage !== "undefined" ? localStorage : null) {
-  const next = SIMPLE_FEED_LAYOUTS.includes(layout) ? layout : "reading";
+export function saveSimpleFeedLayout(
+  layout,
+  storage = typeof localStorage !== "undefined" ? localStorage : null,
+  { storageKey = LAYOUT_STORAGE_KEY, defaultLayout = "reading" } = {},
+) {
+  const fallback = SIMPLE_FEED_LAYOUTS.includes(defaultLayout) ? defaultLayout : "reading";
+  const next = SIMPLE_FEED_LAYOUTS.includes(layout) ? layout : fallback;
   try {
-    storage?.setItem?.(LAYOUT_STORAGE_KEY, next);
+    storage?.setItem?.(storageKey, next);
   } catch { /* storage unavailable */ }
   return next;
 }
@@ -135,7 +153,28 @@ export function classifyFeedKind(groupKey, item) {
 }
 
 export function isReviewableKind(kind) {
-  return ["acceptance", "approval", "decision", "comment", "delivery"].includes(kind);
+  return ["acceptance", "approval", "decision", "delivery"].includes(kind);
+}
+
+/**
+ * Classifies an item into one of the isolated Comment channel sub-kinds:
+ *  - "reply":   comment replies
+ *  - "mention": @mentions
+ *  - "waiting": agent_reply, question, or waiting agent sessions needing an answer
+ * Returns "" for non-comment items.
+ */
+export function commentSubKind(item) {
+  if (!item) return "";
+  if (item.kind === "comment") {
+    const rk = String(item.replyKind || "").toLowerCase();
+    if (rk === "mention") return "mention";
+    if (rk === "agent_reply" || rk === "question" || rk === "waiting") return "waiting";
+    return "reply";
+  }
+  if (item.kind === "session" && String(item.status || "").toLowerCase() === "waiting") {
+    return "waiting";
+  }
+  return "";
 }
 
 export function isCriticalImportance(item) {
@@ -236,6 +275,7 @@ export function extractMediaRefs(item, bodyText = "", reviewNote = "", { project
       mime: String(meta.mime || ""),
       from: meta.from || null,
       isNew: Boolean(meta.new),
+      createdAt: String(meta.created_at || meta.updated_at || meta.at || ""),
     });
   };
 
@@ -274,6 +314,7 @@ export function extractMediaRefs(item, bodyText = "", reviewNote = "", { project
         mime,
         from: entry.from || null,
         new: Boolean(entry.new),
+        created_at: entry.created_at || entry.updated_at || entry.at || "",
       });
     }
   }
@@ -291,6 +332,40 @@ export function extractMediaRefs(item, bodyText = "", reviewNote = "", { project
     push(mediaRawUrl(m[1], projectId, currentProjectId), { isImage: true });
   }
   return out;
+}
+
+/**
+ * Orders extracted media attachments for modal display:
+ * - "default": natural extraction / document order.
+ * - "latest": newest first (createdAt desc, else isNew first, else numeric id desc, else reverse order).
+ */
+export function sortMediaAttachments(media, mode = "default") {
+  const list = Array.isArray(media) ? media.slice() : [];
+  if (mode !== "latest" || list.length <= 1) return list;
+  const indexed = list.map((item, idx) => ({ item, idx }));
+  const timeOf = (m) => {
+    const raw = String(m?.createdAt || m?.created_at || m?.updated_at || m?.at || "").trim();
+    if (!raw) return 0;
+    const ms = Date.parse(raw);
+    return Number.isFinite(ms) ? ms : 0;
+  };
+  const numIdOf = (m) => {
+    const n = Number(m?.id);
+    if (Number.isFinite(n) && n > 0) return n;
+    const url = String(m?.raw_url || m?.url || "");
+    const match = /\/media\/(\d+)\b/.exec(url);
+    return match ? Number(match[1]) || 0 : 0;
+  };
+  indexed.sort((a, b) => {
+    const ta = timeOf(a.item), tb = timeOf(b.item);
+    if (ta !== tb) return tb - ta;
+    const na = a.item?.isNew ? 1 : 0, nb = b.item?.isNew ? 1 : 0;
+    if (na !== nb) return nb - na;
+    const ia = numIdOf(a.item), ib = numIdOf(b.item);
+    if (ia !== ib) return ib - ia;
+    return b.idx - a.idx;
+  });
+  return indexed.map((x) => x.item);
 }
 
 function extractAuthorUser(rawAuthor = "", authorLabel = "") {
@@ -342,13 +417,14 @@ function extractBranches(item) {
   return out;
 }
 
-export function extractBranchOptions(items, { projectIds = null } = {}) {
+export function extractBranchOptions(items, { projectIds = null, assignee = "" } = {}) {
   if (!Array.isArray(items) || !items.length) return [];
   const projSet = projectIds && projectIds.size ? projectIds : null;
   const counts = new Map();
   for (const it of items) {
     if (!it || !Array.isArray(it.branches) || !it.branches.length) continue;
     if (projSet && !projSet.has(it.projectId)) continue;
+    if (!matchesAssignee(it, assignee)) continue;
     for (const b of it.branches) {
       counts.set(b, (counts.get(b) || 0) + 1);
     }
@@ -356,6 +432,106 @@ export function extractBranchOptions(items, { projectIds = null } = {}) {
   return [...counts.entries()]
     .map(([name, count]) => ({ name, count }))
     .sort((a, b) => (b.count - a.count) || a.name.localeCompare(b.name));
+}
+
+/**
+ * Builds a multi-level hierarchical research line tree from `item.branches`
+ * (e.g. `"art/pbr/metal"` -> `"art"` -> `"art/pbr"` -> `"art/pbr/metal"`),
+ * deduplicating subtree counts so an item with multiple child branches under
+ * the same parent counts only once for that parent.
+ */
+export function extractBranchTree(items, { projectIds = null, assignee = "" } = {}) {
+  const projSet = projectIds && projectIds.size ? projectIds : null;
+  const nodes = new Map();
+  const roots = [];
+  let unassignedCount = 0;
+  let totalCount = 0;
+
+  const ensureNode = (path) => {
+    let node = nodes.get(path);
+    if (node) return node;
+    const segs = path.split("/");
+    node = {
+      path,
+      label: segs[segs.length - 1],
+      depth: segs.length - 1,
+      ownCount: 0,
+      count: 0,
+      children: [],
+    };
+    nodes.set(path, node);
+    if (segs.length > 1) {
+      const parent = ensureNode(segs.slice(0, -1).join("/"));
+      parent.children.push(node);
+    } else {
+      roots.push(node);
+    }
+    return node;
+  };
+
+  for (const it of items || []) {
+    if (!it) continue;
+    if (projSet && !projSet.has(it.projectId)) continue;
+    if (!matchesAssignee(it, assignee)) continue;
+    totalCount += 1;
+    const branches = Array.isArray(it.branches) ? it.branches.filter(Boolean) : [];
+    if (!branches.length) {
+      unassignedCount += 1;
+      continue;
+    }
+    const seenAncestors = new Set();
+    const seenOwn = new Set();
+    for (const raw of branches) {
+      const parts = String(raw).split("/").map((s) => s.trim()).filter(Boolean);
+      if (!parts.length) continue;
+      const fullPath = parts.join("/");
+      const leaf = ensureNode(fullPath);
+      if (!seenOwn.has(fullPath)) {
+        seenOwn.add(fullPath);
+        leaf.ownCount += 1;
+      }
+      let prefix = "";
+      for (const seg of parts) {
+        prefix = prefix ? `${prefix}/${seg}` : seg;
+        const anc = ensureNode(prefix);
+        if (!seenAncestors.has(prefix)) {
+          seenAncestors.add(prefix);
+          anc.count += 1;
+        }
+      }
+    }
+  }
+
+  const sortNodes = (list) => {
+    list.sort((a, b) => (b.count - a.count) || a.label.localeCompare(b.label));
+    for (const n of list) sortNodes(n.children);
+  };
+  sortNodes(roots);
+  return { roots, unassignedCount, totalCount };
+}
+
+/** Extracts assignee filter options with counts (plus unassignedCount). */
+export function extractAssigneeOptions(items, { projectIds = null, branch = "" } = {}) {
+  const projSet = projectIds && projectIds.size ? projectIds : null;
+  const counts = new Map();
+  let unassignedCount = 0;
+  let totalCount = 0;
+  for (const it of items || []) {
+    if (!it) continue;
+    if (projSet && !projSet.has(it.projectId)) continue;
+    if (!matchesBranch(it, branch)) continue;
+    totalCount += 1;
+    const a = String(it.assignee || "").trim();
+    if (!a) {
+      unassignedCount += 1;
+      continue;
+    }
+    counts.set(a, (counts.get(a) || 0) + 1);
+  }
+  const assignees = [...counts.entries()]
+    .map(([name, count]) => ({ name, count }))
+    .sort((a, b) => (b.count - a.count) || a.name.localeCompare(b.name));
+  return { assignees, unassignedCount, totalCount };
 }
 
 export function fromBoardItem(rawProject, item, groupKey, { currentProjectId = "" } = {}) {
@@ -367,7 +543,7 @@ export function fromBoardItem(rawProject, item, groupKey, { currentProjectId = "
   const itemKind = str(item, "kind").toLowerCase();
   let kind = classifyFeedKind(groupKey, item);
   const unitType = str(item, "type");
-  const status = firstNonEmpty(str(item, "status"), g === "review" ? "review" : "");
+  const status = firstNonEmpty(str(item, "status"), str(item, "state"), g === "review" ? "review" : "");
   const unread = Boolean(item.new || item.unread);
 
   let targetKind = "preview_only";
@@ -376,7 +552,8 @@ export function fromBoardItem(rawProject, item, groupKey, { currentProjectId = "
   let reviewGroupId = "";
   let uid = "";
 
-  const isCommentNotice = g === "reply" || itemKind === "mention" || itemKind === "agent_reply" || itemKind === "reply";
+  const isCommentNotice = g === "reply" || g === "question"
+    || itemKind === "mention" || itemKind === "agent_reply" || itemKind === "reply" || itemKind === "question";
   const looksLikeSession = !isCommentNotice && (g === "session" || itemKind === "session"
     || (Boolean(str(item, "session_id")) && !str(item, "uid")));
   const looksLikeReviewGroup = !isCommentNotice && (itemKind === "review_group"
@@ -451,6 +628,8 @@ export function fromBoardItem(rawProject, item, groupKey, { currentProjectId = "
     str(item, "excerpt_plain"),
     str(item, "excerpt"),
     str(item, "preview"),
+    Array.isArray(item.questions) && item.questions.length ? item.questions.join(" ") : "",
+    typeof item.preview === "object" && item.preview ? str(item.preview, "text") : "",
     reviewNote,
   );
   let media = extractMediaRefs(item, bodyText, reviewNote, { projectId, currentProjectId });
@@ -475,10 +654,11 @@ export function fromBoardItem(rawProject, item, groupKey, { currentProjectId = "
   const excerpt = foldExcerpt(excerptSource, 220);
 
   const updatedAt = firstNonEmpty(
-    str(item, "review_since"),
-    str(item, "last_activity_at"),
-    str(item, "at"),
     str(item, "updated_at"),
+    str(item, "last_activity_at"),
+    str(item, "review_since"),
+    str(item, "since"),
+    str(item, "at"),
     str(item, "opened_at"),
     str(item, "created_at"),
   );
@@ -494,6 +674,14 @@ export function fromBoardItem(rawProject, item, groupKey, { currentProjectId = "
   const pendingCount = Math.max(Number(item.pending_count) || 0, Array.isArray(item.members) ? item.members.length : 0);
 
   const replyKey = isCommentNotice ? firstNonEmpty(str(item, "key"), str(item, "id")) : "";
+  const extractReplyId = () => {
+    for (const v of [item.id, item.comment_id, item.message_id]) {
+      if (v !== undefined && v !== null && String(v).trim() !== "") return v;
+    }
+    const m = /^[a-z]+:(\d+)$/i.exec(replyKey);
+    return m ? Number(m[1]) : null;
+  };
+  const replyId = isCommentNotice ? extractReplyId() : null;
   const stableKey = isCommentNotice
     ? `${projectId}\ncomment\n${replyKey || uid || title}`
     : `${projectId}\n${targetKind}\n${uid || title}`;
@@ -534,9 +722,10 @@ export function fromBoardItem(rawProject, item, groupKey, { currentProjectId = "
     pendingCount,
     reviewKind: str(item, "review_kind").toLowerCase(),
     reviewAnchors: Array.isArray(item.review_anchors) ? item.review_anchors : (Array.isArray(item.anchors) ? item.anchors : []),
+    tags: Array.isArray(item.tags) ? item.tags.filter((x) => typeof x === "string") : [],
     branches: extractBranches(item),
     replyKind: isCommentNotice ? (itemKind || "reply") : "",
-    replyId: isCommentNotice ? (item.id ?? null) : null,
+    replyId,
     replyKey,
     replyTarget: isCommentNotice ? str(item, "target") : "",
     assignedKey: g === "assigned" ? firstNonEmpty(str(item, "key"), unitUid ? `a:${unitUid}` : "") : "",
@@ -579,6 +768,13 @@ export function parseBoardFeed(boardJson, { currentProjectId = "", unitLookup = 
             }
             const needsBranches = extractBranches(needsRec);
             if (needsBranches.length) parsed.branches = [...new Set([...(parsed.branches || []), ...needsBranches])];
+            if (Array.isArray(needsRec.tags) && needsRec.tags.length) {
+              parsed.tags = [...new Set([...(parsed.tags || []), ...needsRec.tags.filter((x) => typeof x === "string")])];
+            }
+            const needsAt = firstNonEmpty(str(needsRec, "updated_at"), str(needsRec, "review_since"), str(needsRec, "since"), str(needsRec, "created_at"));
+            if (needsAt && (!parsed.updatedAt || parseTimestampMs(needsAt) > parseTimestampMs(parsed.updatedAt))) {
+              parsed.updatedAt = needsAt;
+            }
             if (needsRec.review_kind) {
               const rk = String(needsRec.review_kind).toLowerCase();
               parsed.reviewKind = rk;
@@ -614,6 +810,13 @@ export function parseBoardFeed(boardJson, { currentProjectId = "", unitLookup = 
               }
               const unitBranches = extractBranches(fullUnit);
               if (unitBranches.length) parsed.branches = [...new Set([...(parsed.branches || []), ...unitBranches])];
+              if (Array.isArray(fullUnit.tags) && fullUnit.tags.length) {
+                parsed.tags = [...new Set([...(parsed.tags || []), ...fullUnit.tags.filter((x) => typeof x === "string")])];
+              }
+              const unitAt = firstNonEmpty(str(fullUnit, "updated_at"), str(fullUnit, "review_since"), str(fullUnit, "created_at"));
+              if (unitAt && (!parsed.updatedAt || parseTimestampMs(unitAt) > parseTimestampMs(parsed.updatedAt))) {
+                parsed.updatedAt = unitAt;
+              }
             }
           }
         } else if (parsed.targetKind === "review_group" && parsed.reviewGroupId) {
@@ -645,6 +848,10 @@ export function parseBoardFeed(boardJson, { currentProjectId = "", unitLookup = 
             if (Array.isArray(needsRec.anchors) && needsRec.anchors.length) parsed.reviewAnchors = needsRec.anchors;
             const needsBranches = extractBranches(needsRec);
             if (needsBranches.length) parsed.branches = [...new Set([...(parsed.branches || []), ...needsBranches])];
+            const rgAt = firstNonEmpty(str(needsRec, "updated_at"), str(needsRec, "review_since"), str(needsRec, "since"), str(needsRec, "created_at"));
+            if (rgAt && (!parsed.updatedAt || parseTimestampMs(rgAt) > parseTimestampMs(parsed.updatedAt))) {
+              parsed.updatedAt = rgAt;
+            }
             const memberMedia = [];
             for (const m of members) {
               if (!m || !Array.isArray(m.media) || !m.media.length) continue;
@@ -682,6 +889,8 @@ export function parseBoardFeed(boardJson, { currentProjectId = "", unitLookup = 
             groups: mergedGroups,
             unread: winner.unread || loser.unread,
             assignedKey: winner.assignedKey || loser.assignedKey,
+            replyId: winner.replyId ?? loser.replyId ?? null,
+            replyKey: winner.replyKey || loser.replyKey || "",
             media: winner.media?.length ? winner.media : loser.media,
             branches: [...new Set([...(winner.branches || []), ...(loser.branches || [])])],
           });
@@ -721,6 +930,8 @@ export function parseProjectFallbackFeed({
       groups: mergedGroups,
       unread: winner.unread || loser.unread,
       assignedKey: winner.assignedKey || loser.assignedKey,
+      replyId: winner.replyId ?? loser.replyId ?? null,
+      replyKey: winner.replyKey || loser.replyKey || "",
       media: winner.media?.length ? winner.media : loser.media,
     });
   };
@@ -864,31 +1075,84 @@ export function hotHeatValue(item, nowMs = Date.now()) {
 
 export function matchesChannel(item, channel) {
   if (!item) return false;
-  if (channel === "all") return true;
+  const isComment = Boolean(commentSubKind(item));
+  if (channel === "comment") return isComment;
+  // Isolate comment items strictly inside the Comment channel.
+  if (isComment) return false;
+  if (channel === "all") return item.kind !== "session";
   if (channel === "hot") return isReviewableKind(item.kind);
   if (channel === "acceptance") return item.kind === "acceptance" || item.kind === "delivery";
   if (channel === "assigned") return item.kind === "assigned" || Boolean(item.groups?.includes("assigned"));
   return item.kind === channel;
 }
 
+/** Count unread matching items per sub-tab inside the Comment channel. */
+export function commentSubUnreadCounts(items, { projectIds = null, branch = "", assignee = "", query = "" } = {}) {
+  const counts = { all: 0, reply: 0, mention: 0, waiting: 0 };
+  if (!Array.isArray(items) || !items.length) return counts;
+  const projSet = projectIds && projectIds.size ? projectIds : null;
+  const hasQuery = Boolean(String(query || "").trim());
+  for (const it of items) {
+    if (!it || !it.unread) continue;
+    const sub = commentSubKind(it);
+    if (!sub) continue;
+    if (projSet && !projSet.has(it.projectId)) continue;
+    if (!matchesBranch(it, branch)) continue;
+    if (!matchesAssignee(it, assignee)) continue;
+    if (hasQuery && searchMatchScore(it, query) <= 0) continue;
+    counts.all += 1;
+    counts[sub] = (counts[sub] || 0) + 1;
+  }
+  return counts;
+}
+
+/** Count matching items per sub-tab inside the Comment channel. */
+export function commentSubCounts(items, { projectIds = null, branch = "", assignee = "", query = "" } = {}) {
+  const counts = { all: 0, reply: 0, mention: 0, waiting: 0 };
+  if (!Array.isArray(items) || !items.length) return counts;
+  const projSet = projectIds && projectIds.size ? projectIds : null;
+  const hasQuery = Boolean(String(query || "").trim());
+  for (const it of items) {
+    if (!it) continue;
+    const sub = commentSubKind(it);
+    if (!sub) continue;
+    if (projSet && !projSet.has(it.projectId)) continue;
+    if (!matchesBranch(it, branch)) continue;
+    if (!matchesAssignee(it, assignee)) continue;
+    if (hasQuery && searchMatchScore(it, query) <= 0) continue;
+    counts.all += 1;
+    counts[sub] = (counts[sub] || 0) + 1;
+  }
+  return counts;
+}
+
 function matchesBranch(item, branch) {
   if (!branch) return true;
-  const list = Array.isArray(item?.branches) ? item.branches : [];
+  const list = Array.isArray(item?.branches) ? item.branches.filter(Boolean) : [];
+  if (branch === NO_BRANCH_VALUE) return list.length === 0;
   return list.some((b) => b === branch || b.startsWith(`${branch}/`));
 }
 
-/** Count matching items per channel for tab badges. */
-export function channelCounts(items, { projectIds = null, branch = "", query = "" } = {}) {
+function matchesAssignee(item, assignee) {
+  if (!assignee) return true;
+  const cur = String(item?.assignee || "").trim();
+  if (assignee === NO_ASSIGNEE_VALUE) return !cur;
+  return cur === assignee;
+}
+
+/** Count unread matching items per channel for orange vs grey tab bubbles. */
+export function channelUnreadCounts(items, { projectIds = null, branch = "", assignee = "", query = "" } = {}) {
   const counts = {};
   for (const ch of SIMPLE_FEED_CHANNELS) counts[ch] = 0;
   if (!Array.isArray(items) || !items.length) return counts;
   const projSet = projectIds && projectIds.size ? projectIds : null;
-  const needle = String(query || "").trim().toLowerCase();
+  const hasQuery = Boolean(String(query || "").trim());
   for (const it of items) {
-    if (!it) continue;
+    if (!it || !it.unread) continue;
     if (projSet && !projSet.has(it.projectId)) continue;
     if (!matchesBranch(it, branch)) continue;
-    if (!matchesQuery(it, needle)) continue;
+    if (!matchesAssignee(it, assignee)) continue;
+    if (hasQuery && searchMatchScore(it, query) <= 0) continue;
     for (const ch of SIMPLE_FEED_CHANNELS) {
       if (matchesChannel(it, ch)) counts[ch] += 1;
     }
@@ -896,33 +1160,301 @@ export function channelCounts(items, { projectIds = null, branch = "", query = "
   return counts;
 }
 
-function matchesQuery(item, needle) {
-  if (!needle) return true;
-  const hay = [
-    item.title, item.uid, item.excerpt, item.bodyText, item.projectName, item.authorLabel, item.kind,
-    ...(Array.isArray(item.branches) ? item.branches : []),
-  ]
-    .join(" ")
-    .toLowerCase();
-  return hay.includes(needle);
+/** Count matching items per channel for tab badges. */
+export function channelCounts(items, { projectIds = null, branch = "", assignee = "", query = "" } = {}) {
+  const counts = {};
+  for (const ch of SIMPLE_FEED_CHANNELS) counts[ch] = 0;
+  if (!Array.isArray(items) || !items.length) return counts;
+  const projSet = projectIds && projectIds.size ? projectIds : null;
+  const hasQuery = Boolean(String(query || "").trim());
+  for (const it of items) {
+    if (!it) continue;
+    if (projSet && !projSet.has(it.projectId)) continue;
+    if (!matchesBranch(it, branch)) continue;
+    if (!matchesAssignee(it, assignee)) continue;
+    if (hasQuery && searchMatchScore(it, query) <= 0) continue;
+    for (const ch of SIMPLE_FEED_CHANNELS) {
+      if (matchesChannel(it, ch)) counts[ch] += 1;
+    }
+  }
+  return counts;
 }
 
-export function filterFeedItems(items, { projectIds = null, channel = "all", branch = "", query = "", nowMs = Date.now() } = {}) {
+// ------------------------------------------------ Smart Fuzzy Search & Ranking
+const WORD_BOUNDARY_RE = /[\s/_\-.:,，。、（）()【】[\]·#]/;
+
+function foldSearchText(raw) {
+  return String(raw || "")
+    .replace(/[！-～]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0))
+    .replace(/　/g, " ")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function compactSearchText(folded) {
+  return folded.replace(/[\s/_\-.:,，。、（）()【】[\]·#]+/g, "");
+}
+
+function normalizedUidCompact(raw) {
+  const c = compactSearchText(foldSearchText(raw));
+  // Normalize "f0003" -> "f3" so both "F-0003" and "f3" align cleanly.
+  return c.replace(/^([a-z]+)0+(\d+)$/, "$1$2");
+}
+
+function bigramDice(a, b) {
+  if (!a || !b || a.length < 2 || b.length < 2) return 0;
+  const mapA = new Map();
+  for (let i = 0; i < a.length - 1; i += 1) {
+    const g = a.slice(i, i + 2);
+    mapA.set(g, (mapA.get(g) || 0) + 1);
+  }
+  let common = 0;
+  for (let i = 0; i < b.length - 1; i += 1) {
+    const g = b.slice(i, i + 2);
+    const n = mapA.get(g) || 0;
+    if (n > 0) {
+      common += 1;
+      mapA.set(g, n - 1);
+    }
+  }
+  return (2 * common) / ((a.length - 1) + (b.length - 1));
+}
+
+function editDistanceAtMostOne(a, b) {
+  if (Math.abs(a.length - b.length) > 1) return false;
+  let i = 0;
+  let j = 0;
+  let edits = 0;
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) {
+      i += 1;
+      j += 1;
+      continue;
+    }
+    edits += 1;
+    if (edits > 1) return false;
+    // Allow adjacent transposition (e.g. "质材" <-> "材质" or "teh" <-> "the")
+    if (i + 1 < a.length && j + 1 < b.length && a[i] === b[j + 1] && a[i + 1] === b[j]) {
+      i += 2;
+      j += 2;
+      continue;
+    }
+    if (a.length > b.length) i += 1;
+    else if (b.length > a.length) j += 1;
+    else { i += 1; j += 1; }
+  }
+  if (i < a.length || j < b.length) edits += 1;
+  return edits <= 1;
+}
+
+/**
+ * Scores how well a single normalized query token matches `rawField` in [0, 1].
+ * Supports exact, prefix, substring, compact/UID, ordered subsequence, and
+ * 1-edit / bigram typo tolerance for both CJK and Latin queries.
+ */
+export function fuzzyTextScore(rawField, rawQuery) {
+  const field = foldSearchText(rawField);
+  const query = foldSearchText(rawQuery);
+  if (!field || !query) return 0;
+  if (field === query) return 1.0;
+  if (field.startsWith(query)) return 0.94;
+
+  const idx = field.indexOf(query);
+  if (idx >= 0) {
+    const atBoundary = idx === 0 || WORD_BOUNDARY_RE.test(field[idx - 1]);
+    const posBonus = Math.max(0, 0.05 * (1 - idx / Math.max(field.length, 1)));
+    return (atBoundary ? 0.86 : 0.78) + posBonus;
+  }
+
+  const fCompact = compactSearchText(field);
+  const qCompact = compactSearchText(query);
+  if (!qCompact) return 0;
+  if (fCompact === qCompact) return 0.96;
+  const cIdx = fCompact.indexOf(qCompact);
+  if (cIdx >= 0) {
+    return 0.82 + Math.max(0, 0.04 * (1 - cIdx / Math.max(fCompact.length, 1)));
+  }
+
+  // Ordered subsequence fuzzy match (requires >= 2 chars so single-letter noise doesn't trigger).
+  if (qCompact.length >= 2) {
+    let qi = 0;
+    let firstPos = -1;
+    let lastPos = -1;
+    let consecutive = 0;
+    let boundaryHits = 0;
+    let prevMatch = -2;
+    for (let fi = 0; fi < field.length && qi < qCompact.length; fi += 1) {
+      if (field[fi] === qCompact[qi]) {
+        if (firstPos < 0) firstPos = fi;
+        lastPos = fi;
+        if (fi === prevMatch + 1) consecutive += 1;
+        if (fi === 0 || WORD_BOUNDARY_RE.test(field[fi - 1])) boundaryHits += 1;
+        prevMatch = fi;
+        qi += 1;
+      }
+    }
+    if (qi === qCompact.length) {
+      const span = Math.max(1, lastPos - firstPos + 1);
+      const density = qCompact.length / span;
+      // Reject overly scattered accidental subsequence matches in long paragraphs.
+      const minDensity = qCompact.length <= 2 ? 0.34 : 0.16;
+      if (density >= minDensity) {
+        const contiguity = consecutive / Math.max(1, qCompact.length - 1);
+        const boundaryRatio = boundaryHits / qCompact.length;
+        return Math.min(0.74, 0.34 + density * 0.24 + contiguity * 0.12 + boundaryRatio * 0.08);
+      }
+    }
+  }
+
+  // Typo / transposition tolerance for words >= 3 chars (Latin) or >= 2 chars (CJK swap).
+  if (qCompact.length >= 3) {
+    const words = field.split(/[\s/_\-.:,，。、（）()【】[\]·#]+/).filter(Boolean);
+    let bestTypo = 0;
+    for (const w of words) {
+      if (w.length < 3 || Math.abs(w.length - qCompact.length) > 2) continue;
+      if (editDistanceAtMostOne(w, qCompact)) {
+        bestTypo = Math.max(bestTypo, 0.64);
+      } else if (qCompact.length >= 4 && w.length >= 4) {
+        const dice = bigramDice(w, qCompact);
+        if (dice >= 0.62) bestTypo = Math.max(bestTypo, 0.42 + dice * 0.22);
+      }
+    }
+    if (bestTypo > 0) return bestTypo;
+  } else if (qCompact.length === 2 && /[^\x00-\x7f]/.test(qCompact)) {
+    // Adjacent CJK 2-char transposition (e.g. "质材" matches "材质").
+    const swapped = qCompact[1] + qCompact[0];
+    if (fCompact.includes(swapped)) return 0.56;
+  }
+
+  return 0;
+}
+
+/**
+ * Pure relevance score (>= 0) of a feed item against a user search query.
+ * Weighs UID > title > reviewNote > branches > author/assignee/project > excerpt/body,
+ * supporting multi-term queries and fuzzy matching.
+ */
+export function searchMatchScore(item, query) {
+  const qFold = foldSearchText(query);
+  if (!item || !qFold) return 0;
+
+  const qCompact = compactSearchText(qFold);
+  const qUidNorm = normalizedUidCompact(qFold);
+  const uidText = [item.unitUid, item.uid].filter(Boolean).join(" ");
+  const titleText = String(item.title || "");
+  const reviewNoteText = String(item.reviewNote || "");
+  const branchText = Array.isArray(item.branches) ? item.branches.join(" ") : "";
+  const peopleText = [item.assignee, item.authorLabel, item.authorUser, item.projectName].filter(Boolean).join(" ");
+  const bodyText = [item.excerpt, item.bodyText, item.kind].filter(Boolean).join(" ");
+
+  const scoreSingleTerm = (term) => {
+    let best = 0;
+    if (uidText) {
+      const termUid = normalizedUidCompact(term);
+      const uNorm = normalizedUidCompact(item.unitUid || item.uid || "");
+      if (termUid && uNorm && uNorm === termUid) {
+        best = Math.max(best, 920);
+      } else {
+        const s = fuzzyTextScore(uidText, term);
+        if (s > 0) best = Math.max(best, s * 860);
+      }
+    }
+    const titleScore = fuzzyTextScore(titleText, term);
+    if (titleScore > 0) best = Math.max(best, titleScore * 680);
+
+    const noteScore = fuzzyTextScore(reviewNoteText, term);
+    if (noteScore > 0) best = Math.max(best, noteScore * 420);
+
+    const branchScore = fuzzyTextScore(branchText, term);
+    if (branchScore > 0) best = Math.max(best, branchScore * 380);
+
+    const peopleScore = fuzzyTextScore(peopleText, term);
+    if (peopleScore > 0) best = Math.max(best, peopleScore * 340);
+
+    const bodyScore = fuzzyTextScore(bodyText, term);
+    if (bodyScore > 0) best = Math.max(best, bodyScore * 200);
+
+    return best;
+  };
+
+  // Full-phrase bonus first.
+  const phraseScore = scoreSingleTerm(qFold);
+  const terms = qFold.split(/\s+/).filter(Boolean);
+  if (terms.length <= 1) {
+    // Also allow pure numeric UID lookup like "0003" -> "F-0003"
+    if (phraseScore <= 0 && /^\d{1,6}$/.test(qCompact) && qUidNorm) {
+      const uNum = String(item.unitUid || item.uid || "").toLowerCase();
+      if (uNum.endsWith(`-${qCompact}`) || uNum.includes(qCompact)) return 520;
+    }
+    return phraseScore;
+  }
+
+  let matchedCount = 0;
+  let sumScores = 0;
+  for (const term of terms) {
+    const s = scoreSingleTerm(term);
+    if (s > 0) {
+      matchedCount += 1;
+      sumScores += s;
+    }
+  }
+  const required = terms.length === 2 ? 2 : Math.ceil(terms.length * 0.65);
+  if (matchedCount < required && phraseScore <= 0) return 0;
+
+  const avg = matchedCount ? (sumScores / terms.length) : 0;
+  const coverageBonus = matchedCount === terms.length ? 120 : 0;
+  return Math.max(phraseScore, avg + coverageBonus);
+}
+
+/**
+ * Composite search ranking metric combining text match relevance (primary) with
+ * heat / activity / importance / freshness (secondary boost gated by relevance
+ * so strong matches always outrank weak fuzzy hits on hot items).
+ */
+export function searchRankScore(item, query, nowMs = Date.now()) {
+  const relevance = searchMatchScore(item, query);
+  if (relevance <= 0) return 0;
+  const heat = hotScore(item, nowMs);
+  const rec = recommendScore(item, nowMs);
+  const activityBoost = Math.min(140, heat * 0.45 + rec * 0.28);
+  const relevanceGate = Math.min(1, relevance / 180);
+  return relevance + activityBoost * relevanceGate;
+}
+
+export function filterFeedItems(items, {
+  projectIds = null,
+  channel = "all",
+  commentSub = "all",
+  branch = "",
+  assignee = "",
+  query = "",
+  nowMs = Date.now(),
+} = {}) {
   if (!Array.isArray(items) || !items.length) return [];
   const projSet = projectIds && projectIds.size ? projectIds : null;
   const ch = SIMPLE_FEED_CHANNELS.includes(channel) ? channel : "all";
-  const needle = String(query || "").trim().toLowerCase();
+  const sub = COMMENT_SUB_CHANNELS.includes(commentSub) ? commentSub : "all";
+  const hasQuery = Boolean(String(query || "").trim());
 
   const out = items.filter((it) => {
     if (!it) return false;
     if (projSet && !projSet.has(it.projectId)) return false;
     if (!matchesBranch(it, branch)) return false;
+    if (!matchesAssignee(it, assignee)) return false;
     if (!matchesChannel(it, ch)) return false;
-    if (!matchesQuery(it, needle)) return false;
+    if (ch === "comment" && sub !== "all" && commentSubKind(it) !== sub) return false;
+    if (hasQuery && searchMatchScore(it, query) <= 0) return false;
     return true;
   });
 
-  if (ch === "hot") {
+  if (hasQuery) {
+    const scoreMap = new Map(out.map((it) => [it, searchRankScore(it, query, nowMs)]));
+    out.sort((a, b) => ((scoreMap.get(b) || 0) - (scoreMap.get(a) || 0))
+      || (hotScore(b, nowMs) - hotScore(a, nowMs))
+      || (parseTimestampMs(b.updatedAt) - parseTimestampMs(a.updatedAt))
+      || a.uid.localeCompare(b.uid));
+  } else if (ch === "hot") {
     out.sort((a, b) => (hotScore(b, nowMs) - hotScore(a, nowMs))
       || (parseTimestampMs(b.updatedAt) - parseTimestampMs(a.updatedAt))
       || ((b.commentCount || 0) - (a.commentCount || 0))

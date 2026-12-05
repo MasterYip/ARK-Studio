@@ -1071,6 +1071,7 @@ export const api = {
     let buffer = "", finished = false;
     const dispatch = (line) => {
       const event = JSON.parse(line);
+      if (event.type === "ping") return;
       if (event.type === "done" || event.type === "error") finished = true;
       onEvent?.(event);
     };

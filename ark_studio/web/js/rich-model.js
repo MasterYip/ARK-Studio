@@ -34,6 +34,139 @@ function normalizeRel(path) {
 
 const MEDIA_RAW_RE = /^\/api\/media\/(\d+)\/raw(?:[?#].*)?$/;
 
+// A bare URL ends at the first CJK character or full-width punctuation:
+// "https://a.example:8443（Let's …" links only the address.
+export const CJK_STOP = /[‘-‟…　-〿㐀-䶿一-鿿＀-￯]/;
+const URL_BODY_STOP = "[^\\s<>\"'`‘-‟…　-〿㐀-䶿一-鿿＀-￯]";
+
+// Public web TLDs recognised for scheme-less bare URLs (github.com/a/b,
+// ark-staging.example.com:8443, arxiv.org). Deliberately excludes code/doc
+// extensions (.js, .ts, .py, .go, .rs, .md, .sh, .json, .yaml, .css, .html,
+// .png, .jpg, .mp4, .pdf, .txt, .zip, .apk, …) so filenames never linkify.
+const BARE_TLD_ALL = "(?:com|org|net|edu|gov|cn|io|dev|ai|app|co|me|gg|xyz|top|tech|cloud|site|info|tv|cc|hk|tw|jp|uk|de|fr|ca|au|ru|kr|sg|eu|so|im|wiki|page|link|work|pro|live|news|blog|shop|store|online|icu|run|fun|pub|club|design|studio|space|world|today|tools|network|digital|media|art|ch|es|fi|in|it|nl|no|nz|pl|se|us)";
+const BARE_TLD_ALL_RE = new RegExp(`^${BARE_TLD_ALL}$`, "i");
+// TLDs that are unambiguously websites even without a /path or :port.
+const BARE_TLD_HOST_ONLY = /^(?:com|org|net|edu|gov|cn|hk|tw|jp|uk|de|fr|ca|au|kr|sg|eu|wiki|xyz|top|site|online|cloud|tech)$/i;
+
+function isValidPort(port) {
+  const n = Number(port);
+  return Number.isInteger(n) && n >= 1 && n <= 65535;
+}
+
+function isValidIpv4(host) {
+  const parts = String(host || "").split(".");
+  return parts.length === 4 && parts.every((p) => /^\d{1,3}$/.test(p) && Number(p) <= 255);
+}
+
+export function bareUrlEnd(candidate) {
+  const raw = String(candidate || "");
+  const cut = raw.search(CJK_STOP);
+  let url = cut < 0 ? raw : raw.slice(0, cut);
+  let prev = "";
+  while (url !== prev) {
+    prev = url;
+    url = url.replace(/[.,;:!?'"*_~]+$/, "");
+    for (const [open, close] of [["(", ")"], ["[", "]"], ["{", "}"]]) {
+      while (url.endsWith(close)) {
+        let opens = 0, closes = 0;
+        for (let i = 0; i < url.length; i += 1) {
+          if (url[i] === open) opens += 1;
+          else if (url[i] === close) closes += 1;
+        }
+        if (closes > opens) url = url.slice(0, -1);
+        else break;
+      }
+    }
+  }
+  return url;
+}
+
+/** Normalizes a candidate bare web URL into an https:// or http:// href, or "". */
+export function normalizeBareWebUrl(candidate) {
+  const url = String(candidate || "").trim();
+  if (!url) return "";
+  if (/^https?:\/\//i.test(url)) {
+    return /^https?:\/\/[^\s<>"'`/]+/i.test(url) ? url : "";
+  }
+  const www = /^www\.[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+(?::(\d{1,5}))?(?:[/?#].*)?$/i.exec(url);
+  if (www) {
+    if (www[1] && !isValidPort(www[1])) return "";
+    return `https://${url}`;
+  }
+  const local = /^(localhost|(?:\d{1,3}\.){3}\d{1,3}):(\d{1,5})(?:[/?#].*)?$/i.exec(url);
+  if (local) {
+    if (local[1].toLowerCase() !== "localhost" && !isValidIpv4(local[1])) return "";
+    if (!isValidPort(local[2])) return "";
+    return `http://${url}`;
+  }
+  const dom = /^((?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+)([A-Za-z]{2,12})(?::(\d{1,5}))?([/?#].*)?$/.exec(url);
+  if (dom) {
+    const [, prefix, tld, port, rest = ""] = dom;
+    if (!BARE_TLD_ALL_RE.test(tld)) return "";
+    if (port && !isValidPort(port)) return "";
+    const host = `${prefix}${tld}`;
+    const hasPath = rest.startsWith("/");
+    if (!port && !hasPath) {
+      if (!BARE_TLD_HOST_ONLY.test(tld)) return "";
+      if (/^[A-Z0-9_-]+\.[A-Z]+$/.test(host)) return "";
+    }
+    return `https://${url}`;
+  }
+  return "";
+}
+
+/** Returns a normalized web href when `raw` is a standalone web URL (e.g. inside backticks), else "". */
+export function standaloneWebUrl(raw) {
+  const text = String(raw ?? "").trim();
+  if (!text || /[\s<>"'`]/.test(text) || CJK_STOP.test(text)) return "";
+  return normalizeBareWebUrl(text);
+}
+
+// Safari < 16.4 safe (no regex lookbehinds): group 1 captures the delimiter before the URL.
+const BARE_WEB_URL_RE = new RegExp(
+  `(^|[^\\w/.#@\\-])(` +
+    `https?:\\/\\/${URL_BODY_STOP}+|` +
+    `www\\.[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)+(?::\\d{1,5})?(?:[/?#]${URL_BODY_STOP}*)?|` +
+    `(?:localhost|(?:\\d{1,3}\\.){3}\\d{1,3}):\\d{1,5}(?:[/?#]${URL_BODY_STOP}*)?|` +
+    `(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.)+${BARE_TLD_ALL}(?::\\d{1,5})?(?:[/?#]${URL_BODY_STOP}*)?` +
+  `)`,
+  "gi"
+);
+
+/** Splits plain text into strings and `{ text, href }` external web link parts. */
+export function bareWebLinks(text) {
+  const source = String(text ?? "");
+  if (!source) return [source];
+  const out = [];
+  let last = 0;
+  const re = new RegExp(BARE_WEB_URL_RE.source, BARE_WEB_URL_RE.flags);
+  let match;
+  while ((match = re.exec(source)) !== null) {
+    const lead = match[1];
+    const start = match.index + lead.length;
+    const raw = match[2];
+    // Skip scheme-prefixed tokens like "mailto:a.com" or "task:github.com/a", while
+    // still allowing "URL:https://example.com".
+    if (lead === ":" && !/^https?:\/\//i.test(raw)) {
+      re.lastIndex = start + 1;
+      continue;
+    }
+    const url = bareUrlEnd(raw);
+    const href = url ? normalizeBareWebUrl(url) : "";
+    // Skip email local-parts like "alice.example@example.com".
+    if (!href || source[start + url.length] === "@") {
+      re.lastIndex = start + 1;
+      continue;
+    }
+    if (start > last) out.push(source.slice(last, start));
+    out.push({ text: url, href });
+    last = start + url.length;
+    re.lastIndex = last;
+  }
+  if (last < source.length) out.push(source.slice(last));
+  return out.length ? out : [source];
+}
+
 /**
  * Resolve a URL written in Markdown.
  *   https://… / http://…      remote (as is)
@@ -142,6 +275,8 @@ export function resolveRichUrl(raw, { baseDir = "" } = {}) {
   }
   const session = parseSessionHref(url);
   if (session) return { kind: "session", id: session, href: `?session=${encodeURIComponent(session)}` };
+  const bareWeb = standaloneWebUrl(url);
+  if (bareWeb) return { kind: "remote", href: bareWeb };
   if (/^[a-z][a-z0-9+.-]*:/i.test(url)) return null;
   const [pathPart, suffix = ""] = url.split(/(?=[?#])/, 2);
   let decoded = pathPart;

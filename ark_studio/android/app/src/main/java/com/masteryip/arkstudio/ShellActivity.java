@@ -42,12 +42,27 @@ public class ShellActivity extends BaseActivity {
     private Page[] pages = new Page[5];
     private boolean simpleMode;
     private boolean pendingProjectSwitcher, pendingProjectManager;
+    private static final long FOREGROUND_BADGE_SYNC_MS = 15_000L;
+    private static final long RESUME_DEFER_MS = 260L;
     private int current = -1;
     private boolean resumed;
     private boolean preloadScheduled;
     private final Runnable preloadTabsTask = () -> {
         if (!simpleMode || isFinishing() || isDestroyed() || session == null || api == null) return;
         SimpleFeedCache.preloadSimpleTabs(this, api, session, this::applyProfileAvatar);
+    };
+    private final Runnable resumeDeferredTask = () -> {
+        if (!resumed || isFinishing() || isDestroyed() || session == null || api == null) return;
+        BadgeStore.get().refresh(session, api, false);
+        com.masteryip.arkstudio.platform.Notifications.checkSoon(this);
+    };
+    private final Runnable badgeSyncTicker = new Runnable() {
+        @Override
+        public void run() {
+            if (!resumed || isFinishing() || isDestroyed() || session == null || api == null) return;
+            BadgeStore.get().refresh(session, api, false);
+            Async.main().postDelayed(this, FOREGROUND_BADGE_SYNC_MS);
+        }
     };
 
     static final int CLEAR_TAB_FLAGS =
@@ -76,6 +91,7 @@ public class ShellActivity extends BaseActivity {
         protected final SwipeRefreshLayout refresher;
         protected final LinearLayout content;
         protected boolean loaded;
+        protected long lastLoadedAtMs;
         protected final ScrollView scroll;
         private int requestVersion;
         private boolean fetching;
@@ -135,6 +151,7 @@ public class ShellActivity extends BaseActivity {
             requestVersion++;
             fetching = false;
             loaded = false;
+            lastLoadedAtMs = 0L;
             restoreScroll = 0;
             a.setTopRefreshSpinning(false);
             refresher.setRefreshing(false);
@@ -155,13 +172,27 @@ public class ShellActivity extends BaseActivity {
             return 0;
         }
 
+        /** Whether returning to or re-selecting an already-loaded page should immediately trigger a silent fetch. */
+        boolean shouldReloadOnShow() {
+            long p = periodMs();
+            if (p > 0L) {
+                if (lastLoadedAtMs <= 0L) return true;
+                return (android.os.SystemClock.elapsedRealtime() - lastLoadedAtMs) >= p;
+            }
+            if (this instanceof HomePage) {
+                if (lastLoadedAtMs <= 0L) return true;
+                return (android.os.SystemClock.elapsedRealtime() - lastLoadedAtMs) >= 10_000L;
+            }
+            return false;
+        }
+
         void show() {
             if (!loaded) {
                 if (!fetching) {
                     loading();
                     load(false);
                 }
-            } else if (periodMs() > 0 || this instanceof HomePage) {
+            } else if (shouldReloadOnShow()) {
                 load(false);
             }
             schedule();
@@ -175,7 +206,17 @@ public class ShellActivity extends BaseActivity {
 
         private void schedule() {
             Async.main().removeCallbacks(ticker);
-            if (periodMs() > 0) Async.main().postDelayed(ticker, periodMs());
+            long p = periodMs();
+            if (p > 0L) {
+                long delay = p;
+                if (lastLoadedAtMs > 0L) {
+                    long elapsed = android.os.SystemClock.elapsedRealtime() - lastLoadedAtMs;
+                    if (elapsed < p) {
+                        delay = Math.max(1500L, p - elapsed);
+                    }
+                }
+                Async.main().postDelayed(ticker, delay);
+            }
         }
 
         private void tick() {
@@ -218,6 +259,7 @@ public class ShellActivity extends BaseActivity {
                 restoreScroll = 0;
             }
             loaded = true;
+            lastLoadedAtMs = android.os.SystemClock.elapsedRealtime();
             a.setTopRefreshSpinning(false);
             refresher.setRefreshing(false);
         }
@@ -233,8 +275,8 @@ public class ShellActivity extends BaseActivity {
         pendingProjectSwitcher = savedInstanceState == null && getIntent().getBooleanExtra(EXTRA_SWITCH_PROJECT, false);
         if (simpleMode) {
             buildSimpleWorkspaceFrame(getString(R.string.simple_nav_feed), SIMPLE_TAB_FEED,
-                    this::select, this::showQuickCreateSheet, this::openSimpleQuickMenu);
-            updateSimpleFilterDot(UiModeStore.hasHiddenFeedProjects(this, session));
+                    this::onSimpleTabSelected, this::onSimpleQuickAddTapped, this::openSimpleQuickMenu);
+            updateSimpleFilterDot(UiModeStore.hasActiveFeedFilters(this, session));
             stage.removeAllViews();
             pages = new Page[]{
                     new SimpleFeedPage(this),
@@ -309,7 +351,13 @@ public class ShellActivity extends BaseActivity {
     }
 
     @Override
+    protected boolean deferResumeBadgeRefresh() {
+        return true;
+    }
+
+    @Override
     protected void onResume() {
+        final long t0 = android.os.SystemClock.elapsedRealtime();
         super.onResume();
         if (!ensureThemeConsistent() || !ready() || current < 0) return;
         com.masteryip.arkstudio.data.AccountSession latest =
@@ -349,9 +397,18 @@ public class ShellActivity extends BaseActivity {
             }
         }
         if (simpleMode) {
-            updateSimpleFilterDot(UiModeStore.hasHiddenFeedProjects(this, session));
+            updateSimpleFilterDot(UiModeStore.hasActiveFeedFilters(this, session));
         }
-        BadgeStore.get().refresh(session, api, switched);
+        Async.main().removeCallbacks(resumeDeferredTask);
+        if (switched) {
+            BadgeStore.get().refresh(session, api, true);
+            com.masteryip.arkstudio.platform.Notifications.checkSoon(this);
+        } else {
+            // Defer non-critical background sync past the back-transition frames so animations stay 60fps.
+            Async.main().postDelayed(resumeDeferredTask, RESUME_DEFER_MS);
+        }
+        Async.main().removeCallbacks(badgeSyncTicker);
+        Async.main().postDelayed(badgeSyncTicker, FOREGROUND_BADGE_SYNC_MS);
         pages[current].show();
         if (simpleMode) {
             scheduleSimplePreload();
@@ -363,51 +420,118 @@ public class ShellActivity extends BaseActivity {
             pendingProjectSwitcher = false;
             openProjectSwitcher();
         }
-        com.masteryip.arkstudio.platform.Notifications.checkSoon(this);
+        android.util.Log.i("ARK_PERF", "shell_resume_ms="
+                + (android.os.SystemClock.elapsedRealtime() - t0)
+                + " tab=" + current + " switched=" + switched);
     }
+
+    // Memoization for bottom-bar badges so repeated applyBadges() calls during onResume / tab switches cost 0.00ms.
+    private org.json.JSONObject memoHomeBoardRef;
+    private org.json.JSONObject memoHomeBootRef;
+    private long memoHomeReadVer = -1L;
+    private String memoHomeFilterKey = "";
+    private com.masteryip.arkstudio.model.UnreadBadges.NeedsBadge memoHomeBadge;
+
+    private org.json.JSONObject memoMsgBoardRef;
+    private long memoMsgReadVer = -1L;
+    private String memoMsgScopeKey = "";
+    private com.masteryip.arkstudio.model.UnreadBadges.SessionBadge memoMsgFallback;
+    private com.masteryip.arkstudio.model.UnreadBadges.SessionBadge memoMsgBadge;
 
     @Override
     protected com.masteryip.arkstudio.model.UnreadBadges.NeedsBadge resolveHomeTabBadge(
             com.masteryip.arkstudio.model.UnreadBadges.NeedsBadge fallback) {
         if (!simpleMode) return fallback;
+        SimpleFeedCache.Snapshot snap = session != null ? SimpleFeedCache.peekFast(session) : null;
         if (pages != null && pages.length > SIMPLE_TAB_FEED && pages[SIMPLE_TAB_FEED] instanceof SimpleFeedPage) {
             com.masteryip.arkstudio.model.UnreadBadges.NeedsBadge live =
-                    ((SimpleFeedPage) pages[SIMPLE_TAB_FEED]).latestHomeBadge();
+                    ((SimpleFeedPage) pages[SIMPLE_TAB_FEED]).latestHomeBadgeFor(snap != null ? snap.board : null);
             if (live != null) return live;
         }
-        if (session != null) {
-            // Lock-free RAM-only peek: never block main thread with disk I/O inside applyBadges()
-            SimpleFeedCache.Snapshot snap = SimpleFeedCache.peekFast(session);
-            if (snap != null && (snap.board != null || snap.boot != null)) {
-                java.util.List<com.masteryip.arkstudio.model.SimpleFeedModel.FeedItem> items =
-                        SimpleFeedPage.mergeBoardAndBootstrap(snap.board, snap.boot,
-                                session.projectId, session.projectName);
-                java.util.List<com.masteryip.arkstudio.model.SimpleFeedModel.ProjectOption> opts =
-                        snap.board != null
-                                ? com.masteryip.arkstudio.model.SimpleFeedModel.extractPendingProjects(snap.board, items)
-                                : com.masteryip.arkstudio.model.SimpleFeedModel.extractPendingProjects(null, items);
-                java.util.Set<String> hidden = UiModeStore.getHiddenFeedProjectIds(this, session);
-                java.util.Set<String> visible = UiModeStore.resolveVisibleProjectIds(opts, hidden);
-                int visCount = 0;
-                for (com.masteryip.arkstudio.model.SimpleFeedModel.ProjectOption opt : opts) {
-                    if (!hidden.contains(opt.id)) visCount++;
-                }
-                boolean allHidden = !opts.isEmpty() && visCount == 0;
-                return com.masteryip.arkstudio.model.SimpleFeedModel.computeHomeBadge(items, visible, allHidden);
+        if (session != null && snap != null && (snap.board != null || snap.boot != null)) {
+            java.util.Set<String> hidden = UiModeStore.getHiddenFeedProjectIds(this, session);
+            java.util.Set<String> selectedAssignees = UiModeStore.getSelectedFeedAssignees(this, session);
+            String feedScope = UiModeStore.getFeedScope(this, session);
+            long readVer = SimpleFeedCache.localReadVersion();
+            String filterKey = session.projectId + "|" + feedScope + "|" + hidden.hashCode() + ":" + hidden.size()
+                    + "|" + selectedAssignees.hashCode() + ":" + selectedAssignees.size();
+            if (memoHomeBadge != null
+                    && snap.board == memoHomeBoardRef
+                    && snap.boot == memoHomeBootRef
+                    && readVer == memoHomeReadVer
+                    && filterKey.equals(memoHomeFilterKey)) {
+                return memoHomeBadge;
             }
+            java.util.List<com.masteryip.arkstudio.model.SimpleFeedModel.FeedItem> items =
+                    SimpleFeedPage.mergeBoardAndBootstrap(snap.board, snap.boot,
+                            session.projectId, session.projectName);
+            java.util.List<com.masteryip.arkstudio.model.SimpleFeedModel.ProjectOption> opts =
+                    snap.board != null
+                            ? com.masteryip.arkstudio.model.SimpleFeedModel.extractPendingProjects(snap.board, items)
+                            : com.masteryip.arkstudio.model.SimpleFeedModel.extractPendingProjects(null, items);
+            java.util.Set<String> visible = UiModeStore.resolveVisibleProjectIds(opts, hidden);
+            int visCount = 0;
+            for (com.masteryip.arkstudio.model.SimpleFeedModel.ProjectOption opt : opts) {
+                if (!hidden.contains(opt.id)) visCount++;
+            }
+            boolean allHidden = !opts.isEmpty() && visCount == 0;
+            com.masteryip.arkstudio.model.UnreadBadges.NeedsBadge computed =
+                    com.masteryip.arkstudio.model.SimpleFeedModel.computeHomeBadge(
+                            items, visible, selectedAssignees, allHidden, feedScope);
+            memoHomeBoardRef = snap.board;
+            memoHomeBootRef = snap.boot;
+            memoHomeReadVer = readVer;
+            memoHomeFilterKey = filterKey;
+            memoHomeBadge = computed;
+            return computed;
         }
         return fallback;
+    }
+
+    @Override
+    protected com.masteryip.arkstudio.model.UnreadBadges.SessionBadge resolveMessagesTabBadge(
+            com.masteryip.arkstudio.model.UnreadBadges.SessionBadge fallback) {
+        if (!simpleMode || session == null) return fallback;
+        SimpleFeedCache.Snapshot snap = SimpleFeedCache.peekFast(session);
+        if (snap == null || snap.board == null) return fallback;
+        boolean allProjects = UiModeStore.isAllProjectsScope(this, session);
+        long readVer = SimpleFeedCache.localReadVersion();
+        String scopeKey = session.projectId + "|" + (allProjects ? '1' : '0');
+        if (memoMsgBadge != null
+                && snap.board == memoMsgBoardRef
+                && readVer == memoMsgReadVer
+                && scopeKey.equals(memoMsgScopeKey)
+                && java.util.Objects.equals(fallback, memoMsgFallback)) {
+            return memoMsgBadge;
+        }
+        com.masteryip.arkstudio.model.UnreadBadges.SessionBadge computed =
+                com.masteryip.arkstudio.model.SimpleFeedModel.computeMessagesBadgeFast(
+                        snap.board,
+                        session.projectId,
+                        allProjects,
+                        fallback,
+                        SimpleFeedCache::isOptimisticallyReadSession);
+        memoMsgBoardRef = snap.board;
+        memoMsgReadVer = readVer;
+        memoMsgScopeKey = scopeKey;
+        memoMsgFallback = fallback;
+        memoMsgBadge = computed;
+        return computed;
     }
 
     @Override
     protected void onPause() {
         super.onPause();
         resumed = false;
+        Async.main().removeCallbacks(resumeDeferredTask);
+        Async.main().removeCallbacks(badgeSyncTicker);
         if (current >= 0) pages[current].hide();
     }
 
     @Override
     protected void onDestroy() {
+        Async.main().removeCallbacks(resumeDeferredTask);
+        Async.main().removeCallbacks(badgeSyncTicker);
         resetSimplePreload();
         if (pages != null) {
             for (Page page : pages) {
@@ -425,6 +549,14 @@ public class ShellActivity extends BaseActivity {
         if (simpleMode && pages != null && pages.length > SIMPLE_TAB_FEED
                 && pages[SIMPLE_TAB_FEED] instanceof SimpleFeedPage) {
             return ((SimpleFeedPage) pages[SIMPLE_TAB_FEED]).currentProjectOptions();
+        }
+        return java.util.Collections.emptyList();
+    }
+
+    java.util.List<com.masteryip.arkstudio.model.SimpleFeedModel.FeedItem> simpleFeedAllItems() {
+        if (simpleMode && pages != null && pages.length > SIMPLE_TAB_FEED
+                && pages[SIMPLE_TAB_FEED] instanceof SimpleFeedPage) {
+            return ((SimpleFeedPage) pages[SIMPLE_TAB_FEED]).allFeedItems();
         }
         return java.util.Collections.emptyList();
     }
@@ -483,10 +615,68 @@ public class ShellActivity extends BaseActivity {
     @Override
     protected void openProjectSwitcher() {
         if (simpleMode) {
-            new ProjectPicker(this, project -> HomePage.switchProject(this, project, this::sessionChanged)).show(false);
+            boolean allSelected = UiModeStore.isAllProjectsScope(this, session);
+            new ProjectPicker(this, project -> {
+                UiModeStore.setAllProjectsScope(this, session, false);
+                String pickedId = project == null ? "" : project.optString("id", "");
+                if (pickedId.equals(session.projectId)) {
+                    onAllProjectsScopeChanged();
+                } else {
+                    HomePage.switchProject(this, project, this::sessionChanged);
+                }
+            }).withAllProjectsOption(allSelected, () -> {
+                UiModeStore.setAllProjectsScope(this, session, true);
+                onAllProjectsScopeChanged();
+            }).show(false);
             return;
         }
         ((HomePage) pages[TAB_HOME]).openSwitcher();
+    }
+
+    /** Refreshes Simple Mode pages after toggling between All Projects and single-project scope. */
+    void onAllProjectsScopeChanged() {
+        if (!simpleMode || pages == null) return;
+        if (pages.length > SIMPLE_TAB_SESSIONS && pages[SIMPLE_TAB_SESSIONS] != null) {
+            pages[SIMPLE_TAB_SESSIONS].invalidate();
+        }
+        if (pages.length > SIMPLE_TAB_ME && pages[SIMPLE_TAB_ME] instanceof SimpleMePage) {
+            ((SimpleMePage) pages[SIMPLE_TAB_ME]).refreshFromScopeOrLayout();
+        }
+        if (resumed && current == SIMPLE_TAB_SESSIONS && pages[SIMPLE_TAB_SESSIONS] != null) {
+            pages[SIMPLE_TAB_SESSIONS].show();
+        }
+    }
+
+    /** Prompts for a concrete target project (preserving All Projects scope) before running {@code action}. */
+    void pickProjectThen(int titleRes, Runnable action) {
+        new ProjectPicker(this, project -> {
+            String pid = project == null ? "" : project.optString("id", "");
+            if (pid.isEmpty() || pid.equals(session.projectId)) {
+                if (action != null) action.run();
+                return;
+            }
+            HomePage.switchProject(this, project, updated -> {
+                sessionChanged(updated);
+                if (action != null) action.run();
+            });
+        }).forTargetSelection(titleRes).show(false);
+    }
+
+    private void onSimpleTabSelected(int tabIndex) {
+        if (tabIndex == SIMPLE_TAB_MAP && current != SIMPLE_TAB_MAP
+                && UiModeStore.isAllProjectsScope(this, session)) {
+            pickProjectThen(R.string.picker_choose_for_map, () -> select(SIMPLE_TAB_MAP));
+            return;
+        }
+        select(tabIndex);
+    }
+
+    private void onSimpleQuickAddTapped() {
+        if (UiModeStore.isAllProjectsScope(this, session)) {
+            pickProjectThen(R.string.picker_choose_target, this::showQuickCreateSheet);
+            return;
+        }
+        showQuickCreateSheet();
     }
 
     void manageProjects() {
@@ -540,7 +730,7 @@ public class ShellActivity extends BaseActivity {
         BadgeStore.get().invalidate();
         updateSubtitle();
         if (simpleMode) {
-            updateSimpleFilterDot(UiModeStore.hasHiddenFeedProjects(this, session));
+            updateSimpleFilterDot(UiModeStore.hasActiveFeedFilters(this, session));
         }
         invalidatePages();
         BadgeStore.get().refresh(session, api, true);
@@ -622,9 +812,16 @@ public class ShellActivity extends BaseActivity {
         if (resumed) {
             if (simpleMode) {
                 // Defer page.show() by 1 frame so bottom-nav highlight, ripple & visibility switch at 0ms
+                final long tapMs = android.os.SystemClock.elapsedRealtime();
                 Async.main().post(() -> {
                     if (resumed && current == target && !isFinishing() && !isDestroyed()) {
+                        final long showStart = android.os.SystemClock.elapsedRealtime();
                         page.show();
+                        android.util.Log.i("ARK_PERF", "shell_tab_show_ms="
+                                + (android.os.SystemClock.elapsedRealtime() - showStart)
+                                + " total_from_tap_ms="
+                                + (android.os.SystemClock.elapsedRealtime() - tapMs)
+                                + " tab=" + target);
                     }
                 });
             } else {

@@ -75,6 +75,22 @@ func unseenFinishes(all []sessions.Finish, projectID, user string, auth bool, se
 	return out
 }
 
+// filterFinishesByPrefs hides cleanly finished ("done") sessions from unread
+// notice counts unless the user opted in via prefs.DoneUnread.
+func filterFinishesByPrefs(list []sessions.Finish, prefs org.SessionNotifyPrefs) []sessions.Finish {
+	if prefs.DoneUnread {
+		return list
+	}
+	out := make([]sessions.Finish, 0, len(list))
+	for _, f := range list {
+		if f.Outcome == "done" {
+			continue
+		}
+		out = append(out, f)
+	}
+	return out
+}
+
 // sessionNoticesPayload is the reply of both routes.
 // decide looks up a decision uid of the project (nil: none such).
 func sessionNoticesPayload(list []sessions.Finish, prefs org.SessionNotifyPrefs, decide func(uid string) *pyjson.Object) *pyjson.Object {
@@ -108,7 +124,13 @@ func sessionNoticesPayload(list []sessions.Finish, prefs org.SessionNotifyPrefs,
 		items = append(items, item)
 	}
 	return pyjson.NewObject("items", items, "done", int64(done), "errors", int64(errs), "waiting", int64(waiting),
-		"prefs", pyjson.NewObject("done", prefs.Done, "error", prefs.Error, "waiting", prefs.Waiting))
+		"prefs", pyjson.NewObject(
+			"done", prefs.Done,
+			"error", prefs.Error,
+			"waiting", prefs.Waiting,
+			"done_unread", prefs.DoneUnread,
+			"show_done_unread", prefs.ShowDoneUnread,
+		))
 }
 
 // decisionLookup finds the decision units a waiting message names in the
@@ -137,7 +159,7 @@ func (c *reqCtx) sessionNotices(projectID string, st *store.Store) (*pyjson.Obje
 	if c.app.Sessions != nil {
 		all = c.app.Sessions.Finishes()
 	}
-	return sessionNoticesPayload(unseenFinishes(all, projectID, user, c.app.Auth() != nil, seen), prefs, c.decisionLookup(st)), nil
+	return sessionNoticesPayload(filterFinishesByPrefs(unseenFinishes(all, projectID, user, c.app.Auth() != nil, seen), prefs), prefs, c.decisionLookup(st)), nil
 }
 
 // noticesProject is the project whose finishes the notices list.  Without
@@ -228,6 +250,20 @@ func (c *reqCtx) postSessionNotices() error {
 		}
 		if v, ok := raw.Value("waiting").(bool); ok {
 			prefs.Waiting = v
+		}
+		doneUnreadSet, doneUnreadVal := false, false
+		if v, ok := raw.Value("done_unread").(bool); ok {
+			doneUnreadSet, doneUnreadVal = true, v
+			prefs.DoneUnread = v
+		}
+		if v, ok := raw.Value("show_done_unread").(bool); ok {
+			prefs.ShowDoneUnread = v
+			if v && !(doneUnreadSet && !doneUnreadVal) {
+				prefs.DoneUnread = true
+			}
+		}
+		if !prefs.DoneUnread {
+			prefs.ShowDoneUnread = false
 		}
 		if err := c.app.Org.SetSessionNotifyPrefs(c.ctx, user, prefs, now); err != nil {
 			return err

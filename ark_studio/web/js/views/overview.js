@@ -18,10 +18,11 @@ import {
 import { reviewKindOf } from "../review-model.js";
 import { centerEntries } from "../home-center-model.js";
 import { cachedBoard } from "../board-ui.js";
+import { sessionNotices } from "../session-notices.js";
 import { currentUsername, displayName, userAvatar } from "../users.js";
 import { agentQuestionsSection } from "../agent-questions-ui.js";
 import { homeIsBoard } from "../home-flags.js";
-import { homeCenterPanel } from "../home-center.js";
+import { homeCenterPanel, resetPanelOrder } from "../home-center.js";
 import { startPanel, setupNeedsRow, loadSetupState } from "./onboarding.js";
 import { openSetupReview } from "./setup-resources.js";
 import { needsConfirm } from "../setup-review-model.js";
@@ -124,6 +125,7 @@ function simpleHomePage(ctx, ov) {
 
 export function renderOverview(host, ctx) {
   const S = ctx.S;
+  resetPanelOrder(needsProjectKey(ctx));
   clear(host);
   const ov = S.overview || null;
   if (isSimpleMode(S.session?.user)) {
@@ -155,16 +157,32 @@ export function renderOverview(host, ctx) {
     starterPanel: starter,
     onBindStarterSync: (fn) => { syncStarterBtn = fn; },
   });
+  const topBarSlot = h("div", { class: "ov-feed-topbar-slot" });
+  const needsHost = h("div", { class: "ov-needs-host" });
+  const fullFeed = renderSimpleHome(ctx, ov, {
+    scope: "project",
+    embedded: true,
+    topBarSlot,
+    defaultLayout: "lines",
+    layoutStorageKey: "ark.fullFeed.layout.v1",
+    showAskAssistant: false,
+    renderLinesView: () => needsPanel(ctx),
+    onLayoutChange: (mode) => {
+      needsHost.classList.toggle("is-feed-mode", mode !== "lines");
+    },
+  });
+  needsHost.appendChild(fullFeed);
   page.append(...[
     h("div", { class: "ov-top" }, heroEl, pulsePanel(ctx, ov)),
     starter,
     monitorDeckPanel(ctx, ov),
     // New projects: the getting-started steps, under Connect your agent.
     checklistPanel(ctx, ov),
+    topBarSlot,
     // What waits for you leads (the message center when home-flags.js is
     // on), in the same grid and breakpoints as before.
     h("div", { class: "ov-grid" },
-      needsPanel(ctx),
+      needsHost,
       h("div", { class: "ov-side" },
         pipelinePanel(ctx, ov),
         teamPanel(ctx, ov)),
@@ -554,7 +572,13 @@ function syncedRuntimePulse(ctx, ov) {
   if (!fresh) return base;
   const boardData = projectId ? cachedBoard(projectId) : null;
   const boardProj = (boardData?.projects || []).find((x) => x.id === projectId);
-  const liveSessions = boardProj ? (boardProj.groups?.session || []) : null;
+  const allowDoneSessions = Boolean(
+    boardData?.session_prefs?.done_unread
+    ?? sessionNotices(ctx)?.prefs?.done_unread
+  );
+  const liveSessions = boardProj
+    ? (boardProj.groups?.session || []).filter((s) => allowDoneSessions || String(s?.state || "").toLowerCase() !== "done")
+    : null;
   const entries = centerEntries({
     needs: ctx.S.needsYou || [],
     assigned: ctx.S.needsAssigned || [],
@@ -1292,4 +1316,7 @@ window.addEventListener("ark:myboard", (event) => {
   if (pid && (!event.detail?.project || event.detail.project === pid)) {
     refreshHomeSummary(latestOverviewCtx);
   }
+});
+window.addEventListener("ark:session-prefs-changed", () => {
+  if (latestOverviewCtx) reloadHomePulse(latestOverviewCtx);
 });

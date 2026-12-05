@@ -75,13 +75,13 @@ public final class AgentConversationActivity extends BaseActivity {
         LinearLayout row = Ui.card(a);
         int unread = conversation.optInt("unread");
         LinearLayout head = Ui.row(a);
-        if (unread > 0) head.addView(Ui.unreadDot(a, Ui.warn(a), false));
+        if (unread > 0) head.addView(Ui.unreadDot(a, Ui.unreadBadge(a), false));
         head.addView(Ui.oneLine(Ui.label(a, label(a, conversation), 15, Ui.text(a), true)),
                 Ui.lp(0, Ui.WRAP, 1));
         if (unread > 0) {
             android.widget.TextView pill = Ui.badgePill(a);
             Ui.styleBadgePill(pill, com.masteryip.arkstudio.model.UnreadBadges.cap(unread),
-                    Ui.warn(a), android.graphics.Color.WHITE);
+                    Ui.unreadBadge(a), android.graphics.Color.WHITE);
             head.addView(pill, Ui.margins(a, Ui.WRAP, Ui.dp(a, 15), 6, 0, 0, 0));
         }
         row.addView(head);
@@ -125,6 +125,11 @@ public final class AgentConversationActivity extends BaseActivity {
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         if (!ready()) return;
+        String convProjectId = getIntent().getStringExtra("project_id");
+        if (convProjectId != null && !convProjectId.trim().isEmpty()
+                && !convProjectId.trim().equals(session.projectId)) {
+            api = api.forProject(convProjectId.trim());
+        }
         target = getIntent().getStringExtra("target");
         if (target == null || target.isEmpty()) { finish(); return; }
         title = getIntent().getStringExtra("label");

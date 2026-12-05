@@ -26,7 +26,7 @@ final class BadgeStore {
         void onBadgesChanged();
     }
 
-    private static final long TTL_MS = 20_000L;
+    private static final long TTL_MS = 12_000L;
     private static final BadgeStore INSTANCE = new BadgeStore();
     private static final ExecutorService POOL = Executors.newFixedThreadPool(4);
 
@@ -124,12 +124,14 @@ final class BadgeStore {
         CompletableFuture<JSONObject> fInbox = bestEffort(boundedApi, "/api/inbox/count", force);
         CompletableFuture<JSONObject> fBoard = bestEffort(boundedApi, "/api/me/board" + (force ? "?fresh=1" : ""), force);
         CompletableFuture<JSONObject> fProjects = bestEffort(boundedApi, "/api/projects", force);
+        CompletableFuture<JSONObject> fNeedsNew = bestEffort(boundedApi, "/api/needs/new", true);
 
-        CompletableFuture.allOf(fNotices, fInbox, fBoard, fProjects).whenComplete((ignored, err) -> {
+        CompletableFuture.allOf(fNotices, fInbox, fBoard, fProjects, fNeedsNew).whenComplete((ignored, err) -> {
             JSONObject noticesResp = fNotices.getNow(null);
             JSONObject inboxResp = fInbox.getNow(null);
             JSONObject boardResp = fBoard.getNow(null);
             JSONObject projectsResp = fProjects.getNow(null);
+            JSONObject needsNewResp = fNeedsNew.getNow(null);
 
             boolean changed = false;
             synchronized (this) {
@@ -137,6 +139,20 @@ final class BadgeStore {
                 fetching = false;
                 fetchedAt = System.currentTimeMillis();
                 if (noticesResp != null) {
+                    for (String arrKey : new String[]{"items", "unseen"}) {
+                        JSONArray arr = noticesResp.optJSONArray(arrKey);
+                        if (arr != null && arr.length() > 0) {
+                            JSONArray filtered = new JSONArray();
+                            for (int i = 0; i < arr.length(); i++) {
+                                JSONObject o = arr.optJSONObject(i);
+                                String sid = o == null ? "" : o.optString("id", "");
+                                if (!SimpleFeedCache.isOptimisticallyReadSession(sid)) {
+                                    filtered.put(arr.opt(i));
+                                }
+                            }
+                            try { noticesResp.put(arrKey, filtered); } catch (Exception ignoredErr) {}
+                        }
+                    }
                     UnreadBadges.SessionBadge next = UnreadBadges.SessionBadge.fromNotices(noticesResp);
                     if (!next.equals(sessions)) { sessions = next; changed = true; }
                 }
@@ -145,6 +161,10 @@ final class BadgeStore {
                     if (!next.equals(inbox)) { inbox = next; changed = true; }
                 }
                 if (boardResp != null) {
+                    if (needsNewResp != null) {
+                        SimpleFeedCache.applyNeedsNewForProject(boardResp, projectId, needsNewResp);
+                    }
+                    SimpleFeedCache.applyOptimisticReadOverlay(boardResp);
                     UnreadBadges.BoardBadge next = UnreadBadges.BoardBadge.fromBoard(boardResp);
                     if (!next.equals(board)) { board = next; changed = true; }
                 }
@@ -186,9 +206,47 @@ final class BadgeStore {
         markSessionSeen(session, api, id);
     }
 
+    /**
+     * Synchronously applies an optimistically mutated {@code /api/me/board} snapshot to {@link BadgeStore}
+     * so bottom-bar and header unread bubbles clear on the exact same frame (0ms) while server sync runs async.
+     */
+    void syncFromBoardOptimistic(AccountSession session, JSONObject boardJson) {
+        if (session == null || boardJson == null) return;
+        final String targetScope = scopeKey(session);
+        boolean changed = false;
+        synchronized (this) {
+            if (!targetScope.equals(scope)) ensureScope(session);
+            UnreadBadges.BoardBadge nextBoard = UnreadBadges.BoardBadge.fromBoard(boardJson);
+            if (!nextBoard.equals(board)) {
+                board = nextBoard;
+                changed = true;
+            }
+            UnreadBadges.BoardBadge.ProjectCount pc = nextBoard.perProject.get(session.projectId);
+            if (pc != null) {
+                UnreadBadges.NeedsBadge nextNeeds = new UnreadBadges.NeedsBadge(pc.total, pc.unseen);
+                if (!nextNeeds.equals(needs)) {
+                    needs = nextNeeds;
+                    changed = true;
+                }
+            }
+            int nextOther = 0;
+            for (java.util.Map.Entry<String, UnreadBadges.BoardBadge.ProjectCount> e : nextBoard.perProject.entrySet()) {
+                if (!e.getKey().equals(session.projectId)) {
+                    nextOther += e.getValue().unseen;
+                }
+            }
+            if (nextOther != otherProjectsNew) {
+                otherProjectsNew = nextOther;
+                changed = true;
+            }
+        }
+        if (changed) notifyListeners();
+    }
+
     /** Optimistically marks {@code id} seen and syncs {@code POST /api/agent-sessions/notices}. */
     void markSessionSeen(AccountSession session, ArkClient api, String id) {
         if (session == null || api == null || id == null || id.isEmpty()) return;
+        SimpleFeedCache.recordOptimisticReadSession(id);
         final String targetScope = scopeKey(session);
         boolean changed = false;
         synchronized (this) {
@@ -231,22 +289,43 @@ final class BadgeStore {
      * read-only phones.
      */
     void markUnitOpened(AccountSession session, ArkClient api, String key) {
+        markUnitOpenedForProject(session, api, session == null ? "" : session.projectId, key);
+    }
+
+    /**
+     * Optimistically records that the user opened a unit/review card in {@code projectId} (which may
+     * differ from {@code session.projectId} when browsing another project's card without switching)
+     * and syncs {@code POST /api/needs/seen} asynchronously via {@code X-ARK-Project}.
+     */
+    void markUnitOpenedForProject(AccountSession session, ArkClient api, String projectId, String key) {
         if (session == null || api == null || key == null || key.isEmpty()) return;
         final String normKey = key.contains(":") ? key : ("u:" + key);
+        final String targetProj = (projectId == null || projectId.trim().isEmpty())
+                ? session.projectId : projectId.trim();
+        final boolean sameProject = targetProj.equals(session.projectId);
+        SimpleFeedCache.recordOptimisticReadKey(normKey);
         final String targetScope = scopeKey(session);
+        final String dedupeKey = targetProj + "|" + normKey;
+        boolean optimisticChanged = false;
         synchronized (this) {
             if (!targetScope.equals(scope)) ensureScope(session);
-            if (!openedKeys.add(normKey)) return;
+            if (!openedKeys.add(dedupeKey)) return;
+            if (sameProject && needs.unseen > 0) {
+                needs = new UnreadBadges.NeedsBadge(needs.total, Math.max(0, needs.unseen - 1));
+                optimisticChanged = true;
+            }
         }
+        if (optimisticChanged) notifyListeners();
+        final ArkClient scopedApi = sameProject ? api : api.forProject(targetProj);
         POOL.execute(() -> {
             try {
                 JSONArray arr = new JSONArray().put(normKey);
-                JSONObject resp = api.postNoInvalidate("/api/needs/seen",
+                JSONObject resp = scopedApi.post("/api/needs/seen",
                         new JSONObject().put("items", arr).put("opened", arr));
                 boolean changed = false;
                 synchronized (this) {
                     if (targetScope.equals(scope)) {
-                        if (resp != null && resp.has("review_new") && resp.has("review_total")) {
+                        if (sameProject && resp != null && resp.has("review_new") && resp.has("review_total")) {
                             UnreadBadges.NeedsBadge next = new UnreadBadges.NeedsBadge(
                                     resp.optInt("review_total", needs.total),
                                     resp.optInt("review_new", needs.unseen));

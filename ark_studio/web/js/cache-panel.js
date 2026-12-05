@@ -14,7 +14,7 @@ export function formatBytes(bytes) {
 }
 
 export function cachePanel() {
-  const status = h("span", { class: "settings-status cache-usage" }, "…");
+  const status = h("span", { class: "pill cache-usage" }, "…");
   const paint = async () => {
     if (typeof indexedDB === "undefined") {
       status.textContent = t("settings.cache.unavailable");
@@ -26,7 +26,7 @@ export function cachePanel() {
         : t("settings.cache.empty");
   };
   const button = h("button", {
-    class: "ghost-btn", type: "button",
+    class: "ghost-btn sm", type: "button",
     onclick: async () => {
       button.disabled = true;
       try {
@@ -40,7 +40,12 @@ export function cachePanel() {
   }, icon("trash", "sm"), t("settings.cache.clear"));
   paint();
   return h("section", { class: "panel settings-panel cache-panel" },
-    h("div", { class: "panel-head" }, h("h3", null, t("settings.cache.title"))),
-    h("p", { class: "settings-lead" }, t("settings.cache.lead")),
-    h("div", { class: "assistant-api-actions" }, button, status));
+    h("div", { class: "panel-head" },
+      h("h3", null, t("settings.cache.title")),
+      status),
+    h("div", { class: "settings-list" },
+      h("div", { class: "settings-row" },
+        h("div", { class: "settings-row-main" },
+          h("div", { class: "settings-row-desc" }, t("settings.cache.lead"))),
+        h("div", { class: "settings-row-control" }, button))));
 }

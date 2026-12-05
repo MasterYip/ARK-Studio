@@ -252,13 +252,15 @@ func (c *reqCtx) projectWaitingSessionStates(projectID, user string, now time.Ti
 	}
 	auth := c.app.Auth() != nil
 	seen := map[string]string{}
-	if c.app.Org != nil && user != "" {
-		if s, _, err := c.app.Org.SessionSeen(c.ctx, user); err == nil {
+	prefs := org.SessionNotifyPrefs{Done: true, Error: true, Waiting: true, DoneUnread: false, ShowDoneUnread: false}
+	if c.app.Org != nil {
+		if s, p, err := c.app.Org.SessionSeen(c.ctx, user); err == nil {
 			seen = s
+			prefs = p
 		}
 	}
 	unseen := map[string]sessions.Finish{}
-	for _, f := range unseenFinishes(c.app.Sessions.Finishes(), projectID, user, auth, seen) {
+	for _, f := range filterFinishesByPrefs(unseenFinishes(c.app.Sessions.Finishes(), projectID, user, auth, seen), prefs) {
 		if finishWithin(f, now, boardSessionDays*24*time.Hour) {
 			unseen[f.ID] = f
 		}

@@ -100,6 +100,9 @@ public class SimpleFeedDetailActivity extends BaseActivity {
     static final String EXTRA_TITLE = "title";
     static final String EXTRA_KIND = "kind";
     static final String EXTRA_UNIT_TYPE = "unit_type";
+    static final String EXTRA_STATUS = "status";
+    static final String EXTRA_REVIEW_KIND = "review_kind";
+    static final String EXTRA_COMMENT_COUNT = "comment_count";
     static final String EXTRA_REVIEW_NOTE = "review_note";
     static final String EXTRA_BODY = "body";
     static final String EXTRA_UPDATED_AT = "updated_at";
@@ -129,6 +132,9 @@ public class SimpleFeedDetailActivity extends BaseActivity {
     private String initialTitle = "";
     private String initialKind = SimpleFeedModel.KIND_OTHER;
     private String initialUnitType = "";
+    private String initialStatus = "";
+    private String initialReviewKind = "";
+    private int initialCommentCount = 0;
     private String initialReviewNote = "";
     private String initialBody = "";
     private String initialUpdatedAt = "";
@@ -156,6 +162,7 @@ public class SimpleFeedDetailActivity extends BaseActivity {
     private View stickyDivider;
     private View commentsSectionAnchor;
     private LinearLayout commentsHostContainer;
+    private LinearLayout attachmentsHostContainer;
     private JSONArray latestComments;
     private final Set<Long> expandedReplyThreads = new HashSet<>();
     private final Set<Long> expandedLongComments = new HashSet<>();
@@ -198,6 +205,9 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         in.putExtra(EXTRA_TITLE, item.title);
         in.putExtra(EXTRA_KIND, item.kind);
         in.putExtra(EXTRA_UNIT_TYPE, item.unitType);
+        in.putExtra(EXTRA_STATUS, item.status);
+        in.putExtra(EXTRA_REVIEW_KIND, item.reviewKind);
+        in.putExtra(EXTRA_COMMENT_COUNT, item.commentCount);
         in.putExtra(EXTRA_REVIEW_NOTE, item.reviewNote);
         in.putExtra(EXTRA_BODY, item.bodyText);
         in.putExtra(EXTRA_UPDATED_AT, item.updatedAt);
@@ -277,7 +287,13 @@ public class SimpleFeedDetailActivity extends BaseActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         if (!ready()) return;
+        commentSortMode = UiModeStore.getContentSortMode(this);
         readExtras();
+        // Scope this activity's HTTP client to the tapped card's project via X-ARK-Project
+        // without ever switching or mutating the user's current working project.
+        if (!targetProjectId.isEmpty() && !targetProjectId.equals(session.projectId)) {
+            api = api.forProject(targetProjectId);
+        }
         String barTitle = targetProjectName.isEmpty() ? getString(R.string.simple_nav_feed) : targetProjectName;
         buildFrame(barTitle, true);
         int surface = ZhihuReviewCardView.zhihuSurface(this);
@@ -298,7 +314,10 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         installOverlayAndStickyBar();
 
         if (targetKind == SimpleFeedModel.TargetKind.UNIT && !unitUid.isEmpty()) {
-            // Paint immediate card preview so there is zero blank flash, then fetch full unit
+            // Paint immediate card preview & sticky bar so there is zero blank flash or delay, then fetch full unit
+            renderPreviewOrReviewGroup();
+            reload();
+        } else if (targetKind == SimpleFeedModel.TargetKind.REVIEW_GROUP && !reviewGroupId.isEmpty()) {
             renderPreviewOrReviewGroup();
             reload();
         } else {
@@ -326,6 +345,9 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         initialKind = safe(in.getStringExtra(EXTRA_KIND));
         if (initialKind.isEmpty()) initialKind = SimpleFeedModel.KIND_OTHER;
         initialUnitType = safe(in.getStringExtra(EXTRA_UNIT_TYPE));
+        initialStatus = safe(in.getStringExtra(EXTRA_STATUS));
+        initialReviewKind = safe(in.getStringExtra(EXTRA_REVIEW_KIND));
+        initialCommentCount = Math.max(0, in.getIntExtra(EXTRA_COMMENT_COUNT, 0));
         initialReviewNote = safe(in.getStringExtra(EXTRA_REVIEW_NOTE));
         initialBody = safe(in.getStringExtra(EXTRA_BODY));
         initialUpdatedAt = safe(in.getStringExtra(EXTRA_UPDATED_AT));
@@ -424,7 +446,6 @@ public class SimpleFeedDetailActivity extends BaseActivity {
     }
 
     private static final class DetailBundle {
-        AccountSession switchedSession;
         JSONObject unit;
         JSONObject review;
         JSONObject reviewGroup;
@@ -445,28 +466,8 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         final String requestedUid = unitUid;
         Async.run(this, () -> {
             DetailBundle bundle = new DetailBundle();
-            ArkClient client = api;
-            AccountSession active = session;
-            if (!targetProjectId.isEmpty() && !targetProjectId.equals(active.projectId)) {
-                try {
-                    JSONObject switched = client.post("/api/mobile/session/project",
-                            new JSONObject()
-                                    .put("project_id", targetProjectId)
-                                    .put("permission", active.permission));
-                    AccountSession updated = active.withProject(
-                            switched.optString("project_id", targetProjectId),
-                            switched.optString("project", targetProjectName),
-                            switched.optString("permission", active.permission),
-                            switched.optString("access", active.projectAccess));
-                    bundle.switchedSession = updated;
-                    active = updated;
-                    client = Accounts.client(updated);
-                } catch (ApiException switchErr) {
-                    if (switchErr.isSignedOut()) throw switchErr;
-                    return bundle;
-                }
-            }
-            final ArkClient finalClient = client;
+            final ArkClient finalClient = !targetProjectId.isEmpty()
+                    ? api.forProject(targetProjectId) : api;
             boolean maybeReview = SimpleFeedModel.KIND_ACCEPTANCE.equals(initialKind)
                     || SimpleFeedModel.KIND_APPROVAL.equals(initialKind)
                     || SimpleFeedModel.KIND_DELIVERY.equals(initialKind);
@@ -503,19 +504,13 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         }, bundle -> {
             if (ticket != loadGeneration) return;
             doneRefreshing();
-            if (bundle.switchedSession != null) {
-                session = bundle.switchedSession;
-                api = Accounts.client(session);
-                Accounts.update(this, session);
-                BadgeStore.get().invalidate();
-            }
             if (bundle.unit == null) {
                 renderPreviewOrReviewGroup();
                 return;
             }
             loadedUnit = bundle.unit;
             loadedReview = bundle.review;
-            BadgeStore.get().markUnitOpened(session, api, "u:" + requestedUid);
+            BadgeStore.get().markUnitOpenedForProject(session, api, effectiveProjectId(), "u:" + requestedUid);
             renderLoadedUnit();
         }, error -> {
             if (ticket != loadGeneration) return;
@@ -534,26 +529,8 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         final String requestedRgId = reviewGroupId;
         Async.run(this, () -> {
             DetailBundle bundle = new DetailBundle();
-            ArkClient client = api;
-            AccountSession active = session;
-            if (!targetProjectId.isEmpty() && !targetProjectId.equals(active.projectId)) {
-                try {
-                    JSONObject switched = client.post("/api/mobile/session/project",
-                            new JSONObject()
-                                    .put("project_id", targetProjectId)
-                                    .put("permission", active.permission));
-                    AccountSession updated = active.withProject(
-                            switched.optString("project_id", targetProjectId),
-                            switched.optString("project", targetProjectName),
-                            switched.optString("permission", active.permission),
-                            switched.optString("access", active.projectAccess));
-                    bundle.switchedSession = updated;
-                    client = Accounts.client(updated);
-                } catch (ApiException switchErr) {
-                    if (switchErr.isSignedOut()) throw switchErr;
-                    return bundle;
-                }
-            }
+            ArkClient client = !targetProjectId.isEmpty()
+                    ? api.forProject(targetProjectId) : api;
             JSONObject res = client.get("/api/reviews/" + ArkClient.enc(requestedRgId));
             JSONObject rg = res.optJSONObject("review");
             if (rg == null && (res.has("members") || res.has("id"))) {
@@ -564,18 +541,12 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         }, bundle -> {
             if (ticket != loadGeneration) return;
             doneRefreshing();
-            if (bundle.switchedSession != null) {
-                session = bundle.switchedSession;
-                api = Accounts.client(session);
-                Accounts.update(this, session);
-                BadgeStore.get().invalidate();
-            }
             if (bundle.reviewGroup == null) {
                 renderPreviewOrReviewGroup();
                 return;
             }
             loadedReviewGroup = bundle.reviewGroup;
-            BadgeStore.get().markUnitOpened(session, api, "rg:" + requestedRgId);
+            BadgeStore.get().markUnitOpenedForProject(session, api, effectiveProjectId(), "rg:" + requestedRgId);
             renderLoadedReviewGroup();
         }, error -> {
             if (ticket != loadGeneration) return;
@@ -618,6 +589,7 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         renderZhihuArticle(titleStr, author, projDisplay, resolvedKind, round, updatedAt,
                 reviewNote, summary, media, members, comments);
         renderStickyBarForReviewGroup(comments == null ? 0 : comments.length());
+        if (drawerOpen) paintDrawerContents();
         consumePendingIntentActions(null);
     }
 
@@ -664,6 +636,7 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         renderZhihuArticle(titleStr, author, projDisplay, resolvedKind, round, updatedAt,
                 reviewNote, bodyStr, media, null, comments);
         renderStickyBarForUnit(loadedUnit, comments == null ? 0 : comments.length());
+        if (drawerOpen) paintDrawerContents();
         consumePendingIntentActions(loadedUnit);
     }
 
@@ -722,12 +695,59 @@ public class SimpleFeedDetailActivity extends BaseActivity {
                 initialReviewNote, initialBody, initialMedia, members, comments);
 
         if (targetKind == SimpleFeedModel.TargetKind.REVIEW_GROUP && !reviewGroupId.isEmpty()) {
-            renderStickyBarForReviewGroup(comments == null ? 0 : comments.length());
+            renderStickyBarForReviewGroup(resolveInitialCommentCount(comments));
             consumePendingIntentActions(null);
+        } else if (targetKind == SimpleFeedModel.TargetKind.UNIT && !unitUid.isEmpty()) {
+            // Render the sticky bottom bar immediately on entry using known feed metadata so it never pops in late
+            renderStickyBarForUnit(null, resolveInitialCommentCount(comments));
         } else {
             stickyDivider.setVisibility(View.GONE);
             stickyBar.setVisibility(View.GONE);
         }
+    }
+
+    private String resolveInitialStatus() {
+        if (!initialStatus.isEmpty()) return initialStatus;
+        if (initialRawItem != null) {
+            String rawStatus = safe(initialRawItem.optString("status", ""));
+            if (!rawStatus.isEmpty()) return rawStatus;
+        }
+        if (SimpleFeedModel.KIND_ACCEPTANCE.equals(initialKind)
+                || SimpleFeedModel.KIND_APPROVAL.equals(initialKind)
+                || SimpleFeedModel.KIND_DELIVERY.equals(initialKind)) {
+            return "review";
+        }
+        return "";
+    }
+
+    private String resolveInitialUnitType() {
+        if (!initialUnitType.isEmpty()) return initialUnitType;
+        if (initialRawItem != null) {
+            String rawType = safe(initialRawItem.optString("type", ""));
+            if (!rawType.isEmpty()) return rawType;
+        }
+        return "";
+    }
+
+    private String resolveInitialReviewKind() {
+        if (!initialReviewKind.isEmpty()) return initialReviewKind;
+        if (initialRawItem != null) {
+            String rawRk = safe(initialRawItem.optString("review_kind", ""));
+            if (!rawRk.isEmpty()) return rawRk;
+        }
+        return "";
+    }
+
+    private int resolveInitialCommentCount(JSONArray comments) {
+        if (comments != null) return comments.length();
+        if (initialCommentCount > 0) return initialCommentCount;
+        if (initialRawItem != null) {
+            int rawCount = Math.max(
+                    initialRawItem.optInt("comment_count", 0),
+                    initialRawItem.optInt("comments_count", 0));
+            if (rawCount > 0) return rawCount;
+        }
+        return 0;
     }
 
     private void renderZhihuArticle(
@@ -868,8 +888,12 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         // Full Attachments section (view + download for images, videos, APKs, PDFs, documents)
         List<AttachmentInfo> attachments = collectAttachmentItems();
         if (!attachments.isEmpty()) {
-            article.addView(buildAttachmentsSection(attachments),
+            attachmentsHostContainer = Ui.column(this);
+            paintAttachmentsSection();
+            article.addView(attachmentsHostContainer,
                     Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 14, 0, 4));
+        } else {
+            attachmentsHostContainer = null;
         }
 
         content.addView(article, Ui.lp(Ui.MATCH, Ui.WRAP));
@@ -1351,11 +1375,13 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         final String posterUrl;
         final boolean isImage;
         final boolean isVideo;
+        final long createdAtMs;
+        final int order;
 
         AttachmentInfo(long id, String absUrl, String cleanFileName,
                        String displayTitle, String downloadCaption, String mediaRef,
                        String resolvedKind, String ext, String posterUrl,
-                       boolean isImage, boolean isVideo) {
+                       boolean isImage, boolean isVideo, long createdAtMs, int order) {
             this.id = id;
             this.absUrl = absUrl;
             this.cleanFileName = cleanFileName;
@@ -1367,6 +1393,8 @@ public class SimpleFeedDetailActivity extends BaseActivity {
             this.posterUrl = posterUrl;
             this.isImage = isImage;
             this.isVideo = isVideo;
+            this.createdAtMs = createdAtMs;
+            this.order = order;
         }
 
         String subtitle(Context c) {
@@ -1418,13 +1446,24 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         if (raw == null || raw.length() == 0) return out;
         for (int i = 0; i < raw.length(); i++) {
             JSONObject item = raw.optJSONObject(i);
-            AttachmentInfo info = parseAttachmentItem(item);
+            AttachmentInfo info = parseAttachmentItem(item, i);
             if (info != null) out.add(info);
+        }
+        if (commentSortMode == SimpleCommentModel.SortMode.LATEST && out.size() > 1) {
+            out.sort((a, b) -> {
+                if (a.createdAtMs != b.createdAtMs && (a.createdAtMs > 0L || b.createdAtMs > 0L)) {
+                    return Long.compare(b.createdAtMs, a.createdAtMs);
+                }
+                if (a.id != b.id && (a.id > 0L || b.id > 0L)) {
+                    return Long.compare(b.id, a.id);
+                }
+                return Integer.compare(b.order, a.order);
+            });
         }
         return out;
     }
 
-    private AttachmentInfo parseAttachmentItem(JSONObject item) {
+    private AttachmentInfo parseAttachmentItem(JSONObject item, int order) {
         if (item == null) return null;
         long id = item.optLong("id", 0L);
         String rawField = safe(item.optString("raw_url", ""));
@@ -1471,8 +1510,14 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         if (posterUrl.isEmpty()) posterUrl = safe(item.optString("thumbnail_url", ""));
         if (posterUrl.isEmpty()) posterUrl = safe(item.optString("thumb_url", ""));
 
+        String createdRaw = safe(item.optString("created_at", ""));
+        if (createdRaw.isEmpty()) createdRaw = safe(item.optString("uploaded_at", ""));
+        if (createdRaw.isEmpty()) createdRaw = safe(item.optString("updated_at", ""));
+        if (createdRaw.isEmpty()) createdRaw = safe(item.optString("at", ""));
+        long createdAtMs = SimpleFeedModel.parseTimestampMs(createdRaw);
+
         return new AttachmentInfo(id, absUrl, cleanFileName, displayTitle, downloadCaption,
-                mediaRef, resolvedKind, ext, posterUrl, isImage, isVideo);
+                mediaRef, resolvedKind, ext, posterUrl, isImage, isVideo, createdAtMs, order);
     }
 
     private static String extractCleanAttachmentFileName(JSONObject item, String urlField, String rawField) {
@@ -1536,6 +1581,14 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         return null;
     }
 
+    private void paintAttachmentsSection() {
+        if (attachmentsHostContainer == null) return;
+        attachmentsHostContainer.removeAllViews();
+        List<AttachmentInfo> attachments = collectAttachmentItems();
+        if (attachments.isEmpty()) return;
+        attachmentsHostContainer.addView(buildAttachmentsSection(attachments), Ui.lp(Ui.MATCH, Ui.WRAP));
+    }
+
     private View buildAttachmentsSection(List<AttachmentInfo> attachments) {
         LinearLayout section = Ui.column(this);
 
@@ -1548,6 +1601,10 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         countBadge.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuBlueSoft(this), 0, this, 999));
         countBadge.setPadding(Ui.dp(this, 7), Ui.dp(this, 1.5f), Ui.dp(this, 7), Ui.dp(this, 1.5f));
         header.addView(countBadge, Ui.margins(this, Ui.WRAP, Ui.WRAP, 6, 0, 0, 0));
+        header.addView(new View(this), Ui.lp(0, 1, 1f));
+        if (attachments.size() > 1) {
+            header.addView(buildCommentSortToggle(), Ui.lp(Ui.WRAP, Ui.WRAP));
+        }
         section.addView(header, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, 10));
 
         appendAttachmentRows(section, attachments);
@@ -1753,26 +1810,29 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         }
     }
 
-    /** Zhihu classic {@code 默认 | 最新} comment sort toggle pill. */
+    /** Zhihu classic {@code 默认 | 最新} global sort toggle pill shared across comments &amp; attachments. */
     private View buildCommentSortToggle() {
         LinearLayout box = Ui.row(this);
         box.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuPillBg(this), 0, this, 999));
         box.setPadding(Ui.dp(this, 2.5f), Ui.dp(this, 2.5f), Ui.dp(this, 2.5f), Ui.dp(this, 2.5f));
         box.addView(commentSortOption(R.string.simple_comment_sort_default,
-                commentSortMode == SimpleCommentModel.SortMode.DEFAULT, () -> {
-                    if (commentSortMode != SimpleCommentModel.SortMode.DEFAULT) {
-                        commentSortMode = SimpleCommentModel.SortMode.DEFAULT;
-                        paintZhihuComments();
-                    }
-                }));
+                commentSortMode == SimpleCommentModel.SortMode.DEFAULT,
+                () -> applyGlobalSortMode(SimpleCommentModel.SortMode.DEFAULT)));
         box.addView(commentSortOption(R.string.simple_comment_sort_latest,
-                commentSortMode == SimpleCommentModel.SortMode.LATEST, () -> {
-                    if (commentSortMode != SimpleCommentModel.SortMode.LATEST) {
-                        commentSortMode = SimpleCommentModel.SortMode.LATEST;
-                        paintZhihuComments();
-                    }
-                }));
+                commentSortMode == SimpleCommentModel.SortMode.LATEST,
+                () -> applyGlobalSortMode(SimpleCommentModel.SortMode.LATEST)));
         return box;
+    }
+
+    private void applyGlobalSortMode(SimpleCommentModel.SortMode nextMode) {
+        if (commentSortMode == nextMode) return;
+        commentSortMode = nextMode;
+        UiModeStore.setContentSortMode(this, nextMode);
+        paintAttachmentsSection();
+        paintZhihuComments();
+        if (drawerOpen) {
+            paintDrawerContents();
+        }
     }
 
     private View commentSortOption(int labelRes, boolean active, Runnable onTap) {
@@ -1792,11 +1852,9 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         container.addView(buildZhihuCommentRow(root, false, root.id));
 
         if (!thread.replies.isEmpty()) {
-            boolean resolvedThread = thread.isResolvedThread();
+            boolean collapseByDefault = thread.shouldCollapseRepliesByDefault();
             boolean expanded = expandedReplyThreads.contains(root.id);
-            List<SimpleCommentModel.CommentNode> shown = (resolvedThread && !expanded)
-                    ? java.util.Collections.emptyList()
-                    : thread.visibleReplies(expanded);
+            List<SimpleCommentModel.CommentNode> shown = thread.visibleReplies(expanded);
 
             LinearLayout nestedBox = Ui.column(this);
             nestedBox.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuNestedReplyBg(this), 0, this, 8));
@@ -1810,13 +1868,11 @@ public class SimpleFeedDetailActivity extends BaseActivity {
                 }
             }
 
-            int hidden = resolvedThread ? thread.replies.size() : thread.hiddenReplyCount();
-            if (hidden > 0) {
+            int hidden = thread.hiddenReplyCount();
+            if (collapseByDefault && hidden > 0) {
                 String toggleText = expanded
                         ? getString(R.string.simple_comment_collapse_replies)
-                        : getString(resolvedThread
-                                ? R.string.simple_comment_expand_resolved_replies
-                                : R.string.simple_comment_expand_replies, hidden);
+                        : getString(R.string.simple_comment_expand_resolved_replies, hidden);
                 TextView toggleReplies = Ui.mediumLabel(this, toggleText,
                         12.5f, ZhihuReviewCardView.zhihuBlue(this));
                 toggleReplies.setPadding(0, shown.isEmpty() ? Ui.dp(this, 2) : Ui.dp(this, 8),
@@ -1882,13 +1938,13 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         }
         col.addView(meta);
 
-        // Comment body with Zhihu long-comment folding (>180 chars or >4 lines)
+        // Comment body with long-comment folding (>500 chars or >10 lines)
         if (!node.body.isEmpty()) {
             boolean bodyExpanded = expandedLongComments.contains(node.id);
             if (node.isLong && !bodyExpanded) {
-                TextView folded = Ui.label(this, SimpleFeedModel.foldExcerpt(node.body, 220),
+                TextView folded = Ui.label(this, MarkdownView.spannedPreview(this, node.body),
                         isNested ? 13.5f : 14.5f, ZhihuReviewCardView.zhihuBody(this), false);
-                folded.setMaxLines(4);
+                folded.setMaxLines(8);
                 folded.setEllipsize(TextUtils.TruncateAt.END);
                 folded.setLineSpacing(Ui.dp(this, 3), 1f);
                 if (openReply != null) Ui.clickable(folded, v -> openReply.run());
@@ -2297,7 +2353,6 @@ public class SimpleFeedDetailActivity extends BaseActivity {
 
             final String targetUnit = isReviewGroup ? null : (unitUid.isEmpty() ? null : unitUid);
             Async.run(this, () -> {
-                ensureProjectSelected();
                 StringBuilder bodyBuilder = new StringBuilder(text);
                 for (Uri uri : pickedUris) {
                     String mdImage = uploadCommentImage(targetUnit, uri);
@@ -2621,7 +2676,7 @@ public class SimpleFeedDetailActivity extends BaseActivity {
 
     private void renderStickyBarForUnit(JSONObject unit, int commentCount) {
         stickyBar.removeAllViews();
-        if (unit == null || unitUid.isEmpty() || session.isReadOnly()) {
+        if (unitUid.isEmpty() || session.isReadOnly()) {
             stickyDivider.setVisibility(View.GONE);
             stickyBar.setVisibility(View.GONE);
             return;
@@ -2629,12 +2684,15 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         stickyDivider.setVisibility(View.VISIBLE);
         stickyBar.setVisibility(View.VISIBLE);
 
-        String status = unit.optString("status", "");
-        String type = unit.optString("type", "");
+        JSONObject effectiveUnit = unit != null ? unit : initialRawItem;
+        String status = unit != null ? unit.optString("status", "") : resolveInitialStatus();
+        String type = unit != null ? unit.optString("type", "") : resolveInitialUnitType();
+        String reviewKind = unit != null ? unit.optString("review_kind", "") : resolveInitialReviewKind();
+        String bodyForOptions = unit != null ? unit.optString("body", "") : initialBody;
         boolean openDecision = ("decision".equals(type) || SimpleFeedModel.KIND_DECISION.equals(initialKind))
                 && !"done".equals(status);
         boolean inReview = !openDecision && "review".equals(status);
-        boolean approval = "approval".equalsIgnoreCase(unit.optString("review_kind", ""))
+        boolean approval = "approval".equalsIgnoreCase(reviewKind)
                 || SimpleFeedModel.KIND_APPROVAL.equals(initialKind);
 
         if (inReview) {
@@ -2665,7 +2723,7 @@ public class SimpleFeedDetailActivity extends BaseActivity {
                             approval ? "open" : "active", null)),
                     Ui.margins(this, Ui.WRAP, Ui.dp(this, 40), 0, 0, 8, 0));
         } else if (openDecision) {
-            List<String> options = InlineReview.options(unit.optString("body", ""));
+            List<String> options = InlineReview.options(bodyForOptions);
             stickyBar.addView(zhihuCapsule(
                     R.drawable.ic_zhihu_upvote,
                     getString(R.string.simple_action_decide),
@@ -2702,7 +2760,7 @@ public class SimpleFeedDetailActivity extends BaseActivity {
 
         if (!unitUid.isEmpty()) {
             View starBtn = ZhihuReviewCardView.markerStarButton(
-                    this, effectiveProjectId(), unitUid, loadedUnit, 20, 13.5f);
+                    this, effectiveProjectId(), unitUid, effectiveUnit, 20, 13.5f);
             starBtn.setPadding(Ui.dp(this, 7), Ui.dp(this, 6), Ui.dp(this, 5), Ui.dp(this, 6));
             stickyBar.addView(starBtn, Ui.lp(Ui.WRAP, Ui.dp(this, 40)));
         }
@@ -2765,7 +2823,8 @@ public class SimpleFeedDetailActivity extends BaseActivity {
 
         if (!unitUid.isEmpty()) {
             View starBtn = ZhihuReviewCardView.markerStarButton(
-                    this, effectiveProjectId(), unitUid, loadedUnit, 20, 13.5f);
+                    this, effectiveProjectId(), unitUid,
+                    loadedUnit != null ? loadedUnit : initialRawItem, 20, 13.5f);
             starBtn.setPadding(Ui.dp(this, 7), Ui.dp(this, 6), Ui.dp(this, 5), Ui.dp(this, 6));
             stickyBar.addView(starBtn, Ui.lp(Ui.WRAP, Ui.dp(this, 40)));
         }
@@ -2983,7 +3042,8 @@ public class SimpleFeedDetailActivity extends BaseActivity {
 
         drawerHeaderTabs.addView(new View(this), Ui.lp(0, 1, 1f));
 
-        if (drawerTab == DRAWER_TAB_COMMENTS && grouped.totalCount > 1) {
+        if ((drawerTab == DRAWER_TAB_COMMENTS && grouped.totalCount > 1)
+                || (drawerTab == DRAWER_TAB_ATTACHMENTS && attachments.size() > 1)) {
             drawerHeaderTabs.addView(buildCommentSortToggle(), Ui.margins(this, Ui.WRAP, Ui.WRAP, 0, 0, 8, 0));
         }
 
@@ -3046,12 +3106,38 @@ public class SimpleFeedDetailActivity extends BaseActivity {
     }
 
     @Override
+    protected void onResume() {
+        super.onResume();
+        if (!ready()) return;
+        SimpleCommentModel.SortMode saved = UiModeStore.getContentSortMode(this);
+        if (saved != commentSortMode) {
+            commentSortMode = saved;
+            paintAttachmentsSection();
+            paintZhihuComments();
+            if (drawerOpen) {
+                paintDrawerContents();
+            }
+        }
+    }
+
+    @Override
     public void onBackPressed() {
         if (drawerOpen) {
             closeDrawer();
             return;
         }
+        loadGeneration++;
+        if (scrollJumpBtn != null) scrollJumpBtn.animate().cancel();
+        if (drawerSheet != null) drawerSheet.animate().cancel();
         super.onBackPressed();
+    }
+
+    @Override
+    public void finish() {
+        loadGeneration++;
+        if (scrollJumpBtn != null) scrollJumpBtn.animate().cancel();
+        if (drawerSheet != null) drawerSheet.animate().cancel();
+        super.finish();
     }
 
     private View zhihuCapsule(int iconRes, String label, int fg, int bg, boolean bold, Runnable onClick) {
@@ -3271,20 +3357,6 @@ public class SimpleFeedDetailActivity extends BaseActivity {
 
     private void showReviewGroupCommentDialog() {
         openCommentComposer(true, -1L, -1L, "", "");
-    }
-
-    private void ensureProjectSelected() throws Exception {
-        if (targetProjectId.isEmpty() || targetProjectId.equals(session.projectId)) return;
-        JSONObject switched = api.post("/api/mobile/session/project",
-                new JSONObject().put("project_id", targetProjectId).put("permission", session.permission));
-        AccountSession updated = session.withProject(
-                switched.optString("project_id", targetProjectId),
-                switched.optString("project", targetProjectName),
-                switched.optString("permission", session.permission),
-                switched.optString("access", session.projectAccess));
-        session = updated;
-        api = Accounts.client(updated);
-        Accounts.update(this, updated);
     }
 
     // --------------------------------------------------- Safe Simple Mode Links

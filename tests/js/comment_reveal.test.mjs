@@ -207,9 +207,23 @@ test("revealElement follows a repainted copy of the target", async () => {
   assert.equal(current.classList.contains(FLASH_CLASS), true);
 });
 
+import { readFileSync } from "node:fs";
+
 test("revealComment gives up when the comment never shows", async () => {
   const s = scene();
   const done = revealComment(99, { root: page([]), ...s.options({ waitMs: 200 }) });
   s.run(1000);
   assert.equal(await done, null);
+});
+
+test("inspector renderInspector destructures focusSection/focusCommentId and has no undeclared options ref", () => {
+  const src = readFileSync(new URL("../../ark_studio/web/js/inspector.js", import.meta.url), "utf8");
+  const start = src.indexOf("function renderInspector(");
+  assert.ok(start >= 0, "renderInspector not found");
+  const end = src.indexOf("\nfunction collapsibleReadBodySection(", start);
+  const fnSrc = src.slice(start, end > start ? end : src.length);
+  const sig = fnSrc.slice(0, fnSrc.indexOf(") {"));
+  assert.match(sig, /\bfocusSection\b/);
+  assert.match(sig, /\bfocusCommentId\b/);
+  assert.equal(/\boptions\./.test(fnSrc), false, "renderInspector must not reference undeclared `options.*`");
 });

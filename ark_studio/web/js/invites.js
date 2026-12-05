@@ -44,8 +44,8 @@ function selectOf(values, selected, label) {
 export function renderMembersPanel(ctx) {
   const projectId = ctx.S.project?.id || "";
   const root = h("div", { class: "stack", "data-members-panel": "" });
-  const membersHost = h("div", { class: "stack", style: { gap: "4px" } });
-  const listHost = h("div", { class: "stack", style: { gap: "6px" }, "data-invite-list": "" });
+  const membersHost = h("div", { class: "stack" });
+  const listHost = h("div", { class: "settings-list", "data-invite-list": "" });
   const createdHost = h("div", { "data-invite-created": "" });
   const signupNote = h("div");
   const state = { invites: [], settings: null };
@@ -68,12 +68,12 @@ export function renderMembersPanel(ctx) {
     if (!url) return;
     const input = h("input", { class: "input", readonly: true, value: url, "data-invite-url": "",
       onfocus: (e) => e.target.select() });
-    createdHost.append(h("div", { class: "settings-note", style: { display: "block" } },
-      h("div", { style: { fontWeight: "600", marginBottom: "4px" } }, t("invite.created_title")),
-      h("div", { class: "muted", style: { fontSize: "var(--fs-sm)", marginBottom: "8px" } }, t("invite.created_hint")),
-      h("div", { class: "row tight", style: { flexWrap: "nowrap" } }, input,
+    createdHost.append(h("div", { class: "invite-created-box" },
+      h("div", { class: "invite-created-title" }, t("invite.created_title")),
+      h("div", { class: "physics-hint" }, t("invite.created_hint")),
+      h("div", { class: "invite-created-row" }, input,
         h("button", {
-          class: "primary-btn", type: "button", "data-invite-copy": "",
+          class: "primary-btn sm", type: "button", "data-invite-copy": "",
           onclick: async () => {
             const ok = await copyText(url);
             ctx.toast(t(ok ? "invite.copied" : "invite.copy_failed"), ok ? "ok" : "err");
@@ -90,12 +90,9 @@ export function renderMembersPanel(ctx) {
     }
     for (const invite of invites) {
       const usable = invite.state === "valid";
-      listHost.append(h("div", {
-        class: "row", "data-invite-id": invite.id,
-        style: { alignItems: "center", gap: "8px", padding: "6px 0", borderTop: "1px solid var(--line-soft)" },
-      },
-        h("div", { style: { minWidth: "0", flex: "1" } },
-          h("div", { style: { fontWeight: "600", fontSize: "var(--fs-sm)" } },
+      listHost.append(h("div", { class: "invite-row", "data-invite-id": invite.id },
+        h("div", { class: "invite-row-main" },
+          h("div", { class: "invite-row-title" },
             invite.label || t("invite.hint_label", { hint: invite.hint || "" })),
           h("div", { class: "physics-hint" }, inviteSummary(invite))),
         pill(t(`invite.state.${invite.state}`), usable ? "ok" : "warn"),
@@ -160,8 +157,8 @@ export function renderMembersPanel(ctx) {
       select.addEventListener("change", () => onChange(select.value));
       return select;
     };
-    const row = (...children) => h("div", { class: "row tight members-grant-row",
-      style: { alignItems: "center", padding: "4px 0", gap: "8px" } }, ...children);
+    const row = (...children) => h("div", { class: "members-grant-row" }, ...children);
+    const grantList = h("div", { class: "members-grant-list" });
     if (!grants.length && !teams.length) membersHost.append(h("div", { class: "empty sm" }, t("admin.none")));
     for (const grant of grants) {
       const role = roleOf.get(String(grant.username || "").toLowerCase()) || "";
@@ -173,7 +170,7 @@ export function renderMembersPanel(ctx) {
             { title: t("admin.revoke"), confirmLabel: t("admin.revoke"), danger: true })) return;
           change({ user: grant.username }, true);
         } }, icon("trash", "sm"), t("admin.revoke"));
-      membersHost.append(row(
+      grantList.append(row(
         h("span", { class: "members-grant-who" }, userBadge(grant.username, { size: "xs", showUsername: true })),
         role === "owner" || role === "admin" ? pill(t(`admin.role.${role}`)) : null,
         h("span", { "data-grant-user": grant.username },
@@ -182,7 +179,7 @@ export function renderMembersPanel(ctx) {
         rules.reason ? h("span", { class: "physics-hint", style: { margin: 0 } }, t(`members.grant.locked_${rules.reason}`)) : null));
     }
     for (const grant of teams) {
-      membersHost.append(row(
+      grantList.append(row(
         h("span", { class: "members-grant-who" }, icon("user", "sm"), h("span", null, grant.name)),
         h("span", { "data-grant-team": grant.team_id },
           permSelect(grant.permission, (permission) => change({ team: grant.team_id, permission }), false)),
@@ -193,6 +190,7 @@ export function renderMembersPanel(ctx) {
             change({ team: grant.team_id }, true);
           } }, icon("trash", "sm"), t("admin.revoke"))));
     }
+    if (grants.length || teams.length) membersHost.append(grantList);
     // Add a person or a team.
     const candidates = grantCandidates(session, members, grants);
     const grantedTeams = new Set(teams.map((grant) => grant.team_id));
@@ -204,7 +202,7 @@ export function renderMembersPanel(ctx) {
         ...teamChoices.map((team) => h("option", { value: `team:${team.id}` }, t("members.grant.team_option", { name: team.name }))));
       const permission = selectOf(allowed, allowed.includes("write") ? "write" : allowed[0], permissionLabel);
       permission.dataset.grantPermission = "";
-      membersHost.append(h("div", { class: "row members-grant-add", style: { gap: "8px", flexWrap: "wrap", alignItems: "flex-end", marginTop: "8px" } },
+      membersHost.append(h("div", { class: "members-grant-add" },
         h("div", { class: "field" }, h("label", null, t("members.grant.who")), target),
         h("div", { class: "field" }, h("label", null, t("invite.access")), permission),
         h("button", { class: "primary-btn", type: "button", "data-grant-add": "",
@@ -214,7 +212,7 @@ export function renderMembersPanel(ctx) {
             change({ ...body, permission: permission.value });
           } }, icon("plus", "sm"), t("admin.grant"))));
     }
-    membersHost.append(h("p", { class: "physics-hint", style: { maxWidth: "none", margin: "8px 0 0" } }, t("members.grant.org_note")));
+    membersHost.append(h("div", { class: "settings-footnote" }, icon("info", "sm"), h("span", null, t("members.grant.org_note"))));
   }
 
   async function loadMembers() {
@@ -264,14 +262,16 @@ export function renderMembersPanel(ctx) {
     h("section", { class: "panel settings-panel", "data-invite-panel": "" },
       h("div", { class: "panel-head" }, h("h3", null, t("invite.panel_title"))),
       h("p", { class: "settings-lead" }, t("invite.panel_lead")),
-      h("div", { class: "row", style: { gap: "10px", flexWrap: "wrap", alignItems: "flex-end" } },
+      h("div", { class: "settings-grid-3" },
         field(t("invite.access"), permission),
         field(t("invite.expires"), expires),
         field(t("invite.max_uses"), maxUses)),
-      h("label", { class: "row tight", style: { alignItems: "center", gap: "6px", margin: "6px 0" } },
-        allowSignup, h("span", null, t("invite.allow_signup"))),
+      h("div", { class: "field", style: { marginTop: "8px" } }, h("label", null, t("invite.label")), label),
+      h("label", { class: "settings-toggle-row", style: { padding: "6px 0" } },
+        allowSignup,
+        h("div", { class: "settings-toggle-copy" },
+          h("span", { class: "settings-toggle-title" }, t("invite.allow_signup")))),
       signupNote,
-      field(t("invite.label"), label),
       h("div", { class: "assistant-api-actions" }, createButton),
       createdHost,
       h("div", { class: "settings-sub" }, t("invite.links")),
@@ -284,12 +284,15 @@ export function renderMembersPanel(ctx) {
 /** Organization admin: the invite sign-up switch (owners change it). */
 export function renderInviteSignupSetting(ctx) {
   const box = h("input", { type: "checkbox", "data-invite-signup-org": "" });
-  const note = h("span", { class: "muted", style: { fontSize: "var(--fs-xs)" } });
+  const note = h("div", { class: "settings-footnote" });
   const section = h("section", { class: "panel settings-panel" },
     h("div", { class: "panel-head" }, h("h3", null, t("admin.invite_signup"))),
-    h("p", { class: "settings-lead" }, t("admin.invite_signup_hint")),
-    h("label", { class: "row tight", style: { alignItems: "center", gap: "6px" } },
-      box, h("span", null, t("admin.invite_signup_toggle"))),
+    h("div", { class: "settings-list" },
+      h("label", { class: "settings-toggle-row" },
+        box,
+        h("div", { class: "settings-toggle-copy" },
+          h("span", { class: "settings-toggle-title" }, t("admin.invite_signup_toggle")),
+          h("span", { class: "settings-toggle-desc" }, t("admin.invite_signup_hint"))))),
     note);
   api.inviteSettings().then((data) => {
     const settings = data.settings || {};

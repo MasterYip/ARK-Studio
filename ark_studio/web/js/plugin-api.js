@@ -233,6 +233,9 @@ export const MAX_CHAT_MESSAGE_CHARS = 8000;
 export const MAX_CHAT_TOTAL_CHARS = 48000;
 export const MAX_CHAT_SYSTEM_CHARS = 4000;
 export const MAX_MEDIA_BYTES = 10 * 1024 * 1024;
+export const MAX_COMMENT_CHARS = 4000;
+export const COMMENT_KINDS = ["comment", "sent_back", "decided", "accepted"];
+export const REVIEW_DECIDE_ACTIONS = ["accept", "send_back", "decide"];
 
 export function nodeRefParams(p) {
   if (isUid(p?.uid)) return { uid: p.uid };
@@ -300,8 +303,45 @@ export function mediaParams(p) {
   return isId(p?.id) ? { id: p.id } : null;
 }
 
+export function commentAddParams(p) {
+  if (!isUid(p?.uid)) return null;
+  const body = text(p?.body);
+  if (!body || body.length > MAX_COMMENT_CHARS || CONTROL_RE.test(body)) return null;
+  const kind = p?.kind === undefined ? "comment" : text(p.kind);
+  if (!COMMENT_KINDS.includes(kind)) return null;
+  const rawReply = p?.reply_to !== undefined ? p.reply_to : p?.replyTo;
+  const out = { uid: p.uid, body, kind };
+  if (rawReply !== undefined && rawReply !== null) {
+    if (!isId(rawReply)) return null;
+    out.reply_to = rawReply;
+  }
+  return out;
+}
+
+export function commentResolveParams(p) {
+  if (!isUid(p?.uid)) return null;
+  const rawId = p?.commentId !== undefined ? p.commentId : (p?.comment_id !== undefined ? p.comment_id : p?.id);
+  if (!isId(rawId)) return null;
+  if (p?.resolved !== undefined && typeof p.resolved !== "boolean") return null;
+  return { uid: p.uid, commentId: rawId, resolved: p?.resolved === undefined ? true : p.resolved };
+}
+
+export function reviewDecideParams(p) {
+  if (!isUid(p?.uid)) return null;
+  const action = text(p?.action);
+  if (!REVIEW_DECIDE_ACTIONS.includes(action)) return null;
+  const out = { uid: p.uid, action };
+  if (p?.note !== undefined && p?.note !== null) {
+    if (typeof p.note !== "string" || CONTROL_RE.test(p.note)) return null;
+    const note = p.note.trim();
+    if (note.length > MAX_COMMENT_CHARS) return null;
+    if (note) out.note = note;
+  }
+  return out;
+}
+
 // ------------------------------------------------------------------ events
-export const PLUGIN_EVENTS = ["selection", "graph", "project"];
+export const PLUGIN_EVENTS = ["selection", "graph", "project", "comments:changed", "review:changed"];
 
 export function eventsParams(p, { optional = false } = {}) {
   if (p?.events === undefined && optional) return { events: [...PLUGIN_EVENTS] };
@@ -437,6 +477,7 @@ export const RATE_LIMITS = Object.freeze({
   clipboard: [{ limit: 3, windowMs: 5_000 }],
   link: [{ limit: 3, windowMs: 10_000 }],
   comment: [{ limit: 5, windowMs: 60_000 }],
+  comments: [{ limit: 20, windowMs: 60_000 }],
   media: [{ limit: 10, windowMs: 10_000 }],
   storage: [{ limit: 60, windowMs: 10_000 }],
 });
@@ -509,4 +550,61 @@ export function publicNodeDetail(unit, base) {
     in: (Array.isArray(unit.links_in) ? unit.links_in : []).slice(0, 500).map((link) => linkPeer(link, "source")),
   };
   return out;
+}
+
+// Clean comment record exposed via comments:list and comments:changed (comments:read).
+export function publicComment(item) {
+  if (!item || typeof item !== "object") return null;
+  const out = {
+    id: Number(item.id) || null,
+    body: String(item.body || "").slice(0, 20000),
+    kind: String(item.kind || "comment"),
+    author: String(item.author || ""),
+    author_label: String(item.author_label || ""),
+    author_kind: String(item.author_kind || (item.kind === "agent_reply" ? "agent" : "user")),
+    reply_to: item.reply_to === undefined || item.reply_to === null ? null : Number(item.reply_to) || null,
+    resolved: Boolean(item.resolved || item.resolved_at),
+    resolved_at: item.resolved_at ? String(item.resolved_at) : null,
+    created_at: String(item.created_at || ""),
+  };
+  return out;
+}
+
+export function publicComments(list) {
+  return (Array.isArray(list) ? list : []).slice(0, 500).map(publicComment).filter(Boolean);
+}
+
+// Clean review payload exposed via review:get (review:read).
+export function publicReview(data) {
+  if (!data || typeof data !== "object") return null;
+  const anchors = (Array.isArray(data.anchors) ? data.anchors : []).slice(0, 100).map((a) => ({
+    raw: String(a?.raw || ""),
+    kind: String(a?.kind || ""),
+    label: String(a?.label || ""),
+    unit: String(a?.unit || ""),
+    slug: String(a?.slug || ""),
+    media: a?.media == null ? null : Number(a.media) || null,
+    start: a?.start == null ? null : Number(a.start),
+    end: a?.end == null ? null : Number(a.end),
+  }));
+  const prev = data.prev && typeof data.prev === "object" ? {
+    round: Number(data.prev.round) || 0,
+    outcome: String(data.prev.outcome || ""),
+    comments: publicComments(data.prev.comments),
+  } : null;
+  return {
+    uid: String(data.uid || data.unit?.uid || ""),
+    status: String(data.status || data.unit?.status || ""),
+    review_kind: String(data.review_kind || data.unit?.review_kind || "acceptance"),
+    round: Number(data.round ?? data.review_round ?? data.unit?.review_round ?? 0) || 0,
+    review_note: String(data.review_note ?? data.unit?.review_note ?? "").slice(0, 10000),
+    review_focus: String(data.review_focus ?? data.unit?.review_focus ?? "").slice(0, 2000),
+    anchors,
+    changes: data.changes && typeof data.changes === "object" ? {
+      added: Number(data.changes.added) || 0,
+      removed: Number(data.changes.removed) || 0,
+      media: Number(data.changes.media) || 0,
+    } : null,
+    prev,
+  };
 }

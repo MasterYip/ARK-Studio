@@ -8,6 +8,7 @@ import { h, clear } from "./dom.js";
 import { t, getLang } from "./i18n.js";
 import { icon } from "./icons.js";
 import { toast, openModal, confirmDialog } from "./components.js";
+import { foldSection } from "./fold-section.js";
 import { BUILTIN_MANIFESTS, PLUGIN_PERMISSIONS, pluginTitle, pluginViewId, confirmMode } from "./view-plugins.js";
 import { BundleError, parseTextBundle, parseZipBundle, browserInflate } from "./plugin-bundle.js";
 import { listPlugins, savePlugin, removePlugin, userPluginsEnabled, setUserPluginsEnabled, persistent } from "./plugin-store.js";
@@ -58,6 +59,9 @@ function confirmInstall(bundle, existing) {
         manifest.description ? h("p", null, manifest.description) : null,
         existing ? h("p", { class: "muted" }, t("plugins.update_from", { version: existing.manifest.version })) : null,
         h("p", null, t("plugins.install_location", { place: locationLabel(manifest.location) })),
+        Array.isArray(manifest.hide_sections) && manifest.hide_sections.length
+          ? h("p", { class: "muted" }, t("plugins.install_hide_sections", { sections: manifest.hide_sections.join(", ") }))
+          : null,
         h("h4", null, t("plugins.install_permissions")),
         permissionList(manifest.permissions),
         h("div", { class: "settings-note" }, icon("shield", "sm"), h("div", null, t("plugins.sandbox_note")))),
@@ -185,7 +189,7 @@ export function pluginsPanel(ctx) {
     const out = [];
     const show = () => { if (seq === renderSeq) { clear(mine); mine.append(...out); } };
     if (!userPluginsEnabled()) {
-      out.push(h("div", { class: "settings-note" }, icon("info", "sm"), h("div", null, t("plugins.off_note"))));
+      out.push(h("div", { class: "settings-footnote" }, icon("info", "sm"), h("span", null, t("plugins.off_note"))));
       show();
       return;
     }
@@ -229,13 +233,21 @@ export function pluginsPanel(ctx) {
   };
   window.addEventListener(PLUGINS_CHANGED, onPluginsChanged);
   render();
+  const builtinFold = foldSection({
+    id: "plugins-builtin",
+    title: t("plugins.builtin_title"),
+    summary: t("settings.fold.count", { n: BUILTIN_MANIFESTS.length }),
+    body: builtins,
+  });
   return h("section", { class: "panel settings-panel plugins-panel" },
     h("div", { class: "panel-head" }, h("h3", null, t("plugins.title"))),
     h("p", { class: "settings-lead" }, t("plugins.lead")),
-    h("h4", null, t("plugins.builtin_title")),
-    builtins,
-    h("h4", null, t("plugins.mine_title")),
-    h("label", { class: "plugin-opt-in" }, optIn, h("span", null, t("plugins.opt_in"))),
+    h("div", { class: "settings-sub" }, t("plugins.mine_title")),
+    h("div", { class: "settings-list" },
+      h("label", { class: "settings-toggle-row plugin-opt-in" }, optIn,
+        h("div", { class: "settings-toggle-copy" },
+          h("span", { class: "settings-toggle-title" }, t("plugins.opt_in"))))),
     mine,
-    h("div", { class: "settings-note" }, icon("info", "sm"), h("div", null, t("plugins.storage_note"))));
+    h("div", { class: "settings-fold-stack" }, builtinFold.el),
+    h("div", { class: "settings-footnote" }, icon("info", "sm"), h("span", null, t("plugins.storage_note"))));
 }

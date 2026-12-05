@@ -1147,6 +1147,237 @@ public class SimpleFeedModelTest {
         assertEquals(UnreadBadges.NeedsBadge.State.NONE, scoped[3].state);
     }
 
+    @Test
+    public void tightenedSearchPrecisionGlobalScopeAndAssigneeFilter() throws Exception {
+        long nowMs = SimpleFeedModel.parseTimestampMs("2026-12-05T08:00:00Z");
+        JSONObject rawAlice = new JSONObject().put("uid", "T-0501").put("assignee", "Alice").put("status", "done");
+        JSONObject rawBob = new JSONObject().put("uid", "T-0502").put("assignee", "Bob").put("status", "review");
+        JSONObject rawUnassigned = new JSONObject().put("uid", "N-0503").put("status", "active");
+
+        SimpleFeedModel.FeedItem doneNode = new SimpleFeedModel.FeedItem(
+                "T-0501", SimpleFeedModel.TargetKind.UNIT, "T-0501", "", "",
+                "p2", "BetaProj", "GPU 调度队列优化",
+                "", "支持抢占调度", "支持抢占调度",
+                SimpleFeedModel.KIND_OTHER, "unit", "task", "done", false,
+                Collections.emptyList(), "Alice", "2026-12-05T07:00:00Z",
+                0, 1, rawAlice, null);
+        SimpleFeedModel.FeedItem noisyBodyNode = new SimpleFeedModel.FeedItem(
+                "T-0502", SimpleFeedModel.TargetKind.UNIT, "T-0502", "", "",
+                "p1", "ARK_Develop", "页面布局微调",
+                "", "先评论再看结果，中途折返最后叠加槽位 slot", "先评论再看结果，中途折返最后叠加槽位 slot",
+                SimpleFeedModel.KIND_ACCEPTANCE, "review", "task", "review", true,
+                Collections.emptyList(), "Bob", "2026-12-05T07:30:00Z",
+                0, 1, rawBob, null);
+        SimpleFeedModel.FeedItem unassignedNode = new SimpleFeedModel.FeedItem(
+                "N-0503", SimpleFeedModel.TargetKind.UNIT, "N-0503", "", "",
+                "p1", "ARK_Develop", "传感器标定笔记",
+                "", "记录实测参数", "记录实测参数",
+                SimpleFeedModel.KIND_ACCEPTANCE, "review", "note", "review", false,
+                Collections.emptyList(), "", "2026-12-05T06:00:00Z",
+                0, 1, rawUnassigned, null);
+
+        // 1. Tight precision: scattered CJK chars in long body ("评论折叠") MUST NOT match
+        assertFalse(SimpleFeedModel.matchesQuery(noisyBodyNode, "评论折叠"));
+        // Cross-field Latin subsequence ("arm" across ARK + review + ...) MUST NOT match
+        assertFalse(SimpleFeedModel.matchesQuery(noisyBodyNode, "arm"));
+        // Short 4-letter typo ("plot" vs body "slot") MUST NOT match
+        assertFalse(SimpleFeedModel.matchesQuery(noisyBodyNode, "plot"));
+        // Direct UID / title match hits doneNode accurately
+        assertTrue(SimpleFeedModel.matchesQuery(doneNode, "t501"));
+        assertTrue(SimpleFeedModel.matchesQuery(doneNode, "调度队列"));
+
+        // 2. Search ignores project filter, assignee filter, channel tab, and pending scope
+        List<SimpleFeedModel.FeedItem> all = Arrays.asList(doneNode, noisyBodyNode, unassignedNode);
+        Set<String> onlyP1 = new HashSet<>(Collections.singletonList("p1"));
+        Set<String> onlyBob = new HashSet<>(Collections.singletonList("bob"));
+        List<SimpleFeedModel.FeedItem> searchHits = SimpleFeedModel.filterItems(
+                all, onlyP1, onlyBob, SimpleFeedModel.FILTER_DECISION, "t501", nowMs, SimpleFeedModel.FEED_SCOPE_PENDING);
+        assertEquals(1, searchHits.size());
+        assertEquals("T-0501", searchHits.get(0).uid);
+
+        // 3. Assignee extraction & filtering in normal browsing mode
+        List<SimpleFeedModel.AssigneeOption> opts = SimpleFeedModel.extractAssignees(all, "未指派");
+        assertTrue(opts.size() >= 2);
+        assertEquals(SimpleFeedModel.UNASSIGNED_ASSIGNEE_KEY, opts.get(opts.size() - 1).key);
+
+        List<SimpleFeedModel.FeedItem> bobOnly = SimpleFeedModel.filterItems(
+                all, null, onlyBob, SimpleFeedModel.FILTER_ALL, "", nowMs, SimpleFeedModel.FEED_SCOPE_PENDING);
+        assertEquals(1, bobOnly.size());
+        assertEquals("T-0502", bobOnly.get(0).uid);
+
+        Set<String> onlyUnassigned = new HashSet<>(Collections.singletonList(SimpleFeedModel.UNASSIGNED_ASSIGNEE_KEY));
+        List<SimpleFeedModel.FeedItem> unOnly = SimpleFeedModel.filterItems(
+                all, null, onlyUnassigned, SimpleFeedModel.FILTER_ALL, "", nowMs, SimpleFeedModel.FEED_SCOPE_PENDING);
+        assertEquals(1, unOnly.size());
+        assertEquals("N-0503", unOnly.get(0).uid);
+    }
+
+    @Test
+    public void computeHomeBadgeMatchesFilteredRecommendChannelAndSessionBadgeOfCount() throws Exception {
+        JSONObject rawAlice1 = new JSONObject().put("uid", "T-601").put("assignee", "Alice").put("status", "review");
+        JSONObject rawAlice2 = new JSONObject().put("uid", "T-602").put("assignee", "Alice").put("status", "review");
+        JSONObject rawBob = new JSONObject().put("uid", "T-603").put("assignee", "Bob").put("status", "open");
+        JSONObject rawAliceDone = new JSONObject().put("uid", "T-604").put("assignee", "Alice").put("status", "done");
+
+        SimpleFeedModel.FeedItem aliceUnread = new SimpleFeedModel.FeedItem(
+                "T-601", SimpleFeedModel.TargetKind.UNIT, "T-601", "", "",
+                "p1", "ARK", "Alice unread review", "", "", "Excerpt",
+                SimpleFeedModel.KIND_ACCEPTANCE, "review", "task", "review", true,
+                Collections.emptyList(), "Alice", "2026-12-05T08:00:00Z", 0, 1, rawAlice1, null);
+        SimpleFeedModel.FeedItem aliceRead = new SimpleFeedModel.FeedItem(
+                "T-602", SimpleFeedModel.TargetKind.UNIT, "T-602", "", "",
+                "p1", "ARK", "Alice read review", "", "", "Excerpt",
+                SimpleFeedModel.KIND_ACCEPTANCE, "review", "task", "review", false,
+                Collections.emptyList(), "Alice", "2026-12-05T07:00:00Z", 0, 1, rawAlice2, null);
+        SimpleFeedModel.FeedItem bobUnread = new SimpleFeedModel.FeedItem(
+                "T-603", SimpleFeedModel.TargetKind.UNIT, "T-603", "", "",
+                "p1", "ARK", "Bob unread decision", "", "", "Excerpt",
+                SimpleFeedModel.KIND_DECISION, "decision", "decision", "open", true,
+                Collections.emptyList(), "Bob", "2026-12-05T09:00:00Z", 0, 1, rawBob, null);
+        SimpleFeedModel.FeedItem aliceDone = new SimpleFeedModel.FeedItem(
+                "T-604", SimpleFeedModel.TargetKind.UNIT, "T-604", "", "",
+                "p1", "ARK", "Alice done task", "", "", "Excerpt",
+                SimpleFeedModel.KIND_OTHER, "unit", "task", "done", false,
+                Collections.emptyList(), "Alice", "2026-12-05T06:00:00Z", 0, 0, rawAliceDone, null);
+        List<SimpleFeedModel.FeedItem> items = Arrays.asList(aliceUnread, aliceRead, bobUnread, aliceDone);
+
+        Set<String> visibleProjects = Collections.singleton("p1");
+        Set<String> onlyAlice = Collections.singleton("alice");
+        String[] channels = { SimpleFeedModel.FILTER_ALL };
+
+        // Filtered by assignee=Alice under pending scope: 2 items (1 unread, 1 read), matching 推荐 badge
+        UnreadBadges.NeedsBadge filteredPending = SimpleFeedModel.computeHomeBadge(
+                items, visibleProjects, onlyAlice, false, SimpleFeedModel.FEED_SCOPE_PENDING);
+        UnreadBadges.NeedsBadge[] channelPending = SimpleFeedModel.computeChannelBadges(
+                items, visibleProjects, onlyAlice, false, channels, SimpleFeedModel.FEED_SCOPE_PENDING);
+        assertEquals(2, filteredPending.total);
+        assertEquals(1, filteredPending.unseen);
+        assertEquals(channelPending[0].total, filteredPending.total);
+        assertEquals(channelPending[0].unseen, filteredPending.unseen);
+
+        // Filtered by feedScope=unread (all assignees): 2 unread items
+        UnreadBadges.NeedsBadge unreadScope = SimpleFeedModel.computeHomeBadge(
+                items, visibleProjects, Collections.emptySet(), false, SimpleFeedModel.FEED_SCOPE_UNREAD);
+        UnreadBadges.NeedsBadge[] channelUnread = SimpleFeedModel.computeChannelBadges(
+                items, visibleProjects, Collections.emptySet(), false, channels, SimpleFeedModel.FEED_SCOPE_UNREAD);
+        assertEquals(2, unreadScope.total);
+        assertEquals(2, unreadScope.unseen);
+        assertEquals(channelUnread[0].total, unreadScope.total);
+
+        // UnreadBadges.SessionBadge.ofCount aggregates replies + mentions + waiting + unread sessions
+        UnreadBadges.SessionBadge msgBadge = UnreadBadges.SessionBadge.ofCount(9, false);
+        assertEquals(9, msgBadge.count);
+        assertEquals(UnreadBadges.SessionBadge.State.NEW, msgBadge.state);
+        assertEquals("9", msgBadge.label);
+        UnreadBadges.SessionBadge errBadge = UnreadBadges.SessionBadge.ofCount(3, true);
+        assertEquals(3, errBadge.count);
+        assertEquals(UnreadBadges.SessionBadge.State.ERROR, errBadge.state);
+        UnreadBadges.SessionBadge emptyBadge = UnreadBadges.SessionBadge.ofCount(0, false);
+        assertEquals(0, emptyBadge.count);
+        assertEquals(UnreadBadges.SessionBadge.State.NONE, emptyBadge.state);
+    }
+
+    @Test
+    public void computeMessagesBadgeFastMatchesFullQueuesWithScopeDedupAndOptimisticRead() throws Exception {
+        JSONObject board = new JSONObject().put("projects", new JSONArray()
+                .put(new JSONObject()
+                        .put("id", "p1")
+                        .put("groups", new JSONObject()
+                                .put("reply", new JSONArray()
+                                        .put(new JSONObject().put("id", 1).put("kind", "comment_reply").put("new", true))
+                                        .put(new JSONObject().put("id", 2).put("kind", "mention").put("new", true))
+                                        .put(new JSONObject().put("id", 3).put("kind", "comment_reply").put("new", false)))
+                                .put("question", new JSONArray()
+                                        .put(new JSONObject().put("uid", "Q-1").put("new", true)))
+                                .put("session", new JSONArray()
+                                        .put(new JSONObject().put("id", "s_wait").put("state", "waiting"))
+                                        .put(new JSONObject().put("id", "s_done_p1").put("state", "done"))
+                                        .put(new JSONObject().put("id", "s_done_seen").put("state", "done").put("new", false)))))
+                .put(new JSONObject()
+                        .put("id", "p2")
+                        .put("groups", new JSONObject()
+                                .put("session", new JSONArray()
+                                        .put(new JSONObject().put("id", "s_done_p2").put("state", "done"))
+                                        .put(new JSONObject().put("id", "s_err_p2").put("state", "error"))))));
+
+        // Fallback has s_done_p1 (already counted -> deduped) + s_extra (counted once)
+        UnreadBadges.SessionBadge fallback = UnreadBadges.SessionBadge.fromNotices(new JSONObject()
+                .put("items", new JSONArray()
+                        .put(new JSONObject().put("id", "s_done_p1").put("outcome", "done"))
+                        .put(new JSONObject().put("id", "s_extra").put("outcome", "done"))));
+
+        // All-projects scope: 2 unread replies/mentions + 2 waiting (Q-1, s_wait) + 4 extra sessions (s_done_p1, s_done_p2, s_err_p2, s_extra) = 8, hasErr = true
+        UnreadBadges.SessionBadge allScope = SimpleFeedModel.computeMessagesBadgeFast(
+                board, "p1", true, fallback, sid -> false);
+        assertEquals(8, allScope.count);
+        assertEquals(UnreadBadges.SessionBadge.State.ERROR, allScope.state);
+
+        // Single-project scope (p1 only): drops s_done_p2 and s_err_p2 from session count -> 6
+        UnreadBadges.SessionBadge singleScope = SimpleFeedModel.computeMessagesBadgeFast(
+                board, "p1", false, fallback, sid -> false);
+        assertEquals(6, singleScope.count);
+
+        // Optimistically read s_done_p1 & s_done_p2 excluded immediately -> 8 - 2 = 6
+        UnreadBadges.SessionBadge optRead = SimpleFeedModel.computeMessagesBadgeFast(
+                board, "p1", true, fallback, sid -> "s_done_p1".equals(sid) || "s_done_p2".equals(sid));
+        assertEquals(6, optRead.count);
+    }
+
+    @Test
+    public void parseMessageQueuesAndFastBadgeCollapseDuplicateReviewGroupBatchReplies() throws Exception {
+        String rgParent = "[review group RG-23 “宣传片 v16 交付验收”] 建议减少截图";
+        String identicalReply = "收到！完全明白，立即按两项要求升级 v16 第 2 轮。";
+        JSONObject board = new JSONObject().put("projects", new JSONArray()
+                .put(new JSONObject()
+                        .put("id", "prj_ark")
+                        .put("name", "ARK_Develop")
+                        .put("groups", new JSONObject()
+                                .put("reply", new JSONArray()
+                                        .put(new JSONObject()
+                                                .put("id", 558).put("key", "c:558").put("uid", "T-0278")
+                                                .put("kind", "comment_reply").put("title", "宣传片成片")
+                                                .put("author_name", "MasterYip").put("body", identicalReply)
+                                                .put("parent", new JSONObject().put("body", rgParent))
+                                                .put("new", false).put("at", "2026-12-05T05:25:51Z"))
+                                        .put(new JSONObject()
+                                                .put("id", 559).put("key", "c:559").put("uid", "T-0279")
+                                                .put("kind", "comment_reply").put("title", "场景重构")
+                                                .put("author_name", "MasterYip").put("body", identicalReply)
+                                                .put("parent", new JSONObject().put("body", rgParent))
+                                                .put("new", true).put("at", "2026-12-05T05:25:51Z"))
+                                        .put(new JSONObject()
+                                                .put("id", 560).put("key", "c:560").put("uid", "T-0280")
+                                                .put("kind", "comment_reply").put("title", "修复镜头 13")
+                                                .put("author_name", "MasterYip").put("body", identicalReply)
+                                                .put("parent", new JSONObject().put("body", rgParent))
+                                                .put("new", true).put("at", "2026-12-05T05:25:52Z"))
+                                        // Distinct reply on the same RG must stay separate
+                                        .put(new JSONObject()
+                                                .put("id", 561).put("key", "c:561").put("uid", "T-0280")
+                                                .put("kind", "comment_reply").put("title", "修复镜头 13")
+                                                .put("author_name", "MasterYip").put("body", "补充：另外镜头 13 已单独核验")
+                                                .put("parent", new JSONObject().put("body", rgParent))
+                                                .put("new", true).put("at", "2026-12-05T05:26:00Z"))))));
+
+        SimpleFeedModel.MessageQueues q = SimpleFeedModel.parseMessageQueues(board);
+        assertEquals(2, q.replies.size());
+        assertEquals(2, q.unreadReplyCount());
+
+        SimpleFeedModel.MessageItem collapsed = null;
+        for (SimpleFeedModel.MessageItem it : q.replies) {
+            if (it.body.contains("立即按两项要求")) collapsed = it;
+        }
+        assertNotNull(collapsed);
+        assertEquals("RG-23", collapsed.reviewGroupId);
+        assertTrue(collapsed.unread);
+        assertEquals(Arrays.asList("c:558", "c:559", "c:560"), collapsed.mergedKeys);
+        assertEquals(Arrays.asList("T-0278", "T-0279", "T-0280"), collapsed.mergedUnitUids);
+
+        UnreadBadges.SessionBadge fast = SimpleFeedModel.computeMessagesBadgeFast(
+                board, "prj_ark", true, UnreadBadges.SessionBadge.EMPTY, sid -> false);
+        assertEquals(2, fast.count);
+    }
+
     private static SimpleFeedModel.FeedItem makeUnit(String uid, String projectId, String kind, boolean unread) {
         return new SimpleFeedModel.FeedItem(
                 uid, SimpleFeedModel.TargetKind.UNIT, uid, "", "",

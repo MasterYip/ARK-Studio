@@ -40,6 +40,22 @@ public final class Accounts {
     public static final String MODE_NATIVE = "native";
     private static final String KEY_INSTALL_ID = "install_id";
     private static volatile String deviceId;
+    // Process-local RAM cache eliminating repeated main-thread Keystore TEE IPC & JSON parses on every onResume/onCreate.
+    private static final java.util.concurrent.ConcurrentHashMap<String, AccountSession> SESSION_CACHE =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private static volatile boolean activeCacheValid;
+    private static volatile AccountSession cachedActiveSession;
+
+    private static String cacheKey(String serverUrl) {
+        String id = ServerUrl.identity(serverUrl);
+        return id == null ? String.valueOf(serverUrl) : id;
+    }
+
+    static void invalidateSessionCache() {
+        SESSION_CACHE.clear();
+        activeCacheValid = false;
+        cachedActiveSession = null;
+    }
 
     private Accounts() {
     }
@@ -102,16 +118,32 @@ public final class Accounts {
 
     public static void save(Context c, ServerStore store) {
         prefs(c).edit().putString(KEY_SERVERS_JSON, store.toJson()).apply();
+        activeCacheValid = false;
+        cachedActiveSession = null;
     }
 
     public static AccountSession session(Context c, String serverUrl) {
-        return serverUrl == null ? null : SecureStorage.vault(c).get(serverUrl);
+        if (serverUrl == null) return null;
+        String key = cacheKey(serverUrl);
+        AccountSession cached = SESSION_CACHE.get(key);
+        if (cached != null) return cached;
+        AccountSession loaded = SecureStorage.vault(c).get(serverUrl);
+        if (loaded != null) {
+            SESSION_CACHE.put(key, loaded);
+        }
+        return loaded;
     }
 
     /** Session of the last selected server, or {@code null} when signed out. */
     public static AccountSession active(Context c) {
+        if (activeCacheValid) {
+            return cachedActiveSession;
+        }
         ServerEntry selected = servers(c).getLastSelected();
-        return selected == null ? null : session(c, selected.getUrl());
+        AccountSession resolved = selected == null ? null : session(c, selected.getUrl());
+        cachedActiveSession = resolved;
+        activeCacheValid = true;
+        return resolved;
     }
 
     public static ArkClient client(AccountSession session) {
@@ -129,12 +161,24 @@ public final class Accounts {
         }
         save(c, store);
         SecureStorage.vault(c).save(session);
+        SESSION_CACHE.put(cacheKey(session.serverUrl), session);
+        cachedActiveSession = session;
+        activeCacheValid = true;
         applyWebCookie(session);
     }
 
     public static void update(Context c, AccountSession session) {
         try {
             SecureStorage.vault(c).save(session);
+            if (session != null) {
+                SESSION_CACHE.put(cacheKey(session.serverUrl), session);
+                AccountSession cur = cachedActiveSession;
+                if (activeCacheValid && cur != null && cacheKey(cur.serverUrl).equals(cacheKey(session.serverUrl))) {
+                    cachedActiveSession = session;
+                } else {
+                    activeCacheValid = false;
+                }
+            }
         } catch (Exception ignored) {
             // keep the previous copy
         }
@@ -146,6 +190,8 @@ public final class Accounts {
         store.touch(serverUrl);
         save(c, store);
         AccountSession session = session(c, serverUrl);
+        cachedActiveSession = session;
+        activeCacheValid = true;
         if (session != null) applyWebCookie(session);
     }
 
@@ -155,6 +201,11 @@ public final class Accounts {
         ArkClient.clearReadCache();
         AccountSession session = session(c, serverUrl);
         SecureStorage.vault(c).remove(serverUrl);
+        if (serverUrl != null) {
+            SESSION_CACHE.remove(cacheKey(serverUrl));
+        }
+        activeCacheValid = false;
+        cachedActiveSession = null;
         if (session != null) clearWebCookie(session.serverUrl);
         if (active(c) == null) Notifications.cancelPolling(c);
     }
@@ -178,6 +229,8 @@ public final class Accounts {
         if (moved == null) return null;
         SessionVault vault = SecureStorage.vault(c);
         AccountSession session = vault.move(oldUrl, moved.getUrl());
+        if (oldUrl != null) SESSION_CACHE.remove(cacheKey(oldUrl));
+        if (session != null) SESSION_CACHE.put(cacheKey(session.serverUrl), session);
         save(c, store);
         clearWebCookie(oldUrl);
         if (session != null) applyWebCookie(session);

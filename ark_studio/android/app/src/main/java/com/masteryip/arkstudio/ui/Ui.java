@@ -108,6 +108,101 @@ public final class Ui {
     public static int primaryBtn(Context c) { return color(c, R.color.ark_primary_btn); }
     public static int danger(Context c) { return color(c, R.color.ark_danger); }
     public static int dangerSoft(Context c) { return color(c, R.color.ark_danger_soft); }
+    /** Unified unread notification badge solid color synced with Desktop (--sem-unread-solid: #C2410C). */
+    public static int unreadBadge(Context c) { return semUnreadSolid(c); }
+    public static int semUnread(Context c) {
+        ArkTheme.ResolvedRole ov = ArkTheme.overrideFor(c, ArkTheme.ROLE_UNREAD);
+        return ov != null ? ov.base : color(c, R.color.ark_sem_unread);
+    }
+    public static int semUnreadSolid(Context c) {
+        ArkTheme.ResolvedRole ov = ArkTheme.overrideFor(c, ArkTheme.ROLE_UNREAD);
+        return ov != null ? ov.solid : color(c, R.color.ark_sem_unread_solid);
+    }
+    public static int semOnUnread(Context c) {
+        ArkTheme.ResolvedRole ov = ArkTheme.overrideFor(c, ArkTheme.ROLE_UNREAD);
+        return ov != null ? ov.on : color(c, R.color.ark_sem_on_unread);
+    }
+    public static int semUnreadBg(Context c) {
+        ArkTheme.ResolvedRole ov = ArkTheme.overrideFor(c, ArkTheme.ROLE_UNREAD);
+        return ov != null ? ov.bg : color(c, R.color.ark_sem_unread_bg);
+    }
+    public static int semSeen(Context c) { return color(c, R.color.ark_sem_seen); }
+    public static int semSeenBg(Context c) { return color(c, R.color.ark_sem_seen_bg); }
+    public static int semWarn(Context c) {
+        ArkTheme.ResolvedRole ov = ArkTheme.overrideFor(c, ArkTheme.ROLE_WARN);
+        return ov != null ? ov.base : color(c, R.color.ark_sem_warn);
+    }
+    public static int semWarnSolid(Context c) {
+        ArkTheme.ResolvedRole ov = ArkTheme.overrideFor(c, ArkTheme.ROLE_WARN);
+        return ov != null ? ov.solid : color(c, R.color.ark_sem_warn_solid);
+    }
+    public static int semOnWarn(Context c) {
+        ArkTheme.ResolvedRole ov = ArkTheme.overrideFor(c, ArkTheme.ROLE_WARN);
+        return ov != null ? ov.on : color(c, R.color.ark_sem_on_warn);
+    }
+    public static int semWarnBg(Context c) {
+        ArkTheme.ResolvedRole ov = ArkTheme.overrideFor(c, ArkTheme.ROLE_WARN);
+        return ov != null ? ov.bg : color(c, R.color.ark_sem_warn_bg);
+    }
+    public static int semError(Context c) {
+        ArkTheme.ResolvedRole ov = ArkTheme.overrideFor(c, ArkTheme.ROLE_ERROR);
+        return ov != null ? ov.base : color(c, R.color.ark_sem_error);
+    }
+    public static int semErrorSolid(Context c) {
+        ArkTheme.ResolvedRole ov = ArkTheme.overrideFor(c, ArkTheme.ROLE_ERROR);
+        return ov != null ? ov.solid : color(c, R.color.ark_sem_error_solid);
+    }
+    public static int semOnError(Context c) {
+        ArkTheme.ResolvedRole ov = ArkTheme.overrideFor(c, ArkTheme.ROLE_ERROR);
+        return ov != null ? ov.on : color(c, R.color.ark_sem_on_error);
+    }
+    public static int semErrorBg(Context c) {
+        ArkTheme.ResolvedRole ov = ArkTheme.overrideFor(c, ArkTheme.ROLE_ERROR);
+        return ov != null ? ov.bg : color(c, R.color.ark_sem_error_bg);
+    }
+    public static int semOk(Context c) {
+        ArkTheme.ResolvedRole ov = ArkTheme.overrideFor(c, ArkTheme.ROLE_OK);
+        return ov != null ? ov.base : color(c, R.color.ark_sem_ok);
+    }
+    public static int semOkBg(Context c) {
+        ArkTheme.ResolvedRole ov = ArkTheme.overrideFor(c, ArkTheme.ROLE_OK);
+        return ov != null ? ov.bg : color(c, R.color.ark_sem_ok_bg);
+    }
+    public static int semRunning(Context c) {
+        ArkTheme.ResolvedRole ov = ArkTheme.overrideFor(c, ArkTheme.ROLE_RUNNING);
+        return ov != null ? ov.base : color(c, R.color.ark_sem_running);
+    }
+    public static int semRunningBg(Context c) {
+        ArkTheme.ResolvedRole ov = ArkTheme.overrideFor(c, ArkTheme.ROLE_RUNNING);
+        return ov != null ? ov.bg : color(c, R.color.ark_sem_running_bg);
+    }
+    public static int semInfo(Context c) {
+        ArkTheme.ResolvedRole ov = ArkTheme.overrideFor(c, ArkTheme.ROLE_INFO);
+        return ov != null ? ov.base : color(c, R.color.ark_sem_info);
+    }
+    public static int semInfoBg(Context c) {
+        ArkTheme.ResolvedRole ov = ArkTheme.overrideFor(c, ArkTheme.ROLE_INFO);
+        return ov != null ? ov.bg : color(c, R.color.ark_sem_info_bg);
+    }
+    public static int semComment(Context c) {
+        ArkTheme.ResolvedRole ov = ArkTheme.overrideFor(c, ArkTheme.ROLE_COMMENT);
+        return ov != null ? ov.base : color(c, R.color.ark_sem_comment);
+    }
+    public static int semCommentBg(Context c) {
+        ArkTheme.ResolvedRole ov = ArkTheme.overrideFor(c, ArkTheme.ROLE_COMMENT);
+        return ov != null ? ov.bg : color(c, R.color.ark_sem_comment_bg);
+    }
+    public static int semAssigned(Context c) {
+        ArkTheme.ResolvedRole ov = ArkTheme.overrideFor(c, ArkTheme.ROLE_ASSIGNED);
+        return ov != null ? ov.base : color(c, R.color.ark_sem_assigned);
+    }
+    public static int semAssignedBg(Context c) {
+        ArkTheme.ResolvedRole ov = ArkTheme.overrideFor(c, ArkTheme.ROLE_ASSIGNED);
+        return ov != null ? ov.bg : color(c, R.color.ark_sem_assigned_bg);
+    }
+    public static int semRank1(Context c) { return color(c, R.color.ark_sem_rank_1); }
+    public static int semRank2(Context c) { return color(c, R.color.ark_sem_rank_2); }
+    public static int semRank3(Context c) { return color(c, R.color.ark_sem_rank_3); }
     public static int ok(Context c) { return color(c, R.color.ark_ok); }
     public static int okSoft(Context c) { return color(c, R.color.ark_ok_soft); }
     public static int warn(Context c) { return color(c, R.color.ark_warn); }
@@ -511,38 +606,56 @@ public final class Ui {
     }
 
     public static int statusColor(Context c, String status) {
-        switch (status == null ? "" : status) {
-            case "running": case "active": case "starting": return accent(c);
-            case "idle": case "review": case "queued": case "stopping": return warn(c);
-            case "errored": case "blocked": case "failed": return danger(c);
-            case "done": case "completed": case "stopped": case "succeeded": return ok(c);
-            default: return muted(c);
+        switch (status == null ? "" : status.toLowerCase(java.util.Locale.ROOT)) {
+            case "running": case "active": case "starting": return semRunning(c);
+            case "open": return semInfo(c);
+            case "idle": case "review": case "queued": case "stopping": return semWarn(c);
+            case "errored": case "blocked": case "failed": return semError(c);
+            case "done": case "completed": case "stopped": case "succeeded": return semOk(c);
+            default: return semSeen(c);
         }
     }
 
     public static int statusSoft(Context c, String status) {
-        switch (status == null ? "" : status) {
-            case "running": case "active": case "starting": return accentSoft(c);
-            case "idle": case "review": case "queued": case "stopping": return warnSoft(c);
-            case "errored": case "blocked": case "failed": return dangerSoft(c);
-            case "done": case "completed": case "stopped": case "succeeded": return okSoft(c);
-            default: return color(c, R.color.ark_code_bg);
+        switch (status == null ? "" : status.toLowerCase(java.util.Locale.ROOT)) {
+            case "running": case "active": case "starting": return semRunningBg(c);
+            case "open": return semInfoBg(c);
+            case "idle": case "review": case "queued": case "stopping": return semWarnBg(c);
+            case "errored": case "blocked": case "failed": return semErrorBg(c);
+            case "done": case "completed": case "stopped": case "succeeded": return semOkBg(c);
+            default: return semSeenBg(c);
         }
     }
 
-    /** Semantic foreground color per ARK unit type, aligned with Desktop Web dom.js typeColor(). */
+    /** Semantic foreground color per ARK unit type, aligned with {@code design/color-tokens.json} {@code type_colors}. */
     public static int typeColor(Context c, String type) {
         boolean dark = isDark(c);
+        int raw;
         switch (type == null ? "" : type.toLowerCase(java.util.Locale.ROOT)) {
-            case "task": case "plan": return accent(c);
-            case "idea": case "hypothesis": return dark ? 0xFFA78BFA : 0xFF7C3AED;
-            case "decision": case "question": return warn(c);
-            case "artifact": case "result": case "finding": case "experiment": return ok(c);
-            case "note": case "method": case "reference": case "source": return dark ? 0xFF22D3EE : 0xFF0891B2;
-            case "topic": case "branch": return dark ? 0xFF818CF8 : 0xFF4F46E5;
-            case "issue": case "blocker": case "risk": return danger(c);
-            default: return muted(c);
+            case "idea": case "hypothesis": raw = 0xFFF59E0B; break;
+            case "question": raw = 0xFF38BDF8; break;
+            case "claim": raw = 0xFFA78BFA; break;
+            case "evidence": case "finding": raw = 0xFF34D399; break;
+            case "story": raw = 0xFFFB7185; break;
+            case "related_work": raw = 0xFF2DD4BF; break;
+            case "topic": case "branch": raw = 0xFF6366F1; break;
+            case "method": raw = 0xFFFB923C; break;
+            case "experiment": raw = 0xFFC084FC; break;
+            case "run": raw = 0xFF94A3B8; break;
+            case "task": case "plan": raw = 0xFF60A5FA; break;
+            case "milestone": raw = 0xFF818CF8; break;
+            case "artifact": case "result": raw = 0xFF22D3EE; break;
+            case "resource": raw = 0xFF4ADE80; break;
+            case "agent": raw = 0xFFFACC15; break;
+            case "host": raw = 0xFFA3A3A3; break;
+            case "production": raw = 0xFFE879F9; break;
+            case "outreach": case "issue": case "blocker": case "risk": raw = 0xFFF87171; break;
+            case "decision": raw = 0xFFFCD34D; break;
+            case "source": case "reference": raw = 0xFF7DD3FC; break;
+            case "note": raw = 0xFFCBD5E1; break;
+            default: return semSeen(c);
         }
+        return dark ? raw : ArkTheme.ensureContrast(raw, ArkTheme.LIGHT_SURFACE, ArkTheme.WCAG_AA, false);
     }
 
     /** Soft pill background matching {@link #typeColor(Context, String)} in light & dark themes. */

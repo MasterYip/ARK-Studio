@@ -42,10 +42,37 @@ func TestSessionAgentTokens(t *testing.T) {
 	if r := gpuCall(t, app, "POST", "/api/agent/v1/units", map[string]any{"type": "task", "title": "x"}, h); r.code == 200 {
 		t.Fatal("a read-only run wrote a unit")
 	}
-	// Not counted against the person's limit, listed with the session id.
+	// Not counted against the person's limit, listed with the session id, valid for 6 months (180 days).
 	list, err := app.Org.ListAgentTokens(context.Background(), "owner")
 	if err != nil || !strings.Contains(string(pyjson.Dumps(list)), "ARK session s_test1") {
 		t.Fatalf("%v %v", err, list)
+	}
+	foundExpiry := false
+	tokens, _ := list.Value("tokens").([]any)
+	for _, raw := range tokens {
+		obj, ok := raw.(*pyjson.Object)
+		if !ok {
+			continue
+		}
+		tokID, _ := obj.Value("id").(string)
+		if tokID != id {
+			continue
+		}
+		createdStr, _ := obj.Value("created_at").(string)
+		expiresStr, _ := obj.Value("expires_at").(string)
+		createdAt, err1 := time.Parse(time.RFC3339, createdStr)
+		expiresAt, err2 := time.Parse(time.RFC3339, expiresStr)
+		if err1 != nil || err2 != nil {
+			t.Fatalf("parse timestamps: %v %v", err1, err2)
+		}
+		diff := expiresAt.Sub(createdAt)
+		if diff < 179*24*time.Hour || diff > 181*24*time.Hour {
+			t.Fatalf("expected ~180d (6-month) session token TTL, got %v", diff)
+		}
+		foundExpiry = true
+	}
+	if !foundExpiry {
+		t.Fatalf("session token %s not found in ListAgentTokens", id)
 	}
 	if err := app.Org.RevokeTokenID(context.Background(), id); err != nil {
 		t.Fatal(err)

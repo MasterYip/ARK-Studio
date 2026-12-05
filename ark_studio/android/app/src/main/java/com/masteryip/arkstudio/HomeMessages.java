@@ -106,7 +106,7 @@ final class HomeMessages {
         card.setMinimumHeight(Ui.dp(a, 48));
         LinearLayout titleRow = Ui.row(a);
         if (item.optBoolean("new", false)) {
-            titleRow.addView(Ui.unreadDot(a, Ui.warn(a), false));
+            titleRow.addView(Ui.unreadDot(a, Ui.unreadBadge(a), false));
         }
         titleRow.addView(Ui.oneLine(Ui.label(a, name, 14, Ui.text(a), true)), Ui.lp(0, Ui.WRAP, 1));
         card.addView(titleRow);

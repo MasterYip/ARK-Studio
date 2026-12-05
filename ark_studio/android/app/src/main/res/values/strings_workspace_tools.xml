@@ -1,5 +1,9 @@
 <resources>
     <string name="picker_search">Find a project by name or ID</string>
+    <string name="picker_all_projects">All projects</string>
+    <string name="picker_all_projects_sub">Full stats across every project</string>
+    <string name="picker_choose_for_map">Choose project for Map</string>
+    <string name="picker_choose_target">Choose target project</string>
     <string name="picker_mine">Created by me</string>
     <string name="picker_current">Current</string>
     <string name="picker_creator">Created by %s</string>

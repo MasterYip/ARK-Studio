@@ -18,13 +18,15 @@ const templateText = (skill, template, field) =>
   skillText(skill, `template.${template.id}.${field}`, template[field]);
 
 export function renderSkillsPanel(ctx) {
+  const statusPill = h("span", { class: "pill" }, t("skills.loading"));
   const panel = h("section", { class: "panel settings-panel" },
     h("div", { class: "panel-head" },
-      h("h3", null, t("skills.title"))),
+      h("h3", null, t("skills.title")),
+      statusPill),
     h("p", { class: "settings-lead" }, t("skills.lead")));
 
-  const status = h("div", { class: "settings-note" },
-    icon("info", "sm"), h("div", null, t("skills.loading")));
+  const errorBox = h("div", { class: "settings-note warn", hidden: true });
+  const metaLine = h("div", { class: "settings-footnote", hidden: true });
   const cards = h("div", { class: "stack" });
   const catalog = foldSection({ id: "skills-catalog", title: t("settings.fold.skills_catalog"),
     summary: t("skills.loading"), body: cards });
@@ -134,24 +136,29 @@ export function renderSkillsPanel(ctx) {
     clear(cards);
     const protocol = data.protocol || {};
     const gateNames = (protocol.gates || []).map((gate) => gate.id).join(" → ");
-    clear(status);
-    status.append(
-      icon("info", "sm"),
-      h("div", null,
-        h("b", null, t("skills.count", { n: (data.skills || []).length })),
-        " · ",
-        t("skills.protocol_version", { v: protocol.protocol_version || 1 }),
-        gateNames ? t("skills.gates", { gates: gateNames }) : ""));
+    errorBox.hidden = true;
+    statusPill.className = "pill ok";
+    statusPill.textContent = `${t("skills.count", { n: (data.skills || []).length })} · ${t("skills.protocol_version", { v: protocol.protocol_version || 1 })}`;
+    clear(metaLine);
+    if (gateNames) {
+      metaLine.hidden = false;
+      metaLine.append(icon("info", "sm"), h("span", null, t("skills.gates", { gates: gateNames })));
+    } else {
+      metaLine.hidden = true;
+    }
     for (const skill of data.skills || []) cards.appendChild(renderSkillCard(skill));
     catalog.setSummary(t("skills.count", { n: (data.skills || []).length }));
   };
 
   api.skills().then(renderCatalog).catch((err) => {
-    clear(status);
-    status.append(icon("info", "sm"),
+    statusPill.className = "pill warn";
+    statusPill.textContent = t("settings.gpu.unavailable");
+    clear(errorBox);
+    errorBox.hidden = false;
+    errorBox.append(icon("alert", "sm"),
       h("div", null, t("skills.unavailable", { error: err.message })));
   });
 
-  panel.append(status, catalog.el, outputWrap);
+  panel.append(errorBox, catalog.el, metaLine, outputWrap);
   return panel;
 }

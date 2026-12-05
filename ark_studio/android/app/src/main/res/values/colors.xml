@@ -13,11 +13,71 @@
     <color name="ark_primary_btn">#2563EB</color>
     <color name="ark_on_accent">#FFFFFF</color>
     <color name="ark_danger">#DC2626</color>
-    <color name="ark_danger_soft">#FEF2F2</color>
-    <color name="ark_ok">#057958</color>
-    <color name="ark_ok_soft">#F0FDF4</color>
-    <color name="ark_warn">#D97706</color>
-    <color name="ark_warn_soft">#FFFBEB</color>
+    <color name="ark_danger_soft">#FFF5F5</color>
+    <color name="ark_unread_badge">#C2410C</color>
+    <color name="ark_ok">#15803D</color>
+    <color name="ark_ok_soft">#EEFBF3</color>
+    <color name="ark_warn">#B45309</color>
+    <color name="ark_warn_soft">#FEF8E7</color>
+
+    <!-- Unified Semantic Color System (T-0281 / D-0113 / D-0114, synced with design/color-tokens.json light) -->
+    <color name="ark_sem_unread">#C2410C</color>
+    <color name="ark_sem_unread_solid">#C2410C</color>
+    <color name="ark_sem_on_unread">#FFFFFF</color>
+    <color name="ark_sem_unread_bg">#FFF4ED</color>
+    <color name="ark_sem_unread_border">#F5C2A8</color>
+
+    <color name="ark_sem_seen">#475569</color>
+    <color name="ark_sem_seen_solid">#475569</color>
+    <color name="ark_sem_on_seen">#FFFFFF</color>
+    <color name="ark_sem_seen_bg">#EEF1F5</color>
+    <color name="ark_sem_seen_border">#CBD5E1</color>
+
+    <color name="ark_sem_warn">#B45309</color>
+    <color name="ark_sem_warn_solid">#B45309</color>
+    <color name="ark_sem_on_warn">#FFFFFF</color>
+    <color name="ark_sem_warn_bg">#FEF8E7</color>
+    <color name="ark_sem_warn_border">#F5D08A</color>
+
+    <color name="ark_sem_error">#DC2626</color>
+    <color name="ark_sem_error_solid">#DC2626</color>
+    <color name="ark_sem_on_error">#FFFFFF</color>
+    <color name="ark_sem_error_bg">#FFF5F5</color>
+    <color name="ark_sem_error_border">#F5B4B4</color>
+
+    <color name="ark_sem_ok">#15803D</color>
+    <color name="ark_sem_ok_solid">#15803D</color>
+    <color name="ark_sem_on_ok">#FFFFFF</color>
+    <color name="ark_sem_ok_bg">#EEFBF3</color>
+    <color name="ark_sem_ok_border">#9EE6B8</color>
+
+    <color name="ark_sem_running">#0369A1</color>
+    <color name="ark_sem_running_solid">#0369A1</color>
+    <color name="ark_sem_on_running">#FFFFFF</color>
+    <color name="ark_sem_running_bg">#EBF7FE</color>
+    <color name="ark_sem_running_border">#9FD6F5</color>
+
+    <color name="ark_sem_info">#2563EB</color>
+    <color name="ark_sem_info_solid">#2563EB</color>
+    <color name="ark_sem_on_info">#FFFFFF</color>
+    <color name="ark_sem_info_bg">#EEF4FF</color>
+    <color name="ark_sem_info_border">#B3CDFC</color>
+
+    <color name="ark_sem_comment">#7C3AED</color>
+    <color name="ark_sem_comment_solid">#7C3AED</color>
+    <color name="ark_sem_on_comment">#FFFFFF</color>
+    <color name="ark_sem_comment_bg">#F5EFFF</color>
+    <color name="ark_sem_comment_border">#D2B6FA</color>
+
+    <color name="ark_sem_assigned">#0F766E</color>
+    <color name="ark_sem_assigned_solid">#0F766E</color>
+    <color name="ark_sem_on_assigned">#FFFFFF</color>
+    <color name="ark_sem_assigned_bg">#EBFBF8</color>
+    <color name="ark_sem_assigned_border">#8BE5D3</color>
+
+    <color name="ark_sem_rank_1">#DC2626</color>
+    <color name="ark_sem_rank_2">#C2410C</color>
+    <color name="ark_sem_rank_3">#B45309</color>
     <color name="ark_code_bg">#F1F4F8</color>
     <color name="ark_track">#E1E5EB</color>
     <color name="ark_bar">#F5F6F8</color>

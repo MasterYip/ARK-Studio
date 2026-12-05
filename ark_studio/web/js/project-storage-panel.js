@@ -47,15 +47,15 @@ export function projectStoragePanel(ctx) {
     actions.append(h("button", { class: "btn sm ghost", type: "button",
       onclick: () => copyText(view.current).then(() => ctx.toast(t("storage.copied"), "ok")).catch(() => {}) },
     icon("copy", "sm"), t("action.copy")));
-    body.append(h("div", { class: "field" },
-      h("label", null, t("storage.current")),
-      h("div", { class: "row tight", style: { gap: "8px", alignItems: "center", flexWrap: "wrap" } },
+    body.append(h("div", { class: "settings-kv" },
+      h("span", { class: "settings-kv-k" }, t("storage.current")),
+      h("span", { class: "settings-kv-v" },
         pathCode(view.current),
         h("span", { class: `pill ${view.usesBuiltin ? "" : "ok"}`.trim() },
           t(view.usesBuiltin ? "storage.badge_default" : "storage.badge_custom")),
-        view.freeText ? h("span", { class: `muted${view.lowSpace ? " warn-text" : ""}`, style: { fontSize: "var(--fs-xs)" } },
-          t(view.lowSpace ? "storage.free_low" : "storage.free", { size: view.freeText })) : null),
-      actions));
+        view.freeText ? h("span", { class: `muted${view.lowSpace ? " warn-text" : ""}` },
+          t(view.lowSpace ? "storage.free_low" : "storage.free", { size: view.freeText })) : null,
+        actions)));
     if (view.fallback) {
       body.append(h("div", { class: "settings-note warn", "data-storage-fallback": "" }, icon("alert", "sm"),
         h("div", null, t("storage.fallback", { configured: view.configured, builtin: view.builtin }))));
@@ -124,8 +124,8 @@ export function projectStoragePanel(ctx) {
         h("button", { class: "btn sm", type: "button", "data-storage-check-btn": "", onclick: check }, t("storage.check"))),
       result,
       h("div", { class: "row tight", style: { gap: "6px", marginTop: "6px" } }, save, reset)));
-    body.append(h("div", { class: "settings-note" }, icon("info", "sm"),
-      h("div", null, t("storage.existing_note"))));
+    body.append(h("div", { class: "settings-footnote" }, icon("info", "sm"),
+      h("span", null, t("storage.existing_note"))));
 
     // Folders with projects.
     if (view.folders.length) {

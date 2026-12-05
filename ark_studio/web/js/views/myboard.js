@@ -55,7 +55,18 @@ export function renderMyBoard(host, ctx) {
     page.classList.toggle("is-unified", unified);
     page.classList.toggle("ov-page", unified);
   };
-  const board = globalBoard(ctx, { onModeChange: syncMode });
+  const board = globalBoard(ctx, {
+    onModeChange: syncMode,
+    createSimpleFeed: ({ renderLinesView }) => renderSimpleHome(ctx, null, {
+      scope: "all",
+      externalBoard: true,
+      embedded: true,
+      defaultLayout: "lines",
+      layoutStorageKey: "ark.fullFeed.layout.v1",
+      showAskAssistant: false,
+      renderLinesView,
+    }),
+  });
   syncMode(board.dataset.viewMode);
   page.append(head, board);
   host.appendChild(page);

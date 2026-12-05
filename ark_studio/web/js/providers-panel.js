@@ -100,6 +100,20 @@ function providerCard(provider, accounts = null, details = () => openProviderDet
   head.addEventListener("keydown", (event) => {
     if (event.target === head && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); details(); }
   });
+  const metaFold = h("details", { class: "provider-meta-fold" },
+    h("summary", null,
+      h("span", null, t("providers.capabilities_and_models")),
+      models.length ? h("span", { class: "pill" }, String(models.length)) : null),
+    h("div", { class: "provider-meta-fold-body" },
+      h("div", { class: "provider-meta" },
+        h("span", { title: provider.command || "" }, h("code", null, provider.command || "—")),
+        h("span", null, t(provider.installed ? "providers.meta.install_found" : "providers.meta.install_missing")),
+        h("span", null, t("providers.meta.auth", { state: auth.state ? providerValue("auth", auth.state) : t("common.unknown") })),
+        auth.sources?.length ? h("span", { class: "provider-sources" }, t("providers.meta.sources", { sources: auth.sources.join(", ") })) : null),
+      capabilityChips(capabilities),
+      models.length
+        ? h("div", { class: "provider-models" }, models.map((model) => h("code", null, model)))
+        : h("div", { class: "provider-models muted" }, t("providers.no_model_list"))));
   return h("article", { class: `provider-card ${provider.status}`.trim() },
     head,
     h("div", { class: "provider-auth" },
@@ -108,16 +122,8 @@ function providerCard(provider, accounts = null, details = () => openProviderDet
     // Who the server's own setup is signed in as (D-0064); key variables by name only.
     auth.login && !accounts ? h("div", { class: "provider-auth", "data-provider-login": provider.id }, icon("user", "sm"),
       h("span", null, loginSummary(auth.login, { t }))) : null,
-    h("div", { class: "provider-meta" },
-      h("span", { title: provider.command || "" }, h("code", null, provider.command || "—")),
-      h("span", null, t(provider.installed ? "providers.meta.install_found" : "providers.meta.install_missing")),
-      h("span", null, t("providers.meta.auth", { state: auth.state ? providerValue("auth", auth.state) : t("common.unknown") })),
-      auth.sources?.length ? h("span", { class: "provider-sources" }, t("providers.meta.sources", { sources: auth.sources.join(", ") })) : null),
-    capabilityChips(capabilities),
-    models.length
-      ? h("div", { class: "provider-models" }, models.map((model) => h("code", null, model)))
-      : h("div", { class: "provider-models muted" }, t("providers.no_model_list")),
     provider.version_error ? h("div", { class: "provider-note" }, localizeServer(provider.version_error)) : null,
+    metaFold,
     accounts);
 }
 
@@ -128,10 +134,10 @@ export function renderProvidersPanel() {
   const harnessList = h("div", { class: "provider-list", "data-harness-cards": "" },
     h("div", { class: "settings-lead" }, t("providers.probing")));
   const list = h("div", { class: "provider-list" });
-  const note = h("div", { class: "settings-note" }, icon("shield", "sm"),
-    h("div", null, h("b", null, t("providers.note_title")), t("providers.note_body")));
-  const accountsNote = h("div", { class: "settings-note", hidden: true }, icon("key", "sm"),
-    h("div", null, h("b", null, t("model_accounts.note_title")), t("model_accounts.note_body")));
+  const note = h("div", { class: "settings-footnote" }, icon("shield", "sm"),
+    h("span", null, h("b", null, t("providers.note_title")), " ", t("providers.note_body")));
+  const accountsNote = h("div", { class: "settings-footnote", hidden: true }, icon("key", "sm"),
+    h("span", null, h("b", null, t("model_accounts.note_title")), " ", t("model_accounts.note_body")));
   let loading = false;
   let providersData = null;
   let accountsData = null;
@@ -139,7 +145,7 @@ export function renderProvidersPanel() {
   const accountHosts = new Map();
   const detailsOf = new Map();
 
-  const refreshBtn = h("button", { class: "ghost-btn" }, icon("refresh", "sm"), t("providers.refresh_catalog"));
+  const refreshBtn = h("button", { class: "ghost-btn sm", type: "button" }, icon("refresh", "sm"), t("providers.refresh_catalog"));
   // The catalog is a read-only probe result: folded behind its counts.
   const catalog = foldSection({ id: "provider-catalog", title: t("settings.fold.provider_catalog_other"),
     summary: t("providers.probing"), body: list });
@@ -147,6 +153,8 @@ export function renderProvidersPanel() {
   proxyField.el.hidden = true;
   const switchField = switchDefaultField(() => accountsData, (payload) => reloadAccounts(payload));
   switchField.el.hidden = true;
+  const globalControls = h("div", { class: "settings-list provider-global-controls", hidden: true },
+    switchField.el, proxyField.el);
 
   const accountHarnesses = () => new Set(accountsData?.harnesses || HARNESSES);
 
@@ -163,6 +171,7 @@ export function renderProvidersPanel() {
     }
     proxyField.el.hidden = !accountsData;
     switchField.el.hidden = !accountsData;
+    globalControls.hidden = !accountsData;
     accountsNote.hidden = !accountsData;
     proxyField.paint();
     switchField.paint();
@@ -257,13 +266,11 @@ export function renderProvidersPanel() {
   const panel = h("section", { class: "panel settings-panel provider-panel", "data-providers-panel": "" },
     h("div", { class: "panel-head" },
       h("h3", null, t("providers.title")),
-      status),
+      h("div", { class: "panel-head-actions" }, status, refreshBtn)),
     h("p", { class: "settings-lead" }, t("providers.lead")),
-    h("div", { class: "assistant-api-actions" }, refreshBtn),
     harnessList,
     catalog.el,
-    switchField.el,
-    proxyField.el,
+    globalControls,
     accountsNote,
     note);
   load(false);
@@ -406,22 +413,23 @@ export function renderWorktreesPanel() {
     }
   });
 
-  const refreshBtn = h("button", { class: "ghost-btn" }, icon("refresh", "sm"), t("action.refresh"));
+  const refreshBtn = h("button", { class: "ghost-btn sm", type: "button" }, icon("refresh", "sm"), t("action.refresh"));
   refreshBtn.addEventListener("click", () => load());
 
   const panel = h("section", { class: "panel settings-panel worktree-panel" },
-    h("div", { class: "panel-head" }, h("h3", null, t("worktrees.title")), status),
+    h("div", { class: "panel-head" },
+      h("h3", null, t("worktrees.title")),
+      h("div", { class: "panel-head-actions" }, status, refreshBtn)),
     h("p", { class: "settings-lead" }, t("worktrees.lead")),
     facts,
-    h("div", { class: "assistant-api-actions" }, refreshBtn),
     h("div", { class: "worktree-create" },
       h("div", { class: "field" }, h("label", null, t("worktrees.name")), nameInput),
       h("div", { class: "field" }, h("label", null, t("worktrees.base")), baseInput),
       createBtn,
       message),
     listFold.el,
-    h("div", { class: "settings-note" }, icon("shield", "sm"),
-      h("div", null, h("b", null, t("worktrees.safe_root_title")), t("worktrees.safe_root_body"))));
+    h("div", { class: "settings-footnote" }, icon("shield", "sm"),
+      h("span", null, h("b", null, t("worktrees.safe_root_title")), " ", t("worktrees.safe_root_body"))));
   load();
   return panel;
 }

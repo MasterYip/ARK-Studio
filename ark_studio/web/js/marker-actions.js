@@ -3,7 +3,13 @@
 // id), and the undo that puts each unit's own tags back.  Used by the graph
 // menu and marker shortcuts (mind.js onMarkers) and the inspectors.
 
-import { api } from "./api.js";
+import { api, apiFor } from "./api.js";
+import { h, clear } from "./dom.js";
+import { icon } from "./icons.js";
+import { t } from "./i18n.js";
+import { toast } from "./components.js";
+import { openContextMenu } from "./context-menu.js";
+import { markersFor, markerMenuChildren, applyMarkerChange } from "./markers.js";
 import { batchTagsPayload, undoPayload, changedBefore } from "./selection-model.js";
 import { syncUnitLocally, announceUnitSaved } from "./unit-edit.js";
 
@@ -36,4 +42,120 @@ export async function saveMarkerChange(ctx, refs, change) {
       return back.updated || [];
     } : null,
   };
+}
+
+/**
+ * APK-aligned Star / Node Marker button for Reading Feed, Waterfall & Research Lines cards.
+ * Displays an outline star when unmarked, or a filled marker-tinted star (+ count if >1) when marked.
+ * Clicking opens the ARK Marker Picker menu and persists marker tags via the unit's project API.
+ */
+export function createMarkerStarButton({
+  ctx,
+  unitUid,
+  initialTags = [],
+  resolveTags = null,
+  onTagsUpdated = null,
+  className = "sf-util-btn sf-star-btn",
+  iconSize = "sm",
+} = {}) {
+  let liveTags = Array.isArray(initialTags) ? initialTags.filter((x) => typeof x === "string") : [];
+  let hydrated = false;
+  let busy = false;
+
+  const btn = h("button", {
+    type: "button",
+    class: className,
+    dataset: { sfAction: "toggle-marker", markerUid: unitUid || "" },
+    title: t("simple_feed.star_action"),
+    "aria-label": t("simple_feed.star_action"),
+    "aria-pressed": "false",
+  });
+
+  const syncVisual = (tags = liveTags) => {
+    liveTags = Array.isArray(tags) ? tags.filter((x) => typeof x === "string") : [];
+    const active = markersFor({ tags: liveTags });
+    clear(btn);
+    if (!active.length) {
+      btn.classList.remove("is-starred");
+      btn.style.removeProperty("--star-color");
+      btn.setAttribute("aria-pressed", "false");
+      btn.title = t("simple_feed.star_action");
+      btn.appendChild(icon("star", iconSize));
+      return;
+    }
+    const first = active[0];
+    const tint = first.color || "#f59e0b";
+    btn.classList.add("is-starred");
+    btn.style.setProperty("--star-color", tint);
+    btn.setAttribute("aria-pressed", "true");
+    btn.title = active.map((m) => m.label).join(" · ");
+    btn.appendChild(icon("starFilled", iconSize));
+    if (active.length > 1) {
+      btn.appendChild(h("span", { class: "sf-util-cnt" }, String(active.length)));
+    }
+  };
+
+  syncVisual(liveTags);
+
+  const applyChange = async (change) => {
+    if (!unitUid || busy || (!change?.add?.length && !change?.remove?.length)) return;
+    busy = true;
+    const prevTags = liveTags.slice();
+    const nextTags = applyMarkerChange(liveTags, change);
+    syncVisual(nextTags);
+    onTagsUpdated?.(nextTags);
+    try {
+      const res = await apiFor(ctx).updateUnit(unitUid, { tags: nextTags });
+      const savedUnit = res?.unit || null;
+      const finalTags = Array.isArray(savedUnit?.tags) ? savedUnit.tags : nextTags;
+      if (savedUnit) {
+        syncUnitLocally(ctx, savedUnit);
+        announceUnitSaved(savedUnit, "markers");
+      }
+      hydrated = true;
+      syncVisual(finalTags);
+      onTagsUpdated?.(finalTags);
+    } catch (err) {
+      syncVisual(prevTags);
+      onTagsUpdated?.(prevTags);
+      toast(err?.message || t("simple_feed.error"), "err");
+    } finally {
+      busy = false;
+    }
+  };
+
+  btn.addEventListener("click", async (event) => {
+    event.stopPropagation();
+    if (!unitUid || busy) return;
+    const rect = btn.getBoundingClientRect();
+    // Always hydrate authoritative server tags before first write so non-marker tags are preserved.
+    if (!hydrated) {
+      try {
+        const external = resolveTags ? await resolveTags() : null;
+        if (Array.isArray(external)) {
+          liveTags = external.filter((x) => typeof x === "string");
+          hydrated = true;
+        } else {
+          const data = await apiFor(ctx).unit(unitUid);
+          if (Array.isArray(data?.unit?.tags)) {
+            liveTags = data.unit.tags.filter((x) => typeof x === "string");
+            hydrated = true;
+          }
+        }
+        syncVisual(liveTags);
+        onTagsUpdated?.(liveTags);
+      } catch {
+        // Proceed with local tags if fetch fails
+      }
+    }
+    openContextMenu({
+      x: rect.left,
+      y: rect.bottom + 4,
+      returnFocus: btn,
+      items: markerMenuChildren([{ tags: liveTags }], applyChange),
+    });
+  });
+
+  btn.syncTags = syncVisual;
+  return btn;
 }

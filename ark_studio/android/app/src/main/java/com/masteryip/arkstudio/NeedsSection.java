@@ -124,7 +124,7 @@ final class NeedsSection {
         boolean approval = !decision && "approval".equalsIgnoreCase(item.optString("review_kind", ""));
         LinearLayout badgeRow = Ui.row(a);
         if (item.optBoolean("new", false)) {
-            badgeRow.addView(Ui.unreadDot(a, Ui.warn(a), false));
+            badgeRow.addView(Ui.unreadDot(a, Ui.unreadBadge(a), false));
         }
         if (decision) {
             badgeRow.addView(kindChip(a, a.getString(R.string.needs_kind_decision), true));
@@ -227,7 +227,7 @@ final class NeedsSection {
             }
         }
         LinearLayout topRow = Ui.row(a);
-        if (anyNew) topRow.addView(Ui.unreadDot(a, Ui.warn(a), false));
+        if (anyNew) topRow.addView(Ui.unreadDot(a, Ui.unreadBadge(a), false));
         topRow.addView(kindChip(a, a.getString(R.string.review_delivery), false));
         card.addView(topRow);
         LinearLayout title = titleRow(a, "", group.title + "  ·  " + ReviewUi.countLabel(a, group.members));
@@ -358,7 +358,7 @@ final class NeedsSection {
         }
         LinearLayout topRow = Ui.row(a);
         if (group.optBoolean("new", false)) {
-            topRow.addView(Ui.unreadDot(a, Ui.warn(a), false));
+            topRow.addView(Ui.unreadDot(a, Ui.unreadBadge(a), false));
         }
         topRow.addView(kindChip(a, a.getString(R.string.review_group), false));
         card.addView(topRow);

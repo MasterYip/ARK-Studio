@@ -599,10 +599,16 @@ export function setupResourcesPanels(ctx) {
     const profile = state.project_layer?.profile || {};
     const head = h("div", { class: "panel-head" },
       h("h3", null, t("setupres.project_title")), statePill(info.state),
-      h("span", { class: "spacer" }),
-      openDeployBtn(),
-      info.can_confirm && REVIEWABLE.has(info.state)
-        ? btn(t("start.review"), "check", () => openSetupReview(state, reload), "primary-btn sm") : null);
+      h("div", { class: "panel-head-actions" },
+        openDeployBtn(),
+        info.can_confirm ? btn(t("setupres.add_project_resource"), "plus", () => openResourceForm(state, { layer: "project", reload })) : null,
+        info.can_confirm && PROPOSABLE.has(info.state)
+          ? btn(t("setupres.propose"), "send", async () => {
+            try { reload(await api.setupAction("propose", { layer: "project" })); toast(t("setupres.proposed"), "ok"); }
+            catch (err) { toast(err.message, "err"); }
+          }) : null,
+        info.can_confirm && REVIEWABLE.has(info.state)
+          ? btn(t("start.review"), "check", () => openSetupReview(state, reload), "primary-btn sm") : null));
     const objective = h("textarea", { class: "input setupres-objective", rows: 1, maxlength: 4000, value: profile.objective || "",
       disabled: !info.can_confirm });
     objective.value = profile.objective || "";
@@ -639,15 +645,9 @@ export function setupResourcesPanels(ctx) {
             toast(t("setupres.saved"), "ok");
             reload(data);
           } catch (err) { toast(err.message, "err"); }
-        }),
-        btn(t("setupres.add_project_resource"), "plus", () => openResourceForm(state, { layer: "project", reload })),
-        PROPOSABLE.has(info.state)
-          ? btn(t("setupres.propose"), "send", async () => {
-            try { reload(await api.setupAction("propose", { layer: "project" })); toast(t("setupres.proposed"), "ok"); }
-            catch (err) { toast(err.message, "err"); }
-          }) : null) : null,
-      h("div", { class: "setupres-sub" }, t("setupres.policies")), policyRow,
-      h("div", { class: "setupres-sub" }, t("setupres.project_resources")), list].filter(Boolean));
+        })) : null,
+      h("div", { class: "settings-sub setupres-sub" }, t("setupres.policies")), policyRow,
+      h("div", { class: "settings-sub setupres-sub" }, t("setupres.project_resources")), list].filter(Boolean));
   }
 
   function renderMine() {
@@ -664,19 +664,33 @@ export function setupResourcesPanels(ctx) {
     const items = (state.mine?.profile?.resources || []).map((resource) =>
       map.get(prefix + resource.id) || { ...resource, key: prefix + resource.id });
     const host = state.host || {};
+    const verifyBtn = btn(t("setupres.verify"), "check", async () => {
+      try {
+        const data = await api.setupAction("verify", {});
+        const failed = (data.verify?.checks || []).filter((c) => c.status === "fail").length;
+        toast(failed ? t("setupres.verify_failed", { count: failed }) : t("setupres.verify_ok"), failed ? "err" : "ok");
+        reload(data);
+      } catch (err) { toast(err.message, "err"); }
+    });
     const head = h("div", { class: "panel-head" },
       h("h3", null, t("setupres.mine_title")), statePill(info.state),
-      h("span", { class: "spacer" }),
-      info.state === PROPOSED
-        ? btn(t("start.review"), "check", () => openSetupReview(state, reload), "primary-btn sm") : null);
-    const hostRow = h("div", { class: "setupres-host", oncontextmenu: host.id ? deviceMenu(host.id, host.label) : undefined },
-      icon("cpu", "sm"),
-      h("span", null, t("setupres.this_machine")),
-      h("b", { "data-host-label": host.label }, host.label || ""),
-      h("code", { class: "muted" }, host.id || ""),
-      btn(t("setupres.rename_host"), "edit", () => openRenameDevice({ toast }, {
-        label: host.label || "", title: t("setupres.rename_host"),
-      })));
+      h("div", { class: "panel-head-actions" },
+        verifyBtn,
+        PROPOSABLE.has(info.state) && items.length ? btn(t("setupres.propose"), "send", async () => {
+          try { reload(await api.setupAction("propose", { layer: "user" })); toast(t("setupres.proposed"), "ok"); }
+          catch (err) { toast(err.message, "err"); }
+        }) : null,
+        info.state === PROPOSED
+          ? btn(t("start.review"), "check", () => openSetupReview(state, reload), "primary-btn sm") : null,
+        btn(t("setupres.add"), "plus", () => openResourceForm(state, { layer: "user", reload }), "primary-btn sm")));
+    const hostRow = h("div", { class: "settings-kv setupres-host-kv", oncontextmenu: host.id ? deviceMenu(host.id, host.label) : undefined },
+      h("span", { class: "settings-kv-k" }, icon("cpu", "sm"), " ", t("setupres.this_machine")),
+      h("span", { class: "settings-kv-v" },
+        h("b", { "data-host-label": host.label }, host.label || ""),
+        host.id ? h("code", { class: "muted" }, host.id) : null,
+        btn(t("setupres.rename_host"), "edit", () => openRenameDevice({ toast }, {
+          label: host.label || "", title: t("setupres.rename_host"),
+        }))));
     const list = h("div", { class: "setupres-list" },
       ...(items.length ? items.map((item) => resourceRow(item, {
         showOwner: false,
@@ -693,24 +707,9 @@ export function setupResourcesPanels(ctx) {
           }, "ghost-btn danger sm"),
         ].filter(Boolean),
       })) : [h("div", { class: "empty sm" }, t("setupres.mine_empty"))]));
-    const verifyBtn = btn(t("setupres.verify"), "check", async () => {
-      try {
-        const data = await api.setupAction("verify", {});
-        const failed = (data.verify?.checks || []).filter((c) => c.status === "fail").length;
-        toast(failed ? t("setupres.verify_failed", { count: failed }) : t("setupres.verify_ok"), failed ? "err" : "ok");
-        reload(data);
-      } catch (err) { toast(err.message, "err"); }
-    });
     minePanel.append(head,
       h("p", { class: "settings-lead" }, t("setupres.mine_lead")),
       hostRow,
-      h("div", { class: "assistant-api-actions" },
-        btn(t("setupres.add"), "plus", () => openResourceForm(state, { layer: "user", reload }), "primary-btn sm"),
-        PROPOSABLE.has(info.state) && items.length ? btn(t("setupres.propose"), "send", async () => {
-          try { reload(await api.setupAction("propose", { layer: "user" })); toast(t("setupres.proposed"), "ok"); }
-          catch (err) { toast(err.message, "err"); }
-        }) : null,
-        verifyBtn),
       list);
     if (!info.can_edit) minePanel.querySelectorAll("button, input, select, textarea")
       .forEach((el) => { el.disabled = true; });
@@ -793,8 +792,7 @@ export function setupResourcesPanels(ctx) {
     devicesPanel.append(
       h("div", { class: "panel-head" }, h("h3", null, t("setupres.devices_title")),
         h("span", { class: "pill" }, String(rows.length)),
-        h("span", { class: "spacer" }),
-        openDeployBtn()),
+        h("div", { class: "panel-head-actions" }, openDeployBtn())),
       h("p", { class: "settings-lead" }, t("setupres.devices_lead")),
       canEdit ? h("div", { class: "setupres-logical-bar" },
         btn(t("relocate.logical_button"), "link", () => openLogicalDialog({ reload: () => reload() })),

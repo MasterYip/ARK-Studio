@@ -16,8 +16,9 @@ import (
 )
 
 // ReadTokenIdleTTL is how long a running session's read token stays valid
-// without activity.
-var ReadTokenIdleTTL = 24 * time.Hour
+// without activity (6 months / 180 days, matching sessionTokenTTL; still
+// revoked immediately when the session ends or is deleted).
+var ReadTokenIdleTTL = 180 * 24 * time.Hour
 
 // Sessions is every known session (oldest first).
 func (m *Manager) Sessions() []*Session { return m.all() }

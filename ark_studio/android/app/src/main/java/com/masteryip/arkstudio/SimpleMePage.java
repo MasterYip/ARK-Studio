@@ -37,6 +37,8 @@ final class SimpleMePage extends ShellActivity.Page {
     private JSONObject overviewJson;
     private JSONObject bootJson;
     private boolean overviewFetching;
+    private long seenLocalReadVersion = -1L;
+    private String lastRenderSignature = "";
 
     SimpleMePage(ShellActivity activity) {
         super(activity);
@@ -52,6 +54,7 @@ final class SimpleMePage extends ShellActivity.Page {
     }
 
     void refreshFromScopeOrLayout() {
+        lastRenderSignature = "";
         if (loaded || boardJson != null || content.getChildCount() > 0) {
             paint();
         }
@@ -63,12 +66,23 @@ final class SimpleMePage extends ShellActivity.Page {
     }
 
     @Override
+    long periodMs() {
+        return 20_000L;
+    }
+
+    @Override
     void show() {
         if (meProfile == null) {
             hydrateProfileFromCache();
         }
+        long curVer = SimpleFeedCache.localReadVersion();
+        SimpleFeedCache.Snapshot warm = SimpleFeedCache.peekFast(a.session);
+        if (warm != null && (seenLocalReadVersion != curVer || warm.board != boardJson)) {
+            seenLocalReadVersion = curVer;
+            applySnapshot(warm);
+        }
         if (loaded) {
-            paint();
+            paintIfChanged();
         }
         super.show();
     }
@@ -91,6 +105,7 @@ final class SimpleMePage extends ShellActivity.Page {
         overviewJson = null;
         bootJson = null;
         overviewFetching = false;
+        lastRenderSignature = "";
         meProfile = SimpleFeedCache.peekMeProfileFast(a.session);
         if (meProfile != null) {
             a.applyProfileAvatar(meProfile);
@@ -111,18 +126,25 @@ final class SimpleMePage extends ShellActivity.Page {
             }
         }
         overviewFetching = true;
+        final boolean silentTick = !user && loaded;
         fetch(() -> SimpleFeedCache.fetchParallel(api, snapSession, user, true, true),
                 data -> {
                     overviewFetching = false;
+                    int savedY = scroll.getScrollY();
                     applySnapshot(data);
                     paint();
+                    if (savedY > 0) {
+                        scroll.post(() -> scroll.scrollTo(0, savedY));
+                    }
                     rendered();
                 }, error -> {
                     overviewFetching = false;
-                    paint();
-                    rendered();
+                    if (!silentTick) {
+                        paint();
+                        rendered();
+                    }
                     if (error.isSignedOut()) a.signedOut();
-                });
+                }, !silentTick);
     }
 
     private void applySnapshot(SimpleFeedCache.Snapshot data) {
@@ -142,7 +164,45 @@ final class SimpleMePage extends ShellActivity.Page {
         if (data.boot != null) bootJson = data.boot;
     }
 
+    private String computeMeRenderSignature() {
+        AccountSession s = a.session;
+        StringBuilder sb = new StringBuilder(160);
+        if (s != null) {
+            sb.append(s.serverUrl).append('|').append(s.user).append('|')
+                    .append(s.projectId).append('|').append(s.projectName).append('|')
+                    .append(s.isReadOnly() ? 'R' : 'W').append('|');
+        }
+        sb.append(UiModeStore.isAllProjectsScope(a, s) ? 'A' : 'S').append('|')
+                .append(UiModeStore.getFeedLayout(a, s)).append('|')
+                .append(UiModeStore.getFeedScope(a, s)).append('|')
+                .append(UiModeStore.getFontSize(a)).append('|')
+                .append(UiModeStore.getContentSortMode(a).name()).append('|')
+                .append(ThemeGuard.savedNightMode(a)).append('|')
+                .append(Ui.isDark(a) ? 'D' : 'L').append('|')
+                .append(Accounts.notificationsEnabled(a) ? 'N' : 'n').append('|')
+                .append(overviewFetching ? '1' : '0').append('|')
+                .append(SimpleFeedCache.localReadVersion()).append('|')
+                .append(System.identityHashCode(meProfile)).append('|')
+                .append(System.identityHashCode(boardJson)).append('|')
+                .append(System.identityHashCode(overviewJson)).append('|')
+                .append(System.identityHashCode(bootJson));
+        return sb.toString();
+    }
+
+    private void paintIfChanged() {
+        String sig = computeMeRenderSignature();
+        if (sig.equals(lastRenderSignature) && content.getChildCount() > 0) {
+            return;
+        }
+        paint(sig);
+    }
+
     private void paint() {
+        paint(computeMeRenderSignature());
+    }
+
+    private void paint(String sig) {
+        lastRenderSignature = sig;
         content.removeAllViews();
         scroll.setClipToPadding(false);
         scroll.setBackgroundColor(ZhihuReviewCardView.zhihuCanvas(a));
@@ -206,9 +266,12 @@ final class SimpleMePage extends ShellActivity.Page {
 
         row.addView(info, Ui.lp(0, Ui.WRAP, 1f));
 
-        String projLabel = s.projectName.isEmpty()
-                ? a.getString(R.string.simple_me_switch_project)
-                : "#" + s.projectName + " ▾";
+        boolean allProjects = UiModeStore.isAllProjectsScope(a, s);
+        String projLabel = allProjects
+                ? a.getString(R.string.picker_all_projects) + " ▾"
+                : (s.projectName.isEmpty()
+                        ? a.getString(R.string.simple_me_switch_project)
+                        : "#" + s.projectName + " ▾");
         TextView projPill = Ui.oneLine(Ui.mediumLabel(a, projLabel, 12f,
                 ZhihuReviewCardView.zhihuBlue(a)));
         projPill.setMaxWidth(Ui.dp(a, 132));
@@ -322,9 +385,12 @@ final class SimpleMePage extends ShellActivity.Page {
         header.addView(Ui.label(a, a.getString(R.string.simple_me_simple_board), 15.5f,
                 ZhihuReviewCardView.zhihuTitle(a), true), Ui.lp(0, Ui.WRAP, 1f));
 
-        String projLabel = a.session.projectName.isEmpty()
-                ? a.getString(R.string.simple_me_switch_project)
-                : "#" + a.session.projectName;
+        boolean allProjects = UiModeStore.isBoardAllProjects(a, a.session);
+        String projLabel = allProjects
+                ? a.getString(R.string.picker_all_projects) + " ▾"
+                : (a.session.projectName.isEmpty()
+                        ? a.getString(R.string.simple_me_switch_project)
+                        : "#" + a.session.projectName + " ▾");
         TextView projPill = Ui.oneLine(Ui.mediumLabel(a, projLabel, 12f,
                 ZhihuReviewCardView.zhihuBlue(a)));
         projPill.setMaxWidth(Ui.dp(a, 156));
@@ -341,20 +407,29 @@ final class SimpleMePage extends ShellActivity.Page {
     }
 
     private HomePulseModel resolveProjectPulse() {
+        String curProjId = a == null || a.session == null ? "" : a.session.projectId;
+        if (UiModeStore.isBoardAllProjects(a, a.session)) {
+            HomePulseModel agg = HomePulseModel.aggregateAll(boardJson, overviewJson, curProjId);
+            if (agg != null) return agg;
+        }
         HomePulseModel pulse = HomePulseModel.fromOverview(overviewJson);
-        if (pulse != null) return pulse;
+        if (pulse != null) {
+            return HomePulseModel.reconcileWithBoardProject(pulse, boardJson, curProjId);
+        }
         // Fallback to /api/me/board's per-project runtime_pulse so the modern monitor deck renders at 0ms
         // and NEVER regresses to the legacy 6-tile HomePulse grid while /api/project/overview is loading.
-        if (boardJson != null && a != null && a.session != null && !a.session.projectId.isEmpty()) {
+        if (boardJson != null && !curProjId.isEmpty()) {
             org.json.JSONArray projects = boardJson.optJSONArray("projects");
             for (int i = 0; projects != null && i < projects.length(); i++) {
                 JSONObject p = projects.optJSONObject(i);
                 if (p == null) continue;
-                if (a.session.projectId.equals(p.optString("id", ""))) {
+                if (curProjId.equals(p.optString("id", ""))) {
                     JSONObject projPulse = p.optJSONObject("pulse");
                     if (projPulse != null) {
                         HomePulseModel parsed = HomePulseModel.parse(projPulse);
-                        if (parsed != null) return parsed;
+                        if (parsed != null) {
+                            return HomePulseModel.reconcileWithBoardProject(parsed, boardJson, curProjId);
+                        }
                     }
                     break;
                 }

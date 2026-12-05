@@ -303,3 +303,49 @@ func TestRuntimePulseHistorical7dAnd30dSessions(t *testing.T) {
 		}
 	}
 }
+
+func TestRuntimePulsePendingSessionsFollowDoneUnreadPref(t *testing.T) {
+	app := homeApp(t)
+	created := homeCreate(t, app, "PulseDonePrefProj", "")
+	pid := created.ID()
+	now := time.Now().UTC().Truncate(time.Second)
+	pinned := now
+	clock.SetReplay(&pinned)
+	t.Cleanup(func() { clock.SetReplay(nil) })
+
+	root := filepath.Join(filepath.Dir(app.Root), "sessions")
+	proj := map[string]any{"id": pid, "name": "PulseDonePrefProj"}
+	at := func(d time.Duration) string { return clock.Format(now.Add(d)) }
+	writeSession(t, root, "s_done000001", map[string]any{
+		"title": "Done session", "project": proj,
+		"status": "stopped", "exit_code": 0, "ended_at": at(-time.Minute),
+		"turn_end": map[string]any{"at": at(-time.Minute), "outcome": "done", "reason": ""},
+	})
+	writeSession(t, root, "s_err0000001", map[string]any{
+		"title": "Errored session", "project": proj,
+		"status": "errored", "ended_at": at(-2 * time.Minute), "error": "boom",
+		"turn_end": map[string]any{"at": at(-2 * time.Minute), "outcome": "error", "reason": "boom"},
+	})
+	mgr, err := sessions.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.Sessions = mgr
+
+	// Default (done_unread=false): top action strip counts only errored/waiting sessions, not finished ones.
+	ovDefault := mustOK(t, gpuCall(t, app, "GET", "/api/project/overview", nil, nil), "overview default")
+	nbDefault := ovDefault.body["runtime_pulse"].(map[string]any)["needs_breakdown"].(map[string]any)
+	if nbDefault["agent"] != float64(1) || nbDefault["agent_unread"] != float64(1) {
+		t.Fatalf("expected agent=1/unread=1 with done_unread=false, got %v", nbDefault)
+	}
+
+	// Enable done_unread=true: top action strip now includes the unseen finished session.
+	mustOK(t, gpuCall(t, app, "POST", sessionNoticesPath, map[string]any{
+		"prefs": map[string]any{"done_unread": true},
+	}, nil), "enable done_unread")
+	ovOn := mustOK(t, gpuCall(t, app, "GET", "/api/project/overview", nil, nil), "overview done_unread=true")
+	nbOn := ovOn.body["runtime_pulse"].(map[string]any)["needs_breakdown"].(map[string]any)
+	if nbOn["agent"] != float64(2) || nbOn["agent_unread"] != float64(2) {
+		t.Fatalf("expected agent=2/unread=2 with done_unread=true, got %v", nbOn)
+	}
+}

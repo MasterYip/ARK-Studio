@@ -31,6 +31,7 @@ import { openNodeHistory } from "../node-history.js";
 import { UNIT_RESTORE_CHECK_EVENT } from "../unit-edit.js";
 import { takeNodeReveal, lineRange } from "../node-reveal.js";
 import { registerSurface, caretLine, caretLineOf, previewAnchors, textareaAnchors } from "../scroll-sync.js";
+import { loadSplitComments, saveSplitComments, isSplitCommentsActive } from "../inspector-width.js";
 
 const MODE_KEY = "ark.editor.nodeMode";
 const PREVIEW_DELAY = 220;
@@ -271,6 +272,21 @@ export function renderNodeTab(main, tab, editorHost) {
         setMode(id);
       },
     }, t(`node.${id}`))));
+  let splitCommentsEnabled = loadSplitComments();
+  let splitCommentsActive = isSplitCommentsActive({ enabled: splitCommentsEnabled, mobileSheet: isPhone() });
+  let applyNodeSplit = () => {};
+  const splitCommentsBtn = isPhone() ? null : h("button", {
+    class: `icon-btn inspector-split-toggle${splitCommentsActive ? " on" : ""}`,
+    type: "button",
+    title: t("inspector.split_comments"),
+    "aria-label": t("inspector.split_comments"),
+    "aria-pressed": splitCommentsActive ? "true" : "false",
+    "data-inspector-split-comments": "1",
+    onclick: () => {
+      splitCommentsEnabled = saveSplitComments(!splitCommentsEnabled);
+      applyNodeSplit(isSplitCommentsActive({ enabled: splitCommentsEnabled, mobileSheet: isPhone() }));
+    },
+  }, icon("columns", "sm"));
   const toolbar = h("div", { class: "ed-toolbar nd-toolbar" },
     h("span", { class: "ed-crumb" }, icon("node", "sm"),
       h("span", { class: "type-badge", style: { "--type-color": typeColor(unit.type) } }, typeLabel(unit.type)),
@@ -279,6 +295,7 @@ export function renderNodeTab(main, tab, editorHost) {
     h("span", { class: "spacer" }),
     saveState,
     modeSeg,
+    splitCommentsBtn,
     h("button", { class: "icon-btn", type: "button", title: t("history.title"), "aria-label": t("history.title"),
       onclick: () => openNodeHistory(unit, ctx) }, icon("clock", "sm")),
     h("button", {
@@ -474,13 +491,34 @@ export function renderNodeTab(main, tab, editorHost) {
         h("time", null, relativeTime(item.at)))))
       : h("p", { class: "muted" }, t("node.no_activity")));
 
+  const bodySection = h("section", { class: "nd-section nd-body-section" },
+    h("h3", null, t("node.body")), bodyWrap);
   const page = h("div", { class: "nd-page" },
-    header,
-    h("section", { class: "nd-section nd-body-section" },
-      h("h3", null, t("node.body")), bodyWrap),
-    commentSection, mediaSection, linksSection, activitySection);
+    header, bodySection, commentSection, mediaSection, linksSection, activitySection);
   const scroller = h("div", { class: "ed-body nd-scroll", dataset: { unit: unit.uid } }, page);
-  main.appendChild(scroller);
+  const splitCommentsPane = h("div", { class: "inspector-split-comments" });
+  const splitHost = h("div", { class: "ed-body inspector-body nd-split-host" });
+  applyNodeSplit = (active) => {
+    splitCommentsActive = Boolean(active);
+    if (splitCommentsBtn) {
+      splitCommentsBtn.classList.toggle("on", splitCommentsActive);
+      splitCommentsBtn.setAttribute("aria-pressed", splitCommentsActive ? "true" : "false");
+    }
+    splitHost.classList.toggle("is-split-comments", splitCommentsActive);
+    scroller.classList.toggle("inspector-split-main", splitCommentsActive);
+    if (splitCommentsActive) {
+      if (commentSection.parentElement === page) commentSection.remove();
+      commentSection.expandSection?.();
+      splitCommentsPane.replaceChildren(commentSection);
+      splitHost.replaceChildren(scroller, splitCommentsPane);
+    } else {
+      splitCommentsPane.replaceChildren();
+      if (commentSection.parentElement !== page) page.insertBefore(commentSection, mediaSection);
+      splitHost.replaceChildren(scroller);
+    }
+  };
+  applyNodeSplit(splitCommentsActive);
+  main.appendChild(splitHost);
   const status = h("div", { class: "ed-statusbar" },
     h("span", null, t("editor.viewer.node")),
     h("span", null, unit.uid),

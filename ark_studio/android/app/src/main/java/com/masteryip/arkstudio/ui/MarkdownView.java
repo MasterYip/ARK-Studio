@@ -148,22 +148,27 @@ public final class MarkdownView {
                             || "anchor".equals(kind) || "file".equals(kind);
                     // Guard against very long link labels clipping off-screen inside non-wrapping ReplacementSpan
                     boolean pill = pillKind && (span.end - span.start) <= 26;
-                    text.setSpan(new ClickableSpan() {
-                        @Override
-                        public void onClick(View widget) {
-                            if (links != null) links.open(href);
-                        }
-
-                        @Override
-                        public void updateDrawState(TextPaint ds) {
-                            if (!pill) {
-                                ds.setColor(Ui.color(c, R.color.ark_link));
-                                ds.setUnderlineText(true);
-                            } else {
-                                ds.setUnderlineText(false);
+                    if (links != null) {
+                        text.setSpan(new ClickableSpan() {
+                            @Override
+                            public void onClick(View widget) {
+                                links.open(href);
                             }
-                        }
-                    }, span.start, span.end, flags);
+
+                            @Override
+                            public void updateDrawState(TextPaint ds) {
+                                if (!pill) {
+                                    ds.setColor(Ui.color(c, R.color.ark_link));
+                                    ds.setUnderlineText(true);
+                                } else {
+                                    ds.setUnderlineText(false);
+                                }
+                            }
+                        }, span.start, span.end, flags);
+                    } else if (!pill) {
+                        text.setSpan(new ForegroundColorSpan(Ui.color(c, R.color.ark_link)),
+                                span.start, span.end, flags);
+                    }
                     if (pill) {
                         int fill;
                         int fg;
@@ -195,6 +200,42 @@ public final class MarkdownView {
             }
         }
         return text;
+    }
+
+    /**
+     * Renders compact inline Markdown (bold, italic, strikethrough, inline code, unit/media pills,
+     * and links) as a non-interactive {@link CharSequence} suitable for preview rows and folded
+     * excerpts without swallowing parent click events.
+     */
+    public static CharSequence spannedPreview(Context c, String source) {
+        if (source == null || source.trim().isEmpty()) return "";
+        String normalized = normalizePreviewMarkdown(source);
+        if (normalized.isEmpty()) return "";
+        return spanned(c, Markdown.inline(normalized), null);
+    }
+
+    private static String normalizePreviewMarkdown(String source) {
+        String[] rawLines = source.replace("\r\n", "\n").replace('\r', '\n').split("\n");
+        StringBuilder out = new StringBuilder(source.length());
+        boolean inFence = false;
+        for (String raw : rawLines) {
+            String trimmed = raw.trim();
+            if (trimmed.startsWith("```") || trimmed.startsWith("~~~")) {
+                inFence = !inFence;
+                continue;
+            }
+            if (trimmed.isEmpty()) continue;
+            String line = trimmed;
+            if (!inFence) {
+                line = line.replaceFirst("^#{1,6}\\s+", "");
+                line = line.replaceFirst("^>+\\s*", "");
+                line = line.replaceFirst("^[-*+]\\s+", "• ");
+            }
+            if (line.isEmpty()) continue;
+            if (out.length() > 0) out.append('\n');
+            out.append(line);
+        }
+        return out.toString().trim();
     }
 
     /** Desktop-style rounded pill bubble for inline unit/media/anchor/file references. */

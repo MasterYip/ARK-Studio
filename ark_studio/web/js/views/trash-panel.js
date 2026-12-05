@@ -96,9 +96,10 @@ export function trashPanel(ctx) {
   }
 
   const panel = h("section", { class: "panel settings-panel trash-panel", "data-trash-panel": "" },
-    h("div", { class: "panel-head" }, h("h3", null, t("trash.title")), count),
+    h("div", { class: "panel-head" },
+      h("h3", null, t("trash.title")),
+      h("div", { class: "panel-head-actions" }, count, editable ? emptyAll : null)),
     h("p", { class: "settings-lead" }, t("trash.lead")),
-    editable ? h("div", { class: "assistant-api-actions" }, emptyAll) : null,
     list);
   list.appendChild(h("div", { class: "settings-lead" }, t("trash.loading")));
   load();

@@ -284,6 +284,9 @@ func savedPalettesStrict(value any) (*pyjson.Object, error) {
 	for _, k := range PaletteKeys {
 		allowed[k] = true
 	}
+	for _, k := range SemanticPaletteKeys {
+		allowed[k] = true
+	}
 	for _, name := range src.Keys() {
 		n := pytext.Len(name)
 		if n < 1 || n > 64 || name != pytext.Strip(name) || strings.ContainsFunc(name, func(r rune) bool { return r < 32 }) ||

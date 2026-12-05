@@ -22,6 +22,27 @@ export function tunnelBusy(status) {
   return Boolean(status?.enabled) && ["starting", "downloading", "restarting"].includes(status?.state);
 }
 
+function isLoopbackHost(hostname) {
+  const host = String(hostname || "").toLowerCase().replace(/^\[|\]$/g, "");
+  return host === "localhost" || host === "127.0.0.1" || host === "::1";
+}
+
+// Whether a local ARK window without an external/public URL should prompt the
+// user to turn on the Cloudflare Tunnel before pairing a phone.
+// Returns "enable" (tunnel off/errored), "starting" (tunnel starting up), or
+// "none" (already reachable via public URL / running tunnel, or not local).
+export function tunnelPromptState(connection, tunnel, { local = false, hostname = "" } = {}) {
+  const isLocalWindow = Boolean(local || isLoopbackHost(hostname));
+  if (!isLocalWindow) return "none";
+  if (tunnel && tunnel.available === false) return "none";
+  if (tunnel?.state === "running" && tunnel?.url) return "none";
+  if (connection?.public_url) return "none";
+  const lacksUrl = !connection || Boolean(connection.loopback_only) || !connection.pairing_auto;
+  if (!lacksUrl) return "none";
+  if (tunnel?.enabled && tunnelBusy(tunnel)) return "starting";
+  return "enable";
+}
+
 // The re-link notice: shown when the tunnel's address changed since a phone
 // may have paired (the previous address is known and differs).
 export function relinkNotice(status) {

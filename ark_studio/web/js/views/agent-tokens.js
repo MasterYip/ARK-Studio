@@ -160,7 +160,7 @@ export function agentTokensPanel(ctx) {
   const panel = h("section", { class: "panel settings-panel agent-tokens-panel" },
     h("div", { class: "panel-head" }, h("h3", null, t("tokens.title")), count),
     h("p", { class: "settings-lead" }, t("tokens.lead", { user })),
-    h("div", { class: "assistant-api-grid" },
+    h("div", { class: "settings-grid-3" },
       h("div", { class: "field" }, h("label", null, t("tokens.label")), label),
       h("div", { class: "field" }, h("label", null, t("tokens.scope")), scope),
       h("div", { class: "field" }, h("label", null, t("tokens.expiry")), expiry)),
@@ -168,7 +168,7 @@ export function agentTokensPanel(ctx) {
     reveal,
     list,
     cleanup,
-    h("div", { class: "settings-note" }, icon("info", "sm"), h("div", null, t("tokens.whoami_hint"))));
+    h("div", { class: "settings-footnote" }, icon("info", "sm"), h("span", null, t("tokens.whoami_hint"))));
   load();
   return panel;
 }

@@ -316,14 +316,14 @@ public class NodeSeaBackdropView extends View {
             cachedH = h;
             float gradR = Math.max(w, h) * 0.72f;
             cachedBgShader = new RadialGradient(
-                    w * 0.5f, h * 0.46f, gradR,
+                    w * 0.5f, h * 0.38f, gradR,
                     bgCenterColor, bgEdgeColor, Shader.TileMode.CLAMP);
             bgPaint.setShader(cachedBgShader);
         }
         canvas.drawRect(0, 0, w, h, bgPaint);
 
         float cx = w * 0.5f;
-        float cy = h * 0.48f;
+        float cy = h * 0.39f;
         float minDim = Math.min(w, h);
         float scale = minDim * 0.56f;
         float aspectY = Math.max(1.0f, Math.min(1.42f, h / (float) w));
@@ -501,6 +501,10 @@ public class NodeSeaBackdropView extends View {
                 .setDuration(280L)
                 .setInterpolator(new DecelerateInterpolator())
                 .start();
+
+        // Position centered horizontally and lifted ~10% above optical midpoint
+        int liftPx = Math.round(c.getResources().getDisplayMetrics().heightPixels * 0.10f);
+        center.setTranslationY(-liftPx);
 
         FrameLayout.LayoutParams centerLp = new FrameLayout.LayoutParams(
                 Ui.WRAP, Ui.WRAP, Gravity.CENTER);

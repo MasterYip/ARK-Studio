@@ -27,25 +27,35 @@ public class SimpleCommentModelTest {
                 .put(new JSONObject()
                         .put("id", 13).put("reply_to", 11).put("author", "alice")
                         .put("body", "Follow-up to Codex").put("created_at", "2026-12-03T10:03:00Z"))
-                // Resolved root #20
+                // Resolved root #20 with 1 reply (stays expanded by default)
                 .put(new JSONObject()
                         .put("id", 20).put("author", "carol").put("body", "Already fixed typo")
                         .put("resolved", true).put("created_at", "2026-12-03T09:00:00Z"))
                 .put(new JSONObject()
                         .put("id", 21).put("reply_to", 20).put("author", "alice")
-                        .put("body", "Confirmed").put("created_at", "2026-12-03T09:05:00Z"));
+                        .put("body", "Confirmed").put("created_at", "2026-12-03T09:05:00Z"))
+                // Resolved root #30 with 4 replies (collapses by default because resolved + many replies)
+                .put(new JSONObject()
+                        .put("id", 30).put("author", "dave").put("body", "Long resolved discussion")
+                        .put("resolved", true).put("created_at", "2026-12-03T08:00:00Z"))
+                .put(new JSONObject().put("id", 31).put("reply_to", 30).put("author", "alice").put("body", "r1").put("created_at", "2026-12-03T08:01:00Z"))
+                .put(new JSONObject().put("id", 32).put("reply_to", 30).put("author", "bob").put("body", "r2").put("created_at", "2026-12-03T08:02:00Z"))
+                .put(new JSONObject().put("id", 33).put("reply_to", 30).put("author", "carol").put("body", "r3").put("created_at", "2026-12-03T08:03:00Z"))
+                .put(new JSONObject().put("id", 34).put("reply_to", 30).put("author", "dave").put("body", "r4").put("created_at", "2026-12-03T08:04:00Z"));
 
         SimpleCommentModel.GroupedComments grouped = SimpleCommentModel.group(comments);
-        assertEquals(6, grouped.totalCount);
+        assertEquals(11, grouped.totalCount);
         assertEquals(1, grouped.activeThreads.size());
-        assertEquals(1, grouped.resolvedThreads.size());
+        assertEquals(2, grouped.resolvedThreads.size());
 
+        // Active threads stay expanded by default regardless of reply count
         SimpleCommentModel.CommentThread active = grouped.activeThreads.get(0);
         assertEquals(10L, active.root.id);
         assertFalse(active.isResolvedThread());
+        assertFalse(active.shouldCollapseRepliesByDefault());
         assertEquals(3, active.replies.size());
-        assertEquals(1, active.hiddenReplyCount());
-        assertEquals(2, active.visibleReplies(false).size());
+        assertEquals(0, active.hiddenReplyCount());
+        assertEquals(3, active.visibleReplies(false).size());
         assertEquals(3, active.visibleReplies(true).size());
 
         // Direct replies to root have empty replyToAuthor; reply-to-reply resolves target author ("Codex")
@@ -54,23 +64,40 @@ public class SimpleCommentModelTest {
         assertEquals("", active.replies.get(1).replyToAuthor);
         assertEquals("Codex", active.replies.get(2).replyToAuthor);
 
-        SimpleCommentModel.CommentThread resolved = grouped.resolvedThreads.get(0);
-        assertEquals(20L, resolved.root.id);
-        assertTrue(resolved.isResolvedThread());
-        assertEquals(1, resolved.replies.size());
+        // Resolved thread #20 (newest, 1 reply) stays expanded by default
+        SimpleCommentModel.CommentThread resolvedSmall = grouped.resolvedThreads.get(0);
+        assertEquals(20L, resolvedSmall.root.id);
+        assertTrue(resolvedSmall.isResolvedThread());
+        assertFalse(resolvedSmall.shouldCollapseRepliesByDefault());
+        assertEquals(0, resolvedSmall.hiddenReplyCount());
+        assertEquals(1, resolvedSmall.visibleReplies(false).size());
+
+        // Resolved thread #30 (4 replies >= threshold) collapses by default until expanded
+        SimpleCommentModel.CommentThread resolvedLarge = grouped.resolvedThreads.get(1);
+        assertEquals(30L, resolvedLarge.root.id);
+        assertTrue(resolvedLarge.isResolvedThread());
+        assertTrue(resolvedLarge.shouldCollapseRepliesByDefault());
+        assertEquals(4, resolvedLarge.hiddenReplyCount());
+        assertEquals(0, resolvedLarge.visibleReplies(false).size());
+        assertEquals(4, resolvedLarge.visibleReplies(true).size());
     }
 
     @Test
-    public void longCommentThresholdDetectsOver180CharsOrOver4Lines() {
+    public void longCommentThresholdDetectsOver500CharsOrOver10Lines() {
         assertFalse(SimpleCommentModel.isLongBody(""));
         assertFalse(SimpleCommentModel.isLongBody("Short crisp comment."));
-        assertFalse(SimpleCommentModel.isLongBody("Line 1\nLine 2\nLine 3\nLine 4"));
-        assertTrue(SimpleCommentModel.isLongBody("Line 1\nLine 2\nLine 3\nLine 4\nLine 5"));
+        assertFalse(SimpleCommentModel.isLongBody("1\n2\n3\n4\n5\n6\n7\n8\n9\n10"));
+        assertTrue(SimpleCommentModel.isLongBody("1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11"));
 
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < 20; i++) sb.append("0123456789");
-        assertTrue(sb.length() > SimpleCommentModel.LONG_COMMENT_CHARS);
-        assertTrue(SimpleCommentModel.isLongBody(sb.toString()));
+        StringBuilder medium = new StringBuilder();
+        for (int i = 0; i < 20; i++) medium.append("0123456789");
+        assertEquals(200, medium.length());
+        assertFalse(SimpleCommentModel.isLongBody(medium.toString()));
+
+        StringBuilder large = new StringBuilder();
+        for (int i = 0; i < 55; i++) large.append("0123456789");
+        assertTrue(large.length() > SimpleCommentModel.LONG_COMMENT_CHARS);
+        assertTrue(SimpleCommentModel.isLongBody(large.toString()));
     }
 
     @Test

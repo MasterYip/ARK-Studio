@@ -84,3 +84,17 @@ test("filterByNeedsFilter: all groups for needs, line and type for the rest", ()
   // Hide decisions (种类): only the decision goes; the kind group does not apply to replies.
   assert.deepEqual(m.filterByNeedsFilter(list, { kind: ["decision"] }, needsValues).map((e) => e.key), ["n:T-1", "a:T-2", "c:9", "m:7", "s:s1"]);
 });
+
+test("centerEntries hides completed (done/completed) subagent sessions from Research Lines", () => {
+  const list = m.centerEntries({
+    ...input,
+    sessions: [
+      { id: "s1", key: "s:s1", state: "approval", task_ref: "T-2", at: "2026-11-28T06:00:00Z", new: true },
+      { id: "s2", key: "s:s2", state: "waiting", task_ref: "T-2", at: "2026-11-28T06:30:00Z", new: true },
+      { id: "s3", key: "s:s3", state: "done", task_ref: "T-1", at: "2026-11-28T07:00:00Z", new: true },
+      { id: "s4", key: "s:s4", state: "completed", task_ref: "T-1", at: "2026-11-28T07:30:00Z", new: true },
+    ],
+  });
+  const sessKeys = list.filter((e) => e.kind === "session").map((e) => e.key);
+  assert.deepEqual(sessKeys, ["s:s1", "s:s2"]);
+});

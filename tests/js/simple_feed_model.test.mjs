@@ -3,31 +3,45 @@ import test from "node:test";
 
 import {
   SIMPLE_FEED_CHANNELS,
+  COMMENT_SUB_CHANNELS,
+  NO_BRANCH_VALUE,
+  NO_ASSIGNEE_VALUE,
   parseBoardFeed,
   extractProjectOptions,
+  extractBranchTree,
+  extractAssigneeOptions,
   recommendScore,
   hotScore,
+  fuzzyTextScore,
+  searchMatchScore,
+  searchRankScore,
   filterFeedItems,
   channelCounts,
+  channelUnreadCounts,
+  commentSubKind,
+  commentSubCounts,
+  commentSubUnreadCounts,
   foldExcerpt,
   extractMediaRefs,
+  sortMediaAttachments,
 } from "../../ark_studio/web/js/simple-feed-model.js";
 import { isTabVisibleInMode, visibleScopes } from "../../ark_studio/web/js/settings-tabs.js";
 
-test("SIMPLE_FEED_CHANNELS exposes the exact 7 ARK channels without following", () => {
+test("SIMPLE_FEED_CHANNELS places comment last after assigned without following", () => {
   assert.deepEqual(SIMPLE_FEED_CHANNELS, [
     "all",
     "hot",
     "approval",
     "acceptance",
     "decision",
-    "comment",
     "assigned",
+    "comment",
   ]);
+  assert.deepEqual(COMMENT_SUB_CHANNELS, ["all", "reply", "mention", "waiting"]);
   assert.ok(!SIMPLE_FEED_CHANNELS.includes("following"));
 });
 
-test("comment channel captures replies, @mentions, and agent_reply; assigned channel captures assignments", () => {
+test("comment channel is isolated from earlier channels and splits into reply, mention, and waiting", () => {
   const board = {
     projects: [
       {
@@ -46,6 +60,10 @@ test("comment channel captures replies, @mentions, and agent_reply; assigned cha
           assigned: [
             { uid: "T-14", title: "Assigned to me", status: "open", new: true },
           ],
+          session: [
+            { id: "s_wait", title: "Needs answer", state: "waiting", questions: ["Ship v2?"], at: "2026-12-05T01:00:00Z", new: true },
+            { id: "s_done", title: "Finished subagent", state: "done", at: "2026-12-05T00:00:00Z", new: true },
+          ],
         },
       },
     ],
@@ -54,18 +72,28 @@ test("comment channel captures replies, @mentions, and agent_reply; assigned cha
   const counts = channelCounts(items);
   assert.equal(counts.approval, 1);
   assert.equal(counts.acceptance, 1);
-  assert.equal(counts.comment, 3);
   assert.equal(counts.assigned, 1);
+  assert.equal(counts.comment, 4);
+  // Comments & waiting sessions must NOT leak into recommend ("all") or hot
+  assert.equal(counts.all, 3);
+  assert.equal(counts.hot, 2);
+  assert.ok(filterFeedItems(items, { channel: "all" }).every((it) => !commentSubKind(it)));
+  assert.ok(filterFeedItems(items, { channel: "hot" }).every((it) => !commentSubKind(it)));
 
-  const comments = filterFeedItems(items, { channel: "comment" });
-  assert.deepEqual(comments.map((c) => c.replyKind).sort(), ["agent_reply", "mention", "reply"]);
+  const subCounts = commentSubCounts(items);
+  assert.deepEqual(subCounts, { all: 4, reply: 1, mention: 1, waiting: 2 });
+  assert.equal(filterFeedItems(items, { channel: "comment", commentSub: "reply" }).length, 1);
+  assert.equal(filterFeedItems(items, { channel: "comment", commentSub: "mention" }).length, 1);
+  assert.equal(filterFeedItems(items, { channel: "comment", commentSub: "waiting" }).length, 2);
   assert.equal(filterFeedItems(items, { channel: "assigned" })[0].uid, "T-14");
 });
 
 test("Simple mode hides advanced Settings scopes and tabs", () => {
   assert.deepEqual(visibleScopes({ hasProject: true, orgAdmin: true, simpleMode: true }), ["personal", "project", "device"]);
+  assert.deepEqual(visibleScopes({ hasProject: true, orgAdmin: true, simpleMode: true, local: true }), ["personal", "project", "admin", "device"]);
   assert.equal(isTabVisibleInMode("display", true), true);
   assert.equal(isTabVisibleInMode("resources", true), true);
+  assert.equal(isTabVisibleInMode("tunnel", true), true);
   assert.equal(isTabVisibleInMode("graphs", true), false);
   assert.equal(isTabVisibleInMode("plugins", true), false);
   assert.equal(isTabVisibleInMode("schedules", true), false);
@@ -266,4 +294,183 @@ test("parseBoardFeed hydrates review_group items with members, summary, review_n
   assert.equal(items[0].media.length, 1);
   assert.equal(items[0].media[0].raw_url, "/api/media/901/raw?ark_project=prj_b");
   assert.equal(items[0].rawItem.members.length, 2);
+});
+
+test("extractBranchTree builds multi-level hierarchy with deduplicated subtree counts and unassigned", () => {
+  const items = [
+    { uid: "F-1", projectId: "p1", branches: ["art/pbr/metal", "art/pbr/wet"], assignee: "alice", kind: "acceptance" },
+    { uid: "F-2", projectId: "p1", branches: ["art/lighting"], assignee: "bob", kind: "acceptance" },
+    { uid: "F-3", projectId: "p1", branches: ["gameplay/ai"], assignee: "alice", kind: "approval" },
+    { uid: "F-4", projectId: "p1", branches: [], assignee: "", kind: "decision" },
+  ];
+  const tree = extractBranchTree(items);
+  assert.equal(tree.totalCount, 4);
+  assert.equal(tree.unassignedCount, 1);
+  assert.equal(tree.roots.length, 2);
+  const art = tree.roots.find((n) => n.path === "art");
+  assert.equal(art.count, 2, "F-1 counted once under art despite two child branches");
+  assert.equal(art.children.length, 2);
+  const pbr = art.children.find((n) => n.path === "art/pbr");
+  assert.equal(pbr.depth, 1);
+  assert.equal(pbr.count, 1);
+  assert.equal(pbr.children.length, 2);
+  assert.equal(pbr.children[0].depth, 2);
+
+  // Filter by parent level matches all descendants; NO_BRANCH_VALUE matches unassigned.
+  const artFiltered = filterFeedItems(items, { branch: "art" });
+  assert.deepEqual(artFiltered.map((x) => x.uid).sort(), ["F-1", "F-2"]);
+  const noBranch = filterFeedItems(items, { branch: NO_BRANCH_VALUE });
+  assert.deepEqual(noBranch.map((x) => x.uid), ["F-4"]);
+});
+
+test("extractAssigneeOptions and assignee filtering work across named and unassigned items", () => {
+  const items = [
+    { uid: "F-1", projectId: "p1", branches: ["art"], assignee: "alice", kind: "acceptance" },
+    { uid: "F-2", projectId: "p1", branches: ["art"], assignee: "bob", kind: "acceptance" },
+    { uid: "F-3", projectId: "p1", branches: ["code"], assignee: "alice", kind: "approval" },
+    { uid: "F-4", projectId: "p1", branches: [], assignee: "", kind: "decision" },
+  ];
+  const info = extractAssigneeOptions(items);
+  assert.equal(info.totalCount, 4);
+  assert.equal(info.unassignedCount, 1);
+  assert.deepEqual(info.assignees, [{ name: "alice", count: 2 }, { name: "bob", count: 1 }]);
+
+  assert.deepEqual(filterFeedItems(items, { assignee: "alice" }).map((x) => x.uid).sort(), ["F-1", "F-3"]);
+  assert.deepEqual(filterFeedItems(items, { assignee: NO_ASSIGNEE_VALUE }).map((x) => x.uid), ["F-4"]);
+  const counts = channelCounts(items, { assignee: "alice" });
+  assert.equal(counts.acceptance, 1);
+  assert.equal(counts.approval, 1);
+  assert.equal(counts.decision, 0);
+});
+
+test("smart fuzzy search ranks high match relevance first and breaks ties with heat/activity", () => {
+  const now = Date.parse("2026-12-05T10:00:00Z");
+  const exactTitle = {
+    uid: "F-0003", unitUid: "F-0003", title: "M3 美术渲染：Shader PBR 材质重构",
+    reviewNote: "重点看湿润路面反光", excerpt: "60fps 验证通过", bodyText: "",
+    branches: ["art/pbr"], assignee: "alice", kind: "acceptance",
+    unread: false, commentCount: 0, round: 1, updatedAt: "2026-12-04T10:00:00Z",
+  };
+  const weakBodyHot = {
+    uid: "T-0099", unitUid: "T-0099", title: "服务器部署与监控日志汇总",
+    reviewNote: "", excerpt: "顺带提到一次材质资源同步", bodyText: "shader 缓存路径已配置",
+    branches: ["ops"], assignee: "bob", kind: "decision", importance: "P0",
+    unread: true, commentCount: 15, round: 4, updatedAt: "2026-12-05T09:58:00Z",
+  };
+  const secondTitleHot = {
+    uid: "F-0008", unitUid: "F-0008", title: "M3 材质与光照调优",
+    reviewNote: "", excerpt: "材质细节", bodyText: "",
+    branches: ["art/lighting"], assignee: "alice", kind: "acceptance", importance: "P0",
+    unread: true, commentCount: 8, round: 3, updatedAt: "2026-12-05T09:55:00Z",
+  };
+  const secondTitleCold = {
+    uid: "F-0009", unitUid: "F-0009", title: "M3 材质与光照调优",
+    reviewNote: "", excerpt: "材质细节", bodyText: "",
+    branches: ["art/lighting"], assignee: "alice", kind: "acceptance",
+    unread: false, commentCount: 0, round: 1, updatedAt: "2026-11-20T09:00:00Z",
+  };
+
+  // Compact UID fuzzy match ("f3" -> F-0003)
+  assert.ok(searchMatchScore(exactTitle, "f3") > 800);
+  // Typo tolerance ("shder" -> "Shader")
+  assert.ok(fuzzyTextScore("Shader PBR", "shder") > 0.5);
+  // Multi-term fuzzy match ("M3 质材" with CJK swap)
+  assert.ok(searchMatchScore(exactTitle, "M3 质材") > 0);
+  // High title relevance beats weak body hit even when the body hit is very hot
+  assert.ok(searchRankScore(exactTitle, "Shader", now) > searchRankScore(weakBodyHot, "Shader", now));
+  // Equal title relevance -> hotter/fresher/unread P0 item ranks first
+  const ranked = filterFeedItems([secondTitleCold, secondTitleHot, weakBodyHot], { query: "M3 材质", nowMs: now });
+  assert.equal(ranked[0].uid, "F-0008");
+  assert.equal(ranked[1].uid, "F-0009");
+});
+
+test("channelUnreadCounts and commentSubUnreadCounts track unread vs seen counts across all channels including all/hot", () => {
+  const items = [
+    { uid: "F-1", projectId: "p1", kind: "acceptance", unread: true },
+    { uid: "T-2", projectId: "p1", kind: "approval", unread: false },
+    { uid: "D-3", projectId: "p1", kind: "decision", unread: false },
+    { uid: "C-4", projectId: "p1", kind: "comment", replyKind: "mention", unread: true },
+    { uid: "C-5", projectId: "p1", kind: "comment", replyKind: "reply", unread: false },
+  ];
+  const totals = channelCounts(items);
+  const unreads = channelUnreadCounts(items);
+  assert.equal(totals.all, 3);
+  assert.equal(unreads.all, 1);
+  assert.equal(totals.hot, 3);
+  assert.equal(unreads.hot, 1);
+  assert.equal(totals.approval, 1);
+  assert.equal(unreads.approval, 0);
+  assert.equal(totals.acceptance, 1);
+  assert.equal(unreads.acceptance, 1);
+  assert.equal(totals.comment, 2);
+  assert.equal(unreads.comment, 1);
+
+  const subUnreads = commentSubUnreadCounts(items);
+  assert.deepEqual(subUnreads, { all: 1, reply: 0, mention: 1, waiting: 0 });
+});
+
+test("parseBoardFeed extracts since as updatedAt, preserves tags, and sortMediaAttachments supports default/latest", () => {
+  const board = {
+    projects: [{
+      id: "prj_1",
+      name: "Demo",
+      groups: {
+        decision: [{
+          key: "n:D-001",
+          uid: "D-001",
+          title: "Pick model",
+          since: "2026-12-05T01:00:00Z",
+          new: true,
+        }],
+      },
+    }],
+  };
+  const unitLookup = new Map([["D-001", {
+    uid: "D-001",
+    updated_at: "2026-12-05T02:30:00Z",
+    tags: ["marker:star-yellow", "branch:eval"],
+  }]]);
+  const items = parseBoardFeed(board, { currentProjectId: "prj_1", unitLookup });
+  assert.equal(items.length, 1);
+  assert.equal(items[0].updatedAt, "2026-12-05T02:30:00Z");
+  assert.ok(items[0].tags.includes("marker:star-yellow"));
+
+  const rawOnly = parseBoardFeed(board, { currentProjectId: "prj_2" });
+  assert.equal(rawOnly[0].updatedAt, "2026-12-05T01:00:00Z");
+
+  const media = [
+    { id: 10, url: "/api/media/10", createdAt: "2026-12-01T10:00:00Z" },
+    { id: 25, url: "/api/media/25", createdAt: "2026-12-03T10:00:00Z" },
+    { id: 18, url: "/api/media/18", createdAt: "2026-12-02T10:00:00Z" },
+  ];
+  assert.deepEqual(sortMediaAttachments(media, "default").map((x) => x.id), [10, 25, 18]);
+  assert.deepEqual(sortMediaAttachments(media, "latest").map((x) => x.id), [25, 18, 10]);
+
+  const noDates = [
+    { id: 100, url: "/api/media/100", isNew: false },
+    { id: 205, url: "/api/media/205", isNew: true },
+    { id: 150, url: "/api/media/150", isNew: false },
+  ];
+  assert.deepEqual(sortMediaAttachments(noDates, "latest").map((x) => x.id), [205, 150, 100]);
+});
+
+test("parseBoardFeed extracts replyId from id, comment_id, or replyKey fallback for comment notices", () => {
+  const board = {
+    projects: [{
+      id: "prj_1",
+      name: "Demo",
+      groups: {
+        reply: [
+          { key: "r:546", kind: "reply", id: 546, uid: "T-0288", title: "Plugin API v2", body: "Reply body", new: true },
+          { key: "m:789", kind: "mention", uid: "T-0289", title: "P1 plan", body: "@MasterYip", new: true },
+          { key: "r:901", kind: "reply", comment_id: 901, uid: "T-0290", title: "Other", body: "Hi", new: true },
+        ],
+      },
+    }],
+  };
+  const items = parseBoardFeed(board, { currentProjectId: "prj_1" });
+  const byKey = new Map(items.map((it) => [it.replyKey, it]));
+  assert.equal(byKey.get("r:546")?.replyId, 546);
+  assert.equal(byKey.get("m:789")?.replyId, 789);
+  assert.equal(byKey.get("r:901")?.replyId, 901);
 });

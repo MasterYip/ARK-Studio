@@ -15,7 +15,7 @@ import { attachImagePaste } from "./image-paste.js";
 import { icon } from "./icons.js";
 import { api, apiFor } from "./api.js";
 import { agentNameEl, toast } from "./components.js";
-import { authorKind, authorName, isLongComment, openUserCount, replyPayload, threadComments } from "./comments-model.js";
+import { authorKind, authorName, isLongComment, openUserCount, replyPayload, sortCommentThreads, threadComments } from "./comments-model.js";
 import { displayName, userAvatar, userName } from "./users.js";
 
 /**
@@ -24,7 +24,7 @@ import { displayName, userAvatar, userName } from "./users.js";
  *   frame, `onChange(comments)` after a write, `ctx` to refresh Home counts.
  */
 export function commentsSection(unit, {
-  heading = "h4", className = "link-section", onChange = null, ctx = null, review = null, hideHeading = false, foldThreads = true,
+  heading = "h4", className = "link-section", onChange = null, ctx = null, review = null, hideHeading = false, foldThreads = true, sort = "default",
 } = {}) {
   const client = apiFor(ctx);
   let comments = Array.isArray(unit.comments) ? unit.comments : [];
@@ -39,11 +39,18 @@ export function commentsSection(unit, {
   attachImagePaste(input, { unit: unit.id });
   const addBtn = h("button", { class: "btn sm primary", type: "button", dataset: { commentAction: "add" } }, icon("message", "sm"), t("comments.add"));
 
-  const changed = (fresh) => {
+  const changed = (fresh, { notifyEvent = true } = {}) => {
     comments = fresh;
     unit.comments = fresh;
     paint();
     onChange?.(fresh);
+    if (notifyEvent && typeof window !== "undefined") {
+      try {
+        window.dispatchEvent(new CustomEvent("ark:comments-changed", {
+          detail: { uid: unit.uid, id: unit.id, comments: fresh, origin: "ui" },
+        }));
+      } catch { /* non-browser */ }
+    }
     // Home "Needs you" shows unresolved counts; keep them in step without
     // redrawing the page under the open panel.
     if (ctx?.applyProject && (ctx.S?.needsYou || []).some((item) => item.id === unit.id)) {
@@ -235,7 +242,7 @@ export function commentsSection(unit, {
 
   const paint = () => {
     clear(list);
-    const threads = threadComments(comments);
+    const threads = sortCommentThreads(threadComments(comments), sort);
     count.textContent = String(comments.length);
     const n = openUserCount(comments);
     openBadge.textContent = n ? t("comments.open_count", { n }) : "";
@@ -307,6 +314,7 @@ export function commentsSection(unit, {
         // box would bring the text back.
         ...commentActionButtons(review, addBtn, () => input.value.trim(), () => dropDraft(input)))));
   section.expandSection = () => { if (sectionCollapsed) setSectionCollapsed(false); };
+  section.setComments = (fresh) => changed(Array.isArray(fresh) ? fresh : [], { notifyEvent: false });
   paint();
   return section;
 }

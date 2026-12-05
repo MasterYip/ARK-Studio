@@ -515,6 +515,18 @@
     display: none;
   }
 
+  .settings-search {
+    height: 40px;
+  }
+
+  .settings-search .settings-search-input {
+    height: 100%;
+  }
+
+  .settings-page .settings-simple-hint {
+    min-height: 40px;
+  }
+
   .settings-nav-item {
     flex: 0 0 auto !important;
     min-height: 40px !important;

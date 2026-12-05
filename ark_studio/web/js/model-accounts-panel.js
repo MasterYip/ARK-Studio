@@ -342,6 +342,7 @@ function defaultBadge(on) {
 async function makeDefault(harness, id, reload, done = "model_accounts.default_set") {
   try {
     reload(await api.saveModelAccountSettings({ defaults: { [harness]: id } }));
+    window.dispatchEvent(new CustomEvent("ark:model-accounts-changed"));
     toast(t(done), "ok");
   } catch (err) {
     toast(err.message, "err");
@@ -728,12 +729,13 @@ export function switchDefaultField(getData, reload) {
   const save = () => saveSwitching({ switching: { default: { mode: mode.value, new_sessions: pick.value } } }, reload);
   mode.addEventListener("change", save);
   pick.addEventListener("change", save);
-  const el = h("div", { class: "field", style: { marginTop: "12px" }, "data-switch-default": "" },
-    h("label", null, t("model_accounts.switch.default_title")),
-    h("div", { class: "harness-switching" },
+  const el = h("div", { class: "settings-row", "data-switch-default": "" },
+    h("div", { class: "settings-row-main" },
+      h("div", { class: "settings-row-title" }, t("model_accounts.switch.default_title")),
+      h("div", { class: "settings-row-desc" }, t("model_accounts.switch.default_hint"))),
+    h("div", { class: "settings-row-control harness-switching" },
       h("label", { class: "harness-switching-field" }, h("span", null, t("model_accounts.switch.title")), mode),
-      h("label", { class: "harness-switching-field" }, h("span", null, t("model_accounts.switch.new_title")), pick)),
-    h("div", { class: "session-hint" }, t("model_accounts.switch.default_hint")));
+      h("label", { class: "harness-switching-field" }, h("span", null, t("model_accounts.switch.new_title")), pick)));
   return {
     el,
     paint() {
@@ -779,9 +781,11 @@ export function accountsProxyField(getData, reload) {
       save.disabled = false;
     }
   });
-  const el = h("div", { class: "field", style: { marginTop: "12px" } }, h("label", null, t("model_accounts.proxy_default")),
-    h("div", { class: "accounts-proxy-row" }, input, save),
-    h("div", { class: "session-hint" }, t("model_accounts.proxy_default_hint")));
+  const el = h("div", { class: "settings-row" },
+    h("div", { class: "settings-row-main" },
+      h("div", { class: "settings-row-title" }, t("model_accounts.proxy_default")),
+      h("div", { class: "settings-row-desc" }, t("model_accounts.proxy_default_hint"))),
+    h("div", { class: "settings-row-control accounts-proxy-row" }, input, save));
   return {
     el,
     paint() {
@@ -794,7 +798,7 @@ export function accountsProxyField(getData, reload) {
 // ------------------------------------------------------------ project defaults
 
 export function projectModelAccountsPanel() {
-  const host = h("div", { class: "sw-facts", "data-project-model-accounts": "" }, h("div", { class: "muted" }, t("action.loading")));
+  const host = h("div", { class: "settings-list", "data-project-model-accounts": "" }, h("div", { class: "muted", style: { padding: "8px 4px" } }, t("action.loading")));
   const panel = h("section", { class: "panel settings-panel", "data-project-model-accounts-panel": "" },
     h("div", { class: "panel-head" }, h("h3", null, t("model_accounts.project_title"))),
     h("p", { class: "settings-lead" }, t("model_accounts.project_lead")),
@@ -804,7 +808,7 @@ export function projectModelAccountsPanel() {
     const usable = data.accounts || [];
     const choices = data.can_edit ? (data.choices || []) : usable;
     if (!choices.length && !usable.length) {
-      host.append(h("div", { class: "muted" }, t("model_accounts.project_none")));
+      host.append(h("div", { class: "muted", style: { padding: "8px 4px" } }, t("model_accounts.project_none")));
       return;
     }
     for (const harness of HARNESSES) {
@@ -817,15 +821,18 @@ export function projectModelAccountsPanel() {
       if (!data.can_edit) {
         const name = current === "server" ? t("model_accounts.option.server")
           : rows.find((item) => item.id === current)?.label || follow;
-        host.append(fact(harnessLabel(harness, t), name));
+        host.append(h("div", { class: "settings-row" },
+          h("div", { class: "settings-row-main" }, h("div", { class: "settings-row-title" }, harnessLabel(harness, t))),
+          h("div", { class: "settings-row-control" }, h("span", { class: "pill" }, name))));
         continue;
       }
-      const select = h("select", { class: "select", "data-project-default": harness },
+      const select = h("select", { class: `select${current ? "" : " is-inherited"}`, "data-project-default": harness },
         h("option", { value: "" }, follow),
         h("option", { value: "server" }, t("model_accounts.option.server")),
         ...rows.map((item) => h("option", { value: item.id }, item.label)));
       select.value = current;
       select.addEventListener("change", async () => {
+        select.classList.toggle("is-inherited", !select.value);
         select.disabled = true;
         try {
           paint(await api.saveProjectModelAccounts({ [harness]: select.value }));
@@ -833,19 +840,28 @@ export function projectModelAccountsPanel() {
         } catch (err) {
           toast(err.message, "err");
           select.value = current;
+          select.classList.toggle("is-inherited", !select.value);
         } finally {
           select.disabled = false;
         }
       });
-      host.append(h("div", { class: "sw-fact" }, h("span", { class: "k" }, harnessLabel(harness, t)), select));
+      host.append(h("div", { class: "settings-row" },
+        h("div", { class: "settings-row-main" }, h("div", { class: "settings-row-title" }, harnessLabel(harness, t))),
+        h("div", { class: "settings-row-control" }, select)));
     }
     if (data.isolated && usable.some((item) => item.reason === "isolated")) {
-      host.append(h("div", { class: "session-hint" }, t("model_accounts.isolated_hint")));
+      host.append(h("div", { class: "settings-footnote" }, icon("info", "sm"), h("span", null, t("model_accounts.isolated_hint"))));
     }
   };
-  api.projectModelAccounts().then(paint).catch((err) => {
+  const load = () => api.projectModelAccounts().then(paint).catch((err) => {
     clear(host);
     host.append(h("div", { class: "muted" }, err.message));
   });
+  load();
+  const onGlobalChange = () => {
+    if (!panel.isConnected) { window.removeEventListener("ark:model-accounts-changed", onGlobalChange); return; }
+    load();
+  };
+  window.addEventListener("ark:model-accounts-changed", onGlobalChange);
   return panel;
 }

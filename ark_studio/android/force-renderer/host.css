@@ -8,7 +8,7 @@ html, body { width:100%; height:100%; margin:0; overflow:hidden; }
 #map-content .graph-panel > .graph-host { height:100% !important; min-height:0 !important; }
 @supports not (background:color-mix(in srgb, white, transparent)) {
     .graph-host { background:var(--bg2); }
-    .graph-tools, .graph-legend { background:var(--bg); }
+    .graph-tools, .graph-legend, .graph-count { background:var(--bg); }
 }
 
 /* Keep the same wrapped legibility as app.css on pre-flex-gap Android WebViews.
@@ -138,4 +138,121 @@ html, body { width:100%; height:100%; margin:0; overflow:hidden; }
 .graph-display-btn.on {
     color:var(--accent);
     background:var(--accent-soft);
+}
+
+/* Mobile Force Map HUD & popover layout (prevent bottom legend/agent-chip overlap and viewport clipping). */
+@media (max-width:760px) {
+    .graph-top {
+        left:8px;
+        right:8px;
+        bottom:8px;
+        max-width:none;
+        flex-wrap:nowrap;
+        justify-content:space-between;
+        align-items:center;
+        gap:8px;
+        z-index:6;
+    }
+    .graph-count {
+        flex:0 0 auto;
+        white-space:nowrap;
+        padding:3px 8px;
+        border:1px solid var(--line);
+        border-radius:999px;
+        background:color-mix(in srgb,var(--bg) 88%,transparent);
+    }
+    .presence-chip-wrap {
+        position:static;
+        flex:0 1 auto;
+        min-width:0;
+    }
+    .presence-chip {
+        max-width:100%;
+        height:26px;
+        white-space:nowrap;
+    }
+    .presence-chip-label {
+        overflow:hidden;
+        text-overflow:ellipsis;
+    }
+    .presence-list {
+        position:absolute;
+        left:0;
+        right:0;
+        bottom:calc(100% + 8px);
+        z-index:12;
+        min-width:0;
+        width:auto;
+        max-width:min(360px, 100%);
+        max-height:min(240px, 42vh);
+        box-sizing:border-box;
+    }
+    .presence-row {
+        min-width:0;
+    }
+    .presence-row-text {
+        flex:1 1 auto;
+        min-width:0;
+    }
+    .presence-row-text b {
+        display:block;
+        white-space:nowrap;
+        overflow:hidden;
+        text-overflow:ellipsis;
+    }
+    .graph-legend {
+        left:8px;
+        right:8px;
+        bottom:42px;
+        max-width:none;
+        width:auto;
+        flex-wrap:nowrap;
+        overflow-x:auto;
+        -webkit-overflow-scrolling:touch;
+        white-space:nowrap;
+        scrollbar-width:none;
+        pointer-events:auto;
+        padding:4px 8px;
+        gap:0 10px;
+        box-sizing:border-box;
+        z-index:2;
+    }
+    .graph-legend::-webkit-scrollbar {
+        display:none;
+    }
+    .graph-legend:empty {
+        display:none;
+    }
+    .graph-legend > span {
+        flex:0 0 auto;
+    }
+    .graph-hint {
+        left:8px;
+        right:8px;
+        bottom:74px;
+        text-align:right;
+    }
+    .graph-connect {
+        bottom:74px;
+        max-width:calc(100% - 16px);
+        box-sizing:border-box;
+    }
+    .graph-tooltip {
+        max-width:min(260px, calc(100% - 16px));
+    }
+    body[data-tab="map"] .graph-help,
+    .graph-help,
+    .graph-edge-filter,
+    .apk-display-menu {
+        left:8px;
+        right:8px;
+        top:48px;
+        width:auto;
+        max-width:min(340px, calc(100% - 16px));
+        max-height:calc(100% - 116px);
+        box-sizing:border-box;
+    }
+    .graph-edge-filter.graph-activity-menu {
+        width:auto;
+    }
 }

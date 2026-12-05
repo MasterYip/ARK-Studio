@@ -74,14 +74,16 @@ export function usageTelemetryBlock(ctx = null) {
     },
   });
 
-  const toggleRow = h("label", { class: "display-toggle ut-toggle" },
+  const toggleRow = h("label", { class: "settings-toggle-row ut-toggle" },
     toggleInput,
-    h("span", null, t("telemetry.toggle_label")),
-    h("span", { class: "ut-rec-chip", hidden: !isTelemetryEnabled() },
-      h("span", { class: "ut-rec-dot", "aria-hidden": "true" }),
-      t("telemetry.rec_badge")));
+    h("div", { class: "settings-toggle-copy" },
+      h("span", { class: "settings-toggle-title" },
+        t("telemetry.toggle_label"),
+        h("span", { class: "ut-rec-chip", hidden: !isTelemetryEnabled() },
+          h("span", { class: "ut-rec-dot", "aria-hidden": "true" }),
+          t("telemetry.rec_badge"))),
+      h("span", { class: "settings-toggle-desc" }, t("telemetry.privacy_note"))));
 
-  const privacyNote = h("p", { class: "muted small" }, t("telemetry.privacy_note"));
   const panelHost = h("div", { class: "ut-panel-host" });
 
   let lowFreqOpen = false;
@@ -259,7 +261,7 @@ export function usageTelemetryBlock(ctx = null) {
       actionBar));
   }
 
-  root.append(toggleRow, privacyNote, panelHost);
+  root.append(toggleRow, panelHost);
   renderPanel();
 
   // Keep panel toggle & badge synchronized when state changes elsewhere (e.g. clear/toggle)

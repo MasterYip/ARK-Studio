@@ -26,8 +26,10 @@ import java.util.Map;
  */
 public final class SimpleCommentModel {
     public static final int INLINE_REPLY_LIMIT = 2;
-    public static final int LONG_COMMENT_CHARS = 180;
-    public static final int LONG_COMMENT_LINES = 4;
+    /** Only resolved comment threads with at least this many replies fold their replies by default. */
+    public static final int RESOLVED_COLLAPSE_REPLY_THRESHOLD = 4;
+    public static final int LONG_COMMENT_CHARS = 500;
+    public static final int LONG_COMMENT_LINES = 10;
 
     /** Zhihu comment sort toggle: Default (active/most-replied/newest) vs Latest (reverse chronological). */
     public enum SortMode {
@@ -114,13 +116,21 @@ public final class SimpleCommentModel {
             return root.resolved;
         }
 
+        /**
+         * Active (unresolved) threads and resolved threads with few replies stay expanded by default;
+         * only resolved threads with many replies ({@code >= RESOLVED_COLLAPSE_REPLY_THRESHOLD}) fold.
+         */
+        public boolean shouldCollapseRepliesByDefault() {
+            return isResolvedThread() && replies.size() >= RESOLVED_COLLAPSE_REPLY_THRESHOLD;
+        }
+
         public int hiddenReplyCount() {
-            return Math.max(0, replies.size() - INLINE_REPLY_LIMIT);
+            return shouldCollapseRepliesByDefault() ? replies.size() : 0;
         }
 
         public List<CommentNode> visibleReplies(boolean expanded) {
-            if (expanded || replies.size() <= INLINE_REPLY_LIMIT) return replies;
-            return replies.subList(0, INLINE_REPLY_LIMIT);
+            if (expanded || !shouldCollapseRepliesByDefault()) return replies;
+            return Collections.emptyList();
         }
     }
 
@@ -279,7 +289,7 @@ public final class SimpleCommentModel {
                 kind, body, createdAt, isLongBody(body), media, c);
     }
 
-    /** Zhihu long-comment threshold: exceeds 180 chars or 4 lines. */
+    /** Long-comment threshold: exceeds 500 chars or 10 lines. */
     public static boolean isLongBody(String body) {
         if (body == null || body.trim().isEmpty()) return false;
         String trimmed = body.trim();

@@ -112,9 +112,9 @@ export function inboxTokensPanel() {
     h("div", { class: "assistant-api-actions" }, create),
     revealEl,
     list,
-    h("div", { class: "settings-note" }, icon("info", "sm"),
-      h("div", null, t("inbox_tokens.endpoint"), " ", h("code", null, `POST ${endpoint}`), // i18n-ignore: HTTP method
-        h("br"), t("inbox_tokens.docs"))));
+    h("div", { class: "settings-footnote" }, icon("info", "sm"),
+      h("span", null, t("inbox_tokens.endpoint"), " ", h("code", null, `POST ${endpoint}`), // i18n-ignore: HTTP method
+        " · ", t("inbox_tokens.docs"))));
   load();
   return panel;
 }

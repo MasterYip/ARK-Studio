@@ -78,11 +78,36 @@ public class RunActivity extends BaseActivity {
     private TextView hint;
     private boolean polling;
     private int requestVersion;
+    private boolean loadingOlder;
+    private int olderPrevHeight;
+    private int olderPrevScrollY;
+    private View olderHintView;
+    private final java.util.List<android.animation.Animator> liveAnimators = new java.util.ArrayList<>();
+    private android.animation.ObjectAnimator headerDotAnimator;
+    private TextView liveElapsedView;
+    private long liveStartedAtMs;
+    private final Runnable liveClockTick = new Runnable() {
+        @Override public void run() {
+            if (liveElapsedView == null || liveStartedAtMs <= 0L || !polling) return;
+            long sec = Math.max(0L, (System.currentTimeMillis() - liveStartedAtMs) / 1000L);
+            liveElapsedView.setText(android.text.format.DateUtils.formatElapsedTime(sec));
+            Async.main().postDelayed(this, 1000L);
+        }
+    };
     private final Set<String> deciding = new HashSet<>();
     private final Runnable poller = this::poll;
 
     public static Intent intent(Context c, String id, String title) {
-        return new Intent(c, RunActivity.class).putExtra(EXTRA_ID, id).putExtra(EXTRA_TITLE, title);
+        return intent(c, id, title, null);
+    }
+
+    /** Launches RunActivity scoped to {@code projectId} via X-ARK-Project without switching the active working project. */
+    public static Intent intent(Context c, String id, String title, String projectId) {
+        Intent in = new Intent(c, RunActivity.class).putExtra(EXTRA_ID, id).putExtra(EXTRA_TITLE, title);
+        if (projectId != null && !projectId.trim().isEmpty()) {
+            in.putExtra("project_id", projectId.trim());
+        }
+        return in;
     }
 
     static String statusLabel(Context c, String status) {
@@ -105,6 +130,13 @@ public class RunActivity extends BaseActivity {
         if (!ready()) return;
         id = getIntent().getStringExtra(EXTRA_ID);
         String title = getIntent().getStringExtra(EXTRA_TITLE);
+        String runProjectId = getIntent().getStringExtra("project_id");
+        if (runProjectId != null && !runProjectId.trim().isEmpty()
+                && !runProjectId.trim().equals(session.projectId)) {
+            api = api.forProject(runProjectId.trim());
+        }
+        String effectiveProjectId = (runProjectId != null && !runProjectId.trim().isEmpty())
+                ? runProjectId.trim() : session.projectId;
         controls = new SessionControls(this, id);
         options = new SessionOptions(this);
         options.prefetch();
@@ -114,8 +146,23 @@ public class RunActivity extends BaseActivity {
         content.setPadding(dp(10), dp(6), dp(10), dp(12));
         root.setBackgroundColor(Ui.bg(this));
         drafts = getSharedPreferences("session_composers", MODE_PRIVATE);
-        draftKey = new JSONArray().put(session.serverUrl).put(session.projectId).put(session.user).put(id).toString();
+        draftKey = new JSONArray().put(session.serverUrl).put(effectiveProjectId).put(session.user).put(id).toString();
         buildComposer();
+        refresher.setOnRefreshListener(() -> {
+            if (lastTranscript != null && lastTranscript.optInt("offset") > 0 && !loadingOlder) {
+                refresher.setRefreshing(false);
+                triggerLoadOlder();
+            } else {
+                refreshNow();
+            }
+        });
+        scroll.setOnScrollChangeListener((v, sx, sy, osx, osy) -> {
+            // Seamlessly load earlier messages as the user scrolls up near the top of the thread
+            if (sy < osy && sy <= dp(140) && !loadingOlder && lastShown
+                    && lastTranscript != null && lastTranscript.optInt("offset") > 0) {
+                triggerLoadOlder();
+            }
+        });
         if (savedInstanceState != null) {
             raw.stream = savedInstanceState.getString("stream","stdout");
             raw.following = savedInstanceState.getBoolean("following",true);
@@ -324,8 +371,141 @@ public class RunActivity extends BaseActivity {
         super.onPause();
         polling = false;
         ++requestVersion;
+        stopLiveAnimations();
+        if (headerDotAnimator != null) {
+            headerDotAnimator.cancel();
+            headerDotAnimator = null;
+            if (statusDot != null) statusDot.setAlpha(1f);
+        }
         if (composer != null) saveDraft();
         Async.main().removeCallbacks(poller);
+    }
+
+    private void stopLiveAnimations() {
+        Async.main().removeCallbacks(liveClockTick);
+        liveElapsedView = null;
+        liveStartedAtMs = 0L;
+        for (android.animation.Animator anim : liveAnimators) {
+            if (anim != null) anim.cancel();
+        }
+        liveAnimators.clear();
+    }
+
+    private void updateHeaderDotPulse(boolean active) {
+        if (statusDot == null) return;
+        if (active) {
+            if (headerDotAnimator == null) {
+                headerDotAnimator = android.animation.ObjectAnimator.ofFloat(statusDot, View.ALPHA, 1f, 0.32f);
+                headerDotAnimator.setDuration(900L);
+                headerDotAnimator.setRepeatMode(android.animation.ValueAnimator.REVERSE);
+                headerDotAnimator.setRepeatCount(android.animation.ValueAnimator.INFINITE);
+                headerDotAnimator.start();
+            }
+        } else {
+            if (headerDotAnimator != null) {
+                headerDotAnimator.cancel();
+                headerDotAnimator = null;
+            }
+            statusDot.setAlpha(1f);
+        }
+    }
+
+    /** Desktop-aligned 3-dot staggered pulse indicator (.sw-reasoning-pulse). */
+    private LinearLayout buildPulseDots(int color, int dotDp) {
+        LinearLayout dots = Ui.row(this);
+        dots.setGravity(Gravity.CENTER_VERTICAL);
+        int size = dp(dotDp);
+        for (int i = 0; i < 3; i++) {
+            View dot = new View(this);
+            android.graphics.drawable.GradientDrawable gd = new android.graphics.drawable.GradientDrawable();
+            gd.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+            gd.setColor(color);
+            dot.setBackground(gd);
+            dots.addView(dot, Ui.margins(this, size, size, i == 0 ? 0 : 3, 0, 0, 0));
+
+            android.animation.ObjectAnimator alpha = android.animation.ObjectAnimator.ofFloat(dot, View.ALPHA, 0.28f, 1f);
+            alpha.setDuration(550L);
+            alpha.setStartDelay(i * 150L);
+            alpha.setRepeatMode(android.animation.ValueAnimator.REVERSE);
+            alpha.setRepeatCount(android.animation.ValueAnimator.INFINITE);
+
+            android.animation.ObjectAnimator sx = android.animation.ObjectAnimator.ofFloat(dot, View.SCALE_X, 0.78f, 1.16f);
+            sx.setDuration(550L);
+            sx.setStartDelay(i * 150L);
+            sx.setRepeatMode(android.animation.ValueAnimator.REVERSE);
+            sx.setRepeatCount(android.animation.ValueAnimator.INFINITE);
+
+            android.animation.ObjectAnimator sy = android.animation.ObjectAnimator.ofFloat(dot, View.SCALE_Y, 0.78f, 1.16f);
+            sy.setDuration(550L);
+            sy.setStartDelay(i * 150L);
+            sy.setRepeatMode(android.animation.ValueAnimator.REVERSE);
+            sy.setRepeatCount(android.animation.ValueAnimator.INFINITE);
+
+            android.animation.AnimatorSet set = new android.animation.AnimatorSet();
+            set.playTogether(alpha, sx, sy);
+            set.start();
+            liveAnimators.add(set);
+        }
+        return dots;
+    }
+
+    private View buildLiveWorkingBanner(boolean writing) {
+        int fg = writing ? Ui.accent(this) : Ui.ok(this);
+        int bg = androidx.core.graphics.ColorUtils.setAlphaComponent(fg, Ui.isDark(this) ? 32 : 18);
+        int border = androidx.core.graphics.ColorUtils.setAlphaComponent(fg, Ui.isDark(this) ? 88 : 64);
+
+        LinearLayout pill = Ui.row(this);
+        pill.setGravity(Gravity.CENTER_VERTICAL);
+        pill.setBackground(Ui.rounded(bg, border, this, 12));
+        pill.setPadding(dp(12), dp(8), dp(12), dp(8));
+
+        pill.addView(buildPulseDots(fg, 5), Ui.margins(this, Ui.WRAP, Ui.WRAP, 0, 0, 9, 0));
+
+        TextView label = Ui.mediumLabel(this,
+                getString(writing ? R.string.sw_writing : R.string.sw_working), 12.5f, fg);
+        pill.addView(label, Ui.lp(Ui.WRAP, Ui.WRAP));
+
+        long start = run == null ? 0L : Fmt.parseIso(run.optString("started_at"));
+        if (start > 0L) {
+            long sec = Math.max(0L, (System.currentTimeMillis() - start) / 1000L);
+            TextView timer = Ui.label(this, android.text.format.DateUtils.formatElapsedTime(sec),
+                    11.5f, Ui.muted(this), false);
+            timer.setTypeface(Typeface.MONOSPACE);
+            pill.addView(timer, Ui.margins(this, Ui.WRAP, Ui.WRAP, 8, 0, 0, 0));
+            liveElapsedView = timer;
+            liveStartedAtMs = start;
+            Async.main().postDelayed(liveClockTick, 1000L);
+        }
+
+        LinearLayout wrap = Ui.row(this);
+        wrap.setGravity(Gravity.START);
+        wrap.setPadding(0, dp(5), 0, dp(6));
+        wrap.addView(pill, Ui.lp(Ui.WRAP, Ui.WRAP));
+        return wrap;
+    }
+
+    private View buildRunningScanBar(int accentColor) {
+        android.widget.FrameLayout track = new android.widget.FrameLayout(this);
+        track.setClipChildren(true);
+        track.setBackground(Ui.rounded(
+                androidx.core.graphics.ColorUtils.setAlphaComponent(accentColor, Ui.isDark(this) ? 36 : 24),
+                0, this, 999));
+        View bar = new View(this);
+        bar.setBackground(Ui.rounded(accentColor, 0, this, 999));
+        int barW = dp(64);
+        track.addView(bar, new android.widget.FrameLayout.LayoutParams(barW, Ui.MATCH));
+        track.post(() -> {
+            int trackW = track.getWidth();
+            if (trackW <= 0 || isFinishing() || isDestroyed()) return;
+            android.animation.ObjectAnimator slide = android.animation.ObjectAnimator.ofFloat(
+                    bar, View.TRANSLATION_X, -barW, trackW);
+            slide.setDuration(1150L);
+            slide.setRepeatCount(android.animation.ValueAnimator.INFINITE);
+            slide.setInterpolator(new android.view.animation.LinearInterpolator());
+            slide.start();
+            liveAnimators.add(slide);
+        });
+        return track;
     }
 
     private void poll() {
@@ -350,6 +530,7 @@ public class RunActivity extends BaseActivity {
             schedule();
         }, error -> {
             if (version != requestVersion) return;
+            loadingOlder = false;
             signature = "";
             if (lastTranscript == null || error.isSignedOut()) showError(error);
             else {
@@ -388,6 +569,7 @@ public class RunActivity extends BaseActivity {
             String status = run.optString("status");
             statusDot.setTextColor(Ui.statusColor(this,status));
             statusDot.setContentDescription(statusLabel(this,status));
+            updateHeaderDotPulse("running".equals(status) || "starting".equals(status));
             if (statusBadge != null) {
                 String label = statusLabel(this, status);
                 if (label != null && !label.isEmpty()) {
@@ -423,28 +605,35 @@ public class RunActivity extends BaseActivity {
                 + "|" + transcript.optInt("offset") + "|" + (run == null ? "" : run.optString("status")
                 + run.optString("task_ref"));
         boolean userToggled = signature.isEmpty() && lastShown;
-        if (next.equals(signature) && content.getChildCount() > 0) return;
+        if (next.equals(signature) && content.getChildCount() > 0) {
+            loadingOlder = false;
+            return;
+        }
+        boolean wasLoadingOlder = loadingOlder;
+        loadingOlder = false;
         lastShown = true;
         signature = next;
         boolean atBottom = !scroll.canScrollVertically(1);
         int previousY = scroll.getScrollY();
+        stopLiveAnimations();
+        olderHintView = null;
         content.removeAllViews();
         if (!primary) action(R.string.session_main, () -> selectAgent(""));
-        if (transcript.optInt("offset") > 0) action(R.string.session_older, () -> {
-            thread.older();
-            reload();
-        });
+        if (transcript.optInt("offset") > 0) {
+            TextView pullHint = Ui.label(this, getString(R.string.session_pull_older), 11.5f, Ui.faint(this), false);
+            pullHint.setGravity(Gravity.CENTER);
+            pullHint.setPadding(0, dp(4), 0, dp(6));
+            content.addView(pullHint, Ui.lp(Ui.MATCH, Ui.WRAP));
+            olderHintView = pullHint;
+        }
         JSONArray items = transcript.optJSONArray("items");
         List<Transcript.Block> blocks = Transcript.threadBlocks(items);
         if (blocks.isEmpty()) content.addView(Ui.small(this, getString(R.string.thread_empty)));
         for (Transcript.Block block : blocks) content.addView(blockView(block));
-        if(primary&&turnRunning()){
-            JSONObject tail=items==null?null:items.optJSONObject(items.length()-1);
-            boolean writing=tail!=null&&tail.optBoolean("streaming")&&"assistant".equals(tail.optString("role"));
-            long start=Fmt.parseIso(run.optString("started_at"));
-            String elapsed=start>0?"   "+android.text.format.DateUtils.formatElapsedTime(Math.max(0,(System.currentTimeMillis()-start)/1000)):"";
-            TextView live=Ui.label(this,"•••  "+getString(writing?R.string.sw_writing:R.string.sw_working)+elapsed,13,Ui.muted(this),false);
-            live.setPadding(0,dp(5),0,dp(5));content.addView(live);
+        if (primary && turnRunning()) {
+            JSONObject tail = items == null ? null : items.optJSONObject(items.length() - 1);
+            boolean writing = tail != null && tail.optBoolean("streaming") && "assistant".equals(tail.optString("role"));
+            content.addView(buildLiveWorkingBanner(writing), Ui.lp(Ui.MATCH, Ui.WRAP));
         }
         JSONObject stats = transcript.optJSONObject("stats");
         if (stats != null && stats.optInt("pending_permissions") > 0) {
@@ -452,10 +641,42 @@ public class RunActivity extends BaseActivity {
             pending.setTextColor(Ui.warn(this));
             content.addView(pending);
         }
-        if (followSend || ((atBottom || content.getChildCount() < 3) && !userToggled)) {
+        if (wasLoadingOlder) {
+            final int baseH = olderPrevHeight;
+            final int baseY = olderPrevScrollY;
+            scroll.post(() -> {
+                int delta = Math.max(0, content.getHeight() - baseH);
+                scroll.scrollTo(0, Math.max(0, baseY + delta));
+            });
+        } else if (followSend || ((atBottom || content.getChildCount() < 3) && !userToggled)) {
             followSend = false;
             scroll.post(() -> scroll.scrollTo(0, content.getHeight()));
-        } else scroll.post(() -> scroll.scrollTo(0, previousY));
+        } else {
+            scroll.post(() -> scroll.scrollTo(0, previousY));
+        }
+    }
+
+    private void triggerLoadOlder() {
+        if (loadingOlder || lastTranscript == null || lastTranscript.optInt("offset") <= 0) return;
+        loadingOlder = true;
+        olderPrevHeight = content.getHeight();
+        olderPrevScrollY = scroll.getScrollY();
+        if (olderHintView != null) {
+            content.removeView(olderHintView);
+            olderHintView = null;
+        }
+        LinearLayout loaderRow = Ui.row(this);
+        loaderRow.setGravity(Gravity.CENTER);
+        loaderRow.setPadding(0, dp(6), 0, dp(8));
+        android.widget.ProgressBar pb = new android.widget.ProgressBar(this);
+        pb.setIndeterminate(true);
+        pb.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(Ui.accent(this)));
+        loaderRow.addView(pb, Ui.margins(this, dp(14), dp(14), 0, 0, 6, 0));
+        loaderRow.addView(Ui.label(this, getString(R.string.session_loading_older), 11.5f, Ui.muted(this), false));
+        content.addView(loaderRow, 0, Ui.lp(Ui.MATCH, Ui.WRAP));
+        olderHintView = loaderRow;
+        thread.older();
+        reload();
     }
 
     private void updateChildActivity(boolean primary) {
@@ -582,6 +803,9 @@ public class RunActivity extends BaseActivity {
                 boolean live = block.item.optBoolean("streaming");
                 header.addView(Ui.mediumLabel(this, getString(live ? R.string.sw_thinking : R.string.sw_thought),
                         12, live ? Ui.accent(this) : Ui.muted(this)));
+                if (live) {
+                    header.addView(buildPulseDots(Ui.accent(this), 4), Ui.margins(this, Ui.WRAP, Ui.WRAP, 5, 0, 2, 0));
+                }
                 TextView previewView = Ui.oneLine(Ui.label(this, preview, 11.5f, Ui.faint(this), false));
                 header.addView(previewView, Ui.margins(this, 0, Ui.WRAP, 6, 0, 6, 0));
                 ((LinearLayout.LayoutParams) previewView.getLayoutParams()).weight = 1;
@@ -873,17 +1097,31 @@ public class RunActivity extends BaseActivity {
         if (!running && !block.items.isEmpty()) {
             primaryKind = Transcript.toolKind(block.items.get(block.items.size() - 1));
         }
+        if (running) {
+            int runStroke = androidx.core.graphics.ColorUtils.setAlphaComponent(Ui.accent(this), Ui.isDark(this) ? 120 : 92);
+            group.setBackground(Ui.rounded(Ui.cardColor(this), runStroke, this, 10));
+        }
 
         LinearLayout header = Ui.row(this);
         header.setGravity(Gravity.CENTER_VERTICAL);
         header.setMinimumHeight(dp(34));
         int badgeFg = failed ? Ui.danger(this) : running ? Ui.accent(this) : Ui.color(this, R.color.ark_link);
         int badgeBg = failed ? Ui.dangerSoft(this) : Ui.accentSoft(this);
-        ImageView badge = new ImageView(this);
-        badge.setImageDrawable(new SessionIcons(this, toolIconShape(primaryKind), badgeFg, 13));
-        badge.setScaleType(ImageView.ScaleType.CENTER);
-        badge.setBackground(Ui.rounded(badgeBg, 0, this, 6));
-        header.addView(badge, Ui.margins(this, dp(22), dp(22), 0, 0, 8, 0));
+        if (running) {
+            android.widget.FrameLayout spinBox = new android.widget.FrameLayout(this);
+            spinBox.setBackground(Ui.rounded(badgeBg, 0, this, 6));
+            android.widget.ProgressBar spinner = new android.widget.ProgressBar(this);
+            spinner.setIndeterminate(true);
+            spinner.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(badgeFg));
+            spinBox.addView(spinner, new android.widget.FrameLayout.LayoutParams(dp(14), dp(14), Gravity.CENTER));
+            header.addView(spinBox, Ui.margins(this, dp(22), dp(22), 0, 0, 8, 0));
+        } else {
+            ImageView badge = new ImageView(this);
+            badge.setImageDrawable(new SessionIcons(this, toolIconShape(primaryKind), badgeFg, 13));
+            badge.setScaleType(ImageView.ScaleType.CENTER);
+            badge.setBackground(Ui.rounded(badgeBg, 0, this, 6));
+            header.addView(badge, Ui.margins(this, dp(22), dp(22), 0, 0, 8, 0));
+        }
 
         LinearLayout titles = Ui.column(this);
         String rawSummary = Transcript.toolSummary(block.items);
@@ -898,15 +1136,25 @@ public class RunActivity extends BaseActivity {
         }
         header.addView(titles, Ui.lp(0, Ui.WRAP, 1));
 
-        if (running || failed) {
-            String chipText = getString(failed ? R.string.run_errored : R.string.run_running);
-            header.addView(Ui.chip(this, chipText, failed ? Ui.danger(this) : Ui.accent(this),
-                    failed ? Ui.dangerSoft(this) : Ui.accentSoft(this)),
+        if (running) {
+            LinearLayout runChip = Ui.row(this);
+            runChip.setGravity(Gravity.CENTER_VERTICAL);
+            runChip.setBackground(Ui.rounded(Ui.accentSoft(this), 0, this, 999));
+            runChip.setPadding(dp(7), dp(3), dp(7), dp(3));
+            runChip.addView(buildPulseDots(Ui.accent(this), 3), Ui.margins(this, Ui.WRAP, Ui.WRAP, 0, 0, 5, 0));
+            runChip.addView(Ui.mediumLabel(this, getString(R.string.run_running), 10.5f, Ui.accent(this)));
+            header.addView(runChip, Ui.margins(this, Ui.WRAP, Ui.WRAP, 6, 0, 4, 0));
+        } else if (failed) {
+            header.addView(Ui.chip(this, getString(R.string.run_errored), Ui.danger(this), Ui.dangerSoft(this)),
                     Ui.margins(this, Ui.WRAP, Ui.WRAP, 6, 0, 4, 0));
         }
         header.addView(Ui.small(this, open ? "▾" : "▸"));
         Ui.clickable(header, v -> toggle(block.key));
         group.addView(header);
+        if (running) {
+            group.addView(buildRunningScanBar(Ui.accent(this)),
+                    Ui.margins(this, Ui.MATCH, dp(2), 0, 3, 0, 2));
+        }
         if (!open) return group;
 
         for (JSONObject tool : block.items) {

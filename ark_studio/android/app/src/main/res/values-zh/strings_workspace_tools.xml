@@ -1,5 +1,9 @@
 <resources>
     <string name="picker_search">按工程名或 ID 搜索</string>
+    <string name="picker_all_projects">所有工程</string>
+    <string name="picker_all_projects_sub">全量统计所有工程的待办、会话、GPU 与设备</string>
+    <string name="picker_choose_for_map">选择工程查看地图</string>
+    <string name="picker_choose_target">选择目标工程</string>
     <string name="picker_mine">我创建的</string>
     <string name="picker_current">当前</string>
     <string name="picker_creator">%s 创建</string>

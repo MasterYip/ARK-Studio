@@ -52,7 +52,7 @@ const STUBS = {
   "./icons.js": "export const icon = () => null;",
   "./api.js": "export const authenticatedUrl = (x) => x;",
   "./download-link.js": "export const saveDownload = () => {};",
-  "./rich-model.js": "export const resolveRichUrl = 0, embedKind = 0, hashText = 0, isVizLang = 0, EXPLICIT_ANCHOR_RE = /x/, headingAnchors = 0, mermaidNaturalSize = 0;",
+  "./rich-model.js": "export const resolveRichUrl = 0, embedKind = 0, hashText = 0, isVizLang = 0, EXPLICIT_ANCHOR_RE = /x/, headingAnchors = 0, mermaidNaturalSize = 0, bareWebLinks = (s) => [s], standaloneWebUrl = () => '';",
   "./viz.js": "export const vizBlock = 0;",
   "./rich-html.js": "export const sanitizeRichHtml = 0;",
   "./markdown.js": "export const markdownTokens = 0, markdownInlineTokens = 0, unitLinkRef = 0, bareUnitRefs = 0;",

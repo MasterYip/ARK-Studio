@@ -247,15 +247,16 @@ func (c *reqCtx) boardSessions(byID map[string]*boardProject, user string, auth 
 		return nil
 	}
 	seen := map[string]string{}
+	prefs := org.SessionNotifyPrefs{Done: true, Error: true, Waiting: true, DoneUnread: false, ShowDoneUnread: false}
 	if c.app.Org != nil {
 		var err error
-		if seen, _, err = c.app.Org.SessionSeen(c.ctx, user); err != nil {
+		if seen, prefs, err = c.app.Org.SessionSeen(c.ctx, user); err != nil {
 			return err
 		}
 	}
 	all := c.app.Sessions.Finishes()
 	unseen := map[string]sessions.Finish{}
-	for _, f := range unseenFinishes(all, "", user, auth, seen) {
+	for _, f := range filterFinishesByPrefs(unseenFinishes(all, "", user, auth, seen), prefs) {
 		if finishWithin(f, now, boardSessionDays*24*time.Hour) {
 			unseen[f.ID] = f
 		}
@@ -484,8 +485,15 @@ func (c *reqCtx) getMeBoard() error {
 		}
 		out = append(out, entry)
 	}
+	sessionPrefs := org.SessionNotifyPrefs{Done: true, Error: true, Waiting: true, DoneUnread: false, ShowDoneUnread: false}
+	if c.app.Org != nil {
+		if _, p, err := c.app.Org.SessionSeen(c.ctx, user); err == nil {
+			sessionPrefs = p
+		}
+	}
 	body := pyjson.NewObject("generated_at", store.MarkTimeOf(now), "scope", scope, "projects", out,
-		"totals", pyjson.NewObject("total", int64(total), "new", int64(fresh)))
+		"totals", pyjson.NewObject("total", int64(total), "new", int64(fresh)),
+		"session_prefs", pyjson.NewObject("done_unread", sessionPrefs.DoneUnread, "show_done_unread", sessionPrefs.ShowDoneUnread))
 	boardStore(key, now, body)
 	c.ok(body)
 	return nil

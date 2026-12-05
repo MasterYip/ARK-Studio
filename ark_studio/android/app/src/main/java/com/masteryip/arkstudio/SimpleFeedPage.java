@@ -74,10 +74,11 @@ final class SimpleFeedPage extends ShellActivity.Page {
             R.string.simple_tab_assigned
     };
 
-    private static final int INITIAL_RENDER_BATCH = 8;
-    private static final int CHUNK_RENDER_BATCH = 8;
-    private static final int WATERFALL_INITIAL_PER_COL = 5;
-    private static final int WATERFALL_CHUNK_PER_COL = 6;
+    private static final int INITIAL_RENDER_BATCH = 12;
+    private static final int CHUNK_RENDER_BATCH = 12;
+    private static final int FEED_SOFT_CAP = 100;
+    private static final int WATERFALL_INITIAL_PER_COL = 7;
+    private static final int WATERFALL_CHUNK_PER_COL = 7;
     private static final long SEARCH_DEBOUNCE_MS = 110L;
 
     private static final class ParsedFeed {
@@ -96,6 +97,10 @@ final class SimpleFeedPage extends ShellActivity.Page {
 
     private List<SimpleFeedModel.FeedItem> allItems = Collections.emptyList();
     private List<SimpleFeedModel.FeedItem> extraAllNodes = Collections.emptyList();
+    private List<SimpleFeedModel.FeedItem> remoteSearchResults = Collections.emptyList();
+    private String remoteSearchQuery = "";
+    private boolean remoteSearching = false;
+    private int remoteSearchGeneration = 0;
     private boolean loadingAllNodes = false;
     private List<SimpleFeedModel.ProjectOption> projectOptions = Collections.emptyList();
     private String selectedChannel = SimpleFeedModel.FILTER_ALL;
@@ -105,22 +110,96 @@ final class SimpleFeedPage extends ShellActivity.Page {
     private int channelsScrollX = 0;
     private boolean warmPaintedInLoading = false;
     private int paintGeneration = 0;
-    private final Runnable searchDebounceTask = this::paintDynamicBody;
+    private int asyncSyncGeneration = 0;
+    private final Runnable searchDebounceTask = this::onSearchQueryCommitted;
     private com.masteryip.arkstudio.model.UnreadBadges.NeedsBadge latestHomeBadge;
+    private JSONObject latestHomeBadgeBoardRef;
 
-    // Persistent top search bar + channel tabs so typing and channel switches never rebuild chrome
+    // Persistent sticky header overlaid above ScrollView: GPU-translated collapsible search bar + pinned channel sub-tabs
+    private final FrameLayout feedShell;
+    private final LinearLayout stickyHeader;
     private LinearLayout searchBarHost;
     private LinearLayout channelTabsHost;
+    private HorizontalStripScrollView channelScroller;
+    private final View[] channelTabViews = new View[CHANNELS.length];
     private final TextView[] channelLabels = new TextView[CHANNELS.length];
     private final TextView[] channelBadges = new TextView[CHANNELS.length];
     private final View[] channelUnderlines = new View[CHANNELS.length];
     private View filterActiveDot;
+    private TextView searchHintLabel;
+    private ImageView compactSearchIcon;
     private EditText searchInput;
     private TextView clearSearchBtn;
+    private boolean searchBarCollapsed = false;
+    private int searchBarExpandedHeight = 0;
+    private int lastBaseHeaderHeight = 0;
+    private android.animation.ValueAnimator searchBarAnimator;
     private LinearLayout dynamicBody;
+    private boolean channelAnimating = false;
+
+    // On-demand lazy scroll pagination state for Home feed (avoids inflating 50-200 cards up front)
+    private List<SimpleFeedModel.FeedItem> pagedVisible = Collections.emptyList();
+    private int pagedRendered = 0;
+    private int pagedCap = FEED_SOFT_CAP;
+    private boolean pagedWaterfall = false;
+    private boolean pagedHot = false;
+    private boolean pagedShowRecommend = false;
+    private boolean pagedLightStream = false;
+    private long pagedNowMs = 0L;
+    private SimpleFeedModel.WaterfallColumns pagedCols;
+    private LinearLayout pagedLeftCol;
+    private LinearLayout pagedRightCol;
+    private int pagedLeftRendered = 0;
+    private int pagedRightRendered = 0;
+    private TextView feedLoadMoreFooter;
+
+    // Background auto-sync state: updates bubbles, unread dots & card statuses in place
+    // without reordering until explicit refresh / pill tap / channel switch.
+    private static final long AUTO_SYNC_PERIOD_MS = 15_000L;
+    private final Map<String, ZhihuReviewCardView.LiveStateHandle> renderedCardHandles = new HashMap<>();
+    private final Set<String> knownVisibleKeys = new LinkedHashSet<>();
+    private ParsedFeed pendingSyncFeed;
+    private LinearLayout syncBannerBar;
+    private TextView syncBannerLabel;
 
     SimpleFeedPage(ShellActivity activity) {
         super(activity);
+        feedShell = new FrameLayout(a);
+        feedShell.setBackgroundColor(ZhihuReviewCardView.zhihuChrome(a));
+        feedShell.setClipChildren(true);
+        feedShell.setClipToPadding(true);
+
+        SwipeChannelFrame swipeFrame = new SwipeChannelFrame(a);
+        swipeFrame.addView(refresher, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
+        feedShell.addView(swipeFrame, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
+
+        stickyHeader = Ui.column(a);
+        stickyHeader.setBackgroundColor(Color.TRANSPARENT);
+        stickyHeader.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> syncHeaderPadding());
+        syncBannerBar = buildSyncBannerBar();
+        syncBannerBar.setVisibility(View.GONE);
+        feedShell.addView(stickyHeader, new FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP, Gravity.TOP));
+
+        scroll.setOnScrollChangeListener((v, sx, sy, osx, osy) -> {
+            int collapseAt = Ui.dp(a, 76);
+            int expandAt = Ui.dp(a, 20);
+            if (!searchBarCollapsed && sy >= collapseAt) {
+                setSearchBarCollapsed(true);
+            } else if (searchBarCollapsed && sy <= expandAt) {
+                setSearchBarCollapsed(false);
+            }
+            if (sy > osy && hasAutoLoadableFeedItems()) {
+                int maxScroll = Math.max(0, content.getHeight() - scroll.getHeight());
+                if (maxScroll - sy <= Ui.dp(a, 260)) {
+                    appendNextFeedPage();
+                }
+            }
+        });
+    }
+
+    @Override
+    View view() {
+        return feedShell;
     }
 
     @Override
@@ -129,17 +208,48 @@ final class SimpleFeedPage extends ShellActivity.Page {
     }
 
     @Override
+    long periodMs() {
+        return AUTO_SYNC_PERIOD_MS;
+    }
+
+    @Override
     void show() {
-        if (loaded && seenMutationVersion != SimpleFeedDetailActivity.mutationVersion) {
+        boolean hasMutation = loaded && seenMutationVersion != SimpleFeedDetailActivity.mutationVersion;
+        boolean hasLocalRead = loaded && seenLocalReadVersion != SimpleFeedCache.localReadVersion;
+        if (hasMutation) {
+            seenMutationVersion = SimpleFeedDetailActivity.mutationVersion;
             SimpleFeedCache.Snapshot warm = SimpleFeedCache.peekFast(a.session);
             if (warm != null) {
-                applySnapshot(warm, a.session.projectId, a.session.projectName);
+                final int myGen = ++asyncSyncGeneration;
+                final AccountSession snapSession = a.session;
+                final String pid = snapSession.projectId;
+                final String pname = snapSession.projectName;
+                SimpleFeedCache.runBackground(() -> {
+                    ParsedFeed parsed = parseSnapshotOffMain(warm, snapSession, pid, pname);
+                    Async.main().post(() -> {
+                        if (myGen != asyncSyncGeneration || a.isFinishing() || a.isDestroyed()) return;
+                        applyParsedFeed(parsed);
+                    });
+                });
             }
             load(true);
-        } else if (loaded && seenLocalReadVersion != SimpleFeedCache.localReadVersion) {
+        } else if (hasLocalRead) {
+            seenLocalReadVersion = SimpleFeedCache.localReadVersion;
             SimpleFeedCache.Snapshot warm = SimpleFeedCache.peekFast(a.session);
             if (warm != null) {
-                applySnapshot(warm, a.session.projectId, a.session.projectName);
+                // Returning from reading a card: parse snapshot off main thread, then update unread
+                // dots & badges IN PLACE without blocking the return transition or reordering cards.
+                final int myGen = ++asyncSyncGeneration;
+                final AccountSession snapSession = a.session;
+                final String pid = snapSession.projectId;
+                final String pname = snapSession.projectName;
+                SimpleFeedCache.runBackground(() -> {
+                    ParsedFeed parsed = parseSnapshotOffMain(warm, snapSession, pid, pname);
+                    Async.main().post(() -> {
+                        if (myGen != asyncSyncGeneration || a.isFinishing() || a.isDestroyed()) return;
+                        applyBackgroundSync(parsed);
+                    });
+                });
             }
         }
         super.show();
@@ -181,7 +291,9 @@ final class SimpleFeedPage extends ShellActivity.Page {
         }
     }
 
-    com.masteryip.arkstudio.model.UnreadBadges.NeedsBadge latestHomeBadge() {
+    com.masteryip.arkstudio.model.UnreadBadges.NeedsBadge latestHomeBadgeFor(JSONObject currentBoard) {
+        if (latestHomeBadge == null) return null;
+        if (currentBoard != null && currentBoard != latestHomeBadgeBoardRef) return null;
         return latestHomeBadge;
     }
 
@@ -189,8 +301,132 @@ final class SimpleFeedPage extends ShellActivity.Page {
         return projectOptions == null ? Collections.emptyList() : new ArrayList<>(projectOptions);
     }
 
+    List<SimpleFeedModel.FeedItem> allFeedItems() {
+        return allItems == null ? Collections.emptyList() : new ArrayList<>(allItems);
+    }
+
+    private void onSearchQueryCommitted() {
+        String trimmed = searchQuery == null ? "" : searchQuery.trim();
+        if (trimmed.isEmpty()) {
+            remoteSearchGeneration++;
+            remoteSearchQuery = "";
+            remoteSearchResults = Collections.emptyList();
+            remoteSearching = false;
+            paintDynamicBody();
+            return;
+        }
+        paintDynamicBody();
+        if (!trimmed.equals(remoteSearchQuery)) {
+            triggerRemoteAllNodesSearch(trimmed);
+        }
+    }
+
+    /**
+     * Searches across ALL accessible non-archived projects via {@code GET /api/units?q=...}
+     * (ignoring project, assignee, channel, and feed-scope filters) so any node can be found
+     * regardless of its status or filter settings.
+     */
+    private void triggerRemoteAllNodesSearch(final String query) {
+        if (a == null || a.api == null || a.session == null) return;
+        final int gen = ++remoteSearchGeneration;
+        remoteSearchQuery = query;
+        remoteSearching = true;
+        final ArkClient client = a.api.copyWithTimeouts(4500, 9000);
+        final AccountSession snapSession = a.session;
+        final List<SimpleFeedModel.ProjectOption> knownOpts = new ArrayList<>(projectOptions);
+
+        Async.run(a, () -> {
+            java.util.LinkedHashMap<String, String> projMap = new java.util.LinkedHashMap<>();
+            for (SimpleFeedModel.ProjectOption opt : knownOpts) {
+                if (opt != null && !opt.id.isEmpty()) {
+                    projMap.put(opt.id, opt.name.isEmpty() ? opt.id : opt.name);
+                }
+            }
+            for (SimpleFeedModel.ProjectOption opt : SimpleFeedCache.knownProjects(snapSession)) {
+                if (opt != null && !opt.id.isEmpty() && !projMap.containsKey(opt.id)) {
+                    projMap.put(opt.id, opt.name.isEmpty() ? opt.id : opt.name);
+                }
+            }
+            try {
+                JSONObject res = client.copyWithTimeouts(3500, 6000).get("/api/projects");
+                org.json.JSONArray arr = res == null ? null : res.optJSONArray("projects");
+                for (int i = 0; arr != null && i < arr.length(); i++) {
+                    JSONObject p = arr.optJSONObject(i);
+                    if (p == null || p.optBoolean("archived", false)) continue;
+                    String id = p.optString("id", "").trim();
+                    String name = p.optString("name", "").trim();
+                    if (!id.isEmpty() && !projMap.containsKey(id)) {
+                        projMap.put(id, name.isEmpty() ? id : name);
+                    }
+                }
+            } catch (ApiException err) {
+                if (err.isSignedOut()) throw err;
+            }
+            if (!snapSession.projectId.isEmpty() && !projMap.containsKey(snapSession.projectId)) {
+                projMap.put(snapSession.projectId,
+                        snapSession.projectName.isEmpty() ? snapSession.projectId : snapSession.projectName);
+            }
+
+            List<Map.Entry<String, String>> targets = new ArrayList<>(projMap.entrySet());
+            if (targets.size() > 16) targets = targets.subList(0, 16);
+
+            final String path = "/api/units?facets=0&slim=1&limit=40&sort=updated&q=" + ArkClient.enc(query);
+            List<java.util.concurrent.Future<List<SimpleFeedModel.FeedItem>>> futures = new ArrayList<>(targets.size());
+            for (final Map.Entry<String, String> entry : targets) {
+                final String pid = entry.getKey();
+                final String pname = entry.getValue();
+                futures.add(SimpleFeedCache.submit(() -> {
+                    List<SimpleFeedModel.FeedItem> found = new ArrayList<>();
+                    try {
+                        JSONObject res = client.forProject(pid).get(path);
+                        org.json.JSONArray arr = res == null ? null : res.optJSONArray("items");
+                        if (arr == null && res != null) arr = res.optJSONArray("units");
+                        JSONObject stubProj = new JSONObject().put("id", pid).put("name", pname);
+                        for (int i = 0; arr != null && i < arr.length(); i++) {
+                            JSONObject u = arr.optJSONObject(i);
+                            if (u == null) continue;
+                            SimpleFeedModel.FeedItem item = SimpleFeedModel.fromBoardItem(stubProj, u, "unit");
+                            if (item != null) found.add(item);
+                        }
+                    } catch (ApiException err) {
+                        if (err.isSignedOut()) throw err;
+                    } catch (Exception ignored) {
+                    }
+                    return found;
+                }));
+            }
+
+            List<SimpleFeedModel.FeedItem> merged = new ArrayList<>();
+            Set<String> seen = new LinkedHashSet<>();
+            for (java.util.concurrent.Future<List<SimpleFeedModel.FeedItem>> f : futures) {
+                try {
+                    List<SimpleFeedModel.FeedItem> part = f.get();
+                    for (SimpleFeedModel.FeedItem it : part) {
+                        String key = it.projectId + "\n" + it.unitUid;
+                        if (!it.unitUid.isEmpty() && seen.add(key)) {
+                            merged.add(it);
+                        }
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+            return merged;
+        }, found -> {
+            if (gen != remoteSearchGeneration || a.isFinishing()) return;
+            remoteSearching = false;
+            remoteSearchResults = found == null ? Collections.emptyList() : found;
+            paintDynamicBody();
+        }, err -> {
+            if (gen != remoteSearchGeneration) return;
+            remoteSearching = false;
+            if (err.isSignedOut()) a.signedOut();
+            else paintDynamicBody();
+        });
+    }
+
     void selectChannel(String channel) {
         if (channel == null || channel.isEmpty()) return;
+        absorbPendingSyncFeed();
         if (!channel.equals(selectedChannel)) {
             selectedChannel = channel;
             updateChannelTabStyles();
@@ -201,6 +437,7 @@ final class SimpleFeedPage extends ShellActivity.Page {
     }
 
     void refreshFromScopeOrLayout() {
+        absorbPendingSyncFeed();
         if (dynamicBody != null) {
             paintDynamicBody();
         } else {
@@ -230,6 +467,10 @@ final class SimpleFeedPage extends ShellActivity.Page {
         seenLocalReadVersion = -1L;
         warmPaintedInLoading = false;
         latestHomeBadge = null;
+        pendingSyncFeed = null;
+        renderedCardHandles.clear();
+        knownVisibleKeys.clear();
+        hideSyncBanner();
     }
 
     @Override
@@ -270,17 +511,24 @@ final class SimpleFeedPage extends ShellActivity.Page {
         }
         warmPaintedInLoading = false;
 
-        final boolean silentRefresh = paintedWarm;
+        final boolean silentRefresh = paintedWarm || (!user && loaded);
+        final boolean preserveOrderOnResult = !user && loaded && dynamicBody != null && !allItems.isEmpty();
         fetch(() -> {
             SimpleFeedCache.Snapshot data = SimpleFeedCache.fetchParallel(api, snapSession, user, false, false);
             return parseSnapshotOffMain(data, snapSession, curProjId, curProjName);
         }, parsed -> {
-            applyParsedFeed(parsed);
+            if (preserveOrderOnResult) {
+                applyBackgroundSync(parsed);
+            } else {
+                pendingSyncFeed = null;
+                hideSyncBanner();
+                applyParsedFeed(parsed);
+            }
             rendered();
             a.scheduleSimplePreload();
             Log.i("ARK_PERF", "feed_load_ms="
                     + (SystemClock.elapsedRealtime() - startMs)
-                    + " source=" + (silentRefresh ? "revalidate" : (user ? "refresh" : "cold")));
+                    + " source=" + (preserveOrderOnResult ? "auto_sync" : (silentRefresh ? "revalidate" : (user ? "refresh" : "cold"))));
         }, err -> {
             if (silentRefresh) {
                 a.setTopRefreshSpinning(false);
@@ -290,6 +538,154 @@ final class SimpleFeedPage extends ShellActivity.Page {
                 failed(err);
             }
         }, !silentRefresh);
+    }
+
+    private LinearLayout buildSyncBannerBar() {
+        LinearLayout bar = Ui.row(a);
+        bar.setGravity(Gravity.CENTER);
+        bar.setBackgroundColor(Color.TRANSPARENT);
+        bar.setPadding(Ui.dp(a, 12), Ui.dp(a, 6), Ui.dp(a, 12), Ui.dp(a, 6));
+
+        syncBannerLabel = Ui.oneLine(Ui.mediumLabel(a, "", 12.5f, Color.WHITE));
+        syncBannerLabel.setGravity(Gravity.CENTER);
+        syncBannerLabel.setBackground(Ui.rounded(Ui.primaryBtn(a), 0, a, 999));
+        syncBannerLabel.setPadding(Ui.dp(a, 14), Ui.dp(a, 5), Ui.dp(a, 14), Ui.dp(a, 5));
+        syncBannerLabel.setElevation(Ui.dp(a, 4));
+        Ui.clickable(syncBannerLabel, v -> applyPendingSyncAndScrollTop());
+        bar.addView(syncBannerLabel, Ui.lp(Ui.WRAP, Ui.WRAP));
+        return bar;
+    }
+
+    private void showSyncBanner(String text) {
+        if (syncBannerBar == null || syncBannerLabel == null) return;
+        syncBannerLabel.setText(text);
+        if (syncBannerBar.getVisibility() != View.VISIBLE) {
+            syncBannerBar.setVisibility(View.VISIBLE);
+            syncBannerBar.setAlpha(0f);
+            syncBannerBar.animate().alpha(1f).setDuration(160L).start();
+        }
+    }
+
+    private void hideSyncBanner() {
+        if (syncBannerBar != null) {
+            syncBannerBar.animate().cancel();
+            syncBannerBar.setVisibility(View.GONE);
+        }
+    }
+
+    private void absorbPendingSyncFeed() {
+        if (pendingSyncFeed == null) return;
+        ParsedFeed pending = pendingSyncFeed;
+        pendingSyncFeed = null;
+        hideSyncBanner();
+        seenMutationVersion = SimpleFeedDetailActivity.mutationVersion;
+        seenLocalReadVersion = SimpleFeedCache.localReadVersion;
+        boolean hasBoard = pending.snap != null && pending.snap.board != null;
+        if (hasBoard || allItems.isEmpty()) {
+            allItems = pending.items;
+        }
+        if (hasBoard || projectOptions.isEmpty() || pending.projects.size() > projectOptions.size()) {
+            projectOptions = pending.projects;
+        }
+    }
+
+    private void applyPendingSyncAndScrollTop() {
+        if (pendingSyncFeed != null) {
+            absorbPendingSyncFeed();
+            paint();
+            scroll.smoothScrollTo(0, 0);
+        } else {
+            load(true);
+        }
+    }
+
+    /**
+     * Continuity-preserving foreground auto-sync:
+     * immediately updates bottom-bar badges, sub-tab badges, and every visible card's unread dot,
+     * status chip, comment count, and round/time IN PLACE without ever reordering or shifting scroll.
+     * Reordering is deferred behind a sleek "有 N 条新动态 · 点击刷新" pill until user refresh.
+     */
+    private void applyBackgroundSync(ParsedFeed fresh) {
+        if (fresh == null) return;
+        seenLocalReadVersion = SimpleFeedCache.localReadVersion;
+        boolean hasBoard = fresh.snap != null && fresh.snap.board != null;
+        if (!hasBoard && !allItems.isEmpty()) return;
+
+        List<SimpleFeedModel.FeedItem> freshItems = fresh.items;
+        if (fresh.projects != null && !fresh.projects.isEmpty()) {
+            projectOptions = fresh.projects;
+        }
+        if (fresh.snap != null && fresh.snap.me != null) {
+            JSONObject profile = fresh.snap.me.optJSONObject("profile");
+            if (profile != null) a.applyProfileAvatar(profile);
+        }
+        if (searchHintLabel != null) {
+            searchHintLabel.setText(SimpleSearchActivity.homeSearchHint(a, a.session, freshItems));
+        }
+
+        // 1. Immediately update bottom-bar & sub-tab unread bubbles
+        Set<String> hidden = UiModeStore.getHiddenFeedProjectIds(a, a.session);
+        Set<String> visibleProjIds = UiModeStore.resolveVisibleProjectIds(projectOptions, hidden);
+        int visibleProjectCount = 0;
+        for (SimpleFeedModel.ProjectOption opt : projectOptions) {
+            if (!hidden.contains(opt.id)) visibleProjectCount++;
+        }
+        boolean allProjectsHidden = !projectOptions.isEmpty() && visibleProjectCount == 0;
+        String feedScope = UiModeStore.getFeedScope(a, a.session);
+        Set<String> selectedAssignees = UiModeStore.getSelectedFeedAssignees(a, a.session);
+        latestHomeBadge = SimpleFeedModel.computeHomeBadge(
+                freshItems, visibleProjIds, selectedAssignees, allProjectsHidden, feedScope);
+        latestHomeBadgeBoardRef = fresh.snap != null ? fresh.snap.board : null;
+        a.applyBadges();
+
+        updateChannelTabBadges(freshItems, visibleProjIds, selectedAssignees, allProjectsHidden, feedScope);
+
+        // 2. Immediately update visible cards' unread markers, status badges & counts IN PLACE
+        long nowMs = System.currentTimeMillis();
+        Map<String, SimpleFeedModel.FeedItem> freshByKey = new HashMap<>(freshItems.size());
+        for (SimpleFeedModel.FeedItem it : freshItems) {
+            if (it != null) freshByKey.put(it.stableKey(), it);
+        }
+        int handledCount = 0;
+        for (Map.Entry<String, ZhihuReviewCardView.LiveStateHandle> entry : renderedCardHandles.entrySet()) {
+            ZhihuReviewCardView.LiveStateHandle handle = entry.getValue();
+            if (handle == null) continue;
+            SimpleFeedModel.FeedItem updated = freshByKey.get(entry.getKey());
+            if (updated != null) {
+                handle.updateInPlace(a, updated, nowMs);
+            } else {
+                handle.markHandled(a);
+                handledCount++;
+            }
+        }
+
+        // 3. Detect newly arrived items or structural changes -> offer non-intrusive refresh pill
+        List<SimpleFeedModel.FeedItem> freshVisible = allProjectsHidden
+                ? Collections.emptyList()
+                : SimpleFeedModel.filterItems(
+                        freshItems, visibleProjIds, selectedAssignees, selectedChannel, "", nowMs, feedScope);
+        int newItemsCount = 0;
+        for (SimpleFeedModel.FeedItem it : freshVisible) {
+            if (it != null && !knownVisibleKeys.contains(it.stableKey())) {
+                newItemsCount++;
+            }
+        }
+        boolean topChanged = false;
+        int checkN = Math.min(3, Math.min(freshVisible.size(), pagedVisible.size()));
+        for (int i = 0; i < checkN; i++) {
+            if (!freshVisible.get(i).stableKey().equals(pagedVisible.get(i).stableKey())) {
+                topChanged = true;
+                break;
+            }
+        }
+        pendingSyncFeed = fresh;
+        if (newItemsCount > 0) {
+            showSyncBanner(a.getString(R.string.simple_sync_new_items, newItemsCount));
+        } else if (handledCount > 0 || topChanged) {
+            showSyncBanner(a.getString(R.string.simple_sync_list_updated));
+        } else {
+            hideSyncBanner();
+        }
     }
 
     private static ParsedFeed parseSnapshotOffMain(
@@ -434,24 +830,392 @@ final class SimpleFeedPage extends ShellActivity.Page {
 
     private void ensureChromeInitialized() {
         if (searchBarHost != null && channelTabsHost != null && dynamicBody != null
-                && content.getChildCount() >= 3 && content.getChildAt(0) == searchBarHost) {
+                && stickyHeader.getChildCount() >= 2 && content.getChildCount() >= 1
+                && content.getChildAt(0) == dynamicBody) {
             return;
         }
-        content.removeAllViews();
-        scroll.setClipToPadding(false);
-        content.setPadding(0, 0, 0, Ui.dp(a, 36));
-
+        stickyHeader.removeAllViews();
+        stickyHeader.setTranslationY(0f);
+        searchBarCollapsed = false;
+        searchBarExpandedHeight = 0;
+        lastBaseHeaderHeight = 0;
+        if (searchBarAnimator != null) {
+            searchBarAnimator.cancel();
+            searchBarAnimator = null;
+        }
         searchBarHost = buildZhihuSearchBar();
-        content.addView(searchBarHost, Ui.lp(Ui.MATCH, Ui.WRAP));
+        searchBarHost.setClickable(true);
+        stickyHeader.addView(searchBarHost, Ui.lp(Ui.MATCH, Ui.WRAP));
 
         channelTabsHost = buildChannelTabsBar();
-        content.addView(channelTabsHost, Ui.lp(Ui.MATCH, Ui.WRAP));
+        channelTabsHost.setClickable(true);
+        stickyHeader.addView(channelTabsHost, Ui.lp(Ui.MATCH, Ui.WRAP));
+
+        if (syncBannerBar != null) {
+            if (syncBannerBar.getParent() instanceof android.view.ViewGroup) {
+                ((android.view.ViewGroup) syncBannerBar.getParent()).removeView(syncBannerBar);
+            }
+            stickyHeader.addView(syncBannerBar, Ui.lp(Ui.MATCH, Ui.WRAP));
+        }
+
+        content.removeAllViews();
+        scroll.setClipToPadding(false);
+        int estHeaderH = Ui.dp(a, 98);
+        content.setPadding(0, estHeaderH, 0, Ui.dp(a, 36));
 
         dynamicBody = Ui.column(a);
+        content.setClipChildren(true);
         content.addView(dynamicBody, Ui.lp(Ui.MATCH, Ui.WRAP));
+
+        // Keep dynamicBody at least viewport-tall so horizontal swipes work even on short/empty tabs
+        scroll.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> syncDynamicBodyMinHeight());
+        stickyHeader.post(this::syncHeaderPadding);
+        scroll.post(this::syncDynamicBodyMinHeight);
     }
 
-    /** Authentic Zhihu Home top bar: {@code ≡} project filter + {@code #0066FF} capsule search + {@code 搜索} button. */
+    private void syncHeaderPadding() {
+        if (searchBarHost == null || channelTabsHost == null) return;
+        int sh = searchBarHost.getHeight();
+        int ch = channelTabsHost.getHeight();
+        if (sh > 0) searchBarExpandedHeight = sh;
+        int totalH = sh + ch;
+        if (totalH <= 0) return;
+        if (totalH != lastBaseHeaderHeight) {
+            lastBaseHeaderHeight = totalH;
+            content.setPadding(0, totalH, 0, Ui.dp(a, 36));
+            refresher.setProgressViewOffset(false, totalH - Ui.dp(a, 8), totalH + Ui.dp(a, 44));
+            syncDynamicBodyMinHeight();
+        }
+        if (searchBarCollapsed && searchBarExpandedHeight > 0
+                && (searchBarAnimator == null || !searchBarAnimator.isRunning())) {
+            stickyHeader.setTranslationY(-searchBarExpandedHeight);
+        }
+    }
+
+    private void syncDynamicBodyMinHeight() {
+        if (dynamicBody == null || scroll == null) return;
+        int headerPad = lastBaseHeaderHeight > 0 ? lastBaseHeaderHeight : Ui.dp(a, 98);
+        int minH = Math.max(Ui.dp(a, 240), scroll.getHeight() - headerPad);
+        if (dynamicBody.getMinimumHeight() != minH) {
+            dynamicBody.setMinimumHeight(minH);
+        }
+    }
+
+    /**
+     * Smoothly collapses/expands the top search bar via GPU {@code translationY} without mutating
+     * layout heights, so {@link #scroll} never shifts under the user's finger or bounces when
+     * scrolling slowly past the distance threshold.
+     */
+    private void setSearchBarCollapsed(boolean collapsed) {
+        if (searchBarHost == null || searchBarCollapsed == collapsed) return;
+        final int collapseDist = searchBarExpandedHeight > 0
+                ? searchBarExpandedHeight
+                : (searchBarHost.getHeight() > 0 ? searchBarHost.getHeight() : Ui.dp(a, 54));
+        searchBarExpandedHeight = collapseDist;
+        searchBarCollapsed = collapsed;
+        if (searchBarAnimator != null) searchBarAnimator.cancel();
+        if (!collapsed) {
+            searchBarHost.setVisibility(View.VISIBLE);
+        }
+        float fromY = stickyHeader.getTranslationY();
+        float toY = collapsed ? -collapseDist : 0f;
+        searchBarAnimator = android.animation.ValueAnimator.ofFloat(fromY, toY);
+        searchBarAnimator.setDuration(180L);
+        searchBarAnimator.setInterpolator(new android.view.animation.DecelerateInterpolator(1.5f));
+        searchBarAnimator.addUpdateListener(anim -> {
+            if (stickyHeader == null || searchBarHost == null) return;
+            float ty = (float) anim.getAnimatedValue();
+            stickyHeader.setTranslationY(ty);
+            float frac = collapseDist > 0
+                    ? Math.min(1f, Math.max(0f, 1f + ty / collapseDist))
+                    : (collapsed ? 0f : 1f);
+            searchBarHost.setAlpha(frac);
+        });
+        searchBarAnimator.addListener(new android.animation.AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationEnd(android.animation.Animator animation) {
+                if (searchBarHost == null) return;
+                if (searchBarCollapsed) {
+                    stickyHeader.setTranslationY(-collapseDist);
+                    searchBarHost.setAlpha(0f);
+                    searchBarHost.setVisibility(View.INVISIBLE);
+                } else {
+                    stickyHeader.setTranslationY(0f);
+                    searchBarHost.setAlpha(1f);
+                    searchBarHost.setVisibility(View.VISIBLE);
+                }
+            }
+        });
+        searchBarAnimator.start();
+
+        if (compactSearchIcon != null) {
+            compactSearchIcon.animate().cancel();
+            if (collapsed) {
+                compactSearchIcon.setVisibility(View.VISIBLE);
+                compactSearchIcon.setAlpha(0f);
+                compactSearchIcon.animate().alpha(1f).setDuration(150L).start();
+            } else {
+                compactSearchIcon.animate().alpha(0f).setDuration(120L)
+                        .withEndAction(() -> {
+                            if (compactSearchIcon != null && !searchBarCollapsed) {
+                                compactSearchIcon.setVisibility(View.GONE);
+                            }
+                        }).start();
+            }
+        }
+    }
+
+    private void openStandaloneSearch(String prefillQuery) {
+        String hint = SimpleSearchActivity.homeSearchHint(a, a.session, allItems);
+        a.startActivity(SimpleSearchActivity.intent(a, prefillQuery, hint));
+    }
+
+    private int currentChannelIndex() {
+        for (int i = 0; i < CHANNELS.length; i++) {
+            if (CHANNELS[i].equals(selectedChannel)) return i;
+        }
+        return 0;
+    }
+
+    private void scrollChannelTabIntoView(int idx) {
+        if (channelScroller == null || idx < 0 || idx >= channelTabViews.length) return;
+        View tab = channelTabViews[idx];
+        if (tab == null) return;
+        channelScroller.post(() -> {
+            if (channelScroller == null || tab.getWidth() <= 0) return;
+            int targetX = tab.getLeft() - (channelScroller.getWidth() - tab.getWidth()) / 2;
+            channelScroller.smoothScrollTo(Math.max(0, targetX), 0);
+        });
+    }
+
+    /**
+     * Switches to {@code targetIndex} with a smooth directional slide transition
+     * ({@code dir > 0} slides content left-to-right-incoming for moving to a tab on the right;
+     * {@code dir < 0} slides right-to-left-incoming for moving to a tab on the left).
+     */
+    private void switchToChannelAnimated(int targetIndex, int dir) {
+        if (targetIndex < 0 || targetIndex >= CHANNELS.length) return;
+        String nextChannel = CHANNELS[targetIndex];
+        if (nextChannel.equals(selectedChannel)) return;
+        if (dynamicBody == null) {
+            selectedChannel = nextChannel;
+            updateChannelTabStyles();
+            scrollChannelTabIntoView(targetIndex);
+            paintDynamicBody();
+            return;
+        }
+        final int direction = dir == 0 ? (targetIndex > currentChannelIndex() ? 1 : -1) : (dir > 0 ? 1 : -1);
+        final float width = Math.max(dynamicBody.getWidth(), a.getResources().getDisplayMetrics().widthPixels);
+        final float exitOffset = -direction * Math.min(width * 0.28f, Ui.dp(a, 110));
+        final float enterOffset = direction * Math.min(width * 0.24f, Ui.dp(a, 96));
+
+        channelAnimating = true;
+        dynamicBody.animate().cancel();
+        dynamicBody.animate()
+                .translationX(exitOffset)
+                .alpha(0f)
+                .setDuration(90L)
+                .setInterpolator(new android.view.animation.AccelerateInterpolator(1.2f))
+                .withEndAction(() -> {
+                    if (a.isFinishing() || a.isDestroyed() || dynamicBody == null) {
+                        channelAnimating = false;
+                        return;
+                    }
+                    selectedChannel = nextChannel;
+                    absorbPendingSyncFeed();
+                    updateChannelTabStyles();
+                    scrollChannelTabIntoView(targetIndex);
+                    paintDynamicBody();
+                    dynamicBody.setTranslationX(enterOffset);
+                    dynamicBody.setAlpha(0f);
+                    dynamicBody.animate()
+                            .translationX(0f)
+                            .alpha(1f)
+                            .setDuration(175L)
+                            .setInterpolator(new android.view.animation.DecelerateInterpolator(1.6f))
+                            .withEndAction(() -> channelAnimating = false)
+                            .start();
+                })
+                .start();
+    }
+
+    /**
+     * High-responsiveness horizontal swipe wrapper sitting ABOVE {@link #refresher} and
+     * {@link #scroll} using screen coordinates ({@code getRawX/Y}) so translating
+     * {@link #dynamicBody} never distorts touch deltas or fling velocity, and natural diagonal
+     * thumb swipes switch sub-tabs effortlessly without fighting vertical scroll.
+     */
+    private final class SwipeChannelFrame extends FrameLayout {
+        private final float touchSlop;
+        private final float horizSlop;
+        private final float flingVelocityThreshold;
+        private float downRawX;
+        private float downRawY;
+        private boolean dragging;
+        private boolean decidedVertical;
+        private android.view.VelocityTracker velocityTracker;
+
+        SwipeChannelFrame(android.content.Context context) {
+            super(context);
+            android.view.ViewConfiguration vc = android.view.ViewConfiguration.get(context);
+            this.touchSlop = vc.getScaledTouchSlop();
+            this.horizSlop = Math.max(Ui.dp(context, 6), touchSlop * 0.7f);
+            this.flingVelocityThreshold = Ui.dp(context, 180);
+        }
+
+        private boolean canSwipeChannels() {
+            return !channelAnimating && dynamicBody != null && searchQuery.trim().isEmpty();
+        }
+
+        private void trackRawVelocity(android.view.MotionEvent ev) {
+            if (velocityTracker == null) return;
+            android.view.MotionEvent copy = android.view.MotionEvent.obtain(ev);
+            copy.setLocation(ev.getRawX(), ev.getRawY());
+            velocityTracker.addMovement(copy);
+            copy.recycle();
+        }
+
+        @Override
+        public boolean onInterceptTouchEvent(android.view.MotionEvent ev) {
+            if (!canSwipeChannels()) return false;
+            int action = ev.getActionMasked();
+            switch (action) {
+                case android.view.MotionEvent.ACTION_DOWN:
+                    downRawX = ev.getRawX();
+                    downRawY = ev.getRawY();
+                    dragging = false;
+                    decidedVertical = false;
+                    recycleVelocity();
+                    velocityTracker = android.view.VelocityTracker.obtain();
+                    trackRawVelocity(ev);
+                    return false;
+                case android.view.MotionEvent.ACTION_MOVE: {
+                    trackRawVelocity(ev);
+                    if (decidedVertical) return false;
+                    float dx = ev.getRawX() - downRawX;
+                    float dy = ev.getRawY() - downRawY;
+                    float absX = Math.abs(dx);
+                    float absY = Math.abs(dy);
+                    if (absX > horizSlop && absX > absY * 0.85f) {
+                        dragging = true;
+                        if (getParent() != null) {
+                            getParent().requestDisallowInterceptTouchEvent(true);
+                        }
+                        return true;
+                    }
+                    if (absY > touchSlop && absY > absX * 1.15f) {
+                        decidedVertical = true;
+                        return false;
+                    }
+                    return false;
+                }
+                case android.view.MotionEvent.ACTION_UP:
+                case android.view.MotionEvent.ACTION_CANCEL:
+                    dragging = false;
+                    decidedVertical = false;
+                    recycleVelocity();
+                    return false;
+                default:
+                    return false;
+            }
+        }
+
+        @Override
+        public boolean onTouchEvent(android.view.MotionEvent ev) {
+            if (!canSwipeChannels()) return super.onTouchEvent(ev);
+            int action = ev.getActionMasked();
+            if (velocityTracker == null && action != android.view.MotionEvent.ACTION_UP
+                    && action != android.view.MotionEvent.ACTION_CANCEL) {
+                velocityTracker = android.view.VelocityTracker.obtain();
+            }
+            trackRawVelocity(ev);
+
+            switch (action) {
+                case android.view.MotionEvent.ACTION_DOWN:
+                    downRawX = ev.getRawX();
+                    downRawY = ev.getRawY();
+                    dragging = false;
+                    decidedVertical = false;
+                    return true;
+                case android.view.MotionEvent.ACTION_MOVE: {
+                    float dx = ev.getRawX() - downRawX;
+                    float dy = ev.getRawY() - downRawY;
+                    if (!dragging) {
+                        if (Math.abs(dx) > horizSlop && Math.abs(dx) > Math.abs(dy) * 0.85f) {
+                            dragging = true;
+                            if (getParent() != null) {
+                                getParent().requestDisallowInterceptTouchEvent(true);
+                            }
+                        } else if (Math.abs(dy) > touchSlop && Math.abs(dy) > Math.abs(dx) * 1.15f) {
+                            decidedVertical = true;
+                            return false;
+                        } else {
+                            return true;
+                        }
+                    }
+                    int curIdx = currentChannelIndex();
+                    boolean hasTarget = (dx < 0 && curIdx < CHANNELS.length - 1)
+                            || (dx > 0 && curIdx > 0);
+                    float factor = hasTarget ? 0.68f : 0.18f;
+                    dynamicBody.animate().cancel();
+                    dynamicBody.setTranslationX(dx * factor);
+                    if (hasTarget) {
+                        float w = Math.max(getWidth(), 1);
+                        float fade = Math.min(0.24f, Math.abs(dx) / (w * 1.6f));
+                        dynamicBody.setAlpha(1f - fade);
+                    }
+                    return true;
+                }
+                case android.view.MotionEvent.ACTION_UP:
+                case android.view.MotionEvent.ACTION_CANCEL: {
+                    float dx = ev.getRawX() - downRawX;
+                    float vx = 0f;
+                    if (velocityTracker != null) {
+                        velocityTracker.computeCurrentVelocity(1000);
+                        vx = velocityTracker.getXVelocity();
+                    }
+                    recycleVelocity();
+                    boolean wasDragging = dragging;
+                    dragging = false;
+                    decidedVertical = false;
+                    if (getParent() != null) {
+                        getParent().requestDisallowInterceptTouchEvent(false);
+                    }
+                    if (!wasDragging) return super.onTouchEvent(ev);
+
+                    int curIdx = currentChannelIndex();
+                    float distThreshold = Math.min(Math.max(getWidth() * 0.14f, Ui.dp(a, 38)), Ui.dp(a, 64));
+                    boolean goNext = (dx <= -distThreshold || (vx <= -flingVelocityThreshold && dx < -horizSlop))
+                            && curIdx < CHANNELS.length - 1;
+                    boolean goPrev = (dx >= distThreshold || (vx >= flingVelocityThreshold && dx > horizSlop))
+                            && curIdx > 0;
+                    if (action == android.view.MotionEvent.ACTION_UP && (goNext || goPrev)) {
+                        switchToChannelAnimated(goNext ? curIdx + 1 : curIdx - 1, goNext ? 1 : -1);
+                    } else {
+                        dynamicBody.animate().cancel();
+                        dynamicBody.animate()
+                                .translationX(0f)
+                                .alpha(1f)
+                                .setDuration(150L)
+                                .setInterpolator(new android.view.animation.DecelerateInterpolator())
+                                .start();
+                    }
+                    return true;
+                }
+                default:
+                    return super.onTouchEvent(ev);
+            }
+        }
+
+        private void recycleVelocity() {
+            if (velocityTracker != null) {
+                velocityTracker.recycle();
+                velocityTracker = null;
+            }
+        }
+    }
+
+    /** Authentic Zhihu Home top bar: {@code ≡} project filter + {@code #0066FF} capsule search trigger opening standalone Search. */
     private LinearLayout buildZhihuSearchBar() {
         LinearLayout bar = Ui.row(a);
         bar.setGravity(Gravity.CENTER_VERTICAL);
@@ -469,7 +1233,7 @@ final class SimpleFeedPage extends ShellActivity.Page {
                 Ui.dp(a, 21), Ui.dp(a, 21), Gravity.CENTER));
         filterActiveDot = Ui.unreadDot(a, ZhihuReviewCardView.zhihuBlue(a), false);
         filterActiveDot.setVisibility(
-                UiModeStore.hasHiddenFeedProjects(a, a.session) ? View.VISIBLE : View.GONE);
+                UiModeStore.hasActiveFeedFilters(a, a.session) ? View.VISIBLE : View.GONE);
         FrameLayout.LayoutParams dotLp = new FrameLayout.LayoutParams(
                 Ui.dp(a, 7), Ui.dp(a, 7), Gravity.TOP | Gravity.END);
         dotLp.setMargins(0, Ui.dp(a, 6), Ui.dp(a, 5), 0);
@@ -477,7 +1241,7 @@ final class SimpleFeedPage extends ShellActivity.Page {
         Ui.clickable(menuWrap, v -> a.openSimpleQuickMenu());
         bar.addView(menuWrap, Ui.margins(a, Ui.dp(a, 38), Ui.dp(a, 38), 0, 0, 8, 0));
 
-        // Theme-aware Zhihu capsule search bar
+        // Theme-aware Zhihu capsule search trigger (launches standalone SimpleSearchActivity)
         LinearLayout capsule = Ui.row(a);
         capsule.setGravity(Gravity.CENTER_VERTICAL);
         GradientDrawable capsuleBg = new GradientDrawable();
@@ -494,58 +1258,12 @@ final class SimpleFeedPage extends ShellActivity.Page {
         searchIcon.setColorFilter(ZhihuReviewCardView.zhihuMuted(a));
         capsule.addView(searchIcon, Ui.margins(a, Ui.dp(a, 15), Ui.dp(a, 15), 0, 0, 7, 0));
 
-        searchInput = new EditText(a);
-        searchInput.setBackground(null);
-        searchInput.setSingleLine(true);
-        searchInput.setTextSize(13.5f);
-        searchInput.setTextColor(ZhihuReviewCardView.zhihuTitle(a));
-        searchInput.setHintTextColor(ZhihuReviewCardView.zhihuMuted(a));
-        searchInput.setHint(R.string.simple_search_hint);
-        searchInput.setPadding(0, 0, 0, 0);
-        searchInput.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
-        searchInput.setText(searchQuery);
-        searchInput.addTextChangedListener(new TextWatcher() {
-            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
-            @Override public void afterTextChanged(Editable s) {}
-            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
-                String next = s == null ? "" : s.toString();
-                if (!next.equals(searchQuery)) {
-                    searchQuery = next;
-                    if (clearSearchBtn != null) {
-                        clearSearchBtn.setVisibility(searchQuery.isEmpty() ? View.GONE : View.VISIBLE);
-                    }
-                    Async.main().removeCallbacks(searchDebounceTask);
-                    if (searchQuery.isEmpty()) {
-                        paintDynamicBody();
-                    } else {
-                        Async.main().postDelayed(searchDebounceTask, SEARCH_DEBOUNCE_MS);
-                    }
-                }
-            }
-        });
-        searchInput.setOnEditorActionListener((v, actionId, event) -> {
-            if (actionId == EditorInfo.IME_ACTION_SEARCH) {
-                Async.main().removeCallbacks(searchDebounceTask);
-                searchQuery = searchInput.getText().toString();
-                paintDynamicBody();
-                return true;
-            }
-            return false;
-        });
-        capsule.addView(searchInput, Ui.lp(0, Ui.dp(a, 32), 1f));
-
-        clearSearchBtn = Ui.label(a, "×", 17f, ZhihuReviewCardView.zhihuMuted(a), true);
-        clearSearchBtn.setGravity(Gravity.CENTER);
-        clearSearchBtn.setPadding(Ui.dp(a, 6), 0, Ui.dp(a, 6), 0);
-        clearSearchBtn.setVisibility(searchQuery.isEmpty() ? View.GONE : View.VISIBLE);
-        Ui.clickable(clearSearchBtn, v -> {
-            Async.main().removeCallbacks(searchDebounceTask);
-            searchInput.setText("");
-            searchQuery = "";
-            clearSearchBtn.setVisibility(View.GONE);
-            paintDynamicBody();
-        });
-        capsule.addView(clearSearchBtn, Ui.lp(Ui.WRAP, Ui.dp(a, 30)));
+        searchHintLabel = Ui.oneLine(Ui.label(a,
+                SimpleSearchActivity.homeSearchHint(a, a.session, allItems),
+                13.5f, ZhihuReviewCardView.zhihuMuted(a), false));
+        searchHintLabel.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        searchHintLabel.setGravity(Gravity.CENTER_VERTICAL);
+        capsule.addView(searchHintLabel, Ui.lp(0, Ui.dp(a, 32), 1f));
 
         // ARK logo blue "搜索" pill anchored inside right edge
         TextView searchBtn = Ui.oneLine(Ui.label(a, a.getString(R.string.simple_search_btn),
@@ -553,13 +1271,10 @@ final class SimpleFeedPage extends ShellActivity.Page {
         searchBtn.setGravity(Gravity.CENTER);
         searchBtn.setBackground(Ui.rounded(Ui.primaryBtn(a), 0, a, 999));
         searchBtn.setPadding(Ui.dp(a, 14), 0, Ui.dp(a, 14), 0);
-        Ui.clickable(searchBtn, v -> {
-            Async.main().removeCallbacks(searchDebounceTask);
-            searchQuery = searchInput.getText().toString();
-            paintDynamicBody();
-        });
+        Ui.clickable(searchBtn, v -> openStandaloneSearch(""));
         capsule.addView(searchBtn, Ui.lp(Ui.WRAP, Ui.dp(a, 30)));
 
+        Ui.clickable(capsule, v -> openStandaloneSearch(""));
         bar.addView(capsule, Ui.lp(0, Ui.dp(a, 38), 1f));
         return bar;
     }
@@ -590,17 +1305,29 @@ final class SimpleFeedPage extends ShellActivity.Page {
             if (!hidden.contains(opt.id)) visibleProjectCount++;
         }
         boolean allProjectsHidden = !projectOptions.isEmpty() && visibleProjectCount == 0;
-        latestHomeBadge = SimpleFeedModel.computeHomeBadge(allItems, visibleProjIds, allProjectsHidden);
+        long nowMs = System.currentTimeMillis();
+        String feedScope = UiModeStore.getFeedScope(a, a.session);
+        Set<String> selectedAssignees = UiModeStore.getSelectedFeedAssignees(a, a.session);
+        latestHomeBadge = SimpleFeedModel.computeHomeBadge(
+                allItems, visibleProjIds, selectedAssignees, allProjectsHidden, feedScope);
+        SimpleFeedCache.Snapshot curSnap = SimpleFeedCache.peekFast(a.session);
+        latestHomeBadgeBoardRef = curSnap != null ? curSnap.board : null;
         a.applyBadges();
 
         if (filterActiveDot != null) {
             filterActiveDot.setVisibility(
-                    UiModeStore.hasHiddenFeedProjects(a, a.session) ? View.VISIBLE : View.GONE);
+                    UiModeStore.hasActiveFeedFilters(a, a.session) ? View.VISIBLE : View.GONE);
         }
+        if (searchHintLabel != null) {
+            searchHintLabel.setText(SimpleSearchActivity.homeSearchHint(a, a.session, allItems));
+        }
+
+        String trimmedQuery = searchQuery == null ? "" : searchQuery.trim();
+        boolean searching = !trimmedQuery.isEmpty();
 
         // 1. Unread ticker row (newest unread item within visible project scope)
         SimpleFeedModel.FeedItem newestUnread = findNewestUnread(visibleProjIds, allProjectsHidden);
-        if (newestUnread != null && searchQuery.trim().isEmpty()) {
+        if (newestUnread != null && !searching) {
             dynamicBody.addView(buildUnreadTicker(newestUnread), Ui.lp(Ui.MATCH, Ui.WRAP));
         }
 
@@ -614,42 +1341,140 @@ final class SimpleFeedPage extends ShellActivity.Page {
             dynamicBody.addView(band, Ui.lp(Ui.MATCH, Ui.dp(a, 8)));
         }
 
-        // 2. Filtered feed items (smart 推荐 & authentic 热榜 ranking; respects ≡ feed scope: 待处理/仅未读/全部节点)
-        long nowMs = System.currentTimeMillis();
-        String feedScope = UiModeStore.getFeedScope(a, a.session);
+        // 2. Filtered feed items:
+        //    - When searching: global search across ALL nodes (ignores project, assignee, scope & channel filters)
+        //    - When browsing: respects project filter, assignee filter, feed scope & channel tab
         List<SimpleFeedModel.FeedItem> sourceItems = allItems;
-        if (UiModeStore.FEED_SCOPE_ALL.equals(feedScope)) {
-            if (extraAllNodes.isEmpty() && !loadingAllNodes) {
+        if (searching || UiModeStore.FEED_SCOPE_ALL.equals(feedScope)) {
+            if (!searching && extraAllNodes.isEmpty() && !loadingAllNodes) {
                 fetchAllNodesForAllScope();
             }
             if (!extraAllNodes.isEmpty()) {
-                sourceItems = mergeWithExtraNodes(allItems, extraAllNodes);
+                sourceItems = mergeWithExtraNodes(sourceItems, extraAllNodes);
+            }
+            if (searching && !remoteSearchResults.isEmpty()) {
+                sourceItems = mergeWithExtraNodes(sourceItems, remoteSearchResults);
             }
         }
-        updateChannelTabBadges(sourceItems, visibleProjIds, allProjectsHidden, feedScope);
-        List<SimpleFeedModel.FeedItem> visible = allProjectsHidden
+        updateChannelTabBadges(allItems, visibleProjIds, selectedAssignees, allProjectsHidden, feedScope);
+        List<SimpleFeedModel.FeedItem> visible = (!searching && allProjectsHidden)
                 ? Collections.emptyList()
                 : SimpleFeedModel.filterItems(
-                        sourceItems, visibleProjIds, selectedChannel, searchQuery, nowMs, feedScope);
+                        sourceItems, visibleProjIds, selectedAssignees, selectedChannel, trimmedQuery, nowMs, feedScope);
+        if (searching) {
+            String bannerText = remoteSearching
+                    ? a.getString(R.string.simple_search_all_nodes_loading)
+                    : a.getString(R.string.simple_search_all_nodes_banner, visible.size());
+            TextView searchBanner = Ui.oneLine(Ui.mediumLabel(a, bannerText, 12f,
+                    ZhihuReviewCardView.zhihuMuted(a)));
+            searchBanner.setPadding(Ui.dp(a, 16), Ui.dp(a, 8), Ui.dp(a, 16), Ui.dp(a, 6));
+            searchBanner.setBackgroundColor(ZhihuReviewCardView.zhihuChrome(a));
+            dynamicBody.addView(searchBanner, Ui.lp(Ui.MATCH, Ui.WRAP));
+        }
         if (visible.isEmpty()) {
-            dynamicBody.addView(buildEmptyState());
+            if (searching && remoteSearching) {
+                dynamicBody.addView(ShimmerSkeletonView.listRows(a, 3), Ui.lp(Ui.MATCH, Ui.WRAP));
+            } else {
+                dynamicBody.addView(buildEmptyState());
+            }
             return;
         }
-        if (waterfall) {
-            renderXiaohongshuWaterfall(gen, visible);
-        } else if (SimpleFeedModel.FILTER_HOT.equals(selectedChannel)) {
-            int firstEnd = Math.min(INITIAL_RENDER_BATCH, visible.size());
-            appendHotRange(visible, 0, firstEnd, lightStream, nowMs);
-            if (firstEnd < visible.size()) {
-                scheduleHotChunk(gen, visible, firstEnd, lightStream, nowMs);
-            }
+        resetFeedPagination();
+        for (SimpleFeedModel.FeedItem it : visible) {
+            if (it != null) knownVisibleKeys.add(it.stableKey());
+        }
+        if (waterfall && !searching) {
+            renderXiaohongshuWaterfall(visible);
         } else {
-            boolean showRecommendBadges = SimpleFeedModel.FILTER_RECOMMEND.equals(selectedChannel);
-            int firstEnd = Math.min(INITIAL_RENDER_BATCH, visible.size());
-            appendReadingRange(visible, 0, firstEnd, showRecommendBadges, lightStream, nowMs);
-            if (firstEnd < visible.size()) {
-                scheduleReadingChunk(gen, visible, firstEnd, showRecommendBadges, lightStream, nowMs);
+            pagedVisible = visible;
+            pagedWaterfall = false;
+            pagedHot = !searching && SimpleFeedModel.FILTER_HOT.equals(selectedChannel);
+            pagedShowRecommend = !searching && SimpleFeedModel.FILTER_RECOMMEND.equals(selectedChannel);
+            pagedLightStream = lightStream;
+            pagedNowMs = nowMs;
+            pagedCap = FEED_SOFT_CAP;
+            appendNextFeedPage();
+        }
+    }
+
+    private void resetFeedPagination() {
+        pagedVisible = Collections.emptyList();
+        pagedRendered = 0;
+        pagedCap = FEED_SOFT_CAP;
+        pagedWaterfall = false;
+        pagedHot = false;
+        pagedShowRecommend = false;
+        pagedLightStream = false;
+        pagedCols = null;
+        pagedLeftCol = null;
+        pagedRightCol = null;
+        pagedLeftRendered = 0;
+        pagedRightRendered = 0;
+        feedLoadMoreFooter = null;
+        renderedCardHandles.clear();
+        knownVisibleKeys.clear();
+    }
+
+    private boolean hasAutoLoadableFeedItems() {
+        if (dynamicBody == null || pagedVisible == null || pagedVisible.isEmpty()) return false;
+        return pagedRendered < pagedVisible.size() && pagedRendered < pagedCap;
+    }
+
+    private void appendNextFeedPage() {
+        if (dynamicBody == null || pagedVisible == null || pagedVisible.isEmpty()) return;
+        if (feedLoadMoreFooter != null) {
+            dynamicBody.removeView(feedLoadMoreFooter);
+            feedLoadMoreFooter = null;
+        }
+        int limit = Math.min(pagedVisible.size(), pagedCap);
+        if (pagedWaterfall) {
+            if (pagedCols == null || pagedLeftCol == null || pagedRightCol == null) return;
+            int step = pagedRendered == 0 ? WATERFALL_INITIAL_PER_COL : WATERFALL_CHUNK_PER_COL;
+            int remSlots = Math.max(0, limit - pagedRendered);
+            int leftQuota = Math.min(step, (remSlots + 1) / 2);
+            int rightQuota = Math.min(step, remSlots - Math.min(leftQuota, Math.max(0, pagedCols.left.size() - pagedLeftRendered)));
+            int leftEnd = Math.min(pagedCols.left.size(), pagedLeftRendered + leftQuota);
+            for (int i = pagedLeftRendered; i < leftEnd; i++) {
+                SimpleFeedModel.FeedItem it = pagedCols.left.get(i);
+                pagedLeftCol.addView(XiaohongshuCardView.create(a, it, () -> openFeedItem(a, it)));
             }
+            int rightEnd = Math.min(pagedCols.right.size(), pagedRightRendered + rightQuota);
+            for (int i = pagedRightRendered; i < rightEnd; i++) {
+                SimpleFeedModel.FeedItem it = pagedCols.right.get(i);
+                pagedRightCol.addView(XiaohongshuCardView.create(a, it, () -> openFeedItem(a, it)));
+            }
+            pagedLeftRendered = leftEnd;
+            pagedRightRendered = rightEnd;
+            pagedRendered = pagedLeftRendered + pagedRightRendered;
+        } else {
+            int batch = pagedRendered == 0 ? INITIAL_RENDER_BATCH : CHUNK_RENDER_BATCH;
+            int end = Math.min(limit, pagedRendered + batch);
+            if (pagedHot) {
+                appendHotRange(pagedVisible, pagedRendered, end, pagedLightStream, pagedNowMs);
+            } else {
+                appendReadingRange(pagedVisible, pagedRendered, end, pagedShowRecommend, pagedLightStream, pagedNowMs);
+            }
+            pagedRendered = end;
+        }
+
+        int remaining = pagedVisible.size() - pagedRendered;
+        if (remaining > 0) {
+            boolean atSoftCap = pagedRendered >= pagedCap;
+            String label = atSoftCap
+                    ? a.getString(R.string.simple_history_cap_footer, pagedRendered, pagedVisible.size())
+                    : a.getString(R.string.simple_load_more_items, remaining);
+            TextView footer = Ui.mediumLabel(a, label, 12.5f,
+                    atSoftCap ? ZhihuReviewCardView.zhihuMuted(a) : ZhihuReviewCardView.zhihuBlue(a));
+            footer.setGravity(Gravity.CENTER);
+            footer.setPadding(Ui.dp(a, 16), Ui.dp(a, 14), Ui.dp(a, 16), Ui.dp(a, 16));
+            Ui.clickable(footer, v -> {
+                if (pagedRendered >= pagedCap) {
+                    pagedCap += FEED_SOFT_CAP;
+                }
+                appendNextFeedPage();
+            });
+            dynamicBody.addView(footer, Ui.lp(Ui.MATCH, Ui.WRAP));
+            feedLoadMoreFooter = footer;
         }
     }
 
@@ -657,51 +1482,37 @@ final class SimpleFeedPage extends ShellActivity.Page {
                                 boolean lightStream, long nowMs) {
         for (int i = start; i < end; i++) {
             SimpleFeedModel.FeedItem it = visible.get(i);
-            dynamicBody.addView(ZhihuReviewCardView.createHotRow(
-                    a, i + 1, it, nowMs, () -> openFeedItem(a, it)));
+            View card = ZhihuReviewCardView.createHotRow(
+                    a, i + 1, it, nowMs, () -> openFeedItem(a, it));
+            registerRenderedCard(it, card);
+            dynamicBody.addView(card);
             if (lightStream && i + 1 < visible.size()) {
                 addLightStreamDivider();
             }
         }
-    }
-
-    private void scheduleHotChunk(int gen, List<SimpleFeedModel.FeedItem> visible,
-                                  int start, boolean lightStream, long nowMs) {
-        if (dynamicBody == null) return;
-        dynamicBody.postOnAnimation(() -> {
-            if (gen != paintGeneration || dynamicBody == null || a.isFinishing()) return;
-            int end = Math.min(start + CHUNK_RENDER_BATCH, visible.size());
-            appendHotRange(visible, start, end, lightStream, nowMs);
-            if (end < visible.size()) {
-                scheduleHotChunk(gen, visible, end, lightStream, nowMs);
-            }
-        });
     }
 
     private void appendReadingRange(List<SimpleFeedModel.FeedItem> visible, int start, int end,
                                     boolean showRecommendBadges, boolean lightStream, long nowMs) {
         for (int i = start; i < end; i++) {
             SimpleFeedModel.FeedItem it = visible.get(i);
-            dynamicBody.addView(ZhihuReviewCardView.create(
-                    a, it, showRecommendBadges, nowMs, () -> openFeedItem(a, it)));
+            View card = ZhihuReviewCardView.create(
+                    a, it, showRecommendBadges, nowMs, () -> openFeedItem(a, it));
+            registerRenderedCard(it, card);
+            dynamicBody.addView(card);
             if (lightStream && i + 1 < visible.size()) {
                 addLightStreamDivider();
             }
         }
     }
 
-    private void scheduleReadingChunk(int gen, List<SimpleFeedModel.FeedItem> visible,
-                                      int start, boolean showRecommendBadges,
-                                      boolean lightStream, long nowMs) {
-        if (dynamicBody == null) return;
-        dynamicBody.postOnAnimation(() -> {
-            if (gen != paintGeneration || dynamicBody == null || a.isFinishing()) return;
-            int end = Math.min(start + CHUNK_RENDER_BATCH, visible.size());
-            appendReadingRange(visible, start, end, showRecommendBadges, lightStream, nowMs);
-            if (end < visible.size()) {
-                scheduleReadingChunk(gen, visible, end, showRecommendBadges, lightStream, nowMs);
-            }
-        });
+    private void registerRenderedCard(SimpleFeedModel.FeedItem it, View card) {
+        if (it == null) return;
+        String key = it.stableKey();
+        ZhihuReviewCardView.LiveStateHandle handle = ZhihuReviewCardView.liveHandleOf(card);
+        if (handle != null) {
+            renderedCardHandles.put(key, handle);
+        }
     }
 
     private void addLightStreamDivider() {
@@ -718,13 +1529,16 @@ final class SimpleFeedPage extends ShellActivity.Page {
         strip.setPadding(Ui.dp(a, 10), Ui.dp(a, 4), Ui.dp(a, 10), Ui.dp(a, 6));
 
         HorizontalStripScrollView scroller = new HorizontalStripScrollView(a);
+        channelScroller = scroller;
         LinearLayout tabsRow = Ui.row(a);
         tabsRow.setGravity(Gravity.BOTTOM);
 
         for (int i = 0; i < CHANNELS.length; i++) {
+            final int tabIdx = i;
             final String ch = CHANNELS[i];
             boolean active = ch.equals(selectedChannel);
             LinearLayout tab = Ui.column(a);
+            channelTabViews[i] = tab;
             tab.setGravity(Gravity.CENTER_HORIZONTAL);
             tab.setMinimumWidth(Ui.dp(a, 48));
             tab.setPadding(Ui.dp(a, 9), Ui.dp(a, 6), Ui.dp(a, 9), Ui.dp(a, 4));
@@ -754,9 +1568,8 @@ final class SimpleFeedPage extends ShellActivity.Page {
 
             Ui.clickable(tab, v -> {
                 if (!ch.equals(selectedChannel)) {
-                    selectedChannel = ch;
-                    updateChannelTabStyles();
-                    paintDynamicBody();
+                    int dir = tabIdx > currentChannelIndex() ? 1 : -1;
+                    switchToChannelAnimated(tabIdx, dir);
                 }
             });
             tabsRow.addView(tab, Ui.lp(Ui.WRAP, Ui.WRAP));
@@ -767,7 +1580,19 @@ final class SimpleFeedPage extends ShellActivity.Page {
             final int saved = channelsScrollX;
             scroller.post(() -> scroller.scrollTo(saved, 0));
         }
-        strip.addView(scroller, Ui.lp(Ui.MATCH, Ui.WRAP));
+        strip.addView(scroller, Ui.lp(0, Ui.WRAP, 1f));
+
+        // Compact 🔍 search icon that appears on the right edge when scrolling down collapses the search bar
+        compactSearchIcon = new ImageView(a);
+        compactSearchIcon.setImageResource(R.drawable.ic_web_search);
+        compactSearchIcon.setColorFilter(ZhihuReviewCardView.zhihuTitle(a));
+        compactSearchIcon.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        compactSearchIcon.setPadding(Ui.dp(a, 8), Ui.dp(a, 6), Ui.dp(a, 6), Ui.dp(a, 6));
+        compactSearchIcon.setContentDescription(a.getString(R.string.simple_search_btn));
+        compactSearchIcon.setVisibility(searchBarCollapsed ? View.VISIBLE : View.GONE);
+        Ui.clickable(compactSearchIcon, v -> openStandaloneSearch(""));
+        strip.addView(compactSearchIcon, Ui.lp(Ui.dp(a, 36), Ui.dp(a, 36)));
+
         return strip;
     }
 
@@ -791,27 +1616,30 @@ final class SimpleFeedPage extends ShellActivity.Page {
         }
     }
 
-    /** Updates per-channel count bubbles in place: amber when any item is unread, grey when all read. */
+    /** Updates per-channel count bubbles synced with Desktop Semantic Color System (unread orange, seen slate). */
     private void updateChannelTabBadges(
             List<SimpleFeedModel.FeedItem> sourceItems,
             Set<String> visibleProjIds,
+            Set<String> selectedAssignees,
             boolean allProjectsHidden,
             String feedScope) {
         com.masteryip.arkstudio.model.UnreadBadges.NeedsBadge[] badges =
                 SimpleFeedModel.computeChannelBadges(
-                        sourceItems, visibleProjIds, allProjectsHidden, CHANNELS, feedScope);
-        int warnBg = Ui.warn(a);
-        int seenBg = Ui.muted(a);
+                        sourceItems, visibleProjIds, selectedAssignees, allProjectsHidden, CHANNELS, feedScope);
+        int unreadBg = Ui.semUnreadSolid(a);
+        int onUnread = Ui.semOnUnread(a);
+        int seenBg = Ui.semSeenBg(a);
+        int seenFg = Ui.semSeen(a);
         for (int i = 0; i < CHANNELS.length; i++) {
             TextView pill = channelBadges[i];
             if (pill == null) continue;
             com.masteryip.arkstudio.model.UnreadBadges.NeedsBadge b = i < badges.length ? badges[i] : null;
             if (b == null || b.state == com.masteryip.arkstudio.model.UnreadBadges.NeedsBadge.State.NONE) {
-                Ui.styleBadgePill(pill, "", 0, Color.WHITE);
+                Ui.styleBadgePill(pill, "", 0, onUnread);
             } else if (b.state == com.masteryip.arkstudio.model.UnreadBadges.NeedsBadge.State.NEW) {
-                Ui.styleBadgePill(pill, b.label, warnBg, Color.WHITE);
+                Ui.styleBadgePill(pill, b.label, unreadBg, onUnread);
             } else {
-                Ui.styleBadgePill(pill, b.label, seenBg, Color.WHITE);
+                Ui.styleBadgePill(pill, b.label, seenBg, seenFg);
             }
         }
     }
@@ -887,8 +1715,8 @@ final class SimpleFeedPage extends ShellActivity.Page {
         return null;
     }
 
-    /** Authentic Xiaohongshu 2-column staggered masonry grid with progressive chunked append. */
-    private void renderXiaohongshuWaterfall(int gen, List<SimpleFeedModel.FeedItem> items) {
+    /** Authentic Xiaohongshu 2-column staggered masonry grid with on-demand lazy scroll pagination. */
+    private void renderXiaohongshuWaterfall(List<SimpleFeedModel.FeedItem> items) {
         SimpleFeedModel.WaterfallColumns cols = SimpleFeedModel.splitWaterfallColumns(items);
         LinearLayout masonry = Ui.row(a);
         masonry.setGravity(Gravity.TOP);
@@ -896,17 +1724,6 @@ final class SimpleFeedPage extends ShellActivity.Page {
 
         LinearLayout leftCol = Ui.column(a);
         LinearLayout rightCol = Ui.column(a);
-
-        int firstLeft = Math.min(WATERFALL_INITIAL_PER_COL, cols.left.size());
-        for (int i = 0; i < firstLeft; i++) {
-            SimpleFeedModel.FeedItem it = cols.left.get(i);
-            leftCol.addView(XiaohongshuCardView.create(a, it, () -> openFeedItem(a, it)));
-        }
-        int firstRight = Math.min(WATERFALL_INITIAL_PER_COL, cols.right.size());
-        for (int i = 0; i < firstRight; i++) {
-            SimpleFeedModel.FeedItem it = cols.right.get(i);
-            rightCol.addView(XiaohongshuCardView.create(a, it, () -> openFeedItem(a, it)));
-        }
 
         LinearLayout.LayoutParams leftLp = Ui.lp(0, Ui.WRAP, 1f);
         leftLp.setMarginEnd(Ui.dp(a, 4));
@@ -916,31 +1733,16 @@ final class SimpleFeedPage extends ShellActivity.Page {
         masonry.addView(rightCol, rightLp);
         dynamicBody.addView(masonry, Ui.lp(Ui.MATCH, Ui.WRAP));
 
-        if (firstLeft < cols.left.size() || firstRight < cols.right.size()) {
-            scheduleWaterfallChunk(gen, cols, leftCol, rightCol, firstLeft, firstRight);
-        }
-    }
-
-    private void scheduleWaterfallChunk(int gen, SimpleFeedModel.WaterfallColumns cols,
-                                        LinearLayout leftCol, LinearLayout rightCol,
-                                        int leftStart, int rightStart) {
-        if (dynamicBody == null) return;
-        dynamicBody.postOnAnimation(() -> {
-            if (gen != paintGeneration || dynamicBody == null || a.isFinishing()) return;
-            int leftEnd = Math.min(leftStart + WATERFALL_CHUNK_PER_COL, cols.left.size());
-            for (int i = leftStart; i < leftEnd; i++) {
-                SimpleFeedModel.FeedItem it = cols.left.get(i);
-                leftCol.addView(XiaohongshuCardView.create(a, it, () -> openFeedItem(a, it)));
-            }
-            int rightEnd = Math.min(rightStart + WATERFALL_CHUNK_PER_COL, cols.right.size());
-            for (int i = rightStart; i < rightEnd; i++) {
-                SimpleFeedModel.FeedItem it = cols.right.get(i);
-                rightCol.addView(XiaohongshuCardView.create(a, it, () -> openFeedItem(a, it)));
-            }
-            if (leftEnd < cols.left.size() || rightEnd < cols.right.size()) {
-                scheduleWaterfallChunk(gen, cols, leftCol, rightCol, leftEnd, rightEnd);
-            }
-        });
+        pagedVisible = items;
+        pagedWaterfall = true;
+        pagedCols = cols;
+        pagedLeftCol = leftCol;
+        pagedRightCol = rightCol;
+        pagedLeftRendered = 0;
+        pagedRightRendered = 0;
+        pagedRendered = 0;
+        pagedCap = FEED_SOFT_CAP;
+        appendNextFeedPage();
     }
 
     private View buildEmptyState() {
@@ -952,19 +1754,24 @@ final class SimpleFeedPage extends ShellActivity.Page {
         msg.setGravity(Gravity.CENTER);
         msg.setTextColor(ZhihuReviewCardView.zhihuMuted(a));
         card.addView(msg);
-        boolean hasHidden = UiModeStore.hasHiddenFeedProjects(a, a.session);
-        boolean hasFilter = hasHidden
+        boolean hasActiveFilters = UiModeStore.hasActiveFeedFilters(a, a.session);
+        boolean hasFilter = hasActiveFilters
                 || !SimpleFeedModel.FILTER_ALL.equals(selectedChannel)
                 || !searchQuery.trim().isEmpty();
         if (hasFilter) {
             Button reset = Ui.button(a, a.getString(R.string.simple_feed_reset_filter), false, false);
             reset.setOnClickListener(v -> {
-                boolean hadHidden = UiModeStore.hasHiddenFeedProjects(a, a.session);
+                boolean hadFilters = UiModeStore.hasActiveFeedFilters(a, a.session);
                 selectedChannel = SimpleFeedModel.FILTER_ALL;
                 searchQuery = "";
+                remoteSearchGeneration++;
+                remoteSearchQuery = "";
+                remoteSearchResults = Collections.emptyList();
+                remoteSearching = false;
                 if (searchInput != null) searchInput.setText("");
-                if (hadHidden) {
+                if (hadFilters) {
                     UiModeStore.clearHiddenFeedProjects(a, a.session);
+                    UiModeStore.clearSelectedFeedAssignees(a, a.session);
                     a.notifySimpleScopeOrLayoutChanged();
                 } else {
                     paintDynamicBody();
@@ -1010,14 +1817,14 @@ final class SimpleFeedPage extends ShellActivity.Page {
         final String projId = (item.projectId != null && !item.projectId.isEmpty())
                 ? item.projectId
                 : a.session.projectId;
-        final String query = (projId != null && !projId.isEmpty())
-                ? ("?project=" + ArkClient.enc(projId))
-                : "";
+        final ArkClient scoped = (projId != null && !projId.isEmpty())
+                ? client.forProject(projId)
+                : client;
         if (item.isSession()) {
             final String sid = item.sessionId;
             Async.run(a, () -> {
                 org.json.JSONArray ids = new org.json.JSONArray().put(sid);
-                return client.post("/api/agent-sessions/notices" + query,
+                return scoped.post("/api/agent-sessions/notices",
                         new JSONObject().put("seen", ids));
             }, ok -> BadgeStore.get().invalidate(), err -> {});
             return;
@@ -1025,10 +1832,15 @@ final class SimpleFeedPage extends ShellActivity.Page {
         final List<String> keys = SimpleFeedCache.collectSeenKeys(item);
         if (keys.isEmpty()) return;
         Async.run(a, () -> {
-            org.json.JSONArray arr = new org.json.JSONArray();
-            for (String k : keys) arr.put(k);
-            return client.post("/api/needs/seen" + query,
-                    new JSONObject().put("items", arr).put("opened", arr));
+            org.json.JSONArray itemsArr = new org.json.JSONArray();
+            org.json.JSONArray openedArr = new org.json.JSONArray();
+            for (String k : keys) {
+                itemsArr.put(k);
+                if (!SimpleFeedCache.isReplyNeedsKey(k)) openedArr.put(k);
+            }
+            JSONObject body = new JSONObject().put("items", itemsArr);
+            if (openedArr.length() > 0) body.put("opened", openedArr);
+            return scoped.post("/api/needs/seen", body);
         }, ok -> BadgeStore.get().invalidate(), err -> {});
     }
 
@@ -1055,24 +1867,9 @@ final class SimpleFeedPage extends ShellActivity.Page {
         AccountSession current = a.session;
         if (current == null) return;
         final String targetProj = (projectId == null || projectId.isEmpty()) ? current.projectId : projectId;
-        final String targetProjName = (projectName == null || projectName.isEmpty()) ? current.projectName : projectName;
         Async.run(a, () -> {
-            AccountSession active = current;
-            ArkClient client = a.api;
-            boolean switched = false;
-            if (!targetProj.isEmpty() && !targetProj.equals(active.projectId)) {
-                JSONObject sw = client.post("/api/mobile/session/project",
-                        new JSONObject()
-                                .put("project_id", targetProj)
-                                .put("permission", active.permission));
-                active = active.withProject(
-                        sw.optString("project_id", targetProj),
-                        sw.optString("project", targetProjName),
-                        sw.optString("permission", active.permission),
-                        sw.optString("access", active.projectAccess));
-                client = Accounts.client(active);
-                switched = true;
-            }
+            // Query target project via X-ARK-Project without mutating the user's active working project
+            ArkClient client = !targetProj.isEmpty() ? a.api.forProject(targetProj) : a.api;
             String foundId = "";
             String foundTitle = title == null ? "" : title;
             try {
@@ -1088,19 +1885,12 @@ final class SimpleFeedPage extends ShellActivity.Page {
                     }
                 }
             } catch (ApiException ignored) {}
-            return new Object[]{switched ? active : null, foundId, foundTitle};
+            return new String[]{foundId, foundTitle};
         }, result -> {
-            AccountSession updated = (AccountSession) result[0];
-            String foundId = (String) result[1];
-            String foundTitle = (String) result[2];
-            if (updated != null) {
-                a.session = updated;
-                a.api = Accounts.client(updated);
-                Accounts.update(a, updated);
-                BadgeStore.get().invalidate();
-            }
+            String foundId = result[0];
+            String foundTitle = result[1];
             if (!foundId.isEmpty()) {
-                a.startActivity(RunActivity.intent(a, foundId, foundTitle));
+                a.startActivity(RunActivity.intent(a, foundId, foundTitle, targetProj));
             } else {
                 a.startActivity(new Intent(a, AssistantActivity.class));
             }
@@ -1110,32 +1900,10 @@ final class SimpleFeedPage extends ShellActivity.Page {
         });
     }
 
-    /** Opens a session in RunActivity without bouncing through Full Mode ShellActivity. */
+    /** Opens a session in RunActivity scoped via X-ARK-Project without switching the user's active working project. */
     static void openSessionDirectly(BaseActivity a, String projectId, String projectName,
                                     String sessionId, String title) {
         if (a == null || sessionId == null || sessionId.isEmpty()) return;
-        Intent dest = RunActivity.intent(a, sessionId, title);
-        if (projectId == null || projectId.isEmpty() || projectId.equals(a.session.projectId)) {
-            a.startActivity(dest);
-            return;
-        }
-        AccountSession current = a.session;
-        Async.run(a, () -> {
-            JSONObject switched = a.api.post("/api/mobile/session/project",
-                    new JSONObject()
-                            .put("project_id", projectId)
-                            .put("permission", current.permission));
-            return current.withProject(
-                    switched.optString("project_id", projectId),
-                    switched.optString("project", projectName == null ? projectId : projectName),
-                    switched.optString("permission", current.permission),
-                    switched.optString("access", current.projectAccess));
-        }, updated -> {
-            a.session = updated;
-            a.api = Accounts.client(updated);
-            Accounts.update(a, updated);
-            BadgeStore.get().invalidate();
-            a.startActivity(dest);
-        }, a::toastError);
+        a.startActivity(RunActivity.intent(a, sessionId, title, projectId));
     }
 }

@@ -63,6 +63,8 @@ public abstract class BaseActivity extends AppCompatActivity {
     private boolean refreshSpinning;
     private final BadgeStore.Listener badgeListener = this::applyBadges;
     private UserAvatar accountButton;
+    private String lastMeFetchedUserKey = "";
+    private long lastMeFetchedAtMs = 0L;
     protected TextView subtitleView;
     protected LinearLayout actions;
     protected SwipeRefreshLayout refresher;
@@ -133,6 +135,11 @@ public abstract class BaseActivity extends AppCompatActivity {
         ensureThemeConsistent();
     }
 
+    /** Subclasses (e.g. ShellActivity) can defer background badge refresh past the back-transition frames. */
+    protected boolean deferResumeBadgeRefresh() {
+        return false;
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
@@ -140,7 +147,9 @@ public abstract class BaseActivity extends AppCompatActivity {
         if (workspaceFrame && session != null && api != null) {
             BadgeStore.get().addListener(badgeListener);
             applyBadges();
-            BadgeStore.get().refresh(session, api, false);
+            if (!deferResumeBadgeRefresh()) {
+                BadgeStore.get().refresh(session, api, false);
+            }
         }
     }
 
@@ -330,12 +339,12 @@ public abstract class BaseActivity extends AppCompatActivity {
             up.setImageResource(R.drawable.ic_web_back);
             up.setColorFilter(Ui.text(this));
             up.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-            int pad = Ui.dp(this, 10);
+            int pad = Ui.dp(this, 12);
             up.setPadding(pad, pad, pad, pad);
             up.setContentDescription(getString(R.string.back));
             up.setTooltipText(getString(R.string.back));
-            Ui.clickable(up, v -> finish());
-            topBar.addView(up, Ui.lp(Ui.dp(this, 42), Ui.dp(this, 42)));
+            Ui.clickable(up, v -> onBackPressed());
+            topBar.addView(up, Ui.lp(Ui.dp(this, 46), Ui.dp(this, 46)));
         }
         if (workspaceFrame) {
             FrameLayout prismWrap = new FrameLayout(this);
@@ -345,7 +354,7 @@ public abstract class BaseActivity extends AppCompatActivity {
             int inset = Ui.dp(this, 7);
             projectButton.setPadding(inset, inset, inset, inset);
             prismWrap.addView(projectButton, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH, Gravity.CENTER));
-            projectPrismDot = Ui.unreadDot(this, Ui.warn(this), false);
+            projectPrismDot = Ui.unreadDot(this, Ui.unreadBadge(this), false);
             projectPrismDot.setVisibility(View.GONE);
             projectPrismDot.setContentDescription(getString(R.string.badge_other_projects));
             FrameLayout.LayoutParams dotLp = new FrameLayout.LayoutParams(
@@ -360,7 +369,7 @@ public abstract class BaseActivity extends AppCompatActivity {
         titleView = Ui.oneLine(Ui.label(this, title, 16, Ui.text(this), true));
         titleLine.addView(titleView, Ui.lp(Ui.WRAP, Ui.WRAP));
         if (workspaceFrame) {
-            projectTitleDot = Ui.unreadDot(this, Ui.warn(this), false);
+            projectTitleDot = Ui.unreadDot(this, Ui.unreadBadge(this), false);
             projectTitleDot.setVisibility(View.GONE);
             projectTitleDot.setContentDescription(getString(R.string.badge_other_projects));
             titleLine.addView(projectTitleDot, Ui.margins(this, Ui.dp(this, 7), Ui.dp(this, 7), 6, 0, 0, 0));
@@ -440,6 +449,7 @@ public abstract class BaseActivity extends AppCompatActivity {
 
     void applyProfileAvatar(org.json.JSONObject profile) {
         if (session == null || profile == null) return;
+        com.masteryip.arkstudio.ui.ArkTheme.applyFromMe(profile);
         org.json.JSONObject resolved = profile.has("profile") && profile.optJSONObject("profile") != null
                 ? profile.optJSONObject("profile")
                 : profile;
@@ -457,14 +467,23 @@ public abstract class BaseActivity extends AppCompatActivity {
         final UserAvatar display = accountButton;
         final MobileWorkspaceBar bar = workspaceBar;
         final com.masteryip.arkstudio.data.AccountSession account = session;
-        org.json.JSONObject cachedProfile = SimpleFeedCache.peekMeProfile(account);
+        // Lock-free RAM peek (0.00ms, never blocks on disk I/O or SimpleFeedCache monitor during onResume).
+        org.json.JSONObject cachedProfile = SimpleFeedCache.peekMeProfileFast(account);
         if (cachedProfile != null) {
             applyProfileAvatar(cachedProfile);
         } else if (bar != null) {
             bar.bindProfileAvatar(MainActivity.displayUser(account), null);
         }
-        if (api != null) {
+        String userKey = account.serverUrl + "|" + account.user;
+        long now = android.os.SystemClock.elapsedRealtime();
+        boolean needMeFetch = cachedProfile == null
+                || !userKey.equals(lastMeFetchedUserKey)
+                || (now - lastMeFetchedAtMs) > 60_000L;
+        if (api != null && needMeFetch) {
+            lastMeFetchedUserKey = userKey;
+            lastMeFetchedAtMs = now;
             com.masteryip.arkstudio.ui.Async.run(this, () -> api.get("/api/me"), response -> {
+                if (response != null) SimpleFeedCache.saveMe(account, response);
                 if (session == account && (display == accountButton || bar == workspaceBar)) {
                     org.json.JSONObject profile = response == null ? null : response.optJSONObject("profile");
                     if (profile != null) applyProfileAvatar(profile);
@@ -514,19 +533,19 @@ public abstract class BaseActivity extends AppCompatActivity {
 
     @Override
     public void startActivity(Intent intent, Bundle options) {
-        boolean suppressTransition = workspaceFrame && intent != null && intent.getComponent() != null
+        boolean internalActivity = intent != null && intent.getComponent() != null
                 && getPackageName().equals(intent.getComponent().getPackageName());
-        if (suppressTransition) {
+        if (internalActivity) {
             intent.addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION);
         }
         super.startActivity(intent, options);
-        if (suppressTransition) overridePendingTransition(0, 0);
+        if (internalActivity) overridePendingTransition(0, 0);
     }
 
     @Override
     public void finish() {
         super.finish();
-        if (workspaceFrame) overridePendingTransition(0, 0);
+        overridePendingTransition(0, 0);
     }
 
     /** A secondary page can expose the primary destination even while its tab is highlighted. */
@@ -610,6 +629,11 @@ public abstract class BaseActivity extends AppCompatActivity {
         return fallback;
     }
 
+    /** Subclasses (e.g. Simple Mode Messages) may override how the bottom Messages-tab badge is derived. */
+    protected UnreadBadges.SessionBadge resolveMessagesTabBadge(UnreadBadges.SessionBadge fallback) {
+        return fallback;
+    }
+
     /** Applies the latest {@link BadgeStore} state across bottom nav, top bar, header dot and Runs chip. */
     protected void applyBadges() {
         if (!workspaceFrame || isFinishing() || isDestroyed()) return;
@@ -620,22 +644,24 @@ public abstract class BaseActivity extends AppCompatActivity {
         UnreadBadges.BoardBadge board = store.board();
         int otherNew = store.otherProjectsNew();
 
-        if (workspaceBar != null) workspaceBar.updateBadges(resolveHomeTabBadge(needs), sessions);
+        if (workspaceBar != null) {
+            workspaceBar.updateBadges(resolveHomeTabBadge(needs), resolveMessagesTabBadge(sessions));
+        }
 
         if (inboxBadgeView != null) {
             if (inbox.state == UnreadBadges.InboxBadge.State.NEW) {
-                Ui.styleBadgePill(inboxBadgeView, inbox.label, Ui.primaryBtn(this), Color.WHITE);
+                Ui.styleBadgePill(inboxBadgeView, inbox.label, Ui.semUnreadSolid(this), Ui.semOnUnread(this));
             } else if (inbox.state == UnreadBadges.InboxBadge.State.SEEN) {
-                Ui.styleBadgePill(inboxBadgeView, inbox.label, Ui.muted(this), Color.WHITE);
+                Ui.styleBadgePill(inboxBadgeView, inbox.label, Ui.semSeenBg(this), Ui.semSeen(this));
             } else {
-                Ui.styleBadgePill(inboxBadgeView, "", 0, Color.WHITE);
+                Ui.styleBadgePill(inboxBadgeView, "", 0, Ui.semOnUnread(this));
             }
         }
         if (boardBadgeView != null) {
             if (board.totalNew > 0) {
-                Ui.styleBadgePill(boardBadgeView, board.label, Ui.warn(this), Color.WHITE);
+                Ui.styleBadgePill(boardBadgeView, board.label, Ui.semUnreadSolid(this), Ui.semOnUnread(this));
             } else {
-                Ui.styleBadgePill(boardBadgeView, "", 0, Color.WHITE);
+                Ui.styleBadgePill(boardBadgeView, "", 0, Ui.semOnUnread(this));
             }
         }
         boolean showOther = otherNew > 0;
@@ -648,11 +674,11 @@ public abstract class BaseActivity extends AppCompatActivity {
         }
         if (runsTabBadge != null) {
             if (sessions.state == UnreadBadges.SessionBadge.State.ERROR) {
-                Ui.styleBadgePill(runsTabBadge, sessions.label, Ui.danger(this), Color.WHITE);
+                Ui.styleBadgePill(runsTabBadge, sessions.label, Ui.semErrorSolid(this), Ui.semOnError(this));
             } else if (sessions.state == UnreadBadges.SessionBadge.State.NEW) {
-                Ui.styleBadgePill(runsTabBadge, sessions.label, Ui.warn(this), Color.WHITE);
+                Ui.styleBadgePill(runsTabBadge, sessions.label, Ui.semUnreadSolid(this), Ui.semOnUnread(this));
             } else {
-                Ui.styleBadgePill(runsTabBadge, "", 0, Color.WHITE);
+                Ui.styleBadgePill(runsTabBadge, "", 0, Ui.semOnUnread(this));
             }
         }
     }

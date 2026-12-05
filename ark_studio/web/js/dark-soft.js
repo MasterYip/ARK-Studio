@@ -89,17 +89,34 @@ export function softenColor(hex, role = "hue", surfaces = DARK_SURFACES) {
 
 // Theme tokens and the role each one gets.  Surfaces, lines and the derived
 // soft backgrounds are already dark and stay as they are.
+export const SEMANTIC_SOFT_ROLES = [
+  "unread", "warn", "error", "ok", "running", "info", "comment", "assigned",
+];
+
 export const TOKEN_ROLES = {
   "--ink": "text",
   "--accent": "fill", "--blue": "fill",
   "--accent-2": "link", "--btn-ink": "link", "--tag-hover-ink": "link",
   "--green": "hue", "--amber": "hue", "--red": "hue", "--violet": "hue", "--pink": "hue",
+  "--sem-unread": "hue", "--sem-warn": "hue", "--sem-error": "hue",
+  "--sem-ok": "hue", "--sem-running": "hue", "--sem-info": "hue",
+  "--sem-comment": "hue", "--sem-assigned": "hue",
+  "--sem-unread-solid": "fill", "--sem-warn-solid": "fill", "--sem-error-solid": "fill",
+  "--sem-ok-solid": "fill", "--sem-running-solid": "fill", "--sem-info-solid": "fill",
+  "--sem-comment-solid": "fill", "--sem-assigned-solid": "fill",
 };
+
+function contrastInk(bgHex) {
+  const w = contrastRatio("#ffffff", bgHex);
+  const d = contrastRatio("#0b1017", bgHex);
+  if (w >= d) return w >= 4.5 ? "#ffffff" : "#000000";
+  return d >= 4.5 ? "#0b1017" : "#000000";
+}
 
 /**
  * Softened values for the theme tokens.  `get(name)` returns the current
  * value; non-hex values are skipped.  `surfaces` are the active dark
- * background and card.  `--accent-ink` follows the new accent.
+ * background and card.  `--accent-ink` and `--sem-on-*` follow the new fills.
  */
 export function softTokens(get, surfaces = DARK_SURFACES, readable = null) {
   const out = {};
@@ -108,6 +125,10 @@ export function softTokens(get, surfaces = DARK_SURFACES, readable = null) {
     if (HEX.test(value)) out[name] = softenColor(value, role, surfaces);
   }
   if (out["--accent"] && readable) out["--accent-ink"] = readable("#ffffff", [out["--accent"]]);
+  for (const role of SEMANTIC_SOFT_ROLES) {
+    const solid = out[`--sem-${role}-solid`];
+    if (solid) out[`--sem-on-${role}`] = contrastInk(solid);
+  }
   return out;
 }
 

@@ -333,7 +333,14 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
             hydrateFromWarmCache(false);
         }
         updateSurfaces();
-        if (force != null) force.onResume();
+        if (force != null) {
+            final ForceSurface targetForce = force;
+            rootView.postOnAnimation(() -> {
+                if (force == targetForce && !a.isFinishing() && !a.isDestroyed()) {
+                    targetForce.onResume();
+                }
+            });
+        }
         if (!loaded) {
             if (graph != null && scene == null && force != null) {
                 renderGraph(true);
@@ -390,6 +397,7 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
         bootstrapProjectId = "";
         metaLoaded = false;
         loadingInFlight = false;
+        warmDiskRequested = false;
         mapLoadStartMs = 0L;
         cancelLoadingFallback();
         graphCache.clear();
@@ -436,11 +444,30 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
 
     // --------------------------------------------------- Network & Data
 
+    private boolean warmDiskRequested;
+
     private boolean hydrateFromWarmCache(boolean renderNow) {
         if (graph != null || !activeTopicRef.isEmpty() || a.session == null) return false;
-        SimpleFeedCache.MapSnapshot warm = SimpleFeedCache.peekMap(a.session);
-        if (warm == null || warm.graph == null) return false;
+        SimpleFeedCache.MapSnapshot warm = SimpleFeedCache.peekMapFast(a.session);
+        if (warm == null || warm.graph == null) {
+            if (!warmDiskRequested) {
+                warmDiskRequested = true;
+                final com.masteryip.arkstudio.data.AccountSession snapSession = a.session;
+                final int gen = fetchGeneration;
+                SimpleFeedCache.warmMapDiskAsync(a, snapSession, diskSnap -> {
+                    if (gen != fetchGeneration || graph != null || !activeTopicRef.isEmpty()
+                            || a.isFinishing() || a.isDestroyed() || a.session != snapSession) return;
+                    applyWarmMapSnapshotAsync(diskSnap, true);
+                });
+            }
+            return false;
+        }
+        applyWarmMapSnapshotAsync(warm, renderNow);
+        return true;
+    }
 
+    private void applyWarmMapSnapshotAsync(SimpleFeedCache.MapSnapshot warm, boolean renderNow) {
+        if (warm == null || warm.graph == null || a.session == null) return;
         final String projectId = safe(a.session.projectId);
         if (warm.topics != null) {
             rawTopics = warm.topics;
@@ -463,13 +490,23 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
             bootstrapProjectId = projectId;
         }
         graphCache.put("", warm.graph);
-        graph = new GraphModel(warm.graph, linePrefix);
-        if (!graph.nodes.containsKey(selected)) selected = "";
         renderControlRow();
-        if (renderNow) {
-            renderGraph(true);
-        }
-        return true;
+        final int gen = fetchGeneration;
+        final JSONObject rawGraphJson = warm.graph;
+        final String prefix = linePrefix;
+        // Build GraphModel off the main thread so switching to Map never blocks UI frames.
+        SimpleFeedCache.runBackground(() -> {
+            GraphModel built = new GraphModel(rawGraphJson, prefix);
+            Async.main().post(() -> {
+                if (gen != fetchGeneration || graph != null || !activeTopicRef.isEmpty()
+                        || a.isFinishing() || a.isDestroyed()) return;
+                graph = built;
+                if (!graph.nodes.containsKey(selected)) selected = "";
+                if (renderNow) {
+                    renderGraph(true);
+                }
+            });
+        });
     }
 
     private static String graphPath(String topicRef) {

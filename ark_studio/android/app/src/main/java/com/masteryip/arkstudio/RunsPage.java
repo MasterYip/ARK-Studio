@@ -157,7 +157,7 @@ final class RunsPage extends ShellActivity.Page {
         if (!unseenOutcome.isEmpty()) {
             boolean errDot = "error".equals(unseenOutcome);
             boolean waitRing = "waiting".equals(unseenOutcome);
-            row.addView(Ui.unreadDot(a, errDot ? Ui.danger(a) : Ui.warn(a), waitRing));
+            row.addView(Ui.unreadDot(a, Ui.unreadBadge(a), waitRing));
         }
         row.addView(Ui.chip(a, "● " + RunActivity.statusLabel(a, status),
                 Ui.statusColor(a, status), Ui.statusSoft(a, status)));

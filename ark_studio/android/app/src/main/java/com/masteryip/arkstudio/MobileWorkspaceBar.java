@@ -139,7 +139,7 @@ final class MobileWorkspaceBar extends LinearLayout {
             simpleMeAvatarRing.setPadding(Ui.dp(a, 1.5f), Ui.dp(a, 1.5f), Ui.dp(a, 1.5f), Ui.dp(a, 1.5f));
             String userLabel = a.session == null ? "Me" : MainActivity.displayUser(a.session);
             simpleMeAvatar = new UserAvatar(a, userLabel, 21);
-            JSONObject cachedProfile = SimpleFeedCache.peekMeProfile(a.session);
+            JSONObject cachedProfile = SimpleFeedCache.peekMeProfileFast(a.session);
             if (cachedProfile != null) {
                 simpleMeAvatar.bind(userLabel, cachedProfile);
             }
@@ -234,25 +234,30 @@ final class MobileWorkspaceBar extends LinearLayout {
         }
     }
 
-    /** Updates bottom-bar unread pills on HOME (amber/grey) and EXECUTE (red/amber). */
+    /** Updates bottom-bar count pills synced with Desktop Semantic Color System (unread orange, seen slate, error red). */
     void updateBadges(UnreadBadges.NeedsBadge needs, UnreadBadges.SessionBadge sessions) {
         Context c = getContext();
+        int unreadBg = Ui.semUnreadSolid(c);
+        int onUnread = Ui.semOnUnread(c);
+        int seenBg = Ui.semSeenBg(c);
+        int seenFg = Ui.semSeen(c);
         if (homeBadge != null) {
             if (needs == null || needs.state == UnreadBadges.NeedsBadge.State.NONE) {
-                Ui.styleBadgePill(homeBadge, "", 0, Color.WHITE);
+                Ui.styleBadgePill(homeBadge, "", 0, onUnread);
             } else if (needs.state == UnreadBadges.NeedsBadge.State.NEW) {
-                Ui.styleBadgePill(homeBadge, needs.label, Ui.warn(c), Color.WHITE);
+                Ui.styleBadgePill(homeBadge, needs.label, unreadBg, onUnread);
             } else {
-                Ui.styleBadgePill(homeBadge, needs.label, Ui.muted(c), Color.WHITE);
+                Ui.styleBadgePill(homeBadge, needs.label, seenBg, seenFg);
             }
         }
         if (executeBadge != null) {
             if (sessions == null || sessions.state == UnreadBadges.SessionBadge.State.NONE) {
-                Ui.styleBadgePill(executeBadge, "", 0, Color.WHITE);
-            } else if (sessions.state == UnreadBadges.SessionBadge.State.ERROR) {
-                Ui.styleBadgePill(executeBadge, sessions.label, Ui.danger(c), Color.WHITE);
+                Ui.styleBadgePill(executeBadge, "", 0, onUnread);
+            } else if (!simpleMode && sessions.state == UnreadBadges.SessionBadge.State.ERROR) {
+                Ui.styleBadgePill(executeBadge, sessions.label, Ui.semErrorSolid(c), Ui.semOnError(c));
             } else {
-                Ui.styleBadgePill(executeBadge, sessions.label, Ui.warn(c), Color.WHITE);
+                // Simple Mode Messages tab badge always uses the unified unread color (--sem-unread-solid: #C2410C).
+                Ui.styleBadgePill(executeBadge, sessions.label, unreadBg, onUnread);
             }
         }
     }

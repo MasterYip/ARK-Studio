@@ -12,16 +12,19 @@
 
 import { h } from "./dom.js";
 import { t, getLang } from "./i18n.js";
-import { api, pluginRequest, authenticatedUrl } from "./api.js";
+import { api, apiFor, pluginRequest, authenticatedUrl } from "./api.js";
 import { toast, openModal } from "./components.js";
 import { icon } from "./icons.js";
 import { registerView, unregisterView, setViewCatalog, isViewDisplayed, WORKBENCH_CHANGED } from "./workbench.js";
+import { refreshNeeds } from "./needs-ui.js";
+import { reviewAcceptStatus, reviewSendBackStatus } from "./review-model.js";
 import {
   createRegistry, BUILTIN_MANIFESTS, pluginTitle, pluginViewId, gateRequest, pluginState, publicNode, publicGraph,
+  hiddenInspectorSections,
 } from "./view-plugins.js";
 import {
   createWriteGrants, authorizeWrite, applyWriteOps, summarizeWriteOps, createEventHub, createPluginStorage,
-  createRateLimits, publicNodeDetail, publicTheme, MAX_MEDIA_BYTES,
+  createRateLimits, publicNodeDetail, publicTheme, publicComments, publicReview, MAX_MEDIA_BYTES,
 } from "./plugin-api.js";
 import { listPlugins, userPluginsEnabled, pluginDataBackend } from "./plugin-store.js";
 
@@ -111,6 +114,19 @@ function wireEvents() {
   window.addEventListener(WORKBENCH_CHANGED, () => all("layout"));
   // Live sync (app.js): touched unit ids, or null when anything may have changed.
   window.addEventListener("ark:units-touched", (event) => pluginEvents.emit("graph", { uids: touchedUids(event.detail?.ids) }));
+  window.addEventListener("ark:comments-changed", (event) => {
+    pluginEvents.emit("comments:changed", {
+      uid: event.detail?.uid || null,
+      comments: publicComments(event.detail?.comments),
+    });
+  });
+  window.addEventListener("ark:review-changed", (event) => {
+    pluginEvents.emit("review:changed", {
+      uid: event.detail?.uid || null,
+      action: String(event.detail?.action || ""),
+      status: String(event.detail?.status || ""),
+    });
+  });
   window.addEventListener("ark:project-switched", (event) => {
     writeGrants.projectChanged(event.detail?.id || "");
     pluginEvents.emit("project");
@@ -128,6 +144,10 @@ export function initPluginHost(ctx) {
   hostCtx = ctx;
   wireEvents();
   for (const record of registry.list()) if (record.api) record.api.ctx = ctx;
+}
+
+export function hiddenInspectorSectionsForActivePlugins() {
+  return hiddenInspectorSections(registry.list().map((record) => record.manifest));
 }
 
 // ------------------------------------------------------------ user plugins
@@ -387,6 +407,70 @@ const HANDLERS = {
     const data = await pluginRequest(plugin.id, "/api/plugins/ai/chat", { method: "POST", body: { plugin: plugin.id, ...params } });
     return { message: String(data?.message || ""), proposals: data?.proposals || [], reads: data?.reads || [], model: String(data?.model || "") };
   },
+  // Plugin Platform v2 (P0 / D-0116): install-time granted comments & review APIs (no runtime confirmation popups).
+  "comments:list": async (record, params) => {
+    const data = await apiFor(hostCtx).unit(params.uid || params.id);
+    const unit = data?.unit || data;
+    return { uid: String(unit?.uid || params.uid || ""), comments: publicComments(unit?.comments) };
+  },
+  "comments:add": async (record, params, plugin) => {
+    const client = apiFor(hostCtx);
+    const payload = { body: params.body, kind: params.kind };
+    if (params.reply_to !== undefined) payload.reply_to = params.reply_to;
+    const data = await client.addComment(params.uid, payload);
+    const fresh = Array.isArray(data?.comments) ? data.comments : [];
+    if (hostCtx?.S?.detail?.uid === params.uid && fresh.length) hostCtx.S.detail.comments = fresh;
+    window.dispatchEvent(new CustomEvent("ark:comments-changed", {
+      detail: { uid: params.uid, comments: fresh, origin: "plugin", pluginId: plugin.id },
+    }));
+    if (hostCtx?.applyProject && (hostCtx.S?.needsYou || []).some((item) => item.uid === params.uid)) {
+      client.project().then((proj) => hostCtx.applyProject(proj, { render: false })).catch(() => {});
+    }
+    return { id: data?.comment?.id ?? data?.id ?? null, comments: publicComments(fresh) };
+  },
+  "comments:resolve": async (record, params, plugin) => {
+    const client = apiFor(hostCtx);
+    const data = await client.resolveComment(params.uid, params.commentId, params.resolved);
+    const fresh = Array.isArray(data?.comments) ? data.comments : [];
+    if (hostCtx?.S?.detail?.uid === params.uid && fresh.length) hostCtx.S.detail.comments = fresh;
+    window.dispatchEvent(new CustomEvent("ark:comments-changed", {
+      detail: { uid: params.uid, comments: fresh, origin: "plugin", pluginId: plugin.id },
+    }));
+    return { id: params.commentId, resolved: params.resolved, comments: publicComments(fresh) };
+  },
+  "review:get": async (record, params) => {
+    const data = await apiFor(hostCtx).unitReview(params.uid || params.id);
+    return publicReview(data);
+  },
+  "review:decide": async (record, params, plugin) => {
+    const client = apiFor(hostCtx);
+    const unitResp = await client.unit(params.uid);
+    const unit = unitResp?.unit || unitResp || {};
+    const commentKind = params.action === "accept" ? "accepted"
+      : params.action === "send_back" ? "sent_back" : "decided";
+    const nextStatus = params.action === "accept" ? reviewAcceptStatus(unit)
+      : params.action === "send_back" ? reviewSendBackStatus(unit) : "done";
+    let comments = null;
+    if (params.note) {
+      const added = await client.addComment(params.uid, { body: params.note, kind: commentKind });
+      comments = Array.isArray(added?.comments) ? added.comments : null;
+    }
+    await client.updateUnit(params.uid, { status: nextStatus });
+    if (hostCtx?.S?.detail?.uid === params.uid) {
+      hostCtx.S.detail.status = nextStatus;
+      if (comments) hostCtx.S.detail.comments = comments;
+    }
+    if (comments) {
+      window.dispatchEvent(new CustomEvent("ark:comments-changed", {
+        detail: { uid: params.uid, comments, origin: "plugin", pluginId: plugin.id },
+      }));
+    }
+    if (hostCtx) refreshNeeds(hostCtx).catch(() => {});
+    window.dispatchEvent(new CustomEvent("ark:review-changed", {
+      detail: { uid: params.uid, action: params.action, status: nextStatus, origin: "plugin", pluginId: plugin.id },
+    }));
+    return { uid: params.uid, action: params.action, status: nextStatus, ok: true };
+  },
 };
 
 // The bar above a plugin's view while it may write without asking (drawn by
@@ -421,6 +505,16 @@ function sandboxAdapter(item) {
   // Event payloads carry only what the plugin's read permissions allow.
   const eventData = (event, data) => {
     if (event === "graph") return granted.includes("graph:read") ? data : {};
+    if (event === "comments:changed") {
+      return granted.includes("comments:read")
+        ? { uid: data?.uid || null, comments: Array.isArray(data?.comments) ? data.comments : [] }
+        : {};
+    }
+    if (event === "review:changed") {
+      return granted.includes("review:read")
+        ? { uid: data?.uid || null, action: String(data?.action || ""), status: String(data?.status || "") }
+        : {};
+    }
     if (event === "selection") {
       const unit = hostState(record()).selection;
       return granted.includes("selection:read") ? { uid: unit?.uid || null } : {};
@@ -455,7 +549,11 @@ function sandboxAdapter(item) {
           pluginEvents.drop(viewId);
           frame.contentWindow.postMessage({
             type: "ark-plugin-load", channel, html: item.html, granted,
-            manifest: { id: item.manifest.id, name: item.manifest.name, version: item.manifest.version },
+            manifest: {
+              id: item.manifest.id, name: item.manifest.name, version: item.manifest.version,
+              ...(Array.isArray(item.manifest.hide_sections) && item.manifest.hide_sections.length
+                ? { hide_sections: item.manifest.hide_sections.slice() } : {}),
+            },
             state: pluginState(hostState(record()), granted),
           }, "*");
           return;

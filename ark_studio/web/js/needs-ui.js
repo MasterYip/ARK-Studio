@@ -2,7 +2,7 @@
 // Research › Review page (views/review.js): the item row, the category
 // filter bar, and the dialogs that accept, send back, decide or comment.
 // The pure parts live in needs-model.js.
-import { h, fmtDate, fmtDateTime, relativeTime, richText, typeColor, autoGrowTextarea } from "./dom.js";
+import { h, fmtDate, fmtDateTime, relativeTime, richText, inlineRichText, typesetMath, typeColor, autoGrowTextarea } from "./dom.js";
 import { t, typeLabel } from "./i18n.js";
 import { keepDraft, dropDraft } from "./drafts.js";
 import { attachImagePaste, textWithImages } from "./image-paste.js";
@@ -21,20 +21,21 @@ import {
 } from "./needs-model.js";
 import { FOLD_ACTIONS, getShortcut, matchChord, shortcutLabel } from "./shortcuts.js";
 import {
-  anchorLabel, anchorUnit, resolveHeadingAnchor, changeSummary, changesText, clockLabel, diffBlocks, keyNumber, noteParts, reviewCardText,
+  anchorLabel, anchorUnit, resolveHeadingAnchor, changeSummary, changesText, clockLabel, diffBlocks, keyNumber, noteParts, richNoteParts, reviewCardText,
   isApprovalReview, reviewKindOf, reviewAcceptStatus, reviewSendBackStatus, reviewChipKey, reviewAcceptLabelKey,
   reviewAcceptTitleKey, reviewAcceptNoteKey, reviewAcceptedToastKey, reviewGroupChipKey,
 } from "./review-model.js";
 import { authorName, plainExcerpt, replyNotice, replyPayload, threadComments } from "./comments-model.js";
 import { commentBody } from "./comments.js";
 import { openConversation } from "./agent-messages.js";
-import { revealComment, revealElement } from "./comment-reveal.js";
+import { revealElement } from "./comment-reveal.js";
 import { currentUsername, displayName } from "./users.js";
 import { assigneeChip } from "./assignee.js";
 import { attachChipGroupMenu } from "./filter-chip-menu.js";
 import { needsGroupAction } from "./filter-group-model.js";
 import { tagTree } from "./tag-tree.js";
 import { buildTagTree, subtreePaths } from "./tag-tree-model.js";
+import { createMarkerStarButton } from "./marker-actions.js";
 
 /** Fired on `document` after the needs list was reloaded (refreshNeeds). */
 export const NEEDS_CHANGED = "ark:needs-changed";
@@ -359,8 +360,7 @@ export async function openReply(ctx, reply) {
     openConversation(reply.target, { unit: reply.uid || "", projectId: ctx.S.project?.id || "", label: replyNotice(reply).who });
     return;
   }
-  await ctx.openUnit(reply.uid);
-  revealComment(reply.id);
+  await ctx.openUnit(reply.uid, null, { revealPane: true, focusCommentId: reply.id });
 }
 
 /**
@@ -744,15 +744,58 @@ export function inlineComposer(ctx, item, kind, open) {
     if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); note.blur(); note.closest(".hc-item")?.focus(); }
   });
   const btn = (text, fn, { cls = "ghost", iconName = "", action = "" } = {}) => h("button", {
-    class: `btn sm ${cls}`, type: "button", dataset: { inlineAction: action }, onclick: run(fn),
-  }, iconName ? icon(iconName, "sm") : null, text);
+    class: `btn sm ${cls} needs-act-btn`, type: "button", title: text, "aria-label": text, dataset: { inlineAction: action }, onclick: run(fn),
+  }, iconName ? icon(iconName, "sm") : null, h("span", { class: "needs-act-lbl" }, text));
+
+  const openInspectorAt = async (section) => {
+    if (ctx?.openUnit && item.uid) {
+      await ctx.openUnit(item.uid, null, { revealPane: true, focusSection: section });
+      return;
+    }
+    await open();
+  };
+  const commentCnt = Math.max(Number(item.comments) || 0, Number(item.comments_open) || 0);
+  const mediaCnt = Array.isArray(item.media) ? item.media.length : 0;
+  const cachedUnit = (ctx?.S?.units || []).find((u) => u && (u.uid === item.uid || u.id === item.id));
+  const initialTags = Array.isArray(item.tags) && item.tags.length
+    ? item.tags
+    : (Array.isArray(cachedUnit?.tags) ? cachedUnit.tags : []);
+  const commentTitle = commentCnt > 0 ? t("simple_feed.comments_n", { n: commentCnt }) : t("simple_feed.modal.tab_comments");
+  const attachTitle = mediaCnt > 0 ? t("simple_feed.attachments_n", { n: mediaCnt }) : t("simple_feed.modal.tab_attachments");
+  const starBtn = item.uid ? createMarkerStarButton({
+    ctx,
+    unitUid: item.uid,
+    initialTags,
+    onTagsUpdated: (nextTags) => { item.tags = nextTags; },
+    className: "sf-util-btn sf-star-btn needs-util-btn",
+    iconSize: "sm",
+  }) : null;
+  const utils = item.uid ? h("div", { class: "needs-inline-utils" },
+    starBtn,
+    h("button", {
+      class: `sf-util-btn needs-util-btn${commentCnt > 0 ? "" : " is-empty"}`,
+      type: "button",
+      title: commentTitle,
+      "aria-label": commentTitle,
+      dataset: { inlineAction: "open-comments" },
+      onclick: (ev) => { ev.stopPropagation(); openInspectorAt("comments"); },
+    }, icon("message", "sm"), commentCnt > 0 ? h("span", { class: "sf-util-cnt" }, String(commentCnt)) : null),
+    h("button", {
+      class: `sf-util-btn needs-util-btn${mediaCnt > 0 ? "" : " is-empty"}`,
+      type: "button",
+      title: attachTitle,
+      "aria-label": attachTitle,
+      dataset: { inlineAction: "open-attachments" },
+      onclick: (ev) => { ev.stopPropagation(); openInspectorAt("media"); },
+    }, icon("paperclip", "sm"), mediaCnt > 0 ? h("span", { class: "sf-util-cnt" }, String(mediaCnt)) : null)) : null;
+
   const wrap = h("div", { class: "needs-inline" }, picks, note, h("div", { class: "needs-inline-actions" },
     decision
       ? btn(t("needs.decide"), primary, { cls: "primary", iconName: "check", action: "decide" })
       : btn(t(reviewAcceptLabelKey(item)), primary, { cls: "primary", iconName: "check", action: "accept" }),
     decision ? null : btn(t("needs.send_back"), () => write("sent_back", reviewSendBackStatus(item), "needs.sent_back", { required: true }), { iconName: "arrowLeft", action: "send-back" }),
-    btn(t("needs.comment"), () => write("comment", null, "needs.commented", { required: true }), { iconName: "message", action: "comment" }),
-    btn(t("needs.open"), async () => open(), { action: "open" }),
+    btn(t("needs.comment"), () => write("comment", null, "needs.commented", { required: true }), { iconName: "pen", action: "comment" }),
+    utils,
     h("span", { class: "needs-inline-hint muted" }, t("hc.submit_hint"))));
   return wrap;
 }
@@ -1044,13 +1087,47 @@ export function bulkAcceptDialog(ctx, items) {
 // the body), the previous round's feedback and the changes since the
 // person last decided (server: store/reviewrounds.go).
 
-function noteBlock(ctx, note, selfUid, anchors = []) {
+export function noteBlock(ctx, note, selfUid, anchors = [], opts = {}) {
   const byRaw = new Map((anchors || []).map((a) => [a.raw, a]));
-  return noteParts(note).map((part) => {
-    if (part.text != null) return document.createTextNode(part.text);
+  const mediaById = new Map();
+  for (const m of opts.media || []) {
+    if (m && m.id != null) mediaById.set(Number(m.id), m);
+  }
+  const project = opts.project || (ctx?.base && ctx.S?.project?.id !== ctx.base.S?.project?.id ? ctx.S?.project?.id || "" : "");
+  const richOpts = project ? { project } : {};
+  const nodes = richNoteParts(note).map((part) => {
+    if (part.markdown != null) return inlineRichText(part.markdown, richOpts);
     const resolved = { ...part.anchor, ...(byRaw.get(part.anchor.raw) || {}) };
-    return anchorChip(ctx, resolved, selfUid);
+    if (resolved.kind === "media" && !resolved.media_item && resolved.media != null) {
+      const matched = mediaById.get(Number(resolved.media));
+      if (matched) {
+        resolved.media_item = {
+          id: matched.id,
+          raw_url: matched.raw_url || matched.url,
+          caption: matched.caption || "",
+          preview_kind: matched.isVideo ? "video" : (matched.isImage ? "image" : ""),
+          unit: selfUid || "",
+        };
+      } else {
+        const rawUrl = project
+          ? `/api/media/${encodeURIComponent(String(resolved.media))}/raw?ark_project=${encodeURIComponent(project)}`
+          : `/api/media/${encodeURIComponent(String(resolved.media))}/raw`;
+        resolved.media_item = {
+          id: resolved.media,
+          raw_url: rawUrl,
+          caption: resolved.label || "",
+          preview_kind: resolved.start != null ? "video" : "image",
+          unit: selfUid || "",
+        };
+      }
+    }
+    const chip = anchorChip(ctx, resolved, selfUid);
+    if (part.wrap === "strong") return h("strong", null, chip);
+    if (part.wrap === "em") return h("em", null, chip);
+    if (part.wrap === "del") return h("del", null, chip);
+    return chip;
   });
+  return nodes;
 }
 
 // A heading anchor whose slug no longer matches but the server resolved to
@@ -1071,9 +1148,11 @@ export function anchorChip(ctx, anchor, selfUid = "") {
 function reviewFocus(ctx, item, open) {
   const text = reviewCardText(item, t);
   if (text.note) {
+    const noteTextEl = h("span", { class: "needs-note-text" }, noteBlock(ctx, text.note, item.uid, item.review_anchors, { media: item.media }));
+    queueMicrotask(() => typesetMath(noteTextEl));
     return h("div", { class: "needs-note", dataset: { note: "1" } },
       h("b", { class: "needs-note-label" }, text.lead),
-      h("span", { class: "needs-note-text" }, noteBlock(ctx, text.note, item.uid, item.review_anchors)));
+      noteTextEl);
   }
   const focus = text.focus || stripMd(item.excerpt);
   return h("div", { class: "needs-note missing", dataset: { note: "0" } },

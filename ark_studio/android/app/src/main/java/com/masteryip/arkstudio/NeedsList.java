@@ -173,7 +173,7 @@ final class NeedsList {
                             boolean on, boolean hasUnread, Runnable action) {
         Ui.IconButton button = Ui.iconButton(a, iconRes, visibleLabel, description, false, on);
         if (hasUnread) {
-            View dot = Ui.unreadDot(a, Ui.warn(a), false);
+            View dot = Ui.unreadDot(a, Ui.unreadBadge(a), false);
             LinearLayout.LayoutParams dlp = Ui.lp(Ui.dp(a, 6), Ui.dp(a, 6));
             dlp.setMargins(Ui.dp(a, 4), 0, 0, 0);
             button.addView(dot, dlp);

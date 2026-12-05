@@ -31,12 +31,15 @@ const sessionSeenSchema = `CREATE TABLE IF NOT EXISTS session_seen(
 // SessionNotifyPrefs are a person's session notification switches.
 type SessionNotifyPrefs struct {
 	Done, Error, Waiting bool
+	DoneUnread           bool
+	ShowDoneUnread       bool
 }
 
 // SessionSeen is what username has seen: the seen turn_end.at by session id,
-// and their notification switches (both on unless turned off).
+// and their notification switches (Done/Error/Waiting default on; DoneUnread
+// and ShowDoneUnread default off so finished sessions don't create ghost unread counts).
 func (m *Manager) SessionSeen(ctx context.Context, username string) (map[string]string, SessionNotifyPrefs, error) {
-	prefs := SessionNotifyPrefs{Done: true, Error: true, Waiting: true}
+	prefs := SessionNotifyPrefs{Done: true, Error: true, Waiting: true, DoneUnread: false, ShowDoneUnread: false}
 	rows, err := m.rows(ctx, "SELECT item, value FROM session_seen WHERE username=?", strings.ToLower(username))
 	if err != nil {
 		return nil, prefs, err
@@ -53,6 +56,10 @@ func (m *Manager) SessionSeen(ctx context.Context, username string) (map[string]
 			prefs.Error = value != "0"
 		case item == "pref:waiting":
 			prefs.Waiting = value != "0"
+		case item == "pref:done_unread":
+			prefs.DoneUnread = value == "1"
+		case item == "pref:show_done_unread":
+			prefs.ShowDoneUnread = value == "1"
 		}
 	}
 	return seen, prefs, nil
@@ -79,8 +86,13 @@ func (m *Manager) SetSessionNotifyPrefs(ctx context.Context, username string, pr
 	}
 	user := strings.ToLower(username)
 	return m.DB.Write(ctx, func(q sqlitedb.Querier) error {
-		for item, value := range map[string]string{"pref:done": flag(prefs.Done), "pref:error": flag(prefs.Error),
-			"pref:waiting": flag(prefs.Waiting)} {
+		for item, value := range map[string]string{
+			"pref:done":             flag(prefs.Done),
+			"pref:error":            flag(prefs.Error),
+			"pref:waiting":          flag(prefs.Waiting),
+			"pref:done_unread":      flag(prefs.DoneUnread),
+			"pref:show_done_unread": flag(prefs.ShowDoneUnread),
+		} {
 			if _, err := q.ExecContext(ctx, "INSERT INTO session_seen(username,item,value,updated_at) VALUES(?,?,?,?) "+
 				"ON CONFLICT(username,item) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at",
 				user, item, value, now); err != nil {

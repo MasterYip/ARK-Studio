@@ -60,6 +60,9 @@ func graphClusterValue(key string, value any) (any, error) {
 // PaletteKeys is PALETTE_KEYS.
 var PaletteKeys = []string{"accent", "accent2", "accent_soft", "background", "surface", "text", "muted", "line", "success", "warning", "danger"}
 
+// SemanticPaletteKeys are optional semantic status color overrides (D-0113, D-0114).
+var SemanticPaletteKeys = []string{"unread", "running", "comment", "assigned"}
+
 // PresetOrder is the insertion order of PALETTE_PRESETS.
 var PresetOrder = []string{"ark-light", "indigo-light", "forest-light", "sunset-light", "mono-light", "ark", "indigo", "forest", "sunset", "mono"}
 
@@ -137,6 +140,11 @@ func paletteColors(value any, def string) *pyjson.Object {
 			colors.Set(key, strings.ToLower(pytext.Strip(raw)))
 		}
 	}
+	for _, key := range SemanticPaletteKeys {
+		if raw, ok := source.Value(key).(string); ok && hexRe.MatchString(pytext.Strip(raw)) {
+			colors.Set(key, strings.ToLower(pytext.Strip(raw)))
+		}
+	}
 	out := pyjson.NewObject("preset", preset)
 	return out.Update(colors)
 }
@@ -202,6 +210,9 @@ func savedPalettes(value any) *pyjson.Object {
 	for _, k := range PaletteKeys {
 		allowed[k] = true
 	}
+	for _, k := range SemanticPaletteKeys {
+		allowed[k] = true
+	}
 	for _, name := range src.Keys() {
 		pair, ok := src.Value(name).(*pyjson.Object)
 		n := pytext.Len(name)
@@ -264,6 +275,20 @@ func updatePaletteColors(base, patch *pyjson.Object) (*pyjson.Object, error) {
 	}
 	for _, key := range PaletteKeys {
 		if !patch.Has(key) {
+			continue
+		}
+		raw, ok := patch.Value(key).(string)
+		if !ok || !hexRe.MatchString(pytext.Strip(raw)) {
+			return nil, &Error{key + " must be a #RRGGBB colour"}
+		}
+		merged.Set(key, strings.ToLower(pytext.Strip(raw)))
+	}
+	for _, key := range SemanticPaletteKeys {
+		if !patch.Has(key) {
+			continue
+		}
+		if patch.Value(key) == nil {
+			merged.Delete(key)
 			continue
 		}
 		raw, ok := patch.Value(key).(string)
@@ -508,6 +533,9 @@ func personalPalette(value any) (*pyjson.Object, error) {
 	out := pyjson.NewObject("enabled", enabled)
 	allowed := map[string]bool{"preset": true}
 	for _, k := range PaletteKeys {
+		allowed[k] = true
+	}
+	for _, k := range SemanticPaletteKeys {
 		allowed[k] = true
 	}
 	for _, mode := range []string{"light", "dark"} {

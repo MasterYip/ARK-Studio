@@ -8,6 +8,7 @@ package chat
 import (
 	"errors"
 	"strings"
+	"sync"
 	"time"
 
 	"arkstudio/go/internal/api"
@@ -256,6 +257,10 @@ func pyStr(err error) string {
 	return err.Error()
 }
 
+// streamPingInterval keeps reverse proxies (Cloudflare 100s idle timeout, nginx, etc.)
+// from cutting /api/chat/stream during long reasoning or tool execution pauses.
+var streamPingInterval = 15 * time.Second
+
 // Stream is Handler._stream_chat + App.chat_stream (POST /api/chat/stream).
 func (h *Handlers) Stream(c api.Ctx) error {
 	body, err := c.ReadJSON()
@@ -275,8 +280,11 @@ func (h *Handlers) Stream(c api.Ctx) error {
 		{"X-Content-Type-Options", "nosniff"},
 		{"Connection", "close"},
 	})
+	var writeMu sync.Mutex
 	failed := false
 	writeLine := func(line []byte) {
+		writeMu.Lock()
+		defer writeMu.Unlock()
 		if failed {
 			return
 		}
@@ -290,8 +298,32 @@ func (h *Handlers) Stream(c api.Ctx) error {
 		}
 	}
 	emit := func(event *pyjson.Object) { writeLine(pyjson.Dumps(event)) }
-	if err := h.chatStreamEvents(c, body, baseURL, emit); err != nil && !failed {
-		writeLine(pyjson.DumpsASCII(pyjson.NewObject("type", "error", "message", pyStr(err))))
+	stopPing := make(chan struct{})
+	pingDone := make(chan struct{})
+	go func() {
+		defer close(pingDone)
+		if streamPingInterval <= 0 {
+			return
+		}
+		ticker := time.NewTicker(streamPingInterval)
+		defer ticker.Stop()
+		pingPayload := pyjson.Dumps(pyjson.NewObject("type", "ping"))
+		for {
+			select {
+			case <-stopPing:
+				return
+			case <-c.Context().Done():
+				return
+			case <-ticker.C:
+				writeLine(pingPayload)
+			}
+		}
+	}()
+	streamErr := h.chatStreamEvents(c, body, baseURL, emit)
+	close(stopPing)
+	<-pingDone
+	if streamErr != nil {
+		writeLine(pyjson.DumpsASCII(pyjson.NewObject("type", "error", "message", pyStr(streamErr))))
 	}
 	return nil
 }

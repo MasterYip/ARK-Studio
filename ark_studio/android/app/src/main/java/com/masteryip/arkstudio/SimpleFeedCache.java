@@ -34,16 +34,25 @@ import java.util.function.Consumer;
  * project switches, and tab switches paint instantaneously without blocking on network I/O.
  */
 final class SimpleFeedCache {
-    private static final long TTL_MS = 30_000L;
+    private static final long TTL_MS = 12_000L;
     private static final long PRELOAD_COOLDOWN_MS = 25_000L;
+    private static final int MAX_NEEDS_NEW_FANOUT = 24;
     private static final int MAX_DISK_BYTES = 6 * 1024 * 1024;
     private static final String CACHE_DIR_NAME = "simple_swr";
 
     private static final AtomicInteger THREAD_SEQ = new AtomicInteger(1);
+    private static final AtomicInteger BG_THREAD_SEQ = new AtomicInteger(1);
     private static final AtomicInteger TMP_SEQ = new AtomicInteger(1);
     private static final ExecutorService POOL = Executors.newFixedThreadPool(8, r -> {
         Thread t = new Thread(r, "ark-simple-net-" + THREAD_SEQ.getAndIncrement());
         t.setDaemon(true);
+        return t;
+    });
+    // Dedicated lower-priority pool for disk writes, preloads, and background fanout so interactive UI fetches never queue behind them.
+    private static final ExecutorService BG_POOL = Executors.newFixedThreadPool(4, r -> {
+        Thread t = new Thread(r, "ark-simple-bg-" + BG_THREAD_SEQ.getAndIncrement());
+        t.setDaemon(true);
+        t.setPriority(Math.max(Thread.MIN_PRIORITY, Thread.NORM_PRIORITY - 1));
         return t;
     });
 
@@ -56,10 +65,16 @@ final class SimpleFeedCache {
     private static volatile long boardAtMs = 0L;
     private static volatile JSONObject cachedBoard;
     private static volatile JSONObject cachedMe;
+    private static volatile JSONObject cachedAllRuns;
     private static volatile List<SimpleFeedModel.ProjectOption> cachedProjects = Collections.emptyList();
     static volatile long localReadVersion = 0L;
+
+    static long localReadVersion() {
+        return localReadVersion;
+    }
     private static boolean diskBoardHydrated = false;
     private static boolean diskMeHydrated = false;
+    private static boolean diskAllRunsHydrated = false;
 
     // Project-scoped cache (isolated per serverUrl + user + projectId + signedInAt)
     private static volatile String projectScopeKey = "";
@@ -76,6 +91,24 @@ final class SimpleFeedCache {
     private static boolean diskMapGraphHydrated = false;
     private static boolean diskMapTopicsHydrated = false;
     private static boolean diskMapBranchesHydrated = false;
+
+    private static final long OPTIMISTIC_READ_GRACE_MS = 20_000L;
+
+    private static final class ReadTombstone {
+        final long atMs;
+        final long seenSinceMs;
+
+        ReadTombstone(long atMs, long seenSinceMs) {
+            this.atMs = atMs;
+            this.seenSinceMs = seenSinceMs;
+        }
+    }
+
+    private static final java.util.concurrent.ConcurrentHashMap<String, ReadTombstone> optimisticReadKeys =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.concurrent.ConcurrentHashMap<String, Long> optimisticReadSessions =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private static volatile long optimisticAllRepliesReadAtMs = 0L;
 
     private SimpleFeedCache() {}
 
@@ -134,14 +167,19 @@ final class SimpleFeedCache {
         cachedBoard = null;
         cachedBoot = null;
         cachedMe = null;
+        cachedAllRuns = null;
         cachedProjects = Collections.emptyList();
         cachedOverview = null;
         cachedRuns = null;
+        optimisticReadKeys.clear();
+        optimisticReadSessions.clear();
+        optimisticAllRepliesReadAtMs = 0L;
         cachedMapGraph = null;
         cachedMapTopics = null;
         cachedMapBranches = null;
         diskBoardHydrated = false;
         diskMeHydrated = false;
+        diskAllRunsHydrated = false;
         diskBootHydrated = false;
         diskOverviewHydrated = false;
         diskRunsHydrated = false;
@@ -169,11 +207,11 @@ final class SimpleFeedCache {
         return new Snapshot(b, bt, m, ov);
     }
 
-    /** Hydrates disk cache asynchronously on the shared pool so the main thread never touches disk. */
+    /** Hydrates disk cache asynchronously on the background pool so the main thread never touches disk. */
     static void warmDiskAsync(Context ctx, AccountSession s, Runnable onReady) {
         init(ctx);
         if (s == null) return;
-        POOL.execute(() -> {
+        BG_POOL.execute(() -> {
             Snapshot snap = peek(s);
             if (snap != null && onReady != null) {
                 com.masteryip.arkstudio.ui.Async.main().post(onReady);
@@ -181,19 +219,61 @@ final class SimpleFeedCache {
         });
     }
 
-    static synchronized Snapshot peek(Context ctx, AccountSession s) {
+    static Snapshot peek(Context ctx, AccountSession s) {
         init(ctx);
         return peek(s);
     }
 
-    static synchronized Snapshot peek(AccountSession s) {
+    static Snapshot peek(AccountSession s) {
         String uk = userKeyOf(s);
         String pk = projectKeyOf(s);
         if (uk.isEmpty() || pk.isEmpty()) return null;
-        ensureUserScopeLocked(uk, true, true);
-        ensureProjectScopeLocked(pk, true, false, false);
-        if (cachedBoard == null && cachedBoot == null) return null;
-        return new Snapshot(cachedBoard, cachedBoot, cachedMe, cachedOverview);
+        boolean needBoard;
+        boolean needMe;
+        boolean needBoot;
+        boolean needOverview;
+        synchronized (SimpleFeedCache.class) {
+            ensureUserScopeLocked(uk, false, false);
+            ensureProjectScopeLocked(pk, false, false, false);
+            needBoard = appContext != null && !diskBoardHydrated && cachedBoard == null;
+            needMe = appContext != null && !diskMeHydrated && cachedMe == null;
+            needBoot = appContext != null && !diskBootHydrated && cachedBoot == null;
+            needOverview = appContext != null && !diskOverviewHydrated && cachedOverview == null;
+        }
+        // Perform all disk reads & JSON parsing OUTSIDE the monitor so the UI thread never stalls on lock contention.
+        JSONObject diskBoard = needBoard ? readJson(userFile(uk, "board.json")) : null;
+        List<SimpleFeedModel.ProjectOption> diskProjects = diskBoard != null
+                ? SimpleFeedModel.extractPendingProjects(diskBoard, SimpleFeedModel.parseBoard(diskBoard))
+                : null;
+        JSONObject diskMe = needMe ? readJson(userFile(uk, "me.json")) : null;
+        JSONObject diskBoot = needBoot ? readJson(projectFile(pk, "boot.json")) : null;
+        JSONObject diskOv = needOverview ? readJson(projectFile(pk, "overview.json")) : null;
+
+        synchronized (SimpleFeedCache.class) {
+            ensureUserScopeLocked(uk, false, false);
+            ensureProjectScopeLocked(pk, false, false, false);
+            if (needBoard) {
+                diskBoardHydrated = true;
+                if (cachedBoard == null && diskBoard != null) {
+                    cachedBoard = diskBoard;
+                    if (diskProjects != null && !diskProjects.isEmpty()) cachedProjects = diskProjects;
+                }
+            }
+            if (needMe) {
+                diskMeHydrated = true;
+                if (cachedMe == null && diskMe != null) cachedMe = diskMe;
+            }
+            if (needBoot) {
+                diskBootHydrated = true;
+                if (cachedBoot == null && diskBoot != null) cachedBoot = diskBoot;
+            }
+            if (needOverview) {
+                diskOverviewHydrated = true;
+                if (cachedOverview == null && diskOv != null) cachedOverview = diskOv;
+            }
+            if (cachedBoard == null && cachedBoot == null) return null;
+            return new Snapshot(cachedBoard, cachedBoot, cachedMe, cachedOverview);
+        }
     }
 
     static boolean isFresh(AccountSession s) {
@@ -230,12 +310,100 @@ final class SimpleFeedCache {
         writeJsonAsync(projectFile(pk, "runs.json"), runs);
     }
 
-    static synchronized MapSnapshot peekMap(AccountSession s) {
+    /** Lock-free RAM-only all-projects runs peek safe on the UI thread (0.00ms). */
+    static JSONObject peekAllRunsFast(AccountSession s) {
+        if (s == null) return null;
+        String uk = userKeyOf(s);
+        if (uk.isEmpty() || !uk.equals(userScopeKey)) return null;
+        return cachedAllRuns;
+    }
+
+    static synchronized JSONObject peekAllRuns(AccountSession s) {
+        String uk = userKeyOf(s);
+        if (uk.isEmpty()) return null;
+        ensureUserScopeLocked(uk, false, false);
+        if (!diskAllRunsHydrated && appContext != null) {
+            diskAllRunsHydrated = true;
+            if (cachedAllRuns == null) {
+                cachedAllRuns = readJson(userFile(uk, "all_runs.json"));
+            }
+        }
+        return cachedAllRuns;
+    }
+
+    static void saveAllRuns(AccountSession s, JSONObject runs) {
+        if (s == null || runs == null) return;
+        String uk = userKeyOf(s);
+        if (uk.isEmpty()) return;
+        synchronized (SimpleFeedCache.class) {
+            ensureUserScopeLocked(uk, false, false);
+            cachedAllRuns = runs;
+            diskAllRunsHydrated = true;
+        }
+        writeJsonAsync(userFile(uk, "all_runs.json"), runs);
+    }
+
+    /** Lock-free RAM-only map snapshot peek safe on the UI thread (0.00ms). */
+    static MapSnapshot peekMapFast(AccountSession s) {
+        if (s == null) return null;
+        String pk = projectKeyOf(s);
+        if (pk.isEmpty() || !pk.equals(projectScopeKey)) return null;
+        JSONObject g = cachedMapGraph;
+        if (g == null) return null;
+        return new MapSnapshot(g, cachedMapTopics, cachedMapBranches, cachedBoot);
+    }
+
+    /** Hydrates map disk cache asynchronously on the background pool so switching to Map never blocks UI. */
+    static void warmMapDiskAsync(Context ctx, AccountSession s, Consumer<MapSnapshot> onReady) {
+        init(ctx);
+        if (s == null || onReady == null) return;
+        BG_POOL.execute(() -> {
+            MapSnapshot snap = peekMap(s);
+            if (snap != null) {
+                Async.main().post(() -> onReady.accept(snap));
+            }
+        });
+    }
+
+    static MapSnapshot peekMap(AccountSession s) {
         String pk = projectKeyOf(s);
         if (pk.isEmpty()) return null;
-        ensureProjectScopeLocked(pk, true, false, true);
-        if (cachedMapGraph == null) return null;
-        return new MapSnapshot(cachedMapGraph, cachedMapTopics, cachedMapBranches, cachedBoot);
+        boolean needGraph;
+        boolean needTopics;
+        boolean needBranches;
+        boolean needBoot;
+        synchronized (SimpleFeedCache.class) {
+            ensureProjectScopeLocked(pk, false, false, false);
+            needGraph = appContext != null && !diskMapGraphHydrated && cachedMapGraph == null;
+            needTopics = appContext != null && !diskMapTopicsHydrated && cachedMapTopics == null;
+            needBranches = appContext != null && !diskMapBranchesHydrated && cachedMapBranches == null;
+            needBoot = appContext != null && !diskBootHydrated && cachedBoot == null;
+        }
+        JSONObject dGraph = needGraph ? readJson(projectFile(pk, "map_graph.json")) : null;
+        JSONObject dTopics = needTopics ? readJson(projectFile(pk, "map_topics.json")) : null;
+        JSONObject dBranches = needBranches ? readJson(projectFile(pk, "map_branches.json")) : null;
+        JSONObject dBoot = needBoot ? readJson(projectFile(pk, "boot.json")) : null;
+        synchronized (SimpleFeedCache.class) {
+            ensureProjectScopeLocked(pk, false, false, false);
+            if (needGraph) {
+                diskMapGraphHydrated = true;
+                if (cachedMapGraph == null && dGraph != null) cachedMapGraph = dGraph;
+            }
+            if (needTopics) {
+                diskMapTopicsHydrated = true;
+                if (cachedMapTopics == null && dTopics != null) cachedMapTopics = dTopics;
+            }
+            if (needBranches) {
+                diskMapBranchesHydrated = true;
+                if (cachedMapBranches == null && dBranches != null) cachedMapBranches = dBranches;
+            }
+            if (needBoot) {
+                diskBootHydrated = true;
+                if (cachedBoot == null && dBoot != null) cachedBoot = dBoot;
+            }
+            if (cachedMapGraph == null) return null;
+            return new MapSnapshot(cachedMapGraph, cachedMapTopics, cachedMapBranches, cachedBoot);
+        }
     }
 
     static void saveMap(AccountSession s, JSONObject graph, JSONObject topics, JSONObject branches) {
@@ -262,6 +430,19 @@ final class SimpleFeedCache {
         if (branches != null) writeJsonAsync(projectFile(pk, "map_branches.json"), branches);
     }
 
+    static void saveMe(AccountSession s, JSONObject me) {
+        if (s == null || me == null) return;
+        com.masteryip.arkstudio.ui.ArkTheme.applyFromMe(me);
+        String uk = userKeyOf(s);
+        if (uk.isEmpty()) return;
+        synchronized (SimpleFeedCache.class) {
+            ensureUserScopeLocked(uk, false, false);
+            cachedMe = me;
+            diskMeHydrated = true;
+        }
+        writeJsonAsync(userFile(uk, "me.json"), me);
+    }
+
     /** Lock-free RAM-only profile peek safe on the UI thread (0.00ms). */
     static JSONObject peekMeProfileFast(AccountSession s) {
         if (s == null) return null;
@@ -271,11 +452,25 @@ final class SimpleFeedCache {
         return m == null ? null : m.optJSONObject("profile");
     }
 
-    static synchronized JSONObject peekMeProfile(AccountSession s) {
+    static JSONObject peekMeProfile(AccountSession s) {
+        JSONObject fast = peekMeProfileFast(s);
+        if (fast != null) return fast;
         String uk = userKeyOf(s);
         if (uk.isEmpty()) return null;
-        ensureUserScopeLocked(uk, false, true);
-        return cachedMe == null ? null : cachedMe.optJSONObject("profile");
+        boolean needMe;
+        synchronized (SimpleFeedCache.class) {
+            ensureUserScopeLocked(uk, false, false);
+            needMe = appContext != null && !diskMeHydrated && cachedMe == null;
+        }
+        JSONObject diskMe = needMe ? readJson(userFile(uk, "me.json")) : null;
+        synchronized (SimpleFeedCache.class) {
+            ensureUserScopeLocked(uk, false, false);
+            if (needMe) {
+                diskMeHydrated = true;
+                if (cachedMe == null && diskMe != null) cachedMe = diskMe;
+            }
+            return cachedMe == null ? null : cachedMe.optJSONObject("profile");
+        }
     }
 
     static List<SimpleFeedModel.ProjectOption> knownProjects(AccountSession s) {
@@ -306,6 +501,8 @@ final class SimpleFeedCache {
         try {
             JSONObject board = bounded.get("/api/me/board");
             if (board != null) {
+                overlayNeedsNewFromServer(bounded, board);
+                applyOptimisticReadOverlay(board);
                 List<SimpleFeedModel.ProjectOption> list = SimpleFeedModel.extractPendingProjects(
                         board, SimpleFeedModel.parseBoard(board));
                 synchronized (SimpleFeedCache.class) {
@@ -397,6 +594,13 @@ final class SimpleFeedCache {
 
         if (authError != null) throw authError;
         if (board == null && boot == null && firstError != null) throw firstError;
+        if (board != null) {
+            overlayNeedsNewFromServer(bounded, board);
+            applyOptimisticReadOverlay(board);
+        }
+        List<SimpleFeedModel.ProjectOption> extractedProjects = board != null
+                ? SimpleFeedModel.extractPendingProjects(board, SimpleFeedModel.parseBoard(board))
+                : null;
 
         Snapshot result;
         synchronized (SimpleFeedCache.class) {
@@ -407,10 +611,8 @@ final class SimpleFeedCache {
                 cachedBoard = board;
                 boardAtMs = now;
                 diskBoardHydrated = true;
-                List<SimpleFeedModel.ProjectOption> extracted = SimpleFeedModel.extractPendingProjects(
-                        board, SimpleFeedModel.parseBoard(board));
-                if (extracted != null && !extracted.isEmpty()) {
-                    cachedProjects = extracted;
+                if (extractedProjects != null && !extractedProjects.isEmpty()) {
+                    cachedProjects = extractedProjects;
                 }
             }
             if (me != null) {
@@ -461,7 +663,7 @@ final class SimpleFeedCache {
         final ArkClient bounded = api.copyWithTimeouts(6000, 12000);
 
         // 1. User profile (/api/me)
-        POOL.execute(() -> {
+        BG_POOL.execute(() -> {
             try {
                 JSONObject me = bounded.get("/api/me");
                 if (me == null) return;
@@ -483,7 +685,7 @@ final class SimpleFeedCache {
         });
 
         // 2. Project overview (/api/project/overview?graph_limit=32)
-        POOL.execute(() -> {
+        BG_POOL.execute(() -> {
             try {
                 JSONObject overview = bounded.get("/api/project/overview?graph_limit=32");
                 if (overview == null) return;
@@ -499,7 +701,7 @@ final class SimpleFeedCache {
         });
 
         // 3. Agent sessions + external conversations
-        POOL.execute(() -> {
+        BG_POOL.execute(() -> {
             try {
                 JSONObject runs = bounded.get("/api/agent-sessions");
                 if (runs == null) return;
@@ -521,7 +723,7 @@ final class SimpleFeedCache {
         });
 
         // 4. Map graph snapshot + topics + branches
-        POOL.execute(() -> {
+        BG_POOL.execute(() -> {
             try {
                 JSONObject graph = bounded.get("/api/graph/snapshot?bodies=0");
                 if (graph == null) return;
@@ -556,45 +758,423 @@ final class SimpleFeedCache {
     }
 
     /** Optimistically clears unread state for matching reply/mention items in the cached board JSON. */
+    static void recordOptimisticReadKey(String key) {
+        recordOptimisticReadKey(key, "");
+    }
+
+    static void recordOptimisticReadKey(String key, String seenSinceIso) {
+        if (key == null) return;
+        String k = key.trim();
+        if (k.isEmpty()) return;
+        long sinceMs = SimpleFeedModel.parseTimestampMs(seenSinceIso);
+        optimisticReadKeys.put(k, new ReadTombstone(System.currentTimeMillis(), sinceMs));
+    }
+
+    /**
+     * Aligns mobile unread state 1:1 with Desktop Web {@code Needs you} ({@code GET /api/needs/new}):
+     * fetches each project's live {@code new_keys} in parallel via {@code X-ARK-Project} and updates
+     * {@code review}/{@code decision} items' {@code new} flags using {@code cardUnseen(cardKeys, new_keys)},
+     * then recomputes {@code counts.new} and {@code totals.new}.
+     */
+    static void overlayNeedsNewFromServer(ArkClient api, JSONObject board) {
+        if (api == null || board == null) return;
+        org.json.JSONArray projects = board.optJSONArray("projects");
+        if (projects == null || projects.length() == 0) return;
+
+        ArkClient fast = api.copyWithTimeouts(3000, 5000);
+        List<String> pids = new java.util.ArrayList<>();
+        // Prioritize projects that actually contain pending review/decision cards so no pending project
+        // is skipped when total projects exceed MAX_NEEDS_NEW_FANOUT.
+        for (int i = 0; i < projects.length() && pids.size() < MAX_NEEDS_NEW_FANOUT; i++) {
+            JSONObject p = projects.optJSONObject(i);
+            if (p == null) continue;
+            String pid = p.optString("id", "").trim();
+            if (pid.isEmpty()) continue;
+            JSONObject groups = p.optJSONObject("groups");
+            org.json.JSONArray rev = groups == null ? null : groups.optJSONArray("review");
+            org.json.JSONArray dec = groups == null ? null : groups.optJSONArray("decision");
+            if ((rev != null && rev.length() > 0) || (dec != null && dec.length() > 0)) {
+                pids.add(pid);
+            }
+        }
+        if (pids.isEmpty()) return;
+
+        Map<String, Future<JSONObject>> futures = new HashMap<>(pids.size());
+        for (String pid : pids) {
+            futures.put(pid, submitBackground(() -> {
+                try {
+                    return fast.forProject(pid).get("/api/needs/new");
+                } catch (Exception ignored) {
+                    return null;
+                }
+            }));
+        }
+
+        boolean anyApplied = false;
+        for (Map.Entry<String, Future<JSONObject>> e : futures.entrySet()) {
+            JSONObject resp = null;
+            try { resp = e.getValue().get(); } catch (Exception ignored) {}
+            if (resp != null && applyNeedsNewForProject(board, e.getKey(), resp)) {
+                anyApplied = true;
+            }
+        }
+        if (anyApplied) {
+            recomputeBoardNewCounts(board);
+        }
+    }
+
+    /** Applies a single project's {@code GET /api/needs/new} response ({@code new_keys}) onto {@code board}. */
+    static boolean applyNeedsNewForProject(JSONObject board, String projectId, JSONObject needsNewResp) {
+        if (board == null || projectId == null || projectId.isEmpty() || needsNewResp == null) return false;
+        org.json.JSONArray rawNewKeys = needsNewResp.optJSONArray("new_keys");
+        if (rawNewKeys == null) return false;
+        java.util.Set<String> newKeys = new java.util.HashSet<>();
+        for (int i = 0; i < rawNewKeys.length(); i++) {
+            String k = rawNewKeys.optString(i, "").trim();
+            if (!k.isEmpty()) newKeys.add(k);
+        }
+        org.json.JSONArray projects = board.optJSONArray("projects");
+        if (projects == null) return false;
+        for (int i = 0; i < projects.length(); i++) {
+            JSONObject p = projects.optJSONObject(i);
+            if (p == null || !projectId.equals(p.optString("id", "").trim())) continue;
+            JSONObject groups = p.optJSONObject("groups");
+            if (groups == null) return false;
+            String[] needsGroups = {"review", "decision"};
+            for (String gk : needsGroups) {
+                org.json.JSONArray arr = groups.optJSONArray(gk);
+                if (arr == null) continue;
+                for (int j = 0; j < arr.length(); j++) {
+                    JSONObject it = arr.optJSONObject(j);
+                    if (it == null) continue;
+                    boolean unseen = cardMatchesAnyKey(it, newKeys);
+                    try {
+                        it.put("new", unseen);
+                        it.put("unread", unseen);
+                    } catch (org.json.JSONException ignored) {}
+                }
+            }
+            return true;
+        }
+        return false;
+    }
+
+    private static boolean cardMatchesAnyKey(JSONObject item, java.util.Set<String> newKeys) {
+        if (item == null || newKeys.isEmpty()) return false;
+        String k = item.optString("key", "").trim();
+        if (!k.isEmpty() && newKeys.contains(k)) return true;
+        org.json.JSONArray keysArr = item.optJSONArray("keys");
+        for (int i = 0; keysArr != null && i < keysArr.length(); i++) {
+            String mk = keysArr.optString(i, "").trim();
+            if (!mk.isEmpty() && newKeys.contains(mk)) return true;
+        }
+        String uid = item.optString("uid", "").trim();
+        if (!uid.isEmpty()) {
+            if (newKeys.contains("u:" + uid) || newKeys.contains("rg:" + uid)) return true;
+        }
+        org.json.JSONArray members = item.optJSONArray("members");
+        for (int i = 0; members != null && i < members.length(); i++) {
+            JSONObject m = members.optJSONObject(i);
+            if (m == null) continue;
+            String mk = m.optString("key", "").trim();
+            if (!mk.isEmpty() && newKeys.contains(mk)) return true;
+            String muid = m.optString("uid", "").trim();
+            if (!muid.isEmpty() && newKeys.contains("u:" + muid)) return true;
+        }
+        return false;
+    }
+
+    private static void recomputeBoardNewCounts(JSONObject board) {
+        if (board == null) return;
+        org.json.JSONArray projects = board.optJSONArray("projects");
+        if (projects == null) return;
+        String[] allGroups = {"review", "decision", "reply", "question", "assigned", "session"};
+        int grandNew = 0;
+        for (int i = 0; i < projects.length(); i++) {
+            JSONObject p = projects.optJSONObject(i);
+            if (p == null) continue;
+            JSONObject groups = p.optJSONObject("groups");
+            if (groups == null) continue;
+            int projNew = 0;
+            for (String g : allGroups) {
+                org.json.JSONArray arr = groups.optJSONArray(g);
+                if (arr == null) continue;
+                for (int j = 0; j < arr.length(); j++) {
+                    JSONObject it = arr.optJSONObject(j);
+                    if (it != null && (it.optBoolean("new", false) || it.optBoolean("unread", false))) {
+                        projNew++;
+                    }
+                }
+            }
+            grandNew += projNew;
+            JSONObject counts = p.optJSONObject("counts");
+            if (counts != null) {
+                try { counts.put("new", projNew); } catch (org.json.JSONException ignored) {}
+            }
+        }
+        JSONObject totals = board.optJSONObject("totals");
+        if (totals != null) {
+            try { totals.put("new", grandNew); } catch (org.json.JSONException ignored) {}
+        }
+    }
+
+    static void recordOptimisticReadSession(String sessionId) {
+        if (sessionId == null) return;
+        String s = sessionId.trim();
+        if (!s.isEmpty()) optimisticReadSessions.put(s, System.currentTimeMillis());
+    }
+
+    static boolean isOptimisticallyReadSession(String sessionId) {
+        if (sessionId == null || sessionId.trim().isEmpty()) return false;
+        Long at = optimisticReadSessions.get(sessionId.trim());
+        if (at == null) return false;
+        if (System.currentTimeMillis() - at > OPTIMISTIC_READ_GRACE_MS) {
+            optimisticReadSessions.remove(sessionId.trim());
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * Applies recent local optimistic read tombstones onto a freshly fetched {@code /api/me/board}
+     * payload so an in-flight or 4s-cached server response never resurrects a red badge that the
+     * user just cleared.
+     */
+    static void applyOptimisticReadOverlay(JSONObject board) {
+        if (board == null) return;
+        long now = System.currentTimeMillis();
+        boolean allReplies = optimisticAllRepliesReadAtMs > 0L
+                && (now - optimisticAllRepliesReadAtMs) < OPTIMISTIC_READ_GRACE_MS;
+        Map<String, ReadTombstone> activeKeys = new HashMap<>();
+        Map<String, ReadTombstone> activeUids = new HashMap<>();
+        for (java.util.Map.Entry<String, ReadTombstone> e : optimisticReadKeys.entrySet()) {
+            ReadTombstone ts = e.getValue();
+            if (ts == null || now - ts.atMs > OPTIMISTIC_READ_GRACE_MS) {
+                optimisticReadKeys.remove(e.getKey());
+            } else {
+                String k = e.getKey();
+                activeKeys.put(k, ts);
+                if (k.startsWith("u:") && k.length() > 2) activeUids.put(k.substring(2), ts);
+                else if (k.startsWith("a:") && k.length() > 2) activeUids.put(k.substring(2), ts);
+                else if (k.startsWith("rg:") && k.length() > 3) activeUids.put(k.substring(3), ts);
+            }
+        }
+        java.util.LinkedHashSet<String> activeSessions = new java.util.LinkedHashSet<>();
+        for (java.util.Map.Entry<String, Long> e : optimisticReadSessions.entrySet()) {
+            if (now - e.getValue() > OPTIMISTIC_READ_GRACE_MS) {
+                optimisticReadSessions.remove(e.getKey());
+            } else {
+                activeSessions.add(e.getKey());
+            }
+        }
+        if (!allReplies && activeKeys.isEmpty() && activeUids.isEmpty() && activeSessions.isEmpty()) return;
+
+        if (allReplies) {
+            mutateBoardRepliesRead(board, "", null, null, true);
+        }
+        org.json.JSONArray projects = board.optJSONArray("projects");
+        if (projects == null) return;
+        String[] allGroups = {"review", "decision", "reply", "question", "assigned", "session"};
+        boolean anyCleared = false;
+        for (int i = 0; i < projects.length(); i++) {
+            JSONObject p = projects.optJSONObject(i);
+            if (p == null) continue;
+            JSONObject groups = p.optJSONObject("groups");
+            if (groups == null) continue;
+            for (String g : allGroups) {
+                org.json.JSONArray arr = groups.optJSONArray(g);
+                if (arr == null) continue;
+                for (int j = 0; j < arr.length(); j++) {
+                    JSONObject it = arr.optJSONObject(j);
+                    if (it == null) continue;
+                    if (!it.optBoolean("new", false) && !it.optBoolean("unread", false)) continue;
+                    ReadTombstone matched = null;
+                    String matchedKey = null;
+                    String k = it.optString("key", "").trim();
+                    String uid = it.optString("uid", "").trim();
+                    String id = it.optString("id", "").trim();
+                    if (!k.isEmpty() && activeKeys.containsKey(k)) {
+                        matched = activeKeys.get(k);
+                        matchedKey = k;
+                    } else if (!uid.isEmpty()) {
+                        if (activeUids.containsKey(uid)) {
+                            matched = activeUids.get(uid);
+                            matchedKey = uid.startsWith("RG-") ? ("rg:" + uid) : ("u:" + uid);
+                        } else if (activeKeys.containsKey("u:" + uid)) {
+                            matched = activeKeys.get("u:" + uid);
+                            matchedKey = "u:" + uid;
+                        } else if (activeKeys.containsKey("rg:" + uid)) {
+                            matched = activeKeys.get("rg:" + uid);
+                            matchedKey = "rg:" + uid;
+                        }
+                    } else if ("session".equals(g) && !id.isEmpty() && activeSessions.contains(id)) {
+                        matched = new ReadTombstone(now, 0L);
+                    }
+                    if (matched == null) {
+                        org.json.JSONArray keysArr = it.optJSONArray("keys");
+                        for (int x = 0; keysArr != null && x < keysArr.length(); x++) {
+                            String kk = keysArr.optString(x, "").trim();
+                            if (activeKeys.containsKey(kk)) {
+                                matched = activeKeys.get(kk);
+                                matchedKey = kk;
+                                break;
+                            }
+                        }
+                    }
+                    if (matched != null) {
+                        // Never suppress a brand-new review round whose timestamp is newer than what was opened!
+                        long itemSinceMs = Math.max(
+                                SimpleFeedModel.parseTimestampMs(it.optString("since", "")),
+                                SimpleFeedModel.parseTimestampMs(it.optString("review_since", "")));
+                        if (itemSinceMs > 0L && matched.seenSinceMs > 0L && itemSinceMs > matched.seenSinceMs + 1000L) {
+                            if (matchedKey != null) optimisticReadKeys.remove(matchedKey);
+                            continue;
+                        }
+                        try {
+                            it.put("new", false);
+                            it.put("unread", false);
+                            anyCleared = true;
+                        } catch (org.json.JSONException ignored) {}
+                    }
+                }
+            }
+        }
+        if (anyCleared) {
+            recomputeBoardNewCounts(board);
+        }
+    }
+
+    /** Saves a freshly fetched board payload into memory & disk cache (applying /api/needs/new + optimistic read overlay). */
+    static void saveBoard(AccountSession s, JSONObject board) {
+        saveBoard(null, s, board);
+    }
+
+    static void saveBoard(ArkClient api, AccountSession s, JSONObject board) {
+        if (s == null || board == null) return;
+        String uk = userKeyOf(s);
+        if (uk.isEmpty()) return;
+        if (api != null) {
+            overlayNeedsNewFromServer(api, board);
+        }
+        applyOptimisticReadOverlay(board);
+        synchronized (SimpleFeedCache.class) {
+            ensureUserScopeLocked(uk, false, false);
+            cachedBoard = board;
+            boardAtMs = System.currentTimeMillis();
+            diskBoardHydrated = true;
+        }
+        BadgeStore.get().syncFromBoardOptimistic(s, board);
+        writeJsonAsync(userFile(uk, "board.json"), board);
+    }
+
     static void markBoardRepliesRead(
             AccountSession s,
             String projectId,
             java.util.Collection<String> keys,
             java.util.Collection<String> unitUids) {
+        if (keys != null) {
+            for (String k : keys) recordOptimisticReadKey(k);
+        }
+        if (unitUids != null) {
+            for (String u : unitUids) {
+                if (u != null && !u.trim().isEmpty()) recordOptimisticReadKey("u:" + u.trim());
+            }
+        }
         if (s == null) return;
         String uk = userKeyOf(s);
         if (uk.isEmpty()) return;
         JSONObject toPersist = null;
         synchronized (SimpleFeedCache.class) {
-            ensureUserScopeLocked(uk, true, false);
+            ensureUserScopeLocked(uk, false, false);
             if (cachedBoard == null) return;
             if (mutateBoardRepliesRead(cachedBoard, projectId, keys, unitUids, false)) {
                 toPersist = cachedBoard;
             }
         }
+        localReadVersion++;
         if (toPersist != null) {
-            localReadVersion++;
+            BadgeStore.get().syncFromBoardOptimistic(s, toPersist);
             writeJsonAsync(userFile(uk, "board.json"), toPersist);
         }
     }
 
     /** Optimistically clears unread state for ALL reply/mention items and done sessions in cached board. */
     static void markAllBoardMessagesRead(AccountSession s) {
+        optimisticAllRepliesReadAtMs = System.currentTimeMillis();
         if (s == null) return;
         String uk = userKeyOf(s);
         if (uk.isEmpty()) return;
         JSONObject toPersist = null;
         synchronized (SimpleFeedCache.class) {
-            ensureUserScopeLocked(uk, true, false);
+            ensureUserScopeLocked(uk, false, false);
             if (cachedBoard == null) return;
             if (mutateBoardRepliesRead(cachedBoard, "", null, null, true)) {
                 toPersist = cachedBoard;
             }
         }
+        localReadVersion++;
         if (toPersist != null) {
-            localReadVersion++;
+            BadgeStore.get().syncFromBoardOptimistic(s, toPersist);
             writeJsonAsync(userFile(uk, "board.json"), toPersist);
         }
+    }
+
+    /** Matches server {@code store.ValidNeedsKey}: {@code c:/m:/am:<int>}, {@code u:/a:<uid>}, or {@code rg:RG-<n>}. */
+    static boolean isValidNeedsKey(String key) {
+        if (key == null) return false;
+        String k = key.trim();
+        if (k.isEmpty() || k.length() > 120) return false;
+        if (k.startsWith("c:") || k.startsWith("m:") || k.startsWith("am:")) {
+            int colon = k.indexOf(':');
+            String rest = k.substring(colon + 1);
+            if (rest.isEmpty() || rest.length() > 18) return false;
+            for (int i = 0; i < rest.length(); i++) {
+                if (!Character.isDigit(rest.charAt(i))) return false;
+            }
+            return true;
+        }
+        if (k.startsWith("u:") || k.startsWith("a:")) {
+            return k.length() > 2;
+        }
+        if (k.startsWith("rg:RG-")) {
+            return k.length() > 6;
+        }
+        return false;
+    }
+
+    /** True for reply/mention/agent-reply keys ({@code c:}, {@code m:}, {@code am:}). */
+    static boolean isReplyNeedsKey(String key) {
+        return isValidNeedsKey(key)
+                && (key.startsWith("c:") || key.startsWith("m:") || key.startsWith("am:"));
+    }
+
+    /** Returns the server-valid {@code /api/needs/seen} key for a {@link SimpleFeedModel.MessageItem}, or {@code ""}. */
+    static String validMessageSeenKey(SimpleFeedModel.MessageItem item) {
+        if (item == null) return "";
+        if (item.rawItem != null) {
+            String rawKey = item.rawItem.optString("key", "").trim();
+            if (isValidNeedsKey(rawKey)) return rawKey;
+        }
+        String k = item.key == null ? "" : item.key.trim();
+        if (isValidNeedsKey(k)) return k;
+        return "";
+    }
+
+    /**
+     * Returns ALL server-valid {@code /api/needs/seen} keys belonging to a {@link SimpleFeedModel.MessageItem},
+     * including all merged member keys when identical review-group batch replies were collapsed into one card.
+     */
+    static List<String> validMessageSeenKeys(SimpleFeedModel.MessageItem item) {
+        if (item == null) return Collections.emptyList();
+        java.util.LinkedHashSet<String> out = new java.util.LinkedHashSet<>();
+        if (item.mergedKeys != null) {
+            for (String mk : item.mergedKeys) {
+                if (isValidNeedsKey(mk)) out.add(mk.trim());
+            }
+        }
+        String single = validMessageSeenKey(item);
+        if (!single.isEmpty()) out.add(single);
+        return new java.util.ArrayList<>(out);
     }
 
     /**
@@ -609,24 +1189,24 @@ final class SimpleFeedCache {
             org.json.JSONArray arr = raw.optJSONArray("keys");
             for (int i = 0; arr != null && i < arr.length(); i++) {
                 String k = arr.optString(i, "").trim();
-                if (!k.isEmpty()) keys.add(k);
+                if (isValidNeedsKey(k)) keys.add(k);
             }
             String single = raw.optString("key", "").trim();
-            if (!single.isEmpty()) keys.add(single);
+            if (isValidNeedsKey(single)) keys.add(single);
             org.json.JSONArray members = raw.optJSONArray("members");
             for (int i = 0; members != null && i < members.length(); i++) {
                 JSONObject m = members.optJSONObject(i);
                 if (m == null) continue;
                 String mk = m.optString("key", "").trim();
-                if (!mk.isEmpty()) {
+                if (isValidNeedsKey(mk)) {
                     keys.add(mk);
                 } else {
                     String muid = m.optString("uid", "").trim();
-                    if (!muid.isEmpty()) keys.add("u:" + muid);
+                    if (!muid.isEmpty() && isValidNeedsKey("u:" + muid)) keys.add("u:" + muid);
                 }
             }
         }
-        if (keys.isEmpty() && !item.unitUid.isEmpty()) {
+        if (keys.isEmpty() && !item.unitUid.isEmpty() && isValidNeedsKey("u:" + item.unitUid)) {
             keys.add("u:" + item.unitUid);
         }
         return new java.util.ArrayList<>(keys);
@@ -660,19 +1240,29 @@ final class SimpleFeedCache {
         }
         String targetSessionId = item.sessionId;
         String targetProjId = item.projectId;
+        String seenSince = item.rawItem != null
+                ? item.rawItem.optString("since", item.rawItem.optString("review_since", item.updatedAt))
+                : item.updatedAt;
+        for (String k : targetKeys) recordOptimisticReadKey(k, seenSince);
+        for (String u : targetUids) {
+            if (!u.isEmpty()) recordOptimisticReadKey(u.startsWith("RG-") ? ("rg:" + u) : ("u:" + u), seenSince);
+        }
+        if (targetSessionId != null && !targetSessionId.isEmpty()) {
+            recordOptimisticReadSession(targetSessionId);
+        }
 
         JSONObject boardToPersist = null;
         JSONObject bootToPersist = null;
         boolean changed = false;
         synchronized (SimpleFeedCache.class) {
-            ensureUserScopeLocked(uk, true, false);
+            ensureUserScopeLocked(uk, false, false);
             if (cachedBoard != null
                     && mutateBoardFeedItemRead(cachedBoard, targetProjId, targetKeys, targetUids, targetSessionId)) {
                 boardToPersist = cachedBoard;
                 changed = true;
             }
             if (!pk.isEmpty()) {
-                ensureProjectScopeLocked(pk, true, false, false);
+                ensureProjectScopeLocked(pk, false, false, false);
                 if (cachedBoot != null
                         && (targetProjId.isEmpty() || targetProjId.equals(s.projectId))
                         && mutateBootNeedsRead(cachedBoot, targetKeys, targetUids, targetSessionId)) {
@@ -685,6 +1275,7 @@ final class SimpleFeedCache {
             localReadVersion++;
         }
         if (boardToPersist != null) {
+            BadgeStore.get().syncFromBoardOptimistic(s, boardToPersist);
             writeJsonAsync(userFile(uk, "board.json"), boardToPersist);
         }
         if (bootToPersist != null) {
@@ -847,10 +1438,13 @@ final class SimpleFeedCache {
             }
             JSONObject groups = p.optJSONObject("groups");
             if (groups == null) continue;
-            org.json.JSONArray replies = groups.optJSONArray("reply");
-            if (replies != null) {
-                for (int j = 0; j < replies.length(); j++) {
-                    JSONObject item = replies.optJSONObject(j);
+            int clearedInProject = 0;
+            String[] groupKeys = markAll ? new String[]{"reply", "question"} : new String[]{"reply", "question"};
+            for (String gk : groupKeys) {
+                org.json.JSONArray arr = groups.optJSONArray(gk);
+                if (arr == null) continue;
+                for (int j = 0; j < arr.length(); j++) {
+                    JSONObject item = arr.optJSONObject(j);
                     if (item == null) continue;
                     boolean match = markAll;
                     if (!match) {
@@ -864,6 +1458,7 @@ final class SimpleFeedCache {
                             item.put("new", false);
                             item.put("unread", false);
                             changed = true;
+                            clearedInProject++;
                         } catch (org.json.JSONException ignored) {}
                     }
                 }
@@ -879,9 +1474,24 @@ final class SimpleFeedCache {
                             try {
                                 item.put("new", false);
                                 changed = true;
+                                clearedInProject++;
                             } catch (org.json.JSONException ignored) {}
                         }
                     }
+                }
+            }
+            if (clearedInProject > 0) {
+                JSONObject counts = p.optJSONObject("counts");
+                if (counts != null) {
+                    try {
+                        counts.put("new", Math.max(0, counts.optInt("new", 0) - clearedInProject));
+                    } catch (org.json.JSONException ignored) {}
+                }
+                JSONObject totals = board.optJSONObject("totals");
+                if (totals != null) {
+                    try {
+                        totals.put("new", Math.max(0, totals.optInt("new", 0) - clearedInProject));
+                    } catch (org.json.JSONException ignored) {}
                 }
             }
         }
@@ -918,13 +1528,13 @@ final class SimpleFeedCache {
         synchronized (SimpleFeedCache.class) {
             boardAtMs = 0L;
             bootAtMs = 0L;
-            ensureUserScopeLocked(uk, true, false);
+            ensureUserScopeLocked(uk, false, false);
             if (cachedBoard != null && removeBoardFeedItem(cachedBoard, projectId, targetUids)) {
                 boardToPersist = cachedBoard;
                 changed = true;
             }
             if (!pk.isEmpty()) {
-                ensureProjectScopeLocked(pk, true, false, false);
+                ensureProjectScopeLocked(pk, false, false, false);
                 if (cachedBoot != null
                         && (projectId == null || projectId.isEmpty() || projectId.equals(s.projectId))
                         && removeBootNeedsItem(cachedBoot, targetUids)) {
@@ -1015,6 +1625,15 @@ final class SimpleFeedCache {
         return POOL.submit(work);
     }
 
+    /** Runs lower-priority background fanout/parse work without starving foreground UI fetches. */
+    static <T> Future<T> submitBackground(Callable<T> work) {
+        return BG_POOL.submit(work);
+    }
+
+    static void runBackground(Runnable work) {
+        BG_POOL.execute(work);
+    }
+
     // --------------------------------------------------- Scope & Disk Helpers
 
     private static void ensureUserScopeLocked(String uk, boolean hydrateBoard, boolean hydrateMe) {
@@ -1024,9 +1643,11 @@ final class SimpleFeedCache {
             boardAtMs = 0L;
             cachedBoard = null;
             cachedMe = null;
+            cachedAllRuns = null;
             cachedProjects = Collections.emptyList();
             diskBoardHydrated = false;
             diskMeHydrated = false;
+            diskAllRunsHydrated = false;
         }
         if (appContext == null) return;
         if (hydrateBoard && !diskBoardHydrated) {
@@ -1059,6 +1680,9 @@ final class SimpleFeedCache {
             cachedBoot = null;
             cachedOverview = null;
             cachedRuns = null;
+        optimisticReadKeys.clear();
+        optimisticReadSessions.clear();
+        optimisticAllRepliesReadAtMs = 0L;
             cachedMapGraph = null;
             cachedMapTopics = null;
             cachedMapBranches = null;
@@ -1149,7 +1773,7 @@ final class SimpleFeedCache {
 
     private static void writeJsonAsync(File target, JSONObject json) {
         if (target == null || json == null) return;
-        POOL.execute(() -> {
+        BG_POOL.execute(() -> {
             File tmp = null;
             try {
                 byte[] bytes = json.toString().getBytes(StandardCharsets.UTF_8);

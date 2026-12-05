@@ -28,7 +28,7 @@ final class RunQuestions {
             LinearLayout card = Ui.card(a);
             LinearLayout head = Ui.row(a);
             if (item.optBoolean("new", true)) {
-                head.addView(Ui.unreadDot(a, Ui.warn(a), false));
+                head.addView(Ui.unreadDot(a, Ui.unreadBadge(a), false));
             }
             TextView name = Ui.label(a, title, 16, Ui.accent(a), true);
             name.setOnClickListener(v -> a.startActivity(RunActivity.intent(a, id, title)));
