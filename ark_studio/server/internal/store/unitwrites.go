@@ -57,6 +57,9 @@ type wtx struct {
 	// batch (Go only, batch.go) tags every activity entry of a multi-unit
 	// operation with one id, so the entries of one batch edit can be grouped.
 	batch string
+	// skipOwnerAction (Go only, owner_notices.go) prevents double recording when
+	// DecideReviewGroup invokes updateUnitTx and records the member action itself.
+	skipOwnerAction bool
 }
 
 func (w *wtx) log(actor, action string, unitID any, detail *pyjson.Object) error {
@@ -863,8 +866,36 @@ func (s *Store) updateUnitTx(w *wtx, ref any, patch *pyjson.Object, actor string
 		if err := writeTags(ctx, q, unitID, tags); err != nil {
 			return err
 		}
+		prevReviewKind := ReviewKindAcceptance
+		if oldNeeds == "review" && needs != "review" {
+			if k, _, err := openRoundKind(ctx, q, unitID); err != nil {
+				return err
+			} else if k != "" {
+				prevReviewKind = k
+			}
+		}
 		if err := reviewTransition(w, unitID, oldNeeds, needs, body, actor, reviewNote, reviewKind); err != nil {
 			return err
+		}
+		if needs != oldNeeds {
+			ownerAction := ""
+			switch {
+			case oldNeeds == "review" && needs == "accepted":
+				ownerAction = "accepted"
+			case oldNeeds == "review" && needs == "sent-back":
+				if prevReviewKind == ReviewKindApproval && status == "active" {
+					ownerAction = "accepted"
+				} else {
+					ownerAction = "sent_back"
+				}
+			case oldNeeds == "decision" && needs == "decided":
+				ownerAction = "decided"
+			}
+			if ownerAction != "" {
+				if err := recordOwnerAction(w, unitID, ownerAction, "", actor, who); err != nil {
+					return err
+				}
+			}
 		}
 		fields := sortedUnique(changed)
 		detail := pyjson.NewObject("uid", row.Get("uid"), "title", title, "fields", fields)

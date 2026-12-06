@@ -231,7 +231,7 @@ func toolStatus(v any, def string) string {
 }
 
 var usageKeys = []string{"input_tokens", "output_tokens", "total_tokens",
-	"cache_read_input_tokens", "cached_input_tokens", "reasoning_tokens"}
+	"cache_read_input_tokens", "cache_creation_input_tokens", "cached_input_tokens", "reasoning_tokens"}
 var usageAliases = map[string]string{"prompt_tokens": "input_tokens", "completion_tokens": "output_tokens",
 	"cached_tokens": "cache_read_input_tokens"}
 
@@ -288,10 +288,13 @@ func usageNumbers(raw any) *pyjson.Object {
 		prev, _ := out.Value(target).(int64)
 		out.Set(target, prev+n)
 	}
-	if !out.Has("total_tokens") && (out.Has("input_tokens") || out.Has("output_tokens")) {
+	if !out.Has("total_tokens") && (out.Has("input_tokens") || out.Has("output_tokens") ||
+		out.Has("cache_read_input_tokens") || out.Has("cache_creation_input_tokens")) {
 		in, _ := out.Value("input_tokens").(int64)
 		o, _ := out.Value("output_tokens").(int64)
-		out.Set("total_tokens", in+o)
+		cr, _ := out.Value("cache_read_input_tokens").(int64)
+		cc, _ := out.Value("cache_creation_input_tokens").(int64)
+		out.Set("total_tokens", in+o+cr+cc)
 	}
 	return out
 }
@@ -948,6 +951,7 @@ type transcriptBuilder struct {
 	reported             *pyjson.Object
 	usageEvents          int64
 	childEvents          int64 // sub-agent and background task events (transcript_claude.go)
+	childMsgUsage        map[string]int64
 	tasks                map[string]*pyjson.Object
 	capped               map[*pyjson.Object]bool // tool items whose output was capped (finished)
 	agent                string                  // a sub-agent's own transcript: its Task call id
@@ -1438,9 +1442,11 @@ func (b *transcriptBuilder) finalize(in TranscriptInput) *pyjson.Object {
 		usage.Set(k, n)
 	}
 	if usage.Value("total_tokens").(int64) == 0 {
-		usage.Set("total_tokens", usage.Value("input_tokens").(int64)+usage.Value("output_tokens").(int64))
+		cr, _ := b.reported.Value("cache_read_input_tokens").(int64)
+		cc, _ := b.reported.Value("cache_creation_input_tokens").(int64)
+		usage.Set("total_tokens", usage.Value("input_tokens").(int64)+usage.Value("output_tokens").(int64)+cr+cc)
 	}
-	for _, k := range []string{"cache_read_input_tokens", "cached_input_tokens", "reasoning_tokens"} {
+	for _, k := range []string{"cache_read_input_tokens", "cache_creation_input_tokens", "cached_input_tokens", "reasoning_tokens"} {
 		if v, ok := b.reported.Get(k); ok {
 			usage.Set(k, v)
 		}

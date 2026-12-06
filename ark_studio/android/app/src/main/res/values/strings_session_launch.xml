@@ -19,10 +19,43 @@
     <string name="sl_cwd">Working directory</string>
     <string name="sl_agent">Agent profile</string>
     <string name="sl_launch">Start session</string>
+    <string name="sl_launching">Starting…</string>
     <string name="sl_need_unit">Choose a task or node for this prompt.</string>
     <string name="sl_free_hint">Follow the first message, or wait for one.</string>
     <string name="sl_private_hint">The session uses its own workspace.</string>
     <string name="sl_required">Enter a model name.</string>
     <string name="sl_child_title">Sub-agent · %1$s</string>
     <string name="sl_unit_hint">&lt;task ID&gt;</string>
+
+    <!-- ARK-styled New Session sheet & Remote computer session (T-0381) -->
+    <string name="sl_section_agent">Agent &amp; access</string>
+    <string name="sl_section_task">Task &amp; first message</string>
+    <string name="sl_task_placeholder">Search or enter task ID (optional)</string>
+    <string name="sl_prompt_placeholder">Write the first instruction, or leave blank to wait…</string>
+    <string name="sl_title_placeholder">Auto-generated from task or first message</string>
+    <string name="sl_cwd_placeholder">Subfolder path (optional)</string>
+    <string name="sl_clear">Clear</string>
+    <string name="sl_type_label">Session target</string>
+    <string name="sl_type_standard">Server session</string>
+    <string name="sl_type_remote">Remote PC</string>
+    <string name="sl_remote_mode_short">Remote PC workspace</string>
+    <string name="sl_worker_online_n">%1$d online</string>
+    <string name="sl_worker_none_short">0 online</string>
+    <string name="sl_worker_select">Remote computer</string>
+    <string name="sl_worker_refresh">Refresh</string>
+    <string name="sl_worker_state_online">online</string>
+    <string name="sl_worker_state_offline">offline</string>
+    <string name="sl_worker_empty_opt">No remote computers connected</string>
+    <string name="sl_worker_empty_hint">Run the 1-line command below on your computer (no local AI CLI required), then tap Refresh.</string>
+    <string name="sl_worker_all_offline">Registered remote computers are offline. Reconnect one and tap Refresh.</string>
+    <string name="sl_worker_selected_hint">Ready: %1$d mirrored files · local exec %2$s</string>
+    <string name="sl_worker_exec_on">enabled</string>
+    <string name="sl_worker_exec_off">sync only</string>
+    <string name="sl_worker_required">Choose an online remote computer first (or connect one and tap Refresh).</string>
+    <string name="sl_worker_cmd_toggle">Manual connect command</string>
+    <string name="sl_worker_cmd_hint">Run in your computer terminal (outbound HTTPS/WSS):</string>
+    <string name="sl_worker_mint_token">Mint token</string>
+    <string name="sl_worker_token_ready">Connection token inserted into command</string>
+    <string name="sl_worker_copy_cmd">Copy</string>
+    <string name="sl_worker_copied">Connect command copied</string>
 </resources>

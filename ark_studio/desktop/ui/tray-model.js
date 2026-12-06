@@ -5,8 +5,8 @@ export const MAX_SERVERS = 6;
 export const MAX_DOWNLOADS = 5;
 
 /**
- * @param {object} state get_state(): { version, local: {port}|null, servers: [{url, label}], update: {available},
- *   downloads: {active: [{id, label}]}, remote: {on, url}|null }
+ * @param {object} state get_state(): { version, local: {port}|null, current?: {kind, url?}, servers: [{url, label}],
+ *   update: {available}, downloads: {active: [{id, label}]}, remote: {on, url}|null }
  * @param {(key: string, vars?: object) => string} t
  * @returns {{ head: {version: string, running: boolean, status: string, remote: string}, items: object[] }}
  * head.remote: "Remote access is on" while the local server is reachable from the internet ("" otherwise).
@@ -14,6 +14,7 @@ export const MAX_DOWNLOADS = 5;
  */
 export function trayModel(state, t) {
   const running = !!state?.local;
+  const onRemote = state?.current?.kind === "remote";
   const head = {
     version: String(state?.version || ""),
     running,
@@ -25,6 +26,7 @@ export function trayModel(state, t) {
   const sep = () => items.push({ kind: "sep" });
 
   item("open", t("tray.open"), "window", "primary");
+  item("local", t("tray.local"), "home", onRemote ? "accent" : undefined);
   const update = state?.update?.available;
   if (update) item("update", t("tray.update", { version: update }), "download", "accent");
   // The download manager and what it is downloading now ("download:<id>"

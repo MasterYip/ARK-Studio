@@ -130,8 +130,12 @@ func TestUpdateWithoutOwnerFallsBackToTheProject(t *testing.T) {
 		t.Fatalf("ended owner session unit must not broadcast-wake %v", woken)
 	}
 
-	// Explicitly naming s2.ID in a comment routes directly and exclusively to s2.
-	personComment(t, w.app, uid, map[string]any{"body": "Please hand this to " + s2.ID})
+	// Bare session ID without '@' must not trigger routing, while explicit @s2.ID routes exclusively to s2.
+	personComment(t, w.app, uid, map[string]any{"body": "Reference log from " + s2.ID})
+	if woken := n.Tick(context.Background()); len(woken) != 0 {
+		t.Fatalf("bare session ID without '@' must not wake %v", woken)
+	}
+	personComment(t, w.app, uid, map[string]any{"body": "Please hand this to @" + s2.ID})
 	tickRested(t, w.app, n, s2.ID)
 	if out := stdoutOf(t, w.app, s1.ID); strings.Contains(out, "ARK UPDATE") {
 		t.Fatalf("unmentioned s1 must not wake:\n%s", out)

@@ -14,7 +14,7 @@ import androidx.work.WorkerParameters;
 
 import java.util.concurrent.TimeUnit;
 
-/** The daily automatic update check (WorkManager, network required). */
+/** The periodic automatic update check (WorkManager, every 12 hours, network required). */
 public final class UpdateWorker extends Worker {
     private static final String WORK = "ark_update_check";
 
@@ -22,7 +22,7 @@ public final class UpdateWorker extends Worker {
         super(context, params);
     }
 
-    /** Schedules or cancels the daily check per the setting. */
+    /** Schedules or cancels the 12-hour check per the setting. */
     public static void sync(Context c) {
         WorkManager wm = WorkManager.getInstance(c.getApplicationContext());
         if (!Updater.autoCheck(c)) {
@@ -30,7 +30,7 @@ public final class UpdateWorker extends Worker {
             return;
         }
         Constraints constraints = new Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build();
-        PeriodicWorkRequest request = new PeriodicWorkRequest.Builder(UpdateWorker.class, 24, TimeUnit.HOURS)
+        PeriodicWorkRequest request = new PeriodicWorkRequest.Builder(UpdateWorker.class, 12, TimeUnit.HOURS)
                 .setConstraints(constraints)
                 .setInitialDelay(1, TimeUnit.HOURS)
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.MINUTES)

@@ -5,7 +5,7 @@
 // The shell list is intentionally explicit.  A Python test compares it with the
 // files under web/js so a new module cannot silently be missing from offline
 // mode.  Bump CACHE_VERSION whenever the shell changes.
-const CACHE_VERSION = "ark-shell-v610";
+const CACHE_VERSION = "ark-shell-v614";
 const SHELL_ASSETS = [
   "./vendor/dompurify/purify.es.js",
   "./vendor/marked/marked.esm.js",
@@ -86,6 +86,7 @@ const SHELL_ASSETS = [
   "./js/agent-names.js",
   "./js/support-panel.js",
   "./js/assistant-response.js",
+  "./js/assistant-history-model.js",
   "./js/assistant-scope-model.js",
   "./js/boot.js",
   "./js/reload-guard.js",
@@ -551,7 +552,10 @@ async function networkFirstNavigation(request, event) {
   const cache = await caches.open(CACHE_VERSION);
   const network = (async () => {
     const response = await fetch(request, { cache: "no-store" });
-    if (response.redirected && response.url) return Response.redirect(response.url, 302);
+    if (response.redirected && response.url) {
+      if (/\/login(\?|$)/.test(response.url)) await cache.delete(INDEX).catch(() => {});
+      return Response.redirect(response.url, 302);
+    }
     if (response.ok && !response.redirected && response.headers.get("Content-Type")?.includes("text/html")) {
       const html = await response.clone().text();
       if (html.includes('name="ark-build"') && !html.includes('class="login-form"')) {
@@ -587,6 +591,10 @@ async function cachedStatic(request) {
   }
   try {
     const response = await fetch(request, { cache: versioned ? "default" : "no-cache" });
+    if (response?.redirected && /\/login(\?|$)/.test(response.url || "")) {
+      await cache.delete(INDEX).catch(() => {});
+      return new Response("", { status: 401, statusText: "Authentication required" });
+    }
     if (response?.ok && !response.redirected && (!versioned || response.headers.get("Cache-Control")?.includes("immutable")) && !response.headers.get("Content-Type")?.includes("text/html")) {
       cache.put(request, response.clone()).catch(() => {});
     }

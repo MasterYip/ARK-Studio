@@ -833,10 +833,42 @@ test("T-0338 needsKeysForFeedItem emits protocol-prefixed keys (u:/a:/c:/rg:) an
   assert.equal(isValidNeedsKey("u:D-0196"), true);
   assert.equal(isValidNeedsKey("a:T-0308"), true);
   assert.equal(isValidNeedsKey("c:614"), true);
+  assert.equal(isValidNeedsKey("m:615"), true);
+  assert.equal(isValidNeedsKey("am:12"), true);
+  assert.equal(isValidNeedsKey("rgm:42"), true);
   assert.equal(isValidNeedsKey("rg:RG-31"), true);
   assert.equal(isValidNeedsKey("D-0196"), false);
   assert.equal(isValidNeedsKey("RG-31"), false);
   assert.equal(isValidNeedsKey("setup:prj_1"), false);
+
+  // T-0366: review group @-mention in reply group preserves reviewGroupId and rgm: seen key.
+  const rgMentionFeed = parseBoardFeed({
+    projects: [{
+      id: "prj_1",
+      name: "Demo",
+      groups: {
+        reply: [{
+          key: "rgm:42",
+          kind: "mention",
+          id: 42,
+          uid: "RG-31",
+          type: "review_group",
+          title: "Release bundle",
+          author: "alice",
+          author_name: "Alice",
+          body: "@bob please inspect RG-31",
+          at: "2026-12-06T12:00:00Z",
+          new: true,
+        }],
+      },
+    }],
+  });
+  assert.equal(rgMentionFeed.length, 1);
+  assert.equal(rgMentionFeed[0].kind, "comment");
+  assert.equal(rgMentionFeed[0].targetKind, "comment");
+  assert.equal(rgMentionFeed[0].reviewGroupId, "RG-31");
+  assert.equal(rgMentionFeed[0].unitUid, "");
+  assert.deepEqual(needsKeysForFeedItem(rgMentionFeed[0]), ["rgm:42"]);
 
   // Regression guard: simple-home.js never passes bare [item.unitUid] to markOpened / markNeedsSeen.
   const src = readFileSync(fileURLToPath(new URL("../../ark_studio/web/js/views/simple-home.js", import.meta.url)), "utf8");
@@ -1489,4 +1521,127 @@ test("T-0347 review #2/#3/#5/#7: static regression guards on simple-home.js life
   // #7: gatherAccessibleProjects resets cachedProjectsPromise = null on error instead of poisoning cachedProjectsList = [].
   assert.match(homeSrc, /\.catch\(\(\)\s*=>\s*\{\s*cachedProjectsPromise\s*=\s*null;\s*return\s*\[\];\s*\}\)/);
   assert.doesNotMatch(homeSrc, /\.catch\(\(\)\s*=>\s*\{\s*cachedProjectsList\s*=\s*\[\];/);
+});
+
+test("T-0376: op:<id> needs key validation and owner_notice parsing into comment channel", () => {
+  assert.equal(isValidNeedsKey("op:123"), true);
+  assert.equal(isValidNeedsKey("op:1000000001"), true);
+  assert.equal(isValidNeedsKey("op:"), false);
+  assert.equal(isValidNeedsKey("op:abc"), false);
+  assert.equal(isValidNeedsKey("op:12a"), false);
+
+  const board = {
+    projects: [
+      {
+        id: "prj_a",
+        name: "ARK_Develop",
+        groups: {
+          reply: [
+            {
+              id: 42,
+              key: "op:42",
+              uid: "T-0100",
+              title: "Baseline eval",
+              kind: "owner_notice",
+              action: "accepted",
+              author: "ana",
+              author_name: "Ana",
+              body: "Looks great!",
+              at: "2026-12-06T12:00:00Z",
+              new: true,
+            },
+            {
+              id: 1000000001,
+              key: "op:1000000001",
+              uid: "T-0101",
+              title: "Silent accept",
+              kind: "owner_notice",
+              action: "accepted",
+              no_comment: true,
+              author: "ana",
+              author_name: "Ana",
+              body: "",
+              at: "2026-12-06T12:01:00Z",
+              new: true,
+            },
+            {
+              id: 43,
+              key: "op:43",
+              uid: "T-0102",
+              title: "Needs ablation",
+              kind: "owner_notice",
+              action: "sent_back",
+              author: "ana",
+              author_name: "Ana",
+              body: "Add baseline",
+              at: "2026-12-06T12:02:00Z",
+              new: true,
+            },
+            {
+              id: 44,
+              key: "op:44",
+              uid: "D-0010",
+              title: "Pick strategy",
+              kind: "owner_notice",
+              action: "decided",
+              author: "ana",
+              author_name: "Ana",
+              body: "Option A",
+              at: "2026-12-06T12:03:00Z",
+              new: true,
+            },
+          ],
+        },
+      },
+    ],
+  };
+
+  const items = parseBoardFeed(board, { currentProjectId: "prj_a" });
+  assert.equal(items.length, 4);
+  const byKey = new Map(items.map((it) => [it.replyKey, it]));
+
+  const accepted = byKey.get("op:42");
+  assert.equal(accepted.kind, "comment");
+  assert.equal(accepted.replyKind, "owner_notice");
+  assert.equal(accepted.noticeAction, "accepted");
+  assert.equal(accepted.noticeNoComment, false);
+  assert.equal(accepted.replyId, 42);
+  assert.equal(commentSubKind(accepted), "reply");
+  assert.deepEqual(needsKeysForFeedItem(accepted), ["op:42"]);
+
+  const silent = byKey.get("op:1000000001");
+  assert.equal(silent.kind, "comment");
+  assert.equal(silent.replyKind, "owner_notice");
+  assert.equal(silent.noticeAction, "accepted");
+  assert.equal(silent.noticeNoComment, true);
+  assert.equal(silent.replyId, null);
+  assert.deepEqual(needsKeysForFeedItem(silent), ["op:1000000001"]);
+
+  assert.equal(byKey.get("op:43").noticeAction, "sent_back");
+  assert.equal(byKey.get("op:44").noticeAction, "decided");
+  assert.equal(channelCounts(items).comment, 4);
+});
+
+test("T-0376: EN/ZH i18n parity for cross-owner action notice keys", async () => {
+  const [{ ZH: zh }, { EN: en }] = await Promise.all([
+    import("../../ark_studio/web/js/i18n-zh.js"),
+    import("../../ark_studio/web/js/i18n-en.js"),
+  ]);
+  const keys = [
+    "mb.badge.owner_accepted",
+    "mb.badge.owner_sent_back",
+    "mb.badge.owner_decided",
+    "mb.owner_accepted_by",
+    "mb.owner_sent_back_by",
+    "mb.owner_decided_by",
+    "needs.replies.owner_accepted_verb",
+    "needs.replies.owner_sent_back_verb",
+    "needs.replies.owner_decided_verb",
+  ];
+  for (const k of keys) {
+    assert.equal(typeof zh[k], "string", `missing zh key ${k}`);
+    assert.equal(typeof en[k], "string", `missing en key ${k}`);
+    assert.ok(zh[k].trim().length > 0, `empty zh key ${k}`);
+    assert.ok(en[k].trim().length > 0, `empty en key ${k}`);
+  }
 });

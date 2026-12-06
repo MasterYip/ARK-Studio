@@ -1115,6 +1115,17 @@ fn tray_menu_action(app: AppHandle, webview: tauri::Webview, id: String) -> Resu
     Ok(())
 }
 
+/// What the main window is showing (`get_state`, used by the Windows tray window).
+fn current_state_json(current: &Current) -> Value {
+    match current {
+        Current::None => json!({ "kind": "none" }),
+        Current::Starting => json!({ "kind": "starting" }),
+        Current::Local => json!({ "kind": "local" }),
+        Current::Remote(url) => json!({ "kind": "remote", "url": url }),
+        Current::Offline => json!({ "kind": "offline" }),
+    }
+}
+
 #[tauri::command]
 fn get_state(app: AppHandle) -> Value {
     let st = state(&app);
@@ -1126,6 +1137,7 @@ fn get_state(app: AppHandle) -> Value {
         .as_mut()
         .and_then(|s| s.alive().then(|| json!({ "port": s.port, "root": s.root, "origin": s.origin() })));
     let remote = st.remote.lock().unwrap().as_ref().map(|r| json!({ "on": r.on, "url": r.url }));
+    let current = current_state_json(&st.current.lock().unwrap());
     json!({
         "version": app.package_info().version.to_string(),
         "platform": platform(),
@@ -1140,6 +1152,7 @@ fn get_state(app: AppHandle) -> Value {
         "gitFound": git_found(),
         "serverFound": sidecar::server_exe().is_ok(),
         "local": local,
+        "current": current,
         "update": update_info(&app),
         // The tray window's download rows (download_tasks.rs).
         "downloads": download_tasks::tray_json(&app),
@@ -2558,10 +2571,10 @@ fn system_zh() -> bool {
 }
 
 /// Native tray menu strings (English, Simplified Chinese), worded like ui/i18n.js.
-fn tray_text(key: &str) -> &'static str {
-    let zh = system_zh();
+fn tray_text_for(key: &str, zh: bool) -> &'static str {
     match key {
         "open" => if zh { "打开 ARK Studio" } else { "Open ARK Studio" },
+        "local" => if zh { "回到本地服务器" } else { "Switch to local server" },
         "servers" => if zh { "服务器" } else { "Servers" },
         "connect" => if zh { "连接到服务器…" } else { "Connect to a server…" },
         "browser" => if zh { "在浏览器中打开" } else { "Open in browser" },
@@ -2577,11 +2590,16 @@ fn tray_text(key: &str) -> &'static str {
     }
 }
 
+fn tray_text(key: &str) -> &'static str {
+    tray_text_for(key, system_zh())
+}
+
 fn build_menu(app: &AppHandle) -> tauri::Result<(Menu<tauri::Wry>, TrayItems)> {
     let saved = servers::list(&settings_snapshot(app).remote_history);
     let update = state(app).update.lock().unwrap().clone();
     let header = MenuItem::with_id(app, "header", format!("ARK Studio {}", app.package_info().version), false, None::<&str>)?;
     let open = MenuItem::with_id(app, "open", tray_text("open"), true, None::<&str>)?;
+    let local = MenuItem::with_id(app, "local", tray_text("local"), true, None::<&str>)?;
     let downloads_item = MenuItem::with_id(app, "downloads", tray_text("downloads"), true, None::<&str>)?;
     let mut download_rows = Vec::new();
     for (id, label) in download_tasks::tray_rows(app) {
@@ -2609,6 +2627,7 @@ fn build_menu(app: &AppHandle) -> tauri::Result<(Menu<tauri::Wry>, TrayItems)> {
             &header,
             &sep()?,
             &open,
+            &local,
             &downloads_item,
             &sep()?,
             &servers_menu,
@@ -2624,13 +2643,13 @@ fn build_menu(app: &AppHandle) -> tauri::Result<(Menu<tauri::Wry>, TrayItems)> {
             &quit_item,
         ],
     )?;
-    // Running downloads under "Downloads" (header, separator, Open, Downloads).
+    // Running downloads under "Downloads" (header, separator, Open, Switch to local, Downloads).
     for (i, (_, item)) in download_rows.iter().enumerate() {
-        menu.insert(item, 4 + i)?;
+        menu.insert(item, 5 + i)?;
     }
     if let Some(v) = update {
         let item = MenuItem::with_id(app, "update", format!("{}{v}…", tray_text("update")), true, None::<&str>)?;
-        menu.insert(&item, 3)?;
+        menu.insert(&item, 4)?;
     }
     // Remote access is on: a line under the header (the indices above are
     // already used).
@@ -2701,6 +2720,7 @@ fn on_tray_menu(app: &AppHandle, id: &str) {
     // runs elsewhere (off_main).
     match id {
         "open" => off_main(app, show_app),
+        "local" => off_main(app, go_local),
         "downloads" => off_main(app, download_tasks::show),
         "start" => off_main(app, go_local),
         "connect" => off_main(app, |a| show_settings(a, None, Some("connect"))),
@@ -3132,5 +3152,23 @@ mod tests {
         if !cfg!(target_os = "macos") {
             assert_eq!(install_kind(), "portable");
         }
+    }
+
+    #[test]
+    fn tray_local_switch_text_in_both_languages() {
+        assert_eq!(tray_text_for("local", false), "Switch to local server");
+        assert_eq!(tray_text_for("local", true), "回到本地服务器");
+    }
+
+    #[test]
+    fn current_state_json_reports_window_target() {
+        assert_eq!(current_state_json(&Current::None), json!({ "kind": "none" }));
+        assert_eq!(current_state_json(&Current::Starting), json!({ "kind": "starting" }));
+        assert_eq!(current_state_json(&Current::Local), json!({ "kind": "local" }));
+        assert_eq!(
+            current_state_json(&Current::Remote("https://ark.example.com/".into())),
+            json!({ "kind": "remote", "url": "https://ark.example.com/" })
+        );
+        assert_eq!(current_state_json(&Current::Offline), json!({ "kind": "offline" }));
     }
 }

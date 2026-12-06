@@ -276,8 +276,81 @@ public final class NodeMenu {
             showForReviewGroup(a, item.projectId, item.projectName, rg, onOpen, refresh);
             return;
         }
+        if (item.isAutoGroup()) {
+            showForAutoGroup(a, item, onOpen, refresh);
+            return;
+        }
         JSONObject unit = buildUnitJsonFromFeedItem(item);
         showForProject(a, item.projectId, item.projectName, unit, true, onOpen, null, refresh);
+    }
+
+    private static void showForAutoGroup(
+            BaseActivity a,
+            SimpleFeedModel.FeedItem item,
+            Runnable onOpen,
+            Runnable refresh) {
+        if (a == null || item == null) return;
+        boolean isApproval = SimpleFeedModel.KIND_APPROVAL.equals(item.kind);
+        int count = Math.max(2, item.batchCount());
+        String pillText = ZhihuReviewCardView.kindLabel(a, item);
+        String subtitle = android.text.TextUtils.join(" · ", item.groupMemberUids);
+        ActionSheet.Builder sheet = ActionSheet.with(a)
+                .pill(pillText, ZhihuReviewCardView.kindColor(a, item.kind),
+                        ZhihuReviewCardView.kindSoft(a, item.kind), false)
+                .title(item.title)
+                .subtitle(subtitle.isEmpty() ? item.projectName : subtitle);
+        if (onOpen != null) {
+            sheet.add(ActionSheet.Item.of("open", a.getString(R.string.ni_details),
+                    R.drawable.ic_web_overview, 1, onOpen));
+        }
+        if (!"read_only".equals(a.session.permission)) {
+            final boolean unread = item.unread;
+            final List<String> seenKeys = SimpleFeedCache.collectSeenKeys(item);
+            if (!seenKeys.isEmpty()) {
+                sheet.add(ActionSheet.Item.of(
+                        unread ? ID_MARK_READ : ID_MARK_UNREAD,
+                        a.getString(unread ? R.string.badge_mark_read : R.string.badge_mark_unread),
+                        R.drawable.ic_pulse_check, 1, () -> {
+                            ArkClient client = scopedClient(a, item.projectId);
+                            a.call(() -> {
+                                JSONArray arr = new JSONArray();
+                                for (String k : seenKeys) arr.put(k);
+                                JSONObject body = new JSONObject();
+                                if (unread) body.put("items", arr).put("opened", arr);
+                                else body.put("unopened", arr);
+                                return client.post("/api/needs/seen", body);
+                            }, ok -> {
+                                if (unread) SimpleFeedCache.markFeedItemRead(a.session, item);
+                                else SimpleFeedCache.markStale();
+                                BadgeStore.get().invalidate();
+                                a.toast(a.getString(unread ? R.string.badge_marked_read : R.string.badge_marked_unread));
+                                if (refresh != null) refresh.run();
+                            });
+                        }));
+            }
+        }
+        if (!a.session.isReadOnly()) {
+            sheet.add(ActionSheet.Item.of("batch_accept",
+                    a.getString(isApproval ? R.string.simple_action_approve_all : R.string.review_accept_all),
+                    R.drawable.ic_pulse_check, 2,
+                    () -> a.startActivity(SimpleFeedDetailActivity.intentWithAction(
+                            a, item, isApproval ? SimpleFeedDetailActivity.ACTION_APPROVE
+                                    : SimpleFeedDetailActivity.ACTION_ACCEPT, false))));
+            sheet.add(ActionSheet.Item.of("batch_send_back",
+                    a.getString(R.string.needs_send_back),
+                    R.drawable.ic_web_undo, 2,
+                    () -> a.startActivity(SimpleFeedDetailActivity.intentWithAction(
+                            a, item, SimpleFeedDetailActivity.ACTION_SEND_BACK, false))));
+        }
+        if (!item.groupMemberUids.isEmpty()) {
+            String joined = android.text.TextUtils.join(", ", item.groupMemberUids);
+            sheet.add(ActionSheet.Item.of("copy_uid", a.getString(R.string.ni_copy),
+                    R.drawable.ic_web_copy, 3, () -> {
+                        ActionSheet.copyToClipboard(a, "UIDs", joined);
+                        a.toast(a.getString(R.string.ni_copied_uid, count + " items"));
+                    }));
+        }
+        sheet.show();
     }
 
     public static JSONObject buildUnitJsonFromFeedItem(SimpleFeedModel.FeedItem item) {

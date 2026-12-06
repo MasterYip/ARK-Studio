@@ -1,28 +1,31 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- App updates (android/shared/update). -->
+<!-- App updates and About ARK Studio (android/shared/update). -->
 <resources>
     <string name="update_title">About and updates</string>
     <string name="update_back">Back</string>
     <string name="update_version">Version %1$s (%2$d)</string>
     <string name="update_built_from">Built from ARK %1$s</string>
-    <string name="update_source_github_only">Updates come from the GitHub release.</string>
+    <string name="update_source_github_only">Checks GitHub releases first; falls back to the paired server.</string>
     <string name="update_website">Website: %1$s</string>
-    <string name="update_auto">Check for updates every day</string>
-    <string name="update_auto_detail">Shows a notification once per new version.</string>
+    <string name="update_auto">Check for updates automatically</string>
+    <string name="update_auto_detail">Checks at start and every 12 hours; notifies once per new version.</string>
     <string name="update_check">Check for updates</string>
     <string name="update_checking">Checking for updates…</string>
     <string name="update_last_check">Last checked %1$s</string>
+    <string name="update_never_checked">Not checked yet</string>
     <string name="update_latest">You have the latest version.</string>
     <string name="update_available">Version %1$s is available.</string>
-    <string name="update_unknown">Build %1$s is available. The version is checked after the download.</string>
+    <string name="update_unknown">Build %1$s is available. The version is checked after download.</string>
     <string name="update_none_found">No downloadable build was found.</string>
-    <string name="update_offline">Could not reach the server or GitHub. Try again later.</string>
-    <string name="update_from_server">From this server</string>
-    <string name="update_from_github">From the GitHub release</string>
+    <string name="update_offline">Could not reach GitHub or the paired server. Try again later.</string>
+    <string name="update_from_server">From paired server</string>
+    <string name="update_from_github">From GitHub releases</string>
     <string name="update_install">Download and install</string>
+    <string name="update_retry">Retry</string>
     <string name="update_downloading">Downloading… %1$d%%</string>
-    <string name="update_verifying">Checking the download…</string>
-    <string name="update_installing">Installing…</string>
+    <string name="update_downloading_indeterminate">Downloading update…</string>
+    <string name="update_verifying">Verifying SHA-256 checksum…</string>
+    <string name="update_installing">Launching Android installer…</string>
     <string name="update_bad_checksum">The download does not match its published SHA-256 checksum and was deleted. Try again.</string>
     <string name="update_no_checksum">no SHA-256 checksum is published for this build</string>
     <string name="update_failed">Update failed: %1$s</string>
@@ -38,5 +41,55 @@
     <string name="update_channel_desc">A new version of the app is available</string>
     <string name="update_notify_title">Update available</string>
     <string name="update_notify_text">Version %1$s is ready to install.</string>
-    <string name="update_preview_channel">Install subsequent preview APKs from the same ARK project to update this app.</string>
+    <string name="update_preview_channel">Preview builds live alongside the release app. Open the release page to download the release APK, or install newer preview builds from your ARK project.</string>
+
+    <!-- In-app update prompt & badges -->
+    <string name="update_badge_new">New %1$s</string>
+    <string name="update_prompt_title">Update available</string>
+    <string name="update_prompt_version_arrow">%1$s  →  %2$s</string>
+    <string name="update_prompt_highlights">What\'s new</string>
+    <string name="update_prompt_now">Update now</string>
+    <string name="update_prompt_open_release">View release page</string>
+    <string name="update_prompt_later">Later</string>
+    <string name="update_prompt_skip">Skip this version</string>
+    <string name="update_preview_cross_channel_note">Running Preview channel (side-by-side with release). Open the release page to download the official release APK.</string>
+    <string name="update_updated_title">Updated to %1$s</string>
+    <string name="update_updated_from">Upgraded from %1$s</string>
+    <string name="update_dismiss">Dismiss</string>
+
+    <!-- ARK-styled About & Updates screen (aligned with Desktop Settings › About) -->
+    <string name="about_description">The research workbench where agents do the work and every result keeps its source.</string>
+    <string name="about_channel_release">Release</string>
+    <string name="about_channel_preview">Preview</string>
+    <string name="about_build_pill">v%1$s · Build %2$d</string>
+    <string name="about_base_pill">ARK %1$s</string>
+    <string name="about_section_update">Version &amp; updates</string>
+    <string name="about_section_preferences">Update settings</string>
+    <string name="about_section_credits">Credits &amp; affiliations</string>
+    <string name="about_section_links">Resources &amp; links</string>
+    <string name="about_author_label">Created and maintained by</string>
+    <string name="about_author_value">MasterYip</string>
+    <string name="about_license_label">Licence</string>
+    <string name="about_license_value">AGPL-3.0</string>
+    <string name="about_website_label">Website</string>
+    <string name="about_website_host">masteryip.github.io/ark-studio-site</string>
+    <string name="about_affiliations">Affiliations</string>
+    <string name="about_af_rp">RoboParty Lab</string>
+    <string name="about_af_hit">Harbin Institute of Technology</string>
+    <string name="about_af_sii">Shanghai Innovation Institute</string>
+    <string name="about_af_sftr">SFTR</string>
+    <string name="about_install_perm_label">Install unknown apps</string>
+    <string name="about_install_perm_granted">Allowed</string>
+    <string name="about_install_perm_needed">Not allowed</string>
+    <string name="about_source_label">Update source</string>
+    <string name="about_source_value">GitHub · Server fallback</string>
+    <string name="about_link_repository">Source code</string>
+    <string name="about_link_releases">Latest release</string>
+    <string name="about_link_docs">Documentation</string>
+    <string name="about_link_issues">Report an issue</string>
+    <string name="about_link_attribution">Attribution</string>
+    <string name="about_copy_diag">Copy version &amp; diagnostics</string>
+    <string name="about_diag_copied">Version &amp; diagnostics copied</string>
+    <string name="about_open_release_notes">Release notes</string>
+    <string name="about_open_failed">Could not open browser</string>
 </resources>

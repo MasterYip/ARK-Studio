@@ -183,11 +183,19 @@ public class AppSettingsActivity extends AppCompatActivity {
                 getString(notifyOn ? R.string.notify_state_on : R.string.notify_state_off),
                 v -> startActivity(NotifySettingsActivity.intent(this)));
 
-        // 6. 检查更新
-        addNavRow(card,
-                getString(R.string.update_title),
-                getString(R.string.version_short, BuildConfig.VERSION_NAME),
-                v -> startActivity(new Intent(this, com.masteryip.arkstudio.update.UpdateActivity.class)));
+        // 6. 关于与更新
+        String pendingUpdate = com.masteryip.arkstudio.update.Updater.pendingVersionLabel(this);
+        if (!pendingUpdate.isEmpty()) {
+            addNavRowWithBadge(card,
+                    getString(R.string.update_title),
+                    getString(R.string.update_badge_new, pendingUpdate),
+                    v -> startActivity(new Intent(this, com.masteryip.arkstudio.update.UpdateActivity.class)));
+        } else {
+            addNavRow(card,
+                    getString(R.string.update_title),
+                    getString(R.string.version_short, BuildConfig.VERSION_NAME),
+                    v -> startActivity(new Intent(this, com.masteryip.arkstudio.update.UpdateActivity.class)));
+        }
 
         content.addView(card, Ui.lp(Ui.MATCH, Ui.WRAP));
 
@@ -303,6 +311,26 @@ public class AppSettingsActivity extends AppCompatActivity {
                     ZhihuReviewCardView.zhihuMuted(this), false)),
                     Ui.margins(this, Ui.WRAP, Ui.WRAP, 8, 0, 2, 0));
         }
+        row.addView(Ui.label(this, "  ›", 19f, Ui.faint(this), false));
+        Ui.clickable(row, open);
+        card.addView(row, Ui.lp(Ui.MATCH, Ui.WRAP));
+    }
+
+    private void addNavRowWithBadge(LinearLayout card, String label, String badgeText, View.OnClickListener open) {
+        card.addView(Ui.divider(this));
+        LinearLayout row = Ui.row(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(Ui.dp(this, 2), Ui.dp(this, 13), Ui.dp(this, 2), Ui.dp(this, 13));
+        row.addView(Ui.label(this, label, 14.5f, ZhihuReviewCardView.zhihuTitle(this), false),
+                Ui.lp(0, Ui.WRAP, 1f));
+        int accent = Ui.primaryBtn(this);
+        TextView pill = Ui.oneLine(Ui.label(this, badgeText, 11.5f, accent, true));
+        pill.setBackground(Ui.rounded(
+                androidx.core.graphics.ColorUtils.setAlphaComponent(accent, Ui.isDark(this) ? 44 : 24),
+                androidx.core.graphics.ColorUtils.setAlphaComponent(accent, Ui.isDark(this) ? 105 : 65),
+                this, 999));
+        pill.setPadding(Ui.dp(this, 8), Ui.dp(this, 2.5f), Ui.dp(this, 8), Ui.dp(this, 2.5f));
+        row.addView(pill, Ui.margins(this, Ui.WRAP, Ui.WRAP, 8, 0, 2, 0));
         row.addView(Ui.label(this, "  ›", 19f, Ui.faint(this), false));
         Ui.clickable(row, open);
         card.addView(row, Ui.lp(Ui.MATCH, Ui.WRAP));

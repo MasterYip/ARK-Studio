@@ -557,6 +557,7 @@
     <string name="pulse_gpu_summary">%1$d 运行 · %2$d 排队 · 空闲 %3$d/%4$d</string>
     <string name="pulse_gpu_summary_simple">%1$d 运行 · %2$d 排队</string>
     <string name="pulse_gpu_no_jobs">暂无运行或排队中的 GPU 任务</string>
+    <string name="pulse_gpu_no_occupied">当前无占用 GPU 的任务</string>
     <string name="pulse_gpu_ours">本项目</string>
     <string name="pulse_gpu_free">空闲</string>
     <string name="pulse_gpu_busy">占用</string>
@@ -701,6 +702,17 @@
     <string name="simple_kind_session">会话</string>
     <string name="simple_kind_error">会话出错</string>
     <string name="simple_kind_delivery">交付包</string>
+    <string name="simple_kind_autogroup_delivery">同批提交 · %1$d</string>
+    <string name="simple_kind_autogroup_approval">同批审批 · %1$d</string>
+    <string name="simple_autogroup_members_strip">同批 %1$d 项 · %2$s</string>
+    <string name="simple_autogroup_reason_title">同批归并依据</string>
+    <string name="simple_action_approve_all">全部批准</string>
+    <string name="simple_action_approve_all_hint">勾选的节点会被批准；取消勾选的保持待审阅。</string>
+    <string name="simple_autogroup_batch_comment">批量批注</string>
+    <string name="simple_autogroup_batch_comment_hint">向勾选的每个节点同时发送该批注。</string>
+    <string name="simple_autogroup_approved_n">已批准 %1$d 项</string>
+    <string name="simple_autogroup_commented_n">已向 %1$d 项添加批注</string>
+    <string name="simple_autogroup_all_resolved">本批所有条目均已处理完成。</string>
     <string name="simple_kind_other">动态</string>
     <string name="simple_media_count">%1$d 附件</string>
     <string name="simple_comment_count">%1$d 条批注</string>

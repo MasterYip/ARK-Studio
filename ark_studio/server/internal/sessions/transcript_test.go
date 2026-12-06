@@ -76,3 +76,43 @@ func TestNativeIDAndResume(t *testing.T) {
 		t.Errorf("claude resume argv %v", got)
 	}
 }
+
+func TestUsageNumbersCacheTokens(t *testing.T) {
+	// Claude result without total_tokens sums input + output + cache_read + cache_creation.
+	claudeObj, ok := parseObject(`{"type":"result","result":"done","usage":{"input_tokens":15,"output_tokens":320,"cache_read_input_tokens":120000,"cache_creation_input_tokens":4500}}`)
+	if !ok {
+		t.Fatal("parse claudeObj")
+	}
+	got := usageNumbers(claudeObj)
+	if got.Value("total_tokens") != int64(124835) ||
+		got.Value("cache_read_input_tokens") != int64(120000) ||
+		got.Value("cache_creation_input_tokens") != int64(4500) {
+		t.Fatalf("claude usageNumbers = %v", got)
+	}
+
+	// Explicit total_tokens is respected as-is.
+	explicitObj, _ := parseObject(`{"usage":{"input_tokens":100,"output_tokens":20,"cache_read_input_tokens":80,"total_tokens":120}}`)
+	if u := usageNumbers(explicitObj); u.Value("total_tokens") != int64(120) {
+		t.Fatalf("explicit total_tokens must be preserved: %v", u)
+	}
+
+	// Codex cached_input_tokens is a subset of input_tokens and must NOT be added to total_tokens.
+	codexObj, _ := parseObject(`{"type":"turn.completed","usage":{"input_tokens":1000,"cached_input_tokens":800,"output_tokens":50}}`)
+	if u := usageNumbers(codexObj); u.Value("total_tokens") != int64(1050) {
+		t.Fatalf("codex cached_input_tokens must not double-count: %v", u)
+	}
+
+	// BuildTranscript surfaces cache_creation_input_tokens and summed total_tokens.
+	tr := BuildTranscript(TranscriptInput{
+		SessionID: "s_cache_tr", Status: "stopped", Platform: "claude",
+		Stdout: []*pyjson.Object{
+			pyjson.NewObject("t", "2026-12-06T10:00:00Z", "line", `{"type":"result","result":"ok","usage":{"input_tokens":15,"output_tokens":320,"cache_read_input_tokens":120000,"cache_creation_input_tokens":4500}}`),
+		},
+	})
+	usage := tr.Value("usage").(*pyjson.Object)
+	if usage.Value("total_tokens") != int64(124835) ||
+		usage.Value("cache_read_input_tokens") != int64(120000) ||
+		usage.Value("cache_creation_input_tokens") != int64(4500) {
+		t.Fatalf("transcript usage = %v", usage)
+	}
+}

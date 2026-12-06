@@ -252,7 +252,7 @@ final class XiaohongshuCardView {
 
         String quoteText = !item.excerpt.isEmpty() ? item.excerpt : item.title;
         if (quoteText.equals(item.title) && !item.uid.isEmpty() && !item.uid.equals(item.title)) {
-            quoteText = item.uid + " · " + ZhihuReviewCardView.kindLabel(a, item.kind);
+            quoteText = item.uid + " · " + ZhihuReviewCardView.kindLabel(a, item);
         }
         TextView quote = Ui.label(a, quoteText, compact ? 12.5f : 13f, xhsTitle(a), true);
         quote.setGravity(Gravity.CENTER);
@@ -304,7 +304,7 @@ final class XiaohongshuCardView {
             pill.addView(dot, dotLp);
         }
         String text = actionable
-                ? ZhihuReviewCardView.kindLabel(c, item.kind)
+                ? ZhihuReviewCardView.kindLabel(c, item)
                 : c.getString(R.string.simple_unread_badge);
         TextView lbl = Ui.oneLine(Ui.label(c, text, 10.5f, fg, true));
         pill.addView(lbl);

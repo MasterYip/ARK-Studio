@@ -199,9 +199,9 @@ func TestRoutingAntiHijackMultiSession(t *testing.T) {
 		t.Fatalf("dead-owner unit must not broadcast in multi-session project: %v %v", it.Value("for_you"), it.Value("reason"))
 	}
 
-	// 4. Explicit session ID mention in comment routes ONLY to that session.
+	// 4. Explicit @session ID mention in comment routes ONLY to that session.
 	mentionSess := commentRow(deadWriters, 0)
-	mentionSess.Comment.Body = "Please have " + s2 + " take over this task."
+	mentionSess.Comment.Body = "Please have @" + s2 + " take over this task."
 	if it := routed(t, v2Unbound, mentionSess); it.Value("for_you") != true || it.Value("audience") != AudienceSession {
 		t.Fatalf("explicitly mentioned session s2 should be woken: %v %v", it.Value("for_you"), it.Value("reason"))
 	}
@@ -290,5 +290,100 @@ func TestRoutingMentionPrecedenceAndExternalAgents(t *testing.T) {
 	vDead := Viewer{User: "alice", Session: deadID, Self: store.Writer{Session: deadID}, Mine: true, SessionAlive: alive, MultiSession: false}
 	if items := Items([]store.UpdateRow{deadRow}, vDead, nil); len(items) != 0 {
 		t.Fatalf("dead session should not receive mention bypassing Mine: %v", items)
+	}
+}
+
+// T-0366: cross-user AnyAgent=false isolation, review group owner routing,
+// strict @s_<id> prefix, CanMentionSession privacy gate, and external agent
+// handle exclusivity.
+func TestRoutingT0366Hardening(t *testing.T) {
+	s1 := "s_20261206120000111111"
+	s2 := "s_20261206120000222222"
+	sBob := "s_20261206120000bbbbbb"
+	sDead := "s_20261206120000dead99"
+	alive := func(id string) bool { return id == s1 || id == s2 || id == sBob }
+	ownedByS1 := &store.UnitWriters{Created: store.Writer{Session: s1}, Review: store.Writer{Session: s1}, Edited: store.Writer{Session: s1}}
+
+	// 1. P0: AnyAgent=false prevents Alice's session from waking on Bob's dead-owner unit.
+	bobUnit := commentRow(&store.UnitWriters{Created: store.Writer{Session: sDead}}, 0)
+	bobUnit.Creator, bobUnit.Assignee = "agent:bob", "bob"
+	vAliceNoAny := Viewer{User: "alice", AnyAgent: false, Mine: true, Session: s1, Self: store.Writer{Session: s1}, SessionAlive: alive, MultiSession: false, ForYou: true}
+	if items := Items([]store.UpdateRow{bobUnit}, vAliceNoAny, nil); len(items) != 0 {
+		t.Fatalf("AnyAgent=false should never wake Alice on Bob's unit: %v", items)
+	}
+
+	// 2. P0: Review group decide & comment route strictly to the group's owner session.
+	rgDecide := store.UpdateRow{
+		ID: 40, At: "2026-12-06T12:00:00Z", Actor: "human:alice", Action: "review.group.decide",
+		Detail:  detail("review", "RG-7", "title", "Release bundle", "created_by", "agent:alice", "action", "accept", "note", "LGTM"),
+		Writers: ownedByS1,
+	}
+	vS1 := Viewer{User: "alice", Session: s1, Self: store.Writer{Session: s1}, Mine: true, SessionAlive: alive, MultiSession: true}
+	vS2 := Viewer{User: "alice", Session: s2, Self: store.Writer{Session: s2}, Mine: true, SessionAlive: alive, MultiSession: true}
+	itS1 := routed(t, vS1, rgDecide)
+	if itS1.Value("for_you") != true || itS1.Value("reason") != "you submitted RG-7" {
+		t.Fatalf("RG owner s1 should wake with RG-7 reason: %s", pyjson.Dumps(itS1))
+	}
+	itS2 := routed(t, vS2, rgDecide)
+	if itS2.Value("for_you") != false || itS2.Value("audience") != AudienceSession {
+		t.Fatalf("sibling s2 must NOT wake on s1's RG-7 decide: %s", pyjson.Dumps(itS2))
+	}
+	// Dead-owner RG with MultiSession=true must not broadcast to unrelated sibling sessions.
+	rgDead := rgDecide
+	rgDead.Writers = &store.UnitWriters{Created: store.Writer{Session: sDead}, Review: store.Writer{Session: sDead}}
+	if it := routed(t, vS2, rgDead); it.Value("for_you") != false {
+		t.Fatalf("dead-owner RG must not wake unrelated sibling s2: %s", pyjson.Dumps(it))
+	}
+	// Review group comment carries author and respects isOwnCommentAuthor.
+	rgCmt := store.UpdateRow{
+		ID: 41, At: "2026-12-06T12:01:00Z", Actor: "human:bob", Action: "review.group.comment",
+		Detail: detail("review", "RG-8", "title", "Bob RG", "created_by", "agent:bob", "comment_id", int64(99), "author", "bob", "kind", "comment", "body", "@agent please check"),
+	}
+	vAliceSolo := Viewer{User: "alice", Session: s1, Self: store.Writer{Session: s1}, Mine: true, SessionAlive: alive, MultiSession: false}
+	if items := Items([]store.UpdateRow{rgCmt}, vAliceSolo, nil); len(items) != 0 {
+		t.Fatalf("Bob's generic @agent in Bob's RG must not wake Alice's solo session: %v", items)
+	}
+
+	// 3. P2: Bare session ID without '@' must NOT hijack routing away from owner s1.
+	bareRow := commentRow(ownedByS1, 0)
+	bareRow.Comment.Body = "Compared logs against " + s2 + " and it looks fine."
+	if it := routed(t, vS1, bareRow); it.Value("for_you") != true {
+		t.Fatalf("bare session ID without '@' must keep routing to owner s1: %s", pyjson.Dumps(it))
+	}
+	if it := routed(t, vS2, bareRow); it.Value("for_you") != false {
+		t.Fatalf("bare session ID without '@' must NOT wake s2: %s", pyjson.Dumps(it))
+	}
+
+	// 4. P2: CanMentionSession blocks hand-typed @s_<private> of another user.
+	privateGate := func(author, sid string) bool {
+		return !(author == "alice" && sid == sBob)
+	}
+	privRow := commentRow(ownedByS1, 0)
+	privRow.Comment.Author = "alice"
+	privRow.Comment.Body = "@" + sBob + " leak test"
+	vBob := Viewer{User: "bob", Session: sBob, Self: store.Writer{Session: sBob}, Mine: true, SessionAlive: alive, CanMentionSession: privateGate}
+	if items := Items([]store.UpdateRow{privRow}, vBob, nil); len(items) != 0 {
+		t.Fatalf("CanMentionSession denial must prevent waking private sBob: %v", items)
+	}
+	vS1Gated := vS1
+	vS1Gated.CanMentionSession = privateGate
+	if it := routed(t, vS1Gated, privRow); it.Value("for_you") != true {
+		t.Fatalf("denied @sBob mention must not hijack owner s1: %s", pyjson.Dumps(it))
+	}
+
+	// 5. P2: Explicit external agent handle suppresses double-waking ARK owner s1,
+	// while human @username still wakes s1.
+	isExt := func(h string) bool { return h == "coder" }
+	vS1Ext := vS1
+	vS1Ext.IsExternalAgentHandle = isExt
+	extRow := commentRow(ownedByS1, 0)
+	extRow.Comment.Body = "@coder please run benchmark"
+	if it := routed(t, vS1Ext, extRow); it.Value("for_you") != false {
+		t.Fatalf("explicit external @coder mention must suppress double-waking ARK owner s1: %s", pyjson.Dumps(it))
+	}
+	humanRow := commentRow(ownedByS1, 0)
+	humanRow.Comment.Body = "@alice FYI look at this"
+	if it := routed(t, vS1Ext, humanRow); it.Value("for_you") != true {
+		t.Fatalf("human @alice mention must still wake ARK owner s1: %s", pyjson.Dumps(it))
 	}
 }

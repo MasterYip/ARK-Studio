@@ -161,6 +161,9 @@ type agyChildState struct {
 	Status, Reason, Model         string
 	StartedAt, EndedAt, LastAt    string
 	Last, LastMessage             string
+	InputTokens                   int64
+	OutputTokens                  int64
+	CacheReadTokens               int64
 	TotalTokens                   int64
 }
 
@@ -173,6 +176,9 @@ type agyChild struct {
 	status, reason, model      string // running | completed | failed | stopped ("" before first step)
 	startedAt, endedAt, lastAt string
 	last, lastMessage          string
+	inputTokens                int64
+	outputTokens               int64
+	cacheReadTokens            int64
 	totalTokens                int64
 	seenPlanner                bool
 	sentFinalMsg               bool
@@ -204,15 +210,18 @@ func (c *agyChild) state() agyChildState {
 		}
 	}
 	return agyChildState{
-		Status:      status,
-		Reason:      c.reason,
-		Model:       c.model,
-		StartedAt:   c.startedAt,
-		EndedAt:     endedAt,
-		LastAt:      c.lastAt,
-		Last:        c.last,
-		LastMessage: c.lastMessage,
-		TotalTokens: c.totalTokens,
+		Status:          status,
+		Reason:          c.reason,
+		Model:           c.model,
+		StartedAt:       c.startedAt,
+		EndedAt:         endedAt,
+		LastAt:          c.lastAt,
+		Last:            c.last,
+		LastMessage:     c.lastMessage,
+		InputTokens:     c.inputTokens,
+		OutputTokens:    c.outputTokens,
+		CacheReadTokens: c.cacheReadTokens,
+		TotalTokens:     c.totalTokens,
 	}
 }
 
@@ -220,7 +229,7 @@ func (c *agyChild) reset(prompt string) {
 	c.status, c.reason, c.model = "", "", ""
 	c.startedAt, c.endedAt, c.lastAt = "", "", ""
 	c.last, c.lastMessage = "", ""
-	c.totalTokens = 0
+	c.inputTokens, c.outputTokens, c.cacheReadTokens, c.totalTokens = 0, 0, 0, 0
 	c.seenPlanner = false
 	c.sentFinalMsg = false
 	c.pending = nil
@@ -465,7 +474,16 @@ func (c *agyChild) consume(raw []byte) {
 		c.pending = nil
 		stepTotal := rec.TotalTokens
 		if stepTotal <= 0 {
-			stepTotal = rec.InputTokens + rec.OutputTokens
+			stepTotal = rec.InputTokens + rec.OutputTokens + rec.CacheReadTokens
+		}
+		if rec.InputTokens > 0 {
+			c.inputTokens += rec.InputTokens
+		}
+		if rec.OutputTokens > 0 {
+			c.outputTokens += rec.OutputTokens
+		}
+		if rec.CacheReadTokens > 0 {
+			c.cacheReadTokens += rec.CacheReadTokens
 		}
 		if stepTotal > 0 {
 			c.totalTokens += stepTotal
@@ -1757,20 +1775,23 @@ func setAgyLiveEvery(d time.Duration) time.Duration {
 
 func agySubagentLine(a *agyTrackedSubagent, st agyChildState, status, reason, endedAt string, live bool) string {
 	ev := map[string]any{
-		"event":           "ark_agy_subagent",
-		"call_id":         a.CallID,
-		"conversation_id": a.ConversationID,
-		"log_uri":         a.LogURI,
-		"role":            a.Role,
-		"type_name":       a.TypeName,
-		"model":           st.Model,
-		"status":          status,
-		"reason":          reason,
-		"last":            st.Last,
-		"summary":         codexSummary(st.LastMessage),
-		"total_tokens":    st.TotalTokens,
-		"started_at":      strOr(or(st.StartedAt, a.StartedAt)),
-		"ended_at":        endedAt,
+		"event":             "ark_agy_subagent",
+		"call_id":           a.CallID,
+		"conversation_id":   a.ConversationID,
+		"log_uri":           a.LogURI,
+		"role":              a.Role,
+		"type_name":         a.TypeName,
+		"model":             st.Model,
+		"status":            status,
+		"reason":            reason,
+		"last":              st.Last,
+		"summary":           codexSummary(st.LastMessage),
+		"input_tokens":      st.InputTokens,
+		"output_tokens":     st.OutputTokens,
+		"cache_read_tokens": st.CacheReadTokens,
+		"total_tokens":      st.TotalTokens,
+		"started_at":        strOr(or(st.StartedAt, a.StartedAt)),
+		"ended_at":          endedAt,
 	}
 	if live {
 		ev["live"] = true
@@ -2261,7 +2282,7 @@ func (m *Manager) antigravitySubagentsScanLocked(s *Session, st *agyLiveState, l
 		}
 		var sig string
 		if live {
-			sig = fmt.Sprintf("live|%s|%s|%d|%s|%s", status, cst.Model, cst.TotalTokens, cst.Last, codexSummary(cst.LastMessage))
+			sig = fmt.Sprintf("live|%s|%s|%d|%d|%d|%d|%s|%s", status, cst.Model, cst.InputTokens, cst.OutputTokens, cst.CacheReadTokens, cst.TotalTokens, cst.Last, codexSummary(cst.LastMessage))
 		} else {
 			sig = line
 		}

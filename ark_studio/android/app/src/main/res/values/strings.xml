@@ -571,6 +571,7 @@
     <string name="pulse_gpu_summary">%1$d running · %2$d queued · %3$d/%4$d free</string>
     <string name="pulse_gpu_summary_simple">%1$d running · %2$d queued</string>
     <string name="pulse_gpu_no_jobs">No running or queued GPU jobs</string>
+    <string name="pulse_gpu_no_occupied">No GPUs currently occupied by active tasks</string>
     <string name="pulse_gpu_ours">Ours</string>
     <string name="pulse_gpu_free">Free</string>
     <string name="pulse_gpu_busy">Busy</string>
@@ -715,6 +716,17 @@
     <string name="simple_kind_session">Session</string>
     <string name="simple_kind_error">Error</string>
     <string name="simple_kind_delivery">Delivery</string>
+    <string name="simple_kind_autogroup_delivery">Batch · %1$d</string>
+    <string name="simple_kind_autogroup_approval">Batch approval · %1$d</string>
+    <string name="simple_autogroup_members_strip">%1$d items · %2$s</string>
+    <string name="simple_autogroup_reason_title">Grouped together</string>
+    <string name="simple_action_approve_all">Approve all</string>
+    <string name="simple_action_approve_all_hint">Checked items are approved; unchecked ones stay in review.</string>
+    <string name="simple_autogroup_batch_comment">Batch comment</string>
+    <string name="simple_autogroup_batch_comment_hint">Post the same comment to every checked item.</string>
+    <string name="simple_autogroup_approved_n">Approved %1$d items</string>
+    <string name="simple_autogroup_commented_n">Commented on %1$d items</string>
+    <string name="simple_autogroup_all_resolved">All items in this batch have been reviewed.</string>
     <string name="simple_kind_other">Update</string>
     <string name="simple_media_count">%1$d media</string>
     <string name="simple_comment_count">%1$d comments</string>

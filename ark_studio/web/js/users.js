@@ -123,6 +123,25 @@ export function userAvatar(username, { size = "sm", cls = "", title = true } = {
   return el;
 }
 
+/** Auto-generated letter avatar for an agent label (e.g. "MasterYip/WM-HOI" -> "WH"). */
+export function agentAvatar(label, { size = "sm", cls = "", title = true } = {}) {
+  const raw = String(label || "").trim();
+  const stripped = raw.replace(/^agent:/i, "").trim();
+  const slash = stripped.lastIndexOf("/");
+  const seed = (slash >= 0 ? stripped.slice(slash + 1) : stripped).trim() || stripped || raw || "A";
+  const parts = seed.split(/[\s._@+-]+/).filter(Boolean);
+  const chars = parts.length > 1
+    ? [...parts[0]][0] + [...parts[1]][0]
+    : [...seed].slice(0, /[㐀-鿿]/.test(seed) ? 1 : 2).join("");
+  const el = h("span", {
+    class: `user-avatar ${size} ${cls} is-agent-avatar`.trim(),
+    "aria-hidden": "true",
+    title: title ? raw : undefined,
+  }, (chars || "A").toUpperCase());
+  el.style.setProperty("--user-color", `hsl(${hue(seed)} 55% 45%)`);
+  return el;
+}
+
 /** Display-name text with the username as tooltip; repaints after a rename. */
 export function userName(username, { tag = "span", cls = "" } = {}) {
   const name = String(username || "");

@@ -1,12 +1,16 @@
 package com.masteryip.arkstudio;
 
+import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.text.TextUtils;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewParent;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
 import com.masteryip.arkstudio.model.HomeBoardCompactFormat;
@@ -38,6 +42,10 @@ final class HomeMonitorDeck extends LinearLayout {
     private static final int TAB_AGENTS = 0;
     private static final int TAB_GPU = 1;
     private static final int TAB_DEVICES = 2;
+
+    private static final int MONITOR_SCROLL_MAX_DP = 252;
+    private static final int MONITOR_SLOTS_SCROLL_MAX_DP = 268;
+    private static final int TOKEN_LEGEND_SCROLL_MAX_DP = 148;
 
     private final ShellActivity a;
     private final HomePulseModel pulse;
@@ -364,8 +372,8 @@ final class HomeMonitorDeck extends LinearLayout {
             return;
         }
         boolean dark = Ui.isDark(a);
-        int cap = Math.min(4, items.size());
-        for (int i = 0; i < cap; i++) {
+        LinearLayout list = Ui.column(a);
+        for (int i = 0; i < items.size(); i++) {
             HomePulseModel.AgentItem it = items.get(i);
             LinearLayout row = Ui.column(a);
             row.setPadding(Ui.dp(a, 4), Ui.dp(a, 6), Ui.dp(a, 4), Ui.dp(a, 6));
@@ -404,9 +412,10 @@ final class HomeMonitorDeck extends LinearLayout {
                             a, stub, null, true, openSession, a::reload, a::reload));
                 } catch (org.json.JSONException ignored) {}
             }
-            host.addView(row);
-            if (i < cap - 1) host.addView(Ui.divider(a));
+            list.addView(row);
+            if (i < items.size() - 1) list.addView(Ui.divider(a));
         }
+        addBoundedScroll(host, list, MONITOR_SCROLL_MAX_DP);
     }
 
     private void renderAgentTokenCurve(LinearLayout host) {
@@ -423,12 +432,12 @@ final class HomeMonitorDeck extends LinearLayout {
         host.addView(new TokenCurveView(a, ts), Ui.lp(Ui.MATCH, Ui.dp(a, embedded ? 76 : 92)));
 
         boolean dark = Ui.isDark(a);
-        int cap = Math.min(4, ts.sessions.size());
+        int count = ts.sessions.size();
         if (embedded) {
-            // Desktop-widget-inspired 2x2 dense legend grid (cuts vertical height by >55%)
+            // Desktop-widget-inspired 2-column dense legend grid with secondary scroll when >4 sessions
             LinearLayout grid = Ui.column(a);
             LinearLayout row = null;
-            for (int i = 0; i < cap; i++) {
+            for (int i = 0; i < count; i++) {
                 if (i % 2 == 0) {
                     row = Ui.row(a);
                     grid.addView(row, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, i == 0 ? 5 : 4, 0, 0));
@@ -463,13 +472,14 @@ final class HomeMonitorDeck extends LinearLayout {
                 lp.rightMargin = (i % 2 == 0) ? Ui.dp(a, 5) : 0;
                 row.addView(tile, lp);
             }
-            if (cap % 2 == 1 && row != null) {
+            if (count % 2 == 1 && row != null) {
                 row.addView(new View(a), Ui.lp(0, 1, 1f));
             }
-            host.addView(grid, Ui.lp(Ui.MATCH, Ui.WRAP));
+            addBoundedScroll(host, grid, TOKEN_LEGEND_SCROLL_MAX_DP);
             return;
         }
-        for (int i = 0; i < cap; i++) {
+        LinearLayout legendList = Ui.column(a);
+        for (int i = 0; i < count; i++) {
             HomePulseModel.TokenSessionSeries s = ts.sessions.get(i);
             LinearLayout leg = Ui.row(a);
             leg.setMinimumHeight(Ui.dp(a, 34));
@@ -483,8 +493,9 @@ final class HomeMonitorDeck extends LinearLayout {
             if (!s.id.isEmpty()) {
                 Ui.clickable(leg, v -> a.startActivity(RunActivity.intent(a, s.id, s.title)));
             }
-            host.addView(leg);
+            legendList.addView(leg);
         }
+        addBoundedScroll(host, legendList, TOKEN_LEGEND_SCROLL_MAX_DP + 20);
     }
 
     private void renderAgentTimeline(LinearLayout host) {
@@ -495,16 +506,17 @@ final class HomeMonitorDeck extends LinearLayout {
             return;
         }
         boolean dark = Ui.isDark(a);
-        int cap = Math.min(4, sessions.size());
-        long[][] sampled = new long[cap][];
+        int count = sessions.size();
+        long[][] sampled = new long[count][];
         long peak = 1L;
-        for (int i = 0; i < cap; i++) {
+        for (int i = 0; i < count; i++) {
             sampled[i] = HomePulseModel.downsampleBuckets(sessions.get(i).buckets, 18);
             for (long v : sampled[i]) {
                 if (v > peak) peak = v;
             }
         }
-        for (int i = 0; i < cap; i++) {
+        LinearLayout list = Ui.column(a);
+        for (int i = 0; i < count; i++) {
             HomePulseModel.TokenSessionSeries s = sessions.get(i);
             LinearLayout lane = Ui.column(a);
             lane.setPadding(Ui.dp(a, 2), Ui.dp(a, 5), Ui.dp(a, 2), Ui.dp(a, 5));
@@ -537,9 +549,10 @@ final class HomeMonitorDeck extends LinearLayout {
             if (!s.id.isEmpty()) {
                 Ui.clickable(lane, v -> a.startActivity(RunActivity.intent(a, s.id, s.title)));
             }
-            host.addView(lane);
-            if (i < cap - 1) host.addView(Ui.divider(a));
+            list.addView(lane);
+            if (i < count - 1) list.addView(Ui.divider(a));
         }
+        addBoundedScroll(host, list, MONITOR_SCROLL_MAX_DP);
     }
 
     // ---------------------------------------------------------------- GPU
@@ -591,9 +604,10 @@ final class HomeMonitorDeck extends LinearLayout {
             host.addView(Ui.small(a, a.getString(R.string.pulse_gpu_no_jobs)));
             return;
         }
-        int cap = Math.min(4, gp.items.size());
-        for (int i = 0; i < cap; i++) {
+        LinearLayout list = Ui.column(a);
+        for (int i = 0; i < gp.items.size(); i++) {
             HomePulseModel.GpuJob job = gp.items.get(i);
+            String cleanRef = HomeBoardCompactFormat.cleanTaskRef(job.taskRef);
             LinearLayout row = Ui.column(a);
             row.setPadding(Ui.dp(a, 4), Ui.dp(a, 6), Ui.dp(a, 4), Ui.dp(a, 6));
             row.setMinimumHeight(Ui.dp(a, 44));
@@ -607,7 +621,7 @@ final class HomeMonitorDeck extends LinearLayout {
             StringBuilder meta = new StringBuilder();
             if (!job.serverName.isEmpty()) meta.append(job.serverName);
             if (job.gpus > 0) meta.append(meta.length() > 0 ? " · " : "").append(job.gpus).append(" GPU");
-            if (!job.taskRef.isEmpty()) meta.append(meta.length() > 0 ? " · " : "").append(job.taskRef);
+            if (!cleanRef.isEmpty()) meta.append(meta.length() > 0 ? " · " : "").append(cleanRef);
             String jobAgo = Fmt.ago(a, job.updatedAt);
             if (!jobAgo.isEmpty()) meta.append(meta.length() > 0 ? " · " : "").append(jobAgo);
             if (!job.commandSummary.isEmpty()) meta.append(meta.length() > 0 ? " · " : "").append(job.commandSummary);
@@ -617,21 +631,21 @@ final class HomeMonitorDeck extends LinearLayout {
             }
             Runnable openJob = () -> {
                 if (UiModeStore.isSimpleMode(a, a.session)) {
-                    if (!job.taskRef.isEmpty()) {
+                    if (!cleanRef.isEmpty()) {
                         a.startActivity(SimpleFeedDetailActivity.intentForUnit(
-                                a, a.session.projectId, a.session.projectName, job.taskRef, job.name, "task"));
+                                a, a.session.projectId, a.session.projectName, cleanRef, job.name, "task"));
                     }
                     return;
                 }
-                if (!job.taskRef.isEmpty()) ReviewUi.openUnit(a, job.taskRef, "task");
+                if (!cleanRef.isEmpty()) ReviewUi.openUnit(a, cleanRef, "task");
                 else a.select(ShellActivity.TAB_GPU);
             };
             Ui.clickable(row, v -> openJob.run());
             com.masteryip.arkstudio.ui.ActionSheet.bindLongPress(row, () -> {
-                if (!job.taskRef.isEmpty()) {
+                if (!cleanRef.isEmpty()) {
                     try {
                         org.json.JSONObject taskStub = new org.json.JSONObject()
-                                .put("uid", job.taskRef)
+                                .put("uid", cleanRef)
                                 .put("type", "task")
                                 .put("title", job.name)
                                 .put("status", job.state);
@@ -644,7 +658,7 @@ final class HomeMonitorDeck extends LinearLayout {
                         .title(job.name)
                         .add(com.masteryip.arkstudio.ui.ActionSheet.Item.of("open", a.getString(R.string.open),
                                 R.drawable.ic_web_external, 1, openJob));
-                String copyVal = !job.taskRef.isEmpty() ? job.taskRef : job.name;
+                String copyVal = !cleanRef.isEmpty() ? cleanRef : job.name;
                 if (!copyVal.isEmpty()) {
                     sheet.add(com.masteryip.arkstudio.ui.ActionSheet.Item.of("copy", a.getString(R.string.cm_copy_id),
                             R.drawable.ic_web_copy, 2, () -> {
@@ -654,19 +668,22 @@ final class HomeMonitorDeck extends LinearLayout {
                 }
                 sheet.show();
             });
-            host.addView(row);
-            if (i < cap - 1) host.addView(Ui.divider(a));
+            list.addView(row);
+            if (i < gp.items.size() - 1) list.addView(Ui.divider(a));
         }
+        addBoundedScroll(host, list, MONITOR_SCROLL_MAX_DP);
     }
 
     private void renderGpuBars(LinearLayout host, HomePulseModel.GpuSummary gp) {
-        if (gp.servers.isEmpty()) {
-            host.addView(Ui.small(a, a.getString(R.string.pulse_gpu_no_jobs)));
+        List<HomePulseModel.GpuServer> occupied = HomeBoardCompactFormat.filterOccupiedGpuServers(gp);
+        if (occupied.isEmpty()) {
+            host.addView(Ui.small(a, a.getString(
+                    gp.servers.isEmpty() ? R.string.pulse_gpu_no_jobs : R.string.pulse_gpu_no_occupied)));
             return;
         }
-        int cap = Math.min(4, gp.servers.size());
-        for (int i = 0; i < cap; i++) {
-            HomePulseModel.GpuServer srv = gp.servers.get(i);
+        LinearLayout list = Ui.column(a);
+        for (int i = 0; i < occupied.size(); i++) {
+            HomePulseModel.GpuServer srv = occupied.get(i);
             LinearLayout box = Ui.column(a);
             box.setPadding(0, Ui.dp(a, 4), 0, Ui.dp(a, 6));
             LinearLayout head = Ui.row(a);
@@ -679,30 +696,33 @@ final class HomeMonitorDeck extends LinearLayout {
             if (!UiModeStore.isSimpleMode(a, a.session)) {
                 Ui.clickable(box, v -> a.select(ShellActivity.TAB_GPU));
             }
-            host.addView(box);
+            list.addView(box);
         }
+        addBoundedScroll(host, list, MONITOR_SCROLL_MAX_DP);
     }
 
     private void renderGpuSlots(LinearLayout host, HomePulseModel.GpuSummary gp) {
-        if (gp.servers.isEmpty()) {
-            host.addView(Ui.small(a, a.getString(R.string.pulse_gpu_no_jobs)));
+        List<HomePulseModel.GpuServer> occupied = HomeBoardCompactFormat.filterOccupiedGpuServers(gp);
+        if (occupied.isEmpty()) {
+            host.addView(Ui.small(a, a.getString(
+                    gp.servers.isEmpty() ? R.string.pulse_gpu_no_jobs : R.string.pulse_gpu_no_occupied)));
             return;
         }
-        int cap = Math.min(3, gp.servers.size());
-        for (int i = 0; i < cap; i++) {
-            HomePulseModel.GpuServer srv = gp.servers.get(i);
+        LinearLayout list = Ui.column(a);
+        for (int i = 0; i < occupied.size(); i++) {
+            HomePulseModel.GpuServer srv = occupied.get(i);
             LinearLayout head = Ui.row(a);
             head.addView(Ui.oneLine(Ui.label(a, srv.name, 13f, Ui.text(a), true)), Ui.lp(0, Ui.WRAP, 1));
             head.addView(Ui.small(a, a.getString(R.string.pulse_gpu_slots_count,
                     srv.freeGpus, srv.totalGpus, srv.oursGpus)));
-            host.addView(head, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 4, 0, 4));
+            list.addView(head, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 4, 0, 4));
 
             int perRow = 4;
             LinearLayout row = null;
             for (int j = 0; j < srv.slots.size(); j++) {
                 if (j % perRow == 0) {
                     row = Ui.row(a);
-                    host.addView(row);
+                    list.addView(row);
                 }
                 HomePulseModel.GpuSlot slot = srv.slots.get(j);
                 int fill = slot.ours ? Ui.accentSoft(a) : slot.free ? Ui.okSoft(a) : Ui.warnSoft(a);
@@ -727,6 +747,7 @@ final class HomeMonitorDeck extends LinearLayout {
                 }
             }
         }
+        addBoundedScroll(host, list, MONITOR_SLOTS_SCROLL_MAX_DP);
     }
 
     // ------------------------------------------------------------- Devices
@@ -768,8 +789,8 @@ final class HomeMonitorDeck extends LinearLayout {
     }
 
     private void renderDeviceList(LinearLayout host, HomePulseModel.DevicesSummary dev) {
-        int cap = Math.min(4, dev.items.size());
-        for (int i = 0; i < cap; i++) {
+        LinearLayout list = Ui.column(a);
+        for (int i = 0; i < dev.items.size(); i++) {
             HomePulseModel.DeviceItem d = dev.items.get(i);
             LinearLayout row = Ui.column(a);
             row.setPadding(Ui.dp(a, 4), Ui.dp(a, 6), Ui.dp(a, 4), Ui.dp(a, 6));
@@ -797,9 +818,10 @@ final class HomeMonitorDeck extends LinearLayout {
             if (!UiModeStore.isSimpleMode(a, a.session)) {
                 Ui.clickable(row, v -> WorkspaceMenu.open(a, "#/execute/resources"));
             }
-            host.addView(row);
-            if (i < cap - 1) host.addView(Ui.divider(a));
+            list.addView(row);
+            if (i < dev.items.size() - 1) list.addView(Ui.divider(a));
         }
+        addBoundedScroll(host, list, MONITOR_SCROLL_MAX_DP);
     }
 
     private void renderDeviceGrid(LinearLayout host, HomePulseModel.DevicesSummary dev) {
@@ -832,5 +854,79 @@ final class HomeMonitorDeck extends LinearLayout {
             Ui.clickable(box, v -> WorkspaceMenu.open(a, "#/execute/resources"));
         }
         return box;
+    }
+
+    // ----------------------------------------- Bounded secondary vertical scroll
+
+    private void addBoundedScroll(LinearLayout host, LinearLayout inner, int maxHeightDp) {
+        BoundedMonitorScrollView scroller = new BoundedMonitorScrollView(a, Ui.dp(a, maxHeightDp));
+        scroller.addView(inner, new ScrollView.LayoutParams(Ui.MATCH, Ui.WRAP));
+        host.addView(scroller, Ui.lp(Ui.MATCH, Ui.WRAP));
+    }
+
+    /**
+     * Bounded-height vertical scroll container with persistent thin scrollbar when overflowing
+     * and boundary-aware nested touch handoff back to the outer page {@link ScrollView}.
+     */
+    private static final class BoundedMonitorScrollView extends ScrollView {
+        private final int maxHeightPx;
+        private float lastY;
+
+        BoundedMonitorScrollView(Context context, int maxHeightPx) {
+            super(context);
+            this.maxHeightPx = maxHeightPx;
+            setVerticalScrollBarEnabled(true);
+            setScrollBarStyle(View.SCROLLBARS_INSIDE_INSET);
+            setScrollbarFadingEnabled(true);
+            setVerticalFadingEdgeEnabled(true);
+            setFadingEdgeLength(Ui.dp(context, 14));
+            setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
+            setPadding(0, 0, Ui.dp(context, 4), 0);
+            setClipToPadding(false);
+        }
+
+        @Override
+        protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+            int boundedHeight = MeasureSpec.makeMeasureSpec(maxHeightPx, MeasureSpec.AT_MOST);
+            super.onMeasure(widthMeasureSpec, boundedHeight);
+        }
+
+        @Override
+        protected void onLayout(boolean changed, int l, int t, int r, int b) {
+            super.onLayout(changed, l, t, r, b);
+            boolean scrollable = canScrollVertically(1) || canScrollVertically(-1);
+            // Keep scrollbar visibly anchored when content overflows so the user knows more items exist.
+            setScrollbarFadingEnabled(!scrollable);
+            if (scrollable) {
+                awakenScrollBars();
+            }
+        }
+
+        @Override
+        public boolean dispatchTouchEvent(MotionEvent ev) {
+            ViewParent parent = getParent();
+            if (parent != null) {
+                int action = ev.getActionMasked();
+                if (action == MotionEvent.ACTION_DOWN) {
+                    lastY = ev.getY();
+                    if (canScrollVertically(-1) || canScrollVertically(1)) {
+                        parent.requestDisallowInterceptTouchEvent(true);
+                    }
+                } else if (action == MotionEvent.ACTION_MOVE) {
+                    float dy = ev.getY() - lastY;
+                    lastY = ev.getY();
+                    boolean atTopPullingDown = dy > 0f && !canScrollVertically(-1);
+                    boolean atBottomPullingUp = dy < 0f && !canScrollVertically(1);
+                    if (atTopPullingDown || atBottomPullingUp) {
+                        parent.requestDisallowInterceptTouchEvent(false);
+                    } else if (canScrollVertically(-1) || canScrollVertically(1)) {
+                        parent.requestDisallowInterceptTouchEvent(true);
+                    }
+                } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                    parent.requestDisallowInterceptTouchEvent(false);
+                }
+            }
+            return super.dispatchTouchEvent(ev);
+        }
     }
 }

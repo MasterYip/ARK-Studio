@@ -19,10 +19,43 @@
     <string name="sl_cwd">工作目录</string>
     <string name="sl_agent">智能体配置</string>
     <string name="sl_launch">启动会话</string>
+    <string name="sl_launching">启动中…</string>
     <string name="sl_need_unit">请为此提示词选择任务或节点。</string>
     <string name="sl_free_hint">按首条消息执行，留空则等待消息。</string>
     <string name="sl_private_hint">此会话将使用自己的工作区。</string>
     <string name="sl_required">请输入模型名称。</string>
     <string name="sl_child_title">子智能体 · %1$s</string>
     <string name="sl_unit_hint">&lt;任务 ID&gt;</string>
+
+    <!-- ARK 风格新建会话弹层与远程电脑会话（T-0381） -->
+    <string name="sl_section_agent">智能体与权限</string>
+    <string name="sl_section_task">任务与首条消息</string>
+    <string name="sl_task_placeholder">搜索或输入任务 ID（可选）</string>
+    <string name="sl_prompt_placeholder">输入首条指令，留空则按开始方式启动或等待消息…</string>
+    <string name="sl_title_placeholder">留空自动使用任务标题或首条消息</string>
+    <string name="sl_cwd_placeholder">相对子目录路径（可选）</string>
+    <string name="sl_clear">清空</string>
+    <string name="sl_type_label">运行位置</string>
+    <string name="sl_type_standard">标准服务器</string>
+    <string name="sl_type_remote">远程电脑</string>
+    <string name="sl_remote_mode_short">远程电脑工作区</string>
+    <string name="sl_worker_online_n">%1$d 在线</string>
+    <string name="sl_worker_none_short">0 在线</string>
+    <string name="sl_worker_select">目标远程电脑</string>
+    <string name="sl_worker_refresh">刷新</string>
+    <string name="sl_worker_state_online">在线</string>
+    <string name="sl_worker_state_offline">离线</string>
+    <string name="sl_worker_empty_opt">暂无在线远程电脑</string>
+    <string name="sl_worker_empty_hint">在你的电脑终端运行下方单行命令即可接入（无需本地安装 AI CLI），运行后点「刷新」。</string>
+    <string name="sl_worker_all_offline">已登记的远程电脑当前均离线，请重新连接后点「刷新」。</string>
+    <string name="sl_worker_selected_hint">就绪：已镜像 %1$d 个文件 · 本地执行 %2$s</string>
+    <string name="sl_worker_exec_on">已开启</string>
+    <string name="sl_worker_exec_off">仅同步</string>
+    <string name="sl_worker_required">请先选择一台在线的远程电脑（或连接后点「刷新」）。</string>
+    <string name="sl_worker_cmd_toggle">手动连接远程电脑命令</string>
+    <string name="sl_worker_cmd_hint">在电脑终端运行（出站 HTTPS/WSS 连接）：</string>
+    <string name="sl_worker_mint_token">生成令牌</string>
+    <string name="sl_worker_token_ready">连接令牌已填入命令</string>
+    <string name="sl_worker_copy_cmd">复制命令</string>
+    <string name="sl_worker_copied">已复制连接命令</string>
 </resources>

@@ -804,6 +804,13 @@ final class SimpleFeedPage extends ShellActivity.Page {
         Map<String, SimpleFeedModel.FeedItem> bootByUid = new HashMap<>();
         for (SimpleFeedModel.FeedItem b : bootItems) {
             if (!b.unitUid.isEmpty()) bootByUid.put(b.unitUid, b);
+            if (b.isAutoGroup()) {
+                for (String mUid : b.groupMemberUids) {
+                    if (mUid != null && !mUid.isEmpty()) {
+                        bootByUid.putIfAbsent(mUid, b);
+                    }
+                }
+            }
         }
         // Also index individual raw needs_you unit entries by UID so auto_group primary units get media
         org.json.JSONArray rawNeeds = boot == null ? null : boot.optJSONArray("needs_you");
@@ -828,8 +835,15 @@ final class SimpleFeedPage extends ShellActivity.Page {
         List<SimpleFeedModel.FeedItem> merged = new ArrayList<>(boardItems.size());
         for (SimpleFeedModel.FeedItem item : boardItems) {
             if (curProjId != null && curProjId.equals(item.projectId)
-                    && item.isUnit() && bootByUid.containsKey(item.unitUid)) {
-                merged.add(item.enrichFrom(bootByUid.get(item.unitUid)));
+                    && (item.isUnit() || item.isAutoGroup())) {
+                SimpleFeedModel.FeedItem rich = bootByUid.get(item.unitUid);
+                if (rich == null && item.isAutoGroup()) {
+                    for (String mUid : item.groupMemberUids) {
+                        rich = bootByUid.get(mUid);
+                        if (rich != null) break;
+                    }
+                }
+                merged.add(rich != null ? item.enrichFrom(rich) : item);
             } else {
                 merged.add(item);
             }
@@ -870,6 +884,11 @@ final class SimpleFeedPage extends ShellActivity.Page {
         for (SimpleFeedModel.FeedItem it : base) {
             out.add(it);
             if (!it.unitUid.isEmpty()) seen.add(it.projectId + "\n" + it.unitUid);
+            for (String mUid : it.groupMemberUids) {
+                if (mUid != null && !mUid.isEmpty()) {
+                    seen.add(it.projectId + "\n" + mUid);
+                }
+            }
         }
         for (SimpleFeedModel.FeedItem it : extra) {
             String key = it.projectId + "\n" + it.unitUid;

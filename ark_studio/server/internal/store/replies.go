@@ -38,6 +38,11 @@ type ReplyCard struct {
 	Author, To              string // who replied, whose comment it answers (or who is mentioned)
 	Body, ParentBody, Since string
 	Mention                 bool // the comment mentions To ("@name") rather than answers them
+	// Action: cross-owner human action notice ("accepted" | "sent_back" |
+	// "decided", owner_notices.go); "" for normal replies/mentions.
+	// NoComment is true when the action was status-only (no unit_comments row).
+	Action    string
+	NoComment bool
 	// Agent: an agent's reply to To's message (agent_messages, agentconv.go):
 	// ID is the message id, ParentBody the message, Target its conversation.
 	Agent  bool
@@ -47,12 +52,19 @@ type ReplyCard struct {
 }
 
 // Key is the seen-mark key of the notice: "c:<id>" for a reply, "m:<id>"
-// for a mention (one comment may be both: then it is listed as the reply).
+// for a unit mention, "rgm:<id>" for a review group mention, "op:<id>" for
+// a cross-owner action notice, and "am:<id>" for an agent's reply to a message.
 func (r ReplyCard) Key() string {
+	if r.Action != "" {
+		return OwnerNoticePrefix + strconv.FormatInt(r.ID, 10)
+	}
 	if r.Agent {
 		return AgentReplyPrefix + strconv.FormatInt(r.ID, 10)
 	}
 	if r.Mention {
+		if r.Type == "review_group" {
+			return ReviewGroupMentionPrefix + strconv.FormatInt(r.ID, 10)
+		}
 		return "m:" + strconv.FormatInt(r.ID, 10)
 	}
 	return "c:" + strconv.FormatInt(r.ID, 10)
@@ -102,10 +114,18 @@ func ReplyCards(ctx context.Context, q sqlitedb.Querier) ([]ReplyCard, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(mentions) == 0 && len(agents) == 0 {
+	combined := out
+	if len(mentions) > 0 {
+		combined = append(combined, mentions...)
+	}
+	owners, err := ownerNoticeCards(ctx, q, cutoff, combined)
+	if err != nil {
+		return nil, err
+	}
+	if len(mentions) == 0 && len(agents) == 0 && len(owners) == 0 {
 		return out, nil
 	}
-	out = append(append(out, mentions...), agents...)
+	out = append(append(combined, agents...), owners...)
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].Since != out[j].Since {
 			return out[i].Since > out[j].Since
@@ -159,6 +179,15 @@ func ReplyKeys(cards []ReplyCard, user string) map[string]bool {
 // AgentReplyPrefix is the seen key prefix of an agent's reply to a message.
 const AgentReplyPrefix = "am:"
 
+// ReviewGroupMentionPrefix is the seen key prefix of an @-mention inside a
+// review group comment.
+const ReviewGroupMentionPrefix = "rgm:"
+
+// OwnerNoticePrefix is the seen key prefix of a cross-owner human action
+// notice (accepted / sent_back / decided by a collaborator on another
+// assignee's unit, owner_notices.go).
+const OwnerNoticePrefix = "op:"
+
 // agentReplyCards are the agents' replies to people's messages newer than
 // cutoff, one per message (its latest reply; a new reply makes it unread
 // again).  Projects without messages have no table: none.
@@ -198,12 +227,18 @@ func agentReplyCardsOf(ctx context.Context, q sqlitedb.Querier, cutoff, owner, t
 	return out, nil
 }
 
-// IsReplyKey: a reply or mention notice key, "c:<digits>" or "m:<digits>",
-// or an agent's reply to a message, "am:<digits>".
+// IsReplyKey: a reply, mention, cross-owner action notice, or agent reply key:
+// "c:<digits>", "m:<digits>", "rgm:<digits>", "op:<digits>", or "am:<digits>".
 func IsReplyKey(key string) bool {
 	rest, ok := strings.CutPrefix(key, "c:")
 	if !ok {
 		rest, ok = strings.CutPrefix(key, "m:")
+	}
+	if !ok {
+		rest, ok = strings.CutPrefix(key, ReviewGroupMentionPrefix)
+	}
+	if !ok {
+		rest, ok = strings.CutPrefix(key, OwnerNoticePrefix)
 	}
 	if !ok {
 		rest, ok = strings.CutPrefix(key, AgentReplyPrefix)

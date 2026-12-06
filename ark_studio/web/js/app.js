@@ -82,7 +82,7 @@ import { mountGuidance } from "./guidance.js";
 import { maybeShowWelcome } from "./views/welcome.js";
 import { startReloadGuard, safeUrl, reopenTarget } from "./reload-guard.js";
 import { getShortcut, formatShortcut, shortcutMatches, shortcutLabel, SHORTCUTS_CHANGED } from "./shortcuts.js";
-import { applyLayoutPrefs, mountSessionDock, relocalizeSessionDock, toggleSessionDock, clearAssistantHistory } from "./session-dock.js";
+import { applyLayoutPrefs, mountSessionDock, focusSessionDock, relocalizeSessionDock, toggleSessionDock, clearAssistantHistory } from "./session-dock.js";
 import {
   initWorkbench, viewHost, shellActive, render as renderWorkbench, toggleWorkbenchContainer,
   containerState, containerTitle, workbenchKeyDown, viewContainerVisible, isViewDisplayed, WORKBENCH_CHANGED, showView, revealView,
@@ -232,7 +232,8 @@ function workspaceHashForRoute(tab = S.tab, sub = S.sub) {
   return "#/settings";
 }
 
-function navigatePluginTab(pluginId, tabId = "") {
+function navigatePluginTab(pluginId, tabId = "", opts = null) {
+  const replace = Boolean(opts && typeof opts === "object" && opts.replace);
   const pid = String(pluginId || "");
   const tid = String(tabId || "");
   if (!pid) return;
@@ -2366,7 +2367,8 @@ function revealUnitInView(ref) {
   return shown;
 }
 
-function navigate(tab, sub = null, filters = null) {
+function navigate(tab, sub = null, filters = null, opts = null) {
+  const replace = Boolean(opts && typeof opts === "object" && opts.replace);
   if (tab === "plan" && !PLAN_SUBS.includes(sub)) sub = S.sub || "story";
   setTab(tab, sub);
   if (filters) {
@@ -3920,7 +3922,13 @@ function setupWorkbench() {
     ],
   });
   registerBuiltinView("details", {}, { applies: (state) => Boolean(state.drawerOpen) || !["tasks", "editor"].includes(state.tab) });
-  registerBuiltinView("assistant", {}, {
+  registerBuiltinView("assistant", {
+    update: (state) => {
+      if (state.reason !== "show") return;
+      S.sessionDock = true;
+      mountSessionDock(ctx, { force: true });
+    },
+  }, {
     applies: (state) => state.tab !== "chat",
     tooltip: () => t("session.dock.subtitle"),
     actions: () => [{ icon: "sparkles", title: t("session.dock.full_chat"), onClick: () => navigate("chat") }],
@@ -4097,8 +4105,14 @@ function openSessionInSidebar(id, { projectId = "", unit = "" } = {}) {
 }
 
 function openAssistantSidebar() {
-  if (shellActive()) showView("assistant", true);
-  else navigate("chat");
+  if (shellActive()) {
+    showView("assistant", true);
+    S.sessionDock = true;
+    mountSessionDock(ctx, { force: true });
+    focusSessionDock();
+  } else {
+    navigate("chat");
+  }
 }
 
 // Ctrl+Shift+F: Search view (prefilled with the selected text); F4 /

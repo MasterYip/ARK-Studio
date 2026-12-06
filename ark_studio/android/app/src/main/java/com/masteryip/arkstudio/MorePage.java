@@ -75,7 +75,11 @@ final class MorePage extends ShellActivity.Page {
                 v -> a.startActivity(WorkspaceSettingsActivity.intent(a, "#/settings/notifications")));
         addRow(a.getString(R.string.notify_settings), a.getString(on ? R.string.notify_state_on : R.string.notify_state_off),
                 v -> a.startActivity(NotifySettingsActivity.intent(a)));
-        addRow(a.getString(R.string.update_title), a.getString(R.string.version_short, BuildConfig.VERSION_NAME),
+        String pendingUpdate = com.masteryip.arkstudio.update.Updater.pendingVersionLabel(a);
+        addRow(a.getString(R.string.update_title),
+                pendingUpdate.isEmpty()
+                        ? a.getString(R.string.version_short, BuildConfig.VERSION_NAME)
+                        : a.getString(R.string.update_badge_new, pendingUpdate),
                 v -> a.startActivity(new Intent(a, com.masteryip.arkstudio.update.UpdateActivity.class)));
 
         content.addView(Ui.heading(a, a.getString(R.string.app_mode_heading)));

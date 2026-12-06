@@ -73,7 +73,11 @@ export function centerEntries({ needs = [], assigned = [], replies = [], session
   }
   for (const reply of Array.isArray(replies) ? replies : []) {
     if (!reply?.key || !reply.new) continue; // read ones leave the list
-    out.push({ key: reply.key, kind: "reply", sub: reply.kind === "mention" || reply.kind === "agent_reply" ? reply.kind : "", uid: reply.uid || "", branches: lines(null, reply.uid),
+    const sub = reply.kind === "mention" || reply.kind === "agent_reply"
+      ? reply.kind
+      : (reply.kind === "owner_notice" && ["accepted", "sent_back", "decided"].includes(reply.action)
+        ? `owner_${reply.action}` : "");
+    out.push({ key: reply.key, kind: "reply", sub, uid: reply.uid || "", branches: lines(null, reply.uid),
       at: reply.at || "", new: true, data: reply });
   }
   for (const s of Array.isArray(sessions) ? sessions : []) {

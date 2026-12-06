@@ -15,9 +15,11 @@ package org
 //                   its since then ("c:<id>" / "x:c:<id>": a reply to the
 //                   person's comment, store/replies.go, read or cleared;
 //                   "m:<id>" / "x:m:<id>" the same for a mention,
+//                   "op:<id>" / "x:op:<id>" for a cross-owner action notice,
 //                   "am:<id>" / "x:am:<id>" for an agent's reply to a message)
-// The watermark does not cover assignments, replies or mentions (they are
-// read one by one), so it leaves the "a:", "c:", "m:", "am:" and "x:" rows alone; ForgetAssignments drops them once
+// The watermark does not cover assignments, replies, mentions or owner action
+// notices (they are read one by one), so it leaves the "a:", "c:", "m:", "rgm:",
+// "op:", "am:" and "x:" rows alone; ForgetAssignments drops them once
 // the assignment is gone.
 // Opening the list moves the watermark and drops the item rows it covers,
 // so the table holds at most one row per open item per person.
@@ -93,10 +95,10 @@ func (m *Manager) MarkReviewListSeen(ctx context.Context, username, projectID, a
 			"WHERE excluded.since >= review_seen.since", user, projectID, reviewSeenWatermark, at, at); err != nil {
 			return err
 		}
-		// Assignments, replies and mentions are read one by one: the watermark leaves their marks.
+		// Assignments, replies, mentions and owner action notices are read one by one: the watermark leaves their marks.
 		_, err := q.ExecContext(ctx, "DELETE FROM review_seen WHERE username=? AND project_id=? AND item<>? AND since<>'' AND since<? "+
-			"AND item NOT LIKE ? AND item NOT LIKE ? AND item NOT LIKE ? AND item NOT LIKE ? AND item NOT LIKE ? AND item NOT LIKE ?", user, projectID, reviewSeenWatermark, at,
-			store.ClearedPrefix+"%", "a:%", "c:%", "m:%", store.AgentReplyPrefix+"%", store.OpenedPrefix+"%")
+			"AND item NOT LIKE ? AND item NOT LIKE ? AND item NOT LIKE ? AND item NOT LIKE ? AND item NOT LIKE ? AND item NOT LIKE ? AND item NOT LIKE ? AND item NOT LIKE ?", user, projectID, reviewSeenWatermark, at,
+			store.ClearedPrefix+"%", "a:%", "c:%", "m:%", store.ReviewGroupMentionPrefix+"%", store.OwnerNoticePrefix+"%", store.AgentReplyPrefix+"%", store.OpenedPrefix+"%")
 		return err
 	}, nil)
 }
@@ -125,8 +127,8 @@ func (m *Manager) MarkReviewItemsSeen(ctx context.Context, username, projectID s
 // still open).
 func (m *Manager) ForgetAssignments(ctx context.Context, username, projectID string, keep map[string]bool) error {
 	user := strings.ToLower(username)
-	rows, err := m.rows(ctx, "SELECT item FROM review_seen WHERE username=? AND project_id=? AND (item LIKE ? OR item LIKE ? OR item LIKE ? OR item LIKE ? OR item LIKE ?)",
-		user, projectID, store.ClearedPrefix+"%", "a:%", "c:%", "m:%", store.AgentReplyPrefix+"%")
+	rows, err := m.rows(ctx, "SELECT item FROM review_seen WHERE username=? AND project_id=? AND (item LIKE ? OR item LIKE ? OR item LIKE ? OR item LIKE ? OR item LIKE ? OR item LIKE ? OR item LIKE ?)",
+		user, projectID, store.ClearedPrefix+"%", "a:%", "c:%", "m:%", store.ReviewGroupMentionPrefix+"%", store.OwnerNoticePrefix+"%", store.AgentReplyPrefix+"%")
 	if err != nil {
 		return err
 	}

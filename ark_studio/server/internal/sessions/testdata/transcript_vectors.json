@@ -498,7 +498,7 @@
     "permissions": 4,
     "pending_permissions": 3,
     "errors": 5,
-    "tokens": 156
+    "tokens": 163
    },
    "usage": {
     "source": "reported",
@@ -508,7 +508,7 @@
      "input_tokens": 103,
      "output_tokens": 44,
      "cache_read_input_tokens": 7,
-     "total_tokens": 156
+     "total_tokens": 163
     },
     "estimated_usage": {
      "input_tokens": 33,
@@ -519,10 +519,10 @@
     "output_chars": 232,
     "input_tokens": 103,
     "output_tokens": 44,
-    "total_tokens": 156,
+    "total_tokens": 163,
     "cache_read_input_tokens": 7
    },
-   "signature": "s_20260102030405claude1|running|31|6|5|m-22|2026-01-02T03:04:30+00:00||typed input|156|req-1:pending,req-2:resolved,ctl-9:pending,5:pending"
+   "signature": "s_20260102030405claude1|running|31|6|5|m-22|2026-01-02T03:04:30+00:00||typed input|163|req-1:pending,req-2:resolved,ctl-9:pending,5:pending"
   }
  },
  {
@@ -1032,7 +1032,7 @@
     "permissions": 4,
     "pending_permissions": 3,
     "errors": 5,
-    "tokens": 156
+    "tokens": 163
    },
    "usage": {
     "source": "reported",
@@ -1042,7 +1042,7 @@
      "input_tokens": 103,
      "output_tokens": 44,
      "cache_read_input_tokens": 7,
-     "total_tokens": 156
+     "total_tokens": 163
     },
     "estimated_usage": {
      "input_tokens": 33,
@@ -1053,10 +1053,10 @@
     "output_chars": 232,
     "input_tokens": 103,
     "output_tokens": 44,
-    "total_tokens": 156,
+    "total_tokens": 163,
     "cache_read_input_tokens": 7
    },
-   "signature": "s_20260102030405claude1|stopped|32|6|5|n-23|||restarted|156|req-1:pending,req-2:resolved,ctl-9:pending,5:pending"
+   "signature": "s_20260102030405claude1|stopped|32|6|5|n-23|||restarted|163|req-1:pending,req-2:resolved,ctl-9:pending,5:pending"
   }
  },
  {
@@ -1558,7 +1558,7 @@
     "permissions": 4,
     "pending_permissions": 3,
     "errors": 5,
-    "tokens": 156
+    "tokens": 163
    },
    "usage": {
     "source": "reported",
@@ -1568,7 +1568,7 @@
      "input_tokens": 103,
      "output_tokens": 44,
      "cache_read_input_tokens": 7,
-     "total_tokens": 156
+     "total_tokens": 163
     },
     "estimated_usage": {
      "input_tokens": 33,
@@ -1579,10 +1579,10 @@
     "output_chars": 232,
     "input_tokens": 103,
     "output_tokens": 44,
-    "total_tokens": 156,
+    "total_tokens": 163,
     "cache_read_input_tokens": 7
    },
-   "signature": "s_20260102030405claude1|errored|31|6|5|m-22|2026-01-02T03:04:30+00:00||typed input|156|req-1:pending,req-2:resolved,ctl-9:pending,5:pending"
+   "signature": "s_20260102030405claude1|errored|31|6|5|m-22|2026-01-02T03:04:30+00:00||typed input|163|req-1:pending,req-2:resolved,ctl-9:pending,5:pending"
   }
  },
  {
@@ -2387,7 +2387,7 @@
     "permissions": 0,
     "pending_permissions": 0,
     "errors": 1,
-    "tokens": 11
+    "tokens": 14
    },
    "usage": {
     "source": "reported",
@@ -2396,7 +2396,7 @@
     "reported": {
      "input_tokens": 9,
      "cache_read_input_tokens": 3,
-     "total_tokens": 11,
+     "total_tokens": 14,
      "output_tokens": 2
     },
     "estimated_usage": {
@@ -2408,10 +2408,10 @@
     "output_chars": 62,
     "input_tokens": 9,
     "output_tokens": 2,
-    "total_tokens": 11,
+    "total_tokens": 14,
     "cache_read_input_tokens": 3
    },
-   "signature": "s_edge0000|running|6|2|1|e-6|2026-01-01T00:00:00+00:00||plain error|11|"
+   "signature": "s_edge0000|running|6|2|1|e-6|2026-01-01T00:00:00+00:00||plain error|14|"
   }
  },
  {
@@ -2550,7 +2550,7 @@
     "permissions": 0,
     "pending_permissions": 0,
     "errors": 1,
-    "tokens": 11
+    "tokens": 14
    },
    "usage": {
     "source": "reported",
@@ -2559,7 +2559,7 @@
     "reported": {
      "input_tokens": 9,
      "cache_read_input_tokens": 3,
-     "total_tokens": 11,
+     "total_tokens": 14,
      "output_tokens": 2
     },
     "estimated_usage": {
@@ -2571,10 +2571,10 @@
     "output_chars": 62,
     "input_tokens": 9,
     "output_tokens": 2,
-    "total_tokens": 11,
+    "total_tokens": 14,
     "cache_read_input_tokens": 3
    },
-   "signature": "s_edge0000|idle|6|2|1|e-6|2026-01-01T00:00:00+00:00||plain error|11|"
+   "signature": "s_edge0000|idle|6|2|1|e-6|2026-01-01T00:00:00+00:00||plain error|14|"
   }
  }
 ]

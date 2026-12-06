@@ -180,6 +180,7 @@ final class SimpleMePage extends ShellActivity.Page {
                 .append(ThemeGuard.savedNightMode(a)).append('|')
                 .append(Ui.isDark(a) ? 'D' : 'L').append('|')
                 .append(Accounts.notificationsEnabled(a) ? 'N' : 'n').append('|')
+                .append(com.masteryip.arkstudio.update.Updater.pendingVersionLabel(a)).append('|')
                 .append(overviewFetching ? '1' : '0').append('|')
                 .append(SimpleFeedCache.localReadVersion()).append('|')
                 .append(System.identityHashCode(meProfile)).append('|')
@@ -536,11 +537,19 @@ final class SimpleMePage extends ShellActivity.Page {
                 a.getString(notifyOn ? R.string.notify_state_on : R.string.notify_state_off),
                 v -> a.startActivity(NotifySettingsActivity.intent(a)));
 
-        // Row 6: 检查更新
-        addNavRow(card,
-                a.getString(R.string.update_title),
-                a.getString(R.string.version_short, BuildConfig.VERSION_NAME),
-                v -> a.startActivity(new Intent(a, com.masteryip.arkstudio.update.UpdateActivity.class)));
+        // Row 6: 关于与更新 (shows highlighted New vX.Y.Z badge pill when an update is pending)
+        String pendingUpdate = com.masteryip.arkstudio.update.Updater.pendingVersionLabel(a);
+        if (!pendingUpdate.isEmpty()) {
+            addNavRowWithBadge(card,
+                    a.getString(R.string.update_title),
+                    a.getString(R.string.update_badge_new, pendingUpdate),
+                    v -> a.startActivity(new Intent(a, com.masteryip.arkstudio.update.UpdateActivity.class)));
+        } else {
+            addNavRow(card,
+                    a.getString(R.string.update_title),
+                    a.getString(R.string.version_short, BuildConfig.VERSION_NAME),
+                    v -> a.startActivity(new Intent(a, com.masteryip.arkstudio.update.UpdateActivity.class)));
+        }
 
         return card;
     }
@@ -636,6 +645,26 @@ final class SimpleMePage extends ShellActivity.Page {
                     ZhihuReviewCardView.zhihuMuted(a), false)),
                     Ui.margins(a, Ui.WRAP, Ui.WRAP, 8, 0, 2, 0));
         }
+        row.addView(Ui.label(a, "  ›", 19f, Ui.faint(a), false));
+        Ui.clickable(row, open);
+        card.addView(row, Ui.lp(Ui.MATCH, Ui.WRAP));
+    }
+
+    private void addNavRowWithBadge(LinearLayout card, String label, String badgeText, View.OnClickListener open) {
+        card.addView(Ui.divider(a));
+        LinearLayout row = Ui.row(a);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(Ui.dp(a, 2), Ui.dp(a, 12), Ui.dp(a, 2), Ui.dp(a, 12));
+        row.addView(Ui.label(a, label, 14.5f, ZhihuReviewCardView.zhihuTitle(a), false),
+                Ui.lp(0, Ui.WRAP, 1f));
+        int accent = Ui.primaryBtn(a);
+        TextView pill = Ui.oneLine(Ui.label(a, badgeText, 11.5f, accent, true));
+        pill.setBackground(Ui.rounded(
+                ColorUtils.setAlphaComponent(accent, Ui.isDark(a) ? 44 : 24),
+                ColorUtils.setAlphaComponent(accent, Ui.isDark(a) ? 105 : 65),
+                a, 999));
+        pill.setPadding(Ui.dp(a, 8), Ui.dp(a, 2.5f), Ui.dp(a, 8), Ui.dp(a, 2.5f));
+        row.addView(pill, Ui.margins(a, Ui.WRAP, Ui.WRAP, 8, 0, 2, 0));
         row.addView(Ui.label(a, "  ›", 19f, Ui.faint(a), false));
         Ui.clickable(row, open);
         card.addView(row, Ui.lp(Ui.MATCH, Ui.WRAP));

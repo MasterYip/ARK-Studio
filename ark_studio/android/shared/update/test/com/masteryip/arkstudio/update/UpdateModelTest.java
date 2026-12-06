@@ -126,4 +126,27 @@ public class UpdateModelTest {
         assertEquals("https://h/ark/download/a.apk", Updater.join("https://h/ark#/home", "/download/a.apk"));
         assertEquals("https://x/a.apk", Updater.join("http://h", "https://x/a.apk"));
     }
+
+    @Test
+    public void roundTripsCachedEntryAndMetadata() throws Exception {
+        JSONObject release = new JSONObject("{\"tag_name\":\"v2.2.1\","
+                + "\"html_url\":\"https://github.com/MasterYip/ARK-Studio/releases/tag/v2.2.1\","
+                + "\"body\":\"- Faster startup\\n- ARK About page\","
+                + "\"published_at\":\"2026-12-06T12:00:00Z\","
+                + "\"assets\":[{\"name\":\"ARK-Studio-2.2.1-android.apk\",\"size\":12345,"
+                + "\"digest\":\"sha256:" + SHA_A + "\","
+                + "\"browser_download_url\":\"https://x/app.apk\"}]}");
+        UpdateModel.Entry parsed = UpdateModel.parseGitHub(release, "native", null);
+        assertEquals("https://github.com/MasterYip/ARK-Studio/releases/tag/v2.2.1", parsed.releasePageUrl);
+        assertEquals("- Faster startup\n- ARK About page", parsed.releaseNotes);
+        assertEquals("release:v2.2.1", UpdateModel.versionKey(parsed));
+
+        JSONObject saved = UpdateModel.toJson(parsed);
+        UpdateModel.Entry restored = UpdateModel.fromJson(saved);
+        assertEquals(parsed.url, restored.url);
+        assertEquals(parsed.sha256, restored.sha256);
+        assertEquals(parsed.releaseNotes, restored.releaseNotes);
+        assertEquals(parsed.releasePageUrl, restored.releasePageUrl);
+        assertEquals(parsed.size, restored.size);
+    }
 }

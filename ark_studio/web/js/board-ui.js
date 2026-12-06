@@ -29,7 +29,7 @@ import { currentUsername, displayName } from "./users.js";
 import { appendFolded } from "./show-more.js";
 import { homeIsBoard } from "./home-flags.js";
 import {
-  NEEDS_CHANGED, branchesData, bulkAcceptDialog, closeNeedsFilters, markNoticesRead, needsFilterBar, refreshBranches, refreshNeedsNew, watchNeedsSeen,
+  NEEDS_CHANGED, branchesData, bulkAcceptDialog, closeNeedsFilters, markNoticesRead, needsFilterBar, refreshBranches, refreshNeedsNew, reviewGroupDialog, watchNeedsSeen,
 } from "./needs-ui.js";
 import {
   homeCenterPanel, kindChip, projectCenterEntries, redraw as redrawCenter, registerBoardSessionAdapter, renderCenterList,
@@ -64,6 +64,8 @@ function actionsFor(project) {
   const call = (path, options) => projectRequest(project, path, options);
   return {
     comment: (uid, body) => call(`/api/units/${enc(uid)}/comments`, { method: "POST", body }),
+    reviewGroup: (id) => call(`/api/reviews/${enc(id)}`),
+    reviewGroupComment: (id, body) => call(`/api/reviews/${enc(id)}/comments`, { method: "POST", body }),
     status: (uid, status) => call(`/api/units/${enc(uid)}`, { method: "PATCH", body: { status } }),
     seen: (body) => call("/api/needs/seen", { method: "POST", body, write: false }),
     approval: (sid, rid, decision) => call(`/api/agent-sessions/${enc(sid)}/approvals/${enc(rid)}`,
@@ -298,8 +300,20 @@ export function messageCard(ctx, m, { onDone = () => {}, onOpenProject = null, s
     class: `mb-card kind-${m.kind} src-${m.source}${m.kind === "session" ? ` state-${item.state}` : ""}${m.new ? " new" : ""}`, tabindex: "0", role: "listitem",
     dataset: { key: m.key, project: m.project, unitRef: item.uid || "" },
   });
+  const isGroupReply = m.kind === "reply" && (item.type === "review_group" || /^RG-\d+$/.test(item.uid || ""));
   const openUnit = async () => {
     if (!item.uid) return;
+    if (isGroupReply) {
+      try {
+        const data = await act.reviewGroup(item.uid);
+        const targetCtx = projectCtx(ctx, { id: m.project, name: m.projectName });
+        if (data?.review) reviewGroupDialog(targetCtx, data.review, true);
+      } catch (err) {
+        toast(err?.message || t("simple_feed.error"), "err");
+      }
+      act.seen({ items: [item.key] }).then(() => onDone(m)).catch(() => {});
+      return;
+    }
     const here = app?.S?.project?.id === m.project;
     if (app?.openUnit) {
       await openUnitInSideDrawer(app, m.project, m.projectName || m.project, item.uid, null, { revealPane: true });
@@ -308,7 +322,7 @@ export function messageCard(ctx, m, { onDone = () => {}, onOpenProject = null, s
     }
     // A reply notice: read once opened, and the comments scroll to it.
     if (m.kind === "reply") {
-      revealComment(item.id, { waitMs: here ? 6000 : 15000 });
+      if (!item.no_comment && item.id != null) revealComment(item.id, { waitMs: here ? 6000 : 15000 });
       act.seen({ items: [item.key] }).then(() => onDone(m)).catch(() => {});
     }
   };
@@ -377,15 +391,22 @@ export function messageCard(ctx, m, { onDone = () => {}, onOpenProject = null, s
     : m.kind === "session" ? "" : item.by_name || displayName(actorName(item.by, item.assignee)) || actorName(item.by, item.assignee));
   const whoNode = whoLabel ? agentNameEl(ctx, whoLabel, item) : who;
   const reviewStage = !isSetup && m.kind === "review" && m.source !== "assigned" ? reviewKindOf(item) : "";
+  const ownerNoticeAction = m.kind === "reply" && item.kind === "owner_notice"
+    && ["accepted", "sent_back", "decided"].includes(item.action) ? item.action : "";
   const badgeKey = isSetup ? "mb.badge.setup"
     : m.source === "assigned" ? "mb.badge.assigned"
       : m.kind === "session" ? `mb.badge.session_${item.state}`
-        : item.kind === "mention" ? "mb.badge.mention"
-          : agentReply ? "mb.badge.agent_reply"
-            : reviewStage ? reviewChipKey(item) : `mb.badge.${m.kind}`;
+        : ownerNoticeAction ? `mb.badge.owner_${ownerNoticeAction}`
+          : item.kind === "mention" ? "mb.badge.mention"
+            : agentReply ? "mb.badge.agent_reply"
+              : reviewStage ? reviewChipKey(item) : `mb.badge.${m.kind}`;
+  const badgeIcon = isSetup ? "shield"
+    : agentReply ? "cpu"
+      : ownerNoticeAction === "sent_back" ? "arrowLeft"
+        : ownerNoticeAction ? "check" : KIND_ICON[m.kind];
   card.appendChild(h("div", { class: "mb-card-head" },
     m.new ? h("span", { class: "mb-dot", title: t("mb.new_hint"), "aria-label": t("mb.new_hint") }) : null,
-    h("span", { class: `mb-kind kind-${m.kind}${reviewStage ? ` stage-${reviewStage}` : ""}` }, icon(isSetup ? "shield" : agentReply ? "cpu" : KIND_ICON[m.kind], "sm"), t(badgeKey)),
+    h("span", { class: `mb-kind kind-${m.kind}${reviewStage ? ` stage-${reviewStage}` : ""}` }, icon(badgeIcon, "sm"), t(badgeKey)),
     showProject ? (onOpenProject
       ? h("button", { class: "mb-proj is-link", type: "button", title: t("mb.enter_project"), onclick: () => onOpenProject(m.project, "#/home") }, m.projectName)
       : h("span", { class: "mb-proj" }, m.projectName)) : null,
@@ -402,7 +423,7 @@ export function messageCard(ctx, m, { onDone = () => {}, onOpenProject = null, s
     title: item.uid ? `${item.uid} · ${displayTitle}` : displayTitle },
   item.uid ? h("span", { class: "mb-uid" }, item.uid) : null, " ", displayTitle));
   const meta = h("div", { class: "mb-meta" },
-    who ? h("span", { class: "mb-who" }, ...tWho(m.kind === "reply" ? (item.kind === "mention" ? "mb.mention_by" : agentReply ? "mb.agent_reply_by" : "mb.reply_by")
+    who ? h("span", { class: "mb-who" }, ...tWho(m.kind === "reply" ? (ownerNoticeAction ? `mb.owner_${ownerNoticeAction}_by` : item.kind === "mention" ? "mb.mention_by" : agentReply ? "mb.agent_reply_by" : "mb.reply_by")
       : m.source === "assigned" ? "mb.assigned_by" : "mb.by", whoNode)) : null,
     ...m.lines.slice(0, 2).map((line) => h("span", { class: "mb-line", title: lineLabel(line) }, icon("git", "sm"), lineLabel(line))),
     item.count > 1 ? h("span", { class: "mb-extra" }, t("mb.members", { n: item.count })) : null);
@@ -465,22 +486,43 @@ export function messageCard(ctx, m, { onDone = () => {}, onOpenProject = null, s
           ? btn(t("needs.assigned.clear"), async () => { await act.seen({ clear: [item.key] }); onDone(m); }, { data: "clear" })
           : null));
     } else {
+      const autoMembers = item.kind === "auto_group" && Array.isArray(item.members) && item.members.length > 1
+        ? item.members.filter((mm) => mm?.uid)
+        : [];
+      if (autoMembers.length > 1) {
+        const openMember = async (uid) => {
+          const targetCtx = projectCtx(ctx, { id: m.project, name: m.projectName });
+          await targetCtx.openUnit(uid, null, { revealPane: true });
+        };
+        card.appendChild(h("div", { class: "mb-auto-members" },
+          ...autoMembers.map((mm) => h("button", {
+            type: "button",
+            class: "mb-auto-member-chip",
+            title: `${mm.uid} · ${mm.title || ""}`.trim(),
+            onclick: () => openMember(mm.uid),
+          }, h("code", null, mm.uid), h("span", null, mm.title || mm.uid)))));
+      }
       const note = input(t("mb.review_placeholder"));
+      const targetMembers = autoMembers.length > 1 ? autoMembers : [item];
       const accept = async () => {
         const value = note.value.trim();
-        if (value) await act.comment(item.uid, { body: value, kind: "accepted" });
-        await act.status(item.uid, reviewAcceptStatus(item));
+        for (const tm of targetMembers) {
+          if (value) await act.comment(tm.uid, { body: value, kind: "accepted" });
+          await act.status(tm.uid, reviewAcceptStatus(tm));
+        }
         sent();
-        toast(t(reviewAcceptedToastKey(item), { uid: item.uid }), "ok");
+        toast(t(reviewAcceptedToastKey(item), { uid: targetMembers.map((tm) => tm.uid).join(", ") }), "ok");
         onDone(m);
       };
       const sendBack = async () => {
         const value = note.value.trim();
         if (!value) { toast(t("needs.reason_required"), "err"); note.focus(); return; }
-        await act.comment(item.uid, { body: value, kind: "sent_back" });
-        await act.status(item.uid, reviewSendBackStatus(item));
+        for (const tm of targetMembers) {
+          await act.comment(tm.uid, { body: value, kind: "sent_back" });
+          await act.status(tm.uid, reviewSendBackStatus(tm));
+        }
         sent();
-        toast(t("needs.sent_back", { uid: item.uid }), "ok");
+        toast(t("needs.sent_back", { uid: targetMembers.map((tm) => tm.uid).join(", ") }), "ok");
         onDone(m);
       };
       ctrlEnter(note, () => accept().catch((err) => toast(err.message, "err")));
@@ -509,12 +551,22 @@ export function messageCard(ctx, m, { onDone = () => {}, onOpenProject = null, s
       m.new ? btn(t("mb.read"), async () => { await markRead(); seenNow(); onDone(m); }, { data: "read" }) : null));
   } else if (m.kind === "reply") {
     if (item.parent?.body) card.appendChild(h("div", { class: "mb-quote" }, `${t("needs.replies.yours")}: ${plainExcerpt(item.parent.body, 120)}`));
-    card.appendChild(h("p", { class: "mb-excerpt" }, plainExcerpt(item.body, 200)));
+    const replyText = plainExcerpt(item.body, 200);
+    if (replyText) card.appendChild(h("p", { class: "mb-excerpt" }, replyText));
     const answer = input(t("comments.reply_placeholder", { name: who }));
     const send = async () => {
       const value = answer.value.trim();
       if (!value) { answer.focus(); return; }
-      await act.comment(item.uid, { body: value, kind: "comment", reply_to: item.id });
+      if (isGroupReply) {
+        await act.reviewGroupComment(item.uid, { body: value });
+        await act.seen({ items: [item.key] }).catch(() => {});
+      } else if (item.kind === "owner_notice" && item.no_comment) {
+        await act.comment(item.uid, { body: value, kind: "comment" });
+        await act.seen({ items: [item.key] }).catch(() => {});
+      } else {
+        await act.comment(item.uid, { body: value, kind: "comment", reply_to: item.id });
+        if (item.kind === "owner_notice") await act.seen({ items: [item.key] }).catch(() => {});
+      }
       sent();
       toast(t("needs.replies.sent"), "ok");
       onDone(m);

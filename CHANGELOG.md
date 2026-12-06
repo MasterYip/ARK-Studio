@@ -6,6 +6,36 @@ Notable changes to ARK Studio are recorded here. The format follows
 
 ## [Unreleased]
 
+## [2.3.1] - 2026-12-07
+
+### Added
+
+- **Cross-Owner Human Action Notifications**:
+  - When a collaborator with permission accepts, sends back, or records a decision on another assignee's unit (whether with a comment or status-only, including single-member review group actions), ARK now notifies the effective owner via the existing reply channel with an `op:<id>` seen key and dedicated Accepted / Sent back / Decided action badges—delivering immediately to Web and Android without requiring client protocol changes.
+- **Desktop Tray Recovery**:
+  - Added a **Switch to local server** item in the Desktop system tray menu so users can always fall back cleanly to the local ARK server even when a remote server is unreachable or cannot be signed into.
+- **Assistant Page Redesign & Windowed Lazy History**:
+  - Redesigned the standalone Assistant page (`#/chat`) to match the Sessions workspace aesthetic (borderless elevated 24px composer card, centered 760px prose column, 18px user bubbles, zero outer page scrollbar) with three independent right-hand panels (**Try asking** with categorized practical prompts, **Harness**, and **Tools**).
+  - Updated both the Assistant sidebar dock and full Assistant page to snap to the bottom on open/re-show and render the latest 12 messages initially, loading 16 older messages on demand when scrolling to the top with scroll-position anchoring.
+- **Android Native App (`versionCode 56` · In-App Auto-Update, ARK About Page, Remote PC Session Launch & Simple Mode AutoGroup)**:
+  - Added background auto-update checks, an in-app update prompt sheet, and an ARK-styled About & Updates screen with version diagnostics, affiliations, and project links.
+  - Added bounded secondary scrolling for full lists on **Me › Board** and hid unoccupied GPU servers from the compact card.
+  - Rebuilt **New Session (`SessionLaunch`)** in native ARK style with remote PC session launch support.
+  - Implemented Simple Mode **AutoGroup** batch-submission cards and batch review aligned with Desktop.
+
+### Fixed
+
+- **Comment `@`-Mention & Multi-User Message Routing Hardening**:
+  - Eliminated cross-user and review-group mis-wakeups on agent comments, closed the review-group human `@`-mention blind spot, and enforced strict `@s_<session>` ownership/privacy boundaries.
+- **Sub-Agent Token Telemetry & Swimlane Visual Scaling**:
+  - Included Antigravity `CacheReadTokens` and Claude `cache_read_input_tokens` / `cache_creation_input_tokens` / `task_notification` usage in sub-agent accounting, deduplicated Claude streaming chunks by `message.id`, and switched Runtime Pulse swimlanes to square-root sub-linear intensity scaling so active cells remain readable beside spikes.
+- **GPU SSH ControlPath Unix Socket Length Limit**:
+  - Selected a short private mux directory (`$XDG_RUNTIME_DIR/ark-gpu` or `/tmp/ark-gpu-<uid>`) whenever `TMPDIR` is too deep so OpenSSH ControlMaster paths stay within the POSIX Unix domain socket byte limit.
+- **Settings Panel Horizontal Overflow & Clipping Across All 26 Views**:
+  - Added CSS container queries (`settings-page` / `settings-content`) with `ResizeObserver`-driven shell switching, moved mobile pairing code/URL wrapping rules to desktop global CSS, and locked `.settings-content` `overflow-x: hidden`, eliminating all left/right clipping across 3-column narrow workbench and wide desktop layouts.
+- **Home & Simple Feed Polish**:
+  - Fixed the Home Assistant button (`navigate`/`navigatePluginTab` missing `replace` declaration and sidebar mount/focus), restored AutoGroup member hydration and decision submitter labels, switched non-human submitters to deterministic Agent letter avatars (and fixed submitter/avatar reverting on project switches before refresh), removed duplicate search clear icons, and stabilized search scroll position.
+
 ## [2.3.0] - 2026-12-06
 
 ### Added

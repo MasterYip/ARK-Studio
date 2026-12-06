@@ -5,6 +5,12 @@ import { api } from "../api.js";
 import { getShortcut, formatShortcut } from "../shortcuts.js";
 import { createAssistantComposer } from "../assistant-composer.js";
 import { assistantRichText, createAssistantResponse, followAssistantThread } from "../assistant-response.js";
+import {
+  ASSISTANT_INITIAL_VISIBLE,
+  sliceVisibleHistory,
+  expandVisibleHistory,
+  compensateScrollTop,
+} from "../assistant-history-model.js";
 
 // The harness label and note come from arkstudio/chat.py in English; show the
 // known ones in the UI language and anything else as sent.
@@ -18,6 +24,59 @@ const HARNESS_TEXT_KEYS = {
 };
 /* i18n-ignore-end */
 
+/** Representative Assistant prompt categories covering all real tool capabilities. */
+export const CHAT_PROMPT_GROUPS = [
+  {
+    id: "guide",
+    icon: "info",
+    labelKey: "chat.prompt_group.guide",
+    items: ["chat.prompt.guide_mode", "chat.prompt.guide_mobile"],
+  },
+  {
+    id: "progress",
+    icon: "target",
+    labelKey: "chat.prompt_group.progress",
+    items: ["chat.prompt.progress_next", "chat.prompt.progress_pending"],
+  },
+  {
+    id: "sessions",
+    icon: "cpu",
+    labelKey: "chat.prompt_group.sessions",
+    items: ["chat.prompt.sessions_health", "chat.prompt.sessions_handoff"],
+  },
+  {
+    id: "locate",
+    icon: "settings",
+    labelKey: "chat.prompt_group.locate",
+    items: ["chat.prompt.locate_tokens", "chat.prompt.locate_prefs"],
+  },
+  {
+    id: "graph",
+    icon: "search",
+    labelKey: "chat.prompt_group.graph",
+    items: ["chat.prompt.graph_search", "chat.prompt.graph_dispatch"],
+  },
+];
+
+/** Top featured prompts shown in the empty-state welcome grid. */
+export const CHAT_FEATURED_PROMPTS = [
+  "chat.prompt.guide_mode",
+  "chat.prompt.progress_next",
+  "chat.prompt.sessions_health",
+  "chat.prompt.locate_tokens",
+];
+
+const CHAT_TOOLS_LIST = [
+  { icon: "info", key: "chat.tool.docs_ui" },
+  { icon: "cpu", key: "chat.tool.agent_patrol" },
+  { icon: "layers", key: "chat.tool.other_projects" },
+  { icon: "search", key: "chat.tool.search" },
+  { icon: "plus", key: "chat.tool.create" },
+  { icon: "link", key: "chat.tool.link" },
+  { icon: "edit", key: "chat.tool.update" },
+  { icon: "send", key: "chat.tool.dispatch" },
+];
+
 function localizeHarness(status) {
   const known = (text) => (HARNESS_TEXT_KEYS[text] ? t(HARNESS_TEXT_KEYS[text]) : text);
   return { ...status, label: known(status.label), note: known(status.note) };
@@ -25,51 +84,63 @@ function localizeHarness(status) {
 
 export function renderChat(host, ctx) {
   clear(host);
+  host.classList.add("chat-page");
   let messages = [];
+  let visibleCount = ASSISTANT_INITIAL_VISIBLE;
+  let loadingOlder = false;
   let harness = null;
   let assistantState = null;
   let busy = false;
-  let loaded = false;
-  const project = ctx.S.project || {};
   const phone = typeof window.matchMedia === "function"
     && window.matchMedia("(max-width: 760px)").matches;
 
-  const page = h("div", { class: `page chat-shell ${phone ? "mobile-chat-page" : ""}`.trim(), "data-ui-target": "view.chat" });
-  const head = h("div", { class: "page-head chat-head" },
-    h("div", null,
-      h("div", { class: "eyebrow" }, `${t("nav.chat")} · ${t("chat.project_agent")}`),
-      h("h1", { class: "page-title" }, t("chat.title")),
-      h("p", { class: "page-sub" }, t("chat.subtitle")),
-      h("p", { class: "page-sub assistant-scope", title: t("chat.scope_hint") }, icon("layers", "sm"), t("chat.scope"))),
-    h("div", { class: "head-actions" },
-      h("button", { class: "ghost-btn", onclick: () => navigateSettings(ctx) },
-        icon("settings", "sm"), t("chat.settings")),
-      h("button", { class: "ghost-btn", onclick: clearThread }, icon("trash", "sm"), t("chat.clear_history"))));
+  const page = h("div", {
+    class: `page chat-shell ${phone ? "mobile-chat-page" : ""}`.trim(),
+    "data-ui-target": "view.chat",
+  });
 
-  const thread = h("div", { class: "chat-thread", role: "log", "aria-live": "polite" });
+  const headStatus = h("span", { class: "chat-head-status" });
+  const mainHead = h("header", { class: "chat-main-head" },
+    h("div", { class: "chat-main-title-wrap" },
+      h("span", { class: "chat-head-badge" }, icon("sparkles", "sm")),
+      h("div", { class: "chat-main-title-col" },
+        h("div", { class: "chat-main-title-row" },
+          h("h1", { class: "chat-main-title" }, t("chat.title")),
+          headStatus),
+        h("div", { class: "chat-main-sub", title: t("chat.scope_hint") },
+          icon("layers", "sm"), h("span", null, t("chat.scope"))))),
+    h("div", { class: "chat-main-actions" },
+      h("button", { class: "btn sm ghost", type: "button", onclick: () => navigateSettings(ctx) },
+        icon("settings", "sm"), t("chat.settings")),
+      h("button", { class: "btn sm ghost", type: "button", onclick: clearThread },
+        icon("trash", "sm"), t("chat.clear_history"))));
+
+  const column = h("div", { class: "chat-column" });
+  const thread = h("div", { class: "chat-thread", role: "log", "aria-live": "polite" }, column);
   const follow = followAssistantThread(thread);
   const composerUI = createAssistantComposer({
     placeholder: t("chat.placeholder"), onSubmit: () => send(),
   });
   const composer = composerUI.input;
-  const composerBar = h("div", { class: "chat-composer chat-composer-modern" }, composerUI.el);
+  const composerBar = h("div", { class: "chat-composer" },
+    h("div", { class: "chat-composer-dock" }, composerUI.el));
 
   const side = h("aside", { class: "chat-side" });
+  const sideSuggest = h("div", { class: "panel chat-side-card chat-side-suggest" });
   const sideHarness = h("div", { class: "panel chat-side-card" });
   const sideTools = h("div", { class: "panel chat-side-card" });
-  const sideSuggest = h("div", { class: "panel chat-side-card" });
   const sideMobileHead = h("div", { class: "chat-side-mobile-head" },
-    h("b", null, t("chat.harness")),
+    h("b", null, t("chat.try")),
     h("button", {
       class: "icon-btn", type: "button", title: t("action.close"),
       onclick: () => closeChatSide(),
     }, icon("x")));
   const sideActions = h("div", { class: "chat-side-actions" },
-    h("button", { class: "btn sm ghost", onclick: () => navigateSettings(ctx) },
+    h("button", { class: "btn sm ghost", type: "button", onclick: () => navigateSettings(ctx) },
       icon("settings", "sm"), t("chat.settings")),
-    h("button", { class: "btn sm ghost", onclick: () => clearThread() },
+    h("button", { class: "btn sm ghost", type: "button", onclick: () => clearThread() },
       icon("trash", "sm"), t("chat.clear")));
-  side.append(sideMobileHead, sideActions, sideHarness, sideTools, sideSuggest);
+  side.append(sideMobileHead, sideActions, sideSuggest, sideHarness, sideTools);
 
   const mobileTitle = h("div", { class: "chat-mobile-title" },
     h("span", { class: "chat-mobile-eyebrow" }, t("chat.project_agent")),
@@ -78,7 +149,7 @@ export function renderChat(host, ctx) {
     h("button", {
       class: "sw-mobile-btn", type: "button", title: t("chat.open_status"),
       onclick: () => openChatSide(),
-    }, icon("info", "sm"), t("chat.status")),
+    }, icon("info", "sm"), t("chat.try")),
     mobileTitle,
     h("button", {
       class: "icon-btn", type: "button", title: t("chat.clear"),
@@ -89,9 +160,9 @@ export function renderChat(host, ctx) {
     onclick: () => closeChatSide(),
   });
   const body = h("div", { class: "chat-main" },
-    h("section", { class: "panel chat-thread-panel" }, mobileHead, thread, composerBar),
+    h("section", { class: "chat-thread-panel" }, mobileHead, mainHead, thread, composerBar),
     side);
-  page.append(head, body, scrim);
+  page.append(body, scrim);
   host.appendChild(page);
 
   function openChatSide() {
@@ -109,18 +180,36 @@ export function renderChat(host, ctx) {
     composerUI.setBusy(value);
   };
 
+  function fillPrompt(text, { submit = false } = {}) {
+    composer.value = text;
+    composerUI.resize();
+    closeChatSide();
+    if (submit) {
+      send(text);
+    } else {
+      composer.focus();
+      composer.setSelectionRange(text.length, text.length);
+    }
+  }
+
   function renderHarness() {
     clear(sideHarness);
+    clear(headStatus);
     const status = localizeHarness(harness || { mode: "local", label: t("chat.local_harness"), available: true, note: "" });
+    headStatus.append(
+      h("span", { class: `chat-status-dot ${status.available ? "ok" : "off"}`, "aria-hidden": "true" }),
+      h("span", { class: "chat-status-label" }, status.label));
+
     sideHarness.append(
-      h("div", { class: "panel-head" }, h("h3", null, t("chat.harness")),
-        h("span", { class: `pill ${status.mode === "dsh" ? "ok" : ""}` }, status.available ? t("chat.ready") : t("chat.offline"))),
+      h("div", { class: "panel-head" },
+        h("h3", null, t("chat.harness")),
+        h("span", { class: `pill ${status.available ? "ok" : ""}` }, status.available ? t("chat.ready") : t("chat.offline"))),
       h("div", { class: "chat-harness-name" }, icon(status.mode === "dsh" ? "cpu" : "sparkles", "sm"), status.label),
       h("p", { class: "chat-side-note" }, status.note || t("chat.local_note")));
     if (status.command) sideHarness.append(h("pre", { class: "code-box chat-command" }, status.command));
     if (status.mode !== "dsh") sideHarness.append(h("p", { class: "chat-side-note muted" }, t("chat.dsh_hint")));
     if (assistantState?.personal_config_required) {
-      sideHarness.append(h("div", { class: "chat-side-note" },
+      sideHarness.append(h("div", { class: "chat-side-warn" },
         icon("alert", "sm"),
         h("div", null,
           h("b", null, t("common.sentence_lead", { text: t("settings.personal_config_required") })),
@@ -137,69 +226,139 @@ export function renderChat(host, ctx) {
     sideTools.append(
       h("div", { class: "panel-head" }, h("h3", null, t("chat.tools"))),
       h("div", { class: "chat-tool-list" },
-        h("div", null, icon("plus", "sm"), h("span", null, t("chat.tool.create"))),
-        h("div", null, icon("link", "sm"), h("span", null, t("chat.tool.link"))),
-        h("div", null, icon("edit", "sm"), h("span", null, t("chat.tool.update"))),
-        h("div", null, icon("search", "sm"), h("span", null, t("chat.tool.search"))),
-        h("div", null, icon("layers", "sm"), h("span", null, t("chat.tool.other_projects"))),
-        h("div", null, icon("target", "sm"), h("span", null, t("chat.tool.docs_ui"))),
-        h("div", null, icon("send", "sm"), h("span", null, t("chat.tool.agent_patrol"))),
-        h("div", null, icon("send", "sm"), h("span", null, t("chat.tool.dispatch")))));
+        ...CHAT_TOOLS_LIST.map((item) => h("div", null, icon(item.icon, "sm"), h("span", null, t(item.key))))));
   }
 
   function renderSuggestions() {
     clear(sideSuggest);
-    const items = ["chat.suggest.1", "chat.suggest.2", "chat.suggest.3"];
+    const groups = CHAT_PROMPT_GROUPS.map((group) => h("div", { class: "chat-prompt-group", dataset: { group: group.id } },
+      h("div", { class: "chat-prompt-group-head" }, icon(group.icon, "sm"), h("span", null, t(group.labelKey))),
+      h("div", { class: "chat-prompts" }, ...group.items.map((key) => {
+        const promptText = t(key);
+        return h("div", { class: "chat-prompt-row" },
+          h("button", {
+            class: "chat-prompt", type: "button",
+            onclick: () => fillPrompt(promptText, { submit: false }),
+          }, promptText),
+          h("button", {
+            class: "chat-prompt-go", type: "button",
+            title: t("chat.prompt_send_now"), "aria-label": `${t("chat.prompt_send_now")}: ${promptText}`,
+            onclick: (e) => { e.stopPropagation(); fillPrompt(promptText, { submit: true }); },
+          }, icon("send", "sm")));
+      }))));
     sideSuggest.append(
-      h("div", { class: "panel-head" }, h("h3", null, t("chat.try")),
+      h("div", { class: "panel-head" },
+        h("h3", null, t("chat.try")),
         h("span", { class: "kbd" }, formatShortcut(getShortcut("chat"), true))),
-      h("div", { class: "chat-prompts" }, ...items.map((key) => h("button", {
-        class: "chat-prompt",
-        onclick: () => { composer.value = t(key); composer.focus(); },
-      }, t(key)))));
+      h("p", { class: "chat-suggest-hint" }, t("chat.prompt_fill_hint")),
+      ...groups);
   }
 
   function messageEl(message) {
     const assistant = message.role === "assistant";
-    const wrap = h("div", { class: `chat-msg ${assistant ? "assistant" : "user"}` },
-      h("div", { class: "chat-avatar" }, assistant ? icon("sparkles", "sm") : t("chat.you").slice(0, 1)),
-      h("div", { class: "chat-bubble" },
+    if (assistant) {
+      return h("div", { class: "chat-msg assistant" },
+        h("div", { class: "chat-prose" }, createAssistantResponse(message, { ctx }).el),
         h("div", { class: "chat-meta" },
-          h("b", null, assistant ? (message.meta?.harness || t("chat.assistant")) : t("chat.you")),
-          h("span", null, relativeTime(message.at))),
-        assistant ? createAssistantResponse(message, { ctx }).el
-          : h("div", { class: "chat-user-text" }, assistantRichText(message.content || ""))));
-    return wrap;
+          h("b", null, message.meta?.harness || t("chat.assistant")),
+          message.at ? h("time", null, relativeTime(message.at)) : null));
+    }
+    return h("div", { class: "chat-msg user" },
+      h("div", { class: "chat-bubble" },
+        h("div", { class: "chat-user-text" }, assistantRichText(message.content || ""))),
+      h("div", { class: "chat-meta" },
+        message.at ? h("time", null, relativeTime(message.at)) : null));
   }
 
-  function renderThread() {
-    clear(thread);
-    // The empty thread shows the suggestions itself; the side "Try" card
-    // only appears once a conversation exists (no duplicate list).
-    sideSuggest.hidden = !messages.length;
+  function historyMoreEl(hiddenCount) {
+    return h("button", {
+      class: "assistant-history-more",
+      type: "button",
+      onclick: () => loadOlder(),
+    }, icon("arrowUp", "sm"), h("span", { class: "assistant-history-more-label" }, t("chat.history_more", { n: hiddenCount })));
+  }
+
+  function loadOlder() {
+    if (loadingOlder || !messages.length) return false;
+    const before = sliceVisibleHistory(messages, visibleCount);
+    if (before.hiddenCount <= 0) return false;
+    const { nextVisible, added } = expandVisibleHistory(messages.length, visibleCount);
+    if (added <= 0) return false;
+    loadingOlder = true;
+    try {
+      const prevScrollTop = thread.scrollTop;
+      const prevScrollHeight = thread.scrollHeight;
+      visibleCount = nextVisible;
+      const after = sliceVisibleHistory(messages, visibleCount);
+      const newlyRevealed = messages.slice(after.startIndex, before.startIndex);
+      const existingBanner = column.querySelector(".assistant-history-more");
+      const frag = document.createDocumentFragment();
+      for (const msg of newlyRevealed) frag.appendChild(messageEl(msg));
+      if (after.hiddenCount > 0) {
+        if (existingBanner) {
+          const label = existingBanner.querySelector(".assistant-history-more-label");
+          if (label) label.textContent = t("chat.history_more", { n: after.hiddenCount });
+          else existingBanner.textContent = t("chat.history_more", { n: after.hiddenCount });
+          column.insertBefore(frag, existingBanner.nextSibling);
+        } else {
+          column.insertBefore(frag, column.firstChild);
+          column.insertBefore(historyMoreEl(after.hiddenCount), column.firstChild);
+        }
+      } else {
+        existingBanner?.remove();
+        column.insertBefore(frag, column.firstChild);
+      }
+      const nextScrollTop = compensateScrollTop({
+        prevScrollTop,
+        prevScrollHeight,
+        nextScrollHeight: thread.scrollHeight,
+      });
+      follow.setScrollTop(nextScrollTop);
+      return true;
+    } finally {
+      loadingOlder = false;
+    }
+  }
+
+  thread.addEventListener("scroll", () => {
+    if (loadingOlder || follow.isProgrammaticScroll()) return;
+    if (thread.clientHeight <= 0 || thread.scrollHeight <= thread.clientHeight) return;
+    if (thread.scrollTop > 48) return;
+    loadOlder();
+  });
+
+  function renderThread({ toBottom = false } = {}) {
+    clear(column);
     if (!messages.length) {
-      thread.append(h("div", { class: "chat-empty" },
+      column.append(h("div", { class: "chat-empty" },
         h("div", { class: "chat-empty-icon" }, icon("sparkles")),
         h("h2", null, t("chat.empty_title")),
         h("p", null, t("chat.empty_hint")),
-        h("div", { class: "chat-prompts" },
-          ...["chat.suggest.1", "chat.suggest.2", "chat.suggest.3"].map((key) =>
-            h("button", { class: "chat-prompt", onclick: () => { composer.value = t(key); send(); } }, t(key))))));
+        h("div", { class: "chat-empty-grid" },
+          ...CHAT_FEATURED_PROMPTS.map((key) => {
+            const promptText = t(key);
+            return h("button", {
+              class: "chat-empty-card", type: "button",
+              onclick: () => fillPrompt(promptText, { submit: true }),
+            }, h("span", null, promptText), icon("send", "sm"));
+          }))));
       return;
     }
-    thread.append(...messages.map(messageEl));
-    follow();
+    const { visible, hiddenCount } = sliceVisibleHistory(messages, visibleCount);
+    if (hiddenCount > 0) column.appendChild(historyMoreEl(hiddenCount));
+    column.append(...visible.map(messageEl));
+    if (toBottom) follow.toBottom();
+    else follow(true);
   }
 
   function liveAssistant(message) {
     const response = createAssistantResponse(message, { live: true, onPaint: follow, ctx });
-    const bubble = h("div", { class: "chat-bubble" },
-      h("div", { class: "chat-meta" }, h("b", null, harness?.label || t("chat.assistant")),
-        h("span", { class: "chat-stream-badge" }, t("chat.streaming"))),
-      response.el);
     const el = h("div", { class: "chat-msg assistant streaming" },
-      h("div", { class: "chat-avatar" }, icon("sparkles", "sm")), bubble);
-    thread.appendChild(el);
+      h("div", { class: "chat-prose" }, response.el),
+      h("div", { class: "chat-meta" },
+        h("b", null, harness?.label || t("chat.assistant")),
+        h("span", { class: "chat-stream-badge" }, t("chat.streaming"))));
+    column.appendChild(el);
     follow(true);
     return { el, response };
   }
@@ -211,16 +370,16 @@ export function renderChat(host, ctx) {
     composerUI.resize();
     setBusy(true);
     const user = { role: "user", content, at: new Date().toISOString() };
-    thread.querySelector(".chat-empty")?.remove();
-    sideSuggest.hidden = false;
+    column.querySelector(".chat-empty")?.remove();
     const userEl = messageEl(user);
-    thread.appendChild(userEl);
+    column.appendChild(userEl);
     const pending = { role: "assistant", content: "", meta: {} };
     const live = liveAssistant(pending);
     try {
       await api.chatStream(content, (event) => {
         if (event.type === "done") {
           messages.push(event.user || user, event.assistant);
+          visibleCount += 2;
           harness = event.harness || harness;
           live.response.finish(event.assistant);
           live.el.classList.remove("streaming");
@@ -238,6 +397,7 @@ export function renderChat(host, ctx) {
       live.el.classList.remove("streaming");
       live.el.querySelector(".chat-stream-badge")?.remove();
       messages.push(user, pending);
+      visibleCount += 2;
     } finally {
       setBusy(false);
     }
@@ -250,6 +410,7 @@ export function renderChat(host, ctx) {
     try {
       await api.clearChat();
       messages = [];
+      visibleCount = ASSISTANT_INITIAL_VISIBLE;
       renderThread();
       ctx.toast(t("chat.cleared"), "ok");
     } catch (err) { ctx.toast(err.message, "err"); }
@@ -269,14 +430,14 @@ export function renderChat(host, ctx) {
     try {
       const data = await api.chat();
       messages = data.messages || [];
+      visibleCount = ASSISTANT_INITIAL_VISIBLE;
       harness = data.harness || harness;
       assistantState = data.assistant || null;
-      loaded = true;
-      renderThread();
+      renderThread({ toBottom: true });
       renderHarness();
     } catch (err) {
-      clear(thread);
-      thread.appendChild(h("div", { class: "chat-error" }, icon("alert", "sm"), err.message));
+      clear(column);
+      column.appendChild(h("div", { class: "chat-error" }, icon("alert", "sm"), err.message));
     }
   })();
 

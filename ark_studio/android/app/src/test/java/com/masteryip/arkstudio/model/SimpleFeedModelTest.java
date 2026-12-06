@@ -213,7 +213,7 @@ public class SimpleFeedModelTest {
         List<SimpleFeedModel.FeedItem> items = SimpleFeedModel.parseBootstrapNeeds(boot, "p1", "Main Project");
         assertEquals(2, items.size());
         assertEquals("T-99", items.get(0).uid);
-        assertEquals(SimpleFeedModel.TargetKind.UNIT, items.get(0).targetKind);
+        assertEquals(SimpleFeedModel.TargetKind.AUTO_GROUP, items.get(0).targetKind);
         assertEquals(SimpleFeedModel.KIND_DELIVERY, items.get(0).kind);
         assertTrue(items.get(0).unread);
         assertEquals("Main Project", items.get(0).projectName);
@@ -1053,7 +1053,7 @@ public class SimpleFeedModelTest {
 
         List<SimpleFeedModel.FeedItem> parsed = SimpleFeedModel.parseBoard(board);
 
-        // Verify auto_group resolves to UNIT (not REVIEW_GROUP)
+        // Verify auto_group resolves to AUTO_GROUP (not REVIEW_GROUP or plain UNIT)
         SimpleFeedModel.FeedItem autoGroup = null;
         SimpleFeedModel.FeedItem decisionReply = null;
         SimpleFeedModel.FeedItem approvalSession = null;
@@ -1063,9 +1063,10 @@ public class SimpleFeedModelTest {
             if ("s_tool_1".equals(it.uid)) approvalSession = it;
         }
         assertNotNull(autoGroup);
-        assertEquals(SimpleFeedModel.TargetKind.UNIT, autoGroup.targetKind);
+        assertEquals(SimpleFeedModel.TargetKind.AUTO_GROUP, autoGroup.targetKind);
         assertEquals("T-0273", autoGroup.unitUid);
-        assertEquals(SimpleFeedModel.KIND_ACCEPTANCE, autoGroup.kind);
+        assertEquals(SimpleFeedModel.KIND_DELIVERY, autoGroup.kind);
+        assertTrue(SimpleFeedModel.matchesStatusPill(autoGroup, SimpleFeedModel.FILTER_ACCEPTANCE));
 
         assertNotNull(decisionReply);
         assertEquals(SimpleFeedModel.KIND_REPLY, decisionReply.kind);
@@ -1506,6 +1507,98 @@ public class SimpleFeedModelTest {
                 com.masteryip.arkstudio.ui.Fmt.newestTimestampMs(rg));
         assertTrue(com.masteryip.arkstudio.ui.Fmt.parseIso("2026-12-05 15:30:00") > 0L);
         assertEquals(1796455800000L, com.masteryip.arkstudio.ui.Fmt.parseIso("1796455800"));
+    }
+
+    @Test
+    public void parseBoardAndBootstrapRecognizeAutoGroupMembersKindsAndSearch() throws Exception {
+        JSONObject board = new JSONObject().put("projects", new JSONArray()
+                .put(new JSONObject()
+                        .put("id", "prj_ark")
+                        .put("name", "ARK_Develop")
+                        .put("groups", new JSONObject()
+                                .put("review", new JSONArray()
+                                        .put(new JSONObject()
+                                                .put("kind", "auto_group")
+                                                .put("uid", "T-0381")
+                                                .put("title", "Batch delivery of 3 units")
+                                                .put("count", 3)
+                                                .put("keys", new JSONArray()
+                                                        .put("u:T-0381")
+                                                        .put("u:T-0382")
+                                                        .put("u:F-0051"))
+                                                .put("new", true)
+                                                .put("updated_at", "2026-12-06T16:00:00Z"))
+                                        .put(new JSONObject()
+                                                .put("kind", "auto_group")
+                                                .put("uid", "T-0390")
+                                                .put("title", "Batch plan approval")
+                                                .put("review_kind", "approval")
+                                                .put("count", 2)
+                                                .put("keys", new JSONArray()
+                                                        .put("u:T-0390")
+                                                        .put("u:T-0391"))
+                                                .put("new", false)
+                                                .put("updated_at", "2026-12-06T15:00:00Z"))))));
+
+        List<SimpleFeedModel.FeedItem> boardItems = SimpleFeedModel.parseBoard(board);
+        assertEquals(2, boardItems.size());
+
+        SimpleFeedModel.FeedItem delivery = boardItems.get(0);
+        assertEquals(SimpleFeedModel.TargetKind.AUTO_GROUP, delivery.targetKind);
+        assertTrue(delivery.isAutoGroup());
+        assertEquals("T-0381", delivery.unitUid);
+        assertEquals(SimpleFeedModel.KIND_DELIVERY, delivery.kind);
+        assertEquals(3, delivery.batchCount());
+        assertEquals(Arrays.asList("T-0381", "T-0382", "F-0051"), delivery.groupMemberUids);
+        assertTrue(SimpleFeedModel.matchesStatusPill(delivery, SimpleFeedModel.FILTER_ACCEPTANCE));
+        assertTrue(SimpleFeedModel.matchesQuery(delivery, "F-0051"));
+        assertTrue(SimpleFeedModel.matchesQuery(delivery, "同批提交"));
+
+        SimpleFeedModel.FeedItem approval = boardItems.get(1);
+        assertEquals(SimpleFeedModel.TargetKind.AUTO_GROUP, approval.targetKind);
+        assertEquals(SimpleFeedModel.KIND_APPROVAL, approval.kind);
+        assertEquals(2, approval.batchCount());
+        assertEquals(Arrays.asList("T-0390", "T-0391"), approval.groupMemberUids);
+        assertTrue(SimpleFeedModel.matchesStatusPill(approval, SimpleFeedModel.FILTER_APPROVAL));
+
+        // Bootstrap needs_you auto_group -> NeedsCards.DELIVERY -> TargetKind.AUTO_GROUP
+        JSONObject agMeta = new JSONObject()
+                .put("key", "ag:T-0381")
+                .put("title", "Batch delivery of 3 units")
+                .put("primary", "T-0381")
+                .put("members", new JSONArray().put("T-0381").put("T-0382").put("F-0051"))
+                .put("span", 4);
+        JSONObject boot = new JSONObject().put("needs_you", new JSONArray()
+                .put(new JSONObject()
+                        .put("uid", "T-0381")
+                        .put("title", "New session sheet")
+                        .put("type", "task")
+                        .put("status", "review")
+                        .put("review_note", "Check session launch sheet")
+                        .put("updated_at", "2026-12-06T16:00:00Z")
+                        .put("auto_group", agMeta))
+                .put(new JSONObject()
+                        .put("uid", "T-0382")
+                        .put("title", "AutoGroup in Simple Mode")
+                        .put("type", "task")
+                        .put("status", "review")
+                        .put("updated_at", "2026-12-06T16:01:00Z")
+                        .put("auto_group", agMeta)));
+
+        List<SimpleFeedModel.FeedItem> bootItems = SimpleFeedModel.parseBootstrapNeeds(boot, "prj_ark", "ARK_Develop");
+        assertEquals(1, bootItems.size());
+        SimpleFeedModel.FeedItem bootGroup = bootItems.get(0);
+        assertEquals(SimpleFeedModel.TargetKind.AUTO_GROUP, bootGroup.targetKind);
+        assertTrue(bootGroup.isAutoGroup());
+        assertEquals(SimpleFeedModel.KIND_DELIVERY, bootGroup.kind);
+        assertTrue(bootGroup.groupMemberUids.contains("T-0381"));
+        assertTrue(bootGroup.groupMemberUids.contains("T-0382"));
+
+        // Enriching authoritative board AutoGroup with bootstrap AutoGroup keeps TargetKind.AUTO_GROUP + merges keys
+        SimpleFeedModel.FeedItem enriched = delivery.enrichFrom(bootGroup);
+        assertEquals(SimpleFeedModel.TargetKind.AUTO_GROUP, enriched.targetKind);
+        assertEquals("Check session launch sheet", enriched.reviewNote);
+        assertEquals(Arrays.asList("T-0381", "T-0382", "F-0051"), enriched.groupMemberUids);
     }
 
     private static SimpleFeedModel.FeedItem makeUnit(String uid, String projectId, String kind, boolean unread) {

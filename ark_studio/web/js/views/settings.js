@@ -4135,12 +4135,22 @@ export function renderSettings(host, ctx) {
   page.appendChild(shell);
   // Wide layouts: the page does not scroll; the nav and the content are two
   // panes that scroll on their own, filling the height left below the top
-  // bar.  Narrow layouts keep the horizontal nav and the page scroll.
+  // bar.  Narrow viewports or narrow 3-column workbench center panes (< 640px)
+  // keep the horizontal nav and the page scroll.
   const WIDE = "(min-width: 901px)";
+  const MIN_PANES_WIDTH = 640;
+  let fitRaf = 0;
+  let pageResizeObserver = null;
   function fitShell() {
-    if (!shell.isConnected) { window.removeEventListener("resize", fitShell); return; }
-    const wide = window.matchMedia?.(WIDE).matches;
-    page.classList.toggle("settings-panes", Boolean(wide));
+    if (!shell.isConnected) {
+      window.removeEventListener("resize", scheduleFitShell);
+      pageResizeObserver?.disconnect();
+      pageResizeObserver = null;
+      return;
+    }
+    const pageWidth = page.clientWidth || host.clientWidth || window.innerWidth;
+    const wide = Boolean(window.matchMedia?.(WIDE).matches) && pageWidth >= MIN_PANES_WIDTH;
+    page.classList.toggle("settings-panes", wide);
     if (!wide) { shell.style.removeProperty("height"); return; }
     const root = document.documentElement;
     const css = getComputedStyle(root);
@@ -4152,7 +4162,15 @@ export function renderSettings(host, ctx) {
     const over = root.scrollHeight - root.clientHeight;
     if (over > 0) shell.style.height = `${Math.max(320, height - over)}px`;
   }
-  window.addEventListener("resize", fitShell);
+  const scheduleFitShell = () => {
+    if (fitRaf) return;
+    fitRaf = requestAnimationFrame(() => { fitRaf = 0; fitShell(); });
+  };
+  window.addEventListener("resize", scheduleFitShell);
+  if (typeof ResizeObserver === "function") {
+    pageResizeObserver = new ResizeObserver(scheduleFitShell);
+    pageResizeObserver.observe(page);
+  }
   requestAnimationFrame(fitShell);
   for (const tabId of viewSwitches.keys()) setView(tabId, activeViews.get(tabId));
   shellReady = true;

@@ -282,7 +282,26 @@ func replyItems(p notifyProject, cards []store.ReplyCard, seen store.NeedsSeen, 
 			title = r.UID
 		}
 		id, link := "reply:"+p.id+":"+strconv.FormatInt(r.ID, 10), unitLink(p, "unit", r.UID, r.Type)
-		if r.Agent { // an agent's reply to the person's message (store/agentconv.go)
+		body := name + ": " + excerptText(r.Body, 160)
+		if r.Action != "" {
+			id = "op:" + p.id + ":" + strconv.FormatInt(r.ID, 10)
+			verb := "acted on"
+			switch r.Action {
+			case "accepted":
+				verb = "accepted"
+			case "sent_back":
+				verb = "sent back"
+			case "decided":
+				verb = "decided"
+			}
+			body = name + " " + verb + " " + r.UID
+			if ex := excerptText(r.Body, 160); ex != "" {
+				body += ": " + ex
+			}
+		} else if r.Type == "review_group" {
+			id = "rgmention:" + p.id + ":" + strconv.FormatInt(r.ID, 10)
+			link = unitLink(p, "review_group", r.UID, "review_group")
+		} else if r.Agent { // an agent's reply to the person's message (store/agentconv.go)
 			id = "agentreply:" + p.id + ":" + strconv.FormatInt(r.ID, 10) + ":" + r.Since
 			if title == "" {
 				title = name
@@ -292,7 +311,7 @@ func replyItems(p notifyProject, cards []store.ReplyCard, seen store.NeedsSeen, 
 			}
 		}
 		out = append(out, notifyItem{id: id, kind: "reply",
-			priority: "default", title: title, body: name + ": " + excerptText(r.Body, 160), by: r.Author, byName: name,
+			priority: "default", title: title, body: body, by: r.Author, byName: name,
 			actor: r.Author, writer: r.Writer, project: p, link: link, at: store.ParseTime(r.Since), count: 1})
 	}
 	return out

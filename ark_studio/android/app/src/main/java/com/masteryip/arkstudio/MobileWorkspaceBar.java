@@ -22,6 +22,7 @@ import java.util.function.IntConsumer;
 final class MobileWorkspaceBar extends LinearLayout {
     private TextView homeBadge;
     private TextView executeBadge;
+    private View meUpdateDot;
     private boolean simpleMode;
     private final LinearLayout[] simpleTabs = new LinearLayout[4];
     private FrameLayout simpleMeAvatarRing;
@@ -145,6 +146,19 @@ final class MobileWorkspaceBar extends LinearLayout {
             }
             simpleMeAvatarRing.addView(simpleMeAvatar, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH, Gravity.CENTER));
             pill.addView(simpleMeAvatarRing, new FrameLayout.LayoutParams(Ui.dp(a, 24), Ui.dp(a, 24), Gravity.CENTER));
+
+            View dot = new View(a);
+            android.graphics.drawable.GradientDrawable dotBg = new android.graphics.drawable.GradientDrawable();
+            dotBg.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+            dotBg.setColor(Ui.primaryBtn(a));
+            dotBg.setStroke(Ui.dp(a, 1.5f), ZhihuReviewCardView.zhihuChrome(a));
+            dot.setBackground(dotBg);
+            dot.setVisibility(View.GONE);
+            FrameLayout.LayoutParams dotLp = new FrameLayout.LayoutParams(
+                    Ui.dp(a, 8), Ui.dp(a, 8), Gravity.TOP | Gravity.END);
+            dotLp.setMargins(0, 0, Ui.dp(a, 7), 0);
+            pill.addView(dot, dotLp);
+            meUpdateDot = dot;
         } else {
             ImageView icon = new ImageView(a);
             icon.setImageResource(iconRes);
@@ -259,6 +273,13 @@ final class MobileWorkspaceBar extends LinearLayout {
                 // Simple Mode Messages tab badge always uses the unified unread color (--sem-unread-solid: #C2410C).
                 Ui.styleBadgePill(executeBadge, sessions.label, unreadBg, onUnread);
             }
+        }
+    }
+
+    /** Shows or hides the subtle ARK-blue update indicator dot on the Me tab. */
+    void setUpdateAvailable(boolean available) {
+        if (meUpdateDot != null) {
+            meUpdateDot.setVisibility(available ? View.VISIBLE : View.GONE);
         }
     }
 

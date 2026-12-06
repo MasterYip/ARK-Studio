@@ -165,3 +165,54 @@ func TestClaudeStreamArgs(t *testing.T) {
 		t.Errorf("interactive mode untouched: %v", got)
 	}
 }
+
+func TestClaudeSubagentCacheTokensStreamingDedupAndTaskNotificationUsage(t *testing.T) {
+	lines := []string{
+		`{"type":"assistant","session_id":"s1","uuid":"u1","message":{"content":[{"type":"tool_use","id":"toolu_A","name":"Agent","input":{"description":"Cache heavy worker"}},{"type":"tool_use","id":"toolu_B","name":"Agent","input":{"description":"XML notified worker"}}]}}`,
+		`{"type":"system","subtype":"task_started","task_id":"tk_A","tool_use_id":"toolu_A","task_type":"local_agent","session_id":"s1","uuid":"u2"}`,
+		// Three streaming chunks for the same message.id="msg_1" with identical cache tokens and growing output_tokens.
+		`{"type":"assistant","parent_tool_use_id":"toolu_A","session_id":"s1","uuid":"u3","message":{"id":"msg_1","content":[{"type":"thinking","thinking":"plan"}],"usage":{"input_tokens":3,"cache_creation_input_tokens":500,"cache_read_input_tokens":40000,"output_tokens":5}}}`,
+		`{"type":"assistant","parent_tool_use_id":"toolu_A","session_id":"s1","uuid":"u4","message":{"id":"msg_1","content":[{"type":"text","text":"working"}],"usage":{"input_tokens":3,"cache_creation_input_tokens":500,"cache_read_input_tokens":40000,"output_tokens":45}}}`,
+		`{"type":"assistant","parent_tool_use_id":"toolu_A","session_id":"s1","uuid":"u5","message":{"id":"msg_1","content":[{"type":"tool_use","id":"toolu_A1","name":"Read","input":{"file_path":"a.go"}}],"usage":{"input_tokens":3,"cache_creation_input_tokens":500,"cache_read_input_tokens":40000,"output_tokens":120}}}`,
+		// Second distinct message.id="msg_2" adds 5 + 200 + 42000 + 80 = 42285 -> cumulative child_tokens = 82908.
+		`{"type":"assistant","parent_tool_use_id":"toolu_A","session_id":"s1","uuid":"u6","message":{"id":"msg_2","content":[{"type":"text","text":"all checked"}],"usage":{"input_tokens":5,"cache_creation_input_tokens":200,"cache_read_input_tokens":42000,"output_tokens":80}}}`,
+		// task_notification carries authoritative final usage (total_tokens, tool_uses, duration_ms).
+		`{"type":"system","subtype":"task_notification","task_id":"tk_A","tool_use_id":"toolu_A","status":"completed","summary":"done","usage":{"total_tokens":85000,"tool_uses":4,"duration_ms":19000},"session_id":"s1","uuid":"u7"}`,
+		// XML <task-notification> for toolu_B carrying <usage> block.
+		`{"type":"user","session_id":"s1","uuid":"u8","message":{"role":"user","content":"<task-notification>\n<task-id>tk_B</task-id>\n<tool-use-id>toolu_B</tool-use-id>\n<status>completed</status>\n<summary>Finished XML task</summary>\n<usage>\ntotal_tokens: 21400\ntool_uses: 2\nduration_ms: 8500\n</usage>\n</task-notification>"}}`,
+	}
+	var stdout []*pyjson.Object
+	for i, l := range lines {
+		stdout = append(stdout, pyjson.NewObject("t", "2026-12-06T10:00:"+pad2(i+1)+"+00:00", "line", l))
+	}
+	tr := BuildTranscript(TranscriptInput{SessionID: "s_claude_dedup", Status: "stopped", Platform: "claude", Stdout: stdout})
+	byID := map[string]*pyjson.Object{}
+	for _, raw := range tr.Value("items").([]any) {
+		it := raw.(*pyjson.Object)
+		byID[strOr(it.Value("id"))] = it
+	}
+	a := byID["toolu_A"]
+	if a == nil {
+		t.Fatal("missing toolu_A")
+	}
+	if a.Value("child_tokens") != int64(82908) {
+		t.Fatalf("expected deduplicated child_tokens=82908, got %v", a.Value("child_tokens"))
+	}
+	taskA, _ := a.Value("task").(*pyjson.Object)
+	if taskA == nil || taskA.Value("total_tokens") != int64(85000) || taskA.Value("tool_uses") != int64(4) || taskA.Value("duration_ms") != int64(19000) {
+		t.Fatalf("task_notification must copy usage onto task A: %v", taskA)
+	}
+	b := byID["toolu_B"]
+	if b == nil {
+		t.Fatal("missing toolu_B")
+	}
+	taskB, _ := b.Value("task").(*pyjson.Object)
+	if taskB == nil || taskB.Value("total_tokens") != int64(21400) || taskB.Value("tool_uses") != int64(2) || taskB.Value("duration_ms") != int64(8500) {
+		t.Fatalf("XML task-notification must copy usage onto task B: %v", taskB)
+	}
+	usage := tr.Value("usage").(*pyjson.Object)
+	// Deduplicated subagent_tokens across toolu_A (max(82908, 85000)=85000) + toolu_B (21400) = 106400.
+	if usage.Value("subagent_tokens") != int64(106400) {
+		t.Fatalf("expected subagent_tokens=106400, got %v", usage.Value("subagent_tokens"))
+	}
+}

@@ -579,7 +579,7 @@ function renderEntries(ctx, entries, linesOf, plus) {
  * `e`: `{ kind, key, uid, new, sub }`.  Shared with Research › Review.
  */
 export function centerItem(e, row, { chip = false, select = null } = {}) {
-  const sub = e.sub === "mention" || e.sub === "agent_reply" ? e.sub : "";
+  const sub = ["mention", "agent_reply", "owner_accepted", "owner_sent_back", "owner_decided"].includes(e.sub) ? e.sub : "";
   // Review's checkbox on a reply or assignment (decisions and reviews carry theirs in the row).
   const check = select ? h("input", {
     type: "checkbox", class: "needs-select hc-select", checked: select.has(e.key),

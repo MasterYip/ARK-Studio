@@ -340,7 +340,7 @@ func TestAntigravityChildIncrementalTranscript(t *testing.T) {
 	off1 := c.tail.off
 	c.mu.Unlock()
 
-	if st.Status != "running" || st.Model != "gemini-4-neon-high" || st.TotalTokens != 7789 || st.StartedAt != "2026-12-02T01:10:00Z" || st.LastAt != "2026-12-02T01:10:04Z" {
+	if st.Status != "running" || st.Model != "gemini-4-neon-high" || st.InputTokens != 7249 || st.OutputTokens != 540 || st.CacheReadTokens != 1200 || st.TotalTokens != 8989 || st.StartedAt != "2026-12-02T01:10:00Z" || st.LastAt != "2026-12-02T01:10:04Z" {
 		t.Fatalf("phase 1 state: %+v", st)
 	}
 	if st.Last != "run_command: Read missing" {
@@ -375,7 +375,7 @@ func TestAntigravityChildIncrementalTranscript(t *testing.T) {
 		t.Fatalf("tool 1 error result: %v", pyjson.Str(tools[1]))
 	}
 	usage := data.Value("usage").(*pyjson.Object)
-	if usage.Value("source") != "reported" || usage.Value("total_tokens") != int64(7789) || usage.Value("cache_read_input_tokens") != int64(1200) {
+	if usage.Value("source") != "reported" || usage.Value("total_tokens") != int64(8989) || usage.Value("cache_read_input_tokens") != int64(1200) {
 		t.Fatalf("phase 1 usage: %v", pyjson.Str(usage))
 	}
 
@@ -389,7 +389,7 @@ func TestAntigravityChildIncrementalTranscript(t *testing.T) {
 	off2 := c.tail.off
 	c.mu.Unlock()
 	if off2 <= off1 || st.Status != "completed" || st.EndedAt != "2026-12-02T01:10:10Z" ||
-		st.LastMessage != "All checks completed." || st.TotalTokens != 7789+8200 {
+		st.LastMessage != "All checks completed." || st.InputTokens != 7249+8000 || st.OutputTokens != 540+200 || st.CacheReadTokens != 1200+7000 || st.TotalTokens != 8989+15200 {
 		t.Fatalf("phase 2 state: %+v (off %d -> %d)", st, off1, off2)
 	}
 
@@ -2073,5 +2073,32 @@ func TestAntigravityAfterACPTurnSkipsWatcherOnChatOnlySession(t *testing.T) {
 	st.mu.Unlock()
 	if !hasBg || !watchingBg {
 		t.Fatalf("expected hasBgTools=true watching=true after run_command, got hasBg=%v watching=%v", hasBg, watchingBg)
+	}
+}
+
+func TestAntigravitySubagentLineEmitsExactTokenBreakdown(t *testing.T) {
+	dir := t.TempDir()
+	path := writeAgyTranscript(t, dir, "transcript.jsonl",
+		`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-06T10:00:01Z","model":"gemini-3-pro","input_tokens":1200,"cache_read_tokens":45000,"output_tokens":300,"content":"working"}`,
+	)
+	c := agyChildFor(path, "child-breakdown-1")
+	c.mu.Lock()
+	c.sync("audit")
+	st := c.state()
+	c.mu.Unlock()
+
+	if st.InputTokens != 1200 || st.OutputTokens != 300 || st.CacheReadTokens != 45000 || st.TotalTokens != 46500 {
+		t.Fatalf("unexpected child state tokens: %+v", st)
+	}
+	line := agySubagentLine(&agyTrackedSubagent{
+		CallID: "agy-parent-1", ConversationID: "child-breakdown-1", Role: "Auditor", TypeName: "research",
+	}, st, "completed", "", "2026-12-06T10:00:01Z", false)
+	var parsed map[string]any
+	if err := json.Unmarshal([]byte(line), &parsed); err != nil {
+		t.Fatal(err)
+	}
+	if parsed["input_tokens"] != float64(1200) || parsed["output_tokens"] != float64(300) ||
+		parsed["cache_read_tokens"] != float64(45000) || parsed["total_tokens"] != float64(46500) {
+		t.Fatalf("agySubagentLine missing exact token breakdown: %s", line)
 	}
 }

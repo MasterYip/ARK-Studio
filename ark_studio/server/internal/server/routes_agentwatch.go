@@ -142,6 +142,7 @@ func (c *reqCtx) agentWatchGet(path string, p *project.Project) (bool, error) {
 		v := c.watchViewer()
 	v.TaskSessions = func(uid string) []string { return c.app.taskBoundSessions(p.ID(), c.actor(), uid) }
 	v.MultiSession = c.app.projectHasMultiSessions(p.ID(), c.actor())
+	v.CanMentionSession = func(author, sid string) bool { return c.app.canUserSeeSession(c.ctx, p.ID(), author, sid) }
 		if err := p.Store.MarkMessagesSeen(c.ctx, v.AgentActor); err != nil {
 			return true, err
 		}
@@ -270,6 +271,7 @@ func (c *reqCtx) agentUpdates(p *project.Project) error {
 	v := c.watchViewer()
 	v.TaskSessions = func(uid string) []string { return c.app.taskBoundSessions(p.ID(), c.actor(), uid) }
 	v.MultiSession = c.app.projectHasMultiSessions(p.ID(), c.actor())
+	v.CanMentionSession = func(author, sid string) bool { return c.app.canUserSeeSession(c.ctx, p.ID(), author, sid) }
 	// The agent is back: what reached it before is now seen (conversations).
 	if err := p.Store.MarkMessagesSeen(c.ctx, v.AgentActor); err != nil {
 		return err
@@ -351,6 +353,7 @@ func (c *reqCtx) agentUpdates(p *project.Project) error {
 		if err != nil {
 			return err
 		}
+		v.IsExternalAgentHandle = c.app.externalAgentHandleMatcher(c.ctx, p, batch.Rows)
 		items := agentwatch.Items(batch.Rows, v, messages)
 		if err := withAttachments(c.ctx, p.Store, items); err != nil { // projectmedia.go (D-0062)
 			return err

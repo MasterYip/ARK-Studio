@@ -11,6 +11,7 @@ package server
 // unit assignment.
 
 import (
+	"context"
 	"regexp"
 	"sort"
 	"strings"
@@ -20,6 +21,7 @@ import (
 	"arkstudio/go/internal/org"
 	"arkstudio/go/internal/platform/clock"
 	"arkstudio/go/internal/project"
+	"arkstudio/go/internal/sessions"
 	"arkstudio/go/internal/store"
 )
 
@@ -294,4 +296,126 @@ func (c *reqCtx) projectMentions(p *project.Project) (*pyjson.Object, error) {
 	}
 
 	return pyjson.NewObject("users", users, "agents", agents, "me", c.actor()), nil
+}
+
+// canUserSeeSession mirrors reqCtx.maySeeSession for comment @s_<id> routing:
+// a human author may only target their own sessions, shared sessions in the
+// same project, or sessions they may view as a project admin.
+func (a *App) canUserSeeSession(ctx context.Context, projectID, author, sessionID string) bool {
+	if a.Sessions == nil || sessionID == "" {
+		return false
+	}
+	s, err := a.Sessions.Get(sessionID)
+	if err != nil {
+		return false
+	}
+	if projectID != "" && a.Sessions.ProjectID(s) != projectID {
+		return false
+	}
+	if a.Auth() == nil {
+		return true
+	}
+	owner, shared := a.Sessions.Owner(s)
+	if shared {
+		return true
+	}
+	user := strings.TrimPrefix(strings.TrimSpace(author), "human:")
+	if user == "" {
+		return false
+	}
+	if owner != "" && strings.EqualFold(owner, user) {
+		return true
+	}
+	if a.Org == nil || projectID == "" {
+		return false
+	}
+	perm, err := a.Org.ProjectPermission(ctx, user, projectID)
+	return err == nil && sessions.CanView(owner, shared, user, perm == "admin")
+}
+
+// externalAgentHandleMatcher returns a fast lookup predicate for registered
+// external agent handles in p whenever rows contains a human comment with '@',
+// or nil when no '@' comment is present (zero overhead on normal batches).
+func (a *App) externalAgentHandleMatcher(ctx context.Context, p *project.Project, rows []store.UpdateRow) func(string) bool {
+	hasAt := false
+	for _, r := range rows {
+		if r.Action == "comment.create" && r.Comment != nil && !strings.HasPrefix(r.Comment.Author, "agent:") && strings.Contains(r.Comment.Body, "@") {
+			hasAt = true
+			break
+		}
+		if r.Action == "review.group.comment" && r.Detail != nil && pyjson.Str(r.Detail.Value("kind")) != "agent_reply" && strings.Contains(pyjson.Str(r.Detail.Value("body")), "@") {
+			hasAt = true
+			break
+		}
+	}
+	if !hasAt || p == nil {
+		return nil
+	}
+	humanNames := map[string]bool{}
+	if a.Org != nil {
+		if members, err := a.Org.Members(ctx); err == nil {
+			for _, m := range members {
+				if u := strings.ToLower(strings.TrimSpace(m.Str("username"))); u != "" {
+					humanNames[u] = true
+				}
+			}
+		}
+	}
+	handles := map[string]bool{}
+	add := func(cand string) {
+		cand = strings.TrimSpace(cand)
+		lower := strings.ToLower(cand)
+		if !validMentionHandle(cand) || humanNames[lower] || lower == "agent:api" ||
+			strings.HasPrefix(lower, strings.ToLower(org.SessionTokenLabel)) ||
+			strings.HasPrefix(lower, "ark session ") {
+			return
+		}
+		handles[lower] = true
+	}
+	addActor := func(actor, tokenLabel string) {
+		actor = strings.TrimSpace(actor)
+		if !strings.HasPrefix(actor, "agent:") || strings.EqualFold(actor, "agent:api") {
+			return
+		}
+		if sub := agentSubName(actor); sub != "" {
+			add(sub)
+		} else if bare := strings.TrimPrefix(actor, "agent:"); bare != "" {
+			add(bare)
+		}
+		add(tokenLabel)
+		add(actor)
+	}
+	if a.Presence != nil {
+		entries, _ := a.Presence.Snapshot(p.ID())
+		for _, e := range entries {
+			if e.Who.Session != "" || strings.HasPrefix(e.Actor, "task:") {
+				continue
+			}
+			actor := e.Who.Agent
+			if actor == "" {
+				actor = e.Actor
+			}
+			addActor(actor, "")
+		}
+	}
+	since := clock.Format(time.Now().UTC().Add(-agentSeenHideAfter))
+	if seen, err := p.Store.AgentsSeen(ctx, "", since, projectMentionsExtMaxItems); err == nil {
+		for _, s := range seen {
+			addActor(s.Actor, s.Label)
+		}
+	}
+	if writers, err := p.Store.SupportAgents(ctx, since, projectMentionsExtMaxItems); err == nil {
+		for _, w := range writers {
+			if strOrEmpty(w.Value("session_id")) != "" {
+				continue
+			}
+			addActor(strOrEmpty(w.Value("actor")), "")
+		}
+	}
+	if len(handles) == 0 {
+		return nil
+	}
+	return func(h string) bool {
+		return handles[strings.ToLower(strings.TrimSpace(h))]
+	}
 }

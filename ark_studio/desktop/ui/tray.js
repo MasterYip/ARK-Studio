@@ -11,6 +11,7 @@ const MARGIN = 8; // tray.css: the card's offset inside the transparent window
 
 const ICONS = {
   window: '<rect x="2.5" y="3.5" width="11" height="9" rx="1.5"/><path d="M2.5 6h11"/>',
+  home: '<path d="M2.5 7 8 2.5 13.5 7"/><path d="M4 6v7.5h8V6"/><path d="M6.75 13.5V9.5h2.5v4"/>',
   download: '<path d="M8 2.5v7.5M4.8 7 8 10.2 11.2 7M3 13h10"/>',
   downloads: '<path d="M8 2v7M5.2 6.4 8 9.2l2.8-2.8"/><path d="M2.5 9.5v2.5a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1V9.5"/>',
   file: '<path d="M4.5 2.5h4.5l2.5 2.5v8.5h-7z"/><path d="M9 2.5V5h2.5"/>',

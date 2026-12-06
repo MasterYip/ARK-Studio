@@ -21,30 +21,30 @@ import androidx.appcompat.app.AppCompatDelegate;
  *       {@code FLAG_ACTIVITY_REORDER_TO_FRONT}.</li>
  * </ol>
  */
-final class ThemeGuard {
+public final class ThemeGuard {
     private static final String PREFS = "appearance";
     private static final String KEY_NIGHT = "night";
 
     private ThemeGuard() {
     }
 
-    static int savedNightMode(Context context) {
+    public static int savedNightMode(Context context) {
         return context.getSharedPreferences(PREFS, 0)
                 .getInt(KEY_NIGHT, AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM);
     }
 
-    static void applySavedNightMode(Context context) {
+    public static void applySavedNightMode(Context context) {
         int mode = savedNightMode(context);
         if (AppCompatDelegate.getDefaultNightMode() != mode) {
             AppCompatDelegate.setDefaultNightMode(mode);
         }
     }
 
-    static int currentNightMask(Context context) {
+    public static int currentNightMask(Context context) {
         return context.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
     }
 
-    static int systemNightMask(Context context) {
+    public static int systemNightMask(Context context) {
         Context app = context.getApplicationContext();
         int mask = (app != null ? app : context).getResources().getConfiguration().uiMode
                 & Configuration.UI_MODE_NIGHT_MASK;
@@ -53,7 +53,7 @@ final class ThemeGuard {
                 : Configuration.UI_MODE_NIGHT_NO;
     }
 
-    static int expectedNightMask(int savedMode, int systemNightMask) {
+    public static int expectedNightMask(int savedMode, int systemNightMask) {
         if (savedMode == AppCompatDelegate.MODE_NIGHT_YES) return Configuration.UI_MODE_NIGHT_YES;
         if (savedMode == AppCompatDelegate.MODE_NIGHT_NO) return Configuration.UI_MODE_NIGHT_NO;
         return systemNightMask == Configuration.UI_MODE_NIGHT_YES
@@ -61,7 +61,7 @@ final class ThemeGuard {
                 : Configuration.UI_MODE_NIGHT_NO;
     }
 
-    static boolean shouldRecreate(
+    public static boolean shouldRecreate(
             int createdPref, int currentPref, int createdMask, int expectedMask) {
         return createdPref != currentPref || createdMask != expectedMask;
     }

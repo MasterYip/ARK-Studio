@@ -100,15 +100,17 @@ func (a *App) NudgeDeps() sessionnudge.Deps {
 			// units it wrote or is bound to; in multi-session projects never
 			// broadcast unowned/dead-owner items to unrelated sibling sessions.
 			v := agentwatch.Viewer{
-				User:         s.User,
-				AnyAgent:     true,
-				Mine:         true,
-				Session:      s.ID,
-				Self:         store.Writer{Session: s.ID},
-				SessionAlive: a.sessionWakeable,
-				TaskSessions: func(uid string) []string { return a.taskBoundSessions(s.ProjectID, s.User, uid) },
-				MultiSession: a.projectHasMultiSessions(s.ProjectID, s.User),
-				ForYou:       true,
+				User:                  s.User,
+				AnyAgent:              a.Auth() == nil || s.User == "",
+				Mine:                  true,
+				Session:               s.ID,
+				Self:                  store.Writer{Session: s.ID},
+				SessionAlive:          a.sessionWakeable,
+				TaskSessions:          func(uid string) []string { return a.taskBoundSessions(s.ProjectID, s.User, uid) },
+				MultiSession:          a.projectHasMultiSessions(s.ProjectID, s.User),
+				CanMentionSession:     func(author, sid string) bool { return a.canUserSeeSession(ctx, s.ProjectID, author, sid) },
+				IsExternalAgentHandle: a.externalAgentHandleMatcher(ctx, p, batch.Rows),
+				ForYou:                true,
 			}
 			items := agentwatch.Items(batch.Rows, v, nil)
 			a.addGPULogTails(items)

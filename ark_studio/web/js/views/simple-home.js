@@ -8,7 +8,7 @@ import { icon } from "../icons.js";
 import { api, apiFor, projectApi, projectRequest, authenticatedUrl, syncState } from "../api.js";
 import { toast } from "../components.js";
 import { openContextMenu } from "../context-menu.js";
-import { displayName, userAvatar } from "../users.js";
+import { displayName, userAvatar, agentAvatar } from "../users.js";
 import { assigneeChip } from "../assignee.js";
 import { keepDraft, dropDraft } from "../drafts.js";
 import { attachImagePaste } from "../image-paste.js";
@@ -68,6 +68,7 @@ import {
   extractAssigneeOptions,
   extractMediaRefs,
   itemMediaCount,
+  buildSimpleFeedItemSig,
   fileExtensionInfo,
   sortMediaAttachments,
   foldExcerpt,
@@ -249,6 +250,9 @@ function kindLabel(item) {
     return t("review_req.group");
   }
   if (item.kind === "comment") {
+    if (item.replyKind === "owner_notice" && ["accepted", "sent_back", "decided"].includes(item.noticeAction)) {
+      return t(`mb.badge.owner_${item.noticeAction}`);
+    }
     if (item.replyKind === "mention") return t("simple_feed.kind.mention");
     if (item.replyKind === "agent_reply" || item.replyKind === "question" || item.replyKind === "waiting") {
       return t("simple_feed.kind.waiting_answer");
@@ -368,11 +372,13 @@ export function renderSimpleHome(ctx, ov, {
     unitDetailCache: new Map(),
     pinnedOrderByChannel: new Map(),
     pinnedWaterfallCols: new Map(),
+    authorByKey: new Map(),
     hasLoadedBoard: false,
     userInteracted: false,
   }), { limit: FEED_VIEW_STATE_LIMIT });
   const expandedKeys = viewState.expandedKeys;
   const unitDetailCache = viewState.unitDetailCache; // `${projectId}\n${unitUid}` -> unit object
+  const authorByKey = viewState.authorByKey || (viewState.authorByKey = new Map());
   const crossNeedsCache = new Map(); // `${projectId}\n${uid}` -> needs_you record
   const crossHydratedProjects = new Set();
   // Pin displayed order per channel and waterfall column assignments for the entire
@@ -388,6 +394,7 @@ export function renderSimpleHome(ctx, ov, {
   let hasLoadedBoard = Boolean(viewState.hasLoadedBoard);
   let userInteracted = Boolean(viewState.userInteracted);
   let lastRenderedSig = "";
+  let searchMinHeight = 0;
   const markBoardLoaded = () => { hasLoadedBoard = true; viewState.hasLoadedBoard = true; };
   const markInteracted = () => { userInteracted = true; viewState.userInteracted = true; };
 
@@ -528,9 +535,17 @@ export function renderSimpleHome(ctx, ov, {
       sessions: [],
       setupState: localSetupState,
     }).filter(keepFeedItem);
-    if (freshKeys) {
-      for (const it of fallback) {
-        if (!it.unread && it.unitUid && freshKeys.has(it.unitUid)) it.unread = true;
+    for (const it of fallback) {
+      if (freshKeys && !it.unread && it.unitUid && freshKeys.has(it.unitUid)) it.unread = true;
+      const cachedAuthor = authorByKey.get(it.stableKey);
+      const rawLbl = String(it.authorLabel || "").trim();
+      const needsRichAuthor = !rawLbl
+        || rawLbl.startsWith("agent:")
+        || (!it.authorIsAgent && cachedAuthor?.authorIsAgent);
+      if (cachedAuthor && needsRichAuthor) {
+        it.authorLabel = cachedAuthor.authorLabel;
+        it.authorUser = cachedAuthor.authorUser;
+        it.authorIsAgent = cachedAuthor.authorIsAgent;
       }
     }
     allItems = fallback;
@@ -717,11 +732,11 @@ export function renderSimpleHome(ctx, ov, {
     const signal = controller?.signal;
     remoteSearchQuery = query;
     remoteSearching = true;
-    renderBody();
+    renderBody({ keepAnchor: false });
 
     if (syncState.offline) {
       remoteSearching = false;
-      if (gen === nodeSearchGen && page.isConnected) renderBody();
+      if (gen === nodeSearchGen && page.isConnected) renderBody({ keepAnchor: false });
       return;
     }
 
@@ -799,11 +814,11 @@ export function renderSimpleHome(ctx, ov, {
       if (gen !== nodeSearchGen || signal?.aborted) return;
       remoteSearching = false;
       remoteSearchResults = found;
-      renderBody();
+      renderBody({ keepAnchor: false });
     } catch (err) {
       if (err?.name === "AbortError" || gen !== nodeSearchGen || !page.isConnected) return;
       remoteSearching = false;
-      renderBody();
+      renderBody({ keepAnchor: false });
     } finally {
       if (nodeSearchAbort === controller) nodeSearchAbort = null;
     }
@@ -947,7 +962,7 @@ export function renderSimpleHome(ctx, ov, {
     aiExpanded = false;
     aiTools.clear();
     renderAiCard();
-    if (!aiCardHost.isConnected) renderBody();
+    if (!aiCardHost.isConnected) renderBody({ keepAnchor: false });
 
     const prompt = getLang() === "zh"
       ? `请作为 AI 搜索助手，结合 ARK 工作台中的相关节点、决策与进展，简明扼要、分点回答用户搜索的主题：「${query}」。如引用到具体节点请标注其编号（如 T-xxxx）。`
@@ -1082,7 +1097,7 @@ export function renderSimpleHome(ctx, ov, {
       return;
     }
     renderChannels();
-    renderBody();
+    renderBody({ keepAnchor: false });
   };
   const searchInput = h("input", {
     class: "sf-search-input",
@@ -1134,7 +1149,7 @@ export function renderSimpleHome(ctx, ov, {
       const trimmed = String(searchQuery || "").trim();
       if (!aiSearchEnabled) {
         cancelAiSearch({ reset: true });
-        if (layout !== "lines") renderBody();
+        if (layout !== "lines") renderBody({ keepAnchor: false });
       } else if (trimmed && layout !== "lines") {
         triggerAiSearch(trimmed, { force: true });
       }
@@ -1157,7 +1172,6 @@ export function renderSimpleHome(ctx, ov, {
   const topBar = h("div", { class: "sf-topbar" },
     searchBox,
     h("div", { class: "sf-top-actions" },
-      statusPill,
       showAskAssistant ? h("button", {
         class: "primary-btn sm",
         type: "button",
@@ -1552,6 +1566,15 @@ export function renderSimpleHome(ctx, ov, {
         });
         return;
       }
+      if (item.reviewGroupId) {
+        try {
+          const data = await apiFor(pCtx).reviewGroup(item.reviewGroupId);
+          if (data?.review) reviewGroupDialog(pCtx, data.review, true);
+        } catch (err) {
+          toast(err?.message || t("simple_feed.error"), "err");
+        }
+        return;
+      }
       if (item.unitUid) {
         const sp = findScrollParent(feedHost);
         const savedTop = sp ? sp.scrollTop : 0;
@@ -1640,8 +1663,11 @@ export function renderSimpleHome(ctx, ov, {
     const sendBtn = h("button", { class: "btn sm primary", type: "button" }, icon("send", "sm"), t("comments.reply_send"));
     const closeBox = () => box.remove();
     const submit = async () => {
+      const trimmed = area.value.trim();
       const replyObj = { ...(item.rawItem || {}), id: item.replyId, kind: item.replyKind, uid: item.unitUid };
-      const payload = replyPayload(replyObj, area.value);
+      const payload = item.replyKind === "owner_notice" && (item.noticeNoComment || item.replyId == null)
+        ? (trimmed ? { body: trimmed, kind: "comment" } : null)
+        : replyPayload(replyObj, area.value);
       if (!payload) { area.focus(); return; }
       sendBtn.disabled = true;
       try {
@@ -1656,8 +1682,14 @@ export function renderSimpleHome(ctx, ov, {
             ...(item.unitUid ? { unit: item.unitUid } : {}),
           });
           if (item.replyKey) await apiFor(pCtx).markNeedsSeen({ items: [item.replyKey] }).catch(() => {});
+        } else if (item.reviewGroupId) {
+          await apiFor(pCtx).reviewGroupComment(item.reviewGroupId, { body: payload.body });
+          if (item.replyKey) await apiFor(pCtx).markNeedsSeen({ items: [item.replyKey] }).catch(() => {});
         } else if (item.unitUid) {
           await apiFor(pCtx).addComment(item.unitUid, payload);
+          if (item.replyKind === "owner_notice" && item.replyKey) {
+            await apiFor(pCtx).markNeedsSeen({ items: [item.replyKey] }).catch(() => {});
+          }
         }
         dropDraft(area);
         toast(t("needs.replies.sent"), "ok");
@@ -1951,14 +1983,7 @@ export function renderSimpleHome(ctx, ov, {
 
   // ------------------------------------------------------------------ Render
   const renderStatus = () => {
-    const pending = allItems.filter((it) => it.kind !== "session").length;
-    const running = projectScoped
-      ? (ov?.runtime_pulse?.agents?.running != null
-        ? Number(ov.runtime_pulse.agents.running) || 0
-        : allItems.filter((it) => it.kind === "session").length)
-      : (projectOptions.reduce((sum, p) => sum + (p.runningAgents || 0), 0)
-        || Number(ov?.runtime_pulse?.agents?.running) || 0);
-    statusPill.textContent = t("simple_feed.status_summary", { pending, running });
+    // Status pill removed from search topbar per T-0370.
   };
 
   const renderProjects = () => {
@@ -2548,6 +2573,39 @@ export function renderSimpleHome(ctx, ov, {
       const act = triggerAction || (commentKind === "comment" ? "comment" : commentKind === "sent_back" ? "send-back" : commentKind === "decided" ? "decide" : "accept");
       setFooterBusy(true, act);
       try {
+        const autoMembers = (status && item.isAutoGroup && Array.isArray(item.members) && item.members.length > 1)
+          ? item.members.filter((m) => m?.uid)
+          : [];
+        if (autoMembers.length > 1) {
+          const seenUids = new Set();
+          const targetMembers = [];
+          for (const m of autoMembers) {
+            if (seenUids.has(m.uid)) continue;
+            seenUids.add(m.uid);
+            targetMembers.push(m);
+          }
+          if (item.unitUid && !seenUids.has(item.unitUid)) {
+            targetMembers.unshift({ uid: item.unitUid, review_kind: item.reviewKind || "" });
+          }
+          const isAcceptAction = commentKind === "accepted";
+          const isSendBackAction = commentKind === "sent_back";
+          for (const m of targetMembers) {
+            if (text) {
+              await apiFor(pCtx).addComment(m.uid, { body: text, kind: commentKind });
+            }
+            const nextStatus = isAcceptAction
+              ? reviewAcceptStatus(m)
+              : (isSendBackAction ? reviewSendBackStatus(m) : status);
+            await apiFor(pCtx).updateUnit(m.uid, { status: nextStatus });
+          }
+          dropDraft(input);
+          input.value = "";
+          syncComposerActive(document.activeElement === input);
+          toast(t(toastKey, { uid: targetMembers.map((m) => m.uid).join(", ") }), "ok");
+          onDone?.();
+          refreshNeeds(pCtx);
+          return true;
+        }
         if (text) {
           const data = await apiFor(pCtx).addComment(item.unitUid, { body: text, kind: commentKind });
           const fresh = Array.isArray(data?.comments) ? data.comments : null;
@@ -2590,7 +2648,9 @@ export function renderSimpleHome(ctx, ov, {
       setFooterBusy(true, "reply");
       try {
         const replyObj = { ...(item.rawItem || {}), id: item.replyId, kind: item.replyKind, uid: item.unitUid };
-        const payload = replyPayload(replyObj, text) || { body: text, kind: "comment" };
+        const payload = item.replyKind === "owner_notice" && (item.noticeNoComment || item.replyId == null)
+          ? { body: text, kind: "comment" }
+          : (replyPayload(replyObj, text) || { body: text, kind: "comment" });
         if (item.replyKind === "agent_reply") {
           await apiFor(pCtx).sendAgentMessage({
             body: payload.body,
@@ -2598,8 +2658,14 @@ export function renderSimpleHome(ctx, ov, {
             ...(item.unitUid ? { unit: item.unitUid } : {}),
           });
           if (item.replyKey) await apiFor(pCtx).markNeedsSeen({ items: [item.replyKey] }).catch(() => {});
+        } else if (item.reviewGroupId) {
+          await apiFor(pCtx).reviewGroupComment(item.reviewGroupId, { body: payload.body });
+          if (item.replyKey) await apiFor(pCtx).markNeedsSeen({ items: [item.replyKey] }).catch(() => {});
         } else if (item.unitUid) {
           const data = await apiFor(pCtx).addComment(item.unitUid, payload);
+          if (item.replyKind === "owner_notice" && item.replyKey) {
+            await apiFor(pCtx).markNeedsSeen({ items: [item.replyKey] }).catch(() => {});
+          }
           const fresh = Array.isArray(data?.comments) ? data.comments : null;
           const cachedKey = `${item.projectId || currentProjectId}\n${item.unitUid}`;
           const cached = unitDetailCache.get(cachedKey);
@@ -2996,9 +3062,11 @@ export function renderSimpleHome(ctx, ov, {
     const shownName = rawLabel
       ? (rawLabel.startsWith("agent:") && user ? displayName(user) : (rawLabel === user ? displayName(user) : rawLabel))
       : displayName(user);
-    const avatarEl = user
-      ? userAvatar(user, { size: "xs", cls: "sf-submitter-avatar", title: false })
-      : h("span", { class: "sf-submitter-avatar sf-submitter-agent-ico", "aria-hidden": "true" }, icon(isAgent ? "cpu" : "user", "xs"));
+    const avatarEl = isAgent
+      ? agentAvatar(shownName || rawLabel || user, { size: "xs", cls: "sf-submitter-avatar", title: false })
+      : (user
+        ? userAvatar(user, { size: "xs", cls: "sf-submitter-avatar", title: false })
+        : h("span", { class: "sf-submitter-avatar sf-submitter-agent-ico", "aria-hidden": "true" }, icon("user", "xs")));
     return h("span", { class: `sf-submitter${isAgent ? " is-agent" : ""}`, title: rawLabel || shownName },
       avatarEl,
       h("span", { class: "sf-submitter-name" }, shownName));
@@ -3148,15 +3216,18 @@ export function renderSimpleHome(ctx, ov, {
     loading ? "1" : "0",
     remoteSearching ? "1" : "0",
     aiSearchEnabled && aiStarted ? `ai:${aiSearchQuery}` : "",
-    ...(filtered || []).map((it) => `${it.stableKey}:${it.unread ? 1 : 0}:${it.commentCount || 0}:${itemMediaCount(it)}:${(it.media || []).length}:${(it.members || []).length}:${it.reviewNote ? it.reviewNote.length : 0}:${expandedKeys.has(it.stableKey) ? 1 : 0}:${it.updatedAt || ""}`),
+    ...(filtered || []).map((it) => buildSimpleFeedItemSig(it, { expanded: expandedKeys.has(it.stableKey) })),
   ].join("|");
 
   /** Zhihu-style Reading Card: folded excerpt + "阅读全文 ⌄ / 收起 ⌃", visual preview strip, floating Comments/Attachments modal, and full Review Group member cards. */
   const renderReadingCard = (item, { minLoadingHeight = 0, highlightQuery = "" } = {}) => {
     const isSetup = item.targetKind === "setup";
     const isGroup = item.targetKind === "review_group";
+    const isAutoGroup = Boolean(!isGroup && item.isAutoGroup && Array.isArray(item.members) && item.members.length > 1);
     const isPlainNode = item.kind === "node";
-    const groupMembers = isGroup ? (Array.isArray(item.members) ? item.members : (Array.isArray(item.rawItem?.members) ? item.rawItem.members : [])) : [];
+    const groupMembers = (isGroup || isAutoGroup)
+      ? (Array.isArray(item.members) ? item.members : (Array.isArray(item.rawItem?.members) ? item.rawItem.members : []))
+      : [];
     const canExpand = Boolean(item.unitUid) || (isGroup && (groupMembers.length > 4 || Boolean(item.summary && item.summary.length > 160)));
     const expanded = canExpand && expandedKeys.has(item.stableKey);
     const pCtx = targetCtxFor(item);
@@ -3210,6 +3281,10 @@ export function renderSimpleHome(ctx, ov, {
       const mediaEl = renderVisualMediaStrip(item, mergedMedia);
       if (mediaEl) bodySlot.appendChild(mediaEl);
       bodySlot.appendChild(h("div", { class: "sf-full-body read-body" }, renderFullMarkdown(unit)));
+      if (isAutoGroup) {
+        const membersEl = renderGroupMembers();
+        if (membersEl) bodySlot.appendChild(membersEl);
+      }
       if (scrollParent && beforeTop !== null) {
         const delta = card.getBoundingClientRect().top - beforeTop;
         if (Math.abs(delta) > 0.5) scrollParent.scrollTop += delta;
@@ -3304,7 +3379,7 @@ export function renderSimpleHome(ctx, ov, {
       : null;
 
     const renderGroupMembers = () => {
-      if (!isGroup || !groupMembers.length) return null;
+      if ((!isGroup && !isAutoGroup) || !groupMembers.length) return null;
       const limit = expanded ? groupMembers.length : 4;
       const visible = groupMembers.slice(0, limit);
       const openMember = async (m) => {
@@ -3399,6 +3474,10 @@ export function renderSimpleHome(ctx, ov, {
       }
       if (showCardExcerpt) {
         bodySlot.appendChild(h("p", { class: "sf-card-excerpt" }, highlightSearchText(item.excerpt, highlightQuery)));
+      } else if (item.kind === "comment" && item.replyKind === "owner_notice"
+        && ["accepted", "sent_back", "decided"].includes(item.noticeAction)) {
+        const who = item.authorLabel || t("comments.author.user");
+        bodySlot.appendChild(h("p", { class: "sf-card-excerpt" }, t(`mb.owner_${item.noticeAction}_by`, { who })));
       }
       if (canExpand) {
         bodySlot.appendChild(h("div", { class: "sf-read-more-row" },
@@ -3411,6 +3490,10 @@ export function renderSimpleHome(ctx, ov, {
       }
       const mediaEl = renderVisualMediaStrip(item, item.media || []);
       if (mediaEl) bodySlot.appendChild(mediaEl);
+      if (isAutoGroup) {
+        const membersEl = renderGroupMembers();
+        if (membersEl) bodySlot.appendChild(membersEl);
+      }
     }
 
     const topCollapseBtn = expanded ? h("button", {
@@ -3454,7 +3537,7 @@ export function renderSimpleHome(ctx, ov, {
         ...setupLayerBadges(item),
         importanceBadge(item),
         item.unitUid ? h("code", { class: "sf-uid" }, item.unitUid) : null,
-        isGroup && groupMembers.length > 0 ? h("span", { class: "sf-round-pill" }, t("simple_feed.group_members_n", { n: groupMembers.length })) : null,
+        (isGroup || isAutoGroup) && groupMembers.length > 0 ? h("span", { class: "sf-round-pill" }, t("simple_feed.group_members_n", { n: groupMembers.length })) : null,
         item.round > 0 ? h("span", { class: "sf-round-pill" }, t("review_req.round", { n: item.round })) : null,
         ...nodeBranchChips,
         !projectScoped && item.projectName ? h("span", { class: "sf-proj-tag" }, `#${item.projectName}`) : null),
@@ -3486,6 +3569,11 @@ export function renderSimpleHome(ctx, ov, {
 
   const renderWaterfallCard = (item, { highlightQuery = "" } = {}) => {
     const isSetup = item.targetKind === "setup";
+    const isGroup = item.targetKind === "review_group";
+    const isAutoGroup = Boolean(!isGroup && item.isAutoGroup && Array.isArray(item.members) && item.members.length > 1);
+    const wfMembers = (isGroup || isAutoGroup)
+      ? (Array.isArray(item.members) ? item.members : (Array.isArray(item.rawItem?.members) ? item.rawItem.members : []))
+      : [];
     const isPlainNode = item.kind === "node";
     const allMedia = item.media || [];
     const visuals = allMedia.filter((m) => m.isImage || m.isVideo);
@@ -3538,6 +3626,26 @@ export function renderSimpleHome(ctx, ov, {
       ? h("span", { class: `sf-status-chip is-${String(item.status).toLowerCase()}` }, unitStatusLabel(item.status))
       : null;
 
+    const pCtxWf = targetCtxFor(item);
+    const wfMembersEl = wfMembers.length > 1
+      ? h("div", { class: "sf-wf-members", onclick: (e) => e.stopPropagation() },
+        ...wfMembers.slice(0, 4).map((m) => h("button", {
+          type: "button",
+          class: "sf-wf-member-chip",
+          title: `${m.uid || ""} · ${m.title || ""}`.trim(),
+          onclick: async (e) => {
+            e.stopPropagation();
+            if (!m?.uid) return;
+            await pCtxWf.openUnit?.(m.uid, null, { revealPane: true });
+          },
+        },
+        m.uid ? h("code", { class: "sf-uid" }, m.uid) : null,
+        h("span", { class: "sf-wf-member-title" }, m.title || m.uid || ""))),
+        wfMembers.length > 4
+          ? h("span", { class: "sf-wf-member-more muted" }, `+${wfMembers.length - 4}`)
+          : null)
+      : null;
+
     card.append(
       wfTop,
       coverEl,
@@ -3550,8 +3658,10 @@ export function renderSimpleHome(ctx, ov, {
           ...setupLayerBadges(item),
           importanceBadge(item),
           item.unitUid ? h("code", { class: "sf-uid" }, item.unitUid) : null,
+          wfMembers.length > 1 ? h("span", { class: "sf-round-pill" }, t("simple_feed.group_members_n", { n: wfMembers.length })) : null,
           !projectScoped && item.projectName ? h("span", { class: "sf-proj-tag" }, `#${item.projectName}`) : null),
         h("h3", { class: "sf-wf-title" }, highlightSearchText(displayItemTitle(item), highlightQuery)),
+        wfMembersEl,
         wfComposer?.el || null,
         h("div", { class: "sf-wf-actions" }, ...wfActions, wfUtilsEl)));
     return card;
@@ -3715,6 +3825,19 @@ export function renderSimpleHome(ctx, ov, {
     mountedLinesEl = null;
     const trimmedQuery = String(searchQuery || "").trim();
     const isSearching = Boolean(trimmedQuery);
+    if (isSearching && scrollParent) {
+      const prevFeedH = feedHost.getBoundingClientRect().height;
+      const neededForScroll = Math.max(0, prevFeedH + (savedScrollTop + scrollParent.clientHeight - scrollParent.scrollHeight));
+      const viewportFloor = Math.max(240, scrollParent.clientHeight - 160);
+      const lockH = Math.ceil(Math.max(searchMinHeight, neededForScroll, Math.min(prevFeedH, viewportFloor)));
+      if (lockH > 0) {
+        searchMinHeight = lockH;
+        feedHost.style.minHeight = `${lockH}px`;
+      }
+    } else if (!isSearching && searchMinHeight > 0) {
+      searchMinHeight = 0;
+      feedHost.style.minHeight = "";
+    }
     const pinKey = selectedChannel === "comment" ? `comment:${selectedCommentSub}` : selectedChannel;
     let filtered;
     if (isSearching) {
@@ -3926,6 +4049,15 @@ export function renderSimpleHome(ctx, ov, {
       if (cached) syncItemFromFullUnit(it, cached, { syncDom: false });
     }
     if (parsed.length || externalBoard) {
+      for (const it of parsed) {
+        if (it?.stableKey && it.authorLabel) {
+          authorByKey.set(it.stableKey, {
+            authorLabel: it.authorLabel,
+            authorUser: it.authorUser || "",
+            authorIsAgent: Boolean(it.authorIsAgent),
+          });
+        }
+      }
       allItems = parsed;
       projectOptions = projectScoped || externalBoard ? [] : extractProjectOptions(data, parsed);
     } else {

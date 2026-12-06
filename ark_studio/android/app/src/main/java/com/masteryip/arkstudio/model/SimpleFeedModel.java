@@ -124,6 +124,7 @@ public final class SimpleFeedModel {
         UNIT,
         SESSION,
         REVIEW_GROUP,
+        AUTO_GROUP,
         PREVIEW_ONLY
     }
 
@@ -193,6 +194,8 @@ public final class SimpleFeedModel {
         public final String sessionId;
         /** Non-empty only when {@link #targetKind} == {@link TargetKind#REVIEW_GROUP}. */
         public final String reviewGroupId;
+        /** Ordered, deduplicated member unit UIDs for {@link TargetKind#AUTO_GROUP} batches. */
+        public final List<String> groupMemberUids;
 
         public final String projectId;
         public final String projectName;
@@ -323,6 +326,9 @@ public final class SimpleFeedModel {
             this.unitUid = unitUid == null ? "" : unitUid.trim();
             this.sessionId = sessionId == null ? "" : sessionId.trim();
             this.reviewGroupId = reviewGroupId == null ? "" : reviewGroupId.trim();
+            this.groupMemberUids = this.targetKind == TargetKind.AUTO_GROUP
+                    ? extractAutoGroupMemberUids(rawItem, this.unitUid)
+                    : Collections.emptyList();
             String resolvedUid = uid == null ? "" : uid.trim();
             if (resolvedUid.isEmpty()) {
                 resolvedUid = firstNonEmpty(this.unitUid, this.sessionId, this.reviewGroupId);
@@ -414,6 +420,14 @@ public final class SimpleFeedModel {
             return targetKind == TargetKind.REVIEW_GROUP && !reviewGroupId.isEmpty();
         }
 
+        public boolean isAutoGroup() {
+            return targetKind == TargetKind.AUTO_GROUP && (!groupMemberUids.isEmpty() || !unitUid.isEmpty());
+        }
+
+        public int batchCount() {
+            return Math.max(pendingCount, groupMemberUids.size());
+        }
+
         public boolean isUnit() {
             return targetKind == TargetKind.UNIT && !unitUid.isEmpty();
         }
@@ -451,6 +465,11 @@ public final class SimpleFeedModel {
             String nextImportance = !importance.isEmpty() ? importance : rich.importance;
             int nextPending = Math.max(pendingCount, rich.pendingCount);
             String nextAssignee = !effectiveAssignee.isEmpty() ? effectiveAssignee : rich.effectiveAssignee;
+            JSONObject nextRaw = rawItem;
+            if (targetKind == TargetKind.AUTO_GROUP && rich.rawItem != null) {
+                nextRaw = mergeAutoGroupRaw(rawItem, rich.rawItem, groupMemberUids, rich.groupMemberUids);
+                nextPending = Math.max(nextPending, extractAutoGroupMemberUids(nextRaw, unitUid).size());
+            }
             return new FeedItem(
                     uid, targetKind, unitUid, sessionId, reviewGroupId,
                     projectId, projectName, title, nextNote, nextBody, nextExcerpt,
@@ -458,7 +477,7 @@ public final class SimpleFeedModel {
                     nextStatus, unread, nextMedia, nextAuthor, nextUpdated,
                     nextComments, nextRound, nextImportance,
                     blocked || rich.blocked, overdue || rich.overdue,
-                    nextPending, nextReviewKind, nextAssignee, rawItem, rawProject);
+                    nextPending, nextReviewKind, nextAssignee, nextRaw, rawProject);
         }
     }
 
@@ -766,6 +785,10 @@ public final class SimpleFeedModel {
                 || extractedUid.startsWith("rg-");
         boolean looksLikeReviewGroup = isExplicitReviewGroup
                 || ("review".equals(g) && item.optJSONArray("members") != null && extractedUid.isEmpty());
+        List<String> autoGroupUids = extractAutoGroupMemberUids(item, extractedUid);
+        boolean looksLikeAutoGroup = !looksLikeSession && !looksLikeReviewGroup
+                && ("auto_group".equals(itemKind)
+                || ("review".equals(g) && item.optInt("count", 0) >= 2 && autoGroupUids.size() >= 2));
 
         if (looksLikeSession) {
             sessionId = firstNonEmpty(str(item, "session_id"), str(item, "run_id"), str(item, "id"));
@@ -778,6 +801,13 @@ public final class SimpleFeedModel {
             reviewGroupId = firstNonEmpty(str(item, "id"), str(item, "group_id"), str(item, "uid"));
             targetKind = reviewGroupId.isEmpty() ? TargetKind.PREVIEW_ONLY : TargetKind.REVIEW_GROUP;
             displayUid = reviewGroupId;
+        } else if (looksLikeAutoGroup) {
+            unitUid = !extractedUid.isEmpty()
+                    ? extractedUid
+                    : (autoGroupUids.isEmpty() ? "" : autoGroupUids.get(0));
+            targetKind = (!unitUid.isEmpty() || !autoGroupUids.isEmpty())
+                    ? TargetKind.AUTO_GROUP : TargetKind.PREVIEW_ONLY;
+            displayUid = unitUid;
         } else {
             unitUid = extractedUid;
             if (!unitUid.isEmpty()) {
@@ -855,8 +885,11 @@ public final class SimpleFeedModel {
                 || item.optBoolean("is_overdue", false)
                 || item.optBoolean("sla_breached", false);
         int pendingCount = Math.max(
-                item.optInt("pending_count", 0),
+                Math.max(item.optInt("pending_count", 0), item.optInt("count", 0)),
                 item.optJSONArray("members") == null ? 0 : item.optJSONArray("members").length());
+        if (targetKind == TargetKind.AUTO_GROUP) {
+            pendingCount = Math.max(pendingCount, autoGroupUids.size());
+        }
         String reviewKind = str(item, "review_kind").toLowerCase(Locale.ROOT);
 
         return new FeedItem(
@@ -913,6 +946,99 @@ public final class SimpleFeedModel {
     }
 
     /**
+     * Extracts ordered, deduplicated member unit UIDs for an AutoGroup ({@code kind: "auto_group"}
+     * or {@link NeedsCards#DELIVERY}) entry from {@code keys} ({@code u:<UID>}), {@code auto_group.members},
+     * and {@code members}.
+     */
+    public static List<String> extractAutoGroupMemberUids(JSONObject item, String primaryUid) {
+        LinkedHashSet<String> out = new LinkedHashSet<>();
+        addUnitUidIfValid(out, primaryUid);
+        if (item != null) {
+            JSONArray keys = item.optJSONArray("keys");
+            for (int i = 0; keys != null && i < keys.length(); i++) {
+                String k = keys.optString(i, "").trim();
+                if (k.startsWith("u:")) addUnitUidIfValid(out, k.substring(2));
+            }
+            JSONObject ag = item.optJSONObject("auto_group");
+            if (ag != null) {
+                addUnitUidIfValid(out, str(ag, "primary"));
+                JSONArray agMembers = ag.optJSONArray("members");
+                for (int i = 0; agMembers != null && i < agMembers.length(); i++) {
+                    Object entry = agMembers.opt(i);
+                    if (entry instanceof JSONObject) {
+                        addUnitUidIfValid(out, extractUnitUid((JSONObject) entry));
+                    } else if (entry != null) {
+                        addUnitUidIfValid(out, String.valueOf(entry));
+                    }
+                }
+            }
+            JSONArray members = item.optJSONArray("members");
+            for (int i = 0; members != null && i < members.length(); i++) {
+                Object entry = members.opt(i);
+                if (entry instanceof JSONObject) {
+                    addUnitUidIfValid(out, extractUnitUid((JSONObject) entry));
+                } else if (entry != null) {
+                    addUnitUidIfValid(out, String.valueOf(entry));
+                }
+            }
+        }
+        return out.isEmpty() ? Collections.emptyList() : Collections.unmodifiableList(new ArrayList<>(out));
+    }
+
+    private static void addUnitUidIfValid(Set<String> dest, String raw) {
+        if (raw == null) return;
+        String clean = raw.trim();
+        if (clean.isEmpty() || PURE_DIGITS.matcher(clean).matches()) return;
+        String upper = clean.toUpperCase(Locale.ROOT);
+        if (upper.startsWith("RG-")) return;
+        dest.add(clean);
+    }
+
+    private static JSONObject mergeAutoGroupRaw(
+            JSONObject base, JSONObject rich, List<String> baseUids, List<String> richUids) {
+        JSONObject out = new JSONObject();
+        try {
+            if (base != null) {
+                java.util.Iterator<String> it = base.keys();
+                while (it.hasNext()) {
+                    String k = it.next();
+                    out.put(k, base.opt(k));
+                }
+            }
+            if (rich != null) {
+                if (!out.has("auto_group") && rich.optJSONObject("auto_group") != null) {
+                    out.put("auto_group", rich.optJSONObject("auto_group"));
+                }
+                if ((out.optJSONArray("members") == null || out.optJSONArray("members").length() == 0)
+                        && rich.optJSONArray("members") != null) {
+                    out.put("members", rich.optJSONArray("members"));
+                }
+                if (out.optString("review_kind", "").isEmpty() && !rich.optString("review_kind", "").isEmpty()) {
+                    out.put("review_kind", rich.optString("review_kind", ""));
+                }
+            }
+            LinkedHashSet<String> allKeys = new LinkedHashSet<>();
+            JSONArray existingKeys = out.optJSONArray("keys");
+            for (int i = 0; existingKeys != null && i < existingKeys.length(); i++) {
+                String k = existingKeys.optString(i, "").trim();
+                if (!k.isEmpty()) allKeys.add(k);
+            }
+            for (String u : baseUids) {
+                if (u != null && !u.isEmpty()) allKeys.add("u:" + u);
+            }
+            for (String u : richUids) {
+                if (u != null && !u.isEmpty()) allKeys.add("u:" + u);
+            }
+            if (!allKeys.isEmpty()) {
+                JSONArray mergedKeys = new JSONArray();
+                for (String k : allKeys) mergedKeys.put(k);
+                out.put("keys", mergedKeys);
+            }
+        } catch (org.json.JSONException ignored) {}
+        return out;
+    }
+
+    /**
      * Fallback parser for single-project {@code /api/bootstrap} ({@code needs_you} array) so Simple
      * Mode degrades gracefully when {@code /api/me/board} is unavailable or empty.
      */
@@ -941,7 +1067,20 @@ public final class SimpleFeedModel {
                 StringBuilder summary = new StringBuilder();
                 String newest = "";
                 int comments = 0;
+                boolean allApproval = !card.members.isEmpty();
+                JSONArray memberArr = new JSONArray();
+                JSONArray keysArr = new JSONArray();
+                LinkedHashSet<String> seenKeys = new LinkedHashSet<>();
                 for (JSONObject m : card.members) {
+                    if (m == null) continue;
+                    memberArr.put(m);
+                    String mUid = extractUnitUid(m);
+                    if (!mUid.isEmpty() && seenKeys.add("u:" + mUid)) {
+                        keysArr.put("u:" + mUid);
+                    }
+                    if (!"approval".equalsIgnoreCase(str(m, "review_kind"))) {
+                        allApproval = false;
+                    }
                     if (m.optBoolean("new", false)) unread = true;
                     extractMediaInto(m, media);
                     comments += Math.max(0, m.optInt("comments_open", 0));
@@ -952,22 +1091,42 @@ public final class SimpleFeedModel {
                         summary.append("· ").append(firstNonEmpty(str(m, "title"), str(m, "uid")));
                     }
                 }
+                if (uid.isEmpty() && !card.members.isEmpty()) {
+                    uid = extractUnitUid(card.members.get(0));
+                }
                 String reviewNote = str(item, "review_note");
                 String bodyText = summary.toString();
                 String excerpt = foldExcerpt(firstNonEmpty(reviewNote, bodyText), 220);
-                TargetKind tk = uid.isEmpty() ? TargetKind.PREVIEW_ONLY : TargetKind.UNIT;
+                String rk = allApproval || "approval".equalsIgnoreCase(str(item, "review_kind"))
+                        ? "approval" : str(item, "review_kind");
+                String resolvedKind = "approval".equalsIgnoreCase(rk) ? KIND_APPROVAL : KIND_DELIVERY;
+                JSONObject rawGroup = new JSONObject();
+                try {
+                    java.util.Iterator<String> itKeys = item.keys();
+                    while (itKeys.hasNext()) {
+                        String k = itKeys.next();
+                        rawGroup.put(k, item.opt(k));
+                    }
+                    rawGroup.put("kind", "auto_group");
+                    rawGroup.put("count", card.members.size());
+                    rawGroup.put("keys", keysArr);
+                    rawGroup.put("members", memberArr);
+                    if (!rk.isEmpty()) rawGroup.put("review_kind", rk);
+                } catch (org.json.JSONException ignored) {}
+                TargetKind tk = (!uid.isEmpty() || memberArr.length() > 0)
+                        ? TargetKind.AUTO_GROUP : TargetKind.PREVIEW_ONLY;
                 out.add(new FeedItem(
                         uid, tk, uid, "", "",
                         pid, pname, card.title, reviewNote, bodyText, excerpt,
-                        KIND_DELIVERY, "review", str(item, "type"), "review", unread, media,
+                        resolvedKind, "review", str(item, "type"), "review", unread, media,
                         firstNonEmpty(str(item, "author"), str(item, "actor")),
                         newest, comments, item.optInt("review_round", 0),
                         parseImportance(item),
                         item.optBoolean("blocked", false),
                         item.optBoolean("overdue", false),
                         card.members.size(),
-                        str(item, "review_kind"),
-                        item, stubProject));
+                        rk,
+                        rawGroup, stubProject));
             } else {
                 String groupKey = "decision".equals(NeedsCards.kind(item)) ? "decision" : "review";
                 FeedItem parsed = fromBoardItem(stubProject, item, groupKey);
@@ -1601,7 +1760,8 @@ public final class SimpleFeedModel {
         }
         if ("review".equals(g)) {
             if ("approval".equals(reviewKind) || "approval".equals(itemKind)) return KIND_APPROVAL;
-            if ("review_group".equals(itemKind) || itemKind.contains("delivery")
+            if ("review_group".equals(itemKind) || "auto_group".equals(itemKind)
+                    || itemKind.contains("delivery")
                     || (item != null && item.optJSONArray("members") != null)) {
                 return KIND_DELIVERY;
             }
@@ -1622,7 +1782,8 @@ public final class SimpleFeedModel {
             return KIND_DECISION;
         }
         if ("approval".equals(reviewKind) || "approval".equals(itemKind)) return KIND_APPROVAL;
-        if ("review_group".equals(itemKind) || itemKind.contains("delivery")
+        if ("review_group".equals(itemKind) || "auto_group".equals(itemKind)
+                || itemKind.contains("delivery")
                 || (item != null && item.optJSONArray("members") != null)) {
             return KIND_DELIVERY;
         }
@@ -2151,8 +2312,8 @@ public final class SimpleFeedModel {
             }
             addAssigneeDisplay(out, item.rawItem.opt("owner"));
         }
-        // Review groups (RG-xx) omit top-level assignee in /api/me/board; infer from members or opener (e.g. agent:MasterYip -> MasterYip).
-        if (out.isEmpty() && item.isReviewGroup() && item.rawItem != null) {
+        // Review groups (RG-xx) & AutoGroups omit top-level assignee in /api/me/board; infer from members or opener (e.g. agent:MasterYip -> MasterYip).
+        if (out.isEmpty() && (item.isReviewGroup() || item.isAutoGroup()) && item.rawItem != null) {
             JSONArray members = item.rawItem.optJSONArray("members");
             for (int i = 0; members != null && i < members.length(); i++) {
                 JSONObject m = members.optJSONObject(i);
@@ -2710,7 +2871,14 @@ public final class SimpleFeedModel {
 
         String title = safeLower(item.title);
         String uid = safeLower(item.uid);
-        String unitUid = safeLower(item.unitUid);
+        StringBuilder memberUidBuf = new StringBuilder(safeLower(item.unitUid));
+        for (String mUid : item.groupMemberUids) {
+            if (mUid != null && !mUid.isEmpty()) {
+                if (memberUidBuf.length() > 0) memberUidBuf.append(' ');
+                memberUidBuf.append(mUid.toLowerCase(Locale.ROOT));
+            }
+        }
+        String unitUid = memberUidBuf.toString();
         String project = safeLower(item.projectName);
         String author = safeLower(item.authorLabel);
         String kindAliases = kindSearchAliases(item.kind);
@@ -2841,7 +3009,7 @@ public final class SimpleFeedModel {
         if (kind == null) return "";
         switch (kind) {
             case KIND_ACCEPTANCE: return "验收 待验收 acceptance review";
-            case KIND_DELIVERY: return "交付 交付包 验收 delivery acceptance";
+            case KIND_DELIVERY: return "交付 交付包 验收 同批 同批提交 批量 autogroup delivery acceptance";
             case KIND_APPROVAL: return "审批 待审批 approval";
             case KIND_DECISION: return "决策 待决策 拍板 decision";
             case KIND_ASSIGNED: return "分配 分配给你 指派 assigned";

@@ -1,8 +1,16 @@
 package com.masteryip.arkstudio.model;
 
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+
 /**
- * Pure-Java compact telemetry formatting & grid-column helpers shared by the embedded
- * "Me > Board" card ({@code HomeCommandStrip} + {@code HomeMonitorDeck}, T-0362).
+ * Pure-Java compact telemetry formatting, occupied-GPU filtering & grid-column helpers
+ * shared by the embedded "Me > Board" card ({@code HomeCommandStrip} + {@code HomeMonitorDeck},
+ * T-0362 / T-0380).
  */
 public final class HomeBoardCompactFormat {
     private HomeBoardCompactFormat() {}
@@ -17,6 +25,70 @@ public final class HomeBoardCompactFormat {
         if (total <= 0) return "0";
         if (unread > 0 && unread < total) return unread + "/" + total;
         return String.valueOf(total);
+    }
+
+    /** Strips placeholder strings like {@code "None"} or {@code "null"} from task references. */
+    public static String cleanTaskRef(String raw) {
+        if (raw == null) return "";
+        String trimmed = raw.trim();
+        if (trimmed.isEmpty()) return "";
+        String lower = trimmed.toLowerCase(Locale.ROOT);
+        if ("none".equals(lower) || "null".equals(lower) || "n/a".equals(lower)) {
+            return "";
+        }
+        return trimmed;
+    }
+
+    /**
+     * Filters GPU servers down to those currently occupied by active ARK tasks (T-0380).
+     * A server is kept if it is flagged {@code occupiedByUs}, has {@code oursGpus > 0},
+     * has positive {@code ownUtilPct}/{@code ownMemPct}, has any slot marked {@code ours}
+     * or carrying task refs, or matches an active/queued job in {@code gp.items}.
+     */
+    public static List<HomePulseModel.GpuServer> filterOccupiedGpuServers(HomePulseModel.GpuSummary gp) {
+        if (gp == null || gp.servers.isEmpty()) {
+            return Collections.emptyList();
+        }
+        Set<String> activeJobServers = new HashSet<>();
+        for (HomePulseModel.GpuJob job : gp.items) {
+            if (job == null || job.serverName == null) continue;
+            if (!isActiveGpuJobState(job.state)) continue;
+            String key = job.serverName.trim().toLowerCase(Locale.ROOT);
+            if (!key.isEmpty()) activeJobServers.add(key);
+        }
+        List<HomePulseModel.GpuServer> out = new ArrayList<>();
+        for (HomePulseModel.GpuServer srv : gp.servers) {
+            if (srv == null) continue;
+            if (isServerOccupiedByCurrentTasks(srv, activeJobServers)) {
+                out.add(srv);
+            }
+        }
+        return out;
+    }
+
+    private static boolean isActiveGpuJobState(String state) {
+        if (state == null) return false;
+        String s = state.trim().toLowerCase(Locale.ROOT);
+        return "running".equals(s)
+                || "queued".equals(s)
+                || "pending".equals(s)
+                || "starting".equals(s)
+                || "active".equals(s);
+    }
+
+    private static boolean isServerOccupiedByCurrentTasks(
+            HomePulseModel.GpuServer srv,
+            Set<String> activeJobServers) {
+        if (srv.occupiedByUs || srv.oursGpus > 0 || srv.ownUtilPct > 0.0 || srv.ownMemPct > 0.0) {
+            return true;
+        }
+        for (HomePulseModel.GpuSlot slot : srv.slots) {
+            if (slot != null && (slot.ours || !slot.tasks.isEmpty())) {
+                return true;
+            }
+        }
+        String key = srv.name == null ? "" : srv.name.trim().toLowerCase(Locale.ROOT);
+        return !key.isEmpty() && activeJobServers.contains(key);
     }
 
     /** Compact single-line KPI readout for the Agents monitor header (e.g. {@code "3 跑 · 26.8M"}). */

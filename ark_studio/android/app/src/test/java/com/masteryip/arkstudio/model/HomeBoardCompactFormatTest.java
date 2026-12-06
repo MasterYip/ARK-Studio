@@ -42,4 +42,50 @@ public final class HomeBoardCompactFormatTest {
         assertEquals("4/39 在线 · 1 滞",
                 HomeBoardCompactFormat.devicesKpi(pulse.devices, true));
     }
+
+    @Test
+    public void filtersOutGpuServersWithoutOccupiedTasks() throws Exception {
+        JSONObject gpuJson = new JSONObject()
+                .put("configured", true)
+                .put("running", 2)
+                .put("queued", 1)
+                .put("servers", new JSONArray()
+                        .put(new JSONObject().put("name", "gpu-node-3").put("occupied_by_us", true)
+                                .put("ours_gpus", 4).put("avg_util_pct", 38).put("own_util_pct", 18))
+                        .put(new JSONObject().put("name", "gpu-node-1").put("occupied_by_us", false)
+                                .put("ours_gpus", 0).put("avg_util_pct", 88).put("own_util_pct", 0))
+                        .put(new JSONObject().put("name", "gpu-node-2").put("occupied_by_us", false)
+                                .put("ours_gpus", 0).put("avg_util_pct", 34).put("own_util_pct", 0)
+                                .put("slots", new JSONArray()
+                                        .put(new JSONObject().put("index", 0).put("ours", false).put("tasks", new JSONArray()))))
+                        .put(new JSONObject().put("name", "gpu-node-5").put("occupied_by_us", false)
+                                .put("ours_gpus", 0).put("avg_util_pct", 12).put("own_util_pct", 0)
+                                .put("slots", new JSONArray()
+                                        .put(new JSONObject().put("index", 0).put("ours", false)
+                                                .put("tasks", new JSONArray().put("T-0228")))))
+                        .put(new JSONObject().put("name", "gpu-node-6").put("occupied_by_us", false)
+                                .put("ours_gpus", 0).put("avg_util_pct", 5).put("own_util_pct", 0)))
+                .put("items", new JSONArray()
+                        .put(new JSONObject().put("name", "job-a").put("state", "running").put("server_name", "gpu-node-3"))
+                        .put(new JSONObject().put("name", "job-b").put("state", "queued").put("server_name", "gpu-node-6"))
+                        .put(new JSONObject().put("name", "job-old").put("state", "done").put("server_name", "gpu-node-1")));
+
+        HomePulseModel.GpuSummary gp = HomePulseModel.GpuSummary.parse(gpuJson);
+        java.util.List<HomePulseModel.GpuServer> occupied = HomeBoardCompactFormat.filterOccupiedGpuServers(gp);
+
+        assertEquals(3, occupied.size());
+        assertEquals("gpu-node-3", occupied.get(0).name);
+        assertEquals("gpu-node-5", occupied.get(1).name);
+        assertEquals("gpu-node-6", occupied.get(2).name);
+    }
+
+    @Test
+    public void cleansPlaceholderTaskRefs() {
+        assertEquals("", HomeBoardCompactFormat.cleanTaskRef(null));
+        assertEquals("", HomeBoardCompactFormat.cleanTaskRef(""));
+        assertEquals("", HomeBoardCompactFormat.cleanTaskRef("None"));
+        assertEquals("", HomeBoardCompactFormat.cleanTaskRef(" null "));
+        assertEquals("", HomeBoardCompactFormat.cleanTaskRef("N/A"));
+        assertEquals("T-0228", HomeBoardCompactFormat.cleanTaskRef(" T-0228 "));
+    }
 }

@@ -21,6 +21,7 @@ package store
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"time"
 
@@ -39,6 +40,22 @@ type NeedsMark struct {
 	Key, Since   string
 	By, Assignee string
 	Writer       Writer // the agent session behind By (agents only; agentwriter.go)
+}
+
+// NeedsCardMember summarizes one unit belonging to an auto_group card so
+// cross-project boards and reading/waterfall feeds can display all grouped
+// members (e.g. a task + its artifact) without hiding child deliverables.
+type NeedsCardMember struct {
+	UID        string
+	Type       string
+	Title      string
+	Status     string
+	ReviewKind string
+	ReviewNote string
+	Excerpt    string
+	Assignee   string
+	MediaCount int64
+	Comments   int64
 }
 
 // NeedsCard is one Needs you card.  Kind is "review_group", "auto_group",
@@ -60,6 +77,8 @@ type NeedsCard struct {
 	Assignee   string
 	MediaCount int64
 	Comments   int64
+	Members    []NeedsCardMember
+	Media      []*pyjson.Object
 }
 
 // NeedsCards lists the Needs you cards of the database, groups first.
@@ -93,12 +112,15 @@ func NeedsCards(ctx context.Context, q sqlitedb.Querier) ([]NeedsCard, error) {
 		if len(cards) == 0 {
 			return cards, nil
 		}
-		return withCardDetails(ctx, q, cards, rows, groupSummaries)
+		return withCardDetails(ctx, q, cards, rows, groupSummaries, nil, nil)
 	}
 	var reviewIDs []int64
+	var nonReviewIDs []int64
 	for _, r := range rows {
 		if r.Str("status") == "review" {
 			reviewIDs = append(reviewIDs, r.Int("id"))
+		} else {
+			nonReviewIDs = append(nonReviewIDs, r.Int("id"))
 		}
 	}
 	idArgs := sqlitedb.Args(reviewIDs)
@@ -110,6 +132,33 @@ func NeedsCards(ctx context.Context, q sqlitedb.Querier) ([]NeedsCard, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Open decisions (status != 'review') have no review round: look up who
+	// created them (actor + agent Writer) so the board labels them
+	// "Person/SessionName" just like review items.
+	type creatorInfo struct {
+		actor  string
+		writer Writer
+	}
+	creators := map[int64]creatorInfo{}
+	if len(nonReviewIDs) > 0 {
+		actRows, err := groupRows(ctx, q, `SELECT unit_id, actor, detail_json, action
+			FROM activity
+			WHERE unit_id IN ({marks}) AND actor != ''
+			ORDER BY CASE WHEN action='unit.create' THEN 0 ELSE 1 END, id ASC`, sqlitedb.Args(nonReviewIDs))
+		if err != nil {
+			return nil, err
+		}
+		for _, ar := range actRows {
+			uid := ar.Int("unit_id")
+			if _, exists := creators[uid]; exists {
+				continue
+			}
+			creators[uid] = creatorInfo{
+				actor:  ar.Str("actor"),
+				writer: WriterOf(parseDetail(ar.Get("detail_json"))),
+			}
+		}
+	}
 	parents, links, err := needsRelations(ctx, q, rows)
 	if err != nil {
 		return nil, err
@@ -117,23 +166,33 @@ func NeedsCards(ctx context.Context, q sqlitedb.Querier) ([]NeedsCard, error) {
 	cands := make([]*needsCandidate, len(rows))
 	marks := make([]NeedsMark, len(rows))
 	kinds := make([]string, len(rows))
+	reviewNotes := map[string]string{}
+	reviewKinds := map[string]string{}
 	for i, r := range rows {
 		id := r.Int("id")
+		uid := r.Str("uid")
 		since := r.Get("created_at")
 		by := ""
+		var w Writer
 		if r.Str("status") == "review" {
 			st := stateOf(r, rounds[id], legacy[id])
 			since = st.since
 			by, _ = st.openedBy.(string)
 			kinds[i] = normalizeReviewKind(st.kind)
+			reviewNotes[uid] = strings.TrimSpace(st.note)
+			reviewKinds[uid] = kinds[i]
+		} else if c, ok := creators[id]; ok {
+			by = c.actor
+			w = c.writer
 		}
 		cands[i] = needsCandidateOf(r, since, deliveryOf(r.Str("title"), r.Str("body")), parents[id], links[id])
 		assignee, _ := r.Get("assignee").(string)
-		w, err := writerNear(ctx, q, by, id, pyjson.Str(since))
-		if err != nil {
-			return nil, err
+		if !w.Known() && by != "" {
+			if w, err = writerNear(ctx, q, by, id, pyjson.Str(since)); err != nil {
+				return nil, err
+			}
 		}
-		marks[i] = NeedsMark{Key: "u:" + r.Str("uid"), Since: markTime(since), By: by, Assignee: assignee, Writer: w}
+		marks[i] = NeedsMark{Key: "u:" + uid, Since: markTime(since), By: by, Assignee: assignee, Writer: w}
 	}
 	grouped := needsAutoGroups(cands)
 	at := map[any]int{} // card object -> index in cards
@@ -165,7 +224,7 @@ func NeedsCards(ctx context.Context, q sqlitedb.Querier) ([]NeedsCard, error) {
 		cards = append(cards, NeedsCard{Kind: kind, Ref: rows[i].Str("uid"), RefType: rows[i].Str("type"), ReviewKind: kinds[i],
 			Title: rows[i].Str("title"), Items: []NeedsMark{marks[i]}})
 	}
-	return withCardDetails(ctx, q, cards, rows, groupSummaries)
+	return withCardDetails(ctx, q, cards, rows, groupSummaries, reviewNotes, reviewKinds)
 }
 
 // reviewGroupAssignee infers a review group's assignee from its member units'
@@ -192,9 +251,10 @@ func reviewGroupAssignee(memberAssignees []string, createdBy string) string {
 	return ""
 }
 
-// withCardDetails fills Lines, Excerpt and Assignee of both unit cards and
-// review_group cards from rows, review_group_members and their "branch:" tags.
-func withCardDetails(ctx context.Context, q sqlitedb.Querier, cards []NeedsCard, rows []sqlitedb.Row, groupSummaries map[string]string) ([]NeedsCard, error) {
+// withCardDetails fills Lines, Excerpt, Assignee, and auto_group Members of
+// unit cards and review_group cards from rows, review_group_members and their
+// "branch:" tags.
+func withCardDetails(ctx context.Context, q sqlitedb.Querier, cards []NeedsCard, rows []sqlitedb.Row, groupSummaries map[string]string, reviewNotes map[string]string, reviewKinds map[string]string) ([]NeedsCard, error) {
 	byUID := map[string]sqlitedb.Row{}
 	ids := make([]int64, 0, len(rows))
 	idSeen := map[int64]bool{}
@@ -314,6 +374,88 @@ func withCardDetails(ctx context.Context, q sqlitedb.Querier, cards []NeedsCard,
 		cards[i].Comments = unitComments[uid][0]
 		cards[i].Excerpt = pytext.Excerpt(pytext.NoteLineRe.ReplaceAllString(r.Str("body"), ""), 600)
 		cards[i].Assignee, _ = r.Get("assignee").(string)
+		if cards[i].Kind == "auto_group" && len(cards[i].Items) > 1 {
+			memberUIDs := make([]string, 0, len(cards[i].Items))
+			seenUID := map[string]bool{}
+			if cards[i].Ref != "" {
+				memberUIDs = append(memberUIDs, cards[i].Ref)
+				seenUID[cards[i].Ref] = true
+			}
+			for _, m := range cards[i].Items {
+				muid := strings.TrimPrefix(m.Key, "u:")
+				if muid != "" && !seenUID[muid] {
+					seenUID[muid] = true
+					memberUIDs = append(memberUIDs, muid)
+				}
+			}
+			seenLine := map[string]bool{}
+			cards[i].Lines = nil
+			var totalMedia, totalComments int64
+			members := make([]NeedsCardMember, 0, len(memberUIDs))
+			for _, muid := range memberUIDs {
+				mr, exists := byUID[muid]
+				if !exists {
+					continue
+				}
+				mid := mr.Int("id")
+				mAssignee, _ := mr.Get("assignee").(string)
+				if cards[i].Assignee == "" && mAssignee != "" {
+					cards[i].Assignee = mAssignee
+				}
+				for _, ln := range lines[mid] {
+					if !seenLine[ln] {
+						seenLine[ln] = true
+						cards[i].Lines = append(cards[i].Lines, ln)
+					}
+				}
+				totalMedia += mediaCounts[mid]
+				totalComments += unitComments[mid][0]
+				members = append(members, NeedsCardMember{
+					UID:        muid,
+					Type:       mr.Str("type"),
+					Title:      mr.Str("title"),
+					Status:     mr.Str("status"),
+					ReviewKind: reviewKinds[muid],
+					ReviewNote: reviewNotes[muid],
+					Excerpt:    pytext.Excerpt(pytext.NoteLineRe.ReplaceAllString(mr.Str("body"), ""), 240),
+					Assignee:   mAssignee,
+					MediaCount: mediaCounts[mid],
+					Comments:   unitComments[mid][0],
+				})
+			}
+			cards[i].MediaCount = totalMedia
+			cards[i].Comments = totalComments
+			cards[i].Members = members
+			if totalMedia > 0 {
+				mUnitIDs := make([]int64, 0, len(memberUIDs))
+				for _, muid := range memberUIDs {
+					if mr, exists := byUID[muid]; exists {
+						mUnitIDs = append(mUnitIDs, mr.Int("id"))
+					}
+				}
+				if len(mUnitIDs) > 0 {
+					mrows, err := groupRows(ctx, q, "SELECT id, unit_id, url, kind, caption FROM unit_media WHERE unit_id IN ({marks}) ORDER BY created_at DESC, id DESC LIMIT 4", sqlitedb.Args(mUnitIDs))
+					if err != nil {
+						return nil, err
+					}
+					for _, mr := range mrows {
+						mid := mr.Int("id")
+						kind := mr.Str("kind")
+						url := mr.Str("url")
+						pk := mediaPreviewKind(kind, url, false)
+						mo := pyjson.NewObject("id", mid, "url", url, "kind", kind, "caption", mr.Str("caption"),
+							"raw_url", fmt.Sprintf("/api/media/%d/raw", mid), "is_image", pk == "image")
+						if pk != "" {
+							mo.Set("preview_kind", pk)
+						}
+						if pk == "image" {
+							mo.Set("thumb_url", fmt.Sprintf("/api/media/%d/thumb", mid))
+						}
+						cards[i].Media = append(cards[i].Media, mo)
+					}
+				}
+			}
+		}
 		if cards[i].Kind == "decision" {
 			if body := []rune(r.Str("body")); len(body) > 2000 {
 				cards[i].Body = string(body[:2000])

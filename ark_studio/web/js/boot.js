@@ -25,7 +25,38 @@
   var retry = host.querySelector(".entry-retry");
   retry.textContent = zh ? "重试" : "Retry";
   host.querySelector(".entry-slow-note").textContent = zh ? "加载时间较长，仍在尝试连接。" : "This is taking longer. Still trying to connect.";
-  retry.addEventListener("click", function () { location.reload(); });
+  function clearShellCache() {
+    var cleanup = [];
+    try {
+      if (window.caches && caches.keys) {
+        cleanup.push(caches.keys().then(function (keys) {
+          return Promise.all(keys.filter(function (k) { return k.indexOf("ark-shell-") === 0; }).map(function (k) { return caches.delete(k); }));
+        }));
+      }
+    } catch (_) {}
+    return Promise.all(cleanup).catch(function () {});
+  }
+  function clearShellCacheAndReload() {
+    clearShellCache().then(function () { location.reload(); });
+  }
+  retry.addEventListener("click", function () {
+    // If the session expired while index.html came from SW cache, go straight to /login.
+    if (window.fetch) {
+      fetch("./api/auth/session", { credentials: "same-origin", cache: "no-store" })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (d) {
+          if (d && d.auth_required && !d.authenticated) {
+            var next = location.pathname + location.search + location.hash;
+            location.assign("./login?next=" + encodeURIComponent(next));
+            return;
+          }
+          clearShellCacheAndReload();
+        })
+        .catch(function () { clearShellCacheAndReload(); });
+    } else {
+      clearShellCacheAndReload();
+    }
+  });
   /* i18n-ignore-end */
   // First visit (no service worker yet, so the app's modules are still
   // downloading): ask for the session and the project data right away, in
@@ -143,10 +174,27 @@
   }
   function fail(message) {
     if (ready) return;
+    // When a stale SW cached index.html after sign-out, module scripts 302 to
+    // /login (HTML) and WebKit reports "Importing a module script failed".
+    // Probe /api/auth/session so we redirect cleanly to /login instead of
+    // stranding the user on a module error screen.
+    if (window.fetch && /module script|Failed to fetch dynamically imported|MIME type|resource could not be loaded/i.test(String(message || ""))) {
+      fetch("./api/auth/session", { credentials: "same-origin", cache: "no-store" })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (d) {
+          if (ready) return;
+          if (d && d.auth_required && !d.authenticated) {
+            ready = true;
+            var next = location.pathname + location.search + location.hash;
+            location.assign("./login?next=" + encodeURIComponent(next));
+          }
+        })
+        .catch(function () {});
+    }
     if (!retriedRecently()) {
       var marked = false;
       try { sessionStorage.setItem(RETRY_KEY, String(Date.now())); marked = true; } catch (_) { /* no storage: show the error */ }
-      if (marked) { ready = true; setTimeout(function () { location.reload(); }, 400); return; }
+      if (marked) { ready = true; setTimeout(function () { clearShellCache().then(function () { location.reload(); }); }, 400); return; }
     }
     clearTimeout(slowTimer);
     host.classList.add("has-error"); stage.textContent = message;

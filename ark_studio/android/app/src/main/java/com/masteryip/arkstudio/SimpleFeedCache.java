@@ -1271,6 +1271,11 @@ final class SimpleFeedCache {
                 }
             }
         }
+        for (String mUid : item.groupMemberUids) {
+            if (mUid != null && !mUid.isEmpty() && isValidNeedsKey("u:" + mUid)) {
+                keys.add("u:" + mUid);
+            }
+        }
         if (keys.isEmpty() && !item.unitUid.isEmpty() && isValidNeedsKey("u:" + item.unitUid)) {
             keys.add("u:" + item.unitUid);
         }
@@ -1294,6 +1299,9 @@ final class SimpleFeedCache {
         if (!item.unitUid.isEmpty()) targetUids.add(item.unitUid);
         if (!item.uid.isEmpty()) targetUids.add(item.uid);
         if (!item.reviewGroupId.isEmpty()) targetUids.add(item.reviewGroupId);
+        for (String mUid : item.groupMemberUids) {
+            if (mUid != null && !mUid.isEmpty()) targetUids.add(mUid);
+        }
         if (item.rawItem != null) {
             org.json.JSONArray members = item.rawItem.optJSONArray("members");
             for (int i = 0; members != null && i < members.length(); i++) {
@@ -1608,6 +1616,11 @@ final class SimpleFeedCache {
                 String puid = parent.optString("uid", "").trim();
                 if (!puid.isEmpty() && targetUids.contains(puid)) return true;
             }
+            org.json.JSONArray keysArr = entry.optJSONArray("keys");
+            for (int i = 0; keysArr != null && i < keysArr.length(); i++) {
+                String ak = keysArr.optString(i, "").trim();
+                if (ak.startsWith("u:") && targetUids.contains(ak.substring(2).trim())) return true;
+            }
             org.json.JSONArray members = entry.optJSONArray("members");
             for (int i = 0; members != null && i < members.length(); i++) {
                 JSONObject m = members.optJSONObject(i);
@@ -1734,6 +1747,22 @@ final class SimpleFeedCache {
         java.util.Set<String> targetUids = new java.util.LinkedHashSet<>();
         if (unitUid != null && !unitUid.trim().isEmpty()) targetUids.add(unitUid.trim());
         if (reviewGroupId != null && !reviewGroupId.trim().isEmpty()) targetUids.add(reviewGroupId.trim());
+        return removeFeedItems(s, projectId, targetUids);
+    }
+
+    /** Optimistically removes one or more handled unit/group UIDs from cached board & boot snapshots. */
+    static boolean removeFeedItems(
+            AccountSession s,
+            String projectId,
+            java.util.Collection<String> rawUids) {
+        if (s == null || rawUids == null || rawUids.isEmpty()) return false;
+        String uk = userKeyOf(s);
+        String pk = projectKeyOf(s);
+        if (uk.isEmpty()) return false;
+        java.util.Set<String> targetUids = new java.util.LinkedHashSet<>();
+        for (String u : rawUids) {
+            if (u != null && !u.trim().isEmpty()) targetUids.add(u.trim());
+        }
         if (targetUids.isEmpty()) return false;
 
         JSONObject boardToPersist = null;

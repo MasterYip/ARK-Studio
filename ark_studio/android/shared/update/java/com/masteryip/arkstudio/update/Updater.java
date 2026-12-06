@@ -12,6 +12,8 @@ import android.content.pm.PackageInstaller;
 import android.content.pm.PackageManager;
 import android.content.pm.Signature;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
@@ -33,14 +35,16 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.HashSet;
 import java.util.Set;
+import java.util.concurrent.CopyOnWriteArraySet;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Finds, downloads, verifies and installs app updates. The paired ARK server
- * is asked first ({@code /download/android-apps.json}); GitHub (often
- * unreachable in China) only when the server has no answer. The download is
- * checked against the published SHA-256, then its package, version code and
- * signing certificate are compared with the installed app before it goes to
- * {@link PackageInstaller}.
+ * Finds, downloads, verifies and installs app updates.
+ * Asks GitHub releases first so updates do not depend on any single ARK server;
+ * the connected server's {@code /download/android-apps.json} manifest is the
+ * fallback when GitHub cannot be reached. Downloaded APKs are verified against
+ * their published SHA-256 and inspected for package, version code and signing
+ * certificate before going to {@link PackageInstaller}.
  */
 public final class Updater {
     public static final String CHANNEL = "ark_update";
@@ -48,8 +52,28 @@ public final class Updater {
     private static final String KEY_AUTO = "auto";
     private static final String KEY_NOTIFIED = "notified";
     private static final String KEY_LAST = "last_check";
+    private static final String KEY_CACHED_JSON = "cached_check_v1";
+    private static final String KEY_DISMISSED = "dismissed_version_v1";
+    private static final String KEY_SNOOZED_UNTIL = "snoozed_until_v1";
+    private static final String KEY_SEEN_CODE = "last_seen_version_code_v1";
+    private static final String KEY_SEEN_NAME = "last_seen_version_name_v1";
+    private static final String KEY_UPDATED_FROM = "updated_notice_from_v1";
+    private static final String KEY_UPDATED_TO = "updated_notice_to_v1";
     private static final int NOTIFY_ID = 0x41524b55;
     static final String ACTION_INSTALLED = "com.masteryip.arkstudio.update.INSTALL_STATUS";
+
+    private static volatile Handler mainHandler;
+    private static final AtomicBoolean AUTO_CHECK_RUNNING = new AtomicBoolean(false);
+    private static final CopyOnWriteArraySet<Listener> LISTENERS = new CopyOnWriteArraySet<>();
+
+    private static Handler main() {
+        Handler h = mainHandler;
+        if (h == null) {
+            h = new Handler(Looper.getMainLooper());
+            mainHandler = h;
+        }
+        return h;
+    }
 
     private Updater() {
     }
@@ -61,10 +85,39 @@ public final class Updater {
         /** Base URL used for relative entry URLs ("" for GitHub). */
         public String base = "";
         public String error = "";
+        public long checkedAt;
     }
 
     public interface Progress {
         void update(long done, long total);
+    }
+
+    public interface Listener {
+        void onUpdateStateChanged();
+    }
+
+    public interface CheckCallback {
+        void onComplete(Check check);
+    }
+
+    public static void addListener(Listener listener) {
+        if (listener != null) LISTENERS.add(listener);
+    }
+
+    public static void removeListener(Listener listener) {
+        if (listener != null) LISTENERS.remove(listener);
+    }
+
+    private static void notifyStateChanged() {
+        if (LISTENERS.isEmpty()) return;
+        main().post(() -> {
+            for (Listener l : LISTENERS) {
+                try {
+                    l.onUpdateStateChanged();
+                } catch (Throwable ignored) {
+                }
+            }
+        });
     }
 
     // ------------------------------------------------------------- settings
@@ -73,17 +126,23 @@ public final class Updater {
         return c.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 
+    public static boolean isPreviewBuild() {
+        return "preview".equals(BuildConfig.BUILD_TYPE);
+    }
+
+    /** Kept for compatibility; preview builds now also inspect public releases cleanly (Plan A). */
     static boolean usesReleaseUpdates() {
-        return !"preview".equals(BuildConfig.BUILD_TYPE);
+        return !isPreviewBuild();
     }
 
     public static boolean autoCheck(Context c) {
-        return usesReleaseUpdates() && prefs(c).getBoolean(KEY_AUTO, true);
+        return prefs(c).getBoolean(KEY_AUTO, true);
     }
 
     public static void setAutoCheck(Context c, boolean on) {
         prefs(c).edit().putBoolean(KEY_AUTO, on).apply();
         UpdateWorker.sync(c);
+        notifyStateChanged();
     }
 
     public static long lastCheck(Context c) {
@@ -94,7 +153,162 @@ public final class Updater {
         return BuildConfig.VERSION_CODE;
     }
 
+    // --------------------------------------------------- version & prompt state
+
+    /**
+     * Records the running version so first launch after an in-place upgrade can show
+     * a dismissible "Updated to vX.Y.Z" confirmation banner in About & Updates.
+     */
+    public static void recordVersionSeen(Context c) {
+        SharedPreferences p = prefs(c);
+        long prevCode = p.getLong(KEY_SEEN_CODE, -1L);
+        String prevName = p.getString(KEY_SEEN_NAME, "");
+        long curCode = installedCode();
+        String curName = BuildConfig.VERSION_NAME;
+        SharedPreferences.Editor ed = p.edit();
+        boolean changed = false;
+        if (prevCode > 0 && curCode > prevCode) {
+            ed.putString(KEY_UPDATED_FROM, prevName);
+            ed.putString(KEY_UPDATED_TO, curName);
+            // Clear stale cached update if the installed build now meets or exceeds it.
+            ed.remove(KEY_SNOOZED_UNTIL);
+            changed = true;
+        }
+        if (prevCode != curCode || !curName.equals(prevName)) {
+            ed.putLong(KEY_SEEN_CODE, curCode);
+            ed.putString(KEY_SEEN_NAME, curName);
+            changed = true;
+        }
+        if (changed) ed.apply();
+    }
+
+    /** Returns {previousVersionName, currentVersionName} if recently upgraded, else null. */
+    public static String[] updatedNotice(Context c) {
+        SharedPreferences p = prefs(c);
+        String to = p.getString(KEY_UPDATED_TO, "");
+        if (to == null || to.isEmpty()) return null;
+        if (!to.equals(BuildConfig.VERSION_NAME)) {
+            p.edit().remove(KEY_UPDATED_FROM).remove(KEY_UPDATED_TO).apply();
+            return null;
+        }
+        return new String[]{p.getString(KEY_UPDATED_FROM, ""), to};
+    }
+
+    public static void dismissUpdatedNotice(Context c) {
+        prefs(c).edit().remove(KEY_UPDATED_FROM).remove(KEY_UPDATED_TO).apply();
+        notifyStateChanged();
+    }
+
+    /** Returns the last cached check re-evaluated against the currently installed version. */
+    public static Check cachedCheck(Context c) {
+        String raw = prefs(c).getString(KEY_CACHED_JSON, "");
+        if (raw == null || raw.isEmpty()) return null;
+        try {
+            JSONObject obj = new JSONObject(raw);
+            UpdateModel.Entry entry = UpdateModel.fromJson(obj.optJSONObject("entry"));
+            if (entry == null) return null;
+            Check out = new Check();
+            out.entry = entry;
+            out.base = obj.optString("base", "");
+            out.checkedAt = obj.optLong("checked_at", lastCheck(c));
+            out.decision = UpdateModel.decide(entry, installedCode(), BuildConfig.ARK_RELEASE);
+            return out;
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    /** Returns the newer entry if cached and still newer than installed, else null. */
+    public static UpdateModel.Entry cachedAvailable(Context c) {
+        Check cached = cachedCheck(c);
+        if (cached != null && cached.decision == UpdateModel.NEWER && cached.entry != null && cached.entry.usable()) {
+            return cached.entry;
+        }
+        return null;
+    }
+
+    public static boolean hasPendingUpdate(Context c) {
+        return cachedAvailable(c) != null;
+    }
+
+    public static String pendingVersionLabel(Context c) {
+        UpdateModel.Entry e = cachedAvailable(c);
+        return e == null ? "" : UpdateModel.label(e);
+    }
+
+    public static void dismissVersion(Context c, UpdateModel.Entry entry) {
+        String key = UpdateModel.versionKey(entry);
+        if (key.isEmpty()) return;
+        prefs(c).edit().putString(KEY_DISMISSED, key).apply();
+        notifyStateChanged();
+    }
+
+    public static void snoozePrompt(Context c) {
+        long until = System.currentTimeMillis() + UpdatePromptPolicy.SNOOZE_DURATION_MS;
+        prefs(c).edit().putLong(KEY_SNOOZED_UNTIL, until).apply();
+    }
+
+    public static boolean shouldShowPrompt(Context c, Check check) {
+        if (check == null) return false;
+        SharedPreferences p = prefs(c);
+        return UpdatePromptPolicy.shouldShowPrompt(
+                check.entry,
+                check.decision,
+                p.getString(KEY_DISMISSED, ""),
+                p.getLong(KEY_SNOOZED_UNTIL, 0L),
+                System.currentTimeMillis());
+    }
+
+    private static void saveCachedCheck(Context c, Check check) {
+        SharedPreferences.Editor ed = prefs(c).edit();
+        long now = System.currentTimeMillis();
+        check.checkedAt = now;
+        ed.putLong(KEY_LAST, now);
+        if (check.entry != null && check.entry.usable()) {
+            try {
+                JSONObject obj = new JSONObject();
+                obj.put("entry", UpdateModel.toJson(check.entry));
+                obj.put("base", check.base == null ? "" : check.base);
+                obj.put("checked_at", now);
+                ed.putString(KEY_CACHED_JSON, obj.toString());
+            } catch (Exception ignored) {
+            }
+        }
+        ed.apply();
+    }
+
     // ---------------------------------------------------------------- check
+
+    /**
+     * Foreground startup check: if auto-check is enabled and at least 12h elapsed since last check,
+     * checks asynchronously on a background thread; otherwise immediately delivers the cached check
+     * if a newer build is waiting to be prompted.
+     */
+    public static void checkIfDue(Context c, CheckCallback callback) {
+        Context app = c.getApplicationContext();
+        recordVersionSeen(app);
+        long now = System.currentTimeMillis();
+        boolean due = UpdatePromptPolicy.isAutoCheckDue(
+                autoCheck(app), lastCheck(app), now, UpdatePromptPolicy.DEFAULT_CHECK_INTERVAL_MS);
+        if (!due) {
+            Check cached = cachedCheck(app);
+            if (callback != null && cached != null) {
+                main().post(() -> callback.onComplete(cached));
+            }
+            return;
+        }
+        if (!AUTO_CHECK_RUNNING.compareAndSet(false, true)) return;
+        new Thread(() -> {
+            try {
+                Check res = check(app);
+                if (callback != null) {
+                    main().post(() -> callback.onComplete(res));
+                }
+            } finally {
+                AUTO_CHECK_RUNNING.set(false);
+            }
+        }, "ark-auto-update").start();
+    }
 
     /**
      * Asks GitHub (the public releases) first, so updates do not depend on any
@@ -102,6 +316,7 @@ public final class Updater {
      * GitHub cannot be reached. Runs on a background thread.
      */
     public static Check check(Context c) {
+        Context app = c.getApplicationContext();
         Check out = new Check();
         String key = UpdateModel.KEY;
         String githubError = "";
@@ -117,7 +332,7 @@ public final class Updater {
             githubError = String.valueOf(failed.getMessage());
         }
         if (out.entry == null) {
-            String base = UpdateServer.base(c);
+            String base = UpdateServer.base(app);
             if (base != null && !base.isEmpty()) {
                 try {
                     JSONObject manifest = new JSONObject(fetchText(join(base, UpdateModel.MANIFEST_PATH), 256 << 10));
@@ -133,7 +348,8 @@ public final class Updater {
             if (out.entry == null) out.error = githubError;
         }
         out.decision = UpdateModel.decide(out.entry, installedCode(), BuildConfig.ARK_RELEASE);
-        prefs(c).edit().putLong(KEY_LAST, System.currentTimeMillis()).apply();
+        saveCachedCheck(app, out);
+        notifyStateChanged();
         return out;
     }
 
@@ -323,14 +539,14 @@ public final class Updater {
     /** Posts "update available" once per version. */
     public static void notifyAvailable(Context c, UpdateModel.Entry entry) {
         String label = UpdateModel.label(entry);
-        String key = entry.versionCode >= 0 ? "code:" + entry.versionCode : "release:" + entry.releaseVersion;
-        if (key.equals(prefs(c).getString(KEY_NOTIFIED, ""))) return;
+        String key = UpdateModel.versionKey(entry);
+        if (key.isEmpty() || key.equals(prefs(c).getString(KEY_NOTIFIED, ""))) return;
         ensureChannel(c);
         Intent open = new Intent(c, UpdateActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         PendingIntent pending = PendingIntent.getActivity(c, NOTIFY_ID, open,
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         NotificationCompat.Builder b = new NotificationCompat.Builder(c, CHANNEL)
-                .setSmallIcon(android.R.drawable.stat_sys_download_done)
+                .setSmallIcon(R.drawable.ic_stat_ark)
                 .setContentTitle(c.getString(R.string.update_notify_title))
                 .setContentText(c.getString(R.string.update_notify_text, label))
                 .setAutoCancel(true)
@@ -339,7 +555,7 @@ public final class Updater {
             NotificationManagerCompat.from(c).notify(NOTIFY_ID, b.build());
             prefs(c).edit().putString(KEY_NOTIFIED, key).apply();
         } catch (SecurityException noPermission) {
-            // notifications not allowed: the settings screen still shows the update
+            // notifications not allowed: the in-app prompt and settings screen still show the update
         }
     }
 }

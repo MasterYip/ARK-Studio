@@ -205,7 +205,7 @@ export function classifyFeedKind(groupKey, item) {
   const type = str(item, "type").toLowerCase();
 
   if (g === "session" || itemKind === "session") return "session";
-  if (g === "reply" || itemKind === "reply" || itemKind === "mention" || itemKind === "agent_reply"
+  if (g === "reply" || itemKind === "reply" || itemKind === "mention" || itemKind === "agent_reply" || itemKind === "owner_notice"
       || g === "comment" || g === "question" || itemKind === "question" || itemKind.includes("reply")) {
     return "comment";
   }
@@ -724,6 +724,33 @@ export function itemMediaCount(item) {
   );
 }
 
+/**
+ * Computes a card-level render signature so background board hydration always
+ * repaints when submitter label/avatar type, assignee, kind, or counts change
+ * (e.g. switching projects from /api/project fallback to /api/me/board).
+ */
+export function buildSimpleFeedItemSig(it, { expanded = false } = {}) {
+  if (!it || typeof it !== "object") return "";
+  return [
+    it.stableKey || "",
+    it.kind || "",
+    it.reviewKind || "",
+    it.unread ? 1 : 0,
+    it.commentCount || 0,
+    itemMediaCount(it),
+    (it.media || []).length,
+    (it.members || []).length,
+    it.reviewNote ? it.reviewNote.length : 0,
+    expanded ? 1 : 0,
+    it.updatedAt || "",
+    it.authorLabel || "",
+    it.authorIsAgent ? 1 : 0,
+    it.authorUser || "",
+    it.assignee || "",
+    it.noticeAction || "",
+  ].join(":");
+}
+
 export function fromBoardItem(rawProject, item, groupKey, { currentProjectId = "" } = {}) {
   if (!item || typeof item !== "object") return null;
   const projectId = rawProject ? str(rawProject, "id") : str(item, "project_id");
@@ -744,18 +771,31 @@ export function fromBoardItem(rawProject, item, groupKey, { currentProjectId = "
 
   const isPlainUnit = g === "unit";
   const isCommentNotice = !isPlainUnit && (g === "reply" || g === "question"
-    || itemKind === "mention" || itemKind === "agent_reply" || itemKind === "reply" || itemKind === "question");
+    || itemKind === "mention" || itemKind === "agent_reply" || itemKind === "reply" || itemKind === "question" || itemKind === "owner_notice");
   const isSetup = !isPlainUnit && !isCommentNotice && (itemKind === "setup" || str(item, "target_kind").toLowerCase() === "setup");
   const looksLikeSession = !isPlainUnit && !isCommentNotice && !isSetup && (g === "session" || itemKind === "session"
     || (Boolean(str(item, "session_id")) && !str(item, "uid")));
   const looksLikeReviewGroup = !isPlainUnit && !isCommentNotice && !isSetup && (itemKind === "review_group"
     || (g === "review" && Array.isArray(item.members) && !extractUnitUid(item)));
+  const isAutoGroup = !isPlainUnit && !isCommentNotice && !isSetup && !looksLikeReviewGroup && (
+    itemKind === "auto_group"
+    || (g === "review" && Array.isArray(item.members) && item.members.length > 1 && Boolean(extractUnitUid(item)))
+  );
 
   if (isCommentNotice) {
     kind = "comment";
-    unitUid = extractUnitUid(item);
-    targetKind = "comment";
-    uid = unitUid || firstNonEmpty(str(item, "key"), str(item, "target"), str(item, "id"));
+    const rawUid = str(item, "uid");
+    const isGroupMention = unitType === "review_group" || /^RG-\d+$/.test(rawUid);
+    if (isGroupMention && rawUid) {
+      reviewGroupId = rawUid;
+      unitUid = "";
+      targetKind = "comment";
+      uid = reviewGroupId;
+    } else {
+      unitUid = extractUnitUid(item);
+      targetKind = "comment";
+      uid = unitUid || firstNonEmpty(str(item, "key"), str(item, "target"), str(item, "id"));
+    }
   } else if (isSetup) {
     kind = "approval";
     targetKind = "setup";
@@ -782,6 +822,8 @@ export function fromBoardItem(rawProject, item, groupKey, { currentProjectId = "
   const rawAuthor = firstNonEmpty(
     str(item, "author"),
     str(item, "by"),
+    str(item, "review_by"),
+    str(item, "created_by"),
     str(item, "actor"),
     str(item, "author_name"),
     str(item, "by_name"),
@@ -793,6 +835,9 @@ export function fromBoardItem(rawProject, item, groupKey, { currentProjectId = "
     str(item, "by_label"),
     str(item, "by_name"),
     str(item, "by"),
+    str(item, "review_by_label"),
+    str(item, "review_by"),
+    str(item, "created_by"),
     str(item, "actor"),
     str(item, "agent"),
     str(item, "platform_label"),
@@ -851,7 +896,7 @@ export function fromBoardItem(rawProject, item, groupKey, { currentProjectId = "
   const searchBody = str(item, "search_body");
   let media = extractMediaRefs(item, bodyText, reviewNote, { projectId, currentProjectId });
   let memberMediaTotal = 0;
-  if (looksLikeReviewGroup && members.length) {
+  if ((looksLikeReviewGroup || isAutoGroup) && members.length) {
     const memberItems = [];
     for (const m of members) {
       if (!m || typeof m !== "object") continue;
@@ -907,7 +952,9 @@ export function fromBoardItem(rawProject, item, groupKey, { currentProjectId = "
     const m = /^[a-z]+:(\d+)$/i.exec(replyKey);
     return m ? Number(m[1]) : null;
   };
-  const replyId = isCommentNotice ? extractReplyId() : null;
+  const replyId = isCommentNotice && !item.no_comment ? extractReplyId() : null;
+  const noticeAction = isCommentNotice ? str(item, "action").toLowerCase() : "";
+  const noticeNoComment = isCommentNotice ? Boolean(item.no_comment) : false;
   const stableKey = isCommentNotice
     ? `${projectId}\ncomment\n${replyKey || uid || title}`
     : `${projectId}\n${targetKind}\n${uid || title}`;
@@ -935,6 +982,7 @@ export function fromBoardItem(rawProject, item, groupKey, { currentProjectId = "
     media,
     mediaCount,
     members,
+    isAutoGroup,
     groupComments,
     authorLabel,
     authorUser,
@@ -956,6 +1004,8 @@ export function fromBoardItem(rawProject, item, groupKey, { currentProjectId = "
     replyId,
     replyKey,
     replyTarget: isCommentNotice ? str(item, "target") : "",
+    noticeAction,
+    noticeNoComment,
     assignedKey: g === "assigned" ? firstNonEmpty(str(item, "key"), unitUid ? `a:${unitUid}` : "") : "",
     setupLayers: isSetup && Array.isArray(item.layers) ? item.layers.filter((x) => typeof x === "string") : [],
     setupStates: isSetup && Array.isArray(item.states) ? item.states.filter((x) => typeof x === "string") : [],
@@ -1022,13 +1072,78 @@ export function parseBoardFeed(boardJson, { currentProjectId = "", unitLookup = 
               parsed.assignee = String(needsRec.assignee_effective || needsRec.assignee).trim();
               parsed.assigneeFrom = needsRec.assignee_from || null;
             }
-            if (!parsed.authorLabel && (needsRec.author_label || needsRec.author || needsRec.by_label || needsRec.by)) {
-              const rawA = firstNonEmpty(str(needsRec, "author"), str(needsRec, "by"), str(needsRec, "actor"));
-              parsed.authorLabel = firstNonEmpty(str(needsRec, "author_label"), str(needsRec, "by_label"), rawA);
-              parsed.authorUser = extractAuthorUser(rawA, parsed.authorLabel);
-              parsed.authorIsAgent = isAgentAuthor(needsRec, rawA, parsed.authorLabel);
+            const needsRawAuthor = firstNonEmpty(
+              str(needsRec, "author"),
+              str(needsRec, "by"),
+              str(needsRec, "review_by"),
+              str(needsRec, "created_by"),
+              str(needsRec, "actor"),
+            );
+            const needsAuthorLabel = firstNonEmpty(
+              str(needsRec, "author_label"),
+              str(needsRec, "by_label"),
+              str(needsRec, "review_by_label"),
+              needsRawAuthor,
+            );
+            const needsIsAgent = isAgentAuthor(needsRec, needsRawAuthor, needsAuthorLabel);
+            if ((!parsed.authorLabel && needsAuthorLabel)
+              || (!parsed.authorIsAgent && needsIsAgent && needsAuthorLabel)) {
+              parsed.authorLabel = needsAuthorLabel;
+              parsed.authorUser = extractAuthorUser(needsRawAuthor, parsed.authorLabel);
+              parsed.authorIsAgent = needsIsAgent;
             }
             parsed.rawItem = { ...needsRec, ...(parsed.rawItem || {}), media: needsRec.media || parsed.rawItem?.media };
+          }
+          if (parsed.isAutoGroup && Array.isArray(parsed.members) && parsed.members.length > 1) {
+            const hydratedMembers = [];
+            const memberMedia = [];
+            let memberMediaTotal = 0;
+            let memberCommentsTotal = 0;
+            for (const m of parsed.members) {
+              if (!m || typeof m !== "object") continue;
+              const mUid = str(m, "uid");
+              const mNeeds = mUid
+                ? (needsLookup?.get(`${parsed.projectId}\n${mUid}`)
+                  || (parsed.projectId === currentProjectId ? needsLookup?.get(mUid) : null))
+                : null;
+              const mUnit = (mUid && unitLookup && parsed.projectId === currentProjectId) ? unitLookup.get(mUid) : null;
+              const mergedMember = {
+                ...(mUnit || {}),
+                ...(mNeeds || {}),
+                ...m,
+                review_note: firstNonEmpty(str(m, "review_note"), str(mNeeds, "review_note"), str(mUnit, "review_note")),
+                review_anchors: mNeeds?.review_anchors || m.review_anchors || m.anchors || [],
+                media: (Array.isArray(mNeeds?.media) && mNeeds.media.length)
+                  ? mNeeds.media
+                  : ((Array.isArray(mUnit?.media) && mUnit.media.length) ? mUnit.media : (Array.isArray(m.media) ? m.media : [])),
+              };
+              hydratedMembers.push(mergedMember);
+              memberMediaTotal += Math.max(
+                parseCountField(mergedMember.media_count),
+                parseCountField(mergedMember.own_media),
+                mergedMember.media.length,
+              );
+              memberCommentsTotal += parseCommentCount(mergedMember);
+              for (const entry of mergedMember.media) {
+                if (entry && typeof entry === "object") {
+                  memberMedia.push({ ...entry, from: entry.from || { uid: mUid, title: mergedMember.title } });
+                }
+              }
+            }
+            parsed.members = hydratedMembers;
+            parsed.pendingCount = Math.max(parsed.pendingCount || 0, hydratedMembers.length);
+            if (memberMedia.length) {
+              const combinedMedia = extractMediaRefs(
+                { media: [...(Array.isArray(parsed.rawItem?.media) ? parsed.rawItem.media : []), ...memberMedia] },
+                parsed.bodyText || "",
+                parsed.reviewNote || "",
+                { projectId: parsed.projectId, currentProjectId },
+              );
+              if (combinedMedia.length) parsed.media = combinedMedia;
+            }
+            parsed.mediaCount = Math.max(parsed.mediaCount || 0, memberMediaTotal, parsed.media.length);
+            parsed.commentCount = Math.max(parsed.commentCount || 0, memberCommentsTotal);
+            parsed.rawItem = { ...(parsed.rawItem || {}), members: hydratedMembers };
           }
           if (unitLookup && parsed.projectId === currentProjectId) {
             const fullUnit = unitLookup.get(parsed.unitUid);
@@ -1159,9 +1274,13 @@ export function parseBoardFeed(boardJson, { currentProjectId = "", unitLookup = 
             assignedKey: winner.assignedKey || loser.assignedKey,
             replyId: winner.replyId ?? loser.replyId ?? null,
             replyKey: winner.replyKey || loser.replyKey || "",
+            noticeAction: winner.noticeAction || loser.noticeAction || "",
+            noticeNoComment: Boolean(winner.noticeNoComment || loser.noticeNoComment),
             media: mergedMedia,
             mediaCount: Math.max(winner.mediaCount || 0, loser.mediaCount || 0, mergedMedia?.length || 0),
             commentCount: Math.max(winner.commentCount || 0, loser.commentCount || 0),
+            isAutoGroup: Boolean(winner.isAutoGroup || loser.isAutoGroup),
+            members: (winner.members?.length ? winner.members : loser.members) || [],
             branches: [...new Set([...(winner.branches || []), ...(loser.branches || [])])],
           });
         }
@@ -1320,6 +1439,8 @@ export function parseProjectFallbackFeed({
       assignedKey: winner.assignedKey || loser.assignedKey,
       replyId: winner.replyId ?? loser.replyId ?? null,
       replyKey: winner.replyKey || loser.replyKey || "",
+      noticeAction: winner.noticeAction || loser.noticeAction || "",
+      noticeNoComment: Boolean(winner.noticeNoComment || loser.noticeNoComment),
       media: mergedMedia,
       mediaCount: Math.max(winner.mediaCount || 0, loser.mediaCount || 0, mergedMedia?.length || 0),
       commentCount: Math.max(winner.commentCount || 0, loser.commentCount || 0),
@@ -2162,9 +2283,9 @@ export function restoreFeedScrollTop({ anchor = null, rect = null, boxTop = 0, c
   return fallbackTop == null || !Number.isFinite(fallback) ? null : fallback;
 }
 
-const VALID_NEEDS_KEY_RE = /^(?:u:.+|a:.+|c:\d+|rg:RG-\d+)$/;
+const VALID_NEEDS_KEY_RE = /^(?:u:.+|a:.+|c:\d+|m:\d+|am:\d+|rgm:\d+|op:\d+|rg:RG-\d+)$/;
 
-/** Mirrors server store.ValidNeedsKey: `u:<uid>`, `a:<uid>`, `c:<id>`, or `rg:RG-<n>` (<= 120 chars). */
+/** Mirrors server store.ValidNeedsKey: `u:<uid>`, `a:<uid>`, `c:<id>`, `m:<id>`, `am:<id>`, `rgm:<id>`, `op:<id>`, or `rg:RG-<n>` (<= 120 chars). */
 export function isValidNeedsKey(key) {
   return typeof key === "string" && key.length <= 120 && VALID_NEEDS_KEY_RE.test(key);
 }

@@ -176,6 +176,23 @@ func boardCards(ip *boardProject, cards []store.NeedsCard, seen store.NeedsSeen,
 			"title", title, "excerpt", card.Excerpt, "lines", boardStrings(card.Lines), "assignee", card.Assignee, "by", by,
 			"since", since, "count", int64(len(card.Items)), "new", fresh,
 			"media_count", card.MediaCount, "comments", card.Comments)
+		if len(card.Members) > 0 {
+			members := make([]any, 0, len(card.Members))
+			for _, m := range card.Members {
+				mo := pyjson.NewObject("uid", m.UID, "type", m.Type, "title", m.Title, "status", m.Status,
+					"review_kind", m.ReviewKind, "review_note", m.ReviewNote, "excerpt", m.Excerpt,
+					"assignee", m.Assignee, "media_count", m.MediaCount, "comments", m.Comments)
+				members = append(members, mo)
+			}
+			item.Set("members", members)
+		}
+		if len(card.Media) > 0 {
+			mediaList := make([]any, 0, len(card.Media))
+			for _, mm := range card.Media {
+				mediaList = append(mediaList, mm)
+			}
+			item.Set("media", mediaList)
+		}
 		store.SetWriter(item, writer) // labelled after the workers (labelBoard)
 		kind := "review"
 		if card.Kind == "decision" {

@@ -69,6 +69,14 @@ type Viewer struct {
 	// present in the same project: unowned or dead-owner updates will NOT
 	// broadcast-wake unrelated sibling sessions to prevent task hijacking.
 	MultiSession bool
+	// CanMentionSession reports whether commentAuthor is allowed to @-mention
+	// ARK session sessionID (same privacy rule as maySeeSession). nil = allow.
+	CanMentionSession func(commentAuthor, sessionID string) bool
+	// IsExternalAgentHandle reports whether handle identifies a registered
+	// external agent in this project (excluding generic @agent/@agents, human
+	// usernames, and ARK sessions), so explicit external @mentions suppress
+	// double-waking the unit's ARK owner.
+	IsExternalAgentHandle func(handle string) bool
 	// ForYou keeps only the items meant for this viewer (for_you).
 	ForYou bool
 }
@@ -261,6 +269,10 @@ func (v Viewer) mentions(body string) bool {
 	return v.explicitMention(body) || v.genericMention(body)
 }
 
+func (v Viewer) mentionsRow(r store.UpdateRow, body string) bool {
+	return v.mentionsMySession(r) || v.explicitExternalMention(body) || v.genericMention(body)
+}
+
 func (v Viewer) mentionsMySession(r store.UpdateRow) bool {
 	sid := v.sessionID()
 	if sid == "" {
@@ -269,15 +281,23 @@ func (v Viewer) mentionsMySession(r store.UpdateRow) bool {
 	return contains(v.mentionedLiveSessions(r), sid)
 }
 
+func rowCommentAuthor(r store.UpdateRow) string {
+	if r.Comment != nil && strings.TrimSpace(r.Comment.Author) != "" {
+		return strings.TrimSpace(r.Comment.Author)
+	}
+	if r.Action == "review.group.comment" && r.Detail != nil {
+		if a := strings.TrimSpace(pyjson.Str(r.Detail.Value("author"))); a != "" {
+			return a
+		}
+	}
+	return strings.TrimPrefix(strings.TrimSpace(r.Actor), "human:")
+}
+
 func (v Viewer) isOwnCommentAuthor(r store.UpdateRow) bool {
 	if v.User == "" {
 		return true
 	}
-	if r.Comment != nil && strings.TrimSpace(r.Comment.Author) != "" {
-		return v.isUser(r.Comment.Author)
-	}
-	actor := strings.TrimPrefix(strings.TrimSpace(r.Actor), "human:")
-	return v.isUser(actor)
+	return v.isUser(rowCommentAuthor(r))
 }
 
 func (v Viewer) eligibleForGenericMention(r store.UpdateRow) bool {
@@ -298,7 +318,7 @@ func (v Viewer) commentBypassesMine(r store.UpdateRow, body string) bool {
 	if body == "" {
 		return false
 	}
-	if v.mentionsMySession(r) || v.explicitMention(body) {
+	if v.mentionsMySession(r) || v.explicitExternalMention(body) {
 		return true
 	}
 	return v.genericMention(body) && v.eligibleForGenericMention(r)
@@ -425,7 +445,7 @@ func (v Viewer) classify(r store.UpdateRow, messages map[int64]*pyjson.Object, a
 		default:
 			if c.ReplyTo != 0 && v.ownAgent(c.ReplyToAuthor) {
 				kind, verb = KindReply, "replied to your comment on"
-			} else if v.mentions(c.Body) {
+			} else if v.mentionsRow(r, c.Body) {
 				kind, verb = KindMention, "mentioned you on"
 			}
 		}
@@ -571,7 +591,7 @@ func (v Viewer) groupItems(r store.UpdateRow) []*pyjson.Object {
 		return nil
 	}
 	creator := pyjson.Str(r.Detail.Value("created_by"))
-	mine := v.ownAgent(creator) || (v.User != "" && strings.EqualFold(creator, "human:"+v.User))
+	mine := v.ownAgent(creator) || (v.User != "" && strings.EqualFold(creator, "human:"+v.User)) || v.owns(r)
 	if v.Mine && !mine && !v.commentBypassesMine(r, rowCommentBody(r)) {
 		return nil
 	}
@@ -601,7 +621,7 @@ func (v Viewer) groupItems(r store.UpdateRow) []*pyjson.Object {
 	case "review.group.comment":
 		body := pyjson.Str(r.Detail.Value("body"))
 		kind, verb := KindComment, "commented on review group"
-		if v.mentions(body) {
+		if v.mentionsRow(r, body) {
 			kind, verb = KindMention, "mentioned you on review group"
 		}
 		it = v.item(r, kind, fmt.Sprintf("%s %s %s: %s", r.Actor, verb, label, excerpt(body)))

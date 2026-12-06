@@ -19,13 +19,13 @@ import android.widget.TextView;
 import com.masteryip.arkstudio.ui.Ui;
 
 /** The mobile Web modal's header, margins and actions, shared by both native dialog implementations. */
-final class ArkDialogs {
+public final class ArkDialogs {
     private ArkDialogs() {}
 
-    static final class Platform extends android.app.AlertDialog.Builder {
+    public static final class Platform extends android.app.AlertDialog.Builder {
         private CharSequence heading;
         private boolean dismissable = true;
-        Platform(Context c) { super(c); }
+        public Platform(Context c) { super(c); }
         @Override public Platform setTitle(int id) { return setTitle(getContext().getText(id)); }
         @Override public Platform setTitle(CharSequence title) { heading = title; super.setTitle(title); return this; }
         @Override public Platform setCancelable(boolean value) { dismissable = value; super.setCancelable(value); return this; }

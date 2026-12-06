@@ -46,9 +46,22 @@ public class ShellActivity extends BaseActivity {
     private static final int REQ_POST_NOTIFICATIONS = 4091;
     private static final String PREF_ASKED_NOTIFY = "asked_post_notifications_v1";
     private static final long RESUME_DEFER_MS = 260L;
+    private static final long STARTUP_UPDATE_DELAY_MS = 2400L;
     private int current = -1;
     private boolean resumed;
     private boolean preloadScheduled;
+    private boolean startupUpdateScheduled;
+    private final com.masteryip.arkstudio.update.Updater.Listener updateListener = this::syncUpdateIndicator;
+    private final Runnable startupUpdateCheckTask = () -> {
+        if (!resumed || isFinishing() || isDestroyed()) return;
+        com.masteryip.arkstudio.update.Updater.checkIfDue(this, check -> {
+            syncUpdateIndicator();
+            if (!resumed || isFinishing() || isDestroyed()) return;
+            if (com.masteryip.arkstudio.update.Updater.shouldShowPrompt(this, check)) {
+                com.masteryip.arkstudio.update.UpdatePromptSheet.show(this, check);
+            }
+        });
+    };
     private final Runnable preloadTabsTask = () -> {
         if (!simpleMode || isFinishing() || isDestroyed() || session == null || api == null) return;
         SimpleFeedCache.preloadSimpleTabs(this, api, session, this::applyProfileAvatar);
@@ -422,6 +435,14 @@ public class ShellActivity extends BaseActivity {
         }
         Async.main().removeCallbacks(badgeSyncTicker);
         Async.main().postDelayed(badgeSyncTicker, FOREGROUND_BADGE_SYNC_MS);
+        com.masteryip.arkstudio.update.Updater.recordVersionSeen(this);
+        com.masteryip.arkstudio.update.Updater.addListener(updateListener);
+        syncUpdateIndicator();
+        if (!startupUpdateScheduled) {
+            startupUpdateScheduled = true;
+            Async.main().removeCallbacks(startupUpdateCheckTask);
+            Async.main().postDelayed(startupUpdateCheckTask, STARTUP_UPDATE_DELAY_MS);
+        }
         pages[current].show();
         if (simpleMode) {
             scheduleSimplePreload();
@@ -533,12 +554,24 @@ public class ShellActivity extends BaseActivity {
         return computed;
     }
 
+    private void syncUpdateIndicator() {
+        boolean hasUpdate = com.masteryip.arkstudio.update.Updater.hasPendingUpdate(this);
+        if (workspaceBar != null) {
+            workspaceBar.setUpdateAvailable(hasUpdate);
+        }
+        if (simpleMode && pages != null && pages.length > SIMPLE_TAB_ME && pages[SIMPLE_TAB_ME] instanceof SimpleMePage) {
+            ((SimpleMePage) pages[SIMPLE_TAB_ME]).refreshFromScopeOrLayout();
+        }
+    }
+
     @Override
     protected void onPause() {
         super.onPause();
         resumed = false;
+        com.masteryip.arkstudio.update.Updater.removeListener(updateListener);
         Async.main().removeCallbacks(resumeDeferredTask);
         Async.main().removeCallbacks(badgeSyncTicker);
+        Async.main().removeCallbacks(startupUpdateCheckTask);
         if (current >= 0) pages[current].hide();
     }
 

@@ -124,6 +124,35 @@ func TestSSHArgvSharesConnections(t *testing.T) {
 	}
 }
 
+func TestSSHMuxDirRespectsUnixSocketLimit(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX Unix domain socket path test")
+	}
+	longTmp := "/var/lib/ark-studio/runtime/sys-cache/tmp"
+	// With a deep TMPDIR in production, pickSSHMuxDir must skip it and return a short
+	// private directory whose "<dir>/<40-byte %C>.<16-byte tmp>" fits <= 103 bytes.
+	got := pickSSHMuxDir(longTmp, "", os.Getuid())
+	if got == "" {
+		t.Fatal("expected short fallback mux dir when TMPDIR is too long")
+	}
+	if strings.HasPrefix(got, longTmp) {
+		t.Fatalf("pickSSHMuxDir must not choose over-long TMPDIR %q, got %q", longTmp, got)
+	}
+	if len(got) > maxSSHMuxDirLen {
+		t.Fatalf("mux dir %q too long (%d > %d)", got, len(got), maxSSHMuxDirLen)
+	}
+	// Verify worst-case OpenSSH ControlPath temp bind path fits both macOS (103) and Linux (107).
+	worstPath := got + "/" + strings.Repeat("a", 40) + "." + strings.Repeat("x", 16)
+	if len(worstPath) > 103 {
+		t.Fatalf("worst-case ControlPath %q exceeds 103-byte Unix socket limit: %d", worstPath, len(worstPath))
+	}
+	// When both TMPDIR and XDG_RUNTIME_DIR are over-long, still falls back to /tmp/ark-gpu-<uid>.
+	got2 := pickSSHMuxDir(longTmp, longTmp+"/xdg-runtime-very-long", os.Getuid())
+	if len(got2) == 0 || len(got2) > maxSSHMuxDirLen {
+		t.Fatalf("expected /tmp fallback under %d bytes, got %q (%d)", maxSSHMuxDirLen, got2, len(got2))
+	}
+}
+
 func TestSSHOptimizationsAndSystemParsing(t *testing.T) {
 	server := pyjson.NewObject("name", "box", "host", "box.example", "port", int64(2222), "user", "u")
 	argv := BuildCommandArgv(server, "ssh", 30, "echo hi")

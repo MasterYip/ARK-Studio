@@ -37,6 +37,7 @@ import (
 var (
 	taskNotificationRe = regexp.MustCompile(`(?s)<task-notification>(.*?)</task-notification>`)
 	taskTagRe          = regexp.MustCompile(`(?s)<([a-z_-]+)>(.*?)</[a-z_-]+>`)
+	taskUsageKVRe      = regexp.MustCompile(`(?m)^\s*([a-z_]+)\s*:\s*(\d+)\s*$`)
 	streamLineRe       = regexp.MustCompile(`^\{\s*"(type|parent_tool_use_id|session_id|uuid)"\s*:`)
 	brokenTypeRe       = regexp.MustCompile(`^\{\s*"type"\s*:\s*"([a-z_]+)"`)
 	brokenToolUseRe    = regexp.MustCompile(`"tool_use_id"\s*:\s*"([A-Za-z0-9_-]+)"`)
@@ -108,6 +109,75 @@ func (b *transcriptBuilder) taskFor(taskID, toolUseID string, at any) *pyjson.Ob
 	return task
 }
 
+// claudeUsageTotal returns total tokens for a Claude usage object, using
+// total_tokens when explicitly present or summing input + output + cache_read
+// + cache_creation tokens otherwise.
+func claudeUsageTotal(u *pyjson.Object) int64 {
+	if u == nil {
+		return 0
+	}
+	if tot, ok := pyIntValue(u.Value("total_tokens")); ok && tot > 0 {
+		return tot
+	}
+	var total int64
+	for _, k := range []string{"input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"} {
+		if n, ok := pyIntValue(u.Value(k)); ok && n > 0 {
+			total += n
+		}
+	}
+	return total
+}
+
+func applyClaudeTaskUsage(task, u *pyjson.Object) {
+	if task == nil || u == nil {
+		return
+	}
+	for _, k := range []string{"total_tokens", "tool_uses", "duration_ms"} {
+		if n, ok := pyIntValue(u.Value(k)); ok {
+			if k == "total_tokens" {
+				if n <= 0 {
+					continue
+				}
+				if prev, _ := pyIntValue(task.Value(k)); n < prev {
+					continue
+				}
+			}
+			task.Set(k, n)
+		}
+	}
+	if tot := claudeUsageTotal(u); tot > 0 {
+		if prev, _ := pyIntValue(task.Value("total_tokens")); tot > prev {
+			task.Set("total_tokens", tot)
+		}
+	}
+}
+
+func parseTaskUsageBlock(raw string) *pyjson.Object {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil
+	}
+	if obj, ok := parseObject(raw); ok && obj != nil {
+		return obj
+	}
+	out := pyjson.NewObject()
+	for _, m := range taskTagRe.FindAllStringSubmatch(raw, -1) {
+		k := strings.ReplaceAll(strings.TrimSpace(m[1]), "-", "_")
+		if n, ok := pyIntValue(strings.TrimSpace(m[2])); ok && n >= 0 {
+			out.Set(k, n)
+		}
+	}
+	for _, m := range taskUsageKVRe.FindAllStringSubmatch(raw, -1) {
+		if n, ok := pyIntValue(m[2]); ok && n >= 0 {
+			out.Set(m[1], n)
+		}
+	}
+	if out.Len() == 0 {
+		return nil
+	}
+	return out
+}
+
 // taskEvent applies one task event (fields as in Claude Code's system
 // events) to its record.
 func (b *transcriptBuilder) taskEvent(sub string, o *pyjson.Object, at any) {
@@ -150,11 +220,7 @@ func (b *transcriptBuilder) taskEvent(sub string, o *pyjson.Object, at any) {
 			task.Set("last_tool", truncate(tool, 80))
 		}
 		if u, ok := o.Value("usage").(*pyjson.Object); ok {
-			for _, k := range []string{"total_tokens", "tool_uses", "duration_ms"} {
-				if n, ok := pyIntValue(u.Value(k)); ok {
-					task.Set(k, n)
-				}
-			}
+			applyClaudeTaskUsage(task, u)
 		}
 	case "task_notification":
 		if s := firstString(o, "status"); s != "" {
@@ -167,6 +233,9 @@ func (b *transcriptBuilder) taskEvent(sub string, o *pyjson.Object, at any) {
 		}
 		if f := firstString(o, "output_file", "output-file"); f != "" {
 			task.Set("output_file", truncate(f, maxTaskText)) // its output (background notices, busy.go)
+		}
+		if u, ok := o.Value("usage").(*pyjson.Object); ok {
+			applyClaudeTaskUsage(task, u)
 		}
 		task.Set("ended_at", at)
 	}
@@ -183,7 +252,14 @@ func (b *transcriptBuilder) taskNotificationText(text string, at any) bool {
 	for _, block := range blocks {
 		o := pyjson.NewObject()
 		for _, m := range taskTagRe.FindAllStringSubmatch(block[1], -1) {
-			o.Set(m[1], strings.TrimSpace(m[2]))
+			val := strings.TrimSpace(m[2])
+			if m[1] == "usage" {
+				if u := parseTaskUsageBlock(val); u != nil {
+					o.Set("usage", u)
+					continue
+				}
+			}
+			o.Set(m[1], val)
 		}
 		b.taskEvent("task_notification", o, at)
 	}
@@ -344,15 +420,26 @@ func (b *transcriptBuilder) childLine(parent string, obj *pyjson.Object, at any)
 		}
 	}
 	if u, ok := message.Value("usage").(*pyjson.Object); ok {
-		total := int64(0)
-		for _, k := range []string{"input_tokens", "output_tokens"} {
-			if n, ok := pyIntValue(u.Value(k)); ok {
-				total += n
-			}
-		}
+		total := claudeUsageTotal(u)
 		if total > 0 {
-			prev, _ := item.Value("child_tokens").(int64)
-			item.Set("child_tokens", prev+total)
+			delta := total
+			if msgID := strOr(message.Value("id")); msgID != "" {
+				if b.childMsgUsage == nil {
+					b.childMsgUsage = map[string]int64{}
+				}
+				mkey := parent + "\x00" + msgID
+				prevMsg := b.childMsgUsage[mkey]
+				if total <= prevMsg {
+					delta = 0
+				} else {
+					delta = total - prevMsg
+					b.childMsgUsage[mkey] = total
+				}
+			}
+			if delta > 0 {
+				prev, _ := item.Value("child_tokens").(int64)
+				item.Set("child_tokens", prev+delta)
+			}
 		}
 	}
 }

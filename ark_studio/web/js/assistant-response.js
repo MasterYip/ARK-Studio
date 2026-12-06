@@ -73,12 +73,89 @@ export function assistantRichText(text) {
   return root;
 }
 
+export function setScrollTopInstant(thread, top) {
+  if (!thread) return;
+  const target = Math.max(0, Number(top) || 0);
+  const prev = thread.style ? thread.style.scrollBehavior : undefined;
+  if (thread.style) thread.style.scrollBehavior = "auto";
+  thread.scrollTop = target;
+  if (thread.style) thread.style.scrollBehavior = prev || "";
+}
+
+export function scrollAssistantToBottom(thread) {
+  if (!thread) return;
+  const snap = () => {
+    if (thread.isConnected === false) return;
+    setScrollTopInstant(thread, thread.scrollHeight || 0);
+  };
+  snap();
+  if (typeof requestAnimationFrame === "function") {
+    requestAnimationFrame(() => {
+      snap();
+      requestAnimationFrame(snap);
+    });
+  }
+}
+
 export function followAssistantThread(thread) {
   let pinned = true;
+  let expectedTop = null;
+  let lastEventProgrammatic = false;
+  let snapRunId = 0;
+
+  const applyTop = (top) => {
+    const before = Number(thread.scrollTop) || 0;
+    setScrollTopInstant(thread, top);
+    const after = Number(thread.scrollTop) || 0;
+    expectedTop = Math.abs(after - before) > 0.5 ? after : null;
+  };
+
   thread.addEventListener("scroll", () => {
-    pinned = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 60;
+    const current = Number(thread.scrollTop) || 0;
+    if (expectedTop !== null && Math.abs(current - expectedTop) <= 2) {
+      expectedTop = null;
+      lastEventProgrammatic = true;
+      return;
+    }
+    expectedTop = null;
+    lastEventProgrammatic = false;
+    if ((thread.clientHeight || 0) <= 0) return;
+    pinned = (thread.scrollHeight || 0) - current - (thread.clientHeight || 0) < 60;
   });
-  return (force = false) => { if (force || pinned) thread.scrollTop = thread.scrollHeight; };
+
+  const follow = (force = false) => {
+    if (!force && !pinned) return;
+    if (force) pinned = true;
+    applyTop(thread.scrollHeight || 0);
+  };
+
+  follow.toBottom = () => {
+    pinned = true;
+    const runId = ++snapRunId;
+    const snap = () => {
+      if (snapRunId !== runId || !pinned || thread.isConnected === false) return;
+      applyTop(thread.scrollHeight || 0);
+    };
+    snap();
+    if (typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(() => {
+        snap();
+        requestAnimationFrame(snap);
+      });
+    }
+  };
+
+  follow.setScrollTop = (top) => {
+    snapRunId += 1;
+    applyTop(top);
+    if ((thread.clientHeight || 0) > 0) {
+      pinned = (thread.scrollHeight || 0) - (Number(thread.scrollTop) || 0) - (thread.clientHeight || 0) < 60;
+    }
+  };
+
+  follow.isProgrammaticScroll = () => lastEventProgrammatic;
+  follow.isPinned = () => pinned;
+  return follow;
 }
 
 // Shared by the full chat and dock. Keep details and focus intact between deltas.

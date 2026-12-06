@@ -140,6 +140,10 @@ func (s *Store) UpdatesSince(ctx context.Context, after int64, limit int) (*Upda
 		if err != nil {
 			return err
 		}
+		groupWriters, err := reviewGroupWriters(ctx, q, rows)
+		if err != nil {
+			return err
+		}
 		var index map[int64]assigneeEntry
 		for _, r := range rows {
 			row := UpdateRow{ID: r.Int("id"), At: r.Str("at"), Actor: r.Str("actor"), Action: r.Str("action"),
@@ -148,6 +152,10 @@ func (s *Store) UpdatesSince(ctx context.Context, after int64, limit int) (*Upda
 				Priority: strOrEmpty(r.Get("importance"))}
 			if id, ok := r.Get("unit_id").(int64); ok {
 				row.UnitID, row.Creator, row.Writers = id, creators[id], writers[id]
+			} else if strings.HasPrefix(row.Action, "review.group.") {
+				if ref := pyjson.Str(row.Detail.Value("review")); ref != "" {
+					row.Writers = groupWriters[ref]
+				}
 			}
 			if row.UnitID != 0 && row.UID != "" {
 				if index == nil {
@@ -243,6 +251,61 @@ func unitWriters(ctx context.Context, q sqlitedb.Querier, units map[int64]string
 			if handsToReview(action, d) {
 				uw.Review = w
 			}
+		}
+	}
+	return out, nil
+}
+
+// reviewGroupWriters maps review group refs ("RG-<id>") referenced by
+// review.group.* rows to the agent writers that created, updated, or
+// resubmitted each group (for strict owner routing in agentwatch).
+func reviewGroupWriters(ctx context.Context, q sqlitedb.Querier, rows []sqlitedb.Row) (map[string]*UnitWriters, error) {
+	refs := map[string]bool{}
+	for _, r := range rows {
+		if !strings.HasPrefix(r.Str("action"), "review.group.") {
+			continue
+		}
+		d := parseDetail(r.Get("detail_json"))
+		if ref := pyjson.Str(d.Value("review")); ref != "" {
+			refs[ref] = true
+		}
+	}
+	if len(refs) == 0 {
+		return nil, nil
+	}
+	found, err := sqlitedb.Query(ctx, q, `SELECT action, detail_json FROM activity
+         WHERE unit_id IS NULL AND actor LIKE 'agent:%'
+           AND action IN ('review.group.create', 'review.group.resubmit', 'review.group.update')
+         ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]*UnitWriters{}
+	for _, r := range found {
+		d := parseDetail(r.Get("detail_json"))
+		ref := pyjson.Str(d.Value("review"))
+		if ref == "" || !refs[ref] {
+			continue
+		}
+		w := WriterOf(d)
+		if !w.Known() {
+			continue
+		}
+		uw := out[ref]
+		if uw == nil {
+			uw = &UnitWriters{}
+			out[ref] = uw
+		}
+		uw.Edited = w
+		switch r.Str("action") {
+		case "review.group.create":
+			if !uw.created {
+				uw.Created = w
+				uw.created = true
+			}
+			uw.Review = w
+		case "review.group.resubmit":
+			uw.Review = w
 		}
 	}
 	return out, nil

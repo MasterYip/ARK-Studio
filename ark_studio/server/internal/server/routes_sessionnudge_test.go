@@ -256,3 +256,117 @@ printf '{"type":"final","sessionId":"%s","reason":{"kind":"completed"},"text":"d
 		t.Fatalf("turn 2 stdin missing ARK UPDATE:\n%s", stdinStr)
 	}
 }
+
+// T-0366 E2E: multi-user auth mode isolates AnyAgent, routes review group
+// actions strictly to the group's owner session, enforces private-session
+// @s_<id> privacy, and surfaces RG-n @username mentions to human replies/push.
+func TestNudgeT0366CrossUserReviewGroupAndMentions(t *testing.T) {
+	app, team := authDesktopApp(t)
+	ctx := context.Background()
+	ownerID, _ := app.Org.UserIDFor(ctx, "owner")
+	anaID, _ := app.Org.UserIDFor(ctx, "ana")
+	if err := app.Org.SetProjectGrant(ctx, team, anaID, "write", ownerID); err != nil {
+		t.Fatal(err)
+	}
+
+	sOwnerPriv := startAuthFakeSession(t, app, team, "owner", "Owner private", false)
+	sOwnerSibling := startAuthFakeSession(t, app, team, "owner", "Owner sibling", false)
+	sAna := startAuthFakeSession(t, app, team, "ana", "Ana worker", false)
+
+	ownerWeb := asIn(app, "owner", team)
+	anaWeb := asIn(app, "ana", team)
+	anaTok := issueTestToken(t, app, "ana")
+	anaAgent := map[string]string{
+		"Authorization": "Bearer " + anaTok,
+		"X-ARK-Project": team,
+		"X-ARK-Session": sAna.ID,
+	}
+
+	// Ana's session creates two units and a review group RG-1.
+	mkUnit := func(title string) string {
+		r := mustOK(t, gpuCall(t, app, "POST", "/api/agent/v1/units", map[string]any{
+			"type": "task", "title": title, "body": "## Summary\nready",
+		}, anaAgent), "create "+title)
+		return r.body["unit"].(map[string]any)["uid"].(string)
+	}
+	u1 := mkUnit("Ana task 1")
+	u2 := mkUnit("Ana task 2")
+	rgRes := mustOK(t, gpuCall(t, app, "POST", "/api/agent/v1/reviews", map[string]any{
+		"title":       "Ana delivery group",
+		"summary":     "Two units",
+		"review_note": "See [Summary](#summary)",
+		"members":     []string{u1, u2},
+	}, anaAgent), "create review group")
+	rgID := rgRes.body["review"].(map[string]any)["id"].(string)
+
+	d := app.NudgeDeps()
+	_, top, err := d.Top(ctx, team)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Owner comments on Ana's unit AND comments on RG-1 mentioning @ana.
+	mustOK(t, gpuCall(t, app, "POST", "/api/units/"+u1+"/comments", map[string]any{"body": "Please double-check u1"}, ownerWeb), "comment u1")
+	mustOK(t, gpuCall(t, app, "POST", "/api/reviews/"+rgID+"/comments", map[string]any{"body": "@ana please verify " + rgID}, ownerWeb), "comment rg")
+
+	// Ana's session gets BOTH updates; Owner's sessions get ZERO (no AnyAgent leak, no RG broadcast).
+	bAna, err := d.Since(ctx, sessionnudge.Session{ID: sAna.ID, ProjectID: team, User: "ana"}, top)
+	if err != nil || len(bAna.Items) < 2 {
+		t.Fatalf("ana session should receive unit + RG updates: err=%v items=%d", err, len(bAna.Items))
+	}
+	for _, sO := range []string{sOwnerPriv.ID, sOwnerSibling.ID} {
+		bO, err := d.Since(ctx, sessionnudge.Session{ID: sO, ProjectID: team, User: "owner"}, top)
+		if err != nil || len(bO.Items) != 0 {
+			t.Fatalf("owner session %s must receive 0 items for ana's unit/RG, got err=%v items=%d", sO, err, len(bO.Items))
+		}
+	}
+
+	// 2. P1: Ana sees the RG-1 @ana mention in /api/needs/replies and /api/notifications,
+	// and can mark rgm:<id> seen with HTTP 200.
+	rep := mustOK(t, gpuCall(t, app, "GET", "/api/needs/replies", nil, anaWeb), "ana replies")
+	repItems, _ := rep.body["items"].([]any)
+	rgKey := ""
+	for _, raw := range repItems {
+		it := raw.(map[string]any)
+		if it["uid"] == rgID && it["type"] == "review_group" && it["kind"] == "mention" {
+			rgKey, _ = it["key"].(string)
+		}
+	}
+	if !strings.HasPrefix(rgKey, "rgm:") {
+		t.Fatalf("expected rgm:<id> review_group mention in /api/needs/replies, got %s", rep.raw)
+	}
+	feed := readFeed(t, app, "", sessionCookie(app, "ana"))
+	foundNotify := false
+	for _, it := range feed.Items {
+		if it.Kind == "reply" && strings.HasPrefix(it.ID, "rgmention:") && it.Link["type"] == "review_group" && it.Link["ref"] == rgID {
+			foundNotify = true
+		}
+	}
+	if !foundNotify {
+		t.Fatalf("expected rgmention notification for ana in /api/notifications: %+v", feed.Items)
+	}
+	mustOK(t, gpuCall(t, app, "POST", "/api/needs/seen", map[string]any{"items": []string{rgKey}}, anaWeb), "mark rgm seen")
+
+	// 3. P2: Ana (write member, not admin) hand-typing @<sOwnerPriv> must NOT wake Owner's private session.
+	_, top2, err := d.Top(ctx, team)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustOK(t, gpuCall(t, app, "POST", "/api/units/"+u2+"/comments", map[string]any{"body": "@" + sOwnerPriv.ID + " try waking private"}, anaWeb), "ana private @s")
+	bPriv, err := d.Since(ctx, sessionnudge.Session{ID: sOwnerPriv.ID, ProjectID: team, User: "owner"}, top2)
+	if err != nil || len(bPriv.Items) != 0 {
+		t.Fatalf("private owner session must NOT be woken by non-admin ana's hand-typed @s_: err=%v items=%d", err, len(bPriv.Items))
+	}
+
+	// Once Owner marks sOwnerPriv as shared=true, Ana's @<sOwnerPriv> DOES wake it.
+	app.Sessions.SetMeta(sOwnerPriv, "shared", true)
+	_, top3, err := d.Top(ctx, team)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustOK(t, gpuCall(t, app, "POST", "/api/units/"+u2+"/comments", map[string]any{"body": "@" + sOwnerPriv.ID + " now shared"}, anaWeb), "ana shared @s")
+	bShared, err := d.Since(ctx, sessionnudge.Session{ID: sOwnerPriv.ID, ProjectID: team, User: "owner"}, top3)
+	if err != nil || len(bShared.Items) != 1 {
+		t.Fatalf("shared owner session should be woken by ana's @s_: err=%v items=%d", err, len(bShared.Items))
+	}
+}

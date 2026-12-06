@@ -18,6 +18,7 @@ import (
 	"regexp"
 	"strings"
 
+	"arkstudio/go/internal/compat/pyjson"
 	"arkstudio/go/internal/sqlitedb"
 )
 
@@ -49,8 +50,10 @@ func ParseMentions(body string) []string {
 	return out
 }
 
-// mentionCards lists the open mentions newer than cutoff (ReplyCards).
+// mentionCards lists the open mentions newer than cutoff (ReplyCards),
+// covering both unit_comments ("m:<id>") and review_group_comments ("rgm:<id>").
 func mentionCards(ctx context.Context, q sqlitedb.Querier, cutoff string) ([]ReplyCard, error) {
+	var out []ReplyCard
 	rows, err := sqlitedb.Query(ctx, q, `SELECT c.id, c.author, c.body, c.created_at, c.unit_id,
             COALESCE(p.author, '') AS parent_author, u.uid, u.title, u.type
         FROM unit_comments c
@@ -58,44 +61,144 @@ func mentionCards(ctx context.Context, q sqlitedb.Querier, cutoff string) ([]Rep
         LEFT JOIN unit_comments p ON p.id=c.reply_to AND p.unit_id=c.unit_id
         WHERE c.resolved_at IS NULL AND u.archived=0 AND instr(c.body, '@')>0 AND c.created_at>=?
         ORDER BY c.created_at DESC, c.id DESC LIMIT 500`, cutoff)
+	if err != nil {
+		return nil, err
+	}
+	if len(rows) > 0 {
+		// Who answered which comment since (reply_to), to drop answered mentions.
+		answered := map[int64]map[string]bool{}
+		ids := make([]any, 0, len(rows))
+		marks := make([]string, 0, len(rows))
+		for _, r := range rows {
+			ids = append(ids, r.Int("id"))
+			marks = append(marks, "?")
+		}
+		later, err := sqlitedb.Query(ctx, q, `SELECT reply_to, author FROM unit_comments WHERE reply_to IN (`+strings.Join(marks, ",")+`)`, ids...)
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range later {
+			id := r.Int("reply_to")
+			if answered[id] == nil {
+				answered[id] = map[string]bool{}
+			}
+			answered[id][strings.ToLower(r.Str("author"))] = true
+		}
+		for _, r := range rows {
+			author, parent := r.Str("author"), r.Str("parent_author")
+			var w Writer
+			for _, name := range ParseMentions(r.Str("body")) {
+				if sameUsername(name, author) || sameUsername(name, parent) || answered[r.Int("id")][strings.ToLower(name)] {
+					continue
+				}
+				if w == (Writer{}) {
+					if w, err = writerNear(ctx, q, author, r.Int("unit_id"), r.Str("created_at")); err != nil {
+						return nil, err
+					}
+				}
+				out = append(out, ReplyCard{ID: r.Int("id"), UID: r.Str("uid"), Title: r.Str("title"), Type: r.Str("type"),
+					Author: author, To: name, Body: r.Str("body"), Since: markTime(r.Get("created_at")), Mention: true, Writer: w})
+			}
+		}
+	}
+	rgMentions, err := reviewGroupMentionCards(ctx, q, cutoff)
+	if err != nil {
+		return nil, err
+	}
+	out = append(out, rgMentions...)
+	return out, nil
+}
+
+// reviewGroupMentionCards lists open @-mentions in review_group_comments
+// newer than cutoff, dropping mentions the named person answered on the same
+// group thread since.
+func reviewGroupMentionCards(ctx context.Context, q sqlitedb.Querier, cutoff string) ([]ReplyCard, error) {
+	has, err := hasReviewTables(ctx, q)
+	if err != nil || !has {
+		return nil, err
+	}
+	rows, err := sqlitedb.Query(ctx, q, `SELECT c.id, c.group_id, c.author, c.body, c.created_at, g.title
+        FROM review_group_comments c
+        JOIN review_groups g ON g.id=c.group_id
+        WHERE c.resolved_at IS NULL AND instr(c.body, '@')>0 AND c.created_at>=?
+        ORDER BY c.created_at DESC, c.id DESC LIMIT 500`, cutoff)
 	if err != nil || len(rows) == 0 {
 		return nil, err
 	}
-	// Who answered which comment since (reply_to), to drop answered mentions.
-	answered := map[int64]map[string]bool{}
-	ids := make([]any, 0, len(rows))
-	marks := make([]string, 0, len(rows))
+	// Track each person's latest comment id per group to drop answered mentions.
+	groupIDs := make([]any, 0, len(rows))
+	seenGroup := map[int64]bool{}
 	for _, r := range rows {
-		ids = append(ids, r.Int("id"))
-		marks = append(marks, "?")
+		gid := r.Int("group_id")
+		if !seenGroup[gid] {
+			seenGroup[gid] = true
+			groupIDs = append(groupIDs, gid)
+		}
 	}
-	later, err := sqlitedb.Query(ctx, q, `SELECT reply_to, author FROM unit_comments WHERE reply_to IN (`+strings.Join(marks, ",")+`)`, ids...)
+	latestByAuthor := map[int64]map[string]int64{}
+	later, err := sqlitedb.Query(ctx, q, `SELECT group_id, id, author FROM review_group_comments WHERE group_id IN (`+sqlitedb.Marks(len(groupIDs))+`)`, groupIDs...)
 	if err != nil {
 		return nil, err
 	}
 	for _, r := range later {
-		id := r.Int("reply_to")
-		if answered[id] == nil {
-			answered[id] = map[string]bool{}
+		gid := r.Int("group_id")
+		if latestByAuthor[gid] == nil {
+			latestByAuthor[gid] = map[string]int64{}
 		}
-		answered[id][strings.ToLower(r.Str("author"))] = true
+		key := strings.ToLower(strings.TrimSpace(r.Str("author")))
+		if r.Int("id") > latestByAuthor[gid][key] {
+			latestByAuthor[gid][key] = r.Int("id")
+		}
 	}
 	var out []ReplyCard
 	for _, r := range rows {
-		author, parent := r.Str("author"), r.Str("parent_author")
+		author := r.Str("author")
+		gid, cid := r.Int("group_id"), r.Int("id")
+		ref := groupRef(gid)
 		var w Writer
+		var wLoaded bool
 		for _, name := range ParseMentions(r.Str("body")) {
-			if sameUsername(name, author) || sameUsername(name, parent) || answered[r.Int("id")][strings.ToLower(name)] {
+			if sameUsername(name, author) || latestByAuthor[gid][strings.ToLower(name)] > cid {
 				continue
 			}
-			if w == (Writer{}) {
-				if w, err = writerNear(ctx, q, author, r.Int("unit_id"), r.Str("created_at")); err != nil {
+			if !wLoaded {
+				wLoaded = true
+				if w, err = reviewGroupCommentWriter(ctx, q, author, cid, ref, r.Str("created_at")); err != nil {
 					return nil, err
 				}
 			}
-			out = append(out, ReplyCard{ID: r.Int("id"), UID: r.Str("uid"), Title: r.Str("title"), Type: r.Str("type"),
-				Author: author, To: name, Body: r.Str("body"), Since: markTime(r.Get("created_at")), Mention: true, Writer: w})
+			out = append(out, ReplyCard{
+				ID: cid, UID: ref, Title: r.Str("title"), Type: "review_group",
+				Author: author, To: name, Body: r.Str("body"),
+				Since: markTime(r.Get("created_at")), Mention: true, Writer: w,
+			})
 		}
 	}
 	return out, nil
+}
+
+// reviewGroupCommentWriter resolves the agent Writer of an agent-authored
+// review group comment from the activity log.
+func reviewGroupCommentWriter(ctx context.Context, q sqlitedb.Querier, actor string, commentID int64, ref, at string) (Writer, error) {
+	if !isAgent(actor) {
+		return Writer{}, nil
+	}
+	rows, err := sqlitedb.Query(ctx, q, `SELECT detail_json FROM activity
+        WHERE unit_id IS NULL AND actor=? AND action='review.group.comment'
+        ORDER BY abs(julianday(at)-julianday(?)), id DESC LIMIT 20`, actor, at)
+	if err != nil {
+		return Writer{}, err
+	}
+	for _, r := range rows {
+		d := parseDetail(r.Get("detail_json"))
+		if id, ok := d.Value("comment_id").(int64); ok && id == commentID {
+			return WriterOf(d), nil
+		}
+		if pyjson.Str(d.Value("review")) == ref {
+			if w := WriterOf(d); w.Known() {
+				return w, nil
+			}
+		}
+	}
+	return Writer{}, nil
 }

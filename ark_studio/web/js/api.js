@@ -96,6 +96,7 @@ export function projectApi(project) {
     addComment: (id, body) => call(`/api/units/${u(id)}/comments`, { method: "POST", body }),
     resolveComment: (id, commentId, resolved = true) => call(`/api/units/${u(id)}/comments/${u(commentId)}/resolve`, { method: "POST", body: { resolved } }),
     sendAgentMessage: (body) => call("/api/agent-messages", { method: "POST", body }),
+    reviewGroup: (id) => call(`/api/reviews/${u(id)}`),
     decideReviewGroup: (id, body) => call(`/api/reviews/${u(id)}/decide`, { method: "POST", body }),
     reviewGroupComment: (id, body) => call(`/api/reviews/${u(id)}/comments`, { method: "POST", body }),
     schedules: () => call("/api/project/schedules"),

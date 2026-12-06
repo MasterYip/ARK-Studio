@@ -42,16 +42,24 @@ type tokenSample struct {
 	reported  bool // true = explicit usage / sub-agent usage delta; false = byte-estimate fallback
 }
 
+type claudeMsgUsage struct {
+	in        int64
+	out       int64
+	cacheRead int64
+	total     int64
+}
+
 type sessionTokenCache struct {
-	mu          sync.Mutex
-	off         int64
-	usedAt      time.Time
-	maxAt       time.Time
-	samples     []tokenSample
-	taskToTool  map[string]string
-	childAccum  map[string]int64
-	taskHigh    map[string]int64
-	agyReported map[string]map[string]int64
+	mu            sync.Mutex
+	off           int64
+	usedAt        time.Time
+	maxAt         time.Time
+	samples       []tokenSample
+	taskToTool    map[string]string
+	childAccum    map[string]int64
+	taskHigh      map[string]int64
+	agyReported   map[string]map[string]int64
+	claudeMsgHigh map[string]claudeMsgUsage
 }
 
 type tokenBucketCaches struct {
@@ -92,6 +100,7 @@ func (c *sessionTokenCache) reset() {
 	c.childAccum = nil
 	c.taskHigh = nil
 	c.agyReported = nil
+	c.claudeMsgHigh = nil
 }
 
 func (c *sessionTokenCache) advanceTaskHigh(key string, val int64) int64 {
@@ -225,18 +234,20 @@ func (c *sessionTokenCache) addUsageObj(at time.Time, u *pyjson.Object) bool {
 	}
 	inTok, _ := pyIntValue(u.Value("input_tokens"))
 	outTok, _ := pyIntValue(u.Value("output_tokens"))
-	cacheTok, _ := pyIntValue(u.Value("cache_read_input_tokens"))
+	cacheReadTok, _ := pyIntValue(u.Value("cache_read_input_tokens"))
+	cacheTok := cacheReadTok
 	if cacheTok == 0 {
 		cacheTok, _ = pyIntValue(u.Value("cached_input_tokens"))
 	}
+	cacheCreateTok, _ := pyIntValue(u.Value("cache_creation_input_tokens"))
 	totTok, _ := pyIntValue(u.Value("total_tokens"))
 	if totTok == 0 {
-		totTok = inTok + outTok
+		totTok = inTok + outTok + cacheReadTok + cacheCreateTok
 	}
 	if totTok <= 0 {
 		return false
 	}
-	if inTok == 0 && outTok == 0 && totTok > 0 {
+	if inTok == 0 && outTok == 0 && cacheTok == 0 && cacheCreateTok == 0 && totTok > 0 {
 		inTok = (totTok * 3) / 4
 		outTok = totTok - inTok
 	}
@@ -278,7 +289,10 @@ func (c *sessionTokenCache) ingestLine(at time.Time, line, kind, platform string
 		plat := pytext.Lower(platform)
 
 		// Antigravity events.
-		if ev == "result" || (plat == PlatformAntigravity && ev != "") {
+		// Allow ark_agy_subagent regardless of current session platform so
+		// sessions that switched providers mid-session still count Antigravity
+		// sub-agent telemetry.
+		if ev == "result" || ev == "ark_agy_subagent" || (plat == PlatformAntigravity && ev != "") {
 			switch ev {
 			case "result":
 				if res, ok := obj.Value("result").(*pyjson.Object); ok && res != nil {
@@ -289,10 +303,32 @@ func (c *sessionTokenCache) ingestLine(at time.Time, line, kind, platform string
 					}
 				}
 			case "ark_agy_subagent":
-				if n, ok := pyIntValue(obj.Value("total_tokens")); ok && n > 0 {
-					key := "agy:" + firstNonEmpty(strOr(obj.Value("conversation_id")), strOr(obj.Value("id")), strOr(obj.Value("tool_use_id")))
-					if delta := c.advanceTaskHigh(key, n); c.addDeltaTotal(at, delta) {
-						return
+				inTok, _ := pyIntValue(obj.Value("input_tokens"))
+				outTok, _ := pyIntValue(obj.Value("output_tokens"))
+				cacheTok, _ := pyIntValue(obj.Value("cache_read_tokens"))
+				if cacheTok == 0 {
+					cacheTok, _ = pyIntValue(obj.Value("cache_read_input_tokens"))
+				}
+				totTok, _ := pyIntValue(obj.Value("total_tokens"))
+				if totTok <= 0 && (inTok > 0 || outTok > 0 || cacheTok > 0) {
+					totTok = inTok + outTok + cacheTok
+				}
+				if totTok > 0 {
+					key := "agy:" + firstNonEmpty(strOr(obj.Value("conversation_id")), strOr(obj.Value("id")), strOr(obj.Value("tool_use_id")), strOr(obj.Value("call_id")))
+					if delta := c.advanceTaskHigh(key, totTok); delta > 0 {
+						hasComponents := inTok > 0 || outTok > 0 || cacheTok > 0
+						if hasComponents {
+							dIn := c.advanceTaskHigh(key+":in", inTok)
+							dOut := c.advanceTaskHigh(key+":out", outTok)
+							dCache := c.advanceTaskHigh(key+":cache", cacheTok)
+							if dIn+dOut <= delta && (dIn > 0 || dOut > 0 || dCache > 0) {
+								c.addSample(at, dIn, dOut, dCache, delta, true)
+							} else {
+								c.addDeltaTotal(at, delta)
+							}
+						} else {
+							c.addDeltaTotal(at, delta)
+						}
 					}
 					return
 				}
@@ -306,19 +342,43 @@ func (c *sessionTokenCache) ingestLine(at time.Time, line, kind, platform string
 					if u, ok := msg.Value("usage").(*pyjson.Object); ok && u != nil {
 						inTok, _ := pyIntValue(u.Value("input_tokens"))
 						outTok, _ := pyIntValue(u.Value("output_tokens"))
-						cacheTok, _ := pyIntValue(u.Value("cache_read_input_tokens"))
-						tot := inTok + outTok
+						cacheReadTok, _ := pyIntValue(u.Value("cache_read_input_tokens"))
+						cacheCreateTok, _ := pyIntValue(u.Value("cache_creation_input_tokens"))
+						tot := claudeUsageTotal(u)
 						if tot > 0 {
-							if c.childAccum == nil {
-								c.childAccum = map[string]int64{}
+							dIn, dOut, dCache, dTot := inTok, outTok, cacheReadTok, tot
+							if msgID := strOr(msg.Value("id")); msgID != "" {
+								if c.claudeMsgHigh == nil {
+									c.claudeMsgHigh = map[string]claudeMsgUsage{}
+								}
+								mkey := parent + "\x00" + msgID
+								prev := c.claudeMsgHigh[mkey]
+								if tot <= prev.total && inTok <= prev.in && outTok <= prev.out && cacheReadTok <= prev.cacheRead {
+									return
+								}
+								dIn = max(0, inTok-prev.in)
+								dOut = max(0, outTok-prev.out)
+								dCache = max(0, cacheReadTok-prev.cacheRead)
+								dTot = max(0, tot-prev.total)
+								c.claudeMsgHigh[mkey] = claudeMsgUsage{
+									in:        max(prev.in, inTok),
+									out:       max(prev.out, outTok),
+									cacheRead: max(prev.cacheRead, cacheReadTok),
+									total:     max(prev.total, tot),
+								}
 							}
-							c.childAccum[parent] += tot
-							key := c.resolveTaskKey("", parent)
-							if delta := c.advanceTaskHigh(key, c.childAccum[parent]); delta > 0 {
-								if delta == tot {
-									c.addSample(at, inTok, outTok, cacheTok, tot, true)
-								} else {
-									c.addDeltaTotal(at, delta)
+							if dTot > 0 {
+								if c.childAccum == nil {
+									c.childAccum = map[string]int64{}
+								}
+								c.childAccum[parent] += dTot
+								key := c.resolveTaskKey("", parent)
+								if delta := c.advanceTaskHigh(key, c.childAccum[parent]); delta > 0 {
+									if delta == dTot && dIn+dOut <= delta && (dIn > 0 || dOut > 0 || dCache > 0 || cacheCreateTok > 0) {
+										c.addSample(at, dIn, dOut, dCache, delta, true)
+									} else {
+										c.addDeltaTotal(at, delta)
+									}
 								}
 							}
 							return
@@ -337,7 +397,7 @@ func (c *sessionTokenCache) ingestLine(at time.Time, line, kind, platform string
 			key := c.resolveTaskKey(taskID, toolUseID)
 			if sub == "task_progress" || sub == "task_notification" {
 				if u, ok := obj.Value("usage").(*pyjson.Object); ok && u != nil {
-					if n, ok := pyIntValue(u.Value("total_tokens")); ok && n > 0 {
+					if n := claudeUsageTotal(u); n > 0 {
 						if delta := c.advanceTaskHigh(key, n); c.addDeltaTotal(at, delta) {
 							return
 						}

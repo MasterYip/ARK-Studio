@@ -51,10 +51,66 @@ public final class UpdateModel {
         public long size = -1;
         public String sha256 = "";
         public String releaseVersion = "";
+        /** Optional release notes body (Markdown from GitHub release). */
+        public String releaseNotes = "";
+        /** Optional human-facing release page URL (https://github.com/...). */
+        public String releasePageUrl = "";
+        /** Optional ISO-8601 publication timestamp. */
+        public String publishedAt = "";
 
         public boolean usable() {
             return !url.isEmpty() && !"none".equals(source);
         }
+    }
+
+    /** Stable identifier for a release entry (used for dedup, dismissal, and caching). */
+    public static String versionKey(Entry e) {
+        if (e == null) return "";
+        if (e.versionCode >= 0) return "code:" + e.versionCode;
+        if (!e.releaseVersion.isEmpty()) return "release:" + e.releaseVersion.trim();
+        if (!e.versionName.isEmpty()) return "name:" + e.versionName.trim();
+        return "";
+    }
+
+    /** Serializes an Entry to JSON for local SharedPreferences caching. */
+    public static JSONObject toJson(Entry e) {
+        JSONObject o = new JSONObject();
+        if (e == null) return o;
+        try {
+            o.put("package", e.packageName);
+            o.put("file", e.file);
+            o.put("url", e.url);
+            o.put("source", e.source);
+            o.put("version_code", e.versionCode);
+            o.put("version_name", e.versionName);
+            o.put("size", e.size);
+            o.put("sha256", e.sha256);
+            o.put("release_version", e.releaseVersion);
+            o.put("release_notes", e.releaseNotes);
+            o.put("release_page_url", e.releasePageUrl);
+            o.put("published_at", e.publishedAt);
+        } catch (Exception ignored) {
+        }
+        return o;
+    }
+
+    /** Restores a cached Entry from JSON, or null if invalid/unusable. */
+    public static Entry fromJson(JSONObject o) {
+        if (o == null) return null;
+        Entry e = new Entry();
+        e.packageName = o.optString("package", "");
+        e.file = o.optString("file", "");
+        e.url = o.optString("url", "");
+        e.source = o.optString("source", "none");
+        e.versionCode = o.optLong("version_code", -1);
+        e.versionName = o.optString("version_name", "");
+        e.size = o.optLong("size", -1);
+        e.sha256 = o.optString("sha256", "").toLowerCase(Locale.ROOT);
+        e.releaseVersion = o.optString("release_version", "");
+        e.releaseNotes = o.optString("release_notes", "");
+        e.releasePageUrl = o.optString("release_page_url", "");
+        e.publishedAt = o.optString("published_at", "");
+        return e.usable() ? e : null;
     }
 
     /** Reads one app of the server manifest; null when absent. */
@@ -72,6 +128,11 @@ public final class UpdateModel {
         e.size = o.isNull("size") ? -1 : o.optLong("size", -1);
         e.sha256 = o.isNull("sha256") ? "" : o.optString("sha256").toLowerCase(Locale.ROOT);
         e.releaseVersion = o.isNull("release_version") ? "" : o.optString("release_version");
+        JSONObject rel = manifest.optJSONObject("release");
+        if (rel != null) {
+            String page = rel.isNull("page") ? "" : rel.optString("page");
+            if (page.startsWith("https://")) e.releasePageUrl = page;
+        }
         return e;
     }
 
@@ -100,6 +161,10 @@ public final class UpdateModel {
             e.source = "github";
             e.size = a.optLong("size", -1);
             e.releaseVersion = release.optString("tag_name");
+            e.releaseNotes = release.isNull("body") ? "" : release.optString("body");
+            String htmlUrl = release.isNull("html_url") ? "" : release.optString("html_url");
+            if (htmlUrl.startsWith("https://")) e.releasePageUrl = htmlUrl;
+            e.publishedAt = release.isNull("published_at") ? "" : release.optString("published_at");
             // GitHub's own digest of the asset, else the release's SHA256SUMS.txt.
             String digest = a.optString("digest");
             String sum = sums == null ? null : sums.get(e.file);

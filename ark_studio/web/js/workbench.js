@@ -63,6 +63,7 @@ export function setImmersiveMode(on) {
   document.body?.classList?.toggle("wb-immersive", immersiveMode);
   if (layout && shell) {
     render();
+    onChange?.({ previous: layout, layout, reason: "immersive" });
     window.dispatchEvent(new CustomEvent(WORKBENCH_CHANGED, { detail: { reason: "immersive" } }));
   }
 }
@@ -236,6 +237,7 @@ export function showView(id, visible = true) {
       immersiveBypass.delete(name);
     }
     render();
+    onChange?.({ previous: layout, layout, reason: `view:${id}` });
     window.dispatchEvent(new CustomEvent(WORKBENCH_CHANGED, { detail: { reason: `view:${id}` } }));
     return;
   }
@@ -262,6 +264,7 @@ export function toggleWorkbenchContainer(name, force = null) {
     if (show) immersiveBypass.add(name);
     else immersiveBypass.delete(name);
     render();
+    onChange?.({ previous: layout, layout, reason: `container:${name}` });
     window.dispatchEvent(new CustomEvent(WORKBENCH_CHANGED, { detail: { reason: `container:${name}` } }));
     return;
   }

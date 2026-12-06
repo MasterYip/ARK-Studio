@@ -37,7 +37,7 @@ import (
 	"arkstudio/go/internal/store"
 )
 
-var reSessionIDMention = regexp.MustCompile(`\b(s_[0-9]{14}[0-9a-f]{6,10})\b`)
+var reSessionIDMention = regexp.MustCompile(`(?i)(?:^|[^A-Za-z0-9_.+@-])@(s_[0-9]{14}[0-9a-f]{6,10})\b`)
 
 // Audiences of an item.
 const (
@@ -147,6 +147,7 @@ func (v Viewer) mentionedLiveSessions(r store.UpdateRow) []string {
 	if len(matches) == 0 {
 		return nil
 	}
+	author := rowCommentAuthor(r)
 	seen := map[string]bool{}
 	var out []string
 	for _, m := range matches {
@@ -157,10 +158,30 @@ func (v Viewer) mentionedLiveSessions(r store.UpdateRow) []string {
 		if v.SessionAlive != nil && !v.SessionAlive(sid) {
 			continue
 		}
+		if v.CanMentionSession != nil && !v.CanMentionSession(author, sid) {
+			continue
+		}
 		seen[sid] = true
 		out = append(out, sid)
 	}
 	return out
+}
+
+// mentionedExternalAgent returns the first registered external agent handle
+// explicitly @-mentioned in body (when IsExternalAgentHandle is wired).
+func (v Viewer) mentionedExternalAgent(body string) string {
+	if v.IsExternalAgentHandle == nil || body == "" {
+		return ""
+	}
+	for _, h := range mentionHandles(body) {
+		if isGenericAgentHandle(h) {
+			continue
+		}
+		if v.IsExternalAgentHandle(h) {
+			return h
+		}
+	}
+	return ""
 }
 
 // boundSessions returns live ARK session IDs explicitly bound to uid (via task_ref).
@@ -273,10 +294,16 @@ func (v Viewer) annotate(r store.UpdateRow, it *pyjson.Object) {
 	// Precedence 2: Explicit named external agent mention (@<AgentName>,
 	// @<AgentActor>, @<TokenLabel>, NOT generic @agent/@agents) routes directly
 	// to the named agent without being hijacked by a unit's ARK session owner
-	// or dropped by MultiSession.
-	if body := rowCommentBody(r); body != "" && v.explicitExternalMention(body) {
-		set(true, "mentions you", AudienceSession, nil)
-		return
+	// or dropped by MultiSession, and suppresses double-waking the ARK owner.
+	if body := rowCommentBody(r); body != "" {
+		if v.explicitExternalMention(body) {
+			set(true, "mentions you", AudienceSession, nil)
+			return
+		}
+		if ext := v.mentionedExternalAgent(body); ext != "" {
+			set(false, "mentions another agent (@"+ext+")", AudienceSession, nil)
+			return
+		}
 	}
 	// Precedence 3: Generic @agent / @agents mentions and task assignments keep
 	// owner -> bound-session -> solo-session routing (anti-hijack when MultiSession).
@@ -301,7 +328,8 @@ func (v Viewer) annotate(r store.UpdateRow, it *pyjson.Object) {
 		}
 		return
 	}
-	if !unitRouted[kind] || r.UnitID == 0 {
+	isGroup := strings.HasPrefix(r.Action, "review.group.")
+	if !unitRouted[kind] || (r.UnitID == 0 && !isGroup) {
 		set(v.legacyForYou(r), "project update", AudienceProject, nil)
 		return
 	}
@@ -341,10 +369,14 @@ func (o owner) reason(r store.UpdateRow, you bool) string {
 		}
 		return "reply to another agent's comment " + ref
 	}
-	if you {
-		return "you " + o.why + " " + r.UID
+	ref := r.UID
+	if ref == "" && r.Detail != nil {
+		ref = pyjson.Str(r.Detail.Value("review"))
 	}
-	return "for the agent that " + o.why + " " + r.UID
+	if you {
+		return "you " + o.why + " " + ref
+	}
+	return "for the agent that " + o.why + " " + ref
 }
 
 // legacyForYou is the project-wide rule: the update concerns units of the

@@ -63,6 +63,7 @@ export function projectStoragePanel(ctx) {
 
     // Change it.
     const input = h("input", { class: "input", "data-storage-input": "", spellcheck: "false",
+      style: { flex: "1 1 180px", minWidth: "0" },
       placeholder: examplePath(view.platform), value: view.configured || "" });
     const result = h("div", { class: "muted", style: { fontSize: "var(--fs-xs)", lineHeight: "1.6" }, "data-storage-check": "" });
     const save = h("button", { class: "btn primary sm", type: "button", "data-storage-save": "", disabled: true },
@@ -120,7 +121,7 @@ export function projectStoragePanel(ctx) {
       } }, t("storage.reset")) : null;
     body.append(h("div", { class: "field" },
       h("label", null, t("storage.change")),
-      h("div", { class: "row", style: { flexWrap: "nowrap", gap: "6px" } }, input, pick,
+      h("div", { class: "row", style: { flexWrap: "wrap", gap: "6px" } }, input, pick,
         h("button", { class: "btn sm", type: "button", "data-storage-check-btn": "", onclick: check }, t("storage.check"))),
       result,
       h("div", { class: "row tight", style: { gap: "6px", marginTop: "6px" } }, save, reset)));

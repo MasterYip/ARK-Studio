@@ -363,7 +363,19 @@ export async function openReply(ctx, reply) {
     openConversation(reply.target, { unit: reply.uid || "", projectId: ctx.S.project?.id || "", label: replyNotice(reply).who });
     return;
   }
-  await ctx.openUnit(reply.uid, null, { revealPane: true, focusCommentId: reply.id });
+  if (reply.type === "review_group" || /^RG-\d+$/.test(reply.uid || "")) {
+    try {
+      const data = await apiFor(ctx).reviewGroup(reply.uid);
+      if (data?.review) reviewGroupDialog(ctx, data.review, true);
+    } catch (err) {
+      toast(err?.message || t("common.error"), "err");
+    }
+    return;
+  }
+  await ctx.openUnit(reply.uid, null, {
+    revealPane: true,
+    ...(!reply.no_comment && reply.id != null ? { focusCommentId: reply.id } : {}),
+  });
 }
 
 /**
@@ -385,7 +397,10 @@ export function replyRow(ctx, reply) {
     attachImagePaste(area, { unit: reply.uid || "", project: ctx.S.project?.id || "" });
     const send = h("button", { class: "btn sm primary", type: "button", dataset: { replyAction: "send" } }, icon("send", "sm"), t("comments.reply_send"));
     const submit = async () => {
-      const payload = replyPayload(reply, area.value);
+      const trimmed = area.value.trim();
+      const payload = reply.kind === "owner_notice" && reply.no_comment
+        ? (trimmed ? { body: trimmed, kind: "comment" } : null)
+        : replyPayload(reply, area.value);
       if (!payload) { area.focus(); return; }
       send.disabled = true;
       try {
@@ -393,7 +408,13 @@ export function replyRow(ctx, reply) {
           // The next message of the same conversation; the notice is read.
           await apiFor(ctx).sendAgentMessage({ body: payload.body, target: reply.target || "mine", ...(reply.uid ? { unit: reply.uid } : {}) });
           await apiFor(ctx).markNeedsSeen({ items: [reply.key] }).catch(() => {});
-        } else await apiFor(ctx).addComment(reply.uid, payload);
+        } else if (reply.type === "review_group" || /^RG-\d+$/.test(reply.uid || "")) {
+          await apiFor(ctx).reviewGroupComment(reply.uid, { body: payload.body });
+          await apiFor(ctx).markNeedsSeen({ items: [reply.key] }).catch(() => {});
+        } else {
+          await apiFor(ctx).addComment(reply.uid, payload);
+          if (reply.kind === "owner_notice") await apiFor(ctx).markNeedsSeen({ items: [reply.key] }).catch(() => {});
+        }
         dropDraft(area);
         toast(t("needs.replies.sent"), "ok");
         closeBox();
@@ -413,6 +434,11 @@ export function replyRow(ctx, reply) {
     area.focus();
   };
   const stop = (fn) => (event) => { event.stopPropagation(); fn(); };
+  const ownerAction = reply.kind === "owner_notice"
+    && ["accepted", "sent_back", "decided"].includes(reply.action) ? reply.action : "";
+  const verbText = ownerAction ? t(`needs.replies.owner_${ownerAction}_verb`)
+    : reply.kind === "mention" ? t("needs.replies.mention_verb")
+      : reply.kind === "agent_reply" ? t("needs.replies.agent_verb") : t("needs.replies.verb");
   const line = h("div", {
     class: "needs-reply-line", role: "button", tabindex: "0", title: plainExcerpt(reply.body, 400),
     onclick: () => openReply(ctx, reply),
@@ -421,8 +447,7 @@ export function replyRow(ctx, reply) {
     h("span", { class: "needs-unseen-dot", "aria-hidden": "true" }),
     h("span", { class: "needs-reply-text" },
       h("b", { class: `needs-reply-who${n.agent ? " agent" : ""}` }, n.agent ? icon("cpu", "sm") : null, n.row ? agentNameEl(ctx, n.who, n.row) : who),
-      h("span", { class: "needs-reply-verb" }, reply.kind === "mention" ? t("needs.replies.mention_verb")
-        : reply.kind === "agent_reply" ? t("needs.replies.agent_verb") : t("needs.replies.verb")),
+      h("span", { class: "needs-reply-verb" }, verbText),
       n.uid ? h("span", { class: "needs-uid" }, n.uid) : null,
       n.title ? h("span", { class: "needs-reply-title" }, n.title) : null,
       n.excerpt ? h("span", { class: "needs-reply-excerpt" }, n.excerpt) : null),

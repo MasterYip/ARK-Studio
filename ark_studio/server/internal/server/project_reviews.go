@@ -484,7 +484,7 @@ func needsKeys(body *pyjson.Object, field string) ([]string, error) {
 	for _, v := range raw {
 		key, ok := v.(string)
 		if !ok || !store.ValidNeedsKey(key) {
-			return nil, apiErr(400, field+" must be Needs you keys (u:<uid>, a:<uid>, c:<id> or rg:RG-<n>)", "")
+			return nil, apiErr(400, field+" must be Needs you keys (u:<uid>, a:<uid>, c:<id>, op:<id> or rg:RG-<n>)", "")
 		}
 		keys = append(keys, key)
 	}
@@ -661,11 +661,13 @@ func historyState(e store.HistoryEntry, times map[string]string) (string, string
 	return "", ""
 }
 
-// replyEntries are the JSON entries of replies and mentions (GET
-// /api/needs/replies): kind "reply" (answers the person's comment, parent
-// set), "mention" ("@name" in the comment, parent id 0) or "agent_reply"
-// (an agent answered the person's message: id is the message, parent.body
-// the message, target the conversation of the Sessions sidebar).
+// replyEntries are the JSON entries of replies, mentions and cross-owner action
+// notices (GET /api/needs/replies): kind "reply" (answers the person's comment,
+// parent set), "mention" ("@name" in the comment, parent id 0), "owner_notice"
+// (a collaborator accepted / sent back / decided the person's unit, with action
+// set), or "agent_reply" (an agent answered the person's message: id is the
+// message, parent.body the message, target the conversation of the Sessions
+// sidebar).
 func replyEntries(replies []store.ReplyCard, seen store.NeedsSeen, nameOf func(string) string) []any {
 	unread := store.NeedsSeen{Items: seen.Items}
 	items := make([]any, 0, len(replies))
@@ -677,7 +679,9 @@ func replyEntries(replies []store.ReplyCard, seen store.NeedsSeen, nameOf func(s
 			name = nameOf(r.Author)
 		}
 		kind := "reply"
-		if r.Mention {
+		if r.Action != "" {
+			kind = "owner_notice"
+		} else if r.Mention {
 			kind = "mention"
 		}
 		if r.Agent {
@@ -687,6 +691,12 @@ func replyEntries(replies []store.ReplyCard, seen store.NeedsSeen, nameOf func(s
 			"author", r.Author, "author_name", name, "body", r.Body,
 			"parent", pyjson.NewObject("id", r.ParentID, "body", excerptText(r.ParentBody, 240)),
 			"at", r.Since, "new", unread.ItemNew(r.Mark()))
+		if r.Action != "" {
+			item.Set("action", r.Action)
+			if r.NoComment {
+				item.Set("no_comment", true)
+			}
+		}
 		if r.Agent {
 			item.Set("target", r.Target).Set("message_id", r.ID)
 		}

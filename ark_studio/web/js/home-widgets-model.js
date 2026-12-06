@@ -753,6 +753,11 @@ export function downsampleLaneBuckets(buckets = [], targetCells = 20, {
  * Builds mobile-style segmented swimlane cells for a list of token session series,
  * computing a shared `globalPeak` and per-cell `intensityPct` (`0` for idle,
  * `28..100` for active cells matching Android HomeMonitorDeck).
+ *
+ * Uses a sub-linear square-root curve (`Math.sqrt(cell.value / globalPeak)`)
+ * rather than linear scaling so active sub-agent cells (e.g. ~100k tokens/cell)
+ * remain clearly visible (~35%+) even alongside multi-million turn-end spikes,
+ * while staying scale-invariant, monotonic, and exact at 0 (0%) and peak (100%).
  */
 export function buildSwimlaneCells(series = [], {
   bucketsMeta = null,
@@ -803,7 +808,7 @@ export function buildSwimlaneCells(series = [], {
       ...cell,
       intensityPct: cell.value <= 0
         ? 0
-        : Math.min(100, Math.round(28 + (cell.value / peakDiv) * 72)),
+        : Math.min(100, Math.round(28 + Math.sqrt(cell.value / peakDiv) * 72)),
     })),
   }));
   return { targetCells, globalPeak, lanes };

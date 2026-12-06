@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"arkstudio/go/internal/compat/pyjson"
+	"arkstudio/go/internal/sqlitedb"
 )
 
 // The fixture of tests/js/review_requests.test.mjs ("fallback grouping"):
@@ -176,5 +177,84 @@ func TestNeedsYouAutoGroupField(t *testing.T) {
 				t.Fatalf("decision %s has auto_group", uid)
 			}
 		}
+	}
+}
+
+func TestNeedsCardsAutoGroupMembersAndDecisionCreatorWriter(t *testing.T) {
+	st := reviewStore(t)
+	ctx := WithActivitySession(context.Background(), func() (string, string) {
+		return "s_20261206135500abcdef", "test"
+	})
+	mustCreate := func(body *pyjson.Object) string {
+		t.Helper()
+		u, err := st.CreateUnit(ctx, body, "agent:MasterYip", Who{})
+		if err != nil {
+			t.Fatalf("CreateUnit: %v", err)
+		}
+		return pyjson.Str(u.Value("uid"))
+	}
+	taskUID := mustCreate(pyjson.NewObject(
+		"type", "task", "title", "Report task", "status", "review",
+		"body", "## Goal\nSummary", "tags", []any{"branch:agent-line"},
+		"review_note", "Check [Goal](#goal) for the task delivery summary.",
+	))
+	artUID := mustCreate(pyjson.NewObject(
+		"type", "artifact", "title", "Routing Report", "status", "review",
+		"body", "## Diagram\nDetails",
+		"tags", []any{"branch:agent-line"},
+		"review_note", "Check [Diagram](#diagram) for the routing architecture.",
+		"links", []any{pyjson.NewObject("target", taskUID, "relation", "part_of")},
+	))
+	// Attach a media item to the artifact so auto_group aggregates member media count.
+	if _, err := st.AddMedia(ctx, artUID, "assets/files/diagram.png", "image", "arch", "agent:MasterYip"); err != nil {
+		t.Fatalf("AddMedia: %v", err)
+	}
+	// Create an open decision under the same agent session.
+	decUID := mustCreate(pyjson.NewObject(
+		"type", "decision", "title", "Approve 12 GPU-h?", "status", "open",
+		"body", "Options:\n- A\n- B",
+	))
+
+	var cards []NeedsCard
+	if err := st.read(ctx, func(q sqlitedb.Querier) error {
+		var err error
+		cards, err = NeedsCards(ctx, q)
+		return err
+	}); err != nil {
+		t.Fatalf("NeedsCards: %v", err)
+	}
+	var autoCard, decCard *NeedsCard
+	for i := range cards {
+		if cards[i].Kind == "auto_group" && cards[i].Ref == taskUID {
+			autoCard = &cards[i]
+		}
+		if cards[i].Kind == "decision" && cards[i].Ref == decUID {
+			decCard = &cards[i]
+		}
+	}
+	if autoCard == nil {
+		t.Fatalf("expected auto_group card with ref %s, got %+v", taskUID, cards)
+	}
+	if len(autoCard.Members) != 2 {
+		t.Fatalf("expected 2 members on auto_group card, got %d: %+v", len(autoCard.Members), autoCard.Members)
+	}
+	if autoCard.Members[0].UID != taskUID || autoCard.Members[1].UID != artUID {
+		t.Fatalf("expected members [%s, %s], got %+v", taskUID, artUID, autoCard.Members)
+	}
+	if autoCard.MediaCount < 1 || autoCard.Members[1].MediaCount < 1 {
+		t.Fatalf("expected aggregated MediaCount >= 1 on auto_group card, got card=%d member=%d", autoCard.MediaCount, autoCard.Members[1].MediaCount)
+	}
+
+	if decCard == nil {
+		t.Fatalf("expected decision card %s, got %+v", decUID, cards)
+	}
+	if len(decCard.Items) != 1 {
+		t.Fatalf("expected 1 mark on decision card, got %+v", decCard.Items)
+	}
+	if decCard.Items[0].By != "agent:MasterYip" {
+		t.Fatalf("expected decision By=agent:MasterYip, got %q", decCard.Items[0].By)
+	}
+	if decCard.Items[0].Writer.Session != "s_20261206135500abcdef" {
+		t.Fatalf("expected decision Writer.Session=s_20261206135500abcdef, got %+v", decCard.Items[0].Writer)
 	}
 }

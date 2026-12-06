@@ -46,6 +46,7 @@ import com.masteryip.arkstudio.api.ApiException;
 import com.masteryip.arkstudio.api.ArkClient;
 import com.masteryip.arkstudio.data.AccountSession;
 import com.masteryip.arkstudio.model.CommentThreads;
+import com.masteryip.arkstudio.model.NeedsCards;
 import com.masteryip.arkstudio.model.ReviewNote;
 import com.masteryip.arkstudio.model.SimpleCommentModel;
 import com.masteryip.arkstudio.model.SimpleFeedModel;
@@ -111,6 +112,7 @@ public class SimpleFeedDetailActivity extends BaseActivity {
     static final String EXTRA_AUTHOR_SESSION_ID = "author_session_id";
     static final String EXTRA_MEDIA_JSON = "media_json";
     static final String EXTRA_RAW_ITEM_JSON = "raw_item_json";
+    static final String EXTRA_MEMBER_UIDS = "member_uids";
     static final String EXTRA_SCROLL_TO_COMMENTS = "scroll_to_comments";
     static final String EXTRA_AUTO_ACTION = "auto_action";
     static final String ACTION_APPROVE = "approve";
@@ -144,11 +146,16 @@ public class SimpleFeedDetailActivity extends BaseActivity {
     private boolean pendingScrollToComments = false;
     private String pendingAutoAction = "";
     private final List<SimpleFeedModel.MediaRef> initialMedia = new ArrayList<>();
+    private final List<String> autoGroupMemberUids = new ArrayList<>();
     private JSONObject initialRawItem;
 
     private JSONObject loadedUnit;
     private JSONObject loadedReview;
     private JSONObject loadedReviewGroup;
+    private final List<JSONObject> loadedAutoGroupMembers = new ArrayList<>();
+    private NeedsCards.Card loadedAutoGroupCard;
+    private boolean autoGroupLoaded = false;
+    private long seenMutationVersion = 0L;
     private int loadGeneration;
 
     private static final int DRAWER_TAB_COMMENTS = 0;
@@ -229,6 +236,9 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         }
         if (item.rawItem != null) {
             in.putExtra(EXTRA_RAW_ITEM_JSON, item.rawItem.toString());
+        }
+        if (!item.groupMemberUids.isEmpty()) {
+            in.putStringArrayListExtra(EXTRA_MEMBER_UIDS, new ArrayList<>(item.groupMemberUids));
         }
         return in;
     }
@@ -313,12 +323,17 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         content.setBackgroundColor(surface);
         if (!displayUid.isEmpty()) setSubtitle(displayUid);
         installOverlayAndStickyBar();
+        seenMutationVersion = mutationVersion;
 
         if (targetKind == SimpleFeedModel.TargetKind.UNIT && !unitUid.isEmpty()) {
             // Paint immediate card preview & sticky bar so there is zero blank flash or delay, then fetch full unit
             renderPreviewOrReviewGroup();
             reload();
         } else if (targetKind == SimpleFeedModel.TargetKind.REVIEW_GROUP && !reviewGroupId.isEmpty()) {
+            renderPreviewOrReviewGroup();
+            reload();
+        } else if (targetKind == SimpleFeedModel.TargetKind.AUTO_GROUP
+                && (!autoGroupMemberUids.isEmpty() || !unitUid.isEmpty())) {
             renderPreviewOrReviewGroup();
             reload();
         } else {
@@ -385,6 +400,20 @@ public class SimpleFeedDetailActivity extends BaseActivity {
                 initialRawItem = new JSONObject(rawJson);
             } catch (JSONException ignored) {}
         }
+        ArrayList<String> extraMembers = in.getStringArrayListExtra(EXTRA_MEMBER_UIDS);
+        LinkedHashSet<String> memberSet = new LinkedHashSet<>();
+        if (extraMembers != null) {
+            for (String m : extraMembers) {
+                if (m != null && !m.trim().isEmpty()) memberSet.add(m.trim());
+            }
+        }
+        if (targetKind == SimpleFeedModel.TargetKind.AUTO_GROUP) {
+            for (String m : SimpleFeedModel.extractAutoGroupMemberUids(initialRawItem, unitUid)) {
+                if (m != null && !m.trim().isEmpty()) memberSet.add(m.trim());
+            }
+        }
+        autoGroupMemberUids.clear();
+        autoGroupMemberUids.addAll(memberSet);
     }
 
     /**
@@ -450,12 +479,19 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         JSONObject unit;
         JSONObject review;
         JSONObject reviewGroup;
+        NeedsCards.Card autoGroupCard;
+        List<JSONObject> autoGroupMembers;
     }
 
     @Override
     protected void reload() {
         if (targetKind == SimpleFeedModel.TargetKind.REVIEW_GROUP && !reviewGroupId.isEmpty()) {
             reloadReviewGroup();
+            return;
+        }
+        if (targetKind == SimpleFeedModel.TargetKind.AUTO_GROUP
+                && (!autoGroupMemberUids.isEmpty() || !unitUid.isEmpty())) {
+            reloadAutoGroup();
             return;
         }
         if (targetKind != SimpleFeedModel.TargetKind.UNIT || unitUid.isEmpty()) {
@@ -604,6 +640,270 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         consumePendingIntentActions(null);
     }
 
+    /**
+     * Loads an AutoGroup (同批提交) delivery batch from {@code /api/bootstrap} ({@code needs_you})
+     * using {@link NeedsCards#cards(JSONArray)}, and backfills any member UID no longer in
+     * {@code needs_you} (e.g. already reviewed individually) via parallel {@code /api/units/{uid}}.
+     */
+    private void reloadAutoGroup() {
+        final int ticket = ++loadGeneration;
+        final List<String> seedUids = new ArrayList<>(autoGroupMemberUids);
+        if (seedUids.isEmpty() && !unitUid.isEmpty()) seedUids.add(unitUid);
+        final String primaryUid = unitUid;
+        Async.run(this, () -> {
+            DetailBundle bundle = new DetailBundle();
+            ArkClient client = !targetProjectId.isEmpty()
+                    ? api.forProject(targetProjectId) : api;
+            JSONObject boot = null;
+            try {
+                boot = client.get("/api/bootstrap");
+            } catch (ApiException ignored) {}
+
+            java.util.LinkedHashMap<String, JSONObject> byUid = new java.util.LinkedHashMap<>();
+            NeedsCards.Card matchedCard = null;
+            if (boot != null) {
+                JSONArray needs = boot.optJSONArray("needs_you");
+                List<NeedsCards.Card> cards = NeedsCards.cards(needs);
+                Set<String> seedSet = new LinkedHashSet<>(seedUids);
+                if (!primaryUid.isEmpty()) seedSet.add(primaryUid);
+                int bestOverlap = 0;
+                for (NeedsCards.Card c : cards) {
+                    if (c.type != NeedsCards.DELIVERY) continue;
+                    int overlap = 0;
+                    for (JSONObject m : c.members) {
+                        String mUid = SimpleFeedModel.extractUnitUid(m);
+                        if (!mUid.isEmpty() && seedSet.contains(mUid)) overlap++;
+                    }
+                    String parentUid = c.parent == null ? "" : ReviewUi.str(c.parent, "uid");
+                    if (!parentUid.isEmpty() && seedSet.contains(parentUid)) overlap++;
+                    if (overlap > bestOverlap) {
+                        bestOverlap = overlap;
+                        matchedCard = c;
+                    }
+                }
+                if (matchedCard != null) {
+                    for (JSONObject m : matchedCard.members) {
+                        String mUid = SimpleFeedModel.extractUnitUid(m);
+                        if (!mUid.isEmpty()) byUid.put(mUid, m);
+                    }
+                }
+                for (int i = 0; needs != null && i < needs.length(); i++) {
+                    JSONObject n = needs.optJSONObject(i);
+                    if (n == null) continue;
+                    String nUid = SimpleFeedModel.extractUnitUid(n);
+                    if (!nUid.isEmpty() && seedSet.contains(nUid) && !byUid.containsKey(nUid)) {
+                        byUid.put(nUid, n);
+                    }
+                }
+            }
+
+            // Backfill any member UID missing from needs_you (e.g. already accepted/sent back) in parallel
+            List<String> missingUids = new ArrayList<>();
+            for (String u : seedUids) {
+                if (!u.isEmpty() && !byUid.containsKey(u)) missingUids.add(u);
+            }
+            if (!missingUids.isEmpty()) {
+                List<java.util.concurrent.Future<JSONObject>> futs = new ArrayList<>(missingUids.size());
+                for (String u : missingUids) {
+                    futs.add(SimpleFeedCache.submit(() -> {
+                        try {
+                            JSONObject res = client.get("/api/units/" + ArkClient.enc(u));
+                            return res == null ? null : res.optJSONObject("unit");
+                        } catch (ApiException ignored) {
+                            return null;
+                        }
+                    }));
+                }
+                for (int i = 0; i < missingUids.size(); i++) {
+                    try {
+                        JSONObject uObj = futs.get(i).get(5, java.util.concurrent.TimeUnit.SECONDS);
+                        if (uObj != null) {
+                            String resolved = SimpleFeedModel.extractUnitUid(uObj);
+                            byUid.put(resolved.isEmpty() ? missingUids.get(i) : resolved, uObj);
+                        }
+                    } catch (Exception ignored) {}
+                }
+            }
+
+            // Preserve stable order: seedUids first, then any extra members discovered in matchedCard
+            List<JSONObject> ordered = new ArrayList<>(byUid.size());
+            Set<String> emitted = new LinkedHashSet<>();
+            for (String u : seedUids) {
+                JSONObject m = byUid.get(u);
+                if (m != null && emitted.add(u)) ordered.add(m);
+            }
+            for (java.util.Map.Entry<String, JSONObject> e : byUid.entrySet()) {
+                if (emitted.add(e.getKey())) ordered.add(e.getValue());
+            }
+            bundle.autoGroupCard = matchedCard;
+            bundle.autoGroupMembers = ordered;
+            return bundle;
+        }, bundle -> {
+            if (ticket != loadGeneration) return;
+            doneRefreshing();
+            autoGroupLoaded = true;
+            loadedAutoGroupCard = bundle.autoGroupCard;
+            loadedAutoGroupMembers.clear();
+            if (bundle.autoGroupMembers != null) {
+                loadedAutoGroupMembers.addAll(bundle.autoGroupMembers);
+            }
+            // Refresh member UID list with any newly discovered members
+            LinkedHashSet<String> mergedUids = new LinkedHashSet<>(autoGroupMemberUids);
+            for (JSONObject m : loadedAutoGroupMembers) {
+                String mUid = SimpleFeedModel.extractUnitUid(m);
+                if (!mUid.isEmpty()) mergedUids.add(mUid);
+            }
+            autoGroupMemberUids.clear();
+            autoGroupMemberUids.addAll(mergedUids);
+            markAutoGroupOpened();
+            renderLoadedAutoGroup();
+        }, error -> {
+            if (ticket != loadGeneration) return;
+            doneRefreshing();
+            autoGroupLoaded = true;
+            if (error.isSignedOut()) {
+                signedOut();
+                return;
+            }
+            renderPreviewOrReviewGroup();
+        });
+    }
+
+    private void markAutoGroupOpened() {
+        if (autoGroupMemberUids.isEmpty() || session == null || api == null) return;
+        final List<String> keys = new ArrayList<>(autoGroupMemberUids.size());
+        for (String u : autoGroupMemberUids) {
+            if (u != null && !u.isEmpty()) keys.add("u:" + u);
+        }
+        if (keys.isEmpty()) return;
+        final String projId = effectiveProjectId();
+        final ArkClient scoped = !projId.isEmpty() ? api.forProject(projId) : api;
+        SimpleFeedCache.runBackground(() -> {
+            try {
+                JSONArray arr = new JSONArray();
+                for (String k : keys) arr.put(k);
+                scoped.post("/api/needs/seen", new JSONObject().put("items", arr).put("opened", arr));
+                BadgeStore.get().invalidate();
+            } catch (Exception ignored) {}
+        });
+    }
+
+    private void renderLoadedAutoGroup() {
+        String titleStr = loadedAutoGroupCard != null && !safe(loadedAutoGroupCard.title).isEmpty()
+                ? loadedAutoGroupCard.title
+                : (initialTitle.isEmpty() ? displayUid : initialTitle);
+        List<JSONObject> pending = pendingAutoGroupMembers();
+        boolean isApproval = isAutoGroupApproval(pending);
+        String resolvedKind = isApproval ? SimpleFeedModel.KIND_APPROVAL : SimpleFeedModel.KIND_DELIVERY;
+
+        String explain = loadedAutoGroupCard != null ? NeedsSection.explain(this, loadedAutoGroupCard) : "";
+        StringBuilder focusSb = new StringBuilder();
+        if (!explain.isEmpty()) {
+            focusSb.append("**").append(getString(R.string.simple_autogroup_reason_title))
+                    .append("**：").append(explain);
+        }
+        if (!initialReviewNote.isEmpty() && !focusSb.toString().contains(initialReviewNote)) {
+            if (focusSb.length() > 0) focusSb.append("\n\n");
+            focusSb.append(initialReviewNote);
+        }
+        String summary = pending.isEmpty() && !loadedAutoGroupMembers.isEmpty()
+                ? getString(R.string.simple_autogroup_all_resolved)
+                : "";
+
+        String newestAt = initialUpdatedAt;
+        int maxRound = 0;
+        String author = initialAuthor;
+        JSONArray membersArr = new JSONArray();
+        List<SimpleFeedModel.MediaRef> media = new ArrayList<>();
+        Set<String> seenMedia = new LinkedHashSet<>();
+        for (JSONObject m : loadedAutoGroupMembers) {
+            if (m == null) continue;
+            membersArr.put(m);
+            newestAt = SimpleFeedModel.pickNewestTimestamp(
+                    newestAt,
+                    ReviewUi.str(m, "updated_at"),
+                    ReviewUi.str(m, "review_since"));
+            maxRound = Math.max(maxRound, m.optInt("review_round", 0));
+            if (author.isEmpty()) {
+                String aCand = ReviewUi.str(m, "author_label");
+                if (aCand.isEmpty()) aCand = ReviewUi.str(m, "author");
+                if (aCand.isEmpty()) aCand = ReviewUi.str(m, "actor");
+                author = aCand;
+            }
+            for (SimpleFeedModel.MediaRef ref : SimpleFeedModel.extractMedia(m, ReviewUi.str(m, "review_note"))) {
+                if (seenMedia.add(ref.url)) media.add(ref);
+            }
+        }
+        for (SimpleFeedModel.MediaRef ref : initialMedia) {
+            if (seenMedia.add(ref.url)) media.add(ref);
+        }
+
+        SimpleFeedModel.ArticleMeta meta = new SimpleFeedModel.ArticleMeta(
+                maxRound, "", 0, newestAt, "");
+        String projDisplay = targetProjectName.isEmpty() ? session.projectName : targetProjectName;
+        if (membersArr.length() > 0) {
+            setSubtitle(getString(isApproval
+                    ? R.string.simple_kind_autogroup_approval
+                    : R.string.simple_kind_autogroup_delivery, membersArr.length()));
+        }
+
+        renderZhihuArticle(titleStr, author, projDisplay, resolvedKind, meta,
+                focusSb.toString(), summary, media, membersArr, null);
+        renderStickyBarForAutoGroup(pending, isApproval);
+        if (drawerOpen) paintDrawerContents();
+        consumePendingIntentActions(null);
+    }
+
+    private List<JSONObject> pendingAutoGroupMembers() {
+        List<JSONObject> pending = new ArrayList<>();
+        List<JSONObject> source = !loadedAutoGroupMembers.isEmpty()
+                ? loadedAutoGroupMembers
+                : initialAutoGroupMembersFallback();
+        for (JSONObject m : source) {
+            if (m == null) continue;
+            String st = ReviewUi.str(m, "status").toLowerCase(Locale.ROOT);
+            String out = ReviewUi.str(m, "outcome");
+            if (out.isEmpty() && (st.isEmpty() || "review".equals(st))) {
+                pending.add(m);
+            }
+        }
+        return pending;
+    }
+
+    private List<JSONObject> initialAutoGroupMembersFallback() {
+        List<JSONObject> out = new ArrayList<>();
+        JSONArray rawMembers = initialRawItem == null ? null : initialRawItem.optJSONArray("members");
+        if (rawMembers != null && rawMembers.length() > 0) {
+            for (int i = 0; i < rawMembers.length(); i++) {
+                JSONObject m = rawMembers.optJSONObject(i);
+                if (m != null) out.add(m);
+            }
+            return out;
+        }
+        for (String u : autoGroupMemberUids) {
+            if (u == null || u.isEmpty()) continue;
+            try {
+                out.add(new JSONObject().put("uid", u).put("title", u).put("status", "review"));
+            } catch (JSONException ignored) {}
+        }
+        return out;
+    }
+
+    private boolean isAutoGroupApproval(List<JSONObject> pending) {
+        if (pending != null && !pending.isEmpty()) {
+            boolean anyApproval = false;
+            boolean allApproval = true;
+            for (JSONObject m : pending) {
+                String rk = ReviewUi.str(m, "review_kind");
+                if ("approval".equalsIgnoreCase(rk)) anyApproval = true;
+                else if (!rk.isEmpty()) allApproval = false;
+            }
+            if (anyApproval && allApproval) return true;
+        }
+        return SimpleFeedModel.KIND_APPROVAL.equals(initialKind)
+                || "approval".equalsIgnoreCase(resolveInitialReviewKind());
+    }
+
     private List<SimpleFeedModel.MediaRef> collectReviewGroupMedia(JSONObject g, String reviewNote, String summary) {
         List<SimpleFeedModel.MediaRef> out = new ArrayList<>();
         Set<String> seen = new LinkedHashSet<>();
@@ -681,6 +981,22 @@ public class SimpleFeedDetailActivity extends BaseActivity {
             }
             return;
         }
+        if (targetKind == SimpleFeedModel.TargetKind.AUTO_GROUP) {
+            if (!autoGroupLoaded) {
+                pendingAutoAction = action;
+                return;
+            }
+            List<JSONObject> pending = pendingAutoGroupMembers();
+            boolean isApproval = isAutoGroupApproval(pending);
+            if (ACTION_APPROVE.equals(action) || ACTION_ACCEPT.equals(action)) {
+                postActionIfAlive(() -> showAutoGroupBatchDialog(true, isApproval), 140);
+            } else if (ACTION_SEND_BACK.equals(action)) {
+                postActionIfAlive(() -> showAutoGroupBatchDialog(false, isApproval), 140);
+            } else if (ACTION_REPLY.equals(action)) {
+                postActionIfAlive(this::showAutoGroupBatchCommentDialog, 140);
+            }
+            return;
+        }
         if (unit == null || unitUid.isEmpty()) return;
         boolean approval = "approval".equalsIgnoreCase(unit.optString("review_kind", ""))
                 || SimpleFeedModel.KIND_APPROVAL.equals(initialKind);
@@ -739,6 +1055,14 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         String projDisplay = targetProjectName.isEmpty() ? session.projectName : targetProjectName;
         String titleStr = initialTitle.isEmpty() ? displayUid : initialTitle;
         JSONArray members = initialRawItem == null ? null : initialRawItem.optJSONArray("members");
+        if (targetKind == SimpleFeedModel.TargetKind.AUTO_GROUP
+                && (members == null || members.length() == 0)
+                && !autoGroupMemberUids.isEmpty()) {
+            members = new JSONArray();
+            for (JSONObject stub : initialAutoGroupMembersFallback()) {
+                members.put(stub);
+            }
+        }
         JSONArray comments = initialRawItem == null ? null : initialRawItem.optJSONArray("comments");
         SimpleFeedModel.ArticleMeta meta = SimpleFeedModel.extractArticleMeta(
                 null, null, null, initialRawItem, initialUpdatedAt);
@@ -749,6 +1073,9 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         if (targetKind == SimpleFeedModel.TargetKind.REVIEW_GROUP && !reviewGroupId.isEmpty()) {
             renderStickyBarForReviewGroup(resolveInitialCommentCount(comments));
             consumePendingIntentActions(null);
+        } else if (targetKind == SimpleFeedModel.TargetKind.AUTO_GROUP) {
+            List<JSONObject> pending = pendingAutoGroupMembers();
+            renderStickyBarForAutoGroup(pending, isAutoGroupApproval(pending));
         } else if (targetKind == SimpleFeedModel.TargetKind.UNIT && !unitUid.isEmpty()) {
             // Render the sticky bottom bar immediately on entry using known feed metadata so it never pops in late
             renderStickyBarForUnit(null, resolveInitialCommentCount(comments));
@@ -904,7 +1231,20 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         Ui.clickable(authorTap, v -> SimpleFeedPage.openAuthorDialog(
                 this, targetProjectId, projDisplay, resolvedSessionId, unitUid, titleStr));
         authorBar.addView(authorTap, Ui.lp(0, Ui.WRAP, 1));
-        authorBar.addView(ZhihuReviewCardView.kindChip(this, kind),
+        TextView headerKindChip;
+        if (targetKind == SimpleFeedModel.TargetKind.AUTO_GROUP) {
+            int batchN = Math.max(2, members != null && members.length() > 0
+                    ? members.length() : autoGroupMemberUids.size());
+            String agLabel = getString(SimpleFeedModel.KIND_APPROVAL.equals(kind)
+                    ? R.string.simple_kind_autogroup_approval
+                    : R.string.simple_kind_autogroup_delivery, batchN);
+            headerKindChip = Ui.chip(this, agLabel,
+                    ZhihuReviewCardView.kindColor(this, kind),
+                    ZhihuReviewCardView.kindSoft(this, kind));
+        } else {
+            headerKindChip = ZhihuReviewCardView.kindChip(this, kind);
+        }
+        authorBar.addView(headerKindChip,
                 Ui.margins(this, Ui.WRAP, Ui.WRAP, 8, 0, 0, 0));
         authorBlock.addView(authorBar, Ui.lp(Ui.MATCH, Ui.WRAP));
 
@@ -968,7 +1308,8 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         }
 
         boolean waitingFullUnit = (targetKind == SimpleFeedModel.TargetKind.UNIT && loadedUnit == null)
-                || (targetKind == SimpleFeedModel.TargetKind.REVIEW_GROUP && loadedReviewGroup == null);
+                || (targetKind == SimpleFeedModel.TargetKind.REVIEW_GROUP && loadedReviewGroup == null)
+                || (targetKind == SimpleFeedModel.TargetKind.AUTO_GROUP && !autoGroupLoaded);
         // Long-form reading body: crisp Zhihu reading density (15sp, 1.42x) preserving full Markdown pills/tables/code/LaTeX/Mermaid
         if (bodyStr != null && !bodyStr.trim().isEmpty()) {
             LinearLayout md = MarkdownView.render(this, bodyStr,
@@ -1379,7 +1720,10 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         int pendingCount = 0;
         for (int i = 0; i < members.length(); i++) {
             JSONObject m = members.optJSONObject(i);
-            if (m != null && ReviewUi.str(m, "outcome").isEmpty()) pendingCount++;
+            if (m == null) continue;
+            String out = ReviewUi.str(m, "outcome");
+            String st = ReviewUi.str(m, "status").toLowerCase(Locale.ROOT);
+            if (out.isEmpty() && (st.isEmpty() || "review".equals(st))) pendingCount++;
         }
         LinearLayout headerRow = Ui.row(this);
         headerRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -1399,9 +1743,12 @@ public class SimpleFeedDetailActivity extends BaseActivity {
             final String mTitle = ReviewUi.str(m, "title").isEmpty() ? mUid : ReviewUi.str(m, "title");
             final String mType = ReviewUi.str(m, "type");
             final String outcome = ReviewUi.str(m, "outcome");
-            final String mNote = ReviewUi.str(m, "note");
+            String noteVal = ReviewUi.str(m, "note");
+            if (noteVal.isEmpty()) noteVal = ReviewUi.str(m, "review_note");
+            final String mNote = noteVal;
             final String mExcerpt = ReviewUi.str(m, "excerpt_plain");
-            final JSONObject changes = m.optJSONObject("changes");
+            final JSONObject changes = m.optJSONObject("changes") != null
+                    ? m.optJSONObject("changes") : m.optJSONObject("review_changes");
 
             LinearLayout card = Ui.column(this);
             card.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuSurface(this), Ui.border(this), this, 10));
@@ -1422,8 +1769,13 @@ public class SimpleFeedDetailActivity extends BaseActivity {
             } else {
                 String st = ReviewUi.str(m, "status");
                 if (!st.isEmpty()) {
-                    top.addView(Ui.chip(this, Labels.of(this, st),
-                            ZhihuReviewCardView.zhihuMuted(this), ZhihuReviewCardView.zhihuPillBg(this)));
+                    int stFg = "done".equalsIgnoreCase(st) ? Ui.ok(this)
+                            : ("review".equalsIgnoreCase(st) ? ZhihuReviewCardView.zhihuBlue(this)
+                            : ZhihuReviewCardView.zhihuMuted(this));
+                    int stBg = "done".equalsIgnoreCase(st) ? Ui.okSoft(this)
+                            : ("review".equalsIgnoreCase(st) ? ZhihuReviewCardView.zhihuBlueSoft(this)
+                            : ZhihuReviewCardView.zhihuPillBg(this));
+                    top.addView(Ui.chip(this, Labels.of(this, st), stFg, stBg));
                 }
             }
             if (changes != null) {
@@ -1560,6 +1912,26 @@ public class SimpleFeedDetailActivity extends BaseActivity {
             JSONArray members = loadedReviewGroup.optJSONArray("members");
             for (int i = 0; members != null && i < members.length(); i++) {
                 JSONObject m = members.optJSONObject(i);
+                if (m == null) continue;
+                for (String key : new String[]{"media", "attachments"}) {
+                    JSONArray mm = m.optJSONArray(key);
+                    for (int j = 0; mm != null && j < mm.length(); j++) {
+                        JSONObject item = mm.optJSONObject(j);
+                        if (item == null) continue;
+                        long id = item.optLong("id", 0L);
+                        String dedup = id > 0 ? ("id:" + id) : item.optString("raw_url", item.optString("url", ""));
+                        if (dedup.isEmpty() || seenIds.add(dedup)) {
+                            combined.put(item);
+                        }
+                    }
+                }
+            }
+            if (combined.length() > 0) raw = combined;
+        }
+        if ((raw == null || raw.length() == 0) && !loadedAutoGroupMembers.isEmpty()) {
+            JSONArray combined = new JSONArray();
+            java.util.Set<String> seenIds = new java.util.LinkedHashSet<>();
+            for (JSONObject m : loadedAutoGroupMembers) {
                 if (m == null) continue;
                 for (String key : new String[]{"media", "attachments"}) {
                     JSONArray mm = m.optJSONArray(key);
@@ -2985,6 +3357,51 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         stickyBar.addView(countBtn, Ui.lp(Ui.WRAP, Ui.dp(this, 40)));
     }
 
+    private void renderStickyBarForAutoGroup(List<JSONObject> pending, boolean isApproval) {
+        stickyBar.removeAllViews();
+        if (session.isReadOnly()) {
+            stickyDivider.setVisibility(View.GONE);
+            stickyBar.setVisibility(View.GONE);
+            return;
+        }
+        stickyDivider.setVisibility(View.VISIBLE);
+        stickyBar.setVisibility(View.VISIBLE);
+
+        boolean hasPending = pending != null && !pending.isEmpty();
+        if (hasPending) {
+            stickyBar.addView(zhihuCapsule(
+                    R.drawable.ic_zhihu_upvote,
+                    getString(isApproval ? R.string.simple_action_approve_all : R.string.review_accept_all),
+                    ZhihuReviewCardView.zhihuBlue(this),
+                    ZhihuReviewCardView.zhihuBlueSoft(this),
+                    true,
+                    () -> showAutoGroupBatchDialog(true, isApproval)),
+                    Ui.margins(this, Ui.WRAP, Ui.dp(this, 40), 0, 0, 6, 0));
+
+            stickyBar.addView(zhihuCapsule(
+                    R.drawable.ic_zhihu_downvote,
+                    getString(R.string.simple_action_send_back),
+                    ZhihuReviewCardView.zhihuMuted(this),
+                    ZhihuReviewCardView.zhihuPillBg(this),
+                    false,
+                    () -> showAutoGroupBatchDialog(false, isApproval)),
+                    Ui.margins(this, Ui.WRAP, Ui.dp(this, 40), 0, 0, 8, 0));
+        }
+
+        int attachCount = collectAttachmentItems().size();
+        boolean compactWrite = hasPending && attachCount > 0;
+        addStickyWriteControl(compactWrite, this::showAutoGroupBatchCommentDialog);
+
+        if (attachCount > 0) {
+            View attachBtn = ZhihuReviewCardView.iconActionFlat(this, R.drawable.ic_zhihu_attach,
+                    String.valueOf(attachCount),
+                    ZhihuReviewCardView.zhihuMuted(this), 14f, 20,
+                    () -> openDrawer(DRAWER_TAB_ATTACHMENTS));
+            attachBtn.setPadding(Ui.dp(this, 7), Ui.dp(this, 6), Ui.dp(this, 5), Ui.dp(this, 6));
+            stickyBar.addView(attachBtn, Ui.lp(Ui.WRAP, Ui.dp(this, 40)));
+        }
+    }
+
     private void addStickyWriteControl(boolean compactIconOnly, Runnable onTap) {
         if (compactIconOnly) {
             stickyBar.addView(new View(this), Ui.lp(0, 1, 1f));
@@ -3257,6 +3674,12 @@ public class SimpleFeedDetailActivity extends BaseActivity {
     protected void onResume() {
         super.onResume();
         if (!ready()) return;
+        if ((targetKind == SimpleFeedModel.TargetKind.AUTO_GROUP
+                || targetKind == SimpleFeedModel.TargetKind.REVIEW_GROUP)
+                && mutationVersion != seenMutationVersion) {
+            seenMutationVersion = mutationVersion;
+            reload();
+        }
         SimpleCommentModel.SortMode saved = UiModeStore.getContentSortMode(this);
         if (saved != commentSortMode) {
             commentSortMode = saved;
@@ -3513,6 +3936,225 @@ public class SimpleFeedDetailActivity extends BaseActivity {
 
     private void showReviewGroupCommentDialog() {
         openCommentComposer(true, -1L, -1L, "", "");
+    }
+
+    /**
+     * Batch accept / approve / send-back checklist dialog for an AutoGroup (同批提交), mirroring
+     * Desktop {@code needs-ui.js} delivery bulk review.
+     */
+    private void showAutoGroupBatchDialog(boolean accept, boolean approval) {
+        final List<JSONObject> pending = pendingAutoGroupMembers();
+        if (pending.isEmpty()) {
+            toast(getString(R.string.simple_autogroup_all_resolved));
+            return;
+        }
+        int titleRes = accept
+                ? (approval ? R.string.simple_action_approve_all : R.string.review_accept_all)
+                : R.string.simple_action_send_back;
+        int hintTopRes = accept
+                ? (approval ? R.string.simple_action_approve_all_hint : R.string.review_accept_all_hint)
+                : R.string.review_send_back_hint;
+        int inputHintRes = accept ? R.string.needs_bulk_note : R.string.needs_send_back_reason;
+
+        LinearLayout body = Ui.column(this);
+        body.setPadding(Ui.dp(this, 20), Ui.dp(this, 10), Ui.dp(this, 20), 0);
+        TextView hint = Ui.label(this, getString(hintTopRes),
+                12.5f, ZhihuReviewCardView.zhihuMuted(this), false);
+        body.addView(hint, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, 8));
+
+        final List<android.widget.CheckBox> boxes = new ArrayList<>(pending.size());
+        for (JSONObject m : pending) {
+            android.widget.CheckBox cb = new android.widget.CheckBox(this);
+            String mUid = SimpleFeedModel.extractUnitUid(m);
+            String mTitle = ReviewUi.str(m, "title");
+            cb.setText(mTitle.isEmpty() ? mUid : (mUid + " · " + mTitle));
+            cb.setTextSize(13.5f);
+            cb.setTextColor(ZhihuReviewCardView.zhihuTitle(this));
+            cb.setMaxLines(2);
+            cb.setChecked(true);
+            boxes.add(cb);
+            body.addView(cb, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, 4));
+        }
+
+        EditText input = Ui.multiline(this, getString(inputHintRes));
+        body.addView(input, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 8, 0, 0));
+        LinearLayout mentionHost = Ui.column(this);
+        mentionHost.setVisibility(View.GONE);
+        body.addView(mentionHost, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 6, 0, 0));
+        MentionPicker.attach(this, input, effectiveProjectId(), mentionHost);
+
+        android.widget.ScrollView scroller = new android.widget.ScrollView(this);
+        scroller.addView(body);
+
+        AlertDialog dialog = new ArkDialogs.Platform(this)
+                .setTitle(titleRes)
+                .setView(scroller)
+                .setNegativeButton(R.string.cancel, null)
+                .setPositiveButton(titleRes, null)
+                .create();
+        dialog.setOnShowListener(d -> {
+            Button pos = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+            pos.setOnClickListener(v -> {
+                List<JSONObject> checked = new ArrayList<>();
+                for (int i = 0; i < pending.size() && i < boxes.size(); i++) {
+                    if (boxes.get(i).isChecked()) checked.add(pending.get(i));
+                }
+                if (checked.isEmpty()) {
+                    toast(getString(R.string.needs_none_selected));
+                    return;
+                }
+                String text = input.getText().toString().trim();
+                if (!accept && text.isEmpty()) {
+                    input.setError(getString(R.string.needs_reason_required));
+                    input.requestFocus();
+                    return;
+                }
+                pos.setEnabled(false);
+                input.setEnabled(false);
+                for (android.widget.CheckBox cb : boxes) cb.setEnabled(false);
+                final boolean allResolved = checked.size() >= pending.size();
+                Async.run(this, () -> {
+                    ArkClient scoped = api.forProject(effectiveProjectId());
+                    List<String> handledUids = new ArrayList<>(checked.size());
+                    for (JSONObject m : checked) {
+                        String mUid = SimpleFeedModel.extractUnitUid(m);
+                        if (mUid.isEmpty()) continue;
+                        boolean mApproval = "approval".equalsIgnoreCase(ReviewUi.str(m, "review_kind")) || approval;
+                        String nextStatus = accept
+                                ? (mApproval ? "active" : "done")
+                                : (mApproval ? "open" : "active");
+                        String path = "/api/units/" + ArkClient.enc(mUid);
+                        if (!text.isEmpty()) {
+                            scoped.post(path + "/comments", new JSONObject()
+                                    .put("body", text)
+                                    .put("kind", accept ? "accepted" : "sent_back"));
+                        }
+                        scoped.patch(path, new JSONObject().put("status", nextStatus));
+                        handledUids.add(mUid);
+                    }
+                    return handledUids;
+                }, handledUids -> {
+                    dialog.dismiss();
+                    ArkClient.clearReadCache();
+                    BadgeStore.get().invalidate();
+                    mutationVersion++;
+                    seenMutationVersion = mutationVersion;
+                    int toastRes = accept
+                            ? (approval ? R.string.simple_autogroup_approved_n : R.string.needs_accepted_n)
+                            : R.string.needs_sent_back_n;
+                    toast(getString(toastRes, handledUids.size()));
+                    if (allResolved) {
+                        List<String> toRemove = new ArrayList<>(autoGroupMemberUids);
+                        toRemove.addAll(handledUids);
+                        if (!unitUid.isEmpty()) toRemove.add(unitUid);
+                        SimpleFeedCache.removeFeedItems(session, effectiveProjectId(), toRemove);
+                        finish();
+                    } else {
+                        SimpleFeedCache.markStale();
+                        reload();
+                    }
+                }, err -> {
+                    pos.setEnabled(true);
+                    input.setEnabled(true);
+                    for (android.widget.CheckBox cb : boxes) cb.setEnabled(true);
+                    toastError(err);
+                });
+            });
+        });
+        dialog.show();
+    }
+
+    /** Posts the same comment to all checked members of an AutoGroup batch. */
+    private void showAutoGroupBatchCommentDialog() {
+        final List<JSONObject> members = !loadedAutoGroupMembers.isEmpty()
+                ? loadedAutoGroupMembers : initialAutoGroupMembersFallback();
+        if (members.isEmpty()) return;
+
+        LinearLayout body = Ui.column(this);
+        body.setPadding(Ui.dp(this, 20), Ui.dp(this, 10), Ui.dp(this, 20), 0);
+        TextView hint = Ui.label(this, getString(R.string.simple_autogroup_batch_comment_hint),
+                12.5f, ZhihuReviewCardView.zhihuMuted(this), false);
+        body.addView(hint, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, 8));
+
+        final List<android.widget.CheckBox> boxes = new ArrayList<>(members.size());
+        for (JSONObject m : members) {
+            android.widget.CheckBox cb = new android.widget.CheckBox(this);
+            String mUid = SimpleFeedModel.extractUnitUid(m);
+            String mTitle = ReviewUi.str(m, "title");
+            cb.setText(mTitle.isEmpty() ? mUid : (mUid + " · " + mTitle));
+            cb.setTextSize(13.5f);
+            cb.setTextColor(ZhihuReviewCardView.zhihuTitle(this));
+            cb.setMaxLines(2);
+            cb.setChecked(true);
+            boxes.add(cb);
+            body.addView(cb, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, 4));
+        }
+
+        EditText input = Ui.multiline(this, getString(R.string.needs_comment_label));
+        body.addView(input, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 8, 0, 0));
+        LinearLayout mentionHost = Ui.column(this);
+        mentionHost.setVisibility(View.GONE);
+        body.addView(mentionHost, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 6, 0, 0));
+        MentionPicker.attach(this, input, effectiveProjectId(), mentionHost);
+
+        android.widget.ScrollView scroller = new android.widget.ScrollView(this);
+        scroller.addView(body);
+
+        AlertDialog dialog = new ArkDialogs.Platform(this)
+                .setTitle(R.string.simple_autogroup_batch_comment)
+                .setView(scroller)
+                .setNegativeButton(R.string.cancel, null)
+                .setPositiveButton(R.string.needs_add_comment, null)
+                .create();
+        dialog.setOnShowListener(d -> {
+            Button pos = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+            pos.setOnClickListener(v -> {
+                List<String> targetUids = new ArrayList<>();
+                for (int i = 0; i < members.size() && i < boxes.size(); i++) {
+                    if (boxes.get(i).isChecked()) {
+                        String mUid = SimpleFeedModel.extractUnitUid(members.get(i));
+                        if (!mUid.isEmpty()) targetUids.add(mUid);
+                    }
+                }
+                if (targetUids.isEmpty()) {
+                    toast(getString(R.string.needs_none_selected));
+                    return;
+                }
+                String text = input.getText().toString().trim();
+                if (text.isEmpty()) {
+                    input.setError(getString(R.string.needs_reason_required));
+                    input.requestFocus();
+                    return;
+                }
+                pos.setEnabled(false);
+                input.setEnabled(false);
+                for (android.widget.CheckBox cb : boxes) cb.setEnabled(false);
+                Async.run(this, () -> {
+                    ArkClient scoped = api.forProject(effectiveProjectId());
+                    for (String mUid : targetUids) {
+                        scoped.post("/api/units/" + ArkClient.enc(mUid) + "/comments", new JSONObject()
+                                .put("body", text)
+                                .put("kind", "comment"));
+                    }
+                    return targetUids.size();
+                }, count -> {
+                    dialog.dismiss();
+                    ArkClient.clearReadCache();
+                    SimpleFeedCache.markStale();
+                    BadgeStore.get().invalidate();
+                    mutationVersion++;
+                    seenMutationVersion = mutationVersion;
+                    toast(getString(R.string.simple_autogroup_commented_n, count));
+                    reload();
+                }, err -> {
+                    pos.setEnabled(true);
+                    input.setEnabled(true);
+                    for (android.widget.CheckBox cb : boxes) cb.setEnabled(true);
+                    toastError(err);
+                });
+            });
+        });
+        dialog.show();
     }
 
     // --------------------------------------------------- Safe Simple Mode Links

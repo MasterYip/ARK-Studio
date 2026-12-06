@@ -580,7 +580,11 @@ func (s *Store) decideMember(w *wtx, g, m sqlitedb.Row, outcome, note, author, a
 			status = "active"
 		}
 		saved := w.units
-		if _, err := s.updateUnitTx(w, unitID, pyjson.NewObject("status", status), actor, who, "Save text"); err != nil {
+		savedSkip := w.skipOwnerAction
+		w.skipOwnerAction = true
+		_, err := s.updateUnitTx(w, unitID, pyjson.NewObject("status", status), actor, who, "Save text")
+		w.skipOwnerAction = savedSkip
+		if err != nil {
 			return err
 		}
 		w.units = saved
@@ -602,6 +606,15 @@ func (s *Store) decideMember(w *wtx, g, m sqlitedb.Row, outcome, note, author, a
 			unitID, r.Int("n")+1, g.Str("opened_at"), g.Str("created_by"), "["+label+"] "+g.Str("note"), g.Str("created_by"),
 			reviewKind, m.Str("base_kind"), m.Str("base_at"), m.Str("base_body"), m.Int("base_media"),
 			now, actor, outcome, row.Str("body"), media); err != nil {
+			return err
+		}
+	}
+	if outcome == "accepted" {
+		memberWho := who
+		if author != "" && author != "user" {
+			memberWho.Creator = func() string { return author }
+		}
+		if err := recordOwnerAction(w, unitID, "accepted", note, actor, memberWho); err != nil {
 			return err
 		}
 	}
@@ -655,7 +668,7 @@ func (s *Store) AddReviewGroupComment(ctx context.Context, ref string, body any,
 		}
 		cid, _ := res.LastInsertId()
 		return w.log(actor, "review.group.comment", nil, pyjson.NewObject("review", groupRef(g.Int("id")),
-			"title", g.Get("title"), "created_by", g.Get("created_by"), "comment_id", cid, "kind", kind, "body", text))
+			"title", g.Get("title"), "created_by", g.Get("created_by"), "comment_id", cid, "author", author, "kind", kind, "body", text))
 	})
 	if err != nil {
 		return nil, err

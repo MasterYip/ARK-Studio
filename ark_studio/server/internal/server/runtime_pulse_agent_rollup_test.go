@@ -71,10 +71,11 @@ func TestRuntimePulseAgentChildRollupAndTokenSeries(t *testing.T) {
 		"created_at":       tMinus35,
 		"last_activity_at": tMinus20,
 		"usage": map[string]any{
-			"input_tokens":    1000,
-			"output_tokens":   500,
-			"total_tokens":    1500,
-			"subagent_tokens": 800,
+			"input_tokens":            1000,
+			"output_tokens":           500,
+			"cache_read_input_tokens": 150,
+			"total_tokens":            1650,
+			"subagent_tokens":         800,
 		},
 	}, []map[string]any{
 		{"t": tMinus35, "line": `{"type":"result","result":"ok","usage":{"input_tokens":400,"output_tokens":200,"cache_read_input_tokens":100}}`},
@@ -264,9 +265,9 @@ func TestRuntimePulseAgentChildRollupAndTokenSeries(t *testing.T) {
 	if m1["subagents_running"] != float64(1) {
 		t.Fatalf("expected subagents_running=1, got %v", m1["subagents_running"])
 	}
-	// Total rolled-up tokens: main (1500 + 800 subagent) + child (3000) + grand (500) + fork (400) = 6200!
-	if m1["tokens"] != float64(6200) {
-		t.Fatalf("expected rolled-up tokens=6200, got %v", m1["tokens"])
+	// Total rolled-up tokens: main (1650 incl. 150 cache_read + 800 subagent) + child (3000) + grand (500) + fork (400) = 6350!
+	if m1["tokens"] != float64(6350) {
+		t.Fatalf("expected rolled-up tokens=6350, got %v", m1["tokens"])
 	}
 	if m1["last_at"] != tMinus1 {
 		t.Fatalf("expected rolled-up last_at=%s (from child), got %v", tMinus1, m1["last_at"])
@@ -310,7 +311,7 @@ func TestRuntimePulseAgentChildRollupAndTokenSeries(t *testing.T) {
 	if c1["color_index"] != m1["color_index"] {
 		t.Fatalf("color_index mismatch between agents.items (%v) and token_series.sessions (%v)", m1["color_index"], c1["color_index"])
 	}
-	if c1["tokens_1h"] != float64(6200) || c1["total_tokens"] != float64(6200) || c1["child_sessions"] != float64(3) {
+	if c1["tokens_1h"] != float64(6350) || c1["total_tokens"] != float64(6350) || c1["child_sessions"] != float64(3) {
 		t.Fatalf("unexpected s_main000001 curve summary: %v", c1)
 	}
 	c1Buckets := c1["buckets"].([]any)
@@ -329,8 +330,8 @@ func TestRuntimePulseAgentChildRollupAndTokenSeries(t *testing.T) {
 	if nonZeroBuckets < 3 {
 		t.Fatalf("expected real multi-bucket curve (>=3 non-zero buckets), got %d (%v)", nonZeroBuckets, c1Buckets)
 	}
-	if c1Sum != 6200 {
-		t.Fatalf("sum of session buckets = %v, want 6200", c1Sum)
+	if c1Sum != 6350 {
+		t.Fatalf("sum of session buckets = %v, want 6350", c1Sum)
 	}
 
 	// Verify aggregate bucket totals equal sum across all per-session curves.

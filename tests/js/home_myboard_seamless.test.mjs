@@ -397,14 +397,26 @@ test("T-0332 high-res CURVE_WINDOW_META, 5-tick desktop X-axis, dot decluttering
   // Short legacy arrays (<= targetCells) keep 1:1 without merging.
   assert.equal(downsampleLaneBuckets([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], 20).length, 12);
 
-  // Intensity scaling: 0 -> 0, peak -> 100, small active -> [28..100].
+  // Sub-linear sqrt intensity scaling: 0 -> 0, peak -> 100, small active -> [28..100].
   const built = buildSwimlaneCells([
     { id: "s1", buckets: [0, 100, 1000] },
     { id: "s2", buckets: [500, 0, 0] },
   ], { windowLabel: "1h", compact: false });
   assert.equal(built.globalPeak, 1000);
-  assert.deepEqual(built.lanes[0].cells.map((c) => c.intensityPct), [0, 35, 100]);
-  assert.deepEqual(built.lanes[1].cells.map((c) => c.intensityPct), [64, 0, 0]);
+  assert.deepEqual(built.lanes[0].cells.map((c) => c.intensityPct), [0, 51, 100]);
+  assert.deepEqual(built.lanes[1].cells.map((c) => c.intensityPct), [79, 0, 0]);
+
+  // T-0372: active 100k subagent cell next to 11.5M turn-end spike stays clearly visible (~35%-55%),
+  // strictly monotonic across intermediate levels, and exact at 0 / peak.
+  const spiky = buildSwimlaneCells([
+    { id: "sub", buckets: [0, 100_000, 1_000_000, 11_500_000] },
+  ], { windowLabel: "1h", compact: false });
+  assert.equal(spiky.globalPeak, 11_500_000);
+  const [p0, p100k, p1m, pPeak] = spiky.lanes[0].cells.map((c) => c.intensityPct);
+  assert.equal(p0, 0);
+  assert.ok(p100k >= 35 && p100k <= 55, `100k next to 11.5M should stay visible (~35..55%), got ${p100k}`);
+  assert.ok(p1m > p100k && p1m < pPeak, `monotonic scaling expected: ${p100k} < ${p1m} < ${pPeak}`);
+  assert.equal(pPeak, 100);
 });
 
 test("T-0332 regressions: parseTimestampMs Unix seconds, buildSwimlaneCells alignment & all-zero globalPeak", () => {

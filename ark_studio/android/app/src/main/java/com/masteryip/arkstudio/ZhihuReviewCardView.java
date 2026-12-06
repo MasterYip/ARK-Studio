@@ -30,7 +30,7 @@ import java.util.List;
  * thumbnail (or 3-slot multi-media strip for 2+ images/videos) opening {@link MediaActivity}
  * directly on tap, and muted metadata footer.
  */
-final class ZhihuReviewCardView {
+public final class ZhihuReviewCardView {
     private static final int[] AVATAR_PALETTE = {
             0xFF2563EB, 0xFF059669, 0xFFD97706, 0xFF7C3AED, 0xFF0891B2, 0xFFDB2777
     };
@@ -39,7 +39,7 @@ final class ZhihuReviewCardView {
 
     // ------------------------------------------- Theme-aware Zhihu UI tokens
 
-    static int zhihuCanvas(Context c) {
+    public static int zhihuCanvas(Context c) {
         return Ui.isDark(c) ? Ui.bg(c) : 0xFFF6F7F9;
     }
 
@@ -47,11 +47,11 @@ final class ZhihuReviewCardView {
         return Ui.isDark(c) ? ColorUtils.setAlphaComponent(0xFFFFFFFF, 18) : 0xFFECEFF4;
     }
 
-    static int zhihuSurface(Context c) {
+    public static int zhihuSurface(Context c) {
         return Ui.isDark(c) ? Ui.cardColor(c) : 0xFFFFFFFF;
     }
 
-    static int zhihuChrome(Context c) {
+    public static int zhihuChrome(Context c) {
         return Ui.isDark(c) ? Ui.color(c, R.color.ark_bar) : 0xFFFFFFFF;
     }
 
@@ -84,7 +84,7 @@ final class ZhihuReviewCardView {
         return Ui.isDark(c) ? ColorUtils.setAlphaComponent(Ui.accent(c), 34) : 0xFFF0F6FF;
     }
 
-    static int zhihuTitle(Context c) {
+    public static int zhihuTitle(Context c) {
         return Ui.isDark(c) ? Ui.text(c) : 0xFF1A1D24;
     }
 
@@ -92,11 +92,11 @@ final class ZhihuReviewCardView {
         return Ui.isDark(c) ? ColorUtils.blendARGB(Ui.text(c), Ui.muted(c), 0.22f) : 0xFF3E4552;
     }
 
-    static int zhihuMuted(Context c) {
+    public static int zhihuMuted(Context c) {
         return Ui.isDark(c) ? Ui.muted(c) : 0xFF7B8598;
     }
 
-    static int zhihuPillBg(Context c) {
+    public static int zhihuPillBg(Context c) {
         return Ui.isDark(c) ? Ui.codeBg(c) : 0xFFF0F2F6;
     }
 
@@ -143,7 +143,7 @@ final class ZhihuReviewCardView {
                 freshBadge.setVisibility(item.unread && item.isFresh(nowMs) ? View.VISIBLE : View.GONE);
             }
             if (kindBadge != null) {
-                kindBadge.setText(kindLabel(c, item.kind));
+                kindBadge.setText(kindLabel(c, item));
                 kindBadge.setTextColor(kindColor(c, item.kind));
                 kindBadge.setBackground(Ui.rounded(kindSoft(c, item.kind), 0, c, 999));
             }
@@ -240,7 +240,7 @@ final class ZhihuReviewCardView {
         unreadPill.setVisibility(item.unread ? View.VISIBLE : View.GONE);
         titleRow.addView(unreadPill, Ui.margins(a, Ui.WRAP, Ui.WRAP, 6, 3, 0, 0));
 
-        TextView badge = kindChip(a, item.kind);
+        TextView badge = kindChip(a, item);
         titleRow.addView(badge, Ui.margins(a, Ui.WRAP, Ui.WRAP, 6, 2, 0, 0));
         card.addView(titleRow, Ui.lp(Ui.MATCH, Ui.WRAP));
 
@@ -305,6 +305,14 @@ final class ZhihuReviewCardView {
         }
         card.addView(authorRow, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 8, 0, 0));
 
+        // Optional compact AutoGroup member strip so grouped submissions are immediately glanceable
+        if (item.isAutoGroup() && !item.groupMemberUids.isEmpty()) {
+            View strip = buildAutoGroupMembersStrip(a, item);
+            if (strip != null) {
+                card.addView(strip, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 7, 0, 0));
+            }
+        }
+
         // Row 3 (8dp below author): Strictly 3-line folded prose (15sp, #444444, +4dp spacing)
         // + Zhihu Blue "… 阅读全文"
         // Media rule: 1 item -> classic right 104×72dp thumb; 2+ items -> 3-slot 86dp strip below excerpt.
@@ -357,8 +365,11 @@ final class ZhihuReviewCardView {
         boolean isQuestion = SimpleFeedModel.KIND_QUESTION.equals(item.kind);
 
         if (canWrite && !item.isSession() && (isApproval || isAccept)) {
+            int primaryLabelRes = item.isAutoGroup()
+                    ? (isApproval ? R.string.simple_action_approve_all : R.string.review_accept_all)
+                    : (isApproval ? R.string.simple_action_approve_short : R.string.simple_action_accept_short);
             footer.addView(iconActionPill(a, R.drawable.ic_zhihu_upvote,
-                    a.getString(isApproval ? R.string.simple_action_approve_short : R.string.simple_action_accept_short),
+                    a.getString(primaryLabelRes),
                     zhihuBlue(a), zhihuBlueSoft(a), true,
                     () -> a.startActivity(SimpleFeedDetailActivity.intentWithAction(
                             a, item, isApproval ? SimpleFeedDetailActivity.ACTION_APPROVE
@@ -788,6 +799,48 @@ final class ZhihuReviewCardView {
         return view;
     }
 
+    private static View buildAutoGroupMembersStrip(Context c, SimpleFeedModel.FeedItem item) {
+        if (c == null || item == null || item.groupMemberUids.isEmpty()) return null;
+        int total = Math.max(item.batchCount(), item.groupMemberUids.size());
+        StringBuilder uids = new StringBuilder();
+        int maxShown = 4;
+        int shown = Math.min(maxShown, item.groupMemberUids.size());
+        for (int i = 0; i < shown; i++) {
+            if (i > 0) uids.append(" · ");
+            uids.append(item.groupMemberUids.get(i));
+        }
+        int overflow = Math.max(0, total - shown);
+        if (overflow > 0) {
+            uids.append(" +").append(overflow);
+        }
+        LinearLayout strip = Ui.row(c);
+        strip.setGravity(Gravity.CENTER_VERTICAL);
+        strip.setBackground(Ui.rounded(zhihuNestedReplyBg(c), Ui.border(c), c, 7));
+        strip.setPadding(Ui.dp(c, 8), Ui.dp(c, 4.5f), Ui.dp(c, 9), Ui.dp(c, 4.5f));
+
+        ImageView icon = new ImageView(c);
+        icon.setImageResource(R.drawable.ic_web_list);
+        icon.setColorFilter(kindColor(c, item.kind));
+        strip.addView(icon, Ui.margins(c, Ui.dp(c, 13), Ui.dp(c, 13), 0, 0, 6, 0));
+
+        TextView text = Ui.oneLine(Ui.mediumLabel(c,
+                c.getString(R.string.simple_autogroup_members_strip, total, uids.toString()),
+                11.5f, zhihuBody(c)));
+        text.setTypeface(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.NORMAL);
+        strip.addView(text, Ui.lp(0, Ui.WRAP, 1f));
+        return strip;
+    }
+
+    static String kindLabel(Context c, SimpleFeedModel.FeedItem item) {
+        if (item != null && item.isAutoGroup()) {
+            int count = Math.max(2, item.batchCount());
+            return SimpleFeedModel.KIND_APPROVAL.equals(item.kind)
+                    ? c.getString(R.string.simple_kind_autogroup_approval, count)
+                    : c.getString(R.string.simple_kind_autogroup_delivery, count);
+        }
+        return kindLabel(c, item == null ? "" : item.kind);
+    }
+
     static String kindLabel(Context c, String kind) {
         switch (kind == null ? "" : kind) {
             case SimpleFeedModel.KIND_ACCEPTANCE: return c.getString(R.string.simple_kind_acceptance);
@@ -852,6 +905,11 @@ final class ZhihuReviewCardView {
             default:
                 return zhihuPillBg(c);
         }
+    }
+
+    static TextView kindChip(Context c, SimpleFeedModel.FeedItem item) {
+        String kind = item == null ? "" : item.kind;
+        return Ui.chip(c, kindLabel(c, item), kindColor(c, kind), kindSoft(c, kind));
     }
 
     static TextView kindChip(Context c, String kind) {

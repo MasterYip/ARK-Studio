@@ -218,6 +218,11 @@ func baseArgv(server *pyjson.Object, binary string, timeout int) []string {
 	return append(argv, "-p", strconv.FormatInt(port, 10), "--", target)
 }
 
+// maxSSHMuxDirLen caps the ControlPath directory length so that
+// "<dir>/<40-byte %C>.<16-byte OpenSSH temp suffix>" stays within the
+// 104-byte (macOS) / 108-byte (Linux) sockaddr_un.sun_path limit (44+1+40+17=102).
+const maxSSHMuxDirLen = 44
+
 // muxDir holds the SSH control sockets (muxOptions); "" turns sharing off.
 var muxDir = sshMuxDir()
 
@@ -227,14 +232,35 @@ func sshMuxDir() string {
 	if runtime.GOOS == "windows" || os.Getenv("ARK_GPU_SSH_MUX") == "0" {
 		return ""
 	}
-	dir := filepath.Join(os.TempDir(), "ark-gpu-ssh-"+strconv.Itoa(os.Getuid()))
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return ""
+	return pickSSHMuxDir(os.TempDir(), os.Getenv("XDG_RUNTIME_DIR"), os.Getuid())
+}
+
+// pickSSHMuxDir chooses the first writable private (0700) directory short
+// enough for OpenSSH ControlPath "<dir>/%C" to bind a Unix domain socket even
+// when TMPDIR points to a deep path.
+func pickSSHMuxDir(tempDir, xdgRuntimeDir string, uid int) string {
+	uidStr := strconv.Itoa(uid)
+	candidates := make([]string, 0, 3)
+	if tempDir != "" {
+		candidates = append(candidates, filepath.Join(tempDir, "ark-gpu-ssh-"+uidStr))
 	}
-	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() || fi.Mode().Perm()&0o077 != 0 {
-		return "" // not ours or shared with others: no sockets there
+	if xdgRuntimeDir != "" {
+		candidates = append(candidates, filepath.Join(xdgRuntimeDir, "ark-gpu"))
 	}
-	return dir
+	candidates = append(candidates, filepath.Join("/tmp", "ark-gpu-"+uidStr))
+	for _, dir := range candidates {
+		if dir == "" || len(dir) > maxSSHMuxDirLen {
+			continue
+		}
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			continue
+		}
+		if fi, err := os.Stat(dir); err != nil || !fi.IsDir() || fi.Mode().Perm()&0o077 != 0 {
+			continue // not ours or shared with others: no sockets there
+		}
+		return dir
+	}
+	return ""
 }
 
 // muxOptions share one SSH connection per server between the probe, the
