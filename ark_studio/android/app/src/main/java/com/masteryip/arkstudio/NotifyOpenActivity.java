@@ -23,10 +23,12 @@ import org.json.JSONObject;
 public final class NotifyOpenActivity extends Activity {
     static final String EXTRA_SERVER = "notify_server";
     static final String EXTRA_PROJECT = "notify_project";
+    static final String EXTRA_PROJECT_NAME = "notify_project_name";
     static final String EXTRA_TYPE = "notify_type";
     static final String EXTRA_REF = "notify_ref";
     static final String EXTRA_UNIT_TYPE = "notify_unit_type";
     static final String EXTRA_TITLE = "notify_title";
+    static final String EXTRA_SCROLL_TO_COMMENTS = "notify_scroll_comments";
 
     public static Intent intent(Context c, String server, NotifyFeed.Item item) {
         return new Intent(c, NotifyOpenActivity.class)
@@ -49,7 +51,12 @@ public final class NotifyOpenActivity extends Activity {
         Intent in = getIntent();
         String server = in.getStringExtra(EXTRA_SERVER);
         String project = in.getStringExtra(EXTRA_PROJECT);
-        AccountSession session = Accounts.session(this, server);
+        AccountSession session = (server != null && !server.isEmpty())
+                ? Accounts.session(this, server)
+                : Accounts.active(this);
+        if (session == null) {
+            session = Accounts.active(this);
+        }
         if (session == null) {
             startActivity(new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
                     | Intent.FLAG_ACTIVITY_CLEAR_TASK));
@@ -98,9 +105,13 @@ public final class NotifyOpenActivity extends Activity {
         String effectiveProj = (targetProject != null && !targetProject.isEmpty())
                 ? targetProject
                 : (active == null ? "" : active.projectId);
-        String effectiveProjName = (active != null && effectiveProj.equals(active.projectId))
-                ? active.projectName
-                : effectiveProj;
+        String explicitProjName = in.getStringExtra(EXTRA_PROJECT_NAME);
+        String effectiveProjName = (explicitProjName != null && !explicitProjName.trim().isEmpty())
+                ? explicitProjName.trim()
+                : ((active != null && effectiveProj.equals(active.projectId))
+                        ? active.projectName
+                        : effectiveProj);
+        boolean scrollToComments = in.getBooleanExtra(EXTRA_SCROLL_TO_COMMENTS, false);
         boolean simple = UiModeStore.isSimpleMode(this, active);
         Intent home = ShellActivity.intent(this, simple ? ShellActivity.SIMPLE_TAB_FEED : ShellActivity.TAB_HOME)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -122,6 +133,9 @@ public final class NotifyOpenActivity extends Activity {
                         ref,
                         in.getStringExtra(EXTRA_TITLE),
                         in.getStringExtra(EXTRA_UNIT_TYPE));
+                if (scrollToComments) {
+                    target.putExtra(SimpleFeedDetailActivity.EXTRA_SCROLL_TO_COMMENTS, true);
+                }
             } else {
                 target = SimpleFeedDetailActivity.isReviewGroupRef(ref)
                         ? SimpleFeedDetailActivity.intentForReviewGroup(

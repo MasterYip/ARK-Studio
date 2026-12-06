@@ -61,7 +61,10 @@ export function setImmersiveMode(on) {
   immersiveMode = next;
   immersiveBypass = new Set();
   document.body?.classList?.toggle("wb-immersive", immersiveMode);
-  if (layout && shell) render();
+  if (layout && shell) {
+    render();
+    window.dispatchEvent(new CustomEvent(WORKBENCH_CHANGED, { detail: { reason: "immersive" } }));
+  }
 }
 
 export function isImmersiveMode() {
@@ -187,7 +190,7 @@ function commit(next, { reason = "layout", sync = true } = {}) {
 // Is the container that holds `id` open (regardless of the workspace)?
 export function viewContainerVisible(id) {
   const name = layout && containerOf(layout, id);
-  return Boolean(name && layout.containers[name].visible);
+  return Boolean(name && effectiveVisible(name));
 }
 
 export function isViewDisplayed(id) {
@@ -202,10 +205,17 @@ export function showView(id, visible = true) {
   const name = containerOf(layout, id);
   if (!name) return;
   if (immersiveMode) {
-    if (visible) immersiveBypass.add(name);
-    else immersiveBypass.delete(name);
-    if (visible) commit(activateView(layout, id), { reason: `view:${id}`, sync: false });
-    else render();
+    if (visible) {
+      immersiveBypass.add(name);
+      const prevVisible = Boolean(layout.containers[name].visible);
+      const activated = activateView(layout, id);
+      const next = setContainerVisible(activated, name, prevVisible);
+      if (next !== layout) layout = next;
+    } else {
+      immersiveBypass.delete(name);
+    }
+    render();
+    window.dispatchEvent(new CustomEvent(WORKBENCH_CHANGED, { detail: { reason: `view:${id}` } }));
     return;
   }
   commit(visible ? activateView(layout, id) : setContainerVisible(layout, name, false), { reason: `view:${id}` });
@@ -231,6 +241,7 @@ export function toggleWorkbenchContainer(name, force = null) {
     if (show) immersiveBypass.add(name);
     else immersiveBypass.delete(name);
     render();
+    window.dispatchEvent(new CustomEvent(WORKBENCH_CHANGED, { detail: { reason: `container:${name}` } }));
     return;
   }
   const next = force === null ? toggleContainer(layout, name) : setContainerVisible(layout, name, force);
@@ -749,9 +760,8 @@ function activityButton(id, active) {
     class: `wb-act ${active ? "on" : ""}`.trim(), type: "button", title: viewTooltip(id), "aria-label": viewTitle(id),
     "aria-pressed": active ? "true" : "false", dataset: { viewIcon: id },
     onclick: () => {
-      const box = layout.containers.left;
-      if (active && box.visible) toggleWorkbenchContainer("left", false);
-      else commit(activateView(layout, id), { reason: `view:${id}` });
+      if (active && effectiveVisible("left")) toggleWorkbenchContainer("left", false);
+      else showView(id, true);
     },
     oncontextmenu: (event) => viewMenu(id, event),
     onkeydown: (event) => moveKeyDown(event, id),
@@ -768,7 +778,11 @@ function viewTab(sectionIndex, id, active) {
   return h("button", {
     class: `wb-tab ${active ? "on" : ""}`.trim(), type: "button", role: "tab",
     "aria-selected": active ? "true" : "false", dataset: { viewTab: id, section: String(sectionIndex) }, title: viewTooltip(id),
-    onclick: (event) => { event.stopPropagation(); commit(activateView(layout, id), { reason: `view:${id}` }); },
+    onclick: (event) => {
+      event.stopPropagation();
+      if (immersiveMode) showView(id, true);
+      else commit(activateView(layout, id), { reason: `view:${id}` });
+    },
     oncontextmenu: (event) => { event.stopPropagation(); viewMenu(id, event); },
     onkeydown: (event) => moveKeyDown(event, id),
     ...dragProps(id),

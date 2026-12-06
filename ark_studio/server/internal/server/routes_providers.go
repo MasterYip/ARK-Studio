@@ -6,6 +6,8 @@ import (
 	"strings"
 
 	"arkstudio/go/internal/compat/pyjson"
+	"arkstudio/go/internal/mobile"
+	"arkstudio/go/internal/org"
 	"arkstudio/go/internal/worktrees"
 )
 
@@ -40,6 +42,71 @@ func (c *reqCtx) accessibleSessionIDs() (map[string]bool, error) {
 		return nil, err
 	}
 	return c.app.Sessions.AccessibleIDs(current.ID(), user, admin), nil
+}
+
+// accessibleAllProjectSessions returns the union of accessible session IDs
+// across all non-archived projects the current viewer has at least "read"
+// access to, together with a projectID -> projectName map.
+// Per-project admin status is evaluated strictly per project so admin access
+// on one project never leaks into another where the viewer is non-admin.
+func (c *reqCtx) accessibleAllProjectSessions() (map[string]bool, map[string]string, error) {
+	user := c.actor()
+	bearer := c.agentToken()
+	serverAgentAdmin := c.token == nil && bearer != "" && subtle.ConstantTimeCompare([]byte(bearer), []byte(c.app.AgentToken())) == 1
+	if c.app.Auth() != nil && user == "" && !serverAgentAdmin {
+		return nil, nil, apiErr(401, "Sign in with an ARK account to continue.", "AUTH_REQUIRED")
+	}
+	only := ""
+	if s := c.mobileSession; s != nil {
+		source := "qr"
+		if r := c.app.Mobile.PairingFor(s); r != nil {
+			source = r.Source
+		}
+		// Phones cover their account's projects; a linked desktop only its own.
+		if source == mobile.SourceDesktop {
+			only = s.ProjectID
+		}
+	} else if c.forcedProject != "" {
+		only = c.forcedProject
+	}
+	listed, err := c.visibleProjects()
+	if err != nil {
+		return nil, nil, err
+	}
+	allowed := map[string]bool{}
+	projectNames := map[string]string{}
+	for _, raw := range listed {
+		o, ok := raw.(*pyjson.Object)
+		if !ok {
+			continue
+		}
+		pid := pyjson.Str(o.Value("id"))
+		if pid == "" || (only != "" && pid != only) {
+			continue
+		}
+		if pyjson.Truthy(o.Value("archived")) {
+			continue
+		}
+		perm := pyjson.Str(o.Value("permission"))
+		if c.mobileSession != nil && c.mobileSession.Permission == "read_only" {
+			perm = "read"
+		}
+		if c.app.Auth() != nil && !serverAgentAdmin {
+			if org.PermissionRank[perm] < org.PermissionRank["read"] {
+				continue
+			}
+		}
+		name := pyjson.Str(o.Value("name"))
+		if name == "" {
+			name = pid
+		}
+		projectNames[pid] = name
+		isProjAdmin := serverAgentAdmin || c.app.Auth() == nil || perm == "admin"
+		for sid := range c.app.Sessions.AccessibleIDs(pid, user, isProjAdmin) {
+			allowed[sid] = true
+		}
+	}
+	return allowed, projectNames, nil
 }
 
 // filterSessionGroups is Handler._filter_session_groups (groups only).

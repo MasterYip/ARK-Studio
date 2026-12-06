@@ -33,7 +33,7 @@ public class ShellActivity extends BaseActivity {
     public static final int SIMPLE_TAB_SESSIONS = 2;
     public static final int SIMPLE_TAB_ME = 3;
 
-    private static final String EXTRA_TAB = "tab";
+    static final String EXTRA_TAB = "tab";
 
     private static final String EXTRA_SWITCH_PROJECT = "switch_project";
     private static final int[] EXECUTE_TABS = {R.string.nav_runs, R.string.nav_tasks,
@@ -43,6 +43,8 @@ public class ShellActivity extends BaseActivity {
     private boolean simpleMode;
     private boolean pendingProjectSwitcher, pendingProjectManager;
     private static final long FOREGROUND_BADGE_SYNC_MS = 15_000L;
+    private static final int REQ_POST_NOTIFICATIONS = 4091;
+    private static final String PREF_ASKED_NOTIFY = "asked_post_notifications_v1";
     private static final long RESUME_DEFER_MS = 260L;
     private int current = -1;
     private boolean resumed;
@@ -131,7 +133,18 @@ public class ShellActivity extends BaseActivity {
         }
 
         final <T> void fetch(Async.Work<T> work, Async.Done<T> done, Async.Failed failed, boolean showSpinner) {
-            if (fetching) return;
+            fetch(work, done, failed, showSpinner, false);
+        }
+
+        final <T> void fetch(Async.Work<T> work, Async.Done<T> done, Async.Failed failed,
+                             boolean showSpinner, boolean supersede) {
+            if (fetching) {
+                if (!supersede) return;
+                // Explicit user pull-to-refresh supersedes any in-flight passive auto-sync so
+                // the fresh request is never dropped or downgraded to preserve-order mode.
+                requestVersion++;
+                fetching = false;
+            }
             fetching = true;
             if (showSpinner) a.setTopRefreshSpinning(true);
             int version = requestVersion;
@@ -413,6 +426,7 @@ public class ShellActivity extends BaseActivity {
         if (simpleMode) {
             scheduleSimplePreload();
         }
+        maybeRequestNotificationPermissionOnce();
         if (pendingProjectManager) {
             pendingProjectManager = false;
             manageProjects();
@@ -526,6 +540,46 @@ public class ShellActivity extends BaseActivity {
         Async.main().removeCallbacks(resumeDeferredTask);
         Async.main().removeCallbacks(badgeSyncTicker);
         if (current >= 0) pages[current].hide();
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        int unread = currentLauncherUnread();
+        com.masteryip.arkstudio.platform.LauncherBadges.syncForce(this, unread);
+        BoardWidgetProvider.syncUnread(this, unread);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, @androidx.annotation.NonNull String[] permissions,
+                                           @androidx.annotation.NonNull int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_POST_NOTIFICATIONS) {
+            int unread = currentLauncherUnread();
+            com.masteryip.arkstudio.platform.LauncherBadges.syncForce(this, unread);
+        }
+    }
+
+    private void maybeRequestNotificationPermissionOnce() {
+        if (android.os.Build.VERSION.SDK_INT < 33) return;
+        if (com.masteryip.arkstudio.platform.Notifications.permitted(this)) return;
+        android.content.SharedPreferences prefs = getSharedPreferences("ark_ui", MODE_PRIVATE);
+        if (prefs.getBoolean(PREF_ASKED_NOTIFY, false)) return;
+        prefs.edit().putBoolean(PREF_ASKED_NOTIFY, true).apply();
+        requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, REQ_POST_NOTIFICATIONS);
+    }
+
+    private int currentLauncherUnread() {
+        int storeUnread = BadgeStore.get().launcherUnreadCount();
+        int liveUnread = 0;
+        if (simpleMode) {
+            com.masteryip.arkstudio.model.UnreadBadges.NeedsBadge home =
+                    resolveHomeTabBadge(BadgeStore.get().needs());
+            com.masteryip.arkstudio.model.UnreadBadges.SessionBadge msg =
+                    resolveMessagesTabBadge(BadgeStore.get().sessions());
+            liveUnread = (home == null ? 0 : home.unseen) + (msg == null ? 0 : msg.count);
+        }
+        return Math.max(storeUnread, liveUnread);
     }
 
     @Override

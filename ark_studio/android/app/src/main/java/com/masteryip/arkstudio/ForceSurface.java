@@ -218,8 +218,11 @@ final class ForceSurface extends WebView {
     private static JSONObject awaitOptional(Future<JSONObject> fut) throws Exception {
         if (fut == null) return new JSONObject();
         try {
-            JSONObject out = fut.get();
+            JSONObject out = fut.get(15, java.util.concurrent.TimeUnit.SECONDS);
             return out == null ? new JSONObject() : out;
+        } catch (java.util.concurrent.TimeoutException e) {
+            fut.cancel(true);
+            return new JSONObject();
         } catch (ExecutionException e) {
             Throwable cause = e.getCause();
             if (cause instanceof ApiException && ((ApiException) cause).isSignedOut()) {

@@ -7,6 +7,7 @@ import { test } from "node:test";
 import vm from "node:vm";
 
 const WEB = new URL("../../ark_studio/web/js/", import.meta.url);
+const dlReal = await import(new URL("download-link.js", WEB).href);
 
 async function loadModel(context = vm.createContext({ URL })) {
   const source = await readFile(new URL("image-copy-model.js", WEB), "utf8");
@@ -17,8 +18,8 @@ async function loadModel(context = vm.createContext({ URL })) {
 }
 
 // image-copy.js with the real model and stubbed DOM-side imports.
-async function loadCopy(globals = {}) {
-  const context = vm.createContext({ URL, Blob, Promise, Uint8Array, Error, Object, ...globals });
+async function loadCopy(globals = {}, downloadStubs = {}) {
+  const context = vm.createContext({ URL, Blob, Promise, Uint8Array, Error, Object, atob: globalThis.atob, ...globals });
   const model = await loadModel(context);
   const source = await readFile(new URL("image-copy.js", WEB), "utf8");
   const module = new vm.SourceTextModule(source, { identifier: "image-copy.js", context });
@@ -28,6 +29,13 @@ async function loadCopy(globals = {}) {
       "./dom.js": { copyText: async () => true },
       "./i18n.js": { t: (key) => key },
       "./context-menu.js": { openContextMenu: () => {} },
+      "./download-link.js": {
+        dataUrlToBlob: dlReal.dataUrlToBlob,
+        nameFromUrl: dlReal.nameFromUrl,
+        saveDownload: () => Promise.resolve({ state: "browser" }),
+        saveDownloadAs: () => Promise.resolve({ state: "saved" }),
+        ...downloadStubs,
+      },
     };
     const values = stubs[specifier];
     if (!values) throw new Error(`unexpected import ${specifier}`);
@@ -42,10 +50,10 @@ async function loadCopy(globals = {}) {
 // The pure model is also imported natively (same realm, so deepEqual works).
 const m = await import(new URL("image-copy-model.js", WEB).href);
 
-test("menu: copy image, copy link, open in new tab for an image", () => {
+test("menu: copy image, copy link, open in new tab, direct download, save as for an image", () => {
   const items = m.imageMenuItems({ src: "/api/media/3/raw", kind: "image" }, (key) => `T:${key}`);
-  assert.deepEqual(items.map((item) => item.action), ["copy_image", "copy_link", "open_tab"]);
-  assert.deepEqual(items.map((item) => item.label), ["T:media.copy_image", "T:media.copy_link", "T:media.open_tab"]);
+  assert.deepEqual(items.map((item) => item.action), ["copy_image", "copy_link", "open_tab", "download", "save_as"]);
+  assert.deepEqual(items.map((item) => item.label), ["T:media.copy_image", "T:media.copy_link", "T:media.open_tab", "T:download.direct", "T:download.save_as"]);
   assert.equal(items[0].shortcut, "Ctrl+C");
   assert.equal(m.imageMenuItems("/a.png", undefined, { mac: true })[0].shortcut, "⌘C");
 });
@@ -55,7 +63,7 @@ test("menu: videos and files get no image menu; data: images no link item", () =
   assert.deepEqual(m.imageMenuItems({ url: "/report.pdf", kind: "pdf" }), []);
   assert.deepEqual(m.imageMenuItems(null), []);
   assert.deepEqual(m.imageMenuItems({ src: "" }), []);
-  assert.deepEqual(m.imageMenuItems({ src: "data:image/png;base64,AAAA" }).map((i) => i.action), ["copy_image", "open_tab"]);
+  assert.deepEqual(m.imageMenuItems({ src: "data:image/png;base64,AAAA" }).map((i) => i.action), ["copy_image", "open_tab", "download", "save_as"]);
   // kind given but an image extension or is_image wins
   assert.equal(m.imageMediaInfo({ url: "/x/pic.webp?v=2", kind: "file" }).src, "/x/pic.webp?v=2");
   assert.equal(m.imageMediaInfo({ url: "/api/media/4/raw", kind: "upload", is_image: true }).src, "/api/media/4/raw");
@@ -212,4 +220,41 @@ test("copy: a failed fetch is reported as a load error, not a permission problem
     desktop: { copyImage: async () => desktopCalls.push(1) },
   }), (err) => m.copyErrorKind(err) === "load");
   assert.deepEqual(desktopCalls, []);
+});
+
+test("imageCopyMenuItems wires download and save_as to saveDownload / saveDownloadAs", async () => {
+  const seen = [];
+  const copy = await loadCopy({}, {
+    saveDownload: (source, opts) => { seen.push(["direct", source, opts.filename]); },
+    saveDownloadAs: (source, opts) => { seen.push(["saveAs", source, opts.filename]); },
+  });
+  const items = copy.imageCopyMenuItems({ src: "/files/result.webp", kind: "image", caption: "Result" });
+  const direct = items.find((i) => i.label === "download.direct");
+  const saveAs = items.find((i) => i.label === "download.save_as");
+  assert.ok(direct && saveAs);
+  direct.onClick();
+  saveAs.onClick();
+  assert.deepEqual(seen, [
+    ["direct", "/files/result.webp", "result.webp"],
+    ["saveAs", "/files/result.webp", "result.webp"],
+  ]);
+
+  // data: URL images convert to Blob before saving (including Mermaid UTF-8 SVGs & versioned captions)
+  seen.length = 0;
+  const dataItems = copy.imageCopyMenuItems({ src: "data:image/png;base64,AAEC", kind: "image", caption: "Chart" });
+  dataItems.find((i) => i.label === "download.save_as").onClick();
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0][0], "saveAs");
+  assert.equal(seen[0][1] instanceof Blob, true);
+  assert.equal(seen[0][2], "Chart.png");
+
+  seen.length = 0;
+  const mermaidSrc = "data:image/svg+xml;charset=utf-8,%3Csvg%3E%3Ccircle%2F%3E%3C%2Fsvg%3E";
+  const mermaidItems = copy.imageCopyMenuItems({ src: mermaidSrc, kind: "image", caption: "Mermaid v1.0" });
+  mermaidItems.find((i) => i.label === "download.save_as").onClick();
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0][1] instanceof Blob, true);
+  assert.equal(seen[0][1].type, "image/svg+xml");
+  assert.equal(await seen[0][1].text(), "<svg><circle/></svg>");
+  assert.equal(seen[0][2], "Mermaid v1.0.svg", "numeric suffix v1.0 must not suppress .svg extension");
 });

@@ -516,7 +516,11 @@ func (e *Env) systemPrompt() (string, error) {
 		return "", err
 	}
 	lines = append(lines, scope...)
-	lines = append(lines, "Do not repeatedly read the same unit unchanged; after inspecting enough evidence, answer the user directly.")
+	lines = append(lines,
+		"Product help & UI navigation: when the user asks how to use ARK Studio, where a setting or feature is, or asks to open/locate a screen, use search_ui_targets and/or search_ark_docs + read_ark_doc first — never guess menu paths or setting names.",
+		"After finding the exact screen(s), call locate_ui for the 1–3 most relevant whitelisted target_ids so the user receives one-click jump-and-highlight buttons. Mention transparently when a target has full_mode_only (requires Full mode) or requires_admin (requires organization admin).",
+		"Do not repeatedly read the same unit unchanged; after inspecting enough evidence, answer the user directly.",
+	)
 	return strings.Join(lines, "\n"), nil
 }
 
@@ -604,8 +608,10 @@ func (e *Env) runDeepseek(text string, status *pyjson.Object) (*pyjson.Object, e
 	if err != nil {
 		return nil, err
 	}
-	tools := toolSpecs(e.Scope != nil)
+	tools := toolSpecs(e.Scope != nil, true)
 	used := []any{}
+	uiActions := []any{}
+	seenUI := map[string]bool{}
 	reasoning, answer, refresh := "", "", false
 	continuations := 0
 	lastSig, repeatCount := "", 0
@@ -665,8 +671,12 @@ func (e *Env) runDeepseek(text string, status *pyjson.Object) (*pyjson.Object, e
 			if msg == "" {
 				msg = "I updated the project."
 			}
-			return pyjson.NewObject("message", msg, "tools", used, "refresh", refresh, "suggestions", suggestions(),
-				"harness", status.Value("label"), "reasoning", reasoning), nil
+			out := pyjson.NewObject("message", msg, "tools", used, "refresh", refresh, "suggestions", suggestions(),
+				"harness", status.Value("label"), "reasoning", reasoning)
+			if len(uiActions) > 0 {
+				out.Set("ui_actions", uiActions)
+			}
+			return out, nil
 		}
 		sig := toolCallsSignature(toolCalls)
 		if sig != "" && sig == lastSig {
@@ -676,8 +686,12 @@ func (e *Env) runDeepseek(text string, status *pyjson.Object) (*pyjson.Object, e
 				if msg == "" {
 					msg = "Stopped because the assistant repeated the exact same tool call without progress."
 				}
-				return pyjson.NewObject("message", msg, "tools", used, "refresh", refresh, "suggestions", suggestions(),
-					"harness", status.Value("label"), "reasoning", reasoning), nil
+				out := pyjson.NewObject("message", msg, "tools", used, "refresh", refresh, "suggestions", suggestions(),
+					"harness", status.Value("label"), "reasoning", reasoning)
+				if len(uiActions) > 0 {
+					out.Set("ui_actions", uiActions)
+				}
+				return out, nil
 			}
 		} else {
 			lastSig, repeatCount = sig, 0
@@ -719,6 +733,7 @@ func (e *Env) runDeepseek(text string, status *pyjson.Object) (*pyjson.Object, e
 			}
 			refresh = refresh || didWrite
 			used = append(used, pyjson.NewObject("name", nameV, "args", args, "ok", !result.Has("error"), "result", result))
+			collectUIAction(nameV, result, seenUI, &uiActions)
 			id := call.(*pyjson.Object).Value("id")
 			if !pyjson.Truthy(id) {
 				id = nameV
@@ -804,8 +819,10 @@ func (e *Env) Stream(message string, emit func(*pyjson.Object)) (*pyjson.Object,
 		return nil, err
 	}
 	used := []any{}
+	uiActions := []any{}
+	seenUI := map[string]bool{}
 	reasoning, answer, refresh := "", "", false
-	tools := toolSpecs(e.Scope != nil)
+	tools := toolSpecs(e.Scope != nil, true)
 	continuations := 0
 	lastSig, repeatCount := "", 0
 	continuingProse := false
@@ -947,8 +964,12 @@ func (e *Env) Stream(message string, emit func(*pyjson.Object)) (*pyjson.Object,
 				answer = "The model returned no answer. Please try again."
 				emit(pyjson.NewObject("type", "content", "text", answer))
 			}
-			return pyjson.NewObject("message", answer, "reasoning", reasoning, "tools", used,
-				"refresh", refresh, "suggestions", suggestions(), "harness", status.Value("label")), nil
+			out := pyjson.NewObject("message", answer, "reasoning", reasoning, "tools", used,
+				"refresh", refresh, "suggestions", suggestions(), "harness", status.Value("label"))
+			if len(uiActions) > 0 {
+				out.Set("ui_actions", uiActions)
+			}
+			return out, nil
 		}
 		sig := toolCallsSignature(toolCalls)
 		if sig != "" && sig == lastSig {
@@ -956,8 +977,12 @@ func (e *Env) Stream(message string, emit func(*pyjson.Object)) (*pyjson.Object,
 			if repeatCount >= maxIdenticalToolRepeats {
 				ending := "Stopped because the assistant repeated the exact same tool call without progress."
 				emit(pyjson.NewObject("type", "content", "text", "\n\n"+ending))
-				return pyjson.NewObject("message", answer+"\n\n"+ending, "reasoning", reasoning,
-					"tools", used, "refresh", refresh, "suggestions", suggestions(), "harness", status.Value("label")), nil
+				out := pyjson.NewObject("message", answer+"\n\n"+ending, "reasoning", reasoning,
+					"tools", used, "refresh", refresh, "suggestions", suggestions(), "harness", status.Value("label"))
+				if len(uiActions) > 0 {
+					out.Set("ui_actions", uiActions)
+				}
+				return out, nil
 			}
 		} else {
 			lastSig, repeatCount = sig, 0
@@ -1003,12 +1028,34 @@ func (e *Env) Stream(message string, emit func(*pyjson.Object)) (*pyjson.Object,
 			used = append(used, pyjson.NewObject("name", name, "args", args, "ok", !result.Has("error"), "result", result))
 			emit(pyjson.NewObject("type", "tool", "id", toolID, "state", "done", "name", name, "args", args,
 				"ok", !result.Has("error"), "result", result))
+			if action := collectUIAction(name, result, seenUI, &uiActions); action != nil {
+				emit(pyjson.NewObject("type", "ui_action", "action", action))
+			}
 			messages = append(messages, toolMessage(toolID, result))
 		}
 		if cut > 0 {
 			messages = append(messages, pyjson.NewObject("role", "user", "content", cutNotice(cut)))
 		}
 	}
+}
+
+// collectUIAction extracts and deduplicates a whitelisted ui_action emitted by locate_ui.
+func collectUIAction(nameV any, result *pyjson.Object, seen map[string]bool, out *[]any) *pyjson.Object {
+	name, _ := nameV.(string)
+	if name != "locate_ui" || result == nil || result.Has("error") {
+		return nil
+	}
+	action, ok := result.Value("ui_action").(*pyjson.Object)
+	if !ok || action == nil {
+		return nil
+	}
+	targetID := pytext.Strip(orEmpty(action.Value("target_id")))
+	if targetID == "" || seen[targetID] {
+		return nil
+	}
+	seen[targetID] = true
+	*out = append(*out, action)
+	return action
 }
 
 // hashKey is a dict key for a decoded JSON value (0 == 0.0 == False).

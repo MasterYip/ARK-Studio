@@ -225,11 +225,13 @@ final class SimpleFeedPage extends ShellActivity.Page {
                 final String pid = snapSession.projectId;
                 final String pname = snapSession.projectName;
                 SimpleFeedCache.runBackground(() -> {
-                    ParsedFeed parsed = parseSnapshotOffMain(warm, snapSession, pid, pname);
-                    Async.main().post(() -> {
-                        if (myGen != asyncSyncGeneration || a.isFinishing() || a.isDestroyed()) return;
-                        applyParsedFeed(parsed);
-                    });
+                    try {
+                        ParsedFeed parsed = parseSnapshotOffMain(warm, snapSession, pid, pname);
+                        Async.main().post(() -> {
+                            if (myGen != asyncSyncGeneration || a.isFinishing() || a.isDestroyed()) return;
+                            applyParsedFeed(parsed);
+                        });
+                    } catch (Throwable ignored) {}
                 });
             }
             load(true);
@@ -244,11 +246,13 @@ final class SimpleFeedPage extends ShellActivity.Page {
                 final String pid = snapSession.projectId;
                 final String pname = snapSession.projectName;
                 SimpleFeedCache.runBackground(() -> {
-                    ParsedFeed parsed = parseSnapshotOffMain(warm, snapSession, pid, pname);
-                    Async.main().post(() -> {
-                        if (myGen != asyncSyncGeneration || a.isFinishing() || a.isDestroyed()) return;
-                        applyBackgroundSync(parsed);
-                    });
+                    try {
+                        ParsedFeed parsed = parseSnapshotOffMain(warm, snapSession, pid, pname);
+                        Async.main().post(() -> {
+                            if (myGen != asyncSyncGeneration || a.isFinishing() || a.isDestroyed()) return;
+                            applyBackgroundSync(parsed);
+                        });
+                    } catch (Throwable ignored) {}
                 });
             }
         }
@@ -446,9 +450,31 @@ final class SimpleFeedPage extends ShellActivity.Page {
     }
 
     @Override
+    void hide() {
+        super.hide();
+        resetChannelAnimation();
+    }
+
+    @Override
+    void release() {
+        resetChannelAnimation();
+        super.release();
+    }
+
+    private void resetChannelAnimation() {
+        channelAnimating = false;
+        if (dynamicBody != null) {
+            dynamicBody.animate().cancel();
+            dynamicBody.setTranslationX(0f);
+            dynamicBody.setAlpha(1f);
+        }
+    }
+
+    @Override
     void invalidate() {
         super.invalidate();
         Async.main().removeCallbacks(searchDebounceTask);
+        resetChannelAnimation();
         paintGeneration++;
         allItems = Collections.emptyList();
         extraAllNodes = Collections.emptyList();
@@ -511,6 +537,13 @@ final class SimpleFeedPage extends ShellActivity.Page {
         }
         warmPaintedInLoading = false;
 
+        if (user) {
+            // Explicit pull-to-refresh: cancel any stale background sync banner/callbacks and
+            // sync + immediately reorder in one single step.
+            asyncSyncGeneration++;
+            pendingSyncFeed = null;
+            hideSyncBanner();
+        }
         final boolean silentRefresh = paintedWarm || (!user && loaded);
         final boolean preserveOrderOnResult = !user && loaded && dynamicBody != null && !allItems.isEmpty();
         fetch(() -> {
@@ -523,6 +556,9 @@ final class SimpleFeedPage extends ShellActivity.Page {
                 pendingSyncFeed = null;
                 hideSyncBanner();
                 applyParsedFeed(parsed);
+                if (user && scroll != null) {
+                    scroll.smoothScrollTo(0, 0);
+                }
             }
             rendered();
             a.scheduleSimplePreload();
@@ -537,7 +573,7 @@ final class SimpleFeedPage extends ShellActivity.Page {
             } else {
                 failed(err);
             }
-        }, !silentRefresh);
+        }, !silentRefresh, user);
     }
 
     private LinearLayout buildSyncBannerBar() {
@@ -1694,6 +1730,7 @@ final class SimpleFeedPage extends ShellActivity.Page {
 
         row.addView(Ui.label(a, " ›", 15f, ZhihuReviewCardView.zhihuMuted(a), false));
         Ui.clickable(row, v -> openFeedItem(a, item));
+        NodeMenu.attachFeedItem(a, row, item, () -> openFeedItem(a, item), () -> load(true));
         return row;
     }
 

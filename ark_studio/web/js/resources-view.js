@@ -27,6 +27,7 @@ import { sizeBadge, refreshLocationSize } from "./location-size.js";
 import { connectionStore, openMenuItems } from "./resource-open.js";
 import { renameDeviceItem } from "./rename-dialogs.js";
 import { renameHostId } from "./support-model.js";
+import { getMindSettings } from "./mind-settings.js";
 
 const REFRESH_MS = 30000;
 const FILTER_KEY = "ark.resourcesGraph.filters";
@@ -111,6 +112,21 @@ function saveJSON(key, value) {
   try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* storage unavailable */ }
 }
 
+function loadSavedPositions() {
+  if (getMindSettings().rememberPositions === false) return new Map();
+  const raw = loadJSON(POSITIONS_KEY, {});
+  const out = new Map();
+  if (raw && typeof raw === "object") {
+    for (const [id, pos] of Object.entries(raw)) {
+      if (pos && Number.isFinite(pos.x) && Number.isFinite(pos.top)
+          && Math.abs(pos.x) <= 1e5 && Math.abs(pos.top) <= 1e5) {
+        out.set(id, { x: pos.x, top: pos.top });
+      }
+    }
+  }
+  return out;
+}
+
 export function resourcesGraphPanel(ctx) {
   const embedded = ctx.resourceHost;
   const filters = loadFilters();
@@ -119,7 +135,7 @@ export function resourcesGraphPanel(ctx) {
     hover: null, selected: null, selectedIds: new Set(), detailsOpen: false, fitted: false, timer: 0,
     loading: false, error: "", mode: savedMode === "edit" ? "edit" : "read",
     collapsed: new Set(loadJSON(COLLAPSED_KEY, [])),
-    positions: new Map(Object.entries(loadJSON(POSITIONS_KEY, {}))),
+    positions: loadSavedPositions(),
     selectBox: null, anim: 0 };
   // SSH connections for "Open in VS Code" / "Open SSH terminal" (resource-open.js).
   const connections = connectionStore();
@@ -517,9 +533,12 @@ export function resourcesGraphPanel(ctx) {
   function savePositions(ids) {
     for (const id of ids) {
       const card = state.layout.get(id);
-      if (card) state.positions.set(id, { x: Math.round(card.x), top: Math.round(card.y - card.h / 2) });
+      if (card && Number.isFinite(card.x) && Number.isFinite(card.y)
+          && Math.abs(card.x) <= 1e5 && Math.abs(card.y) <= 1e5) {
+        state.positions.set(id, { x: Math.round(card.x), top: Math.round(card.y - card.h / 2) });
+      }
     }
-    saveJSON(POSITIONS_KEY, Object.fromEntries(state.positions));
+    if (getMindSettings().rememberPositions !== false) saveJSON(POSITIONS_KEY, Object.fromEntries(state.positions));
   }
 
   // ------------------------------------------------------------- draw

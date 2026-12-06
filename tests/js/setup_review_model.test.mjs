@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import vm from "node:vm";
+import { setupBoardItemFromState } from "../../ark_studio/web/js/simple-feed-model.js";
+import { onboardingLoopState } from "../../ark_studio/web/js/ui-mode.js";
 
 const source = await readFile(new URL("../../ark_studio/web/js/setup-review-model.js", import.meta.url), "utf8");
 const module = new vm.SourceTextModule(source, { identifier: "setup-review-model.js" });
@@ -25,11 +27,17 @@ test("non-admins see the project layer read-only", () => {
   assert.equal(pages[1].canConfirm, true);
 });
 
-test("modes for confirmed, draft, missing layers", () => {
+test("modes for confirmed, draft, stale, invalid, and missing layers", () => {
   assert.equal(m.pageMode(st({ state: "verified" }), "project"), "done");
   assert.equal(m.pageMode(st({ state: "confirmed" }), "project"), "done");
-  assert.equal(m.pageMode(st({ state: "draft" }), "project"), "draft");
-  assert.equal(m.pageMode(st({ state: "stale" }), "project"), "draft");
+  // Valid draft and stale layers are directly confirmable without a separate propose step.
+  assert.equal(m.pageMode(st({ state: "draft" }), "project"), "confirm");
+  assert.equal(m.pageMode(st({ state: "stale" }), "project"), "confirm");
+  assert.equal(m.pageMode(st({ state: "draft", can_confirm: false }), "project"), "readonly");
+  assert.equal(m.pageMode(st({ state: "stale", can_confirm: false }), "project"), "readonly");
+  // Invalid drafts cannot be confirmed and stay in "draft" mode.
+  assert.equal(m.pageMode(st({ state: "draft", valid: false }), "project"), "draft");
+  assert.equal(m.pageMode(st({ state: "stale", valid: false }), "project"), "draft");
   assert.equal(m.pageMode(st({ state: "unset" }), "project"), "pending");
   assert.equal(m.pageMode(st({ state: "confirmed" }), "user"), "none");
   assert.equal(m.pageMode({ state: "proposed" }, "project"), "confirm"); // older payload without layers
@@ -41,12 +49,14 @@ test("step labels", () => {
   assert.equal(m.stepLabel(1, 2), "2/2");
 });
 
-test("Home offers review when a layer awaits this user or an admin's draft", () => {
+test("Home offers review when a layer awaits this user or an admin's invalid draft", () => {
   assert.equal(m.needsReview(st({ state: "proposed" }, { state: "confirmed" })), true);
-  assert.equal(m.needsReview(st({ state: "proposed", can_confirm: false }, { state: "draft" })), false);
+  assert.equal(m.needsReview(st({ state: "proposed", can_confirm: false }, { state: "draft" })), true);
+  assert.equal(m.needsReview(st({ state: "proposed", can_confirm: false }, { state: "draft", valid: false })), false);
   assert.equal(m.needsReview(st({ state: "proposed", can_confirm: false }, { state: "proposed" })), true);
   assert.equal(m.needsReview(st({ state: "draft" }, { state: "draft" })), true);
-  assert.equal(m.needsReview(st({ state: "draft", can_confirm: false }, { state: "draft" })), false);
+  assert.equal(m.needsReview(st({ state: "draft", valid: false }, { state: "unset" })), true);
+  assert.equal(m.needsReview(st({ state: "draft", can_confirm: false }, { state: "draft", valid: false })), false);
   assert.equal(m.needsReview(st({ state: "verified" }, { state: "confirmed" })), false);
 });
 
@@ -56,17 +66,22 @@ test("combined result", () => {
     [{ layer: "project", result: "admin" }, { layer: "user", result: "confirmed" }]);
   assert.deepEqual(m.reviewOutcome(m.reviewPages(st({ state: "verified" }, { state: "proposed" }))),
     [{ layer: "project", result: "already" }, { layer: "user", result: "skipped" }]);
-  assert.deepEqual(m.reviewOutcome(m.reviewPages(st({ state: "draft" }))),
+  assert.deepEqual(m.reviewOutcome(m.reviewPages(st({ state: "draft", valid: false }))),
     [{ layer: "project", result: "draft" }, { layer: "user", result: "none" }]);
+  assert.deepEqual(m.reviewOutcome(m.reviewPages(st({ state: "draft" }))),
+    [{ layer: "project", result: "skipped" }, { layer: "user", result: "none" }]);
   assert.deepEqual(m.reviewOutcome(m.reviewPages(st({ state: "unset" }))),
     [{ layer: "project", result: "pending" }, { layer: "user", result: "none" }]);
 });
 
-test("needsConfirm: only a proposed layer this user may confirm", () => {
+test("needsConfirm: valid draft, stale, or proposed layer this user may confirm", () => {
   assert.equal(m.needsConfirm(st({ state: "proposed" }, { state: "unset" })), true);
   assert.equal(m.needsConfirm(st({ state: "confirmed" }, { state: "proposed" })), true);
-  assert.equal(m.needsConfirm(st({ state: "draft" }, { state: "draft" })), false);
+  assert.equal(m.needsConfirm(st({ state: "draft" }, { state: "unset" })), true);
+  assert.equal(m.needsConfirm(st({ state: "confirmed" }, { state: "stale" })), true);
+  assert.equal(m.needsConfirm(st({ state: "draft", valid: false }, { state: "draft", valid: false })), false);
   assert.equal(m.needsConfirm(st({ state: "proposed", can_confirm: false }, { state: "confirmed" })), false);
+  assert.equal(m.needsConfirm(st({ state: "draft", can_confirm: false }, { state: "confirmed" })), false);
   assert.equal(m.needsConfirm({}), false);
 });
 
@@ -129,8 +144,12 @@ test("one Confirm covers every proposed layer this user may confirm", () => {
   plan = m.confirmPlan(st({ state: "proposed", can_confirm: false }, { state: "confirmed" }));
   assert.deepEqual(plan, { confirm: [], admin: ["project"], drafts: [] });
   assert.equal(m.confirmLabelKey(plan), "");
-  // A draft is not confirmed with the rest.
+  // A valid draft is confirmed together with proposed layers (no separate propose step).
   plan = m.confirmPlan(st({ state: "proposed", digest: "p2" }, { state: "draft", digest: "u3" }));
+  assert.deepEqual(plan, { confirm: [{ layer: "project", digest: "p2" }, { layer: "user", digest: "u3" }], admin: [], drafts: [] });
+  assert.equal(m.confirmLabelKey(plan), "setupreview.confirm.both");
+  // An invalid draft stays in drafts and is not confirmed with the rest.
+  plan = m.confirmPlan(st({ state: "proposed", digest: "p2" }, { state: "draft", valid: false, digest: "u3" }));
   assert.deepEqual(plan, { confirm: [{ layer: "project", digest: "p2" }], admin: [], drafts: ["user"] });
 });
 
@@ -178,4 +197,60 @@ test("change groups: per layer, unmarked when never confirmed", () => {
     [["project", "confirm", "confirmed", 1], ["user", "confirm", "none", 0]]);
   // A layer with nothing recorded is not shown.
   assert.deepEqual(m.changeGroups(st({ state: "proposed" }, { state: "unset" })).map((g) => g.layer), ["project"]);
+});
+
+test("isHostOnlyUserDraft: host-only SetHost draft is ignored while drafts with notes/unknowns/resources/policies trigger confirm", () => {
+  const hostOnly = {
+    layers: {
+      project: { state: "confirmed", valid: true, can_confirm: true, digest: "p1" },
+      user: { state: "draft", valid: true, can_confirm: true, digest: "u0", changes: { baseline: "none" } },
+    },
+    mine: {
+      state: "draft",
+      confirmation: null,
+      profile: { resources: [], policies: {}, notes: "", unknowns: [] },
+      hosts: [{ id: "pc-1", label: "Ana Laptop" }],
+    },
+    policies: { user: {} },
+  };
+  assert.equal(m.isHostOnlyUserDraft(hostOnly), true);
+  assert.equal(m.pageMode(hostOnly, "mine"), "pending");
+  assert.equal(m.pageMode(hostOnly, "user"), "pending");
+  assert.equal(m.needsConfirm(hostOnly), false);
+  assert.deepEqual(m.confirmPlan(hostOnly), { confirm: [], admin: [], drafts: [] });
+  assert.equal(setupBoardItemFromState({ id: "prj_1", name: "Proj" }, hostOnly), null);
+  assert.equal(onboardingLoopState({ setupState: hostOnly }).waitingApproval, false);
+
+  const nonEmptyCases = [
+    ["notes", { resources: [], policies: {}, notes: "Use CUDA 12.4", unknowns: [] }],
+    ["unknowns", { resources: [], policies: {}, notes: "", unknowns: ["Which scratch dir?"] }],
+    ["resources", { resources: [{ id: "scratch", kind: "storage", name: "Scratch" }], policies: {}, notes: "", unknowns: [] }],
+    ["policies", { resources: [], policies: { push: "deny" }, notes: "", unknowns: [] }],
+  ];
+  for (const [label, profile] of nonEmptyCases) {
+    const draftState = {
+      ...hostOnly,
+      mine: { ...hostOnly.mine, profile },
+      policies: { user: profile.policies },
+    };
+    assert.equal(m.isHostOnlyUserDraft(draftState), false, `${label}: not host-only`);
+    assert.equal(m.pageMode(draftState, "mine"), "confirm", `${label}: pageMode(mine) === confirm`);
+    assert.equal(m.needsConfirm(draftState), true, `${label}: needsConfirm === true`);
+    assert.deepEqual(m.confirmPlan(draftState).confirm, [{ layer: "user", digest: "u0" }], `${label}: confirmPlan includes user`);
+    assert.ok(setupBoardItemFromState({ id: "prj_1", name: "Proj" }, draftState), `${label}: setupBoardItemFromState emits card`);
+    assert.equal(onboardingLoopState({ setupState: draftState }).waitingApproval, true, `${label}: onboardingLoopState waitingApproval`);
+  }
+
+  // Previously confirmed user layer edited to empty still triggers confirmation.
+  const emptiedAfterConfirm = {
+    ...hostOnly,
+    layers: {
+      ...hostOnly.layers,
+      user: { ...hostOnly.layers.user, changes: { baseline: "confirmed" } },
+    },
+  };
+  assert.equal(m.isHostOnlyUserDraft(emptiedAfterConfirm), false);
+  assert.equal(m.pageMode(emptiedAfterConfirm, "mine"), "confirm");
+  assert.equal(m.needsConfirm(emptiedAfterConfirm), true);
+  assert.ok(setupBoardItemFromState({ id: "prj_1", name: "Proj" }, emptiedAfterConfirm));
 });

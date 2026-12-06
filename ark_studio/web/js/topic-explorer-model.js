@@ -305,7 +305,12 @@ export function searchRows(rows = [], query = "", textOf = (row) => row.key) {
 export function ancestorKeys(rows = [], key) {
   const byKey = new Map(rows.map((row) => [row.key, row]));
   const out = [];
-  for (let at = byKey.get(byKey.get(key)?.parent); at; at = byKey.get(at.parent)) out.unshift(at.key);
+  const seen = new Set([key]);
+  for (let at = byKey.get(byKey.get(key)?.parent); at; at = byKey.get(at.parent)) {
+    if (seen.has(at.key)) break;
+    seen.add(at.key);
+    out.unshift(at.key);
+  }
   return out;
 }
 

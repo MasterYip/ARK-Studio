@@ -15,7 +15,7 @@ import { offerArkConfig } from "../setup-health-model.js";
 import { libraryEntries, pinnedEntries, entryTitle, entryDesc, entryWhen, prunePins } from "../prompt-library-model.js";
 import { canRunInArk, runPrefill } from "../prompt-run-model.js";
 import { openPromptLibrary } from "./prompt-library.js";
-import { needsReview, needsConfirm } from "../setup-review-model.js";
+import { needsReview, needsConfirm, confirmPlan } from "../setup-review-model.js";
 import { connectionStatus } from "./agent-connect.js";
 import { agentMessageButton } from "../agent-messages.js";
 
@@ -69,7 +69,8 @@ function storeLocalPins(projectId, pins) {
 
 // Setup chips are neutral: "not set up yet" or "not applicable" is not a
 // warning (UX-09); only "waiting for you" stands out (info) and done is ok.
-const STATE_TONE = { unset: "", draft: "", proposed: "info", stale: "info", confirmed: "ok", verified: "ok" };
+const STATE_TONE = { unset: "", draft: "info", proposed: "info", stale: "info", confirmed: "ok", verified: "ok" };
+const PENDING_STATES = new Set(["draft", "proposed", "stale"]);
 
 // One setup-state request per Home render: the start panel and the Needs
 // you row share it (both are built in the same pass).
@@ -313,7 +314,7 @@ export function setupChip(state) {
   const project = state.layers?.project?.state || state.state || "unset";
   if (project !== "confirmed" && project !== "verified") {
     const admin = state.layers?.project?.can_confirm !== false;
-    const key = project === "proposed" && !admin ? "proposed_admin" : project;
+    const key = PENDING_STATES.has(project) && !admin ? "proposed_admin" : project;
     return { id: `project-${project}`, tone: STATE_TONE[project] || "", text: t(`start.state.${key}`) };
   }
   const mine = state.layers?.user?.state;
@@ -340,7 +341,8 @@ export function setupNeedsRow({ onShown, onChange } = {}) {
     try { state = await loadSetupState(); } catch { return; }
     clear(slot);
     if (!needsConfirm(state)) return;
-    const project = state.layers?.project?.state === "proposed" && state.layers.project.can_confirm !== false;
+    const plan = confirmPlan(state);
+    const project = plan.confirm.some((item) => item.layer === "project");
     slot.appendChild(h("div", { class: "needs-setup", "data-needs-setup": project ? "project" : "user" },
       h("span", { class: "start-ic" }, icon("settings", "sm")),
       h("div", { class: "needs-setup-text" },

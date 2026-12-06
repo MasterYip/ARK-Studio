@@ -218,7 +218,9 @@ public final class Images {
         CompletableFuture<Bitmap> existing = IN_FLIGHT.putIfAbsent(key, created);
         if (existing != null) {
             try {
-                return existing.get();
+                return existing.get(35, java.util.concurrent.TimeUnit.SECONDS);
+            } catch (java.util.concurrent.TimeoutException e) {
+                return null;
             } catch (ExecutionException e) {
                 Throwable cause = e.getCause();
                 if (cause instanceof Exception) throw (Exception) cause;

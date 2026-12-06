@@ -6,8 +6,9 @@
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import test from "node:test";
+import vm from "node:vm";
 import {
-  desktopShell, dispositionName, downloadManager, downloadRoute, exportFileName, installDownloadLinks, nameFromUrl, saveDownload,
+  canSaveAs, dataUrlToBlob, desktopShell, dispositionName, downloadLinkTarget, downloadManager, downloadRoute, exportFileName, installDownloadLinks, isSameOriginDownloadUrl, nameFromUrl, saveAsRoute, saveDownload, saveDownloadAs,
 } from "../../ark_studio/web/js/download-link.js";
 
 // ------------------------------------------------------------ a tiny DOM
@@ -297,6 +298,363 @@ test("in the app every <a download> click goes through saveDownload", async () =
   const browserDoc = fakeDoc();
   assert.equal(installDownloadLinks({ win: fakeWin(undefined), doc: browserDoc }), false);
   assert.equal(browserDoc.listeners.click, undefined, "browsers: untouched");
+  assert.equal(browserDoc.listeners.contextmenu?.length, 1, "browsers still get right-click download menu");
+});
+
+test("saveAsRoute / canSaveAs and saveDownloadAs pick OS path picker on desktop and modern browsers", async () => {
+  const manager = { start() { throw new Error("direct manager must not run on saveAs"); }, saveBytes() {}, open() {} };
+  const desktop212 = fakeWin({ shell: "tauri", downloadManager: manager, saveDownload() {} });
+  assert.equal(downloadRoute(desktop212), "manager");
+  assert.equal(saveAsRoute(desktop212), "native");
+  assert.equal(canSaveAs(desktop212), true);
+
+  const chromium = fakeWin(undefined, { showSaveFilePicker() {} });
+  assert.equal(downloadRoute(chromium), "browser");
+  assert.equal(saveAsRoute(chromium), "picker");
+  assert.equal(canSaveAs(chromium), true);
+
+  const plainBrowser = fakeWin(undefined);
+  assert.equal(saveAsRoute(plainBrowser), "browser");
+  assert.equal(canSaveAs(plainBrowser), false);
+
+  // Desktop 2.1.12+: saveDownloadAs bypasses downloadManager and calls native Save As dialog.
+  const doc = fakeDoc();
+  const nativeCalls = [];
+  const winDesk = fakeWin({
+    shell: "tauri",
+    downloadManager: manager,
+    saveDownload: async (url, opts) => {
+      nativeCalls.push([url, opts.name]);
+      return { state: "saved", id: "9", name: opts.name, path: "D:\\Videos\\clip.mp4" };
+    },
+  });
+  const resDesk = await saveDownloadAs("/api/media/9/raw", { filename: "clip.mp4", win: winDesk, doc });
+  assert.deepEqual(nativeCalls, [["/api/media/9/raw", "clip.mp4"]]);
+  assert.equal(resDesk.state, "saved");
+  assert.equal(resDesk.path, "D:\\Videos\\clip.mp4");
+
+  // Chromium browser: saveDownload(..., { saveAs: true }) opens showSaveFilePicker synchronously.
+  const docPick = fakeDoc();
+  let pickerOpened = 0;
+  const written = [];
+  const winPick = fakeWin(undefined, {
+    showSaveFilePicker: (opts) => {
+      pickerOpened += 1;
+      assert.equal(opts.suggestedName, "clip.mp4");
+      return Promise.resolve({
+        name: "clip.mp4",
+        createWritable: async () => ({
+          write: async (c) => written.push(c),
+          close: async () => written.push("closed"),
+          abort: async () => {},
+        }),
+      });
+    },
+  });
+  const pPick = saveDownload("/api/media/9/raw", {
+    saveAs: true,
+    filename: "clip.mp4",
+    win: winPick,
+    doc: docPick,
+    fetch: async () => streamResponse([new Uint8Array([1, 2, 3])], { headers: { "Content-Length": "3" } }),
+  });
+  assert.equal(pickerOpened, 1, "picker opens before first await");
+  const resPick = await pPick;
+  assert.equal(resPick.state, "saved");
+  assert.equal(written.at(-1), "closed");
+
+  // Browser without showSaveFilePicker: clean fallback to browser download.
+  const docFallback = fakeDoc();
+  const resFallback = await saveDownloadAs("/api/media/9/raw", { filename: "clip.mp4", win: plainBrowser, doc: docFallback });
+  assert.equal(resFallback.state, "browser");
+});
+
+test("installDownloadLinks installs right-click Direct download / Save as menu in both desktop and browser", async () => {
+  // Desktop 2.1.12+
+  const deskDoc = fakeDoc();
+  const calls = [];
+  const menus = [];
+  const deskWin = fakeWin({
+    shell: "tauri",
+    downloadManager: {
+      start: async (url, o) => { calls.push(["direct", url, o.name]); return { state: "started", id: "1", name: o.name }; },
+    },
+    saveDownload: async (url, o) => { calls.push(["saveAs", url, o.name]); return { state: "cancelled" }; },
+  });
+  installDownloadLinks({ win: deskWin, doc: deskDoc, openMenu: (m) => menus.push(m) });
+  const [onCtx] = deskDoc.listeners.contextmenu;
+  const anchor = {
+    href: "https://ark.test/api/media/7/raw",
+    getAttribute: (k) => (k === "download" ? "video.mp4" : null),
+  };
+  let prevented = false;
+  onCtx({
+    clientX: 40, clientY: 60,
+    target: { closest: (sel) => (sel.includes("a[download]") ? anchor : null) },
+    preventDefault() { prevented = true; },
+    stopPropagation() {},
+  });
+  assert.ok(prevented);
+  assert.equal(menus.length, 1);
+  assert.deepEqual(menus[0].items.map((i) => i.id), ["download-direct", "download-save-as"]);
+  assert.deepEqual(menus[0].items.map((i) => i.label), ["Direct download", "Save as…"]);
+  await menus[0].items[0].onClick();
+  await menus[0].items[1].onClick();
+  assert.deepEqual(calls, [
+    ["direct", "https://ark.test/api/media/7/raw", "video.mp4"],
+    ["saveAs", "https://ark.test/api/media/7/raw", "video.mp4"],
+  ]);
+
+  // Browser with data-ark-download-url
+  const browserDoc = fakeDoc();
+  const browserMenus = [];
+  let pickerArgs = null;
+  const browserWin = fakeWin(undefined, {
+    showSaveFilePicker: (opts) => { pickerArgs = opts; return Promise.reject(Object.assign(new Error("cancel"), { name: "AbortError" })); },
+  });
+  installDownloadLinks({ win: browserWin, doc: browserDoc, openMenu: (m) => browserMenus.push(m) });
+  const [onBrowserCtx] = browserDoc.listeners.contextmenu;
+  const customEl = {
+    getAttribute: (k) => (k === "data-ark-download-url" ? "/files/report.pdf" : k === "data-ark-download-name" ? "report.pdf" : null),
+  };
+  let browserPrevented = false;
+  onBrowserCtx({
+    clientX: 12, clientY: 24,
+    target: { closest: () => customEl },
+    preventDefault() { browserPrevented = true; },
+  });
+  assert.ok(browserPrevented);
+  assert.equal(browserMenus.length, 1);
+  await browserMenus[0].items[1].onClick();
+  assert.deepEqual(pickerArgs, { suggestedName: "report.pdf" });
+
+  // Non-download target is untouched
+  onBrowserCtx({
+    clientX: 1, clientY: 1,
+    target: { closest: () => null },
+    preventDefault() { throw new Error("non-download element must keep default menu"); },
+  });
+});
+
+test("dataUrlToBlob and saveDownload handle Mermaid UTF-8 SVGs and base64 data: URLs synchronously", async () => {
+  const mermaidUrl = "data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%3E%3C%2Fsvg%3E";
+  const svgBlob = dataUrlToBlob(mermaidUrl);
+  assert.ok(svgBlob instanceof Blob);
+  assert.equal(svgBlob.type, "image/svg+xml");
+  assert.equal(await svgBlob.text(), '<svg xmlns="http://www.w3.org/2000/svg"></svg>');
+
+  const b64Svg = dataUrlToBlob("data:image/svg+xml;charset=utf-8;base64,PHN2Zz48L3N2Zz4=");
+  assert.ok(b64Svg instanceof Blob);
+  assert.equal(b64Svg.type, "image/svg+xml");
+  assert.equal(await b64Svg.text(), "<svg></svg>");
+
+  const pngBlob = dataUrlToBlob("data:image/png;base64,AAEC");
+  assert.ok(pngBlob instanceof Blob);
+  assert.equal(pngBlob.type, "image/png");
+  assert.deepEqual([...new Uint8Array(await pngBlob.arrayBuffer())], [0, 1, 2]);
+
+  assert.equal(dataUrlToBlob("https://ark.test/a.png"), null);
+  assert.equal(dataUrlToBlob("data:image/png;base64,%%%not-base64%%%"), null);
+  assert.equal(dataUrlToBlob("data:text/plain,%E0%A4%A"), null);
+
+  // Desktop 2.1.12+ direct download (manager) and Save As (native) both receive Blob bytes, not raw data: URL string.
+  const doc = fakeDoc();
+  const calls = [];
+  const win = fakeWin({
+    shell: "tauri",
+    downloadManager: {
+      start: async () => { throw new Error("data: URL must use saveBytes, not manager.start"); },
+      saveBytes: async (bytes, name) => {
+        calls.push(["manager.saveBytes", new TextDecoder().decode(bytes), name]);
+        return { state: "started", id: "m1", name };
+      },
+      open: async () => {},
+    },
+    saveDownload: async () => { throw new Error("data: URL must use saveBytes, not desktop.saveDownload"); },
+    saveBytes: async (bytes, name) => {
+      calls.push(["desktop.saveBytes", new TextDecoder().decode(bytes), name]);
+      return { state: "saved", id: "n1", name, path: `/tmp/${name}` };
+    },
+  }, { location: { origin: "https://ark.test", href: "https://ark.test/#/home" } });
+
+  const r1 = await saveDownload(mermaidUrl, { filename: "diagram.svg", win, doc });
+  assert.equal(r1.state, "started");
+  const r2 = await saveDownloadAs(mermaidUrl, { filename: "diagram.svg", win, doc });
+  assert.equal(r2.state, "saved");
+  assert.deepEqual(calls, [
+    ["manager.saveBytes", '<svg xmlns="http://www.w3.org/2000/svg"></svg>', "diagram.svg"],
+    ["desktop.saveBytes", '<svg xmlns="http://www.w3.org/2000/svg"></svg>', "diagram.svg"],
+  ]);
+
+  // Browser picker route: data: URL converts synchronously BEFORE showSaveFilePicker (user activation intact).
+  const pickDoc = fakeDoc();
+  let pickerSyncCalls = 0;
+  const written = [];
+  const pickWin = fakeWin(undefined, {
+    showSaveFilePicker: (opts) => {
+      pickerSyncCalls += 1;
+      assert.equal(opts.suggestedName, "diagram.svg");
+      return Promise.resolve({
+        name: "diagram.svg",
+        createWritable: async () => ({
+          write: async (chunk) => written.push(chunk),
+          close: async () => written.push("closed"),
+          abort: async () => {},
+        }),
+      });
+    },
+  });
+  const p = saveDownloadAs(mermaidUrl, { filename: "diagram.svg", win: pickWin, doc: pickDoc });
+  assert.equal(pickerSyncCalls, 1, "showSaveFilePicker is called synchronously");
+  assert.equal((await p).state, "saved");
+  assert.ok(written[0] instanceof Blob);
+  assert.equal(await written[0].text(), '<svg xmlns="http://www.w3.org/2000/svg"></svg>');
+});
+
+test("isSameOriginDownloadUrl and saveDownload cross-origin fallback avoid manager/native/picker errors", async () => {
+  const arkWin = fakeWin(undefined, { location: { origin: "https://ark.test", href: "https://ark.test/#/board" } });
+  assert.equal(isSameOriginDownloadUrl("/api/media/1/raw", arkWin), true);
+  assert.equal(isSameOriginDownloadUrl("files/report.pdf", arkWin), true);
+  assert.equal(isSameOriginDownloadUrl("https://ark.test/api/media/1/raw", arkWin), true);
+  assert.equal(isSameOriginDownloadUrl("blob:https://ark.test/123", arkWin), true);
+  assert.equal(isSameOriginDownloadUrl("data:image/png;base64,AA==", arkWin), true);
+
+  assert.equal(isSameOriginDownloadUrl("https://github.com/org/repo", arkWin), false);
+  assert.equal(isSameOriginDownloadUrl("http://ark.test/api/media/1/raw", arkWin), false);
+  assert.equal(isSameOriginDownloadUrl("//cdn.other.example/a.png", arkWin), false);
+  assert.equal(isSameOriginDownloadUrl("file:///C:/Users/me/doc.pdf", arkWin), false);
+  assert.equal(isSameOriginDownloadUrl("javascript:alert(1)", arkWin), false);
+  assert.equal(isSameOriginDownloadUrl("mailto:user@example.com", arkWin), false);
+  assert.equal(isSameOriginDownloadUrl("#", arkWin), false);
+  assert.equal(isSameOriginDownloadUrl("#section", arkWin), false);
+  assert.equal(isSameOriginDownloadUrl("", arkWin), false);
+
+  // Non-browser test env (no origin / opaque "null"): allows relative & http(s), still rejects file:/javascript:/mailto:/#
+  const noOriginWin = fakeWin(undefined, { location: { origin: "null" } });
+  assert.equal(isSameOriginDownloadUrl("/api/media/1/raw", noOriginWin), true);
+  assert.equal(isSameOriginDownloadUrl("https://other.example/x.zip", noOriginWin), true);
+  assert.equal(isSameOriginDownloadUrl("file:///tmp/a.txt", noOriginWin), false);
+  assert.equal(isSameOriginDownloadUrl("javascript:void(0)", noOriginWin), false);
+  assert.equal(isSameOriginDownloadUrl("mailto:user@example.com", noOriginWin), false);
+  assert.equal(isSameOriginDownloadUrl("#", noOriginWin), false);
+
+  // saveDownload & saveDownloadAs fall back cleanly for cross-origin and file:// URLs without hitting manager/native/picker.
+  const doc = fakeDoc();
+  const opened = [];
+  const deskWin = fakeWin({
+    shell: "tauri",
+    downloadManager: { start: () => { throw new Error("must not call manager for cross-origin"); } },
+    saveDownload: () => { throw new Error("must not call native for cross-origin"); },
+  }, {
+    location: { origin: "https://ark.test", href: "https://ark.test/#/home" },
+    showSaveFilePicker: () => { throw new Error("must not call picker for cross-origin"); },
+    open: (url, target, features) => { opened.push([url, target, features]); },
+  });
+
+  const extDirect = await saveDownload("https://other.example/files/spec.pdf", { win: deskWin, doc });
+  assert.deepEqual(extDirect, { state: "browser", name: "spec.pdf" });
+  const extSaveAs = await saveDownloadAs("https://other.example/files/spec.pdf", { filename: "spec.pdf", win: deskWin, doc });
+  assert.deepEqual(extSaveAs, { state: "browser", name: "spec.pdf" });
+  const fileRes = await saveDownloadAs("file:///C:/docs/a.pdf", { filename: "a.pdf", win: deskWin, doc });
+  assert.deepEqual(fileRes, { state: "browser", name: "a.pdf" });
+  assert.deepEqual(opened, [
+    ["https://other.example/files/spec.pdf", "_blank", "noopener"],
+    ["https://other.example/files/spec.pdf", "_blank", "noopener"],
+    ["file:///C:/docs/a.pdf", "_blank", "noopener"],
+  ]);
+});
+
+test("downloadLinkTarget rejects empty, javascript:, and # placeholder hrefs", () => {
+  const mk = (attrs, href = "") => ({
+    closest: () => ({
+      href,
+      getAttribute: (k) => (k in attrs ? attrs[k] : null),
+    }),
+  });
+  assert.equal(downloadLinkTarget(mk({ download: "a.txt", href: "#" }, "https://ark.test/#")), null);
+  assert.equal(downloadLinkTarget(mk({ download: "a.txt", href: "#top" }, "https://ark.test/#top")), null);
+  assert.equal(downloadLinkTarget(mk({ download: "a.txt", href: "javascript:void(0)" }, "javascript:void(0)")), null);
+  assert.equal(downloadLinkTarget(mk({ download: "a.txt", href: "JAVASCRIPT:alert(1)" }, "JAVASCRIPT:alert(1)")), null);
+  assert.equal(downloadLinkTarget(mk({ download: "a.txt" }, "")), null);
+  assert.equal(downloadLinkTarget(mk({ "data-ark-download-url": "#" })), null);
+  assert.equal(downloadLinkTarget(mk({ "data-ark-download-url": "javascript:void(0)" })), null);
+
+  const valid = downloadLinkTarget(mk({ download: "a.txt", href: "/api/media/1/raw" }, "https://ark.test/api/media/1/raw"));
+  assert.equal(valid?.url, "https://ark.test/api/media/1/raw");
+  assert.equal(valid?.filename, "a.txt");
+});
+
+test("export-menu downloadBundle keeps picker user activation synchronous and suppresses misleading toasts", async () => {
+  async function loadExportMenu({ route = "picker", saveAsResult = { state: "saved" }, saveResult = { state: "browser" }, checkCalls, toasts, saveCalls }) {
+    const context = vm.createContext({ Set, Promise, Math, Number, String, Error });
+    const src = read("export-menu.js");
+    const mod = new vm.SourceTextModule(src, { identifier: "export-menu.js", context });
+    await mod.link(async (spec) => {
+      const stubs = {
+        "./i18n.js": { t: (k, v) => `${k}:${JSON.stringify(v || {})}` },
+        "./api.js": {
+          bundleExportUrl: (uids, opts) => `/api/bundle?u=${uids.join(",")}&d=${opts.depth}`,
+          checkBundleExport: async (uids, opts) => {
+            checkCalls.push({ uids, opts });
+            return { nodes: uids.length, files: 2, bytes: 2048 };
+          },
+        },
+        "./components.js": { toast: (msg, kind) => toasts.push({ msg, kind }) },
+        "./state.js": { S: { project: { id: "p1" } } },
+        "./download-link.js": {
+          saveAsRoute: () => route,
+          saveDownload: (url, opts) => { saveCalls.push(["direct", url, opts]); return Promise.resolve(saveResult); },
+          saveDownloadAs: (url, opts) => { saveCalls.push(["saveAs", url, opts]); return Promise.resolve(saveAsResult); },
+        },
+      };
+      const vals = stubs[spec];
+      return new vm.SyntheticModule(Object.keys(vals), function () {
+        for (const [k, v] of Object.entries(vals)) this.setExport(k, v);
+      }, { context });
+    });
+    await mod.evaluate();
+    return mod.namespace;
+  }
+
+  // 1. Browser picker route: saveDownloadAs MUST run synchronously BEFORE any await, with no started toast.
+  {
+    const checkCalls = [], toasts = [], saveCalls = [];
+    const { downloadBundle } = await loadExportMenu({ route: "picker", saveAsResult: { state: "cancelled" }, checkCalls, toasts, saveCalls });
+    const p = downloadBundle(["u1"], 1, "p1", { saveAs: true });
+    assert.equal(saveCalls.length, 1, "picker saveDownloadAs runs synchronously before first await");
+    assert.equal(checkCalls.length, 0, "does not await checkBundleExport before picker");
+    await p;
+    assert.equal(toasts.length, 0, "no misleading started toast on picker route");
+  }
+
+  // 2. Desktop native route: cancelling Save As dialog shows NO started toast.
+  {
+    const checkCalls = [], toasts = [], saveCalls = [];
+    const { downloadBundle } = await loadExportMenu({ route: "native", saveAsResult: { state: "cancelled" }, checkCalls, toasts, saveCalls });
+    await downloadBundle(["u1"], 0, "p1", { saveAs: true });
+    assert.equal(checkCalls.length, 1);
+    assert.equal(saveCalls.length, 1);
+    assert.equal(toasts.length, 0, "no misleading started toast when native Save As is cancelled");
+  }
+
+  // 3. Browser fallback route (no showSaveFilePicker): shows started toast.
+  {
+    const checkCalls = [], toasts = [], saveCalls = [];
+    const { downloadBundle } = await loadExportMenu({ route: "browser", saveAsResult: { state: "browser" }, checkCalls, toasts, saveCalls });
+    await downloadBundle(["u1"], 1, "p1", { saveAs: true });
+    assert.equal(toasts.length, 1);
+    assert.match(toasts[0].msg, /^export_bundle\.started:/);
+  }
+});
+
+test("inspector media list guards download/save-as buttons against external bookmarks and file:// URIs", () => {
+  const inspectorSrc = read("inspector.js");
+  assert.match(inspectorSrc, /import \{[^}]*isSameOriginDownloadUrl[^}]*\} from "\.\/download-link\.js"/);
+  assert.match(inspectorSrc, /const canDownload = Boolean\(rawHref\) && \(Boolean\(item\.raw_url\) \|\| isSameOriginDownloadUrl\(rawHref\)\);/);
+  assert.match(inspectorSrc, /canDownload \? h\("a", \{\s*class: "media-dl"/);
+  assert.match(inspectorSrc, /canDownload \? h\("button", \{\s*class: "media-save-as"/);
+  const cssSrc = readFileSync(new URL("../../ark_studio/web/css/app.css", import.meta.url), "utf8");
+  assert.match(cssSrc, /\.sw-media-actions\{[^}]*flex-wrap:wrap[^}]*gap:4px 6px/);
 });
 
 // ------------------------------------------------ every button, by source
@@ -344,7 +702,7 @@ test("the known download buttons use the helper or a plain <a download> the app 
 });
 
 test("the download strings exist in both languages", () => {
-  const keys = ["preparing", "progress", "progress_total", "saved", "saved_downloads", "show_folder", "failed", "cancel", "cancelled", "started", "open_manager"];
+  const keys = ["preparing", "progress", "progress_total", "saved", "saved_downloads", "show_folder", "failed", "cancel", "cancelled", "started", "open_manager", "direct", "save_as"];
   for (const lang of ["en", "zh"]) {
     const text = read(`i18n-${lang}.js`);
     for (const k of keys) assert.match(text, new RegExp(`"download\\.${k}":`), `${lang}: download.${k}`);
@@ -352,4 +710,6 @@ test("the download strings exist in both languages", () => {
   assert.match(read("i18n-zh.js"), /"download\.show_folder": "打开文件夹"/);
   assert.match(read("i18n-zh.js"), /"download\.saved": "已保存到 \{path\}"/);
   assert.match(read("i18n-zh.js"), /"download\.started": "已开始下载 · 在下载管理中查看"/);
+  assert.match(read("i18n-zh.js"), /"download\.direct": "直接下载"/);
+  assert.match(read("i18n-zh.js"), /"download\.save_as": "另存为…"/);
 });

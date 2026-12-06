@@ -15,7 +15,7 @@ export function renderMyBoard(host, ctx) {
   clearInterval(timer);
   const simple = isSimpleMode(ctx.S?.session?.user);
   if (simple) {
-    const page = h("div", { class: "page home-page ov-page myboard-page is-unified", dataset: { pulseWindow: getCurveWindow() } });
+    const page = h("div", { class: "page home-page ov-page myboard-page is-unified", "data-ui-target": "view.myboard", dataset: { pulseWindow: getCurveWindow() } });
     const board = globalBoard(ctx, {
       simpleMode: true,
       createSimpleFeed: ({ renderLinesView }) => renderSimpleHome(ctx, null, {
@@ -40,11 +40,11 @@ export function renderMyBoard(host, ctx) {
         window.removeEventListener(PULSE_WINDOW_CHANGED, onWindowChange);
         return;
       }
-      if (!document.hidden) board.reload(false);
+      if (!document.hidden) board.reload(false, "", { remote: true });
     }, 30000);
     return;
   }
-  const head = h("div", { class: "page-head" },
+  const head = h("div", { class: "page-head", "data-ui-target": "view.myboard" },
     h("div", null,
       h("div", { class: "eyebrow" }, t("mb.global_eyebrow")),
       h("h1", { class: "page-title" }, t("mb.global_title")),
@@ -85,6 +85,6 @@ export function renderMyBoard(host, ctx) {
       window.removeEventListener(PULSE_WINDOW_CHANGED, onWindowChange);
       return;
     }
-    if (!document.hidden) board.reload(false);
+    if (!document.hidden) board.reload(false, "", { remote: true });
   }, 30000);
 }

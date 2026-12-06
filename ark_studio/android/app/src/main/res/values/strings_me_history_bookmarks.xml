@@ -31,6 +31,10 @@
 
     <string name="simple_history_empty">No review or decision history yet</string>
     <string name="simple_history_empty_filter">No records in this category</string>
+    <string name="simple_history_load_more">Load more (%1$d / %2$d)</string>
+    <string name="simple_history_cap_reached">Showing latest %1$d (capped at %2$d)</string>
+    <string name="simple_history_all_shown">All %1$d items shown</string>
+    <string name="simple_history_loading_more_projects">Loading remaining projects…</string>
 
     <!-- Bookmarks screen -->
     <string name="simple_bookmarks_filter_all">All</string>

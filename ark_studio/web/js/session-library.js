@@ -8,7 +8,7 @@ import { icon } from "./icons.js";
 import { openContextMenu } from "./context-menu.js";
 import { api, cachedThenFresh } from "./api.js";
 import { openModal, confirmDialog, toast } from "./components.js";
-import { saveDownload } from "./download-link.js";
+import { saveDownload, saveDownloadAs } from "./download-link.js";
 import { contextLinks, continueOptions, filterContexts, formatBytes, parseLinks, visibilityKey } from "./session-context-model.js";
 
 const OPEN_KEY = "ark.sessionLibrary.open";
@@ -107,6 +107,7 @@ export async function openTranscript(item, ctx = null) {
       ...(ctx && !item.active ? [{ label: t("ctx.continue"), primary: true, close: false,
         onClick: () => openContinue(ctx, item) }] : []),
       { label: t("ctx.download"), ghost: true, close: false, onClick: () => { saveDownload(sessionContextApi.rawUrl(item.id), { filename: `${item.id}.jsonl` }); } },
+      { label: t("download.save_as"), ghost: true, close: false, onClick: () => { saveDownloadAs(sessionContextApi.rawUrl(item.id), { filename: `${item.id}.jsonl` }); } },
       { label: t("action.close"), primary: true },
     ],
   });
@@ -214,8 +215,11 @@ function row(ctx, item, reload) {
           { label: t("ctx.rename"), icon: "edit", onClick: () => openEdit(item, "title", reload) },
           { label: t("ctx.link"), icon: "link", onClick: () => openEdit(item, "links", reload) });
       }
-      menu.push({ label: t("ctx.download"), icon: "download",
-        onClick: () => saveDownload(sessionContextApi.rawUrl(item.id), { filename: `${item.id}.jsonl` }) });
+      menu.push(
+        { label: t("ctx.download"), icon: "download",
+          onClick: () => saveDownload(sessionContextApi.rawUrl(item.id), { filename: `${item.id}.jsonl` }) },
+        { label: t("download.save_as"), icon: "save",
+          onClick: () => saveDownloadAs(sessionContextApi.rawUrl(item.id), { filename: `${item.id}.jsonl` }) });
       if (item.can_manage) menu.push({ label: t("action.delete"), danger: true, icon: "trash",
         disabled: item.active, onClick: () => remove(item, reload) });
       const rect = more.getBoundingClientRect();

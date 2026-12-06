@@ -34,6 +34,8 @@ package server
 // query unless fresh=1 (the board asks fresh after an action).
 
 import (
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -43,6 +45,7 @@ import (
 	"arkstudio/go/internal/org"
 	"arkstudio/go/internal/platform/clock"
 	"arkstudio/go/internal/sessions"
+	"arkstudio/go/internal/setup"
 	"arkstudio/go/internal/store"
 )
 
@@ -82,6 +85,12 @@ func boardStore(key string, now time.Time, body *pyjson.Object) {
 		boardCache.entries = map[string]boardCacheEntry{}
 	}
 	boardCache.entries[key] = boardCacheEntry{at: now, body: body}
+}
+
+func invalidateBoardCache() {
+	boardCache.mu.Lock()
+	boardCache.entries = map[string]boardCacheEntry{}
+	boardCache.mu.Unlock()
 }
 
 type boardProject struct {
@@ -165,7 +174,8 @@ func boardCards(ip *boardProject, cards []store.NeedsCard, seen store.NeedsSeen,
 		}
 		item := pyjson.NewObject("key", keys[0], "keys", keys, "kind", card.Kind, "uid", card.Ref, "type", card.RefType,
 			"title", title, "excerpt", card.Excerpt, "lines", boardStrings(card.Lines), "assignee", card.Assignee, "by", by,
-			"since", since, "count", int64(len(card.Items)), "new", fresh)
+			"since", since, "count", int64(len(card.Items)), "new", fresh,
+			"media_count", card.MediaCount, "comments", card.Comments)
 		store.SetWriter(item, writer) // labelled after the workers (labelBoard)
 		kind := "review"
 		if card.Kind == "decision" {
@@ -322,6 +332,108 @@ func (c *reqCtx) boardSessions(byID map[string]*boardProject, user string, auth 
 	return nil
 }
 
+// boardSetup appends a setup confirmation card to ip.groups["review"] when
+// the project has a setup folder with valid unconfirmed changes ("draft",
+// "stale", or "proposed") that the viewing user can confirm.
+func (c *reqCtx) boardSetup(ip *boardProject) {
+	if ip.p.path == "" {
+		return
+	}
+	if _, err := os.Stat(filepath.Join(ip.p.path, setup.ProfileDir)); err != nil {
+		return
+	}
+	v := c.setupViewerFromPerm(ip.p.perm, "", "server")
+	if v == nil || v.Legacy || !v.CanWrite {
+		return
+	}
+	pending, err := c.setupEnvPath(ip.p.path).PendingConfirm(v)
+	if err != nil || len(pending) == 0 {
+		return
+	}
+	layers := make([]any, 0, len(pending))
+	states := make([]any, 0, len(pending))
+	digests := make([]any, 0, len(pending))
+	digestParts := make([]string, 0, len(pending))
+	resSeen := map[string]bool{}
+	resources := []any{}
+	summaries := []string{}
+	hasProject, hasUser := false, false
+	totalChanges := 0
+	var latest time.Time
+	var latestRaw, by string
+	for _, pl := range pending {
+		layers = append(layers, pl.Layer)
+		states = append(states, pl.State)
+		digests = append(digests, pl.Digest)
+		digestParts = append(digestParts, pl.Layer+":"+pl.Digest)
+		if pl.Layer == "project" {
+			hasProject = true
+		} else if pl.Layer == "user" {
+			hasUser = true
+		}
+		totalChanges += pl.ChangeCount
+		for _, rn := range pl.ResourceNames {
+			if rn != "" && !resSeen[rn] && len(resources) < 6 {
+				resSeen[rn] = true
+				resources = append(resources, rn)
+			}
+		}
+		if pl.Summary != "" {
+			summaries = append(summaries, pl.Summary)
+		}
+		if t := store.ParseTime(pl.UpdatedAt); t.After(latest) {
+			latest = t
+			latestRaw = pl.UpdatedAt
+			by = pl.UpdatedBy
+		} else if latestRaw == "" && pl.UpdatedAt != "" {
+			latestRaw = pl.UpdatedAt
+			if by == "" {
+				by = pl.UpdatedBy
+			}
+		} else if by == "" && pl.UpdatedBy != "" {
+			by = pl.UpdatedBy
+		}
+	}
+	title := "Confirm project setup"
+	if hasProject && hasUser {
+		title = "Confirm project & personal setup"
+	} else if hasUser {
+		title = "Confirm personal setup"
+	}
+	summary := strings.Join(summaries, " · ")
+	if summary == "" {
+		summary = "Setup changes waiting for your confirmation"
+	}
+	var since any = latestRaw
+	if !latest.IsZero() {
+		since = store.MarkTimeOf(latest)
+	}
+	key := "setup:" + ip.p.id + ":" + strings.Join(digestParts, "+")
+	item := pyjson.NewObject(
+		"key", key,
+		"keys", []any{key},
+		"kind", "setup",
+		"target_kind", "setup",
+		"review_kind", store.ReviewKindApproval,
+		"layers", layers,
+		"states", states,
+		"digests", digests,
+		"change_count", int64(totalChanges),
+		"resources", resources,
+		"title", title,
+		"summary", summary,
+		"excerpt", summary,
+		"lines", []any{},
+		"by", by,
+		"updated_by", by,
+		"since", since,
+		"updated_at", since,
+		"count", int64(len(pending)),
+		"new", true,
+	)
+	ip.add("review", item, true, latest)
+}
+
 // getMeBoard answers GET /api/me/board.
 func (c *reqCtx) getMeBoard() error {
 	user := c.actor()
@@ -369,6 +481,7 @@ func (c *reqCtx) getMeBoard() error {
 			go func() {
 				defer wg.Done()
 				for ip := range jobs {
+					c.boardSetup(ip)
 					e, ok := c.app.needsFor(c.ctx, ip.p.path)
 					if !ok {
 						continue
@@ -397,6 +510,10 @@ func (c *reqCtx) getMeBoard() error {
 		wg.Wait()
 		for _, ip := range list {
 			c.labelBoard(ip)
+		}
+	} else {
+		for _, ip := range list {
+			c.boardSetup(ip)
 		}
 	}
 	if err := c.boardSessions(byID, user, auth, now); err != nil {

@@ -47,22 +47,25 @@ public final class ArkClient {
     private final String token;
     private final String expectedProject;
     private final String targetProject;
-    private int connectTimeoutMs = 8000;
-    private int readTimeoutMs = 20000;
+    private final int connectTimeoutMs;
+    private final int readTimeoutMs;
 
     public ArkClient(String baseUrl, String token) {
-        this(baseUrl, token, "", "");
+        this(baseUrl, token, "", "", 8000, 20000);
     }
 
     public ArkClient(String baseUrl, String token, String expectedProject) {
-        this(baseUrl, token, expectedProject, "");
+        this(baseUrl, token, expectedProject, "", 8000, 20000);
     }
 
-    private ArkClient(String baseUrl, String token, String expectedProject, String targetProject) {
+    private ArkClient(String baseUrl, String token, String expectedProject, String targetProject,
+                      int connectTimeoutMs, int readTimeoutMs) {
         this.expectedProject = expectedProject == null ? "" : expectedProject;
         this.targetProject = targetProject == null ? "" : targetProject;
         this.base = normalizeBase(baseUrl);
         this.token = token == null ? "" : token;
+        this.connectTimeoutMs = connectTimeoutMs;
+        this.readTimeoutMs = readTimeoutMs;
     }
 
     /**
@@ -72,18 +75,18 @@ public final class ArkClient {
     public ArkClient forProject(String projectId) {
         String pid = projectId == null ? "" : projectId.trim();
         if (pid.isEmpty() || pid.equals(expectedProject)) return this;
-        return new ArkClient(base, token, "", pid).withTimeouts(connectTimeoutMs, readTimeoutMs);
+        return new ArkClient(base, token, "", pid, connectTimeoutMs, readTimeoutMs);
     }
 
+    /** Returns an immutable copy with custom timeouts (never mutates shared client instances). */
     public ArkClient withTimeouts(int connectMs, int readMs) {
-        this.connectTimeoutMs = connectMs;
-        this.readTimeoutMs = readMs;
-        return this;
+        if (connectMs == this.connectTimeoutMs && readMs == this.readTimeoutMs) return this;
+        return new ArkClient(base, token, expectedProject, targetProject, connectMs, readMs);
     }
 
     /** Returns a copy sharing the same credentials/project scope with custom timeouts. */
     public ArkClient copyWithTimeouts(int connectMs, int readMs) {
-        return new ArkClient(base, token, expectedProject, targetProject).withTimeouts(connectMs, readMs);
+        return withTimeouts(connectMs, readMs);
     }
 
     public String getBase() {

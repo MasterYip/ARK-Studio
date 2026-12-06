@@ -46,7 +46,7 @@ function draw(host, ctx) {
     onclick: () => { if (view !== id) ctx.navigateWorkspace("research", id === "history" ? "review/history" : "review"); },
   }, label, n == null ? null : countBubbleEl(ctx, n, all, { cls: "review-tab-n" }));
   const page = h("div", { class: "page review-page", dataset: { view } },
-    h("div", { class: "page-head" },
+    h("div", { class: "page-head", "data-ui-target": "view.review" },
       h("div", null,
         h("div", { class: "eyebrow" }, t("nav.research")),
         h("h1", { class: "page-title" }, t("review.title")),

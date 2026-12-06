@@ -15,15 +15,19 @@ import {
   CURVE_WINDOWS,
   HOME_WIDGET_REGISTRY,
   buildCurvePath,
+  buildSwimlaneCells,
+  curveBucketIndexFromX,
   curveXAxisTicks,
   curveYAxisTicks,
   defaultMobileDeckTab,
   filterDevicesList,
   filterGpuServers,
   fmtTokens,
+  formatBucketTimeRange,
   groupTokenSeries,
   healthMeta,
   loadCurveGridVisible,
+  loadCurveSmooth,
   loadCurveWindow,
   loadDeckState,
   loadDeviceAliases,
@@ -37,12 +41,14 @@ import {
   normalizeTokenCurveGroup,
   resolveDeviceLabel,
   saveCurveGridVisible,
+  saveCurveSmooth,
   saveCurveWindow,
   saveDeckState,
   saveDeviceAliases,
   saveDevicesHideOffline,
   saveGpuServerFilter,
   saveWidgetVariant,
+  selectCurveHighlightPoints,
   sessionSeriesColor,
   setDeviceAlias,
   widgetDef,
@@ -50,6 +56,7 @@ import {
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 export const PULSE_WINDOW_CHANGED = "ark:pulse-window-changed";
+export const CURVE_SMOOTH_CHANGED = "ark:curve-smooth-changed";
 export const DEVICE_ALIASES_CHANGED = "ark:device-aliases-changed";
 
 function svgEl(tag, attrs = {}, ...children) {
@@ -462,10 +469,12 @@ function buildAgentBoardMenuItems({
   curveGroup,
   allowProject,
   showGrid,
+  smoothCurve = true,
   onSelectWindow,
   onSwitchCurveGroup,
   onSwitchVariant,
   onToggleGrid,
+  onToggleSmooth,
   onRefresh,
 }) {
   const groupModes = allowProject ? ["all", "provider", "model", "project"] : ["all", "provider", "model"];
@@ -503,6 +512,12 @@ function buildAgentBoardMenuItems({
       label: t("home.widget.menu.show_grid"),
       checked: Boolean(showGrid),
       onClick: () => onToggleGrid?.(!showGrid),
+    },
+    {
+      id: "curve-smooth-toggle",
+      label: t("home.widget.menu.smooth_curve"),
+      checked: Boolean(smoothCurve),
+      onClick: () => onToggleSmooth?.(!smoothCurve),
     },
     {
       id: "agents-refresh",
@@ -878,15 +893,185 @@ function createTruePixelSvgBox({ defaultW = 320, defaultH = 136, isSub = false, 
   return { box, svg, repaint: () => paint(curW, curH) };
 }
 
+function makeCurveWindowPill({ activeWindow, windowLoading = false, onSelectWindow = null }) {
+  const winPillLabel = `(${activeWindow})${windowLoading ? "…" : ""}`;
+  const winSwitchTitle = t("home.widget.curve_window.switch_title", { w: t(`home.widget.curve_window.${activeWindow}`) });
+  return onSelectWindow ? h("button", {
+    class: `hw-curve-win-btn${windowLoading ? " is-loading" : ""}`,
+    type: "button",
+    title: winSwitchTitle,
+    "aria-label": winSwitchTitle,
+    "aria-haspopup": "menu",
+    dataset: { curveWindowBtn: activeWindow },
+    onclick: (e) => openCurveWindowMenu(e, { curveWindow: activeWindow, onSelectWindow }),
+  }, winPillLabel) : h("span", { class: "hw-chart-stat-unit" }, ` ${winPillLabel}`);
+}
+
+/**
+ * Wires a vertical crosshair line, active per-series hover dots, and an auto-flipping
+ * floating detail tooltip onto a true-pixel SVG curve box. Safe on zero-data curves
+ * and touch devices (ignores touch pointermove to avoid stuck hover states).
+ */
+function attachCurveHover({
+  box,
+  svg,
+  getGeometry,
+  bucketsMeta = [],
+  windowLabel = "1h",
+  bucketMin = null,
+  touchCurve = false,
+}) {
+  const tooltip = h("div", { class: "hw-curve-tooltip", "aria-hidden": "true" });
+  box.appendChild(tooltip);
+  let lastIdx = -1;
+  let visible = false;
+  let lastTouchAt = 0;
+
+  const markTouch = () => {
+    lastTouchAt = Date.now();
+  };
+
+  const hide = () => {
+    lastIdx = -1;
+    visible = false;
+    const g = getGeometry();
+    g?.crosshair?.classList?.toggle?.("is-visible", false);
+    for (const hd of g?.hoverDots || []) {
+      hd.el?.classList?.toggle?.("is-visible", false);
+    }
+    tooltip.classList?.toggle?.("is-visible", false);
+    tooltip.dataset.bucketIndex = "";
+  };
+
+  const handleMove = (e, isMouseFallback = false) => {
+    if (touchCurve) return;
+    if (e?.pointerType === "touch") {
+      markTouch();
+      return;
+    }
+    if (isMouseFallback && lastTouchAt > 0 && Date.now() - lastTouchAt < 800) {
+      return;
+    }
+    const g = getGeometry();
+    if (!g || g.bucketCount <= 0) {
+      hide();
+      return;
+    }
+    const rect = svg.getBoundingClientRect?.() || { left: 0, width: g.w };
+    const rectW = Number(rect.width) || g.w;
+    const scaleX = rectW > 0 ? g.w / rectW : 1;
+    const localX = (Number(e?.clientX) - (Number(rect.left) || 0)) * scaleX;
+    if (!Number.isFinite(localX) || localX < g.plot.left - 14 || localX > g.plot.left + g.plot.width + 14) {
+      hide();
+      return;
+    }
+    const idx = curveBucketIndexFromX(localX, g.plot, g.bucketCount);
+    if (idx === lastIdx && visible) return;
+    lastIdx = idx;
+
+    const ptX = g.bucketCount > 1
+      ? Number((g.plot.left + (idx / (g.bucketCount - 1)) * g.plot.width).toFixed(1))
+      : Number((g.plot.left + g.plot.width / 2).toFixed(1));
+    if (g.crosshair) {
+      g.crosshair.setAttribute("x1", String(ptX));
+      g.crosshair.setAttribute("x2", String(ptX));
+      g.crosshair.classList?.toggle?.("is-visible", true);
+    }
+    for (const hd of g.hoverDots || []) {
+      const pt = hd.points?.[idx];
+      if (pt) {
+        hd.el.setAttribute("cx", String(pt.x));
+        hd.el.setAttribute("cy", String(pt.y));
+        hd.el.classList?.toggle?.("is-visible", true);
+      } else {
+        hd.el.classList?.toggle?.("is-visible", false);
+      }
+    }
+
+    const metaBucket = Array.isArray(bucketsMeta) ? bucketsMeta[idx] : null;
+    const timeRange = formatBucketTimeRange(metaBucket, {
+      index: idx,
+      count: g.bucketCount,
+      windowLabel,
+      bucketMin,
+    });
+    const seriesCurves = g.seriesCurves || [];
+    let bucketTotal = 0;
+    if (seriesCurves.length > 1) {
+      bucketTotal = g.totals?.[idx] != null
+        ? Number(g.totals[idx]) || 0
+        : seriesCurves.reduce((acc, sc) => acc + (Number(sc.points?.[idx]?.value) || 0), 0);
+    } else if (seriesCurves.length === 1) {
+      bucketTotal = Number(seriesCurves[0].points?.[idx]?.value) || 0;
+    } else {
+      bucketTotal = Number(g.totals?.[idx]) || 0;
+    }
+
+    clear(tooltip);
+    tooltip.appendChild(h("div", { class: "hw-tip-head" },
+      h("span", { class: "hw-tip-time" }, timeRange),
+      h("b", { class: "hw-tip-total" }, `${fmtTokens(bucketTotal)} tok`)));
+
+    if (seriesCurves.length > 1) {
+      const maxRows = g.hgt < 100 ? 3 : 5;
+      const activeRows = seriesCurves
+        .map((sc) => ({ sc, val: Number(sc.points?.[idx]?.value) || 0 }))
+        .filter((x) => x.val > 0)
+        .sort((a, b) => b.val - a.val)
+        .slice(0, maxRows);
+      for (const { sc, val } of activeRows) {
+        tooltip.appendChild(h("div", { class: "hw-tip-row" },
+          h("span", { class: "hw-tip-swatch", style: { "--series-color": sc.color } }),
+          h("span", { class: "hw-tip-name" }, sc.title),
+          h("span", { class: "hw-tip-val" }, fmtTokens(val))));
+      }
+    } else if (seriesCurves.length === 0) {
+      const cacheVal = Number(g.cached?.[idx]) || 0;
+      if (cacheVal > 0) {
+        tooltip.appendChild(h("div", { class: "hw-tip-row" },
+          h("span", { class: "hw-tip-name muted" }, t("home.widget.curve.cache")),
+          h("span", { class: "hw-tip-val" }, fmtTokens(cacheVal))));
+      }
+    }
+
+    const flipLeft = ptX > g.w * 0.56;
+    tooltip.classList?.toggle?.("is-flip-left", flipLeft);
+    const tipW = Math.min(210, Math.max(132, tooltip.offsetWidth || 168));
+    const rawLeft = flipLeft ? ptX - tipW - 8 : ptX + 8;
+    const clampedLeft = Math.max(4, Math.min(Math.max(4, g.w - tipW - 4), Math.round(rawLeft)));
+    tooltip.style.right = "auto";
+    tooltip.style.left = `${clampedLeft}px`;
+    tooltip.dataset.bucketIndex = String(idx);
+    tooltip.classList?.toggle?.("is-visible", true);
+    visible = true;
+  };
+
+  svg.addEventListener("touchstart", markTouch, { passive: true });
+  svg.addEventListener("pointerdown", (e) => {
+    if (e?.pointerType === "touch") markTouch();
+  });
+  svg.addEventListener("pointermove", (e) => handleMove(e, false));
+  svg.addEventListener("mousemove", (e) => handleMove(e, true));
+  svg.addEventListener("pointerleave", hide);
+  svg.addEventListener("mouseleave", hide);
+  svg.addEventListener("pointercancel", hide);
+
+  return { tooltip, reset: () => { lastIdx = -1; }, hide };
+}
+
 function buildCurveCanvas({
   ctx,
   series,
   totals,
+  bucketsMeta = [],
+  bucketMin = null,
+  compact = false,
   defaultW = 320,
   defaultH = 136,
   isSub = false,
   windowLabel = "1h",
   showGrid = true,
+  smoothCurve = true,
   touchCurve,
   onOpenSession,
   showTotalRef = true,
@@ -896,13 +1081,14 @@ function buildCurveCanvas({
   const rawPeak = Math.max(0, ...(showTotalRef && series.length > 1 ? totals : []), ...seriesVals);
   const yScale = curveYAxisTicks(rawPeak);
   const scaleMax = yScale.scaleMax;
-  const xTicks = curveXAxisTicks(windowLabel, { nowLabel: t("home.widget.curve.now") });
 
   const seriesEls = new Map();
   let hostEl = null;
   let pinnedId = null;
   let hoveredId = null;
   const chipEls = new Map();
+  let hoverGeometry = null;
+  let hoverApi = null;
 
   const applyHoverClasses = () => {
     if (!hostEl) return;
@@ -929,6 +1115,7 @@ function buildCurveCanvas({
     isSub,
     renderIntoSvg: (targetSvg, w, hgt) => {
       seriesEls.clear();
+      hoverApi?.hide?.();
       const pad = showGrid
         ? { left: isSub ? 36 : 38, right: isSub ? 8 : 10, top: isSub ? 8 : 10, bottom: isSub ? 18 : 20 }
         : { left: 8, right: 8, top: 8, bottom: 8 };
@@ -940,7 +1127,12 @@ function buildCurveCanvas({
         padTop: pad.top,
         padBottom: pad.bottom,
         maxValue: scaleMax,
+        smooth: Boolean(smoothCurve),
       };
+      const xTicks = curveXAxisTicks(windowLabel, {
+        nowLabel: t("home.widget.curve.now"),
+        compact: Boolean(compact || isSub || w < 360),
+      });
       for (const el of buildAxisGridElements({ w, hgt, pad, yScale, xTicks, showGrid })) {
         targetSvg.appendChild(el);
       }
@@ -950,11 +1142,16 @@ function buildCurveCanvas({
           targetSvg.appendChild(svgEl("path", { class: "hw-curve-line total-ref", d: totalRef.line }));
         }
       }
+      const seriesCurves = [];
+      let bucketCount = Array.isArray(totals) ? totals.length : 0;
+      let plot = { left: pad.left, right: pad.right, top: pad.top, bottom: hgt - pad.bottom, width: Math.max(1, w - pad.left - pad.right), height: Math.max(1, hgt - pad.top - pad.bottom) };
       for (let idx = 0; idx < series.length; idx++) {
         const s = series[idx];
         const color = sessionSeriesColor(s.color_index ?? idx);
         const style = `--series-color:${color}`;
         const curve = buildCurvePath(s.buckets || [], pathOpts);
+        if (curve.points.length > bucketCount) bucketCount = curve.points.length;
+        if (curve.plot) plot = curve.plot;
         const els = [];
         if (series.length === 1 && curve.area) {
           const areaEl = svgEl("path", { class: "hw-curve-area is-session", d: curve.area, style, "data-session-id": s.id });
@@ -966,9 +1163,9 @@ function buildCurveCanvas({
           targetSvg.appendChild(lineEl);
           els.push(lineEl);
         }
-        for (const p of curve.points.filter((pt) => pt.value > 0)) {
+        for (const p of selectCurveHighlightPoints(curve.points)) {
           const dotEl = svgEl("circle", {
-            class: "hw-curve-dot is-session",
+            class: `hw-curve-dot is-session${p.kind === "peak" ? " is-peak" : p.kind === "latest" ? " is-latest" : ""}`,
             cx: p.x,
             cy: p.y,
             r: isSub ? 2.2 : 2.6,
@@ -979,9 +1176,46 @@ function buildCurveCanvas({
           els.push(dotEl);
         }
         seriesEls.set(s.id, els);
+        seriesCurves.push({ id: s.id, title: s.title || s.id, color, style, points: curve.points });
       }
+      const crosshair = svgEl("line", {
+        class: "hw-curve-crosshair",
+        x1: pad.left,
+        y1: pad.top,
+        x2: pad.left,
+        y2: hgt - pad.bottom,
+        "aria-hidden": "true",
+      });
+      targetSvg.appendChild(crosshair);
+      const hoverDots = [];
+      for (const sc of seriesCurves) {
+        const hd = svgEl("circle", {
+          class: "hw-curve-hover-dot is-session",
+          cx: pad.left,
+          cy: hgt - pad.bottom,
+          r: isSub ? 3.0 : 3.4,
+          style: sc.style,
+          "data-session-id": sc.id,
+          "aria-hidden": "true",
+        });
+        targetSvg.appendChild(hd);
+        hoverDots.push({ el: hd, points: sc.points, id: sc.id });
+        const els = seriesEls.get(sc.id);
+        if (els) els.push(hd);
+      }
+      hoverGeometry = { w, hgt, plot, bucketCount, crosshair, hoverDots, seriesCurves, totals };
       if (hoveredId) applyHoverClasses();
     },
+  });
+
+  hoverApi = attachCurveHover({
+    box,
+    svg,
+    getGeometry: () => hoverGeometry,
+    bucketsMeta,
+    windowLabel,
+    bucketMin,
+    touchCurve,
   });
 
   if (touchCurve) {
@@ -1046,6 +1280,7 @@ function renderTokenCurve(pulse, {
   curveWindow = "1h",
   windowLoading = false,
   showGrid = true,
+  smoothCurve = true,
   onSelectWindow = null,
   onSwitchCurveGroup = null,
   onOpenSession,
@@ -1057,6 +1292,7 @@ function renderTokenCurve(pulse, {
   const sumTokens = totals.reduce((a, b) => a + b, 0);
   const sumEvents = buckets.reduce((a, b) => a + (Number(b.events) || 0), 0);
   const activeWindow = normalizeCurveWindow(curveWindow || pulse.token_series?.window_label || "1h");
+  const bucketMin = pulse.token_series?.bucket_min || null;
   const singleH = compact ? 96 : 136;
   const subH = compact ? 74 : 92;
 
@@ -1076,17 +1312,7 @@ function renderTokenCurve(pulse, {
   const maxSeries = Math.max(compact ? 4 : 6, Math.min(12, runningN));
   const series = allSeries.slice(0, maxSeries);
   const tokensWinLabel = t("home.widget.tokens_window", { w: activeWindow });
-  const winPillLabel = `(${activeWindow})${windowLoading ? "…" : ""}`;
-  const winSwitchTitle = t("home.widget.curve_window.switch_title", { w: t(`home.widget.curve_window.${activeWindow}`) });
-  const makeWindowPill = () => (onSelectWindow ? h("button", {
-    class: `hw-curve-win-btn${windowLoading ? " is-loading" : ""}`,
-    type: "button",
-    title: winSwitchTitle,
-    "aria-label": winSwitchTitle,
-    "aria-haspopup": "menu",
-    dataset: { curveWindowBtn: activeWindow },
-    onclick: (e) => openCurveWindowMenu(e, { curveWindow: activeWindow, onSelectWindow }),
-  }, winPillLabel) : h("span", { class: "hw-chart-stat-unit" }, ` ${winPillLabel}`));
+  const makeWindowPill = () => makeCurveWindowPill({ activeWindow, windowLoading, onSelectWindow });
 
   if (series.length > 0) {
     const distinctProjects = new Set(series.map((s) => s.project_id || s.project_name).filter(Boolean));
@@ -1130,11 +1356,15 @@ function renderTokenCurve(pulse, {
             ctx,
             series: grp.sessions,
             totals: grp.totals,
+            bucketsMeta: buckets,
+            bucketMin,
+            compact,
             defaultW: 320,
             defaultH: subH,
             isSub: true,
             windowLabel: activeWindow,
             showGrid,
+            smoothCurve,
             touchCurve,
             onOpenSession,
             showTotalRef: grp.sessions.length > 1,
@@ -1156,7 +1386,7 @@ function renderTokenCurve(pulse, {
         }));
       return h("div", {
         class: `hw-chart-wrap is-grouped ${touchCurve ? "is-touch" : ""} ${windowLoading ? "is-loading" : ""}`.trim(),
-        dataset: { curveGroup: activeGroup, curveWindow: activeWindow, showGrid: showGrid ? "1" : "0" },
+        dataset: { curveGroup: activeGroup, curveWindow: activeWindow, showGrid: showGrid ? "1" : "0", curveSmooth: smoothCurve ? "1" : "0" },
       },
         h("div", { class: "hw-chart-stats hw-curve-toolbar" },
           h("div", { class: "hw-curve-metrics" },
@@ -1170,11 +1400,15 @@ function renderTokenCurve(pulse, {
       ctx,
       series,
       totals,
+      bucketsMeta: buckets,
+      bucketMin,
+      compact,
       defaultW: 320,
       defaultH: singleH,
       isSub: false,
       windowLabel: activeWindow,
       showGrid,
+      smoothCurve,
       touchCurve,
       onOpenSession,
       showTotalRef: true,
@@ -1182,7 +1416,7 @@ function renderTokenCurve(pulse, {
     });
     const wrap = h("div", {
       class: `hw-chart-wrap is-adaptive ${touchCurve ? "is-touch" : ""} ${windowLoading ? "is-loading" : ""}`.trim(),
-      dataset: { curveGroup: "all", curveWindow: activeWindow, showGrid: showGrid ? "1" : "0" },
+      dataset: { curveGroup: "all", curveWindow: activeWindow, showGrid: showGrid ? "1" : "0", curveSmooth: smoothCurve ? "1" : "0" },
     },
       h("div", { class: "hw-chart-stats hw-curve-toolbar" },
         h("div", { class: "hw-curve-metrics" },
@@ -1204,12 +1438,14 @@ function renderTokenCurve(pulse, {
   const rawPeak = Math.max(0, ...totals, ...cached);
   const yScale = curveYAxisTicks(rawPeak);
   const scaleMax = yScale.scaleMax;
-  const xTicks = curveXAxisTicks(activeWindow, { nowLabel: t("home.widget.curve.now") });
-  const { box } = createTruePixelSvgBox({
+  let legacyHoverGeo = null;
+  let legacyHoverApi = null;
+  const { box, svg } = createTruePixelSvgBox({
     defaultW: 320,
     defaultH: singleH,
     isSub: false,
     renderIntoSvg: (targetSvg, w, hgt) => {
+      legacyHoverApi?.hide?.();
       const pad = showGrid
         ? { left: 38, right: 10, top: 10, bottom: 20 }
         : { left: 8, right: 8, top: 8, bottom: 8 };
@@ -1221,7 +1457,12 @@ function renderTokenCurve(pulse, {
         padTop: pad.top,
         padBottom: pad.bottom,
         maxValue: scaleMax,
+        smooth: Boolean(smoothCurve),
       };
+      const xTicks = curveXAxisTicks(activeWindow, {
+        nowLabel: t("home.widget.curve.now"),
+        compact: Boolean(compact || w < 360),
+      });
       for (const el of buildAxisGridElements({ w, hgt, pad, yScale, xTicks, showGrid })) {
         targetSvg.appendChild(el);
       }
@@ -1230,16 +1471,53 @@ function renderTokenCurve(pulse, {
       if (totalPath.area) targetSvg.appendChild(svgEl("path", { class: "hw-curve-area primary", d: totalPath.area }));
       if (cachePath.line) targetSvg.appendChild(svgEl("path", { class: "hw-curve-line secondary", d: cachePath.line }));
       if (totalPath.line) targetSvg.appendChild(svgEl("path", { class: "hw-curve-line primary", d: totalPath.line }));
-      for (const p of totalPath.points.filter((pt) => pt.value > 0)) {
+      for (const p of selectCurveHighlightPoints(totalPath.points)) {
         targetSvg.appendChild(svgEl("circle", { class: "hw-curve-dot primary", cx: p.x, cy: p.y, r: 2.5 }));
       }
+      const crosshair = svgEl("line", {
+        class: "hw-curve-crosshair",
+        x1: pad.left,
+        y1: pad.top,
+        x2: pad.left,
+        y2: hgt - pad.bottom,
+        "aria-hidden": "true",
+      });
+      targetSvg.appendChild(crosshair);
+      const hd = svgEl("circle", {
+        class: "hw-curve-hover-dot primary",
+        cx: pad.left,
+        cy: hgt - pad.bottom,
+        r: 3.4,
+        "aria-hidden": "true",
+      });
+      targetSvg.appendChild(hd);
+      legacyHoverGeo = {
+        w,
+        hgt,
+        plot: totalPath.plot,
+        bucketCount: totalPath.points.length,
+        crosshair,
+        hoverDots: totalPath.points.length ? [{ el: hd, points: totalPath.points, id: "_total" }] : [],
+        seriesCurves: [],
+        totals,
+        cached,
+      };
     },
+  });
+  legacyHoverApi = attachCurveHover({
+    box,
+    svg,
+    getGeometry: () => legacyHoverGeo,
+    bucketsMeta: buckets,
+    windowLabel: activeWindow,
+    bucketMin,
+    touchCurve,
   });
 
   const topSessions = (pulse.agents.items || []).slice(0, compact ? 2 : 3);
   return h("div", {
     class: `hw-chart-wrap is-adaptive ${windowLoading ? "is-loading" : ""}`.trim(),
-    dataset: { curveWindow: activeWindow, showGrid: showGrid ? "1" : "0" },
+    dataset: { curveWindow: activeWindow, showGrid: showGrid ? "1" : "0", curveSmooth: smoothCurve ? "1" : "0" },
   },
     h("div", { class: "hw-chart-stats" },
       h("span", { class: "hw-chart-stat" },
@@ -1264,17 +1542,115 @@ function renderAgentTimeline(pulse, {
   compact,
   rowLimit = null,
   mobileDeck = false,
+  curveWindow = "1h",
+  windowLoading = false,
+  onSelectWindow = null,
   onOpenSession,
   onOpenSessions,
   agentBoardMenuItems,
 }) {
+  const activeWindow = normalizeCurveWindow(curveWindow || pulse.token_series?.window_label || "1h");
+  const buckets = pulse.token_series?.buckets || [];
+  const bucketMin = pulse.token_series?.bucket_min || null;
+  const metaById = new Map((pulse.agents.items || []).map((it) => [it.id, it]));
+  const rawSeries = (pulse.token_series?.sessions || []).map((s, idx) => {
+    const m = metaById.get(s.id);
+    return {
+      ...s,
+      project_id: s.project_id || m?.project_id || "",
+      project_name: s.project_name || m?.project_name || "",
+      state: s.state || m?.state || "idle",
+      stalled: Boolean(s.stalled || m?.stalled),
+      child_sessions: Number(s.child_sessions ?? m?.child_sessions) || 0,
+      color_index: s.color_index ?? m?.color_index ?? idx,
+    };
+  });
+  const hasBucketedSeries = rawSeries.length > 0 && rawSeries.some((s) => Array.isArray(s.buckets) && s.buckets.length > 0);
+  const winPill = makeCurveWindowPill({ activeWindow, windowLoading, onSelectWindow });
+
+  if (hasBucketedSeries) {
+    const limit = rowLimit || (compact ? 4 : 6);
+    const series = rawSeries.slice(0, limit);
+    const isNarrow = Boolean(compact || mobileDeck);
+    const { globalPeak, lanes } = buildSwimlaneCells(series, {
+      bucketsMeta: buckets,
+      windowLabel: activeWindow,
+      bucketMin,
+      compact: isNarrow,
+    });
+    const sumTokens = buckets.length
+      ? buckets.reduce((a, b) => a + (Number(b.total) || 0), 0)
+      : rawSeries.reduce((a, s) => a + (Number(s.tokens_1h) || 0), 0);
+    const axisTicks = curveXAxisTicks(activeWindow, {
+      nowLabel: t("home.widget.curve.now"),
+      compact: true,
+    });
+    const viewAll = onOpenSessions || (series[0] ? () => onOpenSession?.(series[0].id, series[0]) : null);
+
+    return h("div", {
+      class: `hw-timeline is-segmented ${isNarrow ? "is-narrow" : ""} ${windowLoading ? "is-loading" : ""}`.trim(),
+      dataset: { curveWindow: activeWindow },
+    },
+      h("div", { class: "hw-lane-toolbar" },
+        h("span", { class: "hw-chart-stat" },
+          h("b", null, fmtTokens(sumTokens)),
+          h("span", { class: "hw-chart-stat-unit" }, " tokens"),
+          winPill),
+        h("span", { class: "hw-lane-peak muted" }, `${t("home.widget.peak")} ${fmtTokens(globalPeak)}`)),
+      ...lanes.map(({ session: item, cells }, idx) => {
+        const seriesColor = sessionSeriesColor(item.color_index ?? idx);
+        const isRunning = String(item.state || "").toLowerCase() === "running";
+        const cellSum = cells.reduce((a, c) => a + c.value, 0);
+        const tok = Array.isArray(item.buckets) && item.buckets.length ? cellSum : (Number(item.tokens_1h) || 0);
+        const fullTitle = `${item.project_name ? `[${item.project_name}] ` : ""}${item.title || item.id}`;
+        return h("button", {
+          class: "hw-lane hw-lane-segmented",
+          type: "button",
+          dataset: { sessionId: item.id, colorIndex: String(item.color_index ?? idx), state: item.state },
+          style: { "--series-color": seriesColor },
+          onclick: () => onOpenSession?.(item.id, item),
+          oncontextmenu: (e) => openDeckMenu(e, buildAgentItemMenuItems(ctx, item, agentBoardMenuItems(), { onOpenSession })),
+        },
+          h("span", { class: "hw-lane-head" },
+            h("span", { class: "hw-lane-label", title: fullTitle },
+              h("span", { class: `hw-lane-dot ${isRunning ? "is-live" : ""}`.trim(), title: agentStateLabel(item) }),
+              h("span", { class: "hw-lane-name" }, item.title || item.id),
+              item.project_name ? h("span", { class: "hw-proj-chip", title: item.project_name }, item.project_name) : null,
+              item.child_sessions > 0 ? h("span", {
+                class: "hw-child-badge",
+                title: t("home.widget.child_sessions_n", { n: item.child_sessions }),
+              }, `+${item.child_sessions}`) : null),
+            h("span", { class: "hw-lane-val muted" }, tok > 0 ? fmtTokens(tok) : agentStateLabel(item))),
+          h("span", { class: "hw-lane-strip", "aria-hidden": "true" }, cells.map((cell, ci) => {
+            const active = cell.value > 0;
+            const rangeLabel = formatBucketTimeRange(
+              { startAt: cell.startAt, endAt: cell.endAt },
+              { windowLabel: activeWindow, spanMin: cell.spanMin },
+            );
+            const cellTitle = `${rangeLabel} · ${active ? `${fmtTokens(cell.value)} tokens` : "0"}`;
+            return h("span", {
+              class: `hw-lane-cell ${active ? "is-active" : "is-empty"}`,
+              style: active ? { "--series-color": seriesColor, "--cell-alpha": `${cell.intensityPct}%` } : undefined,
+              dataset: { cellIndex: String(ci), value: String(cell.value), intensity: String(cell.intensityPct) },
+              title: cellTitle,
+            });
+          })));
+      }),
+      h("div", { class: "hw-lane-axis", "aria-hidden": "true" },
+        axisTicks.map((tk) => h("span", { class: "hw-lane-tick" }, tk.label))),
+      mobileDeck ? renderDeckMoreButton(rawSeries.length, limit, viewAll) : null);
+  }
+
+  // Graceful fallback when token_series.sessions is absent/empty (e.g. brand-new live sessions).
   const allItems = pulse.agents.items || [];
-  const limit = rowLimit || (compact ? 3 : 5);
+  const limit = rowLimit || (compact ? 4 : 6);
   const items = allItems.slice(0, limit);
   if (!items.length) return h("div", { class: "hw-empty muted" }, t("home.widget.agents_empty"));
   const maxTok = Math.max(1, ...items.map((i) => Number(i.tokens) || ((Number(i.tokens_in) || 0) + (Number(i.tokens_out) || 0))));
   const viewAll = onOpenSessions || (items[0] ? () => onOpenSession?.(items[0].id) : null);
-  return h("div", { class: "hw-timeline" },
+  return h("div", { class: "hw-timeline", dataset: { curveWindow: activeWindow } },
+    onSelectWindow ? h("div", { class: "hw-lane-toolbar" },
+      h("span", { class: "hw-chart-stat muted" }, winPill)) : null,
     ...items.map((item, idx) => {
       const dotCls = statusDotClass(item.state, item.stalled);
       const seriesColor = sessionSeriesColor(item.color_index ?? idx);
@@ -1312,8 +1688,10 @@ function renderAgentsWidget(pulse, variant, {
   curveWindow = "1h",
   windowLoading = false,
   showGrid = true,
+  smoothCurve = true,
   onSelectWindow = null,
   onToggleGrid = null,
+  onToggleSmooth = null,
   onSwitchCurveGroup = null,
   onOpenSession,
   onOpenSessions,
@@ -1331,10 +1709,12 @@ function renderAgentsWidget(pulse, variant, {
     curveGroup: normalizeTokenCurveGroup(curveGroup, allowProject),
     allowProject,
     showGrid,
+    smoothCurve,
     onSelectWindow,
     onSwitchCurveGroup,
     onSwitchVariant,
     onToggleGrid,
+    onToggleSmooth,
     onRefresh,
   });
 
@@ -1343,11 +1723,14 @@ function renderAgentsWidget(pulse, variant, {
     : t("home.widget.agents_sum", { r: ag.running, w: ag.waiting });
   const body = variant === "token-curve"
     ? renderTokenCurve(pulse, {
-      ctx, compact, touchCurve, curveGroup, curveWindow, windowLoading, showGrid,
+      ctx, compact, touchCurve, curveGroup, curveWindow, windowLoading, showGrid, smoothCurve,
       onSelectWindow, onSwitchCurveGroup, onOpenSession, agentBoardMenuItems,
     })
     : variant === "timeline"
-      ? renderAgentTimeline(pulse, { ctx, compact, rowLimit, mobileDeck, onOpenSession, onOpenSessions, agentBoardMenuItems })
+      ? renderAgentTimeline(pulse, {
+        ctx, compact, rowLimit, mobileDeck, curveWindow, windowLoading,
+        onSelectWindow, onOpenSession, onOpenSessions, agentBoardMenuItems,
+      })
       : renderAgentList(pulse, { ctx, compact, rowLimit, mobileDeck, onOpenSession, onOpenSessions, onOpenUnit, onLaunchSession, agentBoardMenuItems });
 
   return h("div", {
@@ -1836,6 +2219,7 @@ export function runtimeCommandPanel(ctx, {
   let pendingWindow = null;
   let refreshSeq = 0;
   let showGrid = loadCurveGridVisible(storage);
+  let smoothCurve = loadCurveSmooth(storage);
   let gpuFilter = loadGpuServerFilter(storage);
   let hideOfflineDevices = loadDevicesHideOffline(storage);
   let deviceAliases = (() => {
@@ -1952,6 +2336,14 @@ export function runtimeCommandPanel(ctx, {
     render();
   };
 
+  const toggleSmooth = (nextOn) => {
+    smoothCurve = saveCurveSmooth(storage, nextOn);
+    try {
+      window.dispatchEvent?.(new CustomEvent(CURVE_SMOOTH_CHANGED, { detail: { smooth: smoothCurve } }));
+    } catch { /* headless */ }
+    render();
+  };
+
   const selectGpuFilter = (nextFilter) => {
     gpuFilter = saveGpuServerFilter(storage, nextFilter);
     render();
@@ -2030,9 +2422,10 @@ export function runtimeCommandPanel(ctx, {
     }
     return renderAgentsWidget(pulse, variants.agents, {
       ctx, compact, rowLimit: deckRowLimit, mobileDeck: true, touchCurve, curveGroup,
-      curveWindow, windowLoading: Boolean(pendingWindow), showGrid,
+      curveWindow, windowLoading: Boolean(pendingWindow), showGrid, smoothCurve,
       onSelectWindow: selectCurveWindow,
       onToggleGrid: toggleGrid,
+      onToggleSmooth: toggleSmooth,
       onSwitchCurveGroup: switchCurveGroup,
       onOpenSession, onOpenSessions, onOpenUnit, onLaunchSession,
       onSwitchVariant: (v) => switchVariant("agents", v),
@@ -2137,9 +2530,10 @@ export function runtimeCommandPanel(ctx, {
       } else {
         root.appendChild(h("div", { class: `hw-runtime-grid ${showDevices ? "has-devices" : ""}`.trim() },
           renderAgentsWidget(pulse, variants.agents, {
-            ctx, compact, touchCurve, curveGroup, curveWindow, windowLoading: Boolean(pendingWindow), showGrid,
+            ctx, compact, touchCurve, curveGroup, curveWindow, windowLoading: Boolean(pendingWindow), showGrid, smoothCurve,
             onSelectWindow: selectCurveWindow,
             onToggleGrid: toggleGrid,
+            onToggleSmooth: toggleSmooth,
             onSwitchCurveGroup: switchCurveGroup,
             onOpenSession, onOpenSessions, onOpenUnit, onLaunchSession,
             onSwitchVariant: (v) => switchVariant("agents", v),
@@ -2215,6 +2609,22 @@ export function runtimeCommandPanel(ctx, {
       render();
     };
     window.addEventListener(PULSE_WINDOW_CHANGED, onWindowSync);
+
+    if (showMonitors) {
+      const onSmoothSync = (e) => {
+        if (root.isConnected === false) {
+          window.removeEventListener?.(CURVE_SMOOTH_CHANGED, onSmoothSync);
+          return;
+        }
+        const next = e?.detail && typeof e.detail.smooth === "boolean"
+          ? e.detail.smooth
+          : loadCurveSmooth(storage);
+        if (next === smoothCurve) return;
+        smoothCurve = next;
+        render();
+      };
+      window.addEventListener(CURVE_SMOOTH_CHANGED, onSmoothSync);
+    }
   }
 
   if (mobileDeck == null && typeof window !== "undefined" && typeof window.matchMedia === "function") {

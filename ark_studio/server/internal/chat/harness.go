@@ -12,6 +12,7 @@ import (
 
 	"arkstudio/go/internal/platform/pyerr"
 
+	"arkstudio/go/internal/agentdocs"
 	"arkstudio/go/internal/assistcfg"
 	"arkstudio/go/internal/compat/pyjson"
 	"arkstudio/go/internal/compat/pyos"
@@ -59,6 +60,8 @@ type Env struct {
 	Who           store.Who
 	// Scope is the person's other projects (nil: the current project only).
 	Scope *Scope
+	// Docs is the loaded embedded/disk product documentation set (optional).
+	Docs *agentdocs.Set
 	// Actor names the tool writes in the activity log (Go only; default
 	// "assistant:deepseek"; scheduled tasks use their own).
 	Actor string

@@ -3,15 +3,17 @@
 // modal + visual media strip), Hot List, and Xiaohongshu Multi-Column Waterfall,
 // with full NeedsYou interactive actions and Property Inspector Drawer via ctx.openUnit.
 import { h, clear, relativeTime, fmtDateTime, richText, typesetMath } from "../dom.js";
-import { t } from "../i18n.js";
+import { t, hasKey, getLang } from "../i18n.js";
 import { icon } from "../icons.js";
-import { api, apiFor, projectApi, projectRequest, authenticatedUrl } from "../api.js";
+import { api, apiFor, projectApi, projectRequest, authenticatedUrl, syncState } from "../api.js";
 import { toast } from "../components.js";
+import { openContextMenu } from "../context-menu.js";
 import { displayName, userAvatar } from "../users.js";
 import { assigneeChip } from "../assignee.js";
 import { keepDraft, dropDraft } from "../drafts.js";
 import { attachImagePaste } from "../image-paste.js";
-import { openMediaLightbox } from "../image-viewer.js";
+import { mediaFilename, openMediaLightbox } from "../image-viewer.js";
+import { saveDownloadAs } from "../download-link.js";
 import { attachImageContextMenu } from "../image-copy.js";
 import { attachVideoPreview } from "../video-preview.js";
 import { openConversation } from "../agent-messages.js";
@@ -39,6 +41,7 @@ import {
 } from "../needs-ui.js";
 import { cardKeys } from "../needs-model.js";
 import { projectCtx } from "../board-ui.js";
+import { openSetupReview } from "./setup-resources.js";
 import { sessionNotices } from "../session-notices.js";
 import {
   SIMPLE_FEED_CHANNELS,
@@ -50,13 +53,21 @@ import {
   saveSimpleFeedLayout,
   loadSimpleFeedFilters,
   saveSimpleFeedFilters,
+  loadAiSearchEnabled,
+  saveAiSearchEnabled,
+  fromBoardItem,
   parseBoardFeed,
   parseProjectFallbackFeed,
+  mergeFeedWithAllNodes,
+  filterSearchAllNodes,
+  normalizeAiSearchMarkdown,
+  clampAiMarkdown,
   extractProjectOptions,
   extractBranchOptions,
   extractBranchTree,
   extractAssigneeOptions,
   extractMediaRefs,
+  itemMediaCount,
   fileExtensionInfo,
   sortMediaAttachments,
   foldExcerpt,
@@ -67,10 +78,65 @@ import {
   commentSubKind,
   commentSubCounts,
   commentSubUnreadCounts,
+  unreadItemsInChannel,
+  needsKeysForFeedItem,
   hotHeatValue,
   isCriticalImportance,
   isHighImportance,
+  simpleFeedViewStateKey,
+  rememberSimpleFeedViewState,
+  captureFeedAnchor,
+  restoreFeedScrollTop,
 } from "../simple-feed-model.js";
+
+// Expanded cards, fetched units and pinned orders belong to the view, not to
+// one render: a feed recreated by a keep-scroll repaint (Home from a live
+// update, or any renderRoute({keepScroll:true}) caller) gets the same objects
+// back, so an open card stays open and the order never jumps.  Bounded in
+// simple-feed-model.js (least recently used views fall out).
+const feedViewStates = new Map();
+const FEED_VIEW_STATE_LIMIT = 8;
+
+// Feeds mounted on the page right now (Home's, simple or full).  app.js reloads
+// them in place for a remote change instead of rebuilding the overview.  The
+// boards across projects (MyBoard) are driven by board-ui.js and stay out.
+const liveFeeds = new Set();
+
+/** The connected feeds; a page removed by a route change drops out here. */
+function mountedFeeds() {
+  for (const feed of liveFeeds) {
+    if (!feed.page.isConnected) {
+      feed.teardownSticky?.();
+      liveFeeds.delete(feed);
+    }
+  }
+  return liveFeeds;
+}
+
+/** Is a simple feed (Home, or Home's full feed) mounted on the page? */
+export function hasMountedSimpleFeed() {
+  return mountedFeeds().size > 0;
+}
+
+/** Is a mounted Home feed currently showing reading or waterfall with rendered cards? */
+export function hasMountedReadingOrWaterfallFeed() {
+  for (const feed of mountedFeeds()) {
+    if (feed.isReadingOrWaterfall?.()) return true;
+  }
+  return false;
+}
+
+/** Reload every mounted feed in place; background project updates skip reading/waterfall. */
+export function reloadMountedSimpleFeeds({ manual = false } = {}) {
+  return Promise.all([...mountedFeeds()].map((feed) => feed.refreshInPlace({ manual })));
+}
+
+/** Project switch or sign-out: nothing remembered of the previous view is reused. */
+export function clearSimpleFeedViewStates() {
+  for (const feed of liveFeeds) feed.teardownSticky?.();
+  feedViewStates.clear();
+  liveFeeds.clear();
+}
 
 const KIND_TONE = {
   decision: "warn",
@@ -80,8 +146,71 @@ const KIND_TONE = {
   comment: "violet",
   assigned: "teal",
   session: "ok",
+  node: "node",
   other: "",
 };
+
+const AI_TOOL_KEYS = {
+  create_unit: "chat.tool_step.create_unit",
+  update_unit: "chat.tool_step.update_unit",
+  link_units: "chat.tool_step.link_units",
+  search_units: "action.search",
+  dispatch_task: "assistant.dispatch_title",
+  get_unit: "chat.tool.read",
+  list_units: "chat.tool.list",
+  get_context: "chat.tool.context",
+  get_infohub_context: "chat.tool.infohub",
+  search_infohub: "chat.tool.infohub",
+  get_infohub_unit: "chat.tool.infohub",
+  list_projects: "chat.tool.projects",
+  get_neighbors: "chat.tool.neighbors",
+  search_ark_docs: "chat.tool.docs_search",
+  read_ark_doc: "chat.tool.docs_read",
+  search_ui_targets: "chat.tool.ui_search",
+  locate_ui: "chat.tool.ui_locate",
+};
+
+function aiToolLabel(name) {
+  const key = AI_TOOL_KEYS[name];
+  return key && hasKey(key) ? t(key) : String(name || "tool");
+}
+
+function unitStatusLabel(status) {
+  const low = String(status || "").trim().toLowerCase();
+  if (!low) return "";
+  const key = `status.${low}`;
+  return hasKey(key) ? t(key) : String(status);
+}
+
+function escapeRegExp(str) {
+  return String(str).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/** Safely wraps matching search query tokens in `<mark class="sf-search-hl">` without HTML injection. */
+function highlightSearchText(text, query) {
+  const raw = String(text ?? "");
+  const q = String(query ?? "").trim();
+  if (!raw || !q) return raw;
+  const tokens = [...new Set(q.split(/\s+/).filter(Boolean))]
+    .sort((a, b) => b.length - a.length)
+    .slice(0, 8);
+  if (!tokens.length) return raw;
+  const re = new RegExp(`(${tokens.map(escapeRegExp).join("|")})`, "gi");
+  const frag = document.createDocumentFragment();
+  let last = 0;
+  let matched = false;
+  let m;
+  while ((m = re.exec(raw)) !== null) {
+    if (!m[0]) { re.lastIndex += 1; continue; }
+    matched = true;
+    if (m.index > last) frag.appendChild(document.createTextNode(raw.slice(last, m.index)));
+    frag.appendChild(h("mark", { class: "sf-search-hl" }, m[0]));
+    last = m.index + m[0].length;
+  }
+  if (!matched) return raw;
+  if (last < raw.length) frag.appendChild(document.createTextNode(raw.slice(last)));
+  return frag;
+}
 
 const MODAL_SORT_STORAGE_KEY = "ark.simpleFeed.modalSort.v1";
 
@@ -113,6 +242,7 @@ function coverPaletteFor(key) {
 }
 
 function kindLabel(item) {
+  if (item.targetKind === "setup") return t("simple_feed.kind.setup");
   if (item.targetKind === "review_group") {
     if (item.reviewKind === "approval") return t("review_req.group_approval");
     if (item.reviewKind === "acceptance") return t("review_req.group_acceptance");
@@ -128,7 +258,30 @@ function kindLabel(item) {
   if (item.kind === "session" && String(item.status || "").toLowerCase() === "waiting") {
     return t("simple_feed.kind.waiting_answer");
   }
+  if (item.kind === "node") {
+    const ut = String(item.unitType || "").trim().toLowerCase();
+    if (ut) return hasKey(`type.${ut}`) ? t(`type.${ut}`) : item.unitType;
+    return t("simple_feed.kind.node");
+  }
   return t(`simple_feed.kind.${item.kind || "other"}`);
+}
+
+function displayItemTitle(item) {
+  if (item?.targetKind === "setup") {
+    const layers = Array.isArray(item.setupLayers) ? item.setupLayers : [];
+    const hasProj = layers.includes("project");
+    const hasUser = layers.includes("user");
+    if (hasProj && hasUser) return t("simple_feed.setup.title_both");
+    if (hasUser) return t("simple_feed.setup.title_user");
+    return t("simple_feed.setup.title_project");
+  }
+  return item?.title || "";
+}
+
+function setupLayerBadges(item) {
+  if (item?.targetKind !== "setup") return [];
+  const layers = Array.isArray(item.setupLayers) ? item.setupLayers : [];
+  return layers.map((layer) => h("span", { class: "sf-setup-layer-chip" }, t(`setupreview.layer.${layer}`)));
 }
 
 function channelLabel(ch) {
@@ -166,6 +319,7 @@ export function renderSimpleHome(ctx, ov, {
     class: (externalBoard || embedded) ? "sf-page sf-embedded" : "page home-page ov-page sf-page",
     "data-simple-home": "1",
     "data-simple-scope": projectScoped ? "project" : "all",
+    "data-ui-target": (externalBoard || embedded) ? undefined : "view.home",
   });
   for (const b of banners) if (b) page.appendChild(b);
 
@@ -200,23 +354,42 @@ export function renderSimpleHome(ctx, ov, {
   let projectOptions = [];
   let loading = false;
   let lastBoardData = null;
+  let localSetupState = null;
 
-  // Zhihu-style inline expand state (preserved across filter toggles).
-  const expandedKeys = new Set();
-  const unitDetailCache = new Map(); // `${projectId}\n${unitUid}` -> unit object
+  // Zhihu-style inline expand state (preserved across filter toggles), fetched
+  // units and pinned orders: kept per view (layout file + scope + project) so a
+  // repaint of the page brings the very same sets and maps back.
+  const viewState = rememberSimpleFeedViewState(feedViewStates, simpleFeedViewStateKey({
+    layoutKey: layoutStorageKey,
+    scope: projectScoped ? "project" : "all",
+    projectId: projectScoped ? currentProjectId : "",
+  }), () => ({
+    expandedKeys: new Set(),
+    unitDetailCache: new Map(),
+    pinnedOrderByChannel: new Map(),
+    pinnedWaterfallCols: new Map(),
+    hasLoadedBoard: false,
+    userInteracted: false,
+  }), { limit: FEED_VIEW_STATE_LIMIT });
+  const expandedKeys = viewState.expandedKeys;
+  const unitDetailCache = viewState.unitDetailCache; // `${projectId}\n${unitUid}` -> unit object
   const crossNeedsCache = new Map(); // `${projectId}\n${uid}` -> needs_you record
   const crossHydratedProjects = new Set();
   // Pin displayed order per channel and waterfall column assignments for the entire
   // page visit so clicking unread cards or switching views/tabs never re-orders items.
-  // Order only resets on explicit refresh (`fresh`) or re-entering the page.
-  const pinnedOrderByChannel = new Map(); // channel -> Map<stableKey, rankIndex>
-  const pinnedWaterfallCols = new Map(); // `${pinKey}|${colCount}` -> Map<stableKey, colIdx>
+  // Order only resets on explicit refresh (`fresh`) or leaving the project.
+  const pinnedOrderByChannel = viewState.pinnedOrderByChannel; // channel -> Map<stableKey, rankIndex>
+  const pinnedWaterfallCols = viewState.pinnedWaterfallCols; // `${pinKey}|${colCount}` -> Map<stableKey, colIdx>
   // Comment-channel items clicked in this view: unread badge clears immediately, and the
   // item is pruned on the next refresh or channel/subtab/layout/project switch.
   const readCommentKeys = new Set();
-  let hasLoadedBoard = false;
-  let userInteracted = false;
+  // A recreated feed continues the view: the board was already loaded and the
+  // person has been here, so the restored pinned order is kept as it is.
+  let hasLoadedBoard = Boolean(viewState.hasLoadedBoard);
+  let userInteracted = Boolean(viewState.userInteracted);
   let lastRenderedSig = "";
+  const markBoardLoaded = () => { hasLoadedBoard = true; viewState.hasLoadedBoard = true; };
+  const markInteracted = () => { userInteracted = true; viewState.userInteracted = true; };
 
   const clearPinnedOrders = () => {
     pinnedOrderByChannel.clear();
@@ -283,22 +456,41 @@ export function renderSimpleHome(ctx, ov, {
     };
   };
 
+  const syncItemFromFullUnit = (item, unit, { syncDom = true } = {}) => {
+    if (!item || !unit) return;
+    const richMedia = extractMediaRefs(unit, unit.body || "", unit.review_note || "", {
+      projectId: item.projectId,
+      currentProjectId,
+    });
+    if (richMedia.length) {
+      item.media = richMedia;
+      item.mediaCount = richMedia.length;
+    } else {
+      item.mediaCount = (item.media || []).length;
+    }
+    if (Array.isArray(unit.comments)) {
+      item.commentCount = unit.comments.length;
+    }
+    if (syncDom) {
+      updateCardAttachButton(item, item.mediaCount);
+      updateCardCommentButton(item, item.commentCount);
+    }
+  };
+
   const fetchFullUnit = async (item) => {
     if (!item?.unitUid) return null;
     const key = `${item.projectId || currentProjectId}\n${item.unitUid}`;
-    if (unitDetailCache.has(key)) return unitDetailCache.get(key);
+    if (unitDetailCache.has(key)) {
+      const cached = unitDetailCache.get(key);
+      syncItemFromFullUnit(item, cached);
+      return cached;
+    }
     const pCtx = targetCtxFor(item);
     const res = await apiFor(pCtx).unit(item.unitUid);
     const unit = res?.unit || null;
     if (unit) {
       unitDetailCache.set(key, unit);
-      // Also hydrate card media & comment count from full unit
-      const richMedia = extractMediaRefs(unit, unit.body || "", unit.review_note || "", {
-        projectId: item.projectId,
-        currentProjectId,
-      });
-      if (richMedia.length > (item.media?.length || 0)) item.media = richMedia;
-      if (Array.isArray(unit.comments)) item.commentCount = Math.max(item.commentCount || 0, unit.comments.length);
+      syncItemFromFullUnit(item, unit);
     }
     return unit;
   };
@@ -334,6 +526,7 @@ export function renderSimpleHome(ctx, ov, {
       needsAssigned: S.needsAssigned || [],
       units: S.units || [],
       sessions: [],
+      setupState: localSetupState,
     }).filter(keepFeedItem);
     if (freshKeys) {
       for (const it of fallback) {
@@ -342,6 +535,15 @@ export function renderSimpleHome(ctx, ov, {
     }
     allItems = fallback;
     projectOptions = projectScoped ? [] : extractProjectOptions(null, fallback);
+  };
+
+  const refreshLocalSetupState = async () => {
+    if (typeof api?.setupState !== "function") return;
+    try {
+      localSetupState = await api.setupState();
+    } catch {
+      localSetupState = null;
+    }
   };
 
   const applyLinesSearchFilter = () => {
@@ -369,10 +571,519 @@ export function renderSimpleHome(ctx, ov, {
     }
   };
 
+  // ------------------------------------------------ All-nodes Search & AI Search
+  let nodeSearchGen = 0;
+  let nodeSearchTimer = 0;
+  let nodeSearchAbort = null;
+  let remoteSearchQuery = "";
+  let remoteSearchResults = [];
+  let remoteSearching = false;
+  let cachedProjectsList = null;
+  let cachedProjectsPromise = null;
+  let localUnitsCacheRef = null;
+  let localUnitsCacheProj = "";
+  let localUnitsCacheNodes = [];
+
+  let aiSearchEnabled = loadAiSearchEnabled();
+  let aiSearchGen = 0;
+  let aiSearchTimer = 0;
+  let aiSearchAbort = null;
+  let aiRepaintTimer = 0;
+  let aiSearchQuery = "";
+  let aiStarted = false;
+  let aiStreaming = false;
+  let aiAnswer = "";
+  let aiPhase = "";
+  let aiError = "";
+  let aiStopped = false;
+  let aiExpanded = false;
+  const aiTools = new Map();
+  const aiCardHost = h("div", { class: "sf-ai-card-slot", "data-sf-ai-card-slot": "1" });
+
+  const getLocalUnitNodes = () => {
+    const units = Array.isArray(S.units) ? S.units : [];
+    if (units === localUnitsCacheRef && currentProjectId === localUnitsCacheProj) {
+      return localUnitsCacheNodes;
+    }
+    localUnitsCacheRef = units;
+    localUnitsCacheProj = currentProjectId;
+    const stubProj = { id: currentProjectId, name: S.project?.name || currentProjectId };
+    const mapped = [];
+    for (const u of units) {
+      if (!u) continue;
+      const it = fromBoardItem(stubProj, u, "unit", { currentProjectId });
+      if (it) mapped.push(it);
+    }
+    localUnitsCacheNodes = mapped;
+    return mapped;
+  };
+
+  const cancelNodeSearch = ({ clearResults = true } = {}) => {
+    nodeSearchGen += 1;
+    if (nodeSearchTimer) {
+      clearTimeout(nodeSearchTimer);
+      nodeSearchTimer = 0;
+    }
+    if (nodeSearchAbort) {
+      nodeSearchAbort.abort();
+      nodeSearchAbort = null;
+    }
+    remoteSearching = false;
+    if (clearResults) {
+      remoteSearchQuery = "";
+      remoteSearchResults = [];
+    }
+  };
+
+  const cancelAiSearch = ({ reset = true } = {}) => {
+    aiSearchGen += 1;
+    if (aiSearchTimer) {
+      clearTimeout(aiSearchTimer);
+      aiSearchTimer = 0;
+    }
+    if (aiRepaintTimer) {
+      clearTimeout(aiRepaintTimer);
+      aiRepaintTimer = 0;
+    }
+    if (aiSearchAbort) {
+      aiSearchAbort.abort();
+      aiSearchAbort = null;
+    }
+    aiStreaming = false;
+    aiPhase = "";
+    if (reset) {
+      aiSearchQuery = "";
+      aiStarted = false;
+      aiAnswer = "";
+      aiError = "";
+      aiStopped = false;
+      aiExpanded = false;
+      aiTools.clear();
+      clear(aiCardHost);
+    }
+  };
+
+  const teardownSearch = () => {
+    cancelNodeSearch({ clearResults: false });
+    cancelAiSearch({ reset: false });
+  };
+
+  const gatherAccessibleProjects = async () => {
+    const projMap = new Map();
+    const addProj = (p) => {
+      if (!p || p.archived) return;
+      const id = String(p.id || "").trim();
+      if (!id || projMap.has(id)) return;
+      const name = String(p.name || "").trim() || id;
+      projMap.set(id, name);
+    };
+    for (const p of lastBoardData?.projects || []) addProj(p);
+    for (const p of projectOptions || []) addProj(p);
+    for (const p of S.projects || []) addProj(p);
+    if (!cachedProjectsList && typeof api?.projects === "function" && !syncState.offline) {
+      if (!cachedProjectsPromise) {
+        cachedProjectsPromise = api.projects()
+          .then((res) => {
+            cachedProjectsList = Array.isArray(res?.projects) ? res.projects : [];
+            return cachedProjectsList;
+          })
+          .catch(() => {
+            cachedProjectsPromise = null;
+            return [];
+          });
+      }
+      const fetched = await cachedProjectsPromise;
+      for (const p of fetched || []) addProj(p);
+    } else if (Array.isArray(cachedProjectsList)) {
+      for (const p of cachedProjectsList) addProj(p);
+    }
+    if (currentProjectId && !projMap.has(currentProjectId)) {
+      projMap.set(currentProjectId, S.project?.name || currentProjectId);
+    }
+    return [...projMap.entries()].slice(0, 16);
+  };
+
+  const triggerRemoteAllNodesSearch = async (rawQuery) => {
+    const query = String(rawQuery || "").trim();
+    if (!query || !page.isConnected) return;
+    if (nodeSearchTimer) {
+      clearTimeout(nodeSearchTimer);
+      nodeSearchTimer = 0;
+    }
+    const gen = ++nodeSearchGen;
+    if (nodeSearchAbort) nodeSearchAbort.abort();
+    const controller = typeof AbortController === "function" ? new AbortController() : null;
+    nodeSearchAbort = controller;
+    const signal = controller?.signal;
+    remoteSearchQuery = query;
+    remoteSearching = true;
+    renderBody();
+
+    if (syncState.offline) {
+      remoteSearching = false;
+      if (gen === nodeSearchGen && page.isConnected) renderBody();
+      return;
+    }
+
+    try {
+      const found = [];
+      const seen = new Set();
+      const pushUnits = (pid, pname, arr) => {
+        const stubProj = { id: pid, name: pname || pid };
+        for (const u of arr || []) {
+          if (!u) continue;
+          const item = fromBoardItem(stubProj, u, "unit", { currentProjectId });
+          if (!item || !item.unitUid) continue;
+          const key = `${item.projectId}\n${item.unitUid}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          item.remoteMatchedQuery = query;
+          item.serverMatch = true;
+          found.push(item);
+        }
+      };
+
+      if (projectScoped) {
+        const targetApi = apiFor(ctx);
+        if (typeof targetApi?.units === "function") {
+          const res = await targetApi.units(
+            { facets: 0, slim: 1, limit: 60, sort: "updated", q: query },
+            signal ? { signal } : {},
+          );
+          if (!page.isConnected) {
+            teardownSearch();
+            return;
+          }
+          const arr = Array.isArray(res?.items) ? res.items : (Array.isArray(res?.units) ? res.units : []);
+          pushUnits(currentProjectId, S.project?.name || currentProjectId, arr);
+        }
+      } else {
+        const targets = await gatherAccessibleProjects();
+        if (!page.isConnected) {
+          teardownSearch();
+          return;
+        }
+        if (gen !== nodeSearchGen || signal?.aborted) return;
+        const CONCURRENCY = 6;
+        let idx = 0;
+        const worker = async () => {
+          while (idx < targets.length) {
+            if (!page.isConnected) {
+              teardownSearch();
+              return;
+            }
+            if (gen !== nodeSearchGen || signal?.aborted) return;
+            const cur = idx;
+            idx += 1;
+            const [pid, pname] = targets[cur];
+            try {
+              const res = await projectApi(pid).units(
+                { facets: 0, slim: 1, limit: 40, sort: "updated", q: query },
+                signal ? { signal } : {},
+              );
+              const arr = Array.isArray(res?.items) ? res.items : (Array.isArray(res?.units) ? res.units : []);
+              pushUnits(pid, pname, arr);
+            } catch (err) {
+              if (err?.name === "AbortError" || signal?.aborted) throw err;
+            }
+          }
+        };
+        const runners = Array.from({ length: Math.min(CONCURRENCY, targets.length) }, () => worker());
+        await Promise.all(runners);
+      }
+
+      if (!page.isConnected) {
+        teardownSearch();
+        return;
+      }
+      if (gen !== nodeSearchGen || signal?.aborted) return;
+      remoteSearching = false;
+      remoteSearchResults = found;
+      renderBody();
+    } catch (err) {
+      if (err?.name === "AbortError" || gen !== nodeSearchGen || !page.isConnected) return;
+      remoteSearching = false;
+      renderBody();
+    } finally {
+      if (nodeSearchAbort === controller) nodeSearchAbort = null;
+    }
+  };
+
+  const canRunAiSearch = () => !syncState.offline
+    && !S.session?.read_only
+    && typeof api?.chatStream === "function";
+
+  const renderAiCard = () => {
+    clear(aiCardHost);
+    const trimmed = String(searchQuery || "").trim();
+    if (!aiSearchEnabled || !aiStarted || !trimmed || aiSearchQuery !== trimmed) return;
+
+    const headerStatus = aiStreaming
+      ? h("span", { class: "sf-ai-status" },
+        h("span", { class: "sf-ai-pulse", "aria-hidden": "true" }, h("i"), h("i"), h("i")),
+        h("span", { class: "sf-ai-phase" }, aiPhase || t("simple_feed.search.ai_thinking")))
+      : null;
+
+    const actionBtn = aiStreaming
+      ? h("button", {
+        type: "button",
+        class: "ghost-btn xs sf-ai-act-btn",
+        "data-sf-ai-stop": "1",
+        onclick: () => {
+          cancelAiSearch({ reset: false });
+          if (!aiAnswer.trim() && !aiError) aiStopped = true;
+          renderAiCard();
+        },
+      }, icon("stop", "xs"), t("simple_feed.search.ai_stop"))
+      : h("button", {
+        type: "button",
+        class: "ghost-btn xs sf-ai-act-btn",
+        "data-sf-ai-retry": "1",
+        onclick: () => triggerAiSearch(aiSearchQuery, { force: true }),
+      }, icon("refresh", "xs"), t("simple_feed.search.ai_retry"));
+
+    const head = h("div", { class: "sf-ai-head" },
+      h("div", { class: "sf-ai-head-left" },
+        h("span", { class: "sf-ai-head-ico", "aria-hidden": "true" }, icon("sparkles", "sm")),
+        h("span", { class: "sf-ai-title" }, t("simple_feed.search.ai_header")),
+        h("span", { class: "sf-ai-query-badge", title: aiSearchQuery }, aiSearchQuery)),
+      h("div", { class: "sf-ai-head-right" },
+        headerStatus,
+        actionBtn));
+
+    const toolsRow = aiTools.size > 0
+      ? h("div", { class: "sf-ai-tools" },
+        ...[...aiTools.values()].map((tool) => {
+          const running = tool.state === "running";
+          const failed = tool.ok === false;
+          const label = aiToolLabel(tool.name);
+          const arg = tool.args?.ref || tool.args?.query || tool.args?.q || tool.args?.title || "";
+          return h("span", {
+            class: `sf-ai-tool-chip${running ? " is-running" : ""}${failed ? " is-err" : ""}`,
+            title: arg ? `${label}: ${arg}` : label,
+          },
+          icon(running ? "clock" : failed ? "alert" : "check", "xs"),
+          h("span", null, label),
+          arg ? h("span", { class: "sf-ai-tool-arg" }, String(arg).slice(0, 32)) : null);
+        }))
+      : null;
+
+    const body = h("div", { class: "sf-ai-body" });
+    const normalized = normalizeAiSearchMarkdown(aiAnswer.trim());
+    if (normalized) {
+      const isLong = normalized.length > 360;
+      const displayMd = (isLong && !aiExpanded) ? clampAiMarkdown(normalized, 360) : normalized;
+      const mdEl = richText(displayMd, projectScoped && currentProjectId ? { project: currentProjectId } : {});
+      queueMicrotask(() => { if (mdEl.isConnected) typesetMath(mdEl); });
+      body.appendChild(h("div", {
+        class: `sf-ai-answer read-body${aiStreaming ? " is-streaming" : ""}`,
+      }, mdEl));
+      if (isLong) {
+        body.appendChild(h("div", { class: "sf-ai-expand-row" },
+          h("button", {
+            type: "button",
+            class: `sf-ai-expand-btn${aiExpanded ? " is-expanded" : ""}`,
+            "data-sf-ai-expand": "1",
+            onclick: () => {
+              aiExpanded = !aiExpanded;
+              renderAiCard();
+            },
+          },
+          h("span", null, aiExpanded ? t("simple_feed.search.ai_collapse") : t("simple_feed.search.ai_expand")),
+          icon("chevron", "xs"))));
+      }
+    } else if (aiError) {
+      body.appendChild(h("div", { class: "sf-ai-error", role: "alert" },
+        icon("alert", "sm"),
+        h("span", null, aiError)));
+    } else if (aiStopped) {
+      body.appendChild(h("p", { class: "sf-ai-muted muted" }, t("simple_feed.search.ai_stopped")));
+    } else if (aiStreaming) {
+      body.appendChild(h("p", { class: "sf-ai-muted muted" }, aiPhase || t("simple_feed.search.ai_thinking")));
+    }
+
+    const foot = h("div", { class: "sf-ai-foot" },
+      h("button", {
+        type: "button",
+        class: "sf-ai-followup-btn",
+        "data-sf-ai-followup": "1",
+        onclick: () => (ctx.openAssistantSidebar ? ctx.openAssistantSidebar() : ctx.navigate?.("chat")),
+      }, t("simple_feed.search.ai_followup")));
+
+    aiCardHost.appendChild(h("section", {
+      class: `sf-ai-card${aiStreaming ? " is-streaming" : ""}${aiError ? " is-error" : ""}`,
+      "data-sf-ai-card": "1",
+      "aria-live": "polite",
+    }, head, toolsRow, body, foot));
+  };
+
+  const queueAiRepaint = () => {
+    if (aiRepaintTimer) return;
+    aiRepaintTimer = setTimeout(() => {
+      aiRepaintTimer = 0;
+      if (!page.isConnected) return;
+      renderAiCard();
+    }, 120);
+  };
+
+  const triggerAiSearch = async (rawQuery, { force = false } = {}) => {
+    const query = String(rawQuery || "").trim();
+    if (!aiSearchEnabled || !query || layout === "lines" || !page.isConnected) return;
+    if (!canRunAiSearch()) return;
+    if (!force && aiStarted && aiSearchQuery === query && (aiStreaming || aiAnswer || aiError)) return;
+
+    cancelAiSearch({ reset: false });
+    const gen = ++aiSearchGen;
+    const controller = typeof AbortController === "function" ? new AbortController() : null;
+    aiSearchAbort = controller;
+    const signal = controller?.signal;
+    aiSearchQuery = query;
+    aiStarted = true;
+    aiStreaming = true;
+    aiAnswer = "";
+    aiPhase = t("simple_feed.search.ai_thinking");
+    aiError = "";
+    aiStopped = false;
+    aiExpanded = false;
+    aiTools.clear();
+    renderAiCard();
+    if (!aiCardHost.isConnected) renderBody();
+
+    const prompt = getLang() === "zh"
+      ? `请作为 AI 搜索助手，结合 ARK 工作台中的相关节点、决策与进展，简明扼要、分点回答用户搜索的主题：「${query}」。如引用到具体节点请标注其编号（如 T-xxxx）。`
+      : `Act as an AI search assistant. Based on relevant nodes, decisions, and progress in the ARK workspace, provide a concise bulleted answer for the user's search query: "${query}". Cite specific node IDs (e.g. T-xxxx) when referencing them.`;
+
+    try {
+      await api.chatStream(
+        prompt,
+        (ev) => {
+          if (!page.isConnected) {
+            teardownSearch();
+            return;
+          }
+          if (gen !== aiSearchGen || signal?.aborted) return;
+          if (!ev || typeof ev !== "object") return;
+          if (ev.type === "content") {
+            aiAnswer += String(ev.text || "");
+            queueAiRepaint();
+          } else if (ev.type === "status") {
+            const ph = String(ev.text || ev.phase || "").trim();
+            if (ph) {
+              aiPhase = ph;
+              queueAiRepaint();
+            }
+          } else if (ev.type === "tool") {
+            const id = String(ev.id || ev.name || `tool_${aiTools.size}`);
+            aiTools.set(id, { ...(aiTools.get(id) || {}), ...ev });
+            if (ev.state === "running" && ev.name) aiPhase = aiToolLabel(ev.name);
+            queueAiRepaint();
+          } else if (ev.type === "done") {
+            if (!aiAnswer.trim() && ev.assistant?.content) {
+              aiAnswer = String(ev.assistant.content);
+            }
+            aiStreaming = false;
+            aiPhase = "";
+            if (aiRepaintTimer) { clearTimeout(aiRepaintTimer); aiRepaintTimer = 0; }
+            renderAiCard();
+          } else if (ev.type === "error") {
+            aiStreaming = false;
+            aiPhase = "";
+            aiError = String(ev.message || t("simple_feed.search.ai_error"));
+            if (aiRepaintTimer) { clearTimeout(aiRepaintTimer); aiRepaintTimer = 0; }
+            renderAiCard();
+          }
+        },
+        {},
+        signal ? { signal } : {},
+      );
+      if (gen !== aiSearchGen || !page.isConnected || signal?.aborted) return;
+      if (aiStreaming) {
+        aiStreaming = false;
+        aiPhase = "";
+        if (aiRepaintTimer) { clearTimeout(aiRepaintTimer); aiRepaintTimer = 0; }
+        renderAiCard();
+      }
+    } catch (err) {
+      if (err?.name === "AbortError" || gen !== aiSearchGen || !page.isConnected || signal?.aborted) return;
+      aiStreaming = false;
+      aiPhase = "";
+      aiError = err?.message || t("simple_feed.search.ai_error");
+      if (aiRepaintTimer) { clearTimeout(aiRepaintTimer); aiRepaintTimer = 0; }
+      renderAiCard();
+    } finally {
+      if (aiSearchAbort === controller) aiSearchAbort = null;
+    }
+  };
+
+  const handleSearchChange = ({ immediate = false } = {}) => {
+    const trimmed = String(searchQuery || "").trim();
+    if (!trimmed) {
+      cancelNodeSearch({ clearResults: true });
+      cancelAiSearch({ reset: true });
+      renderChannels();
+      renderBody({ keepAnchor: false });
+      return;
+    }
+    if (trimmed !== remoteSearchQuery) {
+      cancelNodeSearch({ clearResults: true });
+    }
+    if (aiStarted && aiSearchQuery !== trimmed) {
+      cancelAiSearch({ reset: true });
+    }
+    renderChannels();
+    renderBody({ keepAnchor: false });
+
+    if (nodeSearchTimer) {
+      clearTimeout(nodeSearchTimer);
+      nodeSearchTimer = 0;
+    }
+    if (immediate) {
+      if (trimmed !== remoteSearchQuery || (!remoteSearching && !remoteSearchResults.length)) {
+        triggerRemoteAllNodesSearch(trimmed);
+      }
+    } else if (trimmed !== remoteSearchQuery) {
+      nodeSearchTimer = setTimeout(() => {
+        nodeSearchTimer = 0;
+        if (!page.isConnected || String(searchQuery || "").trim() !== trimmed) return;
+        triggerRemoteAllNodesSearch(trimmed);
+      }, 220);
+    }
+
+    if (aiSearchTimer) {
+      clearTimeout(aiSearchTimer);
+      aiSearchTimer = 0;
+    }
+    if (aiSearchEnabled && layout !== "lines" && canRunAiSearch()) {
+      if (immediate) {
+        triggerAiSearch(trimmed);
+      } else if (trimmed.length >= 2) {
+        aiSearchTimer = setTimeout(() => {
+          aiSearchTimer = 0;
+          if (!page.isConnected || !aiSearchEnabled || String(searchQuery || "").trim() !== trimmed) return;
+          triggerAiSearch(trimmed);
+        }, 900);
+      }
+    }
+  };
+
   // Persistent top search & quick-action bar so live typing never loses focus
   const searchPlaceholder = projectScoped
     ? t("simple_feed.search_placeholder_project")
     : t("simple_feed.search_placeholder");
+  const clearSearch = ({ focus = true } = {}) => {
+    searchQuery = "";
+    searchInput.value = "";
+    clearBtn.hidden = true;
+    cancelNodeSearch({ clearResults: true });
+    cancelAiSearch({ reset: true });
+    if (focus) searchInput.focus();
+    if (layout === "lines" && renderLinesView) {
+      applyLinesSearchFilter();
+      return;
+    }
+    renderChannels();
+    renderBody();
+  };
   const searchInput = h("input", {
     class: "sf-search-input",
     type: "search",
@@ -386,8 +1097,17 @@ export function renderSimpleHome(ctx, ov, {
         applyLinesSearchFilter();
         return;
       }
-      renderChannels();
-      renderBody();
+      handleSearchChange({ immediate: false });
+    },
+    onkeydown: (e) => {
+      if (e.key === "Enter" && !e.isComposing) {
+        if (layout === "lines" && renderLinesView) return;
+        e.preventDefault();
+        handleSearchChange({ immediate: true });
+      } else if (e.key === "Escape" && searchQuery) {
+        e.preventDefault();
+        clearSearch({ focus: true });
+      }
     },
   });
   const clearBtn = h("button", {
@@ -395,19 +1115,35 @@ export function renderSimpleHome(ctx, ov, {
     type: "button",
     hidden: true,
     title: t("action.clear"),
-    onclick: () => {
-      searchQuery = "";
-      searchInput.value = "";
-      clearBtn.hidden = true;
-      searchInput.focus();
-      if (layout === "lines" && renderLinesView) {
-        applyLinesSearchFilter();
-        return;
-      }
-      renderChannels();
-      renderBody();
-    },
+    onclick: () => clearSearch({ focus: true }),
   }, icon("x", "xs"));
+
+  const aiToggleBtn = h("button", {
+    type: "button",
+    class: `sf-ai-toggle${aiSearchEnabled ? " is-active" : ""}`,
+    role: "switch",
+    "aria-checked": aiSearchEnabled ? "true" : "false",
+    "aria-label": t("simple_feed.search.ai_toggle_aria"),
+    title: t("simple_feed.search.ai_toggle_hint"),
+    "data-sf-ai-toggle": "1",
+    onclick: (e) => {
+      e.stopPropagation();
+      aiSearchEnabled = saveAiSearchEnabled(!aiSearchEnabled);
+      aiToggleBtn.classList.toggle("is-active", aiSearchEnabled);
+      aiToggleBtn.setAttribute("aria-checked", aiSearchEnabled ? "true" : "false");
+      const trimmed = String(searchQuery || "").trim();
+      if (!aiSearchEnabled) {
+        cancelAiSearch({ reset: true });
+        if (layout !== "lines") renderBody();
+      } else if (trimmed && layout !== "lines") {
+        triggerAiSearch(trimmed, { force: true });
+      }
+    },
+  },
+  icon("sparkles", "xs"),
+  h("span", { class: "sf-ai-toggle-lbl" }, t("simple_feed.search.ai_label")),
+  h("span", { class: "sf-ai-switch-track", "aria-hidden": "true" },
+    h("span", { class: "sf-ai-switch-thumb" })));
 
   const statusPill = h("span", { class: "sf-status-pill" });
   const layoutToggle = h("div", { class: "sf-layout-toggle", role: "group", "aria-label": t("simple_feed.layout_aria") });
@@ -415,7 +1151,8 @@ export function renderSimpleHome(ctx, ov, {
   const searchBox = h("div", { class: "sf-search-box" },
     icon("search", "sm"),
     searchInput,
-    clearBtn);
+    clearBtn,
+    aiToggleBtn);
 
   const topBar = h("div", { class: "sf-topbar" },
     searchBox,
@@ -435,7 +1172,31 @@ export function renderSimpleHome(ctx, ov, {
   channelBar.append(channelTabs, channelTools);
   const commentSubBar = h("div", { class: "sf-comment-subbar", role: "tablist", hidden: true, "data-sf-comment-subs": "1" });
 
+  const stickySentinel = h("div", { class: "sf-sticky-sentinel", "aria-hidden": "true" });
+  const stickyHead = h("div", { class: "sf-sticky-head", "data-sf-sticky-head": "1" },
+    projectBar, channelBar, commentSubBar);
   const feedHost = h("div", { class: "sf-body", "data-sf-body": "1" });
+  const feedRegion = h("div", {
+    class: "sf-feed-region",
+    "data-sf-feed-region": "1",
+    "data-sf-layout": layout,
+  }, stickySentinel, stickyHead, feedHost);
+
+  const isStickyLayout = () => layout !== "lines";
+  const syncTopBarHost = () => {
+    feedRegion.dataset.sfLayout = layout;
+    const useSlot = Boolean(topBarSlot) && layout === "lines";
+    if (useSlot) {
+      if (topBar.parentElement !== topBarSlot) topBarSlot.appendChild(topBar);
+      topBarSlot.hidden = false;
+      stickyHead.hidden = true;
+      stickyHead.classList.remove("is-stuck");
+    } else {
+      if (topBar.parentElement !== stickyHead) stickyHead.insertBefore(topBar, stickyHead.firstChild);
+      stickyHead.hidden = false;
+      if (topBarSlot) topBarSlot.hidden = true;
+    }
+  };
 
   // ------------------------------------------------------------------ Actions
   const updateCardUnreadDom = (item, unread) => {
@@ -495,22 +1256,12 @@ export function renderSimpleHome(ctx, ov, {
     renderChannels();
   };
 
-  const seenKeysForFeedItem = (item) => {
-    if (!item) return [];
-    if (item.targetKind === "review_group") {
-      const keys = cardKeys(item.rawItem || { kind: "review_group", id: item.reviewGroupId, members: item.members || [] });
-      if (keys.length) return keys;
-      return item.reviewGroupId ? [item.reviewGroupId] : [];
-    }
-    if (item.kind === "comment") return item.replyKey ? [item.replyKey] : [];
-    if (item.kind === "assigned") return item.assignedKey ? [item.assignedKey] : (item.unitUid ? [`a:${item.unitUid}`] : []);
-    return item.unitUid ? [item.unitUid] : [];
-  };
+  const seenKeysForFeedItem = (item) => needsKeysForFeedItem(item, { cardKeysFn: cardKeys });
 
   const toggleFeedItemRead = async (item, markRead) => {
     const keys = seenKeysForFeedItem(item);
     if (!keys.length) return;
-    userInteracted = true;
+    markInteracted();
     const prevUnread = Boolean(item.unread);
     if (isCommentChannelItem(item)) {
       if (markRead) readCommentKeys.add(item.stableKey);
@@ -532,6 +1283,157 @@ export function renderSimpleHome(ctx, ov, {
       updateCardUnreadDom(item, prevUnread);
       toast(err?.message || t("simple_feed.error"), "err");
     }
+  };
+
+  /** Marks all unread items in a channel (or comment sub-tab) read in batch and persists per project. */
+  const markChannelAllRead = async (channel, commentSub = "all") => {
+    const unreadItems = unreadItemsInChannel(allItems, {
+      projectIds: selectedProjects,
+      channel,
+      commentSub,
+      branch: selectedBranch,
+      assignee: selectedAssignee,
+      query: searchQuery,
+    });
+    const targets = unreadItems.filter((it) => seenKeysForFeedItem(it).length > 0 || (it.targetKind === "session" && it.sessionId));
+    if (!targets.length) return;
+    markInteracted();
+
+    const perProject = new Map();
+    const ensureBucket = (pid) => {
+      const key = pid || currentProjectId || "";
+      let b = perProject.get(key);
+      if (!b) {
+        b = { pid: key, pCtx: null, items: new Set(), opened: new Set(), localOpened: new Set(), replyKeys: new Set(), sessions: new Set() };
+        perProject.set(key, b);
+      }
+      return b;
+    };
+
+    const prevAllItems = allItems.slice();
+    const prevStates = targets.map((it) => ({
+      item: it,
+      unread: Boolean(it.unread),
+      wasReadComment: readCommentKeys.has(it.stableKey),
+    }));
+
+    let hasCommentMarked = false;
+    for (const it of targets) {
+      const b = ensureBucket(it.projectId);
+      if (!b.pCtx) b.pCtx = targetCtxFor(it);
+      if (isCommentChannelItem(it)) {
+        hasCommentMarked = true;
+        readCommentKeys.add(it.stableKey);
+        markCardReadLocal(it);
+        if (it.kind === "comment") {
+          const rkeys = it.replyKey ? [it.replyKey] : seenKeysForFeedItem(it);
+          for (const k of rkeys) {
+            b.items.add(k);
+            b.replyKeys.add(k);
+          }
+        } else if (it.targetKind === "session" && it.sessionId) {
+          b.sessions.add(it.sessionId);
+        }
+      } else {
+        updateCardUnreadDom(it, false);
+        const keys = seenKeysForFeedItem(it);
+        const useLocalOpened = it.projectId === currentProjectId
+          && (it.unitUid || it.targetKind === "review_group")
+          && it.kind !== "comment" && it.kind !== "assigned";
+        for (const k of keys) {
+          if (useLocalOpened) b.localOpened.add(k);
+          else {
+            b.items.add(k);
+            if (it.kind !== "assigned") b.opened.add(k);
+          }
+        }
+      }
+    }
+
+    if (hasCommentMarked) {
+      const allReplyKeys = new Set();
+      for (const b of perProject.values()) for (const k of b.replyKeys) allReplyKeys.add(k);
+      if (allReplyKeys.size && Array.isArray(S.needsReplies)) {
+        S.needsReplies = S.needsReplies.map((r) => (r && allReplyKeys.has(r.key) ? { ...r, new: false } : r));
+      }
+      pruneReadCommentItems();
+    }
+    renderStatus();
+    renderChannels();
+    renderBody();
+    ctx.syncNeedsBadge?.();
+
+    const ops = [];
+    for (const b of perProject.values()) {
+      if (b.localOpened.size) {
+        ops.push(setOpened(ctx, [...b.localOpened], true));
+      }
+      if (b.items.size || b.opened.size) {
+        const body = {};
+        if (b.items.size) body.items = [...b.items];
+        if (b.opened.size) body.opened = [...b.opened];
+        ops.push(apiFor(b.pCtx || ctx).markNeedsSeen(body));
+      }
+      if (b.sessions.size) {
+        ops.push(projectRequest(b.pid || currentProjectId, "/api/agent-sessions/notices", {
+          method: "POST",
+          body: { seen: [...b.sessions] },
+          write: false,
+        }));
+      }
+    }
+    try {
+      await Promise.all(ops);
+      ctx.syncNeedsBadge?.();
+      toast(t("simple_feed.marked_all_read_n", { n: targets.length }), "ok");
+    } catch (err) {
+      allItems = prevAllItems;
+      for (const st of prevStates) {
+        if (isCommentChannelItem(st.item)) {
+          if (!st.wasReadComment) readCommentKeys.delete(st.item.stableKey);
+          st.item.unread = st.unread;
+        } else {
+          updateCardUnreadDom(st.item, st.unread);
+        }
+      }
+      renderStatus();
+      renderChannels();
+      renderBody();
+      toast(err?.message || t("simple_feed.error"), "err");
+    }
+  };
+
+  const openChannelContextMenu = (event, channel, commentSub = "all") => {
+    event.preventDefault();
+    event.stopPropagation();
+    const unreadItems = unreadItemsInChannel(allItems, {
+      projectIds: selectedProjects,
+      channel,
+      commentSub,
+      branch: selectedBranch,
+      assignee: selectedAssignee,
+      query: searchQuery,
+    });
+    const markableCount = unreadItems.filter(
+      (it) => seenKeysForFeedItem(it).length > 0 || (it.targetKind === "session" && it.sessionId),
+    ).length;
+    openContextMenu({
+      x: event.clientX,
+      y: event.clientY,
+      returnFocus: event.currentTarget,
+      items: [
+        {
+          id: "mark-channel-all-read",
+          label: markableCount > 0
+            ? t("simple_feed.mark_all_read_n", { n: markableCount })
+            : t("simple_feed.mark_all_read"),
+          icon: "check",
+          hint: markableCount > 0 ? "" : t("simple_feed.nothing_unread"),
+          disabled: markableCount <= 0,
+          onClick: () => markChannelAllRead(channel, commentSub),
+        },
+      ],
+    });
   };
 
   /** Wires Research-Lines-equivalent right-click / long-press context menu (unit-menu.js) onto any Feed card. */
@@ -609,10 +1511,35 @@ export function renderSimpleHome(ctx, ov, {
     }
   };
 
-  /** Opens the right-side Property Inspector (same logic as NeedsYou), comment, or session. */
+  let openingSetup = false;
+  const openSetupItem = async (item) => {
+    if (!item || openingSetup) return;
+    openingSetup = true;
+    const pid = item.projectId && item.projectId !== currentProjectId ? item.projectId : "";
+    const targetApi = pid ? projectApi(pid) : api;
+    try {
+      const state = await targetApi.setupState();
+      openSetupReview(state, () => {
+        if (!pid) localSetupState = null;
+        dropItemLocal(item);
+        document.dispatchEvent(new CustomEvent(NEEDS_CHANGED, { detail: { project: item.projectId || currentProjectId } }));
+        if (externalBoard) ctx.refresh?.();
+      }, { projectId: pid });
+    } catch (err) {
+      toast(err?.message || t("simple_feed.error"), "err");
+    } finally {
+      openingSetup = false;
+    }
+  };
+
+  /** Opens the right-side Property Inspector (same logic as NeedsYou), comment, session, or setup confirmation. */
   const openItem = async (item) => {
     if (!item) return;
-    userInteracted = true;
+    markInteracted();
+    if (item.targetKind === "setup") {
+      await openSetupItem(item);
+      return;
+    }
     const pCtx = targetCtxFor(item);
 
     if (item.kind === "comment") {
@@ -668,10 +1595,13 @@ export function renderSimpleHome(ctx, ov, {
       const savedTop = sp ? sp.scrollTop : 0;
       markCardReadLocal(item);
       renderChannels();
-      if (item.projectId === currentProjectId) {
-        markOpened(ctx, [item.unitUid]);
-      } else {
-        apiFor(pCtx).markNeedsSeen({ items: [item.unitUid], opened: [item.unitUid] }).catch(() => {});
+      const openKeys = seenKeysForFeedItem(item);
+      if (openKeys.length) {
+        if (item.projectId === currentProjectId) {
+          markOpened(ctx, openKeys);
+        } else {
+          apiFor(pCtx).markNeedsSeen({ items: openKeys, opened: openKeys }).catch(() => {});
+        }
       }
       const firstHeading = (item.reviewAnchors || []).find(
         (a) => a && a.ok !== false && a.kind === "heading" && (!a.unit || a.unit === item.unitUid),
@@ -767,13 +1697,29 @@ export function renderSimpleHome(ctx, ov, {
     }
   };
 
+  const matchingCardsFor = (item) => {
+    if (!feedHost.isConnected || !item?.uid) return [];
+    const cards = [...feedHost.querySelectorAll(`[data-sf-uid="${CSS.escape(item.uid)}"]`)];
+    if (!item.projectId) return cards;
+    const prefix = `${item.projectId}\n`;
+    const scoped = cards.filter((el) => !el.dataset.sfKey || el.dataset.sfKey.startsWith(prefix));
+    return scoped.length ? scoped : cards;
+  };
+
   const updateCardAttachButton = (item, cnt) => {
-    if (!feedHost.isConnected || !item?.uid) return;
-    const cards = feedHost.querySelectorAll(`[data-sf-uid="${CSS.escape(item.uid)}"]`);
+    const cards = matchingCardsFor(item);
+    if (!cards.length) return;
     const nextTitle = cnt > 0 ? t("simple_feed.attachments_n", { n: cnt }) : t("simple_feed.modal.tab_attachments");
     for (const cardEl of cards) {
       const btn = cardEl.querySelector('[data-sf-action="open-attachments"]');
       if (!btn) continue;
+      if (btn.classList.contains("sf-meta-link-btn")) {
+        const lbl = btn.querySelector(".sf-meta-link-lbl");
+        if (lbl) lbl.textContent = nextTitle;
+        btn.title = nextTitle;
+        btn.setAttribute("aria-label", nextTitle);
+        continue;
+      }
       btn.classList.toggle("is-empty", cnt <= 0);
       btn.title = nextTitle;
       btn.setAttribute("aria-label", nextTitle);
@@ -797,7 +1743,7 @@ export function renderSimpleHome(ctx, ov, {
     const icoSize = compact ? "xs" : "sm";
     const commentCnt = Number(item.commentCount) || 0;
     const commentTitle = commentCnt > 0 ? t("simple_feed.comments_n", { n: commentCnt }) : t("simple_feed.modal.tab_comments");
-    const mediaCnt = (item.media || []).length;
+    const mediaCnt = itemMediaCount(item);
     const attachTitle = mediaCnt > 0 ? t("simple_feed.attachments_n", { n: mediaCnt }) : t("simple_feed.modal.tab_attachments");
     const commentBtn = h("button", {
       type: "button",
@@ -856,6 +1802,12 @@ export function renderSimpleHome(ctx, ov, {
       dropItemLocal(item);
       setTimeout(() => loadFeed(true), 250);
     };
+
+    if (item.targetKind === "setup") {
+      return [
+        mkBtn(t("start.review"), () => openSetupItem(item), { primary: true, iconName: "shield", action: "setup-review" }),
+      ];
+    }
 
     if (item.targetKind === "review_group" && item.rawItem) {
       const cnt = Number(item.commentCount) || 0;
@@ -980,6 +1932,20 @@ export function renderSimpleHome(ctx, ov, {
       return [mkBtn(t("conv.open"), () => openItem(item), { primary: true, iconName: "external", action: "open-session" })];
     }
 
+    if (item.kind === "node" && item.unitUid) {
+      return [
+        composer
+          ? mkBtn(t("needs.comment"), () => composer.submitAction({
+            commentKind: "comment",
+            status: null,
+            toastKey: "needs.commented",
+            required: true,
+            triggerAction: "comment",
+          }), { iconName: "pen", action: "comment", hideLabelOnCompact: true })
+          : null,
+      ].filter(Boolean);
+    }
+
     return [];
   };
 
@@ -1010,7 +1976,7 @@ export function renderSimpleHome(ctx, ov, {
         selectedProjects.clear();
         renderProjects();
         renderChannels();
-        renderBody();
+        renderBody({ keepAnchor: false });
       },
     }, t("simple_feed.all_projects"), h("span", { class: "sf-proj-cnt" }, String(allItems.length)));
     projectBar.appendChild(allChip);
@@ -1027,7 +1993,7 @@ export function renderSimpleHome(ctx, ov, {
           else selectedProjects.add(p.id);
           renderProjects();
           renderChannels();
-          renderBody();
+          renderBody({ keepAnchor: false });
         },
       },
       p.runningAgents > 0 ? h("i", { class: "sf-dot-live", title: t("simple_feed.running_n", { n: p.runningAgents }) }) : null,
@@ -1105,7 +2071,7 @@ export function renderSimpleHome(ctx, ov, {
       persistSimpleFilters();
       openToolPop = "";
       renderChannels();
-      renderBody();
+      renderBody({ keepAnchor: false });
     };
 
     return renderFilterDropdown({
@@ -1200,7 +2166,7 @@ export function renderSimpleHome(ctx, ov, {
       persistSimpleFilters();
       openToolPop = "";
       renderChannels();
-      renderBody();
+      renderBody({ keepAnchor: false });
     };
 
     return renderFilterDropdown({
@@ -1260,6 +2226,7 @@ export function renderSimpleHome(ctx, ov, {
     clear(channelTools);
     clear(commentSubBar);
     commentSubBar.hidden = inLines || selectedChannel !== "comment";
+    stickyHead.classList.toggle("has-subbar", !commentSubBar.hidden);
     if (!inLines) {
       const branchTree = extractBranchTree(allItems, { projectIds: selectedProjects, assignee: selectedAssignee });
       const assigneeInfo = extractAssigneeOptions(allItems, { projectIds: selectedProjects, branch: selectedBranch });
@@ -1286,14 +2253,15 @@ export function renderSimpleHome(ctx, ov, {
           class: `sf-ch-btn ${active ? "is-active" : ""}${ch === "comment" ? " is-comment-tab" : ""}`.trim(),
           "aria-selected": active ? "true" : "false",
           "data-sf-channel": ch,
+          oncontextmenu: (e) => openChannelContextMenu(e, ch, "all"),
           onclick: () => {
             if (selectedChannel === ch) return;
-            userInteracted = true;
+            markInteracted();
             pruneReadCommentItems();
             selectedChannel = ch;
             renderStatus();
             renderChannels();
-            renderBody();
+            renderBody({ keepAnchor: false });
           },
         },
         channelLabel(ch),
@@ -1316,14 +2284,15 @@ export function renderSimpleHome(ctx, ov, {
             class: `sf-sub-btn ${active ? "is-active" : ""}`.trim(),
             "aria-selected": active ? "true" : "false",
             "data-sf-comment-sub": sub,
+            oncontextmenu: (e) => openChannelContextMenu(e, "comment", sub),
             onclick: () => {
               if (selectedCommentSub === sub) return;
-              userInteracted = true;
+              markInteracted();
               pruneReadCommentItems();
               selectedCommentSub = sub;
               renderStatus();
               renderChannels();
-              renderBody();
+              renderBody({ keepAnchor: false });
             },
           },
           t(`simple_feed.comment_sub.${sub}`),
@@ -1350,7 +2319,7 @@ export function renderSimpleHome(ctx, ov, {
             persistSimpleFilters();
             openToolPop = "";
             renderChannels();
-            renderBody();
+            renderBody({ keepAnchor: false });
           },
         }, t("filters.clear")));
       }
@@ -1371,11 +2340,21 @@ export function renderSimpleHome(ctx, ov, {
           pruneReadCommentItems();
           layout = saveSimpleFeedLayout(mode, undefined, layoutOpts);
           if (layout !== "lines") mountedLinesEl = null;
+          syncTopBarHost();
           onLayoutChange?.(layout);
           renderStatus();
           renderProjects();
           renderChannels();
-          renderBody();
+          renderBody({ keepAnchor: false });
+          syncStickyObserver();
+          const trimmed = String(searchQuery || "").trim();
+          if (layout === "lines") {
+            cancelNodeSearch({ clearResults: false });
+            cancelAiSearch({ reset: false });
+          } else if (trimmed) {
+            if (remoteSearchQuery !== trimmed) triggerRemoteAllNodesSearch(trimmed);
+            if (aiSearchEnabled && (!aiStarted || aiSearchQuery !== trimmed)) triggerAiSearch(trimmed);
+          }
         },
       }, icon(layoutIcon[mode] || "list", "xs"), t(`simple_feed.layout.${mode}`)));
     }
@@ -1450,12 +2429,19 @@ export function renderSimpleHome(ctx, ov, {
   };
 
   const updateCardCommentButton = (item, cnt) => {
-    if (!feedHost.isConnected || !item?.uid) return;
-    const cards = feedHost.querySelectorAll(`[data-sf-uid="${CSS.escape(item.uid)}"]`);
+    const cards = matchingCardsFor(item);
+    if (!cards.length) return;
     const nextTitle = cnt > 0 ? t("simple_feed.comments_n", { n: cnt }) : t("simple_feed.modal.tab_comments");
     for (const cardEl of cards) {
       const btn = cardEl.querySelector('[data-sf-action="open-comments"]');
       if (!btn) continue;
+      if (btn.classList.contains("sf-meta-link-btn")) {
+        const lbl = btn.querySelector(".sf-meta-link-lbl");
+        if (lbl) lbl.textContent = nextTitle;
+        btn.title = nextTitle;
+        btn.setAttribute("aria-label", nextTitle);
+        continue;
+      }
       btn.classList.toggle("is-empty", cnt <= 0);
       btn.title = nextTitle;
       btn.setAttribute("aria-label", nextTitle);
@@ -1746,6 +2732,7 @@ export function renderSimpleHome(ctx, ov, {
     const bodyEl = h("div", { class: "sf-ca-body" });
 
     const syncCardCommentLabel = (cnt) => {
+      item.commentCount = cnt;
       updateCardCommentButton(item, cnt);
     };
 
@@ -1836,6 +2823,22 @@ export function renderSimpleHome(ctx, ov, {
               const name = m.caption || fallbackName;
               const extInfo = fileExtensionInfo(m);
               const ext = extInfo.label;
+              const dlName = mediaFilename(m, href);
+              const fileActions = h("div", { class: "sf-ca-file-actions" },
+                h("a", {
+                  class: "ghost-btn xs sf-ca-file-dl",
+                  href,
+                  target: "_blank",
+                  rel: "noopener",
+                  download: dlName,
+                  title: t("download.direct"),
+                }, icon("download", "xs"), t("action.download")),
+                h("button", {
+                  class: "ghost-btn xs sf-ca-file-save-as",
+                  type: "button",
+                  title: t("download.save_as"),
+                  onclick: () => saveDownloadAs(href, { filename: dlName }),
+                }, icon("save", "xs"), t("download.save_as")));
               if (m.isAudio) {
                 return h("div", { class: "sf-ca-file-row is-audio" },
                   h("div", { class: "sf-ca-file-main" },
@@ -1843,14 +2846,7 @@ export function renderSimpleHome(ctx, ov, {
                     h("div", { class: "sf-ca-file-info" },
                       h("span", { class: "sf-ca-file-name", title: name }, name),
                       ext ? h("span", { class: "sf-ca-file-ext" }, ext) : null),
-                    h("a", {
-                      class: "ghost-btn xs sf-ca-file-dl",
-                      href,
-                      target: "_blank",
-                      rel: "noopener",
-                      download: "",
-                      title: t("action.download"),
-                    }, icon("download", "xs"), t("action.download"))),
+                    fileActions),
                   h("audio", { class: "sf-ca-audio", src: href, controls: true, preload: "none" }));
               }
               return h("div", { class: "sf-ca-file-row" },
@@ -1858,14 +2854,7 @@ export function renderSimpleHome(ctx, ov, {
                   h("span", { class: `sf-ca-file-icon is-ext is-ext-${extInfo.kind}` }, ext),
                   h("div", { class: "sf-ca-file-info" },
                     h("span", { class: "sf-ca-file-name", title: name }, name)),
-                  h("a", {
-                    class: "ghost-btn xs sf-ca-file-dl",
-                    href,
-                    target: "_blank",
-                    rel: "noopener",
-                    download: "",
-                    title: t("action.download"),
-                  }, icon("download", "xs"), t("action.download"))));
+                  fileActions));
             }))));
       }
 
@@ -1968,14 +2957,25 @@ export function renderSimpleHome(ctx, ov, {
     document.addEventListener("keydown", onKey);
     renderModalBody();
 
-    if (!loadedUnit) {
+    if (loadedUnit) {
+      const nextMediaCnt = getMediaList().length;
+      const nextCommentCnt = getCommentCount();
+      item.mediaCount = nextMediaCnt;
+      item.commentCount = nextCommentCnt;
+      updateCardAttachButton(item, nextMediaCnt);
+      updateCardCommentButton(item, nextCommentCnt);
+    } else {
       fetchFullUnit(item).then((unit) => {
         if (closed) return;
         loadedUnit = unit;
         if (unit) {
           if (Array.isArray(unit.tags)) syncCardTags(item, unit.tags);
-          updateCardAttachButton(item, getMediaList().length);
-          updateCardCommentButton(item, getCommentCount());
+          const nextMediaCnt = getMediaList().length;
+          const nextCommentCnt = getCommentCount();
+          item.mediaCount = nextMediaCnt;
+          item.commentCount = nextCommentCnt;
+          updateCardAttachButton(item, nextMediaCnt);
+          updateCardCommentButton(item, nextCommentCnt);
         } else {
           loadErr = t("comments.empty");
         }
@@ -2063,15 +3063,15 @@ export function renderSimpleHome(ctx, ov, {
               class: "ghost-btn xs sf-meta-link-btn",
               dataset: { sfAction: "open-comments" },
               onclick: (e) => { e.stopPropagation(); openCommentsAttachmentsModal(item, { initialTab: "comments" }); },
-            }, icon("message", "xs"), t("simple_feed.comments_n", { n: item.commentCount })) : (
+            }, icon("message", "xs"), h("span", { class: "sf-meta-link-lbl" }, t("simple_feed.comments_n", { n: item.commentCount }))) : (
               item.commentCount > 0 ? h("span", { class: "muted" }, t("simple_feed.comments_n", { n: item.commentCount })) : null
             ),
-            item.unitUid && (item.media || []).length > 0 ? h("button", {
+            item.unitUid && itemMediaCount(item) > 0 ? h("button", {
               type: "button",
               class: "ghost-btn xs sf-meta-link-btn",
               dataset: { sfAction: "open-attachments" },
               onclick: (e) => { e.stopPropagation(); openCommentsAttachmentsModal(item, { initialTab: "attachments" }); },
-            }, icon("file", "xs"), t("simple_feed.attachments_n", { n: item.media.length })) : null,
+            }, icon("file", "xs"), h("span", { class: "sf-meta-link-lbl" }, t("simple_feed.attachments_n", { n: itemMediaCount(item) }))) : null,
             item.updatedAt ? h("span", { class: "muted", title: fmtDateTime(item.updatedAt) }, relativeTime(item.updatedAt)) : null),
           actionsRow)),
       cover ? renderMediaThumb(item, coverList, cover, 0, Math.max(0, coverList.length - 1), "sf-hot-thumb") : null);
@@ -2091,6 +3091,53 @@ export function renderSimpleHome(ctx, ov, {
   };
 
   let lastFilteredItems = [];
+  // The card at the top of the feed before a repaint, and back after it: rows
+  // added above (a new Needs you card) or a grown card must not move the view.
+  const feedBoxTop = (scroller) => {
+    const baseTop = (scroller === document.scrollingElement || scroller === document.documentElement)
+      ? 0
+      : scroller.getBoundingClientRect().top;
+    if (isStickyLayout() && stickyHead.isConnected && !stickyHead.hidden && stickyHead.classList.contains("is-stuck")) {
+      const headRect = stickyHead.getBoundingClientRect();
+      if (headRect.height > 0 && headRect.bottom > baseTop) {
+        return Math.max(baseTop, headRect.bottom);
+      }
+    }
+    return baseTop;
+  };
+
+  const captureTopCard = (scroller) => {
+    try {
+      const boxTop = feedBoxTop(scroller);
+      const rows = [...feedHost.querySelectorAll("[data-sf-key]")].map((el) => {
+        const rect = el.getBoundingClientRect();
+        return { key: el.dataset.sfKey, top: rect.top, height: rect.height };
+      });
+      return captureFeedAnchor(rows, { boxTop });
+    } catch {
+      return null;
+    }
+  };
+
+  // Returns true when the remembered card was found and the scroller moved to
+  // keep it in place (the caller then leaves scrollTop alone).
+  const restoreTopCard = (scroller, anchor, fallbackTop) => {
+    if (!scroller) return false;
+    let el = null;
+    if (anchor?.key) {
+      try { el = feedHost.querySelector(`[data-sf-key="${CSS.escape(anchor.key)}"]`); } catch { el = null; }
+    }
+    const target = restoreFeedScrollTop({
+      anchor,
+      rect: el ? { top: el.getBoundingClientRect().top } : null,
+      boxTop: feedBoxTop(scroller),
+      currentTop: scroller.scrollTop,
+      fallbackTop,
+    });
+    if (target == null || Math.abs(scroller.scrollTop - target) <= 1) return Boolean(el);
+    scroller.scrollTop = target;
+    return Boolean(el);
+  };
   const buildBodySig = (filtered) => [
     layout,
     selectedChannel,
@@ -2099,22 +3146,27 @@ export function renderSimpleHome(ctx, ov, {
     selectedAssignee,
     searchQuery,
     loading ? "1" : "0",
-    ...(filtered || []).map((it) => `${it.stableKey}:${it.unread ? 1 : 0}:${it.commentCount || 0}:${(it.media || []).length}:${(it.members || []).length}:${it.reviewNote ? it.reviewNote.length : 0}:${expandedKeys.has(it.stableKey) ? 1 : 0}:${it.updatedAt || ""}`),
+    remoteSearching ? "1" : "0",
+    aiSearchEnabled && aiStarted ? `ai:${aiSearchQuery}` : "",
+    ...(filtered || []).map((it) => `${it.stableKey}:${it.unread ? 1 : 0}:${it.commentCount || 0}:${itemMediaCount(it)}:${(it.media || []).length}:${(it.members || []).length}:${it.reviewNote ? it.reviewNote.length : 0}:${expandedKeys.has(it.stableKey) ? 1 : 0}:${it.updatedAt || ""}`),
   ].join("|");
 
   /** Zhihu-style Reading Card: folded excerpt + "阅读全文 ⌄ / 收起 ⌃", visual preview strip, floating Comments/Attachments modal, and full Review Group member cards. */
-  const renderReadingCard = (item, { minLoadingHeight = 0 } = {}) => {
+  const renderReadingCard = (item, { minLoadingHeight = 0, highlightQuery = "" } = {}) => {
+    const isSetup = item.targetKind === "setup";
     const isGroup = item.targetKind === "review_group";
+    const isPlainNode = item.kind === "node";
     const groupMembers = isGroup ? (Array.isArray(item.members) ? item.members : (Array.isArray(item.rawItem?.members) ? item.rawItem.members : [])) : [];
     const canExpand = Boolean(item.unitUid) || (isGroup && (groupMembers.length > 4 || Boolean(item.summary && item.summary.length > 160)));
     const expanded = canExpand && expandedKeys.has(item.stableKey);
     const pCtx = targetCtxFor(item);
 
     const card = attachFeedCardContextMenu(h("article", {
-      class: `sf-card ${item.unread ? "is-unread" : ""} ${expanded ? "is-expanded" : ""}`.trim(),
+      class: `sf-card ${item.unread ? "is-unread" : ""} ${expanded ? "is-expanded" : ""} ${isSetup ? "is-setup" : ""}`.trim(),
       tabindex: 0,
       "data-sf-uid": item.uid,
       "data-sf-key": item.stableKey,
+      ...(isSetup ? { "data-sf-target": "setup" } : {}),
       "data-unit-ref": item.unitUid || item.reviewGroupId || "",
       onclick: (e) => { if (!e.target.closest("button, a, textarea, input, audio, video, .sf-full-body")) openItem(item); },
       onkeydown: (e) => { if ((e.key === "Enter" || e.key === " ") && e.target === card) { e.preventDefault(); openItem(item); } },
@@ -2199,13 +3251,16 @@ export function renderSimpleHome(ctx, ov, {
       // Swap only this card in place so sibling cards above/below never tear down
       // or cause the scroll container to clamp/jump.
       if (connected && card.parentElement?.classList.contains("sf-reading-list")) {
-        const nextCard = renderReadingCard(item, { minLoadingHeight: prevBodyH });
+        const nextCard = renderReadingCard(item, { minLoadingHeight: prevBodyH, highlightQuery });
         card.replaceWith(nextCard);
         lastRenderedSig = buildBodySig(lastFilteredItems);
         if (scrollParent && beforeTop !== null) {
           const afterTop = nextCard.getBoundingClientRect().top;
-          if (collapsing && afterTop < 64) {
-            scrollParent.scrollTop += (afterTop - 72);
+          const clearTop = isStickyLayout() && stickyHead.isConnected && !stickyHead.hidden
+            ? Math.max(64, stickyHead.getBoundingClientRect().bottom)
+            : 64;
+          if (collapsing && afterTop < clearTop) {
+            scrollParent.scrollTop += (afterTop - (clearTop + 8));
           } else {
             const delta = afterTop - beforeTop;
             if (Math.abs(delta) > 0.5) scrollParent.scrollTop += delta;
@@ -2213,8 +3268,11 @@ export function renderSimpleHome(ctx, ov, {
         }
         return;
       }
-      renderBody();
-      if (collapsing) {
+      // The full rebuild puts the card at the top back where it was; only when
+      // it had no card to anchor on does the toggled card need centring, so the
+      // two never move scrollTop in the same render.
+      const anchored = renderBody();
+      if (collapsing && !anchored) {
         requestAnimationFrame(() => {
           const el = feedHost.querySelector(`.sf-card[data-sf-uid="${CSS.escape(item.uid)}"]`);
           if (el) {
@@ -2309,7 +3367,7 @@ export function renderSimpleHome(ctx, ov, {
           ...(item.projectId && item.projectId !== currentProjectId ? { project: item.projectId } : {}),
         })));
       } else if (showCardExcerpt) {
-        bodySlot.appendChild(h("p", { class: "sf-card-excerpt" }, item.excerpt));
+        bodySlot.appendChild(h("p", { class: "sf-card-excerpt" }, highlightSearchText(item.excerpt, highlightQuery)));
         if (canExpand && groupMembers.length <= 4) {
           bodySlot.appendChild(h("div", { class: "sf-read-more-row" },
             h("button", {
@@ -2329,8 +3387,18 @@ export function renderSimpleHome(ctx, ov, {
     } else if (expanded) {
       mountExpanded();
     } else {
+      if (isSetup) {
+        const resChips = (item.setupResources || []).map((name) => h("span", { class: "sf-setup-res-chip" }, name));
+        if (resChips.length || item.setupChangeCount > 0) {
+          bodySlot.appendChild(h("div", { class: "sf-setup-meta" },
+            item.setupChangeCount > 0
+              ? h("span", { class: "sf-setup-change-cnt" }, t("setupreview.changes_n", { n: item.setupChangeCount }))
+              : null,
+            ...resChips));
+        }
+      }
       if (showCardExcerpt) {
-        bodySlot.appendChild(h("p", { class: "sf-card-excerpt" }, item.excerpt));
+        bodySlot.appendChild(h("p", { class: "sf-card-excerpt" }, highlightSearchText(item.excerpt, highlightQuery)));
       }
       if (canExpand) {
         bodySlot.appendChild(h("div", { class: "sf-read-more-row" },
@@ -2368,15 +3436,27 @@ export function renderSimpleHome(ctx, ov, {
       ? h("span", { class: "sf-card-updated muted", title: fmtDateTime(item.updatedAt) }, relativeTime(item.updatedAt))
       : null;
 
+    const nodeStatusChip = isPlainNode && item.status
+      ? h("span", { class: `sf-status-chip is-${String(item.status).toLowerCase()}` }, unitStatusLabel(item.status))
+      : null;
+    const nodeBranchChips = isPlainNode && Array.isArray(item.branches) && item.branches.length
+      ? item.branches.slice(0, 2).map((b) => h("span", { class: "sf-branch-chip", title: b }, b))
+      : [];
+
     const topMetaRow = h("div", { class: "sf-card-top" },
       h("div", { class: "sf-card-top-left" },
         item.unread ? h("i", { class: "sf-unread-dot" }) : null,
         submitterEl,
-        h("span", { class: `sf-kind-pill ${KIND_TONE[item.kind] || ""}`.trim() }, kindLabel(item)),
+        h("span", { class: `sf-kind-pill ${KIND_TONE[item.kind] || ""}${isSetup ? " is-setup" : ""}`.trim() },
+          isSetup ? icon("shield", "xs") : null,
+          kindLabel(item)),
+        nodeStatusChip,
+        ...setupLayerBadges(item),
         importanceBadge(item),
         item.unitUid ? h("code", { class: "sf-uid" }, item.unitUid) : null,
         isGroup && groupMembers.length > 0 ? h("span", { class: "sf-round-pill" }, t("simple_feed.group_members_n", { n: groupMembers.length })) : null,
         item.round > 0 ? h("span", { class: "sf-round-pill" }, t("review_req.round", { n: item.round })) : null,
+        ...nodeBranchChips,
         !projectScoped && item.projectName ? h("span", { class: "sf-proj-tag" }, `#${item.projectName}`) : null),
       (updatedEl || assigneeEl || topCollapseBtn)
         ? h("div", { class: "sf-card-top-right" },
@@ -2392,7 +3472,7 @@ export function renderSimpleHome(ctx, ov, {
       h("div", { class: "sf-card-body" },
         h("div", { class: "sf-card-main" },
           topMetaRow,
-          h("h3", { class: "sf-card-title" }, item.title),
+          h("h3", { class: "sf-card-title" }, highlightSearchText(displayItemTitle(item), highlightQuery)),
           reviewNoteEl,
           bodySlot)),
       h("div", { class: `sf-card-foot ${expanded ? "is-sticky" : ""}`.trim() },
@@ -2404,16 +3484,21 @@ export function renderSimpleHome(ctx, ov, {
     return card;
   };
 
-  const renderWaterfallCard = (item) => {
+  const renderWaterfallCard = (item, { highlightQuery = "" } = {}) => {
+    const isSetup = item.targetKind === "setup";
+    const isPlainNode = item.kind === "node";
     const allMedia = item.media || [];
     const visuals = allMedia.filter((m) => m.isImage || m.isVideo);
     const coverList = visuals.length ? visuals : allMedia;
     const cover = coverList[0] || null;
+    const quoteSource = foldExcerpt(item.reviewNote, 180) || item.excerpt || displayItemTitle(item);
     const coverEl = cover
       ? renderMediaThumb(item, coverList, cover, 0, Math.max(0, coverList.length - 1), "sf-wf-cover")
-      : h("div", { class: `sf-wf-quote ${coverPaletteFor(item.stableKey)}` },
-        h("span", { class: `sf-kind-pill ${KIND_TONE[item.kind] || ""}`.trim() }, kindLabel(item)),
-        h("p", { class: "sf-wf-quote-text" }, foldExcerpt(item.reviewNote, 180) || item.excerpt || item.title));
+      : h("div", { class: `sf-wf-quote ${isSetup ? "sf-cover-amber is-setup" : coverPaletteFor(item.stableKey)}` },
+        h("span", { class: `sf-kind-pill ${KIND_TONE[item.kind] || ""}${isSetup ? " is-setup" : ""}`.trim() },
+          isSetup ? icon("shield", "xs") : null,
+          kindLabel(item)),
+        h("p", { class: "sf-wf-quote-text" }, highlightSearchText(quoteSource, highlightQuery)));
 
     const submitterEl = renderSubmitterEl(item);
     const assigneeEl = renderAssigneeEl(item);
@@ -2430,10 +3515,11 @@ export function renderSimpleHome(ctx, ov, {
       h("div", { class: "sf-card-top-right" }, assigneeEl));
 
     const card = attachFeedCardContextMenu(h("article", {
-      class: `sf-wf-card ${item.unread ? "is-unread" : ""}`.trim(),
+      class: `sf-wf-card ${item.unread ? "is-unread" : ""} ${isSetup ? "is-setup" : ""}`.trim(),
       tabindex: 0,
       "data-sf-uid": item.uid,
       "data-sf-key": item.stableKey,
+      ...(isSetup ? { "data-sf-target": "setup" } : {}),
       "data-unit-ref": item.unitUid || item.reviewGroupId || "",
       onclick: (e) => { if (!e.target.closest("button, a, textarea, input")) openItem(item); },
       onkeydown: (e) => { if ((e.key === "Enter" || e.key === " ") && e.target === card) { e.preventDefault(); openItem(item); } },
@@ -2448,16 +3534,24 @@ export function renderSimpleHome(ctx, ov, {
     const wfUtils = buildCardUtils(item, { compact: true, onOpenModal: wfOpenModal });
     const wfUtilsEl = wfUtils.length ? h("div", { class: "sf-foot-utils is-compact" }, ...wfUtils) : null;
 
+    const wfStatusChip = isPlainNode && item.status
+      ? h("span", { class: `sf-status-chip is-${String(item.status).toLowerCase()}` }, unitStatusLabel(item.status))
+      : null;
+
     card.append(
       wfTop,
       coverEl,
       h("div", { class: "sf-wf-body" },
         h("div", { class: "sf-card-badges" },
-          cover ? h("span", { class: `sf-kind-pill ${KIND_TONE[item.kind] || ""}`.trim() }, kindLabel(item)) : null,
+          cover ? h("span", { class: `sf-kind-pill ${KIND_TONE[item.kind] || ""}${isSetup ? " is-setup" : ""}`.trim() },
+            isSetup ? icon("shield", "xs") : null,
+            kindLabel(item)) : null,
+          wfStatusChip,
+          ...setupLayerBadges(item),
           importanceBadge(item),
           item.unitUid ? h("code", { class: "sf-uid" }, item.unitUid) : null,
           !projectScoped && item.projectName ? h("span", { class: "sf-proj-tag" }, `#${item.projectName}`) : null),
-        h("h3", { class: "sf-wf-title" }, item.title),
+        h("h3", { class: "sf-wf-title" }, highlightSearchText(displayItemTitle(item), highlightQuery)),
         wfComposer?.el || null,
         h("div", { class: "sf-wf-actions" }, ...wfActions, wfUtilsEl)));
     return card;
@@ -2485,7 +3579,7 @@ export function renderSimpleHome(ctx, ov, {
   };
 
   /** True shortest-column masonry (密铺) with responsive column reflow on container resize. */
-  const mountWaterfallMasonry = (items, { scrollParent = null, savedScrollTop = null, pinKey = "" } = {}) => {
+  const mountWaterfallMasonry = (items, { scrollParent = null, savedScrollTop = null, anchor = null, pinKey = "", prefixEls = [], highlightQuery = "" } = {}) => {
     stopMasonryObserver();
     lastMasonryItems = items;
     const sp = scrollParent || (page.isConnected ? findScrollParent(feedHost) : null);
@@ -2494,38 +3588,37 @@ export function renderSimpleHome(ctx, ov, {
     lastMasonryCols = colCount;
     const cols = Array.from({ length: colCount }, () => h("div", { class: "sf-wf-col" }));
     const heights = new Array(colCount).fill(0);
-    const cards = items.map((item) => ({ item, el: renderWaterfallCard(item) }));
+    const cards = items.map((item) => ({ item, el: renderWaterfallCard(item, { highlightQuery }) }));
+    const usePin = !highlightQuery;
     const colPinKey = `${pinKey || selectedChannel}|${colCount}`;
-    const existingColPin = pinnedWaterfallCols.get(colPinKey);
+    const existingColPin = usePin ? pinnedWaterfallCols.get(colPinKey) : null;
     const hasPinnedCols = Boolean(existingColPin && existingColPin.size > 0);
     const nextColPin = hasPinnedCols ? existingColPin : new Map();
 
     for (const entry of cards) {
-      let targetCol = nextColPin.get(entry.item.stableKey);
+      let targetCol = usePin ? nextColPin.get(entry.item.stableKey) : null;
       if (targetCol == null || targetCol < 0 || targetCol >= colCount) {
         targetCol = 0;
         for (let i = 1; i < colCount; i += 1) {
           if (heights[i] < heights[targetCol]) targetCol = i;
         }
-        nextColPin.set(entry.item.stableKey, targetCol);
+        if (usePin) nextColPin.set(entry.item.stableKey, targetCol);
       }
       cols[targetCol].appendChild(entry.el);
       heights[targetCol] += estimateWaterfallCardHeight(entry.item);
     }
-    if (!hasPinnedCols && nextColPin.size) pinnedWaterfallCols.set(colPinKey, nextColPin);
+    if (usePin && !hasPinnedCols && nextColPin.size) pinnedWaterfallCols.set(colPinKey, nextColPin);
 
     const wrap = h("div", {
       class: "sf-waterfall is-masonry",
       dataset: { sfMasonryCols: String(colCount) },
     }, ...cols);
-    feedHost.replaceChildren(wrap);
-    if (sp && keepTop != null && Math.abs(sp.scrollTop - keepTop) > 1) {
-      sp.scrollTop = keepTop;
-    }
+    feedHost.replaceChildren(...prefixEls, wrap);
+    const anchored = restoreTopCard(sp, anchor, keepTop);
 
     // Balance pass runs only on initial masonry placement for this column count, never on re-renders
     // after user interaction so cards stay locked in place while reading.
-    if (!hasPinnedCols && colCount > 1 && cards.length > colCount) {
+    if (usePin && !hasPinnedCols && colCount > 1 && cards.length > colCount) {
       requestAnimationFrame(() => {
         if (!wrap.isConnected) return;
         const curTop = sp ? sp.scrollTop : null;
@@ -2567,21 +3660,36 @@ export function renderSimpleHome(ctx, ov, {
           if (nextCols !== lastMasonryCols && lastMasonryItems.length) {
             const curSp = findScrollParent(feedHost);
             const curTop = curSp ? curSp.scrollTop : 0;
-            mountWaterfallMasonry(lastMasonryItems, { scrollParent: curSp, savedScrollTop: curTop, pinKey });
+            mountWaterfallMasonry(lastMasonryItems, { scrollParent: curSp, savedScrollTop: curTop, pinKey, prefixEls, highlightQuery });
           }
         }, 120);
       });
       masonryObserver.observe(feedHost);
     }
+    return anchored;
   };
 
-  const renderBody = ({ background = false } = {}) => {
+  // Returns true when the repaint kept the top card in place (see toggleExpand).
+  const renderBody = ({ background = false, keepAnchor = true } = {}) => {
     const scrollParent = page.isConnected ? findScrollParent(feedHost) : null;
     const savedScrollTop = scrollParent ? scrollParent.scrollTop : null;
-    const restoreScroll = () => {
-      if (scrollParent && savedScrollTop != null && Math.abs(scrollParent.scrollTop - savedScrollTop) > 1) {
-        scrollParent.scrollTop = savedScrollTop;
+    // Rows come and go: remember which card led the view and how far it was
+    // above the scroller's top, then put that card back after the repaint.
+    // On explicit tab / filter / layout switches (keepAnchor: false), keep the
+    // single shared scroll position instead of chasing a card from another tab.
+    let anchor = null;
+    let captured = false;
+    const capture = () => {
+      if (!captured) {
+        captured = true;
+        anchor = (keepAnchor && scrollParent) ? captureTopCard(scrollParent) : null;
       }
+      return anchor;
+    };
+    let anchored = false;
+    const restoreScroll = () => {
+      if (scrollParent && savedScrollTop != null) anchored = restoreTopCard(scrollParent, anchor, savedScrollTop);
+      return anchored;
     };
     if (layout === "lines" && renderLinesView) {
       stopMasonryObserver();
@@ -2591,9 +3699,10 @@ export function renderSimpleHome(ctx, ov, {
       if (existingLines) {
         mountedLinesEl = existingLines;
         applyLinesSearchFilter();
-        return;
+        return false;
       }
       lastRenderedSig = "";
+      capture();
       mountedLinesEl = renderLinesView();
       if (mountedLinesEl) {
         feedHost.replaceChildren(mountedLinesEl);
@@ -2601,52 +3710,191 @@ export function renderSimpleHome(ctx, ov, {
       } else {
         clear(feedHost);
       }
-      restoreScroll();
-      return;
+      return restoreScroll();
     }
     mountedLinesEl = null;
-    const rawFiltered = filterFeedItems(allItems, {
-      projectIds: selectedProjects,
-      channel: selectedChannel,
-      commentSub: selectedCommentSub,
-      branch: selectedBranch,
-      assignee: selectedAssignee,
-      query: searchQuery,
-    });
+    const trimmedQuery = String(searchQuery || "").trim();
+    const isSearching = Boolean(trimmedQuery);
     const pinKey = selectedChannel === "comment" ? `comment:${selectedCommentSub}` : selectedChannel;
-    // During active search, always show live composite (relevance + heat) ranking without stale order pinning.
-    const filtered = String(searchQuery || "").trim()
-      ? rawFiltered
-      : stabilizeChannelOrder(pinKey, rawFiltered);
+    let filtered;
+    if (isSearching) {
+      // All-nodes search: merge actionable feed items with local S.units + remote /api/units hits,
+      // ignoring channel/branch/assignee/commentSub filters and ranking by composite relevance + activity.
+      let searchPool = mergeFeedWithAllNodes(allItems, getLocalUnitNodes());
+      if (remoteSearchResults.length && remoteSearchQuery === trimmedQuery) {
+        searchPool = mergeFeedWithAllNodes(searchPool, remoteSearchResults);
+      }
+      filtered = filterSearchAllNodes(searchPool, {
+        projectIds: projectScoped && currentProjectId ? new Set([currentProjectId]) : null,
+        query: trimmedQuery,
+      });
+    } else {
+      const rawFiltered = filterFeedItems(allItems, {
+        projectIds: selectedProjects,
+        channel: selectedChannel,
+        commentSub: selectedCommentSub,
+        branch: selectedBranch,
+        assignee: selectedAssignee,
+        query: "",
+      });
+      filtered = stabilizeChannelOrder(pinKey, rawFiltered);
+    }
     lastFilteredItems = filtered;
     const sig = buildBodySig(filtered);
     // Skip redundant DOM teardown on background refreshes (e.g. 30s poll or NEEDS_CHANGED)
     // so expanded reading cards & quick-comment inputs never jump or lose focus.
-    if (background && sig === lastRenderedSig && feedHost.childElementCount > 0) return;
+    if (background && sig === lastRenderedSig && feedHost.childElementCount > 0) return false;
     // Also skip background DOM teardown while user is actively typing inside a card.
     if (background && feedHost.contains(document.activeElement)
-        && document.activeElement?.closest?.(".sf-quick-comment, .sf-reply-box")) return;
+        && document.activeElement?.closest?.(".sf-quick-comment, .sf-reply-box")) return false;
     lastRenderedSig = sig;
+    capture();
     stopMasonryObserver();
+
+    if (isSearching) {
+      const prefixEls = [];
+      if (aiSearchEnabled && aiStarted && aiSearchQuery === trimmedQuery) {
+        renderAiCard();
+        prefixEls.push(aiCardHost);
+      }
+      const bannerText = remoteSearching
+        ? (filtered.length > 0
+          ? t("simple_feed.search.all_nodes_loading_partial", { n: filtered.length })
+          : t("simple_feed.search.all_nodes_loading"))
+        : t("simple_feed.search.all_nodes_banner", { n: filtered.length });
+      prefixEls.push(h("div", { class: "sf-search-banner", "data-sf-search-banner": "1", role: "status" },
+        h("span", { class: "sf-search-banner-text" },
+          remoteSearching ? icon("refresh", "xs") : icon("search", "xs"),
+          h("span", null, bannerText))));
+
+      if (!filtered.length) {
+        feedHost.replaceChildren(...prefixEls, h("div", { class: "sf-empty" },
+          icon(remoteSearching ? "refresh" : "search", "md"),
+          h("b", null, remoteSearching ? t("simple_feed.search.all_nodes_loading") : t("simple_feed.search.empty_title")),
+          !remoteSearching ? h("p", { class: "muted" }, t("simple_feed.search.empty_hint")) : null));
+        return restoreScroll();
+      }
+      if (layout === "waterfall") {
+        return mountWaterfallMasonry(filtered, {
+          scrollParent, savedScrollTop, anchor, pinKey, prefixEls, highlightQuery: trimmedQuery,
+        });
+      }
+      feedHost.replaceChildren(
+        ...prefixEls,
+        h("div", { class: "sf-reading-list" }, ...filtered.map((item) => renderReadingCard(item, { highlightQuery: trimmedQuery }))),
+      );
+      return restoreScroll();
+    }
+
     if (!filtered.length) {
       feedHost.replaceChildren(h("div", { class: "sf-empty" },
         icon(loading ? "refresh" : "check", "md"),
         h("b", null, loading ? t("simple_feed.loading") : t("simple_feed.empty_title")),
         h("p", { class: "muted" }, t("simple_feed.empty_hint"))));
-      restoreScroll();
-      return;
+      return restoreScroll();
     }
     if (selectedChannel === "hot" && layout === "reading") {
       feedHost.replaceChildren(h("div", { class: "sf-hot-list" }, ...filtered.map(renderHotRow)));
-      restoreScroll();
-      return;
+      return restoreScroll();
     }
     if (layout === "waterfall") {
-      mountWaterfallMasonry(filtered, { scrollParent, savedScrollTop, pinKey });
-      return;
+      return mountWaterfallMasonry(filtered, { scrollParent, savedScrollTop, anchor, pinKey });
     }
     feedHost.replaceChildren(h("div", { class: "sf-reading-list" }, ...filtered.map((item) => renderReadingCard(item))));
-    restoreScroll();
+    return restoreScroll();
+  };
+
+  let stickyObserver = null;
+  let stickyObservedOffset = -1;
+  let stickyObservedRoot = undefined;
+
+  const findStickyScrollRoot = (el) => {
+    let node = el?.parentElement;
+    while (node && node !== document.body && node !== document.documentElement) {
+      const ov = typeof getComputedStyle === "function" ? getComputedStyle(node).overflowY : "";
+      if (ov === "auto" || ov === "scroll" || ov === "overlay") return node;
+      node = node.parentElement;
+    }
+    return null;
+  };
+
+  const stopStickyObserver = () => {
+    if (stickyObserver) {
+      stickyObserver.disconnect();
+      stickyObserver = null;
+    }
+    stickyObservedOffset = -1;
+    stickyObservedRoot = undefined;
+  };
+
+  let stickyResizeBound = false;
+  let stickyHashBound = false;
+  const teardownSticky = () => {
+    stopStickyObserver();
+    teardownSearch();
+    if (typeof window !== "undefined") {
+      if (stickyResizeBound) {
+        window.removeEventListener("resize", onStickyResize);
+        stickyResizeBound = false;
+      }
+      if (stickyHashBound) {
+        window.removeEventListener("hashchange", onStickyHashChange);
+        stickyHashBound = false;
+      }
+    }
+  };
+  const ensureStickyListeners = () => {
+    if (typeof window === "undefined") return;
+    if (!stickyResizeBound) {
+      window.addEventListener("resize", onStickyResize);
+      stickyResizeBound = true;
+    }
+    if (!stickyHashBound) {
+      window.addEventListener("hashchange", onStickyHashChange);
+      stickyHashBound = true;
+    }
+  };
+
+  const syncStickyObserver = () => {
+    if (!page.isConnected) {
+      teardownSticky();
+      stickyHead.classList.remove("is-stuck");
+      return;
+    }
+    if (!isStickyLayout()) {
+      stopStickyObserver();
+      stickyHead.classList.remove("is-stuck");
+      return;
+    }
+    ensureStickyListeners();
+    if (typeof IntersectionObserver !== "function") return;
+    const root = findStickyScrollRoot(feedRegion);
+    const computedTop = typeof getComputedStyle === "function" ? parseFloat(getComputedStyle(stickyHead).top) : 0;
+    const offsetPx = Number.isFinite(computedTop) ? Math.max(0, Math.round(computedTop)) : 0;
+    if (stickyObserver && stickyObservedOffset === offsetPx && stickyObservedRoot === root) return;
+    stopStickyObserver();
+    stickyObservedOffset = offsetPx;
+    stickyObservedRoot = root;
+    stickyObserver = new IntersectionObserver((entries) => {
+      if (!page.isConnected) {
+        teardownSticky();
+        return;
+      }
+      if (!isStickyLayout()) {
+        stickyHead.classList.remove("is-stuck");
+        return;
+      }
+      const entry = entries[entries.length - 1];
+      if (!entry) return;
+      const rootTop = entry.rootBounds ? entry.rootBounds.top : offsetPx;
+      const stuck = !entry.isIntersecting && entry.boundingClientRect.top <= rootTop + 1;
+      stickyHead.classList.toggle("is-stuck", stuck);
+    }, {
+      root,
+      rootMargin: `-${offsetPx + 1}px 0px 0px 0px`,
+      threshold: [0, 1],
+    });
+    stickyObserver.observe(stickySentinel);
   };
 
   const renderAll = ({ background = false } = {}) => {
@@ -2654,6 +3902,7 @@ export function renderSimpleHome(ctx, ov, {
     renderProjects();
     renderChannels();
     renderBody({ background });
+    syncStickyObserver();
   };
 
   const applyBoardData = (data) => {
@@ -2671,6 +3920,11 @@ export function renderSimpleHome(ctx, ov, {
     const parsed = projectScoped
       ? rawParsed.filter((it) => !it.projectId || it.projectId === currentProjectId)
       : rawParsed;
+    for (const it of parsed) {
+      if (!it?.unitUid) continue;
+      const cached = unitDetailCache.get(`${it.projectId || currentProjectId}\n${it.unitUid}`);
+      if (cached) syncItemFromFullUnit(it, cached, { syncDom: false });
+    }
     if (parsed.length || externalBoard) {
       allItems = parsed;
       projectOptions = projectScoped || externalBoard ? [] : extractProjectOptions(data, parsed);
@@ -2710,9 +3964,13 @@ export function renderSimpleHome(ctx, ov, {
   const loadFeed = async (fresh = false) => {
     if (fresh) {
       userInteracted = false;
+      viewState.userInteracted = false;
       clearPinnedOrders();
+      unitDetailCache.clear();
     }
     if (isLocal || typeof api?.meBoard !== "function") {
+      await refreshLocalSetupState();
+      if (!page.isConnected) return;
       buildFallback();
       pinAllChannelsIfNeeded(allItems);
       renderAll();
@@ -2723,7 +3981,7 @@ export function renderSimpleHome(ctx, ov, {
       const data = await api.meBoard(projectScoped ? { project: currentProjectId, fresh } : { fresh });
       if (!page.isConnected) return;
       if (!hasLoadedBoard) {
-        hasLoadedBoard = true;
+        markBoardLoaded();
         if (!userInteracted) clearPinnedOrders();
       }
       lastBoardData = data;
@@ -2731,6 +3989,8 @@ export function renderSimpleHome(ctx, ov, {
       pinAllChannelsIfNeeded(allItems);
       hydrateCrossProjectMedia(data);
     } catch {
+      await refreshLocalSetupState();
+      if (!page.isConnected) return;
       buildFallback();
       pinAllChannelsIfNeeded(allItems);
       if (projectScoped) projectOptions = [];
@@ -2740,14 +4000,38 @@ export function renderSimpleHome(ctx, ov, {
     }
   };
 
+  const isReadingOrWaterfall = () => (layout === "reading" || layout === "waterfall")
+    && feedHost.childElementCount > 0
+    && !feedHost.querySelector(":scope > .sf-empty");
+
+  // A live update from elsewhere: leave reading/waterfall feeds and their scroll
+  // completely untouched when the project updates in the background; manual
+  // Sync now (manual=true) or non-feed layouts (lines) reload in place.
+  const reloadInPlace = ({ manual = false } = {}) => {
+    if (!manual && isReadingOrWaterfall()) return Promise.resolve();
+    if (isLocal || typeof api?.meBoard !== "function") {
+      return refreshLocalSetupState().then(() => {
+        if (!page.isConnected) return;
+        buildFallback();
+        pinAllChannelsIfNeeded(allItems);
+        renderAll({ background: !manual });
+      });
+    }
+    return loadFeed(Boolean(manual));
+  };
+
   // Keep feed live when actions complete in dialogs or the Property Inspector.
+  // Background NEEDS_CHANGED updates (refreshAssigned/refreshReplies/agentQuestions)
+  // never refresh reading/waterfall or reposition scroll.
   // When embedded inside MyBoard (`externalBoard`), board-ui.js owns NEEDS_CHANGED sync.
-  const onNeedsChanged = () => {
+  const onNeedsChanged = (event) => {
     if (!page.isConnected) {
       document.removeEventListener(NEEDS_CHANGED, onNeedsChanged);
+      teardownSticky();
       return;
     }
     if (externalBoard) return;
+    if (event?.detail?.remote && isReadingOrWaterfall()) return;
     loadFeed(false);
   };
   document.addEventListener(NEEDS_CHANGED, onNeedsChanged);
@@ -2755,6 +4039,7 @@ export function renderSimpleHome(ctx, ov, {
   const onSessionPrefsChanged = () => {
     if (!page.isConnected) {
       window.removeEventListener("ark:session-prefs-changed", onSessionPrefsChanged);
+      teardownSticky();
       return;
     }
     if (!externalBoard) loadFeed(true);
@@ -2766,6 +4051,7 @@ export function renderSimpleHome(ctx, ov, {
     if (!page.isConnected) {
       document.removeEventListener("pointerdown", onDocPointerDown);
       document.removeEventListener("keydown", onDocKeyDown, true);
+      teardownSticky();
       return;
     }
     if (!openToolPop) return;
@@ -2777,6 +4063,7 @@ export function renderSimpleHome(ctx, ov, {
     if (!page.isConnected) {
       document.removeEventListener("pointerdown", onDocPointerDown);
       document.removeEventListener("keydown", onDocKeyDown, true);
+      teardownSticky();
       return;
     }
     if (ev.key !== "Escape" || !openToolPop) return;
@@ -2787,14 +4074,37 @@ export function renderSimpleHome(ctx, ov, {
   document.addEventListener("pointerdown", onDocPointerDown);
   document.addEventListener("keydown", onDocKeyDown, true);
 
-  if (topBarSlot) topBarSlot.appendChild(topBar);
-  const feedShell = h("section", { class: "sf-feed-shell" }, ...(topBarSlot ? [] : [topBar]), projectBar, channelBar, commentSubBar, feedHost);
+  function onStickyResize() {
+    if (!page.isConnected) {
+      teardownSticky();
+      return;
+    }
+    syncStickyObserver();
+  }
+  function onStickyHashChange() {
+    queueMicrotask(() => {
+      if (!page.isConnected) teardownSticky();
+    });
+  }
+  ensureStickyListeners();
+
+  syncTopBarHost();
+  const feedShell = h("section", { class: "sf-feed-shell" }, feedRegion);
   page.append(feedShell);
+  queueMicrotask(() => { if (page.isConnected) syncStickyObserver(); });
   page.reload = loadFeed;
-  page.syncExternalBoard = ({ data = null, selectedProjects: extProjects = null, onlyUnread = false, fresh = false, needsByProject = null } = {}) => {
+  page.isReadingOrWaterfall = isReadingOrWaterfall;
+  page.syncExternalBoard = ({ data = null, selectedProjects: extProjects = null, onlyUnread = false, fresh = false, remote = false, needsByProject = null } = {}) => {
+    if (remote && !fresh && isReadingOrWaterfall()) {
+      // Background project update while user is browsing reading/waterfall:
+      // avoid refreshing the feed DOM and avoid any scroll repositioning.
+      return;
+    }
     if (fresh) {
       userInteracted = false;
+      viewState.userInteracted = false;
       clearPinnedOrders();
+      unitDetailCache.clear();
     }
     externalSelectedProjects = Array.isArray(extProjects) ? extProjects : null;
     externalOnlyUnread = Boolean(onlyUnread);
@@ -2811,7 +4121,7 @@ export function renderSimpleHome(ctx, ov, {
     }
     if (data) {
       if (!hasLoadedBoard) {
-        hasLoadedBoard = true;
+        markBoardLoaded();
         if (!userInteracted) clearPinnedOrders();
       }
       lastBoardData = data;
@@ -2822,6 +4132,7 @@ export function renderSimpleHome(ctx, ov, {
     }
     renderAll({ background: !fresh });
   };
+  page.refreshInPlace = reloadInPlace;
   page.focusChannel = (kind) => {
     if (layout === "lines") return false;
     const map = {
@@ -2844,6 +4155,9 @@ export function renderSimpleHome(ctx, ov, {
     if (projectScoped) projectOptions = [];
   }
   renderAll();
-  if (!isLocal && !externalBoard) loadFeed(false);
+  // Home's feed answers a remote change in place (app.js); the boards across
+  // projects are reloaded by board-ui.js instead.
+  if (!externalBoard) liveFeeds.add({ page, refreshInPlace: reloadInPlace, isReadingOrWaterfall, teardownSticky });
+  if (!externalBoard) loadFeed(false);
   return page;
 }

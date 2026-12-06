@@ -562,7 +562,18 @@ fn on_download(app: &AppHandle, webview: &tauri::Webview, event: DownloadEvent<'
             if let Err(e) = std::fs::create_dir_all(&dir) {
                 eprintln!("ark-studio: downloads folder {}: {e}", dir.display());
             }
-            let path = downloads::target(&dir, destination, url.as_str(), |p| p.exists() || list.pending(p));
+            let sys_dir = app
+                .path()
+                .download_dir()
+                .or_else(|_| app.path().home_dir().map(|h| h.join("Downloads")))
+                .ok();
+            let path = downloads::webview_target(
+                &dir,
+                sys_dir.as_deref(),
+                destination,
+                url.as_str(),
+                |p| p.exists() || list.pending(p),
+            );
             *destination = path.clone();
             let id = list.started(url.as_str(), &path);
             tell_download(webview, id, "started", &path);

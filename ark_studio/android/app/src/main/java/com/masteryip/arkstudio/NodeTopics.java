@@ -45,7 +45,13 @@ final class NodeTopics {
     }
 
     static void choose(BaseActivity a, String uid) {
-        a.call(() -> a.api.getFresh("/api/topics"), result -> {
+        choose(a, null, uid, null);
+    }
+
+    static void choose(BaseActivity a, String projectId, String uid, Runnable onChanged) {
+        String pid = (projectId == null || projectId.trim().isEmpty()) ? a.session.projectId : projectId.trim();
+        ArkClient client = pid.equals(a.session.projectId) ? a.api : a.api.forProject(pid);
+        a.call(() -> client.getFresh("/api/topics"), result -> {
             List<JSONObject> topics = ResearchModel.rows(result.optJSONArray("items"));
             LinearLayout form = Ui.column(a), list = Ui.column(a);
             EditText search = Ui.input(a, a.getString(R.string.ni_topic_search), InputType.TYPE_CLASS_TEXT);
@@ -54,7 +60,7 @@ final class NodeTopics {
             scroll.addView(list);
             form.addView(scroll, Ui.lp(Ui.MATCH, Ui.WRAP));
             AlertDialog dialog = new ArkDialogs.Platform(a).setTitle(R.string.ni_add_topic).setView(form)
-                    .setNeutralButton(R.string.rs_new_topic, (d,w) -> create(a, uid))
+                    .setNeutralButton(R.string.rs_new_topic, (d,w) -> create(a, pid, uid, onChanged))
                     .setNegativeButton(R.string.cancel, null).create();
             Runnable refresh = () -> {
                 list.removeAllViews();
@@ -66,10 +72,11 @@ final class NodeTopics {
                             + a.getString(R.string.rs_members_n, topic.optInt("member_count")), false, false);
                     row.setOnClickListener(v -> {
                         row.setEnabled(false);
-                        Async.run(a, () -> a.api.post("/api/units/" + ArkClient.enc(key) + "/members",
+                        Async.run(a, () -> client.post("/api/units/" + ArkClient.enc(key) + "/members",
                                 new JSONObject().put("add", new JSONArray().put(uid))), ok -> {
                             dialog.dismiss();
-                            a.reload();
+                            if (onChanged != null) onChanged.run();
+                            else a.reload();
                         }, error -> { row.setEnabled(true); a.toastError(error); });
                     });
                     list.addView(row);
@@ -86,7 +93,9 @@ final class NodeTopics {
         });
     }
 
-    private static void create(BaseActivity a, String uid) {
+    private static void create(BaseActivity a, String projectId, String uid, Runnable onChanged) {
+        ArkClient client = (projectId == null || projectId.equals(a.session.projectId))
+                ? a.api : a.api.forProject(projectId);
         LinearLayout form = Ui.column(a);
         EditText title = Ui.input(a, a.getString(R.string.ni_topic_title), InputType.TYPE_CLASS_TEXT);
         EditText body = Ui.input(a, a.getString(R.string.body), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
@@ -100,12 +109,15 @@ final class NodeTopics {
                 String name = title.getText().toString().trim(), description = body.getText().toString();
                 if (name.isEmpty()) { title.setError(a.getString(R.string.required)); return; }
                 save.setEnabled(false);
-                Async.run(a, () -> a.api.post("/api/units", new JSONObject().put("type","topic")
+                Async.run(a, () -> client.post("/api/units", new JSONObject().put("type","topic")
                         .put("title", name).put("body", description).put("members", new JSONArray().put(uid)))
                         .getJSONObject("unit"), result -> {
                             dialog.dismiss();
-                            a.reload();
-                            a.startActivity(ResearchActivity.topic(a, result.optString("uid")));
+                            if (onChanged != null) onChanged.run();
+                            else a.reload();
+                            if (projectId == null || projectId.equals(a.session.projectId)) {
+                                a.startActivity(ResearchActivity.topic(a, result.optString("uid")));
+                            }
                         }, error -> { save.setEnabled(true); a.toastError(error); });
             });
         });

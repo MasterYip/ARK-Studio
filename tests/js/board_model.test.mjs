@@ -433,9 +433,9 @@ test("T-0269 R5 multi-select project filter helpers (normalize, toggle, filterEn
 
 test("aggregateRuntimePulse preserves 7d/30d token series windows and MyBoard/Home pulse_window wiring", async () => {
   const hw = await import("../../ark_studio/web/js/home-widgets-model.js");
-  const buckets30 = Array.from({ length: 30 }, (_, i) => ({
-    at: new Date(Date.UTC(2026, 10, 5 + i)).toISOString(),
-    total: i === 29 ? 4000 : 100,
+  const buckets120 = Array.from({ length: 120 }, (_, i) => ({
+    at: new Date(Date.UTC(2026, 10, 5) + i * 6 * 3600_000).toISOString(),
+    total: i === 119 ? 4000 : 100,
     cache_read: 0,
     events: 1,
   }));
@@ -444,23 +444,40 @@ test("aggregateRuntimePulse preserves 7d/30d token series windows and MyBoard/Ho
       id: "p1", name: "Alpha",
       pulse: {
         health: "healthy",
-        agents: { running: 1, total: 1, items: [{ id: "s1", title: "A", state: "running", tokens: 6900 }] },
+        agents: { running: 1, total: 1, items: [{ id: "s1", title: "A", state: "running", tokens: 15900 }] },
         token_series: {
           window_label: "30d",
           window_min: 43200,
-          bucket_min: 1440,
-          buckets: buckets30,
-          sessions: [{ id: "s1", title: "A", state: "running", tokens_1h: 6900, buckets: buckets30.map((b) => b.total) }],
+          bucket_min: 360,
+          buckets: buckets120,
+          sessions: [{ id: "s1", title: "A", state: "running", tokens_1h: 15900, buckets: buckets120.map((b) => b.total) }],
+        },
+      },
+    },
+    {
+      id: "p2", name: "Beta",
+      pulse: {
+        health: "healthy",
+        agents: { running: 1, total: 1, items: [{ id: "s2", title: "Fresh", state: "running", tokens: 0 }] },
+        token_series: {
+          window_label: "30d",
+          window_min: 43200,
+          bucket_min: 360,
+          buckets: buckets120.map((b) => ({ ...b, total: 50 })),
+          sessions: [],
         },
       },
     },
   ]);
   assert.equal(agg.token_series.window_min, 43200);
-  assert.equal(agg.token_series.bucket_min, 1440);
-  assert.equal(agg.token_series.buckets.length, 30);
+  assert.equal(agg.token_series.bucket_min, 360);
+  assert.equal(agg.token_series.buckets.length, 120);
+  assert.equal(agg.token_series.buckets[119].total, 4050);
+  assert.equal(agg.token_series.sessions.find((s) => s.id === "s2").buckets.length, 120);
   const norm = hw.normalizePulse(agg);
   assert.equal(norm.token_series.window_label, "30d");
   assert.equal(norm.agents.token_curve.window_label, "30d");
+  assert.equal(norm.token_series.bucket_min, 360);
 
   // Verify MyBoard + Overview + App pulse_window wiring is intact.
   const apiSrc = await readFile(new URL("../../ark_studio/web/js/api.js", import.meta.url), "utf8");

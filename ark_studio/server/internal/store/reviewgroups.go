@@ -817,7 +817,7 @@ func (s *Store) groupObject(ctx context.Context, q sqlitedb.Querier, g sqlitedb.
 				}
 			}
 		}
-		item.Set("media", media).Set("own_media", pv[m.Int("unit_id")].own)
+		item.Set("media", media).Set("own_media", pv[m.Int("unit_id")].own).Set("media_count", pv[m.Int("unit_id")].total)
 		if full {
 			item.Set("diff", pyjson.NewObject("hunks", d.hunks, "added", d.added, "removed", d.removed))
 		}

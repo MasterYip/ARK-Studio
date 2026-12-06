@@ -29,12 +29,15 @@ package agentwatch
 // act on.
 
 import (
+	"regexp"
 	"strconv"
 	"strings"
 
 	"arkstudio/go/internal/compat/pyjson"
 	"arkstudio/go/internal/store"
 )
+
+var reSessionIDMention = regexp.MustCompile(`\b(s_[0-9]{14}[0-9a-f]{6,10})\b`)
 
 // Audiences of an item.
 const (
@@ -114,6 +117,128 @@ func (v Viewer) owns(r store.UpdateRow) bool {
 var unitRouted = map[string]bool{KindComment: true, KindReply: true, KindSentBack: true, KindAccepted: true,
 	KindDecided: true, KindReopened: true, KindStatus: true, KindImportance: true, KindArchived: true, KindMoved: true}
 
+// rowCommentBody returns the human-authored comment body for comment.create
+// and review.group.comment rows ("" for agent replies or other actions).
+func rowCommentBody(r store.UpdateRow) string {
+	switch r.Action {
+	case "comment.create":
+		if r.Comment == nil || strings.HasPrefix(r.Comment.Author, "agent:") {
+			return ""
+		}
+		return r.Comment.Body
+	case "review.group.comment":
+		if pyjson.Str(r.Detail.Value("kind")) == "agent_reply" {
+			return ""
+		}
+		return pyjson.Str(r.Detail.Value("body"))
+	}
+	return ""
+}
+
+// mentionedLiveSessions extracts live ARK session IDs explicitly mentioned in
+// a comment or review-group comment body (e.g. "@s_202612011527280dc2ee 请看下"),
+// ignoring fenced and inline code blocks.
+func (v Viewer) mentionedLiveSessions(r store.UpdateRow) []string {
+	body := rowCommentBody(r)
+	if body == "" {
+		return nil
+	}
+	matches := reSessionIDMention.FindAllStringSubmatch(stripCodeBlocks(body), -1)
+	if len(matches) == 0 {
+		return nil
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, m := range matches {
+		sid := m[1]
+		if seen[sid] {
+			continue
+		}
+		if v.SessionAlive != nil && !v.SessionAlive(sid) {
+			continue
+		}
+		seen[sid] = true
+		out = append(out, sid)
+	}
+	return out
+}
+
+// boundSessions returns live ARK session IDs explicitly bound to uid (via task_ref).
+func (v Viewer) boundSessions(uid string) []string {
+	if v.TaskSessions == nil || uid == "" {
+		return nil
+	}
+	raw := v.TaskSessions(uid)
+	if len(raw) == 0 {
+		return nil
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, sid := range raw {
+		if sid == "" || seen[sid] {
+			continue
+		}
+		if v.SessionAlive != nil && !v.SessionAlive(sid) {
+			continue
+		}
+		seen[sid] = true
+		out = append(out, sid)
+	}
+	return out
+}
+
+// deadOwnerSession returns the most recent historical ARK session recorded on uw
+// when no live writer remains.
+func deadOwnerSession(uw *store.UnitWriters) string {
+	if uw == nil {
+		return ""
+	}
+	for _, sid := range []string{uw.Review.Session, uw.Edited.Session, uw.Created.Session} {
+		if sid != "" {
+			return sid
+		}
+	}
+	return ""
+}
+
+func routeToSessionIDs(selfSession string, sids []string, matchReason, otherReason string, set func(bool, string, string, []any)) {
+	targets := make([]any, 0, len(sids))
+	matched := false
+	for _, sid := range sids {
+		targets = append(targets, sid)
+		if selfSession != "" && selfSession == sid {
+			matched = true
+		}
+	}
+	if matched {
+		set(true, matchReason, AudienceSession, targets)
+		return
+	}
+	set(false, otherReason, AudienceSession, targets)
+}
+
+func (v Viewer) routeToOwners(r store.UpdateRow, owners []owner, set func(bool, string, string, []any)) {
+	var targets []any
+	seen := map[string]bool{}
+	for _, o := range owners {
+		id := o.w.Session
+		if id == "" {
+			id = o.w.AgentSession
+		}
+		if id != "" && !seen[id] {
+			seen[id] = true
+			targets = append(targets, id)
+		}
+	}
+	for _, o := range owners {
+		if v.is(o.w) {
+			set(true, o.reason(r, true), AudienceSession, targets)
+			return
+		}
+	}
+	set(false, owners[0].reason(r, false), AudienceSession, targets)
+}
+
 // annotate sets for_you, reason, audience and target_sessions on an item of row r.
 func (v Viewer) annotate(r store.UpdateRow, it *pyjson.Object) {
 	kind := pyjson.Str(it.Value("kind"))
@@ -134,44 +259,70 @@ func (v Viewer) annotate(r store.UpdateRow, it *pyjson.Object) {
 	case KindGPUJobDone:
 		set(true, "GPU job you queued", AudienceSession, nil)
 		return
-	case KindMention:
-		set(true, "mentions you", AudienceProject, nil)
-		return
-	case KindAssigned:
-		set(true, "assigned to you", AudienceProject, nil)
-		return
 	case KindSetupConfirmed:
 		set(true, "project setup", AudienceProject, nil)
+		return
+	}
+	// Precedence 1: Explicit live ARK session ID (@s_...) routes ONLY to the
+	// named wakeable session(s) so other sessions do not hijack it.
+	if mentioned := v.mentionedLiveSessions(r); len(mentioned) > 0 {
+		routeToSessionIDs(v.sessionID(), mentioned,
+			"mentions your session", "mentions another session ("+mentioned[0]+")", set)
+		return
+	}
+	// Precedence 2: Explicit named external agent mention (@<AgentName>,
+	// @<AgentActor>, @<TokenLabel>, NOT generic @agent/@agents) routes directly
+	// to the named agent without being hijacked by a unit's ARK session owner
+	// or dropped by MultiSession.
+	if body := rowCommentBody(r); body != "" && v.explicitExternalMention(body) {
+		set(true, "mentions you", AudienceSession, nil)
+		return
+	}
+	// Precedence 3: Generic @agent / @agents mentions and task assignments keep
+	// owner -> bound-session -> solo-session routing (anti-hijack when MultiSession).
+	if kind == KindMention || kind == KindAssigned {
+		if owners := v.owners(r); len(owners) > 0 {
+			v.routeToOwners(r, owners, set)
+			return
+		}
+		if bound := v.boundSessions(r.UID); len(bound) > 0 {
+			routeToSessionIDs(v.sessionID(), bound,
+				"bound to "+r.UID, "for the session working on "+r.UID, set)
+			return
+		}
+		if v.MultiSession {
+			set(false, "unassigned to a specific session (multiple active sessions)", AudienceProject, nil)
+			return
+		}
+		if kind == KindMention {
+			set(true, "mentions you", AudienceProject, nil)
+		} else {
+			set(true, "assigned to you", AudienceProject, nil)
+		}
 		return
 	}
 	if !unitRouted[kind] || r.UnitID == 0 {
 		set(v.legacyForYou(r), "project update", AudienceProject, nil)
 		return
 	}
-	owners := v.owners(r)
-	if len(owners) == 0 {
-		set(v.legacyForYou(r), "fallback: no owner", AudienceProject, nil)
+	if owners := v.owners(r); len(owners) > 0 {
+		v.routeToOwners(r, owners, set)
 		return
 	}
-	var targets []any
-	seen := map[string]bool{}
-	for _, o := range owners {
-		id := o.w.Session
-		if id == "" {
-			id = o.w.AgentSession
-		}
-		if id != "" && !seen[id] {
-			seen[id] = true
-			targets = append(targets, id)
-		}
+	if bound := v.boundSessions(r.UID); len(bound) > 0 {
+		routeToSessionIDs(v.sessionID(), bound,
+			"bound to "+r.UID, "for the session working on "+r.UID, set)
+		return
 	}
-	for _, o := range owners {
-		if v.is(o.w) {
-			set(true, o.reason(r, true), AudienceSession, targets)
+	if v.MultiSession {
+		if dead := deadOwnerSession(r.Writers); dead != "" {
+			set(false, "previous owner session ended ("+dead+")", AudienceSession, []any{dead})
 			return
 		}
+		set(false, "unassigned to a specific session (multiple active sessions)", AudienceProject, nil)
+		return
 	}
-	set(false, owners[0].reason(r, false), AudienceSession, targets)
+	set(v.legacyForYou(r), "fallback: no owner", AudienceProject, nil)
 }
 
 // InboxFiling reports the creation of a unit filed from the Inbox.

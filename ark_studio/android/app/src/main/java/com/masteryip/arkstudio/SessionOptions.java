@@ -112,7 +112,8 @@ final class SessionOptions {
         String model = value(run, "model");
         String effort = value(run, "effort");
         String base = model.isEmpty() ? a.getString(R.string.sw_default_model) : model;
-        if (!effort.isEmpty() && !base.toLowerCase().endsWith("-" + effort.toLowerCase())) {
+        if (!effort.isEmpty() && !base.toLowerCase(java.util.Locale.ROOT)
+                .endsWith("-" + effort.toLowerCase(java.util.Locale.ROOT))) {
             base = base + " · " + effort;
         }
         if (hasPendingChanges(run)) {

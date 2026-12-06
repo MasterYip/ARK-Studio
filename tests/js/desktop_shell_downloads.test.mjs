@@ -59,4 +59,12 @@ test("2.1.7: pages save through the app's Save as dialog", () => {
   assert.match(lib, /fn save_download[\s\S]*?same_origin\(&page, &target\)[\s\S]*?cookies_for_url/);
   // 2.1.12: the Save as route shows up in the download manager too.
   assert.match(lib, /fn save_download[\s\S]*?download_tasks::track\([\s\S]*?download_tasks::finish\(/);
+  // T-0351: on_download preserves user-chosen custom Save As folders via downloads::webview_target,
+  // with home_dir()/Downloads fallback and canonical/case-insensitive same_dir comparison.
+  assert.match(lib, /DownloadEvent::Requested[\s\S]*?\.download_dir\(\)[\s\S]*?\.or_else\([\s\S]*?\.home_dir\(\)[\s\S]*?\.join\("Downloads"\)[\s\S]*?downloads::webview_target\(/);
+  const downloadsRs = readFileSync(new URL("../../ark_studio/desktop/src-tauri/src/downloads.rs", import.meta.url), "utf8");
+  assert.match(downloadsRs, /fn same_dir\(a: &Path, b: &Path\) -> bool/);
+  assert.match(downloadsRs, /std::fs::canonicalize/);
+  assert.match(downloadsRs, /pub fn webview_target\([\s\S]*?!same_dir\(parent, download_dir\)[\s\S]*?!same_dir\(parent, sd\)/);
+  assert.match(downloadsRs, /fn webview_target_redirects_canonical_and_symlinked_default_dirs\(/);
 });

@@ -51,7 +51,7 @@ export function renderProduction(host, ctx) {
 
   const showDesign = advancedEnabled() || production.length > 0;
   const page = h("div", { class: "page" },
-    h("div", { class: "page-head" },
+    h("div", { class: "page-head", "data-ui-target": "view.assets" },
       h("div", null,
         h("div", { class: "eyebrow" }, t("nav.output")),
         h("h1", { class: "page-title" }, t("production.title")),

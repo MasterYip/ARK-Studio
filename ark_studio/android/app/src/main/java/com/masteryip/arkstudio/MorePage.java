@@ -51,6 +51,7 @@ final class MorePage extends ShellActivity.Page {
         }
         account.addView(chips);
         account.addView(Ui.small(a, a.getString(R.string.project_line, s.projectName)));
+        Ui.clickable(account, v -> AccountSwitcher.show(a));
         content.addView(account);
 
         content.addView(Ui.heading(a, a.getString(R.string.native_workspaces)));
@@ -92,6 +93,9 @@ final class MorePage extends ShellActivity.Page {
 
         content.addView(Ui.heading(a, a.getString(R.string.account)));
         LinearLayout buttons = Ui.column(a);
+        android.widget.Button switchAccount = Ui.button(a, a.getString(R.string.switch_account), false, false);
+        switchAccount.setOnClickListener(v -> AccountSwitcher.show(a));
+        buttons.addView(switchAccount, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 4, 0, 4));
         android.widget.Button servers = Ui.button(a, a.getString(R.string.switch_server), false, false);
         servers.setOnClickListener(v -> {
             Intent intent = new Intent(a, MainActivity.class).setAction(MainActivity.ACTION_SETUP);
@@ -144,17 +148,8 @@ final class MorePage extends ShellActivity.Page {
                 .show();
     }
 
-    /** Revokes this device token on the server, then forgets it locally. */
+    /** Revokes this device token on the server, then forgets only this account locally. */
     private void signOut() {
-        AccountSession s = a.session;
-        Async.run(a, () -> Accounts.client(s).withTimeouts(5000, 8000).delete("/api/mobile/session"),
-                ok -> {
-                    Accounts.forget(a, s.serverUrl);
-                    a.toServers(a.getString(R.string.signed_out));
-                },
-                error -> {
-                    Accounts.forget(a, s.serverUrl);
-                    a.toServers(a.getString(error.isUnreachable() ? R.string.signed_out_offline : R.string.signed_out));
-                });
+        AccountSwitcher.revokeAndRemoveAccount(a, a.session);
     }
 }

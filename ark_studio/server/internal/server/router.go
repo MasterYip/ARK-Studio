@@ -142,6 +142,8 @@ func init() {
 		when(isWorkersGetPath, (*reqCtx).workersGet),
 		// Go only (routes_support.go: the Board and Home support panel).
 		exact(supportPath, (*reqCtx).projectSupportGet),
+		// Go only (routes_mentions.go: T-0327 unified people + agents mention picker).
+		exact(projectMentionsPath, (*reqCtx).projectMentionsGet),
 		// Go only (routes_branches.go: lines of work, Q-0003).
 		exact(branchesPath, (*reqCtx).branchesGet),
 		exact(branchSuggestPath, (*reqCtx).branchSuggestGet),

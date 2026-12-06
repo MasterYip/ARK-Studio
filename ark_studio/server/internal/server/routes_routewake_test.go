@@ -86,18 +86,36 @@ func TestUpdateOnAUnitWakesOnlyTheSessionThatWroteIt(t *testing.T) {
 	}
 }
 
-// An update on a unit no agent session wrote goes to every session, as
-// before; so does one on a unit whose writer session ended.
+// In a solo-session project, an unowned unit falls back to that session; in a
+// multi-session project, unowned or ended-session units do NOT broadcast-wake
+// unrelated sibling sessions (preventing task hijacking), while explicitly
+// naming a session ID in the comment wakes only that session.
 func TestUpdateWithoutOwnerFallsBackToTheProject(t *testing.T) {
+	// Solo session: unowned comment wakes the single session cleanly.
+	soloApp := newJobWakeApp(t)
+	solo := soloApp.startSession(t, "hello")
+	soloNudger := &sessionnudge.Nudger{D: soloApp.app.NudgeDeps()}
+	soloNudger.Tick(context.Background())
+	rs := gpuCall(t, soloApp.app, "POST", "/api/units", map[string]any{"type": "task", "title": "Solo person's task"}, nil)
+	if rs.code != 200 {
+		t.Fatalf("solo unit: %d %s", rs.code, rs.raw)
+	}
+	personComment(t, soloApp.app, rs.body["unit"].(map[string]any)["uid"].(string), map[string]any{"body": "anyone?"})
+	tickRested(t, soloApp.app, soloNudger, solo.ID)
+	if out := stdoutOf(t, soloApp.app, solo.ID); !strings.Contains(out, "ignore this message") {
+		t.Fatalf("a project-wide update must keep the ignore line:\n%s", out)
+	}
+
+	// Multi-session: unowned unit and ended-session unit must NOT broadcast-wake s1 & s2.
 	w, s1, s2, n := twoSessions(t)
 	r := gpuCall(t, w.app, "POST", "/api/units", map[string]any{"type": "task", "title": "Person's task"}, nil)
 	if r.code != 200 {
 		t.Fatalf("unit: %d %s", r.code, r.raw)
 	}
-	personComment(t, w.app, r.body["unit"].(map[string]any)["uid"].(string), map[string]any{"body": "anyone?"})
-	tickRested(t, w.app, n, s1.ID, s2.ID)
-	if out := stdoutOf(t, w.app, s1.ID); !strings.Contains(out, "ignore this message") {
-		t.Fatalf("a project-wide update must keep the ignore line:\n%s", out)
+	unownedUID := r.body["unit"].(map[string]any)["uid"].(string)
+	personComment(t, w.app, unownedUID, map[string]any{"body": "anyone?"})
+	if woken := n.Tick(context.Background()); len(woken) != 0 {
+		t.Fatalf("multi-session unowned comment must not broadcast-wake %v", woken)
 	}
 
 	s3 := w.startSession(t, "hello")
@@ -108,7 +126,16 @@ func TestUpdateWithoutOwnerFallsBackToTheProject(t *testing.T) {
 	}
 	waitUntil(t, "s3 ended", func() bool { return !w.app.Sessions.IsActive(s3) })
 	personComment(t, w.app, uid, map[string]any{"body": "who takes this?"})
-	tickRested(t, w.app, n, s1.ID, s2.ID)
+	if woken := n.Tick(context.Background()); len(woken) != 0 {
+		t.Fatalf("ended owner session unit must not broadcast-wake %v", woken)
+	}
+
+	// Explicitly naming s2.ID in a comment routes directly and exclusively to s2.
+	personComment(t, w.app, uid, map[string]any{"body": "Please hand this to " + s2.ID})
+	tickRested(t, w.app, n, s2.ID)
+	if out := stdoutOf(t, w.app, s1.ID); strings.Contains(out, "ARK UPDATE") {
+		t.Fatalf("unmentioned s1 must not wake:\n%s", out)
+	}
 }
 
 // A reply goes to the session that wrote the comment it answers, not to

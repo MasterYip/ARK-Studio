@@ -283,6 +283,10 @@ func (m *Manager) handleLine(s *Session, name string, raw []byte) {
 			m.observeAntigravityActivity(s, text) // antigravity_subagents.go + antigravity_tasks.go
 		}
 	}()
+	func() {
+		defer func() { _ = recover() }()
+		m.observeDSH(s, name, text) // dsh.go
+	}()
 	if name == "stdout" {
 		func() {
 			defer func() { _ = recover() }()
@@ -526,9 +530,9 @@ func (m *Manager) finish(s *Session, code *int) {
 	}
 	stderrCount := intOr(objOr(s.Meta.Value("counts")).Value("stderr"), 0)
 	platform := strings.ToLower(strOr(s.Meta.Value("platform")))
-	transcript := platform == "codex" || platform == "gemini" || platform == PlatformAntigravity
-	// A Gemini or Antigravity turn says why it failed (gemini.go,
-	// antigravity.go); that beats the exit code.
+	transcript := platform == "codex" || platform == "gemini" || platform == PlatformAntigravity || platform == "dsh"
+	// A Gemini, Antigravity, or DSH turn says why it failed (gemini.go,
+	// antigravity.go, dsh.go); that beats the exit code.
 	geminiFailed := ""
 	if platform == "gemini" && !s.stopRequested {
 		if geminiFailed = s.gemini.failure(code); geminiFailed != "" && !stopped {
@@ -537,6 +541,11 @@ func (m *Manager) finish(s *Session, code *int) {
 	}
 	if platform == PlatformAntigravity && !s.stopRequested {
 		if geminiFailed = s.antigravity.failure(code); geminiFailed != "" && !stopped {
+			s.Meta.Set("error", geminiFailed)
+		}
+	}
+	if platform == "dsh" && !s.stopRequested {
+		if geminiFailed = s.dsh.failure(code); geminiFailed != "" && !stopped {
 			s.Meta.Set("error", geminiFailed)
 		}
 	}

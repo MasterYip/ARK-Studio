@@ -243,7 +243,8 @@ public final class AttachmentActivity extends BaseActivity {
                     sheet.setAdjustViewBounds(true);
                     sheet.setImageBitmap(image);
                     MediaMenu.attach(this, sheet, api.url(path), name, "document",
-                            MediaDownload.extractMediaRef(path), false, null, null);
+                            MediaDownload.extractMediaRef(path), false, null, null,
+                            targetProjectId.isEmpty() ? null : targetProjectId);
                     content.addView(sheet);
                 },
                 this::showError);
@@ -257,7 +258,8 @@ public final class AttachmentActivity extends BaseActivity {
         Async.run(
                 this,
                 () -> {
-                    WorkspaceFilesActivity.copyDocument(this, api, path, out);
+                    ArkClient scoped = targetProjectId.isEmpty() ? api : api.forProject(targetProjectId);
+                    WorkspaceFilesActivity.copyDocument(this, scoped, path, out);
                     return true;
                 },
                 ok -> toast(getString(R.string.run_file_saved)),

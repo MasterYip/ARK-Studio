@@ -13,7 +13,7 @@ import java.util.Locale;
  * In-app language selector supporting Follow system, English, and Simplified Chinese
  * across Android 8–15 without bouncing users out to Android System Settings.
  */
-final class AppLanguage {
+public final class AppLanguage {
     static final String MODE_SYSTEM = "system";
     static final String MODE_EN = "en";
     static final String MODE_ZH = "zh";
@@ -84,6 +84,22 @@ final class AppLanguage {
         if (!MODE_SYSTEM.equals(norm)) return norm;
         Locale sys = Locale.getDefault();
         return sys != null && "zh".equalsIgnoreCase(sys.getLanguage()) ? MODE_ZH : MODE_EN;
+    }
+
+    /**
+     * Returns a configuration-wrapped {@link Context} honoring the user's saved in-app language
+     * for components outside {@link androidx.appcompat.app.AppCompatActivity} (such as Home Screen
+     * {@link android.appwidget.AppWidgetProvider} broadcasts and background workers).
+     */
+    public static Context localizedContext(Context c) {
+        if (c == null) return null;
+        String mode = currentMode(c);
+        if (MODE_SYSTEM.equals(mode)) return c;
+        Locale locale = MODE_ZH.equals(mode) ? Locale.SIMPLIFIED_CHINESE : Locale.ENGLISH;
+        android.content.res.Configuration cfg = new android.content.res.Configuration(
+                c.getResources().getConfiguration());
+        cfg.setLocale(locale);
+        return c.createConfigurationContext(cfg);
     }
 
     static void showPicker(Context c, java.util.function.Consumer<String> onSelected) {

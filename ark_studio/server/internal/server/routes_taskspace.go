@@ -264,6 +264,7 @@ func (c *reqCtx) taskSpaceAnswered(p *project.Project, ref string, answer any) {
 	} else if !pyjson.Truthy(r.Value("changed")) {
 		return
 	} else {
+		invalidateBoardCache()
 		line = fmt.Sprintf("**%s** Saved: the task space on %s is `%s` (setup, %s's layer).", stamp,
 			pyjson.Str(r.Value("host_label")), pyjson.Str(r.Value("path")), user)
 		p.Store.LogActivity(c.ctx, "human:"+user, "setup.user.task_space", unit.Value("id"), //nolint:errcheck
@@ -408,6 +409,7 @@ func (c *reqCtx) relocate(p *project.Project, env *setup.Env, v *setup.Viewer, b
 	if err != nil {
 		return setupAPIErr(err)
 	}
+	invalidateBoardCache()
 	rec := relocation{ID: id, Mode: mode, From: from, To: to, Host: host, At: clock.UTCNow(), By: actor,
 		Edits: applied, Locations: doneLocs}
 	if rec.Edits == nil {
@@ -454,6 +456,7 @@ func (c *reqCtx) relocateUndo(p *project.Project, env *setup.Env, v *setup.Viewe
 	if err != nil {
 		return setupAPIErr(err)
 	}
+	invalidateBoardCache()
 	rec.UndoneAt = clock.UTCNow()
 	if err := env.SaveRelocation(id, rec); err != nil {
 		return setupAPIErr(err)

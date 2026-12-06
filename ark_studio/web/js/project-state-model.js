@@ -24,6 +24,7 @@ export const MAX_PROJECTS = 30;
 export const MAX_BYTES = 64 * 1024;
 export const MAX_CAMERAS = 8;
 export const MAX_SCROLLS = 6;
+export const MAX_GRAPH_COORD = 1e5;
 
 const ROUTE_RE = /^#\/[A-Za-z0-9._~%/!$&'()*+,;=:@-]{0,400}$/;
 // Hash routes never restored: one-off actions, not places.
@@ -48,9 +49,10 @@ export function restorableRoute(hash) {
 
 function normalizeCamera(raw) {
   if (!raw || typeof raw !== "object") return null;
-  const zoom = finite(raw.zoom, NaN);
-  const x = finite(raw.pan?.x, NaN), y = finite(raw.pan?.y, NaN);
-  if (!(zoom > 0 && zoom < 100) || !Number.isFinite(x) || !Number.isFinite(y)) return null;
+  const zoom = raw.zoom;
+  const x = raw.pan?.x, y = raw.pan?.y;
+  if (!Number.isFinite(zoom) || !(zoom > 0 && zoom < 100) || !Number.isFinite(x) || !Number.isFinite(y)
+      || Math.abs(x) > MAX_GRAPH_COORD || Math.abs(y) > MAX_GRAPH_COORD) return null;
   const layout = LAYOUTS.has(raw.layout) ? raw.layout : "";
   return { zoom, pan: { x, y }, layout };
 }

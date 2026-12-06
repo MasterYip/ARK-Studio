@@ -243,12 +243,21 @@ func lastAssistantText(s *Session) string {
 		if line == "" || strings.Contains(line, `"parent_tool_use_id":"`) || strings.Contains(line, `"parent_tool_use_id": "`) {
 			continue
 		}
-		if obj, ok := jsonLineObject(line); ok && obj.Value("type") == "result" {
-			if r, ok := obj.Value("result").(string); ok {
-				result = r
+		if obj, ok := jsonLineObject(line); ok {
+			switch obj.Value("type") {
+			case "result":
+				if r, ok := obj.Value("result").(string); ok {
+					result = r
+				}
+				parts = nil
+				continue
+			case "final":
+				if r, ok := obj.Value("text").(string); ok && obj.Has("sessionId") {
+					result = r
+					parts = nil
+					continue
+				}
 			}
-			parts = nil
-			continue
 		}
 		for _, ev := range eventsFromLine(line) {
 			switch {

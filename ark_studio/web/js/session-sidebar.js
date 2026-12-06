@@ -10,15 +10,16 @@
 
 import { h, clear, relativeTime, unitReference, copyText } from "./dom.js";
 import { openImageLightbox } from "./image-viewer.js";
+import { saveDownloadAs } from "./download-link.js";
 import { t } from "./i18n.js";
 import { icon } from "./icons.js";
-import { api } from "./api.js";
+import { api, projectApi } from "./api.js";
 import { assistantRichText } from "./assistant-response.js";
 import { isViewDisplayed, WORKBENCH_CHANGED } from "./workbench.js";
 import {
-  sessionStream, contextItems, contextPayload, attachSessionContext, removeSessionContext, clearSessionContext,
-  sendSessionMessage, stopAgentSession, startAgentSession, sendQueuedNow, fullToolItem, sessionImages, toolImage,
-  renameAgentSession,
+  sessionStream, allSessionStream, contextItems, contextPayload, attachSessionContext, removeSessionContext, clearSessionContext,
+  sendSessionMessage, stopAgentSession, startAgentSession, sendQueuedNow, removeQueuedSteer, fullToolItem, sessionImages, toolImage,
+  renameAgentSession, rememberSessionProject,
 } from "./session-stream.js";
 import { transcriptKey } from "./session-stream-model.js";
 import { handoffMenuItems, messageForkButton } from "./session-handoff.js";
@@ -51,6 +52,9 @@ import {
   contextCandidates, pendingUnitContext, windowBlocks, composerAction, newSessionTitle, createPaintScheduler,
   BLOCK_WINDOW, NEW_SESSION, drawLimit, composerKeyAction, composerHintKey, sendNowMode, imageContext, turnRunning, stopLabelKey,
   loadAgentTabs, saveAgentTabs, openAgentTab as openAgentTabIn, closeAgentTab, activateAgentTab, createWorkerListLoader,
+  SCOPE_ALL, SCOPE_PROJECT, ALL_PROJECTS_BUCKET, routeScopeBucket, resolveSidebarScope, saveSidebarScope,
+  sessionProjectId, sessionProjectName, isCrossProjectSession, filterSessionsByProject, sessionProjectOptions,
+  formatSessionOptionLabel, launchableProjects, resolveTargetProjectId,
 } from "./session-sidebar-model.js";
 import { createAgentConversation } from "./agent-conversation.js";
 import { externalTarget, externalValue } from "./agent-conversation-model.js";
@@ -82,6 +86,14 @@ function linkedText(text) {
 
 export function createSessionSidebar(ctx) {
   let prefs = loadSidebarPrefs();
+  let routeBucket = routeScopeBucket(ctx.S.tab);
+  let scope = resolveSidebarScope({ tab: ctx.S.tab });
+  let projectFilter = "";
+  let targetLaunchProject = "";
+  const projectPresetsCache = new Map();
+  const projectPresetsLoading = new Set();
+  const projectPresetsFailedAt = new Map();
+  const PROJECT_PRESETS_RETRY_MS = 5000;
   let sessions = [];
   let listLoaded = false;
   let selectedId = prefs.sessionId;
@@ -97,6 +109,31 @@ export function createSessionSidebar(ctx) {
   let pickerOpen = false;
   let configOpen = false;
   let workers = [];
+  const activeStream = () => (scope === SCOPE_ALL ? allSessionStream : sessionStream);
+  const projectMap = () => new Map((ctx.S.projects || []).filter((p) => p?.id).map((p) => [p.id, p]));
+  const activeSessionProject = (session = current()) => {
+    if (session) return sessionProjectId(session) || ctx.S.project?.id || "";
+    return resolveTargetProjectId({
+      scope,
+      selectedProjectId: targetLaunchProject,
+      tabProjectId: ctx.S.project?.id || "",
+      projects: ctx.S.projects || [],
+    });
+  };
+  const isCrossProjectTarget = (session = current()) => {
+    const targetPid = activeSessionProject(session);
+    return Boolean(targetPid && targetPid !== (ctx.S.project?.id || ""));
+  };
+  function switchToProject(pid, { targetHash = "", afterOpen = null } = {}) {
+    const clean = String(pid || "").trim();
+    if (!clean) return false;
+    if (clean !== (ctx.S.project?.id || "") && typeof ctx.switchProject === "function") {
+      const name = projectMap().get(clean)?.name || clean;
+      ctx.switchProject({ id: clean, name }, { targetHash, afterOpen });
+      return true;
+    }
+    return false;
+  }
   // Painting reads the list once (workerList.ensure); a failed read counts,
   // so a refused call on a paired phone cannot restart itself from the paint.
   const workerList = createWorkerListLoader({
@@ -134,10 +171,30 @@ export function createSessionSidebar(ctx) {
   const choicesFor = (session) => getSessionChoices(session);
 
   // ------------------------------------------------------------------ DOM
+  const scopeAllBtn = h("button", {
+    class: "ssb-scope-btn", type: "button", dataset: { ssbScope: SCOPE_ALL },
+    onclick: () => setScope(SCOPE_ALL),
+  }, t("session.sidebar.scope_all"));
+  const scopeProjBtn = h("button", {
+    class: "ssb-scope-btn", type: "button", dataset: { ssbScope: SCOPE_PROJECT },
+    onclick: () => setScope(SCOPE_PROJECT),
+  }, t("session.sidebar.scope_project"));
+  const scopeSwitch = h("div", {
+    class: "ssb-scope-switch", role: "group", "aria-label": t("session.sidebar.scope_label"),
+  }, scopeAllBtn, scopeProjBtn);
+  const projFilterSelect = h("select", {
+    class: "sw-select ssb-proj-filter", "aria-label": t("session.sidebar.filter_project"), hidden: true,
+    onchange: (event) => {
+      projectFilter = event.target.value || "";
+      headSignature = "";
+      paintHead();
+    },
+  });
   const switcher = h("select", {
     class: "sw-select ssb-switch", "aria-label": t("session.sidebar.switch"),
     onchange: (event) => select(event.target.value),
   });
+  const scopeBar = h("div", { class: "ssb-scope-bar" }, scopeSwitch, projFilterSelect, switcher);
   const statusLine = h("div", { class: "ssb-status" });
   // Sub-agent tabs of the open session, as a dropdown (the view is narrow).
   const tabSelect = h("select", {
@@ -150,7 +207,7 @@ export function createSessionSidebar(ctx) {
     onclick: () => { saveAgentTabs(closeAgentTab(loadAgentTabs(), selectedId, activeTab())); tabChanged(); },
   }, icon("x", "sm"));
   const tabRow = h("div", { class: "ssb-tabrow", hidden: true }, tabSelect, tabClose);
-  const head = h("div", { class: "ssb-head" }, switcher, statusLine, tabRow);
+  const head = h("div", { class: "ssb-head" }, scopeBar, statusLine, tabRow);
   const column = h("div", { class: "ssb-column" });
   const earlier = h("button", { class: "ssb-earlier", type: "button", hidden: true, onclick: showEarlier });
   const liveRow = h("div", { class: "ssb-live", role: "status", hidden: true });
@@ -174,6 +231,8 @@ export function createSessionSidebar(ctx) {
     onOpenSession: (id) => select(id),
     onOpenAgent: (entry) => openAgent(entry.itemId, entry.label),
   });
+  let activityFor = "";
+  const activityOf = (session) => (session && session.id === activityFor ? activityChips.activity : null);
   // On Execute › Runs the view shows the session list (the page's own list,
   // moved here); elsewhere the conversation.
   const listSlot = h("div", { class: "ssb-list", hidden: true, dataset: { sessionList: "" } });
@@ -224,29 +283,49 @@ export function createSessionSidebar(ctx) {
 
   // ------------------------------------------------------------ the stream
   let listProject = null;   // the project of the list shown (null: none yet)
-  sessionStream.subscribeSessions((data) => {
+  let listScope = scope;
+  function handleSessions(data, fromScope) {
+    if (!data || fromScope !== scope) return;
     const project = ctx.S.project?.id || "";
-    // A list read for the project before a switch: the next one follows.
-    if (data.project && data.project !== project) return;
+    // Single-project stream: ignore stale list read for the previous project.
+    // All-projects stream (`scope === "all"`) must never be discarded.
+    if (fromScope === SCOPE_PROJECT && data.project && data.project !== project) return;
     sessions = data.sessions || [];
     syncFollow();     // the view may have been hidden by a route change
     const first = !listLoaded;
     listLoaded = true;
-    const switched = listProject !== null && listProject !== project;
-    listProject = project;
-    const next = sessionForList(sessions, { selected: selectedId, prefs, project, switched });
+    const switched = fromScope === SCOPE_PROJECT
+      ? (listProject !== null && listProject !== project) || listScope !== fromScope
+      : listScope !== fromScope;
+    listProject = fromScope === SCOPE_PROJECT ? project : ALL_PROJECTS_BUCKET;
+    listScope = fromScope;
+    const next = sessionForList(sessions, { selected: selectedId, prefs, project, switched, scope: fromScope });
     if (next !== selectedId) {
       // The open session is gone (deleted), or another project's session
       // was open: the one last open in this project, else a new one.
       selected(next);
       return;
     }
-    if (mainData) activityChips.update(mainData.activity || mainData.items || [], { session: current(), sessions });
-    external.tick();   // the open conversation follows the same tick
+    if (mainData) {
+      const cur = current();
+      activityChips.update(mainData.activity || mainData.items || [], { session: cur, sessions });
+      activityFor = cur?.id || "";
+    }
+    if (fromScope === SCOPE_PROJECT || external.target) external.tick();
     paintHead();
     paintComposer();
     if (first || (current() && !isActiveSession(current()))) scheduler.request();   // first paint; the live row ends
-  }, { active: visible });
+  }
+
+  sessionStream.subscribeSessions((data) => handleSessions(data, SCOPE_PROJECT), {
+    active: () => visible() && scope === SCOPE_PROJECT,
+    immediate: scope === SCOPE_PROJECT,
+  });
+
+  allSessionStream.subscribeSessions((data) => handleSessions(data, SCOPE_ALL), {
+    active: () => visible() && scope === SCOPE_ALL,
+    immediate: scope === SCOPE_ALL,
+  });
 
   sessionStream.subscribeContext((id) => {
     if (id === selectedId) paintComposer(true);
@@ -259,6 +338,7 @@ export function createSessionSidebar(ctx) {
   // Follow the open session (and its open sub-agent tab) while the view is
   // shown.  The main conversation feeds the activity chips.
   let mainData = null;
+  let followStream = activeStream();
   const follows = new Map();   // key -> unsubscribe
   function activeTab() {
     return (selectedId && loadAgentTabs()[selectedId]?.active) || "";
@@ -266,14 +346,23 @@ export function createSessionSidebar(ctx) {
   function viewKey() {
     return selectedId ? transcriptKey(selectedId, activeTab()) : "";
   }
+  function clearFollows() {
+    for (const off of follows.values()) off();
+    follows.clear();
+  }
   function syncFollow() {
+    const stream = activeStream();
+    if (stream !== followStream) {
+      clearFollows();
+      followStream = stream;
+    }
     const want = new Set(visible() ? [selectedId, viewKey()].filter(Boolean) : []);
     for (const [key, off] of follows) if (!want.has(key)) { off(); follows.delete(key); }
     for (const key of want) {
       if (follows.has(key)) continue;
-      follows.set(key, sessionStream.subscribeTranscript(key, (data) => onTranscript(key, data)));
-      if (!sessionStream.cachedTranscript(key)) {
-        sessionStream.transcript(key).catch((err) => {
+      follows.set(key, stream.subscribeTranscript(key, (data) => onTranscript(key, data)));
+      if (!stream.cachedTranscript(key)) {
+        stream.transcript(key).catch((err) => {
           if (key !== viewKey() || transcriptFor === selectedId) return;
           transcriptError = err.message;
           scheduler.request();
@@ -282,11 +371,52 @@ export function createSessionSidebar(ctx) {
     }
   }
 
+  function setScope(nextScope, { persist = true } = {}) {
+    const clean = nextScope === SCOPE_ALL ? SCOPE_ALL : SCOPE_PROJECT;
+    if (persist) saveSidebarScope(clean, { tab: ctx.S.tab });
+    if (clean === scope) {
+      paintHead();
+      return;
+    }
+    if (clean === SCOPE_ALL && external.target) setExternal("");
+    scope = clean;
+    projectFilter = "";
+    listLoaded = false;
+    clearFollows();
+    followStream = activeStream();
+    headSignature = "";
+    statusSignature = "";
+    composerSignature = "";
+    const cached = followStream.latestSessions();
+    const curPid = ctx.S.project?.id || "";
+    const usableCache = cached && (scope === SCOPE_ALL || !cached.project || cached.project === curPid);
+    if (usableCache) {
+      handleSessions(cached, scope);
+    } else {
+      sessions = [];
+      paintHead();
+      paintComposer(true);
+      scheduler.request();
+    }
+    if (visible()) followStream.refreshSessions().catch(() => {});
+  }
+
+  function syncRouteScope() {
+    const nextBucket = routeScopeBucket(ctx.S.tab);
+    if (nextBucket === routeBucket) return;
+    routeBucket = nextBucket;
+    const nextScope = resolveSidebarScope({ tab: ctx.S.tab });
+    if (nextScope !== scope) setScope(nextScope, { persist: false });
+  }
+
   function onTranscript(key, data) {
     if (!data) return;
     if (key === selectedId) {
       mainData = data;
-      activityChips.update(data.activity || data.items || [], { session: current(), sessions });
+      const cur = current();
+      activityChips.update(data.activity || data.items || [], { session: cur, sessions });
+      activityFor = cur?.id || "";
+      paintHead();
       paintTabs();
     }
     if (key !== viewKey()) return;
@@ -309,7 +439,7 @@ export function createSessionSidebar(ctx) {
   }
 
   function tabChanged() {
-    transcript = sessionStream.cachedTranscript(viewKey());
+    transcript = activeStream().cachedTranscript(viewKey());
     transcriptFor = transcript ? selectedId : "";
     limit = BLOCK_WINDOW;
     stickToBottom = true;
@@ -356,9 +486,16 @@ export function createSessionSidebar(ctx) {
   function selected(id) {
     drafts.set(selectedId, input.value);
     selectedId = id;
-    prefs = saveSidebarPrefs(withProjectSession(prefs, ctx.S.project?.id || "", id));
-    mainData = selectedId ? sessionStream.cachedTranscript(selectedId) : null;
-    transcript = selectedId ? sessionStream.cachedTranscript(viewKey()) : null;
+    const cur = current();
+    if (cur && scope === SCOPE_ALL) {
+      const pid = sessionProjectId(cur);
+      if (pid) targetLaunchProject = pid;
+    }
+    const storeKey = scope === SCOPE_ALL ? ALL_PROJECTS_BUCKET : (ctx.S.project?.id || "");
+    prefs = saveSidebarPrefs(withProjectSession(prefs, storeKey, id));
+    const stream = activeStream();
+    mainData = selectedId ? stream.cachedTranscript(selectedId) : null;
+    transcript = selectedId ? stream.cachedTranscript(viewKey()) : null;
     transcriptFor = transcript ? selectedId : "";
     composer.hidden = Boolean(activeTab());
     paintTabs();
@@ -512,16 +649,59 @@ export function createSessionSidebar(ctx) {
   }
 
   function openPage() {
-    if (selectedId) ctx.S.selectedSessionId = selectedId;
+    const session = current();
+    const pid = sessionProjectId(session);
+    const sid = selectedId;
+    if (sid) ctx.S.selectedSessionId = sid;
+    if (switchToProject(pid, {
+      targetHash: "#/execute/sessions",
+      afterOpen: () => {
+        if (sid) {
+          ctx.S.selectedSessionId = sid;
+          ctx.S.sessionThreadMode = "thread";
+        }
+      },
+    })) {
+      return;
+    }
     ctx.navigateWorkspace?.("execute", "sessions");
   }
 
   // ------------------------------------------------------------------ head
+  function paintScopeBar() {
+    scopeAllBtn.classList.toggle("is-on", scope === SCOPE_ALL);
+    scopeAllBtn.setAttribute("aria-pressed", String(scope === SCOPE_ALL));
+    scopeProjBtn.classList.toggle("is-on", scope === SCOPE_PROJECT);
+    scopeProjBtn.setAttribute("aria-pressed", String(scope === SCOPE_PROJECT));
+    const projOpts = scope === SCOPE_ALL ? sessionProjectOptions(sessions, ctx.S.projects || []) : [];
+    if (projectFilter && !projOpts.some((p) => p.id === projectFilter)) projectFilter = "";
+    projFilterSelect.hidden = scope !== SCOPE_ALL || projOpts.length < 2;
+    scopeBar.classList.toggle("has-proj-filter", !projFilterSelect.hidden);
+    if (!projFilterSelect.hidden && document.activeElement !== projFilterSelect) {
+      clear(projFilterSelect);
+      projFilterSelect.append(
+        h("option", { value: "", selected: !projectFilter }, t("session.sidebar.filter_all_projects")),
+        ...projOpts.map((p) => h("option", { value: p.id, selected: p.id === projectFilter }, `${p.name} (${p.count})`)),
+      );
+      projFilterSelect.value = projectFilter;
+    }
+  }
+
   function paintHead() {
-    const list = recentSessions(sessions, undefined, selectedId);
-    const convs = external.conversations();
+    paintScopeBar();
+    const pMap = projectMap();
+    const filtered = scope === SCOPE_ALL && projectFilter
+      ? filterSessionsByProject(sessions, projectFilter)
+      : sessions;
+    const list = recentSessions(filtered, undefined, selectedId);
+    if (selectedId && !list.some((session) => session.id === selectedId)) {
+      const cur = current();
+      if (cur) list.push(cur);
+    }
+    const convs = scope === SCOPE_PROJECT || external.target ? external.conversations() : [];
     const value = external.target ? externalValue(external.target) : selectedId;
-    const signature = [value, listLoaded, ...list.map((session) => `${session.id}:${shownStatus(session)}:${session.title || ""}`),
+    const signature = [scope, projectFilter, value, listLoaded,
+      ...list.map((session) => `${session.id}:${sessionProjectId(session)}:${shownStatus(session, activityOf(session))}:${session.title || ""}`),
       ...convs.map((c) => `${c.target}:${c.unread || 0}:${c.online ? 1 : 0}`)].join("|");
     if (signature !== headSignature && document.activeElement !== switcher) {
       headSignature = signature;
@@ -529,9 +709,9 @@ export function createSessionSidebar(ctx) {
       const sessionsGroup = convs.length ? h("optgroup", { label: t("conv.group_sessions") }) : switcher;
       sessionsGroup.appendChild(h("option", { value: NEW_SESSION, selected: !external.target && !selectedId }, t("session.sidebar.new_option")));
       for (const session of list) {
-        const mark = shownStatus(session) === "running" ? "● " : isActiveSession(session) ? "○ " : "";
-        sessionsGroup.appendChild(h("option", { value: session.id, selected: !external.target && session.id === selectedId },
-          `${mark}${sessionTitle(session)}`));
+        const mark = shownStatus(session, activityOf(session)) === "running" ? "● " : isActiveSession(session) ? "○ " : "";
+        const label = formatSessionOptionLabel(session, sessionTitle(session), { scope, activeMark: mark, projectMap: pMap });
+        sessionsGroup.appendChild(h("option", { value: session.id, selected: !external.target && session.id === selectedId }, label));
       }
       if (convs.length) {
         switcher.appendChild(sessionsGroup);
@@ -554,8 +734,14 @@ export function createSessionSidebar(ctx) {
       return;
     }
     const session = current();
-    const signature = session ? [session.id, session.status, JSON.stringify(session.busy || null), session.platform, session.model, session.task_ref,
-      session.remote_worker?.id || "", relativeTime(session.last_activity_at)].join("|") : `new|${listLoaded}`;
+    const act = activityOf(session);
+    const pMap = projectMap();
+    const sessPid = session ? sessionProjectId(session) : "";
+    const sessPname = session ? sessionProjectName(session, pMap) : "";
+    const signature = session ? [scope, session.id, sessPid, sessPname, session.status, JSON.stringify(session.busy || null),
+      act ? `${act.runningSubagents}:${act.busyBackground}` : "",
+      session.platform, session.model, session.task_ref,
+      session.remote_worker?.id || "", relativeTime(session.last_activity_at)].join("|") : `new|${scope}|${listLoaded}`;
     if (signature === statusSignature) return;
     statusSignature = signature;
     clear(statusLine);
@@ -566,10 +752,11 @@ export function createSessionSidebar(ctx) {
     const active = isActiveSession(session);
     const rw = session.remote_worker && (session.remote_worker.id || session.remote_worker.name) ? session.remote_worker : null;
     const metaText = [session.platform_label || session.platform, session.model].filter(Boolean).join(" · ");
-    const busyItems = busyReason(session);
+    const shown = shownStatus(session, act);
+    const busyItems = busyReason(session, act);
     const topRow = h("div", { class: "ssb-status-top" }, ...[
-      h("span", { class: `sw-status ${shownStatus(session)}`.trim() }, h("i"), statusText(shownStatus(session))),
-      session.task_ref ? unitReference(session.task_ref) : null,
+      h("span", { class: `sw-status ${shown}`.trim() }, h("i"), statusText(shown)),
+      session.task_ref && !isCrossProjectSession(session, ctx.S.project?.id || "") ? unitReference(session.task_ref) : null,
       h("span", { class: "spacer" }),
       session.last_activity_at ? h("span", { class: "ssb-muted ssb-time", title: relativeTime(session.last_activity_at) }, relativeTime(session.last_activity_at)) : null,
       active ? h("button", {
@@ -586,6 +773,20 @@ export function createSessionSidebar(ctx) {
       }, icon("more", "sm")),
     ].filter(Boolean));
     const subItems = [
+      scope === SCOPE_ALL && sessPname ? h("button", {
+        class: `ssb-proj-badge${isCrossProjectSession(session, ctx.S.project?.id || "") ? " is-cross" : ""}`,
+        type: "button",
+        dataset: { ssbProjectBadge: sessPid },
+        title: t("session.sidebar.open_project_hint", { name: sessPname }),
+        onclick: () => {
+          if (!sessPid) return;
+          if (switchToProject(sessPid, { targetHash: "#/home" })) return;
+          if (ctx.S.tab === "myboard") {
+            if (typeof ctx.navigateWorkspace === "function") ctx.navigateWorkspace("home");
+            else ctx.navigate?.("home");
+          }
+        },
+      }, icon("folder", "sm"), h("span", null, sessPname)) : null,
       metaText ? h("span", { class: "ssb-meta", title: metaText }, metaText) : null,
       busyItems.length ? h("span", { class: "sw-busy-note", "data-busy-note": "" },
         busyItems.map((r) => t(r.key, { n: r.n })).join(" · ")) : null,
@@ -624,7 +825,13 @@ export function createSessionSidebar(ctx) {
       { label: t("session.menu.rename"), icon: "edit", onClick: () => rename(session) },
       ...handoffMenuItems(ctx, session, (next) => select(next.id)),
       { label: t("session.sidebar.open_page"), icon: "external", onClick: openPage },
-      session.task_ref ? { label: t("tasks.open_task"), icon: "target", onClick: () => ctx.openUnit?.(session.task_ref) } : null,
+      session.task_ref ? {
+        label: t("tasks.open_task"), icon: "target", onClick: () => {
+          const pid = sessionProjectId(session);
+          if (switchToProject(pid, { targetHash: `#/editor/${encodeURIComponent(`unit:${session.task_ref}`)}` })) return;
+          ctx.openUnit?.(session.task_ref);
+        },
+      } : null,
       { label: t("session.copy_id"), icon: "copy", onClick: () => copy(session.id) },
       { label: t("session.copy_replies"), icon: "copy", onClick: () => copy(replies()) },
       turnRunning(session) ? { label: t(stopLabelKey(session)), icon: "stop", onClick: stop } : null,
@@ -644,7 +851,7 @@ export function createSessionSidebar(ctx) {
     });
     inlineRename(holder, session.title || "", async (title) => {
       try {
-        await renameAgentSession(session.id, title);
+        await renameAgentSession(session.id, title, { project: sessionProjectId(session) });
         headSignature = "";
         paintHead();
       } catch (err) { ctx.toast?.(err.message, "err"); }
@@ -686,7 +893,7 @@ export function createSessionSidebar(ctx) {
     const before = thread.scrollHeight;
     const blocks = threadBlocks(transcript?.items || []);
     if (blocks.length <= limit && transcript?.offset > 0) {
-      sessionStream.setTail(viewKey(), (transcript.items?.length || 0) + 400).catch(() => {});
+      activeStream().setTail(viewKey(), (transcript.items?.length || 0) + 400).catch(() => {});
     }
     limit += BLOCK_WINDOW;
     stickToBottom = false;
@@ -707,6 +914,7 @@ export function createSessionSidebar(ctx) {
     const session = current();
     if (!session) {
       activityChips.update([], { session: null });
+      activityFor = "";
       mainData = null;
       stateNode(h("div", { class: "ssb-empty" }, icon("message", "lg"),
         h("b", null, t("session.sidebar.empty_title")), h("div", null, t("session.sidebar.empty_hint"))));
@@ -792,8 +1000,9 @@ export function createSessionSidebar(ctx) {
 
   function artifactMarkdown(text) {
     const id = selectedId;
+    const pid = sessionProjectId(current());
     return String(text || "").replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (match, alt, src) => (
-      /^(https?:|data:|\/)/i.test(src) ? match : `![${alt}](${api.sessionArtifactUrl(id, src, true)})`));
+      /^(https?:|data:|\/)/i.test(src) ? match : `![${alt}](${api.sessionArtifactUrl(id, src, true, pid)})`));
   }
 
   function copyButton(getText) {
@@ -817,11 +1026,15 @@ export function createSessionSidebar(ctx) {
       return h("div", { class: "ssb-sep" }, block.at ? relativeTime(block.at) : "");
     }
     if (block.kind === "user") {
+      const pid = sessionProjectId(current());
       return h("div", { class: "ssb-msg ssb-user", dataset: { itemId: item.id } },
-        turnImages(item.images, (path) => api.sessionArtifactUrl(selectedId, path, true),
+        turnImages(item.images, (path) => api.sessionArtifactUrl(selectedId, path, true, pid),
           (src, path) => openImageLightbox({
             src, alt: path.split("/").pop(), title: path.split("/").pop(), className: "sw-image-lightbox",
-            actions: [h("a", { class: "btn sm ghost", href: src, download: true }, icon("download", "sm"), t("action.download"))],
+            actions: [
+              h("a", { class: "btn sm ghost", href: src, download: true }, icon("download", "sm"), t("action.download")),
+              h("button", { class: "btn sm ghost", type: "button", onclick: () => saveDownloadAs(src, { filename: path.split("/").pop() || "" }) }, icon("save", "sm"), t("download.save_as")),
+            ],
           })),
         h("div", { class: "sw-bubble" }, ...linkedText(item.text)), messageActions(item));
     }
@@ -853,6 +1066,7 @@ export function createSessionSidebar(ctx) {
   // Tool and terminal output: one collapsed row per run of tool calls (the
   // Sessions page draws the same rows).
   function renderTools(block) {
+    const pid = sessionProjectId(current());
     return renderToolGroupRow(block, {
       openSet: openTools,
       summary: toolGroupSummary(block.items),
@@ -861,8 +1075,8 @@ export function createSessionSidebar(ctx) {
         const entry = blockNodes.get(block.key);
         if (entry) entry.signature = `${blockSignature(block)}#${open ? "open" : ""}`;
       },
-      onFull: (itemId) => fullToolItem(selectedId, itemId, activeTab()),
-      onImage: (itemId, n) => toolImage(selectedId, itemId, n, activeTab()),
+      onFull: (itemId) => fullToolItem(selectedId, itemId, activeTab(), { project: pid }),
+      onImage: (itemId, n) => toolImage(selectedId, itemId, n, activeTab(), { project: pid }),
       onOpenAgent: activeTab() ? null : (item) => openAgent(item.id, item.input?.description || item.input?.subagent_type || ""),
     });
   }
@@ -903,6 +1117,7 @@ export function createSessionSidebar(ctx) {
   }
 
   function candidates() {
+    if (isCrossProjectTarget()) return [];
     const S = ctx.S;
     const graphSelections = (ctx.graphs || []).map((graph) => [...(graph?.selectedNodes || [])]);
     return contextCandidates({
@@ -919,7 +1134,7 @@ export function createSessionSidebar(ctx) {
       return;
     }
     try {
-      await attachSessionContext(session.id, { kind: "unit", uid: candidate.uid });
+      await attachSessionContext(session.id, { kind: "unit", uid: candidate.uid }, { project: sessionProjectId(session) });
     } catch (err) {
       ctx.toast?.(err.message, "err");
     }
@@ -937,8 +1152,10 @@ export function createSessionSidebar(ctx) {
 
   function paintPicker() {
     clear(picker);
-    picker.hidden = !pickerOpen;
-    if (!pickerOpen) return;
+    const cross = isCrossProjectTarget();
+    if (cross) pickerOpen = false;
+    picker.hidden = !pickerOpen || cross;
+    if (!pickerOpen || cross) return;
     const taken = new Set(attached().map((item) => item.uid).filter(Boolean));
     const search = h("input", {
       class: "input ssb-picker-search", type: "search", placeholder: t("session.context.search_units_placeholder"),
@@ -952,6 +1169,10 @@ export function createSessionSidebar(ctx) {
       h("span", { class: "ssb-picker-title" }, unit.title || ""), hint ? h("span", { class: "ssb-muted" }, hint) : null);
     const fill = () => {
       clear(list);
+      if (isCrossProjectTarget()) {
+        list.appendChild(h("div", { class: "ssb-muted ssb-picker-empty" }, t("session.context.no_units")));
+        return;
+      }
       const query = search.value.trim().toLowerCase();
       const rows = query
         ? (ctx.S.units || []).filter((unit) => !unit.archived && `${unit.uid} ${unit.title || ""}`.toLowerCase().includes(query)).slice(0, 12)
@@ -977,11 +1198,13 @@ export function createSessionSidebar(ctx) {
     clear(chips);
     const items = attached();
     const taken = new Set(items.map((item) => item.uid).filter(Boolean));
-    chips.appendChild(h("button", {
-      class: `sw-chip ssb-add ${pickerOpen ? "on" : ""}`.trim(), type: "button", "data-ssb-add-context": "",
-      title: t("session.context.add"), "aria-label": t("session.context.add"),
-      onclick: () => { pickerOpen = !pickerOpen; paintComposer(true); },
-    }, icon("plus", "sm")));
+    if (!isCrossProjectTarget()) {
+      chips.appendChild(h("button", {
+        class: `sw-chip ssb-add ${pickerOpen ? "on" : ""}`.trim(), type: "button", "data-ssb-add-context": "",
+        title: t("session.context.add"), "aria-label": t("session.context.add"),
+        onclick: () => { pickerOpen = !pickerOpen; paintComposer(true); },
+      }, icon("plus", "sm")));
+    }
     for (const item of items) {
       chips.appendChild(h("span", { class: "sw-chip ssb-ctx", title: item.label }, icon(item.kind === "unit" ? "target" : "file", "sm"),
         h("span", { class: "ssb-ctx-label" }, item.label),
@@ -1003,7 +1226,26 @@ export function createSessionSidebar(ctx) {
   // The shown project's providers (session-presets.js): the same list as
   // the launch dialog, reloaded when the project changes and replaced when
   // a cached reply is revalidated.
-  async function loadPresets() {
+  async function loadPresets(pid = "") {
+    const target = String(pid || "").trim();
+    const tabPid = ctx.S.project?.id || "";
+    if (target && target !== tabPid) {
+      if (projectPresetsCache.has(target) || projectPresetsLoading.has(target)) return;
+      const failedAt = projectPresetsFailedAt.get(target) || 0;
+      if (failedAt && Date.now() - failedAt < PROJECT_PRESETS_RETRY_MS) return;
+      projectPresetsLoading.add(target);
+      try {
+        const data = await projectApi(target).sessionPresets({ fresh: true });
+        projectPresetsFailedAt.delete(target);
+        projectPresetsCache.set(target, { presets: data?.presets || [], launch: data?.launch || null });
+      } catch {
+        projectPresetsFailedAt.set(target, Date.now());
+      } finally {
+        projectPresetsLoading.delete(target);
+        paintComposer(true);
+      }
+      return;
+    }
     if (presets || presetsLoading) return;
     const cached = cachedSessionPresets(ctx.S);
     if (cached) { presets = cached; return; }
@@ -1019,6 +1261,13 @@ export function createSessionSidebar(ctx) {
     }
   }
 
+  function presetsFor(pid = "") {
+    const target = String(pid || "").trim();
+    const tabPid = ctx.S.project?.id || "";
+    if (target && target !== tabPid) return projectPresetsCache.get(target)?.presets || null;
+    return presets;
+  }
+
   onSessionPresetsChanged(ctx.S, () => {
     presets = cachedSessionPresets(ctx.S);
     paintComposer(true);
@@ -1029,13 +1278,15 @@ export function createSessionSidebar(ctx) {
     clear(configHost);
     configHost.hidden = true;
     const session = current();
-    if (!presets) loadPresets();
+    const targetPid = activeSessionProject(session);
+    const activePresets = presetsFor(targetPid);
+    if (!activePresets) loadPresets(targetPid);
     if (session) {
       const cur = choicesFor(session);
       const active = isActiveSession(session);
       const pending = hasNextTurnChanges(session, cur);
-      const list = presets ? composerProviders(session.platform === "shell" ? presets : presets.filter((item) => item.id !== "shell"), cur.platform).providers : [];
-      const preset = (presets || []).find((item) => item.id === cur.platform) || null;
+      const list = activePresets ? composerProviders(session.platform === "shell" ? activePresets : activePresets.filter((item) => item.id !== "shell"), cur.platform).providers : [];
+      const preset = (activePresets || []).find((item) => item.id === cur.platform) || null;
       const allowedAccess = sessionPermissionModes(session, preset);
       if (!allowedAccess.length) allowedAccess.push("read_only");
       if (!allowedAccess.includes(cur.access_mode)) {
@@ -1069,9 +1320,9 @@ export function createSessionSidebar(ctx) {
         configHost.hidden = false;
         workerList.ensure();
         const provSel = h("select", {
-          class: "sw-select", "aria-label": t("session.provider"), disabled: !presets,
+          class: "sw-select", "aria-label": t("session.provider"), disabled: !activePresets,
           onchange: (event) => {
-            const nextPreset = (presets || []).find((item) => item.id === event.target.value) || null;
+            const nextPreset = (activePresets || []).find((item) => item.id === event.target.value) || null;
             cur.platform = event.target.value;
             cur.model_account = "";
             cur.account_explicit = false;
@@ -1168,16 +1419,37 @@ export function createSessionSidebar(ctx) {
       }
       return;
     }
-    if (!presets) {
+    const launchTargets = scope === SCOPE_ALL ? launchableProjects(ctx.S.projects || []) : [];
+    const targetProjectSelect = scope === SCOPE_ALL && launchTargets.length > 0 ? h("select", {
+      class: "sw-select ssb-target-proj",
+      "aria-label": t("session.sidebar.target_project"),
+      title: t("session.sidebar.target_project"),
+      dataset: { ssbTargetProject: "" },
+      onchange: (event) => {
+        const nextPid = event.target.value || "";
+        if (nextPid === targetLaunchProject) return;
+        targetLaunchProject = nextPid;
+        pickerOpen = false;
+        newContext = [];
+        projectPresetsFailedAt.delete(targetLaunchProject);
+        loadPresets(targetLaunchProject);
+        paintComposer(true);
+      },
+    }, launchTargets.map((p) => h("option", { value: p.id, selected: p.id === targetPid }, p.name || p.id))) : null;
+    const presetsFailed = Boolean(targetPid && targetPid !== (ctx.S.project?.id || "") && projectPresetsFailedAt.has(targetPid));
+    if (!activePresets && !presetsFailed) {
+      if (targetProjectSelect) options.append(targetProjectSelect);
       options.append(h("span", { class: "ssb-muted" }, t("session.composer.loading")));
       return;
     }
-    const { providers } = composerProviders(presets);
-    const offNote = switchedOffNote(presets);
+    const presetList = activePresets || [];
+    const { providers } = composerProviders(presetList);
+    const offNote = switchedOffNote(presetList);
     const preset = pickPreset(providers, choice.platform);
     if (!preset) {
+      if (targetProjectSelect) options.append(targetProjectSelect);
       options.append(h("span", { class: "ssb-muted", title: offNote || null }, t("session.sidebar.no_provider")),
-        h("button", { class: "link", type: "button", onclick: () => ctx.openSessionLaunch?.({}) }, t("session.sidebar.more")));
+        h("button", { class: "link", type: "button", onclick: () => ctx.openSessionLaunch?.(targetPid ? { project: targetPid } : {}) }, t("session.sidebar.more")));
       return;
     }
     choice.platform = preset.id;
@@ -1238,7 +1510,7 @@ export function createSessionSidebar(ctx) {
         : null,
       icon("chevron", "sm"));
 
-    options.append(provider, ...(account ? [account] : []), model, workerBtn);
+    options.append(...(targetProjectSelect ? [targetProjectSelect] : []), provider, ...(account ? [account] : []), model, workerBtn);
     if (offNote) {
       options.append(h("span", { class: "ssb-muted ssb-provider-off", title: offNote, "aria-label": offNote, "data-ssb-provider-off": "" },
         icon("info", "sm")));
@@ -1246,6 +1518,7 @@ export function createSessionSidebar(ctx) {
     options.append(h("button", {
       class: "icon-btn ssb-more", type: "button", title: t("session.sidebar.more"), "aria-label": t("session.sidebar.more"),
       onclick: () => ctx.openSessionLaunch?.({
+        ...(targetPid ? { project: targetPid } : {}),
         prompt: input.value.trim(),
         platform: choice.platform,
         model_account: choice.model_account || "",
@@ -1411,6 +1684,17 @@ export function createSessionSidebar(ctx) {
   // Viewers and members the server will not run sessions for: disabled up
   // front with the reason, instead of failing after a click (D-0043/D-0044).
   function launchBlock() {
+    const targetPid = activeSessionProject();
+    const tabPid = ctx.S.project?.id || "";
+    if (targetPid && targetPid !== tabPid) {
+      const proj = projectMap().get(targetPid);
+      const cached = projectPresetsCache.get(targetPid);
+      return sessionLaunchBlock({
+        permission: proj?.permission,
+        local: Boolean(ctx.S.session?.local),
+        launch: cached?.launch || null,
+      }, withT);
+    }
     return sessionLaunchBlock({ permission: ctx.S.session?.project_permission, local: Boolean(ctx.S.session?.local),
       launch: ctx.S.sessionLaunch }, withT);
   }
@@ -1469,7 +1753,7 @@ export function createSessionSidebar(ctx) {
           onclick: async (event) => {
             event.currentTarget.disabled = true;
             try {
-              const data = await sendQueuedNow(session.id, item.id);
+              const data = await sendQueuedNow(session.id, item.id, { project: sessionProjectId(session) });
               ctx.toast?.(t(data.mode === "interrupt" ? "session.toast.sent_now_interrupt" : "session.toast.sent_now"), "ok");
               stickToBottom = true;
             } catch (err) { ctx.toast?.(err.message, "err"); }
@@ -1477,16 +1761,18 @@ export function createSessionSidebar(ctx) {
         }, t(item.status === "failed" ? "session.steer.retry" : interrupt ? "session.steer.send_now_interrupt_short" : "session.steer.send_now")),
         item.status === "failed" ? h("button", {
           class: "icon-btn", type: "button", title: t("session.steer.remove"), "aria-label": t("session.steer.remove"),
-          onclick: () => api.sessionRemoveSteer(session.id, item.id).then((data) => { if (data.session) sessionStream.patchSession(data.session); })
+          onclick: () => removeQueuedSteer(session.id, item.id, { project: sessionProjectId(session) })
             .catch((err) => ctx.toast?.(err.message, "err")),
         }, icon("x", "sm")) : null)));
   }
 
   function paintComposer(force = false) {
     const session = current();
+    const targetPid = activeSessionProject(session);
+    const activePresets = presetsFor(targetPid);
     const cur = session ? peekSessionChoices(session.id) : null;
     const signature = [
-      selectedId, session?.status || "", busy, pickerOpen, configOpen, Boolean(presets),
+      scope, targetPid, selectedId, session?.status || "", busy, pickerOpen, configOpen, Boolean(activePresets),
       workerPanelOpen, selectedWorkerId, workerList.loading, workers.map((w) => `${w.id}:${w.online ? 1 : 0}`).join(","),
       choice.platform, choice.model_account, choice.model,
       cur ? `${cur.platform}:${cur.model_account}:${cur.account_explicit ? 1 : 0}:${cur.model}:${cur.effort}:${cur.access_mode}:${cur.worker_id || ""}:${cur.worker_explicit ? 1 : 0}:${cur.dirty ? 1 : 0}` : "",
@@ -1524,7 +1810,7 @@ export function createSessionSidebar(ctx) {
     const session = current();
     if (!session) return;
     try {
-      await stopAgentSession(session.id);
+      await stopAgentSession(session.id, { project: sessionProjectId(session) });
       ctx.toast?.(t("tasks.status.stopping"), "ok");
     } catch (err) { ctx.toast?.(err.message, "err"); }
   }
@@ -1540,7 +1826,9 @@ export function createSessionSidebar(ctx) {
     paintComposer(true);
     try {
       if (action === "create") {
-        const preset = pickPreset(composerProviders(presets || []).providers, choice.platform);
+        const targetPid = activeSessionProject(null);
+        const activePresets = presetsFor(targetPid) || [];
+        const preset = pickPreset(composerProviders(activePresets).providers, choice.platform);
         if (!preset) throw new Error(t("session.sidebar.no_provider"));
         const allowedAccess = accessChoices(preset);
         const preferredAccess = defaultSessionAccess();
@@ -1552,7 +1840,7 @@ export function createSessionSidebar(ctx) {
           ...(selectedWorkerId ? { worker_id: selectedWorkerId, session_type: "remote_worker" } : {}),
           title: newSessionTitle(text) || newSessionTitle(newContext[0]?.label || ""),
           prompt: text, context: [...newContext.map((item) => item.attachment), ...imageContext(images())],
-        });
+        }, { project: targetPid });
         workerPanelOpen = false;
         releaseImages(images());
         sessionImages.delete("");
@@ -1561,8 +1849,13 @@ export function createSessionSidebar(ctx) {
         drafts.delete(NEW_SESSION);
         input.value = "";
         if (created?.id) {
-          sessions = [created, ...sessions.filter((item) => item.id !== created.id)];
-          selected(created.id);
+          const enriched = targetPid && !created.project_id
+            ? { ...created, project_id: targetPid, project_name: projectMap().get(targetPid)?.name || targetPid }
+            : created;
+          const createdPid = sessionProjectId(enriched);
+          if (projectFilter && createdPid && createdPid !== projectFilter) projectFilter = "";
+          sessions = [enriched, ...sessions.filter((item) => item.id !== enriched.id)];
+          selected(enriched.id);
         }
       } else {
         const mode = composerModeEn(session, withT).mode;
@@ -1577,6 +1870,7 @@ export function createSessionSidebar(ctx) {
         const data = await sendSessionMessage(session, text, {
           mode, context: [...contextPayload(session.id), ...imageContext(images())],
           choices: sendChoices, now: now && mode === "steer", nextTurnOverride,
+          project: sessionProjectId(session),
         });
         releaseImages(images());
         sessionImages.delete(session.id);
@@ -1594,7 +1888,7 @@ export function createSessionSidebar(ctx) {
         drafts.delete(session.id);
         input.value = "";
         stickToBottom = true;
-        sessionStream.transcript(viewKey()).catch(() => {});
+        activeStream().transcript(viewKey()).catch(() => {});
       }
     } catch (err) {
       ctx.toast?.(err.message, "err");
@@ -1614,19 +1908,32 @@ export function createSessionSidebar(ctx) {
     el,
     newSession,
     openPage,
+    setScope,
+    syncRouteScope,
+    get scope() { return scope; },
     /**
      * "Message agent" on an agent session ARK runs: select it, put the
      * node (if any) into its context and focus the composer.
      */
-    async openSession(id, { unit = "" } = {}) {
+    async openSession(id, { unit = "", projectId = "" } = {}) {
       if (!id) return;
       if (external.target) setExternal("");
-      if (!sessions.some((session) => session.id === id)) await sessionStream.refreshSessions().catch(() => {});
+      const pid = String(projectId || "").trim();
+      if (pid) rememberSessionProject(id, pid);
+      if ((pid && pid !== (ctx.S.project?.id || "")) || ctx.S.tab === "myboard") {
+        if (scope !== SCOPE_ALL) setScope(SCOPE_ALL, { persist: false });
+      }
+      if (projectFilter && pid && pid !== projectFilter) projectFilter = "";
+      if (!sessions.some((session) => session.id === id)) await activeStream().refreshSessions().catch(() => {});
+      const targetSession = sessions.find((session) => session.id === id) || null;
+      const resolvedPid = pid || sessionProjectId(targetSession);
+      if (projectFilter && resolvedPid && resolvedPid !== projectFilter) projectFilter = "";
       if (id !== selectedId) selected(id);
+      headSignature = "";
       paintHead();
       paintComposer(true);
       if (unit) {
-        try { await attachSessionContext(id, { kind: "unit", uid: unit }); } catch (err) { ctx.toast?.(err.message, "err"); }
+        try { await attachSessionContext(id, { kind: "unit", uid: unit }, { project: resolvedPid || sessionProjectId(current()) }); } catch (err) { ctx.toast?.(err.message, "err"); }
       }
       requestAnimationFrame(() => input.focus());
     },
@@ -1648,19 +1955,20 @@ export function createSessionSidebar(ctx) {
     },
     get listMode() { return el.classList.contains("list-mode"); },
     refreshList() {
-      sessionStream.refreshSessions().catch(() => {});
+      activeStream().refreshSessions().catch(() => {});
       listOwner?.querySelector("[data-session-library]")?.reload?.();
     },
     // The view became visible (first show included).
     shown() {
+      syncRouteScope();
       if (external.target) external.shown();
-      else external.refreshList();
+      else if (scope === SCOPE_PROJECT) external.refreshList();
       syncFollow();
       paintHead();
       paintComposer(true);
       scheduler.request();
       scheduler.flush();
-      if (!listLoaded) sessionStream.refreshSessions().catch(() => {});
+      if (!listLoaded) activeStream().refreshSessions().catch(() => {});
       workerList.ensure();
     },
     relocalize() {
@@ -1670,6 +1978,10 @@ export function createSessionSidebar(ctx) {
       statusSignature = "";
       blockNodes.clear();
       clear(column);
+      scopeSwitch.setAttribute("aria-label", t("session.sidebar.scope_label"));
+      scopeAllBtn.textContent = t("session.sidebar.scope_all");
+      scopeProjBtn.textContent = t("session.sidebar.scope_project");
+      projFilterSelect.setAttribute("aria-label", t("session.sidebar.filter_project"));
       switcher.setAttribute("aria-label", t("session.sidebar.switch"));
       input.setAttribute("aria-label", t("tasks.thread.composer_label"));
       input.title = t("tasks.thread.composer_keys");

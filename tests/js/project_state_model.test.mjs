@@ -91,6 +91,7 @@ test("app.js: a safe start drops the tab project's snapshot before any restore",
   const drop = app.indexOf("if (startGuard.safe) projectStates.drop(S.project?.id);");
   const restore = app.indexOf("bootPlan = restorePlan(projectStates.get(S.project?.id));");
   assert.ok(drop > 0 && restore > drop, "drop comes first");
+  assert.ok(app.indexOf("if (startGuard.safe) clearSavedGraphMemory();") > drop, "safe start clears graph memory");
   assert.match(app, /if \(!startGuard\.safe && desktopHub\(\)/);
   // A switch saves the page being left before the menu closes the inspector.
   assert.ok(app.indexOf("saveProjectState();\n  beforeOpen?.(project);") > 0);
@@ -101,7 +102,15 @@ test("stale or hostile values are cleaned", () => {
     v: 1, route: "javascript:alert(1)", view: "<img>", graphLayout: "spiral",
     unit: { ref: "T-1\"><script>", scroll: -5 },
     sessions: { selected: "x".repeat(300), query: 5 },
-    cameras: { "pA:map": { zoom: "nan", pan: { x: 0, y: 0 } }, "pA:ok": { zoom: 1, pan: { x: 1, y: 2 }, layout: "tree" }, "pA:t": { zoom: 1, pan: { x: 0, y: 0 }, layout: "timeline" } },
+    cameras: {
+      "pA:map": { zoom: "nan", pan: { x: 0, y: 0 } },
+      "pA:nullpan": { zoom: 1, pan: { x: null, y: 0 }, layout: "force" },
+      "pA:nullzoom": { zoom: null, pan: { x: 0, y: 0 }, layout: "force" },
+      "pA:empty": { zoom: 1, pan: { x: "", y: 0 }, layout: "force" },
+      "pA:huge": { zoom: 1, pan: { x: 2e5, y: 0 }, layout: "force" },
+      "pA:ok": { zoom: 1, pan: { x: 1, y: 2 }, layout: "tree" },
+      "pA:t": { zoom: 1, pan: { x: 0, y: 0 }, layout: "timeline" },
+    },
     scrolls: [{ sel: "div[onclick]", index: 0, top: 1 }, { sel: "section.page", index: 2, top: -4 }],
   };
   const out = normalizeSnapshot(raw);

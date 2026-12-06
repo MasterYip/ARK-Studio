@@ -418,9 +418,21 @@ public class WebActivity extends BaseActivity {
 
     @Override
     protected void onDestroy() {
+        if (pendingFiles != null) {
+            try { pendingFiles.onReceiveValue(null); } catch (Throwable ignored) {}
+            pendingFiles = null;
+        }
         if (web != null) {
-            web.removeJavascriptInterface("ARKAndroidTheme");
-            web.destroy();
+            try {
+                web.stopLoading();
+                web.removeJavascriptInterface("ARKAndroidTheme");
+                web.setWebChromeClient(null);
+                web.setWebViewClient(new WebViewClient());
+                web.setDownloadListener(null);
+                if (stage != null) stage.removeView(web);
+                web.destroy();
+            } catch (Throwable ignored) {}
+            web = null;
         }
         super.onDestroy();
     }
@@ -437,7 +449,7 @@ public class WebActivity extends BaseActivity {
      */
     @Override
     public void onBackPressed() {
-        if (web == null) {
+        if (web == null || (stage != null && stage.indexOfChild(web) < 0)) {
             toServerList();
             return;
         }
@@ -445,6 +457,7 @@ public class WebActivity extends BaseActivity {
         backPending = true;
         web.evaluateJavascript("(window.ARKAndroidBack && window.ARKAndroidBack()) === true", value -> {
             backPending = false;
+            if (isFinishing() || isDestroyed()) return;
             if ("true".equals(value)) {
                 backGate.reset();
                 return;

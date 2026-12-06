@@ -261,4 +261,60 @@ public class ContextMenusTest {
 
         assertTrue(LineMenu.buildItems("", "", false, false, true, null).isEmpty());
     }
+
+    @Test
+    public void nodeMenuBuildsDesktopParityPayloadFromSimpleFeedItem() throws Exception {
+        JSONObject raw = new JSONObject()
+                .put("uid", "T-0321")
+                .put("type", "task")
+                .put("status", "review")
+                .put("title", "Long press context menu")
+                .put("topics", new JSONArray().put(new JSONObject().put("uid", "TP-0014").put("title", "Android")));
+        com.masteryip.arkstudio.model.SimpleFeedModel.FeedItem item =
+                new com.masteryip.arkstudio.model.SimpleFeedModel.FeedItem(
+                        "T-0321",
+                        com.masteryip.arkstudio.model.SimpleFeedModel.TargetKind.UNIT,
+                        "T-0321",
+                        "",
+                        "",
+                        "prj_other",
+                        "OtherProject",
+                        "Long press context menu",
+                        "",
+                        "",
+                        "",
+                        com.masteryip.arkstudio.model.SimpleFeedModel.KIND_ACCEPTANCE,
+                        "review",
+                        "task",
+                        "review",
+                        true,
+                        Collections.emptyList(),
+                        "MasterYip",
+                        "2026-12-05T18:00:00Z",
+                        2,
+                        1,
+                        raw,
+                        null);
+        JSONObject built = NodeMenu.buildUnitJsonFromFeedItem(item);
+        assertEquals("T-0321", built.getString("uid"));
+        assertEquals("task", built.getString("type"));
+        assertEquals("review", built.getString("status"));
+        assertTrue(built.getBoolean("new"));
+
+        List<String> ids = idsOf(NodeMenu.buildItems(built, true, false, true, null));
+        assertTrue(ids.contains(NodeMenu.ID_DETAILS));
+        assertTrue(ids.contains(NodeMenu.ID_OPEN_TOPIC));
+        assertTrue(ids.contains(NodeMenu.ID_EDITOR));
+        assertTrue(ids.contains(NodeMenu.ID_LOCATE));
+        assertTrue(ids.contains(NodeMenu.ID_HISTORY));
+        assertTrue(ids.contains(NodeMenu.ID_MARK_READ));
+        assertTrue(ids.contains(NodeMenu.ID_STATUS));
+        assertTrue(ids.contains(NodeMenu.ID_DISPATCH));
+        assertTrue(ids.contains(NodeMenu.ID_MARKERS));
+        assertTrue(ids.contains(NodeMenu.ID_ASSIGNEE));
+        assertTrue(ids.contains(NodeMenu.ID_ADD_TOPIC));
+        assertTrue(ids.contains(NodeMenu.ID_EXPORT_BUNDLE));
+        assertTrue(ids.contains(NodeMenu.ID_COPY_UID));
+        assertTrue(ids.contains(NodeMenu.ID_TRASH));
+    }
 }

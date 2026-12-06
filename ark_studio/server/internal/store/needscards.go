@@ -54,10 +54,12 @@ type NeedsCard struct {
 	// work ("branch:" tags without the prefix), a plain excerpt of its body
 	// and its own assignee; a decision also the start of its body (Body,
 	// for the quick picks of its options).
-	Lines    []string
-	Excerpt  string
-	Body     string
-	Assignee string
+	Lines      []string
+	Excerpt    string
+	Body       string
+	Assignee   string
+	MediaCount int64
+	Comments   int64
 }
 
 // NeedsCards lists the Needs you cards of the database, groups first.
@@ -239,14 +241,39 @@ func withCardDetails(ctx context.Context, q sqlitedb.Querier, cards []NeedsCard,
 		}
 	}
 	lines := map[int64][]string{}
+	mediaCounts := map[int64]int64{}
+	unitComments := map[int64][2]int64{}
 	if len(ids) > 0 {
+		idArgs := sqlitedb.Args(ids)
 		tags, err := groupRows(ctx, q, "SELECT unit_id, tag FROM unit_tags WHERE tag LIKE 'branch:%' AND unit_id IN ({marks}) ORDER BY tag",
-			sqlitedb.Args(ids))
+			idArgs)
 		if err != nil {
 			return nil, err
 		}
 		for _, t := range tags {
 			lines[t.Int("unit_id")] = append(lines[t.Int("unit_id")], strings.TrimPrefix(t.Str("tag"), "branch:"))
+		}
+		mcounts, err := groupRows(ctx, q, "SELECT unit_id, COUNT(*) AS n FROM unit_media WHERE unit_id IN ({marks}) GROUP BY unit_id", idArgs)
+		if err != nil {
+			return nil, err
+		}
+		for _, mc := range mcounts {
+			mediaCounts[mc.Int("unit_id")] = mc.Int("n")
+		}
+		unitComments, err = commentCounts(ctx, q, idArgs)
+		if err != nil {
+			return nil, err
+		}
+	}
+	groupComments := map[int64]int64{}
+	if len(groupIDs) > 0 {
+		gcounts, err := groupRows(ctx, q, "SELECT group_id, COUNT(*) AS n FROM review_group_comments WHERE group_id IN ({marks}) GROUP BY group_id",
+			sqlitedb.Args(groupIDs))
+		if err != nil {
+			return nil, err
+		}
+		for _, gc := range gcounts {
+			groupComments[gc.Int("group_id")] = gc.Int("n")
 		}
 	}
 	for gid, idx := range groupCardIdx {
@@ -262,8 +289,11 @@ func withCardDetails(ctx context.Context, q sqlitedb.Querier, cards []NeedsCard,
 		if sum := groupSummaries[cards[idx].Ref]; sum != "" {
 			cards[idx].Excerpt = pytext.Excerpt(pytext.NoteLineRe.ReplaceAllString(sum, ""), 600)
 		}
+		cards[idx].Comments = groupComments[gid]
 		seenLine := map[string]bool{}
+		var memberMedia int64
 		for _, uid := range groupMemberUnitIDs[gid] {
+			memberMedia += mediaCounts[uid]
 			for _, ln := range lines[uid] {
 				if !seenLine[ln] {
 					seenLine[ln] = true
@@ -271,13 +301,17 @@ func withCardDetails(ctx context.Context, q sqlitedb.Querier, cards []NeedsCard,
 				}
 			}
 		}
+		cards[idx].MediaCount = memberMedia
 	}
 	for i := range cards {
 		r, ok := byUID[cards[i].Ref]
 		if !ok {
 			continue
 		}
-		cards[i].Lines = lines[r.Int("id")]
+		uid := r.Int("id")
+		cards[i].Lines = lines[uid]
+		cards[i].MediaCount = mediaCounts[uid]
+		cards[i].Comments = unitComments[uid][0]
 		cards[i].Excerpt = pytext.Excerpt(pytext.NoteLineRe.ReplaceAllString(r.Str("body"), ""), 600)
 		cards[i].Assignee, _ = r.Get("assignee").(string)
 		if cards[i].Kind == "decision" {

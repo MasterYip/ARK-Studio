@@ -183,24 +183,46 @@ func (c *reqCtx) agentRulesGet(p *project.Project) error {
 	return err
 }
 
-// sessionCoreRules are the core rules a session ARK launches is told
-// (sessions/preamble.go): the project's and the launching person's
-// composed rules, English lines.
-func (c *reqCtx) sessionCoreRules(p *project.Project, actor string) string {
+// sessionRules composes the rules of a project with the person's own; nil
+// when they cannot be read.
+func (c *reqCtx) sessionRules(p *project.Project, actor string) *agentrules.Composed {
 	cat, err := agentrules.Default()
 	if err != nil {
-		return ""
+		return nil
 	}
 	if actor == "" {
 		actor = c.actor()
 	}
 	proj, err := agentrules.Load(agentrules.ProjectFile(p.Path))
 	if err != nil {
-		return ""
+		return nil
 	}
 	pers, err := agentrules.Load(agentrules.PersonalFile(assistcfg.PrivateDir(), actor))
 	if err != nil {
+		return nil
+	}
+	comp := cat.Compose(proj, pers)
+	return &comp
+}
+
+// sessionCoreRules are the core rules a session ARK launches is told
+// (sessions/preamble.go): the project's and the launching person's
+// composed rules, English lines.
+func (c *reqCtx) sessionCoreRules(p *project.Project, actor string) string {
+	comp := c.sessionRules(p, actor)
+	if comp == nil {
 		return ""
 	}
-	return strings.Join(cat.Compose(proj, pers).Lines.EN, "\n")
+	return strings.Join(comp.Lines.EN, "\n")
+}
+
+// sessionCoreRulesVersion is the version of those lines (GET
+// /api/agent/v1/rules "version"), named in the rules reminder every later
+// turn of an Antigravity or Gemini conversation carries (preamble.go).
+func (c *reqCtx) sessionCoreRulesVersion(p *project.Project, actor string) string {
+	comp := c.sessionRules(p, actor)
+	if comp == nil {
+		return ""
+	}
+	return comp.Version
 }

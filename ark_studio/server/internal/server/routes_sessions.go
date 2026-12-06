@@ -502,11 +502,26 @@ func (c *reqCtx) sessionHooks() *sessions.Hooks {
 			return c.sessionFolder(p, in.Actor, in.TaskRef)
 		},
 		CoreRules: func(projectID, actor string) string {
-			p, err := c.require("read")
-			if err != nil || p.ID() != projectID {
-				return ""
+			p := c.project
+			if p == nil || p.ID() != projectID {
+				var err error
+				p, err = c.require("read")
+				if err != nil || p == nil || p.ID() != projectID {
+					return ""
+				}
 			}
 			return c.sessionCoreRules(p, actor)
+		},
+		CoreRulesVersion: func(projectID, actor string) string {
+			p := c.project
+			if p == nil || p.ID() != projectID {
+				var err error
+				p, err = c.require("read")
+				if err != nil || p == nil || p.ID() != projectID {
+					return ""
+				}
+			}
+			return c.sessionCoreRulesVersion(p, actor)
 		},
 		AgentConfig:  func(actor string) (*pyjson.Object, error) { return c.agentConfigFor(actor) },
 		AssistantKey: func(actor string) (string, error) { return c.assistantKeyFor(actor) },
@@ -614,6 +629,46 @@ func (c *reqCtx) filterSessionListing(data *pyjson.Object) (*pyjson.Object, erro
 	return payload.Set("sessions", items).Set("counts", counts).Set("total", int64(len(items))), nil
 }
 
+// filterSessionListingAll lists accessible sessions across all readable,
+// non-archived projects and enriches each item with project_id & project_name.
+func (c *reqCtx) filterSessionListingAll(data *pyjson.Object) (*pyjson.Object, error) {
+	allowed, projectNames, err := c.accessibleAllProjectSessions()
+	if err != nil {
+		return nil, err
+	}
+	payload := data.Copy()
+	items := []any{}
+	counts := pyjson.NewObject()
+	for _, item := range objectList(data.Value("sessions")) {
+		if !allowed[strOrEmpty(item.Value("id"))] {
+			continue
+		}
+		entry := item.Copy()
+		projObj, _ := entry.Value("project").(*pyjson.Object)
+		pid := ""
+		pname := ""
+		if projObj != nil {
+			pid = strOrEmpty(projObj.Value("id"))
+			pname = strOrEmpty(projObj.Value("name"))
+		}
+		if resolved, ok := projectNames[pid]; ok && resolved != "" {
+			pname = resolved
+		}
+		if pname == "" {
+			pname = pid
+		}
+		entry.Set("project_id", pid).Set("project_name", pname)
+		if projObj != nil && strOrEmpty(projObj.Value("name")) == "" && pname != "" {
+			entry.Set("project", projObj.Copy().Set("name", pname))
+		}
+		items = append(items, entry)
+		key := strOrEmpty(entry.Value("status"))
+		n, _ := counts.Value(key).(int64)
+		counts.Set(key, n+1)
+	}
+	return payload.Set("scope", "all").Set("sessions", items).Set("counts", counts).Set("total", int64(len(items))), nil
+}
+
 // filterSessionGroupsFull is Handler._filter_session_groups (whole reply).
 func (c *reqCtx) filterSessionGroupsFull(data *pyjson.Object) (*pyjson.Object, error) {
 	groups, err := c.filterSessionGroups(data)
@@ -657,6 +712,9 @@ func (c *reqCtx) sessionsGet(path string) error {
 	case "/api/agent-sessions/groups":
 		return c.okErr(c.filterSessionGroupsFull(m.Groups()))
 	case "/api/agent-sessions":
+		if c.query.First("scope", "") == "all" {
+			return c.okErr(c.filterSessionListingAll(m.List()))
+		}
 		return c.okErr(c.filterSessionListing(m.List()))
 	}
 	guard := func(id string) error { return c.guardSessionAccess(id, "read") }

@@ -216,16 +216,25 @@ public final class SimpleSearchActivity extends BaseActivity {
         }
     }
 
+    private static final java.util.concurrent.ExecutorService AI_STREAM_POOL =
+            java.util.concurrent.Executors.newFixedThreadPool(2, r -> {
+                Thread t = new Thread(r, "ark-ai-search-stream");
+                t.setDaemon(true);
+                return t;
+            });
+
     @Override
     protected void onPause() {
         super.onPause();
         stopLiveAnimations();
+        aiPaintQueued = false;
         Async.main().removeCallbacks(aiPaintTask);
     }
 
     @Override
     protected void onDestroy() {
         stopLiveAnimations();
+        aiPaintQueued = false;
         Async.main().removeCallbacks(aiPaintTask);
         super.onDestroy();
     }
@@ -466,6 +475,8 @@ public final class SimpleSearchActivity extends BaseActivity {
         showingResults = false;
         aiGen++;
         searchGen++;
+        aiPaintQueued = false;
+        Async.main().removeCallbacks(aiPaintTask);
         stopLiveAnimations();
         paintLandingHeader(showKeyboard);
         paintLandingBody();
@@ -892,9 +903,11 @@ public final class SimpleSearchActivity extends BaseActivity {
             for (SimpleFeedModel.FeedItem it : merged) {
                 if (!it.unitUid.isEmpty()) seen.add(it.projectId + "\n" + it.unitUid);
             }
+            final long deadlineNs = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(15);
             for (Future<List<SimpleFeedModel.FeedItem>> fut : futures) {
                 try {
-                    List<SimpleFeedModel.FeedItem> chunk = fut.get();
+                    long remMs = Math.max(1L, java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(deadlineNs - System.nanoTime()));
+                    List<SimpleFeedModel.FeedItem> chunk = fut.get(remMs, java.util.concurrent.TimeUnit.MILLISECONDS);
                     if (chunk != null) {
                         for (SimpleFeedModel.FeedItem it : chunk) {
                             String k = it.projectId + "\n" + it.unitUid;
@@ -903,6 +916,8 @@ public final class SimpleSearchActivity extends BaseActivity {
                             }
                         }
                     }
+                } catch (java.util.concurrent.TimeoutException ignored) {
+                    fut.cancel(true);
                 } catch (Exception ignored) {}
             }
             return SimpleFeedModel.filterItems(
@@ -933,8 +948,8 @@ public final class SimpleSearchActivity extends BaseActivity {
 
         final String prompt = "请作为 AI 搜索助手，结合 ARK 工作台中的相关节点、决策与进展，简明扼要、分点回答用户搜索的主题：「"
                 + query + "」。如引用到具体节点请标注其编号（如 T-xxxx）。";
-        final ArkClient client = api.withTimeouts(8000, 180000);
-        SimpleFeedCache.submit(() -> {
+        final ArkClient client = api.copyWithTimeouts(8000, 180000);
+        AI_STREAM_POOL.submit(() -> {
             try {
                 JSONObject res = client.chatStream(
                         new JSONObject().put("message", prompt),
@@ -1351,6 +1366,7 @@ public final class SimpleSearchActivity extends BaseActivity {
         row.addView(meta, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 6, 0, 0));
 
         Ui.clickable(row, v -> openResultItem(item));
+        NodeMenu.attachFeedItem(this, row, item, () -> openResultItem(item), this::reload);
         return row;
     }
 

@@ -47,8 +47,8 @@ func TestRuntimePulseOverviewBoardAndSlimOpen(t *testing.T) {
 		t.Fatalf("needs_breakdown mismatch: %v", nb)
 	}
 	ts := pulse["token_series"].(map[string]any)
-	if buckets, _ := ts["buckets"].([]any); len(buckets) != 12 {
-		t.Fatalf("expected 12 token_series buckets, got %d", len(buckets))
+	if buckets, _ := ts["buckets"].([]any); len(buckets) != 60 {
+		t.Fatalf("expected 60 token_series buckets, got %d", len(buckets))
 	}
 	gs := pulse["gpu_series"].(map[string]any)
 	if buckets, _ := gs["buckets"].([]any); len(buckets) < 1 {
@@ -117,13 +117,13 @@ func TestRuntimePulseWindowsAndDeviceAliases(t *testing.T) {
 		wantBkt   float64
 		wantCnt   int
 	}{
-		{"1h", "1h", 60, 5, 12},
-		{"6h", "6h", 360, 30, 12},
-		{"24h", "24h", 1440, 120, 12},
-		{"7d", "7d", 10080, 720, 14},
-		{"30d", "30d", 43200, 1440, 30},
-		{"15m", "1h", 60, 5, 12},
-		{"invalid", "1h", 60, 5, 12},
+		{"1h", "1h", 60, 1, 60},
+		{"6h", "6h", 360, 5, 72},
+		{"24h", "24h", 1440, 15, 96},
+		{"7d", "7d", 10080, 120, 84},
+		{"30d", "30d", 43200, 360, 120},
+		{"15m", "1h", 60, 1, 60},
+		{"invalid", "1h", 60, 1, 60},
 	}
 
 	for _, tc := range cases {
@@ -273,8 +273,8 @@ func TestRuntimePulseHistorical7dAnd30dSessions(t *testing.T) {
 
 	ov7d := mustOK(t, gpuCall(t, app, "GET", "/api/project/overview?pulse_window=7d", nil, nil), "ov 7d")
 	ts7d := ov7d.body["runtime_pulse"].(map[string]any)["token_series"].(map[string]any)
-	if len(ts7d["buckets"].([]any)) != 14 {
-		t.Fatalf("7d expected 14 buckets, got %d", len(ts7d["buckets"].([]any)))
+	if len(ts7d["buckets"].([]any)) != 84 {
+		t.Fatalf("7d expected 84 buckets, got %d", len(ts7d["buckets"].([]any)))
 	}
 	if got := sumBuckets(ts7d); got != 1150 {
 		t.Fatalf("7d expected 1150 tokens (150+1000), got %v", got)
@@ -286,8 +286,8 @@ func TestRuntimePulseHistorical7dAnd30dSessions(t *testing.T) {
 
 	ov30d := mustOK(t, gpuCall(t, app, "GET", "/api/project/overview?pulse_window=30d", nil, nil), "ov 30d")
 	ts30d := ov30d.body["runtime_pulse"].(map[string]any)["token_series"].(map[string]any)
-	if len(ts30d["buckets"].([]any)) != 30 {
-		t.Fatalf("30d expected 30 buckets, got %d", len(ts30d["buckets"].([]any)))
+	if len(ts30d["buckets"].([]any)) != 120 {
+		t.Fatalf("30d expected 120 buckets, got %d", len(ts30d["buckets"].([]any)))
 	}
 	if got := sumBuckets(ts30d); got != 6150 {
 		t.Fatalf("30d expected 6150 tokens (150+1000+5000), got %v", got)
@@ -298,8 +298,8 @@ func TestRuntimePulseHistorical7dAnd30dSessions(t *testing.T) {
 	}
 	for _, raw := range ts30d["sessions"].([]any) {
 		s := raw.(map[string]any)
-		if bk := s["buckets"].([]any); len(bk) != 30 {
-			t.Fatalf("30d session %v expected 30 buckets, got %d", s["id"], len(bk))
+		if bk := s["buckets"].([]any); len(bk) != 120 {
+			t.Fatalf("30d session %v expected 120 buckets, got %d", s["id"], len(bk))
 		}
 	}
 }

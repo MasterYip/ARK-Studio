@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Light ARK Porcelain Board Widget Palette (R3 + D-0145 #631 refined 60% restrained blue) -->
+    <color name="widget_shell_start">#FFFFFF</color>
+    <color name="widget_shell_end">#F9FBFD</color>
+    <color name="widget_shell_stroke">#E1E5EB</color>
+
+    <color name="widget_tile_bg">#F7F9FC</color>
+    <color name="widget_tile_stroke">#E4EAF2</color>
+    <color name="widget_subcard_bg">#FFFFFF</color>
+    <color name="widget_subcard_stroke">#E6ECF4</color>
+    <color name="widget_scrollbar_thumb">#5264748B</color>
+    <color name="widget_icon_btn_bg">#F1F5F9</color>
+    <color name="widget_icon_btn_stroke">#E2E8F0</color>
+
+    <color name="widget_seg_track_bg">#EEF2F7</color>
+    <color name="widget_seg_track_stroke">#E2E8F0</color>
+    <color name="widget_tab_on_bg">#436EC0</color>
+    <color name="widget_tab_on_stroke">#436EC0</color>
+    <color name="widget_tab_on_text">#FFFFFF</color>
+    <color name="widget_tab_off_text">#64748B</color>
+
+    <color name="widget_ink_primary">#1A2231</color>
+    <color name="widget_ink_secondary">#475569</color>
+    <color name="widget_ink_muted">#64748B</color>
+    <color name="widget_accent_blue">#436EC0</color>
+    <color name="widget_divider">#E8EDF4</color>
+
+    <color name="widget_kpi_neutral_bg">#F5F7FA</color>
+    <color name="widget_kpi_neutral_stroke">#EDF0F5</color>
+    <color name="widget_kpi_unread_bg">#FFF7ED</color>
+    <color name="widget_kpi_unread_stroke">#FED7AA</color>
+    <color name="widget_kpi_run_bg">#F1F5FB</color>
+    <color name="widget_kpi_run_stroke">#D4DFEE</color>
+    <color name="widget_kpi_ok_bg">#F0FDF4</color>
+    <color name="widget_kpi_ok_stroke">#BBF7D0</color>
+
+    <color name="widget_coral_bg">#FFEDD5</color>
+    <color name="widget_coral_stroke">#FDBA74</color>
+    <color name="widget_coral_fg">#C2410C</color>
+    <color name="widget_warn_bg">#FEF3C7</color>
+    <color name="widget_warn_stroke">#FCD34D</color>
+    <color name="widget_warn_fg">#B45309</color>
+    <color name="widget_violet_bg">#EDE9FE</color>
+    <color name="widget_violet_stroke">#C4B5FD</color>
+    <color name="widget_violet_fg">#6D28D9</color>
+    <color name="widget_ok_bg">#ECFDF5</color>
+    <color name="widget_ok_stroke">#A7F3D0</color>
+    <color name="widget_ok_fg">#15803D</color>
+
+    <color name="widget_gslot_ours_bg">#EBF1FA</color>
+    <color name="widget_gslot_ours_stroke">#C4D5EE</color>
+    <color name="widget_gslot_ours_fg">#3B63B2</color>
+    <color name="widget_gslot_free_bg">#ECFDF5</color>
+    <color name="widget_gslot_free_stroke">#A7F3D0</color>
+    <color name="widget_gslot_free_fg">#15803D</color>
+    <color name="widget_gslot_other_bg">#FFFBEB</color>
+    <color name="widget_gslot_other_stroke">#FDE68A</color>
+    <color name="widget_gslot_other_fg">#B45309</color>
+    <color name="widget_gslot_idle_bg">#F1F5F9</color>
+    <color name="widget_gslot_idle_stroke">#E2E8F0</color>
+
+    <color name="widget_dot_on">#436EC0</color>
+    <color name="widget_dot_off">#CBD5E1</color>
+    <color name="widget_plat_bg">#EBF1FA</color>
+    <color name="widget_plat_fg">#3B63B2</color>
+    <color name="widget_badge_bg">#EF4444</color>
+    <color name="widget_badge_stroke">#FFFFFF</color>
+    <color name="widget_badge_fg">#FFFFFF</color>
+    <color name="widget_logo_right">#2563EB</color>
+    <color name="widget_logo_left">#1D4ED8</color>
+</resources>

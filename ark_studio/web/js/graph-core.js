@@ -199,11 +199,18 @@ export function stepForce(nodes, edges, byId, cfg, visibleRelations, dragged = n
     a.vx += dx / d * f; a.vy += dy / d * f;
     b.vx -= dx / d * f; b.vy -= dy / d * f;
   }
-  for (const node of nodes) {
+  for (let i = 0; i < nodes.length; i++) {
+    const node = nodes[i];
     if (node === dragged) { node.vx = node.vy = 0; continue; }
-    node.vx = Math.max(-30, Math.min(30, node.vx * (1 - cfg.damping)));
-    node.vy = Math.max(-30, Math.min(30, node.vy * (1 - cfg.damping)));
-    node.x += node.vx; node.y += node.vy;
+    const vx = Number.isFinite(node.vx) ? node.vx : 0;
+    const vy = Number.isFinite(node.vy) ? node.vy : 0;
+    const damp = Number.isFinite(cfg.damping) ? 1 - cfg.damping : 0.7;
+    node.vx = Math.max(-30, Math.min(30, vx * damp));
+    node.vy = Math.max(-30, Math.min(30, vy * damp));
+    const nx = node.x + node.vx;
+    const ny = node.y + node.vy;
+    node.x = Number.isFinite(nx) ? Math.max(-1e5, Math.min(1e5, nx)) : Math.cos(i * 2.399963) * 10;
+    node.y = Number.isFinite(ny) ? Math.max(-1e5, Math.min(1e5, ny)) : Math.sin(i * 2.399963) * 10;
   }
 }
 

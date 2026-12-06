@@ -287,8 +287,8 @@ func TestRuntimePulseAgentChildRollupAndTokenSeries(t *testing.T) {
 	// 3. Verify token_series.buckets (aggregate) and token_series.sessions (per-session multi-bucket curves).
 	ts := pulse["token_series"].(map[string]any)
 	aggBuckets := ts["buckets"].([]any)
-	if len(aggBuckets) != 12 {
-		t.Fatalf("expected 12 aggregate buckets, got %d", len(aggBuckets))
+	if len(aggBuckets) != 60 {
+		t.Fatalf("expected 60 aggregate buckets, got %d", len(aggBuckets))
 	}
 	sessCurves := ts["sessions"].([]any)
 	if len(sessCurves) != 3 {
@@ -310,8 +310,8 @@ func TestRuntimePulseAgentChildRollupAndTokenSeries(t *testing.T) {
 		t.Fatalf("unexpected s_main000001 curve summary: %v", c1)
 	}
 	c1Buckets := c1["buckets"].([]any)
-	if len(c1Buckets) != 12 {
-		t.Fatalf("expected 12 buckets on session curve, got %d", len(c1Buckets))
+	if len(c1Buckets) != 60 {
+		t.Fatalf("expected 60 buckets on session curve, got %d", len(c1Buckets))
 	}
 	nonZeroBuckets := 0
 	var c1Sum float64
@@ -330,7 +330,7 @@ func TestRuntimePulseAgentChildRollupAndTokenSeries(t *testing.T) {
 	}
 
 	// Verify aggregate bucket totals equal sum across all per-session curves.
-	for i := 0; i < 12; i++ {
+	for i := 0; i < 60; i++ {
 		var sessSum float64
 		for _, raw := range sessCurves {
 			sessSum += raw.(map[string]any)["buckets"].([]any)[i].(float64)

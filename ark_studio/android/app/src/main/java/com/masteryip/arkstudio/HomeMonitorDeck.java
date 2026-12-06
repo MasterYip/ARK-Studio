@@ -57,6 +57,13 @@ final class HomeMonitorDeck extends LinearLayout {
         this.varDevices = prefs.getString(KEY_VAR_DEVICES, "device-list");
         setOrientation(VERTICAL);
         paint();
+        if (pulse != null && a.session != null) {
+            boolean allProj = UiModeStore.isBoardAllProjects(a, a.session);
+            String scope = allProj
+                    ? a.getString(R.string.picker_all_projects)
+                    : (a.session.projectName.isEmpty() ? a.getString(R.string.simple_me_simple_board) : "#" + a.session.projectName);
+            BoardWidgetProvider.pushPulse(a, pulse, scope);
+        }
     }
 
     private void paint() {
@@ -307,7 +314,16 @@ final class HomeMonitorDeck extends LinearLayout {
                         Ui.margins(a, Ui.MATCH, Ui.WRAP, 13, 2, 0, 0));
             }
             if (!it.id.isEmpty()) {
-                Ui.clickable(row, v -> a.startActivity(RunActivity.intent(a, it.id, it.title)));
+                Runnable openSession = () -> a.startActivity(RunActivity.intent(a, it.id, it.title));
+                Ui.clickable(row, v -> openSession.run());
+                try {
+                    org.json.JSONObject stub = new org.json.JSONObject()
+                            .put("id", it.id)
+                            .put("title", it.title)
+                            .put("status", it.state);
+                    com.masteryip.arkstudio.ui.ActionSheet.bindLongPress(row, () -> SessionMenu.show(
+                            a, stub, null, true, openSession, a::reload, a::reload));
+                } catch (org.json.JSONException ignored) {}
             }
             host.addView(row);
             if (i < cap - 1) host.addView(Ui.divider(a));
@@ -353,8 +369,15 @@ final class HomeMonitorDeck extends LinearLayout {
             return;
         }
         boolean dark = Ui.isDark(a);
-        long peak = Math.max(1L, ts.peakBucket());
         int cap = Math.min(4, sessions.size());
+        long[][] sampled = new long[cap][];
+        long peak = 1L;
+        for (int i = 0; i < cap; i++) {
+            sampled[i] = HomePulseModel.downsampleBuckets(sessions.get(i).buckets, 18);
+            for (long v : sampled[i]) {
+                if (v > peak) peak = v;
+            }
+        }
         for (int i = 0; i < cap; i++) {
             HomePulseModel.TokenSessionSeries s = sessions.get(i);
             LinearLayout lane = Ui.column(a);
@@ -369,11 +392,12 @@ final class HomeMonitorDeck extends LinearLayout {
 
             LinearLayout strip = Ui.row(a);
             strip.setPadding(0, Ui.dp(a, 4), 0, 0);
-            int len = s.buckets.length;
+            long[] cells = sampled[i];
+            int len = cells.length;
             if (len > 0) {
                 for (int b = 0; b < len; b++) {
                     View cell = new View(a);
-                    float ratio = s.buckets[b] / (float) peak;
+                    float ratio = cells[b] / (float) peak;
                     int alpha = ratio <= 0f ? 28 : Math.min(255, Math.round(70 + ratio * 185));
                     int fill = ratio <= 0f ? Ui.codeBg(a)
                             : androidx.core.graphics.ColorUtils.setAlphaComponent(color, alpha);
@@ -458,7 +482,7 @@ final class HomeMonitorDeck extends LinearLayout {
                 row.addView(Ui.oneLine(Ui.small(a, meta.toString())),
                         Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 2, 0, 0));
             }
-            Ui.clickable(row, v -> {
+            Runnable openJob = () -> {
                 if (UiModeStore.isSimpleMode(a, a.session)) {
                     if (!job.taskRef.isEmpty()) {
                         a.startActivity(SimpleFeedDetailActivity.intentForUnit(
@@ -468,6 +492,34 @@ final class HomeMonitorDeck extends LinearLayout {
                 }
                 if (!job.taskRef.isEmpty()) ReviewUi.openUnit(a, job.taskRef, "task");
                 else a.select(ShellActivity.TAB_GPU);
+            };
+            Ui.clickable(row, v -> openJob.run());
+            com.masteryip.arkstudio.ui.ActionSheet.bindLongPress(row, () -> {
+                if (!job.taskRef.isEmpty()) {
+                    try {
+                        org.json.JSONObject taskStub = new org.json.JSONObject()
+                                .put("uid", job.taskRef)
+                                .put("type", "task")
+                                .put("title", job.name)
+                                .put("status", job.state);
+                        NodeMenu.showForProject(a, a.session.projectId, a.session.projectName,
+                                taskStub, true, openJob, null, a::reload);
+                        return;
+                    } catch (org.json.JSONException ignored) {}
+                }
+                com.masteryip.arkstudio.ui.ActionSheet.Builder sheet = com.masteryip.arkstudio.ui.ActionSheet.with(a)
+                        .title(job.name)
+                        .add(com.masteryip.arkstudio.ui.ActionSheet.Item.of("open", a.getString(R.string.open),
+                                R.drawable.ic_web_external, 1, openJob));
+                String copyVal = !job.taskRef.isEmpty() ? job.taskRef : job.name;
+                if (!copyVal.isEmpty()) {
+                    sheet.add(com.masteryip.arkstudio.ui.ActionSheet.Item.of("copy", a.getString(R.string.cm_copy_id),
+                            R.drawable.ic_web_copy, 2, () -> {
+                                com.masteryip.arkstudio.ui.ActionSheet.copyToClipboard(a, "GPU Job", copyVal);
+                                a.toast(a.getString(R.string.cm_copied, copyVal));
+                            }));
+                }
+                sheet.show();
             });
             host.addView(row);
             if (i < cap - 1) host.addView(Ui.divider(a));

@@ -1,15 +1,19 @@
-import { h, clear, typeColor, fmtDate, fmtDateTime, relativeTime, dueState, typeBadge, statusPill, impDot, tagChip, avatarFor, copyText, linksLabel } from "./dom.js";
+import { h, clear, typeColor, fmtDate, fmtDateTime, relativeTime, dueState, typeBadge, statusPill, impDot, tagChip, avatarFor, copyText, linksLabel } from "./dom-core.js";
 import { t, getLang, typeLabel, statusLabel, impLabel, relLabel, nsLabel } from "./i18n.js";
 import { icon } from "./icons.js";
 import { api } from "./api.js";
 import { sortNeedsValues } from "./needs-model.js";
-import { S, baseTypes, selectedTypes, typeChips, selectedStatuses, selectedImportance, activeFilterCount, filterDiffFromDefault, hasFilterDefault } from "./state.js";
+import {
+  S, baseTypes, selectedTypes, typeChips, selectedStatuses, selectedImportance, activeFilterCount,
+  filterDiffFromDefault, hasFilterDefault, emptyFilters, normalizeFilters, toggleTypeFilter,
+  toggleStatusFilter, toggleImportanceFilter, RECENT_DAYS,
+} from "./state.js";
 import { openContextMenu } from "./context-menu.js";
 import { attachChipGroupMenu, railChip } from "./filter-chip-menu.js";
+import { applyRailGroup } from "./filter-group-model.js";
 import { tagTree } from "./tag-tree.js";
 import { applyToggle, buildTagTree, subtreePaths, treePaths } from "./tag-tree-model.js";
 import { assigneeChip, assigneeFilterSection } from "./assignee.js";
-import { renderArkImportRail } from "./import-ark.js";
 import { isArkSource, rememberInfoHubPath } from "./import-ark-model.js";
 import { displayName } from "./users.js";
 import { agentTitle, arkSessionOf, sessionIdOf, shortSessionId } from "./agent-names.js";
@@ -823,6 +827,48 @@ export async function openAssistant(ctx) {
 export function renderFilterRail(host, ctx, options = {}) {
   if (options.embedded) return buildFilterRail(host, ctx, options);
   return keepView(host, () => buildFilterRail(host, ctx, options));
+}
+
+// ARK's own filter rail, bound to the source's filters (S.importFilters).
+// Lives alongside renderFilterRail (re-exported by import-ark.js) to avoid a
+// components.js <-> import-ark.js cycle.
+export function renderArkImportRail(host, ctx) {
+  const stateSrc = ctx.S;
+  stateSrc.importFilters = normalizeFilters(stateSrc.importFilters || emptyFilters());
+  const state = {
+    filters: stateSrc.importFilters, facets: stateSrc.importFacets || {}, tab: "map", sub: null, filterTab: "ark",
+    vocab: stateSrc.vocab, session: stateSrc.session, project: { id: stateSrc.importSource }, units: [], railOpen: stateSrc.railOpen,
+  };
+  const changed = () => { stateSrc.importFilters = state.filters; ctx.updateArkImportGraph?.(); };
+  const proxy = {
+    S: state,
+    setFilter: (key, value) => { state.filters[key] = value; changed(); },
+    setTimeMode: (mode) => { state.filters.timeMode = ["all", "timeline", "recent", "overdue"].includes(mode) ? mode : "all"; changed(); },
+    setRecentDays: (days) => {
+      state.filters.recentDays = RECENT_DAYS.includes(Number(days)) ? Number(days) : 7;
+      state.filters.timeMode = "recent";
+      changed();
+    },
+    setTimeRange: (from, to) => { state.filters.timeMode = "timeline"; state.filters.from = from || ""; state.filters.to = to || ""; changed(); },
+    toggleFilterValue: (key, value) => {
+      // Every type: the rail shows the Map scope, not this tab's.
+      if (key === "types") toggleTypeFilter(state.filters, value, baseTypes("map"));
+      else {
+        const list = state.filters[key] || [];
+        state.filters[key] = list.includes(value) ? list.filter((x) => x !== value) : [...list, value];
+      }
+      changed();
+    },
+    toggleAllTypes: (selected) => { state.filters.types = []; state.filters.typesNone = !selected; changed(); },
+    toggleStatus: (status, base) => { toggleStatusFilter(state.filters, status, base); changed(); },
+    toggleAllStatuses: (selected) => { state.filters.statuses = []; state.filters.statusesNone = !selected; changed(); },
+    toggleImportance: (value, base) => { toggleImportanceFilter(state.filters, value, base); changed(); },
+    toggleAllImportance: (selected) => { state.filters.importanceLevels = []; state.filters.importanceNone = !selected; changed(); },
+    clearFilters: () => { state.filters = emptyFilters(); changed(); },
+    applyFilterGroup: (group, action, base, value) => { applyRailGroup(state.filters, group, action, base, value); changed(); },
+    closeFilters: () => ctx.closeFilters?.(),
+  };
+  renderFilterRail(host, proxy, { embedded: true });
 }
 
 // Tag groups the user opened or closed by hand, by namespace.  Without this a

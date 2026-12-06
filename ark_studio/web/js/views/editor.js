@@ -27,6 +27,7 @@ import { h, clear, richText, highlightCode, fmtDateTime, typesetMermaid, mermaid
 import { dirOf } from "../rich-model.js";
 import { vizBlock, vizFrame } from "../viz.js";
 import { createImageViewer, openImageLightbox } from "../image-viewer.js";
+import { saveDownloadAs } from "../download-link.js";
 import { tryAutoplayVideo } from "../video-preview.js";
 import { t, localizeServer } from "../i18n.js";
 import { icon } from "../icons.js";
@@ -1047,6 +1048,10 @@ function infoCard(tab, { title, message, icon: iconName = "file" } = {}) {
       icon("external", "sm"), t("editor.open_system")));
     actions.appendChild(h("a", { class: "btn ghost sm", href: rawUrlFor(tab, { download: true }), download: tab.title },
       icon("download", "sm"), t("editor.download")));
+    actions.appendChild(h("button", {
+      class: "btn ghost sm", type: "button",
+      onclick: () => saveDownloadAs(rawUrlFor(tab, { download: true }), { filename: tab.title }),
+    }, icon("save", "sm"), t("download.save_as")));
   } else {
     actions.appendChild(h("button", { class: "btn primary sm", type: "button", onclick: () => openSystem(tab) },
       icon("external", "sm"), t("editor.open_link")));
@@ -2873,7 +2878,7 @@ export function renderEditor(host, ctx) {
     persist();
   }
   syncRoute();
-  const main = h("section", { class: "ed-main", "aria-label": t("nav.editor") }, h("div", { class: "ed-grid" }));
+  const main = h("section", { class: "ed-main", "aria-label": t("nav.editor"), "data-ui-target": "view.editor" }, h("div", { class: "ed-grid" }));
   let root;
   if (shellActive()) {
     // Workbench shell: the explorer is a sidebar view, not an Editor column.

@@ -364,18 +364,17 @@ async function goToMobile(ctx) {
               h("div", null, t("profile.connect_phone_tunnel_hint")))),
           actions: [
             { label: t("profile.connect_phone_still_open"), ghost: true, onClick: () => openSettingsTab(ctx, "mobile", "personal") },
-            { label: t("profile.connect_phone_open_tunnel"), ghost: true, onClick: () => openSettingsTab(ctx, "tunnel", "admin") },
             {
               label: t("profile.connect_phone_enable_tunnel"),
               primary: true,
               onClick: async () => {
                 try {
-                  await api.setMobileTunnel({ enabled: true });
+                  await api.setMobileTunnel(tunnel?.enabled ? { enabled: true, restart: true } : { enabled: true });
                   toast(t("profile.connect_phone_tunnel_starting"), "ok");
                 } catch (err) {
                   toast(err.message, "err");
                 }
-                openSettingsTab(ctx, "tunnel", "admin");
+                openSettingsTab(ctx, "mobile", "personal");
               },
             },
           ],

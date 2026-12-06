@@ -227,7 +227,7 @@ export function aggregateRuntimePulse(projects = []) {
   let agRunning = 0, agWaiting = 0, agErrored = 0, agStalled = 0, agTotal = 0;
   const agentMap = new Map();
 
-  let tokWindowMin = 60, tokBucketMin = 5;
+  let tokWindowMin = 60, tokBucketMin = 1, tokWindowLabel = "";
   const tokBucketMap = new Map();
   let tokBucketLen = 0;
   const tokSessionMap = new Map();
@@ -278,6 +278,7 @@ export function aggregateRuntimePulse(projects = []) {
     }
 
     const ts = p.token_series || {};
+    if (ts.window_label) tokWindowLabel = ts.window_label;
     if (ts.window_min) tokWindowMin = Number(ts.window_min) || tokWindowMin;
     if (ts.bucket_min) tokBucketMin = Number(ts.bucket_min) || tokBucketMin;
     const pBuckets = Array.isArray(ts.buckets) ? ts.buckets : [];
@@ -549,6 +550,7 @@ export function aggregateRuntimePulse(projects = []) {
       items: agentItems,
     },
     token_series: {
+      ...(tokWindowLabel ? { window_label: tokWindowLabel } : {}),
       window_min: tokWindowMin,
       bucket_min: tokBucketMin,
       buckets: tokBuckets,

@@ -254,8 +254,11 @@ func (m *Manager) observeStreamLine(s *Session, line string) {
 			break
 		}
 	}
+	var nextText string
+	var nextMedia []any
 	if next != nil {
 		next.Set("status", "delivered").Set("delivered_at", NowISO()).Set("channel", "stdin")
+		nextText, nextMedia = strOr(next.Value("text")), steerContextLocked(next)
 	} else if interrupted { // the person stopped the turn: nothing to report
 		s.Meta.Delete("turn_end")
 	} else {
@@ -272,8 +275,8 @@ func (m *Manager) observeStreamLine(s *Session, line string) {
 		m.afterQuotaTurn(s)
 	}
 	if next != nil {
-		text := strOr(next.Value("text"))
-		if err := m.sendUserMessage(s, text, nil, text, true); err != nil {
+		entries := m.steerEntries(s, nextMedia) // the images pasted with it
+		if err := m.sendUserMessage(s, nextText, entries, nextText+contextMarker(entries), true); err != nil {
 			m.mu.Lock()
 			next.Set("status", "failed").Set("error", err.Error())
 			m.saveLocked(s)

@@ -146,11 +146,13 @@ export function graphDisplayRows({ tab, value, onChange, source = null, onReset 
 }
 
 /** A panel for one tab's display rows: title, one-line lead, rows. */
-export function graphDisplayPanel({ tab, rows, actions = null, note = null }) {
+export function graphDisplayPanel({ tab, rows, actions = null, note = null, extra = null }) {
+  const extras = Array.isArray(extra) ? extra : extra ? [extra] : [];
   return h("section", { class: "panel settings-panel", "data-graph-display": tab },
     h("div", { class: "panel-head" }, h("h3", null, t(`settings.graphs.${tab}.title`)), actions),
     h("p", { class: "settings-lead" }, t(`settings.graphs.${tab}.lead`)),
     note,
-    ...rows.elements);
+    ...rows.elements,
+    ...extras);
 }
 

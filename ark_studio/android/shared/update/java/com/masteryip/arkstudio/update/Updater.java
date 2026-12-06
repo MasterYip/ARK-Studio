@@ -285,6 +285,7 @@ public final class Updater {
         params.setAppPackageName(c.getPackageName());
         params.setSize(apk.length());
         int id = installer.createSession(params);
+        boolean committed = false;
         try (PackageInstaller.Session session = installer.openSession(id)) {
             try (InputStream in = new FileInputStream(apk); OutputStream out = session.openWrite("base.apk", 0, apk.length())) {
                 byte[] buffer = new byte[64 * 1024];
@@ -297,6 +298,14 @@ public final class Updater {
             PendingIntent pending = PendingIntent.getBroadcast(c, id, status, flags);
             IntentSender sender = pending.getIntentSender();
             session.commit(sender);
+            committed = true;
+        } catch (Throwable err) {
+            if (!committed) {
+                try { installer.abandonSession(id); } catch (Throwable ignored) {}
+            }
+            if (err instanceof IOException) throw (IOException) err;
+            if (err instanceof RuntimeException) throw (RuntimeException) err;
+            throw new IOException("Install session failed", err);
         }
     }
 

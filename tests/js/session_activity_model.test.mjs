@@ -303,3 +303,118 @@ test("Antigravity SYSTEM_MESSAGE task completion and cancellation notices settle
   assert.equal(byId.get("conv1/task-3").status, "stopped");
   assert.equal(act.runningBackground, 0);
 });
+
+test("read_file and foreground run_command mentioning background task id never false-positive", () => {
+  const items = [
+    {
+      id: "agy-p-10",
+      type: "tool",
+      name: "read_file",
+      status: "ok",
+      at: "2026-12-05T08:00:00Z",
+      input: { Path: "antigravity_tasks.go" },
+      output: '// "Tool is running as a background task with task id: conv/task-14"',
+    },
+    {
+      id: "agy-p-11",
+      type: "tool",
+      name: "run_command",
+      status: "ok",
+      at: "2026-12-05T08:00:01Z",
+      input: { CommandLine: "grep background antigravity_tasks.go" },
+      output: "Command exited with code 0.\nline 12: Tool is running as a background task with task id: conv/task-14",
+    },
+    {
+      id: "agy-p-12",
+      type: "tool",
+      name: "run_command",
+      status: "ok",
+      at: "2026-12-05T08:00:02Z",
+      input: { CommandLine: "go test ./..." },
+      output: "Created At: 2026-12-05T08:00:02Z\nTool is running as a background task with task id: conv/task-12",
+    },
+  ];
+  assert.equal(toolActivityKind(items[0]), "");
+  assert.equal(toolActivityKind(items[1]), "");
+  assert.equal(toolActivityKind(items[2]), "background");
+  const act = sessionActivity(items, { session: { id: "s_1", status: "running" } });
+  assert.equal(act.background.length, 1);
+  assert.equal(act.runningBackground, 1);
+  assert.equal(act.background[0].id, "conv/task-12");
+});
+
+test("historical manage_task(status) or manage_subagents(list) RUNNING never downgrades a completed task", () => {
+  const items = [
+    {
+      id: "agy-p-554",
+      type: "tool",
+      name: "run_command",
+      status: "ok",
+      at: "2026-12-02T02:01:05Z",
+      input: { CommandLine: "go test ./...", IsDaemon: true },
+      task: { id: "conv/task-554", type: "command", background: true, status: "completed", ended_at: "2026-12-02T02:02:14Z", summary: "ok" },
+    },
+    {
+      id: "agy-p-555",
+      type: "tool",
+      name: "manage_task",
+      status: "ok",
+      at: "2026-12-02T02:01:30Z",
+      input: { Action: "status", TaskId: "conv/task-554" },
+      output: "Task: conv/task-554\nStatus: RUNNING\nLog output:\nstill running",
+    },
+    {
+      id: "agy-p-600",
+      type: "tool",
+      name: "invoke_subagent",
+      status: "ok",
+      at: "2026-12-02T02:01:00Z",
+      input: { Role: "Auditor", conversation_id: "sub-1" },
+      task: { id: "sub-1", type: "agent", background: true, status: "completed", ended_at: "2026-12-02T02:03:00Z" },
+    },
+    {
+      id: "agy-p-601",
+      type: "tool",
+      name: "manage_subagents",
+      status: "ok",
+      at: "2026-12-02T02:02:00Z",
+      input: { Action: "list" },
+      output: JSON.stringify([{ conversationId: "sub-1", state: "running", stateDetail: "reading" }]),
+    },
+  ];
+  const act = sessionActivity(items, { session: { id: "s_1", status: "running" } });
+  assert.equal(act.runningBackground, 0);
+  assert.equal(act.runningSubagents, 0);
+  assert.equal(act.background[0].status, "completed");
+  assert.equal(act.subagents[0].status, "completed");
+});
+
+test("Gemini CLI subagents/background and Antigravity swarm/run_workflow classify cleanly", () => {
+  const items = [
+    { id: "g-1", type: "tool", name: "codebase_investigator", status: "running", at: "2026-12-05T08:00:00Z", input: { objective: "Map router" } },
+    { id: "g-2", type: "tool", name: "generalist", status: "ok", at: "2026-12-05T08:00:01Z", input: { prompt: "Clean up" } },
+    { id: "g-3", type: "tool", name: "run_shell_command", status: "ok", at: "2026-12-05T08:00:02Z", input: { command: "vite", is_background: true } },
+    { id: "g-4", type: "tool", name: "run_shell_command", status: "ok", at: "2026-12-05T08:00:03Z", input: { command: "git status" }, output: "Exit Code: 0\nBackground PIDs: (none)" },
+    { id: "g-5", type: "tool", name: "run_shell_command", status: "ok", at: "2026-12-05T08:00:04Z", input: { command: "python s.py &" }, output: "Exit Code: 0\nBackground PIDs: 4321" },
+    { id: "a-1", type: "tool", name: "run_workflow", status: "running", at: "2026-12-05T08:00:05Z", input: { Description: "Parallel audit" } },
+    { id: "a-2", type: "tool", name: "swarm", status: "ok", at: "2026-12-05T08:00:06Z", input: { action: "add", name: "worker-a", brief: "Check UI" } },
+    { id: "a-3", type: "tool", name: "swarm", status: "ok", at: "2026-12-05T08:00:07Z", input: { action: "add", name: "worker-b", brief: "Check API" } },
+    { id: "a-4", type: "tool", name: "swarm", status: "ok", at: "2026-12-05T08:00:08Z", input: { action: "kill", name: "worker-b" } },
+    { id: "a-5", type: "tool", name: "swarm", status: "ok", at: "2026-12-05T08:00:09Z", input: { action: "status" } },
+    { id: "a-6", type: "tool", name: "define_subagent", status: "ok", at: "2026-12-05T08:00:10Z", input: { Name: "helper" } },
+  ];
+  assert.equal(toolActivityKind(items[0]), "subagent");
+  assert.equal(toolActivityKind(items[2]), "background");
+  assert.equal(toolActivityKind(items[3]), "");
+  assert.equal(toolActivityKind(items[4]), "background");
+  assert.equal(toolActivityKind(items[5]), "subagent");
+  assert.equal(toolActivityKind(items[6]), "subagent");
+  assert.equal(toolActivityKind(items[9]), "");
+  assert.equal(toolActivityKind(items[10]), "");
+
+  const act = sessionActivity(items, { session: { id: "s_1", status: "running" } });
+  assert.equal(act.subagents.length, 5);
+  assert.equal(act.runningSubagents, 3); // g-1, a-1, worker-a
+  assert.equal(act.background.length, 2); // g-3, g-5 (not g-4)
+  assert.equal(act.runningBackground, 2);
+});

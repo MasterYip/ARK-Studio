@@ -964,6 +964,8 @@ type transcriptBuilder struct {
 	geminiOpen                                              *pyjson.Object            // the assistant message Gemini's text pieces join
 	antigravityMode                                         bool                      // Antigravity CLI stream-json (transcript_antigravity.go)
 	agy                                                     agyState
+	dshMode                                                 bool // DSH headless --json (transcript_dsh.go)
+	dsh                                                     dshTranscriptState
 }
 
 func (b *transcriptBuilder) nextID(prefix string) string {
@@ -1229,7 +1231,7 @@ func transcriptRows(stdout, stderr []*pyjson.Object, outBase, errBase int) []tra
 func newTranscriptBuilder(in TranscriptInput) *transcriptBuilder {
 	b := &transcriptBuilder{tools: map[string]*pyjson.Object{}, permissions: map[string]*pyjson.Object{}, reported: pyjson.NewObject(),
 		codexMode: pytext.Lower(in.Platform) == "codex", geminiMode: pytext.Lower(in.Platform) == "gemini",
-		antigravityMode: pytext.Lower(in.Platform) == PlatformAntigravity}
+		antigravityMode: pytext.Lower(in.Platform) == PlatformAntigravity, dshMode: pytext.Lower(in.Platform) == "dsh"}
 	if pytext.Strip(in.Prompt) != "" {
 		b.addMessage("user", in.Prompt, in.PromptAt, "prompt", false)
 	}
@@ -1266,6 +1268,7 @@ func (b *transcriptBuilder) feed(combined []transcriptRow) {
 		}
 		if r.entry.Value("kind") == "input" {
 			reasoningStream = false
+			b.dshResetOpen()
 			b.addMessage("user", stripInputMarker(line), at, "stdin", false)
 			continue
 		}
@@ -1315,6 +1318,10 @@ func (b *transcriptBuilder) feed(combined []transcriptRow) {
 			b.antigravityStderr(line, at)
 			continue
 		}
+		if r.stream == "stderr" && b.dshMode {
+			b.dshStderr(line, at, &reasoningStream)
+			continue
+		}
 		if r.stream == "stderr" {
 			if reMatches(reasoningMarkerRe, line) {
 				reasoningStream = true
@@ -1337,6 +1344,9 @@ func (b *transcriptBuilder) feed(combined []transcriptRow) {
 			continue
 		}
 		if b.antigravityMode && b.antigravityEventLine(line, at) {
+			continue
+		}
+		if b.dshMode && b.dshEventLine(line, at) {
 			continue
 		}
 		if b.codexEventLine(line, at) {

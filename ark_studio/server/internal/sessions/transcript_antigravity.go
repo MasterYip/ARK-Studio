@@ -602,6 +602,39 @@ func (b *transcriptBuilder) agySubagentEvent(obj *pyjson.Object, at any) {
 	if tool == nil && cid != "" && b.agy.byConv != nil {
 		tool = b.agy.byConv[cid]
 	}
+	if tool == nil {
+		// In ACP mode, step_update tool IDs include an epoch suffix
+		// ("agy-<conv>-r<epoch>-<step>") while observeAntigravityActivity emits
+		// "agy-<conv>-<step>". Match an existing unresolved invoke_subagent call
+		// before creating a duplicate item.
+		role := strOr(obj.Value("role"))
+		typeName := strOr(obj.Value("type_name"))
+		callConv := agyConvFromToolID(callID)
+		callSuffix := ""
+		if idx := strings.LastIndexByte(callID, '-'); idx >= 0 {
+			callSuffix = callID[idx:]
+		}
+		for i := len(b.items) - 1; i >= 0; i-- {
+			it := b.items[i]
+			if it.Value("type") != "tool" || pytext.Lower(strOr(it.Value("name"))) != "invoke_subagent" {
+				continue
+			}
+			in := objOr(it.Value("input"))
+			if existingCID := strOr(in.Value("conversation_id")); existingCID != "" && existingCID != cid {
+				continue
+			}
+			itID := strOr(it.Value("id"))
+			if callConv != "" && callSuffix != "" && agyConvFromToolID(itID) == callConv && strings.HasSuffix(itID, callSuffix) {
+				tool = it
+				break
+			}
+			if role != "" && strings.EqualFold(firstString(in, "role", "Role", "description"), role) &&
+				(typeName == "" || strings.EqualFold(firstString(in, "type_name", "TypeName", "subagent_type"), typeName)) {
+				tool = it
+				break
+			}
+		}
+	}
 	var task *pyjson.Object
 	if tool != nil {
 		task, _ = tool.Value("task").(*pyjson.Object)
@@ -725,7 +758,7 @@ func (b *transcriptBuilder) agySettleAgents(at any) {
 			continue
 		}
 		kind := pytext.Lower(strOr(task.Value("type")))
-		if kind != "agent" && kind != "command" && kind != "background" {
+		if kind != "" && kind != "agent" && kind != "command" && kind != "background" {
 			continue
 		}
 		task.Set("status", "stopped").Set("reason", "interrupted")
@@ -782,14 +815,42 @@ func (b *transcriptBuilder) agyStep(st *pyjson.Object, at any) {
 		if in, ok := input.(*pyjson.Object); ok {
 			inputObj = in
 		}
-		if (lowerName == "run_command" || lowerName == "schedule") && inputObj != nil &&
-			(pyjson.Truthy(inputObj.Value("IsDaemon")) || pyjson.Truthy(inputObj.Value("is_daemon")) || lowerName == "schedule") {
+		if (lowerName == "run_command" || lowerName == "schedule") &&
+			(lowerName == "schedule" || (inputObj != nil && (pyjson.Truthy(inputObj.Value("IsDaemon")) || pyjson.Truthy(inputObj.Value("is_daemon"))))) {
 			taskID := conversation + "/task-" + strconv.FormatInt(step, 10)
 			if conversation == "" {
 				taskID = id
 			}
 			task := attachAgyTask(b, taskID, id, at)
-			if desc := firstNonEmpty(strOr(inputObj.Value("toolSummary")), strOr(inputObj.Value("CommandLine")), strOr(inputObj.Value("Prompt"))); desc != "" && !pyjson.Truthy(task.Value("description")) {
+			task.Set("type", "command").Set("background", true)
+			if inputObj != nil {
+				if desc := firstNonEmpty(strOr(inputObj.Value("toolSummary")), strOr(inputObj.Value("CommandLine")), strOr(inputObj.Value("Prompt"))); desc != "" && !pyjson.Truthy(task.Value("description")) {
+					task.Set("description", truncate(desc, maxTaskText))
+				}
+			}
+			if !pyjson.Truthy(task.Value("status")) {
+				task.Set("status", "running")
+			}
+			b.childEvents++
+		} else if lowerName == "run_workflow" {
+			taskID := conversation + "/task-" + strconv.FormatInt(step, 10)
+			if conversation == "" {
+				taskID = id
+			}
+			task := attachAgyTask(b, taskID, id, at)
+			task.Set("type", "agent").Set("background", true).Set("subagent_type", "workflow")
+			if desc := firstNonEmpty(firstString(inputObj, "Description", "description", "ScriptPath"), "Workflow"); desc != "" && !pyjson.Truthy(task.Value("description")) {
+				task.Set("description", truncate(desc, maxTaskText))
+			}
+			if !pyjson.Truthy(task.Value("status")) {
+				task.Set("status", "running")
+			}
+			b.childEvents++
+		} else if isSwarmAdd(lowerName, inputObj) {
+			taskID := swarmWorkerTaskID(inputObj, id)
+			task := attachAgyTask(b, taskID, id, at)
+			task.Set("type", "agent").Set("background", true).Set("subagent_type", "swarm")
+			if desc := firstNonEmpty(firstString(inputObj, "name", "Name", "brief", "Brief"), "swarm worker"); desc != "" && !pyjson.Truthy(task.Value("description")) {
 				task.Set("description", truncate(desc, maxTaskText))
 			}
 			if !pyjson.Truthy(task.Value("status")) {
@@ -814,18 +875,87 @@ func (b *transcriptBuilder) agyStep(st *pyjson.Object, at any) {
 			status = "error"
 		}
 		b.addToolResult(pyjson.NewObject("id", id, "name", name, "output", output, "status", status, "at", at))
-		if lowerName == "run_command" && tool != nil {
-			if task, ok := tool.Value("task").(*pyjson.Object); ok && task != nil && task.Value("status") == "running" {
-				if status == "error" {
-					task.Set("status", "failed")
-				} else {
-					task.Set("status", "completed")
+		if (lowerName == "run_command" || lowerName == "schedule" || lowerName == "run_workflow") && tool != nil {
+			trimmedOut := strings.TrimSpace(output)
+			if m := agyDirectBgOutputRe.FindStringSubmatch(trimmedOut); m != nil && status != "error" {
+				realTaskID := strings.TrimRight(strings.TrimSpace(m[1]), ".,;")
+				if realTaskID != "" {
+					task, _ := tool.Value("task").(*pyjson.Object)
+					if task == nil {
+						task = attachAgyTask(b, realTaskID, id, at)
+					} else {
+						task.Set("id", realTaskID)
+						if b.tasks == nil {
+							b.tasks = map[string]*pyjson.Object{}
+						}
+						b.tasks[realTaskID] = task
+					}
+					if lowerName == "run_workflow" {
+						task.Set("type", "agent").Set("background", true).Set("subagent_type", "workflow")
+					} else {
+						task.Set("type", "command").Set("background", true)
+					}
+					task.Set("status", "running")
+					b.childEvents++
 				}
-				task.Set("ended_at", at)
+			} else if task, ok := tool.Value("task").(*pyjson.Object); ok && task != nil && taskRunning(strOr(task.Value("status"))) {
+				switch lowerName {
+				case "run_command":
+					if status == "error" {
+						task.Set("status", "failed")
+					} else {
+						task.Set("status", "completed")
+					}
+					task.Set("ended_at", at)
+					if output != "" {
+						task.Set("summary", codexSummary(output))
+					}
+					b.childEvents++
+				case "schedule":
+					lowOut := strings.ToLower(trimmedOut)
+					if status == "error" {
+						task.Set("status", "failed").Set("ended_at", at)
+						if output != "" {
+							task.Set("summary", codexSummary(output))
+						}
+						b.childEvents++
+					} else if strings.Contains(lowOut, "wait cancelled") || strings.Contains(lowOut, "wait canceled") ||
+						strings.Contains(lowOut, "cancelled") || strings.Contains(lowOut, "canceled") {
+						task.Set("status", "stopped").Set("ended_at", at)
+						if output != "" {
+							task.Set("summary", codexSummary(output))
+						}
+						b.childEvents++
+					}
+				case "run_workflow":
+					if status == "error" {
+						task.Set("status", "failed").Set("ended_at", at)
+						if output != "" {
+							task.Set("summary", codexSummary(output))
+						}
+						b.childEvents++
+					} else if trimmedOut != "" {
+						task.Set("status", "completed").Set("ended_at", at).Set("summary", codexSummary(output))
+						b.childEvents++
+					}
+				}
+			}
+		}
+		if isSwarmAdd(lowerName, inputObj) && tool != nil && status == "error" {
+			if task, ok := tool.Value("task").(*pyjson.Object); ok && task != nil {
+				task.Set("status", "failed").Set("ended_at", at)
 				if output != "" {
 					task.Set("summary", codexSummary(output))
 				}
 				b.childEvents++
+			}
+		}
+		if isSwarmKill(lowerName, inputObj) && status == "ok" {
+			if wid := swarmWorkerTaskID(inputObj, ""); wid != "" && b.tasks != nil {
+				if task := b.tasks[wid]; task != nil {
+					task.Set("status", "stopped").Set("ended_at", at).Set("reason", "killed")
+					b.childEvents++
+				}
 			}
 		}
 		if lowerName == "manage_subagents" && status == "ok" {

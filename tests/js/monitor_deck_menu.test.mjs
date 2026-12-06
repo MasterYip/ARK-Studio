@@ -6,8 +6,9 @@ class FakeNode {
   constructor() {
     this.children = [];
     this.parentNode = null;
+    this._connected = true;
   }
-  get isConnected() { return true; }
+  get isConnected() { return this._connected; }
   contains(node) {
     if (node === this) return true;
     return this.children.some((c) => (c.contains ? c.contains(node) : c === node));
@@ -147,13 +148,22 @@ globalThis.sessionStorage = {
 };
 globalThis.performance = globalThis.performance || { now: () => Date.now() };
 const bodyEl = new FakeElement("body");
+const winListeners = new Map();
 globalThis.window = {
   innerWidth: 1280,
   innerHeight: 800,
   location: { href: "http://127.0.0.1/", origin: "http://127.0.0.1", pathname: "/", search: "" },
-  addEventListener() {},
-  removeEventListener() {},
-  dispatchEvent() { return true; },
+  addEventListener(type, fn) {
+    if (!winListeners.has(type)) winListeners.set(type, new Set());
+    winListeners.get(type).add(fn);
+  },
+  removeEventListener(type, fn) {
+    winListeners.get(type)?.delete(fn);
+  },
+  dispatchEvent(evt) {
+    for (const fn of [...(winListeners.get(evt?.type) || [])]) fn(evt);
+    return true;
+  },
   matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
   prompt: () => promptAnswer,
 };
@@ -188,7 +198,7 @@ globalThis.fetch = async (url, opts) => {
   };
 };
 
-const { runtimeCommandPanel } = await import("../../ark_studio/web/js/home-widgets.js");
+const { runtimeCommandPanel, CURVE_SMOOTH_CHANGED } = await import("../../ark_studio/web/js/home-widgets.js");
 const { closeContextMenu } = await import("../../ark_studio/web/js/context-menu.js");
 const { setLang } = await import("../../ark_studio/web/js/i18n.js");
 setLang("en");
@@ -302,11 +312,13 @@ test("Token Curve renders 1:1 true-pixel SVG (no preserveAspectRatio=none), grid
   assert.deepEqual(xLabels, ["-1h", "-30m", "now"]);
   assert.ok(svg.findAll((el) => el.hasClass("hw-grid-line")).length >= 3);
 
-  // ResizeObserver recomputes 1:1 pixel canvas coordinates dynamically.
+  // ResizeObserver recomputes 1:1 pixel canvas coordinates dynamically and expands to 5 X-axis ticks on wide desktop.
   assert.ok(resizeObservers.length >= 1);
   resizeObservers[resizeObservers.length - 1].trigger(520, 136);
   assert.equal(svg.getAttribute("viewBox"), "0 0 520 136");
   assert.equal(svg.getAttribute("width"), "520");
+  const xLabelsWide = svg.findAll((el) => el.hasClass("hw-axis-x")).map((el) => el.textContent);
+  assert.deepEqual(xLabelsWide, ["-1h", "-45m", "-30m", "-15m", "now"]);
 });
 
 test("Agent Activity context menu switches time range, toggles grid, and copies session ID", async () => {
@@ -506,5 +518,117 @@ test("Token Curve time-range pill gives instant optimistic feedback, supports 30
   });
   assert.equal(root2.findAll((el) => el.hasClass("hw-agents-card"))[0].dataset.curveWindow, "30d");
   assert.deepEqual(root2.findAll((el) => el.hasClass("hw-axis-x")).map((el) => el.textContent), ["-30d", "-15d", "now"]);
+  closeContextMenu();
+});
+
+test("T-0335 Agent Activity context menu toggles smooth curve, persists, updates SVG paths, and syncs sibling panels", () => {
+  memStorage.clear();
+  winListeners.clear();
+  memStorage.set("ark.homeWidgets:alice:p1", JSON.stringify({ agents: "token-curve" }));
+  memStorage.set("ark.homeWidgets:alice:myboard:p1", JSON.stringify({ agents: "token-curve" }));
+
+  const homeRoot = runtimeCommandPanel({ S: { session: { user: "alice" }, project: { id: "p1" }, stats: {} } }, {
+    pulse: makePulse(),
+    projectId: "p1",
+    layout: "monitors",
+    onRefreshPulse: () => {},
+  });
+  const boardRoot = runtimeCommandPanel({ S: { session: { user: "alice" }, project: { id: "p1" }, stats: {} } }, {
+    pulse: makePulse(),
+    projectId: "p1",
+    compact: true,
+    layout: "monitors",
+    onRefreshPulse: () => {},
+  });
+  const detachedRoot = runtimeCommandPanel({ S: { session: { user: "alice" }, project: { id: "p1" }, stats: {} } }, {
+    pulse: makePulse(),
+    projectId: "p1",
+    layout: "monitors",
+    onRefreshPulse: () => {},
+  });
+  detachedRoot._connected = false;
+
+  const getWrap = (r) => r.findAll((el) => el.hasClass("hw-chart-wrap"))[0];
+  const getLineD = (r) => r.findAll((el) => el.hasClass("hw-curve-line") && el.hasClass("is-session"))[0]?.getAttribute("d") || "";
+
+  // Defaults to smooth=true ("1") with cubic Bezier C commands.
+  assert.equal(getWrap(homeRoot).dataset.curveSmooth, "1");
+  assert.equal(getWrap(boardRoot).dataset.curveSmooth, "1");
+  assert.match(getLineD(homeRoot), /C\d/, "expected smooth cubic Bezier C path by default");
+  assert.match(getLineD(boardRoot), /C\d/, "expected sibling panel smooth by default");
+
+  // Right-click menu places curve-smooth-toggle immediately after curve-grid-toggle with checked=true.
+  const card = homeRoot.findAll((el) => el.hasClass("hw-agents-card"))[0];
+  card.dispatch("contextmenu");
+  const menu = bodyEl.findAll((el) => el.hasClass("graph-menu"))[0];
+  const menuIds = menu.findAll((el) => Boolean(el.attrs["data-menu-id"])).map((el) => el.attrs["data-menu-id"]);
+  const gridIdx = menuIds.indexOf("curve-grid-toggle");
+  const smoothIdx = menuIds.indexOf("curve-smooth-toggle");
+  assert.ok(gridIdx >= 0 && smoothIdx === gridIdx + 1, `expected curve-smooth-toggle right after curve-grid-toggle: ${menuIds.join(",")}`);
+  const smoothBtn = menu.findAll((el) => el.attrs["data-menu-id"] === "curve-smooth-toggle")[0];
+  assert.equal(smoothBtn.getAttribute("aria-checked"), "true");
+
+  // Listen for CURVE_SMOOTH_CHANGED event payload.
+  const events = [];
+  const spy = (e) => events.push(e.detail);
+  window.addEventListener(CURVE_SMOOTH_CHANGED, spy);
+  const beforeListeners = winListeners.get(CURVE_SMOOTH_CHANGED)?.size || 0;
+
+  // Summary-only panel (showMonitors === false) must not register a CURVE_SMOOTH_CHANGED listener.
+  const countBeforeSummary = winListeners.get(CURVE_SMOOTH_CHANGED)?.size || 0;
+  runtimeCommandPanel({ S: { session: { user: "alice" }, project: { id: "p1" }, stats: {} } }, {
+    pulse: makePulse(),
+    projectId: "p1",
+    layout: "summary",
+    onRefreshPulse: () => {},
+  });
+  assert.equal(winListeners.get(CURVE_SMOOTH_CHANGED)?.size || 0, countBeforeSummary, "summary panel must not attach smooth listener");
+
+  // Toggle OFF -> persists "0", updates Home + sibling MyBoard, switches C -> pure L polyline, detaches disconnected panel.
+  smoothBtn.dispatch("click");
+  assert.equal(memStorage.get("ark.home.curveSmooth"), "0");
+  assert.deepEqual(events, [{ smooth: false }]);
+  assert.equal(getWrap(homeRoot).dataset.curveSmooth, "0");
+  assert.equal(getWrap(boardRoot).dataset.curveSmooth, "0");
+  assert.ok(!getLineD(homeRoot).includes("C") && getLineD(homeRoot).includes("L"), `expected linear L polyline, got ${getLineD(homeRoot)}`);
+  assert.ok(!getLineD(boardRoot).includes("C") && getLineD(boardRoot).includes("L"), `expected sibling linear L polyline, got ${getLineD(boardRoot)}`);
+  assert.equal(getWrap(detachedRoot).dataset.curveSmooth, "1", "detached panel must not repaint");
+  assert.equal(winListeners.get(CURVE_SMOOTH_CHANGED)?.size, beforeListeners - 1, "detached panel listener must be removed");
+
+  // Post-toggle hover still drives crosshair & tooltip cleanly on linear polyline.
+  const svgAfterToggle = homeRoot.findAll((el) => String(el.tagName || el.tag || "").toLowerCase() === "svg" && el.findAll((c) => c.hasClass("hw-curve-crosshair")).length > 0)[0];
+  svgAfterToggle.dispatch("pointermove", { pointerType: "mouse", clientX: 160, clientY: 40 });
+  const tipAfterToggle = homeRoot.findAll((el) => el.hasClass("hw-curve-tooltip"))[0];
+  assert.ok(tipAfterToggle?.hasClass("is-visible"), "tooltip must stay active after toggling smooth=false");
+
+  // Re-opening menu shows aria-checked="false"; clicking restores smooth=true across both panels.
+  homeRoot.findAll((el) => el.hasClass("hw-agents-card"))[0].dispatch("contextmenu");
+  const menu2 = bodyEl.findAll((el) => el.hasClass("graph-menu"))[0];
+  const smoothBtn2 = menu2.findAll((el) => el.attrs["data-menu-id"] === "curve-smooth-toggle")[0];
+  assert.equal(smoothBtn2.getAttribute("aria-checked"), "false");
+  smoothBtn2.dispatch("click");
+  assert.equal(memStorage.get("ark.home.curveSmooth"), "1");
+  assert.equal(getWrap(homeRoot).dataset.curveSmooth, "1");
+  assert.equal(getWrap(boardRoot).dataset.curveSmooth, "1");
+  assert.match(getLineD(homeRoot), /C\d/);
+  assert.match(getLineD(boardRoot), /C\d/);
+
+  // Mobile deck menu also wires curve-smooth-toggle cleanly.
+  const mobileRoot = runtimeCommandPanel({ S: { session: { user: "alice" }, project: { id: "p1" }, stats: {} } }, {
+    pulse: makePulse(),
+    projectId: "p1",
+    layout: "monitors",
+    mobileDeck: true,
+    onRefreshPulse: () => {},
+  });
+  const mobCard = mobileRoot.findAll((el) => el.hasClass("hw-agents-card"))[0];
+  mobCard.dispatch("contextmenu");
+  const mobMenu = bodyEl.findAll((el) => el.hasClass("graph-menu"))[0];
+  const mobSmoothBtn = mobMenu.findAll((el) => el.attrs["data-menu-id"] === "curve-smooth-toggle")[0];
+  assert.ok(mobSmoothBtn, "mobile deck context menu must include curve-smooth-toggle");
+  mobSmoothBtn.dispatch("click");
+  assert.equal(getWrap(mobileRoot).dataset.curveSmooth, "0");
+
+  window.removeEventListener(CURVE_SMOOTH_CHANGED, spy);
   closeContextMenu();
 });

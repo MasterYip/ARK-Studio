@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_item_root"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="@drawable/widget_tile_bg"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:paddingStart="7dp"
+    android:paddingTop="4.5dp"
+    android:paddingEnd="7dp"
+    android:paddingBottom="4.5dp">
+
+    <TextView
+        android:id="@+id/widget_act_pill"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:background="@drawable/widget_pill_coral"
+        android:includeFontPadding="false"
+        android:paddingStart="5dp"
+        android:paddingTop="1.5dp"
+        android:paddingEnd="5dp"
+        android:paddingBottom="1.5dp"
+        android:text="@string/widget_kind_acceptance"
+        android:textColor="@color/widget_coral_fg"
+        android:textSize="8.5sp"
+        android:textStyle="bold" />
+
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="6dp"
+        android:layout_weight="1"
+        android:orientation="vertical">
+
+        <TextView
+            android:id="@+id/widget_act_title"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:includeFontPadding="false"
+            android:maxLines="1"
+            android:textColor="@color/widget_ink_primary"
+            android:textSize="9.5sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/widget_act_sub"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="1.5dp"
+            android:ellipsize="end"
+            android:includeFontPadding="false"
+            android:maxLines="1"
+            android:textColor="@color/widget_ink_muted"
+            android:textSize="8sp" />
+    </LinearLayout>
+
+    <!-- Unread red pill badge (visible only when ActionRow.unread == true) -->
+    <TextView
+        android:id="@+id/widget_act_unread"
+        android:layout_width="wrap_content"
+        android:layout_height="14dp"
+        android:layout_marginStart="5dp"
+        android:background="@drawable/widget_unread_badge"
+        android:gravity="center"
+        android:includeFontPadding="false"
+        android:minWidth="14dp"
+        android:paddingStart="4dp"
+        android:paddingEnd="4dp"
+        android:text="@string/widget_unread_pill"
+        android:textColor="@color/widget_badge_fg"
+        android:textSize="7.5sp"
+        android:textStyle="bold"
+        android:visibility="gone" />
+</LinearLayout>

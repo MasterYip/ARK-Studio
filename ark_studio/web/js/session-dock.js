@@ -6,6 +6,7 @@ import { S } from "./state.js";
 import { clampInspectorWidth } from "./inspector-width.js";
 import { createAssistantComposer } from "./assistant-composer.js";
 import { createAssistantResponse, followAssistantThread } from "./assistant-response.js";
+import { locateUiTarget } from "./ui-locator.js";
 import { shellActive, viewHost, showView } from "./workbench.js";
 
 let dock = null;
@@ -113,6 +114,14 @@ function mount(ctx) {
     h("div", { class: "assistant-composer" }, composerUI.el));
   ((shellActive() && viewHost("assistant")) || document.body).appendChild(dock);
 
+  const onLocateUi = (action) => locateUiTarget(ctx, action, {
+    onBeforeNavigate: () => {
+      if (typeof window !== "undefined" && typeof window.matchMedia === "function"
+          && window.matchMedia("(max-width: 760px)").matches) {
+        toggleSessionDock(ctx, false);
+      }
+    },
+  });
   const setBusy = (value) => { busy = value; composerUI.setBusy(value); };
   repaint = () => { if (thread.isConnected) paint(); };
   function paint() {
@@ -127,7 +136,7 @@ function mount(ctx) {
       } else {
         const el = h("div", { class: `assistant-msg ${message.role || "assistant"}` });
         const content = message.content || message.text || "";
-        if (message.role === "assistant") el.appendChild(createAssistantResponse(message).el);
+        if (message.role === "assistant") el.appendChild(createAssistantResponse(message, { ctx, onLocateUi }).el);
         else el.textContent = content;
         thread.appendChild(el);
       }
@@ -150,7 +159,7 @@ function mount(ctx) {
     const user = { role: "user", content: text };
     messages.push(user);
     paint();
-    const response = createAssistantResponse(live, { live: true, onPaint: follow });
+    const response = createAssistantResponse(live, { live: true, onPaint: follow, ctx, onLocateUi });
     thread.appendChild(h("div", { class: "assistant-msg assistant" }, response.el));
     follow(true);
     setBusy(true);

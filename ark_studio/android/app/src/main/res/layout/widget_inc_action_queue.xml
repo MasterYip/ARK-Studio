@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="0dp"
+    android:layout_weight="1">
+
+    <ListView
+        android:id="@+id/widget_act_list"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:cacheColorHint="@android:color/transparent"
+        android:clipToPadding="false"
+        android:divider="@android:color/transparent"
+        android:dividerHeight="4dp"
+        android:fadeScrollbars="false"
+        android:listSelector="@android:color/transparent"
+        android:paddingEnd="3dp"
+        android:scrollbarSize="2.5dp"
+        android:scrollbarStyle="outsideOverlay"
+        android:scrollbarThumbVertical="@drawable/widget_scrollbar_thumb"
+        android:scrollbars="vertical" />
+
+    <TextView
+        android:id="@+id/widget_act_empty"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:gravity="center"
+        android:text="@string/simple_me_board_empty"
+        android:textColor="@color/widget_ink_muted"
+        android:textSize="10sp"
+        android:visibility="gone" />
+</FrameLayout>

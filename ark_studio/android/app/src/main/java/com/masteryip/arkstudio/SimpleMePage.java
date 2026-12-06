@@ -237,10 +237,8 @@ final class SimpleMePage extends ShellActivity.Page {
 
         UserAvatar avatar = new UserAvatar(a, MainActivity.displayUser(s), 40);
         if (meProfile != null) avatar.bind(MainActivity.displayUser(s), meProfile);
-        row.addView(avatar, Ui.margins(a, Ui.dp(a, 40), Ui.dp(a, 40), 0, 0, 11, 0));
-
         LinearLayout info = Ui.column(a);
-        TextView nameTv = Ui.oneLine(Ui.label(a, MainActivity.displayUser(s), 16.5f,
+        TextView nameTv = Ui.oneLine(Ui.label(a, MainActivity.displayUser(s) + " ▾", 16.5f,
                 ZhihuReviewCardView.zhihuTitle(a), true));
         nameTv.setEllipsize(TextUtils.TruncateAt.END);
         info.addView(nameTv, Ui.lp(Ui.MATCH, Ui.WRAP));
@@ -264,7 +262,12 @@ final class SimpleMePage extends ShellActivity.Page {
         metaLine.addView(permPill, Ui.lp(Ui.WRAP, Ui.WRAP));
         info.addView(metaLine, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 3, 0, 0));
 
-        row.addView(info, Ui.lp(0, Ui.WRAP, 1f));
+        LinearLayout profileTap = Ui.row(a);
+        profileTap.setGravity(Gravity.CENTER_VERTICAL);
+        profileTap.addView(avatar, Ui.margins(a, Ui.dp(a, 40), Ui.dp(a, 40), 0, 0, 11, 0));
+        profileTap.addView(info, Ui.lp(0, Ui.WRAP, 1f));
+        Ui.clickable(profileTap, v -> AccountSwitcher.show(a));
+        row.addView(profileTap, Ui.lp(0, Ui.WRAP, 1f));
 
         boolean allProjects = UiModeStore.isAllProjectsScope(a, s);
         String projLabel = allProjects
@@ -643,6 +646,10 @@ final class SimpleMePage extends ShellActivity.Page {
     private View buildAccountFooter() {
         LinearLayout footer = Ui.column(a);
 
+        Button switchAccount = Ui.button(a, a.getString(R.string.switch_account), false, false);
+        switchAccount.setOnClickListener(v -> AccountSwitcher.show(a));
+        footer.addView(switchAccount, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 0, 0, 8));
+
         LinearLayout btnRow = Ui.row(a);
         Button switchServer = Ui.button(a, a.getString(R.string.switch_server), false, false);
         switchServer.setOnClickListener(v -> a.startActivity(
@@ -682,16 +689,6 @@ final class SimpleMePage extends ShellActivity.Page {
     }
 
     private void signOut() {
-        AccountSession s = a.session;
-        Async.run(a, () -> Accounts.client(s).withTimeouts(5000, 8000).delete("/api/mobile/session"),
-                ok -> {
-                    Accounts.forget(a, s.serverUrl);
-                    a.toServers(a.getString(R.string.signed_out));
-                },
-                error -> {
-                    Accounts.forget(a, s.serverUrl);
-                    a.toServers(a.getString(error.isUnreachable()
-                            ? R.string.signed_out_offline : R.string.signed_out));
-                });
+        AccountSwitcher.revokeAndRemoveAccount(a, a.session);
     }
 }

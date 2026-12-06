@@ -17,7 +17,12 @@ export function filterTopic(data, query = {}, me = "") {
   const shown = new Map();
   const members = (data.members || []).filter(node => selected.has(node.id)).map(node => {
     let parent = node.member?.parent;
-    while (parent != null && !shown.has(parent)) parent = all.get(parent)?.member?.parent;
+    const seen = new Set([node.id]);
+    while (parent != null && !shown.has(parent)) {
+      if (seen.has(parent)) { parent = null; break; }
+      seen.add(parent);
+      parent = all.get(parent)?.member?.parent;
+    }
     const member = { ...node.member, parent: parent ?? null,
       depth: parent == null ? 0 : shown.get(parent).member.depth + 1, children: 0 };
     const display = { ...selected.get(node.id), member };

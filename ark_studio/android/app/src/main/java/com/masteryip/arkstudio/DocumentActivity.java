@@ -37,7 +37,8 @@ public final class DocumentActivity extends BaseActivity {
 
     @Override
     protected void reload() {
-        call(
+        com.masteryip.arkstudio.ui.Async.run(
+                this,
                 () -> api.get("/api/units/" + ArkClient.enc(uid)),
                 result -> {
                     doneRefreshing();
@@ -48,6 +49,11 @@ public final class DocumentActivity extends BaseActivity {
                     body = unit.optString("body", "");
                     if (page == null) attachReader();
                     page.loadUrl("https://" + HOST + "/index.html");
+                },
+                err -> {
+                    doneRefreshing();
+                    if (err.isSignedOut()) signedOut();
+                    else toastError(err);
                 });
     }
 

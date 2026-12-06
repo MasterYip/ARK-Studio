@@ -52,3 +52,24 @@ test("coincident nodes remain finite and conserve the graph origin", () => {
   assert.ok(Math.abs(nodes.reduce((sum, n) => sum + n.vx, 0)) < 1e-7);
   assert.ok(Math.abs(nodes.reduce((sum, n) => sum + n.vy, 0)) < 1e-7);
 });
+
+test("quadtree repulsion never OOMs or hangs on Infinity, NaN, out-of-bounds or near-coincident points", () => {
+  const nodes = copy(Array.from({ length: 450 }, (_, i) => ({ x: i * 5, y: (i % 7) * 10 })));
+  nodes[0].x = Infinity;
+  nodes[0].y = -Infinity;
+  nodes[1].x = NaN;
+  nodes[1].y = NaN;
+  nodes[2].x = 1e12;
+  nodes[2].y = -1e12;
+  // Two distinct float64 points separated by < ULP of bisection at 1e5 extent.
+  nodes[3].x = 100000;
+  nodes[3].y = 100000;
+  nodes[4].x = 100000 - 1e-11;
+  nodes[4].y = 100000;
+  const started = performance.now();
+  applyRepulsion(nodes, 2400);
+  assert.ok(performance.now() - started < 500);
+  assert.ok(nodes.every((n) => Number.isFinite(n.x) && Number.isFinite(n.y)
+    && Math.abs(n.x) <= 1e5 && Math.abs(n.y) <= 1e5
+    && Number.isFinite(n.vx) && Number.isFinite(n.vy)));
+});

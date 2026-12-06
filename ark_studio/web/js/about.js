@@ -11,18 +11,16 @@ import { icon } from "./icons.js";
 import { api } from "./api.js";
 import { toast } from "./components.js";
 import {
-  aboutState, aboutStatus, appHasProxySetting, hasUpdate, inDesktopApp, progressBusy, progressView, updatedNotice,
+  aboutState, aboutStatus, appHasProxySetting, hasUpdate, inDesktopApp, progressBusy, progressView,
 } from "./desktop-update-model.js";
-import { updateProgressBar, watchUpdateProgress } from "./desktop-update.js";
+import { serverVersion as _serverVersion, updatedNoticeCard as _updatedNoticeCard, updateProgressBar, watchUpdateProgress } from "./desktop-update.js";
 import { announceUpdate, appUpdateHub, latestUpdate, onUpdate, publishUpdate, refreshUpdate } from "./update-state.js";
 import {
   mergeAddedDir, normalizeWorkerDirs, patchBridgeDirs, removeDirAt, renderLocalWorkerCard,
 } from "./remote-worker-card.js";
 
-/** The release version the ARK server put in this page (empty for development builds). */
-export function serverVersion(doc = globalThis.document) {
-  return doc?.querySelector?.('meta[name="ark-version"]')?.content?.trim() || "";
-}
+export const serverVersion = _serverVersion;
+export const updatedNoticeCard = _updatedNoticeCard;
 
 const currentState = () => aboutState(latestUpdate(), { serverVersion: serverVersion() });
 
@@ -41,30 +39,6 @@ function appSettingsOpener(hub) {
   if (typeof hub?.openAppSettings === "function") return (view) => hub.openAppSettings(view);
   if (typeof hub?.openSettings === "function") return (view) => hub.openSettings(view); // older app, local page
   return null;
-}
-
-// ------------------------------------------ "ARK Studio was updated to ..."
-
-/** The card after the app's first start of a new version (local Home, About); null when there is none. */
-export function updatedNoticeCard(info, hub, { onClose = null } = {}) {
-  const notice = updatedNotice(info);
-  if (!notice) return null;
-  const card = h("section", { class: "panel app-updated", "data-app-updated": notice.version,
-    "aria-label": t("app.updated.title", { version: notice.version }) },
-  h("div", { class: "app-updated-head" },
-    icon("sparkles", "sm"),
-    h("b", null, t("app.updated.title", { version: notice.version })),
-    notice.previous ? h("span", { class: "muted small" }, t("app.updated.from", { version: notice.previous })) : null,
-    h("button", { class: "btn sm ghost app-updated-close", type: "button", "data-app-updated-close": "",
-      onclick: async () => {
-        card.remove();
-        onClose?.();
-        try { publishUpdate(await hub.dismissUpdateNotice()); } catch { /* older app */ }
-      } }, t("app.updated.close"))),
-  notice.changes.length ? h("ul", { class: "app-updated-list" }, notice.changes.map((item) => h("li", null, item))) : null,
-  h("a", { class: "app-updated-link", href: notice.url, target: "_blank", rel: "noopener noreferrer" },
-    icon("external", "sm"), t("app.updated.all")));
-  return card;
 }
 
 // --------------------------------------------------------- Settings › About

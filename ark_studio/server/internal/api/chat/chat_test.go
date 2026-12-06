@@ -143,3 +143,25 @@ func TestStreamWritesErrorLine(t *testing.T) {
 		t.Errorf("headers %v", c.StreamExtra)
 	}
 }
+
+func TestAssistantMetaPersistsUIActions(t *testing.T) {
+	action := pyjson.NewObject("target_id", "settings.personal.mobile", "kind", "settings", "settings_tab", "mobile")
+	res := pyjson.NewObject("harness", "DeepSeek", "suggestions", []any{}, "refresh", false, "reasoning", "", "ui_actions", []any{action})
+	meta, err := assistantMeta(res, pyjson.NewObject())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, ok := meta.Value("ui_actions").([]any)
+	if !ok || len(got) != 1 || pyjson.Str(got[0].(*pyjson.Object).Value("target_id")) != "settings.personal.mobile" {
+		t.Fatalf("expected persisted ui_actions in meta, got %s", pyjson.Dumps(meta))
+	}
+
+	plain := pyjson.NewObject("harness", "DeepSeek", "suggestions", []any{}, "refresh", false, "reasoning", "")
+	plainMeta, err := assistantMeta(plain, pyjson.NewObject())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plainMeta.Has("ui_actions") {
+		t.Errorf("expected no ui_actions key when empty, got %s", pyjson.Dumps(plainMeta))
+	}
+}

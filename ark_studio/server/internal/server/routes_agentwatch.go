@@ -123,6 +123,7 @@ func (c *reqCtx) watchViewer() agentwatch.Viewer {
 	}
 	// Who asks, as its writes record it: updates on its units are for_you.
 	v.Self, v.SessionAlive = c.agentSelf(), c.app.sessionWakeable
+	v.Session = v.Self.Session
 	return v
 }
 
@@ -139,6 +140,8 @@ func (c *reqCtx) agentWatchGet(path string, p *project.Project) (bool, error) {
 		return true, c.agentUpdates(p)
 	case path == agentMessagesPath:
 		v := c.watchViewer()
+	v.TaskSessions = func(uid string) []string { return c.app.taskBoundSessions(p.ID(), c.actor(), uid) }
+	v.MultiSession = c.app.projectHasMultiSessions(p.ID(), c.actor())
 		if err := p.Store.MarkMessagesSeen(c.ctx, v.AgentActor); err != nil {
 			return true, err
 		}
@@ -265,6 +268,8 @@ func (c *reqCtx) agentUpdates(p *project.Project) error {
 	}
 	limit := int(c.qInt("limit", 100, 1, 500))
 	v := c.watchViewer()
+	v.TaskSessions = func(uid string) []string { return c.app.taskBoundSessions(p.ID(), c.actor(), uid) }
+	v.MultiSession = c.app.projectHasMultiSessions(p.ID(), c.actor())
 	// The agent is back: what reached it before is now seen (conversations).
 	if err := p.Store.MarkMessagesSeen(c.ctx, v.AgentActor); err != nil {
 		return err

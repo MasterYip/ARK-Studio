@@ -25,6 +25,8 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
@@ -542,6 +544,41 @@ final class SimpleFeedCache {
         return knownProjects(session);
     }
 
+    /**
+     * Resolves all active (non-archived) projects accessible by the signed-in user as an ordered
+     * {@code projectId -> projectName} map, suitable for cross-project "All projects" aggregation.
+     */
+    static java.util.LinkedHashMap<String, String> resolveActiveProjects(
+            ArkClient client, AccountSession session) throws ApiException {
+        java.util.LinkedHashMap<String, String> projMap = new java.util.LinkedHashMap<>();
+        if (session != null && !session.projectId.isEmpty()) {
+            projMap.put(session.projectId,
+                    session.projectName.isEmpty() ? session.projectId : session.projectName);
+        }
+        if (client != null) {
+            try {
+                JSONObject res = client.copyWithTimeouts(4000, 8000).get("/api/projects");
+                org.json.JSONArray arr = res == null ? null : res.optJSONArray("projects");
+                for (int i = 0; arr != null && i < arr.length(); i++) {
+                    JSONObject p = arr.optJSONObject(i);
+                    if (p == null || p.optBoolean("archived", false)) continue;
+                    String id = p.optString("id", "").trim();
+                    if (id.isEmpty()) continue;
+                    String name = p.optString("name", "").trim();
+                    projMap.put(id, name.isEmpty() ? id : name);
+                }
+            } catch (ApiException err) {
+                if (err.isSignedOut()) throw err;
+            }
+        }
+        for (SimpleFeedModel.ProjectOption opt : knownProjects(session)) {
+            if (opt != null && !opt.id.isEmpty() && !projMap.containsKey(opt.id)) {
+                projMap.put(opt.id, opt.name.isEmpty() ? opt.id : opt.name);
+            }
+        }
+        return projMap;
+    }
+
     /** Runs board + bootstrap (+ optional me/overview) concurrently on an 8-thread pool. */
     static Snapshot fetchParallel(ArkClient api, AccountSession session, boolean forceFresh,
                                   boolean includeMe, boolean includeOverview) throws Exception {
@@ -561,15 +598,20 @@ final class SimpleFeedCache {
         JSONObject me = null;
         JSONObject overview = null;
 
+        final long deadlineNs = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
         try {
-            board = boardFut.get();
+            board = boardFut.get(remainingMs(deadlineNs), TimeUnit.MILLISECONDS);
+        } catch (TimeoutException ignored) {
+            boardFut.cancel(true);
         } catch (ExecutionException e) {
             ApiException ae = unwrap(e);
             if (ae != null && ae.isSignedOut()) authError = ae;
             else if (firstError == null) firstError = ae;
         }
         try {
-            boot = bootFut.get();
+            boot = bootFut.get(remainingMs(deadlineNs), TimeUnit.MILLISECONDS);
+        } catch (TimeoutException ignored) {
+            bootFut.cancel(true);
         } catch (ExecutionException e) {
             ApiException ae = unwrap(e);
             if (ae != null && ae.isSignedOut()) authError = ae;
@@ -577,7 +619,9 @@ final class SimpleFeedCache {
         }
         if (meFut != null) {
             try {
-                me = meFut.get();
+                me = meFut.get(remainingMs(deadlineNs), TimeUnit.MILLISECONDS);
+            } catch (TimeoutException ignored) {
+                meFut.cancel(true);
             } catch (ExecutionException e) {
                 ApiException ae = unwrap(e);
                 if (ae != null && ae.isSignedOut()) authError = ae;
@@ -585,7 +629,9 @@ final class SimpleFeedCache {
         }
         if (ovFut != null) {
             try {
-                overview = ovFut.get();
+                overview = ovFut.get(remainingMs(deadlineNs), TimeUnit.MILLISECONDS);
+            } catch (TimeoutException ignored) {
+                ovFut.cancel(true);
             } catch (ExecutionException e) {
                 ApiException ae = unwrap(e);
                 if (ae != null && ae.isSignedOut()) authError = ae;
@@ -811,9 +857,14 @@ final class SimpleFeedCache {
         }
 
         boolean anyApplied = false;
+        final long deadlineNs = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
         for (Map.Entry<String, Future<JSONObject>> e : futures.entrySet()) {
             JSONObject resp = null;
-            try { resp = e.getValue().get(); } catch (Exception ignored) {}
+            try {
+                resp = e.getValue().get(remainingMs(deadlineNs), TimeUnit.MILLISECONDS);
+            } catch (TimeoutException ignored) {
+                e.getValue().cancel(true);
+            } catch (Exception ignored) {}
             if (resp != null && applyNeedsNewForProject(board, e.getKey(), resp)) {
                 anyApplied = true;
             }
@@ -1771,13 +1822,25 @@ final class SimpleFeedCache {
         }
     }
 
+    private static long remainingMs(long deadlineNs) {
+        long rem = TimeUnit.NANOSECONDS.toMillis(deadlineNs - System.nanoTime());
+        return Math.max(1L, rem);
+    }
+
     private static void writeJsonAsync(File target, JSONObject json) {
         if (target == null || json == null) return;
+        // Serialize on caller thread (inside SimpleFeedCache lock) so BG_POOL never iterates a
+        // mutable JSONObject concurrently with UI-thread optimistic read/remove mutations.
+        final byte[] bytes;
+        try {
+            bytes = json.toString().getBytes(StandardCharsets.UTF_8);
+        } catch (Throwable ignored) {
+            return;
+        }
+        if (bytes.length == 0 || bytes.length > MAX_DISK_BYTES) return;
         BG_POOL.execute(() -> {
             File tmp = null;
             try {
-                byte[] bytes = json.toString().getBytes(StandardCharsets.UTF_8);
-                if (bytes.length == 0 || bytes.length > MAX_DISK_BYTES) return;
                 File parent = target.getParentFile();
                 if (parent != null && !parent.isDirectory()) {
                     parent.mkdirs();

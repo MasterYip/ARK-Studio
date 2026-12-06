@@ -2,10 +2,11 @@ import { h, clear, fmtDate, fmtDateTime, relativeTime, typeColor, statusColor, r
 import { crossProjectSection } from "./project-move.js";
 import { t, typeLabel, statusLabel, impLabel, relLabel, originLabel, logLabel, nsLabel } from "./i18n.js";
 import { icon } from "./icons.js";
-import { createImageViewer, openImageLightbox, openMediaLightbox } from "./image-viewer.js";
+import { createImageViewer, mediaFilename, openImageLightbox, openMediaLightbox } from "./image-viewer.js";
+import { isSameOriginDownloadUrl, saveDownloadAs } from "./download-link.js";
 import { attachImageContextMenu } from "./image-copy.js";
 import { attachVideoPreview } from "./video-preview.js";
-import { fileExtensionInfo } from "./simple-feed-model.js";
+import { fileExtensionInfo } from "./media-ext.js";
 import { api, mediaUrl } from "./api.js";
 import { confirmDialog, openLinkModal, openDispatchModal, openModal, toast, actorEl, canRunWithAgent } from "./components.js";
 import { mediaSource, mediaPreviewable } from "./editor-media.js";
@@ -18,6 +19,7 @@ import { markAssignedRead, markRepliesRead, needsUnitKey, openedKeys } from "./n
 import { canDecideReview, reviewAcceptLabelKey } from "./review-model.js";
 import { openContextMenu } from "./context-menu.js";
 import { unitMenuItems } from "./unit-menu.js";
+import { registerUnitPreviewFactory } from "./unit-references.js";
 import { openAddToTopic, topicSettings } from "./topic-actions.js";
 import { placeFloating } from "./floating-position.js";
 import { collectLiveMedia, reuseMedia } from "./media-keep.js";
@@ -307,6 +309,7 @@ export function showInspectorPlaceholder(ctx) {
 export function createInspectorPreview(ctx, unit, anchor, onClose) {
   return renderInspector(ctx, unit, { docked: false, anchor, readOnly: true, preview: true, onClose });
 }
+registerUnitPreviewFactory(createInspectorPreview);
 
 function renderInspector(ctx, unit, {
   docked = true, anchor = null, readOnly = false, graph = null, mobileSheet = false,
@@ -598,14 +601,26 @@ function renderInspector(ctx, unit, {
       } else {
         still = makeExtBadge();
       }
+      const rawHref = mediaUrl(item);
+      const canDownload = Boolean(rawHref) && (Boolean(item.raw_url) || isSameOriginDownloadUrl(rawHref));
+      const dlName = mediaFilename(item, rawHref);
       const thumb = h("div", { class: "thumb", onclick: (event) => activateMedia(item, event) }, still);
-      if (isImg) attachImageContextMenu(thumb, () => ({ src: mediaUrl(item), kind: "image", caption: item.caption }));
+      if (isImg) attachImageContextMenu(thumb, () => ({ src: rawHref, kind: "image", caption: item.caption }));
       mediaList.appendChild(h("div", { class: "media-item", dataset: { mediaId: item.id } },
         thumb,
         h("div", { class: "txt" },
           h("button", { class: "t media-preview-trigger", type: "button", title: item.caption || item.kind || item.url,
             onclick: (event) => activateMedia(item, event) }, item.caption || item.kind || t("inspector.media")),
           h("div", { class: "u", title: item.url }, item.url)),
+        canDownload ? h("a", {
+          class: "media-dl", href: rawHref, download: dlName,
+          title: t("download.direct"), "aria-label": t("download.direct"),
+        }, icon("download", "sm")) : null,
+        canDownload ? h("button", {
+          class: "media-save-as", type: "button",
+          title: t("download.save_as"), "aria-label": t("download.save_as"),
+          onclick: () => saveDownloadAs(rawHref, { filename: dlName }),
+        }, icon("save", "sm")) : null,
         ctx.openInEditor ? h("button", {
           class: "open-editor", type: "button", title: t("editor.open_in_editor"),
           "aria-label": t("editor.open_in_editor"), dataset: { mediaId: item.id },

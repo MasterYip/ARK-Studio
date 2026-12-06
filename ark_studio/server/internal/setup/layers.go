@@ -465,7 +465,7 @@ func finish(record *obj, layer, owner string, projectPolicies *obj) (*obj, error
 	}
 	record.Set("state", state)
 	record.Set("digest", current)
-	record.Set("valid", len(errs) == 0)
+	record.Set("valid", len(errs) == 0 && !isUnreadableRecord(record))
 	locs := []any{}
 	for _, item := range head(list(record.Value("locations")), maxLocations) {
 		if mapOf(item) != nil {
@@ -489,6 +489,13 @@ func finish(record *obj, layer, owner string, projectPolicies *obj) (*obj, error
 	}
 	record.Set("hosts", hosts)
 	return record, nil
+}
+
+func isUnreadableRecord(record *obj) bool {
+	if record == nil {
+		return false
+	}
+	return strings.HasSuffix(orStr(record.Value("stale_reason")), " is unreadable")
 }
 
 // readJSON is _read_json: nil when not a file.
@@ -1135,6 +1142,9 @@ func (e *Env) AddLocation(v *Viewer, key, pathOrRef, actor, hostID, hostLabel, s
 }
 
 func (e *Env) invalidLayer(record *obj, layer, owner string) error {
+	if isUnreadableRecord(record) {
+		return setupErr(orStr(record.Value("stale_reason")), 409, "SETUP_INVALID")
+	}
 	_, _, errs, _, err := normalizeLayer(profileOf(record), layer, owner, nil)
 	if err != nil {
 		return err

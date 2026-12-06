@@ -836,24 +836,35 @@ function rectOf(node, margin = 0) {
 // ----------------------------------------------------------------- routing
 
 const CELL = 256;
+const MAX_CELLS_PER_RECT = 256;
+const MAX_QUERY_CELLS = 2048;
 
 class ObstacleGrid {
   constructor(nodes, margin) {
-    this.rects = nodes.map((node) => ({ id: node.id, ...rectOf(node, margin) }));
+    this.rects = [];
     this.cells = new Map();
-    this.rects.forEach((r, i) => {
-      for (let cx = Math.floor(r.x0 / CELL); cx <= Math.floor(r.x1 / CELL); cx++) {
-        for (let cy = Math.floor(r.y0 / CELL); cy <= Math.floor(r.y1 / CELL); cy++) {
+    for (const node of nodes) {
+      const r = rectOf(node, margin);
+      if (!Number.isFinite(r.x0) || !Number.isFinite(r.x1) || !Number.isFinite(r.y0) || !Number.isFinite(r.y1)) continue;
+      const i = this.rects.length;
+      this.rects.push({ id: node.id, ...r });
+      const cx0 = Math.floor(r.x0 / CELL), cx1 = Math.floor(r.x1 / CELL);
+      const cy0 = Math.floor(r.y0 / CELL), cy1 = Math.floor(r.y1 / CELL);
+      const cols = cx1 - cx0 + 1, rows = cy1 - cy0 + 1;
+      if (!(cols > 0 && rows > 0) || cols * rows > MAX_CELLS_PER_RECT) continue;
+      for (let cx = cx0; cx <= cx1; cx++) {
+        for (let cy = cy0; cy <= cy1; cy++) {
           const key = cx * 73856093 ^ cy * 19349663;
           let list = this.cells.get(key);
           if (!list) this.cells.set(key, list = []);
           list.push(i);
         }
       }
-    });
+    }
   }
 
   hit(x, y, skipA, skipB) {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return -1;
     const list = this.cells.get(Math.floor(x / CELL) * 73856093 ^ Math.floor(y / CELL) * 19349663);
     if (!list) return -1;
     for (const i of list) {
@@ -865,12 +876,19 @@ class ObstacleGrid {
   }
 
   query(x0, y0, x1, y1) {
+    if (!Number.isFinite(x0) || !Number.isFinite(y0) || !Number.isFinite(x1) || !Number.isFinite(y1)) return [];
+    const loX = Math.min(x0, x1), hiX = Math.max(x0, x1);
+    const loY = Math.min(y0, y1), hiY = Math.max(y0, y1);
+    const cx0 = Math.floor(loX / CELL), cx1 = Math.floor(hiX / CELL);
+    const cy0 = Math.floor(loY / CELL), cy1 = Math.floor(hiY / CELL);
+    const cols = cx1 - cx0 + 1, rows = cy1 - cy0 + 1;
+    if (!(cols > 0 && rows > 0) || cols * rows > MAX_QUERY_CELLS) return [];
     const found = new Set();
-    for (let cx = Math.floor(x0 / CELL); cx <= Math.floor(x1 / CELL); cx++) {
-      for (let cy = Math.floor(y0 / CELL); cy <= Math.floor(y1 / CELL); cy++) {
+    for (let cx = cx0; cx <= cx1; cx++) {
+      for (let cy = cy0; cy <= cy1; cy++) {
         for (const i of this.cells.get(cx * 73856093 ^ cy * 19349663) || []) {
           const r = this.rects[i];
-          if (r.x1 > x0 && r.x0 < x1 && r.y1 > y0 && r.y0 < y1) found.add(i);
+          if (r.x1 > loX && r.x0 < hiX && r.y1 > loY && r.y0 < hiY) found.add(i);
         }
       }
     }
@@ -1070,11 +1088,12 @@ export function routeNodeEdges(nodes, edges, options = {}) {
   }
   for (const edge of ordered) {
     const s = byId.get(edge.source), t = byId.get(edge.target);
+    if (!Number.isFinite(s?.x) || !Number.isFinite(s?.y) || !Number.isFinite(t?.x) || !Number.isFinite(t?.y)) continue;
     const p1 = { x: s.x + (s.w || NODE_W) / 2, y: slotY.get(`out:${edge.id}`) };
     const p2 = { x: t.x - (t.w || NODE_W) / 2, y: slotY.get(`in:${edge.id}`) };
     const bent = edge.bend && Number.isFinite(edge.bend.x) && Number.isFinite(edge.bend.y);
-    const q1 = bent ? p1 : { x: Math.max(p1.x, columnEdge.get(Math.round(s.x)).right), y: p1.y };
-    const q2 = bent ? p2 : { x: Math.min(p2.x, columnEdge.get(Math.round(t.x)).left), y: p2.y };
+    const q1 = bent ? p1 : { x: Math.max(p1.x, columnEdge.get(Math.round(s.x))?.right ?? p1.x), y: p1.y };
+    const q2 = bent ? p2 : { x: Math.min(p2.x, columnEdge.get(Math.round(t.x))?.left ?? p2.x), y: p2.y };
     let segments, chosen = false;
     const way = options.waypoints?.get(`${edge.source}->${edge.target}`);
     if (bent) {
@@ -1100,12 +1119,15 @@ export function routeNodeEdges(nodes, edges, options = {}) {
 }
 
 function chooseRoute(p1, p2, s, t, grid, nudge, options) {
+  const forward = options.forward || DEFAULT_FORWARD;
+  const backward = options.backward || DEFAULT_BACKWARD;
+  if (!Number.isFinite(p1.x) || !Number.isFinite(p1.y) || !Number.isFinite(p2.x) || !Number.isFinite(p2.y)) {
+    return directSegments(p1, p2, forward);
+  }
   const dx = p2.x - p1.x;
   // Defaults chosen by scripts/bench/node_link_styles.mjs (see
   // docs/development/node-graph-links.md): xyflow tangents forward, compact
   // smooth-step loops backward.
-  const forward = options.forward || DEFAULT_FORWARD;
-  const backward = options.backward || DEFAULT_BACKWARD;
   if (dx >= 48) {
     const direct = directSegments(p1, p2, forward);
     if (!blocked(direct, grid, s.id, t.id)) return direct;

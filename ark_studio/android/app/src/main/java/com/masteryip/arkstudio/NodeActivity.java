@@ -52,6 +52,7 @@ import com.masteryip.arkstudio.model.SimpleFeedModel;
 import com.masteryip.arkstudio.model.WebRoutes;
 import com.masteryip.arkstudio.ui.ActionSheet;
 import com.masteryip.arkstudio.ui.Async;
+import com.masteryip.arkstudio.ui.FlowLayout;
 import com.masteryip.arkstudio.ui.Fmt;
 import com.masteryip.arkstudio.ui.Images;
 import com.masteryip.arkstudio.ui.Labels;
@@ -332,19 +333,29 @@ public class NodeActivity extends BaseActivity {
 
     /** Scrolls to an anchored heading or block in the current page with a brief highlight. */
     void scrollToAnchor(String id) {
-        if (id == null || id.isEmpty()) return;
+        if (isFinishing() || isDestroyed() || id == null || id.isEmpty()) return;
         View target = content.findViewWithTag(MarkdownView.ANCHOR_TAG + id);
         if (target == null) {
             toast(getString(R.string.review_anchor_missing));
             return;
         }
         scroll.post(() -> {
+            if (isFinishing() || isDestroyed() || !target.isAttachedToWindow()) return;
             int y = 0;
-            for (View v = target; v != null && v != content; v = (View) v.getParent()) y += v.getTop();
+            View v = target;
+            while (v != null && v != content) {
+                y += v.getTop();
+                android.view.ViewParent parent = v.getParent();
+                if (!(parent instanceof View)) return;
+                v = (View) parent;
+            }
+            if (v != content) return;
             scroll.smoothScrollTo(0, Math.max(0, y - Ui.dp(this, 20)));
             android.graphics.drawable.Drawable prevBg = target.getBackground();
             target.setBackground(Ui.rounded(Ui.warnSoft(this), 0, this, 6));
-            target.postDelayed(() -> target.setBackground(prevBg), 2000);
+            target.postDelayed(() -> {
+                if (!isFinishing() && !isDestroyed()) target.setBackground(prevBg);
+            }, 2000);
         });
     }
 
@@ -354,7 +365,9 @@ public class NodeActivity extends BaseActivity {
         String id = pendingAnchor;
         pendingAnchor = "";
         // The review section above the body loads on its own; let it lay out first.
-        scroll.postDelayed(() -> scrollToAnchor(id), 450);
+        scroll.postDelayed(() -> {
+            if (!isFinishing() && !isDestroyed()) scrollToAnchor(id);
+        }, 450);
     }
 
     /** Called after an action that changes the unit (accept, send back, comment). */
@@ -1552,6 +1565,10 @@ public class NodeActivity extends BaseActivity {
                 : ZhihuReviewCardView.zhihuPillBg(this);
         LinearLayout inputCard = Ui.row(this);
         inputCard.setGravity(Gravity.TOP);
+        LinearLayout mentionHost = Ui.column(this);
+        mentionHost.setVisibility(View.GONE);
+        sheet.addView(mentionHost, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, 8));
+
         inputCard.setBackground(Ui.rounded(inputBoxBg, 0, this, 12));
         inputCard.setPadding(Ui.dp(this, 10), Ui.dp(this, 10), Ui.dp(this, 8), Ui.dp(this, 10));
 
@@ -1616,19 +1633,16 @@ public class NodeActivity extends BaseActivity {
         LinearLayout toolbar = Ui.row(this);
         toolbar.setGravity(Gravity.CENTER_VERTICAL);
 
+        final MentionPicker mentionPicker =
+                MentionPicker.attach(this, input, session.projectId, mentionHost);
+
         TextView mentionBtn = Ui.mediumLabel(this, "@", 20f, ZhihuReviewCardView.zhihuMuted(this));
         mentionBtn.setGravity(Gravity.CENTER);
         mentionBtn.setContentDescription(getString(R.string.simple_composer_mention_desc));
         Ui.clickable(mentionBtn, v -> {
             if (composerSending) return;
-            Editable ed = input.getText();
-            int start = Math.max(0, input.getSelectionStart());
-            int end = Math.max(0, input.getSelectionEnd());
-            int left = Math.min(start, end);
-            int right = Math.max(start, end);
-            ed.replace(left, right, "@");
-            input.setSelection(left + 1);
-            input.requestFocus();
+            MentionPicker.insertTriggerAtCursor(input);
+            if (mentionPicker != null) mentionPicker.refreshNow();
         });
         toolbar.addView(mentionBtn, Ui.lp(Ui.dp(this, 36), Ui.dp(this, 36)));
 
@@ -1972,7 +1986,33 @@ public class NodeActivity extends BaseActivity {
         title.setLineSpacing(0, 1.26f);
         title.setTextIsSelectable(true);
         ActionSheet.bindLongPress(title, () -> NodeMenu.show(a, title, unit, false));
-        content.addView(title, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 0, 0, 4));
+        content.addView(title, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 0, 0, 6));
+
+        // Full-width wrapping metadata strip (round, edit count, last updated time) so large fonts never truncate
+        SimpleFeedModel.ArticleMeta meta = SimpleFeedModel.extractArticleMeta(unit, null, null, null, "");
+        FlowLayout metaFlow = new FlowLayout(a, 6, 5);
+        int pillBg = Ui.codeBg(a);
+        int muted = Ui.muted(a);
+        if (meta.round > 0) {
+            String roundText = meta.round > 1
+                    ? a.getString(R.string.article_meta_round_revision, meta.round)
+                    : a.getString(R.string.review_round, meta.round);
+            if (!meta.roundOutcome.isEmpty()) {
+                String outLabel = ReviewUi.outcome(a, meta.roundOutcome);
+                if (!outLabel.isEmpty()) roundText = roundText + " · " + outLabel;
+            }
+            metaFlow.addView(Ui.chip(a, roundText, Ui.accent(a), Ui.accentSoft(a)));
+        }
+        if (meta.editCount > 0) {
+            metaFlow.addView(Ui.chip(a, a.getString(R.string.article_meta_edits, meta.editCount), muted, pillBg));
+        }
+        String updatedClock = Fmt.agoWithClock(a, meta.updatedAt);
+        if (!updatedClock.isEmpty()) {
+            metaFlow.addView(Ui.chip(a, a.getString(R.string.article_meta_updated, updatedClock), Ui.text(a), pillBg));
+        }
+        if (metaFlow.getChildCount() > 0) {
+            content.addView(metaFlow, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 0, 0, 6));
+        }
     }
 
     /** Desktop `.read-facts` 2-column (phone) / 3-column (tablet) compact attribute grid. */
@@ -1992,7 +2032,7 @@ public class NodeActivity extends BaseActivity {
         if (!start.isEmpty()) facts.add(new String[]{a.getString(R.string.ni_fact_start), start});
         String end = clean(unit.optString("end_at"));
         if (!end.isEmpty()) facts.add(new String[]{a.getString(R.string.ni_fact_end), end});
-        String updated = Fmt.ago(a, unit.optString("updated_at"));
+        String updated = Fmt.agoWithClock(a, unit.optString("updated_at"));
         if (!updated.isEmpty()) facts.add(new String[]{a.getString(R.string.ni_fact_updated), updated});
         if (facts.isEmpty()) return;
 
@@ -2010,7 +2050,9 @@ public class NodeActivity extends BaseActivity {
                     TextView label = Ui.label(a, pair[0].toUpperCase(Locale.ROOT), 10, Ui.muted(a), true);
                     label.setLetterSpacing(0.06f);
                     cell.addView(label);
-                    TextView val = Ui.oneLine(Ui.label(a, pair[1], 12.5f, Ui.text(a), true));
+                    TextView val = Ui.label(a, pair[1], 12.5f, Ui.text(a), true);
+                    val.setMaxLines(2);
+                    val.setEllipsize(TextUtils.TruncateAt.END);
                     val.setPadding(0, Ui.dp(a, 2), 0, 0);
                     cell.addView(val);
                     LinearLayout.LayoutParams lp = Ui.lp(0, Ui.WRAP, 1);

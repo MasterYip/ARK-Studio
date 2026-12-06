@@ -28,13 +28,17 @@ import org.json.JSONObject;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
-import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Simple Mode Me tab -> Review & Decision History screen.
@@ -50,18 +54,35 @@ public class SimpleReviewHistoryActivity extends BaseActivity {
     private static final String FILTER_ASSIGNED = "assigned";
     private static final String FILTER_REPLY = "reply";
 
-    private static final String UNITS_HISTORY_PATH =
-            "/api/units?tags=needs:accepted,needs:sent-back,needs:decided,needs:dismissed&limit=200&slim=1&sort=updated";
+    private static final String UNITS_HISTORY_SINGLE_PATH =
+            "/api/units?tags=needs:accepted,needs:sent-back,needs:decided,needs:dismissed&limit=100&slim=1&sort=updated";
+    private static final String UNITS_HISTORY_MULTI_PATH =
+            "/api/units?tags=needs:accepted,needs:sent-back,needs:decided,needs:dismissed&limit=20&slim=1&sort=updated";
     private static final String NEEDS_HISTORY_PATH = "/api/needs/history";
+    private static final int MAX_ALL_PROJECTS = 12;
+    static final int MAX_HISTORY_ITEMS = 100;
+    private static final int PAGE_SIZE = 20;
+    private static final long MEM_CACHE_TTL_MS = 45_000L;
 
-    private static final AtomicInteger THREAD_SEQ = new AtomicInteger(1);
-    private static final ExecutorService FETCH_POOL = Executors.newFixedThreadPool(2, r -> {
-        Thread t = new Thread(r, "ark-history-net-" + THREAD_SEQ.getAndIncrement());
-        t.setDaemon(true);
-        return t;
-    });
+    private static final class CacheEntry {
+        final List<HistoryEntry> items;
+        final boolean capped;
+        final long fetchedAtMs;
+        final long mutationVer;
+
+        CacheEntry(List<HistoryEntry> items, boolean capped, long fetchedAtMs, long mutationVer) {
+            this.items = Collections.unmodifiableList(new ArrayList<>(items));
+            this.capped = capped;
+            this.fetchedAtMs = fetchedAtMs;
+            this.mutationVer = mutationVer;
+        }
+    }
+
+    private static final ConcurrentHashMap<String, CacheEntry> MEM_CACHE = new ConcurrentHashMap<>();
 
     private static final class HistoryEntry {
+        final String projectId;
+        final String projectName;
         final String kind;       // review | decision | assigned | reply | mention
         final String outcome;    // accepted | sent-back | decided | dismissed | answered | resolved | done | read | cleared
         final String uid;
@@ -74,8 +95,12 @@ public class SimpleReviewHistoryActivity extends BaseActivity {
         final long timestampMs;
         final JSONObject rawJson;
 
-        HistoryEntry(String kind, String outcome, String uid, String title, String unitType,
+        HistoryEntry(String projectId, String projectName, String kind, String outcome,
+                     String uid, String title, String unitType,
                      String status, String body, String who, String at, JSONObject rawJson) {
+            this.projectId = projectId == null ? "" : projectId.trim();
+            String cleanProjName = projectName == null ? "" : projectName.trim();
+            this.projectName = cleanProjName.isEmpty() ? this.projectId : cleanProjName;
             this.kind = kind == null ? FILTER_REVIEW : kind;
             this.outcome = outcome == null ? "" : outcome;
             this.uid = uid == null ? "" : uid.trim();
@@ -92,7 +117,16 @@ public class SimpleReviewHistoryActivity extends BaseActivity {
     }
 
     private List<HistoryEntry> entries = Collections.emptyList();
+    private List<HistoryEntry> activeFiltered = Collections.emptyList();
+    private int renderedCount;
+    private boolean cappedAtLimit;
+    private boolean loadingMoreProjects;
+    private TextView loadMoreFooter;
     private String selectedFilter = FILTER_ALL;
+    private boolean allProjectsScope;
+    private String scopeProjectId = "";
+    private String scopeProjectName = "";
+    private int loadGeneration;
     private boolean hasLoaded;
     private boolean fetching;
     private long lastMutationVersion;
@@ -106,18 +140,77 @@ public class SimpleReviewHistoryActivity extends BaseActivity {
         super.onCreate(savedInstanceState);
         if (!ready()) return;
         buildFrame(getString(R.string.simple_me_history_title), true);
-        if (session != null && !session.projectName.isEmpty()) {
-            setSubtitle("#" + session.projectName);
-        }
+        allProjectsScope = UiModeStore.isAllProjectsScope(this, session);
+        scopeProjectId = session == null ? "" : session.projectId;
+        scopeProjectName = session == null ? "" : session.projectName;
+        updateScopeSubtitle();
         addIconAction(R.drawable.ic_web_refresh, getString(R.string.refresh), v -> refreshNow());
         applyZhihuChrome();
+        scroll.setOnScrollChangeListener((v, sx, sy, osx, osy) -> maybeAppendMoreOnScroll());
         lastMutationVersion = SimpleFeedDetailActivity.mutationVersion;
 
+        showSkeletonAndLoad(false);
+    }
+
+    private void updateScopeSubtitle() {
+        if (allProjectsScope) {
+            setSubtitle(getString(R.string.picker_all_projects));
+        } else if (!scopeProjectName.isEmpty()) {
+            setSubtitle("#" + scopeProjectName);
+        } else {
+            setSubtitle("");
+        }
+    }
+
+    private String cacheKey() {
+        String srv = session == null ? "" : session.serverUrl;
+        String usr = session == null ? "" : session.user;
+        String sc = allProjectsScope ? "__ALL__" : (scopeProjectId.isEmpty() && session != null ? session.projectId : scopeProjectId);
+        return srv + "\n" + usr + "\n" + sc;
+    }
+
+    private void showSkeletonAndLoad(boolean forceFresh) {
+        CacheEntry warm = forceFresh ? null : MEM_CACHE.get(cacheKey());
+        if (warm != null && !warm.items.isEmpty()) {
+            entries = warm.items;
+            cappedAtLimit = warm.capped;
+            hasLoaded = true;
+            render();
+            boolean freshEnough = (System.currentTimeMillis() - warm.fetchedAtMs < MEM_CACHE_TTL_MS)
+                    && warm.mutationVer == SimpleFeedDetailActivity.mutationVersion;
+            if (!freshEnough) {
+                loadHistory(false);
+            }
+            return;
+        }
         content.removeAllViews();
         content.setPadding(0, 0, 0, Ui.dp(this, 24));
         content.addView(com.masteryip.arkstudio.ui.ShimmerSkeletonView.listRows(this, 6),
                 Ui.lp(Ui.MATCH, Ui.WRAP));
-        loadHistory(false);
+        loadHistory(forceFresh);
+    }
+
+    private void openScopePicker() {
+        new ProjectPicker(this, proj -> {
+            String pid = proj.optString("id", "").trim();
+            String pname = proj.optString("name", "").trim();
+            if (pid.isEmpty()) return;
+            allProjectsScope = false;
+            scopeProjectId = pid;
+            scopeProjectName = pname.isEmpty() ? pid : pname;
+            updateScopeSubtitle();
+            hasLoaded = false;
+            fetching = false;
+            showSkeletonAndLoad(true);
+        }).withAllProjectsOption(allProjectsScope, () -> {
+            if (!allProjectsScope) {
+                allProjectsScope = true;
+                updateScopeSubtitle();
+                hasLoaded = false;
+                fetching = false;
+                showSkeletonAndLoad(true);
+            }
+        }).forTargetSelection(R.string.simple_scope_switch_desc).show(false);
     }
 
     @Override
@@ -158,16 +251,29 @@ public class SimpleReviewHistoryActivity extends BaseActivity {
     private void loadHistory(boolean forceFresh) {
         if (fetching || api == null || session == null) return;
         fetching = true;
-        final ArkClient bounded = api.copyWithTimeouts(6000, 14000);
-        Async.run(this, () -> fetchParallel(bounded, forceFresh), data -> {
+        loadingMoreProjects = false;
+        final int ticket = ++loadGeneration;
+        final boolean allScope = allProjectsScope;
+        final String singlePid = scopeProjectId.isEmpty() ? session.projectId : scopeProjectId;
+        final String singlePname = scopeProjectName.isEmpty() ? session.projectName : scopeProjectName;
+        final String key = cacheKey();
+        final ArkClient bounded = api.copyWithTimeouts(4500, 9000);
+        Async.run(this, () -> fetchHistoryForScope(bounded, allScope, singlePid, singlePname, forceFresh, ticket), data -> {
+            if (ticket != loadGeneration) return;
             fetching = false;
+            loadingMoreProjects = false;
             hasLoaded = true;
             lastMutationVersion = SimpleFeedDetailActivity.mutationVersion;
-            entries = data == null ? Collections.emptyList() : data;
+            List<HistoryEntry> raw = data == null ? Collections.emptyList() : data;
+            cappedAtLimit = raw.size() > MAX_HISTORY_ITEMS;
+            entries = cappedAtLimit ? new ArrayList<>(raw.subList(0, MAX_HISTORY_ITEMS)) : raw;
+            MEM_CACHE.put(key, new CacheEntry(entries, cappedAtLimit, System.currentTimeMillis(), lastMutationVersion));
             doneRefreshing();
             render();
         }, err -> {
+            if (ticket != loadGeneration) return;
             fetching = false;
+            loadingMoreProjects = false;
             doneRefreshing();
             if (err.isSignedOut()) {
                 signedOut();
@@ -179,29 +285,59 @@ public class SimpleReviewHistoryActivity extends BaseActivity {
         });
     }
 
-    private List<HistoryEntry> fetchParallel(ArkClient bounded, boolean forceFresh) throws Exception {
-        Future<JSONObject> unitsFut = FETCH_POOL.submit(() ->
-                forceFresh ? bounded.getFresh(UNITS_HISTORY_PATH) : bounded.get(UNITS_HISTORY_PATH));
-        Future<JSONObject> noticesFut = FETCH_POOL.submit(() -> {
+    private List<HistoryEntry> fetchHistoryForScope(
+            ArkClient bounded, boolean allScope, String singlePid, String singlePname,
+            boolean forceFresh, int ticket)
+            throws Exception {
+        if (!allScope) {
+            List<HistoryEntry> merged = fetchOneProject(
+                    bounded, singlePid, singlePname, UNITS_HISTORY_SINGLE_PATH, forceFresh, true, true);
+            sortEntries(merged);
+            return merged;
+        }
+
+        // Launch project list resolution and active project fetch IN PARALLEL so first paint
+        // takes only 1 RTT instead of waiting for /api/projects first.
+        Future<LinkedHashMap<String, String>> projectsFut = SimpleFeedCache.submit(() -> {
             try {
-                return forceFresh ? bounded.getFresh(NEEDS_HISTORY_PATH) : bounded.get(NEEDS_HISTORY_PATH);
+                return SimpleFeedCache.resolveActiveProjects(bounded, session);
             } catch (ApiException e) {
                 if (e.isSignedOut()) throw e;
-                // Older servers may not expose /api/needs/history; fall back gracefully.
-                return new JSONObject();
+                return new LinkedHashMap<>();
             }
         });
 
-        JSONObject unitsResp;
-        try {
-            unitsResp = unitsFut.get();
-        } catch (ExecutionException e) {
-            throw unwrap(e);
+        List<HistoryEntry> merged = new ArrayList<>();
+        if (!singlePid.isEmpty()) {
+            try {
+                List<HistoryEntry> firstPart = fetchOneProject(
+                        bounded, singlePid, singlePname,
+                        UNITS_HISTORY_MULTI_PATH, forceFresh, false, true);
+                if (firstPart != null && !firstPart.isEmpty()) {
+                    merged.addAll(firstPart);
+                    sortEntries(merged);
+                    final List<HistoryEntry> preview = merged.size() > MAX_HISTORY_ITEMS
+                            ? new ArrayList<>(merged.subList(0, MAX_HISTORY_ITEMS))
+                            : new ArrayList<>(merged);
+                    Async.main().post(() -> {
+                        if (isFinishing() || isDestroyed() || ticket != loadGeneration) return;
+                        hasLoaded = true;
+                        loadingMoreProjects = true;
+                        entries = preview;
+                        render();
+                    });
+                }
+            } catch (ApiException e) {
+                if (e.isSignedOut()) throw e;
+            }
         }
 
-        JSONObject noticesResp = null;
+        LinkedHashMap<String, String> projects = new LinkedHashMap<>();
         try {
-            noticesResp = noticesFut.get();
+            LinkedHashMap<String, String> resolved = projectsFut.get(5, TimeUnit.SECONDS);
+            if (resolved != null) projects.putAll(resolved);
+        } catch (TimeoutException ignored) {
+            projectsFut.cancel(true);
         } catch (ExecutionException e) {
             Exception cause = unwrap(e);
             if (cause instanceof ApiException && ((ApiException) cause).isSignedOut()) {
@@ -209,15 +345,141 @@ public class SimpleReviewHistoryActivity extends BaseActivity {
             }
         }
 
-        List<HistoryEntry> merged = new ArrayList<>();
-        parseUnitHistory(unitsResp, merged);
-        parseNeedsHistory(noticesResp, merged);
-        merged.sort((a, b) -> {
+        List<Map.Entry<String, String>> remaining = new ArrayList<>();
+        for (Map.Entry<String, String> e : projects.entrySet()) {
+            if (!e.getKey().equals(singlePid)) {
+                remaining.add(e);
+                if (remaining.size() >= MAX_ALL_PROJECTS - (singlePid.isEmpty() ? 0 : 1)) break;
+            }
+        }
+        if (remaining.isEmpty()) {
+            sortEntries(merged);
+            return merged;
+        }
+
+        // Stream remaining projects concurrently via LinkedBlockingQueue with a strict 7s budget.
+        final LinkedBlockingQueue<List<HistoryEntry>> doneQueue = new LinkedBlockingQueue<>();
+        final AtomicReference<ApiException> signedOutErr = new AtomicReference<>();
+        final List<HistoryEntry> EMPTY_MARKER = Collections.emptyList();
+        final List<Future<?>> pending = new ArrayList<>(remaining.size());
+        for (Map.Entry<String, String> e : remaining) {
+            final String pid = e.getKey();
+            final String pname = e.getValue();
+            // Do NOT nest SimpleFeedCache.submit() inside a SimpleFeedCache.POOL worker.
+            pending.add(SimpleFeedCache.submit(() -> {
+                try {
+                    List<HistoryEntry> part = fetchOneProject(
+                            bounded, pid, pname, UNITS_HISTORY_MULTI_PATH, forceFresh, false, false);
+                    doneQueue.offer(part != null && !part.isEmpty() ? part : EMPTY_MARKER);
+                } catch (ApiException err) {
+                    if (err.isSignedOut()) signedOutErr.compareAndSet(null, err);
+                    doneQueue.offer(EMPTY_MARKER);
+                } catch (Exception ignored) {
+                    doneQueue.offer(EMPTY_MARKER);
+                }
+                return null;
+            }));
+        }
+
+        final long deadlineNs = System.nanoTime() + TimeUnit.SECONDS.toNanos(7);
+        long lastPaintMs = System.currentTimeMillis();
+        try {
+            for (int completed = 0; completed < remaining.size(); completed++) {
+                long remMs = TimeUnit.NANOSECONDS.toMillis(deadlineNs - System.nanoTime());
+                if (remMs <= 0L) break;
+                List<HistoryEntry> part = doneQueue.poll(remMs, TimeUnit.MILLISECONDS);
+                if (signedOutErr.get() != null) throw signedOutErr.get();
+                if (part == null) break;
+                if (part != EMPTY_MARKER && !part.isEmpty()) {
+                    merged.addAll(part);
+                    long now = System.currentTimeMillis();
+                    if (now - lastPaintMs >= 350L) {
+                        lastPaintMs = now;
+                        sortEntries(merged);
+                        final List<HistoryEntry> snap = merged.size() > MAX_HISTORY_ITEMS
+                                ? new ArrayList<>(merged.subList(0, MAX_HISTORY_ITEMS))
+                                : new ArrayList<>(merged);
+                        Async.main().post(() -> {
+                            if (isFinishing() || isDestroyed() || ticket != loadGeneration) return;
+                            hasLoaded = true;
+                            loadingMoreProjects = true;
+                            entries = snap;
+                            render();
+                        });
+                    }
+                }
+            }
+        } finally {
+            for (Future<?> f : pending) {
+                if (!f.isDone()) f.cancel(true);
+            }
+        }
+        sortEntries(merged);
+        return merged;
+    }
+
+    private List<HistoryEntry> fetchOneProject(
+            ArkClient bounded, String pid, String pname, String unitsPath, boolean forceFresh,
+            boolean failFast, boolean parallelSubRequests) throws Exception {
+        ArkClient scoped = (pid == null || pid.isEmpty()) ? bounded : bounded.forProject(pid);
+        JSONObject unitsResp = null;
+        JSONObject noticesResp = null;
+        if (parallelSubRequests) {
+            Future<JSONObject> unitsFut = SimpleFeedCache.submit(() ->
+                    forceFresh ? scoped.getFresh(unitsPath) : scoped.get(unitsPath));
+            Future<JSONObject> noticesFut = SimpleFeedCache.submit(() -> {
+                try {
+                    return forceFresh ? scoped.getFresh(NEEDS_HISTORY_PATH) : scoped.get(NEEDS_HISTORY_PATH);
+                } catch (ApiException e) {
+                    if (e.isSignedOut()) throw e;
+                    return new JSONObject();
+                }
+            });
+            try {
+                unitsResp = unitsFut.get(16, TimeUnit.SECONDS);
+            } catch (TimeoutException ignored) {
+                unitsFut.cancel(true);
+            } catch (ExecutionException e) {
+                Exception cause = unwrap(e);
+                if (failFast || (cause instanceof ApiException && ((ApiException) cause).isSignedOut())) {
+                    throw cause;
+                }
+            }
+            try {
+                noticesResp = noticesFut.get(16, TimeUnit.SECONDS);
+            } catch (TimeoutException ignored) {
+                noticesFut.cancel(true);
+            } catch (ExecutionException e) {
+                Exception cause = unwrap(e);
+                if (cause instanceof ApiException && ((ApiException) cause).isSignedOut()) {
+                    throw cause;
+                }
+            }
+        } else {
+            try {
+                unitsResp = forceFresh ? scoped.getFresh(unitsPath) : scoped.get(unitsPath);
+            } catch (ApiException e) {
+                if (failFast || e.isSignedOut()) throw e;
+            }
+            try {
+                noticesResp = forceFresh ? scoped.getFresh(NEEDS_HISTORY_PATH) : scoped.get(NEEDS_HISTORY_PATH);
+            } catch (ApiException e) {
+                if (e.isSignedOut()) throw e;
+            }
+        }
+
+        List<HistoryEntry> out = new ArrayList<>();
+        parseUnitHistory(pid, pname, unitsResp, out);
+        parseNeedsHistory(pid, pname, noticesResp, out);
+        return out;
+    }
+
+    private static void sortEntries(List<HistoryEntry> list) {
+        list.sort((a, b) -> {
             int cmp = Long.compare(b.timestampMs, a.timestampMs);
             if (cmp != 0) return cmp;
             return b.at.compareTo(a.at);
         });
-        return merged;
     }
 
     private static Exception unwrap(ExecutionException e) {
@@ -226,7 +488,7 @@ public class SimpleReviewHistoryActivity extends BaseActivity {
         return e;
     }
 
-    private static void parseUnitHistory(JSONObject resp, List<HistoryEntry> out) {
+    private static void parseUnitHistory(String pid, String pname, JSONObject resp, List<HistoryEntry> out) {
         if (resp == null) return;
         JSONArray arr = resp.optJSONArray("items");
         if (arr == null) arr = resp.optJSONArray("units");
@@ -250,7 +512,7 @@ public class SimpleReviewHistoryActivity extends BaseActivity {
                     u.optString("assignee"),
                     u.optString("author"));
             String status = u.optString("status", "").trim();
-            out.add(new HistoryEntry(kind, outcome, uid, title, type, status, body, who, at, u));
+            out.add(new HistoryEntry(pid, pname, kind, outcome, uid, title, type, status, body, who, at, u));
         }
     }
 
@@ -266,7 +528,7 @@ public class SimpleReviewHistoryActivity extends BaseActivity {
         return "";
     }
 
-    private static void parseNeedsHistory(JSONObject resp, List<HistoryEntry> out) {
+    private static void parseNeedsHistory(String pid, String pname, JSONObject resp, List<HistoryEntry> out) {
         if (resp == null) return;
         JSONArray arr = resp.optJSONArray("items");
         if (arr == null) return;
@@ -295,19 +557,22 @@ public class SimpleReviewHistoryActivity extends BaseActivity {
                     item.optString("at"),
                     item.optString("since"),
                     item.optString("updated_at"));
-            out.add(new HistoryEntry(kind, state, uid, title, type, "", body, who, at, item));
+            out.add(new HistoryEntry(pid, pname, kind, state, uid, title, type, "", body, who, at, item));
         }
     }
 
     private void render() {
         content.removeAllViews();
         content.setPadding(Ui.dp(this, 12), Ui.dp(this, 8), Ui.dp(this, 12), Ui.dp(this, 28));
+        loadMoreFooter = null;
+        renderedCount = 0;
 
-        // Top horizontal filter chips with counts
+        // Top scope switcher + horizontal filter chips with counts
+        content.addView(buildScopeBar(), Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, 8));
         content.addView(buildFilterStrip(), Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, 10));
 
-        List<HistoryEntry> filtered = filterEntries(selectedFilter);
-        if (filtered.isEmpty()) {
+        activeFiltered = filterEntries(selectedFilter);
+        if (activeFiltered.isEmpty()) {
             String msg = entries.isEmpty()
                     ? getString(R.string.simple_history_empty)
                     : getString(R.string.simple_history_empty_filter);
@@ -318,9 +583,69 @@ public class SimpleReviewHistoryActivity extends BaseActivity {
             return;
         }
 
-        for (HistoryEntry entry : filtered) {
-            content.addView(buildHistoryCard(entry), Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, 8));
+        appendNextPage();
+    }
+
+    private void appendNextPage() {
+        if (loadMoreFooter != null) {
+            content.removeView(loadMoreFooter);
+            loadMoreFooter = null;
         }
+        int end = Math.min(activeFiltered.size(), renderedCount + PAGE_SIZE);
+        for (int i = renderedCount; i < end; i++) {
+            content.addView(buildHistoryCard(activeFiltered.get(i)),
+                    Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, 8));
+        }
+        renderedCount = end;
+
+        TextView footer;
+        if (renderedCount < activeFiltered.size()) {
+            footer = Ui.label(this,
+                    getString(R.string.simple_history_load_more, renderedCount, activeFiltered.size()),
+                    12.5f, ZhihuReviewCardView.zhihuBlue(this), true);
+            Ui.clickable(footer, v -> appendNextPage());
+        } else if (loadingMoreProjects) {
+            footer = Ui.label(this,
+                    getString(R.string.simple_history_loading_more_projects),
+                    12f, ZhihuReviewCardView.zhihuMuted(this), false);
+        } else if (cappedAtLimit && FILTER_ALL.equals(selectedFilter)) {
+            footer = Ui.label(this,
+                    getString(R.string.simple_history_cap_reached, renderedCount, MAX_HISTORY_ITEMS),
+                    12f, ZhihuReviewCardView.zhihuMuted(this), false);
+        } else {
+            footer = Ui.label(this,
+                    getString(R.string.simple_history_all_shown, renderedCount),
+                    12f, ZhihuReviewCardView.zhihuMuted(this), false);
+        }
+        footer.setGravity(Gravity.CENTER);
+        footer.setPadding(Ui.dp(this, 16), Ui.dp(this, 12), Ui.dp(this, 16), Ui.dp(this, 12));
+        content.addView(footer, Ui.lp(Ui.MATCH, Ui.WRAP));
+        loadMoreFooter = footer;
+    }
+
+    private void maybeAppendMoreOnScroll() {
+        if (renderedCount >= activeFiltered.size()) return;
+        if (scroll == null || content == null) return;
+        int remaining = content.getHeight() - (scroll.getScrollY() + scroll.getHeight());
+        if (remaining <= Ui.dp(this, 360)) {
+            appendNextPage();
+        }
+    }
+
+    private View buildScopeBar() {
+        LinearLayout row = Ui.row(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        String label = allProjectsScope
+                ? getString(R.string.picker_all_projects) + " ▾"
+                : ("#" + (scopeProjectName.isEmpty() ? scopeProjectId : scopeProjectName) + " ▾");
+        TextView pill = Ui.oneLine(Ui.mediumLabel(this, label, 12.5f,
+                ZhihuReviewCardView.zhihuBlue(this)));
+        pill.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuBlueSoft(this), 0, this, 999));
+        pill.setPadding(Ui.dp(this, 12), Ui.dp(this, 5.5f), Ui.dp(this, 12), Ui.dp(this, 5.5f));
+        pill.setContentDescription(getString(R.string.simple_scope_switch_desc));
+        Ui.clickable(pill, v -> openScopePicker());
+        row.addView(pill, Ui.lp(Ui.WRAP, Ui.WRAP));
+        return row;
     }
 
     private View buildFilterStrip() {
@@ -419,8 +744,10 @@ public class SimpleReviewHistoryActivity extends BaseActivity {
         // Metadata line: muted UID (+ optional actor/who)
         String meta = buildMetaLine(entry);
         if (!meta.isEmpty()) {
-            TextView metaTv = Ui.oneLine(Ui.label(this, meta, 12f,
-                    ZhihuReviewCardView.zhihuMuted(this), false));
+            TextView metaTv = Ui.label(this, meta, 12f,
+                    ZhihuReviewCardView.zhihuMuted(this), false);
+            metaTv.setMaxLines(2);
+            metaTv.setEllipsize(TextUtils.TruncateAt.END);
             card.addView(metaTv, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 4, 0, 0));
         }
 
@@ -437,6 +764,26 @@ public class SimpleReviewHistoryActivity extends BaseActivity {
 
         if (!entry.uid.isEmpty()) {
             Ui.clickable(card, v -> openDetail(entry));
+            com.masteryip.arkstudio.ui.ActionSheet.bindLongPress(card, () -> {
+                JSONObject raw = entry.rawJson != null ? entry.rawJson : new JSONObject();
+                try {
+                    if (raw.optString("uid", "").isEmpty()) raw.put("uid", entry.uid);
+                    if (raw.optString("title", "").isEmpty()) raw.put("title", entry.title);
+                    if (raw.optString("type", "").isEmpty()) raw.put("type", entry.unitType);
+                    if (raw.optString("status", "").isEmpty()) raw.put("status", entry.status);
+                } catch (org.json.JSONException ignored) {}
+                String entryPid = !entry.projectId.isEmpty() ? entry.projectId
+                        : (session == null ? "" : session.projectId);
+                String entryPname = !entry.projectName.isEmpty() ? entry.projectName
+                        : (session == null ? "" : session.projectName);
+                if (entry.uid.toUpperCase(java.util.Locale.ROOT).startsWith("RG-")) {
+                    NodeMenu.showForReviewGroup(this, entryPid, entryPname, raw,
+                            () -> openDetail(entry), this::reload);
+                } else {
+                    NodeMenu.showForProject(this, entryPid, entryPname, raw, true,
+                            () -> openDetail(entry), null, this::reload);
+                }
+            });
         }
         return card;
     }
@@ -544,7 +891,11 @@ public class SimpleReviewHistoryActivity extends BaseActivity {
 
     private String buildMetaLine(HistoryEntry entry) {
         StringBuilder sb = new StringBuilder();
+        if (allProjectsScope && !entry.projectName.isEmpty()) {
+            sb.append("#").append(entry.projectName);
+        }
         if (!entry.uid.isEmpty()) {
+            if (sb.length() > 0) sb.append("  ·  ");
             sb.append(entry.uid);
         }
         if (!entry.unitType.isEmpty()) {
@@ -578,8 +929,10 @@ public class SimpleReviewHistoryActivity extends BaseActivity {
                 feedKind = SimpleFeedModel.KIND_ACCEPTANCE;
                 break;
         }
-        String projId = session == null ? "" : session.projectId;
-        String projName = session == null ? "" : session.projectName;
+        String projId = !entry.projectId.isEmpty() ? entry.projectId
+                : (session == null ? "" : session.projectId);
+        String projName = !entry.projectName.isEmpty() ? entry.projectName
+                : (session == null ? "" : session.projectName);
         SimpleFeedModel.FeedItem feedItem = new SimpleFeedModel.FeedItem(
                 entry.uid,
                 SimpleFeedModel.TargetKind.UNIT,

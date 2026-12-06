@@ -59,8 +59,16 @@ type Viewer struct {
 	Self store.Writer
 	// SessionAlive reports whether an ARK session can still be woken; an
 	// update on a unit whose owner sessions all ended goes to the project
-	// again.  nil = every session counts.
+	// again only in single-session projects (see MultiSession).
+	// nil = every session counts.
 	SessionAlive func(id string) bool
+	// TaskSessions returns live/wakeable ARK session IDs explicitly bound to
+	// unit UID (e.g. via session task_ref) in this project.
+	TaskSessions func(uid string) []string
+	// MultiSession is true when 2+ wakeable ARK sessions for this account are
+	// present in the same project: unowned or dead-owner updates will NOT
+	// broadcast-wake unrelated sibling sessions to prevent task hijacking.
+	MultiSession bool
 	// ForYou keeps only the items meant for this viewer (for_you).
 	ForYou bool
 }
@@ -146,18 +154,83 @@ func (v Viewer) mine(r store.UpdateRow) bool {
 		(v.User != "" && strings.EqualFold(r.Creator, "human:"+v.User))
 }
 
-var mentionRe = regexp.MustCompile(`(?i)(^|[^\w@])@([\w.:/-]+)`)
+var (
+	mentionRe    = regexp.MustCompile(`(?i)(^|[^A-Za-z0-9_.+@-])@([\p{L}\p{N}_.:/+-]+)`)
+	fencedCodeRe = regexp.MustCompile("(?s)```.*?(```|$)")
+	inlineCodeRe = regexp.MustCompile("`[^`\n]*`")
+)
 
-func (v Viewer) mentions(body string) bool {
-	names := []string{"agent", "agents"}
-	if v.AgentName != "" {
-		names = append(names, v.AgentName)
+// stripCodeBlocks blanks fenced (```...```) and inline (`...`) code spans
+// before mention / session-ID matching, matching store.ParseMentions.
+func stripCodeBlocks(body string) string {
+	if !strings.Contains(body, "`") {
+		return body
 	}
-	if v.AgentActor != "" {
-		names = append(names, v.AgentActor)
+	return inlineCodeRe.ReplaceAllString(fencedCodeRe.ReplaceAllString(body, " "), " ")
+}
+
+func (v Viewer) sessionID() string {
+	if v.Session != "" {
+		return v.Session
 	}
-	for _, m := range mentionRe.FindAllStringSubmatch(body, -1) {
-		got := strings.TrimRight(m[2], ".:/-")
+	return v.Self.Session
+}
+
+func mentionHandles(body string) []string {
+	if !strings.Contains(body, "@") {
+		return nil
+	}
+	text := stripCodeBlocks(body)
+	matches := mentionRe.FindAllStringSubmatch(text, -1)
+	if len(matches) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(matches))
+	for _, m := range matches {
+		got := strings.TrimRight(m[2], ".:/+-")
+		if got != "" {
+			out = append(out, got)
+		}
+	}
+	return out
+}
+
+func isGenericAgentHandle(h string) bool {
+	return strings.EqualFold(h, "agent") || strings.EqualFold(h, "agents")
+}
+
+// genericMention reports whether body contains a generic @agent or @agents mention.
+func (v Viewer) genericMention(body string) bool {
+	for _, got := range mentionHandles(body) {
+		if isGenericAgentHandle(got) {
+			return true
+		}
+	}
+	return false
+}
+
+// explicitExternalMention reports whether body explicitly @-mentions this viewer
+// by external agent identity (AgentName, AgentActor, TokenLabel), never
+// matching generic @agent/@agents, human usernames, or ARK-launched sessions.
+func (v Viewer) explicitExternalMention(body string) bool {
+	if v.sessionID() != "" {
+		return false
+	}
+	var names []string
+	for _, cand := range []string{v.AgentName, v.AgentActor, v.TokenLabel} {
+		cand = strings.TrimSpace(cand)
+		lower := strings.ToLower(cand)
+		if cand == "" || isGenericAgentHandle(cand) || lower == "agent:api" ||
+			strings.HasPrefix(lower, "ark-session:") || strings.HasPrefix(lower, "ark session ") ||
+			(v.User != "" && v.isUser(cand)) {
+			continue
+		}
+		names = append(names, cand)
+	}
+	if len(names) == 0 {
+		return false
+	}
+	for _, got := range mentionHandles(body) {
 		for _, n := range names {
 			if strings.EqualFold(got, n) {
 				return true
@@ -165,6 +238,70 @@ func (v Viewer) mentions(body string) bool {
 		}
 	}
 	return false
+}
+
+// explicitMention reports whether body explicitly @-mentions this viewer by
+// live/wakeable ARK session ID (@s_...) or external agent identity (@AgentName,
+// @AgentActor, @TokenLabel), excluding generic @agent/@agents.
+func (v Viewer) explicitMention(body string) bool {
+	if sid := v.sessionID(); sid != "" {
+		if v.SessionAlive == nil || v.SessionAlive(sid) {
+			for _, got := range mentionHandles(body) {
+				if strings.EqualFold(got, sid) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	return v.explicitExternalMention(body)
+}
+
+func (v Viewer) mentions(body string) bool {
+	return v.explicitMention(body) || v.genericMention(body)
+}
+
+func (v Viewer) mentionsMySession(r store.UpdateRow) bool {
+	sid := v.sessionID()
+	if sid == "" {
+		return false
+	}
+	return contains(v.mentionedLiveSessions(r), sid)
+}
+
+func (v Viewer) isOwnCommentAuthor(r store.UpdateRow) bool {
+	if v.User == "" {
+		return true
+	}
+	if r.Comment != nil && strings.TrimSpace(r.Comment.Author) != "" {
+		return v.isUser(r.Comment.Author)
+	}
+	actor := strings.TrimPrefix(strings.TrimSpace(r.Actor), "human:")
+	return v.isUser(actor)
+}
+
+func (v Viewer) eligibleForGenericMention(r store.UpdateRow) bool {
+	if len(v.mentionedLiveSessions(r)) > 0 {
+		return false
+	}
+	if owners := v.owners(r); len(owners) > 0 {
+		return v.owns(r)
+	}
+	if bound := v.boundSessions(r.UID); len(bound) > 0 {
+		sid := v.sessionID()
+		return sid != "" && contains(bound, sid)
+	}
+	return !v.MultiSession && v.isOwnCommentAuthor(r)
+}
+
+func (v Viewer) commentBypassesMine(r store.UpdateRow, body string) bool {
+	if body == "" {
+		return false
+	}
+	if v.mentionsMySession(r) || v.explicitMention(body) {
+		return true
+	}
+	return v.genericMention(body) && v.eligibleForGenericMention(r)
 }
 
 // MessageFor reports whether a message (store.Messages object) is meant for
@@ -263,9 +400,11 @@ func (v Viewer) classify(r store.UpdateRow, messages map[int64]*pyjson.Object, a
 		return nil // the unit is gone (purged)
 	}
 	// The viewer's units: its user's (mine) or ones it wrote itself (owned,
-	// routing.go), which may belong to another account's agents.
+	// routing.go), which may belong to another account's agents.  Comments that
+	// explicitly mention this session/agent (or generic @agent when eligible)
+	// bypass the v.Mine gate so cross-unit @mentions still reach the target.
 	mine := v.mine(r) || v.owns(r)
-	if v.Mine && !mine && !strings.HasPrefix(r.Action, "setup.") {
+	if v.Mine && !mine && !strings.HasPrefix(r.Action, "setup.") && !v.commentBypassesMine(r, rowCommentBody(r)) {
 		return nil
 	}
 	switch {
@@ -425,11 +564,15 @@ func Duration(secs int64) string {
 }
 
 // groupItems turns a person's decision on, or comment in, a review group
-// into an item for the agent that created the group.
+// into an item for the agent that created the group (or an agent @-mentioned
+// in a review group comment).
 func (v Viewer) groupItems(r store.UpdateRow) []*pyjson.Object {
+	if r.Action == "review.group.comment" && pyjson.Str(r.Detail.Value("kind")) == "agent_reply" {
+		return nil
+	}
 	creator := pyjson.Str(r.Detail.Value("created_by"))
 	mine := v.ownAgent(creator) || (v.User != "" && strings.EqualFold(creator, "human:"+v.User))
-	if v.Mine && !mine {
+	if v.Mine && !mine && !v.commentBypassesMine(r, rowCommentBody(r)) {
 		return nil
 	}
 	ref := pyjson.Str(r.Detail.Value("review"))
@@ -456,12 +599,14 @@ func (v Viewer) groupItems(r store.UpdateRow) []*pyjson.Object {
 		it.Set("review", pyjson.NewObject("id", ref, "title", r.Detail.Value("title"), "review_kind", reviewKind,
 			"note", r.Detail.Value("note"), "members", r.Detail.Value("members")))
 	case "review.group.comment":
-		if pyjson.Str(r.Detail.Value("kind")) == "agent_reply" {
-			return nil
+		body := pyjson.Str(r.Detail.Value("body"))
+		kind, verb := KindComment, "commented on review group"
+		if v.mentions(body) {
+			kind, verb = KindMention, "mentioned you on review group"
 		}
-		it = v.item(r, KindComment, fmt.Sprintf("%s commented on review group %s: %s", r.Actor, label, excerpt(pyjson.Str(r.Detail.Value("body")))))
+		it = v.item(r, kind, fmt.Sprintf("%s %s %s: %s", r.Actor, verb, label, excerpt(body)))
 		it.Set("review", pyjson.NewObject("id", ref, "title", r.Detail.Value("title")))
-		it.Set("comment", pyjson.NewObject("id", r.Detail.Value("comment_id"), "body", r.Detail.Value("body"), "kind", "comment",
+		it.Set("comment", pyjson.NewObject("id", r.Detail.Value("comment_id"), "body", body, "kind", "comment",
 			"reply_to", nil, "resolved", false))
 	default:
 		return nil

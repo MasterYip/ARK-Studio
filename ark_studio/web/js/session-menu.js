@@ -5,6 +5,7 @@ import { h } from "./dom.js";
 import { t } from "./i18n.js";
 import { openModal } from "./components.js";
 import { closeAgentSession, deleteAgentSession, sendSessionMessage, stopAgentSession } from "./session-stream.js";
+import { sessionProjectId } from "./session-sidebar-model.js";
 
 /** Ask before deleting; resolves to null (cancelled) or { withFiles }. */
 export function confirmDeleteSession(title) {
@@ -26,11 +27,12 @@ export function confirmDeleteSession(title) {
 
 /** Menu items: 关闭 / End and 删除 / Delete (owner or project admin; the server checks). */
 export function closeDeleteItems(ctx, session, title, { onDeleted = null } = {}) {
+  const project = sessionProjectId(session);
   return [
     !session.closed ? {
       label: t("session.menu.close"), icon: "x", onClick: async () => {
         try {
-          await closeAgentSession(session.id);
+          await closeAgentSession(session.id, { project });
           ctx.toast?.(t("session.toast.closed"), "ok");
         } catch (err) { ctx.toast?.(err.message, "err"); }
       },
@@ -40,7 +42,7 @@ export function closeDeleteItems(ctx, session, title, { onDeleted = null } = {})
         const choice = await confirmDeleteSession(title);
         if (!choice) return;
         try {
-          await deleteAgentSession(session.id, choice);
+          await deleteAgentSession(session.id, { ...choice, project });
           ctx.toast?.(t(choice.withFiles ? "session.toast.deleted_files" : "session.toast.deleted"), "ok");
           onDeleted?.(session);
         } catch (err) { ctx.toast?.(err.message, "err"); }
@@ -65,7 +67,7 @@ export function stopBackgroundItems(session, { onStopped = () => {}, onError = (
     {
       label: t("session.stop_end"), icon: "x", danger: true, title: t("session.stop_end_hint"),
       onClick: async () => {
-        try { await stopAgentSession(session.id); onStopped(null); } catch (err) { onError(err); }
+        try { await stopAgentSession(session.id, { project: sessionProjectId(session) }); onStopped(null); } catch (err) { onError(err); }
       },
     },
   ];

@@ -313,7 +313,7 @@ test("P1.2 & D-0121: Native Widget Bridge, host wiring, inspector focusSection f
 
   // Verify Service Worker precache & CACHE_VERSION
   const swSrc = await readFile(new URL("../../ark_studio/web/sw.js", import.meta.url), "utf8");
-  assert.match(swSrc, /CACHE_VERSION\s*=\s*"ark-shell-v\d+(?:-p1)?"/);
+  assert.match(swSrc, /CACHE_VERSION\s*=\s*"ark-shell-v\d+(?:-[a-z0-9]+)*"/);
   for (const asset of [
     "./js/plugin-core.js",
     "./js/split-layout-model.js",

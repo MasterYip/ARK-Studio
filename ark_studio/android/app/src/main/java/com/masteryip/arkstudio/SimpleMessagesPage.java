@@ -63,7 +63,7 @@ final class SimpleMessagesPage extends ShellActivity.Page {
     private UnreadBadges.SessionBadge lastRenderedSessionsBadge;
     private long seenLocalReadVersion = -1L;
     private boolean forceFreshBoardOnce = false;
-    private int streamGeneration = 0;
+    private volatile int streamGeneration = 0;
     private String lastRenderSignature = "";
     private LinearLayout activeListSurface;
     private TextView loadMoreSessionsBtn;
@@ -99,6 +99,7 @@ final class SimpleMessagesPage extends ShellActivity.Page {
     @Override
     void invalidate() {
         super.invalidate();
+        streamGeneration++;
         lastRuns = null;
         lastBoard = null;
         lastRenderedRunsRef = null;
@@ -203,11 +204,8 @@ final class SimpleMessagesPage extends ShellActivity.Page {
             });
             Future<JSONObject> boardFut = SimpleFeedCache.submit(() -> {
                 try {
-                    if (user) {
-                        SimpleFeedCache.Snapshot freshSnap =
-                                SimpleFeedCache.fetchParallel(api, snapSession, true, false, false);
-                        return freshSnap != null ? freshSnap.board : null;
-                    }
+                    // Never nest SimpleFeedCache.fetchParallel() inside SimpleFeedCache.submit()
+                    // (same fixed 8-thread pool -> starvation deadlock when pool is busy).
                     JSONObject b = bounded.get(requestFreshBoard ? "/api/me/board?fresh=1" : "/api/me/board");
                     if (b != null) SimpleFeedCache.saveBoard(bounded, snapSession, b);
                     return b;
@@ -286,7 +284,7 @@ final class SimpleMessagesPage extends ShellActivity.Page {
             } else {
                 failed(err);
             }
-        }, !silentRefresh);
+        }, !silentRefresh, user);
     }
 
     private static final int MAX_ALL_PROJECT_SESSION_FANOUT = 16;
@@ -357,10 +355,11 @@ final class SimpleMessagesPage extends ShellActivity.Page {
                 new java.util.concurrent.atomic.AtomicReference<>();
         final JSONObject EMPTY_MARKER = new JSONObject();
 
+        List<Future<?>> pendingTasks = new ArrayList<>(targets.size());
         for (final Map.Entry<String, String> entry : targets) {
             final String pid = entry.getKey();
             final String pname = entry.getValue();
-            SimpleFeedCache.submitBackground(() -> {
+            pendingTasks.add(SimpleFeedCache.submitBackground(() -> {
                 try {
                     JSONObject res = fastClient.forProject(pid).get("/api/agent-sessions");
                     if (res != null) {
@@ -377,37 +376,46 @@ final class SimpleMessagesPage extends ShellActivity.Page {
                     doneQueue.offer(EMPTY_MARKER);
                 }
                 return null;
-            });
+            }));
         }
 
         long lastEmitMs = 0L;
-        for (int completed = 0; completed < targets.size(); completed++) {
-            JSONObject res = doneQueue.poll(6500, java.util.concurrent.TimeUnit.MILLISECONDS);
-            if (signedOutErr.get() != null) throw signedOutErr.get();
-            if (res == null) break;
-            if (res == EMPTY_MARKER) continue;
-            String pid = res.optString("_project_id", "");
-            String pname = res.optString("_project_name", "");
-            JSONArray arr = res.optJSONArray("sessions");
-            boolean added = false;
-            for (int i = 0; arr != null && i < arr.length(); i++) {
-                JSONObject s = arr.optJSONObject(i);
-                if (s == null) continue;
-                String sid = s.optString("id", "").trim();
-                if (sid.isEmpty() || byId.containsKey(sid)) continue;
-                JSONObject copy = new JSONObject(s.toString());
-                if (!pid.isEmpty()) copy.put("_project_id", pid);
-                if (!pname.isEmpty()) copy.put("_project_name", pname);
-                byId.put(sid, copy);
-                added = true;
+        final long deadlineNs = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(10);
+        try {
+            for (int completed = 0; completed < targets.size(); completed++) {
+                long remMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(deadlineNs - System.nanoTime());
+                if (remMs <= 0L) break;
+                JSONObject res = doneQueue.poll(remMs, java.util.concurrent.TimeUnit.MILLISECONDS);
+                if (signedOutErr.get() != null) throw signedOutErr.get();
+                if (res == null) break;
+                if (res == EMPTY_MARKER) continue;
+                String pid = res.optString("_project_id", "");
+                String pname = res.optString("_project_name", "");
+                JSONArray arr = res.optJSONArray("sessions");
+                boolean added = false;
+                for (int i = 0; arr != null && i < arr.length(); i++) {
+                    JSONObject s = arr.optJSONObject(i);
+                    if (s == null) continue;
+                    String sid = s.optString("id", "").trim();
+                    if (sid.isEmpty() || byId.containsKey(sid)) continue;
+                    JSONObject copy = new JSONObject(s.toString());
+                    if (!pid.isEmpty()) copy.put("_project_id", pid);
+                    if (!pname.isEmpty()) copy.put("_project_name", pname);
+                    byId.put(sid, copy);
+                    added = true;
+                }
+                long now = System.currentTimeMillis();
+                if (added && onPartial != null && (lastEmitMs == 0L || now - lastEmitMs >= 350L)) {
+                    lastEmitMs = now;
+                    JSONArray snapArr = new JSONArray();
+                    for (JSONObject s : byId.values()) snapArr.put(s);
+                    JSONObject snap = new JSONObject().put("sessions", snapArr).put("_all_projects", true);
+                    onPartial.onPartial(snap);
+                }
             }
-            long now = System.currentTimeMillis();
-            if (added && onPartial != null && (lastEmitMs == 0L || now - lastEmitMs >= 350L)) {
-                lastEmitMs = now;
-                JSONArray snapArr = new JSONArray();
-                for (JSONObject s : byId.values()) snapArr.put(s);
-                JSONObject snap = new JSONObject().put("sessions", snapArr).put("_all_projects", true);
-                onPartial.onPartial(snap);
+        } finally {
+            for (Future<?> f : pendingTasks) {
+                if (!f.isDone()) f.cancel(true);
             }
         }
 
@@ -462,7 +470,10 @@ final class SimpleMessagesPage extends ShellActivity.Page {
 
     private static JSONObject awaitRequired(Future<JSONObject> fut) throws Exception {
         try {
-            return fut.get();
+            return fut.get(20, java.util.concurrent.TimeUnit.SECONDS);
+        } catch (java.util.concurrent.TimeoutException e) {
+            fut.cancel(true);
+            throw new ApiException(0, ApiException.NETWORK, "Request timed out", 0, e);
         } catch (ExecutionException e) {
             Throwable cause = e.getCause();
             if (cause instanceof Exception) throw (Exception) cause;
@@ -472,7 +483,10 @@ final class SimpleMessagesPage extends ShellActivity.Page {
 
     private static JSONObject awaitOptional(Future<JSONObject> fut) throws Exception {
         try {
-            return fut.get();
+            return fut.get(15, java.util.concurrent.TimeUnit.SECONDS);
+        } catch (java.util.concurrent.TimeoutException e) {
+            fut.cancel(true);
+            return null;
         } catch (ExecutionException e) {
             Throwable cause = e.getCause();
             if (cause instanceof ApiException && ((ApiException) cause).isSignedOut()) {
@@ -866,7 +880,7 @@ final class SimpleMessagesPage extends ShellActivity.Page {
                             : formatBannerSub(R.string.simple_msg_waiting_sub, 1);
                     int pillFg = Ui.semWarn(a);
                     int pillBg = Ui.semWarnBg(a);
-                    host.addView(buildHighlightRow(
+                    View waitRow = buildHighlightRow(
                             buildIconCircle(Ui.semWarnSolid(a), R.drawable.ic_zhihu_waiting, 20),
                             title,
                             sub,
@@ -875,8 +889,10 @@ final class SimpleMessagesPage extends ShellActivity.Page {
                             a.getString(R.string.simple_msg_badge_waiting),
                             pillFg,
                             pillBg,
-                            () -> openHighlightedItem(item)),
-                            Ui.lp(Ui.MATCH, Ui.WRAP));
+                            () -> openHighlightedItem(item));
+                    NodeMenu.attachFeedItem(a, waitRow, item.toFeedItem(),
+                            () -> openHighlightedItem(item), () -> load(true));
+                    host.addView(waitRow, Ui.lp(Ui.MATCH, Ui.WRAP));
                 }
             } else {
                 host.addView(insetDivider(16));
@@ -906,7 +922,7 @@ final class SimpleMessagesPage extends ShellActivity.Page {
                             : formatBannerSub(R.string.simple_msg_error_sub, 1);
                     int redFg = Ui.semError(a);
                     int redBg = Ui.semErrorBg(a);
-                    host.addView(buildHighlightRow(
+                    View errRow = buildHighlightRow(
                             buildTextCircle(Ui.semErrorSolid(a), "!", 19f),
                             title,
                             sub,
@@ -915,8 +931,10 @@ final class SimpleMessagesPage extends ShellActivity.Page {
                             a.getString(R.string.simple_msg_badge_error),
                             redFg,
                             redBg,
-                            () -> openHighlightedItem(item)),
-                            Ui.lp(Ui.MATCH, Ui.WRAP));
+                            () -> openHighlightedItem(item));
+                    NodeMenu.attachFeedItem(a, errRow, item.toFeedItem(),
+                            () -> openHighlightedItem(item), () -> load(true));
+                    host.addView(errRow, Ui.lp(Ui.MATCH, Ui.WRAP));
                 }
             } else {
                 host.addView(insetDivider(16));

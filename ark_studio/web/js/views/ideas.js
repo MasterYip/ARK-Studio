@@ -23,7 +23,7 @@ export function renderIdeas(host, ctx) {
   // Import sources: InfoHub and the person's other projects.
   const sources = syncImportSource(S);
   const page = h("div", { class: "page" },
-    h("div", { class: "page-head" },
+    h("div", { class: "page-head", "data-ui-target": "view.ideas" },
       h("div", null,
         h("div", { class: "eyebrow" }, t("nav.research")),
         h("h1", { class: "page-title" }, t("ideas.title")),

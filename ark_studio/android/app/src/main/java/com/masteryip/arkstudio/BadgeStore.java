@@ -1,8 +1,11 @@
 package com.masteryip.arkstudio;
 
+import android.content.Context;
+
 import com.masteryip.arkstudio.api.ArkClient;
 import com.masteryip.arkstudio.data.AccountSession;
 import com.masteryip.arkstudio.model.UnreadBadges;
+import com.masteryip.arkstudio.platform.LauncherBadges;
 import com.masteryip.arkstudio.ui.Async;
 
 import org.json.JSONArray;
@@ -30,8 +33,16 @@ final class BadgeStore {
     private static final BadgeStore INSTANCE = new BadgeStore();
     private static final ExecutorService POOL = Executors.newFixedThreadPool(4);
 
+    private static volatile Context appContext;
+
     static BadgeStore get() {
         return INSTANCE;
+    }
+
+    static void init(Context context) {
+        if (context != null) {
+            appContext = context.getApplicationContext();
+        }
     }
 
     private final CopyOnWriteArrayList<Listener> listeners = new CopyOnWriteArrayList<>();
@@ -70,6 +81,10 @@ final class BadgeStore {
     UnreadBadges.InboxBadge inbox() { return inbox; }
     UnreadBadges.BoardBadge board() { return board; }
     int otherProjectsNew() { return otherProjectsNew; }
+
+    int launcherUnreadCount() {
+        return UnreadBadges.launcherBadgeCount(board, needs, sessions, inbox, otherProjectsNew);
+    }
 
     String sessionUnseen(String sessionId) {
         return sessions.outcomeOf(sessionId);
@@ -362,8 +377,9 @@ final class BadgeStore {
             boolean changed = false;
             synchronized (this) {
                 if (targetScope.equals(scope)) {
-                    if (unread) openedKeys.remove(key);
-                    else openedKeys.add(key);
+                    String dedupeKey = a.session.projectId + "|" + key;
+                    if (unread) openedKeys.remove(dedupeKey);
+                    else openedKeys.add(dedupeKey);
                     if (resp != null && resp.has("review_new") && resp.has("review_total")) {
                         UnreadBadges.NeedsBadge next = new UnreadBadges.NeedsBadge(
                                 resp.optInt("review_total", needs.total),
@@ -392,6 +408,12 @@ final class BadgeStore {
     }
 
     private void notifyListeners() {
+        Context ctx = appContext;
+        if (ctx != null) {
+            int unread = launcherUnreadCount();
+            LauncherBadges.sync(ctx, unread);
+            BoardWidgetProvider.syncUnread(ctx, unread);
+        }
         Async.main().post(() -> {
             for (Listener l : listeners) {
                 try {

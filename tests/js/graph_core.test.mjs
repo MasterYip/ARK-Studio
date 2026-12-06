@@ -196,3 +196,18 @@ test("thin links keep their ink: one device pixel at a proportionally higher alp
   assert.ok(Math.abs(thin.width * thin.alpha - 0.28) < 1e-9);
   assert.equal(thinLink(1, 0.6, 2.5, true).alpha, 1);
 });
+
+test("stepForce keeps coordinates finite and clamped within world bounds", async () => {
+  const { stepForce, GRAPH_DEFAULTS } = (await loadGraphCore(vm.createContext({}))).namespace;
+  const nodes = [
+    { id: 1, x: NaN, y: Infinity, vx: NaN, vy: Infinity },
+    { id: 2, x: 5e6, y: -5e6, vx: 100, vy: -100 },
+  ];
+  const byId = new Map(nodes.map((node) => [node.id, node]));
+  stepForce(nodes, [{ source: 1, target: 2, relation: "part_of" }], byId, GRAPH_DEFAULTS, new Set(["part_of"]));
+  for (const node of nodes) {
+    assert.ok(Number.isFinite(node.x) && Number.isFinite(node.y));
+    assert.ok(Math.abs(node.x) <= 1e5 && Math.abs(node.y) <= 1e5);
+    assert.ok(Number.isFinite(node.vx) && Number.isFinite(node.vy));
+  }
+});

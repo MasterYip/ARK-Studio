@@ -1064,16 +1064,20 @@ func (m *Manager) antigravityProcessAlive(s *Session) (bool, time.Time) {
 	if p == nil || !p.running() {
 		return false, time.Time{}
 	}
-	// In ACP mode the server process stays alive across turns; a sub-agent is
-	// only considered live while a prompt turn is actually executing.
+	// In ACP mode the server process stays alive across turns; a sub-agent or
+	// turn-scoped background task is only considered live while a prompt turn is
+	// actually executing. Note that s.Meta["status"] remains "running" while the
+	// ACP process waits between turns (displayStatus maps it to "idle"), so we
+	// check activePrompt and turnState rather than raw status.
 	if acpSt != nil {
 		m.mu.Lock()
 		activePrompt := intOr(acpSt.Value("active_prompt_id"), 0)
 		m.mu.Unlock()
-		if activePrompt <= 0 && turnState != "running" && status != "running" {
+		if activePrompt <= 0 && turnState != "running" {
 			return false, time.Time{}
 		}
 	}
+	_ = status
 	var at time.Time
 	if v, ok := agyLive.Load(s); ok {
 		st := v.(*agyLiveState)
@@ -1303,6 +1307,29 @@ func (m *Manager) antigravityReconcileTranscript(s *Session, b *transcriptBuilde
 	return changed
 }
 
+func agyMatchDiskTaskByDesc(task *pyjson.Object, diskTasks []agyBgTask) (agyBgTask, bool) {
+	desc := strings.TrimSpace(strOr(task.Value("description")))
+	if len(desc) < 12 {
+		return agyBgTask{}, false
+	}
+	probe := desc
+	if len(probe) > 64 {
+		probe = probe[:64]
+	}
+	probe = strings.ToLower(probe)
+	for i := len(diskTasks) - 1; i >= 0; i-- {
+		dt := diskTasks[i]
+		dDesc := strings.ToLower(strings.TrimSpace(dt.Description))
+		if dDesc == "" {
+			continue
+		}
+		if strings.Contains(dDesc, probe) || strings.Contains(probe, dDesc) {
+			return dt, true
+		}
+	}
+	return agyBgTask{}, false
+}
+
 func (m *Manager) reconcileAgyBgTasks(b *transcriptBuilder, geminiDir, parentConv string, alive bool, turnAt time.Time) bool {
 	var running []*pyjson.Object
 	for _, it := range b.items {
@@ -1314,8 +1341,12 @@ func (m *Manager) reconcileAgyBgTasks(b *transcriptBuilder, geminiDir, parentCon
 		if task == nil || !taskRunning(strOr(task.Value("status"))) {
 			continue
 		}
+		name := pytext.Lower(strOr(it.Value("name")))
+		if name == "invoke_subagent" {
+			continue
+		}
 		kind := pytext.Lower(strOr(task.Value("type")))
-		if kind == "agent" || pytext.Lower(strOr(it.Value("name"))) == "invoke_subagent" {
+		if kind == "agent" && name != "run_workflow" && name != "swarm" {
 			continue
 		}
 		running = append(running, it)
@@ -1323,9 +1354,11 @@ func (m *Manager) reconcileAgyBgTasks(b *transcriptBuilder, geminiDir, parentCon
 	if len(running) == 0 {
 		return false
 	}
+	var diskTasks []agyBgTask
 	var diskByID map[string]agyBgTask
 	if parentConv != "" {
 		if tasks := agyBgTasks(geminiDir, parentConv); len(tasks) > 0 {
+			diskTasks = tasks
 			diskByID = make(map[string]agyBgTask, len(tasks))
 			for _, t := range tasks {
 				if t.TaskID != "" {
@@ -1338,7 +1371,11 @@ func (m *Manager) reconcileAgyBgTasks(b *transcriptBuilder, geminiDir, parentCon
 	for _, it := range running {
 		task, _ := it.Value("task").(*pyjson.Object)
 		tid := strOr(task.Value("id"))
-		if dt, ok := diskByID[tid]; ok && !taskRunning(dt.Status) {
+		dt, found := diskByID[tid]
+		if !found && len(diskTasks) > 0 {
+			dt, found = agyMatchDiskTaskByDesc(task, diskTasks)
+		}
+		if found && !taskRunning(dt.Status) {
 			task.Set("status", dt.Status)
 			if dt.EndedAt != "" {
 				task.Set("ended_at", dt.EndedAt)
@@ -1590,7 +1627,8 @@ func getAgyLiveState(s *Session, p *process) *agyLiveState {
 func (m *Manager) observeAntigravityActivity(s *Session, line string) {
 	if !strings.Contains(line, `"init"`) && !strings.Contains(line, `"invoke_subagent"`) &&
 		!strings.Contains(line, `"subagent_info"`) && !strings.Contains(line, `"manage_subagents"`) &&
-		!strings.Contains(line, `"run_command"`) && !strings.Contains(line, `"schedule"`) {
+		!strings.Contains(line, `"run_command"`) && !strings.Contains(line, `"schedule"`) &&
+		!strings.Contains(line, `"run_workflow"`) {
 		return
 	}
 	m.mu.Lock()
@@ -1629,7 +1667,7 @@ func (m *Manager) observeAntigravityActivity(s *Session, line string) {
 		}
 		state := pytext.Upper(strOr(su.Value("state")))
 
-		if (name == "run_command" || name == "schedule") && state == "ACTIVE" {
+		if (name == "run_command" || name == "schedule" || name == "run_workflow") && state == "ACTIVE" {
 			st := getAgyLiveState(s, p)
 			st.mu.Lock()
 			if cid := strOr(su.Value("conversation_id")); cid != "" {

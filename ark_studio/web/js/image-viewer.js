@@ -13,12 +13,14 @@
 // The <img> itself is transformed (translate + scale, origin 0 0) instead of
 // being drawn to a canvas, so SVGs are re-rasterised by the browser and stay
 // sharp at any zoom. Pure maths lives in image-viewer-model.js.
-import { h } from "./dom.js";
+import { h } from "./dom-core.js";
+import { registerImageLightbox } from "./dom.js";
 import { t } from "./i18n.js";
 import { icon } from "./icons.js";
-import { contextMenuOpen } from "./context-menu.js";
-import { attachImageContextMenu } from "./image-copy.js";
-import { fileExtensionInfo } from "./simple-feed-model.js";
+import { contextMenuOpen, openContextMenu } from "./context-menu.js";
+import { attachImageContextMenu, copyImageLink, openImageInNewTab } from "./image-copy.js";
+import { nameFromUrl, saveDownload, saveDownloadAs } from "./download-link.js";
+import { fileExtensionInfo } from "./media-ext.js";
 import {
   clampPan, distance, fitScale, fitView, formatZoom, midpoint, panBy, pinchView, stepScale, wheelFactor, zoomAt,
 } from "./image-viewer-model.js";
@@ -246,11 +248,22 @@ export function openImageLightbox({ src, alt = "", title = "", meta = "", action
     event.stopPropagation();
     close();
   };
+  const defaultActions = !actions.length && src ? [
+    h("button", {
+      class: "btn sm ghost iv-dl", type: "button", title: t("download.direct"),
+      onclick: () => saveDownload(src, { filename: mediaFilename({ url: src, kind: "image", caption: title || alt }, src) }),
+    }, icon("download", "sm"), t("action.download")),
+    h("button", {
+      class: "btn sm ghost iv-save-as", type: "button", title: t("download.save_as"),
+      onclick: () => saveDownloadAs(src, { filename: mediaFilename({ url: src, kind: "image", caption: title || alt }, src) }),
+    }, icon("save", "sm"), t("download.save_as")),
+  ] : [];
   const dialog = h("div", { class: "iv-dialog", role: "dialog", "aria-modal": "true", "aria-label": title || alt || t("viewer.image") },
     h("div", { class: "iv-head" },
       h("span", { class: "iv-title", title: title || alt }, title || alt),
       meta ? h("span", { class: "iv-meta" }, meta) : null,
       h("span", { class: "iv-spacer" }),
+      ...defaultActions,
       ...actions,
       h("button", { class: "icon-btn iv-close", type: "button", title: t("action.close"), "aria-label": t("action.close"), onclick: close }, icon("x", "sm"))),
     viewer.el);
@@ -294,6 +307,142 @@ function releaseMedia(root) {
   }
 }
 
+const MEDIA_EXT_RE = /\.[A-Za-z][A-Za-z0-9]{0,9}$/;
+
+function sanitizeFilename(raw) {
+  return String(raw || "")
+    .replace(/[<>:"/\\|?*\x00-\x1f]+/g, "_")
+    .replace(/^[\s.]+|[\s.]+$/g, "");
+}
+
+function dataUrlImageExt(candidates) {
+  for (const raw of candidates) {
+    const s = String(raw || "").trim();
+    const m = /^data:image\/([a-z0-9+.-]+)(?:[;,]|$)/i.exec(s);
+    if (!m) continue;
+    const sub = m[1].toLowerCase();
+    if (sub === "svg+xml") return ".svg";
+    if (sub === "jpeg") return ".jpg";
+    if (sub === "x-icon" || sub === "vnd.microsoft.icon") return ".ico";
+    const clean = sub.replace(/[^a-z0-9]/g, "");
+    if (clean) return `.${clean}`;
+  }
+  return "";
+}
+
+/** Clean download filename (with extension) for a lightbox media item. */
+export function mediaFilename(item = {}, src = "") {
+  const directName = sanitizeFilename(item?.filename);
+  if (directName && MEDIA_EXT_RE.test(directName)) return directName;
+
+  const urlCandidates = [item?.sourceUrl, item?.source_url, item?.url, item?.raw_url, src];
+  for (const raw of urlCandidates) {
+    const s = String(raw || "").trim();
+    if (!s || /^data:/i.test(s) || /^blob:/i.test(s)) continue;
+    if (/^[A-Za-z]:[\\/]/.test(s)) {
+      const winBase = sanitizeFilename(s.split(/[\\/]/).pop() || "");
+      if (winBase && MEDIA_EXT_RE.test(winBase)) return winBase;
+      continue;
+    }
+    let parsed;
+    try {
+      parsed = new URL(s, "http://x/");
+    } catch {
+      continue;
+    }
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:" && parsed.protocol !== "file:") continue;
+    if (/\/api\/media\/\d+\/(raw|thumb|poster)$/i.test(parsed.pathname)) continue;
+    const fromPathParam = parsed.searchParams.get("path") || "";
+    if (fromPathParam) {
+      const paramBase = sanitizeFilename(fromPathParam.split(/[\\/]/).pop() || "");
+      if (paramBase && MEDIA_EXT_RE.test(paramBase)) return paramBase;
+    }
+    const rawLast = parsed.pathname.split("/").pop() || "";
+    let decoded = rawLast;
+    try { decoded = decodeURIComponent(rawLast); } catch { /* keep raw */ }
+    const base = sanitizeFilename(decoded);
+    if (base && MEDIA_EXT_RE.test(base)) return base;
+    const fromUrl = sanitizeFilename(nameFromUrl(s));
+    if (fromUrl && MEDIA_EXT_RE.test(fromUrl)) return fromUrl;
+  }
+
+  const extInfo = fileExtensionInfo(item);
+  const kind = mediaLightboxKind(item);
+  const dataExt = dataUrlImageExt([src, item?.url, item?.raw_url, item?.sourceUrl, item?.source_url]);
+  const ext = dataExt
+    || (extInfo.ext ? `.${extInfo.ext.toLowerCase()}` : "")
+    || (kind === "video" ? ".mp4" : kind === "audio" ? ".mp3" : kind === "pdf" ? ".pdf" : kind === "image" ? ".png" : "");
+  const rawLabel = sanitizeFilename(item?.caption || item?.title || "");
+  if (rawLabel) {
+    if (MEDIA_EXT_RE.test(rawLabel)) return rawLabel;
+    return ext ? `${rawLabel}${ext}` : rawLabel;
+  }
+  return ext ? `media${ext}` : "download";
+}
+
+function attachMediaElementContextMenu(el, { src, filename, isVideo = false, onOpenItem = null }) {
+  el.addEventListener("contextmenu", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const menuItems = [
+      {
+        id: "media-download",
+        label: t("download.direct"),
+        icon: "download",
+        onClick: () => saveDownload(src, { filename }),
+      },
+      {
+        id: "media-save-as",
+        label: t("download.save_as"),
+        icon: "save",
+        onClick: () => saveDownloadAs(src, { filename }),
+      },
+      { separator: true },
+      {
+        id: "media-copy-link",
+        label: t("media.copy_media_link"),
+        icon: "link",
+        onClick: () => copyImageLink(src),
+      },
+      {
+        id: "media-open-tab",
+        label: t("media.open_tab"),
+        icon: "external",
+        onClick: () => (onOpenItem ? onOpenItem() : openImageInNewTab(src)),
+      },
+      { separator: true },
+      {
+        id: "media-loop",
+        label: t("media.video_loop"),
+        checked: Boolean(el.loop),
+        onClick: () => { el.loop = !el.loop; },
+      },
+    ];
+    if (isVideo && document.pictureInPictureEnabled && typeof el.requestPictureInPicture === "function") {
+      const inPip = document.pictureInPictureElement === el;
+      menuItems.push({
+        id: "media-pip",
+        label: t("media.pip"),
+        checked: inPip,
+        onClick: () => {
+          if (document.pictureInPictureElement === el) {
+            document.exitPictureInPicture?.().catch?.(() => {});
+          } else {
+            el.requestPictureInPicture().catch?.(() => {});
+          }
+        },
+      });
+    }
+    openContextMenu({
+      x: event.clientX || 0,
+      y: event.clientY || 0,
+      items: menuItems,
+      className: "media-context-menu",
+      returnFocus: el,
+    });
+  });
+}
+
 export function openMediaLightbox({ items = [], index = 0, title = "", srcOf = (item) => item.url, onOpen = null } = {}) {
   if (!items.length) return null;
   document.querySelector(".iv-overlay")?.__ivClose?.();
@@ -307,6 +456,19 @@ export function openMediaLightbox({ items = [], index = 0, title = "", srcOf = (
   const step = (delta) => { if (items.length > 1) show((current + delta + items.length) % items.length); };
   const prev = h("button", { class: "icon-btn iv-prev", type: "button", title: t("viewer.prev"), "aria-label": t("viewer.prev"), onclick: () => step(-1) }, icon("chevronLeft", "sm"));
   const next = h("button", { class: "icon-btn iv-next", type: "button", title: t("viewer.next"), "aria-label": t("viewer.next"), onclick: () => step(1) }, icon("chevronRight", "sm"));
+  const currentMedia = () => {
+    const item = items[current];
+    const src = srcOf(item);
+    return { item, src, filename: mediaFilename(item, src) };
+  };
+  const dlBtn = h("button", {
+    class: "btn sm ghost iv-dl", type: "button", title: t("download.direct"),
+    onclick: () => { const { src, filename } = currentMedia(); if (src) saveDownload(src, { filename }); },
+  }, icon("download", "sm"), t("action.download"));
+  const saveAsBtn = h("button", {
+    class: "btn sm ghost iv-save-as", type: "button", title: t("download.save_as"),
+    onclick: () => { const { src, filename } = currentMedia(); if (src) saveDownloadAs(src, { filename }); },
+  }, icon("save", "sm"), t("download.save_as"));
   const openBtn = onOpen ? h("button", { class: "btn sm ghost iv-open", type: "button", onclick: () => onOpen(items[current]) }, icon("external", "sm"), t("action.open")) : null;
   const close = () => {
     if (closed) return;
@@ -329,6 +491,9 @@ export function openMediaLightbox({ items = [], index = 0, title = "", srcOf = (
     titleEl.title = titleEl.textContent;
     metaEl.textContent = items.length > 1 ? `${current + 1} / ${items.length}` : "";
     const src = srcOf(item);
+    const filename = mediaFilename(item, src);
+    dlBtn.hidden = !src;
+    saveAsBtn.hidden = !src;
     const kind = mediaLightboxKind(item);
     stage.dataset.kind = kind;
     const renderFileCard = () => {
@@ -338,7 +503,10 @@ export function openMediaLightbox({ items = [], index = 0, title = "", srcOf = (
         h("div", { class: "iv-file" },
           h("span", { class: `iv-file-ext is-ext-${extInfo.kind}` }, extInfo.label),
           h("div", { class: "iv-file-name" }, label),
-          openBtn ? h("button", { class: "btn primary sm", type: "button", onclick: () => onOpen(item) }, icon("external", "sm"), t("action.open")) : null),
+          h("div", { class: "iv-file-actions" },
+            src ? h("button", { class: "btn primary sm", type: "button", onclick: () => saveDownload(src, { filename }) }, icon("download", "sm"), t("action.download")) : null,
+            src ? h("button", { class: "btn sm ghost", type: "button", onclick: () => saveDownloadAs(src, { filename }) }, icon("save", "sm"), t("download.save_as")) : null,
+            openBtn ? h("button", { class: "btn sm ghost", type: "button", onclick: () => onOpen(item) }, icon("external", "sm"), t("action.open")) : null)),
       );
     };
     if (kind === "image") {
@@ -357,6 +525,7 @@ export function openMediaLightbox({ items = [], index = 0, title = "", srcOf = (
       viewer.focus();
     } else if (kind === "video") {
       const video = h("video", { class: "iv-video", src, controls: true, autoplay: true, playsinline: true, preload: "metadata" });
+      if (src) attachMediaElementContextMenu(video, { src, filename, isVideo: true, onOpenItem: onOpen ? () => onOpen(item) : null });
       if (item.startTime != null) {
         const startAt = Number(item.startTime);
         const endAt = item.endTime != null ? Number(item.endTime) : null;
@@ -376,7 +545,9 @@ export function openMediaLightbox({ items = [], index = 0, title = "", srcOf = (
       }
       stage.appendChild(video);
     } else if (kind === "audio") {
-      stage.appendChild(h("audio", { class: "iv-audio", src, controls: true, autoplay: true, preload: "metadata" }));
+      const audio = h("audio", { class: "iv-audio", src, controls: true, autoplay: true, preload: "metadata" });
+      if (src) attachMediaElementContextMenu(audio, { src, filename, isVideo: false, onOpenItem: onOpen ? () => onOpen(item) : null });
+      stage.appendChild(audio);
     } else if (kind === "pdf") {
       stage.appendChild(h("iframe", { class: "iv-pdf", src, title: label }));
     } else {
@@ -395,7 +566,7 @@ export function openMediaLightbox({ items = [], index = 0, title = "", srcOf = (
     step(delta);
   };
   const dialog = h("div", { class: "iv-dialog iv-media", role: "dialog", "aria-modal": "true", "aria-label": title || t("viewer.image") },
-    h("div", { class: "iv-head" }, prev, next, titleEl, metaEl, h("span", { class: "iv-spacer" }), openBtn,
+    h("div", { class: "iv-head" }, prev, next, titleEl, metaEl, h("span", { class: "iv-spacer" }), dlBtn, saveAsBtn, openBtn,
       h("button", { class: "icon-btn iv-close", type: "button", title: t("action.close"), "aria-label": t("action.close"), onclick: close }, icon("x", "sm"))),
     stage);
   const overlay = h("div", { class: "iv-overlay iv-media-overlay", onclick: (event) => { if (event.target === overlay) close(); } }, dialog);
@@ -405,3 +576,5 @@ export function openMediaLightbox({ items = [], index = 0, title = "", srcOf = (
   show(current);
   return { close, show, get index() { return current; }, el: overlay };
 }
+
+registerImageLightbox(openImageLightbox);

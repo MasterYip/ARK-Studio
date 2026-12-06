@@ -16,6 +16,7 @@ import { typeColor, drawForceNode, forceSettleStep } from "./graph-core.js";
 import { pointsOnScreen, viewportAction } from "./graph-viewport-model.js";
 import { createSim3D, setSimLinks, stepForce3D, simBounds, nodeRadius3D } from "./graph3d-force.js";
 import { loadForcePositions, saveForcePositions, clearForcePositions, nodePositionKey } from "./graph-layout-cache.js";
+import { getMindSettings } from "./mind-settings.js";
 import {
   nodeStates, pickLabels, pickNode, fitDistance, pixelRatioCap, normalizeGraph3DSettings,
 } from "./graph3d-model.js";
@@ -49,6 +50,11 @@ const INITIAL_TICKS = 220;
 // Beyond this many nodes the pairwise warmup is intentionally time-limited.
 const SMALL_FIT_LIMIT = 32;
 const CLICK_SLOP = 4; // px between press and release that still count as a click
+const MAX_COORD_3D = 1e5;
+const validPos3d = (p) => Boolean(
+  p && Number.isFinite(p.x) && Number.isFinite(p.y) && Number.isFinite(p.z)
+  && Math.abs(p.x) <= MAX_COORD_3D && Math.abs(p.y) <= MAX_COORD_3D && Math.abs(p.z) <= MAX_COORD_3D
+);
 
 const NODE_VERT = `
 attribute vec3 aPos; attribute float aSize; attribute float aCell; attribute float aState; attribute float aFade;
@@ -284,28 +290,30 @@ export class Graph3DView {
     const g = this.graph;
     this._nodesRef = g.nodes; this._edgesRef = g.edges;
     this._nodeCount = g.nodes.length; this._edgeCount = g.edges.length;
+    const remember = getMindSettings().rememberPositions !== false;
     const previous = new Map();
     let restoredFromDisk = 0;
     const scope = this._forceCacheScope();
-    if (scope && !this._skipCacheOnce) {
+    if (remember && scope && !this._skipCacheOnce) {
       const disk = loadForcePositions("3d", scope);
       if (disk.size) {
         for (const node of g.nodes) {
           const saved = disk.get(nodePositionKey(node));
-          if (saved) {
+          if (validPos3d(saved)) {
             previous.set(node.id, saved);
             restoredFromDisk += 1;
           }
         }
       }
     }
-    if (g._pos3d) {
-      for (const [id, pos] of g._pos3d) previous.set(id, pos);
+    if (remember && g._pos3d) {
+      for (const [id, pos] of g._pos3d) if (validPos3d(pos)) previous.set(id, pos);
     }
-    if (this.sim) for (let i = 0; i < this.sim.n; i++) {
-      previous.set(this.sim.ids[i], { x: this.sim.x[i], y: this.sim.y[i], z: this.sim.z[i] });
+    if (remember && this.sim) for (let i = 0; i < this.sim.n; i++) {
+      const pos = { x: this.sim.x[i], y: this.sim.y[i], z: this.sim.z[i] };
+      if (validPos3d(pos)) previous.set(this.sim.ids[i], pos);
     }
-    g._pos3d = previous;
+    g._pos3d = remember ? previous : null;
     this.nodes = g.nodes;
     const fresh = this.nodes.filter((node) => !previous.has(node.id)).length;
     this.sim = createSim3D(this.nodes, { seed: this._relayoutSeed || SEED, previous });
@@ -1127,9 +1135,12 @@ export class Graph3DView {
     this.destroyed = true;
     if (this.frame) cancelAnimationFrame(this.frame);
     this._resizeObserver?.disconnect();
-    if (this.sim && this.graph) {
+    if (this.sim && this.graph && getMindSettings().rememberPositions !== false) {
       const map = this.graph._pos3d || (this.graph._pos3d = new Map());
-      for (let i = 0; i < this.sim.n; i++) map.set(this.sim.ids[i], { x: this.sim.x[i], y: this.sim.y[i], z: this.sim.z[i] });
+      for (let i = 0; i < this.sim.n; i++) {
+        const pos = { x: this.sim.x[i], y: this.sim.y[i], z: this.sim.z[i] };
+        if (validPos3d(pos)) map.set(this.sim.ids[i], pos);
+      }
       this._saveForcePositions3D();
     }
     for (const entry of this.labelCache.values()) entry.texture.dispose();

@@ -19,6 +19,9 @@ import com.masteryip.arkstudio.data.ServerUrl;
 import com.masteryip.arkstudio.data.SessionVault;
 
 import java.net.URI;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
 
 /**
@@ -193,6 +196,98 @@ public final class Accounts {
         cachedActiveSession = session;
         activeCacheValid = true;
         if (session != null) applyWebCookie(session);
+    }
+
+    /** Returns all saved accounts across all servers, placing the active account first. */
+    public static List<AccountSession> allAccounts(Context c) {
+        List<AccountSession> all = SecureStorage.vault(c).listAll();
+        AccountSession current = active(c);
+        if (current == null || all.size() <= 1) return all;
+        String curServer = cacheKey(current.serverUrl);
+        String curUser = current.user == null ? "" : current.user.trim().toLowerCase(Locale.ROOT);
+        List<AccountSession> ordered = new ArrayList<>(all.size());
+        AccountSession match = null;
+        for (AccountSession s : all) {
+            String su = s.user == null ? "" : s.user.trim().toLowerCase(Locale.ROOT);
+            if (match == null && cacheKey(s.serverUrl).equals(curServer) && su.equals(curUser)) {
+                match = s;
+            } else {
+                ordered.add(s);
+            }
+        }
+        if (match != null) ordered.add(0, match);
+        return ordered;
+    }
+
+    /** Returns all saved accounts on one server. */
+    public static List<AccountSession> accountsForServer(Context c, String serverUrl) {
+        return SecureStorage.vault(c).listForServer(serverUrl);
+    }
+
+    /**
+     * Switches directly to a saved {@code (serverUrl, user)} account without signing out any other
+     * saved account on this phone.
+     */
+    public static AccountSession switchAccount(Context c, String serverUrl, String user) throws Exception {
+        HomePreview.clear(c);
+        ArkClient.clearReadCache();
+        AccountSession switched = SecureStorage.vault(c).switchAccount(serverUrl, user);
+        if (switched == null) return null;
+        ServerStore store = servers(c);
+        ServerStore.AddResult added = store.addOrUpdate("", switched.serverUrl);
+        if (added != null) {
+            store.touch(added.getEntry().getUrl());
+            store.clearError(added.getEntry().getUrl());
+        } else {
+            store.touch(switched.serverUrl);
+        }
+        save(c, store);
+        SESSION_CACHE.put(cacheKey(switched.serverUrl), switched);
+        cachedActiveSession = switched;
+        activeCacheValid = true;
+        applyWebCookie(switched);
+        return switched;
+    }
+
+    /**
+     * Forgets ONLY one {@code (serverUrl, user)} account locally, leaving other saved accounts
+     * intact. Returns the next active account (if one remains on this or another server), or
+     * {@code null} when no saved accounts remain.
+     */
+    public static AccountSession forgetAccount(Context c, String serverUrl, String user) {
+        HomePreview.clear(c);
+        ArkClient.clearReadCache();
+        AccountSession current = active(c);
+        boolean removingActive = current != null
+                && cacheKey(current.serverUrl).equals(cacheKey(serverUrl))
+                && current.user.equalsIgnoreCase(user == null ? "" : user.trim());
+
+        AccountSession promotedSameServer = SecureStorage.vault(c).removeAccount(serverUrl, user);
+        invalidateSessionCache();
+
+        if (promotedSameServer != null) {
+            if (removingActive) {
+                SESSION_CACHE.put(cacheKey(promotedSameServer.serverUrl), promotedSameServer);
+                cachedActiveSession = promotedSameServer;
+                activeCacheValid = true;
+                applyWebCookie(promotedSameServer);
+            }
+            return promotedSameServer;
+        }
+
+        clearWebCookie(serverUrl);
+        if (removingActive) {
+            List<AccountSession> others = SecureStorage.vault(c).listAll();
+            if (!others.isEmpty()) {
+                AccountSession next = others.get(0);
+                try {
+                    return switchAccount(c, next.serverUrl, next.user);
+                } catch (Exception ignored) {}
+            }
+            if (active(c) == null) Notifications.cancelPolling(c);
+            return null;
+        }
+        return active(c);
     }
 
     /** Forgets the token locally; the caller revokes it on the server first when reachable. */

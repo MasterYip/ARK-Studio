@@ -130,7 +130,13 @@ export function createSessionStream({
     listInflight = Promise.resolve()
       .then(() => listSessions())
       .then((data) => {
-        latest = { sessions: data?.sessions || [], groups: data?.groups || [], project: data?.project || "", at: now() };
+        latest = {
+          sessions: data?.sessions || [],
+          groups: data?.groups || [],
+          project: data?.project || "",
+          scope: data?.scope || "",
+          at: now(),
+        };
         deliverSessions();
         followTranscripts();
         return latest;

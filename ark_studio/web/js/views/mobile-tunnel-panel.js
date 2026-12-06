@@ -10,7 +10,7 @@ import { icon } from "../icons.js";
 import { api } from "../api.js";
 import { relinkNotice, tunnelBusy, tunnelStateView } from "../mobile-tunnel-model.js";
 
-export function mobileTunnelPanel(ctx, { onUrlChange } = {}) {
+export function mobileTunnelPanel(ctx, { onUrlChange, isActive = () => true } = {}) {
   let status = null;
   let pending = [];
   let timer = null;
@@ -198,13 +198,17 @@ export function mobileTunnelPanel(ctx, { onUrlChange } = {}) {
     lastUrl = url;
   }
 
-  function schedule() {
+  function stop() {
     if (timer) clearTimeout(timer);
     timer = null;
-    if (!status?.available || !status.enabled) return;
+  }
+
+  function schedule() {
+    stop();
+    if (!status?.available || !status.enabled || !isActive()) return;
     timer = setTimeout(async () => {
       timer = null;
-      if (!el.isConnected) return; // Settings closed: stop polling
+      if (!el.isConnected || !isActive()) return; // Settings closed or tab inactive: stop polling
       await refresh();
     }, tunnelBusy(status) || pending.length || status.state === "running" ? 2000 : 5000);
   }
@@ -223,5 +227,5 @@ export function mobileTunnelPanel(ctx, { onUrlChange } = {}) {
     schedule();
   }
 
-  return { el, refresh };
+  return { el, refresh, stop };
 }

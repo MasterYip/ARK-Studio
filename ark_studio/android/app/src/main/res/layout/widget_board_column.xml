@@ -1,0 +1,215 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_board_bg"
+    android:gravity="center_horizontal"
+    android:orientation="vertical"
+    android:paddingStart="6dp"
+    android:paddingTop="7dp"
+    android:paddingEnd="6dp"
+    android:paddingBottom="7dp">
+
+    <!-- Top ARK mark + health dot + QR/Refresh -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center"
+        android:orientation="horizontal">
+
+        <ImageView
+            android:id="@+id/widget_health_dot"
+            android:layout_width="5dp"
+            android:layout_height="5dp"
+            android:contentDescription="@null"
+            android:src="@drawable/widget_dot_idle" />
+
+        <TextView
+            android:id="@+id/widget_unread_badge"
+            android:layout_width="wrap_content"
+            android:layout_height="14dp"
+            android:layout_marginStart="3dp"
+            android:background="@drawable/widget_unread_badge"
+            android:fontFamily="monospace"
+            android:gravity="center"
+            android:includeFontPadding="false"
+            android:minWidth="14dp"
+            android:paddingStart="3.5dp"
+            android:paddingEnd="3.5dp"
+            android:textColor="@color/widget_badge_fg"
+            android:textSize="8sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
+
+        <ImageView
+            android:id="@+id/widget_qr_btn"
+            android:layout_width="19dp"
+            android:layout_height="19dp"
+            android:layout_marginStart="4dp"
+            android:background="@drawable/widget_icon_btn_bg"
+            android:contentDescription="@string/shortcut_scan_qr"
+            android:padding="3.5dp"
+            android:src="@drawable/ic_widget_qr" />
+
+        <ImageView
+            android:id="@+id/widget_refresh"
+            android:layout_width="19dp"
+            android:layout_height="19dp"
+            android:layout_marginStart="4dp"
+            android:background="@drawable/widget_icon_btn_bg"
+            android:contentDescription="@string/refresh"
+            android:padding="3.5dp"
+            android:src="@drawable/ic_widget_refresh" />
+    </LinearLayout>
+
+    <!-- 1. Needs -->
+    <LinearLayout
+        android:id="@+id/widget_tile_needs"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_marginTop="5dp"
+        android:layout_weight="1"
+        android:background="@drawable/widget_kpi_unread_bg"
+        android:gravity="center"
+        android:orientation="vertical"
+        android:padding="3dp">
+
+        <TextView
+            android:id="@+id/widget_needs_val"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:fontFamily="monospace"
+            android:includeFontPadding="false"
+            android:text="0"
+            android:textColor="@color/widget_coral_fg"
+            android:textSize="15sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/widget_needs_sub"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:includeFontPadding="false"
+            android:maxLines="1"
+            android:text="@string/widget_kpi_needs_short"
+            android:textColor="@color/widget_ink_secondary"
+            android:textSize="8.5sp" />
+    </LinearLayout>
+
+    <!-- 2. Agents -->
+    <LinearLayout
+        android:id="@+id/widget_tile_agents"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_marginTop="4dp"
+        android:layout_weight="1"
+        android:background="@drawable/widget_kpi_run_bg"
+        android:gravity="center"
+        android:orientation="vertical"
+        android:padding="3dp">
+
+        <TextView
+            android:id="@+id/widget_agents_val"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:fontFamily="monospace"
+            android:includeFontPadding="false"
+            android:text="0"
+            android:textColor="@color/widget_accent_blue"
+            android:textSize="15sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:includeFontPadding="false"
+            android:maxLines="1"
+            android:text="@string/widget_kpi_agents_running"
+            android:textColor="@color/widget_ink_secondary"
+            android:textSize="8.5sp" />
+    </LinearLayout>
+
+    <!-- 3. GPU -->
+    <LinearLayout
+        android:id="@+id/widget_tile_gpu"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_marginTop="4dp"
+        android:layout_weight="1"
+        android:background="@drawable/widget_kpi_ok_bg"
+        android:gravity="center"
+        android:orientation="vertical"
+        android:padding="3dp">
+
+        <TextView
+            android:id="@+id/widget_gpu_val"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:fontFamily="monospace"
+            android:includeFontPadding="false"
+            android:text="—"
+            android:textColor="@color/widget_ok_fg"
+            android:textSize="14sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:includeFontPadding="false"
+            android:maxLines="1"
+            android:text="@string/widget_kpi_gpu_short"
+            android:textColor="@color/widget_ink_secondary"
+            android:textSize="8.5sp" />
+    </LinearLayout>
+
+    <!-- 4. Devices -->
+    <LinearLayout
+        android:id="@+id/widget_tile_devices"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_marginTop="4dp"
+        android:layout_weight="1"
+        android:background="@drawable/widget_kpi_neutral_bg"
+        android:gravity="center"
+        android:orientation="vertical"
+        android:padding="3dp">
+
+        <TextView
+            android:id="@+id/widget_devices_val"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:fontFamily="monospace"
+            android:includeFontPadding="false"
+            android:text="0"
+            android:textColor="@color/widget_ink_primary"
+            android:textSize="14sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:includeFontPadding="false"
+            android:maxLines="1"
+            android:text="@string/widget_kpi_devices_short"
+            android:textColor="@color/widget_ink_secondary"
+            android:textSize="8.5sp" />
+    </LinearLayout>
+
+    <!-- Bottom Adaptive Sparkline -->
+    <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="30dp"
+        android:layout_marginTop="4dp"
+        android:background="@drawable/widget_tile_bg"
+        android:padding="2dp">
+
+        <ImageView
+            android:id="@+id/widget_col_spark"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:contentDescription="@string/widget_mod_curve"
+            android:scaleType="fitCenter" />
+    </FrameLayout>
+</LinearLayout>

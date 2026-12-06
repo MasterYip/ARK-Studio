@@ -493,27 +493,15 @@ final class GlobalBoardView {
         Ui.clickable(row, v -> callbacks.onOpenItem(project, msg.item, msg.kind));
         ActionSheet.bindLongPress(row, () -> {
             Runnable openItem = () -> callbacks.onOpenItem(project, msg.item, msg.kind);
-            if (UiModeStore.isSimpleMode(a, a.session)) {
-                String copyId = msg.item.optString("uid", msg.item.optString("id", ""));
-                ActionSheet.Builder sheet = ActionSheet.with(a)
-                        .pill(msg.kindLabel, Ui.accent(a), Ui.accentSoft(a), false)
-                        .title(title)
-                        .add(ActionSheet.Item.of("open", a.getString(R.string.open),
-                                R.drawable.ic_web_external, 1, openItem));
-                if (!copyId.isEmpty()) {
-                    sheet.add(ActionSheet.Item.of("copy", a.getString(R.string.cm_copy_id),
-                            R.drawable.ic_web_copy, 2, () -> {
-                                ActionSheet.copyToClipboard(a, "ID", copyId);
-                                a.toast(a.getString(R.string.cm_copied, copyId));
-                            }));
-                }
-                sheet.show();
-                return;
-            }
+            String projId = project == null ? "" : project.optString("id", "");
+            String projName = project == null ? "" : project.optString("name", projId);
             if ("session".equals(msg.kind)) {
                 SessionMenu.showCrossProject(a, project, msg.item, openItem);
-            } else if ("review".equals(msg.kind) && msg.item.optString("kind").contains("group")) {
-                NodeMenu.showForReviewGroup(a, msg.item, openItem, a::reload);
+            } else if ("review".equals(msg.kind) && (msg.item.optString("kind").contains("group")
+                    || msg.item.optString("uid", "").toUpperCase(java.util.Locale.ROOT).startsWith("RG-"))) {
+                NodeMenu.showForReviewGroup(a, projId, projName, msg.item, openItem, a::reload);
+            } else if (UiModeStore.isSimpleMode(a, a.session)) {
+                NodeMenu.showForProject(a, projId, projName, msg.item, true, openItem, null, a::reload);
             } else {
                 NodeMenu.showCrossProject(a, project, msg.item, openItem, a::reload);
             }

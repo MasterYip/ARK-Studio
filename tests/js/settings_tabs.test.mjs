@@ -3,6 +3,7 @@ import test from "node:test";
 
 import {
   SETTINGS_SCOPES, SETTINGS_TABS, DEFAULT_SETTINGS_TAB, GRAPH_SECTION, SECTION_PERMISSION, OVERRIDE_GROUPS,
+  SIMPLE_SETTINGS_TAB_IDS, isTabVisibleInMode,
   resolveSettingsTab, settingsTabScope, settingsTarget, normalizeSettingsScope, sectionScope, settingsLink,
   visibleScopes, sectionPermission, visibleSections, tabSections, tabHasViews, sectionView, defaultView,
   overriddenGroups, searchTerms, matchesSearch,
@@ -171,6 +172,15 @@ test("which scopes a session sees", () => {
   assert.deepEqual(visibleScopes({ hasProject: false, orgAdmin: false }), ["personal", "device"]);
   assert.deepEqual(visibleScopes({ hasProject: true, orgAdmin: true }), SETTINGS_SCOPES);
   assert.deepEqual(visibleScopes({ hasProject: false, orgAdmin: true }), ["personal", "admin", "device"]);
+  // Simple Mode hides Admin (including local mode) because no admin tabs exist
+  // in SIMPLE_SETTINGS_TAB_IDS (tunnel is managed inline in Personal › Mobile).
+  assert.deepEqual(visibleScopes({ hasProject: true, orgAdmin: true, simpleMode: true }), ["personal", "project", "device"]);
+  assert.deepEqual(visibleScopes({ hasProject: true, orgAdmin: true, simpleMode: true, local: true }), ["personal", "project", "device"]);
+  assert.equal(SIMPLE_SETTINGS_TAB_IDS.has("tunnel"), false);
+  assert.equal(SIMPLE_SETTINGS_TAB_IDS.has("mobile"), true);
+  assert.equal(isTabVisibleInMode("tunnel", true), false);
+  assert.equal(isTabVisibleInMode("tunnel", false), true);
+  assert.equal(isTabVisibleInMode("mobile", true), true);
 });
 
 test("project settings a person cannot change are hidden", () => {

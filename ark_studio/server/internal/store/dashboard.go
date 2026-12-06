@@ -234,6 +234,7 @@ func (s *Store) nextActions(ctx context.Context, q sqlitedb.Querier) ([]any, err
 type previews struct {
 	media []any
 	own   int64
+	total int64
 }
 
 // previewMediaBatch is Store._preview_media_batch + _preview_media.
@@ -371,9 +372,10 @@ func (s *Store) previewMediaBatch(ctx context.Context, q sqlitedb.Querier, idLis
 	}
 	result := map[int64]previews{}
 	for _, id := range idList {
+		total := int64(len(media[id]))
 		own := unique(usable(media[id], nil))
 		if len(own) > 0 {
-			result[id] = previews{take(own), int64(len(own))}
+			result[id] = previews{take(own), int64(len(own)), total}
 			continue
 		}
 		var found []*pyjson.Object
@@ -393,7 +395,7 @@ func (s *Store) previewMediaBatch(ctx context.Context, q sqlitedb.Querier, idLis
 			}
 			return found[a].Value("id").(int64) > found[b].Value("id").(int64)
 		})
-		result[id] = previews{take(unique(found)), 0}
+		result[id] = previews{take(unique(found)), 0, total}
 	}
 	return result, nil
 }
@@ -451,7 +453,7 @@ func (s *Store) needsYou(ctx context.Context, q sqlitedb.Querier) ([]any, error)
 		item.Set("updated_at", r.Get("updated_at")).Set("kind", kind).Set("excerpt", text).
 			Set("excerpt_plain", pytext.Excerpt(pytext.NoteLineRe.ReplaceAllString(r.Str("body"), ""), 320)).
 			Set("excerpt_truncated", truncated).Set("comments", counts[id][0]).Set("comments_open", counts[id][1]).
-			Set("media", pv[id].media).Set("own_media", pv[id].own).Set("assignee", own).
+			Set("media", pv[id].media).Set("own_media", pv[id].own).Set("media_count", pv[id].total).Set("assignee", own).
 			Set("assignee_effective", effective).Set("assignee_from", nil)
 		if !pyjson.Truthy(own) && e.from != 0 {
 			if _, ok := fromItems[e.from]; !ok {

@@ -80,7 +80,7 @@ var (
 	activeStatuses = map[string]bool{"starting": true, "running": true, "stopping": true}
 	statusOrder    = map[string]int{"running": 0, "idle": 1, "starting": 2, "stopping": 3, "errored": 4, "stopped": 5}
 	// NativeResumePlatforms is NATIVE_RESUME_PLATFORMS.
-	NativeResumePlatforms = []string{"claude", "codex", "gemini", PlatformAntigravity}
+	NativeResumePlatforms = []string{"claude", "codex", "gemini", PlatformAntigravity, "dsh"}
 )
 
 func isReadOnlyMode(m string) bool { return m == "read_only" || m == "plan" }
@@ -117,6 +117,8 @@ type Session struct {
 	gemini geminiTurn
 	// How the running Antigravity CLI turn ended (antigravity.go).
 	antigravity antigravityTurn
+	// How the running DSH headless turn ended (dsh.go).
+	dsh dshTurn
 	// Codex threads this session ran and the sub-agent lines already
 	// written to its log (codex_rollout.go).
 	codexThreads    []string
@@ -125,10 +127,12 @@ type Session struct {
 	// answer, and the turn to run with codex exec if it does not start.
 	codexWait  map[int64]chan *pyjson.Object
 	codexRetry func()
-	// An Antigravity ACP server (antigravity_acp.go): pending RPC waiters and
-	// fallback retry to `agy -p` if ACP fails to initialize.
-	agyACPWait  map[int64]chan *pyjson.Object
-	agyACPRetry func()
+	// An Antigravity ACP server (antigravity_acp.go): pending RPC waiters,
+	// in-memory rules reminder (not serialized to meta.json), and fallback
+	// retry to `agy -p` if ACP fails to initialize.
+	agyACPWait       map[int64]chan *pyjson.Object
+	agyACPRetry      func()
+	agyRulesReminder string
 	// Why the watchdog ended a stalled `codex exec` turn (codex_stall.go).
 	codexStalled string
 	// Lines of Codex sub-agents whose spawn call is not known yet (codex_app.go).
@@ -164,6 +168,11 @@ type Hooks struct {
 	// /api/agent/v1/rules "lines"), added to what a launched agent is told
 	// (preamble.go); nil or "" = none.
 	CoreRules func(projectID, actor string) string
+	// CoreRulesVersion is the version of those lines (GET /api/agent/v1/rules
+	// "version"), named when a later turn of an Antigravity or Gemini
+	// conversation repeats the rules alone (rulesReminder, preamble.go);
+	// nil or "" = the reminder names no version.
+	CoreRulesVersion func(projectID, actor string) string
 	// StartPoint is what the agent does first (internal/sessionstart): the
 	// server adds the setup readiness of the session's device and the
 	// task's state to the input.  nil = no start section.

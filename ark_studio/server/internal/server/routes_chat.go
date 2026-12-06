@@ -5,6 +5,7 @@ package server
 import (
 	"context"
 
+	"arkstudio/go/internal/agentdocs"
 	"arkstudio/go/internal/api"
 	chatapi "arkstudio/go/internal/api/chat"
 	"arkstudio/go/internal/assistcfg"
@@ -78,6 +79,13 @@ func (c *reqCtx) chatHandlers() *chatapi.Handlers {
 		AgentToken:      c.app.AgentToken,
 		LocalMode:       c.app.Auth() == nil,
 		Scope:           func(_ api.Ctx, p *project.Project) *chat.Scope { return c.assistantScope(p) },
+		Docs: func() *agentdocs.Set {
+			webDir := ""
+			if c.app != nil && c.app.Assets != nil {
+				webDir = c.app.Assets.Dir
+			}
+			return agentdocs.Locate(webDir)
+		},
 	}
 }
 

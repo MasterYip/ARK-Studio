@@ -1,5 +1,6 @@
 // Pure UI density mode (Simple vs Full/Advanced) and 3-step copy-prompt ->
-// approve onboarding loop state (T-0271).  Dependency-free so tests run in Node.
+// approve onboarding loop state (T-0271).  Pure logic so tests run in Node.
+import { isHostOnlyUserDraft } from "./setup-review-model.js";
 
 export const UI_MODES = ["simple", "full"];
 export const UI_MODE_CHANGED = "ark:ui-mode-changed";
@@ -81,7 +82,12 @@ export function onboardingLoopState({
 } = {}) {
   const projState = setupState?.layers?.project?.state || setupState?.state || "unset";
   const mineState = setupState?.layers?.user?.state || "unset";
-  const setupProposed = Boolean(needsConfirm || projState === "proposed" || mineState === "proposed");
+  const pending = new Set(["draft", "proposed", "stale"]);
+  const setupProposed = Boolean(
+    needsConfirm
+    || (pending.has(projState) && setupState?.layers?.project?.valid !== false)
+    || (pending.has(mineState) && setupState?.layers?.user?.valid !== false && !isHostOnlyUserDraft(setupState))
+  );
   const setupConfirmed = projState === "confirmed" || projState === "verified";
   const step1Done = Boolean(copied || setupProposed || setupConfirmed || agentConnected);
   const step2Done = Boolean(setupConfirmed);

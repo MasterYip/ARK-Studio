@@ -3,6 +3,7 @@ import { icon } from "./icons.js";
 import { t } from "./i18n.js";
 import { S } from "./state.js";
 import { crossRefLabel, toolProjectName, toolUnitRef } from "./assistant-scope-model.js";
+import { isValidUiAction, renderUiActionChips } from "./ui-locator.js";
 
 const TOOL_KEYS = {
   create_unit: "chat.tool_step.create_unit", update_unit: "chat.tool_step.update_unit",
@@ -12,6 +13,8 @@ const TOOL_KEYS = {
   get_infohub_context: "chat.tool.infohub", search_infohub: "chat.tool.infohub",
   get_infohub_unit: "chat.tool.infohub",
   list_projects: "chat.tool.projects", get_neighbors: "chat.tool.neighbors",
+  search_ark_docs: "chat.tool.docs_search", read_ark_doc: "chat.tool.docs_read",
+  search_ui_targets: "chat.tool.ui_search", locate_ui: "chat.tool.ui_locate",
 };
 const toolLabel = (name) => TOOL_KEYS[name] ? t(TOOL_KEYS[name]) : name;
 
@@ -67,10 +70,11 @@ export function followAssistantThread(thread) {
 }
 
 // Shared by the full chat and dock. Keep details and focus intact between deltas.
-export function createAssistantResponse(message, { live = false, onPaint = () => {} } = {}) {
+export function createAssistantResponse(message, { live = false, onPaint = () => {}, ctx = null, onLocateUi = null } = {}) {
   let current = message, streaming = live, phase = "thinking", statusText = "", error = message.meta?.error || "";
-  let manualReasoning = false, queued = false, lastContent = null, lastReasoning = null;
+  let manualReasoning = false, queued = false, lastContent = null, lastReasoning = null, lastActionsSig = "";
   const tools = new Map((message.tools || []).map((tool, i) => [String(i), tool]));
+  let uiActions = Array.isArray(message.meta?.ui_actions) ? message.meta.ui_actions.filter(isValidUiAction) : [];
   const status = h("div", { class: "assistant-progress", role: "status" });
   const summary = h("summary", null, t("chat.reasoning"));
   const reasoningBody = h("div", { class: "chat-reasoning-body" });
@@ -80,12 +84,13 @@ export function createAssistantResponse(message, { live = false, onPaint = () =>
   const toolSummary = h("summary");
   const toolDetails = h("details", { class: "assistant-tool-steps" }, toolSummary, toolBody);
   const answer = h("div", { class: "assistant-answer" });
+  const actionsSlot = h("div", { class: "chat-ui-actions-slot", hidden: true });
   const failure = h("div", { class: "chat-error", role: "alert" });
   const copy = h("button", {
     class: "icon-btn assistant-copy", type: "button", title: t("action.copy"),
     "aria-label": t("action.copy"), onclick: () => copyText(current.content || ""),
   }, icon("copy", "sm"));
-  const el = h("div", { class: "assistant-response" }, status, reasoning, toolDetails, answer, failure, copy);
+  const el = h("div", { class: "assistant-response" }, status, reasoning, toolDetails, answer, actionsSlot, failure, copy);
 
   function paint() {
     queued = false;
@@ -113,7 +118,7 @@ export function createAssistantResponse(message, { live = false, onPaint = () =>
     toolSummary.textContent = t("chat.tool_steps", { n: tools.size });
     toolBody.replaceChildren(...[...tools.values()].map((tool) => {
       const label = toolLabel(tool.name), running = tool.state === "running";
-      const target = tool.args?.ref || tool.args?.query || tool.args?.title || "";
+      const target = tool.args?.ref || tool.args?.query || tool.args?.path || tool.args?.target_id || tool.args?.title || "";
       const where = toolProjectName(tool, S.projects, S.project?.id);
       const ref = toolUnitRef(tool.result);
       return h("div", { class: `assistant-tool-row ${running ? "running" : tool.ok === false ? "err" : ""}` },
@@ -122,6 +127,14 @@ export function createAssistantResponse(message, { live = false, onPaint = () =>
         target ? h("span", { class: "assistant-tool-target" }, String(target)) : null,
         ref ? unitLink(ref) : null);
     }));
+    const actionsSig = uiActions.map((a) => a.target_id).join("|");
+    if (actionsSig !== lastActionsSig) {
+      lastActionsSig = actionsSig;
+      const chips = renderUiActionChips(uiActions, ctx, { onLocate: onLocateUi });
+      actionsSlot.hidden = !chips;
+      if (chips) actionsSlot.replaceChildren(chips);
+      else actionsSlot.replaceChildren();
+    }
     failure.hidden = !error;
     failure.textContent = error;
     copy.hidden = streaming || !text;
@@ -150,12 +163,21 @@ export function createAssistantResponse(message, { live = false, onPaint = () =>
         tools.set(event.id, { ...tools.get(event.id), ...event });
         phase = "tool";
         statusText = event.state === "running" ? toolLabel(event.name) : t("chat.thinking");
+      } else if (event.type === "ui_action" && isValidUiAction(event.action)) {
+        if (!uiActions.some((a) => a.target_id === event.action.target_id)) {
+          uiActions = [...uiActions, event.action];
+          current.meta ||= {};
+          current.meta.ui_actions = uiActions;
+        }
       }
       schedule();
     },
     finish(final = current) {
       current = final; streaming = false; tools.clear();
       (final.tools || []).forEach((tool, i) => tools.set(String(i), tool));
+      if (Array.isArray(final.meta?.ui_actions) && final.meta.ui_actions.length) {
+        uiActions = final.meta.ui_actions.filter(isValidUiAction);
+      }
       paint();
     },
     fail(text) {

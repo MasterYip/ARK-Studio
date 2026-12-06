@@ -1,5 +1,8 @@
 // Pure, dependency-free data model for Desktop Simple Mode's Zhihu-style Reading Feed,
 // Hot List, and Xiaohongshu Visual Waterfall — aligned with ARK's NeedsYou & APK SimpleFeedModel.
+import { fileExtensionInfo as _fileExtensionInfo } from "./media-ext.js";
+import { isHostOnlyUserDraft } from "./setup-review-model.js";
+export const fileExtensionInfo = _fileExtensionInfo;
 
 export const SIMPLE_FEED_CHANNELS = [
   "all",        // 推荐
@@ -22,6 +25,7 @@ export const SIMPLE_FEED_LAYOUTS = ["reading", "waterfall", "lines"];
 export const NO_BRANCH_VALUE = "__none__";
 export const NO_ASSIGNEE_VALUE = "__unassigned__";
 const LAYOUT_STORAGE_KEY = "ark.simpleFeed.layout.v1";
+export const AI_SEARCH_STORAGE_KEY = "ark.simpleFeed.aiSearch.v1";
 
 const KIND_PRIORITY = {
   decision: 6,
@@ -32,6 +36,7 @@ const KIND_PRIORITY = {
   assigned: 2,
   session: 2,
   other: 1,
+  node: 0,
 };
 
 const VIDEO_EXT_RE = /\.(mp4|webm|mov|m4v|mkv|ogv)(?:[?#]|$)/i;
@@ -127,6 +132,30 @@ export function saveSimpleFeedLayout(
   return next;
 }
 
+/** Loads whether the right-side AI Search capsule toggle is enabled (defaults to false). */
+export function loadAiSearchEnabled(
+  storage = typeof localStorage !== "undefined" ? localStorage : null,
+) {
+  try {
+    const raw = storage?.getItem?.(AI_SEARCH_STORAGE_KEY);
+    return raw === "1" || raw === "true";
+  } catch {
+    return false;
+  }
+}
+
+/** Persists the AI Search capsule toggle state and returns the normalized boolean. */
+export function saveAiSearchEnabled(
+  enabled,
+  storage = typeof localStorage !== "undefined" ? localStorage : null,
+) {
+  const next = Boolean(enabled);
+  try {
+    storage?.setItem?.(AI_SEARCH_STORAGE_KEY, next ? "1" : "0");
+  } catch { /* storage unavailable */ }
+  return next;
+}
+
 export function parseTimestampMs(iso) {
   if (!iso) return 0;
   const s = String(iso).trim();
@@ -170,6 +199,7 @@ function parseImportance(item) {
 
 export function classifyFeedKind(groupKey, item) {
   const g = String(groupKey || "").toLowerCase();
+  if (g === "unit") return "node";
   const itemKind = str(item, "kind").toLowerCase();
   const reviewKind = str(item, "review_kind").toLowerCase();
   const type = str(item, "type").toLowerCase();
@@ -180,6 +210,7 @@ export function classifyFeedKind(groupKey, item) {
     return "comment";
   }
   if (g === "decision" || itemKind === "decision" || type === "decision") return "decision";
+  if (itemKind === "setup" || str(item, "target_kind").toLowerCase() === "setup") return "approval";
   if (g === "assigned") {
     if (reviewKind === "approval") return "approval";
     return "assigned";
@@ -287,88 +318,6 @@ function scopeProjectApiUrl(href, projectId, currentProjectId) {
     return `${raw}${raw.includes("?") ? "&" : "?"}ark_project=${encodeURIComponent(projectId)}`;
   }
   return raw;
-}
-
-const FILE_EXT_MIME_MAP = {
-  "application/vnd.android.package-archive": "APK",
-  "application/pdf": "PDF",
-  "application/json": "JSON",
-  "application/zip": "ZIP",
-  "application/x-zip-compressed": "ZIP",
-  "application/gzip": "GZ",
-  "application/x-gzip": "GZ",
-  "application/x-tar": "TAR",
-  "text/plain": "TXT",
-  "text/markdown": "MD",
-  "text/csv": "CSV",
-  "text/html": "HTML",
-  "text/css": "CSS",
-  "text/javascript": "JS",
-  "application/javascript": "JS",
-  "text/x-python": "PY",
-  "application/xml": "XML",
-  "text/xml": "XML",
-};
-
-const FILE_EXT_KIND_MAP = {
-  APK: "apk", IPA: "apk", AAB: "apk", DMG: "apk", DEB: "apk", RPM: "apk", EXE: "apk", MSI: "apk",
-  PY: "code", JS: "code", MJS: "code", CJS: "code", TS: "code", TSX: "code", JSX: "code",
-  GO: "code", RS: "code", JAVA: "code", KT: "code", KTS: "code", C: "code", H: "code",
-  CC: "code", CPP: "code", HPP: "code", CS: "code", RB: "code", PHP: "code", SWIFT: "code",
-  SH: "code", BASH: "code", ZSH: "code", SQL: "code", HTML: "code", CSS: "code", SCSS: "code",
-  VUE: "code", SVELTE: "code", DART: "code", LUA: "code", R: "code", M: "code", GRADLE: "code",
-  LOG: "log", OUT: "log", ERR: "log", TRACE: "log", DIFF: "log", PATCH: "log",
-  JSON: "data", JSONL: "data", YAML: "data", YML: "data", TOML: "data", INI: "data",
-  XML: "data", CSV: "data", TSV: "data", PARQUET: "data", DB: "data", SQLITE: "data",
-  MD: "doc", TXT: "doc", PDF: "doc", DOC: "doc", DOCX: "doc", XLS: "doc", XLSX: "doc", PPT: "doc", PPTX: "doc",
-  ZIP: "archive", TAR: "archive", GZ: "archive", TGZ: "archive", BZ2: "archive", XZ: "archive", "7Z": "archive", RAR: "archive", WHL: "archive",
-  MP3: "audio", WAV: "audio", OGG: "audio", OGA: "audio", M4A: "audio", AAC: "audio", FLAC: "audio", OPUS: "audio",
-};
-
-/**
- * Extracts a clean uppercase file extension badge (e.g. ".APK", ".PY", ".LOG")
- * and semantic category ("apk" | "code" | "log" | "data" | "doc" | "archive" |
- * "audio" | "file") for non-media attachments so UI cards never show a broken "?".
- */
-export function fileExtensionInfo(media = {}) {
-  const pathCandidates = [media?.sourceUrl, media?.source_url, media?.filename, media?.url, media?.raw_url];
-  let ext = "";
-  for (const raw of pathCandidates) {
-    const clean = String(raw || "").split(/[?#]/)[0].trim();
-    if (!clean || /\/api\/media\/\d+\/(raw|thumb|poster)$/i.test(clean)) continue;
-    const base = clean.split("/").pop() || "";
-    const match = /\.([a-z][a-z0-9]{0,7}|7z)$/i.exec(base);
-    if (match) {
-      ext = match[1].toUpperCase();
-      break;
-    }
-  }
-  if (!ext && media?.caption) {
-    const cap = String(media.caption);
-    const match = /(?:^|[\s([{"'`/])[^\s/()[\]{}"'`]+\.([a-z][a-z0-9]{0,7}|7z)(?=$|[\s)\]}"'`,;:])/i.exec(cap);
-    if (match) ext = match[1].toUpperCase();
-  }
-  if (!ext && media?.mime) {
-    const mime = String(media.mime).split(";")[0].trim().toLowerCase();
-    ext = FILE_EXT_MIME_MAP[mime] || "";
-  }
-  if (!ext && media?.caption) {
-    const cap = String(media.caption);
-    if (/\bapk\b/i.test(cap)) ext = "APK";
-    else if (/\bpdf\b/i.test(cap)) ext = "PDF";
-    else if (/\blog\b/i.test(cap)) ext = "LOG";
-  }
-  if (!ext) {
-    const kind = String(media?.mediaKind || media?.kind || "").toLowerCase();
-    if (kind === "audio") return { ext: "AUDIO", label: "AUDIO", kind: "audio" };
-    if (kind === "pdf") return { ext: "PDF", label: "PDF", kind: "doc" };
-    return { ext: "", label: "FILE", kind: "file" };
-  }
-  return {
-    ext,
-    label: ext,
-    kind: FILE_EXT_KIND_MAP[ext] || "file",
-  };
 }
 
 export function extractMediaRefs(item, bodyText = "", reviewNote = "", { projectId = "", currentProjectId = "" } = {}) {
@@ -750,6 +699,31 @@ export function extractAssigneeOptions(items, { projectIds = null, branch = "" }
   return { assignees, unassignedCount, totalCount };
 }
 
+function parseCountField(value) {
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? Math.trunc(n) : 0;
+}
+
+function parseCommentCount(obj) {
+  if (!obj || typeof obj !== "object") return 0;
+  return Math.max(
+    parseCountField(obj.comment_count),
+    parseCountField(obj.comments_open),
+    Array.isArray(obj.comments) ? obj.comments.length : parseCountField(obj.comments),
+  );
+}
+
+/** Returns the authoritative attachment count for a feed card (full unit count when known, else preview refs). */
+export function itemMediaCount(item) {
+  if (!item || typeof item !== "object") return 0;
+  return Math.max(
+    parseCountField(item.mediaCount),
+    parseCountField(item.media_count),
+    parseCountField(item.own_media),
+    Array.isArray(item.media) ? item.media.length : 0,
+  );
+}
+
 export function fromBoardItem(rawProject, item, groupKey, { currentProjectId = "" } = {}) {
   if (!item || typeof item !== "object") return null;
   const projectId = rawProject ? str(rawProject, "id") : str(item, "project_id");
@@ -768,11 +742,13 @@ export function fromBoardItem(rawProject, item, groupKey, { currentProjectId = "
   let reviewGroupId = "";
   let uid = "";
 
-  const isCommentNotice = g === "reply" || g === "question"
-    || itemKind === "mention" || itemKind === "agent_reply" || itemKind === "reply" || itemKind === "question";
-  const looksLikeSession = !isCommentNotice && (g === "session" || itemKind === "session"
+  const isPlainUnit = g === "unit";
+  const isCommentNotice = !isPlainUnit && (g === "reply" || g === "question"
+    || itemKind === "mention" || itemKind === "agent_reply" || itemKind === "reply" || itemKind === "question");
+  const isSetup = !isPlainUnit && !isCommentNotice && (itemKind === "setup" || str(item, "target_kind").toLowerCase() === "setup");
+  const looksLikeSession = !isPlainUnit && !isCommentNotice && !isSetup && (g === "session" || itemKind === "session"
     || (Boolean(str(item, "session_id")) && !str(item, "uid")));
-  const looksLikeReviewGroup = !isCommentNotice && (itemKind === "review_group"
+  const looksLikeReviewGroup = !isPlainUnit && !isCommentNotice && !isSetup && (itemKind === "review_group"
     || (g === "review" && Array.isArray(item.members) && !extractUnitUid(item)));
 
   if (isCommentNotice) {
@@ -780,6 +756,10 @@ export function fromBoardItem(rawProject, item, groupKey, { currentProjectId = "
     unitUid = extractUnitUid(item);
     targetKind = "comment";
     uid = unitUid || firstNonEmpty(str(item, "key"), str(item, "target"), str(item, "id"));
+  } else if (isSetup) {
+    kind = "approval";
+    targetKind = "setup";
+    uid = firstNonEmpty(str(item, "key"), str(item, "id"), projectId ? `setup:${projectId}` : "setup");
   } else if (looksLikeSession) {
     sessionId = firstNonEmpty(str(item, "session_id"), str(item, "run_id"), str(item, "id"));
     targetKind = sessionId ? "session" : "preview_only";
@@ -868,11 +848,19 @@ export function fromBoardItem(rawProject, item, groupKey, { currentProjectId = "
     typeof item.preview === "object" && item.preview ? str(item.preview, "text") : "",
     reviewNote,
   );
+  const searchBody = str(item, "search_body");
   let media = extractMediaRefs(item, bodyText, reviewNote, { projectId, currentProjectId });
+  let memberMediaTotal = 0;
   if (looksLikeReviewGroup && members.length) {
     const memberItems = [];
     for (const m of members) {
-      if (!m || !Array.isArray(m.media) || !m.media.length) continue;
+      if (!m || typeof m !== "object") continue;
+      memberMediaTotal += Math.max(
+        parseCountField(m.media_count),
+        parseCountField(m.own_media),
+        Array.isArray(m.media) ? m.media.length : 0,
+      );
+      if (!Array.isArray(m.media) || !m.media.length) continue;
       for (const entry of m.media) {
         if (entry && typeof entry === "object") memberItems.push({ ...entry, from: entry.from || { uid: m.uid, title: m.title } });
       }
@@ -882,6 +870,12 @@ export function fromBoardItem(rawProject, item, groupKey, { currentProjectId = "
       if (merged.length > media.length) media = merged;
     }
   }
+  const mediaCount = Math.max(
+    parseCountField(item.media_count),
+    parseCountField(item.own_media),
+    memberMediaTotal,
+    media.length,
+  );
   const excerptSource = isCommentNotice
     ? firstNonEmpty(bodyText, reviewNote)
     : (reviewNote && bodyText && !bodyText.includes(reviewNote)
@@ -898,11 +892,7 @@ export function fromBoardItem(rawProject, item, groupKey, { currentProjectId = "
     str(item, "opened_at"),
     str(item, "created_at"),
   );
-  const commentCount = Math.max(
-    Number(item.comment_count) || 0,
-    Number(item.comments_open) || 0,
-    Array.isArray(item.comments) ? item.comments.length : 0,
-  );
+  const commentCount = parseCommentCount(item);
   const round = Math.max(Number(item.review_round) || 0, Number(item.round) || 0);
   const importance = parseImportance(item);
   const blocked = Boolean(item.blocked || item.is_blocked || status.toLowerCase() === "blocked");
@@ -935,6 +925,7 @@ export function fromBoardItem(rawProject, item, groupKey, { currentProjectId = "
     summary,
     reviewNote,
     bodyText,
+    searchBody,
     excerpt,
     kind,
     groups: g ? [g] : [],
@@ -942,6 +933,7 @@ export function fromBoardItem(rawProject, item, groupKey, { currentProjectId = "
     status,
     unread,
     media,
+    mediaCount,
     members,
     groupComments,
     authorLabel,
@@ -965,6 +957,10 @@ export function fromBoardItem(rawProject, item, groupKey, { currentProjectId = "
     replyKey,
     replyTarget: isCommentNotice ? str(item, "target") : "",
     assignedKey: g === "assigned" ? firstNonEmpty(str(item, "key"), unitUid ? `a:${unitUid}` : "") : "",
+    setupLayers: isSetup && Array.isArray(item.layers) ? item.layers.filter((x) => typeof x === "string") : [],
+    setupStates: isSetup && Array.isArray(item.states) ? item.states.filter((x) => typeof x === "string") : [],
+    setupResources: isSetup && Array.isArray(item.resources) ? item.resources.filter((x) => typeof x === "string") : [],
+    setupChangeCount: isSetup ? (Number(item.change_count) || 0) : 0,
     rawItem: item,
   };
 }
@@ -996,9 +992,15 @@ export function parseBoardFeed(boardJson, { currentProjectId = "", unitLookup = 
               currentProjectId,
             });
             if (richMedia.length) parsed.media = richMedia;
+            parsed.mediaCount = Math.max(
+              parsed.mediaCount || 0,
+              parseCountField(needsRec.media_count),
+              parseCountField(needsRec.own_media),
+              parsed.media.length,
+            );
             if (!parsed.reviewNote && needsRec.review_note) parsed.reviewNote = String(needsRec.review_note).trim();
             if (!parsed.round && needsRec.review_round) parsed.round = Number(needsRec.review_round) || 0;
-            if (needsRec.comments_open) parsed.commentCount = Math.max(parsed.commentCount, Number(needsRec.comments_open) || 0);
+            parsed.commentCount = Math.max(parsed.commentCount || 0, parseCommentCount(needsRec));
             if (Array.isArray(needsRec.review_anchors) && needsRec.review_anchors.length) {
               parsed.reviewAnchors = needsRec.review_anchors;
             }
@@ -1037,6 +1039,14 @@ export function parseBoardFeed(boardJson, { currentProjectId = "", unitLookup = 
                   currentProjectId,
                 });
               }
+              parsed.mediaCount = Math.max(
+                parsed.mediaCount || 0,
+                parseCountField(fullUnit.media_count),
+                parseCountField(fullUnit.own_media),
+                Array.isArray(fullUnit.media) ? fullUnit.media.length : 0,
+                parsed.media.length,
+              );
+              parsed.commentCount = Math.max(parsed.commentCount || 0, parseCommentCount(fullUnit));
               if (!parsed.excerpt && fullUnit.body) {
                 parsed.excerpt = foldExcerpt(fullUnit.body, 220);
               }
@@ -1086,7 +1096,7 @@ export function parseBoardFeed(boardJson, { currentProjectId = "", unitLookup = 
             parsed.groupComments = gComments;
             parsed.commentCount = Math.max(
               parsed.commentCount || 0,
-              Number(needsRec.comments_open) || 0,
+              parseCommentCount(needsRec),
               gComments.length,
             );
             if (Array.isArray(needsRec.anchors) && needsRec.anchors.length) parsed.reviewAnchors = needsRec.anchors;
@@ -1097,8 +1107,15 @@ export function parseBoardFeed(boardJson, { currentProjectId = "", unitLookup = 
               parsed.updatedAt = rgAt;
             }
             const memberMedia = [];
+            let memberMediaTotal = 0;
             for (const m of members) {
-              if (!m || !Array.isArray(m.media) || !m.media.length) continue;
+              if (!m || typeof m !== "object") continue;
+              memberMediaTotal += Math.max(
+                parseCountField(m.media_count),
+                parseCountField(m.own_media),
+                Array.isArray(m.media) ? m.media.length : 0,
+              );
+              if (!Array.isArray(m.media) || !m.media.length) continue;
               for (const entry of m.media) {
                 if (entry && typeof entry === "object") memberMedia.push({ ...entry, from: entry.from || { uid: m.uid, title: m.title } });
               }
@@ -1110,6 +1127,12 @@ export function parseBoardFeed(boardJson, { currentProjectId = "", unitLookup = 
               { projectId: parsed.projectId, currentProjectId },
             );
             if (richMedia.length) parsed.media = richMedia;
+            parsed.mediaCount = Math.max(
+              parsed.mediaCount || 0,
+              parseCountField(needsRec.media_count),
+              memberMediaTotal,
+              parsed.media.length,
+            );
             parsed.rawItem = {
               ...needsRec,
               ...(parsed.rawItem || {}),
@@ -1128,6 +1151,7 @@ export function parseBoardFeed(boardJson, { currentProjectId = "", unitLookup = 
           const mergedGroups = [...new Set([...(prev.groups || []), ...(parsed.groups || [])])];
           const winner = (KIND_PRIORITY[parsed.kind] || 0) > (KIND_PRIORITY[prev.kind] || 0) ? parsed : prev;
           const loser = winner === parsed ? prev : parsed;
+          const mergedMedia = winner.media?.length ? winner.media : loser.media;
           dedup.set(parsed.stableKey, {
             ...winner,
             groups: mergedGroups,
@@ -1135,7 +1159,9 @@ export function parseBoardFeed(boardJson, { currentProjectId = "", unitLookup = 
             assignedKey: winner.assignedKey || loser.assignedKey,
             replyId: winner.replyId ?? loser.replyId ?? null,
             replyKey: winner.replyKey || loser.replyKey || "",
-            media: winner.media?.length ? winner.media : loser.media,
+            media: mergedMedia,
+            mediaCount: Math.max(winner.mediaCount || 0, loser.mediaCount || 0, mergedMedia?.length || 0),
+            commentCount: Math.max(winner.commentCount || 0, loser.commentCount || 0),
             branches: [...new Set([...(winner.branches || []), ...(loser.branches || [])])],
           });
         }
@@ -1145,7 +1171,123 @@ export function parseBoardFeed(boardJson, { currentProjectId = "", unitLookup = 
   return enrichFeedMediaFromCatalog([...dedup.values()]);
 }
 
-/** Fallback feed built directly from current project's `needsYou`, `needsReplies`, `needsAssigned`, `units`, and `sessions`. */
+const PENDING_SETUP_STATES = new Set(["draft", "stale", "proposed"]);
+
+/**
+ * Builds a board-shaped setup confirmation item from a `/api/skills/setup/state`
+ * payload when one or more valid layers ("project", "user") await confirmation
+ * by the current viewer. Returns `null` when nothing awaits confirmation.
+ */
+export function setupBoardItemFromState(project = {}, setupState = null) {
+  if (!setupState || typeof setupState !== "object") return null;
+  const projectId = project?.id || "local";
+  const layers = [];
+  const states = [];
+  const digests = [];
+  const digestParts = [];
+  const resources = [];
+  const resSeen = new Set();
+  const summaries = [];
+  let changeCount = 0;
+  let latestMs = 0;
+  let latestAt = "";
+  let by = "";
+
+  const pushRes = (name) => {
+    const clean = String(name || "").trim();
+    if (!clean || resSeen.has(clean) || resources.length >= 6) return;
+    resSeen.add(clean);
+    resources.push(clean);
+  };
+
+  for (const layerName of ["project", "user"]) {
+    const info = layerName === "project"
+      ? (setupState.layers?.project || (setupState.state ? { state: setupState.state, digest: setupState.digest } : null))
+      : (setupState.layers?.user || null);
+    if (!info || !PENDING_SETUP_STATES.has(info.state)) continue;
+    if (info.valid === false || info.can_confirm === false) continue;
+    if (layerName === "user" && isHostOnlyUserDraft(setupState)) continue;
+    const digest = String(info.digest || "");
+    layers.push(layerName);
+    states.push(info.state);
+    digests.push(digest);
+    digestParts.push(`${layerName}:${digest}`);
+    const ch = info.changes || {};
+    const parts = [];
+    if (ch.baseline === "confirmed") {
+      for (const r of Array.isArray(ch.resources) ? ch.resources : []) {
+        changeCount += 1;
+        const n = String(r?.name || r?.id || "").trim();
+        pushRes(n);
+        if (n) parts.push(r.change === "added" ? `+${n}` : r.change === "removed" ? `-${n}` : n);
+      }
+      for (const f of Array.isArray(ch.fields) ? ch.fields : []) {
+        changeCount += 1;
+        if (f?.field) parts.push(String(f.field));
+      }
+      for (const p of Array.isArray(ch.policies) ? ch.policies : []) {
+        changeCount += 1;
+        if (p?.field) parts.push(`policy:${p.field}`);
+      }
+      for (const l of Array.isArray(ch.locations) ? ch.locations : []) {
+        changeCount += 1;
+        const n = String(l?.resource || "").replace(/^(project|u:[^/]+)\//, "");
+        pushRes(n);
+        if (n) parts.push(n);
+      }
+    }
+    if (!parts.length) {
+      const prof = layerName === "project" ? (setupState.project_layer?.profile || setupState.profile || {}) : (setupState.mine?.profile || {});
+      for (const r of Array.isArray(prof.resources) ? prof.resources : []) {
+        const n = String(r?.name || r?.id || "").trim();
+        pushRes(n);
+        if (n && parts.length < 6) parts.push(n);
+      }
+    }
+    if (parts.length) summaries.push([...new Set(parts)].slice(0, 6).join(", "));
+    const at = String(info.updated_at || "");
+    const ms = parseTimestampMs(at);
+    if (ms > latestMs || (!latestAt && at)) {
+      latestMs = ms;
+      latestAt = at;
+      by = String(info.updated_by || "");
+    } else if (!by && info.updated_by) {
+      by = String(info.updated_by);
+    }
+  }
+  if (!layers.length) return null;
+  const hasProject = layers.includes("project");
+  const hasUser = layers.includes("user");
+  const title = hasProject && hasUser
+    ? "Confirm project & personal setup"
+    : (hasUser ? "Confirm personal setup" : "Confirm project setup");
+  const summary = summaries.join(" · ") || "Setup changes waiting for your confirmation";
+  const key = `setup:${projectId}:${digestParts.join("+")}`;
+  return {
+    key,
+    keys: [key],
+    kind: "setup",
+    target_kind: "setup",
+    review_kind: "approval",
+    layers,
+    states,
+    digests,
+    change_count: changeCount,
+    resources,
+    title,
+    summary,
+    excerpt: summary,
+    lines: [],
+    by,
+    updated_by: by,
+    since: latestAt,
+    updated_at: latestAt,
+    count: layers.length,
+    new: true,
+  };
+}
+
+/** Fallback feed built directly from current project's `needsYou`, `needsReplies`, `needsAssigned`, `units`, `sessions`, and `setupState`. */
 export function parseProjectFallbackFeed({
   project = {},
   needsYou = [],
@@ -1153,6 +1295,7 @@ export function parseProjectFallbackFeed({
   needsAssigned = [],
   units = [],
   sessions = [],
+  setupState = null,
 } = {}) {
   const projectId = project?.id || "local";
   const projectName = project?.name || projectId;
@@ -1169,6 +1312,7 @@ export function parseProjectFallbackFeed({
     const mergedGroups = [...new Set([...(prev.groups || []), ...(parsed.groups || [])])];
     const winner = (KIND_PRIORITY[parsed.kind] || 0) > (KIND_PRIORITY[prev.kind] || 0) ? parsed : prev;
     const loser = winner === parsed ? prev : parsed;
+    const mergedMedia = winner.media?.length ? winner.media : loser.media;
     dedup.set(parsed.stableKey, {
       ...winner,
       groups: mergedGroups,
@@ -1176,7 +1320,9 @@ export function parseProjectFallbackFeed({
       assignedKey: winner.assignedKey || loser.assignedKey,
       replyId: winner.replyId ?? loser.replyId ?? null,
       replyKey: winner.replyKey || loser.replyKey || "",
-      media: winner.media?.length ? winner.media : loser.media,
+      media: mergedMedia,
+      mediaCount: Math.max(winner.mediaCount || 0, loser.mediaCount || 0, mergedMedia?.length || 0),
+      commentCount: Math.max(winner.commentCount || 0, loser.commentCount || 0),
     });
   };
 
@@ -1213,6 +1359,12 @@ export function parseProjectFallbackFeed({
   for (const s of sessions || []) {
     if (!s || !["running", "waiting", "waiting_user", "active"].includes(String(s.state || s.status || "").toLowerCase())) continue;
     upsert(fromBoardItem({ id: projectId, name: projectName }, s, "session", { currentProjectId: projectId }));
+  }
+  if (setupState) {
+    const setupItem = setupBoardItemFromState({ id: projectId, name: projectName }, setupState);
+    if (setupItem) {
+      upsert(fromBoardItem({ id: projectId, name: projectName }, setupItem, "review", { currentProjectId: projectId }));
+    }
   }
   return enrichFeedMediaFromCatalog([...dedup.values()]);
 }
@@ -1323,7 +1475,7 @@ export function matchesChannel(item, channel) {
   if (channel === "comment") return isComment;
   // Isolate comment items strictly inside the Comment channel.
   if (isComment) return false;
-  if (channel === "all") return item.kind !== "session";
+  if (channel === "all") return item.kind !== "session" && item.kind !== "node";
   if (channel === "hot") return isReviewableKind(item.kind);
   if (channel === "acceptance") return item.kind === "acceptance" || item.kind === "delivery";
   if (channel === "assigned") return item.kind === "assigned" || Boolean(item.groups?.includes("assigned"));
@@ -1368,6 +1520,32 @@ export function commentSubCounts(items, { projectIds = null, branch = "", assign
     counts[sub] = (counts[sub] || 0) + 1;
   }
   return counts;
+}
+
+/** Returns all unread items matching a channel (and comment sub-tab) under the active filters. */
+export function unreadItemsInChannel(items, {
+  projectIds = null,
+  channel = "all",
+  commentSub = "all",
+  branch = "",
+  assignee = "",
+  query = "",
+} = {}) {
+  if (!Array.isArray(items) || !items.length) return [];
+  const projSet = projectIds && projectIds.size ? projectIds : null;
+  const ch = SIMPLE_FEED_CHANNELS.includes(channel) ? channel : "all";
+  const sub = COMMENT_SUB_CHANNELS.includes(commentSub) ? commentSub : "all";
+  const hasQuery = Boolean(String(query || "").trim());
+  return items.filter((it) => {
+    if (!it || !it.unread) return false;
+    if (projSet && !projSet.has(it.projectId)) return false;
+    if (!matchesBranch(it, branch)) return false;
+    if (!matchesAssignee(it, assignee)) return false;
+    if (!matchesChannel(it, ch)) return false;
+    if (ch === "comment" && sub !== "all" && commentSubKind(it) !== sub) return false;
+    if (hasQuery && searchMatchScore(it, query) <= 0) return false;
+    return true;
+  });
 }
 
 function matchesBranch(item, branch) {
@@ -1589,19 +1767,25 @@ export function searchMatchScore(item, query) {
   const titleText = String(item.title || "");
   const reviewNoteText = String(item.reviewNote || "");
   const branchText = Array.isArray(item.branches) ? item.branches.join(" ") : "";
+  const tagText = Array.isArray(item.tags) ? item.tags.join(" ") : "";
   const peopleText = [item.assignee, item.authorLabel, item.authorUser, item.projectName].filter(Boolean).join(" ");
-  const bodyText = [item.excerpt, item.bodyText, item.kind].filter(Boolean).join(" ");
+  const metaText = [item.unitType, item.status].filter(Boolean).join(" ");
+  const bodyText = [item.excerpt, item.bodyText, item.searchBody, item.kind].filter(Boolean).join(" ");
 
   const scoreSingleTerm = (term) => {
     let best = 0;
     if (uidText) {
       const termUid = normalizedUidCompact(term);
       const uNorm = normalizedUidCompact(item.unitUid || item.uid || "");
+      const numMatch = /^[a-z]+0*(\d+)$/.exec(uNorm);
+      const termNum = /^\d{1,6}$/.test(term) ? String(Number(term)) : "";
       if (termUid && uNorm && uNorm === termUid) {
-        best = Math.max(best, 920);
+        best = Math.max(best, 960);
+      } else if (termNum && numMatch && numMatch[1] === termNum) {
+        best = Math.max(best, 915);
       } else {
         const s = fuzzyTextScore(uidText, term);
-        if (s > 0) best = Math.max(best, s * 860);
+        if (s > 0) best = Math.max(best, s * 800);
       }
     }
     const titleScore = fuzzyTextScore(titleText, term);
@@ -1613,8 +1797,14 @@ export function searchMatchScore(item, query) {
     const branchScore = fuzzyTextScore(branchText, term);
     if (branchScore > 0) best = Math.max(best, branchScore * 380);
 
+    const tagScore = fuzzyTextScore(tagText, term);
+    if (tagScore > 0) best = Math.max(best, tagScore * 360);
+
     const peopleScore = fuzzyTextScore(peopleText, term);
     if (peopleScore > 0) best = Math.max(best, peopleScore * 340);
+
+    const metaScore = fuzzyTextScore(metaText, term);
+    if (metaScore > 0) best = Math.max(best, metaScore * 320);
 
     const bodyScore = fuzzyTextScore(bodyText, term);
     if (bodyScore > 0) best = Math.max(best, bodyScore * 200);
@@ -1657,8 +1847,17 @@ export function searchMatchScore(item, query) {
  * so strong matches always outrank weak fuzzy hits on hot items).
  */
 export function searchRankScore(item, query, nowMs = Date.now()) {
-  const relevance = searchMatchScore(item, query);
-  if (relevance <= 0) return 0;
+  const trimmed = String(query || "").trim();
+  if (!item || !trimmed) return 0;
+  let relevance = searchMatchScore(item, trimmed);
+  if (relevance <= 0) {
+    const remoteQuery = String(item.remoteMatchedQuery || "").trim();
+    const isRemoteMatch = remoteQuery
+      ? remoteQuery.toLowerCase() === trimmed.toLowerCase()
+      : item.serverMatch === true;
+    if (!isRemoteMatch) return 0;
+    relevance = 120;
+  }
   const heat = hotScore(item, nowMs);
   const rec = recommendScore(item, nowMs);
   const activityBoost = Math.min(140, heat * 0.45 + rec * 0.28);
@@ -1713,5 +1912,313 @@ export function filterFeedItems(items, {
       || (parseTimestampMs(b.updatedAt) - parseTimestampMs(a.updatedAt))
       || ((KIND_PRIORITY[b.kind] || 0) - (KIND_PRIORITY[a.kind] || 0)));
   }
+  return out;
+}
+
+/**
+ * Merges actionable feed items with extra all-nodes unit records, deduplicating
+ * by `${projectId}\n${unitUid}` so existing actionable cards in `feedItems`
+ * (approval / acceptance / decision / assigned / comment) ALWAYS win over plain
+ * `"node"` duplicates while appending all non-duplicate units from `extraNodes`.
+ */
+export function mergeFeedWithAllNodes(feedItems = [], extraNodes = []) {
+  const out = [];
+  const seenUnitIndices = new Map();
+  const seenStableIndices = new Map();
+
+  const indexPush = (map, key, idx) => {
+    const list = map.get(key);
+    if (list) list.push(idx);
+    else map.set(key, [idx]);
+  };
+
+  const carryOverMeta = (indices, node) => {
+    if (!indices?.length || !node) return;
+    for (const idx of indices) {
+      const existing = out[idx];
+      if (!existing) continue;
+      let patch = null;
+      if (!existing.searchBody && node.searchBody) {
+        patch = { ...(patch || {}), searchBody: node.searchBody };
+      }
+      if (!existing.remoteMatchedQuery && node.remoteMatchedQuery) {
+        patch = { ...(patch || {}), remoteMatchedQuery: node.remoteMatchedQuery };
+      }
+      if (existing.serverMatch !== true && node.serverMatch === true) {
+        patch = { ...(patch || {}), serverMatch: true };
+      }
+      if (patch) out[idx] = { ...existing, ...patch };
+    }
+  };
+
+  for (const it of feedItems || []) {
+    if (!it) continue;
+    const idx = out.length;
+    out.push(it);
+    if (it.unitUid) indexPush(seenUnitIndices, `${it.projectId || ""}\n${it.unitUid}`, idx);
+    if (it.stableKey) indexPush(seenStableIndices, it.stableKey, idx);
+  }
+  for (const node of extraNodes || []) {
+    if (!node) continue;
+    if (node.unitUid) {
+      const uk = `${node.projectId || ""}\n${node.unitUid}`;
+      if (seenUnitIndices.has(uk)) {
+        carryOverMeta(seenUnitIndices.get(uk), node);
+        continue;
+      }
+      indexPush(seenUnitIndices, uk, out.length);
+    }
+    if (node.stableKey && seenStableIndices.has(node.stableKey)) {
+      carryOverMeta(seenStableIndices.get(node.stableKey), node);
+      continue;
+    }
+    if (node.stableKey) indexPush(seenStableIndices, node.stableKey, out.length);
+    out.push(node);
+  }
+  return out;
+}
+
+/**
+ * All-nodes search filter & composite ranking: ignores channel, branch,
+ * assignee, and commentSub filters; respects `projectIds` only when explicitly
+ * provided (e.g. project-scoped Home); filters by `searchMatchScore > 0` and
+ * sorts by composite `searchRankScore` -> `hotScore` -> `updatedAt` -> `uid`.
+ */
+export function filterSearchAllNodes(items, {
+  projectIds = null,
+  query = "",
+  nowMs = Date.now(),
+} = {}) {
+  if (!Array.isArray(items) || !items.length) return [];
+  const trimmed = String(query || "").trim();
+  if (!trimmed) return [];
+  const projSet = projectIds instanceof Set
+    ? (projectIds.size ? projectIds : null)
+    : (Array.isArray(projectIds) && projectIds.length ? new Set(projectIds) : null);
+
+  const scored = [];
+  for (const it of items) {
+    if (!it) continue;
+    if (projSet && !projSet.has(it.projectId)) continue;
+    const rank = searchRankScore(it, trimmed, nowMs);
+    if (rank <= 0) continue;
+    scored.push({ it, rank });
+  }
+  scored.sort((a, b) => (b.rank - a.rank)
+    || (hotScore(b.it, nowMs) - hotScore(a.it, nowMs))
+    || (parseTimestampMs(b.it.updatedAt) - parseTimestampMs(a.it.updatedAt))
+    || String(a.it.uid || "").localeCompare(String(b.it.uid || "")));
+  return scored.map((x) => x.it);
+}
+
+/**
+ * Normalizes ARK wikilinks (`[[T-0273]]`, `[[prj_x/C-0059]]`) and `unit:` links
+ * into clickable Markdown unit links compatible with Web `richText`.
+ */
+export function normalizeAiSearchMarkdown(raw) {
+  if (!raw) return "";
+  const transformSegment = (seg) => seg
+    // Convert [[prj_xxx/C-0059]] or [[T-0273]] into [C-0059](prj_xxx/C-0059) / [T-0273](T-0273).
+    .replace(/\[\[(?:([A-Za-z0-9_.-]+)\/)?([A-Za-z]{1,6}-\d{1,8})\]\]/g, (_m, proj, uid) => {
+      const upperUid = uid.toUpperCase();
+      const ref = proj && /^prj_[A-Za-z0-9]+$/.test(proj) ? `${proj}/${upperUid}` : upperUid;
+      return `[${upperUid}](${ref})`;
+    })
+    // Convert [label](unit:T-0273) or [label](unit:prj_xxx/C-0059) into Web-compatible unit hrefs.
+    .replace(/\[([^\]\n]+)\]\(unit:(?:([A-Za-z0-9_.-]+)\/)?([A-Za-z]{1,6}-\d{1,8})\)/gi, (_m, label, proj, uid) => {
+      const upperUid = uid.toUpperCase();
+      const ref = proj && /^prj_[A-Za-z0-9]+$/.test(proj) ? `${proj}/${upperUid}` : upperUid;
+      return `[${label}](${ref})`;
+    });
+  return String(raw)
+    .split(/(```[\s\S]*?(?:```|$)|`[^`\n]+`)/g)
+    .map((part, idx) => ((idx & 1) === 1 ? part : transformSegment(part)))
+    .join("");
+}
+
+/**
+ * Clamps long AI markdown answers cleanly on a line/sentence/word boundary
+ * while closing odd code fences, inline backticks, or `**` bold markers.
+ */
+export function clampAiMarkdown(md, maxChars = 360) {
+  if (!md) return "";
+  const text = String(md);
+  if (maxChars <= 0 || text.length <= maxChars) return text;
+  let cut = text.lastIndexOf("\n", maxChars);
+  if (cut < maxChars / 2) {
+    let sentCut = -1;
+    for (const mark of ["。", "！", "？", ". "]) {
+      const idx = text.lastIndexOf(mark, maxChars);
+      if (idx > sentCut) sentCut = idx + mark.length;
+    }
+    if (sentCut > maxChars / 2 && sentCut <= maxChars + 1) cut = sentCut;
+  }
+  if (cut < maxChars / 2) {
+    cut = text.lastIndexOf(" ", maxChars);
+  }
+  if (cut < maxChars / 3) {
+    cut = maxChars;
+  }
+  if (cut > 0 && cut < text.length) {
+    const prev = text.charCodeAt(cut - 1);
+    if (prev >= 0xd800 && prev <= 0xdbff) cut -= 1;
+  }
+  let sub = text.slice(0, cut).trimEnd();
+  const fenceMatches = sub.match(/```/g);
+  const inFence = Boolean(fenceMatches && (fenceMatches.length & 1) === 1);
+  if (inFence) {
+    sub = `${sub}\n\`\`\``;
+  } else {
+    const outsideFences = sub.replace(/```[\s\S]*?```/g, "");
+    let backticks = 0;
+    for (let i = 0; i < outsideFences.length; i += 1) {
+      if (outsideFences[i] === "`") backticks += 1;
+    }
+    if ((backticks & 1) === 1) sub = `${sub}\``;
+
+    const proseOnly = sub
+      .replace(/```[\s\S]*?```/g, "")
+      .replace(/`[^`]*`/g, "");
+    let boldCount = 0;
+    for (let idx = 0; (idx = proseOnly.indexOf("**", idx)) >= 0; idx += 2) boldCount += 1;
+    if ((boldCount & 1) === 1) sub = `${sub}**`;
+  }
+  return inFence ? `${sub}\n…` : `${sub}…`;
+}
+
+// ------------------------------------------------- view memory across a repaint
+// The feed survives live updates: a card the person expanded stays expanded and
+// the card at the top of the feed stays at the top, even when rows appear above
+// it (a new Needs you card) or an expanded card grows.  All of it is pure so the
+// layout arithmetic is testable without a DOM.
+
+/** Key of a feed's remembered view state: one per layout file + scope + project. */
+export function simpleFeedViewStateKey({ layoutKey = "", scope = "project", projectId = "" } = {}) {
+  return `${layoutKey || ""}|${scope === "project" ? "project" : "all"}|${projectId || ""}`;
+}
+
+/**
+ * The state of a feed view, kept in a bounded module-level registry so a
+ * recreated feed (renderRoute clears the page) opens as the person left it:
+ * expanded cards, fetched units, pinned channel order and waterfall columns.
+ * Least recently used entries fall out once `limit` is reached.
+ */
+export function rememberSimpleFeedViewState(registry, key, create, { limit = 8 } = {}) {
+  if (!registry || typeof registry.get !== "function") throw new TypeError("registry must be a Map");
+  let state = registry.get(key);
+  if (state) registry.delete(key);
+  else state = typeof create === "function" ? create() : {};
+  registry.set(key, state);
+  const max = Math.max(1, Number(limit) || 8);
+  while (registry.size > max) {
+    const oldest = registry.keys().next().value;
+    if (oldest === key) break;
+    registry.delete(oldest);
+  }
+  return state;
+}
+
+/**
+ * The card at the top of the feed before a repaint: the first row that is
+ * visible inside the scroller, with its offset from the scroller's top.
+ * rows: [{ key, top, height }] in document order (absolute viewport tops are
+ * fine — `boxTop` is the scroller's own top, 0 for the window).
+ */
+export function captureFeedAnchor(rows, { boxTop = 0 } = {}) {
+  if (!Array.isArray(rows)) return null;
+  const base = Number(boxTop) || 0;
+  for (const row of rows) {
+    if (!row || !row.key) continue;
+    const top = Number(row.top);
+    const height = Number(row.height);
+    if (!Number.isFinite(top) || !Number.isFinite(height) || height <= 0) continue;
+    if (top + height <= base + 1) continue; // scrolled past
+    return { key: String(row.key), offset: top - base };
+  }
+  return null;
+}
+
+/** How far scrollTop must move to put the anchor card back at its offset. */
+export function feedAnchorDelta(anchor, rect, { boxTop = 0, tolerance = 1 } = {}) {
+  if (!anchor || !anchor.key || !rect) return null;
+  const top = Number(rect.top);
+  if (!Number.isFinite(top)) return null;
+  const delta = top - (Number(boxTop) || 0) - (Number(anchor.offset) || 0);
+  return Math.abs(delta) < (Number(tolerance) || 0) ? 0 : delta;
+}
+
+/**
+ * scrollTop after a repaint: the remembered card moved back into place, or —
+ * when that card is gone — the position the scroller had before the repaint.
+ * null means "leave the scroller alone".
+ */
+export function restoreFeedScrollTop({ anchor = null, rect = null, boxTop = 0, currentTop = 0, fallbackTop = null } = {}) {
+  const delta = feedAnchorDelta(anchor, rect, { boxTop });
+  if (delta != null) {
+    const cur = Number(currentTop);
+    return (Number.isFinite(cur) ? cur : 0) + delta;
+  }
+  const fallback = Number(fallbackTop);
+  return fallbackTop == null || !Number.isFinite(fallback) ? null : fallback;
+}
+
+const VALID_NEEDS_KEY_RE = /^(?:u:.+|a:.+|c:\d+|rg:RG-\d+)$/;
+
+/** Mirrors server store.ValidNeedsKey: `u:<uid>`, `a:<uid>`, `c:<id>`, or `rg:RG-<n>` (<= 120 chars). */
+export function isValidNeedsKey(key) {
+  return typeof key === "string" && key.length <= 120 && VALID_NEEDS_KEY_RE.test(key);
+}
+
+/**
+ * Returns server-valid Needs-you seen keys (`u:`, `a:`, `c:`, `rg:`) for a parsed
+ * Simple Feed item. Non-Needs-you cards (`setup`, `session`, `preview_only`) return `[]`.
+ */
+export function needsKeysForFeedItem(item, { cardKeysFn = null } = {}) {
+  if (!item) return [];
+  if (item.kind === "node" || item.targetKind === "setup" || item.targetKind === "session" || item.targetKind === "preview_only") {
+    return [];
+  }
+  const out = [];
+  const push = (k) => {
+    if (isValidNeedsKey(k) && !out.includes(k)) out.push(k);
+  };
+  if (item.targetKind === "review_group") {
+    const raw = item.rawItem || { kind: "review_group", id: item.reviewGroupId, members: item.members || [] };
+    if (typeof cardKeysFn === "function") {
+      for (const k of cardKeysFn(raw) || []) push(k);
+    }
+    if (!out.length) {
+      const rg = String(item.reviewGroupId || "").trim();
+      if (rg) push(rg.startsWith("rg:") ? rg : `rg:${rg}`);
+      for (const m of item.members || []) {
+        const muid = String(m?.uid || "").trim();
+        if (muid) push(muid.startsWith("u:") ? muid : `u:${muid}`);
+      }
+    }
+    return out;
+  }
+  if (item.kind === "comment") {
+    const rk = String(item.replyKey || "").trim();
+    if (isValidNeedsKey(rk)) {
+      push(rk);
+    } else if (/^\d+$/.test(rk)) {
+      push(`c:${rk}`);
+    } else if (item.replyId != null && /^\d+$/.test(String(item.replyId).trim())) {
+      push(`c:${String(item.replyId).trim()}`);
+    }
+    return out;
+  }
+  if (item.kind === "assigned") {
+    const ak = String(item.assignedKey || "").trim();
+    if (isValidNeedsKey(ak)) {
+      push(ak);
+    } else if (item.unitUid) {
+      const uid = String(item.unitUid).trim();
+      push(uid.startsWith("a:") ? uid : `a:${uid}`);
+    }
+    return out;
+  }
+  const uid = String(item.unitUid || "").trim();
+  if (uid) push(uid.startsWith("u:") ? uid : `u:${uid}`);
   return out;
 }

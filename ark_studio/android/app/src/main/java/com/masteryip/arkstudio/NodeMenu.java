@@ -4,6 +4,7 @@ import android.view.View;
 
 import com.masteryip.arkstudio.api.ArkClient;
 import com.masteryip.arkstudio.model.Board;
+import com.masteryip.arkstudio.model.SimpleFeedModel;
 import com.masteryip.arkstudio.ui.ActionSheet;
 import com.masteryip.arkstudio.ui.Labels;
 import com.masteryip.arkstudio.ui.Ui;
@@ -211,6 +212,132 @@ public final class NodeMenu {
             JSONObject unit,
             boolean offerDetails,
             List<ActionSheet.Item> extraTop) {
+        showForProject(a, null, null, unit, offerDetails, null, extraTop, null);
+    }
+
+    /**
+     * Attaches the full desktop-parity long-press context menu ({@code unit-menu.js}) to any
+     * {@link SimpleFeedModel.FeedItem} view (unit, review group, or agent session) across projects.
+     */
+    static void attachFeedItem(
+            BaseActivity a,
+            View view,
+            SimpleFeedModel.FeedItem item,
+            Runnable onOpen,
+            Runnable onChanged) {
+        if (a == null || view == null || item == null) return;
+        ActionSheet.bindLongPress(view, () -> showForFeedItem(a, item, onOpen, onChanged));
+    }
+
+    /**
+     * Opens the full desktop-parity long-press context menu for a {@link SimpleFeedModel.FeedItem}
+     * (supporting units, review groups, and agent sessions across both current and other projects).
+     */
+    static void showForFeedItem(
+            BaseActivity a,
+            SimpleFeedModel.FeedItem item,
+            Runnable onOpen,
+            Runnable onChanged) {
+        if (a == null || item == null) return;
+        Runnable refresh = () -> {
+            BadgeStore.get().invalidate();
+            SimpleFeedCache.invalidate();
+            if (onChanged != null) onChanged.run();
+            else a.reload();
+        };
+        if (item.isSession()) {
+            JSONObject stub = new JSONObject();
+            try {
+                stub.put("id", item.sessionId);
+                stub.put("title", item.title);
+                stub.put("status", item.status.isEmpty() ? "running" : item.status);
+                if (!item.unitUid.isEmpty()) stub.put("task_ref", item.unitUid);
+            } catch (org.json.JSONException ignored) {}
+            if (isSameProject(a, item.projectId)) {
+                SessionMenu.show(a, stub, null, true, onOpen, refresh, refresh);
+            } else {
+                JSONObject proj = new JSONObject();
+                try {
+                    proj.put("id", item.projectId);
+                    proj.put("name", item.projectName);
+                } catch (org.json.JSONException ignored) {}
+                SessionMenu.showCrossProject(a, proj, stub, onOpen);
+            }
+            return;
+        }
+        if (item.isReviewGroup()) {
+            JSONObject rg = buildUnitJsonFromFeedItem(item);
+            try {
+                if (!item.reviewGroupId.isEmpty()) {
+                    rg.put("id", item.reviewGroupId);
+                    rg.put("uid", item.reviewGroupId);
+                }
+            } catch (org.json.JSONException ignored) {}
+            showForReviewGroup(a, item.projectId, item.projectName, rg, onOpen, refresh);
+            return;
+        }
+        JSONObject unit = buildUnitJsonFromFeedItem(item);
+        showForProject(a, item.projectId, item.projectName, unit, true, onOpen, null, refresh);
+    }
+
+    public static JSONObject buildUnitJsonFromFeedItem(SimpleFeedModel.FeedItem item) {
+        JSONObject obj = new JSONObject();
+        if (item == null) return obj;
+        if (item.rawItem != null) {
+            java.util.Iterator<String> it = item.rawItem.keys();
+            while (it.hasNext()) {
+                String k = it.next();
+                try {
+                    obj.put(k, item.rawItem.opt(k));
+                } catch (org.json.JSONException ignored) {}
+            }
+        }
+        try {
+            if (obj.optString("uid", "").isEmpty() && !item.unitUid.isEmpty()) {
+                obj.put("uid", item.unitUid);
+            }
+            if (obj.optString("uid", "").isEmpty() && !item.uid.isEmpty()) {
+                obj.put("uid", item.uid);
+            }
+            if (obj.optString("title", "").isEmpty() && !item.title.isEmpty()) {
+                obj.put("title", item.title);
+            }
+            if (obj.optString("type", "").isEmpty() && !item.unitType.isEmpty()) {
+                obj.put("type", item.unitType);
+            }
+            if (obj.optString("status", "").isEmpty() && !item.status.isEmpty()) {
+                obj.put("status", item.status);
+            }
+            obj.put("new", item.unread);
+        } catch (org.json.JSONException ignored) {}
+        return obj;
+    }
+
+    private static boolean isSameProject(BaseActivity a, String projectId) {
+        if (projectId == null || projectId.trim().isEmpty()) return true;
+        return a != null && a.session != null && projectId.trim().equals(a.session.projectId);
+    }
+
+    private static ArkClient scopedClient(BaseActivity a, String projectId) {
+        if (isSameProject(a, projectId)) return a.api;
+        return a.api.forProject(projectId.trim());
+    }
+
+    /**
+     * Full desktop-parity unit context menu ({@code unit-menu.js}) with cross-project support.
+     * Navigation actions targeting another project use {@link BaseActivity#openProjectDestination};
+     * mutations (status, markers, assignee, topics, unread, history, export, trash) send
+     * {@code X-ARK-Project} directly via {@link ArkClient#forProject(String)}.
+     */
+    static void showForProject(
+            BaseActivity a,
+            String projectId,
+            String projectName,
+            JSONObject unit,
+            boolean offerDetails,
+            Runnable onOpenDetails,
+            List<ActionSheet.Item> extraTop,
+            Runnable onChanged) {
         if (a == null || unit == null) return;
         String uid = ResearchModel.text(unit, "uid");
         if (uid.isEmpty()) return;
@@ -219,9 +346,21 @@ public final class NodeMenu {
         String title = ResearchModel.text(unit, "title");
         if (title.isEmpty()) title = uid;
 
+        final String targetProjId = isSameProject(a, projectId)
+                ? (a.session == null ? "" : a.session.projectId)
+                : projectId.trim();
+        final String targetProjName = (projectName == null || projectName.trim().isEmpty())
+                ? (isSameProject(a, projectId) && a.session != null ? a.session.projectName : targetProjId)
+                : projectName.trim();
+        final boolean sameProject = isSameProject(a, targetProjId);
+        final Runnable done = onChanged != null ? onChanged : a::reload;
+
         boolean readOnly = a.session.isReadOnly();
         boolean canToggleUnread = !"read_only".equals(a.session.permission);
         boolean isNew = unit.optBoolean("new", false);
+        String seenKey = ResearchModel.text(unit, "key");
+        if (seenKey.isEmpty()) seenKey = "u:" + uid;
+        final String targetSeenKey = seenKey;
 
         List<ActionSheet.Item> specs =
                 buildItems(unit, offerDetails, readOnly, canToggleUnread, extraTop);
@@ -236,42 +375,57 @@ public final class NodeMenu {
                     hydrated.add(
                             spec.withIcon(R.drawable.ic_web_overview)
                                     .withLabel(a.getString(R.string.ni_details))
-                                    .withAction(
-                                            () ->
-                                                    a.startActivity(
-                                                            "task".equals(type)
-                                                                    ? TaskActivity.intent(a, uid)
-                                                                    : NodeActivity.intent(a, uid))));
+                                    .withAction(() -> {
+                                        if (onOpenDetails != null) {
+                                            onOpenDetails.run();
+                                        } else if (sameProject) {
+                                            a.startActivity("task".equals(type)
+                                                    ? TaskActivity.intent(a, uid)
+                                                    : NodeActivity.intent(a, uid));
+                                        } else {
+                                            a.openProjectDestination(targetProjId, targetProjName,
+                                                    "task".equals(type)
+                                                            ? TaskActivity.intent(a, uid)
+                                                            : NodeActivity.intent(a, uid));
+                                        }
+                                    }));
                     break;
                 case ID_OPEN_TOPIC:
                     hydrated.add(
                             spec.withIcon(R.drawable.ic_web_layers)
                                     .withLabel(a.getString(R.string.cm_open_topic))
-                                    .withAction(() -> openTopic(a, unit)));
+                                    .withAction(() -> openTopic(a, targetProjId, targetProjName, unit)));
                     break;
                 case ID_EDITOR:
                     hydrated.add(
                             spec.withIcon(R.drawable.ic_web_edit)
                                     .withLabel(a.getString(R.string.web_editor))
-                                    .withAction(() -> a.startActivity(EditorActivity.unit(a, uid))));
+                                    .withAction(() -> {
+                                        android.content.Intent ed = EditorActivity.unit(a, uid);
+                                        if (sameProject) a.startActivity(ed);
+                                        else a.openProjectDestination(targetProjId, targetProjName, ed);
+                                    }));
                     break;
                 case ID_LOCATE:
                     hydrated.add(
                             spec.withIcon(R.drawable.ic_web_map)
                                     .withLabel(a.getString(R.string.ni_locate))
-                                    .withAction(
-                                            () -> {
-                                                a.startActivity(
-                                                        WorkspaceMapActivity.open(a)
-                                                                .putExtra("locate", uid));
-                                                a.overridePendingTransition(0, 0);
-                                            }));
+                                    .withAction(() -> {
+                                        android.content.Intent mapIntent =
+                                                WorkspaceMapActivity.open(a).putExtra("locate", uid);
+                                        if (sameProject) {
+                                            a.startActivity(mapIntent);
+                                            a.overridePendingTransition(0, 0);
+                                        } else {
+                                            a.openProjectDestination(targetProjId, targetProjName, mapIntent);
+                                        }
+                                    }));
                     break;
                 case ID_HISTORY:
                     hydrated.add(
                             spec.withIcon(R.drawable.ic_web_history)
                                     .withLabel(a.getString(R.string.rs_history))
-                                    .withAction(() -> GraphNodeActions.history(a, uid)));
+                                    .withAction(() -> GraphNodeActions.history(a, targetProjId, uid)));
                     break;
                 case ID_MARK_READ:
                 case ID_MARK_UNREAD:
@@ -282,53 +436,52 @@ public final class NodeMenu {
                                                     isNew
                                                             ? R.string.badge_mark_read
                                                             : R.string.badge_mark_unread))
-                                    .withAction(
-                                            () ->
-                                                    BadgeStore.get()
-                                                            .setUnitUnread(
-                                                                    a,
-                                                                    uid,
-                                                                    !isNew,
-                                                                    () -> {
-                                                                        a.toast(
-                                                                                a.getString(
-                                                                                        isNew
-                                                                                                ? R.string
-                                                                                                        .badge_marked_read
-                                                                                                : R.string
-                                                                                                        .badge_marked_unread));
-                                                                        a.reload();
-                                                                    })));
+                                    .withAction(() -> toggleUnread(
+                                            a, targetProjId, targetSeenKey, uid, isNew, done)));
                     break;
                 case ID_STATUS:
                     hydrated.add(
                             spec.withIcon(R.drawable.ic_pulse_check)
                                     .withLabel(a.getString(R.string.change_status))
-                                    .withAction(() -> chooseStatus(a, uid, status, null, a::reload)));
+                                    .withAction(() -> chooseStatus(
+                                            a, uid, status, sameProject ? null : targetProjId, done)));
                     break;
                 case ID_DISPATCH:
                     hydrated.add(
                             spec.withIcon(R.drawable.ic_web_play)
                                     .withLabel(a.getString(R.string.board_dispatch_session))
-                                    .withAction(() -> new SessionDialogs(a).launch(uid)));
+                                    .withAction(() -> {
+                                        if (sameProject) {
+                                            new SessionDialogs(a).launch(uid);
+                                        } else {
+                                            a.openProjectDestination(targetProjId, targetProjName,
+                                                    TaskActivity.intent(a, uid));
+                                        }
+                                    }));
                     break;
                 case ID_MARKERS:
                     hydrated.add(
                             spec.withIcon(R.drawable.ic_web_tag)
                                     .withLabel(a.getString(R.string.prefs_markers))
-                                    .withAction(() -> NodeMarkers.choose(a, uid)));
+                                    .withAction(() -> {
+                                        if (sameProject) {
+                                            NodeMarkers.choose(a, uid);
+                                        } else {
+                                            MarkerPickerSheet.show(a, targetProjId, uid, null, tags -> done.run());
+                                        }
+                                    }));
                     break;
                 case ID_ASSIGNEE:
                     hydrated.add(
                             spec.withIcon(R.drawable.ic_web_user)
                                     .withLabel(a.getString(R.string.oe_assignee))
-                                    .withAction(() -> assign(a, uid)));
+                                    .withAction(() -> assign(a, targetProjId, uid, done)));
                     break;
                 case ID_ADD_TOPIC:
                     hydrated.add(
                             spec.withIcon(R.drawable.ic_web_layers)
                                     .withLabel(a.getString(R.string.ni_add_topic))
-                                    .withAction(() -> NodeTopics.choose(a, uid)));
+                                    .withAction(() -> NodeTopics.choose(a, targetProjId, uid, done)));
                     break;
                 case ID_EXPORT_BUNDLE:
                     hydrated.add(
@@ -349,6 +502,7 @@ public final class NodeMenu {
                                                             depth ->
                                                                     GraphNodeActions.export(
                                                                             a,
+                                                                            targetProjId,
                                                                             Collections
                                                                                     .singletonList(
                                                                                             uid),
@@ -363,6 +517,19 @@ public final class NodeMenu {
                                                 ActionSheet.copyToClipboard(a, "UID", uid);
                                                 a.toast(a.getString(R.string.ni_copied_uid, uid));
                                             }));
+                    if (!title.isEmpty() && !title.equals(uid)) {
+                        final String copyTitle = title;
+                        hydrated.add(
+                                ActionSheet.Item.of(
+                                        ID_COPY_TITLE,
+                                        a.getString(R.string.cm_copy_title),
+                                        R.drawable.ic_web_copy,
+                                        3,
+                                        () -> {
+                                            ActionSheet.copyToClipboard(a, "Title", copyTitle);
+                                            a.toast(a.getString(R.string.cm_copied_plain));
+                                        }));
+                    }
                     break;
                 case ID_TRASH:
                     hydrated.add(
@@ -384,7 +551,7 @@ public final class NodeMenu {
                                                                     (d, w) ->
                                                                             a.call(
                                                                                     () ->
-                                                                                            a.api.post(
+                                                                                            scopedClient(a, targetProjId).post(
                                                                                                     "/api/units/"
                                                                                                             + ArkClient
                                                                                                                     .enc(
@@ -392,10 +559,12 @@ public final class NodeMenu {
                                                                                                             + "/archive",
                                                                                                     new JSONObject()),
                                                                                     ok -> {
+                                                                                        SimpleFeedCache.removeFeedItem(
+                                                                                                a.session, targetProjId, uid, "");
                                                                                         if (!offerDetails)
                                                                                             a.finish();
                                                                                         else
-                                                                                            a.reload();
+                                                                                            done.run();
                                                                                     }))
                                                             .show()));
                     break;
@@ -406,6 +575,9 @@ public final class NodeMenu {
         }
 
         ActionSheet.Builder builder = ActionSheet.with(a);
+        if (!sameProject && !targetProjName.isEmpty()) {
+            builder.pill(targetProjName, Ui.accent(a), Ui.accentSoft(a), false);
+        }
         if (!type.isEmpty()) {
             builder.pill(Labels.of(a, type), Ui.typeColor(a, type), Ui.typeSoft(a, type), false);
         }
@@ -421,9 +593,59 @@ public final class NodeMenu {
         builder.addAll(hydrated).show();
     }
 
+    private static void toggleUnread(
+            BaseActivity a,
+            String projectId,
+            String targetKey,
+            String uidForSameProject,
+            boolean currentlyNew,
+            Runnable onDone) {
+        if (targetKey == null || targetKey.isEmpty()) return;
+        if (isSameProject(a, projectId)) {
+            BadgeStore.get().setUnitUnread(
+                    a,
+                    uidForSameProject != null && !uidForSameProject.isEmpty() ? uidForSameProject : targetKey,
+                    !currentlyNew,
+                    () -> {
+                        if (currentlyNew) SimpleFeedCache.recordOptimisticReadKey(targetKey);
+                        SimpleFeedCache.invalidate();
+                        a.toast(a.getString(currentlyNew
+                                ? R.string.badge_marked_read : R.string.badge_marked_unread));
+                        if (onDone != null) onDone.run();
+                    });
+        } else {
+            a.call(
+                    () -> {
+                        JSONObject body = new JSONObject();
+                        JSONArray arr = new JSONArray().put(targetKey);
+                        if (!currentlyNew) body.put("unopened", arr);
+                        else body.put("items", arr).put("opened", arr);
+                        return scopedClient(a, projectId).post("/api/needs/seen", body);
+                    },
+                    ok -> {
+                        if (currentlyNew) SimpleFeedCache.recordOptimisticReadKey(targetKey);
+                        BadgeStore.get().invalidate();
+                        SimpleFeedCache.invalidate();
+                        a.toast(a.getString(currentlyNew
+                                ? R.string.badge_marked_read : R.string.badge_marked_unread));
+                        if (onDone != null) onDone.run();
+                    });
+        }
+    }
+
     /** Context sheet for review group cards (Mark read/unread, Open group, Copy group ID). */
     static void showForReviewGroup(
             BaseActivity a, JSONObject group, Runnable onOpen, Runnable onChanged) {
+        showForReviewGroup(a, null, null, group, onOpen, onChanged);
+    }
+
+    static void showForReviewGroup(
+            BaseActivity a,
+            String projectId,
+            String projectName,
+            JSONObject group,
+            Runnable onOpen,
+            Runnable onChanged) {
         if (a == null || group == null) return;
         String id = reviewGroupId(group);
         if (id.isEmpty()) return;
@@ -434,6 +656,8 @@ public final class NodeMenu {
         String seenKey = ResearchModel.text(group, "key");
         if (seenKey.isEmpty()) seenKey = "rg:" + id;
         final String targetKey = seenKey;
+        final boolean sameProject = isSameProject(a, projectId);
+        final Runnable done = onChanged != null ? onChanged : a::reload;
 
         List<ActionSheet.Item> specs = buildReviewGroupItems(group, canToggleUnread);
         List<ActionSheet.Item> hydrated = new ArrayList<>(specs.size());
@@ -448,25 +672,8 @@ public final class NodeMenu {
                                                     isNew
                                                             ? R.string.badge_mark_read
                                                             : R.string.badge_mark_unread))
-                                    .withAction(
-                                            () ->
-                                                    BadgeStore.get()
-                                                            .setUnitUnread(
-                                                                    a,
-                                                                    targetKey,
-                                                                    !isNew,
-                                                                    () -> {
-                                                                        a.toast(
-                                                                                a.getString(
-                                                                                        isNew
-                                                                                                ? R.string
-                                                                                                        .badge_marked_read
-                                                                                                : R.string
-                                                                                                        .badge_marked_unread));
-                                                                        if (onChanged != null)
-                                                                            onChanged.run();
-                                                                        else a.reload();
-                                                                    })));
+                                    .withAction(() -> toggleUnread(
+                                            a, projectId, targetKey, targetKey, isNew, done)));
                     break;
                 case ID_GROUP_OPEN:
                     hydrated.add(
@@ -490,6 +697,19 @@ public final class NodeMenu {
                                                 ActionSheet.copyToClipboard(a, "Review Group", id);
                                                 a.toast(a.getString(R.string.cm_copied, id));
                                             }));
+                    if (!title.isEmpty() && !title.equals(id)) {
+                        final String copyTitle = title;
+                        hydrated.add(
+                                ActionSheet.Item.of(
+                                        ID_COPY_TITLE,
+                                        a.getString(R.string.cm_copy_title),
+                                        R.drawable.ic_web_copy,
+                                        2,
+                                        () -> {
+                                            ActionSheet.copyToClipboard(a, "Title", copyTitle);
+                                            a.toast(a.getString(R.string.cm_copied_plain));
+                                        }));
+                    }
                     break;
                 default:
                     hydrated.add(spec);
@@ -497,8 +717,11 @@ public final class NodeMenu {
             }
         }
 
-        ActionSheet.with(a)
-                .pill(a.getString(R.string.review_group), Ui.ok(a), Ui.okSoft(a), false)
+        ActionSheet.Builder sheet = ActionSheet.with(a);
+        if (!sameProject && projectName != null && !projectName.trim().isEmpty()) {
+            sheet.pill(projectName.trim(), Ui.accent(a), Ui.accentSoft(a), false);
+        }
+        sheet.pill(a.getString(R.string.review_group), Ui.ok(a), Ui.okSoft(a), false)
                 .pill(id, Ui.muted(a), Ui.codeBg(a), true)
                 .title(title)
                 .addAll(hydrated)
@@ -660,10 +883,13 @@ public final class NodeMenu {
         builder.title(title.isEmpty() ? uid : title).addAll(hydrated).show();
     }
 
-    private static void openTopic(BaseActivity a, JSONObject unit) {
+    private static void openTopic(BaseActivity a, String projectId, String projectName, JSONObject unit) {
+        boolean sameProject = isSameProject(a, projectId);
         String uid = ResearchModel.text(unit, "uid");
         if ("topic".equals(ResearchModel.text(unit, "type"))) {
-            a.startActivity(ResearchActivity.topic(a, uid));
+            android.content.Intent intent = ResearchActivity.topic(a, uid);
+            if (sameProject) a.startActivity(intent);
+            else a.openProjectDestination(projectId, projectName, intent);
             return;
         }
         List<String> refs = new ArrayList<>();
@@ -695,14 +921,20 @@ public final class NodeMenu {
         }
         if (refs.isEmpty()) return;
         if (refs.size() == 1) {
-            a.startActivity(ResearchActivity.topic(a, refs.get(0)));
+            android.content.Intent intent = ResearchActivity.topic(a, refs.get(0));
+            if (sameProject) a.startActivity(intent);
+            else a.openProjectDestination(projectId, projectName, intent);
             return;
         }
         ActionSheet.pick(
                 a,
                 R.string.ni_topics,
                 labels.toArray(new String[0]),
-                which -> a.startActivity(ResearchActivity.topic(a, refs.get(which))));
+                which -> {
+                    android.content.Intent intent = ResearchActivity.topic(a, refs.get(which));
+                    if (sameProject) a.startActivity(intent);
+                    else a.openProjectDestination(projectId, projectName, intent);
+                });
     }
 
     private static void chooseStatus(
@@ -713,12 +945,8 @@ public final class NodeMenu {
             labels[i] = TasksPage.statusLabel(a, Board.STATUSES.get(i));
             if (Board.STATUSES.get(i).equals(current)) checked = i;
         }
-        String path =
-                "/api/units/"
-                        + ArkClient.enc(uid)
-                        + (projectId == null || projectId.isEmpty()
-                                ? ""
-                                : "?project=" + ArkClient.enc(projectId));
+        String path = "/api/units/" + ArkClient.enc(uid);
+        ArkClient client = scopedClient(a, projectId);
         ActionSheet.choose(
                 a,
                 R.string.change_status,
@@ -729,7 +957,7 @@ public final class NodeMenu {
                     if (!next.equals(current)) {
                         a.call(
                                 () ->
-                                        a.api.patch(
+                                        client.patch(
                                                 path,
                                                 new JSONObject().put("status", next)),
                                 result -> {
@@ -743,13 +971,14 @@ public final class NodeMenu {
                 });
     }
 
-    private static void assign(BaseActivity a, String uid) {
+    private static void assign(BaseActivity a, String projectId, String uid, Runnable onDone) {
         String path = "/api/units/" + ArkClient.enc(uid);
+        ArkClient client = scopedClient(a, projectId);
         a.call(
                 () ->
                         new JSONObject()
-                                .put("member", a.api.getFresh(path).getJSONObject("unit"))
-                                .put("directory", a.api.get("/api/project/assignees")),
+                                .put("member", client.getFresh(path).getJSONObject("unit"))
+                                .put("directory", client.get("/api/project/assignees")),
                 values -> {
                     JSONObject unit = values.optJSONObject("member");
                     String current = ResearchModel.text(unit, "assignee");
@@ -778,7 +1007,7 @@ public final class NodeMenu {
                                 if (!current.equals(next))
                                     a.call(
                                             () ->
-                                                    a.api.patch(
+                                                    client.patch(
                                                             path,
                                                             new JSONObject()
                                                                     .put(
@@ -787,7 +1016,10 @@ public final class NodeMenu {
                                                                                     ? JSONObject
                                                                                             .NULL
                                                                                     : next)),
-                                            result -> a.reload());
+                                            result -> {
+                                                if (onDone != null) onDone.run();
+                                                else a.reload();
+                                            });
                             });
                 });
     }

@@ -10,6 +10,7 @@
 import { copyText } from "./dom.js";
 import { t } from "./i18n.js";
 import { openContextMenu } from "./context-menu.js";
+import { dataUrlToBlob, nameFromUrl, saveDownload, saveDownloadAs } from "./download-link.js";
 import {
   absoluteMediaUrl, copyErrorKind, imageMediaInfo, imageMenuItems, isCopyShortcut, isSvgType, needsPngConversion, pngCanvasSize,
 } from "./image-copy-model.js";
@@ -143,6 +144,24 @@ export function openImageInNewTab(src) {
   globalThis.open?.(absoluteMediaUrl(src), "_blank", "noopener");
 }
 
+function imageDownloadFilename(info) {
+  const fromUrl = nameFromUrl(info.src);
+  if (fromUrl) {
+    return fromUrl.replace(/[<>:"/\\|?*\x00-\x1f]+/g, "_").replace(/^[\s.]+|[\s.]+$/g, "") || "image.png";
+  }
+  const mimeMatch = /^data:image\/([a-z0-9+.-]+)[;,]/i.exec(info.src);
+  const mimeExt = mimeMatch ? mimeMatch[1].toLowerCase().replace("jpeg", "jpg").replace("svg+xml", "svg") : "png";
+  const cap = String(info.caption || "").trim()
+    .replace(/[<>:"/\\|?*\x00-\x1f]+/g, "_")
+    .replace(/^[\s.]+|[\s.]+$/g, "");
+  if (cap) return /\.[A-Za-z][A-Za-z0-9]{0,9}$/.test(cap) ? cap : `${cap}.${mimeExt}`;
+  return `image.${mimeExt}`;
+}
+
+function imageDownloadSource(src) {
+  return /^data:/i.test(String(src || "").trim()) ? (dataUrlToBlob(src) || src) : src;
+}
+
 /** Image menu items with handlers, for a caller's own menu (graph image menu). */
 export function imageCopyMenuItems(media) {
   const info = imageMediaInfo(media);
@@ -151,8 +170,15 @@ export function imageCopyMenuItems(media) {
     copy_image: () => copyImageWithFeedback(info.src),
     copy_link: () => copyImageLink(info.src),
     open_tab: () => openImageInNewTab(info.src),
+    download: () => saveDownload(imageDownloadSource(info.src), { filename: imageDownloadFilename(info) }),
+    save_as: () => saveDownloadAs(imageDownloadSource(info.src), { filename: imageDownloadFilename(info) }),
   };
-  return imageMenuItems(info, t, { mac: isMac() }).map(({ action, ...item }) => ({ ...item, onClick: actions[action] }));
+  const out = [];
+  for (const { action, ...item } of imageMenuItems(info, t, { mac: isMac() })) {
+    if (action === "download" && out.length) out.push({ separator: true });
+    out.push({ ...item, onClick: actions[action] });
+  }
+  return out;
 }
 
 /** Open the image menu at (x, y) for `media` ({src|url, kind?, caption?} or a URL). */

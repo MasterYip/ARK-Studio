@@ -6,6 +6,38 @@ Notable changes to ARK Studio are recorded here. The format follows
 
 ## [Unreleased]
 
+## [2.2.2] - 2026-12-06
+
+### Added
+
+- **All-Nodes Search, Composite Ranking & AI Search Toggle (Home & My Board)**:
+  - Upgraded Home and My Board search to query all project nodes (up to 16 active projects in parallel on My Board) including full body matches, ranked by composite relevance, recency, and activity signals with safe match highlighting.
+  - Added a right-side **AI Search** capsule toggle in the search bar to stream AI-synthesized answers directly above matching nodes on demand.
+- **Sticky Search & Channel Header, Right-Click Mark All Read, & Unified My Board Sessions**:
+  - Kept the Home and My Board search bar and channel tabs sticky across Reading and Waterfall views.
+  - Added right-click **Mark all as read** context menus on all channel tabs and comment sub-tabs with batched server sync.
+  - Enabled opening the Sessions sidebar directly from **My Board** with an **All Projects / Current Project** scope switcher merged into a compact single-row header.
+- **Unified Direct Download & Save As (Choose Path) Across Desktop & Web**:
+  - Added **Direct download** and **Save as…** (native path picker on Desktop and `showSaveFilePicker` on supporting browsers) across the media lightbox (including a custom video right-click menu), image right-click menu, feed & inspector attachments, export menus, editor exports, settings backups, and session downloads.
+- **High-Resolution Agent Activity Curves, Embedded Product Docs Locator, & `@` Mentions**:
+  - Upgraded Agent Activity monitoring with high-resolution 60–120 bucket curves, monotone smoothing with context-menu toggle, hover tooltips, and segmented swimlanes.
+  - Added embedded product documentation tools and one-click UI spotlight locating to the Assistant.
+  - Unified `@`-mentioning for both people and active agent sessions across Server, Web, and Android, and made local phone pairing self-contained in `Personal › Mobile`.
+  - Added the `dsh` headless agent adapter with `--json` streaming, `--session-id` resume, and automatic wakeup.
+- **Research Line Graph Position Memory Setting & Hardening**:
+  - Added a configurable **Remember graph node positions** setting with one-click saved layout memory clearing, plus full-chain coordinate bounds and layout guardrails preventing graph freezes/OOM.
+- **Android Native App (`versionCode 49` · Board Widgets, Launcher Badges, Portrait QR & Multi-Project Parity)**:
+  - Added responsive **ARK Board** home-screen widgets (frosted glass & light themes, adaptive zero-stretch spline curves, scrollable multi-node GPU/Agent/Swimlane/Device/Action lists, 7-row ultra-dense telemetry view, unread badge pills, and direct deep-linking into units, reviews, comments, and sessions).
+  - Added launcher app icon unread badges (including HarmonyOS/Android 13+ notification channel compatibility), default portrait QR server pairing with long-press launcher shortcut, and desktop-parity long-press menus & multi-account switching.
+  - Added **All Projects** aggregation and cross-project navigation in Review History and Bookmarks, fast SWR caching with dynamic paging, People-first / Agents-second `@` mention picker, high-resolution swimlane downsampling, and single-step pull-to-refresh reordering.
+
+### Fixed
+
+- **Desktop Native Save As Path Preservation**: Fixed Tauri's `on_download` handler unconditionally overwriting the user-chosen Save As parent directory with the default download manager directory.
+- **Feed Scroll Stability & Card Counts**: Eliminated scroll jumping when switching Recommended/Trending/channel tabs, preserved open cards and scroll position during background live updates, prefixed My Board Needs-You read/unread keys, and synchronized full attachment (`media_count`) and comment counts across cards and modals.
+- **Agent Reliability & Session Queuing**: Preserved pasted images on queued session messages, re-injected core rules across Antigravity/Gemini turns after compaction, and added multi-session task coordination safeguards.
+- **Android Stability & Performance**: Fixed All-Projects thread-pool starvation deadlocks in History & Bookmarks, non-truncating article author metadata, and P0/P1 lifecycle/i18n issues.
+
 ## [2.2.1] - 2026-12-05
 
 ### Added

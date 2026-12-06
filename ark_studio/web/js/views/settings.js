@@ -7,13 +7,13 @@ const gpuText = (text) => localizeServer(text, "server.gpu.");
 const gpuKind = (kind) => (kind && hasKey(`server.gpu.kind.${kind}`) ? t(`server.gpu.kind.${kind}`) : kind);
 import { icon } from "../icons.js";
 import { api, exportUrl, isPairedDevice } from "../api.js";
-import { exportFileName } from "../download-link.js";
+import { exportFileName, saveDownloadAs } from "../download-link.js";
 import { openModal, confirmDialog } from "../components.js";
 import { mergeDevices, removeStaleDevices, duplicateGroups } from "../device-merge.js";
 import { gpuRegistrationNote, openSetupResources } from "../gpu-note.js";
 import { formatRemaining } from "../mobile-core.js";
 import { pwaSnapshot, pwaStatusRow, promptInstall } from "../mobile-ui.js";
-import { GraphView, arrowGlyph } from "../graph.js";
+import { GraphView, arrowGlyph, clearSavedGraphMemory } from "../graph.js";
 import {
   ARROW_HEADS, ARROW_PLACEMENTS, ARROW_SIZE_RANGE, ARROW_SIZE_PRESETS,
   normalizeArrowSettings, resolveArrowStyle, relationReversed, REVERSED_BY_DEFAULT,
@@ -51,7 +51,10 @@ import {
   AGENT_ENV_DEFAULT, projectListed, projectPayload, personalListed, addable,
 } from "../agent-list-model.js";
 import { mobileTunnelPanel } from "./mobile-tunnel-panel.js";
-import { tunnelPromptState } from "../mobile-tunnel-model.js";
+import {
+  mobilePairingFlowState, pendingPollIntervalMs, relinkNotice,
+  tunnelBusy, tunnelPollIntervalMs, tunnelStateView,
+} from "../mobile-tunnel-model.js";
 import { remoteAccessPanel } from "./remote-access-panel.js";
 import { remoteAccessOffered } from "../remote-access-model.js";
 import { setupResourcesPanels } from "./setup-resources.js";
@@ -268,6 +271,40 @@ function arrowControls({ getDraft, onChange, relations = ARROW_RELATIONS }) {
 
 // The icon of each Settings scope (settings-tabs.js SETTINGS_SCOPES), Common and About.
 const SCOPE_ICON = { home: "home", personal: "user", project: "folder", admin: "shield", device: "monitor", about: "info" };
+
+// Whitelisted assistant UI locator anchors (kept in sync with internal/chat/ui_targets.go).
+const SECTION_UI_TARGETS = {
+  common: "settings.common",
+  profile: "settings.personal.profile",
+  account: "settings.personal.account",
+  display: "settings.personal.appearance",
+  uiTheme: "settings.personal.theme",
+  graph: "settings.personal.graphs",
+  notifications: "settings.personal.notifications",
+  shortcuts: "settings.personal.shortcuts",
+  plugins: "settings.personal.plugins",
+  myProjects: "settings.personal.projects",
+  agentAccess: "settings.personal.tokens",
+  mobile: "settings.personal.mobile",
+  setupResources: "settings.project.setup",
+  assistant: "settings.personal.assistant",
+  projectAgents: "settings.project.agents",
+  members: "settings.project.members",
+  lines: "settings.project.lines",
+  schedules: "settings.project.schedules",
+  data: "settings.project.data",
+  trash: "settings.project.trash",
+  admin: "settings.admin.accounts",
+  projectStorage: "settings.admin.storage",
+  health: "settings.admin.health",
+  providers: "settings.admin.providers",
+  gpu: "settings.admin.gpu",
+  remoteAccess: "settings.admin.remote_access",
+  tunnel: "settings.admin.tunnel",
+  app: "settings.device.app",
+  notifyPermission: "settings.device.browser",
+  about: "settings.about",
+};
 
 // The pairing code Settings › Mobile made last, per project (kept across
 // repaints of the page so a repaint does not create another one).
@@ -709,19 +746,30 @@ export function renderSettings(host, ctx) {
   });
 
   // ------------------------------------------------------ mobile / pair phone
+  const localMobileWindow = remoteAccessOffered({ local: ctx.S.session?.local, hostname: location.hostname });
   const mobileState = {
-    connection: null, pairs: [], tunnel: null, created: null, timer: null,
+    connection: null, pairs: [], tunnel: null, pending: [], created: null,
+    timer: null, pollTimer: null, pairsRefreshTimer: null, pollInFlight: false,
+    lastTunnelPollAt: 0, lastTunnelUrl: null, approvedNotice: false,
     autoAttempted: false, autoBusy: false,
   };
   const mobileMode = h("span", { class: "pill" }, t("settings.mobile.checking"));
   const mobileFacts = h("div", { class: "sw-facts" });
   const mobileConnectionNote = h("p", { class: "settings-lead" });
   const mobileTunnelBox = h("div", { class: "stack", style: { gap: "5px" } });
+  const mobileTunnelStatePill = h("span", { class: "pill hidden" });
   const mobileTunnelCallout = h("div", { class: "stack", "data-mobile-tunnel-callout": "" });
+  const mobileRelinkHost = h("div", { class: "stack", style: { gap: "6px" }, "data-mobile-relink": "" });
   const mobileQrHost = h("div", { class: "mobile-pair-grid" });
+  const mobilePendingBadge = h("span", { class: "pill warn hidden" });
+  const mobilePendingHost = h("div", { class: "stack", style: { gap: "6px" }, "data-mobile-pending": "" });
   const mobilePairsHost = h("div", { class: "stack", style: { gap: "6px" } });
   const mobileError = h("div", { class: "settings-lead" });
   const mobileAccountBox = h("div", { class: "stack", style: { gap: "5px" } });
+  const mobileStepTunnelNum = h("span", { class: "mobile-step-num" }, "1");
+  const mobileStepInstallNum = h("span", { class: "mobile-step-num" }, "2");
+  const mobileStepQrNum = h("span", { class: "mobile-step-num" }, "3");
+  const mobileStepConfirmNum = h("span", { class: "mobile-step-num" }, "4");
   // Loopback + SSH forward only: where the phone reaches the tunnel, typed
   // for each pairing (not kept; D-0055 removed the saved copy).
   const tunnelHostInput = h("input", {
@@ -764,6 +812,31 @@ export function renderSettings(host, ctx) {
   tunnelHostInput.addEventListener("input", () => syncGenerateState());
   tunnelPortInput.addEventListener("input", () => syncGenerateState());
 
+  function isMobileTabActive() {
+    return !pairedDevice && page.isConnected && activeTab === tabOfSection("mobile");
+  }
+
+  function stopMobilePolling() {
+    if (mobileState.pollTimer) { clearTimeout(mobileState.pollTimer); mobileState.pollTimer = null; }
+    if (mobileState.pairsRefreshTimer) { clearTimeout(mobileState.pairsRefreshTimer); mobileState.pairsRefreshTimer = null; }
+  }
+
+  function syncMobileStepNumbers() {
+    const entries = [
+      [mobileStepTunnel, mobileStepTunnelNum],
+      [mobileStepInstall, mobileStepInstallNum],
+      [mobileStepQr, mobileStepQrNum],
+      [mobileStepConfirm, mobileStepConfirmNum],
+    ];
+    let n = 1;
+    for (const [stepEl, numEl] of entries) {
+      if (!stepEl.classList.contains("hidden")) {
+        numEl.textContent = String(n);
+        n += 1;
+      }
+    }
+  }
+
   function syncGenerateState() {
     const connection = mobileState.connection;
     if (!connection) { generateQrBtn.disabled = true; return; }
@@ -782,6 +855,121 @@ export function renderSettings(host, ctx) {
       h("span", { class: "v mono" }, value));
   }
 
+  async function enableTunnelInline(button, { retry = false } = {}) {
+    if (button) button.disabled = true;
+    try {
+      const payload = retry ? { enabled: true, restart: true } : { enabled: true };
+      mobileState.tunnel = await api.setMobileTunnel(payload);
+      mobileState.lastTunnelPollAt = Date.now();
+      ctx.toast(t("profile.connect_phone_tunnel_starting"), "ok");
+      if (mobileState.tunnel?.state === "running" && mobileState.tunnel?.url) {
+        mobileState.lastTunnelUrl = mobileState.tunnel.url;
+        autoPairings.delete(ctx.S.project?.id || "");
+        mobileState.created = null;
+        mobileState.autoAttempted = false;
+        clear(mobileQrHost);
+        const [connection, pairs] = await Promise.all([api.connectionInfo(), api.pairings()]);
+        mobileState.connection = connection;
+        mobileState.pairs = pairs.pairs || [];
+        renderMobilePairs();
+      }
+      renderConnection();
+      renderMobilePending();
+      scheduleMobilePoll();
+    } catch (err) {
+      ctx.toast(err.message, "err");
+      if (button) button.disabled = false;
+    }
+  }
+
+  function renderMobileRelink() {
+    clear(mobileRelinkHost);
+    const notice = relinkNotice(mobileState.tunnel);
+    if (!notice) return;
+    const qr = h("div", { class: "mobile-pair-qr" });
+    qr.innerHTML = notice.qr; // generated by the server's own QR encoder
+    mobileRelinkHost.appendChild(h("div", { class: "settings-note" }, icon("refresh", "sm"),
+      h("div", null, h("b", null, t("settings.tunnel.relink_title")), " ", t("settings.tunnel.relink_lead"))));
+    mobileRelinkHost.appendChild(h("div", { class: "tunnel-relink" }, qr,
+      h("div", { class: "stack", style: { gap: "6px", flex: "1 1 200px" } },
+        notice.code ? h("div", null, h("div", { class: "physics-name" }, t("settings.tunnel.relink_code")),
+          h("div", { class: "mobile-pair-code" }, notice.code)) : null,
+        h("div", { class: "physics-hint" }, t("settings.tunnel.relink_previous", { url: notice.previous })))));
+  }
+
+  async function confirmPendingClaim(id, approve, rowEl = null) {
+    const buttons = rowEl ? [...rowEl.querySelectorAll("button")] : [];
+    for (const btn of buttons) btn.disabled = true;
+    try {
+      await api.confirmClaim(id, approve);
+      mobileState.pending = mobileState.pending.filter((item) => item.id !== id);
+      if (approve) mobileState.approvedNotice = true;
+      renderMobilePending();
+      ctx.toast(t(approve ? "settings.tunnel.approved" : "settings.tunnel.rejected"), "ok");
+      if (approve) {
+        const refreshPairs = async () => {
+          if (!isMobileTabActive()) return;
+          try {
+            const data = await api.pairings();
+            if (!page.isConnected) return;
+            mobileState.pairs = data.pairs || [];
+            renderMobilePairs();
+          } catch { /* ignore */ }
+        };
+        await refreshPairs();
+        if (!isMobileTabActive()) return;
+        if (mobileState.pairsRefreshTimer) clearTimeout(mobileState.pairsRefreshTimer);
+        mobileState.pairsRefreshTimer = setTimeout(() => {
+          mobileState.pairsRefreshTimer = null;
+          if (!isMobileTabActive()) return;
+          refreshPairs();
+        }, 2500);
+      }
+    } catch (err) {
+      for (const btn of buttons) btn.disabled = false;
+      ctx.toast(err.message, "err");
+    }
+  }
+
+  function renderMobilePending() {
+    clear(mobilePendingHost);
+    const flow = mobilePairingFlowState(mobileState.connection, mobileState.tunnel, mobileState.pending, {
+      local: ctx.S.session?.local,
+      hostname: location.hostname,
+    });
+    mobileStepConfirm.classList.toggle("hidden", !flow.showConfirmStep);
+    const list = mobileState.pending || [];
+    mobilePendingBadge.classList.toggle("hidden", !list.length);
+    if (list.length) mobilePendingBadge.textContent = String(list.length);
+    for (const item of list) {
+      const who = [item.device, item.user_agent].filter(Boolean).join(" · ") || t("settings.tunnel.unknown_device");
+      const row = h("div", { class: "tunnel-pending", "data-pending-claim": item.id },
+        h("span", { class: "tunnel-pending-code" }, String(item.confirm_code).replace(/^(\d{3})(\d{3})$/, "$1 $2")),
+        h("div", { class: "main" },
+          h("div", { class: "t" }, t("settings.tunnel.pending_title")),
+          h("div", { class: "d" }, `${who} · ${item.client_ip || ""} · ${relativeTime(item.created_at)}`)));
+      row.append(
+        h("button", {
+          class: "btn sm primary", type: "button", "data-mobile-confirm-approve": item.id,
+          onclick: () => confirmPendingClaim(item.id, true, row),
+        }, icon("check", "sm"), t("settings.tunnel.approve")),
+        h("button", {
+          class: "btn sm danger", type: "button", "data-mobile-confirm-reject": item.id,
+          onclick: () => confirmPendingClaim(item.id, false, row),
+        }, t("settings.tunnel.reject")));
+      mobilePendingHost.appendChild(row);
+    }
+    if (list.length) {
+      mobilePendingHost.appendChild(h("div", { class: "physics-hint" }, t("settings.tunnel.pending_hint")));
+    } else if (mobileState.approvedNotice) {
+      mobilePendingHost.appendChild(h("div", { class: "settings-note", style: { marginTop: 0 } }, icon("check", "sm"),
+        h("div", null, t("settings.mobile.confirm_approved_note"))));
+    } else {
+      mobilePendingHost.appendChild(h("div", { class: "physics-hint" }, t("settings.mobile.step_confirm_waiting")));
+    }
+    syncMobileStepNumbers();
+  }
+
   function renderConnection() {
     const connection = mobileState.connection;
     clear(mobileFacts);
@@ -789,47 +977,63 @@ export function renderSettings(host, ctx) {
     clear(mobileAccountBox);
     clear(mobileTunnelCallout);
     if (!connection) return;
-    const promptKind = tunnelPromptState(connection, mobileState.tunnel, {
+    const tunnel = mobileState.tunnel;
+    const flow = mobilePairingFlowState(connection, tunnel, mobileState.pending, {
       local: ctx.S.session?.local,
       hostname: location.hostname,
     });
-    if (promptKind === "enable") {
-      const enableBtn = h("button", {
-        class: "btn sm primary", type: "button", "data-mobile-enable-tunnel": "1",
-        onclick: async () => {
-          enableBtn.disabled = true;
-          try {
-            mobileState.tunnel = await api.setMobileTunnel({ enabled: true });
-            ctx.toast(t("profile.connect_phone_tunnel_starting"), "ok");
-            tunnelPanel.refresh();
-            selectTab("tunnel");
-          } catch (err) {
-            ctx.toast(err.message, "err");
-            enableBtn.disabled = false;
-          }
-        },
-      }, icon("link", "sm"), t("settings.mobile.tunnel_callout_enable"));
-      const openBtn = h("button", {
-        class: "btn sm ghost", type: "button", "data-mobile-open-tunnel": "1",
-        onclick: () => selectTab("tunnel"),
-      }, t("settings.mobile.tunnel_callout_open"));
-      mobileTunnelCallout.appendChild(h("div", { class: "settings-note warn mobile-tunnel-callout" },
-        icon("alert", "sm"),
-        h("div", { class: "mobile-tunnel-callout-body" },
-          h("div", null, h("b", null, t("settings.mobile.tunnel_callout_title")), " ",
-            t("settings.mobile.tunnel_callout_body")),
-          h("div", { class: "mobile-tunnel-callout-actions" }, enableBtn, openBtn))));
-    } else if (promptKind === "starting") {
-      mobileTunnelCallout.appendChild(h("div", { class: "settings-note mobile-tunnel-callout" },
-        h("span", { class: "spinner" }),
-        h("div", { class: "mobile-tunnel-callout-body" },
-          h("div", null, t("settings.mobile.tunnel_callout_starting")),
-          h("div", { class: "mobile-tunnel-callout-actions" },
-            h("button", {
-              class: "btn sm ghost", type: "button", "data-mobile-open-tunnel": "1",
-              onclick: () => selectTab("tunnel"),
-            }, t("settings.mobile.tunnel_callout_status"))))));
+    mobileStepTunnel.classList.toggle("hidden", !flow.showTunnelStep);
+    if (tunnel && flow.showTunnelStep) {
+      const view = tunnelStateView(tunnel);
+      mobileTunnelStatePill.textContent = t(view.key);
+      mobileTunnelStatePill.className = `pill ${view.tone}`.trim();
+    } else {
+      mobileTunnelStatePill.className = "pill hidden";
     }
+    if (flow.showTunnelStep) {
+      if (flow.tunnelStarting) {
+        let progressText = t("settings.mobile.tunnel_callout_starting");
+        if (tunnel?.state === "downloading") {
+          const dl = tunnel.download || {};
+          const mb = (n) => (n / 1048576).toFixed(1);
+          progressText = t("settings.tunnel.downloading", { version: tunnel.cloudflared?.version || "" })
+            + (dl.done ? ` ${mb(dl.done)}${dl.total ? ` / ${mb(dl.total)}` : ""} MB` : "");
+        } else if (tunnel?.state === "restarting") {
+          progressText = t("settings.tunnel.starting");
+        }
+        mobileTunnelCallout.appendChild(h("div", { class: "settings-note mobile-tunnel-callout", style: { marginTop: 0 } },
+          h("span", { class: "spinner" }),
+          h("div", { class: "mobile-tunnel-callout-body" },
+            h("div", null, progressText))));
+      } else if (flow.tunnelError) {
+        const retryBtn = h("button", {
+          class: "btn sm primary", type: "button", "data-mobile-enable-tunnel": "1",
+          onclick: () => enableTunnelInline(retryBtn, { retry: Boolean(tunnel?.enabled) }),
+        }, icon("refresh", "sm"), t("settings.mobile.tunnel_callout_retry"));
+        mobileTunnelCallout.appendChild(h("div", { class: "settings-note warn mobile-tunnel-callout", style: { marginTop: 0 } },
+          icon("alert", "sm"),
+          h("div", { class: "mobile-tunnel-callout-body" },
+            h("div", null, h("b", null, t("settings.tunnel.error")), " ", tunnel?.error || t("settings.tunnel.state_error")),
+            (tunnel?.log || []).length ? h("details", null,
+              h("summary", null, t("settings.tunnel.log")),
+              h("pre", { class: "mobile-tunnel-command tunnel-log" }, tunnel.log.join("\n"))) : null,
+            h("div", { class: "mobile-tunnel-callout-actions" }, retryBtn))));
+      } else {
+        const enableBtn = h("button", {
+          class: "btn sm primary", type: "button", "data-mobile-enable-tunnel": "1",
+          onclick: () => enableTunnelInline(enableBtn, { retry: false }),
+        }, icon("link", "sm"), t("settings.mobile.tunnel_callout_enable"));
+        mobileTunnelCallout.appendChild(h("div", { class: "settings-note warn mobile-tunnel-callout", style: { marginTop: 0 } },
+          icon("alert", "sm"),
+          h("div", { class: "mobile-tunnel-callout-body" },
+            h("div", null, h("b", null, t("settings.mobile.tunnel_callout_title")), " ",
+              t("settings.mobile.tunnel_callout_body")),
+            h("div", { class: "mobile-tunnel-callout-actions" }, enableBtn))));
+      }
+      mobileTunnelCallout.appendChild(h("div", { class: "settings-footnote", style: { marginTop: "4px" } },
+        icon("info", "sm"), h("span", null, t("settings.tunnel.network_note"))));
+    }
+    renderMobileRelink();
     const autoMode = connection.mode !== "loopback";
     mobileMode.textContent = connection.mode === "public"
       ? t(connection.public_url ? "settings.mobile.mode_public_url" : "settings.mobile.mode_public_bind")
@@ -900,31 +1104,140 @@ export function renderSettings(host, ctx) {
     mobileFacts.appendChild(fact(t("settings.mobile.fact_service_worker"),
       t(pwa.registered ? "settings.mobile.sw_registered" : pwa.secure === false ? "settings.mobile.sw_requires_https" : "settings.mobile.sw_registering")));
     clear(mobileError);
-    if (connection.loopback_only) {
+    if (flow.showTunnelStep) {
+      mobileError.appendChild(h("div", { class: "physics-hint" },
+        t(flow.tunnelStarting ? "settings.mobile.qr_waiting_tunnel" : "settings.mobile.qr_needs_tunnel")));
+    } else if (connection.loopback_only) {
       mobileError.appendChild(h("div", { class: "settings-note" }, icon("info", "sm"),
         h("div", null, t("settings.mobile.loopback_error"))));
     } else if (!connection.pairing_auto) {
       mobileError.appendChild(h("div", { class: "settings-note" }, icon("alert", "sm"),
         h("div", null, t("settings.mobile.no_base_url"))));
     }
+    syncMobileStepNumbers();
     syncGenerateState();
     maybeAutoPair();
+  }
+
+  function scheduleMobilePoll() {
+    if (mobileState.pollTimer) { clearTimeout(mobileState.pollTimer); mobileState.pollTimer = null; }
+    if (!isMobileTabActive()) return;
+    const tunnelDelay = localMobileWindow && mobileState.tunnel?.available !== false
+      ? tunnelPollIntervalMs(mobileState.tunnel) : 0;
+    const pendingDelay = pendingPollIntervalMs({
+      active: true,
+      pendingCount: (mobileState.pending || []).length,
+      hasActiveQr: Boolean(mobileState.created),
+      tunnel: mobileState.tunnel,
+      connection: mobileState.connection,
+    });
+    const delays = [tunnelDelay, pendingDelay].filter((d) => d > 0);
+    if (!delays.length) return;
+    const nextMs = Math.min(...delays);
+    mobileState.pollTimer = setTimeout(() => {
+      mobileState.pollTimer = null;
+      pollMobileOnce();
+    }, nextMs);
+  }
+
+  async function pollMobileOnce({ forceTunnel = false } = {}) {
+    if (!isMobileTabActive()) { stopMobilePolling(); return; }
+    if (mobileState.pollInFlight) return;
+    mobileState.pollInFlight = true;
+    const now = Date.now();
+    const shouldPollTunnel = localMobileWindow && mobileState.tunnel?.available !== false
+      && (forceTunnel || tunnelBusy(mobileState.tunnel)
+        || ((mobileState.tunnel?.enabled || mobileState.tunnel?.state === "running")
+          && now - mobileState.lastTunnelPollAt >= 4500));
+    try {
+      const [nextTunnel, nextPendingData] = await Promise.all([
+        shouldPollTunnel ? api.mobileTunnel().catch(() => mobileState.tunnel) : Promise.resolve(mobileState.tunnel),
+        api.pendingClaims().catch(() => null),
+      ]);
+      if (!isMobileTabActive()) { stopMobilePolling(); return; }
+      if (shouldPollTunnel) {
+        mobileState.lastTunnelPollAt = Date.now();
+        const prevTunnel = mobileState.tunnel;
+        mobileState.tunnel = nextTunnel;
+        const nextUrl = nextTunnel?.state === "running" ? (nextTunnel.url || "") : "";
+        const becameRunning = Boolean(nextUrl) && (
+          nextUrl !== (mobileState.lastTunnelUrl || "")
+          || !mobileState.connection?.pairing_auto
+        );
+        const stoppedRunning = prevTunnel?.state === "running" && nextTunnel?.state !== "running";
+        if (becameRunning) {
+          mobileState.lastTunnelUrl = nextUrl;
+          autoPairings.delete(ctx.S.project?.id || "");
+          mobileState.created = null;
+          mobileState.autoAttempted = false;
+          clear(mobileQrHost);
+          const [connection, pairs] = await Promise.all([
+            api.connectionInfo(),
+            api.pairings(),
+          ]);
+          if (!isMobileTabActive()) { stopMobilePolling(); return; }
+          mobileState.connection = connection;
+          mobileState.pairs = pairs.pairs || [];
+          renderConnection();
+          renderMobilePairs();
+        } else if (stoppedRunning) {
+          mobileState.lastTunnelUrl = "";
+          if (mobileState.connection?.pairing_source === "cf_tunnel") {
+            autoPairings.delete(ctx.S.project?.id || "");
+            mobileState.created = null;
+            mobileState.autoAttempted = false;
+            clear(mobileQrHost);
+          }
+          const connection = await api.connectionInfo().catch(() => mobileState.connection);
+          if (!isMobileTabActive()) { stopMobilePolling(); return; }
+          mobileState.connection = connection;
+          renderConnection();
+        } else if (
+          nextTunnel?.state !== prevTunnel?.state
+          || nextTunnel?.error !== prevTunnel?.error
+          || nextTunnel?.download?.done !== prevTunnel?.download?.done
+          || nextTunnel?.previous_url !== prevTunnel?.previous_url
+          || nextTunnel?.require_confirm !== prevTunnel?.require_confirm
+        ) {
+          renderConnection();
+        }
+      }
+      if (nextPendingData && Array.isArray(nextPendingData.pending)) {
+        const nextPending = nextPendingData.pending;
+        if (nextPending.length) mobileState.approvedNotice = false;
+        const prevKey = (mobileState.pending || []).map((x) => `${x.id}:${x.confirm_code}`).join("|");
+        const nextKey = nextPending.map((x) => `${x.id}:${x.confirm_code}`).join("|");
+        if (prevKey !== nextKey || !mobilePendingHost.childNodes.length) {
+          mobileState.pending = nextPending;
+          renderMobilePending();
+        }
+      }
+    } catch { /* retry on next poll */ } finally {
+      mobileState.pollInFlight = false;
+    }
+    scheduleMobilePoll();
   }
 
   async function loadMobile() {
     clear(mobileError);
     mobileError.appendChild(h("div", { class: "settings-lead" }, t("settings.mobile.reading_state")));
     try {
-      const [connection, pairs, tunnel] = await Promise.all([
+      const [connection, pairs, tunnel, pendingData] = await Promise.all([
         api.connectionInfo(),
         api.pairings(),
-        isOrgAdmin && !pairedDevice ? api.mobileTunnel().catch(() => null) : Promise.resolve(null),
+        localMobileWindow && !pairedDevice ? api.mobileTunnel().catch(() => null) : Promise.resolve(null),
+        !pairedDevice ? api.pendingClaims().catch(() => ({ pending: [] })) : Promise.resolve({ pending: [] }),
       ]);
       mobileState.connection = connection;
       mobileState.pairs = pairs.pairs || [];
       mobileState.tunnel = tunnel;
+      mobileState.pending = Array.isArray(pendingData?.pending) ? pendingData.pending : [];
+      mobileState.lastTunnelPollAt = Date.now();
+      mobileState.lastTunnelUrl = tunnel?.state === "running" ? (tunnel.url || "") : "";
       renderConnection();
       renderMobilePairs();
+      renderMobilePending();
+      scheduleMobilePoll();
     } catch (err) {
       clear(mobileError);
       mobileError.appendChild(h("div", { class: "settings-note" }, icon("alert", "sm"),
@@ -1094,8 +1407,10 @@ export function renderSettings(host, ctx) {
 
   function renderPairingResult(data) {
     mobileState.created = data;
+    mobileState.approvedNotice = false;
     if (mobileState.timer) clearInterval(mobileState.timer);
     clear(mobileQrHost);
+    scheduleMobilePoll();
     const qrHost = h("div", { class: "mobile-pair-qr-host" });
     const qr = h("div", { class: "mobile-pair-qr" });
     // The SVG is generated locally by arkstudio.qr from the validated pairing
@@ -1203,7 +1518,7 @@ export function renderSettings(host, ctx) {
       summary: t("settings.mobile.checking"),
       body: [mobileFacts, mobileConnectionNote, mobileTunnelBox] }),
     pairs: foldSection({ id: "mobile-pairs", title: t("settings.mobile.active_pairs"), body: mobilePairsHost }),
-    apps: foldSection({ id: "mobile-apps", title: t("settings.mobile.apps_title"), summary: mobilePwaRow,
+    apps: foldSection({ id: "mobile-apps", title: t("settings.mobile.apps_title"), summary: mobilePwaRow, open: true,
       body: [h("p", { class: "settings-lead" }, ...tNodes("settings.mobile.apps_lead", {
         release: h("a", { href: RELEASE_PAGE, target: "_blank", rel: "noopener noreferrer" }, t("settings.mobile.apps_release")),
       })),
@@ -1213,9 +1528,45 @@ export function renderSettings(host, ctx) {
         }),
         mobilePwaActions] }),
   };
+  const mobileStepTunnel = h("div", { class: "mobile-pair-step hidden", "data-mobile-step": "tunnel" },
+    h("div", { class: "mobile-step-head" },
+      mobileStepTunnelNum,
+      h("span", { class: "mobile-step-title" }, t("settings.mobile.step_tunnel_title")),
+      mobileTunnelStatePill),
+    h("div", { class: "mobile-step-body" }, mobileTunnelCallout));
+  const mobileStepInstall = h("div", { class: "mobile-pair-step", "data-mobile-step": "install" },
+    h("div", { class: "mobile-step-head" },
+      mobileStepInstallNum,
+      h("span", { class: "mobile-step-title" }, t("settings.mobile.step_install_title"))),
+    h("div", { class: "mobile-step-body" },
+      h("p", { class: "physics-hint", style: { margin: 0 } }, t("settings.mobile.step_install_desc")),
+      mobileFolds.apps.el));
+  const mobileStepQr = h("div", { class: "mobile-pair-step", "data-mobile-step": "qr" },
+    h("div", { class: "mobile-step-head" },
+      mobileStepQrNum,
+      h("span", { class: "mobile-step-title" }, t("settings.mobile.step_qr_title"))),
+    h("div", { class: "mobile-step-body" },
+      h("p", { class: "physics-hint", style: { margin: 0 } }, t("settings.mobile.step_qr_desc")),
+      mobileRelinkHost,
+      mobileTunnelFields,
+      h("div", { class: "settings-grid-3" },
+        h("div", { class: "field" }, h("label", null, t("settings.mobile.permission")), permissionSelect),
+        h("div", { class: "field" }, h("label", null, t("settings.mobile.session")), sessionSelect),
+        h("div", { class: "field" }, h("label", null, t("settings.mobile.qr_valid_for")), expirySelect)),
+      h("div", { class: "assistant-api-actions" }, generateQrBtn),
+      mobileError,
+      mobileQrHost));
+  const mobileStepConfirm = h("div", { class: "mobile-pair-step hidden", "data-mobile-step": "confirm" },
+    h("div", { class: "mobile-step-head" },
+      mobileStepConfirmNum,
+      h("span", { class: "mobile-step-title" }, t("settings.mobile.step_confirm_title")),
+      mobilePendingBadge),
+    h("div", { class: "mobile-step-body" }, mobilePendingHost));
   // A local server can let phones in through a Cloudflare Tunnel; a new
-  // tunnel address makes the QR code below use it.
+  // tunnel address makes the QR code below use it.  Only polls while the
+  // Admin › Cloudflare tunnel tab is open so it never duplicates Mobile polling.
   const tunnelPanel = mobileTunnelPanel(ctx, {
+    isActive: () => activeTab === tabOfSection("tunnel"),
     onUrlChange: () => {
       autoPairings.delete(ctx.S.project?.id || "");
       mobileState.created = null;
@@ -1237,23 +1588,19 @@ export function renderSettings(host, ctx) {
     h("p", { class: "settings-lead" },
       t("settings.mobile.lead")),
     mobileAccountBox,
-    mobileTunnelCallout,
-    mobileTunnelFields,
-    h("div", { class: "settings-grid-3" },
-      h("div", { class: "field" }, h("label", null, t("settings.mobile.permission")), permissionSelect),
-      h("div", { class: "field" }, h("label", null, t("settings.mobile.session")), sessionSelect),
-      h("div", { class: "field" }, h("label", null, t("settings.mobile.qr_valid_for")), expirySelect)),
-    h("div", { class: "assistant-api-actions" }, generateQrBtn),
-    mobileError,
-    mobileQrHost,
-    h("div", { class: "settings-fold-stack" }, mobileFolds.connection.el, mobileFolds.pairs.el, mobileFolds.apps.el),
+    h("div", { class: "mobile-pair-steps" },
+      mobileStepTunnel,
+      mobileStepInstall,
+      mobileStepQr,
+      mobileStepConfirm),
+    h("div", { class: "settings-fold-stack" }, mobileFolds.pairs.el, mobileFolds.connection.el),
     h("div", { class: "settings-footnote" }, icon("shield", "sm"),
       h("span", null,
         h("b", null, t("settings.mobile.security_boundary_label")),
         t("settings.mobile.security_boundary"))));
   if (!pairedDevice) loadMobile();
-  // Settings › Server › Cloudflare tunnel: one per server, set in the
-  // window of the computer ARK runs on (the panel hides itself elsewhere).
+  // Settings › Admin › Cloudflare tunnel (Full Mode): advanced named-tunnel
+  // and cloudflared settings, set in the window of the computer ARK runs on.
   const tunnelElsewhere = h("div", { class: "settings-note", "data-tunnel-elsewhere": "" }, icon("info", "sm"),
     h("div", null, t("settings.tunnel.local_only")));
   const tunnelSection = h("section", { class: "panel settings-panel", "data-tunnel-section": "" },
@@ -1264,7 +1611,8 @@ export function renderSettings(host, ctx) {
         onclick: () => selectTab("mobile"),
       }, icon("qr", "sm"), t("settings.tunnel.open_mobile_qr")) : null),
     tunnelElsewhere, tunnelPanel.el);
-  if (isOrgAdmin && !pairedDevice) {
+  function refreshTunnelSection() {
+    if (!isOrgAdmin || pairedDevice) return;
     tunnelPanel.refresh().finally(() => {
       tunnelElsewhere.hidden = !tunnelPanel.el.classList.contains("hidden");
     });
@@ -2962,19 +3310,25 @@ export function renderSettings(host, ctx) {
 
   // Stored agent session transcripts are opt-in per download (docs/guide/project-export.md).
   // In the app the click goes through download-link.js (save dialog, progress).
-  const exportLink = h("a", { class: "btn primary", href: exportUrl("project", project.id), download: exportFileName(project.name, "project"),
+  let currentExportUrl = exportUrl("project", project.id);
+  const exportLink = h("a", { class: "btn primary", href: currentExportUrl, download: exportFileName(project.name, "project"),
     "data-download-project": "" }, icon("download", "sm"), t("settings.export.download"));
+  const exportSaveAs = h("button", {
+    class: "btn ghost", type: "button", "data-download-project-save-as": "",
+    onclick: () => saveDownloadAs(currentExportUrl, { filename: exportFileName(project.name, "project") }),
+  }, icon("save", "sm"), t("download.save_as"));
   const exportSessions = h("input", {
     type: "checkbox", "data-export-sessions": "",
     onchange: (event) => {
       const base = exportUrl("project", project.id);
-      exportLink.href = event.target.checked ? `${base}&sessions=1` : base;
+      currentExportUrl = event.target.checked ? `${base}&sessions=1` : base;
+      exportLink.href = currentExportUrl;
     },
   });
   const exportPanel = h("section", { class: "panel settings-panel", "data-project-export": "" },
     h("div", { class: "panel-head" },
       h("h3", null, t("settings.export.title")),
-      h("div", { class: "panel-head-actions" }, exportLink)),
+      h("div", { class: "panel-head-actions" }, exportLink, exportSaveAs)),
     h("p", { class: "settings-lead" }, t("settings.export.contents")),
     h("div", { class: "settings-list" },
       h("label", { class: "settings-toggle-row settings-export-sessions" }, exportSessions,
@@ -3128,7 +3482,21 @@ export function renderSettings(host, ctx) {
       class: "ghost-btn sm", type: "button", "data-graph-tab-reset": tab, title: t("settings.graphs.reset_tab_hint"),
       onclick: () => resetPersonalDisplayTab(tab),
     }, icon("refresh", "sm"), t("settings.override.reset"));
-    personalDisplayPanels[tab] = graphDisplayPanel({ tab, rows: personalDisplayRows[tab], actions: resetTab });
+    const clearMemoryRow = tab === "general" ? h("div", { class: "shortcut-row settings-graph-row", "data-graph-clear-memory": "" },
+      h("div", null,
+        h("div", { class: "physics-name" }, t("settings.graphs.general.clear_memory")),
+        h("div", { class: "physics-hint" }, t("settings.graphs.general.clear_memory_hint"))),
+      h("div", { class: "row tight" },
+        h("button", {
+          class: "ghost-btn sm", type: "button", "data-graph-clear-memory-btn": "",
+          onclick: () => {
+            const cleared = clearSavedGraphMemory();
+            ctx.toast(t("settings.graphs.general.clear_memory_done", { n: cleared }), "ok");
+          },
+        }, icon("trash", "sm"), t("settings.graphs.general.clear_memory")))) : null;
+    personalDisplayPanels[tab] = graphDisplayPanel({
+      tab, rows: personalDisplayRows[tab], actions: resetTab, extra: clearMemoryRow,
+    });
   }
   async function savePersonalDisplay() {
     try {
@@ -3450,8 +3818,7 @@ export function renderSettings(host, ctx) {
     browser: { label: t("settings.browser_scope"), icon: "globe", hint: t("settings.tab.browser_hint") },
     about: { label: t("about.title"), icon: "info", hint: t("about.hint") },
   };
-  const localMachine = remoteAccessOffered({ local: ctx.S.session?.local, hostname: location.hostname });
-  const scopes = visibleScopes({ hasProject, orgAdmin: isOrgAdmin, simpleMode, local: localMachine });
+  const scopes = visibleScopes({ hasProject, orgAdmin: isOrgAdmin, simpleMode });
   const tabs = SETTINGS_TABS
     .filter((tab) => isTabVisibleInMode(tab.id, simpleMode))
     .filter((tab) => tab.scope === "home" || tab.scope === "about" || scopes.includes(tab.scope))
@@ -3603,6 +3970,7 @@ export function renderSettings(host, ctx) {
       const section = h("div", {
         class: id === GRAPH_SECTION ? "settings-section" : "stack settings-section",
         "data-settings-section": id, "data-settings-view": view,
+        "data-ui-target": SECTION_UI_TARGETS[id] || undefined,
       }, ...sectionPanels[id]);
       markSection(section, id, tab, view);
       sectionEls.set(id, section);
@@ -3679,7 +4047,14 @@ export function renderSettings(host, ctx) {
       localStorage.setItem("ark.settingsTab", activeTab);
       localStorage.setItem("ark.settingsScope", settingsTabScope(activeTab));
     } catch { /* ignore */ }
-    if (activeTab === tabOfSection("mobile")) maybeAutoPair();
+    if (activeTab === tabOfSection("mobile")) {
+      maybeAutoPair();
+      if (isMobileTabActive()) pollMobileOnce({ forceTunnel: true });
+    } else {
+      stopMobilePolling();
+    }
+    if (activeTab === tabOfSection("tunnel")) refreshTunnelSection();
+    else tunnelPanel.stop();
     if (activeTab === graphTab) requestAnimationFrame(() => preview?._resize?.());
     if (reveal && panes.get(activeTab)?.contains(sectionEls.get(reveal))) revealSection(reveal);
   }
@@ -3783,6 +4158,10 @@ export function renderSettings(host, ctx) {
   shellReady = true;
   selectTab(activeTab, revealId, startView);
   host.appendChild(page);
+  if (activeTab === tabOfSection("mobile")) {
+    maybeAutoPair();
+    scheduleMobilePoll();
+  }
   fitShell();
   loadEffective();
   // A change from elsewhere repaints this page only when the data it was

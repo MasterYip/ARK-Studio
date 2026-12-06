@@ -4,7 +4,7 @@
 import { h, clear, richText, autoGrowTextarea } from "../dom.js";
 import { t, hasKey, localizeServer } from "../i18n.js";
 import { icon } from "../icons.js";
-import { api } from "../api.js";
+import { api, projectApi } from "../api.js";
 import { openModal, toast, confirmDialog } from "../components.js";
 import { userBadge } from "../users.js";
 import { foldSection } from "../fold-section.js";
@@ -17,16 +17,14 @@ import { connectionStore, openMenuItems } from "../resource-open.js";
 import { openRelocateDialog, openLogicalDialog } from "./setup-relocate.js";
 import { openDeployCommandModal } from "./deploy-command-panel.js";
 import { reviewPages, visiblePages, stepLabel, reviewOutcome, plainSummary, confirmPlan, confirmLabelKey,
-  changeGroups } from "../setup-review-model.js";
+  changeGroups, isHostOnlyUserDraft } from "../setup-review-model.js";
 
 const KINDS = ["repository", "task_space", "compute", "environment", "storage", "command", "secret"];
 const KIND_ICON = { repository: "git", task_space: "tasks", compute: "cpu", environment: "layers",
   storage: "database", command: "terminal", secret: "shield" };
 const NO_LOCATION = new Set(["command", "secret", "environment"]);
 const autoMeasured = new Set();
-const PROPOSED = "proposed";
 const REVIEWABLE = new Set(["proposed", "draft", "stale"]);
-const PROPOSABLE = new Set(["draft", "stale"]);
 const STATE_TONE = { unset: "", draft: "warn", proposed: "warn", stale: "bad", confirmed: "ok", verified: "ok" };
 // Kind-specific detail fields: [field, choices | null].  Values are data.
 const DETAIL_FIELDS = {
@@ -179,11 +177,14 @@ function notice(iconName, text, attrs = {}) {
 /**
  * "Review & confirm": page 1 an overview of the project layer and my own
  * layer, page 2 what changed in each since its last confirmation with the
- * full setup below it, and one Confirm that covers every proposed layer
+ * full setup below it, and one Confirm that covers every changed layer
  * this user may confirm (sent in one request).  A layer only a project
- * admin may confirm, or one that was not sent for confirmation, says so.
+ * admin may confirm, or one with validation errors, says so.
+ * When invoked from cross-project views, pass `{ projectId }` (or `{ setupApi }`)
+ * so confirmation targets that project without switching the open tab.
  */
-export function openSetupReview(initialState, reload) {
+export function openSetupReview(initialState, reload, { projectId = "", setupApi = null } = {}) {
+  const targetApi = setupApi || (projectId ? projectApi(projectId) : api);
   let state = initialState;
   let step = 0; // 0 overview, 1 changes, 2 result
   let confirmed = new Set();
@@ -302,7 +303,7 @@ export function openSetupReview(initialState, reload) {
     render();
     let to = step;
     try {
-      const data = await api.setupConfirm({ layers: plan.confirm });
+      const data = await targetApi.setupConfirm({ layers: plan.confirm });
       confirmed = new Set(plan.confirm.map((item) => item.layer));
       outcome = reviewOutcome(visiblePages(reviewPages(state)), confirmed);
       toast(t("start.confirmed"), "ok");
@@ -310,7 +311,7 @@ export function openSetupReview(initialState, reload) {
       to = 2;
     } catch (err) {
       toast(err.message, "err");
-      try { state = await api.setupState(); } catch { /* keep the old state */ }
+      try { state = await targetApi.setupState(); } catch { /* keep the old state */ }
     } finally {
       busy = false;
       go(to);
@@ -602,13 +603,10 @@ export function setupResourcesPanels(ctx) {
       h("div", { class: "panel-head-actions" },
         openDeployBtn(),
         info.can_confirm ? btn(t("setupres.add_project_resource"), "plus", () => openResourceForm(state, { layer: "project", reload })) : null,
-        info.can_confirm && PROPOSABLE.has(info.state)
-          ? btn(t("setupres.propose"), "send", async () => {
-            try { reload(await api.setupAction("propose", { layer: "project" })); toast(t("setupres.proposed"), "ok"); }
-            catch (err) { toast(err.message, "err"); }
-          }) : null,
         info.can_confirm && REVIEWABLE.has(info.state)
-          ? btn(t("start.review"), "check", () => openSetupReview(state, reload), "primary-btn sm") : null));
+          ? btn(t("start.review"), "check", () => openSetupReview(state, reload), "primary-btn sm") : null,
+        !info.can_confirm && REVIEWABLE.has(info.state)
+          ? h("span", { class: "pill warn", "data-setup-waiting-admin": "" }, t("setupres.waiting_admin")) : null));
     const objective = h("textarea", { class: "input setupres-objective", rows: 1, maxlength: 4000, value: profile.objective || "",
       disabled: !info.can_confirm });
     objective.value = profile.objective || "";
@@ -672,15 +670,12 @@ export function setupResourcesPanels(ctx) {
         reload(data);
       } catch (err) { toast(err.message, "err"); }
     });
+    const mineReviewable = info.can_confirm !== false && REVIEWABLE.has(info.state) && !isHostOnlyUserDraft(state);
     const head = h("div", { class: "panel-head" },
       h("h3", null, t("setupres.mine_title")), statePill(info.state),
       h("div", { class: "panel-head-actions" },
         verifyBtn,
-        PROPOSABLE.has(info.state) && items.length ? btn(t("setupres.propose"), "send", async () => {
-          try { reload(await api.setupAction("propose", { layer: "user" })); toast(t("setupres.proposed"), "ok"); }
-          catch (err) { toast(err.message, "err"); }
-        }) : null,
-        info.state === PROPOSED
+        mineReviewable
           ? btn(t("start.review"), "check", () => openSetupReview(state, reload), "primary-btn sm") : null,
         btn(t("setupres.add"), "plus", () => openResourceForm(state, { layer: "user", reload }), "primary-btn sm")));
     const hostRow = h("div", { class: "settings-kv setupres-host-kv", oncontextmenu: host.id ? deviceMenu(host.id, host.label) : undefined },

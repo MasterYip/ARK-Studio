@@ -531,6 +531,9 @@ func (c *reqCtx) agentGet() (bool, error) {
 		}
 		return true, err
 	}
+	if handled, err := c.agentPeerSessionsGet(path); handled { // Go only (routes_agentpeer.go)
+		return true, err
+	}
 	if handled, err := c.agentSessionsGet(path); handled {
 		return true, err
 	}
@@ -572,6 +575,7 @@ func (c *reqCtx) agentGet() (bool, error) {
 			if start := c.sessionStartOf(); start != nil { // routes_sessionstart.go (Go only)
 				out.Set("session_start", start)
 			}
+			c.annotateContextWithOwnership(p, out) // routes_agentpeer.go (Go only)
 		}
 		return okObj(out, err)
 	case "/api/agent/v1/project/palette":
@@ -614,8 +618,9 @@ func (c *reqCtx) agentGet() (bool, error) {
 	if m := reAgentUnit.FindStringSubmatch(path); m != nil {
 		unit, err := st.GetUnit(c.ctx, m[1])
 		if err == nil {
-			c.presenceRead(p, unit, nil) // routes_presence.go (Go only)
-			c.labelUnit(p, unit, true)   // agent_labels.go: "worked_by" (Go only)
+			c.presenceRead(p, unit, nil)     // routes_presence.go (Go only)
+			c.labelUnit(p, unit, true)       // agent_labels.go: "worked_by" (Go only)
+			c.annotateUnitOwnership(p, unit) // routes_agentpeer.go (Go only)
 		}
 		return okObj(pyjson.NewObject("unit", unit), err)
 	}

@@ -130,6 +130,11 @@ func Capabilities() []any {
 			"summary", "Experimental: mark a message read."),
 		pyjson.NewObject("id", "messages.reply", "kind", "write", "method", "POST", "path", "/api/agent/v1/messages/{id}/reply",
 			"summary", "Experimental: reply to a message with {\"body\": \"...\"}; the person sees it in ARK."),
+		pyjson.NewObject("id", "sessions.peers", "kind", "read", "method", "GET", "path", "/api/agent/v1/sessions",
+			"summary", "List peer ARK sessions of your account in this project (?include_stopped=1 to include non-wakeable stopped sessions)."),
+		pyjson.NewObject("id", "sessions.message", "kind", "write", "method", "POST", "path", "/api/agent/v1/sessions/{id}/message",
+			"summary", "Send a controlled cross-session message or task handoff to a peer session of the same account and project: "+
+				"{\"body\": \"...\", \"kind\": \"message|handoff|fyi\", \"unit\"?: \"T-...\", \"no_reply\"?: bool}. Rate-limited and hop-bounded (max 2 hops)."),
 		pyjson.NewObject("id", "links.list", "kind", "read", "method", "GET", "path", "/api/agent/v1/units/{id}/links",
 			"summary", "One unit's links: {id, direction in|out, relation, source, target, note, other unit}. ?direction=in|out&relation=."),
 		pyjson.NewObject("id", "links.delete", "kind", "write", "method", "DELETE", "path", "/api/agent/v1/links",

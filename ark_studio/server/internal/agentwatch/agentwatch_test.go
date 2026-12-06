@@ -226,3 +226,97 @@ func TestGPUJobDoneRouting(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestMentionsCodeBlocksSessionAndTokenLabel(t *testing.T) {
+	s1 := "s_20261205120000111111"
+	s2 := "s_20261205120000222222"
+	alive := func(id string) bool { return id == s1 || id == s2 }
+
+	// Inline code and fenced code blocks must NOT trigger mentions or session routing.
+	inCode := unitRow(10, "comment.create", "human:bob", nil)
+	inCode.Creator, inCode.Assignee = "bob", "bob"
+	inCode.Comment = &store.UpdateComment{
+		ID: 100, Author: "bob", Kind: "comment",
+		Body: "Use `@agent`, `@coder`, and `" + s2 + "` in docs.\n```\n@" + s2 + "\n@laptop\n```",
+	}
+	vSess := Viewer{User: "alice", Session: s2, Self: store.Writer{Session: s2}, Mine: true, SessionAlive: alive}
+	if got := Items([]store.UpdateRow{inCode}, vSess, nil); len(got) != 0 {
+		t.Fatalf("code block mention bypassed Mine for session: %v", got)
+	}
+	vExt := Viewer{User: "alice", AgentName: "coder", AgentActor: "agent:alice/coder", TokenLabel: "laptop", Mine: true}
+	if got := Items([]store.UpdateRow{inCode}, vExt, nil); len(got) != 0 {
+		t.Fatalf("code block mention bypassed Mine for external agent: %v", got)
+	}
+
+	// @s_<id> classifies as KindMention for the mentioned session and bypasses Mine.
+	directSess := unitRow(11, "comment.create", "human:bob", nil)
+	directSess.Creator, directSess.Assignee = "bob", "bob"
+	directSess.Comment = &store.UpdateComment{ID: 101, Author: "bob", Kind: "comment", Body: "请 @" + s2 + " 看下"}
+	gotS2 := Items([]store.UpdateRow{directSess}, vSess, nil)
+	if len(gotS2) != 1 || pyjson.Str(gotS2[0].Value("kind")) != KindMention || gotS2[0].Value("for_you") != true {
+		t.Fatalf("@s2 on bob's unit: %v", gotS2)
+	}
+	// Another session sees KindComment (when Mine=false) and for_you=false.
+	vS1 := Viewer{User: "alice", Session: s1, Self: store.Writer{Session: s1}, SessionAlive: alive}
+	gotS1 := Items([]store.UpdateRow{directSess}, vS1, nil)
+	if len(gotS1) != 1 || pyjson.Str(gotS1[0].Value("kind")) != KindComment || gotS1[0].Value("for_you") != false {
+		t.Fatalf("@s2 viewed by s1: %v", gotS1)
+	}
+
+	// @<TokenLabel> classifies as KindMention and bypasses Mine.
+	tokenRow := unitRow(12, "comment.create", "human:bob", nil)
+	tokenRow.Creator, tokenRow.Assignee = "bob", "bob"
+	tokenRow.Comment = &store.UpdateComment{ID: 102, Author: "bob", Kind: "comment", Body: "@laptop please check"}
+	gotExt := Items([]store.UpdateRow{tokenRow}, vExt, nil)
+	if len(gotExt) != 1 || pyjson.Str(gotExt[0].Value("kind")) != KindMention || gotExt[0].Value("for_you") != true {
+		t.Fatalf("@tokenLabel on bob's unit: %v", gotExt)
+	}
+}
+
+func TestReviewGroupCommentMentions(t *testing.T) {
+	s1 := "s_20261205120000111111"
+	s2 := "s_20261205120000222222"
+	alive := func(id string) bool { return id == s1 || id == s2 }
+
+	// Review group created by bob's agent, comment mentions @s2.
+	rgSess := store.UpdateRow{
+		ID: 20, At: "2026-12-05T10:00:00+00:00", Actor: "human:bob", Action: "review.group.comment",
+		Detail: detail("review", "RG-0001", "title", "Release batch", "created_by", "agent:bob",
+			"comment_id", int64(5), "kind", "comment", "body", "@"+s2+" please verify"),
+	}
+	vS2 := Viewer{User: "alice", Session: s2, Self: store.Writer{Session: s2}, Mine: true, SessionAlive: alive, MultiSession: true}
+	got := Items([]store.UpdateRow{rgSess}, vS2, nil)
+	if len(got) != 1 || pyjson.Str(got[0].Value("kind")) != KindMention || got[0].Value("for_you") != true || got[0].Value("audience") != AudienceSession {
+		t.Fatalf("review.group.comment @s2 for s2: %v", got)
+	}
+	vS1 := Viewer{User: "bob", Session: s1, Self: store.Writer{Session: s1}, Mine: true, SessionAlive: alive, MultiSession: true}
+	gotOther := Items([]store.UpdateRow{rgSess}, vS1, nil)
+	if len(gotOther) != 1 || pyjson.Str(gotOther[0].Value("kind")) != KindComment || gotOther[0].Value("for_you") != false {
+		t.Fatalf("review.group.comment @s2 for s1: %v", gotOther)
+	}
+
+	// Review group comment mentioning external agent @coder bypasses Mine and MultiSession.
+	rgExt := store.UpdateRow{
+		ID: 21, At: "2026-12-05T10:01:00+00:00", Actor: "human:bob", Action: "review.group.comment",
+		Detail: detail("review", "RG-0001", "title", "Release batch", "created_by", "agent:bob",
+			"comment_id", int64(6), "kind", "comment", "body", "@coder check lint"),
+	}
+	vCoder := Viewer{User: "alice", AgentName: "coder", AgentActor: "agent:alice/coder", Mine: true, MultiSession: true}
+	gotCoder := Items([]store.UpdateRow{rgExt}, vCoder, nil)
+	if len(gotCoder) != 1 || pyjson.Str(gotCoder[0].Value("kind")) != KindMention || gotCoder[0].Value("for_you") != true || gotCoder[0].Value("audience") != AudienceSession {
+		t.Fatalf("review.group.comment @coder: %v", gotCoder)
+	}
+
+	// Code-quoted mention in review.group.comment is ignored.
+	rgCode := store.UpdateRow{
+		ID: 22, At: "2026-12-05T10:02:00+00:00", Actor: "human:bob", Action: "review.group.comment",
+		Detail: detail("review", "RG-0001", "title", "Release batch", "created_by", "agent:bob",
+			"comment_id", int64(7), "kind", "comment", "body", "see `@"+s2+"` and `@coder`"),
+	}
+	if items := Items([]store.UpdateRow{rgCode}, vS2, nil); len(items) != 0 {
+		t.Fatalf("code-quoted @s2 in review.group.comment should not wake s2: %v", items)
+	}
+	if items := Items([]store.UpdateRow{rgCode}, vCoder, nil); len(items) != 0 {
+		t.Fatalf("code-quoted @coder in review.group.comment should not wake coder: %v", items)
+	}
+}

@@ -67,6 +67,20 @@ func (c *reqCtx) setupViewer(p *project.Project, body *pyjson.Object, useQuery b
 			perm = pr
 		}
 	}
+	return c.setupViewerFromPerm(perm, host, source), nil
+}
+
+// setupViewerFromPerm builds a setup.Viewer using a pre-resolved project permission
+// (e.g. from notifyProjects() in GET /api/me/board) without extra DB lookups.
+func (c *reqCtx) setupViewerFromPerm(perm, host, source string) *setup.Viewer {
+	user := c.actor()
+	if perm == "" {
+		if c.app.Auth() == nil {
+			perm = "admin"
+		} else {
+			perm = "read"
+		}
+	}
 	rank, ok := org.PermissionRank[perm]
 	if !ok {
 		rank = 1
@@ -90,17 +104,21 @@ func (c *reqCtx) setupViewer(p *project.Project, body *pyjson.Object, useQuery b
 		rank = min(rank, org.PermissionRank["read"])
 	}
 	return setup.NewViewer(setup.Viewer{User: user, Admin: rank >= org.PermissionRank["admin"],
-		CanWrite: rank >= org.PermissionRank["write"], TokenKind: kind, HostID: host, HostSource: source}), nil
+		CanWrite: rank >= org.PermissionRank["write"], TokenKind: kind, HostID: host, HostSource: source})
 }
 
 // setupEnv is the project's setup folder with _setup_default_owner and
 // _setup_known_user.
 func (c *reqCtx) setupEnv(p *project.Project) *setup.Env {
+	return c.setupEnvPath(p.Path)
+}
+
+func (c *reqCtx) setupEnvPath(projectPath string) *setup.Env {
 	owner := c.ownerBootstrapName()
 	if owner == "" {
 		owner = org.LocalUsername
 	}
-	return &setup.Env{Project: p.Path, DefaultOwner: owner, KnownUser: func(name string) string {
+	return &setup.Env{Project: projectPath, DefaultOwner: owner, KnownUser: func(name string) string {
 		if c.app.Auth() == nil {
 			if pytext.Lower(name) == org.LocalUsername {
 				return org.LocalUsername
@@ -257,6 +275,7 @@ func (c *reqCtx) setupAction(action string, body *pyjson.Object, actor string) e
 		return apiErr(403, "you can only change your own setup layer", "SETUP_NOT_OWNER")
 	}
 	done := func(result *pyjson.Object) error {
+		invalidateBoardCache()
 		data, err := c.setupPayloadFor(p, v, true)
 		if err != nil {
 			return err
@@ -340,6 +359,10 @@ func (c *reqCtx) setupAction(action string, body *pyjson.Object, actor string) e
 			if err != nil {
 				return err
 			}
+			if err := p.Store.LogActivity(c.ctx, actor, "setup.location", nil,
+				pyjson.NewObject("resource", orStrV(body.Value("resource")), "scope", result.Value("scope"))); err != nil {
+				return err
+			}
 			if pyjson.Truthy(body.Value("propose")) {
 				if err := c.setupProposeAll(p, env, v, actor, result, false); err != nil {
 					return err
@@ -374,6 +397,10 @@ func (c *reqCtx) setupAction(action string, body *pyjson.Object, actor string) e
 			if err != nil {
 				return err
 			}
+			if err := p.Store.LogActivity(c.ctx, actor, "setup.alias", nil,
+				pyjson.NewObject("from", orStrV(body.Value("from")))); err != nil {
+				return err
+			}
 			return done(result)
 		case "host":
 			if _, err := c.require("write"); err != nil {
@@ -381,6 +408,10 @@ func (c *reqCtx) setupAction(action string, body *pyjson.Object, actor string) e
 			}
 			result, err := env.SetHost(v, orStrV(body.Value("label")), actor, orStrV(body.Value("id")))
 			if err != nil {
+				return err
+			}
+			if err := p.Store.LogActivity(c.ctx, actor, "setup.host", nil,
+				pyjson.NewObject("host", result.Value("host"))); err != nil {
 				return err
 			}
 			return done(result)
@@ -465,6 +496,7 @@ func (c *reqCtx) setupAction(action string, body *pyjson.Object, actor string) e
 			if err := p.Store.LogActivity(c.ctx, actor, "setup.verify", nil, pyjson.NewObject("ok", checked.Value("ok"))); err != nil {
 				return err
 			}
+			invalidateBoardCache()
 			data, err := c.setupPayloadFor(p, v, true)
 			if err != nil {
 				return err

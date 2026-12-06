@@ -10,6 +10,7 @@ import { h, clear, richText, emptyState, fmtDateTime, relativeTime, copyText, do
 import { t, locale, localizeServer } from "./i18n.js";
 import { icon } from "./icons.js";
 import { openImageLightbox as openSharedLightbox } from "./image-viewer.js";
+import { saveDownload, saveDownloadAs } from "./download-link.js";
 import { tryAutoplayVideo } from "./video-preview.js";
 import { api, peekCached } from "./api.js";
 import { confirmDialog, openModal } from "./components.js";
@@ -86,10 +87,10 @@ const GROUPS = [["status", "filters.status"], ["worktree", "session.group_by.wor
   ["agent", "tasks.filter_agent"], ["task", "type.task"]];
 const RAIL_TABS = [
   ["overview", "nav.overview", null],
-  ["subagents", "session.filter.subagents", "count"],
-  ["background", "session.activity.background_title", "count"],
-  ["media", "inspector.media", "count"],
-  ["docs", "session.tab.docs", "count"],
+  ["subagents", "session.filter.subagents", "subagents"],
+  ["background", "session.activity.background_title", "background"],
+  ["media", "inspector.media", "media"],
+  ["docs", "session.tab.docs", "docs"],
   ["artifacts", "tasks.session_artifacts", null],
 ];
 const STREAM_ACTIVE = ["starting", "running", "idle", "stopping"];
@@ -3464,6 +3465,11 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
       media: mediaFor === session.id ? (media?.media?.length || 0) : null,
       docs: mediaFor === session.id ? (media?.documents?.length || 0) : null,
     };
+    const runningCounts = {
+      subagents: descendants.filter(({ session: child }) => shownStatus(child) === "running").length
+        + own.subagents.filter((entry) => entry.source !== "session" && entry.status === "running").length,
+      background: own.runningBackground,
+    };
     sideHead.append(
       h("div", { class: "sw-side-title" },
         h("span", { class: "sw-eyebrow" }, t("session.details.title")),
@@ -3475,11 +3481,17 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
       }, icon("x", "sm")));
     for (const [id, labelKey, countKey] of RAIL_TABS) {
       const count = countKey ? counts[countKey] : null;
+      const running = runningCounts[id] || 0;
       sideTabs.appendChild(h("button", {
         class: `sw-side-tab ${railTab === id ? "on" : ""}`.trim(), type: "button", role: "tab",
         "aria-selected": railTab === id ? "true" : "false",
         onclick: () => switchTab(id),
-      }, t(labelKey), count !== null && count !== undefined ? h("span", { class: "sw-tab-count" }, count) : null));
+      },
+        t(labelKey),
+        running > 0 ? h("i", { class: "sa-dot running", title: t("session.activity.status_running") }) : null,
+        count !== null && count !== undefined
+          ? h("span", { class: `sw-tab-count ${running > 0 ? "running" : ""}`.trim() }, running > 0 ? `${running}/${count}` : count)
+          : null));
     }
     if (railTab === "overview") renderOverview(session);
     else if (railTab === "subagents") renderSubagents(session, descendants);
@@ -3904,7 +3916,8 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
         h("span", { class: "sw-media-size" }, formatBytes(entry.size))),
       h("div", { class: "sw-media-actions" },
         h("button", { class: "sw-inline-action", type: "button", onclick: open }, t("action.preview")),
-        h("a", { class: "sw-inline-action", href: url, download: entry.name }, t("action.download"))));
+        h("a", { class: "sw-inline-action", href: url, download: entry.name }, t("action.download")),
+        h("button", { class: "sw-inline-action", type: "button", onclick: () => saveDownloadAs(url, { filename: entry.name }) }, t("download.save_as"))));
   }
 
   function openMediaPreview(entry) {
@@ -3934,6 +3947,14 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
           h("span", { class: "spacer" }),
           h("button", {
             class: "btn sm ghost", type: "button",
+            onclick: () => saveDownload(url, { filename: entry.name }),
+          }, icon("download", "sm"), t("action.download")),
+          h("button", {
+            class: "btn sm ghost", type: "button",
+            onclick: () => saveDownloadAs(url, { filename: entry.name }),
+          }, icon("save", "sm"), t("download.save_as")),
+          h("button", {
+            class: "btn sm ghost", type: "button",
             onclick: () => api.openExternal({ session: selectedId, path: entry.path })
               .then(() => ctx.toast(t("toast.opened"), "ok"))
               .catch((err) => ctx.toast(err.message, "err")),
@@ -3947,9 +3968,14 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
   function openImageLightbox(src, name, sessionId, path = "", meta = "") {
     const actions = [];
     if (path && sessionId) {
+      const artifactUrl = api.sessionArtifactUrl(sessionId, path, true);
       actions.push(h("a", {
-        class: "btn sm ghost", href: api.sessionArtifactUrl(sessionId, path, true), download: true,
+        class: "btn sm ghost", href: artifactUrl, download: true,
       }, icon("download", "sm"), t("action.download")));
+      actions.push(h("button", {
+        class: "btn sm ghost", type: "button",
+        onclick: () => saveDownloadAs(artifactUrl, { filename: name || path.split("/").pop() || "" }),
+      }, icon("save", "sm"), t("download.save_as")));
       actions.push(h("button", {
         class: "btn sm ghost", type: "button",
         onclick: () => api.openExternal({ session: sessionId, path })

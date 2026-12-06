@@ -205,12 +205,17 @@ func (c *reqCtx) storePatch(p *project.Project, path string, body *pyjson.Object
 	case reMembers.MatchString(path):
 		return true, c.designReply(s, reMembers.FindStringSubmatch(path)[1], body, actor)
 	case reUnit.MatchString(path):
-		unit, err := s.UpdateUnit(c.ctx, reUnit.FindStringSubmatch(path)[1], body, actor, c.who(p))
+		ref := reUnit.FindStringSubmatch(path)[1]
+		ownerWarn := c.ownershipWarningForWrite(p, ref)
+		unit, err := s.UpdateUnit(c.ctx, ref, body, actor, c.who(p))
 		if err != nil {
 			return true, err
 		}
 		out = pyjson.NewObject("unit", unit)
-		c.withReviewWarnings(s, reUnit.FindStringSubmatch(path)[1], body, out) // Go only (routes_reviews.go)
+		if ownerWarn != "" {
+			out.Set("ownership_warning", ownerWarn)
+		}
+		c.withReviewWarnings(s, ref, body, out) // Go only (routes_reviews.go)
 	default:
 		return false, nil
 	}

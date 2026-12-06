@@ -6,10 +6,36 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Home-screen launcher icon unread badge permissions (normal install-time permissions) -->
+    <uses-permission android:name="com.huawei.android.launcher.permission.CHANGE_BADGE" />
+    <uses-permission android:name="com.huawei.android.launcher.permission.READ_SETTINGS" />
+    <uses-permission android:name="com.huawei.android.launcher.permission.WRITE_SETTINGS" />
+    <uses-permission android:name="com.hihonor.android.launcher.permission.CHANGE_BADGE" />
+    <uses-permission android:name="com.hihonor.android.launcher.permission.READ_SETTINGS" />
+    <uses-permission android:name="com.hihonor.android.launcher.permission.WRITE_SETTINGS" />
+    <uses-permission android:name="com.sec.android.provider.badge.permission.READ" />
+    <uses-permission android:name="com.sec.android.provider.badge.permission.WRITE" />
+    <uses-permission android:name="com.oppo.launcher.permission.READ_SETTINGS" />
+    <uses-permission android:name="com.oppo.launcher.permission.WRITE_SETTINGS" />
+    <uses-permission android:name="com.vivo.notification.permission.BADGE_ICON" />
+    <uses-permission android:name="me.everything.badger.permission.BADGE_COUNT_READ" />
+    <uses-permission android:name="me.everything.badger.permission.BADGE_COUNT_WRITE" />
     <uses-permission
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="28" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
+
+    <!-- Android 11+ package visibility for OEM launcher badge providers -->
+    <queries>
+        <package android:name="com.huawei.android.launcher" />
+        <package android:name="com.hihonor.android.launcher" />
+        <package android:name="com.oppo.launcher" />
+        <package android:name="com.bbk.launcher2" />
+        <package android:name="com.sec.android.app.launcher" />
+        <provider android:authorities="com.huawei.android.launcher.settings" />
+        <provider android:authorities="com.hihonor.android.launcher.settings" />
+        <provider android:authorities="com.android.badge" />
+    </queries>
 
     <!--
       Cleartext stays allowed because ARK servers on a LAN or SSH tunnel are
@@ -39,8 +65,9 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
             <intent-filter>
-                <!-- Launcher shortcut "Servers" (Android 13 requires a matching filter). -->
+                <!-- Launcher shortcuts "Scan QR" & "Servers" (Android 13 requires matching filters). -->
                 <action android:name="${applicationId}.SETUP" />
+                <action android:name="${applicationId}.SCAN_QR" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
             <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
@@ -115,6 +142,26 @@
             android:exported="false"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout" />
         <receiver
+            android:name=".BoardWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_board_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.masteryip.arkstudio.action.WIDGET_BOARD_REFRESH" />
+                <action android:name="com.masteryip.arkstudio.action.WIDGET_BOARD_SET_PAGE" />
+                <action android:name="com.masteryip.arkstudio.action.WIDGET_BOARD_NEXT_PAGE" />
+                <action android:name="com.masteryip.arkstudio.action.WIDGET_BOARD_CYCLE_LEFT" />
+                <action android:name="com.masteryip.arkstudio.action.WIDGET_BOARD_CYCLE_RIGHT" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/ark_board_widget_info" />
+        </receiver>
+        <service
+            android:name=".BoardWidgetListService"
+            android:exported="false"
+            android:permission="android.permission.BIND_REMOTEVIEWS" />
+        <receiver
             android:name=".update.InstallReceiver"
             android:exported="false" />
         <activity android:name=".AgentConversationActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
@@ -131,6 +178,17 @@
             android:exported="false"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout"
             android:windowSoftInputMode="adjustResize" />
+        <activity
+            android:name=".PortraitCaptureActivity"
+            android:exported="false"
+            android:screenOrientation="portrait"
+            android:stateNotNeeded="true"
+            android:theme="@style/zxing_CaptureTheme"
+            android:windowSoftInputMode="stateAlwaysHidden" />
+        <activity
+            android:name="com.journeyapps.barcodescanner.CaptureActivity"
+            android:screenOrientation="portrait"
+            tools:replace="screenOrientation" />
         <activity
             android:name=".ShareActivity"
             android:exported="true"

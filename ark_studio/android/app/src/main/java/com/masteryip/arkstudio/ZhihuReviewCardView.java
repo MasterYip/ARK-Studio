@@ -422,6 +422,7 @@ final class ZhihuReviewCardView {
         Ui.clickable(card, v -> {
             if (onClick != null) onClick.run();
         });
+        NodeMenu.attachFeedItem(a, card, item, onClick, null);
         return card;
     }
 
@@ -579,6 +580,7 @@ final class ZhihuReviewCardView {
         Ui.clickable(row, v -> {
             if (onClick != null) onClick.run();
         });
+        NodeMenu.attachFeedItem(a, row, item, onClick, null);
         return row;
     }
 

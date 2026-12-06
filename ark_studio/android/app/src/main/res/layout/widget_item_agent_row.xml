@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_item_root"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="@drawable/widget_subcard_bg"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:paddingStart="6dp"
+    android:paddingTop="4.5dp"
+    android:paddingEnd="6dp"
+    android:paddingBottom="4.5dp">
+
+    <ImageView
+        android:id="@+id/widget_row_dot"
+        android:layout_width="5dp"
+        android:layout_height="5dp"
+        android:contentDescription="@null"
+        android:src="@drawable/widget_dot_ok" />
+
+    <TextView
+        android:id="@+id/widget_row_name"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="4.5dp"
+        android:layout_weight="1"
+        android:ellipsize="end"
+        android:includeFontPadding="false"
+        android:maxLines="1"
+        android:textColor="@color/widget_ink_primary"
+        android:textSize="9sp"
+        android:textStyle="bold" />
+
+    <TextView
+        android:id="@+id/widget_row_tag"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="3dp"
+        android:background="@drawable/widget_pill_blue"
+        android:includeFontPadding="false"
+        android:paddingStart="3.5dp"
+        android:paddingTop="0.5dp"
+        android:paddingEnd="3.5dp"
+        android:paddingBottom="0.5dp"
+        android:textColor="@color/widget_plat_fg"
+        android:textSize="7sp"
+        android:textStyle="bold" />
+
+    <TextView
+        android:id="@+id/widget_row_tok"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="4dp"
+        android:fontFamily="monospace"
+        android:includeFontPadding="false"
+        android:maxLines="1"
+        android:textColor="@color/widget_ink_muted"
+        android:textSize="8sp" />
+</LinearLayout>

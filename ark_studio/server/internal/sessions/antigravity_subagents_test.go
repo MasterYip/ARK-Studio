@@ -1175,3 +1175,122 @@ func TestAntigravityManageSubagentsListReconcilesErroredIdleKilled(t *testing.T)
 		t.Fatalf("busyFromItems.Subagents = %d, want 1", busy.Subagents)
 	}
 }
+
+func TestAntigravityScheduleWorkflowSwarmAndACPEpoch(t *testing.T) {
+	at1 := "2026-12-05T08:00:00Z"
+	at2 := "2026-12-05T08:01:00Z"
+	at3 := "2026-12-05T08:02:00Z"
+
+	// 1. schedule: attaches type="command", background=true; kept in activityItems;
+	// ERROR marks failed; "Wait cancelled" marks stopped; init settles remaining running.
+	rows := []*pyjson.Object{
+		agyRow(at1, map[string]any{"event": "init", "conversation_id": testAgyParent, "init": map[string]any{}}),
+		agyRow(at1, map[string]any{"event": "step_update", "step_update": map[string]any{
+			"conversation_id": testAgyParent, "step_index": 10, "state": "ACTIVE", "step_type": "tool", "tool_name": "schedule",
+			"tool_info": map[string]any{"name": "schedule", "parameters": map[string]any{"DurationSeconds": 600, "Prompt": "Check training job"}},
+		}}),
+		agyRow(at1, map[string]any{"event": "step_update", "step_update": map[string]any{
+			"conversation_id": testAgyParent, "step_index": 10, "state": "DONE", "step_type": "tool", "tool_name": "schedule",
+			"tool_info": map[string]any{"name": "schedule", "parameters": map[string]any{"DurationSeconds": 600, "Prompt": "Check training job"}},
+		}}),
+		// schedule that errored
+		agyRow(at1, map[string]any{"event": "step_update", "step_update": map[string]any{
+			"conversation_id": testAgyParent, "step_index": 11, "state": "ERROR", "step_type": "tool", "tool_name": "schedule",
+			"tool_info": map[string]any{"name": "schedule", "parameters": map[string]any{"DurationSeconds": 60, "Prompt": "Bad timer"}, "error": map[string]any{"message": "invalid"}},
+		}}),
+		// schedule immediately cancelled
+		agyRow(at1, map[string]any{"event": "step_update", "step_update": map[string]any{
+			"conversation_id": testAgyParent, "step_index": 12, "state": "DONE", "step_type": "tool", "tool_name": "schedule",
+			"tool_info": map[string]any{"name": "schedule", "parameters": map[string]any{"DurationSeconds": 15, "Prompt": "Quick check"}, "output": "Wait cancelled (agent already has undelivered messages)."},
+		}}),
+		// run_workflow running + swarm add/kill/status
+		agyRow(at1, map[string]any{"event": "step_update", "step_update": map[string]any{
+			"conversation_id": testAgyParent, "step_index": 13, "state": "ACTIVE", "step_type": "tool", "tool_name": "run_workflow",
+			"tool_info": map[string]any{"name": "run_workflow", "parameters": map[string]any{"Description": "Fan-out review"}},
+		}}),
+		agyRow(at1, map[string]any{"event": "step_update", "step_update": map[string]any{
+			"conversation_id": testAgyParent, "step_index": 14, "state": "DONE", "step_type": "tool", "tool_name": "swarm",
+			"tool_info": map[string]any{"name": "swarm", "parameters": map[string]any{"action": "add", "name": "eng-1", "brief": "Fix bugs"}},
+		}}),
+		agyRow(at1, map[string]any{"event": "step_update", "step_update": map[string]any{
+			"conversation_id": testAgyParent, "step_index": 15, "state": "DONE", "step_type": "tool", "tool_name": "swarm",
+			"tool_info": map[string]any{"name": "swarm", "parameters": map[string]any{"action": "add", "name": "eng-2", "brief": "Write tests"}},
+		}}),
+		agyRow(at1, map[string]any{"event": "step_update", "step_update": map[string]any{
+			"conversation_id": testAgyParent, "step_index": 16, "state": "DONE", "step_type": "tool", "tool_name": "swarm",
+			"tool_info": map[string]any{"name": "swarm", "parameters": map[string]any{"action": "kill", "name": "eng-2"}},
+		}}),
+		agyRow(at1, map[string]any{"event": "step_update", "step_update": map[string]any{
+			"conversation_id": testAgyParent, "step_index": 17, "state": "DONE", "step_type": "tool", "tool_name": "swarm",
+			"tool_info": map[string]any{"name": "swarm", "parameters": map[string]any{"action": "status"}},
+		}}),
+	}
+	mid := BuildTranscript(TranscriptInput{SessionID: "s_agy_sched", Status: "running", Platform: PlatformAntigravity, Stdout: rows})
+	midItems := objects(mid.Value("items"))
+	bMid := busyFromItems(midItems)
+	// Running: schedule#10 (1 bg), run_workflow#13 + swarm eng-1#14 (2 subagents).
+	if bMid.Background != 1 || bMid.Subagents != 2 {
+		t.Fatalf("mid busy = %+v, want Background=1 Subagents=2", bMid)
+	}
+	// Verify schedule#10 is present in activityItems (was previously dropped!).
+	actMid := activityItems(midItems)
+	foundSched10 := false
+	for _, raw := range actMid {
+		if strOr(raw.(*pyjson.Object).Value("id")) == agyToolKey(testAgyParent, 10) {
+			foundSched10 = true
+		}
+	}
+	if !foundSched10 {
+		t.Fatalf("schedule#10 missing from activityItems")
+	}
+
+	// 2. Second init (ACP restart) settles running schedule/workflow/swarm, then
+	// epoch-tagged invoke_subagent ("agy-<conv>-r1-49") matches epoch-less ark_agy_subagent ("agy-<conv>-49").
+	rows2 := append(rows,
+		agyRow(at2, map[string]any{"event": "init", "conversation_id": testAgyParent, "init": map[string]any{}}),
+		agyRow(at2, map[string]any{"event": "step_update", "step_update": map[string]any{
+			"conversation_id": testAgyParent, "step_index": 5, "state": "DONE", "step_type": "tool", "tool_name": "invoke_subagent",
+			"tool_info": map[string]any{"name": "invoke_subagent", "parameters": map[string]any{"Role": "Epoch Worker", "TypeName": "self"}},
+		}}),
+		// observeAntigravityActivity emits epoch-less call_id "agy-<conv>-5"
+		agyRow(at3, map[string]any{
+			"event": "ark_agy_subagent", "call_id": agyToolKey(testAgyParent, 5),
+			"conversation_id": testAgyChild1, "role": "Epoch Worker", "type_name": "self",
+			"status": "completed", "ended_at": at3, "live": true,
+		}),
+	)
+	after := BuildTranscript(TranscriptInput{SessionID: "s_agy_sched", Status: "running", Platform: PlatformAntigravity, Stdout: rows2})
+	afterItems := objects(after.Value("items"))
+	if bAfter := busyFromItems(afterItems); bAfter.Any() {
+		t.Fatalf("after restart + completion busy = %+v, want zero", bAfter)
+	}
+	subCount := 0
+	for _, it := range afterItems {
+		if it.Value("type") == "tool" && strOr(it.Value("name")) == "invoke_subagent" {
+			subCount++
+		}
+	}
+	if subCount != 1 {
+		t.Fatalf("expected epoch-less ark_agy_subagent to match existing invoke_subagent without duplicating; got %d items", subCount)
+	}
+
+	// 3. ACP waiting session (meta status="running", turn_state="waiting", active_prompt_id=0)
+	// must NOT be treated as live-turn alive by antigravityProcessAlive.
+	m, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &Session{
+		ID:     "s_acp_wait",
+		Folder: t.TempDir(),
+		proc:   &process{}, // non-nil stub
+		Meta: pyjson.NewObject(
+			"id", "s_acp_wait", "platform", PlatformAntigravity,
+			"status", "running", "turn_state", "waiting", "stream_input", true,
+			"antigravity_acp", pyjson.NewObject("phase", "ready", "session_id", testAgyParent, "active_prompt_id", int64(0)),
+		),
+	}
+	if alive, _ := m.antigravityProcessAlive(s); alive {
+		t.Fatal("ACP session waiting between turns (active_prompt_id=0, turn_state=waiting) must not be reported alive")
+	}
+}

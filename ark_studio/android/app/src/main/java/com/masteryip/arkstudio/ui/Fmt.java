@@ -112,6 +112,38 @@ public final class Fmt {
         return ago(c, bestTimestamp(obj));
     }
 
+    /** Formats a compact local clock/date timestamp ({@code HH:mm} today, {@code MM-dd HH:mm} this year, else {@code yyyy-MM-dd HH:mm}). */
+    public static String shortDateTime(String iso) {
+        return shortDateTime(parseIso(iso), System.currentTimeMillis());
+    }
+
+    public static String shortDateTime(long epochMs, long nowMs) {
+        if (epochMs <= 0L) return "";
+        java.time.ZoneId zone = java.time.ZoneId.systemDefault();
+        java.time.ZonedDateTime dt = Instant.ofEpochMilli(epochMs).atZone(zone);
+        java.time.ZonedDateTime now = Instant.ofEpochMilli(nowMs).atZone(zone);
+        if (dt.toLocalDate().equals(now.toLocalDate())) {
+            return String.format(java.util.Locale.ROOT, "%02d:%02d", dt.getHour(), dt.getMinute());
+        }
+        if (dt.getYear() == now.getYear()) {
+            return String.format(java.util.Locale.ROOT, "%02d-%02d %02d:%02d",
+                    dt.getMonthValue(), dt.getDayOfMonth(), dt.getHour(), dt.getMinute());
+        }
+        return String.format(java.util.Locale.ROOT, "%04d-%02d-%02d %02d:%02d",
+                dt.getYear(), dt.getMonthValue(), dt.getDayOfMonth(), dt.getHour(), dt.getMinute());
+    }
+
+    /** Formats relative time together with compact local clock/date (e.g. {@code "5分钟前 · 09:22"}). */
+    public static String agoWithClock(Context c, String iso) {
+        long ms = parseIso(iso);
+        if (ms <= 0L) return "";
+        String rel = ago(c, ms);
+        String clock = shortDateTime(ms, System.currentTimeMillis());
+        if (rel.isEmpty()) return clock;
+        if (clock.isEmpty()) return rel;
+        return rel + " (" + clock + ")";
+    }
+
     public static String mb(double mb) {
         if (mb >= 1024) return String.format(java.util.Locale.ROOT, "%.1f GB", mb / 1024);
         return String.format(java.util.Locale.ROOT, "%.0f MB", mb);

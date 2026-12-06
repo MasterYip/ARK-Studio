@@ -1,9 +1,14 @@
 import { api, projectApi } from "./api.js";
-import { h } from "./dom.js";
+import { h } from "./dom-core.js";
 import { t } from "./i18n.js";
-import { createInspectorPreview, placeFloating } from "./inspector.js";
-import { activationPoint } from "./floating-position.js";
+import { activationPoint, placeFloating } from "./floating-position.js";
 import { parseCrossRef } from "./import-ark-model.js";
+
+let previewFactory = null;
+/** Registered by inspector.js so unit-references.js opens previews without an inspector <-> unit-menu <-> unit-references cycle. */
+export function registerUnitPreviewFactory(fn) {
+  previewFactory = typeof fn === "function" ? fn : null;
+}
 
 const SELECTOR = "a.rich-unit-link[data-unit-ref]";
 
@@ -94,8 +99,9 @@ export function installUnitReferences(ctx) {
           }),
         }
         : ctx;
-      card = createInspectorPreview(previewCtx, unit, point, () => { link.focus({ preventScroll: true }); close(); });
-      bindCard(link);
+      card = previewFactory?.(previewCtx, unit, point, () => { link.focus({ preventScroll: true }); close(); }) || null;
+      if (card) bindCard(link);
+      else anchor?.removeAttribute("aria-describedby");
     } catch (error) {
       if (current !== version || error.name === "AbortError") return;
       card.querySelector(".unit-ref-message").textContent = error.status === 404 ? t("refs.missing", { ref }) : error.message;

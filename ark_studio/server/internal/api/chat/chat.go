@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"arkstudio/go/internal/agentdocs"
 	"arkstudio/go/internal/api"
 	"arkstudio/go/internal/assistant"
 	"arkstudio/go/internal/assistcfg"
@@ -38,6 +39,8 @@ type Handlers struct {
 	// Scope is the viewer's other projects for the Assistant's tools, at
 	// their own access there (nil: the current project only).
 	Scope func(c api.Ctx, p *project.Project) *chat.Scope
+	// Docs returns the server's loaded product documentation set (optional).
+	Docs func() *agentdocs.Set
 }
 
 // orDefault is `value or default`.
@@ -138,9 +141,13 @@ func (h *Handlers) chatEnv(c api.Ctx, p *project.Project, body *pyjson.Object, c
 	if h.Scope != nil {
 		scope = h.Scope(c, p)
 	}
+	var docs *agentdocs.Set
+	if h.Docs != nil {
+		docs = h.Docs()
+	}
 	return &chat.Env{Ctx: c.RequestContext(), Store: p.Store, ProjectID: p.ID(), ProjectName: p.Name(), ProjectPath: p.Path, Config: config,
 		Infohub: hub, AgentToken: h.AgentToken(), BaseURL: baseURL, HistoryUser: &who, HistoryLegacy: h.LocalMode, Who: c.Who(p),
-		Scope: scope}
+		Scope: scope, Docs: docs}
 }
 
 // assistantMeta is the meta of the stored assistant reply.
@@ -161,8 +168,12 @@ func assistantMeta(result, config *pyjson.Object) (*pyjson.Object, error) {
 	if !pyjson.Truthy(reasoning) {
 		reasoning = ""
 	}
-	return pyjson.NewObject("harness", harness, "suggestions", sugg, "refresh", pyjson.Truthy(result.Value("refresh")),
-		"reasoning", reasoning), nil
+	meta := pyjson.NewObject("harness", harness, "suggestions", sugg, "refresh", pyjson.Truthy(result.Value("refresh")),
+		"reasoning", reasoning)
+	if actions, ok := result.Value("ui_actions").([]any); ok && len(actions) > 0 {
+		meta.Set("ui_actions", actions)
+	}
+	return meta, nil
 }
 
 func toolsOf(result *pyjson.Object) []any {

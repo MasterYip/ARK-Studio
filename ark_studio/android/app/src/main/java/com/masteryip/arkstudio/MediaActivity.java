@@ -715,19 +715,19 @@ public class MediaActivity extends BaseActivity {
         };
 
         video.setOnPreparedListener(player -> {
-            if (video != currentVideo || isFinishing()) return;
+            if (video != currentVideo || isFinishing() || isDestroyed()) return;
             Log.i("ARK_PERF", "video_prepared_ms="
                     + (SystemClock.elapsedRealtime() - videoStartMs)
                     + " cached=" + playingFromCache[0]);
             final Runnable revealVideo = () -> {
-                if (video != currentVideo || isFinishing()) return;
+                if (video != currentVideo || isFinishing() || isDestroyed()) return;
                 posterView.setVisibility(View.GONE);
                 if (loading != null) loading.setVisibility(View.GONE);
                 if (currentVideo.isPlaying()) scheduleVideoCache.run();
             };
             pendingPosterHide = revealVideo;
             player.setOnInfoListener((mp, what, extra) -> {
-                if (video != currentVideo || isFinishing()) return false;
+                if (video != currentVideo || isFinishing() || isDestroyed()) return false;
                 if (what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) {
                     currentVideo.removeCallbacks(revealVideo);
                     revealVideo.run();
@@ -749,19 +749,22 @@ public class MediaActivity extends BaseActivity {
                 seekBar.setMax(dur);
                 timeTotal.setText(formatMs(dur));
             }
-            video.start();
-            currentVideo.postDelayed(revealVideo, 150);
+            if (!mediaPaused) {
+                video.start();
+                currentVideo.postDelayed(revealVideo, 150);
+                video.removeCallbacks(progressTick);
+                video.post(progressTick);
+                scheduleAutoHide();
+            }
             syncPlayIcon();
-            video.removeCallbacks(progressTick);
-            video.post(progressTick);
-            scheduleAutoHide();
         });
         video.setOnCompletionListener(player -> {
+            if (isFinishing() || isDestroyed()) return;
             syncPlayIcon();
             setChromeVisible(true);
         });
         video.setOnErrorListener((player, what, extra) -> {
-            if (video != currentVideo) return true;
+            if (video != currentVideo || isFinishing() || isDestroyed()) return true;
             if (playingFromCache[0]) {
                 playingFromCache[0] = false;
                 //noinspection ResultOfMethodCallIgnored
@@ -912,9 +915,18 @@ public class MediaActivity extends BaseActivity {
         super.onBackPressed();
     }
 
+    private boolean mediaPaused = false;
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        mediaPaused = false;
+    }
+
     @Override
     protected void onPause() {
         super.onPause();
+        mediaPaused = true;
         if (viewerRoot != null) {
             viewerRoot.removeCallbacks(hideChrome);
             viewerRoot.removeCallbacks(preloadAdjacent);
@@ -927,6 +939,23 @@ public class MediaActivity extends BaseActivity {
             video.pause();
             syncPlayIcon();
         }
+    }
+
+    @Override
+    protected void onDestroy() {
+        mediaPaused = true;
+        if (viewerRoot != null) {
+            viewerRoot.removeCallbacks(hideChrome);
+            viewerRoot.removeCallbacks(preloadAdjacent);
+        }
+        if (video != null) {
+            video.removeCallbacks(progressTick);
+            if (pendingPosterHide != null) video.removeCallbacks(pendingPosterHide);
+            if (pendingVideoCache != null) video.removeCallbacks(pendingVideoCache);
+            try { video.stopPlayback(); } catch (Exception ignored) {}
+            video = null;
+        }
+        super.onDestroy();
     }
 
     @Override

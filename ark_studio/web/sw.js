@@ -5,7 +5,7 @@
 // The shell list is intentionally explicit.  A Python test compares it with the
 // files under web/js so a new module cannot silently be missing from offline
 // mode.  Bump CACHE_VERSION whenever the shell changes.
-const CACHE_VERSION = "ark-shell-v596";
+const CACHE_VERSION = "ark-shell-v606";
 const SHELL_ASSETS = [
   "./vendor/dompurify/purify.es.js",
   "./vendor/marked/marked.esm.js",
@@ -106,6 +106,7 @@ const SHELL_ASSETS = [
   "./js/profile.js",
   "./js/users.js",
   "./js/ui-mode.js",
+  "./js/ui-locator.js",
   "./js/simple-feed-model.js",
   "./js/usage-telemetry-model.js",
   "./js/usage-telemetry.js",
@@ -121,12 +122,14 @@ const SHELL_ASSETS = [
   "./js/desktop-update.js",
   "./js/desktop-update-model.js",
   "./js/download-link.js",
+  "./js/media-ext.js",
   "./js/media-fallback.js",
   "./js/media-keep.js",
   "./js/video-preview-model.js",
   "./js/video-preview.js",
   "./js/update-state.js",
   "./js/about.js",
+  "./js/dom-core.js",
   "./js/dom.js",
   "./js/drafts.js",
   "./js/editor-model.js",
@@ -160,6 +163,7 @@ const SHELL_ASSETS = [
   "./js/presence-ui.js",
   "./js/graph-filter.js",
   "./js/graph-force.js",
+  "./js/graph-layout-cache.js",
   "./js/activity-data.js",
   "./js/graph-activity.js",
   "./js/graph-activity-model.js",
@@ -358,6 +362,7 @@ const SHELL_ASSETS = [
   "./js/views/tasks.js",
   "./js/views/topics.js",
   "./js/views/welcome.js",
+  "./js/workspace-subtab-cache.js",
 ];
 
 self.ARK_SHELL_ASSETS = SHELL_ASSETS;

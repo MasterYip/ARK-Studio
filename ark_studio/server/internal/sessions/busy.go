@@ -48,8 +48,6 @@ func IsWatcher(texts ...string) bool {
 	return false
 }
 
-var killTools = set("killshell", "killbash", "taskstop", "kill_shell", "stop_task")
-
 func taskRunning(status string) bool {
 	switch pytext.Lower(pytext.Strip(status)) {
 	case "running", "started", "in_progress", "pending", "queued", "async_launched", "launched":
@@ -59,10 +57,12 @@ func taskRunning(status string) bool {
 }
 
 // busyFromItems counts the running tasks of a transcript (its tool calls
-// with a task record and the hidden {type: "task"} items).
+// with a task record, the hidden {type: "task"} items, and tool-only running
+// sub-agents / background commands such as Gemini CLI or Antigravity swarm).
 func busyFromItems(items []*pyjson.Object) Busy {
 	killed := map[string]bool{}
-	for _, it := range items {
+	lastKillAllIdx := -1
+	for idx, it := range items {
 		if it.Value("type") != "tool" || it.Value("status") == "error" {
 			continue
 		}
@@ -83,7 +83,8 @@ func busyFromItems(items []*pyjson.Object) Busy {
 				}
 			}
 		case name == "manage_subagents":
-			if pytext.Lower(firstString(in, "Action", "action")) == "kill" {
+			action := pytext.Lower(firstString(in, "Action", "action"))
+			if action == "kill" {
 				for _, key := range []string{"ConversationIds", "conversation_ids", "conversationIds"} {
 					switch list := in.Value(key).(type) {
 					case []any:
@@ -103,29 +104,92 @@ func busyFromItems(items []*pyjson.Object) Busy {
 				if id := firstString(in, "ConversationId", "conversation_id", "conversationId", "id"); id != "" {
 					killed[id] = true
 				}
+			} else if action == "kill_all" {
+				lastKillAllIdx = idx
+			}
+		case isSwarmKill(name, in):
+			if wid := swarmWorkerTaskID(in, ""); wid != "" {
+				killed[wid] = true
 			}
 		}
 	}
 	var b Busy
-	for _, it := range items {
+	for idx, it := range items {
 		task, _ := it.Value("task").(*pyjson.Object)
-		if task == nil || !taskRunning(strOr(task.Value("status"))) || killed[strOr(task.Value("id"))] {
+		if task != nil {
+			if !taskRunning(strOr(task.Value("status"))) || killed[strOr(task.Value("id"))] {
+				continue
+			}
+			agent := isSubagentToolItem(it)
+			if agent {
+				if idx < lastKillAllIdx {
+					continue
+				}
+				b.Subagents++
+				b.NativeSubagents++
+				continue
+			}
+			in, _ := it.Value("input").(*pyjson.Object)
+			var command, desc, cmdLine, summary string
+			if in != nil {
+				command, desc = strOr(in.Value("command")), strOr(in.Value("description"))
+				cmdLine, summary = strOr(in.Value("CommandLine")), strOr(in.Value("toolSummary"))
+			}
+			if IsWatcher(command, desc, cmdLine, summary, strOr(task.Value("description"))) {
+				continue
+			}
+			b.Background++
+			continue
+		}
+		// Tool-only running sub-agents or background commands (no attached task object).
+		if it.Value("type") != "tool" {
+			continue
+		}
+		kind := toolActivityKindGo(it)
+		if kind == "" {
 			continue
 		}
 		name := pytext.Lower(strOr(it.Value("name")))
-		agent := pytext.Lower(strOr(task.Value("type"))) == "agent" || activityAgentTools[name] || name == "invoke_subagent"
-		if agent {
+		in, _ := it.Value("input").(*pyjson.Object)
+		itemStatus := pytext.Lower(strOr(it.Value("status")))
+		if kind == "subagent" {
+			if idx < lastKillAllIdx {
+				continue
+			}
+			if isSwarmAdd(name, in) {
+				wid := swarmWorkerTaskID(in, strOr(it.Value("id")))
+				if itemStatus == "error" || killed[wid] {
+					continue
+				}
+			} else if itemStatus != "running" {
+				continue
+			}
 			b.Subagents++
 			b.NativeSubagents++
 			continue
 		}
-		in, _ := it.Value("input").(*pyjson.Object)
+		// kind == "background" without task record
+		if itemStatus == "error" {
+			continue
+		}
+		bgRunning := itemStatus == "running" || isBackgroundInput(in) || name == "schedule" ||
+			(activityCommandTool[name] && agyDirectBgOutputRe.MatchString(strings.TrimSpace(strOr(it.Value("output"))))) ||
+			(name == "run_shell_command" && hasGeminiBackgroundPIDs(strOr(it.Value("output"))))
+		if !bgRunning {
+			continue
+		}
+		if id := strOr(it.Value("id")); id != "" && killed[id] {
+			continue
+		}
+		if m := agyDirectBgOutputRe.FindStringSubmatch(strings.TrimSpace(strOr(it.Value("output")))); m != nil && killed[m[1]] {
+			continue
+		}
 		var command, desc, cmdLine, summary string
 		if in != nil {
 			command, desc = strOr(in.Value("command")), strOr(in.Value("description"))
 			cmdLine, summary = strOr(in.Value("CommandLine")), strOr(in.Value("toolSummary"))
 		}
-		if IsWatcher(command, desc, cmdLine, summary, strOr(task.Value("description"))) {
+		if IsWatcher(command, desc, cmdLine, summary) {
 			continue
 		}
 		b.Background++
@@ -133,9 +197,14 @@ func busyFromItems(items []*pyjson.Object) Busy {
 	return b
 }
 
-// waitingStreamLocked: a live Claude Code process between turns.
+// waitingStreamLocked: a live stream-input process between turns.
 func waitingStreamLocked(s *Session) bool {
 	return isStream(s) && s.proc != nil && s.proc.running() && s.Meta.Value("turn_state") == "waiting"
+}
+
+// activeProcessLocked: any live session process (during a turn or waiting between turns).
+func activeProcessLocked(s *Session) bool {
+	return s.proc != nil && s.proc.running() && activeStatuses[strOr(s.Meta.Value("status"))]
 }
 
 // transcriptInputLocked is the cached transcript's key for `s` (as in
@@ -146,16 +215,17 @@ func transcriptInputLocked(s *Session) TranscriptInput {
 		PromptAt: or(meta.Value("started_at"), meta.Value("created_at")), Platform: strOr(meta.Value("platform"))}
 }
 
-// Busy is the background work still running in `s` between turns (zero
-// while a turn runs or the process is gone).  It reads only the log lines
-// appended since the last look.
+// Busy is the live running sub-agents and background tasks of `s` (zero when
+// the process is gone).  It reads only the log lines appended since the last
+// look, and covers both active turns and waiting stream sessions across all
+// providers so sidebar, Home runtime pulse, and transcript chips agree.
 func (m *Manager) Busy(s *Session) Busy {
 	m.mu.Lock()
-	waiting := waitingStreamLocked(s)
+	active := activeProcessLocked(s)
 	in := transcriptInputLocked(s)
 	m.mu.Unlock()
 	var b Busy
-	if waiting {
+	if active {
 		c := m.transcriptCacheFor(s.ID)
 		c.mu.Lock()
 		m.syncCacheLocked(c, s, in, "")

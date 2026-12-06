@@ -240,3 +240,15 @@ test("line row menu: copy name and tag, rename only with write access", () => {
   assert.equal(denied.find((item) => item.id === "combine").disabled, true, "already open");
   assert.equal(lineMenuItems(row, { ref: "branch:wm-hoi/gcrl" }).find((item) => item.id === "combine").disabled, true, "nothing open");
 });
+
+test("ancestorKeys terminates cleanly when parent links contain cycles", () => {
+  const cyclicRows = [
+    { key: "a", parent: "b" },
+    { key: "b", parent: "a" },
+    { key: "self", parent: "self" },
+    { key: "leaf", parent: "a" },
+  ];
+  assert.deepEqual(ancestorKeys(cyclicRows, "self"), []);
+  assert.deepEqual(ancestorKeys(cyclicRows, "a"), ["b"]);
+  assert.deepEqual(ancestorKeys(cyclicRows, "leaf"), ["b", "a"]);
+});

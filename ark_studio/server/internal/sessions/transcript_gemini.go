@@ -131,8 +131,36 @@ func (b *transcriptBuilder) geminiEventLine(line string, at any) bool {
 		if name == "" {
 			name = "tool"
 		}
-		b.addToolCall(pyjson.NewObject("id", geminiToolKey(strOr(obj.Value("tool_id"))), "name", name,
-			"input", safeJSON(obj.Value("parameters")), "status", "running", "at", at, "source", "stdout"))
+		rawID := strOr(obj.Value("tool_id"))
+		toolID := geminiToolKey(rawID)
+		params := safeJSON(obj.Value("parameters"))
+		tool := b.addToolCall(pyjson.NewObject("id", toolID, "name", name,
+			"input", params, "status", "running", "at", at, "source", "stdout"))
+		lowerName := pytext.Lower(name)
+		inObj, _ := params.(*pyjson.Object)
+		if geminiSubagentTools[lowerName] {
+			tid := strOr(or(toolID, tool.Value("id")))
+			desc := firstNonEmpty(firstString(inObj, "description", "objective", "query", "prompt", "agent_name"), name)
+			task := pyjson.NewObject("id", tid, "type", "agent", "background", false, "status", "running",
+				"description", truncate(firstLineOf(desc), maxTaskText), "subagent_type", name, "started_at", at)
+			tool.Set("task", task)
+			if b.tasks == nil {
+				b.tasks = map[string]*pyjson.Object{}
+			}
+			b.tasks[tid] = task
+			b.childEvents++
+		} else if lowerName == "run_shell_command" && inObj != nil && pyjson.Truthy(inObj.Value("is_background")) {
+			tid := strOr(or(toolID, tool.Value("id")))
+			desc := firstNonEmpty(firstString(inObj, "description", "command"), name)
+			task := pyjson.NewObject("id", tid, "type", "command", "background", true, "status", "running",
+				"description", truncate(firstLineOf(desc), maxTaskText), "started_at", at)
+			tool.Set("task", task)
+			if b.tasks == nil {
+				b.tasks = map[string]*pyjson.Object{}
+			}
+			b.tasks[tid] = task
+			b.childEvents++
+		}
 		return true
 	case "tool_result":
 		status := "ok"
@@ -145,8 +173,50 @@ func (b *transcriptBuilder) geminiEventLine(line string, at any) bool {
 				}
 			}
 		}
-		b.addToolResult(pyjson.NewObject("id", geminiToolKey(strOr(obj.Value("tool_id"))),
+		toolID := geminiToolKey(strOr(obj.Value("tool_id")))
+		b.addToolResult(pyjson.NewObject("id", toolID,
 			"name", obj.Value("tool_name"), "output", output, "status", status, "at", at))
+		if tid := strOr(toolID); tid != "" {
+			if tool := b.tools[tid]; tool != nil {
+				lowerName := pytext.Lower(strOr(tool.Value("name")))
+				task, _ := tool.Value("task").(*pyjson.Object)
+				if lowerName == "run_shell_command" && status != "error" && hasGeminiBackgroundPIDs(output) {
+					if task == nil {
+						inObj, _ := tool.Value("input").(*pyjson.Object)
+						desc := firstNonEmpty(firstString(inObj, "description", "command"), "run_shell_command")
+						task = pyjson.NewObject("id", tid, "type", "command", "background", true, "status", "running",
+							"description", truncate(firstLineOf(desc), maxTaskText), "started_at", or(tool.Value("at"), at))
+						tool.Set("task", task)
+						if b.tasks == nil {
+							b.tasks = map[string]*pyjson.Object{}
+						}
+						b.tasks[tid] = task
+					} else {
+						task.Set("background", true).Set("status", "running")
+					}
+					b.childEvents++
+				} else if task != nil && taskRunning(strOr(task.Value("status"))) {
+					if pytext.Lower(strOr(task.Value("type"))) == "agent" {
+						if status == "error" {
+							task.Set("status", "failed")
+						} else {
+							task.Set("status", "completed")
+						}
+						task.Set("ended_at", at)
+						if sum := lastLine(output, maxTaskText); sum != "" {
+							task.Set("summary", sum)
+						}
+						b.childEvents++
+					} else if status == "error" {
+						task.Set("status", "failed").Set("ended_at", at)
+						if sum := lastLine(output, maxTaskText); sum != "" {
+							task.Set("summary", sum)
+						}
+						b.childEvents++
+					}
+				}
+			}
+		}
 		return true
 	case "error":
 		msg := strOr(obj.Value("message"))
@@ -157,6 +227,17 @@ func (b *transcriptBuilder) geminiEventLine(line string, at any) bool {
 		}
 		return true
 	case "result":
+		// One-shot Gemini CLI turn finished: settle any still-running sub-agent
+		// or background command tasks so stale entries never linger after exit.
+		for _, it := range b.items {
+			if it.Value("type") != "tool" {
+				continue
+			}
+			if task, ok := it.Value("task").(*pyjson.Object); ok && task != nil && taskRunning(strOr(task.Value("status"))) {
+				task.Set("status", "stopped").Set("ended_at", at)
+				b.childEvents++
+			}
+		}
 		if stats, ok := obj.Value("stats").(*pyjson.Object); ok {
 			if n := geminiUsage(stats); n.Len() > 0 && pyjson.Truthy(n.Value("total_tokens")) {
 				b.handleEvents([]*pyjson.Object{usageEvent(n)}, at, "stdout")

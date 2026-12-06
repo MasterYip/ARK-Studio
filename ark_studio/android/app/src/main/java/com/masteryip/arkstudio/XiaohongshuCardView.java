@@ -122,6 +122,7 @@ final class XiaohongshuCardView {
         Ui.clickable(card, v -> {
             if (onClick != null) onClick.run();
         });
+        NodeMenu.attachFeedItem(a, card, item, onClick, null);
         return card;
     }
 

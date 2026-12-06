@@ -13,19 +13,46 @@ function layerInfo(state, layer) {
 }
 
 /**
- * What a page can do: "confirm" (proposed and this user may confirm),
- * "readonly" (proposed, a project admin confirms), "done" (already
- * confirmed), "draft" (an agent saved a draft, or the confirmed setup
- * changed, and it has not been proposed yet), "pending" (nothing recorded
- * yet) or "none" (no such layer).
+ * True when the user layer is a host-only draft (e.g. created by SetHost)
+ * that has never been confirmed and contains no resources, policies, notes,
+ * or unknowns. Matches server setup/pending.go PendingConfirm().
+ *
+ * Requires `state.mine` to inspect the user profile; minimal payloads
+ * without `state.mine` return false.
+ */
+export function isHostOnlyUserDraft(state) {
+  const mine = state?.mine;
+  if (!mine || typeof mine !== "object") return false;
+  const info = state?.layers?.user || null;
+  const userState = info?.state || mine.state || "unset";
+  if (userState !== "draft") return false;
+  if (mine.state && mine.state !== "draft") return false;
+  if (info?.changes?.baseline === "confirmed" || mine.confirmation || info?.confirmation) return false;
+  const profile = mine.profile || {};
+  const hasResources = Array.isArray(profile.resources) && profile.resources.length > 0;
+  const hasProfilePolicies = Boolean(profile.policies && typeof profile.policies === "object" && Object.keys(profile.policies).length > 0);
+  const hasStatePolicies = Boolean(state?.policies?.user && typeof state.policies.user === "object" && Object.keys(state.policies.user).length > 0);
+  const hasNotes = Boolean(String(profile.notes || "").trim());
+  const hasUnknowns = Array.isArray(profile.unknowns) && profile.unknowns.length > 0;
+  return !hasResources && !hasProfilePolicies && !hasStatePolicies && !hasNotes && !hasUnknowns;
+}
+
+/**
+ * What a page can do: "confirm" (draft, stale or proposed, valid, and this
+ * user may confirm), "readonly" (waiting for a project admin), "done" (already
+ * confirmed), "draft" (invalid draft that must be fixed before confirmation),
+ * "pending" (nothing recorded yet) or "none" (no such layer).
  */
 export function pageMode(state, layer) {
   const info = layerInfo(state, layer);
   if (!info) return "none";
   const value = info.state || "unset";
   if (DONE.has(value)) return "done";
-  if (value === "proposed") return info.can_confirm === false ? "readonly" : "confirm";
-  if (value === "draft" || value === "stale") return "draft";
+  if (value === "proposed" || value === "draft" || value === "stale") {
+    if (layer !== "project" && isHostOnlyUserDraft(state)) return "pending";
+    if (info.valid === false) return "draft";
+    return info.can_confirm === false ? "readonly" : "confirm";
+  }
   return "pending";
 }
 
@@ -47,7 +74,7 @@ export function reviewPages(state) {
  * such layer) is left out, unless no page would remain.
  */
 export function visiblePages(pages) {
-  const shown = pages.filter((page) => page.mode !== "none" && page.state !== "unset");
+  const shown = pages.filter((page) => page.mode !== "none" && page.mode !== "pending");
   return shown.length ? shown : pages.slice(0, 1);
 }
 
@@ -56,12 +83,12 @@ export function needsConfirm(state) {
   return reviewPages(state).some((page) => page.mode === "confirm");
 }
 
-/** Home opens the review for a layer awaiting this user, or an admin's draft. */
+/** Home opens the review for a layer awaiting this user, or an admin's invalid draft. */
 export function needsReview(state) {
   const pages = reviewPages(state);
   if (pages.some((page) => page.mode === "confirm")) return true;
   const project = layerInfo(state, "project");
-  return project?.state === "draft" && project.can_confirm !== false;
+  return (project?.state === "draft" || project?.state === "stale") && project.can_confirm !== false;
 }
 
 export function stepLabel(index, total) {

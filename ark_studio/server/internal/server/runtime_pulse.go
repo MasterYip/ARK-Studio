@@ -26,8 +26,8 @@ import (
 const (
 	pulseStallAfter     = 8 * time.Minute
 	pulseRingLimit      = 24
-	pulseBucketCount    = 12
-	pulseBucketSpan     = 5 * time.Minute
+	pulseBucketCount    = 60
+	pulseBucketSpan     = time.Minute
 	pulseGPUProbeMaxAge = 25 * time.Second
 )
 
@@ -42,15 +42,15 @@ type pulseWindowSpec struct {
 func parsePulseWindow(raw string) pulseWindowSpec {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "6h":
-		return pulseWindowSpec{Label: "6h", WindowMin: 360, BucketMin: 30, BucketCnt: 12, BucketSpan: 30 * time.Minute}
+		return pulseWindowSpec{Label: "6h", WindowMin: 360, BucketMin: 5, BucketCnt: 72, BucketSpan: 5 * time.Minute}
 	case "24h":
-		return pulseWindowSpec{Label: "24h", WindowMin: 1440, BucketMin: 120, BucketCnt: 12, BucketSpan: 2 * time.Hour}
+		return pulseWindowSpec{Label: "24h", WindowMin: 1440, BucketMin: 15, BucketCnt: 96, BucketSpan: 15 * time.Minute}
 	case "7d":
-		return pulseWindowSpec{Label: "7d", WindowMin: 10080, BucketMin: 720, BucketCnt: 14, BucketSpan: 12 * time.Hour}
+		return pulseWindowSpec{Label: "7d", WindowMin: 10080, BucketMin: 120, BucketCnt: 84, BucketSpan: 2 * time.Hour}
 	case "30d":
-		return pulseWindowSpec{Label: "30d", WindowMin: 43200, BucketMin: 1440, BucketCnt: 30, BucketSpan: 24 * time.Hour}
+		return pulseWindowSpec{Label: "30d", WindowMin: 43200, BucketMin: 360, BucketCnt: 120, BucketSpan: 6 * time.Hour}
 	default:
-		return pulseWindowSpec{Label: "1h", WindowMin: 60, BucketMin: 5, BucketCnt: 12, BucketSpan: 5 * time.Minute}
+		return pulseWindowSpec{Label: "1h", WindowMin: 60, BucketMin: 1, BucketCnt: 60, BucketSpan: time.Minute}
 	}
 }
 

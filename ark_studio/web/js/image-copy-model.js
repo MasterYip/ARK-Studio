@@ -78,7 +78,7 @@ export function imageMediaInfo(media) {
 
 /**
  * The menu's item descriptors (for context-menu.js openContextMenu, minus the
- * handlers): `action` is "copy_image" | "copy_link" | "open_tab".
+ * handlers): `action` is "copy_image" | "copy_link" | "open_tab" | "download" | "save_as".
  */
 export function imageMenuItems(media, t = (key) => key, { mac = false } = {}) {
   const info = imageMediaInfo(media);
@@ -89,6 +89,8 @@ export function imageMenuItems(media, t = (key) => key, { mac = false } = {}) {
     // A data: URL is the image itself, not a link worth sharing.
     isDataUrl ? null : { action: "copy_link", label: t("media.copy_link"), icon: "link" },
     { action: "open_tab", label: t("media.open_tab"), icon: "external" },
+    { action: "download", label: t("download.direct"), icon: "download" },
+    { action: "save_as", label: t("download.save_as"), icon: "save" },
   ].filter(Boolean);
 }
 

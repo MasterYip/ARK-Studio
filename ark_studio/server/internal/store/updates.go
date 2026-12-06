@@ -273,6 +273,79 @@ func handsToReview(action string, d *pyjson.Object) bool {
 	return false
 }
 
+// UnitWritersByUIDs returns the agent writers for each unit UID in uids.
+func (s *Store) UnitWritersByUIDs(ctx context.Context, uids []string) (map[string]*UnitWriters, error) {
+	out := map[string]*UnitWriters{}
+	if len(uids) == 0 {
+		return out, nil
+	}
+	seen := map[string]bool{}
+	args := make([]any, 0, len(uids))
+	for _, uid := range uids {
+		u := strings.TrimSpace(uid)
+		if u == "" || seen[u] {
+			continue
+		}
+		seen[u] = true
+		args = append(args, u)
+	}
+	if len(args) == 0 {
+		return out, nil
+	}
+	err := s.read(ctx, func(q sqlitedb.Querier) error {
+		idToUID := map[int64]string{}
+		for _, chunk := range chunks(args, 400) {
+			rows, err := sqlitedb.Query(ctx, q, `SELECT id, uid FROM units WHERE uid IN (`+sqlitedb.Marks(len(chunk))+`)`, chunk...)
+			if err != nil {
+				return err
+			}
+			for _, r := range rows {
+				idToUID[r.Int("id")] = r.Str("uid")
+			}
+		}
+		if len(idToUID) == 0 {
+			return nil
+		}
+		writers, err := unitWriters(ctx, q, idToUID)
+		if err != nil {
+			return err
+		}
+		for id, uw := range writers {
+			if uid := idToUID[id]; uid != "" && uw != nil {
+				out[uid] = uw
+			}
+		}
+		return nil
+	})
+	return out, err
+}
+
+// LatestSession resolves the owning ARK session of uw using strict handoff
+// precedence (Review > Edited > Created): returns the first live session if
+// alive is provided, otherwise the first historical ARK session with isAlive=false.
+func LatestSession(uw *UnitWriters, alive func(string) bool) (sessionID string, isAlive bool) {
+	if uw == nil {
+		return "", false
+	}
+	candidates := []string{uw.Review.Session, uw.Edited.Session, uw.Created.Session}
+	firstHist := ""
+	for _, sid := range candidates {
+		if sid == "" {
+			continue
+		}
+		if firstHist == "" {
+			firstHist = sid
+		}
+		if alive == nil || alive(sid) {
+			return sid, true
+		}
+	}
+	if firstHist != "" {
+		return firstHist, false
+	}
+	return "", false
+}
+
 func updateComment(ctx context.Context, q sqlitedb.Querier, id int64) (*UpdateComment, error) {
 	r, ok, err := sqlitedb.QueryOne(ctx, q, `SELECT c.id, c.author, c.kind, c.body, c.reply_to, c.resolved_at,
               p.author AS parent_author, p.kind AS parent_kind

@@ -13,7 +13,7 @@
 //  * The only message ARK accepts back is {type:"ark-viz-size"} from the
 //    exact frame window it created, with a clamped numeric height.
 
-import { h } from "./dom.js";
+import { h } from "./dom-core.js";
 import { t } from "./i18n.js";
 import { icon } from "./icons.js";
 import {

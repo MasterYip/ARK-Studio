@@ -206,3 +206,26 @@ test("forward links use xyflow tangents: half the horizontal gap", () => {
   assert.equal(seg[2] - seg[0], 150);
   assert.equal(seg[6] - seg[4], 150);
 });
+
+test("ObstacleGrid and routeNodeEdges never hang on extreme, giant or non-finite coordinates", () => {
+  const nodes = [
+    { id: "a", x: 0, y: 0, w: 200, h: 64 },
+    { id: "far", x: 1e8, y: 1e8, w: 200, h: 64 },
+    { id: "giant", x: 500, y: 0, w: 1e7, h: 1e7 },
+    { id: "nan", x: NaN, y: Infinity, w: 200, h: 64 },
+    { id: "b", x: 600, y: 0, w: 200, h: 64 },
+  ];
+  const edges = [
+    { id: "e_far", source: "a", target: "far" },
+    { id: "e_back_far", source: "far", target: "a" },
+    { id: "e_nan", source: "a", target: "nan" },
+    { id: "e_ok", source: "a", target: "b" },
+  ];
+  const started = performance.now();
+  const routes = routeNodeEdges(nodes, edges);
+  assert.ok(performance.now() - started < 200, "routing extreme coordinates finishes immediately");
+  assert.ok(routes.has("e_far"));
+  assert.ok(routes.has("e_back_far"));
+  assert.ok(routes.has("e_ok"));
+  assert.equal(routes.has("e_nan"), false, "edges touching non-finite nodes are safely skipped");
+});

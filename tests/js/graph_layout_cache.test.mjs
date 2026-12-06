@@ -60,3 +60,48 @@ test("LRU eviction caps stored graph snapshots", () => {
   assert.equal(loadForcePositions("2d", "g2", store).size, 1);
   assert.equal(loadForcePositions("2d", "g3", store).size, 1);
 });
+
+test("out-of-bounds force coordinates (> 1e5) are dropped on save and load", () => {
+  const store = memoryStorage();
+  assert.equal(saveForcePositions("2d", "g_bounds", [
+    ["OK", { x: 100000, y: -100000 }],
+    ["HUGE", { x: 100001, y: 0 }],
+    ["INF", { x: Infinity, y: 0 }],
+  ], store), true);
+  const loaded = loadForcePositions("2d", "g_bounds", store);
+  assert.deepEqual(loaded.get("OK"), { x: 100000, y: -100000 });
+  assert.equal(loaded.has("HUGE"), false);
+  assert.equal(loaded.has("INF"), false);
+  // Corrupt stored payload directly and verify load drops extreme/non-numeric values.
+  store.setItem(forceLayoutKey("2d", "g_corrupt"), JSON.stringify({
+    v: 1, t: 1, p: { OK: [10, 20], FAR: [2e5, 0], NAN: [null, 1], EMPTY: ["", 1], BOOL: [false, true], STR: ["10", 20] },
+  }));
+  const cleaned = loadForcePositions("2d", "g_corrupt", store);
+  assert.deepEqual(cleaned.get("OK"), { x: 10, y: 20 });
+  assert.equal(cleaned.has("FAR"), false);
+  assert.equal(cleaned.has("NAN"), false);
+  assert.equal(cleaned.has("EMPTY"), false);
+  assert.equal(cleaned.has("BOOL"), false);
+  assert.equal(cleaned.has("STR"), false);
+
+  // 3D corrupt coordinates (including null z from JSON-stringified NaN) and saveForcePositions strict type check.
+  store.setItem(forceLayoutKey("3d", "g_corrupt3d"), JSON.stringify({
+    v: 1, t: 1, p: { OK3: [1, 2, 3], BADZ: [1, 2, null], BADX: [null, 2, 3] },
+  }));
+  const cleaned3d = loadForcePositions("3d", "g_corrupt3d", store);
+  assert.deepEqual(cleaned3d.get("OK3"), { x: 1, y: 2, z: 3 });
+  assert.equal(cleaned3d.has("BADZ"), false);
+  assert.equal(cleaned3d.has("BADX"), false);
+
+  assert.equal(saveForcePositions("2d", "g_nullsave", [
+    ["GOOD", { x: 5, y: 6 }],
+    ["NULLX", { x: null, y: 1 }],
+    ["STRY", { x: 1, y: "" }],
+    ["BOOLX", { x: false, y: 1 }],
+  ], store), true);
+  const savedStrict = loadForcePositions("2d", "g_nullsave", store);
+  assert.deepEqual(savedStrict.get("GOOD"), { x: 5, y: 6 });
+  assert.equal(savedStrict.has("NULLX"), false);
+  assert.equal(savedStrict.has("STRY"), false);
+  assert.equal(savedStrict.has("BOOLX"), false);
+});

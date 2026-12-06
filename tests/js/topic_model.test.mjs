@@ -41,6 +41,24 @@ test("a matching child remains visible when its parent is hidden without changin
   assert.equal(topic.members[0].member.children, 1);
 });
 
+test("filterTopic terminates cleanly when member.parent contains cycles", () => {
+  const cyclic = {
+    topic: { id: 99, type: "topic", title: "Cyclic" },
+    members: [
+      { id: 1, type: "story", title: "Hidden A", status: "done", member: { parent: 2, depth: 0 } },
+      { id: 2, type: "story", title: "Hidden B", status: "done", member: { parent: 1, depth: 0 } },
+      { id: 3, type: "claim", title: "Visible child of cycle", status: "open", member: { parent: 1, depth: 1 } },
+      { id: 4, type: "claim", title: "Self parent", status: "open", member: { parent: 4, depth: 0 } },
+    ],
+    edges: [],
+  };
+  const filtered = filterTopic(cyclic, { types: ["claim"] });
+  assert.deepEqual(filtered.members.map(n => [n.id, n.member.parent, n.member.depth]), [
+    [3, null, 0],
+    [4, null, 0],
+  ]);
+});
+
 test("topic facets are scoped to members and ignore only their own filter", () => {
   const filtered = filterTopic(topic, { types: ["claim"], statuses: ["open"] });
   assert.deepEqual(filtered.facets.types, { claim: 1, note: 1 });

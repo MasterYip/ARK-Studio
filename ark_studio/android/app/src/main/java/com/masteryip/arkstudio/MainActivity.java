@@ -69,6 +69,7 @@ import java.util.Set;
 public class MainActivity extends AppCompatActivity {
     public static final String EXTRA_MESSAGE = "message";
     public static final String ACTION_SETUP = BuildConfig.APPLICATION_ID + ".SETUP";
+    public static final String ACTION_SCAN_QR = BuildConfig.APPLICATION_ID + ".SCAN_QR";
     static final String ACTION_DEBUG_PAIR = BuildConfig.APPLICATION_ID + ".DEBUG_PAIR";
     static final String ACTION_RELINK = BuildConfig.APPLICATION_ID + ".RELINK";
     private static final String EXTRA_SERVER = "server";
@@ -140,8 +141,11 @@ public class MainActivity extends AppCompatActivity {
                 if (entry != null && Accounts.session(MainActivity.this, newUrl) != null) refresh(entry, false);
             }
         });
-        boolean setup = ACTION_SETUP.equals(getIntent().getAction()) || message != null
-                || ACTION_DEBUG_PAIR.equals(getIntent().getAction()) || ACTION_RELINK.equals(getIntent().getAction());
+        boolean setup = ACTION_SETUP.equals(getIntent().getAction())
+                || ACTION_SCAN_QR.equals(getIntent().getAction())
+                || message != null
+                || ACTION_DEBUG_PAIR.equals(getIntent().getAction())
+                || ACTION_RELINK.equals(getIntent().getAction());
         AccountSession active = Accounts.active(this);
         boolean showSplash = savedInstanceState == null && !setup;
 
@@ -157,6 +161,7 @@ public class MainActivity extends AppCompatActivity {
         build(showSplash);
         handleDebugPairing(getIntent());
         handleRelinkIntent(getIntent());
+        handleScanQrIntent(getIntent());
     }
 
     @Override
@@ -501,6 +506,13 @@ public class MainActivity extends AppCompatActivity {
         if (entry.getLastError() != null) {
             chips.addView(Ui.chip(this, getString(R.string.server_unreachable), Ui.danger(this), Ui.dangerSoft(this)));
         }
+        java.util.List<AccountSession> serverAccounts = Accounts.accountsForServer(this, entry.getUrl());
+        if (serverAccounts.size() > 1) {
+            TextView acctChip = Ui.chip(this, getString(R.string.account_switcher_count, serverAccounts.size()) + " ▾",
+                    ZhihuReviewCardView.zhihuBlue(this), ZhihuReviewCardView.zhihuBlueSoft(this));
+            Ui.clickable(acctChip, v -> pickServerAccount(entry, serverAccounts));
+            chips.addView(acctChip);
+        }
         if (chips.getChildCount() > 0) {
             HorizontalScrollView chipScroll = new HorizontalScrollView(this);
             chipScroll.setHorizontalScrollBarEnabled(false);
@@ -565,6 +577,36 @@ public class MainActivity extends AppCompatActivity {
         } else {
             showSignIn(entry.getUrl(), null);
         }
+    }
+
+    private void pickServerAccount(ServerEntry entry, java.util.List<AccountSession> accounts) {
+        if (accounts == null || accounts.isEmpty()) return;
+        AccountSession current = Accounts.session(this, entry.getUrl());
+        ActionSheet.Builder sheet = ActionSheet.with(this)
+                .title(getString(R.string.account_switcher_title))
+                .subtitle(ServerUrl.displayHost(entry.getUrl()));
+        for (int i = 0; i < accounts.size(); i++) {
+            final AccountSession acc = accounts.get(i);
+            boolean activeHere = AccountSwitcher.sameAccount(current, acc);
+            String label = displayUser(acc) + (acc.projectName.isEmpty() ? "" : (" · #" + acc.projectName));
+            ActionSheet.Item item = ActionSheet.Item.of("acc_" + i, label, R.drawable.ic_web_user, 1, () -> {
+                try {
+                    Accounts.switchAccount(this, acc.serverUrl, acc.user);
+                    BadgeStore.get().invalidate();
+                    SimpleFeedCache.invalidate();
+                    Notifications.sync(this);
+                    openPreferred();
+                } catch (Exception failed) {
+                    Toast.makeText(this, getString(R.string.secure_store_failed, failed.getMessage()),
+                            Toast.LENGTH_LONG).show();
+                }
+            });
+            if (activeHere) item = item.withBadge("✓");
+            sheet.add(item);
+        }
+        sheet.add(ActionSheet.Item.of("add_pwd", getString(R.string.account_switcher_add_password),
+                R.drawable.ic_web_plus, 2, () -> showSignIn(entry.getUrl(), null)));
+        sheet.show();
     }
 
     /**
@@ -831,10 +873,11 @@ public class MainActivity extends AppCompatActivity {
 
     private void launchScanner() {
         IntentIntegrator integrator = new IntentIntegrator(this);
+        integrator.setCaptureActivity(PortraitCaptureActivity.class);
         integrator.setDesiredBarcodeFormats(IntentIntegrator.QR_CODE);
         integrator.setPrompt(getString(R.string.scan_prompt));
         integrator.setBeepEnabled(false);
-        integrator.setOrientationLocked(false);
+        integrator.setOrientationLocked(true);
         integrator.initiateScan();
     }
 
@@ -909,6 +952,14 @@ public class MainActivity extends AppCompatActivity {
         if (list == null) build(false);
         handleDebugPairing(intent);
         handleRelinkIntent(intent);
+        handleScanQrIntent(intent);
+    }
+
+    /** Launcher icon long-press shortcut "Scan QR" opens the portrait scanner immediately. */
+    private void handleScanQrIntent(Intent intent) {
+        if (intent == null || !ACTION_SCAN_QR.equals(intent.getAction())) return;
+        intent.setAction(ACTION_SETUP);
+        launchScanner();
     }
 
     /** From an unreachable tunnel server in web or native mode: open the re-link dialog. */

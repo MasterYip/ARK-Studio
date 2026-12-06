@@ -55,6 +55,9 @@ func (c *reqCtx) agentWrite(path string, body *pyjson.Object, actor string) erro
 	if handled, err := c.agentWorkersPost(path, body); handled { // Go only (routes_workers.go, T-0247)
 		return err
 	}
+	if handled, err := c.agentPeerSessionPost(path, body, actor); handled { // Go only (routes_agentpeer.go)
+		return err
+	}
 	if handled, err := c.agentSessionUpload(path, body, actor); handled {
 		return err
 	}
@@ -183,11 +186,15 @@ func (c *reqCtx) agentWrite(path string, body *pyjson.Object, actor string) erro
 		return c.agentCommentsReply(s, m[1], comment)
 	}
 	if m := reAgentUnitW.FindStringSubmatch(path); m != nil {
+		ownerWarn := c.ownershipWarningForWrite(p, m[1])
 		unit, err := s.UpdateUnit(c.ctx, m[1], body, actor, c.who(p))
 		if err != nil {
 			return err
 		}
 		out := pyjson.NewObject("unit", unit)
+		if ownerWarn != "" {
+			out.Set("ownership_warning", ownerWarn)
+		}
 		c.withReviewWarnings(s, m[1], body, out) // Go only (routes_reviews.go)
 		c.ok(out)
 		return nil

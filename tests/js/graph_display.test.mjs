@@ -36,13 +36,15 @@ test("classification: every old browser setting has a home", () => {
   const view = toMindSettings(GRAPH_DISPLAY_DEFAULTS);
   for (const key of OLD_MIND_KEYS) assert.ok(key in view, key);
   assert.deepEqual(
-    { ...view, imageSize: undefined, localDepth: undefined, localRings: undefined, agentPresence: undefined },
+    { ...view, imageSize: undefined, localDepth: undefined, localRings: undefined, agentPresence: undefined, rememberPositions: undefined },
     { align: "left", autoLayout: true, markerScale: 1.35, markerGap: 0.55, markerArc: 0.4, mindMarkerScale: 0.7,
       showMindImages: true, nodeTransitions: true, imageSize: undefined, localDepth: undefined, localRings: undefined,
-      agentPresence: undefined },
+      agentPresence: undefined, rememberPositions: undefined },
     "built-in defaults are the old MIND_DEFAULTS");
   // T-0043: agent activity on the graphs is on by default.
   assert.equal(view.agentPresence, true);
+  // T-0344: remembering graph positions & view is on by default.
+  assert.equal(view.rememberPositions, true);
 });
 
 test("the client table matches the Go validation (graphdisplay.go)", async () => {
@@ -81,6 +83,15 @@ test("resolution is per setting: personal, then project, then built-in", () => {
   assert.equal(source.mind.auto_layout, "default");
   // Without a project default the built-in value applies to everyone.
   assert.deepEqual(resolveGraphDisplay(null, null).values, JSON.parse(JSON.stringify(GRAPH_DISPLAY_DEFAULTS)));
+  // T-0344: general.remember_positions supports project default + personal override.
+  const projOff = resolveGraphDisplay({ general: { remember_positions: false } }, {});
+  assert.equal(projOff.values.general.remember_positions, false);
+  assert.equal(projOff.source.general.remember_positions, "project");
+  assert.equal(toMindSettings(projOff.values).rememberPositions, false);
+  const personalOn = resolveGraphDisplay({ general: { remember_positions: false } }, { general: { remember_positions: true } });
+  assert.equal(personalOn.values.general.remember_positions, true);
+  assert.equal(personalOn.source.general.remember_positions, "personal");
+  assert.equal(toMindSettings(personalOn.values).rememberPositions, true);
 });
 
 test("a project default reaches everyone who has not overridden it", () => {

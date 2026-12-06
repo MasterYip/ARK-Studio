@@ -97,9 +97,19 @@ func (a *App) NudgeDeps() sessionnudge.Deps {
 				return sessionnudge.Batch{}, err
 			}
 			// Only what is meant for this session (agentwatch routing): answers on
-			// units it wrote, or project-wide ones when no writer can be woken.
-			v := agentwatch.Viewer{User: s.User, AnyAgent: true, Mine: true, Session: s.ID,
-				Self: store.Writer{Session: s.ID}, SessionAlive: a.sessionWakeable, ForYou: true}
+			// units it wrote or is bound to; in multi-session projects never
+			// broadcast unowned/dead-owner items to unrelated sibling sessions.
+			v := agentwatch.Viewer{
+				User:         s.User,
+				AnyAgent:     true,
+				Mine:         true,
+				Session:      s.ID,
+				Self:         store.Writer{Session: s.ID},
+				SessionAlive: a.sessionWakeable,
+				TaskSessions: func(uid string) []string { return a.taskBoundSessions(s.ProjectID, s.User, uid) },
+				MultiSession: a.projectHasMultiSessions(s.ProjectID, s.User),
+				ForYou:       true,
+			}
 			items := agentwatch.Items(batch.Rows, v, nil)
 			a.addGPULogTails(items)
 			if err := withAttachments(ctx, p.Store, items); err != nil { // projectmedia.go (D-0062)
@@ -143,9 +153,16 @@ func (a *App) NudgeDeps() sessionnudge.Deps {
 		},
 		Send: func(s sessionnudge.Session, text string) error {
 			if s.Stopped {
-				// The owner's agent settings (model, provider overrides) as when they continue it.
-				c := &reqCtx{app: a, ctx: context.Background(), user: s.User}
-				_, err := a.Sessions.ContinueSession(c.sessionHooks(), s.ID, text,
+				// The owner's agent settings and session project (so hooks like
+				// CoreRules / CoreRulesVersion resolve the session's own project,
+				// not the server's default).
+				var hooks *sessions.Hooks
+				if ss, err := a.Sessions.Get(s.ID); err == nil && ss != nil {
+					hooks = a.sessionTurnHooks(ss)
+				} else {
+					hooks = (&reqCtx{app: a, ctx: context.Background(), user: s.User}).sessionHooks()
+				}
+				_, err := a.Sessions.ContinueSession(hooks, s.ID, text,
 					sessions.ContinueOptions{Resume: true, Actor: s.User})
 				return err
 			}

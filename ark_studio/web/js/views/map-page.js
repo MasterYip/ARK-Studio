@@ -7,7 +7,7 @@ import { newTypeLabel, viewToggle } from "../components.js";
 export function mapPage(ctx, content) {
   const S = ctx.S;
   return h("div", { class: "page" },
-    h("div", { class: "page-head" },
+    h("div", { class: "page-head", "data-ui-target": "view.map" },
       h("div", null,
         h("h1", { class: "page-title" }, t("map.title")),
         h("p", { class: "page-sub" }, t("map.subtitle"))),

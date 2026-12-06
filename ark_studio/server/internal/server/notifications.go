@@ -85,6 +85,7 @@ var notificationsGoOnly = []PortedRoute{{"goonly:exact:" + notificationsPath, "G
 
 type notifyProject struct {
 	id, name, path string
+	perm           string
 	review         bool // may decide reviews (write or more)
 }
 
@@ -128,8 +129,9 @@ func (c *reqCtx) notifyProjects() ([]notifyProject, string, error) {
 		if id == "" || id == demoID || (only != "" && id != only) {
 			continue
 		}
+		perm := pyjson.Str(o.Value("permission"))
 		out = append(out, notifyProject{id: id, name: pyjson.Str(o.Value("name")), path: pyjson.Str(o.Value("path")),
-			review: mayReview(o.Value("permission"))})
+			perm: perm, review: mayReview(perm)})
 	}
 	return out, scope, nil
 }

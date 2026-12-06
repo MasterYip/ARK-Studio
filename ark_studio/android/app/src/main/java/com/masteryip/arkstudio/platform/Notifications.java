@@ -29,6 +29,7 @@ import androidx.work.WorkManager;
 import androidx.work.Worker;
 import androidx.work.WorkerParameters;
 
+import com.masteryip.arkstudio.AppLanguage;
 import com.masteryip.arkstudio.NotifyOpenActivity;
 import com.masteryip.arkstudio.R;
 import com.masteryip.arkstudio.RunActivity;
@@ -97,6 +98,7 @@ public final class Notifications {
                 c.getString(R.string.notify_ch_other_desc), NotificationManager.IMPORTANCE_LOW);
         channel(manager, CHANNEL, c.getString(R.string.notify_channel), c.getString(R.string.notify_channel_desc),
                 NotificationManager.IMPORTANCE_DEFAULT);
+        LauncherBadges.ensureBadgeChannel(c);
     }
 
     /** Older name, kept for callers. */
@@ -108,6 +110,7 @@ public final class Notifications {
         if (manager.getNotificationChannel(id) != null) return;
         NotificationChannel channel = new NotificationChannel(id, name, importance);
         channel.setDescription(desc);
+        channel.setShowBadge(true);
         manager.createNotificationChannel(channel);
     }
 
@@ -222,7 +225,8 @@ public final class Notifications {
      * Polls every signed-in server; false when all of them were unreachable.
      * Synchronized: the periodic job and the on-open check never overlap.
      */
-    static synchronized boolean pollAll(Context c) {
+    static synchronized boolean pollAll(Context rawCtx) {
+        Context c = AppLanguage.localizedContext(rawCtx);
         feedPrefs(c).edit().putLong(KEY_LAST_POLL, System.currentTimeMillis()).apply();
         NotifyFeed.Settings settings = settings(c);
         boolean offline = false;
@@ -313,20 +317,30 @@ public final class Notifications {
         if (!permitted(c)) return;
         ensureChannels(c);
         ArkClient fastClient = Accounts.client(session).withTimeouts(3500, 5000);
+        int totalPending = 0;
+        for (NotifyFeed.Group group : plan.groups.values()) {
+            totalPending += Math.max(0, group.total());
+        }
         try {
             int enrichedCount = 0;
             for (NotifyFeed.Item item : plan.post) {
                 Enriched extra = enrichedCount < MAX_ENRICH_PER_POLL
                         ? enrichItem(fastClient, item) : new Enriched("", null);
                 enrichedCount++;
-                manager.notify(notificationId(server, item.id),
-                        build(c, session, item, extra, plan.silent).build());
+                android.app.Notification n = build(c, session, item, extra, plan.silent).build();
+                LauncherBadges.applyXiaomiCount(n, Math.max(1, totalPending));
+                manager.notify(notificationId(server, item.id), n);
             }
             for (NotifyFeed.Group group : plan.groups.values()) {
-                manager.notify(summaryId(server, group.projectId), summary(c, session, group, plan.silent).build());
+                android.app.Notification sum = summary(c, session, group, plan.silent).build();
+                LauncherBadges.applyXiaomiCount(sum, Math.max(1, totalPending));
+                manager.notify(summaryId(server, group.projectId), sum);
             }
         } catch (SecurityException revoked) {
             // permission withdrawn between check and post
+        }
+        if (totalPending > 0) {
+            LauncherBadges.syncFromPoll(c, Math.max(totalPending, LauncherBadges.lastCount()));
         }
     }
 
@@ -612,6 +626,7 @@ public final class Notifications {
                 .setContentText(text)
                 .setStyle(inbox)
                 .setNumber(g.total())
+                .setBadgeIconType(NotificationCompat.BADGE_ICON_SMALL)
                 .setGroup(GROUP_PREFIX + server + "|" + g.projectId)
                 .setGroupSummary(true)
                 .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
@@ -624,6 +639,7 @@ public final class Notifications {
     /** Removes every feed notification and forgets the feed state (notifications turned off). */
     public static void clearAll(Context c) {
         NotificationManagerCompat.from(c).cancelAll();
+        LauncherBadges.clear(c);
         SharedPreferences prefs = feedPrefs(c);
         SharedPreferences.Editor edit = prefs.edit();
         for (String key : prefs.getAll().keySet()) {

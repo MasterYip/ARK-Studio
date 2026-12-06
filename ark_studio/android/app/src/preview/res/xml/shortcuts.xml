@@ -1,6 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
     <shortcut
+        android:shortcutId="scan_qr"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_scan_qr"
+        android:shortcutShortLabel="@string/shortcut_scan_qr"
+        android:shortcutLongLabel="@string/shortcut_scan_qr_long">
+        <intent
+            android:action="com.masteryip.arkstudio.preview.SCAN_QR"
+            android:targetClass="com.masteryip.arkstudio.MainActivity"
+            android:targetPackage="com.masteryip.arkstudio.preview" />
+    </shortcut>
+    <shortcut
         android:shortcutId="change_server"
         android:enabled="true"
         android:icon="@mipmap/ic_launcher_white"

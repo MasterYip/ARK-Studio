@@ -7,6 +7,11 @@
 const PREFIX = "ark.forcePos.v1:";
 const INDEX_KEY = `${PREFIX}__index`;
 const MAX_ENTRIES = 24;
+const MAX_COORD = 1e5;
+
+function validCoord(v) {
+  return Number.isFinite(v) && Math.abs(v) <= MAX_COORD;
+}
 
 function defaultStorage() {
   try {
@@ -72,12 +77,10 @@ export function loadForcePositions(dim, scopeKey, storage = defaultStorage()) {
     const is3d = dim === "3d";
     for (const [nk, coords] of Object.entries(map)) {
       if (!Array.isArray(coords)) continue;
-      const x = Number(coords[0]);
-      const y = Number(coords[1]);
-      if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+      const [x, y, z] = coords;
+      if (!validCoord(x) || !validCoord(y)) continue;
       if (is3d) {
-        const z = Number(coords[2]);
-        if (!Number.isFinite(z)) continue;
+        if (!validCoord(z)) continue;
         out.set(nk, { x, y, z });
       } else {
         out.set(nk, { x, y });
@@ -101,12 +104,10 @@ export function saveForcePositions(dim, scopeKey, entries, storage = defaultStor
   let count = 0;
   for (const [nk, pos] of entries) {
     if (!nk || !pos) continue;
-    const x = Number(pos.x);
-    const y = Number(pos.y);
-    if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+    const { x, y, z } = pos;
+    if (!validCoord(x) || !validCoord(y)) continue;
     if (is3d) {
-      const z = Number(pos.z);
-      if (!Number.isFinite(z)) continue;
+      if (!validCoord(z)) continue;
       packed[nk] = [round1(x), round1(y), round1(z)];
     } else {
       packed[nk] = [round1(x), round1(y)];

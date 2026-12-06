@@ -7,6 +7,7 @@ public final class ArkApplication extends Application {
     @Override
     public void onCreate() {
         super.onCreate();
+        BadgeStore.init(this);
         ThemeGuard.applySavedNightMode(this);
         AppLanguage.applySaved(this);
         com.masteryip.arkstudio.ui.MarkdownView.setRichRenderer(RichDocumentView::create);

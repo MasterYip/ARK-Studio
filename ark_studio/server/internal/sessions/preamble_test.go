@@ -65,3 +65,68 @@ func TestSessionPreambleStart(t *testing.T) {
 		t.Fatal("a choice without an id")
 	}
 }
+
+func TestProviderProfileGuidanceAutoCompose(t *testing.T) {
+	m := &Manager{}
+	h := &Hooks{CoreRules: func(string, string) string { return "CORE RULES" }}
+	ref := pyjson.NewObject("id", "prj_1", "name", "Demo")
+	env := []string{"ARKT=arka_secretsecretsecret", "ARK_WAKE=ark"}
+
+	cases := []struct {
+		platform string
+		model    string
+		wants    []string
+	}{
+		{
+			platform: PlatformAntigravity,
+			model:    "gemini-4-neon-high",
+			wants:    []string{"Provider workflow (Antigravity)", "invoke_subagent", "run_command", "schedule", "Gemini on Antigravity"},
+		},
+		{
+			platform: PlatformAntigravity,
+			model:    "claude-sonnet-4-5",
+			wants:    []string{"Provider workflow (Antigravity)", "invoke_subagent"},
+		},
+		{
+			platform: "gemini",
+			model:    "gemini-2.5-pro",
+			wants:    []string{"Provider workflow (Gemini CLI)", "codebase_investigator", "is_background: true"},
+		},
+		{
+			platform: "claude",
+			model:    "claude-opus-4-6",
+			wants:    []string{"Provider workflow (Claude Code)", "Agent/Task", "run_in_background: true"},
+		},
+		{
+			platform: "codex",
+			model:    "gpt-5-codex",
+			wants:    []string{"Provider workflow (Codex)", "spawn_agent"},
+		},
+	}
+	for _, tc := range cases {
+		s := &Session{ID: "s_prov1", Meta: pyjson.NewObject("access_mode", "full_access", "platform", tc.platform, "model", tc.model)}
+		st := &sessionstart.Start{Mode: sessionstart.ModeContinue, Text: "Start: continue T-0001."}
+		out := m.sessionPreamble(h, s, pyjson.NewObject("id", tc.platform), ref, env, "ann", st)
+		for _, want := range tc.wants {
+			if !strings.Contains(out, want) {
+				t.Errorf("%s/%s preamble missing %q:\n%s", tc.platform, tc.model, want, out)
+			}
+		}
+		if !strings.Contains(out, "Task ownership & peer sessions") || !strings.Contains(out, "/api/agent/v1/sessions/<id>/message") {
+			t.Errorf("%s preamble missing task ownership & peer session guidance:\n%s", tc.platform, out)
+		}
+		if !strings.HasSuffix(out, st.Text) {
+			t.Errorf("%s preamble must keep Start text last", tc.platform)
+		}
+	}
+	// Non-Gemini model on Antigravity should not include the Gemini model note.
+	sClaudeAgy := &Session{ID: "s_prov2", Meta: pyjson.NewObject("access_mode", "full_access", "platform", PlatformAntigravity, "model", "claude-sonnet")}
+	outClaudeAgy := m.sessionPreamble(h, sClaudeAgy, pyjson.NewObject("id", PlatformAntigravity), ref, env, "ann", nil)
+	if strings.Contains(outClaudeAgy, "Gemini on Antigravity") {
+		t.Errorf("non-Gemini Antigravity session should not include Gemini model note:\n%s", outClaudeAgy)
+	}
+	// Unknown platform adds no provider guidance lines.
+	if got := providerProfileGuidance("custom-cli", "", "read_only"); len(got) != 0 {
+		t.Errorf("unknown platform got %v, want empty", got)
+	}
+}

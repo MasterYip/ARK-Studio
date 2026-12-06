@@ -45,6 +45,91 @@ const GRAPH_INSTANCES = new Set();
 // keeps a project's cameras across a project switch and a reload).
 const GRAPH_CAMERAS = new Map();
 
+export const MAX_GRAPH_COORD = 1e5;
+const CAMERA_ZOOM_MIN = 0.05;
+const CAMERA_ZOOM_MAX = 10;
+const MIND_IMAGE_CACHE_MAX = 200;
+
+export function rememberGraphPositionsEnabled() {
+  return getMindSettings().rememberPositions !== false;
+}
+
+function isValidGraphCoord(x, y) {
+  return Number.isFinite(x) && Number.isFinite(y)
+    && Math.abs(x) <= MAX_GRAPH_COORD && Math.abs(y) <= MAX_GRAPH_COORD;
+}
+
+function isValidGraphCamera(camera, { minZoom = CAMERA_ZOOM_MIN, maxZoom = CAMERA_ZOOM_MAX } = {}) {
+  return Boolean(
+    camera
+    && Number.isFinite(camera.zoom)
+    && camera.zoom >= minZoom && camera.zoom <= maxZoom
+    && isValidGraphCoord(camera.pan?.x, camera.pan?.y)
+  );
+}
+
+/** Clear in-memory graph cameras, node position caches and live 3D/manual flags. */
+export function clearGraphMemoryCache() {
+  GRAPH_CAMERAS.clear();
+  POS_CACHE.clear();
+  for (const graph of GRAPH_INSTANCES) {
+    graph._pos3d = null;
+    for (const node of graph.nodes || []) delete node.mindManual;
+  }
+}
+
+/**
+ * Clear all remembered graph positions, views and 3D choices from memory and
+ * browser storage while preserving non-graph project state.
+ */
+export function clearSavedGraphMemory({ storage } = {}) {
+  clearGraphMemoryCache();
+  let store = storage;
+  if (store === undefined) {
+    try { store = globalThis.localStorage || null; } catch { store = null; }
+  }
+  if (!store) return 0;
+  const keys = [];
+  try {
+    if (typeof store.length === "number" && typeof store.key === "function") {
+      for (let i = 0; i < store.length; i += 1) {
+        const k = store.key(i);
+        if (typeof k === "string") keys.push(k);
+      }
+    } else if (typeof store.keys === "function") {
+      for (const k of store.keys()) if (typeof k === "string") keys.push(k);
+    } else {
+      for (const k of Object.keys(store)) keys.push(k);
+    }
+  } catch { /* storage unavailable */ }
+  let cleared = 0;
+  for (const key of keys) {
+    if (key.startsWith("ark.nodeGraph.")
+        || key.startsWith("ark.graph3d.view.v1")
+        || key.startsWith("ark.resourcesGraph.positions")
+        || key.startsWith("ark.forcePos.v1:")) {
+      try { store.removeItem(key); cleared += 1; } catch { /* ignore */ }
+    } else if (key.startsWith("ark.projectState.v1.")) {
+      try {
+        const parsed = JSON.parse(store.getItem(key) || "null");
+        if (parsed && typeof parsed === "object" && parsed.projects && typeof parsed.projects === "object") {
+          let modified = false;
+          for (const snap of Object.values(parsed.projects)) {
+            if (snap && typeof snap === "object" && snap.cameras && typeof snap.cameras === "object"
+                && Object.keys(snap.cameras).length > 0) {
+              snap.cameras = {};
+              modified = true;
+              cleared += 1;
+            }
+          }
+          if (modified) store.setItem(key, JSON.stringify(parsed));
+        }
+      } catch { /* ignore corrupted snapshot */ }
+    }
+  }
+  return cleared;
+}
+
 /** Every remembered camera as [key, {zoom, pan, layout}], plus the live graphs' current ones. */
 /** The live graph views (browser tests and the console look at their state). */
 export function liveGraphs() {
@@ -52,17 +137,24 @@ export function liveGraphs() {
 }
 
 export function graphCameraEntries() {
-  const out = new Map(GRAPH_CAMERAS);
+  if (!rememberGraphPositionsEnabled()) return [];
+  const out = new Map();
+  for (const [key, camera] of GRAPH_CAMERAS) {
+    if (isValidGraphCamera(camera)) out.set(key, camera);
+  }
   for (const graph of GRAPH_INSTANCES) {
-    if (graph.cameraKey && graph._fitted) out.set(graph.cameraKey, { zoom: graph.zoom, pan: { ...graph.pan }, layout: graph.layout });
+    if (graph.cameraKey && graph._fitted && isValidGraphCamera({ zoom: graph.zoom, pan: graph.pan })) {
+      out.set(graph.cameraKey, { zoom: graph.zoom, pan: { ...graph.pan }, layout: graph.layout });
+    }
   }
   return [...out.entries()];
 }
 
 /** Remember cameras (project-state-model.js snapshot) for views opened next. */
 export function seedGraphCameras(cameras = {}) {
+  if (!rememberGraphPositionsEnabled()) return;
   for (const [key, camera] of Object.entries(cameras || {})) {
-    if (camera?.pan) GRAPH_CAMERAS.set(key, { zoom: camera.zoom, pan: { ...camera.pan }, layout: camera.layout });
+    if (isValidGraphCamera(camera)) GRAPH_CAMERAS.set(key, { zoom: camera.zoom, pan: { ...camera.pan }, layout: camera.layout });
   }
 }
 let ACTIVE_PHYSICS = normalizeGraphPhysics(GRAPH_DEFAULTS);
@@ -196,12 +288,20 @@ function imageMediaSrc(item) {
 function cachedMindImage(src, onChange) {
   if (!src) return null;
   const existing = MIND_IMAGE_CACHE.get(src);
-  if (existing) return existing.complete ? existing : (existing.failed ? null : existing);
+  if (existing) {
+    MIND_IMAGE_CACHE.delete(src);
+    MIND_IMAGE_CACHE.set(src, existing);
+    return existing.complete ? existing : (existing.failed ? null : existing);
+  }
   const image = new Image();
   image.onload = () => onChange?.();
   image.onerror = () => { image.failed = true; };
   image.src = src;
   MIND_IMAGE_CACHE.set(src, image);
+  while (MIND_IMAGE_CACHE.size > MIND_IMAGE_CACHE_MAX) {
+    const oldest = MIND_IMAGE_CACHE.keys().next().value;
+    MIND_IMAGE_CACHE.delete(oldest);
+  }
   return image;
 }
 
@@ -453,13 +553,14 @@ export class GraphView {
 
   // Whether 3D was the last choice on this page (only offered with Force).
   _saved3D() {
+    if (!rememberGraphPositionsEnabled()) return false;
     return Boolean(this.view3dBtn) && loadViewChoice(globalThis.localStorage, currentUsername(), this._view3dPage()) === "3d";
   }
 
   /** Show (true) or leave (false) the 3D view of this graph. */
   async set3D(on, { persist = true } = {}) {
     const user = currentUsername();
-    if (persist) saveViewChoice(globalThis.localStorage, user, this._view3dPage(), on ? "3d" : "2d");
+    if (persist && rememberGraphPositionsEnabled()) saveViewChoice(globalThis.localStorage, user, this._view3dPage(), on ? "3d" : "2d");
     if (!on) {
       if (!this._view3d) return;
       this._view3d.destroy();
@@ -1169,7 +1270,14 @@ export class GraphView {
   }
 
   _forceCacheEnabled() {
-    return Boolean(this.cameraKey && this.opts.persistForcePositions !== false && !this.opts.sandbox && !this.opts.backdrop && !this.opts.localGraph);
+    return Boolean(
+      rememberGraphPositionsEnabled()
+      && this.cameraKey
+      && this.opts.persistForcePositions !== false
+      && !this.opts.sandbox
+      && !this.opts.backdrop
+      && !this.opts.localGraph
+    );
   }
 
   _loadForcePositions() {
@@ -1195,13 +1303,30 @@ export class GraphView {
   }
 
   _loadNodeGraphState() {
+    if (!rememberGraphPositionsEnabled()) return { positions: {}, bends: {}, widths: {} };
     try {
       const parsed = this.opts.nodeLayoutStore
         ? (this.opts.nodeLayoutStore.load() || {})
         : JSON.parse(localStorage.getItem(this.nodeGraphKey) || "{}");
+      const positions = {};
+      if (parsed?.positions && typeof parsed.positions === "object") {
+        for (const [key, pos] of Object.entries(parsed.positions)) {
+          if (pos && typeof pos === "object" && isValidGraphCoord(pos.x, pos.y)) {
+            positions[key] = { x: pos.x, y: pos.y };
+          }
+        }
+      }
+      const bends = {};
+      if (parsed?.bends && typeof parsed.bends === "object") {
+        for (const [key, bend] of Object.entries(parsed.bends)) {
+          if (bend && typeof bend === "object" && isValidGraphCoord(bend.x, bend.y)) {
+            bends[key] = { x: bend.x, y: bend.y };
+          }
+        }
+      }
       return {
-        positions: parsed?.positions && typeof parsed.positions === "object" ? parsed.positions : {},
-        bends: parsed?.bends && typeof parsed.bends === "object" ? parsed.bends : {},
+        positions,
+        bends,
         widths: parsed?.widths && typeof parsed.widths === "object" ? parsed.widths : {},
       };
     } catch {
@@ -1211,18 +1336,20 @@ export class GraphView {
 
   _saveNodeGraphState() {
     // The timeline graph is laid out automatically; it never stores positions.
-    if (this.layout !== "node") return;
+    if (this.layout !== "node" || !rememberGraphPositionsEnabled()) return;
     try {
       const state = { positions: {}, bends: {}, widths: {} };
       for (const node of this.nodes) {
-        if (Number.isFinite(node.x) && Number.isFinite(node.y)) {
+        if (isValidGraphCoord(node.x, node.y)) {
           state.positions[node.uid || String(node.id)] = { x: node.x, y: node.y };
         }
         // The card width the user dragged (null = automatic).
         state.widths[node.uid || String(node.id)] = cleanCardWidth(node.nodeW);
       }
       for (const edge of this.edges) {
-        if (edge.routeBend) state.bends[String(edge.id)] = { x: edge.routeBend.x, y: edge.routeBend.y };
+        if (edge.routeBend && isValidGraphCoord(edge.routeBend.x, edge.routeBend.y)) {
+          state.bends[String(edge.id)] = { x: edge.routeBend.x, y: edge.routeBend.y };
+        }
       }
       if (this.opts.nodeLayoutStore) {
         this.opts.nodeLayoutStore.save(state);
@@ -2185,8 +2312,9 @@ export class GraphView {
     const previousCamera = preserveCamera
       ? { zoom: this.zoom, pan: { ...this.pan } }
       : null;
-    const cache = POS_CACHE.get(this.id) || new Map();
-    POS_CACHE.set(this.id, cache);
+    const remember = rememberGraphPositionsEnabled();
+    const cache = remember ? (POS_CACHE.get(this.id) || new Map()) : null;
+    if (cache) POS_CACHE.set(this.id, cache);
     const old = new Map(this.nodes.map((n) => [n.id, n]));
     const incomingIds = new Set(nodes.map((n) => n.id));
     const now = performance.now();
@@ -2218,14 +2346,16 @@ export class GraphView {
     let entered = 0;
     this.nodes = nodes.map((raw) => {
       const node = { ...raw };
-      const prev = old.get(node.id) || cache.get(node.id);
-      if (prev && Number.isFinite(prev.x) && Number.isFinite(prev.y)) {
+      const prev = (remember || preserveCamera ? old.get(node.id) : null) || cache?.get(node.id);
+      if (prev && isValidGraphCoord(prev.x, prev.y)) {
         node.x = prev.x; node.y = prev.y;
         // A card dragged in Mind keeps its place through data refreshes.
-        if (prev.mindManual) node.mindManual = true;
-      } else if (persistedForce.size) {
+        if (remember) {
+          if (prev.mindManual) node.mindManual = true;
+        }
+      } else if (remember && persistedForce.size) {
         const saved = persistedForce.get(nodePositionKey(node));
-        if (saved && Number.isFinite(saved.x) && Number.isFinite(saved.y)) {
+        if (saved && isValidGraphCoord(saved.x, saved.y)) {
           node.x = saved.x; node.y = saved.y;
           restoredFromDisk += 1;
         }
@@ -2338,7 +2468,8 @@ export class GraphView {
     // The remembered camera applies to the first data only: later data
     // (a filter change) keeps the current camera.  It is dropped when it
     // shows none of the nodes (it was left for another node set).
-    const camera = this.cameraKey && !this._fitted ? GRAPH_CAMERAS.get(this.cameraKey) : null;
+    const rawCamera = remember && this.cameraKey && !this._fitted ? GRAPH_CAMERAS.get(this.cameraKey) : null;
+    const camera = isValidGraphCamera(rawCamera) ? rawCamera : null;
     if (camera && camera.layout === this.layout) {
       const fitted = { zoom: this.zoom, pan: { ...this.pan } };
       this.zoom = camera.zoom;
@@ -2937,8 +3068,12 @@ export class GraphView {
       sum += moved;
       if (moved > max) max = moved;
     }
-    const cache = POS_CACHE.get(this.id);
-    if (cache) for (const node of nodes) cache.set(node.id, { x: node.x, y: node.y });
+    if (rememberGraphPositionsEnabled()) {
+      const cache = POS_CACHE.get(this.id);
+      if (cache) for (const node of nodes) {
+        if (isValidGraphCoord(node.x, node.y)) cache.set(node.id, { x: node.x, y: node.y });
+      }
+    }
     return { mean: sum / nodes.length, max };
   }
 
@@ -6738,6 +6873,7 @@ export class GraphView {
 
   _scheduleDraw() {
     if (this._drawFrame || this._destroyed) return;
+    if (typeof requestAnimationFrame !== "function") { this._draw(); return; }
     this._drawFrame = requestAnimationFrame(() => {
       this._drawFrame = 0;
       if (!this._destroyed) this._draw();
@@ -6771,7 +6907,10 @@ export class GraphView {
       this._pasteImageHandler = null;
     }
     this._hideGhost();
-    if (this.cameraKey) GRAPH_CAMERAS.set(this.cameraKey, { zoom: this.zoom, pan: { ...this.pan }, layout: this.layout });
+    if (rememberGraphPositionsEnabled() && this.cameraKey && this._fitted
+        && isValidGraphCamera({ zoom: this.zoom, pan: this.pan })) {
+      GRAPH_CAMERAS.set(this.cameraKey, { zoom: this.zoom, pan: { ...this.pan }, layout: this.layout });
+    }
     this._closeEditor(true);
     this._unwatchLineDrag();
     this.linkDrag = null;

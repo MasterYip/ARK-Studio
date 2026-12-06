@@ -1,20 +1,55 @@
-// The @ member picker: typing "@" in a comment, reply or note box opens a
-// small list of the project's members (GET /api/project/assignees, the
-// people with access to the project), filtered as you type; ↑ / ↓ move,
-// Enter or Tab inserts "@username ", Esc closes.  The server turns the
-// name into a mention notice (store/mentions.go).  Attached by delegation
-// to every box matching MENTION_BOXES, so new boxes need no wiring.
+// The @ mention picker: typing "@" in a comment, reply or note box opens a
+// list of the project's members and mentionable agents (GET /api/project/mentions,
+// falling back to /api/project/assignees on older servers), filtered as you type;
+// ↑ / ↓ move, Enter or Tab inserts "@handle ", Esc closes.  Attached by
+// delegation to every box matching MENTION_BOXES, so new boxes need no wiring.
 // Pure parts: mention-model.js.
 import { h } from "./dom.js";
 import { t } from "./i18n.js";
-import { tabProjectId } from "./api.js";
+import { api, tabProjectId } from "./api.js";
 import { loadAssignees } from "./assignee.js";
 import { currentUsername, userAvatar } from "./users.js";
-import { filterMembers, insertMention, mentionQuery, moveIndex } from "./mention-model.js";
+import { filterMentionCandidates, insertMention, mentionQuery, moveIndex } from "./mention-model.js";
 
 export const MENTION_BOXES = ".comments-input, .comment-reply-input, .needs-inline-input, .mb-input, textarea[data-mentions]";
 
+const CACHE_TTL_MS = 15_000;
+const FALLBACK_AGENTS = [{ handle: "agent", label: "Agent", kind: "generic", online: true }];
+const mentionCache = new Map(); // projectKey -> { data, at, promise }
+
 let state = null; // { box, start, items, at, el }
+
+function loadMentions(projectId = "") {
+  const key = String(projectId || tabProjectId() || "");
+  let entry = mentionCache.get(key);
+  if (!entry) { entry = { data: null, at: 0, promise: null }; mentionCache.set(key, entry); }
+  if (entry.promise) return entry.promise;
+  if (entry.data && Date.now() - entry.at < CACHE_TTL_MS) return Promise.resolve(entry.data);
+  entry.promise = api.projectMentions(key)
+    .then((data) => {
+      const normalized = {
+        users: Array.isArray(data?.users) ? data.users : [],
+        agents: Array.isArray(data?.agents) ? data.agents : FALLBACK_AGENTS,
+        me: data?.me || "",
+      };
+      entry.data = normalized;
+      entry.at = Date.now();
+      return normalized;
+    })
+    .catch(async () => {
+      const fallback = await loadAssignees(key).catch(() => null);
+      const normalized = {
+        users: Array.isArray(fallback?.users) ? fallback.users : [],
+        agents: FALLBACK_AGENTS,
+        me: fallback?.me || "",
+      };
+      entry.data = normalized;
+      entry.at = Date.now();
+      return normalized;
+    })
+    .finally(() => { entry.promise = null; });
+  return entry.promise;
+}
 
 function close() {
   state?.el.remove();
@@ -23,7 +58,7 @@ function close() {
 
 function place(el, box) {
   const r = box.getBoundingClientRect();
-  el.style.left = `${Math.max(8, Math.min(r.left, innerWidth - 268))}px`;
+  el.style.left = `${Math.max(8, Math.min(r.left, innerWidth - 348))}px`;
   const below = innerHeight - r.bottom;
   if (below > 230 || below > r.top) { el.style.top = `${r.bottom + 4}px`; el.style.bottom = ""; }
   else { el.style.bottom = `${innerHeight - r.top + 4}px`; el.style.top = ""; }
@@ -35,20 +70,41 @@ function pick(i) {
   const { box, start } = state;
   close();
   if (!m) return;
-  const next = insertMention(box.value, start, box.selectionStart, m.username);
+  const next = insertMention(box.value, start, box.selectionStart, m.handle);
   box.value = next.text;
   box.setSelectionRange(next.caret, next.caret);
   box.dispatchEvent(new Event("input", { bubbles: true }));
   box.focus();
 }
 
+function renderItem(m, i, at) {
+  const common = {
+    class: `mention-item${m.kind === "agent" ? " is-agent" : ""}${i === at ? " on" : ""}`,
+    role: "option",
+    "aria-selected": String(i === at),
+    dataset: { handle: m.handle, kind: m.kind, ...(m.kind === "user" ? { username: m.handle } : {}) },
+    title: `${m.label} (@${m.handle})`,
+    onmousedown: (event) => { event.preventDefault(); pick(i); },
+  };
+  if (m.kind === "agent") {
+    return h("div", common,
+      h("span", { class: `mention-dot${m.online ? " on" : ""}`, "aria-hidden": "true" }),
+      h("span", { class: "mention-agent-badge" }, t("mention.agent")),
+      h("span", { class: "mention-name" }, m.label),
+      m.platform ? h("span", { class: "mention-meta" }, m.platform) : null,
+      h("span", { class: "mention-user" }, m.sublabel));
+  }
+  return h("div", common,
+    userAvatar(m.handle, { size: "sm", title: false }),
+    h("span", { class: "mention-name" }, m.label),
+    h("span", { class: "mention-user" }, m.sublabel));
+}
+
 function paint() {
   const { el, items, at } = state;
-  el.replaceChildren(...(items.length ? items.map((m, i) => h("div", {
-    class: `mention-item${i === at ? " on" : ""}`, role: "option", "aria-selected": String(i === at), dataset: { username: m.username },
-    onmousedown: (event) => { event.preventDefault(); pick(i); },
-  }, userAvatar(m.username, { size: "sm", title: false }), h("span", { class: "mention-name" }, m.display_name || m.username),
-  h("span", { class: "mention-user" }, `@${m.username}`))) : [h("div", { class: "mention-empty" }, t("mention.none"))]));
+  el.replaceChildren(...(items.length
+    ? items.map((m, i) => renderItem(m, i, at))
+    : [h("div", { class: "mention-empty" }, t("mention.none"))]));
 }
 
 async function update(box) {
@@ -56,11 +112,15 @@ async function update(box) {
   if (!q) { if (state?.box === box) close(); return; }
   const host = box.closest?.("[data-project], [data-hc-project]");
   const projectId = host?.dataset?.project || host?.dataset?.hcProject || tabProjectId();
-  const data = await loadAssignees(projectId).catch(() => null);
+  const data = await loadMentions(projectId).catch(() => null);
   if (document.activeElement !== box) return;
   const again = mentionQuery(box.value, box.selectionStart);
   if (!again) return;
-  const items = filterMembers(data?.users || [], again.query, { exclude: currentUsername() || data?.me || "" });
+  const items = filterMentionCandidates(
+    { users: data?.users || [], agents: data?.agents || [] },
+    again.query,
+    { exclude: currentUsername() || data?.me || "" },
+  );
   if (!state || state.box !== box) {
     close();
     const el = h("div", { class: "mention-pop", role: "listbox", "aria-label": t("mention.title") });
@@ -83,7 +143,7 @@ function enable() {
   document.addEventListener("keydown", (event) => {
     if (!state || event.target !== state.box) return;
     const n = state.items.length;
-    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+    if ((event.key === "ArrowDown" || event.key === "ArrowUp") && n > 0) {
       event.preventDefault(); event.stopImmediatePropagation();
       state.at = moveIndex(state.at, event.key === "ArrowDown" ? 1 : -1, n);
       paint();

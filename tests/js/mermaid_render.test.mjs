@@ -100,6 +100,12 @@ async function loadDom({ mermaid, failImport = false } = {}) {
     "./graph-core.js": { TYPE_COLORS: {}, typeColor: () => "#000" },
     "./dark-soft.js": { displayColor: (color) => color },
   };
+  const domCore = new vm.SourceTextModule(await readFile(new URL("dom-core.js", WEB), "utf8"), { identifier: "dom-core.js", context });
+  await domCore.link((specifier) => {
+    if (!stubs[specifier]) throw new Error(`unexpected dom-core import ${specifier}`);
+    return synthetic(stubs[specifier]);
+  });
+  await domCore.evaluate();
   const source = await readFile(new URL("dom.js", WEB), "utf8");
   const dom = new vm.SourceTextModule(source, {
     identifier: "dom.js", context,
@@ -114,6 +120,7 @@ async function loadDom({ mermaid, failImport = false } = {}) {
   });
   await dom.link(async (specifier) => {
     if (specifier === "./rich-model.js") return model;
+    if (specifier === "./dom-core.js") return domCore;
     if (!stubs[specifier]) throw new Error(`unexpected import ${specifier}`);
     return synthetic(stubs[specifier]);
   });

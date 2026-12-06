@@ -1,5 +1,5 @@
 import { icon } from "./icons.js";
-import { t, locale, typeLabel } from "./i18n.js";
+import { t } from "./i18n.js";
 import { authenticatedUrl } from "./api.js";
 import { saveDownload } from "./download-link.js";
 import { resolveRichUrl, embedKind, hashText, isVizLang, EXPLICIT_ANCHOR_RE, headingAnchors, mermaidNaturalSize, bareWebLinks, standaloneWebUrl } from "./rich-model.js";
@@ -7,239 +7,51 @@ import { vizBlock } from "./viz.js";
 import { sanitizeRichHtml } from "./rich-html.js";
 import { attachInlineVideoAutoplay } from "./video-preview.js";
 import { markdownTokens, markdownInlineTokens, unitLinkRef, bareUnitRefs } from "./markdown.js";
-
-import { displayColor } from "./dark-soft.js";
-import { TYPE_COLORS as FORCE_TYPE_COLORS, typeColor as graphTypeColor } from "./graph-core.js";
-export const TYPE_COLORS = FORCE_TYPE_COLORS;
-export function typeColor(type) { return graphTypeColor(type); }
-export const STATUS_COLORS = {
-  inbox: "#94a3b8", open: "#60a5fa", active: "#22c55e", review: "#f59e0b",
-  blocked: "#ef4444", done: "#14b8a6", abandoned: "#b45309", archived: "#64748b",
-};
-export const IMP_COLORS = { p0: "#ef4444", p1: "#f59e0b", p2: "#3b82f6", p3: "#64748b" };
-
-export function statusColor(status) { return displayColor(STATUS_COLORS[status] || "#94a3b8"); }
-export function impColor(imp) { return displayColor(IMP_COLORS[imp] || "#94a3b8"); }
-
-export function h(tag, props, ...children) {
-  const el = document.createElement(tag);
-  if (props && typeof props === "object" && !(props instanceof Node) && !Array.isArray(props)) {
-    for (const [key, value] of Object.entries(props)) {
-      if (value === undefined || value === null || value === false) continue;
-      if (key === "class" || key === "className") el.className = value;
-      else if (key === "text") el.textContent = value;
-      else if (key === "html") el.innerHTML = value;
-      else if (key === "style") {
-        if (typeof value === "string") el.setAttribute("style", value.replace(/(font-size\s*:\s*)([\d.]+)px/gi,
-          (_, prefix, size) => `${prefix}${Number(size) / 16}rem`));
-        else {
-          for (const [prop, raw] of Object.entries(value)) {
-            if (raw === null || raw === undefined) continue;
-            if (prop.startsWith("--")) el.style.setProperty(prop, String(raw));
-            else el.style[prop] = prop === "fontSize" && /^[\d.]+px$/.test(String(raw))
-              ? `${parseFloat(raw) / 16}rem` : raw;
-          }
-        }
-      } else if (key === "dataset") Object.assign(el.dataset, value);
-      else if (key.startsWith("on") && typeof value === "function") {
-        el.addEventListener(key.slice(2).toLowerCase(), value);
-      } else if (key === "value") el.value = value;
-      else if (key === "checked" || key === "disabled" || key === "selected") el[key] = Boolean(value);
-      else if (key === "muted") { el.muted = Boolean(value); if (value) el.setAttribute("muted", ""); }
-      else if (key === "playsInline" || key === "playsinline") { el.playsInline = Boolean(value); if (value) el.setAttribute("playsinline", ""); }
-      else if (key === "ref" && typeof value === "function") value(el);
-      else if (value === true) el.setAttribute(key, "");
-      else el.setAttribute(key, value);
-    }
-  } else if (props !== undefined) {
-    children.unshift(props);
-  }
-  append(el, children);
-  return el;
-}
-
-/**
- * Size a textarea to its content (shown whole by default) and keep it in
- * step while typing; the person can still drag it taller or shorter.
- */
-export function autoGrowTextarea(el, { max = 0, resizable = false } = {}) {
-  let dragged = false;
-  let lastWidth = -1;
-  const fit = () => {
-    if (dragged) return;
-    if (!el.isConnected) { requestAnimationFrame(fit); return; }
-    if (el.offsetParent === null && el.clientWidth === 0) return;
-    el.style.height = "auto";
-    const full = el.scrollHeight + 2;
-    if (full <= 2) return;
-    const capped = max && full > max;
-    el.style.height = `${capped ? max : full}px`;
-    el.style.overflowY = capped ? "auto" : "hidden";
-  };
-  el.classList.add("autogrow");
-  if (!resizable) el.classList.add("autogrow-auto");
-  el.addEventListener("input", fit);
-  if (resizable) {
-    // A drag on the resize handle wins over auto-fit for this textarea.
-    el.addEventListener("pointerdown", (event) => {
-      const r = el.getBoundingClientRect();
-      if (event.clientX > r.right - 18 && event.clientY > r.bottom - 18) dragged = true;
-    });
-  }
-  if (typeof ResizeObserver === "function") {
-    const ro = new ResizeObserver(() => {
-      if (!el.isConnected) { ro.disconnect(); return; }
-      const w = el.clientWidth;
-      if (w > 0 && w !== lastWidth) {
-        lastWidth = w;
-        fit();
-      }
-    });
-    ro.observe(el);
-  }
-  requestAnimationFrame(fit);
-  return el;
-}
-
-export function append(el, children) {
-  for (const child of children.flat(Infinity)) {
-    if (child === null || child === undefined || child === false) continue;
-    if (Array.isArray(child)) append(el, child);
-    else if (child instanceof Node) el.appendChild(child);
-    else el.appendChild(document.createTextNode(String(child)));
-  }
-  return el;
-}
-
-export function clear(el) {
-  while (el.firstChild) el.removeChild(el.firstChild);
-  return el;
-}
-
-export function mount(el, ...children) {
-  clear(el);
-  append(el, children);
-  return el;
-}
-
-export function iconBtn(name, title, onclick, cls = "icon-btn") {
-  return h("button", { class: cls, title, "aria-label": title, onclick }, icon(name));
-}
-
-export function typeBadge(type, extra = "") {
-  return h("span", { class: `type-badge ${extra}`.trim(), style: { "--type-color": typeColor(type) } }, typeLabel(type));
-}
-
-export function statusPill(status, extra = "") {
-  return h("span", { class: `status-pill status-${status} ${extra}`.trim(), style: { "--status-color": statusColor(status) } },
-    h("i"), t(`status.${status}`) === `status.${status}` ? status : t(`status.${status}`));
-}
-
-export function impDot(importance) {
-  return h("span", { class: "importance", style: { "--imp-color": impColor(importance) }, title: `${t("common.importance")}: ${importance}` },
-    importance.toUpperCase());
-}
-
-export function tagChip(tag, { onClick = null, removable = false, onRemove = null, cls = "" } = {}) {
-  const idx = tag.indexOf(":");
-  const ns = idx > 0 ? tag.slice(0, idx) : "";
-  const value = idx > 0 ? tag.slice(idx + 1) : tag;
-  // ``needs:`` is set by ARK: show readable labels and never offer removal.
-  const needs = ns === "needs";
-  // Line tags (branch:<name>, Q-0003) stand out so lines are visible at a glance.
-  const el = h("span", { class: `tag ${ns === "branch" ? "tag-branch" : ""} ${cls}`.replace(/\s+/g, " ").trim(), title: tag, onclick: onClick || undefined },
-    ns ? h("span", { class: "tag-ns" }, needs ? t("needs.group") : ns) : null,
-    ns ? ":" : null,
-    h("span", null, needs ? t(`needs.value.${value}`) : value));
-  if (removable && !needs) {
-    el.appendChild(h("button", {
-      class: "tag-remove", title: t("action.remove"), "aria-label": t("action.remove"),
-      onclick: (e) => { e.stopPropagation(); onRemove ? onRemove(tag) : null; },
-    }, "×"));
-  }
-  return el;
-}
-
-export function avatarFor(unit, size = "") {
-  const name = unit.title || "?";
-  const initials = name.replace(/[^\p{L}\p{N} ]/gu, "").split(/\s+/).filter(Boolean).slice(0, 2)
-    .map((x) => x[0]).join("").toUpperCase() || "?";
-  const color = typeColor(unit.type);
-  return h("span", {
-    class: `avatar ${size}`.trim(),
-    style: { "--agent-color": color },
-    title: `${unit.uid} · ${name}`,
-  }, initials);
-}
-
-export function isImageUrl(url = "") {
-  return /\.(png|jpe?g|webp|gif|svg|avif)(\?|#|$)/i.test(url);
-}
-
-export function fmtDate(value, { withYear = false } = {}) {
-  if (!value) return "—";
-  const d = new Date(value.length <= 10 ? `${value}T00:00:00` : value);
-  if (Number.isNaN(d.getTime())) return value;
-  const opts = { month: "short", day: "numeric" };
-  if (withYear || d.getFullYear() !== new Date().getFullYear()) opts.year = "numeric";
-  return new Intl.DateTimeFormat(locale(), opts).format(d);
-}
-
-export function fmtDateTime(value) {
-  if (!value) return "—";
-  const d = new Date(value);
-  if (Number.isNaN(d.getTime())) return value;
-  return new Intl.DateTimeFormat(locale(), {
-    year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit",
-  }).format(d);
-}
-
-export function relativeTime(value) {
-  if (!value) return "—";
-  const d = new Date(value);
-  if (Number.isNaN(d.getTime())) return value;
-  const diff = d.getTime() - Date.now();
-  const abs = Math.abs(diff);
-  const rtf = new Intl.RelativeTimeFormat(locale(), { numeric: "auto" });
-  if (abs < 60_000) return t("common.just_now");
-  if (abs < 3_600_000) return rtf.format(Math.round(diff / 60_000), "minute");
-  if (abs < 86_400_000) return rtf.format(Math.round(diff / 3_600_000), "hour");
-  if (abs < 2_592_000_000) return rtf.format(Math.round(diff / 86_400_000), "day");
-  return fmtDate(value);
-}
-
-export function todayISO() {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-}
-
-export function daysBetween(a, b) {
-  const left = new Date(`${a.length <= 10 ? a : a.slice(0, 10)}T00:00:00`);
-  const right = new Date(`${b.length <= 10 ? b : b.slice(0, 10)}T00:00:00`);
-  return Math.round((right - left) / 86_400_000);
-}
-
-export function dueState(unit) {
-  if (!unit.end_at || ["done", "abandoned", "archived"].includes(unit.status)) return "";
-  const today = todayISO();
-  if (unit.end_at < today) return "overdue";
-  if (daysBetween(today, unit.end_at) <= 3) return "soon";
-  return "";
-}
-
-export function slug(text) {
-  return String(text || "").toLowerCase().replace(/[^a-z0-9\u4e00-\u9fa5]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60);
-}
-
-export function clamp(n, min, max) { return Math.max(min, Math.min(max, n)); }
-
-export function debounce(fn, ms = 180) {
-  let timer = null;
-  return (...args) => {
-    clearTimeout(timer);
-    timer = setTimeout(() => fn(...args), ms);
-  };
-}
+import {
+  TYPE_COLORS as _TYPE_COLORS, typeColor as _typeColor, STATUS_COLORS as _STATUS_COLORS,
+  IMP_COLORS as _IMP_COLORS, statusColor as _statusColor, impColor as _impColor,
+  h as _h, autoGrowTextarea as _autoGrowTextarea, append as _append, clear as _clear,
+  mount as _mount, iconBtn as _iconBtn, typeBadge as _typeBadge, statusPill as _statusPill,
+  impDot as _impDot, tagChip as _tagChip, avatarFor as _avatarFor, isImageUrl as _isImageUrl,
+  fmtDate as _fmtDate, fmtDateTime as _fmtDateTime, relativeTime as _relativeTime,
+  todayISO as _todayISO, daysBetween as _daysBetween, dueState as _dueState,
+  slug as _slug, clamp as _clamp, debounce as _debounce, copyText as _copyText,
+  percent as _percent, groupBy as _groupBy, linksLabel as _linksLabel,
+  emptyState as _emptyState, iconText as _iconText,
+} from "./dom-core.js";
+export const TYPE_COLORS = _TYPE_COLORS;
+export const typeColor = _typeColor;
+export const STATUS_COLORS = _STATUS_COLORS;
+export const IMP_COLORS = _IMP_COLORS;
+export const statusColor = _statusColor;
+export const impColor = _impColor;
+export const h = _h;
+export const autoGrowTextarea = _autoGrowTextarea;
+export const append = _append;
+export const clear = _clear;
+export const mount = _mount;
+export const iconBtn = _iconBtn;
+export const typeBadge = _typeBadge;
+export const statusPill = _statusPill;
+export const impDot = _impDot;
+export const tagChip = _tagChip;
+export const avatarFor = _avatarFor;
+export const isImageUrl = _isImageUrl;
+export const fmtDate = _fmtDate;
+export const fmtDateTime = _fmtDateTime;
+export const relativeTime = _relativeTime;
+export const todayISO = _todayISO;
+export const daysBetween = _daysBetween;
+export const dueState = _dueState;
+export const slug = _slug;
+export const clamp = _clamp;
+export const debounce = _debounce;
+export const copyText = _copyText;
+export const percent = _percent;
+export const groupBy = _groupBy;
+export const linksLabel = _linksLabel;
+export const emptyState = _emptyState;
+export const iconText = _iconText;
 
 // Resolve a Markdown URL to something safe to put in src/href (see
 // rich-model.js resolveRichUrl).  ARK API paths get the mobile token (if any)
@@ -752,6 +564,12 @@ export function standaloneMermaidSvg(svgText) {
   return new XMLSerializer().serializeToString(svg);
 }
 
+let imageLightboxOpener = null;
+/** Registered by image-viewer.js so dom.js can preview Mermaid SVGs without importing image-viewer.js. */
+export function registerImageLightbox(fn) {
+  imageLightboxOpener = typeof fn === "function" ? fn : null;
+}
+
 async function openMermaidPreview(event) {
   const node = event.currentTarget;
   if (!node?.classList.contains("rendered")) return;
@@ -760,12 +578,11 @@ async function openMermaidPreview(event) {
   event.stopPropagation();
   const svg = node.querySelector("svg");
   const text = svg && standaloneMermaidSvg(svg.outerHTML);
-  if (!text) return;
-  const { openImageLightbox } = await import("./image-viewer.js");
+  if (!text || !imageLightboxOpener) return;
   // A data: URL in an <img>: the SVG can never run script there, and data:
   // images are allowed by the web and desktop CSPs.
   const src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(text)}`;
-  openImageLightbox({
+  imageLightboxOpener({
     src, alt: t("mermaid.title"), title: t("mermaid.title"), className: "iv-mermaid",
     actions: [h("button", {
       class: "btn sm ghost iv-download", type: "button",
@@ -995,48 +812,8 @@ function markdownCodeBlock(source, lang, opts, vizIndex) {
     }, highlightCode(source, langId))));
 }
 
-export async function copyText(text) {
-  try {
-    await navigator.clipboard.writeText(text);
-    return true;
-  } catch {
-    const area = h("textarea", { style: { position: "fixed", left: "-9999px" } });
-    area.value = text;
-    document.body.appendChild(area);
-    area.select();
-    let ok = false;
-    try { ok = document.execCommand("copy"); } catch { ok = false; }
-    area.remove();
-    return ok;
-  }
-}
-
 /** Saves text or a Blob as a file (download-link.js: the app's dialog, or the browser's download). */
 export function download(filename, content, type = "text/plain;charset=utf-8") {
   const blob = content instanceof Blob ? content : new Blob([content], { type });
   return saveDownload(blob, { filename });
-}
-
-export function percent(a, b) { return b ? Math.round((a / b) * 100) : 0; }
-
-export function groupBy(arr, fn) {
-  const out = new Map();
-  for (const item of arr) {
-    const key = fn(item);
-    if (!out.has(key)) out.set(key, []);
-    out.get(key).push(item);
-  }
-  return out;
-}
-
-export function linksLabel(n) {
-  return `${n} ${n === 1 ? t("common.link") : t("common.links")}`;
-}
-
-export function emptyState(title, hint = "", action = null) {
-  return h("div", { class: "empty" }, h("b", null, title), hint ? h("div", null, hint) : null, action);
-}
-
-export function iconText(name, text, cls = "") {
-  return h("span", { class: cls, style: { display: "inline-flex", alignItems: "center", gap: "5px" } }, icon(name, "sm"), text);
 }

@@ -29,13 +29,15 @@ import { currentUsername, displayName } from "./users.js";
 import { appendFolded } from "./show-more.js";
 import { homeIsBoard } from "./home-flags.js";
 import {
-  branchesData, bulkAcceptDialog, closeNeedsFilters, markNoticesRead, needsFilterBar, refreshBranches, refreshNeedsNew, watchNeedsSeen,
+  NEEDS_CHANGED, branchesData, bulkAcceptDialog, closeNeedsFilters, markNoticesRead, needsFilterBar, refreshBranches, refreshNeedsNew, watchNeedsSeen,
 } from "./needs-ui.js";
 import {
-  homeCenterPanel, kindChip, projectCenterEntries, redraw as redrawCenter, renderCenterList,
+  homeCenterPanel, kindChip, projectCenterEntries, redraw as redrawCenter, registerBoardSessionAdapter, renderCenterList,
 } from "./home-center.js";
+import { registerBoardPickerEntry } from "./project-picker.js";
 import { entryCounts, filterByNeedsFilter, filterEntries, groupEntriesByKind, sortEntries } from "./home-center-model.js";
 import { openConversation } from "./agent-messages.js";
+import { openSetupReview } from "./views/setup-resources.js";
 import { getCurveWindow, PULSE_WINDOW_CHANGED, runtimeCommandPanel } from "./home-widgets.js";
 import { healthMeta, normalizeCurveWindow } from "./home-widgets-model.js";
 import {
@@ -311,6 +313,7 @@ export function messageCard(ctx, m, { onDone = () => {}, onOpenProject = null, s
     }
   };
   const openSession = () => {
+    if (m.kind === "session" && app?.openSessionInSidebar?.(item.id, { projectId: m.project })) return;
     const select = () => {
       if (app?.S && m.kind === "session") { app.S.selectedSessionId = item.id; app.S.sessionThreadMode = "thread"; }
     };
@@ -324,6 +327,25 @@ export function messageCard(ctx, m, { onDone = () => {}, onOpenProject = null, s
   // An agent's reply to the person's message: its conversation in the
   // Sessions sidebar (the card's project first; reading it reads the notice).
   const agentReply = m.kind === "reply" && item.kind === "agent_reply";
+  const isSetup = item.kind === "setup" || item.target_kind === "setup";
+  let openingSetup = false;
+  const openSetup = async () => {
+    if (openingSetup) return;
+    openingSetup = true;
+    const pid = m.project && m.project !== app?.S?.project?.id ? m.project : "";
+    const targetApi = pid ? projectApi(pid) : api;
+    try {
+      const state = await targetApi.setupState();
+      openSetupReview(state, () => {
+        onDone(m);
+        document.dispatchEvent(new CustomEvent(NEEDS_CHANGED, { detail: { project: m.project } }));
+      }, { projectId: pid });
+    } catch (err) {
+      toast(err?.message || t("simple_feed.error"), "err");
+    } finally {
+      openingSetup = false;
+    }
+  };
   const openConv = async () => {
     if (app?.S?.project?.id !== m.project) {
       await (onOpenProject || ctx?.openProject)?.(m.project, "#/home");
@@ -333,12 +355,13 @@ export function messageCard(ctx, m, { onDone = () => {}, onOpenProject = null, s
     act.seen({ items: [item.key] }).then(() => onDone(m)).catch(() => {});
   };
   card.addEventListener("keydown", (event) => {
-    if (event.key === "Enter" && event.target === card) { event.preventDefault(); (m.kind === "session" ? openSession : agentReply ? openConv : openUnit)(); }
+    if (event.key === "Enter" && event.target === card) { event.preventDefault(); (isSetup ? openSetup : m.kind === "session" ? openSession : agentReply ? openConv : openUnit)(); }
   });
   const busy = (fn) => async (event) => {
     const btn = event?.currentTarget;
     if (btn) btn.disabled = true;
-    try { await fn(); } catch (err) { toast(err.message, "err"); if (btn) btn.disabled = false; }
+    try { await fn(); } catch (err) { toast(err.message, "err"); }
+    finally { if (btn) btn.disabled = false; }
   };
   const seenNow = () => { card.classList.remove("new"); card.querySelector(".mb-dot")?.remove(); card.querySelector('[data-mb-action="read"]')?.remove(); };
   const markRead = async () => {
@@ -353,22 +376,31 @@ export function messageCard(ctx, m, { onDone = () => {}, onOpenProject = null, s
   const who = whoLabel || (m.kind === "reply" ? (item.author_label || item.author_name || item.author)
     : m.kind === "session" ? "" : item.by_name || displayName(actorName(item.by, item.assignee)) || actorName(item.by, item.assignee));
   const whoNode = whoLabel ? agentNameEl(ctx, whoLabel, item) : who;
-  const reviewStage = m.kind === "review" && m.source !== "assigned" ? reviewKindOf(item) : "";
-  const badgeKey = m.source === "assigned" ? "mb.badge.assigned"
-    : m.kind === "session" ? `mb.badge.session_${item.state}`
-      : item.kind === "mention" ? "mb.badge.mention"
-        : agentReply ? "mb.badge.agent_reply"
-          : reviewStage ? reviewChipKey(item) : `mb.badge.${m.kind}`;
+  const reviewStage = !isSetup && m.kind === "review" && m.source !== "assigned" ? reviewKindOf(item) : "";
+  const badgeKey = isSetup ? "mb.badge.setup"
+    : m.source === "assigned" ? "mb.badge.assigned"
+      : m.kind === "session" ? `mb.badge.session_${item.state}`
+        : item.kind === "mention" ? "mb.badge.mention"
+          : agentReply ? "mb.badge.agent_reply"
+            : reviewStage ? reviewChipKey(item) : `mb.badge.${m.kind}`;
   card.appendChild(h("div", { class: "mb-card-head" },
     m.new ? h("span", { class: "mb-dot", title: t("mb.new_hint"), "aria-label": t("mb.new_hint") }) : null,
-    h("span", { class: `mb-kind kind-${m.kind}${reviewStage ? ` stage-${reviewStage}` : ""}` }, icon(agentReply ? "cpu" : KIND_ICON[m.kind], "sm"), t(badgeKey)),
+    h("span", { class: `mb-kind kind-${m.kind}${reviewStage ? ` stage-${reviewStage}` : ""}` }, icon(isSetup ? "shield" : agentReply ? "cpu" : KIND_ICON[m.kind], "sm"), t(badgeKey)),
     showProject ? (onOpenProject
       ? h("button", { class: "mb-proj is-link", type: "button", title: t("mb.enter_project"), onclick: () => onOpenProject(m.project, "#/home") }, m.projectName)
       : h("span", { class: "mb-proj" }, m.projectName)) : null,
     m.at ? h("time", { class: "mb-time", title: fmtDateTime(m.at) }, relativeTime(m.at)) : null));
-  card.appendChild(h("button", { class: "mb-card-title", type: "button", onclick: m.kind === "session" ? openSession : agentReply && !item.uid ? openConv : openUnit,
-    title: item.uid ? `${item.uid} · ${m.title}` : m.title },
-  item.uid ? h("span", { class: "mb-uid" }, item.uid) : null, " ", m.title));
+  const displayTitle = isSetup
+    ? (() => {
+      const layers = Array.isArray(item.layers) ? item.layers : [];
+      if (layers.includes("project") && layers.includes("user")) return t("simple_feed.setup.title_both");
+      if (layers.includes("user")) return t("simple_feed.setup.title_user");
+      return t("simple_feed.setup.title_project");
+    })()
+    : m.title;
+  card.appendChild(h("button", { class: "mb-card-title", type: "button", onclick: isSetup ? openSetup : m.kind === "session" ? openSession : agentReply && !item.uid ? openConv : openUnit,
+    title: item.uid ? `${item.uid} · ${displayTitle}` : displayTitle },
+  item.uid ? h("span", { class: "mb-uid" }, item.uid) : null, " ", displayTitle));
   const meta = h("div", { class: "mb-meta" },
     who ? h("span", { class: "mb-who" }, ...tWho(m.kind === "reply" ? (item.kind === "mention" ? "mb.mention_by" : agentReply ? "mb.agent_reply_by" : "mb.reply_by")
       : m.source === "assigned" ? "mb.assigned_by" : "mb.by", whoNode)) : null,
@@ -425,7 +457,9 @@ export function messageCard(ctx, m, { onDone = () => {}, onOpenProject = null, s
   } else if (m.kind === "review" || m.kind === "assigned") {
     const text = plainExcerpt(item.excerpt || "", 200);
     if (text) card.appendChild(h("p", { class: "mb-excerpt" }, text));
-    if (m.source === "assigned" || item.kind === "review_group") {
+    if (isSetup) {
+      card.appendChild(row(btn(t("start.review"), openSetup, { primary: true, iconName: "shield", data: "setup-review" })));
+    } else if (m.source === "assigned" || item.kind === "review_group") {
       card.appendChild(row(btn(t("mb.open"), async () => { openUnit(); await markRead(); seenNow(); }, { primary: true, data: "open" }),
         m.source === "assigned"
           ? btn(t("needs.assigned.clear"), async () => { await act.seen({ clear: [item.key] }); onDone(m); }, { data: "clear" })
@@ -744,6 +778,44 @@ export function globalBoard(ctx, { onModeChange = null, simpleMode = false, crea
       onchange: (e) => { prefs.onlyUnread = Boolean(e.target.checked); savePrefs(prefs); paint(); },
     }),
     h("span", null, t("mb.only_unread")));
+
+  const syncSessionsBtns = () => {
+    const open = Boolean(ctx.isSessionSidebarOpen?.());
+    for (const btn of root.querySelectorAll("[data-mb-sessions-toggle]")) {
+      btn.classList.toggle("is-on", open);
+      btn.setAttribute("aria-pressed", String(open));
+    }
+  };
+  let sessionsListenerMounted = false;
+  const onWorkbenchChanged = () => {
+    if (root.isConnected) sessionsListenerMounted = true;
+    else if (sessionsListenerMounted) {
+      window.removeEventListener("ark:workbench-changed", onWorkbenchChanged);
+      return;
+    }
+    syncSessionsBtns();
+  };
+  window.addEventListener("ark:workbench-changed", onWorkbenchChanged);
+
+  const buildSessionsBtn = (runningCount = 0) => {
+    const open = Boolean(ctx.isSessionSidebarOpen?.());
+    const count = Math.max(0, Number(runningCount) || 0);
+    return h("button", {
+      class: `mb-sessions-btn${open ? " is-on" : ""}${count > 0 ? " has-running" : ""}`,
+      type: "button",
+      "aria-pressed": String(open),
+      "data-mb-sessions-toggle": "",
+      title: t("mb.sessions_btn_hint"),
+      onclick: () => {
+        if (ctx.toggleSessionSidebar) ctx.toggleSessionSidebar();
+        else ctx.openSessionSidebar?.();
+        syncSessionsBtns();
+      },
+    },
+      icon("message", "sm"),
+      h("span", null, t("mb.sessions_btn")),
+      count > 0 ? h("span", { class: "mb-sessions-badge", title: t("mb.sessions_running_n", { n: count }) }, String(count)) : null);
+  };
 
   // Multi-select project filter popover (persists open across live re-renders while checking boxes).
   let filterOpen = false;
@@ -1068,12 +1140,16 @@ export function globalBoard(ctx, { onModeChange = null, simpleMode = false, crea
       trendEl: aggOv.hasData ? unifiedTrendEl(aggOv, () => { if (fallbackPid) onOpenProject(fallbackPid, "#/map"); }) : null,
       onOpenSession: (sid, item) => {
         const pid = item?.project_id || sessionProjMap.get(sid) || fallbackPid;
+        if (ctx.openSessionInSidebar?.(sid, { projectId: pid })) return;
         if (!pid) return;
         onOpenProject(pid, "#/execute/sessions", {
           afterOpen: () => { ctx.S.selectedSessionId = sid; ctx.S.sessionThreadMode = "thread"; },
         });
       },
-      onOpenSessions: () => { if (fallbackPid) onOpenProject(fallbackPid, "#/execute/sessions"); },
+      onOpenSessions: () => {
+        if (ctx.canOpenSessionSidebar?.()) { ctx.openSessionSidebar?.(); return; }
+        if (fallbackPid) onOpenProject(fallbackPid, "#/execute/sessions");
+      },
       onOpenUnit: (uid, item) => {
         const pid = resolvePid(item);
         const pname = item?.project_name || projectMap.get(pid)?.name || pid;
@@ -1121,6 +1197,7 @@ export function globalBoard(ctx, { onModeChange = null, simpleMode = false, crea
           simpleMode ? null : buildViewSwitch("unified"),
           buildProjectFilterBtn(allEntries, onlyUnread),
           buildUnreadToggle(onlyUnread),
+          buildSessionsBtn(aggPulse?.agents?.running || 0),
           singleProjObj ? h("button", {
             class: "ghost-btn hero-secondary", type: "button",
             onclick: () => onOpenProject(singleProjObj.id, "#/home"),
@@ -1646,6 +1723,7 @@ export function globalBoard(ctx, { onModeChange = null, simpleMode = false, crea
         buildViewSwitch(viewMode),
         buildProjectFilterBtn(allEntries, onlyUnread),
         buildUnreadToggle(onlyUnread),
+        buildSessionsBtn(allEntries.reduce((sum, e) => sum + (Number(e.project.pulse?.agents?.running) || 0), 0)),
         (viewMode === "projects" && entries.length > 1) || viewMode === "lanes"
           ? h("div", { class: "needs-fold-bar mb-fold-bar", role: "group", "aria-label": t("needs.fold.label") },
             h("button", {
@@ -1664,7 +1742,7 @@ export function globalBoard(ctx, { onModeChange = null, simpleMode = false, crea
     if (!data) { body.replaceChildren(h("div", { class: "mb-empty muted" }, t("action.loading"))); restoreScroll(); return; }
     if (viewMode === "unified") {
       paintUnified(allEntries, onlyUnread);
-      restoreScroll();
+      if (!(simpleFeedEl?.isConnected && simpleFeedEl.isReadingOrWaterfall?.())) restoreScroll();
       if (filterOpen) requestAnimationFrame(() => renderFilterPopover());
       return;
     }
@@ -1740,10 +1818,16 @@ export function globalBoard(ctx, { onModeChange = null, simpleMode = false, crea
             pulse: project.pulse,
             projectId: project.id,
             compact: true,
-            onOpenSession: (sid) => openInProject(ctx, project.id, "#/execute/sessions", project.name, {
-              afterOpen: () => { ctx.S.selectedSessionId = sid; ctx.S.sessionThreadMode = "thread"; },
-            }),
-            onOpenSessions: () => openInProject(ctx, project.id, "#/execute/sessions", project.name),
+            onOpenSession: (sid) => {
+              if (ctx.openSessionInSidebar?.(sid, { projectId: project.id })) return;
+              openInProject(ctx, project.id, "#/execute/sessions", project.name, {
+                afterOpen: () => { ctx.S.selectedSessionId = sid; ctx.S.sessionThreadMode = "thread"; },
+              });
+            },
+            onOpenSessions: () => {
+              if (ctx.canOpenSessionSidebar?.()) { ctx.openSessionSidebar?.(); return; }
+              openInProject(ctx, project.id, "#/execute/sessions", project.name);
+            },
             onOpenUnit: (uid) => openUnitInSideDrawer(ctx, project.id, project.name, uid),
             onOpenGpu: () => openInProject(ctx, project.id, "#/execute/gpu", project.name),
             onOpenDevices: () => openInProject(ctx, project.id, "#/execute/resources", project.name),
@@ -1817,28 +1901,46 @@ export function globalBoard(ctx, { onModeChange = null, simpleMode = false, crea
   let reloadSeq = 0;
   let inFlightReload = null;
 
-  const reload = async (fresh = false, pulseWindow = "") => {
-    if (fresh) {
+  // `remote`: a change from elsewhere.  The data is read fresh from the
+  // server, but the pinned order, open cards and scroll position stay and the
+  // board repaints only when something it shows changed (`boardSig`).  A
+  // person's own refresh (`fresh`, Sync now) still resets the order and
+  // repaints whole.
+  const reload = async (fresh = false, pulseWindow = "", { remote = false } = {}) => {
+    const force = fresh && !remote;
+    if (force) {
       pinnedEntryOrder = null;
       pinnedProjOrder = null;
       pendingFreshSync = true;
     }
     const targetWin = normalizeCurveWindow(pulseWindow || getCurveWindow());
-    if (inFlightReload && inFlightReload.fresh === Boolean(fresh) && inFlightReload.win === targetWin) {
-      return inFlightReload.promise;
+    if (inFlightReload && inFlightReload.win === targetWin) {
+      // Never let a background remote poll supersede an in-flight manual refresh.
+      if (remote && !inFlightReload.remote && inFlightReload.fresh) {
+        return inFlightReload.promise;
+      }
+      if (inFlightReload.fresh === Boolean(fresh) && inFlightReload.remote === Boolean(remote)) {
+        return inFlightReload.promise;
+      }
     }
     const seq = ++reloadSeq;
     const run = (async () => {
       try {
-        const next = await loadBoard("", { fresh, pulseWindow: targetWin });
+        // Fresh data from the server either way: `force` only says how to paint.
+        const next = await loadBoard("", { fresh: Boolean(fresh) || Boolean(remote), pulseWindow: targetWin });
         if (seq !== reloadSeq) return;
+        // Background project update while user is browsing reading/waterfall:
+        // leave `data`, project stale flags, feed DOM and scroll untouched.
+        if (remote && simpleFeedEl?.isConnected && simpleFeedEl.isReadingOrWaterfall?.()) {
+          return false;
+        }
         data = next;
         const entries = boardProjects(data || {});
         const staleCtxs = [];
         for (const { project, messages } of entries) {
           const p = projectCtxs.get(project.id);
           const sig = messages.map((m) => `${m.key}@${m.at || ""}@${m.new ? 1 : 0}`).join("|");
-          if (p && (fresh || p.sig !== sig)) {
+          if (p && (force || p.sig !== sig)) {
             p.stale = true;
             staleCtxs.push(p);
           }
@@ -1847,16 +1949,19 @@ export function globalBoard(ctx, { onModeChange = null, simpleMode = false, crea
         const nextSig = boardSig(data);
         const hasView = Boolean(body.querySelector(".mb-project-grid, .mb-unified-wrap, .mb-lanes-wrap, .mb-simple-wrap"));
         const playingInlineVideo = [...root.querySelectorAll("video")].some((v) => !v.paused && !v.ended && v.dataset.arkAutoPreview !== "1");
-        if (!fresh && hasView && nextSig === lastSig) {
+        if (!force && hasView && nextSig === lastSig) {
           if (normalizeGlobalBoardMode(prefs.viewMode) === "projects") {
             for (const p of staleCtxs) {
               loadProjectNeeds(p).then(() => redrawCenter(p)).catch(() => {});
             }
           }
-        } else if (!playingInlineVideo || fresh) {
+          return false;
+        } else if (!playingInlineVideo || force) {
           lastSig = nextSig;
           paint();
+          return true;
         }
+        return false;
       } catch (err) {
         if (seq === reloadSeq && !data) {
           clear(body);
@@ -1866,7 +1971,7 @@ export function globalBoard(ctx, { onModeChange = null, simpleMode = false, crea
         if (inFlightReload?.seq === seq) inFlightReload = null;
       }
     })();
-    inFlightReload = { seq, fresh: Boolean(fresh), win: targetWin, promise: run };
+    inFlightReload = { seq, fresh: Boolean(fresh), remote: Boolean(remote), win: targetWin, promise: run };
     return run;
   };
 
@@ -1887,7 +1992,7 @@ export function globalBoard(ctx, { onModeChange = null, simpleMode = false, crea
   }));
   reload(cachedMismatch, desiredWin);
   root.reload = reload;
-  activeGlobalBoardReload = (fresh = false) => (root.isConnected ? reload(fresh) : null);
+  activeGlobalBoardReload = (fresh = false, opts = {}) => (root.isConnected ? reload(fresh, "", opts) : null);
   activeGlobalBoardRepaint = () => {
     if (root.isConnected && (simpleMode || normalizeGlobalBoardMode(prefs.viewMode) === "unified")) schedulePaint(80);
   };
@@ -2029,8 +2134,7 @@ function projectSlot(ctx, project, { onlyUnread = false } = {}) {
 
 // An action in a section (accept, decide, reply, filters, unseen marks)
 // fires Needs you's change event with that section's ctx: redraw its panel.
-// Use the literal event name to avoid TDZ on the needs-ui <-> components <-> project-picker <-> board-ui cycle.
-document.addEventListener("ark:needs-changed", (event) => {
+document.addEventListener(NEEDS_CHANGED, (event) => {
   const p = event.detail?.ctx;
   if (p?.base && projectCtxs.get(p.S?.project?.id) === p) {
     redrawCenter(p);
@@ -2101,3 +2205,6 @@ export function boardPickerEntry(onOpen = null) {
   refreshBadgeData();
   return el;
 }
+
+registerBoardPickerEntry(boardPickerEntry);
+registerBoardSessionAdapter({ cachedBoard, loadBoard, messageCard });

@@ -29,13 +29,14 @@ import org.json.JSONObject;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.ExecutionException;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
-import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 /**
  * Simple Mode Me tab -> Bookmarks screen showing all nodes carrying one or more ARK markers
@@ -47,15 +48,12 @@ public class SimpleBookmarksActivity extends BaseActivity {
     private static final String UNITS_PATH = "/api/units?limit=500&slim=1&sort=updated";
     private static final String BOOTSTRAP_PATH = "/api/bootstrap";
     private static final int DEFAULT_MARKER_COLOR = 0xFFF59E0B;
-
-    private static final AtomicInteger THREAD_SEQ = new AtomicInteger(1);
-    private static final ExecutorService FETCH_POOL = Executors.newFixedThreadPool(2, r -> {
-        Thread t = new Thread(r, "ark-bookmarks-net-" + THREAD_SEQ.getAndIncrement());
-        t.setDaemon(true);
-        return t;
-    });
+    private static final int MAX_ALL_PROJECTS = 24;
+    private static final int PAGE_SIZE = 20;
 
     private static final class BookmarkEntry {
+        final String projectId;
+        final String projectName;
         final String uid;
         final String title;
         final String unitType;
@@ -67,8 +65,12 @@ public class SimpleBookmarksActivity extends BaseActivity {
         final List<String> tags;
         final JSONObject rawJson;
 
-        BookmarkEntry(String uid, String title, String unitType, String status, String body,
+        BookmarkEntry(String projectId, String projectName, String uid, String title,
+                      String unitType, String status, String body,
                       String author, String updatedAt, List<String> tags, JSONObject rawJson) {
+            this.projectId = projectId == null ? "" : projectId.trim();
+            String cleanProjName = projectName == null ? "" : projectName.trim();
+            this.projectName = cleanProjName.isEmpty() ? this.projectId : cleanProjName;
             this.uid = uid == null ? "" : uid.trim();
             String cleanTitle = title == null ? "" : title.trim();
             this.title = cleanTitle.isEmpty() ? this.uid : cleanTitle;
@@ -94,8 +96,15 @@ public class SimpleBookmarksActivity extends BaseActivity {
     }
 
     private List<BookmarkEntry> items = Collections.emptyList();
+    private List<BookmarkEntry> activeFiltered = Collections.emptyList();
+    private int renderedCount;
+    private TextView loadMoreFooter;
     private List<NodeMarkers.Group> groups = NodeMarkers.defaults();
     private String selectedGroup = FILTER_ALL;
+    private boolean allProjectsScope;
+    private String scopeProjectId = "";
+    private String scopeProjectName = "";
+    private int loadGeneration;
     private boolean hasLoaded;
     private boolean fetching;
     private long lastMutationVersion;
@@ -109,11 +118,13 @@ public class SimpleBookmarksActivity extends BaseActivity {
         super.onCreate(savedInstanceState);
         if (!ready()) return;
         buildFrame(getString(R.string.simple_me_bookmarks_title), true);
-        if (session != null && !session.projectName.isEmpty()) {
-            setSubtitle("#" + session.projectName);
-        }
+        allProjectsScope = UiModeStore.isAllProjectsScope(this, session);
+        scopeProjectId = session == null ? "" : session.projectId;
+        scopeProjectName = session == null ? "" : session.projectName;
+        updateScopeSubtitle();
         addIconAction(R.drawable.ic_web_refresh, getString(R.string.refresh), v -> refreshNow());
         applyZhihuChrome();
+        scroll.setOnScrollChangeListener((v, sx, sy, osx, osy) -> maybeAppendMoreOnScroll());
         lastMutationVersion = SimpleFeedDetailActivity.mutationVersion;
 
         // Pre-hydrate marker groups from RAM cache (zero main-thread disk I/O)
@@ -123,11 +134,48 @@ public class SimpleBookmarksActivity extends BaseActivity {
             groups = parseMarkerGroups(warm.boot);
         }
 
+        showSkeletonAndLoad(false);
+    }
+
+    private void updateScopeSubtitle() {
+        if (allProjectsScope) {
+            setSubtitle(getString(R.string.picker_all_projects));
+        } else if (!scopeProjectName.isEmpty()) {
+            setSubtitle("#" + scopeProjectName);
+        } else {
+            setSubtitle("");
+        }
+    }
+
+    private void showSkeletonAndLoad(boolean forceFresh) {
         content.removeAllViews();
         content.setPadding(0, 0, 0, Ui.dp(this, 24));
         content.addView(com.masteryip.arkstudio.ui.ShimmerSkeletonView.listRows(this, 6),
                 Ui.lp(Ui.MATCH, Ui.WRAP));
-        loadBookmarks(false);
+        loadBookmarks(forceFresh);
+    }
+
+    private void openScopePicker() {
+        new ProjectPicker(this, proj -> {
+            String pid = proj.optString("id", "").trim();
+            String pname = proj.optString("name", "").trim();
+            if (pid.isEmpty()) return;
+            allProjectsScope = false;
+            scopeProjectId = pid;
+            scopeProjectName = pname.isEmpty() ? pid : pname;
+            updateScopeSubtitle();
+            hasLoaded = false;
+            fetching = false;
+            showSkeletonAndLoad(true);
+        }).withAllProjectsOption(allProjectsScope, () -> {
+            if (!allProjectsScope) {
+                allProjectsScope = true;
+                updateScopeSubtitle();
+                hasLoaded = false;
+                fetching = false;
+                showSkeletonAndLoad(true);
+            }
+        }).forTargetSelection(R.string.simple_scope_switch_desc).show(false);
     }
 
     @Override
@@ -168,11 +216,16 @@ public class SimpleBookmarksActivity extends BaseActivity {
     private void loadBookmarks(boolean forceFresh) {
         if (fetching || api == null || session == null) return;
         fetching = true;
+        final int ticket = ++loadGeneration;
+        final boolean allScope = allProjectsScope;
+        final String singlePid = scopeProjectId.isEmpty() ? session.projectId : scopeProjectId;
+        final String singlePname = scopeProjectName.isEmpty() ? session.projectName : scopeProjectName;
         final ArkClient bounded = api.copyWithTimeouts(6000, 14000);
         final SimpleFeedCache.Snapshot warmSnap = SimpleFeedCache.peekFast(session);
         final JSONObject cachedBoot = warmSnap == null ? null : warmSnap.boot;
 
-        Async.run(this, () -> fetchParallel(bounded, cachedBoot, forceFresh), data -> {
+        Async.run(this, () -> fetchBookmarksForScope(bounded, allScope, singlePid, singlePname, cachedBoot, forceFresh), data -> {
+            if (ticket != loadGeneration) return;
             fetching = false;
             hasLoaded = true;
             lastMutationVersion = SimpleFeedDetailActivity.mutationVersion;
@@ -186,6 +239,7 @@ public class SimpleBookmarksActivity extends BaseActivity {
             doneRefreshing();
             render();
         }, err -> {
+            if (ticket != loadGeneration) return;
             fetching = false;
             doneRefreshing();
             if (err.isSignedOut()) {
@@ -198,42 +252,149 @@ public class SimpleBookmarksActivity extends BaseActivity {
         });
     }
 
-    private LoadResult fetchParallel(ArkClient bounded, JSONObject cachedBoot, boolean forceFresh) throws Exception {
-        Future<JSONObject> unitsFut = FETCH_POOL.submit(() ->
-                forceFresh ? bounded.getFresh(UNITS_PATH) : bounded.get(UNITS_PATH));
-        Future<JSONObject> bootFut = FETCH_POOL.submit(() -> {
-            if (!forceFresh && cachedBoot != null) {
-                return cachedBoot;
-            }
-            try {
-                return forceFresh ? bounded.getFresh(BOOTSTRAP_PATH) : bounded.get(BOOTSTRAP_PATH);
-            } catch (ApiException e) {
-                if (e.isSignedOut()) throw e;
-                return cachedBoot;
-            }
-        });
-
-        JSONObject unitsResp;
-        try {
-            unitsResp = unitsFut.get();
-        } catch (ExecutionException e) {
-            throw unwrap(e);
+    private LoadResult fetchBookmarksForScope(
+            ArkClient bounded, boolean allScope, String singlePid, String singlePname,
+            JSONObject cachedBoot, boolean forceFresh) throws Exception {
+        LinkedHashMap<String, String> projects = new LinkedHashMap<>();
+        if (allScope) {
+            projects.putAll(SimpleFeedCache.resolveActiveProjects(bounded, session));
+        }
+        if (projects.isEmpty() && !singlePid.isEmpty()) {
+            projects.put(singlePid, singlePname.isEmpty() ? singlePid : singlePname);
         }
 
+        if (projects.size() <= 1) {
+            String pid = singlePid;
+            String pname = singlePname;
+            if (!projects.isEmpty()) {
+                Map.Entry<String, String> only = projects.entrySet().iterator().next();
+                pid = only.getKey();
+                pname = only.getValue();
+            }
+            JSONObject bootHint = (session != null && pid.equals(session.projectId)) ? cachedBoot : null;
+            return fetchOneProject(bounded, pid, pname, bootHint, forceFresh, true, true);
+        }
+
+        List<Future<LoadResult>> futures = new ArrayList<>();
+        int dispatched = 0;
+        for (Map.Entry<String, String> e : projects.entrySet()) {
+            if (dispatched++ >= MAX_ALL_PROJECTS) break;
+            final String pid = e.getKey();
+            final String pname = e.getValue();
+            final JSONObject bootHint = (session != null && pid.equals(session.projectId)) ? cachedBoot : null;
+            // Important: run sub-requests inline inside pooled worker to prevent fixed-pool deadlock.
+            futures.add(SimpleFeedCache.submit(() -> fetchOneProject(bounded, pid, pname, bootHint, forceFresh, false, false)));
+        }
+
+        List<BookmarkEntry> mergedItems = new ArrayList<>();
+        LinkedHashMap<String, NodeMarkers.Group> mergedGroups = new LinkedHashMap<>();
+        for (NodeMarkers.Group def : NodeMarkers.defaults()) {
+            mergedGroups.put(def.id, def);
+        }
+        for (Future<LoadResult> fut : futures) {
+            try {
+                LoadResult part = fut.get(20, TimeUnit.SECONDS);
+                if (part == null) continue;
+                if (part.items != null) mergedItems.addAll(part.items);
+                if (part.groups != null) {
+                    for (NodeMarkers.Group g : part.groups) {
+                        if (g != null && !g.id.isEmpty()) {
+                            mergedGroups.put(g.id, mergeMarkerGroup(mergedGroups.get(g.id), g));
+                        }
+                    }
+                }
+            } catch (TimeoutException ignored) {
+                fut.cancel(true);
+            } catch (ExecutionException e) {
+                Exception cause = unwrap(e);
+                if (cause instanceof ApiException && ((ApiException) cause).isSignedOut()) {
+                    throw cause;
+                }
+            }
+        }
+        sortBookmarks(mergedItems);
+        return new LoadResult(mergedItems, new ArrayList<>(mergedGroups.values()));
+    }
+
+    private LoadResult fetchOneProject(
+            ArkClient bounded, String pid, String pname, JSONObject cachedBoot,
+            boolean forceFresh, boolean failFast, boolean parallelSubRequests) throws Exception {
+        ArkClient scoped = (pid == null || pid.isEmpty()) ? bounded : bounded.forProject(pid);
+        JSONObject unitsResp = null;
         JSONObject bootResp = cachedBoot;
-        try {
-            JSONObject fetchedBoot = bootFut.get();
-            if (fetchedBoot != null) bootResp = fetchedBoot;
-        } catch (ExecutionException e) {
-            Exception cause = unwrap(e);
-            if (cause instanceof ApiException && ((ApiException) cause).isSignedOut()) {
-                throw cause;
+
+        if (parallelSubRequests) {
+            Future<JSONObject> unitsFut = SimpleFeedCache.submit(() ->
+                    forceFresh ? scoped.getFresh(UNITS_PATH) : scoped.get(UNITS_PATH));
+            Future<JSONObject> bootFut = SimpleFeedCache.submit(() -> {
+                if (!forceFresh && cachedBoot != null) {
+                    return cachedBoot;
+                }
+                try {
+                    return forceFresh ? scoped.getFresh(BOOTSTRAP_PATH) : scoped.get(BOOTSTRAP_PATH);
+                } catch (ApiException e) {
+                    if (e.isSignedOut()) throw e;
+                    return cachedBoot;
+                }
+            });
+            try {
+                unitsResp = unitsFut.get(20, TimeUnit.SECONDS);
+            } catch (TimeoutException ignored) {
+                unitsFut.cancel(true);
+            } catch (ExecutionException e) {
+                Exception cause = unwrap(e);
+                if (failFast || (cause instanceof ApiException && ((ApiException) cause).isSignedOut())) {
+                    throw cause;
+                }
+            }
+            try {
+                JSONObject fetchedBoot = bootFut.get(20, TimeUnit.SECONDS);
+                if (fetchedBoot != null) bootResp = fetchedBoot;
+            } catch (TimeoutException ignored) {
+                bootFut.cancel(true);
+            } catch (ExecutionException e) {
+                Exception cause = unwrap(e);
+                if (cause instanceof ApiException && ((ApiException) cause).isSignedOut()) {
+                    throw cause;
+                }
+            }
+        } else {
+            try {
+                unitsResp = forceFresh ? scoped.getFresh(UNITS_PATH) : scoped.get(UNITS_PATH);
+            } catch (ApiException e) {
+                if (failFast || e.isSignedOut()) throw e;
+            }
+            if (forceFresh || cachedBoot == null) {
+                try {
+                    JSONObject fetchedBoot = forceFresh ? scoped.getFresh(BOOTSTRAP_PATH) : scoped.get(BOOTSTRAP_PATH);
+                    if (fetchedBoot != null) bootResp = fetchedBoot;
+                } catch (ApiException e) {
+                    if (e.isSignedOut()) throw e;
+                }
             }
         }
 
         List<NodeMarkers.Group> resolvedGroups = parseMarkerGroups(bootResp);
-        List<BookmarkEntry> marked = parseMarkedUnits(unitsResp);
+        List<BookmarkEntry> marked = parseMarkedUnits(pid, pname, unitsResp);
         return new LoadResult(marked, resolvedGroups);
+    }
+
+    private static NodeMarkers.Group mergeMarkerGroup(NodeMarkers.Group base, NodeMarkers.Group incoming) {
+        if (base == null) return incoming;
+        if (incoming == null) return base;
+        LinkedHashMap<String, NodeMarkers.Marker> byId = new LinkedHashMap<>();
+        for (NodeMarkers.Marker m : base.markers) byId.put(m.id, m);
+        for (NodeMarkers.Marker m : incoming.markers) byId.putIfAbsent(m.id, m);
+        String name = !base.customName.isEmpty() ? base.customName : incoming.customName;
+        return new NodeMarkers.Group(base.id, name, base.exclusive, new ArrayList<>(byId.values()));
+    }
+
+    private static void sortBookmarks(List<BookmarkEntry> list) {
+        list.sort((a, b) -> {
+            int cmp = Long.compare(b.timestampMs, a.timestampMs);
+            if (cmp != 0) return cmp;
+            return b.updatedAt.compareTo(a.updatedAt);
+        });
     }
 
     private static Exception unwrap(ExecutionException e) {
@@ -251,7 +412,7 @@ public class SimpleBookmarksActivity extends BaseActivity {
         return NodeMarkers.parseGroups(markers);
     }
 
-    private static List<BookmarkEntry> parseMarkedUnits(JSONObject resp) {
+    private static List<BookmarkEntry> parseMarkedUnits(String pid, String pname, JSONObject resp) {
         if (resp == null) return Collections.emptyList();
         JSONArray arr = resp.optJSONArray("items");
         if (arr == null) arr = resp.optJSONArray("units");
@@ -278,13 +439,9 @@ public class SimpleBookmarksActivity extends BaseActivity {
                     u.optString("assignee"),
                     u.optString("author"));
             String updatedAt = firstNonEmpty(u.optString("updated_at"), u.optString("created_at"));
-            out.add(new BookmarkEntry(uid, title, type, status, body, author, updatedAt, tags, u));
+            out.add(new BookmarkEntry(pid, pname, uid, title, type, status, body, author, updatedAt, tags, u));
         }
-        out.sort((a, b) -> {
-            int cmp = Long.compare(b.timestampMs, a.timestampMs);
-            if (cmp != 0) return cmp;
-            return b.updatedAt.compareTo(a.updatedAt);
-        });
+        sortBookmarks(out);
         return out;
     }
 
@@ -305,13 +462,16 @@ public class SimpleBookmarksActivity extends BaseActivity {
     private void render() {
         content.removeAllViews();
         content.setPadding(Ui.dp(this, 12), Ui.dp(this, 8), Ui.dp(this, 12), Ui.dp(this, 28));
+        loadMoreFooter = null;
+        renderedCount = 0;
         boolean isZh = isZhLocale();
 
-        // Top horizontal filter chips: All + each marker group with counts
+        // Top scope switcher + horizontal filter chips: All + each marker group with counts
+        content.addView(buildScopeBar(), Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, 8));
         content.addView(buildFilterStrip(isZh), Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, 10));
 
-        List<BookmarkEntry> filtered = filterItems(selectedGroup);
-        if (filtered.isEmpty()) {
+        activeFiltered = filterItems(selectedGroup);
+        if (activeFiltered.isEmpty()) {
             LinearLayout emptyBox = Ui.column(this);
             emptyBox.setGravity(Gravity.CENTER_HORIZONTAL);
             emptyBox.setPadding(Ui.dp(this, 24), Ui.dp(this, 60), Ui.dp(this, 24), Ui.dp(this, 24));
@@ -331,10 +491,62 @@ public class SimpleBookmarksActivity extends BaseActivity {
             return;
         }
 
-        for (BookmarkEntry entry : filtered) {
-            content.addView(buildBookmarkCard(entry, isZh),
+        appendNextPage();
+    }
+
+    private void appendNextPage() {
+        if (loadMoreFooter != null) {
+            content.removeView(loadMoreFooter);
+            loadMoreFooter = null;
+        }
+        boolean isZh = isZhLocale();
+        int end = Math.min(activeFiltered.size(), renderedCount + PAGE_SIZE);
+        for (int i = renderedCount; i < end; i++) {
+            content.addView(buildBookmarkCard(activeFiltered.get(i), isZh),
                     Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, 8));
         }
+        renderedCount = end;
+
+        TextView footer;
+        if (renderedCount < activeFiltered.size()) {
+            footer = Ui.label(this,
+                    getString(R.string.simple_history_load_more, renderedCount, activeFiltered.size()),
+                    12.5f, ZhihuReviewCardView.zhihuBlue(this), true);
+            Ui.clickable(footer, v -> appendNextPage());
+        } else {
+            footer = Ui.label(this,
+                    getString(R.string.simple_history_all_shown, renderedCount),
+                    12f, ZhihuReviewCardView.zhihuMuted(this), false);
+        }
+        footer.setGravity(Gravity.CENTER);
+        footer.setPadding(Ui.dp(this, 16), Ui.dp(this, 12), Ui.dp(this, 16), Ui.dp(this, 12));
+        content.addView(footer, Ui.lp(Ui.MATCH, Ui.WRAP));
+        loadMoreFooter = footer;
+    }
+
+    private void maybeAppendMoreOnScroll() {
+        if (renderedCount >= activeFiltered.size()) return;
+        if (scroll == null || content == null) return;
+        int remaining = content.getHeight() - (scroll.getScrollY() + scroll.getHeight());
+        if (remaining <= Ui.dp(this, 360)) {
+            appendNextPage();
+        }
+    }
+
+    private View buildScopeBar() {
+        LinearLayout row = Ui.row(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        String label = allProjectsScope
+                ? getString(R.string.picker_all_projects) + " ▾"
+                : ("#" + (scopeProjectName.isEmpty() ? scopeProjectId : scopeProjectName) + " ▾");
+        TextView pill = Ui.oneLine(Ui.mediumLabel(this, label, 12.5f,
+                ZhihuReviewCardView.zhihuBlue(this)));
+        pill.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuBlueSoft(this), 0, this, 999));
+        pill.setPadding(Ui.dp(this, 12), Ui.dp(this, 5.5f), Ui.dp(this, 12), Ui.dp(this, 5.5f));
+        pill.setContentDescription(getString(R.string.simple_scope_switch_desc));
+        Ui.clickable(pill, v -> openScopePicker());
+        row.addView(pill, Ui.lp(Ui.WRAP, Ui.WRAP));
+        return row;
     }
 
     private View buildFilterStrip(boolean isZh) {
@@ -449,14 +661,23 @@ public class SimpleBookmarksActivity extends BaseActivity {
         titleTv.setLineSpacing(Ui.dp(this, 2f), 1f);
         card.addView(titleTv, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 7, 0, 0));
 
-        StringBuilder meta = new StringBuilder(entry.uid);
+        StringBuilder meta = new StringBuilder();
+        if (allProjectsScope && !entry.projectName.isEmpty()) {
+            meta.append("#").append(entry.projectName);
+        }
+        if (!entry.uid.isEmpty()) {
+            if (meta.length() > 0) meta.append("  ·  ");
+            meta.append(entry.uid);
+        }
         if (!entry.status.isEmpty()) {
             if (meta.length() > 0) meta.append("  ·  ");
             meta.append(Labels.of(this, entry.status));
         }
         if (meta.length() > 0) {
-            TextView metaTv = Ui.oneLine(Ui.label(this, meta.toString(), 12f,
-                    ZhihuReviewCardView.zhihuMuted(this), false));
+            TextView metaTv = Ui.label(this, meta.toString(), 12f,
+                    ZhihuReviewCardView.zhihuMuted(this), false);
+            metaTv.setMaxLines(2);
+            metaTv.setEllipsize(TextUtils.TruncateAt.END);
             card.addView(metaTv, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 4, 0, 0));
         }
 
@@ -472,13 +693,31 @@ public class SimpleBookmarksActivity extends BaseActivity {
         }
 
         Ui.clickable(card, v -> openDetail(entry));
+        if (!entry.uid.isEmpty()) {
+            JSONObject unitObj = entry.rawJson != null ? entry.rawJson : new JSONObject();
+            try {
+                if (unitObj.optString("uid", "").isEmpty()) unitObj.put("uid", entry.uid);
+                if (unitObj.optString("title", "").isEmpty()) unitObj.put("title", entry.title);
+                if (unitObj.optString("type", "").isEmpty()) unitObj.put("type", entry.unitType);
+                if (unitObj.optString("status", "").isEmpty()) unitObj.put("status", entry.status);
+            } catch (org.json.JSONException ignored) {}
+            String entryPid = !entry.projectId.isEmpty() ? entry.projectId
+                    : (session == null ? "" : session.projectId);
+            String entryPname = !entry.projectName.isEmpty() ? entry.projectName
+                    : (session == null ? "" : session.projectName);
+            com.masteryip.arkstudio.ui.ActionSheet.bindLongPress(card, () -> NodeMenu.showForProject(
+                    this, entryPid, entryPname, unitObj, true,
+                    () -> openDetail(entry), null, this::reload));
+        }
         return card;
     }
 
     private void openDetail(BookmarkEntry entry) {
         if (entry == null || entry.uid.isEmpty()) return;
-        String projId = session == null ? "" : session.projectId;
-        String projName = session == null ? "" : session.projectName;
+        String projId = !entry.projectId.isEmpty() ? entry.projectId
+                : (session == null ? "" : session.projectId);
+        String projName = !entry.projectName.isEmpty() ? entry.projectName
+                : (session == null ? "" : session.projectName);
         String kind = "decision".equalsIgnoreCase(entry.unitType)
                 ? SimpleFeedModel.KIND_DECISION
                 : SimpleFeedModel.KIND_OTHER;

@@ -371,9 +371,17 @@ func (m *Manager) codexStartTurn(s *Session, text string, images []string, displ
 }
 
 // codexQueueLocked adds a message to the queue (the next turn takes it).
-func codexQueueLocked(s *Session, text, note string) *pyjson.Object {
+// Any pasted media entries are stored as kind/path/label references so
+// codexDrain / antigravityACPDrain deliver them on the next turn.
+func codexQueueLocked(s *Session, text, note string, entries ...*pyjson.Object) *pyjson.Object {
+	if strings.TrimSpace(text) == "" && len(entries) > 0 {
+		text = "Use the attached context."
+	}
 	item := pyjson.NewObject("id", "st_"+rnd.Hex("sessions", 4), "text", text, "status", "queued", "channel", "next_turn",
 		"created_at", NowISO(), "delivered_at", nil, "error", note)
+	if media := steerMedia(entries); len(media) > 0 {
+		item.Set("context", media)
+	}
 	queue, _ := s.Meta.Value("steer_queue").([]any)
 	if queue == nil {
 		queue = []any{}
@@ -397,7 +405,7 @@ func (m *Manager) codexAppSend(s *Session, text string, entries []*pyjson.Object
 	queue := func(note string) (string, error) {
 		m.mu.Lock()
 		if item == nil {
-			item = codexQueueLocked(s, display, note)
+			item = codexQueueLocked(s, text, note, entries...)
 		} else {
 			item.Set("status", "queued").Set("error", note)
 		}
@@ -452,7 +460,7 @@ func (m *Manager) codexAppSend(s *Session, text string, entries []*pyjson.Object
 	}
 	m.mu.Lock()
 	if item == nil {
-		item = codexQueueLocked(s, display, "")
+		item = codexQueueLocked(s, text, "", entries...)
 	}
 	itemID := strOr(item.Value("id"))
 	thread := strOr(st.Value("thread"))
@@ -742,14 +750,17 @@ func (m *Manager) codexDrain(s *Session) {
 		return
 	}
 	next.Set("status", "delivered").Set("delivered_at", NowISO()).Set("channel", "stdin").Set("error", "")
-	text := strOr(next.Value("text"))
+	text, media := strOr(next.Value("text")), steerContextLocked(next)
 	m.saveLocked(s)
 	m.mu.Unlock()
-	if err := m.codexStartTurn(s, text, nil, text, true); err != nil {
+	entries := m.steerEntries(s, media) // the images pasted with it
+	if err := m.codexStartTurn(s, composeMessage(text, entries), m.codexImagePaths(s, entries), text+contextMarker(entries), true); err != nil {
 		m.mu.Lock()
 		next.Set("status", "failed").Set("error", err.Error())
 		m.saveLocked(s)
 		m.mu.Unlock()
+	} else {
+		m.recordMedia(s, entries)
 	}
 	m.notify(s, "turn")
 }

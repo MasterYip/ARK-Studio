@@ -31,6 +31,10 @@
 
     <string name="simple_history_empty">暂无审批与决策历史</string>
     <string name="simple_history_empty_filter">该分类下暂无记录</string>
+    <string name="simple_history_load_more">加载更多（已显示 %1$d / %2$d）</string>
+    <string name="simple_history_cap_reached">已显示最近 %1$d 条（上限 %2$d 条）</string>
+    <string name="simple_history_all_shown">已显示全部 %1$d 条</string>
+    <string name="simple_history_loading_more_projects">正在汇总其余工程历史…</string>
 
     <!-- Bookmarks screen -->
     <string name="simple_bookmarks_filter_all">全部</string>

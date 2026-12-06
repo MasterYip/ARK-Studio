@@ -79,7 +79,7 @@ export function renderTopics(host, ctx, { defaultKey = null } = {}) {
   // Without the workbench shell the view is a drawer on this page.
   const classic = !shellActive();
   const page = h("div", { class: "page topic-page" },
-    h("div", { class: "topic-page-head" },
+    h("div", { class: "topic-page-head", "data-ui-target": "view.topics" },
       h("h1", { class: "topic-page-title", title: t("plan.topic.subtitle") }, icon("layers", "sm"), t("plan.topic.title")),
       h("div", { class: "head-actions" },
         search,

@@ -4,6 +4,7 @@ package server
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -164,5 +165,74 @@ func TestMyBoardCrossProjectPairedPhoneAccess(t *testing.T) {
 	mustOK(t, gpuCall(t, app, "GET", "/api/project", nil, roOnB), "ro phone read B")
 	if wr := gpuCall(t, app, "PATCH", "/api/units/"+uB, map[string]any{"status": "active"}, roOnB); wr.code != 403 {
 		t.Fatalf("read-only phone write on B should 403, got %d %s", wr.code, wr.raw)
+	}
+}
+
+func TestMeBoardAndProjectIncludeFullMediaAndCommentCounts(t *testing.T) {
+	app, projectID := authDesktopApp(t)
+	owner := sessionCookie(app, "owner")
+	owner["X-ARK-Project"] = projectID
+
+	created := mustOK(t, gpuCall(t, app, "POST", "/api/units", map[string]any{
+		"type":   "artifact",
+		"title":  "Android preview APK bundle",
+		"body":   "5 APKs attached",
+		"status": "review",
+	}, owner), "create unit")
+	uid := created.body["unit"].(map[string]any)["uid"].(string)
+
+	for _, name := range []string{"app-37.apk", "app-38.apk", "app-39.apk"} {
+		mustOK(t, gpuCall(t, app, "POST", "/api/media", map[string]any{
+			"unit": uid,
+			"url":  "assets/files/" + name,
+			"kind": "file",
+		}, owner), "attach "+name)
+	}
+	cmt := mustOK(t, gpuCall(t, app, "POST", "/api/units/"+uid+"/comments", map[string]any{
+		"body": "Tested on device",
+		"kind": "comment",
+	}, owner), "comment")
+	cid := int64(cmt.body["comment"].(map[string]any)["id"].(float64))
+	mustOK(t, gpuCall(t, app, "POST", fmt.Sprintf("/api/units/%s/comments/%d/resolve", uid, cid), map[string]any{"resolved": true}, owner), "resolve comment")
+
+	// /api/project needs_you reports full media_count (3 APKs) even when own_media (visual previews) is 0, plus total comments (1) while comments_open is 0.
+	proj := mustOK(t, gpuCall(t, app, "GET", "/api/project", nil, owner), "project").body
+	needs, _ := proj["needs_you"].([]any)
+	var found map[string]any
+	for _, raw := range needs {
+		if m, ok := raw.(map[string]any); ok && m["uid"] == uid {
+			found = m
+			break
+		}
+	}
+	if found == nil {
+		t.Fatalf("unit %s missing from /api/project needs_you", uid)
+	}
+	if found["media_count"] != float64(3) || found["own_media"] != float64(0) {
+		t.Fatalf("expected media_count=3 own_media=0, got media_count=%v own_media=%v", found["media_count"], found["own_media"])
+	}
+	if found["comments"] != float64(1) || found["comments_open"] != float64(0) {
+		t.Fatalf("expected comments=1 comments_open=0, got comments=%v comments_open=%v", found["comments"], found["comments_open"])
+	}
+
+	// /api/me/board also carries media_count=3 and comments=1 directly on the card.
+	board := mustOK(t, gpuCall(t, app, "GET", "/api/me/board?fresh=1", nil, owner), "me/board").body
+	projects, _ := board["projects"].([]any)
+	if len(projects) != 1 {
+		t.Fatalf("expected 1 project on board, got %d", len(projects))
+	}
+	reviews := projects[0].(map[string]any)["groups"].(map[string]any)["review"].([]any)
+	var card map[string]any
+	for _, raw := range reviews {
+		if m, ok := raw.(map[string]any); ok && m["uid"] == uid {
+			card = m
+			break
+		}
+	}
+	if card == nil {
+		t.Fatalf("unit %s missing from /api/me/board review group", uid)
+	}
+	if card["media_count"] != float64(3) || card["comments"] != float64(1) {
+		t.Fatalf("expected board card media_count=3 comments=1, got media_count=%v comments=%v", card["media_count"], card["comments"])
 	}
 }

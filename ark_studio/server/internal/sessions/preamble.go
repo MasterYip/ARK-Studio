@@ -10,6 +10,14 @@ package sessions
 // session block and the person's composed core rules: Claude Code as an
 // appended system prompt on every run, other agents ahead of the first
 // message.  Pasted personal tokens are taken out of messages to the agent.
+//
+// A conversation that keeps many turns can be compacted by the agent itself
+// (2026-12-05): Claude Code takes the block as a system prompt on every run
+// and Codex keeps its first message in its compacted history, but Antigravity
+// and the Gemini CLI receive the block only in the first message of a new
+// conversation, so after their compaction the rules survive only if the
+// agent's summary kept them.  Every later turn of those two repeats the rules
+// alone (rulesReminder) ahead of its message.
 
 import (
 	"regexp"
@@ -55,6 +63,8 @@ func (m *Manager) sessionPreamble(h *Hooks, s *Session, preset, projectRef *pyjs
 	}
 	m.mu.Lock()
 	access := pyjson.Str(or(s.Meta.Value("access_mode"), "read_only"))
+	model := strOr(s.Meta.Value("model"))
+	platform := strOr(or(preset.Value("id"), s.Meta.Value("platform")))
 	m.mu.Unlock()
 	pid := strOr(projectRef.Value("id"))
 	name := strOr(projectRef.Value("name"))
@@ -79,11 +89,14 @@ func (m *Manager) sessionPreamble(h *Hooks, s *Session, preset, projectRef *pyjs
 			"- In an ARK-launched session use $ARKT (your session token, "+scope+"; also ARK_AGENT_TOKEN and ARK_TOKEN); ignore other tokens.",
 			"  Every agent API call: $ARK_URL/api/agent/v1/... with `Authorization: Bearer $ARKT`, `X-ARK-Project: $ARK_PROJECT` and `X-ARK-Session: $ARK_SESSION_ID`.",
 			"  Do not use a token pasted into this chat, files in ~/.ark/tokens or any other token, and do not save $ARKT to a file; it ends with the session.",
-			"  Read it from the environment in each command (\"$ARKT\"); never print it.")
+			"  Read it from the environment in each command (\"$ARKT\"); never print it.",
+			"- Task ownership & peer sessions: Do not claim or edit tasks owned by another active ARK session (check owner_session/owned_by_you in /api/agent/v1/context and for_you in /api/agent/v1/updates) unless the person explicitly asks you to take over.",
+			"  To coordinate or hand off a task to a sibling session in the same project, list peers via GET /api/agent/v1/sessions and message one via POST /api/agent/v1/sessions/<id>/message {\"body\":\"...\",\"kind\":\"handoff|message|fyi\",\"unit\":\"T-...\"} (same project/account only; never bounce messages back and forth).")
 	} else {
 		lines = append(lines, "- This session has no ARK agent token: read through the task API with ARK_READ_TOKEN (see ARK-TASK.md); do not use any other token.")
 	}
 	lines = append(lines, "- Permission mode and workspace: ARK-TASK.md in your workspace.")
+	lines = append(lines, providerProfileGuidance(platform, model, access)...)
 	if start != nil {
 		lines = append(lines, "- Your first step is the Start section at the end of this block; do not ask for a pasted prompt.")
 	}
@@ -95,6 +108,50 @@ func (m *Manager) sessionPreamble(h *Hooks, s *Session, preset, projectRef *pyjs
 		out += "\n\n" + start.Text
 	}
 	return out
+}
+
+// rulesReminder is the core rules alone, with their version and the session
+// they belong to, for a turn of an Antigravity or Gemini conversation that
+// did not start with the session block (2026-12-05): a compaction of the
+// agent's own history can drop the block from its first message, and these
+// two agents keep no copy of it anywhere else.  The reminder is the rules
+// lines sessionPreamble carries, nothing more (no Start section, no docs).
+// Other platforms get "" -- and so does a session with rules_reminder=false
+// in its meta.
+func (m *Manager) rulesReminder(h *Hooks, s *Session, preset, projectRef *pyjson.Object, actor string) string {
+	if h == nil || h.CoreRules == nil || pyjson.Truthy(preset.Value("demo")) {
+		return ""
+	}
+	switch pyjson.Str(preset.Value("id")) {
+	case "gemini", PlatformAntigravity, "dsh":
+	default:
+		return ""
+	}
+	m.mu.Lock()
+	on := true // on for those two platforms unless the session turned it off
+	if v := s.Meta.Value("rules_reminder"); v != nil {
+		on = pyjson.Truthy(v)
+	}
+	m.mu.Unlock()
+	if !on {
+		return ""
+	}
+	pid := strOr(projectRef.Value("id"))
+	rules := strings.TrimSpace(h.CoreRules(pid, actor))
+	if rules == "" {
+		return ""
+	}
+	version := ""
+	if h.CoreRulesVersion != nil {
+		version = strings.TrimSpace(h.CoreRulesVersion(pid, actor))
+	}
+	head := "ARK RULES REMINDER"
+	if version != "" {
+		head += " (rules " + version + ")"
+	}
+	head += ", project " + strOr(projectRef.Value("name")) + " (" + pid + "), session " + s.ID +
+		": added by ARK, not typed by the person.  The rules hold for the whole conversation, also after a compaction."
+	return head + "\n" + rules
 }
 
 // KickoffMessage is the first message of a session whose start has work to

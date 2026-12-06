@@ -21,7 +21,7 @@ import { h, clear, copyText, fmtDate, relativeTime, typeColor, typeBadge, slug }
 import { fileUrlToPath, isLoopbackHost, isLikelyLocalPath, localOpenRoute, taskPathsFor } from "./rich-model.js";
 import { desktopDeviceId } from "./location-size.js";
 import { installArkLinks, openSessionContextFromUrl, setArkLinkHosts } from "./ark-links.js";
-import { exportFileName, installDownloadLinks, saveDownload, setDownloadText } from "./download-link.js";
+import { exportFileName, installDownloadLinks, saveDownload, saveDownloadAs, setDownloadText } from "./download-link.js";
 import { installMediaFallback } from "./media-fallback.js";
 import { icon } from "./icons.js";
 import {
@@ -36,7 +36,13 @@ import {
 } from "./components.js";
 import { openInspector, closeInspector, showInspectorPlaceholder } from "./inspector.js";
 import { openMultiInspector, multiInspectorWanted } from "./inspector-multi.js";
-import { renderOverview } from "./views/overview.js";
+import { renderOverview, refreshHomeSummary } from "./views/overview.js";
+import {
+  hasMountedSimpleFeed,
+  hasMountedReadingOrWaterfallFeed,
+  reloadMountedSimpleFeeds,
+  clearSimpleFeedViewStates,
+} from "./views/simple-home.js";
 import { saveFiltersAsTopic, openNewTopic } from "./topic-actions.js";
 import { topicsExplorer } from "./topic-explorer.js";
 import { ruleFromFilters } from "./topic-model.js";
@@ -52,7 +58,10 @@ import { projectMoveCommands } from "./project-move.js";
 import { focusLocated, isLocateShortcut, setLocateContext, syncRevealNotice } from "./locate-map.js";
 import { revealList } from "./locate-map-model.js";
 import { applyRailGroup } from "./filter-group-model.js";
-import { setActiveGraphPhysics, setActiveGraphArrows, setMindNodeStore, graphCameraEntries, seedGraphCameras } from "./graph.js";
+import {
+  setActiveGraphPhysics, setActiveGraphArrows, setMindNodeStore,
+  graphCameraEntries, seedGraphCameras, clearGraphMemoryCache, clearSavedGraphMemory,
+} from "./graph.js";
 import {
   createProjectStateStore, restorePlan, restorableRoute, sessionPatch, scrollSelector, projectCameras,
 } from "./project-state-model.js";
@@ -76,7 +85,7 @@ import { getShortcut, formatShortcut, shortcutMatches, shortcutLabel, SHORTCUTS_
 import { applyLayoutPrefs, mountSessionDock, relocalizeSessionDock, toggleSessionDock, clearAssistantHistory } from "./session-dock.js";
 import {
   initWorkbench, viewHost, shellActive, render as renderWorkbench, toggleWorkbenchContainer,
-  containerState, containerTitle, workbenchKeyDown, viewContainerVisible, WORKBENCH_CHANGED, showView, revealView,
+  containerState, containerTitle, workbenchKeyDown, viewContainerVisible, isViewDisplayed, WORKBENCH_CHANGED, showView, revealView,
   setActivityFooter, setImmersiveMode,
 } from "./workbench.js";
 import {
@@ -326,6 +335,10 @@ const ctx = {
   },
   closeUnit: () => closeInspector(ctx),
   openSessionSidebar: () => openSessionSidebar(),
+  toggleSessionSidebar: () => toggleSessionSidebar(),
+  isSessionSidebarOpen: () => Boolean(shellActive() && isViewDisplayed("sessions")),
+  canOpenSessionSidebar: () => Boolean(shellActive() && sessionSidebar && !sessionSidebar.listMode),
+  openSessionInSidebar: (id, opts = {}) => openSessionInSidebar(id, opts),
   openAssistantSidebar: () => openAssistantSidebar(),
   navigateWorkspace: (workspace, detail = null) => navigateWorkspace(workspace, detail),
   openInEditor: (source, options = {}) => openInEditor(ctx, source, options),
@@ -764,7 +777,7 @@ async function refreshFromRemote({ manual = false } = {}) {
   try {
     const boot = await api.bootstrap({ fresh: true });
     if (interrupted()) return false;
-    applyBootstrap(boot);
+    applyBootstrap(boot, false, { remote: !manual });
     if (projectId !== S.project?.id) return true;
     const graphView = S.view === "graph" || S.view === "split";
     const targets = graphs.filter(isProjectGraph);
@@ -788,10 +801,30 @@ async function refreshFromRemote({ manual = false } = {}) {
       const rail = document.querySelector(".rail");
       if (rail) renderFilterRail(rail, ctx);
       syncTopbar();
+    } else if (S.tab === "overview" && hasMountedReadingOrWaterfallFeed()) {
+      if (!manual) {
+        // Reading/waterfall feed on Home: skip refreshing the feed DOM and
+        // summary above it on background project updates so cards stay put and
+        // scroll is never repositioned; only the topbar chrome follows.
+        syncTopbar();
+        return false;
+      }
+      // Manual Sync now on reading/waterfall: refresh in place without rebuilding the page.
+      const data = await loadRouteData({ fresh: true });
+      if (interrupted()) return false;
+      const overview = S.overview;
+      Object.assign(S, data);
+      if (!data.overview) S.overview = overview;
+      if (data.project) S.project = { ...S.project, ...data.project };
+      syncTopbar();
+      refreshHomeSummary(ctx);
+      await reloadMountedSimpleFeeds({ manual: true });
     } else if (S.tab === "myboard") {
       // Keep #/myboard mounted in place so active video playback and open dialogs survive remote sync.
+      // Background project updates skip reading/waterfall DOM refresh & scroll repositioning.
       syncTopbar();
-      await ctx.refreshMyBoard?.(true);
+      const updated = await ctx.refreshMyBoard?.(true, { remote: !manual });
+      if (!manual && updated === false) return false;
     } else if (S.tab === "settings" && ctx.settingsPage?.mounted()
         && !settingsNeedsRepaint({ key: settingsViewKey(S), shownKey: ctx.settingsPage.shownKey,
           dirty: ctx.settingsPage.dirty(), manual })) {
@@ -1463,6 +1496,7 @@ async function bootWorkbench() {
   rememberProject();
   // After a hang the project's saved page could hang again: forget it.
   if (startGuard.safe) projectStates.drop(S.project?.id);
+  if (startGuard.safe) clearSavedGraphMemory();
   // The desktop app opens a server's page without a route when it moves
   // between this computer and a server: show the project as it was left.
   let bootPlan = null;
@@ -1598,6 +1632,8 @@ function renderNoProjectState() {
           class: "ghost-btn", type: "button",
           onclick: async () => {
             try { await api.logout(); } catch { /* ignore */ }
+            // Another account must not inherit this one's open feed cards.
+            clearSimpleFeedViewStates();
             location.assign("./login");
           },
         }, t("settings.sign_out"))))));
@@ -1652,7 +1688,7 @@ const prefetchScheduler = createPrefetchScheduler({
 });
 ctx.prefetchProject = prefetchScheduler;
 
-function applyBootstrap(raw, reset = false, { targetHash = "", keepPage = false, afterReset = null } = {}) {
+function applyBootstrap(raw, reset = false, { targetHash = "", keepPage = false, afterReset = null, remote = false } = {}) {
   const data = mergeBootstrapWithGlobal(raw, cachedGlobalBootstrap) || {};
   const globalSnap = extractGlobalBootstrap(data);
   if (globalSnap) cachedGlobalBootstrap = globalSnap;
@@ -1675,8 +1711,8 @@ function applyBootstrap(raw, reset = false, { targetHash = "", keepPage = false,
   S.activity = data.activity || [];
   S.nextActions = data.next_actions || [];
   S.needsYou = data.needs_you || [];
-  S.needsAssigned = [];
-  refreshAssigned(ctx);
+  if (reset || previous !== (S.project?.id || "")) S.needsAssigned = [];
+  refreshAssigned(ctx, { remote });
   S.updatedAt = data.updated_at || S.project?.updated;
   S.dueTasks = data.dueTasks || S.dueTasks || [];
   if (data.overview) S.overview = data.overview;
@@ -1701,6 +1737,9 @@ function applyBootstrap(raw, reset = false, { targetHash = "", keepPage = false,
   if (switched && previous && previous !== S.project?.id) {
     rememberProject();
     liveSync.restart();
+    // Expanded feed cards, cached units and pinned orders belong to the
+    // project left; the next page opens them fresh.
+    clearSimpleFeedViewStates();
     // View plugins: session write grants end; "project" event subscribers hear it.
     window.dispatchEvent(new CustomEvent("ark:project-switched", { detail: { id: S.project?.id || "", name: S.project?.name || "" } }));
   }
@@ -1881,7 +1920,7 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden) refr
 startSessionNotices(ctx);
 // Sessions waiting on the person are part of Needs you (agent-questions-ui.js).
 watchAgentQuestions(ctx, () => {
-  document.dispatchEvent(new CustomEvent(NEEDS_CHANGED, { detail: { ctx } }));
+  document.dispatchEvent(new CustomEvent(NEEDS_CHANGED, { detail: { ctx, remote: true } }));
   syncNeedsBadge();
 });
 setInterval(() => refreshProjectList({ force: true }), PROJECTS_REFRESH_MS);
@@ -1891,13 +1930,19 @@ window.addEventListener(PROJECTS_LISTED, () => syncReviewDot());
 // views: any other write, and reading a conversation (agent-conversation.js),
 // re-reads the reply notices (Needs you, the Home badge), debounced.
 let repliesTimer = 0;
-function refreshRepliesSoon() {
+let repliesRemote = true;
+function refreshRepliesSoon({ remote = true } = {}) {
+  repliesRemote = repliesRemote && remote;
   clearTimeout(repliesTimer);
-  repliesTimer = setTimeout(() => { if (S.booted && document.visibilityState !== "hidden") refreshReplies(ctx); }, 1200);
+  repliesTimer = setTimeout(() => {
+    const isRemote = repliesRemote;
+    repliesRemote = true;
+    if (S.booted && document.visibilityState !== "hidden") refreshReplies(ctx, { remote: isRemote });
+  }, 1200);
 }
 // Also after this tab's writes: a reply from elsewhere may come in the same moment.
-window.addEventListener("ark:revision", () => refreshRepliesSoon());
-window.addEventListener(CONVERSATION_READ, refreshRepliesSoon);
+window.addEventListener("ark:revision", () => refreshRepliesSoon({ remote: true }));
+window.addEventListener(CONVERSATION_READ, () => refreshRepliesSoon({ remote: false }));
 window.addEventListener(REVIEW_SEEN, (event) => {
   const { project, counts } = event.detail || {};
   if (!project) return;
@@ -1943,7 +1988,7 @@ function captureProjectState() {
       selected: S.selectedSessionId || "", query: S.sessionQuery || "", filter: S.sessionFilter || "",
       groupBy: S.sessionGroupBy || "", railTab: S.sessionRailTab || "", threadMode: S.sessionThreadMode || "",
     },
-    cameras: projectCameras(graphCameraEntries(), S.project.id),
+    cameras: getMindSettings().rememberPositions !== false ? projectCameras(graphCameraEntries(), S.project.id) : {},
     scrollY: window.scrollY || 0,
     scrolls,
   };
@@ -1975,7 +2020,7 @@ function prepareRestore(plan) {
   if (plan.graphLayout) {
     try { localStorage.setItem("ark.graphLayout", plan.graphLayout); } catch { /* storage disabled */ }
   }
-  seedGraphCameras(plan.cameras);
+  if (getMindSettings().rememberPositions !== false) seedGraphCameras(plan.cameras);
   Object.assign(S, sessionPatch(plan.sessions));
 }
 
@@ -2057,6 +2102,9 @@ function applyEffectiveAppearance() {
   setActiveGraphArrows(effective.arrows);
   const before = getMindSettings();
   const after = setActiveGraphDisplay(effective.graph_display.values);
+  if (before.rememberPositions !== false && after.rememberPositions === false) {
+    clearGraphMemoryCache();
+  }
   // Agent presence is an overlay (graph-presence.js): toggling it redraws
   // no graph and relayouts nothing.
   const drawn = ({ agentPresence: _presence, ...rest }) => JSON.stringify(rest);
@@ -2317,6 +2365,7 @@ async function renderRoute({ keepScroll = false, preloaded = null } = {}) {
   // Auto-collapse left/right/bottom sidebars on full-bleed Global MyBoard
   // without mutating persisted workbench visibility (T-0240).
   setImmersiveMode(S.tab === "myboard");
+  sessionSidebar?.syncRouteScope?.();
   if (!filtersActive(S.filters)) {
     S.graphBase = null;
     S.unitsBase = null;
@@ -3527,13 +3576,27 @@ function openSettingsAt(id) {
   if (!target) return;
   try {
     localStorage.setItem("ark.settingsScope", target.scope);
-    // A section id opens its tab scrolled to the section.
-    localStorage.setItem("ark.settingsTab", target.section || target.tab);
+    // A section id opens its tab scrolled to the section; a "mine" view's first
+    // section keeps the section id so Settings opens the "Just me" view.
+    localStorage.setItem("ark.settingsTab", target.section || (target.view === "mine" ? String(id) : target.tab));
   } catch { /* storage unavailable */ }
-  if (S.tab !== "settings") { navigateWorkspace("settings"); return; }
+  const searchParams = new URLSearchParams(location.search);
+  const hadSettingsQuery = searchParams.has("settings") || searchParams.has("scope");
+  if (hadSettingsQuery) {
+    searchParams.delete("settings");
+    searchParams.delete("scope");
+  }
+  const cleanSearch = searchParams.toString() ? `?${searchParams.toString()}` : "";
+  if (S.tab !== "settings") {
+    if (hadSettingsQuery) {
+      history.replaceState(history.state, "", `${location.pathname}${cleanSearch}${location.hash}`);
+    }
+    navigateWorkspace("settings");
+    return;
+  }
   // A #/settings?settings=… or #/settings/<id> link would win over the stored tab.
-  if (String(location.hash).includes("?") || /^#\/?settings\/./.test(location.hash)) {
-    history.replaceState(history.state, "", `${location.pathname}${location.search}#/settings`);
+  if (hadSettingsQuery || String(location.hash).includes("?") || /^#\/?settings\/./.test(location.hash)) {
+    history.replaceState(history.state, "", `${location.pathname}${cleanSearch}#/settings`);
   }
   renderRoute({ keepScroll: false });
 }
@@ -3842,6 +3905,10 @@ window.addEventListener(OPEN_AGENT_CONVERSATION, (event) => {
   if (!isSession && !isConv) return;
   event.preventDefault();
   if (route.projectId && route.projectId !== S.project?.id) {
+    if (isSession && S.tab === "myboard" && shellActive() && sessionSidebar && !sessionSidebar.listMode) {
+      openSessionInSidebar(route.id, { projectId: route.projectId, unit: route.unit || "" });
+      return;
+    }
     const name = (S.projects || []).find((p) => p.id === route.projectId)?.name || route.projectId;
     const useSidebar = Boolean(shellActive() && sessionSidebar && !sessionSidebar.listMode);
     const targetHash = isSession || !useSidebar ? "#/execute/sessions" : "#/home";
@@ -3873,6 +3940,21 @@ window.addEventListener(OPEN_AGENT_CONVERSATION, (event) => {
 function openSessionSidebar() {
   if (shellActive()) showView("sessions", true);
   else navigateWorkspace("execute", "sessions");
+}
+
+function toggleSessionSidebar() {
+  if (!shellActive()) {
+    navigateWorkspace("execute", "sessions");
+    return;
+  }
+  showView("sessions", !isViewDisplayed("sessions"));
+}
+
+function openSessionInSidebar(id, { projectId = "", unit = "" } = {}) {
+  if (!id || !shellActive() || !sessionSidebar || sessionSidebar.listMode) return false;
+  showView("sessions", true);
+  sessionSidebar.openSession(id, { projectId, unit });
+  return true;
 }
 
 function openAssistantSidebar() {
@@ -4235,9 +4317,15 @@ function openExport() {
     ["csv", "CSV", t("app.export.csv_desc")],
     ["svg", "SVG", t("app.export.svg_desc")],
   ];
-  const body = h("div", { class: "stack", style: { gap: "7px" } }, options.map(([format, label, desc]) => h("button", {
-    class: "project-row", style: { textAlign: "left" }, onclick: () => { saveDownload(exportUrl(format, S.project?.id || ""), { filename: exportFileName(S.project?.name, format) }); modal.close(); },
-  }, h("div", { class: "main" }, h("div", { class: "t" }, label), h("div", { class: "d" }, desc)), icon("download", "sm"))));
+  const body = h("div", { class: "stack", style: { gap: "7px" } }, options.map(([format, label, desc]) => h("div", { class: "export-format-row" },
+    h("button", {
+      class: "project-row export-format-main", type: "button", style: { textAlign: "left" },
+      onclick: () => { saveDownload(exportUrl(format, S.project?.id || ""), { filename: exportFileName(S.project?.name, format) }); modal.close(); },
+    }, h("div", { class: "main" }, h("div", { class: "t" }, label), h("div", { class: "d" }, desc)), icon("download", "sm")),
+    h("button", {
+      class: "ghost-btn sm export-save-as", type: "button", title: t("download.save_as"),
+      onclick: () => { saveDownloadAs(exportUrl(format, S.project?.id || ""), { filename: exportFileName(S.project?.name, format) }); modal.close(); },
+    }, icon("save", "sm"), t("download.save_as")))));
   const modal = openModal({
     title: t("action.export"),
     body,

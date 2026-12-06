@@ -251,6 +251,7 @@ final class GpuPage extends ShellActivity.Page {
     private void render(JSONObject dash) {
         latest = dash;
         refresher.setRefreshing(false);
+        a.setTopRefreshSpinning(false);
         if (!active || dash == null) return;
         if (!details) {
             if (!painted) drawSnapshot(dash);

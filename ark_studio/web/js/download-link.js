@@ -36,6 +36,8 @@ const EN = {
   "download.cancelled": "Download cancelled: {name}", // i18n-ignore fallback before setDownloadText
   "download.started": "Download started · view it in Downloads", // i18n-ignore fallback before setDownloadText
   "download.open_manager": "Downloads", // i18n-ignore fallback before setDownloadText
+  "download.direct": "Direct download", // i18n-ignore fallback before setDownloadText
+  "download.save_as": "Save as…", // i18n-ignore fallback before setDownloadText
   "action.close": "Close", // i18n-ignore fallback before setDownloadText
 };
 let translate = (key, vars = {}) => (EN[key] || key).replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? ""));
@@ -68,6 +70,103 @@ export function downloadRoute(win = globalThis.window) {
   if (typeof desktop.saveDownload === "function") return "native";
   if (typeof win.showSaveFilePicker === "function") return "picker";
   return "blob";
+}
+
+/**
+ * The "Save as…" route (opens an OS path picker):
+ * "native" (Desktop 2.1.7+ __ARK_DESKTOP__.saveDownload) |
+ * "picker" (Chromium/Edge showSaveFilePicker) |
+ * "browser" (clean fallback when no Save As API exists).
+ */
+export function saveAsRoute(win = globalThis.window) {
+  const desktop = desktopShell(win);
+  if (desktop && typeof desktop.saveDownload === "function") return "native";
+  if (typeof win?.showSaveFilePicker === "function") return "picker";
+  return "browser";
+}
+
+/** Whether this environment can open an OS "Save as…" path picker. */
+export function canSaveAs(win = globalThis.window) {
+  return saveAsRoute(win) !== "browser";
+}
+
+/**
+ * Synchronously decodes a `data:` URL into a Blob (supports arbitrary header
+ * params like `;charset=utf-8` and `;base64` in any position). Returns null
+ * if malformed or decoding fails.
+ */
+export function dataUrlToBlob(dataUrl) {
+  if (typeof dataUrl !== "string") return null;
+  const raw = dataUrl.trim();
+  if (!/^data:/i.test(raw)) return null;
+  const comma = raw.indexOf(",");
+  if (comma < 0) return null;
+  const header = raw.slice(5, comma);
+  const payload = raw.slice(comma + 1);
+  const parts = header.split(";").map((p) => p.trim());
+  const first = parts[0] || "";
+  const mime = (first && !first.includes("=") && first.toLowerCase() !== "base64")
+    ? first
+    : "application/octet-stream";
+  const isBase64 = parts.slice(1).some((p) => p.toLowerCase() === "base64")
+    || first.toLowerCase() === "base64";
+  try {
+    if (isBase64) {
+      if (typeof atob !== "function") return null;
+      const bin = atob(payload.replace(/\s+/g, ""));
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+      return new Blob([bytes], { type: mime });
+    }
+    return new Blob([decodeURIComponent(payload)], { type: mime });
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * True when `url` can be fetched/downloaded from this ARK origin: relative URLs,
+ * `blob:` URLs, `data:` URLs, and same-origin `http:`/`https:` URLs.
+ * Rejects cross-origin `http(s)` when the window has a real origin, as well as
+ * `file:`, `javascript:`, `mailto:`, `#`, and empty URLs.
+ */
+export function isSameOriginDownloadUrl(url, win = globalThis.window) {
+  const raw = String(url || "").trim();
+  if (!raw || raw.startsWith("#")) return false;
+  if (/^(data:|blob:)/i.test(raw)) return true;
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(raw) && !/^https?:/i.test(raw)) return false;
+
+  const loc = win?.location;
+  let pageOrigin = "";
+  let baseHref = "";
+  if (typeof loc?.href === "string" && loc.href) {
+    try {
+      const u = new URL(loc.href);
+      if ((u.protocol === "http:" || u.protocol === "https:") && u.origin && u.origin !== "null") {
+        pageOrigin = u.origin;
+        baseHref = u.href;
+      }
+    } catch { /* ignore */ }
+  }
+  if (!pageOrigin && typeof loc?.origin === "string" && loc.origin && loc.origin !== "null") {
+    try {
+      const u = new URL(loc.origin);
+      if ((u.protocol === "http:" || u.protocol === "https:") && u.origin && u.origin !== "null") {
+        pageOrigin = u.origin;
+        baseHref = u.href;
+      }
+    } catch { /* ignore */ }
+  }
+
+  let parsed;
+  try {
+    parsed = new URL(raw, baseHref || "http://ark.invalid/");
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
+  if (!pageOrigin) return true;
+  return parsed.origin === pageOrigin;
 }
 
 /** A file name for a URL: the `path` query's last part, else the URL's (when it has an extension). */
@@ -290,11 +389,26 @@ async function fetchTo(source, name, card, fetchImpl, writer, signal) {
  * the click's user activation.
  */
 export function saveDownload(source, options = {}) {
+  // Synchronously convert inline data: URLs (e.g. Mermaid SVGs, inline images)
+  // to a Blob before opening any picker so user activation is preserved and
+  // desktop native/manager routes can save bytes directly.
+  if (typeof source === "string" && /^data:/i.test(source.trim())) {
+    const converted = dataUrlToBlob(source);
+    if (converted) source = converted;
+  }
   const win = options.win || globalThis.window;
   const doc = options.doc || globalThis.document;
   const fetchImpl = options.fetch || globalThis.fetch?.bind(globalThis);
-  const route = options.route || downloadRoute(win);
   const name = String(options.filename || "").trim() || (typeof source === "string" ? nameFromUrl(source) : "") || "download";
+  if (typeof source === "string" && !isSameOriginDownloadUrl(source, win)) {
+    const trimmed = source.trim();
+    if (trimmed && !/^(javascript:|#)/i.test(trimmed)) {
+      if (typeof win?.open === "function") win.open(trimmed, "_blank", "noopener");
+      else if (doc?.createElement && doc?.body) browserDownload(trimmed, name, doc);
+    }
+    return Promise.resolve({ state: "browser", name });
+  }
+  const route = options.route || (options.saveAs ? saveAsRoute(win) : downloadRoute(win));
   if (!ROUTES.has(route)) {
     browserDownload(source, name, doc);
     return Promise.resolve({ state: "browser", name });
@@ -373,6 +487,15 @@ export function saveDownload(source, options = {}) {
   });
 }
 
+/**
+ * Saves a URL (same origin) or a Blob after asking the user where to save it
+ * (OS "Save as…" dialog on Desktop 2.1.7+ or browsers with showSaveFilePicker;
+ * falls back to direct browser download otherwise).
+ */
+export function saveDownloadAs(source, options = {}) {
+  return saveDownload(source, { ...options, saveAs: true });
+}
+
 /** The name the server gives an /api/export file (routes_views.go exportNameRe). */
 export function exportFileName(projectName, format = "project") {
   const base = String(projectName || "").replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || "ark-project";
@@ -385,20 +508,74 @@ export function openDownload(url, { filename = "", win, doc } = {}) {
   return saveDownload(url, { filename, win, doc });
 }
 
+export function downloadLinkTarget(target) {
+  const el = target?.closest?.("a[download], [data-ark-download-url]");
+  if (!el) return null;
+  const dataUrl = String(el.getAttribute?.("data-ark-download-url") || "").trim();
+  const rawHref = String(el.getAttribute?.("href") || "").trim();
+  const url = dataUrl || String(el.href || "").trim();
+  if (!url || /^(javascript:|#)/i.test(url)) return null;
+  if (!dataUrl && (rawHref === "#" || /^#/.test(rawHref) || /^javascript:/i.test(rawHref))) return null;
+  const rawName = el.getAttribute?.("data-ark-download-name") ?? el.getAttribute?.("download") ?? "";
+  const filename = rawName === "true" ? "" : String(rawName || "").trim();
+  return { el, url, filename };
+}
+
 /**
  * In the app, clicks on <a download> (any page, any view) go through
- * saveDownload instead of the WebView; in browsers nothing changes.
+ * saveDownload instead of the WebView; in browsers left-clicks keep native
+ * behavior. In BOTH desktop and browser, right-clicking any <a download>
+ * (or [data-ark-download-url]) opens ARK's "Direct download / Save as…" menu.
  */
-export function installDownloadLinks({ win = globalThis.window, doc = globalThis.document } = {}) {
-  if (downloadRoute(win) === "browser" || doc.__arkDownloadLinks) return false;
+export function installDownloadLinks({ win = globalThis.window, doc = globalThis.document, openMenu = null } = {}) {
+  if (doc && !doc.__arkDownloadContextMenu) {
+    doc.__arkDownloadContextMenu = true;
+    doc.addEventListener("contextmenu", (event) => {
+      if (event.defaultPrevented) return;
+      const hit = downloadLinkTarget(event.target);
+      if (!hit) return;
+      event.preventDefault();
+      event.stopPropagation?.();
+      const items = [
+        {
+          id: "download-direct",
+          label: translate("download.direct"),
+          icon: "download",
+          onClick: () => saveDownload(hit.url, { filename: hit.filename, win, doc }),
+        },
+        {
+          id: "download-save-as",
+          label: translate("download.save_as"),
+          icon: "save",
+          onClick: () => saveDownloadAs(hit.url, { filename: hit.filename, win, doc }),
+        },
+      ];
+      const menuOpts = {
+        x: event.clientX || 0,
+        y: event.clientY || 0,
+        items,
+        className: "download-link-menu",
+        returnFocus: hit.el,
+      };
+      if (typeof openMenu === "function") {
+        openMenu(menuOpts);
+      } else {
+        import("./context-menu.js").then(({ openContextMenu }) => openContextMenu(menuOpts)).catch(() => {});
+      }
+    }, true);
+  }
+  if (downloadRoute(win) === "browser" || !doc || doc.__arkDownloadLinks) return false;
   doc.__arkDownloadLinks = true;
   doc.addEventListener("click", (event) => {
     if (event.defaultPrevented || event.button > 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     const link = event.target?.closest?.("a[download]");
     if (!link || !link.href) return;
+    const rawHref = String(link.getAttribute?.("href") || "").trim();
+    const url = String(link.href || "").trim();
+    if (!url || /^(javascript:|#)/i.test(url) || rawHref === "#" || /^#/.test(rawHref) || /^javascript:/i.test(rawHref)) return;
     event.preventDefault();
     const attr = link.getAttribute("download") || "";
-    saveDownload(link.href, { filename: attr === "true" ? "" : attr, win, doc });
+    saveDownload(url, { filename: attr === "true" ? "" : attr, win, doc });
   }, true);
   return true;
 }

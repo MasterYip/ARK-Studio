@@ -383,6 +383,15 @@ func (c *sessionTokenCache) ingestLine(at time.Time, line, kind, platform string
 			}
 		}
 
+		// DSH status step_end usage.
+		if etype == "status" && pytext.Lower(pytext.Strip(strOr(obj.Value("phase")))) == "step_end" {
+			if u, ok := obj.Value("usage").(*pyjson.Object); ok && u != nil {
+				if n := dshUsage(u); c.addUsageObj(at, n) {
+					return
+				}
+			}
+		}
+
 		// Claude result, Codex turn.completed, generic usage records, and OpenAI choices with usage.
 		if etype == "result" || etype == "turn.completed" || usageTypes[etype] || (etype == "" && obj.Has("usage")) {
 			if n := usageNumbers(obj); c.addUsageObj(at, n) {

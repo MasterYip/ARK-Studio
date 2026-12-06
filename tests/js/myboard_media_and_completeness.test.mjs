@@ -214,6 +214,15 @@ function installBrowserEnv() {
     load() { this.loadedCalls += 1; }
     focus() {}
     blur() {}
+    getBoundingClientRect() { return { left: 0, top: 0, right: 200, bottom: 200, width: 200, height: 200 }; }
+    contains(other) {
+      let cur = other;
+      while (cur) {
+        if (cur === this) return true;
+        cur = cur.parentElement;
+      }
+      return false;
+    }
   }
 
   const docListeners = {};
@@ -438,11 +447,49 @@ test("openMediaLightbox releases <video> streams on switch and close; openMediaA
     anchorVideo.dispatchEvent({ type: "timeupdate" });
     assert.equal(anchorVideo.paused, true);
 
-    // Lightbox Open button invokes onOpen with scoped URL
+    // Lightbox Open, Download, and Save As buttons exist and work
     const openBtn = env.doc.querySelector(".iv-media-overlay .iv-open");
+    const dlBtn = env.doc.querySelector(".iv-media-overlay .iv-dl");
+    const saveAsBtn = env.doc.querySelector(".iv-media-overlay .iv-save-as");
     assert.ok(openBtn, "openMediaAnchor wires onOpen button");
+    assert.ok(dlBtn, "openMediaLightbox renders Download button");
+    assert.ok(saveAsBtn, "openMediaLightbox renders Save as button");
     openBtn.dispatchEvent({ type: "click" });
     assert.deepEqual(openedUrls, ["http://127.0.0.1:8891/api/media/33/raw?ark_project=prj_v"]);
+
+    // mediaFilename extracts clean extension-bearing names and sanitizes edge cases
+    assert.equal(imageViewerMod.mediaFilename({ kind: "video", url: "C:\\clip.mp4", raw_url: "/api/media/33/raw", caption: "Anchor clip" }), "clip.mp4");
+    assert.equal(imageViewerMod.mediaFilename({ kind: "video", url: "/api/media/33/raw", caption: "Demo Clip" }), "Demo Clip.mp4");
+    assert.equal(imageViewerMod.mediaFilename({ kind: "video", url: "/api/media/33/raw", caption: "Demo v1.0" }), "Demo v1.0.mp4");
+    assert.equal(imageViewerMod.mediaFilename({ kind: "pdf", url: "/api/media/33/raw", caption: "report 2026.12" }), "report 2026.12.pdf");
+    assert.equal(imageViewerMod.mediaFilename({ kind: "file", url: "/api/media/5/raw", caption: "app-release.apk" }), "app-release.apk");
+    assert.equal(imageViewerMod.mediaFilename({ kind: "file", url: "https://example.com" }), "download");
+    assert.equal(imageViewerMod.mediaFilename({ kind: "file", url: "https://example.com", caption: "Bookmark" }), "Bookmark");
+    assert.equal(imageViewerMod.mediaFilename({ kind: "file", url: "https://ark.test/files/foo%2Fbar%3Abaz.pdf" }), "foo_bar_baz.pdf");
+    assert.equal(imageViewerMod.mediaFilename({ kind: "image", url: "data:image/svg+xml;charset=utf-8,%3Csvg%3E%3C/svg%3E", caption: "Diagram v2.0" }), "Diagram v2.0.svg");
+    assert.equal(imageViewerMod.mediaFilename({ kind: "image", url: "data:image/jpeg;base64,/9j/4AAQ" }), "media.jpg");
+    assert.equal(imageViewerMod.mediaFilename({ kind: "image", url: "data:image/webp;base64,UklG", caption: "Preview" }), "Preview.webp");
+
+    // Right-clicking <video> inside lightbox opens custom ARK context menu with Direct download, Save as, and Loop
+    let ctxPrevented = false;
+    anchorVideo.dispatchEvent({
+      type: "contextmenu",
+      clientX: 100,
+      clientY: 120,
+      preventDefault() { ctxPrevented = true; },
+      stopPropagation() {},
+    });
+    assert.equal(ctxPrevented, true, "video right-click prevents default native WebView menu");
+    const menu = env.doc.querySelector(".media-context-menu");
+    assert.ok(menu, "video right-click opens ARK media context menu");
+    const menuIds = menu.querySelectorAll("button").map((b) => b.getAttribute("data-menu-id"));
+    assert.ok(menuIds.includes("media-download") && menuIds.includes("media-save-as") && menuIds.includes("media-loop"),
+      `unexpected video context menu items: ${JSON.stringify(menuIds)}`);
+    // Toggling loop updates video.loop
+    const loopBtn = menu.querySelectorAll("button").find((b) => b.getAttribute("data-menu-id") === "media-loop");
+    assert.equal(Boolean(anchorVideo.loop), false);
+    loopBtn.dispatchEvent({ type: "click", stopPropagation() {} });
+    assert.equal(Boolean(anchorVideo.loop), true);
 
     env.doc.querySelector(".iv-overlay")?.__ivClose?.();
   } finally {

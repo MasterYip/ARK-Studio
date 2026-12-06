@@ -434,3 +434,49 @@ func TestGeminiNativeIDAfterSuccess(t *testing.T) {
 		t.Fatalf("lost id kept: %v", native)
 	}
 }
+
+func TestGeminiTranscriptSubagentAndBackgroundTasks(t *testing.T) {
+	at1 := "2026-12-05T08:00:00Z"
+	at2 := "2026-12-05T08:00:05Z"
+	at3 := "2026-12-05T08:00:10Z"
+
+	// 1. Mid-turn: codebase_investigator running + run_shell_command(is_background: true) running
+	midRows := []*pyjson.Object{
+		pyjson.NewObject("t", at1, "line", `{"type":"init","session_id":"gem-1","model":"gemini-2.5-pro"}`),
+		pyjson.NewObject("t", at1, "line", `{"type":"tool_use","tool_name":"codebase_investigator","tool_id":"t_sub1","parameters":{"objective":"Trace auth flow"}}`),
+		pyjson.NewObject("t", at1, "line", `{"type":"tool_use","tool_name":"run_shell_command","tool_id":"t_bg1","parameters":{"command":"npm run dev","description":"Dev server","is_background":true}}`),
+		pyjson.NewObject("t", at1, "line", `{"type":"tool_use","tool_name":"run_shell_command","tool_id":"t_fg1","parameters":{"command":"git status"}}`),
+		pyjson.NewObject("t", at2, "line", `{"type":"tool_result","tool_id":"t_fg1","tool_name":"run_shell_command","status":"success","output":"Command: git status\nExit Code: 0\nBackground PIDs: (none)"}`),
+	}
+	mid := BuildTranscript(TranscriptInput{SessionID: "s_gem", Status: "running", Platform: "gemini", Stdout: midRows})
+	midItems := objects(mid.Value("items"))
+	bMid := busyFromItems(midItems)
+	if bMid.Subagents != 1 || bMid.Background != 1 {
+		t.Fatalf("mid-turn Gemini busy = %+v, want subagents=1 background=1", bMid)
+	}
+	actMid := activityItems(midItems)
+	if len(actMid) != 2 {
+		t.Fatalf("mid-turn Gemini activityItems = %d, want 2 (subagent + bg shell, not fg shell)", len(actMid))
+	}
+
+	// 2. Subagent completes, another shell command returns Background PIDs: 9876, then result settles remaining running tasks.
+	endRows := append(append([]*pyjson.Object(nil), midRows...),
+		pyjson.NewObject("t", at2, "line", `{"type":"tool_result","tool_id":"t_sub1","tool_name":"codebase_investigator","status":"success","output":"Auth uses JWT."}`),
+		pyjson.NewObject("t", at2, "line", `{"type":"tool_use","tool_name":"run_shell_command","tool_id":"t_bg2","parameters":{"command":"python server.py &"}}`),
+		pyjson.NewObject("t", at2, "line", `{"type":"tool_result","tool_id":"t_bg2","tool_name":"run_shell_command","status":"success","output":"Command: python server.py &\nExit Code: 0\nBackground PIDs: 9876"}`),
+	)
+	afterTool := BuildTranscript(TranscriptInput{SessionID: "s_gem", Status: "running", Platform: "gemini", Stdout: endRows})
+	bAfterTool := busyFromItems(objects(afterTool.Value("items")))
+	if bAfterTool.Subagents != 0 || bAfterTool.Background != 2 {
+		t.Fatalf("after tool_result Gemini busy = %+v, want subagents=0 background=2", bAfterTool)
+	}
+
+	finalRows := append(endRows,
+		pyjson.NewObject("t", at3, "line", `{"type":"result","status":"success","stats":{"total_tokens":100}}`),
+	)
+	fin := BuildTranscript(TranscriptInput{SessionID: "s_gem", Status: "stopped", Platform: "gemini", Stdout: finalRows})
+	bFin := busyFromItems(objects(fin.Value("items")))
+	if bFin.Any() {
+		t.Fatalf("after result Gemini busy = %+v, want zero", bFin)
+	}
+}

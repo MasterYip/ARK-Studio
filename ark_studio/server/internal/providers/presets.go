@@ -349,7 +349,7 @@ func DefaultPresets() ([]*pyjson.Object, error) {
 		id, label, description, envName, def, promptMode string
 	}
 	cli := []spec{
-		{"dsh", "DeepSeek Harness", "Headless DSH process. Reads the initial prompt from stdin.", "ARK_TASK_DSH_COMMAND", "dsh headless -", "stdin"},
+		{"dsh", "DeepSeek Harness", "Headless DSH process with its --json event stream; each message resumes the same session.", "ARK_TASK_DSH_COMMAND", "dsh headless -", "stdin"},
 		{"claude", "Claude Code", "Claude Code in a long-lived session: every message goes to the running process.", "ARK_TASK_CLAUDE_COMMAND", `claude -p "{prompt}"`, "arg"},
 		{"codex", "Codex CLI", "Codex exec with its JSON event stream; each message continues the same thread.", "ARK_TASK_CODEX_COMMAND", `codex exec --json --skip-git-repo-check "{prompt}"`, "arg"},
 		{"opencode", "OpenCode", "OpenCode non-interactive run mode.", "ARK_TASK_OPENCODE_COMMAND", `opencode run "{prompt}"`, "arg"},

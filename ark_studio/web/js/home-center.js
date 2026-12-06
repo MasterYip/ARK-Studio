@@ -22,7 +22,6 @@ import { apiFor } from "./api.js";
 import { agentNameEl, toast, tWho } from "./components.js";
 import { appendFoldedLazy } from "./show-more.js";
 import { SESSION_NOTICES } from "./session-notices.js";
-import { cachedBoard, loadBoard, messageCard } from "./board-ui.js";
 import { displayName } from "./users.js";
 import { openContextMenu } from "./context-menu.js";
 import { renameSessionItem } from "./rename-dialogs.js";
@@ -57,16 +56,22 @@ function savePrefs(p) { try { localStorage.setItem(PREFS, JSON.stringify(p)); } 
 // ------------------------------------------------------------ sessions
 // The person's waiting sessions of this project come from the message
 // board endpoint (GET /api/me/board?project=), cached per project.
+// Registered by board-ui.js so home-center.js does not import board-ui.js in a cycle.
+let boardAdapter = null;
+export function registerBoardSessionAdapter(adapter) {
+  boardAdapter = adapter || null;
+}
+
 const sessionLoads = new Map(); // project -> { at, promise }
 
 function boardSessions(ctx) {
   const project = ctx.S.project?.id || "";
   if (!project) return { items: [], loading: false };
-  const data = cachedBoard(project);
+  const data = boardAdapter?.cachedBoard?.(project) || null;
   const last = sessionLoads.get(project);
   if (!last || (Date.now() - last.at > SESSION_TTL && !last.promise)) {
     const entry = { at: Date.now(), promise: null };
-    entry.promise = loadBoard(project, { fresh: Boolean(last) })
+    entry.promise = (boardAdapter?.loadBoard?.(project, { fresh: Boolean(last) }) || Promise.resolve(null))
       .then(() => { if (ctx.S.project?.id === project) redraw(ctx); })
       .catch(() => { /* older server or signed out: no sessions */ })
       .finally(() => { entry.promise = null; });
@@ -642,7 +647,7 @@ function sessionCard(ctx, e) {
   const project = ctx.S.project || {};
   const m = { kind: "session", source: "session", key: e.key, project: project.id || "", projectName: project.name || "",
     item: e.data, at: e.at, new: e.new, lines: e.branches, title: e.data.title || e.data.id };
-  return messageCard(ctx, m, { onDone: () => { reloadSessions(ctx); setTimeout(() => redraw(ctx), 50); } });
+  return boardAdapter?.messageCard?.(ctx, m, { onDone: () => { reloadSessions(ctx); setTimeout(() => redraw(ctx), 50); } }) || null;
 }
 
 // ------------------------------------------------------------ keys

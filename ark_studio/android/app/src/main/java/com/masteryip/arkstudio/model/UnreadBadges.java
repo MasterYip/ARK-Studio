@@ -23,6 +23,27 @@ public final class UnreadBadges {
         return n > 99 ? "99+" : String.valueOf(n);
     }
 
+    /**
+     * Computes the total unread count to display on the Android home-screen app icon badge
+     * ("桌面应用消息气泡"), preferring cross-project {@link BoardBadge} when populated and falling
+     * back to the sum of current-project needs, sessions, inbox, and other projects.
+     */
+    public static int launcherBadgeCount(
+            BoardBadge board,
+            NeedsBadge needs,
+            SessionBadge sessions,
+            InboxBadge inbox,
+            int otherProjectsNew) {
+        int inboxUnseen = inbox == null ? 0 : Math.max(0, inbox.unseen);
+        if (board != null && !board.perProject.isEmpty()) {
+            return Math.min(999, Math.max(0, board.totalNew) + inboxUnseen);
+        }
+        int n = needs == null ? 0 : Math.max(0, needs.unseen);
+        int s = sessions == null ? 0 : Math.max(0, sessions.count);
+        int o = Math.max(0, otherProjectsNew);
+        return Math.min(999, n + s + inboxUnseen + o);
+    }
+
     // ------------------------------------------------------------- NeedsBadge
 
     public static final class NeedsBadge {

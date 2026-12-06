@@ -20,7 +20,7 @@ export function appearancePanel(user = "local") {
       btn.setAttribute("aria-pressed", String(on));
     }
   };
-  const modePicker = h("div", { class: "ui-mode-settings", "data-ui-mode-settings": "" },
+  const modePicker = h("div", { class: "ui-mode-settings", "data-ui-mode-settings": "", "data-ui-target": "settings.personal.ui_mode" },
     h("div", { class: "ui-mode-settings-head" },
       h("span", { class: "physics-name" }, t("ui_mode.pick_title")),
       h("span", { class: "muted small" }, t("ui_mode.settings_hint"))),

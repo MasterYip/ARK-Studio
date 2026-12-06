@@ -62,9 +62,12 @@ func importance() *pyjson.Object { return enum([]any{"p0", "p1", "p2", "p3"}) }
 // toolSpecs is _tool_specs().  scoped adds the person's other projects:
 // list_projects, get_neighbors and an optional "project" argument on the
 // unit tools (the Assistant chat; plugin conversations stay unscoped).
+// A second optional bool (or scoped=true) adds the interactive Assistant's
+// read-only product docs and whitelisted UI locator tools.
 func toolSpecs(scoped ...bool) []any {
 	types, statuses, relations := sortedStrings(knownTypes()), sortedStrings(store.KnownStatuses), sortedStrings(store.Relations)
 	other := len(scoped) > 0 && scoped[0]
+	interactive := other || (len(scoped) > 1 && scoped[1])
 	props := func(kv ...any) *pyjson.Object {
 		o := pyjson.NewObject(kv...)
 		if other {
@@ -103,6 +106,32 @@ func toolSpecs(scoped ...bool) []any {
 				params(pyjson.NewObject())),
 			fnSpec("get_neighbors", "Read the graph neighbourhood of one ARK unit: the units within depth links (1 or 2) and the links between them."+read,
 				params(props("ref", str(), "depth", integer(1, 2)), "ref")))
+	}
+	if interactive {
+		specs = append(specs,
+			fnSpec("search_ark_docs", "Search ARK Studio's embedded product documentation (guide, operations, agents, development) using English or Chinese terms. Use before answering how-to or feature questions.",
+				params(pyjson.NewObject(
+					"query", str(),
+					"section", enum([]any{"agents", "guide", "operations", "development"}),
+					"limit", integer(1, 12),
+				), "query")),
+			fnSpec("read_ark_doc", "Read one ARK Studio product documentation page by exact path (from search_ark_docs), optionally a specific heading slug.",
+				params(pyjson.NewObject(
+					"path", str(),
+					"section", str(),
+					"max_chars", integer(200, 10000),
+				), "path")),
+			fnSpec("search_ui_targets", "Search or list whitelisted ARK Studio UI views and Settings pages (with exact EN/ZH menu paths, Simple/Full mode and admin flags). Pass empty query to list all grouped targets.",
+				params(pyjson.NewObject(
+					"query", str(),
+					"limit", integer(1, 20),
+				))),
+			fnSpec("locate_ui", "Emit a clickable one-click jump & spotlight highlight button in the chat reply for a whitelisted UI target_id (from search_ui_targets).",
+				params(pyjson.NewObject(
+					"target_id", str(),
+					"reason", str(),
+				), "target_id")),
+		)
 	}
 	return append(specs,
 		fnSpec("get_infohub_context", "Read the current InfoHub graph scope: database path, active UI filter rules, node count and matching InfoHub topics. Use this before answering questions about what is currently visible in InfoHub.",
@@ -352,6 +381,14 @@ func (e *Env) tool(name string, args *pyjson.Object) (*pyjson.Object, error) {
 		}
 	}
 	switch name {
+	case "search_ark_docs":
+		return e.searchArkDocs(args)
+	case "read_ark_doc":
+		return e.readArkDoc(args)
+	case "search_ui_targets":
+		return e.searchUITargets(args)
+	case "locate_ui":
+		return e.locateUI(args)
 	case "list_projects":
 		return e.listProjects()
 	case "get_neighbors":

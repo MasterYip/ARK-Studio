@@ -189,14 +189,14 @@ func fakeClaude() {
 				if !ok {
 					os.Exit(0)
 				}
-				t, _, k := describe(next)
+				t, imgs, k := describe(next)
 				if k == "interrupt" {
 					say("interrupted")
 					result("error_during_execution")
 					break turn
 				}
 				if k == "user" {
-					say("mid-turn: " + firstLine(t))
+					say(fmt.Sprintf("mid-turn: %s (images: %d)", firstLine(t), imgs))
 				}
 			case <-deadline:
 				say("slow turn done")

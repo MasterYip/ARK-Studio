@@ -321,8 +321,11 @@ export function normalizePulse(pulse, fallback = {}) {
 }
 
 /**
- * Generates smooth SVG polyline & area paths for time-series monitoring curves.
- * Handles 0, 1, or N numeric samples gracefully without NaN coordinates.
+ * Generates smooth SVG curve & area paths for time-series monitoring charts.
+ * Uses Fritsch–Carlson monotone cubic Hermite interpolation when >= 3 samples
+ * are provided (`smooth !== false`) so peaks never overshoot and flat zero
+ * stretches sit crisply on the baseline.
+ * Handles 0, 1, 2, or N numeric samples gracefully without NaN coordinates.
  * Supports symmetric (`padX`/`padY`) or asymmetric (`padLeft`/`padRight`/`padTop`/`padBottom`) pixel margins.
  */
 export function buildCurvePath(values = [], {
@@ -335,6 +338,7 @@ export function buildCurvePath(values = [], {
   padTop = null,
   padBottom = null,
   maxValue = null,
+  smooth = true,
 } = {}) {
   const nums = (Array.isArray(values) ? values : []).map((v) => Math.max(0, Number(v) || 0));
   const left = padLeft != null ? Number(padLeft) : Number(padX);
@@ -364,9 +368,203 @@ export function buildCurvePath(values = [], {
       plot,
     };
   }
-  const line = points.map((p, i) => `${i === 0 ? "M" : "L"}${p.x},${p.y}`).join(" ");
-  const area = `${line} L${points[points.length - 1].x},${bottom} L${points[0].x},${bottom} Z`;
+  const n = points.length;
+  let line;
+  if (!smooth || n < 3) {
+    line = points.map((p, i) => `${i === 0 ? "M" : "L"}${p.x},${p.y}`).join(" ");
+  } else {
+    const h = new Array(n - 1);
+    const d = new Array(n - 1);
+    for (let k = 0; k < n - 1; k++) {
+      h[k] = points[k + 1].x - points[k].x;
+      d[k] = h[k] > 0 ? (points[k + 1].y - points[k].y) / h[k] : 0;
+    }
+    const m = new Array(n).fill(0);
+    m[0] = d[0];
+    m[n - 1] = d[n - 2];
+    for (let k = 1; k < n - 1; k++) {
+      if (d[k - 1] * d[k] <= 0) {
+        m[k] = 0;
+      } else {
+        const w1 = 2 * h[k] + h[k - 1];
+        const w2 = h[k] + 2 * h[k - 1];
+        m[k] = (w1 + w2) / (w1 / d[k - 1] + w2 / d[k]);
+      }
+    }
+    // Pass 1: flat segments force zero tangent at both ends (zero stretches stay crisp & flat).
+    for (let k = 0; k < n - 1; k++) {
+      if (d[k] === 0) {
+        m[k] = 0;
+        m[k + 1] = 0;
+      }
+    }
+    // Pass 2: Fritsch–Carlson monotonicity circle (alpha^2 + beta^2 <= 9) prevents overshoot.
+    for (let k = 0; k < n - 1; k++) {
+      if (d[k] === 0) continue;
+      let a = m[k] / d[k];
+      let b = m[k + 1] / d[k];
+      if (a < 0) { m[k] = 0; a = 0; }
+      if (b < 0) { m[k + 1] = 0; b = 0; }
+      const r2 = a * a + b * b;
+      if (r2 > 9) {
+        const tau = 3 / Math.sqrt(r2);
+        m[k] = tau * a * d[k];
+        m[k + 1] = tau * b * d[k];
+      }
+    }
+    const fmt = (v) => Number(v.toFixed(1));
+    const segs = [`M${points[0].x},${points[0].y}`];
+    for (let k = 0; k < n - 1; k++) {
+      const p0 = points[k];
+      const p1 = points[k + 1];
+      if (p0.y === p1.y && m[k] === 0 && m[k + 1] === 0) {
+        segs.push(`L${p1.x},${p1.y}`);
+        continue;
+      }
+      const dx = h[k] / 3;
+      const loY = Math.min(p0.y, p1.y);
+      const hiY = Math.max(p0.y, p1.y);
+      const cp1x = fmt(p0.x + dx);
+      const cp1y = fmt(Math.min(hiY, Math.max(loY, p0.y + m[k] * dx)));
+      const cp2x = fmt(p1.x - dx);
+      const cp2y = fmt(Math.min(hiY, Math.max(loY, p1.y - m[k + 1] * dx)));
+      segs.push(`C${cp1x},${cp1y} ${cp2x},${cp2y} ${p1.x},${p1.y}`);
+    }
+    line = segs.join(" ");
+  }
+  const area = `${line} L${points[n - 1].x},${bottom} L${points[0].x},${bottom} Z`;
   return { line, area, points, max: peak, plot };
+}
+
+/**
+ * Selects which data points receive static marker dots on a curve.
+ * For low-resolution curves (`<= 20` points), every non-zero bucket gets a dot;
+ * for high-resolution curves (`> 20` points), only the peak non-zero point and
+ * latest non-zero point (if distinct) are highlighted to avoid bead clutter.
+ */
+export function selectCurveHighlightPoints(points = []) {
+  const list = Array.isArray(points) ? points : [];
+  if (list.length <= 20) {
+    const out = [];
+    for (let i = 0; i < list.length; i++) {
+      if ((Number(list[i]?.value) || 0) > 0) out.push({ ...list[i], index: i, kind: "point" });
+    }
+    return out;
+  }
+  let peakIdx = -1;
+  let peakVal = 0;
+  let latestIdx = -1;
+  for (let i = 0; i < list.length; i++) {
+    const v = Number(list[i]?.value) || 0;
+    if (v > 0) {
+      latestIdx = i;
+      if (v > peakVal) {
+        peakVal = v;
+        peakIdx = i;
+      }
+    }
+  }
+  if (peakIdx < 0) return [];
+  if (peakIdx === latestIdx) return [{ ...list[peakIdx], index: peakIdx, kind: "peak" }];
+  const a = { ...list[peakIdx], index: peakIdx, kind: "peak" };
+  const b = { ...list[latestIdx], index: latestIdx, kind: "latest" };
+  return peakIdx < latestIdx ? [a, b] : [b, a];
+}
+
+/** Maps a local SVG X coordinate to the nearest bucket index `0..count-1`. */
+export function curveBucketIndexFromX(x, plot = { left: 0, width: 1 }, count = 0) {
+  const n = Math.floor(Number(count) || 0);
+  if (n <= 1) return 0;
+  const left = Number(plot?.left) || 0;
+  const width = Math.max(1, Number(plot?.width) || 1);
+  const ratio = Math.max(0, Math.min(1, ((Number(x) || 0) - left) / width));
+  return Math.round(ratio * (n - 1));
+}
+
+function pad2(n) {
+  return String(n).padStart(2, "0");
+}
+
+function fmtTimeHM(ms, useUtc = false) {
+  const d = new Date(ms);
+  const hh = useUtc ? d.getUTCHours() : d.getHours();
+  const mm = useUtc ? d.getUTCMinutes() : d.getMinutes();
+  return `${pad2(hh)}:${pad2(mm)}`;
+}
+
+function fmtTimeMDHM(ms, useUtc = false) {
+  const d = new Date(ms);
+  const mo = (useUtc ? d.getUTCMonth() : d.getMonth()) + 1;
+  const dy = useUtc ? d.getUTCDate() : d.getDate();
+  return `${pad2(mo)}/${pad2(dy)} ${fmtTimeHM(ms, useUtc)}`;
+}
+
+/**
+ * Parses an ISO-8601 string or numeric Unix timestamp (seconds or milliseconds)
+ * into epoch milliseconds, returning `NaN` for missing, non-positive, or invalid values.
+ */
+export function parseTimestampMs(v) {
+  if (typeof v === "number") {
+    if (!Number.isFinite(v) || v <= 0) return NaN;
+    return v < 1e12 ? v * 1000 : v;
+  }
+  if (typeof v === "string") {
+    const trimmed = v.trim();
+    if (!trimmed) return NaN;
+    if (/^\d+(\.\d+)?$/.test(trimmed)) {
+      const num = Number(trimmed);
+      if (!Number.isFinite(num) || num <= 0) return NaN;
+      return num < 1e12 ? num * 1000 : num;
+    }
+    const parsed = Date.parse(trimmed);
+    return Number.isFinite(parsed) ? parsed : NaN;
+  }
+  return NaN;
+}
+
+/**
+ * Formats the exact time range of a bucket or downsampled swimlane cell
+ * (e.g. `22:41–22:42` for 1h/6h/24h, `12/04 14:00–16:00` for 7d/30d).
+ */
+export function formatBucketTimeRange(bucket = null, {
+  index = 0,
+  count = 1,
+  windowLabel = "1h",
+  bucketMin = null,
+  spanMin = null,
+  nowMs = null,
+  utc = false,
+} = {}) {
+  const win = normalizeCurveWindow(windowLabel);
+  const meta = CURVE_WINDOW_META[win] || CURVE_WINDOW_META["1h"];
+  const stepMin = Math.max(1, Number(spanMin ?? bucketMin) || meta.bucketMin);
+  const spanMs = stepMin * 60_000;
+  let startMs = parseTimestampMs(bucket?.start ?? bucket?.startAt ?? bucket?.at);
+  let endMs = parseTimestampMs(bucket?.end ?? bucket?.endAt);
+  if (!Number.isFinite(startMs)) {
+    const baseNow = Number.isFinite(nowMs) ? nowMs : Date.now();
+    const baseSpan = Math.max(1, Number(bucketMin) || meta.bucketMin) * 60_000;
+    const aligned = Math.floor(baseNow / baseSpan) * baseSpan;
+    const n = Math.max(1, Math.floor(Number(count) || 1));
+    const idx = Math.max(0, Math.min(n - 1, Math.floor(Number(index) || 0)));
+    startMs = aligned - (n - 1 - idx) * baseSpan;
+  }
+  if (!Number.isFinite(endMs) || endMs <= startMs) {
+    endMs = startMs + spanMs;
+  }
+  const multiDay = win === "7d" || win === "30d" || stepMin >= 120;
+  if (!multiDay) {
+    return `${fmtTimeHM(startMs, utc)}–${fmtTimeHM(endMs, utc)}`;
+  }
+  const d0 = new Date(startMs);
+  const d1 = new Date(endMs);
+  const sameDay = utc
+    ? (d0.getUTCFullYear() === d1.getUTCFullYear() && d0.getUTCMonth() === d1.getUTCMonth() && d0.getUTCDate() === d1.getUTCDate())
+    : (d0.getFullYear() === d1.getFullYear() && d0.getMonth() === d1.getMonth() && d0.getDate() === d1.getDate());
+  if (sameDay) {
+    return `${fmtTimeMDHM(startMs, utc)}–${fmtTimeHM(endMs, utc)}`;
+  }
+  return `${fmtTimeMDHM(startMs, utc)}–${fmtTimeMDHM(endMs, utc)}`;
 }
 
 /**
@@ -420,18 +618,194 @@ export function curveYAxisTicks(peak) {
 
 export const CURVE_WINDOW_KEY = "ark.home.curveWindow";
 export const CURVE_GRID_KEY = "ark.home.curveGrid";
+export const CURVE_SMOOTH_KEY = "ark.home.curveSmooth";
 export const GPU_FILTER_KEY = "ark.home.gpuFilter";
 export const DEVICES_HIDE_OFFLINE_KEY = "ark.home.devicesHideOffline";
 export const DEVICE_ALIASES_KEY = "ark.deviceAliases";
 
 export const CURVE_WINDOWS = ["1h", "6h", "24h", "7d", "30d"];
 export const CURVE_WINDOW_META = {
-  "1h": { id: "1h", minutes: 60, bucketMin: 5, bucketCount: 12, ticks: ["-1h", "-30m", "now"] },
-  "6h": { id: "6h", minutes: 360, bucketMin: 30, bucketCount: 12, ticks: ["-6h", "-3h", "now"] },
-  "24h": { id: "24h", minutes: 1440, bucketMin: 120, bucketCount: 12, ticks: ["-24h", "-12h", "now"] },
-  "7d": { id: "7d", minutes: 10080, bucketMin: 720, bucketCount: 14, ticks: ["-7d", "-3.5d", "now"] },
-  "30d": { id: "30d", minutes: 43200, bucketMin: 1440, bucketCount: 30, ticks: ["-30d", "-15d", "now"] },
+  "1h": {
+    id: "1h", minutes: 60, bucketMin: 1, bucketCount: 60,
+    ticks: ["-1h", "-30m", "now"],
+    ticks5: [
+      { pos: 0, label: "-1h" },
+      { pos: 0.25, label: "-45m" },
+      { pos: 0.5, label: "-30m" },
+      { pos: 0.75, label: "-15m" },
+      { pos: 1, label: "now" },
+    ],
+  },
+  "6h": {
+    id: "6h", minutes: 360, bucketMin: 5, bucketCount: 72,
+    ticks: ["-6h", "-3h", "now"],
+    ticks5: [
+      { pos: 0, label: "-6h" },
+      { pos: 0.25, label: "-4.5h" },
+      { pos: 0.5, label: "-3h" },
+      { pos: 0.75, label: "-1.5h" },
+      { pos: 1, label: "now" },
+    ],
+  },
+  "24h": {
+    id: "24h", minutes: 1440, bucketMin: 15, bucketCount: 96,
+    ticks: ["-24h", "-12h", "now"],
+    ticks5: [
+      { pos: 0, label: "-24h" },
+      { pos: 0.25, label: "-18h" },
+      { pos: 0.5, label: "-12h" },
+      { pos: 0.75, label: "-6h" },
+      { pos: 1, label: "now" },
+    ],
+  },
+  "7d": {
+    id: "7d", minutes: 10080, bucketMin: 120, bucketCount: 84,
+    ticks: ["-7d", "-3.5d", "now"],
+    ticks5: [
+      { pos: 0, label: "-7d" },
+      { pos: 2 / 7, label: "-5d" },
+      { pos: 0.5, label: "-3.5d" },
+      { pos: 5 / 7, label: "-2d" },
+      { pos: 1, label: "now" },
+    ],
+  },
+  "30d": {
+    id: "30d", minutes: 43200, bucketMin: 360, bucketCount: 120,
+    ticks: ["-30d", "-15d", "now"],
+    ticks5: [
+      { pos: 0, label: "-30d" },
+      { pos: 8 / 30, label: "-22d" },
+      { pos: 0.5, label: "-15d" },
+      { pos: 22 / 30, label: "-8d" },
+      { pos: 1, label: "now" },
+    ],
+  },
 };
+
+export const SWIMLANE_CELL_TARGETS = {
+  desktop: { "1h": 20, "6h": 24, "24h": 24, "7d": 21, "30d": 24 },
+  compact: { "1h": 15, "6h": 18, "24h": 16, "7d": 14, "30d": 15 },
+};
+
+export function swimlaneTargetCells(windowId = "1h", { compact = false } = {}) {
+  const win = normalizeCurveWindow(windowId);
+  const table = compact ? SWIMLANE_CELL_TARGETS.compact : SWIMLANE_CELL_TARGETS.desktop;
+  return table[win] || (compact ? 15 : 20);
+}
+
+/**
+ * Downsamples a high-resolution per-session token bucket array into `targetCells`
+ * contiguous cells by summing values and preserving exact start/end timestamps.
+ * When `buckets.length <= targetCells`, keeps 1:1 without merging.
+ */
+export function downsampleLaneBuckets(buckets = [], targetCells = 20, {
+  bucketsMeta = null,
+  windowLabel = "1h",
+  bucketMin = null,
+  nowMs = null,
+} = {}) {
+  const list = Array.isArray(buckets) ? buckets : [];
+  const len = list.length;
+  if (len === 0) return [];
+  const win = normalizeCurveWindow(windowLabel);
+  const meta = CURVE_WINDOW_META[win] || CURVE_WINDOW_META["1h"];
+  const baseMin = Math.max(1, Number(bucketMin) || meta.bucketMin);
+  const baseMs = baseMin * 60_000;
+  const target = Math.max(1, Math.floor(Number(targetCells) || len));
+  const cellCount = len <= target ? len : target;
+  const metaArr = Array.isArray(bucketsMeta) ? bucketsMeta : null;
+  const baseNow = Number.isFinite(nowMs) ? nowMs : Date.now();
+  const alignedNow = Math.floor(baseNow / baseMs) * baseMs;
+
+  const startMsAt = (idx) => {
+    const parsed = parseTimestampMs(metaArr?.[idx]?.start ?? metaArr?.[idx]?.at);
+    if (Number.isFinite(parsed)) return parsed;
+    return alignedNow - (len - 1 - idx) * baseMs;
+  };
+
+  const cells = [];
+  for (let c = 0; c < cellCount; c++) {
+    const startIdx = len <= target ? c : Math.floor((c * len) / cellCount);
+    const endIdx = len <= target ? c : Math.floor(((c + 1) * len) / cellCount) - 1;
+    let sum = 0;
+    for (let i = startIdx; i <= endIdx; i++) {
+      sum += Math.max(0, Number(list[i]) || 0);
+    }
+    const spanBuckets = Math.max(1, endIdx - startIdx + 1);
+    const spanMin = spanBuckets * baseMin;
+    const startAt = startMsAt(startIdx);
+    const endAt = startAt + spanMin * 60_000;
+    cells.push({
+      value: sum,
+      startIdx,
+      endIdx,
+      startAt,
+      endAt,
+      spanMin,
+    });
+  }
+  return cells;
+}
+
+/**
+ * Builds mobile-style segmented swimlane cells for a list of token session series,
+ * computing a shared `globalPeak` and per-cell `intensityPct` (`0` for idle,
+ * `28..100` for active cells matching Android HomeMonitorDeck).
+ */
+export function buildSwimlaneCells(series = [], {
+  bucketsMeta = null,
+  windowLabel = "1h",
+  bucketMin = null,
+  compact = false,
+  nowMs = null,
+} = {}) {
+  const list = Array.isArray(series) ? series : [];
+  const win = normalizeCurveWindow(windowLabel);
+  const targetCells = swimlaneTargetCells(win, { compact });
+  const metaLen = Array.isArray(bucketsMeta) ? bucketsMeta.length : 0;
+  let maxSessionLen = 0;
+  for (const s of list) {
+    if (Array.isArray(s?.buckets) && s.buckets.length > maxSessionLen) {
+      maxSessionLen = s.buckets.length;
+    }
+  }
+  const expectedLen = Math.max(metaLen, maxSessionLen) || targetCells;
+  const normalizeBuckets = (raw) => {
+    const src = Array.isArray(raw) ? raw : [];
+    if (src.length === expectedLen) return src;
+    if (src.length === 0) return new Array(expectedLen).fill(0);
+    if (src.length < expectedLen) {
+      return new Array(expectedLen - src.length).fill(0).concat(src);
+    }
+    return src.slice(src.length - expectedLen);
+  };
+  const rawLanes = list.map((s) => ({
+    session: s,
+    cells: downsampleLaneBuckets(normalizeBuckets(s?.buckets), targetCells, {
+      bucketsMeta,
+      windowLabel: win,
+      bucketMin,
+      nowMs,
+    }),
+  }));
+  let globalPeak = 0;
+  for (const lane of rawLanes) {
+    for (const cell of lane.cells) {
+      if (cell.value > globalPeak) globalPeak = cell.value;
+    }
+  }
+  const peakDiv = globalPeak || 1;
+  const lanes = rawLanes.map((lane) => ({
+    session: lane.session,
+    cells: lane.cells.map((cell) => ({
+      ...cell,
+      intensityPct: cell.value <= 0
+        ? 0
+        : Math.min(100, Math.round(28 + (cell.value / peakDiv) * 72)),
+    })),
+  }));
+  return { targetCells, globalPeak, lanes };
+}
 
 export function windowLabelFromMinutes(min) {
   const m = Number(min) || 60;
@@ -469,6 +843,9 @@ export function curveXAxisTicks(windowId = "1h", opts = {}) {
   const nowLabel = typeof opts === "string"
     ? (opts.toLowerCase().startsWith("zh") ? "现在" : "now")
     : (opts?.nowLabel || meta.ticks[2]);
+  if (opts && typeof opts === "object" && opts.compact === false && Array.isArray(meta.ticks5)) {
+    return meta.ticks5.map((tk, i, arr) => (i === arr.length - 1 ? { pos: tk.pos, label: nowLabel } : { pos: tk.pos, label: tk.label }));
+  }
   return [
     { pos: 0, label: meta.ticks[0] },
     { pos: 0.5, label: meta.ticks[1] },
@@ -488,6 +865,23 @@ export function saveCurveGridVisible(storage, visible) {
   const next = Boolean(visible);
   try {
     storage?.setItem?.(CURVE_GRID_KEY, next ? "1" : "0");
+  } catch { /* storage unavailable */ }
+  return next;
+}
+
+export function loadCurveSmooth(storage) {
+  try {
+    const raw = storage?.getItem?.(CURVE_SMOOTH_KEY);
+    const norm = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+    if (norm === "0" || norm === "false") return false;
+  } catch { /* storage unavailable */ }
+  return true;
+}
+
+export function saveCurveSmooth(storage, enabled) {
+  const next = Boolean(enabled);
+  try {
+    storage?.setItem?.(CURVE_SMOOTH_KEY, next ? "1" : "0");
   } catch { /* storage unavailable */ }
   return next;
 }

@@ -307,8 +307,8 @@ func (m *Manager) publicLocked(s *Session, detail bool) *pyjson.Object {
 	if m := meta.Value("fork_method"); m != nil {
 		payload.Set("fork_method", m)
 	}
-	if waitingStreamLocked(s) && s.busy.Any() {
-		payload.Set("busy", s.busy.public()) // between turns, sub-agents or background tasks still run
+	if activeProcessLocked(s) && s.busy.Any() {
+		payload.Set("busy", s.busy.public()) // live running sub-agents or background tasks
 	}
 	if pyjson.Truthy(meta.Value("stream_input")) {
 		// A long-lived Claude Code process: messages go to its stdin at once.

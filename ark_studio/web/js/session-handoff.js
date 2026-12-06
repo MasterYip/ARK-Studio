@@ -1,13 +1,13 @@
 import { h } from "./dom.js";
 import { icon } from "./icons.js";
 import { t } from "./i18n.js";
-import { api } from "./api.js";
 import { openModal } from "./components.js";
 import { loadSessionPresets, presetLabel } from "./session-presets.js";
 import { CUSTOM_MODEL, effortChoices, launchProviders, modelChoices } from "./launch-dialog-model.js";
 import { ACCOUNT_SERVER, accountChoices, accountModelOptions, chosenAccountOption, initialAccount } from "./model-accounts-model.js";
 import { isActiveSession, modelEfforts, modelOptions, permissionModeLabel, sessionLaunchBlock, sessionPermissionModes } from "./session-model.js";
-import { sessionStream } from "./session-stream.js";
+import { sessionStream, allSessionStream, sessionApiFor, rememberSessionProject } from "./session-stream.js";
+import { sessionProjectId } from "./session-sidebar-model.js";
 
 export function handoffMenuItems(ctx, session, onOpened) {
   return [
@@ -29,16 +29,22 @@ export function messageForkButton(ctx, session, item, onOpened) {
 }
 
 async function openHandoff(ctx, session, fork, onOpened, forkAt = "") {
-  const project = ctx.S.project?.id;
+  const tabPid = ctx.S.project?.id || "";
+  const targetPid = sessionProjectId(session) || tabPid;
+  const crossProject = Boolean(targetPid && targetPid !== tabPid);
+  const client = sessionApiFor(targetPid);
   let data;
   try {
-    data = await loadSessionPresets(ctx.S);
+    data = crossProject ? await client.sessionPresets({ fresh: true }) : await loadSessionPresets(ctx.S);
   } catch (error) {
     ctx.toast(error.message, "err");
     return;
   }
   if (!data) return;
-  const block = sessionLaunchBlock({ permission: ctx.S.session?.project_permission, local: ctx.S.session?.local,
+  const projectPerm = crossProject
+    ? ((ctx.S.projects || []).find((p) => p.id === targetPid)?.permission || "")
+    : ctx.S.session?.project_permission;
+  const block = sessionLaunchBlock({ permission: projectPerm, local: ctx.S.session?.local,
     launch: data.launch }, { t });
   if (block) { ctx.toast(block.message, "err"); return; }
   const available = launchProviders(data.presets).filter((item) => item.id !== "shell");
@@ -112,7 +118,7 @@ async function openHandoff(ctx, session, fork, onOpened, forkAt = "") {
     actions: [{ label: t("action.cancel"), ghost: true }, {
       primary: true, label: active && !fork ? t("session.handoff.stop_switch") : title,
       onClick: async () => {
-        if (project !== ctx.S.project?.id) return true;
+        if (!crossProject && tabPid !== (ctx.S.project?.id || "")) return true;
         if (model.value === CUSTOM_MODEL && !modelId()) {
           ctx.toast(t("tasks.launcher.model_custom_empty"), "err"); custom.focus(); return false;
         }
@@ -123,24 +129,27 @@ async function openHandoff(ctx, session, fork, onOpened, forkAt = "") {
         try {
           let result;
           if (fork) {
-            result = await api.forkSession(session.id, { ...choices, mode: "fork", prompt: message, ...(forkAt ? { fork_at: forkAt } : {}) });
+            result = await client.forkSession(session.id, { ...choices, mode: "fork", prompt: message, ...(forkAt ? { fork_at: forkAt } : {}) });
           } else {
             if (mustClose) {
-              await api.closeSession(session.id);
+              await client.closeSession(session.id);
               mustClose = false;
             }
-            if (project !== ctx.S.project?.id) return true;
-            result = await api.continueSession(session.id, message, choices);
+            if (!crossProject && tabPid !== (ctx.S.project?.id || "")) return true;
+            result = await client.continueSession(session.id, message, choices);
           }
-          if (project === ctx.S.project?.id) {
-            sessionStream.patchSession(result.session);
+          if (result?.session) {
+            rememberSessionProject(result.session, targetPid);
+            if (!crossProject) sessionStream.patchSession(result.session);
+            allSessionStream.patchSession(targetPid && !result.session.project_id ? { ...result.session, project_id: targetPid } : result.session);
             onOpened(result.session, fork);
             ctx.toast(t(fork ? "session.toast.forked" : "session.toast.continue_started"), "ok");
           }
           return true;
         } catch (error) {
           ctx.toast(error.message, "err");
-          sessionStream.refreshSessions().catch(() => {});
+          if (!crossProject) sessionStream.refreshSessions().catch(() => {});
+          if (allSessionStream.latestSessions()) allSessionStream.refreshSessions().catch(() => {});
           return false;
         }
       },

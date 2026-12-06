@@ -115,6 +115,59 @@ pub fn target(dir: &Path, suggested: &Path, url: &str, exists: impl Fn(&Path) ->
     unique_path(dir, &file_name(suggested, url), exists)
 }
 
+fn same_dir(a: &Path, b: &Path) -> bool {
+    if a == b {
+        return true;
+    }
+    if let (Ok(ca), Ok(cb)) = (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        if ca == cb {
+            return true;
+        }
+    }
+    #[cfg(windows)]
+    {
+        let norm = |p: &Path| {
+            p.to_string_lossy()
+                .trim_start_matches(r"\\?\")
+                .trim_end_matches(['\\', '/'])
+                .to_ascii_lowercase()
+        };
+        norm(a) == norm(b)
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+/// Where a webview-initiated download goes (`on_download` in lib.rs):
+/// - If the webview passed an absolute path inside an existing directory
+///   other than `download_dir` and `system_downloads`, the user explicitly
+///   chose that location in the OS "Save as…" dialog — preserve it as is
+///   (respecting their chosen folder, filename, and overwrite confirmation).
+/// - Otherwise (relative filename suggestion, or WebView2 auto-suggesting
+///   the default system Downloads / app download folder), redirect into
+///   `download_dir` with a free sanitized filename as before.
+pub fn webview_target(
+    download_dir: &Path,
+    system_downloads: Option<&Path>,
+    suggested: &Path,
+    url: &str,
+    exists: impl Fn(&Path) -> bool,
+) -> PathBuf {
+    if suggested.is_absolute() && suggested.file_name().is_some() {
+        if let Some(parent) = suggested.parent() {
+            if parent.is_dir()
+                && !same_dir(parent, download_dir)
+                && system_downloads.map_or(true, |sd| !same_dir(parent, sd))
+            {
+                return suggested.to_path_buf();
+            }
+        }
+    }
+    target(download_dir, suggested, url, exists)
+}
+
 /// Downloads of this run: the ones in flight (id, URL, destination, in
 /// order) and the finished files a page may reveal, by id. Pages only ever
 /// see ids, never choose a path.
@@ -380,6 +433,109 @@ mod tests {
         assert_eq!(unique_path(dir, "a.zip", exists), dir.join("a (2).zip"));
         assert_eq!(unique_path(dir, "README", exists), dir.join("README (1)"));
         assert_eq!(target(dir, Path::new(r"C:\x\a.zip"), "", exists), dir.join("a (2).zip"));
+    }
+
+    #[test]
+    fn webview_target_preserves_custom_dir_and_redirects_default_downloads() {
+        let root = std::env::temp_dir().join(format!("ark-wv-target-{}", std::process::id()));
+        let app_dl = root.join("app-downloads");
+        let sys_dl = root.join("sys-downloads");
+        let custom = root.join("videos");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&app_dl).unwrap();
+        std::fs::create_dir_all(&sys_dl).unwrap();
+        std::fs::create_dir_all(&custom).unwrap();
+
+        let existing_in_app = app_dl.join("clip.mp4");
+        let existing_in_custom = custom.join("clip.mp4");
+        let taken: HashSet<PathBuf> = [existing_in_app.clone(), existing_in_custom.clone()].into_iter().collect();
+        let exists = |p: &Path| taken.contains(p);
+
+        // User explicitly picked a custom folder via OS "Save as…" dialog:
+        // keep exact chosen folder & filename (OS dialog already handled overwrite).
+        assert_eq!(
+            webview_target(&app_dl, Some(&sys_dl), &existing_in_custom, "https://ark.test/api/media/1/raw", exists),
+            existing_in_custom
+        );
+        let new_in_custom = custom.join("my-clip.mp4");
+        assert_eq!(
+            webview_target(&app_dl, Some(&sys_dl), &new_in_custom, "https://ark.test/api/media/1/raw", exists),
+            new_in_custom
+        );
+
+        // WebView2 auto-suggesting default system Downloads -> redirect to app_dl (deduplicated).
+        assert_eq!(
+            webview_target(&app_dl, Some(&sys_dl), &sys_dl.join("clip.mp4"), "https://ark.test/api/media/1/raw", exists),
+            app_dl.join("clip (1).mp4")
+        );
+
+        // WebView2 auto-suggesting app_dl -> deduplicate in app_dl.
+        assert_eq!(
+            webview_target(&app_dl, Some(&sys_dl), &existing_in_app, "https://ark.test/api/media/1/raw", exists),
+            app_dl.join("clip (1).mp4")
+        );
+
+        // Relative filename suggestion -> redirect to app_dl.
+        assert_eq!(
+            webview_target(&app_dl, Some(&sys_dl), Path::new("clip.mp4"), "https://ark.test/api/media/1/raw", exists),
+            app_dl.join("clip (1).mp4")
+        );
+
+        // Nonexistent parent directory -> redirect to app_dl.
+        let missing = root.join("does-not-exist").join("clip.mp4");
+        assert_eq!(
+            webview_target(&app_dl, Some(&sys_dl), &missing, "https://ark.test/api/media/1/raw", exists),
+            app_dl.join("clip (1).mp4")
+        );
+
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn webview_target_redirects_canonical_and_symlinked_default_dirs() {
+        let root = std::env::temp_dir().join(format!("ark-wv-canon-{}", std::process::id()));
+        let app_dl = root.join("app-downloads");
+        let sys_dl = root.join("sys-downloads");
+        let custom = root.join("custom-out");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&app_dl).unwrap();
+        std::fs::create_dir_all(&sys_dl).unwrap();
+        std::fs::create_dir_all(&custom).unwrap();
+
+        let existing_in_app = app_dl.join("clip.mp4");
+        let taken: HashSet<PathBuf> = [existing_in_app].into_iter().collect();
+        let exists = |p: &Path| taken.contains(p);
+
+        // Paths containing `..` that resolve to app_dl or sys_dl still redirect into app_dl.
+        let dotdot_app = app_dl.join("..").join("app-downloads").join("clip.mp4");
+        assert_eq!(
+            webview_target(&app_dl, Some(&sys_dl), &dotdot_app, "https://ark.test/api/media/1/raw", exists),
+            app_dl.join("clip (1).mp4")
+        );
+        let dotdot_sys = sys_dl.join("..").join("sys-downloads").join("clip.mp4");
+        assert_eq!(
+            webview_target(&app_dl, Some(&sys_dl), &dotdot_sys, "https://ark.test/api/media/1/raw", exists),
+            app_dl.join("clip (1).mp4")
+        );
+
+        // Symlinked default downloads dir redirects; genuine custom dir is preserved.
+        #[cfg(unix)]
+        {
+            let sys_link = root.join("sys-downloads-link");
+            std::os::unix::fs::symlink(&sys_dl, &sys_link).unwrap();
+            assert_eq!(
+                webview_target(&app_dl, Some(&sys_dl), &sys_link.join("clip.mp4"), "https://ark.test/api/media/1/raw", exists),
+                app_dl.join("clip (1).mp4")
+            );
+        }
+
+        let custom_file = custom.join("saved.mp4");
+        assert_eq!(
+            webview_target(&app_dl, Some(&sys_dl), &custom_file, "https://ark.test/api/media/1/raw", exists),
+            custom_file
+        );
+
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

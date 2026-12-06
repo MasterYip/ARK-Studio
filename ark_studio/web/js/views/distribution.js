@@ -19,7 +19,7 @@ export function renderDistribution(host, ctx) {
     channels.get(key).push(unit);
   }
   const page = h("div", { class: "page" },
-    h("div", { class: "page-head" },
+    h("div", { class: "page-head", "data-ui-target": "view.distribution" },
       h("div", null,
         h("div", { class: "eyebrow" }, t("nav.output")),
         h("h1", { class: "page-title" }, t("distribution.title")),

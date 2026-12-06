@@ -1,0 +1,482 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="0dp"
+    android:layout_weight="1"
+    android:baselineAligned="false"
+    android:orientation="horizontal">
+
+    <!-- LEFT TELEMETRY MODULE (Tap header to cycle: 1h Curve -> Scrollable Swimlanes -> Scrollable Agents) -->
+    <LinearLayout
+        android:id="@+id/widget_left_box"
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_marginEnd="5dp"
+        android:layout_weight="1"
+        android:background="@drawable/widget_tile_bg"
+        android:orientation="vertical"
+        android:paddingStart="7dp"
+        android:paddingTop="5dp"
+        android:paddingEnd="7dp"
+        android:paddingBottom="5dp">
+
+        <!-- Left module clickable header (Tap-to-Cycle without conflicting with vertical ListView scroll) -->
+        <LinearLayout
+            android:id="@+id/widget_left_header"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingBottom="3dp">
+
+            <TextView
+                android:id="@+id/widget_left_title"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:includeFontPadding="false"
+                android:maxLines="1"
+                android:text="@string/widget_mod_curve"
+                android:textColor="@color/widget_ink_primary"
+                android:textSize="9.5sp"
+                android:textStyle="bold" />
+
+            <ImageView
+                android:id="@+id/widget_l_dot0"
+                android:layout_width="4dp"
+                android:layout_height="4dp"
+                android:layout_marginStart="4dp"
+                android:contentDescription="@null"
+                android:src="@drawable/widget_mode_dot_on" />
+
+            <ImageView
+                android:id="@+id/widget_l_dot1"
+                android:layout_width="4dp"
+                android:layout_height="4dp"
+                android:layout_marginStart="2dp"
+                android:contentDescription="@null"
+                android:src="@drawable/widget_mode_dot_off" />
+
+            <ImageView
+                android:id="@+id/widget_l_dot2"
+                android:layout_width="4dp"
+                android:layout_height="4dp"
+                android:layout_marginStart="2dp"
+                android:contentDescription="@null"
+                android:src="@drawable/widget_mode_dot_off" />
+
+            <TextView
+                android:id="@+id/widget_left_meta"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="4dp"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:fontFamily="monospace"
+                android:gravity="end"
+                android:includeFontPadding="false"
+                android:maxLines="1"
+                android:textColor="@color/widget_accent_blue"
+                android:textSize="8sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <!-- Mode 0: Exact-Aspect Adaptive Curve (fitCenter — NEVER stretches circles!) -->
+        <FrameLayout
+            android:id="@+id/widget_left_curve_wrap"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1">
+
+            <ImageView
+                android:id="@+id/widget_curve_img"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:contentDescription="@string/widget_mod_curve"
+                android:scaleType="fitCenter" />
+        </FrameLayout>
+
+        <!-- Mode 1: Vertically Scrollable 15-cell Segmented Swimlanes -->
+        <FrameLayout
+            android:id="@+id/widget_left_swim_wrap"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_marginTop="1dp"
+            android:layout_weight="1"
+            android:visibility="gone">
+
+            <ListView
+                android:id="@+id/widget_swim_list"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:cacheColorHint="@android:color/transparent"
+                android:clipToPadding="false"
+                android:divider="@android:color/transparent"
+                android:dividerHeight="4dp"
+                android:fadeScrollbars="false"
+                android:listSelector="@android:color/transparent"
+                android:paddingEnd="3dp"
+                android:scrollbarSize="2.5dp"
+                android:scrollbarStyle="outsideOverlay"
+                android:scrollbarThumbVertical="@drawable/widget_scrollbar_thumb"
+                android:scrollbars="vertical" />
+
+            <TextView
+                android:id="@+id/widget_swim_empty"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:gravity="center"
+                android:text="@string/widget_agents_idle"
+                android:textColor="@color/widget_ink_muted"
+                android:textSize="9sp"
+                android:visibility="gone" />
+        </FrameLayout>
+
+        <!-- Mode 2: Vertically Scrollable Active Agent Sessions -->
+        <FrameLayout
+            android:id="@+id/widget_left_sess_wrap"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_marginTop="1dp"
+            android:layout_weight="1"
+            android:visibility="gone">
+
+            <ListView
+                android:id="@+id/widget_sess_list"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:cacheColorHint="@android:color/transparent"
+                android:clipToPadding="false"
+                android:divider="@android:color/transparent"
+                android:dividerHeight="4dp"
+                android:fadeScrollbars="false"
+                android:listSelector="@android:color/transparent"
+                android:paddingEnd="3dp"
+                android:scrollbarSize="2.5dp"
+                android:scrollbarStyle="outsideOverlay"
+                android:scrollbarThumbVertical="@drawable/widget_scrollbar_thumb"
+                android:scrollbars="vertical" />
+
+            <TextView
+                android:id="@+id/widget_sess_empty"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:gravity="center"
+                android:text="@string/widget_agents_idle"
+                android:textColor="@color/widget_ink_muted"
+                android:textSize="9sp"
+                android:visibility="gone" />
+        </FrameLayout>
+    </LinearLayout>
+
+    <!-- RIGHT TELEMETRY MODULE (Tap header to cycle: Scrollable GPU Servers -> Compute/VRAM Bars -> Scrollable Devices/Needs) -->
+    <LinearLayout
+        android:id="@+id/widget_right_box"
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_weight="1"
+        android:background="@drawable/widget_tile_bg"
+        android:orientation="vertical"
+        android:paddingStart="7dp"
+        android:paddingTop="5dp"
+        android:paddingEnd="7dp"
+        android:paddingBottom="5dp">
+
+        <!-- Right module clickable header -->
+        <LinearLayout
+            android:id="@+id/widget_right_header"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingBottom="3dp">
+
+            <TextView
+                android:id="@+id/widget_right_title"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:includeFontPadding="false"
+                android:maxLines="1"
+                android:text="@string/widget_mod_gpu_slots"
+                android:textColor="@color/widget_ink_primary"
+                android:textSize="9.5sp"
+                android:textStyle="bold" />
+
+            <ImageView
+                android:id="@+id/widget_r_dot0"
+                android:layout_width="4dp"
+                android:layout_height="4dp"
+                android:layout_marginStart="4dp"
+                android:contentDescription="@null"
+                android:src="@drawable/widget_mode_dot_on" />
+
+            <ImageView
+                android:id="@+id/widget_r_dot1"
+                android:layout_width="4dp"
+                android:layout_height="4dp"
+                android:layout_marginStart="2dp"
+                android:contentDescription="@null"
+                android:src="@drawable/widget_mode_dot_off" />
+
+            <ImageView
+                android:id="@+id/widget_r_dot2"
+                android:layout_width="4dp"
+                android:layout_height="4dp"
+                android:layout_marginStart="2dp"
+                android:contentDescription="@null"
+                android:src="@drawable/widget_mode_dot_off" />
+
+            <TextView
+                android:id="@+id/widget_right_meta"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="4dp"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:fontFamily="monospace"
+                android:gravity="end"
+                android:includeFontPadding="false"
+                android:maxLines="1"
+                android:textColor="@color/widget_ink_muted"
+                android:textSize="8sp" />
+        </LinearLayout>
+
+        <!-- Mode 0: Vertically Scrollable Multi-Server GPU Matrix -->
+        <FrameLayout
+            android:id="@+id/widget_right_slots_wrap"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_marginTop="1dp"
+            android:layout_weight="1">
+
+            <ListView
+                android:id="@+id/widget_gpu_list"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:cacheColorHint="@android:color/transparent"
+                android:clipToPadding="false"
+                android:divider="@android:color/transparent"
+                android:dividerHeight="4dp"
+                android:fadeScrollbars="false"
+                android:listSelector="@android:color/transparent"
+                android:paddingEnd="3dp"
+                android:scrollbarSize="2.5dp"
+                android:scrollbarStyle="outsideOverlay"
+                android:scrollbarThumbVertical="@drawable/widget_scrollbar_thumb"
+                android:scrollbars="vertical" />
+
+            <TextView
+                android:id="@+id/widget_gpu_empty"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:gravity="center"
+                android:text="@string/widget_gpu_empty"
+                android:textColor="@color/widget_ink_muted"
+                android:textSize="9sp"
+                android:visibility="gone" />
+        </FrameLayout>
+
+        <!-- Mode 1: Compute & VRAM Dual Bars -->
+        <LinearLayout
+            android:id="@+id/widget_right_bars_wrap"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_marginTop="2dp"
+            android:layout_weight="1"
+            android:gravity="center_vertical"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:includeFontPadding="false"
+                    android:text="@string/widget_gpu_label_compute"
+                    android:textColor="@color/widget_ink_secondary"
+                    android:textSize="8.5sp" />
+
+                <ImageView
+                    android:id="@+id/widget_bar_util_img"
+                    android:layout_width="0dp"
+                    android:layout_height="6dp"
+                    android:layout_marginStart="5dp"
+                    android:layout_marginEnd="5dp"
+                    android:layout_weight="1"
+                    android:contentDescription="@null"
+                    android:scaleType="fitXY" />
+
+                <TextView
+                    android:id="@+id/widget_bar_util_val"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="monospace"
+                    android:includeFontPadding="false"
+                    android:textColor="@color/widget_ink_primary"
+                    android:textSize="8.5sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:includeFontPadding="false"
+                    android:text="@string/widget_gpu_label_vram"
+                    android:textColor="@color/widget_ink_secondary"
+                    android:textSize="8.5sp" />
+
+                <ImageView
+                    android:id="@+id/widget_bar_mem_img"
+                    android:layout_width="0dp"
+                    android:layout_height="6dp"
+                    android:layout_marginStart="5dp"
+                    android:layout_marginEnd="5dp"
+                    android:layout_weight="1"
+                    android:contentDescription="@null"
+                    android:scaleType="fitXY" />
+
+                <TextView
+                    android:id="@+id/widget_bar_mem_val"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="monospace"
+                    android:includeFontPadding="false"
+                    android:textColor="@color/widget_ink_primary"
+                    android:textSize="8.5sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="7dp"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/widget_bars_sub_l"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:includeFontPadding="false"
+                    android:maxLines="1"
+                    android:textColor="@color/widget_ink_muted"
+                    android:textSize="8.5sp" />
+
+                <TextView
+                    android:id="@+id/widget_bars_sub_r"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="monospace"
+                    android:includeFontPadding="false"
+                    android:textColor="@color/widget_accent_blue"
+                    android:textSize="8.5sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- Mode 2: Scrollable Devices + Fixed Needs Breakdown Chips -->
+        <LinearLayout
+            android:id="@+id/widget_right_devs_wrap"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_marginTop="1dp"
+            android:layout_weight="1"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <FrameLayout
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="1">
+
+                <ListView
+                    android:id="@+id/widget_dev_list"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:cacheColorHint="@android:color/transparent"
+                    android:clipToPadding="false"
+                    android:divider="@android:color/transparent"
+                    android:dividerHeight="3dp"
+                    android:fadeScrollbars="false"
+                    android:listSelector="@android:color/transparent"
+                    android:paddingEnd="3dp"
+                    android:scrollbarSize="2.5dp"
+                    android:scrollbarStyle="outsideOverlay"
+                    android:scrollbarThumbVertical="@drawable/widget_scrollbar_thumb"
+                    android:scrollbars="vertical" />
+
+                <TextView
+                    android:id="@+id/widget_devs_empty"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:gravity="center"
+                    android:text="@string/widget_devs_empty"
+                    android:textColor="@color/widget_ink_muted"
+                    android:textSize="8.5sp"
+                    android:visibility="gone" />
+            </FrameLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/widget_chip_app"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="3dp"
+                    android:background="@drawable/widget_pill_blue"
+                    android:includeFontPadding="false"
+                    android:paddingStart="4dp"
+                    android:paddingTop="1dp"
+                    android:paddingEnd="4dp"
+                    android:paddingBottom="1dp"
+                    android:textColor="@color/widget_plat_fg"
+                    android:textSize="7.5sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/widget_chip_acc"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="3dp"
+                    android:background="@drawable/widget_pill_coral"
+                    android:includeFontPadding="false"
+                    android:paddingStart="4dp"
+                    android:paddingTop="1dp"
+                    android:paddingEnd="4dp"
+                    android:paddingBottom="1dp"
+                    android:textColor="@color/widget_coral_fg"
+                    android:textSize="7.5sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/widget_chip_dec"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:background="@drawable/widget_pill_violet"
+                    android:includeFontPadding="false"
+                    android:paddingStart="4dp"
+                    android:paddingTop="1dp"
+                    android:paddingEnd="4dp"
+                    android:paddingBottom="1dp"
+                    android:textColor="@color/widget_violet_fg"
+                    android:textSize="7.5sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
+</LinearLayout>

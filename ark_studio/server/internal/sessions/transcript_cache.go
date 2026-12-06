@@ -223,12 +223,6 @@ type TranscriptOptions struct {
 	Image int    // with Item: only its n-th image (1-based) as a data URL
 }
 
-var (
-	activityAgentTools  = set("task", "agent", "spawn_agent", "subagent", "dispatch_agent", "invoke_subagent")
-	activityCommandTool = set("bash", "shell", "command", "exec", "execute", "terminal", "powershell", "run_command", "schedule")
-	activityOtherTools  = set("killshell", "killbash", "taskstop", "kill_shell", "stop_task", "bashoutput", "taskoutput", "bash_output", "task_output", "manage_task", "manage_subagents")
-)
-
 // activityItems are the items the sub-agent / background task model needs,
 // without their outputs (a page of the transcript does not hold them all).
 func activityItems(items []*pyjson.Object) []any {
@@ -245,14 +239,14 @@ func activityItems(items []*pyjson.Object) []any {
 		name := pytext.Lower(strOr(it.Value("name")))
 		_, hasTask := it.Value("task").(*pyjson.Object)
 		input, _ := it.Value("input").(*pyjson.Object)
-		background := input != nil && (pyjson.Truthy(input.Value("run_in_background")) || pyjson.Truthy(input.Value("IsDaemon")))
-		if !activityAgentTools[name] && !activityOtherTools[name] && !hasTask && !background {
+		subagent := isSubagentToolItem(it)
+		background := isBackgroundToolItem(it)
+		other := activityOtherTools[name] || isSwarmKill(name, input)
+		if !subagent && !background && !other && !hasTask {
 			continue
 		}
-		if activityCommandTool[name] && !background {
-			if tk, _ := it.Value("task").(*pyjson.Object); tk == nil || !pyjson.Truthy(tk.Value("background")) {
-				continue // a foreground command
-			}
+		if activityCommandTool[name] && !subagent && !background {
+			continue // a foreground command (even if Claude attached a non-background task record)
 		}
 		c := pyjson.NewObject()
 		for _, k := range []string{"id", "type", "name", "status", "at", "completed_at", "task", "meta", "children", "child_tool",
@@ -263,9 +257,15 @@ func activityItems(items []*pyjson.Object) []any {
 		}
 		if input != nil {
 			slim := pyjson.NewObject()
-			for _, k := range []string{"description", "subagent_type", "agent_type", "model", "run_in_background", "command",
-				"shell_id", "bash_id", "task_id", "agent_id", "prompt",
-				"role", "type_name", "Role", "TypeName", "Prompt", "Model", "conversation_id", "log_uri", "CommandLine", "toolSummary", "IsDaemon", "Action", "TaskId"} {
+			for _, k := range []string{"description", "Description", "subagent_type", "agent_type", "agent_name", "model", "Model",
+				"run_in_background", "is_background", "command", "CommandLine", "toolSummary",
+				"shell_id", "bash_id", "task_id", "taskId", "TaskId", "agent_id", "id",
+				"prompt", "Prompt", "role", "Role", "type_name", "TypeName",
+				"conversation_id", "conversationId", "ConversationId",
+				"ConversationIds", "conversation_ids", "conversationIds",
+				"log_uri", "IsDaemon", "is_daemon", "Action", "action",
+				"name", "Name", "brief", "Brief", "tasks", "n", "ScriptPath",
+				"CronExpression", "DurationSeconds", "TimerCondition"} {
 				if v, ok := input.Get(k); ok {
 					if str, isStr := v.(string); isStr {
 						v = truncate(str, 300)

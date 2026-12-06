@@ -14,6 +14,10 @@ final class GraphNodeActions {
         new NodeHistory(a, uid);
     }
 
+    static void history(BaseActivity a, String projectId, String uid) {
+        new NodeHistory(a, projectId, uid);
+    }
+
     static String bundlePath(List<String> uids, int depth, String project) {
         if (project == null || project.isEmpty() || uids == null || depth < 0 || depth > 1)
             return "";
@@ -34,13 +38,20 @@ final class GraphNodeActions {
     }
 
     static void export(BaseActivity a, List<String> uids, int depth) {
-        String path = bundlePath(uids, depth, a.session.projectId);
+        export(a, null, uids, depth);
+    }
+
+    static void export(BaseActivity a, String projectId, List<String> uids, int depth) {
+        String targetProj = (projectId == null || projectId.trim().isEmpty())
+                ? a.session.projectId : projectId.trim();
+        ArkClient client = targetProj.equals(a.session.projectId) ? a.api : a.api.forProject(targetProj);
+        String path = bundlePath(uids, depth, targetProj);
         if (path.isEmpty()) {
             a.toast(a.getString(R.string.graph_empty_selection));
             return;
         }
         a.call(
-                () -> a.api.get(path + "&check=1"),
+                () -> client.get(path + "&check=1"),
                 summary ->
                         a.startActivity(
                                 WorkspaceToolsActivity.intent(a, "#/export/bundle")
@@ -48,6 +59,6 @@ final class GraphNodeActions {
                                                 "bundle_units",
                                                 new ArrayList<>(new LinkedHashSet<>(uids)))
                                         .putExtra("bundle_depth", depth)
-                                        .putExtra("bundle_project", a.session.projectId)));
+                                        .putExtra("bundle_project", targetProj)));
     }
 }

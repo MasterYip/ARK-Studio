@@ -135,6 +135,10 @@ func (c *reqCtx) guardProjectScope() error {
 	if path == desktopLinkPath || path == mobile.DesktopProjectsPath || path == notificationsPath || path == meBoardPath {
 		return nil
 	}
+	// Cross-project agent session listing checks per-project read access itself.
+	if path == "/api/agent-sessions" && (c.r.Method == "GET" || c.r.Method == "HEAD") && c.query != nil && c.query.First("scope", "") == "all" {
+		return nil
+	}
 	// The prompt library checks per scope: a person's own prompts and pins
 	// need read access, the project's need an admin (routes_prompts.go).
 	if path == promptsPath {

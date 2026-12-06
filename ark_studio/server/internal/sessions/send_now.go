@@ -134,13 +134,16 @@ func (m *Manager) SendSteerNow(h *Hooks, id, steerID, actor string) (*pyjson.Obj
 	}
 	item.Set("error", "")
 	text := strOr(item.Value("text"))
+	media := steerContextLocked(item)
 	followup := pyjson.Truthy(s.Meta.Value("followup"))
 	m.mu.Unlock()
+	entries := m.steerEntries(s, media) // the images pasted with it
+	display := text + contextMarker(entries)
 	mode := "next_turn"
 	if m.IsActive(s) && m.isCodexApp(s) {
 		// A Codex app server: turn/steer into the running turn, or the next
 		// turn when it waits (codex_app.go).
-		got, err := m.codexAppSend(s, text, nil, text, item)
+		got, err := m.codexAppSend(s, text, entries, display, item)
 		if err != nil {
 			return nil, serr("could not send the message: "+err.Error(), 409, "")
 		}
@@ -152,7 +155,7 @@ func (m *Manager) SendSteerNow(h *Hooks, id, steerID, actor string) (*pyjson.Obj
 	if m.IsActive(s) && m.isAntigravityACP(s) {
 		// An Antigravity ACP server: non-destructive mid-turn session/prompt
 		// steer, or starts the next turn when waiting (antigravity_acp.go).
-		got, err := m.antigravityACPSend(s, text, nil, text, item)
+		got, err := m.antigravityACPSend(s, text, entries, display, item)
 		if err != nil {
 			return nil, serr("could not send the message: "+err.Error(), 409, "")
 		}
@@ -162,7 +165,7 @@ func (m *Manager) SendSteerNow(h *Hooks, id, steerID, actor string) (*pyjson.Obj
 		return pyjson.NewObject("session", out, "steer", steerPublic(item), "mode", got), nil
 	}
 	if m.IsActive(s) && followup {
-		if err := m.sendUserMessage(s, text, nil, text, true); err != nil {
+		if err := m.sendUserMessage(s, text, entries, display, true); err != nil {
 			return nil, serr("could not send the message: "+err.Error(), 409, "")
 		}
 		m.mu.Lock()
@@ -189,7 +192,7 @@ func (m *Manager) SendSteerNow(h *Hooks, id, steerID, actor string) (*pyjson.Obj
 	item.Set("status", "delivered").Set("delivered_at", NowISO()).Set("channel", "continue")
 	m.saveLocked(s)
 	m.mu.Unlock()
-	out, err := m.ContinueSession(h, id, text, ContinueOptions{Actor: actor, KeepQueue: true})
+	out, err := m.ContinueSession(h, id, text, ContinueOptions{Actor: actor, KeepQueue: true, Context: steerMedia(entries)})
 	if err != nil {
 		m.mu.Lock()
 		item.Set("status", "queued").Set("delivered_at", nil).Set("channel", "next_turn").Set("error", err.Error())

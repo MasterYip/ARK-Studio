@@ -95,7 +95,10 @@ final class RunsPage extends ShellActivity.Page {
 
     private static JSONObject awaitRequired(Future<JSONObject> fut) throws Exception {
         try {
-            return fut.get();
+            return fut.get(20, java.util.concurrent.TimeUnit.SECONDS);
+        } catch (java.util.concurrent.TimeoutException e) {
+            fut.cancel(true);
+            throw new ApiException(0, ApiException.NETWORK, "Request timed out", 0, e);
         } catch (ExecutionException e) {
             Throwable cause = e.getCause();
             if (cause instanceof Exception) throw (Exception) cause;
@@ -105,7 +108,10 @@ final class RunsPage extends ShellActivity.Page {
 
     private static JSONObject awaitOptional(Future<JSONObject> fut) throws Exception {
         try {
-            return fut.get();
+            return fut.get(15, java.util.concurrent.TimeUnit.SECONDS);
+        } catch (java.util.concurrent.TimeoutException e) {
+            fut.cancel(true);
+            return null;
         } catch (ExecutionException e) {
             Throwable cause = e.getCause();
             if (cause instanceof ApiException && ((ApiException) cause).isSignedOut()) {

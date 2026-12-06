@@ -1,4 +1,4 @@
-import { h, clear } from "./dom.js";
+import { h, clear } from "./dom-core.js";
 import { icon } from "./icons.js";
 
 let active = null;

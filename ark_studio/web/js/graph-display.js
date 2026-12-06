@@ -16,6 +16,7 @@ export const GRAPH_DISPLAY_TABS = [
   { id: "general", fields: [
     { key: "transitions", kind: "bool", default: true },
     { key: "agent_presence", kind: "bool", default: true },
+    { key: "remember_positions", kind: "bool", default: true },
   ] },
   { id: "force", fields: [
     { key: "marker_scale", kind: "number", min: 0.5, max: 2.5, step: 0.05, default: 1.35 },
@@ -139,6 +140,7 @@ export function toMindSettings(values) {
     showMindImages: pick("mind", "show_images"),
     nodeTransitions: pick("general", "transitions"),
     agentPresence: pick("general", "agent_presence"),
+    rememberPositions: pick("general", "remember_positions"),
     imageSize: pick("mind", "image_size"),
     localDepth: pick("local", "depth"),
     localRings: pick("local", "rings"),

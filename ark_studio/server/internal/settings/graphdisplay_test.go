@@ -36,12 +36,22 @@ func TestGraphDisplayStrict(t *testing.T) {
 		`{"force": {"marker_scale": true}}`:   "force.marker_scale must be a number",
 		`{"local": {"depth": 1.5}}`:           "local.depth must be a whole number",
 		`{"local": 3}`:                        "graph display local must be an object",
-		`{"mind": {"image_size": "big"}}`:     "mind.image_size must be a number",
-		`{"general": {"transitions": "yes"}}`: "general.transitions must be true or false",
+		`{"mind": {"image_size": "big"}}`:             "mind.image_size must be a number",
+		`{"general": {"transitions": "yes"}}`:         "general.transitions must be true or false",
+		`{"general": {"remember_positions": "yes"}}`:  "general.remember_positions must be true or false",
+		`{"general": {"remember_positions": 1}}`:      "general.remember_positions must be true or false",
 	} {
 		if _, err := GraphDisplay(gdLoad(t, body), true); err == nil || err.Error() != msg {
 			t.Errorf("%s: got %v, want %q", body, err, msg)
 		}
+	}
+	// general.remember_positions accepts booleans and preserves schema order.
+	gotGen, err := GraphDisplay(gdLoad(t, `{"general": {"remember_positions": false, "transitions": true}}`), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := string(pyjson.Dumps(gotGen)); s != `{"general": {"transitions": true, "remember_positions": false}}` {
+		t.Errorf("got %s", s)
 	}
 	if _, err := GraphDisplay("x", true); err == nil {
 		t.Error("a non-object is refused")
@@ -67,11 +77,11 @@ func TestProjectSettingsGraphDisplay(t *testing.T) {
 	if s.Has("graph_display") {
 		t.Error("absent until a project admin sets it (byte-identical to Python)")
 	}
-	next, err := SettingsPatch(m, gdLoad(t, `{"graph_display": {"mind": {"show_images": false}}}`), nil)
+	next, err := SettingsPatch(m, gdLoad(t, `{"graph_display": {"general": {"remember_positions": false}, "mind": {"show_images": false}}}`), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := string(pyjson.Dumps(next.Value("graph_display"))); got != `{"mind": {"show_images": false}}` {
+	if got := string(pyjson.Dumps(next.Value("graph_display"))); got != `{"general": {"remember_positions": false}, "mind": {"show_images": false}}` {
 		t.Errorf("stored %s", got)
 	}
 	m.Set("settings", next)
@@ -89,11 +99,11 @@ func TestProjectSettingsGraphDisplay(t *testing.T) {
 }
 
 func TestPersonalAppearanceGraphDisplay(t *testing.T) {
-	merged, err := UpdatePersonalAppearance(nil, gdLoad(t, `{"graph_display": {"force": {"marker_scale": 2}}}`))
+	merged, err := UpdatePersonalAppearance(nil, gdLoad(t, `{"graph_display": {"general": {"remember_positions": false}, "force": {"marker_scale": 2}}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := string(pyjson.Dumps(merged)); got != `{"graph_display": {"force": {"marker_scale": 2.0}}}` {
+	if got := string(pyjson.Dumps(merged)); got != `{"graph_display": {"general": {"remember_positions": false}, "force": {"marker_scale": 2.0}}}` {
 		t.Errorf("got %s", got)
 	}
 	// Replaces the group; {} or null clears it; other groups untouched.

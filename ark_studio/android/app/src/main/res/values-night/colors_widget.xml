@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Original R1 V8 Frosted Glass Palette (F-0040 media:1371 / build_demo_board.mjs .w.glass + .v8-pill-card) -->
+    <color name="widget_shell_start">#A60F172A</color>
+    <color name="widget_shell_end">#BA0B1324</color>
+    <color name="widget_shell_stroke">#3DFFFFFF</color>
+
+    <!-- Airy translucent frosted white-glass inner pill cards -->
+    <color name="widget_tile_bg">#1AFFFFFF</color>
+    <color name="widget_tile_stroke">#29FFFFFF</color>
+    <color name="widget_subcard_bg">#12FFFFFF</color>
+    <color name="widget_subcard_stroke">#1EFFFFFF</color>
+    <color name="widget_scrollbar_thumb">#59FFFFFF</color>
+    <color name="widget_icon_btn_bg">#18FFFFFF</color>
+    <color name="widget_icon_btn_stroke">#26FFFFFF</color>
+
+    <color name="widget_seg_track_bg">#18FFFFFF</color>
+    <color name="widget_seg_track_stroke">#26FFFFFF</color>
+    <color name="widget_tab_on_bg">#733B82F6</color>
+    <color name="widget_tab_on_stroke">#7393C5FD</color>
+    <color name="widget_tab_on_text">#F8FAFC</color>
+    <color name="widget_tab_off_text">#CBD5E1</color>
+
+    <color name="widget_ink_primary">#F8FAFC</color>
+    <color name="widget_ink_secondary">#E2E8F0</color>
+    <color name="widget_ink_muted">#CBD5E1</color>
+    <color name="widget_accent_blue">#60A5FA</color>
+    <color name="widget_divider">#20FFFFFF</color>
+
+    <!-- V8 Frosted Glass luminous translucent KPI pills -->
+    <color name="widget_kpi_neutral_bg">#18FFFFFF</color>
+    <color name="widget_kpi_neutral_stroke">#26FFFFFF</color>
+    <color name="widget_kpi_unread_bg">#40FB923C</color>
+    <color name="widget_kpi_unread_stroke">#66FB923C</color>
+    <color name="widget_kpi_run_bg">#423B82F6</color>
+    <color name="widget_kpi_run_stroke">#6B93C5FD</color>
+    <color name="widget_kpi_ok_bg">#3834D399</color>
+    <color name="widget_kpi_ok_stroke">#6634D399</color>
+
+    <!-- V8 Frosted Glass semantic pills -->
+    <color name="widget_coral_bg">#40FB923C</color>
+    <color name="widget_coral_stroke">#66FB923C</color>
+    <color name="widget_coral_fg">#FDBA74</color>
+    <color name="widget_warn_bg">#40F59E0B</color>
+    <color name="widget_warn_stroke">#66FBBF24</color>
+    <color name="widget_warn_fg">#FEF3C7</color>
+    <color name="widget_violet_bg">#3DA78BFA</color>
+    <color name="widget_violet_stroke">#66C4B5FD</color>
+    <color name="widget_violet_fg">#EDE9FE</color>
+    <color name="widget_ok_bg">#3834D399</color>
+    <color name="widget_ok_stroke">#6634D399</color>
+    <color name="widget_ok_fg">#6EE7B7</color>
+
+    <!-- Exact R1 V8 luminous translucent GPU micro-slots -->
+    <color name="widget_gslot_ours_bg">#613B82F6</color>
+    <color name="widget_gslot_ours_stroke">#7393C5FD</color>
+    <color name="widget_gslot_ours_fg">#DBEAFE</color>
+    <color name="widget_gslot_free_bg">#5C10B981</color>
+    <color name="widget_gslot_free_stroke">#6B34D399</color>
+    <color name="widget_gslot_free_fg">#D1FAE5</color>
+    <color name="widget_gslot_other_bg">#5CF59E0B</color>
+    <color name="widget_gslot_other_stroke">#6BFBBF24</color>
+    <color name="widget_gslot_other_fg">#FEF3C7</color>
+    <color name="widget_gslot_idle_bg">#1AFFFFFF</color>
+    <color name="widget_gslot_idle_stroke">#26FFFFFF</color>
+
+    <color name="widget_dot_on">#60A5FA</color>
+    <color name="widget_dot_off">#48FFFFFF</color>
+    <color name="widget_plat_bg">#523B82F6</color>
+    <color name="widget_plat_fg">#DBEAFE</color>
+    <color name="widget_badge_bg">#EF4444</color>
+    <color name="widget_badge_stroke">#55FFFFFF</color>
+    <color name="widget_badge_fg">#FFFFFF</color>
+    <color name="widget_logo_right">#60A5FA</color>
+    <color name="widget_logo_left">#3B82F6</color>
+</resources>

@@ -374,8 +374,8 @@ func (m *Manager) observeNativeID(s *Session, line string) {
 	if pyjson.Truthy(s.Meta.Value("native_session_id")) {
 		return
 	}
-	if p := strOr(s.Meta.Value("platform")); p == "gemini" || p == PlatformAntigravity {
-		return // kept after a successful turn (gemini.go observeGemini, antigravity.go)
+	if p := strOr(s.Meta.Value("platform")); p == "gemini" || p == PlatformAntigravity || p == "dsh" {
+		return // kept by platform-specific observer (gemini.go, antigravity.go, dsh.go)
 	}
 	if found := NativeSessionIDFromLine(line); found != "" {
 		s.Meta.Set("native_session_id", found)
@@ -410,6 +410,9 @@ func NativeSessionIDFromLine(line string) string {
 		candidate = strOr(obj.Value("thread_id"))
 	} else if etype == "system" || etype == "result" || obj.Has("session_id") {
 		candidate = strOr(obj.Value("session_id"))
+	}
+	if candidate == "" && (etype == "session" || etype == "final") {
+		candidate = strOr(obj.Value("sessionId"))
 	}
 	if nativeIDRe.MatchString(candidate) {
 		return candidate
@@ -678,6 +681,43 @@ func (m *Manager) steerQueueLocked(s *Session) []any {
 	return q
 }
 
+// steerMedia is what a queued message keeps of its media: kind, path and
+// label only, never the pasted data (contextEntries already saved it under
+// uploads/).  steerEntries rebuilds the entries when the message is sent.
+func steerMedia(entries []*pyjson.Object) []any {
+	var out []any
+	for _, e := range entries {
+		if e.Value("kind") == "media" {
+			out = append(out, pyjson.NewObject("kind", "media", "path", e.Value("path"), "label", e.Value("label")))
+		}
+	}
+	return out
+}
+
+// steerContextLocked is the stored media of a queued message (caller holds m.mu).
+func steerContextLocked(item *pyjson.Object) []any {
+	if item == nil {
+		return nil
+	}
+	ctx, _ := item.Value("context").([]any)
+	return append([]any(nil), ctx...)
+}
+
+// steerEntries rebuilds the media entries of a queued message; a file that
+// is gone meanwhile is left out.  Caller does not hold m.mu.
+func (m *Manager) steerEntries(s *Session, ctx []any) []*pyjson.Object {
+	var out []*pyjson.Object
+	for _, c := range objects(ctx) {
+		got, err := m.contextEntries(nil, s, []any{pyjson.NewObject("kind", "media", "path", c.Value("path"))})
+		if err != nil || len(got) == 0 {
+			continue
+		}
+		got[0].Set("id", "ctx-"+strconv.Itoa(len(out)+1))
+		out = append(out, got[0])
+	}
+	return out
+}
+
 // Steer is SessionManager.steer.
 func (m *Manager) Steer(h *Hooks, id, text string, context any) (*pyjson.Object, error) {
 	text = WithoutPastedTokens(text) // preamble.go: the session has its own token
@@ -722,6 +762,9 @@ func (m *Manager) Steer(h *Hooks, id, text string, context any) (*pyjson.Object,
 	}
 	item := pyjson.NewObject("id", "st_"+rnd.Hex("sessions", 4), "text", shown, "status", "queued",
 		"channel", channel, "created_at", NowISO(), "delivered_at", nil, "error", "")
+	if media := steerMedia(entries); len(media) > 0 {
+		item.Set("context", media)
+	}
 	queue := m.steerQueueLocked(s)
 	if !s.Meta.Has("steer_queue") || queue == nil {
 		queue = []any{}
@@ -816,9 +859,6 @@ func (m *Manager) UpdateSteer(id, steerID, text string) (*pyjson.Object, error) 
 		return nil, err
 	}
 	text = pytext.Strip(text)
-	if text == "" {
-		return nil, serr("steer text is required", 400, "")
-	}
 	if n := utf8.RuneCountInString(text); n > maxSteerText {
 		return nil, tooLong("the steer text", n)
 	}
@@ -836,6 +876,12 @@ func (m *Manager) UpdateSteer(id, steerID, text string) (*pyjson.Object, error) 
 	}
 	if item.Value("status") == "delivered" {
 		return nil, serr("this steer was already delivered to the process stdin; it cannot be edited", 409, "")
+	}
+	if text == "" {
+		if len(steerContextLocked(item)) == 0 {
+			return nil, serr("steer text is required", 400, "")
+		}
+		text = "Use the attached context."
 	}
 	item.Set("text", text).Set("edited_at", NowISO()).Set("status", "queued").Set("error", "")
 	m.saveLocked(s)
@@ -1435,8 +1481,8 @@ func (m *Manager) ContinueSession(h *Hooks, id, text string, o ContinueOptions) 
 	}
 	// Gemini CLI continues its own conversation with --resume (gemini.go),
 	// Antigravity CLI with --conversation (antigravity.go), Codex its thread
-	// with `codex exec resume <id>`.
-	for _, p := range []string{"gemini", PlatformAntigravity, "codex"} {
+	// with `codex exec resume <id>`, and DSH headless with `--session-id <id>`.
+	for _, p := range []string{"gemini", PlatformAntigravity, "codex", "dsh"} {
 		if !o.Resume && !o.Fresh && !workerChanged && pyEq(platformNow, p) && m.Resumable(s) && !m.IsActive(s) &&
 			(isNoneOrEmpty(o.Platform) || pyEq(o.Platform, p)) {
 			o.Resume = true
@@ -1590,6 +1636,7 @@ func (m *Manager) ContinueSession(h *Hooks, id, text string, o ContinueOptions) 
 	m.mu.Lock()
 	var queued []string
 	var queueEntries []*pyjson.Object
+	var queuedMedia []any
 	if !o.KeepQueue {
 		for _, entry := range objects(s.Meta.Value("steer_queue")) {
 			if entry.Value("status") != "delivered" {
@@ -1597,10 +1644,22 @@ func (m *Manager) ContinueSession(h *Hooks, id, text string, o ContinueOptions) 
 				if msg := strOr(entry.Value("text")); strings.TrimSpace(msg) != "" {
 					queued = append(queued, msg)
 				}
+				queuedMedia = append(queuedMedia, steerContextLocked(entry)...)
 			}
 		}
 	}
 	m.mu.Unlock()
+	// The images of queued messages go with this turn too.
+	for _, e := range m.steerEntries(s, queuedMedia) {
+		dup := false
+		for _, have := range entries {
+			dup = dup || (have.Value("kind") == "media" && have.Value("path") == e.Value("path"))
+		}
+		if !dup {
+			e.Set("id", "ctx-"+strconv.Itoa(len(entries)+1))
+			entries = append(entries, e)
+		}
+	}
 	var prompt string
 	if o.Resume || needsHandoff {
 		prompt = text
@@ -1666,9 +1725,14 @@ func (m *Manager) ContinueSession(h *Hooks, id, text string, o ContinueOptions) 
 	} else if cwd, err = safeRelative(cwdMeta, "cwd"); err != nil {
 		return nil, err
 	}
-	if text != "" {
-		m.appendEvent(s, "stdout", "› "+text, "input")
-		m.autoTitle(s, text)
+	if text != "" || len(entries) > 0 {
+		shown := text
+		if shown == "" {
+			shown = "Use the attached context."
+		} else {
+			m.autoTitle(s, text)
+		}
+		m.appendEvent(s, "stdout", "› "+shown, "input")
 		m.recordMedia(s, entries)
 	}
 	m.Reopen(s)

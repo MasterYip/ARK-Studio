@@ -43,6 +43,55 @@ export function tunnelPromptState(connection, tunnel, { local = false, hostname 
   return "enable";
 }
 
+// Self-contained Personal › Mobile 4-step flow state.
+// Step 1 (tunnel) is shown only on local machines when the tunnel is not yet
+// running; skipped automatically once running or on remote/public/LAN servers.
+export function mobilePairingFlowState(connection, tunnel, pending = [], { local = false, hostname = "" } = {}) {
+  const isLocalWindow = Boolean(local || isLoopbackHost(hostname));
+  const promptKind = tunnelPromptState(connection, tunnel, { local, hostname });
+  const tunnelInProgressOrError = isLocalWindow && tunnel?.available !== false
+    && Boolean(tunnel?.enabled) && ["downloading", "starting", "restarting", "error"].includes(tunnel?.state);
+  const showTunnelStep = promptKind !== "none" || tunnelInProgressOrError;
+  const tunnelError = showTunnelStep && tunnel?.state === "error";
+  const tunnelStarting = showTunnelStep && (promptKind === "starting" || tunnelBusy(tunnel));
+  const pendingCount = Array.isArray(pending) ? pending.length : 0;
+  const confirmRequired = tunnel?.require_confirm !== false;
+  const showConfirmStep = pendingCount > 0
+    || (confirmRequired && (
+      connection?.pairing_source === "cf_tunnel"
+      || Boolean(tunnel?.enabled)
+      || tunnel?.state === "running"
+      || (isLocalWindow && tunnel?.available !== false)
+    ));
+  return {
+    promptKind,
+    showTunnelStep,
+    tunnelStarting,
+    tunnelError,
+    tunnelReady: !showTunnelStep && Boolean(connection?.pairing_auto),
+    showConfirmStep,
+    relink: relinkNotice(tunnel),
+  };
+}
+
+// Polling interval (ms) for GET /api/mobile/tunnel inside Personal › Mobile:
+// 2 s while downloading/starting/restarting, 5 s while running, 0 when idle.
+export function tunnelPollIntervalMs(tunnel) {
+  if (!tunnel || tunnel.available === false) return 0;
+  if (tunnelBusy(tunnel)) return 2000;
+  if (tunnel.enabled || tunnel.state === "running") return 5000;
+  return 0;
+}
+
+// Polling interval (ms) for GET /api/mobile/pairs/pending while Mobile is active.
+export function pendingPollIntervalMs({ active = false, pendingCount = 0, hasActiveQr = false, tunnel = null, connection = null } = {}) {
+  if (!active) return 0;
+  if (pendingCount > 0 || hasActiveQr || connection?.pairing_source === "cf_tunnel" || tunnel?.state === "running" || tunnel?.enabled) {
+    return 2000;
+  }
+  return 5000;
+}
+
 // The re-link notice: shown when the tunnel's address changed since a phone
 // may have paired (the previous address is known and differs).
 export function relinkNotice(status) {

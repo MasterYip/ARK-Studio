@@ -16,6 +16,7 @@ import java.util.List;
 /** Uses the server's version diff and its expected hash for every change to live text. */
 final class NodeHistory {
     final BaseActivity a;
+    final ArkClient client;
     final String path;
     final String uid;
     final LinearLayout box;
@@ -27,7 +28,14 @@ final class NodeHistory {
     LinearLayout controls, report;
 
     NodeHistory(BaseActivity owner, String uid) {
+        this(owner, null, uid);
+    }
+
+    NodeHistory(BaseActivity owner, String projectId, String uid) {
         a=owner;
+        this.client=(projectId==null || projectId.trim().isEmpty()
+                || (owner.session!=null && projectId.equals(owner.session.projectId)))
+                ? owner.api : owner.api.forProject(projectId);
         this.uid=uid;
         path="/api/units/"+ArkClient.enc(uid)+"/history";
         box=Ui.column(a);
@@ -42,7 +50,7 @@ final class NodeHistory {
         int request=++sequence;
         box.removeAllViews();
         box.addView(new ProgressBar(a));
-        Async.run(a,()->a.api.getFresh(path+"?limit=50&offset="+offset), value->{
+        Async.run(a,()->client.getFresh(path+"?limit=50&offset="+offset), value->{
             if (!current(request)) return;
             state=value;
             paint();
@@ -127,7 +135,7 @@ final class NodeHistory {
         int request=++sequence;
         boolean revision=preview;
         String endpoint=revision?path+"/"+ArkClient.enc(to):path+"/diff?from="+ArkClient.enc(from)+"&to="+ArkClient.enc(to);
-        Async.run(a,()->a.api.getFresh(endpoint),result->{
+        Async.run(a,()->client.getFresh(endpoint),result->{
             if(!current(request))return;
             report.removeAllViews();
             boolean writable=!a.session.isReadOnly() && state.optBoolean("enabled");
@@ -197,7 +205,7 @@ final class NodeHistory {
         if(editsText && hasDraft()){a.toast(a.getString(R.string.ni_save_draft));return;}
         int request=++sequence;
         box.removeAllViews();box.addView(new ProgressBar(a));
-        Async.run(a,()->a.api.post(endpoint,body.put(key,value)),ok->{
+        Async.run(a,()->client.post(endpoint,body.put(key,value)),ok->{
             if (editsText || !(a instanceof EditorActivity)) a.reload();
             if(current(request)){offset=0;from=to="";reload();}
         },error->{if(current(request)){a.toastError(error);reload();}});

@@ -20,10 +20,24 @@
 //   | stopped, startedAt, endedAt, durationMs, lastOutput, tokens, itemId,
 //   sessionId, background }
 
-const AGENT_TOOLS = new Set(["task", "agent", "spawn_agent", "subagent", "dispatch_agent", "invoke_subagent"]);
-const COMMAND_TOOLS = new Set(["bash", "shell", "command", "exec", "execute", "terminal", "powershell", "monitor", "run_command", "schedule"]);
-const KILL_TOOLS = new Set(["killshell", "killbash", "taskstop", "kill_shell", "stop_task"]);
+const AGENT_TOOLS = new Set([
+  "task", "agent",
+  "spawn_agent",
+  "subagent", "dispatch_agent",
+  "invoke_subagent", "run_workflow",
+  "invoke_agent", "delegate_to_agent",
+  "codebase_investigator", "generalist", "cli_help", "browser_agent",
+]);
+const COMMAND_TOOLS = new Set([
+  "bash", "shell", "command", "exec", "execute", "terminal", "powershell",
+  "monitor", "exec_command",
+  "run_command", "schedule",
+  "run_shell_command",
+]);
+const KILL_TOOLS = new Set(["killshell", "killbash", "taskstop", "kill_shell", "stop_task", "close_agent"]);
 const OUTPUT_TOOLS = new Set(["bashoutput", "taskoutput", "bash_output", "task_output"]);
+const DIRECT_AGY_BG_RE = /^(?:(?:Created|Completed) At:[^\n]*\n)*Tool is running as a background task with task id:\s*([^\s"'<>]+)/i;
+const GEMINI_BG_PIDS_RE = /(?:^|\n)Background PIDs:\s*(.+)/i;
 const ACTIVE_SESSION = ["starting", "running", "idle", "stopping"];
 const STATUS_ORDER = { running: 0, failed: 1, stopped: 2, completed: 3 };
 // The ARK update watcher (feed listener) is plumbing: it shows in the
@@ -68,17 +82,45 @@ export function normalizeTaskStatus(value) {
   return "";
 }
 
+function isSwarmAdd(item) {
+  const input = obj(item?.input);
+  return lower(item?.name) === "swarm" && lower(input.action ?? input.Action) === "add";
+}
+
+function isSwarmKill(item) {
+  const input = obj(item?.input);
+  return lower(item?.name) === "swarm" && lower(input.action ?? input.Action) === "kill";
+}
+
+function swarmWorkerTaskId(input) {
+  const src = obj(input);
+  const name = String(src.name || src.Name || "").trim();
+  return name ? `swarm:${name}` : "";
+}
+
+function hasGeminiBackgroundPids(output) {
+  const match = textOf(output).match(GEMINI_BG_PIDS_RE);
+  if (!match) return false;
+  const val = lower(match[1]).replace(/[\[\]()]/g, "").trim();
+  return Boolean(val && val !== "none" && val !== "null" && val !== "-");
+}
+
 function backgroundId(item) {
-  const meta = obj(item.meta);
-  const task = obj(item.task);
-  const input = obj(item.input);
+  const name = lower(item?.name);
+  const meta = obj(item?.meta);
+  const task = obj(item?.task);
+  const input = obj(item?.input);
   const direct = task.id || meta.backgroundTaskId || meta.background_task_id || meta.shellId || meta.bash_id || meta.task_id
     || meta.agentId || meta.agent_id || meta.conversationId || meta.conversation_id
-    || input.conversation_id || input.conversationId;
+    || input.conversation_id || input.conversationId
+    || (isSwarmAdd(item) ? swarmWorkerTaskId(input) : "");
   if (direct) return String(direct);
-  const output = textOf(item.output);
-  const match = output.match(/\bwith task id:\s*([A-Za-z0-9_./:-]+?)[.,]?(?:\s|$)/i)
-    || output.match(/(?:^|\n)Task:\s*([A-Za-z0-9_./:-]+?)[.,]?(?:\s|$)/i)
+  const output = textOf(item?.output);
+  if (COMMAND_TOOLS.has(name) || name === "run_workflow" || !name) {
+    const directBg = output.trim().match(DIRECT_AGY_BG_RE);
+    if (directBg) return directBg[1].replace(/[.,;]+$/, "");
+  }
+  const match = output.match(/(?:^|\n)Task:\s*([A-Za-z0-9_./:-]+?)[.,]?(?:\s|$)/i)
     || output.match(/\bwith ID:\s*([A-Za-z0-9_./:-]+?)[.,]?(?:\s|$)/i)
     || output.match(/\bagentId:\s*([A-Za-z0-9_./:-]+)/i)
     || output.match(/\b(?:shell|task) id:\s*([A-Za-z0-9_./:-]+?)[.,]?(?:\s|$)/i)
@@ -167,20 +209,23 @@ function isBackgroundTool(item) {
   const task = obj(item?.task);
   const input = obj(item?.input);
   const meta = obj(item?.meta);
-  return Boolean(
-    task.background || input.run_in_background || input.IsDaemon || input.is_daemon
-    || meta.isAsync || name === "schedule"
-    || /\bbackground task with task id:/i.test(textOf(item?.output))
-  );
+  if (task.background || input.run_in_background || input.IsDaemon || input.is_daemon
+    || input.is_background || meta.isAsync || name === "schedule") {
+    return true;
+  }
+  if (!COMMAND_TOOLS.has(name)) return false;
+  const output = textOf(item?.output).trim();
+  if (DIRECT_AGY_BG_RE.test(output)) return true;
+  if (name === "run_shell_command" && hasGeminiBackgroundPids(output)) return true;
+  return false;
 }
 
 /** Is this tool item a sub-agent call, a background command, or neither? */
 export function toolActivityKind(item) {
   const name = lower(item?.name);
   const task = obj(item?.task);
-  if (AGENT_TOOLS.has(name) || lower(task.type) === "agent") return "subagent";
-  const background = isBackgroundTool(item);
-  if (background && (COMMAND_TOOLS.has(name) || lower(task.type) === "command" || !AGENT_TOOLS.has(name))) return "background";
+  if (AGENT_TOOLS.has(name) || lower(task.type) === "agent" || isSwarmAdd(item)) return "subagent";
+  if (isBackgroundTool(item)) return "background";
   return "";
 }
 
@@ -261,9 +306,21 @@ export function sessionActivity(items = [], { session = null, sessions = [], now
       } else if (action === "status") {
         if (entry && item.output != null) {
           const line = manageTaskOutputLine(item.output);
-          if (line) entry.lastOutput = line;
-          finish(entry, outputStatus(item.output), item.completed_at || item.at);
+          if (line && entry.status === "running") entry.lastOutput = line;
+          const polled = outputStatus(item.output);
+          // A historical manage_task(status) snapshot saying RUNNING must never
+          // downgrade a task whose authoritative item.task.status already settled.
+          if (polled && (polled !== "running" || entry.status === "running")) {
+            finish(entry, polled, item.completed_at || item.at);
+          }
         }
+      }
+      continue;
+    }
+    if (isSwarmKill(item)) {
+      if (item.status !== "error") {
+        const wid = swarmWorkerTaskId(input);
+        if (wid) finish(byTask.get(wid), "stopped", item.completed_at || item.at);
       }
       continue;
     }
@@ -294,9 +351,10 @@ export function sessionActivity(items = [], { session = null, sessions = [], now
             const id = String(row.conversationId || row.conversation_id || row.id || "").trim();
             if (!id) continue;
             const mappedStatus = mapSubagentListState(row.state ?? row.status);
-            if (mappedStatus) {
+            const target = byTask.get(id);
+            if (mappedStatus && target && (mappedStatus !== "running" || target.status === "running")) {
               finish(
-                byTask.get(id),
+                target,
                 mappedStatus,
                 item.completed_at || item.at || row.lastStepTime || row.last_step_time,
                 row.stateDetail || row.state_detail || "",
@@ -311,8 +369,11 @@ export function sessionActivity(items = [], { session = null, sessions = [], now
       const entry = byTask.get(targetId(input));
       if (entry && item.output != null) {
         const line = lastLine(item.output);
-        if (line) entry.lastOutput = line;
-        finish(entry, outputStatus(item.output), item.completed_at || item.at);
+        if (line && entry.status === "running") entry.lastOutput = line;
+        const polled = outputStatus(item.output);
+        if (polled && (polled !== "running" || entry.status === "running")) {
+          finish(entry, polled, item.completed_at || item.at);
+        }
       }
       continue;
     }
@@ -320,7 +381,7 @@ export function sessionActivity(items = [], { session = null, sessions = [], now
     if (!kind) continue;
     const task = obj(item.task);
     const meta = obj(item.meta);
-    const background = kind === "background" || isBackgroundTool(item);
+    const background = kind === "background" || isBackgroundTool(item) || isSwarmAdd(item);
     const toolStatus = item.status === "error" ? "failed" : item.status === "running" ? "running" : "completed";
     // A task record knows best; a background call returned at once, so
     // without one it runs until a notification says otherwise.
@@ -330,13 +391,13 @@ export function sessionActivity(items = [], { session = null, sessions = [], now
     const entry = {
       key: `tool:${item.id}`, id: backgroundId(item), kind, source: "tool", background,
       label: kind === "subagent"
-        ? firstLine(input.description || task.description || input.Role || input.role || input.prompt || input.Prompt || input.TypeName || input.type_name || item.name)
-        : firstLine(input.description || input.toolSummary || task.description || command || input.Prompt || input.prompt || item.name),
+        ? firstLine(input.description || input.Description || task.description || input.Role || input.role || input.name || input.Name || input.brief || input.Brief || input.objective || input.query || input.prompt || input.Prompt || input.TypeName || input.type_name || input.agent_name || input.ScriptPath || item.name)
+        : firstLine(input.description || input.Description || input.toolSummary || task.description || command || input.Prompt || input.prompt || item.name),
       command,
       detail: kind === "subagent"
-        ? String(input.subagent_type || input.agent_type || task.subagent_type || input.TypeName || input.type_name || input.Role || input.role || "")
+        ? String(input.subagent_type || input.agent_type || task.subagent_type || input.TypeName || input.type_name || input.agent_name || (isSwarmAdd(item) ? "swarm" : "") || (name === "run_workflow" ? "workflow" : "") || input.Role || input.role || "")
         : firstLine(command || input.CronExpression || input.Prompt || input.prompt || ""),
-      model: String(input.model || meta.model || ""),
+      model: String(input.model || input.Model || meta.model || ""),
       status, startedAt: task.started_at || item.at || null,
       endedAt: status === "running" ? null : (task.ended_at || item.completed_at || null),
       lastOutput: lastLine(task.summary || "") || String(item.last_output || task.last || item.child_tool || ""),

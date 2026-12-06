@@ -34,7 +34,7 @@ export function renderChat(host, ctx) {
   const phone = typeof window.matchMedia === "function"
     && window.matchMedia("(max-width: 760px)").matches;
 
-  const page = h("div", { class: `page chat-shell ${phone ? "mobile-chat-page" : ""}`.trim() });
+  const page = h("div", { class: `page chat-shell ${phone ? "mobile-chat-page" : ""}`.trim(), "data-ui-target": "view.chat" });
   const head = h("div", { class: "page-head chat-head" },
     h("div", null,
       h("div", { class: "eyebrow" }, `${t("nav.chat")} · ${t("chat.project_agent")}`),
@@ -142,6 +142,7 @@ export function renderChat(host, ctx) {
         h("div", null, icon("edit", "sm"), h("span", null, t("chat.tool.update"))),
         h("div", null, icon("search", "sm"), h("span", null, t("chat.tool.search"))),
         h("div", null, icon("layers", "sm"), h("span", null, t("chat.tool.other_projects"))),
+        h("div", null, icon("target", "sm"), h("span", null, t("chat.tool.docs_ui"))),
         h("div", null, icon("send", "sm"), h("span", null, t("chat.tool.dispatch")))));
   }
 
@@ -165,7 +166,7 @@ export function renderChat(host, ctx) {
         h("div", { class: "chat-meta" },
           h("b", null, assistant ? (message.meta?.harness || t("chat.assistant")) : t("chat.you")),
           h("span", null, relativeTime(message.at))),
-        assistant ? createAssistantResponse(message).el
+        assistant ? createAssistantResponse(message, { ctx }).el
           : h("div", { class: "chat-user-text" }, assistantRichText(message.content || ""))));
     return wrap;
   }
@@ -190,7 +191,7 @@ export function renderChat(host, ctx) {
   }
 
   function liveAssistant(message) {
-    const response = createAssistantResponse(message, { live: true, onPaint: follow });
+    const response = createAssistantResponse(message, { live: true, onPaint: follow, ctx });
     const bubble = h("div", { class: "chat-bubble" },
       h("div", { class: "chat-meta" }, h("b", null, harness?.label || t("chat.assistant")),
         h("span", { class: "chat-stream-badge" }, t("chat.streaming"))),

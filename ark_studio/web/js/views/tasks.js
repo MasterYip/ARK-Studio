@@ -82,13 +82,20 @@ export function renderTasks(host, ctx) {
       { label: t("tasks.add"), icon: "tasks", onClick: () => ctx.openCreate({ type: "task", status: "open" }) },
       { label: t("assistant.title"), icon: "check", onClick: () => ctx.openAssistant() },
     ].filter(Boolean);
-    const page = h("div", { class: `page session-chat-page ${sessionOnly ? "mobile-session-page" : ""}`.trim() }, sessionsView(ctx, S, tasks));
+    const page = h("div", {
+      class: `page session-chat-page ${sessionOnly ? "mobile-session-page" : ""}`.trim(),
+      "data-ui-target": "view.sessions",
+    }, sessionsView(ctx, S, tasks));
     host.appendChild(page);
     return;
   }
   ctx.runsActions = null;
+  const taskViewTarget = S.taskView === "sessions" ? "view.sessions"
+    : S.taskView === "gpu" ? "view.gpu"
+    : S.taskView === "resources" ? "view.resources"
+    : "view.board";
   const page = h("div", { class: `page ${sessionOnly ? "mobile-session-page" : ""}`.trim() },
-    h("div", { class: "page-head" },
+    h("div", { class: "page-head", "data-ui-target": taskViewTarget },
       h("div", null,
         h("div", { class: "eyebrow" }, t("nav.execute")),
         h("h1", { class: "page-title" }, executeViewTitle(S.taskView)),

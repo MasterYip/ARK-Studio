@@ -525,6 +525,16 @@ func resumeArgv(argv []string, platform, nativeID, prompt string) []string {
 		}
 		return argv
 	}
+	if platform == "dsh" {
+		if !hasFlag(argv, "--session-id") && len(argv) >= 1 {
+			at := dshHeadlessInsertAt(argv)
+			if at < 0 {
+				at = 1
+			}
+			argv = insertAt(argv, at, "--session-id", nativeID)
+		}
+		return argv
+	}
 	if platform == "codex" && contains(argv, "exec") && !contains(argv, "resume") {
 		at := len(argv)
 		if prompt != "" && contains(argv, prompt) {
@@ -604,10 +614,9 @@ func (m *Manager) spawn(h *Hooks, s *Session, preset *pyjson.Object, prompt, cwd
 		start = m.resumeStart(h, s, actor)
 	}
 	preamble := m.sessionPreamble(h, s, preset, projectRef, env, actor, start)
-	// A Gemini or Antigravity run without --resume / --conversation is a new
-	// conversation: it needs the block again (gemini.go keeps no id of a
-	// first turn that failed; antigravity.go only when the model never ran).
-	if preamble != "" && presetID != "claude" && (firstTurn || freshProvider || presetID == "gemini" || presetID == PlatformAntigravity) &&
+	// A Gemini, Antigravity, or DSH run without --resume / --conversation /
+	// --session-id is a new conversation: it needs the block again.
+	if preamble != "" && presetID != "claude" && (firstTurn || freshProvider || presetID == "gemini" || presetID == PlatformAntigravity || presetID == "dsh") &&
 		resumeID == "" && forkID == "" && prompt != "" {
 		prompt = preamble + "\n\n---\n\n" + prompt
 	}
@@ -650,6 +659,20 @@ func (m *Manager) spawn(h *Hooks, s *Session, preset *pyjson.Object, prompt, cwd
 	}
 	if codexApp || agyACP {
 	} else if resumeID != "" {
+		// A resumed Antigravity or Gemini conversation was launched with the
+		// session block in its first message only; a compaction can drop it,
+		// so the turn repeats the rules alone (rulesReminder, preamble.go).
+		// Re-expand the preset command with the updated prompt so literal
+		// argv tokens (e.g. "-p" or "agy") are never collided with and
+		// embedded {prompt} flags stay intact.
+		if reminder := m.rulesReminder(h, s, preset, projectRef, actor); reminder != "" && prompt != "" {
+			prompt = reminder + "\n\n---\n\n" + prompt
+			values[0] = [2]string{"prompt", prompt}
+			argv = argv[:0]
+			for _, part := range providers.Command(preset) {
+				argv = append(argv, expand(part, values))
+			}
+		}
 		argv = resumeArgv(argv, presetID, resumeID, prompt)
 	} else if forkID != "" {
 		if next, ok := forkArgv(argv, presetID, forkID, prompt); ok {
@@ -709,6 +732,13 @@ func (m *Manager) spawn(h *Hooks, s *Session, preset *pyjson.Object, prompt, cwd
 			argv = antigravityArgv(argv, model, effort, access, dirs, agyAcct)
 		}
 	}
+	if presetID == "dsh" {
+		m.mu.Lock()
+		access := pyjson.Str(or(meta.Value("access_mode"), "read_only"))
+		s.dsh = dshTurn{}
+		m.mu.Unlock()
+		argv = dshArgv(argv, access, dshWritableDirs(cwdDir, workspace, taskFolder), resumeID)
+	}
 	argv = withAccountArgs(argv, presetID, modelAccount)
 	agentFlag := m.accountAgentFlag(h, presetID, agent, modelAccount)
 	if codexApp {
@@ -757,7 +787,7 @@ func (m *Manager) spawn(h *Hooks, s *Session, preset *pyjson.Object, prompt, cwd
 		if presetID == "gemini" {
 			prompt = m.geminiPrompt(s, prompt, pending)
 		} else {
-			prompt = composeMessage(prompt, pending)
+			prompt = composeMissing(prompt, pending)
 		}
 		for i, part := range argv {
 			if part != "" && (part == before || part == strOr(meta.Value("prompt")) || part == userPrompt) {
@@ -860,7 +890,16 @@ func (m *Manager) spawn(h *Hooks, s *Session, preset *pyjson.Object, prompt, cwd
 			}
 			s.pendingEntries, s.start, s.stopRequested = pending, start, false
 			m.mu.Unlock()
-			_ = m.spawn(h, s, preset, origPrompt, cwdDir, workspace, artifacts, projectRef, apiBase, readToken, recordPrompt, actor)
+			// Use fresh background hooks when available: the HTTP request that
+			// launched ACP has usually returned (canceling its ctx) by the time
+			// ACP fallback runs.
+			retryHooks := h
+			if m.TurnHooks != nil {
+				if fresh := m.TurnHooks(s); fresh != nil {
+					retryHooks = fresh
+				}
+			}
+			_ = m.spawn(retryHooks, s, preset, origPrompt, cwdDir, workspace, artifacts, projectRef, apiBase, readToken, recordPrompt, actor)
 		}
 		m.codexAppBegin(s, prompt, m.codexImagePaths(s, pending), resumeID, codexThread, codexTurn, retry)
 		if recordPrompt && (prompt != "" || len(pending) > 0) {
@@ -878,9 +917,19 @@ func (m *Manager) spawn(h *Hooks, s *Session, preset *pyjson.Object, prompt, cwd
 			}
 			s.pendingEntries, s.start, s.stopRequested = pending, start, false
 			m.mu.Unlock()
-			_ = m.spawn(h, s, preset, origPrompt, cwdDir, workspace, artifacts, projectRef, apiBase, readToken, recordPrompt, actor)
+			// Use fresh background hooks when available: the HTTP request that
+			// launched ACP has usually returned (canceling its ctx) by the time
+			// ACP fallback runs.
+			retryHooks := h
+			if m.TurnHooks != nil {
+				if fresh := m.TurnHooks(s); fresh != nil {
+					retryHooks = fresh
+				}
+			}
+			_ = m.spawn(retryHooks, s, preset, origPrompt, cwdDir, workspace, artifacts, projectRef, apiBase, readToken, recordPrompt, actor)
 		}
-		m.antigravityACPBegin(s, prompt, pending, resumeID, cwdDir, agyACPDirs, model, effort, agyACPAccess, retry)
+		m.antigravityACPBegin(s, prompt, pending, resumeID, cwdDir, agyACPDirs, model, effort, agyACPAccess,
+			m.rulesReminder(h, s, preset, projectRef, actor), retry)
 		if recordPrompt && (prompt != "" || len(pending) > 0) {
 			m.appendEvent(s, "stdout", "› "+strings.TrimRight(prompt, "\r\n"), "input")
 			m.recordMedia(s, pending)

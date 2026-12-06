@@ -580,6 +580,7 @@ public class SimpleMessageCategoryActivity extends BaseActivity {
         row.addView(footer, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 8, 0, 0));
 
         Ui.clickable(row, v -> openMessageItem(item, false));
+        NodeMenu.attachFeedItem(this, row, item.toFeedItem(), () -> openMessageItem(item, false), this::reload);
         return row;
     }
 

@@ -6,8 +6,14 @@
 import { api, mediaUrl } from "./api.js";
 import { confirmDialog, toast } from "./components.js";
 import { t } from "./i18n.js";
-import { isImageUrl } from "./dom.js";
+import { isImageUrl } from "./dom-core.js";
 import { patchFromDraft } from "./node-model.js";
+
+let reviewNoteDialogOpener = null;
+/** Registered by needs-ui.js so unit-edit.js does not import needs-ui.js in a cycle. */
+export function registerReviewNoteDialog(fn) {
+  reviewNoteDialogOpener = typeof fn === "function" ? fn : null;
+}
 
 // Fired on window after any successful unit save:
 //   detail: { unit, origin: "inspector" | "editor" }
@@ -46,7 +52,7 @@ export function offerReviewNote(ctx, unit, before, patch) {
     duration: 8000,
     action: {
       label: t("review_req.add_note"),
-      onClick: () => import("./needs-ui.js").then((m) => m.openReviewNoteDialog(ctx, unit)),
+      onClick: () => reviewNoteDialogOpener?.(ctx, unit),
     },
   });
 }

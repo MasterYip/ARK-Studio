@@ -149,6 +149,43 @@ public class SessionTest {
     }
 
     @Test
+    public void vaultStoresSwitchesAndRemovesMultipleAccountsOnSameServer() throws Exception {
+        MapStore store = new MapStore();
+        SessionVault vault = new SessionVault(store, new FakeCipher());
+
+        AccountSession alice = new AccountSession("http://192.168.1.9:8890/", "arkm_alice", "alice",
+                "full", "p1", "Alpha", "password", 100L);
+        AccountSession bob = new AccountSession("http://192.168.1.9:8890/", "arkm_bob", "bob",
+                "read_only", "p2", "Beta", "password", 200L);
+        AccountSession carol = new AccountSession("http://10.0.0.5:8890/", "arkm_carol", "carol",
+                "full", "p3", "Gamma", "qr", 150L);
+
+        vault.save(alice);
+        vault.save(bob);
+        vault.save(carol);
+
+        // Latest saved on server is active, while all 3 accounts are retained
+        assertEquals("bob", vault.get("http://192.168.1.9:8890/").user);
+        assertEquals(3, vault.listAll().size());
+        assertEquals(2, vault.listForServer("http://192.168.1.9:8890/").size());
+
+        // Switching back to alice preserves bob and updates active slot
+        AccountSession switched = vault.switchAccount("http://192.168.1.9:8890/", "alice");
+        assertNotNull(switched);
+        assertEquals("alice", switched.user);
+        assertEquals("alice", vault.get("http://192.168.1.9:8890/").user);
+        assertNotNull(vault.get("http://192.168.1.9:8890/", "bob"));
+
+        // Removing active alice automatically promotes bob without touching carol
+        AccountSession promoted = vault.removeAccount("http://192.168.1.9:8890/", "alice");
+        assertNotNull(promoted);
+        assertEquals("bob", promoted.user);
+        assertEquals("bob", vault.get("http://192.168.1.9:8890/").user);
+        assertEquals(2, vault.listAll().size());
+        assertNotNull(vault.get("http://10.0.0.5:8890/", "carol"));
+    }
+
+    @Test
     public void sessionFromLoginAndClaimResponses() throws Exception {
         JSONObject login = new JSONObject("{\"mobile_token\":\"arkm_1\",\"user\":\"ark\","
                 + "\"permission\":\"full\",\"project\":\"P\",\"project_id\":\"pid\",\"source\":\"password\"}");

@@ -45,7 +45,11 @@ type gdTab struct {
 
 // graphDisplaySchema lists the tabs and settings in display order.
 var graphDisplaySchema = []gdTab{
-	{"general", []gdField{{key: "transitions", kind: gdBool}, {key: "agent_presence", kind: gdBool}}},
+	{"general", []gdField{
+		{key: "transitions", kind: gdBool},
+		{key: "agent_presence", kind: gdBool},
+		{key: "remember_positions", kind: gdBool},
+	}},
 	{"force", []gdField{
 		{key: "marker_scale", kind: gdNumber, min: 0.5, max: 2.5},
 		{key: "marker_gap", kind: gdNumber, min: 0, max: 2},

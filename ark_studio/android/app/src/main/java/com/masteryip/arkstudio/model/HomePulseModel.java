@@ -425,6 +425,33 @@ public final class HomePulseModel {
         }
     }
 
+    /**
+     * Downsamples high-resolution token buckets (e.g. T-0332 60/72/84/96/120 buckets) into
+     * 12..{@code maxCells} integer-grouped capsule cells by summing each group, preserving exact
+     * total tokens while keeping mobile swimlane cells wide and legible.
+     */
+    public static long[] downsampleBuckets(long[] buckets, int maxCells) {
+        if (buckets == null || buckets.length == 0) return new long[0];
+        if (maxCells <= 0 || buckets.length <= maxCells) return buckets.clone();
+        int minPreferred = Math.min(12, maxCells);
+        int cells = maxCells;
+        for (int c = maxCells; c >= minPreferred; c--) {
+            if (buckets.length % c == 0) {
+                cells = c;
+                break;
+            }
+        }
+        long[] out = new long[cells];
+        for (int c = 0; c < cells; c++) {
+            int start = (int) ((long) c * buckets.length / cells);
+            int end = (int) ((long) (c + 1) * buckets.length / cells);
+            long sum = 0L;
+            for (int i = start; i < end; i++) sum += buckets[i];
+            out[c] = sum;
+        }
+        return out;
+    }
+
     // ---------------------------------------------------------------- GPU
 
     public static final class GpuSlot {

@@ -4,6 +4,10 @@
 // No DOM and no imports (tests load it in a bare VM).
 
 export const SIDEBAR_STORE_KEY = "ark.sessionSidebar.v1";
+export const SESSION_SIDEBAR_SCOPE_KEY = "ark.sessionSidebar.scope";
+export const SCOPE_ALL = "all";
+export const SCOPE_PROJECT = "project";
+export const ALL_PROJECTS_BUCKET = "__all__";
 export const NEW_SESSION = "";
 export const RECENT_LIMIT = 30;
 export const BLOCK_WINDOW = 80;
@@ -52,10 +56,11 @@ export function withProjectSession(prefs, project, id) {
  * while it exists; after a project switch, the one last open in that
  * project; else none (a new session).
  */
-export function sessionForList(sessions = [], { selected = "", prefs = null, project = "", switched = false } = {}) {
+export function sessionForList(sessions = [], { selected = "", prefs = null, project = "", switched = false, scope = SCOPE_PROJECT } = {}) {
   const has = (id) => Boolean(id) && sessions.some((session) => session.id === id);
   if (!switched && has(selected)) return selected;
-  const remembered = prefs?.byProject?.[project] || "";
+  const key = scope === SCOPE_ALL ? ALL_PROJECTS_BUCKET : project;
+  const remembered = prefs?.byProject?.[key] || "";
   if (has(remembered)) return remembered;
   return switched ? NEW_SESSION : sidebarSelection(sessions, selected);
 }
@@ -518,4 +523,149 @@ export function createWorkerListLoader({ load, onError = () => {}, onSettled = (
     ensure() { return tried || loading ? Promise.resolve() : read(); },
     refresh: read,
   };
+}
+
+// ----------------------------------------- all-projects scope & cross-project
+export function normalizeSidebarScope(raw) {
+  const value = String(raw || "").trim().toLowerCase();
+  if (value === SCOPE_ALL) return SCOPE_ALL;
+  if (value === SCOPE_PROJECT) return SCOPE_PROJECT;
+  return "";
+}
+
+export function routeScopeBucket(tab = "") {
+  return String(tab || "").trim().toLowerCase() === "myboard" ? "myboard" : "project";
+}
+
+export function defaultSidebarScope(tab = "") {
+  return routeScopeBucket(tab) === "myboard" ? SCOPE_ALL : SCOPE_PROJECT;
+}
+
+export function loadSidebarScopeStore(store = storage()) {
+  try {
+    const raw = store?.getItem(SESSION_SIDEBAR_SCOPE_KEY);
+    if (!raw) return {};
+    const direct = normalizeSidebarScope(raw);
+    if (direct) return { myboard: direct, project: direct };
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") return {};
+    const out = {};
+    const mb = normalizeSidebarScope(parsed.myboard);
+    const prj = normalizeSidebarScope(parsed.project);
+    if (mb) out.myboard = mb;
+    if (prj) out.project = prj;
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export function resolveSidebarScope({ tab = "", store = storage(), stored = null } = {}) {
+  const bucket = routeScopeBucket(tab);
+  const direct = typeof stored === "string" ? normalizeSidebarScope(stored) : "";
+  if (direct) return direct;
+  const map = stored && typeof stored === "object" ? stored : loadSidebarScopeStore(store);
+  return normalizeSidebarScope(map?.[bucket]) || defaultSidebarScope(tab);
+}
+
+export function saveSidebarScope(scope, { tab = "", store = storage() } = {}) {
+  const clean = normalizeSidebarScope(scope);
+  if (!clean) return resolveSidebarScope({ tab, store });
+  const bucket = routeScopeBucket(tab);
+  const next = { ...loadSidebarScopeStore(store), [bucket]: clean };
+  try { store?.setItem(SESSION_SIDEBAR_SCOPE_KEY, JSON.stringify(next)); } catch { /* storage disabled */ }
+  return clean;
+}
+
+export function sessionProjectId(session) {
+  return String(session?.project_id || session?.project?.id || "").trim();
+}
+
+export function sessionProjectName(session, projectMap = null) {
+  const direct = String(session?.project_name || session?.project?.name || "").trim();
+  if (direct) return direct;
+  const pid = sessionProjectId(session);
+  if (!pid) return "";
+  if (projectMap instanceof Map) {
+    const found = projectMap.get(pid);
+    if (typeof found === "string" && found.trim()) return found.trim();
+    if (found && typeof found === "object" && found.name) return String(found.name).trim();
+  } else if (projectMap && typeof projectMap === "object") {
+    const found = projectMap[pid];
+    if (typeof found === "string" && found.trim()) return found.trim();
+    if (found && typeof found === "object" && found.name) return String(found.name).trim();
+  }
+  return pid;
+}
+
+export function isCrossProjectSession(session, currentProjectId = "") {
+  const pid = sessionProjectId(session);
+  const cur = String(currentProjectId || "").trim();
+  return Boolean(pid && cur && pid !== cur);
+}
+
+export function filterSessionsByProject(sessions = [], projectFilter = "") {
+  const pid = String(projectFilter || "").trim();
+  if (!pid) return Array.isArray(sessions) ? sessions : [];
+  return (sessions || []).filter((s) => sessionProjectId(s) === pid);
+}
+
+export function sessionProjectOptions(sessions = [], projects = []) {
+  const byId = new Map();
+  const nameMap = new Map();
+  for (const p of projects || []) {
+    if (p?.id) nameMap.set(String(p.id), String(p.name || p.id));
+  }
+  for (const s of sessions || []) {
+    if (!s || s.status === "archived") continue;
+    const pid = sessionProjectId(s);
+    if (!pid) continue;
+    const existing = byId.get(pid);
+    const active = isActive(s) ? 1 : 0;
+    if (existing) {
+      existing.count += 1;
+      existing.active += active;
+    } else {
+      byId.set(pid, {
+        id: pid,
+        name: sessionProjectName(s, nameMap) || pid,
+        count: 1,
+        active,
+      });
+    }
+  }
+  return [...byId.values()].sort((a, b) => (b.active - a.active) || (b.count - a.count) || a.name.localeCompare(b.name));
+}
+
+export function formatSessionOptionLabel(session, title, { scope = SCOPE_PROJECT, activeMark = "", projectMap = null } = {}) {
+  const base = `${activeMark}${title}`;
+  if (scope !== SCOPE_ALL) return base;
+  const pname = sessionProjectName(session, projectMap);
+  return pname ? `${activeMark}[${pname}] ${title}` : base;
+}
+
+export function launchableProjects(projects = []) {
+  return (projects || []).filter((p) => p && p.id && !p.archived && !p.demo && p.id !== "demo" && p.permission !== "read");
+}
+
+export function resolveTargetProjectId({
+  scope = SCOPE_PROJECT,
+  selectedProjectId = "",
+  currentSession = null,
+  tabProjectId = "",
+  projects = [],
+} = {}) {
+  const curTab = String(tabProjectId || "").trim();
+  if (scope !== SCOPE_ALL) return curTab;
+  const list = launchableProjects(projects);
+  const valid = (pid) => {
+    const id = String(pid || "").trim();
+    if (!id) return "";
+    if (!list.length) return id;
+    return list.some((p) => p.id === id) ? id : "";
+  };
+  return valid(selectedProjectId)
+    || valid(sessionProjectId(currentSession))
+    || valid(curTab)
+    || (list[0]?.id || curTab);
 }

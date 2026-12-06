@@ -326,8 +326,11 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
         renderControlRow();
     }
 
+    private boolean pageVisible = false;
+
     @Override
     void show() {
+        pageVisible = true;
         syncFilterDot();
         if (!loaded && activeTopicRef.isEmpty() && graph == null) {
             hydrateFromWarmCache(false);
@@ -336,7 +339,7 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
         if (force != null) {
             final ForceSurface targetForce = force;
             rootView.postOnAnimation(() -> {
-                if (force == targetForce && !a.isFinishing() && !a.isDestroyed()) {
+                if (pageVisible && force == targetForce && !a.isFinishing() && !a.isDestroyed()) {
                     targetForce.onResume();
                 }
             });
@@ -363,7 +366,9 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
 
     @Override
     void hide() {
+        pageVisible = false;
         super.hide();
+        cancelLoadingFallback();
         if (force != null) force.onPause();
     }
 
@@ -537,6 +542,8 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
         final boolean needBoot = forceRefresh || graphSettings == null || !projectId.equals(bootstrapProjectId);
 
         if (!silentRefresh && !forceRefresh && !needMeta && !needBoot && graphCache.containsKey(topicRef)) {
+            loadingInFlight = false;
+            a.setTopRefreshSpinning(false);
             final JSONObject cachedJson = graphCache.get(topicRef);
             final String prefix = linePrefix;
             Async.run(a, () -> new GraphModel(cachedJson, prefix), model -> {
@@ -673,7 +680,10 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
 
     private static JSONObject awaitRequired(Future<JSONObject> fut) throws Exception {
         try {
-            return fut.get();
+            return fut.get(20, java.util.concurrent.TimeUnit.SECONDS);
+        } catch (java.util.concurrent.TimeoutException e) {
+            fut.cancel(true);
+            throw new ApiException(0, ApiException.NETWORK, "Request timed out", 0, e);
         } catch (ExecutionException e) {
             Throwable cause = e.getCause();
             if (cause instanceof Exception) throw (Exception) cause;
@@ -683,7 +693,10 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
 
     private static JSONObject awaitOptional(Future<JSONObject> fut) throws Exception {
         try {
-            return fut.get();
+            return fut.get(15, java.util.concurrent.TimeUnit.SECONDS);
+        } catch (java.util.concurrent.TimeoutException e) {
+            fut.cancel(true);
+            return new JSONObject();
         } catch (ExecutionException e) {
             Throwable cause = e.getCause();
             if (cause instanceof ApiException && ((ApiException) cause).isSignedOut()) {
@@ -720,7 +733,7 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
                 attachForceSurface();
                 if (force != null) {
                     force.setVisibility(View.VISIBLE);
-                    force.onResume();
+                    if (pageVisible) force.onResume();
                 }
                 if (graph != null) {
                     renderGraph(true);

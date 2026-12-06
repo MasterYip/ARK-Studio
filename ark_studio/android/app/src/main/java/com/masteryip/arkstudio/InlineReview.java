@@ -50,6 +50,7 @@ final class InlineReview {
             public void afterTextChanged(Editable value) {}
         });
         parent.addView(note);
+        MentionPicker.attach(a, note, a.session.projectId);
         if (decision) {
             String body = ReviewUi.str(item,"body");
             if (!body.isEmpty()) addOptions(choicesHost,body);

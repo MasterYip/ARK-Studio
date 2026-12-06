@@ -89,6 +89,7 @@ export function projectApi(project) {
     needsReplies: () => call("/api/needs/replies"),
     needsHistory: () => call("/api/needs/history"),
     markNeedsSeen: (body) => call("/api/needs/seen", { method: "POST", body, write: false }),
+    units: (params = {}, options = {}) => call(`/api/units${qs(params)}`, options),
     unit: (id, options = {}) => call(`/api/units/${u(id)}`, options).then((data) => scopeMediaUrls(data, project)),
     updateUnit: (id, body) => call(`/api/units/${u(id)}`, { method: "PATCH", body }),
     unitReview: (id) => call(`/api/units/${u(id)}/review`).then((data) => scopeMediaUrls(data, project)),
@@ -98,6 +99,40 @@ export function projectApi(project) {
     decideReviewGroup: (id, body) => call(`/api/reviews/${u(id)}/decide`, { method: "POST", body }),
     reviewGroupComment: (id, body) => call(`/api/reviews/${u(id)}/comments`, { method: "POST", body }),
     schedules: () => call("/api/project/schedules"),
+    projectMentions: () => call("/api/project/mentions"),
+    setupState: () => call("/api/skills/setup/state"),
+    setupConfirm: (body) => call("/api/skills/setup/confirm", { method: "POST", body }),
+    setupAction: (action, body = {}) => call(`/api/skills/setup/${encodeURIComponent(action)}`, { method: "POST", body }),
+    sessionPresets: (options = {}) => call("/api/agent-sessions/presets", options),
+    agentSession: (id, options = {}) => call(`/api/agent-sessions/${u(id)}`, options),
+    createSession: (body) => call("/api/agent-sessions", { method: "POST", body }),
+    sessionTranscript: (id, options = {}) => {
+      const { query = null, ...rest } = options;
+      return call(`/api/agent-sessions/${u(id)}/transcript${qs(query || {})}`, rest);
+    },
+    sessionInput: (id, text, context = null) => call(`/api/agent-sessions/${u(id)}/input`,
+      { method: "POST", body: context ? { text, context } : { text } }),
+    sessionSteer: (id, text, context = null, now = false) => call(`/api/agent-sessions/${u(id)}/steer`,
+      { method: "POST", body: { text, ...(context ? { context } : {}), ...(now ? { now: true } : {}) } }),
+    sessionSteerNow: (id, steerId) => call(`/api/agent-sessions/${u(id)}/steer/${u(steerId)}`,
+      { method: "POST", body: { action: "send_now" } }),
+    sessionRemoveSteer: (id, steerId) => call(`/api/agent-sessions/${u(id)}/steer/${u(steerId)}`, { method: "DELETE" }),
+    sessionValidateContext: (id, context) => call(`/api/agent-sessions/${u(id)}/context/validate`,
+      { method: "POST", body: { context } }),
+    continueSession: (id, text, extra = {}) => call(`/api/agent-sessions/${u(id)}/continue`,
+      { method: "POST", body: { text, ...extra } }),
+    stopSession: (id) => call(`/api/agent-sessions/${u(id)}/stop`, { method: "POST", body: {} }),
+    closeSession: (id) => call(`/api/agent-sessions/${u(id)}`, { method: "PATCH", body: { closed: true } }),
+    archiveSessionEnded: (id) => call(`/api/agent-sessions/${u(id)}/archive`, { method: "POST", body: { end: true } }),
+    deleteSessionEnded: (id) => call(`/api/agent-sessions/${u(id)}?end=1`, { method: "DELETE" }),
+    renameSession: (id, title) => call(`/api/agent-sessions/${u(id)}`, { method: "PATCH", body: { title } }),
+    forkSession: (id, body) => call(`/api/agent-sessions/${u(id)}/fork`, { method: "POST", body }),
+    sessionApproval: (id, requestId, decision, message = "") => call(`/api/agent-sessions/${u(id)}/approvals/${u(requestId)}`,
+      { method: "POST", body: { decision, message } }),
+    sessionArtifactUrl: (id, path, download = false) => authenticatedUrl(
+      `/api/agent-sessions/${u(id)}/artifacts/${download ? "download" : "read"}${qs({ path })}`, { project }),
+    chatStream: (message, onEvent, extra = {}, options = {}) => chatStreamRequest(
+      message, onEvent, extra, { ...options, headers: { ...(options?.headers || {}), "X-ARK-Project": project } }),
   };
 }
 
@@ -765,6 +800,73 @@ export function pluginRequest(pluginId, path, { method = "GET", body } = {}) {
   return request(path, { method, ...(body === undefined ? {} : { body }), headers: { "X-ARK-Plugin": String(pluginId) }, noCache: true });
 }
 
+function createAbortError() {
+  const err = new Error("Aborted");
+  err.name = "AbortError";
+  return err;
+}
+
+async function chatStreamRequest(message, onEvent, extra = {}, options = {}) {
+  const signal = options?.signal || null;
+  if (signal?.aborted) throw createAbortError();
+  const payload = extra && typeof extra === "object" ? { message, ...extra } : { message };
+  const response = await fetch(appUrl("/api/chat/stream"), {
+    method: "POST",
+    headers: authHeaders({ "Content-Type": "application/json", ...(options?.headers || {}) }),
+    body: JSON.stringify(payload),
+    ...(signal ? { signal } : {}),
+  });
+  if (!response.ok) {
+    const text = await response.text();
+    let detail = text;
+    try {
+      const parsed = JSON.parse(text)?.error;
+      detail = parsed?.message ? serverErrorText(parsed, parsed.message) : text;
+    } catch { /* plain text */ }
+    const err = new Error(detail || t("api.chat_stream_failed", { status: response.status }));
+    err.status = response.status;
+    throw err;
+  }
+  if (!response.body) throw new Error(t("api.streaming_unsupported"));
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "", finished = false;
+  const onAbort = () => { reader.cancel().catch(() => {}); };
+  signal?.addEventListener?.("abort", onAbort, { once: true });
+  const dispatch = (line) => {
+    const event = JSON.parse(line);
+    if (event.type === "ping") return;
+    if (event.type === "done" || event.type === "error") finished = true;
+    onEvent?.(event);
+  };
+  try {
+    while (true) {
+      if (signal?.aborted) throw createAbortError();
+      const { value, done } = await reader.read();
+      if (signal?.aborted) throw createAbortError();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let index;
+      while ((index = buffer.indexOf("\n")) >= 0) {
+        const line = buffer.slice(0, index).trim();
+        buffer = buffer.slice(index + 1);
+        if (line) dispatch(line);
+      }
+    }
+    if (signal?.aborted) throw createAbortError();
+    buffer += decoder.decode();
+    if (buffer.trim()) dispatch(buffer.trim());
+    if (!finished) throw new Error(t("chat.interrupted"));
+  } catch (err) {
+    if (signal?.aborted || err?.name === "AbortError") throw (err?.name === "AbortError" ? err : createAbortError());
+    throw err;
+  } finally {
+    signal?.removeEventListener?.("abort", onAbort);
+    await reader.cancel().catch(() => {});
+    try { reader.releaseLock(); } catch { /* already released */ }
+  }
+}
+
 export const api = {
   bootstrap: (options = {}) => request("/api/bootstrap", options),
   authSession: () => request("/api/auth/session"),
@@ -820,6 +922,12 @@ export const api = {
   logoutMobile: () => request("/api/mobile/session", { method: "DELETE" }),
   project: (options = {}) => request("/api/project", options),
   assignees: () => request("/api/project/assignees"),
+  projectMentions: (projectId = "") => {
+    const key = String(projectId || "");
+    return key && key !== tabProjectId()
+      ? projectRequest(key, "/api/project/mentions", { noCache: true })
+      : request("/api/project/mentions", { noCache: true });
+  },
   // `query`: graph_limit/graph_types/graph_statuses/graph_days when the
   // Home filter is not on the account (home-filter-model.js).
   overview: (options = {}, query = {}) => request(`/api/project/overview${qs(query)}`, options),
@@ -1054,51 +1162,7 @@ export const api = {
   saveAssistantConfig: (body) => request("/api/assistant/config", { method: "POST", body }),
   testAssistantConfig: () => request("/api/assistant/config/test", { method: "POST", body: {} }),
   chatSend: (message, extra = {}) => request("/api/chat", { method: "POST", body: { message, ...extra } }),
-  chatStream: async (message, onEvent, extra = {}) => {
-    const response = await fetch(appUrl("/api/chat/stream"), {
-      method: "POST",
-      headers: authHeaders({ "Content-Type": "application/json" }),
-      body: JSON.stringify({ message, ...extra }),
-    });
-    if (!response.ok) {
-      const text = await response.text();
-      let detail = text;
-      try {
-        const parsed = JSON.parse(text)?.error;
-        detail = parsed?.message ? serverErrorText(parsed, parsed.message) : text;
-      } catch { /* plain text */ }
-      throw new Error(detail || t("api.chat_stream_failed", { status: response.status }));
-    }
-    if (!response.body) throw new Error(t("api.streaming_unsupported"));
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "", finished = false;
-    const dispatch = (line) => {
-      const event = JSON.parse(line);
-      if (event.type === "ping") return;
-      if (event.type === "done" || event.type === "error") finished = true;
-      onEvent?.(event);
-    };
-    try {
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        let index;
-        while ((index = buffer.indexOf("\n")) >= 0) {
-          const line = buffer.slice(0, index).trim();
-          buffer = buffer.slice(index + 1);
-          if (line) dispatch(line);
-        }
-      }
-      buffer += decoder.decode();
-      if (buffer.trim()) dispatch(buffer.trim());
-      if (!finished) throw new Error(t("chat.interrupted"));
-    } finally {
-      await reader.cancel().catch(() => {});
-      reader.releaseLock();
-    }
-  },
+  chatStream: (message, onEvent, extra = {}, options = {}) => chatStreamRequest(message, onEvent, extra, options),
   clearChat: () => request("/api/chat", { method: "DELETE" }),
   dispatch: (task) => request(`/api/assistant/dispatch${qs({ task })}`),
   importSources: () => request("/api/import/infohub/sources"),
@@ -1182,7 +1246,10 @@ export const api = {
   sessionContextRawUrl: (id) => authenticatedUrl(`/api/session-contexts/${encodeURIComponent(id)}/raw`),
   sessionPresets: (options = {}) => request("/api/agent-sessions/presets", options),
   sessionGroups: (options = {}) => request("/api/agent-sessions/groups", options),
-  agentSessions: (options = {}) => request("/api/agent-sessions", options),
+  agentSessions: (options = {}) => {
+    const { query = null, ...rest } = options;
+    return request(`/api/agent-sessions${qs(query || {})}`, rest);
+  },
   // Finished sessions the person has not opened yet, seen marks and the
   // notification switches (session-notices.js; Go only: session_notices.go).
   sessionNotices: () => request("/api/agent-sessions/notices", { noCache: true }),
@@ -1257,8 +1324,9 @@ export const api = {
     `/api/agent-sessions/${encodeURIComponent(id)}/artifacts${qs({ path })}`),
   sessionArtifactRead: (id, path) => request(
     `/api/agent-sessions/${encodeURIComponent(id)}/artifacts/read${qs({ path })}`),
-  sessionArtifactUrl: (id, path, download = false) => authenticatedUrl(
-    `/api/agent-sessions/${encodeURIComponent(id)}/artifacts/${download ? "download" : "read"}${qs({ path })}`),
+  sessionArtifactUrl: (id, path, download = false, project = "") => authenticatedUrl(
+    `/api/agent-sessions/${encodeURIComponent(id)}/artifacts/${download ? "download" : "read"}${qs({ path })}`,
+    project ? { project } : {}),
 
   // Project-scoped Files workspace (tree, editor, git review, terminals).
   workspaceInfo: () => request("/api/workspace/info"),

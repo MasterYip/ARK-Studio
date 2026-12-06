@@ -9,13 +9,14 @@ import { api } from "./api.js";
 import { t, getLang } from "./i18n.js";
 import { icon } from "./icons.js";
 import { GraphView } from "./graph.js";
-import { toast, renderFilterRail } from "./components.js";
-import { emptyFilters, normalizeFilters, toggleTypeFilter, toggleStatusFilter, toggleImportanceFilter, RECENT_DAYS, baseTypes } from "./state.js";
+import { toast, renderFilterRail, renderArkImportRail as _renderArkImportRail } from "./components.js";
+import { emptyFilters } from "./state.js";
 import {
   importSources, pickImportSource, isArkSource, importGraphParams, importRequest, markImported,
 } from "./import-ark-model.js";
 import { placeFloating } from "./floating-position.js";
-import { applyRailGroup } from "./filter-group-model.js";
+
+export const renderArkImportRail = _renderArkImportRail;
 
 const SOURCE_KEY = "ark.importSource";
 
@@ -265,44 +266,4 @@ function repaintRail(ctx) {
   const rail = document.querySelector(".rail");
   if (!rail || ctx.S.tab !== "ideas" || ctx.S.filterTab !== "infohub" || !isArkSource(ctx.S.importSource)) return;
   renderFilterRail(rail, ctx); // keeps scroll, focus and open groups
-}
-
-// ARK's own filter rail, bound to the source's filters (S.importFilters).
-export function renderArkImportRail(host, ctx) {
-  const S = ctx.S;
-  S.importFilters = normalizeFilters(S.importFilters || emptyFilters());
-  const state = {
-    filters: S.importFilters, facets: S.importFacets || {}, tab: "map", sub: null, filterTab: "ark",
-    vocab: S.vocab, session: S.session, project: { id: S.importSource }, units: [], railOpen: S.railOpen,
-  };
-  const changed = () => { S.importFilters = state.filters; ctx.updateArkImportGraph?.(); };
-  const proxy = {
-    S: state,
-    setFilter: (key, value) => { state.filters[key] = value; changed(); },
-    setTimeMode: (mode) => { state.filters.timeMode = ["all", "timeline", "recent", "overdue"].includes(mode) ? mode : "all"; changed(); },
-    setRecentDays: (days) => {
-      state.filters.recentDays = RECENT_DAYS.includes(Number(days)) ? Number(days) : 7;
-      state.filters.timeMode = "recent";
-      changed();
-    },
-    setTimeRange: (from, to) => { state.filters.timeMode = "timeline"; state.filters.from = from || ""; state.filters.to = to || ""; changed(); },
-    toggleFilterValue: (key, value) => {
-      // Every type: the rail shows the Map scope, not this tab's.
-      if (key === "types") toggleTypeFilter(state.filters, value, baseTypes("map"));
-      else {
-        const list = state.filters[key] || [];
-        state.filters[key] = list.includes(value) ? list.filter((x) => x !== value) : [...list, value];
-      }
-      changed();
-    },
-    toggleAllTypes: (selected) => { state.filters.types = []; state.filters.typesNone = !selected; changed(); },
-    toggleStatus: (status, base) => { toggleStatusFilter(state.filters, status, base); changed(); },
-    toggleAllStatuses: (selected) => { state.filters.statuses = []; state.filters.statusesNone = !selected; changed(); },
-    toggleImportance: (value, base) => { toggleImportanceFilter(state.filters, value, base); changed(); },
-    toggleAllImportance: (selected) => { state.filters.importanceLevels = []; state.filters.importanceNone = !selected; changed(); },
-    clearFilters: () => { state.filters = emptyFilters(); changed(); },
-    applyFilterGroup: (group, action, base, value) => { applyRailGroup(state.filters, group, action, base, value); changed(); },
-    closeFilters: () => ctx.closeFilters?.(),
-  };
-  renderFilterRail(host, proxy, { embedded: true });
 }

@@ -41,7 +41,7 @@ import { getCurveWindow, runtimeCommandPanel } from "../home-widgets.js";
 import { normalizeCurveWindow } from "../home-widgets-model.js";
 import { homeFilterQuery } from "../profile.js";
 import { isSimpleMode } from "../ui-mode.js";
-import { renderSimpleHome } from "./simple-home.js";
+import { renderSimpleHome, hasMountedReadingOrWaterfallFeed } from "./simple-home.js";
 
 // Home is a dashboard over GET /api/project/overview (see
 // docs/guide/home-overview.md): one card per question, numbers first, and every
@@ -58,7 +58,7 @@ function simpleHomePage(ctx, ov) {
   const needsCount = (S.needsYou || []).length;
   const activeCount = kpis.active?.now ?? 0;
   const done14 = (ov?.days || []).reduce((acc, d) => acc + (Number(d.completed) || 0), 0);
-  const page = h("div", { class: "page home-page ov-page" });
+  const page = h("div", { class: "page home-page ov-page", "data-ui-target": "view.home" });
   page.appendChild(desktopUpdateBanner());
   if (project.id === TUTORIAL_ID) page.appendChild(tutorialBanner(ctx));
 
@@ -147,7 +147,7 @@ export function renderOverview(host, ctx) {
     return;
   }
   const project = S.project || {};
-  const page = h("div", { class: "page home-page ov-page" });
+  const page = h("div", { class: "page home-page ov-page", "data-ui-target": "view.home" });
   // ARK Studio desktop app, local Home: a newer version (desktop-update.js).
   page.appendChild(desktopUpdateBanner());
   if (project.id === TUTORIAL_ID) page.appendChild(tutorialBanner(ctx));
@@ -1277,7 +1277,8 @@ function pruneNeedsRows(projectKey, entries, extraOf = () => null) {
   for (const key of needsRowCache.keys()) if (!live.has(key)) needsRowCache.delete(key);
 }
 
-function refreshHomeSummary(ctx) {
+// Home's summary panel (the pulse card above the feed) after a live update.
+export function refreshHomeSummary(ctx) {
   if (!ctx || ctx.base || !ctx.S?.overview) return;
   const host = document.querySelector(".ov-top > .ov-cmd.is-summary");
   if (!host) return;
@@ -1312,6 +1313,7 @@ document.addEventListener(NEEDS_CHANGED, (event) => {
 
 window.addEventListener(REVIEW_SEEN, () => refreshHomeSummary(latestOverviewCtx));
 window.addEventListener("ark:myboard", (event) => {
+  if (hasMountedReadingOrWaterfallFeed()) return;
   const pid = latestOverviewCtx?.S?.project?.id;
   if (pid && (!event.detail?.project || event.detail.project === pid)) {
     refreshHomeSummary(latestOverviewCtx);

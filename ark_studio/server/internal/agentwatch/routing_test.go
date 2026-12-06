@@ -154,3 +154,141 @@ func TestRoutingInboxFilingIsForNoAgent(t *testing.T) {
 		t.Fatalf("a person's new task: %v", kinds(got))
 	}
 }
+
+// Anti-hijack routing: in multi-session projects, unassigned tasks, mentions,
+// and dead-owner units do NOT broadcast for_you=true to every sibling session;
+// bound task_ref sessions and explicit session-ID mentions route exclusively.
+func TestRoutingAntiHijackMultiSession(t *testing.T) {
+	s1 := "s_20261205120000111111"
+	s2 := "s_20261205120000222222"
+	sDead := "s_20261205120000dead00"
+	alive := func(id string) bool { return id == s1 || id == s2 }
+
+	// 1. Assigned task bound to s1 via task_ref routes ONLY to s1.
+	assigned := unitRow(20, "unit.create", "human:alice", detail("assignee", "alice"))
+	assigned.Creator = "human:alice"
+	taskBound := func(uid string) []string {
+		if uid == "T-0007" {
+			return []string{s1}
+		}
+		return nil
+	}
+	v1 := Viewer{User: "alice", Self: store.Writer{Session: s1}, SessionAlive: alive, TaskSessions: taskBound, MultiSession: true}
+	v2 := Viewer{User: "alice", Self: store.Writer{Session: s2}, SessionAlive: alive, TaskSessions: taskBound, MultiSession: true}
+	if it := routed(t, v1, assigned); it.Value("for_you") != true || it.Value("audience") != AudienceSession {
+		t.Fatalf("bound session s1 should receive assigned task: %v %v", it.Value("for_you"), it.Value("reason"))
+	}
+	if it := routed(t, v2, assigned); it.Value("for_you") != false || it.Value("audience") != AudienceSession {
+		t.Fatalf("unbound session s2 must NOT receive s1-bound task: %v %v", it.Value("for_you"), it.Value("reason"))
+	}
+
+	// 2. Unowned assigned task with MultiSession=true wakes NEITHER sibling automatically.
+	v1Unbound := Viewer{User: "alice", Self: store.Writer{Session: s1}, SessionAlive: alive, MultiSession: true}
+	v2Unbound := Viewer{User: "alice", Self: store.Writer{Session: s2}, SessionAlive: alive, MultiSession: true}
+	if it := routed(t, v1Unbound, assigned); it.Value("for_you") != false {
+		t.Fatalf("multi-session unowned assigned task should not broadcast to s1: %v %v", it.Value("for_you"), it.Value("reason"))
+	}
+	if it := routed(t, v2Unbound, assigned); it.Value("for_you") != false {
+		t.Fatalf("multi-session unowned assigned task should not broadcast to s2: %v %v", it.Value("for_you"), it.Value("reason"))
+	}
+
+	// 3. Dead-owner unit with MultiSession=true must NOT wake unrelated s1/s2.
+	deadWriters := &store.UnitWriters{Created: store.Writer{Session: sDead}, Edited: store.Writer{Session: sDead}}
+	deadComment := commentRow(deadWriters, 0)
+	if it := routed(t, v1Unbound, deadComment); it.Value("for_you") != false || it.Value("audience") != AudienceSession {
+		t.Fatalf("dead-owner unit must not broadcast in multi-session project: %v %v", it.Value("for_you"), it.Value("reason"))
+	}
+
+	// 4. Explicit session ID mention in comment routes ONLY to that session.
+	mentionSess := commentRow(deadWriters, 0)
+	mentionSess.Comment.Body = "Please have " + s2 + " take over this task."
+	if it := routed(t, v2Unbound, mentionSess); it.Value("for_you") != true || it.Value("audience") != AudienceSession {
+		t.Fatalf("explicitly mentioned session s2 should be woken: %v %v", it.Value("for_you"), it.Value("reason"))
+	}
+	if it := routed(t, v1Unbound, mentionSess); it.Value("for_you") != false {
+		t.Fatalf("unmentioned session s1 must not wake: %v %v", it.Value("for_you"), it.Value("reason"))
+	}
+}
+
+func TestRoutingMentionPrecedenceAndExternalAgents(t *testing.T) {
+	s1 := "s_20261205120000111111"
+	s2 := "s_20261205120000222222"
+	alive := func(id string) bool { return id == s1 || id == s2 }
+	ownedByS1 := &store.UnitWriters{Created: store.Writer{Session: s1}, Edited: store.Writer{Session: s1}}
+
+	// 1. Named external agent (@coder / @agent:alice/coder / @laptop) on a unit
+	// owned by ARK session s1 in a MultiSession project is NOT hijacked by s1
+	// and NOT dropped by MultiSession or Mine.
+	for _, body := range []string{"@coder please review", "@agent:alice/coder please review", "@laptop please review"} {
+		row := commentRow(ownedByS1, 0)
+		row.Creator, row.Assignee = "bob", "bob"
+		row.Comment.Body = body
+		vExt := Viewer{
+			User: "alice", AgentName: "coder", AgentActor: "agent:alice/coder", TokenLabel: "laptop",
+			Mine: true, MultiSession: true, SessionAlive: alive,
+		}
+		it := routed(t, vExt, row)
+		if pyjson.Str(it.Value("kind")) != KindMention || it.Value("for_you") != true || it.Value("audience") != AudienceSession {
+			t.Fatalf("%q: got kind=%v for_you=%v audience=%v reason=%v", body, it.Value("kind"), it.Value("for_you"), it.Value("audience"), it.Value("reason"))
+		}
+	}
+
+	// 2. Explicit @s2 overrides unit owner s1 AND bypasses Mine on another user's unit.
+	crossSess := commentRow(ownedByS1, 0)
+	crossSess.Creator, crossSess.Assignee = "bob", "bob"
+	crossSess.Comment.Body = "@" + s2 + " please take over"
+	vS1 := Viewer{User: "alice", Session: s1, Self: store.Writer{Session: s1}, Mine: true, SessionAlive: alive, MultiSession: true}
+	vS2 := Viewer{User: "alice", Session: s2, Self: store.Writer{Session: s2}, Mine: true, SessionAlive: alive, MultiSession: true}
+	itS2 := routed(t, vS2, crossSess)
+	if pyjson.Str(itS2.Value("kind")) != KindMention || itS2.Value("for_you") != true || itS2.Value("audience") != AudienceSession {
+		t.Fatalf("@s2 should route exclusively to s2 as KindMention: %s", pyjson.Dumps(itS2))
+	}
+	itS1 := routed(t, vS1, crossSess)
+	if itS1.Value("for_you") != false || itS1.Value("audience") != AudienceSession {
+		t.Fatalf("owner s1 must not hijack @s2 mention: %s", pyjson.Dumps(itS1))
+	}
+
+	// 3. Generic @agent keeps owner / anti-hijack routing and wakes solo session across Mine.
+	genericRow := commentRow(nil, 0)
+	genericRow.Creator, genericRow.Assignee = "bob", "bob"
+	genericRow.Comment.Body = "@agent please help"
+	vSolo := Viewer{User: "alice", Session: s1, Self: store.Writer{Session: s1}, Mine: true, SessionAlive: alive, MultiSession: false}
+	itSolo := routed(t, vSolo, genericRow)
+	if pyjson.Str(itSolo.Value("kind")) != KindMention || itSolo.Value("for_you") != true || itSolo.Value("audience") != AudienceProject {
+		t.Fatalf("solo session should wake on generic @agent: %s", pyjson.Dumps(itSolo))
+	}
+	if items := Items([]store.UpdateRow{genericRow}, vS1, nil); len(items) != 0 {
+		t.Fatalf("multi-session unowned generic @agent with Mine=true should not wake s1: %v", items)
+	}
+
+	// 4. Session ID inside inline/fenced code must NOT hijack routing away from unit owner s1.
+	codeSess := commentRow(ownedByS1, 0)
+	codeSess.Comment.Body = "Look at `" + s2 + "` in logs"
+	if it := routed(t, vS1, codeSess); it.Value("for_you") != true {
+		t.Fatalf("code-quoted session id should still route to owner s1: %s", pyjson.Dumps(it))
+	}
+	if it := routed(t, vS2, codeSess); it.Value("for_you") != false {
+		t.Fatalf("code-quoted session id must not wake s2: %s", pyjson.Dumps(it))
+	}
+
+	// 5. Cross-user generic @agent on another user's unowned unit must NOT bypass Mine into Alice's solo session.
+	bobGeneric := commentRow(nil, 0)
+	bobGeneric.Actor = "bob"
+	bobGeneric.Comment.Author = "bob"
+	bobGeneric.Creator, bobGeneric.Assignee = "bob", "bob"
+	bobGeneric.Comment.Body = "@agent please help"
+	if items := Items([]store.UpdateRow{bobGeneric}, vSolo, nil); len(items) != 0 {
+		t.Fatalf("Bob's generic @agent on Bob's unowned unit must not wake Alice's solo session: %v", items)
+	}
+
+	// 6. Dead/non-resumable session ID must NOT bypass Mine or leak as for_you.
+	deadID := "s_20261205090000dead0001"
+	deadRow := commentRow(nil, 0)
+	deadRow.Actor, deadRow.Comment.Author = "bob", "bob"
+	deadRow.Creator, deadRow.Assignee = "bob", "bob"
+	deadRow.Comment.Body = "@" + deadID + " wake up"
+	vDead := Viewer{User: "alice", Session: deadID, Self: store.Writer{Session: deadID}, Mine: true, SessionAlive: alive, MultiSession: false}
+	if items := Items([]store.UpdateRow{deadRow}, vDead, nil); len(items) != 0 {
+		t.Fatalf("dead session should not receive mention bypassing Mine: %v", items)
+	}
+}

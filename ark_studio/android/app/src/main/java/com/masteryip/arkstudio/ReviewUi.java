@@ -571,6 +571,10 @@ final class ReviewUi {
         EditText input = Ui.multiline(a, label);
         if (initial != null) input.setText(initial);
         body.addView(input);
+        LinearLayout mentionHost = Ui.column(a);
+        mentionHost.setVisibility(View.GONE);
+        body.addView(mentionHost, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 6, 0, 0));
+        MentionPicker.attach(a, input, a.session.projectId, mentionHost);
         AlertDialog dialog = new ArkDialogs.Platform(a).setTitle(title).setView(body)
                 .setNegativeButton(R.string.cancel, null).setPositiveButton(action, null).create();
         dialog.setOnShowListener(d -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
@@ -649,6 +653,10 @@ final class ReviewUi {
         body.addView(Ui.small(a, label));
         EditText input = Ui.multiline(a, label);
         body.addView(input);
+        LinearLayout mentionHost = Ui.column(a);
+        mentionHost.setVisibility(View.GONE);
+        body.addView(mentionHost, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 6, 0, 0));
+        MentionPicker.attach(a, input, a.session.projectId, mentionHost);
         android.widget.ScrollView scroll = new android.widget.ScrollView(a);
         scroll.addView(body);
         AlertDialog dialog = new ArkDialogs.Platform(a).setTitle(title).setView(scroll)
@@ -853,6 +861,7 @@ final class ReviewUi {
         EditText box = Ui.multiline(a, a.getString(R.string.needs_comment_label));
         a.commentDraft = box;
         content.addView(box);
+        MentionPicker.attach(a, box, a.session.projectId);
         content.addView(Ui.small(a, a.getString(R.string.review_comment_hint)));
         boolean inReview = "review".equals(unit.optString("status"));
         boolean openDecision = !inReview && "decision".equals(unit.optString("type"))

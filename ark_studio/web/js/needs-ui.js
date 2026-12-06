@@ -13,7 +13,7 @@ import { apiFor, authenticatedUrl, mediaUrl } from "./api.js";
 import { openMediaLightbox } from "./image-viewer.js";
 import { attachImageContextMenu } from "./image-copy.js";
 import { attachVideoPreview } from "./video-preview.js";
-import { fileExtensionInfo } from "./simple-feed-model.js";
+import { fileExtensionInfo } from "./media-ext.js";
 import {
   borrowedSources, decisionOptions, groupExplain, groupNeeds, needsFilterActive, needsKind, needsLightboxItems,
   normalizeNeedsFilter, previewKind, runBatch, setNeedsGroupAll, toggleNeedsValue, NEEDS_FILTER_GROUPS,
@@ -38,6 +38,7 @@ import { needsGroupAction } from "./filter-group-model.js";
 import { tagTree } from "./tag-tree.js";
 import { buildTagTree, subtreePaths } from "./tag-tree-model.js";
 import { createMarkerStarButton } from "./marker-actions.js";
+import { registerReviewNoteDialog } from "./unit-edit.js";
 
 /** Fired on `document` after the needs list was reloaded (refreshNeeds). */
 export const NEEDS_CHANGED = "ark:needs-changed";
@@ -199,8 +200,8 @@ export async function refreshNeeds(ctx) {
 const assignedRequests = new Map(); // project -> request number
 
 /** Reloads the person's assigned units (and replies), then redraws Needs you and the badge. */
-export async function refreshAssigned(ctx) {
-  refreshReplies(ctx);
+export async function refreshAssigned(ctx, { remote = false } = {}) {
+  refreshReplies(ctx, { remote });
   const project = ctx.S.project?.id || "";
   const request = (assignedRequests.get(project) || 0) + 1;
   assignedRequests.set(project, request);
@@ -209,7 +210,7 @@ export async function refreshAssigned(ctx) {
   if (request !== assignedRequests.get(project) || project !== (ctx.S.project?.id || "")) return;
   if (JSON.stringify(items) === JSON.stringify(ctx.S.needsAssigned || [])) return;
   ctx.S.needsAssigned = items;
-  document.dispatchEvent(new CustomEvent(NEEDS_CHANGED, { detail: { ctx } }));
+  document.dispatchEvent(new CustomEvent(NEEDS_CHANGED, { detail: { ctx, remote } }));
   ctx.syncNeedsBadge?.();
 }
 
@@ -257,7 +258,7 @@ export function assignedSection(ctx) {
 const repliesRequests = new Map(); // project -> request number
 
 /** Reloads the replies to the person's comments, then redraws Needs you and the badge. */
-export async function refreshReplies(ctx) {
+export async function refreshReplies(ctx, { remote = false } = {}) {
   const project = ctx.S.project?.id || "";
   const request = (repliesRequests.get(project) || 0) + 1;
   repliesRequests.set(project, request);
@@ -266,7 +267,7 @@ export async function refreshReplies(ctx) {
   if (request !== repliesRequests.get(project) || project !== (ctx.S.project?.id || "")) return;
   if (JSON.stringify(items) === JSON.stringify(ctx.S.needsReplies || [])) return;
   ctx.S.needsReplies = items;
-  document.dispatchEvent(new CustomEvent(NEEDS_CHANGED, { detail: { ctx } }));
+  document.dispatchEvent(new CustomEvent(NEEDS_CHANGED, { detail: { ctx, remote } }));
   ctx.syncNeedsBadge?.();
 }
 
@@ -1068,7 +1069,7 @@ export function bulkAcceptDialog(ctx, items) {
   };
   boxes.forEach((box) => box.addEventListener("change", sync));
   all.addEventListener("change", () => { boxes.forEach((box) => { box.checked = all.checked; }); sync(); });
-  const note = h("textarea", { class: "textarea", style: { minHeight: "56px" }, placeholder: t("needs.bulk_note"), "aria-label": t("needs.bulk_note") });
+  const note = h("textarea", { class: "textarea", style: { minHeight: "56px" }, placeholder: t("needs.bulk_note"), "aria-label": t("needs.bulk_note"), "data-mentions": "", "data-project": ctx.S.project?.id || "" });
   attachImagePaste(note, { project: ctx.S.project?.id || "" }); // one note for several units: an image of the project
   sync();
   openModal({
@@ -1431,7 +1432,7 @@ function deliveryCard(ctx, group, { select = null } = {}) {
 function groupDecideDialog(ctx, { title, members, accept }) {
   const boxes = members.map((m) => h("input", { type: "checkbox", checked: true, value: m.uid }));
   const label = accept ? t("needs.bulk_note") : t("review.reason_each");
-  const note = h("textarea", { class: "textarea", style: { minHeight: "56px" }, placeholder: label, "aria-label": label });
+  const note = h("textarea", { class: "textarea", style: { minHeight: "56px" }, placeholder: label, "aria-label": label, "data-mentions": "", "data-project": ctx.S.project?.id || "" });
   attachImagePaste(note, { project: ctx.S.project?.id || "" });
   openModal({
     title: `${accept ? t("review_req.accept_all") : t("needs.send_back")} · ${title}`,
@@ -1507,7 +1508,7 @@ export function reviewGroupDialog(ctx, group, accept) {
   const approval = isApprovalReview(group);
   const acceptLabel = t(reviewAcceptLabelKey(group));
   const label = accept ? t(reviewAcceptNoteKey(group)) : t("needs.send_back_reason");
-  const note = h("textarea", { class: "textarea", style: { minHeight: "56px" }, placeholder: label, "aria-label": label });
+  const note = h("textarea", { class: "textarea", style: { minHeight: "56px" }, placeholder: label, "aria-label": label, "data-mentions": "", "data-project": ctx.S.project?.id || "" });
   attachImagePaste(note, { project: ctx.S.project?.id || "" });
   const hintKey = accept
     ? (approval ? "review_req.group_approve_hint" : "review_req.group_accept_hint")
@@ -1542,7 +1543,7 @@ export function reviewGroupDialog(ctx, group, accept) {
 }
 
 export function reviewGroupComment(ctx, group) {
-  const input = h("textarea", { class: "textarea", style: { minHeight: "72px" }, placeholder: t("needs.comment_placeholder"), "aria-label": t("needs.comment_label") });
+  const input = h("textarea", { class: "textarea", style: { minHeight: "72px" }, placeholder: t("needs.comment_placeholder"), "aria-label": t("needs.comment_label"), "data-mentions": "", "data-project": ctx.S.project?.id || "" });
   attachImagePaste(input, { project: ctx.S.project?.id || "" });
   const project = ctx.S.project?.id || "";
   const past = (group.comments || []).slice(-5);
@@ -1633,10 +1634,11 @@ export function reviewPanel(ctx, unit) {
 
 /** The review note dialog (also offered after a person sets a unit to review). */
 export function openReviewNoteDialog(ctx, unit, note = "") { editNoteDialog(ctx, unit, { note }); }
+registerReviewNoteDialog(openReviewNoteDialog);
 
 function editNoteDialog(ctx, unit, info) {
   const input = h("textarea", { class: "textarea", style: { minHeight: "72px" }, maxlength: 500,
-    placeholder: t("review_req.note_placeholder"), "aria-label": t("review_req.look_here") });
+    placeholder: t("review_req.note_placeholder"), "aria-label": t("review_req.look_here"), "data-mentions": "", "data-project": ctx.S.project?.id || "" });
   input.value = info.note || "";
   openModal({
     title: t("review_req.edit_note_title", { uid: unit.uid }),

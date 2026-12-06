@@ -6,7 +6,16 @@ import {
   COMMENT_SUB_CHANNELS,
   NO_BRANCH_VALUE,
   NO_ASSIGNEE_VALUE,
+  AI_SEARCH_STORAGE_KEY,
+  fromBoardItem,
   parseBoardFeed,
+  parseProjectFallbackFeed,
+  mergeFeedWithAllNodes,
+  filterSearchAllNodes,
+  normalizeAiSearchMarkdown,
+  clampAiMarkdown,
+  loadAiSearchEnabled,
+  saveAiSearchEnabled,
   extractProjectOptions,
   extractBranchTree,
   extractAssigneeOptions,
@@ -21,12 +30,21 @@ import {
   commentSubKind,
   commentSubCounts,
   commentSubUnreadCounts,
+  unreadItemsInChannel,
   foldExcerpt,
   extractMediaRefs,
+  itemMediaCount,
   fileExtensionInfo,
   loadSimpleFeedFilters,
   saveSimpleFeedFilters,
   sortMediaAttachments,
+  simpleFeedViewStateKey,
+  rememberSimpleFeedViewState,
+  captureFeedAnchor,
+  feedAnchorDelta,
+  restoreFeedScrollTop,
+  isValidNeedsKey,
+  needsKeysForFeedItem,
 } from "../../ark_studio/web/js/simple-feed-model.js";
 import { isTabVisibleInMode, visibleScopes } from "../../ark_studio/web/js/settings-tabs.js";
 
@@ -93,10 +111,12 @@ test("comment channel is isolated from earlier channels and splits into reply, m
 
 test("Simple mode hides advanced Settings scopes and tabs", () => {
   assert.deepEqual(visibleScopes({ hasProject: true, orgAdmin: true, simpleMode: true }), ["personal", "project", "device"]);
-  assert.deepEqual(visibleScopes({ hasProject: true, orgAdmin: true, simpleMode: true, local: true }), ["personal", "project", "admin", "device"]);
+  assert.deepEqual(visibleScopes({ hasProject: true, orgAdmin: true, simpleMode: true, local: true }), ["personal", "project", "device"]);
   assert.equal(isTabVisibleInMode("display", true), true);
   assert.equal(isTabVisibleInMode("resources", true), true);
-  assert.equal(isTabVisibleInMode("tunnel", true), true);
+  assert.equal(isTabVisibleInMode("mobile", true), true);
+  assert.equal(isTabVisibleInMode("tunnel", true), false);
+  assert.equal(isTabVisibleInMode("tunnel", false), true);
   assert.equal(isTabVisibleInMode("graphs", true), false);
   assert.equal(isTabVisibleInMode("plugins", true), false);
   assert.equal(isTabVisibleInMode("schedules", true), false);
@@ -579,4 +599,894 @@ test("loadSimpleFeedFilters and saveSimpleFeedFilters persist global My Board an
   assert.deepEqual(loadSimpleFeedFilters(storage, { scope: "all" }), { branch: "前端 / UI", assignee: "MasterYip" });
   // Corrupt storage falls back cleanly.
   assert.deepEqual(loadSimpleFeedFilters({ getItem: () => "{bad" }, { scope: "all" }), { branch: "", assignee: "" });
+});
+
+test("a feed view's remembered state is keyed by layout file, scope and project, and is bounded", () => {
+  assert.equal(simpleFeedViewStateKey({ layoutKey: "ark.simpleFeed.layout.v1", scope: "project", projectId: "prj_1" }),
+    "ark.simpleFeed.layout.v1|project|prj_1");
+  assert.equal(simpleFeedViewStateKey({ layoutKey: "ark.fullFeed.layout.v1", scope: "all" }),
+    "ark.fullFeed.layout.v1|all|");
+  assert.notEqual(
+    simpleFeedViewStateKey({ layoutKey: "k", scope: "project", projectId: "prj_1" }),
+    simpleFeedViewStateKey({ layoutKey: "k", scope: "project", projectId: "prj_2" }),
+    "projects never share expanded cards",
+  );
+
+  const registry = new Map();
+  const first = rememberSimpleFeedViewState(registry, "k|project|a", () => ({ expandedKeys: new Set(["T-1"]) }));
+  assert.deepEqual([...first.expandedKeys], ["T-1"]);
+  // The same view gets the same objects back: expanded cards survive a repaint.
+  const again = rememberSimpleFeedViewState(registry, "k|project|a", () => ({ expandedKeys: new Set() }));
+  assert.equal(again, first);
+  assert.deepEqual([...again.expandedKeys], ["T-1"]);
+  // A small bound keeps long sessions from pinning every project's feed forever.
+  for (let i = 0; i < 12; i += 1) rememberSimpleFeedViewState(registry, `k|project|p${i}`, () => ({}), { limit: 4 });
+  assert.equal(registry.size, 4);
+  assert.ok(!registry.has("k|project|a"), "the least recently used view is dropped");
+  assert.ok(registry.has("k|project|p11"));
+  // Touching a view keeps it (and its expanded cards) alive.
+  rememberSimpleFeedViewState(registry, "k|project|p8");
+  for (let i = 12; i < 15; i += 1) rememberSimpleFeedViewState(registry, `k|project|p${i}`, () => ({}), { limit: 4 });
+  assert.ok(registry.has("k|project|p8"));
+  assert.ok(!registry.has("k|project|p9"));
+});
+
+test("the feed remembers the card at the top, not its pixel offset", () => {
+  const rows = [
+    { key: "T-1", top: -320, height: 200 },   // scrolled past
+    { key: "T-2", top: -40, height: 180 },    // straddles the top edge
+    { key: "T-3", top: 150, height: 120 },
+  ];
+  const anchor = captureFeedAnchor(rows, { boxTop: 0 });
+  assert.deepEqual(anchor, { key: "T-2", offset: -40 });
+
+  // A row appears above (a new Needs you card) and the rest shifts down by 90px:
+  // the same card is 90px lower, so the scroller moves by the same 90px.
+  assert.equal(feedAnchorDelta(anchor, { top: 50 }, { boxTop: 0 }), 90);
+  assert.equal(restoreFeedScrollTop({ anchor, rect: { top: 50 }, boxTop: 0, currentTop: 700, fallbackTop: 700 }), 790);
+  // Nothing moved: no scroll write at all.
+  assert.equal(feedAnchorDelta(anchor, { top: -40 }, { boxTop: 0 }), 0);
+  assert.equal(restoreFeedScrollTop({ anchor, rect: { top: -40 }, boxTop: 0, currentTop: 700 }), 700);
+  // In a docked scroller the box top is subtracted the same way on both sides.
+  assert.equal(feedAnchorDelta(anchor, { top: 120 }, { boxTop: 60 }), 100);
+  // When the sticky feed header covers the top 158px of the viewport, cards completely
+  // above boxTop=158 are skipped so the anchor remembers the first visible card below it.
+  const stickyRows = [
+    { key: "T-hidden", top: 20, height: 130 },  // bottom=150 <= 159 (covered by sticky header)
+    { key: "T-lead", top: 164, height: 180 },   // first visible card below sticky header
+    { key: "T-next", top: 356, height: 140 },
+  ];
+  const stickyAnchor = captureFeedAnchor(stickyRows, { boxTop: 158 });
+  assert.deepEqual(stickyAnchor, { key: "T-lead", offset: 6 });
+  // After repaint shifts T-lead down by 70px, restoreFeedScrollTop puts it back at 164 (6px below sticky head).
+  assert.equal(
+    restoreFeedScrollTop({ anchor: stickyAnchor, rect: { top: 234 }, boxTop: 158, currentTop: 500, fallbackTop: 500 }),
+    570,
+  );
+});
+
+test("a feed with no visible card or a vanished anchor falls back safely", () => {
+  assert.equal(captureFeedAnchor([]), null);
+  assert.equal(captureFeedAnchor(null), null);
+  assert.equal(captureFeedAnchor([{ key: "T-1", top: -200, height: 100 }]), null, "every row is scrolled past");
+  assert.equal(captureFeedAnchor([{ key: "", top: 10, height: 20 }, { key: "T-2", top: 40, height: 0 }]), null);
+  assert.deepEqual(captureFeedAnchor([{ key: "T-9", top: 12.5, height: 10 }]), { key: "T-9", offset: 12.5 });
+  // The remembered card left the list (filter change, done): keep the old top.
+  const anchor = captureFeedAnchor([{ key: "gone", top: 30, height: 100 }]);
+  assert.equal(feedAnchorDelta(anchor, null), null);
+  assert.equal(restoreFeedScrollTop({ anchor, rect: null, currentTop: 400, fallbackTop: 400 }), 400);
+  assert.equal(restoreFeedScrollTop({ anchor: null, rect: null, currentTop: 400, fallbackTop: null }), null);
+  assert.equal(restoreFeedScrollTop(), null);
+});
+
+test("parseBoardFeed parses setup confirmation items into all/hot/approval channels with unread counts", () => {
+  const board = {
+    projects: [{
+      id: "prj_setup",
+      name: "Setup Project",
+      groups: {
+        review: [{
+          key: "setup:prj_setup:project:abc123",
+          keys: ["setup:prj_setup:project:abc123"],
+          kind: "setup",
+          target_kind: "setup",
+          review_kind: "approval",
+          layers: ["project", "user"],
+          states: ["draft", "stale"],
+          resources: ["Repo", "Tasks"],
+          change_count: 2,
+          title: "Confirm project & personal setup",
+          summary: "+Repo, Tasks",
+          excerpt: "+Repo, Tasks",
+          by: "agent:codex",
+          since: "2026-12-05T12:00:00Z",
+          new: true,
+        }],
+      },
+    }],
+  };
+  const items = parseBoardFeed(board, { currentProjectId: "prj_other" });
+  assert.equal(items.length, 1);
+  const s = items[0];
+  assert.equal(s.kind, "approval");
+  assert.equal(s.targetKind, "setup");
+  assert.deepEqual(s.setupLayers, ["project", "user"]);
+  assert.deepEqual(s.setupStates, ["draft", "stale"]);
+  assert.deepEqual(s.setupResources, ["Repo", "Tasks"]);
+  assert.equal(s.setupChangeCount, 2);
+  assert.equal(s.unread, true);
+  assert.equal(s.projectId, "prj_setup");
+  assert.equal(s.projectName, "Setup Project");
+
+  const unread = channelUnreadCounts(items);
+  assert.equal(unread.all, 1);
+  assert.equal(unread.hot, 1);
+  assert.equal(unread.approval, 1);
+  assert.equal(unread.acceptance, 0);
+  assert.equal(unread.comment, 0);
+
+  assert.equal(filterFeedItems(items, { channel: "all" }).length, 1);
+  assert.equal(filterFeedItems(items, { channel: "approval" }).length, 1);
+});
+
+test("parseProjectFallbackFeed includes setup confirmation for valid draft/stale/proposed and skips invalid or host-only user drafts", () => {
+  const withDraft = parseProjectFallbackFeed({
+    project: { id: "prj_local", name: "Local Study" },
+    setupState: {
+      layers: {
+        project: {
+          state: "draft",
+          valid: true,
+          can_confirm: true,
+          digest: "p1",
+          updated_at: "2026-12-05T12:00:00Z",
+          updated_by: "agent:claude",
+          changes: { baseline: "confirmed", resources: [{ name: "Main Repo", change: "added" }] },
+        },
+        user: {
+          state: "draft",
+          valid: true,
+          can_confirm: true,
+          digest: "u1",
+          changes: { baseline: "none" },
+        },
+      },
+      mine: { profile: { resources: [], policies: {}, notes: "", unknowns: [] } },
+    },
+  });
+  assert.equal(withDraft.length, 1);
+  assert.equal(withDraft[0].targetKind, "setup");
+  assert.equal(withDraft[0].kind, "approval");
+  assert.deepEqual(withDraft[0].setupLayers, ["project"], "empty host-only user draft is omitted");
+  assert.equal(withDraft[0].setupChangeCount, 1);
+
+  const invalidOnly = parseProjectFallbackFeed({
+    project: { id: "prj_local", name: "Local Study" },
+    setupState: {
+      layers: {
+        project: { state: "draft", valid: false, can_confirm: true, digest: "bad" },
+        user: { state: "confirmed", valid: true, can_confirm: true, digest: "ok" },
+      },
+    },
+  });
+  assert.equal(invalidOnly.length, 0);
+});
+
+test("T-0338 needsKeysForFeedItem emits protocol-prefixed keys (u:/a:/c:/rg:) and excludes non-Needs-you items", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { fileURLToPath } = await import("node:url");
+  const { cardKeys } = await import("../../ark_studio/web/js/needs-model.js");
+
+  // Standard unit cards (decision / approval / acceptance) always get u:<uid>.
+  assert.deepEqual(
+    needsKeysForFeedItem({ kind: "decision", targetKind: "unit", unitUid: "D-0196" }, { cardKeysFn: cardKeys }),
+    ["u:D-0196"],
+  );
+  assert.deepEqual(
+    needsKeysForFeedItem({ kind: "acceptance", targetKind: "unit", unitUid: "F-0032" }, { cardKeysFn: cardKeys }),
+    ["u:F-0032"],
+  );
+
+  // Review groups get rg:RG-<n> + member u:<uid>, including fallback when rawItem is absent.
+  assert.deepEqual(
+    needsKeysForFeedItem(
+      { kind: "acceptance", targetKind: "review_group", reviewGroupId: "RG-31", members: [{ uid: "T-0330" }, { uid: "T-0332" }] },
+      { cardKeysFn: cardKeys },
+    ),
+    ["rg:RG-31", "u:T-0330", "u:T-0332"],
+  );
+  assert.deepEqual(
+    needsKeysForFeedItem({ kind: "acceptance", targetKind: "review_group", reviewGroupId: "RG-31", members: [] }),
+    ["rg:RG-31"],
+  );
+
+  // Assigned cards get a:<uid>.
+  assert.deepEqual(
+    needsKeysForFeedItem({ kind: "assigned", targetKind: "unit", unitUid: "T-0308" }),
+    ["a:T-0308"],
+  );
+  assert.deepEqual(
+    needsKeysForFeedItem({ kind: "assigned", targetKind: "unit", unitUid: "T-0308", assignedKey: "a:T-0308" }),
+    ["a:T-0308"],
+  );
+
+  // Comment cards get c:<id> (normalizing bare numeric replyKey/replyId).
+  assert.deepEqual(
+    needsKeysForFeedItem({ kind: "comment", targetKind: "comment", replyKey: "c:614" }),
+    ["c:614"],
+  );
+  assert.deepEqual(
+    needsKeysForFeedItem({ kind: "comment", targetKind: "comment", replyKey: "614" }),
+    ["c:614"],
+  );
+  assert.deepEqual(
+    needsKeysForFeedItem({ kind: "comment", targetKind: "comment", replyId: 615 }),
+    ["c:615"],
+  );
+
+  // Non-Needs-you cards (setup, session, preview_only) return [] so no invalid keys are sent.
+  assert.deepEqual(needsKeysForFeedItem({ kind: "approval", targetKind: "setup", uid: "setup:prj_1" }), []);
+  assert.deepEqual(needsKeysForFeedItem({ kind: "session", targetKind: "session", sessionId: "s_1" }), []);
+  assert.deepEqual(needsKeysForFeedItem({ kind: "decision", targetKind: "preview_only", unitUid: "D-1" }), []);
+
+  // Key validator matches server store.ValidNeedsKey grammar.
+  assert.equal(isValidNeedsKey("u:D-0196"), true);
+  assert.equal(isValidNeedsKey("a:T-0308"), true);
+  assert.equal(isValidNeedsKey("c:614"), true);
+  assert.equal(isValidNeedsKey("rg:RG-31"), true);
+  assert.equal(isValidNeedsKey("D-0196"), false);
+  assert.equal(isValidNeedsKey("RG-31"), false);
+  assert.equal(isValidNeedsKey("setup:prj_1"), false);
+
+  // Regression guard: simple-home.js never passes bare [item.unitUid] to markOpened / markNeedsSeen.
+  const src = readFileSync(fileURLToPath(new URL("../../ark_studio/web/js/views/simple-home.js", import.meta.url)), "utf8");
+  assert.doesNotMatch(src, /markOpened\(\s*ctx\s*,\s*\[\s*item\.unitUid\s*\]\s*\)/);
+  assert.doesNotMatch(src, /markNeedsSeen\(\s*\{\s*items:\s*\[\s*item\.unitUid\s*\]/);
+});
+
+test("T-0346: feed preserves full media_count for non-visual attachments (APKs) and numeric total comments", async () => {
+  // Reproduces F-0039: 5 APK files (own_media=0, media_count=5, 1 review anchor) + 8 resolved comments (comments=8, comments_open=0).
+  const board = {
+    projects: [
+      {
+        id: "prj_dev",
+        name: "ARK_Develop",
+        groups: {
+          review: [
+            {
+              uid: "F-0039",
+              title: "Android 2.2.0-preview (41) APK",
+              kind: "review",
+              status: "review",
+              media_count: 5,
+              comments: 8,
+              new: true,
+            },
+          ],
+        },
+      },
+    ],
+  };
+  const needsLookup = new Map([
+    [
+      "prj_dev\nF-0039",
+      {
+        uid: "F-0039",
+        media: [],
+        own_media: 0,
+        media_count: 5,
+        comments: 8,
+        comments_open: 0,
+        review_anchors: [
+          {
+            media_item: { id: 901, kind: "file", url: "assets/files/app-41.apk", caption: "APK 41" },
+          },
+        ],
+      },
+    ],
+  ]);
+
+  const [item] = parseBoardFeed(board, { currentProjectId: "prj_dev", needsLookup });
+  assert.equal(item.uid, "F-0039");
+  assert.equal(item.media.length, 1);
+  assert.equal(item.mediaCount, 5);
+  assert.equal(itemMediaCount(item), 5);
+  assert.equal(item.commentCount, 8);
+
+  // Also works when /api/me/board card omitted counts and only needsLookup carries media_count + numeric comments.
+  const minimalBoard = {
+    projects: [
+      {
+        id: "prj_dev",
+        name: "ARK_Develop",
+        groups: {
+          review: [{ uid: "F-0039", title: "APK delivery", kind: "review", status: "review" }],
+        },
+      },
+    ],
+  };
+  const [hydrated] = parseBoardFeed(minimalBoard, { currentProjectId: "prj_dev", needsLookup });
+  assert.equal(hydrated.mediaCount, 5);
+  assert.equal(itemMediaCount(hydrated), 5);
+  assert.equal(hydrated.commentCount, 8);
+
+  // Also works in project fallback feed and preserves counts across dedup merges.
+  const fallback = parseProjectFallbackFeed({
+    project: { id: "prj_dev", name: "ARK_Develop" },
+    needsYou: [
+      {
+        uid: "F-0039",
+        kind: "review",
+        title: "APK delivery",
+        media: [],
+        own_media: 0,
+        media_count: 5,
+        comments: 8,
+        comments_open: 0,
+      },
+    ],
+    needsAssigned: [{ uid: "F-0039", title: "APK delivery", status: "review" }],
+  });
+  assert.equal(fallback.length, 1);
+  assert.equal(fallback[0].mediaCount, 5);
+  assert.equal(fallback[0].commentCount, 8);
+
+  // Review group aggregates member media_count across members.
+  const rgBoard = {
+    projects: [
+      {
+        id: "prj_dev",
+        name: "ARK_Develop",
+        groups: {
+          review: [{ uid: "RG-99", kind: "review_group", title: "Batch delivery", media_count: 4, comments: 3 }],
+        },
+      },
+    ],
+  };
+  const rgNeeds = new Map([
+    [
+      "prj_dev\nRG-99",
+      {
+        id: "RG-99",
+        uid: "RG-99",
+        kind: "review_group",
+        members: [
+          { uid: "F-1", title: "A", media: [], own_media: 0, media_count: 2 },
+          { uid: "F-2", title: "B", media: [], own_media: 0, media_count: 3 },
+        ],
+        comments: [{ id: 1 }, { id: 2 }, { id: 3 }],
+      },
+    ],
+  ]);
+  const [rg] = parseBoardFeed(rgBoard, { currentProjectId: "prj_dev", needsLookup: rgNeeds });
+  assert.equal(rg.mediaCount, 5);
+  assert.equal(rg.commentCount, 3);
+
+  // Regression guard on simple-home.js card badge sync & cross-project scoping.
+  const { readFileSync } = await import("node:fs");
+  const { fileURLToPath } = await import("node:url");
+  const src = readFileSync(fileURLToPath(new URL("../../ark_studio/web/js/views/simple-home.js", import.meta.url)), "utf8");
+  assert.match(src, /const mediaCnt = itemMediaCount\(item\);/);
+  assert.match(src, /syncItemFromFullUnit\(item,\s*unit\)/);
+  assert.match(src, /syncItemFromFullUnit\(item,\s*cached\)/);
+  assert.match(src, /if\s*\(loadedUnit\)\s*\{[\s\S]{0,300}updateCardAttachButton\(item,/);
+  assert.match(src, /const matchingCardsFor = \(item\) =>/);
+});
+
+test("T-0349: unreadItemsInChannel matches channel & comment sub-tab unread items under active filters", async () => {
+  const board = {
+    projects: [
+      {
+        id: "prj_a",
+        name: "ARK_Develop",
+        groups: {
+          review: [
+            { uid: "T-1", title: "Unread acceptance", status: "review", new: true },
+            { uid: "T-2", title: "Read acceptance", status: "review", new: false },
+          ],
+          reply: [
+            { id: 201, key: "c:201", uid: "T-1", title: "Reply 1", kind: "reply", body: "hi", new: true },
+            { id: 202, key: "m:202", uid: "T-2", title: "Mention 1", kind: "mention", body: "@me", new: true },
+          ],
+          session: [
+            { id: "s_w1", title: "Wait 1", state: "waiting", questions: ["ok?"], new: true },
+          ],
+        },
+      },
+      {
+        id: "prj_b",
+        name: "OtherProj",
+        groups: {
+          reply: [
+            { id: 301, key: "c:301", uid: "T-9", title: "Reply B", kind: "reply", body: "hey", new: true },
+          ],
+        },
+      },
+    ],
+  };
+  const items = parseBoardFeed(board, { currentProjectId: "prj_a" });
+
+  // Channel "all" only includes non-comment unread items
+  assert.deepEqual(unreadItemsInChannel(items, { channel: "all" }).map((x) => x.uid), ["T-1"]);
+  // Channel "acceptance" only includes unread acceptance items
+  assert.deepEqual(unreadItemsInChannel(items, { channel: "acceptance" }).map((x) => x.uid), ["T-1"]);
+  // Channel "comment" + sub "all" includes reply + mention + waiting across projects
+  assert.equal(unreadItemsInChannel(items, { channel: "comment", commentSub: "all" }).length, 4);
+  // Comment sub-tab "reply" filters only replies; projectIds scopes to prj_a
+  assert.equal(unreadItemsInChannel(items, { channel: "comment", commentSub: "reply" }).length, 2);
+  assert.equal(unreadItemsInChannel(items, { channel: "comment", commentSub: "reply", projectIds: new Set(["prj_a"]) }).length, 1);
+  assert.equal(unreadItemsInChannel(items, { channel: "comment", commentSub: "mention" }).length, 1);
+  assert.equal(unreadItemsInChannel(items, { channel: "comment", commentSub: "waiting" }).length, 1);
+
+  // Regression guard on simple-home.js context menu wiring + EN/ZH i18n parity
+  const { readFileSync } = await import("node:fs");
+  const { fileURLToPath } = await import("node:url");
+  const src = readFileSync(fileURLToPath(new URL("../../ark_studio/web/js/views/simple-home.js", import.meta.url)), "utf8");
+  assert.match(src, /oncontextmenu:\s*\(e\)\s*=>\s*openChannelContextMenu\(e,\s*ch,\s*"all"\)/);
+  assert.match(src, /oncontextmenu:\s*\(e\)\s*=>\s*openChannelContextMenu\(e,\s*"comment",\s*sub\)/);
+  assert.match(src, /id:\s*"mark-channel-all-read"/);
+
+  const [{ EN }, { ZH }] = await Promise.all([
+    import("../../ark_studio/web/js/i18n-en.js"),
+    import("../../ark_studio/web/js/i18n-zh.js"),
+  ]);
+  const enKeys = new Set(Object.keys(EN));
+  const zhKeys = new Set(Object.keys(ZH));
+  assert.deepEqual([...enKeys].filter((k) => !zhKeys.has(k)), []);
+  assert.deepEqual([...zhKeys].filter((k) => !enKeys.has(k)), []);
+  for (const k of ["simple_feed.mark_all_read", "simple_feed.mark_all_read_n", "simple_feed.marked_all_read_n", "simple_feed.nothing_unread"]) {
+    assert.ok(EN[k] && ZH[k], `missing i18n key ${k}`);
+  }
+});
+
+test("T-0347: fromBoardItem(..., 'unit') parses plain all-nodes records with full metadata and no NeedsYou keys", () => {
+  const unit = {
+    uid: "X-0341",
+    type: "experiment",
+    title: "Ablation on sparse attention",
+    status: "done",
+    body: "## Result\n- Improved throughput by 18% with `flash-v3`.",
+    tags: ["branch:eval/perf", "ablation", "marker:star-yellow"],
+    assignee: "alice",
+    author: "agent:codex",
+    updated_at: "2026-12-05T10:30:00Z",
+    comment_count: 3,
+    importance: "P1",
+    blocked: false,
+    overdue: false,
+    media: [{ id: 501, kind: "image", is_image: true, raw_url: "/api/media/501/raw", caption: "Curve" }],
+  };
+  const item = fromBoardItem({ id: "prj_alpha", name: "Alpha" }, unit, "unit", { currentProjectId: "prj_other" });
+  assert.equal(item.kind, "node");
+  assert.equal(item.targetKind, "unit");
+  assert.equal(item.unitUid, "X-0341");
+  assert.equal(item.unitType, "experiment");
+  assert.equal(item.status, "done");
+  assert.deepEqual(item.branches, ["eval/perf"]);
+  assert.deepEqual(item.tags, ["branch:eval/perf", "ablation", "marker:star-yellow"]);
+  assert.equal(item.assignee, "alice");
+  assert.equal(item.authorLabel, "agent:codex");
+  assert.equal(item.updatedAt, "2026-12-05T10:30:00Z");
+  assert.ok(item.excerpt.includes("Improved throughput"));
+  assert.equal(item.commentCount, 3);
+  assert.equal(item.importance, "P1");
+  assert.equal(item.media.length, 1);
+  assert.equal(item.media[0].raw_url, "/api/media/501/raw?ark_project=prj_alpha");
+  // Plain nodes never emit Needs-you seen keys and stay out of browsing channels.
+  assert.deepEqual(needsKeysForFeedItem(item), []);
+  assert.equal(filterFeedItems([item], { channel: "all" }).length, 0);
+});
+
+test("T-0347: mergeFeedWithAllNodes preserves actionable feed cards over plain node duplicates and appends unique nodes", () => {
+  const actionableReview = fromBoardItem(
+    { id: "prj_a", name: "ARK" },
+    { uid: "T-0347", title: "All-nodes search", status: "review", review_kind: "acceptance", new: true },
+    "review",
+    { currentProjectId: "prj_a" },
+  );
+  const actionableComment = fromBoardItem(
+    { id: "prj_a", name: "ARK" },
+    { id: 900, key: "c:900", uid: "T-0340", title: "Earlier task", kind: "reply", body: "Looks good", new: true },
+    "reply",
+    { currentProjectId: "prj_a" },
+  );
+  const dupNodeReview = fromBoardItem(
+    { id: "prj_a", name: "ARK" },
+    { uid: "T-0347", title: "All-nodes search (plain)", status: "review", type: "task" },
+    "unit",
+    { currentProjectId: "prj_a" },
+  );
+  const dupNodeComment = fromBoardItem(
+    { id: "prj_a", name: "ARK" },
+    { uid: "T-0340", title: "Earlier task (plain)", status: "open", type: "task" },
+    "unit",
+    { currentProjectId: "prj_a" },
+  );
+  const otherProjSameUid = fromBoardItem(
+    { id: "prj_b", name: "Beta" },
+    { uid: "T-0347", title: "Beta task 347", status: "done", type: "task" },
+    "unit",
+    { currentProjectId: "prj_a" },
+  );
+  const extraDoneNode = fromBoardItem(
+    { id: "prj_a", name: "ARK" },
+    { uid: "X-0100", title: "Completed experiment", status: "done", type: "experiment" },
+    "unit",
+    { currentProjectId: "prj_a" },
+  );
+  const extraDoneNodeDup = fromBoardItem(
+    { id: "prj_a", name: "ARK" },
+    { uid: "X-0100", title: "Completed experiment dup", status: "done", type: "experiment" },
+    "unit",
+    { currentProjectId: "prj_a" },
+  );
+
+  const merged = mergeFeedWithAllNodes(
+    [actionableReview, actionableComment],
+    [dupNodeReview, dupNodeComment, otherProjSameUid, extraDoneNode, extraDoneNodeDup],
+  );
+  assert.equal(merged.length, 4);
+  const prjA347 = merged.find((x) => x.projectId === "prj_a" && x.unitUid === "T-0347");
+  assert.equal(prjA347.kind, "acceptance", "actionable review card must win over plain node duplicate");
+  const prjA340 = merged.find((x) => x.projectId === "prj_a" && x.unitUid === "T-0340");
+  assert.equal(prjA340.kind, "comment", "actionable comment card must win over plain node duplicate");
+  assert.ok(merged.some((x) => x.projectId === "prj_b" && x.unitUid === "T-0347"), "same UID in another project is kept");
+  assert.ok(merged.some((x) => x.projectId === "prj_a" && x.unitUid === "X-0100" && x.kind === "node"), "unique extra node appended once");
+});
+
+test("T-0347: filterSearchAllNodes ignores channel/branch/assignee filters and ranks by composite relevance + activity", () => {
+  const now = Date.parse("2026-12-06T04:00:00Z");
+  const uidExact = fromBoardItem(
+    { id: "prj_a", name: "ARK" },
+    { uid: "T-0341", type: "task", title: "Misc cleanup", status: "done", updated_at: "2026-11-01T00:00:00Z" },
+    "unit",
+    { currentProjectId: "prj_a" },
+  );
+  const uidSubstring = fromBoardItem(
+    { id: "prj_a", name: "ARK" },
+    { uid: "T-3410", type: "task", title: "Hot unrelated", status: "review", importance: "P0", comment_count: 10, updated_at: "2026-12-06T03:55:00Z" },
+    "review",
+    { currentProjectId: "prj_a" },
+  );
+  const titleMatchHot = fromBoardItem(
+    { id: "prj_a", name: "ARK" },
+    { uid: "D-0050", type: "decision", title: "Experiment runner selection", status: "open", importance: "P0", new: true, comment_count: 6, updated_at: "2026-12-06T03:50:00Z" },
+    "decision",
+    { currentProjectId: "prj_a" },
+  );
+  const titleMatchCold = fromBoardItem(
+    { id: "prj_a", name: "ARK" },
+    { uid: "T-0051", type: "task", title: "Experiment runner selection", status: "done", updated_at: "2026-10-01T00:00:00Z" },
+    "unit",
+    { currentProjectId: "prj_a" },
+  );
+  const typeAndTagHit = fromBoardItem(
+    { id: "prj_b", name: "Beta" },
+    { uid: "X-0090", type: "experiment", title: "Latency sweep", status: "done", tags: ["branch:search", "ablation"], body: "Measured p95", updated_at: "2026-12-05T12:00:00Z" },
+    "unit",
+    { currentProjectId: "prj_a" },
+  );
+  const bodyOnlyHit = fromBoardItem(
+    { id: "prj_a", name: "ARK" },
+    { uid: "N-0012", type: "note", title: "Weekly memo", status: "done", body: "Briefly discussed experiment setup", updated_at: "2026-12-06T03:59:00Z" },
+    "unit",
+    { currentProjectId: "prj_a" },
+  );
+
+  // Numeric UID exact match beats substring UID match.
+  const byNum = filterSearchAllNodes([uidSubstring, uidExact], { query: "341", nowMs: now });
+  assert.equal(byNum[0].unitUid, "T-0341");
+
+  // Full UID exact match beats everything.
+  const byUid = filterSearchAllNodes([uidSubstring, uidExact], { query: "T-0341", nowMs: now });
+  assert.equal(byUid[0].unitUid, "T-0341");
+
+  // Title match > type/tag match > body hit; equal title match breaks ties by P0/unread/comments/recency.
+  const byExp = filterSearchAllNodes(
+    [bodyOnlyHit, titleMatchCold, typeAndTagHit, titleMatchHot],
+    { query: "experiment", nowMs: now },
+  );
+  assert.deepEqual(byExp.map((x) => x.unitUid), ["D-0050", "T-0051", "X-0090", "N-0012"]);
+
+  // Tag / branch search finds plain nodes across projects when projectIds is null (MyBoard).
+  const byTag = filterSearchAllNodes([uidExact, typeAndTagHit], { query: "branch:search", nowMs: now });
+  assert.deepEqual(byTag.map((x) => x.unitUid), ["X-0090"]);
+
+  // Project-scoped Home respects explicit projectIds while still returning plain nodes.
+  const scoped = filterSearchAllNodes([titleMatchCold, typeAndTagHit], {
+    projectIds: new Set(["prj_a"]),
+    query: "experiment",
+    nowMs: now,
+  });
+  assert.deepEqual(scoped.map((x) => x.unitUid), ["T-0051"]);
+});
+
+test("T-0347: AI search markdown normalization, safe clamping, and toggle persistence (default false)", () => {
+  // Wikilinks & unit: links convert cleanly into Web richText unit links.
+  assert.equal(
+    normalizeAiSearchMarkdown("See [[T-0273]] and [[prj_abc123/C-0059]] and [[legacy/D-0010]] and [ref](unit:T-0347)."),
+    "See [T-0273](T-0273) and [C-0059](prj_abc123/C-0059) and [D-0010](D-0010) and [ref](T-0347).",
+  );
+  assert.equal(normalizeAiSearchMarkdown(""), "");
+
+  // Short markdown is unchanged.
+  assert.equal(clampAiMarkdown("Short **bold** answer.", 360), "Short **bold** answer.");
+  // Long markdown clamps cleanly and closes unclosed ** and inline backticks.
+  const unclosedBold = `${"a".repeat(80)} **unclosed bold phrase ${"b".repeat(120)}`;
+  const clampedBold = clampAiMarkdown(unclosedBold, 105);
+  assert.ok(clampedBold.endsWith("**…"), `expected closed bold marker, got: ${clampedBold}`);
+  const unclosedCode = `${"x".repeat(60)} \`inline code token with spaces ${"y ".repeat(60)}`;
+  const clampedCode = clampAiMarkdown(unclosedCode, 105);
+  assert.ok(clampedCode.endsWith("`…"), `expected closed inline backtick, got: ${clampedCode}`);
+  const unclosedFence = `Intro line\n\`\`\`js\nconst a = 1;\n${"console.log(a);\n".repeat(30)}\`\`\``;
+  const clampedFence = clampAiMarkdown(unclosedFence, 100);
+  assert.equal((clampedFence.match(/```/g) || []).length % 2, 0, "clamped code fence must stay balanced");
+
+  // AI search toggle defaults to false and persists under ark.simpleFeed.aiSearch.v1.
+  const store = new Map();
+  const storage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) };
+  assert.equal(AI_SEARCH_STORAGE_KEY, "ark.simpleFeed.aiSearch.v1");
+  assert.equal(loadAiSearchEnabled(storage), false);
+  assert.equal(saveAiSearchEnabled(true, storage), true);
+  assert.equal(store.get(AI_SEARCH_STORAGE_KEY), "1");
+  assert.equal(loadAiSearchEnabled(storage), true);
+  assert.equal(saveAiSearchEnabled(false, storage), false);
+  assert.equal(loadAiSearchEnabled(storage), false);
+});
+
+test("T-0347: EN/ZH i18n parity and static regression guards for api.js, simple-home.js, and app.css", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { fileURLToPath } = await import("node:url");
+  const { EN } = await import("../../ark_studio/web/js/i18n-en.js");
+  const { ZH } = await import("../../ark_studio/web/js/i18n-zh.js");
+
+  const enKeys = Object.keys(EN).sort();
+  const zhKeys = Object.keys(ZH).sort();
+  assert.deepEqual(enKeys.filter((k) => !(k in ZH)), [], "Keys missing in i18n-zh.js");
+  assert.deepEqual(zhKeys.filter((k) => !(k in EN)), [], "Keys missing in i18n-en.js");
+  for (const key of [
+    "simple_feed.kind.node",
+    "simple_feed.search.all_nodes_banner",
+    "simple_feed.search.all_nodes_loading",
+    "simple_feed.search.all_nodes_loading_partial",
+    "simple_feed.search.empty_title",
+    "simple_feed.search.empty_hint",
+    "simple_feed.search.ai_label",
+    "simple_feed.search.ai_toggle_aria",
+    "simple_feed.search.ai_toggle_hint",
+    "simple_feed.search.ai_header",
+    "simple_feed.search.ai_thinking",
+    "simple_feed.search.ai_stop",
+    "simple_feed.search.ai_retry",
+    "simple_feed.search.ai_stopped",
+    "simple_feed.search.ai_error",
+    "simple_feed.search.ai_expand",
+    "simple_feed.search.ai_collapse",
+    "simple_feed.search.ai_followup",
+  ]) {
+    assert.ok(EN[key] && ZH[key], `Missing EN/ZH translation for ${key}`);
+  }
+
+  const apiSrc = readFileSync(fileURLToPath(new URL("../../ark_studio/web/js/api.js", import.meta.url)), "utf8");
+  assert.match(apiSrc, /units:\s*\(params\s*=\s*\{\},\s*options\s*=\s*\{\}\)\s*=>\s*call\(`\/api\/units\$\{qs\(params\)\}`/, "projectApi exposes units()");
+  assert.match(apiSrc, /chatStream:\s*\(message,\s*onEvent,\s*extra\s*=\s*\{\},\s*options\s*=\s*\{\}\)\s*=>\s*chatStreamRequest/);
+  assert.match(apiSrc, /signal\?\.addEventListener\?\.\("abort"/, "chatStream cancels reader on AbortSignal");
+
+  const homeSrc = readFileSync(fileURLToPath(new URL("../../ark_studio/web/js/views/simple-home.js", import.meta.url)), "utf8");
+  assert.match(homeSrc, /"data-sf-ai-toggle":\s*"1"/);
+  assert.match(homeSrc, /role:\s*"switch"/);
+  assert.match(homeSrc, /mergeFeedWithAllNodes\(/);
+  assert.match(homeSrc, /filterSearchAllNodes\(/);
+  assert.match(homeSrc, /api\.chatStream\(/);
+  assert.match(homeSrc, /teardownSearch\(\)/);
+
+  const cssSrc = readFileSync(fileURLToPath(new URL("../../ark_studio/web/css/app.css", import.meta.url)), "utf8");
+  const cssNoComments = cssSrc.replace(/\/\*[\s\S]*?\*\//g, "");
+  assert.doesNotMatch(cssNoComments, /backdrop-filter\s*:\s*[^;}]*blur/i, "app.css must never use backdrop-filter blur");
+  // Every new T-0347 CSS rule must use semantic CSS variables (zero bare hex colors).
+  const t347Rules = cssSrc
+    .split("\n")
+    .filter((line) => /^\.(?:sf-ai-|sf-search-banner|sf-search-hl|sf-status-chip|sf-branch-chip|sf-kind-pill\.node)/.test(line.trim()));
+  assert.ok(t347Rules.length >= 15, "expected T-0347 CSS rules in app.css");
+  for (const line of t347Rules) {
+    assert.doesNotMatch(line, /#[0-9a-fA-F]{3,8}\b/, `bare hex color found in T-0347 CSS rule: ${line}`);
+  }
+});
+
+test("T-0347 review #1: slim=1 remote body hits and S.units search_body survive filterSearchAllNodes & mergeFeedWithAllNodes", () => {
+  const now = Date.parse("2026-12-06T05:00:00Z");
+
+  // 1a. S.units search_body is indexed for search without polluting visible excerpt.
+  const localUnit = fromBoardItem(
+    { id: "prj_a", name: "ARK" },
+    {
+      uid: "N-0401",
+      type: "note",
+      title: "Architecture memo",
+      status: "open",
+      excerpt: "High-level summary only",
+      search_body: "Deep paragraph beyond char 240 mentioning kvcache_quantization_v4",
+      updated_at: "2026-12-06T04:00:00Z",
+    },
+    "unit",
+    { currentProjectId: "prj_a" },
+  );
+  assert.equal(localUnit.searchBody, "Deep paragraph beyond char 240 mentioning kvcache_quantization_v4");
+  assert.ok(!localUnit.excerpt.includes("kvcache_quantization_v4"), "search_body must not pollute visible excerpt");
+  assert.ok(searchMatchScore(localUnit, "kvcache_quantization_v4") > 0, "searchMatchScore must search searchBody");
+  assert.deepEqual(
+    filterSearchAllNodes([localUnit], { query: "kvcache_quantization_v4", nowMs: now }).map((x) => x.unitUid),
+    ["N-0401"],
+  );
+
+  // 1b. Remote slim=1 server body hit (beyond excerpt) gets floor relevance 120 and ranks below title/UID/excerpt hits.
+  const titleHit = fromBoardItem(
+    { id: "prj_a", name: "ARK" },
+    { uid: "T-0500", type: "task", title: "Quantum_needle pipeline", status: "done", updated_at: "2026-11-01T00:00:00Z" },
+    "unit",
+    { currentProjectId: "prj_a" },
+  );
+  const remoteBodyHot = fromBoardItem(
+    { id: "prj_b", name: "Beta" },
+    { uid: "T-0501", type: "task", title: "Unrelated title", excerpt: "Short intro", status: "open", importance: "P0", comment_count: 5, updated_at: "2026-12-06T04:55:00Z" },
+    "unit",
+    { currentProjectId: "prj_a" },
+  );
+  remoteBodyHot.remoteMatchedQuery = "quantum_needle";
+  remoteBodyHot.serverMatch = true;
+
+  const remoteBodyCold = fromBoardItem(
+    { id: "prj_b", name: "Beta" },
+    { uid: "T-0502", type: "task", title: "Another unrelated title", excerpt: "Short intro", status: "done", updated_at: "2026-10-01T00:00:00Z" },
+    "unit",
+    { currentProjectId: "prj_a" },
+  );
+  remoteBodyCold.remoteMatchedQuery = "quantum_needle";
+  remoteBodyCold.serverMatch = true;
+
+  const serverMatchOnly = fromBoardItem(
+    { id: "prj_b", name: "Beta" },
+    { uid: "T-0503", type: "task", title: "Server-only flag", status: "done", updated_at: "2026-09-01T00:00:00Z" },
+    "unit",
+    { currentProjectId: "prj_a" },
+  );
+  serverMatchOnly.serverMatch = true;
+
+  assert.equal(searchMatchScore(remoteBodyHot, "quantum_needle"), 0);
+  assert.ok(searchRankScore(remoteBodyHot, "QUANTUM_NEEDLE", now) >= 120, "case-insensitive remoteMatchedQuery floor");
+  assert.equal(searchRankScore(remoteBodyHot, "different_query", now), 0, "mismatched remoteMatchedQuery must not match");
+  assert.ok(searchRankScore(serverMatchOnly, "quantum_needle", now) >= 120, "serverMatch=true fallback floor");
+  assert.ok(
+    searchRankScore(titleHit, "quantum_needle", now) > searchRankScore(remoteBodyHot, "quantum_needle", now),
+    "title hit must outrank server-matched remote body floor",
+  );
+  const ranked = filterSearchAllNodes([remoteBodyCold, remoteBodyHot, titleHit], {
+    query: "quantum_needle",
+    nowMs: now,
+  });
+  assert.deepEqual(ranked.map((x) => x.unitUid), ["T-0500", "T-0501", "T-0502"]);
+
+  // 1c. mergeFeedWithAllNodes carries over remoteMatchedQuery / serverMatch / searchBody onto winning feedItem without mutating original.
+  const actionable = fromBoardItem(
+    { id: "prj_a", name: "ARK" },
+    { uid: "T-0600", title: "Actionable review card", status: "review", review_kind: "acceptance", new: true },
+    "review",
+    { currentProjectId: "prj_a" },
+  );
+  const extraRemote = fromBoardItem(
+    { id: "prj_a", name: "ARK" },
+    { uid: "T-0600", title: "Actionable review card", status: "review", type: "task", search_body: "Hidden deep_token_xyz" },
+    "unit",
+    { currentProjectId: "prj_a" },
+  );
+  extraRemote.remoteMatchedQuery = "deep_token_xyz";
+  extraRemote.serverMatch = true;
+
+  const merged = mergeFeedWithAllNodes([actionable], [extraRemote]);
+  assert.equal(merged.length, 1);
+  assert.equal(merged[0].kind, "acceptance");
+  assert.equal(merged[0].searchBody, "Hidden deep_token_xyz");
+  assert.equal(merged[0].remoteMatchedQuery, "deep_token_xyz");
+  assert.equal(merged[0].serverMatch, true);
+  assert.equal(actionable.remoteMatchedQuery, undefined, "original feedItem must not be mutated");
+  assert.deepEqual(
+    filterSearchAllNodes(merged, { query: "deep_token_xyz", nowMs: now }).map((x) => x.unitUid),
+    ["T-0600"],
+  );
+});
+
+test("T-0347 review #4: clampAiMarkdown keeps fences valid with 2 ** 8, ignores inline-code **, and never splits UTF-16 surrogates", () => {
+  // Cut inside a fenced code block containing `2 ** 8` must end with a valid ``` fence (NOT ```**).
+  const fenceWithPower = `Intro summary line\n\`\`\`python\nx = 2 ** 8\n${"print(x)\n".repeat(30)}\`\`\``;
+  const clampedInFence = clampAiMarkdown(fenceWithPower, 80);
+  assert.ok(!clampedInFence.includes("```**"), `fence closing must not be corrupted: ${clampedInFence}`);
+  assert.ok(clampedInFence.endsWith("\n```\n…"), `expected clean fence close + ellipsis, got: ${clampedInFence}`);
+  assert.equal((clampedInFence.match(/```/g) || []).length % 2, 0);
+
+  // Closed code fence containing `2 ** 8` or single backtick before the cut must not trigger bogus ** or ` closure.
+  const closedFenceThenProse = `\`\`\`py\nx = 2 ** 8\ns = "\`"\n\`\`\`\nPlain prose continues ${"word ".repeat(40)}`;
+  const clampedAfterFence = clampAiMarkdown(closedFenceThenProse, 95);
+  assert.ok(!clampedAfterFence.endsWith("**…"), `must not append ** for fenced 2 ** 8: ${clampedAfterFence}`);
+  assert.ok(!clampedAfterFence.endsWith("`…"), `must not append backtick for fenced backtick: ${clampedAfterFence}`);
+
+  // Inline code span containing `2 ** 8` must not trigger bogus ** closure.
+  const inlinePower = `Compute \`2 ** 8\` quickly and then continue with plain prose ${"detail ".repeat(40)}`;
+  const clampedInline = clampAiMarkdown(inlinePower, 90);
+  assert.ok(!clampedInline.endsWith("**…"), `must not append ** for inline-code 2 ** 8: ${clampedInline}`);
+
+  // UTF-16 surrogate pairs (e.g. emoji) must never be split at any cut boundary.
+  const emojis = "🚀".repeat(20); // 40 UTF-16 code units
+  for (const maxChars of [1, 2, 3, 7, 15, 16, 21, 39]) {
+    const out = clampAiMarkdown(emojis, maxChars);
+    for (let i = 0; i < out.length; i += 1) {
+      const code = out.charCodeAt(i);
+      if (code >= 0xd800 && code <= 0xdbff) {
+        const next = out.charCodeAt(i + 1);
+        assert.ok(next >= 0xdc00 && next <= 0xdfff, `lone high surrogate at idx ${i} for maxChars=${maxChars}`);
+        i += 1;
+      } else {
+        assert.ok(!(code >= 0xdc00 && code <= 0xdfff), `lone low surrogate at idx ${i} for maxChars=${maxChars}`);
+      }
+    }
+  }
+});
+
+test("T-0347 review #6: normalizeAiSearchMarkdown uppercases unit: UIDs for UNIT_REF and leaves code spans/fences untouched", async () => {
+  const { UNIT_REF } = await import("../../ark_studio/web/js/rich-model.js");
+
+  const input = [
+    "Check [task](unit:prj_x/t-0273) and [[prj_x/c-0059]] and [[t-0010]].",
+    "Inline code `[[T-0273]]` and `[keep](unit:prj_x/t-0273)` stay literal.",
+    "```md",
+    "[[T-0273]]",
+    "[keep](unit:prj_x/t-0273)",
+    "```",
+  ].join("\n");
+
+  const expected = [
+    "Check [task](prj_x/T-0273) and [C-0059](prj_x/C-0059) and [T-0010](T-0010).",
+    "Inline code `[[T-0273]]` and `[keep](unit:prj_x/t-0273)` stay literal.",
+    "```md",
+    "[[T-0273]]",
+    "[keep](unit:prj_x/t-0273)",
+    "```",
+  ].join("\n");
+
+  assert.equal(normalizeAiSearchMarkdown(input), expected);
+  assert.ok(UNIT_REF.test("prj_x/T-0273"), "normalized cross-project ref must match rich-model UNIT_REF");
+  assert.ok(UNIT_REF.test("T-0010"), "normalized local ref must match rich-model UNIT_REF");
+});
+
+test("T-0347 review #2/#3/#5/#7: static regression guards on simple-home.js lifecycle, cancellation, error cache, and layout switches", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { fileURLToPath } = await import("node:url");
+  const homeSrc = readFileSync(fileURLToPath(new URL("../../ark_studio/web/js/views/simple-home.js", import.meta.url)), "utf8");
+
+  // #1: pushUnits tags remoteMatchedQuery and serverMatch = true.
+  assert.match(homeSrc, /item\.remoteMatchedQuery\s*=\s*query\s*;/);
+  assert.match(homeSrc, /item\.serverMatch\s*=\s*true\s*;/);
+
+  // #2: handleSearchChange aborts and clears via cancelNodeSearch({ clearResults: true }).
+  assert.match(
+    homeSrc,
+    /if\s*\(\s*trimmed\s*!==\s*remoteSearchQuery\s*\)\s*\{\s*cancelNodeSearch\(\s*\{\s*clearResults:\s*true\s*\}\s*\);\s*\}/,
+  );
+
+  // #3: clearSimpleFeedViewStates tears down liveFeeds; !page.isConnected triggers teardownSearch().
+  assert.match(
+    homeSrc,
+    /export function clearSimpleFeedViewStates\(\)\s*\{\s*for\s*\(\s*const\s+feed\s+of\s+liveFeeds\s*\)\s*feed\.teardownSticky\?\.\(\)\s*;/,
+  );
+  const detachTeardownMatches = homeSrc.match(/if\s*\(\s*!page\.isConnected\s*\)\s*\{\s*teardownSearch\(\)\s*;\s*return\s*;\s*\}/g) || [];
+  assert.ok(detachTeardownMatches.length >= 2, "both AI stream onEvent and remote node search workers must call teardownSearch() when detached");
+
+  // #5: layout switch to lines always cancels node + AI timers, and switch back checks aiSearchQuery !== trimmed & remoteSearchQuery !== trimmed.
+  assert.match(
+    homeSrc,
+    /if\s*\(\s*layout\s*===\s*"lines"\s*\)\s*\{\s*cancelNodeSearch\(\s*\{\s*clearResults:\s*false\s*\}\s*\);\s*cancelAiSearch\(\s*\{\s*reset:\s*false\s*\}\s*\);\s*\}\s*else\s*if\s*\(\s*trimmed\s*\)\s*\{\s*if\s*\(\s*remoteSearchQuery\s*!==\s*trimmed\s*\)\s*triggerRemoteAllNodesSearch\(trimmed\);\s*if\s*\(\s*aiSearchEnabled\s*&&\s*\(!aiStarted\s*\|\|\s*aiSearchQuery\s*!==\s*trimmed\)\s*\)\s*triggerAiSearch\(trimmed\);\s*\}/,
+  );
+
+  // #7: gatherAccessibleProjects resets cachedProjectsPromise = null on error instead of poisoning cachedProjectsList = [].
+  assert.match(homeSrc, /\.catch\(\(\)\s*=>\s*\{\s*cachedProjectsPromise\s*=\s*null;\s*return\s*\[\];\s*\}\)/);
+  assert.doesNotMatch(homeSrc, /\.catch\(\(\)\s*=>\s*\{\s*cachedProjectsList\s*=\s*\[\];/);
 });

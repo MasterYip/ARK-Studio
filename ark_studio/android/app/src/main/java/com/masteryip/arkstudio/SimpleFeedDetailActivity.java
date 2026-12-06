@@ -52,6 +52,7 @@ import com.masteryip.arkstudio.model.SimpleFeedModel;
 import com.masteryip.arkstudio.platform.Accounts;
 import com.masteryip.arkstudio.ui.ActionSheet;
 import com.masteryip.arkstudio.ui.Async;
+import com.masteryip.arkstudio.ui.FlowLayout;
 import com.masteryip.arkstudio.ui.Fmt;
 import com.masteryip.arkstudio.ui.HorizontalStripScrollView;
 import com.masteryip.arkstudio.ui.Images;
@@ -468,18 +469,15 @@ public class SimpleFeedDetailActivity extends BaseActivity {
             DetailBundle bundle = new DetailBundle();
             final ArkClient finalClient = !targetProjectId.isEmpty()
                     ? api.forProject(targetProjectId) : api;
-            boolean maybeReview = SimpleFeedModel.KIND_ACCEPTANCE.equals(initialKind)
-                    || SimpleFeedModel.KIND_APPROVAL.equals(initialKind)
-                    || SimpleFeedModel.KIND_DELIVERY.equals(initialKind);
-            java.util.concurrent.Future<JSONObject> reviewFut = maybeReview
-                    ? SimpleFeedCache.submit(() -> {
-                        try {
-                            return finalClient.get("/api/units/" + ArkClient.enc(requestedUid) + "/review");
-                        } catch (ApiException ignored) {
-                            return null;
-                        }
-                    })
-                    : null;
+            // Always fetch /review in parallel (best-effort) so round history & revision status
+            // are available even after send-back or acceptance.
+            java.util.concurrent.Future<JSONObject> reviewFut = SimpleFeedCache.submit(() -> {
+                try {
+                    return finalClient.get("/api/units/" + ArkClient.enc(requestedUid) + "/review");
+                } catch (ApiException ignored) {
+                    return null;
+                }
+            });
             JSONObject res = finalClient.get("/api/units/" + ArkClient.enc(requestedUid));
             JSONObject unit = res.optJSONObject("unit");
             // Strict identity guard: never render an unrelated unit
@@ -491,14 +489,14 @@ public class SimpleFeedDetailActivity extends BaseActivity {
                             com.masteryip.arkstudio.model.NodeMarkers.tagsFromJson(unit));
                 }
             }
-            if (bundle.unit != null && "review".equals(bundle.unit.optString("status"))) {
-                if (reviewFut != null) {
-                    try { bundle.review = reviewFut.get(); } catch (Exception ignored) {}
-                } else {
-                    try {
-                        bundle.review = finalClient.get("/api/units/" + ArkClient.enc(requestedUid) + "/review");
-                    } catch (ApiException ignored) {}
-                }
+            if (bundle.unit != null) {
+                try {
+                    bundle.review = reviewFut.get(5, java.util.concurrent.TimeUnit.SECONDS);
+                } catch (java.util.concurrent.TimeoutException ignored) {
+                    reviewFut.cancel(true);
+                } catch (Exception ignored) {}
+            } else {
+                reviewFut.cancel(true);
             }
             return bundle;
         }, bundle -> {
@@ -575,14 +573,13 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         if (reviewNote.isEmpty()) reviewNote = initialReviewNote;
         String summary = ReviewUi.str(g, "summary");
         if (summary.isEmpty()) summary = initialBody;
-        int round = Math.max(1, g.optInt("round", 1));
+        SimpleFeedModel.ArticleMeta meta = SimpleFeedModel.extractArticleMeta(
+                null, null, g, initialRawItem, initialUpdatedAt);
+        int round = Math.max(1, meta.round);
         String author = ReviewUi.str(g, "created_by");
         if (author.isEmpty()) author = initialAuthor;
         String projDisplay = targetProjectName.isEmpty() ? session.projectName : targetProjectName;
-        String updatedAt = SimpleFeedModel.pickNewestTimestamp(
-                ReviewUi.str(g, "updated_at"),
-                ReviewUi.str(g, "opened_at"),
-                initialUpdatedAt);
+        String updatedAt = meta.updatedAt;
         JSONArray members = g.optJSONArray("members");
         if (members != null) {
             for (int mi = 0; mi < members.length(); mi++) {
@@ -594,10 +591,12 @@ public class SimpleFeedDetailActivity extends BaseActivity {
                         ReviewUi.str(m, "review_since"));
             }
         }
+        SimpleFeedModel.ArticleMeta resolvedMeta = new SimpleFeedModel.ArticleMeta(
+                round, meta.roundOutcome, meta.editCount, updatedAt, meta.createdAt);
         JSONArray comments = g.optJSONArray("comments");
         List<SimpleFeedModel.MediaRef> media = collectReviewGroupMedia(g, reviewNote, summary);
 
-        renderZhihuArticle(titleStr, author, projDisplay, resolvedKind, round, updatedAt,
+        renderZhihuArticle(titleStr, author, projDisplay, resolvedKind, resolvedMeta,
                 reviewNote, summary, media, members, comments);
         renderStickyBarForReviewGroup(comments == null ? 0 : comments.length());
         if (drawerOpen) paintDrawerContents();
@@ -636,44 +635,48 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         String reviewNote = loadedReview != null ? ReviewUi.str(loadedReview, "note") : "";
         if (reviewNote.isEmpty()) reviewNote = ReviewUi.str(loadedUnit, "review_note");
         if (reviewNote.isEmpty()) reviewNote = initialReviewNote;
-        int round = loadedReview != null ? loadedReview.optInt("round", 0) : loadedUnit.optInt("review_round", 0);
+        SimpleFeedModel.ArticleMeta meta = SimpleFeedModel.extractArticleMeta(
+                loadedUnit, loadedReview, null, initialRawItem, initialUpdatedAt);
         String resolvedKind = resolveDisplayKind(status, unitType, loadedUnit);
         List<SimpleFeedModel.MediaRef> media = collectUnitMedia(loadedUnit, reviewNote);
         String author = resolveAuthor(loadedUnit);
         String projDisplay = targetProjectName.isEmpty() ? session.projectName : targetProjectName;
-        String updatedAt = SimpleFeedModel.pickNewestTimestamp(
-                ReviewUi.str(loadedUnit, "updated_at"),
-                ReviewUi.str(loadedUnit, "review_since"),
-                ReviewUi.str(loadedUnit, "created_at"),
-                initialUpdatedAt);
         JSONArray comments = loadedUnit.optJSONArray("comments");
 
-        renderZhihuArticle(titleStr, author, projDisplay, resolvedKind, round, updatedAt,
+        renderZhihuArticle(titleStr, author, projDisplay, resolvedKind, meta,
                 reviewNote, bodyStr, media, null, comments);
         renderStickyBarForUnit(loadedUnit, comments == null ? 0 : comments.length());
         if (drawerOpen) paintDrawerContents();
         consumePendingIntentActions(loadedUnit);
     }
 
+    private void postActionIfAlive(Runnable action, long delayMs) {
+        if (scroll == null || action == null) return;
+        scroll.postDelayed(() -> {
+            if (isFinishing() || isDestroyed()) return;
+            action.run();
+        }, delayMs);
+    }
+
     private void consumePendingIntentActions(JSONObject unit) {
         if (pendingScrollToComments) {
             pendingScrollToComments = false;
-            scroll.postDelayed(() -> openDrawer(DRAWER_TAB_COMMENTS), 120);
+            postActionIfAlive(() -> openDrawer(DRAWER_TAB_COMMENTS), 120);
         }
         if (pendingAutoAction.isEmpty() || session.isReadOnly()) return;
         String action = pendingAutoAction;
         pendingAutoAction = "";
         if (ACTION_REPLY.equals(action)) {
             boolean isGroup = targetKind == SimpleFeedModel.TargetKind.REVIEW_GROUP && unitUid.isEmpty();
-            scroll.postDelayed(() -> openCommentComposer(isGroup, -1L, -1L, "", ""), 140);
+            postActionIfAlive(() -> openCommentComposer(isGroup, -1L, -1L, "", ""), 140);
             return;
         }
         if (targetKind == SimpleFeedModel.TargetKind.REVIEW_GROUP && !reviewGroupId.isEmpty()) {
             boolean isApproval = SimpleFeedModel.KIND_APPROVAL.equals(initialKind);
             if (ACTION_APPROVE.equals(action) || ACTION_ACCEPT.equals(action)) {
-                scroll.postDelayed(() -> showReviewGroupDialog(true, isApproval), 140);
+                postActionIfAlive(() -> showReviewGroupDialog(true, isApproval), 140);
             } else if (ACTION_SEND_BACK.equals(action)) {
-                scroll.postDelayed(() -> showReviewGroupDialog(false, isApproval), 140);
+                postActionIfAlive(() -> showReviewGroupDialog(false, isApproval), 140);
             }
             return;
         }
@@ -681,20 +684,53 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         boolean approval = "approval".equalsIgnoreCase(unit.optString("review_kind", ""))
                 || SimpleFeedModel.KIND_APPROVAL.equals(initialKind);
         if (ACTION_APPROVE.equals(action) || ACTION_ACCEPT.equals(action)) {
-            scroll.postDelayed(() -> showUnitActionDialog(
+            postActionIfAlive(() -> showUnitActionDialog(
                     approval ? R.string.simple_action_approve : R.string.simple_action_accept,
                     R.string.needs_accept_note, true, "accepted",
                     approval ? "active" : "done", null), 140);
         } else if (ACTION_SEND_BACK.equals(action)) {
-            scroll.postDelayed(() -> showUnitActionDialog(
+            postActionIfAlive(() -> showUnitActionDialog(
                     R.string.simple_action_send_back,
                     R.string.needs_send_back_reason, false, "sent_back",
                     approval ? "open" : "active", null), 140);
         } else if (ACTION_DECIDE.equals(action)) {
             List<String> options = InlineReview.options(unit.optString("body", ""));
-            scroll.postDelayed(() -> showUnitActionDialog(
+            postActionIfAlive(() -> showUnitActionDialog(
                     R.string.simple_action_decide,
                     R.string.needs_decide_answer, false, "decided", "done", options), 140);
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (activeComposerDialog != null) {
+            try { activeComposerDialog.dismiss(); } catch (Exception ignored) {}
+            activeComposerDialog = null;
+        }
+        destroyRichWebViews(content);
+        super.onDestroy();
+    }
+
+    private static void destroyRichWebViews(View rootView) {
+        if (rootView == null) return;
+        if (rootView instanceof android.webkit.WebView) {
+            android.webkit.WebView wv = (android.webkit.WebView) rootView;
+            try {
+                wv.stopLoading();
+                wv.setWebChromeClient(null);
+                wv.setWebViewClient(new android.webkit.WebViewClient());
+                if (wv.getParent() instanceof android.view.ViewGroup) {
+                    ((android.view.ViewGroup) wv.getParent()).removeView(wv);
+                }
+                wv.destroy();
+            } catch (Throwable ignored) {}
+            return;
+        }
+        if (rootView instanceof android.view.ViewGroup) {
+            android.view.ViewGroup vg = (android.view.ViewGroup) rootView;
+            for (int i = vg.getChildCount() - 1; i >= 0; i--) {
+                destroyRichWebViews(vg.getChildAt(i));
+            }
         }
     }
 
@@ -703,10 +739,10 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         String titleStr = initialTitle.isEmpty() ? displayUid : initialTitle;
         JSONArray members = initialRawItem == null ? null : initialRawItem.optJSONArray("members");
         JSONArray comments = initialRawItem == null ? null : initialRawItem.optJSONArray("comments");
-        int round = initialRawItem == null ? 0 : Math.max(initialRawItem.optInt("round", 0),
-                initialRawItem.optInt("review_round", 0));
+        SimpleFeedModel.ArticleMeta meta = SimpleFeedModel.extractArticleMeta(
+                null, null, null, initialRawItem, initialUpdatedAt);
 
-        renderZhihuArticle(titleStr, initialAuthor, projDisplay, initialKind, round, initialUpdatedAt,
+        renderZhihuArticle(titleStr, initialAuthor, projDisplay, initialKind, meta,
                 initialReviewNote, initialBody, initialMedia, members, comments);
 
         if (targetKind == SimpleFeedModel.TargetKind.REVIEW_GROUP && !reviewGroupId.isEmpty()) {
@@ -765,13 +801,50 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         return 0;
     }
 
+    private void openCurrentItemContextMenu() {
+        String projId = effectiveProjectId();
+        String projName = targetProjectName.isEmpty() ? session.projectName : targetProjectName;
+        if (targetKind == SimpleFeedModel.TargetKind.REVIEW_GROUP && !reviewGroupId.isEmpty()) {
+            JSONObject rg = loadedReviewGroup != null ? loadedReviewGroup : new JSONObject();
+            try {
+                if (rg.optString("id", "").isEmpty()) rg.put("id", reviewGroupId);
+                if (rg.optString("uid", "").isEmpty()) rg.put("uid", reviewGroupId);
+                if (rg.optString("title", "").isEmpty() && !initialTitle.isEmpty()) {
+                    rg.put("title", initialTitle);
+                }
+            } catch (JSONException ignored) {}
+            NodeMenu.showForReviewGroup(this, projId, projName, rg, null, this::reload);
+            return;
+        }
+        JSONObject unit = loadedUnit != null ? loadedUnit : new JSONObject();
+        try {
+            String uid = !unitUid.isEmpty() ? unitUid : displayUid;
+            if (unit.optString("uid", "").isEmpty() && !uid.isEmpty()) unit.put("uid", uid);
+            if (unit.optString("title", "").isEmpty() && !initialTitle.isEmpty()) {
+                unit.put("title", initialTitle);
+            }
+            if (unit.optString("type", "").isEmpty() && !initialUnitType.isEmpty()) {
+                unit.put("type", initialUnitType);
+            }
+        } catch (JSONException ignored) {}
+        if (!unit.optString("uid", "").isEmpty()) {
+            NodeMenu.showForProject(this, projId, projName, unit, false, null, null, this::reload);
+        }
+    }
+
+    private TextView buildAuthorMetaChip(String text, int fg, int bg) {
+        TextView tv = Ui.mediumLabel(this, text, 11.5f, fg);
+        tv.setBackground(Ui.rounded(bg, 0, this, 6));
+        tv.setPadding(Ui.dp(this, 7), Ui.dp(this, 2.5f), Ui.dp(this, 7), Ui.dp(this, 2.5f));
+        return tv;
+    }
+
     private void renderZhihuArticle(
             String titleStr,
             String author,
             String projDisplay,
             String kind,
-            int round,
-            String updatedAt,
+            SimpleFeedModel.ArticleMeta meta,
             String reviewNote,
             String bodyStr,
             List<SimpleFeedModel.MediaRef> media,
@@ -789,9 +862,16 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         TextView headline = Ui.label(this, titleStr, 21f, ZhihuReviewCardView.zhihuTitle(this), true);
         headline.setLetterSpacing(-0.015f);
         headline.setLineSpacing(Ui.dp(this, 4), 1f);
-        article.addView(headline, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, 14));
+        ActionSheet.bindLongPress(headline, this::openCurrentItemContextMenu);
+        if (titleView != null) {
+            ActionSheet.bindLongPress(titleView, this::openCurrentItemContextMenu);
+        }
+        article.addView(headline, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, 12));
 
-        // 36dp clickable AI avatar + Author & Project block -> opens agent dialog directly!
+        // Author header block: Row 1 (Avatar + Author + Chat pill + Kind chip) +
+        // Row 2 (Full-width wrapping FlowLayout metadata strip so large font sizes NEVER truncate!)
+        LinearLayout authorBlock = Ui.column(this);
+
         LinearLayout authorBar = Ui.row(this);
         authorBar.setGravity(Gravity.CENTER_VERTICAL);
         String who = !author.isEmpty() ? author : (!projDisplay.isEmpty() ? projDisplay : "ARK");
@@ -803,39 +883,19 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         authorTap.addView(ZhihuReviewCardView.monogramAvatar(this, who, 36),
                 Ui.margins(this, Ui.dp(this, 36), Ui.dp(this, 36), 0, 0, 10, 0));
 
-        LinearLayout authorInfo = Ui.column(this);
-        LinearLayout nameLine = Ui.row(this);
-        nameLine.setGravity(Gravity.CENTER_VERTICAL);
-        nameLine.addView(Ui.oneLine(Ui.label(this, who, 14.5f, ZhihuReviewCardView.zhihuTitle(this), true)),
-                Ui.lp(Ui.WRAP, Ui.WRAP));
+        FlowLayout nameFlow = new FlowLayout(this, 6, 4);
+        TextView whoView = Ui.label(this, who, 14.5f, ZhihuReviewCardView.zhihuTitle(this), true);
+        whoView.setMaxLines(2);
+        whoView.setEllipsize(TextUtils.TruncateAt.END);
+        nameFlow.addView(whoView);
+
         TextView chatHint = Ui.oneLine(Ui.mediumLabel(this, getString(R.string.simple_author_chat_pill),
                 11f, ZhihuReviewCardView.zhihuBlue(this)));
         chatHint.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuBlueSoft(this), 0, this, 999));
         chatHint.setPadding(Ui.dp(this, 6), Ui.dp(this, 1.5f), Ui.dp(this, 6), Ui.dp(this, 1.5f));
-        nameLine.addView(chatHint, Ui.margins(this, Ui.WRAP, Ui.WRAP, 6, 0, 0, 0));
-        authorInfo.addView(nameLine);
+        nameFlow.addView(chatHint);
 
-        StringBuilder subLine = new StringBuilder();
-        if (!projDisplay.isEmpty() && !projDisplay.equals(who)) subLine.append(projDisplay);
-        if (!displayUid.isEmpty()) {
-            if (subLine.length() > 0) subLine.append(" · ");
-            subLine.append(displayUid);
-        }
-        if (round > 0) {
-            if (subLine.length() > 0) subLine.append(" · ");
-            subLine.append(getString(R.string.review_round, round));
-        }
-        String ago = Fmt.ago(this, updatedAt);
-        if (!ago.isEmpty()) {
-            if (subLine.length() > 0) subLine.append(" · ");
-            subLine.append(ago);
-        }
-        if (subLine.length() > 0) {
-            authorInfo.addView(Ui.oneLine(Ui.label(this, subLine.toString(), 12f,
-                    ZhihuReviewCardView.zhihuMuted(this), false)),
-                    Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 2, 0, 0));
-        }
-        authorTap.addView(authorInfo, Ui.lp(0, Ui.WRAP, 1));
+        authorTap.addView(nameFlow, Ui.lp(0, Ui.WRAP, 1));
         String resolvedSessionId = !initialAuthorSessionId.isEmpty()
                 ? initialAuthorSessionId
                 : SimpleFeedModel.extractAuthorSessionId(loadedUnit != null ? loadedUnit : initialRawItem);
@@ -845,7 +905,54 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         authorBar.addView(authorTap, Ui.lp(0, Ui.WRAP, 1));
         authorBar.addView(ZhihuReviewCardView.kindChip(this, kind),
                 Ui.margins(this, Ui.WRAP, Ui.WRAP, 8, 0, 0, 0));
-        article.addView(authorBar, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, 14));
+        authorBlock.addView(authorBar, Ui.lp(Ui.MATCH, Ui.WRAP));
+
+        // Full-width wrapping metadata strip (project, UID, review round/revision, edit count, last updated time)
+        FlowLayout metaFlow = new FlowLayout(this, 6, 5);
+        int pillBg = ZhihuReviewCardView.zhihuPillBg(this);
+        int muted = ZhihuReviewCardView.zhihuMuted(this);
+        if (!projDisplay.isEmpty() && !projDisplay.equals(who)) {
+            metaFlow.addView(buildAuthorMetaChip("#" + projDisplay, muted, pillBg));
+        }
+        if (!displayUid.isEmpty()) {
+            TextView uidChip = buildAuthorMetaChip(displayUid, muted, pillBg);
+            uidChip.setTypeface(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD);
+            metaFlow.addView(uidChip);
+        }
+        if (meta != null && meta.round > 0) {
+            String roundText = meta.round > 1
+                    ? getString(R.string.article_meta_round_revision, meta.round)
+                    : getString(R.string.review_round, meta.round);
+            int rFg = ZhihuReviewCardView.zhihuBlue(this);
+            int rBg = ZhihuReviewCardView.zhihuBlueSoft(this);
+            if (!meta.roundOutcome.isEmpty()) {
+                String outLabel = ReviewUi.outcome(this, meta.roundOutcome);
+                if (!outLabel.isEmpty()) roundText = roundText + " · " + outLabel;
+                if ("sent-back".equals(meta.roundOutcome) || "sent_back".equals(meta.roundOutcome)) {
+                    rFg = Ui.warn(this);
+                    rBg = Ui.warnSoft(this);
+                } else if ("accepted".equals(meta.roundOutcome)) {
+                    rFg = Ui.ok(this);
+                    rBg = Ui.okSoft(this);
+                }
+            }
+            metaFlow.addView(buildAuthorMetaChip(roundText, rFg, rBg));
+        }
+        if (meta != null && meta.editCount > 0) {
+            metaFlow.addView(buildAuthorMetaChip(
+                    getString(R.string.article_meta_edits, meta.editCount), muted, pillBg));
+        }
+        String updatedDisplay = meta == null ? "" : Fmt.agoWithClock(this, meta.updatedAt);
+        if (!updatedDisplay.isEmpty()) {
+            TextView updatedChip = buildAuthorMetaChip(
+                    getString(R.string.article_meta_updated, updatedDisplay),
+                    ZhihuReviewCardView.zhihuBody(this), pillBg);
+            metaFlow.addView(updatedChip);
+        }
+        if (metaFlow.getChildCount() > 0) {
+            authorBlock.addView(metaFlow, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 8, 0, 0));
+        }
+        article.addView(authorBlock, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, 14));
 
         // Soft #F0F6FF Review Focus callout with 3dp left #0066FF accent bar
         if (reviewNote != null && !reviewNote.trim().isEmpty()) {
@@ -1376,8 +1483,11 @@ public class SimpleFeedDetailActivity extends BaseActivity {
             }
 
             if (!mUid.isEmpty()) {
-                Ui.clickable(card, v -> startActivity(intentForUnit(
-                        this, targetProjectId, targetProjectName, mUid, mTitle, mType)));
+                Runnable openMember = () -> startActivity(intentForUnit(
+                        this, targetProjectId, targetProjectName, mUid, mTitle, mType));
+                Ui.clickable(card, v -> openMember.run());
+                ActionSheet.bindLongPress(card, () -> NodeMenu.showForProject(
+                        this, targetProjectId, targetProjectName, m, true, openMember, null, this::reload));
             }
             box.addView(card, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, i < members.length() - 1 ? 8 : 0));
         }
@@ -2225,6 +2335,11 @@ public class SimpleFeedDetailActivity extends BaseActivity {
             sheet.addView(quotePill, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, 8));
         }
 
+        // Inline @ mention member suggestion host (appears directly above inputCard when typing @)
+        LinearLayout mentionHost = Ui.column(this);
+        mentionHost.setVisibility(View.GONE);
+        sheet.addView(mentionHost, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, 8));
+
         // Main rounded input card (24dp avatar + multiline EditText + top-right expand toggle)
         int inputBoxBg = Ui.isDark(this)
                 ? Ui.color(this, R.color.ark_input)
@@ -2297,19 +2412,16 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         LinearLayout toolbar = Ui.row(this);
         toolbar.setGravity(Gravity.CENTER_VERTICAL);
 
+        final MentionPicker mentionPicker =
+                MentionPicker.attach(this, input, effectiveProjectId(), mentionHost);
+
         TextView mentionBtn = Ui.mediumLabel(this, "@", 20f, ZhihuReviewCardView.zhihuMuted(this));
         mentionBtn.setGravity(Gravity.CENTER);
         mentionBtn.setContentDescription(getString(R.string.simple_composer_mention_desc));
         Ui.clickable(mentionBtn, v -> {
             if (composerSending) return;
-            Editable ed = input.getText();
-            int start = Math.max(0, input.getSelectionStart());
-            int end = Math.max(0, input.getSelectionEnd());
-            int left = Math.min(start, end);
-            int right = Math.max(start, end);
-            ed.replace(left, right, "@");
-            input.setSelection(left + 1);
-            input.requestFocus();
+            MentionPicker.insertTriggerAtCursor(input);
+            if (mentionPicker != null) mentionPicker.refreshNow();
         });
         toolbar.addView(mentionBtn, Ui.lp(Ui.dp(this, 36), Ui.dp(this, 36)));
 
@@ -3232,6 +3344,10 @@ public class SimpleFeedDetailActivity extends BaseActivity {
             }
         }
         body.addView(input);
+        LinearLayout mentionHost = Ui.column(this);
+        mentionHost.setVisibility(View.GONE);
+        body.addView(mentionHost, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 6, 0, 0));
+        MentionPicker.attach(this, input, effectiveProjectId(), mentionHost);
 
         AlertDialog dialog = new ArkDialogs.Platform(this)
                 .setTitle(titleRes)
@@ -3327,6 +3443,10 @@ public class SimpleFeedDetailActivity extends BaseActivity {
 
         EditText input = Ui.multiline(this, getString(hintRes));
         body.addView(input, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, boxes.isEmpty() ? 0 : 8, 0, 0));
+        LinearLayout mentionHost = Ui.column(this);
+        mentionHost.setVisibility(View.GONE);
+        body.addView(mentionHost, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 6, 0, 0));
+        MentionPicker.attach(this, input, effectiveProjectId(), mentionHost);
 
         android.widget.ScrollView scroller = new android.widget.ScrollView(this);
         scroller.addView(body);

@@ -10,26 +10,37 @@ import {
   mergeBootstrapWithGlobal,
 } from "../../ark_studio/web/js/project-switch-model.js";
 import {
+  CURVE_SMOOTH_KEY,
   CURVE_WINDOWS,
+  CURVE_WINDOW_META,
   HOME_WIDGET_REGISTRY,
   buildCurvePath,
+  buildSwimlaneCells,
+  curveBucketIndexFromX,
   curveXAxisTicks,
   curveYAxisTicks,
+  downsampleLaneBuckets,
   filterDevicesList,
   filterGpuServers,
   fmtAxisTokens,
   fmtTokens,
+  formatBucketTimeRange,
   healthMeta,
+  loadCurveSmooth,
   loadCurveWindow,
   loadWidgetVariants,
   niceScaleMax,
   normalizeCurveWindow,
   normalizePulse,
   normalizeVariant,
+  parseTimestampMs,
   resolveDeviceLabel,
+  saveCurveSmooth,
   saveCurveWindow,
   saveWidgetVariant,
+  selectCurveHighlightPoints,
   setDeviceAlias,
+  swimlaneTargetCells,
 } from "../../ark_studio/web/js/home-widgets-model.js";
 import { createPresenceOverlay } from "../../ark_studio/web/js/graph-presence.js";
 import { boardProjects } from "../../ark_studio/web/js/board-model.js";
@@ -244,6 +255,210 @@ test("HOME_WIDGET_REGISTRY, variant persistence, normalizePulse, buildCurvePath 
   assert.equal(resolved.hasAlias, true);
   const restored = setDeviceAlias(storage, "d1", "");
   assert.equal(resolveDeviceLabel(devs[0], restored).hasAlias, false);
+});
+
+test("T-0332 Fritsch-Carlson monotone cubic curve never overshoots and preserves flat zero stretches", () => {
+  // Sharp spike followed by consecutive zeros and second rise.
+  const spike = buildCurvePath([0, 100, 0, 0, 50], { width: 240, height: 80, padX: 10, padY: 10, maxValue: 100 });
+  assert.equal(spike.points.length, 5);
+  assert.ok(!spike.line.includes("NaN"));
+  assert.ok(!spike.area.includes("NaN"));
+  assert.match(spike.line, /C\d/, "expected cubic Bezier C segments for smooth curve");
+  // Flat zero stretch (index 2 -> 3) must emit a crisp flat L along plot.bottom.
+  assert.ok(spike.line.includes(`L${spike.points[3].x},${spike.plot.bottom}`), `expected flat zero L segment in ${spike.line}`);
+  // Parse every cubic control point and verify strict monotonicity (zero overshoot below baseline or above peak).
+  let prevPt = spike.points[0];
+  let ptIdx = 0;
+  for (const tok of spike.line.split(/(?=[MLC])/)) {
+    const t = tok.trim();
+    if (t.startsWith("C")) {
+      const nums = t.slice(1).trim().split(/[\s,]+/).map(Number);
+      assert.equal(nums.length, 6);
+      const [, cp1y, , cp2y, , endY] = nums;
+      const lo = Math.min(prevPt.y, endY);
+      const hi = Math.max(prevPt.y, endY);
+      assert.ok(cp1y >= lo - 0.1 && cp1y <= hi + 0.1, `cp1y=${cp1y} outside [${lo}, ${hi}]`);
+      assert.ok(cp2y >= lo - 0.1 && cp2y <= hi + 0.1, `cp2y=${cp2y} outside [${lo}, ${hi}]`);
+      assert.ok(cp1y <= spike.plot.bottom && cp2y <= spike.plot.bottom, "control point dipped below baseline");
+      assert.ok(cp1y >= spike.plot.top && cp2y >= spike.plot.top, "control point overshot above top");
+      ptIdx += 1;
+      prevPt = spike.points[ptIdx];
+    } else if (t.startsWith("L")) {
+      ptIdx += 1;
+      prevPt = spike.points[ptIdx];
+    }
+  }
+
+  // 0, 1, 2, and 60 points all render cleanly without NaN; smooth:false emits pure polyline.
+  assert.equal(buildCurvePath([]).line, "");
+  assert.equal(buildCurvePath([50]).points.length, 1);
+  const two = buildCurvePath([10, 90]);
+  assert.match(two.line, /^M[\d.,]+ L[\d.,]+$/);
+  const hiRes = buildCurvePath(Array.from({ length: 60 }, (_, i) => (i % 10 === 0 ? i * 100 : 0)));
+  assert.equal(hiRes.points.length, 60);
+  assert.ok(!hiRes.line.includes("NaN") && !hiRes.area.includes("NaN"));
+  const linear = buildCurvePath([0, 100, 0, 50], { smooth: false });
+  assert.ok(!linear.line.includes("C"), "smooth:false should emit linear polyline");
+});
+
+test("T-0335 loadCurveSmooth / saveCurveSmooth persistence & i18n keys", () => {
+  assert.equal(CURVE_SMOOTH_KEY, "ark.home.curveSmooth");
+  const mem = new Map();
+  const storage = {
+    getItem: (k) => (mem.has(k) ? mem.get(k) : null),
+    setItem: (k, v) => mem.set(k, String(v)),
+  };
+  // Default true when unset or non-false value.
+  assert.equal(loadCurveSmooth(null), true);
+  assert.equal(loadCurveSmooth(storage), true);
+  mem.set(CURVE_SMOOTH_KEY, "1");
+  assert.equal(loadCurveSmooth(storage), true);
+  mem.set(CURVE_SMOOTH_KEY, "true");
+  assert.equal(loadCurveSmooth(storage), true);
+  mem.set(CURVE_SMOOTH_KEY, "anything");
+  assert.equal(loadCurveSmooth(storage), true);
+
+  // False when stored value is "0" or "false" (case/whitespace insensitive).
+  for (const val of ["0", "false", "FALSE", "False", " false ", " 0 "]) {
+    mem.set(CURVE_SMOOTH_KEY, val);
+    assert.equal(loadCurveSmooth(storage), false, `expected false for ${JSON.stringify(val)}`);
+  }
+
+  // Throwing storage gracefully falls back without raising.
+  const brokenStorage = {
+    getItem() { throw new Error("blocked"); },
+    setItem() { throw new Error("quota"); },
+  };
+  assert.equal(loadCurveSmooth(brokenStorage), true);
+  assert.equal(saveCurveSmooth(brokenStorage, false), false);
+  assert.equal(saveCurveSmooth(brokenStorage, true), true);
+
+  // saveCurveSmooth persists "1" / "0" and returns normalized boolean.
+  assert.equal(saveCurveSmooth(storage, false), false);
+  assert.equal(mem.get(CURVE_SMOOTH_KEY), "0");
+  assert.equal(loadCurveSmooth(storage), false);
+  assert.equal(saveCurveSmooth(storage, true), true);
+  assert.equal(mem.get(CURVE_SMOOTH_KEY), "1");
+  assert.equal(loadCurveSmooth(storage), true);
+
+  // Symmetric EN/ZH i18n menu labels.
+  assert.equal(EN["home.widget.menu.smooth_curve"], "Smooth curve");
+  assert.equal(ZH["home.widget.menu.smooth_curve"], "平滑曲线");
+});
+
+test("T-0332 high-res CURVE_WINDOW_META, 5-tick desktop X-axis, dot decluttering, hover math, and swimlane downsampling", () => {
+  assert.deepEqual(
+    Object.fromEntries(CURVE_WINDOWS.map((w) => [w, [CURVE_WINDOW_META[w].bucketMin, CURVE_WINDOW_META[w].bucketCount]])),
+    { "1h": [1, 60], "6h": [5, 72], "24h": [15, 96], "7d": [120, 84], "30d": [360, 120] },
+  );
+  // Desktop 5-tick vs compact 3-tick X-axis.
+  assert.deepEqual(curveXAxisTicks("1h", { compact: false }).map((x) => x.label), ["-1h", "-45m", "-30m", "-15m", "now"]);
+  assert.deepEqual(curveXAxisTicks("6h", { compact: false }).map((x) => x.label), ["-6h", "-4.5h", "-3h", "-1.5h", "now"]);
+  assert.deepEqual(curveXAxisTicks("24h", { compact: false, nowLabel: "现在" }).map((x) => x.label), ["-24h", "-18h", "-12h", "-6h", "现在"]);
+  assert.equal(curveXAxisTicks("7d", { compact: false }).length, 5);
+  assert.equal(curveXAxisTicks("30d", { compact: false }).length, 5);
+  assert.equal(curveXAxisTicks("1h", { compact: true }).length, 3);
+
+  // Dot decluttering: <= 20 keeps all non-zero; > 20 keeps peak + latest only.
+  const pts12 = Array.from({ length: 12 }, (_, i) => ({ x: i * 10, y: 50 - i, value: i > 0 ? i * 10 : 0 }));
+  assert.equal(selectCurveHighlightPoints(pts12).length, 11);
+  const pts60 = Array.from({ length: 60 }, (_, i) => ({
+    x: i * 4,
+    y: 50,
+    value: i === 20 ? 9000 : (i === 55 ? 1200 : (i < 55 && i % 3 === 0 ? 500 : 0)),
+  }));
+  const picked = selectCurveHighlightPoints(pts60);
+  assert.deepEqual(picked.map((p) => [p.index, p.kind]), [[20, "peak"], [55, "latest"]]);
+  assert.deepEqual(selectCurveHighlightPoints(Array.from({ length: 60 }, (_, i) => ({ x: i, y: 50, value: 0 }))), []);
+
+  // Hover bucket index & time range formatting.
+  assert.equal(curveBucketIndexFromX(38, { left: 38, width: 272 }, 60), 0);
+  assert.equal(curveBucketIndexFromX(310, { left: 38, width: 272 }, 60), 59);
+  assert.equal(curveBucketIndexFromX(174, { left: 38, width: 272 }, 60), 30);
+  assert.equal(formatBucketTimeRange({ at: "2026-12-05T14:41:00Z" }, { windowLabel: "1h", bucketMin: 1, utc: true }), "14:41–14:42");
+  assert.equal(formatBucketTimeRange({ at: "2026-12-05T14:00:00Z" }, { windowLabel: "24h", bucketMin: 15, utc: true }), "14:00–14:15");
+  assert.equal(formatBucketTimeRange({ at: "2026-12-04T14:00:00Z" }, { windowLabel: "7d", bucketMin: 120, utc: true }), "12/04 14:00–16:00");
+  assert.equal(formatBucketTimeRange({ at: "2026-12-04T20:00:00Z" }, { windowLabel: "30d", bucketMin: 360, utc: true }), "12/04 20:00–12/05 02:00");
+
+  // Swimlane downsampling exact divisors for all windows (desktop & compact) + sum conservation.
+  const expectedDesktop = { "1h": 20, "6h": 24, "24h": 24, "7d": 21, "30d": 24 };
+  const expectedCompact = { "1h": 15, "6h": 18, "24h": 16, "7d": 14, "30d": 15 };
+  for (const w of CURVE_WINDOWS) {
+    const meta = CURVE_WINDOW_META[w];
+    const raw = Array.from({ length: meta.bucketCount }, (_, i) => i + 1);
+    const expectedSum = raw.reduce((a, b) => a + b, 0);
+    const deskCells = downsampleLaneBuckets(raw, swimlaneTargetCells(w, { compact: false }), { windowLabel: w });
+    assert.equal(deskCells.length, expectedDesktop[w], `${w} desktop cell count`);
+    assert.equal(deskCells.reduce((a, c) => a + c.value, 0), expectedSum, `${w} desktop sum conserved`);
+    const compCells = downsampleLaneBuckets(raw, swimlaneTargetCells(w, { compact: true }), { windowLabel: w });
+    assert.equal(compCells.length, expectedCompact[w], `${w} compact cell count`);
+    assert.equal(compCells.reduce((a, c) => a + c.value, 0), expectedSum, `${w} compact sum conserved`);
+  }
+  // Short legacy arrays (<= targetCells) keep 1:1 without merging.
+  assert.equal(downsampleLaneBuckets([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], 20).length, 12);
+
+  // Intensity scaling: 0 -> 0, peak -> 100, small active -> [28..100].
+  const built = buildSwimlaneCells([
+    { id: "s1", buckets: [0, 100, 1000] },
+    { id: "s2", buckets: [500, 0, 0] },
+  ], { windowLabel: "1h", compact: false });
+  assert.equal(built.globalPeak, 1000);
+  assert.deepEqual(built.lanes[0].cells.map((c) => c.intensityPct), [0, 35, 100]);
+  assert.deepEqual(built.lanes[1].cells.map((c) => c.intensityPct), [64, 0, 0]);
+});
+
+test("T-0332 regressions: parseTimestampMs Unix seconds, buildSwimlaneCells alignment & all-zero globalPeak", () => {
+  // Unix seconds (1764943200 = 2025-12-05T14:00:00Z) must scale to ms (not 1970).
+  assert.equal(parseTimestampMs(1764943200), 1764943200_000);
+  assert.equal(parseTimestampMs("1764943200"), 1764943200_000);
+  assert.equal(parseTimestampMs(1764943200_000), 1764943200_000);
+  assert.equal(parseTimestampMs("2026-12-05T14:41:00Z"), Date.parse("2026-12-05T14:41:00Z"));
+  assert.ok(Number.isNaN(parseTimestampMs(0)));
+  assert.ok(Number.isNaN(parseTimestampMs(-100)));
+  assert.ok(Number.isNaN(parseTimestampMs("")));
+  assert.ok(Number.isNaN(parseTimestampMs(null)));
+
+  // formatBucketTimeRange handles Unix seconds cleanly (Dec 2025, not Jan 1970).
+  assert.equal(
+    formatBucketTimeRange({ at: 1764943200 }, { windowLabel: "7d", bucketMin: 120, utc: true }),
+    "12/05 14:00–16:00",
+  );
+  assert.equal(
+    formatBucketTimeRange({ start: 1764943200 }, { windowLabel: "1h", bucketMin: 1, utc: true }),
+    "14:00–14:01",
+  );
+  const unixCells = downsampleLaneBuckets([100, 200], 2, {
+    bucketsMeta: [{ at: 1764943200 }, { at: 1764943260 }],
+    windowLabel: "1h",
+    bucketMin: 1,
+  });
+  assert.equal(new Date(unixCells[0].startAt).getUTCFullYear(), 2025);
+  assert.equal(unixCells[1].startAt - unixCells[0].startAt, 60_000);
+
+  // buildSwimlaneCells aligns sibling lanes when one has buckets: [] or shorter buckets.
+  const meta60 = Array.from({ length: 60 }, (_, i) => ({ at: 1764943200 + i * 60 }));
+  const aligned = buildSwimlaneCells([
+    { id: "full", buckets: Array.from({ length: 60 }, (_, i) => (i === 59 ? 1200 : 0)) },
+    { id: "empty", buckets: [] },
+    { id: "short", buckets: [300, 600] },
+  ], { bucketsMeta: meta60, windowLabel: "1h", compact: false });
+  assert.equal(aligned.lanes[0].cells.length, 20);
+  assert.equal(aligned.lanes[1].cells.length, 20);
+  assert.equal(aligned.lanes[2].cells.length, 20);
+  assert.equal(aligned.lanes[1].cells.every((c) => c.value === 0 && c.intensityPct === 0), true);
+  // Short lane was right-aligned to `now` so its values land in the final cell.
+  assert.equal(aligned.lanes[2].cells[19].value, 900);
+  assert.equal(aligned.lanes[2].cells[0].value, 0);
+
+  // All-zero data reports globalPeak === 0 (never inflated to 1).
+  const allZero = buildSwimlaneCells([
+    { id: "z1", buckets: new Array(60).fill(0) },
+    { id: "z2", buckets: [] },
+  ], { bucketsMeta: meta60, windowLabel: "1h", compact: false });
+  assert.equal(allZero.globalPeak, 0);
+  assert.equal(allZero.lanes[0].cells.length, 20);
+  assert.equal(allZero.lanes[1].cells.length, 20);
+  assert.ok(allZero.lanes.every((l) => l.cells.every((c) => c.intensityPct === 0)));
 });
 
 test("graph-presence simplified mode draws rings + dot without text badges/pills and respects backdropParked", () => {

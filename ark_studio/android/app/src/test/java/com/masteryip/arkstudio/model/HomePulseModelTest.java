@@ -294,4 +294,32 @@ public class HomePulseModelTest {
         assertEquals(1, agg.devices.online);
         assertEquals(3, agg.devices.items.get(0).runningJobs);
     }
+
+    @Test
+    public void downsampleBucketsPreservesTotalAndUsesExactDivisorsForT0332Windows() {
+        int[][] cases = {
+                {12, 12},   // legacy 1h
+                {14, 14},   // legacy 7d
+                {60, 15},   // T-0332 1h (1m -> 4m)
+                {72, 18},   // T-0332 6h (5m -> 20m)
+                {96, 16},   // T-0332 24h (15m -> 90m)
+                {84, 14},   // T-0332 7d (2h -> 12h)
+                {120, 15},  // T-0332 30d (6h -> 48h)
+        };
+        for (int[] c : cases) {
+            int rawLen = c[0];
+            int expectedCells = c[1];
+            long[] raw = new long[rawLen];
+            long rawSum = 0L;
+            for (int i = 0; i < rawLen; i++) {
+                raw[i] = (i + 1) * 10L;
+                rawSum += raw[i];
+            }
+            long[] down = HomePulseModel.downsampleBuckets(raw, 18);
+            assertEquals("rawLen=" + rawLen, expectedCells, down.length);
+            long downSum = 0L;
+            for (long v : down) downSum += v;
+            assertEquals("sum mismatch for rawLen=" + rawLen, rawSum, downSum);
+        }
+    }
 }

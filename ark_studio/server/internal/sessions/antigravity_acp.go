@@ -241,11 +241,20 @@ func (m *Manager) agyACPPromptBlocks(s *Session, text string, images []string) [
 }
 
 // antigravityACPBegin starts the ACP handshake for a newly launched process.
+// reminder is the rules reminder (preamble.go) every prompt after this
+// process's first one carries: the session block went into the first message
+// of a new conversation only, and a compaction can drop it.
 func (m *Manager) antigravityACPBegin(s *Session, text string, entries []*pyjson.Object, resumeID, cwdDir string,
-	addDirs []string, model, effort, access string, retry func()) {
+	addDirs []string, model, effort, access, reminder string, retry func()) {
 	cappedDirs := addDirs
 	if len(cappedDirs) > antigravityMaxAddDirs {
 		cappedDirs = cappedDirs[:antigravityMaxAddDirs]
+	}
+	// A fresh conversation's first prompt is text and already carries the
+	// block; a resumed one, or one that starts without a message, does not.
+	var from int64 = 1
+	if resumeID != "" || pytext.Strip(text) == "" {
+		from = 0
 	}
 	st := pyjson.NewObject(
 		"phase", "init",
@@ -262,6 +271,8 @@ func (m *Manager) antigravityACPBegin(s *Session, text string, entries []*pyjson
 		"step_seq", int64(0),
 		"text_step", int64(0),
 		"active_prompt_id", int64(0),
+		"rules_reminder_from", from,
+		"prompts_sent", int64(0),
 		"tool_steps", pyjson.NewObject(),
 		"tool_names", pyjson.NewObject(),
 		"tool_args", pyjson.NewObject(),
@@ -275,6 +286,7 @@ func (m *Manager) antigravityACPBegin(s *Session, text string, entries []*pyjson
 	m.mu.Lock()
 	s.Meta.Set("antigravity_acp", st)
 	s.agyACPRetry = retry
+	s.agyRulesReminder = reminder
 	m.saveLocked(s)
 	p := s.proc
 	m.mu.Unlock()
@@ -360,6 +372,20 @@ func (m *Manager) agyACPStartPrompt(s *Session, text string, images []string, di
 		m.mu.Unlock()
 		return 0, serr("Antigravity ACP session is not ready", 409, "")
 	}
+	// Every prompt after the one that carried the session block repeats the
+	// rules (rulesReminder, preamble.go): Antigravity keeps no copy of them,
+	// and a compaction can drop them from its history.
+	if reminder := s.agyRulesReminder; reminder != "" {
+		on := true
+		if v := s.Meta.Value("rules_reminder"); v != nil {
+			on = pyjson.Truthy(v)
+		}
+		n := intOr(st.Value("prompts_sent"), 0)
+		if on && n >= intOr(st.Value("rules_reminder_from"), 0) && pytext.Strip(text) != "" {
+			text = reminder + "\n\n---\n\n" + text
+		}
+		st.Set("prompts_sent", int64(n+1))
+	}
 	prevPromptID := intOr(st.Value("active_prompt_id"), 0)
 	if steering && prevPromptID > 0 {
 		agyACPSupersededLocked(st).Set(strconv.FormatInt(prevPromptID, 10), true)
@@ -413,7 +439,7 @@ func (m *Manager) antigravityACPSend(s *Session, text string, entries []*pyjson.
 	queue := func(note string) (string, error) {
 		m.mu.Lock()
 		if item == nil {
-			item = codexQueueLocked(s, display, note)
+			item = codexQueueLocked(s, text, note, entries...)
 		} else {
 			item.Set("status", "queued").Set("error", note)
 		}
@@ -514,14 +540,17 @@ func (m *Manager) antigravityACPDrain(s *Session) {
 		return
 	}
 	next.Set("status", "delivered").Set("delivered_at", NowISO()).Set("channel", "stdin").Set("error", "")
-	text := strOr(next.Value("text"))
+	text, media := strOr(next.Value("text")), steerContextLocked(next)
 	m.saveLocked(s)
 	m.mu.Unlock()
-	if _, err := m.agyACPStartPrompt(s, text, nil, text, true, false); err != nil {
+	entries := m.steerEntries(s, media) // the images pasted with it
+	if _, err := m.agyACPStartPrompt(s, composeMessage(text, entries), m.codexImagePaths(s, entries), text+contextMarker(entries), true, false); err != nil {
 		m.mu.Lock()
 		next.Set("status", "failed").Set("error", err.Error())
 		m.saveLocked(s)
 		m.mu.Unlock()
+	} else {
+		m.recordMedia(s, entries)
 	}
 	m.notify(s, "turn")
 }
@@ -929,6 +958,14 @@ func (m *Manager) agyACPUpdate(s *Session, params *pyjson.Object) []string {
 			steps.Set(callID, step)
 		}
 		name := strOr(upd.Value("name"))
+		if name == "" {
+			if title := strings.TrimSpace(strOr(upd.Value("title"))); strings.HasPrefix(title, "Run ") {
+				cand := strings.TrimSpace(strings.TrimPrefix(title, "Run "))
+				if cand != "" && !strings.ContainsAny(cand, " \t\r\n") {
+					name = cand
+				}
+			}
+		}
 		if name != "" {
 			names.Set(callID, name)
 		} else {
