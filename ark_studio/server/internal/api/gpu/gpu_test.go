@@ -149,4 +149,29 @@ func TestPaths(t *testing.T) {
 	if !ok || !errors.As(err, &ae) || ae.Status != 403 {
 		t.Fatalf("task post without session: %v %v", ok, err)
 	}
+	ok, err = h.TaskPost(&fakeCtx{}, "/api/task-agent/v1/gpu/workflows")
+	if !ok || !errors.As(err, &ae) || ae.Status != 403 {
+		t.Fatalf("task workflow post without session: %v %v", ok, err)
+	}
+}
+
+func TestWorkflowRoutesAndGroupIDFilter(t *testing.T) {
+	f, err := listQuery(&fakeCtx{q: pyurl.Values{"group_id": {"wf_123"}}})
+	if err != nil || f.GroupID != "wf_123" {
+		t.Fatalf("group_id filter: %+v %v", f, err)
+	}
+	h := Handlers{Svc: func() *gpudom.Service { return &gpudom.Service{} }}
+	// POST /api/gpu/workflows and /api/agent/v1/gpu/workflows are recognized (return handled=true, 403 from fakeCtx.Require).
+	for _, p := range []string{"/api/gpu/workflows"} {
+		ok, err := h.Post(&fakeCtx{}, p, pyjson.NewObject("steps", []any{}))
+		var ae *api.Error
+		if !ok || !errors.As(err, &ae) || ae.Status != 403 {
+			t.Fatalf("Post(%s): ok=%v err=%v", p, ok, err)
+		}
+	}
+	ok, err := h.AgentPost(&fakeCtx{}, "/api/agent/v1/gpu/workflows", pyjson.NewObject("steps", []any{}))
+	var ae *api.Error
+	if !ok || !errors.As(err, &ae) || ae.Status != 403 {
+		t.Fatalf("AgentPost(/api/agent/v1/gpu/workflows): ok=%v err=%v", ok, err)
+	}
 }

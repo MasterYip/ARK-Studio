@@ -3,10 +3,13 @@ package server
 // Runtime pulse & slim openProject tests (T-0237 / T-0238 / T-0241).
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"arkstudio/go/internal/compat/pyjson"
+	"arkstudio/go/internal/gpu"
 	"arkstudio/go/internal/platform/clock"
 	"arkstudio/go/internal/sessions"
 )
@@ -347,5 +350,102 @@ func TestRuntimePulsePendingSessionsFollowDoneUnreadPref(t *testing.T) {
 	nbOn := ovOn.body["runtime_pulse"].(map[string]any)["needs_breakdown"].(map[string]any)
 	if nbOn["agent"] != float64(2) || nbOn["agent_unread"] != float64(2) {
 		t.Fatalf("expected agent=2/unread=2 with done_unread=true, got %v", nbOn)
+	}
+}
+
+func TestRuntimePulseSSHGPUNoNoneStringsAndTelemetryFallback(t *testing.T) {
+	root := t.TempDir()
+	cfgPath := filepath.Join(root, "gpu_servers.yaml")
+	cfg := `enabled: true
+defaults:
+  user: alice
+servers:
+  - name: gpu-rich
+    host: gpu.example.internal
+  - name: ext-none
+    backend: external_script
+    backend_config:
+      script: /usr/local/bin/mock-sched
+      probe: false
+      telemetry_level: none
+queue:
+  enabled: true
+  poll_seconds: 300
+`
+	if err := os.WriteFile(cfgPath, []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ARK_GPU_SERVERS_CONFIG", cfgPath)
+	t.Setenv("ARK_GPU_QUEUE_DB", filepath.Join(root, "queue.sqlite3"))
+	t.Setenv("ARK_GPU_PROBE", "")
+	app, err := NewApp(Config{
+		Root:         filepath.Join(root, "projects"),
+		NoDemo:       true,
+		SessionsRoot: filepath.Join(root, "sessions"),
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(app.Close)
+	t.Cleanup(func() { app.gpu().Close() })
+	app.Bind("127.0.0.1", 8765)
+
+	svc := app.gpu()
+	svc.Replay = true
+	svc.Runner = func(_ *pyjson.Object, _ int) gpu.CommandResult {
+		return gpu.CommandResult{Stdout: "0, RTX 4090, 24564, 1000, 10\n"}
+	}
+	svc.SystemRunner = func(_ *pyjson.Object, _ int) gpu.CommandResult {
+		return gpu.CommandResult{Stdout: "__ARK_LOAD__\n0.5 0.4 0.3\n__ARK_NPROC__\n8\n__ARK_CPU__\n82.0 id\n"}
+	}
+
+	created := mustOK(t, gpuCall(t, app, "POST", "/api/projects", map[string]any{"name": "PulseGPU"}, nil), "create project")
+	summary := created.body["summary"].(map[string]any)
+	registerGPU(t, summary["path"].(string), "gpu-rich", "ext-none")
+
+	// Warm probe cache for both servers and submit a queued job (empty group_id / external_id / external_state).
+	mustOK(t, gpuCall(t, app, "POST", "/api/gpu/probe", map[string]any{"fresh": true}, nil), "probe")
+	mustOK(t, gpuCall(t, app, "POST", "/api/gpu/jobs", map[string]any{
+		"server": "gpu-rich", "job": "pulse-check", "command": "echo hi",
+	}, nil), "submit job")
+
+	ov := mustOK(t, gpuCall(t, app, "GET", "/api/project/overview", nil, nil), "overview")
+	pulse := ov.body["runtime_pulse"].(map[string]any)
+	g := pulse["gpu"].(map[string]any)
+	servers, _ := g["servers"].([]any)
+	if len(servers) != 2 {
+		t.Fatalf("expected 2 servers in runtime_pulse.gpu.servers, got %d (%v)", len(servers), g)
+	}
+	byName := map[string]map[string]any{}
+	for _, raw := range servers {
+		m := raw.(map[string]any)
+		byName[m["name"].(string)] = m
+	}
+	richSrv := byName["gpu-rich"]
+	if richSrv == nil {
+		t.Fatalf("missing gpu-rich server in pulse: %v", byName)
+	}
+	if _, hasNote := richSrv["telemetry_note"]; hasNote {
+		t.Fatalf("ssh_gpu server must omit telemetry_note when absent, got %q", richSrv["telemetry_note"])
+	}
+	if richSrv["backend"] != "ssh_gpu" || richSrv["telemetry_level"] != "rich" {
+		t.Fatalf("ssh_gpu fallback mismatch: backend=%v telemetry_level=%v", richSrv["backend"], richSrv["telemetry_level"])
+	}
+	extSrv := byName["ext-none"]
+	if extSrv == nil {
+		t.Fatalf("missing ext-none server in pulse: %v", byName)
+	}
+	if extSrv["backend"] != "external_script" || extSrv["telemetry_level"] != "none" {
+		t.Fatalf("external_script telemetry_level='none' must be preserved: %v", extSrv)
+	}
+	items, _ := g["items"].([]any)
+	if len(items) == 0 {
+		t.Fatalf("expected queued job in runtime_pulse.gpu.items, got %v", g)
+	}
+	job0 := items[0].(map[string]any)
+	for _, field := range []string{"group_id", "external_id", "external_state"} {
+		if job0[field] == "None" {
+			t.Fatalf("runtime_pulse job.%s leaked literal 'None': %v", field, job0)
+		}
 	}
 }

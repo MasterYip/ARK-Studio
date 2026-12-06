@@ -342,6 +342,7 @@ export function createPluginRegistry({ schedule = null } = {}) {
   const keybindings = new Map();     // uid -> entry
   const statusBar = new Map();       // fullKey (pluginId:id) -> entry
   const slots = new Map();           // uid -> entry
+  const navTabs = new Map();         // uid -> entry
   const views = new Map();           // uid -> entry
   const viewsContainers = new Map(); // uid -> entry
   const configs = new Map();         // pluginId -> config schema
@@ -520,6 +521,7 @@ export function createPluginRegistry({ schedule = null } = {}) {
           mode: ["before", "after", "replace"].includes(slot.mode) ? slot.mode : "after",
           entry: String(slot.entry || ""),
           component: String(slot.component || ""),
+          height: Number.isFinite(Number(slot.height)) && Number(slot.height) > 0 ? Math.round(Number(slot.height)) : 0,
           render: typeof slot.render === "function" ? slot.render : null,
           when: String(slot.when || ""),
           order: seq,
@@ -528,6 +530,31 @@ export function createPluginRegistry({ schedule = null } = {}) {
         notify();
         return addCleanup(() => {
           if (slots.delete(uid)) notify();
+        });
+      },
+
+      registerNavTab(tab) {
+        if (disposed || !tab?.id) return () => {};
+        const uid = `navtab:${pid}:${String(tab.id)}`;
+        const entry = {
+          uid,
+          id: String(tab.id),
+          pluginId: pid,
+          title: String(tab.title || ""),
+          titles: tab.titles && typeof tab.titles === "object" ? { ...tab.titles } : {},
+          icon: String(tab.icon || "puzzle"),
+          entry: String(tab.entry || ""),
+          order: Number.isFinite(Number(tab.order)) ? Number(tab.order) : 0,
+          when: String(tab.when || ""),
+          seq: ++seq,
+        };
+        navTabs.set(uid, entry);
+        notify();
+        return addCleanup(() => {
+          if (navTabs.get(uid) === entry) {
+            navTabs.delete(uid);
+            notify();
+          }
         });
       },
 
@@ -621,6 +648,9 @@ export function createPluginRegistry({ schedule = null } = {}) {
             render: renderSlot ? (ctx) => renderSlot(slot, ctx) : null,
           });
         }
+        for (const tab of contrib.navTabs || []) {
+          scope.registerNavTab(tab);
+        }
       },
 
       dispose() {
@@ -687,6 +717,12 @@ export function createPluginRegistry({ schedule = null } = {}) {
     return context ? list.filter((s) => evaluateWhen(s.when, context)) : list;
   }
 
+  function getNavTabs(context = null) {
+    const list = [...navTabs.values()]
+      .sort((a, b) => (a.order - b.order) || (a.seq - b.seq));
+    return context ? list.filter((tab) => evaluateWhen(tab.when, context)) : list;
+  }
+
   function getViews(context = null) {
     const list = [...views.values()].sort((a, b) => a.order - b.order);
     return context ? list.filter((v) => evaluateWhen(v.when, context)) : list;
@@ -706,8 +742,8 @@ export function createPluginRegistry({ schedule = null } = {}) {
 
   function hasActiveExtensions() {
     return commands.size > 0 || menus.size > 0 || keybindings.size > 0
-      || statusBar.size > 0 || slots.size > 0 || views.size > 0
-      || viewsContainers.size > 0 || configs.size > 0;
+      || statusBar.size > 0 || slots.size > 0 || navTabs.size > 0
+      || views.size > 0 || viewsContainers.size > 0 || configs.size > 0;
   }
 
   function snapshot() {
@@ -717,6 +753,7 @@ export function createPluginRegistry({ schedule = null } = {}) {
       keybindings: keybindings.size,
       statusBar: statusBar.size,
       slots: slots.size,
+      navTabs: navTabs.size,
       views: views.size,
       viewsContainers: viewsContainers.size,
       configs: configs.size,
@@ -739,6 +776,7 @@ export function createPluginRegistry({ schedule = null } = {}) {
     getKeybindings,
     getStatusBarItems,
     getSlots,
+    getNavTabs,
     getViews,
     getViewContainers,
     getConfigSchema,

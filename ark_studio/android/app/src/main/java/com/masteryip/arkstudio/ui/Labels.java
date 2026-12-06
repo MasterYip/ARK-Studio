@@ -48,6 +48,8 @@ public final class Labels {
         put("review", R.string.status_review);
         put("blocked", R.string.status_blocked);
         put("done", R.string.status_done);
+        put("stalled", R.string.status_stalled);
+        put("quiet", R.string.status_quiet);
         put("abandoned", R.string.label_abandoned);
         put("archived", R.string.status_archived);
         // Run, GPU job, steer and approval states

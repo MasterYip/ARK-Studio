@@ -63,12 +63,67 @@ export function gpuOwnership(gpu, processes, jobs, { processUtilAvailable = fals
 
 const ACTIVE_JOB = ["starting", "running"];
 
-/** True when one of `jobs` (this project's) owns a process on any GPU of the server. */
+/**
+ * Determine honest telemetry display mode for a probed compute server:
+ * - "rich": per-GPU nvidia-smi telemetry + host CPU/RAM
+ * - "process": host CPU/RAM + process tracking (ssh_exec, local_exec, gpu:false)
+ * - "external": external scheduler (Slurm / external_script with probe metadata)
+ * - "none": external scheduler with telemetry disabled
+ */
+export function serverTelemetryMode(server) {
+  const tl = String(server?.telemetry_level || "").toLowerCase();
+  if (tl === "rich" || tl === "process" || tl === "external" || tl === "none") return tl;
+  const backend = String(server?.backend || "ssh_gpu").toLowerCase();
+  if (backend === "slurm" || backend === "external_script") return "external";
+  if (backend === "ssh_exec" || backend === "local_exec" || server?.gpu === false) return "process";
+  return "rich";
+}
+
+/** True when an active job on a server represents non-GPU / direct / external occupancy. */
+function isNonGPUOccupiedJob(server, job) {
+  const mode = serverTelemetryMode(server);
+  if (mode !== "rich") return true;
+  if (!(server?.gpus || []).length) return true;
+  if (String(job?.execution_mode || "") === "direct") return true;
+  const hasIndices = Array.isArray(job?.gpu_indices) && job.gpu_indices.length > 0;
+  if (!hasIndices && job?.gpu_count === 0) return true;
+  if (!hasIndices && job?.backend && job.backend !== "ssh_gpu") return true;
+  return false;
+}
+
+/**
+ * True when one of `jobs` (this project's) owns a process on any GPU of the
+ * server, or runs an active CPU / direct / external job on the server.
+ */
 export function serverOccupied(server, jobs) {
   const system = server?.system || {};
   const mine = (jobs || []).filter((job) => ACTIVE_JOB.includes(job.status) && job.server === server?.server);
   if (!mine.length) return false;
+  if (mine.some((job) => isNonGPUOccupiedJob(server, job))) return true;
   return (server?.gpus || []).some((gpu) => gpuOwnership(gpu, system.processes || [], mine).jobs.length > 0);
+}
+
+/** Concise resource/mode tags for a queue job row. */
+export function jobBadges(job) {
+  if (!job) return [];
+  const badges = [];
+  const mode = String(job.execution_mode || "managed");
+  const gpuCount = job.gpu_count != null ? Number(job.gpu_count) : (job.gpu_indices?.length || 0);
+  if (mode === "direct") {
+    badges.push({ kind: "direct", labelKey: "tasks.gpu.badge_direct" });
+  } else if (gpuCount === 0) {
+    badges.push({ kind: "cpu", labelKey: "tasks.gpu.badge_cpu" });
+  } else if (Number(job.cpu_cores) > 0 || Number(job.min_free_ram_mb) > 0) {
+    badges.push({ kind: "mixed", labelKey: "tasks.gpu.badge_mixed" });
+  }
+  if (job.group_id || (Array.isArray(job.depends_on) && job.depends_on.length > 0)) {
+    badges.push({ kind: "dag", labelKey: "tasks.gpu.badge_dag" });
+  }
+  const backend = String(job.backend || "");
+  if (backend === "slurm") badges.push({ kind: "backend", labelKey: "tasks.gpu.backend_slurm" });
+  else if (backend === "external_script") badges.push({ kind: "backend", labelKey: "tasks.gpu.backend_external" });
+  else if (backend === "local_exec") badges.push({ kind: "backend", labelKey: "tasks.gpu.backend_local" });
+  return badges;
 }
 
 /**

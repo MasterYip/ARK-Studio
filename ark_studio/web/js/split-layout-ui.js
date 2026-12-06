@@ -16,9 +16,9 @@
 import { h, clear, richText, adoptIntoPage, typeColor, statusColor, fmtDate, isImageUrl } from "./dom.js";
 import { t, typeLabel, statusLabel, impLabel } from "./i18n.js";
 import { icon } from "./icons.js";
-import { api, mediaUrl } from "./api.js";
+import { api, mediaUrl, authenticatedUrl } from "./api.js";
 import { openImageLightbox, openMediaLightbox } from "./image-viewer.js";
-import { mediaSource, mediaPreviewable } from "./editor-media.js";
+import { mediaPreviewable } from "./editor-media.js";
 import { mediaKinds } from "./node-model.js";
 import { commentsSection } from "./comments.js";
 import { reviewPanel, acceptUnit, sendBackUnit } from "./needs-ui.js";
@@ -130,6 +130,16 @@ function renderCommentsWidget(container, unit, ctx, onReload) {
   container.appendChild(sec);
 }
 
+export function resolveSplitMediaUrl(item) {
+  if (!item || typeof item !== "object") return "";
+  const resolved = mediaUrl(item);
+  if (resolved) return resolved;
+  if (item.id !== undefined && item.id !== null && String(item.id).trim() !== "") {
+    return authenticatedUrl(`/api/media/${encodeURIComponent(item.id)}/raw`);
+  }
+  return "";
+}
+
 function renderMediaWidget(container, unit) {
   if (!unit) {
     container.appendChild(h("div", { class: "ark-split-empty muted" }, t("split.no_unit")));
@@ -142,9 +152,9 @@ function renderMediaWidget(container, unit) {
   }
   const strip = h("div", { class: "ark-split-media-strip" });
   items.forEach((item, index) => {
-    const src = mediaSource(item, unit) || mediaUrl(item.id);
+    const src = resolveSplitMediaUrl(item);
     const caption = item.caption || item.filename || item.url || `#${index + 1}`;
-    const isImg = Boolean(item.is_image || item.kind === "image" || isImageUrl(src));
+    const isImg = Boolean(item.is_image || item.kind === "image" || isImageUrl(item.url || src));
     const card = h("button", {
       class: "ark-split-media-card",
       type: "button",
@@ -155,14 +165,14 @@ function renderMediaWidget(container, unit) {
             items,
             index,
             title: unit.title || unit.uid || "",
-            srcOf: (m) => mediaSource(m, unit) || mediaUrl(m.id),
+            srcOf: (m) => resolveSplitMediaUrl(m),
           });
-        } else if (isImg) {
+        } else if (isImg && src) {
           openImageLightbox({ src, alt: caption, title: caption });
         }
       },
     },
-      isImg
+      isImg && src
         ? h("img", { class: "ark-split-media-thumb", src, alt: caption, loading: "lazy" })
         : h("div", { class: "ark-split-media-file" }, icon("file", "sm"), h("span", null, item.kind || t("split.widget.media"))),
       h("span", { class: "ark-split-media-cap" }, caption));
@@ -240,20 +250,54 @@ function renderOutlineWidget(container, unit, { ctx, onHeadingClick } = {}) {
   container.append(...[facts, toc, linkSec].filter(Boolean));
 }
 
-function renderCustomWidget(container, widget) {
+function renderCustomWidget(container, widget, { onCleanup = null } = {}) {
   const html = String(widget?.html || "").trim();
   if (!html) {
     container.appendChild(h("div", { class: "ark-split-empty muted" }, t("split.custom_empty")));
     return;
   }
   if (/^\s*(?:<!doctype|<html\b)/i.test(html)) {
+    const channel = `split-${Math.random().toString(36).slice(2)}-${Date.now().toString(36)}`;
     const iframe = h("iframe", {
       class: "ark-split-custom-frame",
       sandbox: "allow-scripts",
       referrerpolicy: "no-referrer",
-      srcdoc: html,
+      src: "plugin-frame.html",
       title: widget.viewId || widget.pluginId || t("split.widget.custom"),
     });
+    const onMessage = (event) => {
+      if (!iframe.isConnected) {
+        window.removeEventListener("message", onMessage);
+        return;
+      }
+      if (event.source !== iframe.contentWindow) return;
+      const data = event.data;
+      if (data?.type === "ark-plugin-frame") {
+        const theme = document.documentElement.dataset.theme === "dark" ? "dark" : "light";
+        iframe.contentWindow.postMessage({
+          type: "ark-plugin-load",
+          channel,
+          html,
+          granted: [],
+          manifest: { id: String(widget.pluginId || "custom-pane"), name: String(widget.viewId || "Custom"), version: "1.0.0" },
+          state: { visible: true, theme, lang: document.documentElement.lang || "en", location: "main" },
+        }, "*");
+        return;
+      }
+      const isValidEscape = (data?.type === "ark-plugin-escape" && data?.channel === channel)
+        || (data?.type === "ark-split-escape" && (!data?.channel || data.channel === channel));
+      if (isValidEscape && document.activeElement === iframe) {
+        window.dispatchEvent(new CustomEvent("ark:split-escape", {
+          detail: {
+            pluginId: String(widget.pluginId || ""),
+            fromSplitWidget: true,
+            frame: iframe,
+          },
+        }));
+      }
+    };
+    window.addEventListener("message", onMessage);
+    onCleanup?.(() => window.removeEventListener("message", onMessage));
     container.appendChild(iframe);
     return;
   }
@@ -265,7 +309,7 @@ function renderCustomWidget(container, widget) {
 /**
  * Mount a real ARK native widget (or sanitized custom widget) inside `container`.
  */
-export function mountNativeWidget(container, widget, { ctx = null, unit = null, onReload = null, onHeadingClick = null } = {}) {
+export function mountNativeWidget(container, widget, { ctx = null, unit = null, onReload = null, onHeadingClick = null, onCleanup = null } = {}) {
   clear(container);
   const kind = widget?.kind || "custom";
   const resolvedUnit = unit || ctx?.S?.detail || null;
@@ -277,7 +321,7 @@ export function mountNativeWidget(container, widget, { ctx = null, unit = null, 
     else if (kind === "media") renderMediaWidget(container, targetUnit);
     else if (kind === "review-bar") renderReviewBarWidget(container, targetUnit, ctx, onReload);
     else if (kind === "outline") renderOutlineWidget(container, targetUnit, { ctx, onHeadingClick });
-    else renderCustomWidget(container, widget);
+    else renderCustomWidget(container, widget, { onCleanup });
   };
 
   if (widget?.unit && widget.unit !== resolvedUnit?.uid && kind !== "custom") {
@@ -316,6 +360,12 @@ export function createSplitLayoutView({
 
   const root = h("div", { class: "ark-split-root" });
   const activeCleanups = [];
+  let renderCleanups = [];
+  const flushRenderCleanups = () => {
+    for (const fn of renderCleanups) { try { fn(); } catch { /* ignore */ } }
+    renderCleanups = [];
+  };
+  activeCleanups.push(flushRenderCleanups);
 
   const persist = (next) => {
     if (!storageKey) return;
@@ -429,6 +479,7 @@ export function createSplitLayoutView({
           unit: currentUnit,
           onReload: reloadUnit,
           onHeadingClick: scrollToHeading,
+          onCleanup: (fn) => renderCleanups.push(fn),
         });
       }
     }
@@ -509,6 +560,7 @@ export function createSplitLayoutView({
 
   function render() {
     if (destroyed) return;
+    flushRenderCleanups();
     clear(root);
     const totalPanes = countPanes(currentTree);
     const maxed = getMaximizedPane(currentTree);
@@ -576,9 +628,23 @@ export function createSplitLayoutView({
 
 const activeWorkspaces = new Map(); // id -> { id, pluginId, close }
 
-export function closeSplitWorkspace(id) {
+export function closeSplitWorkspace(id, opts = null) {
+  const ownerPluginId = opts && typeof opts === "object" && opts.pluginId !== undefined
+    ? String(opts.pluginId || "")
+    : null;
+  const allowed = (rec) => ownerPluginId === null || rec.pluginId === ownerPluginId;
+  if (!id) {
+    const list = [...activeWorkspaces.values()];
+    for (let i = list.length - 1; i >= 0; i -= 1) {
+      if (allowed(list[i])) {
+        list[i].close();
+        return true;
+      }
+    }
+    return false;
+  }
   const rec = activeWorkspaces.get(String(id || ""));
-  if (!rec) return false;
+  if (!rec || !allowed(rec)) return false;
   rec.close();
   return true;
 }
@@ -624,17 +690,53 @@ export function openSplitWorkspace({
     closed = true;
     activeWorkspaces.delete(key);
     document.removeEventListener("keydown", onEsc);
+    window.removeEventListener("message", onFrameMessage);
+    window.removeEventListener("ark:split-escape", onSplitEscape);
     view.destroy();
     overlay.remove();
     onClose?.();
   };
 
+  const canCloseOnEscape = () => {
+    if (document.querySelector(".modal-backdrop, .lightbox-backdrop")) return false;
+    const keys = [...activeWorkspaces.keys()];
+    return keys.length > 0 && keys[keys.length - 1] === key;
+  };
+
   const onEsc = (e) => {
-    if (e.key === "Escape") {
-      if (document.querySelector(".modal-backdrop, .lightbox-backdrop")) return;
+    if (e.key === "Escape" && !e.defaultPrevented && !e.isComposing) {
+      if (!canCloseOnEscape()) return;
       e.preventDefault();
       close();
     }
+  };
+
+  const onFrameMessage = (event) => {
+    if (event?.data?.type !== "ark-split-escape") return;
+    const frames = [...overlay.querySelectorAll("iframe")];
+    const match = frames.find((f) => f.contentWindow === event.source);
+    if (!match || document.activeElement !== match) return;
+    if (!canCloseOnEscape()) return;
+    close();
+  };
+
+  const onSplitEscape = (event) => {
+    if (!canCloseOnEscape()) return;
+    const top = activeWorkspaces.get(key);
+    if (!top) return;
+    const detail = event?.detail || {};
+    if (detail.fromSplitWidget === true) {
+      if (detail.frame && !overlay.contains(detail.frame)) return;
+      close();
+      return;
+    }
+    if (detail.pluginId) {
+      if (!top.pluginId || top.pluginId !== detail.pluginId) return;
+      close();
+      return;
+    }
+    const active = document.activeElement;
+    if (active && overlay.contains(active)) close();
   };
 
   const overlay = h("div", {
@@ -642,6 +744,7 @@ export function openSplitWorkspace({
     role: "dialog",
     "aria-modal": "true",
     "aria-label": title || t("split.workspace_title"),
+    tabindex: "-1",
     dataset: { workspaceId: key, ...(pluginId ? { pluginId } : {}) },
   },
     h("div", { class: "ark-split-workspace-bar" },
@@ -666,7 +769,11 @@ export function openSplitWorkspace({
 
   const mountRoot = document.getElementById("overlay-root") || document.body;
   mountRoot.appendChild(overlay);
+  overlay.tabIndex = -1;
+  overlay.focus?.({ preventScroll: true });
   document.addEventListener("keydown", onEsc);
+  window.addEventListener("message", onFrameMessage);
+  window.addEventListener("ark:split-escape", onSplitEscape);
 
   activeWorkspaces.set(key, { id: key, pluginId: String(pluginId || ""), close, view });
   return { id: key, close, view, overlay };

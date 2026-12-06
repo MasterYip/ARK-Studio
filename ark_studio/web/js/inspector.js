@@ -35,7 +35,8 @@ import {
 } from "./unit-edit.js";
 import { shellActive, viewHost, revealView, showView, ensureViewContainerMinWidth, render as renderWorkbench } from "./workbench.js";
 import {
-  hiddenInspectorSectionsForActivePlugins, pluginInspectorTitleActions, pluginInspectorSlots, PLUGINS_CHANGED,
+  hiddenInspectorSectionsForActivePlugins, pluginInspectorTitleActions, pluginInspectorSlots,
+  cleanupPluginSlots, PLUGINS_CHANGED,
 } from "./plugin-host.js";
 import { presenceDetailsLine } from "./presence-ui.js";
 import { inspectorReadOnly, savedMode } from "./read-edit-mode.js";
@@ -241,7 +242,12 @@ export function closeInspector(ctx) {
   ctx.S.selectedId = null;
   document.body.classList.remove("inspector-pinned");
   if (fullscreenLayers().some((layer) => layer.querySelector(".drawer"))) lockEscape(false);
-  for (const root of drawerRoots()) root.querySelectorAll(".drawer, .drawer-backdrop").forEach((el) => el.remove());
+  for (const root of drawerRoots()) {
+    root.querySelectorAll(".drawer, .drawer-backdrop").forEach((el) => {
+      cleanupPluginSlots(el);
+      el.remove();
+    });
+  }
   if (ctx.S.inspectorPane) showInspectorPlaceholder(ctx);
   renderWorkbench();
   window.dispatchEvent(new CustomEvent("ark:selection"));
@@ -319,7 +325,12 @@ function renderInspector(ctx, unit, {
   // Players of this node's open panel move into the rebuilt one (media-keep.js).
   const keptMedia = preview ? new Map() : collectLiveMedia(drawerRoots(), unit.id);
   if (!preview) {
-    for (const item of drawerRoots()) item.querySelectorAll(".drawer, .drawer-backdrop, .modal-backdrop").forEach((el) => el.remove());
+    for (const item of drawerRoots()) {
+      item.querySelectorAll(".drawer, .drawer-backdrop, .modal-backdrop").forEach((el) => {
+        cleanupPluginSlots(el);
+        el.remove();
+      });
+    }
   }
   let dirty = false;
   let tags = (unit.tags || []).filter((tag) => !/^(type|status|importance):/.test(tag));
@@ -1084,7 +1095,8 @@ function renderInspector(ctx, unit, {
     const after = items.filter((s) => s.mode === "after").map((s) => s.el);
     return replace.length ? [...before, ...replace, ...after] : [...before, ...nodes, ...after];
   };
-  const readAfterComments = [
+  const readMediaSection = readSection(t("inspector.media"), mediaList, "media");
+  const readAfterBeforeMedia = [
     markersFor({ tags }).length ? readSection(t("inspector.markers"),
       h("div", { class: "marker-editor read-markers" }, markerChips(false))) : null,
     tags.some((tag) => !isMarkerTag(tag)) ? readSection(t("inspector.tags"),
@@ -1093,7 +1105,8 @@ function renderInspector(ctx, unit, {
     hideLinks ? null : readSection(t("inspector.connections"), h("div", { class: "read-links" },
       h("div", { class: "muted" }, t("inspector.outgoing")), linksOut,
       h("div", { class: "muted", style: { marginTop: "7px" } }, t("inspector.incoming")), linksIn)),
-    ...(hideMedia ? [] : withSlot("inspector.media", [readSection(t("inspector.media"), mediaList, "media")])),
+  ].filter(Boolean);
+  const readAfterPostMedia = [
     hideActivity ? null : readSection(t("inspector.activity"), act),
   ].filter(Boolean);
   // Read mode has no footer: Edit is the header's mode button (also the
@@ -1124,7 +1137,17 @@ function renderInspector(ctx, unit, {
     hideBody ? null : field(t("inspector.body"), body, t("inspector.body_hint")),
     hideReview ? null : reviewPanel(ctx, unit),
   ].filter(Boolean);
-  const editAfterComments = readOnly ? [] : [
+  const editMediaSection = readOnly ? null : h("div", { class: "link-section", "data-inspector-section": "media" },
+    h("h4", null, t("inspector.media"), h("span", { style: { color: "var(--mute)", fontWeight: "400", textTransform: "none", letterSpacing: "0" } }, media.length)),
+    mediaList,
+    h("div", { class: "media-composer" },
+      fileChip,
+      mediaUrlInput,
+      h("div", { class: "media-source-row" }, chooseMediaBtn, addMediaBtn),
+      h("div", { class: "field-row" }, mediaKind, mediaCaption),
+      h("div", { class: "muted media-hint" }, t("inspector.media_hint")),
+      mediaFileInput));
+  const editAfterBeforeMedia = readOnly ? [] : [
     field(t("inspector.markers"), markerWrap),
     field(t("inspector.tags"), tagWrap, t("inspector.tags_hint")),
     h("div", { class: "field-row" },
@@ -1138,16 +1161,8 @@ function renderInspector(ctx, unit, {
       h("div", { style: { fontSize: "var(--fs-xs)", fontWeight: "var(--fw-medium)", color: "var(--mute)", margin: "7px 0 5px" } }, t("inspector.incoming")),
       linksIn,
       h("button", { class: "btn sm ghost", style: { marginTop: "7px" }, onclick: () => openLinkModal(ctx, unit) }, icon("link", "sm"), t("inspector.add_connection"))),
-    ...(hideMedia ? [] : withSlot("inspector.media", [h("div", { class: "link-section", "data-inspector-section": "media" },
-      h("h4", null, t("inspector.media"), h("span", { style: { color: "var(--mute)", fontWeight: "400", textTransform: "none", letterSpacing: "0" } }, media.length)),
-      mediaList,
-      h("div", { class: "media-composer" },
-        fileChip,
-        mediaUrlInput,
-        h("div", { class: "media-source-row" }, chooseMediaBtn, addMediaBtn),
-        h("div", { class: "field-row" }, mediaKind, mediaCaption),
-        h("div", { class: "muted media-hint" }, t("inspector.media_hint")),
-        mediaFileInput))])),
+  ].filter(Boolean);
+  const editAfterPostMedia = readOnly ? [] : [
     hideActivity ? null : h("div", { class: "link-section" },
       h("h4", null, t("inspector.activity")),
       act),
@@ -1155,7 +1170,20 @@ function renderInspector(ctx, unit, {
       h("button", { class: "btn", "data-run-with-agent": "", "aria-haspopup": "menu", onclick: (e) => (ctx.dispatchTaskSession ? ctx.dispatchTaskSession(unit, e.currentTarget) : openDispatchModal(ctx, unit)) }, icon("send", "sm"), t("inspector.dispatch"))) : null,
   ].filter(Boolean);
   const mainBefore = readOnly ? readBeforeComments : editBeforeComments;
-  const mainAfter = readOnly ? readAfterComments : editAfterComments;
+  const buildMainAfter = () => {
+    if (readOnly) {
+      return [
+        ...readAfterBeforeMedia,
+        ...(hideMedia ? [] : withSlot("inspector.media", [readMediaSection])),
+        ...readAfterPostMedia,
+      ];
+    }
+    return [
+      ...editAfterBeforeMedia,
+      ...(hideMedia ? [] : withSlot("inspector.media", [editMediaSection])),
+      ...editAfterPostMedia,
+    ];
+  };
   const bodyEl = h("div", { class: `drawer-body inspector-body${readOnly ? " read-view" : ""}` });
   const applySplitLayout = (active) => {
     splitActive = Boolean(active);
@@ -1165,7 +1193,9 @@ function renderInspector(ctx, unit, {
       splitCommentsBtn.classList.toggle("on", splitActive);
       splitCommentsBtn.setAttribute("aria-pressed", splitActive ? "true" : "false");
     }
+    cleanupPluginSlots(bodyEl);
     bodyEl.replaceChildren();
+    const mainAfter = buildMainAfter();
     const commentsNodes = hideComments ? [] : withSlot("inspector.comments", [comments]);
     if (splitActive && !hideComments) {
       const mainCol = h("div", { class: "inspector-split-main" }, ...withSlot("inspector.body", [...mainBefore, ...mainAfter]));

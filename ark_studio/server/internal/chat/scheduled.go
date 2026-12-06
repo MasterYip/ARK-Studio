@@ -314,6 +314,7 @@ func (e *Env) scheduledTool(req ScheduledRequest, res *ScheduledResult, extra ma
 			}
 			if a, ok := op.Value("args").(*pyjson.Object); ok {
 				res.Touched = touch(res.Touched, orEmpty(a.Value("ref")))
+				res.Touched = touch(res.Touched, orEmpty(a.Value("unit")))
 			}
 		}
 		return answer, nil
@@ -335,7 +336,7 @@ func (e *Env) scheduledTool(req ScheduledRequest, res *ScheduledResult, extra ma
 	res.Writes = append(res.Writes, pyjson.NewObject("name", name, "args", args, "ok", ok))
 	if ok {
 		res.Touched = touch(res.Touched, orEmpty(out.Value("uid")))
-		for _, k := range []string{"ref", "source", "target"} {
+		for _, k := range []string{"ref", "source", "target", "unit"} {
 			res.Touched = touch(res.Touched, orEmpty(args.Value(k)))
 		}
 	}

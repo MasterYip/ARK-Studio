@@ -95,7 +95,11 @@ import { createTerminalPanel } from "./terminal-panel.js";
 import { createSessionSidebar } from "./session-sidebar.js";
 import { OPEN_AGENT_CONVERSATION } from "./agent-messages.js";
 import { CONVERSATION_READ } from "./agent-conversation-model.js";
-import { initPluginHost, registerBuiltinView, loadUserPlugins, pluginPaletteCommands, pluginKeyDown } from "./plugin-host.js";
+import {
+  initPluginHost, registerBuiltinView, loadUserPlugins, pluginPaletteCommands, pluginKeyDown,
+  pluginNavTabs, pluginNavTabTitle, resolvePluginNavTab, mountPluginMainWorkspace, unmountPluginMainWorkspace,
+  pluginMainSlots, cleanupPluginSlots, userPluginsLoaded, PLUGINS_CHANGED,
+} from "./plugin-host.js";
 import { createChangesPanel } from "./changes-panel.js";
 import { createSearchPanel } from "./search-view.js";
 import { createLocalGraphPanel } from "./local-graph-view.js";
@@ -181,6 +185,7 @@ const WORKSPACE_TABS = {
   execute: ["tasks"],
   output: ["production", "distribution"],
   editor: ["editor"],
+  plugin: ["plugin"],
   assistant: ["chat"],
   settings: ["settings"],
 };
@@ -219,10 +224,43 @@ function workspaceHashForRoute(tab = S.tab, sub = S.sub) {
   if (tab === "distribution") return "#/output/distribution";
   if (tab === "chat") return "#/assistant";
   if (tab === "editor") return S.editorKey ? `#/editor/${encodeURIComponent(S.editorKey)}` : "#/editor";
+  if (tab === "plugin" && S.pluginTab?.pluginId) {
+    return S.pluginTab.tabId
+      ? `#/plugin/${encodeURIComponent(S.pluginTab.pluginId)}/${encodeURIComponent(S.pluginTab.tabId)}`
+      : `#/plugin/${encodeURIComponent(S.pluginTab.pluginId)}`;
+  }
   return "#/settings";
 }
 
-function navigateWorkspace(workspace, detail = null) {
+function navigatePluginTab(pluginId, tabId = "") {
+  const pid = String(pluginId || "");
+  const tid = String(tabId || "");
+  if (!pid) return;
+  const tabObj = resolvePluginNavTab(pid, tid);
+  const resolvedTabId = tabObj?.id || tid;
+  if (S.tab === "plugin" && S.pluginTab?.pluginId === pid && S.pluginTab?.tabId === resolvedTabId) {
+    syncTopbar();
+    return;
+  }
+  setTab("plugin", "story");
+  S.workspace = "plugin";
+  S.pluginTab = { pluginId: pid, tabId: resolvedTabId };
+  const hash = workspaceHashForRoute("plugin");
+  if (location.hash !== hash) {
+    if (replace) history.replaceState(null, "", hash);
+    else history.pushState(null, "", hash);
+  }
+  window.scrollTo({ top: 0, behavior: "smooth" });
+  renderRoute();
+}
+
+function navigateWorkspace(workspace, detail = null, opts = null) {
+  let options = opts && typeof opts === "object" ? opts : {};
+  if (detail && typeof detail === "object") {
+    options = detail;
+    detail = null;
+  }
+  const replace = Boolean(options.replace);
   let tab = "overview";
   let sub = "story";
   let taskView = null;
@@ -281,7 +319,10 @@ function navigateWorkspace(workspace, detail = null) {
     : workspace === "output" ? workspaceHashForRoute(tab)
     : workspace === "editor" ? workspaceHashForRoute("editor")
     : `#/${workspace}`;
-  if (location.hash !== hash) history.pushState(null, "", hash);
+  if (location.hash !== hash) {
+    if (replace) history.replaceState(null, "", hash);
+    else history.pushState(null, "", hash);
+  }
   window.scrollTo({ top: 0, behavior: "smooth" });
   renderRoute();
 }
@@ -340,7 +381,7 @@ const ctx = {
   canOpenSessionSidebar: () => Boolean(shellActive() && sessionSidebar && !sessionSidebar.listMode),
   openSessionInSidebar: (id, opts = {}) => openSessionInSidebar(id, opts),
   openAssistantSidebar: () => openAssistantSidebar(),
-  navigateWorkspace: (workspace, detail = null) => navigateWorkspace(workspace, detail),
+  navigateWorkspace: (workspace, detail = null, opts = null) => navigateWorkspace(workspace, detail, opts),
   openInEditor: (source, options = {}) => openInEditor(ctx, source, options),
   openUnitInEditor: (unit, options = {}) => openUnitInEditor(ctx, unit, options),
   openUnit: async (ref, anchor = null, options = {}) => {
@@ -1515,6 +1556,7 @@ async function bootWorkbench() {
   if (route.taskView) S.taskView = route.taskView;
   if (route.reviewView) S.reviewView = route.reviewView;
   if (route.tab === "editor") S.editorKey = route.editorKey || "";
+  if (route.tab === "plugin") S.pluginTab = { pluginId: route.pluginId || "", tabId: route.pluginTabId || "" };
   applyViewQuery();
   applyFilterTabQuery();
   if (bootPlan?.view) S.view = bootPlan.view;
@@ -1607,6 +1649,7 @@ function applyFilterTabQuery() {
 // A signed-in member may legitimately have no project grant yet.  Show a clear
 // state instead of rendering an empty workbench or another user's data.
 function renderNoProjectState() {
+  cleanupPluginSlots(appRoot);
   clear(appRoot);
   syncTopbar();
   const user = S.session?.user || "";
@@ -1764,6 +1807,7 @@ function applyBootstrap(raw, reset = false, { targetHash = "", keepPage = false,
       if (route.taskView) S.taskView = route.taskView;
       if (route.reviewView) S.reviewView = route.reviewView;
       if (route.tab === "editor") S.editorKey = route.editorKey || "";
+      if (route.tab === "plugin") S.pluginTab = { pluginId: route.pluginId || "", tabId: route.pluginTabId || "" };
       renderRoute();
       return;
     }
@@ -2031,6 +2075,7 @@ function applyRestorePlan(plan, { push = false } = {}) {
   history[push ? "pushState" : "replaceState"](null, "", plan.route);
   const route = parseHash();
   if (route.tab === "editor") S.editorKey = route.editorKey || "";
+  if (route.tab === "plugin") S.pluginTab = { pluginId: route.pluginId || "", tabId: route.pluginTabId || "" };
   setTab(route.tab, route.sub);
   if (route.topicRef) S.topicRef = route.topicRef;
   S.workspace = route.workspace || workspaceForTab(route.tab);
@@ -2144,6 +2189,10 @@ function offerReopen() {
 }
 
 // -------------------------------------------------------------------- route
+function safeDecodeURIComponent(value) {
+  try { return decodeURIComponent(String(value || "")); } catch { return String(value || ""); }
+}
+
 function parseHash() {
   // A query after the route (#/settings?settings=gpu) is read by the view.
   const raw = (location.hash || "").replace(/^#\/?/, "").split("?")[0].trim();
@@ -2162,7 +2211,7 @@ function parseHash() {
     if (view === "review") return { tab: "review", sub: "story", workspace, reviewView: reviewView(parts[2]) };
     const stage = PLAN_SUBS.includes(view) ? view : "story";
     if (stage === "topic" && parts[2]) {
-      return { tab: "plan", sub: stage, workspace, topicRef: decodeURIComponent(parts[2]) };
+      return { tab: "plan", sub: stage, workspace, topicRef: safeDecodeURIComponent(parts[2]) };
     }
     return { tab: "plan", sub: stage, workspace };
   }
@@ -2180,6 +2229,15 @@ function parseHash() {
   if (workspace === "settings") return { tab: "settings", sub: "story", workspace };
   if (workspace === "editor") {
     return { tab: "editor", sub: "story", workspace, editorKey: keyFromRoute(parts.slice(1).join("/")) };
+  }
+  if (workspace === "plugin" && parts[1]) {
+    return {
+      tab: "plugin",
+      sub: "story",
+      workspace: "plugin",
+      pluginId: safeDecodeURIComponent(parts[1]),
+      pluginTabId: parts[2] ? safeDecodeURIComponent(parts[2]) : "",
+    };
   }
   const known = ["overview", "ideas", "plan", "map", "tasks", "production", "distribution", "chat", "settings"];
   if (!known.includes(workspace)) {
@@ -2247,11 +2305,13 @@ async function onHashChange() {
   }
   if (route.tab === S.tab
       && (route.tab !== "plan" || route.sub === S.sub)
+      && (route.tab !== "plugin" || (route.pluginId === S.pluginTab?.pluginId && (route.pluginTabId || "") === (S.pluginTab?.tabId || "")))
       && (!route.taskView || route.taskView === S.taskView)
       && (!route.reviewView || route.reviewView === reviewView(S.reviewView))
       && (route.workspace || workspaceForTab(route.tab)) === S.workspace) return;
   setTab(route.tab, route.sub);
   S.workspace = route.workspace || workspaceForTab(route.tab);
+  if (route.tab === "plugin") S.pluginTab = { pluginId: route.pluginId || "", tabId: route.pluginTabId || "" };
   if (route.taskView) S.taskView = route.taskView;
   if (route.reviewView) S.reviewView = route.reviewView;
   applyViewQuery();
@@ -2315,7 +2375,10 @@ function navigate(tab, sub = null, filters = null) {
   }
   S.workspace = workspaceForTab(tab);
   const hash = workspaceHashForRoute(tab, sub);
-  if (location.hash !== hash) history.pushState(null, "", hash);
+  if (location.hash !== hash) {
+    if (replace) history.replaceState(null, "", hash);
+    else history.pushState(null, "", hash);
+  }
   window.scrollTo({ top: 0, behavior: "smooth" });
   renderRoute();
 }
@@ -2383,6 +2446,7 @@ async function renderRoute({ keepScroll = false, preloaded = null } = {}) {
   const shellRail = shellActive() && filterTab;
   const hasRail = !shellActive() && filterTab && S.filtersVisible !== false;
   document.body.classList.toggle("rail-hidden", !hasRail);
+  cleanupPluginSlots(appRoot);
   clear(appRoot);
   const filtersHost = viewHost("filters");
   if (filtersHost) clear(filtersHost);
@@ -2438,19 +2502,31 @@ async function renderRoute({ keepScroll = false, preloaded = null } = {}) {
     // makes the active tab visibly flicker. The topbar was already rendered at
     // the start of this route change.
     if (rail) renderFilterRail(rail, ctx);
+    cleanupPluginSlots(content);
     clear(content);
+    mountMainSlots(content, "main.top");
     const viewHost = h("div", { class: "workspace-view-host" });
     content.appendChild(viewHost);
     await renderCurrentView(viewHost);
-    if (seq !== loadSeq) return;
+    if (seq !== loadSeq) {
+      cleanupPluginSlots(content);
+      return;
+    }
+    mountMainSlots(content, "main.bottom");
     showInspectorPlaceholder(ctx);
     // Selection-following views (Local graph) re-read the route's focus.
     window.dispatchEvent(new CustomEvent("ark:selection"));
     if (!keepScroll) window.scrollTo({ top: 0 });
     else window.scrollTo({ top: scrollY });
-    document.title = `ARK Studio · ${S.project?.name || "Studio"} · ${t(`nav.${S.tab === "plan" ? S.sub : S.tab}`)}`;
+    const activePluginTab = S.tab === "plugin" ? resolvePluginNavTab(S.pluginTab?.pluginId, S.pluginTab?.tabId) : null;
+    const tabTitle = activePluginTab ? pluginNavTabTitle(activePluginTab, getLang()) : t(`nav.${S.tab === "plan" ? S.sub : S.tab}`);
+    document.title = `ARK Studio · ${S.project?.name || "Studio"} · ${tabTitle}`;
   } catch (err) {
-    if (seq !== loadSeq) return;
+    if (seq !== loadSeq) {
+      cleanupPluginSlots(content);
+      return;
+    }
+    cleanupPluginSlots(content);
     clear(content);
     content.appendChild(h("div", { class: "page" }, h("div", { class: "empty", style: { marginTop: "8vh" } },
       h("b", null, t("error.load")),
@@ -2459,17 +2535,58 @@ async function renderRoute({ keepScroll = false, preloaded = null } = {}) {
   }
 }
 
+function cleanupMainSlots(container) {
+  if (!container) return;
+  cleanupPluginSlots(container);
+  for (const host of container.querySelectorAll(".ark-main-slot-host")) host.remove();
+}
+
+function mountMainSlots(content, target) {
+  if (!content) return;
+  const slots = pluginMainSlots(target, ctx);
+  if (!slots.length) return;
+  const host = h("div", {
+    class: `ark-main-slot-host ark-main-slot-${target.replace(/\./g, "-")}`,
+    dataset: { slot: target },
+  }, ...slots.map((s) => s.el));
+  if (target === "main.top") content.prepend(host);
+  else content.appendChild(host);
+}
+
+function syncMainSlotsInPlace() {
+  const content = appRoot.querySelector(".content");
+  if (!content) return;
+  cleanupMainSlots(content);
+  mountMainSlots(content, "main.top");
+  mountMainSlots(content, "main.bottom");
+}
+
 function renderCurrentOnly() {
   destroyVisuals();
   syncTopbar();
   const content = appRoot.querySelector(".content");
   if (!content) { renderRoute({ keepScroll: true }); return; }
+  cleanupMainSlots(content);
   clear(content);
+  mountMainSlots(content, "main.top");
   const viewHost = h("div", { class: "workspace-view-host" });
   content.appendChild(viewHost);
   renderCurrentView(viewHost);
+  mountMainSlots(content, "main.bottom");
   showInspectorPlaceholder(ctx);
   renderWorkbench();
+}
+
+function renderPluginTabView(host) {
+  if (!userPluginsLoaded()) {
+    host.appendChild(h("div", { class: "loading", style: { paddingTop: "12vh" } }, h("span", { class: "spinner" }), t("action.loading")));
+    return;
+  }
+  const mounted = mountPluginMainWorkspace(host, S.pluginTab?.pluginId, S.pluginTab?.tabId);
+  if (!mounted) {
+    // Plugin disabled or removed while viewing its tab: safely return to Home with zero residue.
+    navigateWorkspace("home", { replace: true });
+  }
 }
 
 function renderCurrentView(host) {
@@ -2486,6 +2603,7 @@ function renderCurrentView(host) {
     case "settings": return lazyView(host, () => import("./views/settings.js"), "renderSettings");
     case "chat": return lazyView(host, () => import("./views/chat.js"), "renderChat");
     case "editor": return renderEditor(host, ctx);
+    case "plugin": return renderPluginTabView(host);
     default: return renderOverview(host, ctx);
   }
 }
@@ -2572,7 +2690,7 @@ async function loadRouteData({ fresh = false } = {}) {
     // must never replace a topic's curated subgraph when filters change.
     return { units: [], total: 0, graphIndex: null, facets: {} };
   }
-  if (S.tab === "chat" || S.tab === "editor" || S.tab === "myboard") {
+  if (S.tab === "chat" || S.tab === "editor" || S.tab === "myboard" || S.tab === "plugin") {
     return { units: [], total: 0 };
   }
   if (S.tab === "review") {
@@ -3008,6 +3126,8 @@ async function applyFiltersIncremental({ silent = false, repaintRail = true, rem
 }
 
 function destroyVisuals() {
+  unmountPluginMainWorkspace();
+  cleanupMainSlots(appRoot);
   ++filterRequestSeq;
   clearTimeout(filterFacetTimer);
   filterFacetController?.abort();
@@ -3484,6 +3604,25 @@ function renderTopbar() {
     },
       h("span", { class: "tab-label" }, t(labelKey)),
       id === "home" ? needsBadge() : id === "execute" ? sessionBubble() : null));
+  }
+  const extraPluginTabs = pluginNavTabs();
+  if (extraPluginTabs.length) {
+    for (const ptab of extraPluginTabs) {
+      const labelText = pluginNavTabTitle(ptab, getLang());
+      const resolvedActive = S.tab === "plugin" ? resolvePluginNavTab(S.pluginTab?.pluginId, S.pluginTab?.tabId) : null;
+      const isActive = Boolean(resolvedActive && resolvedActive.pluginId === ptab.pluginId && resolvedActive.id === ptab.id);
+      mainTabs.appendChild(h("button", {
+        class: `tab plugin-nav-tab ${isActive ? "active" : ""}`.trim(),
+        type: "button",
+        "data-plugin-nav": ptab.pluginId,
+        "data-plugin-tab": ptab.id,
+        onclick: () => navigatePluginTab(ptab.pluginId, ptab.id),
+        "aria-current": isActive ? "page" : undefined,
+        title: labelText,
+      },
+        icon(ptab.icon || "puzzle", "sm"),
+        h("span", { class: "tab-label" }, labelText)));
+    }
   }
   const subnav = uiMode === "simple" ? null : topbarWorkspaceSubnav(workspaceForTab(S.tab));
   if (subnav) tabs.appendChild(subnav);
@@ -4031,6 +4170,25 @@ function leftPanel() {
 
 window.addEventListener(EXPLORER_CHANGED, () => syncTopbar());
 window.addEventListener(WORKBENCH_CHANGED, () => syncTopbar());
+window.addEventListener(PLUGINS_CHANGED, () => {
+  if (!S.booted) return;
+  renderTopbar();
+  if (S.tab === "plugin") {
+    if (!resolvePluginNavTab(S.pluginTab?.pluginId, S.pluginTab?.tabId)) {
+      navigateWorkspace("home", { replace: true });
+      return;
+    }
+    if (!appRoot.querySelector(".plugin-main-stage")) {
+      renderCurrentOnly();
+      return;
+    }
+  }
+  if (S.tab === "overview") {
+    renderCurrentOnly();
+    return;
+  }
+  syncMainSlotsInPlace();
+});
 
 // The board across projects lives under Home but has its own top bar button:
 // while it is open that button is highlighted, not the Home tab.
@@ -4059,6 +4217,13 @@ function syncTopbar() {
   if (board) syncBoardButton(board);
   for (const button of topbar.querySelectorAll(".tab[data-workspace]")) {
     const active = button.dataset.workspace === activeWorkspace;
+    button.classList.toggle("active", active);
+    if (active) button.setAttribute("aria-current", "page");
+    else button.removeAttribute("aria-current");
+  }
+  const activePluginTab = S.tab === "plugin" ? resolvePluginNavTab(S.pluginTab?.pluginId, S.pluginTab?.tabId) : null;
+  for (const button of topbar.querySelectorAll(".tab.plugin-nav-tab[data-plugin-nav]")) {
+    const active = Boolean(activePluginTab && button.dataset.pluginNav === activePluginTab.pluginId && button.dataset.pluginTab === activePluginTab.id);
     button.classList.toggle("active", active);
     if (active) button.setAttribute("aria-current", "page");
     else button.removeAttribute("aria-current");

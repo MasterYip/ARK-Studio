@@ -35,10 +35,24 @@ final class NodeMarkers {
         if (!tags.isEmpty()) {
             Async.run(a, () -> groups(a), groups -> {
                 chips.removeAllViews();
+                java.util.Set<String> shownBuiltIns = new java.util.HashSet<>();
                 for (JSONObject group : ResearchModel.rows(groups)) {
                     for (JSONObject marker : ResearchModel.rows(group.optJSONArray("markers"))) {
-                        if (tags.contains(tag(marker))) {
+                        String key = tag(marker);
+                        if (tags.contains(key)) {
+                            shownBuiltIns.add(key);
                             android.widget.TextView chip = Ui.chip(a, label(a, marker), Ui.text(a), Ui.codeBg(a));
+                            chip.setTextSize(12);
+                            chips.addView(chip);
+                        }
+                    }
+                }
+                for (String t : tags) {
+                    if (t.startsWith("marker:") && !shownBuiltIns.contains(t)) {
+                        String folderName = t.substring("marker:".length()).trim();
+                        if (!folderName.isEmpty()) {
+                            android.widget.TextView chip = Ui.chip(a, "📁 " + folderName,
+                                    0xFF6366F1, Ui.codeBg(a));
                             chip.setTextSize(12);
                             chips.addView(chip);
                         }
@@ -55,9 +69,9 @@ final class NodeMarkers {
     }
 
     static void choose(BaseActivity a, String uid) {
-        a.call(() -> new JSONObject().put("groups", groups(a))
-                .put("unit", a.api.getFresh("/api/units/" + ArkClient.enc(uid)).getJSONObject("unit")), data ->
-                show(a, uid, data.optJSONArray("groups"), markerTags(data.optJSONObject("unit"))));
+        if (a == null || uid == null || uid.trim().isEmpty()) return;
+        String pid = a.session == null ? "" : a.session.projectId;
+        MarkerPickerSheet.show(a, pid, uid, null, nextTags -> a.reload());
     }
 
     private static void show(BaseActivity a, String uid, JSONArray groups, List<String> selected) {

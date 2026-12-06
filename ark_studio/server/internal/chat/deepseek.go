@@ -521,6 +521,11 @@ func (e *Env) systemPrompt() (string, error) {
 		"After finding the exact screen(s), call locate_ui for the 1–3 most relevant whitelisted target_ids so the user receives one-click jump-and-highlight buttons. Mention transparently when a target has full_mode_only (requires Full mode) or requires_admin (requires organization admin).",
 		"Do not repeatedly read the same unit unchanged; after inspecting enough evidence, answer the user directly.",
 	)
+	if e.Sessions != nil {
+		lines = append(lines,
+			"When asked to patrol, check in on, or message running agents: call list_agent_sessions first; inspect get_agent_session_status when needed to avoid interrupting active work unnecessarily; call message_agent_session only for sessions that actually need a check-in or instruction (leave wake_stopped=false unless the user explicitly asks to resume stopped sessions); finish with a clear per-session status summary.",
+		)
+	}
 	return strings.Join(lines, "\n"), nil
 }
 
@@ -609,6 +614,9 @@ func (e *Env) runDeepseek(text string, status *pyjson.Object) (*pyjson.Object, e
 		return nil, err
 	}
 	tools := toolSpecs(e.Scope != nil, true)
+	if e.Sessions != nil {
+		tools = append(tools, SessionToolSpecs(e.Scope != nil)...)
+	}
 	used := []any{}
 	uiActions := []any{}
 	seenUI := map[string]bool{}
@@ -823,6 +831,9 @@ func (e *Env) Stream(message string, emit func(*pyjson.Object)) (*pyjson.Object,
 	seenUI := map[string]bool{}
 	reasoning, answer, refresh := "", "", false
 	tools := toolSpecs(e.Scope != nil, true)
+	if e.Sessions != nil {
+		tools = append(tools, SessionToolSpecs(e.Scope != nil)...)
+	}
 	continuations := 0
 	lastSig, repeatCount := "", 0
 	continuingProse := false

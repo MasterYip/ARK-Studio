@@ -359,6 +359,24 @@ func (m *Manager) AccountUsage() map[string]*AccountUsage {
 		if t == 0 {
 			t = in + o
 		}
+		var subTok int64
+		if cu := m.cachedUsage(s.ID); cu != nil {
+			subTok, _ = pyIntValue(cu.Value("subagent_tokens"))
+		}
+		if subTok == 0 {
+			m.mu.Lock()
+			if mu, ok := s.Meta.Value("usage").(*pyjson.Object); ok && mu != nil {
+				subTok, _ = pyIntValue(mu.Value("subagent_tokens"))
+			}
+			m.mu.Unlock()
+		}
+		if subTok > 0 {
+			subIn := (subTok * 3) / 4
+			subOut := subTok - subIn
+			in += subIn
+			o += subOut
+			t += subTok
+		}
 		u.InputTokens += in
 		u.OutputTokens += o
 		u.Total += t

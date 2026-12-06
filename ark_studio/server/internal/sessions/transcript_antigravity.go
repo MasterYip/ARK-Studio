@@ -39,9 +39,10 @@ type agyState struct {
 	openStep  int64
 	said      bool                        // this turn showed answer text
 	reported  map[string]map[string]int64 // the last result's usage per conversation
-	byConv    map[string]*pyjson.Object   // child conversation_id -> invoke_subagent tool item
-	killed    map[string]any              // child conversation_id -> kill timestamp (for ACP late-resolved children)
-	runEpoch  int                         // incremented when an ACP restart resets step_index
+	byConv     map[string]*pyjson.Object // child conversation_id -> invoke_subagent tool item
+	killed     map[string]any            // child conversation_id -> kill timestamp (for ACP late-resolved children)
+	boundTasks map[string]bool           // disk task_ids already correlated to a tool item (ACP step_index != brain step_index)
+	runEpoch   int                       // incremented when an ACP restart resets step_index
 	seenStep  bool
 	afterInit bool
 	maxStep   int64
@@ -596,11 +597,40 @@ func (b *transcriptBuilder) agySubagentEvent(obj *pyjson.Object, at any) {
 		return
 	}
 	var tool *pyjson.Object
-	if callID != "" {
-		tool = b.tools[callID]
+	isMatchingSubagentTool := func(cand *pyjson.Object) bool {
+		if cand == nil || pytext.Lower(strOr(cand.Value("name"))) != "invoke_subagent" {
+			return false
+		}
+		if cid != "" {
+			if existingCID := strOr(objOr(cand.Value("input")).Value("conversation_id")); existingCID != "" && existingCID != cid {
+				return false
+			}
+		}
+		return true
 	}
-	if tool == nil && cid != "" && b.agy.byConv != nil {
-		tool = b.agy.byConv[cid]
+	if cid != "" && b.agy.byConv != nil {
+		if cand := b.agy.byConv[cid]; isMatchingSubagentTool(cand) {
+			tool = cand
+		}
+	}
+	if tool == nil && callID != "" {
+		if b.agy.runEpoch > 0 {
+			if callConv := agyConvFromToolID(callID); callConv != "" {
+				if idx := strings.LastIndexByte(callID, '-'); idx >= 0 {
+					if step, err := strconv.ParseInt(callID[idx+1:], 10, 64); err == nil {
+						epochKey := b.agyStepToolKey(callConv, step)
+						if cand := b.tools[epochKey]; isMatchingSubagentTool(cand) {
+							tool = cand
+						}
+					}
+				}
+			}
+		}
+		if tool == nil {
+			if cand := b.tools[callID]; isMatchingSubagentTool(cand) {
+				tool = cand
+			}
+		}
 	}
 	if tool == nil {
 		// In ACP mode, step_update tool IDs include an epoch suffix
@@ -688,6 +718,11 @@ func (b *transcriptBuilder) agySubagentEvent(obj *pyjson.Object, at any) {
 	}
 	if cid != "" {
 		task.Set("id", cid)
+		if tool != nil {
+			if in, ok := tool.Value("input").(*pyjson.Object); ok && !pyjson.Truthy(in.Value("conversation_id")) {
+				in.Set("conversation_id", cid)
+			}
+		}
 		b.agyRememberSubagent(cid, tool, task)
 	}
 	st := agyNormalizeStatus(strOr(obj.Value("status")))
@@ -901,16 +936,23 @@ func (b *transcriptBuilder) agyStep(st *pyjson.Object, at any) {
 			} else if task, ok := tool.Value("task").(*pyjson.Object); ok && task != nil && taskRunning(strOr(task.Value("status"))) {
 				switch lowerName {
 				case "run_command":
+					isDaemon := inputObj != nil && (pyjson.Truthy(inputObj.Value("IsDaemon")) || pyjson.Truthy(inputObj.Value("is_daemon")))
 					if status == "error" {
-						task.Set("status", "failed")
+						task.Set("status", "failed").Set("ended_at", at)
+						if output != "" {
+							task.Set("summary", codexSummary(output))
+						}
+						b.childEvents++
+					} else if isDaemon && trimmedOut == "" {
+						// ACP omits rawOutput for daemon run_command; keep running until
+						// brain transcript / manage_task reports completion or exit.
 					} else {
-						task.Set("status", "completed")
+						task.Set("status", "completed").Set("ended_at", at)
+						if output != "" {
+							task.Set("summary", codexSummary(output))
+						}
+						b.childEvents++
 					}
-					task.Set("ended_at", at)
-					if output != "" {
-						task.Set("summary", codexSummary(output))
-					}
-					b.childEvents++
 				case "schedule":
 					lowOut := strings.ToLower(trimmedOut)
 					if status == "error" {

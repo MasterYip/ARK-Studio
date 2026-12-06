@@ -351,7 +351,7 @@ func (e *Env) executeTool(nameV any, argsV any) (*pyjson.Object, bool, error) {
 	if _, isStr := nameV.(string); !isStr {
 		name = "\x00" // no tool matches a non-str name
 	}
-	write := name == "create_unit" || name == "update_unit" || name == "link_units"
+	write := name == "create_unit" || name == "update_unit" || name == "link_units" || name == "message_agent_session"
 	result, err := e.tool(name, args)
 	if err != nil {
 		if toolCaught(err) {
@@ -368,9 +368,10 @@ func (e *Env) executeTool(nameV any, argsV any) (*pyjson.Object, bool, error) {
 func (e *Env) tool(name string, args *pyjson.Object) (*pyjson.Object, error) {
 	level := ""
 	switch name {
-	case "get_context", "search_units", "list_units", "get_unit", "get_neighbors":
+	case "get_context", "search_units", "list_units", "get_unit", "get_neighbors",
+		"list_agent_sessions", "get_agent_session_status":
 		level = "read"
-	case "create_unit", "update_unit", "link_units":
+	case "create_unit", "update_unit", "link_units", "message_agent_session":
 		level = "write"
 	}
 	var t *Target
@@ -389,6 +390,12 @@ func (e *Env) tool(name string, args *pyjson.Object) (*pyjson.Object, error) {
 		return e.searchUITargets(args)
 	case "locate_ui":
 		return e.locateUI(args)
+	case "list_agent_sessions":
+		return e.listAgentSessions(t, args)
+	case "get_agent_session_status":
+		return e.getAgentSessionStatus(t, args)
+	case "message_agent_session":
+		return e.messageAgentSession(t, args)
 	case "list_projects":
 		return e.listProjects()
 	case "get_neighbors":

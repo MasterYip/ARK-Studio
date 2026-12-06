@@ -570,16 +570,28 @@ public class ShellActivity extends BaseActivity {
     }
 
     private int currentLauncherUnread() {
-        int storeUnread = BadgeStore.get().launcherUnreadCount();
-        int liveUnread = 0;
         if (simpleMode) {
             com.masteryip.arkstudio.model.UnreadBadges.NeedsBadge home =
                     resolveHomeTabBadge(BadgeStore.get().needs());
             com.masteryip.arkstudio.model.UnreadBadges.SessionBadge msg =
                     resolveMessagesTabBadge(BadgeStore.get().sessions());
-            liveUnread = (home == null ? 0 : home.unseen) + (msg == null ? 0 : msg.count);
+            return (home == null ? 0 : home.unseen) + (msg == null ? 0 : msg.count);
         }
-        return Math.max(storeUnread, liveUnread);
+        return BadgeStore.get().launcherUnreadCount();
+    }
+
+    void refreshHomeFeedAfterUnreadToggle() {
+        memoHomeBadge = null;
+        memoMsgBadge = null;
+        if (simpleMode && pages != null && pages.length > SIMPLE_TAB_FEED
+                && pages[SIMPLE_TAB_FEED] instanceof SimpleFeedPage) {
+            ((SimpleFeedPage) pages[SIMPLE_TAB_FEED]).refreshAfterUnreadToggle();
+        } else {
+            applyBadges();
+        }
+        int unread = currentLauncherUnread();
+        com.masteryip.arkstudio.platform.LauncherBadges.syncForce(this, unread);
+        BoardWidgetProvider.syncUnread(this, unread);
     }
 
     @Override

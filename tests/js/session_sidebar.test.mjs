@@ -543,12 +543,24 @@ test("between turns, running sub-agents or background tasks keep the session run
     assert.equal(sessionModel.shownStatus(ended, activity), status);
     assert.equal(sessionModel.busyReason(ended, activity).length, 0);
   }
-  // A running turn is just running (no sub-label).
+  // A running turn with active sub-agents also surfaces the sub-agent reason,
+  // while Stop still stops the turn (not background tasks).
   const turn = { id: "s", status: "running", capabilities: { stream_input: true } };
   activity = activityModel.sessionActivity([agent("a")], { session: turn });
   assert.equal(sessionModel.shownStatus(turn, activity), "running");
-  assert.equal(sessionModel.busyReason(turn, activity).length, 0);
+  assert.deepEqual(JSON.parse(JSON.stringify(sessionModel.busyReason(turn, activity))),
+    [{ key: "session.busy.subagents_one", n: 1 }]);
   assert.equal(model.stopBackgroundMode(turn, sessionModel.busyWork(turn, activity)), false, "Stop stops the turn");
+});
+
+test("sessionEntrySignature reflects busy subagent/background counter changes", async () => {
+  const { sessionEntrySignature } = await import("../../ark_studio/web/js/session-stream-model.js");
+  const base = { id: "s1", status: "running", last_activity_at: "2026-12-06T00:00:00Z", counts: { stdout: 10, stderr: 0 } };
+  const sig0 = sessionEntrySignature(base);
+  const sig1 = sessionEntrySignature({ ...base, busy: { subagents: 1, native_subagents: 1, background: 0 } });
+  const sig2 = sessionEntrySignature({ ...base, busy: { subagents: 2, native_subagents: 2, background: 1 } });
+  assert.notEqual(sig0, sig1);
+  assert.notEqual(sig1, sig2);
 });
 
 test("a session without a title shows New session · provider", () => {

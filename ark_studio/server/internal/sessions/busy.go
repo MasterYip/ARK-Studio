@@ -76,6 +76,20 @@ func busyFromItems(items []*pyjson.Object) Busy {
 			if id := firstString(in, "shell_id", "bash_id", "task_id", "agent_id", "id"); id != "" {
 				killed[id] = true
 			}
+			switch list := in.Value("receivers").(type) {
+			case []any:
+				for _, raw := range list {
+					if id := pytext.Strip(strOr(raw)); id != "" {
+						killed[id] = true
+					}
+				}
+			case []string:
+				for _, raw := range list {
+					if id := pytext.Strip(raw); id != "" {
+						killed[id] = true
+					}
+				}
+			}
 		case name == "manage_task":
 			if pytext.Lower(firstString(in, "Action", "action")) == "kill" {
 				if id := firstString(in, "TaskId", "task_id", "taskId", "id"); id != "" {
@@ -129,6 +143,13 @@ func busyFromItems(items []*pyjson.Object) Busy {
 				b.NativeSubagents++
 				continue
 			}
+			name := pytext.Lower(strOr(it.Value("name")))
+			if it.Value("type") == "tool" && activityCommandTool[name] && !isBackgroundToolItem(it) {
+				continue
+			}
+			if bg, hasBg := task.Get("background"); hasBg && !pyjson.Truthy(bg) {
+				continue
+			}
 			in, _ := it.Value("input").(*pyjson.Object)
 			var command, desc, cmdLine, summary string
 			if in != nil {
@@ -161,8 +182,25 @@ func busyFromItems(items []*pyjson.Object) Busy {
 				if itemStatus == "error" || killed[wid] {
 					continue
 				}
-			} else if itemStatus != "running" {
-				continue
+			} else {
+				if itemStatus == "error" {
+					continue
+				}
+				asyncSub := isBackgroundInput(in) || isAsyncMeta(it)
+				if itemStatus != "running" && !asyncSub {
+					continue
+				}
+				if id := strOr(it.Value("id")); id != "" && killed[id] {
+					continue
+				}
+				if meta, _ := it.Value("meta").(*pyjson.Object); meta != nil {
+					if aid := firstString(meta, "agentId", "agent_id", "task_id", "conversationId", "conversation_id"); aid != "" && killed[aid] {
+						continue
+					}
+				}
+				if aid := firstString(in, "conversation_id", "conversationId"); aid != "" && killed[aid] {
+					continue
+				}
 			}
 			b.Subagents++
 			b.NativeSubagents++
@@ -172,7 +210,7 @@ func busyFromItems(items []*pyjson.Object) Busy {
 		if itemStatus == "error" {
 			continue
 		}
-		bgRunning := itemStatus == "running" || isBackgroundInput(in) || name == "schedule" ||
+		bgRunning := itemStatus == "running" || isBackgroundInput(in) || isAsyncMeta(it) || name == "schedule" ||
 			(activityCommandTool[name] && agyDirectBgOutputRe.MatchString(strings.TrimSpace(strOr(it.Value("output"))))) ||
 			(name == "run_shell_command" && hasGeminiBackgroundPIDs(strOr(it.Value("output"))))
 		if !bgRunning {
@@ -181,7 +219,12 @@ func busyFromItems(items []*pyjson.Object) Busy {
 		if id := strOr(it.Value("id")); id != "" && killed[id] {
 			continue
 		}
-		if m := agyDirectBgOutputRe.FindStringSubmatch(strings.TrimSpace(strOr(it.Value("output")))); m != nil && killed[m[1]] {
+		if meta, _ := it.Value("meta").(*pyjson.Object); meta != nil {
+			if bid := firstString(meta, "backgroundTaskId", "background_task_id", "shellId", "bash_id", "task_id"); bid != "" && killed[bid] {
+				continue
+			}
+		}
+		if m := agyDirectBgOutputRe.FindStringSubmatch(strings.TrimSpace(strOr(it.Value("output")))); m != nil && killed[strings.TrimRight(m[1], ".,;")] {
 			continue
 		}
 		var command, desc, cmdLine, summary string
@@ -243,10 +286,15 @@ func (m *Manager) Busy(s *Session) Busy {
 				continue
 			}
 			m.mu.Lock()
+			isChildRunning := false
 			if strOr(child.Meta.Value("parent_id")) == s.ID && m.isActiveLocked(child) {
-				b.Subagents++
+				waitingIdle := pytext.Lower(strOr(child.Meta.Value("turn_state"))) == "waiting" && !child.busy.Any()
+				isChildRunning = !waitingIdle
 			}
 			m.mu.Unlock()
+			if isChildRunning {
+				b.Subagents++
+			}
 		}
 	}
 	m.mu.Lock()

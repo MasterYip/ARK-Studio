@@ -380,12 +380,12 @@ final class SimpleMePage extends ShellActivity.Page {
 
     private View buildSimpleBoardCard() {
         LinearLayout card = surfaceCard();
-        card.setPadding(Ui.dp(a, 14), Ui.dp(a, 12), Ui.dp(a, 14), Ui.dp(a, 12));
+        card.setPadding(Ui.dp(a, 12), Ui.dp(a, 10), Ui.dp(a, 12), Ui.dp(a, 10));
 
         // Top header row: 「看板」 + compact current-project pill
         LinearLayout header = Ui.row(a);
         header.setGravity(Gravity.CENTER_VERTICAL);
-        header.addView(Ui.label(a, a.getString(R.string.simple_me_simple_board), 15.5f,
+        header.addView(Ui.label(a, a.getString(R.string.simple_me_simple_board), 15f,
                 ZhihuReviewCardView.zhihuTitle(a), true), Ui.lp(0, Ui.WRAP, 1f));
 
         boolean allProjects = UiModeStore.isBoardAllProjects(a, a.session);
@@ -394,16 +394,16 @@ final class SimpleMePage extends ShellActivity.Page {
                 : (a.session.projectName.isEmpty()
                         ? a.getString(R.string.simple_me_switch_project)
                         : "#" + a.session.projectName + " ▾");
-        TextView projPill = Ui.oneLine(Ui.mediumLabel(a, projLabel, 12f,
+        TextView projPill = Ui.oneLine(Ui.mediumLabel(a, projLabel, 11.5f,
                 ZhihuReviewCardView.zhihuBlue(a)));
         projPill.setMaxWidth(Ui.dp(a, 156));
         projPill.setEllipsize(TextUtils.TruncateAt.END);
         projPill.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuBlueSoft(a), 0, a, 999));
-        projPill.setPadding(Ui.dp(a, 10), Ui.dp(a, 4.5f), Ui.dp(a, 10), Ui.dp(a, 4.5f));
+        projPill.setPadding(Ui.dp(a, 9), Ui.dp(a, 4), Ui.dp(a, 9), Ui.dp(a, 4));
         Ui.clickable(projPill, v -> a.openProjectSwitcher());
         header.addView(projPill, Ui.margins(a, Ui.WRAP, Ui.WRAP, 8, 0, 0, 0));
 
-        card.addView(header, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 0, 0, 10));
+        card.addView(header, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 0, 0, 6));
 
         appendProjectMonitor(card);
         return card;
@@ -452,7 +452,7 @@ final class SimpleMePage extends ShellActivity.Page {
                     a.openSimpleFeedChannel(kind);
                 }
             }));
-            card.addView(new HomeMonitorDeck(a, pulse));
+            card.addView(new HomeMonitorDeck(a, pulse, true));
         } else if (!loaded || overviewFetching) {
             card.addView(ShimmerSkeletonView.listRows(a, 3), Ui.lp(Ui.MATCH, Ui.WRAP));
         } else {

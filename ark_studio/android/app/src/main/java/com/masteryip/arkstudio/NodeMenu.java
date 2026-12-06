@@ -601,14 +601,28 @@ public final class NodeMenu {
             boolean currentlyNew,
             Runnable onDone) {
         if (targetKey == null || targetKey.isEmpty()) return;
+        final boolean nextUnread = !currentlyNew;
+        final String effectivePid = (projectId == null || projectId.trim().isEmpty())
+                ? (a.session == null ? "" : a.session.projectId)
+                : projectId.trim();
+        SimpleFeedCache.setFeedItemUnread(a.session, effectivePid, targetKey, uidForSameProject, nextUnread);
+        SimpleFeedDetailActivity.mutationVersion++;
+        if (a instanceof ShellActivity) {
+            ((ShellActivity) a).refreshHomeFeedAfterUnreadToggle();
+        } else {
+            a.applyBadges();
+        }
         if (isSameProject(a, projectId)) {
             BadgeStore.get().setUnitUnread(
                     a,
                     uidForSameProject != null && !uidForSameProject.isEmpty() ? uidForSameProject : targetKey,
-                    !currentlyNew,
+                    nextUnread,
                     () -> {
-                        if (currentlyNew) SimpleFeedCache.recordOptimisticReadKey(targetKey);
-                        SimpleFeedCache.invalidate();
+                        if (a instanceof ShellActivity) {
+                            ((ShellActivity) a).refreshHomeFeedAfterUnreadToggle();
+                        } else {
+                            a.applyBadges();
+                        }
                         a.toast(a.getString(currentlyNew
                                 ? R.string.badge_marked_read : R.string.badge_marked_unread));
                         if (onDone != null) onDone.run();
@@ -618,14 +632,17 @@ public final class NodeMenu {
                     () -> {
                         JSONObject body = new JSONObject();
                         JSONArray arr = new JSONArray().put(targetKey);
-                        if (!currentlyNew) body.put("unopened", arr);
+                        if (nextUnread) body.put("unopened", arr);
                         else body.put("items", arr).put("opened", arr);
                         return scopedClient(a, projectId).post("/api/needs/seen", body);
                     },
                     ok -> {
-                        if (currentlyNew) SimpleFeedCache.recordOptimisticReadKey(targetKey);
                         BadgeStore.get().invalidate();
-                        SimpleFeedCache.invalidate();
+                        if (a instanceof ShellActivity) {
+                            ((ShellActivity) a).refreshHomeFeedAfterUnreadToggle();
+                        } else {
+                            a.applyBadges();
+                        }
                         a.toast(a.getString(currentlyNew
                                 ? R.string.badge_marked_read : R.string.badge_marked_unread));
                         if (onDone != null) onDone.run();
@@ -776,56 +793,13 @@ public final class NodeMenu {
                                                             ? R.string.badge_mark_read
                                                             : R.string.badge_mark_unread))
                                     .withAction(
-                                            () -> {
-                                                if (targetKey.isEmpty()) return;
-                                                if (projectId.isEmpty()
-                                                        || projectId.equals(a.session.projectId)) {
-                                                    BadgeStore.get()
-                                                            .setUnitUnread(
-                                                                    a,
-                                                                    targetKey,
-                                                                    !isNew,
-                                                                    () -> {
-                                                                        a.toast(
-                                                                                a.getString(
-                                                                                        isNew
-                                                                                                ? R.string
-                                                                                                        .badge_marked_read
-                                                                                                : R.string
-                                                                                                        .badge_marked_unread));
-                                                                        if (onChanged != null)
-                                                                            onChanged.run();
-                                                                    });
-                                                } else {
-                                                    a.call(
-                                                            () -> {
-                                                                JSONObject body = new JSONObject();
-                                                                JSONArray arr =
-                                                                        new JSONArray()
-                                                                                .put(targetKey);
-                                                                if (!isNew)
-                                                                    body.put("unopened", arr);
-                                                                else
-                                                                    body.put("items", arr)
-                                                                            .put("opened", arr);
-                                                                return a.api.forProject(projectId).post(
-                                                                        "/api/needs/seen",
-                                                                        body);
-                                                            },
-                                                            ok -> {
-                                                                BadgeStore.get().invalidate();
-                                                                a.toast(
-                                                                        a.getString(
-                                                                                isNew
-                                                                                        ? R.string
-                                                                                                .badge_marked_read
-                                                                                        : R.string
-                                                                                                .badge_marked_unread));
-                                                                if (onChanged != null)
-                                                                    onChanged.run();
-                                                            });
-                                                }
-                                            }));
+                                            () -> toggleUnread(
+                                                    a,
+                                                    projectId,
+                                                    targetKey,
+                                                    targetKey,
+                                                    isNew,
+                                                    onChanged)));
                     break;
                 case ID_STATUS:
                     hydrated.add(

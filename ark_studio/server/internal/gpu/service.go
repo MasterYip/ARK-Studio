@@ -1046,6 +1046,81 @@ func (s *Service) QueueSubmitWake(sc Scope, body *pyjson.Object, owner, project,
 	return job, asGpuError(err, "queue_invalid")
 }
 
+// QueueSubmitWorkflow submits a multi-step DAG workflow with default unscoped access.
+func (s *Service) QueueSubmitWorkflow(body *pyjson.Object, owner, project, session, task string) (*pyjson.Object, error) {
+	return s.QueueSubmitWorkflowWake(Unscoped(), body, owner, project, session, task, Wake{})
+}
+
+// QueueSubmitWorkflowWake submits a multi-step DAG workflow within project scope.
+func (s *Service) QueueSubmitWorkflowWake(sc Scope, body *pyjson.Object, owner, project, session, task string, wake Wake) (*pyjson.Object, error) {
+	payload := pyjson.NewObject()
+	if body != nil {
+		payload = body.Copy()
+	}
+	if !sc.All {
+		if name := pytext.Strip(strField(payload, "server")); name != "" && !sc.Allows(name) {
+			return nil, errNotRegistered(name)
+		}
+		if steps, ok := payload.Value("steps").([]any); ok {
+			for _, item := range steps {
+				if step, isObj := item.(*pyjson.Object); isObj && step != nil {
+					if name := pytext.Strip(strField(step, "server")); name != "" && !sc.Allows(name) {
+						return nil, errNotRegistered(name)
+					}
+				}
+			}
+		}
+	}
+	payload.Set("owner", owner).Set("project", project).Set("session", session)
+	if task != "" {
+		payload.Set("task", task)
+	}
+	if steps, ok := payload.Value("steps").([]any); ok {
+		cleanSteps := make([]any, len(steps))
+		for i, item := range steps {
+			if step, isObj := item.(*pyjson.Object); isObj && step != nil {
+				scCopy := step.Copy()
+				scCopy.Set("owner", owner).Set("project", project).Set("session", session)
+				cleanSteps[i] = scCopy
+			} else {
+				cleanSteps[i] = item
+			}
+		}
+		payload.Set("steps", cleanSteps)
+	}
+	q, err := s.queueService()
+	if err != nil {
+		return nil, err
+	}
+	var check func(cfg *pyjson.Object) error
+	if !sc.All {
+		check = func(cfg *pyjson.Object) error {
+			servers, _ := cfg.Value("servers").([]any)
+			if len(sc.filter(servers)) == 0 {
+				return errNoneRegistered()
+			}
+			return nil
+		}
+		if cfg, err := q.loadConfig(); err == nil {
+			servers, _ := cfg.Value("servers").([]any)
+			if name := pytext.Strip(strField(payload, "server")); name != "" {
+				payload.Set("server", sc.canonical(name, servers))
+			}
+			if steps, ok := payload.Value("steps").([]any); ok {
+				for _, item := range steps {
+					if step, isObj := item.(*pyjson.Object); isObj && step != nil {
+						if name := pytext.Strip(strField(step, "server")); name != "" {
+							step.Set("server", sc.canonical(name, servers))
+						}
+					}
+				}
+			}
+		}
+	}
+	out, err := q.SubmitWorkflowWake(payload, !s.Replay, check, wake)
+	return out, asGpuError(err, "queue_invalid")
+}
+
 // QueueList is GpuService.queue_list.
 func (s *Service) QueueList(f ListFilters) (*pyjson.Object, error) {
 	q, err := s.queueService()

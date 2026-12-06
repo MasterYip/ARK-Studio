@@ -92,7 +92,7 @@ export function clampSectionSize(value) {
 // a layout even while the plugin is not loaded (disabled, still loading, or
 // installed in another browser): normalize leaves such slots alone, and the
 // shell simply does not show a view nobody registered.
-export const PLUGIN_SLOT_RE = /^u-[a-z][a-z0-9-]{1,28}[a-z0-9]$/;
+export const PLUGIN_SLOT_RE = /^u-[a-z][a-z0-9-]{1,28}[a-z0-9](?::[A-Za-z0-9][A-Za-z0-9._:/-]{0,80})?$/;
 export const isPluginSlot = (id) => PLUGIN_SLOT_RE.test(String(id));
 
 function knownIds(views = VIEW_DEFAULTS) {

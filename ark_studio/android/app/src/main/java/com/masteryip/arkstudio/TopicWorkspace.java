@@ -10,6 +10,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.widget.*;
 
+import com.masteryip.arkstudio.model.MapScopeFoldState;
 import com.masteryip.arkstudio.ui.*;
 
 import org.json.JSONObject;
@@ -187,13 +188,21 @@ final class TopicWorkspace {
             LinearLayout labels = Ui.column(a);
             labels.setGravity(Gravity.CENTER_VERTICAL);
             labels.setMinimumHeight(Ui.dp(a, 44));
-            labels.addView(Ui.label(a, row.label, 14, active ? Ui.accent(a) : Ui.text(a), active));
-            String state = text(row.data, "status");
+            LinearLayout titleRow = Ui.row(a);
+            titleRow.setGravity(Gravity.CENTER_VERTICAL);
+            TextView lineLabel = Ui.oneLine(Ui.label(a, row.label, 14, active ? Ui.accent(a) : Ui.text(a), active));
+            lineLabel.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            titleRow.addView(lineLabel, Ui.lp(Ui.WRAP, Ui.WRAP));
+            String state = lineStatus(row, a.branches);
+            TextView badge = statusBadge(a, state);
+            if (badge != null) {
+                titleRow.addView(badge, Ui.margins(a, Ui.WRAP, Ui.WRAP, 6, 0, 0, 0));
+            }
+            labels.addView(titleRow, Ui.lp(Ui.MATCH, Ui.WRAP));
             String sub = a.getString(R.string.rs_members_n, lineMemberCount(row, a.branches));
-            if (!state.isEmpty() && !"active".equals(state)) sub += " · " + Labels.of(a, state);
-            String lineAgo = com.masteryip.arkstudio.ui.Fmt.updatedAgo(a, row.data);
+            String lineAgo = com.masteryip.arkstudio.ui.Fmt.ago(a, lineLastActivity(row, a.branches));
             if (!lineAgo.isEmpty()) sub += " · " + lineAgo;
-            labels.addView(Ui.small(a, sub));
+            labels.addView(Ui.oneLine(Ui.small(a, sub)));
             Ui.clickable(
                     labels,
                     v -> {
@@ -254,31 +263,43 @@ final class TopicWorkspace {
                                         410,
                                         a.getResources().getConfiguration().screenHeightDp / 2))));
         LinkedHashSet<String> picked = new LinkedHashSet<>();
-        Set<String> closed = new HashSet<>();
+        String foldProjId = a.session == null ? "" : (a.session.projectId == null ? "" : a.session.projectId);
+        Set<String> closed = UiModeStore.loadMapScopeClosed(
+                a, a.session, foldProjId, "full_explorer", MapScopeFoldState.FULL_EXPLORER_DEFAULTS);
+        Runnable persistClosed = () -> UiModeStore.saveMapScopeClosed(
+                a, a.session, foldProjId, "full_explorer", closed);
+        String[] sectionKeys = {
+                MapScopeFoldState.SEC_TOPICS,
+                MapScopeFoldState.SEC_LINES,
+                MapScopeFoldState.SEC_OUTLINE
+        };
         Runnable render =
                 new Runnable() {
                     public void run() {
                         list.removeAllViews();
                         String q = keyword.getText().toString().trim().toLowerCase(Locale.ROOT);
+                        boolean searching = !q.isEmpty();
                         for (int group = 0; group < 3; group++) {
                             int heading =
                                     group == 0
                                             ? R.string.shell_topics
                                             : group == 1 ? R.string.rs_lines : R.string.tp_outline;
-                            String section = "section" + group;
+                            String section = sectionKeys[group];
+                            boolean secFolded = MapScopeFoldState.isFolded(closed, section, searching);
                             TextView head =
                                     Ui.heading(
                                             a,
-                                            (closed.contains(section) ? "▸  " : "▾  ")
+                                            (secFolded ? "▸  " : "▾  ")
                                                     + a.getString(heading));
                             Ui.clickable(
                                     head,
                                     v -> {
-                                        if (!closed.remove(section)) closed.add(section);
+                                        MapScopeFoldState.toggle(closed, section);
+                                        persistClosed.run();
                                         run();
                                     });
                             list.addView(head);
-                            if (closed.contains(section)) continue;
+                            if (secFolded) continue;
                             List<Row> entries;
                             if (group == 0) entries = topicTree(a.topics);
                             else if (group == 1) {
@@ -288,7 +309,10 @@ final class TopicWorkspace {
                                         q,
                                         picked,
                                         closed,
-                                        this,
+                                        () -> {
+                                            persistClosed.run();
+                                            run();
+                                        },
                                         ref -> {
                                             sheet.dismiss();
                                             a.openRef(ref);
@@ -319,38 +343,62 @@ final class TopicWorkspace {
                                 row.setGravity(Gravity.CENTER_VERTICAL);
                                 row.setPadding(Ui.dp(a, Math.min(entry.depth, 6) * 11), 0, 0, 0);
                                 if (entry.children) {
-                                    boolean folded = closed.contains(entry.key);
+                                    boolean folded = MapScopeFoldState.isFolded(closed, entry.key, searching);
                                     row.addView(
                                             control(
                                                     a,
                                                     folded ? "▸" : "▾",
                                                     false,
                                                     () -> {
-                                                        if (!closed.remove(entry.key))
-                                                            closed.add(entry.key);
+                                                        MapScopeFoldState.toggle(closed, entry.key);
+                                                        persistClosed.run();
                                                         run();
                                                     }));
                                     if (folded) hidden = entry.depth;
                                 }
-                                TextView label =
-                                        Ui.label(
-                                                a,
-                                                entry.label,
-                                                14,
-                                                entry.key.equals(a.ref) ? Ui.accent(a) : Ui.text(a),
-                                                entry.key.equals(a.ref));
-                                label.setMinimumHeight(Ui.dp(a, 40));
-                                label.setGravity(Gravity.CENTER_VERTICAL);
-                                row.addView(label, Ui.lp(0, Ui.WRAP, 1));
+                                LinearLayout labelCol = Ui.column(a);
+                                labelCol.setGravity(Gravity.CENTER_VERTICAL);
+                                labelCol.setMinimumHeight(Ui.dp(a, 40));
+                                LinearLayout titleRow = Ui.row(a);
+                                titleRow.setGravity(Gravity.CENTER_VERTICAL);
+                                TextView label = Ui.oneLine(Ui.label(
+                                        a,
+                                        entry.label,
+                                        14,
+                                        entry.key.equals(a.ref) ? Ui.accent(a) : Ui.text(a),
+                                        entry.key.equals(a.ref)));
+                                label.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                                titleRow.addView(label, Ui.lp(Ui.WRAP, Ui.WRAP));
+                                if (scope == 0 && entry.data != null) {
+                                    TextView stBadge = statusBadge(a, text(entry.data, "status").toLowerCase(Locale.ROOT));
+                                    if (stBadge != null) {
+                                        titleRow.addView(stBadge, Ui.margins(a, Ui.WRAP, Ui.WRAP, 6, 0, 0, 0));
+                                    }
+                                }
+                                labelCol.addView(titleRow, Ui.lp(Ui.MATCH, Ui.WRAP));
+                                if (scope == 0 && entry.data != null) {
+                                    int mc = entry.data.optInt("member_count", -1);
+                                    String ago = com.masteryip.arkstudio.ui.Fmt.ago(a, firstTimestamp(entry.data));
+                                    StringBuilder sb = new StringBuilder();
+                                    if (mc >= 0) sb.append(a.getString(R.string.rs_members_n, mc));
+                                    if (!ago.isEmpty()) {
+                                        if (sb.length() > 0) sb.append(" · ");
+                                        sb.append(ago);
+                                    }
+                                    if (sb.length() > 0) {
+                                        labelCol.addView(Ui.oneLine(Ui.small(a, sb.toString())));
+                                    }
+                                }
+                                row.addView(labelCol, Ui.lp(0, Ui.WRAP, 1));
                                 Ui.clickable(
-                                        label,
+                                        labelCol,
                                         v -> {
                                             sheet.dismiss();
                                             if (scope == 2) a.unit(entry.data);
                                             else a.openRef(entry.key);
                                         });
                                 if (entry.data != null) {
-                                    NodeMenu.attach(a, label, entry.data);
+                                    NodeMenu.attach(a, labelCol, entry.data);
                                 }
                                 list.addView(row);
                             }
@@ -360,5 +408,35 @@ final class TopicWorkspace {
         watch(keyword, q -> render.run());
         render.run();
         sheet.show();
+    }
+
+    private static TextView statusBadge(ResearchActivity a, String status) {
+        if (status == null || status.isEmpty() || "active".equals(status) || "open".equals(status)) {
+            return null;
+        }
+        int fg;
+        int bg;
+        switch (status) {
+            case "stalled":
+                fg = Ui.warn(a);
+                bg = Ui.warnSoft(a);
+                break;
+            case "done":
+                fg = Ui.ok(a);
+                bg = Ui.okSoft(a);
+                break;
+            case "blocked":
+                fg = Ui.danger(a);
+                bg = Ui.dangerSoft(a);
+                break;
+            default:
+                fg = Ui.muted(a);
+                bg = Ui.codeBg(a);
+                break;
+        }
+        TextView pill = Ui.oneLine(Ui.mediumLabel(a, Labels.of(a, status), 10.5f, fg));
+        pill.setBackground(Ui.rounded(bg, 0, a, 999));
+        pill.setPadding(Ui.dp(a, 6.5f), Ui.dp(a, 1.5f), Ui.dp(a, 6.5f), Ui.dp(a, 1.5f));
+        return pill;
     }
 }

@@ -36,7 +36,9 @@ var (
 )
 
 // AllowedLocations are the workbench containers a plugin view may target.
-var AllowedLocations = []string{"left", "right", "bottom"}
+// "left", "right", "bottom" dock in workbench sidebars/panel; "main" / "top"
+// mount in the top navigation bar and occupy the full center stage.
+var AllowedLocations = []string{"left", "right", "bottom", "main", "top"}
 
 // AllowedIcons are the icon names a plugin manifest may request.
 var AllowedIcons = []string{
@@ -103,6 +105,10 @@ var AllowedSlotTargets = []string{
 	"inspector.footer",
 	"workbench.status",
 	"workbench.panel",
+	"main.top",
+	"main.bottom",
+	"home.top",
+	"home.hero",
 }
 
 // AllowedSlotModes are the supported UI slot mount modes.
@@ -217,7 +223,19 @@ type SlotContribution struct {
 	Mode      string `json:"mode"`
 	Entry     string `json:"entry,omitempty"`
 	Component string `json:"component,omitempty"`
+	Height    int    `json:"height,omitempty"`
 	When      string `json:"when,omitempty"`
+}
+
+// NavTabContribution defines a top navigation bar tab that mounts a full center-stage workspace.
+type NavTabContribution struct {
+	ID     string            `json:"id"`
+	Title  string            `json:"title,omitempty"`
+	Titles map[string]string `json:"titles,omitempty"`
+	Icon   string            `json:"icon,omitempty"`
+	Entry  string            `json:"entry,omitempty"`
+	Order  int               `json:"order,omitempty"`
+	When   string            `json:"when,omitempty"`
 }
 
 // Contributes groups all VS Code–style declarative extension points (Manifest v2).
@@ -230,6 +248,7 @@ type Contributes struct {
 	StatusBar       []StatusBarContribution       `json:"statusBar,omitempty"`
 	Configuration   *ConfigContribution           `json:"configuration,omitempty"`
 	Slots           []SlotContribution            `json:"slots,omitempty"`
+	NavTabs         []NavTabContribution          `json:"navTabs,omitempty"`
 }
 
 func (c *Contributes) isEmpty() bool {
@@ -243,7 +262,8 @@ func (c *Contributes) isEmpty() bool {
 		len(c.Views) == 0 &&
 		len(c.StatusBar) == 0 &&
 		c.Configuration == nil &&
-		len(c.Slots) == 0
+		len(c.Slots) == 0 &&
+		len(c.NavTabs) == 0
 }
 
 // Manifest is the cleaned, validated user plugin manifest (v1 and v2).
@@ -911,13 +931,82 @@ func parseContributes(obj map[string]any, fail func(key, field string)) *Contrib
 					fail("plugins.err.contributes", "contributes.slots.entry")
 					continue
 				}
+				height, hOK := intField(m, "height", 0)
+				if !hOK || height < 0 || height > 800 {
+					fail("plugins.err.contributes", "contributes.slots.height")
+					continue
+				}
 				c.Slots = append(c.Slots, SlotContribution{
 					Target:    target,
 					Mode:      mode,
 					Entry:     entry,
 					Component: runeTruncate(comp, 80),
+					Height:    height,
 					When:      when,
 				})
+			}
+		}
+	}
+
+	// contributes.navTabs
+	if rawTabs, ok := obj["navTabs"]; ok && rawTabs != nil {
+		list, ok := rawTabs.([]any)
+		if !ok || len(list) > MaxContribItems {
+			fail("plugins.err.contributes", "contributes.navTabs")
+		} else {
+			seen := map[string]bool{}
+			for _, item := range list {
+				m, ok := item.(map[string]any)
+				if !ok {
+					fail("plugins.err.contributes", "contributes.navTabs")
+					continue
+				}
+				tid := strField(m, "id")
+				title := strField(m, "title")
+				entry := strField(m, "entry")
+				when := strField(m, "when")
+				order, ordOK := intField(m, "order", 0)
+				titles := map[string]string{}
+				if rawTitles, ok := m["titles"].(map[string]any); ok {
+					for lang, v := range rawTitles {
+						if !langRe.MatchString(lang) {
+							continue
+						}
+						s, ok := v.(string)
+						if !ok {
+							continue
+						}
+						t := strings.TrimSpace(s)
+						if t != "" && len([]rune(t)) <= MaxTitleLen {
+							titles[lang] = t
+						}
+					}
+				}
+				if title != "" && len([]rune(title)) > MaxTitleLen {
+					fail("plugins.err.contributes", "contributes.navTabs.title")
+					continue
+				}
+				if !contribIDRe.MatchString(tid) || seen[tid] || (title == "" && len(titles) == 0) || !ordOK || len([]rune(when)) > MaxWhenLen {
+					fail("plugins.err.contributes", "contributes.navTabs")
+					continue
+				}
+				if entry != "" && !validEntryPath(entry) {
+					fail("plugins.err.contributes", "contributes.navTabs.entry")
+					continue
+				}
+				seen[tid] = true
+				tab := NavTabContribution{
+					ID:    tid,
+					Title: title,
+					Icon:  cleanIconOptional(strField(m, "icon")),
+					Entry: entry,
+					Order: order,
+					When:  when,
+				}
+				if len(titles) > 0 {
+					tab.Titles = titles
+				}
+				c.NavTabs = append(c.NavTabs, tab)
 			}
 		}
 	}

@@ -485,8 +485,9 @@ public class SimpleFeedDetailActivity extends BaseActivity {
                 String returnedUid = ReviewUi.str(unit, "uid");
                 if (returnedUid.isEmpty() || returnedUid.equalsIgnoreCase(requestedUid)) {
                     bundle.unit = unit;
-                    MarkerPickerSheet.rememberTags(effectiveProjectId(), requestedUid,
-                            com.masteryip.arkstudio.model.NodeMarkers.tagsFromJson(unit));
+                    List<String> loadedUnitTags = com.masteryip.arkstudio.model.NodeMarkers.tagsFromJson(unit);
+                    MarkerPickerSheet.rememberTags(effectiveProjectId(), requestedUid, loadedUnitTags);
+                    MarkerPickerSheet.discoverFoldersFromTags(this, loadedUnitTags);
                 }
             }
             if (bundle.unit != null) {

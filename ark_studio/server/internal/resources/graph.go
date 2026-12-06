@@ -277,23 +277,50 @@ func buildGraph(sources *pyjson.Object, viewer string) *pyjson.Object {
 		} else {
 			device.Set("actions", []any{})
 		}
-		device.Set("detail", pyjson.NewObject("host", cfg.Value("host"), "user", cfg.Value("user"),
-			"tags", or(cfg.Value("tags"), []any{})))
 		result := results[hashKey(name)]
+		backend := ""
+		if pyjson.Truthy(cfg.Value("backend")) {
+			backend = pyjson.Str(cfg.Value("backend"))
+		}
+		if result != nil && pyjson.Truthy(result.Value("backend")) {
+			backend = pyjson.Str(result.Value("backend"))
+		}
+		detail := pyjson.NewObject("host", cfg.Value("host"), "user", cfg.Value("user"),
+			"tags", or(cfg.Value("tags"), []any{}))
+		if backend != "" {
+			detail.Set("backend", backend)
+		}
+		if result != nil && pyjson.Truthy(result.Value("telemetry_level")) {
+			detail.Set("telemetry_level", result.Value("telemetry_level"))
+		}
+		device.Set("detail", detail)
+		connKind, connLabel := "ssh", "SSH"
+		switch backend {
+		case "local_exec":
+			connKind, connLabel = "local", "Local"
+		case "slurm":
+			connKind, connLabel = "scheduler", "Slurm"
+		case "external_script":
+			connKind, connLabel = "scheduler", "Scheduler"
+		}
 		if result == nil {
 			device.Set("status", status("unknown", "Not probed since the ARK server started; use Check now",
 				nil, "probe", "probe_never"))
-			g.connect("ark", deviceID, "ssh", "SSH", "unknown")
+			g.connect("ark", deviceID, connKind, connLabel, "unknown")
 			continue
 		}
 		message := orObj(result.Value("error")).Value("message")
-		device.Set("probe", pyjson.NewObject("probed_at", isoOpt(probedAt, probedOK),
-			"ok", pyjson.Truthy(result.Value("ok")), "error", message))
+		probeObj := pyjson.NewObject("probed_at", isoOpt(probedAt, probedOK),
+			"ok", pyjson.Truthy(result.Value("ok")), "error", message)
+		if pyjson.Truthy(result.Value("telemetry_level")) {
+			probeObj.Set("telemetry_level", result.Value("telemetry_level"))
+		}
+		device.Set("probe", probeObj)
 		if !pyjson.Truthy(result.Value("ok")) {
 			msg := or(message, "unreachable")
 			device.Set("status", status("offline", "Last probe failed: "+pyjson.Str(msg), fptr(probedAt, probedOK),
 				"probe", "probe_failed", "error", msg))
-			g.connect("ark", deviceID, "ssh", "SSH", "failed")
+			g.connect("ark", deviceID, connKind, connLabel, "failed")
 		} else {
 			at := now
 			if probedOK && probedAt != 0 {
@@ -306,7 +333,7 @@ func buildGraph(sources *pyjson.Object, viewer string) *pyjson.Object {
 				device.Set("status", status("stale", "Last probe ok "+ago(age)+"; metrics may be out of date",
 					fptr(probedAt, probedOK), "probe", "probe_old"))
 			}
-			g.connect("ark", deviceID, "ssh", "SSH", "ok")
+			g.connect("ark", deviceID, connKind, connLabel, "ok")
 		}
 		stale := deviceState(device) != "online"
 		gpuResources(g, device, result, name, ours, stale)

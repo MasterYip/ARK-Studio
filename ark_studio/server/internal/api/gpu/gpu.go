@@ -135,7 +135,7 @@ func listQuery(c api.Ctx) (gpudom.ListFilters, error) {
 		return f, err
 	}
 	f.Limit, f.Offset = limit, offset
-	for _, key := range []string{"name", "name_prefix", "since", "server"} {
+	for _, key := range []string{"name", "name_prefix", "since", "server", "group_id"} {
 		values, ok := c.Query()[key]
 		if !ok {
 			continue
@@ -152,6 +152,8 @@ func listQuery(c api.Ctx) (gpudom.ListFilters, error) {
 			f.Since = values[0]
 		case "server":
 			f.Server = values[0]
+		case "group_id":
+			f.GroupID = values[0]
 		}
 	}
 	if _, ok := c.Query()["status"]; ok {
@@ -264,6 +266,9 @@ func orStrAny(v any) any {
 
 // submitProjectGPUJob is Handler._submit_project_gpu_job.
 func (h Handlers) submitProjectJob(c api.Ctx, body *pyjson.Object) error {
+	if body != nil && body.Has("steps") {
+		return h.submitProjectWorkflow(c, body)
+	}
 	p, sc, err := h.scope(c, "write")
 	if err != nil {
 		return err
@@ -284,6 +289,28 @@ func (h Handlers) submitProjectJob(c api.Ctx, body *pyjson.Object) error {
 	return nil
 }
 
+// submitProjectWorkflow submits a multi-step DAG workflow for the current project.
+func (h Handlers) submitProjectWorkflow(c api.Ctx, body *pyjson.Object) error {
+	p, sc, err := h.scope(c, "write")
+	if err != nil {
+		return err
+	}
+	task := api.StrOr(body.Value("task"))
+	if task == "" {
+		task = api.StrOr(body.Value("task_ref"))
+	}
+	var wake gpudom.Wake
+	if h.Wake != nil {
+		wake = h.Wake(c, p.ID(), api.StrOr(body.Value("session")))
+	}
+	out, err := h.Svc().QueueSubmitWorkflowWake(sc, body, c.Actor(), p.ID(), api.StrOr(body.Value("session")), task, wake)
+	if err != nil {
+		return Err(err)
+	}
+	c.OK(out)
+	return nil
+}
+
 func (h Handlers) cancelProjectJob(c api.Ctx, id string) error {
 	if _, err := h.projectJob(c, id, "write"); err != nil {
 		return err
@@ -301,6 +328,8 @@ func (h Handlers) Post(c api.Ctx, path string, body *pyjson.Object) (bool, error
 	switch path {
 	case "/api/gpu/jobs":
 		return true, h.submitProjectJob(c, body)
+	case "/api/gpu/workflows":
+		return true, h.submitProjectWorkflow(c, body)
 	case "/api/gpu/probe", "/api/gpu/dispatch/prepare":
 		p, sc, err := h.scope(c, "read")
 		if err != nil {
@@ -343,10 +372,13 @@ func (h Handlers) AgentGet(c api.Ctx, path string, projectID string) error {
 	return reply(c)(h.Svc().QueueLogs(pyjson.Str(job.Value("id")), tail))
 }
 
-// agentGPUPost answers POST /api/agent/v1/gpu/jobs and .../cancel.
+// agentGPUPost answers POST /api/agent/v1/gpu/jobs, /workflows and .../cancel.
 func (h Handlers) AgentPost(c api.Ctx, path string, body *pyjson.Object) (bool, error) {
 	if path == "/api/agent/v1/gpu/jobs" {
 		return true, h.submitProjectJob(c, body)
+	}
+	if path == "/api/agent/v1/gpu/workflows" {
+		return true, h.submitProjectWorkflow(c, body)
 	}
 	if m := reAgentCancel.FindStringSubmatch(path); m != nil {
 		return true, h.cancelProjectJob(c, m[1])
@@ -409,7 +441,7 @@ func (h Handlers) TaskGet(c api.Ctx, path string, s *sessions.Session) (bool, er
 // check); handled false for other paths.
 func (h Handlers) TaskPost(c api.Ctx, path string) (bool, error) {
 	cancel := reTaskCancel.FindStringSubmatch(path)
-	if path != "/api/task-agent/v1/gpu/jobs" && cancel == nil {
+	if path != "/api/task-agent/v1/gpu/jobs" && path != "/api/task-agent/v1/gpu/workflows" && cancel == nil {
 		return false, nil
 	}
 	if _, err := c.RequireTaskAgent(); err != nil {

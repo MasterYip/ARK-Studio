@@ -80,7 +80,9 @@ test("manifest validation", () => {
   assert.deepEqual(keys({ ...good(), id: "u-thing" }), ["plugins.err.id_reserved"]);
   assert.deepEqual(keys(good(), { reserved: ["node-word-count"] }), ["plugins.err.id_taken"]);
   assert.deepEqual(keys({ ...good(), version: "1" }), ["plugins.err.version"]);
-  assert.deepEqual(keys({ ...good(), location: "top" }), ["plugins.err.location"]);
+  assert.deepEqual(keys({ ...good(), location: "bogus" }), ["plugins.err.location"]);
+  assert.equal(vp.validateManifest({ ...good(), location: "main" }).ok, true);
+  assert.equal(vp.validateManifest({ ...good(), location: "top" }).ok, true);
   assert.deepEqual(keys({ ...good(), titles: {} }), ["plugins.err.titles"]);
   assert.deepEqual(keys({ ...good(), entry: "../evil.html" }), ["plugins.err.entry"]);
   assert.deepEqual(keys({ ...good(), entry: "/abs.html" }), ["plugins.err.entry"]);
@@ -280,6 +282,7 @@ const VALID_PARAMS = {
   "config.get": { key: "ratio" },
   "config.set": { key: "ratio", value: 0.5 },
   "ui.split.open": { id: "ws", title: "Split", tree: { type: "pane", id: "p1", widget: { kind: "body" } } },
+  "ui.split.close": { id: "ws" },
   "views.split": { direction: "right" },
 };
 
@@ -308,6 +311,11 @@ test("D-0003 gate: every method needs its own permission (a plugin without it is
   assert.deepEqual(Object.keys(VALID_PARAMS).sort(), Object.keys(vp.BRIDGE_METHODS).sort(), "a valid call for every method");
   const call = (method, params) => ({ type: "ark-plugin-call", channel: "c", id: 1, method, params });
   for (const [method, spec] of Object.entries(vp.BRIDGE_METHODS)) {
+    if (spec.permission === null) {
+      const ok = vp.gateRequest(call(method, VALID_PARAMS[method]), { granted: [], channel: "c" });
+      assert.equal(ok.ok, true, `${method}: ${ok.code}`);
+      continue;
+    }
     assert.ok(vp.PLUGIN_PERMISSIONS.includes(spec.permission), method);
     const others = vp.PLUGIN_PERMISSIONS.filter((p) => p !== spec.permission);
     assert.equal(vp.gateRequest(call(method, VALID_PARAMS[method]), { granted: others, channel: "c" }).code, "permission_denied", method);

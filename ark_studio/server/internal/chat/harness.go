@@ -62,6 +62,9 @@ type Env struct {
 	Scope *Scope
 	// Docs is the loaded embedded/disk product documentation set (optional).
 	Docs *agentdocs.Set
+	// Sessions enables agent-session discovery, status inspection, and
+	// controlled messaging tools (nil: hidden from tool specs).
+	Sessions SessionBridge
 	// Actor names the tool writes in the activity log (Go only; default
 	// "assistant:deepseek"; scheduled tasks use their own).
 	Actor string

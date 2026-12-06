@@ -260,6 +260,7 @@ func activityItems(items []*pyjson.Object) []any {
 			for _, k := range []string{"description", "Description", "subagent_type", "agent_type", "agent_name", "model", "Model",
 				"run_in_background", "is_background", "command", "CommandLine", "toolSummary",
 				"shell_id", "bash_id", "task_id", "taskId", "TaskId", "agent_id", "id",
+				"receivers", "objective", "query",
 				"prompt", "Prompt", "role", "Role", "type_name", "TypeName",
 				"conversation_id", "conversationId", "ConversationId",
 				"ConversationIds", "conversation_ids", "conversationIds",

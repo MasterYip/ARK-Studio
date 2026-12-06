@@ -444,7 +444,7 @@ test("aggregateRuntimePulse preserves 7d/30d token series windows and MyBoard/Ho
       id: "p1", name: "Alpha",
       pulse: {
         health: "healthy",
-        agents: { running: 1, total: 1, items: [{ id: "s1", title: "A", state: "running", tokens: 15900 }] },
+        agents: { running: 1, total: 1, subagents_running: 2, bg_tasks_running: 1, items: [{ id: "s1", title: "A", state: "running", tokens: 15900 }] },
         token_series: {
           window_label: "30d",
           window_min: 43200,
@@ -458,7 +458,7 @@ test("aggregateRuntimePulse preserves 7d/30d token series windows and MyBoard/Ho
       id: "p2", name: "Beta",
       pulse: {
         health: "healthy",
-        agents: { running: 1, total: 1, items: [{ id: "s2", title: "Fresh", state: "running", tokens: 0 }] },
+        agents: { running: 1, total: 1, subagents_running: 1, bg_tasks_running: 2, items: [{ id: "s2", title: "Fresh", state: "running", tokens: 0 }] },
         token_series: {
           window_label: "30d",
           window_min: 43200,
@@ -469,12 +469,16 @@ test("aggregateRuntimePulse preserves 7d/30d token series windows and MyBoard/Ho
       },
     },
   ]);
+  assert.equal(agg.agents.subagents_running, 3);
+  assert.equal(agg.agents.bg_tasks_running, 3);
   assert.equal(agg.token_series.window_min, 43200);
   assert.equal(agg.token_series.bucket_min, 360);
   assert.equal(agg.token_series.buckets.length, 120);
   assert.equal(agg.token_series.buckets[119].total, 4050);
   assert.equal(agg.token_series.sessions.find((s) => s.id === "s2").buckets.length, 120);
   const norm = hw.normalizePulse(agg);
+  assert.equal(norm.agents.subagents_running, 3);
+  assert.equal(norm.agents.bg_tasks_running, 3);
   assert.equal(norm.token_series.window_label, "30d");
   assert.equal(norm.agents.token_curve.window_label, "30d");
   assert.equal(norm.token_series.bucket_min, 360);

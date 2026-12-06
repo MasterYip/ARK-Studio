@@ -2,7 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   serverOccupied, occupiedView, occupiedKey, loadOccupiedOnly, saveOccupiedOnly,
+  serverTelemetryMode, jobBadges,
 } from "../../ark_studio/web/js/gpu-model.js";
+import { EN } from "../../ark_studio/web/js/i18n-en.js";
+import { ZH } from "../../ark_studio/web/js/i18n-zh.js";
 
 const gpu = (index) => ({ index, memory_total_mb: 24000, memory_used_mb: 8000, utilization_pct: 50 });
 const server = (name, processes = []) => ({ server: name, ok: true, gpus: [gpu(0), gpu(1)], system: { processes } });
@@ -66,4 +69,48 @@ test("the toggle is remembered per account and project", () => {
   const broken = { getItem() { throw new Error("denied"); }, setItem() { throw new Error("full"); } };
   assert.equal(loadOccupiedOnly(broken, "a", "p"), false);
   saveOccupiedOnly(broken, "a", "p", true);
+});
+
+test("unified compute: CPU, direct, and external active jobs mark servers occupied", () => {
+  const cpuSrv = { server: "cpu-box", ok: true, backend: "ssh_exec", telemetry_level: "process", gpus: [], system: {} };
+  const slurmSrv = { server: "slurm-hpc", ok: true, backend: "slurm", telemetry_level: "external", gpus: [] };
+  assert.equal(serverOccupied(cpuSrv, [{ id: "j1", server: "cpu-box", status: "running", gpu_count: 0, gpu_indices: [] }]), true);
+  assert.equal(serverOccupied(cpuSrv, [{ id: "j1", server: "cpu-box", status: "queued", gpu_count: 0, gpu_indices: [] }]), false);
+  assert.equal(serverOccupied(slurmSrv, [{ id: "j2", server: "slurm-hpc", status: "running", backend: "slurm", external_id: "99" }]), true);
+  // Direct job or 0-GPU job on a rich GPU host still counts as occupied even without nvidia-smi compute process.
+  assert.equal(serverOccupied(s1, [{ id: "j3", server: "gpu-n1", status: "running", execution_mode: "direct", gpu_count: 0, gpu_indices: [] }]), true);
+  assert.equal(serverOccupied(s1, [{ id: "j4", server: "gpu-n1", status: "running", gpu_count: 0, gpu_indices: [] }]), true);
+});
+
+test("serverTelemetryMode and jobBadges classify unified compute targets honestly", () => {
+  assert.equal(serverTelemetryMode({ server: "a" }), "rich");
+  assert.equal(serverTelemetryMode({ server: "b", backend: "ssh_exec" }), "process");
+  assert.equal(serverTelemetryMode({ server: "c", backend: "local_exec" }), "process");
+  assert.equal(serverTelemetryMode({ server: "d", backend: "slurm" }), "external");
+  assert.equal(serverTelemetryMode({ server: "e", backend: "external_script", telemetry_level: "none" }), "none");
+
+  assert.deepEqual(jobBadges({ gpu_count: 0 }).map((b) => b.labelKey), ["tasks.gpu.badge_cpu"]);
+  assert.deepEqual(jobBadges({ execution_mode: "direct", gpu_count: 0 }).map((b) => b.labelKey), ["tasks.gpu.badge_direct"]);
+  assert.deepEqual(
+    jobBadges({ gpu_count: 1, cpu_cores: 8, group_id: "wf_1", backend: "slurm" }).map((b) => b.labelKey),
+    ["tasks.gpu.badge_mixed", "tasks.gpu.badge_dag", "tasks.gpu.backend_slurm"],
+  );
+  assert.deepEqual(
+    jobBadges({ gpu_count: 0, backend: "external_script" }).map((b) => b.labelKey),
+    ["tasks.gpu.badge_cpu", "tasks.gpu.backend_external"],
+  );
+  assert.deepEqual(
+    jobBadges({ gpu_count: 0, backend: "local_exec" }).map((b) => b.labelKey),
+    ["tasks.gpu.badge_cpu", "tasks.gpu.backend_local"],
+  );
+  for (const sample of [
+    { gpu_count: 0, backend: "local_exec" },
+    { execution_mode: "direct", gpu_count: 0, backend: "external_script" },
+    { gpu_count: 1, cpu_cores: 8, group_id: "wf_1", backend: "slurm" },
+  ]) {
+    for (const badge of jobBadges(sample)) {
+      assert.equal(typeof EN[badge.labelKey], "string", `missing EN key ${badge.labelKey}`);
+      assert.equal(typeof ZH[badge.labelKey], "string", `missing ZH key ${badge.labelKey}`);
+    }
+  }
 });

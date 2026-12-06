@@ -401,3 +401,35 @@ The blue **UTIL** part is the sum of those processes' measured SM share. When
 utilization × the jobs' share of *used* memory, and the bar is labelled
 `UTIL~`. Processes owned by another user, or in another PID namespace,
 cannot be attributed and count as general usage.
+
+## Unified compute queue: CPU, direct mode, DAG workflows & external schedulers
+
+Servers in `gpu_servers.yaml` default to `backend: ssh_gpu` (`gpu: true`,
+`telemetry_level: rich`) and preserve existing configs without changes. Admins
+may also configure:
+
+- `backend: ssh_exec` (SSH host without `nvidia-smi`; `telemetry_level: process`)
+- `backend: local_exec` (opt-in local execution, off by default unless explicitly
+  declared in `gpu_servers.yaml`; `telemetry_level: process`)
+- `backend: slurm` (submits via `sbatch`, polls `squeue`/`sacct`, cancels via
+  `scancel`; supports remote SSH login node or `backend_config.local: true`;
+  `telemetry_level: external`)
+- `backend: external_script` (invokes an admin-configured absolute
+  `backend_config.script` with JSON over stdin/stdout for `probe`, `submit`,
+  `poll`, `cancel`, `logs`; `telemetry_level: external` or `none`)
+
+Job submissions (`POST /api/gpu/jobs`, `POST /api/agent/v1/gpu/jobs`) accept:
+
+- `gpu_count: 0..8` (`0` for CPU-only tasks; defaults to `1` in `managed` mode
+  on GPU servers, `0` for `execution_mode: "direct"` or non-GPU servers)
+- `cpu_cores`, `min_free_ram_mb`, `max_cpu_pct` (enforced for CPU-only and
+  GPU+CPU mixed placements; `queue.max_cpu_jobs_per_host` caps per-host CPU jobs)
+- `execution_mode: "managed" | "direct"` (`direct` bypasses GPU slot placement
+  and leaves `CUDA_VISIBLE_DEVICES` untouched)
+- `depends_on`, `depend_policy: "all_ok" | "all_done"`, `group_id`, and
+  `resource_spec` (for Slurm/external scheduler hints)
+
+Multi-step DAG pipelines can be submitted atomically via
+`POST /api/gpu/workflows` or `POST /api/agent/v1/gpu/workflows` (or by passing
+`steps: [...]` to `POST .../jobs`), with cycle detection and automatic
+cascade-cancel when `depend_policy: "all_ok"`.

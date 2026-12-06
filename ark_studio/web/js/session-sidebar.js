@@ -497,6 +497,8 @@ export function createSessionSidebar(ctx) {
     mainData = selectedId ? stream.cachedTranscript(selectedId) : null;
     transcript = selectedId ? stream.cachedTranscript(viewKey()) : null;
     transcriptFor = transcript ? selectedId : "";
+    activityFor = selectedId || "";
+    activityChips.update(mainData ? (mainData.activity || mainData.items || []) : [], { session: cur, sessions });
     composer.hidden = Boolean(activeTab());
     paintTabs();
     transcriptError = "";

@@ -34,7 +34,7 @@ export function splitTranscriptKey(key) {
 export function sessionEntrySignature(session) {
   if (!session) return "";
   return [session.id, session.status, session.last_activity_at, session.exit_code, session.error,
-    session.counts?.stdout || 0, session.counts?.stderr || 0].join(":");
+    session.counts?.stdout || 0, session.counts?.stderr || 0, JSON.stringify(session.busy || null)].join(":");
 }
 
 const ACTIVE = ["starting", "running", "idle", "stopping"];

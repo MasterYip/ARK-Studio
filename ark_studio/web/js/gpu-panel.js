@@ -3,7 +3,7 @@ import { t } from "./i18n.js";
 import { icon } from "./icons.js";
 import { gpuRegistrationNote, openSetupResources } from "./gpu-note.js";
 import { api, cachedThenFresh } from "./api.js";
-import { gpuOwnership, occupiedView, loadOccupiedOnly, saveOccupiedOnly } from "./gpu-model.js";
+import { gpuOwnership, occupiedView, loadOccupiedOnly, saveOccupiedOnly, serverTelemetryMode, jobBadges } from "./gpu-model.js";
 import { openServer, connectionStore } from "./resource-open.js";
 
 let gpuTimer = null;
@@ -137,8 +137,21 @@ export function gpuResourcesPanel(ctx, S, tasks) {
           t("tasks.gpu.show_all"))));
     }
     const grid = h("div", { class: "task-gpu-grid" });
+    const backendLabel = (backend, mode) => {
+      switch (backend) {
+        case "slurm": return t("tasks.gpu.backend_slurm");
+        case "external_script": return t("tasks.gpu.backend_external");
+        case "local_exec": return t("tasks.gpu.backend_local");
+        case "ssh_exec": return t("tasks.gpu.backend_process");
+        default: return mode === "process" ? t("tasks.gpu.backend_process") : "";
+      }
+    };
     for (const { server } of view.shown) {
       const system = server.system || {};
+      const backend = String(server.backend || "ssh_gpu");
+      const mode = serverTelemetryMode(server);
+      const badgeText = backendLabel(backend, mode);
+      const isLocalOrExt = backend === "local_exec" || backend === "external_script" || (backend === "slurm" && server.host === "localhost");
       const rawCpu = system.cpu_percent ?? system.cpu_load_pct;
       const cpu = rawCpu != null && Number.isFinite(Number(rawCpu)) ? Math.max(0, Math.min(100, Number(rawCpu))) : null;
       const memTotal = Number(system.memory_total_mb) || 0;
@@ -147,28 +160,16 @@ export function gpuResourcesPanel(ctx, S, tasks) {
       const serverJobs = active.filter((job) => job.server === server.server);
       // The shared machine record and the viewer's own entry first; the
       // server list's address only reaches admins (T-0018).
-      const conn = connections.gpuConnection(server.server)
-        || (server.host ? { host: server.host, user: server.user, port: server.port } : null);
-      const shown = conn?.host ? conn : (server.host ? server : null);
-      const card = h("div", { class: "task-gpu-server" },
-        h("div", { class: "task-gpu-server-head" },
-          h("div", null,
-            h("b", null, server.server),
-            shown ? h("div", { class: "physics-hint" },
-              `${shown.user ? shown.user + "@" : ""}${shown.host}:${shown.port || 22}`) : null),
-          !conn ? null : h("div", { class: "row tight" },
-            // Through an ~/.ssh/config entry so the person's key is used
-            // (resource-open.js openServer); a browser copies the command.
-            h("button", {
-              type: "button", class: "task-gpu-link",
-              title: t("tasks.gpu.open_ssh"),
-              onclick: () => host ? host.connection("ssh", server.server) : openServer("ssh", conn, { name: server.server }),
-            }, icon("command", "sm"), t("tasks.gpu.terminal")),
-            h("button", {
-              type: "button", class: "task-gpu-link",
-              title: t("tasks.gpu.open_vscode"),
-              onclick: () => host ? host.connection("editor", server.server) : openServer("editor", conn, { name: server.server }),
-            }, icon("external", "sm"), "VS Code"))),
+      const conn = isLocalOrExt ? null : (connections.gpuConnection(server.server)
+        || (server.host ? { host: server.host, user: server.user, port: server.port } : null));
+      const shown = !isLocalOrExt && (conn?.host ? conn : (server.host ? server : null));
+      const headMeta = h("div", null,
+        h("div", { class: "row tight" },
+          h("b", null, server.server),
+          badgeText ? h("span", { class: "pill task-gpu-backend-pill" }, badgeText) : null),
+        shown ? h("div", { class: "physics-hint" },
+          `${shown.user ? shown.user + "@" : ""}${shown.host}:${shown.port || 22}`) : null);
+      const meters = (mode === "external" || mode === "none") ? [] : [
         h("div", { class: "task-gpu-meter", style: { display: "flex", alignItems: "center", gap: "7px", margin: "5px 0" } },
           h("span", { style: { color: "var(--sub)", fontSize: "var(--fs-2xs)", fontWeight: "600", width: "26px" } }, "CPU"),
           h("div", { style: { position: "relative", flex: "1", minWidth: "0", height: "8px", borderRadius: "4px", background: trackBg, overflow: "hidden" } },
@@ -179,7 +180,25 @@ export function gpuResourcesPanel(ctx, S, tasks) {
           h("div", { style: { position: "relative", flex: "1", minWidth: "0", height: "8px", borderRadius: "4px", background: trackBg, overflow: "hidden" } },
             h("i", { style: { position: "absolute", left: "0", top: "0", height: "100%", borderRadius: "4px", background: barColor(memPct == null ? 0 : memPct), width: `${memPct == null ? 0 : memPct}%` } })),
           h("b", { style: { fontSize: "var(--fs-2xs)", whiteSpace: "nowrap", textAlign: "right" } }, memTotal ? `${(memUsed / 1024).toFixed(1)} / ${(memTotal / 1024).toFixed(1)}G` : "—")),
-        h("div", { class: "task-gpu-chips", style: { display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "6px", marginTop: "8px" } },
+      ];
+      let bodySection = null;
+      if (mode === "external" || mode === "none") {
+        const partitions = Array.isArray(server.slurm_partitions) ? server.slurm_partitions : [];
+        bodySection = h("div", { class: "task-gpu-backend-note" },
+          h("div", { class: "physics-hint" }, server.telemetry_note || t("tasks.gpu.external_telemetry_note")),
+          partitions.length ? h("div", { class: "task-gpu-partitions" },
+            ...partitions.slice(0, 6).map((p) => h("span", { class: "pill" },
+              `${p.partition} · ${p.nodes} ${p.state}`))) : null,
+          serverJobs.length ? h("div", { class: "physics-hint" },
+            t("tasks.gpu.active_jobs_n", { n: serverJobs.length })) : null);
+      } else if (mode === "process") {
+        bodySection = h("div", { class: "task-gpu-backend-note" },
+          h("div", { class: "physics-hint" },
+            serverJobs.length
+              ? t("tasks.gpu.active_jobs_n", { n: serverJobs.length })
+              : t("tasks.gpu.process_telemetry_note")));
+      } else {
+        bodySection = h("div", { class: "task-gpu-chips", style: { display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "6px", marginTop: "8px" } },
           ...(server.gpus || []).map((gpu) => {
             const used = gpu.memory_used_mb || 0;
             const total = gpu.memory_total_mb || 0;
@@ -219,7 +238,26 @@ export function gpuResourcesPanel(ctx, S, tasks) {
               metric(own.utilEstimated ? "UTIL~" : "UTIL", util, ownedGpuPct, "gpu"),
               metric("MEM", memPct, ownedMemPct, "mem"),
               live.length ? h("div", { class: "task-gpu-owner" }, icon("tasks", "sm"), live[0]) : null);
-          })));
+          }));
+      }
+      const card = h("div", { class: "task-gpu-server" },
+        h("div", { class: "task-gpu-server-head" },
+          headMeta,
+          !conn ? null : h("div", { class: "row tight" },
+            // Through an ~/.ssh/config entry so the person's key is used
+            // (resource-open.js openServer); a browser copies the command.
+            h("button", {
+              type: "button", class: "task-gpu-link",
+              title: t("tasks.gpu.open_ssh"),
+              onclick: () => host ? host.connection("ssh", server.server) : openServer("ssh", conn, { name: server.server }),
+            }, icon("command", "sm"), t("tasks.gpu.terminal")),
+            h("button", {
+              type: "button", class: "task-gpu-link",
+              title: t("tasks.gpu.open_vscode"),
+              onclick: () => host ? host.connection("editor", server.server) : openServer("editor", conn, { name: server.server }),
+            }, icon("external", "sm"), "VS Code"))),
+        ...meters,
+        bodySection);
       grid.appendChild(card);
     }
     if (view.shown.length) body.appendChild(grid);
@@ -235,12 +273,24 @@ export function gpuResourcesPanel(ctx, S, tasks) {
         for (const job of activeAll) {
           const task = taskFor(job);
           const done = task && ["done", "abandoned", "archived"].includes(task.status);
+          const badges = jobBadges(job);
+          const metaParts = [
+            job.server || t("tasks.gpu.job_queued"),
+            job.gpu_indices?.length ? `GPU ${job.gpu_indices.join(",")}` : "",
+            Number(job.cpu_cores) > 0 ? `${job.cpu_cores} CPU` : "",
+            Number(job.min_free_ram_mb) > 0 ? `${Math.round(Number(job.min_free_ram_mb) / 1024 * 10) / 10}G RAM` : "", // i18n-ignore: unit abbreviation
+            job.external_id ? `#${job.external_id}${job.external_state ? ` (${job.external_state})` : ""}` : "",
+            Array.isArray(job.waiting_on) && job.waiting_on.length
+              ? t("tasks.gpu.waiting_on_n", { n: job.waiting_on.length }) : "",
+            job.owner || t("tasks.gpu.job_agent"),
+            job.pid ? `pid ${job.pid}` : "", // i18n-ignore: pid
+          ].filter(Boolean);
           list.appendChild(h("div", { class: "task-gpu-job" },
             h("div", null,
-              h("b", null, task?.title || job.task || job.job),
-              h("div", { class: "physics-hint" },
-                `${job.server || t("tasks.gpu.job_queued")}${job.gpu_indices?.length ? ` · GPU ${job.gpu_indices.join(",")}` : ""}`
-                + ` · ${job.owner || t("tasks.gpu.job_agent")}${job.pid ? ` · pid ${job.pid}` : ""}`)), // i18n-ignore: pid
+              h("div", { class: "task-gpu-job-title" },
+                h("b", null, task?.title || job.task || job.job),
+                ...badges.map((b) => h("span", { class: "pill task-gpu-job-badge" }, t(b.labelKey)))),
+              h("div", { class: "physics-hint" }, metaParts.join(" · "))),
             h("div", { class: "row tight" },
               h("span", { class: `pill ${job.status === "running" ? "ok" : "warn"}` }, gpuJobStatus(job.status)),
               done ? h("span", { class: "pill warn" }, t("tasks.gpu.task_done")) : null,

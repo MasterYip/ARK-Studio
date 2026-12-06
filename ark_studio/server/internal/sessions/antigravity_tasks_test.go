@@ -387,3 +387,82 @@ func TestAntigravityBgTaskBeforeProcessStartSettled(t *testing.T) {
 		t.Fatalf("expected task started after process start to stay running")
 	}
 }
+
+func TestAntigravityBgTaskCollisionAndMatchingOrder(t *testing.T) {
+	at := "2026-12-06T03:00:00Z"
+
+	// (a) Brain step_index collides with ACP read_file (step 2) and invoke_subagent (step 3);
+	// real daemon run_command is at step 5. Neither read_file nor invoke_subagent may be polluted.
+	b := newTranscriptBuilder(TranscriptInput{Platform: PlatformAntigravity})
+	b.antigravityEventLine(`{"event":"step_update","step_update":{"conversation_id":"`+testAgyConvID+`","step_index":2,"state":"DONE","step_type":"tool","tool_name":"read_file","tool_info":{"name":"read_file","parameters":{"Path":"main.go"},"output":"package main"}}}`, at)
+	b.antigravityEventLine(`{"event":"step_update","step_update":{"conversation_id":"`+testAgyConvID+`","step_index":3,"state":"ACTIVE","step_type":"tool","tool_name":"invoke_subagent","tool_info":{"name":"invoke_subagent","parameters":{"Role":"Auditor"}}}}`, at)
+	b.antigravityEventLine(`{"event":"step_update","step_update":{"conversation_id":"`+testAgyConvID+`","step_index":5,"state":"ACTIVE","step_type":"tool","tool_name":"run_command","tool_info":{"name":"run_command","parameters":{"CommandLine":"npm run dev","toolSummary":"Dev worker","IsDaemon":true}}}}`, at)
+
+	objMatch, _ := jsonLineObject(agyBgTaskLine(agyBgTask{
+		ConvID: testAgyConvID, StepIndex: 2, TaskID: testAgyConvID + "/task-2",
+		Description: "Dev worker", Status: "running", StartedAt: at,
+	}, true))
+	applyAgyBgTaskEvent(b, objMatch, at)
+
+	if b.tools[agyToolKey(testAgyConvID, 2)].Value("task") != nil {
+		t.Fatalf("(a) read_file at step 2 was polluted with bg task: %v", pyjson.Str(b.tools[agyToolKey(testAgyConvID, 2)]))
+	}
+	devTask, _ := b.tools[agyToolKey(testAgyConvID, 5)].Value("task").(*pyjson.Object)
+	if devTask == nil || strOr(devTask.Value("id")) != testAgyConvID+"/task-2" {
+		t.Fatalf("(a) expected run_command step 5 to bind task-2, got %v", pyjson.Str(devTask))
+	}
+
+	// Second disk task colliding with invoke_subagent at step 3 with no other running bg tool
+	// must NOT overwrite or pollute invoke_subagent's agent task.
+	objOrphan, _ := jsonLineObject(agyBgTaskLine(agyBgTask{
+		ConvID: testAgyConvID, StepIndex: 3, TaskID: testAgyConvID + "/task-3",
+		Description: "Orphan job", Status: "running", StartedAt: at,
+	}, true))
+	applyAgyBgTaskEvent(b, objOrphan, at)
+	subTask := objOr(b.tools[agyToolKey(testAgyConvID, 3)].Value("task"))
+	if strOr(subTask.Value("type")) != "agent" || strOr(subTask.Value("id")) == testAgyConvID+"/task-3" || strOr(subTask.Value("description")) != "Auditor" {
+		t.Fatalf("(a) invoke_subagent at step 3 was polluted with bg task: %v", pyjson.Str(subTask))
+	}
+	if b.tasks[testAgyConvID+"/task-3"] == nil || strOr(b.tasks[testAgyConvID+"/task-3"].Value("type")) != "command" {
+		t.Fatalf("(a) orphan bg task-3 should exist as standalone command task, got %v", pyjson.Str(b.tasks[testAgyConvID+"/task-3"]))
+	}
+
+	// (b) Exact description match ("Training run") must beat substring match ("Training run 2")
+	// even when "Training run 2" appears earlier in transcript order.
+	bExact := newTranscriptBuilder(TranscriptInput{Platform: PlatformAntigravity})
+	bExact.antigravityEventLine(`{"event":"step_update","step_update":{"conversation_id":"`+testAgyConvID+`","step_index":1,"state":"ACTIVE","step_type":"tool","tool_name":"run_command","tool_info":{"name":"run_command","parameters":{"CommandLine":"train --v2","toolSummary":"Training run 2","IsDaemon":true}}}}`, at)
+	bExact.antigravityEventLine(`{"event":"step_update","step_update":{"conversation_id":"`+testAgyConvID+`","step_index":2,"state":"ACTIVE","step_type":"tool","tool_name":"run_command","tool_info":{"name":"run_command","parameters":{"CommandLine":"train --v1","toolSummary":"Training run","IsDaemon":true}}}}`, at)
+	objExact, _ := jsonLineObject(agyBgTaskLine(agyBgTask{
+		ConvID: testAgyConvID, StepIndex: 10, TaskID: testAgyConvID + "/task-10",
+		Description: "Training run", Status: "running", StartedAt: at,
+	}, true))
+	applyAgyBgTaskEvent(bExact, objExact, at)
+	if strOr(objOr(bExact.tools[agyToolKey(testAgyConvID, 2)].Value("task")).Value("id")) != testAgyConvID+"/task-10" {
+		t.Fatalf("(b) exact match 'Training run' should bind step 2, got step1=%v step2=%v",
+			pyjson.Str(bExact.tools[agyToolKey(testAgyConvID, 1)].Value("task")),
+			pyjson.Str(bExact.tools[agyToolKey(testAgyConvID, 2)].Value("task")))
+	}
+
+	// (c) Two concurrent identical-summary tasks bind oldest-first (FIFO): task-21 -> step 1, task-22 -> step 2.
+	bFIFO := newTranscriptBuilder(TranscriptInput{Platform: PlatformAntigravity})
+	bFIFO.antigravityEventLine(`{"event":"step_update","step_update":{"conversation_id":"`+testAgyConvID+`","step_index":1,"state":"ACTIVE","step_type":"tool","tool_name":"run_command","tool_info":{"name":"run_command","parameters":{"CommandLine":"worker 1","toolSummary":"Worker job","IsDaemon":true}}}}`, at)
+	bFIFO.antigravityEventLine(`{"event":"step_update","step_update":{"conversation_id":"`+testAgyConvID+`","step_index":2,"state":"ACTIVE","step_type":"tool","tool_name":"run_command","tool_info":{"name":"run_command","parameters":{"CommandLine":"worker 2","toolSummary":"Worker job","IsDaemon":true}}}}`, at)
+	ev1, _ := jsonLineObject(agyBgTaskLine(agyBgTask{ConvID: testAgyConvID, StepIndex: 21, TaskID: testAgyConvID + "/task-21", Description: "Worker job", Status: "running", StartedAt: at}, true))
+	ev2, _ := jsonLineObject(agyBgTaskLine(agyBgTask{ConvID: testAgyConvID, StepIndex: 22, TaskID: testAgyConvID + "/task-22", Description: "Worker job", Status: "running", StartedAt: at}, true))
+	applyAgyBgTaskEvent(bFIFO, ev1, at)
+	applyAgyBgTaskEvent(bFIFO, ev2, at)
+	got1 := strOr(objOr(bFIFO.tools[agyToolKey(testAgyConvID, 1)].Value("task")).Value("id"))
+	got2 := strOr(objOr(bFIFO.tools[agyToolKey(testAgyConvID, 2)].Value("task")).Value("id"))
+	if got1 != testAgyConvID+"/task-21" || got2 != testAgyConvID+"/task-22" {
+		t.Fatalf("(c) FIFO order violated: step1=%q step2=%q", got1, got2)
+	}
+
+	// (d) Completed foreground run_command (status=ok, task=nil, IsDaemon=false) must NOT be hijacked.
+	bFg := newTranscriptBuilder(TranscriptInput{Platform: PlatformAntigravity})
+	bFg.antigravityEventLine(`{"event":"step_update","step_update":{"conversation_id":"`+testAgyConvID+`","step_index":1,"state":"DONE","step_type":"tool","tool_name":"run_command","tool_info":{"name":"run_command","parameters":{"CommandLine":"echo build","toolSummary":"Echo build"},"output":"build"}}}`, at)
+	evFg, _ := jsonLineObject(agyBgTaskLine(agyBgTask{ConvID: testAgyConvID, StepIndex: 30, TaskID: testAgyConvID + "/task-30", Description: "Echo build", Status: "running", StartedAt: at}, true))
+	applyAgyBgTaskEvent(bFg, evFg, at)
+	if bFg.tools[agyToolKey(testAgyConvID, 1)].Value("task") != nil {
+		t.Fatalf("(d) completed foreground run_command was hijacked: %v", pyjson.Str(bFg.tools[agyToolKey(testAgyConvID, 1)]))
+	}
+}

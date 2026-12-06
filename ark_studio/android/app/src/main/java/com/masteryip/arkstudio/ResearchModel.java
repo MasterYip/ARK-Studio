@@ -125,6 +125,87 @@ final class ResearchModel {
         return total;
     }
 
+    /**
+     * Combines descendant research-line statuses using the exact Desktop rule
+     * ({@code topic-explorer-model.js#combineLineStatus}): {@code stalled} if any child is stalled,
+     * {@code done} only if all are done, {@code active} if any is active, else {@code quiet}.
+     */
+    static String combineLineStatus(Collection<String> statuses) {
+        if (statuses == null || statuses.isEmpty()) return "active";
+        List<String> valid = new ArrayList<>();
+        for (String raw : statuses) {
+            if (raw == null) continue;
+            String s = raw.trim().toLowerCase(Locale.ROOT);
+            if (!s.isEmpty()) valid.add(s);
+        }
+        if (valid.isEmpty()) return "active";
+        if (valid.contains("stalled")) return "stalled";
+        boolean allDone = true;
+        for (String s : valid) {
+            if (!"done".equals(s)) {
+                allDone = false;
+                break;
+            }
+        }
+        if (allDone) return "done";
+        return valid.contains("active") ? "active" : "quiet";
+    }
+
+    /**
+     * Resolves a research line row's status (explicit server rolled-up {@code status}, or rolled up
+     * across matching descendants for implicit path-only parent rows).
+     */
+    static String lineStatus(Row row, JSONObject response) {
+        if (row == null) return "active";
+        String own = text(row.data, "status").trim().toLowerCase(Locale.ROOT);
+        if (!own.isEmpty()) return own;
+        if (response == null) return "active";
+        String prefix = response.optString("prefix", "branch");
+        List<String> childStatuses = new ArrayList<>();
+        for (JSONObject line : rows(response.optJSONArray("items"))) {
+            String key = line.optString("tag", prefix + ":" + line.optString("name"));
+            if (key.equals(row.key) || key.startsWith(row.key + "/")) {
+                String st = text(line, "status").trim().toLowerCase(Locale.ROOT);
+                childStatuses.add(st.isEmpty() ? "active" : st);
+            }
+        }
+        return combineLineStatus(childStatuses);
+    }
+
+    /**
+     * Resolves a research line row's rolled-up last activity ISO timestamp ({@code last} /
+     * {@code last_activity} / {@code updated_at}), rolling up the newest child timestamp for
+     * implicit path-only parent rows.
+     */
+    static String lineLastActivity(Row row, JSONObject response) {
+        if (row == null) return "";
+        String own = firstTimestamp(row.data);
+        if (!own.isEmpty()) return own;
+        if (response == null) return "";
+        String prefix = response.optString("prefix", "branch");
+        String best = "";
+        for (JSONObject line : rows(response.optJSONArray("items"))) {
+            String key = line.optString("tag", prefix + ":" + line.optString("name"));
+            if (key.equals(row.key) || key.startsWith(row.key + "/")) {
+                String candidate = firstTimestamp(line);
+                if (!candidate.isEmpty() && candidate.compareTo(best) > 0) {
+                    best = candidate;
+                }
+            }
+        }
+        return best;
+    }
+
+    /** Extracts the best last-activity timestamp string from a topic or line JSON record. */
+    static String firstTimestamp(JSONObject obj) {
+        if (obj == null) return "";
+        for (String k : new String[]{"last", "last_activity", "last_activity_at", "updated_at", "created_at"}) {
+            String v = text(obj, k).trim();
+            if (!v.isEmpty() && !"null".equalsIgnoreCase(v)) return v;
+        }
+        return "";
+    }
+
     private static void walk(
             String parent,
             int depth,

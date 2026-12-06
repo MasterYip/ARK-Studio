@@ -67,4 +67,32 @@ public class ResearchModelTest {
         assertEquals("2026-06-01", ResearchModel.date(unit, false));
         assertEquals("2026-06-04", ResearchModel.date(unit, true));
     }
+
+    @Test
+    public void lineStatusAndLastActivityRollUpMatchingDesktopRules() throws Exception {
+        assertEquals("stalled", ResearchModel.combineLineStatus(java.util.Arrays.asList("done", "stalled", "active")));
+        assertEquals("done", ResearchModel.combineLineStatus(java.util.Arrays.asList("done", "done")));
+        assertEquals("active", ResearchModel.combineLineStatus(java.util.Arrays.asList("done", "active", "quiet")));
+        assertEquals("quiet", ResearchModel.combineLineStatus(java.util.Arrays.asList("done", "quiet")));
+        assertEquals("active", ResearchModel.combineLineStatus(java.util.Collections.emptyList()));
+
+        JSONObject branches = new JSONObject(
+                "{prefix:'branch',items:["
+                        + "{name:'lab/sub-a',tag:'branch:lab/sub-a',units:5,status:'done',last:'2026-12-01T10:00:00Z'},"
+                        + "{name:'lab/sub-b',tag:'branch:lab/sub-b',units:3,status:'stalled',last:'2026-12-05T18:30:00Z'},"
+                        + "{name:'solo',tag:'branch:solo',units:2,status:'quiet',last:'2026-11-20T09:00:00Z'}"
+                        + "]}");
+        List<ResearchModel.Row> rows = ResearchModel.compactLineTree(branches, false);
+        // rows: lab (implicit parent), sub-a, sub-b, solo
+        assertEquals("lab", rows.get(0).label);
+        assertNull(rows.get(0).data);
+        assertEquals("stalled", ResearchModel.lineStatus(rows.get(0), branches));
+        assertEquals("2026-12-05T18:30:00Z", ResearchModel.lineLastActivity(rows.get(0), branches));
+
+        assertEquals("done", ResearchModel.lineStatus(rows.get(1), branches));
+        assertEquals("2026-12-01T10:00:00Z", ResearchModel.lineLastActivity(rows.get(1), branches));
+
+        assertEquals("quiet", ResearchModel.lineStatus(rows.get(3), branches));
+        assertEquals("2026-11-20T09:00:00Z", ResearchModel.lineLastActivity(rows.get(3), branches));
+    }
 }

@@ -12,7 +12,7 @@ import { foldSection } from "./fold-section.js";
 import { BUILTIN_MANIFESTS, PLUGIN_PERMISSIONS, pluginTitle, pluginViewId, confirmMode } from "./view-plugins.js";
 import { BundleError, parseTextBundle, parseZipBundle, browserInflate } from "./plugin-bundle.js";
 import { listPlugins, savePlugin, removePlugin, userPluginsEnabled, setUserPluginsEnabled, persistent } from "./plugin-store.js";
-import { loadUserPlugins, unregisterViewPlugin, forgetPluginData, writeGrants, refreshOfficialPlugins, PLUGINS_CHANGED } from "./plugin-host.js";
+import { loadUserPlugins, unregisterViewPlugin, forgetPluginData, writeGrants, refreshOfficialPlugins, PLUGINS_CHANGED, PLUGIN_CONFIG_CHANGED } from "./plugin-host.js";
 import { pluginRegistry, loadPluginConfig, setPluginConfigValue } from "./plugin-core.js";
 import {
   SHOWCASE_PLUGIN_ID, SHOWCASE_CONFIG_SCHEMA,
@@ -105,7 +105,9 @@ async function importPlugin(ctx, source, onDone) {
     const existing = installed.find((item) => item.id === bundle.manifest.id) || null;
     if (!(await confirmInstall(bundle, existing))) return;
     await savePlugin(user, {
-      id: bundle.manifest.id, manifest: bundle.manifest, html: bundle.html, enabled: true,
+      id: bundle.manifest.id, manifest: bundle.manifest, html: bundle.html,
+      ...(bundle.entries ? { entries: bundle.entries } : {}),
+      enabled: true,
       granted: bundle.manifest.permissions.slice(), source: source.file ? source.file.name : source.url,
       installedAt: existing?.installedAt || Date.now(), updatedAt: Date.now(),
     });
@@ -145,6 +147,11 @@ function askUrl() {
 function renderPluginConfigForm(pluginId, schema) {
   if (!schema?.properties || !Object.keys(schema.properties).length) return null;
   const values = loadPluginConfig(pluginId, schema);
+  const emitConfigChanged = (key, value) => {
+    window.dispatchEvent(new CustomEvent(PLUGIN_CONFIG_CHANGED, {
+      detail: { pluginId, key, value, all: loadPluginConfig(pluginId, schema) },
+    }));
+  };
   const rows = [];
   for (const [key, prop] of Object.entries(schema.properties)) {
     const label = prop.label || key;
@@ -154,15 +161,17 @@ function renderPluginConfigForm(pluginId, schema) {
     if (prop.type === "boolean") {
       const cb = h("input", { type: "checkbox", checked: Boolean(cur), "aria-label": label });
       cb.addEventListener("change", () => {
-        setPluginConfigValue(pluginId, key, cb.checked, schema);
+        const nextVal = setPluginConfigValue(pluginId, key, cb.checked, schema);
+        emitConfigChanged(key, nextVal);
         toast(t("plugins.config_saved"), "ok");
       });
-      control = h("label", { class: "plugin-toggle" }, cb, h("span", null, label));
+      control = h("label", { class: "plugin-toggle plugin-cfg-toggle", dataset: { configToggle: key } }, cb, h("span", null, label));
     } else if (prop.type === "enum" && Array.isArray(prop.enum)) {
       const sel = h("select", { class: "input sm", "aria-label": label },
         ...prop.enum.map((opt) => h("option", { value: opt, selected: String(cur) === opt }, opt)));
       sel.addEventListener("change", () => {
-        setPluginConfigValue(pluginId, key, sel.value, schema);
+        const nextVal = setPluginConfigValue(pluginId, key, sel.value, schema);
+        emitConfigChanged(key, nextVal);
         toast(t("plugins.config_saved"), "ok");
       });
       control = h("div", { class: "plugin-cfg-field" }, h("label", null, label), sel);
@@ -172,7 +181,8 @@ function renderPluginConfigForm(pluginId, schema) {
         value: cur !== undefined ? String(cur) : "", "aria-label": label,
       });
       input.addEventListener("change", () => {
-        setPluginConfigValue(pluginId, key, Number(input.value), schema);
+        const nextVal = setPluginConfigValue(pluginId, key, Number(input.value), schema);
+        emitConfigChanged(key, nextVal);
         toast(t("plugins.config_saved"), "ok");
       });
       control = h("div", { class: "plugin-cfg-field" }, h("label", null, label), input);
@@ -182,7 +192,8 @@ function renderPluginConfigForm(pluginId, schema) {
         value: cur !== undefined ? String(cur) : "", "aria-label": label,
       });
       input.addEventListener("change", () => {
-        setPluginConfigValue(pluginId, key, input.value, schema);
+        const nextVal = setPluginConfigValue(pluginId, key, input.value, schema);
+        emitConfigChanged(key, nextVal);
         toast(t("plugins.config_saved"), "ok");
       });
       control = h("div", { class: "plugin-cfg-field" }, h("label", null, label), input);
@@ -276,7 +287,7 @@ export function pluginsPanel(ctx) {
     await removePlugin(user, item.id);
     writeGrants.revoke(item.id);
     try { await forgetPluginData(user, item.id); } catch { /* its data stays until the browser clears it */ }
-    unregisterViewPlugin(pluginViewId(item.manifest), { forget: true });
+    unregisterViewPlugin(pluginViewId(item.manifest), { forget: true, manifest: item.manifest });
     await loadUserPlugins();
     render();
   }
@@ -307,7 +318,12 @@ export function pluginsPanel(ctx) {
     if (!items.length) out.push(h("div", { class: "empty sm" }, t("plugins.empty")));
     const list = h("div", { class: "plugin-list" });
     for (const item of items) {
-      const toggle = h("input", { type: "checkbox", checked: item.enabled, "aria-label": t("plugins.enabled") });
+      const toggle = h("input", {
+        type: "checkbox",
+        checked: item.enabled,
+        "aria-label": t("plugins.enabled"),
+        "data-plugin-enable": item.id,
+      });
       toggle.addEventListener("change", () => setEnabled(item, toggle.checked));
       const cfgSchema = item.manifest?.contributes?.configuration || pluginRegistry.getConfigSchema(item.id);
       const cfgForm = cfgSchema ? renderPluginConfigForm(item.id, cfgSchema) : null;
@@ -322,7 +338,7 @@ export function pluginsPanel(ctx) {
               title: PLUGIN_PERMISSIONS.includes(permission) ? t(`plugins.perm.${permission}.hint`) : "",
             }, PLUGIN_PERMISSIONS.includes(permission) ? t(`plugins.perm.${permission}`) : t("plugins.no_permissions")))),
           cfgForm),
-        h("label", { class: "plugin-toggle" }, toggle, h("span", null, t("plugins.enabled"))),
+        h("label", { class: "plugin-toggle", dataset: { pluginEnable: item.id } }, toggle, h("span", null, t("plugins.enabled"))),
         h("button", { class: "ghost-btn danger sm", type: "button", onclick: () => remove(item) }, icon("trash", "sm"), t("plugins.remove"))));
     }
     if (items.length) out.push(list);

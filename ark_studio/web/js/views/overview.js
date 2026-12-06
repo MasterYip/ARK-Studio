@@ -42,6 +42,16 @@ import { normalizeCurveWindow } from "../home-widgets-model.js";
 import { homeFilterQuery } from "../profile.js";
 import { isSimpleMode } from "../ui-mode.js";
 import { renderSimpleHome, hasMountedReadingOrWaterfallFeed } from "./simple-home.js";
+import { pluginMainSlots, cleanupPluginSlots } from "../plugin-host.js";
+
+function withHomeSlot(target, nodes, ctx) {
+  const items = pluginMainSlots(target, ctx);
+  if (!items.length) return nodes;
+  const before = items.filter((s) => s.mode === "before").map((s) => s.el);
+  const replace = items.filter((s) => s.mode === "replace").map((s) => s.el);
+  const after = items.filter((s) => s.mode === "after").map((s) => s.el);
+  return replace.length ? [...before, ...replace, ...after] : [...before, ...nodes, ...after];
+}
 
 // Home is a dashboard over GET /api/project/overview (see
 // docs/guide/home-overview.md): one card per question, numbers first, and every
@@ -126,6 +136,7 @@ function simpleHomePage(ctx, ov) {
 export function renderOverview(host, ctx) {
   const S = ctx.S;
   resetPanelOrder(needsProjectKey(ctx));
+  cleanupPluginSlots(host);
   clear(host);
   const ov = S.overview || null;
   if (isSimpleMode(S.session?.user)) {
@@ -139,7 +150,8 @@ export function renderOverview(host, ctx) {
     const banners = [
       desktopUpdateBanner(),
       project.id === TUTORIAL_ID ? tutorialBanner(ctx) : null,
-      h("div", { class: "ov-top" }, heroEl, pulsePanel(ctx, ov)),
+      ...withHomeSlot("home.top", [], ctx),
+      ...withHomeSlot("home.hero", [h("div", { class: "ov-top" }, heroEl, pulsePanel(ctx, ov))], ctx),
       starter,
       checklistPanel(ctx, ov),
     ].filter(Boolean);
@@ -173,7 +185,8 @@ export function renderOverview(host, ctx) {
   });
   needsHost.appendChild(fullFeed);
   page.append(...[
-    h("div", { class: "ov-top" }, heroEl, pulsePanel(ctx, ov)),
+    ...withHomeSlot("home.top", [], ctx),
+    ...withHomeSlot("home.hero", [h("div", { class: "ov-top" }, heroEl, pulsePanel(ctx, ov))], ctx),
     starter,
     monitorDeckPanel(ctx, ov),
     // New projects: the getting-started steps, under Connect your agent.

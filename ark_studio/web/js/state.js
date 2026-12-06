@@ -40,6 +40,7 @@ export const S = {
   tab: "overview",
   workspace: "home",
   sub: "story",
+  pluginTab: { pluginId: "", tabId: "" },
   view: "list",
   taskView: "sessions",
   reviewView: "waiting", // Research › Review: "waiting" | "history"

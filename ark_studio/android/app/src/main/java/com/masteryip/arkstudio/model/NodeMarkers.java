@@ -5,6 +5,7 @@ import org.json.JSONObject;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -23,6 +24,33 @@ import java.util.Set;
  */
 public final class NodeMarkers {
     public static final String PREFIX = "marker:";
+    public static final String CUSTOM_GROUP_ID = "custom";
+    public static final String CUSTOM_FOLDER_GLYPH = "📁";
+    public static final String CUSTOM_FOLDER_COLOR = "#6366F1";
+    public static final int MAX_FOLDER_NAME_LENGTH = 32;
+
+    /** Validation result for a user-supplied custom bookmark folder name. */
+    public static final class FolderValidation {
+        public enum Error { NONE, EMPTY, CONTAINS_COLON, TOO_LONG, CONFLICTS_BUILTIN }
+
+        public final boolean valid;
+        public final String name;
+        public final Error error;
+
+        private FolderValidation(boolean valid, String name, Error error) {
+            this.valid = valid;
+            this.name = name;
+            this.error = error;
+        }
+
+        public static FolderValidation ok(String name) {
+            return new FolderValidation(true, name, Error.NONE);
+        }
+
+        public static FolderValidation fail(Error error) {
+            return new FolderValidation(false, "", error);
+        }
+    }
 
     private NodeMarkers() {}
 
@@ -170,10 +198,180 @@ public final class NodeMarkers {
             if (found != null) {
                 out.add(found);
             } else {
-                out.add(new Marker(id, "★", "#F59E0B", id, "custom"));
+                out.add(new Marker(id, CUSTOM_FOLDER_GLYPH, CUSTOM_FOLDER_COLOR, id, CUSTOM_GROUP_ID));
             }
         }
         return out;
+    }
+
+    /** Returns {@code true} if {@code m} represents a user-defined custom bookmark folder. */
+    public static boolean isCustomFolder(Marker m) {
+        return m != null && CUSTOM_GROUP_ID.equals(m.groupId);
+    }
+
+    /** Returns {@code true} if {@code id} is a non-empty custom folder (not a built-in marker ID). */
+    public static boolean isCustomFolderId(String id, List<Group> groups) {
+        String clean = id == null ? "" : id.trim();
+        if (clean.isEmpty()) return false;
+        return !indexById(groups).containsKey(clean);
+    }
+
+    /** Strips control characters, collapses consecutive whitespace, and trims a folder name. */
+    public static String sanitizeFolderName(String raw) {
+        if (raw == null) return "";
+        StringBuilder sb = new StringBuilder(raw.length());
+        boolean lastSpace = false;
+        for (int i = 0; i < raw.length(); i++) {
+            char ch = raw.charAt(i);
+            if (ch < 0x20 || ch == 0x7F) {
+                if (!lastSpace) {
+                    sb.append(' ');
+                    lastSpace = true;
+                }
+            } else if (Character.isWhitespace(ch)) {
+                if (!lastSpace) {
+                    sb.append(' ');
+                    lastSpace = true;
+                }
+            } else {
+                sb.append(ch);
+                lastSpace = false;
+            }
+        }
+        return sb.toString().trim();
+    }
+
+    /**
+     * Validates a custom bookmark folder name under the cross-platform {@code marker:<name>}
+     * protocol (shared with Web/Desktop T-0359): non-empty, no {@code :}, at most 32 code points,
+     * and never colliding with a built-in marker ID.
+     */
+    public static FolderValidation validateFolderName(String raw, List<Group> groups) {
+        String clean = sanitizeFolderName(raw);
+        if (clean.isEmpty()) {
+            return FolderValidation.fail(FolderValidation.Error.EMPTY);
+        }
+        if (clean.indexOf(':') >= 0) {
+            return FolderValidation.fail(FolderValidation.Error.CONTAINS_COLON);
+        }
+        if (clean.codePointCount(0, clean.length()) > MAX_FOLDER_NAME_LENGTH) {
+            return FolderValidation.fail(FolderValidation.Error.TOO_LONG);
+        }
+        Map<String, Marker> builtIns = indexById(groups);
+        if (builtIns.containsKey(clean) || builtIns.containsKey(clean.toLowerCase(Locale.ROOT))) {
+            return FolderValidation.fail(FolderValidation.Error.CONFLICTS_BUILTIN);
+        }
+        return FolderValidation.ok(clean);
+    }
+
+    /** Normalizes a valid custom folder name, or returns {@code ""} if invalid. */
+    public static String normalizeFolderName(String raw, List<Group> groups) {
+        FolderValidation v = validateFolderName(raw, groups);
+        return v.valid ? v.name : "";
+    }
+
+    /** Extracts ordered unique custom bookmark folder names from {@code tags}. */
+    public static List<String> extractCustomFolders(List<String> tags, List<Group> groups) {
+        List<String> ids = extractMarkerIds(tags);
+        if (ids.isEmpty()) return Collections.emptyList();
+        Map<String, Marker> builtIns = indexById(groups);
+        List<String> out = new ArrayList<>();
+        for (String id : ids) {
+            if (!builtIns.containsKey(id) && !out.contains(id)) {
+                out.add(id);
+            }
+        }
+        return out;
+    }
+
+    /** Returns {@code true} if {@code tags} belongs to the given custom bookmark folder. */
+    public static boolean hasCustomFolder(List<String> tags, String folderName) {
+        String clean = folderName == null ? "" : folderName.trim();
+        if (clean.isEmpty() || tags == null) return false;
+        String target = PREFIX + clean;
+        for (String t : tags) {
+            if (target.equals(t)) return true;
+        }
+        return false;
+    }
+
+    /** Scans a JSON array of unit objects and collects all unique custom bookmark folder names. */
+    public static List<String> collectCustomFoldersFromUnits(JSONArray units, List<Group> groups) {
+        if (units == null || units.length() == 0) return Collections.emptyList();
+        Map<String, Marker> builtIns = indexById(groups);
+        LinkedHashSet<String> seen = new LinkedHashSet<>();
+        for (int i = 0; i < units.length(); i++) {
+            JSONObject u = units.optJSONObject(i);
+            if (u == null) continue;
+            for (String id : extractMarkerIds(tagsFromJson(u))) {
+                if (!builtIns.containsKey(id)) {
+                    seen.add(id);
+                }
+            }
+        }
+        return new ArrayList<>(seen);
+    }
+
+    /**
+     * Merges locally persisted custom folders (MRU order) with server-discovered custom folders
+     * while removing duplicates and filtering out any built-in marker IDs.
+     */
+    public static List<String> mergeCustomFolderCatalog(
+            Collection<String> savedLocal,
+            Collection<String> discoveredFromUnits,
+            List<Group> groups) {
+        Map<String, Marker> builtIns = indexById(groups);
+        LinkedHashSet<String> merged = new LinkedHashSet<>();
+        if (savedLocal != null) {
+            for (String raw : savedLocal) {
+                String clean = sanitizeFolderName(raw);
+                if (!clean.isEmpty() && clean.indexOf(':') < 0 && !builtIns.containsKey(clean)) {
+                    merged.add(clean);
+                }
+            }
+        }
+        if (discoveredFromUnits != null) {
+            for (String raw : discoveredFromUnits) {
+                String clean = sanitizeFolderName(raw);
+                if (!clean.isEmpty() && clean.indexOf(':') < 0 && !builtIns.containsKey(clean)) {
+                    merged.add(clean);
+                }
+            }
+        }
+        return new ArrayList<>(merged);
+    }
+
+    /** Encodes a custom folder catalog to a compact JSON array string for persistence. */
+    public static String encodeFolderCatalog(Collection<String> folders) {
+        JSONArray arr = new JSONArray();
+        if (folders != null) {
+            LinkedHashSet<String> dedup = new LinkedHashSet<>();
+            for (String f : folders) {
+                String clean = sanitizeFolderName(f);
+                if (!clean.isEmpty() && clean.indexOf(':') < 0 && dedup.add(clean)) {
+                    arr.put(clean);
+                }
+            }
+        }
+        return arr.toString();
+    }
+
+    /** Decodes a persisted JSON array string back into an ordered custom folder list. */
+    public static List<String> decodeFolderCatalog(String raw) {
+        if (raw == null || raw.trim().isEmpty()) return new ArrayList<>();
+        try {
+            JSONArray arr = new JSONArray(raw);
+            LinkedHashSet<String> out = new LinkedHashSet<>();
+            for (int i = 0; i < arr.length(); i++) {
+                String clean = sanitizeFolderName(arr.optString(i, ""));
+                if (!clean.isEmpty() && clean.indexOf(':') < 0) {
+                    out.add(clean);
+                }
+            }
+            return new ArrayList<>(out);
+        } catch (Exception ignored) {
+            return new ArrayList<>();
+        }
     }
 
     /** Returns {@code true} if {@code tags} contains any {@code marker:*} tag. */

@@ -242,6 +242,8 @@ export function normalizePulse(pulse, fallback = {}) {
       waiting: Number(ag.waiting) || 0,
       errored: Number(ag.errored) || 0,
       stalled: Number(ag.stalled) || 0,
+      subagents_running: Number(ag.subagents_running ?? agentItems.reduce((acc, it) => acc + (Number(it.subagents_running) || 0), 0)) || 0,
+      bg_tasks_running: Number(ag.bg_tasks_running ?? agentItems.reduce((acc, it) => acc + (Number(it.bg_tasks_running) || 0), 0)) || 0,
       total: Number(ag.total) || agentItems.length,
       items: agentItems,
       token_curve: {

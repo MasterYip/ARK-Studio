@@ -340,6 +340,7 @@ func (b *transcriptBuilder) codexBackground(newID string) {
 		}
 		tool.Set("task", pyjson.NewObject("id", "codex-"+open, "type", "command", "background", true, "status", "running",
 			"description", truncate(firstLineOf(cmd), maxTaskText), "started_at", tool.Value("at")))
+		b.childEvents++
 	}
 }
 
@@ -378,6 +379,7 @@ func (b *transcriptBuilder) codexCommandState(id, status string, at any) {
 			if out := lastLine(strOr(tool.Value("output")), maxTaskText); out != "" {
 				task.Set("summary", out)
 			}
+			b.childEvents++
 		}
 	}
 }
@@ -392,6 +394,7 @@ func (b *transcriptBuilder) codexTurnEnded(at any, reason string) {
 		}
 		if task, _ := tool.Value("task").(*pyjson.Object); task != nil && task.Value("status") == "running" {
 			task.Set("status", "stopped").Set("ended_at", at).Set("reason", reason)
+			b.childEvents++
 		}
 	}
 	b.codexOpen = nil
@@ -430,6 +433,7 @@ func (b *transcriptBuilder) codexStopAgents(at any, terminals bool) {
 		if at != nil && !task.Has("ended_at") {
 			task.Set("ended_at", at)
 		}
+		b.childEvents++
 	}
 }
 
@@ -454,6 +458,7 @@ func (b *transcriptBuilder) codexAgentActive(call string, started bool) {
 		return
 	}
 	codexAgentRunning(task)
+	b.childEvents++
 }
 
 // codexAgentRunning shows a Codex sub-agent's task running again.
@@ -503,11 +508,19 @@ func (b *transcriptBuilder) codexCollab(id string, item *pyjson.Object, status s
 		// A follow-up call updates the agents it names.
 		for _, thread := range receivers {
 			if task := b.tasks[thread]; task != nil {
-				if st, msg := agentState(thread); st != "" {
+				st, msg := agentState(thread)
+				if st == "" && (tool == "close_agent" || tool == "codex.close_agent") && status != "error" {
+					st = "stopped"
+				}
+				if st != "" {
 					task.Set("status", st)
+					if st != "running" && at != nil && !task.Has("ended_at") {
+						task.Set("ended_at", at)
+					}
 					if msg != "" {
 						task.Set("summary", codexSummary(msg))
 					}
+					b.childEvents++
 				}
 			}
 		}
@@ -558,6 +571,7 @@ func (b *transcriptBuilder) codexCollab(id string, item *pyjson.Object, status s
 		b.tasks = map[string]*pyjson.Object{}
 	}
 	b.tasks[thread] = task
+	b.childEvents++
 }
 
 // codexEventLine handles one Codex JSON event; false when the line is not one.
@@ -668,12 +682,23 @@ func (b *transcriptBuilder) codexSubagentActivity(item *pyjson.Object, at any) {
 		// Started again (a resumed agent): running until its next end.
 		if task.Value("status") != "running" {
 			codexAgentRunning(task)
+			b.childEvents++
 		}
 	case "completed":
 		task.Set("status", "completed").Set("ended_at", at)
 		task.Delete("reason")
 		task.Delete("turn_stopped")
-	case "interrupted":
+		b.childEvents++
+	case "errored", "failed":
+		task.Set("status", "failed").Set("ended_at", at)
+		if msg := firstString(item, "message", "error", "reason"); msg != "" {
+			task.Set("reason", msg)
+		}
+		task.Delete("turn_stopped")
+		b.childEvents++
+	case "interrupted", "shutdown", "closed":
 		task.Set("status", "stopped").Set("ended_at", at)
+		task.Delete("turn_stopped")
+		b.childEvents++
 	}
 }

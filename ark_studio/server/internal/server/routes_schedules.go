@@ -361,8 +361,10 @@ func (a *App) executeSchedule(ctx context.Context, p *project.Project, t schedul
 	who := a.scheduleWho(ctx, p)
 	env := &chat.Env{Ctx: ctx, Store: p.Store, ProjectID: p.ID(), ProjectName: p.Name(), ProjectPath: p.Path, Config: config,
 		AgentToken: a.AgentToken(), Who: who, Actor: actor}
+	extra := scheduleTools(ctx, p.Store, actor, who)
+	extra = append(extra, scheduleSessionTools(ctx, a, p, t, actor)...)
 	req := chat.ScheduledRequest{Name: t.Name, Prompt: t.Prompt, Suggest: t.Mode != "apply", MaxSteps: t.MaxSteps,
-		MaxWrites: t.MaxWrites, MaxTokens: t.MaxTokens, Extra: scheduleTools(ctx, p.Store, actor, who)}
+		MaxWrites: t.MaxWrites, MaxTokens: t.MaxTokens, Extra: extra}
 	runner := scheduleRunner
 	if runner == nil {
 		runner = func(env *chat.Env, req chat.ScheduledRequest) (*chat.ScheduledResult, error) {
@@ -425,6 +427,22 @@ func proposalLine(v any) string {
 	case "add_tags":
 		args, _ := o.Value("args").(*pyjson.Object)
 		return fmt.Sprintf("给 %s 加标签 %s", pyjson.Str(args.Value("ref")), string(pyjson.Dumps(args.Value("tags"))))
+	case "message_agent_session":
+		args, _ := o.Value("args").(*pyjson.Object)
+		cleanMD := func(s string) string {
+			return strings.ReplaceAll(singleLineText(s), "`", "'")
+		}
+		sid := cleanMD(pyjson.Str(args.Value("session_id")))
+		kind := cleanMD(pyjson.Str(args.Value("kind")))
+		if kind == "" {
+			kind = "patrol"
+		}
+		unit := cleanMD(pyjson.Str(args.Value("unit")))
+		body := truncate(cleanMD(pyjson.Str(args.Value("body"))), 120)
+		if unit != "" {
+			return fmt.Sprintf("向会话 `%s` 发送 %s 消息（关联 %s）：%s", sid, kind, unit, body)
+		}
+		return fmt.Sprintf("向会话 `%s` 发送 %s 消息：%s", sid, kind, body)
 	}
 	return string(pyjson.Dumps(o))
 }

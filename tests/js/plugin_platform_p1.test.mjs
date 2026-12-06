@@ -125,6 +125,7 @@ test("P1.1: Cordis PluginScope disposes 100% of commands, menus, keybindings, st
   scope.registerKeybinding({ command: "demo.hello", key: "Ctrl+Shift+H", when: "inspectorOpen" });
   scope.registerStatusBar({ id: "demo.sb", text: "Demo Active", command: "demo.hello", alignment: "right", priority: 10 });
   scope.registerSlot({ target: "inspector.header", mode: "after", component: "demo-chip", when: "inspectorOpen" });
+  scope.registerNavTab({ id: "studio", title: "Studio", titles: { en: "Studio", zh: "工作台" }, icon: "columns", order: 5 });
   scope.registerViewContainer({ id: "demo-vc", title: "Demo", location: "right" });
   scope.registerView({ id: "demo-v", name: "Demo View", container: "demo-vc" });
   scope.registerConfig({ title: "Demo Config", properties: { enabled: { type: "boolean", default: true } } });
@@ -140,6 +141,8 @@ test("P1.1: Cordis PluginScope disposes 100% of commands, menus, keybindings, st
   assert.equal(reg.getMenus("node/context", { unitType: "task" }).length, 1);
   assert.equal(reg.getMenus("node/context", { unitType: "note" }).length, 0);
   assert.equal(reg.getSlots("inspector.header", { inspectorOpen: true }).length, 1);
+  assert.equal(reg.getNavTabs().length, 1);
+  assert.equal(reg.getNavTabs()[0].id, "studio");
   assert.equal(reg.getStatusBarItems({ inspectorOpen: true }).length, 1);
   assert.equal(reg.executeCommand("demo.hello", "T-0289"), "ok");
   assert.equal(ranArg, "T-0289");
@@ -162,7 +165,7 @@ test("P1.1: Cordis PluginScope disposes 100% of commands, menus, keybindings, st
   assert.equal(reg.hasActiveExtensions(), false);
   assert.deepEqual(reg.snapshot(), {
     commands: 0, menus: 0, keybindings: 0, statusBar: 0,
-    slots: 0, views: 0, viewsContainers: 0, configs: 0, scopes: 0,
+    slots: 0, navTabs: 0, views: 0, viewsContainers: 0, configs: 0, scopes: 0,
   });
 });
 
@@ -219,7 +222,13 @@ test("P1.1: JS validateManifest mirrors Go Manifest v2 schema, v1 compat, and P1
       views: [{ id: "v2.pane", name: "Pane", container: "v2-vc", slot: "inspector.body", entry: "pane.html" }],
       statusBar: [{ id: "v2.sb", text: "V2", command: "v2.open", alignment: "right", priority: 20 }],
       configuration: { title: "V2", properties: { ratio: { type: "number", default: 0.5 } } },
-      slots: [{ target: "inspector.header", mode: "after", component: "badge" }],
+      slots: [
+        { target: "inspector.header", mode: "after", component: "badge" },
+        { target: "main.top", mode: "before", entry: "ribbon.html", height: 64 },
+      ],
+      navTabs: [
+        { id: "studio", title: "Studio", titles: { en: "Studio", zh: "工作台" }, icon: "columns", order: 1 },
+      ],
     },
   });
   assert.equal(v2.ok, true, JSON.stringify(v2.errors));
@@ -234,15 +243,16 @@ test("P1.1: JS validateManifest mirrors Go Manifest v2 schema, v1 compat, and P1
   assert.equal(vp.validateManifest({ ...base, contributes: { menus: { "bad/loc": [{ command: "a" }] } } }).ok, false);
   assert.equal(vp.validateManifest({ ...base, contributes: { slots: [{ target: "inspector.body", mode: "bogus" }] } }).ok, false);
 
-  // P1 RPC gate enforces permissions
+  // P1 RPC gate enforces permissions (config.get is read-only without config:write; config.set still requires config:write)
   const call = (method, params) => ({ type: "ark-plugin-call", channel: "ch-p1", id: 1, method, params });
+  assert.equal(vp.gateRequest(call("config.get", { key: "ratio" }), { granted: [], channel: "ch-p1" }).ok, true);
   const rpcCases = [
     ["commands.register", "commands:register", { id: "v2.open", title: "Open" }],
     ["commands.execute", "commands:register", { id: "v2.open" }],
     ["statusbar.set", "ui:statusbar", { id: "v2.sb", text: "Ready" }],
-    ["config.get", "config:write", { key: "ratio" }],
     ["config.set", "config:write", { key: "ratio", value: 0.6 }],
     ["ui.split.open", "ui:split", { id: "ws", title: "Studio", tree: { type: "pane", id: "p1", widget: { kind: "body" } } }],
+    ["ui.split.close", "ui:split", { id: "ws" }],
     ["views.split", "ui:split", { direction: "right" }],
   ];
   for (const [method, perm, params] of rpcCases) {
@@ -326,8 +336,36 @@ test("P1.2 & D-0121: Native Widget Bridge, host wiring, inspector focusSection f
     assert.ok(swSrc.includes(`"${asset}"`), `sw.js precaches ${asset}`);
   }
 
-  // Verify our new P1 CSS section has zero backdrop-filter: blur and zero raw px/rem font-size
   const cssSrc = await readFile(new URL("../../ark_studio/web/css/app.css", import.meta.url), "utf8");
+  // Verify Round-2 fixes (T-0354):
+  // Bug #1: renderMediaWidget uses resolveSplitMediaUrl (never object-returning mediaSource as img src)
+  assert.match(splitUiSrc, /export function resolveSplitMediaUrl/);
+  assert.doesNotMatch(splitUiSrc, /const src = mediaSource\(item/);
+  // Bug #2: plugin-host wires renderSlot + pluginMainSlots
+  const hostSrc = await readFile(new URL("../../ark_studio/web/js/plugin-host.js", import.meta.url), "utf8");
+  assert.match(hostSrc, /renderSlot,/);
+  assert.match(hostSrc, /export function pluginMainSlots/);
+  assert.match(hostSrc, /export function mountPluginMainWorkspace/);
+  // Bug #3: lazy auto-activation + pending command queue
+  assert.match(hostSrc, /flushPendingCommands/);
+  assert.match(hostSrc, /activatePluginInBackground/);
+  // Bug #4: workbench consumes viewsContainers & views
+  assert.match(wbSrc, /pluginRegistry\.getViewContainers/);
+  assert.match(wbSrc, /pluginRegistry\.getViews/);
+  // Bug #5: Escape bridge from custom & plugin iframes
+  assert.match(splitUiSrc, /ark-split-escape/);
+  assert.match(splitUiSrc, /ark:split-escape/);
+  const frameSrc = await readFile(new URL("../../ark_studio/web/plugin-frame.html", import.meta.url), "utf8");
+  assert.match(frameSrc, /ark-plugin-escape/);
+  // Bug #6: live config:changed push + inspector .uid protection
+  assert.match(hostSrc, /PLUGIN_CONFIG_CHANGED/);
+  assert.match(cssSrc, /\.drawer-identity \.uid\{flex-shrink:0;white-space:nowrap\}/);
+  // Top-bar plugin nav tabs + center-stage routing
+  assert.match(appSrc, /pluginNavTabs/);
+  assert.match(appSrc, /mountPluginMainWorkspace/);
+  assert.match(appSrc, /plugin-nav-tab/);
+
+  // Verify our new P1 CSS section has zero backdrop-filter: blur and zero raw px/rem font-size
   const p1Block = cssSrc.slice(cssSrc.indexOf("/* Plugin Platform P1"));
   assert.ok(p1Block.length > 200, "P1 CSS section exists");
   assert.doesNotMatch(p1Block, /backdrop-filter\s*:\s*blur/i, "no backdrop-filter blur in P1 CSS");

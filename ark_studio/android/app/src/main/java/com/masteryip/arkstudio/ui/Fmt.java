@@ -14,7 +14,7 @@ import java.time.format.DateTimeParseException;
 /** Small display formatters. */
 public final class Fmt {
     private static final String[] DEFAULT_TIME_KEYS = {
-            "updated_at", "last_activity_at", "review_since", "opened_at",
+            "last", "last_activity", "updated_at", "last_activity_at", "review_since", "opened_at",
             "at", "since", "modified_at", "mtime", "uploaded_at", "created_at", "started_at"
     };
 

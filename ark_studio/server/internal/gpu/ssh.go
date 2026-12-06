@@ -34,8 +34,13 @@ var ProbeCommand = []string{
 
 const maxCaptureBytes = 64 * 1024
 
-// AllocationCommand is ssh.ALLOCATION_COMMAND.
-var AllocationCommand = `echo __ARK_BUS__
+// AllocationCommand is ssh.ALLOCATION_COMMAND, extended with host CPU/RAM
+// metrics in the same single SSH round-trip so GPU+CPU mixed constraints and
+// 0-GPU placement need zero extra SSH hops.
+var AllocationCommand = `echo __ARK_LOAD__; cut -d' ' -f1-3 /proc/loadavg 2>/dev/null || true
+echo __ARK_NPROC__; nproc 2>/dev/null || true
+echo __ARK_MEM__; free -m 2>/dev/null | awk 'NR==2 {print $2, $3, $4, $7}' || true
+echo __ARK_BUS__
 nvidia-smi --query-gpu=index,pci.bus_id --format=csv,noheader,nounits || exit $?
 echo __ARK_PROC__
 apps=$(nvidia-smi --query-compute-apps=pid,gpu_bus_id,used_gpu_memory --format=csv,noheader,nounits 2>/dev/null) || apps=''
@@ -49,6 +54,21 @@ for pid in $(printf '%s\n' "$apps" | cut -d, -f1 | tr -d ' ' | sort -u); do
 done
 echo __ARK_GPU__
 ` + strings.Join(ProbeCommand, " ")
+
+// SystemOnlyCommand collects host CPU, memory and storage without invoking
+// nvidia-smi (used by ssh_exec, local_exec and gpu: false servers).
+const SystemOnlyCommand = `echo __ARK_LOAD__; cut -d' ' -f1-3 /proc/loadavg 2>/dev/null || true
+echo __ARK_NPROC__; nproc 2>/dev/null || true
+echo __ARK_MEM__; free -m 2>/dev/null | awk 'NR==2 {print $2, $3, $4, $7}' || true
+echo __ARK_CPU__
+if [ -r /proc/stat ]; then
+  c1=$(head -1 /proc/stat); sleep 0.1; c2=$(head -1 /proc/stat)
+  awk -v a="$c1" -v b="$c2" 'BEGIN{na=split(a,x);nb=split(b,y);t1=t2=0;for(i=2;i<=na&&i<=9;i++)t1+=x[i];for(i=2;i<=nb&&i<=9;i++)t2+=y[i];dt=t2-t1;if(dt>0)printf "%.1f id\n",((y[5]+y[6])-(x[5]+x[6]))*100.0/dt}'
+else
+  top -bn2 -d 0.1 2>/dev/null | grep 'Cpu(s)' | tail -1
+fi
+` + StorageCommand + `
+true`
 
 // SystemCommand is ssh.SYSTEM_COMMAND plus the Go-only, read-only df
 // section (StorageCommand, storage.go).
@@ -415,4 +435,73 @@ func RunRemoteSystemContext(ctx context.Context, server *pyjson.Object, timeout 
 // RunRemoteAllocation is ssh.run_remote_allocation.
 func RunRemoteAllocation(server *pyjson.Object, timeout int) CommandResult {
 	return RunRemoteCommand(server, AllocationCommand, timeout)
+}
+
+// RunLocalCommand executes a bash script locally with a timeout (used only by
+// admin-configured local_exec and local slurm servers).
+func RunLocalCommand(command string, timeout int) CommandResult {
+	return RunLocalCommandContext(context.Background(), command, timeout)
+}
+
+// RunLocalCommandContext executes a bash script locally with context cancellation.
+func RunLocalCommandContext(parent context.Context, command string, timeout int) CommandResult {
+	wrapped := `PATH="/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"; ` + command
+	return RunExecCommandContext(parent, "bash", []string{"-c", wrapped}, nil, timeout)
+}
+
+// RunExecCommandContext executes an explicit executable directly (no shell)
+// with optional stdin and timeout.
+func RunExecCommandContext(parent context.Context, name string, args []string, stdin []byte, timeout int) CommandResult {
+	if parent == nil {
+		parent = context.Background()
+	}
+	if timeout <= 0 {
+		timeout = 15
+	}
+	started := time.Now()
+	if err := parent.Err(); err != nil {
+		return CommandResult{ReturnCode: -1, ErrorKind: "canceled", Message: "command canceled"}
+	}
+	ctx, cancel := context.WithTimeout(parent, time.Duration(timeout)*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, name, args...)
+	if len(stdin) > 0 {
+		cmd.Stdin = bytes.NewReader(stdin)
+	}
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	cmd.WaitDelay = sshWaitDelay
+	err := cmd.Run()
+	elapsed := time.Since(started).Milliseconds()
+	if parent.Err() != nil {
+		return CommandResult{ReturnCode: -1, ErrorKind: "canceled", Message: "command canceled", DurationMS: elapsed}
+	}
+	if ctx.Err() == context.DeadlineExceeded {
+		return CommandResult{ReturnCode: -1, ErrorKind: "timeout",
+			Message: "command timed out after " + strconv.Itoa(timeout) + "s", DurationMS: elapsed}
+	}
+	code := 0
+	if errors.Is(err, exec.ErrWaitDelay) && cmd.ProcessState != nil {
+		err = nil
+		if c := cmd.ProcessState.ExitCode(); c != 0 {
+			code = c
+		}
+	}
+	if err != nil {
+		var exitErr *exec.ExitError
+		if !errors.As(err, &exitErr) {
+			return CommandResult{ReturnCode: -1, ErrorKind: "command_failed",
+				Message: "could not start " + name + ": " + procx.OSErrorText(err), DurationMS: elapsed}
+		}
+		code = exitErr.ExitCode()
+	}
+	out, errText := truncate(textOut(stdout.Bytes())), truncate(textOut(stderr.Bytes()))
+	if code == 0 {
+		return CommandResult{Stdout: out, Stderr: errText, DurationMS: elapsed}
+	}
+	msg := pytext.Prefix(pytext.Strip(errText), 300)
+	if msg == "" {
+		msg = name + " exited with status " + strconv.Itoa(code)
+	}
+	return CommandResult{ReturnCode: code, Stdout: out, Stderr: errText, ErrorKind: "command_failed", Message: msg, DurationMS: elapsed}
 }

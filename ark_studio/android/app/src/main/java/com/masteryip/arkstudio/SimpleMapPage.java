@@ -22,6 +22,7 @@ import android.widget.TextView;
 
 import com.masteryip.arkstudio.api.ApiException;
 import com.masteryip.arkstudio.api.ArkClient;
+import com.masteryip.arkstudio.model.MapScopeFoldState;
 import com.masteryip.arkstudio.ui.ActionSheet;
 import com.masteryip.arkstudio.ui.Async;
 import com.masteryip.arkstudio.ui.GraphLoadingView;
@@ -911,7 +912,11 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
         int maxListDp = Math.min(440, (int) (a.getResources().getConfiguration().screenHeightDp * 0.56f));
         sheet.body.addView(scroll, Ui.lp(Ui.MATCH, Ui.dp(a, Math.max(240, maxListDp))));
 
-        final Set<String> closed = new HashSet<>();
+        final String foldProjId = a.session == null ? "" : safe(a.session.projectId);
+        final Set<String> closed = UiModeStore.loadMapScopeClosed(
+                a, a.session, foldProjId, "simple_map", MapScopeFoldState.SIMPLE_MAP_DEFAULTS);
+        final Runnable persistClosed = () -> UiModeStore.saveMapScopeClosed(
+                a, a.session, foldProjId, "simple_map", closed);
         final int blue = ZhihuReviewCardView.zhihuBlue(a);
         final int blueSoft = ZhihuReviewCardView.zhihuBlueSoft(a);
         final String tagPrefix = (linePrefix == null || linePrefix.isEmpty() ? "branch" : linePrefix) + ":";
@@ -921,6 +926,7 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
             public void run() {
                 list.removeAllViews();
                 String q = keyword.getText().toString().trim().toLowerCase(Locale.ROOT);
+                boolean searching = !q.isEmpty();
 
                 // 1. Pinned "Full Map" row (resets both topic and research line)
                 boolean isFull = activeTopicRef.isEmpty() && activeLine.isEmpty();
@@ -949,32 +955,35 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
                     list.addView(fullRow, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 0, 0, 6));
                 }
 
-                // 2. Collapsible Topics tree section
+                // 2. Collapsible Topics tree section (default collapsed, persisted per project)
                 List<ResearchModel.Row> topicRows = ResearchModel.topicTree(topics);
                 if (!topicRows.isEmpty()) {
+                    boolean topicsFolded = MapScopeFoldState.isFolded(
+                            closed, MapScopeFoldState.SEC_TOPICS, searching);
                     list.addView(explorerSectionHeader(
                             a.getString(R.string.shell_topics) + " · " + topicRows.size(),
-                            closed.contains("sec_topics"),
+                            topicsFolded,
                             !activeTopicRef.isEmpty() ? a.getString(R.string.graph_all) : null,
                             () -> {
-                                if (!closed.remove("sec_topics")) closed.add("sec_topics");
+                                MapScopeFoldState.toggle(closed, MapScopeFoldState.SEC_TOPICS);
+                                persistClosed.run();
                                 run();
                             },
                             () -> {
                                 sheet.dismiss();
                                 selectTopic("");
                             }));
-                    if (!closed.contains("sec_topics")) {
+                    if (!topicsFolded) {
                         int hiddenDepth = Integer.MAX_VALUE;
                         for (ResearchModel.Row row : topicRows) {
                             if (row.depth <= hiddenDepth) hiddenDepth = Integer.MAX_VALUE;
                             final String uid = safe(row.key);
                             if (uid.isEmpty()) continue;
                             String label = safe(row.label).isEmpty() ? uid : row.label;
-                            if (!q.isEmpty() && !(uid + " " + label).toLowerCase(Locale.ROOT).contains(q)) {
+                            if (searching && !(uid + " " + label).toLowerCase(Locale.ROOT).contains(q)) {
                                 continue;
                             }
-                            if (q.isEmpty() && row.depth > hiddenDepth) continue;
+                            if (!searching && row.depth > hiddenDepth) continue;
 
                             boolean active = uid.equals(activeTopicRef);
                             LinearLayout entry = Ui.row(a);
@@ -986,9 +995,10 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
                                 entry.setBackground(Ui.rounded(blueSoft, 0, a, 10));
                             }
                             if (row.children) {
-                                boolean folded = closed.contains("t:" + uid);
+                                boolean folded = MapScopeFoldState.isFolded(closed, "t:" + uid, searching);
                                 entry.addView(explorerFoldButton(folded, () -> {
-                                    if (!closed.remove("t:" + uid)) closed.add("t:" + uid);
+                                    MapScopeFoldState.toggle(closed, "t:" + uid);
+                                    persistClosed.run();
                                     run();
                                 }), Ui.lp(Ui.dp(a, 30), Ui.dp(a, 36)));
                                 if (folded) hiddenDepth = row.depth;
@@ -996,11 +1006,33 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
 
                             LinearLayout labels = Ui.column(a);
                             labels.setGravity(Gravity.CENTER_VERTICAL);
-                            labels.addView(Ui.oneLine(Ui.label(a, label, 14f,
-                                    active ? blue : Ui.text(a), active)));
+                            LinearLayout titleRow = Ui.row(a);
+                            titleRow.setGravity(Gravity.CENTER_VERTICAL);
+                            String topicStatus = row.data == null ? "" : safe(row.data.optString("status")).toLowerCase(Locale.ROOT);
+                            TextView topicStatusPill = explorerStatusPill(topicStatus);
+                            TextView topicNameTv = Ui.oneLine(Ui.label(a, label, 14f,
+                                    active ? blue : Ui.text(a), active));
+                            topicNameTv.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                            if (topicStatusPill != null) {
+                                topicNameTv.setMaxWidth(Ui.dp(a, 180));
+                            }
+                            titleRow.addView(topicNameTv, Ui.lp(Ui.WRAP, Ui.WRAP));
+                            if (topicStatusPill != null) {
+                                titleRow.addView(topicStatusPill, Ui.margins(a, Ui.WRAP, Ui.WRAP, 6, 0, 0, 0));
+                            }
+                            labels.addView(titleRow, Ui.lp(Ui.MATCH, Ui.WRAP));
                             int memberCount = row.data == null ? -1 : row.data.optInt("member_count", -1);
+                            String topicAgo = com.masteryip.arkstudio.ui.Fmt.ago(a, ResearchModel.firstTimestamp(row.data));
+                            StringBuilder topicSub = new StringBuilder();
                             if (memberCount >= 0) {
-                                labels.addView(Ui.small(a, a.getString(R.string.rs_members_n, memberCount)));
+                                topicSub.append(a.getString(R.string.rs_members_n, memberCount));
+                            }
+                            if (!topicAgo.isEmpty()) {
+                                if (topicSub.length() > 0) topicSub.append(" · ");
+                                topicSub.append(topicAgo);
+                            }
+                            if (topicSub.length() > 0) {
+                                labels.addView(Ui.oneLine(Ui.small(a, topicSub.toString())));
                             }
                             Ui.clickable(labels, v -> {
                                 sheet.dismiss();
@@ -1036,12 +1068,15 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
                         : new ArrayList<>();
                 int lineCount = !lineRows.isEmpty() ? lineRows.size() : fallbackLines.size();
 
+                boolean linesFolded = MapScopeFoldState.isFolded(
+                        closed, MapScopeFoldState.SEC_LINES, searching);
                 list.addView(explorerSectionHeader(
                         a.getString(R.string.rs_lines) + (lineCount > 0 ? " · " + lineCount : ""),
-                        closed.contains("sec_lines"),
+                        linesFolded,
                         !activeLine.isEmpty() ? a.getString(R.string.simple_map_all_lines) : null,
                         () -> {
-                            if (!closed.remove("sec_lines")) closed.add("sec_lines");
+                            MapScopeFoldState.toggle(closed, MapScopeFoldState.SEC_LINES);
+                            persistClosed.run();
                             run();
                         },
                         () -> {
@@ -1049,7 +1084,7 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
                             selectLine("");
                         }));
 
-                if (!closed.contains("sec_lines")) {
+                if (!linesFolded) {
                     int shown = 0;
                     if (!lineRows.isEmpty()) {
                         int hiddenDepth = Integer.MAX_VALUE;
@@ -1060,10 +1095,10 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
                             final String lineName = rawKey.startsWith(tagPrefix)
                                     ? rawKey.substring(tagPrefix.length()) : rawKey;
                             String label = safe(row.label).isEmpty() ? lineName : row.label;
-                            if (!q.isEmpty() && !(rawKey + " " + label).toLowerCase(Locale.ROOT).contains(q)) {
+                            if (searching && !(rawKey + " " + label).toLowerCase(Locale.ROOT).contains(q)) {
                                 continue;
                             }
-                            if (q.isEmpty() && row.depth > hiddenDepth) continue;
+                            if (!searching && row.depth > hiddenDepth) continue;
                             shown++;
 
                             boolean active = lineName.equals(activeLine);
@@ -1076,9 +1111,10 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
                                 entry.setBackground(Ui.rounded(blueSoft, 0, a, 10));
                             }
                             if (row.children) {
-                                boolean folded = closed.contains("l:" + rawKey);
+                                boolean folded = MapScopeFoldState.isFolded(closed, "l:" + rawKey, searching);
                                 entry.addView(explorerFoldButton(folded, () -> {
-                                    if (!closed.remove("l:" + rawKey)) closed.add("l:" + rawKey);
+                                    MapScopeFoldState.toggle(closed, "l:" + rawKey);
+                                    persistClosed.run();
                                     run();
                                 }), Ui.lp(Ui.dp(a, 30), Ui.dp(a, 36)));
                                 if (folded) hiddenDepth = row.depth;
@@ -1086,15 +1122,29 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
 
                             LinearLayout labels = Ui.column(a);
                             labels.setGravity(Gravity.CENTER_VERTICAL);
-                            labels.addView(Ui.oneLine(Ui.label(a, label, 14f,
-                                    active ? blue : Ui.text(a), active)));
-                            int members = ResearchModel.lineMemberCount(row, branches);
-                            String state = row.data == null ? "" : safe(row.data.optString("status"));
-                            String sub = a.getString(R.string.rs_members_n, members);
-                            if (!state.isEmpty() && !"active".equals(state)) {
-                                sub += " · " + Labels.of(a, state);
+                            LinearLayout titleRow = Ui.row(a);
+                            titleRow.setGravity(Gravity.CENTER_VERTICAL);
+                            String state = ResearchModel.lineStatus(row, branches);
+                            TextView statePill = explorerStatusPill(state);
+                            TextView lineNameTv = Ui.oneLine(Ui.label(a, label, 14f,
+                                    active ? blue : Ui.text(a), active));
+                            lineNameTv.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                            if (statePill != null) {
+                                lineNameTv.setMaxWidth(Ui.dp(a, 180));
                             }
-                            labels.addView(Ui.small(a, sub));
+                            titleRow.addView(lineNameTv, Ui.lp(Ui.WRAP, Ui.WRAP));
+                            if (statePill != null) {
+                                titleRow.addView(statePill, Ui.margins(a, Ui.WRAP, Ui.WRAP, 6, 0, 0, 0));
+                            }
+                            labels.addView(titleRow, Ui.lp(Ui.MATCH, Ui.WRAP));
+                            int members = ResearchModel.lineMemberCount(row, branches);
+                            String lastAgo = com.masteryip.arkstudio.ui.Fmt.ago(
+                                    a, ResearchModel.lineLastActivity(row, branches));
+                            String sub = a.getString(R.string.rs_members_n, members);
+                            if (!lastAgo.isEmpty()) {
+                                sub += " · " + lastAgo;
+                            }
+                            labels.addView(Ui.oneLine(Ui.small(a, sub)));
                             Ui.clickable(labels, v -> {
                                 sheet.dismiss();
                                 selectLine(lineName);
@@ -1175,6 +1225,39 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
             row.addView(clearBtn);
         }
         return row;
+    }
+
+    private TextView explorerStatusPill(String status) {
+        if (status == null || status.isEmpty() || "active".equals(status) || "open".equals(status)) {
+            return null;
+        }
+        int fg;
+        int bg;
+        switch (status) {
+            case "stalled":
+                fg = Ui.warn(a);
+                bg = Ui.warnSoft(a);
+                break;
+            case "done":
+                fg = Ui.ok(a);
+                bg = Ui.okSoft(a);
+                break;
+            case "blocked":
+                fg = Ui.danger(a);
+                bg = Ui.dangerSoft(a);
+                break;
+            case "quiet":
+            case "archived":
+            case "abandoned":
+            default:
+                fg = Ui.muted(a);
+                bg = Ui.codeBg(a);
+                break;
+        }
+        TextView pill = Ui.oneLine(Ui.mediumLabel(a, Labels.of(a, status), 10.5f, fg));
+        pill.setBackground(Ui.rounded(bg, 0, a, 999));
+        pill.setPadding(Ui.dp(a, 6.5f), Ui.dp(a, 1.5f), Ui.dp(a, 6.5f), Ui.dp(a, 1.5f));
+        return pill;
     }
 
     private TextView explorerFoldButton(boolean folded, Runnable onToggle) {

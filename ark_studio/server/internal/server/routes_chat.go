@@ -79,6 +79,7 @@ func (c *reqCtx) chatHandlers() *chatapi.Handlers {
 		AgentToken:      c.app.AgentToken,
 		LocalMode:       c.app.Auth() == nil,
 		Scope:           func(_ api.Ctx, p *project.Project) *chat.Scope { return c.assistantScope(p) },
+		Sessions:        func(_ api.Ctx, p *project.Project) chat.SessionBridge { return c.assistantSessionBridge(p) },
 		Docs: func() *agentdocs.Set {
 			webDir := ""
 			if c.app != nil && c.app.Assets != nil {

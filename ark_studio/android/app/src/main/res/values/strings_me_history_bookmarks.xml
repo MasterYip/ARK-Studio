@@ -39,6 +39,10 @@
     <!-- Bookmarks screen -->
     <string name="simple_bookmarks_filter_all">All</string>
     <string name="simple_bookmarks_empty">No bookmarked nodes yet</string>
-    <string name="simple_bookmarks_empty_hint">Star or add markers to any node to find it quickly here.</string>
-    <string name="simple_bookmarks_empty_filter">No nodes in this marker group</string>
+    <string name="simple_bookmarks_empty_hint">Save any node to a custom folder or default icon marker to find it quickly here.</string>
+    <string name="simple_bookmarks_empty_filter">No nodes in this folder yet</string>
+    <string name="simple_bookmarks_remove_empty_folder">Remove empty folder “%1$s”?</string>
+    <string name="simple_bookmarks_folder_created">Folder “%1$s” created</string>
+    <string name="simple_bookmarks_folder_removed">Removed folder “%1$s”</string>
+    <string name="simple_bookmarks_edit_folders">Edit folders</string>
 </resources>

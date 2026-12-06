@@ -22,6 +22,7 @@ import androidx.core.graphics.ColorUtils;
 import com.masteryip.arkstudio.api.ApiException;
 import com.masteryip.arkstudio.api.ArkClient;
 import com.masteryip.arkstudio.data.AccountSession;
+import com.masteryip.arkstudio.model.FeedHeaderScrollState;
 import com.masteryip.arkstudio.model.SimpleFeedModel;
 import com.masteryip.arkstudio.model.Transcript;
 import com.masteryip.arkstudio.platform.Accounts;
@@ -114,6 +115,7 @@ final class SimpleFeedPage extends ShellActivity.Page {
     private final Runnable searchDebounceTask = this::onSearchQueryCommitted;
     private com.masteryip.arkstudio.model.UnreadBadges.NeedsBadge latestHomeBadge;
     private JSONObject latestHomeBadgeBoardRef;
+    private long latestHomeBadgeReadVer = -1L;
 
     // Persistent sticky header overlaid above ScrollView: GPU-translated collapsible search bar + pinned channel sub-tabs
     private final FrameLayout feedShell;
@@ -131,6 +133,7 @@ final class SimpleFeedPage extends ShellActivity.Page {
     private EditText searchInput;
     private TextView clearSearchBtn;
     private boolean searchBarCollapsed = false;
+    private final FeedHeaderScrollState headerScrollState;
     private int searchBarExpandedHeight = 0;
     private int lastBaseHeaderHeight = 0;
     private android.animation.ValueAnimator searchBarAnimator;
@@ -164,6 +167,8 @@ final class SimpleFeedPage extends ShellActivity.Page {
 
     SimpleFeedPage(ShellActivity activity) {
         super(activity);
+        headerScrollState = new FeedHeaderScrollState(
+                Ui.dp(a, 48), Ui.dp(a, 16), Ui.dp(a, 18), Ui.dp(a, 20));
         feedShell = new FrameLayout(a);
         feedShell.setBackgroundColor(ZhihuReviewCardView.zhihuChrome(a));
         feedShell.setClipChildren(true);
@@ -181,12 +186,9 @@ final class SimpleFeedPage extends ShellActivity.Page {
         feedShell.addView(stickyHeader, new FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP, Gravity.TOP));
 
         scroll.setOnScrollChangeListener((v, sx, sy, osx, osy) -> {
-            int collapseAt = Ui.dp(a, 76);
-            int expandAt = Ui.dp(a, 20);
-            if (!searchBarCollapsed && sy >= collapseAt) {
-                setSearchBarCollapsed(true);
-            } else if (searchBarCollapsed && sy <= expandAt) {
-                setSearchBarCollapsed(false);
+            boolean wantCollapsed = headerScrollState.onScroll(sy, osy);
+            if (wantCollapsed != searchBarCollapsed) {
+                setSearchBarCollapsed(wantCollapsed);
             }
             if (sy > osy && hasAutoLoadableFeedItems()) {
                 int maxScroll = Math.max(0, content.getHeight() - scroll.getHeight());
@@ -298,7 +300,19 @@ final class SimpleFeedPage extends ShellActivity.Page {
     com.masteryip.arkstudio.model.UnreadBadges.NeedsBadge latestHomeBadgeFor(JSONObject currentBoard) {
         if (latestHomeBadge == null) return null;
         if (currentBoard != null && currentBoard != latestHomeBadgeBoardRef) return null;
+        if (latestHomeBadgeReadVer != SimpleFeedCache.localReadVersion()) return null;
         return latestHomeBadge;
+    }
+
+    void refreshAfterUnreadToggle() {
+        latestHomeBadge = null;
+        latestHomeBadgeReadVer = -1L;
+        SimpleFeedCache.Snapshot snap = a != null && a.session != null ? SimpleFeedCache.peekFast(a.session) : null;
+        if (snap != null && (snap.board != null || snap.boot != null)) {
+            applySnapshot(snap, a.session.projectId, a.session.projectName);
+        } else if (a != null) {
+            a.applyBadges();
+        }
     }
 
     List<SimpleFeedModel.ProjectOption> currentProjectOptions() {
@@ -674,6 +688,7 @@ final class SimpleFeedPage extends ShellActivity.Page {
         latestHomeBadge = SimpleFeedModel.computeHomeBadge(
                 freshItems, visibleProjIds, selectedAssignees, allProjectsHidden, feedScope, currentUser);
         latestHomeBadgeBoardRef = fresh.snap != null ? fresh.snap.board : null;
+        latestHomeBadgeReadVer = SimpleFeedCache.localReadVersion();
         a.applyBadges();
 
         updateChannelTabBadges(freshItems, visibleProjIds, selectedAssignees, allProjectsHidden, feedScope, currentUser);
@@ -875,6 +890,7 @@ final class SimpleFeedPage extends ShellActivity.Page {
         stickyHeader.removeAllViews();
         stickyHeader.setTranslationY(0f);
         searchBarCollapsed = false;
+        headerScrollState.reset(false);
         searchBarExpandedHeight = 0;
         lastBaseHeaderHeight = 0;
         if (searchBarAnimator != null) {
@@ -951,6 +967,7 @@ final class SimpleFeedPage extends ShellActivity.Page {
                 : (searchBarHost.getHeight() > 0 ? searchBarHost.getHeight() : Ui.dp(a, 54));
         searchBarExpandedHeight = collapseDist;
         searchBarCollapsed = collapsed;
+        headerScrollState.reset(collapsed);
         if (searchBarAnimator != null) searchBarAnimator.cancel();
         if (!collapsed) {
             searchBarHost.setVisibility(View.VISIBLE);
@@ -1399,6 +1416,7 @@ final class SimpleFeedPage extends ShellActivity.Page {
                 badgeSource, visibleProjIds, selectedAssignees, allProjectsHidden, feedScope, currentUser);
         SimpleFeedCache.Snapshot curSnap = SimpleFeedCache.peekFast(a.session);
         latestHomeBadgeBoardRef = curSnap != null ? curSnap.board : null;
+        latestHomeBadgeReadVer = SimpleFeedCache.localReadVersion();
         a.applyBadges();
 
         updateChannelTabBadges(badgeSource, visibleProjIds, selectedAssignees, allProjectsHidden, feedScope, currentUser);

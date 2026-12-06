@@ -207,3 +207,53 @@ func TestPluginManifestV2RejectsInvalidFields(t *testing.T) {
 		})
 	}
 }
+
+func TestPluginManifestNavTabsAndMainLocation(t *testing.T) {
+	raw := []byte(`{
+		"manifest_version": 2,
+		"id": "center-studio",
+		"name": "Center Studio",
+		"version": "1.0.0",
+		"icon": "columns",
+		"location": "main",
+		"titles": {"en": "Studio", "zh": "工作台"},
+		"entry": "index.html",
+		"permissions": ["graph:read", "ui:split"],
+		"contributes": {
+			"navTabs": [
+				{"id": "studio", "title": "Studio", "titles": {"en": "Studio", "zh": "工作台"}, "icon": "columns", "entry": "index.html", "order": 10},
+				{"id": "hub", "titles": {"en": "Hub", "zh": "总控台"}, "icon": "layers", "entry": "hub.html", "order": 20, "when": "tab != 'settings'"}
+			],
+			"slots": [
+				{"target": "main.top", "mode": "before", "entry": "ribbon.html", "height": 64},
+				{"target": "home.hero", "mode": "replace", "entry": "hero.html", "height": 180}
+			]
+		}
+	}`)
+	m, errs := ParseManifest(raw)
+	if len(errs) != 0 {
+		t.Fatalf("unexpected errors: %v", errs)
+	}
+	if m.Location != "main" {
+		t.Fatalf("Location = %q, want main", m.Location)
+	}
+	if m.Contributes == nil || len(m.Contributes.NavTabs) != 2 {
+		t.Fatalf("NavTabs = %+v, want 2", m.Contributes)
+	}
+	if m.Contributes.NavTabs[0].ID != "studio" || m.Contributes.NavTabs[1].Titles["zh"] != "总控台" {
+		t.Fatalf("unexpected NavTabs: %+v", m.Contributes.NavTabs)
+	}
+	if len(m.Contributes.Slots) != 2 || m.Contributes.Slots[0].Height != 64 || m.Contributes.Slots[1].Target != "home.hero" {
+		t.Fatalf("unexpected Slots: %+v", m.Contributes.Slots)
+	}
+
+	// Reject bad navTab & slot height
+	_, badTab := ParseManifest(validJSON(`"contributes":{"navTabs":[{"id":"t1","title":""}]}`))
+	if len(badTab) == 0 || badTab[0].Key != "plugins.err.contributes" {
+		t.Fatalf("expected error for empty navTab title, got %v", badTab)
+	}
+	_, badHeight := ParseManifest(validJSON(`"contributes":{"slots":[{"target":"main.top","mode":"before","height":9999}]}`))
+	if len(badHeight) == 0 || badHeight[0].Key != "plugins.err.contributes" {
+		t.Fatalf("expected error for oversized slot height, got %v", badHeight)
+	}
+}

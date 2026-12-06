@@ -13,7 +13,7 @@ import { t } from "./i18n.js";
 import { icon } from "./icons.js";
 import { openContextMenu } from "./context-menu.js";
 import { TELEMETRY_CHANGED, isTelemetryEnabled } from "./usage-telemetry.js";
-import { pluginRegistry } from "./plugin-core.js";
+import { pluginRegistry, evaluateWhen } from "./plugin-core.js";
 import {
   listNotifications,
   unreadCount,
@@ -100,12 +100,13 @@ export function registerView(def) {
 // stays unless `forget` (the plugin was removed).
 export function unregisterView(id, { forget = false } = {}) {
   const view = views.get(id);
-  if (!view) return;
-  views.delete(id);
-  view.el.remove();
-  shownViews.delete(id);
+  if (view) {
+    views.delete(id);
+    view.el.remove();
+    shownViews.delete(id);
+  }
   if (forget && layout) commit(removeViewSlot(layout, id), { reason: `remove:${id}` });
-  else render();
+  else if (view) render();
 }
 
 // The views the layout model places (built-ins plus registered plugins,
@@ -130,15 +131,35 @@ export function viewShown(id) {
   if (view?.onShow) requestAnimationFrame(() => { try { view.onShow(); } catch { /* view errors stay local */ } });
 }
 
+function contributedViewEntry(id) {
+  const s = String(id || "");
+  if (!s.startsWith("u-") || !s.includes(":")) return null;
+  const sep = s.indexOf(":");
+  const pluginId = s.slice(2, sep);
+  const viewId = s.slice(sep + 1);
+  return pluginRegistry.getViews().find((v) => v.pluginId === pluginId && v.id === viewId) || null;
+}
+
+function contributedContainerFor(viewEntry) {
+  if (!viewEntry?.container) return null;
+  return pluginRegistry.getViewContainers().find(
+    (vc) => vc.pluginId === viewEntry.pluginId && vc.id === viewEntry.container,
+  ) || null;
+}
+
 function viewTitle(id) {
   const view = views.get(id);
   if (typeof view?.title === "function") return view.title();
+  const contrib = contributedViewEntry(id);
+  if (contrib?.name) return contrib.name;
   return view?.titleKey ? t(view.titleKey) : id;
 }
 
 function applies(id) {
   const view = views.get(id);
   if (!view) return false;
+  const contrib = contributedViewEntry(id);
+  if (contrib?.when && !evaluateWhen(contrib.when, pluginStatusContext())) return false;
   try { return view.applies ? Boolean(view.applies(appCtx?.S || {})) : true; } catch { return false; }
 }
 
@@ -771,7 +792,10 @@ function activityButton(id, active) {
 
 function viewTooltip(id) {
   const extra = views.get(id)?.tooltip?.();
-  return extra ? `${viewTitle(id)} · ${extra}` : viewTitle(id);
+  if (extra) return `${viewTitle(id)} · ${extra}`;
+  const contrib = contributedViewEntry(id);
+  const vc = contributedContainerFor(contrib);
+  return vc?.title ? `${vc.title} · ${viewTitle(id)}` : viewTitle(id);
 }
 
 function viewTab(sectionIndex, id, active) {
@@ -1446,7 +1470,11 @@ export function initWorkbench(ctx, { onLayoutChange } = {}) {
     window.addEventListener(TELEMETRY_CHANGED, (event) => {
       if (event?.detail?.reason === "toggle") renderStatus();
     });
-    pluginRegistry.onChange(() => renderStatus());
+    pluginRegistry.onChange(() => {
+      // Refresh both status bar and workbench view containers/views when plugin contributions change.
+      if (pluginRegistry.getViewContainers().length || pluginRegistry.getViews().length) render();
+      else renderStatus();
+    });
   }
   render();
   return layout;

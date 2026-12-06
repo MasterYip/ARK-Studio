@@ -256,6 +256,9 @@ test("agent list and swimlane timeline show rolled-up child badge and matching s
   };
 
   const listCard = renderAgentsCard(pulse, "list");
+  const headText = listCard.findAll((el) => el.hasClass("hw-title-row"))[0]?.textContent || "";
+  assert.ok(headText.includes("3 sub"), `expected header subagents pill, got ${headText}`);
+  assert.ok(headText.includes("1 bg"), `expected header bg_tasks pill, got ${headText}`);
   const row = listCard.findAll((el) => el.hasClass("hw-agent-row"))[0];
   assert.ok(row);
   assert.equal(row.style["--series-color"], "var(--hw-series-5)");

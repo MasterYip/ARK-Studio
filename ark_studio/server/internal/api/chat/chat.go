@@ -41,6 +41,8 @@ type Handlers struct {
 	Scope func(c api.Ctx, p *project.Project) *chat.Scope
 	// Docs returns the server's loaded product documentation set (optional).
 	Docs func() *agentdocs.Set
+	// Sessions builds the authorized Agent Session bridge for one request (optional).
+	Sessions func(c api.Ctx, p *project.Project) chat.SessionBridge
 }
 
 // orDefault is `value or default`.
@@ -145,9 +147,13 @@ func (h *Handlers) chatEnv(c api.Ctx, p *project.Project, body *pyjson.Object, c
 	if h.Docs != nil {
 		docs = h.Docs()
 	}
+	var sess chat.SessionBridge
+	if h.Sessions != nil {
+		sess = h.Sessions(c, p)
+	}
 	return &chat.Env{Ctx: c.RequestContext(), Store: p.Store, ProjectID: p.ID(), ProjectName: p.Name(), ProjectPath: p.Path, Config: config,
 		Infohub: hub, AgentToken: h.AgentToken(), BaseURL: baseURL, HistoryUser: &who, HistoryLegacy: h.LocalMode, Who: c.Who(p),
-		Scope: scope, Docs: docs}
+		Scope: scope, Docs: docs, Sessions: sess}
 }
 
 // assistantMeta is the meta of the stored assistant reply.

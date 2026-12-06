@@ -418,3 +418,28 @@ test("Gemini CLI subagents/background and Antigravity swarm/run_workflow classif
   assert.equal(act.background.length, 2); // g-3, g-5 (not g-4)
   assert.equal(act.runningBackground, 2);
 });
+
+test("codex.close_agent settles spawned receiver threads and foreground Bash task.background=false is ignored", () => {
+  const items = [
+    {
+      id: "c-fg", type: "tool", name: "Bash", status: "ok", at: "2026-12-06T00:00:00Z",
+      input: { command: "echo hi" },
+      task: { id: "fg-1", type: "command", background: false, status: "running" },
+    },
+    {
+      id: "x-spawn", type: "tool", name: "spawn_agent", status: "ok", at: "2026-12-06T00:00:01Z",
+      input: { description: "Codex Analyst" },
+      task: { id: "thr_99", type: "agent", status: "running" },
+    },
+    {
+      id: "x-close", type: "tool", name: "codex.close_agent", status: "ok", at: "2026-12-06T00:00:05Z",
+      input: { receivers: ["thr_99"] },
+    },
+  ];
+  assert.equal(toolActivityKind(items[0]), "");
+  const act = sessionActivity(items, { session: { id: "s_1", status: "running" } });
+  assert.equal(act.background.length, 0);
+  assert.equal(act.subagents.length, 1);
+  assert.equal(act.runningSubagents, 0);
+  assert.equal(act.subagents[0].status, "stopped");
+});

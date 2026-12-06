@@ -8,6 +8,7 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import com.masteryip.arkstudio.model.HomeBoardCompactFormat;
 import com.masteryip.arkstudio.model.HomePulseModel;
 import com.masteryip.arkstudio.ui.Ui;
 
@@ -190,7 +191,8 @@ final class HomeCommandStrip extends LinearLayout {
 
     private LinearLayout actionGrid(HomePulseModel.NeedsBreakdown nb) {
         LinearLayout grid = Ui.column(a);
-        int cols = (!compact && a.getResources().getConfiguration().screenWidthDp > 760) ? 3 : 2;
+        int cols = HomeBoardCompactFormat.needsColumns(
+                compact, a.getResources().getConfiguration().screenWidthDp);
         PillSpec[] specs = {
                 new PillSpec("approval", R.string.pulse_kind_approval, R.drawable.ic_pulse_check,
                         nb.approvalUnread, nb.approval),
@@ -205,6 +207,8 @@ final class HomeCommandStrip extends LinearLayout {
                 new PillSpec("session", R.string.pulse_kind_agent, R.drawable.ic_web_play,
                         nb.agentUnread, nb.agent),
         };
+        int hGap = Ui.dp(a, compact ? 5 : 6);
+        int vGap = Ui.dp(a, compact ? 2.5f : 3);
         LinearLayout row = null;
         for (int i = 0; i < specs.length; i++) {
             int col = i % cols;
@@ -213,7 +217,7 @@ final class HomeCommandStrip extends LinearLayout {
                 grid.addView(row);
             }
             LinearLayout.LayoutParams lp = Ui.lp(0, Ui.WRAP, 1f);
-            lp.setMargins(0, Ui.dp(a, 3), col == cols - 1 ? 0 : Ui.dp(a, 6), Ui.dp(a, 3));
+            lp.setMargins(0, vGap, col == cols - 1 ? 0 : hGap, vGap);
             row.addView(actionPill(specs[i]), lp);
         }
         return grid;
@@ -223,31 +227,34 @@ final class HomeCommandStrip extends LinearLayout {
         boolean hasUnread = spec.unread > 0;
         boolean hasAny = spec.total > 0;
         LinearLayout pill = Ui.row(a);
-        pill.setMinimumHeight(Ui.dp(a, compact ? 40 : 44));
-        pill.setPadding(Ui.dp(a, 9), Ui.dp(a, 6), Ui.dp(a, 9), Ui.dp(a, 6));
+        pill.setGravity(Gravity.CENTER_VERTICAL);
+        pill.setMinimumHeight(Ui.dp(a, compact ? 36 : 44));
+        pill.setPadding(
+                Ui.dp(a, compact ? 7.5f : 9),
+                Ui.dp(a, compact ? 5 : 6),
+                Ui.dp(a, compact ? 7.5f : 9),
+                Ui.dp(a, compact ? 5 : 6));
         int fill = hasUnread ? Ui.warnSoft(a) : Ui.codeBg(a);
         int stroke = hasUnread ? Ui.warn(a) : Ui.border(a);
-        pill.setBackground(Ui.rounded(fill, stroke, a, 9));
+        pill.setBackground(Ui.rounded(fill, stroke, a, compact ? 8 : 9));
 
         ImageView icon = new ImageView(a);
         icon.setImageResource(spec.icon);
         icon.setColorFilter(hasUnread ? Ui.warn(a) : (hasAny ? Ui.text(a) : Ui.muted(a)));
-        pill.addView(icon, Ui.margins(a, Ui.dp(a, 14), Ui.dp(a, 14), 0, 0, 6, 0));
+        int iconDp = Ui.dp(a, compact ? 12.5f : 14);
+        pill.addView(icon, Ui.margins(a, iconDp, iconDp, 0, 0, compact ? 4 : 6, 0));
 
-        TextView label = Ui.oneLine(Ui.mediumLabel(a, a.getString(spec.labelRes), 12.5f,
-                hasAny ? Ui.text(a) : Ui.muted(a)));
+        TextView label = Ui.oneLine(Ui.mediumLabel(a, a.getString(spec.labelRes),
+                compact ? 11.5f : 12.5f, hasAny ? Ui.text(a) : Ui.muted(a)));
         pill.addView(label, Ui.lp(0, Ui.WRAP, 1));
 
-        String ratio;
-        if (spec.total <= 0) ratio = "0";
-        else if (spec.unread > 0 && spec.unread < spec.total) ratio = spec.unread + "/" + spec.total;
-        else ratio = String.valueOf(spec.total);
+        String ratio = HomeBoardCompactFormat.formatRatio(spec.unread, spec.total);
 
         if (hasUnread) {
             pill.addView(Ui.unreadDot(a, Ui.unreadBadge(a), false));
         }
-        TextView count = Ui.label(a, ratio, 12.5f,
-                hasUnread ? Ui.warn(a) : (hasAny ? Ui.text(a) : Ui.muted(a)), hasUnread || hasAny);
+        TextView count = Ui.oneLine(Ui.label(a, ratio, compact ? 12f : 12.5f,
+                hasUnread ? Ui.warn(a) : (hasAny ? Ui.text(a) : Ui.muted(a)), hasUnread || hasAny));
         pill.addView(count);
 
         if (onSelectKind != null) {

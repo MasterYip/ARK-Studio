@@ -63,12 +63,13 @@ export function createActivityChips({ onOpenItem = () => {}, onOpenSession = () 
   const list = h("div", { class: "sa-pop", hidden: true, role: "dialog" });
   const el = h("div", { class: "sa-bar", hidden: true }, list, agentChip, backgroundChip);
 
-  function chip(button, n, key, kind) {
+  function chip(button, n, key, kind, running = true) {
     button.hidden = !n;
     clear(button);
-    button.append(h("i", { class: "sa-dot running" }), icon(KIND_ICON[kind], "sm"),
+    button.append(h("i", { class: `sa-dot ${running ? "running" : "completed"}` }), icon(KIND_ICON[kind], "sm"),
       h("span", null, t(n === 1 ? key.replace(/_n$/, "_one") : key, { n })));
     button.classList.toggle("on", open === kind);
+    button.classList.toggle("settled", !running);
     button.setAttribute("aria-expanded", open === kind ? "true" : "false");
   }
 
@@ -123,9 +124,17 @@ export function createActivityChips({ onOpenItem = () => {}, onOpenSession = () 
   }
 
   function paint() {
-    chip(agentChip, activity.runningSubagents, "session.activity.subagents_running_n", "subagent");
-    chip(backgroundChip, activity.runningBackground, "session.activity.background_n", "background");
-    el.hidden = !activity.runningSubagents && !activity.runningBackground && !open;
+    const showSubagentRunning = activity.runningSubagents > 0;
+    const showSubagentHistory = !showSubagentRunning && activity.subagents.length > 0;
+    if (showSubagentRunning) {
+      chip(agentChip, activity.runningSubagents, "session.activity.subagents_running_n", "subagent", true);
+    } else if (showSubagentHistory) {
+      chip(agentChip, activity.subagents.length, "session.activity.subagents_n", "subagent", false);
+    } else {
+      chip(agentChip, 0, "session.activity.subagents_running_n", "subagent", true);
+    }
+    chip(backgroundChip, activity.runningBackground, "session.activity.background_n", "background", true);
+    el.hidden = !activity.runningSubagents && !showSubagentHistory && !activity.runningBackground && !open;
     paintList();
     if (open && !ticker) ticker = setInterval(tick, 1000);
   }
@@ -140,7 +149,7 @@ export function createActivityChips({ onOpenItem = () => {}, onOpenSession = () 
     /** New transcript items / session state; repaints only when the activity changed. */
     update(items, { session = null, sessions = [] } = {}) {
       const next = sessionActivity(items || [], { session, sessions });
-      const sig = `${activitySignature(next)}#${next.runningSubagents}:${next.runningBackground}`;
+      const sig = `${activitySignature(next)}#${next.runningSubagents}:${next.subagents.length}:${next.runningBackground}`;
       activity = next;
       if (sig === signature) return activity;
       signature = sig;

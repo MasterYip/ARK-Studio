@@ -425,6 +425,14 @@ export function splitOpenParams(p) {
   return out;
 }
 
+export function splitCloseParams(p) {
+  if (!p || typeof p !== "object" || Array.isArray(p)) return {};
+  if (p.id === undefined || p.id === null || p.id === "") return {};
+  const id = text(p.id);
+  if (!CONTRIB_ID_RE.test(id)) return null;
+  return { id };
+}
+
 export function viewsSplitParams(p) {
   const direction = text(p?.direction || "right");
   if (!["right", "down", "tab"].includes(direction)) return null;
@@ -443,7 +451,7 @@ export function viewsSplitParams(p) {
 }
 
 // ------------------------------------------------------------------ events
-export const PLUGIN_EVENTS = ["selection", "graph", "project", "comments:changed", "review:changed", "command"];
+export const PLUGIN_EVENTS = ["selection", "graph", "project", "comments:changed", "review:changed", "command", "config:changed"];
 
 export function eventsParams(p, { optional = false } = {}) {
   if (p?.events === undefined && optional) return { events: [...PLUGIN_EVENTS] };

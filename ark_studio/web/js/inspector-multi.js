@@ -20,6 +20,7 @@ import { shellActive, revealView, render as renderWorkbench } from "./workbench.
 import {
   claimInspector, inspectorClaimed, closeInspector, dockRoot, drawerRoots, inspectorResizer, placeFloating,
 } from "./inspector.js";
+import { cleanupPluginSlots } from "./plugin-host.js";
 import {
   sharedAttributes, tagPresence, topicPresence, batchFieldPayload, batchTagsPayload, undoPayload, changedBefore,
 } from "./selection-model.js";
@@ -78,7 +79,12 @@ function readOnlyFor(ctx, graph) {
 
 function renderMultiInspector(ctx, initial, { docked, anchor, graph, mobileSheet, request }) {
   const root = docked && !mobileSheet ? dockRoot() : document.getElementById("overlay-root");
-  for (const item of drawerRoots()) item.querySelectorAll(".drawer, .drawer-backdrop").forEach((el) => el.remove());
+  for (const item of drawerRoots()) {
+    item.querySelectorAll(".drawer, .drawer-backdrop").forEach((el) => {
+      cleanupPluginSlots(el);
+      el.remove();
+    });
+  }
   let units = initial.slice();
   let lastUndo = null;   // { before, opts, used }
   let busy = false;

@@ -816,6 +816,20 @@ final class SimpleFeedCache {
         optimisticReadKeys.put(k, new ReadTombstone(System.currentTimeMillis(), sinceMs));
     }
 
+    /** Removes any recent optimistic-read tombstone when the user explicitly marks an item unread. */
+    static void clearOptimisticReadKey(String key) {
+        if (key == null) return;
+        String k = key.trim();
+        if (k.isEmpty()) return;
+        optimisticReadKeys.remove(k);
+        if (k.startsWith("u:")) optimisticReadKeys.remove(k.substring(2));
+        else if (k.startsWith("rg:")) optimisticReadKeys.remove(k.substring(3));
+        else {
+            optimisticReadKeys.remove("u:" + k);
+            optimisticReadKeys.remove("rg:" + k);
+        }
+    }
+
     /**
      * Aligns mobile unread state 1:1 with Desktop Web {@code Needs you} ({@code GET /api/needs/new}):
      * fetches each project's live {@code new_keys} in parallel via {@code X-ARK-Project} and updates
@@ -1333,6 +1347,155 @@ final class SimpleFeedCache {
             writeJsonAsync(projectFile(pk, "boot.json"), bootToPersist);
         }
         return changed;
+    }
+
+    /**
+     * Optimistically toggles a Home feed item's read/unread state across {@code board.json} and
+     * {@code boot.json}, updates {@link BadgeStore} on the exact same frame, and clears/records
+     * optimistic-read tombstones so "标为未读" immediately updates both bottom-bar & launcher badges.
+     */
+    static boolean setFeedItemUnread(AccountSession s, String projectId, String targetKey, String rawUid, boolean unread) {
+        if (s == null) return false;
+        String uk = userKeyOf(s);
+        String pk = projectKeyOf(s);
+        if (uk.isEmpty()) return false;
+
+        java.util.Set<String> targetKeys = new java.util.LinkedHashSet<>();
+        java.util.Set<String> targetUids = new java.util.LinkedHashSet<>();
+        if (targetKey != null && !targetKey.trim().isEmpty()) {
+            String tk = targetKey.trim();
+            targetKeys.add(tk);
+            if (tk.startsWith("u:")) targetUids.add(tk.substring(2));
+            else if (tk.startsWith("rg:")) targetUids.add(tk.substring(3));
+            else targetUids.add(tk);
+        }
+        if (rawUid != null && !rawUid.trim().isEmpty()) {
+            String ru = rawUid.trim();
+            targetUids.add(ru);
+            targetKeys.add(ru.startsWith("RG-") ? ("rg:" + ru) : ("u:" + ru));
+        }
+        if (targetKeys.isEmpty() && targetUids.isEmpty()) return false;
+
+        if (unread) {
+            for (String k : targetKeys) clearOptimisticReadKey(k);
+            for (String u : targetUids) clearOptimisticReadKey(u);
+        } else {
+            for (String k : targetKeys) recordOptimisticReadKey(k);
+            for (String u : targetUids) recordOptimisticReadKey(u.startsWith("RG-") ? ("rg:" + u) : ("u:" + u));
+        }
+
+        String projFilter = projectId == null ? "" : projectId.trim();
+        JSONObject boardToPersist = null;
+        JSONObject bootToPersist = null;
+        boolean changed = false;
+        synchronized (SimpleFeedCache.class) {
+            ensureUserScopeLocked(uk, false, false);
+            if (cachedBoard != null) {
+                boolean mutated = unread
+                        ? mutateBoardFeedItemUnread(cachedBoard, projFilter, targetKeys, targetUids)
+                        : mutateBoardFeedItemRead(cachedBoard, projFilter, targetKeys, targetUids, "");
+                if (mutated) {
+                    boardToPersist = cachedBoard;
+                    changed = true;
+                }
+            }
+            if (!pk.isEmpty()) {
+                ensureProjectScopeLocked(pk, false, false, false);
+                if (cachedBoot != null && (projFilter.isEmpty() || projFilter.equals(s.projectId))) {
+                    boolean mutated = unread
+                            ? mutateBootNeedsUnread(cachedBoot, targetKeys, targetUids)
+                            : mutateBootNeedsRead(cachedBoot, targetKeys, targetUids, "");
+                    if (mutated) {
+                        bootToPersist = cachedBoot;
+                        changed = true;
+                    }
+                }
+            }
+        }
+        localReadVersion++;
+        if (boardToPersist != null) {
+            BadgeStore.get().syncFromBoardOptimistic(s, boardToPersist);
+            writeJsonAsync(userFile(uk, "board.json"), boardToPersist);
+        }
+        if (bootToPersist != null) {
+            writeJsonAsync(projectFile(pk, "boot.json"), bootToPersist);
+        }
+        return changed;
+    }
+
+    private static boolean mutateBoardFeedItemUnread(
+            JSONObject board,
+            String projectId,
+            java.util.Set<String> targetKeys,
+            java.util.Set<String> targetUids) {
+        if (board == null) return false;
+        org.json.JSONArray projects = board.optJSONArray("projects");
+        if (projects == null) return false;
+        boolean changed = false;
+        for (int i = 0; i < projects.length(); i++) {
+            JSONObject p = projects.optJSONObject(i);
+            if (p == null) continue;
+            if (projectId != null && !projectId.isEmpty()
+                    && !projectId.equals(p.optString("id", ""))) {
+                continue;
+            }
+            JSONObject groups = p.optJSONObject("groups");
+            if (groups == null) continue;
+            int addedInProject = 0;
+            java.util.Iterator<String> gKeys = groups.keys();
+            while (gKeys.hasNext()) {
+                String gName = gKeys.next();
+                org.json.JSONArray arr = groups.optJSONArray(gName);
+                if (arr == null) continue;
+                for (int j = 0; j < arr.length(); j++) {
+                    JSONObject entry = arr.optJSONObject(j);
+                    if (entry == null) continue;
+                    if (matchesFeedEntry(entry, targetKeys, targetUids, "")) {
+                        if (setUnreadFlags(entry)) {
+                            changed = true;
+                            addedInProject++;
+                        }
+                    }
+                }
+            }
+            if (addedInProject > 0 && p.has("review_new")) {
+                int prev = p.optInt("review_new", 0);
+                try {
+                    p.put("review_new", prev + addedInProject);
+                } catch (org.json.JSONException ignored) {}
+            }
+        }
+        return changed;
+    }
+
+    private static boolean mutateBootNeedsUnread(
+            JSONObject boot,
+            java.util.Set<String> targetKeys,
+            java.util.Set<String> targetUids) {
+        if (boot == null) return false;
+        org.json.JSONArray needs = boot.optJSONArray("needs_you");
+        if (needs == null) return false;
+        boolean changed = false;
+        for (int i = 0; i < needs.length(); i++) {
+            JSONObject entry = needs.optJSONObject(i);
+            if (entry == null) continue;
+            if (matchesFeedEntry(entry, targetKeys, targetUids, "")) {
+                if (setUnreadFlags(entry)) changed = true;
+            }
+        }
+        return changed;
+    }
+
+    private static boolean setUnreadFlags(JSONObject obj) {
+        if (obj == null) return false;
+        if (obj.optBoolean("new", false)) return false;
+        try {
+            obj.put("new", true);
+            obj.put("unread", true);
+            return true;
+        } catch (org.json.JSONException ignored) {
+            return false;
+        }
     }
 
     static boolean mutateBoardFeedItemRead(

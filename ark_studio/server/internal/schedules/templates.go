@@ -40,6 +40,15 @@ var Templates = []Template{
 			"3. 如果有，创建一个决策节点（create_unit，type decision，status open），标题“停滞的研究线：<日期>”，正文按研究线列出：研究线名、待处理事项（用 get_unit 读标题）、最近活动时间，并给出选项：继续推进 / 暂停 / 关闭这条研究线。\n" +
 			"4. 不修改其他节点。",
 	},
+	{
+		ID: "agent-patrol", Name: "Agent 会话轮巡", NameEN: "Agent session patrol", Mode: "suggest",
+		Spec: Spec{Kind: "hours", Every: 2, TZOffset: 480},
+		Prompt: "轮巡本项目中可见的活跃 Agent 会话（含本人会话；若当前任务保存者为项目管理员，也包含同工程已共享 shared=true 的他人会话），检查进度并按需跟进。\n" +
+			"1. 调用 list_agent_sessions 列出当前活跃或可唤醒的 Agent 会话（默认不唤醒已停止会话）。\n" +
+			"2. 对正在运行、长时间无更新（stalled）或状态不明的会话，调用 get_agent_session_status 查看近况、待审批项与报错。\n" +
+			"3. 仅对确实需要汇报进展、解除卡顿或补齐 ARK 记录的会话调用 message_agent_session（kind=\"patrol\"，说明具体要核对什么），不要打扰正常推进中的会话。\n" +
+			"4. 最后按会话汇总巡检结果：哪些正常、哪些已发跟进消息（或建议发送）、哪些需要人工介入。",
+	},
 }
 
 // InboxTemplate is the id of the template that sorts the owner's Inbox

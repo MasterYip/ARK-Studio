@@ -644,8 +644,14 @@ public abstract class BaseActivity extends AppCompatActivity {
         UnreadBadges.BoardBadge board = store.board();
         int otherNew = store.otherProjectsNew();
 
+        UnreadBadges.NeedsBadge homeBadge = resolveHomeTabBadge(needs);
+        UnreadBadges.SessionBadge msgBadge = resolveMessagesTabBadge(sessions);
         if (workspaceBar != null) {
-            workspaceBar.updateBadges(resolveHomeTabBadge(needs), resolveMessagesTabBadge(sessions));
+            workspaceBar.updateBadges(homeBadge, msgBadge);
+            int tabUnread = (homeBadge == null ? 0 : homeBadge.unseen)
+                    + (msgBadge == null ? 0 : msgBadge.count);
+            com.masteryip.arkstudio.platform.LauncherBadges.sync(this, tabUnread);
+            BoardWidgetProvider.syncUnread(this, tabUnread);
         }
 
         if (inboxBadgeView != null) {

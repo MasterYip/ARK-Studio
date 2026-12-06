@@ -107,3 +107,147 @@ func TestBusyAndActivityParityAllProviders(t *testing.T) {
 		}
 	}
 }
+
+func TestBusyAndActivityParityClaudeCodexGeminiAgy(t *testing.T) {
+	items := []*pyjson.Object{
+		// Claude: foreground Bash with task.background=false MUST NOT count in busy or activityItems.
+		pyjson.NewObject("id", "c-fg", "type", "tool", "name", "Bash", "status", "ok",
+			"input", pyjson.NewObject("command", "echo hi"),
+			"task", pyjson.NewObject("id", "fg1", "type", "command", "background", false, "status", "running")),
+		// Claude: background Bash (running) -> counted.
+		pyjson.NewObject("id", "c-bg", "type", "tool", "name", "Bash", "status", "ok",
+			"input", pyjson.NewObject("command", "pytest -q", "run_in_background", true),
+			"task", pyjson.NewObject("id", "bg1", "type", "command", "background", true, "status", "running")),
+		// Claude: watcher background Bash -> kept in activityItems, excluded from busy.Background.
+		pyjson.NewObject("id", "c-watch", "type", "tool", "name", "Bash", "status", "ok",
+			"input", pyjson.NewObject("command", "ark-server agent watch --until-update", "run_in_background", true),
+			"task", pyjson.NewObject("id", "w1", "type", "command", "background", true, "status", "running")),
+		// Claude: tool-only async Agent (meta.isAsync=true, no task object) -> counted in busy.Subagents!
+		pyjson.NewObject("id", "c-async", "type", "tool", "name", "Agent", "status", "ok",
+			"input", pyjson.NewObject("description", "Async audit", "run_in_background", true),
+			"meta", pyjson.NewObject("isAsync", true, "agentId", "ag_async_1")),
+		// Codex: spawned agent closed via codex.close_agent (tool-only receiver kill) -> NOT busy!
+		pyjson.NewObject("id", "x-spawn", "type", "tool", "name", "spawn_agent", "status", "ok",
+			"input", pyjson.NewObject("description", "Codex worker"),
+			"task", pyjson.NewObject("id", "thr_1", "type", "agent", "status", "running")),
+		pyjson.NewObject("id", "x-close", "type", "tool", "name", "codex.close_agent", "status", "ok",
+			"input", pyjson.NewObject("receivers", []any{"thr_1"})),
+		// Gemini: running codebase_investigator -> counted in busy.Subagents.
+		pyjson.NewObject("id", "g-sub", "type", "tool", "name", "codebase_investigator", "status", "running",
+			"input", pyjson.NewObject("objective", "Scan routes")),
+		// Gemini: run_shell_command with active Background PIDs -> counted in busy.Background.
+		pyjson.NewObject("id", "g-bg", "type", "tool", "name", "run_shell_command", "status", "ok",
+			"input", pyjson.NewObject("command", "python3 -m http.server &"),
+			"output", "Command: python3 -m http.server &\nExit Code: 0\nBackground PIDs: 4242"),
+		// Antigravity: running invoke_subagent -> counted in busy.Subagents.
+		pyjson.NewObject("id", "a-sub", "type", "tool", "name", "invoke_subagent", "status", "ok",
+			"input", pyjson.NewObject("Role", "Telemetry Fixer"),
+			"task", pyjson.NewObject("id", "conv-agy-1", "type", "agent", "background", true, "status", "running")),
+	}
+
+	b := busyFromItems(items)
+	// Running subagents: c-async, g-sub, a-sub = 3 (x-spawn was closed by codex.close_agent!)
+	// Running background: c-bg, g-bg = 2 (c-fg has background=false; c-watch is watcher!)
+	if b.Subagents != 3 || b.NativeSubagents != 3 || b.Background != 2 {
+		t.Fatalf("4-provider busyFromItems = %+v, want Subagents=3 NativeSubagents=3 Background=2", b)
+	}
+
+	act := activityItems(items)
+	got := map[string]bool{}
+	for _, raw := range act {
+		got[strOr(raw.(*pyjson.Object).Value("id"))] = true
+	}
+	if got["c-fg"] {
+		t.Errorf("activityItems must exclude foreground Bash c-fg")
+	}
+	for _, want := range []string{"c-bg", "c-watch", "c-async", "x-spawn", "x-close", "g-sub", "g-bg", "a-sub"} {
+		if !got[want] {
+			t.Errorf("activityItems missing %q (got %v)", want, got)
+		}
+	}
+
+	// Verify Codex close_agent without agents_states settles task to stopped + advances signature,
+	// and codexSubagentActivity handles errored/shutdown.
+	cb := newTranscriptBuilder(TranscriptInput{SessionID: "s_codex_parity", Platform: "codex"})
+	cb.codexCollab("c1", pyjson.NewObject("tool", "spawn_agent", "receiver_thread_ids", []any{"thr_a"}, "description", "Worker A"), "ok", "2026-12-06T01:00:00Z")
+	cb.codexCollab("c2", pyjson.NewObject("tool", "spawn_agent", "receiver_thread_ids", []any{"thr_b"}, "description", "Worker B"), "ok", "2026-12-06T01:00:01Z")
+	sigBefore := cb.finalize(TranscriptInput{SessionID: "s_codex_parity", Status: "running", Platform: "codex"}).Value("signature")
+	cb.codexCollab("c3", pyjson.NewObject("tool", "close_agent", "receiver_thread_ids", []any{"thr_a"}), "ok", "2026-12-06T01:01:00Z")
+	cb.codexSubagentActivity(pyjson.NewObject("thread", "thr_b", "kind", "errored", "message", "boom"), "2026-12-06T01:01:05Z")
+	sigAfter := cb.finalize(TranscriptInput{SessionID: "s_codex_parity", Status: "running", Platform: "codex"}).Value("signature")
+	if sigAfter == sigBefore {
+		t.Fatalf("Codex task mutation must advance transcript signature (got %v)", sigAfter)
+	}
+	if strOr(cb.tasks["thr_a"].Value("status")) != "stopped" || !cb.tasks["thr_a"].Has("ended_at") {
+		t.Fatalf("close_agent without agents_states must settle to stopped+ended_at, got %v", pyjson.Str(cb.tasks["thr_a"]))
+	}
+	if strOr(cb.tasks["thr_b"].Value("status")) != "failed" {
+		t.Fatalf("codexSubagentActivity(errored) want failed, got %v", pyjson.Str(cb.tasks["thr_b"]))
+	}
+
+	// Verify Gemini run_shell_command completes cleanly when tool_result has no Background PIDs.
+	gb := newTranscriptBuilder(TranscriptInput{SessionID: "s_gemini_parity", Platform: "gemini"})
+	gb.feed(transcriptRows([]*pyjson.Object{
+		pyjson.NewObject("t", "2026-12-06T01:00:00Z", "line", `{"type":"tool_use","tool_id":"t1","tool_name":"run_shell_command","parameters":{"command":"sleep 1","is_background":true}}`),
+		pyjson.NewObject("t", "2026-12-06T01:00:02Z", "line", `{"type":"tool_result","tool_id":"t1","tool_name":"run_shell_command","status":"success","output":"Exit Code: 0\nBackground PIDs: (none)"}`),
+	}, nil, 0, 0))
+	if bGem := busyFromItems(gb.items); bGem.Background != 0 {
+		t.Fatalf("Gemini run_shell_command without background PIDs must complete; busy=%+v", bGem)
+	}
+	if strOr(gb.tasks["gemini-t1"].Value("status")) != "completed" || !gb.tasks["gemini-t1"].Has("ended_at") {
+		t.Fatalf("Gemini run_shell_command task = %v, want completed + ended_at", pyjson.Str(gb.tasks["gemini-t1"]))
+	}
+}
+
+func TestBusyDoesNotCountIdleWaitingChildSession(t *testing.T) {
+	m, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent := &Session{
+		ID: "s_parent_busy", Folder: t.TempDir(), m: m, proc: &process{},
+		Meta: pyjson.NewObject("id", "s_parent_busy", "status", "running", "platform", "claude", "stream_input", true, "turn_state", "running"),
+	}
+	childActive := &Session{
+		ID: "s_child_active", Folder: t.TempDir(), m: m, proc: &process{},
+		Meta: pyjson.NewObject("id", "s_child_active", "parent_id", parent.ID, "status", "running", "platform", "claude", "stream_input", true, "turn_state", "running"),
+	}
+	childIdleWaiting := &Session{
+		ID: "s_child_waiting", Folder: t.TempDir(), m: m, proc: &process{},
+		Meta: pyjson.NewObject("id", "s_child_waiting", "parent_id", parent.ID, "status", "running", "platform", "claude", "stream_input", true, "turn_state", "waiting"),
+	}
+	m.sessions[parent.ID] = parent
+	m.sessions[childActive.ID] = childActive
+	m.sessions[childIdleWaiting.ID] = childIdleWaiting
+	m.order = append(m.order, parent.ID, childActive.ID, childIdleWaiting.ID)
+
+	b := m.Busy(parent)
+	if b.Subagents != 1 {
+		t.Fatalf("Busy(parent) = %+v, want Subagents=1 (must exclude parked idle waiting child session)", b)
+	}
+}
+
+func TestBusyFromItemsAsyncMetaAndMetaTaskIDKill(t *testing.T) {
+	// Tool-only background command identified via meta.isAsync=true (status "ok", no task object).
+	bgAsync := pyjson.NewObject(
+		"id", "tool_async_1", "type", "tool", "name", "Bash", "status", "ok",
+		"input", pyjson.NewObject("command", "npm run watch"),
+		"meta", pyjson.NewObject("isAsync", true, "task_id", "async-task-42"),
+	)
+	bgShell := pyjson.NewObject(
+		"id", "tool_async_2", "type", "tool", "name", "Bash", "status", "ok",
+		"input", pyjson.NewObject("command", "python3 worker.py"),
+		"meta", pyjson.NewObject("isAsync", true, "backgroundTaskId", "bg-shell-99"),
+	)
+	if b := busyFromItems([]*pyjson.Object{bgAsync, bgShell}); b.Background != 2 || b.Subagents != 0 {
+		t.Fatalf("meta.isAsync background commands: got %+v, want Background=2", b)
+	}
+
+	kill1 := pyjson.NewObject("id", "k1", "type", "tool", "name", "TaskStop", "status", "ok",
+		"input", pyjson.NewObject("task_id", "async-task-42"))
+	kill2 := pyjson.NewObject("id", "k2", "type", "tool", "name", "KillShell", "status", "ok",
+		"input", pyjson.NewObject("shell_id", "bg-shell-99"))
+	if b := busyFromItems([]*pyjson.Object{bgAsync, bgShell, kill1, kill2}); b.Any() {
+		t.Fatalf("meta.task_id / meta.backgroundTaskId kills must settle async commands: got %+v", b)
+	}
+}

@@ -6,6 +6,38 @@ Notable changes to ARK Studio are recorded here. The format follows
 
 ## [Unreleased]
 
+## [2.3.0] - 2026-12-06
+
+### Added
+
+- **Unified Compute Queue (CPU Jobs, Multi-Step DAG Workflows, Direct Execution, Slurm & External Schedulers)**:
+  - Extended the compute queue with pluggable execution backends (`ssh_gpu`, `ssh_exec`, opt-in `local_exec`, native `slurm` via `sbatch`/`squeue`/`sacct`/`scancel`/`sinfo`, and admin-configured `external_script` JSON adapters) alongside `gpu_count: 0..8`, CPU/RAM mixed constraints, and `execution_mode: "direct"` (which runs cleanly even when NVML/GPU probing is unavailable).
+  - Added atomic multi-step DAG workflow submission (`POST /api/gpu/workflows` and `/api/agent/v1/gpu/workflows`) with `group_id`, `depends_on`, `depend_policy` (`all_ok` / `all_done`), Kahn cycle detection, cross-project isolation, and cascading downstream cancellation on failure.
+  - Decoupled GPU Server Probe (`gpu: false` skips `nvidia-smi`) and surfaced honest `telemetry_level` (`rich` / `process` / `external` / `none`) badges in the UI and Runtime Pulse.
+- **Plugin Platform v2 (Top-Bar Custom Tabs, Center Reconfigurable Stage & Sandbox Hardening)**:
+  - Added `contributes.navTabs` (`location: "main" | "top"`, route `#/plugin/<id>[/<tab>]`) and full-width center `.plugin-main-stage` workspaces so plugins can build multi-pane, tri-split, quadrant, or Bento reconfigurable layouts directly in the main workspace.
+  - Enabled main/header slot rendering (`main.top`, `home.top`, `inspector.header`), lazy background command auto-activation with timeout and queue bounds, live `config:changed` updates, `config.get` without `config:write`, and dynamic workbench `viewsContainers`/`views` lifecycle cleanup.
+  - Hardened sandbox boundaries: trusted/focused `Escape` handling, per-plugin `ui.split.close` isolation, cumulative multi-entry ZIP size caps with traversal/symlink rejection, permission-scoped command argument redaction, and `history.replaceState` teardown when disabling active plugin routes.
+- **Assistant Agent Patrol & Controlled Session Messaging (`SessionBridge`)**:
+  - Added `list_agent_sessions`, `get_agent_session_status`, and `message_agent_session` tools to both the interactive Assistant and Scheduled Assistant tasks, plus a built-in **Agent session patrol** (`agent-patrol`) schedule template (default `suggest` dry-run mode).
+  - Enforced strict ownership isolation (project admins may also patrol/message teammates' `shared=true` sessions while private sessions remain strictly inaccessible and excluded from project-wide schedule transcripts), caller-identity preservation on resume, secret redaction, atomic per-turn & per-target cooldown limits with rollback on failed delivery, activity auditing, and clickable session delivery badges in Assistant replies.
+- **Android Native App (`versionCode 54` · Custom Bookmark Folders, Compact Me Board, Map Activity Badges & HarmonyOS Launcher Badges)**:
+  - Added custom bookmark folders (`marker:<folder>`) with upgraded bookmark picker sheets and list UI.
+  - Redesigned **Me › Board** with compact 3×2 KPI tiles, an embedded live monitor deck, and a 2×2 token legend grid to eliminate whitespace and truncation.
+  - Aligned **Map › Topics & Research Lines** with Desktop by displaying last activity timestamps and semantic `stalled` / `done` / `quiet` status badges, plus persistent topic/line fold memory and Zhihu-style directional Home top bar collapse.
+  - Unified Home + Messages unread badges with instant mark-unread sync and fixed HarmonyOS/Huawei launcher icon badge sync ordering, active-alert floors, and diagnostics.
+
+### Fixed
+
+- **Sub-Agent & Background Task Tracking, Parent Token Rollup & Telemetry Benchmarks**:
+  - Fixed Antigravity ACP historical sub-agent hijacking, multi-turn step-index collisions, premature sub-agent/watcher cleanup on turn end, and busy-state alignment across Go (`busyFromItems`/`activityItems`) and JS (`session-activity-model.js`).
+  - Rolled native sub-agent and child-session token usage into parent sessions across Home Runtime Pulse token swimlanes, session headers/sidebars, and model account usage rollups.
+  - Added a 3-layer regression & benchmark suite (Go + JS + offline `subagent-telemetry` and Go↔JS contract parity benchmarks across Antigravity, Claude, Codex, and Gemini).
+- **Editor Dual-Sidebar Responsive Layout**:
+  - Added CSS container queries (`@container ndscroll` / `@container edview`), `minmax(0, 1fr)` link grids that stack cleanly on narrow center panes, and `overflow-wrap: anywhere` for long paths and inline code so comments, media forms, and links never clip horizontally when both sidebars are open.
+- **Split-Layout Media Resolution & Slot Cleanup**:
+  - Fixed local attachment URL resolution in `ui.split.open`, Inspector `.uid` badge wrapping, and slot iframe listener cleanup across Inspector, Multi-Inspector, Overview, and aborted route renders.
+
 ## [2.2.2] - 2026-12-06
 
 ### Added

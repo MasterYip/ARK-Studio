@@ -485,7 +485,16 @@ func (m *Manager) Brief() []*pyjson.Object {
 			"forked_from", or(meta.Value("forked_from"), ""), "relation", or(meta.Value("relation"), ""),
 			"depth", intOr(meta.Value("depth"), 0))
 		if u, ok := meta.Value("usage").(*pyjson.Object); ok {
-			item.Set("usage", u)
+			uCopy := u.Copy()
+			if cu := m.cachedUsage(s.ID); cu != nil {
+				if sub, ok := pyIntValue(cu.Value("subagent_tokens")); ok && sub > 0 {
+					existing, _ := pyIntValue(uCopy.Value("subagent_tokens"))
+					if sub > existing {
+						uCopy.Set("subagent_tokens", sub)
+					}
+				}
+			}
+			item.Set("usage", uCopy)
 		} else if cu := m.cachedUsage(s.ID); cu != nil {
 			item.Set("usage", cu)
 		}

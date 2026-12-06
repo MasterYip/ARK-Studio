@@ -1232,6 +1232,7 @@ export const api = {
   }),
   gpuJobs: () => request("/api/gpu/jobs"),
   gpuSubmit: (body) => request("/api/gpu/jobs", { method: "POST", body }),
+  gpuSubmitWorkflow: (body) => request("/api/gpu/workflows", { method: "POST", body }),
   gpuCancel: (id) => request(`/api/gpu/jobs/${encodeURIComponent(id)}/cancel`, { method: "POST", body: {} }),
   gpuJobLogs: (id) => request(`/api/gpu/jobs/${encodeURIComponent(id)}/logs`),
 

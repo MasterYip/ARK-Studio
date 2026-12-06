@@ -465,6 +465,11 @@ final class ZhihuReviewCardView {
                     countTv.setText(String.valueOf(active.size()));
                     countTv.setTextColor(tint);
                     countTv.setVisibility(View.VISIBLE);
+                } else if (com.masteryip.arkstudio.model.NodeMarkers.isCustomFolder(first)) {
+                    String folderLabel = first.id.length() > 6 ? (first.id.substring(0, 6) + "…") : first.id;
+                    countTv.setText(folderLabel);
+                    countTv.setTextColor(tint);
+                    countTv.setVisibility(View.VISIBLE);
                 } else {
                     countTv.setVisibility(View.GONE);
                 }

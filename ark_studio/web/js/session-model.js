@@ -126,7 +126,10 @@ export function filterSessions(sessions = [], { query = "", filter = "all" } = {
     if (filter === "active" && bucket !== "active") return false;
     if (filter === "completed" && bucket === "active") return false;
     if (filter === "errors" && bucket !== "errored") return false;
-    if (filter === "subagents" && !session.parent_id) return false;
+    if (filter === "subagents" && !session.parent_id
+      && !(Number(session.busy?.subagents) > 0)
+      && !(Number(session.busy?.native_subagents) > 0)
+      && !(Number(session.subagents_running) > 0)) return false;
     if (!text) return true;
     return sessionSearchText(session).includes(text);
   });
@@ -820,11 +823,12 @@ export function shownStatus(session, activity = null) {
 }
 
 /**
- * Why a session runs when its turn has ended, for a sub-label:
- * [{key, n}] ("session.busy.subagents_n", 2), empty while a turn runs.
+ * Why a session has active background work, for a sub-label:
+ * [{key, n}] ("session.busy.subagents_n", 2), shown during both active turns
+ * and waiting stream sessions whenever sub-agents or background tasks run.
  */
 export function busyReason(session, activity = null) {
-  if (sessionPhase(session) !== "waiting") return [];
+  if (!isActiveSession(session)) return [];
   const busy = busyWork(session, activity);
   return [busy.subagents ? { key: `session.busy.subagents_${busy.subagents === 1 ? "one" : "n"}`, n: busy.subagents } : null,
     busy.background ? { key: `session.busy.background_${busy.background === 1 ? "one" : "n"}`, n: busy.background } : null].filter(Boolean);

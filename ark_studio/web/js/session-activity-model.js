@@ -34,7 +34,7 @@ const COMMAND_TOOLS = new Set([
   "run_command", "schedule",
   "run_shell_command",
 ]);
-const KILL_TOOLS = new Set(["killshell", "killbash", "taskstop", "kill_shell", "stop_task", "close_agent"]);
+const KILL_TOOLS = new Set(["killshell", "killbash", "taskstop", "kill_shell", "stop_task", "close_agent", "codex.close_agent"]);
 const OUTPUT_TOOLS = new Set(["bashoutput", "taskoutput", "bash_output", "task_output"]);
 const DIRECT_AGY_BG_RE = /^(?:(?:Created|Completed) At:[^\n]*\n)*Tool is running as a background task with task id:\s*([^\s"'<>]+)/i;
 const GEMINI_BG_PIDS_RE = /(?:^|\n)Background PIDs:\s*(.+)/i;
@@ -286,7 +286,16 @@ export function sessionActivity(items = [], { session = null, sessions = [], now
     const name = lower(item.name);
     const input = obj(item.input);
     if (KILL_TOOLS.has(name)) {
-      if (item.status !== "error") finish(byTask.get(targetId(input)), "stopped", item.completed_at || item.at);
+      if (item.status !== "error") {
+        const directId = targetId(input);
+        if (directId) finish(byTask.get(directId), "stopped", item.completed_at || item.at);
+        if (Array.isArray(input.receivers)) {
+          for (const rawId of input.receivers) {
+            const id = String(rawId || "").trim();
+            if (id) finish(byTask.get(id), "stopped", item.completed_at || item.at);
+          }
+        }
+      }
       continue;
     }
     if (name === "manage_task") {

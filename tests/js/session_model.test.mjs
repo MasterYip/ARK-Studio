@@ -39,6 +39,22 @@ test("filter by bucket, subagents and query", () => {
   assert.deepEqual(model.filterSessions(sessions, { filter: "subagents" }).map((s) => s.id), ["s_2", "s_3"]);
   assert.deepEqual(model.filterSessions(sessions, { query: "AUDITOR" }).map((s) => s.id), ["s_3", "s_4"]);
   assert.deepEqual(model.filterSessions(sessions, { query: "T-1", filter: "subagents" }).map((s) => s.id), ["s_2"]);
+
+  // Native sub-agents on a root session also match the "subagents" filter,
+  // and busyReason surfaces active subagents/background during BOTH "turn" and "waiting".
+  const withNative = [
+    ...sessions,
+    { id: "s_5", title: "Root with native subs", status: "running", parent_id: "", busy: { subagents: 2, native_subagents: 2, background: 1 } },
+  ];
+  assert.deepEqual(model.filterSessions(withNative, { filter: "subagents" }).map((s) => s.id), ["s_2", "s_3", "s_5"]);
+  assert.deepEqual(JSON.parse(JSON.stringify(model.busyReason(withNative[4]))), [
+    { key: "session.busy.subagents_n", n: 2 },
+    { key: "session.busy.background_one", n: 1 },
+  ]);
+  const waitingNative = { id: "s_6", status: "idle", capabilities: { stream_input: true }, busy: { subagents: 1, background: 0 } };
+  assert.deepEqual(JSON.parse(JSON.stringify(model.busyReason(waitingNative))), [
+    { key: "session.busy.subagents_one", n: 1 },
+  ]);
 });
 
 test("grouping is active-first for status and alphabetical otherwise", () => {

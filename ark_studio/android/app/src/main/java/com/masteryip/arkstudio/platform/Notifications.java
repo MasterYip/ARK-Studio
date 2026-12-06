@@ -1,6 +1,7 @@
 package com.masteryip.arkstudio.platform;
 
 import android.Manifest;
+import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
@@ -40,6 +41,7 @@ import com.masteryip.arkstudio.api.ArkClient;
 import com.masteryip.arkstudio.data.AccountSession;
 import com.masteryip.arkstudio.data.ServerEntry;
 import com.masteryip.arkstudio.data.ServerUrl;
+import com.masteryip.arkstudio.model.LauncherBadgePolicy;
 import com.masteryip.arkstudio.model.NotifyFeed;
 import com.masteryip.arkstudio.model.SimpleFeedModel;
 import com.masteryip.arkstudio.model.Watch;
@@ -283,12 +285,27 @@ public final class Notifications {
 
     /** Ids of this app's notifications Android still shows (null when unknown). */
     static java.util.Set<Integer> activeIds(Context c) {
+        List<LauncherBadgePolicy.ActiveNotice> notices = activeNotices(c);
+        if (notices == null) return null;
+        java.util.Set<Integer> out = new java.util.HashSet<>();
+        for (LauncherBadgePolicy.ActiveNotice n : notices) {
+            out.add(n.id);
+        }
+        return out;
+    }
+
+    /** Active status-bar notifications for this app (null when unavailable). */
+    static List<LauncherBadgePolicy.ActiveNotice> activeNotices(Context c) {
         NotificationManager manager = c.getSystemService(NotificationManager.class);
         if (manager == null) return null;
         try {
-            java.util.Set<Integer> out = new java.util.HashSet<>();
-            for (android.service.notification.StatusBarNotification n : manager.getActiveNotifications()) {
-                out.add(n.getId());
+            List<LauncherBadgePolicy.ActiveNotice> out = new ArrayList<>();
+            for (android.service.notification.StatusBarNotification sbn : manager.getActiveNotifications()) {
+                Notification n = sbn.getNotification();
+                String groupKey = n == null ? "" : n.getGroup();
+                boolean summary = n != null && (n.flags & Notification.FLAG_GROUP_SUMMARY) != 0;
+                int number = n == null ? 0 : n.number;
+                out.add(new LauncherBadgePolicy.ActiveNotice(sbn.getId(), groupKey, summary, number));
             }
             return out;
         } catch (RuntimeException unavailable) {
@@ -339,8 +356,11 @@ public final class Notifications {
         } catch (SecurityException revoked) {
             // permission withdrawn between check and post
         }
+        boolean notifyMutated = !plan.post.isEmpty() || !plan.cancel.isEmpty() || !plan.emptied.isEmpty();
         if (totalPending > 0) {
-            LauncherBadges.syncFromPoll(c, Math.max(totalPending, LauncherBadges.lastCount()));
+            LauncherBadges.syncFromPoll(c, Math.max(totalPending, LauncherBadges.lastCount()), notifyMutated);
+        } else if (notifyMutated) {
+            LauncherBadges.syncFromPoll(c, LauncherBadges.lastCount(), true);
         }
     }
 
@@ -524,6 +544,8 @@ public final class Notifications {
                 .setSmallIcon(R.drawable.ic_stat_ark)
                 .setContentTitle(title)
                 .setContentText(body)
+                .setNumber(Math.max(1, item.count))
+                .setBadgeIconType(NotificationCompat.BADGE_ICON_SMALL)
                 .setAutoCancel(true)
                 .setContentIntent(pending)
                 .setGroup(GROUP_PREFIX + server + "|" + item.projectId)
@@ -673,6 +695,9 @@ public final class Notifications {
         Watch.Snapshot next = Watch.diff(Watch.Snapshot.fromJson(saved), runs, review, jobs, session.user, events);
         c.getSharedPreferences(WATCH_PREFS, Context.MODE_PRIVATE).edit().putString(key, next.toJson()).apply();
         for (Watch.Event event : events) post(c, event);
+        if (!events.isEmpty()) {
+            LauncherBadges.syncFromPoll(c, Math.max(events.size(), LauncherBadges.lastCount()), true);
+        }
         return true;
     }
 
@@ -714,11 +739,15 @@ public final class Notifications {
                 .setSmallIcon(R.drawable.ic_stat_ark)
                 .setContentTitle(title)
                 .setContentText(event.title)
+                .setNumber(1)
+                .setBadgeIconType(NotificationCompat.BADGE_ICON_SMALL)
                 .setAutoCancel(true)
                 .setContentIntent(pending)
                 .setPriority(NotificationCompat.PRIORITY_DEFAULT);
         try {
-            NotificationManagerCompat.from(c).notify((event.type + event.id).hashCode(), builder.build());
+            Notification n = builder.build();
+            LauncherBadges.applyXiaomiCount(n, Math.max(1, LauncherBadges.lastCount()));
+            NotificationManagerCompat.from(c).notify((event.type + event.id).hashCode(), n);
         } catch (SecurityException revoked) {
             // permission withdrawn between check and post
         }

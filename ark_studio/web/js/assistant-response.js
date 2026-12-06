@@ -15,6 +15,8 @@ const TOOL_KEYS = {
   list_projects: "chat.tool.projects", get_neighbors: "chat.tool.neighbors",
   search_ark_docs: "chat.tool.docs_search", read_ark_doc: "chat.tool.docs_read",
   search_ui_targets: "chat.tool.ui_search", locate_ui: "chat.tool.ui_locate",
+  list_agent_sessions: "chat.tool.agent_sessions", get_agent_session_status: "chat.tool.agent_status",
+  message_agent_session: "chat.tool.agent_message",
 };
 const toolLabel = (name) => TOOL_KEYS[name] ? t(TOOL_KEYS[name]) : name;
 
@@ -28,6 +30,16 @@ function labelCrossRefs(root) {
     if (label) label.textContent = crossRefLabel(ref, S.projects, S.project?.id);
   }
   return root;
+}
+
+function resolveToolProjectId(tool, projects) {
+  const direct = String(tool?.result?.project_id || tool?.result?.project?.id || "").trim();
+  if (direct) return direct;
+  const raw = String(tool?.args?.project || "").trim();
+  if (!raw || !Array.isArray(projects)) return "";
+  const lower = raw.toLowerCase();
+  const match = projects.find((p) => p && (p.id === raw || String(p.name || "").toLowerCase() === lower));
+  return match?.id || "";
 }
 
 function unitLink(ref) {
@@ -118,13 +130,40 @@ export function createAssistantResponse(message, { live = false, onPaint = () =>
     toolSummary.textContent = t("chat.tool_steps", { n: tools.size });
     toolBody.replaceChildren(...[...tools.values()].map((tool) => {
       const label = toolLabel(tool.name), running = tool.state === "running";
-      const target = tool.args?.ref || tool.args?.query || tool.args?.path || tool.args?.target_id || tool.args?.title || "";
+      const isAgentSess = tool.name === "message_agent_session" || tool.name === "get_agent_session_status";
+      const sid = isAgentSess ? String(tool.result?.session_id || tool.result?.id || tool.args?.session_id || "") : "";
+      const sTitle = isAgentSess ? String(tool.result?.session_title || tool.result?.title || "") : "";
+      const target = isAgentSess
+        ? (sTitle || sid)
+        : (tool.args?.ref || tool.args?.query || tool.args?.path || tool.args?.target_id || tool.args?.title || "");
       const where = toolProjectName(tool, S.projects, S.project?.id);
       const ref = toolUnitRef(tool.result);
+      const deliveryStatus = tool.name === "message_agent_session" && !running && tool.ok !== false
+        ? String(tool.result?.status || "") : "";
+      const deliveryKey = deliveryStatus === "queued" ? "chat.tool.agent_queued"
+        : deliveryStatus === "resumed" ? "chat.tool.agent_resumed"
+        : deliveryStatus === "sent" ? "chat.tool.agent_sent" : "";
+      const sessBtn = sid && (ctx?.openSessionInSidebar || ctx?.openSessionSidebar || ctx?.go)
+        ? h("button", {
+          type: "button",
+          class: "assistant-session-link",
+          title: t("chat.tool.agent_open", { id: sid }),
+          onclick: () => {
+            const projectId = resolveToolProjectId(tool, S.projects);
+            const unit = String(tool.result?.unit || tool.args?.unit || "");
+            const opened = ctx?.openSessionInSidebar?.(sid, { projectId, unit });
+            if (opened === false || !ctx?.openSessionInSidebar) {
+              if (ctx?.openSessionSidebar) ctx.openSessionSidebar();
+              else ctx?.go?.("runs");
+            }
+          },
+        }, sTitle || sid)
+        : (target ? h("span", { class: "assistant-tool-target" }, String(target)) : null);
       return h("div", { class: `assistant-tool-row ${running ? "running" : tool.ok === false ? "err" : ""}` },
         icon(running ? "clock" : tool.ok === false ? "alert" : "check", "sm"),
         h("span", null, label), where ? h("span", { class: "assistant-tool-target" }, t("chat.in_project", { name: where })) : null,
-        target ? h("span", { class: "assistant-tool-target" }, String(target)) : null,
+        sessBtn,
+        deliveryKey ? h("span", { class: "assistant-delivery-badge" }, t(deliveryKey)) : null,
         ref ? unitLink(ref) : null);
     }));
     const actionsSig = uiActions.map((a) => a.target_id).join("|");

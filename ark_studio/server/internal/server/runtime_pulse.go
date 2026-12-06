@@ -281,6 +281,20 @@ func (c *reqCtx) projectWaitingSessionStates(projectID, user string, now time.Ti
 	return states
 }
 
+func pulseTelemetryLevel(v any, def string) string {
+	s, ok := v.(string)
+	if !ok {
+		return def
+	}
+	s = strings.TrimSpace(s)
+	switch s {
+	case "rich", "process", "external", "none":
+		return s
+	default:
+		return def
+	}
+}
+
 func pulseStrVal(v any) string {
 	s, ok := v.(string)
 	if !ok {
@@ -597,7 +611,7 @@ func (c *reqCtx) buildRuntimePulseWithDetail(projectID string, gpuOv *pyjson.Obj
 		}
 	}
 
-	var agentsRunning, agentsWaiting, agentsErrored, agentsStalled int64
+	var agentsRunning, agentsWaiting, agentsErrored, agentsStalled, agentsSubRunning, agentsBgRunning int64
 	type sessRank struct {
 		obj                  *pyjson.Object
 		priority             int
@@ -622,6 +636,8 @@ func (c *reqCtx) buildRuntimePulseWithDetail(projectID string, gpuOv *pyjson.Obj
 			continue
 		}
 		subRunning := g.nativeSubRunning + g.childSessionsRunning
+		agentsSubRunning += subRunning
+		agentsBgRunning += g.bgTasksRunning
 		anyRunning := g.root.isRunning || g.childSessionsRunning > 0
 		anyErrored := g.root.isErrored || g.descErrored
 		anyWaiting := g.root.isWaiting || g.descWaiting
@@ -794,6 +810,8 @@ func (c *reqCtx) buildRuntimePulseWithDetail(projectID string, gpuOv *pyjson.Obj
 		"waiting", agentsWaiting,
 		"errored", agentsErrored,
 		"stalled", agentsStalled,
+		"subagents_running", agentsSubRunning,
+		"bg_tasks_running", agentsBgRunning,
 		"total", int64(len(ranked)),
 		"items", agentItems,
 		"token_curve", pyjson.NewObject(
@@ -964,7 +982,15 @@ func (c *reqCtx) buildRuntimePulseWithDetail(projectID string, gpuOv *pyjson.Obj
 						"server_name", srvName,
 						"status", st,
 						"gpus", gpuCnt,
+						"gpu_count", gpuCnt,
 						"gpu_indices", idxAny,
+						"cpu_cores", int64Of(j.Value("cpu_cores")),
+						"execution_mode", pulseStrVal(j.Value("execution_mode")),
+						"group_id", pulseStrVal(j.Value("group_id")),
+						"backend", pulseStrVal(j.Value("backend")),
+						"external_id", pulseStrVal(j.Value("external_id")),
+						"external_state", pulseStrVal(j.Value("external_state")),
+						"telemetry_level", pulseTelemetryLevel(j.Value("telemetry_level"), ""),
 						"owner", j.Value("owner"),
 						"pid", j.Value("pid"),
 						"started_at", j.Value("started_at"),
@@ -1235,29 +1261,48 @@ func (c *reqCtx) buildRuntimePulseWithDetail(projectID string, gpuOv *pyjson.Obj
 						srvAvgMem = srvMemSum / srvTotal
 						srvAvgOwnMem = srvOwnMemSum / srvTotal
 					}
-					if srvOurs > 0 {
+					srvBackend := pulseStrVal(sv.Value("backend"))
+					if srvBackend == "" {
+						srvBackend = "ssh_gpu"
+					}
+					srvTelemetry := pulseTelemetryLevel(sv.Value("telemetry_level"), "rich")
+					srvNonGPUActive := false
+					for _, aj := range srvJobs {
+						if len(aj.gpuIndices) == 0 || srvTelemetry != "rich" || srvTotal == 0 {
+							srvNonGPUActive = true
+							break
+						}
+					}
+					srvOccupied := srvOurs > 0 || srvNonGPUActive
+					if srvOccupied {
 						occupiedServers++
 					}
+					srvObj := pyjson.NewObject(
+						"id", srvName,
+						"name", srvName,
+						"ok", sv.Value("ok"),
+						"error", sv.Value("error"),
+						"backend", srvBackend,
+						"telemetry_level", srvTelemetry,
+						"occupied_by_us", srvOccupied,
+						"ours_gpus", srvOurs,
+						"free_gpus", srvFree,
+						"total_gpus", srvTotal,
+						"avg_util_pct", srvAvgUtil,
+						"own_util_pct", srvAvgOwnUtil,
+						"avg_mem_pct", srvAvgMem,
+						"own_mem_pct", srvAvgOwnMem,
+						"slots", slots,
+						"gpus", slots,
+					)
+					if note := pulseStrVal(sv.Value("telemetry_note")); note != "" {
+						srvObj.Set("telemetry_note", note)
+					}
 					rankedServers = append(rankedServers, rankedServer{
-						occupiedUs: srvOurs > 0,
+						occupiedUs: srvOccupied,
 						ok:         pyjson.Truthy(sv.Value("ok")),
 						origIdx:    srvIdx,
-						obj: pyjson.NewObject(
-							"id", srvName,
-							"name", srvName,
-							"ok", sv.Value("ok"),
-							"error", sv.Value("error"),
-							"occupied_by_us", srvOurs > 0,
-							"ours_gpus", srvOurs,
-							"free_gpus", srvFree,
-							"total_gpus", srvTotal,
-							"avg_util_pct", srvAvgUtil,
-							"own_util_pct", srvAvgOwnUtil,
-							"avg_mem_pct", srvAvgMem,
-							"own_mem_pct", srvAvgOwnMem,
-							"slots", slots,
-							"gpus", slots,
-						),
+						obj:        srvObj,
 					})
 				}
 			}

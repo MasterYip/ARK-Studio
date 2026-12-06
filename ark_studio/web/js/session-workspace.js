@@ -38,7 +38,7 @@ import {
 import { TRANSCRIPT_SHARE_MS, transcriptKey } from "./session-stream-model.js";
 import { capFirst, fmtDuration, textValue, renderToolGroup as renderToolGroupRow, inlineRename } from "./session-thread-parts.js";
 import { createActivityChips, activityRow } from "./session-activity.js";
-import { activityList, blockKeyFor } from "./session-activity-model.js";
+import { activityList, activitySignature, blockKeyFor } from "./session-activity-model.js";
 import {
   composerKeyAction, composerHintKey, sendNowMode, imageContext, windowBlocks, drawLimit, turnRunning, stopLabelKey, stopBackgroundMode,
   loadAgentTabs, saveAgentTabs, openAgentTab as openAgentTabIn, closeAgentTab, activateAgentTab,
@@ -643,7 +643,7 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
     return items.map((session) => [
       session.id, session.status, session.title || "", session.last_activity_at,
       session.exit_code, session.error, session.counts?.stdout || 0, session.counts?.stderr || 0,
-      session.turn_end?.at || "",
+      session.turn_end?.at || "", JSON.stringify(session.busy || null),
     ].join(":")).join("|");
   }
 
@@ -1208,30 +1208,39 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
     }
   });
 
+  function effectiveTotalTokens(usage) {
+    if (!usage) return 0;
+    const base = Number(usage.total_tokens) || 0;
+    const sub = Number(usage.subagent_tokens) || 0;
+    return base + sub;
+  }
+
   function usageBadge() {
     const usage = transcript?.usage;
     if (!usage) return h("span", { class: "sw-usage pending", title: t("session.usage.pending_hint") }, icon("sparkles", "sm"), t("session.usage.pending"));
     const prefix = usage.estimated ? "≈" : "";
+    const totalAll = effectiveTotalTokens(usage);
     const parts = [
       t(usage.source === "reported" ? "session.usage.source_reported" : "session.usage.source_estimated"),
       t("session.usage.input", { n: formatTokens(usage.input_tokens) }),
       t("session.usage.output", { n: formatTokens(usage.output_tokens) }),
-      t("session.usage.total", { n: formatTokens(usage.total_tokens) }),
+      t("session.usage.total", { n: formatTokens(totalAll) }),
     ];
+    if (usage.subagent_tokens) parts.push(t("session.usage.subagents", { n: formatTokens(usage.subagent_tokens) }));
     if (usage.reasoning_tokens) parts.push(t("session.usage.reasoning", { n: formatTokens(usage.reasoning_tokens) }));
     if (usage.cache_read_input_tokens) parts.push(t("session.usage.cached", { n: formatTokens(usage.cache_read_input_tokens) }));
     return h("span", {
       class: `sw-usage ${usage.estimated ? "estimated" : "reported"}`.trim(),
       title: parts.join(" · "),
       onclick: () => openUsageDetail(),
-    }, icon("sparkles", "sm"), t("session.usage.badge", { prefix, n: formatTokens(usage.total_tokens) }));
+    }, icon("sparkles", "sm"), t("session.usage.badge", { prefix, n: formatTokens(totalAll) }));
   }
 
   // The token total for Session properties › Status (details in Token usage).
   function usageText() {
     const usage = transcript?.usage;
     if (!usage) return t("session.usage.pending");
-    return t("session.usage.badge", { prefix: usage.estimated ? "≈" : "", n: formatTokens(usage.total_tokens) });
+    return t("session.usage.badge", { prefix: usage.estimated ? "≈" : "", n: formatTokens(effectiveTotalTokens(usage)) });
   }
 
   function refreshUsageBadge() {
@@ -1264,9 +1273,10 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
     }
     // The status row above has the busy reason; here what the agent does.
     const busy = busyReason(session, activityOf(session)).length > 0;
-    const label = busy ? t("session.live.running") : t(sessionPhase(session) === "waiting" ? "session.live.waiting" : session.status === "idle" ? "session.live.idle"
-      : session.status === "starting" ? "session.live.starting"
-        : session.status === "stopping" ? "session.live.stopping" : "session.live.running");
+    const label = session.status === "stopping" ? t("session.live.stopping")
+      : busy ? t("session.live.running")
+        : t(sessionPhase(session) === "waiting" ? "session.live.waiting" : session.status === "idle" ? "session.live.idle"
+          : session.status === "starting" ? "session.live.starting" : "session.live.running");
     return h("span", { class: "sw-live running", "data-live": "" }, h("i"), capFirst(label),
       h("span", { class: "sw-live-sep" }, "·"),
       t("session.live.last_line", { time: sessionTime(session.last_activity_at) }));
@@ -1473,16 +1483,16 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
   // reply, grouped tool activity, error, …) keeps its DOM node across polls and
   // is only rebuilt when its own content changes.  A streaming reply is patched
   // in place, so new lines grow the column without re-rendering or jumping it.
-  let activityCount = "";
+  let activitySig = "";
   let activityFor = "";
   let busyKey = "";
   function refreshActivity(items, session) {
     const activity = activityChips.update(items, { session, sessions });
     activityFor = session?.id || "";
-    const count = `${activity.subagents.length}:${activity.background.length}:${activity.runningSubagents}:${activity.runningBackground}`;
+    const sig = `${activitySignature(activity)}#${activity.subagents.length}:${activity.background.length}:${activity.runningSubagents}:${activity.runningBackground}`;
     const busy = session ? `${session.id}:${shownStatus(session, activity)}:${JSON.stringify(busyReason(session, activity))}` : "";
-    if (count !== activityCount) {
-      activityCount = count;
+    if (sig !== activitySig) {
+      activitySig = sig;
       if (session) paintSide();
       paintTabs();
     }
@@ -3545,21 +3555,23 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
       return sideSection(t("session.section.token_usage"),
         h("div", { class: "sw-side-empty" }, t("session.usage.loading")));
     }
+    const totalAll = effectiveTotalTokens(usage);
     const confidence = usage.estimated
       ? t("session.usage.estimated_note")
       : t("session.usage.reported_note", { n: usage.reported_events });
     return sideSection(t("session.section.token_usage"),
       h("div", { class: "sw-usage-detail" },
         h("div", { class: "sw-facts" },
-          fact(t("session.fact.total"), t("session.usage.badge", { prefix: usage.estimated ? "≈" : "", n: formatTokens(usage.total_tokens) }), "num"),
+          fact(t("session.fact.total"), t("session.usage.badge", { prefix: usage.estimated ? "≈" : "", n: formatTokens(totalAll) }), "num"),
           fact(t("session.fact.input"), t("session.usage.tokens", { n: formatTokens(usage.input_tokens) }), "num"),
           fact(t("session.fact.output"), t("session.usage.tokens", { n: formatTokens(usage.output_tokens) }), "num"),
+          usage.subagent_tokens ? fact(t("session.fact.subagent_tokens"), t("session.usage.tokens", { n: formatTokens(usage.subagent_tokens) }), "num") : null,
           usage.reasoning_tokens ? fact(t("session.fact.reasoning"), t("session.usage.tokens", { n: formatTokens(usage.reasoning_tokens) }), "num") : null,
           usage.cache_read_input_tokens ? fact(t("session.fact.cached_input"), t("session.usage.tokens", { n: formatTokens(usage.cache_read_input_tokens) }), "num") : null,
           fact(t("session.fact.source"), t(usage.estimated ? "session.usage.estimated" : "session.usage.reported"))),
         h("div", { class: "sw-usage-note" }, icon("info", "sm"), confidence)),
       h("span", { class: `sw-usage-pill ${usage.estimated ? "estimated" : "reported"}`.trim() },
-        t("session.usage.badge", { prefix: usage.estimated ? "≈" : "", n: formatTokens(usage.total_tokens) })));
+        t("session.usage.badge", { prefix: usage.estimated ? "≈" : "", n: formatTokens(totalAll) })));
   }
 
   function permissionHistorySection(session) {

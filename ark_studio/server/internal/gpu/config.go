@@ -76,9 +76,13 @@ var (
 	defaultFields = []string{"port", "user", "timeout_seconds"}
 	queueFields   = []string{"enabled", "state_dir", "poll_seconds", "default_timeout_minutes",
 		"max_jobs_per_gpu", "max_utilization_pct", "min_free_memory_mb",
+		"max_cpu_jobs_per_host",
 		"allow_colocation", "setup", "path_map", "env"}
 	pathMapFields = []string{"from", "to", "servers"}
-	serverFields  = []string{"name", "host", "port", "user", "tags", "note", "enabled", "timeout_seconds"}
+	serverFields  = []string{"name", "host", "port", "user", "tags", "note", "enabled", "timeout_seconds",
+		"backend", "gpu", "backend_config"}
+	validBackends = []string{"ssh_gpu", "ssh_exec", "local_exec", "slurm", "external_script"}
+	slurmTokenRE  = mustPattern(`^[A-Za-z0-9._:,/=-]{1,128}$`)
 
 	nameRE      = mustPattern(`^[A-Za-z0-9._-]{1,60}$`)
 	hostRE      = mustPattern(`^(?=.{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$`)
@@ -853,6 +857,13 @@ func cfgQueue(value any) (*pyjson.Object, error) {
 		}
 		out.Set(spec.key, n)
 	}
+	if v, ok := raw.Get("max_cpu_jobs_per_host"); ok && v != nil {
+		n, err := cfgInteger(v, "queue.max_cpu_jobs_per_host", 0, 1024)
+		if err != nil {
+			return nil, err
+		}
+		out.Set("max_cpu_jobs_per_host", n)
+	}
 	colocation, err := cfgBoolean(cfgGet(raw, "allow_colocation", true), "queue.allow_colocation")
 	if err != nil {
 		return nil, err
@@ -930,9 +941,49 @@ func Validate(data any) (*pyjson.Object, error) {
 			return nil, cfgErr("duplicate server name %s", pyjson.Repr(n))
 		}
 		seen[n] = true
-		h, err := cfgHost(item.Value("host"), label+".host")
-		if err != nil {
-			return nil, err
+		backend := "ssh_gpu"
+		hasBackend := false
+		if rawB, ok := item.Get("backend"); ok && rawB != nil {
+			b, err := cfgText(rawB, label+".backend", 40, false)
+			if err != nil {
+				return nil, err
+			}
+			if !cfgContains(validBackends, b) {
+				return nil, cfgErr("%s.backend must be one of %s", label, strings.Join(validBackends, ", "))
+			}
+			backend = b
+			hasBackend = true
+		}
+		var hasGPU bool
+		var gpuVal bool
+		if rawG, ok := item.Get("gpu"); ok && rawG != nil {
+			g, err := cfgBoolean(rawG, label+".gpu")
+			if err != nil {
+				return nil, err
+			}
+			gpuVal = g
+			hasGPU = true
+		}
+		var bcObj *pyjson.Object
+		if rawBC, ok := item.Get("backend_config"); ok && rawBC != nil {
+			bc, err := cfgBackendConfig(backend, rawBC, label+".backend_config")
+			if err != nil {
+				return nil, err
+			}
+			bcObj = bc
+		} else if backend == "external_script" {
+			return nil, cfgErr("%s.backend_config.script is required for external_script backend", label)
+		}
+		isLocal := backend == "local_exec" || backend == "external_script" ||
+			(backend == "slurm" && bcObj != nil && pyjson.Truthy(bcObj.Value("local")))
+		var h string
+		if isLocal && (!item.Has("host") || item.Value("host") == nil || item.Value("host") == "") {
+			h = "localhost"
+		} else {
+			h, err = cfgHost(item.Value("host"), label+".host")
+			if err != nil {
+				return nil, err
+			}
 		}
 		port, err := cfgInteger(cfgGet(item, "port", defaultPort), label+".port", 1, 65535)
 		if err != nil {
@@ -958,9 +1009,19 @@ func Validate(data any) (*pyjson.Object, error) {
 		if err != nil {
 			return nil, err
 		}
-		servers = append(servers, pyjson.NewObject(
+		srvObj := pyjson.NewObject(
 			"name", n, "host", h, "port", port, "user", u, "tags", tg, "note", note,
-			"enabled", en, "timeout_seconds", timeout))
+			"enabled", en, "timeout_seconds", timeout)
+		if hasBackend {
+			srvObj.Set("backend", backend)
+		}
+		if hasGPU {
+			srvObj.Set("gpu", gpuVal)
+		}
+		if bcObj != nil {
+			srvObj.Set("backend_config", bcObj)
+		}
+		servers = append(servers, srvObj)
 	}
 	q, err := cfgQueue(cfg.Value("queue"))
 	if err != nil {
@@ -1193,9 +1254,10 @@ func LoadConfig(path string) (*pyjson.Object, error) {
 	return Validate(parsed)
 }
 
-var publicServerFields = []string{"name", "host", "port", "user", "tags", "note", "enabled", "timeout_seconds"}
+var publicServerFields = []string{"name", "host", "port", "user", "tags", "note", "enabled", "timeout_seconds", "backend", "gpu"}
 
 // PublicServer is public_server(server): only the documented fields.
+// backend_config is intentionally excluded so admin script paths are never leaked.
 func PublicServer(server *pyjson.Object) *pyjson.Object {
 	out := pyjson.NewObject()
 	for _, k := range publicServerFields {
@@ -1204,4 +1266,201 @@ func PublicServer(server *pyjson.Object) *pyjson.Object {
 		}
 	}
 	return out
+}
+
+func cfgBackendConfig(backend string, raw any, label string) (*pyjson.Object, error) {
+	m, err := cfgRequireMapping(raw, label)
+	if err != nil {
+		return nil, err
+	}
+	for _, k := range m.Keys() {
+		if cfgSecretField(k) {
+			return nil, cfgErr("credential field %s is not supported in %s", pyjson.Repr(k), label)
+		}
+	}
+	out := pyjson.NewObject()
+	switch backend {
+	case "external_script":
+		allowed := []string{"script", "timeout_seconds", "probe", "telemetry_level"}
+		if err := cfgCheckFields(m, allowed, label); err != nil {
+			return nil, err
+		}
+		script, err := cfgText(m.Value("script"), label+".script", 240, false)
+		if err != nil {
+			return nil, err
+		}
+		if !cfgAbsNoDotDot(script) {
+			return nil, cfgErr("%s.script must be an absolute POSIX path without '..'", label)
+		}
+		out.Set("script", script)
+		if v, ok := m.Get("timeout_seconds"); ok && v != nil {
+			n, err := cfgInteger(v, label+".timeout_seconds", 1, 300)
+			if err != nil {
+				return nil, err
+			}
+			out.Set("timeout_seconds", n)
+		}
+		if v, ok := m.Get("probe"); ok && v != nil {
+			b, err := cfgBoolean(v, label+".probe")
+			if err != nil {
+				return nil, err
+			}
+			out.Set("probe", b)
+		}
+		if v, ok := m.Get("telemetry_level"); ok && v != nil {
+			tl, err := cfgText(v, label+".telemetry_level", 20, false)
+			if err != nil {
+				return nil, err
+			}
+			if tl != "external" && tl != "none" {
+				return nil, cfgErr("%s.telemetry_level must be 'external' or 'none'", label)
+			}
+			out.Set("telemetry_level", tl)
+		}
+	case "slurm":
+		allowed := []string{"partition", "account", "qos", "sbatch_args", "state_dir", "probe_sinfo", "local"}
+		if err := cfgCheckFields(m, allowed, label); err != nil {
+			return nil, err
+		}
+		for _, key := range []string{"partition", "account", "qos"} {
+			if v, ok := m.Get(key); ok && v != nil {
+				s, err := cfgText(v, label+"."+key, 128, true)
+				if err != nil {
+					return nil, err
+				}
+				if s != "" && !slurmTokenRE.MatchString(s) {
+					return nil, cfgErr("%s.%s contains invalid characters", label, key)
+				}
+				if s != "" {
+					out.Set(key, s)
+				}
+			}
+		}
+		if v, ok := m.Get("sbatch_args"); ok && v != nil {
+			list, ok := v.([]any)
+			if !ok {
+				return nil, cfgErr("%s.sbatch_args must be a list of strings", label)
+			}
+			if len(list) > 16 {
+				return nil, cfgErr("%s.sbatch_args can have at most 16 items", label)
+			}
+			args := make([]any, 0, len(list))
+			for _, item := range list {
+				s, err := cfgText(item, label+".sbatch_args", 120, false)
+				if err != nil {
+					return nil, err
+				}
+				if !strings.HasPrefix(s, "-") || strings.ContainsAny(s, "\r\n;`$|&<>") {
+					return nil, cfgErr("%s.sbatch_args entry %s is not a safe sbatch flag", label, pyjson.Repr(s))
+				}
+				args = append(args, s)
+			}
+			out.Set("sbatch_args", args)
+		}
+		if v, ok := m.Get("state_dir"); ok && v != nil {
+			sd, err := cfgText(v, label+".state_dir", 240, false)
+			if err != nil {
+				return nil, err
+			}
+			if !cfgAbsNoDotDot(sd) {
+				return nil, cfgErr("%s.state_dir must be an absolute POSIX path without '..'", label)
+			}
+			out.Set("state_dir", sd)
+		}
+		for _, key := range []string{"probe_sinfo", "local"} {
+			if v, ok := m.Get(key); ok && v != nil {
+				b, err := cfgBoolean(v, label+"."+key)
+				if err != nil {
+					return nil, err
+				}
+				out.Set(key, b)
+			}
+		}
+	default:
+		allowed := []string{"state_dir"}
+		if err := cfgCheckFields(m, allowed, label); err != nil {
+			return nil, err
+		}
+		if v, ok := m.Get("state_dir"); ok && v != nil {
+			sd, err := cfgText(v, label+".state_dir", 240, false)
+			if err != nil {
+				return nil, err
+			}
+			if !cfgAbsNoDotDot(sd) {
+				return nil, cfgErr("%s.state_dir must be an absolute POSIX path without '..'", label)
+			}
+			out.Set("state_dir", sd)
+		}
+	}
+	return out, nil
+}
+
+// ServerBackend returns the configured backend kind for a server (default "ssh_gpu").
+func ServerBackend(server *pyjson.Object) string {
+	if server == nil {
+		return "ssh_gpu"
+	}
+	if v, ok := server.Value("backend").(string); ok && strings.TrimSpace(v) != "" {
+		return strings.TrimSpace(v)
+	}
+	return "ssh_gpu"
+}
+
+// ServerHasGPU reports whether the server is expected to expose directly-probed GPUs.
+func ServerHasGPU(server *pyjson.Object) bool {
+	if server == nil {
+		return true
+	}
+	if v, ok := server.Get("gpu"); ok && v != nil {
+		if b, isBool := v.(bool); isBool {
+			return b
+		}
+	}
+	return ServerBackend(server) == "ssh_gpu"
+}
+
+// ServerBackendConfig returns the admin backend_config mapping (never nil).
+func ServerBackendConfig(server *pyjson.Object) *pyjson.Object {
+	if server != nil {
+		if bc, ok := server.Value("backend_config").(*pyjson.Object); ok && bc != nil {
+			return bc
+		}
+	}
+	return pyjson.NewObject()
+}
+
+// ServerIsLocal reports whether the server executes locally rather than over SSH.
+func ServerIsLocal(server *pyjson.Object) bool {
+	b := ServerBackend(server)
+	if b == "local_exec" || b == "external_script" {
+		return true
+	}
+	if b == "slurm" && pyjson.Truthy(ServerBackendConfig(server).Value("local")) {
+		return true
+	}
+	return false
+}
+
+// ServerStateDir resolves the state directory for a job on server.
+func ServerStateDir(server, queue *pyjson.Object) string {
+	if sd, ok := ServerBackendConfig(server).Value("state_dir").(string); ok && strings.TrimSpace(sd) != "" {
+		return strings.TrimRight(strings.TrimSpace(sd), "/")
+	}
+	if queue != nil {
+		if sd, ok := queue.Value("state_dir").(string); ok && strings.TrimSpace(sd) != "" {
+			return strings.TrimRight(strings.TrimSpace(sd), "/")
+		}
+	}
+	return "/tmp/ark-gpu-queue"
+}
+
+// QueueMaxCPUJobsPerHost returns the configured per-host CPU job cap (0 = unlimited).
+func QueueMaxCPUJobsPerHost(queue *pyjson.Object) int64 {
+	if queue == nil {
+		return 0
+	}
+	if n, ok := queue.Value("max_cpu_jobs_per_host").(int64); ok && n > 0 {
+		return n
+	}
+	return 0
 }

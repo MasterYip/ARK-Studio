@@ -143,6 +143,7 @@ export function renderChat(host, ctx) {
         h("div", null, icon("search", "sm"), h("span", null, t("chat.tool.search"))),
         h("div", null, icon("layers", "sm"), h("span", null, t("chat.tool.other_projects"))),
         h("div", null, icon("target", "sm"), h("span", null, t("chat.tool.docs_ui"))),
+        h("div", null, icon("send", "sm"), h("span", null, t("chat.tool.agent_patrol"))),
         h("div", null, icon("send", "sm"), h("span", null, t("chat.tool.dispatch")))));
   }
 

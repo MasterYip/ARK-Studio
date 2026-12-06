@@ -196,24 +196,16 @@ func (b *transcriptBuilder) geminiEventLine(line string, at any) bool {
 					}
 					b.childEvents++
 				} else if task != nil && taskRunning(strOr(task.Value("status"))) {
-					if pytext.Lower(strOr(task.Value("type"))) == "agent" {
-						if status == "error" {
-							task.Set("status", "failed")
-						} else {
-							task.Set("status", "completed")
-						}
-						task.Set("ended_at", at)
-						if sum := lastLine(output, maxTaskText); sum != "" {
-							task.Set("summary", sum)
-						}
-						b.childEvents++
-					} else if status == "error" {
-						task.Set("status", "failed").Set("ended_at", at)
-						if sum := lastLine(output, maxTaskText); sum != "" {
-							task.Set("summary", sum)
-						}
-						b.childEvents++
+					if status == "error" {
+						task.Set("status", "failed")
+					} else {
+						task.Set("status", "completed")
 					}
+					task.Set("ended_at", at)
+					if sum := lastLine(output, maxTaskText); sum != "" {
+						task.Set("summary", sum)
+					}
+					b.childEvents++
 				}
 			}
 		}

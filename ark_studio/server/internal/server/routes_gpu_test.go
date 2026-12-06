@@ -228,3 +228,89 @@ func TestGPUAdminView(t *testing.T) {
 		}
 	}
 }
+
+func TestGPUWorkflowsHTTPAndScope(t *testing.T) {
+	app, projectPath := localGPUApp(t)
+	app.GPU().Replay = true
+	if err := os.WriteFile(app.GPU().ConfigPath(), []byte(scopeServers+"queue:\n  enabled: true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	registerGPU(t, projectPath, "a")
+
+	// Rejects a workflow step targeting an unregistered server (404 GPU_SERVER_NOT_REGISTERED).
+	r := gpuCall(t, app, "POST", "/api/gpu/workflows", map[string]any{
+		"steps": []any{
+			map[string]any{"step_id": "s1", "server": "b", "command": "echo nope"},
+		},
+	}, nil)
+	if r.code != 404 || r.errCode() != "GPU_SERVER_NOT_REGISTERED" {
+		t.Fatalf("unregistered workflow server: %d %s", r.code, r.raw)
+	}
+
+	// Rejects cyclic workflows with HTTP 400.
+	r = gpuCall(t, app, "POST", "/api/gpu/workflows", map[string]any{
+		"steps": []any{
+			map[string]any{"step_id": "a", "server": "a", "command": "echo a", "depends_on": []any{"b"}},
+			map[string]any{"step_id": "b", "server": "a", "command": "echo b", "depends_on": []any{"a"}},
+		},
+	}, nil)
+	if r.code != 400 {
+		t.Fatalf("cyclic workflow should fail 400: %d %s", r.code, r.raw)
+	}
+
+	// Submits a valid 2-step DAG via POST /api/gpu/workflows and lists by group_id.
+	r = gpuCall(t, app, "POST", "/api/gpu/workflows", map[string]any{
+		"group_id": "wf_http_test",
+		"steps": []any{
+			map[string]any{"step_id": "prep", "server": "a", "gpu_count": 0, "cpu_cores": 2, "command": "echo prep"},
+			map[string]any{"step_id": "run", "server": "a", "execution_mode": "direct", "command": "echo run", "depends_on": []any{"prep"}},
+		},
+	}, nil)
+	if r.code != 200 || r.body["group_id"] != "wf_http_test" {
+		t.Fatalf("workflow submit failed: %d %s", r.code, r.raw)
+	}
+	jobs, _ := r.body["jobs"].([]any)
+	if len(jobs) != 2 {
+		t.Fatalf("expected 2 workflow jobs, got %d (%s)", len(jobs), r.raw)
+	}
+
+	// List filtered by group_id returns both jobs.
+	list := gpuCall(t, app, "GET", "/api/gpu/jobs?group_id=wf_http_test", nil, nil)
+	listJobs, _ := list.body["jobs"].([]any)
+	if list.code != 200 || len(listJobs) != 2 {
+		t.Fatalf("group_id list: %d %s", list.code, list.raw)
+	}
+
+	// Verify task-agent workflow route is listed in gpuPorted.
+	foundTaskWorkflow := false
+	for _, pr := range gpuPorted {
+		if pr.ID == "exact:/api/task-agent/v1/gpu/workflows" && pr.Methods == "POST" {
+			foundTaskWorkflow = true
+			break
+		}
+	}
+	if !foundTaskWorkflow {
+		t.Fatalf("expected exact:/api/task-agent/v1/gpu/workflows POST in gpuPorted")
+	}
+
+	// Verify step payload attempting to spoof project/owner via HTTP is forced onto current project.
+	spoofResp := gpuCall(t, app, "POST", "/api/gpu/workflows", map[string]any{
+		"steps": []any{
+			map[string]any{
+				"step_id": "s_spoof",
+				"server":  "a",
+				"command": "echo spoof",
+				"project": "victim-prj",
+				"owner":   "victim",
+			},
+		},
+	}, nil)
+	if spoofResp.code != 200 {
+		t.Fatalf("spoof test submit failed: %d %s", spoofResp.code, spoofResp.raw)
+	}
+	spoofJobs, _ := spoofResp.body["jobs"].([]any)
+	spoofJob := spoofJobs[0].(map[string]any)
+	if spoofJob["project"] == "victim-prj" || spoofJob["owner"] == "victim" {
+		t.Fatalf("HTTP workflow allowed project/owner spoofing: %v", spoofJob)
+	}
+}

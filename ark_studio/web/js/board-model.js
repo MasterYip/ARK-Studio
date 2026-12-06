@@ -225,6 +225,7 @@ export function aggregateRuntimePulse(projects = []) {
   };
 
   let agRunning = 0, agWaiting = 0, agErrored = 0, agStalled = 0, agTotal = 0;
+  let agSubRunning = 0, agBgRunning = 0;
   const agentMap = new Map();
 
   let tokWindowMin = 60, tokBucketMin = 1, tokWindowLabel = "";
@@ -268,6 +269,8 @@ export function aggregateRuntimePulse(projects = []) {
     agErrored += Number(ag.errored) || 0;
     agStalled += Number(ag.stalled) || 0;
     agTotal += Number(ag.total) || 0;
+    agSubRunning += Number(ag.subagents_running) || 0;
+    agBgRunning += Number(ag.bg_tasks_running) || 0;
     for (const it of Array.isArray(ag.items) ? ag.items : []) {
       if (!it?.id) continue;
       const prev = agentMap.get(it.id);
@@ -546,6 +549,8 @@ export function aggregateRuntimePulse(projects = []) {
       waiting: agWaiting,
       errored: agErrored,
       stalled: agStalled,
+      subagents_running: agSubRunning,
+      bg_tasks_running: agBgRunning,
       total: Math.max(agTotal, agentItems.length),
       items: agentItems,
     },

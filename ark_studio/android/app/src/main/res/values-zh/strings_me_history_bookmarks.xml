@@ -39,6 +39,10 @@
     <!-- Bookmarks screen -->
     <string name="simple_bookmarks_filter_all">全部</string>
     <string name="simple_bookmarks_empty">暂无收藏的节点</string>
-    <string name="simple_bookmarks_empty_hint">为节点添加星标或标记后，即可在这里快速查找。</string>
-    <string name="simple_bookmarks_empty_filter">该标记分组下暂无节点</string>
+    <string name="simple_bookmarks_empty_hint">将任意节点加入自定义收藏夹或默认星标/旗标后，即可在这里快速查找。</string>
+    <string name="simple_bookmarks_empty_filter">该收藏夹下暂无节点</string>
+    <string name="simple_bookmarks_remove_empty_folder">从本地列表移除空收藏夹「%1$s」？</string>
+    <string name="simple_bookmarks_folder_created">已创建收藏夹「%1$s」</string>
+    <string name="simple_bookmarks_folder_removed">已移除空收藏夹「%1$s」</string>
+    <string name="simple_bookmarks_edit_folders">编辑收藏夹</string>
 </resources>

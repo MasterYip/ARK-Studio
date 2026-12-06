@@ -396,12 +396,34 @@ func ProbeServerContext(parent context.Context, server *pyjson.Object, runner Ru
 	if parent == nil {
 		parent = context.Background()
 	}
+	backend := ServerBackend(server)
+	hasGPU := ServerHasGPU(server)
+	if backend == "slurm" || backend == "external_script" {
+		return BackendFor(server, BackendDeps{ProbeRunner: runner, SystemRunner: systemRunner}).Probe(parent, server, timeout, dataPaths...)
+	}
+	if backend == "ssh_exec" || backend == "local_exec" || !hasGPU {
+		isDefaultRemoteSys := systemRunner != nil &&
+			reflect.ValueOf(systemRunner).Pointer() == reflect.ValueOf(RunRemoteSystemContext).Pointer()
+		return probeSystemOnly(parent, server, backend, timeout, func(c context.Context, cmd string, limit int) CommandResult {
+			if systemRunner != nil && !(backend == "local_exec" && isDefaultRemoteSys) {
+				if isDefaultRemoteSys {
+					return RunRemoteCommandContext(c, server, cmd, limit)
+				}
+				return systemRunner(c, server, limit)
+			}
+			if backend == "local_exec" {
+				return RunLocalCommandContext(c, cmd, limit)
+			}
+			return RunRemoteCommandContext(c, server, cmd, limit)
+		}, dataPaths)
+	}
 	started := time.Now()
 	limit := timeoutOf(server, timeout)
 	public := PublicServer(server)
 	payload := pyjson.NewObject("server", public.Value("name"), "host", public.Value("host"),
 		"port", public.Value("port"), "user", public.Value("user"), "ok", false, "gpus", []any{},
-		"warnings", []any{}, "error", nil, "duration_ms", int64(0), "command", ProbeCommandText())
+		"warnings", []any{}, "error", nil, "duration_ms", int64(0), "command", ProbeCommandText(),
+		"backend", backend, "telemetry_level", "rich")
 	sysCtx, cancelSys := context.WithCancel(parent)
 	defer cancelSys()
 	var sysDone chan CommandResult

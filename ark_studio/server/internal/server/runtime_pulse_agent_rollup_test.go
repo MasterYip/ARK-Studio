@@ -239,6 +239,10 @@ func TestRuntimePulseAgentChildRollupAndTokenSeries(t *testing.T) {
 	if agents["running"] != float64(1) || agents["waiting"] != float64(1) {
 		t.Fatalf("expected running=1 waiting=1, got running=%v waiting=%v", agents["running"], agents["waiting"])
 	}
+	// Aggregate subagents_running across s_main000001 (1 running child) + s_main000002 (1 running child) = 2!
+	if agents["subagents_running"] != float64(2) || agents["bg_tasks_running"] != float64(0) {
+		t.Fatalf("expected agents.subagents_running=2 bg_tasks_running=0, got sub=%v bg=%v", agents["subagents_running"], agents["bg_tasks_running"])
+	}
 
 	items := agents["items"].([]any)
 	byID := map[string]map[string]any{}
@@ -389,5 +393,82 @@ func TestRuntimePulseTranscriptSubagentTokensAndBuckets(t *testing.T) {
 	}
 	if b[4].Total <= 0 {
 		t.Fatalf("bucket[4] should have positive byte-estimate fallback for active turn, got %+v", b[4])
+	}
+}
+
+func TestRuntimePulseSubagentTokensMergedWhenMetaUsageExists(t *testing.T) {
+	app := homeApp(t)
+	created := homeCreate(t, app, "SubTokProj", "")
+	pid := created.ID()
+	proj := map[string]any{"id": pid, "name": "SubTokProj"}
+
+	now := clock.Now().UTC().Truncate(time.Minute)
+	tAt := now.Add(-2 * time.Minute).Format(time.RFC3339)
+	sessRoot := filepath.Join(filepath.Dir(app.Root), "sessions")
+
+	// Session whose meta.usage ALREADY exists (e.g. from main turn result) WITHOUT subagent_tokens,
+	// while its transcript contains native subagent tokens (3200).
+	writeRollupSession(t, sessRoot, "s_metasubtok01", map[string]any{
+		"title":            "Meta Plus Subagent",
+		"platform":         "claude",
+		"status":           "stopped",
+		"project":          proj,
+		"created_at":       tAt,
+		"last_activity_at": tAt,
+		"usage": map[string]any{
+			"input_tokens":  1000,
+			"output_tokens": 500,
+			"total_tokens":  1500,
+		},
+	}, []map[string]any{
+		{"t": tAt, "line": `{"type":"assistant","uuid":"u1","session_id":"s1","message":{"content":[{"type":"tool_use","id":"call_sub","name":"Agent","input":{"description":"Deep audit"}}]}}`},
+		{"t": tAt, "line": `{"type":"user","uuid":"u2","session_id":"s1","tool_use_result":{"totalTokens":3200},"message":{"content":[{"type":"tool_result","tool_use_id":"call_sub","content":"done"}]}}`},
+		{"t": tAt, "line": `{"type":"result","uuid":"u3","session_id":"s1","result":"ok","usage":{"input_tokens":1000,"output_tokens":500}}`},
+	})
+
+	mgr, err := sessions.Open(sessRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.Sessions = mgr
+
+	// Populate transcript cache once so cachedUsage(id) has subagent_tokens=3200.
+	if _, err := mgr.TranscriptPage("s_metasubtok01", sessions.TranscriptOptions{Tail: 50}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Brief() MUST merge subagent_tokens=3200 into meta.usage!
+	var briefItem *pyjson.Object
+	for _, b := range mgr.Brief() {
+		if pyjson.Str(b.Value("id")) == "s_metasubtok01" {
+			briefItem = b
+			break
+		}
+	}
+	if briefItem == nil {
+		t.Fatal("missing s_meta_subtok in Brief()")
+	}
+	u, _ := briefItem.Value("usage").(*pyjson.Object)
+	if u == nil || int64Of(u.Value("subagent_tokens")) != 3200 {
+		t.Fatalf("Brief() must merge subagent_tokens=3200 when meta.usage exists, got %v", u)
+	}
+
+	// Runtime pulse MUST roll up 1500 + 3200 = 4700 tokens and report aggregate counters!
+	ov := mustOK(t, gpuCall(t, app, "GET", "/api/project/overview", nil, nil), "overview")
+	pulse := ov.body["runtime_pulse"].(map[string]any)
+	agents := pulse["agents"].(map[string]any)
+	if _, hasSub := agents["subagents_running"]; !hasSub {
+		t.Fatalf("runtime_pulse.agents missing subagents_running: %v", agents)
+	}
+	if _, hasBg := agents["bg_tasks_running"]; !hasBg {
+		t.Fatalf("runtime_pulse.agents missing bg_tasks_running: %v", agents)
+	}
+	items := agents["items"].([]any)
+	if len(items) != 1 {
+		t.Fatalf("expected 1 agent item, got %d", len(items))
+	}
+	row := items[0].(map[string]any)
+	if row["tokens"] != float64(4700) {
+		t.Fatalf("expected rolled-up tokens=4700 (1500 main + 3200 subagent), got %v", row["tokens"])
 	}
 }

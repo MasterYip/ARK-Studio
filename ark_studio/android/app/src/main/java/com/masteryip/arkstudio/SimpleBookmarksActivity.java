@@ -4,9 +4,12 @@ import android.content.Context;
 import android.content.Intent;
 import android.graphics.Color;
 import android.os.Bundle;
+import android.text.InputFilter;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
+import android.widget.EditText;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -30,24 +33,28 @@ import org.json.JSONObject;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
 /**
- * Simple Mode Me tab -> Bookmarks screen showing all nodes carrying one or more ARK markers
- * ({@code marker:*} tags), filterable by marker group with one-tap jump to
- * {@link SimpleFeedDetailActivity}.
+ * Simple Mode Me tab -> Bookmarks screen showing all nodes saved in custom bookmark folders
+ * ({@code marker:<folderName>}) or built-in default icon markers, with layered folder filter chips,
+ * inline folder creation, and 1-tap per-card folder editing (T-0358).
  */
 public class SimpleBookmarksActivity extends BaseActivity {
     private static final String FILTER_ALL = "all";
+    private static final String FILTER_FOLDER_PREFIX = "folder:";
     private static final String UNITS_PATH = "/api/units?limit=500&slim=1&sort=updated";
     private static final String BOOTSTRAP_PATH = "/api/bootstrap";
     private static final int DEFAULT_MARKER_COLOR = 0xFFF59E0B;
+    private static final int CUSTOM_FOLDER_ACCENT = 0xFF6366F1;
     private static final int MAX_ALL_PROJECTS = 24;
     private static final int PAGE_SIZE = 20;
 
@@ -83,6 +90,11 @@ public class SimpleBookmarksActivity extends BaseActivity {
             this.tags = tags == null ? Collections.emptyList() : Collections.unmodifiableList(tags);
             this.rawJson = rawJson;
         }
+
+        BookmarkEntry withTags(List<String> nextTags) {
+            return new BookmarkEntry(projectId, projectName, uid, title, unitType, status,
+                    body, author, updatedAt, nextTags, rawJson);
+        }
     }
 
     private static final class LoadResult {
@@ -100,7 +112,8 @@ public class SimpleBookmarksActivity extends BaseActivity {
     private int renderedCount;
     private TextView loadMoreFooter;
     private List<NodeMarkers.Group> groups = NodeMarkers.defaults();
-    private String selectedGroup = FILTER_ALL;
+    private List<String> customFolders = Collections.emptyList();
+    private String selectedFilter = FILTER_ALL;
     private boolean allProjectsScope;
     private String scopeProjectId = "";
     private String scopeProjectName = "";
@@ -127,12 +140,12 @@ public class SimpleBookmarksActivity extends BaseActivity {
         scroll.setOnScrollChangeListener((v, sx, sy, osx, osy) -> maybeAppendMoreOnScroll());
         lastMutationVersion = SimpleFeedDetailActivity.mutationVersion;
 
-        // Pre-hydrate marker groups from RAM cache (zero main-thread disk I/O)
         SimpleFeedCache.init(this);
         SimpleFeedCache.Snapshot warm = SimpleFeedCache.peekFast(session);
         if (warm != null && warm.boot != null) {
             groups = parseMarkerGroups(warm.boot);
         }
+        customFolders = UiModeStore.loadCustomBookmarkFolders(this, session);
 
         showSkeletonAndLoad(false);
     }
@@ -176,6 +189,47 @@ public class SimpleBookmarksActivity extends BaseActivity {
                 showSkeletonAndLoad(true);
             }
         }).forTargetSelection(R.string.simple_scope_switch_desc).show(false);
+    }
+
+    private void showCreateFolderDialog() {
+        LinearLayout box = Ui.column(this);
+        box.setPadding(Ui.dp(this, 20), Ui.dp(this, 10), Ui.dp(this, 20), Ui.dp(this, 4));
+        EditText input = new EditText(this);
+        input.setHint(R.string.simple_marker_new_folder_hint);
+        input.setSingleLine(true);
+        input.setTextColor(Ui.text(this));
+        input.setHintTextColor(Ui.muted(this));
+        input.setFilters(new InputFilter[] {new InputFilter.LengthFilter(NodeMarkers.MAX_FOLDER_NAME_LENGTH + 4)});
+        box.addView(input, Ui.lp(Ui.MATCH, Ui.WRAP));
+
+        TextView errTv = Ui.label(this, "", 12f, Ui.danger(this), false);
+        errTv.setVisibility(View.GONE);
+        box.addView(errTv, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 6, 0, 0));
+
+        android.app.AlertDialog dlg = new ArkDialogs.Platform(this)
+                .setTitle(R.string.simple_marker_new_folder)
+                .setView(box)
+                .setNegativeButton(R.string.cancel, null)
+                .setPositiveButton(R.string.simple_marker_create_only, null)
+                .create();
+        dlg.setOnShowListener(d -> {
+            android.widget.Button ok = dlg.getButton(android.app.AlertDialog.BUTTON_POSITIVE);
+            ok.setOnClickListener(v -> {
+                NodeMarkers.FolderValidation res = NodeMarkers.validateFolderName(
+                        input.getText().toString(), groups);
+                if (!res.valid) {
+                    errTv.setText(MarkerPickerSheet.validationMessage(this, res.error));
+                    errTv.setVisibility(View.VISIBLE);
+                    return;
+                }
+                customFolders = UiModeStore.rememberCustomBookmarkFolder(this, session, res.name);
+                selectedFilter = FILTER_FOLDER_PREFIX + res.name;
+                dlg.dismiss();
+                toast(getString(R.string.simple_bookmarks_folder_created, res.name));
+                render();
+            });
+        });
+        dlg.show();
     }
 
     @Override
@@ -232,8 +286,9 @@ public class SimpleBookmarksActivity extends BaseActivity {
             if (data != null) {
                 items = data.items;
                 groups = data.groups;
-                if (!FILTER_ALL.equals(selectedGroup) && !containsGroup(groups, selectedGroup)) {
-                    selectedGroup = FILTER_ALL;
+                syncDiscoveredFolders();
+                if (!isValidFilter(selectedFilter)) {
+                    selectedFilter = FILTER_ALL;
                 }
             }
             doneRefreshing();
@@ -250,6 +305,23 @@ public class SimpleBookmarksActivity extends BaseActivity {
                 toastError(err);
             }
         });
+    }
+
+    private void syncDiscoveredFolders() {
+        Set<String> discovered = new LinkedHashSet<>();
+        for (BookmarkEntry e : items) {
+            discovered.addAll(NodeMarkers.extractCustomFolders(e.tags, groups));
+        }
+        customFolders = UiModeStore.mergeCustomBookmarkFolders(this, session, discovered, groups);
+    }
+
+    private boolean isValidFilter(String filter) {
+        if (FILTER_ALL.equals(filter)) return true;
+        if (filter != null && filter.startsWith(FILTER_FOLDER_PREFIX)) {
+            String folderName = filter.substring(FILTER_FOLDER_PREFIX.length());
+            return customFolders.contains(folderName);
+        }
+        return containsGroup(groups, filter);
     }
 
     private LoadResult fetchBookmarksForScope(
@@ -282,7 +354,6 @@ public class SimpleBookmarksActivity extends BaseActivity {
             final String pid = e.getKey();
             final String pname = e.getValue();
             final JSONObject bootHint = (session != null && pid.equals(session.projectId)) ? cachedBoot : null;
-            // Important: run sub-requests inline inside pooled worker to prevent fixed-pool deadlock.
             futures.add(SimpleFeedCache.submit(() -> fetchOneProject(bounded, pid, pname, bootHint, forceFresh, false, false)));
         }
 
@@ -426,6 +497,7 @@ public class SimpleBookmarksActivity extends BaseActivity {
             if (!NodeMarkers.hasAnyMarker(tags)) continue;
             String uid = u.optString("uid", "").trim();
             if (uid.isEmpty()) continue;
+            MarkerPickerSheet.rememberTags(pid, uid, tags);
             String title = u.optString("title", "").trim();
             String type = u.optString("type", "").trim();
             String status = u.optString("status", "").trim();
@@ -466,15 +538,14 @@ public class SimpleBookmarksActivity extends BaseActivity {
         renderedCount = 0;
         boolean isZh = isZhLocale();
 
-        // Top scope switcher + horizontal filter chips: All + each marker group with counts
         content.addView(buildScopeBar(), Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, 8));
         content.addView(buildFilterStrip(isZh), Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, 10));
 
-        activeFiltered = filterItems(selectedGroup);
+        activeFiltered = filterItems(selectedFilter);
         if (activeFiltered.isEmpty()) {
             LinearLayout emptyBox = Ui.column(this);
             emptyBox.setGravity(Gravity.CENTER_HORIZONTAL);
-            emptyBox.setPadding(Ui.dp(this, 24), Ui.dp(this, 60), Ui.dp(this, 24), Ui.dp(this, 24));
+            emptyBox.setPadding(Ui.dp(this, 24), Ui.dp(this, 56), Ui.dp(this, 24), Ui.dp(this, 24));
             String primary = items.isEmpty()
                     ? getString(R.string.simple_bookmarks_empty)
                     : getString(R.string.simple_bookmarks_empty_filter);
@@ -534,6 +605,7 @@ public class SimpleBookmarksActivity extends BaseActivity {
     }
 
     private View buildScopeBar() {
+        boolean dark = Ui.isDark(this);
         LinearLayout row = Ui.row(this);
         row.setGravity(Gravity.CENTER_VERTICAL);
         String label = allProjectsScope
@@ -546,15 +618,54 @@ public class SimpleBookmarksActivity extends BaseActivity {
         pill.setContentDescription(getString(R.string.simple_scope_switch_desc));
         Ui.clickable(pill, v -> openScopePicker());
         row.addView(pill, Ui.lp(Ui.WRAP, Ui.WRAP));
+
+        View spacer = new View(this);
+        row.addView(spacer, Ui.lp(0, 1, 1f));
+
+        if (session == null || !session.isReadOnly()) {
+            LinearLayout newBtn = Ui.row(this);
+            newBtn.setGravity(Gravity.CENTER_VERTICAL);
+            newBtn.setBackground(Ui.rounded(
+                    ColorUtils.setAlphaComponent(CUSTOM_FOLDER_ACCENT, dark ? 44 : 20),
+                    ColorUtils.setAlphaComponent(CUSTOM_FOLDER_ACCENT, dark ? 110 : 66),
+                    this, 999));
+            newBtn.setPadding(Ui.dp(this, 10), Ui.dp(this, 5.5f), Ui.dp(this, 11), Ui.dp(this, 5.5f));
+
+            ImageView plusIv = new ImageView(this);
+            plusIv.setImageResource(R.drawable.ic_web_plus);
+            plusIv.setColorFilter(CUSTOM_FOLDER_ACCENT);
+            newBtn.addView(plusIv, Ui.margins(this, Ui.dp(this, 13), Ui.dp(this, 13), 0, 0, 4, 0));
+
+            TextView plusTv = Ui.oneLine(Ui.mediumLabel(this,
+                    getString(R.string.simple_marker_new_folder), 12f, CUSTOM_FOLDER_ACCENT));
+            newBtn.addView(plusTv, Ui.lp(Ui.WRAP, Ui.WRAP));
+            Ui.clickable(newBtn, v -> showCreateFolderDialog());
+            row.addView(newBtn, Ui.lp(Ui.WRAP, Ui.WRAP));
+        }
         return row;
     }
 
     private View buildFilterStrip(boolean isZh) {
         HorizontalStripScrollView strip = new HorizontalStripScrollView(this);
         LinearLayout row = Ui.row(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(0, Ui.dp(this, 2), 0, Ui.dp(this, 2));
 
+        // 1. All
         addFilterChip(row, FILTER_ALL, getString(R.string.simple_bookmarks_filter_all), items.size());
+
+        // 2. Custom bookmark folders (with folder icon & indigo accent)
+        if (!customFolders.isEmpty()) {
+            for (String folder : customFolders) {
+                int count = countInCustomFolder(folder);
+                addCustomFolderChip(row, folder, count);
+            }
+            View div = new View(this);
+            div.setBackgroundColor(ZhihuReviewCardView.zhihuHairline(this));
+            row.addView(div, Ui.margins(this, Ui.dp(this, 1), Ui.dp(this, 18), 2, 0, 10, 0));
+        }
+
+        // 3. Built-in default icon groups
         for (NodeMarkers.Group g : groups) {
             int count = countInGroup(g.id);
             String label = NodeMarkers.groupDisplayName(g, isZh);
@@ -562,6 +673,16 @@ public class SimpleBookmarksActivity extends BaseActivity {
         }
         strip.addView(row);
         return strip;
+    }
+
+    private int countInCustomFolder(String folderName) {
+        int count = 0;
+        for (BookmarkEntry e : items) {
+            if (NodeMarkers.hasCustomFolder(e.tags, folderName)) {
+                count++;
+            }
+        }
+        return count;
     }
 
     private int countInGroup(String groupId) {
@@ -574,8 +695,55 @@ public class SimpleBookmarksActivity extends BaseActivity {
         return count;
     }
 
+    private void addCustomFolderChip(LinearLayout row, String folderName, int count) {
+        boolean dark = Ui.isDark(this);
+        String key = FILTER_FOLDER_PREFIX + folderName;
+        boolean active = key.equals(selectedFilter);
+        int fg = active ? Color.WHITE : CUSTOM_FOLDER_ACCENT;
+        int bg = active ? CUSTOM_FOLDER_ACCENT
+                : ColorUtils.setAlphaComponent(CUSTOM_FOLDER_ACCENT, dark ? 34 : 16);
+        int stroke = active ? CUSTOM_FOLDER_ACCENT
+                : ColorUtils.setAlphaComponent(CUSTOM_FOLDER_ACCENT, dark ? 92 : 52);
+
+        LinearLayout chip = Ui.row(this);
+        chip.setGravity(Gravity.CENTER_VERTICAL);
+        chip.setBackground(Ui.rounded(bg, stroke, this, 999));
+        chip.setPadding(Ui.dp(this, 10), Ui.dp(this, 6), Ui.dp(this, 11), Ui.dp(this, 6));
+
+        ImageView iv = new ImageView(this);
+        iv.setImageResource(R.drawable.ic_web_folder);
+        iv.setColorFilter(fg);
+        chip.addView(iv, Ui.margins(this, Ui.dp(this, 13), Ui.dp(this, 13), 0, 0, 5, 0));
+
+        TextView tv = Ui.oneLine(Ui.label(this, folderName + " " + count, 12.5f, fg, active));
+        chip.addView(tv, Ui.lp(Ui.WRAP, Ui.WRAP));
+
+        Ui.clickable(chip, v -> {
+            if (!key.equals(selectedFilter)) {
+                selectedFilter = key;
+                render();
+            }
+        });
+        if (count == 0) {
+            chip.setOnLongClickListener(v -> {
+                new ArkDialogs.Platform(this)
+                        .setMessage(getString(R.string.simple_bookmarks_remove_empty_folder, folderName))
+                        .setNegativeButton(R.string.cancel, null)
+                        .setPositiveButton(R.string.delete, (d, which) -> {
+                            customFolders = UiModeStore.removeCustomBookmarkFolder(this, session, folderName);
+                            if (key.equals(selectedFilter)) selectedFilter = FILTER_ALL;
+                            toast(getString(R.string.simple_bookmarks_folder_removed, folderName));
+                            render();
+                        })
+                        .show();
+                return true;
+            });
+        }
+        row.addView(chip, Ui.margins(this, Ui.WRAP, Ui.WRAP, 0, 0, 8, 0));
+    }
+
     private void addFilterChip(LinearLayout row, String key, String label, int count) {
-        boolean active = key.equals(selectedGroup);
+        boolean active = key.equals(selectedFilter);
         String text = label + " " + count;
         int fg = active ? Color.WHITE : ZhihuReviewCardView.zhihuTitle(this);
         int bg = active ? ZhihuReviewCardView.zhihuBlue(this) : ZhihuReviewCardView.zhihuSurface(this);
@@ -585,23 +753,51 @@ public class SimpleBookmarksActivity extends BaseActivity {
         chip.setBackground(Ui.rounded(bg, stroke, this, 999));
         chip.setPadding(Ui.dp(this, 12), Ui.dp(this, 6), Ui.dp(this, 12), Ui.dp(this, 6));
         Ui.clickable(chip, v -> {
-            if (!key.equals(selectedGroup)) {
-                selectedGroup = key;
+            if (!key.equals(selectedFilter)) {
+                selectedFilter = key;
                 render();
             }
         });
         row.addView(chip, Ui.margins(this, Ui.WRAP, Ui.WRAP, 0, 0, 8, 0));
     }
 
-    private List<BookmarkEntry> filterItems(String groupId) {
-        if (FILTER_ALL.equals(groupId)) return items;
+    private List<BookmarkEntry> filterItems(String filter) {
+        if (FILTER_ALL.equals(filter)) return items;
         List<BookmarkEntry> out = new ArrayList<>();
+        if (filter != null && filter.startsWith(FILTER_FOLDER_PREFIX)) {
+            String folderName = filter.substring(FILTER_FOLDER_PREFIX.length());
+            for (BookmarkEntry e : items) {
+                if (NodeMarkers.hasCustomFolder(e.tags, folderName)) {
+                    out.add(e);
+                }
+            }
+            return out;
+        }
         for (BookmarkEntry e : items) {
-            if (NodeMarkers.hasMarkerInGroup(e.tags, groups, groupId)) {
+            if (NodeMarkers.hasMarkerInGroup(e.tags, groups, filter)) {
                 out.add(e);
             }
         }
         return out;
+    }
+
+    private void applyUpdatedTagsLocally(BookmarkEntry target, List<String> nextTags) {
+        List<BookmarkEntry> nextItems = new ArrayList<>(items.size());
+        for (BookmarkEntry e : items) {
+            if (e.uid.equals(target.uid) && e.projectId.equals(target.projectId)) {
+                if (NodeMarkers.hasAnyMarker(nextTags)) {
+                    nextItems.add(e.withTags(nextTags));
+                }
+            } else {
+                nextItems.add(e);
+            }
+        }
+        items = nextItems;
+        syncDiscoveredFolders();
+        if (!isValidFilter(selectedFilter)) {
+            selectedFilter = FILTER_ALL;
+        }
+        render();
     }
 
     private View buildBookmarkCard(BookmarkEntry entry, boolean isZh) {
@@ -610,46 +806,82 @@ public class SimpleBookmarksActivity extends BaseActivity {
         card.setBackground(Ui.rounded(
                 ZhihuReviewCardView.zhihuSurface(this),
                 ZhihuReviewCardView.zhihuHairline(this),
-                this, 12));
+                this, 14));
         card.setPadding(Ui.dp(this, 14), Ui.dp(this, 12), Ui.dp(this, 14), Ui.dp(this, 12));
 
-        // Row 1: Active marker badges + unit type badge + right relative time
+        // Row 1: Custom folder pills + built-in marker badges + unit type + right time & edit button
         LinearLayout topRow = Ui.row(this);
         topRow.setGravity(Gravity.CENTER_VERTICAL);
 
+        HorizontalStripScrollView badgeScroll = new HorizontalStripScrollView(this);
         LinearLayout badgesRow = Ui.row(this);
         badgesRow.setGravity(Gravity.CENTER_VERTICAL);
 
         List<NodeMarkers.Marker> active = NodeMarkers.activeMarkers(entry.tags, groups);
-        boolean compactMarkers = active.size() > 2;
+        boolean compactBuiltIn = active.size() > 3;
         for (NodeMarkers.Marker m : active) {
-            int color = NodeMarkers.parseHexColor(m.colorHex, DEFAULT_MARKER_COLOR);
-            int bg = ColorUtils.setAlphaComponent(color, dark ? 44 : 26);
-            String labelText = compactMarkers
-                    ? m.glyph
-                    : (m.glyph + " " + NodeMarkers.markerDisplayName(m, isZh));
-            TextView badge = Ui.oneLine(Ui.mediumLabel(this, labelText, 11.5f, color));
-            badge.setBackground(Ui.rounded(bg, 0, this, 999));
-            badge.setPadding(Ui.dp(this, compactMarkers ? 6.5f : 7.5f), Ui.dp(this, 2),
-                    Ui.dp(this, compactMarkers ? 6.5f : 7.5f), Ui.dp(this, 2));
-            badgesRow.addView(badge, Ui.margins(this, Ui.WRAP, Ui.WRAP, 0, 0, 5, 0));
+            if (NodeMarkers.isCustomFolder(m)) {
+                int bg = ColorUtils.setAlphaComponent(CUSTOM_FOLDER_ACCENT, dark ? 48 : 22);
+                LinearLayout pill = Ui.row(this);
+                pill.setGravity(Gravity.CENTER_VERTICAL);
+                pill.setBackground(Ui.rounded(bg,
+                        ColorUtils.setAlphaComponent(CUSTOM_FOLDER_ACCENT, dark ? 95 : 46),
+                        this, 999));
+                pill.setPadding(Ui.dp(this, 7.5f), Ui.dp(this, 2.5f), Ui.dp(this, 8), Ui.dp(this, 2.5f));
+                ImageView fIv = new ImageView(this);
+                fIv.setImageResource(R.drawable.ic_web_folder);
+                fIv.setColorFilter(CUSTOM_FOLDER_ACCENT);
+                pill.addView(fIv, Ui.margins(this, Ui.dp(this, 11.5f), Ui.dp(this, 11.5f), 0, 0, 4, 0));
+                TextView fTv = Ui.oneLine(Ui.mediumLabel(this, m.id, 11.5f, CUSTOM_FOLDER_ACCENT));
+                pill.addView(fTv, Ui.lp(Ui.WRAP, Ui.WRAP));
+                badgesRow.addView(pill, Ui.margins(this, Ui.WRAP, Ui.WRAP, 0, 0, 5, 0));
+            } else {
+                int color = NodeMarkers.parseHexColor(m.colorHex, DEFAULT_MARKER_COLOR);
+                int bg = ColorUtils.setAlphaComponent(color, dark ? 44 : 26);
+                String labelText = compactBuiltIn
+                        ? m.glyph
+                        : (m.glyph + " " + NodeMarkers.markerDisplayName(m, isZh));
+                TextView badge = Ui.oneLine(Ui.mediumLabel(this, labelText, 11.5f, color));
+                badge.setBackground(Ui.rounded(bg, 0, this, 999));
+                badge.setPadding(Ui.dp(this, compactBuiltIn ? 6.5f : 7.5f), Ui.dp(this, 2.5f),
+                        Ui.dp(this, compactBuiltIn ? 6.5f : 7.5f), Ui.dp(this, 2.5f));
+                badgesRow.addView(badge, Ui.margins(this, Ui.WRAP, Ui.WRAP, 0, 0, 5, 0));
+            }
         }
 
         if (!entry.unitType.isEmpty()) {
             TextView typePill = Ui.oneLine(Ui.mediumLabel(this, Labels.of(this, entry.unitType),
                     11f, ZhihuReviewCardView.zhihuMuted(this)));
             typePill.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuPillBg(this), 0, this, 999));
-            typePill.setPadding(Ui.dp(this, 7), Ui.dp(this, 2), Ui.dp(this, 7), Ui.dp(this, 2));
+            typePill.setPadding(Ui.dp(this, 7), Ui.dp(this, 2.5f), Ui.dp(this, 7), Ui.dp(this, 2.5f));
             badgesRow.addView(typePill, Ui.margins(this, Ui.WRAP, Ui.WRAP, 0, 0, 6, 0));
         }
 
-        topRow.addView(badgesRow, Ui.lp(0, Ui.WRAP, 1f));
+        badgeScroll.addView(badgesRow);
+        topRow.addView(badgeScroll, Ui.lp(0, Ui.WRAP, 1f));
 
         String ago = Fmt.ago(this, entry.updatedAt);
         if (!ago.isEmpty()) {
             TextView timeTv = Ui.oneLine(Ui.label(this, ago, 11.5f,
                     ZhihuReviewCardView.zhihuMuted(this), false));
             topRow.addView(timeTv, Ui.margins(this, Ui.WRAP, Ui.WRAP, 6, 0, 0, 0));
+        }
+
+        if (!entry.uid.isEmpty()) {
+            int starTint = active.isEmpty() ? ZhihuReviewCardView.zhihuMuted(this)
+                    : NodeMarkers.parseHexColor(active.get(0).colorHex, DEFAULT_MARKER_COLOR);
+            ImageView editStar = new ImageView(this);
+            editStar.setImageResource(R.drawable.ic_zhihu_star_filled);
+            editStar.setColorFilter(starTint);
+            editStar.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+            editStar.setPadding(Ui.dp(this, 6), Ui.dp(this, 4), Ui.dp(this, 2), Ui.dp(this, 4));
+            editStar.setContentDescription(getString(R.string.simple_bookmarks_edit_folders));
+            String entryPid = !entry.projectId.isEmpty() ? entry.projectId
+                    : (session == null ? "" : session.projectId);
+            Ui.clickable(editStar, v -> MarkerPickerSheet.show(
+                    this, entryPid, entry.uid, entry.tags,
+                    nextTags -> applyUpdatedTagsLocally(entry, nextTags)));
+            topRow.addView(editStar, Ui.margins(this, Ui.dp(this, 28), Ui.dp(this, 28), 4, 0, 0, 0));
         }
         card.addView(topRow, Ui.lp(Ui.MATCH, Ui.WRAP));
 

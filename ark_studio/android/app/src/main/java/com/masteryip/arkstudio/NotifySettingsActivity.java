@@ -19,6 +19,7 @@ import androidx.annotation.NonNull;
 
 import com.masteryip.arkstudio.model.NotifyFeed;
 import com.masteryip.arkstudio.platform.Accounts;
+import com.masteryip.arkstudio.platform.LauncherBadges;
 import com.masteryip.arkstudio.platform.Notifications;
 import com.masteryip.arkstudio.ui.Ui;
 import com.masteryip.arkstudio.update.UpdateActivity;
@@ -122,6 +123,40 @@ public final class NotifySettingsActivity extends BaseActivity {
             }
         }
         content.addView(projects);
+
+        content.addView(Ui.heading(this, getString(R.string.notify_badge_section)));
+        LinearLayout badgeCard = Ui.card(this);
+        LauncherBadges.Diagnostics diag = LauncherBadges.diagnostics(this);
+        badgeCard.addView(Ui.body(this, getString(
+                R.string.notify_badge_status,
+                diag.effectiveCount,
+                diag.activeAlerts,
+                diag.badgeChannelsEnabled,
+                diag.badgeChannelsTotal)));
+        if (LauncherBadges.isHuaweiOrHonorDevice() || !"n/a".equals(diag.huaweiStatus) || !"n/a".equals(diag.honorStatus)) {
+            TextView oemLine = Ui.small(this, getString(R.string.notify_badge_oem_status, diag.huaweiStatus, diag.honorStatus));
+            badgeCard.addView(oemLine, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 4, 0, 0));
+        }
+        TextView hint = Ui.small(this, getString(R.string.notify_badge_huawei_hint));
+        badgeCard.addView(hint, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 6, 0, 8));
+        LinearLayout badgeActions = Ui.row(this);
+        android.widget.Button testBadge = Ui.button(this, getString(R.string.notify_badge_test_btn), true, false);
+        testBadge.setOnClickListener(v -> {
+            int testCount = Math.max(3, diag.effectiveCount);
+            LauncherBadges.sendTestBadge(this, testCount, () -> {
+                if (isFinishing() || isDestroyed()) return;
+                toast(getString(R.string.notify_badge_test_sent, testCount));
+                render();
+            });
+        });
+        android.widget.Button openBadgeSettings = Ui.button(this, getString(R.string.notify_badge_open_settings), false, false);
+        openBadgeSettings.setOnClickListener(v -> openSystemSettings());
+        badgeActions.addView(testBadge, Ui.lp(0, Ui.WRAP, 1));
+        android.view.View gap = new android.view.View(this);
+        badgeActions.addView(gap, new LinearLayout.LayoutParams(Ui.dp(this, 8), 1));
+        badgeActions.addView(openBadgeSettings, Ui.lp(0, Ui.WRAP, 1));
+        badgeCard.addView(badgeActions);
+        content.addView(badgeCard);
 
         android.widget.Button system = Ui.button(this, getString(R.string.notify_system_settings), false, false);
         system.setOnClickListener(v -> openSystemSettings());

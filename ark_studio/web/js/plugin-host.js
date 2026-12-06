@@ -15,12 +15,13 @@ import { t, getLang } from "./i18n.js";
 import { api, apiFor, pluginRequest, authenticatedUrl } from "./api.js";
 import { toast, openModal } from "./components.js";
 import { icon } from "./icons.js";
+import { CONTAINERS } from "./workbench-model.js";
 import { registerView, unregisterView, setViewCatalog, isViewDisplayed, splitViewInWorkbench, shellActive, WORKBENCH_CHANGED } from "./workbench.js";
 import { refreshNeeds } from "./needs-ui.js";
 import { reviewAcceptStatus, reviewSendBackStatus } from "./review-model.js";
 import {
   createRegistry, BUILTIN_MANIFESTS, pluginTitle, pluginViewId, gateRequest, pluginState, publicNode, publicGraph,
-  hiddenInspectorSections,
+  hiddenInspectorSections, sanitizeCommandArgs, normalizePluginEntryPath,
 } from "./view-plugins.js";
 import {
   createWriteGrants, authorizeWrite, applyWriteOps, summarizeWriteOps, createEventHub, createPluginStorage,
@@ -32,12 +33,18 @@ import {
   loadPluginConfig, getPluginConfigValue, setPluginConfigValue, clearPluginConfig,
 } from "./plugin-core.js";
 import { validateSplitTree } from "./split-layout-model.js";
-import { openSplitWorkspace, closeAllSplitWorkspacesForPlugin } from "./split-layout-ui.js";
+import { openSplitWorkspace, closeSplitWorkspace, closeAllSplitWorkspacesForPlugin } from "./split-layout-ui.js";
 import { syncShowcaseReviewPlugin } from "./plugin-showcase-review.js";
 
 export const registry = createRegistry();
 export const PLUGINS_CHANGED = "ark:plugins-changed";
+export const PLUGIN_CONFIG_CHANGED = "ark:plugin-config-changed";
 let hostCtx = null;
+const contributedCatalog = new Map(); // viewId -> { id, container, icon, plugin }
+
+function syncViewCatalog() {
+  setViewCatalog([...registry.viewDefaults(), ...contributedCatalog.values()]);
+}
 
 function hostState(record) {
   const S = hostCtx?.S || {};
@@ -91,20 +98,40 @@ export function registerViewPlugin(manifest, impl = {}, options = {}) {
     onShow: () => shown(record.viewId),
   });
   if (manifest.builtin) mount(record);
-  setViewCatalog(registry.viewDefaults());
+  syncViewCatalog();
   return record.el;
 }
 
-export function unregisterViewPlugin(viewId, { forget = false } = {}) {
+export function unregisterViewPlugin(viewId, { forget = false, manifest = null } = {}) {
   const record = registry.unregister(viewId);
-  if (!record) return;
+  const forgetViewsFromManifest = (pid, m) => {
+    if (!forget || !pid) return;
+    const list = Array.isArray(m?.contributes?.views) ? m.contributes.views : [];
+    for (const v of list) {
+      if (v?.id) unregisterView(`u-${pid}:${v.id}`, { forget: true });
+    }
+  };
+  if (!record) {
+    if (String(viewId || "").startsWith("u-")) {
+      const pid = String(viewId).slice(2);
+      const storedManifest = manifest || userPluginItems.get(pid)?.manifest || null;
+      userPluginItems.delete(pid);
+      disposePluginScope(pid, { forget });
+      forgetViewsFromManifest(pid, storedManifest);
+      if (forget) clearPluginConfig(pid);
+    }
+    return;
+  }
   if (record.mounted) safely(() => record.impl.unmount?.());
   if (!record.manifest?.builtin) {
-    disposePluginScope(record.manifest.id);
-    if (forget) clearPluginConfig(record.manifest.id);
+    const pid = record.manifest.id;
+    userPluginItems.delete(pid);
+    disposePluginScope(pid, { forget });
+    forgetViewsFromManifest(pid, manifest || record.manifest);
+    if (forget) clearPluginConfig(pid);
   }
   unregisterView(viewId, { forget });
-  setViewCatalog(registry.viewDefaults());
+  syncViewCatalog();
 }
 
 // First-party view: the built-in manifest for `id` plus its implementation.
@@ -119,7 +146,12 @@ let wired = false;
 function wireEvents() {
   if (wired) return;
   wired = true;
-  const all = (reason) => { for (const record of registry.list()) if (!record.manifest.builtin) update(record, reason); };
+  const all = (reason) => {
+    for (const record of registry.list()) if (!record.manifest.builtin) update(record, reason);
+    for (const frameCtl of frames.values()) {
+      if (frameCtl.isStandalone) frameCtl.refreshState(reason);
+    }
+  };
   window.addEventListener("ark:selection", () => { all("selection"); pluginEvents.emit("selection"); });
   window.addEventListener("ark:theme-applied", () => all("theme"));
   window.addEventListener(WORKBENCH_CHANGED, () => all("layout"));
@@ -142,6 +174,15 @@ function wireEvents() {
     writeGrants.projectChanged(event.detail?.id || "");
     pluginEvents.emit("project");
   });
+  window.addEventListener(PLUGIN_CONFIG_CHANGED, (event) => {
+    const detail = event.detail || {};
+    const pid = String(detail.pluginId || "");
+    if (!pid) return;
+    const payload = { key: detail.key || "", value: detail.value, all: detail.all || {} };
+    for (const frameCtl of pluginFramesFor(pid)) {
+      frameCtl.event("config:changed", payload, { force: true });
+    }
+  });
 }
 
 function touchedUids(ids) {
@@ -158,19 +199,166 @@ export function initPluginHost(ctx) {
 }
 
 export function hiddenInspectorSectionsForActivePlugins() {
-  return hiddenInspectorSections(registry.list().map((record) => record.manifest));
+  const manifests = [
+    ...registry.list().map((record) => record.manifest),
+    ...[...userPluginItems.values()].map((item) => item.manifest),
+  ];
+  return hiddenInspectorSections(manifests);
 }
 
 // ------------------------------------------------------------ user plugins
-const userViews = new Set();
-const pluginScopes = new Map(); // pluginId -> Cordis PluginScope
+const MAX_PENDING_COMMANDS = 20;
+const BG_ACTIVATION_TIMEOUT_MS = 10000;
+const SLOT_MIN_HEIGHT = 28;
+const SLOT_MAX_HEIGHT = 800;
 
-function disposePluginScope(pluginId) {
+const userViews = new Set();
+const userPluginItems = new Map();  // pluginId -> stored plugin record
+const pluginScopes = new Map();     // pluginId -> Cordis PluginScope
+const pendingCommands = new Map();  // pluginId -> [{ id, args }]
+const bgHosts = new Map();          // pluginId -> { hostEl, timer, unmount }
+const forgetPluginViews = new Set(); // pluginIds currently being uninstalled
+let activeMainWorkspace = null;     // { pluginId, tabId, unmount }
+let slotMountSeq = 0;
+let loadPluginsSeq = 0;
+let initialPluginsLoaded = false;
+
+export function userPluginsLoaded() {
+  return initialPluginsLoaded;
+}
+
+export function cleanupPluginSlots(root) {
+  if (!root) return 0;
+  let count = 0;
+  const hosts = [];
+  if (typeof root.matches === "function" && root.matches(".plugin-slot-frame-host")) {
+    hosts.push(root);
+  }
+  if (typeof root.querySelectorAll === "function") {
+    hosts.push(...root.querySelectorAll(".plugin-slot-frame-host"));
+  }
+  for (const el of hosts) {
+    const fn = el?._arkPluginCleanup;
+    if (typeof fn === "function") {
+      delete el._arkPluginCleanup;
+      safely(fn);
+      count += 1;
+    }
+  }
+  return count;
+}
+
+function clampSlotHeight(height) {
+  const n = Number(height);
+  if (!Number.isFinite(n)) return 76;
+  return Math.max(SLOT_MIN_HEIGHT, Math.min(SLOT_MAX_HEIGHT, Math.round(n)));
+}
+
+function pluginFramesFor(pluginId) {
   const pid = String(pluginId || "");
+  const out = [];
+  for (const ctl of frames.values()) {
+    if (ctl.pluginId === pid) out.push(ctl);
+  }
+  return out;
+}
+
+function mainFramesFor(pluginId) {
+  return pluginFramesFor(pluginId).filter((ctl) => !ctl.isSlot);
+}
+
+function grantedPermissionsFor(item) {
+  const declared = Array.isArray(item?.manifest?.permissions) ? item.manifest.permissions : [];
+  return (Array.isArray(item?.granted) ? item.granted : []).filter((p) => declared.includes(p));
+}
+
+function flushPendingCommands(pluginId) {
+  const pid = String(pluginId || "");
+  const queue = pendingCommands.get(pid);
+  if (!queue || !queue.length) return;
+  const readyFrame = mainFramesFor(pid).find((ctl) => ctl.ready);
+  if (!readyFrame) return;
+  pendingCommands.delete(pid);
+  for (const item of queue) {
+    safely(() => readyFrame.command(item.id, item.args));
+  }
+}
+
+function cleanupBgHost(pluginId) {
+  const pid = String(pluginId || "");
+  const bg = bgHosts.get(pid);
+  if (!bg) return;
+  bgHosts.delete(pid);
+  if (bg.timer) clearTimeout(bg.timer);
+  safely(() => bg.unmount());
+  bg.hostEl?.remove();
+}
+
+function activatePluginInBackground(item) {
+  const pid = item?.manifest?.id;
+  if (!pid) return false;
+  if (mainFramesFor(pid).length > 0) return true;
+  if (bgHosts.has(pid)) return true;
+  const hostEl = h("div", {
+    class: "plugin-bg-host",
+    "aria-hidden": "true",
+    dataset: { pluginBg: pid },
+  });
+  document.body.appendChild(hostEl);
+  let bgEntry = null;
+  let ctl = null;
+  const abortBg = () => {
+    if (bgHosts.get(pid) !== bgEntry) return;
+    pendingCommands.delete(pid);
+    cleanupBgHost(pid);
+  };
+  const timer = setTimeout(() => {
+    if (bgHosts.get(pid) === bgEntry && !ctl?.ready) abortBg();
+  }, BG_ACTIVATION_TIMEOUT_MS);
+  ctl = mountPluginFrame(hostEl, item, {
+    frameKey: `bg:${pid}`,
+    html: item.html,
+    location: item.manifest.location || "main",
+    showGrantBar: false,
+    isStandalone: true,
+    extraState: { background: true },
+    onReady: () => {
+      if (bgEntry?.timer) {
+        clearTimeout(bgEntry.timer);
+        bgEntry.timer = null;
+      }
+    },
+    onError: () => abortBg(),
+  });
+  bgEntry = { hostEl, timer, unmount: () => ctl.unmount() };
+  bgHosts.set(pid, bgEntry);
+  return true;
+}
+
+function disposePluginScope(pluginId, { forget = false } = {}) {
+  const pid = String(pluginId || "");
+  if (forget) forgetPluginViews.add(pid);
+  pendingCommands.delete(pid);
+  cleanupBgHost(pid);
+  if (activeMainWorkspace?.pluginId === pid) {
+    const prev = activeMainWorkspace;
+    activeMainWorkspace = null;
+    safely(() => prev.unmount());
+  }
   const scope = pluginScopes.get(pid);
   if (scope) {
     pluginScopes.delete(pid);
     scope.dispose();
+  }
+  if (forget) {
+    for (const [vid, meta] of [...contributedCatalog.entries()]) {
+      if (meta.plugin === pid) {
+        contributedCatalog.delete(vid);
+        unregisterView(vid, { forget: true });
+      }
+    }
+    forgetPluginViews.delete(pid);
+    syncViewCatalog();
   }
   closeAllSplitWorkspacesForPlugin(pid);
 }
@@ -185,13 +373,141 @@ function ensurePluginScope(pluginId) {
   return scope;
 }
 
-function dispatchCommandToFrame(viewId, commandId, args = []) {
-  const frameCtl = frames.get(viewId);
-  if (frameCtl) {
-    frameCtl.command(commandId, args);
+function dispatchCommandToFrame(viewId, commandId, args = [], pluginIdOverride = "") {
+  const direct = frames.get(viewId);
+  const pid = pluginIdOverride || direct?.pluginId || (String(viewId || "").startsWith("u-") ? String(viewId).slice(2).split(":")[0] : "");
+  const item = userPluginItems.get(pid);
+  const safeArgs = sanitizeCommandArgs(args, item ? grantedPermissionsFor(item) : (direct?.granted || []));
+  // 1. Prefer any already-ready visible main/sidebar frame over background host (never send commands to slot iframes).
+  const allMain = mainFramesFor(pid);
+  const ready = (direct?.ready && !direct.isBackground && !direct.isSlot ? direct : null)
+    || allMain.find((ctl) => ctl.ready && !ctl.isBackground)
+    || allMain.find((ctl) => ctl.ready);
+  if (ready) {
+    safely(() => ready.command(commandId, safeArgs));
     return true;
   }
-  return false;
+  // 2. Otherwise queue the command and auto-activate the plugin so first-click ALWAYS works!
+  if (!item) return false;
+  const queue = pendingCommands.get(pid) || [];
+  while (queue.length >= MAX_PENDING_COMMANDS) queue.shift();
+  queue.push({ id: commandId, args: safeArgs });
+  pendingCommands.set(pid, queue);
+
+  // If no main frame is booting yet, mount its workbench view if connected or spin up a lightweight bg host.
+  if (allMain.length === 0) {
+    const rec = registry.get(viewId);
+    if (rec && rec.el && rec.el.isConnected) {
+      mount(rec);
+    } else {
+      activatePluginInBackground(item);
+    }
+  }
+  return true;
+}
+
+export function resolvePluginEntryHtml(item, entryPath = "") {
+  const raw = String(entryPath || "").trim();
+  const clean = normalizePluginEntryPath(raw);
+  if (clean && item?.entries) {
+    if (Object.prototype.hasOwnProperty.call(item.entries, clean)) return item.entries[clean];
+    if (raw && raw !== clean && Object.prototype.hasOwnProperty.call(item.entries, raw)) return item.entries[raw];
+  }
+  return item?.html || "";
+}
+
+function createSlotRenderer(item, scope) {
+  return (slot, slotCtx = {}) => {
+    const html = resolvePluginEntryHtml(item, slot.entry);
+    if (!html) return null;
+    const mountId = ++slotMountSeq;
+    const frameKey = `slot:${item.manifest.id}:${slot.target}:${mountId}`;
+    const host = h("div", {
+      class: "plugin-slot-frame-host",
+      dataset: { pluginId: item.manifest.id, slotTarget: slot.target, slotMode: slot.mode },
+    });
+    const initialHeight = slot.height > 0 ? clampSlotHeight(slot.height) : 76;
+    const ctl = mountPluginFrame(host, item, {
+      frameKey,
+      html,
+      location: item.manifest.location || "main",
+      showGrantBar: false,
+      isStandalone: true,
+      extraState: {
+        slot: {
+          target: slot.target,
+          mode: slot.mode,
+          component: slot.component || "",
+          unitUid: slotCtx?.unit?.uid || "",
+        },
+      },
+      onResize: (height) => {
+        ctl.frame.style.height = `${clampSlotHeight(height)}px`;
+      },
+    });
+    ctl.frame.classList.add("plugin-slot-frame");
+    ctl.frame.style.height = `${initialHeight}px`;
+    const cleanup = () => {
+      delete host._arkPluginCleanup;
+      ctl.unmount();
+      host.remove();
+    };
+    scope.onDispose(cleanup);
+    // Automatically release frame listeners if parent view re-renders and detaches the slot DOM.
+    host._arkPluginCleanup = cleanup;
+    return host;
+  };
+}
+
+function registerContributedViews(item, scope) {
+  const contrib = item.manifest?.contributes;
+  const viewList = Array.isArray(contrib?.views) ? contrib.views : [];
+  if (!viewList.length) return;
+  const containers = Array.isArray(contrib?.viewsContainers) ? contrib.viewsContainers : [];
+  const fallbackLoc = CONTAINERS.includes(item.manifest.location) ? item.manifest.location : "right";
+  for (const v of viewList) {
+    const vc = containers.find((c) => c.id === v.container) || null;
+    const loc = vc && CONTAINERS.includes(vc.location) ? vc.location : fallbackLoc;
+    const fullViewId = `u-${item.manifest.id}:${v.id}`;
+    const html = resolvePluginEntryHtml(item, v.entry);
+    let mountedCtl = null;
+    const el = registerView({
+      id: fullViewId,
+      icon: vc?.icon || item.manifest.icon || "puzzle",
+      title: () => v.name || v.id,
+      tooltip: () => (vc?.title ? `${vc.title} · ${item.manifest.name}` : item.manifest.name),
+      onShow: () => {
+        if (!mountedCtl) {
+          mountedCtl = mountPluginFrame(el, item, {
+            frameKey: fullViewId,
+            html,
+            location: loc,
+            showGrantBar: true,
+            isStandalone: true,
+            extraState: { view: v.id, container: v.container || "" },
+          });
+        } else {
+          mountedCtl.refreshState("show");
+        }
+      },
+    });
+    contributedCatalog.set(fullViewId, {
+      id: fullViewId,
+      container: loc,
+      icon: vc?.icon || item.manifest.icon || "puzzle",
+      plugin: item.manifest.id,
+    });
+    scope.onDispose(() => {
+      if (mountedCtl) {
+        safely(() => mountedCtl.unmount());
+        mountedCtl = null;
+      }
+      contributedCatalog.delete(fullViewId);
+      unregisterView(fullViewId, { forget: forgetPluginViews.has(item.manifest.id) });
+      syncViewCatalog();
+    });
+  }
+  syncViewCatalog();
 }
 
 export function refreshOfficialPlugins() {
@@ -204,26 +520,63 @@ function currentUser() {
 }
 
 export async function loadUserPlugins() {
+  const seq = ++loadPluginsSeq;
   for (const viewId of [...userViews]) unregisterViewPlugin(viewId);
   userViews.clear();
+  for (const pid of [...pluginScopes.keys()]) {
+    if (userPluginItems.has(pid)) disposePluginScope(pid);
+  }
+  userPluginItems.clear();
   syncShowcaseReviewPlugin(hostCtx);
-  if (!userPluginsEnabled()) { window.dispatchEvent(new CustomEvent(PLUGINS_CHANGED)); return []; }
+  if (!userPluginsEnabled()) {
+    if (seq !== loadPluginsSeq) return [];
+    initialPluginsLoaded = true;
+    window.dispatchEvent(new CustomEvent(PLUGINS_CHANGED));
+    return [];
+  }
   let records = [];
   try { records = await listPlugins(currentUser()); } catch { records = []; }
+  if (seq !== loadPluginsSeq) return [];
   for (const item of records) {
     if (!item.enabled) continue;
     try {
+      const pid = item.manifest.id;
       const viewId = pluginViewId(item.manifest);
-      const scope = ensurePluginScope(item.manifest.id);
+      userPluginItems.set(pid, item);
+      const scope = ensurePluginScope(pid);
+      const renderSlot = createSlotRenderer(item, scope);
       scope.registerContributions(item.manifest, {
-        executeCommand: (cmdId, ...args) => dispatchCommandToFrame(viewId, cmdId, args),
+        executeCommand: (cmdId, ...args) => dispatchCommandToFrame(viewId, cmdId, args, pid),
+        renderSlot,
       });
-      registerViewPlugin(item.manifest, sandboxAdapter(item));
-      userViews.add(viewId);
+      // Plugins with location "main" or "top" automatically register a top-bar tab unless they declared custom navTabs.
+      if ((item.manifest.location === "main" || item.manifest.location === "top")
+          && !(item.manifest.contributes?.navTabs?.length)) {
+        scope.registerNavTab({
+          id: "main",
+          title: pluginTitle(item.manifest, "en"),
+          titles: item.manifest.titles,
+          icon: item.manifest.icon,
+          entry: item.manifest.entry,
+        });
+      }
+      // Docked sidebar/panel plugins register their workbench view.
+      if (CONTAINERS.includes(item.manifest.location)) {
+        registerViewPlugin(item.manifest, sandboxAdapter(item));
+        userViews.add(viewId);
+      }
+      // Contributed viewsContainers / views (Bug #4 fix)
+      registerContributedViews(item, scope);
+      // Proactively activate plugins declaring onStartupFinished or "*"
+      const act = Array.isArray(item.manifest.activationEvents) ? item.manifest.activationEvents : [];
+      if (act.includes("onStartupFinished") || act.includes("*")) {
+        activatePluginInBackground(item);
+      }
     } catch (err) {
       console.error("[ark plugin]", item.manifest?.id, err);
     }
   }
+  initialPluginsLoaded = true;
   window.dispatchEvent(new CustomEvent(PLUGINS_CHANGED));
   return records;
 }
@@ -318,6 +671,86 @@ export function pluginInspectorSlots(target, unit) {
     out.push({ mode: slot.mode, el: wrap });
   }
   return out;
+}
+
+export function pluginMainSlots(target, ctxOverride = null) {
+  if (!pluginRegistry.hasActiveExtensions()) return [];
+  const ctxObj = getPluginWhenContext();
+  const matching = pluginRegistry.getSlots(target, ctxObj);
+  if (!matching.length) return [];
+  const out = [];
+  for (const slot of matching) {
+    let el = null;
+    if (typeof slot.render === "function") {
+      el = safely(() => slot.render({ ctx: ctxOverride || hostCtx, unit: hostCtx?.S?.detail || null, target }));
+    }
+    if (!el) continue;
+    const wrap = h("div", {
+      class: "plugin-slot-mount plugin-main-slot",
+      dataset: { pluginId: slot.pluginId, slotTarget: target, slotMode: slot.mode },
+    }, el);
+    out.push({ mode: slot.mode, el: wrap });
+  }
+  return out;
+}
+
+export function pluginNavTabTitle(tab, lang = getLang()) {
+  if (!tab) return "";
+  const titles = tab.titles || {};
+  const base = String(lang || "en").split("-")[0];
+  return titles[lang] || titles[base] || titles.en || tab.title || Object.values(titles)[0] || tab.id || "";
+}
+
+export function pluginNavTabs() {
+  if (!pluginRegistry.hasActiveExtensions()) return [];
+  const ctxObj = getPluginWhenContext();
+  return pluginRegistry.getNavTabs(ctxObj);
+}
+
+export function resolvePluginNavTab(pluginId, tabId = "") {
+  const pid = String(pluginId || "");
+  if (!pid) return null;
+  const tabs = pluginRegistry.getNavTabs().filter((item) => item.pluginId === pid);
+  if (!tabs.length) return null;
+  if (tabId) return tabs.find((item) => item.id === tabId) || null;
+  return tabs[0];
+}
+
+export function unmountPluginMainWorkspace() {
+  if (!activeMainWorkspace) return;
+  const prev = activeMainWorkspace;
+  activeMainWorkspace = null;
+  safely(() => prev.unmount());
+}
+
+export function mountPluginMainWorkspace(container, pluginId, tabId = "") {
+  unmountPluginMainWorkspace();
+  const tab = resolvePluginNavTab(pluginId, tabId);
+  const item = tab ? userPluginItems.get(tab.pluginId) : null;
+  if (!tab || !item) return null;
+  const html = resolvePluginEntryHtml(item, tab.entry);
+  const stage = h("div", {
+    class: "plugin-main-stage",
+    dataset: { pluginId: item.manifest.id, pluginTab: tab.id },
+  });
+  container.appendChild(stage);
+  const ctl = mountPluginFrame(stage, item, {
+    frameKey: `main:${item.manifest.id}:${tab.id}`,
+    html,
+    location: item.manifest.location || "main",
+    showGrantBar: true,
+    isStandalone: true,
+    extraState: {
+      visible: true,
+      navTab: { id: tab.id, title: pluginNavTabTitle(tab, getLang()) },
+    },
+  });
+  const unmount = () => {
+    ctl.unmount();
+    stage.remove();
+  };
+  activeMainWorkspace = { pluginId: item.manifest.id, tabId: tab.id, unmount };
+  return { unmount, tab, item };
 }
 
 export function pluginKeyDown(event) {
@@ -643,7 +1076,7 @@ const HANDLERS = {
       icon: params.icon || "",
       category: params.category || plugin.name,
       when: params.when || "",
-      handler: (...args) => dispatchCommandToFrame(plugin.viewId, params.id, args),
+      handler: (...args) => dispatchCommandToFrame(plugin.viewId, params.id, args, plugin.id),
     });
     return { id: params.id, ok: true };
   },
@@ -677,6 +1110,10 @@ const HANDLERS = {
   "config.set": (record, params, plugin) => {
     const schema = pluginRegistry.getConfigSchema(plugin.id);
     const value = setPluginConfigValue(plugin.id, params.key, params.value, schema);
+    const all = loadPluginConfig(plugin.id, schema);
+    window.dispatchEvent(new CustomEvent(PLUGIN_CONFIG_CHANGED, {
+      detail: { pluginId: plugin.id, key: params.key, value, all },
+    }));
     return { key: params.key, value, ok: true };
   },
   "ui.split.open": async (record, params, plugin) => {
@@ -696,6 +1133,13 @@ const HANDLERS = {
       pluginId: plugin.id,
     });
     return { id: ws.id, ok: true };
+  },
+  "ui.split.close": (record, params, plugin) => {
+    const opts = { pluginId: plugin.id };
+    const ok = params.id
+      ? (closeSplitWorkspace(`${plugin.id}:${params.id}`, opts) || closeSplitWorkspace(params.id, opts))
+      : closeSplitWorkspace("", opts);
+    return { ok: Boolean(ok) };
   },
   "views.split": (record, params, plugin) => {
     const targetViewId = params.viewId || plugin.viewId;
@@ -717,24 +1161,53 @@ function grantBar(plugin) {
   return { bar, sync };
 }
 
-function sandboxAdapter(item) {
-  const granted = (item.granted || []).filter((permission) => item.manifest.permissions.includes(permission));
+function mountPluginFrame(container, item, {
+  frameKey,
+  html,
+  location = "",
+  showGrantBar = true,
+  isStandalone = false,
+  extraState = {},
+  onResize = null,
+  onReady = null,
+  onError = null,
+} = {}) {
+  const granted = grantedPermissionsFor(item);
   const viewId = pluginViewId(item.manifest);
+  const key = frameKey || viewId;
+  const isBackground = Boolean(extraState?.background);
+  const isSlot = Boolean(extraState?.slot);
+  // Tear down any background host when a visible main/sidebar frame mounts for the same plugin
+  // so there aren't two concurrent main iframes.
+  if (!isBackground && !isSlot && (!extraState?.view || !html || html === item.html)) {
+    cleanupBgHost(item.manifest.id);
+  }
   const plugin = {
-    id: item.manifest.id, name: item.manifest.name, version: item.manifest.version, granted, viewId,
+    id: item.manifest.id, name: item.manifest.name, version: item.manifest.version, granted, viewId: key,
     storage: () => pluginStorage.scope(currentUser(), item.manifest.id, projectId()),
   };
-  let frame = null;
-  let bar = null;
   let channel = "";
   let loaded = false;
-  let listener = null;
-  let stopGrants = null;
+  let ready = false;
+  let unmounted = false;
   const allow = createRateLimits();
-  const record = () => registry.get(viewId);
+  const syntheticRecord = () => registry.get(viewId) || { viewId: key, manifest: { ...item.manifest, location: location || item.manifest.location } };
+  const buildState = (override = null) => {
+    const rec = syntheticRecord();
+    const base = override || hostState(rec);
+    const filtered = pluginState({ ...base, ...(extraState.visible !== undefined ? { visible: extraState.visible } : {}) }, granted);
+    if (extraState && Object.keys(extraState).length) {
+      if (extraState.slot) filtered.slot = extraState.slot;
+      if (extraState.navTab) filtered.navTab = extraState.navTab;
+      if (extraState.view) filtered.view = extraState.view;
+      if (extraState.container) filtered.container = extraState.container;
+      if (extraState.background) filtered.background = true;
+    }
+    return filtered;
+  };
   const send = (message) => frame?.contentWindow?.postMessage({ ...message, channel }, "*");
-  // Event payloads carry only what the plugin's read permissions allow.
   const eventData = (event, data) => {
+    if (event === "config:changed") return data || {};
     if (event === "graph") return granted.includes("graph:read") ? data : {};
     if (event === "comments:changed") {
       return granted.includes("comments:read")
@@ -747,87 +1220,149 @@ function sandboxAdapter(item) {
         : {};
     }
     if (event === "selection") {
-      const unit = hostState(record()).selection;
+      const unit = hostState(syntheticRecord()).selection;
       return granted.includes("selection:read") ? { uid: unit?.uid || null } : {};
     }
     return granted.includes("project:read") ? { id: projectId(), name: String(hostCtx?.S?.project?.name || "") } : {};
   };
-  return {
-    mount(container) {
-      const grant = grantBar(plugin);
-      bar = grant.bar;
-      stopGrants = writeGrants.onChange((id) => { if (id === plugin.id) grant.sync(); });
-      grant.sync();
-      frame = h("iframe", {
-        class: "plugin-frame", title: item.manifest.name, src: FRAME_PATH,
-        sandbox: "allow-scripts", referrerpolicy: "no-referrer",
-      });
-      frames.set(viewId, {
-        event(event, data) {
-          if (loaded) send({ type: "ark-plugin-event", event, data: eventData(event, data) });
-        },
-        command(id, args = []) {
-          if (loaded) send({ type: "ark-plugin-command", id, args });
-        },
-      });
-      listener = async (event) => {
-        if (!frame || event.source !== frame.contentWindow) return;
-        const data = event.data;
-        if (data?.type === "ark-plugin-frame") {
-          // A fresh frame document (first load, or the view moved to another
-          // bar: re-parenting an iframe reloads it).  Each load gets a new
-          // channel id; replies to the old document are dropped, and so are
-          // its event subscriptions.
-          channel = randomChannel();
-          loaded = true;
-          pluginEvents.drop(viewId);
-          frame.contentWindow.postMessage({
-            type: "ark-plugin-load", channel, html: item.html, granted,
-            manifest: {
-              id: item.manifest.id, name: item.manifest.name, version: item.manifest.version,
-              ...(Array.isArray(item.manifest.hide_sections) && item.manifest.hide_sections.length
-                ? { hide_sections: item.manifest.hide_sections.slice() } : {}),
-            },
-            state: pluginState(hostState(record()), granted),
-          }, "*");
-          return;
-        }
-        if (data?.channel !== channel) return;
-        if (data.type === "ark-plugin-ready") { send({ type: "ark-plugin-update", state: pluginState(hostState(record()), granted) }); return; }
-        if (data.type !== "ark-plugin-call") return;
-        let size = 0;
-        try { size = JSON.stringify(data).length; } catch { size = Infinity; }
-        const gate = allow("calls") ? gateRequest(data, { granted, channel, size }) : { ok: false, id: Number.isInteger(data.id) ? data.id : null, code: "rate_limited" };
-        // The stricter windows of writes, AI, clipboard, links, … (plugin-api.js RATE_LIMITS).
-        if (gate.ok && gate.bucket && !allow(gate.bucket)) Object.assign(gate, { ok: false, code: "rate_limited" });
-        if (!gate.ok) { if (gate.id !== null) send({ type: "ark-plugin-reply", id: gate.id, ok: false, error: gate.code }); return; }
-        try {
-          const result = await HANDLERS[gate.method](record(), gate.params, plugin);
-          send({ type: "ark-plugin-reply", id: gate.id, ok: true, result: result ?? null });
-        } catch (err) {
-          const { code, message } = replyError(err);
-          send({ type: "ark-plugin-reply", id: gate.id, ok: false, error: code, message });
-        }
-      };
-      window.addEventListener("message", listener);
-      container.classList.add("plugin-view");
-      container.append(bar, frame);
+
+  let bar = null;
+  let stopGrants = null;
+  if (showGrantBar) {
+    const grant = grantBar(plugin);
+    bar = grant.bar;
+    stopGrants = writeGrants.onChange((id) => { if (id === plugin.id) grant.sync(); });
+    grant.sync();
+  }
+  const frame = h("iframe", {
+    class: "plugin-frame", title: item.manifest.name, src: FRAME_PATH,
+    sandbox: "allow-scripts", referrerpolicy: "no-referrer",
+  });
+  const ctl = {
+    pluginId: plugin.id,
+    granted,
+    frame,
+    isStandalone,
+    isBackground,
+    isSlot,
+    get ready() { return ready; },
+    event(event, data, { force = false } = {}) {
+      if (loaded && (force || ready)) safely(() => send({ type: "ark-plugin-event", event, data: eventData(event, data) }));
+    },
+    command(id, args = []) {
+      if (!loaded) return;
+      const safeArgs = sanitizeCommandArgs(args, granted);
+      safely(() => send({ type: "ark-plugin-command", id, args: safeArgs }));
+    },
+    refreshState(reason = "") {
+      if (!loaded) return;
+      safely(() => send({ type: "ark-plugin-update", state: { ...buildState(), ...(reason ? { reason } : {}) } }));
     },
     update(state) {
-      if (!frame || !loaded) return;
-      send({ type: "ark-plugin-update", state: pluginState(state, granted) });
+      if (!loaded) return;
+      safely(() => send({ type: "ark-plugin-update", state: buildState(state) }));
     },
     unmount() {
-      send({ type: "ark-plugin-unmount" });
-      if (listener) window.removeEventListener("message", listener);
-      pluginEvents.drop(viewId);
-      frames.delete(viewId);
+      if (unmounted) return;
+      unmounted = true;
+      safely(() => send({ type: "ark-plugin-unmount" }));
+      window.removeEventListener("message", listener);
+      frame.removeEventListener("error", onFrameError);
+      pluginEvents.drop(key);
+      if (frames.get(key) === ctl) frames.delete(key);
       stopGrants?.();
       bar?.remove();
-      frame?.remove();
-      frame = null;
-      bar = null;
-      listener = null;
+      frame.remove();
+    },
+  };
+  frames.set(key, ctl);
+
+  const onFrameError = () => {
+    if (unmounted) return;
+    if (typeof onError === "function") safely(onError);
+    else if (!isSlot && mainFramesFor(plugin.id).every((f) => !f.ready)) pendingCommands.delete(plugin.id);
+  };
+  frame.addEventListener("error", onFrameError);
+
+  const listener = async (event) => {
+    if (unmounted || !frame || event.source !== frame.contentWindow) return;
+    const data = event.data;
+    if (data?.type === "ark-plugin-frame") {
+      channel = randomChannel();
+      loaded = true;
+      ready = false;
+      pluginEvents.drop(key);
+      frame.contentWindow.postMessage({
+        type: "ark-plugin-load", channel, html: html || item.html, granted,
+        manifest: {
+          id: item.manifest.id, name: item.manifest.name, version: item.manifest.version,
+          ...(Array.isArray(item.manifest.hide_sections) && item.manifest.hide_sections.length
+            ? { hide_sections: item.manifest.hide_sections.slice() } : {}),
+        },
+        state: buildState(),
+      }, "*");
+      return;
+    }
+    if (data?.channel !== channel) return;
+    if (data.type === "ark-plugin-ready") {
+      ready = true;
+      if (typeof onReady === "function") safely(onReady);
+      safely(() => send({ type: "ark-plugin-update", state: buildState() }));
+      if (!ctl.isSlot) flushPendingCommands(plugin.id);
+      return;
+    }
+    if (data.type === "ark-plugin-escape") {
+      if (!ctl.isBackground && document.activeElement === frame) {
+        window.dispatchEvent(new CustomEvent("ark:split-escape", { detail: { pluginId: plugin.id } }));
+      }
+      return;
+    }
+    if (data.type === "ark-plugin-resize") {
+      if (typeof onResize === "function" && Number.isFinite(Number(data.height))) {
+        onResize(Number(data.height));
+      }
+      return;
+    }
+    if (data.type !== "ark-plugin-call") return;
+    let size = 0;
+    try { size = JSON.stringify(data).length; } catch { size = Infinity; }
+    const gate = allow("calls") ? gateRequest(data, { granted, channel, size }) : { ok: false, id: Number.isInteger(data.id) ? data.id : null, code: "rate_limited" };
+    if (gate.ok && gate.bucket && !allow(gate.bucket)) Object.assign(gate, { ok: false, code: "rate_limited" });
+    if (!gate.ok) { if (gate.id !== null) send({ type: "ark-plugin-reply", id: gate.id, ok: false, error: gate.code }); return; }
+    try {
+      const result = await HANDLERS[gate.method](syntheticRecord(), gate.params, plugin);
+      send({ type: "ark-plugin-reply", id: gate.id, ok: true, result: result ?? null });
+    } catch (err) {
+      const { code, message } = replyError(err);
+      send({ type: "ark-plugin-reply", id: gate.id, ok: false, error: code, message });
+    }
+  };
+  window.addEventListener("message", listener);
+  container.classList.add("plugin-view");
+  if (bar) container.append(bar, frame);
+  else container.append(frame);
+  return ctl;
+}
+
+function sandboxAdapter(item) {
+  const viewId = pluginViewId(item.manifest);
+  let ctl = null;
+  return {
+    mount(container) {
+      ctl = mountPluginFrame(container, item, {
+        frameKey: viewId,
+        html: item.html,
+        location: item.manifest.location,
+        showGrantBar: true,
+        isStandalone: false,
+      });
+    },
+    update(state) {
+      ctl?.update(state);
+    },
+    unmount() {
+      ctl?.unmount();
+      ctl = null;
     },
   };
 }

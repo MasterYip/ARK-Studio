@@ -38,8 +38,12 @@ function checked(raw, reserved) {
   return result.manifest;
 }
 
+function byteLength(text) {
+  return new TextEncoder().encode(text).length;
+}
+
 function checkSize(text) {
-  if (new TextEncoder().encode(text).length > MAX_BUNDLE_BYTES) throw new BundleError("plugins.err.too_large");
+  if (byteLength(text) > MAX_BUNDLE_BYTES) throw new BundleError("plugins.err.too_large");
 }
 
 // Embedding JS in an HTML <script>: "</script" inside it would end the block.
@@ -102,10 +106,14 @@ export async function readZip(bytes, inflate) {
     const nameLength = view.getUint16(offset + 28, true);
     const extra = view.getUint16(offset + 30, true);
     const comment = view.getUint16(offset + 32, true);
+    const extAttr = view.getUint32(offset + 38, true);
     const local = view.getUint32(offset + 42, true);
     const name = new TextDecoder().decode(data.subarray(offset + 46, offset + 46 + nameLength));
     offset += 46 + nameLength + extra + comment;
+    if (((extAttr >>> 16) & 0o170000) === 0o120000) throw new BundleError("plugins.err.zip");
+    const cleanName = normalizePath(name);
     if (name.endsWith("/")) continue;
+    if (!cleanName) throw new BundleError("plugins.err.zip");
     if (flags & 1) throw new BundleError("plugins.err.zip");
     total += size;
     if (total > MAX_BUNDLE_BYTES) throw new BundleError("plugins.err.too_large");
@@ -117,16 +125,37 @@ export async function readZip(bytes, inflate) {
     else if (method === 8) content = await inflate(raw);
     else throw new BundleError("plugins.err.zip");
     if (content.length !== size) throw new BundleError("plugins.err.zip");
-    files.set(normalizePath(name), content);
+    files.set(cleanName, content);
   }
   return files;
 }
 
 function normalizePath(path) {
+  const raw = String(path || "");
+  if (raw.startsWith("/") || raw.startsWith("\\") || raw.includes("\0")) {
+    throw new BundleError("plugins.err.zip");
+  }
   const parts = [];
-  for (const part of String(path).replace(/\\/g, "/").split("/")) {
+  for (const part of raw.replace(/\\/g, "/").split("/")) {
+    if (part === "..") throw new BundleError("plugins.err.zip");
     if (!part || part === ".") continue;
-    if (part === "..") parts.pop(); else parts.push(part);
+    parts.push(part);
+  }
+  return parts.join("/");
+}
+
+function normalizeRelPath(path) {
+  const raw = String(path || "");
+  if (raw.startsWith("/") || raw.startsWith("\\") || raw.includes("\0")) return "";
+  const parts = [];
+  for (const part of raw.replace(/\\/g, "/").split("/")) {
+    if (!part || part === ".") continue;
+    if (part === "..") {
+      if (!parts.length) return "";
+      parts.pop();
+    } else {
+      parts.push(part);
+    }
   }
   return parts.join("/");
 }
@@ -153,7 +182,7 @@ function base64(bytes) {
 function resolveRel(from, ref) {
   if (/^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i.test(ref) || ref.startsWith("/")) return "";
   const base = from.includes("/") ? from.slice(0, from.lastIndexOf("/") + 1) : "";
-  return normalizePath(base + ref.split(/[?#]/)[0]);
+  return normalizeRelPath(base + ref.split(/[?#]/)[0]);
 }
 
 // Inline what the entry document references by relative path.
@@ -186,10 +215,31 @@ export async function parseZipBundle(bytes, inflate, { reserved = [] } = {}) {
   const manifest = checked(parseJson(new TextDecoder().decode(files.get("manifest.json")), "plugins.err.manifest_json"), reserved);
   const entry = normalizePath(manifest.entry);
   if (!files.has(entry)) throw new BundleError("plugins.err.entry_missing", { entry });
-  const source = new TextDecoder().decode(files.get(entry));
-  const html = /\.js$/i.test(entry) ? wrapScript(source, manifest.name) : inlineAssets(source, entry, files);
-  checkSize(html);
-  return { manifest, html };
+  const renderEntry = (entryPath) => {
+    const src = new TextDecoder().decode(files.get(entryPath));
+    return /\.js$/i.test(entryPath) ? wrapScript(src, manifest.name) : inlineAssets(src, entryPath, files);
+  };
+  const html = renderEntry(entry);
+  let totalBytes = byteLength(html);
+  if (totalBytes > MAX_BUNDLE_BYTES) throw new BundleError("plugins.err.too_large");
+  // Also compile any secondary entry files referenced by contributes.navTabs / slots / views.
+  const extraPaths = new Set();
+  const contrib = manifest.contributes || {};
+  for (const list of [contrib.navTabs, contrib.slots, contrib.views]) {
+    for (const item of Array.isArray(list) ? list : []) {
+      if (item?.entry) extraPaths.add(normalizePath(item.entry));
+    }
+  }
+  const entries = {};
+  for (const extraPath of extraPaths) {
+    if (extraPath === entry) continue;
+    if (!files.has(extraPath)) throw new BundleError("plugins.err.entry_missing", { entry: extraPath });
+    const compiled = renderEntry(extraPath);
+    totalBytes += byteLength(compiled);
+    if (totalBytes > MAX_BUNDLE_BYTES) throw new BundleError("plugins.err.too_large");
+    entries[extraPath] = compiled;
+  }
+  return Object.keys(entries).length ? { manifest, html, entries } : { manifest, html };
 }
 
 // Browser inflate for zip entries.

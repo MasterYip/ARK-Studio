@@ -19,13 +19,13 @@ import {
   eventsParams, storageKeyParams, storageSetParams, validateWriteOps,
   commentAddParams, commentResolveParams, reviewDecideParams,
   commandRegisterParams, commandExecuteParams, statusBarSetParams,
-  configGetParams, configSetParams, splitOpenParams, viewsSplitParams,
+  configGetParams, configSetParams, splitOpenParams, splitCloseParams, viewsSplitParams,
 } from "./plugin-api.js";
 
 export { isUid };
 
 export const PLUGIN_API_VERSION = 1;
-export const PLUGIN_LOCATIONS = CONTAINERS;   // left | right | bottom
+export const PLUGIN_LOCATIONS = [...CONTAINERS, "main", "top"];   // left | right | bottom | main | top
 
 // What a user plugin may ask for.  The manifest declares them; the user
 // confirms them on install; the bridge refuses anything else
@@ -48,6 +48,7 @@ export const PLUGIN_MENU_LOCATIONS = ["node/context", "inspector/title", "editor
 export const PLUGIN_SLOT_TARGETS = [
   "inspector.header", "inspector.body", "inspector.comments", "inspector.media",
   "inspector.footer", "workbench.status", "workbench.panel",
+  "main.top", "main.bottom", "home.top", "home.hero",
 ];
 export const PLUGIN_SLOT_MODES = ["before", "after", "replace"];
 export const PLUGIN_CONFIG_TYPES = ["string", "boolean", "number", "enum"];
@@ -91,6 +92,16 @@ export const BUILTIN_MANIFESTS = VIEW_DEFAULTS.map((view) => Object.freeze({
 }));
 
 const str = (value) => (typeof value === "string" ? value.trim() : "");
+
+function parseIntField(val, fallback = 0) {
+  if (val === undefined || val === null) return { ok: true, value: fallback };
+  if (typeof val !== "number" || !Number.isInteger(val)) return { ok: false, value: 0 };
+  return { ok: true, value: val };
+}
+
+export function normalizePluginEntryPath(entryPath = "") {
+  return String(entryPath || "").trim().replace(/\\/g, "/").replace(/^(?:\.\/)+/, "");
+}
 
 const CONTRIB_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,80}$/;
 const CONFIG_KEY_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$/;
@@ -263,9 +274,10 @@ function parseContributes(raw, fail) {
         const alignment = str(item.alignment || "right");
         const command = str(item.command);
         const when = str(item.when);
-        const priority = item.priority === undefined ? 0 : Number(item.priority);
+        const pri = parseIntField(item.priority, 0);
+        const priority = pri.value;
         if (!CONTRIB_ID_RE.test(id) || seen.has(id) || !label || label.length > 60
-          || !PLUGIN_STATUSBAR_ALIGNMENTS.includes(alignment) || !Number.isInteger(priority)
+          || !PLUGIN_STATUSBAR_ALIGNMENTS.includes(alignment) || !pri.ok
           || when.length > MAX_WHEN_LEN || (command && !CONTRIB_ID_RE.test(command))) {
           fail("plugins.err.contributes", "contributes.statusBar"); continue;
         }
@@ -333,17 +345,62 @@ function parseContributes(raw, fail) {
         const entry = str(item.entry);
         const component = str(item.component).slice(0, 80);
         const when = str(item.when);
+        const hParsed = parseIntField(item.height, 0);
+        const height = hParsed.value;
         if (!PLUGIN_SLOT_TARGETS.includes(target) || !PLUGIN_SLOT_MODES.includes(mode) || when.length > MAX_WHEN_LEN) {
           fail("plugins.err.contributes", "contributes.slots"); continue;
         }
         if (entry && !validEntryPath(entry)) { fail("plugins.err.contributes", "contributes.slots.entry"); continue; }
+        if (!hParsed.ok || height < 0 || height > 800) { fail("plugins.err.contributes", "contributes.slots.height"); continue; }
         const sl = { target, mode };
         if (entry) sl.entry = entry;
         if (component) sl.component = component;
+        if (height > 0) sl.height = height;
         if (when) sl.when = when;
         slots.push(sl);
       }
       if (slots.length) out.slots = slots;
+    }
+  }
+  if (raw.navTabs !== undefined) {
+    if (!Array.isArray(raw.navTabs) || raw.navTabs.length > MAX_CONTRIB_ITEMS) {
+      fail("plugins.err.contributes", "contributes.navTabs");
+    } else {
+      const tabs = [];
+      const seen = new Set();
+      for (const item of raw.navTabs) {
+        if (!item || typeof item !== "object" || Array.isArray(item)) { fail("plugins.err.contributes", "contributes.navTabs"); continue; }
+        const id = str(item.id);
+        const title = str(item.title);
+        const entry = str(item.entry);
+        const when = str(item.when);
+        const ordParsed = parseIntField(item.order, 0);
+        const order = ordParsed.value;
+        const titles = {};
+        if (item.titles && typeof item.titles === "object" && !Array.isArray(item.titles)) {
+          for (const [lang, val] of Object.entries(item.titles)) {
+            if (!/^[a-z]{2}(?:-[A-Za-z]{2,4})?$/.test(lang)) continue;
+            const s = str(val);
+            if (s && s.length <= MAX_TITLE) titles[lang] = s;
+          }
+        }
+        if (title && title.length > MAX_TITLE) { fail("plugins.err.contributes", "contributes.navTabs.title"); continue; }
+        if (!CONTRIB_ID_RE.test(id) || seen.has(id) || (!title && !Object.keys(titles).length)
+          || !ordParsed.ok || when.length > MAX_WHEN_LEN) {
+          fail("plugins.err.contributes", "contributes.navTabs"); continue;
+        }
+        if (entry && !validEntryPath(entry)) { fail("plugins.err.contributes", "contributes.navTabs.entry"); continue; }
+        seen.add(id);
+        const tab = { id, order };
+        if (title) tab.title = title;
+        if (Object.keys(titles).length) tab.titles = titles;
+        const ic = optionalIcon(item.icon);
+        if (ic) tab.icon = ic;
+        if (entry) tab.entry = entry;
+        if (when) tab.when = when;
+        tabs.push(tab);
+      }
+      if (tabs.length) out.navTabs = tabs;
     }
   }
   return Object.keys(out).length ? out : null;
@@ -508,6 +565,7 @@ export function createRegistry() {
       const out = VIEW_DEFAULTS.filter((view) => records.has(view.id));
       for (const record of records.values()) {
         if (record.manifest.builtin) continue;
+        if (!CONTAINERS.includes(record.manifest.location)) continue;
         out.push({ id: record.viewId, container: record.manifest.location, icon: record.manifest.icon, plugin: record.manifest.id });
       }
       return out;
@@ -574,9 +632,10 @@ export const BRIDGE_METHODS = {
   "commands.register": { permission: "commands:register", params: commandRegisterParams },
   "commands.execute": { permission: "commands:register", params: commandExecuteParams },
   "statusbar.set": { permission: "ui:statusbar", params: statusBarSetParams },
-  "config.get": { permission: "config:write", params: configGetParams },
+  "config.get": { permission: null, params: configGetParams },
   "config.set": { permission: "config:write", params: configSetParams },
   "ui.split.open": { permission: "ui:split", params: splitOpenParams },
+  "ui.split.close": { permission: "ui:split", params: splitCloseParams },
   "views.split": { permission: "ui:split", params: viewsSplitParams },
 };
 
@@ -594,7 +653,7 @@ export function gateRequest(message, { granted = [], channel = "", size = 0 } = 
   if (size > MAX_MESSAGE_BYTES) return deny("too_large");
   const spec = Object.prototype.hasOwnProperty.call(BRIDGE_METHODS, message.method) ? BRIDGE_METHODS[message.method] : null;
   if (!spec) return deny("unknown_method");
-  if (!granted.includes(spec.permission)) return deny("permission_denied");
+  if (spec.permission && !granted.includes(spec.permission)) return deny("permission_denied");
   const params = spec.params(message.params && typeof message.params === "object" && !Array.isArray(message.params) ? message.params : {});
   if (!params) return deny("bad_params");
   return { ok: true, id, method: message.method, params, bucket: spec.bucket || "" };
@@ -626,6 +685,41 @@ export function publicNode(unit, { body = false } = {}) {
   };
   if (body) out.body = String(unit.body || "").slice(0, 200000);
   return out;
+}
+
+// Sanitize command args before crossing the postMessage boundary into a
+// sandboxed plugin iframe: raw host unit objects are replaced with
+// `publicNode(arg)` only when the plugin holds `selection:read` or
+// `graph:read`, otherwise redacted to `{ uid }` (never leaking body, internal
+// DB id, media, comments, links, or source_ref).
+export function sanitizeCommandArgs(args, granted = []) {
+  if (!Array.isArray(args)) return [];
+  const perms = Array.isArray(granted) ? granted : [];
+  const canReadNode = perms.includes("selection:read") || perms.includes("graph:read");
+  const seen = new WeakSet();
+  const clean = (val, depth = 0) => {
+    if (val === null || val === undefined) return val;
+    const kind = typeof val;
+    if (kind === "string" || kind === "number" || kind === "boolean") return val;
+    if (kind !== "object") return undefined;
+    if (depth > 4 || seen.has(val)) return null;
+    if (typeof val.nodeType === "number") return undefined;
+    if (Array.isArray(val)) {
+      seen.add(val);
+      return val.slice(0, 100).map((item) => clean(item, depth + 1));
+    }
+    if (typeof val.uid === "string") {
+      return canReadNode ? publicNode(val) : { uid: val.uid };
+    }
+    seen.add(val);
+    const out = {};
+    for (const [k, v] of Object.entries(val)) {
+      const next = clean(v, depth + 1);
+      if (next !== undefined) out[k] = next;
+    }
+    return out;
+  };
+  return args.slice(0, 20).map((arg) => clean(arg, 0));
 }
 
 // The graph snapshot a plugin gets: nodes by uid, links between uids.

@@ -163,8 +163,16 @@
         register: function (id, title, handler, options) {
           var o = options || {};
           if (typeof title === "function") { handler = title; title = id; }
-          if (typeof handler === "function") commandHandlers[str(id)] = handler;
-          var params = { id: str(id), title: str(title || id) };
+          var key = str(id);
+          if (typeof handler === "function") {
+            commandHandlers[key] = handler;
+            if (queuedCommands[key] && queuedCommands[key].length) {
+              var pendingArgs = queuedCommands[key].slice();
+              delete queuedCommands[key];
+              pendingArgs.forEach(function (a) { try { handler.apply(null, a || []); } catch (e) { console.error(e); } });
+            }
+          }
+          var params = { id: key, title: str(title || id) };
           if (o.icon) params.icon = str(o.icon);
           if (o.category) params.category = str(o.category);
           if (o.when) params.when = str(o.when);
@@ -195,6 +203,13 @@
       ui: {
         openSplitWorkspace: function (spec) {
           return call("ui.split.open", spec || {});
+        },
+        closeSplitWorkspace: function (id) {
+          return call("ui.split.close", id ? { id: str(id) } : {});
+        },
+        setSlotHeight: function (height) {
+          var h = Number(height);
+          if (isFinite(h) && h > 0) post({ type: "ark-plugin-resize", height: Math.round(h) });
         },
         createSplitLayout: function (container, spec) {
           var root = container || document.getElementById("app") || document.body;
@@ -261,6 +276,8 @@
       }
     };
     var commandHandlers = {};
+    var queuedCommands = {};
+    var MAX_QUEUED_COMMANDS = 20;
     Object.defineProperty(api, "state", { get: function () { return state; } });
     window.addEventListener("message", function (event) {
       if (event.source !== window.parent) return;
@@ -277,7 +294,13 @@
         }
       } else if (data.type === "ark-plugin-command") {
         var fn = commandHandlers[data.id];
-        if (typeof fn === "function") { try { fn.apply(null, data.args || []); } catch (e) { console.error(e); } }
+        if (typeof fn === "function") {
+          try { fn.apply(null, data.args || []); } catch (e) { console.error(e); }
+        } else {
+          var queue = queuedCommands[data.id] || (queuedCommands[data.id] = []);
+          if (queue.length >= MAX_QUEUED_COMMANDS) queue.shift();
+          queue.push(data.args || []);
+        }
       } else if (data.type === "ark-plugin-event" && listeners[data.event]) {
         listeners[data.event].slice().forEach(function (fn) { try { fn(data.data || {}); } catch (e) { console.error(e); } });
       } else if (data.type === "ark-plugin-update") {
@@ -311,6 +334,16 @@
         else start();
       }
     };
+    function typingTarget(el) {
+      if (!el || typeof el !== "object") return false;
+      var tag = String(el.tagName || "").toUpperCase();
+      return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || Boolean(el.isContentEditable);
+    }
+    document.addEventListener("keydown", function (ev) {
+      if (ev.key === "Escape" && ev.isTrusted && !ev.defaultPrevented && !ev.isComposing && !typingTarget(ev.target)) {
+        post({ type: "ark-plugin-escape" });
+      }
+    });
     applyTheme();
     post({ type: "ark-plugin-ready" });
   }

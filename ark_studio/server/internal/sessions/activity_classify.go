@@ -32,11 +32,11 @@ var (
 		"run_shell_command", // Gemini CLI
 	)
 	activityOtherTools = set(
-		"killshell", "killbash", "taskstop", "kill_shell", "stop_task", "close_agent",
+		"killshell", "killbash", "taskstop", "kill_shell", "stop_task", "close_agent", "codex.close_agent",
 		"bashoutput", "taskoutput", "bash_output", "task_output",
 		"manage_task", "manage_subagents",
 	)
-	killTools = set("killshell", "killbash", "taskstop", "kill_shell", "stop_task", "close_agent")
+	killTools = set("killshell", "killbash", "taskstop", "kill_shell", "stop_task", "close_agent", "codex.close_agent")
 
 	// agyDirectBgOutputRe matches Antigravity's actual background-launch tool
 	// output (at the beginning of the output, after optional Created/Completed At
@@ -80,6 +80,14 @@ func isBackgroundInput(input *pyjson.Object) bool {
 		pyjson.Truthy(input.Value("IsDaemon")) ||
 		pyjson.Truthy(input.Value("is_daemon")) ||
 		pyjson.Truthy(input.Value("is_background"))
+}
+
+func isAsyncMeta(it *pyjson.Object) bool {
+	if it == nil {
+		return false
+	}
+	meta, _ := it.Value("meta").(*pyjson.Object)
+	return meta != nil && pyjson.Truthy(meta.Value("isAsync"))
 }
 
 // isSubagentToolItem reports whether a transcript item represents a sub-agent.

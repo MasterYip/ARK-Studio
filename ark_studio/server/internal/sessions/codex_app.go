@@ -1074,7 +1074,7 @@ func (m *Manager) codexNoteChildren(s *Session, it *pyjson.Object) []string {
 	pairs := map[string]string{}
 	switch strOr(it.Value("type")) {
 	case "collabAgentToolCall":
-		if strOr(it.Value("tool")) == "spawnAgent" {
+		if toolName := strOr(it.Value("tool")); toolName == "spawnAgent" || toolName == "spawn_agent" {
 			for _, thread := range stringsOfAny(it.Value("receiverThreadIds")) {
 				pairs[thread] = "codex-" + strOr(it.Value("id"))
 			}

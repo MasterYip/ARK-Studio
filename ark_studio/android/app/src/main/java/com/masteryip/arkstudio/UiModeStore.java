@@ -6,6 +6,8 @@ import android.content.SharedPreferences;
 
 import com.masteryip.arkstudio.api.ArkClient;
 import com.masteryip.arkstudio.data.AccountSession;
+import com.masteryip.arkstudio.model.MapScopeFoldState;
+import com.masteryip.arkstudio.model.NodeMarkers;
 import com.masteryip.arkstudio.model.SimpleCommentModel;
 import com.masteryip.arkstudio.model.SimpleFeedModel;
 import com.masteryip.arkstudio.model.WebRoutes;
@@ -52,6 +54,8 @@ public final class UiModeStore {
     private static final String KEY_CONTENT_SORT_LATEST = "content_sort_latest";
     private static final String KEY_CHOSEN = "ui_mode_chosen";
     private static final String KEY_FEED_HIDDEN_PROJECTS = "feed_hidden_projects";
+    private static final String KEY_MAP_SCOPE_FOLD = "map_scope_fold";
+    private static final String KEY_CUSTOM_BOOKMARK_FOLDERS = "custom_bookmark_folders";
 
     private UiModeStore() {}
 
@@ -220,6 +224,91 @@ public final class UiModeStore {
         if (c == null) return;
         boolean latest = mode == SimpleCommentModel.SortMode.LATEST;
         prefs(c).edit().putBoolean(KEY_CONTENT_SORT_LATEST, latest).apply();
+    }
+
+    private static String mapFoldPrefKey(AccountSession session, String projectId, String namespace) {
+        String prefix = scopePrefix(session);
+        String pid = projectId == null ? "" : projectId.trim();
+        if (pid.isEmpty() && session != null && session.projectId != null) {
+            pid = session.projectId.trim();
+        }
+        String ns = (namespace == null || namespace.trim().isEmpty()) ? "simple" : namespace.trim();
+        return prefix + KEY_MAP_SCOPE_FOLD + "|" + ns + "|" + pid;
+    }
+
+    /** Loads persisted Map / Topic explorer folded keys (defaulting to collapsed on first visit). */
+    public static Set<String> loadMapScopeClosed(
+            Context c, AccountSession session, String projectId, String namespace,
+            java.util.Collection<String> defaults) {
+        if (c == null) return MapScopeFoldState.decode(null, defaults);
+        String raw = prefs(c).getString(mapFoldPrefKey(session, projectId, namespace), null);
+        return MapScopeFoldState.decode(raw, defaults);
+    }
+
+    /** Persists Map / Topic explorer folded keys per (server, user, project, explorer namespace). */
+    public static void saveMapScopeClosed(
+            Context c, AccountSession session, String projectId, String namespace,
+            java.util.Collection<String> closed) {
+        if (c == null) return;
+        prefs(c).edit()
+                .putString(mapFoldPrefKey(session, projectId, namespace), MapScopeFoldState.encode(closed))
+                .apply();
+    }
+
+    private static String bookmarkFoldersPrefKey(AccountSession session) {
+        String prefix = scopePrefix(session);
+        return prefix.isEmpty() ? KEY_CUSTOM_BOOKMARK_FOLDERS : (prefix + KEY_CUSTOM_BOOKMARK_FOLDERS);
+    }
+
+    /** Loads locally persisted custom bookmark folders (MRU ordered) for the active server/user. */
+    public static List<String> loadCustomBookmarkFolders(Context c, AccountSession session) {
+        if (c == null) return new java.util.ArrayList<>();
+        return NodeMarkers.decodeFolderCatalog(prefs(c).getString(bookmarkFoldersPrefKey(session), ""));
+    }
+
+    /** Saves the custom bookmark folder catalog (MRU ordered) for the active server/user. */
+    public static void saveCustomBookmarkFolders(Context c, AccountSession session, java.util.Collection<String> folders) {
+        if (c == null) return;
+        prefs(c).edit()
+                .putString(bookmarkFoldersPrefKey(session), NodeMarkers.encodeFolderCatalog(folders))
+                .apply();
+    }
+
+    /** Adds or bumps {@code folderName} to the front (most-recently-used) of the local folder catalog. */
+    public static List<String> rememberCustomBookmarkFolder(Context c, AccountSession session, String folderName) {
+        String clean = NodeMarkers.sanitizeFolderName(folderName);
+        List<String> existing = loadCustomBookmarkFolders(c, session);
+        if (clean.isEmpty() || clean.indexOf(':') >= 0) return existing;
+        java.util.ArrayList<String> next = new java.util.ArrayList<>(existing.size() + 1);
+        next.add(clean);
+        for (String item : existing) {
+            if (!clean.equals(item)) next.add(item);
+        }
+        saveCustomBookmarkFolders(c, session, next);
+        return next;
+    }
+
+    /** Merges server-discovered custom bookmark folders into local storage without losing empty local folders. */
+    public static List<String> mergeCustomBookmarkFolders(
+            Context c, AccountSession session, java.util.Collection<String> discovered,
+            List<NodeMarkers.Group> groups) {
+        List<String> merged = NodeMarkers.mergeCustomFolderCatalog(
+                loadCustomBookmarkFolders(c, session), discovered, groups);
+        saveCustomBookmarkFolders(c, session, merged);
+        return merged;
+    }
+
+    /** Removes a custom folder from the local catalog (used when user deletes an empty local folder). */
+    public static List<String> removeCustomBookmarkFolder(Context c, AccountSession session, String folderName) {
+        List<String> existing = loadCustomBookmarkFolders(c, session);
+        if (folderName == null || folderName.trim().isEmpty()) return existing;
+        String target = folderName.trim();
+        java.util.ArrayList<String> next = new java.util.ArrayList<>();
+        for (String item : existing) {
+            if (!target.equals(item)) next.add(item);
+        }
+        saveCustomBookmarkFolders(c, session, next);
+        return next;
     }
 
     public static float fontScaleForLevel(int level) {

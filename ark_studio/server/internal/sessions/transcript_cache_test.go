@@ -101,3 +101,37 @@ func TestShapeTranscript(t *testing.T) {
 		t.Error("shaping does not change the cached transcript")
 	}
 }
+
+func TestActivityItemsPreservesReceiversObjectiveQuery(t *testing.T) {
+	items := []*pyjson.Object{
+		pyjson.NewObject(
+			"id", "c_close", "type", "tool", "name", "codex.close_agent", "status", "ok",
+			"input", pyjson.NewObject("receivers", []any{"thr_1", "thr_2"}),
+		),
+		pyjson.NewObject(
+			"id", "g_inv", "type", "tool", "name", "codebase_investigator", "status", "running",
+			"input", pyjson.NewObject("objective", "Map authentication flow"),
+		),
+		pyjson.NewObject(
+			"id", "g_help", "type", "tool", "name", "cli_help", "status", "running",
+			"input", pyjson.NewObject("query", "How to configure MCP"),
+		),
+	}
+	got := activityItems(items)
+	if len(got) != 3 {
+		t.Fatalf("expected 3 activity items, got %d", len(got))
+	}
+	in0 := got[0].(*pyjson.Object).Value("input").(*pyjson.Object)
+	recs, ok := in0.Value("receivers").([]any)
+	if !ok || len(recs) != 2 || recs[0] != "thr_1" || recs[1] != "thr_2" {
+		t.Fatalf("codex.close_agent input.receivers not preserved: %v", pyjson.Str(in0))
+	}
+	in1 := got[1].(*pyjson.Object).Value("input").(*pyjson.Object)
+	if strOr(in1.Value("objective")) != "Map authentication flow" {
+		t.Fatalf("codebase_investigator input.objective not preserved: %v", pyjson.Str(in1))
+	}
+	in2 := got[2].(*pyjson.Object).Value("input").(*pyjson.Object)
+	if strOr(in2.Value("query")) != "How to configure MCP" {
+		t.Fatalf("cli_help input.query not preserved: %v", pyjson.Str(in2))
+	}
+}

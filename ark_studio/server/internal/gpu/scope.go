@@ -144,7 +144,7 @@ func (sc Scope) redactErr(err error) error {
 }
 
 // memberServerFields are what a non-admin sees of a configured server.
-var memberServerFields = []string{"name", "tags", "enabled"}
+var memberServerFields = []string{"name", "tags", "enabled", "backend", "gpu"}
 
 func memberServer(server *pyjson.Object) *pyjson.Object {
 	out := pyjson.NewObject()

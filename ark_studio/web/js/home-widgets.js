@@ -1742,7 +1742,9 @@ function renderAgentsWidget(pulse, variant, {
       h("div", { class: "hw-title-row" },
         icon("sparkles", "sm"),
         h("b", { class: "hw-title" }, t("home.widget.agents")),
-        h("span", { class: `hw-count-pill ${ag.errored ? "bad" : ag.running ? "ok" : ""}`.trim(), title: summary }, summary)),
+        h("span", { class: `hw-count-pill ${ag.errored ? "bad" : ag.running ? "ok" : ""}`.trim(), title: summary }, summary),
+        ag.subagents_running > 0 ? h("span", { class: "hw-count-pill", dataset: { metric: "subagents" } }, t("home.widget.subagents_n", { n: ag.subagents_running })) : null,
+        ag.bg_tasks_running > 0 ? h("span", { class: "hw-count-pill", dataset: { metric: "bg_tasks" } }, t("home.widget.bg_tasks_n", { n: ag.bg_tasks_running })) : null),
       variantSwitcher("agents", variant, onSwitchVariant)),
     h("div", { class: "hw-body" }, body));
 }

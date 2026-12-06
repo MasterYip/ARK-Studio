@@ -1274,23 +1274,804 @@ func TestAntigravityScheduleWorkflowSwarmAndACPEpoch(t *testing.T) {
 		t.Fatalf("expected epoch-less ark_agy_subagent to match existing invoke_subagent without duplicating; got %d items", subCount)
 	}
 
-	// 3. ACP waiting session (meta status="running", turn_state="waiting", active_prompt_id=0)
-	// must NOT be treated as live-turn alive by antigravityProcessAlive.
+	// 3. ACP waiting session with live process (meta status="running", turn_state="waiting",
+	// active_prompt_id=0) MUST stay alive so async sub-agents and daemon background tasks
+	// survive turn boundaries, and become non-alive only once the ACP process exits.
 	m, err := Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
+	proc := &process{}
 	s := &Session{
 		ID:     "s_acp_wait",
 		Folder: t.TempDir(),
-		proc:   &process{}, // non-nil stub
+		proc:   proc,
 		Meta: pyjson.NewObject(
 			"id", "s_acp_wait", "platform", PlatformAntigravity,
 			"status", "running", "turn_state", "waiting", "stream_input", true,
 			"antigravity_acp", pyjson.NewObject("phase", "ready", "session_id", testAgyParent, "active_prompt_id", int64(0)),
 		),
 	}
+	if alive, _ := m.antigravityProcessAlive(s); !alive {
+		t.Fatal("ACP session with live process waiting between turns must remain alive for async subagents/daemons")
+	}
+	proc.exited.Store(true)
 	if alive, _ := m.antigravityProcessAlive(s); alive {
-		t.Fatal("ACP session waiting between turns (active_prompt_id=0, turn_state=waiting) must not be reported alive")
+		t.Fatal("ACP session must not be reported alive after its process exited")
+	}
+}
+
+func TestAntigravityACPNoHistoricalSubagentHijack(t *testing.T) {
+	gemDir := t.TempDir()
+	t.Setenv("AGY_GEMINI_DIR", gemDir)
+
+	parentConv := "7780d8c5-f314-422f-b2f6-d17da4ef57ee"
+	oldChild := "bbbb1111-2222-4333-8444-555555550001"
+	newChild := "bbbb1111-2222-4333-8444-555555550002"
+	oldChildPath := filepath.Join(gemDir, "antigravity-cli", "brain", oldChild, ".system_generated", "logs", "transcript.jsonl")
+	newChildPath := filepath.Join(gemDir, "antigravity-cli", "brain", newChild, ".system_generated", "logs", "transcript.jsonl")
+	writeAgyTranscript(t, filepath.Dir(oldChildPath), "transcript.jsonl",
+		`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-01T00:00:05Z","content":"Old completed run."}`,
+	)
+	parentLogs := filepath.Join(gemDir, "antigravity-cli", "brain", parentConv, ".system_generated", "logs")
+	oldTime := time.Now().UTC().Add(-2 * time.Hour).Format(time.RFC3339Nano)
+	writeAgyTranscript(t, parentLogs, "transcript_full.jsonl",
+		`{"step_index":10,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"`+oldTime+`","tool_calls":[{"name":"invoke_subagent","args":{"Role":"\"Old Research Agent\"","TypeName":"\"self\"","Prompt":"\"Old historical task\""}}]}`,
+		`{"step_index":11,"source":"MODEL","type":"GENERIC","status":"DONE","created_at":"`+oldTime+`","content":"Created the following subagent:\n{\"conversationId\": \"`+oldChild+`\", \"logAbsoluteUri\": \"file://`+oldChildPath+`\"}"}`,
+	)
+
+	m, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &Session{
+		ID:     "s_acp_no_hijack",
+		Folder: t.TempDir(),
+		m:      m,
+		proc:   &process{},
+		Meta: pyjson.NewObject(
+			"id", "s_acp_no_hijack", "platform", PlatformAntigravity,
+			"status", "running", "turn_state", "running", "stream_input", true,
+			"native_session_id", parentConv,
+			"antigravity_acp", pyjson.NewObject("phase", "ready", "session_id", parentConv, "active_prompt_id", int64(1)),
+		),
+	}
+	m.sessions[s.ID] = s
+
+	// 1. Live ACP invoke_subagent DONE before transcript_full.jsonl flushes newChild:
+	// MUST NOT hijack oldChild via TypeName-only fallback, and MUST preserve real Role & Prompt.
+	args := pyjson.NewObject("Role", "Fresh Backend Fixer", "TypeName", "self", "Prompt", "Fix telemetry bug")
+	lines := m.agyACPUpdate(s, pyjson.NewObject(
+		"sessionId", parentConv,
+		"update", pyjson.NewObject(
+			"sessionUpdate", "tool_call_update",
+			"toolCallId", "call-fresh-1",
+			"name", "invoke_subagent",
+			"args", args,
+			"status", "completed",
+		),
+	))
+	if len(lines) != 1 {
+		t.Fatalf("expected 1 step_update line, got %d", len(lines))
+	}
+	if strings.Contains(lines[0], oldChild) || strings.Contains(lines[0], "Old Research Agent") {
+		t.Fatalf("ACP hijacked historical subagent: %s", lines[0])
+	}
+	if !strings.Contains(lines[0], "Fresh Backend Fixer") || !strings.Contains(lines[0], "Fix telemetry bug") {
+		t.Fatalf("ACP lost live Role/Prompt parameters: %s", lines[0])
+	}
+	// Feed to observeAntigravityActivity and stdout.jsonl so watcher tracks it unresolved.
+	m.observeAntigravityActivity(s, lines[0])
+	m.appendEvent(s, "stdout", lines[0], "")
+
+	// 2. Now agy flushes transcript_full.jsonl with interleaved read_file + invoke_subagent
+	// (testing that agyParentIndex.sync pairs the subagent result to invoke_subagent, not pending[0]!).
+	nowStr := time.Now().UTC().Format(time.RFC3339Nano)
+	writeAgyTranscript(t, filepath.Dir(newChildPath), "transcript.jsonl",
+		`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"`+nowStr+`","tool_calls":[{"name":"read_file","args":{"Path":"\"busy.go\""}}]}`,
+	)
+	f, err := os.OpenFile(filepath.Join(parentLogs, "transcript_full.jsonl"), os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = f.WriteString(
+		`{"step_index":50,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"` + nowStr + `","tool_calls":[{"name":"read_file","args":{"Path":"\"README.md\""}},{"name":"invoke_subagent","args":{"Role":"\"Fresh Backend Fixer\"","TypeName":"\"self\"","Prompt":"\"Fix telemetry bug\""}}]}` + "\n" +
+			`{"step_index":51,"source":"MODEL","type":"GENERIC","status":"DONE","created_at":"` + nowStr + `","content":"Created the following subagent:\n{\"conversationId\": \"` + newChild + `\", \"logAbsoluteUri\": \"file://` + newChildPath + `\"}"}` + "\n" +
+			`{"step_index":52,"source":"MODEL","type":"GENERIC","status":"DONE","created_at":"` + nowStr + `","content":"file contents"}` + "\n",
+	)
+	_ = f.Close()
+
+	// Watcher scan resolves the unresolved tracked subagent cleanly to newChild.
+	v, ok := agyLive.Load(s)
+	if !ok {
+		t.Fatal("expected agyLive state")
+	}
+	lst := v.(*agyLiveState)
+	lst.mu.Lock()
+	m.antigravitySubagentsScanLocked(s, lst, true, lst.turnAt)
+	lst.mu.Unlock()
+
+	if len(lst.agents) != 1 || lst.agents[0].ConversationID != newChild {
+		t.Fatalf("expected watcher to resolve to %s, got %+v", newChild, lst.agents)
+	}
+	// Mark newChild used in ACP state and verify a second call with the same Role does not reuse it.
+	m.mu.Lock()
+	agyACPToolMetaLocked(agyACPStateLocked(s), "used_subagents").Set(newChild, true)
+	m.mu.Unlock()
+	lines2 := m.agyACPUpdate(s, pyjson.NewObject(
+		"sessionId", parentConv,
+		"update", pyjson.NewObject(
+			"sessionUpdate", "tool_call_update",
+			"toolCallId", "call-fresh-2",
+			"name", "invoke_subagent",
+			"args", args,
+			"status", "completed",
+		),
+	))
+	if len(lines2) == 1 && (strings.Contains(lines2[0], newChild) || strings.Contains(lines2[0], oldChild)) {
+		t.Fatalf("used_subagents did not prevent reusing %s: %s", newChild, lines2[0])
+	}
+}
+
+func TestAntigravityACPEpochStepCollisionDoesNotCorruptOldTool(t *testing.T) {
+	parentConv := "8890d8c5-f314-422f-b2f6-d17da4ef57ee"
+	childConv := "cccc1111-2222-4333-8444-555555550001"
+	b := newTranscriptBuilder(TranscriptInput{SessionID: "s_epoch_coll", Platform: PlatformAntigravity})
+	lines := []string{
+		agyLogLine(map[string]any{"event": "init", "conversation_id": parentConv, "init": map[string]any{}}),
+		// Epoch 0 step 2 is run_command ("git status").
+		agyLogLine(map[string]any{
+			"event": "step_update",
+			"step_update": map[string]any{
+				"conversation_id": parentConv, "step_index": 2, "state": "DONE",
+				"step_type": "tool", "tool_name": "run_command",
+				"tool_info": map[string]any{"name": "run_command", "parameters": map[string]any{"CommandLine": "git status"}, "output": "clean"},
+			},
+		}),
+		// New ACP process init starts epoch 1, resetting step_index to 2 for invoke_subagent.
+		agyLogLine(map[string]any{"event": "init", "conversation_id": parentConv, "init": map[string]any{}}),
+		agyLogLine(map[string]any{
+			"event": "step_update",
+			"step_update": map[string]any{
+				"conversation_id": parentConv, "step_index": 2, "state": "DONE",
+				"step_type": "subagent", "tool_name": "invoke_subagent",
+				"subagent_info": map[string]any{
+					"subagents": []any{map[string]any{
+						"role": "Verifier", "type_name": "self", "conversation_id": childConv,
+					}},
+				},
+			},
+		}),
+		// Synthetic ark_agy_subagent arrives with epoch-less call_id "agy-<parent>-2" (collides with epoch 0 run_command!).
+		agyLogLine(map[string]any{
+			"event": "ark_agy_subagent", "call_id": "agy-" + parentConv + "-2",
+			"conversation_id": childConv, "role": "Verifier", "type_name": "self",
+			"status": "completed", "total_tokens": 4200, "live": true,
+		}),
+	}
+	var outObjs []*pyjson.Object
+	for _, l := range lines {
+		outObjs = append(outObjs, pyjson.NewObject("t", NowISO(), "line", l))
+	}
+	b.feed(transcriptRows(outObjs, nil, 0, 0))
+
+	oldCmd := b.tools["agy-"+parentConv+"-2"]
+	if oldCmd == nil || strOr(oldCmd.Value("name")) != "run_command" {
+		t.Fatalf("epoch-0 run_command missing or corrupted: %v", oldCmd)
+	}
+	if oldCmd.Value("task") != nil {
+		t.Fatalf("epoch-0 run_command must NOT have subagent task attached: %v", pyjson.Str(oldCmd))
+	}
+	subTool := b.tools["agy-"+parentConv+"-r1-2"]
+	if subTool == nil || strOr(subTool.Value("name")) != "invoke_subagent" {
+		t.Fatalf("epoch-1 invoke_subagent missing: %v", subTool)
+	}
+	subTask := objOr(subTool.Value("task"))
+	if strOr(subTask.Value("status")) != "completed" || intOr(subTask.Value("total_tokens"), 0) != 4200 {
+		t.Fatalf("epoch-1 invoke_subagent did not receive subagent event: %v", pyjson.Str(subTask))
+	}
+}
+
+func TestAntigravityACPSubagentSurvivesTurnEnd(t *testing.T) {
+	gemDir := t.TempDir()
+	t.Setenv("AGY_GEMINI_DIR", gemDir)
+
+	parentConv := "99a0d8c5-f314-422f-b2f6-d17da4ef57ee"
+	childConv := "dddd1111-2222-4333-8444-555555550001"
+	childPath := filepath.Join(gemDir, "antigravity-cli", "brain", childConv, ".system_generated", "logs", "transcript.jsonl")
+	startAt := time.Now().UTC().Format(time.RFC3339Nano)
+	writeAgyTranscript(t, filepath.Dir(childPath), "transcript.jsonl",
+		`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"`+startAt+`","tool_calls":[{"name":"run_command","args":{"CommandLine":"\"go test ./...\""}}]}`,
+	)
+
+	m, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	proc := &process{}
+	s := &Session{
+		ID: "s_20261206010000aaaa01", Folder: t.TempDir(), m: m, proc: proc,
+		Meta: pyjson.NewObject(
+			"id", "s_20261206010000aaaa01", "platform", PlatformAntigravity,
+			"status", "running", "turn_state", "running", "stream_input", true,
+			"started_at", startAt, "native_session_id", parentConv,
+			"antigravity_acp", pyjson.NewObject("phase", "ready", "session_id", parentConv, "active_prompt_id", int64(1)),
+		),
+	}
+	m.sessions[s.ID] = s
+	m.order = append(m.order, s.ID)
+
+	launchLine := agyLogLine(map[string]any{
+		"event": "step_update",
+		"step_update": map[string]any{
+			"conversation_id": parentConv, "step_index": 3, "state": "DONE",
+			"step_type": "subagent", "tool_name": "invoke_subagent",
+			"subagent_info": map[string]any{
+				"subagents": []any{map[string]any{
+					"role": "Async Worker", "type_name": "self",
+					"conversation_id": childConv, "log_uri": "file://" + childPath,
+				}},
+			},
+		},
+	})
+	m.observeAntigravityActivity(s, launchLine)
+	m.appendEvent(s, "stdout", launchLine, "")
+
+	// Simulate ACP session/prompt return (turn ends, turn_state -> waiting, ACP process stays running).
+	m.mu.Lock()
+	s.Meta.Set("turn_state", "waiting")
+	agyACPStateLocked(s).Set("active_prompt_id", int64(0))
+	m.mu.Unlock()
+	m.antigravityAfterACPTurn(s)
+
+	if alive, _ := m.antigravityProcessAlive(s); !alive {
+		t.Fatal("ACP process must remain alive after turn end")
+	}
+	if b := m.Busy(s); b.Subagents != 1 {
+		t.Fatalf("after ACP turn end Busy(s) = %+v, want Subagents=1", b)
+	}
+	tr, err := m.TranscriptPage(s.ID, TranscriptOptions{Tail: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var subTask *pyjson.Object
+	for _, it := range objects(tr.Value("items")) {
+		if it.Value("type") == "tool" && strOr(it.Value("name")) == "invoke_subagent" {
+			subTask = objOr(it.Value("task"))
+		}
+	}
+	if strOr(subTask.Value("status")) != "running" {
+		t.Fatalf("subagent status after ACP turn end = %q, want running", strOr(subTask.Value("status")))
+	}
+
+	// Verify re-activation: if task had been marked stopped/interrupted, fresh child activity
+	// newer than ended_at while ACP is alive re-activates it back to running.
+	endedEarlier := time.Now().UTC().Add(-2 * time.Second).Format(time.RFC3339Nano)
+	fresher := time.Now().UTC().Add(2 * time.Second).Format(time.RFC3339Nano)
+	c := m.transcriptCacheFor(s.ID)
+	c.mu.Lock()
+	for _, it := range c.b.items {
+		if it.Value("type") == "tool" && strOr(it.Value("name")) == "invoke_subagent" {
+			objOr(it.Value("task")).Set("status", "stopped").Set("reason", "interrupted").Set("ended_at", endedEarlier)
+		}
+	}
+	c.last = nil
+	c.mu.Unlock()
+	f, err := os.OpenFile(childPath, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = f.WriteString(`{"step_index":2,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"` + fresher + `","tool_calls":[{"name":"read_file","args":{"Path":"\"a.go\""}}]}` + "\n")
+	_ = f.Close()
+	if b := m.Busy(s); b.Subagents != 1 {
+		t.Fatalf("expected stopped/interrupted subagent with fresher activity to re-activate, Busy=%+v", b)
+	}
+
+	// Now ACP process actually exits -> antigravityAfterTurn settles to stopped/interrupted.
+	proc.exited.Store(true)
+	oldSettle := agyRolloutSettle
+	agyRolloutSettle = 0
+	defer func() { agyRolloutSettle = oldSettle }()
+	m.antigravityAfterTurn(s)
+	if b := m.Busy(s); b.Subagents != 0 {
+		t.Fatalf("after ACP process exit Busy(s) = %+v, want Subagents=0", b)
+	}
+	trAfter, err := m.TranscriptPage(s.ID, TranscriptOptions{Tail: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, it := range objects(trAfter.Value("items")) {
+		if it.Value("type") == "tool" && strOr(it.Value("name")) == "invoke_subagent" {
+			tk := objOr(it.Value("task"))
+			if strOr(tk.Value("status")) != "stopped" || strOr(tk.Value("reason")) != "interrupted" {
+				t.Fatalf("after ACP exit want stopped/interrupted, got %v", pyjson.Str(tk))
+			}
+		}
+	}
+}
+
+func TestAntigravityChildWaitingOnOwnBgTaskDoesNotFlapCompleted(t *testing.T) {
+	childConv := "eeee1111-2222-4333-8444-555555550001"
+	dir := t.TempDir()
+	path := filepath.Join(dir, "transcript.jsonl")
+	writeAgyTranscript(t, dir, "transcript.jsonl",
+		`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-06T01:00:00Z","tool_calls":[{"name":"run_command","args":{"CommandLine":"\"go test ./...\""}}]}`,
+		`{"step_index":2,"source":"MODEL","type":"GENERIC","status":"RUNNING","created_at":"2026-12-06T01:00:01Z","content":"Tool is running as a background task with task id: `+childConv+`/task-2"}`,
+		`{"step_index":3,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-06T01:00:02Z","content":"Waiting for the background test run to finish."}`,
+	)
+	c := agyChildFor(path, childConv)
+	c.mu.Lock()
+	c.sync("Run tests")
+	st := c.state()
+	c.mu.Unlock()
+	if st.Status != "running" {
+		t.Fatalf("child waiting on its own background task flapped to %q, want running", st.Status)
+	}
+
+	// Background task completes via SYSTEM_MESSAGE, then child produces final answer.
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = f.WriteString(
+		`{"step_index":4,"source":"SYSTEM","type":"SYSTEM_MESSAGE","status":"DONE","created_at":"2026-12-06T01:00:10Z","content":"Task id \"` + childConv + `/task-2\" finished with result: Command exited with code 0."}` + "\n" +
+			`{"step_index":5,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-06T01:00:11Z","content":"All tests passed."}` + "\n",
+	)
+	_ = f.Close()
+
+	c.mu.Lock()
+	c.sync("Run tests")
+	st = c.state()
+	c.mu.Unlock()
+	if st.Status != "completed" {
+		t.Fatalf("after child bg task finished want completed, got %q", st.Status)
+	}
+}
+
+func TestAntigravityReconcileAdvancesSignature(t *testing.T) {
+	gemDir := t.TempDir()
+	t.Setenv("AGY_GEMINI_DIR", gemDir)
+
+	parentConv := "aab0d8c5-f314-422f-b2f6-d17da4ef57ee"
+	childConv := "ffff1111-2222-4333-8444-555555550001"
+	childPath := filepath.Join(gemDir, "antigravity-cli", "brain", childConv, ".system_generated", "logs", "transcript.jsonl")
+	nowStr := time.Now().UTC().Format(time.RFC3339Nano)
+	writeAgyTranscript(t, filepath.Dir(childPath), "transcript.jsonl",
+		`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"`+nowStr+`","tool_calls":[{"name":"read_file","args":{"Path":"\"a.go\""}}]}`,
+	)
+
+	m, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	proc := &process{}
+	s := &Session{
+		ID: "s_20261206010000aaaa02", Folder: t.TempDir(), m: m, proc: proc,
+		Meta: pyjson.NewObject(
+			"id", "s_20261206010000aaaa02", "platform", PlatformAntigravity,
+			"status", "running", "turn_state", "running", "stream_input", true,
+			"started_at", nowStr, "native_session_id", parentConv,
+			"antigravity_acp", pyjson.NewObject("phase", "ready", "session_id", parentConv, "active_prompt_id", int64(1)),
+		),
+	}
+	m.sessions[s.ID] = s
+	m.order = append(m.order, s.ID)
+	m.appendEvent(s, "stdout", agyLogLine(map[string]any{
+		"event": "step_update",
+		"step_update": map[string]any{
+			"conversation_id": parentConv, "step_index": 1, "state": "DONE",
+			"step_type": "subagent", "tool_name": "invoke_subagent",
+			"subagent_info": map[string]any{
+				"subagents": []any{map[string]any{
+					"role": "Sig Tester", "type_name": "self",
+					"conversation_id": childConv, "log_uri": "file://" + childPath,
+				}},
+			},
+		},
+	}), "")
+
+	p1, err := m.TranscriptPage(s.ID, TranscriptOptions{Tail: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sig1 := strOr(p1.Value("signature"))
+	if sig1 == "" {
+		t.Fatal("expected non-empty initial signature")
+	}
+
+	// Update ONLY child transcript on disk (no new parent stdout.jsonl lines).
+	f, err := os.OpenFile(childPath, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = f.WriteString(`{"step_index":2,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"` + time.Now().UTC().Add(time.Second).Format(time.RFC3339Nano) + `","total_tokens":1500,"content":"Finished work cleanly."}` + "\n")
+	_ = f.Close()
+
+	p2, err := m.TranscriptPage(s.ID, TranscriptOptions{Tail: 50, Known: sig1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pyjson.Truthy(p2.Value("unchanged")) {
+		t.Fatalf("expected signature to advance on in-place reconcile, got unchanged=true (sig=%q)", sig1)
+	}
+	if strOr(p2.Value("signature")) == sig1 {
+		t.Fatalf("signature did not advance: %q", sig1)
+	}
+	foundCompleted := false
+	for _, it := range objects(p2.Value("items")) {
+		if it.Value("type") == "tool" && strOr(it.Value("name")) == "invoke_subagent" {
+			tk := objOr(it.Value("task"))
+			if strOr(tk.Value("status")) == "completed" && intOr(tk.Value("total_tokens"), 0) == 1500 {
+				foundCompleted = true
+			}
+		}
+	}
+	if !foundCompleted {
+		t.Fatalf("expected updated completed task with 1500 tokens, got %v", pyjson.Str(p2.Value("items")))
+	}
+}
+
+func TestAntigravityACPBackgroundTaskReconcilesNoDoubleCount(t *testing.T) {
+	parentConv := "bbc0d8c5-f314-422f-b2f6-d17da4ef57ee"
+	b := newTranscriptBuilder(TranscriptInput{SessionID: "s_acp_bg", Platform: PlatformAntigravity})
+
+	// 1. ACP emits run_command (step_index=2, IsDaemon=true) DONE with empty output (omitted rawOutput).
+	stepLine := agyLogLine(map[string]any{
+		"event": "step_update",
+		"step_update": map[string]any{
+			"conversation_id": parentConv, "step_index": 2, "state": "DONE",
+			"step_type": "tool", "tool_name": "run_command",
+			"tool_info": map[string]any{
+				"name": "run_command",
+				"parameters": map[string]any{
+					"CommandLine": "npm run dev",
+					"toolSummary": "Run dev server",
+					"IsDaemon":    true,
+				},
+			},
+		},
+	})
+	b.feed(transcriptRows([]*pyjson.Object{pyjson.NewObject("t", "2026-12-06T02:00:00Z", "line", stepLine)}, nil, 0, 0))
+	if busy := busyFromItems(b.items); busy.Background != 1 {
+		t.Fatalf("IsDaemon run_command with empty ACP output must stay running; busy=%+v", busy)
+	}
+
+	// 2. Disk brain transcript watcher emits ark_agy_bg_task with brain step_index=17.
+	bgLine := agyLogLine(map[string]any{
+		"event":           "ark_agy_bg_task",
+		"conversation_id": parentConv,
+		"step_index":      17,
+		"task_id":         parentConv + "/task-17",
+		"description":     "Run dev server",
+		"status":          "running",
+		"started_at":      "2026-12-06T02:00:00Z",
+		"live":            true,
+	})
+	b.feed(transcriptRows([]*pyjson.Object{pyjson.NewObject("t", "2026-12-06T02:00:02Z", "line", bgLine)}, nil, 1, 0))
+
+	// Must NOT double-count (must correlate and re-key the synthetic task, not create an orphan {type:"task"}!).
+	if busy := busyFromItems(b.items); busy.Background != 1 {
+		t.Fatalf("correlated ACP bg task double-counted; busy=%+v items=%v", busy, pyjson.Str(b.items))
+	}
+	for _, it := range b.items {
+		if it.Value("type") == "task" {
+			t.Fatalf("unexpected orphan {type:task} item created: %v", pyjson.Str(it))
+		}
+	}
+	tool := b.tools["agy-"+parentConv+"-2"]
+	if strOr(objOr(tool.Value("task")).Value("id")) != parentConv+"/task-17" {
+		t.Fatalf("expected synthetic task re-keyed to %s/task-17, got %v", parentConv, pyjson.Str(tool.Value("task")))
+	}
+
+	// 3. manage_task(kill) with real TaskId cleanly stops the correlated task!
+	killLine := agyLogLine(map[string]any{
+		"event": "step_update",
+		"step_update": map[string]any{
+			"conversation_id": parentConv, "step_index": 5, "state": "DONE",
+			"step_type": "tool", "tool_name": "manage_task",
+			"tool_info": map[string]any{
+				"name":       "manage_task",
+				"parameters": map[string]any{"Action": "kill", "TaskId": parentConv + "/task-17"},
+				"output":     `Task "` + parentConv + `/task-17" cancelled.`,
+			},
+		},
+	})
+	b.feed(transcriptRows([]*pyjson.Object{pyjson.NewObject("t", "2026-12-06T02:01:00Z", "line", killLine)}, nil, 2, 0))
+	if busy := busyFromItems(b.items); busy.Background != 0 {
+		t.Fatalf("after manage_task(kill) busy=%+v, want Background=0", busy)
+	}
+	if strOr(objOr(tool.Value("task")).Value("status")) != "stopped" {
+		t.Fatalf("after manage_task(kill) task status = %q, want stopped", strOr(objOr(tool.Value("task")).Value("status")))
+	}
+}
+
+func TestAntigravityChildPendingBgNoFalsePositiveAndClearing(t *testing.T) {
+	childConv := "child111-1111-4111-8111-111111111111"
+	dir := t.TempDir()
+	path := filepath.Join(dir, "transcript.jsonl")
+
+	// (a) A DONE read_file GENERIC step quoting background-task phrasing (foreign or own ID)
+	// must NEVER inject phantom IDs into pendingBg or stick the child running.
+	lines := []string{
+		`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-06T03:00:00Z","tool_calls":[{"name":"read_file","args":{"Path":"\"test.log\""}}]}`,
+		`{"step_index":2,"source":"MODEL","type":"GENERIC","status":"DONE","created_at":"2026-12-06T03:00:01Z","content":"Quoted log:\nTool is running as a background task with task id: other/task-1\nTool is running as a background task with task id: ` + childConv + `/task-9"}`,
+		`{"step_index":3,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-06T03:00:02Z","content":"Finished reading logs."}`,
+	}
+	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c := agyChildFor(path, childConv)
+	c.mu.Lock()
+	c.sync("Read test logs")
+	st := c.state()
+	pendingCount := len(c.pendingBg)
+	c.mu.Unlock()
+	if pendingCount != 0 || st.Status != "completed" {
+		t.Fatalf("(a) quoted DONE output stuck child: pendingBg=%d status=%q", pendingCount, st.Status)
+	}
+
+	// (b1) Real RUNNING background task cleared by SYSTEM_MESSAGE with JSON "sender" (no sender= in content).
+	appendLine := func(line string) {
+		f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = f.WriteString(line + "\n")
+		_ = f.Close()
+	}
+	appendLine(`{"step_index":4,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-06T03:01:00Z","tool_calls":[{"name":"run_command","args":{"CommandLine":"\"sleep 5\""}}]}`)
+	appendLine(`{"step_index":5,"source":"MODEL","type":"GENERIC","status":"RUNNING","created_at":"2026-12-06T03:01:01Z","content":"Tool is running as a background task with task id: ` + childConv + `/task-5"}`)
+	appendLine(`{"step_index":6,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-06T03:01:02Z","content":"Waiting on task-5."}`)
+	c.mu.Lock()
+	c.sync("Read test logs")
+	st = c.state()
+	c.mu.Unlock()
+	if st.Status != "running" {
+		t.Fatalf("(b1) child with live bg task-5 should stay running, got %q", st.Status)
+	}
+	appendLine(`{"step_index":7,"source":"SYSTEM","type":"SYSTEM_MESSAGE","sender":"` + childConv + `/task-5","created_at":"2026-12-06T03:01:05Z","content":"Command exited with code 0."}`)
+	appendLine(`{"step_index":8,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-06T03:01:06Z","content":"Task 5 finished."}`)
+	c.mu.Lock()
+	c.sync("Read test logs")
+	st = c.state()
+	pendingCount = len(c.pendingBg)
+	c.mu.Unlock()
+	if pendingCount != 0 || st.Status != "completed" {
+		t.Fatalf("(b1) JSON sender SYSTEM_MESSAGE did not clear pendingBg: pendingBg=%d status=%q", pendingCount, st.Status)
+	}
+
+	// (b2) Real RUNNING background task cleared by GENERIC manage_task terminal status.
+	appendLine(`{"step_index":9,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-06T03:02:00Z","tool_calls":[{"name":"run_command","args":{"CommandLine":"\"sleep 5\""}}]}`)
+	appendLine(`{"step_index":10,"source":"MODEL","type":"GENERIC","status":"RUNNING","created_at":"2026-12-06T03:02:01Z","content":"Tool is running as a background task with task id: ` + childConv + `/task-10"}`)
+	appendLine(`{"step_index":11,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-06T03:02:02Z","tool_calls":[{"name":"manage_task","args":{"Action":"\"status\""}}]}`)
+	appendLine(`{"step_index":12,"source":"MODEL","type":"GENERIC","status":"DONE","created_at":"2026-12-06T03:02:03Z","content":"Task: ` + childConv + `/task-10\nStatus: DONE\nLog: /tmp/task-10.log"}`)
+	appendLine(`{"step_index":13,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-06T03:02:04Z","content":"Task 10 done."}`)
+	c.mu.Lock()
+	c.sync("Read test logs")
+	st = c.state()
+	pendingCount = len(c.pendingBg)
+	c.mu.Unlock()
+	if pendingCount != 0 || st.Status != "completed" {
+		t.Fatalf("(b2) manage_task DONE did not clear pendingBg: pendingBg=%d status=%q", pendingCount, st.Status)
+	}
+
+	// (b3) Real RUNNING background task cleared by subsequent same-step GENERIC DONE.
+	appendLine(`{"step_index":14,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-06T03:03:00Z","tool_calls":[{"name":"run_command","args":{"CommandLine":"\"sleep 5\""}}]}`)
+	appendLine(`{"step_index":15,"source":"MODEL","type":"GENERIC","status":"RUNNING","created_at":"2026-12-06T03:03:01Z","content":"Tool is running as a background task with task id: ` + childConv + `/task-15"}`)
+	appendLine(`{"step_index":15,"source":"MODEL","type":"GENERIC","status":"DONE","created_at":"2026-12-06T03:03:05Z","content":"Command exited with code 0."}`)
+	appendLine(`{"step_index":16,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-06T03:03:06Z","content":"Task 15 done."}`)
+	c.mu.Lock()
+	c.sync("Read test logs")
+	st = c.state()
+	pendingCount = len(c.pendingBg)
+	c.mu.Unlock()
+	if pendingCount != 0 || st.Status != "completed" {
+		t.Fatalf("(b3) same-step GENERIC DONE did not clear pendingBg: pendingBg=%d status=%q", pendingCount, st.Status)
+	}
+}
+
+func TestAntigravityParentIndexOutOfOrderGenericAndSameRoleSharing(t *testing.T) {
+	geminiDir := t.TempDir()
+	t.Setenv("AGY_GEMINI_DIR", geminiDir)
+	parentConv := "7700d8c5-aaaa-4bbb-8ccc-111122223333"
+	child1 := "11111111-aaaa-4bbb-8ccc-111122223333"
+	parentLog := filepath.Join(geminiDir, "antigravity-cli", "brain", parentConv, ".system_generated", "logs", "transcript_full.jsonl")
+	if err := os.MkdirAll(filepath.Dir(parentLog), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	child1Log := filepath.Join(geminiDir, "antigravity-cli", "brain", child1, ".system_generated", "logs", "transcript.jsonl")
+
+	// (a) Parallel [invoke_subagent, read_file] where read_file completes BEFORE invoke_subagent.
+	lines := []string{
+		`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"` + now + `","tool_calls":[{"name":"invoke_subagent","args":{"Role":"\"Worker\"","TypeName":"\"self\"","Prompt":"\"Prompt Alpha\""}},{"name":"read_file","args":{"Path":"\"README.md\""}}]}`,
+		`{"step_index":2,"source":"MODEL","type":"GENERIC","status":"DONE","created_at":"` + now + `","content":"file contents of README.md"}`,
+		`{"step_index":3,"source":"MODEL","type":"GENERIC","status":"DONE","created_at":"` + now + `","content":"Created subagent:\n{\"conversationId\":\"` + child1 + `\",\"logAbsoluteUri\":\"file://` + child1Log + `\"}"}`,
+	}
+	if err := os.WriteFile(parentLog, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	idx := agyParentIndexFor(parentLog)
+	idx.mu.Lock()
+	idx.sync()
+	entries := append([]agyParentSubagentEntry(nil), idx.entries...)
+	idx.mu.Unlock()
+	if len(entries) != 1 {
+		t.Fatalf("(a) expected 1 subagent entry, got %+v", entries)
+	}
+	if entries[0].Role != "Worker" || entries[0].Prompt != "Prompt Alpha" || entries[0].ConversationID != child1 {
+		t.Fatalf("(a) out-of-order read_file dropped invoke_subagent metadata: %+v", entries[0])
+	}
+
+	// (b) Explicit prompt mismatch must NEVER match via Pass 2 even when used is empty.
+	argsBeta := pyjson.NewObject("Role", "Worker", "TypeName", "self", "Prompt", "Prompt Beta")
+	if e, ok := agyResolveParentSubagentSince(parentConv, geminiDir, argsBeta, map[string]bool{}, time.Time{}); ok {
+		t.Fatalf("(b) Pass 2 must not override explicit prompt mismatch, got %+v", e)
+	}
+
+	// (c) Two same-role "Worker" subagents where #1 was watcher-resolved before #2's ACP update runs:
+	// #2 (even with empty Prompt) must NOT hijack #1's ConversationID because usedMap is seeded
+	// from agyLive AND watcher syncs used_subagents.
+	m, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &Session{
+		ID: "s_acp_share", Folder: t.TempDir(), m: m, proc: &process{},
+		Meta: pyjson.NewObject(
+			"id", "s_acp_share", "platform", PlatformAntigravity,
+			"stream_input", true, "status", "running",
+			"antigravity_acp", pyjson.NewObject("session_id", parentConv),
+		),
+	}
+	// Watcher tracks subagent #1 (unresolved initially) and resolves it to child1.
+	lst := getAgyLiveState(s, s.proc)
+	lst.mu.Lock()
+	lst.convID = parentConv
+	lst.geminiDir = geminiDir
+	tr1 := &agyTrackedSubagent{CallID: "agy-" + parentConv + "-1", Role: "Worker", TypeName: "self", Prompt: "Prompt Alpha", StartedAt: now}
+	lst.agents = append(lst.agents, tr1)
+	lst.byCall[tr1.CallID] = tr1
+	m.antigravitySubagentsScanLocked(s, lst, true, time.Now().Add(-time.Minute))
+	resolved1 := tr1.ConversationID
+	lst.mu.Unlock()
+	if resolved1 != child1 {
+		t.Fatalf("(c) watcher did not resolve #1 to %s, got %q", child1, resolved1)
+	}
+	// Now ACP receives tool_call_update DONE for #2 with same Role="Worker" and NO Prompt yet:
+	// it must NOT hijack child1!
+	out := m.agyACPUpdate(s, pyjson.NewObject(
+		"sessionId", parentConv,
+		"update", pyjson.NewObject(
+			"sessionUpdate", "tool_call_update",
+			"toolCallId", "call-worker-2",
+			"name", "invoke_subagent",
+			"args", pyjson.NewObject("Role", "Worker", "TypeName", "self"),
+			"status", "completed",
+		),
+	))
+	if len(out) != 1 {
+		t.Fatalf("(c) expected 1 ACP event line, got %d", len(out))
+	}
+	if strings.Contains(out[0], child1) {
+		t.Fatalf("(c) second same-role subagent hijacked watcher-resolved %s: %s", child1, out[0])
+	}
+	agyLive.Delete(s)
+}
+
+func TestAntigravityReconcileReactivationGuardAndStaleEndedAt(t *testing.T) {
+	geminiDir := t.TempDir()
+	t.Setenv("AGY_GEMINI_DIR", geminiDir)
+	parentConv := "7700d8c5-bbbb-4ccc-8ddd-444455556666"
+	childConv := "22222222-bbbb-4ccc-8ddd-444455556666"
+	childLog := filepath.Join(geminiDir, "antigravity-cli", "brain", childConv, ".system_generated", "logs", "transcript.jsonl")
+	if err := os.MkdirAll(filepath.Dir(childLog), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	turnAt := time.Now().UTC().Add(-10 * time.Second)
+	olderStepAt := turnAt.Add(-3 * time.Second).Format(time.RFC3339Nano)
+	newerStepAt := turnAt.Add(5 * time.Second).Format(time.RFC3339Nano)
+	staleStartAt := turnAt.Add(-30 * time.Second).Format(time.RFC3339Nano)
+
+	m, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	proc := &process{}
+	s := &Session{
+		ID: "s_agy_react", Folder: t.TempDir(), m: m, proc: proc,
+		Meta: pyjson.NewObject("id", "s_agy_react", "platform", PlatformAntigravity, "native_session_id", parentConv, "status", "running"),
+	}
+	lst := getAgyLiveState(s, proc)
+	lst.mu.Lock()
+	lst.turnAt = turnAt
+	lst.mu.Unlock()
+	defer agyLive.Delete(s)
+
+	// 1. Stale task with no child transcript gets stopped/interrupted AND ended_at populated.
+	b := newTranscriptBuilder(TranscriptInput{Platform: PlatformAntigravity})
+	staleTask := pyjson.NewObject("id", "missing-child-1", "type", "agent", "status", "running", "started_at", staleStartAt)
+	b.items = append(b.items, pyjson.NewObject("id", "agy-"+parentConv+"-1", "type", "tool", "name", "invoke_subagent", "at", staleStartAt,
+		"input", pyjson.NewObject("Role", "Stale"), "task", staleTask))
+	m.antigravityReconcileTranscript(s, b)
+	if strOr(staleTask.Value("status")) != "stopped" || strOr(staleTask.Value("reason")) != "interrupted" || !pyjson.Truthy(staleTask.Value("ended_at")) {
+		t.Fatalf("stale task must be stopped/interrupted with ended_at set, got %v", pyjson.Str(staleTask))
+	}
+
+	// 2. Stopped task with empty ended_at and cst.LastAt <= turnAt must NOT reactivate.
+	if err := os.WriteFile(childLog, []byte(
+		`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"`+olderStepAt+`","tool_calls":[{"name":"read_file","args":{"Path":"\"a.go\""}}]}`+"\n",
+	), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b2 := newTranscriptBuilder(TranscriptInput{Platform: PlatformAntigravity})
+	stoppedNoEnd := pyjson.NewObject("id", childConv, "type", "agent", "status", "stopped", "reason", "interrupted")
+	b2.items = append(b2.items, pyjson.NewObject("id", "agy-"+parentConv+"-2", "type", "tool", "name", "invoke_subagent", "at", olderStepAt,
+		"input", pyjson.NewObject("Role", "Worker", "conversation_id", childConv, "log_uri", "file://"+childLog), "task", stoppedNoEnd))
+	m.antigravityReconcileTranscript(s, b2)
+	if strOr(stoppedNoEnd.Value("status")) != "stopped" {
+		t.Fatalf("stopped task without ended_at and LastAt<=turnAt must NOT reactivate, got %v", pyjson.Str(stoppedNoEnd))
+	}
+
+	// 3. Fresh child activity strictly newer than turnAt reactivates it to running.
+	f, err := os.OpenFile(childLog, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = f.WriteString(`{"step_index":2,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"` + newerStepAt + `","tool_calls":[{"name":"read_file","args":{"Path":"\"b.go\""}}]}` + "\n")
+	_ = f.Close()
+	m.antigravityReconcileTranscript(s, b2)
+	if strOr(stoppedNoEnd.Value("status")) != "running" {
+		t.Fatalf("stopped task without ended_at and LastAt>turnAt should reactivate, got %v", pyjson.Str(stoppedNoEnd))
+	}
+}
+
+func TestAntigravityAfterACPTurnSkipsWatcherOnChatOnlySession(t *testing.T) {
+	m, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	proc := &process{}
+	defer proc.exited.Store(true)
+
+	s := &Session{
+		ID: "s_acp_chat_only", Folder: t.TempDir(), m: m, proc: proc,
+		Meta: pyjson.NewObject("id", "s_acp_chat_only", "platform", PlatformAntigravity, "stream_input", true, "status", "running",
+			"antigravity_acp", pyjson.NewObject("session_id", "conv-chat-only-0001")),
+	}
+	defer agyLive.Delete(s)
+
+	// Plain chat-only session: only init observed, no subagents or bg-capable tools.
+	m.observeAntigravityActivity(s, agyLogLine(map[string]any{"event": "init", "conversation_id": "conv-chat-only-0001"}))
+	m.antigravityAfterACPTurn(s)
+	v, ok := agyLive.Load(s)
+	if !ok {
+		t.Fatal("expected agyLive state after init")
+	}
+	st := v.(*agyLiveState)
+	st.mu.Lock()
+	watchingChatOnly := st.watching
+	st.mu.Unlock()
+	if watchingChatOnly {
+		t.Fatal("chat-only ACP session must NOT start 3s watchAntigravitySubagents goroutine")
+	}
+
+	// Observing a background-capable tool (run_command) enables the watcher.
+	m.observeAntigravityActivity(s, agyLogLine(map[string]any{
+		"event": "step_update",
+		"step_update": map[string]any{
+			"conversation_id": "conv-chat-only-0001", "step_index": 2, "state": "DONE",
+			"step_type": "tool", "tool_name": "run_command",
+			"tool_info": map[string]any{"name": "run_command", "parameters": map[string]any{"CommandLine": "sleep 60", "IsDaemon": true}},
+		},
+	}))
+	st.mu.Lock()
+	hasBg := st.hasBgTools
+	watchingBg := st.watching
+	st.ended = true
+	st.mu.Unlock()
+	if !hasBg || !watchingBg {
+		t.Fatalf("expected hasBgTools=true watching=true after run_command, got hasBg=%v watching=%v", hasBg, watchingBg)
 	}
 }

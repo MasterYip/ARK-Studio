@@ -168,11 +168,18 @@ X-ARK-Project: <project id>             # account mode: which project to use
 - Task-session tokens grant read-only project access and must not be used by a
   coordinator. Full-access tasks may additionally submit and cancel their own
   GPU jobs through the task-agent namespace, subject to current project grants.
-- Personal tokens also access the native GPU queue under
-  `/api/agent/v1/gpu/jobs`: GET lists jobs; GET `/<id>` and `/<id>/logs`
-  inspect them; POST submits and POST `/<id>/cancel` cancels. Writes require
-  write scope and a current project write grant. This does not authorize the
-  browser's `/api/gpu/*` namespace or require a browser password.
+- Personal tokens also access the native compute queue under
+  `/api/agent/v1/gpu/jobs` (and `/api/agent/v1/gpu/workflows` for multi-step
+  DAG pipelines): GET lists jobs (optional `group_id` filter); GET `/<id>` and
+  `/<id>/logs` inspect them; POST submits a GPU, CPU (`gpu_count: 0`,
+  `cpu_cores`, `min_free_ram_mb`), GPU+CPU mixed, or direct-command
+  (`execution_mode: "direct"`) job or DAG workflow (`depends_on`,
+  `depend_policy`, or `steps: [...]`), and POST `/<id>/cancel` cancels. Writes
+  require write scope and a current project write grant. Job and server
+  responses include `backend` (`ssh_gpu`, `ssh_exec`, `local_exec`, `slurm`,
+  `external_script`) and `telemetry_level` (`rich`, `process`, `external`,
+  `none`). This does not authorize the browser's `/api/gpu/*` namespace or
+  require a browser password.
 - Never put a token, credential or secret value in a unit body or artifact.
 
 Personal tokens can download project media with

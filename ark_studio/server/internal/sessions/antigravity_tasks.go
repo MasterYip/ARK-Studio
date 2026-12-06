@@ -74,7 +74,7 @@ var (
 	agyMsgTimestampRe  = regexp.MustCompile(`\btimestamp=([^\s]+)`)
 	agyMsgSenderRe     = regexp.MustCompile(`\bsender=([^\s]+)`)
 	agyTaskFinishedRe  = regexp.MustCompile(`(?i)Task id "([^"]+)" finished with result:(?s:(.*))`)
-	agyTaskCancelledRe = regexp.MustCompile(`(?i)Task "([^"]+)" cancelled\.?`)
+	agyTaskCancelledRe = regexp.MustCompile(`(?i)Task "([^"]+)" (?:cancel+ed|killed)\.?`)
 	agyCmdExitRe       = regexp.MustCompile(`(?i)Command exited with code (-?\d+)`)
 	agyTaskLogNameRe   = regexp.MustCompile(`(?:^|/)(task-(\d+))$`)
 	agyTaskIDConvRe    = regexp.MustCompile(`^([A-Za-z0-9._:-]{8,120})/task-(\d+)$`)
@@ -477,6 +477,180 @@ func attachAgyTask(b *transcriptBuilder, taskID, toolID string, started any) *py
 	return task
 }
 
+func agyBgToolCandidate(b *transcriptBuilder, it *pyjson.Object, taskID string) bool {
+	if it == nil || it.Value("type") != "tool" {
+		return false
+	}
+	name := pytext.Lower(strOr(it.Value("name")))
+	if name != "run_command" && name != "schedule" && name != "run_workflow" {
+		return false
+	}
+	if existing, ok := it.Value("task").(*pyjson.Object); ok && existing != nil {
+		eid := strOr(existing.Value("id"))
+		if eid == taskID && taskID != "" {
+			return true
+		}
+		// Skip tools already bound to a different real disk task ID.
+		if eid != "" && b.agy.boundTasks != nil && b.agy.boundTasks[eid] {
+			return false
+		}
+		return true
+	}
+	// Exclude completed foreground run_command items (status != "running",
+	// task == nil, not IsDaemon) so a disk bg task never hijacks an unrelated
+	// finished command.
+	if name == "run_command" && pytext.Lower(strOr(it.Value("status"))) != "running" {
+		in, _ := it.Value("input").(*pyjson.Object)
+		isDaemon := in != nil && (pyjson.Truthy(in.Value("IsDaemon")) || pyjson.Truthy(in.Value("is_daemon")))
+		if !isDaemon {
+			return false
+		}
+	}
+	return true
+}
+
+func agyBgToolDescCandidates(it *pyjson.Object) []string {
+	if it == nil {
+		return nil
+	}
+	in, _ := it.Value("input").(*pyjson.Object)
+	task, _ := it.Value("task").(*pyjson.Object)
+	raws := make([]string, 0, 7)
+	if task != nil {
+		raws = append(raws, strOr(task.Value("description")))
+	}
+	if in != nil {
+		raws = append(raws,
+			strOr(in.Value("toolSummary")),
+			strOr(in.Value("CommandLine")),
+			strOr(in.Value("command")),
+			strOr(in.Value("description")),
+			strOr(in.Value("Description")),
+			strOr(in.Value("Prompt")),
+		)
+	}
+	cands := make([]string, 0, len(raws))
+	for _, raw := range raws {
+		if c := strings.ToLower(strings.TrimSpace(raw)); c != "" {
+			cands = append(cands, c)
+		}
+	}
+	return cands
+}
+
+func agyBgToolDescExact(it *pyjson.Object, normDesc string) bool {
+	if normDesc == "" {
+		return false
+	}
+	for _, c := range agyBgToolDescCandidates(it) {
+		if c == normDesc {
+			return true
+		}
+	}
+	return false
+}
+
+func agyBgToolDescSubstr(it *pyjson.Object, normDesc string) bool {
+	if normDesc == "" {
+		return false
+	}
+	for _, c := range agyBgToolDescCandidates(it) {
+		if (len(c) >= 6 && strings.Contains(normDesc, c)) || (len(normDesc) >= 6 && strings.Contains(c, normDesc)) {
+			return true
+		}
+	}
+	return false
+}
+
+func agyBgToolDescCompatible(it *pyjson.Object, desc string) bool {
+	normDesc := strings.ToLower(strings.TrimSpace(desc))
+	if normDesc == "" {
+		return true
+	}
+	cands := agyBgToolDescCandidates(it)
+	if len(cands) == 0 {
+		return true
+	}
+	for _, c := range cands {
+		if c == normDesc || (len(c) >= 6 && strings.Contains(normDesc, c)) || (len(normDesc) >= 6 && strings.Contains(c, normDesc)) {
+			return true
+		}
+	}
+	return false
+}
+
+// agyFindMatchingBgTool finds an existing ACP run_command / schedule /
+// run_workflow tool item to correlate with a disk `ark_agy_bg_task` event when
+// ACP's synthetic step_seq does not match the brain transcript's step_index.
+func agyFindMatchingBgTool(b *transcriptBuilder, taskID, desc string) *pyjson.Object {
+	if b == nil {
+		return nil
+	}
+	isUnresolvedRunning := func(it *pyjson.Object) bool {
+		if task, ok := it.Value("task").(*pyjson.Object); ok && task != nil {
+			return taskRunning(strOr(task.Value("status")))
+		}
+		return pytext.Lower(strOr(it.Value("status"))) == "running"
+	}
+	// Pass 0: already carrying this exact taskID.
+	if taskID != "" {
+		for _, it := range b.items {
+			if it == nil || it.Value("type") != "tool" {
+				continue
+			}
+			if existing, ok := it.Value("task").(*pyjson.Object); ok && existing != nil && strOr(existing.Value("id")) == taskID {
+				return it
+			}
+		}
+	}
+	normDesc := strings.ToLower(strings.TrimSpace(desc))
+	// Pass 1a: exact description/summary match (oldest-first among unresolved
+	// running candidates so concurrent same-summary tasks bind in FIFO order).
+	if normDesc != "" {
+		var exactFallback *pyjson.Object
+		for _, it := range b.items {
+			if !agyBgToolCandidate(b, it, taskID) || !agyBgToolDescExact(it, normDesc) {
+				continue
+			}
+			if isUnresolvedRunning(it) {
+				return it
+			}
+			if exactFallback == nil {
+				exactFallback = it
+			}
+		}
+		if exactFallback != nil {
+			return exactFallback
+		}
+		// Pass 1b: substring description/summary match (oldest-first).
+		var substrFallback *pyjson.Object
+		for _, it := range b.items {
+			if !agyBgToolCandidate(b, it, taskID) || !agyBgToolDescSubstr(it, normDesc) {
+				continue
+			}
+			if isUnresolvedRunning(it) {
+				return it
+			}
+			if substrFallback == nil {
+				substrFallback = it
+			}
+		}
+		if substrFallback != nil {
+			return substrFallback
+		}
+	}
+	// Pass 2: oldest unresolved running background tool candidate.
+	for _, it := range b.items {
+		if !agyBgToolCandidate(b, it, taskID) {
+			continue
+		}
+		if isUnresolvedRunning(it) {
+			return it
+		}
+	}
+	return nil
+}
+
 // applyAgyBgTaskEvent applies one `ark_agy_bg_task` event to the matching
 // `agy-<conv>-<step>` tool item (or a hidden task item when the call is not in
 // this transcript).
@@ -514,9 +688,54 @@ func applyAgyBgTaskEvent(b *transcriptBuilder, obj *pyjson.Object, at any) {
 		status = "stopped"
 	}
 	started := or(nilIfEmpty(firstString(obj, "started_at")), at)
+	desc := firstString(obj, "description")
+	var matchedTool *pyjson.Object
+	if toolID != "" {
+		if cand := b.tools[toolID]; cand != nil {
+			existing, _ := cand.Value("task").(*pyjson.Object)
+			alreadySame := existing != nil && taskID != "" && strOr(existing.Value("id")) == taskID
+			if agyBgToolCandidate(b, cand, taskID) && (alreadySame || agyBgToolDescCompatible(cand, desc)) {
+				matchedTool = cand
+			} else {
+				// Direct toolID collides with a non-bg tool (e.g. read_file/invoke_subagent),
+				// another bound task, a completed foreground command, or an unrelated description.
+				toolID = ""
+			}
+		}
+	}
+	// In ACP mode, step_index in stdout.jsonl is ACP's synthetic sequence rather
+	// than the brain transcript's step_index; correlate with an existing
+	// run_command / schedule / run_workflow tool item and re-key its task so we
+	// never double-count or orphan the disk task.
+	if (taskID == "" || b.tasks == nil || b.tasks[taskID] == nil) && matchedTool == nil {
+		if cand := agyFindMatchingBgTool(b, taskID, desc); cand != nil {
+			matchedTool = cand
+			toolID = strOr(cand.Value("id"))
+			if existing, ok := cand.Value("task").(*pyjson.Object); ok && existing != nil && taskID != "" {
+				if oldID := strOr(existing.Value("id")); oldID != "" && oldID != taskID && b.tasks != nil && b.tasks[oldID] == existing {
+					delete(b.tasks, oldID)
+				}
+				existing.Set("id", taskID)
+				if b.tasks == nil {
+					b.tasks = map[string]*pyjson.Object{}
+				}
+				b.tasks[taskID] = existing
+			}
+		}
+	}
 	task := attachAgyTask(b, taskID, toolID, started)
+	if taskID != "" {
+		if b.agy.boundTasks == nil {
+			b.agy.boundTasks = map[string]bool{}
+		}
+		b.agy.boundTasks[taskID] = true
+	}
 	b.childEvents++
-	task.Set("type", "command")
+	if matchedTool != nil && pytext.Lower(strOr(matchedTool.Value("name"))) == "run_workflow" {
+		task.Set("type", "agent")
+	} else if !task.Has("type") || pytext.Lower(strOr(task.Value("type"))) != "agent" {
+		task.Set("type", "command")
+	}
 	task.Set("background", true)
 	task.Set("status", status)
 	if desc := firstString(obj, "description"); desc != "" {

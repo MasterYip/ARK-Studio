@@ -773,6 +773,7 @@ func (m *Manager) agyACPResponse(s *Session, obj *pyjson.Object) ([]string, func
 		st.Delete("tool_steps")
 		st.Delete("tool_names")
 		st.Delete("tool_args")
+		st.Delete("tool_started")
 		st.Delete("subagent_seen")
 		stopReason := pytext.Lower(strOr(result.Value("stopReason")))
 		interrupted := s.Meta.Value("turn_state") == "interrupting" || stopReason == "cancelled" || stopReason == "canceled"
@@ -806,7 +807,7 @@ func (m *Manager) agyACPResponse(s *Session, obj *pyjson.Object) ([]string, func
 		resLine := agyEventLine("event", "result", "result", resObj)
 		return []string{resLine}, func() {
 			m.guardAfterTurn(s)
-			m.antigravityAfterTurn(s)
+			m.antigravityAfterACPTurn(s)
 			if failed {
 				m.afterQuotaTurn(s)
 			}
@@ -909,6 +910,10 @@ func (m *Manager) agyACPUpdate(s *Session, params *pyjson.Object) []string {
 		return nil
 	}
 	kind := strOr(upd.Value("sessionUpdate"))
+	var liveUsed []string
+	if kind == "tool_call" || kind == "tool_call_update" {
+		liveUsed = agyLiveSubagentIDs(s)
+	}
 	m.mu.Lock()
 	st := agyACPStateLocked(s)
 	if st == nil {
@@ -952,10 +957,14 @@ func (m *Manager) agyACPUpdate(s *Session, params *pyjson.Object) []string {
 		steps := agyACPToolStepsLocked(st)
 		names := agyACPToolMetaLocked(st, "tool_names")
 		argsMap := agyACPToolMetaLocked(st, "tool_args")
+		startedMap := agyACPToolMetaLocked(st, "tool_started")
 		step, ok := pyIntValue(steps.Value(callID))
 		if !ok || step <= 0 {
 			step = nextStep()
 			steps.Set(callID, step)
+		}
+		if strOr(startedMap.Value(callID)) == "" {
+			startedMap.Set(callID, NowISO())
 		}
 		name := strOr(upd.Value("name"))
 		if name == "" {
@@ -1007,13 +1016,44 @@ func (m *Manager) agyACPUpdate(s *Session, params *pyjson.Object) []string {
 			"step_type", "tool", "tool_name", name, "tool_info", toolInfo,
 		)
 		if pytext.Lower(name) == "invoke_subagent" && state == "DONE" {
+			usedObj := agyACPToolMetaLocked(st, "used_subagents")
 			saInfo := agyACPSubagentInfo(args, upd.Value("rawOutput"), outText)
-			if saInfo == nil && sid != "" {
-				if entry, ok := agyResolveParentSubagent(sid, agyGeminiDir(), args, nil); ok {
+			if saInfo != nil {
+				if list, ok := saInfo.Value("subagents").([]any); ok {
+					for _, raw := range list {
+						if sa, ok := raw.(*pyjson.Object); ok {
+							if cid := strOr(sa.Value("conversation_id")); cid != "" {
+								usedObj.Set(cid, true)
+							}
+						}
+					}
+				}
+			} else if sid != "" {
+				usedMap := map[string]bool{}
+				for _, k := range usedObj.Keys() {
+					if pyjson.Truthy(usedObj.Value(k)) {
+						usedMap[k] = true
+					}
+				}
+				for _, cid := range liveUsed {
+					if cid != "" {
+						usedMap[cid] = true
+					}
+				}
+				var minCreatedAt time.Time
+				if startedAt, ok := agyParseTime(strOr(startedMap.Value(callID))); ok {
+					minCreatedAt = startedAt.Add(-15 * time.Second)
+				} else {
+					minCreatedAt = time.Now().UTC().Add(-15 * time.Second)
+				}
+				if entry, ok := agyResolveParentSubagentSince(sid, agyGeminiDir(), args, usedMap, minCreatedAt); ok {
+					if entry.ConversationID != "" {
+						usedObj.Set(entry.ConversationID, true)
+					}
 					sa := pyjson.NewObject(
-						"type_name", firstNonEmpty(entry.TypeName, firstString(args, "TypeName", "type_name", "subagent_type")),
-						"role", firstNonEmpty(entry.Role, firstString(args, "Role", "role", "description")),
-						"initial_prompt", firstNonEmpty(entry.Prompt, firstString(args, "Prompt", "prompt")),
+						"type_name", firstNonEmpty(firstString(args, "TypeName", "type_name", "subagent_type"), entry.TypeName),
+						"role", firstNonEmpty(firstString(args, "Role", "role", "description"), entry.Role),
+						"initial_prompt", firstNonEmpty(firstString(args, "Prompt", "prompt", "initial_prompt"), entry.Prompt),
 						"conversation_id", entry.ConversationID,
 						"log_uri", entry.LogURI,
 					)
@@ -1031,6 +1071,7 @@ func (m *Manager) agyACPUpdate(s *Session, params *pyjson.Object) []string {
 		if state == "DONE" || state == "ERROR" {
 			argsMap.Delete(callID)
 			names.Delete(callID)
+			startedMap.Delete(callID)
 		}
 		m.mu.Unlock()
 		return []string{agyEventLine("event", "step_update", "step_update", su)}

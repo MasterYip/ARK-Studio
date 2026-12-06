@@ -135,6 +135,7 @@ type agyTranscriptCall struct {
 type agyTranscriptStep struct {
 	StepIndex       int64               `json:"step_index"`
 	Source          string              `json:"source"`
+	Sender          string              `json:"sender"`
 	Type            string              `json:"type"`
 	Status          string              `json:"status"`
 	CreatedAt       string              `json:"created_at"`
@@ -176,6 +177,8 @@ type agyChild struct {
 	seenPlanner                bool
 	sentFinalMsg               bool
 	pending                    []agyPendingTool
+	pendingBg                  map[string]bool
+	pendingBgByStep            map[int64]string
 
 	b       *transcriptBuilder
 	n       int
@@ -194,7 +197,7 @@ func agyChildFor(path, convID string) *agyChild {
 
 func (c *agyChild) state() agyChildState {
 	status, endedAt := c.status, c.endedAt
-	if status == "running" && c.sentFinalMsg && len(c.pending) == 0 {
+	if status == "running" && c.sentFinalMsg && len(c.pending) == 0 && len(c.pendingBg) == 0 {
 		status = "completed"
 		if endedAt == "" {
 			endedAt = c.lastAt
@@ -221,10 +224,24 @@ func (c *agyChild) reset(prompt string) {
 	c.seenPlanner = false
 	c.sentFinalMsg = false
 	c.pending = nil
+	c.pendingBg = nil
+	c.pendingBgByStep = nil
 	c.n = 0
 	c.lastObj, c.lastKey = nil, ""
 	c.prompt = prompt
 	c.b = newTranscriptBuilder(TranscriptInput{Platform: PlatformAntigravity, Prompt: prompt})
+}
+
+func (c *agyChild) clearPendingBg(id string) {
+	if id == "" {
+		return
+	}
+	delete(c.pendingBg, id)
+	for step, bgID := range c.pendingBgByStep {
+		if bgID == id {
+			delete(c.pendingBgByStep, step)
+		}
+	}
 }
 
 // agyIsErrorStepStatus reports whether a child transcript.jsonl step status
@@ -409,6 +426,25 @@ func (c *agyChild) consume(raw []byte) {
 	}
 	switch strings.ToUpper(strings.TrimSpace(rec.Type)) {
 	case "SYSTEM_MESSAGE":
+		// Clear any pending child-level background tasks reported as finished/cancelled.
+		if len(c.pendingBg) > 0 {
+			for _, m := range agyTaskFinishedRe.FindAllStringSubmatch(rec.Content, -1) {
+				if id := strings.TrimSpace(m[1]); id != "" {
+					c.clearPendingBg(id)
+				}
+			}
+			for _, m := range agyTaskCancelledRe.FindAllStringSubmatch(rec.Content, -1) {
+				if id := strings.TrimSpace(m[1]); id != "" {
+					c.clearPendingBg(id)
+				}
+			}
+			if sender := strings.TrimSpace(rec.Sender); sender != "" {
+				c.clearPendingBg(sender)
+			}
+			if sender := matchGroup(agyMsgSenderRe, rec.Content); sender != "" {
+				c.clearPendingBg(sender)
+			}
+		}
 		// Step 0 is the initial prompt wrapper (already shown via initial_prompt).
 		// A later SYSTEM_MESSAGE after completion starts a new turn.
 		if !c.seenPlanner && rec.StepIndex == 0 {
@@ -483,13 +519,54 @@ func (c *agyChild) consume(raw []byte) {
 				c.b.addError(errMsg, at, "stdout")
 			}
 			c.status, c.endedAt, c.reason = "failed", at, errMsg
-		case stUpper == "DONE" && len(rec.ToolCalls) == 0 && strings.TrimSpace(rec.Content) != "":
+		case stUpper == "DONE" && len(rec.ToolCalls) == 0 && strings.TrimSpace(rec.Content) != "" && len(c.pendingBg) == 0:
 			c.status, c.endedAt, c.reason = "completed", at, ""
 		default:
 			c.status, c.endedAt, c.reason = "running", "", ""
 		}
 	case "GENERIC":
-		if len(c.pending) == 0 {
+		sameStepTerminal := false
+		if strings.EqualFold(strings.TrimSpace(rec.Status), "RUNNING") {
+			if m := agyBgTaskStartRe.FindStringSubmatch(rec.Content); m != nil {
+				if bgID := strings.TrimRight(strings.TrimSpace(m[1]), ".,;"); bgID != "" {
+					if cm := agyTaskIDConvRe.FindStringSubmatch(bgID); cm != nil && (c.convID == "" || cm[1] == c.convID) {
+						if c.pendingBg == nil {
+							c.pendingBg = map[string]bool{}
+						}
+						c.pendingBg[bgID] = true
+						if c.pendingBgByStep == nil {
+							c.pendingBgByStep = map[int64]string{}
+						}
+						c.pendingBgByStep[rec.StepIndex] = bgID
+					}
+				}
+			}
+		} else if len(c.pendingBgByStep) > 0 {
+			if norm := agyNormalizeTaskStatus(rec.Status); norm != "" && !taskRunning(norm) {
+				if bgID, ok := c.pendingBgByStep[rec.StepIndex]; ok {
+					c.clearPendingBg(bgID)
+					sameStepTerminal = true
+				}
+			}
+		}
+		if len(c.pendingBg) > 0 {
+			for _, m := range agyTaskFinishedRe.FindAllStringSubmatch(rec.Content, -1) {
+				if bgID := strings.TrimSpace(m[1]); bgID != "" {
+					c.clearPendingBg(bgID)
+				}
+			}
+			for _, m := range agyTaskCancelledRe.FindAllStringSubmatch(rec.Content, -1) {
+				if bgID := strings.TrimSpace(m[1]); bgID != "" {
+					c.clearPendingBg(bgID)
+				}
+			}
+			if mtID := matchGroup(agyManageTaskIDRe, rec.Content); mtID != "" {
+				if norm := agyNormalizeTaskStatus(matchGroup(agyManageStatusRe, rec.Content)); norm != "" && !taskRunning(norm) {
+					c.clearPendingBg(mtID)
+				}
+			}
+		}
+		if sameStepTerminal || len(c.pending) == 0 {
 			return
 		}
 		p := c.pending[0]
@@ -566,6 +643,7 @@ type agyParentSubagentEntry struct {
 	ConversationID string
 	LogURI         string
 	CreatedAt      string
+	StepIndex      int64
 }
 
 type agyManagedSubagentState struct {
@@ -643,14 +721,38 @@ func (idx *agyParentIndex) sync() {
 				})
 			}
 		case "GENERIC":
+			looksSub := strings.Contains(rec.Content, `"conversationId"`) && strings.Contains(rec.Content, `"logAbsoluteUri"`)
 			var p agyParentPending
 			hasPending := len(idx.pending) > 0
-			if hasPending {
-				p = idx.pending[0]
-				idx.pending = idx.pending[1:]
+			if looksSub {
+				matchedIdx := -1
+				for i, cand := range idx.pending {
+					if strings.EqualFold(cand.name, "invoke_subagent") {
+						matchedIdx = i
+						break
+					}
+				}
+				if matchedIdx >= 0 {
+					p = idx.pending[matchedIdx]
+					idx.pending = append(idx.pending[:matchedIdx], idx.pending[matchedIdx+1:]...)
+				} else {
+					hasPending = false
+				}
+			} else if hasPending {
+				matchedIdx := -1
+				for i, cand := range idx.pending {
+					if !strings.EqualFold(cand.name, "invoke_subagent") {
+						matchedIdx = i
+						break
+					}
+				}
+				if matchedIdx < 0 {
+					matchedIdx = 0
+				}
+				p = idx.pending[matchedIdx]
+				idx.pending = append(idx.pending[:matchedIdx], idx.pending[matchedIdx+1:]...)
 			}
-			isSub := strings.EqualFold(p.name, "invoke_subagent") ||
-				(!hasPending && strings.Contains(rec.Content, `"conversationId"`) && strings.Contains(rec.Content, `"logAbsoluteUri"`))
+			isSub := strings.EqualFold(p.name, "invoke_subagent") || looksSub
 			if isSub {
 				saInfo := agyACPSubagentInfo(nil, nil, rec.Content)
 				if saInfo == nil {
@@ -680,6 +782,7 @@ func (idx *agyParentIndex) sync() {
 						ConversationID: cid,
 						LogURI:         uri,
 						CreatedAt:      rec.CreatedAt,
+						StepIndex:      rec.StepIndex,
 					})
 				}
 				continue
@@ -923,6 +1026,14 @@ func agyPromptMatch(a, b string) bool {
 // agyResolveParentSubagent finds the child conversation_id and log_uri of an
 // invoke_subagent call from the parent conversation's disk transcript.jsonl.
 func agyResolveParentSubagent(parentConvID, geminiDir string, args *pyjson.Object, used map[string]bool) (agyParentSubagentEntry, bool) {
+	return agyResolveParentSubagentSince(parentConvID, geminiDir, args, used, time.Time{})
+}
+
+// agyResolveParentSubagentSince resolves an invoke_subagent call against the
+// parent conversation's disk transcript, scanning newest-first, skipping used
+// conversation IDs, respecting minCreatedAt when non-zero, and never falling
+// back to a TypeName-only match (which would hijack historical subagents).
+func agyResolveParentSubagentSince(parentConvID, geminiDir string, args *pyjson.Object, used map[string]bool, minCreatedAt time.Time) (agyParentSubagentEntry, bool) {
 	if parentConvID == "" {
 		return agyParentSubagentEntry{}, false
 	}
@@ -948,36 +1059,41 @@ func agyResolveParentSubagent(parentConvID, geminiDir string, args *pyjson.Objec
 	typeName := firstString(args, "TypeName", "type_name", "subagent_type")
 	prompt := firstString(args, "Prompt", "prompt", "initial_prompt")
 	avail := func(e agyParentSubagentEntry) bool {
-		return e.ConversationID == "" || !used[e.ConversationID]
+		if e.ConversationID != "" && used[e.ConversationID] {
+			return false
+		}
+		if !minCreatedAt.IsZero() && e.CreatedAt != "" {
+			if ts, ok := agyParseTime(e.CreatedAt); ok && ts.Before(minCreatedAt) {
+				return false
+			}
+		}
+		return true
 	}
-	// Pass 1: Role + TypeName + Prompt prefix match.
+	// Pass 1: Role + TypeName + Prompt prefix match (newest-first).
 	if role != "" && prompt != "" {
-		for _, e := range entries {
+		for i := len(entries) - 1; i >= 0; i-- {
+			e := entries[i]
 			if avail(e) && e.Role == role && (typeName == "" || e.TypeName == "" || e.TypeName == typeName) && agyPromptMatch(e.Prompt, prompt) {
 				return e, true
 			}
 		}
 	}
-	// Pass 2: Role + TypeName match.
+	// Pass 2: Role + TypeName match (newest-first, respecting minCreatedAt),
+	// only when at least one side has no prompt so we never override an explicit
+	// prompt mismatch.
 	if role != "" {
-		for _, e := range entries {
-			if avail(e) && e.Role == role && (typeName == "" || e.TypeName == "" || e.TypeName == typeName) {
+		for i := len(entries) - 1; i >= 0; i-- {
+			e := entries[i]
+			if avail(e) && e.Role == role && (typeName == "" || e.TypeName == "" || e.TypeName == typeName) && (prompt == "" || e.Prompt == "") {
 				return e, true
 			}
 		}
 	}
-	// Pass 3: Prompt prefix match alone.
+	// Pass 3: Prompt prefix match alone (newest-first).
 	if prompt != "" {
-		for _, e := range entries {
+		for i := len(entries) - 1; i >= 0; i-- {
+			e := entries[i]
 			if avail(e) && agyPromptMatch(e.Prompt, prompt) {
-				return e, true
-			}
-		}
-	}
-	// Pass 4: TypeName match alone.
-	if typeName != "" {
-		for _, e := range entries {
-			if avail(e) && e.TypeName == typeName {
 				return e, true
 			}
 		}
@@ -1053,8 +1169,6 @@ func (m *Manager) antigravityProcessAlive(s *Session) (bool, time.Time) {
 	m.mu.Lock()
 	p := s.proc
 	acpSt := agyACPStateLocked(s)
-	turnState := pytext.Lower(strOr(s.Meta.Value("turn_state")))
-	status := pytext.Lower(strOr(s.Meta.Value("status")))
 	procStart := maxRFC3339Time(
 		strOr(s.Meta.Value("started_at")),
 		strOr(s.Meta.Value("continued_at")),
@@ -1064,20 +1178,25 @@ func (m *Manager) antigravityProcessAlive(s *Session) (bool, time.Time) {
 	if p == nil || !p.running() {
 		return false, time.Time{}
 	}
-	// In ACP mode the server process stays alive across turns; a sub-agent or
-	// turn-scoped background task is only considered live while a prompt turn is
-	// actually executing. Note that s.Meta["status"] remains "running" while the
-	// ACP process waits between turns (displayStatus maps it to "idle"), so we
-	// check activePrompt and turnState rather than raw status.
+	// In ACP mode the server process stays alive across turn boundaries and
+	// continues owning async sub-agents and daemon background tasks until the
+	// process itself exits. Use process start time (not per-turn turnAt) as the
+	// staleness floor so sub-agents spawned in turn N remain live in turn N+1.
 	if acpSt != nil {
-		m.mu.Lock()
-		activePrompt := intOr(acpSt.Value("active_prompt_id"), 0)
-		m.mu.Unlock()
-		if activePrompt <= 0 && turnState != "running" {
-			return false, time.Time{}
+		if !procStart.IsZero() {
+			return true, procStart
 		}
+		var at time.Time
+		if v, ok := agyLive.Load(s); ok {
+			st := v.(*agyLiveState)
+			st.mu.Lock()
+			if st.proc == p {
+				at = st.turnAt
+			}
+			st.mu.Unlock()
+		}
+		return true, at
 	}
-	_ = status
 	var at time.Time
 	if v, ok := agyLive.Load(s); ok {
 		st := v.(*agyLiveState)
@@ -1140,7 +1259,13 @@ func (m *Manager) antigravityReconcileTranscript(s *Session, b *transcriptBuilde
 			if pConv == "" {
 				pConv = agyConvFromToolID(strOr(it.Value("id")))
 			}
-			if entry, ok := agyResolveParentSubagent(pConv, geminiDir, input, used); ok {
+			var minCreatedAt time.Time
+			if alive {
+				if callAt, ok := agyParseTime(strOr(it.Value("at"))); ok {
+					minCreatedAt = callAt.Add(-15 * time.Second)
+				}
+			}
+			if entry, ok := agyResolveParentSubagentSince(pConv, geminiDir, input, used, minCreatedAt); ok {
 				ref.convID = entry.ConversationID
 				ref.logURI = entry.LogURI
 				if ref.convID != "" {
@@ -1218,13 +1343,32 @@ func (m *Manager) antigravityReconcileTranscript(s *Session, b *transcriptBuilde
 				reason = cst.Reason
 			}
 			if status != "" && status != curStatus {
-				// Never downgrade an already-stopped subagent back to running
-				// unless the child transcript genuinely says running AND is live.
+				// Allow re-activating a stopped (interrupted) subagent back to
+				// running only when the parent process is alive and the child
+				// transcript has fresh activity newer than ended_at.
 				if curStatus == "stopped" && status == "running" {
-					continue
+					canReactivate := false
+					if alive && (curReason == "" || curReason == "interrupted") {
+						if lastT, ok1 := agyParseTime(cst.LastAt); ok1 {
+							endedAtStr := strOr(task.Value("ended_at"))
+							if endedAtStr == "" {
+								if !turnAt.IsZero() && lastT.After(turnAt) {
+									canReactivate = true
+								}
+							} else if endT, ok2 := agyParseTime(endedAtStr); ok2 && lastT.After(endT) {
+								canReactivate = true
+							}
+						}
+					}
+					if !canReactivate {
+						continue
+					}
 				}
 				task.Set("status", status)
-				if status != "running" {
+				if status == "running" {
+					task.Delete("ended_at")
+					task.Delete("reason")
+				} else {
 					ended := cst.EndedAt
 					if ended == "" {
 						ended = cst.LastAt
@@ -1294,6 +1438,17 @@ func (m *Manager) antigravityReconcileTranscript(s *Session, b *transcriptBuilde
 			}
 			if stale {
 				task.Set("status", "stopped").Set("reason", "interrupted")
+				if !pyjson.Truthy(task.Value("ended_at")) {
+					endedAt := ""
+					if !turnAt.IsZero() {
+						endedAt = turnAt.UTC().Format(time.RFC3339Nano)
+					} else {
+						endedAt = firstNonEmpty(strOr(task.Value("started_at")), strOr(it.Value("at")), NowISO())
+					}
+					if endedAt != "" {
+						task.Set("ended_at", endedAt)
+					}
+				}
 				changed = true
 			}
 		}
@@ -1303,6 +1458,9 @@ func (m *Manager) antigravityReconcileTranscript(s *Session, b *transcriptBuilde
 	// and live process state so finished or prior-process tasks never linger as running.
 	if m.reconcileAgyBgTasks(b, geminiDir, parentConv, alive, turnAt) {
 		changed = true
+	}
+	if changed {
+		b.childEvents++
 	}
 	return changed
 }
@@ -1374,6 +1532,17 @@ func (m *Manager) reconcileAgyBgTasks(b *transcriptBuilder, geminiDir, parentCon
 		dt, found := diskByID[tid]
 		if !found && len(diskTasks) > 0 {
 			dt, found = agyMatchDiskTaskByDesc(task, diskTasks)
+			if found && dt.TaskID != "" && dt.TaskID != tid {
+				if b.tasks != nil && b.tasks[tid] == task {
+					delete(b.tasks, tid)
+				}
+				task.Set("id", dt.TaskID)
+				if b.tasks == nil {
+					b.tasks = map[string]*pyjson.Object{}
+				}
+				b.tasks[dt.TaskID] = task
+				changed = true
+			}
 		}
 		if found && !taskRunning(dt.Status) {
 			task.Set("status", dt.Status)
@@ -1405,6 +1574,9 @@ func (m *Manager) reconcileAgyBgTasks(b *transcriptBuilder, geminiDir, parentCon
 			changed = true
 		}
 	}
+	if changed {
+		b.childEvents++
+	}
 	return changed
 }
 
@@ -1414,6 +1586,7 @@ func (m *Manager) antigravityAgentTranscript(s *Session, agent string, ref agyCh
 	input := objOr(call.Value("input"))
 	task, _ := call.Value("task").(*pyjson.Object)
 	prompt := firstString(input, "prompt", "Prompt")
+	alive, turnAt := m.antigravityProcessAlive(s)
 	if ref.convID == "" && ref.logURI == "" {
 		m.mu.Lock()
 		parentConv := firstNonEmpty(strOr(s.Meta.Value("native_session_id")), s.antigravity.native, strOr(s.Meta.Value("native_id")))
@@ -1421,12 +1594,17 @@ func (m *Manager) antigravityAgentTranscript(s *Session, agent string, ref agyCh
 		if parentConv == "" {
 			parentConv = agyConvFromToolID(strOr(call.Value("id")))
 		}
-		if entry, ok := agyResolveParentSubagent(parentConv, agyGeminiDir(), input, nil); ok {
+		var minCreatedAt time.Time
+		if alive {
+			if callAt, ok := agyParseTime(strOr(call.Value("at"))); ok {
+				minCreatedAt = callAt.Add(-15 * time.Second)
+			}
+		}
+		if entry, ok := agyResolveParentSubagentSince(parentConv, agyGeminiDir(), input, nil, minCreatedAt); ok {
 			ref.convID = entry.ConversationID
 			ref.logURI = entry.LogURI
 		}
 	}
-	alive, turnAt := m.antigravityProcessAlive(s)
 
 	var data, found *pyjson.Object
 	var st agyChildState
@@ -1540,17 +1718,18 @@ type agyTrackedSubagent struct {
 }
 
 type agyLiveState struct {
-	mu       sync.Mutex
-	proc     *process
-	turnAt    time.Time
-	ended     bool
-	watching  bool
-	convID    string
-	geminiDir string
-	agents    []*agyTrackedSubagent
-	byCall    map[string]*agyTrackedSubagent
-	byConv    map[string]*agyTrackedSubagent
-	seen      map[string]string
+	mu         sync.Mutex
+	proc       *process
+	turnAt     time.Time
+	ended      bool
+	watching   bool
+	hasBgTools bool
+	convID     string
+	geminiDir  string
+	agents     []*agyTrackedSubagent
+	byCall     map[string]*agyTrackedSubagent
+	byConv     map[string]*agyTrackedSubagent
+	seen       map[string]string
 }
 
 var (
@@ -1628,7 +1807,8 @@ func (m *Manager) observeAntigravityActivity(s *Session, line string) {
 	if !strings.Contains(line, `"init"`) && !strings.Contains(line, `"invoke_subagent"`) &&
 		!strings.Contains(line, `"subagent_info"`) && !strings.Contains(line, `"manage_subagents"`) &&
 		!strings.Contains(line, `"run_command"`) && !strings.Contains(line, `"schedule"`) &&
-		!strings.Contains(line, `"run_workflow"`) {
+		!strings.Contains(line, `"run_workflow"`) && !strings.Contains(line, `"swarm"`) &&
+		!strings.Contains(line, `"manage_task"`) {
 		return
 	}
 	m.mu.Lock()
@@ -1667,20 +1847,29 @@ func (m *Manager) observeAntigravityActivity(s *Session, line string) {
 		}
 		state := pytext.Upper(strOr(su.Value("state")))
 
-		if (name == "run_command" || name == "schedule" || name == "run_workflow") && state == "ACTIVE" {
+		isBgCapable := name == "run_command" || name == "schedule" || name == "run_workflow" || name == "swarm"
+		if (isBgCapable && state != "ERROR") || (name == "manage_task" && (state == "ACTIVE" || state == "DONE")) {
 			st := getAgyLiveState(s, p)
 			st.mu.Lock()
+			if isBgCapable {
+				st.hasBgTools = true
+			}
 			if cid := strOr(su.Value("conversation_id")); cid != "" {
 				st.convID = cid
 			}
 			if st.geminiDir == "" {
 				st.geminiDir = agyGeminiDir()
 			}
-			if st.convID != "" && !st.watching && st.proc != nil && st.proc.running() && !st.ended {
+			convID, geminiDir := st.convID, st.geminiDir
+			alive := st.proc != nil && st.proc.running() && !st.ended
+			if convID != "" && (st.hasBgTools || len(st.agents) > 0) && !st.watching && alive {
 				st.watching = true
 				go m.watchAntigravitySubagents(s, st)
 			}
 			st.mu.Unlock()
+			if name == "manage_task" && state == "DONE" && convID != "" && alive {
+				go m.antigravityTasksScan(s, convID, geminiDir, true)
+			}
 			return
 		}
 
@@ -1816,18 +2005,71 @@ func (m *Manager) watchAntigravitySubagents(s *Session, st *agyLiveState) {
 	tick := time.NewTicker(getAgyLiveEvery())
 	defer tick.Stop()
 	for range tick.C {
+		alive, floor := m.antigravityProcessAlive(s)
 		st.mu.Lock()
-		if st.ended || st.proc == nil || !st.proc.running() {
+		if st.ended || st.proc == nil || !st.proc.running() || !alive || (len(st.agents) == 0 && !st.hasBgTools) {
 			st.watching = false
 			st.mu.Unlock()
 			return
 		}
-		m.antigravitySubagentsScanLocked(s, st, true, st.turnAt)
-		convID, geminiDir := st.convID, st.geminiDir
+		if floor.IsZero() {
+			floor = st.turnAt
+		}
+		if len(st.agents) > 0 {
+			m.antigravitySubagentsScanLocked(s, st, true, floor)
+		}
+		convID, geminiDir, hasBgTools := st.convID, st.geminiDir, st.hasBgTools
 		st.mu.Unlock()
-		if convID != "" {
+		if hasBgTools && convID != "" {
 			m.antigravityTasksScan(s, convID, geminiDir, true)
 		}
+	}
+}
+
+// antigravityAfterACPTurn runs a live sub-agent and background-task scan when
+// an ACP session/prompt turn completes while the ACP server process remains
+// alive. Running async sub-agents and daemon tasks stay live across turn
+// boundaries and are only settled to stopped/interrupted when the ACP process
+// actually exits (via antigravityAfterTurn in process.go finish()).
+func (m *Manager) antigravityAfterACPTurn(s *Session) {
+	m.mu.Lock()
+	ours := strings.EqualFold(strOr(s.Meta.Value("platform")), PlatformAntigravity)
+	p := s.proc
+	m.mu.Unlock()
+	if !ours {
+		return
+	}
+	if p == nil || !p.running() {
+		m.antigravityAfterTurn(s)
+		return
+	}
+	v, ok := agyLive.Load(s)
+	if !ok {
+		return
+	}
+	st := v.(*agyLiveState)
+	_, floor := m.antigravityProcessAlive(s)
+	st.mu.Lock()
+	if st.ended || st.proc != p || !p.running() {
+		st.mu.Unlock()
+		return
+	}
+	if floor.IsZero() {
+		floor = st.turnAt
+	}
+	hasAgents := len(st.agents) > 0
+	hasBgTools := st.hasBgTools
+	if hasAgents {
+		m.antigravitySubagentsScanLocked(s, st, true, floor)
+	}
+	convID, geminiDir := st.convID, st.geminiDir
+	if (hasAgents || (hasBgTools && convID != "")) && !st.watching && p.running() && !st.ended {
+		st.watching = true
+		go m.watchAntigravitySubagents(s, st)
+	}
+	st.mu.Unlock()
+	if hasBgTools && convID != "" {
+		m.antigravityTasksScan(s, convID, geminiDir, true)
 	}
 }
 
@@ -1868,6 +2110,68 @@ func (m *Manager) antigravityAfterTurn(s *Session) {
 	}
 }
 
+// agyLiveSubagentIDs snapshots child conversation IDs already tracked by
+// watchAntigravitySubagents for s without locking m.mu (preserving st.mu -> m.mu order).
+func agyLiveSubagentIDs(s *Session) []string {
+	if s == nil {
+		return nil
+	}
+	v, ok := agyLive.Load(s)
+	if !ok {
+		return nil
+	}
+	lst := v.(*agyLiveState)
+	lst.mu.Lock()
+	defer lst.mu.Unlock()
+	out := make([]string, 0, len(lst.agents)+len(lst.byConv))
+	for _, a := range lst.agents {
+		if a.ConversationID != "" {
+			out = append(out, a.ConversationID)
+		}
+	}
+	for cid := range lst.byConv {
+		if cid != "" {
+			out = append(out, cid)
+		}
+	}
+	return out
+}
+
+func (m *Manager) recordAgyACPUsedSubagent(s *Session, cid string) {
+	if m == nil || s == nil || cid == "" {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if acpSt := agyACPStateLocked(s); acpSt != nil {
+		agyACPToolMetaLocked(acpSt, "used_subagents").Set(cid, true)
+	}
+}
+
+func (m *Manager) agyACPUsedSubagentIDs(s *Session) []string {
+	if m == nil || s == nil {
+		return nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	acpSt := agyACPStateLocked(s)
+	if acpSt == nil {
+		return nil
+	}
+	usedObj, _ := acpSt.Value("used_subagents").(*pyjson.Object)
+	if usedObj == nil {
+		return nil
+	}
+	keys := usedObj.Keys()
+	out := make([]string, 0, len(keys))
+	for _, k := range keys {
+		if pyjson.Truthy(usedObj.Value(k)) {
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
 // antigravitySubagentsScanLocked reads each tracked sub-agent's disk
 // transcript and appends an `ark_agy_subagent` line when its state changed
 // (st.mu held).
@@ -1881,16 +2185,28 @@ func (m *Manager) antigravitySubagentsScanLocked(s *Session, st *agyLiveState, l
 			used[a.ConversationID] = true
 		}
 	}
+	for _, cid := range m.agyACPUsedSubagentIDs(s) {
+		if cid != "" {
+			used[cid] = true
+		}
+	}
 	parentManaged := agyParentManagedStates(st.convID, st.geminiDir)
 	for _, a := range st.agents {
 		if a.ConversationID == "" && a.LogURI == "" && st.convID != "" {
 			args := pyjson.NewObject("Role", a.Role, "TypeName", a.TypeName, "Prompt", a.Prompt)
-			if entry, ok := agyResolveParentSubagent(st.convID, st.geminiDir, args, used); ok {
+			var minCreatedAt time.Time
+			if live {
+				if startedAt, ok := agyParseTime(a.StartedAt); ok {
+					minCreatedAt = startedAt.Add(-15 * time.Second)
+				}
+			}
+			if entry, ok := agyResolveParentSubagentSince(st.convID, st.geminiDir, args, used, minCreatedAt); ok {
 				a.ConversationID = entry.ConversationID
 				a.LogURI = entry.LogURI
 				if a.ConversationID != "" {
 					used[a.ConversationID] = true
 					st.byConv[a.ConversationID] = a
+					m.recordAgyACPUsedSubagent(s, a.ConversationID)
 				}
 			}
 		}
