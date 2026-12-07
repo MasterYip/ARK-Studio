@@ -61,6 +61,8 @@ final class SimpleMessagesPage extends ShellActivity.Page {
     private long lastRenderedReadVer = -1L;
     private boolean lastRenderedAllProjects = false;
     private UnreadBadges.SessionBadge lastRenderedSessionsBadge;
+    private UnreadBadges.AssistantBadge lastRenderedAssistantBadge;
+    private View assistantShortcutDot;
     private long seenLocalReadVersion = -1L;
     private boolean forceFreshBoardOnce = false;
     private volatile int streamGeneration = 0;
@@ -106,6 +108,8 @@ final class SimpleMessagesPage extends ShellActivity.Page {
         lastRenderedBoardRef = null;
         lastRenderedReadVer = -1L;
         lastRenderedSessionsBadge = null;
+        lastRenderedAssistantBadge = null;
+        assistantShortcutDot = null;
         lastRenderSignature = "";
         renderedSessionCount = 0;
     }
@@ -129,12 +133,14 @@ final class SimpleMessagesPage extends ShellActivity.Page {
         if (loaded && (lastRuns != null || lastBoard != null)) {
             boolean allProj = UiModeStore.isAllProjectsScope(a, a.session);
             UnreadBadges.SessionBadge sessBadge = BadgeStore.get().sessions();
+            UnreadBadges.AssistantBadge asstBadge = BadgeStore.get().assistant();
             boolean unchanged = content.getChildCount() > 0
                     && lastRuns == lastRenderedRunsRef
                     && lastBoard == lastRenderedBoardRef
                     && curReadVer == lastRenderedReadVer
                     && allProj == lastRenderedAllProjects
-                    && java.util.Objects.equals(sessBadge, lastRenderedSessionsBadge);
+                    && java.util.Objects.equals(sessBadge, lastRenderedSessionsBadge)
+                    && java.util.Objects.equals(asstBadge, lastRenderedAssistantBadge);
             if (!unchanged) {
                 render(lastRuns, lastBoard, false);
             }
@@ -520,6 +526,7 @@ final class SimpleMessagesPage extends ShellActivity.Page {
         lastRenderedReadVer = SimpleFeedCache.localReadVersion();
         lastRenderedAllProjects = allProjects;
         lastRenderedSessionsBadge = BadgeStore.get().sessions();
+        lastRenderedAssistantBadge = BadgeStore.get().assistant();
 
         String nextSig = computeRenderSignature(runs != null, allProjects, queues, visibleSessions, conversations);
         if (nextSig.equals(lastRenderSignature) && content.getChildCount() > 0) {
@@ -642,6 +649,7 @@ final class SimpleMessagesPage extends ShellActivity.Page {
         for (JSONObject c : conversations) {
             sb.append(',').append(c.optString("target", "")).append(':').append(c.optString("last_at", ""));
         }
+        sb.append("|asst:").append(store.assistant().state.name());
         return sb.toString();
     }
 
@@ -673,14 +681,74 @@ final class SimpleMessagesPage extends ShellActivity.Page {
                 () -> onTapWaitingShortcut(queues)),
                 Ui.lp(0, Ui.WRAP, 1f));
 
-        bar.addView(buildShortcutTile(
+        bar.addView(buildAssistantShortcutTile(
                 R.drawable.ic_web_bulb,
                 a.getString(R.string.simple_msg_assistant),
-                0,
+                BadgeStore.get().assistant(),
                 () -> a.startActivity(new Intent(a, AssistantActivity.class))),
                 Ui.lp(0, Ui.WRAP, 1f));
 
         return bar;
+    }
+
+    /** Updates the ARK Assistant shortcut unread/error dot in-place in 0ms when BadgeStore changes. */
+    void syncAssistantDot(UnreadBadges.AssistantBadge badge) {
+        lastRenderedAssistantBadge = badge;
+        applyAssistantDotView(assistantShortcutDot, badge);
+    }
+
+    private View buildAssistantShortcutTile(
+            int iconRes, String label, UnreadBadges.AssistantBadge badge, Runnable onClick) {
+        LinearLayout tile = Ui.column(a);
+        tile.setGravity(Gravity.CENTER_HORIZONTAL);
+        tile.setBackground(Ui.rounded(Color.TRANSPARENT, 0, a, 10));
+        tile.setPadding(Ui.dp(a, 6), Ui.dp(a, 6), Ui.dp(a, 6), Ui.dp(a, 6));
+
+        FrameLayout iconWrap = new FrameLayout(a);
+        iconWrap.setClipChildren(false);
+        iconWrap.setClipToPadding(false);
+
+        ImageView icon = new ImageView(a);
+        icon.setImageResource(iconRes);
+        icon.setColorFilter(ZhihuReviewCardView.zhihuTitle(a));
+        icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        iconWrap.addView(icon, new FrameLayout.LayoutParams(
+                Ui.dp(a, 26), Ui.dp(a, 26), Gravity.CENTER));
+
+        View dot = new View(a);
+        FrameLayout.LayoutParams dLp = new FrameLayout.LayoutParams(
+                Ui.dp(a, 10), Ui.dp(a, 10), Gravity.TOP | Gravity.END);
+        dLp.setMargins(0, Ui.dp(a, 1), Ui.dp(a, 8), 0);
+        iconWrap.addView(dot, dLp);
+        assistantShortcutDot = dot;
+        applyAssistantDotView(dot, badge);
+
+        tile.addView(iconWrap, Ui.lp(Ui.dp(a, 48), Ui.dp(a, 34)));
+
+        TextView text = Ui.oneLine(Ui.mediumLabel(a, label, 12.5f, ZhihuReviewCardView.zhihuTitle(a)));
+        text.setGravity(Gravity.CENTER);
+        tile.addView(text, Ui.margins(a, Ui.WRAP, Ui.WRAP, 0, 5, 0, 0));
+
+        Ui.clickable(tile, v -> {
+            if (onClick != null) onClick.run();
+        });
+        return tile;
+    }
+
+    private void applyAssistantDotView(View dot, UnreadBadges.AssistantBadge badge) {
+        if (dot == null) return;
+        if (badge == null || !badge.hasDot()) {
+            dot.setVisibility(View.GONE);
+            return;
+        }
+        GradientDrawable bg = new GradientDrawable();
+        bg.setShape(GradientDrawable.OVAL);
+        bg.setColor(badge.isError() ? Ui.semErrorSolid(a) : Ui.semUnreadSolid(a));
+        bg.setStroke(Ui.dp(a, 1.5f), ZhihuReviewCardView.zhihuSurface(a));
+        dot.setBackground(bg);
+        dot.setContentDescription(a.getString(
+                badge.isError() ? R.string.assistant_badge_error : R.string.assistant_badge_unread));
+        dot.setVisibility(View.VISIBLE);
     }
 
     private void appendNextSessionPage() {
@@ -744,6 +812,7 @@ final class SimpleMessagesPage extends ShellActivity.Page {
         // Optimistically update local board JSON, SWR cache & BadgeStore so red bubbles vanish in 0ms
         SimpleFeedCache.mutateBoardRepliesRead(lastBoard, "", null, null, true);
         SimpleFeedCache.markAllBoardMessagesRead(a.session);
+        BadgeStore.get().markAssistantUnreadRead(a.session);
         seenLocalReadVersion = SimpleFeedCache.localReadVersion();
         for (String sid : seenSessionIds) {
             BadgeStore.get().markSessionSeen(a.session, a.api, sid);

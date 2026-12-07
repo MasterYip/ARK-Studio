@@ -61,9 +61,13 @@ type Service struct {
 	Runner, SystemRunner Runner
 	// WorkerBridge integrates outbound compute ARK Workers (worker_tunnel backend).
 	WorkerBridge WorkerTunnelBridge
+	// AdapterEnv returns trusted loopback env vars (ARK_URL, ARK_SERVER_AGENT_TOKEN)
+	// injected only into admin-configured external_script adapters.
+	AdapterEnv func() []string
 
-	mu         sync.Mutex
-	queue      *Queue
+	mu            sync.Mutex
+	configWriteMu sync.Mutex
+	queue         *Queue
 	startError any
 	// Replay disables the worker loop: ticks run only on request (see
 	// server: X-Replay-GpuTick under ARK_REPLAY_CLOCK=1).
@@ -126,8 +130,12 @@ func (s *Service) probeShared(server *pyjson.Object, runner Runner, timeout int,
 		s.probingMu.Unlock()
 		close(call.done)
 	}()
-	if ServerBackend(server) == "worker_tunnel" {
-		call.result, call.err = BackendFor(server, BackendDeps{WorkerBridge: s.WorkerBridge}).Probe(context.Background(), server, timeout, dataPaths...)
+	backend := ServerBackend(server)
+	if backend == "worker_tunnel" || backend == "external_script" {
+		call.result, call.err = BackendFor(server, BackendDeps{
+			WorkerBridge: s.WorkerBridge,
+			AdapterEnv:   s.AdapterEnv,
+		}).Probe(context.Background(), server, timeout, dataPaths...)
 	} else {
 		call.result, call.err = ProbeServer(server, runner, timeout, system, dataPaths...)
 	}
@@ -915,9 +923,104 @@ func queueConfig(cfg *pyjson.Object) *pyjson.Object {
 	return q
 }
 
+// AutoVisibleServers returns the names of enabled servers in gpu_servers.yaml
+// that are automatically visible to projectID without per-project Setup
+// registration (default scope "all" or matching server.projects).
+func (s *Service) AutoVisibleServers(projectID string) []string {
+	st := s.inspect()
+	if st.fatal != nil || st.config == nil || !s.enabled(st.config) {
+		return nil
+	}
+	servers, _ := st.config.Value("servers").([]any)
+	var out []string
+	for _, item := range servers {
+		srv, ok := item.(*pyjson.Object)
+		if !ok {
+			continue
+		}
+		if ServerAutoVisibleForProject(srv, st.config, projectID) {
+			if name := pyjson.Str(srv.Value("name")); name != "" {
+				out = append(out, name)
+			}
+		}
+	}
+	return out
+}
+
+// WarmupAsync triggers a non-blocking single-flight probe for enabled servers
+// (all enabled servers if filterNames is empty, otherwise only matching names)
+// that are not yet freshly cached.  No-op in Replay mode.
+func (s *Service) WarmupAsync(filterNames ...string) {
+	if s.Replay {
+		return
+	}
+	st := s.inspect()
+	if st.fatal != nil || st.config == nil || !s.enabled(st.config) {
+		return
+	}
+	all, _ := st.config.Value("servers").([]any)
+	want := map[string]bool{}
+	for _, n := range filterNames {
+		if k := scopeKey(n); k != "" {
+			want[k] = true
+		}
+	}
+	now := clock.Now()
+	var targets []*pyjson.Object
+	s.summaryMu.Lock()
+	for _, item := range all {
+		srv, ok := item.(*pyjson.Object)
+		if !ok || !serverEnabled(srv) {
+			continue
+		}
+		name := pyjson.Str(srv.Value("name"))
+		if len(want) > 0 && !want[scopeKey(name)] {
+			continue
+		}
+		if entry, cached := s.serverCache[name]; cached && now.Sub(entry.probedAt) < probeFreshTTL {
+			continue
+		}
+		targets = append(targets, srv)
+	}
+	s.summaryMu.Unlock()
+	if len(targets) == 0 {
+		return
+	}
+	runner, system := s.Runner, s.SystemRunner
+	if runner == nil {
+		runner = RunRemote
+		if system == nil {
+			system = RunRemoteSystem
+		}
+	}
+	s.refreshServersAsync(st.config, targets, runner, system)
+}
+
+func (s *Service) evictServerCache(name string) {
+	if name == "" {
+		return
+	}
+	s.summaryMu.Lock()
+	defer s.summaryMu.Unlock()
+	if s.serverCache == nil {
+		return
+	}
+	delete(s.serverCache, name)
+	kept := s.serverOrder[:0]
+	for _, n := range s.serverOrder {
+		if n != name {
+			kept = append(kept, n)
+		}
+	}
+	s.serverOrder = kept
+}
+
 // StartConfiguredQueue is GpuService.start_configured_queue (server start).
 func (s *Service) StartConfiguredQueue() bool {
 	st := s.inspect()
+	if s.enabled(st.config) && !s.Replay {
+		s.WarmupAsync()
+	}
 	q := queueConfig(st.config)
 	if !s.enabled(st.config) || q == nil || !pyjson.Truthy(q.Value("enabled")) {
 		return false
@@ -945,6 +1048,7 @@ func (s *Service) queueService() (*Queue, error) {
 		q.allowed = s.AllowedFor
 		q.OnFinished = s.OnFinished
 		q.WorkerBridge = s.WorkerBridge
+		q.AdapterEnv = s.AdapterEnv
 		q.onProbe = func(results []*pyjson.Object) {
 			nowTime := clock.Now()
 			s.upsertProbeResults(results, nowTime, clock.Format(nowTime), true)

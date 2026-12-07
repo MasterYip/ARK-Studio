@@ -554,6 +554,21 @@ public class ShellActivity extends BaseActivity {
         return computed;
     }
 
+    @Override
+    protected void applyBadges() {
+        super.applyBadges();
+        com.masteryip.arkstudio.model.UnreadBadges.AssistantBadge asst = BadgeStore.get().assistant();
+        if (pages != null) {
+            if (simpleMode && pages.length > SIMPLE_TAB_SESSIONS
+                    && pages[SIMPLE_TAB_SESSIONS] instanceof SimpleMessagesPage) {
+                ((SimpleMessagesPage) pages[SIMPLE_TAB_SESSIONS]).syncAssistantDot(asst);
+            } else if (!simpleMode && pages.length > TAB_MORE
+                    && pages[TAB_MORE] instanceof MorePage) {
+                ((MorePage) pages[TAB_MORE]).syncAssistantDot(asst);
+            }
+        }
+    }
+
     private void syncUpdateIndicator() {
         boolean hasUpdate = com.masteryip.arkstudio.update.Updater.hasPendingUpdate(this);
         if (workspaceBar != null) {
@@ -788,6 +803,17 @@ public class ShellActivity extends BaseActivity {
 
     private void showQuickCreateSheet() {
         boolean writable = !session.isReadOnly();
+        com.masteryip.arkstudio.model.UnreadBadges.AssistantBadge asstBadge = BadgeStore.get().assistant();
+        int asstDotColor = asstBadge.isError() ? Ui.semErrorSolid(this)
+                : (asstBadge.isUnread() ? Ui.semUnreadSolid(this) : 0);
+        com.masteryip.arkstudio.ui.ActionSheet.Item assistantItem =
+                com.masteryip.arkstudio.ui.ActionSheet.Item.of(
+                        "assistant", getString(R.string.simple_add_assistant),
+                        R.drawable.ic_web_message, 1,
+                        () -> startActivity(new Intent(this, AssistantActivity.class)))
+                        .withSubtitle(getString(R.string.simple_add_assistant_sub));
+        if (asstDotColor != 0) assistantItem = assistantItem.withDot(asstDotColor);
+
         com.masteryip.arkstudio.ui.ActionSheet.with(this)
                 .title(getString(R.string.simple_add_title))
                 .subtitle(session.projectName)
@@ -797,11 +823,7 @@ public class ShellActivity extends BaseActivity {
                         () -> WorkspaceForms.create(this, "idea", this::refreshNow))
                         .withSubtitle(getString(R.string.simple_add_idea_sub))
                         .withEnabled(writable))
-                .add(com.masteryip.arkstudio.ui.ActionSheet.Item.of(
-                        "assistant", getString(R.string.simple_add_assistant),
-                        R.drawable.ic_web_message, 1,
-                        () -> startActivity(new Intent(this, AssistantActivity.class)))
-                        .withSubtitle(getString(R.string.simple_add_assistant_sub)))
+                .add(assistantItem)
                 .add(com.masteryip.arkstudio.ui.ActionSheet.Item.of(
                         "task", getString(R.string.simple_add_task),
                         R.drawable.ic_pulse_tasks, 2,

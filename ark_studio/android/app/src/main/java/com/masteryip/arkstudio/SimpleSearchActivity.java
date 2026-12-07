@@ -38,6 +38,7 @@ import androidx.core.view.WindowInsetsControllerCompat;
 import com.masteryip.arkstudio.api.ApiException;
 import com.masteryip.arkstudio.api.ArkClient;
 import com.masteryip.arkstudio.data.AccountSession;
+import com.masteryip.arkstudio.model.Markdown;
 import com.masteryip.arkstudio.model.SimpleFeedModel;
 import com.masteryip.arkstudio.ui.Async;
 import com.masteryip.arkstudio.ui.Fmt;
@@ -1237,8 +1238,11 @@ public final class SimpleSearchActivity extends BaseActivity {
         if (!answerStr.isEmpty()) {
             boolean shouldClamp = allowClamp && !aiExpanded && answerStr.length() > 320;
             String displayText = shouldClamp ? clampMarkdownSafely(answerStr, 320) : answerStr;
-            card.addView(MarkdownView.render(this, displayText, href -> Links.open(this, href)),
-                    Ui.lp(Ui.MATCH, Ui.WRAP));
+            View mdView = aiStreaming
+                    ? MarkdownView.renderNative(this, Markdown.prepareStreamingMarkdown(displayText),
+                            href -> Links.open(this, href))
+                    : MarkdownView.render(this, displayText, href -> Links.open(this, href));
+            card.addView(mdView, Ui.lp(Ui.MATCH, Ui.WRAP));
 
             if (allowClamp && answerStr.length() > 320) {
                 LinearLayout toggleRow = Ui.row(this);

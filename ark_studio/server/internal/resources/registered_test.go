@@ -99,3 +99,36 @@ func TestGraphNotRegisteredUnknown(t *testing.T) {
 		}
 	}
 }
+
+func TestGraphDeduplicatesComputeWithGPUServer(t *testing.T) {
+	dir := t.TempDir()
+	// Setup compute resource matching by name (even without details.gpu_server)
+	// must merge onto gpu:qz-h200-4x instead of creating a duplicate compute:qz-h200-4x device.
+	writeLayer(t, filepath.Join(dir, "setup", "project.json"), `{
+		"state": "confirmed",
+		"profile": {
+			"resources": [
+				{"id": "c1", "kind": "compute", "name": "qz-h200-4x", "details": {"kind": "cloud"}}
+			]
+		}
+	}`)
+	servers := pyjson.NewObject("enabled", true, "servers", []any{
+		pyjson.NewObject("name", "qz-h200-4x", "backend", "external_script", "tags", []any{"h200"}),
+	})
+	src, err := Collect(t.Context(), Deps{GPU: fakeGPU{servers}}, Project{ID: "p", Name: "p", Path: dir},
+		Host{Hostname: "h", Fingerprint: "f"}, 1e9)
+	if err != nil {
+		t.Fatal(err)
+	}
+	graph, err := BuildGraph(src, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := string(pyjson.Dumps(graph.Value("devices")))
+	if !strings.Contains(raw, `"gpu:qz-h200-4x"`) {
+		t.Fatalf("expected gpu:qz-h200-4x device in graph: %s", raw)
+	}
+	if strings.Contains(raw, `"compute:qz-h200-4x"`) {
+		t.Fatalf("duplicate compute:qz-h200-4x device created: %s", raw)
+	}
+}

@@ -6,6 +6,29 @@ Notable changes to ARK Studio are recorded here. The format follows
 
 ## [Unreleased]
 
+## [2.3.4] - 2026-12-07
+
+### Added
+
+- **Unified Compute Resource Setup & Admin GPU Manager (`T-0444`)**:
+  - Enabled servers in `gpu_servers.yaml` now default to auto-visible (`scope: "all"`) across **Execute › GPU**, the **Resources** graph (deduplicating with Setup compute items by server binding/name), and **Home / Me › Board** GPU cards while preserving `scope: "project"`, `projects: [...]`, `default_scope: "project"`, and non-admin credential redaction.
+  - Added single-flight background warmup probes on server startup, config changes, and Resources graph loads, cache eviction on disable, loopback `ARK_URL` / `ARK_SERVER_AGENT_TOKEN` injection for `external_script` backends (opt-out via `backend_config.inject_ark_env: false`), and an admin-only **Settings › Admin › GPU** UI backed by atomic YAML round-trip config persistence.
+- **Session-Style Web Assistant Streaming UI (`T-0442`)**:
+  - Upgraded the Web Assistant live response row with Session-style status shimmer, live tool activity indicators, and an elapsed duration timer.
+- **Android Native App (`versionCode 71` · Real-Time Streaming Markdown, Inline API Error Cards & Unread Watermark Fixes)**:
+  - Added real-time native streaming Markdown rendering for Assistant and AI Search (`T-0425`).
+  - Added inline Assistant API error cards and unread/error status indicator dots across Messages and Workspace bar (`T-0441`).
+  - Kept the Assistant unread watermark monotonic and refreshed immediately on view (`T-0447`).
+
+### Fixed
+
+- **Zoomed Horizontal Scrollbars on Wrapping Textareas & Session Sidebar (`T-0449`)**:
+  - Added `overflow-x: hidden; overflow-wrap: break-word` across wrapping `<textarea>` elements (preserving `wrap="off"` code editors `.ed-textarea`) and hardened `.ssb-input`, `.sw-composer-input`, `.ai-composer-input`, `.ssb`, and `.wb-view:has(> .ssb)`, eliminating spurious horizontal scrollbars caused by fractional zoom rounding across desktop browsers and WebViews.
+- **First-Run Onboarding Lock, Scrollbar, Back Navigation & Vertical Centering (`T-0446`, `T-0448`)**:
+  - Fixed `html[data-onboarding-lock="1"]` to hide workbench sidebars/docks cleanly, switched the locked walkthrough layout to an exact `100dvh` flex chain so zero outer scrollbar appears and the walkthrough card stays strictly vertically and horizontally centered, and added step-back / revisit navigation across reached steps.
+- **Assistant API Error Persistence & Display (`T-0439`)**:
+  - Persisted Assistant provider/API errors cleanly in session history and rendered them as structured inline error cards in the Web Assistant window.
+
 ## [2.3.3] - 2026-12-07
 
 ### Added

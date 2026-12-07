@@ -29,4 +29,26 @@ public final class ChatStreamTest {
             catch (ApiException expected) { assertFalse(expected.getMessage().isEmpty()); }
         }
     }
+
+    @Test public void errorEventPreservesHttpStatusCodeAndFallbackErrorField() throws Exception {
+        try {
+            ArkClient.readChatStream(
+                    stream("{\"type\":\"error\",\"status\":429,\"code\":\"RATE_LIMIT\",\"message\":\"Too many requests\"}"),
+                    event -> {});
+            fail("expected ApiException");
+        } catch (ApiException expected) {
+            assertEquals(429, expected.getStatus());
+            assertEquals("RATE_LIMIT", expected.getCode());
+            assertEquals("Too many requests", expected.getMessage());
+        }
+        try {
+            ArkClient.readChatStream(
+                    stream("{\"type\":\"error\",\"error\":\"upstream gateway timeout\"}"),
+                    event -> {});
+            fail("expected ApiException");
+        } catch (ApiException expected) {
+            assertEquals("CHAT_ERROR", expected.getCode());
+            assertEquals("upstream gateway timeout", expected.getMessage());
+        }
+    }
 }

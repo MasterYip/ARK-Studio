@@ -933,3 +933,99 @@ func TestChatStreamDetachedAuthMultiProjectToolsSurviveDisconnect(t *testing.T) 
 		time.Sleep(50 * time.Millisecond)
 	}
 }
+
+// TestChatStreamAPIErrorsArePersistedAndEmittedWithPartialProgress verifies that
+// upstream API failures (e.g. HTTP 429 / 502 / timeout) emit a stream error
+// event with the persisted assistant message (meta.error) and keep any partial
+// tool steps so errors remain visible in the Assistant window across reloads (T-0439).
+func TestChatStreamAPIErrorsArePersistedAndEmittedWithPartialProgress(t *testing.T) {
+	var round atomic.Int32
+	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := round.Add(1)
+		switch n {
+		case 1:
+			w.Header().Set("Content-Type", "text/event-stream")
+			fl, _ := w.(http.Flusher)
+			sseDelta(w, fl, map[string]any{
+				"tool_calls": []any{
+					map[string]any{
+						"index": 0, "id": "call_err_1", "type": "function",
+						"function": map[string]any{"name": "get_context", "arguments": `{}`},
+					},
+				},
+			}, "tool_calls")
+			_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
+			if fl != nil {
+				fl.Flush()
+			}
+		case 2:
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte(`{"error":{"message":"rate limit exceeded"}}`))
+		default:
+			w.Header().Set("Content-Type", "text/event-stream")
+			fl, _ := w.(http.Flusher)
+			sseDelta(w, fl, map[string]any{"content": "Recovered on next turn."}, "stop")
+			_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
+			if fl != nil {
+				fl.Flush()
+			}
+		}
+	}))
+	defer model.Close()
+
+	app := newShortTimeoutChatApp(t, 5*time.Second, model.URL)
+	srv := startChatTestServer(t, app)
+
+	resp := postChatJSON(t, srv.URL, "/api/chat/stream", `{"message":"Trigger API error"}`)
+	defer resp.Body.Close()
+	sc := bufio.NewScanner(resp.Body)
+	var errEvent map[string]any
+	for sc.Scan() {
+		var ev map[string]any
+		if json.Unmarshal([]byte(sc.Text()), &ev) == nil && ev["type"] == "error" {
+			errEvent = ev
+		}
+	}
+	if errEvent == nil {
+		t.Fatal("expected stream error event on upstream HTTP 429")
+	}
+	if !strings.Contains(fmt.Sprint(errEvent["message"]), "HTTP 429") {
+		t.Fatalf("expected HTTP 429 in error event message, got %v", errEvent["message"])
+	}
+	evAssistant, _ := errEvent["assistant"].(map[string]any)
+	if evAssistant == nil {
+		t.Fatalf("expected persisted assistant message on error event, got %v", errEvent)
+	}
+	if evMeta, _ := evAssistant["meta"].(map[string]any); !strings.Contains(fmt.Sprint(evMeta["error"]), "HTTP 429") {
+		t.Fatalf("expected meta.error on error event assistant, got %v", evMeta)
+	}
+
+	// Reload /api/chat and verify the API error and partial tool step remain persisted.
+	hist := mustOK(t, gpuCall(t, app, "GET", "/api/chat?limit=20", nil, nil), "chat history after api error")
+	msgs, _ := hist.body["messages"].([]any)
+	foundErr := false
+	for _, raw := range msgs {
+		m, _ := raw.(map[string]any)
+		if m["role"] != "assistant" {
+			continue
+		}
+		meta, _ := m["meta"].(map[string]any)
+		if strings.Contains(fmt.Sprint(meta["error"]), "HTTP 429") {
+			foundErr = true
+			if tools, _ := m["tools"].([]any); len(tools) != 1 {
+				t.Fatalf("expected 1 preserved partial tool step on error message, got %v", tools)
+			}
+		}
+	}
+	if !foundErr {
+		t.Fatalf("expected persisted assistant error message in /api/chat, got %v", msgs)
+	}
+
+	// Next turn still works cleanly without history corruption.
+	resp2 := postChatJSON(t, srv.URL, "/api/chat/stream", `{"message":"Try again"}`)
+	raw2, _ := io.ReadAll(resp2.Body)
+	resp2.Body.Close()
+	if !strings.Contains(string(raw2), "Recovered on next turn.") {
+		t.Fatalf("expected recovery on next turn, got %s", raw2)
+	}
+}

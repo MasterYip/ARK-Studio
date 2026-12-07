@@ -966,4 +966,78 @@ public final class Markdown {
         }
         return false;
     }
+
+    /**
+     * Stabilizes an in-flight streaming Markdown buffer so incomplete fenced code blocks,
+     * inline code spans, and bold markers render cleanly as formatted Markdown instead of
+     * flashing raw syntax tokens mid-stream (T-0425).
+     */
+    public static String prepareStreamingMarkdown(String raw) {
+        if (raw == null || raw.isEmpty()) return "";
+        String text = raw.replace("\r\n", "\n").replace('\r', '\n');
+        String[] lines = text.split("\n", -1);
+        String openFence = null;
+        for (String line : lines) {
+            if (openFence == null) {
+                Matcher fm = FENCE.matcher(line);
+                if (fm.matches()) {
+                    openFence = fm.group(1);
+                }
+            } else if (isClosingFence(line, openFence)) {
+                openFence = null;
+            }
+        }
+        if (openFence != null) {
+            return text.endsWith("\n") ? (text + openFence) : (text + "\n" + openFence);
+        }
+
+        // Inspect only the trailing line outside code fences for unclosed inline code / bold.
+        int lastNl = text.lastIndexOf('\n');
+        String tail = lastNl >= 0 ? text.substring(lastNl + 1) : text;
+        if (tail.isEmpty()) return text;
+
+        boolean inCode = false;
+        int codeStart = -1;
+        int boldOpens = 0;
+        int lastBoldPos = -1;
+        for (int i = 0; i < tail.length(); i++) {
+            char ch = tail.charAt(i);
+            if (ch == '\\' && i + 1 < tail.length()) {
+                i++;
+                continue;
+            }
+            if (ch == '`') {
+                if (inCode) {
+                    inCode = false;
+                    codeStart = -1;
+                } else {
+                    inCode = true;
+                    codeStart = i;
+                }
+                continue;
+            }
+            if (!inCode && ch == '*' && i + 1 < tail.length() && tail.charAt(i + 1) == '*') {
+                boldOpens++;
+                lastBoldPos = i;
+                i++;
+            }
+        }
+
+        StringBuilder out = new StringBuilder(text);
+        if (inCode) {
+            if (codeStart == tail.length() - 1) {
+                out.setLength(out.length() - 1);
+            } else {
+                out.append('`');
+            }
+        }
+        if ((boldOpens & 1) == 1) {
+            if (!inCode && lastBoldPos == tail.length() - 2) {
+                out.setLength(out.length() - 2);
+            } else {
+                out.append("**");
+            }
+        }
+        return out.toString();
+    }
 }

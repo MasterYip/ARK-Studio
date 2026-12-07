@@ -22,6 +22,7 @@ const state = {
   busy: false,
   stopping: false,
   activeStreamId: "",
+  liveStartedAt: 0,
   liveEvents: [],
   livePending: null, // { role: "assistant", content: "", meta: {} }
   pendingFollowUp: null, // { content: string, rawAtts: Array }
@@ -173,6 +174,9 @@ function handleStreamEvent(event, { optimisticUser = null, attDisplay = [] } = {
   if (event.type === "error") {
     const err = new Error(serverErrorText(event, event.message) || "Chat stream failed");
     err.isServerStreamError = true;
+    if (event.assistant && typeof event.assistant === "object") {
+      err.assistantMessage = event.assistant;
+    }
     throw err;
   }
   recordLiveEvent(event);
@@ -219,6 +223,7 @@ function finalizeRunEnd() {
   state.busy = false;
   state.stopping = false;
   state.activeStreamId = "";
+  state.liveStartedAt = 0;
   state.livePending = null;
   state.liveEvents = [];
   notify({ type: "meta" });
@@ -229,21 +234,43 @@ function finalizeRunEnd() {
   }
 }
 
-export async function attachAssistantRun(ctx, streamId = "", { stopping = false } = {}) {
+export async function attachAssistantRun(ctx, streamId = "", { stopping = false, startedAt = "" } = {}) {
   if (ctx) lastCtx = ctx;
   const key = streamId || "__active__";
   if (state.busy && (attachInFlight === key || (streamId && state.activeStreamId === streamId))) {
     return;
   }
+  const parsedStart = startedAt ? Date.parse(startedAt) : NaN;
   attachInFlight = key;
   state.busy = true;
   state.stopping = Boolean(stopping);
   state.activeStreamId = streamId || state.activeStreamId;
+  state.liveStartedAt = Number.isFinite(parsedStart) && parsedStart > 0 ? parsedStart : Date.now();
   state.liveEvents = [];
   state.livePending = { role: "assistant", content: "", meta: {} };
   notify({ type: "live_start" });
   let gotDone = false;
   let gotIdle = false;
+  let gotError = false;
+  const recordAttachError = (err) => {
+    gotError = true;
+    const errMsg = err?.message || "Stream interrupted";
+    const failed = err?.assistantMessage
+      ? {
+        ...err.assistantMessage,
+        meta: { ...(err.assistantMessage.meta || {}), error: errMsg },
+      }
+      : {
+        role: "assistant",
+        content: "",
+        at: new Date().toISOString(),
+        meta: { error: errMsg },
+      };
+    appendOrUpdateMessage(failed);
+    if (state.livePending) {
+      notify({ type: "live_error", error: errMsg, message: failed });
+    }
+  };
   try {
     await api.chatAttachStream(streamId, (event) => {
       if (event?.type === "done") gotDone = true;
@@ -260,17 +287,15 @@ export async function attachAssistantRun(ctx, streamId = "", { stopping = false 
         const outcome = await reattachDetachedStream(state.activeStreamId);
         if (outcome === "done") gotDone = true;
       } catch (retryErr) {
-        if (state.livePending) {
-          notify({ type: "live_error", error: retryErr?.message || "Stream interrupted" });
-        }
+        recordAttachError(retryErr);
       }
-    } else if (state.livePending) {
-      notify({ type: "live_error", error: err?.message || "Stream interrupted" });
+    } else {
+      recordAttachError(err);
     }
   } finally {
     attachInFlight = "";
     finalizeRunEnd();
-    if (!gotDone) {
+    if (!gotDone && !gotError) {
       // Refresh unified history in case the detached run completed right before attach.
       loadAssistantSession(ctx, { force: true }).catch(() => {});
     }
@@ -296,7 +321,10 @@ export async function loadAssistantSession(ctx, { force = false } = {}) {
       state.error = "";
       notify({ type: "loaded", toBottom: true });
       if (data.active_run?.stream_id && !state.busy) {
-        attachAssistantRun(ctx, data.active_run.stream_id, { stopping: Boolean(data.active_run.stopping) });
+        attachAssistantRun(ctx, data.active_run.stream_id, {
+          stopping: Boolean(data.active_run.stopping),
+          startedAt: data.active_run.started_at || "",
+        });
       }
       return state;
     } catch (err) {
@@ -323,6 +351,7 @@ export async function sendAssistantMessage(ctx, { content = "", rawAtts = [] } =
   state.busy = true;
   state.stopping = false;
   state.activeStreamId = "";
+  state.liveStartedAt = Date.now();
   state.liveEvents = [];
   state.livePending = { role: "assistant", content: "", meta: {} };
   notify({ type: "meta" });
@@ -364,13 +393,24 @@ export async function sendAssistantMessage(ctx, { content = "", rawAtts = [] } =
       }
     }
     if (!recovered) {
-      const failed = { role: "assistant", content: "", meta: state.stopping ? { interrupted: true } : {} };
+      const errMsg = err?.message || "Chat stream failed";
+      const failed = err?.assistantMessage
+        ? {
+          ...err.assistantMessage,
+          meta: { ...(err.assistantMessage.meta || {}), ...(state.stopping ? { interrupted: true } : { error: errMsg }) },
+        }
+        : {
+          role: "assistant",
+          content: "",
+          at: new Date().toISOString(),
+          meta: state.stopping ? { interrupted: true } : { error: errMsg },
+        };
+      appendOrUpdateMessage(failed);
       if (state.stopping) {
         notify({ type: "done", message: failed, interrupted: true });
       } else {
-        notify({ type: "live_error", error: err?.message || "Chat stream failed" });
+        notify({ type: "live_error", error: errMsg, message: failed });
       }
-      state.messages.push(failed);
     }
   } finally {
     finalizeRunEnd();

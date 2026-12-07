@@ -15,6 +15,7 @@ package server
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"strconv"
 	"strings"
@@ -63,6 +64,25 @@ func (c *reqCtx) workerOwner() string {
 		return u
 	}
 	return "local"
+}
+
+// trustedLoopbackServerAgent reports whether the request arrived over loopback
+// (never via tunnel/proxy) presenting this server's own AgentToken (used by
+// local external_script compute adapters via ARK_SERVER_AGENT_TOKEN).
+func (c *reqCtx) trustedLoopbackServerAgent() bool {
+	if !c.trustedLocal() || c.token != nil {
+		return false
+	}
+	bearer := c.agentToken()
+	serverTok := c.app.AgentToken()
+	return bearer != "" && serverTok != "" && subtle.ConstantTimeCompare([]byte(bearer), []byte(serverTok)) == 1
+}
+
+func (c *reqCtx) workerRequestOwner(serverAgent bool) string {
+	if serverAgent && strings.TrimSpace(c.user) == "" {
+		return strings.TrimSpace(c.header("X-ARK-Worker-Owner"))
+	}
+	return c.workerOwner()
 }
 
 func toPyValue(v any) any {
@@ -129,10 +149,11 @@ func (c *reqCtx) workersGet(path string) error {
 	if c.app.Workers == nil {
 		return apiErr(503, "Remote worker hub is unavailable.", "WORKERS_UNAVAILABLE")
 	}
-	if c.app.Auth() != nil && c.user == "" && c.token == nil {
+	serverAgent := c.trustedLoopbackServerAgent()
+	if c.app.Auth() != nil && c.user == "" && c.token == nil && !serverAgent {
 		return apiErr(401, "Sign in is required.", "AUTH_REQUIRED")
 	}
-	owner := c.workerOwner()
+	owner := c.workerRequestOwner(serverAgent)
 	if path == workersPath || path == agentWorkersPath {
 		items := c.app.Workers.ListWorkers(owner)
 		c.ok(pyjson.NewObject("workers", toPyValue(items)))
@@ -167,10 +188,11 @@ func (c *reqCtx) workersPost(path string, body *pyjson.Object) error {
 	if c.app.Workers == nil {
 		return apiErr(503, "Remote worker hub is unavailable.", "WORKERS_UNAVAILABLE")
 	}
-	if c.app.Auth() != nil && c.user == "" && c.token == nil {
+	serverAgent := c.trustedLoopbackServerAgent()
+	if c.app.Auth() != nil && c.user == "" && c.token == nil && !serverAgent {
 		return apiErr(401, "Sign in is required.", "AUTH_REQUIRED")
 	}
-	owner := c.workerOwner()
+	owner := c.workerRequestOwner(serverAgent)
 	if path == workersTokenPath {
 		return c.workersIssueToken(owner, body)
 	}

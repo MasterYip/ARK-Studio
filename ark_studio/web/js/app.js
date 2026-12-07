@@ -2454,6 +2454,12 @@ function paintFiltersNow() {
   renderFilterRail(rail, ctx);
 }
 
+function syncImmersiveMode() {
+  const onboardingLocked = document.documentElement?.dataset?.onboardingLock === "1";
+  setImmersiveMode(S.tab === "myboard" || onboardingLocked);
+}
+window.addEventListener("ark:onboarding-lock", () => syncImmersiveMode());
+
 async function renderRoute({ keepScroll = false, preloaded = null } = {}) {
   if (!S.project) {
     renderNoProjectState();
@@ -2462,8 +2468,8 @@ async function renderRoute({ keepScroll = false, preloaded = null } = {}) {
   document.body.dataset.tab = S.tab;
   rememberRouteSubtab(S);
   // Auto-collapse left/right/bottom sidebars on full-bleed Global MyBoard
-  // without mutating persisted workbench visibility (T-0240).
-  setImmersiveMode(S.tab === "myboard");
+  // or first-run onboarding lock without mutating persisted workbench visibility (T-0240/T-0446).
+  syncImmersiveMode();
   sessionSidebar?.syncRouteScope?.();
   if (!filtersActive(S.filters)) {
     S.graphBase = null;

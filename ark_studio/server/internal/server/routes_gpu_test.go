@@ -19,6 +19,7 @@ import (
 )
 
 const scopeServers = `enabled: true
+default_scope: project
 defaults:
   user: alice
 servers:
@@ -27,6 +28,22 @@ servers:
     tags: [a100]
   - name: b
     host: b.example.internal
+`
+
+const autoVisibleServers = `enabled: true
+defaults:
+  user: alice
+servers:
+  - name: open-gpu
+    host: open.example.internal
+    tags: [h200]
+  - name: isolated-gpu
+    host: iso.example.internal
+    scope: project
+    tags: [a100]
+  - name: disabled-gpu
+    host: off.example.internal
+    enabled: false
 `
 
 type gpuReply struct {
@@ -312,5 +329,112 @@ func TestGPUWorkflowsHTTPAndScope(t *testing.T) {
 	spoofJob := spoofJobs[0].(map[string]any)
 	if spoofJob["project"] == "victim-prj" || spoofJob["owner"] == "victim" {
 		t.Fatalf("HTTP workflow allowed project/owner spoofing: %v", spoofJob)
+	}
+}
+
+func TestGPULocalModeDefaultAutoVisibleAndAdminCRUD(t *testing.T) {
+	app, projectPath := localGPUApp(t)
+	app.GPU().Replay = true
+	if err := os.WriteFile(app.GPU().ConfigPath(), []byte(autoVisibleServers), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Default (omitted scope) enabled server is automatically visible without Setup registration.
+	r := gpuCall(t, app, "GET", "/api/gpu/servers", nil, nil)
+	if r.code != 200 || serverNames(r.body["servers"]) != "open-gpu" {
+		t.Fatalf("default auto-visible servers: %d %s", r.code, r.raw)
+	}
+	if r := gpuCall(t, app, "GET", "/api/gpu/status", nil, nil); r.code != 200 || r.body["server_count"] != 1.0 {
+		t.Errorf("auto-visible status: %d %s", r.code, r.raw)
+	}
+	if g := gpuCall(t, app, "GET", "/api/resources/graph", nil, nil); g.code != 200 ||
+		!strings.Contains(g.raw, `"gpu:open-gpu"`) || strings.Contains(g.raw, `"gpu:isolated-gpu"`) ||
+		strings.Contains(g.raw, `"gpu:disabled-gpu"`) || strings.Contains(g.raw, "gpu_not_registered") {
+		t.Errorf("auto-visible graph: %d %s", g.code, g.raw)
+	}
+	if ov := gpuCall(t, app, "GET", "/api/project/overview", nil, nil); ov.code != 200 {
+		t.Errorf("overview failed: %d %s", ov.code, ov.raw)
+	} else {
+		gs, _ := ov.body["gpu"].(map[string]any)
+		if gs == nil || gs["servers"] != 1.0 {
+			t.Errorf("overview gpu summary should count auto-visible server: %s", ov.raw)
+		}
+	}
+	// Isolated server still requires explicit Setup registration.
+	if r := gpuCall(t, app, "POST", "/api/gpu/probe", map[string]any{"server": "isolated-gpu"}, nil); r.code != 404 || r.errCode() != "GPU_SERVER_NOT_REGISTERED" {
+		t.Errorf("isolated server should be blocked until registered: %d %s", r.code, r.raw)
+	}
+	registerGPU(t, projectPath, "isolated-gpu")
+	if r := gpuCall(t, app, "GET", "/api/gpu/servers", nil, nil); serverNames(r.body["servers"]) != "open-gpu,isolated-gpu" {
+		t.Errorf("after registering isolated server: %s", r.raw)
+	}
+
+	// Admin endpoints expose all servers (including disabled and backend_config) and support upsert/toggle.
+	adm := gpuCall(t, app, "GET", "/api/gpu/admin/servers", nil, nil)
+	if adm.code != 200 || serverNames(adm.body["servers"]) != "open-gpu,isolated-gpu,disabled-gpu" {
+		t.Fatalf("admin servers: %d %s", adm.code, adm.raw)
+	}
+	up := gpuCall(t, app, "POST", "/api/gpu/servers/upsert", map[string]any{
+		"name":    "qz-h200-4x",
+		"backend": "external_script",
+		"scope":   "all",
+		"tags":    []string{"h200", "adapter"},
+		"note":    "managed cluster",
+		"backend_config": map[string]any{
+			"script":          "/usr/local/bin/mock-adapter.py",
+			"timeout_seconds": 30,
+		},
+	}, nil)
+	if up.code != 200 || up.body["ok"] != true {
+		t.Fatalf("upsert external_script failed: %d %s", up.code, up.raw)
+	}
+	// Newly upserted server is immediately visible in GET /api/gpu/servers (without backend_config leak).
+	r = gpuCall(t, app, "GET", "/api/gpu/servers", nil, nil)
+	if r.code != 200 || !strings.Contains(serverNames(r.body["servers"]), "qz-h200-4x") {
+		t.Fatalf("newly upserted server missing from project servers: %d %s", r.code, r.raw)
+	}
+	if strings.Contains(r.raw, "mock-adapter.py") {
+		t.Fatalf("GET /api/gpu/servers leaked backend_config script path: %s", r.raw)
+	}
+	// Toggle disables qz-h200-4x so it leaves project auto-visibility immediately.
+	tog := gpuCall(t, app, "POST", "/api/gpu/servers/toggle", map[string]any{"name": "qz-h200-4x", "enabled": false}, nil)
+	if tog.code != 200 || tog.body["ok"] != true {
+		t.Fatalf("toggle failed: %d %s", tog.code, tog.raw)
+	}
+	r = gpuCall(t, app, "GET", "/api/gpu/servers", nil, nil)
+	if strings.Contains(serverNames(r.body["servers"]), "qz-h200-4x") {
+		t.Fatalf("disabled server should not remain auto-visible: %s", r.raw)
+	}
+
+	// Non-admin member cannot call admin GPU endpoints and still gets redacted server info.
+	ctx := context.Background()
+	if err := app.Org.Bootstrap(ctx, "owner", "x", false, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.Org.CreateUser(ctx, "owner", pyjson.NewObject("username", "ana",
+		"password", "correct horse battery", "role", "member")); err != nil {
+		t.Fatal(err)
+	}
+	app.SetAuth(&auth.Manager{})
+	defer func() { app.SetAuth(nil) }()
+	c := &reqCtx{app: app, ctx: ctx, user: "ana"}
+	if admin, err := c.gpuAdmin(); err != nil || admin {
+		t.Fatalf("member should not be gpuAdmin: %v %v", admin, err)
+	}
+	// Verify GoOnlyRoutes includes the new admin GPU routes.
+	wantRoutes := map[string]bool{
+		"goonly:exact:/api/gpu/admin/servers":  false,
+		"goonly:exact:/api/gpu/servers/upsert": false,
+		"goonly:exact:/api/gpu/servers/toggle": false,
+	}
+	for _, gr := range GoOnlyRoutes {
+		if _, ok := wantRoutes[gr.ID]; ok {
+			wantRoutes[gr.ID] = true
+		}
+	}
+	for id, found := range wantRoutes {
+		if !found {
+			t.Errorf("%s missing from GoOnlyRoutes", id)
+		}
 	}
 }

@@ -43,6 +43,7 @@ public final class ActionSheet {
         public final String label;
         public final String subtitle;
         public final String badge;
+        public final int dotColor;
         public final int iconRes;
         public final boolean danger;
         public final int group;
@@ -57,7 +58,7 @@ public final class ActionSheet {
                 int group,
                 boolean enabled,
                 Runnable action) {
-            this(id, label, "", "", iconRes, danger, group, enabled, action);
+            this(id, label, "", "", 0, iconRes, danger, group, enabled, action);
         }
 
         public Item(
@@ -70,10 +71,25 @@ public final class ActionSheet {
                 int group,
                 boolean enabled,
                 Runnable action) {
+            this(id, label, subtitle, badge, 0, iconRes, danger, group, enabled, action);
+        }
+
+        public Item(
+                String id,
+                String label,
+                String subtitle,
+                String badge,
+                int dotColor,
+                int iconRes,
+                boolean danger,
+                int group,
+                boolean enabled,
+                Runnable action) {
             this.id = id == null ? "" : id;
             this.label = label == null ? "" : label;
             this.subtitle = subtitle == null ? "" : subtitle;
             this.badge = badge == null ? "" : badge;
+            this.dotColor = dotColor;
             this.iconRes = iconRes;
             this.danger = danger;
             this.group = group;
@@ -82,39 +98,43 @@ public final class ActionSheet {
         }
 
         public static Item of(String id, String label, int iconRes, int group, Runnable action) {
-            return new Item(id, label, "", "", iconRes, false, group, true, action);
+            return new Item(id, label, "", "", 0, iconRes, false, group, true, action);
         }
 
         public static Item danger(String id, String label, int iconRes, int group, Runnable action) {
-            return new Item(id, label, "", "", iconRes, true, group, true, action);
+            return new Item(id, label, "", "", 0, iconRes, true, group, true, action);
         }
 
         public Item withLabel(String nextLabel) {
-            return new Item(id, nextLabel, subtitle, badge, iconRes, danger, group, enabled, action);
+            return new Item(id, nextLabel, subtitle, badge, dotColor, iconRes, danger, group, enabled, action);
         }
 
         public Item withSubtitle(String nextSubtitle) {
-            return new Item(id, label, nextSubtitle, badge, iconRes, danger, group, enabled, action);
+            return new Item(id, label, nextSubtitle, badge, dotColor, iconRes, danger, group, enabled, action);
         }
 
         public Item withBadge(String nextBadge) {
-            return new Item(id, label, subtitle, nextBadge, iconRes, danger, group, enabled, action);
+            return new Item(id, label, subtitle, nextBadge, dotColor, iconRes, danger, group, enabled, action);
+        }
+
+        public Item withDot(int nextDotColor) {
+            return new Item(id, label, subtitle, badge, nextDotColor, iconRes, danger, group, enabled, action);
         }
 
         public Item withIcon(int nextIconRes) {
-            return new Item(id, label, subtitle, badge, nextIconRes, danger, group, enabled, action);
+            return new Item(id, label, subtitle, badge, dotColor, nextIconRes, danger, group, enabled, action);
         }
 
         public Item withGroup(int nextGroup) {
-            return new Item(id, label, subtitle, badge, iconRes, danger, nextGroup, enabled, action);
+            return new Item(id, label, subtitle, badge, dotColor, iconRes, danger, nextGroup, enabled, action);
         }
 
         public Item withEnabled(boolean nextEnabled) {
-            return new Item(id, label, subtitle, badge, iconRes, danger, group, nextEnabled, action);
+            return new Item(id, label, subtitle, badge, dotColor, iconRes, danger, group, nextEnabled, action);
         }
 
         public Item withAction(Runnable nextAction) {
-            return new Item(id, label, subtitle, badge, iconRes, danger, group, enabled, nextAction);
+            return new Item(id, label, subtitle, badge, dotColor, iconRes, danger, group, enabled, nextAction);
         }
     }
 
@@ -560,6 +580,14 @@ public final class ActionSheet {
             }
             row.addView(textCol, Ui.lp(0, Ui.WRAP, 1));
 
+            if (item.dotColor != 0) {
+                View dot = new View(c);
+                GradientDrawable dotBg = new GradientDrawable();
+                dotBg.setShape(GradientDrawable.OVAL);
+                dotBg.setColor(item.dotColor);
+                dot.setBackground(dotBg);
+                row.addView(dot, Ui.margins(c, Ui.dp(c, 8), Ui.dp(c, 8), 8, 0, 2, 0));
+            }
             if (!item.badge.isEmpty()) {
                 if (active) {
                     TextView check = Ui.label(c, "✓", 15, Ui.accent(c), true);

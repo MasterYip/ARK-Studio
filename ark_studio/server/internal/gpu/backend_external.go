@@ -58,13 +58,24 @@ func scrubScriptPath(s, script string) string {
 	return strings.ReplaceAll(s, script, "external_script adapter")
 }
 
+func (b *externalScriptBackend) adapterEnv(server *pyjson.Object) []string {
+	if b.deps.AdapterEnv == nil {
+		return nil
+	}
+	bc := ServerBackendConfig(server)
+	if v, ok := bc.Get("inject_ark_env"); ok && v != nil && !pyjson.Truthy(v) {
+		return nil
+	}
+	return b.deps.AdapterEnv()
+}
+
 func (b *externalScriptBackend) invoke(ctx context.Context, server *pyjson.Object, action string, req *pyjson.Object, timeout int) (*pyjson.Object, CommandResult) {
 	script := b.scriptPath(server)
 	if script == "" {
 		return nil, CommandResult{ReturnCode: -1, ErrorKind: "config_invalid", Message: "external_script adapter path is not configured"}
 	}
 	stdin := pyjson.Dumps(req)
-	res := b.deps.runExec(ctx, script, []string{action}, stdin, b.scriptTimeout(server, timeout))
+	res := b.deps.runExecWithEnv(ctx, script, []string{action}, stdin, b.adapterEnv(server), b.scriptTimeout(server, timeout))
 	res.Message = scrubScriptPath(res.Message, script)
 	res.Stderr = scrubScriptPath(res.Stderr, script)
 	if !res.OK() {

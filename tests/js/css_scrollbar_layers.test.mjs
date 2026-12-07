@@ -34,3 +34,13 @@ test("desktop scrollbars are styled ::-webkit-scrollbar ones", () => {
   assert.match(css, /::-webkit-scrollbar\{width:10px;height:10px\}/);
   assert.match(css, /::-webkit-scrollbar-thumb\{background:var\(--scroll\);background-clip:padding-box;border:2px solid transparent/);
 });
+
+test("wrapping textareas and session sidebar prevent zoomed horizontal scrollbars", () => {
+  const css = read("app.css");
+  assert.match(css, /textarea:not\(\[wrap="off"\]\):not\(\.ed-textarea\)\{[^}]*overflow-x:hidden[^}]*overflow-wrap:break-word/);
+  assert.match(css, /\.ssb-input\{[^}]*overflow-x:hidden[^}]*overflow-y:auto[^}]*overflow-wrap:break-word/);
+  assert.match(css, /\.sw-composer-input\{[^}]*overflow-x:hidden[^}]*overflow-y:auto[^}]*overflow-wrap:break-word/);
+  assert.match(css, /\.ai-composer-input\{[^}]*overflow-x:hidden[^}]*overflow-y:auto[^}]*overflow-wrap:break-word/);
+  assert.match(css, /\.ssb\{[^}]*overflow-x:hidden/);
+  assert.match(css, /\.wb-view:has\(>\.ssb\)\{overflow:hidden\}/);
+});

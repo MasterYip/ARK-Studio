@@ -302,8 +302,15 @@ public final class ArkClient {
                 JSONObject event = parse(line);
                 if (event == null) throw new ApiException(-1, "INVALID_STREAM", "Invalid assistant response");
                 switch (event.optString("type")) {
-                    case "error":
-                        throw new ApiException(-1, event.optString("code", "CHAT_ERROR"), event.optString("message"));
+                    case "error": {
+                        String code = event.optString("code", "").trim();
+                        if (code.isEmpty()) code = "CHAT_ERROR";
+                        String msg = event.optString("message", "").trim();
+                        if (msg.isEmpty()) msg = event.optString("error", "").trim();
+                        if (msg.isEmpty()) msg = "Assistant API error";
+                        int status = event.optInt("status", -1);
+                        throw new ApiException(status, code, msg);
+                    }
                     case "done":
                         if (event.optJSONObject("assistant") == null) throw new ApiException(-1, "INVALID_STREAM", "Missing assistant response");
                         return event;

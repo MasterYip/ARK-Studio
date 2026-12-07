@@ -352,7 +352,12 @@ export function renderChat(host, ctx) {
   function mountLiveBubble(replayEvents = []) {
     const st = getAssistantState();
     const pending = { role: "assistant", content: "", meta: {} };
-    const response = createAssistantResponse(pending, { live: true, onPaint: follow, ctx });
+    const response = createAssistantResponse(pending, {
+      live: true,
+      startedAt: st.liveStartedAt || Date.now(),
+      onPaint: follow,
+      ctx,
+    });
     const el = h("div", { class: "chat-msg assistant streaming" },
       h("div", { class: "chat-prose" }, response.el),
       h("div", { class: "chat-meta" },
@@ -371,6 +376,7 @@ export function renderChat(host, ctx) {
   function renderThread({ toBottom = false } = {}) {
     const st = getAssistantState();
     const messages = st.messages;
+    live?.response?.destroy?.();
     clear(column);
     live = null;
     const setupBanner = renderSetupBanner();
@@ -514,6 +520,7 @@ export function renderChat(host, ctx) {
       follow(true);
     } else if (change.type === "live_reattach") {
       if (live) {
+        live.response?.destroy?.();
         live.el.remove();
         live = null;
       }
@@ -554,6 +561,7 @@ export function renderChat(host, ctx) {
   loadAssistantSession(ctx, { force: !getAssistantState().busy }).catch(() => {});
 
   return () => {
+    live?.response?.destroy?.();
     unsub();
     host.classList.remove("chat-page");
   };

@@ -32,6 +32,23 @@ type Handlers struct {
 	// requesting ARK session or agent; gpu/wake.go).  session is the body's
 	// "session".  nil: nobody.
 	Wake func(c api.Ctx, projectID, session string) gpudom.Wake
+	// IsAdmin reports whether the viewer is an org admin or local single-user
+	// owner (required for admin GPU config read/write endpoints).
+	IsAdmin func() (bool, error)
+}
+
+func (h Handlers) requireAdmin() error {
+	if h.IsAdmin == nil {
+		return api.Err(403, "GPU server configuration requires an admin.", "GPU_ADMIN_REQUIRED")
+	}
+	ok, err := h.IsAdmin()
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return api.Err(403, "GPU server configuration requires an admin.", "GPU_ADMIN_REQUIRED")
+	}
+	return nil
 }
 
 // scope is the read-permitted current project and its GPU scope.
@@ -191,6 +208,11 @@ func reply(c api.Ctx) func(*pyjson.Object, error) error {
 func (h Handlers) Get(c api.Ctx, path string) (bool, error) {
 	svc := h.Svc()
 	switch path {
+	case "/api/gpu/admin/servers":
+		if err := h.requireAdmin(); err != nil {
+			return true, err
+		}
+		return true, reply(c)(svc.AdminServers())
 	case "/api/gpu/status", "/api/gpu/servers", "/api/gpu/queue", "/api/gpu/dashboard":
 		p, sc, err := h.scope(c, "read")
 		if err != nil {
@@ -326,6 +348,16 @@ func (h Handlers) cancelProjectJob(c api.Ctx, id string) error {
 // gpuPost answers POST /api/gpu/* (do_POST, after the JSON body).
 func (h Handlers) Post(c api.Ctx, path string, body *pyjson.Object) (bool, error) {
 	switch path {
+	case "/api/gpu/servers/upsert":
+		if err := h.requireAdmin(); err != nil {
+			return true, err
+		}
+		return true, reply(c)(h.Svc().UpsertServer(body))
+	case "/api/gpu/servers/toggle":
+		if err := h.requireAdmin(); err != nil {
+			return true, err
+		}
+		return true, reply(c)(h.Svc().ToggleServer(body))
 	case "/api/gpu/jobs":
 		return true, h.submitProjectJob(c, body)
 	case "/api/gpu/workflows":

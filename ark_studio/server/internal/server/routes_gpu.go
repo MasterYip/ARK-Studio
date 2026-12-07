@@ -7,6 +7,8 @@ package server
 import (
 	"context"
 	"os"
+	"strconv"
+	"strings"
 	"sync"
 
 	"arkstudio/go/internal/api"
@@ -42,6 +44,14 @@ var gpuPorted = []PortedRoute{
 	{"regex:^/api/task-agent/v1/gpu/jobs/([^/]+)/cancel$", "POST"},
 }
 
+var gpuAdminGoOnly = []PortedRoute{
+	{"goonly:exact:/api/gpu/admin/servers", "GET,HEAD"},
+	{"goonly:exact:/api/gpu/servers/upsert", "POST"},
+	{"goonly:exact:/api/gpu/servers/toggle", "POST"},
+}
+
+func init() { GoOnlyRoutes = append(GoOnlyRoutes, gpuAdminGoOnly...) }
+
 var (
 	gpuServices sync.Map // *App -> *gpu.Service (App.gpu)
 )
@@ -56,8 +66,43 @@ func (a *App) gpu() *gpu.Service {
 		AllowedFor:   a.gpuQueueScope,
 		OnFinished:   a.gpuJobFinished,
 		WorkerBridge: &workerHubBridge{app: a},
+		AdapterEnv:   a.gpuAdapterEnv,
 	})
 	return s.(*gpu.Service)
+}
+
+// gpuAdapterEnv builds the trusted loopback environment injected into
+// admin-configured external_script compute adapters (never exposed to users
+// or job payloads).
+func (a *App) gpuAdapterEnv() []string {
+	var env []string
+	if a.Port > 0 {
+		host := "127.0.0.1"
+		if a.BindHost == "::1" || a.BindHost == "[::1]" {
+			host = "[::1]"
+		}
+		env = append(env, "ARK_URL=http://"+host+":"+strconv.Itoa(a.Port))
+	}
+	if tok := strings.TrimSpace(a.AgentToken()); tok != "" {
+		env = append(env, "ARK_SERVER_AGENT_TOKEN="+tok)
+	}
+	return env
+}
+
+func mergeUniqueServerNames(groups ...[]string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, g := range groups {
+		for _, name := range g {
+			k := strings.ToLower(strings.TrimSpace(name))
+			if k == "" || seen[k] {
+				continue
+			}
+			seen[k] = true
+			out = append(out, name)
+		}
+	}
+	return out
 }
 
 // ---------------------------------------------------------- project scope
@@ -92,11 +137,17 @@ func (c *reqCtx) gpuScope(p *project.Project) (gpu.Scope, error) {
 	if err != nil {
 		return gpu.Scope{}, err
 	}
-	var registered []string
+	var setupRegistered []string
+	var projectID string
 	if p != nil {
-		registered = resources.RegisteredGPUServers(p.Path)
+		setupRegistered = resources.RegisteredGPUServers(p.Path)
+		projectID = p.ID()
 	}
-	registered = append(registered, c.app.visibleComputeWorkerNames(c.workerOwner())...)
+	registered := mergeUniqueServerNames(
+		setupRegistered,
+		c.app.gpu().AutoVisibleServers(projectID),
+		c.app.visibleComputeWorkerNames(c.workerOwner()),
+	)
 	return gpu.Scope{Registered: registered, Admin: admin}, nil
 }
 
@@ -114,11 +165,15 @@ func (c *reqCtx) gpuScopeByID(id string) (gpu.Scope, error) {
 // be found (the job then stays queued).
 func (a *App) gpuQueueScope(projectID, owner string) gpu.Scope {
 	path := a.projectPathByID(context.Background(), projectID, owner)
-	var registered []string
+	var setupRegistered []string
 	if path != "" {
-		registered = resources.RegisteredGPUServers(path)
+		setupRegistered = resources.RegisteredGPUServers(path)
 	}
-	registered = append(registered, a.visibleComputeWorkerNames(owner)...)
+	registered := mergeUniqueServerNames(
+		setupRegistered,
+		a.gpu().AutoVisibleServers(projectID),
+		a.visibleComputeWorkerNames(owner),
+	)
 	return gpu.Scope{Registered: registered}
 }
 
@@ -168,6 +223,11 @@ func (a *App) replayGPUTick() {
 
 // gpuHandlers is the GPU handler package bound to this server.
 func (c *reqCtx) gpuHandlers() gpuapi.Handlers {
-	return gpuapi.Handlers{Svc: c.app.gpu, Scope: c.gpuScope, ScopeByID: c.gpuScopeByID,
-		Wake: func(_ api.Ctx, projectID, session string) gpu.Wake { return c.gpuWake(projectID, session) }}
+	return gpuapi.Handlers{
+		Svc:       c.app.gpu,
+		Scope:     c.gpuScope,
+		ScopeByID: c.gpuScopeByID,
+		IsAdmin:   c.gpuAdmin,
+		Wake:      func(_ api.Ctx, projectID, session string) gpu.Wake { return c.gpuWake(projectID, session) },
+	}
 }

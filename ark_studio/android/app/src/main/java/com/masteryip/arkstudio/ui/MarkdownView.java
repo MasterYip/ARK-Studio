@@ -87,6 +87,19 @@ public final class MarkdownView {
             column.addView(rich, Ui.lp(Ui.MATCH, Ui.WRAP));
             return column;
         }
+        return renderNative(c, source, links, images);
+    }
+
+    /**
+     * Renders Markdown strictly with native Android views (skipping WebView rich rendering),
+     * ideal for high-frequency streaming assistant output where recreating WebViews would flicker.
+     */
+    public static LinearLayout renderNative(Context c, String source, LinkHandler links) {
+        return renderNative(c, source, links, null);
+    }
+
+    public static LinearLayout renderNative(Context c, String source, LinkHandler links, ImageHandler images) {
+        LinearLayout column = Ui.column(c);
         List<Markdown.Block> blocks = Markdown.parse(source);
         Map<Integer, String> ids = ReviewNote.blockIds(blocks);
         for (int i = 0; i < blocks.size(); i++) {

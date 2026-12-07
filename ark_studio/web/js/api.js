@@ -1245,6 +1245,9 @@ export const api = {
 
   gpuStatus: () => request("/api/gpu/status"),
   gpuServers: () => request("/api/gpu/servers"),
+  gpuAdminServers: () => request("/api/gpu/admin/servers"),
+  gpuServerUpsert: (body) => request("/api/gpu/servers/upsert", { method: "POST", body }),
+  gpuServerToggle: (body) => request("/api/gpu/servers/toggle", { method: "POST", body }),
   gpuProbe: (body = {}) => request("/api/gpu/probe", { method: "POST", body }),
   gpuPrepareDispatch: (body) => request("/api/gpu/dispatch/prepare", { method: "POST", body }),
   gpuQueueStatus: () => request("/api/gpu/queue"),

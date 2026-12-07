@@ -23,4 +23,13 @@
     <string name="assistant_attach_err_total">附件总大小不能超过 14 MB</string>
     <string name="assistant_attach_err_empty">文件为空或无法读取</string>
     <string name="assistant_context_prefix">上下文 · #%1$s</string>
+    <string name="assistant_error_title">助手 API 报错</string>
+    <string name="assistant_error_title_code">API 报错 · %1$s</string>
+    <string name="assistant_error_retry">重试</string>
+    <string name="assistant_error_copy">复制报错</string>
+    <string name="assistant_error_dismiss">关闭</string>
+    <string name="assistant_error_copied">已复制报错详情</string>
+    <string name="assistant_error_steer_prefix">中途引导失败：%1$s</string>
+    <string name="assistant_badge_unread">助手有新回复</string>
+    <string name="assistant_badge_error">助手发生 API 报错</string>
 </resources>

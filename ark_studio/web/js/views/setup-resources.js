@@ -16,6 +16,7 @@ import { openRenameDevice, renameDeviceItem, DEVICE_RENAMED } from "../rename-di
 import { connectionStore, openMenuItems } from "../resource-open.js";
 import { openRelocateDialog, openLogicalDialog } from "./setup-relocate.js";
 import { openDeployCommandModal } from "./deploy-command-panel.js";
+import { openGpuAdminSettings } from "../gpu-note.js";
 import { reviewPages, visiblePages, stepLabel, reviewOutcome, plainSummary, confirmPlan, confirmLabelKey,
   changeGroups, isHostOnlyUserDraft } from "../setup-review-model.js";
 
@@ -518,7 +519,10 @@ export function setupResourcesPanels(ctx) {
   const othersPanel = h("section", { class: "panel settings-panel setupres-panel", "data-setup-panel": "others" });
   const devicesPanel = h("section", { class: "panel settings-panel setupres-panel", "data-setup-panel": "devices" });
   let state = null;
+  let autoComputeServers = [];
   let suggestedPaths = [];
+  const isOrgAdmin = Boolean(ctx?.S?.session?.is_admin ||
+    ctx?.S?.session?.role === "owner" || ctx?.S?.session?.local);
   const openDeployBtn = () => btn(t("deploy_cmd.open_btn"), "terminal",
     () => openDeployCommandModal(ctx, { suggestedDirs: suggestedPaths }));
   // SSH connections of the project's devices (resource-open.js).
@@ -539,6 +543,12 @@ export function setupResourcesPanels(ctx) {
       for (const panel of [projectPanel, minePanel, othersPanel]) clear(panel);
       projectPanel.appendChild(h("div", { class: "notice" }, icon("alert"), h("div", null, err.message)));
       return;
+    }
+    try {
+      const listed = await api.gpuServers();
+      autoComputeServers = (listed?.servers || []).filter((s) => s && s.enabled !== false);
+    } catch {
+      autoComputeServers = [];
     }
     const hosts = new Map();
     const paths = [];
@@ -632,6 +642,17 @@ export function setupResourcesPanels(ctx) {
           info.can_confirm && item.details ? btn(t("setupres.edit"), "edit", () => openResourceForm(state, { layer: "project", item, reload })) : null,
         ].filter(Boolean),
       })) : [h("div", { class: "empty sm" }, t("setupres.project_empty"))]));
+    const autoComputeCard = autoComputeServers.length ? h("div", { class: "setupres-auto-compute", "data-setup-auto-compute": "" },
+      h("div", { class: "setupres-auto-compute-head" },
+        h("b", null, t("setupres.auto_compute_title")),
+        isOrgAdmin ? btn(t("setupres.auto_compute_manage"), "cpu", () => openGpuAdminSettings(ctx)) : null),
+      h("div", { class: "physics-hint" }, t("setupres.auto_compute_hint")),
+      h("div", { class: "setupres-auto-compute-chips" },
+        ...autoComputeServers.map((srv) => h("span", { class: "setupres-auto-chip" },
+          icon("cpu", "sm"),
+          h("b", null, srv.name),
+          srv.backend ? h("span", { class: "pill" }, srv.backend) : null,
+          ...(srv.tags || []).slice(0, 3).map((tag) => h("span", { class: "pill" }, tag)))))) : null;
     projectPanel.append(...[head,
       h("p", { class: "settings-lead" }, t(info.can_confirm ? "setupres.project_lead_admin" : "setupres.project_lead")),
       info.needs_reconfirmation ? h("div", { class: "notice" }, icon("alert"), h("div", null, t("setupres.reconfirm"))) : null,
@@ -645,6 +666,7 @@ export function setupResourcesPanels(ctx) {
           } catch (err) { toast(err.message, "err"); }
         })) : null,
       h("div", { class: "settings-sub setupres-sub" }, t("setupres.policies")), policyRow,
+      autoComputeCard,
       h("div", { class: "settings-sub setupres-sub" }, t("setupres.project_resources")), list].filter(Boolean));
   }
 

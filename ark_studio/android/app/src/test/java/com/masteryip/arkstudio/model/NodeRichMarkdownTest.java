@@ -260,4 +260,36 @@ public class NodeRichMarkdownTest {
         assertEquals("session", Markdown.linkKind("s_20261130114140658bb8"));
         assertEquals("file", Markdown.linkKind("task:20261207_T-0399/artifacts/a.png"));
     }
+
+    @Test
+    public void streamingMarkdownAutoClosesHalfStreamedFencesCodeAndBold() {
+        // 1. Unclosed fenced code block closes cleanly and parses as a CODE block
+        String openCode = "### 分析\n```python\ndef run():\n    return 42";
+        String preparedCode = Markdown.prepareStreamingMarkdown(openCode);
+        assertEquals("### 分析\n```python\ndef run():\n    return 42\n```", preparedCode);
+        List<Markdown.Block> codeBlocks = Markdown.parse(preparedCode);
+        assertEquals(2, codeBlocks.size());
+        assertEquals(Markdown.Kind.HEADING, codeBlocks.get(0).kind);
+        assertEquals(Markdown.Kind.CODE, codeBlocks.get(1).kind);
+        assertEquals("python", codeBlocks.get(1).lang);
+
+        // 2. Unclosed trailing bold & inline code auto-close cleanly without leaking markers
+        String openBold = "已完成 **流式渲染";
+        Markdown.Inline boldInline = Markdown.inline(Markdown.prepareStreamingMarkdown(openBold));
+        assertEquals("已完成 流式渲染", boldInline.text);
+        assertTrue(boldInline.spans.stream().anyMatch(s -> s.type == Markdown.Span.BOLD));
+
+        String openInlineCode = "调用 `MarkdownView.renderNative";
+        Markdown.Inline codeInline = Markdown.inline(Markdown.prepareStreamingMarkdown(openInlineCode));
+        assertEquals("调用 MarkdownView.renderNative", codeInline.text);
+        assertTrue(codeInline.spans.stream().anyMatch(s -> s.type == Markdown.Span.CODE));
+
+        // 3. Dangling empty marker at exact end is stripped rather than emitting empty ****
+        assertEquals("已完成 ", Markdown.prepareStreamingMarkdown("已完成 **"));
+        assertEquals("调用 ", Markdown.prepareStreamingMarkdown("调用 `"));
+
+        // 4. Complete Markdown passes through untouched
+        String complete = "已验证 **粗体**、`code` 与 `T-0425`。";
+        assertEquals(complete, Markdown.prepareStreamingMarkdown(complete));
+    }
 }

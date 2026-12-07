@@ -251,7 +251,13 @@ function mount(ctx) {
   function mountLiveBubble(replayEvents = []) {
     const st = getAssistantState();
     const pending = { role: "assistant", content: "", meta: {} };
-    const response = createAssistantResponse(pending, { live: true, onPaint: follow, ctx, onLocateUi });
+    const response = createAssistantResponse(pending, {
+      live: true,
+      startedAt: st.liveStartedAt || Date.now(),
+      onPaint: follow,
+      ctx,
+      onLocateUi,
+    });
     const el = h("div", { class: "chat-msg assistant is-compact streaming" },
       h("div", { class: "chat-prose" }, response.el),
       h("div", { class: "chat-meta" },
@@ -283,6 +289,7 @@ function mount(ctx) {
   function paint({ toBottom = false } = {}) {
     const st = getAssistantState();
     const messages = st.messages;
+    live?.response?.destroy?.();
     clear(thread);
     live = null;
     const setupBanner = renderDockSetupBanner();
@@ -383,6 +390,7 @@ function mount(ctx) {
       follow(true);
     } else if (change.type === "live_reattach") {
       if (live) {
+        live.response?.destroy?.();
         live.el.remove();
         live = null;
       }

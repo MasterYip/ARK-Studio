@@ -422,4 +422,167 @@ public final class UnreadBadges {
         }
         return null;
     }
+
+    // --------------------------------------------------------- AssistantBadge
+
+    /**
+     * Dot indicator state for the unified cross-project ARK Assistant (T-0441):
+     * {@link State#ERROR} (red dot) takes priority over {@link State#UNREAD} (warm orange dot).
+     */
+    public static final class AssistantBadge {
+        public enum State { NONE, UNREAD, ERROR }
+
+        public static final AssistantBadge EMPTY = new AssistantBadge(State.NONE, "", "");
+
+        public final State state;
+        public final String latestKey;
+        public final String errorSummary;
+
+        public AssistantBadge(State state, String latestKey, String errorSummary) {
+            this.state = state == null ? State.NONE : state;
+            this.latestKey = latestKey == null ? "" : latestKey.trim();
+            this.errorSummary = errorSummary == null ? "" : errorSummary.trim();
+        }
+
+        public static AssistantBadge of(State state, String latestKey, String errorSummary) {
+            if (state == null || state == State.NONE) {
+                return new AssistantBadge(State.NONE, latestKey, "");
+            }
+            return new AssistantBadge(state, latestKey, state == State.ERROR ? errorSummary : "");
+        }
+
+        public boolean hasDot() {
+            return state != State.NONE;
+        }
+
+        public boolean isError() {
+            return state == State.ERROR;
+        }
+
+        public boolean isUnread() {
+            return state == State.UNREAD;
+        }
+
+        /** Stable identity key for a persisted assistant message ({@code id}, {@code at}, or content hash). */
+        public static String messageKey(JSONObject msg) {
+            if (msg == null) return "";
+            if (!msg.isNull("id")) {
+                String id = msg.optString("id", "").trim();
+                if (!id.isEmpty() && !"0".equals(id)) return "id:" + id;
+            }
+            String at = msg.optString("at", "").trim();
+            if (!at.isEmpty()) return "at:" + at;
+            String content = msg.optString("content", "").trim();
+            if (!content.isEmpty()) return "hash:" + content.hashCode();
+            return "";
+        }
+
+        /** Returns the most recent {@code role == "assistant"} item from a chat history array, or null. */
+        public static JSONObject latestAssistantMessage(JSONArray messages) {
+            if (messages == null) return null;
+            for (int i = messages.length() - 1; i >= 0; i--) {
+                JSONObject item = messages.optJSONObject(i);
+                if (item != null && "assistant".equals(item.optString("role", ""))) {
+                    return item;
+                }
+            }
+            return null;
+        }
+
+        /** Extracts any persisted {@code meta.error} summary on an assistant message. */
+        public static String messageError(JSONObject msg) {
+            if (msg == null) return "";
+            JSONObject meta = msg.optJSONObject("meta");
+            if (meta == null) return "";
+            return meta.optString("error", "").trim();
+        }
+
+        /**
+         * Monotonic comparison between assistant message keys so older cached snapshots or
+         * in-flight polls can never regress the seen watermark or resurrect a cleared unread dot.
+         */
+        public static boolean isNewerKey(String candidate, String seen) {
+            String cand = candidate == null ? "" : candidate.trim();
+            String base = seen == null ? "" : seen.trim();
+            if (cand.isEmpty()) return false;
+            if (base.isEmpty()) return true;
+            if (cand.equals(base)) return false;
+            if (cand.startsWith("id:") && base.startsWith("id:")) {
+                try {
+                    long candId = Long.parseLong(cand.substring(3).trim());
+                    long baseId = Long.parseLong(base.substring(3).trim());
+                    return candId > baseId;
+                } catch (NumberFormatException ignored) {
+                    return cand.compareTo(base) > 0;
+                }
+            }
+            if (cand.startsWith("at:") && base.startsWith("at:")) {
+                return cand.compareTo(base) > 0;
+            }
+            // Never allow a fallback non-id key (e.g. at:/hash:) to displace a canonical numeric id key.
+            if (base.startsWith("id:") && !cand.startsWith("id:")) {
+                return false;
+            }
+            return true;
+        }
+
+        /** Returns the monotonically newer of two assistant message keys. */
+        public static String pickNewerKey(String a, String b) {
+            String left = a == null ? "" : a.trim();
+            String right = b == null ? "" : b.trim();
+            if (left.isEmpty()) return right;
+            if (right.isEmpty() || left.equals(right)) return left;
+            return isNewerKey(right, left) ? right : left;
+        }
+
+        /**
+         * Combines server chat history ({@code GET /api/chat?limit=10}), locally seen baseline key,
+         * and live in-process detached-run signals into a single {@link AssistantBadge}.
+         *
+         * <p>Priority: {@code ERROR > UNREAD > NONE}. Before a baseline is recorded
+         * ({@code hasBaseline == false}), historical server messages never trigger false dots.
+         */
+        public static AssistantBadge evaluate(
+                JSONObject chatResp,
+                String lastSeenKey,
+                boolean hasBaseline,
+                boolean localUnread,
+                String localError) {
+            String seen = lastSeenKey == null ? "" : lastSeenKey.trim();
+            String locErr = localError == null ? "" : localError.trim();
+            JSONObject latestMsg = chatResp == null ? null : latestAssistantMessage(chatResp.optJSONArray("messages"));
+            String serverKey = messageKey(latestMsg);
+            String serverErr = messageError(latestMsg);
+            String effectiveKey = pickNewerKey(seen, serverKey);
+
+            if (!locErr.isEmpty()) {
+                return new AssistantBadge(State.ERROR, effectiveKey, locErr);
+            }
+            if (hasBaseline && isNewerKey(serverKey, seen)) {
+                if (!serverErr.isEmpty()) {
+                    return new AssistantBadge(State.ERROR, serverKey, serverErr);
+                }
+                return new AssistantBadge(State.UNREAD, serverKey, "");
+            }
+            if (localUnread) {
+                return new AssistantBadge(State.UNREAD, effectiveKey, "");
+            }
+            return new AssistantBadge(State.NONE, effectiveKey, "");
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            if (this == o) return true;
+            if (!(o instanceof AssistantBadge)) return false;
+            AssistantBadge other = (AssistantBadge) o;
+            return state == other.state
+                    && latestKey.equals(other.latestKey)
+                    && errorSummary.equals(other.errorSummary);
+        }
+
+        @Override
+        public int hashCode() {
+            return Objects.hash(state, latestKey, errorSummary);
+        }
+    }
 }

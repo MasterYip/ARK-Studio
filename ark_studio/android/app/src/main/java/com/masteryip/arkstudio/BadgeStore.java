@@ -30,6 +30,7 @@ final class BadgeStore {
     }
 
     private static final long TTL_MS = 12_000L;
+    private static final String PREFS_ASSISTANT = "ark_assistant_badge";
     private static final BadgeStore INSTANCE = new BadgeStore();
     private static final ExecutorService POOL = Executors.newFixedThreadPool(4);
 
@@ -48,15 +49,23 @@ final class BadgeStore {
     private final CopyOnWriteArrayList<Listener> listeners = new CopyOnWriteArrayList<>();
 
     private String scope = "";
+    private String assistantScope = "";
     private long fetchedAt;
     private boolean fetching;
     private int generation;
     private boolean hasLiveNeeds;
 
+    private String assistantSeenKey = "";
+    private String assistantKnownServerKey = "";
+    private boolean assistantHasBaseline;
+    private boolean assistantLocalUnread;
+    private String assistantLocalError = "";
+
     private volatile UnreadBadges.NeedsBadge needs = UnreadBadges.NeedsBadge.EMPTY;
     private volatile UnreadBadges.SessionBadge sessions = UnreadBadges.SessionBadge.EMPTY;
     private volatile UnreadBadges.InboxBadge inbox = UnreadBadges.InboxBadge.EMPTY;
     private volatile UnreadBadges.BoardBadge board = UnreadBadges.BoardBadge.EMPTY;
+    private volatile UnreadBadges.AssistantBadge assistant = UnreadBadges.AssistantBadge.EMPTY;
     private volatile int otherProjectsNew;
 
     private final Set<String> openedKeys = Collections.synchronizedSet(new HashSet<>());
@@ -66,6 +75,25 @@ final class BadgeStore {
     static String scopeKey(AccountSession session) {
         if (session == null) return "";
         return session.serverUrl + "\n" + session.user + "\n" + session.projectId;
+    }
+
+    static String assistantScopeKey(AccountSession session) {
+        if (session == null) return "";
+        return session.serverUrl + "\n" + session.user;
+    }
+
+    private static String prefsSuffix(String scopeKey) {
+        try {
+            java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
+            byte[] digest = md.digest(scopeKey.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder(16);
+            for (int i = 0; i < 8 && i < digest.length; i++) {
+                sb.append(String.format(java.util.Locale.ROOT, "%02x", digest[i] & 0xff));
+            }
+            return sb.toString();
+        } catch (Exception ignored) {
+            return Integer.toHexString(scopeKey.hashCode());
+        }
     }
 
     void addListener(Listener listener) {
@@ -80,6 +108,7 @@ final class BadgeStore {
     UnreadBadges.SessionBadge sessions() { return sessions; }
     UnreadBadges.InboxBadge inbox() { return inbox; }
     UnreadBadges.BoardBadge board() { return board; }
+    UnreadBadges.AssistantBadge assistant() { return assistant; }
     int otherProjectsNew() { return otherProjectsNew; }
 
     int launcherUnreadCount() {
@@ -98,9 +127,42 @@ final class BadgeStore {
         openedKeys.clear();
     }
 
+    private synchronized boolean ensureAssistantScope(AccountSession session) {
+        String aKey = assistantScopeKey(session);
+        if (aKey.equals(assistantScope)) return false;
+        assistantScope = aKey;
+        assistantLocalUnread = false;
+        assistantLocalError = "";
+        assistantSeenKey = "";
+        assistantKnownServerKey = "";
+        assistantHasBaseline = false;
+        Context ctx = appContext;
+        if (ctx != null && !aKey.isEmpty()) {
+            String suffix = prefsSuffix(aKey);
+            android.content.SharedPreferences sp = ctx.getSharedPreferences(PREFS_ASSISTANT, Context.MODE_PRIVATE);
+            assistantSeenKey = sp.getString("seen_" + suffix, "");
+            assistantKnownServerKey = assistantSeenKey;
+            assistantHasBaseline = sp.getBoolean("base_" + suffix, false);
+        }
+        assistant = UnreadBadges.AssistantBadge.EMPTY;
+        return true;
+    }
+
+    private void persistAssistantSeenLocked() {
+        Context ctx = appContext;
+        if (ctx == null || assistantScope.isEmpty()) return;
+        String suffix = prefsSuffix(assistantScope);
+        ctx.getSharedPreferences(PREFS_ASSISTANT, Context.MODE_PRIVATE)
+                .edit()
+                .putString("seen_" + suffix, assistantSeenKey)
+                .putBoolean("base_" + suffix, assistantHasBaseline)
+                .apply();
+    }
+
     private synchronized boolean ensureScope(AccountSession session) {
+        boolean assistantReset = ensureAssistantScope(session);
         String key = scopeKey(session);
-        if (key.equals(scope)) return false;
+        if (key.equals(scope)) return assistantReset;
         scope = key;
         fetchedAt = 0L;
         fetching = false;
@@ -115,10 +177,11 @@ final class BadgeStore {
         return true;
     }
 
-    /** Refreshes all 4 badge endpoints in parallel when TTL expired or {@code force == true}. */
+    /** Refreshes all badge endpoints in parallel when TTL expired or {@code force == true}. */
     void refresh(AccountSession session, ArkClient api, boolean force) {
         if (session == null || api == null) return;
         final String targetScope;
+        final String targetAssistantScope;
         final int ticket;
         boolean scopeReset;
         synchronized (this) {
@@ -130,6 +193,7 @@ final class BadgeStore {
             fetching = true;
             ticket = ++generation;
             targetScope = scope;
+            targetAssistantScope = assistantScope;
         }
         if (scopeReset) notifyListeners();
 
@@ -140,13 +204,15 @@ final class BadgeStore {
         CompletableFuture<JSONObject> fBoard = bestEffort(boundedApi, "/api/me/board" + (force ? "?fresh=1" : ""), force);
         CompletableFuture<JSONObject> fProjects = bestEffort(boundedApi, "/api/projects", force);
         CompletableFuture<JSONObject> fNeedsNew = bestEffort(boundedApi, "/api/needs/new", true);
+        CompletableFuture<JSONObject> fChat = bestEffort(boundedApi, "/api/chat?limit=10", true);
 
-        CompletableFuture.allOf(fNotices, fInbox, fBoard, fProjects, fNeedsNew).whenComplete((ignored, err) -> {
+        CompletableFuture.allOf(fNotices, fInbox, fBoard, fProjects, fNeedsNew, fChat).whenComplete((ignored, err) -> {
             JSONObject noticesResp = fNotices.getNow(null);
             JSONObject inboxResp = fInbox.getNow(null);
             JSONObject boardResp = fBoard.getNow(null);
             JSONObject projectsResp = fProjects.getNow(null);
             JSONObject needsNewResp = fNeedsNew.getNow(null);
+            JSONObject chatResp = fChat.getNow(null);
 
             boolean changed = false;
             synchronized (this) {
@@ -194,9 +260,163 @@ final class BadgeStore {
                         }
                     }
                 }
+                if (chatResp != null && targetAssistantScope.equals(assistantScope)) {
+                    JSONObject latestMsg = UnreadBadges.AssistantBadge.latestAssistantMessage(
+                            chatResp.optJSONArray("messages"));
+                    String serverKey = UnreadBadges.AssistantBadge.messageKey(latestMsg);
+                    assistantKnownServerKey = UnreadBadges.AssistantBadge.pickNewerKey(
+                            assistantKnownServerKey, serverKey);
+                    if (!assistantHasBaseline) {
+                        assistantHasBaseline = true;
+                        assistantSeenKey = UnreadBadges.AssistantBadge.pickNewerKey(
+                                assistantSeenKey, assistantKnownServerKey);
+                        persistAssistantSeenLocked();
+                    } else if (AssistantThread.get().isScreenActive()) {
+                        String advanced = UnreadBadges.AssistantBadge.pickNewerKey(
+                                assistantSeenKey, assistantKnownServerKey);
+                        if (!advanced.equals(assistantSeenKey)) {
+                            assistantSeenKey = advanced;
+                            persistAssistantSeenLocked();
+                        }
+                    }
+                    UnreadBadges.AssistantBadge next = UnreadBadges.AssistantBadge.evaluate(
+                            chatResp,
+                            assistantSeenKey,
+                            assistantHasBaseline,
+                            assistantLocalUnread,
+                            assistantLocalError);
+                    if (!next.equals(assistant)) {
+                        assistant = next;
+                        changed = true;
+                    }
+                }
             }
             if (changed) notifyListeners();
         });
+    }
+
+    /** Marks the unified ARK Assistant conversation viewed (monotonically advances seen key). */
+    void markAssistantViewed(AccountSession session, String latestKey) {
+        if (session == null) return;
+        boolean changed;
+        synchronized (this) {
+            ensureAssistantScope(session);
+            assistantLocalUnread = false;
+            assistantLocalError = "";
+            assistantHasBaseline = true;
+            String highest = UnreadBadges.AssistantBadge.pickNewerKey(assistantSeenKey, assistantKnownServerKey);
+            highest = UnreadBadges.AssistantBadge.pickNewerKey(highest, assistant.latestKey);
+            highest = UnreadBadges.AssistantBadge.pickNewerKey(highest, latestKey);
+            assistantSeenKey = highest;
+            assistantKnownServerKey = UnreadBadges.AssistantBadge.pickNewerKey(assistantKnownServerKey, highest);
+            persistAssistantSeenLocked();
+            UnreadBadges.AssistantBadge next = UnreadBadges.AssistantBadge.of(
+                    UnreadBadges.AssistantBadge.State.NONE, assistantSeenKey, "");
+            changed = !next.equals(assistant);
+            assistant = next;
+        }
+        if (changed) notifyListeners();
+    }
+
+    /** Resets assistant seen watermarks after explicit {@code DELETE /api/chat} history clear. */
+    void resetAssistantAfterClear(AccountSession session) {
+        if (session == null) return;
+        boolean changed;
+        synchronized (this) {
+            ensureAssistantScope(session);
+            assistantLocalUnread = false;
+            assistantLocalError = "";
+            assistantHasBaseline = true;
+            assistantSeenKey = "";
+            assistantKnownServerKey = "";
+            persistAssistantSeenLocked();
+            UnreadBadges.AssistantBadge next = UnreadBadges.AssistantBadge.EMPTY;
+            changed = !next.equals(assistant);
+            assistant = next;
+        }
+        if (changed) notifyListeners();
+    }
+
+    /** Clears an unread assistant dot from "Mark all read" without dismissing an active API error dot. */
+    void markAssistantUnreadRead(AccountSession session) {
+        if (session == null) return;
+        boolean changed;
+        synchronized (this) {
+            ensureAssistantScope(session);
+            assistantLocalUnread = false;
+            if (!assistant.isError()) {
+                assistantHasBaseline = true;
+                String highest = UnreadBadges.AssistantBadge.pickNewerKey(assistantSeenKey, assistantKnownServerKey);
+                highest = UnreadBadges.AssistantBadge.pickNewerKey(highest, assistant.latestKey);
+                assistantSeenKey = highest;
+                assistantKnownServerKey = UnreadBadges.AssistantBadge.pickNewerKey(assistantKnownServerKey, highest);
+                persistAssistantSeenLocked();
+                UnreadBadges.AssistantBadge next = UnreadBadges.AssistantBadge.of(
+                        UnreadBadges.AssistantBadge.State.NONE, assistantSeenKey, "");
+                changed = !next.equals(assistant);
+                assistant = next;
+            } else {
+                changed = false;
+            }
+        }
+        if (changed) notifyListeners();
+    }
+
+    /** Immediately flags a new unseen assistant reply completed in the background. */
+    void recordAssistantUnread(AccountSession session, String latestKey) {
+        if (session == null) return;
+        boolean changed;
+        synchronized (this) {
+            ensureAssistantScope(session);
+            assistantLocalUnread = true;
+            assistantKnownServerKey = UnreadBadges.AssistantBadge.pickNewerKey(assistantKnownServerKey, latestKey);
+            String key = UnreadBadges.AssistantBadge.pickNewerKey(assistant.latestKey, assistantKnownServerKey);
+            UnreadBadges.AssistantBadge next = !assistantLocalError.isEmpty()
+                    ? UnreadBadges.AssistantBadge.of(
+                            UnreadBadges.AssistantBadge.State.ERROR, key, assistantLocalError)
+                    : UnreadBadges.AssistantBadge.of(
+                            UnreadBadges.AssistantBadge.State.UNREAD, key, "");
+            changed = !next.equals(assistant);
+            assistant = next;
+        }
+        if (changed) notifyListeners();
+    }
+
+    /** Immediately flags an unseen assistant API error (takes priority over unread dot). */
+    void recordAssistantError(AccountSession session, String latestKey, String errorSummary) {
+        if (session == null) return;
+        boolean changed;
+        synchronized (this) {
+            ensureAssistantScope(session);
+            String summary = errorSummary == null ? "" : errorSummary.trim();
+            assistantLocalError = summary.isEmpty() ? "Assistant API error" : summary;
+            assistantKnownServerKey = UnreadBadges.AssistantBadge.pickNewerKey(assistantKnownServerKey, latestKey);
+            String key = UnreadBadges.AssistantBadge.pickNewerKey(assistant.latestKey, assistantKnownServerKey);
+            UnreadBadges.AssistantBadge next = UnreadBadges.AssistantBadge.of(
+                    UnreadBadges.AssistantBadge.State.ERROR, key, assistantLocalError);
+            changed = !next.equals(assistant);
+            assistant = next;
+        }
+        if (changed) notifyListeners();
+    }
+
+    /** Clears local error dot state when a new turn or retry starts. */
+    void clearAssistantError(AccountSession session) {
+        if (session == null) return;
+        boolean changed;
+        synchronized (this) {
+            ensureAssistantScope(session);
+            if (assistantLocalError.isEmpty() && !assistant.isError()) return;
+            assistantLocalError = "";
+            UnreadBadges.AssistantBadge next = assistantLocalUnread
+                    ? UnreadBadges.AssistantBadge.of(
+                            UnreadBadges.AssistantBadge.State.UNREAD, assistant.latestKey, "")
+                    : UnreadBadges.AssistantBadge.of(
+                            UnreadBadges.AssistantBadge.State.NONE, assistant.latestKey, "");
+            changed = !next.equals(assistant);
+            assistant = next;
+        }
+        if (changed) notifyListeners();
     }
 
     /** Pushes exact live Needs counts computed by {@link NeedsList} / {@link NeedsSection}. */

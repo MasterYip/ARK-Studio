@@ -2099,13 +2099,18 @@ export function renderSettings(host, ctx) {
   const skillsPanel = renderSkillsPanel(ctx);
 
   // ------------------------------------------------------------ GPU servers
-  const gpuState = { status: null, servers: [], registration: null, probe: null, queue: null, jobs: [] };
+  const gpuState = { status: null, servers: [], defaultScope: "all", registration: null, probe: null, queue: null, jobs: [] };
   const gpuPill = (text, kind = "") => h("span", { class: `pill ${kind}`.trim() }, text);
   const gpuStatus = h("span", { class: "settings-status" });
   const gpuFacts = h("div", { class: "stack" },
     h("div", { class: "muted small" }, t("settings.gpu.loading")));
   const gpuHint = h("div", { class: "settings-footnote" });
-  const gpuServerList = h("div", { class: "gpu-list" });
+  const gpuServerList = h("div", { class: "gpu-list", "data-gpu-server-list": "" });
+  const gpuAddBtn = h("button", { class: "primary-btn sm", type: "button", "data-gpu-add-server": "" },
+    icon("plus", "sm"), t("settings.gpu.add_server"));
+  const gpuServerToolbar = h("div", { class: "gpu-server-toolbar" },
+    h("p", { class: "physics-hint" }, t("settings.gpu.manage_lead")),
+    gpuAddBtn);
   const gpuQueueStatus = h("span", { class: "settings-status" });
   const gpuQueueHost = h("div", { class: "stack" });
   const gpuQueueRefresh = h("button", { class: "ghost-btn sm", type: "button" },
@@ -2189,13 +2194,201 @@ export function renderSettings(host, ctx) {
     gpuDispatchBtn.disabled = !status.enabled;
   }
 
+  function gpuScopeBadge(server) {
+    const eff = server.effective_scope || (Array.isArray(server.projects) && server.projects.length ? "projects" : (server.scope || gpuState.defaultScope || "all"));
+    if (eff === "projects") {
+      return gpuPill(t("settings.gpu.scope_projects", { n: (server.projects || []).length }), "warn");
+    }
+    if (eff === "project") {
+      return gpuPill(t("settings.gpu.scope_project"));
+    }
+    return gpuPill(t("settings.gpu.scope_all"), "ok");
+  }
+
+  function openGpuServerModal(existing = null) {
+    const isEdit = Boolean(existing?.name);
+    const initBackend = existing?.backend || "ssh_gpu";
+    const initScope = existing?.effective_scope
+      || (Array.isArray(existing?.projects) && existing.projects.length ? "projects" : (existing?.scope || gpuState.defaultScope || "all"));
+    const bc = existing?.backend_config || {};
+
+    const nameIn = h("input", { class: "input", value: existing?.name || "", placeholder: t("settings.gpu.field_name_placeholder"), "data-gpu-field": "name" });
+    const backendSel = h("select", { class: "select", "data-gpu-field": "backend" },
+      h("option", { value: "ssh_gpu" }, t("settings.gpu.backend_ssh_gpu")),
+      h("option", { value: "ssh_exec" }, t("settings.gpu.backend_ssh_exec")),
+      h("option", { value: "slurm" }, t("settings.gpu.backend_slurm")),
+      h("option", { value: "local_exec" }, t("settings.gpu.backend_local_exec")),
+      h("option", { value: "external_script" }, t("settings.gpu.backend_external_script")));
+    backendSel.value = initBackend;
+
+    const scopeSel = h("select", { class: "select", "data-gpu-field": "scope" },
+      h("option", { value: "all" }, t("settings.gpu.scope_opt_all")),
+      h("option", { value: "projects" }, t("settings.gpu.scope_opt_projects")),
+      h("option", { value: "project" }, t("settings.gpu.scope_opt_project")));
+    scopeSel.value = initScope;
+
+    const projectsIn = h("input", {
+      class: "input",
+      value: Array.isArray(existing?.projects) ? existing.projects.join(", ") : (ctx.S.project?.id || ""),
+      placeholder: ctx.S.project?.id || "prj_...", // i18n-ignore: project id sample
+      "data-gpu-field": "projects",
+    });
+    const projectsField = h("div", { class: "field full" },
+      h("label", null, t("settings.gpu.field_projects")),
+      projectsIn,
+      ctx.S.project?.id ? h("div", { class: "physics-hint" }, t("settings.gpu.field_projects_hint", { id: ctx.S.project.id })) : null);
+
+    const hostIn = h("input", { class: "input", value: existing?.host && existing.host !== "localhost" ? existing.host : "", placeholder: "10.0.0.10", "data-gpu-field": "host" });
+    const portIn = h("input", { class: "input", type: "number", min: "1", max: "65535", value: existing?.port ? String(existing.port) : "", placeholder: String(gpuState.status?.defaults?.port || 22), "data-gpu-field": "port" });
+    const userIn = h("input", { class: "input", value: existing?.user || "", placeholder: gpuState.status?.defaults?.user || "", "data-gpu-field": "user" });
+    const hostField = h("div", { class: "field" }, h("label", null, t("settings.gpu.field_host")), hostIn);
+    const portField = h("div", { class: "field" }, h("label", null, t("settings.gpu.field_port")), portIn);
+    const userField = h("div", { class: "field" }, h("label", null, t("settings.gpu.field_user")), userIn);
+
+    const scriptIn = h("input", { class: "input", value: bc.script || "", placeholder: t("settings.gpu.field_script_placeholder"), "data-gpu-field": "script" });
+    const scriptTimeoutIn = h("input", { class: "input", type: "number", min: "1", max: "300", value: bc.timeout_seconds ? String(bc.timeout_seconds) : "30", "data-gpu-field": "script_timeout" });
+    const injectEnvIn = h("input", { type: "checkbox", checked: bc.inject_ark_env !== false, "data-gpu-field": "inject_ark_env" });
+    injectEnvIn.checked = bc.inject_ark_env !== false;
+    const scriptField = h("div", { class: "field full" }, h("label", null, t("settings.gpu.field_script")), scriptIn);
+    const scriptTimeoutField = h("div", { class: "field" }, h("label", null, t("settings.gpu.field_script_timeout")), scriptTimeoutIn);
+    const injectEnvField = h("div", { class: "field full" },
+      h("label", { class: "gpu-form-check" }, injectEnvIn, h("span", null, t("settings.gpu.field_inject_env"))));
+
+    const slurmPartIn = h("input", { class: "input", value: bc.partition || "", placeholder: "gpu" }); // i18n-ignore: slurm partition sample
+    const slurmAcctIn = h("input", { class: "input", value: bc.account || "" });
+    const slurmQosIn = h("input", { class: "input", value: bc.qos || "" });
+    const slurmLocalIn = h("input", { type: "checkbox", checked: Boolean(bc.local) });
+    slurmLocalIn.checked = Boolean(bc.local);
+    const slurmPartField = h("div", { class: "field" }, h("label", null, t("settings.gpu.field_slurm_partition")), slurmPartIn);
+    const slurmAcctField = h("div", { class: "field" }, h("label", null, t("settings.gpu.field_slurm_account")), slurmAcctIn);
+    const slurmQosField = h("div", { class: "field" }, h("label", null, t("settings.gpu.field_slurm_qos")), slurmQosIn);
+    const slurmLocalField = h("div", { class: "field full" },
+      h("label", { class: "gpu-form-check" }, slurmLocalIn, h("span", null, t("settings.gpu.field_slurm_local"))));
+
+    const tagsIn = h("input", { class: "input", value: (existing?.tags || []).join(", "), placeholder: t("settings.gpu.field_tags_placeholder"), "data-gpu-field": "tags" });
+    const noteIn = h("input", { class: "input", value: existing?.note || "", "data-gpu-field": "note" });
+    const enabledIn = h("input", { type: "checkbox", checked: existing ? existing.enabled !== false : true, "data-gpu-field": "enabled" });
+    enabledIn.checked = existing ? existing.enabled !== false : true;
+
+    const errBox = h("div", { class: "settings-note warn", hidden: true });
+    const syncVisibility = () => {
+      const bk = backendSel.value;
+      const isExt = bk === "external_script";
+      const isLocal = bk === "local_exec";
+      const isSlurm = bk === "slurm";
+      const needsSSH = bk === "ssh_gpu" || bk === "ssh_exec" || (isSlurm && !slurmLocalIn.checked);
+      hostField.hidden = !needsSSH;
+      portField.hidden = !needsSSH;
+      userField.hidden = !needsSSH;
+      scriptField.hidden = !isExt;
+      scriptTimeoutField.hidden = !isExt;
+      injectEnvField.hidden = !isExt;
+      slurmPartField.hidden = !isSlurm;
+      slurmAcctField.hidden = !isSlurm;
+      slurmQosField.hidden = !isSlurm;
+      slurmLocalField.hidden = !isSlurm;
+      projectsField.hidden = scopeSel.value !== "projects";
+    };
+    backendSel.addEventListener("change", syncVisibility);
+    scopeSel.addEventListener("change", syncVisibility);
+    slurmLocalIn.addEventListener("change", syncVisibility);
+    syncVisibility();
+
+    const saveBtn = h("button", { class: "primary-btn", type: "button", "data-gpu-save": "" },
+      icon("check", "sm"), t("settings.gpu.save_server"));
+    const cancelBtn = h("button", { class: "ghost-btn", type: "button" }, t("action.cancel"));
+    const modal = openModal({
+      title: t(isEdit ? "settings.gpu.edit_server" : "settings.gpu.add_server"),
+      wide: true,
+      body: h("div", { class: "stack" },
+        h("div", { class: "assistant-api-grid" },
+          h("div", { class: "field" }, h("label", null, t("settings.gpu.field_name")), nameIn),
+          h("div", { class: "field" }, h("label", null, t("settings.gpu.field_backend")), backendSel),
+          h("div", { class: "field full" }, h("label", null, t("settings.gpu.field_scope")), scopeSel),
+          projectsField,
+          hostField, portField, userField,
+          scriptField, scriptTimeoutField, injectEnvField,
+          slurmPartField, slurmAcctField, slurmQosField, slurmLocalField,
+          h("div", { class: "field" }, h("label", null, t("settings.gpu.field_tags")), tagsIn),
+          h("div", { class: "field" }, h("label", null, t("settings.gpu.field_note")), noteIn),
+          h("div", { class: "field full" },
+            h("label", { class: "gpu-form-check" }, enabledIn, h("span", null, t("settings.gpu.field_enabled"))))),
+        errBox,
+        h("div", { class: "assistant-api-actions" }, saveBtn, cancelBtn)),
+    });
+    cancelBtn.addEventListener("click", () => modal.close(false));
+    saveBtn.addEventListener("click", async () => {
+      errBox.hidden = true;
+      const name = nameIn.value.trim();
+      const bk = backendSel.value;
+      const needsSSH = bk === "ssh_gpu" || bk === "ssh_exec" || (bk === "slurm" && !slurmLocalIn.checked);
+      if (!name) {
+        errBox.hidden = false;
+        errBox.textContent = t("settings.gpu.name_required");
+        return;
+      }
+      if (bk === "external_script" && !scriptIn.value.trim().startsWith("/")) {
+        errBox.hidden = false;
+        errBox.textContent = t("settings.gpu.script_required");
+        return;
+      }
+      if (needsSSH && !hostIn.value.trim()) {
+        errBox.hidden = false;
+        errBox.textContent = t("settings.gpu.host_required");
+        return;
+      }
+      const payload = {
+        name,
+        backend: bk,
+        scope: scopeSel.value,
+        tags: tagsIn.value.split(",").map((s) => s.trim()).filter(Boolean),
+        note: noteIn.value.trim(),
+        enabled: enabledIn.checked,
+      };
+      if (isEdit && existing.name !== name) payload.original_name = existing.name;
+      if (scopeSel.value === "projects") {
+        payload.projects = projectsIn.value.split(",").map((s) => s.trim()).filter(Boolean);
+      }
+      if (needsSSH) {
+        payload.host = hostIn.value.trim();
+        if (portIn.value.trim()) payload.port = Number(portIn.value.trim());
+        payload.user = userIn.value.trim();
+      }
+      if (bk === "external_script") {
+        const cfg = { script: scriptIn.value.trim(), inject_ark_env: injectEnvIn.checked };
+        if (scriptTimeoutIn.value.trim()) cfg.timeout_seconds = Number(scriptTimeoutIn.value.trim());
+        payload.backend_config = cfg;
+      } else if (bk === "slurm") {
+        const cfg = {};
+        if (slurmPartIn.value.trim()) cfg.partition = slurmPartIn.value.trim();
+        if (slurmAcctIn.value.trim()) cfg.account = slurmAcctIn.value.trim();
+        if (slurmQosIn.value.trim()) cfg.qos = slurmQosIn.value.trim();
+        if (slurmLocalIn.checked) cfg.local = true;
+        payload.backend_config = Object.keys(cfg).length ? cfg : null;
+      }
+      saveBtn.disabled = true;
+      try {
+        await api.gpuServerUpsert(payload);
+        ctx.toast(t("settings.gpu.saved_toast", { name }), "ok");
+        modal.close(true);
+        await loadGpu();
+      } catch (err) {
+        errBox.hidden = false;
+        errBox.textContent = err.message;
+      } finally {
+        saveBtn.disabled = false;
+      }
+    });
+  }
+  gpuAddBtn.addEventListener("click", () => openGpuServerModal(null));
+
   function renderGpuServers() {
     clear(gpuServerList);
     clear(gpuServerSelect);
     const servers = gpuState.servers || [];
-    gpuFolds.servers.setSummary(gpuState.status?.enabled
+    gpuFolds.servers.setSummary(gpuState.status?.enabled || servers.length
       ? t("settings.fold.count", { n: servers.length }) : t("settings.gpu.disabled_default"));
-    if (!gpuState.status?.enabled) {
+    if (!gpuState.status?.enabled && !servers.length) {
       gpuServerList.append(h("div", { class: "settings-note" }, icon("info", "sm"),
         h("div", null, gpuState.status?.config_error
           ? t("settings.gpu.config_error", { error: gpuText(gpuState.status.config_error) })
@@ -2208,16 +2401,50 @@ export function renderSettings(host, ctx) {
       return;
     }
     for (const server of servers) {
-      gpuServerSelect.append(h("option", { value: server.name }, server.name));
-      gpuServerList.append(h("div", { class: "gpu-row" },
+      if (server.enabled !== false) {
+        gpuServerSelect.append(h("option", { value: server.name }, server.name));
+      }
+      const bk = server.backend || "ssh_gpu";
+      const targetText = bk === "external_script"
+        ? (server.backend_config?.script || "external_script")
+        : (server.host ? `${server.user ? server.user + "@" : ""}${server.host}:${server.port}` : bk);
+      const toggleBtn = isOrgAdmin ? h("button", {
+        class: "ghost-btn sm",
+        type: "button",
+        "data-gpu-toggle": server.name,
+        onclick: async () => {
+          toggleBtn.disabled = true;
+          try {
+            const nextEnabled = server.enabled === false;
+            await api.gpuServerToggle({ name: server.name, enabled: nextEnabled });
+            ctx.toast(t(nextEnabled ? "settings.gpu.toggled_on" : "settings.gpu.toggled_off", { name: server.name }), "ok");
+            await loadGpu();
+          } catch (err) {
+            ctx.toast(err.message, "err");
+          } finally {
+            toggleBtn.disabled = false;
+          }
+        },
+      }, t(server.enabled === false ? "settings.gpu.enable_btn" : "settings.gpu.disable_btn")) : null;
+      const editBtn = isOrgAdmin ? h("button", {
+        class: "ghost-btn sm",
+        type: "button",
+        "data-gpu-edit": server.name,
+        onclick: () => openGpuServerModal(server),
+      }, icon("edit", "sm"), t("settings.gpu.edit_btn")) : null;
+      gpuServerList.append(h("div", { class: `gpu-row ${server.enabled === false ? "is-disabled" : ""}`.trim(), "data-gpu-server": server.name },
         h("div", null,
-          h("div", { class: "gpu-server-name" }, server.name),
+          h("div", { class: "gpu-server-head" },
+            h("div", { class: "gpu-server-name" }, server.name),
+            gpuPill(bk),
+            gpuScopeBadge(server)),
           server.note ? h("div", { class: "physics-hint" }, server.note) : null),
-        server.host ? h("div", { class: "gpu-server-host" },
-          `${server.user ? server.user + "@" : ""}${server.host}:${server.port}`) : null,
-        h("div", { class: "row tight" },
+        h("div", { class: "gpu-server-host" }, targetText),
+        h("div", { class: "gpu-server-actions" },
           ...(server.tags || []).map((tag) => gpuPill(tag)),
-          server.enabled ? gpuPill(t("settings.gpu.pill_enabled"), "ok") : gpuPill(t("settings.gpu.pill_disabled"), "warn"))));
+          server.enabled !== false ? gpuPill(t("settings.gpu.pill_enabled"), "ok") : gpuPill(t("settings.gpu.pill_disabled"), "warn"),
+          editBtn,
+          toggleBtn)));
     }
   }
 
@@ -2340,7 +2567,23 @@ export function renderSettings(host, ctx) {
     try {
       gpuState.status = await api.gpuStatus();
       renderGpuStatus();
-      if (gpuState.status.enabled) {
+      if (isOrgAdmin) {
+        try {
+          const adminListed = await api.gpuAdminServers();
+          gpuState.servers = adminListed.servers || [];
+          gpuState.defaultScope = adminListed.default_scope || "all";
+          gpuState.registration = null;
+        } catch {
+          if (gpuState.status.enabled) {
+            const listed = await api.gpuServers();
+            gpuState.servers = listed.servers || [];
+            gpuState.registration = listed.registration || null;
+          } else {
+            gpuState.servers = [];
+            gpuState.registration = null;
+          }
+        }
+      } else if (gpuState.status.enabled) {
         const listed = await api.gpuServers();
         gpuState.servers = listed.servers || [];
         gpuState.registration = listed.registration || null;
@@ -2432,7 +2675,8 @@ export function renderSettings(host, ctx) {
   // not settings: they fold to a one-line summary so the tab stays short.
   const gpuFolds = {
     adapter: foldSection({ id: "gpu-adapter", title: t("settings.fold.gpu_adapter"), body: gpuFacts }),
-    servers: foldSection({ id: "gpu-servers", title: t("settings.gpu.configured_servers"), body: gpuServerList }),
+    servers: foldSection({ id: "gpu-servers", title: t("settings.gpu.configured_servers"),
+      body: [isOrgAdmin ? gpuServerToolbar : null, gpuServerList].filter(Boolean) }),
     probe: foldSection({ id: "gpu-probe", title: t("settings.gpu.probe_results"),
       summary: t("settings.fold.not_run"),
       body: [h("p", { class: "physics-hint" }, t("settings.gpu.probe_results_hint")), gpuProbeResults] }),
@@ -2455,6 +2699,7 @@ export function renderSettings(host, ctx) {
       body: [h("p", { class: "settings-lead" }, t("settings.gpu.queue_lead")),
         h("div", { class: "assistant-api-actions" }, gpuQueueRefresh), gpuQueueHost] }),
   };
+  gpuFolds.servers.el.open = true;
   const gpuPanel = h("section", { class: "panel settings-panel" },
     h("div", { class: "panel-head" },
       h("h3", null, t("settings.gpu.title")),

@@ -33,7 +33,14 @@ func (c *reqCtx) resourcesHandlers() resapi.Handlers {
 			}
 			return gpu.ScopedSource{Svc: c.app.GPU(), Scope: sc, ProjectID: p.ID()}, nil
 		},
-		OnGraph:     func(p *project.Project) { c.app.sizes().scan(p.Path) },
+		OnGraph: func(p *project.Project) {
+			c.app.sizes().scan(p.Path)
+			if svc := c.app.GPU(); svc != nil && (!svc.Replay || svc.Runner != nil) {
+				if sc, err := c.gpuScope(p); err == nil && svc.NeedsProbeRefresh(sc, pulseGPUProbeMaxAge) {
+					c.warmGPUProbeAsync(p.ID(), sc)
+				}
+			}
+		},
 		ServerNames: func(api.Ctx) []string { return c.serverNames() },
 		AllGPUServers: func(api.Ctx) []any {
 			if admin, err := c.gpuAdmin(); err != nil || !admin || c.app.GPU() == nil {

@@ -302,6 +302,8 @@ func buildGraph(sources *pyjson.Object, viewer string) *pyjson.Object {
 			connKind, connLabel = "scheduler", "Slurm"
 		case "external_script":
 			connKind, connLabel = "scheduler", "Scheduler"
+		case "worker_tunnel":
+			connKind, connLabel = "worker", "Worker"
 		}
 		if result == nil {
 			device.Set("status", status("unknown", "Not probed since the ARK server started; use Check now",
@@ -514,6 +516,9 @@ func buildGraph(sources *pyjson.Object, viewer string) *pyjson.Object {
 		}
 		if kind == "compute" {
 			deviceID := gpuNames[pytext.Lower(pyjson.Str(or(details.Value("gpu_server"), "")))]
+			if deviceID == "" {
+				deviceID = gpuNames[pytext.Lower(pyjson.Str(name))]
+			}
 			if deviceID == "" {
 				deviceID = "compute:" + slug(name)
 				personal := r.layer == "user"

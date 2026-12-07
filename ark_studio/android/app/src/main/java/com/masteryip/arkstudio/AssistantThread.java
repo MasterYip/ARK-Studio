@@ -3,11 +3,11 @@ package com.masteryip.arkstudio;
 import android.os.Handler;
 import android.os.Looper;
 
-import androidx.lifecycle.ViewModel;
-
 import com.masteryip.arkstudio.api.ApiException;
 import com.masteryip.arkstudio.api.ArkClient;
+import com.masteryip.arkstudio.data.AccountSession;
 import com.masteryip.arkstudio.model.AssistantAttachments;
+import com.masteryip.arkstudio.model.UnreadBadges;
 
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -22,16 +22,104 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * Retains the active unified ARK Assistant conversation and detached background stream across
- * configuration changes, aligned with web {@code assistant-store.js} (T-0397 / T-0406 / T-0415).
+ * Process-scoped unified ARK Assistant conversation store scoped by {@code (serverUrl, user)},
+ * aligned with web {@code assistant-store.js} (T-0397 / T-0406 / T-0415 / T-0441).
  *
  * <p>Uses a dedicated streaming executor plus a concurrent control executor so {@link #stop} and
- * {@link #steer} execute immediately while a streaming HTTP response is open. Leaving the screen
- * never cancels the server-side detached run; reopening re-attaches via {@code GET /api/chat/stream}.
+ * {@link #steer} execute immediately while a streaming HTTP response is open. Leaving
+ * {@link AssistantActivity} detaches only the UI callback and NEVER cancels the stream listener:
+ * background completions immediately light the unread dot, and background or foreground API errors
+ * are captured into {@link #turnError} / {@link #steerError} and trigger the error dot.
  */
-public final class AssistantThread extends ViewModel {
+public final class AssistantThread {
     private static final int CONNECT_TIMEOUT_MS = 10_000;
     private static final int STREAM_READ_TIMEOUT_UNLIMITED = 0;
+
+    private static final AssistantThread INSTANCE = new AssistantThread();
+
+    static AssistantThread get() {
+        return INSTANCE;
+    }
+
+    /** Structured API error surfaced directly inside the Assistant chat window. */
+    static final class ErrorNotice {
+        final int status;
+        final String code;
+        final String message;
+        final String retryText;
+        final List<AssistantAttachments.Draft> retryDrafts;
+        final String retryFallback;
+        final boolean retryReload;
+        final long atMs;
+
+        private ErrorNotice(
+                int status,
+                String code,
+                String message,
+                String retryText,
+                List<AssistantAttachments.Draft> retryDrafts,
+                String retryFallback,
+                boolean retryReload) {
+            this.status = status;
+            this.code = code == null ? "" : code.trim();
+            String msg = message == null ? "" : message.trim();
+            if (msg.isEmpty()) msg = this.code.isEmpty() ? "Assistant API error" : this.code;
+            this.message = msg;
+            this.retryText = retryText == null ? "" : retryText;
+            this.retryDrafts = retryDrafts == null
+                    ? Collections.emptyList()
+                    : Collections.unmodifiableList(new ArrayList<>(retryDrafts));
+            this.retryFallback = retryFallback == null ? "" : retryFallback;
+            this.retryReload = retryReload;
+            this.atMs = System.currentTimeMillis();
+        }
+
+        static ErrorNotice forSend(
+                ApiException ex,
+                String retryText,
+                List<AssistantAttachments.Draft> retryDrafts,
+                String retryFallback) {
+            return new ErrorNotice(
+                    ex.getStatus(), ex.getCode(), ex.getMessage(),
+                    retryText, retryDrafts, retryFallback, false);
+        }
+
+        static ErrorNotice forReload(ApiException ex) {
+            return new ErrorNotice(
+                    ex.getStatus(), ex.getCode(), ex.getMessage(),
+                    "", Collections.emptyList(), "", true);
+        }
+
+        static ErrorNotice forSteer(ApiException ex) {
+            return new ErrorNotice(
+                    ex.getStatus(), ex.getCode(), ex.getMessage(),
+                    "", Collections.emptyList(), "", false);
+        }
+
+        boolean canRetrySend() {
+            return !retryReload && (!retryText.isEmpty() || !retryDrafts.isEmpty());
+        }
+
+        String codeLabel() {
+            StringBuilder sb = new StringBuilder();
+            if (status > 0) sb.append("HTTP ").append(status);
+            if (!code.isEmpty() && !("HTTP_" + status).equals(code)) {
+                if (sb.length() > 0) sb.append(" · ");
+                sb.append(code);
+            }
+            return sb.toString();
+        }
+
+        String copyableText() {
+            String tag = codeLabel();
+            return tag.isEmpty() ? message : ("[" + tag + "] " + message);
+        }
+
+        String summary() {
+            String tag = codeLabel();
+            return tag.isEmpty() ? message : (tag + ": " + message);
+        }
+    }
 
     private final ExecutorService streamPool = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "ark-assistant-stream");
@@ -55,7 +143,9 @@ public final class AssistantThread extends ViewModel {
 
     String activeStreamId = "";
     String phase = "";
-    ApiException failure;
+    ApiException loadFailure;
+    ErrorNotice turnError;
+    ErrorNotice steerError;
     boolean busy;
     boolean loaded;
     boolean loading;
@@ -64,14 +154,19 @@ public final class AssistantThread extends ViewModel {
     int revision;
     Runnable changed;
 
+    private String accountScope = "";
+    private int scopeEpoch;
+    private AccountSession activeSession;
     private ArkClient lastClient;
     private PendingTurn pendingFollowUp;
-    private boolean disposed;
+    private volatile boolean screenActive;
     private boolean paintQueued;
     private final Runnable notifyScreen = () -> {
         paintQueued = false;
         if (changed != null) changed.run();
     };
+
+    private AssistantThread() {}
 
     private static final class PendingTurn {
         final String text;
@@ -83,29 +178,138 @@ public final class AssistantThread extends ViewModel {
         }
     }
 
+    private static String scopeOf(AccountSession session) {
+        if (session == null) return "";
+        return session.serverUrl + "\n" + session.user;
+    }
+
+    /** Ensures conversation state belongs to {@code session}'s account; resets on account switch. */
+    void ensureAccount(AccountSession session) {
+        if (session == null) return;
+        activeSession = session;
+        String nextScope = scopeOf(session);
+        if (nextScope.equals(accountScope)) return;
+        accountScope = nextScope;
+        scopeEpoch++;
+        main.removeCallbacks(notifyScreen);
+        paintQueued = false;
+        messages = new JSONArray();
+        harness = new JSONObject();
+        config = new JSONObject();
+        activeStreamId = "";
+        loadFailure = null;
+        turnError = null;
+        steerError = null;
+        busy = false;
+        loaded = false;
+        loading = false;
+        sending = false;
+        stopping = false;
+        pendingFollowUp = null;
+        resetLive();
+        revision++;
+    }
+
+    /** Attaches {@link AssistantActivity} to this process-scoped store and marks current content viewed. */
+    void bindScreen(AccountSession session, Runnable listener) {
+        ensureAccount(session);
+        screenActive = true;
+        changed = listener;
+        BadgeStore.get().markAssistantViewed(session, latestAssistantKey());
+    }
+
+    /** Detaches {@link AssistantActivity} without interrupting any in-flight detached run. */
+    void unbindScreen(Runnable listener) {
+        if (changed == listener) {
+            changed = null;
+            screenActive = false;
+        }
+    }
+
+    void setScreenActive(boolean active, AccountSession session) {
+        if (session != null) ensureAccount(session);
+        screenActive = active;
+        if (active && session != null) {
+            BadgeStore.get().markAssistantViewed(session, latestAssistantKey());
+        }
+    }
+
+    boolean isScreenActive() {
+        return screenActive;
+    }
+
+    String latestAssistantKey() {
+        return UnreadBadges.AssistantBadge.messageKey(
+                UnreadBadges.AssistantBadge.latestAssistantMessage(messages));
+    }
+
+    boolean hasNewerBadgeOnServer(UnreadBadges.AssistantBadge badge) {
+        if (badge == null || badge.latestKey.isEmpty()) return false;
+        return UnreadBadges.AssistantBadge.isNewerKey(badge.latestKey, latestAssistantKey());
+    }
+
+    boolean hasActiveError() {
+        return turnError != null || steerError != null || loadFailure != null;
+    }
+
+    void dismissTurnError() {
+        if (turnError == null) return;
+        turnError = null;
+        BadgeStore.get().clearAssistantError(activeSession);
+        revision++;
+        notifyScreen.run();
+    }
+
+    void dismissSteerError() {
+        if (steerError == null) return;
+        steerError = null;
+        BadgeStore.get().clearAssistantError(activeSession);
+        revision++;
+        notifyScreen.run();
+    }
+
+    void retryTurnError(ArkClient client) {
+        ErrorNotice err = turnError;
+        if (err == null || client == null) return;
+        if (err.canRetrySend()) {
+            send(client, err.retryText, err.retryDrafts, err.retryFallback);
+        } else {
+            load(client, true, false);
+        }
+    }
+
     void load(ArkClient client) {
-        load(client, false);
+        load(client, false, false);
     }
 
     void load(ArkClient client, boolean force) {
+        load(client, force, false);
+    }
+
+    void load(ArkClient client, boolean force, boolean preserveTurnError) {
         if (client == null) return;
         lastClient = client;
         if (loading && !force) return;
+        final int epoch = scopeEpoch;
         loading = true;
-        failure = null;
+        loadFailure = null;
+        if (!preserveTurnError) turnError = null;
         revision++;
         notifyScreen.run();
         controlPool.execute(() -> {
             try {
-                JSONObject data = client.get("/api/chat?limit=100");
+                JSONObject data = client.getFresh("/api/chat?limit=100");
                 main.post(() -> {
-                    if (disposed) return;
+                    if (epoch != scopeEpoch) return;
                     loading = false;
                     loaded = true;
                     applyHistory(data);
                     JSONObject activeRun = data.optJSONObject("active_run");
                     String runStreamId = activeRun == null ? "" : activeRun.optString("stream_id", "").trim();
                     boolean runStopping = activeRun != null && activeRun.optBoolean("stopping", false);
+                    if (screenActive && activeSession != null) {
+                        BadgeStore.get().markAssistantViewed(activeSession, latestAssistantKey());
+                    }
                     revision++;
                     notifyScreen.run();
                     if (!runStreamId.isEmpty() && !busy) {
@@ -114,9 +318,18 @@ public final class AssistantThread extends ViewModel {
                 });
             } catch (Exception e) {
                 main.post(() -> {
-                    if (disposed) return;
+                    if (epoch != scopeEpoch) return;
                     loading = false;
-                    failure = toApiException(e);
+                    ApiException ex = toApiException(e);
+                    if (!loaded && messages.length() == 0) {
+                        loadFailure = ex;
+                    } else {
+                        turnError = ErrorNotice.forReload(ex);
+                    }
+                    if (!screenActive && activeSession != null) {
+                        BadgeStore.get().recordAssistantError(
+                                activeSession, latestAssistantKey(), ex.getMessage());
+                    }
                     revision++;
                     notifyScreen.run();
                 });
@@ -127,26 +340,37 @@ public final class AssistantThread extends ViewModel {
     void clear(ArkClient client) {
         if (client == null || busy || messages.length() == 0) return;
         lastClient = client;
+        final int epoch = scopeEpoch;
         loading = true;
-        failure = null;
+        loadFailure = null;
+        turnError = null;
+        steerError = null;
         revision++;
         notifyScreen.run();
         controlPool.execute(() -> {
             try {
                 client.delete("/api/chat");
                 main.post(() -> {
-                    if (disposed) return;
+                    if (epoch != scopeEpoch) return;
                     loading = false;
                     messages = new JSONArray();
                     resetLive();
+                    if (activeSession != null) {
+                        BadgeStore.get().resetAssistantAfterClear(activeSession);
+                    }
                     revision++;
                     notifyScreen.run();
                 });
             } catch (Exception e) {
                 main.post(() -> {
-                    if (disposed) return;
+                    if (epoch != scopeEpoch) return;
                     loading = false;
-                    failure = toApiException(e);
+                    ApiException ex = toApiException(e);
+                    turnError = ErrorNotice.forReload(ex);
+                    if (!screenActive && activeSession != null) {
+                        BadgeStore.get().recordAssistantError(
+                                activeSession, latestAssistantKey(), turnError.summary());
+                    }
                     revision++;
                     notifyScreen.run();
                 });
@@ -168,11 +392,16 @@ public final class AssistantThread extends ViewModel {
             return;
         }
 
+        final int epoch = scopeEpoch;
+        final AccountSession snapSession = activeSession;
         busy = true;
         sending = true;
         stopping = false;
         activeStreamId = "";
-        failure = null;
+        loadFailure = null;
+        turnError = null;
+        steerError = null;
+        BadgeStore.get().clearAssistantError(snapSession);
         resetLive();
 
         String displayText = text.isEmpty() ? (fallbackLabel == null ? "" : fallbackLabel) : text;
@@ -190,20 +419,31 @@ public final class AssistantThread extends ViewModel {
                     payload.put("attachments", AssistantAttachments.toPayloadArray(prepared));
                 }
                 JSONObject terminal = client.withTimeouts(CONNECT_TIMEOUT_MS, STREAM_READ_TIMEOUT_UNLIMITED)
-                        .chatStream(payload, ev -> main.post(() -> applyLiveEvent(ev, optimisticUser, metaAtts)));
+                        .chatStream(payload, ev -> main.post(() -> {
+                            if (epoch != scopeEpoch) return;
+                            applyLiveEvent(ev, optimisticUser, metaAtts);
+                        }));
                 main.post(() -> {
-                    if (disposed) return;
-                    handleTerminal(terminal, optimisticUser, metaAtts);
+                    if (epoch != scopeEpoch) return;
+                    JSONObject finalAssistant = handleTerminal(terminal, optimisticUser, metaAtts);
+                    notifyTerminalBadge(snapSession, finalAssistant);
                     finalizeRunEnd(client);
                 });
             } catch (Exception e) {
                 main.post(() -> {
-                    if (disposed) return;
+                    if (epoch != scopeEpoch) return;
                     if (stopping) {
                         JSONObject partial = buildInterruptedAssistantFallback();
                         if (partial != null) appendOrUpdateMessage(partial);
                     } else {
-                        failure = toApiException(e);
+                        ApiException ex = toApiException(e);
+                        JSONObject partialErr = buildErroredAssistantFallback(ex);
+                        if (partialErr != null) appendOrUpdateMessage(partialErr);
+                        turnError = ErrorNotice.forSend(ex, text, drafts, fallbackLabel);
+                        if (!screenActive && snapSession != null) {
+                            BadgeStore.get().recordAssistantError(
+                                    snapSession, latestAssistantKey(), turnError.summary());
+                        }
                     }
                     finalizeRunEnd(client);
                 });
@@ -220,6 +460,12 @@ public final class AssistantThread extends ViewModel {
                 : new ArrayList<>(rawDrafts);
         if (text.isEmpty() && drafts.isEmpty()) return;
 
+        final int epoch = scopeEpoch;
+        final AccountSession snapSession = activeSession;
+        steerError = null;
+        revision++;
+        notifyScreen.run();
+
         controlPool.execute(() -> {
             try {
                 List<AssistantAttachments.Draft> prepared = prepareAttachments(client, drafts);
@@ -231,7 +477,7 @@ public final class AssistantThread extends ViewModel {
                 }
                 JSONObject res = client.withTimeouts(CONNECT_TIMEOUT_MS, 25_000).chatSteer(body);
                 main.post(() -> {
-                    if (disposed) return;
+                    if (epoch != scopeEpoch) return;
                     if (res != null && res.optBoolean("steered", false)) {
                         JSONObject steerMsg = res.optJSONObject("user");
                         if (steerMsg == null) {
@@ -241,6 +487,7 @@ public final class AssistantThread extends ViewModel {
                             ensureSteerMeta(steerMsg, metaAtts);
                         }
                         appendOrUpdateMessage(steerMsg);
+                        steerError = null;
                         revision++;
                         notifyScreen.run();
                     } else {
@@ -250,8 +497,13 @@ public final class AssistantThread extends ViewModel {
                 });
             } catch (Exception e) {
                 main.post(() -> {
-                    if (disposed) return;
-                    failure = toApiException(e);
+                    if (epoch != scopeEpoch) return;
+                    ApiException ex = toApiException(e);
+                    steerError = ErrorNotice.forSteer(ex);
+                    if (!screenActive && snapSession != null) {
+                        BadgeStore.get().recordAssistantError(
+                                snapSession, latestAssistantKey(), steerError.summary());
+                    }
                     revision++;
                     notifyScreen.run();
                 });
@@ -262,15 +514,24 @@ public final class AssistantThread extends ViewModel {
     void stop(ArkClient client, String stoppingLabel) {
         if (client == null || !busy || stopping) return;
         lastClient = client;
+        final int epoch = scopeEpoch;
         stopping = true;
+        steerError = null;
         if (stoppingLabel != null && !stoppingLabel.isEmpty()) phase = stoppingLabel;
         notifyScreen.run();
         String sid = activeStreamId;
         controlPool.execute(() -> {
             try {
                 client.withTimeouts(8_000, 15_000).chatStop(sid);
-            } catch (Exception ignored) {
-                // Stream listener handles final state; refresh on idle if needed.
+            } catch (Exception e) {
+                main.post(() -> {
+                    if (epoch != scopeEpoch || !busy) return;
+                    stopping = false;
+                    phase = "";
+                    steerError = ErrorNotice.forSteer(toApiException(e));
+                    revision++;
+                    notifyScreen.run();
+                });
             }
         });
     }
@@ -278,11 +539,15 @@ public final class AssistantThread extends ViewModel {
     void attach(ArkClient client, String streamId, boolean isStopping) {
         if (client == null || busy) return;
         lastClient = client;
+        final int epoch = scopeEpoch;
+        final AccountSession snapSession = activeSession;
         busy = true;
         sending = true;
         stopping = isStopping;
         activeStreamId = streamId == null ? "" : streamId.trim();
-        failure = null;
+        loadFailure = null;
+        turnError = null;
+        steerError = null;
         resetLive();
         revision++;
         notifyScreen.run();
@@ -291,26 +556,58 @@ public final class AssistantThread extends ViewModel {
         streamPool.execute(() -> {
             try {
                 JSONObject terminal = client.withTimeouts(CONNECT_TIMEOUT_MS, STREAM_READ_TIMEOUT_UNLIMITED)
-                        .chatAttachStream(sid, ev -> main.post(() -> applyLiveEvent(ev, null, null)));
+                        .chatAttachStream(sid, ev -> main.post(() -> {
+                            if (epoch != scopeEpoch) return;
+                            applyLiveEvent(ev, null, null);
+                        }));
                 main.post(() -> {
-                    if (disposed) return;
+                    if (epoch != scopeEpoch) return;
                     boolean gotDone = terminal != null && "done".equals(terminal.optString("type"));
                     if (gotDone) {
-                        handleTerminal(terminal, null, null);
+                        JSONObject finalAssistant = handleTerminal(terminal, null, null);
+                        notifyTerminalBadge(snapSession, finalAssistant);
                     }
                     finalizeRunEnd(client);
                     if (!gotDone) {
-                        load(client, true);
+                        load(client, true, false);
                     }
                 });
             } catch (Exception e) {
                 main.post(() -> {
-                    if (disposed) return;
-                    finalizeRunEnd(client);
-                    load(client, true);
+                    if (epoch != scopeEpoch) return;
+                    if (stopping) {
+                        JSONObject partial = buildInterruptedAssistantFallback();
+                        if (partial != null) appendOrUpdateMessage(partial);
+                        finalizeRunEnd(client);
+                        load(client, true, false);
+                    } else {
+                        ApiException ex = toApiException(e);
+                        JSONObject partialErr = buildErroredAssistantFallback(ex);
+                        if (partialErr != null) appendOrUpdateMessage(partialErr);
+                        turnError = ErrorNotice.forReload(ex);
+                        if (!screenActive && snapSession != null) {
+                            BadgeStore.get().recordAssistantError(
+                                    snapSession, latestAssistantKey(), turnError.summary());
+                        }
+                        finalizeRunEnd(client);
+                    }
                 });
             }
         });
+    }
+
+    private void notifyTerminalBadge(AccountSession snapSession, JSONObject finalAssistant) {
+        if (snapSession == null) return;
+        String key = UnreadBadges.AssistantBadge.messageKey(finalAssistant);
+        if (key.isEmpty()) key = latestAssistantKey();
+        String msgErr = UnreadBadges.AssistantBadge.messageError(finalAssistant);
+        if (screenActive) {
+            BadgeStore.get().markAssistantViewed(snapSession, key);
+        } else if (!msgErr.isEmpty()) {
+            BadgeStore.get().recordAssistantError(snapSession, key, msgErr);
+        } else {
+            BadgeStore.get().recordAssistantUnread(snapSession, key);
+        }
     }
 
     private void applyHistory(JSONObject data) {
@@ -329,7 +626,7 @@ public final class AssistantThread extends ViewModel {
     }
 
     private void applyLiveEvent(JSONObject event, JSONObject optimisticUser, JSONArray metaAtts) {
-        if (disposed || !sending || event == null) return;
+        if (!sending || event == null) return;
         switch (event.optString("type")) {
             case "stream_start":
                 String sid = event.optString("stream_id", "").trim();
@@ -398,8 +695,8 @@ public final class AssistantThread extends ViewModel {
         }
     }
 
-    private void handleTerminal(JSONObject terminal, JSONObject optimisticUser, JSONArray metaAtts) {
-        if (terminal == null) return;
+    private JSONObject handleTerminal(JSONObject terminal, JSONObject optimisticUser, JSONArray metaAtts) {
+        if (terminal == null) return null;
         JSONObject user = terminal.optJSONObject("user");
         if (user != null) {
             mergeAttachmentsIntoMeta(user, metaAtts);
@@ -422,6 +719,7 @@ public final class AssistantThread extends ViewModel {
         if (terminal.optJSONObject("harness") != null) {
             harness = terminal.optJSONObject("harness");
         }
+        return assistant;
     }
 
     private void finalizeRunEnd(ArkClient client) {
@@ -430,6 +728,7 @@ public final class AssistantThread extends ViewModel {
         busy = false;
         sending = false;
         stopping = false;
+        steerError = null;
         activeStreamId = "";
         resetLive();
         revision++;
@@ -592,6 +891,31 @@ public final class AssistantThread extends ViewModel {
         return msg;
     }
 
+    /** Preserves partial streamed content/reasoning/tools when a stream aborts with an API error. */
+    private JSONObject buildErroredAssistantFallback(ApiException ex) {
+        if (answer.length() == 0 && reasoning.length() == 0 && steps.isEmpty()) return null;
+        JSONObject msg = new JSONObject();
+        try {
+            msg.put("role", "assistant");
+            msg.put("content", answer.toString());
+            JSONObject meta = new JSONObject();
+            if (ex != null && ex.getMessage() != null && !ex.getMessage().trim().isEmpty()) {
+                meta.put("error", ex.getMessage().trim());
+            }
+            if (reasoning.length() > 0) meta.put("reasoning", reasoning.toString());
+            if (harness != null && !harness.optString("label").isEmpty()) {
+                meta.put("harness", harness.optString("label"));
+            }
+            msg.put("meta", meta);
+            if (!steps.isEmpty()) {
+                JSONArray tools = new JSONArray();
+                for (JSONObject s : steps.values()) tools.put(s);
+                msg.put("tools", tools);
+            }
+        } catch (JSONException ignored) {}
+        return msg;
+    }
+
     private void scheduleNotify() {
         if (!paintQueued) {
             paintQueued = true;
@@ -600,17 +924,9 @@ public final class AssistantThread extends ViewModel {
     }
 
     private static ApiException toApiException(Exception e) {
-        return e instanceof ApiException
-                ? (ApiException) e
-                : new ApiException(-1, "CHAT_ERROR", e.getMessage());
-    }
-
-    @Override
-    protected void onCleared() {
-        disposed = true;
-        changed = null;
-        main.removeCallbacks(notifyScreen);
-        streamPool.shutdownNow();
-        controlPool.shutdownNow();
+        if (e instanceof ApiException) return (ApiException) e;
+        String msg = e.getMessage();
+        if (msg == null || msg.trim().isEmpty()) msg = e.getClass().getSimpleName();
+        return new ApiException(-1, "CHAT_ERROR", msg);
     }
 }

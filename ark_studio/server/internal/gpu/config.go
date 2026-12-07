@@ -72,7 +72,7 @@ func (p *Pattern) match(s string) (pyre.Match, bool) {
 }
 
 var (
-	topFields     = []string{"enabled", "defaults", "servers", "queue"}
+	topFields     = []string{"enabled", "default_scope", "defaults", "servers", "queue"}
 	defaultFields = []string{"port", "user", "timeout_seconds"}
 	queueFields   = []string{"enabled", "state_dir", "poll_seconds", "default_timeout_minutes",
 		"max_jobs_per_gpu", "max_utilization_pct", "min_free_memory_mb",
@@ -80,7 +80,8 @@ var (
 		"allow_colocation", "setup", "path_map", "env"}
 	pathMapFields = []string{"from", "to", "servers"}
 	serverFields  = []string{"name", "host", "port", "user", "tags", "note", "enabled", "timeout_seconds",
-		"backend", "gpu", "backend_config"}
+		"backend", "gpu", "backend_config", "scope", "projects"}
+	validScopes   = []string{"all", "project"}
 	validBackends = []string{"ssh_gpu", "ssh_exec", "local_exec", "slurm", "external_script", "worker_tunnel"}
 	slurmTokenRE  = mustPattern(`^[A-Za-z0-9._:,/=-]{1,128}$`)
 
@@ -717,6 +718,45 @@ func cfgTags(v any, label string) ([]any, error) {
 	return out, nil
 }
 
+func cfgScope(v any, label string) (string, error) {
+	s, err := cfgText(v, label, 20, false)
+	if err != nil {
+		return "", err
+	}
+	s = pytext.Lower(s)
+	if !cfgContains(validScopes, s) {
+		return "", cfgErr("%s must be one of %s", label, strings.Join(validScopes, ", "))
+	}
+	return s, nil
+}
+
+func cfgProjects(v any, label string) ([]any, error) {
+	if v == nil {
+		return []any{}, nil
+	}
+	list, ok := v.([]any)
+	if !ok {
+		return nil, cfgErr("%s must be a list of project ids", label)
+	}
+	if len(list) > 64 {
+		return nil, cfgErr("%s can have at most 64 projects", label)
+	}
+	out := []any{}
+	seen := map[string]bool{}
+	for _, item := range list {
+		pid, err := cfgText(item, label, 120, false)
+		if err != nil {
+			return nil, err
+		}
+		k := pytext.Lower(pid)
+		if !seen[k] {
+			seen[k] = true
+			out = append(out, pid)
+		}
+	}
+	return out, nil
+}
+
 func cfgAbsNoDotDot(p string) bool {
 	if !strings.HasPrefix(p, "/") {
 		return false
@@ -888,6 +928,14 @@ func Validate(data any) (*pyjson.Object, error) {
 	if err != nil {
 		return nil, err
 	}
+	defaultScope := ""
+	if rawDS, ok := cfg.Get("default_scope"); ok && rawDS != nil {
+		ds, err := cfgScope(rawDS, "default_scope")
+		if err != nil {
+			return nil, err
+		}
+		defaultScope = ds
+	}
 	defaultsRaw := cfg.Value("defaults")
 	if !pyjson.Truthy(defaultsRaw) {
 		defaultsRaw = pyjson.NewObject()
@@ -1009,6 +1057,24 @@ func Validate(data any) (*pyjson.Object, error) {
 		if err != nil {
 			return nil, err
 		}
+		var scopeVal string
+		if rawScope, ok := item.Get("scope"); ok && rawScope != nil {
+			sv, err := cfgScope(rawScope, label+".scope")
+			if err != nil {
+				return nil, err
+			}
+			scopeVal = sv
+		}
+		var projectsVal []any
+		hasProjects := false
+		if rawProjs, ok := item.Get("projects"); ok && rawProjs != nil {
+			pv, err := cfgProjects(rawProjs, label+".projects")
+			if err != nil {
+				return nil, err
+			}
+			projectsVal = pv
+			hasProjects = true
+		}
 		srvObj := pyjson.NewObject(
 			"name", n, "host", h, "port", port, "user", u, "tags", tg, "note", note,
 			"enabled", en, "timeout_seconds", timeout)
@@ -1021,18 +1087,28 @@ func Validate(data any) (*pyjson.Object, error) {
 		if bcObj != nil {
 			srvObj.Set("backend_config", bcObj)
 		}
+		if scopeVal != "" {
+			srvObj.Set("scope", scopeVal)
+		}
+		if hasProjects {
+			srvObj.Set("projects", projectsVal)
+		}
 		servers = append(servers, srvObj)
 	}
 	q, err := cfgQueue(cfg.Value("queue"))
 	if err != nil {
 		return nil, err
 	}
-	return pyjson.NewObject(
+	out := pyjson.NewObject(
 		"enabled", enabled,
 		"defaults", pyjson.NewObject("port", defaultPort, "user", defaultUser, "timeout_seconds", defaultTimeout),
 		"servers", servers,
 		"queue", q,
-	), nil
+	)
+	if defaultScope != "" {
+		out.Set("default_scope", defaultScope)
+	}
+	return out, nil
 }
 
 // ---------------------------------------------------------------- loading
@@ -1254,7 +1330,7 @@ func LoadConfig(path string) (*pyjson.Object, error) {
 	return Validate(parsed)
 }
 
-var publicServerFields = []string{"name", "host", "port", "user", "tags", "note", "enabled", "timeout_seconds", "backend", "gpu"}
+var publicServerFields = []string{"name", "host", "port", "user", "tags", "note", "enabled", "timeout_seconds", "backend", "gpu", "scope", "projects"}
 
 // PublicServer is public_server(server): only the documented fields.
 // backend_config is intentionally excluded so admin script paths are never leaked.
@@ -1281,7 +1357,7 @@ func cfgBackendConfig(backend string, raw any, label string) (*pyjson.Object, er
 	out := pyjson.NewObject()
 	switch backend {
 	case "external_script":
-		allowed := []string{"script", "timeout_seconds", "probe", "telemetry_level"}
+		allowed := []string{"script", "timeout_seconds", "probe", "telemetry_level", "inject_ark_env"}
 		if err := cfgCheckFields(m, allowed, label); err != nil {
 			return nil, err
 		}
@@ -1306,6 +1382,13 @@ func cfgBackendConfig(backend string, raw any, label string) (*pyjson.Object, er
 				return nil, err
 			}
 			out.Set("probe", b)
+		}
+		if v, ok := m.Get("inject_ark_env"); ok && v != nil {
+			b, err := cfgBoolean(v, label+".inject_ark_env")
+			if err != nil {
+				return nil, err
+			}
+			out.Set("inject_ark_env", b)
 		}
 		if v, ok := m.Get("telemetry_level"); ok && v != nil {
 			tl, err := cfgText(v, label+".telemetry_level", 20, false)
@@ -1474,6 +1557,79 @@ func ServerStateDir(server, queue *pyjson.Object) string {
 		}
 	}
 	return "/tmp/ark-gpu-queue"
+}
+
+// ConfigDefaultScope returns the top-level visibility default ("all" unless
+// explicitly set to "project").
+func ConfigDefaultScope(cfg *pyjson.Object) string {
+	if cfg != nil {
+		if s, ok := cfg.Value("default_scope").(string); ok && strings.EqualFold(strings.TrimSpace(s), "project") {
+			return "project"
+		}
+	}
+	return "all"
+}
+
+// ServerProjects returns the explicit project ID allowlist for a server, if any.
+func ServerProjects(server *pyjson.Object) []string {
+	if server == nil {
+		return nil
+	}
+	list, ok := server.Value("projects").([]any)
+	if !ok || len(list) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(list))
+	for _, item := range list {
+		if s := strings.TrimSpace(pyjson.Str(item)); s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// ServerEffectiveScope returns a server's effective visibility mode:
+// "all" (auto-visible to all projects), "projects" (restricted to explicit
+// project IDs), or "project" (strict T-0018 Setup registration only).
+func ServerEffectiveScope(server, cfg *pyjson.Object) string {
+	if server != nil {
+		if len(ServerProjects(server)) > 0 {
+			return "projects"
+		}
+		if raw, ok := server.Value("scope").(string); ok {
+			s := strings.ToLower(strings.TrimSpace(raw))
+			if s == "all" || s == "project" {
+				return s
+			}
+		}
+	}
+	return ConfigDefaultScope(cfg)
+}
+
+// ServerAutoVisibleForProject reports whether an enabled configured server is
+// automatically visible in projectID without requiring per-project Setup
+// registration.
+func ServerAutoVisibleForProject(server, cfg *pyjson.Object, projectID string) bool {
+	if server == nil || !serverEnabled(server) {
+		return false
+	}
+	if ServerBackend(server) == "worker_tunnel" {
+		return false
+	}
+	projects := ServerProjects(server)
+	if len(projects) > 0 {
+		pid := strings.ToLower(strings.TrimSpace(projectID))
+		if pid == "" {
+			return false
+		}
+		for _, allowed := range projects {
+			if strings.ToLower(strings.TrimSpace(allowed)) == pid {
+				return true
+			}
+		}
+		return false
+	}
+	return ServerEffectiveScope(server, cfg) == "all"
 }
 
 // QueueMaxCPUJobsPerHost returns the configured per-host CPU job cap (0 = unlimited).

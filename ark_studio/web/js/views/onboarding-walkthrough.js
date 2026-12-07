@@ -29,9 +29,14 @@ import { getUiMode } from "../ui-mode.js";
 const POLL_MS = 5000;
 
 export function setOnboardingLockAttr(locked) {
+  const next = Boolean(locked);
   if (typeof document !== "undefined" && document.documentElement) {
-    if (locked) document.documentElement.dataset.onboardingLock = "1";
+    const prev = document.documentElement.dataset.onboardingLock === "1";
+    if (next) document.documentElement.dataset.onboardingLock = "1";
     else delete document.documentElement.dataset.onboardingLock;
+    if (prev !== next && typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
+      window.dispatchEvent(new CustomEvent("ark:onboarding-lock", { detail: { locked: next } }));
+    }
   }
 }
 
@@ -47,7 +52,7 @@ function findBuiltinPrompt(id) {
  * Computes whether Phase 1 walkthrough should lock Simple Home right now,
  * using cached/known state on ctx.S.
  */
-export function currentOnboardingFlow(ctx, { arkStatus = undefined, setupState = undefined } = {}) {
+export function currentOnboardingFlow(ctx, { arkStatus = undefined, setupState = undefined, viewStep = null } = {}) {
   const S = ctx.S || {};
   const user = S.session?.user || "local";
   const storage = getStorage();
@@ -66,6 +71,7 @@ export function currentOnboardingFlow(ctx, { arkStatus = undefined, setupState =
     needsSetupConfirm: Boolean(resolvedSetup && needsConfirm(resolvedSetup)),
     agentConnected,
     record: readOnboardingRecord(storage, user),
+    viewStep,
   });
 }
 
@@ -88,6 +94,27 @@ export function renderOnboardingWalkthrough(ctx, { onUnlock = null } = {}) {
   let pollTimer = 0;
   let copiedSteps = new Set();
   let busy = false;
+  let viewingStep = null;
+
+  const goToStep = (targetStep, autoStep = null) => {
+    stopPolling();
+    viewingStep = !targetStep || (autoStep && targetStep === autoStep) ? null : targetStep;
+    render();
+  };
+
+  const backButton = (flow) => (flow.canGoBack ? h("button", {
+    class: "btn ghost sm onboard-wt-back-btn",
+    type: "button",
+    "data-wt-back": flow.prevStep,
+    onclick: () => goToStep(flow.prevStep, flow.autoStep),
+  }, icon("arrowLeft", "sm"), t("onboard.wt.back")) : null);
+
+  const forwardButton = (flow) => (flow.canGoForward ? h("button", {
+    class: "btn ghost onboard-wt-next-btn",
+    type: "button",
+    "data-wt-next": flow.nextStep,
+    onclick: () => goToStep(flow.nextStep, flow.autoStep),
+  }, t("onboard.wt.next"), icon("arrowRight", "sm")) : null);
 
   const stopPolling = () => {
     if (pollTimer) {
@@ -105,9 +132,10 @@ export function renderOnboardingWalkthrough(ctx, { onUnlock = null } = {}) {
     }, POLL_MS);
   };
 
-  const applyLanguageChoice = async (lang) => {
+  const applyLanguageChoice = async (lang, { advance = false } = {}) => {
     await ensureLang(lang);
     setLang(lang);
+    if (advance) viewingStep = null;
     if (typeof ctx.changeLanguage === "function") {
       await ctx.changeLanguage(lang);
       return;
@@ -163,12 +191,29 @@ export function renderOnboardingWalkthrough(ctx, { onUnlock = null } = {}) {
       start_team: t("onboard.wt.step.start_team"),
     };
     return h("ol", { class: "onboard-wt-steps", "aria-label": t("onboard.wt.progress_aria") },
-      ...flow.steps.map((s, idx) => h("li", {
-        class: `onboard-wt-step ${s.done ? "is-done" : ""} ${s.active ? "is-active" : ""} ${s.waiting ? "is-waiting" : ""}`.trim(),
-        "data-wt-step": s.id,
-      },
-        h("span", { class: "onboard-wt-num" }, s.done ? icon("check", "xs") : String(idx + 1)),
-        h("span", { class: "onboard-wt-label" }, labels[s.id] || s.id))));
+      ...flow.steps.map((s, idx) => {
+        const label = labels[s.id] || s.id;
+        const cls = `onboard-wt-step ${s.done ? "is-done" : ""} ${s.active ? "is-active" : ""} ${s.waiting ? "is-waiting" : ""} ${s.reachable ? "is-clickable" : ""}`.trim();
+        const inner = [
+          h("span", { class: "onboard-wt-num" }, s.done ? icon("check", "xs") : String(idx + 1)),
+          h("span", { class: "onboard-wt-label" }, label),
+        ];
+        if (s.reachable) {
+          return h("li", { class: "onboard-wt-step-item" },
+            h("button", {
+              class: cls,
+              type: "button",
+              "data-wt-step": s.id,
+              title: t("onboard.wt.step.jump_title", { label }),
+              onclick: () => goToStep(s.id, flow.autoStep),
+            }, ...inner));
+        }
+        return h("li", {
+          class: cls,
+          "data-wt-step": s.id,
+          "aria-current": s.active ? "step" : undefined,
+        }, ...inner);
+      }));
   };
 
   const langQuickToggle = () => {
@@ -182,8 +227,10 @@ export function renderOnboardingWalkthrough(ctx, { onUnlock = null } = {}) {
     }, cur === "zh" ? "English" : "中文");
   };
 
-  const renderStep0Language = () => h("div", { class: "onboard-wt-card onboard-wt-lang-card", "data-wt-stage": "language" },
-    h("div", { class: "onboard-wt-badge" }, icon("spark", "xs"), "ARK Studio"),
+  const renderStep0Language = (flow) => h("div", { class: "onboard-wt-card onboard-wt-lang-card", "data-wt-stage": "language" },
+    h("div", { class: "onboard-wt-head-row" },
+      h("div", { class: "onboard-wt-badge" }, icon("spark", "xs"), "ARK Studio"),
+      flow?.canGoForward ? forwardButton(flow) : null),
     h("h1", { class: "onboard-wt-title" }, "选择语言 / Choose your language"),
     h("p", { class: "onboard-wt-lead" }, "先选择界面语言，随后按单一引导步骤完成配置并开始使用。 / Pick your display language to start the guided setup."),
     h("div", { class: "onboard-wt-lang-grid" },
@@ -191,7 +238,7 @@ export function renderOnboardingWalkthrough(ctx, { onUnlock = null } = {}) {
         class: "onboard-wt-lang-choice primary",
         type: "button",
         "data-wt-choose-lang": "zh",
-        onclick: () => applyLanguageChoice("zh"),
+        onclick: () => applyLanguageChoice("zh", { advance: true }),
       },
         h("strong", null, "简体中文"),
         h("span", { class: "muted" }, "中文界面与中文智能体提示词")),
@@ -199,7 +246,7 @@ export function renderOnboardingWalkthrough(ctx, { onUnlock = null } = {}) {
         class: "onboard-wt-lang-choice",
         type: "button",
         "data-wt-choose-lang": "en",
-        onclick: () => applyLanguageChoice("en"),
+        onclick: () => applyLanguageChoice("en", { advance: true }),
       },
         h("strong", null, "English"),
         h("span", { class: "muted" }, "English interface & English starter prompts"))));
@@ -250,7 +297,9 @@ export function renderOnboardingWalkthrough(ctx, { onUnlock = null } = {}) {
 
     return h("div", { class: "onboard-wt-card", "data-wt-stage": "ark_config" },
       h("div", { class: "onboard-wt-head-row" },
-        h("span", { class: "onboard-wt-kicker" }, t("onboard.wt.kicker", { current: 1, total: PHASE1_STEPS.length })),
+        h("div", { class: "onboard-wt-head-left" },
+          backButton(flow),
+          h("span", { class: "onboard-wt-kicker" }, t("onboard.wt.kicker", { current: 1, total: PHASE1_STEPS.length }))),
         langQuickToggle()),
       renderProgressBar(flow),
       h("h1", { class: "onboard-wt-title" }, t("onboard.wt.ark.title")),
@@ -261,7 +310,7 @@ export function renderOnboardingWalkthrough(ctx, { onUnlock = null } = {}) {
           h("strong", null, t("onboard.wt.any_agent_title")),
           h("p", null, t("onboard.wt.any_agent_body")))),
       checksList,
-      h("div", { class: "onboard-wt-actions" }, copyBtn, checkBtn),
+      h("div", { class: "onboard-wt-actions" }, copyBtn, checkBtn, forwardButton(flow)),
       copied ? h("p", { class: "onboard-wt-polling muted" }, t("onboard.wt.ark.waiting")) : null,
       h("div", { class: "onboard-wt-foot" },
         h("span", { class: "muted" }, t("onboard.wt.shared_token_note")),
@@ -271,6 +320,7 @@ export function renderOnboardingWalkthrough(ctx, { onUnlock = null } = {}) {
           "data-wt-skip-ark": "1",
           onclick: () => {
             saveOnboardingRecord(storage, user, { skippedArkAt: new Date().toISOString() });
+            viewingStep = null;
             stopPolling();
             render();
           },
@@ -321,6 +371,7 @@ export function renderOnboardingWalkthrough(ctx, { onUnlock = null } = {}) {
           } catch { /* non-fatal */ }
         }
         toast(t("project.toast.created", { name: title }), "ok");
+        viewingStep = null;
         ctx.renderTopbar?.();
         await fetchProjectSetup();
         render();
@@ -352,6 +403,7 @@ export function renderOnboardingWalkthrough(ctx, { onUnlock = null } = {}) {
               busy = true;
               try {
                 S._onboardingSetupState = null;
+                viewingStep = null;
                 await ctx.switchProject?.(p);
               } finally {
                 busy = false;
@@ -364,7 +416,9 @@ export function renderOnboardingWalkthrough(ctx, { onUnlock = null } = {}) {
 
     return h("div", { class: "onboard-wt-card", "data-wt-stage": "create_project" },
       h("div", { class: "onboard-wt-head-row" },
-        h("span", { class: "onboard-wt-kicker" }, t("onboard.wt.kicker", { current: 2, total: PHASE1_STEPS.length })),
+        h("div", { class: "onboard-wt-head-left" },
+          backButton(flow),
+          h("span", { class: "onboard-wt-kicker" }, t("onboard.wt.kicker", { current: 2, total: PHASE1_STEPS.length }))),
         langQuickToggle()),
       renderProgressBar(flow),
       h("h1", { class: "onboard-wt-title" }, t("onboard.wt.project.title")),
@@ -381,7 +435,7 @@ export function renderOnboardingWalkthrough(ctx, { onUnlock = null } = {}) {
         h("label", { class: "onboard-wt-field" },
           h("span", null, t("onboard.wt.project.goal_label")),
           goalInput)),
-      h("div", { class: "onboard-wt-actions" }, createBtn),
+      h("div", { class: "onboard-wt-actions" }, createBtn, forwardButton(flow)),
       existingList);
   };
 
@@ -412,6 +466,7 @@ export function renderOnboardingWalkthrough(ctx, { onUnlock = null } = {}) {
         type: "button",
         "data-wt-approve-setup": "1",
         onclick: () => openSetupReview(setupState, async () => {
+          viewingStep = null;
           await fetchProjectSetup();
           render();
         }),
@@ -443,7 +498,9 @@ export function renderOnboardingWalkthrough(ctx, { onUnlock = null } = {}) {
 
     return h("div", { class: "onboard-wt-card", "data-wt-stage": "setup_project" },
       h("div", { class: "onboard-wt-head-row" },
-        h("span", { class: "onboard-wt-kicker" }, t("onboard.wt.kicker", { current: 3, total: PHASE1_STEPS.length })),
+        h("div", { class: "onboard-wt-head-left" },
+          backButton(flow),
+          h("span", { class: "onboard-wt-kicker" }, t("onboard.wt.kicker", { current: 3, total: PHASE1_STEPS.length }))),
         langQuickToggle()),
       renderProgressBar(flow),
       h("h1", { class: "onboard-wt-title" }, t(waitingApproval ? "onboard.wt.setup.approve_title" : "onboard.wt.setup.title", { name: project.name || "" })),
@@ -453,7 +510,7 @@ export function renderOnboardingWalkthrough(ctx, { onUnlock = null } = {}) {
         h("div", null,
           h("strong", null, t(waitingApproval ? "onboard.wt.setup.draft_ready_title" : "onboard.wt.any_agent_title")),
           h("p", null, t(waitingApproval ? "onboard.wt.setup.draft_ready_body" : "onboard.wt.setup.third_party_hint")))),
-      h("div", { class: "onboard-wt-actions" }, primaryAction, secondaryAction),
+      h("div", { class: "onboard-wt-actions" }, primaryAction, secondaryAction, forwardButton(flow)),
       copied && !waitingApproval ? h("p", { class: "onboard-wt-polling muted" }, t("onboard.wt.setup.waiting")) : null,
       h("div", { class: "onboard-wt-foot" },
         h("span", { class: "muted" }, t("onboard.wt.shared_token_note")),
@@ -497,7 +554,9 @@ export function renderOnboardingWalkthrough(ctx, { onUnlock = null } = {}) {
 
     return h("div", { class: "onboard-wt-card", "data-wt-stage": "start_team" },
       h("div", { class: "onboard-wt-head-row" },
-        h("span", { class: "onboard-wt-kicker" }, t("onboard.wt.kicker", { current: 4, total: PHASE1_STEPS.length })),
+        h("div", { class: "onboard-wt-head-left" },
+          backButton(flow),
+          h("span", { class: "onboard-wt-kicker" }, t("onboard.wt.kicker", { current: 4, total: PHASE1_STEPS.length }))),
         langQuickToggle()),
       renderProgressBar(flow),
       h("h1", { class: "onboard-wt-title" }, t("onboard.wt.team.title", { name: project.name || "" })),
@@ -515,7 +574,7 @@ export function renderOnboardingWalkthrough(ctx, { onUnlock = null } = {}) {
 
   const render = () => {
     if (destroyed) return;
-    const flow = currentOnboardingFlow(ctx);
+    const flow = currentOnboardingFlow(ctx, { viewStep: viewingStep });
     if (!flow.locked) {
       stopPolling();
       setOnboardingLockAttr(false);
@@ -526,7 +585,7 @@ export function renderOnboardingWalkthrough(ctx, { onUnlock = null } = {}) {
     clear(root);
     if (flow.step === "language") {
       stopPolling();
-      root.appendChild(renderStep0Language());
+      root.appendChild(renderStep0Language(flow));
     } else if (flow.step === "ark_config") {
       root.appendChild(renderStep1ArkConfig(flow));
     } else if (flow.step === "create_project") {

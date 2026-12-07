@@ -228,4 +228,93 @@ public class UnreadBadgesTest {
         assertEquals(3, on.ofProject("proj_a").unseen);
         assertEquals(3, on.ofProject("proj_a").total);
     }
+
+    @Test
+    public void assistantBadgeTracksUnreadAndErrorWithErrorPriority() throws Exception {
+        JSONObject reply1 = new JSONObject()
+                .put("id", 101)
+                .put("role", "assistant")
+                .put("content", "First answer");
+        JSONObject userFollowUp = new JSONObject()
+                .put("id", 102)
+                .put("role", "user")
+                .put("content", "Follow up");
+        JSONObject chat1 = new JSONObject()
+                .put("messages", new JSONArray().put(reply1).put(userFollowUp));
+
+        // First baseline sync must not trigger a false unread dot for historical messages.
+        UnreadBadges.AssistantBadge noBase = UnreadBadges.AssistantBadge.evaluate(
+                chat1, "", false, false, "");
+        assertEquals(UnreadBadges.AssistantBadge.State.NONE, noBase.state);
+        assertEquals("id:101", noBase.latestKey);
+
+        // Seen baseline matches server latest -> NONE.
+        UnreadBadges.AssistantBadge seen = UnreadBadges.AssistantBadge.evaluate(
+                chat1, "id:101", true, false, "");
+        assertEquals(UnreadBadges.AssistantBadge.State.NONE, seen.state);
+
+        // Newer server reply after baseline -> UNREAD (warm orange dot).
+        JSONObject reply2 = new JSONObject()
+                .put("id", 103)
+                .put("role", "assistant")
+                .put("content", "New reply");
+        JSONObject chat2 = new JSONObject()
+                .put("messages", new JSONArray().put(reply1).put(reply2));
+        UnreadBadges.AssistantBadge unread = UnreadBadges.AssistantBadge.evaluate(
+                chat2, "id:101", true, false, "");
+        assertEquals(UnreadBadges.AssistantBadge.State.UNREAD, unread.state);
+        assertEquals("id:103", unread.latestKey);
+        assertTrue(unread.isUnread());
+        assertFalse(unread.isError());
+
+        // Newer server reply with meta.error -> ERROR (red dot).
+        JSONObject replyErr = new JSONObject()
+                .put("id", 104)
+                .put("role", "assistant")
+                .put("content", "partial")
+                .put("meta", new JSONObject().put("error", "429 rate limited"));
+        JSONObject chatErr = new JSONObject()
+                .put("messages", new JSONArray().put(replyErr));
+        UnreadBadges.AssistantBadge serverErr = UnreadBadges.AssistantBadge.evaluate(
+                chatErr, "id:103", true, false, "");
+        assertEquals(UnreadBadges.AssistantBadge.State.ERROR, serverErr.state);
+        assertEquals("429 rate limited", serverErr.errorSummary);
+        assertTrue(serverErr.isError());
+
+        // Local background API error takes priority over localUnread and server UNREAD.
+        UnreadBadges.AssistantBadge localErr = UnreadBadges.AssistantBadge.evaluate(
+                chat2, "id:101", true, true, "HTTP 502 · Upstream failed");
+        assertEquals(UnreadBadges.AssistantBadge.State.ERROR, localErr.state);
+        assertEquals("HTTP 502 · Upstream failed", localErr.errorSummary);
+
+        // Local unread without error -> UNREAD even if server poll hasn't caught up yet.
+        UnreadBadges.AssistantBadge localUnread = UnreadBadges.AssistantBadge.evaluate(
+                chat1, "id:101", true, true, "");
+        assertEquals(UnreadBadges.AssistantBadge.State.UNREAD, localUnread.state);
+    }
+
+    @Test
+    public void assistantBadgeKeyComparisonIsMonotonicAndNeverRegresses() throws Exception {
+        // Numeric id comparison handles multi-digit transitions (e.g. 99 -> 100) monotonically.
+        assertTrue(UnreadBadges.AssistantBadge.isNewerKey("id:100", "id:99"));
+        assertFalse(UnreadBadges.AssistantBadge.isNewerKey("id:99", "id:100"));
+        assertFalse(UnreadBadges.AssistantBadge.isNewerKey("id:100", "id:100"));
+        assertEquals("id:150", UnreadBadges.AssistantBadge.pickNewerKey("id:150", "id:148"));
+        assertEquals("id:150", UnreadBadges.AssistantBadge.pickNewerKey("id:148", "id:150"));
+        assertEquals("id:150", UnreadBadges.AssistantBadge.pickNewerKey("id:150", ""));
+        // Non-id fallback key cannot displace a canonical numeric id key.
+        assertFalse(UnreadBadges.AssistantBadge.isNewerKey("at:2026-12-07T22:00:00Z", "id:150"));
+        assertEquals("id:150", UnreadBadges.AssistantBadge.pickNewerKey("id:150", "at:2026-12-07T22:00:00Z"));
+        // ISO-8601 timestamp keys compare monotonically when both are at:.
+        assertTrue(UnreadBadges.AssistantBadge.isNewerKey("at:2026-12-07T22:05:00Z", "at:2026-12-07T22:00:00Z"));
+        assertFalse(UnreadBadges.AssistantBadge.isNewerKey("at:2026-12-07T21:55:00Z", "at:2026-12-07T22:00:00Z"));
+
+        // Older cached server response (id:148) must NEVER resurrect unread dot when seen is id:150.
+        JSONObject staleChat = new JSONObject().put("messages", new JSONArray()
+                .put(new JSONObject().put("id", 148).put("role", "assistant").put("content", "older")));
+        UnreadBadges.AssistantBadge afterStalePoll = UnreadBadges.AssistantBadge.evaluate(
+                staleChat, "id:150", true, false, "");
+        assertEquals(UnreadBadges.AssistantBadge.State.NONE, afterStalePoll.state);
+        assertEquals("id:150", afterStalePoll.latestKey);
+    }
 }

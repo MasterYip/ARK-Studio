@@ -478,6 +478,51 @@ func RunLocalCommandContext(parent context.Context, command string, timeout int)
 // RunExecCommandContext executes an explicit executable directly (no shell)
 // with optional stdin and timeout.
 func RunExecCommandContext(parent context.Context, name string, args []string, stdin []byte, timeout int) CommandResult {
+	return RunExecCommandEnvContext(parent, name, args, stdin, nil, timeout)
+}
+
+func mergeProcessEnv(base, extra []string) []string {
+	if len(extra) == 0 {
+		return base
+	}
+	override := make(map[string]string, len(extra))
+	order := make([]string, 0, len(extra))
+	for _, kv := range extra {
+		k, _, ok := strings.Cut(kv, "=")
+		if !ok || k == "" {
+			continue
+		}
+		if _, seen := override[k]; !seen {
+			order = append(order, k)
+		}
+		override[k] = kv
+	}
+	out := make([]string, 0, len(base)+len(order))
+	replaced := make(map[string]bool, len(override))
+	for _, kv := range base {
+		k, _, ok := strings.Cut(kv, "=")
+		if ok {
+			if repl, exists := override[k]; exists {
+				if !replaced[k] {
+					out = append(out, repl)
+					replaced[k] = true
+				}
+				continue
+			}
+		}
+		out = append(out, kv)
+	}
+	for _, k := range order {
+		if !replaced[k] {
+			out = append(out, override[k])
+		}
+	}
+	return out
+}
+
+// RunExecCommandEnvContext executes an explicit executable directly (no shell)
+// with optional stdin, extra environment overrides and timeout.
+func RunExecCommandEnvContext(parent context.Context, name string, args []string, stdin []byte, extraEnv []string, timeout int) CommandResult {
 	if parent == nil {
 		parent = context.Background()
 	}
@@ -491,6 +536,9 @@ func RunExecCommandContext(parent context.Context, name string, args []string, s
 	ctx, cancel := context.WithTimeout(parent, time.Duration(timeout)*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, name, args...)
+	if len(extraEnv) > 0 {
+		cmd.Env = mergeProcessEnv(os.Environ(), extraEnv)
+	}
 	if len(stdin) > 0 {
 		cmd.Stdin = bytes.NewReader(stdin)
 	}

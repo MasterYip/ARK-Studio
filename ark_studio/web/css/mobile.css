@@ -2452,6 +2452,10 @@ html[data-theme="dark"] .btn.primary {
     min-height: calc(100svh - var(--topbar));
     padding-bottom: var(--tabbar-space);
   }
+  html[data-onboarding-lock="1"] #app {
+    min-height: 0;
+    padding-bottom: 0;
+  }
 
   .mobile-tabbar {
     left: 0;

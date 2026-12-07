@@ -26,6 +26,7 @@ servers:
     tags: [a100]
   - name: srv-b
     host: b.example.internal
+    scope: project
 queue:
   enabled: true
   poll_seconds: 300

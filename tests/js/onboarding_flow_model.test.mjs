@@ -1,5 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import {
   computeOnboardingFlow,
   isMatureWorkspace,
@@ -8,6 +10,8 @@ import {
   clearOnboardingRecord,
 } from "../../ark_studio/web/js/onboarding-flow-model.js";
 import { isStarterToken } from "../../ark_studio/web/js/home-model.js";
+import { ZH } from "../../ark_studio/web/js/i18n-zh.js";
+import { EN } from "../../ark_studio/web/js/i18n-en.js";
 
 function memStorage() {
   const m = new Map();
@@ -177,4 +181,68 @@ test("brand-new server with zero projects (project === null, no_demo: true) stil
   const s2 = computeOnboardingFlow({ uiMode: "simple", langChosen: true, arkStatus: null, project: null, projects: [] });
   assert.equal(s2.locked, true);
   assert.equal(s2.step, "create_project");
+});
+
+test("T-0446: allows navigating back through completed steps and forward again without jumping past autoStep", () => {
+  const arkReady = { mode: "local", ready: true, not_ready: [], checks: [{ id: "agent_cli", ok: true, level: "required" }] };
+  const freshProj = { id: "prj_new", demo: false, name: "My Research" };
+  const confirmed = { layers: { project: { state: "confirmed" } } };
+
+  // At Step 4 (start_team), can go back to setup_project, create_project, ark_config, language.
+  const s4 = computeOnboardingFlow({ uiMode: "simple", langChosen: true, arkStatus: arkReady, project: freshProj, setupState: confirmed });
+  assert.equal(s4.step, "start_team");
+  assert.equal(s4.canGoBack, true);
+  assert.equal(s4.prevStep, "setup_project");
+  assert.equal(s4.canGoForward, false);
+  assert.equal(s4.isRevisiting, false);
+
+  const backToSetup = computeOnboardingFlow({ uiMode: "simple", langChosen: true, arkStatus: arkReady, project: freshProj, setupState: confirmed, viewStep: "setup_project" });
+  assert.equal(backToSetup.step, "setup_project");
+  assert.equal(backToSetup.prevStep, "create_project");
+  assert.equal(backToSetup.canGoForward, true);
+  assert.equal(backToSetup.nextStep, "start_team");
+  assert.equal(backToSetup.isRevisiting, true);
+
+  const backToArk = computeOnboardingFlow({ uiMode: "simple", langChosen: true, arkStatus: arkReady, project: freshProj, setupState: confirmed, viewStep: "ark_config" });
+  assert.equal(backToArk.step, "ark_config");
+  assert.equal(backToArk.prevStep, "language");
+  assert.equal(backToArk.nextStep, "create_project");
+
+  const backToLang = computeOnboardingFlow({ uiMode: "simple", langChosen: true, arkStatus: arkReady, project: freshProj, setupState: confirmed, viewStep: "language" });
+  assert.equal(backToLang.step, "language");
+  assert.equal(backToLang.canGoBack, false);
+  assert.equal(backToLang.canGoForward, true);
+  assert.equal(backToLang.nextStep, "ark_config");
+
+  // Remote non-admin (arkStatus === null): going back from create_project skips ark_config straight to language.
+  const remote = computeOnboardingFlow({ uiMode: "simple", langChosen: true, arkStatus: null, project: { id: "ark-demo", demo: true } });
+  assert.equal(remote.step, "create_project");
+  assert.equal(remote.canGoBack, true);
+  assert.equal(remote.prevStep, "language");
+
+  // Cannot jump ahead past autoStep.
+  const blockedForward = computeOnboardingFlow({ uiMode: "simple", langChosen: true, arkStatus: arkReady, project: { id: "ark-demo", demo: true }, viewStep: "start_team" });
+  assert.equal(blockedForward.step, "create_project");
+  assert.equal(blockedForward.isRevisiting, false);
+});
+
+test("T-0446: onboarding lock hides actual workbench sidebars, avoids spurious scrollbar, and wires back/next i18n", () => {
+  const root = path.resolve(import.meta.dirname, "../..");
+  const appCss = fs.readFileSync(path.join(root, "ark_studio/web/css/app.css"), "utf8");
+  for (const sel of [".wb-activity", ".wb-container", ".wb-status", ".wb-sash", ".drawer", ".assistant-dock"]) {
+    assert.ok(appCss.includes(`html[data-onboarding-lock="1"] ${sel}`), `missing lock hide selector for ${sel}`);
+  }
+  assert.match(appCss, /html\[data-onboarding-lock="1"\] body\s*\{\s*display:\s*flex;\s*flex-direction:\s*column;/);
+  assert.ok(appCss.includes('html[data-onboarding-lock="1"] #app > .content'), "direct #app > .content must flex-grow for vertical centering");
+  assert.ok(appCss.includes('html[data-onboarding-lock="1"] .workspace-view-host'), ".workspace-view-host must flex-grow for vertical centering");
+  assert.ok(!appCss.includes("min-height: calc(100dvh - 80px)"), "spurious min-height causing scrollbar should be removed");
+
+  const appJs = fs.readFileSync(path.join(root, "ark_studio/web/js/app.js"), "utf8");
+  assert.match(appJs, /addEventListener\("ark:onboarding-lock"/);
+  assert.match(appJs, /setImmersiveMode\(S\.tab === "myboard" \|\| onboardingLocked\)/);
+
+  for (const k of ["onboard.wt.back", "onboard.wt.next", "onboard.wt.step.jump_title"]) {
+    assert.ok(typeof ZH[k] === "string" && ZH[k].length > 0, `missing ZH ${k}`);
+    assert.ok(typeof EN[k] === "string" && EN[k].length > 0, `missing EN ${k}`);
+  }
 });

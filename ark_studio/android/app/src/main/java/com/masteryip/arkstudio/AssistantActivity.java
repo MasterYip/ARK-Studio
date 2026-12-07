@@ -26,6 +26,9 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
 import android.provider.OpenableColumns;
 import android.text.Editable;
 import android.text.TextWatcher;
@@ -45,9 +48,9 @@ import android.widget.TextView;
 import androidx.core.graphics.ColorUtils;
 import androidx.core.view.ContentInfoCompat;
 import androidx.core.view.ViewCompat;
-import androidx.lifecycle.ViewModelProvider;
 
 import com.masteryip.arkstudio.model.AssistantAttachments;
+import com.masteryip.arkstudio.model.Markdown;
 import com.masteryip.arkstudio.platform.Accounts;
 import com.masteryip.arkstudio.ui.ActionSheet;
 import com.masteryip.arkstudio.ui.Async;
@@ -87,6 +90,7 @@ public final class AssistantActivity extends BaseActivity {
     };
 
     private AssistantThread thread;
+    private final Runnable threadListener = this::paint;
     private EditText message;
     private ImageView sendBtn;
     private ImageView addFileBtn;
@@ -98,8 +102,16 @@ public final class AssistantActivity extends BaseActivity {
     private TextView scopeChip;
     private TextView phase;
     private TextView liveStateBadge;
-    private TextView liveAnswer;
+    private LinearLayout liveAnswerBox;
     private LinearLayout liveDetails;
+    private final Handler liveHandler = new Handler(Looper.getMainLooper());
+    private String renderedLiveAnswer = "";
+    private long lastLiveMarkdownAtMs;
+    private boolean liveMarkdownPending;
+    private final Runnable flushLiveMarkdown = () -> {
+        liveMarkdownPending = false;
+        renderLiveAnswerNow();
+    };
     private final List<Animator> liveAnimators = new ArrayList<>();
     private final List<AssistantAttachments.Draft> stagedAttachments = new ArrayList<>();
     private ObjectAnimator headerDotAnimator;
@@ -113,7 +125,8 @@ public final class AssistantActivity extends BaseActivity {
         super.onCreate(state);
         if (!ready()) return;
         buildWorkspaceFrame(getString(R.string.web_assistant), MobileWorkspaceBar.Workspace.ASSISTANT);
-        thread = new ViewModelProvider(this).get(AssistantThread.class);
+        thread = AssistantThread.get();
+        thread.bindScreen(session, threadListener);
 
         buildAssistantHeader();
         content.setPadding(dp(10), dp(6), dp(10), dp(12));
@@ -133,23 +146,43 @@ public final class AssistantActivity extends BaseActivity {
             if (!scroll.canScrollVertically(1)) follow = true;
         });
 
-        thread.changed = this::paint;
-        if (!thread.loaded && !thread.busy && !thread.loading && thread.failure == null) reload();
+        if (!thread.loaded && !thread.busy && !thread.loading && thread.loadFailure == null) reload();
         else paint();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (thread != null && session != null) {
+            thread.setScreenActive(true, session);
+            if (!thread.busy && !thread.loading) {
+                thread.load(api, true, true);
+            } else {
+                paint();
+            }
+        }
     }
 
     @Override
     protected void onPause() {
         super.onPause();
+        if (thread != null) {
+            if (session != null) {
+                BadgeStore.get().markAssistantViewed(session, thread.latestAssistantKey());
+            }
+            thread.setScreenActive(false, null);
+        }
+        cancelLiveMarkdownFlush();
         stopLiveAnimations();
         updateHeaderDotPulse(false);
     }
 
     @Override
     protected void onDestroy() {
+        cancelLiveMarkdownFlush();
         stopLiveAnimations();
         updateHeaderDotPulse(false);
-        if (thread != null) thread.changed = null;
+        if (thread != null) thread.unbindScreen(threadListener);
         super.onDestroy();
     }
 
@@ -729,6 +762,8 @@ public final class AssistantActivity extends BaseActivity {
             boolean avail = thread.harness == null || thread.harness.optBoolean("available", true);
             int dotColor = thread.busy
                     ? Ui.accent(this)
+                    : thread.hasActiveError()
+                    ? Ui.semErrorSolid(this)
                     : (avail ? Ui.ok(this) : Ui.muted(this));
             statusDot.setTextColor(dotColor);
             updateHeaderDotPulse(thread.busy);
@@ -739,24 +774,29 @@ public final class AssistantActivity extends BaseActivity {
             if (!thread.loading) doneRefreshing();
             stopLiveAnimations();
             content.removeAllViews();
+            cancelLiveMarkdownFlush();
             phase = null;
             liveStateBadge = null;
-            liveAnswer = null;
+            liveAnswerBox = null;
             liveDetails = null;
+            renderedLiveAnswer = "";
 
             if (!thread.loaded && thread.loading && !thread.busy) {
                 showLoading();
                 return;
             }
-            if (thread.failure != null && !thread.busy) {
-                content.addView(stateView(this, thread.failure, this::reload));
+            if (thread.loadFailure != null && thread.messages.length() == 0 && !thread.busy) {
+                content.addView(stateView(this, thread.loadFailure, this::reload));
             }
-            if (thread.loaded && thread.messages.length() == 0 && !thread.busy) {
+            if (thread.loaded && thread.messages.length() == 0 && !thread.busy && thread.turnError == null) {
                 renderEmptyWelcome();
             }
             for (int i = 0; i < thread.messages.length(); i++) {
                 JSONObject item = thread.messages.optJSONObject(i);
                 if (item != null) renderMessageItem(item);
+            }
+            if (!thread.busy && thread.turnError != null) {
+                renderTurnErrorCard(thread.turnError);
             }
             if (thread.busy) {
                 String speaker = (thread.harness != null && !thread.harness.optString("label").isEmpty())
@@ -776,11 +816,13 @@ public final class AssistantActivity extends BaseActivity {
                 liveDetails = Ui.column(this);
                 liveCard.addView(liveDetails, Ui.lp(Ui.MATCH, Ui.WRAP));
 
-                liveAnswer = Ui.body(this, "");
-                liveAnswer.setTextSize(13.5f);
-                liveAnswer.setLineSpacing(0, 1.3f);
-                liveAnswer.setTextIsSelectable(true);
-                liveCard.addView(liveAnswer, Ui.lp(Ui.MATCH, Ui.WRAP));
+                liveAnswerBox = Ui.column(this);
+                liveCard.addView(liveAnswerBox, Ui.lp(Ui.MATCH, Ui.WRAP));
+
+                if (thread.steerError != null) {
+                    liveCard.addView(buildSteerErrorBanner(thread.steerError),
+                            Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 8, 0, 0));
+                }
             }
         }
         if (thread.busy && phase != null) {
@@ -792,8 +834,6 @@ public final class AssistantActivity extends BaseActivity {
             String livePhaseText;
             if (thread.stopping) {
                 livePhaseText = getString(R.string.assistant_stopping);
-            } else if (thread.failure != null) {
-                livePhaseText = thread.failure.getMessage();
             } else if (!thread.phase.isEmpty()) {
                 livePhaseText = thread.phase;
             } else {
@@ -802,7 +842,7 @@ public final class AssistantActivity extends BaseActivity {
                         : R.string.assistant_writing);
             }
             phase.setText(livePhaseText);
-            liveAnswer.setText(thread.answer);
+            scheduleLiveAnswerRender();
             liveDetails.removeAllViews();
             if (thread.reasoning.length() > 0) {
                 View chip = buildToggleChip(getString(R.string.assistant_reasoning), showThoughts,
@@ -825,6 +865,131 @@ public final class AssistantActivity extends BaseActivity {
             }
         }
         if (follow) scroll.post(() -> { if (follow) scroll.fullScroll(View.FOCUS_DOWN); });
+    }
+
+    private void cancelLiveMarkdownFlush() {
+        liveHandler.removeCallbacks(flushLiveMarkdown);
+        liveMarkdownPending = false;
+    }
+
+    private void scheduleLiveAnswerRender() {
+        if (liveAnswerBox == null || thread == null) return;
+        String raw = thread.answer.toString();
+        if (raw.equals(renderedLiveAnswer)) return;
+        long now = SystemClock.uptimeMillis();
+        long elapsed = now - lastLiveMarkdownAtMs;
+        if (renderedLiveAnswer.isEmpty() || elapsed >= 90L) {
+            cancelLiveMarkdownFlush();
+            renderLiveAnswerNow();
+        } else if (!liveMarkdownPending) {
+            liveMarkdownPending = true;
+            liveHandler.postDelayed(flushLiveMarkdown, Math.max(16L, 90L - elapsed));
+        }
+    }
+
+    private void renderLiveAnswerNow() {
+        if (liveAnswerBox == null || thread == null || isFinishing() || isDestroyed()) return;
+        String raw = thread.answer.toString();
+        if (raw.equals(renderedLiveAnswer)) return;
+        renderedLiveAnswer = raw;
+        lastLiveMarkdownAtMs = SystemClock.uptimeMillis();
+        liveAnswerBox.removeAllViews();
+        if (raw.isEmpty()) return;
+        String prepared = Markdown.prepareStreamingMarkdown(SimpleSearchActivity.normalizeAiMarkdown(raw));
+        liveAnswerBox.addView(
+                MarkdownView.renderNative(this, prepared, href -> Links.open(this, href)),
+                Ui.lp(Ui.MATCH, Ui.WRAP));
+        if (follow) scroll.post(() -> { if (follow) scroll.fullScroll(View.FOCUS_DOWN); });
+    }
+
+    private void renderTurnErrorCard(AssistantThread.ErrorNotice err) {
+        if (err == null) return;
+        LinearLayout card = Ui.column(this);
+        int border = ColorUtils.setAlphaComponent(Ui.semErrorSolid(this), Ui.isDark(this) ? 160 : 120);
+        card.setBackground(Ui.roundedCorners(Ui.semErrorBg(this), border, this, 4, 12, 12, 12));
+        card.setPadding(dp(11), dp(9), dp(11), dp(10));
+
+        LinearLayout head = Ui.row(this);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView bang = Ui.label(this, "!", 12f, Ui.semOnError(this), true);
+        bang.setGravity(Gravity.CENTER);
+        GradientDrawable badgeBg = new GradientDrawable();
+        badgeBg.setShape(GradientDrawable.OVAL);
+        badgeBg.setColor(Ui.semErrorSolid(this));
+        bang.setBackground(badgeBg);
+        head.addView(bang, Ui.margins(this, dp(20), dp(20), 0, 0, 7, 0));
+
+        String codeTag = err.codeLabel();
+        String title = codeTag.isEmpty()
+                ? getString(R.string.assistant_error_title)
+                : getString(R.string.assistant_error_title_code, codeTag);
+        head.addView(Ui.oneLine(Ui.label(this, title, 12.5f, Ui.semError(this), true)),
+                Ui.lp(0, Ui.WRAP, 1));
+
+        ImageView dismiss = icon(X, getString(R.string.assistant_error_dismiss), 13, () -> thread.dismissTurnError());
+        dismiss.setColorFilter(Ui.semError(this));
+        head.addView(dismiss, Ui.lp(dp(26), dp(26)));
+        card.addView(head, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, 6));
+
+        TextView detail = Ui.label(this, err.message, 13f, Ui.semError(this), false);
+        detail.setTextIsSelectable(true);
+        detail.setLineSpacing(0, 1.3f);
+        card.addView(detail, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, 8));
+
+        LinearLayout actionsRow = Ui.row(this);
+        actionsRow.setGravity(Gravity.CENTER_VERTICAL);
+        if (!session.isReadOnly() || err.retryReload) {
+            TextView retryChip = Ui.label(this, getString(R.string.assistant_error_retry),
+                    12f, Ui.semOnError(this), true);
+            retryChip.setBackground(Ui.rounded(Ui.semErrorSolid(this), 0, this, 999));
+            retryChip.setPadding(dp(11), dp(4), dp(11), dp(4));
+            Ui.clickable(retryChip, v -> {
+                follow = true;
+                thread.retryTurnError(Accounts.client(session));
+            });
+            actionsRow.addView(retryChip, Ui.margins(this, Ui.WRAP, Ui.WRAP, 0, 0, 8, 0));
+        }
+        TextView copyChip = Ui.label(this, getString(R.string.assistant_error_copy),
+                12f, Ui.semError(this), true);
+        copyChip.setBackground(Ui.rounded(Ui.cardColor(this), border, this, 999));
+        copyChip.setPadding(dp(10), dp(4), dp(10), dp(4));
+        Ui.clickable(copyChip, v -> copyError(err.copyableText()));
+        actionsRow.addView(copyChip, Ui.lp(Ui.WRAP, Ui.WRAP));
+        card.addView(actionsRow, Ui.lp(Ui.MATCH, Ui.WRAP));
+
+        content.addView(card, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 4, 0, 8));
+    }
+
+    private View buildSteerErrorBanner(AssistantThread.ErrorNotice err) {
+        LinearLayout box = Ui.row(this);
+        box.setGravity(Gravity.CENTER_VERTICAL);
+        int border = ColorUtils.setAlphaComponent(Ui.semErrorSolid(this), Ui.isDark(this) ? 150 : 115);
+        box.setBackground(Ui.rounded(Ui.semErrorBg(this), border, this, 8));
+        box.setPadding(dp(9), dp(6), dp(6), dp(6));
+
+        TextView msg = Ui.label(this,
+                getString(R.string.assistant_error_steer_prefix, err.summary()),
+                12f, Ui.semError(this), false);
+        msg.setTextIsSelectable(true);
+        box.addView(msg, Ui.lp(0, Ui.WRAP, 1));
+
+        ImageView copy = icon(COPY, getString(R.string.assistant_error_copy), 13, () -> copyError(err.copyableText()));
+        copy.setColorFilter(Ui.semError(this));
+        box.addView(copy, Ui.lp(dp(26), dp(26)));
+
+        ImageView dismiss = icon(X, getString(R.string.assistant_error_dismiss), 13, () -> thread.dismissSteerError());
+        dismiss.setColorFilter(Ui.semError(this));
+        box.addView(dismiss, Ui.lp(dp(26), dp(26)));
+        return box;
+    }
+
+    private void copyError(String text) {
+        ClipboardManager clip = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+        if (clip != null) {
+            clip.setPrimaryClip(ClipData.newPlainText(getString(R.string.assistant_error_title), text));
+            toast(getString(R.string.assistant_error_copied));
+        }
     }
 
     private void renderEmptyWelcome() {

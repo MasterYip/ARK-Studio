@@ -192,3 +192,131 @@ func TestWorkersTokenEndpoint(t *testing.T) {
 		t.Fatalf("expected 401 for unauthenticated token request, got %d (%s)", unauth.code, unauth.raw)
 	}
 }
+
+func TestWorkerRoutesLoopbackServerAgentInMultiUserMode(t *testing.T) {
+	app, _ := authDesktopApp(t)
+	ts := httptest.NewTLSServer(app)
+	defer ts.Close()
+	app.Bind("127.0.0.1", ts.Listener.Addr().(*net.TCPAddr).Port)
+
+	// Mint a personal arka_ token for "owner" and connect a remote worker under "owner".
+	ownerCookie := sessionCookie(app, "owner")
+	tokResp := mustOK(t, gpuCall(t, app, "POST", "/api/workers/token", map[string]any{
+		"name":      "OwnerBox",
+		"worker_id": "pc-owner01",
+	}, ownerCookie), "mint owner worker token")
+	ownerTok, _ := tokResp.body["token"].(string)
+
+	localDir := t.TempDir()
+	client, err := remoteworker.NewClient(remoteworker.ClientConfig{
+		ServerURL:    ts.URL,
+		Token:        ownerTok,
+		Dir:          localDir,
+		WorkerID:     "pc-owner01",
+		Name:         "OwnerBox",
+		AllowExec:    true,
+		SyncInterval: 50 * time.Millisecond,
+		TLSConfig:    &tls.Config{InsecureSkipVerify: true},
+		Logf:         func(f string, a ...any) { t.Logf("worker: "+f, a...) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- client.RunOnce(ctx) }()
+	defer func() {
+		cancel()
+		<-done
+	}()
+
+	httpClient := ts.Client()
+	doServerAgent := func(method, path, body string, extra map[string]string) (int, map[string]any) {
+		t.Helper()
+		req, err := http.NewRequest(method, ts.URL+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+app.AgentToken())
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		for k, v := range extra {
+			req.Header.Set(k, v)
+		}
+		resp, err := httpClient.Do(req)
+		if err != nil {
+			t.Fatalf("%s %s: %v", method, path, err)
+		}
+		defer resp.Body.Close()
+		var out map[string]any
+		_ = json.NewDecoder(resp.Body).Decode(&out)
+		return resp.StatusCode, out
+	}
+
+	// 1. Wait until pc-owner01 is online and visible to loopback server AgentToken.
+	online := false
+	var lastCode int
+	var lastOut map[string]any
+	deadline := time.Now().Add(4 * time.Second)
+	for time.Now().Before(deadline) {
+		code, out := doServerAgent("GET", "/api/agent/v1/workers", "", nil)
+		lastCode, lastOut = code, out
+		if code == 200 {
+			if list, ok := out["workers"].([]any); ok && len(list) == 1 {
+				if w := list[0].(map[string]any); w["id"] == "pc-owner01" && w["online"] == true {
+					online = true
+					break
+				}
+			}
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	if !online {
+		t.Fatalf("pc-owner01 did not become visible to loopback server AgentToken in multi-user mode (lastCode=%d lastOut=%v)", lastCode, lastOut)
+	}
+
+	// 2. Submit and poll a job on owner's worker using loopback server AgentToken.
+	code, out := doServerAgent("POST", "/api/agent/v1/workers/pc-owner01/jobs", `{"cmd":"echo ok-loopback"}`, nil)
+	if code != 200 {
+		t.Fatalf("expected 200 starting job with loopback AgentToken, got %d (%v)", code, out)
+	}
+	jobID := out["job"].(map[string]any)["id"].(string)
+	var finalOut string
+	deadline = time.Now().Add(4 * time.Second)
+	for time.Now().Before(deadline) {
+		c2, o2 := doServerAgent("GET", "/api/agent/v1/workers/pc-owner01/jobs/"+jobID+"?offset=0", "", nil)
+		if c2 == 200 {
+			if j := o2["job"].(map[string]any); j["status"] == "done" {
+				finalOut, _ = j["output"].(string)
+				break
+			}
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	if strings.TrimSpace(finalOut) != "ok-loopback" {
+		t.Fatalf("unexpected job output: %q", finalOut)
+	}
+
+	// 3. Explicit X-ARK-Worker-Owner scopes strictly to that owner.
+	code, _ = doServerAgent("POST", "/api/agent/v1/workers/pc-owner01/jobs", `{"cmd":"echo nope"}`, map[string]string{
+		"X-ARK-Worker-Owner": "someone-else",
+	})
+	if code != 404 {
+		t.Fatalf("expected 404 when X-ARK-Worker-Owner does not match, got %d", code)
+	}
+
+	// 4. Non-loopback (tunnel/CF-forwarded) requests with AgentToken must stay 401.
+	code, _ = doServerAgent("GET", "/api/agent/v1/workers", "", map[string]string{
+		"CF-Connecting-IP": "203.0.113.10",
+	})
+	if code != 401 {
+		t.Fatalf("expected 401 for tunnel-forwarded request with AgentToken, got %d", code)
+	}
+
+	// 5. Server AgentToken still cannot mint user worker tokens.
+	code, _ = doServerAgent("POST", "/api/workers/token", `{"name":"nope"}`, nil)
+	if code != 401 {
+		t.Fatalf("expected 401 for POST /api/workers/token with AgentToken, got %d", code)
+	}
+}

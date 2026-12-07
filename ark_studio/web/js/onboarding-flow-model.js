@@ -100,6 +100,7 @@ export function computeOnboardingFlow({
   needsSetupConfirm = false,
   agentConnected = false,
   record = null,
+  viewStep = null,
 } = {}) {
   const rec = record && typeof record === "object" ? record : {};
   const personalProjects = (Array.isArray(projects) ? projects : []).filter((p) => p && !p.demo && !p.archived);
@@ -119,8 +120,15 @@ export function computeOnboardingFlow({
       locked: false,
       phase: rec.tourPending ? "tour" : "completed",
       step: "done",
+      autoStep: "done",
       stepIndex: PHASE1_STEPS.length,
-      steps: PHASE1_STEPS.map((id) => ({ id, done: true, active: false })),
+      steps: PHASE1_STEPS.map((id) => ({ id, done: true, active: false, reachable: false })),
+      availableSteps: [],
+      canGoBack: false,
+      prevStep: null,
+      canGoForward: false,
+      nextStep: null,
+      isRevisiting: false,
       arkReady: true,
       projectReady: true,
       setupReady: true,
@@ -131,12 +139,24 @@ export function computeOnboardingFlow({
     };
   }
 
-  let step = "start_team";
-  if (!langChosen) step = "language";
-  else if (arkLoading || !arkReady) step = "ark_config";
-  else if (!projectReady) step = "create_project";
-  else if (!setupConfirmed) step = "setup_project";
-  else step = "start_team";
+  let autoStep = "start_team";
+  if (!langChosen) autoStep = "language";
+  else if (arkLoading || !arkReady) autoStep = "ark_config";
+  else if (!projectReady) autoStep = "create_project";
+  else if (!setupConfirmed) autoStep = "setup_project";
+  else autoStep = "start_team";
+
+  // Remote non-admin members (arkStatus === null) have no ARK machine config
+  // step, so skip ark_config in their back/forward step chain.
+  const includeArkConfig = arkStatus !== null;
+  const availableSteps = ALL_PHASE1_STEPS.filter((id) => id !== "ark_config" || includeArkConfig);
+  const autoAvailIdx = Math.max(0, availableSteps.indexOf(autoStep));
+  const requestedIdx = viewStep ? availableSteps.indexOf(viewStep) : -1;
+  const currentAvailIdx = requestedIdx >= 0 && requestedIdx <= autoAvailIdx ? requestedIdx : autoAvailIdx;
+  const step = availableSteps[currentAvailIdx] || autoStep;
+  const prevStep = currentAvailIdx > 0 ? availableSteps[currentAvailIdx - 1] : null;
+  const nextStep = currentAvailIdx < autoAvailIdx ? availableSteps[currentAvailIdx + 1] : null;
+  const isRevisiting = currentAvailIdx < autoAvailIdx;
 
   const stepIndex = PHASE1_STEPS.indexOf(step);
   const steps = PHASE1_STEPS.map((id, idx) => {
@@ -145,12 +165,14 @@ export function computeOnboardingFlow({
     else if (id === "create_project") done = projectReady;
     else if (id === "setup_project") done = setupConfirmed;
     else if (id === "start_team") done = Boolean(rec.completedAt);
+    const availPos = availableSteps.indexOf(id);
     return {
       id,
       index: idx,
       done,
       active: step === id,
       waiting: id === "setup_project" && waitingApproval,
+      reachable: availPos >= 0 && availPos <= autoAvailIdx && id !== step,
     };
   });
 
@@ -158,8 +180,15 @@ export function computeOnboardingFlow({
     locked: true,
     phase: "setup",
     step,
+    autoStep,
     stepIndex,
     steps,
+    availableSteps,
+    canGoBack: Boolean(prevStep),
+    prevStep,
+    canGoForward: Boolean(nextStep),
+    nextStep,
+    isRevisiting,
     arkReady,
     projectReady,
     setupReady: setupConfirmed,

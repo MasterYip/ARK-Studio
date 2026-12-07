@@ -158,66 +158,292 @@ export function followAssistantThread(thread) {
   return follow;
 }
 
+/** Formats elapsed duration since `startedAtMs` in compact tabular `m:ss` / `h:mm:ss`. */
+export function formatAssistantElapsed(startedAtMs, nowMs = Date.now()) {
+  const start = Number(startedAtMs);
+  if (!Number.isFinite(start) || start <= 0) return "";
+  const secs = Math.max(0, Math.floor((nowMs - start) / 1000));
+  const hrs = Math.floor(secs / 3600);
+  const mins = Math.floor((secs % 3600) / 60);
+  const rem = secs % 60;
+  const pad = (n) => (n < 10 ? `0${n}` : String(n));
+  if (hrs > 0) return `${hrs}:${pad(mins)}:${pad(rem)}`;
+  return `${mins}:${pad(rem)}`;
+}
+
+/** Extracts a clean single-line preview of the latest reasoning line (matches Sessions). */
+export function summarizeAssistantReasoning(text, maxLen = 110) {
+  const lines = String(text || "").split(/\n+/).map((line) => line.trim()).filter(Boolean);
+  const last = lines[lines.length - 1] || "";
+  const clean = last.replace(/^[-*#>\s]+/, "").replace(/[*_`]/g, "");
+  return clean.length > maxLen ? `${clean.slice(0, maxLen)}…` : clean;
+}
+
+/** Builds a concise human-readable target label for one Assistant tool call. */
+export function describeAssistantToolTarget(tool, projects = [], currentProjectId = "") {
+  if (!tool || typeof tool !== "object") return "";
+  const isAgentSess = tool.name === "message_agent_session" || tool.name === "get_agent_session_status";
+  const sid = isAgentSess ? String(tool.result?.session_id || tool.result?.id || tool.args?.session_id || "") : "";
+  const sTitle = isAgentSess ? String(tool.result?.session_title || tool.result?.title || "") : "";
+  const base = isAgentSess
+    ? (sTitle || sid)
+    : String(
+      tool.args?.ref
+      || tool.args?.query
+      || tool.args?.path
+      || tool.args?.target_id
+      || tool.args?.title
+      || (tool.args?.source && tool.args?.target ? `${tool.args.source} → ${tool.args.target}` : "")
+      || tool.args?.type
+      || "",
+    ).trim();
+  const where = toolProjectName(tool, projects, currentProjectId);
+  if (base && where) return `${where} · ${base}`;
+  return base || where || "";
+}
+
+/**
+ * Computes the Session-style summary header state for the Assistant tool activity row.
+ */
+export function buildAssistantToolHeader(toolsList, {
+  streaming = false,
+  labelOf = toolLabel,
+  targetOf = (tool) => describeAssistantToolTarget(tool, S.projects, S.project?.id),
+  translate = t,
+} = {}) {
+  const list = Array.isArray(toolsList) ? toolsList.filter(Boolean) : [];
+  const count = list.length;
+  if (!count) return { empty: true, running: false, failed: 0, label: "", preview: "", stepBadge: "" };
+  let runningTool = null;
+  let failed = 0;
+  for (const item of list) {
+    if (item.state === "running") runningTool = item;
+    if (item.state !== "running" && item.ok === false) failed += 1;
+  }
+  const latest = list[count - 1];
+  if (streaming && runningTool) {
+    const activeLabel = labelOf(runningTool.name);
+    const activeTarget = targetOf(runningTool);
+    return {
+      empty: false,
+      running: true,
+      failed,
+      label: translate("chat.tool_running", { tool: activeLabel }),
+      preview: activeTarget,
+      stepBadge: count > 1 ? translate("chat.tool_step_badge", { n: count }) : "",
+    };
+  }
+  let preview = "";
+  if (streaming && latest) {
+    const latestLabel = labelOf(latest.name);
+    const latestTarget = targetOf(latest);
+    preview = latestTarget ? `${latestLabel} · ${latestTarget}` : latestLabel;
+  } else {
+    const unique = [];
+    for (const item of list) {
+      const lbl = labelOf(item.name);
+      if (lbl && !unique.includes(lbl)) unique.push(lbl);
+      if (unique.length >= 3) break;
+    }
+    preview = unique.join("、") + (count > unique.length && unique.length >= 3 ? "…" : "");
+  }
+  return {
+    empty: false,
+    running: false,
+    failed,
+    label: translate("chat.tool_steps", { n: count }),
+    preview,
+    stepBadge: "",
+  };
+}
+
+/** Computes the Session-style bottom live status text while streaming. */
+export function buildAssistantLivePhaseText({
+  phase = "thinking",
+  statusText = "",
+  toolsList = [],
+  hasContent = false,
+  labelOf = toolLabel,
+  targetOf = (tool) => describeAssistantToolTarget(tool, S.projects, S.project?.id),
+  translate = t,
+} = {}) {
+  if (phase === "stopping") return translate("chat.stopping");
+  const list = Array.isArray(toolsList) ? toolsList : [];
+  let runningTool = null;
+  for (let i = list.length - 1; i >= 0; i -= 1) {
+    if (list[i]?.state === "running") {
+      runningTool = list[i];
+      break;
+    }
+  }
+  if (runningTool) {
+    const action = translate("chat.tool_running", { tool: labelOf(runningTool.name) });
+    const target = targetOf(runningTool);
+    return target ? `${action} · ${target}` : action;
+  }
+  if (phase === "writing" || hasContent) return translate("chat.writing");
+  return statusText || translate("chat.thinking");
+}
+
 // Shared by the full chat and dock. Keep details and focus intact between deltas.
-export function createAssistantResponse(message, { live = false, onPaint = () => {}, ctx = null, onLocateUi = null } = {}) {
+export function createAssistantResponse(message, {
+  live = false,
+  startedAt = 0,
+  onPaint = () => {},
+  ctx = null,
+  onLocateUi = null,
+} = {}) {
   let current = message
     ? { ...message, meta: { ...(message.meta || {}) } }
     : { role: "assistant", content: "", meta: {} };
   let streaming = live, phase = "thinking", statusText = "", error = current.meta?.error || "";
   let manualReasoning = false, queued = false, lastContent = null, lastReasoning = null, lastActionsSig = "";
+  let liveTimer = null;
+  const parsedStart = Number(startedAt);
+  const startMs = Number.isFinite(parsedStart) && parsedStart > 0 ? parsedStart : (live ? Date.now() : 0);
   const tools = new Map((message.tools || []).map((tool, i) => [String(i), tool]));
   let uiActions = Array.isArray(message.meta?.ui_actions) ? message.meta.ui_actions.filter(isValidUiAction) : [];
-  const status = h("div", { class: "assistant-progress", role: "status" });
-  const summary = h("summary", null, t("chat.reasoning"));
-  const reasoningBody = h("div", { class: "chat-reasoning-body" });
-  const reasoning = h("details", { class: "chat-reasoning" }, summary, reasoningBody);
+
+  const status = h("div", { class: "assistant-progress", role: "status", hidden: live });
+
+  // Session-style reasoning activity row (.sw-act.sw-thought)
+  const reasoningLabel = h("span", { class: "sw-act-label" }, t("chat.reasoning"));
+  const reasoningPreview = h("span", { class: "sw-act-preview" });
+  const summary = h("summary", { class: "sw-act-head" },
+    h("span", { class: "sw-act-icon" }, icon("sparkles", "sm")),
+    reasoningLabel,
+    reasoningPreview,
+    h("span", { class: "sw-act-chev" }, icon("chevronRight", "sm")));
+  const reasoningBody = h("div", { class: "sw-act-body sw-thought-body chat-reasoning-body" });
+  const reasoning = h("details", { class: "sw-act sw-thought assistant-thought" }, summary, reasoningBody);
   summary.addEventListener("click", () => { manualReasoning = true; });
-  const toolBody = h("div", { class: "assistant-tool-list" });
-  const toolSummary = h("summary");
-  const toolDetails = h("details", { class: "assistant-tool-steps" }, toolSummary, toolBody);
+
+  // Session-style live tool activity row (.sw-act.assistant-tool-act)
+  const toolIcon = h("span", { class: "sw-act-icon" }, icon("cpu", "sm"));
+  const toolLabelNode = h("span", { class: "sw-act-label" });
+  const toolPreviewNode = h("span", { class: "sw-act-preview" });
+  const toolBadgeNode = h("span", { class: "sw-act-status", hidden: true });
+  const toolFailNode = h("span", { class: "sw-act-fail", hidden: true });
+  const toolSummary = h("summary", { class: "sw-act-head" },
+    toolIcon,
+    toolLabelNode,
+    toolPreviewNode,
+    toolBadgeNode,
+    toolFailNode,
+    h("span", { class: "sw-act-chev" }, icon("chevronRight", "sm")));
+  const toolBody = h("div", { class: "sw-act-body assistant-tool-list" });
+  const toolDetails = h("details", { class: "sw-act assistant-tool-steps assistant-tool-act" }, toolSummary, toolBody);
+
   const answer = h("div", { class: "assistant-answer" });
   const actionsSlot = h("div", { class: "chat-ui-actions-slot", hidden: true });
   const failure = h("div", { class: "chat-error", role: "alert" });
+
+  // Session-style bottom live status footer (.sw-live-row)
+  const liveLabelNode = h("span", { class: "sw-live-label" });
+  const liveTimeNode = h("span", { class: "sw-live-time" });
+  const liveRow = h("div", { class: "sw-live-row assistant-live-row", role: "status", hidden: !live },
+    h("span", { class: "sw-live-spark", "aria-hidden": "true" }, h("i"), h("i"), h("i")),
+    liveLabelNode,
+    liveTimeNode);
+
   const copy = h("button", {
     class: "icon-btn assistant-copy", type: "button", title: t("action.copy"),
     "aria-label": t("action.copy"), onclick: () => copyText(current.content || ""),
   }, icon("copy", "sm"));
-  const el = h("div", { class: "assistant-response" }, status, reasoning, toolDetails, answer, actionsSlot, failure, copy);
+  const el = h("div", { class: "assistant-response" },
+    status, reasoning, toolDetails, answer, actionsSlot, failure, liveRow, copy);
+
+  function stopLiveTimer() {
+    if (liveTimer) {
+      clearInterval(liveTimer);
+      liveTimer = null;
+    }
+  }
+
+  function tickLiveTime() {
+    if (!streaming || el.isConnected === false) {
+      if (!streaming) stopLiveTimer();
+      return;
+    }
+    liveTimeNode.textContent = formatAssistantElapsed(startMs);
+  }
+
+  function ensureLiveTimer() {
+    if (!streaming) {
+      stopLiveTimer();
+      return;
+    }
+    liveTimeNode.textContent = formatAssistantElapsed(startMs);
+    if (!liveTimer && typeof setInterval === "function") {
+      liveTimer = setInterval(tickLiveTime, 1000);
+    }
+  }
 
   function paint() {
     queued = false;
     const text = current.content || "", thoughts = current.meta?.reasoning || "";
     const stopped = !streaming && !error && Boolean(current.meta?.interrupted);
+    const toolList = [...tools.values()];
     el.classList.toggle("is-streaming", streaming);
     el.dataset.phase = streaming ? phase : error ? "error" : stopped ? "stopped" : "done";
-    status.replaceChildren(icon(error ? "alert" : streaming ? "clock" : stopped ? "stop" : "check", "sm"),
-      document.createTextNode(error ? t("chat.interrupted") : streaming
-        ? statusText || t(phase === "writing" ? "chat.writing" : "chat.thinking")
-        : stopped ? t("chat.stopped") : t("chat.finished")));
+
+    // Top completed status line is hidden during streaming because the bottom
+    // Session-style live row carries animated status + elapsed time.
+    status.hidden = streaming;
+    if (!streaming) {
+      status.replaceChildren(
+        icon(error ? "alert" : stopped ? "stop" : "check", "sm"),
+        document.createTextNode(error ? t("chat.interrupted") : stopped ? t("chat.stopped") : t("chat.finished")),
+      );
+    }
+
+    // Reasoning activity row (Session-style shimmer + 1-line preview)
+    const thinkingLive = streaming && phase === "thinking" && !text;
     reasoning.hidden = !thoughts;
-    summary.textContent = streaming && phase === "thinking" && !text ? t("chat.thinking") : t("chat.reasoning");
-    if (!manualReasoning) reasoning.open = streaming && phase === "thinking" && !text;
+    reasoning.classList.toggle("running", thinkingLive);
+    reasoningLabel.textContent = thinkingLive ? t("chat.thinking") : t("chat.reasoning");
+    const thoughtPreview = summarizeAssistantReasoning(thoughts);
+    reasoningPreview.textContent = thoughtPreview;
+    reasoningPreview.hidden = !thoughtPreview;
+    if (!manualReasoning) reasoning.open = thinkingLive;
     if (lastReasoning !== thoughts) {
       const follow = reasoningBody.scrollHeight - reasoningBody.scrollTop - reasoningBody.clientHeight < 40;
       reasoningBody.textContent = thoughts;
       if (follow) reasoningBody.scrollTop = reasoningBody.scrollHeight;
       lastReasoning = thoughts;
     }
+
     if (lastContent !== text) {
       answer.replaceChildren(assistantRichText(text));
       lastContent = text;
     }
     answer.classList.toggle("has-caret", streaming && Boolean(text));
-    toolDetails.hidden = !tools.size;
-    toolSummary.textContent = t("chat.tool_steps", { n: tools.size });
-    toolBody.replaceChildren(...[...tools.values()].map((tool) => {
+
+    // Tool activity row (Session-style live shimmering head + expandable step cards)
+    const header = buildAssistantToolHeader(toolList, { streaming });
+    toolDetails.hidden = header.empty;
+    if (!header.empty) {
+      toolDetails.classList.toggle("running", header.running);
+      toolDetails.classList.toggle("failed", !header.running && header.failed > 0);
+      toolLabelNode.textContent = header.label;
+      toolPreviewNode.textContent = header.preview;
+      toolPreviewNode.hidden = !header.preview;
+      toolBadgeNode.hidden = !header.stepBadge;
+      toolBadgeNode.classList.toggle("running", header.running);
+      toolBadgeNode.textContent = header.stepBadge;
+      toolFailNode.hidden = !(header.failed > 0 && !header.running);
+      toolFailNode.textContent = header.failed > 0 ? t("chat.tool_failed_n", { n: header.failed }) : "";
+    }
+    toolBody.replaceChildren(...toolList.map((tool) => {
       const label = toolLabel(tool.name), running = tool.state === "running";
       const isAgentSess = tool.name === "message_agent_session" || tool.name === "get_agent_session_status";
       const sid = isAgentSess ? String(tool.result?.session_id || tool.result?.id || tool.args?.session_id || "") : "";
       const sTitle = isAgentSess ? String(tool.result?.session_title || tool.result?.title || "") : "";
       const target = isAgentSess
         ? (sTitle || sid)
-        : (tool.args?.ref || tool.args?.query || tool.args?.path || tool.args?.target_id || tool.args?.title || "");
+        : (tool.args?.ref || tool.args?.query || tool.args?.path || tool.args?.target_id || tool.args?.title
+          || (tool.args?.source && tool.args?.target ? `${tool.args.source} → ${tool.args.target}` : "")
+          || "");
       const where = toolProjectName(tool, S.projects, S.project?.id);
       const ref = toolUnitRef(tool.result);
       const deliveryStatus = tool.name === "message_agent_session" && !running && tool.ok !== false
@@ -241,13 +467,19 @@ export function createAssistantResponse(message, { live = false, onPaint = () =>
           },
         }, sTitle || sid)
         : (target ? h("span", { class: "assistant-tool-target" }, String(target)) : null);
-      return h("div", { class: `assistant-tool-row ${running ? "running" : tool.ok === false ? "err" : ""}` },
+      const statusBadge = running
+        ? h("span", { class: "sw-act-status running" }, t("chat.tool_status_running"))
+        : (tool.ok === false ? h("span", { class: "sw-act-status error" }, t("chat.tool_status_failed")) : null);
+      return h("div", { class: `sw-act-item assistant-tool-row ${running ? "running" : tool.ok === false ? "err error" : ""}`.trim() },
         icon(running ? "clock" : tool.ok === false ? "alert" : "check", "sm"),
-        h("span", null, label), where ? h("span", { class: "assistant-tool-target" }, t("chat.in_project", { name: where })) : null,
+        h("span", { class: "assistant-tool-name" }, label),
+        where ? h("span", { class: "assistant-tool-target" }, t("chat.in_project", { name: where })) : null,
         sessBtn,
         deliveryKey ? h("span", { class: "assistant-delivery-badge" }, t(deliveryKey)) : null,
-        ref ? unitLink(ref) : null);
+        ref ? unitLink(ref) : null,
+        statusBadge);
     }));
+
     const actionsSig = uiActions.map((a) => a.target_id).join("|");
     if (actionsSig !== lastActionsSig) {
       lastActionsSig = actionsSig;
@@ -257,14 +489,35 @@ export function createAssistantResponse(message, { live = false, onPaint = () =>
       else actionsSlot.replaceChildren();
     }
     failure.hidden = !error;
-    failure.textContent = error;
+    if (error) {
+      failure.replaceChildren(icon("alert", "sm"), h("span", { class: "chat-error-text" }, error));
+    } else {
+      failure.replaceChildren();
+    }
+
+    // Bottom live status row (Session-style spark + shimmer + elapsed timer)
+    liveRow.hidden = !streaming;
+    if (streaming) {
+      liveRow.dataset.phase = phase;
+      liveLabelNode.textContent = buildAssistantLivePhaseText({
+        phase,
+        statusText,
+        toolsList: toolList,
+        hasContent: Boolean(text),
+      });
+      ensureLiveTimer();
+    } else {
+      stopLiveTimer();
+    }
+
     copy.hidden = streaming || !text;
     onPaint();
   }
   function schedule() {
     if (queued) return;
     queued = true;
-    requestAnimationFrame(paint);
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(paint);
+    else paint();
   }
   paint();
   return {
@@ -282,8 +535,8 @@ export function createAssistantResponse(message, { live = false, onPaint = () =>
         phase = "writing"; statusText = "";
       } else if (event.type === "tool") {
         tools.set(event.id, { ...tools.get(event.id), ...event });
-        phase = "tool";
-        statusText = event.state === "running" ? toolLabel(event.name) : t("chat.thinking");
+        phase = event.state === "running" ? "tool" : "thinking";
+        statusText = event.state === "running" ? toolLabel(event.name) : "";
       } else if (event.type === "steer_queued" || event.type === "steer_applied") {
         phase = "thinking";
         statusText = t("chat.steer_applied");
@@ -298,7 +551,9 @@ export function createAssistantResponse(message, { live = false, onPaint = () =>
     },
     finish(final = current) {
       current = final ? { ...final, meta: { ...(final.meta || {}) } } : current;
-      streaming = false; tools.clear();
+      streaming = false;
+      stopLiveTimer();
+      tools.clear();
       (final.tools || []).forEach((tool, i) => tools.set(String(i), tool));
       if (Array.isArray(final.meta?.ui_actions) && final.meta.ui_actions.length) {
         uiActions = final.meta.ui_actions.filter(isValidUiAction);
@@ -306,9 +561,16 @@ export function createAssistantResponse(message, { live = false, onPaint = () =>
       paint();
     },
     fail(text) {
-      streaming = false; error = text;
-      current.meta ||= {}; current.meta.error = text;
+      streaming = false;
+      stopLiveTimer();
+      error = text;
+      current.meta ||= {};
+      current.meta.error = text;
       paint();
+    },
+    destroy() {
+      streaming = false;
+      stopLiveTimer();
     },
   };
 }

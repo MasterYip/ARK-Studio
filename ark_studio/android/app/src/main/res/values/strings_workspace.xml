@@ -23,4 +23,13 @@
     <string name="assistant_attach_err_total">Total attachments exceed 14 MB</string>
     <string name="assistant_attach_err_empty">Empty or unreadable file</string>
     <string name="assistant_context_prefix">Context · #%1$s</string>
+    <string name="assistant_error_title">Assistant API error</string>
+    <string name="assistant_error_title_code">API error · %1$s</string>
+    <string name="assistant_error_retry">Retry</string>
+    <string name="assistant_error_copy">Copy error</string>
+    <string name="assistant_error_dismiss">Dismiss</string>
+    <string name="assistant_error_copied">Error details copied</string>
+    <string name="assistant_error_steer_prefix">Steer failed: %1$s</string>
+    <string name="assistant_badge_unread">New assistant reply</string>
+    <string name="assistant_badge_error">Assistant API error</string>
 </resources>

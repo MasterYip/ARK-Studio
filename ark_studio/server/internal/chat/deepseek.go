@@ -907,13 +907,17 @@ func (e *Env) Stream(message string, emit func(*pyjson.Object)) (*pyjson.Object,
 	}
 	lastSig, lastResultsSig, repeatCount := "", "", 0
 	continuingProse := false
-	buildInterrupted := func() *pyjson.Object {
+	buildPartial := func() *pyjson.Object {
 		out := pyjson.NewObject("message", answer, "reasoning", reasoning, "tools", used,
-			"refresh", refresh, "suggestions", suggestions(), "harness", status.Value("label"),
-			"interrupted", true)
+			"refresh", refresh, "suggestions", suggestions(), "harness", status.Value("label"))
 		if len(uiActions) > 0 {
 			out.Set("ui_actions", uiActions)
 		}
+		return out
+	}
+	buildInterrupted := func() *pyjson.Object {
+		out := buildPartial()
+		out.Set("interrupted", true)
 		return out
 	}
 	visionUnsupported := false
@@ -954,7 +958,7 @@ func (e *Env) Stream(message string, emit func(*pyjson.Object)) (*pyjson.Object,
 			return buildInterrupted(), nil
 		}
 		if err := e.Ctx.Err(); err != nil {
-			return nil, err
+			return buildPartial(), err
 		}
 		if round > 0 {
 			if steers := e.drainSteer(); len(steers) > 0 {
@@ -1062,7 +1066,7 @@ func (e *Env) Stream(message string, emit func(*pyjson.Object)) (*pyjson.Object,
 				setLastUserContent(messages, BuildUserMessageContent(lastUserText, lastUserAtts, false))
 				continue
 			}
-			return nil, err
+			return buildPartial(), err
 		}
 		roundHasPendingVision = false
 		legacy, clean := parseDSMLToolCalls(raw)
@@ -1174,7 +1178,7 @@ func (e *Env) Stream(message string, emit func(*pyjson.Object)) (*pyjson.Object,
 				if errors.Is(e.Ctx.Err(), context.Canceled) {
 					return buildInterrupted(), nil
 				}
-				return nil, err
+				return buildPartial(), err
 			}
 			refresh = refresh || didWrite
 			used = append(used, pyjson.NewObject("name", name, "args", args, "ok", !result.Has("error"), "result", result))

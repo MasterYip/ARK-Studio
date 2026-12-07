@@ -114,6 +114,9 @@ func (c *reqCtx) guardPublicAuth() error {
 		c.bindTaskSession(ts)
 		return nil
 	}
+	if c.trustedLoopbackServerAgent() && (c.path == agentWorkersPath || strings.HasPrefix(c.path, agentWorkersPath+"/")) && c.path != agentWorkersWSPath {
+		return nil
+	}
 	if (c.r.Method == "GET" || c.r.Method == "HEAD") && !strings.HasPrefix(c.path, "/api/") {
 		return apiErr(302, c.loginLocation(nil), "")
 	}
@@ -133,6 +136,11 @@ func (c *reqCtx) guardProjectScope() error {
 	// The notification feed covers the person's projects (notifications.go).
 	// So does the message board (myboard.go): it checks each project itself.
 	if path == desktopLinkPath || path == mobile.DesktopProjectsPath || path == notificationsPath || path == meBoardPath {
+		return nil
+	}
+	// Remote workers are global/per-user (not project-scoped); routes_workers.go
+	// enforces account / personal-token / loopback server-agent auth itself.
+	if path == agentWorkersPath || strings.HasPrefix(path, agentWorkersPath+"/") || path == workersPath || strings.HasPrefix(path, workersPath+"/") {
 		return nil
 	}
 	// Cross-project agent session listing checks per-project read access itself.

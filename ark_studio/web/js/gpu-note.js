@@ -16,6 +16,18 @@ export function openSetupResources(ctx) {
 }
 
 /**
+ * Open Settings -> Admin -> GPU where server admins add/edit compute servers.
+ */
+export function openGpuAdminSettings(ctx) {
+  try {
+    localStorage.setItem("ark.settingsTab", "gpu");
+    localStorage.setItem("ark.settingsScope", "admin");
+  } catch { /* storage unavailable */ }
+  if (ctx?.navigateWorkspace) ctx.navigateWorkspace("settings");
+  else ctx?.navigate?.("settings");
+}
+
+/**
  * T-0018/T-0026: the GPU views' "not registered in this project" note.  The
  * server shows a project only the GPU servers its setup registers;
  * `registration` is the server's {registered, available, suggested, hint_code}.

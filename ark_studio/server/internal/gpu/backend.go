@@ -48,6 +48,8 @@ type BackendDeps struct {
 	CommandRunner func(ctx context.Context, server *pyjson.Object, command string, timeout int) CommandResult
 	LocalRunner   func(ctx context.Context, command string, timeout int) CommandResult
 	ExecRunner    func(ctx context.Context, name string, args []string, stdin []byte, timeout int) CommandResult
+	ExecEnvRunner func(ctx context.Context, name string, args []string, stdin []byte, extraEnv []string, timeout int) CommandResult
+	AdapterEnv    func() []string
 	WorkerBridge  WorkerTunnelBridge
 }
 
@@ -66,10 +68,17 @@ func (d BackendDeps) runLocal(ctx context.Context, command string, timeout int) 
 }
 
 func (d BackendDeps) runExec(ctx context.Context, name string, args []string, stdin []byte, timeout int) CommandResult {
+	return d.runExecWithEnv(ctx, name, args, stdin, nil, timeout)
+}
+
+func (d BackendDeps) runExecWithEnv(ctx context.Context, name string, args []string, stdin []byte, extraEnv []string, timeout int) CommandResult {
+	if d.ExecEnvRunner != nil {
+		return d.ExecEnvRunner(ctx, name, args, stdin, extraEnv, timeout)
+	}
 	if d.ExecRunner != nil {
 		return d.ExecRunner(ctx, name, args, stdin, timeout)
 	}
-	return RunExecCommandContext(ctx, name, args, stdin, timeout)
+	return RunExecCommandEnvContext(ctx, name, args, stdin, extraEnv, timeout)
 }
 
 // Backend is the narrow execution & telemetry contract for one compute target.

@@ -22,6 +22,8 @@ import java.util.function.IntConsumer;
 final class MobileWorkspaceBar extends LinearLayout {
     private TextView homeBadge;
     private TextView executeBadge;
+    private View assistantDot;
+    private View simpleSessionsDot;
     private View meUpdateDot;
     private boolean simpleMode;
     private final LinearLayout[] simpleTabs = new LinearLayout[4];
@@ -72,6 +74,13 @@ final class MobileWorkspaceBar extends LinearLayout {
                 pill.addView(badge, badgeLp);
                 if (item == Workspace.HOME) homeBadge = badge;
                 else executeBadge = badge;
+            } else if (item == Workspace.ASSISTANT) {
+                View dot = buildStatusDot(a, Ui.cardColor(a));
+                FrameLayout.LayoutParams dotLp = new FrameLayout.LayoutParams(
+                        Ui.dp(a, 9), Ui.dp(a, 9), Gravity.TOP | Gravity.END);
+                dotLp.setMargins(0, Ui.dp(a, 1), Ui.dp(a, 8), 0);
+                pill.addView(dot, dotLp);
+                assistantDot = dot;
             }
             tab.addView(pill, Ui.lp(Ui.dp(a, 44), Ui.dp(a, 26)));
             TextView label = Ui.oneLine(Ui.mediumLabel(a, a.getString(item.label), 9.5f, Ui.muted(a)));
@@ -171,7 +180,15 @@ final class MobileWorkspaceBar extends LinearLayout {
             badgeLp.setMargins(0, -Ui.dp(a, 2), -Ui.dp(a, 2), 0);
             pill.addView(badge, badgeLp);
             if (attachNeedsBadge) homeBadge = badge;
-            if (attachSessionBadge) executeBadge = badge;
+            if (attachSessionBadge) {
+                executeBadge = badge;
+                View dot = buildStatusDot(a, ZhihuReviewCardView.zhihuChrome(a));
+                FrameLayout.LayoutParams dotLp = new FrameLayout.LayoutParams(
+                        Ui.dp(a, 9), Ui.dp(a, 9), Gravity.TOP | Gravity.END);
+                dotLp.setMargins(0, 0, Ui.dp(a, 8), 0);
+                pill.addView(dot, dotLp);
+                simpleSessionsDot = dot;
+            }
         }
         tab.addView(pill, Ui.lp(Ui.dp(a, 46), Ui.dp(a, 26)));
 
@@ -250,6 +267,14 @@ final class MobileWorkspaceBar extends LinearLayout {
 
     /** Updates bottom-bar count pills synced with Desktop Semantic Color System (unread orange, seen slate, error red). */
     void updateBadges(UnreadBadges.NeedsBadge needs, UnreadBadges.SessionBadge sessions) {
+        updateBadges(needs, sessions, null);
+    }
+
+    /** Updates bottom-bar count pills and ARK Assistant unread/error dots (T-0441). */
+    void updateBadges(
+            UnreadBadges.NeedsBadge needs,
+            UnreadBadges.SessionBadge sessions,
+            UnreadBadges.AssistantBadge assistant) {
         Context c = getContext();
         int unreadBg = Ui.semUnreadSolid(c);
         int onUnread = Ui.semOnUnread(c);
@@ -264,8 +289,9 @@ final class MobileWorkspaceBar extends LinearLayout {
                 Ui.styleBadgePill(homeBadge, needs.label, seenBg, seenFg);
             }
         }
+        boolean hasSessionPill = sessions != null && sessions.state != UnreadBadges.SessionBadge.State.NONE;
         if (executeBadge != null) {
-            if (sessions == null || sessions.state == UnreadBadges.SessionBadge.State.NONE) {
+            if (!hasSessionPill) {
                 Ui.styleBadgePill(executeBadge, "", 0, onUnread);
             } else if (!simpleMode && sessions.state == UnreadBadges.SessionBadge.State.ERROR) {
                 Ui.styleBadgePill(executeBadge, sessions.label, Ui.semErrorSolid(c), Ui.semOnError(c));
@@ -274,6 +300,43 @@ final class MobileWorkspaceBar extends LinearLayout {
                 Ui.styleBadgePill(executeBadge, sessions.label, unreadBg, onUnread);
             }
         }
+        if (assistantDot != null) {
+            applyStatusDot(c, assistantDot, assistant, Ui.cardColor(c));
+        }
+        if (simpleSessionsDot != null) {
+            if (!hasSessionPill && assistant != null && assistant.hasDot()) {
+                applyStatusDot(c, simpleSessionsDot, assistant, ZhihuReviewCardView.zhihuChrome(c));
+            } else {
+                simpleSessionsDot.setVisibility(View.GONE);
+            }
+        }
+    }
+
+    private static View buildStatusDot(Context c, int strokeColor) {
+        View dot = new View(c);
+        android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+        bg.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+        bg.setColor(Ui.semUnreadSolid(c));
+        bg.setStroke(Ui.dp(c, 1.5f), strokeColor);
+        dot.setBackground(bg);
+        dot.setVisibility(View.GONE);
+        return dot;
+    }
+
+    private static void applyStatusDot(
+            Context c, View dot, UnreadBadges.AssistantBadge badge, int strokeColor) {
+        if (badge == null || !badge.hasDot()) {
+            dot.setVisibility(View.GONE);
+            return;
+        }
+        android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+        bg.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+        bg.setColor(badge.isError() ? Ui.semErrorSolid(c) : Ui.semUnreadSolid(c));
+        bg.setStroke(Ui.dp(c, 1.5f), strokeColor);
+        dot.setBackground(bg);
+        dot.setContentDescription(c.getString(
+                badge.isError() ? R.string.assistant_badge_error : R.string.assistant_badge_unread));
+        dot.setVisibility(View.VISIBLE);
     }
 
     /** Shows or hides the subtle ARK-blue update indicator dot on the Me tab. */

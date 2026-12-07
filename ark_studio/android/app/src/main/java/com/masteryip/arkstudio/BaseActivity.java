@@ -646,8 +646,9 @@ public abstract class BaseActivity extends AppCompatActivity {
 
         UnreadBadges.NeedsBadge homeBadge = resolveHomeTabBadge(needs);
         UnreadBadges.SessionBadge msgBadge = resolveMessagesTabBadge(sessions);
+        UnreadBadges.AssistantBadge assistantBadge = store.assistant();
         if (workspaceBar != null) {
-            workspaceBar.updateBadges(homeBadge, msgBadge);
+            workspaceBar.updateBadges(homeBadge, msgBadge, assistantBadge);
             int tabUnread = (homeBadge == null ? 0 : homeBadge.unseen)
                     + (msgBadge == null ? 0 : msgBadge.count);
             com.masteryip.arkstudio.platform.LauncherBadges.sync(this, tabUnread);

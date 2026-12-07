@@ -559,11 +559,32 @@ func (h *Handlers) executeDetachedStream(run *ActiveRun, env *chat.Env, p *proje
 	defer h.Runs.Finish(run)
 	result, err := env.Stream(message, run.Publish)
 	if err != nil {
+		errMsg := pyStr(err)
 		if mapped := chatErr(err); isValueOrStore(mapped) {
-			run.Publish(pyjson.NewObject("type", "error", "message", pyStr(mapped)))
-			return
+			errMsg = pyStr(mapped)
 		}
-		run.Publish(pyjson.NewObject("type", "error", "message", pyStr(err)))
+		partial := result
+		if partial == nil {
+			partial = pyjson.NewObject()
+		}
+		errMeta, metaErr := assistantMeta(partial, config)
+		if metaErr != nil || errMeta == nil {
+			errMeta = pyjson.NewObject("harness", "", "suggestions", []any{}, "refresh", false, "reasoning", "")
+		}
+		errMeta.Set("stream", true).Set("project_id", p.ID()).Set("error", errMsg)
+		answer := ""
+		if v := partial.Value("message"); pyjson.Truthy(v) {
+			answer = pyjson.Str(v)
+		}
+		errMeta.Set("reasoning", orEmptyStr(partial.Value("reasoning")))
+		saveCtx, saveCancel := context.WithTimeout(context.Background(), 15*time.Second)
+		assistantMsg, saveErr := h.appendChatMessage(saveCtx, p, who, "assistant", answer, toolsOf(partial), errMeta)
+		saveCancel()
+		ev := pyjson.NewObject("type", "error", "message", errMsg)
+		if saveErr == nil && assistantMsg != nil {
+			ev.Set("assistant", assistantMsg)
+		}
+		run.Publish(ev)
 		return
 	}
 	meta, err := assistantMeta(result, config)

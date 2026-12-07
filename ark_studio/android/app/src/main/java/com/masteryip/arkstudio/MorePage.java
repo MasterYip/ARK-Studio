@@ -10,6 +10,7 @@ import androidx.appcompat.app.AppCompatDelegate;
 
 import com.masteryip.arkstudio.data.AccountSession;
 import com.masteryip.arkstudio.data.PairingLink;
+import com.masteryip.arkstudio.model.UnreadBadges;
 import com.masteryip.arkstudio.model.WebRoutes;
 import com.masteryip.arkstudio.platform.Accounts;
 import com.masteryip.arkstudio.platform.Notifications;
@@ -18,6 +19,8 @@ import com.masteryip.arkstudio.ui.Ui;
 
 /** Account, web workspaces, notifications, switch server and sign-out. */
 final class MorePage extends ShellActivity.Page {
+    private View assistantRowDot;
+
     MorePage(ShellActivity activity) {
         super(activity);
     }
@@ -65,7 +68,7 @@ final class MorePage extends ShellActivity.Page {
                 v -> WorkspaceMenu.open(a, WebRoutes.PLAN));
         addRow(a.getString(R.string.web_output), "",
                 v -> WorkspaceMenu.open(a, WebRoutes.OUTPUT));
-        addRow(a.getString(R.string.web_assistant), "", v -> a.startActivity(new Intent(a, AssistantActivity.class)));
+        addAssistantRow();
         addRow(a.getString(R.string.web_files), "", v -> a.startActivity(WorkspaceFilesActivity.intent(a)));
         addRow(a.getString(R.string.web_settings), "", v -> a.startActivity(WorkspaceSettingsActivity.intent(a, "#/settings")));
 
@@ -115,6 +118,36 @@ final class MorePage extends ShellActivity.Page {
         version.setPadding(0, Ui.dp(a, 16), 0, 0);
         content.addView(version);
         rendered();
+    }
+
+    private void addAssistantRow() {
+        LinearLayout row = Ui.row(a);
+        row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        row.setPadding(Ui.dp(a, 4), Ui.dp(a, 12), Ui.dp(a, 4), Ui.dp(a, 12));
+        row.addView(Ui.body(a, a.getString(R.string.web_assistant)), Ui.lp(0, Ui.WRAP, 1));
+        View dot = Ui.unreadDot(a, Ui.semUnreadSolid(a), false);
+        row.addView(dot, Ui.margins(a, Ui.dp(a, 8), Ui.dp(a, 8), 0, 0, 6, 0));
+        assistantRowDot = dot;
+        syncAssistantDot(BadgeStore.get().assistant());
+        row.addView(Ui.label(a, "  ›", 20, Ui.faint(a), false));
+        Ui.clickable(row, v -> a.startActivity(new Intent(a, AssistantActivity.class)));
+        content.addView(row);
+        content.addView(Ui.divider(a));
+    }
+
+    void syncAssistantDot(UnreadBadges.AssistantBadge badge) {
+        if (assistantRowDot == null) return;
+        if (badge == null || !badge.hasDot()) {
+            assistantRowDot.setVisibility(View.GONE);
+            return;
+        }
+        android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+        bg.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+        bg.setColor(badge.isError() ? Ui.semErrorSolid(a) : Ui.semUnreadSolid(a));
+        assistantRowDot.setBackground(bg);
+        assistantRowDot.setContentDescription(a.getString(
+                badge.isError() ? R.string.assistant_badge_error : R.string.assistant_badge_unread));
+        assistantRowDot.setVisibility(View.VISIBLE);
     }
 
     private void addRow(String label, String value, View.OnClickListener open) {

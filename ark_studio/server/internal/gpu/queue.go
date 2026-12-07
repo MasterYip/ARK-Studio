@@ -224,6 +224,8 @@ type Queue struct {
 	CommandRunner func(server *pyjson.Object, command string, timeout int) CommandResult
 	LocalRunner   func(ctx context.Context, command string, timeout int) CommandResult
 	ExecRunner    func(ctx context.Context, name string, args []string, stdin []byte, timeout int) CommandResult
+	ExecEnvRunner func(ctx context.Context, name string, args []string, stdin []byte, extraEnv []string, timeout int) CommandResult
+	AdapterEnv    func() []string
 	WorkerBridge  WorkerTunnelBridge
 	mu            sync.Mutex
 	tickMu        sync.Mutex
@@ -247,10 +249,12 @@ type Queue struct {
 
 func (q *Queue) backendFor(server *pyjson.Object) Backend {
 	deps := BackendDeps{
-		AllocRunner:  q.ProbeRunner,
-		LocalRunner:  q.LocalRunner,
-		ExecRunner:   q.ExecRunner,
-		WorkerBridge: q.WorkerBridge,
+		AllocRunner:   q.ProbeRunner,
+		LocalRunner:   q.LocalRunner,
+		ExecRunner:    q.ExecRunner,
+		ExecEnvRunner: q.ExecEnvRunner,
+		AdapterEnv:    q.AdapterEnv,
+		WorkerBridge:  q.WorkerBridge,
 	}
 	if q.CommandRunner != nil {
 		cmdRun := q.CommandRunner
