@@ -31,7 +31,7 @@ Notable changes to ARK Studio are recorded here. The format follows
   - Hydrated `refreshNeedsNew` in `app.js` and `simple-home.js` so the Home tab counter switches to grey (`seen`) once all pending items are read, and excluded archived, demo (`ark-demo`), hidden, and `only_mine`-filtered projects from the topbar project picker unread dot while dispatching `REVIEW_SEEN` on cross-project read actions.
 - **Sub-Agent Lifecycle, GPU Compute Occupancy, Inbox Triage & Workbench Polish**:
   - Fixed parallel Antigravity sub-agents stuck in `running` via `CompletedAt` resolution, authoritative `manage_subagents(list)` settlement, and stripping uppercase `</SYSTEM_MESSAGE>` tags; folded settled sub-agents/background tasks by default in a compact popover.
-  - Aligned the Project GPU Compute panel's occupancy detection with the Home GPU card for allocated project jobs, removed the artificial token cap on Inbox triage with an inline compact project catalog and wrap-up turn to prevent `no_answer` fallbacks, tightened the narrow Agent Activity widget header/scale, and fixed the docked comments pane resize handle to use a top-edge grip.
+  - Aligned the Project GPU Compute panel's occupancy detection with the Home GPU card for allocated project jobs, removed the artificial token cap on Inbox triage with an inline compact project catalog and wrap-up turn to prevent `no_answer` fallbacks, tightened the narrow Agent Activity widget header/scale, fixed the docked comments pane resize handle to use a top-edge grip, and removed the redundant inner vertical scrollbar in Editor unit preview mode (`.nd-preview`) so only the outer page scrollbar scrolls.
 
 ## [2.3.1] - 2026-12-07
 
