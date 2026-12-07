@@ -183,3 +183,74 @@ func TestScheduledRunDropsCutOffCall(t *testing.T) {
 		t.Fatalf("max_tokens: %v", f.requests[0]["max_tokens"])
 	}
 }
+
+func TestScheduledRunWrapUpSavesProposalsAtTokenCap(t *testing.T) {
+	var reqs []map[string]any
+	responses := []map[string]any{
+		// Turn 1: model runs a read tool and consumes 900 tokens (over 75% of 1000 cap).
+		{
+			"choices": []any{map[string]any{"message": map[string]any{
+				"role": "assistant", "content": "",
+				"tool_calls": []any{map[string]any{"id": "c1", "type": "function",
+					"function": map[string]any{"name": "search", "arguments": `{}`}}},
+			}}},
+			"usage": map[string]any{"total_tokens": 900},
+		},
+		// Turn 2 (wrap-up write-only turn): model emits the proposal!
+		{
+			"choices": []any{map[string]any{"message": map[string]any{
+				"role": "assistant", "content": "",
+				"tool_calls": []any{map[string]any{"id": "c2", "type": "function",
+					"function": map[string]any{"name": "propose_filing", "arguments": `{"item":"inb_1"}`}}},
+			}}},
+			"usage": map[string]any{"total_tokens": 200},
+		},
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		idx := len(reqs)
+		reqs = append(reqs, body)
+		if idx >= len(responses) {
+			idx = len(responses) - 1
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(responses[idx])
+	}))
+	defer srv.Close()
+
+	env, _ := pluginEnv(t, srv.URL)
+	res, err := env.ScheduledRun(ScheduledRequest{
+		Name:         "inbox",
+		Prompt:       "sort",
+		Suggest:      true,
+		ExtraOnly:    true,
+		MaxSteps:     5,
+		MaxTokens:    1000,
+		WrapUpPrompt: "STOP SEARCHING AND PROPOSE NOW",
+		MinProposals: 1,
+		Extra: []ExtraTool{
+			{Name: "search", Write: false, Spec: fnSpec("search", "s", params(pyjson.NewObject())),
+				Run: func(*pyjson.Object) (*pyjson.Object, error) { return pyjson.NewObject("ok", true), nil }},
+			{Name: "propose_filing", Write: true, Spec: fnSpec("propose_filing", "p", params(pyjson.NewObject()))},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Proposals) != 1 {
+		t.Fatalf("expected 1 proposal from wrap-up turn, got %d (%+v)", len(res.Proposals), res)
+	}
+	if len(reqs) < 2 {
+		t.Fatalf("expected at least 2 requests, got %d", len(reqs))
+	}
+	// Second request must expose ONLY write tools (propose_filing, not search) and include WrapUpPrompt.
+	tools2, _ := reqs[1]["tools"].([]any)
+	if len(tools2) != 1 {
+		t.Fatalf("expected 1 write-only tool on wrap-up turn, got %d", len(tools2))
+	}
+	msgs2, _ := json.Marshal(reqs[1]["messages"])
+	if !strings.Contains(string(msgs2), "STOP SEARCHING AND PROPOSE NOW") {
+		t.Fatalf("wrap-up prompt missing from second request: %s", msgs2)
+	}
+}

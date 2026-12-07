@@ -1,8 +1,11 @@
 package com.masteryip.arkstudio.model;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
+
+import java.util.List;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -58,7 +61,7 @@ public class BoardWidgetModelTest {
                         .put("free_gpus", 1).put("total_gpus", 4).put("ours_gpus", 2)
                         .put("avg_util_pct", 78.0).put("avg_mem_pct", 64.0)
                         .put("servers", new JSONArray().put(new JSONObject()
-                                .put("name", "gpu-node-1").put("total_gpus", 4).put("occupied_by_us", true)
+                                .put("name", "gpu-node-3").put("total_gpus", 4).put("occupied_by_us", true)
                                 .put("slots", new JSONArray()
                                         .put(new JSONObject().put("index", 0).put("util_pct", 92).put("free", false).put("ours", true))
                                         .put(new JSONObject().put("index", 1).put("util_pct", 78).put("free", false).put("ours", true))
@@ -66,7 +69,7 @@ public class BoardWidgetModelTest {
                                         .put(new JSONObject().put("index", 3).put("util_pct", 41).put("free", false))))))
                 .put("devices", new JSONObject().put("online", 3).put("total", 3)
                         .put("items", new JSONArray()
-                                .put(new JSONObject().put("label", "gpu-node-1").put("state", "online").put("running_jobs", 2))
+                                .put(new JSONObject().put("label", "gpu-node-3").put("state", "online").put("running_jobs", 2))
                                 .put(new JSONObject().put("label", "MacBook").put("state", "online").put("running_jobs", 0))));
 
         JSONObject boardJson = new JSONObject().put("projects", new JSONArray()
@@ -97,7 +100,7 @@ public class BoardWidgetModelTest {
         assertEquals(1, restored.needsDecision);
         assertEquals(2, restored.agentsRunning);
         assertEquals("1/4", restored.gpuValue);
-        assertEquals("gpu-node-1", restored.gpuServerName);
+        assertEquals("gpu-node-3", restored.gpuServerName);
         assertEquals(78, restored.gpuUtilPct);
         assertEquals(64, restored.gpuMemPct);
         assertEquals(4, restored.gpuSlots.size());
@@ -118,7 +121,7 @@ public class BoardWidgetModelTest {
         assertEquals("ARK_Develop", restored.topActions.get(0).projectName);
         assertEquals("unit", restored.topActions.get(0).targetType);
         assertEquals(1, restored.gpuServers.size());
-        assertEquals("gpu-node-1", restored.gpuServers.get(0).name);
+        assertEquals("gpu-node-3", restored.gpuServers.get(0).name);
         assertEquals(4, restored.gpuServers.get(0).slots.size());
     }
 
@@ -252,5 +255,69 @@ public class BoardWidgetModelTest {
                 UnreadBadges.SessionBadge.ofCount(3, false),
                 new UnreadBadges.InboxBadge(1, 2),
                 1));
+    }
+
+    @Test
+    public void computeLoadFiltersOccupiedOnlyServersAndPreservesOwnedPercentages() throws Exception {
+        JSONArray srvs = new JSONArray();
+        // 1. Unoccupied server (busy by others, not ours) -> must be excluded from occupiedGpuServers
+        srvs.put(new JSONObject().put("name", "H20-other").put("total_gpus", 8).put("free_gpus", 2)
+                .put("occupied_by_us", false).put("ours_gpus", 0)
+                .put("avg_util_pct", 82.0).put("avg_mem_pct", 70.0)
+                .put("own_util_pct", 0.0).put("own_mem_pct", 0.0)
+                .put("slots", new JSONArray()
+                        .put(new JSONObject().put("index", 0).put("util_pct", 82).put("mem_pct", 70)
+                                .put("free", false).put("ours", false))));
+        // 2. Occupied server with explicit own_util_pct / own_mem_pct (mixed ours + others slots)
+        srvs.put(new JSONObject().put("name", "H20-96-2").put("total_gpus", 8).put("free_gpus", 1)
+                .put("occupied_by_us", true).put("ours_gpus", 4)
+                .put("avg_util_pct", 78.0).put("avg_mem_pct", 64.0)
+                .put("own_util_pct", 52.0).put("own_mem_pct", 46.0)
+                .put("slots", new JSONArray()
+                        .put(new JSONObject().put("index", 0).put("util_pct", 100).put("mem_pct", 92)
+                                .put("free", false).put("ours", true))
+                        .put(new JSONObject().put("index", 1).put("util_pct", 56).put("mem_pct", 36)
+                                .put("free", false).put("ours", false))));
+        // 3. Server occupied via active GPU job hostname match (mirrors HomeBoardCompactFormat)
+        srvs.put(new JSONObject().put("name", "gpu-node-3").put("total_gpus", 4).put("free_gpus", 1)
+                .put("occupied_by_us", false).put("ours_gpus", 0)
+                .put("avg_util_pct", 56.0).put("avg_mem_pct", 42.0)
+                .put("own_util_pct", 38.0).put("own_mem_pct", 31.0));
+
+        JSONArray jobs = new JSONArray()
+                .put(new JSONObject().put("name", "train-4090").put("server", "gpu-node-3").put("state", "running"));
+
+        JSONObject pulseJson = new JSONObject()
+                .put("health", "healthy")
+                .put("gpu", new JSONObject().put("configured", true)
+                        .put("running", 2).put("queued", 0)
+                        .put("free_gpus", 4).put("total_gpus", 20).put("ours_gpus", 5)
+                        .put("avg_util_pct", 75.0).put("avg_mem_pct", 62.0)
+                        .put("servers", srvs)
+                        .put("items", jobs));
+
+        HomePulseModel pulse = HomePulseModel.parse(pulseJson);
+        BoardWidgetModel.Snapshot snap = BoardWidgetModel.Snapshot.fromPulse(pulse, null, "所有工程", 1700000000000L);
+        BoardWidgetModel.Snapshot restored = BoardWidgetModel.Snapshot.fromJson(snap.toJson());
+        assertNotNull(restored);
+
+        // Full list keeps all 3 servers (occupied sorted first), while Compute Load filters strictly to occupied
+        assertEquals(3, restored.gpuServers.size());
+        List<BoardWidgetModel.GpuServerRow> occupied = BoardWidgetModel.occupiedGpuServers(restored.gpuServers);
+        assertEquals(2, occupied.size());
+        assertEquals("H20-96-2", occupied.get(0).name);
+        assertEquals(78, occupied.get(0).utilPct);
+        assertEquals(64, occupied.get(0).memPct);
+        assertEquals(52, occupied.get(0).ownUtilPct);
+        assertEquals(46, occupied.get(0).ownMemPct);
+        assertEquals("gpu-node-3", occupied.get(1).name);
+        assertTrue(occupied.get(1).occupiedByUs);
+        assertEquals(38, occupied.get(1).ownUtilPct);
+        assertEquals(31, occupied.get(1).ownMemPct);
+        assertFalse(restored.gpuServers.get(2).isOccupiedByCurrentTasks());
+
+        // Aggregate owned percentages propagate cleanly for compact v5 bar
+        assertTrue(restored.gpuOwnUtilPct > 0 && restored.gpuOwnUtilPct <= restored.gpuUtilPct);
+        assertTrue(restored.gpuOwnMemPct > 0 && restored.gpuOwnMemPct <= restored.gpuMemPct);
     }
 }

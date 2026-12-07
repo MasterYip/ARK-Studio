@@ -2,6 +2,10 @@
     <string name="session_attach">添加上下文</string>
     <string name="session_agent">子智能体</string>
     <string name="session_agent_view">正在查看子智能体对话</string>
+    <string name="subagent_filter_all">全部 %1$d</string>
+    <string name="subagent_filter_running">运行中 %1$d</string>
+    <string name="subagent_section_running">运行中</string>
+    <string name="subagent_section_history">历史与已结束</string>
     <string name="session_main">主会话</string>
     <string name="session_older">加载更早的消息</string>
     <string name="session_queue">消息队列</string>

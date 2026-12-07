@@ -68,14 +68,33 @@ type reqCtx struct {
 	writer       string
 	routeProject *project.Project
 
-	releaseAdmission func() // gives the admission slot back early (streams)
+	releaseAdmission func()             // gives the admission slot back early (streams)
+	cancelTimeout    context.CancelFunc // cancels the per-request RequestTimeout timer when detached
 }
 
-// detachFromRequestLimits lets a long-lived stream leave the admission pool;
-// the stream is then bounded by its own deadline, the client and shutdown.
+// detachedCtx removes the per-request timeout deadline (switching cancellation
+// to the underlying HTTP request context) while preserving all context values
+// attached to c.ctx (activity observer, agent session/writer, etc.).
+type detachedCtx struct {
+	context.Context
+	values context.Context
+}
+
+func (d detachedCtx) Value(key any) any { return d.values.Value(key) }
+
+// detachFromRequestLimits lets a long-lived stream leave the admission pool and
+// drop the per-request RequestTimeout deadline; the stream is then bounded only
+// by its own lifecycle, the client connection, and server shutdown.
 func (c *reqCtx) detachFromRequestLimits() {
 	if c.releaseAdmission != nil {
 		c.releaseAdmission()
+	}
+	if c.r != nil && c.ctx != nil {
+		c.ctx = detachedCtx{Context: c.r.Context(), values: c.ctx}
+	}
+	if c.cancelTimeout != nil {
+		c.cancelTimeout()
+		c.cancelTimeout = nil
 	}
 }
 
@@ -98,7 +117,8 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	target := r.RequestURI
 	parsed := pyurl.Parse(target)
 	c := &reqCtx{app: a, w: w, r: r, ctx: ctx, target: target, rawPath: parsed.Path,
-		path: pyurl.Unquote(parsed.Path), query: pyurl.ParseQS(parsed.Query), releaseAdmission: release}
+		path: pyurl.Unquote(parsed.Path), query: pyurl.ParseQS(parsed.Query),
+		releaseAdmission: release, cancelTimeout: cancel}
 	if c.refuseStandbyWrite() {
 		return
 	}

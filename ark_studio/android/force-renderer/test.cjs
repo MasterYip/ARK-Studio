@@ -7,6 +7,13 @@ const {gunzipSync} = require("node:zlib");
 let chromium;
 try { ({chromium} = require("playwright")); } catch {}
 const web = path.resolve(__dirname, "../../web");
+async function until(page, fn, arg) {
+    for (let i = 0; i < 300; i++) {
+        if (await page.evaluate(fn, arg)) return;
+        await new Promise(r => setTimeout(r, 30));
+    }
+    throw new Error("Timed out waiting for condition: " + fn);
+}
 const assets = path.resolve(__dirname, "../app/src/main/assets/force");
 test("offline Force renders the Web positions, glyphs and label pixels and routes host actions", {skip:!chromium, timeout:60000}, async () => {
     const browser = await chromium.launch({args:["--no-sandbox"], ...(process.env.ARK_TEST_BROWSER ? {executablePath:process.env.ARK_TEST_BROWSER} : {})});
@@ -67,7 +74,7 @@ test("offline Force renders the Web positions, glyphs and label pixels and route
             };
             window.postMessage("ark-force-connect",location.origin,[channel.port2]);
         });
-        await page.waitForFunction(()=>window.events.some(e=>e.type==="ready"),{},{polling:30});
+        await until(page, ()=>window.events.some(e=>e.type==="ready"));
         const kinds=["topic","task","task","artifact","idea","note"];
         const nodes=kinds.map((type,i)=>({id:i+1,uid:"U-"+i,type,status:["open","active","done","review","blocked","open"][i],
             title:["Research","Read observations","Review work","Field evidence","Second sampling","Other note"][i],degree:[3,2,1,1,1,0][i],
@@ -128,7 +135,7 @@ test("offline Force renders the Web positions, glyphs and label pixels and route
         assert.ok(mediaRequests.includes("assets/force/inline/project/20"),mediaRequests.join(","));
         for(const [label,type] of [["Graph checks","checks"],["New claim","newClaim"],["List","list"],["Timeline","gantt"]]){
             await page.getByRole("button",{name:label,exact:true}).dispatchEvent("click");
-            await page.waitForFunction(type=>window.events.some(e=>e.type===type),type,{polling:30});
+            await until(page, type=>window.events.some(e=>e.type===type), type);
         }
         await page.locator(".graph-edge-filter-btn").dispatchEvent("click");
         assert.equal(await page.locator(".graph-edge-filter:not(.graph-activity-menu) input[type=checkbox]").count(), 3);
@@ -138,7 +145,7 @@ test("offline Force renders the Web positions, glyphs and label pixels and route
             box.checked = true;
             box.dispatchEvent(new Event("change"));
         });
-        await page.waitForFunction(() => window.events.some(e=>e.type === "activity" && e.days === 7), {}, {polling:30});
+        await until(page, () => window.events.some(e=>e.type === "activity" && e.days === 7));
         await page.evaluate(() => window.arkForce.activity(7, {count:{1:4}, last:{1:"2026-11-28T11:00:00Z"}}));
         assert.equal(await page.evaluate(()=>window.arkForce.locate("U-1")),true);
         await page.evaluate(nodes=>window.graphTestUnits=nodes,nodes);
@@ -162,7 +169,7 @@ test("offline Force renders the Web positions, glyphs and label pixels and route
         });
         for (const [key,uid] of [["Tab","N-101"],["Enter","N-103"]]) {
             await page.locator(".graph-host").dispatchEvent("keydown",{key,bubbles:true,cancelable:true});
-            await page.waitForFunction(uid=>window.arkForce.locate(uid),uid,{polling:30});
+            await until(page, uid=>window.arkForce.locate(uid), uid);
             await page.waitForSelector("textarea.graph-mind-editor",{state:"attached"});
             await page.locator("textarea.graph-mind-editor").dispatchEvent("keydown",{key:"Enter",bubbles:true});
         }
@@ -187,12 +194,12 @@ test("offline Force renders the Web positions, glyphs and label pixels and route
         assert.equal(await inspector.locator("[data-multi-nodes] button").count(),nodes.length);
         const tag=inspector.locator("[data-multi-tag-input]");
         await tag.evaluate(input=>{input.value="field-tested";input.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true}));});
-        await page.waitForFunction(()=>window.events.some(e=>e.operation==="batchUpdate"),{},{polling:30});
+        await until(page, ()=>window.events.some(e=>e.operation==="batchUpdate"));
         const batch=await page.evaluate(()=>window.events.find(e=>e.operation==="batchUpdate").args[0]);
         assert.equal(batch.units.length,nodes.length);
         assert.deepEqual(batch.tags_add,["field-tested"]);
         await inspector.locator("[data-multi-undo]").dispatchEvent("click");
-        await page.waitForFunction(()=>window.events.some(e=>e.operation==="batchUpdate" && e.args[0].updates?.length),{},{polling:30});
+        await until(page, ()=>window.events.some(e=>e.operation==="batchUpdate" && e.args[0].updates?.length));
         await inspector.locator(".drawer-close").dispatchEvent("click");
 
         // Complete Filter Rail + Display Panel + bridged API operations integration.
@@ -229,28 +236,28 @@ test("offline Force renders the Web positions, glyphs and label pixels and route
                 dark: false, readOnly: false,
             });
         }, {nodes, edges});
-        await page.waitForFunction(() => window.events.some(e => e.type === "filtersChanged" && e.total === 6), {}, {polling:30});
+        await until(page, () => window.events.some(e => e.type === "filtersChanged" && e.total === 6));
 
         // Open filter rail and verify backState + filtersOpen events.
         assert.equal(await page.evaluate(() => window.arkForce.openFilters()), true);
         await page.waitForSelector(".apk-map-filters", {state:"visible"});
-        await page.waitForFunction(() => window.events.some(e => e.type === "filtersOpen" && e.open === true), {}, {polling:30});
+        await until(page, () => window.events.some(e => e.type === "filtersOpen" && e.open === true));
 
         // Full-text body search triggers bridged api.graphBodies() and matches node 6 ("Other note").
         const filterSearch = page.locator(".apk-map-filters .filter-input").first();
         await filterSearch.fill("spectroscopy");
         await filterSearch.dispatchEvent("keydown", {key:"Enter", bubbles:true});
-        await page.waitForFunction(() => window.events.some(e => e.operation === "graphBodies"), {}, {polling:30});
-        await page.waitForFunction(() => document.querySelector(".toolbar > .count")?.textContent.trim().startsWith("1 "), {}, {polling:30});
+        await until(page, () => window.events.some(e => e.operation === "graphBodies"));
+        await until(page, () => document.querySelector(".toolbar > .count")?.textContent.trim().startsWith("1 "));
         assert.ok(await page.evaluate(() => window.arkForce.filterCount() >= 1));
 
         // Clear search, toggle status/importance/minLinks/context/timeMode=activity.
         await page.locator(".apk-map-filters .rail-clear-btn").dispatchEvent("click");
-        await page.waitForFunction(() => document.querySelector(".toolbar > .count")?.textContent.trim().startsWith("6 "), {}, {polling:30});
+        await until(page, () => document.querySelector(".toolbar > .count")?.textContent.trim().startsWith("6 "));
 
         // Toggle type chip, status chip, importance chip, minLinks slider, and context checkbox.
         await page.locator('.apk-map-filters [data-filter-group="statuses"][data-value="active"]').dispatchEvent("click");
-        await page.waitForFunction(() => window.arkForce.filterCount() >= 1, {}, {polling:30});
+        await until(page, () => window.arkForce.filterCount() >= 1);
         await page.locator('.apk-map-filters [data-filter-group="importance"][data-value="p1"]').dispatchEvent("click");
         await page.locator('.apk-map-filters [data-focus-key="min-links"]').evaluate(el => {
             el.value = "1";
@@ -264,7 +271,7 @@ test("offline Force renders the Web positions, glyphs and label pixels and route
 
         // Switch Time mode to Activity -> triggers bridged api.graphActivity().
         await page.locator(".apk-map-filters .time-mode-btn").last().dispatchEvent("click");
-        await page.waitForFunction(() => window.events.some(e => e.operation === "graphActivity"), {}, {polling:30});
+        await until(page, () => window.events.some(e => e.operation === "graphActivity"));
 
         // Save filters as default, reset, and save filters as topic via modal.
         await page.locator(".apk-map-filters .rail-set-default").dispatchEvent("click");
@@ -273,13 +280,13 @@ test("offline Force renders the Web positions, glyphs and label pixels and route
         await page.waitForSelector("#overlay-root .modal-backdrop", {state:"visible"});
         await page.locator("#overlay-root .modal-backdrop input.input").fill("Active P1 Slice");
         await page.locator("#overlay-root .modal-backdrop button.primary").dispatchEvent("click");
-        await page.waitForFunction(() => window.events.some(e => e.operation === "createUnit" && e.args[0]?.type === "topic" && e.args[0]?.design?.rule), {}, {polling:30});
-        await page.waitForFunction(() => window.events.some(e => e.type === "topic" && String(e.uid).startsWith("TOP-")), {}, {polling:30});
+        await until(page, () => window.events.some(e => e.operation === "createUnit" && e.args[0]?.type === "topic" && e.args[0]?.design?.rule));
+        await until(page, () => window.events.some(e => e.type === "topic" && String(e.uid).startsWith("TOP-")));
 
         // Hardware back closes filter rail cleanly.
         assert.equal(await page.evaluate(() => window.arkForce.back()), true);
         assert.equal(await page.locator(".apk-map-filters").count(), 0);
-        await page.waitForFunction(() => window.events.some(e => e.type === "filtersOpen" && e.open === false), {}, {polling:30});
+        await until(page, () => window.events.some(e => e.type === "filtersOpen" && e.open === false));
 
         // Display / Layers panel: open, switch tab, toggle setting -> bridged updateMe, back() closes it.
         await page.locator(".graph-display-btn").dispatchEvent("click");
@@ -289,7 +296,7 @@ test("offline Force renders the Web positions, glyphs and label pixels and route
             el.checked = !el.checked;
             el.dispatchEvent(new Event("change", {bubbles:true}));
         });
-        await page.waitForFunction(() => window.events.some(e => e.operation === "updateMe"), {}, {polling:30});
+        await until(page, () => window.events.some(e => e.operation === "updateMe"));
         assert.equal(await page.evaluate(() => window.arkForce.back()), true);
         assert.equal(await page.locator(".apk-display-menu:not(.hidden)").count(), 0);
 

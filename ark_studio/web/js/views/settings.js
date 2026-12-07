@@ -1980,6 +1980,10 @@ export function renderSettings(host, ctx) {
       const keepDraft = preserveDirty && Boolean(saveSources.get("assistant")?.dirty);
       syncPersonalAssistantInherited({ updateValues: !keepDraft });
       renderApiStatus();
+      if (apiConfig && !apiConfig.configured && apiKeyInput.isConnected) {
+        const wanted = (() => { try { return localStorage.getItem("ark.settingsTab") || ""; } catch { return ""; } })();
+        if (wanted === "assistant") setTimeout(() => { if (apiKeyInput.isConnected) apiKeyInput.focus(); }, 60);
+      }
     } catch (err) {
       apiConfig = { configured: false, path: "", has_key: false };
       apiPersonal = null;
@@ -2003,6 +2007,7 @@ export function renderSettings(host, ctx) {
       apiPersonal = data.personal || null;
       syncPersonalAssistantInherited({ updateValues: true });
       renderApiStatus();
+      if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("ark:assistant-config-saved"));
       ctx.toast(t("settings.api.saved"), "ok");
       return true;
     } catch (err) {
@@ -2036,6 +2041,7 @@ export function renderSettings(host, ctx) {
       apiPersonal = data.personal || null;
       syncPersonalAssistantInherited({ updateValues: true });
       renderApiStatus();
+      if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("ark:assistant-config-saved"));
       ctx.toast(t("settings.api.key_cleared"), "ok");
     } catch (err) { ctx.toast(err.message, "err"); }
   });
@@ -2044,10 +2050,38 @@ export function renderSettings(host, ctx) {
     h("div", { class: "field-label-row" }, h("label", null, labelText), tagEl),
     controlEl);
 
+  const API_PROVIDER_PRESETS = [
+    { label: "OpenAI", baseUrl: "https://api.openai.com/v1", model: "gpt-4o" },
+    { label: "DeepSeek", baseUrl: "https://api.deepseek.com/v1", model: "deepseek-chat" },
+    { label: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1", model: "openai/gpt-4o-mini" },
+    { label: "Qwen / DashScope", baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1", model: "qwen-plus" },
+    { label: "Ollama", baseUrl: "http://127.0.0.1:11434/v1", model: "qwen2.5:14b", defaultKey: "ollama" },
+  ];
+  const applyApiPreset = (preset) => {
+    apiBaseInput.value = preset.baseUrl;
+    apiModelInput.value = preset.model;
+    apiBaseInput.dispatchEvent(new Event("input", { bubbles: true }));
+    apiModelInput.dispatchEvent(new Event("input", { bubbles: true }));
+    if (preset.defaultKey && !apiKeyInput.value.trim()) {
+      apiKeyInput.value = preset.defaultKey;
+      apiKeyInput.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    apiKeyInput.focus();
+  };
+  const apiPresetsRow = h("div", { class: "assistant-api-presets" },
+    h("span", { class: "assistant-api-presets-label" }, t("settings.api.presets_label")),
+    ...API_PROVIDER_PRESETS.map((preset) => h("button", {
+      class: "btn sm ghost assistant-api-preset-chip", type: "button",
+      title: `${preset.baseUrl} · ${preset.model}`,
+      onclick: () => applyApiPreset(preset),
+    }, preset.label)));
+
   const assistantPanel = h("section", { class: "panel settings-panel" },
     h("div", { class: "panel-head" },
       h("h3", null, t("settings.personal_assistant")),
       h("div", { class: "panel-head-actions" }, apiStatus)),
+    h("p", { class: "settings-lead" }, t("settings.api.generic_hint")),
+    apiPresetsRow,
     h("div", { class: "assistant-api-grid", "data-assistant-form": "" },
       labeledField(t("settings.api.base_url"), apiBaseTag, apiBaseInput, true),
       labeledField(t("tasks.models.label"), apiModelTag, apiModelInput),

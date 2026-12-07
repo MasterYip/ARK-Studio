@@ -19,6 +19,7 @@ import com.masteryip.arkstudio.api.ArkClient;
 import com.masteryip.arkstudio.data.AccountSession;
 import com.masteryip.arkstudio.model.BoardWidgetModel;
 import com.masteryip.arkstudio.model.HomePulseModel;
+import com.masteryip.arkstudio.ui.Ui;
 import com.masteryip.arkstudio.platform.Accounts;
 import com.masteryip.arkstudio.platform.LauncherBadges;
 import com.masteryip.arkstudio.ui.Fmt;
@@ -53,6 +54,7 @@ public class BoardWidgetProvider extends AppWidgetProvider {
     private static final String KEY_SNAPSHOT = "snapshot_json";
     private static final int[] LIST_VIEW_IDS = {
             R.id.widget_gpu_list,
+            R.id.widget_gpu_bars_list,
             R.id.widget_sess_list,
             R.id.widget_swim_list,
             R.id.widget_dev_list,
@@ -660,7 +662,7 @@ public class BoardWidgetProvider extends AppWidgetProvider {
             Context c, RemoteViews rv, int widgetId, BoardWidgetModel.Snapshot snap, int rightMode) {
         PendingIntent cycleRight = widgetActionIntent(c, widgetId, ACTION_CYCLE_RIGHT, 3, 25);
         rv.setOnClickPendingIntent(R.id.widget_right_header, cycleRight);
-        rv.setOnClickPendingIntent(R.id.widget_right_bars_wrap, cycleRight);
+        rv.setOnClickPendingIntent(R.id.widget_bars_footer, cycleRight);
         bindModeDots(rv, rightMode, R.id.widget_r_dot0, R.id.widget_r_dot1, R.id.widget_r_dot2);
 
         rv.setViewVisibility(R.id.widget_right_slots_wrap,
@@ -669,10 +671,6 @@ public class BoardWidgetProvider extends AppWidgetProvider {
                 rightMode == BoardWidgetModel.RIGHT_MODE_BARS ? View.VISIBLE : View.GONE);
         rv.setViewVisibility(R.id.widget_right_devs_wrap,
                 rightMode == BoardWidgetModel.RIGHT_MODE_DEVICES ? View.VISIBLE : View.GONE);
-
-        boolean dark = BoardWidgetRenderer.isDarkMode(c);
-        int greenFill = dark ? 0xFF34D399 : 0xFF15803D;
-        int amberFill = dark ? 0xFFFBBF24 : 0xFFD97706;
 
         if (rightMode == BoardWidgetModel.RIGHT_MODE_SLOTS) {
             rv.setTextViewText(R.id.widget_right_title, c.getString(R.string.widget_mod_gpu_slots));
@@ -686,18 +684,19 @@ public class BoardWidgetProvider extends AppWidgetProvider {
                     73);
         } else if (rightMode == BoardWidgetModel.RIGHT_MODE_BARS) {
             rv.setTextViewText(R.id.widget_right_title, c.getString(R.string.widget_mod_compute));
+            int occupiedCount = BoardWidgetModel.occupiedGpuServers(snap.gpuServers).size();
             rv.setTextViewText(R.id.widget_right_meta,
-                    snap.gpuTotal > 0 ? c.getString(R.string.widget_gpu_free_ratio, snap.gpuFree, snap.gpuTotal) : snap.gpuValue);
-            rv.setTextViewText(R.id.widget_bar_util_val, snap.gpuUtilPct + "%");
-            rv.setTextViewText(R.id.widget_bar_mem_val, snap.gpuMemPct + "%");
-            rv.setImageViewBitmap(R.id.widget_bar_util_img,
-                    BoardWidgetRenderer.renderProgressBar(c, snap.gpuUtilPct, greenFill, 82, 6));
-            rv.setImageViewBitmap(R.id.widget_bar_mem_img,
-                    BoardWidgetRenderer.renderProgressBar(c, snap.gpuMemPct, amberFill, 82, 6));
+                    occupiedCount > 0
+                            ? c.getString(R.string.widget_gpu_occupied_meta, occupiedCount)
+                            : c.getString(R.string.widget_gpu_occupied_none));
+            bindScrollList(c, rv, widgetId, R.id.widget_gpu_bars_list, R.id.widget_gpu_bars_empty,
+                    BoardWidgetListService.KIND_GPU_BARS,
+                    snap.signedIn ? c.getString(R.string.pulse_gpu_no_occupied) : c.getString(R.string.widget_tap_sign_in),
+                    76);
             rv.setTextViewText(R.id.widget_bars_sub_l,
                     c.getString(R.string.widget_gpu_jobs_short, snap.gpuRunning, snap.gpuQueued));
             rv.setTextViewText(R.id.widget_bars_sub_r,
-                    c.getString(R.string.widget_gpu_ours_short, snap.gpuOurs));
+                    c.getString(R.string.widget_gpu_ours_dot_short, snap.gpuOurs));
         } else {
             rv.setTextViewText(R.id.widget_right_title, c.getString(R.string.widget_mod_devs_needs));
             rv.setTextViewText(R.id.widget_right_meta,
@@ -805,7 +804,6 @@ public class BoardWidgetProvider extends AppWidgetProvider {
     private static void bindV5DenseRows(
             Context c, RemoteViews rv, int widgetId, BoardWidgetModel.Snapshot snap, int leftMode) {
         boolean dark = BoardWidgetRenderer.isDarkMode(c);
-        int greenFill = dark ? 0xFF34D399 : 0xFF15803D;
 
         // Row 1: Needs total / unread + 4 micro breakdown chips
         rv.setTextViewText(R.id.widget_v5_lbl_needs, c.getString(R.string.widget_kpi_needs_short));
@@ -861,7 +859,7 @@ public class BoardWidgetProvider extends AppWidgetProvider {
         rv.setTextViewText(R.id.widget_v5_gpu,
                 String.format(Locale.US, "%s U%d%% M%d%%", snap.gpuValue, snap.gpuUtilPct, snap.gpuMemPct));
         rv.setImageViewBitmap(R.id.widget_v5_gpu_bar,
-                BoardWidgetRenderer.renderProgressBar(c, snap.gpuUtilPct, greenFill, 52, 5));
+                BoardWidgetRenderer.renderOwnedProgressBar(c, snap.gpuUtilPct, snap.gpuOwnUtilPct, Ui.ok(c), 52, 5));
         rv.setTextViewText(R.id.widget_v5_gpu_r,
                 c.getString(R.string.widget_gpu_jobs_short, snap.gpuRunning, snap.gpuQueued)
                         + " · " + c.getString(R.string.widget_gpu_ours_short, snap.gpuOurs));

@@ -306,32 +306,85 @@ final class SessionProperties {
     }
 
     private void subagents() {
-        JSONArray activity = transcript == null ? null : transcript.optJSONArray("activity");
-        if (activity == null && transcript != null) activity = transcript.optJSONArray("items");
-        for (JSONObject tool : SessionThread.objects(activity)) if (SessionThread.agentTool(tool)) {
-            action(Transcript.toolTitle(tool) + " · " + tool.optString("status"), () -> {
-                dialog.dismiss();
-                a.selectAgent(tool.optString("id"));
-            },false);
+        final List<SessionDialogs.SubagentRow> rows = new java.util.ArrayList<>();
+        com.masteryip.arkstudio.model.SessionActivityModel.Summary summary =
+                com.masteryip.arkstudio.model.SessionActivityModel.summarize(transcript, run, null);
+        for (com.masteryip.arkstudio.model.SessionActivityModel.Entry entry : summary.subagents) {
+            if (entry.itemId.isEmpty()) continue;
+            String label = entry.label.isEmpty() ? entry.itemId : entry.label;
+            rows.add(new SessionDialogs.SubagentRow(
+                    label,
+                    entry.status,
+                    Labels.of(a, entry.status),
+                    () -> {
+                        dialog.dismiss();
+                        a.selectAgent(entry.itemId);
+                    }));
         }
         request("/api/agent-sessions", data -> {
             List<JSONObject> all = SessionThread.objects(data.optJSONArray("sessions"));
-            java.util.Map<String,JSONObject> byId = new java.util.HashMap<>();
-            for (JSONObject entry : all) byId.put(entry.optString("id"),entry);
+            java.util.Map<String, JSONObject> byId = new java.util.HashMap<>();
+            for (JSONObject entry : all) byId.put(entry.optString("id"), entry);
             String id = run.optString("id"), parent = run.optString("parent_id");
             JSONObject ancestor = byId.get(parent);
-            if (ancestor != null) action(a.getString(R.string.run_parent) + " · " + SessionDialogs.title(ancestor),
-                    () -> dialogs.open(ancestor),false);
+            if (ancestor != null) {
+                String pStatus = ancestor.optString("status", "");
+                LinearLayout parentRow = Ui.compactPickerRow(
+                        a,
+                        a.getString(R.string.run_parent) + " · " + SessionDialogs.title(ancestor),
+                        null,
+                        Labels.of(a, pStatus),
+                        Ui.statusColor(a, pStatus),
+                        Ui.statusColor(a, pStatus),
+                        Ui.statusSoft(a, pStatus),
+                        false,
+                        false,
+                        true);
+                parentRow.setBackground(Ui.rounded(Ui.cardColor(a), Ui.border(a), a, 10));
+                Ui.clickable(parentRow, v -> dialogs.open(ancestor));
+                body.addView(parentRow, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 0, 0, 8));
+            }
             for (JSONObject entry : all) {
                 String next = entry.optString("parent_id");
                 Set<String> visited = new HashSet<>();
                 while (byId.containsKey(next) && !id.equals(next) && visited.add(next))
                     next = byId.get(next).optString("parent_id");
-                if (id.equals(next) && !id.equals(entry.optString("id")))
-                    action(SessionDialogs.title(entry), () -> dialogs.open(entry),false);
+                if (id.equals(next) && !id.equals(entry.optString("id"))) {
+                    String st = entry.optString("status", "");
+                    rows.add(new SessionDialogs.SubagentRow(
+                            SessionDialogs.title(entry),
+                            st,
+                            Labels.of(a, st),
+                            () -> dialogs.open(entry)));
+                }
             }
-            if (body.getChildCount() == 0) line(a.getString(R.string.run_no_items));
-            if(!a.session.isReadOnly())action(a.getString(R.string.sp_child),() -> dialogs.launch(SessionJobs.text(run,"task_ref"),run.optString("id")),false);
+            List<SessionDialogs.SubagentRow> sorted =
+                    com.masteryip.arkstudio.model.SessionActivityModel.sortByStatus(rows, r -> r.status);
+            if (sorted.isEmpty()) {
+                if (body.getChildCount() == 0) line(a.getString(R.string.run_no_items));
+            } else {
+                LinearLayout card = Ui.column(a);
+                card.setBackground(Ui.rounded(Ui.cardColor(a), Ui.border(a), a, 12));
+                for (int i = 0; i < sorted.size(); i++) {
+                    SessionDialogs.SubagentRow r = sorted.get(i);
+                    int rank = com.masteryip.arkstudio.model.SessionActivityModel.statusSortRank(r.status);
+                    int fg = Ui.statusColor(a, r.status);
+                    int bg = Ui.statusSoft(a, r.status);
+                    LinearLayout rowView = Ui.compactPickerRow(
+                            a, r.label, null, r.statusLabel, fg, fg, bg, rank == 0, rank >= 4, true);
+                    Ui.clickable(rowView, v -> {
+                        if (r.open != null) r.open.run();
+                    });
+                    card.addView(rowView, Ui.lp(Ui.MATCH, Ui.WRAP));
+                    if (i < sorted.size() - 1) card.addView(Ui.divider(a));
+                }
+                body.addView(card, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 0, 0, 10));
+            }
+            if (!a.session.isReadOnly()) {
+                action(a.getString(R.string.sp_child),
+                        () -> dialogs.launch(SessionJobs.text(run, "task_ref"), run.optString("id")),
+                        false);
+            }
         });
     }
 

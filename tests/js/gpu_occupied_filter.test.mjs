@@ -25,8 +25,13 @@ test("occupied means one of this project's running jobs owns a GPU process (the 
   assert.equal(serverOccupied(s2, [job("j2", "gpu-n2", { status: "queued" })]), false);
   assert.equal(serverOccupied(s2, [job("j2", "gpu-n2", { status: "done" })]), false);
   assert.equal(serverOccupied(s2, [job("j2", "gpu-n1")]), false);
-  // A running job with no process on the GPU yet carries no highlight.
-  assert.equal(serverOccupied(s1, [job("j9", "gpu-n1")]), false);
+  // A running job allocated to a GPU on the server marks it occupied even when
+  // container/Ray processes do not expose ARK_GPU_JOB_ID on host /proc (aligned with Home pulse).
+  assert.equal(serverOccupied(s1, [job("j9", "gpu-n1")]), true);
+  // Server name matching is case- and whitespace-insensitive (aligned with runtime_pulse.go).
+  assert.equal(serverOccupied(s1, [job("j9", " GPU-N1 ")]), true);
+  // A job allocated only to an index not on this server does not match.
+  assert.equal(serverOccupied(s1, [job("j9", "gpu-n1", { gpu_indices: [7] })]), false);
 });
 
 test("off: every server in probe order, with the occupied count", () => {

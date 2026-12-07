@@ -6,6 +6,7 @@
 package chat
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"sync"
@@ -25,6 +26,15 @@ import (
 	"arkstudio/go/internal/store"
 )
 
+// UserChatStore persists one unified Assistant conversation per user across
+// all projects (backed by *org.Manager in org.sqlite3; T-0415).
+type UserChatStore interface {
+	ChatHistory(ctx context.Context, user string, limit int) ([]*pyjson.Object, error)
+	AddChat(ctx context.Context, user, role, content string, tools []any, meta *pyjson.Object) (*pyjson.Object, error)
+	ImportLegacyChat(ctx context.Context, user string, legacy []*pyjson.Object) error
+	ClearChat(ctx context.Context, user string) (int64, error)
+}
+
 // Handlers answers the Assistant routes for one server.
 type Handlers struct {
 	// Effective is App.effective_assistant() for the request's viewer.
@@ -43,6 +53,41 @@ type Handlers struct {
 	Docs func() *agentdocs.Set
 	// Sessions builds the authorized Agent Session bridge for one request (optional).
 	Sessions func(c api.Ctx, p *project.Project) chat.SessionBridge
+	// Runs tracks live /api/chat/stream executions for Detached execution, Stop & Steer (T-0397/T-0415).
+	Runs *RunRegistry
+	// UserChat stores each user's unified cross-project Assistant conversation (optional; falls back to p.Store).
+	UserChat UserChatStore
+}
+
+func (h *Handlers) loadChatHistory(ctx context.Context, p *project.Project, who string, limit int) ([]*pyjson.Object, error) {
+	if h.UserChat != nil {
+		rows, err := h.UserChat.ChatHistory(ctx, who, limit)
+		if err != nil {
+			return nil, err
+		}
+		if len(rows) > 0 || p == nil || p.Store == nil {
+			return rows, nil
+		}
+		return p.Store.ChatHistory(ctx, int64(limit), &who, h.LocalMode)
+	}
+	if p == nil || p.Store == nil {
+		return nil, nil
+	}
+	return p.Store.ChatHistory(ctx, int64(limit), &who, h.LocalMode)
+}
+
+func (h *Handlers) appendChatMessage(ctx context.Context, p *project.Project, who, role, content string, tools []any, meta *pyjson.Object) (*pyjson.Object, error) {
+	if h.UserChat != nil {
+		if role == "user" && p != nil && p.Store != nil {
+			if existing, err := h.UserChat.ChatHistory(ctx, who, 1); err == nil && len(existing) == 0 {
+				if legacy, err := p.Store.ChatHistory(ctx, 0, &who, h.LocalMode); err == nil && len(legacy) > 0 {
+					_ = h.UserChat.ImportLegacyChat(ctx, who, legacy)
+				}
+			}
+		}
+		return h.UserChat.AddChat(ctx, who, role, content, tools, meta)
+	}
+	return p.Store.AddChat(ctx, role, content, tools, meta, who)
 }
 
 // orDefault is `value or default`.
@@ -87,7 +132,7 @@ func (h *Handlers) chatGet(c api.Ctx, path string) error {
 		return err
 	}
 	who := c.Actor()
-	messages, err := p.Store.ChatHistory(c.Context(), limit, &who, h.LocalMode)
+	messages, err := h.loadChatHistory(c.Context(), p, who, int(limit))
 	if err != nil {
 		return err
 	}
@@ -114,24 +159,45 @@ func (h *Handlers) chatGet(c api.Ctx, path string) error {
 	if err != nil {
 		return err
 	}
-	c.OK(pyjson.NewObject("messages", list, "harness", harness, "assistant", public, "project", summary))
+	resp := pyjson.NewObject("messages", list, "harness", harness, "assistant", public, "project", summary)
+	if run := h.Runs.Active(who, ""); run != nil {
+		if runSummary := run.Summary(); runSummary != nil {
+			resp.Set("active_run", runSummary)
+		}
+	}
+	c.OK(resp)
 	return nil
 }
 
 // chatMessage is str(body.get("message") or "").strip() with its checks.
 func chatMessage(body *pyjson.Object) (string, error) {
+	msg, _, err := chatInput(body)
+	return msg, err
+}
+
+// chatInput parses `message` and optional `attachments` (T-0406).
+// Allows empty `message` when at least one valid attachment is supplied.
+func chatInput(body *pyjson.Object) (string, []chat.Attachment, error) {
+	atts, err := chat.ParseAttachments(body.Value("attachments"))
+	if err != nil {
+		return "", nil, api.Err(400, pyStr(err), "")
+	}
 	message := ""
 	if v := body.Value("message"); pyjson.Truthy(v) {
 		message = pyjson.Str(v)
 	}
 	message = pytext.Strip(message)
 	if message == "" {
-		return "", api.Err(400, "message is required", "")
+		if len(atts) > 0 {
+			message = chat.DefaultAttachmentPrompt(atts)
+		} else {
+			return "", nil, api.Err(400, "message is required", "")
+		}
 	}
 	if pytext.Len(message) > 8000 {
-		return "", api.Err(400, "message is too long", "")
+		return "", nil, api.Err(400, "message is too long", "")
 	}
-	return message, nil
+	return message, atts, nil
 }
 
 func (h *Handlers) chatEnv(c api.Ctx, p *project.Project, body *pyjson.Object, config *pyjson.Object, baseURL string, who string) *chat.Env {
@@ -152,8 +218,11 @@ func (h *Handlers) chatEnv(c api.Ctx, p *project.Project, body *pyjson.Object, c
 		sess = h.Sessions(c, p)
 	}
 	return &chat.Env{Ctx: c.RequestContext(), Store: p.Store, ProjectID: p.ID(), ProjectName: p.Name(), ProjectPath: p.Path, Config: config,
-		Infohub: hub, AgentToken: h.AgentToken(), BaseURL: baseURL, HistoryUser: &who, HistoryLegacy: h.LocalMode, Who: c.Who(p),
-		Scope: scope, Docs: docs, Sessions: sess}
+		Infohub: hub, AgentToken: h.AgentToken(), BaseURL: baseURL, HistoryUser: &who, HistoryLegacy: h.LocalMode,
+		HistoryLoader: func(ctx context.Context, limit int) ([]*pyjson.Object, error) {
+			return h.loadChatHistory(ctx, p, who, limit)
+		},
+		Who: c.Who(p), Scope: scope, Docs: docs, Sessions: sess}
 }
 
 // assistantMeta is the meta of the stored assistant reply.
@@ -195,7 +264,7 @@ func (h *Handlers) chatSend(c api.Ctx, body *pyjson.Object) error {
 	if err != nil {
 		return err
 	}
-	message, err := chatMessage(body)
+	message, atts, err := chatInput(body)
 	if err != nil {
 		return err
 	}
@@ -204,15 +273,27 @@ func (h *Handlers) chatSend(c api.Ctx, body *pyjson.Object) error {
 		return err
 	}
 	who := c.Actor()
-	user, err := p.Store.AddChat(c.Context(), "user", message, nil, pyjson.NewObject("source", "ui"), who)
-	if err != nil {
-		return err
+	ephemeral := pyjson.Truthy(body.Value("ephemeral"))
+	userMeta := pyjson.NewObject("source", "ui", "project_id", p.ID())
+	if am := chat.AttachmentMeta(atts); len(am) > 0 {
+		userMeta.Set("attachments", am)
+	}
+	var user *pyjson.Object
+	if !ephemeral {
+		user, err = h.appendChatMessage(c.Context(), p, who, "user", message, nil, userMeta)
+		if err != nil {
+			return err
+		}
 	}
 	host := c.Header("Host")
 	if host == "" {
 		host = "127.0.0.1"
 	}
-	result, err := h.chatEnv(c, p, body, config, "http://"+host, who).Run(message)
+	c.DetachFromRequestLimits()
+	env := h.chatEnv(c, p, body, config, "http://"+host, who)
+	env.Attachments = atts
+	env.Ephemeral = ephemeral
+	result, err := env.Run(message)
 	if err != nil {
 		err = chatErr(err)
 		var ve *pyerr.ValueError
@@ -229,10 +310,17 @@ func (h *Handlers) chatSend(c api.Ctx, body *pyjson.Object) error {
 	if err != nil {
 		return chatErr(err)
 	}
-	meta.Set("user", who)
-	assistantMsg, err := p.Store.AddChat(c.Context(), "assistant", pyjson.Str(result.Value("message")), toolsOf(result), meta, who)
-	if err != nil {
-		return err
+	meta.Set("user", who).Set("project_id", p.ID())
+	var assistantMsg *pyjson.Object
+	if !ephemeral {
+		saveCtx, saveCancel := context.WithTimeout(context.WithoutCancel(c.Context()), 15*time.Second)
+		defer saveCancel()
+		assistantMsg, err = h.appendChatMessage(saveCtx, p, who, "assistant", pyjson.Str(result.Value("message")), toolsOf(result), meta)
+		if err != nil {
+			return err
+		}
+	} else {
+		assistantMsg = pyjson.NewObject("role", "assistant", "content", pyjson.Str(result.Value("message")), "tools", toolsOf(result), "meta", meta)
 	}
 	harness, err := chat.HarnessStatus(config)
 	if err != nil {
@@ -278,17 +366,7 @@ func pyStr(err error) string {
 // from cutting /api/chat/stream during long reasoning or tool execution pauses.
 var streamPingInterval = 15 * time.Second
 
-// Stream is Handler._stream_chat + App.chat_stream (POST /api/chat/stream).
-func (h *Handlers) Stream(c api.Ctx) error {
-	body, err := c.ReadJSON()
-	if err != nil {
-		return err
-	}
-	host := c.Header("Host")
-	baseURL := ""
-	if host != "" {
-		baseURL = "http://" + host
-	}
+func startNDJSONWriter(c api.Ctx) (writeLine func([]byte) bool, stopPing func()) {
 	c.DetachFromRequestLimits()
 	st := c.StartRawStream([][2]string{
 		{"Content-Type", "application/x-ndjson; charset=utf-8"},
@@ -299,23 +377,24 @@ func (h *Handlers) Stream(c api.Ctx) error {
 	})
 	var writeMu sync.Mutex
 	failed := false
-	writeLine := func(line []byte) {
+	writeLine = func(line []byte) bool {
 		writeMu.Lock()
 		defer writeMu.Unlock()
 		if failed {
-			return
+			return false
 		}
 		st.SetWriteDeadline(time.Now().Add(30 * time.Second)) //nolint:errcheck
 		if _, err := st.Write(append(line, '\n')); err != nil {
 			failed = true
-			return
+			return false
 		}
 		if st.Flush() != nil {
 			failed = true
+			return false
 		}
+		return true
 	}
-	emit := func(event *pyjson.Object) { writeLine(pyjson.Dumps(event)) }
-	stopPing := make(chan struct{})
+	stopCh := make(chan struct{})
 	pingDone := make(chan struct{})
 	go func() {
 		defer close(pingDone)
@@ -327,30 +406,193 @@ func (h *Handlers) Stream(c api.Ctx) error {
 		pingPayload := pyjson.Dumps(pyjson.NewObject("type", "ping"))
 		for {
 			select {
-			case <-stopPing:
+			case <-stopCh:
 				return
-			case <-c.Context().Done():
+			case <-c.RequestContext().Done():
 				return
 			case <-ticker.C:
-				writeLine(pingPayload)
+				if !writeLine(pingPayload) {
+					return
+				}
 			}
 		}
 	}()
-	streamErr := h.chatStreamEvents(c, body, baseURL, emit)
-	close(stopPing)
-	<-pingDone
-	if streamErr != nil {
-		writeLine(pyjson.DumpsASCII(pyjson.NewObject("type", "error", "message", pyStr(streamErr))))
+	stopPing = func() {
+		close(stopCh)
+		<-pingDone
 	}
-	return nil
+	return writeLine, stopPing
 }
 
-func (h *Handlers) chatStreamEvents(c api.Ctx, body *pyjson.Object, baseURL string, emit func(*pyjson.Object)) error {
-	p, err := c.Require("write")
+// streamRunToClient replays buffered events of run and streams live events until
+// run finishes or the HTTP client disconnects (disconnecting NEVER cancels run).
+func (h *Handlers) streamRunToClient(c api.Ctx, run *ActiveRun) error {
+	replay, ch, unsub, closed := run.Subscribe()
+	defer unsub()
+	writeLine, stopPing := startNDJSONWriter(c)
+	defer stopPing()
+	for _, ev := range replay {
+		if !writeLine(pyjson.Dumps(ev)) {
+			return nil
+		}
+	}
+	if closed || ch == nil {
+		return nil
+	}
+	reqCtx := c.RequestContext()
+	for {
+		select {
+		case <-reqCtx.Done():
+			return nil
+		case ev, ok := <-ch:
+			if !ok {
+				return nil
+			}
+			if !writeLine(pyjson.Dumps(ev)) {
+				return nil
+			}
+		}
+	}
+}
+
+// Attach connects to the caller's in-flight detached Assistant run (GET /api/chat/stream).
+func (h *Handlers) Attach(c api.Ctx) error {
+	if _, err := c.Require("read"); err != nil {
+		return err
+	}
+	streamID := c.Query().First("stream_id", "")
+	run := h.Runs.Active(c.Actor(), streamID)
+	if run == nil {
+		writeLine, stopPing := startNDJSONWriter(c)
+		defer stopPing()
+		writeLine(pyjson.Dumps(pyjson.NewObject("type", "idle")))
+		return nil
+	}
+	return h.streamRunToClient(c, run)
+}
+
+// Stream is Handler._stream_chat + App.chat_stream (POST /api/chat/stream).
+// Normal Assistant turns run detached from the HTTP request context so leaving
+// the panel never cancels the model; ephemeral calls (AI Search) stay bound to
+// the request context and never touch the user's unified session.
+func (h *Handlers) Stream(c api.Ctx) error {
+	body, err := c.ReadJSON()
 	if err != nil {
 		return err
 	}
-	message, err := chatMessage(body)
+	host := c.Header("Host")
+	baseURL := ""
+	if host != "" {
+		baseURL = "http://" + host
+	}
+	if pyjson.Truthy(body.Value("ephemeral")) {
+		writeLine, stopPing := startNDJSONWriter(c)
+		defer stopPing()
+		emit := func(event *pyjson.Object) { writeLine(pyjson.Dumps(event)) }
+		if streamErr := h.chatEphemeralStream(c, body, baseURL, emit); streamErr != nil {
+			writeLine(pyjson.DumpsASCII(pyjson.NewObject("type", "error", "message", pyStr(streamErr))))
+		}
+		return nil
+	}
+	p, err := c.Require("write")
+	if err != nil {
+		writeLine, stopPing := startNDJSONWriter(c)
+		defer stopPing()
+		writeLine(pyjson.DumpsASCII(pyjson.NewObject("type", "error", "message", pyStr(err))))
+		return nil
+	}
+	message, atts, err := chatInput(body)
+	if err != nil {
+		writeLine, stopPing := startNDJSONWriter(c)
+		defer stopPing()
+		writeLine(pyjson.DumpsASCII(pyjson.NewObject("type", "error", "message", pyStr(err))))
+		return nil
+	}
+	config, err := h.Effective(c)
+	if err != nil {
+		writeLine, stopPing := startNDJSONWriter(c)
+		defer stopPing()
+		writeLine(pyjson.DumpsASCII(pyjson.NewObject("type", "error", "message", pyStr(err))))
+		return nil
+	}
+	who := c.Actor()
+	userMeta := pyjson.NewObject("source", "ui", "stream", true, "project_id", p.ID())
+	if am := chat.AttachmentMeta(atts); len(am) > 0 {
+		userMeta.Set("attachments", am)
+	}
+	user, err := h.appendChatMessage(c.Context(), p, who, "user", message, nil, userMeta)
+	if err != nil {
+		writeLine, stopPing := startNDJSONWriter(c)
+		defer stopPing()
+		writeLine(pyjson.DumpsASCII(pyjson.NewObject("type", "error", "message", pyStr(err))))
+		return nil
+	}
+	run, runCtx := h.Runs.StartDetached(p.ID(), who)
+	env := h.chatEnv(c, p, body, config, baseURL, who)
+	env.Ctx = runCtx
+	env.Attachments = atts
+	env.DrainSteer = run.DrainSteers
+	env.HasSteer = run.HasSteer
+
+	run.Publish(pyjson.NewObject("type", "user", "message", user))
+	run.Publish(pyjson.NewObject("type", "stream_start", "stream_id", run.ID))
+
+	go h.executeDetachedStream(run, env, p, config, who, user, message)
+	return h.streamRunToClient(c, run)
+}
+
+func (h *Handlers) executeDetachedStream(run *ActiveRun, env *chat.Env, p *project.Project, config *pyjson.Object, who string, user *pyjson.Object, message string) {
+	defer h.Runs.Finish(run)
+	result, err := env.Stream(message, run.Publish)
+	if err != nil {
+		if mapped := chatErr(err); isValueOrStore(mapped) {
+			run.Publish(pyjson.NewObject("type", "error", "message", pyStr(mapped)))
+			return
+		}
+		run.Publish(pyjson.NewObject("type", "error", "message", pyStr(err)))
+		return
+	}
+	meta, err := assistantMeta(result, config)
+	if err != nil {
+		run.Publish(pyjson.NewObject("type", "error", "message", pyStr(err)))
+		return
+	}
+	meta.Set("stream", true).Set("project_id", p.ID())
+	interrupted := pyjson.Truthy(result.Value("interrupted"))
+	if interrupted {
+		meta.Set("interrupted", true)
+	}
+	answer := ""
+	if v := result.Value("message"); pyjson.Truthy(v) {
+		answer = pyjson.Str(v)
+	}
+	meta.Set("reasoning", orEmptyStr(result.Value("reasoning")))
+	saveCtx, saveCancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer saveCancel()
+	assistantMsg, err := h.appendChatMessage(saveCtx, p, who, "assistant", answer, toolsOf(result), meta)
+	if err != nil {
+		run.Publish(pyjson.NewObject("type", "error", "message", pyStr(err)))
+		return
+	}
+	harness, err := chat.HarnessStatus(config)
+	if err != nil {
+		run.Publish(pyjson.NewObject("type", "error", "message", pyStr(err)))
+		return
+	}
+	doneEv := pyjson.NewObject("type", "done", "user", user, "assistant", assistantMsg, "harness", harness,
+		"refresh", pyjson.Truthy(result.Value("refresh")))
+	if interrupted {
+		doneEv.Set("interrupted", true)
+	}
+	run.Publish(doneEv)
+}
+
+func (h *Handlers) chatEphemeralStream(c api.Ctx, body *pyjson.Object, baseURL string, emit func(*pyjson.Object)) error {
+	p, err := c.Require("read")
+	if err != nil {
+		return err
+	}
+	message, atts, err := chatInput(body)
 	if err != nil {
 		return err
 	}
@@ -359,12 +601,10 @@ func (h *Handlers) chatStreamEvents(c api.Ctx, body *pyjson.Object, baseURL stri
 		return err
 	}
 	who := c.Actor()
-	user, err := p.Store.AddChat(c.Context(), "user", message, nil, pyjson.NewObject("source", "ui", "stream", true), who)
-	if err != nil {
-		return err
-	}
-	emit(pyjson.NewObject("type", "user", "message", user))
-	result, err := h.chatEnv(c, p, body, config, baseURL, who).Stream(message, emit)
+	env := h.chatEnv(c, p, body, config, baseURL, who)
+	env.Attachments = atts
+	env.Ephemeral = true
+	result, err := env.Stream(message, emit)
 	if err != nil {
 		if mapped := chatErr(err); isValueOrStore(mapped) {
 			emit(pyjson.NewObject("type", "error", "message", pyStr(mapped)))
@@ -376,22 +616,70 @@ func (h *Handlers) chatStreamEvents(c api.Ctx, body *pyjson.Object, baseURL stri
 	if err != nil {
 		return err
 	}
-	meta.Set("stream", true)
+	meta.Set("stream", true).Set("ephemeral", true).Set("reasoning", orEmptyStr(result.Value("reasoning")))
 	answer := ""
 	if v := result.Value("message"); pyjson.Truthy(v) {
 		answer = pyjson.Str(v)
 	}
-	meta.Set("reasoning", orEmptyStr(result.Value("reasoning")))
-	assistantMsg, err := p.Store.AddChat(c.Context(), "assistant", answer, toolsOf(result), meta, who)
-	if err != nil {
-		return err
-	}
+	assistantMsg := pyjson.NewObject("role", "assistant", "content", answer, "tools", toolsOf(result), "meta", meta)
 	harness, err := chat.HarnessStatus(config)
 	if err != nil {
 		return err
 	}
-	emit(pyjson.NewObject("type", "done", "user", user, "assistant", assistantMsg, "harness", harness,
+	emit(pyjson.NewObject("type", "done", "assistant", assistantMsg, "harness", harness,
 		"refresh", pyjson.Truthy(result.Value("refresh"))))
+	return nil
+}
+
+// Stop cancels the caller's active /api/chat/stream turn (POST /api/chat/stop).
+func (h *Handlers) Stop(c api.Ctx, body *pyjson.Object) error {
+	if _, err := c.Require("write"); err != nil {
+		return err
+	}
+	streamID := ""
+	if body != nil {
+		if v := body.Value("stream_id"); pyjson.Truthy(v) {
+			streamID = pyjson.Str(v)
+		}
+	}
+	stopped := h.Runs.Stop(c.Actor(), streamID)
+	c.OK(pyjson.NewObject("ok", true, "stopped", stopped))
+	return nil
+}
+
+// Steer injects a mid-turn follow-up message (with optional image/file attachments)
+// into the caller's active /api/chat/stream turn (POST /api/chat/steer).
+func (h *Handlers) Steer(c api.Ctx, body *pyjson.Object) error {
+	p, err := c.Require("write")
+	if err != nil {
+		return err
+	}
+	message, atts, err := chatInput(body)
+	if err != nil {
+		return err
+	}
+	streamID := ""
+	if body != nil {
+		if v := body.Value("stream_id"); pyjson.Truthy(v) {
+			streamID = pyjson.Str(v)
+		}
+	}
+	who := c.Actor()
+	run, ok := h.Runs.Steer(who, streamID, chat.SteerInput{Message: message, Attachments: atts})
+	if !ok {
+		c.OK(pyjson.NewObject("ok", true, "steered", false))
+		return nil
+	}
+	steerMeta := pyjson.NewObject("source", "ui", "stream", true, "steer", true, "project_id", p.ID())
+	if am := chat.AttachmentMeta(atts); len(am) > 0 {
+		steerMeta.Set("attachments", am)
+	}
+	userMsg, err := h.appendChatMessage(c.Context(), p, who, "user", message, nil, steerMeta)
+	if err != nil {
+		return err
+	}
+	run.Publish(pyjson.NewObject("type", "steer_queued", "user", userMsg, "message", message, "stream_id", run.ID))
+	c.OK(pyjson.NewObject("ok", true, "steered", true, "stream_id", run.ID, "user", userMsg))
 	return nil
 }
 

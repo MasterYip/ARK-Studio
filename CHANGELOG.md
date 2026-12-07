@@ -6,6 +6,33 @@ Notable changes to ARK Studio are recorded here. The format follows
 
 ## [Unreleased]
 
+## [2.3.2] - 2026-12-07
+
+### Added
+
+- **Unified Detached Assistant Session, Mid-Turn Steer & Multimodal Attachments**:
+  - Unified each user's interactive Assistant history across the full Assistant page (`#/chat`) and the sidebar/bottom dock into one shared server-backed session (while keeping AI Search, Inbox triage, and scheduled assistant runs ephemeral and isolated).
+  - Detached Assistant runs on the server (`GET /api/chat/stream` reattach, unlimited turn duration) so switching panels or reloading never interrupts an in-flight turn; added a single morphed Send / Stop / Steer composer button (matching Sessions' solid dark stop button) plus image paste, drag-and-drop, and file attachments in both initial prompts and mid-turn Steer (`POST /api/chat/steer`, `POST /api/chat/stop`).
+  - Added direct navigation from the Assistant header Settings button, composer model pill, and a prominent first-run **Configure API key** banner (on both the full Assistant page and sidebar dock) straight to **Settings → Assistant API** with auto-focus on the API Key field.
+  - Upgraded the Assistant backend & settings UI for universal OpenAI-compatible APIs (OpenAI, DeepSeek, OpenRouter, Qwen/DashScope, Ollama, vLLM, etc.): added one-click provider preset chips, dynamic provider/model labels, base URL trailing-slash normalization, and automatic HTTP 400/422 fallback when a provider/model rejects optional `reasoning_effort` or `temperature` parameters.
+- **ARK Worker Compute Tunnel (Phase 1)**:
+  - Added an opt-in outbound WebSocket compute tunnel (`ark-worker`) allowing remote GPU/CPU compute hosts behind NAT to register and execute compute jobs cleanly without inbound SSH exposure.
+- **Android Native App (`versionCode 68` · Detached Assistant Reattach/Steer/Multimodal, Compute Widget Parity, Wikilinks & Warm Orange Unread Tokens)**:
+  - Upgraded the Android Assistant with detached stream reattach, morphed Stop/Steer button, image/file attachments, and ephemeral AI Search isolation.
+  - Aligned Compute Load widgets with Me › Board blue owned-job highlights and occupied-only filtering, unified unread row highlights and non-clipping badges across Messages and Home feed, redesigned the sub-agent sheet and pickers, aligned `[[UID]]` / cross-project / media / session / task pills with Desktop, and synced the updated warm orange unread semantic palette (`ark_sem_unread*`).
+
+### Fixed
+
+- **Assistant Streaming Stability, Borderless Full-Width Layout & CJK Markdown**:
+  - Fixed a shared mutable `livePending` reference that caused doubled streaming tokens and broken Markdown tables/bold whenever both the Assistant page and sidebar dock were mounted; added `arkCjkStrong` in `markdown.js` so bold phrases bordering CJK punctuation (e.g. `**结论：**正文`) render cleanly instead of raw `**`.
+  - Fixed missing `clear` import in `assistant-composer.js` (`ReferenceError: Can't find variable: clear`), restored sidebar user bubble tokens (`--chat-bubble` / `--chat-surface`), removed the main Assistant page border and `760px` column cap in favor of a stable full-width layout with fixed `320px` right rail, and aligned the sidebar composer without a top divider.
+- **Warm Orange Unread Semantic Color System & Badge Accuracy**:
+  - Shifted the global `unread` semantic role in `design/color-tokens.json` from brick-red (`#c2410c`) to pure warm orange (`#c25400` solid / `#bc5100` base across Light, Dark, Dark-Soft, and High-Contrast while preserving WCAG AA/AAA contrast).
+  - Hydrated `refreshNeedsNew` in `app.js` and `simple-home.js` so the Home tab counter switches to grey (`seen`) once all pending items are read, and excluded archived, demo (`ark-demo`), hidden, and `only_mine`-filtered projects from the topbar project picker unread dot while dispatching `REVIEW_SEEN` on cross-project read actions.
+- **Sub-Agent Lifecycle, GPU Compute Occupancy, Inbox Triage & Workbench Polish**:
+  - Fixed parallel Antigravity sub-agents stuck in `running` via `CompletedAt` resolution, authoritative `manage_subagents(list)` settlement, and stripping uppercase `</SYSTEM_MESSAGE>` tags; folded settled sub-agents/background tasks by default in a compact popover.
+  - Aligned the Project GPU Compute panel's occupancy detection with the Home GPU card for allocated project jobs, removed the artificial token cap on Inbox triage with an inline compact project catalog and wrap-up turn to prevent `no_answer` fallbacks, tightened the narrow Agent Activity widget header/scale, and fixed the docked comments pane resize handle to use a top-edge grip.
+
 ## [2.3.1] - 2026-12-07
 
 ### Added

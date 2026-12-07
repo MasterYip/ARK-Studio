@@ -3,7 +3,7 @@
 
 :root,
 :root[data-theme="light"] {
-  --sem-unread: #c2410c; --sem-unread-solid: #c2410c; --sem-on-unread: #ffffff; --sem-unread-bg: #fff4ed; --sem-unread-soft: #fff4ed; --sem-unread-border: #f5c2a8;
+  --sem-unread: #bc5100; --sem-unread-solid: #c25400; --sem-on-unread: #ffffff; --sem-unread-bg: #fff7ed; --sem-unread-soft: #fff7ed; --sem-unread-border: #f7cba4;
   --sem-seen: #475569; --sem-seen-solid: #475569; --sem-on-seen: #ffffff; --sem-seen-bg: #eef1f5; --sem-seen-soft: #eef1f5; --sem-seen-border: #cbd5e1;
   --sem-warn: #b45309; --sem-warn-solid: #b45309; --sem-on-warn: #ffffff; --sem-warn-bg: #fef8e7; --sem-warn-soft: #fef8e7; --sem-warn-border: #f5d08a;
   --sem-error: #dc2626; --sem-error-solid: #dc2626; --sem-on-error: #ffffff; --sem-error-bg: #fff5f5; --sem-error-soft: #fff5f5; --sem-error-border: #f5b4b4;
@@ -13,11 +13,11 @@
   --sem-comment: #7c3aed; --sem-comment-solid: #7c3aed; --sem-on-comment: #ffffff; --sem-comment-bg: #f5efff; --sem-comment-soft: #f5efff; --sem-comment-border: #d2b6fa;
   --sem-assigned: #0f766e; --sem-assigned-solid: #0f766e; --sem-on-assigned: #ffffff; --sem-assigned-bg: #ebfbf8; --sem-assigned-soft: #ebfbf8; --sem-assigned-border: #8be5d3;
   --sem-seen-ink: #475569;
-  --sem-rank-1: #dc2626; --sem-rank-2: #c2410c; --sem-rank-3: #b45309;
+  --sem-rank-1: #dc2626; --sem-rank-2: #bc5100; --sem-rank-3: #b45309;
 }
 
 :root[data-theme="dark"] {
-  --sem-unread: #fb923c; --sem-unread-solid: #c2410c; --sem-on-unread: #ffffff; --sem-unread-bg: #3b1c0e; --sem-unread-soft: #3b1c0e; --sem-unread-border: #7c2d12;
+  --sem-unread: #fb923c; --sem-unread-solid: #c25400; --sem-on-unread: #ffffff; --sem-unread-bg: #3b200c; --sem-unread-soft: #3b200c; --sem-unread-border: #853a08;
   --sem-seen: #93a2b6; --sem-seen-solid: #334155; --sem-on-seen: #f8fafc; --sem-seen-bg: #232d3d; --sem-seen-soft: #232d3d; --sem-seen-border: #3b495e;
   --sem-warn: #f59e0b; --sem-warn-solid: #f59e0b; --sem-on-warn: #1f1300; --sem-warn-bg: #38260a; --sem-warn-soft: #38260a; --sem-warn-border: #78490b;
   --sem-error: #f87171; --sem-error-solid: #dc2626; --sem-on-error: #ffffff; --sem-error-bg: #3b151a; --sem-error-soft: #3b151a; --sem-error-border: #7f1d1d;
@@ -31,7 +31,7 @@
 }
 
 :root[data-theme="dark"][data-dark-soft="on"] {
-  --sem-unread: #d98452; --sem-unread-solid: #b54714; --sem-on-unread: #ffffff; --sem-unread-bg: #341c12; --sem-unread-soft: #341c12; --sem-unread-border: #6b3118;
+  --sem-unread: #df8c4e; --sem-unread-solid: #b5520a; --sem-on-unread: #ffffff; --sem-unread-bg: #341f10; --sem-unread-soft: #341f10; --sem-unread-border: #723914;
   --sem-seen: #93a2b6; --sem-seen-solid: #334155; --sem-on-seen: #f1f5f9; --sem-seen-bg: #232d3d; --sem-seen-soft: #232d3d; --sem-seen-border: #3b495e;
   --sem-warn: #cca04b; --sem-warn-solid: #cca04b; --sem-on-warn: #1f1300; --sem-warn-bg: #332610; --sem-warn-soft: #332610; --sem-warn-border: #694d1c;
   --sem-error: #d87a7a; --sem-error-solid: #b83838; --sem-on-error: #ffffff; --sem-error-bg: #34191d; --sem-error-soft: #34191d; --sem-error-border: #6e2a2d;
@@ -47,7 +47,7 @@
 :root[data-contrast="high"],
 :root[data-theme="high-contrast"],
 :root[data-theme="light"][data-contrast="high"] {
-  --sem-unread: #9a3412; --sem-unread-solid: #9a3412; --sem-on-unread: #ffffff; --sem-unread-bg: #fffaf5; --sem-unread-soft: #fffaf5; --sem-unread-border: #9a3412;
+  --sem-unread: #8c3f00; --sem-unread-solid: #8c3f00; --sem-on-unread: #ffffff; --sem-unread-bg: #fffaf5; --sem-unread-soft: #fffaf5; --sem-unread-border: #8c3f00;
   --sem-seen: #1e293b; --sem-seen-solid: #1e293b; --sem-on-seen: #ffffff; --sem-seen-bg: #f1f5f9; --sem-seen-soft: #f1f5f9; --sem-seen-border: #1e293b;
   --sem-warn: #78350f; --sem-warn-solid: #78350f; --sem-on-warn: #ffffff; --sem-warn-bg: #fffbeb; --sem-warn-soft: #fffbeb; --sem-warn-border: #78350f;
   --sem-error: #991b1b; --sem-error-solid: #991b1b; --sem-on-error: #ffffff; --sem-error-bg: #fef2f2; --sem-error-soft: #fef2f2; --sem-error-border: #991b1b;
@@ -57,11 +57,11 @@
   --sem-comment: #5b21b6; --sem-comment-solid: #5b21b6; --sem-on-comment: #ffffff; --sem-comment-bg: #f5f3ff; --sem-comment-soft: #f5f3ff; --sem-comment-border: #5b21b6;
   --sem-assigned: #115e59; --sem-assigned-solid: #115e59; --sem-on-assigned: #ffffff; --sem-assigned-bg: #f0fdfa; --sem-assigned-soft: #f0fdfa; --sem-assigned-border: #115e59;
   --sem-seen-ink: #1e293b;
-  --sem-rank-1: #991b1b; --sem-rank-2: #9a3412; --sem-rank-3: #78350f;
+  --sem-rank-1: #991b1b; --sem-rank-2: #8c3f00; --sem-rank-3: #78350f;
 }
 
 :root[data-theme="dark"][data-contrast="high"] {
-  --sem-unread: #fdba74; --sem-unread-solid: #fdba74; --sem-on-unread: #000000; --sem-unread-bg: #3b1c0e; --sem-unread-soft: #3b1c0e; --sem-unread-border: #fdba74;
+  --sem-unread: #fdba74; --sem-unread-solid: #fdba74; --sem-on-unread: #000000; --sem-unread-bg: #3b200c; --sem-unread-soft: #3b200c; --sem-unread-border: #fdba74;
   --sem-seen: #f1f5f9; --sem-seen-solid: #e2e8f0; --sem-on-seen: #000000; --sem-seen-bg: #1e293b; --sem-seen-soft: #1e293b; --sem-seen-border: #f1f5f9;
   --sem-warn: #fcd34d; --sem-warn-solid: #fcd34d; --sem-on-warn: #000000; --sem-warn-bg: #38260a; --sem-warn-soft: #38260a; --sem-warn-border: #fcd34d;
   --sem-error: #fca5a5; --sem-error-solid: #fca5a5; --sem-on-error: #000000; --sem-error-bg: #3b151a; --sem-error-soft: #3b151a; --sem-error-border: #fca5a5;

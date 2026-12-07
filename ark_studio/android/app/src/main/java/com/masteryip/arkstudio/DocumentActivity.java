@@ -109,7 +109,7 @@ public final class DocumentActivity extends BaseActivity {
                             return new WebResourceResponse(
                                     mime,
                                     mime.startsWith("text/") ? "utf-8" : null,
-                                    getAssets().open("document" + path));
+                                    RichDocumentView.openDocumentAsset(DocumentActivity.this, path));
                         } catch (IOException e) {
                             return missing();
                         }

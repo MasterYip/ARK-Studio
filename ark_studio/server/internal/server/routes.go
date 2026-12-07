@@ -559,14 +559,26 @@ func (c *reqCtx) doPatchDelete() error {
 	return apiErr(404, "Unknown endpoint: "+path, "")
 }
 
-// deleteChat is App.chat_clear: this user's Assistant history in this
-// project only (local mode: with the pre-v10 rows; T-0028).
+// deleteChat clears this user's unified Assistant history (and any legacy
+// project-local rows; T-0028 / T-0415).
 func (c *reqCtx) deleteChat() error {
 	p := c.routeProject
 	who := c.actor()
-	n, err := p.Store.ClearChat(c.ctx, who, c.app.Auth() == nil)
+	var orgCleared int64
+	if c.app.Org != nil {
+		var err error
+		orgCleared, err = c.app.Org.ClearChat(c.ctx, who)
+		if err != nil {
+			return err
+		}
+	}
+	storeCleared, err := p.Store.ClearChat(c.ctx, who, c.app.Auth() == nil)
 	if err != nil {
 		return err
+	}
+	n := orgCleared
+	if n == 0 {
+		n = storeCleared
 	}
 	logActor := "human:ui"
 	if who != "" {

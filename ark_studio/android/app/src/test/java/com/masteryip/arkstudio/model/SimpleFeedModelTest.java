@@ -609,7 +609,8 @@ public class SimpleFeedModelTest {
         assertTrue("Must retain clean Chinese prose", item.excerpt.contains("T-0203 Stage B3a 止损门控已完成"));
         assertEquals("Bare media:1186 and .apk links must NOT become blank image covers", 0, item.mediaCount());
         assertEquals("s_20261204_abc", item.authorSessionId);
-        assertEquals("MasterYip", item.authorLabel);
+        assertEquals("MasterYip/s_…04_abc", item.authorLabel);
+        assertTrue(item.authorIsAgent);
 
         // Truncated raw JSON string fallback
         assertEquals("T-0203 Stage B3a 止损门控",
@@ -624,7 +625,8 @@ public class SimpleFeedModelTest {
                 .put("body", "核心进展已完成验证。");
         SimpleFeedModel.FeedItem unitFeed = SimpleFeedModel.fromBoardItem(proj, unitItem, "review");
         assertEquals("s_202612011527280dc2ee", unitFeed.authorSessionId);
-        assertEquals("MasterYip", unitFeed.authorLabel);
+        assertEquals("MasterYip/s_…0dc2ee", unitFeed.authorLabel);
+        assertTrue(unitFeed.authorIsAgent);
     }
 
     @Test
@@ -1599,6 +1601,190 @@ public class SimpleFeedModelTest {
         assertEquals(SimpleFeedModel.TargetKind.AUTO_GROUP, enriched.targetKind);
         assertEquals("Check session launch sheet", enriched.reviewNote);
         assertEquals(Arrays.asList("T-0381", "T-0382", "F-0051"), enriched.groupMemberUids);
+    }
+
+    @Test
+    public void agentIdentityLabelsAndAuthorSessionExtractionCoverWorkedByOwnerSessionAndReplies() throws Exception {
+        // 1. Reply item preserves author_label (MasterYip/ARK_Android_A…) and marks isAgent = true
+        JSONObject board = new JSONObject().put("projects", new JSONArray()
+                .put(new JSONObject()
+                        .put("id", "prj_wm")
+                        .put("name", "WM HOI & Sandbox")
+                        .put("groups", new JSONObject()
+                                .put("reply", new JSONArray()
+                                        .put(new JSONObject()
+                                                .put("id", 701)
+                                                .put("uid", "D-0209")
+                                                .put("kind", "agent_reply")
+                                                .put("by", "agent:MasterYip")
+                                                .put("author_label", "MasterYip/WM-HOI")
+                                                .put("session", "s_20261206112233abcdef")
+                                                .put("title", "核对 WM-HOI 全线历史路线图")
+                                                .put("body", "分口径看非常清楚")
+                                                .put("new", true)
+                                                .put("updated_at", "2026-12-07T01:20:00Z"))))));
+
+        SimpleFeedModel.MessageQueues queues = SimpleFeedModel.parseMessageQueues(board);
+        assertEquals(1, queues.replies.size());
+        SimpleFeedModel.MessageItem reply = queues.replies.get(0);
+        assertEquals("MasterYip/WM-HOI", reply.authorName);
+        assertEquals("agent:MasterYip", reply.rawAuthor);
+        assertTrue(reply.isAgent);
+        assertEquals("D-0209", reply.unitUid);
+        assertEquals("", reply.sessionId);
+        assertEquals("s_20261206112233abcdef", reply.toFeedItem().authorSessionId);
+
+        // 2. extractAuthorSessionId covers owner_session, worked_by[], comments[], and members[]
+        JSONObject withOwner = new JSONObject()
+                .put("uid", "T-0228")
+                .put("owner_session", "s_owner_123456");
+        assertEquals("s_owner_123456", SimpleFeedModel.extractAuthorSessionId(withOwner));
+
+        JSONObject withWorkedBy = new JSONObject()
+                .put("uid", "T-0228")
+                .put("worked_by", new JSONArray()
+                        .put(new JSONObject()
+                                .put("session", "s_worker_abcdef")
+                                .put("label", "MasterYip/PredActorV2")));
+        assertEquals("s_worker_abcdef", SimpleFeedModel.extractAuthorSessionId(withWorkedBy));
+        assertEquals("MasterYip/PredActorV2", SimpleFeedModel.extractWorkedByLabel(withWorkedBy));
+
+        JSONObject withAgentComment = new JSONObject()
+                .put("uid", "T-0229")
+                .put("comments", new JSONArray()
+                        .put(new JSONObject().put("author", "MasterYip").put("author_kind", "user").put("body", "Question"))
+                        .put(new JSONObject().put("author", "agent:MasterYip").put("author_kind", "agent")
+                                .put("session", "s_comment_987654").put("body", "Answer")));
+        assertEquals("s_comment_987654", SimpleFeedModel.extractAuthorSessionId(withAgentComment));
+
+        JSONObject withMemberSession = new JSONObject()
+                .put("uid", "RG-18")
+                .put("members", new JSONArray()
+                        .put(new JSONObject().put("uid", "T-0228").put("owner_session", "s_member_654321")));
+        assertEquals("s_member_654321", SimpleFeedModel.extractAuthorSessionId(withMemberSession));
+
+        // 3. Exact GET /api/units/F-0032 shape: no worked_by, no owner_session, assignee=MasterYip,
+        //    0 comments, Agent identity lives in activity[] (actor_label + session)
+        JSONObject f0032UserEndpoint = new JSONObject()
+                .put("uid", "F-0032")
+                .put("assignee", "MasterYip")
+                .put("assignee_effective", "MasterYip")
+                .put("comments", new JSONArray())
+                .put("activity", new JSONArray()
+                        .put(new JSONObject()
+                                .put("action", "comment.create")
+                                .put("actor", "human:ui"))
+                        .put(new JSONObject()
+                                .put("action", "unit.needs")
+                                .put("actor", "agent:MasterYip")
+                                .put("actor_label", "MasterYip/qzserver")
+                                .put("session", "s_202612040950412a9eef")));
+        SimpleFeedModel.AuthorInfo f32Info = SimpleFeedModel.resolveUnitAuthor(
+                f0032UserEndpoint, null, null, "MasterYip", "");
+        assertTrue(f32Info.isAgent);
+        assertEquals("MasterYip/qzserver", f32Info.label);
+        assertEquals("s_202612040950412a9eef", f32Info.sessionId);
+        assertEquals("s_202612040950412a9eef", SimpleFeedModel.extractAuthorSessionId(f0032UserEndpoint));
+
+        // 4. worked_by[] skips passive writes=0 reader and selects actual writes>0 writer
+        JSONObject withPassiveReader = new JSONObject()
+                .put("uid", "F-0032")
+                .put("worked_by", new JSONArray()
+                        .put(new JSONObject()
+                                .put("actor", "agent:MasterYip")
+                                .put("label", "MasterYip/ARK_Android_A…")
+                                .put("session", "s_reader_111111")
+                                .put("status", "running")
+                                .put("writes", 0)
+                                .put("present", "reading"))
+                        .put(new JSONObject()
+                                .put("actor", "agent:MasterYip")
+                                .put("label", "MasterYip/qzserver")
+                                .put("session", "s_202612040950412a9eef")
+                                .put("status", "finished")
+                                .put("writes", 8)));
+        SimpleFeedModel.AuthorInfo writerInfo = SimpleFeedModel.resolveUnitAuthor(
+                withPassiveReader, null, null, "", "");
+        assertTrue(writerInfo.isAgent);
+        assertEquals("MasterYip/qzserver", writerInfo.label);
+        assertEquals("s_202612040950412a9eef", writerInfo.sessionId);
+        assertEquals("s_202612040950412a9eef", SimpleFeedModel.extractAuthorSessionId(withPassiveReader));
+
+        // 5. Pure human unit without Agent activity remains human (isAgent=false)
+        JSONObject humanUnit = new JSONObject()
+                .put("uid", "N-100")
+                .put("assignee", "MasterYip")
+                .put("activity", new JSONArray()
+                        .put(new JSONObject().put("action", "unit.create").put("actor", "human:MasterYip")));
+        SimpleFeedModel.AuthorInfo humanInfo = SimpleFeedModel.resolveUnitAuthor(
+                humanUnit, null, null, "", "");
+        assertFalse(humanInfo.isAgent);
+        assertEquals("MasterYip", humanInfo.label);
+
+        // 6. Review Group (RG-50) with bare created_by="agent:MasterYip" MUST NOT shadow real
+        //    session label from /api/me/board (fallbackRaw) or backfilled member unit activity[]
+        JSONObject rg50 = new JSONObject()
+                .put("id", "RG-50")
+                .put("created_by", "agent:MasterYip");
+        JSONObject boardRaw = new JSONObject()
+                .put("uid", "RG-50")
+                .put("by", "agent:MasterYip")
+                .put("by_label", "MasterYip/ARK_Android_A…")
+                .put("session", "s_20261130114140658bb8");
+        SimpleFeedModel.AuthorInfo rgFromBoard = SimpleFeedModel.resolveUnitAuthor(
+                null, rg50, boardRaw, "", "");
+        assertTrue(rgFromBoard.isAgent);
+        assertEquals("MasterYip/ARK_Android_A…", rgFromBoard.label);
+        assertEquals("s_20261130114140658bb8", rgFromBoard.sessionId);
+
+        JSONObject memberUnit = new JSONObject()
+                .put("uid", "F-0052")
+                .put("activity", new JSONArray().put(new JSONObject()
+                        .put("action", "unit.create")
+                        .put("actor", "agent:MasterYip")
+                        .put("actor_label", "MasterYip/ARK_Android_A…")
+                        .put("session", "s_20261130114140658bb8")));
+        SimpleFeedModel.AuthorInfo rgFromMember = SimpleFeedModel.resolveUnitAuthor(
+                memberUnit, rg50, null, "", "");
+        assertTrue(rgFromMember.isAgent);
+        assertEquals("MasterYip/ARK_Android_A…", rgFromMember.label);
+        assertEquals("s_20261130114140658bb8", rgFromMember.sessionId);
+
+        // 7. History / Bookmarks /api/units summary row ONLY carries assignee="MasterYip" (no activity[]).
+        //    - extractListRowAuthor() MUST NOT return assignee as the submitting author.
+        //    - Preview frame (loadedUnit == null, allowAssigneeFallback == false) MUST return empty AuthorInfo
+        //      so SimpleFeedDetailActivity shows a neutral placeholder instead of flashing MasterYip's human photo.
+        //    - Once GET /api/units/{uid} arrives with activity[], it resolves directly to the real Agent.
+        JSONObject listRowOnlyAssignee = new JSONObject()
+                .put("uid", "T-0396")
+                .put("title", "Remote GPU server bar")
+                .put("assignee", "MasterYip")
+                .put("assignee_effective", "MasterYip")
+                .put("status", "done");
+        assertEquals("", SimpleFeedModel.extractListRowAuthor(listRowOnlyAssignee));
+
+        SimpleFeedModel.AuthorInfo previewNoFlash = SimpleFeedModel.resolveUnitAuthor(
+                null, null, listRowOnlyAssignee, "", "", false);
+        assertFalse(previewNoFlash.isAgent);
+        assertEquals("", previewNoFlash.label);
+        assertEquals("", previewNoFlash.sessionId);
+
+        // If a list row DOES carry an explicit non-assignee Agent or human author, extractListRowAuthor preserves it.
+        JSONObject listRowWithRealAgent = new JSONObject()
+                .put("uid", "T-0396")
+                .put("assignee", "MasterYip")
+                .put("by_label", "MasterYip/ARK_Android_A…");
+        assertEquals("MasterYip/ARK_Android_A…", SimpleFeedModel.extractListRowAuthor(listRowWithRealAgent));
+
+        JSONObject listRowWithExplicitHumanAuthor = new JSONObject()
+                .put("uid", "N-200")
+                .put("assignee", "MasterYip")
+                .put("created_by", "MasterYip");
+        assertEquals("MasterYip", SimpleFeedModel.extractListRowAuthor(listRowWithExplicitHumanAuthor));
+        SimpleFeedModel.AuthorInfo previewExplicitHuman = SimpleFeedModel.resolveUnitAuthor(
+                null, null, listRowWithExplicitHumanAuthor, "", "", false);
+        assertFalse(previewExplicitHuman.isAgent);
+        assertEquals("MasterYip", previewExplicitHuman.label);
     }
 
     private static SimpleFeedModel.FeedItem makeUnit(String uid, String projectId, String kind, boolean unread) {

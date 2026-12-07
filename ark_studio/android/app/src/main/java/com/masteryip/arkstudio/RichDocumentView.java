@@ -23,8 +23,10 @@ import org.json.JSONObject;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
+import java.util.zip.GZIPInputStream;
 
 /**
  * Auto-sizing offline WebView surface for Markdown blocks containing LaTeX math (KaTeX)
@@ -39,6 +41,7 @@ final class RichDocumentView extends WebView {
     private final boolean dark;
     private WebMessagePort port;
     private boolean released;
+    private boolean readyReceived;
     private int lastHeightPx;
 
     static View create(Context c, String source, MarkdownView.LinkHandler links) {
@@ -75,6 +78,17 @@ final class RichDocumentView extends WebView {
                 bg & 0xffffff, text & 0xffffff, fontPx, link & 0xffffff);
     }
 
+    static InputStream openDocumentAsset(Context c, String path) throws IOException {
+        try {
+            return c.getAssets().open("document" + path);
+        } catch (IOException primary) {
+            if (!path.endsWith(".gz")) {
+                return new GZIPInputStream(c.getAssets().open("document" + path + ".gz"));
+            }
+            throw primary;
+        }
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     private RichDocumentView(Context c, String source, MarkdownView.LinkHandler links) {
         super(c);
@@ -84,7 +98,8 @@ final class RichDocumentView extends WebView {
                 & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
 
         setBackgroundColor(Ui.cardColor(c));
-        setLayerType(LAYER_TYPE_HARDWARE, null);
+        // Do NOT force LAYER_TYPE_HARDWARE: tall Markdown/Mermaid documents exceed GL_MAX_TEXTURE_SIZE
+        // on mobile GPUs and silently drop rendering; Chromium's default GPU tile compositor handles any height.
         setVerticalScrollBarEnabled(false);
         setHorizontalScrollBarEnabled(false);
         setOverScrollMode(OVER_SCROLL_NEVER);
@@ -132,7 +147,7 @@ final class RichDocumentView extends WebView {
                     return new WebResourceResponse(
                             mime,
                             mime.startsWith("text/") ? "utf-8" : null,
-                            c.getAssets().open("document" + path));
+                            openDocumentAsset(c, path));
                 } catch (IOException e) {
                     return missing();
                 }
@@ -169,6 +184,16 @@ final class RichDocumentView extends WebView {
             public void onPageFinished(WebView view, String url) {
                 if (released || !PAGE_URL.equals(url)) return;
                 connectAndRender();
+                postDelayed(() -> {
+                    if (!released && !readyReceived) {
+                        connectAndRender();
+                        postDelayed(() -> {
+                            if (!released && !readyReceived) {
+                                fallbackDirectRender();
+                            }
+                        }, 600);
+                    }
+                }, 450);
             }
         });
 
@@ -217,6 +242,7 @@ final class RichDocumentView extends WebView {
                     JSONObject event = new JSONObject(message.getData());
                     String type = event.optString("type");
                     if ("ready".equals(type)) {
+                        readyReceived = true;
                         JSONObject cmd = new JSONObject()
                                 .put("type", "render")
                                 .put("source", source)
@@ -233,11 +259,92 @@ final class RichDocumentView extends WebView {
                                 post(() -> applyMeasuredHeight(px));
                             }
                         }
+                    } else if ("diagram".equals(type)) {
+                        String svg = event.optString("svg", "");
+                        boolean diagramDark = event.optBoolean("dark", dark);
+                        if (!svg.isEmpty()) {
+                            post(() -> showDiagramZoomDialog(getContext(), svg, diagramDark));
+                        }
                     }
                 } catch (JSONException ignored) {}
             }
         });
         postWebMessage(new WebMessage("ark-doc-connect", new WebMessagePort[]{pair[1]}), Uri.parse(ORIGIN));
+    }
+
+    private void fallbackDirectRender() {
+        if (released) return;
+        String data = JSONObject.quote(source)
+                .replace("\u2028", "\\u2028")
+                .replace("\u2029", "\\u2029");
+        String js = "window.arkNoteDark=" + dark
+                + ";document.body.classList.add('embedded');"
+                + "if(window.renderArkNote){window.renderArkNote(" + data + ");}";
+        evaluateJavascript(js, value -> postDelayed(() -> {
+            if (released) return;
+            evaluateJavascript("(function(){var m=document.querySelector('main');return m?Math.ceil(Math.max(m.offsetHeight,m.getBoundingClientRect().height,24)):0;})()", hVal -> {
+                if (released || hVal == null) return;
+                try {
+                    int cssH = Math.round(Float.parseFloat(hVal.replace("\"", "").trim()));
+                    if (cssH > 0) {
+                        int px = Math.max(Ui.dp(getContext(), 36),
+                                Math.round(cssH * getResources().getDisplayMetrics().density) + Ui.dp(getContext(), 4));
+                        if (Math.abs(px - lastHeightPx) >= 2) {
+                            lastHeightPx = px;
+                            applyMeasuredHeight(px);
+                        }
+                    }
+                } catch (NumberFormatException ignored) {}
+            });
+        }, 350));
+    }
+
+    /** Opens a full-screen interactive pinch-to-zoom preview dialog for a rendered Mermaid SVG. */
+    static void showDiagramZoomDialog(Context c, String svgHtml, boolean dark) {
+        if (c == null || svgHtml == null || svgHtml.trim().isEmpty()) return;
+        android.app.Dialog dialog = new android.app.Dialog(c, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
+        android.widget.LinearLayout root = Ui.column(c);
+        int bg = dark ? 0xFF0D1117 : 0xFFFFFFFF;
+        int fg = dark ? 0xFFE6EDF3 : 0xFF1A2231;
+        root.setBackgroundColor(bg);
+
+        android.widget.LinearLayout bar = Ui.row(c);
+        bar.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        bar.setPadding(Ui.dp(c, 16), Ui.dp(c, 12), Ui.dp(c, 12), Ui.dp(c, 10));
+        bar.addView(Ui.label(c, "Mermaid", 16f, fg, true), Ui.lp(0, Ui.WRAP, 1f));
+        android.widget.TextView closeBtn = Ui.mediumLabel(c, "✕", 18f, fg);
+        closeBtn.setPadding(Ui.dp(c, 10), Ui.dp(c, 6), Ui.dp(c, 10), Ui.dp(c, 6));
+        Ui.clickable(closeBtn, v -> dialog.dismiss());
+        bar.addView(closeBtn, Ui.lp(Ui.WRAP, Ui.WRAP));
+        root.addView(bar, Ui.lp(Ui.MATCH, Ui.WRAP));
+        root.addView(Ui.divider(c));
+
+        WebView zoomView = new WebView(c);
+        ThemeGuard.afterWebViewCreated(c);
+        zoomView.setBackgroundColor(bg);
+        zoomView.getSettings().setAllowFileAccess(false);
+        zoomView.getSettings().setAllowContentAccess(false);
+        zoomView.getSettings().setJavaScriptEnabled(false);
+        zoomView.getSettings().setBuiltInZoomControls(true);
+        zoomView.getSettings().setDisplayZoomControls(false);
+        zoomView.getSettings().setSupportZoom(true);
+        zoomView.getSettings().setUseWideViewPort(true);
+        zoomView.getSettings().setLoadWithOverviewMode(true);
+        String bgHex = String.format(Locale.ROOT, "#%06x", bg & 0xffffff);
+        String html = "<!doctype html><html><head><meta charset='utf-8'>"
+                + "<meta name='viewport' content='width=device-width,initial-scale=1,minimum-scale=0.25,maximum-scale=6,user-scalable=yes'>"
+                + "<meta http-equiv='Content-Security-Policy' content=\"default-src 'none'; style-src 'unsafe-inline'; img-src data:;\">"
+                + "<style>html,body{margin:0;padding:16px;background:" + bgHex + ";display:flex;align-items:center;justify-content:center;min-height:100vh;box-sizing:border-box;}"
+                + "svg{display:block;max-width:none;height:auto;}</style>"
+                + "</head><body>" + svgHtml + "</body></html>";
+        zoomView.loadDataWithBaseURL(ORIGIN + "/", html, "text/html", "utf-8", null);
+        root.addView(zoomView, Ui.lp(Ui.MATCH, 0, 1f));
+
+        dialog.setOnDismissListener(d -> {
+            try { zoomView.destroy(); } catch (RuntimeException ignored) {}
+        });
+        dialog.setContentView(root);
+        dialog.show();
     }
 
     private void applyMeasuredHeight(int px) {

@@ -10,7 +10,7 @@
 import { h, clear } from "./dom.js";
 import { t } from "./i18n.js";
 import { icon } from "./icons.js";
-import { sessionActivity, activityList, activitySignature } from "./session-activity-model.js";
+import { sessionActivity, activityList, activitySignature, partitionActivityRows } from "./session-activity-model.js";
 import { fmtDuration } from "./session-thread-parts.js";
 
 const STATUS_KEYS = {
@@ -54,6 +54,7 @@ export function createActivityChips({ onOpenItem = () => {}, onOpenSession = () 
   let activity = sessionActivity([]);
   let signature = "";
   let open = "";        // "", "subagent", "background"
+  let expandedSettled = { subagent: false, background: false };
   let ticker = null;
 
   const agentChip = h("button", { class: "sa-chip", type: "button", hidden: true, dataset: { activityChip: "subagent" },
@@ -90,14 +91,44 @@ export function createActivityChips({ onOpenItem = () => {}, onOpenSession = () 
     onOpenAgent: onOpenAgent ? (entry) => { close(); onOpenAgent(entry); } : null,
   };
 
-  function section(kind) {
+  function sectionTitleKey(kind) {
+    return kind === "background" ? "session.activity.background_title" : "session.activity.subagents_title";
+  }
+
+  function section(kind, { showHeading = true } = {}) {
     const rows = activityList(activity, kind);
     if (!rows.length) return null;
-    return h("section", { class: "sa-section", dataset: { activitySection: kind } },
-      h("h5", null, icon(KIND_ICON[kind], "sm"),
-        t(kind === "background" ? "session.activity.background_title" : "session.activity.subagents_title"),
-        h("span", { class: "sa-count" }, rows.length)),
-      rows.map((entry) => activityRow(entry, callbacks)));
+    const { active, folded, visible } = partitionActivityRows(rows);
+    const expanded = Boolean(expandedSettled[kind]);
+    const nodes = visible.map((entry) => activityRow(entry, callbacks));
+    if (folded.length > 0) {
+      const labelKey = expanded
+        ? "session.activity.hide_settled"
+        : active.length > 0
+          ? "session.activity.show_settled"
+          : "session.activity.show_more_settled";
+      const toggleBtn = h("button", {
+        class: `sa-fold-btn ${expanded ? "is-open" : ""}`.trim(),
+        type: "button",
+        "aria-expanded": expanded ? "true" : "false",
+        dataset: { activityFold: kind },
+        onclick: () => {
+          expandedSettled[kind] = !expandedSettled[kind];
+          paintList();
+        },
+      },
+        icon(expanded ? "chevron" : "chevronRight", "sm"),
+        h("span", null, t(labelKey, { n: folded.length })));
+      nodes.push(toggleBtn);
+      if (expanded) {
+        nodes.push(h("div", { class: "sa-fold-list" }, folded.map((entry) => activityRow(entry, callbacks))));
+      }
+    }
+    return h("section", { class: `sa-section ${showHeading ? "" : "is-primary"}`.trim(), dataset: { activitySection: kind } },
+      showHeading
+        ? h("h5", null, icon(KIND_ICON[kind], "sm"), t(sectionTitleKey(kind)), h("span", { class: "sa-count" }, rows.length))
+        : null,
+      nodes);
   }
 
   function paintList() {
@@ -105,12 +136,24 @@ export function createActivityChips({ onOpenItem = () => {}, onOpenSession = () 
     list.hidden = !open;
     if (!open) return;
     const order = open === "background" ? ["background", "subagent"] : ["subagent", "background"];
+    const populated = order.filter((kind) => activityList(activity, kind).length > 0);
+    const primaryKind = populated[0] || open;
+    const primaryRows = activityList(activity, primaryKind);
+    const primaryRunning = primaryRows.filter((entry) => entry.status === "running").length;
     list.append(h("div", { class: "sa-pop-head" },
-      h("span", { class: "spacer" }),
-      h("button", { class: "icon-btn", type: "button", title: t("action.close"), "aria-label": t("action.close"), onclick: close }, icon("x", "sm"))));
-    const sections = order.map(section).filter(Boolean);
-    if (!sections.length) list.append(h("div", { class: "sa-empty" }, t("session.activity.none")));
-    list.append(...sections);
+      h("div", { class: "sa-pop-title" },
+        icon(KIND_ICON[primaryKind], "sm"),
+        h("span", null, t(sectionTitleKey(primaryKind))),
+        primaryRunning > 0
+          ? h("span", { class: "sa-count is-running" }, t("session.activity.running_badge", { n: primaryRunning }))
+          : null,
+        h("span", { class: "sa-count" }, primaryRows.length)),
+      h("button", { class: "icon-btn sa-pop-close", type: "button", title: t("action.close"), "aria-label": t("action.close"), onclick: close }, icon("x", "sm"))));
+    const body = h("div", { class: "sa-pop-body" });
+    const sections = populated.map((kind, idx) => section(kind, { showHeading: idx > 0 })).filter(Boolean);
+    if (!sections.length) body.append(h("div", { class: "sa-empty" }, t("session.activity.none")));
+    else body.append(...sections);
+    list.append(body);
   }
 
   // Elapsed times of running entries tick while the list is open.

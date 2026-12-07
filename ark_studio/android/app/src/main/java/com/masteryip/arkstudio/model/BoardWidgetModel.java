@@ -6,10 +6,12 @@ import org.json.JSONObject;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Pure-Java responsive layout selector, snapshot model, interaction state machine, and
@@ -113,6 +115,8 @@ public final class BoardWidgetModel {
         public final int totalGpus;
         public final int utilPct;
         public final int memPct;
+        public final int ownUtilPct;
+        public final int ownMemPct;
         public final List<GpuSlotRow> slots;
 
         public GpuServerRow(
@@ -124,6 +128,20 @@ public final class BoardWidgetModel {
                 int utilPct,
                 int memPct,
                 List<GpuSlotRow> slots) {
+            this(name, occupiedByUs, oursGpus, freeGpus, totalGpus, utilPct, memPct, 0, 0, slots);
+        }
+
+        public GpuServerRow(
+                String name,
+                boolean occupiedByUs,
+                int oursGpus,
+                int freeGpus,
+                int totalGpus,
+                int utilPct,
+                int memPct,
+                int ownUtilPct,
+                int ownMemPct,
+                List<GpuSlotRow> slots) {
             this.name = (name == null || name.trim().isEmpty()) ? "GPU" : name.trim();
             this.occupiedByUs = occupiedByUs;
             this.oursGpus = Math.max(0, oursGpus);
@@ -131,9 +149,24 @@ public final class BoardWidgetModel {
             this.totalGpus = Math.max(0, totalGpus);
             this.utilPct = Math.max(0, Math.min(100, utilPct));
             this.memPct = Math.max(0, Math.min(100, memPct));
+            this.ownUtilPct = Math.max(0, Math.min(100, ownUtilPct));
+            this.ownMemPct = Math.max(0, Math.min(100, ownMemPct));
             this.slots = slots == null
                     ? Collections.emptyList()
                     : Collections.unmodifiableList(new ArrayList<>(slots));
+        }
+
+        /** True when this server is currently occupied by our active tasks (mirrors HomeBoardCompactFormat). */
+        public boolean isOccupiedByCurrentTasks() {
+            if (occupiedByUs || oursGpus > 0 || ownUtilPct > 0 || ownMemPct > 0) {
+                return true;
+            }
+            for (GpuSlotRow slot : slots) {
+                if (slot != null && slot.ours) {
+                    return true;
+                }
+            }
+            return false;
         }
     }
 
@@ -216,6 +249,8 @@ public final class BoardWidgetModel {
         public final int gpuTotal;
         public final int gpuUtilPct;
         public final int gpuMemPct;
+        public final int gpuOwnUtilPct;
+        public final int gpuOwnMemPct;
         public final int gpuRunning;
         public final int gpuQueued;
         public final int gpuFailed;
@@ -297,7 +332,7 @@ public final class BoardWidgetModel {
             this(signedIn, scopeLabel, health,
                     needsTotal, needsUnread, needsApproval, needsAcceptance, needsDecision, needsReplies, needsAgent,
                     agentsRunning, agentsWaiting, agentsErrored, agentsTotal,
-                    gpuValue, gpuServerName, gpuOurs, gpuFree, gpuTotal, gpuUtilPct, gpuMemPct,
+                    gpuValue, gpuServerName, gpuOurs, gpuFree, gpuTotal, gpuUtilPct, gpuMemPct, 0, 0,
                     gpuRunning, gpuQueued, gpuFailed, devicesOnline, devicesTotal,
                     tokenTotal1h, tokenPeakBucket, tokenBuckets, updatedAtMs,
                     topAgents, gpuSlots, Collections.emptyList(), topDevices, topActions);
@@ -339,6 +374,53 @@ public final class BoardWidgetModel {
                 List<GpuServerRow> gpuServers,
                 List<DeviceRow> topDevices,
                 List<ActionRow> topActions) {
+            this(signedIn, scopeLabel, health,
+                    needsTotal, needsUnread, needsApproval, needsAcceptance, needsDecision, needsReplies, needsAgent,
+                    agentsRunning, agentsWaiting, agentsErrored, agentsTotal,
+                    gpuValue, gpuServerName, gpuOurs, gpuFree, gpuTotal, gpuUtilPct, gpuMemPct, 0, 0,
+                    gpuRunning, gpuQueued, gpuFailed, devicesOnline, devicesTotal,
+                    tokenTotal1h, tokenPeakBucket, tokenBuckets, updatedAtMs,
+                    topAgents, gpuSlots, gpuServers, topDevices, topActions);
+        }
+
+        public Snapshot(
+                boolean signedIn,
+                String scopeLabel,
+                String health,
+                int needsTotal,
+                int needsUnread,
+                int needsApproval,
+                int needsAcceptance,
+                int needsDecision,
+                int needsReplies,
+                int needsAgent,
+                int agentsRunning,
+                int agentsWaiting,
+                int agentsErrored,
+                int agentsTotal,
+                String gpuValue,
+                String gpuServerName,
+                int gpuOurs,
+                int gpuFree,
+                int gpuTotal,
+                int gpuUtilPct,
+                int gpuMemPct,
+                int gpuOwnUtilPct,
+                int gpuOwnMemPct,
+                int gpuRunning,
+                int gpuQueued,
+                int gpuFailed,
+                int devicesOnline,
+                int devicesTotal,
+                long tokenTotal1h,
+                long tokenPeakBucket,
+                long[] tokenBuckets,
+                long updatedAtMs,
+                List<AgentRow> topAgents,
+                List<GpuSlotRow> gpuSlots,
+                List<GpuServerRow> gpuServers,
+                List<DeviceRow> topDevices,
+                List<ActionRow> topActions) {
             this.signedIn = signedIn;
             this.scopeLabel = scopeLabel == null ? "" : scopeLabel.trim();
             this.health = health == null ? "idle" : health.trim();
@@ -360,6 +442,8 @@ public final class BoardWidgetModel {
             this.gpuTotal = Math.max(0, gpuTotal);
             this.gpuUtilPct = Math.max(0, Math.min(100, gpuUtilPct));
             this.gpuMemPct = Math.max(0, Math.min(100, gpuMemPct));
+            this.gpuOwnUtilPct = Math.max(0, Math.min(100, gpuOwnUtilPct));
+            this.gpuOwnMemPct = Math.max(0, Math.min(100, gpuOwnMemPct));
             this.gpuRunning = Math.max(0, gpuRunning);
             this.gpuQueued = Math.max(0, gpuQueued);
             this.gpuFailed = Math.max(0, gpuFailed);
@@ -382,7 +466,8 @@ public final class BoardWidgetModel {
                         this.gpuServerName.isEmpty() ? "GPU" : this.gpuServerName,
                         this.gpuOurs > 0, this.gpuOurs, this.gpuFree,
                         Math.max(this.gpuTotal, this.gpuSlots.size()),
-                        this.gpuUtilPct, this.gpuMemPct, this.gpuSlots));
+                        this.gpuUtilPct, this.gpuMemPct,
+                        this.gpuOwnUtilPct, this.gpuOwnMemPct, this.gpuSlots));
             } else {
                 this.gpuServers = Collections.emptyList();
             }
@@ -434,19 +519,35 @@ public final class BoardWidgetModel {
                 gpuVal = pulse.gpu.configured ? "0" : "—";
             }
 
+            // Align occupancy strictly with Me > Board > GPU > Load (HomeBoardCompactFormat)
+            Set<HomePulseModel.GpuServer> occupiedSet = Collections.newSetFromMap(new IdentityHashMap<>());
+            occupiedSet.addAll(HomeBoardCompactFormat.filterOccupiedGpuServers(pulse.gpu));
+
             // Collect up to MAX_WIDGET_GPU_SERVERS GPU servers (occupied-by-us & busiest first)
             List<HomePulseModel.GpuServer> sortedSrvs = new ArrayList<>();
             for (HomePulseModel.GpuServer srv : pulse.gpu.servers) {
                 if (srv != null) sortedSrvs.add(srv);
             }
             sortedSrvs.sort((a, b) -> {
-                if (a.occupiedByUs != b.occupiedByUs) return a.occupiedByUs ? -1 : 1;
+                boolean occA = a.occupiedByUs || occupiedSet.contains(a);
+                boolean occB = b.occupiedByUs || occupiedSet.contains(b);
+                if (occA != occB) return occA ? -1 : 1;
                 int busyA = Math.max(0, a.totalGpus - a.freeGpus);
                 int busyB = Math.max(0, b.totalGpus - b.freeGpus);
                 if (busyA != busyB) return Integer.compare(busyB, busyA);
                 if (a.slots.size() != b.slots.size()) return Integer.compare(b.slots.size(), a.slots.size());
                 return a.name.compareToIgnoreCase(b.name);
             });
+
+            double weightedOwnUtilSum = 0.0;
+            double weightedOwnMemSum = 0.0;
+            int totalWeight = 0;
+            for (HomePulseModel.GpuServer srv : sortedSrvs) {
+                int w = Math.max(1, Math.max(srv.totalGpus, srv.slots.size()));
+                weightedOwnUtilSum += Math.max(0.0, srv.ownUtilPct) * w;
+                weightedOwnMemSum += Math.max(0.0, srv.ownMemPct) * w;
+                totalWeight += w;
+            }
 
             List<GpuServerRow> serverRows = new ArrayList<>();
             for (HomePulseModel.GpuServer srv : sortedSrvs) {
@@ -457,14 +558,17 @@ public final class BoardWidgetModel {
                             (int) Math.round(s.memPct), s.ours, s.free));
                     if (srvSlots.size() >= MAX_WIDGET_GPU_SLOTS_PER_SERVER) break;
                 }
+                boolean occupied = srv.occupiedByUs || occupiedSet.contains(srv);
                 serverRows.add(new GpuServerRow(
                         srv.name,
-                        srv.occupiedByUs,
+                        occupied,
                         srv.oursGpus,
                         srv.freeGpus,
                         Math.max(srv.totalGpus, srvSlots.size()),
                         (int) Math.round(srv.avgUtilPct),
                         (int) Math.round(srv.avgMemPct),
+                        (int) Math.round(srv.ownUtilPct),
+                        (int) Math.round(srv.ownMemPct),
                         srvSlots));
                 if (serverRows.size() >= MAX_WIDGET_GPU_SERVERS) break;
             }
@@ -483,6 +587,12 @@ public final class BoardWidgetModel {
                     : (primarySrv != null ? primarySrv.avgUtilPct : 0.0));
             int gpuMem = (int) Math.round(pulse.gpu.avgMemPct > 0 ? pulse.gpu.avgMemPct
                     : (primarySrv != null ? primarySrv.avgMemPct : 0.0));
+            int gpuOwnUtil = totalWeight > 0
+                    ? Math.min(gpuUtil, (int) Math.round(weightedOwnUtilSum / totalWeight))
+                    : 0;
+            int gpuOwnMem = totalWeight > 0
+                    ? Math.min(gpuMem, (int) Math.round(weightedOwnMemSum / totalWeight))
+                    : 0;
 
             // Downsample total token series & match per-session series
             long[] totalBuckets = HomePulseModel.downsampleBuckets(pulse.tokenSeries.buckets, SWIMLANE_CELLS);
@@ -540,6 +650,8 @@ public final class BoardWidgetModel {
                     gpuTotal,
                     gpuUtil,
                     gpuMem,
+                    gpuOwnUtil,
+                    gpuOwnMem,
                     pulse.gpu.running,
                     pulse.gpu.queued,
                     pulse.gpu.failed,
@@ -562,6 +674,7 @@ public final class BoardWidgetModel {
                     needsTotal, needsUnread, needsApproval, needsAcceptance, needsDecision, needsReplies, needsAgent,
                     agentsRunning, agentsWaiting, agentsErrored, agentsTotal,
                     gpuValue, gpuServerName, gpuOurs, gpuFree, gpuTotal, gpuUtilPct, gpuMemPct,
+                    gpuOwnUtilPct, gpuOwnMemPct,
                     gpuRunning, gpuQueued, gpuFailed,
                     devicesOnline, devicesTotal,
                     tokenTotal1h, tokenPeakBucket, tokenBuckets, updatedAtMs,
@@ -576,6 +689,7 @@ public final class BoardWidgetModel {
                     safeTotal, safeUnread, needsApproval, needsAcceptance, needsDecision, needsReplies, needsAgent,
                     agentsRunning, agentsWaiting, agentsErrored, agentsTotal,
                     gpuValue, gpuServerName, gpuOurs, gpuFree, gpuTotal, gpuUtilPct, gpuMemPct,
+                    gpuOwnUtilPct, gpuOwnMemPct,
                     gpuRunning, gpuQueued, gpuFailed,
                     devicesOnline, devicesTotal,
                     tokenTotal1h, tokenPeakBucket, tokenBuckets, updatedAtMs,
@@ -606,6 +720,8 @@ public final class BoardWidgetModel {
                         .put("gpu_total", gpuTotal)
                         .put("gpu_util", gpuUtilPct)
                         .put("gpu_mem", gpuMemPct)
+                        .put("gpu_own_util", gpuOwnUtilPct)
+                        .put("gpu_own_mem", gpuOwnMemPct)
                         .put("gpu_running", gpuRunning)
                         .put("gpu_queued", gpuQueued)
                         .put("gpu_failed", gpuFailed)
@@ -656,6 +772,8 @@ public final class BoardWidgetModel {
                             .put("total_gpus", srv.totalGpus)
                             .put("util", srv.utilPct)
                             .put("mem", srv.memPct)
+                            .put("own_util", srv.ownUtilPct)
+                            .put("own_mem", srv.ownMemPct)
                             .put("slots", subSlots));
                 }
                 o.put("gpu_servers", srvArr);
@@ -742,6 +860,8 @@ public final class BoardWidgetModel {
                             srvObj.optInt("total_gpus", subSlots.size()),
                             srvObj.optInt("util", 0),
                             srvObj.optInt("mem", 0),
+                            srvObj.optInt("own_util", 0),
+                            srvObj.optInt("own_mem", 0),
                             subSlots));
                 }
                 List<DeviceRow> devs = new ArrayList<>();
@@ -794,6 +914,8 @@ public final class BoardWidgetModel {
                         o.optInt("gpu_total", 0),
                         o.optInt("gpu_util", 0),
                         o.optInt("gpu_mem", 0),
+                        o.optInt("gpu_own_util", 0),
+                        o.optInt("gpu_own_mem", 0),
                         o.optInt("gpu_running", 0),
                         o.optInt("gpu_queued", 0),
                         o.optInt("gpu_failed", 0),
@@ -851,6 +973,23 @@ public final class BoardWidgetModel {
             }
         }
         return t;
+    }
+
+    /**
+     * Filters GPU server rows to only those currently occupied by our active tasks,
+     * aligning the widget Compute Load panel 1:1 with {@code Me > Board > GPU > Load}.
+     */
+    public static List<GpuServerRow> occupiedGpuServers(List<GpuServerRow> servers) {
+        if (servers == null || servers.isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<GpuServerRow> out = new ArrayList<>();
+        for (GpuServerRow srv : servers) {
+            if (srv != null && srv.isOccupiedByCurrentTasks()) {
+                out.add(srv);
+            }
+        }
+        return Collections.unmodifiableList(out);
     }
 
     /** Short uppercase provider tag matching the R3 Demo Board (`AGY`, `CLD`, `CDX`, etc.). */

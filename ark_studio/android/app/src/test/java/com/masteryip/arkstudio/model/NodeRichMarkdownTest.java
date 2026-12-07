@@ -49,15 +49,20 @@ public class NodeRichMarkdownTest {
     @Test
     public void inlineAutoLinkifiesBareUnitAndMediaRefsWithoutTouchingCodeOrHashes() {
         Markdown.Inline inline = Markdown.inline(
-                "详见 F-0024#apk、T-0218 与 media:1158；`F-0024` 和 SHA-256 及 UTF-8 不应转链。");
+                "详见 F-0024#apk、T-0218 与 media:1158；`F-0024` 转为胶囊，`ark-shell-v614` 和 SHA-256 及 UTF-8 不应转链。");
         List<String> hrefs = new ArrayList<>();
+        List<String> codes = new ArrayList<>();
         for (Markdown.Span span : inline.spans) {
             if (span.type == Markdown.Span.LINK) hrefs.add(span.href);
+            if (span.type == Markdown.Span.CODE) codes.add(inline.text.substring(span.start, span.end));
         }
-        assertEquals(3, hrefs.size());
+        assertEquals(4, hrefs.size());
         assertTrue(hrefs.contains("F-0024#apk"));
         assertTrue(hrefs.contains("T-0218"));
         assertTrue(hrefs.contains("media:1158"));
+        assertTrue(hrefs.contains("F-0024"));
+        assertEquals(1, codes.size());
+        assertEquals("ark-shell-v614", codes.get(0));
     }
 
     @Test
@@ -129,5 +134,130 @@ public class NodeRichMarkdownTest {
         assertTrue(hrefs.contains("https://arxiv.org"));
         assertTrue(hrefs.contains("https://example.com/home"));
         assertEquals(6, hrefs.size());
+    }
+
+    @Test
+    public void backtickUnitAndMediaRefsConvertToClickableLinksWithoutAffectingOrdinaryCode() {
+        Markdown.Inline inline = Markdown.inline(
+                "合并 `T-0366`、`T-0367`..`T-0370`、`T-0381 / T-0382`、`T-0381#delivery-vc56`、`RG-47`、`media:1457`，"
+                        + "保留 `ark-shell-v614` 与 `T-0381 foo bar`。");
+        List<String> hrefs = new ArrayList<>();
+        List<String> codes = new ArrayList<>();
+        for (Markdown.Span span : inline.spans) {
+            if (span.type == Markdown.Span.LINK) hrefs.add(span.href);
+            if (span.type == Markdown.Span.CODE) codes.add(inline.text.substring(span.start, span.end));
+        }
+        assertTrue(hrefs.contains("T-0366"));
+        assertTrue(hrefs.contains("T-0367"));
+        assertTrue(hrefs.contains("T-0370"));
+        assertTrue(hrefs.contains("T-0381"));
+        assertTrue(hrefs.contains("T-0382"));
+        assertTrue(hrefs.contains("T-0381#delivery-vc56"));
+        assertTrue(hrefs.contains("RG-47"));
+        assertTrue(hrefs.contains("media:1457"));
+        assertEquals(8, hrefs.size());
+        assertEquals(2, codes.size());
+        assertTrue(codes.contains("ark-shell-v614"));
+        assertTrue(codes.contains("T-0381 foo bar"));
+
+        Markdown.Inline compactRange = Markdown.inline("范围 `T-0367..T-0370` 完成。");
+        List<String> rangeHrefs = new ArrayList<>();
+        for (Markdown.Span span : compactRange.spans) {
+            if (span.type == Markdown.Span.LINK) rangeHrefs.add(span.href);
+        }
+        assertEquals(2, rangeHrefs.size());
+        assertEquals("T-0367", rangeHrefs.get(0));
+        assertEquals("T-0370", rangeHrefs.get(1));
+    }
+
+    @Test
+    public void mermaidDetectionAndEmbeddedFenceClosingParityWorkProperly() {
+        assertTrue(Markdown.needsWebRender("```mermaid\nflowchart TD\nA-->B\n```"));
+        assertTrue(Markdown.needsWebRender("```mmd\nsequenceDiagram\nA->>B: hi\n```"));
+        assertTrue(Markdown.needsWebRender("> ```mermaid\n> graph LR\n> A-->B\n> ```"));
+
+        // Four-backtick outer fence containing a three-backtick snippet must NOT invert fence parity
+        String nestedThenMermaid = "````markdown\n```python\nprint('hi')\n```\n````\n\n```mermaid\ngraph TD\nA-->B\n```";
+        assertTrue(Markdown.needsWebRender(nestedThenMermaid));
+    }
+
+    @Test
+    public void obsidianWikilinksStripBracketsAndSupportCrossProjectAnchorsAliasesAndEscapes() {
+        // 1. Exact T-0221 screenshot pattern: [[T-0152]] / [[T-0154]] and [[T-0200]] / [[X-0142]]
+        Markdown.Inline t0221 = Markdown.inline("复用 [[T-0152]] / [[T-0154]] 与 [[T-0200]] / [[X-0142]]。");
+        assertEquals("复用 T-0152 / T-0154 与 T-0200 / X-0142。", t0221.text);
+        List<String> hrefs = new ArrayList<>();
+        List<String> labels = new ArrayList<>();
+        for (Markdown.Span span : t0221.spans) {
+            if (span.type == Markdown.Span.LINK) {
+                hrefs.add(span.href);
+                labels.add(t0221.text.substring(span.start, span.end));
+            }
+        }
+        assertArrayEquals(new String[]{"T-0152", "T-0154", "T-0200", "X-0142"}, hrefs.toArray(new String[0]));
+        assertArrayEquals(new String[]{"T-0152", "T-0154", "T-0200", "X-0142"}, labels.toArray(new String[0]));
+
+        // 2. Cross-project, heading anchor, alias, media, session, and escaped literal \[[T-0152]]
+        Markdown.Inline rich = Markdown.inline(
+                "跨项目 [[prj_4ff3b6973d/T-0042]]、锚点 [[T-0152#plan]]、别名 [[T-0152#plan|实施方案]]、"
+                        + "附件 [[media:1462]]、会话 [[session:s_20261130114140658bb8]]、转义 \\[[T-0152]]、"
+                        + "数组 [[0, 1], [2, 3]]。");
+        assertEquals(
+                "跨项目 prj_4ff3b6973d/T-0042、锚点 T-0152#plan、别名 实施方案、"
+                        + "附件 media:1462、会话 session:s_20261130114140658bb8、转义 [[T-0152]]、"
+                        + "数组 [[0, 1], [2, 3]]。",
+                rich.text);
+        List<String> richHrefs = new ArrayList<>();
+        List<String> richLabels = new ArrayList<>();
+        for (Markdown.Span span : rich.spans) {
+            if (span.type == Markdown.Span.LINK) {
+                richHrefs.add(span.href);
+                richLabels.add(rich.text.substring(span.start, span.end));
+            }
+        }
+        assertArrayEquals(new String[]{
+                "prj_4ff3b6973d/T-0042", "T-0152#plan", "T-0152#plan",
+                "media:1462", "session:s_20261130114140658bb8"
+        }, richHrefs.toArray(new String[0]));
+        assertArrayEquals(new String[]{
+                "prj_4ff3b6973d/T-0042", "T-0152#plan", "实施方案",
+                "media:1462", "session:s_20261130114140658bb8"
+        }, richLabels.toArray(new String[0]));
+
+        // 3. Backtick-wrapped wikilinks & compact wikilink lists also strip [[ ]] cleanly
+        Markdown.Inline backtickWiki = Markdown.inline("单个 `[[T-0152]]` 与列表 `[[T-0152]] / [[T-0154]]`。");
+        assertEquals("单个 T-0152 与列表 T-0152 / T-0154。", backtickWiki.text);
+        List<String> btHrefs = new ArrayList<>();
+        for (Markdown.Span span : backtickWiki.spans) {
+            if (span.type == Markdown.Span.LINK) btHrefs.add(span.href);
+        }
+        assertArrayEquals(new String[]{"T-0152", "T-0152", "T-0154"}, btHrefs.toArray(new String[0]));
+    }
+
+    @Test
+    public void bareDesktopRefsMediaPathsSessionsAndTaskPathsAlignWithDesktop() {
+        Markdown.Inline inline = Markdown.inline(
+                "跨项目 prj_ab12/T-0042、显式 unit:D-0202、运行 RUN-0012、裸附件 /api/media/1462/raw、"
+                        + "会话 session:s_20261130114140658bb8、任务路径 task:20261207_T-0399/artifacts/a.png（说明）"
+                        + "与反引号 `task:20261207_T-0399/logs/run.log`。");
+        List<String> hrefs = new ArrayList<>();
+        for (Markdown.Span span : inline.spans) {
+            if (span.type == Markdown.Span.LINK) hrefs.add(span.href);
+        }
+        assertTrue(hrefs.contains("prj_ab12/T-0042"));
+        assertTrue(hrefs.contains("unit:D-0202"));
+        assertTrue(hrefs.contains("RUN-0012"));
+        assertTrue(hrefs.contains("/api/media/1462/raw"));
+        assertTrue(hrefs.contains("session:s_20261130114140658bb8"));
+        assertTrue(hrefs.contains("task:20261207_T-0399/artifacts/a.png"));
+        assertTrue(hrefs.contains("task:20261207_T-0399/logs/run.log"));
+        assertEquals(7, hrefs.size());
+
+        assertEquals("unit", Markdown.linkKind("prj_ab12/T-0042#plan"));
+        assertEquals("unit", Markdown.linkKind("RUN-0012"));
+        assertEquals("media", Markdown.linkKind("/api/media/1462/raw"));
+        assertEquals("session", Markdown.linkKind("session:s_20261130114140658bb8"));
+        assertEquals("session", Markdown.linkKind("s_20261130114140658bb8"));
+        assertEquals("file", Markdown.linkKind("task:20261207_T-0399/artifacts/a.png"));
     }
 }

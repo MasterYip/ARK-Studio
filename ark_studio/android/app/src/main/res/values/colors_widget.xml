@@ -37,7 +37,7 @@
 
     <color name="widget_coral_bg">#FFEDD5</color>
     <color name="widget_coral_stroke">#FDBA74</color>
-    <color name="widget_coral_fg">#C2410C</color>
+    <color name="widget_coral_fg">#BC5100</color>
     <color name="widget_warn_bg">#FEF3C7</color>
     <color name="widget_warn_stroke">#FCD34D</color>
     <color name="widget_warn_fg">#B45309</color>

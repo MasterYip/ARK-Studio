@@ -141,3 +141,22 @@ export function replyNotice(reply = {}, max = 90) {
     excerpt: plainExcerpt(reply.body || "", max),
   };
 }
+
+/**
+ * Computes the next height for a bottom-docked comment textarea whose resize
+ * handle sits along its TOP edge (T-0408). Dragging the handle UP (negative
+ * deltaY) expands the composer upward; dragging DOWN (positive deltaY) shrinks
+ * it downward, matching natural visual direction.
+ */
+export function computeDockedComposerHeight({
+  startHeight = 64,
+  deltaY = 0,
+  minHeight = 44,
+  maxHeight = 420,
+} = {}) {
+  const lo = Math.max(24, Number.isFinite(minHeight) ? Math.round(minHeight) : 44);
+  const hi = Math.max(lo, Number.isFinite(maxHeight) ? Math.round(maxHeight) : 420);
+  const base = Number.isFinite(startHeight) ? startHeight : lo;
+  const dy = Number.isFinite(deltaY) ? deltaY : 0;
+  return Math.max(lo, Math.min(hi, Math.round(base - dy)));
+}

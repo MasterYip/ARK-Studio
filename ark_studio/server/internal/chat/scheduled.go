@@ -46,6 +46,12 @@ type ScheduledRequest struct {
 	// MaxOutput raises the completion limit of each model call (0: the
 	// default).  A reply cut off at the limit loses its last tool call.
 	MaxOutput int64
+	// WrapUpPrompt, when non-empty in suggest mode with MinProposals > 0,
+	// triggers one final write-only (proposal-only) turn if the run nears
+	// MaxSteps/MaxTokens or tries to finish early with fewer than MinProposals
+	// proposals (T-0410: prevents Inbox triage from hitting budget before proposing).
+	WrapUpPrompt string
+	MinProposals int
 }
 
 // ScheduledResult is what a run did.
@@ -128,28 +134,52 @@ func (e *Env) ScheduledRun(req ScheduledRequest) (*ScheduledResult, error) {
 		extra[t.Name] = t
 		tools = append(tools, t.Spec)
 	}
+	var writeOnlyTools []any
+	if req.Suggest && req.WrapUpPrompt != "" {
+		for _, t := range req.Extra {
+			if t.Write {
+				writeOnlyTools = append(writeOnlyTools, t.Spec)
+			}
+		}
+	}
 	res := &ScheduledResult{Model: orEmpty(config.Value("model")), Proposals: []any{}, Writes: []any{}}
 	messages := []any{pyjson.NewObject("role", "system", "content", e.scheduledSystemPrompt(req)),
 		pyjson.NewObject("role", "user", "content", "Run the task now.")}
 	refs, known := 0, map[string]bool{}
 	writes := 0
+	wrappedUp := false
 	finish := func(message string) *ScheduledResult {
 		res.Message = message
 		res.Transcript = messages
 		return res
 	}
+	needWrapUp := func() bool {
+		return !wrappedUp && req.Suggest && req.WrapUpPrompt != "" && len(writeOnlyTools) > 0 &&
+			req.MinProposals > 0 && len(res.Proposals) < req.MinProposals
+	}
 	for {
-		if res.Steps >= req.MaxSteps {
-			res.Stopped = "steps"
-			return finish("Stopped at the step limit (" + strconv.Itoa(req.MaxSteps) + " model calls)."), nil
-		}
-		if req.MaxTokens > 0 && res.Tokens >= req.MaxTokens {
-			res.Stopped = "tokens"
-			return finish("Stopped at the token limit (" + pyjson.Str(req.MaxTokens) + ")."), nil
-		}
-		roundTools := tools
-		if res.Steps == req.MaxSteps-1 {
-			roundTools = nil // the last call must answer
+		nearSteps := res.Steps >= req.MaxSteps-1
+		overTokens := req.MaxTokens > 0 && res.Tokens >= req.MaxTokens
+		nearTokens := req.MaxTokens > 0 && res.Tokens >= req.MaxTokens*75/100
+
+		var roundTools []any
+		if (nearSteps || overTokens || nearTokens) && needWrapUp() {
+			wrappedUp = true
+			roundTools = writeOnlyTools
+			messages = append(messages, pyjson.NewObject("role", "user", "content", req.WrapUpPrompt))
+		} else {
+			if res.Steps >= req.MaxSteps {
+				res.Stopped = "steps"
+				return finish("Stopped at the step limit (" + strconv.Itoa(req.MaxSteps) + " model calls)."), nil
+			}
+			if overTokens {
+				res.Stopped = "tokens"
+				return finish("Stopped at the token limit (" + pyjson.Str(req.MaxTokens) + ")."), nil
+			}
+			roundTools = tools
+			if res.Steps == req.MaxSteps-1 {
+				roundTools = nil // the last call must answer
+			}
 		}
 		message, tokens, err := deepseekChatUsage(e.Ctx, messages, roundTools, config)
 		res.Steps++
@@ -186,6 +216,69 @@ func (e *Env) ScheduledRun(req ScheduledRequest) (*ScheduledResult, error) {
 		}
 		if len(calls) == 0 || roundTools == nil {
 			messages = append(messages, pyjson.NewObject("role", "assistant", "content", content))
+			if len(calls) == 0 && needWrapUp() && res.Steps < req.MaxSteps {
+				wrappedUp = true
+				messages = append(messages, pyjson.NewObject("role", "user", "content", req.WrapUpPrompt))
+				// Execute one forced write-only round via the next loop iteration.
+				// Use writeOnlyTools by jumping directly to that turn.
+				wMsg, wTok, wErr := deepseekChatUsage(e.Ctx, messages, writeOnlyTools, config)
+				res.Steps++
+				res.Tokens += wTok
+				if wErr != nil {
+					res.Transcript = messages
+					return res, wErr
+				}
+				if wm, ok := wMsg.(*pyjson.Object); ok {
+					wContent := pytext.Strip(orEmpty(wm.Value("content")))
+					var wCalls []any
+					wCallsV := wm.Value("tool_calls")
+					if pyjson.Truthy(wCallsV) {
+						wCalls, _ = iterate(wCallsV)
+					} else {
+						wCalls, wContent = parseDSMLToolCalls(wContent)
+					}
+					wContent = stripDSML(wContent)
+					wCalls, _ = dropCutCalls(wCalls)
+					if len(wCalls) > 0 {
+						messages = append(messages, pyjson.NewObject("role", "assistant", "content", wContent, "tool_calls", wCalls))
+						for _, call := range wCalls {
+							co, _ := call.(*pyjson.Object)
+							if co == nil {
+								co = pyjson.NewObject()
+							}
+							fn, _ := co.Value("function").(*pyjson.Object)
+							if fn == nil {
+								fn = pyjson.NewObject()
+							}
+							name, _ := fn.Value("name").(string)
+							args := pyjson.NewObject()
+							if raw, ok := fn.Value("arguments").(string); ok && raw != "" {
+								if v, err := pyjson.Loads(raw); err == nil {
+									if o, ok := v.(*pyjson.Object); ok {
+										args = o
+									}
+								}
+							} else if o, ok := fn.Value("arguments").(*pyjson.Object); ok {
+								args = o
+							}
+							answer, terr := e.scheduledTool(req, res, extra, name, args, &writes, &refs, known)
+							if terr != nil {
+								res.Transcript = messages
+								return res, terr
+							}
+							id := co.Value("id")
+							if !pyjson.Truthy(id) {
+								id = name
+							}
+							messages = append(messages, toolMessage(id, answer))
+						}
+						return finish(wContent), nil
+					}
+					if wContent != "" {
+						content = wContent
+					}
+				}
+			}
 			return finish(content), nil
 		}
 		var stored any = calls

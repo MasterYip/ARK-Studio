@@ -155,8 +155,8 @@ release cannot update to the next one. `-ParkVersionCode=<n>` builds a test upda
 ## Build and test
 
 ```powershell
-$env:JAVA_HOME = '<path to JDK 11>'
-$env:ANDROID_HOME = '<path to Android SDK>'
+$env:JAVA_HOME = '<path-to-jdk-11>'
+$env:ANDROID_HOME = '<path-to-android-sdk>'
 cd android
 gradle clean testDebugUnitTest lintDebug assembleDebug
 ```

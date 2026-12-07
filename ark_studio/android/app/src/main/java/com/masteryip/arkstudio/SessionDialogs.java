@@ -3,6 +3,9 @@ package com.masteryip.arkstudio;
 import android.app.AlertDialog;
 import android.text.Editable;
 import android.text.TextWatcher;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
 import android.widget.ArrayAdapter;
 import android.widget.EditText;
 import android.widget.LinearLayout;
@@ -10,8 +13,10 @@ import android.widget.ListView;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
+import com.masteryip.arkstudio.model.SessionActivityModel;
 import com.masteryip.arkstudio.model.Transcript;
 import com.masteryip.arkstudio.ui.ActionSheet;
+import com.masteryip.arkstudio.ui.Labels;
 import com.masteryip.arkstudio.ui.Ui;
 
 import org.json.JSONObject;
@@ -43,6 +48,245 @@ final class SessionDialogs {
         }
     }
 
+    static final class SubagentRow {
+        final String label;
+        final String status;
+        final String statusLabel;
+        final Runnable open;
+
+        SubagentRow(String label, String status, String statusLabel, Runnable open) {
+            this.label = label == null ? "" : label.trim();
+            this.status = status == null ? "" : status.trim().toLowerCase(Locale.ROOT);
+            this.statusLabel = statusLabel == null ? "" : statusLabel.trim();
+            this.open = open;
+        }
+    }
+
+    /**
+     * Compact, unified-color subagent picker sheet (T-0404):
+     * running subagents sorted to top, semantic status dots & pills, single-line 13.5sp titles,
+     * quick All / Running filter chips, and live search.
+     */
+    void subagents(List<SubagentRow> rawRows) {
+        if (rawRows == null || rawRows.isEmpty()) {
+            message(a.getString(R.string.session_agent), a.getString(R.string.session_empty));
+            return;
+        }
+        final List<SubagentRow> sorted = SessionActivityModel.sortByStatus(rawRows, r -> r.status);
+        int runningCount = 0;
+        int completedCount = 0;
+        int stoppedCount = 0;
+        for (SubagentRow r : sorted) {
+            int rank = SessionActivityModel.statusSortRank(r.status);
+            if (rank == 0) runningCount++;
+            else if (rank == 3) completedCount++;
+            else if (rank >= 4) stoppedCount++;
+        }
+
+        LinearLayout layout = Ui.column(a);
+        layout.setFocusableInTouchMode(true);
+        layout.setPadding(Ui.dp(a, 12), Ui.dp(a, 6), Ui.dp(a, 12), Ui.dp(a, 8));
+
+        // Compact summary + All / Running quick filter strip
+        LinearLayout filterRow = Ui.row(a);
+        filterRow.setGravity(Gravity.CENTER_VERTICAL);
+        final boolean[] runningOnly = {false};
+        TextView allChip = Ui.oneLine(Ui.mediumLabel(a,
+                a.getString(R.string.subagent_filter_all, sorted.size()), 11.5f, Ui.text(a)));
+        allChip.setPadding(Ui.dp(a, 9), Ui.dp(a, 4), Ui.dp(a, 9), Ui.dp(a, 4));
+        filterRow.addView(allChip, Ui.margins(a, Ui.WRAP, Ui.WRAP, 0, 0, 6, 0));
+
+        TextView runChip = null;
+        if (runningCount > 0) {
+            runChip = Ui.oneLine(Ui.mediumLabel(a,
+                    "● " + a.getString(R.string.subagent_filter_running, runningCount),
+                    11.5f, Ui.semRunning(a)));
+            runChip.setPadding(Ui.dp(a, 9), Ui.dp(a, 4), Ui.dp(a, 9), Ui.dp(a, 4));
+            filterRow.addView(runChip, Ui.margins(a, Ui.WRAP, Ui.WRAP, 0, 0, 6, 0));
+        }
+        if (completedCount > 0) {
+            TextView doneStat = Ui.oneLine(Ui.mediumLabel(a,
+                    Labels.of(a, "completed") + " " + completedCount, 11f, Ui.semOk(a)));
+            doneStat.setBackground(Ui.rounded(Ui.semOkBg(a), 0, a, 999));
+            doneStat.setPadding(Ui.dp(a, 7), Ui.dp(a, 3), Ui.dp(a, 7), Ui.dp(a, 3));
+            filterRow.addView(doneStat, Ui.margins(a, Ui.WRAP, Ui.WRAP, 0, 0, 6, 0));
+        }
+        if (stoppedCount > 0) {
+            TextView stopStat = Ui.oneLine(Ui.mediumLabel(a,
+                    Labels.of(a, "stopped") + " " + stoppedCount, 11f, Ui.semSeen(a)));
+            stopStat.setBackground(Ui.rounded(Ui.semSeenBg(a), 0, a, 999));
+            stopStat.setPadding(Ui.dp(a, 7), Ui.dp(a, 3), Ui.dp(a, 7), Ui.dp(a, 3));
+            filterRow.addView(stopStat, Ui.margins(a, Ui.WRAP, Ui.WRAP, 0, 0, 0, 0));
+        }
+        layout.addView(filterRow, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 0, 0, 8));
+
+        // Compact search input
+        EditText field = Ui.input(a, a.getString(R.string.session_search),
+                android.text.InputType.TYPE_CLASS_TEXT);
+        field.setSingleLine(true);
+        field.setTextSize(13f);
+        field.setPadding(Ui.dp(a, 10), Ui.dp(a, 7), Ui.dp(a, 10), Ui.dp(a, 7));
+        field.setHint(R.string.session_search);
+        layout.addView(field, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 0, 0, 6));
+
+        // Display item: either a lightweight section header or a clickable SubagentRow
+        final class DisplayItem {
+            final String headerTitle;
+            final int headerDotColor;
+            final SubagentRow row;
+
+            DisplayItem(String headerTitle, int headerDotColor) {
+                this.headerTitle = headerTitle;
+                this.headerDotColor = headerDotColor;
+                this.row = null;
+            }
+
+            DisplayItem(SubagentRow row) {
+                this.headerTitle = null;
+                this.headerDotColor = 0;
+                this.row = row;
+            }
+        }
+
+        final List<DisplayItem> shown = new ArrayList<>();
+        ListView list = new ListView(a);
+        Ui.styleCompactListView(a, list);
+        ArrayAdapter<DisplayItem> adapter = new ArrayAdapter<DisplayItem>(a, 0, shown) {
+            @Override
+            public boolean isEnabled(int position) {
+                DisplayItem item = getItem(position);
+                return item != null && item.row != null;
+            }
+
+            @Override
+            public View getView(int position, View convertView, ViewGroup parent) {
+                DisplayItem item = getItem(position);
+                if (item == null) return new View(a);
+                if (item.row == null) {
+                    LinearLayout hdr = Ui.row(a);
+                    hdr.setGravity(Gravity.CENTER_VERTICAL);
+                    hdr.setPadding(Ui.dp(a, 4), Ui.dp(a, 8), Ui.dp(a, 4), Ui.dp(a, 4));
+                    if (item.headerDotColor != 0) {
+                        View d = new View(a);
+                        d.setBackground(Ui.rounded(item.headerDotColor, 0, a, 999));
+                        hdr.addView(d, Ui.margins(a, Ui.dp(a, 6), Ui.dp(a, 6), 0, 0, 6, 0));
+                    }
+                    TextView tv = Ui.mediumLabel(a, item.headerTitle, 11.5f,
+                            item.headerDotColor != 0 ? item.headerDotColor : Ui.muted(a));
+                    hdr.addView(tv, Ui.lp(Ui.WRAP, Ui.WRAP));
+                    return hdr;
+                }
+                SubagentRow r = item.row;
+                int rank = SessionActivityModel.statusSortRank(r.status);
+                boolean isRunning = rank == 0;
+                boolean isStopped = rank >= 4;
+                int fg = Ui.statusColor(a, r.status);
+                int bg = Ui.statusSoft(a, r.status);
+                return Ui.compactPickerRow(
+                        a,
+                        r.label,
+                        null,
+                        r.statusLabel,
+                        fg,
+                        fg,
+                        bg,
+                        isRunning,
+                        isStopped,
+                        true);
+            }
+        };
+        list.setAdapter(adapter);
+
+        TextView empty = Ui.small(a, a.getString(R.string.session_empty));
+        empty.setGravity(Gravity.CENTER);
+        empty.setPadding(0, Ui.dp(a, 24), 0, Ui.dp(a, 24));
+        layout.addView(empty);
+        list.setEmptyView(empty);
+        int maxListHeight = Math.round(a.getResources().getDisplayMetrics().heightPixels * 0.54f);
+        layout.addView(list, Ui.lp(Ui.MATCH, maxListHeight));
+
+        final TextView finalRunChip = runChip;
+        Runnable updateFilterChips = () -> {
+            boolean ro = runningOnly[0];
+            allChip.setBackground(Ui.rounded(
+                    !ro ? Ui.accentSoft(a) : Ui.color(a, R.color.ark_secondary_bg),
+                    !ro ? Ui.accent(a) : 0, a, 999));
+            allChip.setTextColor(!ro ? Ui.accent(a) : Ui.muted(a));
+            if (finalRunChip != null) {
+                finalRunChip.setBackground(Ui.rounded(
+                        ro ? Ui.semRunningBg(a) : Ui.color(a, R.color.ark_secondary_bg),
+                        ro ? Ui.semRunning(a) : 0, a, 999));
+                finalRunChip.setTextColor(ro ? Ui.semRunning(a) : Ui.muted(a));
+            }
+        };
+        Runnable rebuild = () -> {
+            String needle = field.getText().toString().trim().toLowerCase(Locale.ROOT);
+            List<SubagentRow> activeList = new ArrayList<>();
+            List<SubagentRow> historyList = new ArrayList<>();
+            for (SubagentRow r : sorted) {
+                boolean isRun = SessionActivityModel.isRunningStatus(r.status);
+                if (runningOnly[0] && !isRun) continue;
+                if (!needle.isEmpty()
+                        && !r.label.toLowerCase(Locale.ROOT).contains(needle)
+                        && !r.statusLabel.toLowerCase(Locale.ROOT).contains(needle)
+                        && !r.status.contains(needle)) {
+                    continue;
+                }
+                if (isRun) activeList.add(r);
+                else historyList.add(r);
+            }
+            shown.clear();
+            boolean showHeaders = !activeList.isEmpty() && !historyList.isEmpty();
+            if (showHeaders) {
+                shown.add(new DisplayItem(
+                        a.getString(R.string.subagent_section_running) + " (" + activeList.size() + ")",
+                        Ui.semRunning(a)));
+            }
+            for (SubagentRow r : activeList) shown.add(new DisplayItem(r));
+            if (showHeaders) {
+                shown.add(new DisplayItem(
+                        a.getString(R.string.subagent_section_history) + " (" + historyList.size() + ")",
+                        0));
+            }
+            for (SubagentRow r : historyList) shown.add(new DisplayItem(r));
+            adapter.notifyDataSetChanged();
+        };
+
+        Ui.clickable(allChip, v -> {
+            if (runningOnly[0]) {
+                runningOnly[0] = false;
+                updateFilterChips.run();
+                rebuild.run();
+            }
+        });
+        if (finalRunChip != null) {
+            Ui.clickable(finalRunChip, v -> {
+                runningOnly[0] = !runningOnly[0];
+                updateFilterChips.run();
+                rebuild.run();
+            });
+        }
+        field.addTextChangedListener(new TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            public void afterTextChanged(Editable s) {}
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+                rebuild.run();
+            }
+        });
+        updateFilterChips.run();
+        rebuild.run();
+
+        WorkspaceSheet drawer = new WorkspaceSheet(a, R.string.session_agent);
+        drawer.body.addView(layout);
+        list.setOnItemClickListener((parent, view, position, itemId) -> {
+            DisplayItem chosen = adapter.getItem(position);
+            if (chosen == null || chosen.row == null) return;
+            drawer.dismiss();
+            if (chosen.row.open != null) chosen.row.open.run();
+        });
+        drawer.show();
+    }
+
     void choices(int title, List<Choice> items, boolean search) {
         boolean sheet = title == R.string.session_approvals;
         if (items.isEmpty() && !sheet) {
@@ -68,9 +312,33 @@ final class SessionDialogs {
         }
         LinearLayout layout = Ui.column(a);
         layout.setFocusableInTouchMode(true);
+        layout.setPadding(Ui.dp(a, 10), Ui.dp(a, 6), Ui.dp(a, 10), Ui.dp(a, 6));
         ListView list = new ListView(a);
+        Ui.styleCompactListView(a, list);
         ArrayAdapter<Choice> adapter =
-                new ArrayAdapter<>(a, android.R.layout.simple_list_item_1, new ArrayList<>(items));
+                new ArrayAdapter<Choice>(a, 0, new ArrayList<>(items)) {
+                    @Override
+                    public View getView(int position, View convertView, ViewGroup parent) {
+                        Choice choice = getItem(position);
+                        String raw = choice == null || choice.label == null ? "" : choice.label;
+                        boolean checked = raw.startsWith("✓  ") || raw.startsWith("✓ ");
+                        if (checked) raw = raw.substring(1).trim();
+                        String[] parts = raw.split("\n", 2);
+                        String primary = parts[0].trim();
+                        String subtitle = parts.length > 1 ? parts[1].trim() : null;
+                        return Ui.compactPickerRow(
+                                a,
+                                primary,
+                                subtitle,
+                                checked ? "✓" : null,
+                                checked ? Ui.accent(a) : 0,
+                                Ui.accent(a),
+                                Ui.accentSoft(a),
+                                checked,
+                                false,
+                                !checked);
+                    }
+                };
         list.setAdapter(adapter);
         if (search) {
             EditText field =
@@ -79,8 +347,10 @@ final class SessionDialogs {
                             a.getString(R.string.session_search),
                             android.text.InputType.TYPE_CLASS_TEXT);
             field.setSingleLine(true);
+            field.setTextSize(13f);
+            field.setPadding(Ui.dp(a, 10), Ui.dp(a, 7), Ui.dp(a, 10), Ui.dp(a, 7));
             field.setHint(R.string.session_search);
-            layout.addView(field);
+            layout.addView(field, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 0, 0, 6));
             field.addTextChangedListener(
                     new TextWatcher() {
                         public void beforeTextChanged(
@@ -99,22 +369,22 @@ final class SessionDialogs {
                     });
         }
         TextView empty = Ui.small(a, a.getString(R.string.session_empty));
-        empty.setGravity(android.view.Gravity.CENTER);
+        empty.setGravity(Gravity.CENTER);
+        empty.setPadding(0, Ui.dp(a, 20), 0, Ui.dp(a, 20));
         layout.addView(empty);
         list.setEmptyView(empty);
-        layout.addView(list);
+        int maxListHeight = Math.round(a.getResources().getDisplayMetrics().heightPixels * 0.52f);
+        layout.addView(list, Ui.lp(Ui.MATCH, maxListHeight));
         android.app.Dialog dialog;
         if (sheet) {
             WorkspaceSheet drawer = new WorkspaceSheet(a, title);
             drawer.body.addView(layout);
             dialog = drawer;
-        } else
-            dialog =
-                    new ArkDialogs.Platform(a)
-                            .setTitle(title)
-                            .setView(layout)
-                            .setNegativeButton(R.string.cancel, null)
-                            .create();
+        } else {
+            WorkspaceSheet drawer = new WorkspaceSheet(a, title);
+            drawer.body.addView(layout);
+            dialog = drawer;
+        }
         list.setOnItemClickListener(
                 (parent, view, position, itemId) -> {
                     Choice chosen = adapter.getItem(position);

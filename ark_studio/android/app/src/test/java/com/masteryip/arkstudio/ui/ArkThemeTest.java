@@ -24,7 +24,7 @@ public class ArkThemeTest {
     public void defaultLightAndDarkTokensMeetWcagAa() throws Exception {
         JSONObject light = new JSONObject()
                 .put("surface", "#ffffff")
-                .put("unread", "#c2410c")
+                .put("unread", "#bc5100")
                 .put("warning", "#b45309")
                 .put("danger", "#dc2626")
                 .put("success", "#15803d")
@@ -106,5 +106,20 @@ public class ArkThemeTest {
         palette.put("enabled", false);
         ArkTheme.applyFromMe(me);
         assertNull(ArkTheme.overrideFor(null, ArkTheme.ROLE_UNREAD));
+    }
+
+    @Test
+    public void warmOrangeUnreadTokensMeetWcagAcrossAllModes() {
+        // Light base (#bc5100) on white & solid (#c25400) with white ink >= 4.5:1
+        assertTrue(ArkTheme.contrastRatio(0xFFBC5100, ArkTheme.LIGHT_SURFACE) >= ArkTheme.WCAG_AA);
+        assertTrue(ArkTheme.contrastRatio(0xFFFFFFFF, 0xFFC25400) >= ArkTheme.WCAG_AA);
+        // Dark base (#fb923c) on dark surface & solid (#c25400) with white ink >= 4.5:1
+        assertTrue(ArkTheme.contrastRatio(0xFFFB923C, ArkTheme.DARK_SURFACE) >= ArkTheme.WCAG_AA);
+        // Dark-Soft (#df8c4e on dark surface & #b5520a with white ink) >= 4.5:1
+        assertTrue(ArkTheme.contrastRatio(0xFFDF8C4E, ArkTheme.DARK_SURFACE) >= ArkTheme.WCAG_AA);
+        assertTrue(ArkTheme.contrastRatio(0xFFFFFFFF, 0xFFB5520A) >= ArkTheme.WCAG_AA);
+        // High-Contrast Light (#8c3f00 on white) >= 7.0:1 (AAA)
+        assertTrue(ArkTheme.contrastRatio(0xFF8C3F00, ArkTheme.LIGHT_SURFACE) >= ArkTheme.WCAG_AAA);
+        assertTrue(ArkTheme.contrastRatio(0xFFFFFFFF, 0xFF8C3F00) >= ArkTheme.WCAG_AAA);
     }
 }

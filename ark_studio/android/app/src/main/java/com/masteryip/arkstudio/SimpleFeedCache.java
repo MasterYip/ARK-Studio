@@ -8,6 +8,7 @@ import com.masteryip.arkstudio.data.AccountSession;
 import com.masteryip.arkstudio.model.SimpleFeedModel;
 import com.masteryip.arkstudio.ui.Async;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
@@ -19,6 +20,7 @@ import java.security.MessageDigest;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
@@ -112,6 +114,70 @@ final class SimpleFeedCache {
             new java.util.concurrent.ConcurrentHashMap<>();
     private static volatile long optimisticAllRepliesReadAtMs = 0L;
 
+    /**
+     * Lightweight in-memory cache of authoritative resolved authors keyed by {@code projectId + "\n" + UID}
+     * so History, Bookmarks, and Detail preview frames can paint the real Agent identity on frame 0
+     * instead of flashing a reviewer/human fallback before {@code GET /api/units/{uid}} returns.
+     */
+    private static final int MAX_UNIT_AUTHOR_CACHE = 512;
+    private static final java.util.concurrent.ConcurrentHashMap<String, SimpleFeedModel.AuthorInfo> unitAuthorCache =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    private static String unitAuthorCacheKey(String projectId, String uid) {
+        if (uid == null) return "";
+        String cleanUid = uid.trim().toUpperCase(Locale.ROOT);
+        if (cleanUid.isEmpty()) return "";
+        String cleanPid = projectId == null ? "" : projectId.trim();
+        return cleanPid + "\n" + cleanUid;
+    }
+
+    static void rememberUnitAuthor(String projectId, String uid, SimpleFeedModel.AuthorInfo info) {
+        if (info == null) return;
+        if (info.label.isEmpty() && info.sessionId.isEmpty()) return;
+        if (SimpleFeedModel.isGenericAgentLabel(info.label)) return;
+        String key = unitAuthorCacheKey(projectId, uid);
+        if (key.isEmpty()) return;
+        if (unitAuthorCache.size() >= MAX_UNIT_AUTHOR_CACHE && !unitAuthorCache.containsKey(key)) {
+            unitAuthorCache.clear();
+        }
+        unitAuthorCache.put(key, info);
+    }
+
+    static SimpleFeedModel.AuthorInfo cachedUnitAuthor(String projectId, String uid) {
+        String key = unitAuthorCacheKey(projectId, uid);
+        if (key.isEmpty()) return null;
+        return unitAuthorCache.get(key);
+    }
+
+    static void ingestBoardAuthors(JSONObject board) {
+        if (board == null) return;
+        JSONArray projects = board.optJSONArray("projects");
+        if (projects == null) return;
+        String[] groupKeys = {"decision", "review", "reply", "question", "assigned"};
+        for (int i = 0; i < projects.length(); i++) {
+            JSONObject proj = projects.optJSONObject(i);
+            if (proj == null) continue;
+            String pid = proj.optString("id", "").trim();
+            JSONObject groups = proj.optJSONObject("groups");
+            if (groups == null) continue;
+            for (String gKey : groupKeys) {
+                JSONArray arr = groups.optJSONArray(gKey);
+                if (arr == null) continue;
+                for (int j = 0; j < arr.length(); j++) {
+                    JSONObject item = arr.optJSONObject(j);
+                    if (item == null) continue;
+                    String uid = SimpleFeedModel.extractUnitUid(item);
+                    if (uid.isEmpty()) continue;
+                    SimpleFeedModel.AuthorInfo info = SimpleFeedModel.resolveUnitAuthor(
+                            null, null, item, "", "", false);
+                    if (info.isAgent && (!info.label.isEmpty() || !info.sessionId.isEmpty())) {
+                        rememberUnitAuthor(pid, uid, info);
+                    }
+                }
+            }
+        }
+    }
+
     private SimpleFeedCache() {}
 
     static void init(Context ctx) {
@@ -176,6 +242,7 @@ final class SimpleFeedCache {
         optimisticReadKeys.clear();
         optimisticReadSessions.clear();
         optimisticAllRepliesReadAtMs = 0L;
+        unitAuthorCache.clear();
         cachedMapGraph = null;
         cachedMapTopics = null;
         cachedMapBranches = null;
@@ -258,16 +325,23 @@ final class SimpleFeedCache {
                 diskBoardHydrated = true;
                 if (cachedBoard == null && diskBoard != null) {
                     cachedBoard = diskBoard;
+                    ingestBoardAuthors(diskBoard);
                     if (diskProjects != null && !diskProjects.isEmpty()) cachedProjects = diskProjects;
                 }
             }
             if (needMe) {
                 diskMeHydrated = true;
-                if (cachedMe == null && diskMe != null) cachedMe = diskMe;
+                if (cachedMe == null && diskMe != null) {
+                    cachedMe = diskMe;
+                    UserDirectoryCache.ingestMe(s, diskMe);
+                }
             }
             if (needBoot) {
                 diskBootHydrated = true;
-                if (cachedBoot == null && diskBoot != null) cachedBoot = diskBoot;
+                if (cachedBoot == null && diskBoot != null) {
+                    cachedBoot = diskBoot;
+                    UserDirectoryCache.ingestBootstrap(s, diskBoot);
+                }
             }
             if (needOverview) {
                 diskOverviewHydrated = true;
@@ -442,6 +516,7 @@ final class SimpleFeedCache {
             cachedMe = me;
             diskMeHydrated = true;
         }
+        UserDirectoryCache.ingestMe(s, me);
         writeJsonAsync(userFile(uk, "me.json"), me);
     }
 
@@ -510,6 +585,7 @@ final class SimpleFeedCache {
                 synchronized (SimpleFeedCache.class) {
                     ensureUserScopeLocked(uk, false, false);
                     cachedBoard = board;
+                    ingestBoardAuthors(board);
                     boardAtMs = System.currentTimeMillis();
                     diskBoardHydrated = true;
                     if (list != null && !list.isEmpty()) cachedProjects = list;
@@ -655,6 +731,7 @@ final class SimpleFeedCache {
             long now = System.currentTimeMillis();
             if (board != null) {
                 cachedBoard = board;
+                ingestBoardAuthors(board);
                 boardAtMs = now;
                 diskBoardHydrated = true;
                 if (extractedProjects != null && !extractedProjects.isEmpty()) {
@@ -664,11 +741,13 @@ final class SimpleFeedCache {
             if (me != null) {
                 cachedMe = me;
                 diskMeHydrated = true;
+                UserDirectoryCache.ingestMe(session, me);
             }
             if (boot != null) {
                 cachedBoot = boot;
                 bootAtMs = now;
                 diskBootHydrated = true;
+                UserDirectoryCache.ingestBootstrap(session, boot);
             }
             if (overview != null) {
                 cachedOverview = overview;
@@ -1125,6 +1204,7 @@ final class SimpleFeedCache {
         synchronized (SimpleFeedCache.class) {
             ensureUserScopeLocked(uk, false, false);
             cachedBoard = board;
+            ingestBoardAuthors(board);
             boardAtMs = System.currentTimeMillis();
             diskBoardHydrated = true;
         }
@@ -1888,6 +1968,7 @@ final class SimpleFeedCache {
             cachedMe = null;
             cachedAllRuns = null;
             cachedProjects = Collections.emptyList();
+            unitAuthorCache.clear();
             diskBoardHydrated = false;
             diskMeHydrated = false;
             diskAllRunsHydrated = false;
@@ -1898,6 +1979,7 @@ final class SimpleFeedCache {
             if (cachedBoard == null) {
                 cachedBoard = readJson(userFile(uk, "board.json"));
                 if (cachedBoard != null) {
+                    ingestBoardAuthors(cachedBoard);
                     List<SimpleFeedModel.ProjectOption> extracted = SimpleFeedModel.extractPendingProjects(
                             cachedBoard, SimpleFeedModel.parseBoard(cachedBoard));
                     if (extracted != null && !extracted.isEmpty()) {
@@ -1926,6 +2008,7 @@ final class SimpleFeedCache {
         optimisticReadKeys.clear();
         optimisticReadSessions.clear();
         optimisticAllRepliesReadAtMs = 0L;
+        unitAuthorCache.clear();
             cachedMapGraph = null;
             cachedMapTopics = null;
             cachedMapBranches = null;

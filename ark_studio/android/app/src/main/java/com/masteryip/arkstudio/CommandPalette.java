@@ -10,6 +10,7 @@ import android.widget.TextView;
 import android.view.inputmethod.EditorInfo;
 import android.widget.ArrayAdapter;
 import android.widget.EditText;
+import android.widget.LinearLayout;
 import android.widget.ListView;
 import com.masteryip.arkstudio.api.ArkClient;
 import com.masteryip.arkstudio.model.WebRoutes;
@@ -48,19 +49,27 @@ final class CommandPalette {
         query = Ui.input(owner,owner.getString(R.string.palette_query),android.text.InputType.TYPE_CLASS_TEXT);
         query.setSingleLine(true);query.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
         list = new ListView(owner);
-        adapter = new ArrayAdapter<Entry>(owner, android.R.layout.simple_list_item_1, shown) {
+        Ui.styleCompactListView(owner, list);
+        adapter = new ArrayAdapter<Entry>(owner, 0, shown) {
             @Override public View getView(int position, View existing, ViewGroup parent) {
-                TextView row = (TextView) super.getView(position, existing, parent);
+                Entry entry = getItem(position);
                 boolean current = position == active;
-                row.setTextColor(Ui.text(owner));
-                row.setTextSize(14);
-                row.setTypeface(current ? Ui.bold(owner) : Ui.regular(owner));
+                LinearLayout row = Ui.compactPickerRow(
+                        owner,
+                        entry == null ? "" : entry.toString(),
+                        null,
+                        null,
+                        current ? Ui.accent(owner) : 0,
+                        0,
+                        0,
+                        current,
+                        false,
+                        true);
                 row.setBackground(Ui.rounded(current ? Ui.accentSoft(owner) : 0, 0, owner, 8));
                 return row;
             }
         };
         list.setAdapter(adapter);
-        list.setDividerHeight(0);
         empty = Ui.small(owner, owner.getString(R.string.palette_empty));
         sheet.body.addView(query);
         sheet.body.addView(empty);

@@ -39,7 +39,7 @@ async function load(file, extraGlobals = {}) {
     localStorage: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)) },
     ...extraGlobals,
   });
-  const dom = new vm.SyntheticModule(["h"], function () {
+  const dom = new vm.SyntheticModule(["h", "clear"], function () {
     this.setExport("h", (tag, props, ...children) => {
       const el = new El(tag);
       for (const [k, v] of Object.entries(props || {})) {
@@ -53,6 +53,7 @@ async function load(file, extraGlobals = {}) {
       }
       return el;
     });
+    this.setExport("clear", (el) => { if (el) el.children = []; });
   }, { context });
   const i18n = new vm.SyntheticModule(["t"], function () {
     this.setExport("t", (key, vars) => (vars && Object.keys(vars).length ? `${key}${JSON.stringify(vars)}` : key));

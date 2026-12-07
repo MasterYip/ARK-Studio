@@ -108,7 +108,7 @@ public final class Ui {
     public static int primaryBtn(Context c) { return color(c, R.color.ark_primary_btn); }
     public static int danger(Context c) { return color(c, R.color.ark_danger); }
     public static int dangerSoft(Context c) { return color(c, R.color.ark_danger_soft); }
-    /** Unified unread notification badge solid color synced with Desktop (--sem-unread-solid: #C2410C). */
+    /** Unified unread notification badge solid color synced with Desktop (--sem-unread-solid: #C25400). */
     public static int unreadBadge(Context c) { return semUnreadSolid(c); }
     public static int semUnread(Context c) {
         ArkTheme.ResolvedRole ov = ArkTheme.overrideFor(c, ArkTheme.ROLE_UNREAD);
@@ -571,6 +571,19 @@ public final class Ui {
         return edit;
     }
 
+    /**
+     * Computes the blue "owned" weight in [0, total] for {@link #bar}, ensuring small non-zero
+     * ownership on large multi-GPU servers (e.g., 1 of 8/16 GPUs) remains visibly highlighted (T-0396).
+     */
+    public static float visibleOwnedBarWeight(double totalPct, double ownedPct) {
+        float total = (float) Math.max(0.0, Math.min(100.0, totalPct));
+        float owned = (float) Math.max(0.0, Math.min(total, ownedPct));
+        if (owned > 0f && total > 0f) {
+            owned = Math.min(total, Math.max(owned, 2.0f));
+        }
+        return owned;
+    }
+
     /** Horizontal usage bar with an optional highlighted (owned) share. */
     public static View bar(Context c, double totalPct, double ownedPct, int color) {
         FrameLayout frame = new FrameLayout(c);
@@ -582,7 +595,7 @@ public final class Ui {
         View used = new View(c);
         used.setBackground(rounded(color, 0, c, 999));
         float total = (float) Math.max(0, Math.min(100, totalPct));
-        float owned = (float) Math.max(0, Math.min(total, ownedPct));
+        float owned = visibleOwnedBarWeight(totalPct, ownedPct);
         View ownedView = new View(c);
         ownedView.setBackground(rounded(accent(c), 0, c, 999));
         fill.addView(ownedView, lp(0, MATCH, owned));
@@ -607,24 +620,92 @@ public final class Ui {
 
     public static int statusColor(Context c, String status) {
         switch (status == null ? "" : status.toLowerCase(java.util.Locale.ROOT)) {
-            case "running": case "active": case "starting": return semRunning(c);
+            case "running": case "active": case "starting": case "in_progress": return semRunning(c);
             case "open": return semInfo(c);
-            case "idle": case "review": case "queued": case "stopping": return semWarn(c);
-            case "errored": case "blocked": case "failed": return semError(c);
-            case "done": case "completed": case "stopped": case "succeeded": return semOk(c);
+            case "idle": case "review": case "queued": case "pending": case "stopping": return semWarn(c);
+            case "errored": case "blocked": case "failed": case "error": case "timeout": return semError(c);
+            case "done": case "completed": case "succeeded": case "finished": return semOk(c);
+            case "stopped": case "cancelled": case "canceled": case "killed": case "aborted":
             default: return semSeen(c);
         }
     }
 
     public static int statusSoft(Context c, String status) {
         switch (status == null ? "" : status.toLowerCase(java.util.Locale.ROOT)) {
-            case "running": case "active": case "starting": return semRunningBg(c);
+            case "running": case "active": case "starting": case "in_progress": return semRunningBg(c);
             case "open": return semInfoBg(c);
-            case "idle": case "review": case "queued": case "stopping": return semWarnBg(c);
-            case "errored": case "blocked": case "failed": return semErrorBg(c);
-            case "done": case "completed": case "stopped": case "succeeded": return semOkBg(c);
+            case "idle": case "review": case "queued": case "pending": case "stopping": return semWarnBg(c);
+            case "errored": case "blocked": case "failed": case "error": case "timeout": return semErrorBg(c);
+            case "done": case "completed": case "succeeded": case "finished": return semOkBg(c);
+            case "stopped": case "cancelled": case "canceled": case "killed": case "aborted":
             default: return semSeenBg(c);
         }
+    }
+
+    /** Configures a {@link android.widget.ListView} with subtle hairline dividers for compact pickers. */
+    public static void styleCompactListView(Context c, android.widget.ListView list) {
+        if (list == null) return;
+        list.setDivider(new android.graphics.drawable.ColorDrawable(
+                androidx.core.graphics.ColorUtils.setAlphaComponent(border(c), isDark(c) ? 140 : 180)));
+        list.setDividerHeight(Math.max(1, dp(c, 1) / 2));
+        list.setClipToPadding(false);
+        list.setVerticalScrollBarEnabled(true);
+    }
+
+    /**
+     * Compact single-line themed picker row (replacing raw {@code simple_list_item_1}):
+     * optional 7dp semantic status/type dot + 13.5sp title + optional compact subtitle +
+     * optional 11sp semantic pill badge + subtle right chevron.
+     */
+    public static LinearLayout compactPickerRow(
+            Context c,
+            String title,
+            String subtitle,
+            String badgeText,
+            int dotColor,
+            int badgeFg,
+            int badgeBg,
+            boolean boldTitle,
+            boolean mutedTitle,
+            boolean showChevron) {
+        LinearLayout row = row(c);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(c, 12), dp(c, 9), dp(c, 10), dp(c, 9));
+        row.setMinimumHeight(dp(c, 40));
+
+        if (dotColor != 0) {
+            View dot = new View(c);
+            dot.setBackground(rounded(dotColor, 0, c, 999));
+            row.addView(dot, margins(c, dp(c, 7), dp(c, 7), 0, 0, 9, 0));
+        }
+
+        LinearLayout textCol = column(c);
+        TextView titleTv = label(c, title == null ? "" : title, 13.5f,
+                mutedTitle ? muted(c) : text(c), boldTitle);
+        titleTv.setMaxLines(1);
+        titleTv.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        textCol.addView(titleTv, lp(MATCH, WRAP));
+
+        if (subtitle != null && !subtitle.trim().isEmpty()) {
+            TextView subTv = label(c, subtitle.trim(), 11.5f, muted(c), false);
+            subTv.setMaxLines(1);
+            subTv.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            textCol.addView(subTv, margins(c, MATCH, WRAP, 0, 1, 0, 0));
+        }
+        row.addView(textCol, lp(0, WRAP, 1));
+
+        if (badgeText != null && !badgeText.trim().isEmpty()) {
+            TextView pill = oneLine(mediumLabel(c, badgeText.trim(), 10.5f, badgeFg));
+            pill.setBackground(rounded(badgeBg, 0, c, 999));
+            pill.setPadding(dp(c, 7), dp(c, 2), dp(c, 7), dp(c, 2));
+            row.addView(pill, margins(c, WRAP, WRAP, 8, 0, 0, 0));
+        }
+
+        if (showChevron) {
+            TextView chev = label(c, "›", 15f, faint(c), false);
+            row.addView(chev, margins(c, WRAP, WRAP, 6, 0, 0, 0));
+        }
+        return row;
     }
 
     /** Semantic foreground color per ARK unit type, aligned with {@code design/color-tokens.json} {@code type_colors}. */

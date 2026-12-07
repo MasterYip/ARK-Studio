@@ -5,6 +5,7 @@ package gpu
 
 import (
 	"arkstudio/go/internal/platform/clock"
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -58,6 +59,8 @@ type Service struct {
 	// ConfigPathOverride is GpuService(config_path=...) (tests).
 	ConfigPathOverride   string
 	Runner, SystemRunner Runner
+	// WorkerBridge integrates outbound compute ARK Workers (worker_tunnel backend).
+	WorkerBridge WorkerTunnelBridge
 
 	mu         sync.Mutex
 	queue      *Queue
@@ -123,7 +126,11 @@ func (s *Service) probeShared(server *pyjson.Object, runner Runner, timeout int,
 		s.probingMu.Unlock()
 		close(call.done)
 	}()
-	call.result, call.err = ProbeServer(server, runner, timeout, system, dataPaths...)
+	if ServerBackend(server) == "worker_tunnel" {
+		call.result, call.err = BackendFor(server, BackendDeps{WorkerBridge: s.WorkerBridge}).Probe(context.Background(), server, timeout, dataPaths...)
+	} else {
+		call.result, call.err = ProbeServer(server, runner, timeout, system, dataPaths...)
+	}
 	return call.result, call.err
 }
 
@@ -143,11 +150,12 @@ func (s *Service) ConfigPath() string {
 }
 
 type inspection struct {
-	path    string
-	present bool
-	config  *pyjson.Object
-	err     string
-	fatal   error // an exception other than ConfigError (escapes like in Python)
+	path       string
+	present    bool
+	hasWorkers bool
+	config     *pyjson.Object
+	err        string
+	fatal      error // an exception other than ConfigError (escapes like in Python)
 }
 
 func (s *Service) inspect() inspection {
@@ -162,6 +170,12 @@ func (s *Service) inspect() inspection {
 			st.config = cfg
 		} else {
 			st.fatal = err
+		}
+	}
+	if st.fatal == nil && st.err == "" && s.WorkerBridge != nil {
+		if merged, hasWorkers := mergeWorkerNodesIntoConfig(st.config, s.WorkerBridge); hasWorkers {
+			st.config = merged
+			st.hasWorkers = true
 		}
 	}
 	return st
@@ -179,7 +193,7 @@ func (s *Service) requireEnabled() (*pyjson.Object, string, error) {
 	if st.fatal != nil {
 		return nil, "", st.fatal
 	}
-	if !st.present {
+	if !st.present && !st.hasWorkers {
 		return nil, "", &Error{409, "No GPU server list found at " + st.path + ". Copy " + exampleRelative +
 			" there (hosts and ports only) and set enabled: true.", "config_missing"}
 	}
@@ -214,6 +228,8 @@ func (s *Service) StatusFor(sc Scope) (*pyjson.Object, error) {
 	source := "default-off"
 	if truthy(os.Getenv("ARK_GPU_PROBE")) {
 		source = "environment"
+	} else if st.hasWorkers && !st.present {
+		source = "worker_tunnel"
 	} else if st.config != nil && pyjson.Truthy(st.config.Value("enabled")) {
 		source = "config"
 	}
@@ -928,6 +944,7 @@ func (s *Service) queueService() (*Queue, error) {
 		}
 		q.allowed = s.AllowedFor
 		q.OnFinished = s.OnFinished
+		q.WorkerBridge = s.WorkerBridge
 		q.onProbe = func(results []*pyjson.Object) {
 			nowTime := clock.Now()
 			s.upsertProbeResults(results, nowTime, clock.Format(nowTime), true)

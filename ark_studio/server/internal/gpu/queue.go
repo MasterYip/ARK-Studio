@@ -224,6 +224,7 @@ type Queue struct {
 	CommandRunner func(server *pyjson.Object, command string, timeout int) CommandResult
 	LocalRunner   func(ctx context.Context, command string, timeout int) CommandResult
 	ExecRunner    func(ctx context.Context, name string, args []string, stdin []byte, timeout int) CommandResult
+	WorkerBridge  WorkerTunnelBridge
 	mu            sync.Mutex
 	tickMu        sync.Mutex
 	db            *sqlitedb.DB
@@ -246,9 +247,10 @@ type Queue struct {
 
 func (q *Queue) backendFor(server *pyjson.Object) Backend {
 	deps := BackendDeps{
-		AllocRunner: q.ProbeRunner,
-		LocalRunner: q.LocalRunner,
-		ExecRunner:  q.ExecRunner,
+		AllocRunner:  q.ProbeRunner,
+		LocalRunner:  q.LocalRunner,
+		ExecRunner:   q.ExecRunner,
+		WorkerBridge: q.WorkerBridge,
 	}
 	if q.CommandRunner != nil {
 		cmdRun := q.CommandRunner
@@ -550,7 +552,7 @@ func (q *Queue) loop(stop chan struct{}) {
 		}
 		q.Tick() //nolint:errcheck // a queue failure must not kill ARK
 		interval := int64(5)
-		if cfg, err := LoadConfig(q.ConfigPath); err == nil {
+		if cfg, err := q.loadConfig(); err == nil {
 			if n, ok := cfg.Value("queue").(*pyjson.Object).Value("poll_seconds").(int64); ok {
 				interval = n
 			}
@@ -568,9 +570,17 @@ func (q *Queue) loadConfig() (*pyjson.Object, error) {
 	if err != nil {
 		var ce *ConfigError
 		if errors.As(err, &ce) {
+			if ce.NotFound && q.WorkerBridge != nil {
+				if merged, ok := mergeWorkerNodesIntoConfig(nil, q.WorkerBridge); ok {
+					return merged, nil
+				}
+			}
 			return nil, &QueueError{"GPU queue config is invalid: " + ce.Error(), 422}
 		}
 		return nil, err
+	}
+	if q.WorkerBridge != nil {
+		cfg, _ = mergeWorkerNodesIntoConfig(cfg, q.WorkerBridge)
 	}
 	return cfg, nil
 }

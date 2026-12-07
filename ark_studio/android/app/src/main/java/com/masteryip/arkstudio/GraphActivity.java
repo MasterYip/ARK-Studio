@@ -905,27 +905,51 @@ public class GraphActivity extends BaseActivity implements GraphCanvas.Listener 
     private void find(boolean linking) {
         if (graph == null) return;
         LinearLayout form = Ui.column(this);
+        form.setPadding(Ui.dp(this, 10), Ui.dp(this, 6), Ui.dp(this, 10), Ui.dp(this, 6));
         EditText input = Ui.input(this, getString(R.string.graph_query), InputType.TYPE_CLASS_TEXT);
-        form.addView(input);
+        input.setSingleLine(true);
+        input.setTextSize(13f);
+        input.setPadding(Ui.dp(this, 10), Ui.dp(this, 7), Ui.dp(this, 10), Ui.dp(this, 7));
+        form.addView(input, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, 6));
         ListView list = new ListView(this);
-        form.addView(list, Ui.lp(Ui.MATCH, Ui.dp(this, 260)));
+        Ui.styleCompactListView(this, list);
+        int maxH = Math.round(getResources().getDisplayMetrics().heightPixels * 0.48f);
+        form.addView(list, Ui.lp(Ui.MATCH, maxH));
         List<GraphModel.Node> matches = new ArrayList<>();
         List<GraphModel.Node> pool = new ArrayList<>();
         if (linking) pool.addAll(graph.nodes.values());
         else if (scene != null) for (GraphModel.Box box : scene.boxes) pool.add(box.node);
+        ArrayAdapter<GraphModel.Node> adapter = new ArrayAdapter<GraphModel.Node>(this, 0, matches) {
+            @Override
+            public View getView(int position, View convertView, android.view.ViewGroup parent) {
+                GraphModel.Node node = getItem(position);
+                if (node == null) return new View(GraphActivity.this);
+                String status = node.status == null ? "" : node.status;
+                String statusLabel = status.isEmpty() ? null : Labels.of(GraphActivity.this, status);
+                return Ui.compactPickerRow(
+                        GraphActivity.this,
+                        node.title == null || node.title.isEmpty() ? node.uid : node.title,
+                        node.uid,
+                        statusLabel,
+                        Ui.typeColor(GraphActivity.this, node.type),
+                        Ui.statusColor(GraphActivity.this, status),
+                        Ui.statusSoft(GraphActivity.this, status),
+                        false,
+                        false,
+                        true);
+            }
+        };
+        list.setAdapter(adapter);
         Runnable search =
                 () -> {
                     String q = input.getText().toString().trim().toLowerCase(Locale.ROOT);
                     matches.clear();
-                    List<String> labels = new ArrayList<>();
                     for (GraphModel.Node node : pool)
                         if (node.searchable.contains(q)
                                 && !(linking && node.uid.equals(linkSource))) {
                             matches.add(node);
-                            labels.add(node.uid + " · " + node.title);
                         }
-                    list.setAdapter(
-                            new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, labels));
+                    adapter.notifyDataSetChanged();
                 };
         input.addTextChangedListener(
                 new TextWatcher() {
@@ -939,12 +963,8 @@ public class GraphActivity extends BaseActivity implements GraphCanvas.Listener 
                     public void afterTextChanged(Editable s) {}
                 });
         search.run();
-        AlertDialog dialog =
-                new ArkDialogs.Platform(this)
-                        .setTitle(linking ? R.string.graph_link : R.string.graph_find)
-                        .setView(form)
-                        .setNegativeButton(R.string.cancel, null)
-                        .create();
+        WorkspaceSheet dialog = new WorkspaceSheet(this, linking ? R.string.graph_link : R.string.graph_find);
+        dialog.body.addView(form);
         list.setOnItemClickListener(
                 (p, v, i, id) -> {
                     GraphModel.Node n = matches.get(i);

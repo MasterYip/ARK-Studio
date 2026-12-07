@@ -12,6 +12,7 @@ import android.graphics.RectF;
 import android.graphics.Shader;
 
 import com.masteryip.arkstudio.model.BoardWidgetModel;
+import com.masteryip.arkstudio.ui.Ui;
 import com.masteryip.arkstudio.model.HomePulseModel;
 
 /**
@@ -247,6 +248,17 @@ final class BoardWidgetRenderer {
 
     static Bitmap renderProgressBar(
             Context c, int pct, int fillColor, int widthDp, int heightDp) {
+        return renderOwnedProgressBar(c, pct, 0, fillColor, widthDp, heightDp);
+    }
+
+    /**
+     * Renders a pill-shaped dual-segment utilization bar matching {@link Ui#bar}:
+     * left segment highlighted in ARK semantic blue ({@link Ui#accent}) for our owned share
+     * (with {@link Ui#visibleOwnedBarWeight} 2% minimum visible guard), followed by the
+     * remaining share in {@code restColor} (green for Util, amber for VRAM).
+     */
+    static Bitmap renderOwnedProgressBar(
+            Context c, int totalPct, int ownedPct, int restColor, int widthDp, int heightDp) {
         boolean dark = isDarkMode(c);
         float d = Math.max(1.5f, Math.min(3.0f, c.getResources().getDisplayMetrics().density));
         int w = Math.max(36, Math.round(widthDp * d));
@@ -260,13 +272,30 @@ final class BoardWidgetRenderer {
         track.setColor(dark ? 0x1EFFFFFF : 0xFFE2E8F0);
         canvas.drawRoundRect(new RectF(0f, 0f, w, h), r, r, track);
 
-        int clamped = Math.max(0, Math.min(100, pct));
-        if (clamped > 0) {
-            float fillW = Math.max(h, w * (clamped / 100f));
-            Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
-            fill.setStyle(Paint.Style.FILL);
-            fill.setColor(fillColor);
-            canvas.drawRoundRect(new RectF(0f, 0f, Math.min(w, fillW), h), r, r, fill);
+        int total = Math.max(0, Math.min(100, totalPct));
+        if (total > 0) {
+            float fillW = Math.min(w, Math.max(h, w * (total / 100f)));
+            Path clip = new Path();
+            clip.addRoundRect(new RectF(0f, 0f, fillW, h), r, r, Path.Direction.CW);
+            canvas.save();
+            canvas.clipPath(clip);
+
+            Paint restPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            restPaint.setStyle(Paint.Style.FILL);
+            restPaint.setColor(restColor);
+            canvas.drawRect(0f, 0f, fillW, h, restPaint);
+
+            float owned = Ui.visibleOwnedBarWeight(total, ownedPct);
+            if (owned > 0f) {
+                float ownedW = owned >= total - 0.01f
+                        ? fillW
+                        : Math.min(fillW, Math.max(h * 0.65f, fillW * (owned / total)));
+                Paint ownedPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+                ownedPaint.setStyle(Paint.Style.FILL);
+                ownedPaint.setColor(Ui.accent(c));
+                canvas.drawRect(0f, 0f, ownedW, h, ownedPaint);
+            }
+            canvas.restore();
         }
         return bmp;
     }

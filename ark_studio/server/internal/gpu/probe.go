@@ -398,7 +398,7 @@ func ProbeServerContext(parent context.Context, server *pyjson.Object, runner Ru
 	}
 	backend := ServerBackend(server)
 	hasGPU := ServerHasGPU(server)
-	if backend == "slurm" || backend == "external_script" {
+	if backend == "slurm" || backend == "external_script" || backend == "worker_tunnel" {
 		return BackendFor(server, BackendDeps{ProbeRunner: runner, SystemRunner: systemRunner}).Probe(parent, server, timeout, dataPaths...)
 	}
 	if backend == "ssh_exec" || backend == "local_exec" || !hasGPU {

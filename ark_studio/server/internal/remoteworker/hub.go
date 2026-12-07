@@ -47,22 +47,35 @@ func randomID(prefix string) string {
 
 // WorkerInfo is the public snapshot of a remote worker for REST/UI/agent APIs.
 type WorkerInfo struct {
-	ID            string `json:"id"`
-	Name          string `json:"name"`
-	Owner         string `json:"owner"`
-	OS            string `json:"os"`
-	Arch          string `json:"arch"`
-	RootName      string `json:"root_name"`
-	MirrorDir     string `json:"mirror_dir"`
-	AllowExec     bool   `json:"allow_exec"`
-	ReadOnly      bool   `json:"read_only"`
-	Online        bool   `json:"online"`
-	ConnectedAt   string `json:"connected_at,omitempty"`
-	LastSyncAt    string `json:"last_sync_at,omitempty"`
-	SyncedFiles   int    `json:"synced_files"`
-	ActiveJobs    int    `json:"active_jobs"`
-	TotalJobs     int    `json:"total_jobs"`
-	ClientVersion string `json:"client_version,omitempty"`
+	ID            string                  `json:"id"`
+	Name          string                  `json:"name"`
+	Owner         string                  `json:"owner"`
+	OS            string                  `json:"os"`
+	Arch          string                  `json:"arch"`
+	RootName      string                  `json:"root_name"`
+	MirrorDir     string                  `json:"mirror_dir"`
+	Mode          string                  `json:"mode,omitempty"`
+	Scope         string                  `json:"scope,omitempty"`
+	AllowExec     bool                    `json:"allow_exec"`
+	ReadOnly      bool                    `json:"read_only"`
+	Online        bool                    `json:"online"`
+	ConnectedAt   string                  `json:"connected_at,omitempty"`
+	LastSyncAt    string                  `json:"last_sync_at,omitempty"`
+	TelemetryAt   string                  `json:"telemetry_at,omitempty"`
+	SyncedFiles   int                     `json:"synced_files"`
+	ActiveJobs    int                     `json:"active_jobs"`
+	TotalJobs     int                     `json:"total_jobs"`
+	ClientVersion string                  `json:"client_version,omitempty"`
+	Capabilities  *ComputeCapabilities    `json:"capabilities,omitempty"`
+	Telemetry     *TelemetryReportPayload `json:"telemetry,omitempty"`
+}
+
+// ComputeWorkerSnapshot captures a compute/hybrid worker's identity, capabilities, and latest telemetry.
+type ComputeWorkerSnapshot struct {
+	Info         WorkerInfo
+	Capabilities *ComputeCapabilities
+	Telemetry    *TelemetryReportPayload
+	TelemetryAt  time.Time
 }
 
 // JobStatus represents the lifecycle state of an async local command job.
@@ -177,19 +190,25 @@ type workerState struct {
 	arch          string
 	rootName      string
 	mirrorDir     string
+	mode          string
+	scope         string
 	allowExec     bool
 	readOnly      bool
 	clientVersion string
 	online        bool
 	connectedAt   time.Time
 	lastSyncAt    time.Time
+	capabilities  *ComputeCapabilities
+	telemetry     *TelemetryReportPayload
+	telemetryAt   time.Time
 
-	mirror  *MirrorEngine
-	conn    *wsock.Conn
-	sendCh  chan []byte
-	stopCh  chan struct{}
-	jobs    map[string]*jobRecord
-	jobSeq  []string
+	mirror     *MirrorEngine
+	conn       *wsock.Conn
+	sendCh     chan []byte
+	stopCh     chan struct{}
+	jobs       map[string]*jobRecord
+	jobSeq     []string
+	pendingRPC map[string]chan Envelope
 	reconciled bool
 }
 
@@ -200,6 +219,17 @@ func (w *workerState) infoLocked() WorkerInfo {
 			active++
 		}
 	}
+	if w.telemetry != nil {
+		for _, mj := range w.telemetry.ActiveJobs {
+			if mj.Status == "running" {
+				active++
+			}
+		}
+	}
+	synced := 0
+	if w.mirror != nil {
+		synced = w.mirror.FileCount()
+	}
 	info := WorkerInfo{
 		ID:            w.id,
 		Name:          w.name,
@@ -208,13 +238,17 @@ func (w *workerState) infoLocked() WorkerInfo {
 		Arch:          w.arch,
 		RootName:      w.rootName,
 		MirrorDir:     w.mirrorDir,
+		Mode:          w.mode,
+		Scope:         w.scope,
 		AllowExec:     w.allowExec,
 		ReadOnly:      w.readOnly,
 		Online:        w.online,
-		SyncedFiles:   w.mirror.FileCount(),
+		SyncedFiles:   synced,
 		ActiveJobs:    active,
 		TotalJobs:     len(w.jobs),
 		ClientVersion: w.clientVersion,
+		Capabilities:  cloneCapabilities(w.capabilities),
+		Telemetry:     cloneTelemetry(w.telemetry),
 	}
 	if !w.connectedAt.IsZero() {
 		info.ConnectedAt = w.connectedAt.UTC().Format(time.RFC3339)
@@ -222,7 +256,53 @@ func (w *workerState) infoLocked() WorkerInfo {
 	if !w.lastSyncAt.IsZero() {
 		info.LastSyncAt = w.lastSyncAt.UTC().Format(time.RFC3339)
 	}
+	if !w.telemetryAt.IsZero() {
+		info.TelemetryAt = w.telemetryAt.UTC().Format(time.RFC3339)
+	}
 	return info
+}
+
+func cloneCapabilities(in *ComputeCapabilities) *ComputeCapabilities {
+	if in == nil {
+		return nil
+	}
+	cp := *in
+	if in.WorkRoots != nil {
+		cp.WorkRoots = append([]string(nil), in.WorkRoots...)
+	}
+	if in.GPUAllow != nil {
+		cp.GPUAllow = append([]int(nil), in.GPUAllow...)
+	}
+	if in.Labels != nil {
+		cp.Labels = append([]string(nil), in.Labels...)
+	}
+	return &cp
+}
+
+func cloneTelemetry(in *TelemetryReportPayload) *TelemetryReportPayload {
+	if in == nil {
+		return nil
+	}
+	cp := *in
+	if in.GPUs != nil {
+		cp.GPUs = make([]GPUDeviceTelemetry, len(in.GPUs))
+		for i, g := range in.GPUs {
+			cp.GPUs[i] = g
+			if g.Processes != nil {
+				cp.GPUs[i].Processes = append([]GPUProcessTelemetry(nil), g.Processes...)
+			}
+		}
+	}
+	if in.Disks != nil {
+		cp.Disks = append([]DiskTelemetry(nil), in.Disks...)
+	}
+	if in.ActiveJobs != nil {
+		cp.ActiveJobs = append([]ManagedJobState(nil), in.ActiveJobs...)
+	}
+	if in.Envs != nil {
+		cp.Envs = append([]EnvInfo(nil), in.Envs...)
+	}
+	return &cp
 }
 
 func (w *workerState) enqueue(typ, id string, payload any) error {
@@ -249,6 +329,7 @@ func (w *workerState) enqueue(typ, id string, payload any) error {
 type Hub struct {
 	mirrorRoot   string
 	syncInterval time.Duration
+	OnTelemetry  func(workerID, owner string, report TelemetryReportPayload)
 
 	mu      sync.RWMutex
 	workers map[string]*workerState // keyed by workerID
@@ -299,9 +380,23 @@ func (h *Hub) ServeConn(ctx context.Context, conn *wsock.Conn, owner string) err
 	if workerID == "" {
 		workerID = randomID("wk_")
 	}
-	mirrorDir := filepath.Join(h.mirrorRoot, safeOwner, workerID)
-	if err := os.MkdirAll(mirrorDir, 0o755); err != nil {
-		return fmt.Errorf("create mirror dir: %w", err)
+	mode, err := normalizeMode(hello.Mode)
+	if err != nil {
+		return err
+	}
+	hello.Mode = mode
+	scope, err := normalizeScope(hello.Scope)
+	if err != nil {
+		return err
+	}
+	hello.Scope = scope
+
+	mirrorDir := ""
+	if mode != ModeCompute {
+		mirrorDir = filepath.Join(h.mirrorRoot, safeOwner, workerID)
+		if err := os.MkdirAll(mirrorDir, 0o755); err != nil {
+			return fmt.Errorf("create mirror dir: %w", err)
+		}
 	}
 
 	w, prevStop, err := h.attachWorker(workerID, safeOwner, mirrorDir, hello, conn)
@@ -309,7 +404,11 @@ func (h *Hub) ServeConn(ctx context.Context, conn *wsock.Conn, owner string) err
 		return err
 	}
 	if prevStop != nil {
-		close(prevStop)
+		select {
+		case <-prevStop:
+		default:
+			close(prevStop)
+		}
 	}
 
 	w.mu.Lock()
@@ -358,52 +457,58 @@ func (h *Hub) ServeConn(ctx context.Context, conn *wsock.Conn, owner string) err
 	}()
 
 	// Server-side mirror watcher: pushes server-side edits made by agents to PC.
+	// Skipped completely in pure compute mode (zero file mirroring overhead).
 	watchDone := make(chan struct{})
-	go func() {
-		defer close(watchDone)
-		ticker := time.NewTicker(h.syncInterval)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-stopCh:
-				return
-			case <-ticker.C:
-				w.mu.Lock()
-				ready := w.reconciled
-				ro := w.readOnly
-				w.mu.Unlock()
-				if !ready || ro {
-					continue
-				}
-				changed, deleted, err := w.mirror.Diff()
-				if err != nil {
-					continue
-				}
-				pushed := false
-				for _, meta := range changed {
-					put, err := w.mirror.ReadForPut(meta.Path)
+	if w.mirror != nil {
+		go func() {
+			defer close(watchDone)
+			ticker := time.NewTicker(h.syncInterval)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-stopCh:
+					return
+				case <-ticker.C:
+					w.mu.Lock()
+					ready := w.reconciled
+					ro := w.readOnly
+					m := w.mirror
+					w.mu.Unlock()
+					if !ready || ro || m == nil {
+						continue
+					}
+					changed, deleted, err := m.Diff()
 					if err != nil {
 						continue
 					}
-					if w.enqueue(MsgSyncPut, "", put) == nil {
-						pushed = true
+					pushed := false
+					for _, meta := range changed {
+						put, err := m.ReadForPut(meta.Path)
+						if err != nil {
+							continue
+						}
+						if w.enqueue(MsgSyncPut, "", put) == nil {
+							pushed = true
+						}
 					}
-				}
-				for _, rel := range deleted {
-					if w.enqueue(MsgSyncDelete, "", SyncDeletePayload{Path: rel}) == nil {
-						pushed = true
+					for _, rel := range deleted {
+						if w.enqueue(MsgSyncDelete, "", SyncDeletePayload{Path: rel}) == nil {
+							pushed = true
+						}
 					}
-				}
-				if pushed {
-					w.mu.Lock()
-					w.lastSyncAt = time.Now()
-					w.mu.Unlock()
+					if pushed {
+						w.mu.Lock()
+						w.lastSyncAt = time.Now()
+						w.mu.Unlock()
+					}
 				}
 			}
-		}
-	}()
+		}()
+	} else {
+		close(watchDone)
+	}
 
 	// Read loop (inbound sync deltas and async job streams).
 	go func() {
@@ -451,16 +556,32 @@ func (h *Hub) attachWorker(id, owner, mirrorDir string, hello HelloPayload, conn
 		if existing.conn != nil {
 			existing.conn.Close(wsock.CloseGoingAway, "reconnected") //nolint:errcheck
 		}
+		for reqID, ch := range existing.pendingRPC {
+			close(ch)
+			delete(existing.pendingRPC, reqID)
+		}
 		existing.name = firstNonEmpty(hello.Name, existing.name, id)
 		existing.osName = hello.OS
 		existing.arch = hello.Arch
 		existing.rootName = hello.RootName
+		existing.mirrorDir = mirrorDir
+		existing.mode = hello.Mode
+		existing.scope = hello.Scope
+		existing.capabilities = cloneCapabilities(hello.Capabilities)
 		existing.allowExec = hello.AllowExec
 		existing.readOnly = hello.ReadOnly
 		existing.clientVersion = hello.Version
+		if mirrorDir != "" {
+			if existing.mirror == nil || existing.mirror.Root != mirrorDir {
+				existing.mirror = NewMirrorEngine(mirrorDir)
+			}
+		} else {
+			existing.mirror = nil
+		}
 		existing.conn = conn
 		existing.sendCh = make(chan []byte, 256)
 		existing.stopCh = make(chan struct{})
+		existing.pendingRPC = map[string]chan Envelope{}
 		existing.online = true
 		existing.connectedAt = time.Now()
 		existing.reconciled = false
@@ -468,6 +589,10 @@ func (h *Hub) attachWorker(id, owner, mirrorDir string, hello HelloPayload, conn
 		return existing, prevStop, nil
 	}
 
+	var mirror *MirrorEngine
+	if mirrorDir != "" {
+		mirror = NewMirrorEngine(mirrorDir)
+	}
 	w := &workerState{
 		id:            id,
 		name:          firstNonEmpty(hello.Name, hello.RootName, id),
@@ -476,16 +601,20 @@ func (h *Hub) attachWorker(id, owner, mirrorDir string, hello HelloPayload, conn
 		arch:          hello.Arch,
 		rootName:      hello.RootName,
 		mirrorDir:     mirrorDir,
+		mode:          hello.Mode,
+		scope:         hello.Scope,
+		capabilities:  cloneCapabilities(hello.Capabilities),
 		allowExec:     hello.AllowExec,
 		readOnly:      hello.ReadOnly,
 		clientVersion: hello.Version,
 		online:        true,
 		connectedAt:   time.Now(),
-		mirror:        NewMirrorEngine(mirrorDir),
+		mirror:        mirror,
 		conn:          conn,
 		sendCh:        make(chan []byte, 256),
 		stopCh:        make(chan struct{}),
 		jobs:          map[string]*jobRecord{},
+		pendingRPC:    map[string]chan Envelope{},
 	}
 	h.workers[id] = w
 	return w, nil, nil
@@ -505,8 +634,15 @@ func (h *Hub) detachWorker(w *workerState, conn *wsock.Conn) {
 		default:
 			close(w.stopCh)
 		}
+		w.stopCh = nil
 	}
-	// Mark any still-running jobs as failed due to disconnect.
+	// Fail any in-flight RPC callers immediately so they do not wait for timeout.
+	for reqID, ch := range w.pendingRPC {
+		close(ch)
+		delete(w.pendingRPC, reqID)
+	}
+	// Mark any still-running legacy ephemeral exec jobs as failed due to disconnect.
+	// Detached compute jobs supervised on the worker survive disconnects and reconcile on reconnect.
 	now := time.Now()
 	for _, j := range w.jobs {
 		if j.status == JobStatusRunning {
@@ -523,12 +659,18 @@ func (h *Hub) handleInbound(w *workerState, in Envelope) {
 	case MsgPing:
 		_ = w.enqueue(MsgPong, in.ID, nil)
 	case MsgSyncManifest:
+		if w.mirror == nil {
+			return
+		}
 		var m ManifestPayload
 		if err := json.Unmarshal(in.Payload, &m); err != nil {
 			return
 		}
 		h.reconcileFromClientManifest(w, m)
 	case MsgSyncPut:
+		if w.mirror == nil {
+			return
+		}
 		var p SyncPutPayload
 		if err := json.Unmarshal(in.Payload, &p); err != nil {
 			return
@@ -542,6 +684,9 @@ func (h *Hub) handleInbound(w *workerState, in Envelope) {
 		w.mu.Unlock()
 		_ = w.enqueue(MsgSyncAck, in.ID, SyncAckPayload{Path: p.Path, SHA256: p.SHA256})
 	case MsgSyncDelete:
+		if w.mirror == nil {
+			return
+		}
 		var d SyncDeletePayload
 		if err := json.Unmarshal(in.Payload, &d); err != nil {
 			return
@@ -598,6 +743,75 @@ func (h *Hub) handleInbound(w *workerState, in Envelope) {
 			}
 		}
 		w.mu.Unlock()
+	case MsgTelemetryReport:
+		var rep TelemetryReportPayload
+		if err := json.Unmarshal(in.Payload, &rep); err != nil {
+			return
+		}
+		w.mu.Lock()
+		w.telemetry = cloneTelemetry(&rep)
+		w.telemetryAt = time.Now()
+		workerID := w.id
+		owner := w.owner
+		w.mu.Unlock()
+		h.deliverRPC(w, in)
+		if cb := h.OnTelemetry; cb != nil {
+			cb(workerID, owner, rep)
+		}
+	case MsgJobLaunched, MsgJobStatus, MsgJobCanceled, MsgJobLogsResp, MsgEnvResult:
+		h.deliverRPC(w, in)
+	}
+}
+
+func (h *Hub) deliverRPC(w *workerState, in Envelope) {
+	if in.ID == "" {
+		return
+	}
+	w.mu.Lock()
+	ch, ok := w.pendingRPC[in.ID]
+	if ok {
+		delete(w.pendingRPC, in.ID)
+	}
+	w.mu.Unlock()
+	if ok {
+		select {
+		case ch <- in:
+		default:
+		}
+	}
+}
+
+func (h *Hub) callRPC(ctx context.Context, w *workerState, reqType string, payload any) (Envelope, error) {
+	reqID := randomID("rpc_")
+	ch := make(chan Envelope, 1)
+	w.mu.Lock()
+	if !w.online {
+		w.mu.Unlock()
+		return Envelope{}, errors.New("worker is offline")
+	}
+	if w.pendingRPC == nil {
+		w.pendingRPC = map[string]chan Envelope{}
+	}
+	w.pendingRPC[reqID] = ch
+	w.mu.Unlock()
+
+	defer func() {
+		w.mu.Lock()
+		delete(w.pendingRPC, reqID)
+		w.mu.Unlock()
+	}()
+
+	if err := w.enqueue(reqType, reqID, payload); err != nil {
+		return Envelope{}, err
+	}
+	select {
+	case resp, ok := <-ch:
+		if !ok {
+			return Envelope{}, errors.New("worker disconnected")
+		}
+		return resp, nil
+	case <-ctx.Done():
+		return Envelope{}, ctx.Err()
 	}
 }
 
@@ -702,20 +916,21 @@ func (h *Hub) TriggerSync(owner, workerID string) (int, int, error) {
 	w.mu.Lock()
 	online := w.online
 	ro := w.readOnly
+	mirror := w.mirror
 	w.mu.Unlock()
 	if !online {
 		return 0, 0, errors.New("worker is offline")
 	}
-	if ro {
+	if ro || mirror == nil {
 		return 0, 0, nil
 	}
-	changed, deleted, err := w.mirror.Diff()
+	changed, deleted, err := mirror.Diff()
 	if err != nil {
 		return 0, 0, err
 	}
 	puts, dels := 0, 0
 	for _, meta := range changed {
-		put, err := w.mirror.ReadForPut(meta.Path)
+		put, err := mirror.ReadForPut(meta.Path)
 		if err != nil {
 			continue
 		}
@@ -853,6 +1068,191 @@ func (h *Hub) KillJob(owner, workerID, jobID string) error {
 		return errors.New("job not found")
 	}
 	return w.enqueue(MsgExecKill, jobID, ExecKillPayload{JobID: jobID})
+}
+
+func (h *Hub) lookupByID(workerID string) (*workerState, bool) {
+	h.mu.RLock()
+	w, ok := h.workers[workerID]
+	h.mu.RUnlock()
+	return w, ok
+}
+
+// ListComputeWorkers returns all workers running in compute or hybrid mode.
+func (h *Hub) ListComputeWorkers() []ComputeWorkerSnapshot {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	var out []ComputeWorkerSnapshot
+	for _, w := range h.workers {
+		w.mu.Lock()
+		if w.mode == ModeCompute || w.mode == ModeHybrid {
+			out = append(out, ComputeWorkerSnapshot{
+				Info:         w.infoLocked(),
+				Capabilities: cloneCapabilities(w.capabilities),
+				Telemetry:    cloneTelemetry(w.telemetry),
+				TelemetryAt:  w.telemetryAt,
+			})
+		}
+		w.mu.Unlock()
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Info.Online != out[j].Info.Online {
+			return out[i].Info.Online
+		}
+		return out[i].Info.ID < out[j].Info.ID
+	})
+	return out
+}
+
+// GetComputeWorker returns the snapshot of one compute/hybrid worker by ID.
+func (h *Hub) GetComputeWorker(workerID string) (ComputeWorkerSnapshot, bool) {
+	w, ok := h.lookupByID(workerID)
+	if !ok {
+		return ComputeWorkerSnapshot{}, false
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.mode != ModeCompute && w.mode != ModeHybrid {
+		return ComputeWorkerSnapshot{}, false
+	}
+	return ComputeWorkerSnapshot{
+		Info:         w.infoLocked(),
+		Capabilities: cloneCapabilities(w.capabilities),
+		Telemetry:    cloneTelemetry(w.telemetry),
+		TelemetryAt:  w.telemetryAt,
+	}, true
+}
+
+// ProbeComputeWorker triggers an immediate telemetry probe on a compute worker.
+func (h *Hub) ProbeComputeWorker(ctx context.Context, workerID string) (TelemetryReportPayload, error) {
+	w, ok := h.lookupByID(workerID)
+	if !ok {
+		return TelemetryReportPayload{}, errors.New("worker not found")
+	}
+	resp, err := h.callRPC(ctx, w, MsgTelemetryProbe, nil)
+	if err != nil {
+		return TelemetryReportPayload{}, err
+	}
+	var rep TelemetryReportPayload
+	if err := json.Unmarshal(resp.Payload, &rep); err != nil {
+		return TelemetryReportPayload{}, err
+	}
+	if rep.Error != "" {
+		return rep, errors.New(rep.Error)
+	}
+	return rep, nil
+}
+
+// LaunchManagedJob launches a detached process-group job on a compute worker.
+func (h *Hub) LaunchManagedJob(ctx context.Context, workerID string, req JobLaunchPayload) (JobLaunchedPayload, error) {
+	w, ok := h.lookupByID(workerID)
+	if !ok {
+		return JobLaunchedPayload{}, errors.New("worker not found")
+	}
+	resp, err := h.callRPC(ctx, w, MsgJobLaunch, req)
+	if err != nil {
+		return JobLaunchedPayload{}, err
+	}
+	var out JobLaunchedPayload
+	if err := json.Unmarshal(resp.Payload, &out); err != nil {
+		return JobLaunchedPayload{}, err
+	}
+	if out.Error != "" {
+		return out, errors.New(out.Error)
+	}
+	return out, nil
+}
+
+// PollManagedJob queries the live status of a detached job on a compute worker.
+func (h *Hub) PollManagedJob(ctx context.Context, workerID, jobID string) (ManagedJobState, error) {
+	w, ok := h.lookupByID(workerID)
+	if !ok {
+		return ManagedJobState{}, errors.New("worker not found")
+	}
+	resp, err := h.callRPC(ctx, w, MsgJobPoll, JobPollPayload{JobID: jobID})
+	if err != nil {
+		return ManagedJobState{}, err
+	}
+	var out ManagedJobState
+	if err := json.Unmarshal(resp.Payload, &out); err != nil {
+		return ManagedJobState{}, err
+	}
+	return out, nil
+}
+
+// CancelManagedJob terminates a detached job's process group on a compute worker.
+func (h *Hub) CancelManagedJob(ctx context.Context, workerID, jobID string, graceSec int) (JobCanceledPayload, error) {
+	w, ok := h.lookupByID(workerID)
+	if !ok {
+		return JobCanceledPayload{}, errors.New("worker not found")
+	}
+	resp, err := h.callRPC(ctx, w, MsgJobCancel, JobCancelPayload{JobID: jobID, GraceSec: graceSec})
+	if err != nil {
+		return JobCanceledPayload{}, err
+	}
+	var out JobCanceledPayload
+	if err := json.Unmarshal(resp.Payload, &out); err != nil {
+		return JobCanceledPayload{}, err
+	}
+	if !out.OK && out.Error != "" {
+		return out, errors.New(out.Error)
+	}
+	return out, nil
+}
+
+// ManagedJobLogs fetches the tail of a detached job's stdout/stderr log.
+func (h *Hub) ManagedJobLogs(ctx context.Context, workerID, jobID string, tail int) (JobLogsRespPayload, error) {
+	w, ok := h.lookupByID(workerID)
+	if !ok {
+		return JobLogsRespPayload{}, errors.New("worker not found")
+	}
+	resp, err := h.callRPC(ctx, w, MsgJobLogs, JobLogsPayload{JobID: jobID, Tail: tail})
+	if err != nil {
+		return JobLogsRespPayload{}, err
+	}
+	var out JobLogsRespPayload
+	if err := json.Unmarshal(resp.Payload, &out); err != nil {
+		return JobLogsRespPayload{}, err
+	}
+	if out.Error != "" {
+		return out, errors.New(out.Error)
+	}
+	return out, nil
+}
+
+// EnsureWorkerEnv verifies or provisions a named runtime environment on a compute worker.
+func (h *Hub) EnsureWorkerEnv(ctx context.Context, workerID string, req EnvEnsurePayload) (EnvResultPayload, error) {
+	w, ok := h.lookupByID(workerID)
+	if !ok {
+		return EnvResultPayload{}, errors.New("worker not found")
+	}
+	resp, err := h.callRPC(ctx, w, MsgEnvEnsure, req)
+	if err != nil {
+		return EnvResultPayload{}, err
+	}
+	var out EnvResultPayload
+	if err := json.Unmarshal(resp.Payload, &out); err != nil {
+		return EnvResultPayload{}, err
+	}
+	if !out.Ready && out.Error != "" {
+		return out, errors.New(out.Error)
+	}
+	return out, nil
+}
+
+// ForceDisconnect closes the active WebSocket connection for workerID (used in resilience tests).
+func (h *Hub) ForceDisconnect(workerID string) bool {
+	w, ok := h.lookupByID(workerID)
+	if !ok {
+		return false
+	}
+	w.mu.Lock()
+	conn := w.conn
+	w.mu.Unlock()
+	if conn == nil {
+		return false
+	}
+	_ = conn.Close(wsock.CloseGoingAway, "forced disconnect")
+	return true
 }
 
 func firstNonEmpty(vals ...string) string {

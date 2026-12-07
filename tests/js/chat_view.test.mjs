@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import vm from "node:vm";
 
 const ROOT = path.resolve(import.meta.dirname, "../..");
 const WEB = path.join(ROOT, "ark_studio/web");
@@ -63,10 +64,296 @@ test("T-0373: Assistant page locks viewport (no main scrollbar), uses Sessions a
   assert.ok(cssSrc.includes('body[data-tab="chat"] .content,body.wb-on[data-tab="chat"] .content'));
   assert.ok(cssSrc.includes(".chat-composer-modern{border-top:0;"), "chat-composer-modern must not draw a border-top line");
   assert.ok(cssSrc.includes(".chat-composer .ai-composer{border:1px solid var(--line);border-radius:24px;"), "composer must match Sessions 24px rounded elevated box");
+  assert.ok(cssSrc.includes(".page.chat-shell{flex:1;min-height:0;height:100%;width:100%;max-width:none;margin:0;"), "chat-shell must span 100% width with margin:0 so flex column never shrink-wraps during streaming");
+  assert.ok(cssSrc.includes(".chat-thread-panel{min-width:0;min-height:0;height:100%;background:transparent;border:0;border-radius:0;"), "main Assistant pane must be borderless like Sessions");
+  assert.ok(cssSrc.includes(".chat-main{display:grid;grid-template-columns:minmax(0,1fr) 320px;"), "main Assistant grid must keep fixed right rail width to prevent streaming width shift");
+  assert.ok(cssSrc.includes(".chat-thread{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;padding:22px 20px 20px;scroll-behavior:auto;overflow-anchor:none;scrollbar-gutter:stable}"), "chat thread must reserve scrollbar gutter");
+  assert.ok(cssSrc.includes(".chat-column{width:100%;max-width:none;margin:0;"), "chat column must be full-width and stable during streaming");
+  assert.ok(cssSrc.includes(".chat-composer-dock{width:100%;max-width:none;margin:0}"), "chat composer dock must match full-width chat column");
+  assert.ok(cssSrc.includes(".chat-composer .ai-composer-send.is-stop{background:var(--ink);border:0;color:var(--lane)}"), "main stop button must use solid ink circle + lane square like Sessions");
+  assert.ok(cssSrc.includes(".chat-composer .ai-composer-send.is-stop .icon path{fill:currentColor}"), "main stop icon must render a solid filled square");
+  assert.ok(cssSrc.includes(".assistant-composer .ai-composer-send.is-stop .icon path{fill:currentColor}"), "sidebar stop icon must render a solid filled square");
+  assert.ok(cssSrc.includes(".assistant-composer{padding:4px 12px 12px;border-top:0;"), "sidebar assistant composer must have no top divider line");
+  assert.ok(cssSrc.includes(".page.chat-shell,.assistant-dock{--chat-bubble:"), "sidebar assistant dock must define --chat-bubble token for user bubbles");
   const start = cssSrc.indexOf("/* Chat: project-scoped assistant harness");
   const end = cssSrc.indexOf("@media(max-width:1500px)", start);
   assert.ok(start > 0 && end > start, "chat CSS section found");
   const chatCss = cssSrc.slice(start, end);
   assert.ok(!/#[0-9a-fA-F]{3,8}\b/.test(chatCss), "chat CSS must not contain bare hex colors");
   assert.ok(!/backdrop-filter\s*:\s*blur/i.test(chatCss), "chat CSS must not use backdrop-filter: blur");
+});
+
+test("T-0397: Assistant composer, dock, full chat page, and API wire Stop and mid-turn Steer with EN/ZH parity", async () => {
+  const { ZH: zh } = await import(path.join(WEB, "js/i18n-zh.js"));
+  const { EN: en } = await import(path.join(WEB, "js/i18n-en.js"));
+  const keys = [
+    "chat.stop",
+    "chat.stopping",
+    "chat.stopped",
+    "chat.steer_placeholder",
+    "chat.steer_send",
+    "chat.steer_badge",
+    "chat.steer_applied",
+  ];
+  for (const k of keys) {
+    assert.equal(typeof zh[k], "string", `missing zh ${k}`);
+    assert.ok(zh[k].trim().length > 0, `empty zh ${k}`);
+    assert.equal(typeof en[k], "string", `missing en ${k}`);
+    assert.ok(en[k].trim().length > 0, `empty en ${k}`);
+  }
+
+  const apiSrc = fs.readFileSync(path.join(WEB, "js/api.js"), "utf8");
+  assert.match(apiSrc, /chatStop:\s*\(streamId\s*=\s*""\)/);
+  assert.match(apiSrc, /chatSteer:\s*\(message,\s*streamId\s*=\s*"",\s*extra\s*=\s*\{\}\)/);
+  assert.match(apiSrc, /chatAttachStream:/);
+
+  const composerSrc = fs.readFileSync(path.join(WEB, "js/assistant-composer.js"), "utf8");
+  assert.ok(composerSrc.includes("onStop = null"), "composer accepts onStop");
+  assert.ok(composerSrc.includes("onSteer = null"), "composer accepts onSteer");
+  assert.ok(composerSrc.includes("is-stop"), "composer morphs send button into stop button when idle input during busy");
+  assert.ok(!composerSrc.includes("ai-composer-stop"), "composer uses single morphed action button instead of a second stop button");
+  assert.ok(composerSrc.includes("allowDropOrPaste"), "composer allows attaching images/files while steering");
+  assert.ok(composerSrc.includes("setStopping"), "composer exposes setStopping");
+
+  const storeSrc = fs.readFileSync(path.join(WEB, "js/assistant-store.js"), "utf8");
+  assert.ok(storeSrc.includes('event.type === "stream_start"'), "assistant-store tracks stream_start");
+  assert.ok(storeSrc.includes("api.chatStop("), "assistant-store calls api.chatStop");
+  assert.ok(storeSrc.includes("api.chatSteer("), "assistant-store calls api.chatSteer with attachments");
+  assert.ok(storeSrc.includes("api.chatAttachStream("), "assistant-store re-attaches detached runs");
+  assert.ok(storeSrc.includes("event.interrupted"), "assistant-store handles clean interrupted completion");
+
+  for (const rel of ["js/session-dock.js", "js/views/chat.js"]) {
+    const src = fs.readFileSync(path.join(WEB, rel), "utf8");
+    assert.ok(src.includes("subscribeAssistantStore"), `${rel} subscribes to unified assistant-store`);
+    assert.ok(src.includes("renderAssistantMessage"), `${rel} uses shared message renderer for consistent style`);
+    assert.ok(src.includes("openSettingsAt"), `${rel} navigates settings directly to Assistant API`);
+  }
+
+  const simpleHomeSrc = fs.readFileSync(path.join(WEB, "js/views/simple-home.js"), "utf8");
+  assert.ok(simpleHomeSrc.includes("ephemeral: true"), "AI Search marks stream ephemeral so it does not pollute Assistant session");
+
+  const respSrc = fs.readFileSync(path.join(WEB, "js/assistant-response.js"), "utf8");
+  assert.ok(respSrc.includes('t("chat.stopped")'), "assistant-response renders stopped status cleanly");
+  assert.ok(respSrc.includes("steer_applied"), "assistant-response handles steer_applied status");
+});
+
+test("Assistant composer imports clear and morphs send/stop/steer without ReferenceError", async () => {
+  class MockEl {
+    constructor(tag) {
+      this.tagName = String(tag).toUpperCase();
+      this.children = [];
+      this.attrs = {};
+      this.style = {};
+      this.value = "";
+      this.scrollHeight = 32;
+      this.disabled = false;
+      this._classes = new Set();
+      this.classList = {
+        add: (...cs) => cs.forEach((c) => this._classes.add(c)),
+        remove: (...cs) => cs.forEach((c) => this._classes.delete(c)),
+        toggle: (c, force) => (force === undefined ? (this._classes.has(c) ? this._classes.delete(c) : this._classes.add(c)) : (force ? this._classes.add(c) : this._classes.delete(c))),
+        contains: (c) => this._classes.has(c),
+      };
+      this.listeners = new Map();
+    }
+    appendChild(child) { this.children.push(child); return child; }
+    setAttribute(k, v) { this.attrs[k] = String(v); }
+    getAttribute(k) { return this.attrs[k] ?? null; }
+    addEventListener(type, fn) { if (!this.listeners.has(type)) this.listeners.set(type, []); this.listeners.get(type).push(fn); }
+    focus() {}
+  }
+
+  const context = vm.createContext({ console, Event: class { constructor(type) { this.type = type; } } });
+  const dom = new vm.SyntheticModule(["h", "clear"], function () {
+    this.setExport("h", (tag, props, ...children) => {
+      const el = new MockEl(tag);
+      for (const [k, v] of Object.entries(props || {})) {
+        if (v === undefined || v === null || v === false) continue;
+        if (k === "class") String(v).split(/\s+/).filter(Boolean).forEach((c) => el.classList.add(c));
+        else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+        else el.setAttribute(k, v);
+      }
+      for (const child of children.flat(Infinity)) {
+        if (child !== null && child !== undefined && child !== false) el.appendChild(child);
+      }
+      return el;
+    });
+    this.setExport("clear", (el) => { el.children = []; });
+  }, { context });
+  const icons = new vm.SyntheticModule(["icon"], function () {
+    this.setExport("icon", (name) => { const el = new MockEl("svg"); el.setAttribute("data-icon", name); return el; });
+  }, { context });
+  const i18n = new vm.SyntheticModule(["t"], function () {
+    this.setExport("t", (key) => key);
+  }, { context });
+
+  const mod = new vm.SourceTextModule(fs.readFileSync(path.join(WEB, "js/assistant-composer.js"), "utf8"), { context });
+  const mods = { "./dom.js": dom, "./icons.js": icons, "./i18n.js": i18n };
+  await mod.link((spec) => mods[spec]);
+  await mod.evaluate();
+
+  const ui = mod.namespace.createAssistantComposer({
+    placeholder: "chat.placeholder",
+    onSubmit() {},
+    onStop() {},
+    onSteer() {},
+  });
+
+  // Initial idle state: send icon
+  assert.equal(ui.send.children[0].getAttribute("data-icon"), "send");
+  // Busy + empty input: morphs to stop icon (calls clear(send))
+  ui.setBusy(true);
+  assert.equal(ui.send.children[0].getAttribute("data-icon"), "stop");
+  assert.ok(ui.send.classList.contains("is-stop"));
+  // Busy + text input: morphs to steer (send icon)
+  ui.input.value = "steer message";
+  ui.resize();
+  assert.equal(ui.send.children[0].getAttribute("data-icon"), "send");
+  assert.ok(ui.send.classList.contains("is-steer"));
+  // Busy + cleared text: morphs back to stop
+  ui.input.value = "";
+  ui.resize();
+  assert.equal(ui.send.children[0].getAttribute("data-icon"), "stop");
+  // Idle again: morphs back to send
+  ui.setBusy(false);
+  assert.equal(ui.send.children[0].getAttribute("data-icon"), "send");
+  assert.ok(!ui.send.classList.contains("is-stop"));
+});
+
+test("createAssistantResponse isolates message state so two mounted views never duplicate streaming chunks", async () => {
+  class MockEl {
+    constructor(tag) {
+      this.tagName = String(tag).toUpperCase();
+      this.children = [];
+      this.attrs = {};
+      this.dataset = {};
+      this.style = {};
+      this.textContent = "";
+      this.hidden = false;
+      this.scrollHeight = 0;
+      this.scrollTop = 0;
+      this.clientHeight = 100;
+      this._classes = new Set();
+      this.classList = {
+        add: (...cs) => cs.forEach((c) => this._classes.add(c)),
+        remove: (...cs) => cs.forEach((c) => this._classes.delete(c)),
+        toggle: (c, force) => (force === undefined ? (this._classes.has(c) ? this._classes.delete(c) : this._classes.add(c)) : (force ? this._classes.add(c) : this._classes.delete(c))),
+      };
+      this.listeners = new Map();
+    }
+    appendChild(child) { this.children.push(child); return child; }
+    replaceChildren(...items) { this.children = items; }
+    setAttribute(k, v) { this.attrs[k] = String(v); }
+    addEventListener(type, fn) { if (!this.listeners.has(type)) this.listeners.set(type, []); this.listeners.get(type).push(fn); }
+    querySelectorAll() { return []; }
+  }
+
+  const rafQueue = [];
+  const context = vm.createContext({
+    console,
+    document: {
+      createTextNode: (text) => ({ nodeType: 3, nodeValue: String(text) }),
+      createTreeWalker: () => ({ nextNode: () => false }),
+      createDocumentFragment: () => new MockEl("fragment"),
+    },
+    NodeFilter: { SHOW_TEXT: 4, FILTER_ACCEPT: 1, FILTER_REJECT: 2 },
+    requestAnimationFrame: (fn) => { rafQueue.push(fn); },
+  });
+
+  const dom = new vm.SyntheticModule(["h", "richText", "unitReference", "copyText"], function () {
+    this.setExport("h", (tag, props, ...children) => {
+      const el = new MockEl(tag);
+      for (const [k, v] of Object.entries(props || {})) {
+        if (v === undefined || v === null || v === false) continue;
+        if (k === "class") String(v).split(/\s+/).filter(Boolean).forEach((c) => el.classList.add(c));
+        else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+        else el.setAttribute(k, v);
+      }
+      for (const child of children.flat(Infinity)) {
+        if (child !== null && child !== undefined && child !== false) el.appendChild(child);
+      }
+      return el;
+    });
+    this.setExport("richText", (text) => {
+      const el = new MockEl("div");
+      el.textContent = String(text || "");
+      return el;
+    });
+    this.setExport("unitReference", (ref) => { const el = new MockEl("a"); el.textContent = ref; return el; });
+    this.setExport("copyText", () => {});
+  }, { context });
+  const icons = new vm.SyntheticModule(["icon"], function () {
+    this.setExport("icon", (name) => { const el = new MockEl("svg"); el.setAttribute("data-icon", name); return el; });
+  }, { context });
+  const i18n = new vm.SyntheticModule(["t"], function () { this.setExport("t", (key) => key); }, { context });
+  const stateMod = new vm.SyntheticModule(["S"], function () { this.setExport("S", { projects: [], project: null }); }, { context });
+  const scopeMod = new vm.SyntheticModule(["crossRefLabel", "toolProjectName", "toolUnitRef"], function () {
+    this.setExport("crossRefLabel", () => "");
+    this.setExport("toolProjectName", () => "");
+    this.setExport("toolUnitRef", () => "");
+  }, { context });
+  const uiLocMod = new vm.SyntheticModule(["isValidUiAction", "renderUiActionChips"], function () {
+    this.setExport("isValidUiAction", () => false);
+    this.setExport("renderUiActionChips", () => null);
+  }, { context });
+
+  const mod = new vm.SourceTextModule(fs.readFileSync(path.join(WEB, "js/assistant-response.js"), "utf8"), { context });
+  const mods = {
+    "./dom.js": dom,
+    "./icons.js": icons,
+    "./i18n.js": i18n,
+    "./state.js": stateMod,
+    "./assistant-scope-model.js": scopeMod,
+    "./ui-locator.js": uiLocMod,
+  };
+  await mod.link((spec) => mods[spec]);
+  await mod.evaluate();
+
+  const sharedPending = { role: "assistant", content: "", meta: {} };
+  const mainView = mod.namespace.createAssistantResponse(sharedPending, { live: true });
+  const dockView = mod.namespace.createAssistantResponse(sharedPending, { live: true });
+
+  const chunks = ["**结论：**", "整体健康，", "\n| 会话 | 状态 |\n|---|---|\n| s_1 | ok |"];
+  for (const text of chunks) {
+    mainView.push({ type: "content", text });
+    dockView.push({ type: "content", text });
+  }
+  while (rafQueue.length) rafQueue.shift()();
+
+  const want = chunks.join("");
+  // Shared object must remain unmutated.
+  assert.equal(sharedPending.content, "");
+  // Both views must render the exact text once (never doubled).
+  const mainAnswer = mainView.el.children[3].children[0].textContent;
+  const dockAnswer = dockView.el.children[3].children[0].textContent;
+  assert.equal(mainAnswer, want);
+  assert.equal(dockAnswer, want);
+});
+
+test("Unconfigured Assistant shows one-click API key setup guidance and generic OpenAI-compatible presets", async () => {
+  const { ZH: zh } = await import(path.join(WEB, "js/i18n-zh.js"));
+  const { EN: en } = await import(path.join(WEB, "js/i18n-en.js"));
+  for (const key of [
+    "chat.setup_banner_title",
+    "chat.setup_banner_desc",
+    "chat.setup_banner_short",
+    "chat.configure_api_cta",
+    "chat.configure_api_short",
+    "chat.unconfigured_badge",
+    "chat.api_generic_short",
+    "settings.api.generic_hint",
+    "settings.api.presets_label",
+  ]) {
+    assert.equal(typeof zh[key], "string", `missing zh ${key}`);
+    assert.ok(zh[key].trim().length > 0, `empty zh ${key}`);
+    assert.equal(typeof en[key], "string", `missing en ${key}`);
+    assert.ok(en[key].trim().length > 0, `empty en ${key}`);
+  }
+  const chatSrc = fs.readFileSync(path.join(WEB, "js/views/chat.js"), "utf8");
+  const dockSrc = fs.readFileSync(path.join(WEB, "js/session-dock.js"), "utf8");
+  const settingsSrc = fs.readFileSync(path.join(WEB, "js/views/settings.js"), "utf8");
+  assert.ok(chatSrc.includes("chat-setup-banner"), "main Assistant view renders one-click API setup banner");
+  assert.ok(dockSrc.includes("assistant-setup-banner"), "sidebar Assistant dock renders compact API setup banner");
+  assert.ok(settingsSrc.includes("API_PROVIDER_PRESETS"), "Settings Assistant API panel offers generic provider presets");
+  assert.ok(settingsSrc.includes("ark:assistant-config-saved"), "Settings notifies Assistant store on API key save/clear");
 });

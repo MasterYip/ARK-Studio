@@ -100,7 +100,7 @@ public final class Markdown {
                 String lang = fence.group(2).toLowerCase(Locale.ROOT);
                 StringBuilder code = new StringBuilder();
                 i++;
-                while (i < lines.length && !lines[i].trim().startsWith(marker)) {
+                while (i < lines.length && !isClosingFence(lines[i], marker)) {
                     if (code.length() > 0) code.append('\n');
                     code.append(lines[i]);
                     i++;
@@ -464,14 +464,85 @@ public final class Markdown {
                     + ")",
             Pattern.CASE_INSENSITIVE);
 
+    private static final String WIKILINK_TARGET_EXPR =
+            "(?:(?:prj_[A-Za-z0-9]+/)?[A-Z]{1,6}-\\d{1,8}(?:#[^\\]|\\s]+)?"
+                    + "|media:\\d{1,18}(?:@[0-9:.]+(?:-[0-9:.]+)?)?"
+                    + "|session:s_\\d{14}[0-9a-f]{6})";
+    private static final Pattern WIKILINK_AT_RE = Pattern.compile(
+            "\\[\\[\\s*(" + WIKILINK_TARGET_EXPR + ")(?:\\s*\\|\\s*([^\\]\\n]+?))?\\s*\\]\\]");
+    private static final Pattern WIKILINK_EXACT_RE = Pattern.compile(
+            "^\\[\\[\\s*(" + WIKILINK_TARGET_EXPR + ")(?:\\s*\\|\\s*([^\\]\\n]+?))?\\s*\\]\\]$");
     private static final Pattern BARE_UNIT_OR_MEDIA = Pattern.compile(
-            "(?<![A-Za-z0-9_/-])((?:T|TP|F|Q|N|I|D|M|E|R|RG|A|P|S|C|L|K|W|X|O|H|B|G|J)-\\d{2,8}(?:#[A-Za-z0-9_-]+)?|media:\\d{1,12}(?:@[0-9:.]+(?:-[0-9:.]+)?)?)(?![A-Za-z0-9_/-])");
+            "(?<![A-Za-z0-9_/-])("
+                    + "(?:unit:)?(?:prj_[A-Za-z0-9]+/)?(?:RUN|SRC|RW|TP|MS|RG|[IQCESMXTFRAHPODNKLWBJG])-\\d{2,8}(?:#[A-Za-z0-9_.-]+)?"
+                    + "|media:\\d{1,18}(?:@[0-9:.]+(?:-[0-9:.]+)?)?"
+                    + "|/api/(?:agent/v1/)?media/\\d{1,18}/raw\\b"
+                    + "|session:s_\\d{14}[0-9a-f]{6}\\b"
+                    + ")(?![A-Za-z0-9_/-])");
+    private static final Pattern COMPACT_REF_TOKEN_RE = Pattern.compile(
+            "\\[\\[\\s*(" + WIKILINK_TARGET_EXPR + ")(?:\\s*\\|\\s*([^\\]\\n]+?))?\\s*\\]\\]"
+                    + "|(?<![A-Za-z0-9_/-])("
+                    + "(?:prj_[A-Za-z0-9]+/)?(?:RUN|SRC|RW|TP|MS|RG|[IQCESMXTFRAHPODNKLWBJG])-\\d{2,8}(?:#[A-Za-z0-9_.-]+)?"
+                    + "|media:\\d{1,18}(?:@[0-9:.]+(?:-[0-9:.]+)?)?"
+                    + "|/api/(?:agent/v1/)?media/\\d{1,18}/raw\\b"
+                    + "|session:s_\\d{14}[0-9a-f]{6}\\b"
+                    + ")(?![A-Za-z0-9_/-])");
     private static final Pattern UNIT_HREF = Pattern.compile(
             "^(?:unit:)?(?:prj_[A-Za-z0-9]+/)?[A-Z]{1,6}-\\d{1,8}(?:#.*)?$");
     private static final Pattern UNIT_API_HREF = Pattern.compile(
-            "(?:^|/)api/(?:agent/v1/)?units/[A-Z]{1,6}-\\d{1,8}(?:[/?#].*)?$");
+            "(?:^|/)api/(?:agent/v1/)?units/(?:prj_[A-Za-z0-9]+/)?[A-Z]{1,6}-\\d{1,8}(?:[/?#].*)?$");
     private static final Pattern MEDIA_HREF = Pattern.compile(
             "^(?:media:\\d{1,18}(?:@[0-9:.]+(?:-[0-9:.]+)?)?|/api/(?:agent/v1/)?media/\\d{1,18}/raw(?:[?#].*)?)$");
+    private static final Pattern SESSION_HREF = Pattern.compile(
+            "^(?:session:)?s_\\d{14}[0-9a-f]{6}$");
+    private static final Pattern TASK_PATH_EXACT_RE = Pattern.compile(
+            "^task:[^\\s<>()\\[\\]`\"']+$", Pattern.CASE_INSENSITIVE);
+    private static final Pattern BARE_TASK_PATH_RE = Pattern.compile(
+            "(^|[^\\w/.:-])(task:[^\\s<>()\\[\\]`\"']+)", Pattern.CASE_INSENSITIVE);
+    private static final Pattern COMPACT_REF_LIST_SEP = Pattern.compile(
+            "^[\\s,，、/·•;；.~–—\\-()]*$");
+    private static final Pattern MERMAID_FENCE_RE = Pattern.compile(
+            "(?im)^\\s*(?:>\\s*)*(?:```+|~~~+)\\s*(?:mermaid|mmd)(?:\\s|$)");
+
+    private static boolean isClosingFence(String line, String openMarker) {
+        if (line == null || openMarker == null || openMarker.isEmpty()) return false;
+        String trimmed = line.trim();
+        if (trimmed.length() < openMarker.length()) return false;
+        char ch = openMarker.charAt(0);
+        for (int idx = 0; idx < trimmed.length(); idx++) {
+            if (trimmed.charAt(idx) != ch) return false;
+        }
+        return true;
+    }
+
+    /** Returns {@code true} when {@code codeText} is a standalone unit, media, or session reference. */
+    public static boolean isStandaloneUnitOrMediaRef(String raw) {
+        if (raw == null) return false;
+        String text = raw.trim();
+        if (text.isEmpty()) return false;
+        return UNIT_HREF.matcher(text).matches()
+                || MEDIA_HREF.matcher(text).matches()
+                || SESSION_HREF.matcher(text).matches();
+    }
+
+    /**
+     * Returns {@code true} when an inline code span contains ONLY unit/media/wikilink references joined by
+     * compact list/range punctuation (e.g. {@code `T-0367..T-0370`}, {@code `[[T-0152]] / [[T-0154]]`}).
+     */
+    private static boolean isCompactUnitOrMediaRefList(String raw) {
+        if (raw == null || raw.isEmpty()) return false;
+        Matcher m = COMPACT_REF_TOKEN_RE.matcher(raw);
+        int count = 0;
+        int lastEnd = 0;
+        while (m.find()) {
+            if (!COMPACT_REF_LIST_SEP.matcher(raw.substring(lastEnd, m.start())).matches()) {
+                return false;
+            }
+            count++;
+            lastEnd = m.end();
+        }
+        return count > 0 && COMPACT_REF_LIST_SEP.matcher(raw.substring(lastEnd)).matches();
+    }
 
     private static boolean isValidPort(String port) {
         if (port == null || port.isEmpty()) return false;
@@ -595,28 +666,42 @@ public final class Markdown {
         if (value.isEmpty()) return "url";
         if (UNIT_HREF.matcher(value).matches()
                 || UNIT_API_HREF.matcher(value).find()
-                || value.matches(".*[?&]unit=[A-Z]{1,6}-\\d{1,8}(?:[&#].*)?")) {
+                || value.matches(".*[?&]unit=(?:prj_[A-Za-z0-9]+/)?[A-Z]{1,6}-\\d{1,8}(?:[&#].*)?")) {
             return "unit";
         }
         if (MEDIA_HREF.matcher(value).matches()) return "media";
+        if (SESSION_HREF.matcher(value).matches()) return "session";
         if (value.startsWith("#") && !value.startsWith("#/")) return "anchor";
-        if (value.toLowerCase(Locale.ROOT).startsWith("file:")) return "file";
+        String lower = value.toLowerCase(Locale.ROOT);
+        if (lower.startsWith("file:") || lower.startsWith("task:")) return "file";
         return "url";
     }
 
     public static Inline inline(String source) {
         StringBuilder out = new StringBuilder();
         List<Span> spans = new ArrayList<>();
-        parseInline(source == null ? "" : source, out, spans);
-        linkifyBare(out, spans);
-        linkifyUnitAndMediaRefs(out, spans);
+        List<int[]> literalRanges = new ArrayList<>();
+        parseInline(source == null ? "" : source, out, spans, literalRanges);
+        linkifyBare(out, spans, literalRanges);
+        linkifyTaskPaths(out, spans, literalRanges);
+        linkifyUnitAndMediaRefs(out, spans, literalRanges);
         return new Inline(out.toString(), spans);
     }
 
-    private static void parseInline(String s, StringBuilder out, List<Span> spans) {
+    private static void parseInline(String s, StringBuilder out, List<Span> spans, List<int[]> literalRanges) {
         int i = 0;
         while (i < s.length()) {
             char c = s.charAt(i);
+            if (c == '\\' && i + 2 < s.length() && s.charAt(i + 1) == '[' && s.charAt(i + 2) == '[') {
+                Matcher esc = WIKILINK_AT_RE.matcher(s).region(i + 1, s.length());
+                if (esc.lookingAt()) {
+                    int litStart = out.length();
+                    out.append(esc.group(0));
+                    literalRanges.add(new int[]{litStart, out.length()});
+                    i = esc.end();
+                    continue;
+                }
+            }
             if (c == '\\' && i + 1 < s.length() && "\\`*_{}[]()#+-.!~|<>".indexOf(s.charAt(i + 1)) >= 0) {
                 out.append(s.charAt(i + 1));
                 i += 2;
@@ -630,13 +715,58 @@ public final class Markdown {
                 if (close > 0) {
                     int start = out.length();
                     String codeText = s.substring(i + ticks, close).trim();
-                    out.append(codeText);
-                    spans.add(new Span(start, out.length(), Span.CODE, null));
-                    String codeWebHref = standaloneWebUrl(codeText);
-                    if (!codeWebHref.isEmpty()) {
-                        spans.add(new Span(start, out.length(), Span.LINK, codeWebHref));
+                    Matcher wikiExact = WIKILINK_EXACT_RE.matcher(codeText);
+                    if (wikiExact.matches()) {
+                        String target = wikiExact.group(1).trim();
+                        String alias = wikiExact.group(2) == null ? "" : wikiExact.group(2).trim();
+                        out.append(!alias.isEmpty() ? alias : target);
+                        spans.add(new Span(start, out.length(), Span.LINK, target));
+                    } else if (isStandaloneUnitOrMediaRef(codeText)) {
+                        out.append(codeText);
+                        spans.add(new Span(start, out.length(), Span.LINK, codeText));
+                    } else if (TASK_PATH_EXACT_RE.matcher(codeText).matches() && codeText.length() > 5) {
+                        out.append(codeText);
+                        spans.add(new Span(start, out.length(), Span.LINK, codeText));
+                    } else if (isCompactUnitOrMediaRefList(codeText)) {
+                        Matcher refM = COMPACT_REF_TOKEN_RE.matcher(codeText);
+                        int lastPos = 0;
+                        while (refM.find()) {
+                            if (refM.start() > lastPos) {
+                                out.append(codeText, lastPos, refM.start());
+                            }
+                            String refTarget = refM.group(1) != null ? refM.group(1).trim() : refM.group(3).trim();
+                            String refAlias = refM.group(2) == null ? "" : refM.group(2).trim();
+                            String refLabel = !refAlias.isEmpty() ? refAlias : refTarget;
+                            int segStart = out.length();
+                            out.append(refLabel);
+                            spans.add(new Span(segStart, out.length(), Span.LINK, refTarget));
+                            lastPos = refM.end();
+                        }
+                        if (lastPos < codeText.length()) {
+                            out.append(codeText, lastPos, codeText.length());
+                        }
+                    } else {
+                        out.append(codeText);
+                        spans.add(new Span(start, out.length(), Span.CODE, null));
+                        String codeWebHref = standaloneWebUrl(codeText);
+                        if (!codeWebHref.isEmpty()) {
+                            spans.add(new Span(start, out.length(), Span.LINK, codeWebHref));
+                        }
                     }
                     i = close + ticks;
+                    continue;
+                }
+            }
+            if (c == '[' && i + 1 < s.length() && s.charAt(i + 1) == '[') {
+                Matcher wiki = WIKILINK_AT_RE.matcher(s).region(i, s.length());
+                if (wiki.lookingAt()) {
+                    String target = wiki.group(1).trim();
+                    String alias = wiki.group(2) == null ? "" : wiki.group(2).trim();
+                    String label = !alias.isEmpty() ? alias : target;
+                    int start = out.length();
+                    out.append(label);
+                    spans.add(new Span(start, out.length(), Span.LINK, target));
+                    i = wiki.end();
                     continue;
                 }
             }
@@ -660,7 +790,7 @@ public final class Markdown {
                         if (image) {
                             out.append("[").append(label.isEmpty() ? "image" : label).append("]");
                         } else {
-                            parseInline(label, out, spans);
+                            parseInline(label, out, spans, literalRanges);
                         }
                         spans.add(new Span(start, out.length(), Span.LINK, href));
                         i = closeUrl + 1;
@@ -696,7 +826,7 @@ public final class Markdown {
                     int close = findClose(s, marker, from);
                     if (close > from) {
                         int start = out.length();
-                        parseInline(s.substring(from, close), out, spans);
+                        parseInline(s.substring(from, close), out, spans, literalRanges);
                         int type = c == '~' ? Span.STRIKE : doubled ? Span.BOLD : Span.ITALIC;
                         spans.add(new Span(start, out.length(), type, null));
                         i = close + marker.length();
@@ -739,7 +869,20 @@ public final class Markdown {
         return -1;
     }
 
-    private static void linkifyBare(StringBuilder out, List<Span> spans) {
+    private static boolean isRangeCovered(int start, int end, List<Span> spans, List<int[]> literalRanges) {
+        for (Span span : spans) {
+            if ((span.type == Span.LINK || span.type == Span.CODE)
+                    && start < span.end && end > span.start) {
+                return true;
+            }
+        }
+        for (int[] lit : literalRanges) {
+            if (start < lit[1] && end > lit[0]) return true;
+        }
+        return false;
+    }
+
+    private static void linkifyBare(StringBuilder out, List<Span> spans, List<int[]> literalRanges) {
         String source = out.toString();
         Matcher m = BARE_WEB_URL_RE.matcher(source);
         int cursor = 0;
@@ -758,33 +901,35 @@ public final class Markdown {
                 cursor = start + 1;
                 continue;
             }
-            boolean covered = false;
-            for (Span span : spans) {
-                if ((span.type == Span.LINK || span.type == Span.CODE)
-                        && start < span.end && end > span.start) {
-                    covered = true;
-                    break;
-                }
-            }
-            if (!covered) {
+            if (!isRangeCovered(start, end, spans, literalRanges)) {
                 spans.add(new Span(start, end, Span.LINK, href));
             }
             cursor = Math.max(end, start + 1);
         }
     }
 
-    private static void linkifyUnitAndMediaRefs(StringBuilder out, List<Span> spans) {
+    private static void linkifyTaskPaths(StringBuilder out, List<Span> spans, List<int[]> literalRanges) {
+        String source = out.toString();
+        Matcher m = BARE_TASK_PATH_RE.matcher(source);
+        int cursor = 0;
+        while (cursor < source.length() && m.find(cursor)) {
+            String lead = m.group(1);
+            int start = m.start() + (lead == null ? 0 : lead.length());
+            String trimmed = bareUrlEnd(m.group(2));
+            int end = start + trimmed.length();
+            if (trimmed.length() > 5 && !isRangeCovered(start, end, spans, literalRanges)) {
+                spans.add(new Span(start, end, Span.LINK, trimmed));
+            }
+            cursor = Math.max(end, start + 1);
+        }
+    }
+
+    private static void linkifyUnitAndMediaRefs(StringBuilder out, List<Span> spans, List<int[]> literalRanges) {
         Matcher m = BARE_UNIT_OR_MEDIA.matcher(out);
         while (m.find()) {
-            boolean covered = false;
-            for (Span span : spans) {
-                if ((span.type == Span.LINK || span.type == Span.CODE)
-                        && m.start() < span.end && m.end() > span.start) {
-                    covered = true;
-                    break;
-                }
+            if (!isRangeCovered(m.start(), m.end(), spans, literalRanges)) {
+                spans.add(new Span(m.start(), m.end(), Span.LINK, m.group(1)));
             }
-            if (!covered) spans.add(new Span(m.start(), m.end(), Span.LINK, m.group(1)));
         }
     }
 
@@ -800,9 +945,10 @@ public final class Markdown {
     /** True when the body has Mermaid, LaTeX math (display or inline) or raw HTML for rich rendering. */
     public static boolean needsWebRender(String body) {
         if (body == null || body.isEmpty()) return false;
+        if (MERMAID_FENCE_RE.matcher(body).find()) return true;
         for (Block block : parse(body)) {
-            if (block.kind == Kind.CODE && (block.lang.equals("mermaid") || block.lang.equals("math")
-                    || block.lang.equals("latex") || block.lang.equals("katex"))) {
+            if (block.kind == Kind.CODE && (block.lang.equals("mermaid") || block.lang.equals("mmd")
+                    || block.lang.equals("math") || block.lang.equals("latex") || block.lang.equals("katex"))) {
                 return true;
             }
         }

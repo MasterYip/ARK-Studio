@@ -322,4 +322,101 @@ public class HomePulseModelTest {
             assertEquals("sum mismatch for rawLen=" + rawLen, rawSum, downSum);
         }
     }
+
+    @Test
+    public void gpuServerOwnShareFallsBackToOursSlotsAndPreservesMixedCrossProjectAggregation() throws Exception {
+        // 1. Remote 8-GPU server (H20-96-2) where 2 slots are marked ours=true by queue allocation
+        //    but process-level ARK_GPU_JOB_ID attribution returned own_util_pct=0, own_mem_pct=0.
+        JSONArray h20Slots = new JSONArray();
+        for (int i = 0; i < 8; i++) {
+            boolean ours = i < 2;
+            h20Slots.put(new JSONObject()
+                    .put("index", i)
+                    .put("ours", ours)
+                    .put("state", ours ? "ours" : "busy")
+                    .put("util_pct", ours ? 80 : 60)
+                    .put("own_util_pct", 0)
+                    .put("mem_pct", ours ? 90 : 78)
+                    .put("own_mem_pct", 0));
+        }
+        JSONObject h20Raw = new JSONObject()
+                .put("name", "H20-96-2")
+                .put("occupied_by_us", true)
+                .put("ours_gpus", 2)
+                .put("total_gpus", 8)
+                .put("avg_util_pct", 65)
+                .put("own_util_pct", 0)
+                .put("avg_mem_pct", 81)
+                .put("own_mem_pct", 0)
+                .put("slots", h20Slots);
+
+        HomePulseModel.GpuServer h20 = HomePulseModel.GpuServer.parse(h20Raw);
+        assertEquals(80.0, h20.slots.get(0).ownUtilPct, 0.01);
+        assertEquals(90.0, h20.slots.get(0).ownMemPct, 0.01);
+        assertEquals(0.0, h20.slots.get(2).ownUtilPct, 0.01);
+        assertEquals(0.0, h20.slots.get(2).ownMemPct, 0.01);
+        assertEquals(20.0, h20.ownUtilPct, 0.01); // (80 + 80) / 8
+        assertEquals(22.5, h20.ownMemPct, 0.01);  // (90 + 90) / 8
+
+        // 2. Non-ours server must stay strictly 0.0 own share (no false blue highlight)
+        JSONObject foreignRaw = new JSONObject()
+                .put("name", "H20-other")
+                .put("occupied_by_us", false)
+                .put("ours_gpus", 0)
+                .put("total_gpus", 2)
+                .put("avg_util_pct", 70)
+                .put("avg_mem_pct", 60)
+                .put("slots", new JSONArray()
+                        .put(new JSONObject().put("index", 0).put("ours", false).put("util_pct", 70).put("mem_pct", 60))
+                        .put(new JSONObject().put("index", 1).put("ours", false).put("util_pct", 70).put("mem_pct", 60)));
+        HomePulseModel.GpuServer foreign = HomePulseModel.GpuServer.parse(foreignRaw);
+        assertEquals(0.0, foreign.ownUtilPct, 0.01);
+        assertEquals(0.0, foreign.ownMemPct, 0.01);
+
+        // 3. Summary-only server (no slots array) estimates proportionally from ours_gpus / total_gpus
+        JSONObject summaryOnlyRaw = new JSONObject()
+                .put("name", "H20-96-3")
+                .put("occupied_by_us", true)
+                .put("ours_gpus", 2)
+                .put("total_gpus", 8)
+                .put("avg_util_pct", 40)
+                .put("own_util_pct", 0)
+                .put("avg_mem_pct", 80)
+                .put("own_mem_pct", 0);
+        HomePulseModel.GpuServer summaryOnly = HomePulseModel.GpuServer.parse(summaryOnlyRaw);
+        assertEquals(10.0, summaryOnly.ownUtilPct, 0.01);
+        assertEquals(20.0, summaryOnly.ownMemPct, 0.01);
+
+        // 4. Cross-project aggregateAll mixing slots (Project 1, ours=false) + summary-only (Project 2, own>0)
+        JSONObject p1Pulse = new JSONObject().put("gpu", new JSONObject()
+                .put("configured", true).put("enabled", true)
+                .put("servers", new JSONArray().put(new JSONObject()
+                        .put("name", "H20-96-3").put("total_gpus", 4)
+                        .put("avg_util_pct", 50).put("avg_mem_pct", 60)
+                        .put("slots", new JSONArray()
+                                .put(new JSONObject().put("index", 0).put("ours", false).put("util_pct", 50).put("mem_pct", 60))
+                                .put(new JSONObject().put("index", 1).put("ours", false).put("util_pct", 50).put("mem_pct", 60))
+                                .put(new JSONObject().put("index", 2).put("ours", false).put("util_pct", 50).put("mem_pct", 60))
+                                .put(new JSONObject().put("index", 3).put("ours", false).put("util_pct", 50).put("mem_pct", 60))))));
+        JSONObject p2Pulse = new JSONObject().put("gpu", new JSONObject()
+                .put("configured", true).put("enabled", true)
+                .put("servers", new JSONArray().put(new JSONObject()
+                        .put("name", "H20-96-3").put("occupied_by_us", true).put("ours_gpus", 1).put("total_gpus", 4)
+                        .put("avg_util_pct", 50).put("own_util_pct", 25)
+                        .put("avg_mem_pct", 60).put("own_mem_pct", 30))));
+        JSONObject board = new JSONObject().put("projects", new JSONArray()
+                .put(new JSONObject().put("id", "p1").put("name", "P1").put("pulse", p1Pulse))
+                .put(new JSONObject().put("id", "p2").put("name", "P2").put("pulse", p2Pulse)));
+        HomePulseModel agg = HomePulseModel.aggregateAll(board, null, "p1");
+        assertNotNull(agg);
+        assertEquals(1, agg.gpu.servers.size());
+        assertEquals(25.0, agg.gpu.servers.get(0).ownUtilPct, 0.01);
+        assertEquals(30.0, agg.gpu.servers.get(0).ownMemPct, 0.01);
+
+        // 5. Ui.visibleOwnedBarWeight minimum visibility guard
+        assertEquals(0.0f, com.masteryip.arkstudio.ui.Ui.visibleOwnedBarWeight(64, 0), 0.01f);
+        assertEquals(2.0f, com.masteryip.arkstudio.ui.Ui.visibleOwnedBarWeight(64, 0.5), 0.01f);
+        assertEquals(1.2f, com.masteryip.arkstudio.ui.Ui.visibleOwnedBarWeight(1.2, 0.5), 0.01f);
+        assertEquals(20.0f, com.masteryip.arkstudio.ui.Ui.visibleOwnedBarWeight(64, 20), 0.01f);
+    }
 }

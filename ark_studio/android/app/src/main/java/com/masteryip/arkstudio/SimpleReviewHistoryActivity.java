@@ -507,10 +507,13 @@ public class SimpleReviewHistoryActivity extends BaseActivity {
                     u.optString("excerpt_plain"),
                     u.optString("excerpt"),
                     u.optString("body"));
-            String who = firstNonEmpty(
-                    u.optString("assignee_effective"),
-                    u.optString("assignee"),
-                    u.optString("author"));
+            String who = SimpleFeedModel.extractListRowAuthor(u);
+            if (who.isEmpty()) {
+                SimpleFeedModel.AuthorInfo cachedAuthor = SimpleFeedCache.cachedUnitAuthor(pid, uid);
+                if (cachedAuthor != null && !cachedAuthor.label.isEmpty()) {
+                    who = cachedAuthor.label;
+                }
+            }
             String status = u.optString("status", "").trim();
             out.add(new HistoryEntry(pid, pname, kind, outcome, uid, title, type, status, body, who, at, u));
         }
@@ -933,6 +936,14 @@ public class SimpleReviewHistoryActivity extends BaseActivity {
                 : (session == null ? "" : session.projectId);
         String projName = !entry.projectName.isEmpty() ? entry.projectName
                 : (session == null ? "" : session.projectName);
+        SimpleFeedModel.AuthorInfo cachedAuthor = SimpleFeedCache.cachedUnitAuthor(projId, entry.uid);
+        String initialAuthorLabel = "";
+        if (cachedAuthor != null) {
+            initialAuthorLabel = cachedAuthor.label;
+        } else if (entry.who != null && entry.who.contains("/")
+                && !SimpleFeedModel.isGenericAgentLabel(entry.who)) {
+            initialAuthorLabel = entry.who;
+        }
         SimpleFeedModel.FeedItem feedItem = new SimpleFeedModel.FeedItem(
                 entry.uid,
                 SimpleFeedModel.TargetKind.UNIT,
@@ -951,7 +962,7 @@ public class SimpleReviewHistoryActivity extends BaseActivity {
                 entry.status,
                 false,
                 Collections.emptyList(),
-                entry.who,
+                initialAuthorLabel,
                 entry.at,
                 0,
                 0,

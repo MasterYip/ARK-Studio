@@ -597,8 +597,23 @@ export function fmtAxisTokens(n) {
   return String(Math.round(v));
 }
 
+/**
+ * Tighter rounded ceiling (1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 7, 8, 9, 10 × 10^n)
+ * so high peaks like 63M scale to 70M instead of jumping to 100M (T-0411).
+ */
+export function niceTightScaleMax(peak) {
+  const v = Number(peak);
+  if (!Number.isFinite(v) || v <= 0) return 1;
+  const exp = Math.floor(Math.log10(v));
+  const pow10 = 10 ** exp;
+  const frac = v / pow10;
+  const steps = [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 7, 8, 9, 10];
+  const mult = steps.find((s) => frac <= s) || 10;
+  return Number((mult * pow10).toPrecision(6));
+}
+
 /** Computes clean 3-level Y-axis ticks (`0`, `mid`, `max`) and ceiling for a token curve. */
-export function curveYAxisTicks(peak) {
+export function curveYAxisTicks(peak, { tight = false } = {}) {
   const rawPeak = Math.max(0, Number(peak) || 0);
   if (rawPeak <= 0) {
     return {
@@ -606,7 +621,7 @@ export function curveYAxisTicks(peak) {
       ticks: [{ value: 0, ratio: 0, label: "0" }],
     };
   }
-  const scaleMax = niceScaleMax(rawPeak);
+  const scaleMax = tight ? niceTightScaleMax(rawPeak) : niceScaleMax(rawPeak);
   const mid = scaleMax / 2;
   return {
     scaleMax,

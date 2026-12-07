@@ -157,7 +157,8 @@ export function gpuResourcesPanel(ctx, S, tasks) {
       const memTotal = Number(system.memory_total_mb) || 0;
       const memUsed = Number(system.memory_used_mb) || 0;
       const memPct = memTotal > 0 ? Math.max(0, Math.min(100, memUsed / memTotal * 100)) : null;
-      const serverJobs = active.filter((job) => job.server === server.server);
+      const srvKey = String(server.server || "").trim().toLowerCase();
+      const serverJobs = active.filter((job) => srvKey && String(job.server || "").trim().toLowerCase() === srvKey);
       // The shared machine record and the viewer's own entry first; the
       // server list's address only reaches admins (T-0018).
       const conn = isLocalOrExt ? null : (connections.gpuConnection(server.server)
@@ -209,12 +210,14 @@ export function gpuResourcesPanel(ctx, S, tasks) {
             const ownedMemPct = own.memPct;
             const ownedGpuPct = own.utilPct;
             const live = own.jobs.map((job) => taskFor(job)?.title || job?.task || job?.job).filter(Boolean);
-            const ownNote = live.length ? [
-              t("tasks.gpu.own_mem", { gb: Math.round(own.memMb / 1024 * 10) / 10 }),
-              t(own.utilEstimated ? "tasks.gpu.own_util_estimated" : "tasks.gpu.own_util_measured",
-                { pct: Math.round(own.utilPct) }),
-              own.unknownMemory ? t("tasks.gpu.own_unknown_mem", { n: own.unknownMemory }) : "",
-            ].filter(Boolean).join(" · ") : "";
+            const ownNote = live.length ? (own.allocatedOnly
+              ? t("tasks.gpu.own_allocated_only")
+              : [
+                t("tasks.gpu.own_mem", { gb: Math.round(own.memMb / 1024 * 10) / 10 }),
+                t(own.utilEstimated ? "tasks.gpu.own_util_estimated" : "tasks.gpu.own_util_measured",
+                  { pct: Math.round(own.utilPct) }),
+                own.unknownMemory ? t("tasks.gpu.own_unknown_mem", { n: own.unknownMemory }) : "",
+              ].filter(Boolean).join(" · ")) : "";
             const metric = (label, pct, owned, className = "") =>
               h("div", {
                 class: `task-gpu-metric ${className}`.trim(),

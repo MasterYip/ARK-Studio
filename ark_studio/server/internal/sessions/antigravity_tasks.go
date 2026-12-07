@@ -188,9 +188,12 @@ func agyResultStatus(body string) (string, *int) {
 	return "completed", nil
 }
 
+var agySummaryTagRe = regexp.MustCompile(`(?i)</?[a-z_-]+>`)
+
 // agyTaskSummary extracts a redacted single-line summary from a task result body.
 func agyTaskSummary(body string, exitCode *int) string {
 	cleaned, _ := agyOutputHeader(cleanOutput(body))
+	cleaned = agySummaryTagRe.ReplaceAllString(cleaned, "\n")
 	cleaned, _ = secretredact.Text(cleaned, nil)
 	if line := lastLine(cleaned, maxTaskText); line != "" {
 		return line

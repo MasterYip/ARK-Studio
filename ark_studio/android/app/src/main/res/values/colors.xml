@@ -14,18 +14,18 @@
     <color name="ark_on_accent">#FFFFFF</color>
     <color name="ark_danger">#DC2626</color>
     <color name="ark_danger_soft">#FFF5F5</color>
-    <color name="ark_unread_badge">#C2410C</color>
+    <color name="ark_unread_badge">#C25400</color>
     <color name="ark_ok">#15803D</color>
     <color name="ark_ok_soft">#EEFBF3</color>
     <color name="ark_warn">#B45309</color>
     <color name="ark_warn_soft">#FEF8E7</color>
 
     <!-- Unified Semantic Color System (T-0281 / D-0113 / D-0114, synced with design/color-tokens.json light) -->
-    <color name="ark_sem_unread">#C2410C</color>
-    <color name="ark_sem_unread_solid">#C2410C</color>
+    <color name="ark_sem_unread">#BC5100</color>
+    <color name="ark_sem_unread_solid">#C25400</color>
     <color name="ark_sem_on_unread">#FFFFFF</color>
-    <color name="ark_sem_unread_bg">#FFF4ED</color>
-    <color name="ark_sem_unread_border">#F5C2A8</color>
+    <color name="ark_sem_unread_bg">#FFF7ED</color>
+    <color name="ark_sem_unread_border">#F7CBA4</color>
 
     <color name="ark_sem_seen">#475569</color>
     <color name="ark_sem_seen_solid">#475569</color>
@@ -76,7 +76,7 @@
     <color name="ark_sem_assigned_border">#8BE5D3</color>
 
     <color name="ark_sem_rank_1">#DC2626</color>
-    <color name="ark_sem_rank_2">#C2410C</color>
+    <color name="ark_sem_rank_2">#BC5100</color>
     <color name="ark_sem_rank_3">#B45309</color>
     <color name="ark_code_bg">#F1F4F8</color>
     <color name="ark_track">#E1E5EB</color>

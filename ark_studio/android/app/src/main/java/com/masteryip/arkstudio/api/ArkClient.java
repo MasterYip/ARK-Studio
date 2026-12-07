@@ -267,6 +267,31 @@ public final class ArkClient {
         return request("POST", "/api/chat/stream", body, onEvent);
     }
 
+    /**
+     * Attaches to an in-flight detached Assistant run (T-0415) and replays buffered + live events.
+     * Emits terminal {@code done} if completed during attach, or {@code idle} if no run is active.
+     */
+    public JSONObject chatAttachStream(String streamId, java.util.function.Consumer<JSONObject> onEvent) throws ApiException {
+        String id = streamId == null ? "" : streamId.trim();
+        String path = id.isEmpty() ? "/api/chat/stream" : "/api/chat/stream?stream_id=" + enc(id);
+        return request("GET", path, null, onEvent, false);
+    }
+
+    /** Requests server-side cancellation of the active Assistant run (T-0397/T-0415). */
+    public JSONObject chatStop(String streamId) throws ApiException {
+        JSONObject body = new JSONObject();
+        String id = streamId == null ? "" : streamId.trim();
+        if (!id.isEmpty()) {
+            try { body.put("stream_id", id); } catch (JSONException ignored) {}
+        }
+        return request("POST", "/api/chat/stop", body, null, false);
+    }
+
+    /** Sends a mid-turn steering message (with optional attachments) into the active Assistant run (T-0397/T-0415). */
+    public JSONObject chatSteer(JSONObject body) throws ApiException {
+        return request("POST", "/api/chat/steer", body == null ? new JSONObject() : body, null, false);
+    }
+
     static JSONObject readChatStream(InputStream stream, java.util.function.Consumer<JSONObject> onEvent)
             throws IOException, ApiException {
         try (java.io.BufferedReader reader = new java.io.BufferedReader(
@@ -282,8 +307,10 @@ public final class ArkClient {
                     case "done":
                         if (event.optJSONObject("assistant") == null) throw new ApiException(-1, "INVALID_STREAM", "Missing assistant response");
                         return event;
+                    case "idle":
+                        return event;
                     default:
-                        onEvent.accept(event);
+                        if (onEvent != null) onEvent.accept(event);
                 }
             }
             throw new ApiException(-1, "STREAM_INTERRUPTED", "The assistant response was interrupted");

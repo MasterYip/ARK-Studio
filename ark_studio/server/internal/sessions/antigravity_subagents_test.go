@@ -2102,3 +2102,93 @@ func TestAntigravitySubagentLineEmitsExactTokenBreakdown(t *testing.T) {
 		t.Fatalf("agySubagentLine missing exact token breakdown: %s", line)
 	}
 }
+
+func TestAntigravityParallelSubagentBatchAndAuthoritativeListSettle(t *testing.T) {
+	geminiDir := t.TempDir()
+	t.Setenv("AGY_GEMINI_DIR", geminiDir)
+	parentConv := "8800d8c5-aaaa-4bbb-8ccc-111122223333"
+	child1 := "11110000-aaaa-4bbb-8ccc-111122223333"
+	child2 := "22220000-aaaa-4bbb-8ccc-111122223333"
+
+	now := time.Now().UTC().Truncate(time.Second)
+	tTurn := now.Add(-10 * time.Minute)
+	tStart1 := now.Add(-45 * time.Second).Format(time.RFC3339) // 31s before batch flush
+	tStart2 := now.Add(-30 * time.Second).Format(time.RFC3339) // 16s before batch flush
+	tFlush := now.Add(-14 * time.Second).Format(time.RFC3339)
+	tDone1 := now.Add(-8 * time.Second).Format(time.RFC3339)
+	tList := now.Add(-2 * time.Second).Format(time.RFC3339)
+
+	child1Log := filepath.Join(geminiDir, "antigravity-cli", "brain", child1, ".system_generated", "logs", "transcript.jsonl")
+	child2Log := filepath.Join(geminiDir, "antigravity-cli", "brain", child2, ".system_generated", "logs", "transcript.jsonl")
+	parentLog := filepath.Join(geminiDir, "antigravity-cli", "brain", parentConv, ".system_generated", "logs", "transcript_full.jsonl")
+	for _, p := range []string{child1Log, child2Log, parentLog} {
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// child1 finished cleanly on disk; child2 has no terminal step on disk but is absent from manage_subagents(list)=[].
+	if err := os.WriteFile(child1Log, []byte(
+		`{"step_index":0,"source":"SYSTEM","type":"SYSTEM_MESSAGE","status":"DONE","created_at":"`+tStart1+`","content":"init"}`+"\n"+
+			`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"`+tDone1+`","content":"Done child 1."}`+"\n",
+	), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(child2Log, []byte(
+		`{"step_index":0,"source":"SYSTEM","type":"SYSTEM_MESSAGE","status":"DONE","created_at":"`+tStart2+`","content":"init"}`+"\n",
+	), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	parentLines := []string{
+		`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"` + tStart1 + `","tool_calls":[{"name":"invoke_subagent","args":{"Role":"\"Token Telemetry Engineer\"","TypeName":"\"self\"","Prompt":"\"Fix token telemetry\""}},{"name":"invoke_subagent","args":{"Role":"\"Cross-Owner Notify Engineer\"","TypeName":"\"self\"","Prompt":"\"Fix cross-owner notify\""}}]}`,
+		`{"step_index":2,"source":"MODEL","type":"GENERIC","status":"DONE","created_at":"` + tStart1 + `","content":"Created At: ` + tStart1 + `\nCompleted At: ` + tFlush + `\nCreated the following subagent:\n{\"conversationId\":\"` + child1 + `\",\"logAbsoluteUri\":\"file://` + child1Log + `\"}"}`,
+		`{"step_index":3,"source":"MODEL","type":"GENERIC","status":"DONE","created_at":"` + tStart2 + `","content":"Created At: ` + tStart2 + `\nCompleted At: ` + tFlush + `\nCreated the following subagent:\n{\"conversationId\":\"` + child2 + `\",\"logAbsoluteUri\":\"file://` + child2Log + `\"}"}`,
+		`{"step_index":4,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"` + tList + `","tool_calls":[{"name":"manage_subagents","args":{"Action":"\"list\""}}]}`,
+		`{"step_index":5,"source":"MODEL","type":"GENERIC","status":"DONE","created_at":"` + tList + `","content":"You have 0 active subagent(s):\n[]"}`,
+	}
+	if err := os.WriteFile(parentLog, []byte(strings.Join(parentLines, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	m, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	proc := &process{}
+	s := &Session{
+		ID: "s_agy_batch", Folder: t.TempDir(), m: m, proc: proc,
+		Meta: pyjson.NewObject("id", "s_agy_batch", "platform", PlatformAntigravity, "native_session_id", parentConv, "status", "running", "started_at", tTurn.Format(time.RFC3339Nano)),
+	}
+	lst := getAgyLiveState(s, proc)
+	lst.mu.Lock()
+	lst.turnAt = tTurn
+	lst.mu.Unlock()
+	defer agyLive.Delete(s)
+
+	b := newTranscriptBuilder(TranscriptInput{Platform: PlatformAntigravity})
+	t1 := pyjson.NewObject("id", "agy-"+parentConv+"-713", "type", "agent", "status", "running", "started_at", tFlush)
+	t2 := pyjson.NewObject("id", "agy-"+parentConv+"-714", "type", "agent", "status", "running", "started_at", tFlush)
+	b.items = append(b.items,
+		pyjson.NewObject("id", "agy-"+parentConv+"-713", "type", "tool", "name", "invoke_subagent", "at", tFlush,
+			"input", pyjson.NewObject("Role", "Token Telemetry Engineer", "TypeName", "self", "Prompt", "Fix token telemetry"), "task", t1),
+		pyjson.NewObject("id", "agy-"+parentConv+"-714", "type", "tool", "name", "invoke_subagent", "at", tFlush,
+			"input", pyjson.NewObject("Role", "Cross-Owner Notify Engineer", "TypeName", "self", "Prompt", "Fix cross-owner notify"), "task", t2),
+	)
+	m.antigravityReconcileTranscript(s, b)
+	if strOr(t1.Value("id")) != child1 || strOr(t1.Value("status")) != "completed" {
+		t.Fatalf("parallel subagent #1 (31s drift) not resolved/completed: id=%q status=%q", strOr(t1.Value("id")), strOr(t1.Value("status")))
+	}
+	if strOr(t2.Value("id")) != child2 || strOr(t2.Value("status")) != "stopped" {
+		t.Fatalf("parallel subagent #2 (16s drift, absent from list=[]) not resolved/stopped: id=%q status=%q", strOr(t2.Value("id")), strOr(t2.Value("status")))
+	}
+	if busy := busyFromItems(b.items); busy.Subagents != 0 {
+		t.Fatalf("expected 0 busy subagents after settle, got %+v", busy)
+	}
+	// Verify agyTaskSummary strips uppercase </SYSTEM_MESSAGE> tags.
+	code := 1
+	if got := agyTaskSummary("Command exited with code 1.\n</SYSTEM_MESSAGE>\n", &code); got != "Command exited with code 1" {
+		t.Fatalf("agyTaskSummary unexpected fallback: %q", got)
+	}
+	if got := agyTaskSummary("Command exited with code 1.\n\nCommand output:\nFAIL pkg/foo\n</SYSTEM_MESSAGE>\n", &code); got != "FAIL pkg/foo" {
+		t.Fatalf("agyTaskSummary leaked tag: %q", got)
+	}
+}

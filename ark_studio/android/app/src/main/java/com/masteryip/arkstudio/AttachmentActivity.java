@@ -172,6 +172,17 @@ public final class AttachmentActivity extends BaseActivity {
                         finish();
                         return;
                     }
+                    String lowerName = name == null ? "" : name.trim().toLowerCase(Locale.ROOT);
+                    boolean isMermaidFile = lowerName.endsWith(".mmd") || lowerName.endsWith(".mermaid");
+                    boolean isMarkdownFile = lowerName.endsWith(".md") || lowerName.endsWith(".markdown");
+                    if (!doc.text.isEmpty() && (isMermaidFile || isMarkdownFile)) {
+                        String renderedSource = isMermaidFile
+                                ? "```mermaid\n" + doc.text + "\n```"
+                                : doc.text;
+                        content.addView(com.masteryip.arkstudio.ui.MarkdownView.render(
+                                this, renderedSource, href -> Links.open(this, href)));
+                        return;
+                    }
                     TextView text =
                             Ui.body(
                                     this,

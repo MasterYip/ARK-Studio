@@ -221,6 +221,18 @@ test("badge counts: per card, the dot counts other projects only", () => {
   assert.equal(boot[0].review_new, 2);
   assert.ok(refreshedProjectRows(projects, after), "badge change repaints");
   assert.equal(refreshedProjectRows(projects, projects.map((p) => ({ ...p }))), null);
+
+  // Archived, demo, hidden, and only_mine-filtered projects never light up the topbar dot.
+  const mixed = [
+    { id: "a", review_new: 1, review_total: 1, created_by_me: true },
+    { id: "arch", review_new: 5, review_total: 5, archived: true, created_by_me: true },
+    { id: "ark-demo", review_new: 4, review_total: 4, demo: true, created_by_me: false },
+    { id: "hid", review_new: 3, review_total: 3, created_by_me: true },
+    { id: "other", review_new: 2, review_total: 2, created_by_me: false },
+  ];
+  assert.equal(otherProjectsNew(mixed, "a"), 5, "archived and demo projects excluded even without prefs");
+  assert.equal(otherProjectsNew(mixed, "a", { pinned: [], hidden: ["hid"] }), 2, "hidden projects excluded");
+  assert.equal(otherProjectsNew(mixed, "a", { pinned: [], hidden: ["hid"], only_mine: true }), 0, "only_mine excludes other people's projects");
 });
 
 test("picker card and topbar wire the badges", async () => {
@@ -228,6 +240,9 @@ test("picker card and topbar wire the badges", async () => {
   assert.match(picker, /reviewPill\(project\),/);
   const app = await readFile(new URL("../../ark_studio/web/js/app.js", import.meta.url), "utf8");
   assert.match(app, /syncReviewDot\(picker\);/);
+  assert.match(app, /refreshNeedsNew\(ctx\)/, "app.js must hydrate needsNewKeys so seen Home badges turn grey");
+  assert.match(app, /otherProjectsNew\(S\.projects,\s*S\.project\?\.id,\s*projectPrefs\.get\(\)\)/, "topbar dot must respect picker visibility prefs");
+  assert.match(app, /PROJECT_PREFS_CHANGED/, "topbar dot must refresh when hidden/only_mine prefs change");
   for (const lang of ["en", "zh"]) {
     const dict = await readFile(new URL(`../../ark_studio/web/js/i18n-${lang}.js`, import.meta.url), "utf8");
     for (const key of ["project.picker.review_new", "project.picker.review_total", "project.picker.review_title",

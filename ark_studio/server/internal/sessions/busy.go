@@ -62,6 +62,13 @@ func taskRunning(status string) bool {
 func busyFromItems(items []*pyjson.Object) Busy {
 	killed := map[string]bool{}
 	lastKillAllIdx := -1
+	lastZeroListIdx := -1
+	killedRoleIdx := map[string]int{}
+	type subListSnapshot struct {
+		idx     int
+		present map[string]bool
+	}
+	var subLists []subListSnapshot
 	for idx, it := range items {
 		if it.Value("type") != "tool" || it.Value("status") == "error" {
 			continue
@@ -118,14 +125,58 @@ func busyFromItems(items []*pyjson.Object) Busy {
 				if id := firstString(in, "ConversationId", "conversation_id", "conversationId", "id"); id != "" {
 					killed[id] = true
 				}
+				for _, role := range agyExtractKilledRoles(strOr(it.Value("output"))) {
+					killedRoleIdx[strings.ToLower(role)] = idx
+				}
 			} else if action == "kill_all" {
 				lastKillAllIdx = idx
+			} else if action == "list" || action == "" {
+				if rows, complete := agyParseManageSubagentsList(strOr(it.Value("output"))); complete {
+					if len(rows) == 0 {
+						lastZeroListIdx = idx
+					} else {
+						present := make(map[string]bool, len(rows))
+						for _, elem := range rows {
+							cid := firstString(elem, "conversationId", "conversation_id", "id")
+							st := agyMapManageSubagentState(firstString(elem, "state", "status"))
+							if cid != "" && (st == "" || st == "running") {
+								present[cid] = true
+							}
+						}
+						subLists = append(subLists, subListSnapshot{idx: idx, present: present})
+					}
+				}
 			}
 		case isSwarmKill(name, in):
 			if wid := swarmWorkerTaskID(in, ""); wid != "" {
 				killed[wid] = true
 			}
 		}
+	}
+	subSettledByManage := func(idx int, it *pyjson.Object, tid string) bool {
+		if idx < lastKillAllIdx {
+			return true
+		}
+		if pytext.Lower(strOr(it.Value("name"))) != "invoke_subagent" {
+			return false
+		}
+		if idx < lastZeroListIdx {
+			return true
+		}
+		in, _ := it.Value("input").(*pyjson.Object)
+		if role := strings.ToLower(firstString(in, "Role", "role", "description")); role != "" {
+			if kIdx, ok := killedRoleIdx[role]; ok && idx < kIdx {
+				return true
+			}
+		}
+		if tid != "" {
+			for i := len(subLists) - 1; i >= 0; i-- {
+				if idx < subLists[i].idx && !subLists[i].present[tid] {
+					return true
+				}
+			}
+		}
+		return false
 	}
 	var b Busy
 	for idx, it := range items {
@@ -136,7 +187,7 @@ func busyFromItems(items []*pyjson.Object) Busy {
 			}
 			agent := isSubagentToolItem(it)
 			if agent {
-				if idx < lastKillAllIdx {
+				if subSettledByManage(idx, it, strOr(task.Value("id"))) {
 					continue
 				}
 				b.Subagents++
@@ -174,7 +225,13 @@ func busyFromItems(items []*pyjson.Object) Busy {
 		in, _ := it.Value("input").(*pyjson.Object)
 		itemStatus := pytext.Lower(strOr(it.Value("status")))
 		if kind == "subagent" {
-			if idx < lastKillAllIdx {
+			cid := firstString(in, "conversation_id", "conversationId")
+			if cid == "" {
+				if meta, _ := it.Value("meta").(*pyjson.Object); meta != nil {
+					cid = firstString(meta, "conversationId", "conversation_id", "agentId", "agent_id", "task_id")
+				}
+			}
+			if subSettledByManage(idx, it, cid) {
 				continue
 			}
 			if isSwarmAdd(name, in) {

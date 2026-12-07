@@ -827,6 +827,9 @@
     <string name="widget_gpu_free_ratio">%1$d闲/%2$d</string>
     <string name="widget_gpu_jobs_short">跑 %1$d · 排 %2$d</string>
     <string name="widget_gpu_ours_short">我方 %1$d卡</string>
+    <string name="widget_gpu_ours_dot_short">● 我方 %1$d卡</string>
+    <string name="widget_gpu_occupied_meta">已占 %1$d台</string>
+    <string name="widget_gpu_occupied_none">无已占用</string>
     <string name="widget_gpu_free_word">空闲</string>
     <string name="widget_gpu_label_compute">算力</string>
     <string name="widget_gpu_label_vram">显存</string>

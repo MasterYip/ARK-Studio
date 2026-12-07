@@ -73,7 +73,7 @@ public class MentionModelTest {
                                 .put("handle", "coder")
                                 .put("label", "coder")
                                 .put("actor", "agent:MasterYip/coder")
-                                .put("host_name", "gpu-node-1")
+                                .put("host_name", "gpu-node-3")
                                 .put("online", true)
                                 .put("kind", "external")));
 

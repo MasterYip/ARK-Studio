@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_item_root"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="@drawable/widget_subcard_bg"
+    android:orientation="vertical"
+    android:paddingStart="6dp"
+    android:paddingTop="4dp"
+    android:paddingEnd="6dp"
+    android:paddingBottom="5dp">
+
+    <!-- Occupied GPU server header: Name + U/M summary -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/widget_gbar_name"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:includeFontPadding="false"
+            android:maxLines="1"
+            android:textColor="@color/widget_ink_primary"
+            android:textSize="9sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/widget_gbar_stat"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="4dp"
+            android:fontFamily="monospace"
+            android:includeFontPadding="false"
+            android:maxLines="1"
+            android:textColor="@color/widget_ink_muted"
+            android:textSize="7.5sp" />
+    </LinearLayout>
+
+    <!-- Util bar: blue owned highlight + green rest -->
+    <ImageView
+        android:id="@+id/widget_gbar_util_img"
+        android:layout_width="match_parent"
+        android:layout_height="5dp"
+        android:layout_marginTop="3.5dp"
+        android:contentDescription="@null"
+        android:scaleType="fitXY" />
+
+    <!-- VRAM bar: blue owned highlight + amber rest -->
+    <ImageView
+        android:id="@+id/widget_gbar_mem_img"
+        android:layout_width="match_parent"
+        android:layout_height="5dp"
+        android:layout_marginTop="3dp"
+        android:contentDescription="@null"
+        android:scaleType="fitXY" />
+</LinearLayout>

@@ -50,9 +50,12 @@ test("total bar never drops below the owned share and caps at 100", () => {
   assert.equal(own.totalUtilPct, 100);
 });
 
-test("no owned processes means nothing highlighted", () => {
+test("no owned processes means nothing highlighted on bars, but allocated job owns GPU", () => {
   const own = gpuOwnership(gpu, [], [job("j1")], { processUtilAvailable: true });
   assert.equal(own.utilPct, 0);
   assert.equal(own.memPct, 0);
   assert.equal(own.utilEstimated, false);
+  assert.equal(own.processAttributed, false);
+  assert.equal(own.allocatedOnly, true);
+  assert.deepEqual(own.jobIds, ["j1"]);
 });

@@ -466,24 +466,29 @@ public class SimpleMessageCategoryActivity extends BaseActivity {
 
     private View buildMessageRow(SimpleFeedModel.MessageItem item) {
         LinearLayout row = Ui.column(this);
-        row.setBackgroundColor(ZhihuReviewCardView.zhihuSurface(this));
+        row.setBackground(ZhihuReviewCardView.cardBackground(this, item.unread));
         row.setPadding(Ui.dp(this, 16), Ui.dp(this, 14), Ui.dp(this, 16), Ui.dp(this, 14));
 
-        // 1. Top line: 36dp monogram avatar + bold 14.5sp authorName + #projectName pill + date/time + unread dot
+        // 1. Top line (original layout preserved): 36dp avatar + authorName + [AI] + #projectName pill + date/time below.
+        //    Unread rows are highlighted via ARK's unified unread row background & 3dp left stripe (no redundant unread tag).
         LinearLayout header = Ui.row(this);
         header.setGravity(Gravity.CENTER_VERTICAL);
 
         String author = !safe(item.authorName).isEmpty() ? item.authorName.trim()
                 : !safe(item.projectName).isEmpty() ? item.projectName.trim() : "ARK";
-        header.addView(ZhihuReviewCardView.monogramAvatar(this, author, 36),
+        header.addView(AvatarViews.create(this, author, item.rawAuthor, item.isAgent, 36),
                 Ui.margins(this, Ui.dp(this, 36), Ui.dp(this, 36), 0, 0, 10, 0));
 
         LinearLayout metaCol = Ui.column(this);
         LinearLayout nameLine = Ui.row(this);
         nameLine.setGravity(Gravity.CENTER_VERTICAL);
 
-        TextView nameView = Ui.oneLine(Ui.label(this, author, 14.5f, ZhihuReviewCardView.zhihuTitle(this), true));
+        TextView nameView = Ui.oneLine(Ui.label(this, author, 14.5f,
+                item.isAgent ? ZhihuReviewCardView.zhihuBlue(this) : ZhihuReviewCardView.zhihuTitle(this), true));
         nameLine.addView(nameView, Ui.lp(Ui.WRAP, Ui.WRAP));
+        if (item.isAgent) {
+            nameLine.addView(AvatarViews.aiBadge(this), Ui.margins(this, Ui.WRAP, Ui.WRAP, 5, 0, 0, 0));
+        }
 
         String projectName = safe(item.projectName);
         if (!projectName.isEmpty()) {
@@ -495,15 +500,7 @@ public class SimpleMessageCategoryActivity extends BaseActivity {
         }
         nameLine.addView(new View(this), Ui.lp(0, 1, 1f));
 
-        if (item.unread) {
-            View dot = new View(this);
-            GradientDrawable d = new GradientDrawable();
-            d.setShape(GradientDrawable.OVAL);
-            d.setColor(Ui.semUnread(this));
-            dot.setBackground(d);
-            int size = Ui.dp(this, 7);
-            nameLine.addView(dot, Ui.margins(this, size, size, 6, 0, 0, 0));
-        } else {
+        if (!item.unread) {
             TextView readPill = Ui.oneLine(Ui.label(this, getString(R.string.simple_msg_badge_read),
                     11f, ZhihuReviewCardView.zhihuMuted(this), false));
             readPill.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuPillBg(this), 0, this, 4));

@@ -313,10 +313,13 @@ export function reviewBadge(project = {}) {
   return { fresh, total };
 }
 
-/** New review cards in every listed project except `currentId`. */
-export function otherProjectsNew(projects = [], currentId = "") {
-  return (Array.isArray(projects) ? projects : [])
-    .filter((p) => p && p.id !== currentId)
+/** New review cards in every active, visible, non-demo listed project except `currentId`. */
+export function otherProjectsNew(projects = [], currentId = "", prefs = null) {
+  const list = prefs
+    ? arrangeProjects(projects, prefs).shown
+    : (Array.isArray(projects) ? projects : []).filter((p) => p && !isArchived(p));
+  return list
+    .filter((p) => p && p.id !== currentId && !isArchived(p) && p.demo !== true && p.id !== "ark-demo")
     .reduce((sum, p) => sum + reviewBadge(p).fresh, 0);
 }
 

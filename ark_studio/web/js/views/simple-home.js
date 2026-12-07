@@ -25,6 +25,7 @@ import { reviewAcceptLabelKey, reviewAcceptStatus, reviewSendBackStatus, reviewA
 import { createMarkerStarButton } from "../marker-actions.js";
 import {
   NEEDS_CHANGED,
+  REVIEW_SEEN,
   acceptUnit,
   sendBackUnit,
   decideUnit,
@@ -35,6 +36,7 @@ import {
   markOpened,
   setOpened,
   needsNewKeys,
+  refreshNeedsNew,
   refreshNeeds,
   stripWheel,
   noteBlock,
@@ -318,6 +320,7 @@ export function renderSimpleHome(ctx, ov, {
   const currentProjectId = S.project?.id || "";
   const isLocal = Boolean(S.session?.local);
   const projectScoped = scope === "project" && Boolean(currentProjectId);
+  if (currentProjectId && !needsNewKeys(ctx)) refreshNeedsNew(ctx);
 
   const page = h("div", {
     class: (externalBoard || embedded) ? "sf-page sf-embedded" : "page home-page ov-page sf-page",
@@ -1008,7 +1011,7 @@ export function renderSimpleHome(ctx, ov, {
             renderAiCard();
           }
         },
-        {},
+        { ephemeral: true },
         signal ? { signal } : {},
       );
       if (gen !== aiSearchGen || !page.isConnected || signal?.aborted) return;
@@ -1252,7 +1255,9 @@ export function renderSimpleHome(ctx, ov, {
     readCommentKeys.add(item.stableKey);
     markCardReadLocal(item);
     if (item.kind === "comment" && item.replyKey) {
-      apiFor(pCtx).markNeedsSeen({ items: [item.replyKey] }).catch(() => {});
+      apiFor(pCtx).markNeedsSeen({ items: [item.replyKey] }).then((counts) => {
+        if (counts) window.dispatchEvent(new CustomEvent(REVIEW_SEEN, { detail: { project: item.projectId || currentProjectId, counts } }));
+      }).catch(() => {});
       const markReplies = (list) => (Array.isArray(list)
         ? list.map((r) => (r && r.key === item.replyKey ? { ...r, new: false } : r))
         : list);
@@ -1287,7 +1292,18 @@ export function renderSimpleHome(ctx, ov, {
       if (item.projectId === currentProjectId && (item.unitUid || item.targetKind === "review_group") && item.kind !== "comment" && item.kind !== "assigned") {
         await setOpened(ctx, keys, markRead);
       } else {
-        await apiFor(pCtx).markNeedsSeen(markRead ? { items: keys, opened: keys } : { unopened: keys });
+        const counts = await apiFor(pCtx).markNeedsSeen(markRead ? { items: keys, opened: keys } : { unopened: keys });
+        if (counts) {
+          window.dispatchEvent(new CustomEvent(REVIEW_SEEN, { detail: { project: item.projectId || currentProjectId, counts } }));
+        }
+        if (item.projectId === currentProjectId && item.kind === "assigned" && Array.isArray(S.needsAssigned)) {
+          const uids = new Set([item.unitUid, ...keys.map((k) => String(k).replace(/^[ua]:/, ""))].filter(Boolean));
+          S.needsAssigned = S.needsAssigned.map((entry) => ({
+            ...entry,
+            units: (entry.units || []).map((u) => (uids.has(u.uid) ? { ...u, new: !markRead } : u)),
+          }));
+          ctx.syncNeedsBadge?.();
+        }
       }
     } catch (err) {
       if (isCommentChannelItem(item)) {
@@ -1386,7 +1402,11 @@ export function renderSimpleHome(ctx, ov, {
         const body = {};
         if (b.items.size) body.items = [...b.items];
         if (b.opened.size) body.opened = [...b.opened];
-        ops.push(apiFor(b.pCtx || ctx).markNeedsSeen(body));
+        ops.push(apiFor(b.pCtx || ctx).markNeedsSeen(body).then((counts) => {
+          if (counts) {
+            window.dispatchEvent(new CustomEvent(REVIEW_SEEN, { detail: { project: b.pid || currentProjectId, counts } }));
+          }
+        }));
       }
       if (b.sessions.size) {
         ops.push(projectRequest(b.pid || currentProjectId, "/api/agent-sessions/notices", {

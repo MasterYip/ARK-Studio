@@ -2,6 +2,25 @@
 <resources>
     <string name="native_workspaces">工作区</string>
     <string name="assistant_prompt">给助手发消息</string>
+    <string name="assistant_prompt_running">输入文字或添加附件可中途引导助手…</string>
     <string name="assistant_you">你</string>
     <string name="assistant_empty">开始对话</string>
+    <string name="assistant_unified_scope">跨项目统一会话</string>
+    <string name="assistant_unified_scope_note">此对话跨项目随账号同步；当前项目仅作为助手工具的默认上下文。</string>
+    <string name="assistant_stop">停止输出</string>
+    <string name="assistant_stopping">正在停止…</string>
+    <string name="assistant_stopped_badge">■ 已停止输出</string>
+    <string name="assistant_steer_badge">中途引导</string>
+    <string name="assistant_steer_send">发送中途引导</string>
+    <string name="assistant_background_running">后台运行中</string>
+    <string name="assistant_attach_file">添加文件</string>
+    <string name="assistant_attach_image">添加图片</string>
+    <string name="assistant_attach_count">已选 %1$d/%2$d</string>
+    <string name="assistant_attach_only">[附件：%1$s]</string>
+    <string name="assistant_attach_err_count">单条消息最多添加 6 个附件</string>
+    <string name="assistant_attach_err_image">单张图片不能超过 8 MB</string>
+    <string name="assistant_attach_err_file">单个文件不能超过 2 MB</string>
+    <string name="assistant_attach_err_total">附件总大小不能超过 14 MB</string>
+    <string name="assistant_attach_err_empty">文件为空或无法读取</string>
+    <string name="assistant_context_prefix">上下文 · #%1$s</string>
 </resources>

@@ -5,18 +5,27 @@ import DOMPurify from "../../web/vendor/dompurify/purify.es.js";
 marked.use({renderer:{checkbox({checked}) { return checked ? "☑ " : "☐ "; }}});
 
 // Convert ARK references before sanitization drops unknown URI schemes.
-const mediaRef = /^media:(\d{1,18})(?:@[0-9:.]+(?:-[0-9:.]+)?)?$/;
-const unitRef = /^(?:unit:)?[A-Z]{1,6}-\d{1,8}(?:#[^\s]+)?$/;
-const bareRefPattern = /\b(media:\d{1,18}|[A-Z]{1,6}-\d{1,8}(?:#[A-Za-z0-9_.-]+)?)\b/g;
+const mediaRef = /^(?:media:(\d{1,18})(?:@[0-9:.]+(?:-[0-9:.]+)?)?|\/api\/(?:agent\/v1\/)?media\/(\d{1,18})\/raw(?:[?#].*)?)$/;
+const unitRef = /^(?:unit:)?(?:prj_[A-Za-z0-9]+\/)?[A-Z]{1,6}-\d{1,8}(?:#[^\s]+)?$/;
+const sessionRef = /^(?:session:)?s_\d{14}[0-9a-f]{6}$/;
+const taskRef = /^task:[^\s<>()[\]`"']+$/i;
+const wikiTargetSrc = "(?:(?:prj_[A-Za-z0-9]+\\/)?[A-Z]{1,6}-\\d{1,8}(?:#[^\\]|\\s]+)?|media:\\d{1,18}(?:@[0-9:.]+(?:-[0-9:.]+)?)?|session:s_\\d{14}[0-9a-f]{6})";
+const wikiRefExact = new RegExp("^\\[\\[\\s*(" + wikiTargetSrc + ")(?:\\s*\\|\\s*([^\\]\\n]+?))?\\s*\\]\\]$");
+const bareRefSrc = "(?:(?:prj_[A-Za-z0-9]+\\/)?(?:RUN|SRC|RW|TP|MS|RG|[IQCESMXTFRAHPODNKLWBJG])-\\d{2,8}(?:#[A-Za-z0-9_.-]+)?|media:\\d{1,18}(?:@[0-9:.]+(?:-[0-9:.]+)?)?|\\/api\\/(?:agent\\/v1\\/)?media\\/\\d{1,18}\\/raw\\b|session:s_\\d{14}[0-9a-f]{6}\\b)";
+const bareOrWikiPattern = new RegExp(
+    "(\\\\?)\\[\\[\\s*(" + wikiTargetSrc + ")(?:\\s*\\|\\s*([^\\]\\n]+?))?\\s*\\]\\]|(?<![A-Za-z0-9_\\/-])(" + bareRefSrc + ")(?![A-Za-z0-9_\\/-])",
+    "g"
+);
+const compactRefListSep = /^[\s,，、/·•;；.~–—\-()]*$/;
 
 DOMPurify.addHook("uponSanitizeAttribute", (element, attribute) => {
     const value = attribute.attrValue.trim();
     if (element.tagName === "A" && attribute.attrName === "href" &&
-            (mediaRef.test(value) || unitRef.test(value))) {
+            (mediaRef.test(value) || unitRef.test(value) || sessionRef.test(value) || taskRef.test(value))) {
         attribute.attrValue = "/open?ref=" + encodeURIComponent(value);
     } else if (element.tagName === "IMG" && attribute.attrName === "src") {
         const match = mediaRef.exec(value);
-        if (match) attribute.attrValue = "/inline/" + match[1];
+        if (match) attribute.attrValue = "/inline/" + (match[1] || match[2]);
     }
 });
 
@@ -88,17 +97,25 @@ function renderMath(source, element, displayMode) {
  */
 function protectMath(source) {
     const tokens = [];
+    const literals = [];
     const stash = (tex, display) => {
         const id = tokens.length;
         tokens.push({tex, display});
         return display ? `\n\nARKMATHDISPLAYTOKEN${id}END\n\n` : `ARKMATHINLINETOKEN${id}END`;
     };
-    // Split out fenced code blocks and inline code spans so we never touch math syntax inside code.
+    const escapedWikiRe = new RegExp("\\\\(\\[\\[\\s*" + wikiTargetSrc + "(?:\\s*\\|\\s*[^\\]\\n]+?)?\\s*\\]\\])", "g");
+    // Split out fenced code blocks and inline code spans so we never touch math or escaped wikilinks inside code.
     const parts = String(source || "").split(/(```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]+`)/g);
     const rebuilt = parts.map((seg, idx) => {
         if (idx % 2 === 1) return seg;
+        // 0. Escaped wikilinks \[[T-0152]] -> protected literal text (restored after linkifyBareRefs)
+        let out = seg.replace(escapedWikiRe, (_, lit) => {
+            const id = literals.length;
+            literals.push(lit);
+            return `ARKLITERALTOKEN${id}END`;
+        });
         // 1. Block display math: $$...$$ and \[...\]
-        let out = seg.replace(/\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]/g, (_, a, b) => stash(a || b, true));
+        out = out.replace(/\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]/g, (_, a, b) => stash(a || b, true));
         // 2. Inline math: \(...\) and $...$ (avoiding plain currency like "$5 and $6")
         out = out.replace(/\\\(([\s\S]+?)\\\)|(?<!\\)\$(?!\s)((?:[^$\n\\]|\\.)+?)(?<!\s)\$(?!\d)/g, (full, p1, p2) => {
             if (p1 != null) return stash(p1, false);
@@ -108,10 +125,73 @@ function protectMath(source) {
         });
         return out;
     }).join("");
-    return {text:rebuilt, tokens};
+    return {text:rebuilt, tokens, literals};
+}
+
+function isCompactRefList(text) {
+    const raw = String(text || "");
+    if (!raw) return false;
+    bareOrWikiPattern.lastIndex = 0;
+    let m, count = 0, lastEnd = 0;
+    while ((m = bareOrWikiPattern.exec(raw))) {
+        if (m[1]) return false; // escaped literal inside code stays code
+        if (!compactRefListSep.test(raw.slice(lastEnd, m.index))) return false;
+        count++;
+        lastEnd = bareOrWikiPattern.lastIndex;
+    }
+    return count > 0 && compactRefListSep.test(raw.slice(lastEnd));
+}
+
+function makePillLink(ref, label) {
+    const a = document.createElement("a");
+    a.href = "/open?ref=" + encodeURIComponent(ref);
+    a.textContent = label || ref;
+    a.className = "ark-pill";
+    return a;
+}
+
+function buildPillFragment(text) {
+    bareOrWikiPattern.lastIndex = 0;
+    let match, end = 0;
+    const frag = document.createDocumentFragment();
+    while ((match = bareOrWikiPattern.exec(text))) {
+        if (match.index > end) frag.append(text.slice(end, match.index));
+        if (match[1]) {
+            // Escaped \[[T-0152]] stays literal text [[T-0152]]
+            frag.append(match[0].slice(1));
+        } else if (match[2]) {
+            const target = match[2].trim();
+            const alias = match[3] ? match[3].trim() : "";
+            frag.append(makePillLink(target, alias || target));
+        } else if (match[4]) {
+            frag.append(makePillLink(match[4], match[4]));
+        }
+        end = bareOrWikiPattern.lastIndex;
+    }
+    if (!end) return null;
+    if (end < text.length) frag.append(text.slice(end));
+    return frag;
 }
 
 function linkifyBareRefs() {
+    // 1. Unwrap inline <code> containing standalone unit/media/wikilink/session/task refs or compact ref lists
+    for (const code of Array.from(host.querySelectorAll("code"))) {
+        if (code.closest("pre,a,.math,.diagram,.katex,script,style")) continue;
+        const raw = (code.textContent || "").trim();
+        if (!raw) continue;
+        const wikiExact = wikiRefExact.exec(raw);
+        if (wikiExact) {
+            const target = wikiExact[1].trim();
+            const alias = wikiExact[2] ? wikiExact[2].trim() : "";
+            code.replaceWith(makePillLink(target, alias || target));
+        } else if (unitRef.test(raw) || mediaRef.test(raw) || sessionRef.test(raw) || (taskRef.test(raw) && raw.length > 5)) {
+            code.replaceWith(makePillLink(raw, raw));
+        } else if (isCompactRefList(raw)) {
+            const frag = buildPillFragment(raw);
+            if (frag) code.replaceWith(frag);
+        }
+    }
+    // 2. Linkify wikilinks [[...]] and bare unit/media/session refs in normal text nodes
     const walker = document.createTreeWalker(host, NodeFilter.SHOW_TEXT);
     const nodes = [];
     while (walker.nextNode()) {
@@ -121,23 +201,8 @@ function linkifyBareRefs() {
         }
     }
     for (const node of nodes) {
-        const text = node.textContent;
-        bareRefPattern.lastIndex = 0;
-        let match, end = 0;
-        const frag = document.createDocumentFragment();
-        while ((match = bareRefPattern.exec(text))) {
-            frag.append(text.slice(end, match.index));
-            const a = document.createElement("a");
-            a.href = "/open?ref=" + encodeURIComponent(match[1]);
-            a.textContent = match[1];
-            a.className = "ark-pill";
-            frag.append(a);
-            end = bareRefPattern.lastIndex;
-        }
-        if (end) {
-            frag.append(text.slice(end));
-            node.replaceWith(frag);
-        }
+        const frag = buildPillFragment(node.textContent);
+        if (frag) node.replaceWith(frag);
     }
 }
 
@@ -148,7 +213,7 @@ async function render(source) {
         : matchMedia("(prefers-color-scheme: dark)").matches;
     document.documentElement.dataset.theme = isDark ? "dark" : "light";
 
-    const {text: protectedSource, tokens: mathTokens} = protectMath(source);
+    const {text: protectedSource, tokens: mathTokens, literals: literalTokens} = protectMath(source);
     host.innerHTML = DOMPurify.sanitize(marked.parse(protectedSource), {
         USE_PROFILES:{html:true}, FORBID_TAGS:["style","form","iframe","object","embed","input","video","audio"],
         FORBID_ATTR:["style","id","name","srcset"]
@@ -166,7 +231,7 @@ async function render(source) {
             link.classList.add("ark-pill");
         } else if (href.startsWith("#") && href.length > 1) {
             link.classList.add("ark-pill");
-        } else if (href.startsWith("/") || href.startsWith("?") || /^unit:[A-Z]+-\d+$/.test(href)) {
+        } else if (href.startsWith("/") || href.startsWith("?") || unitRef.test(href) || sessionRef.test(href) || taskRef.test(href)) {
             link.setAttribute("href", "/open?ref=" + encodeURIComponent(href));
             link.classList.add("ark-pill");
         }
@@ -231,7 +296,10 @@ async function render(source) {
             box.className = "math";
             code.parentElement.replaceWith(box);
             renderMath(code.textContent, box, true);
-        } else if (language === "mermaid") {
+        } else if (language === "mermaid" || language === "mmd") {
+            const srcText = (code.textContent || "").trim();
+            if (!srcText) continue;
+            const diagramId = "chart" + current + "_" + index;
             try {
                 const {default: mermaid} = await import("../../web/vendor/mermaid/mermaid.esm.min.js");
                 if (current !== revision) return;
@@ -239,24 +307,78 @@ async function render(source) {
                     startOnLoad:false,
                     securityLevel:"strict",
                     htmlLabels:false,
-                    flowchart:{htmlLabels:false, useMaxWidth:true},
+                    flowchart:{htmlLabels:false, useMaxWidth:true, subGraphTitleMargin:{top:10, bottom:14}, padding:16},
                     theme:isDark ? "dark" : "default",
+                    fontFamily:'"HarmonyOS Sans SC", "HarmonyOS Sans", system-ui, "PingFang SC", "Noto Sans CJK SC", sans-serif',
                 });
-                const {svg} = await mermaid.render("chart" + current + "_" + index, code.textContent);
+                const {svg} = await mermaid.render(diagramId, srcText);
                 if (current !== revision) return;
+                const cleanSvg = DOMPurify.sanitize(svg, {
+                    USE_PROFILES:{svg:true, svgFilters:true},
+                    FORBID_TAGS:["script","iframe","object","embed","form","foreignObject"]
+                });
                 const box = document.createElement("div");
                 box.className = "diagram";
-                box.innerHTML = DOMPurify.sanitize(svg, {
-                    USE_PROFILES:{svg:true, svgFilters:true, html:true},
-                    ADD_TAGS:["foreignObject"],
-                    FORBID_TAGS:["script","iframe","object","embed","form"]
+                box.setAttribute("role", "button");
+                box.setAttribute("tabindex", "0");
+                const hint = document.createElement("span");
+                hint.className = "diagram-zoom-hint";
+                hint.textContent = "⤢";
+                box.append(hint);
+                const inner = document.createElement("div");
+                inner.className = "diagram-svg-wrap";
+                inner.innerHTML = cleanSvg;
+                const svgEl = inner.querySelector("svg");
+                if (svgEl) {
+                    svgEl.setAttribute("width", "100%");
+                    svgEl.removeAttribute("height");
+                    svgEl.style.maxWidth = "100%";
+                    svgEl.style.width = "100%";
+                    svgEl.style.height = "auto";
+                }
+                const zoomSvg = inner.innerHTML;
+                box.append(inner);
+                box.addEventListener("click", () => {
+                    emit({type:"diagram", svg:zoomSvg, dark:isDark});
                 });
                 code.parentElement.replaceWith(box);
-            } catch { /* Keep selectable diagram source on unsupported WebView engines. */ }
+                scheduleHeight();
+            } catch (err) {
+                const msg = String((err && err.message) || err || "Mermaid render failed").split("\n")[0].slice(0, 180);
+                const errBox = document.createElement("div");
+                errBox.className = "diagram diagram-error";
+                const head = document.createElement("div");
+                head.className = "diagram-error-head";
+                head.textContent = "Mermaid: " + msg;
+                const pre = document.createElement("pre");
+                pre.textContent = srcText;
+                errBox.append(head, pre);
+                code.parentElement.replaceWith(errBox);
+                scheduleHeight();
+            } finally {
+                const s1 = document.getElementById(diagramId);
+                if (s1 && !s1.closest(".diagram")) s1.remove();
+                const s2 = document.getElementById("d" + diagramId);
+                if (s2 && !s2.closest(".diagram")) s2.remove();
+            }
         }
     }
 
     linkifyBareRefs();
+    if (literalTokens.length) {
+        const litWalker = document.createTreeWalker(host, NodeFilter.SHOW_TEXT);
+        const litNodes = [];
+        while (litWalker.nextNode()) {
+            const p = litWalker.currentNode.parentElement;
+            if (p && !p.closest("pre,code,.math,.diagram,.katex")) litNodes.push(litWalker.currentNode);
+        }
+        for (const node of litNodes) {
+            if (node.textContent && node.textContent.includes("ARKLITERALTOKEN")) {
+                node.textContent = node.textContent.replace(/ARKLITERALTOKEN(\d+)END/g,
+                    (full, idx) => literalTokens[Number(idx)] ?? full);
+            }
+        }
+    }
     scheduleHeight();
 }
 

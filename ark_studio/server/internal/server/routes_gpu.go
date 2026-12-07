@@ -51,8 +51,12 @@ func (a *App) gpu() *gpu.Service {
 	if s, ok := gpuServices.Load(a); ok {
 		return s.(*gpu.Service)
 	}
-	s, _ := gpuServices.LoadOrStore(a, &gpu.Service{Replay: os.Getenv("ARK_REPLAY_CLOCK") == "1",
-		AllowedFor: a.gpuQueueScope, OnFinished: a.gpuJobFinished})
+	s, _ := gpuServices.LoadOrStore(a, &gpu.Service{
+		Replay:       os.Getenv("ARK_REPLAY_CLOCK") == "1",
+		AllowedFor:   a.gpuQueueScope,
+		OnFinished:   a.gpuJobFinished,
+		WorkerBridge: &workerHubBridge{app: a},
+	})
 	return s.(*gpu.Service)
 }
 
@@ -92,6 +96,7 @@ func (c *reqCtx) gpuScope(p *project.Project) (gpu.Scope, error) {
 	if p != nil {
 		registered = resources.RegisteredGPUServers(p.Path)
 	}
+	registered = append(registered, c.app.visibleComputeWorkerNames(c.workerOwner())...)
 	return gpu.Scope{Registered: registered, Admin: admin}, nil
 }
 
@@ -109,10 +114,12 @@ func (c *reqCtx) gpuScopeByID(id string) (gpu.Scope, error) {
 // be found (the job then stays queued).
 func (a *App) gpuQueueScope(projectID, owner string) gpu.Scope {
 	path := a.projectPathByID(context.Background(), projectID, owner)
-	if path == "" {
-		return gpu.Scope{}
+	var registered []string
+	if path != "" {
+		registered = resources.RegisteredGPUServers(path)
 	}
-	return gpu.Scope{Registered: resources.RegisteredGPUServers(path)}
+	registered = append(registered, a.visibleComputeWorkerNames(owner)...)
+	return gpu.Scope{Registered: registered}
 }
 
 // projectPathByID is projectByID without a request: the org registry, then

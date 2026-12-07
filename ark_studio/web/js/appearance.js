@@ -59,7 +59,7 @@ export const SEMANTIC_PALETTE_KEYS = ["unread", "running", "comment", "assigned"
 
 export const SEMANTIC_DEFAULTS = {
   light: {
-    unread: "#c2410c",
+    unread: "#c25400",
     seen: "#475569",
     warn: "#b45309",
     error: "#dc2626",
@@ -84,8 +84,8 @@ export const SEMANTIC_DEFAULTS = {
 
 // Saturated deep fills for dark-mode solid badges whose text foreground is bright.
 const DARK_SOLID_FALLBACKS = {
-  "#fb923c": "#c2410c",
-  "#fdba74": "#c2410c",
+  "#fb923c": "#c25400",
+  "#fdba74": "#c25400",
   "#fb7185": "#be123c",
   "#f87171": "#dc2626",
   "#ef4444": "#dc2626",

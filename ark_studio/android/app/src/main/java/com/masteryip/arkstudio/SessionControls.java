@@ -170,29 +170,34 @@ final class SessionControls {
     }
 
     void agents(JSONObject transcript) {
-        List<SessionDialogs.Choice> rows = new ArrayList<>();
-        JSONArray activity = transcript == null ? null : transcript.optJSONArray("activity");
-        if (activity == null && transcript != null) activity = transcript.optJSONArray("items");
-        for (JSONObject item : SessionThread.objects(activity)) {
-            if (!"tool".equals(item.optString("type")) || !SessionThread.agentTool(item)) continue;
+        List<SessionDialogs.SubagentRow> rows = new ArrayList<>();
+        com.masteryip.arkstudio.model.SessionActivityModel.Summary summary =
+                com.masteryip.arkstudio.model.SessionActivityModel.summarize(transcript, null, null);
+        for (com.masteryip.arkstudio.model.SessionActivityModel.Entry entry : summary.subagents) {
+            if (entry.itemId.isEmpty()) continue;
+            String label = entry.label.isEmpty() ? entry.itemId : entry.label;
             rows.add(
-                    new SessionDialogs.Choice(
-                            Transcript.toolTitle(item) + " · " + item.optString("status"),
-                            () -> a.selectAgent(item.optString("id"))));
+                    new SessionDialogs.SubagentRow(
+                            label,
+                            entry.status,
+                            Labels.of(a, entry.status),
+                            () -> a.selectAgent(entry.itemId)));
         }
         a.call(
                 () -> a.api.get("/api/agent-sessions"),
                 data -> {
                     for (JSONObject child : SessionThread.objects(data.optJSONArray("sessions"))) {
-                        if (id.equals(child.optString("parent_id")))
+                        if (id.equals(child.optString("parent_id"))) {
+                            String st = child.optString("status", "");
                             rows.add(
-                                    new SessionDialogs.Choice(
-                                            SessionDialogs.title(child)
-                                                    + " · "
-                                                    + child.optString("status"),
+                                    new SessionDialogs.SubagentRow(
+                                            SessionDialogs.title(child),
+                                            st,
+                                            Labels.of(a, st),
                                             () -> dialogs.open(child)));
+                        }
                     }
-                    dialogs.choices(R.string.session_agent, rows, true);
+                    dialogs.subagents(rows);
                 });
     }
 

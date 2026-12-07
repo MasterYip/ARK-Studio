@@ -483,18 +483,29 @@ public final class HomePulseModel {
             double mem = firstDouble(s, "mem_pct", "occupancy_pct", null);
             double ownMem = Math.max(0.0, s.optDouble("own_mem_pct", 0.0));
             boolean ours = s.optBoolean("ours", false) || "ours".equals(str(s, "state"));
+            List<String> tasks = new ArrayList<>();
+            JSONArray rawTasks = s.optJSONArray("tasks");
+            for (int i = 0; rawTasks != null && i < rawTasks.length(); i++) {
+                String t = rawTasks.optString(i, "").trim();
+                if (!t.isEmpty()) tasks.add(t);
+            }
+            if (!ours && !tasks.isEmpty()) {
+                ours = true;
+            }
+            // T-0396: On remote/containerized GPU servers where `/proc/$pid/environ` does not expose
+            // `ARK_GPU_JOB_ID`, the queue still flags allocated slots with `ours=true` while
+            // process-level `own_util_pct`/`own_mem_pct` remain 0. Attribute the occupied slot's
+            // measured utilization & VRAM as estimated own share so the blue bar never vanishes.
+            if (ours && ownUtil <= 0.0 && ownMem <= 0.0) {
+                ownUtil = Math.min(100.0, util);
+                ownMem = Math.min(100.0, mem);
+            }
             boolean free;
             if (s.has("free") && !s.isNull("free")) {
                 free = s.optBoolean("free", false);
             } else {
                 String state = str(s, "state");
                 free = !ours && (!state.isEmpty() ? "free".equals(state) : (util < 15.0 && mem < 20.0));
-            }
-            List<String> tasks = new ArrayList<>();
-            JSONArray rawTasks = s.optJSONArray("tasks");
-            for (int i = 0; rawTasks != null && i < rawTasks.length(); i++) {
-                String t = rawTasks.optString(i, "").trim();
-                if (!t.isEmpty()) tasks.add(t);
             }
             return new GpuSlot(
                     s.has("index") && !s.isNull("index") ? s.optInt("index", fallbackIndex) : fallbackIndex,
@@ -534,6 +545,7 @@ public final class HomePulseModel {
             if (rawSlots == null) rawSlots = srv.optJSONArray("gpus");
             List<GpuSlot> slots = new ArrayList<>();
             int freeCount = 0, oursCount = 0;
+            double slotUtilSum = 0.0, slotOwnUtilSum = 0.0, slotMemSum = 0.0, slotOwnMemSum = 0.0;
             for (int i = 0; rawSlots != null && i < rawSlots.length(); i++) {
                 JSONObject o = rawSlots.optJSONObject(i);
                 if (o == null) continue;
@@ -541,18 +553,41 @@ public final class HomePulseModel {
                 slots.add(slot);
                 if (slot.free) freeCount++;
                 if (slot.ours) oursCount++;
+                slotUtilSum += slot.utilPct;
+                slotOwnUtilSum += slot.ownUtilPct;
+                slotMemSum += slot.memPct;
+                slotOwnMemSum += slot.ownMemPct;
             }
             int total = srv.has("total_gpus") && !srv.isNull("total_gpus") ? srv.optInt("total_gpus", slots.size()) : slots.size();
             int freeN = srv.has("free_gpus") && !srv.isNull("free_gpus") ? srv.optInt("free_gpus", freeCount) : freeCount;
             int oursN = srv.has("ours_gpus") && !srv.isNull("ours_gpus") ? srv.optInt("ours_gpus", oursCount) : oursCount;
+            if (oursCount > oursN) oursN = oursCount;
+            double avgUtil = srv.optDouble("avg_util_pct", 0.0);
+            double avgMem = srv.optDouble("avg_mem_pct", 0.0);
+            if (!slots.isEmpty()) {
+                if (avgUtil <= 0.0) avgUtil = slotUtilSum / slots.size();
+                if (avgMem <= 0.0) avgMem = slotMemSum / slots.size();
+            }
+            double ownUtil = Math.max(0.0, srv.optDouble("own_util_pct", 0.0));
+            double ownMem = Math.max(0.0, srv.optDouble("own_mem_pct", 0.0));
+            if (!slots.isEmpty()) {
+                ownUtil = Math.max(ownUtil, slotOwnUtilSum / slots.size());
+                ownMem = Math.max(ownMem, slotOwnMemSum / slots.size());
+            } else if (oursN > 0 && total > 0 && ownUtil <= 0.0 && ownMem <= 0.0) {
+                double ratio = Math.min(1.0, (double) oursN / (double) total);
+                ownUtil = avgUtil * ratio;
+                ownMem = avgMem * ratio;
+            }
+            ownUtil = Math.min(Math.max(avgUtil, ownUtil), Math.min(100.0, ownUtil));
+            ownMem = Math.min(Math.max(avgMem, ownMem), Math.min(100.0, ownMem));
             return new GpuServer(
                     firstNonEmpty(str(srv, "name"), str(srv, "server"), str(srv, "id"), "GPU"),
                     srv.optBoolean("occupied_by_us", false) || oursN > 0,
                     oursN, freeN, total,
-                    srv.optDouble("avg_util_pct", 0.0),
-                    srv.optDouble("own_util_pct", 0.0),
-                    srv.optDouble("avg_mem_pct", 0.0),
-                    srv.optDouble("own_mem_pct", 0.0),
+                    Math.max(avgUtil, ownUtil),
+                    ownUtil,
+                    Math.max(avgMem, ownMem),
+                    ownMem,
                     slots);
         }
     }
@@ -1255,12 +1290,20 @@ public final class HomePulseModel {
                 boolean free = !ours && prev.free && s.free;
                 java.util.LinkedHashSet<String> tasks = new java.util.LinkedHashSet<>(prev.tasks);
                 tasks.addAll(s.tasks);
+                double mergedUtil = Math.max(prev.utilPct, s.utilPct);
+                double mergedOwnUtil = Math.min(100.0, prev.ownUtilPct + s.ownUtilPct);
+                double mergedMem = Math.max(prev.memPct, s.memPct);
+                double mergedOwnMem = Math.min(100.0, prev.ownMemPct + s.ownMemPct);
+                if (ours && mergedOwnUtil <= 0.0 && mergedOwnMem <= 0.0) {
+                    mergedOwnUtil = Math.min(100.0, mergedUtil);
+                    mergedOwnMem = Math.min(100.0, mergedMem);
+                }
                 byIndex.put(s.index, new GpuSlot(
                         s.index,
-                        Math.max(prev.utilPct, s.utilPct),
-                        Math.min(100.0, prev.ownUtilPct + s.ownUtilPct),
-                        Math.max(prev.memPct, s.memPct),
-                        Math.min(100.0, prev.ownMemPct + s.ownMemPct),
+                        Math.max(mergedUtil, mergedOwnUtil),
+                        mergedOwnUtil,
+                        Math.max(mergedMem, mergedOwnMem),
+                        mergedOwnMem,
                         Math.max(prev.memUsedMb, s.memUsedMb),
                         Math.max(prev.memTotalMb, s.memTotalMb),
                         prev.ownMemMb + s.ownMemMb,
@@ -1280,16 +1323,44 @@ public final class HomePulseModel {
             ownMemSum += s.ownMemPct;
         }
         int denom = Math.max(1, slots.size());
+        double avgUtil = slots.isEmpty() ? Math.max(a.avgUtilPct, b.avgUtilPct) : utilSum / denom;
+        double avgMem = slots.isEmpty() ? Math.max(a.avgMemPct, b.avgMemPct) : memSum / denom;
+        double mergedOwnUtil;
+        double mergedOwnMem;
+        int mergedOurs;
+        if (slots.isEmpty()) {
+            mergedOurs = Math.min(total, a.oursGpus + b.oursGpus);
+            mergedOwnUtil = Math.min(100.0, a.ownUtilPct + b.ownUtilPct);
+            mergedOwnMem = Math.min(100.0, a.ownMemPct + b.ownMemPct);
+            if (mergedOurs > 0 && total > 0 && mergedOwnUtil <= 0.0 && mergedOwnMem <= 0.0) {
+                double ratio = Math.min(1.0, (double) mergedOurs / (double) total);
+                mergedOwnUtil = avgUtil * ratio;
+                mergedOwnMem = avgMem * ratio;
+            }
+        } else {
+            // Preserve server-level own share from a project that omitted per-slot details.
+            double extraOwnUtil = (a.slots.isEmpty() ? a.ownUtilPct : 0.0)
+                    + (b.slots.isEmpty() ? b.ownUtilPct : 0.0);
+            double extraOwnMem = (a.slots.isEmpty() ? a.ownMemPct : 0.0)
+                    + (b.slots.isEmpty() ? b.ownMemPct : 0.0);
+            int extraOurs = (a.slots.isEmpty() ? a.oursGpus : 0)
+                    + (b.slots.isEmpty() ? b.oursGpus : 0);
+            mergedOurs = Math.min(total, oursCount + extraOurs);
+            mergedOwnUtil = Math.min(100.0, ownUtilSum / denom + extraOwnUtil);
+            mergedOwnMem = Math.min(100.0, ownMemSum / denom + extraOwnMem);
+        }
+        mergedOwnUtil = Math.min(Math.max(avgUtil, mergedOwnUtil), mergedOwnUtil);
+        mergedOwnMem = Math.min(Math.max(avgMem, mergedOwnMem), mergedOwnMem);
         return new GpuServer(
                 a.name,
-                a.occupiedByUs || b.occupiedByUs || oursCount > 0,
-                slots.isEmpty() ? Math.min(total, a.oursGpus + b.oursGpus) : oursCount,
+                a.occupiedByUs || b.occupiedByUs || mergedOurs > 0,
+                mergedOurs,
                 slots.isEmpty() ? Math.min(a.freeGpus, b.freeGpus) : freeCount,
                 total,
-                slots.isEmpty() ? Math.max(a.avgUtilPct, b.avgUtilPct) : utilSum / denom,
-                slots.isEmpty() ? Math.min(100.0, a.ownUtilPct + b.ownUtilPct) : Math.min(100.0, ownUtilSum / denom),
-                slots.isEmpty() ? Math.max(a.avgMemPct, b.avgMemPct) : memSum / denom,
-                slots.isEmpty() ? Math.min(100.0, a.ownMemPct + b.ownMemPct) : Math.min(100.0, ownMemSum / denom),
+                Math.max(avgUtil, mergedOwnUtil),
+                mergedOwnUtil,
+                Math.max(avgMem, mergedOwnMem),
+                mergedOwnMem,
                 slots);
     }
 

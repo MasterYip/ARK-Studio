@@ -64,12 +64,7 @@ final class SessionThread {
     }
 
     static boolean agentTool(JSONObject tool) {
-        String name = tool.optString("name").toLowerCase(Locale.ROOT);
-        return name.equals("agent")
-                || name.equals("task")
-                || name.equals("spawn_agent")
-                || name.equals("subagent")
-                || name.equals("dispatch_agent");
+        return com.masteryip.arkstudio.model.SessionActivityModel.isAgentTool(tool);
     }
 
     static List<String> forkModes(JSONObject run, JSONObject preset) {

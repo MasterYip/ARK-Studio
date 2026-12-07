@@ -8,6 +8,7 @@
 // filters or task status never hide a live job's usage.
 
 const clampPct = (value) => Math.max(0, Math.min(100, Number(value) || 0));
+const normServerName = (value) => String(value || "").trim().toLowerCase();
 
 export function gpuOwnership(gpu, processes, jobs, { processUtilAvailable = false } = {}) {
   const index = gpu?.index;
@@ -41,9 +42,18 @@ export function gpuOwnership(gpu, processes, jobs, { processUtilAvailable = fals
     ownedUtil = used > 0 ? clampPct(util * Math.min(1, memMb / used)) : 0;
   }
 
+  // Align ownership with Home GPU pulse (runtime_pulse.go): a GPU allocated to
+  // an active project job belongs to us even when child processes run inside
+  // Docker/Ray/containers without host-visible ARK_GPU_JOB_ID in /proc environ.
+  const matchedIds = [...new Set(owned.map((proc) => String(proc.job_id)))];
+  const allocatedIds = [...byId.keys()];
+  const jobIds = [...new Set([...matchedIds, ...allocatedIds])];
+
   return {
-    jobIds: [...new Set(owned.map((proc) => String(proc.job_id)))],
-    jobs: [...new Set(owned.map((proc) => String(proc.job_id)))].map((id) => byId.get(id)),
+    jobIds,
+    jobs: jobIds.map((id) => byId.get(id)),
+    processAttributed: owned.length > 0,
+    allocatedOnly: owned.length === 0 && allocatedIds.length > 0,
     memMb,
     memByJob,
     memPct: total ? clampPct(memMb / total * 100) : 0,
@@ -97,7 +107,8 @@ function isNonGPUOccupiedJob(server, job) {
  */
 export function serverOccupied(server, jobs) {
   const system = server?.system || {};
-  const mine = (jobs || []).filter((job) => ACTIVE_JOB.includes(job.status) && job.server === server?.server);
+  const srvKey = normServerName(server?.server);
+  const mine = (jobs || []).filter((job) => ACTIVE_JOB.includes(job.status) && srvKey && normServerName(job.server) === srvKey);
   if (!mine.length) return false;
   if (mine.some((job) => isNonGPUOccupiedJob(server, job))) return true;
   return (server?.gpus || []).some((gpu) => gpuOwnership(gpu, system.processes || [], mine).jobs.length > 0);

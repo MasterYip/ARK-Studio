@@ -43,6 +43,8 @@ let reportError = null;
 
 /** Fired on `window` after GET /api/projects refreshed ctx.S.projects. */
 export const PROJECTS_LISTED = "ark:projects-listed";
+/** Fired on `window` when project picker visibility preferences (hidden / only_mine) change. */
+export const PROJECT_PREFS_CHANGED = "ark:project-prefs-changed";
 
 export const projectPrefs = createProjectPrefsStore({
   storage: typeof window === "undefined" ? null : browserStorage(),
@@ -57,6 +59,7 @@ export const projectPrefs = createProjectPrefsStore({
 export function initProjectPrefs(profile, { toast = null } = {}) {
   reportError = toast ? (err) => toast(err?.message || String(err), "err") : null;
   projectPrefs.init(profile);
+  if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent(PROJECT_PREFS_CHANGED));
 }
 
 // The "Hidden (N)" and "Archived (N)" sections stay open while the page
@@ -233,6 +236,7 @@ export function projectPicker(ctx, { beforeOpen = null, label = "" } = {}) {
   async function change(project, fn) {
     // The user moved the card on purpose: re-sort at once.
     await projectPrefs.update((prefs) => fn(prefs, project?.id)).catch(() => {});
+    if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent(PROJECT_PREFS_CHANGED));
     if (!el.isConnected) return;
     if (!project) { fill(projects); onlyMine.focus(); return; }
     if (fn === toggleHidden && projectPrefs.get().hidden.includes(project.id)) {

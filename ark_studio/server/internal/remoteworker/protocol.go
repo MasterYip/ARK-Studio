@@ -15,22 +15,46 @@ package remoteworker
 
 import "encoding/json"
 
+// Worker operating modes and resource sharing scopes (F-0055 / D-0202).
+const (
+	ModeWorkspace = "workspace"
+	ModeCompute   = "compute"
+	ModeHybrid    = "hybrid"
+
+	ScopePersonal = "personal"
+	ScopeProject  = "project"
+	ScopeOrg      = "org"
+)
+
 // Wire message types over the multiplexed HTTPS/WSS connection.
 const (
-	MsgHello        = "hello"
-	MsgWelcome      = "welcome"
-	MsgPing         = "ping"
-	MsgPong         = "pong"
-	MsgSyncManifest = "sync.manifest"
-	MsgSyncRequest  = "sync.request"
-	MsgSyncPut      = "sync.put"
-	MsgSyncDelete   = "sync.delete"
-	MsgSyncAck      = "sync.ack"
-	MsgExecStart    = "exec.start"
-	MsgExecStarted  = "exec.started"
-	MsgExecOutput   = "exec.output"
-	MsgExecExit     = "exec.exit"
-	MsgExecKill     = "exec.kill"
+	MsgHello           = "hello"
+	MsgWelcome         = "welcome"
+	MsgPing            = "ping"
+	MsgPong            = "pong"
+	MsgSyncManifest    = "sync.manifest"
+	MsgSyncRequest     = "sync.request"
+	MsgSyncPut         = "sync.put"
+	MsgSyncDelete      = "sync.delete"
+	MsgSyncAck         = "sync.ack"
+	MsgExecStart       = "exec.start"
+	MsgExecStarted     = "exec.started"
+	MsgExecOutput      = "exec.output"
+	MsgExecExit        = "exec.exit"
+	MsgExecKill        = "exec.kill"
+	MsgTelemetryReport = "telemetry.report"
+	MsgTelemetryProbe  = "telemetry.probe"
+	MsgJobLaunch       = "job.launch"
+	MsgJobLaunched     = "job.launched"
+	MsgJobPoll         = "job.poll"
+	MsgJobStatus       = "job.status"
+	MsgJobCancel       = "job.cancel"
+	MsgJobCanceled     = "job.canceled"
+	MsgJobLogs         = "job.logs"
+	MsgJobLogsResp     = "job.logs.resp"
+	MsgEnvProbe        = "env.probe"
+	MsgEnvEnsure       = "env.ensure"
+	MsgEnvResult       = "env.result"
 )
 
 // MaxMessageBytes is the WebSocket frame cap for remote worker messages.
@@ -48,14 +72,173 @@ type Envelope struct {
 
 // HelloPayload is sent by the local worker right after WebSocket upgrade.
 type HelloPayload struct {
-	WorkerID  string `json:"worker_id"`
+	WorkerID     string               `json:"worker_id"`
+	Name         string               `json:"name"`
+	OS           string               `json:"os"`
+	Arch         string               `json:"arch"`
+	RootName     string               `json:"root_name"`
+	AllowExec    bool                 `json:"allow_exec"`
+	ReadOnly     bool                 `json:"read_only"`
+	Version      string               `json:"version,omitempty"`
+	Mode         string               `json:"mode,omitempty"`
+	Scope        string               `json:"scope,omitempty"`
+	Capabilities *ComputeCapabilities `json:"capabilities,omitempty"`
+}
+
+// ComputeCapabilities advertises the node's compute, storage, and tooling features.
+type ComputeCapabilities struct {
+	HasGPU        bool     `json:"has_gpu"`
+	HasDocker     bool     `json:"has_docker,omitempty"`
+	HasConda      bool     `json:"has_conda,omitempty"`
+	HasUV         bool     `json:"has_uv,omitempty"`
+	AllowEnvSetup bool     `json:"allow_env_setup,omitempty"`
+	WorkRoots     []string `json:"work_roots,omitempty"`
+	GPUAllow      []int    `json:"gpu_allow,omitempty"`
+	Labels        []string `json:"labels,omitempty"`
+}
+
+// GPUProcessTelemetry describes one active GPU process reported by nvidia-smi.
+type GPUProcessTelemetry struct {
+	PID          int64  `json:"pid"`
+	Name         string `json:"name"`
+	MemoryUsedMB int64  `json:"memory_used_mb"`
+}
+
+// GPUDeviceTelemetry describes one GPU exposed by a compute worker.
+type GPUDeviceTelemetry struct {
+	Index          int                   `json:"index"`
+	Name           string                `json:"name"`
+	MemoryUsedMB   int64                 `json:"memory_used_mb"`
+	MemoryTotalMB  int64                 `json:"memory_total_mb"`
+	MemoryFreeMB   int64                 `json:"memory_free_mb"`
+	UtilizationPct int64                 `json:"utilization_pct"`
+	TemperatureC   int64                 `json:"temperature_c,omitempty"`
+	Processes      []GPUProcessTelemetry `json:"processes,omitempty"`
+}
+
+// DiskTelemetry describes free/total space on one whitelisted work root.
+type DiskTelemetry struct {
+	Path    string  `json:"path"`
+	TotalGB float64 `json:"total_gb"`
+	FreeGB  float64 `json:"free_gb"`
+	UsedPct float64 `json:"used_pct"`
+}
+
+// EnvInfo describes a probed or provisioned runtime environment on the worker.
+type EnvInfo struct {
+	Name     string `json:"name"`
+	Kind     string `json:"kind"`
+	Path     string `json:"path,omitempty"`
+	Python   string `json:"python,omitempty"`
+	Ready    bool   `json:"ready"`
+	SpecHash string `json:"spec_hash,omitempty"`
+}
+
+// ManagedJobState describes one detached process-group job supervised by the worker.
+type ManagedJobState struct {
+	JobID     string `json:"job_id"`
+	Status    string `json:"status"` // "running" | "completed" | "errored" | "canceled" | "unknown"
+	PID       int    `json:"pid,omitempty"`
+	PGID      int    `json:"pgid,omitempty"`
+	ExitCode  *int   `json:"exit_code,omitempty"`
+	Error     string `json:"error,omitempty"`
+	LogPath   string `json:"log_path,omitempty"`
+	LogTail   string `json:"log_tail,omitempty"`
+	StartedAt string `json:"started_at,omitempty"`
+	EndedAt   string `json:"ended_at,omitempty"`
+}
+
+// TelemetryReportPayload is pushed periodically (and on connect/probe) by compute workers.
+type TelemetryReportPayload struct {
+	WorkerID   string               `json:"worker_id"`
+	CapturedAt string               `json:"captured_at"`
+	HasGPU     bool                 `json:"has_gpu"`
+	GPUs       []GPUDeviceTelemetry `json:"gpus,omitempty"`
+	CPUCores   int                  `json:"cpu_cores"`
+	Load1      float64              `json:"load1,omitempty"`
+	CPUPct     float64              `json:"cpu_pct,omitempty"`
+	RAMTotalMB int64                `json:"ram_total_mb,omitempty"`
+	RAMUsedMB  int64                `json:"ram_used_mb,omitempty"`
+	RAMFreeMB  int64                `json:"ram_free_mb,omitempty"`
+	Disks      []DiskTelemetry      `json:"disks,omitempty"`
+	ActiveJobs []ManagedJobState    `json:"active_jobs,omitempty"`
+	Envs       []EnvInfo            `json:"envs,omitempty"`
+	Error      string               `json:"error,omitempty"`
+}
+
+// JobLaunchPayload requests launching a detached process-group job on a compute worker.
+type JobLaunchPayload struct {
+	JobID      string            `json:"job_id"`
+	Script     string            `json:"script,omitempty"`
+	Command    string            `json:"command,omitempty"`
+	WorkDir    string            `json:"work_dir,omitempty"`
+	Env        map[string]string `json:"env,omitempty"`
+	GPUIndices []int             `json:"gpu_indices,omitempty"`
+	TimeoutMin int               `json:"timeout_minutes,omitempty"`
+	Mode       string            `json:"execution_mode,omitempty"`
+}
+
+// JobLaunchedPayload acknowledges a detached compute job launch.
+type JobLaunchedPayload struct {
+	JobID   string `json:"job_id"`
+	Status  string `json:"status"`
+	PID     int    `json:"pid,omitempty"`
+	PGID    int    `json:"pgid,omitempty"`
+	LogPath string `json:"log_path,omitempty"`
+	Error   string `json:"error,omitempty"`
+}
+
+// JobPollPayload asks the worker for the live status of a detached job.
+type JobPollPayload struct {
+	JobID string `json:"job_id"`
+}
+
+// JobCancelPayload requests graceful SIGTERM->SIGKILL termination of a detached job.
+type JobCancelPayload struct {
+	JobID    string `json:"job_id"`
+	GraceSec int    `json:"grace_sec,omitempty"`
+}
+
+// JobCanceledPayload acknowledges a cancel request.
+type JobCanceledPayload struct {
+	JobID string `json:"job_id"`
+	OK    bool   `json:"ok"`
+	Error string `json:"error,omitempty"`
+}
+
+// JobLogsPayload requests the tail of a detached job's log file.
+type JobLogsPayload struct {
+	JobID string `json:"job_id"`
+	Tail  int    `json:"tail,omitempty"`
+}
+
+// JobLogsRespPayload returns log tail text for a detached job.
+type JobLogsRespPayload struct {
+	JobID   string `json:"job_id"`
+	LogPath string `json:"log_path,omitempty"`
+	Text    string `json:"text"`
+	Error   string `json:"error,omitempty"`
+}
+
+// EnvEnsurePayload requests idempotent verification/installation of a named environment.
+type EnvEnsurePayload struct {
 	Name      string `json:"name"`
-	OS        string `json:"os"`
-	Arch      string `json:"arch"`
-	RootName  string `json:"root_name"`
-	AllowExec bool   `json:"allow_exec"`
-	ReadOnly  bool   `json:"read_only"`
-	Version   string `json:"version,omitempty"`
+	Kind      string `json:"kind"` // "uv" | "venv" | "conda" | "script"
+	SpecHash  string `json:"spec_hash,omitempty"`
+	SetupCmd  string `json:"setup_cmd,omitempty"`
+	VerifyCmd string `json:"verify_cmd,omitempty"`
+	WorkDir   string `json:"work_dir,omitempty"`
+}
+
+// EnvResultPayload reports the outcome of env.probe or env.ensure.
+type EnvResultPayload struct {
+	Name     string    `json:"name,omitempty"`
+	Ready    bool      `json:"ready"`
+	Cached   bool      `json:"cached,omitempty"`
+	SpecHash string    `json:"spec_hash,omitempty"`
+	Output   string    `json:"output,omitempty"`
+	Error    string    `json:"error,omitempty"`
+	Envs     []EnvInfo `json:"envs,omitempty"`
 }
 
 // WelcomePayload is returned by the ARK server upon accepting a worker.

@@ -67,7 +67,7 @@ import {
 } from "./project-state-model.js";
 import { desktopHub } from "./desktop-hub-model.js";
 import { otherProjectsNew, withReviewBadge, mergeProjectSummary } from "./project-picker-model.js";
-import { NEEDS_CHANGED, REVIEW_SEEN, refreshAssigned, refreshReplies, needsPaletteCommands, needsNewKeys } from "./needs-ui.js";
+import { NEEDS_CHANGED, REVIEW_SEEN, refreshAssigned, refreshReplies, refreshNeedsNew, needsPaletteCommands, needsNewKeys } from "./needs-ui.js";
 import { boardButton } from "./board-ui.js";
 import { refreshSessionNotices, sessionNotices, startSessionNotices } from "./session-notices.js";
 import { agentQuestions, watchAgentQuestions } from "./agent-questions-ui.js";
@@ -116,7 +116,7 @@ import { withDesktopGroups, applyDesktopQuery, confirmLinkDesktop } from "./desk
 import { advancedEnabled, ADVANCED_CHANGED } from "./advanced.js";
 import { UI_MODE_CHANGED, applyUiModeAttr, getUiMode, setUiMode, visibleWorkspaces, workspaceLabelKey } from "./ui-mode.js";
 import { initUsageTelemetry } from "./usage-telemetry.js";
-import { liveProjectPicker, initProjectPrefs, withKnownActivity, PROJECTS_LISTED } from "./project-picker.js";
+import { liveProjectPicker, initProjectPrefs, withKnownActivity, PROJECTS_LISTED, projectPrefs, PROJECT_PREFS_CHANGED } from "./project-picker.js";
 import { contextMenuOpen, openContextMenu } from "./context-menu.js";
 import { reviewHash, reviewView } from "./needs-model.js";
 import { parseJoinHash, openJoinDialog } from "./invites.js";
@@ -1757,6 +1757,7 @@ function applyBootstrap(raw, reset = false, { targetHash = "", keepPage = false,
   S.needsYou = data.needs_you || [];
   if (reset || previous !== (S.project?.id || "")) S.needsAssigned = [];
   refreshAssigned(ctx, { remote });
+  refreshNeedsNew(ctx);
   S.updatedAt = data.updated_at || S.project?.updated;
   S.dueTasks = data.dueTasks || S.dueTasks || [];
   if (data.overview) S.overview = data.overview;
@@ -1937,7 +1938,7 @@ let projectsReadAt = 0;
 
 function syncReviewDot(picker = topbar.querySelector(".project-picker")) {
   if (!picker) return;
-  const n = otherProjectsNew(S.projects, S.project?.id);
+  const n = otherProjectsNew(S.projects, S.project?.id, projectPrefs.get());
   let dot = picker.querySelector(".project-new-dot");
   if (!dot && n) {
     dot = h("span", { class: "project-new-dot", "aria-hidden": "true" });
@@ -1971,6 +1972,7 @@ watchAgentQuestions(ctx, () => {
 setInterval(() => refreshProjectList({ force: true }), PROJECTS_REFRESH_MS);
 // POST /api/needs/seen answered with this project's new counts (needs-ui.js).
 window.addEventListener(PROJECTS_LISTED, () => syncReviewDot());
+window.addEventListener(PROJECT_PREFS_CHANGED, () => syncReviewDot());
 // Agents' replies to messages change no unit, so no delta reaches the
 // views: any other write, and reading a conversation (agent-conversation.js),
 // re-reads the reply notices (Needs you, the Home badge), debounced.
@@ -2123,6 +2125,7 @@ function applyProject(data, { render = true } = {}) {
   S.nextActions = data.next_actions || S.nextActions;
   S.needsYou = data.needs_you || S.needsYou;
   refreshAssigned(ctx);
+  refreshNeedsNew(ctx);
   syncTopbar();
   if (render) renderRoute({ keepScroll: true });
 }
@@ -3931,8 +3934,14 @@ function setupWorkbench() {
   }, {
     applies: (state) => state.tab !== "chat",
     tooltip: () => t("session.dock.subtitle"),
-    actions: () => [{ icon: "sparkles", title: t("session.dock.full_chat"), onClick: () => navigate("chat") }],
-    menu: () => [{ label: t("chat.clear_history"), icon: "trash", danger: true, onClick: () => clearAssistantHistory(ctx) }],
+    actions: () => [
+      { icon: "settings", title: t("chat.settings"), onClick: () => openSettingsAt("assistant") },
+      { icon: "sparkles", title: t("session.dock.full_chat"), onClick: () => navigate("chat") },
+    ],
+    menu: () => [
+      { label: t("chat.settings"), icon: "settings", onClick: () => openSettingsAt("assistant") },
+      { label: t("chat.clear_history"), icon: "trash", danger: true, onClick: () => clearAssistantHistory(ctx) },
+    ],
   });
   // Former Execute › Files: git review and the project terminal.
   const changes = createChangesPanel({

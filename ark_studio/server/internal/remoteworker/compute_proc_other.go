@@ -1,0 +1,37 @@
+//go:build windows
+
+package remoteworker
+
+import (
+	"os"
+	"os/exec"
+)
+
+func detachProcessGroup(cmd *exec.Cmd) {}
+
+func processAlive(pid int) bool {
+	if pid <= 0 {
+		return false
+	}
+	_, err := os.FindProcess(pid)
+	return err == nil
+}
+
+func terminateProcessGroup(pid int) error {
+	if pid <= 0 {
+		return nil
+	}
+	p, err := os.FindProcess(pid)
+	if err != nil {
+		return err
+	}
+	return p.Kill()
+}
+
+func killProcessGroup(pid int) error {
+	return terminateProcessGroup(pid)
+}
+
+func diskFreeStats(path string) (totalGB, freeGB, usedPct float64, ok bool) {
+	return 0, 0, 0, false
+}

@@ -17,6 +17,7 @@ import (
 	"arkstudio/go/internal/blackbox"
 	"arkstudio/go/internal/mobile"
 
+	chatapi "arkstudio/go/internal/api/chat"
 	"arkstudio/go/internal/auth"
 	"arkstudio/go/internal/compat/pyjson"
 	"arkstudio/go/internal/compat/pytext"
@@ -101,6 +102,7 @@ type App struct {
 	// Streams ends every long-lived stream on shutdown (internal/stream);
 	// cmd/ark-server registers Streams.Close with RegisterOnShutdown.
 	Streams      *stream.Hub
+	ChatRuns     *chatapi.RunRegistry // live Assistant streams for Stop & mid-turn Steer (T-0397)
 	Sessions     *sessions.Manager
 	Providers    *providers.Catalog      // read-only agent CLI catalog
 	Worktrees    *worktrees.Manager      // agent worktrees (bound per request)
@@ -165,7 +167,7 @@ func NewApp(cfg Config, authMgr *auth.Manager) (*App, error) {
 	}
 	a := &App{Cfg: cfg, Root: manager.Root, Projects: manager, Assets: assets,
 		BindHost: "127.0.0.1", allowedHosts: map[string]bool{}, extraHosts: map[string]bool{},
-		sessionProjects: map[string]string{}, responses: newResponseCache(), Streams: stream.NewHub(), Terminals: workspace.NewManager(), Shells: workspace.NewShellManager(),
+		sessionProjects: map[string]string{}, responses: newResponseCache(), Streams: stream.NewHub(), ChatRuns: chatapi.NewRunRegistry(), Terminals: workspace.NewManager(), Shells: workspace.NewShellManager(),
 		failures: &failureLimiter{buckets: map[string][]float64{}},
 		Heavy:    procx.NewPool(cfg.HeavyLimit), Subprocess: procx.NewPool(cfg.SubprocessMax),
 		Admission: procx.NewPool(cfg.MaxInFlight), Presence: presence.New()}
@@ -301,6 +303,9 @@ func (a *App) Close() {
 	a.closeTunnel() // mobile_tunnel.go: cloudflared ends with the server
 	if a.Sessions != nil {
 		a.Sessions.Detach()
+	}
+	if a.ChatRuns != nil {
+		a.ChatRuns.Close()
 	}
 	a.Terminals.Shutdown()
 	a.Shells.Shutdown()

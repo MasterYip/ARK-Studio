@@ -2,6 +2,10 @@
     <string name="session_attach">Attach context</string>
     <string name="session_agent">Subagents</string>
     <string name="session_agent_view">Viewing a subagent conversation</string>
+    <string name="subagent_filter_all">All %1$d</string>
+    <string name="subagent_filter_running">Running %1$d</string>
+    <string name="subagent_section_running">Running</string>
+    <string name="subagent_section_history">Completed &amp; stopped</string>
     <string name="session_main">Main conversation</string>
     <string name="session_older">Load earlier messages</string>
     <string name="session_queue">Message queue</string>

@@ -3,9 +3,14 @@ package com.masteryip.arkstudio;
 import static com.masteryip.arkstudio.SessionIcons.Shape.ARROW_UP;
 import static com.masteryip.arkstudio.SessionIcons.Shape.COPY;
 import static com.masteryip.arkstudio.SessionIcons.Shape.EDIT;
+import static com.masteryip.arkstudio.SessionIcons.Shape.FILE;
+import static com.masteryip.arkstudio.SessionIcons.Shape.IMAGE;
 import static com.masteryip.arkstudio.SessionIcons.Shape.MORE;
+import static com.masteryip.arkstudio.SessionIcons.Shape.PLUS;
 import static com.masteryip.arkstudio.SessionIcons.Shape.SPARKLES;
+import static com.masteryip.arkstudio.SessionIcons.Shape.STOP;
 import static com.masteryip.arkstudio.SessionIcons.Shape.TERMINAL;
+import static com.masteryip.arkstudio.SessionIcons.Shape.X;
 
 import android.animation.Animator;
 import android.animation.AnimatorSet;
@@ -13,40 +18,68 @@ import android.animation.ObjectAnimator;
 import android.animation.ValueAnimator;
 import android.content.ClipData;
 import android.content.ClipboardManager;
+import android.content.Intent;
+import android.database.Cursor;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
 import android.os.Bundle;
+import android.provider.OpenableColumns;
 import android.text.Editable;
 import android.text.TextWatcher;
+import android.util.Base64;
+import android.util.Pair;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
 import androidx.core.graphics.ColorUtils;
+import androidx.core.view.ContentInfoCompat;
+import androidx.core.view.ViewCompat;
 import androidx.lifecycle.ViewModelProvider;
 
+import com.masteryip.arkstudio.model.AssistantAttachments;
 import com.masteryip.arkstudio.platform.Accounts;
 import com.masteryip.arkstudio.ui.ActionSheet;
+import com.masteryip.arkstudio.ui.Async;
 import com.masteryip.arkstudio.ui.Fmt;
+import com.masteryip.arkstudio.ui.Images;
 import com.masteryip.arkstudio.ui.MarkdownView;
 import com.masteryip.arkstudio.ui.Ui;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 /**
- * The current account's Assistant conversation in the selected project, aligned with
- * {@link RunActivity}'s single topBar, rounded message cards, and pill composer.
+ * The current account's unified cross-project ARK Assistant conversation, aligned with web
+ * T-0397 / T-0406 / T-0415:
+ * <ul>
+ *   <li>Unlimited stream duration + server-side detached background execution with automatic re-attach.</li>
+ *   <li>Single morphed Send / Stop / Steer primary action button (empty while running =&gt; Stop;
+ *       text or attachments while running =&gt; Steer).</li>
+ *   <li>Multimodal image &amp; file attachments (file picker, photo picker, clipboard/IME image paste)
+ *       with preview tray, project media upload persistence, and clickable history thumbnails.</li>
+ * </ul>
  */
 public final class AssistantActivity extends BaseActivity {
+    private static final int REQ_PICK_FILES = 911;
+    private static final int REQ_PICK_IMAGES = 912;
+
     private static final int[] PROMPTS = {
             R.string.assistant_suggest_1,
             R.string.assistant_suggest_2,
@@ -56,12 +89,19 @@ public final class AssistantActivity extends BaseActivity {
     private AssistantThread thread;
     private EditText message;
     private ImageView sendBtn;
+    private ImageView addFileBtn;
+    private ImageView addImageBtn;
+    private TextView contextTag;
+    private HorizontalScrollView attachmentTrayScroll;
+    private LinearLayout attachmentTray;
     private TextView statusDot;
     private TextView scopeChip;
     private TextView phase;
+    private TextView liveStateBadge;
     private TextView liveAnswer;
     private LinearLayout liveDetails;
     private final List<Animator> liveAnimators = new ArrayList<>();
+    private final List<AssistantAttachments.Draft> stagedAttachments = new ArrayList<>();
     private ObjectAnimator headerDotAnimator;
     private int painted = -1;
     private boolean follow = true;
@@ -94,7 +134,7 @@ public final class AssistantActivity extends BaseActivity {
         });
 
         thread.changed = this::paint;
-        if (!thread.loaded && !thread.busy && thread.failure == null) reload();
+        if (!thread.loaded && !thread.busy && !thread.loading && thread.failure == null) reload();
         else paint();
     }
 
@@ -121,8 +161,29 @@ public final class AssistantActivity extends BaseActivity {
 
     @Override
     protected void reload() {
-        if (thread != null && !thread.busy) thread.load(api);
+        if (thread != null && !thread.busy) thread.load(api, true);
         else doneRefreshing();
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (resultCode != RESULT_OK || data == null) return;
+        if (requestCode != REQ_PICK_FILES && requestCode != REQ_PICK_IMAGES) return;
+        List<Uri> uris = new ArrayList<>();
+        ClipData clip = data.getClipData();
+        if (clip != null) {
+            for (int i = 0; i < clip.getItemCount(); i++) {
+                Uri u = clip.getItemAt(i).getUri();
+                if (u != null) uris.add(u);
+            }
+        } else if (data.getData() != null) {
+            uris.add(data.getData());
+        }
+        for (Uri uri : uris) {
+            stageAttachmentUri(uri, null);
+        }
     }
 
     private int dp(int value) {
@@ -138,7 +199,7 @@ public final class AssistantActivity extends BaseActivity {
         return view;
     }
 
-    /** Merges status dot, title, scope chip, and actions directly into the single topBar (no duplicate 2nd bar). */
+    /** Merges status dot, title, unified scope chip, and actions directly into the single topBar. */
     private void buildAssistantHeader() {
         if (titles != null) titles.setVisibility(View.GONE);
         if (actions != null) actions.setVisibility(View.GONE);
@@ -154,7 +215,7 @@ public final class AssistantActivity extends BaseActivity {
         TextView titleTv = Ui.oneLine(Ui.label(this, getString(R.string.web_assistant), 15.5f, Ui.text(this), true));
         topBar.addView(titleTv, Ui.lp(Ui.WRAP, Ui.WRAP));
 
-        scopeChip = Ui.chip(this, getString(R.string.assistant_project_agent), Ui.muted(this), Ui.codeBg(this));
+        scopeChip = Ui.chip(this, getString(R.string.assistant_unified_scope), Ui.muted(this), Ui.codeBg(this));
         Ui.clickable(scopeChip, v -> status());
         topBar.addView(scopeChip, Ui.margins(this, Ui.WRAP, Ui.WRAP, 8, 0, 4, 0));
 
@@ -169,72 +230,368 @@ public final class AssistantActivity extends BaseActivity {
     private void showAssistantMenu() {
         ActionSheet.Builder sheet = ActionSheet.with(this)
                 .title(getString(R.string.web_assistant))
-                .subtitle(session == null ? "" : session.projectName)
+                .subtitle(getString(R.string.assistant_unified_scope))
                 .add(ActionSheet.Item.of("status", getString(R.string.assistant_status), 0, 1, this::status))
                 .add(ActionSheet.Item.of("settings", getString(R.string.assistant_settings), 0, 1,
                         () -> startActivity(WorkspaceSettingsActivity.intent(this, "#/settings/assistant"))));
         if (!session.isReadOnly()) {
-            boolean hasHistory = thread != null && (thread.messages.length() > 0 || !thread.question.isEmpty());
+            boolean hasHistory = thread != null && thread.messages.length() > 0;
             sheet.add(ActionSheet.Item.danger("clear", getString(R.string.assistant_clear_history), 0, 2, this::clear)
                     .withEnabled(hasHistory && thread != null && !thread.busy));
         }
         sheet.show();
     }
 
-    /** Modern RunActivity-aligned rounded card composer with circular send button. */
+    /** Modern rounded card composer with attachment tray, +/image pickers, and morphed Send/Stop/Steer button. */
     private void buildComposer(Bundle state) {
         LinearLayout bar = Ui.column(this);
         bar.setFocusableInTouchMode(true);
         bar.setBackground(Ui.rounded(Ui.cardColor(this), Ui.border(this), this, 16));
-        bar.setPadding(dp(10), dp(5), dp(10), dp(5));
+        bar.setPadding(dp(10), dp(6), dp(10), dp(6));
+
+        attachmentTrayScroll = new HorizontalScrollView(this);
+        attachmentTrayScroll.setHorizontalScrollBarEnabled(false);
+        attachmentTrayScroll.setVisibility(View.GONE);
+        attachmentTray = Ui.row(this);
+        attachmentTray.setGravity(Gravity.CENTER_VERTICAL);
+        attachmentTrayScroll.addView(attachmentTray, Ui.lp(Ui.WRAP, Ui.WRAP));
+        bar.addView(attachmentTrayScroll, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, 6));
 
         message = Ui.multiline(this, getString(R.string.assistant_prompt));
         message.setMinLines(1);
         message.setMaxLines(4);
         message.setTextSize(15f);
-        message.setMinHeight(dp(44));
-        message.setPadding(dp(4), dp(6), dp(4), dp(6));
+        message.setMinHeight(dp(42));
+        message.setPadding(dp(4), dp(5), dp(4), dp(5));
         message.setBackgroundColor(android.graphics.Color.TRANSPARENT);
         if (state != null) message.setText(state.getString("draft", ""));
+        ViewCompat.setOnReceiveContentListener(message, new String[]{"image/*"}, (view, payload) -> {
+            Pair<ContentInfoCompat, ContentInfoCompat> split = payload.partition(item -> {
+                Uri uri = item.getUri();
+                return uri != null && "content".equals(uri.getScheme());
+            });
+            ContentInfoCompat incoming = split.first;
+            if (incoming != null) {
+                ClipData clip = incoming.getClip();
+                for (int i = 0; i < clip.getItemCount(); i++) {
+                    Uri u = clip.getItemAt(i).getUri();
+                    if (u != null) stageAttachmentUri(u, incoming);
+                }
+            }
+            return split.second;
+        });
         bar.addView(message, Ui.lp(Ui.MATCH, Ui.WRAP));
 
         LinearLayout tools = Ui.row(this);
         tools.setGravity(Gravity.CENTER_VERTICAL);
 
-        TextView statusBtn = Ui.oneLine(Ui.mediumLabel(this, getString(R.string.assistant_status), 12f, Ui.muted(this)));
-        statusBtn.setGravity(Gravity.CENTER_VERTICAL);
-        statusBtn.setCompoundDrawables(new SessionIcons(this, SPARKLES, Ui.muted(this), 14), null, null, null);
-        statusBtn.setCompoundDrawablePadding(dp(5));
-        statusBtn.setPadding(dp(4), dp(6), dp(8), dp(6));
-        Ui.clickable(statusBtn, v -> status());
-        tools.addView(statusBtn, Ui.lp(Ui.WRAP, dp(36)));
+        addFileBtn = circleToolButton(PLUS, getString(R.string.assistant_attach_file), this::pickFiles);
+        tools.addView(addFileBtn, Ui.margins(this, dp(32), dp(32), 0, 0, 6, 0));
 
-        String projTag = (session != null && !session.projectName.isEmpty()) ? ("#" + session.projectName) : "";
-        TextView projTv = Ui.oneLine(Ui.label(this, projTag, 11.5f, Ui.faint(this), false));
-        projTv.setGravity(Gravity.CENTER_VERTICAL);
-        tools.addView(projTv, Ui.lp(0, dp(36), 1));
+        addImageBtn = circleToolButton(IMAGE, getString(R.string.assistant_attach_image), this::pickImages);
+        tools.addView(addImageBtn, Ui.margins(this, dp(32), dp(32), 0, 0, 8, 0));
 
-        sendBtn = icon(ARROW_UP, getString(R.string.send), 19, () -> submit(message.getText().toString()));
+        contextTag = Ui.oneLine(Ui.label(this, defaultContextLabel(), 11.5f, Ui.faint(this), false));
+        contextTag.setGravity(Gravity.CENTER_VERTICAL);
+        tools.addView(contextTag, Ui.lp(0, dp(32), 1));
+
+        sendBtn = icon(ARROW_UP, getString(R.string.send), 19, this::onPrimaryAction);
         tools.addView(sendBtn, Ui.lp(dp(34), dp(34)));
 
-        bar.addView(tools, Ui.lp(Ui.MATCH, Ui.WRAP));
+        bar.addView(tools, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 2, 0, 0));
         root.addView(bar, Ui.margins(this, Ui.MATCH, Ui.WRAP, 8, 4, 8, 6));
 
         message.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
-            @Override public void onTextChanged(CharSequence s, int start, int before, int count) { paintSend(); }
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) { paintControls(); }
             @Override public void afterTextChanged(Editable s) {}
         });
-        paintSend();
+        paintControls();
     }
 
-    private void paintSend() {
+    private ImageView circleToolButton(SessionIcons.Shape shape, String label, Runnable onClick) {
+        ImageView btn = new ImageView(this);
+        btn.setImageDrawable(new SessionIcons(this, shape, Ui.muted(this), 16));
+        btn.setScaleType(ImageView.ScaleType.CENTER);
+        btn.setContentDescription(label);
+        btn.setBackground(Ui.rounded(Ui.color(this, R.color.ark_secondary_bg), Ui.border(this), this, 30));
+        Ui.clickable(btn, v -> onClick.run());
+        return btn;
+    }
+
+    private String defaultContextLabel() {
+        if (session != null && !session.projectName.isEmpty()) {
+            return getString(R.string.assistant_context_prefix, session.projectName);
+        }
+        return getString(R.string.assistant_unified_scope);
+    }
+
+    @SuppressWarnings("deprecation")
+    private void pickFiles() {
+        if (session.isReadOnly()) return;
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("*/*")
+                .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        startActivityForResult(intent, REQ_PICK_FILES);
+    }
+
+    @SuppressWarnings("deprecation")
+    private void pickImages() {
+        if (session.isReadOnly()) return;
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("image/*")
+                .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        startActivityForResult(intent, REQ_PICK_IMAGES);
+    }
+
+    private void stageAttachmentUri(Uri uri, ContentInfoCompat grant) {
+        if (uri == null || session.isReadOnly()) return;
+        Async.run(this, () -> {
+            String mime = getContentResolver().getType(uri);
+            String name = queryDisplayName(uri, mime);
+            byte[] bytes = readUriBytes(uri, AssistantAttachments.MAX_IMAGE_BYTES + 1);
+            // Keep grant reference alive until read completes.
+            if (grant != null) grant.getSource();
+            if (bytes == null || bytes.length == 0) {
+                return new Pair<>(AssistantAttachments.ERR_EMPTY, (AssistantAttachments.Draft) null);
+            }
+            String err = AssistantAttachments.validateAdd(stagedAttachments, name, mime, bytes.length);
+            if (err != null) {
+                return new Pair<>(err, (AssistantAttachments.Draft) null);
+            }
+            String b64 = Base64.encodeToString(bytes, Base64.NO_WRAP);
+            AssistantAttachments.Draft draft = new AssistantAttachments.Draft(name, mime, bytes.length, b64, "");
+            return new Pair<>((String) null, draft);
+        }, res -> {
+            if (res.first != null) {
+                toast(attachmentErrorMessage(res.first));
+                return;
+            }
+            if (res.second != null) {
+                String recheck = AssistantAttachments.validateAdd(
+                        stagedAttachments, res.second.name, res.second.mime, res.second.size);
+                if (recheck != null) {
+                    toast(attachmentErrorMessage(recheck));
+                    return;
+                }
+                stagedAttachments.add(res.second);
+                renderAttachmentTray();
+                paintControls();
+            }
+        }, this::toastError);
+    }
+
+    private String queryDisplayName(Uri uri, String mime) {
+        try (Cursor c = getContentResolver().query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (c != null && c.moveToFirst() && !c.isNull(0)) {
+                String n = c.getString(0);
+                if (n != null && !n.trim().isEmpty()) return n.trim();
+            }
+        } catch (Exception ignored) {}
+        String fallbackExt = (mime != null && mime.startsWith("image/")) ? ".png" : ".bin";
+        return "attachment" + fallbackExt;
+    }
+
+    private byte[] readUriBytes(Uri uri, int capBytes) throws Exception {
+        try (InputStream in = getContentResolver().openInputStream(uri)) {
+            if (in == null) return null;
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[16 * 1024];
+            int n;
+            int total = 0;
+            while ((n = in.read(buf)) > 0) {
+                total += n;
+                if (total > capBytes) {
+                    out.write(buf, 0, Math.max(0, n - (total - capBytes)));
+                    break;
+                }
+                out.write(buf, 0, n);
+            }
+            return out.toByteArray();
+        }
+    }
+
+    private String attachmentErrorMessage(String code) {
+        if (AssistantAttachments.ERR_MAX_COUNT.equals(code)) return getString(R.string.assistant_attach_err_count);
+        if (AssistantAttachments.ERR_IMAGE_TOO_LARGE.equals(code)) return getString(R.string.assistant_attach_err_image);
+        if (AssistantAttachments.ERR_FILE_TOO_LARGE.equals(code)) return getString(R.string.assistant_attach_err_file);
+        if (AssistantAttachments.ERR_TOTAL_TOO_LARGE.equals(code)) return getString(R.string.assistant_attach_err_total);
+        return getString(R.string.assistant_attach_err_empty);
+    }
+
+    private void renderAttachmentTray() {
+        if (attachmentTrayScroll == null || attachmentTray == null) return;
+        attachmentTray.removeAllViews();
+        if (stagedAttachments.isEmpty()) {
+            attachmentTrayScroll.setVisibility(View.GONE);
+            return;
+        }
+        attachmentTrayScroll.setVisibility(View.VISIBLE);
+        for (int i = 0; i < stagedAttachments.size(); i++) {
+            final int index = i;
+            AssistantAttachments.Draft d = stagedAttachments.get(i);
+            if (d.isImage()) {
+                FrameLayout box = new FrameLayout(this);
+                box.setBackground(Ui.rounded(Ui.codeBg(this), Ui.border(this), this, 10));
+                ImageView thumb = new ImageView(this);
+                thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                Bitmap preview = decodeThumbBitmap(d.dataBase64, dp(72));
+                if (preview != null) thumb.setImageBitmap(preview);
+                else thumb.setImageDrawable(new SessionIcons(this, IMAGE, Ui.muted(this), 20));
+                FrameLayout.LayoutParams imgLp = new FrameLayout.LayoutParams(dp(56), dp(46));
+                imgLp.setMargins(dp(2), dp(2), dp(2), dp(2));
+                box.addView(thumb, imgLp);
+
+                ImageView rm = new ImageView(this);
+                rm.setImageDrawable(new SessionIcons(this, X, Ui.cardColor(this), 10));
+                rm.setScaleType(ImageView.ScaleType.CENTER);
+                rm.setBackground(Ui.rounded(Ui.text(this), 0, this, 20));
+                rm.setContentDescription(getString(R.string.cancel));
+                Ui.clickable(rm, v -> {
+                    if (index < stagedAttachments.size()) {
+                        stagedAttachments.remove(index);
+                        renderAttachmentTray();
+                        paintControls();
+                    }
+                });
+                FrameLayout.LayoutParams rmLp = new FrameLayout.LayoutParams(dp(18), dp(18), Gravity.TOP | Gravity.END);
+                rmLp.setMargins(0, dp(2), dp(2), 0);
+                box.addView(rm, rmLp);
+                attachmentTray.addView(box, Ui.margins(this, Ui.WRAP, Ui.WRAP, 0, 0, 6, 0));
+            } else {
+                LinearLayout chip = Ui.row(this);
+                chip.setGravity(Gravity.CENTER_VERTICAL);
+                chip.setBackground(Ui.rounded(Ui.color(this, R.color.ark_secondary_bg), Ui.border(this), this, 10));
+                chip.setPadding(dp(8), dp(6), dp(6), dp(6));
+
+                ImageView glyph = new ImageView(this);
+                glyph.setImageDrawable(new SessionIcons(this, FILE, Ui.muted(this), 14));
+                chip.addView(glyph, Ui.margins(this, dp(16), dp(16), 0, 0, 5, 0));
+
+                String label = d.name + " · " + AssistantAttachments.formatSize(d.size);
+                TextView tv = Ui.oneLine(Ui.label(this, label, 11.5f, Ui.text(this), false));
+                tv.setMaxWidth(dp(150));
+                chip.addView(tv, Ui.margins(this, Ui.WRAP, Ui.WRAP, 0, 0, 4, 0));
+
+                ImageView rm = icon(X, getString(R.string.cancel), 12, () -> {
+                    if (index < stagedAttachments.size()) {
+                        stagedAttachments.remove(index);
+                        renderAttachmentTray();
+                        paintControls();
+                    }
+                });
+                chip.addView(rm, Ui.lp(dp(20), dp(20)));
+                attachmentTray.addView(chip, Ui.margins(this, Ui.WRAP, Ui.WRAP, 0, 0, 6, 0));
+            }
+        }
+    }
+
+    private static Bitmap decodeThumbBitmap(String base64, int maxPx) {
+        if (base64 == null || base64.isEmpty()) return null;
+        try {
+            byte[] raw = Base64.decode(base64, Base64.DEFAULT);
+            BitmapFactory.Options bounds = new BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            BitmapFactory.decodeByteArray(raw, 0, raw.length, bounds);
+            int longest = Math.max(bounds.outWidth, bounds.outHeight);
+            if (longest <= 0) return null;
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inSampleSize = 1;
+            while (longest / opts.inSampleSize > Math.max(64, maxPx * 2)) opts.inSampleSize *= 2;
+            return BitmapFactory.decodeByteArray(raw, 0, raw.length, opts);
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    /**
+     * Single morphed primary action button aligned with Web T-0415:
+     * <ul>
+     *   <li>Running + empty input + no attachments =&gt; Stop (■)</li>
+     *   <li>Running + text or attachments =&gt; Steer (blue ↑)</li>
+     *   <li>Idle =&gt; Send (↑, enabled when text or attachments present)</li>
+     * </ul>
+     */
+    private void paintControls() {
         if (sendBtn == null || message == null) return;
+        boolean busy = thread != null && thread.busy;
+        boolean stopping = thread != null && thread.stopping;
         boolean hasText = !message.getText().toString().trim().isEmpty();
-        boolean enabled = thread != null && !thread.busy && !session.isReadOnly() && hasText;
-        sendBtn.setEnabled(enabled);
-        sendBtn.setImageDrawable(new SessionIcons(this, ARROW_UP, Ui.cardColor(this), 19));
-        sendBtn.setBackground(Ui.rounded(enabled ? Ui.text(this) : Ui.faint(this), 0, this, 30));
+        boolean hasAtts = !stagedAttachments.isEmpty();
+        boolean hasPayload = hasText || hasAtts;
+
+        message.setHint(getString(busy ? R.string.assistant_prompt_running : R.string.assistant_prompt));
+
+        if (contextTag != null) {
+            contextTag.setText(hasAtts
+                    ? getString(R.string.assistant_attach_count, stagedAttachments.size(), AssistantAttachments.MAX_COUNT)
+                    : defaultContextLabel());
+            contextTag.setTextColor(hasAtts ? Ui.accent(this) : Ui.faint(this));
+        }
+
+        boolean canAttach = !session.isReadOnly() && !stopping && stagedAttachments.size() < AssistantAttachments.MAX_COUNT;
+        if (addFileBtn != null) {
+            addFileBtn.setEnabled(canAttach);
+            addFileBtn.setAlpha(canAttach ? 1f : 0.45f);
+        }
+        if (addImageBtn != null) {
+            addImageBtn.setEnabled(canAttach);
+            addImageBtn.setAlpha(canAttach ? 1f : 0.45f);
+        }
+
+        if (busy && !hasPayload) {
+            boolean canStop = !session.isReadOnly() && !stopping;
+            sendBtn.setEnabled(canStop);
+            sendBtn.setContentDescription(getString(stopping ? R.string.assistant_stopping : R.string.assistant_stop));
+            sendBtn.setImageDrawable(new SessionIcons(this, STOP, Ui.cardColor(this), 16));
+            sendBtn.setBackground(Ui.rounded(canStop ? Ui.text(this) : Ui.faint(this), 0, this, 30));
+        } else if (busy) {
+            boolean canSteer = !session.isReadOnly() && !stopping;
+            sendBtn.setEnabled(canSteer);
+            sendBtn.setContentDescription(getString(R.string.assistant_steer_send));
+            sendBtn.setImageDrawable(new SessionIcons(this, ARROW_UP, Ui.cardColor(this), 19));
+            sendBtn.setBackground(Ui.rounded(canSteer ? Ui.accent(this) : Ui.faint(this), 0, this, 30));
+        } else {
+            boolean canSend = !session.isReadOnly() && hasPayload;
+            sendBtn.setEnabled(canSend);
+            sendBtn.setContentDescription(getString(R.string.send));
+            sendBtn.setImageDrawable(new SessionIcons(this, ARROW_UP, Ui.cardColor(this), 19));
+            sendBtn.setBackground(Ui.rounded(canSend ? Ui.text(this) : Ui.faint(this), 0, this, 30));
+        }
+    }
+
+    private void onPrimaryAction() {
+        if (message == null || thread == null || session.isReadOnly()) return;
+        String text = message.getText().toString();
+        boolean hasPayload = !text.trim().isEmpty() || !stagedAttachments.isEmpty();
+        if (thread.busy && !hasPayload) {
+            thread.stop(Accounts.client(session), getString(R.string.assistant_stopping));
+            paintControls();
+            return;
+        }
+        submit(text);
+    }
+
+    private void submit(String rawText) {
+        if (message == null || thread == null || session.isReadOnly()) return;
+        String text = rawText == null ? "" : rawText.trim();
+        if (text.isEmpty() && stagedAttachments.isEmpty()) return;
+        List<AssistantAttachments.Draft> batch = new ArrayList<>(stagedAttachments);
+        stagedAttachments.clear();
+        renderAttachmentTray();
+        message.setText("");
+        if (!thread.busy) {
+            showThoughts = false;
+            showTools = false;
+        }
+        follow = true;
+        String fallbackLabel = batch.isEmpty()
+                ? ""
+                : getString(R.string.assistant_attach_only, AssistantAttachments.joinNames(batch));
+        thread.send(Accounts.client(session), text, batch, fallbackLabel);
+        paintControls();
     }
 
     private void stopLiveAnimations() {
@@ -308,16 +665,6 @@ public final class AssistantActivity extends BaseActivity {
         return button;
     }
 
-    private void submit(String text) {
-        if (message == null || thread.busy || text.trim().isEmpty()) return;
-        message.setText("");
-        showThoughts = false;
-        showTools = false;
-        follow = true;
-        thread.send(Accounts.client(session), text);
-        paintSend();
-    }
-
     private void clear() {
         if (thread.busy || session.isReadOnly()) return;
         new ArkDialogs.Compat(this)
@@ -342,7 +689,7 @@ public final class AssistantActivity extends BaseActivity {
             body.addView(Ui.body(this, harness.optString("note", getString(R.string.assistant_local_note))));
             if (!harness.optString("command").isEmpty()) body.addView(Ui.body(this, harness.optString("command")));
         }
-        body.addView(Ui.small(this, getString(R.string.assistant_scope)));
+        body.addView(Ui.small(this, getString(R.string.assistant_unified_scope_note)));
         if (thread.config != null && thread.config.optBoolean("personal_config_required")) {
             body.addView(Ui.body(this, getString(R.string.assistant_personal_config_required_hint)));
         }
@@ -377,7 +724,7 @@ public final class AssistantActivity extends BaseActivity {
     }
 
     private void paint() {
-        paintSend();
+        paintControls();
         if (statusDot != null) {
             boolean avail = thread.harness == null || thread.harness.optBoolean("available", true);
             int dotColor = thread.busy
@@ -386,35 +733,39 @@ public final class AssistantActivity extends BaseActivity {
             statusDot.setTextColor(dotColor);
             updateHeaderDotPulse(thread.busy);
         }
-        if (scopeChip != null && thread.harness != null) {
-            String hLabel = thread.harness.optString("label", "").trim();
-            if (!hLabel.isEmpty()) {
-                scopeChip.setText(hLabel);
-            }
-        }
 
         if (painted != thread.revision) {
             painted = thread.revision;
-            if (!thread.busy) doneRefreshing();
+            if (!thread.loading) doneRefreshing();
             stopLiveAnimations();
             content.removeAllViews();
-            if (!thread.loaded && thread.busy && !thread.sending) {
+            phase = null;
+            liveStateBadge = null;
+            liveAnswer = null;
+            liveDetails = null;
+
+            if (!thread.loaded && thread.loading && !thread.busy) {
                 showLoading();
                 return;
             }
-            if (thread.failure != null && thread.question.isEmpty()) {
+            if (thread.failure != null && !thread.busy) {
                 content.addView(stateView(this, thread.failure, this::reload));
             }
-            if (thread.loaded && thread.messages.length() == 0 && thread.question.isEmpty()) {
+            if (thread.loaded && thread.messages.length() == 0 && !thread.busy) {
                 renderEmptyWelcome();
             }
             for (int i = 0; i < thread.messages.length(); i++) {
                 JSONObject item = thread.messages.optJSONObject(i);
                 if (item != null) renderMessageItem(item);
             }
-            if (!thread.question.isEmpty()) {
-                renderUserBubble(thread.question, "");
-                LinearLayout liveCard = buildAssistantCardShell(getString(R.string.web_assistant), "", null, true);
+            if (thread.busy) {
+                String speaker = (thread.harness != null && !thread.harness.optString("label").isEmpty())
+                        ? thread.harness.optString("label")
+                        : getString(R.string.web_assistant);
+                LinearLayout liveCard = buildAssistantCardShell(
+                        speaker,
+                        getString(thread.stopping ? R.string.assistant_stopping : R.string.assistant_background_running),
+                        null, true);
                 LinearLayout phaseRow = Ui.row(this);
                 phaseRow.setGravity(Gravity.CENTER_VERTICAL);
                 phaseRow.addView(buildPulseDots(Ui.accent(this), 4), Ui.margins(this, Ui.WRAP, Ui.WRAP, 0, 0, 7, 0));
@@ -432,12 +783,25 @@ public final class AssistantActivity extends BaseActivity {
                 liveCard.addView(liveAnswer, Ui.lp(Ui.MATCH, Ui.WRAP));
             }
         }
-        if (!thread.question.isEmpty() && phase != null) {
-            phase.setText(thread.failure != null
-                    ? thread.failure.getMessage()
-                    : thread.phase.isEmpty()
-                            ? getString(thread.answer.length() == 0 ? R.string.assistant_thinking : R.string.assistant_writing)
-                            : thread.phase);
+        if (thread.busy && phase != null) {
+            if (liveStateBadge != null) {
+                liveStateBadge.setText(getString(thread.stopping
+                        ? R.string.assistant_stopping
+                        : R.string.assistant_background_running));
+            }
+            String livePhaseText;
+            if (thread.stopping) {
+                livePhaseText = getString(R.string.assistant_stopping);
+            } else if (thread.failure != null) {
+                livePhaseText = thread.failure.getMessage();
+            } else if (!thread.phase.isEmpty()) {
+                livePhaseText = thread.phase;
+            } else {
+                livePhaseText = getString(thread.answer.length() == 0
+                        ? R.string.assistant_thinking
+                        : R.string.assistant_writing);
+            }
+            phase.setText(livePhaseText);
             liveAnswer.setText(thread.answer);
             liveDetails.removeAllViews();
             if (thread.reasoning.length() > 0) {
@@ -501,8 +865,8 @@ public final class AssistantActivity extends BaseActivity {
         content.addView(box, Ui.lp(Ui.MATCH, Ui.WRAP));
     }
 
-    /** Right-aligned user bubble matching RunActivity.messageView(user). */
-    private void renderUserBubble(String text, String when) {
+    /** Right-aligned user bubble with optional steer badge and multimodal attachment thumbnails/chips. */
+    private void renderUserBubble(String text, String when, JSONObject meta) {
         LinearLayout article = Ui.column(this);
         article.setGravity(Gravity.END);
         article.setLayoutParams(Ui.margins(this, Ui.MATCH, Ui.WRAP, 28, 3, 0, 4));
@@ -511,10 +875,25 @@ public final class AssistantActivity extends BaseActivity {
         LinearLayout bubble = Ui.column(this);
         bubble.setBackground(Ui.roundedCorners(Ui.accentSoft(this), accentStroke, this, 14, 4, 14, 14));
         bubble.setPadding(dp(11), dp(8), dp(11), dp(8));
-        TextView body = Ui.label(this, text, 13.5f, Ui.text(this), false);
-        body.setTextIsSelectable(true);
-        body.setLineSpacing(0, 1.3f);
-        bubble.addView(body);
+
+        if (meta != null && meta.optBoolean("steer", false)) {
+            TextView steerBadge = Ui.label(this, getString(R.string.assistant_steer_badge), 10.5f, Ui.accent(this), true);
+            steerBadge.setBackground(Ui.rounded(ColorUtils.setAlphaComponent(Ui.accent(this), 38), 0, this, 6));
+            steerBadge.setPadding(dp(6), dp(2), dp(6), dp(2));
+            bubble.addView(steerBadge, Ui.margins(this, Ui.WRAP, Ui.WRAP, 0, 0, 0, 5));
+        }
+
+        List<AssistantAttachments.MetaItem> atts = AssistantAttachments.parseMeta(meta);
+        if (!atts.isEmpty()) {
+            renderMessageAttachments(bubble, atts);
+        }
+
+        if (text != null && !text.isEmpty()) {
+            TextView body = Ui.label(this, text, 13.5f, Ui.text(this), false);
+            body.setTextIsSelectable(true);
+            body.setLineSpacing(0, 1.3f);
+            bubble.addView(body);
+        }
         article.addView(bubble, Ui.lp(Ui.WRAP, Ui.WRAP));
 
         LinearLayout footer = Ui.row(this);
@@ -523,20 +902,59 @@ public final class AssistantActivity extends BaseActivity {
             footer.addView(Ui.label(this, when, 10.5f, Ui.faint(this), false),
                     Ui.margins(this, Ui.WRAP, Ui.WRAP, 0, 0, 2, 0));
         }
-        footer.addView(icon(COPY, getString(R.string.sw_copy), 13, () -> copyMessage(text)),
-                Ui.lp(dp(30), dp(28)));
-        if (message != null && !session.isReadOnly()) {
-            footer.addView(icon(EDIT, getString(R.string.sw_refill), 13, () -> {
-                message.setText(text);
-                message.setSelection(text.length());
-                message.requestFocus();
-            }), Ui.lp(dp(30), dp(28)));
+        if (text != null && !text.isEmpty()) {
+            footer.addView(icon(COPY, getString(R.string.sw_copy), 13, () -> copyMessage(text)),
+                    Ui.lp(dp(30), dp(28)));
+            if (message != null && !session.isReadOnly()) {
+                footer.addView(icon(EDIT, getString(R.string.sw_refill), 13, () -> {
+                    message.setText(text);
+                    message.setSelection(text.length());
+                    message.requestFocus();
+                }), Ui.lp(dp(30), dp(28)));
+            }
         }
         article.addView(footer, Ui.lp(Ui.WRAP, Ui.WRAP));
         content.addView(article);
     }
 
-    /** Full-width assistant card matching RunActivity.messageView(assistant), with compact header copy icon. */
+    private void renderMessageAttachments(LinearLayout bubble, List<AssistantAttachments.MetaItem> atts) {
+        HorizontalScrollView hsv = new HorizontalScrollView(this);
+        hsv.setHorizontalScrollBarEnabled(false);
+        LinearLayout row = Ui.row(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        for (AssistantAttachments.MetaItem item : atts) {
+            if (item.isImage() && !item.rawUrl.isEmpty()) {
+                final String fullUrl = Links.absolute(this, item.rawUrl);
+                ImageView thumb = new ImageView(this);
+                thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                thumb.setBackground(Ui.rounded(Ui.codeBg(this), Ui.border(this), this, 8));
+                thumb.setClipToOutline(true);
+                thumb.setContentDescription(item.name);
+                Images.load(this, api, session, fullUrl, dp(160), thumb);
+                Ui.clickable(thumb, v -> startActivity(MediaActivity.intent(this, fullUrl, item.name, "image")));
+                row.addView(thumb, Ui.margins(this, dp(84), dp(60), 0, 0, 6, 0));
+            } else {
+                LinearLayout chip = Ui.row(this);
+                chip.setGravity(Gravity.CENTER_VERTICAL);
+                chip.setBackground(Ui.rounded(Ui.cardColor(this), Ui.border(this), this, 8));
+                chip.setPadding(dp(7), dp(4), dp(8), dp(4));
+                ImageView glyph = new ImageView(this);
+                glyph.setImageDrawable(new SessionIcons(this, item.isImage() ? IMAGE : FILE, Ui.muted(this), 13));
+                chip.addView(glyph, Ui.margins(this, dp(15), dp(15), 0, 0, 5, 0));
+                String lbl = item.size > 0
+                        ? (item.name + " · " + AssistantAttachments.formatSize(item.size))
+                        : item.name;
+                TextView tv = Ui.oneLine(Ui.label(this, lbl, 11f, Ui.text(this), false));
+                tv.setMaxWidth(dp(160));
+                chip.addView(tv, Ui.lp(Ui.WRAP, Ui.WRAP));
+                row.addView(chip, Ui.margins(this, Ui.WRAP, Ui.WRAP, 0, 0, 6, 0));
+            }
+        }
+        hsv.addView(row, Ui.lp(Ui.WRAP, Ui.WRAP));
+        bubble.addView(hsv, Ui.margins(this, Ui.WRAP, Ui.WRAP, 0, 0, 0, 6));
+    }
+
+    /** Full-width assistant card with compact header copy icon. */
     private LinearLayout buildAssistantCardShell(String speaker, String when, String copyPayload, boolean live) {
         LinearLayout card = Ui.column(this);
         int border = live
@@ -557,8 +975,9 @@ public final class AssistantActivity extends BaseActivity {
         head.addView(new View(this), Ui.lp(0, 1, 1));
 
         if (when != null && !when.isEmpty()) {
-            head.addView(Ui.label(this, when, 10.5f, Ui.faint(this), false),
-                    Ui.margins(this, Ui.WRAP, Ui.WRAP, 4, 0, 2, 0));
+            TextView whenTv = Ui.label(this, when, 10.5f, live ? Ui.accent(this) : Ui.faint(this), live);
+            if (live) liveStateBadge = whenTv;
+            head.addView(whenTv, Ui.margins(this, Ui.WRAP, Ui.WRAP, 4, 0, 2, 0));
         }
         if (copyPayload != null && !copyPayload.isEmpty()) {
             head.addView(icon(COPY, getString(R.string.sw_copy), 13, () -> copyMessage(copyPayload)),
@@ -574,11 +993,11 @@ public final class AssistantActivity extends BaseActivity {
         boolean assistant = "assistant".equals(item.optString("role"));
         String body = item.optString("content");
         String when = Fmt.ago(this, item.optString("at"));
+        JSONObject meta = item.optJSONObject("meta");
         if (!assistant) {
-            renderUserBubble(body, when);
+            renderUserBubble(body, when, meta);
             return;
         }
-        JSONObject meta = item.optJSONObject("meta");
         String who = getString(R.string.web_assistant);
         String speaker = meta != null && !meta.optString("harness").isEmpty() ? meta.optString("harness") : who;
         LinearLayout card = buildAssistantCardShell(speaker, when, body, false);
@@ -601,6 +1020,12 @@ public final class AssistantActivity extends BaseActivity {
         if (!body.isEmpty()) {
             card.addView(MarkdownView.render(this, SimpleSearchActivity.normalizeAiMarkdown(body),
                     href -> Links.open(this, href)));
+        }
+        if (meta != null && meta.optBoolean("interrupted", false)) {
+            TextView stopped = Ui.label(this, getString(R.string.assistant_stopped_badge), 11f, Ui.muted(this), true);
+            stopped.setBackground(Ui.rounded(Ui.color(this, R.color.ark_secondary_bg), Ui.border(this), this, 999));
+            stopped.setPadding(dp(9), dp(3), dp(9), dp(3));
+            card.addView(stopped, Ui.margins(this, Ui.WRAP, Ui.WRAP, 0, 7, 0, 0));
         }
         if (meta != null && !meta.optString("error").isEmpty()) {
             TextView err = Ui.body(this, meta.optString("error"));

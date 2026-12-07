@@ -57,4 +57,23 @@ public class CommentThreadsTest {
         assertFalse(CommentThreads.isLongComment("short comment"));
         assertTrue(CommentThreads.isLongComment("a\nb\nc\nd\ne\nf\ng\nh\ni\nj"));
     }
+
+    @Test
+    public void agentCommentWithoutAuthorLabelNeverDegradesToBareOwnerName() throws Exception {
+        JSONObject agentWithSession = new JSONObject()
+                .put("author", "agent:MasterYip")
+                .put("author_kind", "agent")
+                .put("session", "s_20261130114140658bb8");
+        assertEquals("MasterYip/s_…658bb8", CommentThreads.authorName(agentWithSession));
+
+        JSONObject agentWithoutSession = new JSONObject()
+                .put("author", "agent:MasterYip")
+                .put("author_kind", "agent");
+        assertEquals("MasterYip/Agent", CommentThreads.authorName(agentWithoutSession));
+
+        JSONObject humanComment = new JSONObject()
+                .put("author", "MasterYip")
+                .put("author_kind", "user");
+        assertEquals("MasterYip", CommentThreads.authorName(humanComment));
+    }
 }

@@ -275,92 +275,54 @@
                 android:visibility="gone" />
         </FrameLayout>
 
-        <!-- Mode 1: Compute & VRAM Dual Bars -->
+        <!-- Mode 1: Compute & VRAM Dual Bars (Occupied-only servers with blue owned highlight) -->
         <LinearLayout
             android:id="@+id/widget_right_bars_wrap"
             android:layout_width="match_parent"
             android:layout_height="0dp"
-            android:layout_marginTop="2dp"
+            android:layout_marginTop="1dp"
             android:layout_weight="1"
-            android:gravity="center_vertical"
             android:orientation="vertical"
             android:visibility="gone">
 
+            <FrameLayout
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="1">
+
+                <ListView
+                    android:id="@+id/widget_gpu_bars_list"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:cacheColorHint="@android:color/transparent"
+                    android:clipToPadding="false"
+                    android:divider="@android:color/transparent"
+                    android:dividerHeight="4dp"
+                    android:fadeScrollbars="false"
+                    android:listSelector="@android:color/transparent"
+                    android:paddingEnd="3dp"
+                    android:scrollbarSize="2.5dp"
+                    android:scrollbarStyle="outsideOverlay"
+                    android:scrollbarThumbVertical="@drawable/widget_scrollbar_thumb"
+                    android:scrollbars="vertical" />
+
+                <TextView
+                    android:id="@+id/widget_gpu_bars_empty"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:gravity="center"
+                    android:text="@string/pulse_gpu_no_occupied"
+                    android:textColor="@color/widget_ink_muted"
+                    android:textSize="9sp"
+                    android:visibility="gone" />
+            </FrameLayout>
+
             <LinearLayout
+                android:id="@+id/widget_bars_footer"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
                 android:gravity="center_vertical"
-                android:orientation="horizontal">
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:includeFontPadding="false"
-                    android:text="@string/widget_gpu_label_compute"
-                    android:textColor="@color/widget_ink_secondary"
-                    android:textSize="8.5sp" />
-
-                <ImageView
-                    android:id="@+id/widget_bar_util_img"
-                    android:layout_width="0dp"
-                    android:layout_height="6dp"
-                    android:layout_marginStart="5dp"
-                    android:layout_marginEnd="5dp"
-                    android:layout_weight="1"
-                    android:contentDescription="@null"
-                    android:scaleType="fitXY" />
-
-                <TextView
-                    android:id="@+id/widget_bar_util_val"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:fontFamily="monospace"
-                    android:includeFontPadding="false"
-                    android:textColor="@color/widget_ink_primary"
-                    android:textSize="8.5sp"
-                    android:textStyle="bold" />
-            </LinearLayout>
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:includeFontPadding="false"
-                    android:text="@string/widget_gpu_label_vram"
-                    android:textColor="@color/widget_ink_secondary"
-                    android:textSize="8.5sp" />
-
-                <ImageView
-                    android:id="@+id/widget_bar_mem_img"
-                    android:layout_width="0dp"
-                    android:layout_height="6dp"
-                    android:layout_marginStart="5dp"
-                    android:layout_marginEnd="5dp"
-                    android:layout_weight="1"
-                    android:contentDescription="@null"
-                    android:scaleType="fitXY" />
-
-                <TextView
-                    android:id="@+id/widget_bar_mem_val"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:fontFamily="monospace"
-                    android:includeFontPadding="false"
-                    android:textColor="@color/widget_ink_primary"
-                    android:textSize="8.5sp"
-                    android:textStyle="bold" />
-            </LinearLayout>
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="7dp"
                 android:orientation="horizontal">
 
                 <TextView
@@ -371,7 +333,7 @@
                     android:includeFontPadding="false"
                     android:maxLines="1"
                     android:textColor="@color/widget_ink_muted"
-                    android:textSize="8.5sp" />
+                    android:textSize="8sp" />
 
                 <TextView
                     android:id="@+id/widget_bars_sub_r"
@@ -379,8 +341,9 @@
                     android:layout_height="wrap_content"
                     android:fontFamily="monospace"
                     android:includeFontPadding="false"
+                    android:maxLines="1"
                     android:textColor="@color/widget_accent_blue"
-                    android:textSize="8.5sp"
+                    android:textSize="8sp"
                     android:textStyle="bold" />
             </LinearLayout>
         </LinearLayout>

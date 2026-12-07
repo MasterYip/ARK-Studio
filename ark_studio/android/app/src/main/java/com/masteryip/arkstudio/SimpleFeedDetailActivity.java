@@ -121,7 +121,10 @@ public class SimpleFeedDetailActivity extends BaseActivity {
     static final String ACTION_DECIDE = "decide";
     static final String ACTION_REPLY = "reply";
 
-    private static final Pattern UNIT_REF = Pattern.compile("^(?:unit:)?([A-Za-z]{1,8}-\\d{1,10})$");
+    private static final Pattern UNIT_REF = Pattern.compile(
+            "^(?:unit:)?(?:(prj_[A-Za-z0-9]+)/)?([A-Za-z]{1,8}-\\d{1,10})$");
+    private static final Pattern SESSION_LINK_REF = Pattern.compile(
+            "^(?:session:)?(s_\\d{14}[0-9a-f]{6})$");
 
     /** Bumped after any mutation so feed/review pages refresh on resume. */
     static volatile long mutationVersion = 0L;
@@ -152,9 +155,11 @@ public class SimpleFeedDetailActivity extends BaseActivity {
     private JSONObject loadedUnit;
     private JSONObject loadedReview;
     private JSONObject loadedReviewGroup;
+    private JSONObject loadedReviewGroupMemberUnit;
     private final List<JSONObject> loadedAutoGroupMembers = new ArrayList<>();
     private NeedsCards.Card loadedAutoGroupCard;
     private boolean autoGroupLoaded = false;
+    private boolean detailLoadAttempted = false;
     private long seenMutationVersion = 0L;
     private int loadGeneration;
 
@@ -539,6 +544,7 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         }, bundle -> {
             if (ticket != loadGeneration) return;
             doneRefreshing();
+            detailLoadAttempted = true;
             if (bundle.unit == null) {
                 renderPreviewOrReviewGroup();
                 return;
@@ -550,6 +556,7 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         }, error -> {
             if (ticket != loadGeneration) return;
             doneRefreshing();
+            detailLoadAttempted = true;
             if (error.isSignedOut()) {
                 signedOut();
                 return;
@@ -572,20 +579,49 @@ public class SimpleFeedDetailActivity extends BaseActivity {
                 rg = res;
             }
             bundle.reviewGroup = rg;
+            // GET /api/reviews/{id} omits created_by_label/session; backfill the real Agent session
+            // name & session ID from the first member unit's activity[] when needed (T-0385 / T-0386).
+            if (rg != null) {
+                SimpleFeedModel.AuthorInfo prelim = SimpleFeedModel.resolveUnitAuthor(
+                        null, rg, initialRawItem, initialAuthor, initialAuthorSessionId);
+                if (SimpleFeedModel.isGenericAgentLabel(prelim.label) || prelim.sessionId.isEmpty()) {
+                    JSONArray members = rg.optJSONArray("members");
+                    for (int i = 0; members != null && i < members.length(); i++) {
+                        String mUid = SimpleFeedModel.extractUnitUid(members.optJSONObject(i));
+                        if (mUid.isEmpty()) continue;
+                        try {
+                            JSONObject mRes = client.get("/api/units/" + ArkClient.enc(mUid));
+                            JSONObject mUnit = mRes == null ? null : mRes.optJSONObject("unit");
+                            if (mUnit != null) {
+                                bundle.unit = mUnit;
+                                SimpleFeedModel.AuthorInfo enriched = SimpleFeedModel.resolveUnitAuthor(
+                                        mUnit, rg, initialRawItem, initialAuthor, initialAuthorSessionId);
+                                if (!SimpleFeedModel.isGenericAgentLabel(enriched.label)
+                                        && !enriched.sessionId.isEmpty()) {
+                                    break;
+                                }
+                            }
+                        } catch (ApiException ignored) {}
+                    }
+                }
+            }
             return bundle;
         }, bundle -> {
             if (ticket != loadGeneration) return;
             doneRefreshing();
+            detailLoadAttempted = true;
             if (bundle.reviewGroup == null) {
                 renderPreviewOrReviewGroup();
                 return;
             }
             loadedReviewGroup = bundle.reviewGroup;
+            loadedReviewGroupMemberUnit = bundle.unit;
             BadgeStore.get().markUnitOpenedForProject(session, api, effectiveProjectId(), "rg:" + requestedRgId);
             renderLoadedReviewGroup();
         }, error -> {
             if (ticket != loadGeneration) return;
             doneRefreshing();
+            detailLoadAttempted = true;
             if (error.isSignedOut()) {
                 signedOut();
                 return;
@@ -613,7 +649,10 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         SimpleFeedModel.ArticleMeta meta = SimpleFeedModel.extractArticleMeta(
                 null, null, g, initialRawItem, initialUpdatedAt);
         int round = Math.max(1, meta.round);
-        String author = ReviewUi.str(g, "created_by");
+        String author = ReviewUi.str(g, "author_label");
+        if (author.isEmpty()) author = ReviewUi.str(g, "by_label");
+        if (author.isEmpty()) author = ReviewUi.str(g, "created_by_label");
+        if (author.isEmpty()) author = ReviewUi.str(g, "created_by");
         if (author.isEmpty()) author = initialAuthor;
         String projDisplay = targetProjectName.isEmpty() ? session.projectName : targetProjectName;
         String updatedAt = meta.updatedAt;
@@ -632,6 +671,17 @@ public class SimpleFeedDetailActivity extends BaseActivity {
                 round, meta.roundOutcome, meta.editCount, updatedAt, meta.createdAt);
         JSONArray comments = g.optJSONArray("comments");
         List<SimpleFeedModel.MediaRef> media = collectReviewGroupMedia(g, reviewNote, summary);
+
+        SimpleFeedModel.AuthorInfo authoritativeRg = resolveAuthorInfo(author, true);
+        SimpleFeedCache.rememberUnitAuthor(effectiveProjectId(), reviewGroupId, authoritativeRg);
+        if (loadedReviewGroupMemberUnit != null) {
+            String mUid = SimpleFeedModel.extractUnitUid(loadedReviewGroupMemberUnit);
+            if (!mUid.isEmpty()) {
+                SimpleFeedModel.AuthorInfo mAuthor = SimpleFeedModel.resolveUnitAuthor(
+                        loadedReviewGroupMemberUnit, null, null, "", "", false);
+                SimpleFeedCache.rememberUnitAuthor(effectiveProjectId(), mUid, mAuthor);
+            }
+        }
 
         renderZhihuArticle(titleStr, author, projDisplay, resolvedKind, resolvedMeta,
                 reviewNote, summary, media, members, comments);
@@ -741,6 +791,7 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         }, bundle -> {
             if (ticket != loadGeneration) return;
             doneRefreshing();
+            detailLoadAttempted = true;
             autoGroupLoaded = true;
             loadedAutoGroupCard = bundle.autoGroupCard;
             loadedAutoGroupMembers.clear();
@@ -760,6 +811,7 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         }, error -> {
             if (ticket != loadGeneration) return;
             doneRefreshing();
+            detailLoadAttempted = true;
             autoGroupLoaded = true;
             if (error.isSignedOut()) {
                 signedOut();
@@ -941,6 +993,8 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         String resolvedKind = resolveDisplayKind(status, unitType, loadedUnit);
         List<SimpleFeedModel.MediaRef> media = collectUnitMedia(loadedUnit, reviewNote);
         String author = resolveAuthor(loadedUnit);
+        SimpleFeedModel.AuthorInfo authoritative = resolveAuthorInfo(author, true);
+        SimpleFeedCache.rememberUnitAuthor(effectiveProjectId(), unitUid, authoritative);
         String projDisplay = targetProjectName.isEmpty() ? session.projectName : targetProjectName;
         JSONArray comments = loadedUnit.optJSONArray("comments");
 
@@ -1202,35 +1256,73 @@ public class SimpleFeedDetailActivity extends BaseActivity {
 
         LinearLayout authorBar = Ui.row(this);
         authorBar.setGravity(Gravity.CENTER_VERTICAL);
-        String who = !author.isEmpty() ? author : (!projDisplay.isEmpty() ? projDisplay : "ARK");
+        boolean awaitingAuthor = isAwaitingAuthorLoad();
+        SimpleFeedModel.AuthorInfo authorInfo = resolveAuthorInfo(author, !awaitingAuthor);
+        boolean showAuthorPlaceholder = awaitingAuthor
+                && authorInfo.label.isEmpty()
+                && authorInfo.sessionId.isEmpty()
+                && !authorInfo.isAgent;
+        String who;
+        if (showAuthorPlaceholder) {
+            who = "";
+            LinearLayout placeholderTap = Ui.row(this);
+            placeholderTap.setGravity(Gravity.CENTER_VERTICAL);
+            placeholderTap.setPadding(0, Ui.dp(this, 2), Ui.dp(this, 6), Ui.dp(this, 2));
+            View avatarPlaceholder = new View(this);
+            avatarPlaceholder.setBackground(Ui.rounded(
+                    ZhihuReviewCardView.zhihuPillBg(this),
+                    ZhihuReviewCardView.zhihuHairline(this),
+                    this, 18));
+            placeholderTap.addView(avatarPlaceholder,
+                    Ui.margins(this, Ui.dp(this, 36), Ui.dp(this, 36), 0, 0, 10, 0));
+            View namePlaceholder = new View(this);
+            namePlaceholder.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuPillBg(this), 0, this, 7));
+            placeholderTap.addView(namePlaceholder,
+                    Ui.margins(this, Ui.dp(this, 112), Ui.dp(this, 14), 0, 0, 0, 0));
+            authorBar.addView(placeholderTap, Ui.lp(0, Ui.WRAP, 1));
+        } else {
+            who = !authorInfo.label.isEmpty() ? authorInfo.label
+                    : (!author.isEmpty() ? author : (!projDisplay.isEmpty() ? projDisplay : "ARK"));
+            String resolvedSessionId = !authorInfo.sessionId.isEmpty()
+                    ? authorInfo.sessionId : resolveAuthorSessionId();
+            String rawAuthorActor = authorInfo.rawActor;
+            boolean authorIsAgent = authorInfo.isAgent;
+            if (authorIsAgent && !who.contains("/") && (!resolvedSessionId.isEmpty() || rawAuthorActor.startsWith("agent:"))) {
+                who = com.masteryip.arkstudio.model.AvatarFormat.formatAgentLabel(
+                        rawAuthorActor.isEmpty() ? who : rawAuthorActor, who, resolvedSessionId);
+            }
 
-        LinearLayout authorTap = Ui.row(this);
-        authorTap.setGravity(Gravity.CENTER_VERTICAL);
-        authorTap.setPadding(0, Ui.dp(this, 2), Ui.dp(this, 6), Ui.dp(this, 2));
-        authorTap.setBackground(Ui.rounded(Color.TRANSPARENT, 0, this, 8));
-        authorTap.addView(ZhihuReviewCardView.monogramAvatar(this, who, 36),
-                Ui.margins(this, Ui.dp(this, 36), Ui.dp(this, 36), 0, 0, 10, 0));
+            LinearLayout authorTap = Ui.row(this);
+            authorTap.setGravity(Gravity.CENTER_VERTICAL);
+            authorTap.setPadding(0, Ui.dp(this, 2), Ui.dp(this, 6), Ui.dp(this, 2));
+            authorTap.setBackground(Ui.rounded(Color.TRANSPARENT, 0, this, 8));
+            authorTap.addView(AvatarViews.create(this, who, rawAuthorActor, authorIsAgent, 36),
+                    Ui.margins(this, Ui.dp(this, 36), Ui.dp(this, 36), 0, 0, 10, 0));
 
-        FlowLayout nameFlow = new FlowLayout(this, 6, 4);
-        TextView whoView = Ui.label(this, who, 14.5f, ZhihuReviewCardView.zhihuTitle(this), true);
-        whoView.setMaxLines(2);
-        whoView.setEllipsize(TextUtils.TruncateAt.END);
-        nameFlow.addView(whoView);
+            FlowLayout nameFlow = new FlowLayout(this, 6, 4);
+            TextView whoView = Ui.label(this, who, 14.5f,
+                    authorIsAgent ? ZhihuReviewCardView.zhihuBlue(this) : ZhihuReviewCardView.zhihuTitle(this), true);
+            whoView.setMaxLines(2);
+            whoView.setEllipsize(TextUtils.TruncateAt.END);
+            nameFlow.addView(whoView);
+            if (authorIsAgent) {
+                nameFlow.addView(AvatarViews.aiBadge(this));
+            }
 
-        TextView chatHint = Ui.oneLine(Ui.mediumLabel(this, getString(R.string.simple_author_chat_pill),
-                11f, ZhihuReviewCardView.zhihuBlue(this)));
-        chatHint.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuBlueSoft(this), 0, this, 999));
-        chatHint.setPadding(Ui.dp(this, 6), Ui.dp(this, 1.5f), Ui.dp(this, 6), Ui.dp(this, 1.5f));
-        nameFlow.addView(chatHint);
+            TextView chatHint = Ui.oneLine(Ui.mediumLabel(this, getString(R.string.simple_author_chat_pill),
+                    11f, ZhihuReviewCardView.zhihuBlue(this)));
+            chatHint.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuBlueSoft(this), 0, this, 999));
+            chatHint.setPadding(Ui.dp(this, 6), Ui.dp(this, 1.5f), Ui.dp(this, 6), Ui.dp(this, 1.5f));
+            nameFlow.addView(chatHint);
 
-        authorTap.addView(nameFlow, Ui.lp(0, Ui.WRAP, 1));
-        String resolvedSessionId = !initialAuthorSessionId.isEmpty()
-                ? initialAuthorSessionId
-                : SimpleFeedModel.extractAuthorSessionId(loadedUnit != null ? loadedUnit : initialRawItem);
-        authorTap.setContentDescription(getString(R.string.simple_open_author_dialog, who));
-        Ui.clickable(authorTap, v -> SimpleFeedPage.openAuthorDialog(
-                this, targetProjectId, projDisplay, resolvedSessionId, unitUid, titleStr));
-        authorBar.addView(authorTap, Ui.lp(0, Ui.WRAP, 1));
+            authorTap.addView(nameFlow, Ui.lp(0, Ui.WRAP, 1));
+            final String dialogWho = who;
+            final String dialogUnitUid = !unitUid.isEmpty() ? unitUid : firstMemberUidFallback();
+            authorTap.setContentDescription(getString(R.string.simple_open_author_dialog, dialogWho));
+            Ui.clickable(authorTap, v -> SimpleFeedPage.openAuthorDialog(
+                    this, targetProjectId, projDisplay, resolvedSessionId, dialogUnitUid, titleStr));
+            authorBar.addView(authorTap, Ui.lp(0, Ui.WRAP, 1));
+        }
         TextView headerKindChip;
         if (targetKind == SimpleFeedModel.TargetKind.AUTO_GROUP) {
             int batchN = Math.max(2, members != null && members.length() > 0
@@ -2428,20 +2520,27 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         Runnable openActionSheet = () -> showCommentActionSheet(node, isNested, rootThreadId, author, canMutateUnit);
 
         if (!isNested) {
-            row.addView(ZhihuReviewCardView.monogramAvatar(this, author, 28),
+            row.addView(AvatarViews.create(this, author, node.rawAuthor, node.isAgent, 28),
                     Ui.margins(this, Ui.dp(this, 28), Ui.dp(this, 28), 0, 2, 10, 0));
         }
 
         LinearLayout col = Ui.column(this);
-        // Header: author (or "AuthorA 回复 AuthorB") + outcome badge + resolved badge
+        // Header: author (or "AuthorA 回复 AuthorB") + AI badge + outcome badge + resolved badge
         LinearLayout meta = Ui.row(this);
         meta.setGravity(Gravity.CENTER_VERTICAL);
         String headerLabel = (isNested && !node.replyToAuthor.isEmpty())
                 ? getString(R.string.simple_comment_reply_inline, author, node.replyToAuthor)
                 : author;
-        meta.addView(Ui.oneLine(Ui.label(this, headerLabel, isNested ? 12.5f : 13.5f,
+        TextView headerTv = Ui.oneLine(Ui.label(this, headerLabel, isNested ? 12.5f : 13.5f,
                 node.isAgent ? ZhihuReviewCardView.zhihuBlue(this) : ZhihuReviewCardView.zhihuTitle(this),
-                true)), Ui.lp(0, Ui.WRAP, 1));
+                true));
+        if (node.isAgent) {
+            meta.addView(headerTv, Ui.lp(Ui.WRAP, Ui.WRAP));
+            meta.addView(AvatarViews.aiBadge(this), Ui.margins(this, Ui.WRAP, Ui.WRAP, 5, 0, 0, 0));
+            meta.addView(new View(this), Ui.lp(0, 1, 1));
+        } else {
+            meta.addView(headerTv, Ui.lp(0, Ui.WRAP, 1));
+        }
 
         if (!isNested && node.resolved) {
             meta.addView(Ui.chip(this, getString(R.string.simple_comment_resolved_badge),
@@ -4246,24 +4345,40 @@ public class SimpleFeedDetailActivity extends BaseActivity {
             startActivity(MediaActivity.intent(this, absUrl, initialTitle, kind, projScope));
             return;
         }
+        Matcher sessionMatch = SESSION_LINK_REF.matcher(value);
+        if (sessionMatch.matches()) {
+            String sid = sessionMatch.group(1);
+            String projDisplay = targetProjectName.isEmpty() ? session.projectName : targetProjectName;
+            SimpleFeedPage.openAuthorDialog(this, effectiveProjectId(), projDisplay, sid, "", sid);
+            return;
+        }
+        String lowerVal = value.toLowerCase(java.util.Locale.ROOT);
+        if (lowerVal.startsWith("file:") || lowerVal.startsWith("task:")) {
+            ExternalLinks.filePath(this, value);
+            return;
+        }
         String stripped = value.startsWith("unit:") ? value.substring(5) : value;
         int hash = stripped.indexOf('#');
         String baseRef = hash > 0 ? stripped.substring(0, hash) : stripped;
         Matcher unit = UNIT_REF.matcher(baseRef);
         if (unit.matches()) {
-            String linkedUid = unit.group(1);
+            String crossProject = unit.group(1) == null ? "" : unit.group(1).trim();
+            String linkedUid = unit.group(2);
+            String destProjId = crossProject.isEmpty() ? targetProjectId : crossProject;
+            String destProjName = crossProject.isEmpty() ? targetProjectName : crossProject;
+            boolean sameProject = crossProject.isEmpty() || crossProject.equals(effectiveProjectId());
             if (isReviewGroupRef(linkedUid)) {
-                if (!linkedUid.equalsIgnoreCase(reviewGroupId)) {
-                    startActivity(intentForReviewGroup(this, targetProjectId, targetProjectName,
+                if (!sameProject || !linkedUid.equalsIgnoreCase(reviewGroupId)) {
+                    startActivity(intentForReviewGroup(this, destProjId, destProjName,
                             linkedUid, linkedUid, ""));
                 }
                 return;
             }
-            if (linkedUid.equalsIgnoreCase(unitUid)) {
+            if (sameProject && linkedUid.equalsIgnoreCase(unitUid)) {
                 if (hash > 0) scrollToAnchor(stripped.substring(hash + 1));
                 return;
             }
-            startActivity(intentForUnit(this, targetProjectId, targetProjectName, linkedUid, linkedUid, ""));
+            startActivity(intentForUnit(this, destProjId, destProjName, linkedUid, linkedUid, ""));
             return;
         }
         if (value.startsWith("#") && !value.startsWith("#/")) {
@@ -4411,11 +4526,83 @@ public class SimpleFeedDetailActivity extends BaseActivity {
     }
 
     private String resolveAuthor(JSONObject unit) {
-        if (unit == null) return initialAuthor;
-        String a = ReviewUi.str(unit, "author");
-        if (a.isEmpty()) a = ReviewUi.str(unit, "assignee");
-        if (a.isEmpty()) a = ReviewUi.str(unit, "created_by");
-        return a.isEmpty() ? initialAuthor : a;
+        SimpleFeedModel.AuthorInfo info = SimpleFeedModel.resolveUnitAuthor(
+                unit, loadedReviewGroup, initialRawItem, initialAuthor, initialAuthorSessionId);
+        return !info.label.isEmpty() ? info.label : initialAuthor;
+    }
+
+    private boolean isAwaitingAuthorLoad() {
+        if (detailLoadAttempted) return false;
+        if (targetKind == SimpleFeedModel.TargetKind.UNIT) return loadedUnit == null;
+        if (targetKind == SimpleFeedModel.TargetKind.REVIEW_GROUP) return loadedReviewGroup == null;
+        if (targetKind == SimpleFeedModel.TargetKind.AUTO_GROUP) return loadedAutoGroupMembers.isEmpty();
+        return false;
+    }
+
+    private String authorCacheUid() {
+        if (targetKind == SimpleFeedModel.TargetKind.REVIEW_GROUP && !reviewGroupId.isEmpty()) {
+            return reviewGroupId;
+        }
+        if (!unitUid.isEmpty()) return unitUid;
+        return displayUid;
+    }
+
+    private SimpleFeedModel.AuthorInfo resolveAuthorInfo(String explicitAuthor, boolean allowAssigneeFallback) {
+        JSONObject primaryUnit = loadedUnit != null ? loadedUnit : loadedReviewGroupMemberUnit;
+        if (primaryUnit == null && !loadedAutoGroupMembers.isEmpty()) {
+            for (JSONObject m : loadedAutoGroupMembers) {
+                SimpleFeedModel.AuthorInfo cand = SimpleFeedModel.resolveUnitAuthor(
+                        m, null, null, "", "", allowAssigneeFallback);
+                if (cand.isAgent && (!cand.label.isEmpty() || !cand.sessionId.isEmpty())) {
+                    return cand;
+                }
+            }
+            primaryUnit = loadedAutoGroupMembers.get(0);
+        }
+        String fbAuthor = !safe(explicitAuthor).isEmpty() ? explicitAuthor : initialAuthor;
+        SimpleFeedModel.AuthorInfo resolved = SimpleFeedModel.resolveUnitAuthor(
+                primaryUnit, loadedReviewGroup, initialRawItem, fbAuthor, resolveAuthorSessionId(),
+                allowAssigneeFallback);
+        if (primaryUnit == null && loadedReviewGroup == null && loadedAutoGroupMembers.isEmpty()) {
+            SimpleFeedModel.AuthorInfo cached = SimpleFeedCache.cachedUnitAuthor(
+                    effectiveProjectId(), authorCacheUid());
+            if (cached != null
+                    && ((resolved.label.isEmpty() && resolved.sessionId.isEmpty())
+                    || SimpleFeedModel.isGenericAgentLabel(resolved.label)
+                    || (!resolved.isAgent && cached.isAgent)
+                    || (resolved.sessionId.isEmpty() && !cached.sessionId.isEmpty()))) {
+                return cached;
+            }
+        }
+        return resolved;
+    }
+
+    private String resolveAuthorSessionId() {
+        String sid = SimpleFeedModel.extractAuthorSessionId(loadedUnit);
+        if (!sid.isEmpty()) return sid;
+        sid = SimpleFeedModel.extractAuthorSessionId(loadedReviewGroupMemberUnit);
+        if (!sid.isEmpty()) return sid;
+        sid = SimpleFeedModel.extractAuthorSessionId(loadedReview);
+        if (!sid.isEmpty()) return sid;
+        sid = SimpleFeedModel.extractAuthorSessionId(loadedReviewGroup);
+        if (!sid.isEmpty()) return sid;
+        for (JSONObject m : loadedAutoGroupMembers) {
+            sid = SimpleFeedModel.extractAuthorSessionId(m);
+            if (!sid.isEmpty()) return sid;
+        }
+        if (!initialAuthorSessionId.isEmpty()) return initialAuthorSessionId;
+        return SimpleFeedModel.extractAuthorSessionId(initialRawItem);
+    }
+
+    private String firstMemberUidFallback() {
+        if (!autoGroupMemberUids.isEmpty()) return autoGroupMemberUids.get(0);
+        if (loadedReviewGroup != null) {
+            JSONArray ms = loadedReviewGroup.optJSONArray("members");
+            if (ms != null && ms.length() > 0) {
+                return SimpleFeedModel.extractUnitUid(ms.optJSONObject(0));
+            }
+        }
+        return "";
     }
 
     private static String safe(String v) {

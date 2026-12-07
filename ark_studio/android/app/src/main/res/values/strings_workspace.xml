@@ -2,6 +2,25 @@
 <resources>
     <string name="native_workspaces">Workspaces</string>
     <string name="assistant_prompt">Message the assistant</string>
+    <string name="assistant_prompt_running">Type or attach to steer the assistant…</string>
     <string name="assistant_you">You</string>
     <string name="assistant_empty">Start a conversation</string>
+    <string name="assistant_unified_scope">Unified session</string>
+    <string name="assistant_unified_scope_note">This conversation follows your account across projects; the current project is used as default tool context.</string>
+    <string name="assistant_stop">Stop output</string>
+    <string name="assistant_stopping">Stopping…</string>
+    <string name="assistant_stopped_badge">■ Output stopped</string>
+    <string name="assistant_steer_badge">Steer</string>
+    <string name="assistant_steer_send">Send steer</string>
+    <string name="assistant_background_running">Running</string>
+    <string name="assistant_attach_file">Attach file</string>
+    <string name="assistant_attach_image">Attach image</string>
+    <string name="assistant_attach_count">%1$d/%2$d attached</string>
+    <string name="assistant_attach_only">[Attachments: %1$s]</string>
+    <string name="assistant_attach_err_count">Up to 6 attachments per message</string>
+    <string name="assistant_attach_err_image">Image exceeds 8 MB limit</string>
+    <string name="assistant_attach_err_file">File exceeds 2 MB limit</string>
+    <string name="assistant_attach_err_total">Total attachments exceed 14 MB</string>
+    <string name="assistant_attach_err_empty">Empty or unreadable file</string>
+    <string name="assistant_context_prefix">Context · #%1$s</string>
 </resources>

@@ -203,6 +203,9 @@ test("HOME_WIDGET_REGISTRY, variant persistence, normalizePulse, buildCurvePath 
   const yTicks = curveYAxisTicks(2_400_000);
   assert.equal(yTicks.scaleMax, 5_000_000);
   assert.deepEqual(yTicks.ticks.map((tk) => tk.label), ["0", "2.5M", "5M"]);
+  const tightTicks = curveYAxisTicks(63_100_000, { tight: true });
+  assert.equal(tightTicks.scaleMax, 70_000_000);
+  assert.deepEqual(tightTicks.ticks.map((tk) => tk.label), ["0", "35M", "70M"]);
 
   assert.deepEqual(CURVE_WINDOWS, ["1h", "6h", "24h", "7d", "30d"]);
   assert.equal(normalizeCurveWindow("15m"), "1h");

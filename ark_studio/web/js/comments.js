@@ -15,7 +15,7 @@ import { attachImagePaste } from "./image-paste.js";
 import { icon } from "./icons.js";
 import { api, apiFor } from "./api.js";
 import { agentNameEl, toast } from "./components.js";
-import { authorKind, authorName, isLongComment, openUserCount, replyPayload, sortCommentThreads, threadComments } from "./comments-model.js";
+import { authorKind, authorName, computeDockedComposerHeight, isLongComment, openUserCount, replyPayload, sortCommentThreads, threadComments } from "./comments-model.js";
 import { displayName, userAvatar, userName } from "./users.js";
 
 /**
@@ -297,12 +297,82 @@ export function commentsSection(unit, {
     }
   };
 
+  // Top-edge resize handle shown when `.comments-add` is bottom-docked inside
+  // a split comments pane (T-0408): dragging UP expands the textarea upward and
+  // dragging DOWN shrinks it downward, avoiding the inverted browser bottom-right
+  // resize grip when anchored to the bottom of a flex column.
+  const resizeHandle = h("div", {
+    class: "comments-add-resizer",
+    role: "separator",
+    tabIndex: 0,
+    "aria-orientation": "horizontal",
+    "aria-label": t("comments.resize_input"),
+    title: t("comments.resize_input"),
+  }, h("span", { class: "comments-add-resizer-bar", "aria-hidden": "true" }));
+
+  const composerBounds = () => {
+    const cs = typeof window !== "undefined" && window.getComputedStyle ? window.getComputedStyle(input) : null;
+    const minH = Math.max(44, parseFloat(cs?.minHeight) || 44);
+    const secH = section?.getBoundingClientRect?.().height || 0;
+    const maxH = secH > 0 ? Math.max(minH + 80, Math.min(480, Math.floor(secH * 0.65))) : 420;
+    return { minHeight: minH, maxHeight: maxH };
+  };
+  const applyComposerHeight = (px) => {
+    input.style.height = `${px}px`;
+    resizeHandle.setAttribute("aria-valuenow", String(px));
+  };
+  resizeHandle.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0 && event.pointerType !== "touch") return;
+    event.preventDefault();
+    const startY = event.clientY;
+    const startHeight = input.getBoundingClientRect().height || 64;
+    const { minHeight, maxHeight } = composerBounds();
+    resizeHandle.classList.add("is-dragging");
+    resizeHandle.setPointerCapture?.(event.pointerId);
+    const onMove = (ev) => {
+      const next = computeDockedComposerHeight({
+        startHeight,
+        deltaY: ev.clientY - startY,
+        minHeight,
+        maxHeight,
+      });
+      applyComposerHeight(next);
+    };
+    const stop = () => {
+      resizeHandle.classList.remove("is-dragging");
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", stop);
+      window.removeEventListener("pointercancel", stop);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", stop);
+    window.addEventListener("pointercancel", stop);
+  });
+  resizeHandle.addEventListener("dblclick", () => {
+    input.style.height = "";
+    resizeHandle.removeAttribute("aria-valuenow");
+  });
+  resizeHandle.addEventListener("keydown", (event) => {
+    if (event.key !== "ArrowUp" && event.key !== "ArrowDown" && event.key !== "Home") return;
+    event.preventDefault();
+    if (event.key === "Home") {
+      input.style.height = "";
+      resizeHandle.removeAttribute("aria-valuenow");
+      return;
+    }
+    const { minHeight, maxHeight } = composerBounds();
+    const cur = input.getBoundingClientRect().height || minHeight;
+    const deltaY = event.key === "ArrowUp" ? -24 : 24;
+    applyComposerHeight(computeDockedComposerHeight({ startHeight: cur, deltaY, minHeight, maxHeight }));
+  });
+
   const section = h("section", { class: `${className} comments-section`.trim(), dataset: { unitRef: unit.uid } },
     hideHeading ? null : h("div", { class: "comments-head-row" },
       h(heading, null, t("comments.title"), count, openBadge),
       collapseBtn),
     list,
     h("div", { class: "comments-add" },
+      resizeHandle,
       input,
       h("span", { class: "muted comments-hint" }, t("comments.hint")),
       // One row: Accept / Send back (a unit in review) and Add comment.  The

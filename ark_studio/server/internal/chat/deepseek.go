@@ -133,36 +133,72 @@ func urlError(err error) string {
 	return "<urlopen error " + err.Error() + ">"
 }
 
+func chatCompletionsURL(base string) string {
+	trimmed := strings.TrimRight(strings.TrimSpace(base), "/")
+	if strings.HasSuffix(trimmed, "/chat/completions") {
+		return trimmed
+	}
+	return trimmed + "/chat/completions"
+}
+
 // request is urllib.request.urlopen(Request(base_url + "/chat/completions")).
+// For universal OpenAI-compatible provider support, if an endpoint rejects
+// optional parameters like reasoning_effort (e.g. gpt-4o) or temperature (e.g.
+// o3/o4-mini/gpt-5) with HTTP 400/422, it retries once without that parameter.
 func request(ctx context.Context, body *pyjson.Object, config *pyjson.Object, accept string) (*http.Response, error) {
-	url := pyjson.Str(config.Value("base_url")) + "/chat/completions"
+	url := chatCompletionsURL(pyjson.Str(config.Value("base_url")))
 	if !strings.Contains(url, ":") {
 		return nil, valueErr("unknown url type: " + pyjson.Repr(url))
 	}
 	timeout := timeoutOf(config)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(pyjson.Dumps(body)))
-	if err != nil {
-		return nil, deepseekErr("<urlopen error unknown url type: " + strings.SplitN(url, ":", 2)[0] + ">")
-	}
-	req.Header.Set("Authorization", "Bearer "+pyjson.Str(config.Value("api_key")))
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", accept)
-	req.Header.Set("Accept-Encoding", "identity")
-	req.Header.Set("User-Agent", "Python-urllib/3.10")
-	resp, err := client(timeout).Do(req)
-	if err != nil {
-		return nil, deepseekErr(urlError(err))
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		defer resp.Body.Close()
+	payload := body
+	for attempt := 0; attempt < 3; attempt++ {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(pyjson.Dumps(payload)))
+		if err != nil {
+			return nil, deepseekErr("<urlopen error unknown url type: " + strings.SplitN(url, ":", 2)[0] + ">")
+		}
+		if key := strings.TrimSpace(pyjson.Str(config.Value("api_key"))); key != "" {
+			req.Header.Set("Authorization", "Bearer "+key)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", accept)
+		req.Header.Set("Accept-Encoding", "identity")
+		req.Header.Set("User-Agent", "Python-urllib/3.10")
+		resp, err := client(timeout).Do(req)
+		if err != nil {
+			if errors.Is(ctx.Err(), context.Canceled) {
+				return nil, context.Canceled
+			}
+			return nil, deepseekErr(urlError(err))
+		}
+		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+			return resp, nil
+		}
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 800))
+		_ = resp.Body.Close()
 		detail := pytext.Strip(pyurl.DecodeReplace(raw))
 		if detail == "" {
 			detail = strings.TrimSpace(strings.TrimPrefix(resp.Status, strconv.Itoa(resp.StatusCode)))
 		}
+		if (resp.StatusCode == 400 || resp.StatusCode == 422) && attempt < 2 {
+			low := strings.ToLower(detail)
+			retried := false
+			if _, has := payload.Get("reasoning_effort"); has && strings.Contains(low, "reasoning_effort") {
+				payload = payload.Copy()
+				payload.Delete("reasoning_effort")
+				retried = true
+			} else if _, has := payload.Get("temperature"); has && strings.Contains(low, "temperature") {
+				payload = payload.Copy()
+				payload.Delete("temperature")
+				retried = true
+			}
+			if retried {
+				continue
+			}
+		}
 		return nil, deepseekErr("HTTP " + strconv.Itoa(resp.StatusCode) + ": " + detail)
 	}
-	return resp, nil
+	return nil, deepseekErr("HTTP 400: request rejected")
 }
 
 // requestBody builds the OpenAI-compatible /chat/completions payload.
@@ -171,7 +207,10 @@ func request(ctx context.Context, body *pyjson.Object, config *pyjson.Object, ac
 // ScheduledRequest.MaxOutput) set max_output_tokens > 0 in config.
 func requestBody(messages []any, tools []any, config *pyjson.Object, stream bool) *pyjson.Object {
 	body := pyjson.NewObject("model", config.Value("model"), "messages", messages,
-		"reasoning_effort", config.Value("reasoning_effort"), "temperature", 0.2, "stream", stream)
+		"temperature", 0.2, "stream", stream)
+	if eff := strings.TrimSpace(pyjson.Str(config.Value("reasoning_effort"))); eff != "" && !strings.EqualFold(eff, "none") && !strings.EqualFold(eff, "off") {
+		body.Set("reasoning_effort", eff)
+	}
 	if raw := config.Value("max_output_tokens"); pyjson.Truthy(raw) {
 		if v, err := assistcfg.PyInt(raw); err == nil && v > 0 {
 			body.Set("max_tokens", v)
@@ -359,6 +398,9 @@ func deepseekStream(ctx context.Context, messages, tools []any, config *pyjson.O
 			}
 		}
 		if rerr != nil {
+			if errors.Is(ctx.Err(), context.Canceled) {
+				return finishReason, context.Canceled
+			}
 			if rerr != io.EOF {
 				return finishReason, deepseekErr(urlError(rerr))
 			}
@@ -536,21 +578,29 @@ func (e *Env) history(text string, strip bool) ([]any, error) {
 		return nil, err
 	}
 	messages := []any{pyjson.NewObject("role", "system", "content", prompt)}
-	rows, err := e.Store.ChatHistory(e.Ctx, 0, e.HistoryUser, e.HistoryLegacy)
-	if err != nil {
-		return nil, err
-	}
-	for _, item := range rows {
-		role := item.Value("role")
-		if role != "user" && role != "assistant" {
-			continue
+	if !e.Ephemeral {
+		var rows []*pyjson.Object
+		var err error
+		if e.HistoryLoader != nil {
+			rows, err = e.HistoryLoader(e.Ctx, 0)
+		} else if e.Store != nil {
+			rows, err = e.Store.ChatHistory(e.Ctx, 0, e.HistoryUser, e.HistoryLegacy)
 		}
-		content := stripDSML(orEmpty(item.Value("content")))
-		if strip {
-			content = pytext.Strip(content)
+		if err != nil {
+			return nil, err
 		}
-		if content != "" {
-			messages = append(messages, pyjson.NewObject("role", role, "content", content))
+		for _, item := range rows {
+			role := item.Value("role")
+			if role != "user" && role != "assistant" {
+				continue
+			}
+			content := stripDSML(orEmpty(item.Value("content")))
+			if strip {
+				content = pytext.Strip(content)
+			}
+			if content != "" {
+				messages = append(messages, pyjson.NewObject("role", role, "content", content))
+			}
 		}
 	}
 	found := false
@@ -564,7 +614,19 @@ func (e *Env) history(text string, strip bool) ([]any, error) {
 	if !found {
 		messages = append(messages, pyjson.NewObject("role", "user", "content", text))
 	}
+	if len(e.Attachments) > 0 {
+		setLastUserContent(messages, BuildUserMessageContent(text, e.Attachments, true))
+	}
 	return messages, nil
+}
+
+func setLastUserContent(messages []any, content any) {
+	for i := len(messages) - 1; i >= 1; i-- {
+		if o, ok := messages[i].(*pyjson.Object); ok && o.Value("role") == "user" {
+			o.Set("content", content)
+			return
+		}
+	}
 }
 
 // toolMessage is the "tool" role reply with the full JSON result (no artificial truncation).
@@ -623,12 +685,18 @@ func (e *Env) runDeepseek(text string, status *pyjson.Object) (*pyjson.Object, e
 	reasoning, answer, refresh := "", "", false
 	continuations := 0
 	lastSig, repeatCount := "", 0
+	visionRetried := false
 	for {
 		if err := e.Ctx.Err(); err != nil {
 			return nil, err
 		}
 		message, _, finishReason, err := deepseekChatFull(e.Ctx, messages, tools, config)
 		if err != nil {
+			if !visionRetried && HasImageAttachment(e.Attachments) && IsVisionUnsupportedErr(err) {
+				visionRetried = true
+				setLastUserContent(messages, BuildUserMessageContent(text, e.Attachments, false))
+				continue
+			}
 			return nil, err
 		}
 		contentV, err := get(message, "content")
@@ -837,9 +905,59 @@ func (e *Env) Stream(message string, emit func(*pyjson.Object)) (*pyjson.Object,
 	continuations := 0
 	lastSig, repeatCount := "", 0
 	continuingProse := false
+	buildInterrupted := func() *pyjson.Object {
+		out := pyjson.NewObject("message", answer, "reasoning", reasoning, "tools", used,
+			"refresh", refresh, "suggestions", suggestions(), "harness", status.Value("label"),
+			"interrupted", true)
+		if len(uiActions) > 0 {
+			out.Set("ui_actions", uiActions)
+		}
+		return out
+	}
+	visionUnsupported := false
+	lastUserText := message
+	lastUserAtts := e.Attachments
+	roundHasPendingVision := HasImageAttachment(e.Attachments)
+	applySteers := func(steers []SteerInput) {
+		if len(steers) == 0 {
+			return
+		}
+		texts := make([]string, 0, len(steers))
+		var mergedAtts []Attachment
+		list := make([]any, 0, len(steers))
+		for _, s := range steers {
+			if t := strings.TrimSpace(s.Message); t != "" {
+				texts = append(texts, t)
+				list = append(list, t)
+			} else if len(s.Attachments) > 0 {
+				def := DefaultAttachmentPrompt(s.Attachments)
+				texts = append(texts, def)
+				list = append(list, def)
+			}
+			if len(s.Attachments) > 0 {
+				mergedAtts = append(mergedAtts, s.Attachments...)
+			}
+		}
+		joined := strings.Join(texts, "\n\n")
+		content := BuildUserMessageContent(joined, mergedAtts, !visionUnsupported)
+		messages = append(messages, pyjson.NewObject("role", "user", "content", content))
+		lastUserText = joined
+		lastUserAtts = mergedAtts
+		roundHasPendingVision = !visionUnsupported && HasImageAttachment(mergedAtts)
+		lastSig, repeatCount = "", 0
+		emit(pyjson.NewObject("type", "steer_applied", "messages", list))
+	}
 	for round := 0; ; round++ {
+		if errors.Is(e.Ctx.Err(), context.Canceled) {
+			return buildInterrupted(), nil
+		}
 		if err := e.Ctx.Err(); err != nil {
 			return nil, err
+		}
+		if round > 0 {
+			if steers := e.drainSteer(); len(steers) > 0 {
+				applySteers(steers)
+			}
 		}
 		emit(pyjson.NewObject("type", "status", "phase", "thinking"))
 		raw, sent, roundReasoning := "", "", ""
@@ -933,8 +1051,18 @@ func (e *Env) Stream(message string, emit func(*pyjson.Object)) (*pyjson.Object,
 			return nil
 		})
 		if err != nil {
+			if errors.Is(err, context.Canceled) || errors.Is(e.Ctx.Err(), context.Canceled) {
+				return buildInterrupted(), nil
+			}
+			if !visionUnsupported && roundHasPendingVision && sent == "" && HasImageAttachment(lastUserAtts) && IsVisionUnsupportedErr(err) {
+				visionUnsupported = true
+				roundHasPendingVision = false
+				setLastUserContent(messages, BuildUserMessageContent(lastUserText, lastUserAtts, false))
+				continue
+			}
 			return nil, err
 		}
+		roundHasPendingVision = false
 		legacy, clean := parseDSMLToolCalls(raw)
 		var toolCalls []any
 		for _, k := range callKeys {
@@ -961,6 +1089,15 @@ func (e *Env) Stream(message string, emit func(*pyjson.Object)) (*pyjson.Object,
 			continue
 		}
 		if len(toolCalls) == 0 {
+			if steers := e.drainSteer(); len(steers) > 0 {
+				assistantMessage := pyjson.NewObject("role", "assistant", "content", clean)
+				if roundReasoning != "" {
+					assistantMessage.Set("reasoning_content", strings.TrimLeft(roundReasoning, "\n"))
+				}
+				messages = append(messages, assistantMessage)
+				applySteers(steers)
+				continue
+			}
 			if finishReason == "length" && pytext.Strip(clean) != "" && continuations < maxLengthContinuations {
 				continuations++
 				continuingProse = true
@@ -1004,6 +1141,9 @@ func (e *Env) Stream(message string, emit func(*pyjson.Object)) (*pyjson.Object,
 		}
 		messages = append(messages, assistantMessage)
 		for index, call := range toolCalls {
+			if errors.Is(e.Ctx.Err(), context.Canceled) {
+				return buildInterrupted(), nil
+			}
 			co := call.(*pyjson.Object)
 			fn := co.Value("function")
 			if !pyjson.Truthy(fn) {
@@ -1030,9 +1170,23 @@ func (e *Env) Stream(message string, emit func(*pyjson.Object)) (*pyjson.Object,
 				toolID = "tool-" + strconv.Itoa(round) + "-" + strconv.Itoa(index)
 			}
 			co.Set("id", toolID)
+			// If the user sent a mid-turn steering message after earlier tools
+			// in this batch ran, skip remaining unstarted calls with a valid
+			// tool response so the model pivots immediately to the new guidance.
+			if index > 0 && e.hasSteer() {
+				skipped := pyjson.NewObject("skipped", true, "reason", "Skipped because the user sent a follow-up instruction.")
+				used = append(used, pyjson.NewObject("name", name, "args", args, "ok", true, "result", skipped))
+				emit(pyjson.NewObject("type", "tool", "id", toolID, "state", "done", "name", name, "args", args,
+					"ok", true, "result", skipped))
+				messages = append(messages, toolMessage(toolID, skipped))
+				continue
+			}
 			emit(pyjson.NewObject("type", "tool", "id", toolID, "name", name, "args", args, "state", "running"))
 			result, didWrite, err := e.executeTool(name, args)
 			if err != nil {
+				if errors.Is(err, context.Canceled) || errors.Is(e.Ctx.Err(), context.Canceled) {
+					return buildInterrupted(), nil
+				}
 				return nil, err
 			}
 			refresh = refresh || didWrite
@@ -1046,6 +1200,9 @@ func (e *Env) Stream(message string, emit func(*pyjson.Object)) (*pyjson.Object,
 		}
 		if cut > 0 {
 			messages = append(messages, pyjson.NewObject("role", "user", "content", cutNotice(cut)))
+		}
+		if steers := e.drainSteer(); len(steers) > 0 {
+			applySteers(steers)
 		}
 	}
 }

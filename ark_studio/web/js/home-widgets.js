@@ -1079,7 +1079,7 @@ function buildCurveCanvas({
 }) {
   const seriesVals = series.flatMap((s) => s.buckets || []);
   const rawPeak = Math.max(0, ...(showTotalRef && series.length > 1 ? totals : []), ...seriesVals);
-  const yScale = curveYAxisTicks(rawPeak);
+  const yScale = curveYAxisTicks(rawPeak, { tight: true });
   const scaleMax = yScale.scaleMax;
 
   const seriesEls = new Map();

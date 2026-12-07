@@ -218,15 +218,31 @@ final class ResearchIdeas {
                                                 hub.graph,
                                                 n -> preview(a, actual, all.get(n.uid)));
                                 ListView list = new ListView(a);
-                                String[] names = new String[nodes.size()];
-                                for (int i = 0; i < nodes.size(); i++)
-                                    names[i] = text(nodes.get(i), "title");
+                                Ui.styleCompactListView(a, list);
                                 list.setAdapter(
-                                        new ArrayAdapter<>(
-                                                a, android.R.layout.simple_list_item_1, names));
+                                        new ArrayAdapter<JSONObject>(a, 0, nodes) {
+                                            @Override
+                                            public android.view.View getView(int position, android.view.View convertView, android.view.ViewGroup parent) {
+                                                JSONObject node = getItem(position);
+                                                String title = node == null ? "" : text(node, "title");
+                                                String uid = node == null ? "" : text(node, "uid");
+                                                String type = node == null ? "" : text(node, "type");
+                                                return Ui.compactPickerRow(
+                                                        a,
+                                                        title.isEmpty() ? uid : title,
+                                                        uid.isEmpty() || uid.equals(title) ? null : uid,
+                                                        null,
+                                                        Ui.typeColor(a, type),
+                                                        0,
+                                                        0,
+                                                        false,
+                                                        false,
+                                                        true);
+                                            }
+                                        });
                                 list.setOnItemClickListener(
                                         (p, v, i, id) -> preview(a, actual, nodes.get(i)));
-                                results.addView(list, Ui.lp(Ui.MATCH, Ui.dp(a, 130)));
+                                results.addView(list, Ui.lp(Ui.MATCH, Ui.dp(a, 160)));
                             },
                             e -> {
                                 if (!dialog.isShowing()) return;

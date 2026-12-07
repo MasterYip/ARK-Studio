@@ -382,7 +382,7 @@ public final class SimpleSearchActivity extends BaseActivity {
             StringBuilder rawText = new StringBuilder();
             try {
                 JSONObject res = client.chatStream(
-                        new JSONObject().put("message", prompt),
+                        new JSONObject().put("message", prompt).put("ephemeral", true),
                         ev -> {
                             if ("content".equals(ev.optString("type"))) {
                                 rawText.append(ev.optString("text", ""));
@@ -952,7 +952,7 @@ public final class SimpleSearchActivity extends BaseActivity {
         AI_STREAM_POOL.submit(() -> {
             try {
                 JSONObject res = client.chatStream(
-                        new JSONObject().put("message", prompt),
+                        new JSONObject().put("message", prompt).put("ephemeral", true),
                         ev -> runOnUiThread(() -> {
                             if (gen != aiGen || isFinishing() || isDestroyed()) return;
                             String type = ev.optString("type");
@@ -1006,7 +1006,7 @@ public final class SimpleSearchActivity extends BaseActivity {
     /** Converts ARK wikilinks like {@code [[T-0273]]} or {@code [[prj_xxx/C-0059]]} into clickable markdown links. */
     static String normalizeAiMarkdown(String raw) {
         if (raw == null || raw.isEmpty()) return "";
-        return raw.replaceAll("\\[\\[(?:[A-Za-z0-9_.-]+/)?([A-Za-z]{1,4}-\\d{1,8})\\]\\]", "[$1](unit:$1)");
+        return raw.replaceAll("\\[\\[((?:prj_[A-Za-z0-9]+/)?[A-Za-z]{1,6}-\\d{1,8}(?:#[^\\]|\\s]+)?)\\]\\]", "[$1](unit:$1)");
     }
 
     /** Clamps markdown preview at a clean line/word boundary without leaving broken bold/code fences. */

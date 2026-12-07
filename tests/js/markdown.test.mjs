@@ -108,3 +108,22 @@ test("bare unit ids in text become capsules; paths, words and anchors stay text"
   eq(refs("tasks/T-0150/a.md GPT-4 RTX-4070 #T-0150 X-12 T-0150a abc-T-0150"), []);
   eq(module.namespace.bareUnitRefs("a T-0150 b"), ["a ", { ref: "T-0150" }, " b"]);
 });
+
+test("CJK punctuation inside bold delimiters still parses as strong without eating code spans", () => {
+  for (const [src, wantStrong] of [
+    ["**结论：**整体健康", "结论："],
+    ["**你好！**世界", "你好！"],
+    ["这是**「测试」**内容", "「测试」"],
+    ["**粗体（括号）**后面", "粗体（括号）"],
+  ]) {
+    const tokens = markdownInlineTokens(src);
+    const strong = tokens.find((t) => t.type === "strong");
+    assert.ok(strong, `expected strong in ${src}`);
+    assert.equal(strong.text, wantStrong, src);
+  }
+  const code = markdownInlineTokens("`**结论：**`");
+  assert.equal(code.length, 1);
+  assert.equal(code[0].type, "codespan");
+  const pair = markdownInlineTokens("**甲**，**乙**");
+  assert.equal(pair.filter((t) => t.type === "strong").length, 2);
+});

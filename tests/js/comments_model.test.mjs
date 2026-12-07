@@ -102,3 +102,13 @@ test("sortCommentThreads supports default (chronological) and latest (most recen
   // Thread 1 has the latest reply (Nov 6), then thread 4 (Nov 5), then thread 2 (Nov 4).
   assert.deepEqual(m.sortCommentThreads(threads, "latest").map((t) => t.comment.id), [1, 4, 2]);
 });
+
+test("computeDockedComposerHeight expands when dragging top handle UP and shrinks when dragging DOWN (T-0408)", () => {
+  // Dragging UP (negative deltaY) increases height.
+  assert.equal(m.computeDockedComposerHeight({ startHeight: 80, deltaY: -40, minHeight: 44, maxHeight: 360 }), 120);
+  // Dragging DOWN (positive deltaY) decreases height.
+  assert.equal(m.computeDockedComposerHeight({ startHeight: 120, deltaY: 30, minHeight: 44, maxHeight: 360 }), 90);
+  // Clamps to minHeight and maxHeight.
+  assert.equal(m.computeDockedComposerHeight({ startHeight: 80, deltaY: 200, minHeight: 44, maxHeight: 360 }), 44);
+  assert.equal(m.computeDockedComposerHeight({ startHeight: 80, deltaY: -500, minHeight: 44, maxHeight: 360 }), 360);
+});

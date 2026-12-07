@@ -20,6 +20,7 @@ import com.masteryip.arkstudio.api.ArkClient;
 import com.masteryip.arkstudio.ui.ActionSheet;
 import com.masteryip.arkstudio.ui.Async;
 import com.masteryip.arkstudio.ui.Fmt;
+import com.masteryip.arkstudio.ui.Labels;
 import com.masteryip.arkstudio.ui.MarkdownView;
 import com.masteryip.arkstudio.ui.Ui;
 
@@ -307,19 +308,50 @@ public final class AgentConversationActivity extends BaseActivity {
     private void pick() {
         if(refs.size() >= 10){ toast(getString(R.string.ext_max_refs)); return; }
         LinearLayout form = Ui.column(this);
-        EditText search = new EditText(this);
+        form.setPadding(Ui.dp(this, 10), Ui.dp(this, 6), Ui.dp(this, 10), Ui.dp(this, 6));
+        EditText search = Ui.input(this, getString(R.string.session_search), android.text.InputType.TYPE_CLASS_TEXT);
         search.setSingleLine(true);
-        search.setHint(R.string.session_search);
-        form.addView(search);
+        search.setTextSize(13f);
+        search.setPadding(Ui.dp(this, 10), Ui.dp(this, 7), Ui.dp(this, 10), Ui.dp(this, 7));
+        form.addView(search, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, 6));
         ListView list = new ListView(this);
-        form.addView(list,Ui.lp(Ui.MATCH,Ui.dp(this,300)));
-        ArrayAdapter<SessionDialogs.Choice> adapter = new ArrayAdapter<>(this,android.R.layout.simple_list_item_1);
+        Ui.styleCompactListView(this, list);
+        int maxH = Math.round(getResources().getDisplayMetrics().heightPixels * 0.48f);
+        form.addView(list, Ui.lp(Ui.MATCH, maxH));
+        ArrayAdapter<JSONObject> adapter = new ArrayAdapter<JSONObject>(this, 0) {
+            @Override
+            public android.view.View getView(int position, android.view.View convertView, android.view.ViewGroup parent) {
+                JSONObject u = getItem(position);
+                if (u == null) return new android.view.View(AgentConversationActivity.this);
+                String uid = u.optString("uid", "");
+                String title = u.optString("title", "");
+                String type = u.optString("type", "");
+                String status = u.optString("status", "");
+                return Ui.compactPickerRow(
+                        AgentConversationActivity.this,
+                        title.isEmpty() ? uid : title,
+                        uid,
+                        status.isEmpty() ? null : Labels.of(AgentConversationActivity.this, status),
+                        Ui.typeColor(AgentConversationActivity.this, type),
+                        Ui.statusColor(AgentConversationActivity.this, status),
+                        Ui.statusSoft(AgentConversationActivity.this, status),
+                        false,
+                        false,
+                        true);
+            }
+        };
         list.setAdapter(adapter);
-        AlertDialog dialog = new ArkDialogs.Platform(this).setTitle(R.string.session_attach_unit)
-                .setView(form).setNegativeButton(R.string.cancel,null).create();
+        WorkspaceSheet dialog = new WorkspaceSheet(this, R.string.session_attach_unit);
+        dialog.body.addView(form);
         list.setOnItemClickListener((parent, view, position, id) -> {
-            SessionDialogs.Choice selected = adapter.getItem(position);
-            if (selected != null) selected.open.run();
+            JSONObject selected = adapter.getItem(position);
+            if (selected != null) {
+                String uid = selected.optString("uid", "");
+                if (!uid.isEmpty()) {
+                    refs.add(uid);
+                    renderRefs();
+                }
+            }
             dialog.dismiss();
         });
         class Search implements TextWatcher {
@@ -335,9 +367,7 @@ public final class AgentConversationActivity extends BaseActivity {
                             for (JSONObject unit : SessionThread.objects(data.optJSONArray("items"))) {
                                 String uid=unit.optString("uid");
                                 if (uid.isEmpty() || refs.contains(uid) || unit.optBoolean("archived")) continue;
-                                adapter.add(new SessionDialogs.Choice(uid+" · "+unit.optString("title"),() -> {
-                                    refs.add(uid); renderRefs();
-                                }));
+                                adapter.add(unit);
                             }
                         }, error -> { if (ticket == version && dialog.isShowing()) toastError(error); });
                 search.postDelayed(pending,160);

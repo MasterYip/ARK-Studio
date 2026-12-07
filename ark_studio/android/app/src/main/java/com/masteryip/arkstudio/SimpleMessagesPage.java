@@ -876,7 +876,7 @@ final class SimpleMessagesPage extends ShellActivity.Page {
                     host.addView(insetDivider(16));
                     String title = formatBannerTitle(R.string.simple_msg_waiting_banner, R.string.simple_msg_waiting, item.title);
                     CharSequence sub = !item.body.isEmpty()
-                            ? MarkdownView.spannedPreview(a, item.body)
+                            ? MarkdownView.spannedSingleLinePreview(a, item.body)
                             : formatBannerSub(R.string.simple_msg_waiting_sub, 1);
                     int pillFg = Ui.semWarn(a);
                     int pillBg = Ui.semWarnBg(a);
@@ -918,7 +918,7 @@ final class SimpleMessagesPage extends ShellActivity.Page {
                     host.addView(insetDivider(16));
                     String title = formatBannerTitle(R.string.simple_msg_error_banner, R.string.simple_msg_errors, item.title);
                     CharSequence sub = !item.body.isEmpty()
-                            ? MarkdownView.spannedPreview(a, item.body)
+                            ? MarkdownView.spannedSingleLinePreview(a, item.body)
                             : formatBannerSub(R.string.simple_msg_error_sub, 1);
                     int redFg = Ui.semError(a);
                     int redBg = Ui.semErrorBg(a);

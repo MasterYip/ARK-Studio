@@ -28,6 +28,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"sort"
 	"strconv"
@@ -661,7 +662,76 @@ type agyParentSubagentEntry struct {
 	ConversationID string
 	LogURI         string
 	CreatedAt      string
+	CompletedAt    string
 	StepIndex      int64
+}
+
+// agySubagentResolveSlack tolerates parallel invoke_subagent batches where
+// earlier calls start 30-120s+ before agy flushes the batch's step_update events.
+const agySubagentResolveSlack = 3 * time.Minute
+
+var (
+	agyActiveSubagentCountRe = regexp.MustCompile(`(?i)You have (\d+) active subagent`)
+	agyKilledRolesRe         = regexp.MustCompile(`(?im)^Killed roles:\s*(.+)$`)
+)
+
+func agyEntryEffectiveTime(e agyParentSubagentEntry) (time.Time, bool) {
+	tCreated, okC := agyParseTime(e.CreatedAt)
+	tDone, okD := agyParseTime(e.CompletedAt)
+	switch {
+	case okC && okD:
+		if tDone.After(tCreated) {
+			return tDone, true
+		}
+		return tCreated, true
+	case okD:
+		return tDone, true
+	case okC:
+		return tCreated, true
+	default:
+		return time.Time{}, false
+	}
+}
+
+// agyParseManageSubagentsList extracts subagent rows from manage_subagents(Action="list")
+// output and reports whether the snapshot is authoritative/complete (i.e. not truncated
+// and matches any declared active count).
+func agyParseManageSubagentsList(text string) ([]*pyjson.Object, bool) {
+	trimmed := strings.TrimSpace(text)
+	if trimmed == "" || strings.Contains(trimmed, "<truncated") || strings.Contains(trimmed, "The tool's output was truncated") {
+		return nil, false
+	}
+	raw := agyExtractJSONArray(trimmed)
+	rows := make([]*pyjson.Object, 0, len(raw))
+	for _, r := range raw {
+		if elem, ok := r.(*pyjson.Object); ok {
+			rows = append(rows, elem)
+		}
+	}
+	if m := agyActiveSubagentCountRe.FindStringSubmatch(trimmed); m != nil {
+		if expected, err := strconv.Atoi(m[1]); err == nil {
+			return rows, len(rows) == expected
+		}
+	}
+	if strings.HasPrefix(trimmed, "[") && strings.HasSuffix(trimmed, "]") {
+		return rows, true
+	}
+	return rows, false
+}
+
+func agyExtractKilledRoles(text string) []string {
+	m := agyKilledRolesRe.FindStringSubmatch(text)
+	if m == nil {
+		return nil
+	}
+	parts := strings.Split(m[1], ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if r := strings.TrimSpace(p); r != "" {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 type agyManagedSubagentState struct {
@@ -800,6 +870,7 @@ func (idx *agyParentIndex) sync() {
 						ConversationID: cid,
 						LogURI:         uri,
 						CreatedAt:      rec.CreatedAt,
+						CompletedAt:    matchGroup(agyCompletedAtRe, rec.Content),
 						StepIndex:      rec.StepIndex,
 					})
 				}
@@ -835,13 +906,21 @@ func (idx *agyParentIndex) sync() {
 					}
 				}
 			default: // "list" or ""
-				for _, rawElem := range agyExtractJSONArray(rec.Content) {
-					elem, ok := rawElem.(*pyjson.Object)
-					if !ok {
-						continue
+				rows, complete := agyParseManageSubagentsList(rec.Content)
+				if !complete && len(rows) == 0 {
+					for _, rawElem := range agyExtractJSONArray(rec.Content) {
+						if elem, ok := rawElem.(*pyjson.Object); ok {
+							rows = append(rows, elem)
+						}
 					}
+				}
+				present := make(map[string]bool, len(rows))
+				for _, elem := range rows {
 					cid := firstString(elem, "conversationId", "conversation_id", "id")
 					st := agyMapManageSubagentState(firstString(elem, "state", "status"))
+					if cid != "" {
+						present[cid] = true
+					}
 					if cid == "" || st == "" {
 						continue
 					}
@@ -854,6 +933,21 @@ func (idx *agyParentIndex) sync() {
 						LastAt:     firstNonEmpty(lastAt, rec.CreatedAt),
 						LogURI:     uri,
 						ObservedAt: rec.CreatedAt,
+					}
+				}
+				if complete {
+					for _, e := range idx.entries {
+						if e.ConversationID == "" || present[e.ConversationID] {
+							continue
+						}
+						if prev, ok := idx.states[e.ConversationID]; !ok || prev.Status == "" || prev.Status == "running" {
+							idx.states[e.ConversationID] = agyManagedSubagentState{
+								Status:     "stopped",
+								Detail:     "not_active",
+								LastAt:     rec.CreatedAt,
+								ObservedAt: rec.CreatedAt,
+							}
+						}
 					}
 				}
 			}
@@ -970,13 +1064,22 @@ func agyManagedStatesFromItems(items []*pyjson.Object) map[string]agyManagedSuba
 				}
 			}
 		case "list", "":
-			for _, rawElem := range agyExtractJSONArray(strOr(it.Value("output"))) {
-				elem, ok := rawElem.(*pyjson.Object)
-				if !ok {
-					continue
+			outText := strOr(it.Value("output"))
+			rows, complete := agyParseManageSubagentsList(outText)
+			if !complete && len(rows) == 0 {
+				for _, rawElem := range agyExtractJSONArray(outText) {
+					if elem, ok := rawElem.(*pyjson.Object); ok {
+						rows = append(rows, elem)
+					}
 				}
+			}
+			present := make(map[string]bool, len(rows))
+			for _, elem := range rows {
 				cid := firstString(elem, "conversationId", "conversation_id", "id")
 				st := agyMapManageSubagentState(firstString(elem, "state", "status"))
+				if cid != "" {
+					present[cid] = true
+				}
 				if cid == "" || st == "" {
 					continue
 				}
@@ -989,6 +1092,21 @@ func agyManagedStatesFromItems(items []*pyjson.Object) map[string]agyManagedSuba
 					LastAt:     firstNonEmpty(lastAt, at),
 					LogURI:     uri,
 					ObservedAt: at,
+				}
+			}
+			if complete {
+				for _, cid := range seenOrder {
+					if present[cid] {
+						continue
+					}
+					if prev, ok := out[cid]; !ok || prev.Status == "" || prev.Status == "running" {
+						out[cid] = agyManagedSubagentState{
+							Status:     "stopped",
+							Detail:     "not_active",
+							LastAt:     at,
+							ObservedAt: at,
+						}
+					}
 				}
 			}
 		}
@@ -1080,8 +1198,8 @@ func agyResolveParentSubagentSince(parentConvID, geminiDir string, args *pyjson.
 		if e.ConversationID != "" && used[e.ConversationID] {
 			return false
 		}
-		if !minCreatedAt.IsZero() && e.CreatedAt != "" {
-			if ts, ok := agyParseTime(e.CreatedAt); ok && ts.Before(minCreatedAt) {
+		if !minCreatedAt.IsZero() {
+			if ts, ok := agyEntryEffectiveTime(e); ok && ts.Before(minCreatedAt) {
 				return false
 			}
 		}
@@ -1261,9 +1379,41 @@ func (m *Manager) antigravityReconcileTranscript(s *Session, b *transcriptBuilde
 	if pm := agyParentManagedStates(fallbackParentConv, geminiDir); len(pm) > 0 {
 		agyMergeManagedStates(managed, pm)
 	}
+	// Track the latest authoritative 0-active manage_subagents(list) snapshot and
+	// explicit "Killed roles:" notices so even subagents whose conversation_id could
+	// not be resolved from disk never stay stuck as running after being killed/cleared.
+	lastZeroListIdx := -1
+	lastZeroListAt := ""
+	killedRoleIdx := map[string]int{}
+	killedRoleAt := map[string]string{}
+	for idx, it := range b.items {
+		if it == nil || it.Value("type") != "tool" || pytext.Lower(strOr(it.Value("name"))) != "manage_subagents" || strOr(it.Value("status")) == "error" {
+			continue
+		}
+		in := objOr(it.Value("input"))
+		action := pytext.Lower(firstString(in, "Action", "action"))
+		at := strOr(or(it.Value("completed_at"), it.Value("at")))
+		outText := strOr(it.Value("output"))
+		switch action {
+		case "list", "":
+			if rows, complete := agyParseManageSubagentsList(outText); complete && len(rows) == 0 {
+				lastZeroListIdx = idx
+				lastZeroListAt = at
+			}
+		case "kill":
+			for _, role := range agyExtractKilledRoles(outText) {
+				key := strings.ToLower(role)
+				killedRoleIdx[key] = idx
+				killedRoleAt[key] = at
+			}
+		case "kill_all":
+			lastZeroListIdx = idx
+			lastZeroListAt = at
+		}
+	}
 
 	changed := false
-	for _, it := range b.items {
+	for idx, it := range b.items {
 		if it.Value("type") != "tool" || pytext.Lower(strOr(it.Value("name"))) != "invoke_subagent" {
 			continue
 		}
@@ -1280,7 +1430,7 @@ func (m *Manager) antigravityReconcileTranscript(s *Session, b *transcriptBuilde
 			var minCreatedAt time.Time
 			if alive {
 				if callAt, ok := agyParseTime(strOr(it.Value("at"))); ok {
-					minCreatedAt = callAt.Add(-15 * time.Second)
+					minCreatedAt = callAt.Add(-agySubagentResolveSlack)
 				}
 			}
 			if entry, ok := agyResolveParentSubagentSince(pConv, geminiDir, input, used, minCreatedAt); ok {
@@ -1447,6 +1597,8 @@ func (m *Manager) antigravityReconcileTranscript(s *Session, b *transcriptBuilde
 			}
 		} else if curStatus == "running" {
 			stale := !alive
+			reason := "interrupted"
+			endedAt := ""
 			if !stale && !turnAt.IsZero() {
 				if stAt := strOr(or(task.Value("started_at"), it.Value("at"))); stAt != "" {
 					if t, err := time.Parse(time.RFC3339Nano, stAt); err == nil && t.Before(turnAt.Add(-5*time.Second)) {
@@ -1454,14 +1606,30 @@ func (m *Manager) antigravityReconcileTranscript(s *Session, b *transcriptBuilde
 					}
 				}
 			}
+			if !stale && idx < lastZeroListIdx {
+				stale = true
+				reason = "not_active"
+				endedAt = lastZeroListAt
+			}
+			if !stale {
+				roleKey := strings.ToLower(firstString(input, "Role", "role", "description"))
+				if roleKey != "" {
+					if kIdx, ok := killedRoleIdx[roleKey]; ok && idx < kIdx {
+						stale = true
+						reason = "killed"
+						endedAt = killedRoleAt[roleKey]
+					}
+				}
+			}
 			if stale {
-				task.Set("status", "stopped").Set("reason", "interrupted")
+				task.Set("status", "stopped").Set("reason", reason)
 				if !pyjson.Truthy(task.Value("ended_at")) {
-					endedAt := ""
-					if !turnAt.IsZero() {
-						endedAt = turnAt.UTC().Format(time.RFC3339Nano)
-					} else {
-						endedAt = firstNonEmpty(strOr(task.Value("started_at")), strOr(it.Value("at")), NowISO())
+					if endedAt == "" {
+						if !turnAt.IsZero() {
+							endedAt = turnAt.UTC().Format(time.RFC3339Nano)
+						} else {
+							endedAt = firstNonEmpty(strOr(task.Value("started_at")), strOr(it.Value("at")), NowISO())
+						}
 					}
 					if endedAt != "" {
 						task.Set("ended_at", endedAt)
@@ -1615,7 +1783,7 @@ func (m *Manager) antigravityAgentTranscript(s *Session, agent string, ref agyCh
 		var minCreatedAt time.Time
 		if alive {
 			if callAt, ok := agyParseTime(strOr(call.Value("at"))); ok {
-				minCreatedAt = callAt.Add(-15 * time.Second)
+				minCreatedAt = callAt.Add(-agySubagentResolveSlack)
 			}
 		}
 		if entry, ok := agyResolveParentSubagentSince(parentConv, agyGeminiDir(), input, nil, minCreatedAt); ok {
@@ -2218,7 +2386,7 @@ func (m *Manager) antigravitySubagentsScanLocked(s *Session, st *agyLiveState, l
 			var minCreatedAt time.Time
 			if live {
 				if startedAt, ok := agyParseTime(a.StartedAt); ok {
-					minCreatedAt = startedAt.Add(-15 * time.Second)
+					minCreatedAt = startedAt.Add(-agySubagentResolveSlack)
 				}
 			}
 			if entry, ok := agyResolveParentSubagentSince(st.convID, st.geminiDir, args, used, minCreatedAt); ok {

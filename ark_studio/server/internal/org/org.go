@@ -183,6 +183,9 @@ func Open(path string, readers int) (*Manager, error) {
 	if err == nil {
 		err = migrateInbox(ctx, db)
 	}
+	if err == nil {
+		err = db.Exec(assistantChatSchema) // Go only (assistant_chat.go, T-0415)
+	}
 	if err != nil {
 		db.Close()
 		return nil, err

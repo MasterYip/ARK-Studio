@@ -43,6 +43,12 @@ func IsValueError(err error) bool {
 
 func valueErr(msg string) error { return &PyError{"ValueError", msg} }
 
+// SteerInput is one mid-turn user steering message with optional attachments (T-0415).
+type SteerInput struct {
+	Message     string
+	Attachments []Attachment
+}
+
 // Env is one chat request: the project, its store and the effective config.
 type Env struct {
 	Ctx         context.Context
@@ -57,7 +63,11 @@ type Env struct {
 	HistoryUser *string
 	// HistoryLegacy adds the pre-v10 rows (empty user): local mode only.
 	HistoryLegacy bool
-	Who           store.Who
+	// HistoryLoader overrides project-local store.ChatHistory (used for unified per-user Assistant session, T-0415).
+	HistoryLoader func(ctx context.Context, limit int) ([]*pyjson.Object, error)
+	// Ephemeral skips loading conversation history (used by AI Search and one-shot calls, T-0415).
+	Ephemeral bool
+	Who       store.Who
 	// Scope is the person's other projects (nil: the current project only).
 	Scope *Scope
 	// Docs is the loaded embedded/disk product documentation set (optional).
@@ -68,6 +78,28 @@ type Env struct {
 	// Actor names the tool writes in the activity log (Go only; default
 	// "assistant:deepseek"; scheduled tasks use their own).
 	Actor string
+	// DrainSteer pops any mid-turn user steering messages queued while the
+	// assistant is running (optional).
+	DrainSteer func() []SteerInput
+	// HasSteer reports whether at least one mid-turn steering message is waiting
+	// without consuming it (optional).
+	HasSteer func() bool
+	// Attachments carries optional user-uploaded images and files for the current turn (T-0406).
+	Attachments []Attachment
+}
+
+func (e *Env) drainSteer() []SteerInput {
+	if e.DrainSteer == nil {
+		return nil
+	}
+	return e.DrainSteer()
+}
+
+func (e *Env) hasSteer() bool {
+	if e.HasSteer == nil {
+		return false
+	}
+	return e.HasSteer()
 }
 
 func (e *Env) writeActor() string {
@@ -136,6 +168,34 @@ func isAbs(p string) bool {
 	return rest != "" && rest[0] == '\\'
 }
 
+func apiProviderLabel(baseURL string) string {
+	low := strings.ToLower(strings.TrimSpace(baseURL))
+	switch {
+	case low == "" || strings.Contains(low, "deepseek"):
+		return "DeepSeek API"
+	case strings.Contains(low, "openai.com"):
+		return "OpenAI API"
+	case strings.Contains(low, "openrouter.ai"):
+		return "OpenRouter API"
+	case strings.Contains(low, "anthropic"):
+		return "Anthropic API"
+	case strings.Contains(low, "dashscope") || strings.Contains(low, "aliyun"):
+		return "DashScope API"
+	case strings.Contains(low, "generativelanguage.googleapis"):
+		return "Gemini API"
+	case strings.Contains(low, "siliconflow"):
+		return "SiliconFlow API"
+	case strings.Contains(low, "moonshot"):
+		return "Moonshot API"
+	case strings.Contains(low, "bigmodel.cn"):
+		return "Zhipu API"
+	case strings.Contains(low, "://localhost") || strings.Contains(low, "://127."):
+		return "Local OpenAI API"
+	default:
+		return "OpenAI-Compatible API"
+	}
+}
+
 // HarnessStatus is harness_status(config); config nil reads the global
 // configuration (deepseek_config()).
 func HarnessStatus(config *pyjson.Object) (*pyjson.Object, error) {
@@ -163,8 +223,15 @@ func HarnessStatus(config *pyjson.Object) (*pyjson.Object, error) {
 			"note", "ARK_DSH_COMMAND is configured but not on PATH; using the local harness."), nil
 	}
 	if pyjson.Truthy(config.Value("api_key")) && forced != "local" {
-		return pyjson.NewObject("mode", "deepseek", "label", "DeepSeek API · "+pyjson.Str(config.Value("model")),
-			"model", config.Value("model"), "reasoning_effort", config.Value("reasoning_effort"), "available", true,
+		baseURL := pyjson.Str(config.Value("base_url"))
+		model := pyjson.Str(config.Value("model"))
+		provider := apiProviderLabel(baseURL)
+		label := provider
+		if model != "" {
+			label = provider + " · " + model
+		}
+		return pyjson.NewObject("mode", "deepseek", "label", label, "provider", provider,
+			"base_url", baseURL, "model", config.Value("model"), "reasoning_effort", config.Value("reasoning_effort"), "available", true,
 			"note", "OpenAI-compatible API from Settings → Assistant API; server-side tool calling with reasoning."), nil
 	}
 	return pyjson.NewObject("mode", "local", "label", "Local ARK harness", "available", true,

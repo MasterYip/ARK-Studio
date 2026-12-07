@@ -1679,25 +1679,50 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
     private void findNode() {
         if (scene == null) return;
         LinearLayout form = Ui.column(a);
+        form.setPadding(Ui.dp(a, 10), Ui.dp(a, 6), Ui.dp(a, 10), Ui.dp(a, 6));
         EditText input = Ui.input(a, a.getString(R.string.graph_query), InputType.TYPE_CLASS_TEXT);
-        form.addView(input);
+        input.setSingleLine(true);
+        input.setTextSize(13f);
+        input.setPadding(Ui.dp(a, 10), Ui.dp(a, 7), Ui.dp(a, 10), Ui.dp(a, 7));
+        form.addView(input, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 0, 0, 6));
         ListView list = new ListView(a);
-        form.addView(list, Ui.lp(Ui.MATCH, Ui.dp(a, 260)));
+        Ui.styleCompactListView(a, list);
+        int maxH = Math.round(a.getResources().getDisplayMetrics().heightPixels * 0.48f);
+        form.addView(list, Ui.lp(Ui.MATCH, maxH));
 
         List<GraphModel.Node> pool = new ArrayList<>();
         for (GraphModel.Box box : scene.boxes) pool.add(box.node);
         List<GraphModel.Node> matches = new ArrayList<>();
+        ArrayAdapter<GraphModel.Node> adapter = new ArrayAdapter<GraphModel.Node>(a, 0, matches) {
+            @Override
+            public View getView(int position, View convertView, android.view.ViewGroup parent) {
+                GraphModel.Node node = getItem(position);
+                if (node == null) return new View(a);
+                String status = node.status == null ? "" : node.status;
+                String statusLabel = status.isEmpty() ? null : Labels.of(a, status);
+                return Ui.compactPickerRow(
+                        a,
+                        node.title == null || node.title.isEmpty() ? node.uid : node.title,
+                        node.uid,
+                        statusLabel,
+                        Ui.typeColor(a, node.type),
+                        Ui.statusColor(a, status),
+                        Ui.statusSoft(a, status),
+                        false,
+                        false,
+                        true);
+            }
+        };
+        list.setAdapter(adapter);
         Runnable refresh = () -> {
             String q = input.getText().toString().trim().toLowerCase(Locale.ROOT);
             matches.clear();
-            List<String> labels = new ArrayList<>();
             for (GraphModel.Node node : pool) {
                 if (node.searchable.contains(q)) {
                     matches.add(node);
-                    labels.add(node.uid + " · " + node.title);
                 }
             }
-            list.setAdapter(new ArrayAdapter<>(a, android.R.layout.simple_list_item_1, labels));
+            adapter.notifyDataSetChanged();
         };
         input.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
@@ -1705,19 +1730,17 @@ final class SimpleMapPage extends ShellActivity.Page implements GraphCanvas.List
             @Override public void afterTextChanged(Editable s) {}
         });
         refresh.run();
-        AlertDialog dialog = new ArkDialogs.Platform(a)
-                .setTitle(R.string.graph_find)
-                .setView(form)
-                .setNegativeButton(R.string.cancel, null)
-                .create();
+        WorkspaceSheet sheet = new WorkspaceSheet(a, R.string.graph_find);
+        sheet.body.addView(form);
         list.setOnItemClickListener((p, v, pos, id) -> {
-            GraphModel.Node n = matches.get(pos);
-            dialog.dismiss();
+            GraphModel.Node n = adapter.getItem(pos);
+            if (n == null) return;
+            sheet.dismiss();
             selected = n.uid;
             if (usesSharedGraph() && force != null) force.locate(n.uid);
             else ganttCanvas.select(n.uid, true);
         });
-        dialog.show();
+        sheet.show();
     }
 
     // --------------------------------------------------- Loading & Overlays

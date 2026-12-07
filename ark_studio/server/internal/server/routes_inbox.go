@@ -86,6 +86,7 @@ type inboxState struct {
 	recent   map[string][]time.Time // token id -> pushes in the last minute
 	timers   map[string]*time.Timer // user id -> pending triage
 	running  map[string]bool        // user id -> triage running
+	dirty    map[string]bool        // user id -> new items arrived while triage was running
 	tried    map[string]time.Time   // item id -> last triage attempt
 	acceptMu sync.Mutex
 	failures *failureLimiter
@@ -96,6 +97,7 @@ func (s *inboxState) init() {
 		s.recent = map[string][]time.Time{}
 		s.timers = map[string]*time.Timer{}
 		s.running = map[string]bool{}
+		s.dirty = map[string]bool{}
 		s.tried = map[string]time.Time{}
 		s.failures = &failureLimiter{buckets: map[string][]float64{}}
 	}

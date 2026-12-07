@@ -270,7 +270,7 @@ final class MobileWorkspaceBar extends LinearLayout {
             } else if (!simpleMode && sessions.state == UnreadBadges.SessionBadge.State.ERROR) {
                 Ui.styleBadgePill(executeBadge, sessions.label, Ui.semErrorSolid(c), Ui.semOnError(c));
             } else {
-                // Simple Mode Messages tab badge always uses the unified unread color (--sem-unread-solid: #C2410C).
+                // Simple Mode Messages tab badge always uses the unified unread color (--sem-unread-solid: #C25400).
                 Ui.styleBadgePill(executeBadge, sessions.label, unreadBg, onUnread);
             }
         }

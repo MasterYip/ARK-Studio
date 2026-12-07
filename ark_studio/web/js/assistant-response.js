@@ -160,7 +160,10 @@ export function followAssistantThread(thread) {
 
 // Shared by the full chat and dock. Keep details and focus intact between deltas.
 export function createAssistantResponse(message, { live = false, onPaint = () => {}, ctx = null, onLocateUi = null } = {}) {
-  let current = message, streaming = live, phase = "thinking", statusText = "", error = message.meta?.error || "";
+  let current = message
+    ? { ...message, meta: { ...(message.meta || {}) } }
+    : { role: "assistant", content: "", meta: {} };
+  let streaming = live, phase = "thinking", statusText = "", error = current.meta?.error || "";
   let manualReasoning = false, queued = false, lastContent = null, lastReasoning = null, lastActionsSig = "";
   const tools = new Map((message.tools || []).map((tool, i) => [String(i), tool]));
   let uiActions = Array.isArray(message.meta?.ui_actions) ? message.meta.ui_actions.filter(isValidUiAction) : [];
@@ -184,11 +187,13 @@ export function createAssistantResponse(message, { live = false, onPaint = () =>
   function paint() {
     queued = false;
     const text = current.content || "", thoughts = current.meta?.reasoning || "";
+    const stopped = !streaming && !error && Boolean(current.meta?.interrupted);
     el.classList.toggle("is-streaming", streaming);
-    el.dataset.phase = streaming ? phase : error ? "error" : "done";
-    status.replaceChildren(icon(error ? "alert" : streaming ? "clock" : "check", "sm"),
+    el.dataset.phase = streaming ? phase : error ? "error" : stopped ? "stopped" : "done";
+    status.replaceChildren(icon(error ? "alert" : streaming ? "clock" : stopped ? "stop" : "check", "sm"),
       document.createTextNode(error ? t("chat.interrupted") : streaming
-        ? statusText || t(phase === "writing" ? "chat.writing" : "chat.thinking") : t("chat.finished")));
+        ? statusText || t(phase === "writing" ? "chat.writing" : "chat.thinking")
+        : stopped ? t("chat.stopped") : t("chat.finished")));
     reasoning.hidden = !thoughts;
     summary.textContent = streaming && phase === "thinking" && !text ? t("chat.thinking") : t("chat.reasoning");
     if (!manualReasoning) reasoning.open = streaming && phase === "thinking" && !text;
@@ -279,6 +284,9 @@ export function createAssistantResponse(message, { live = false, onPaint = () =>
         tools.set(event.id, { ...tools.get(event.id), ...event });
         phase = "tool";
         statusText = event.state === "running" ? toolLabel(event.name) : t("chat.thinking");
+      } else if (event.type === "steer_queued" || event.type === "steer_applied") {
+        phase = "thinking";
+        statusText = t("chat.steer_applied");
       } else if (event.type === "ui_action" && isValidUiAction(event.action)) {
         if (!uiActions.some((a) => a.target_id === event.action.target_id)) {
           uiActions = [...uiActions, event.action];
@@ -289,7 +297,8 @@ export function createAssistantResponse(message, { live = false, onPaint = () =>
       schedule();
     },
     finish(final = current) {
-      current = final; streaming = false; tools.clear();
+      current = final ? { ...final, meta: { ...(final.meta || {}) } } : current;
+      streaming = false; tools.clear();
       (final.tools || []).forEach((tool, i) => tools.set(String(i), tool));
       if (Array.isArray(final.meta?.ui_actions) && final.meta.ui_actions.length) {
         uiActions = final.meta.ui_actions.filter(isValidUiAction);

@@ -2,7 +2,10 @@ package com.masteryip.arkstudio;
 
 import android.content.Context;
 import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.LayerDrawable;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
@@ -101,11 +104,39 @@ public final class ZhihuReviewCardView {
     }
 
     /**
+     * Unified card/row background shared by Home feed cards, Hot-list rows, and Message category
+     * rows (T-0407 / D-0205), driven strictly by ARK's Unified Semantic Color System
+     * ({@link Ui#semUnread(Context)} & {@link Ui#semUnreadBg(Context)}, honoring {@link ArkTheme}
+     * personal palette overrides): unread rows show a subtle semantic unread tint + crisp 3dp left
+     * vertical accent stripe without needing a redundant "Unread" tag pill; read rows use flat
+     * {@link #zhihuSurface(Context)}.
+     */
+    public static Drawable cardBackground(Context c, boolean unread) {
+        int surface = zhihuSurface(c);
+        if (!unread) {
+            return new ColorDrawable(surface);
+        }
+        int unreadAccent = Ui.semUnread(c);
+        int unreadBgToken = Ui.semUnreadBg(c);
+        int tinted = Ui.isDark(c)
+                ? ColorUtils.blendARGB(surface, unreadBgToken, 0.45f)
+                : unreadBgToken;
+        LayerDrawable layer = new LayerDrawable(new Drawable[]{
+                new ColorDrawable(tinted),
+                new ColorDrawable(unreadAccent)
+        });
+        layer.setLayerWidth(1, Ui.dp(c, 3));
+        layer.setLayerGravity(1, Gravity.START | Gravity.FILL_VERTICAL);
+        return layer;
+    }
+
+    /**
      * In-place live-sync view handle attached via {@link View#setTag(Object)} so background auto-sync
      * updates unread markers, status badges, comment counts, and round/time labels immediately
      * without reordering cards or disturbing scroll position.
      */
     static final class LiveStateHandle {
+        final View cardRoot;
         final View unreadDot;
         final TextView unreadPill;
         final View freshBadge;
@@ -116,6 +147,7 @@ public final class ZhihuReviewCardView {
         final boolean isHotCommentPill;
 
         LiveStateHandle(
+                View cardRoot,
                 View unreadDot,
                 TextView unreadPill,
                 View freshBadge,
@@ -124,6 +156,7 @@ public final class ZhihuReviewCardView {
                 TextView footerMeta,
                 TextView heatView,
                 boolean isHotCommentPill) {
+            this.cardRoot = cardRoot;
             this.unreadDot = unreadDot;
             this.unreadPill = unreadPill;
             this.freshBadge = freshBadge;
@@ -137,6 +170,7 @@ public final class ZhihuReviewCardView {
         void updateInPlace(Context c, SimpleFeedModel.FeedItem item, long nowMs) {
             if (c == null || item == null) return;
             int unreadVis = item.unread ? View.VISIBLE : View.GONE;
+            if (cardRoot != null) cardRoot.setBackground(cardBackground(c, item.unread));
             if (unreadDot != null) unreadDot.setVisibility(unreadVis);
             if (unreadPill != null) unreadPill.setVisibility(unreadVis);
             if (freshBadge != null) {
@@ -171,6 +205,7 @@ public final class ZhihuReviewCardView {
 
         void markHandled(Context c) {
             if (c == null) return;
+            if (cardRoot != null) cardRoot.setBackground(cardBackground(c, false));
             if (unreadDot != null) unreadDot.setVisibility(View.GONE);
             if (unreadPill != null) unreadPill.setVisibility(View.GONE);
             if (freshBadge != null) freshBadge.setVisibility(View.GONE);
@@ -214,31 +249,20 @@ public final class ZhihuReviewCardView {
             long nowMs,
             Runnable onClick) {
         LinearLayout card = Ui.column(a);
-        card.setBackgroundColor(zhihuSurface(a));
+        card.setBackground(cardBackground(a, item.unread));
         boolean dark = Ui.isDark(a);
         card.setPadding(Ui.dp(a, 16), Ui.dp(a, dark ? 14 : 15), Ui.dp(a, 16), Ui.dp(a, dark ? 13 : 14));
         card.setLayoutParams(Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 0, 0, dark ? 6 : 0));
 
-        // Row 1: 17sp Bold title + inline status badge + red unread dot
+        // Row 1: 16.5sp Bold title + inline status badge (unread state is highlighted on the card itself, no redundant unread tag)
         LinearLayout titleRow = Ui.row(a);
         titleRow.setGravity(Gravity.TOP);
-        View unreadDot = Ui.unreadDot(a, Ui.semUnread(a), false);
-        LinearLayout.LayoutParams dotLp = (LinearLayout.LayoutParams) unreadDot.getLayoutParams();
-        dotLp.topMargin = Ui.dp(a, 7);
-        unreadDot.setVisibility(item.unread ? View.VISIBLE : View.GONE);
-        titleRow.addView(unreadDot, dotLp);
 
         TextView title = Ui.label(a, item.title, 16.5f, zhihuTitle(a), true);
         title.setMaxLines(2);
         title.setEllipsize(TextUtils.TruncateAt.END);
         title.setLineSpacing(Ui.dp(a, 2.5f), 1f);
         titleRow.addView(title, Ui.lp(0, Ui.WRAP, 1));
-
-        int redFg = Ui.isDark(a) ? 0xFFF87171 : 0xFFEF4444;
-        int redBg = ColorUtils.setAlphaComponent(redFg, Ui.isDark(a) ? 46 : 24);
-        TextView unreadPill = compactPill(a, a.getString(R.string.simple_unread_badge), redFg, redBg);
-        unreadPill.setVisibility(item.unread ? View.VISIBLE : View.GONE);
-        titleRow.addView(unreadPill, Ui.margins(a, Ui.WRAP, Ui.WRAP, 6, 3, 0, 0));
 
         TextView badge = kindChip(a, item);
         titleRow.addView(badge, Ui.margins(a, Ui.WRAP, Ui.WRAP, 6, 2, 0, 0));
@@ -254,10 +278,14 @@ public final class ZhihuReviewCardView {
         authorTap.setGravity(Gravity.CENTER_VERTICAL);
         authorTap.setPadding(0, Ui.dp(a, 2), Ui.dp(a, 4), Ui.dp(a, 2));
         authorTap.setBackground(Ui.rounded(Color.TRANSPARENT, 0, a, 6));
-        authorTap.addView(monogramAvatar(a, sourceName, 20),
+        authorTap.addView(AvatarViews.create(a, sourceName, item.rawAuthor, item.authorIsAgent, 20),
                 Ui.margins(a, Ui.dp(a, 20), Ui.dp(a, 20), 0, 0, 7, 0));
-        TextView authorView = Ui.oneLine(Ui.mediumLabel(a, sourceName, 13f, zhihuTitle(a)));
+        TextView authorView = Ui.oneLine(Ui.mediumLabel(a, sourceName, 13f,
+                item.authorIsAgent ? zhihuBlue(a) : zhihuTitle(a)));
         authorTap.addView(authorView, Ui.lp(Ui.WRAP, Ui.WRAP));
+        if (item.authorIsAgent) {
+            authorTap.addView(AvatarViews.aiBadge(a), Ui.margins(a, Ui.WRAP, Ui.WRAP, 5, 0, 0, 0));
+        }
         authorTap.setContentDescription(a.getString(R.string.simple_open_author_dialog, sourceName));
         Ui.clickable(authorTap, v -> SimpleFeedPage.openAuthorDialog(a, item));
         authorRow.addView(authorTap, Ui.lp(Ui.WRAP, Ui.WRAP));
@@ -284,22 +312,17 @@ public final class ZhihuReviewCardView {
                 String impText = SimpleFeedModel.IMPORTANCE_P0.equals(item.importance)
                         ? SimpleFeedModel.IMPORTANCE_P0
                         : a.getString(R.string.simple_badge_important);
-                int critFg = 0xFFFF4D4F;
-                int critBg = ColorUtils.setAlphaComponent(critFg, Ui.isDark(a) ? 46 : 24);
-                authorRow.addView(compactPill(a, impText, critFg, critBg),
+                authorRow.addView(compactPill(a, impText, Ui.semError(a), Ui.semErrorBg(a)),
                         Ui.margins(a, Ui.WRAP, Ui.WRAP, 6, 0, 0, 0));
             } else if (item.isHighImportance()) {
                 String impText = SimpleFeedModel.IMPORTANCE_P1.equals(item.importance)
                         ? SimpleFeedModel.IMPORTANCE_P1
                         : a.getString(R.string.simple_badge_important);
-                int amberFg = 0xFFD97706;
-                int amberBg = ColorUtils.setAlphaComponent(amberFg, Ui.isDark(a) ? 46 : 24);
-                authorRow.addView(compactPill(a, impText, amberFg, amberBg),
+                authorRow.addView(compactPill(a, impText, Ui.semWarn(a), Ui.semWarnBg(a)),
                         Ui.margins(a, Ui.WRAP, Ui.WRAP, 6, 0, 0, 0));
             }
-            int freshFg = 0xFFEF4444;
-            int freshBg = ColorUtils.setAlphaComponent(freshFg, Ui.isDark(a) ? 44 : 22);
-            freshBadgeView = compactPill(a, a.getString(R.string.simple_badge_new), freshFg, freshBg);
+            freshBadgeView = compactPill(a, a.getString(R.string.simple_badge_new),
+                    Ui.semUnread(a), Ui.semUnreadBg(a));
             freshBadgeView.setVisibility(item.unread && item.isFresh(nowMs) ? View.VISIBLE : View.GONE);
             authorRow.addView(freshBadgeView, Ui.margins(a, Ui.WRAP, Ui.WRAP, 4, 0, 0, 0));
         }
@@ -429,7 +452,7 @@ public final class ZhihuReviewCardView {
         card.addView(footer, Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 9, 0, 0));
 
         card.setTag(new LiveStateHandle(
-                unreadDot, unreadPill, freshBadgeView, badge, commentCountLabel, footerMeta, null, false));
+                card, null, null, freshBadgeView, badge, commentCountLabel, footerMeta, null, false));
         Ui.clickable(card, v -> {
             if (onClick != null) onClick.run();
         });
@@ -510,7 +533,7 @@ public final class ZhihuReviewCardView {
             Runnable onClick) {
         LinearLayout row = Ui.row(a);
         row.setGravity(Gravity.TOP);
-        row.setBackgroundColor(zhihuSurface(a));
+        row.setBackground(cardBackground(a, item.unread));
         row.setPadding(Ui.dp(a, 12), Ui.dp(a, 13), Ui.dp(a, 16), Ui.dp(a, 13));
         row.setLayoutParams(Ui.margins(a, Ui.MATCH, Ui.WRAP, 0, 0, 0, Ui.isDark(a) ? 1 : 0));
 
@@ -556,12 +579,6 @@ public final class ZhihuReviewCardView {
                 a.getString(R.string.simple_hot_heat, heat), 12f, zhihuMuted(a)));
         metaRow.addView(heatView, Ui.margins(a, Ui.WRAP, Ui.WRAP, 0, 0, 8, 0));
 
-        int hotRedFg = Ui.isDark(a) ? 0xFFF87171 : 0xFFEF4444;
-        int hotRedBg = ColorUtils.setAlphaComponent(hotRedFg, Ui.isDark(a) ? 46 : 24);
-        TextView hotUnreadPill = compactPill(a, a.getString(R.string.simple_unread_badge), hotRedFg, hotRedBg);
-        hotUnreadPill.setVisibility(item.unread ? View.VISIBLE : View.GONE);
-        metaRow.addView(hotUnreadPill, Ui.margins(a, Ui.WRAP, Ui.WRAP, 0, 0, 6, 0));
-
         TextView hotCommentsPill = compactPill(a,
                 a.getString(R.string.simple_hot_comments, Math.max(1, item.commentCount)),
                 zhihuBlue(a), zhihuBlueSoft(a));
@@ -592,7 +609,7 @@ public final class ZhihuReviewCardView {
             View thumb = buildMediaTile(a, item, 0, 0, false);
             row.addView(thumb, Ui.margins(a, Ui.dp(a, 96), Ui.dp(a, 68), 10, 2, 0, 0));
         }
-        row.setTag(new LiveStateHandle(null, hotUnreadPill, null, null, hotCommentsPill, null, heatView, true));
+        row.setTag(new LiveStateHandle(row, null, null, null, null, hotCommentsPill, null, heatView, true));
         Ui.clickable(row, v -> {
             if (onClick != null) onClick.run();
         });

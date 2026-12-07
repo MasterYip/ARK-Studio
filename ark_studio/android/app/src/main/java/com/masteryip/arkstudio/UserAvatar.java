@@ -52,6 +52,20 @@ final class UserAvatar extends FrameLayout {
         if (!path.isEmpty()) Images.load(owner, owner.api, owner.session, owner.api.url(path), size * 2, image);
     }
 
+    void bindDirectAvatarFallback(String username) {
+        if (username == null) return;
+        String clean = username.trim();
+        if (clean.isEmpty() || clean.contains("/") || clean.contains(" ") || owner == null || owner.api == null || owner.session == null) {
+            return;
+        }
+        String path = "/api/users/" + com.masteryip.arkstudio.api.ArkClient.enc(clean) + "/avatar";
+        if (source.equals(path)) return;
+        source = path;
+        image.setTag(null);
+        image.setImageDrawable(null);
+        Images.load(owner, owner.api, owner.session, owner.api.url(path), size * 2, image);
+    }
+
     private static String initials(String name) {
         if (name.isEmpty()) return "?";
         String[] words = name.replaceFirst("^[\\s._@+\\-]+", "").split("[\\s._@+\\-]+");

@@ -9,6 +9,7 @@ package chat
 // the call in the project's activity and stores no chat history.
 
 import (
+	"context"
 	"errors"
 	"regexp"
 	"strings"
@@ -153,6 +154,7 @@ func (h *Handlers) PluginChat(c api.Ctx, body *pyjson.Object, actor string) erro
 	if !pluginChatLimit.allow(c.Actor() + "\x00" + req.Plugin) {
 		return api.Err(429, "Too many AI requests from this plugin; try again in a minute.", "RATE_LIMITED")
 	}
+	c.DetachFromRequestLimits()
 	env := &chat.Env{Ctx: c.RequestContext(), Store: p.Store, ProjectID: p.ID(), ProjectName: p.Name(), ProjectPath: p.Path, Config: config,
 		AgentToken: h.AgentToken(), Who: c.Who(p)}
 	result, err := env.PluginChat(req)
@@ -168,7 +170,9 @@ func (h *Handlers) PluginChat(c api.Ctx, body *pyjson.Object, actor string) erro
 	}
 	proposals, _ := result.Value("proposals").([]any)
 	reads, _ := result.Value("reads").([]any)
-	if err := p.Store.LogActivity(c.Context(), actor, "plugin.ai.chat", nil, pyjson.NewObject(
+	logCtx, logCancel := context.WithTimeout(context.WithoutCancel(c.Context()), 15*time.Second)
+	defer logCancel()
+	if err := p.Store.LogActivity(logCtx, actor, "plugin.ai.chat", nil, pyjson.NewObject(
 		"plugin", req.Plugin, "model", result.Value("model"), "messages", int64(len(req.Messages)),
 		"proposals", int64(len(proposals)), "reads", int64(len(reads)))); err != nil {
 		return err

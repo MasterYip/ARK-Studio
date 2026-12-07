@@ -48,6 +48,7 @@ type BackendDeps struct {
 	CommandRunner func(ctx context.Context, server *pyjson.Object, command string, timeout int) CommandResult
 	LocalRunner   func(ctx context.Context, command string, timeout int) CommandResult
 	ExecRunner    func(ctx context.Context, name string, args []string, stdin []byte, timeout int) CommandResult
+	WorkerBridge  WorkerTunnelBridge
 }
 
 func (d BackendDeps) runRemote(ctx context.Context, server *pyjson.Object, command string, timeout int) CommandResult {
@@ -94,6 +95,8 @@ func BackendFor(server *pyjson.Object, deps BackendDeps) Backend {
 		return &slurmBackend{deps: deps}
 	case "external_script":
 		return &externalScriptBackend{deps: deps}
+	case "worker_tunnel":
+		return &workerTunnelBackend{deps: deps}
 	default:
 		return &sshGPUBackend{deps: deps}
 	}

@@ -506,10 +506,13 @@ public class SimpleBookmarksActivity extends BaseActivity {
                     u.optString("excerpt"),
                     u.optString("body"),
                     u.optString("review_note"));
-            String author = firstNonEmpty(
-                    u.optString("assignee_effective"),
-                    u.optString("assignee"),
-                    u.optString("author"));
+            String author = SimpleFeedModel.extractListRowAuthor(u);
+            if (author.isEmpty()) {
+                SimpleFeedModel.AuthorInfo cachedAuthor = SimpleFeedCache.cachedUnitAuthor(pid, uid);
+                if (cachedAuthor != null && !cachedAuthor.label.isEmpty()) {
+                    author = cachedAuthor.label;
+                }
+            }
             String updatedAt = firstNonEmpty(u.optString("updated_at"), u.optString("created_at"));
             out.add(new BookmarkEntry(pid, pname, uid, title, type, status, body, author, updatedAt, tags, u));
         }
@@ -953,6 +956,8 @@ public class SimpleBookmarksActivity extends BaseActivity {
         String kind = "decision".equalsIgnoreCase(entry.unitType)
                 ? SimpleFeedModel.KIND_DECISION
                 : SimpleFeedModel.KIND_OTHER;
+        SimpleFeedModel.AuthorInfo cachedAuthor = SimpleFeedCache.cachedUnitAuthor(projId, entry.uid);
+        String initialAuthorLabel = cachedAuthor != null ? cachedAuthor.label : entry.author;
         SimpleFeedModel.FeedItem feedItem = new SimpleFeedModel.FeedItem(
                 entry.uid,
                 SimpleFeedModel.TargetKind.UNIT,
@@ -971,7 +976,7 @@ public class SimpleBookmarksActivity extends BaseActivity {
                 entry.status,
                 false,
                 Collections.emptyList(),
-                entry.author,
+                initialAuthorLabel,
                 entry.updatedAt,
                 0,
                 0,

@@ -289,4 +289,50 @@ public class ArkClientTest {
         byte[] raw = Images.bytes(client, base + "api/media/7/thumb", "p1", 4000, 5000);
         assertArrayEquals("{\"ok\":true,\"path\":\"/api/media/7/thumb\"}".getBytes(StandardCharsets.UTF_8), raw);
     }
+
+    @Test
+    public void chatAttachStopAndSteerMatchDetachedAssistantProtocol() throws Exception {
+        List<String> reqs = new ArrayList<>();
+        MiniHttpServer chatServer = new MiniHttpServer(exchange -> {
+            reqs.add(exchange.method + " " + exchange.target + " " + exchange.body);
+            if ("GET".equals(exchange.method) && "/api/chat/stream".equals(exchange.path())) {
+                if (exchange.target.contains("stream_id=idle_1")) {
+                    return json(200, "{\"type\":\"idle\"}\n");
+                }
+                return json(200,
+                        "{\"type\":\"stream_start\",\"stream_id\":\"run_42\"}\n"
+                        + "{\"type\":\"steer_queued\",\"message\":\"focus gpu\"}\n"
+                        + "{\"type\":\"content\",\"text\":\"done\"}\n"
+                        + "{\"type\":\"done\",\"interrupted\":true,\"assistant\":{\"role\":\"assistant\",\"content\":\"done\"}}\n");
+            }
+            if ("/api/chat/stop".equals(exchange.path())) {
+                return json(200, "{\"ok\":true,\"stopped\":true}");
+            }
+            if ("/api/chat/steer".equals(exchange.path())) {
+                return json(200, "{\"ok\":true,\"steered\":true}");
+            }
+            return json(200, "{\"ok\":true}");
+        });
+        try {
+            ArkClient client = new ArkClient("http://127.0.0.1:" + chatServer.port(), "arkm_chat", "p1");
+            List<String> types = new ArrayList<>();
+            JSONObject done = client.chatAttachStream("run_42", ev -> types.add(ev.optString("type")));
+            assertEquals("done", done.optString("type"));
+            assertTrue(done.optBoolean("interrupted"));
+            assertEquals(java.util.Arrays.asList("stream_start", "steer_queued", "content"), types);
+
+            // Idle attach returns cleanly without throwing STREAM_INTERRUPTED
+            JSONObject idle = client.chatAttachStream("idle_1", ev -> {});
+            assertEquals("idle", idle.optString("type"));
+
+            assertTrue(client.chatStop("run_42").optBoolean("stopped"));
+            assertTrue(client.chatSteer(new JSONObject().put("message", "pivot").put("stream_id", "run_42"))
+                    .optBoolean("steered"));
+            assertTrue(reqs.get(0).startsWith("GET /api/chat/stream?stream_id=run_42"));
+            assertTrue(reqs.get(2).contains("\"stream_id\":\"run_42\""));
+            assertTrue(reqs.get(3).contains("\"message\":\"pivot\""));
+        } finally {
+            chatServer.stop();
+        }
+    }
 }

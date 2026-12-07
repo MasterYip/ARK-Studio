@@ -12,7 +12,7 @@
     <color name="ark_on_accent">#FFFFFF</color>
     <color name="ark_danger">#F87171</color>
     <color name="ark_danger_soft">#3B151A</color>
-    <color name="ark_unread_badge">#C2410C</color>
+    <color name="ark_unread_badge">#C25400</color>
     <color name="ark_ok">#34D399</color>
     <color name="ark_ok_soft">#0D2E24</color>
     <color name="ark_warn">#F59E0B</color>
@@ -20,10 +20,10 @@
 
     <!-- Unified Semantic Color System (T-0281 / D-0113 / D-0114, synced with design/color-tokens.json dark) -->
     <color name="ark_sem_unread">#FB923C</color>
-    <color name="ark_sem_unread_solid">#C2410C</color>
+    <color name="ark_sem_unread_solid">#C25400</color>
     <color name="ark_sem_on_unread">#FFFFFF</color>
-    <color name="ark_sem_unread_bg">#3B1C0E</color>
-    <color name="ark_sem_unread_border">#7C2D12</color>
+    <color name="ark_sem_unread_bg">#3B200C</color>
+    <color name="ark_sem_unread_border">#853A08</color>
 
     <color name="ark_sem_seen">#93A2B6</color>
     <color name="ark_sem_seen_solid">#334155</color>

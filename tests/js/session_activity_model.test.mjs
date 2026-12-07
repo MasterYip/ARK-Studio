@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { sessionActivity, toolActivityKind, isWatcherEntry } from "../../ark_studio/web/js/session-activity-model.js";
+import { sessionActivity, toolActivityKind, isWatcherEntry, partitionActivityRows } from "../../ark_studio/web/js/session-activity-model.js";
 
 test("antigravity invoke_subagent stays running until manage_subagents or task update completes it", () => {
   const items = [
@@ -442,4 +442,75 @@ test("codex.close_agent settles spawned receiver threads and foreground Bash tas
   assert.equal(act.subagents.length, 1);
   assert.equal(act.runningSubagents, 0);
   assert.equal(act.subagents[0].status, "stopped");
+});
+
+test("partitionActivityRows folds settled items when active items exist or settled list is long (T-0409)", () => {
+  const rows = [
+    { key: "r1", status: "running" },
+    { key: "r2", status: "running" },
+    { key: "s1", status: "stopped" },
+    { key: "s2", status: "completed" },
+    { key: "s3", status: "failed" },
+  ];
+  const withRunning = partitionActivityRows(rows);
+  assert.deepEqual(withRunning.visible.map((r) => r.key), ["r1", "r2"]);
+  assert.deepEqual(withRunning.folded.map((r) => r.key), ["s1", "s2", "s3"]);
+
+  const manySettled = partitionActivityRows([
+    { key: "s1", status: "stopped" },
+    { key: "s2", status: "stopped" },
+    { key: "s3", status: "stopped" },
+    { key: "s4", status: "completed" },
+    { key: "s5", status: "completed" },
+  ]);
+  assert.deepEqual(manySettled.visible.map((r) => r.key), ["s1", "s2", "s3"]);
+  assert.deepEqual(manySettled.folded.map((r) => r.key), ["s4", "s5"]);
+
+  const fewSettled = partitionActivityRows([
+    { key: "s1", status: "stopped" },
+    { key: "s2", status: "completed" },
+  ]);
+  assert.deepEqual(fewSettled.visible.map((r) => r.key), ["s1", "s2"]);
+  assert.deepEqual(fewSettled.folded, []);
+});
+
+test("manage_subagents(list) empty/authoritative snapshot, Killed roles fallback, and uppercase SYSTEM_MESSAGE tag stripping (T-0413)", () => {
+  const items = [
+    {
+      id: "inv-1", type: "tool", name: "invoke_subagent", status: "ok", at: "2026-12-06T15:11:39Z",
+      input: { Role: "Token Telemetry Engineer", TypeName: "self" },
+      task: { id: "agy-parent-713", type: "agent", background: true, status: "running" },
+    },
+    {
+      id: "inv-2", type: "tool", name: "invoke_subagent", status: "ok", at: "2026-12-06T15:11:39Z",
+      input: { Role: "Cross-Owner Notify Engineer", TypeName: "self" },
+      task: { id: "agy-parent-714", type: "agent", background: true, status: "running" },
+    },
+    {
+      id: "kill-1", type: "tool", name: "manage_subagents", status: "ok", at: "2026-12-06T15:28:22Z",
+      input: { Action: "kill", ConversationIds: ["2fd73f44-2feb-4039-9cd1-eeb5e5ff954f"] },
+      output: "Successfully killed 1 subagent(s) and their descendants.\nKilled roles: Cross-Owner Notify Engineer",
+    },
+    {
+      id: "list-0", type: "tool", name: "manage_subagents", status: "ok", at: "2026-12-07T05:09:00Z",
+      input: { Action: "list" },
+      output: "You have 0 active subagent(s):\n[]",
+    },
+    {
+      id: "inv-3", type: "tool", name: "invoke_subagent", status: "ok", at: "2026-12-07T05:10:00Z",
+      input: { Role: "Fresh Researcher", TypeName: "research" },
+      task: { id: "fresh-conv-3", type: "agent", background: true, status: "running" },
+    },
+    {
+      id: "bg-fail", type: "tool", name: "run_command", status: "ok", at: "2026-12-07T05:00:00Z",
+      input: { CommandLine: "go test ./...", toolSummary: "Run tests" },
+      task: { id: "conv/task-9", type: "command", background: true, status: "failed", summary: "Command exited with code 1.\n</SYSTEM_MESSAGE>" },
+    },
+  ];
+  const act = sessionActivity(items, { session: { id: "s_1", status: "running" } });
+  assert.equal(act.runningSubagents, 1, "only inv-3 launched after list-0 remains running");
+  assert.equal(act.subagents.find((e) => e.label === "Cross-Owner Notify Engineer")?.status, "stopped");
+  assert.equal(act.subagents.find((e) => e.label === "Token Telemetry Engineer")?.status, "stopped");
+  assert.equal(act.subagents.find((e) => e.label === "Fresh Researcher")?.status, "running");
+  assert.equal(act.background[0].lastOutput, "Command exited with code 1.");
 });

@@ -9,7 +9,8 @@ import java.util.regex.Pattern;
 /** Decides where a link from a native screen opens. */
 final class Links {
     private static final Pattern MEDIA_RAW = Pattern.compile("/api/(?:agent/v1/)?media/(\\d+)/raw");
-    private static final Pattern UNIT_REF = Pattern.compile("^(?:unit:)?([A-Z]{1,6}-\\d{1,8})$");
+    private static final Pattern UNIT_REF = Pattern.compile("^(?:unit:)?(?:(prj_[A-Za-z0-9]+)/)?([A-Z]{1,6}-\\d{1,8})$");
+    private static final Pattern SESSION_REF = Pattern.compile("^(?:session:)?(s_\\d{14}[0-9a-f]{6})$");
 
     private Links() {
     }
@@ -40,27 +41,40 @@ final class Links {
             }
             return;
         }
-        String unitRef = value.startsWith("unit:") ? value.substring(5) : value;
-        int hash = unitRef.indexOf('#');
-        if (hash > 0 && UNIT_REF.matcher(unitRef.substring(0, hash)).matches()) {
-            String ref = unitRef.substring(0, hash);
-            if (SimpleFeedDetailActivity.isReviewGroupRef(ref)) {
-                a.startActivity(SimpleFeedDetailActivity.intentForReviewGroup(
-                        a, a.session.projectId, a.session.projectName, ref, ref, ""));
-                return;
-            }
-            a.startActivity(NodeActivity.intent(a, ref, android.net.Uri.decode(unitRef.substring(hash + 1))));
+        Matcher sessionMatch = SESSION_REF.matcher(value);
+        if (sessionMatch.matches()) {
+            String sid = sessionMatch.group(1);
+            SimpleFeedPage.openAuthorDialog(a, a.session.projectId, a.session.projectName, sid, "", sid);
             return;
         }
-        Matcher unit = UNIT_REF.matcher(value);
+        if (value.toLowerCase(java.util.Locale.ROOT).startsWith("task:")) {
+            ExternalLinks.filePath(a, value);
+            return;
+        }
+        String unitRef = value.startsWith("unit:") ? value.substring(5) : value;
+        int hash = unitRef.indexOf('#');
+        String baseRef = hash > 0 ? unitRef.substring(0, hash) : unitRef;
+        String anchor = hash > 0 ? android.net.Uri.decode(unitRef.substring(hash + 1)) : null;
+        Matcher unit = UNIT_REF.matcher(baseRef);
         if (unit.matches()) {
-            String ref = unit.group(1);
+            String crossProject = unit.group(1) == null ? "" : unit.group(1).trim();
+            String ref = unit.group(2);
+            String destPid = crossProject.isEmpty() ? a.session.projectId : crossProject;
+            String destPname = crossProject.isEmpty() ? a.session.projectName : crossProject;
             if (SimpleFeedDetailActivity.isReviewGroupRef(ref)) {
                 a.startActivity(SimpleFeedDetailActivity.intentForReviewGroup(
-                        a, a.session.projectId, a.session.projectName, ref, ref, ""));
+                        a, destPid, destPname, ref, ref, ""));
                 return;
             }
-            a.startActivity(NodeActivity.intent(a, ref));
+            if (!crossProject.isEmpty() && !crossProject.equals(a.session.projectId)) {
+                a.openProjectDestination(destPid, destPname, anchor != null
+                        ? NodeActivity.intent(a, ref, anchor)
+                        : NodeActivity.intent(a, ref));
+            } else {
+                a.startActivity(anchor != null
+                        ? NodeActivity.intent(a, ref, anchor)
+                        : NodeActivity.intent(a, ref));
+            }
             return;
         }
         if (value.startsWith("#")) {

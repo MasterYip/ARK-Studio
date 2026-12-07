@@ -44,9 +44,16 @@ public final class CommentThreads {
         if (comment == null) return "";
         String author = comment.optString("author", "");
         String label = comment.optString("author_label", "");
-        if (author.startsWith("agent:") && !label.isEmpty() && !"null".equals(label)) return label;
-        if (author.startsWith("agent:")) return author.substring(6);
-        if (!label.isEmpty() && !"null".equals(label)) return label;
+        if ("null".equalsIgnoreCase(label)) label = "";
+        if ("agent".equals(authorKind(comment))) {
+            String sid = comment.optString("session", "");
+            if (sid.isEmpty() || "null".equalsIgnoreCase(sid)) {
+                sid = comment.optString("agent_session", "");
+                if ("null".equalsIgnoreCase(sid)) sid = "";
+            }
+            return AvatarFormat.formatAgentLabel(author, label, sid);
+        }
+        if (!label.isEmpty()) return label;
         return author;
     }
 

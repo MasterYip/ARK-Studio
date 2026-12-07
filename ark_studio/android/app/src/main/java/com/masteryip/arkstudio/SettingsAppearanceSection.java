@@ -64,21 +64,21 @@ final class SettingsAppearanceSection {
                 "ark-light",
                 new String[] {
                     "#2563eb", "#1d4ed8", "#eaf1ff", "#f5f6f8", "#ffffff", "#1a2231", "#5b6474",
-                    "#d6dce5", "#15803d", "#b45309", "#dc2626", "#c2410c", "#0369a1", "#7c3aed",
+                    "#d6dce5", "#15803d", "#b45309", "#dc2626", "#c25400", "#0369a1", "#7c3aed",
                     "#0f766e"
                 });
         PRESETS.put(
                 "indigo-light",
                 new String[] {
                     "#4f46e5", "#6d28d9", "#eeecff", "#f6f5fb", "#ffffff", "#24213b", "#625c7b",
-                    "#dcd8eb", "#15803d", "#b45309", "#be123c", "#c2410c", "#0369a1", "#7c3aed",
+                    "#dcd8eb", "#15803d", "#b45309", "#be123c", "#c25400", "#0369a1", "#7c3aed",
                     "#0f766e"
                 });
         PRESETS.put(
                 "forest-light",
                 new String[] {
                     "#047857", "#0f766e", "#e1f3ec", "#f3f8f5", "#ffffff", "#172c24", "#536c60",
-                    "#d1e0d7", "#15803d", "#b45309", "#b91c1c", "#c2410c", "#0369a1", "#7c3aed",
+                    "#d1e0d7", "#15803d", "#b45309", "#b91c1c", "#c25400", "#0369a1", "#7c3aed",
                     "#0f766e"
                 });
         PRESETS.put(
@@ -92,7 +92,7 @@ final class SettingsAppearanceSection {
                 "mono-light",
                 new String[] {
                     "#475569", "#334155", "#e8ecf0", "#f6f7f8", "#ffffff", "#20252c", "#59616c",
-                    "#d5d9de", "#15803d", "#a16207", "#b91c1c", "#c2410c", "#0369a1", "#7c3aed",
+                    "#d5d9de", "#15803d", "#a16207", "#b91c1c", "#c25400", "#0369a1", "#7c3aed",
                     "#0f766e"
                 });
         PRESETS.put(

@@ -77,6 +77,22 @@ const markdown = new Marked({ gfm: true, breaks: true }, {
       },
     },
     {
+      // CommonMark's flanking rules treat CJK punctuation (：！？。）」 etc.) like
+      // ASCII punctuation, leaving "**结论：**正文" or "这是**「重点」**内容" as raw "**".
+      name: "arkCjkStrong", level: "inline",
+      start: (source) => source.indexOf("**"),
+      tokenizer(source) {
+        const match = /^\*\*(?!\s)((?:[（【《「『“‘](?:[^\n*]|\\\*|\*(?!\*))*?[^\s*])|(?:(?:[^\n*]|\\\*|\*(?!\*))*?[：；！？。，、）】》」』”’]))\*\*(?!\*)/.exec(source);
+        if (!match) return undefined;
+        return {
+          type: "strong",
+          raw: match[0],
+          text: match[1],
+          tokens: this.lexer.inlineTokens(match[1]),
+        };
+      },
+    },
+    {
       name: "arkMathBlock", level: "block", start: (source) => source.indexOf("$$"),
       tokenizer(source) {
         const match = /^ {0,3}\$\$([\s\S]*?)\$\$[ \t]*(?:\n|$)/.exec(source);

@@ -134,6 +134,13 @@ export function projectApi(project) {
       `/api/agent-sessions/${u(id)}/artifacts/${download ? "download" : "read"}${qs({ path })}`, { project }),
     chatStream: (message, onEvent, extra = {}, options = {}) => chatStreamRequest(
       message, onEvent, extra, { ...options, headers: { ...(options?.headers || {}), "X-ARK-Project": project } }),
+    chatAttachStream: (streamId, onEvent, options = {}) => chatAttachStreamRequest(
+      streamId, onEvent, { ...options, headers: { ...(options?.headers || {}), "X-ARK-Project": project } }),
+    chatStop: (streamId = "") => call("/api/chat/stop", { method: "POST", body: streamId ? { stream_id: streamId } : {} }),
+    chatSteer: (message, streamId = "", extra = {}) => call("/api/chat/steer", {
+      method: "POST",
+      body: { message, ...(streamId ? { stream_id: streamId } : {}), ...(extra && typeof extra === "object" ? extra : {}) },
+    }),
   };
 }
 
@@ -807,16 +814,7 @@ function createAbortError() {
   return err;
 }
 
-async function chatStreamRequest(message, onEvent, extra = {}, options = {}) {
-  const signal = options?.signal || null;
-  if (signal?.aborted) throw createAbortError();
-  const payload = extra && typeof extra === "object" ? { message, ...extra } : { message };
-  const response = await fetch(appUrl("/api/chat/stream"), {
-    method: "POST",
-    headers: authHeaders({ "Content-Type": "application/json", ...(options?.headers || {}) }),
-    body: JSON.stringify(payload),
-    ...(signal ? { signal } : {}),
-  });
+async function readChatNDJSONResponse(response, onEvent, signal = null, { allowEmptyFinish = false } = {}) {
   if (!response.ok) {
     const text = await response.text();
     let detail = text;
@@ -837,7 +835,7 @@ async function chatStreamRequest(message, onEvent, extra = {}, options = {}) {
   const dispatch = (line) => {
     const event = JSON.parse(line);
     if (event.type === "ping") return;
-    if (event.type === "done" || event.type === "error") finished = true;
+    if (event.type === "done" || event.type === "error" || event.type === "idle") finished = true;
     onEvent?.(event);
   };
   try {
@@ -857,7 +855,7 @@ async function chatStreamRequest(message, onEvent, extra = {}, options = {}) {
     if (signal?.aborted) throw createAbortError();
     buffer += decoder.decode();
     if (buffer.trim()) dispatch(buffer.trim());
-    if (!finished) throw new Error(t("chat.interrupted"));
+    if (!finished && !allowEmptyFinish) throw new Error(t("chat.interrupted"));
   } catch (err) {
     if (signal?.aborted || err?.name === "AbortError") throw (err?.name === "AbortError" ? err : createAbortError());
     throw err;
@@ -866,6 +864,31 @@ async function chatStreamRequest(message, onEvent, extra = {}, options = {}) {
     await reader.cancel().catch(() => {});
     try { reader.releaseLock(); } catch { /* already released */ }
   }
+}
+
+async function chatStreamRequest(message, onEvent, extra = {}, options = {}) {
+  const signal = options?.signal || null;
+  if (signal?.aborted) throw createAbortError();
+  const payload = extra && typeof extra === "object" ? { message, ...extra } : { message };
+  const response = await fetch(appUrl("/api/chat/stream"), {
+    method: "POST",
+    headers: authHeaders({ "Content-Type": "application/json", ...(options?.headers || {}) }),
+    body: JSON.stringify(payload),
+    ...(signal ? { signal } : {}),
+  });
+  return readChatNDJSONResponse(response, onEvent, signal);
+}
+
+async function chatAttachStreamRequest(streamId = "", onEvent, options = {}) {
+  const signal = options?.signal || null;
+  if (signal?.aborted) throw createAbortError();
+  const url = appUrl(`/api/chat/stream${streamId ? `?stream_id=${encodeURIComponent(streamId)}` : ""}`);
+  const response = await fetch(url, {
+    method: "GET",
+    headers: authHeaders({ ...(options?.headers || {}) }),
+    ...(signal ? { signal } : {}),
+  });
+  return readChatNDJSONResponse(response, onEvent, signal, { allowEmptyFinish: true });
 }
 
 export const api = {
@@ -1164,6 +1187,12 @@ export const api = {
   testAssistantConfig: () => request("/api/assistant/config/test", { method: "POST", body: {} }),
   chatSend: (message, extra = {}) => request("/api/chat", { method: "POST", body: { message, ...extra } }),
   chatStream: (message, onEvent, extra = {}, options = {}) => chatStreamRequest(message, onEvent, extra, options),
+  chatAttachStream: (streamId, onEvent, options = {}) => chatAttachStreamRequest(streamId, onEvent, options),
+  chatStop: (streamId = "") => request("/api/chat/stop", { method: "POST", body: streamId ? { stream_id: streamId } : {} }),
+  chatSteer: (message, streamId = "", extra = {}) => request("/api/chat/steer", {
+    method: "POST",
+    body: { message, ...(streamId ? { stream_id: streamId } : {}), ...(extra && typeof extra === "object" ? extra : {}) },
+  }),
   clearChat: () => request("/api/chat", { method: "DELETE" }),
   dispatch: (task) => request(`/api/assistant/dispatch${qs({ task })}`),
   importSources: () => request("/api/import/infohub/sources"),

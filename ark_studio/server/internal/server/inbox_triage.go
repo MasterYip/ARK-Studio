@@ -37,9 +37,10 @@ import (
 
 // Triage timing (variables so tests can shorten them).
 var (
-	inboxTriageDelay = 20 * time.Second // debounce after an arrival
-	inboxRetryAfter  = time.Hour        // a pending item is retried at most this often
-	inboxTriageBatch = 10
+	inboxTriageDelay      = 20 * time.Second // debounce after an arrival
+	inboxRetryAfter       = time.Hour        // a pending item is retried at most this often
+	inboxMissedRetryAfter = 3 * time.Minute  // faster retry when the model missed an item (no_answer / model_error)
+	inboxTriageBatch      = 5
 )
 
 // inboxMaxOutput is the completion limit of a triage model call: proposals
@@ -51,12 +52,14 @@ const inboxMaxOutput = 8000
 var inboxRunner func(env *chat.Env, req chat.ScheduledRequest) (*chat.ScheduledResult, error)
 
 const inboxTriagePrompt = "整理 Inbox：为每条待处理的条目找到合适的工程。\n" +
-	"1. 用 inbox_items 读取待处理条目，用 list_projects 读取我能写入的工程及其研究线和专题。\n" +
-	"2. 对每条条目，用 search_project 在最可能的工程里找合适的上级节点（任务、问题或专题）。\n" +
-	"3. 每条条目调用一次 propose_filing：工程、上级（可空）、研究线标签（可空）、节点类型、标题、交给哪个会话（可空）、把握（0 到 1）和一句理由。\n" +
+	"1. 待处理条目和可选工程目录（含研究线、近期专题、活跃会话）已内联附在下方，无需再调用 inbox_items 或 list_projects。\n" +
+	"2. 只有在下方专题列表中找不到合适上级节点、确实需要补充检索时，才对最可能的 1 个工程调用 1–2 次 search_project，切忌多轮反复搜索。\n" +
+	"3. 必须为每条待处理条目各调用一次 propose_filing：工程、上级（可空）、研究线标签（可空）、节点类型、标题、交给哪个会话（可空）、把握（0 到 1）和一句理由。\n" +
 	"4. 会话只从该工程的 sessions 中选：优先研究线或任务相同、正在运行的会话；没有合适的会话、工程允许新建（can_start_session）且条目需要智能体动手时写 new；只需记录的条目留空。\n" +
-	"5. 与所有工程无关的条目（如日常购物、收件通知），标记 unrelated=true，工程留空。只有在多个合理的工程之间拿不准时才给出低把握的建议，不要编造 UID、研究线或会话。\n" +
-	"6. 每次回复最多调用 5 次 propose_filing，其余条目放到下一次回复。"
+	"5. 与所有工程无关的条目（如日常购物、收件通知），标记 unrelated=true，工程留空。拿不准时也请给出你认为最合适的低把握建议（不要留空不提建议），不要编造 UID、研究线或会话。\n" +
+	"6. 每次回复最多调用 5 次 propose_filing。"
+
+const inboxWrapUpPrompt = "请立刻停止检索！仅根据目前掌握的条目和工程信息，立即对所有尚未调用 propose_filing 的条目补全 propose_filing（每条都必须给出建议；若不确定请给低把握度或标记 unrelated=true，不要遗漏任何条目）。"
 
 const inboxSystem = "You are the ARK Studio Assistant sorting the person's Inbox: items pushed to ARK from outside " +
 	"(InfoHub, chat, scripts) that are not in any project yet. Nobody is watching. " +
@@ -83,8 +86,12 @@ func (a *App) inboxTriageSoon(userID string, delay time.Duration) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.init()
-	if s.running[userID] && delay == 0 {
-		return false
+	if s.running[userID] {
+		s.dirty[userID] = true
+		if delay == 0 {
+			return false
+		}
+		return true
 	}
 	if t := s.timers[userID]; t != nil {
 		t.Stop()
@@ -96,15 +103,22 @@ func (a *App) inboxTriageSoon(userID string, delay time.Duration) bool {
 		s.mu.Lock()
 		delete(s.timers, userID)
 		if s.running[userID] {
+			s.dirty[userID] = true
 			s.mu.Unlock()
 			return
 		}
 		s.running[userID] = true
+		delete(s.dirty, userID)
 		s.mu.Unlock()
 		defer func() {
 			s.mu.Lock()
 			delete(s.running, userID)
+			requeue := s.dirty[userID]
+			delete(s.dirty, userID)
 			s.mu.Unlock()
+			if requeue {
+				a.inboxTriageSoon(userID, 2*time.Second)
+			}
 		}()
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 		defer cancel()
@@ -282,10 +296,15 @@ func (a *App) triageInboxWith(ctx context.Context, userID string, ids []string, 
 		a.inbox.mu.Lock()
 		a.inbox.init()
 		for _, r := range rows {
-			if r.Str("status") == "proposed" && !inboxModelMissed(r) {
+			missed := inboxModelMissed(r)
+			if r.Str("status") == "proposed" && !missed {
 				continue
 			}
-			if t, ok := a.inbox.tried[r.Str("id")]; ok && now.Sub(t) < inboxRetryAfter {
+			cooldown := inboxRetryAfter
+			if missed {
+				cooldown = inboxMissedRetryAfter
+			}
+			if t, ok := a.inbox.tried[r.Str("id")]; ok && now.Sub(t) < cooldown {
 				continue
 			}
 			items = append(items, r)
@@ -332,9 +351,12 @@ func (a *App) triageInboxWith(ctx context.Context, userID string, ids []string, 
 			prompt = inboxTriagePrompt
 		}
 		prompt += inboxGuidancePrompt(items)
+		prompt += inboxInlineContext(items, cands)
 		env := &chat.Env{Ctx: ctx, Config: cfg, ProjectName: "Inbox", Actor: "assistant:inbox"}
-		req := chat.ScheduledRequest{Name: "整理 Inbox", Prompt: prompt, Suggest: true, MaxSteps: 12,
-			MaxWrites: len(items) * 3, MaxTokens: 120000, ExtraOnly: true, System: inboxSystem, MaxOutput: inboxMaxOutput,
+		maxSteps := min(24, max(12, len(items)*4+4))
+		req := chat.ScheduledRequest{Name: "整理 Inbox", Prompt: prompt, Suggest: true, MaxSteps: maxSteps,
+			MaxWrites: len(items) * 3, MaxTokens: 0, ExtraOnly: true, System: inboxSystem, MaxOutput: inboxMaxOutput,
+			WrapUpPrompt: inboxWrapUpPrompt, MinProposals: len(items),
 			Extra: a.inboxTools(ctx, user, items, cands)}
 		runner := inboxRunner
 		if runner == nil {
@@ -516,6 +538,88 @@ func inboxGuidancePrompt(items []sqlitedb.Row) string {
 				b.WriteString(", previous suggestion: " + inboxBriefText(prev))
 			}
 			b.WriteString(": " + pytext.Prefix(singleLineText(pyjson.Str(n.Value("note"))), org.InboxMaxGuidance))
+		}
+	}
+	return b.String()
+}
+
+// inboxInlineContext renders a compact plain-text digest of the pending items
+// and candidate projects so the model can propose directly in 1–2 turns instead
+// of burning 8–11 turns repeating verbose list_projects JSON (T-0410).
+func inboxInlineContext(items []sqlitedb.Row, cands []inboxCandidate) string {
+	var b strings.Builder
+	b.WriteString("\n\nPending Inbox items:\n")
+	for _, r := range items {
+		b.WriteString("- id=" + r.Str("id"))
+		if k := r.Str("kind"); k != "" {
+			b.WriteString(" kind=" + k)
+		}
+		if src := r.Str("source"); src != "" {
+			b.WriteString(" source=" + src)
+		}
+		if ch := singleLineText(r.Str("channel")); ch != "" {
+			b.WriteString(" channel=" + pytext.Prefix(ch, 60))
+		}
+		if snd := singleLineText(r.Str("sender")); snd != "" {
+			b.WriteString(" sender=" + pytext.Prefix(snd, 40))
+		}
+		if fixed := r.Str("project_id"); fixed != "" {
+			b.WriteString(" fixed_project=" + fixed)
+		}
+		b.WriteString("\n  title: " + pytext.Prefix(singleLineText(r.Str("title")), 160))
+		if body := pytext.Prefix(singleLineText(r.Str("body")), 500); body != "" {
+			b.WriteString("\n  body: " + body)
+		}
+		b.WriteString("\n")
+	}
+	b.WriteString("\nCandidate projects:\n")
+	for _, c := range cands {
+		b.WriteString("- " + c.ID + " (" + c.Name)
+		if c.Alias != "" && c.Alias != c.Name {
+			b.WriteString(" / " + c.Alias)
+		}
+		b.WriteString(")")
+		if c.canLaunch {
+			b.WriteString(" [can_start_session]")
+		}
+		if c.Desc != "" {
+			b.WriteString(": " + pytext.Prefix(singleLineText(c.Desc), 120))
+		}
+		b.WriteString("\n")
+		if len(c.lines) > 0 {
+			parts := make([]string, 0, min(25, len(c.lines)))
+			for i, l := range c.lines {
+				if i >= 25 {
+					break
+				}
+				parts = append(parts, l[0])
+			}
+			b.WriteString("  lines: " + strings.Join(parts, ", ") + "\n")
+		}
+		if len(c.topics) > 0 {
+			parts := make([]string, 0, min(8, len(c.topics)))
+			for i, tp := range c.topics {
+				if i >= 8 {
+					break
+				}
+				parts = append(parts, tp[0]+":"+pytext.Prefix(singleLineText(tp[1]), 40))
+			}
+			b.WriteString("  topics: " + strings.Join(parts, "; ") + "\n")
+		}
+		if len(c.sessions) > 0 {
+			parts := make([]string, 0, min(6, len(c.sessions)))
+			for i, s := range c.sessions {
+				if i >= 6 {
+					break
+				}
+				label := s.ID + "(" + s.Status
+				if s.Title != "" {
+					label += "," + pytext.Prefix(singleLineText(s.Title), 32)
+				}
+				label += ")"
+				parts = append(parts, label)
+			}
+			b.WriteString("  sessions: " + strings.Join(parts, "; ") + "\n")
 		}
 	}
 	return b.String()

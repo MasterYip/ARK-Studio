@@ -60,7 +60,7 @@ public class RunActivity extends BaseActivity {
     private String bannerKey = "";
     private TextView activityChip;
     private long nextChildRefresh;
-    private int runningChildren;
+    private List<JSONObject> latestSessions = java.util.Collections.emptyList();
     private boolean loadingChildren;
     private SessionOptions options;
     private TextView pendingButton;
@@ -288,7 +288,7 @@ public class RunActivity extends BaseActivity {
             if(emptyComposer()&&turnRunning()) confirmStop(); else sendMessage();
         });
         tools.addView(send,Ui.lp(dp(34),dp(34)));
-        activityChip=Ui.chip(this,"",Ui.muted(this),Ui.cardColor(this));
+        activityChip=Ui.chip(this,"",Ui.text(this),Ui.cardColor(this));
         activityChip.setBackground(Ui.rounded(Ui.cardColor(this),Ui.border(this),this,20));
         activityChip.setVisibility(View.GONE);activityChip.setTextSize(12);
         Ui.clickable(activityChip,v->controls.agents(rootTranscript));
@@ -680,19 +680,33 @@ public class RunActivity extends BaseActivity {
     }
 
     private void updateChildActivity(boolean primary) {
-        JSONObject busy=run.optJSONObject("busy");
-        int count=Math.max(runningChildren,busy==null?0:busy.optInt("subagents"));
-        activityChip.setVisibility(primary&&count>0?View.VISIBLE:View.GONE);
-        if(count>0)activityChip.setText("●   "+getString(R.string.sw_children,count));
-        long now=android.os.SystemClock.elapsedRealtime();
-        if(!primary||!polling||loadingChildren||now<nextChildRefresh)return;
-        loadingChildren=true;nextChildRefresh=now+15000;
-        Async.run(this,()->api.get("/api/agent-sessions"),result->{
-            loadingChildren=false;runningChildren=0;
-            for(JSONObject child:SessionThread.objects(result.optJSONArray("sessions")))
-                if(id.equals(child.optString("parent_id"))&&Transcript.isActive(child))runningChildren++;
-            if(run!=null&&polling)updateChildActivity(thread.agent().isEmpty());
-        },error->loadingChildren=false);
+        boolean active = run != null && Transcript.isActive(run);
+        if (!active) {
+            latestSessions = java.util.Collections.emptyList();
+        }
+        int count = active
+                ? com.masteryip.arkstudio.model.SessionActivityModel.countRunningSubagents(
+                        rootTranscript, run, latestSessions)
+                : 0;
+        activityChip.setVisibility(primary && count > 0 ? View.VISIBLE : View.GONE);
+        if (count > 0) {
+            String label = "●  " + getString(R.string.sw_children, count);
+            android.text.SpannableString sp = new android.text.SpannableString(label);
+            sp.setSpan(
+                    new android.text.style.ForegroundColorSpan(Ui.semRunning(this)),
+                    0, 1, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            activityChip.setTextColor(Ui.text(this));
+            activityChip.setText(sp);
+        }
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (!primary || !active || !polling || loadingChildren || now < nextChildRefresh) return;
+        loadingChildren = true;
+        nextChildRefresh = now + 15000;
+        Async.run(this, () -> api.get("/api/agent-sessions"), result -> {
+            loadingChildren = false;
+            latestSessions = SessionThread.objects(result.optJSONArray("sessions"));
+            if (run != null && polling) updateChildActivity(thread.agent().isEmpty());
+        }, error -> loadingChildren = false);
     }
 
     private void renderQueue(JSONArray source) {

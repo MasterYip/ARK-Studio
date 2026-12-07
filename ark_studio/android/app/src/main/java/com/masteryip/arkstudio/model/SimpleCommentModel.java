@@ -44,6 +44,7 @@ public final class SimpleCommentModel {
         public final long replyToId;
         public final String replyToAuthor;
         public final String authorName;
+        public final String rawAuthor;
         public final boolean isAgent;
         public final boolean resolved;
         public final String kind;
@@ -86,6 +87,7 @@ public final class SimpleCommentModel {
             this.replyToId = replyToId;
             this.replyToAuthor = replyToAuthor == null ? "" : replyToAuthor;
             this.authorName = authorName == null ? "" : authorName;
+            this.rawAuthor = raw == null ? "" : cleanStr(raw, "author");
             this.isAgent = isAgent;
             this.resolved = resolved;
             this.kind = kind == null ? "" : kind;

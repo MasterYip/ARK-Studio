@@ -33,6 +33,14 @@ var chatPorted = []PortedRoute{
 	{"exact:/api/chat/stream", "POST"},
 }
 
+var chatControlGoOnly = []PortedRoute{
+	{"goonly:exact:" + chatapi.ChatStopPath, "POST"},
+	{"goonly:exact:" + chatapi.ChatSteerPath, "POST"},
+	{"goonly:exact:" + chatapi.ChatAttachPath, "GET,HEAD"},
+}
+
+func init() { GoOnlyRoutes = append(GoOnlyRoutes, chatControlGoOnly...) }
+
 // effectiveAssistant is App.effective_assistant().
 func (c *reqCtx) effectiveAssistant() (*pyjson.Object, error) {
 	summary := pyjson.NewObject()
@@ -80,6 +88,8 @@ func (c *reqCtx) chatHandlers() *chatapi.Handlers {
 		LocalMode:       c.app.Auth() == nil,
 		Scope:           func(_ api.Ctx, p *project.Project) *chat.Scope { return c.assistantScope(p) },
 		Sessions:        func(_ api.Ctx, p *project.Project) chat.SessionBridge { return c.assistantSessionBridge(p) },
+		Runs:            c.app.ChatRuns,
+		UserChat:        c.app.Org,
 		Docs: func() *agentdocs.Set {
 			webDir := ""
 			if c.app != nil && c.app.Assets != nil {
@@ -92,3 +102,6 @@ func (c *reqCtx) chatHandlers() *chatapi.Handlers {
 
 // chatStream is POST /api/chat/stream (internal/api/chat).
 func (c *reqCtx) chatStream() error { return c.chatHandlers().Stream(c) }
+
+// chatAttach is GET /api/chat/stream (internal/api/chat, T-0415).
+func (c *reqCtx) chatAttach() error { return c.chatHandlers().Attach(c) }

@@ -1946,10 +1946,37 @@ final class SimpleFeedPage extends ShellActivity.Page {
             ArkClient client = !targetProj.isEmpty() ? a.api.forProject(targetProj) : a.api;
             String foundId = "";
             String foundTitle = title == null ? "" : title;
-            try {
-                JSONObject res = client.get("/api/agent-sessions");
-                List<JSONObject> sorted = Transcript.sortSessions(res.optJSONArray("sessions"));
-                if (unitUid != null && !unitUid.isEmpty()) {
+            // 1. Authoritative lookup on the unit itself (owner_session / worked_by / activity[] / Agent comments)
+            List<String> parentUids = new ArrayList<>();
+            if (unitUid != null && !unitUid.isEmpty()) {
+                try {
+                    JSONObject unitRes = client.get("/api/units/" + ArkClient.enc(unitUid));
+                    JSONObject unitObj = unitRes == null ? null : unitRes.optJSONObject("unit");
+                    if (unitObj == null) unitObj = unitRes;
+                    if (unitObj != null) {
+                        SimpleFeedModel.AuthorInfo info = SimpleFeedModel.resolveUnitAuthor(
+                                unitObj, null, null, "", "");
+                        foundId = info.sessionId;
+                        if (foundId.isEmpty()) {
+                            foundId = SimpleFeedModel.extractAuthorSessionId(unitObj);
+                        }
+                        if (!info.label.isEmpty()) foundTitle = info.label;
+                        org.json.JSONArray parents = unitObj.optJSONArray("parents");
+                        for (int pi = 0; parents != null && pi < parents.length(); pi++) {
+                            JSONObject p = parents.optJSONObject(pi);
+                            if (p != null) {
+                                String pUid = p.optString("uid", "").trim();
+                                if (!pUid.isEmpty()) parentUids.add(pUid);
+                            }
+                        }
+                    }
+                } catch (ApiException ignored) {}
+            }
+            // 2. Fallback: match active/recent sessions linked to unitUid or its parent task UIDs
+            if (foundId.isEmpty() && unitUid != null && !unitUid.isEmpty()) {
+                try {
+                    JSONObject res = client.get("/api/agent-sessions");
+                    List<JSONObject> sorted = Transcript.sortSessions(res.optJSONArray("sessions"));
                     for (JSONObject s : sorted) {
                         if (Transcript.linkedTo(s, unitUid) && !s.optString("id").isEmpty()) {
                             foundId = s.optString("id");
@@ -1957,8 +1984,20 @@ final class SimpleFeedPage extends ShellActivity.Page {
                             break;
                         }
                     }
-                }
-            } catch (ApiException ignored) {}
+                    if (foundId.isEmpty() && !parentUids.isEmpty()) {
+                        for (String pUid : parentUids) {
+                            for (JSONObject s : sorted) {
+                                if (Transcript.linkedTo(s, pUid) && !s.optString("id").isEmpty()) {
+                                    foundId = s.optString("id");
+                                    foundTitle = s.optString("title", foundTitle);
+                                    break;
+                                }
+                            }
+                            if (!foundId.isEmpty()) break;
+                        }
+                    }
+                } catch (ApiException ignored) {}
+            }
             return new String[]{foundId, foundTitle};
         }, result -> {
             String foundId = result[0];

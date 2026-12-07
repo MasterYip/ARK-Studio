@@ -1,7 +1,6 @@
 import { h, clear } from "./dom.js";
-import { t, serverErrorText } from "./i18n.js";
+import { t } from "./i18n.js";
 import { icon } from "./icons.js";
-import { api } from "./api.js";
 import { S } from "./state.js";
 import { clampInspectorWidth } from "./inspector-width.js";
 import { createAssistantComposer } from "./assistant-composer.js";
@@ -12,39 +11,32 @@ import {
   expandVisibleHistory,
   compensateScrollTop,
 } from "./assistant-history-model.js";
+import {
+  getAssistantState,
+  subscribeAssistantStore,
+  loadAssistantSession,
+  sendAssistantMessage,
+  steerAssistantRun,
+  stopAssistantRun,
+  clearAssistantSession,
+  renderAssistantMessage,
+  isAssistantUnconfigured,
+  assistantModelLabel,
+} from "./assistant-store.js";
 import { locateUiTarget } from "./ui-locator.js";
 import { shellActive, viewHost, showView } from "./workbench.js";
 
 let dock = null;
-let messages = [];
 let visibleCount = ASSISTANT_INITIAL_VISIBLE;
-let repaint = null;     // paints the mounted dock's thread
 let scrollToBottom = null;
 let resizeObserver = null;
+let storeUnsub = null;
 
-// "Clear history" (Assistant view menu): clears this user's chat history in
-// this project on the server (DELETE /api/chat) after a confirmation.
+// "Clear history" (Assistant view menu): clears this user's unified Assistant
+// session (DELETE /api/chat) after confirmation and syncs all Assistant views.
 export async function clearAssistantHistory(ctx) {
-  const { confirmDialog, toast } = await import("./components.js");
-  const ok = await confirmDialog(t("chat.clear_confirm"), {
-    title: t("chat.clear_history"), danger: true, confirmLabel: t("chat.clear_history"),
-  });
-  if (!ok) return false;
-  try {
-    await api.clearChat();
-    messages = [];
-    visibleCount = ASSISTANT_INITIAL_VISIBLE;
-    loaded = true;
-    repaint?.();
-    toast(t("chat.cleared"), "ok");
-    return true;
-  } catch (err) {
-    toast(err.message, "err");
-    return false;
-  }
+  return clearAssistantSession(ctx);
 }
-let busy = false;
-let loaded = false;
 
 export function applyLayoutPrefs() {
   const root = document.documentElement;
@@ -65,6 +57,7 @@ export function toggleSessionDock(ctx, force = null) {
     const want = force == null ? !S.sessionDock : Boolean(force);
     showView("assistant", want);
     if (want) scrollSessionDockToBottom();
+    if (want && !getAssistantState().busy) loadAssistantSession(ctx, { force: true }).catch(() => {});
     return want;
   }
   S.sessionDock = force == null ? !S.sessionDock : Boolean(force);
@@ -88,12 +81,16 @@ export function mountSessionDock(ctx, { force = false } = {}) {
   if (dock?.isConnected && dock.parentElement !== host) {
     if (shell || want) {
       host.appendChild(dock);
-      if (want) scrollSessionDockToBottom();
+      if (want) {
+        if (!getAssistantState().busy) loadAssistantSession(ctx, { force: true }).catch(() => {});
+        scrollSessionDockToBottom();
+      }
     } else unmount();
     return;
   }
   if (want) {
     mount(ctx);
+    if (!getAssistantState().busy) loadAssistantSession(ctx, { force: true }).catch(() => {});
     scrollSessionDockToBottom();
   } else if (!shell) unmount();
 }
@@ -112,7 +109,7 @@ export function focusSessionDock() {
 
 // Rebuild the open dock after a language switch; keeps the thread and the draft.
 export function relocalizeSessionDock(ctx) {
-  if (!dock?.isConnected || busy) return;
+  if (!dock?.isConnected || getAssistantState().busy) return;
   const draft = dock.querySelector("textarea")?.value || "";
   unmount({ keepWindow: true });
   mount(ctx);
@@ -121,10 +118,11 @@ export function relocalizeSessionDock(ctx) {
 }
 
 function unmount({ keepWindow = false } = {}) {
+  storeUnsub?.();
+  storeUnsub = null;
   resizeObserver?.disconnect();
   resizeObserver = null;
   scrollToBottom = null;
-  repaint = null;
   dock?.remove();
   dock = null;
   if (!keepWindow) visibleCount = ASSISTANT_INITIAL_VISIBLE;
@@ -136,15 +134,25 @@ function mount(ctx) {
   const thread = h("div", { class: "assistant-thread" });
   const follow = followAssistantThread(thread);
   const composerUI = createAssistantComposer({
-    placeholder: t("chat.placeholder"), onSubmit: () => submit(),
+    placeholder: t("chat.placeholder"),
+    onSubmit: () => submit(),
+    onStop: () => stopStream(),
+    onSteer: () => steer(),
+    onModelClick: () => openAssistantSettings(),
+    onError: (msg) => ctx.toast?.(msg, "err"),
   });
   const composer = composerUI.input;
+  const openAssistantSettings = () => {
+    if (typeof ctx.openSettingsAt === "function") ctx.openSettingsAt("assistant");
+    else ctx.navigate("settings");
+  };
   const head = h("div", { class: "assistant-head" },
     h("span", { style: { color: "var(--accent-2)" } }, icon("sparkles", "sm")),
     h("div", null, h("div", { class: "assistant-title" }, t("nav.assistant")),
       h("div", { class: "assistant-sub" }, t("session.dock.subtitle")),
       h("div", { class: "assistant-sub assistant-scope", title: t("chat.scope_hint") }, icon("layers", "sm"), t("chat.scope"))),
     h("div", { class: "spacer" }),
+    h("button", { class: "icon-btn", title: t("chat.settings"), onclick: openAssistantSettings }, icon("settings", "sm")),
     h("button", { class: "btn sm ghost", onclick: () => { toggleSessionDock(ctx, false); ctx.navigate("chat"); } }, t("session.dock.full_chat")),
     h("button", { class: "icon-btn", title: t("action.close"), onclick: () => toggleSessionDock(ctx, false) }, icon("x")));
   const resizer = h("div", { class: "assistant-resizer" });
@@ -161,7 +169,8 @@ function mount(ctx) {
       }
     },
   });
-  const setBusy = (value) => { busy = value; composerUI.setBusy(value); };
+
+  let live = null; // { el, response }
   let loadingOlder = false;
   scrollToBottom = () => { if (thread.isConnected) follow.toBottom(); };
 
@@ -169,7 +178,7 @@ function mount(ctx) {
   if (typeof ResizeObserver === "function") {
     resizeObserver = new ResizeObserver(() => {
       const nextHeight = thread.clientHeight || 0;
-      if (lastClientHeight === 0 && nextHeight > 0 && messages.length) {
+      if (lastClientHeight === 0 && nextHeight > 0 && getAssistantState().messages.length) {
         follow.toBottom();
       }
       lastClientHeight = nextHeight;
@@ -178,14 +187,7 @@ function mount(ctx) {
   }
 
   function renderMessage(message) {
-    if (message.role === "tool") {
-      return h("div", { class: "assistant-msg tool" }, message.text || message.name || t("session.dock.tool"));
-    }
-    const el = h("div", { class: `assistant-msg ${message.role || "assistant"}` });
-    const content = message.content || message.text || "";
-    if (message.role === "assistant") el.appendChild(createAssistantResponse(message, { ctx, onLocateUi }).el);
-    else el.textContent = content;
-    return el;
+    return renderAssistantMessage(message, { ctx, onLocateUi, compact: true });
   }
 
   function historyMoreEl(hiddenCount) {
@@ -197,6 +199,7 @@ function mount(ctx) {
   }
 
   function loadOlder() {
+    const messages = getAssistantState().messages;
     if (loadingOlder || !messages.length) return false;
     const before = sliceVisibleHistory(messages, visibleCount);
     if (before.hiddenCount <= 0) return false;
@@ -245,77 +248,185 @@ function mount(ctx) {
     loadOlder();
   });
 
-  repaint = () => { if (thread.isConnected) paint(); };
+  function mountLiveBubble(replayEvents = []) {
+    const st = getAssistantState();
+    const pending = { role: "assistant", content: "", meta: {} };
+    const response = createAssistantResponse(pending, { live: true, onPaint: follow, ctx, onLocateUi });
+    const el = h("div", { class: "chat-msg assistant is-compact streaming" },
+      h("div", { class: "chat-prose" }, response.el),
+      h("div", { class: "chat-meta" },
+        h("b", null, st.harness?.label || t("chat.assistant")),
+        h("span", { class: "chat-stream-badge" }, t("chat.streaming"))));
+    thread.querySelector(".assistant-empty")?.remove();
+    thread.appendChild(el);
+    live = { el, response };
+    for (const ev of replayEvents) {
+      response.push(ev);
+    }
+    follow(true);
+    return live;
+  }
+
+  function renderDockSetupBanner() {
+    const st = getAssistantState();
+    if (!isAssistantUnconfigured(st)) return null;
+    return h("div", { class: "assistant-setup-banner" },
+      h("div", { class: "assistant-setup-banner-text" },
+        h("b", null, t("chat.setup_banner_title")),
+        h("span", null, t("chat.setup_banner_short"))),
+      h("button", {
+        class: "btn primary sm", type: "button",
+        onclick: openAssistantSettings,
+      }, icon("key", "sm"), t("chat.configure_api_cta")));
+  }
+
   function paint({ toBottom = false } = {}) {
+    const st = getAssistantState();
+    const messages = st.messages;
     clear(thread);
-    if (!messages.length) {
-      thread.appendChild(h("div", { class: "assistant-empty" }, t("session.dock.empty")));
+    live = null;
+    const setupBanner = renderDockSetupBanner();
+    if (setupBanner) thread.appendChild(setupBanner);
+    if (!messages.length && !st.busy) {
+      thread.appendChild(h("div", { class: "assistant-empty" }, st.error || t("session.dock.empty")));
       return;
     }
     const { visible, hiddenCount } = sliceVisibleHistory(messages, visibleCount);
     if (hiddenCount > 0) thread.appendChild(historyMoreEl(hiddenCount));
     for (const message of visible) thread.appendChild(renderMessage(message));
+    if (st.busy) {
+      mountLiveBubble(st.liveEvents);
+    }
     if (toBottom) follow.toBottom();
     else follow();
   }
-  async function load() {
-    if (loaded) { paint({ toBottom: true }); return; }
-    loaded = true;
-    try { messages = (await api.chat(100)).messages || []; }
-    catch (err) { messages = [{ role: "assistant", content: err.message }]; }
-    visibleCount = ASSISTANT_INITIAL_VISIBLE;
-    paint({ toBottom: true });
+
+  function syncComposerState() {
+    const st = getAssistantState();
+    composerUI.setBusy(st.busy);
+    composerUI.setStopping(st.stopping);
+    composerUI.setModel(assistantModelLabel(st), { unconfigured: isAssistantUnconfigured(st) });
   }
-  async function submit() {
+
+  async function stopStream() {
+    await stopAssistantRun();
+  }
+
+  async function steer() {
     const text = composer.value.trim();
-    if (!text || busy) return;
+    const rawAtts = composerUI.takeAttachments();
+    const st = getAssistantState();
+    if ((!text && !rawAtts.length) || !st.busy || st.stopping) return;
     composer.value = "";
     composerUI.resize();
-    const live = { role: "assistant", content: "", meta: { reasoning: "" } };
-    const user = { role: "user", content: text };
-    messages.push(user);
-    visibleCount += 1;
-    thread.querySelector(".assistant-empty")?.remove();
-    thread.appendChild(renderMessage(user));
-    const response = createAssistantResponse(live, { live: true, onPaint: follow, ctx, onLocateUi });
-    thread.appendChild(h("div", { class: "assistant-msg assistant" }, response.el));
-    follow(true);
-    setBusy(true);
     try {
-      await api.chatStream(text, (event) => {
-        if (event.type === "done") {
-          Object.assign(user, event.user || {});
-          Object.assign(live, event.assistant || {});
-          response.finish(live);
-          if (event.refresh) api.bootstrap().then((boot) => ctx.applyBootstrap(boot)).catch(() => {});
-        } else if (event.type === "error") {
-          throw new Error(serverErrorText(event, event.message) || t("session.dock.stream_failed"));
-        } else response.push(event);
-      }, ctx.infoHubChatContext?.());
+      await steerAssistantRun(ctx, { content: text, rawAtts });
     } catch (err) {
-      response.fail(err.message);
-    } finally {
-      messages.push(live);
-      visibleCount += 1;
-      setBusy(false);
+      ctx.toast?.(err.message, "err");
+      if (!composer.value && text) composer.value = text;
+      if (rawAtts.length) composerUI.setAttachments(rawAtts);
+      composerUI.resize();
     }
   }
-  resizer.addEventListener("pointerdown", (e) => {
-    e.preventDefault();
-    const startY = e.clientY;
-    const startH = Number(S.sessionHeight) || 260;
-    const move = (ev) => {
-      const height = Math.max(140, Math.min(620, startH + startY - ev.clientY));
-      S.sessionHeight = Math.round(height);
-      document.documentElement.style.setProperty("--session-h", `${S.sessionHeight}px`);
+
+  async function submit() {
+    const text = composer.value.trim();
+    const rawAtts = composerUI.takeAttachments();
+    if (!text && !rawAtts.length) return;
+    if (getAssistantState().busy) {
+      composer.value = "";
+      composerUI.resize();
+      try {
+        await steerAssistantRun(ctx, { content: text, rawAtts });
+      } catch (err) {
+        ctx.toast?.(err.message, "err");
+        if (!composer.value && text) composer.value = text;
+        if (rawAtts.length) composerUI.setAttachments(rawAtts);
+        composerUI.resize();
+      }
+      return;
+    }
+    composer.value = "";
+    composerUI.resize();
+    await sendAssistantMessage(ctx, { content: text, rawAtts });
+  }
+
+  storeUnsub?.();
+  storeUnsub = subscribeAssistantStore((change, st) => {
+    if (!dock?.isConnected) return;
+    syncComposerState();
+    if (change.type === "loaded") {
+      visibleCount = ASSISTANT_INITIAL_VISIBLE;
+      paint({ toBottom: true });
+    } else if (change.type === "cleared") {
+      visibleCount = ASSISTANT_INITIAL_VISIBLE;
+      paint();
+    } else if (change.type === "error") {
+      paint();
+    } else if (change.type === "sync") {
+      if (!st.busy) paint();
+    } else if (change.type === "live_start") {
+      if (change.userMessage) {
+        thread.querySelector(".assistant-empty")?.remove();
+        thread.appendChild(renderMessage(change.userMessage));
+        visibleCount += 1;
+      }
+      if (!live) mountLiveBubble(st.liveEvents);
+    } else if (change.type === "append_message" && change.message) {
+      thread.querySelector(".assistant-empty")?.remove();
+      visibleCount += 1;
+      if (live?.el && live.el.parentNode === thread) {
+        thread.insertBefore(renderMessage(change.message), live.el);
+      } else {
+        thread.appendChild(renderMessage(change.message));
+      }
+      follow(true);
+    } else if (change.type === "live_event") {
+      if (!live) mountLiveBubble(st.liveEvents);
+      else live.response.push(change.event);
+    } else if (change.type === "done") {
+      if (live) {
+        live.response.finish(change.message);
+        live.el.classList.remove("streaming");
+        live.el.querySelector(".chat-stream-badge")?.remove();
+        live = null;
+        visibleCount += 1;
+      } else {
+        paint({ toBottom: false });
+      }
+    } else if (change.type === "live_error") {
+      if (live) {
+        live.response.fail(change.error);
+        live.el.classList.remove("streaming");
+        live.el.querySelector(".chat-stream-badge")?.remove();
+        live = null;
+      } else {
+        paint();
+      }
+    }
+  });
+
+  // Vertical resize by dragging the top border (classic bottom dock).
+  resizer.addEventListener("pointerdown", (event) => {
+    if (shellActive()) return;
+    event.preventDefault();
+    const startY = event.clientY;
+    const startH = dock.getBoundingClientRect().height;
+    const move = (e) => {
+      const next = Math.max(150, Math.min(window.innerHeight * 0.65, startH + (startY - e.clientY)));
+      S.sessionHeight = Math.round(next);
+      applyLayoutPrefs();
     };
     const up = () => {
-      localStorage.setItem("ark.sessionHeight", String(S.sessionHeight));
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
+      localStorage.setItem("ark.sessionHeight", String(S.sessionHeight));
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
   });
-  load();
+
+  syncComposerState();
+  paint({ toBottom: true });
+  loadAssistantSession(ctx, { force: !getAssistantState().busy }).catch(() => {});
 }

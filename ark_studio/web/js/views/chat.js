@@ -1,16 +1,27 @@
-import { h, clear, relativeTime } from "../dom.js";
-import { t, serverErrorText } from "../i18n.js";
+import { h, clear } from "../dom.js";
+import { t } from "../i18n.js";
 import { icon } from "../icons.js";
-import { api } from "../api.js";
 import { getShortcut, formatShortcut } from "../shortcuts.js";
 import { createAssistantComposer } from "../assistant-composer.js";
-import { assistantRichText, createAssistantResponse, followAssistantThread } from "../assistant-response.js";
+import { createAssistantResponse, followAssistantThread } from "../assistant-response.js";
 import {
   ASSISTANT_INITIAL_VISIBLE,
   sliceVisibleHistory,
   expandVisibleHistory,
   compensateScrollTop,
 } from "../assistant-history-model.js";
+import {
+  getAssistantState,
+  subscribeAssistantStore,
+  loadAssistantSession,
+  sendAssistantMessage,
+  steerAssistantRun,
+  stopAssistantRun,
+  clearAssistantSession,
+  renderAssistantMessage,
+  isAssistantUnconfigured,
+  assistantModelLabel,
+} from "../assistant-store.js";
 
 // The harness label and note come from arkstudio/chat.py in English; show the
 // known ones in the UI language and anything else as sent.
@@ -85,12 +96,9 @@ function localizeHarness(status) {
 export function renderChat(host, ctx) {
   clear(host);
   host.classList.add("chat-page");
-  let messages = [];
   let visibleCount = ASSISTANT_INITIAL_VISIBLE;
   let loadingOlder = false;
-  let harness = null;
-  let assistantState = null;
-  let busy = false;
+  let live = null; // { el, response }
   const phone = typeof window.matchMedia === "function"
     && window.matchMedia("(max-width: 760px)").matches;
 
@@ -110,7 +118,7 @@ export function renderChat(host, ctx) {
         h("div", { class: "chat-main-sub", title: t("chat.scope_hint") },
           icon("layers", "sm"), h("span", null, t("chat.scope"))))),
     h("div", { class: "chat-main-actions" },
-      h("button", { class: "btn sm ghost", type: "button", onclick: () => navigateSettings(ctx) },
+      h("button", { class: "btn sm ghost", type: "button", onclick: () => navigateSettings(ctx, "assistant") },
         icon("settings", "sm"), t("chat.settings")),
       h("button", { class: "btn sm ghost", type: "button", onclick: clearThread },
         icon("trash", "sm"), t("chat.clear_history"))));
@@ -119,7 +127,12 @@ export function renderChat(host, ctx) {
   const thread = h("div", { class: "chat-thread", role: "log", "aria-live": "polite" }, column);
   const follow = followAssistantThread(thread);
   const composerUI = createAssistantComposer({
-    placeholder: t("chat.placeholder"), onSubmit: () => send(),
+    placeholder: t("chat.placeholder"),
+    onSubmit: () => send(),
+    onStop: () => stopStream(),
+    onSteer: () => steer(),
+    onModelClick: () => navigateSettings(ctx, "assistant"),
+    onError: (msg) => ctx.toast?.(msg, "err"),
   });
   const composer = composerUI.input;
   const composerBar = h("div", { class: "chat-composer" },
@@ -136,7 +149,7 @@ export function renderChat(host, ctx) {
       onclick: () => closeChatSide(),
     }, icon("x")));
   const sideActions = h("div", { class: "chat-side-actions" },
-    h("button", { class: "btn sm ghost", type: "button", onclick: () => navigateSettings(ctx) },
+    h("button", { class: "btn sm ghost", type: "button", onclick: () => navigateSettings(ctx, "assistant") },
       icon("settings", "sm"), t("chat.settings")),
     h("button", { class: "btn sm ghost", type: "button", onclick: () => clearThread() },
       icon("trash", "sm"), t("chat.clear")));
@@ -175,11 +188,6 @@ export function renderChat(host, ctx) {
     scrim.classList.add("hidden");
   }
 
-  const setBusy = (value) => {
-    busy = value;
-    composerUI.setBusy(value);
-  };
-
   function fillPrompt(text, { submit = false } = {}) {
     composer.value = text;
     composerUI.resize();
@@ -192,33 +200,58 @@ export function renderChat(host, ctx) {
     }
   }
 
+  function renderSetupBanner() {
+    const st = getAssistantState();
+    if (!isAssistantUnconfigured(st)) return null;
+    const personalReq = Boolean(st.assistantState?.personal_config_required);
+    return h("div", { class: "chat-setup-banner", role: "region", "aria-label": t("chat.setup_banner_title") },
+      h("div", { class: "chat-setup-banner-icon" }, icon("key", "sm")),
+      h("div", { class: "chat-setup-banner-body" },
+        h("div", { class: "chat-setup-banner-title" },
+          t(personalReq ? "settings.personal_config_required" : "chat.setup_banner_title")),
+        h("p", { class: "chat-setup-banner-desc" },
+          t(personalReq ? "settings.personal_config_required_hint" : "chat.setup_banner_desc"))),
+      h("button", {
+        class: "btn primary sm chat-setup-banner-cta", type: "button",
+        onclick: () => navigateSettings(ctx, "assistant"),
+      }, icon("key", "sm"), t("chat.configure_api_cta")));
+  }
+
   function renderHarness() {
+    const st = getAssistantState();
     clear(sideHarness);
     clear(headStatus);
-    const status = localizeHarness(harness || { mode: "local", label: t("chat.local_harness"), available: true, note: "" });
+    const status = localizeHarness(st.harness || { mode: "local", label: t("chat.local_harness"), available: true, note: "" });
+    const unconfigured = isAssistantUnconfigured(st);
+    headStatus.classList.toggle("is-unconfigured", unconfigured);
+    headStatus.onclick = unconfigured ? () => navigateSettings(ctx, "assistant") : null;
+    headStatus.title = unconfigured ? t("chat.configure_api_cta") : status.label;
     headStatus.append(
-      h("span", { class: `chat-status-dot ${status.available ? "ok" : "off"}`, "aria-hidden": "true" }),
-      h("span", { class: "chat-status-label" }, status.label));
+      h("span", { class: `chat-status-dot ${unconfigured ? "warn" : (status.available ? "ok" : "off")}`, "aria-hidden": "true" }),
+      h("span", { class: "chat-status-label" }, unconfigured ? t("chat.unconfigured_badge") : status.label));
 
     sideHarness.append(
       h("div", { class: "panel-head" },
         h("h3", null, t("chat.harness")),
-        h("span", { class: `pill ${status.available ? "ok" : ""}` }, status.available ? t("chat.ready") : t("chat.offline"))),
+        h("span", { class: `pill ${unconfigured ? "warn" : (status.available ? "ok" : "")}` },
+          unconfigured ? t("settings.api.no_key") : (status.available ? t("chat.ready") : t("chat.offline")))),
       h("div", { class: "chat-harness-name" }, icon(status.mode === "dsh" ? "cpu" : "sparkles", "sm"), status.label),
       h("p", { class: "chat-side-note" }, status.note || t("chat.local_note")));
     if (status.command) sideHarness.append(h("pre", { class: "code-box chat-command" }, status.command));
     if (status.mode !== "dsh") sideHarness.append(h("p", { class: "chat-side-note muted" }, t("chat.dsh_hint")));
-    if (assistantState?.personal_config_required) {
+    if (unconfigured) {
+      const personalReq = Boolean(st.assistantState?.personal_config_required);
       sideHarness.append(h("div", { class: "chat-side-warn" },
-        icon("alert", "sm"),
+        icon("key", "sm"),
         h("div", null,
-          h("b", null, t("common.sentence_lead", { text: t("settings.personal_config_required") })),
-          t("settings.personal_config_required_hint"),
+          h("b", null, t("common.sentence_lead", { text: t(personalReq ? "settings.personal_config_required" : "chat.setup_banner_title") })),
+          t(personalReq ? "settings.personal_config_required_hint" : "chat.setup_banner_desc"),
           h("button", {
-            class: "btn sm ghost", type: "button", style: { marginTop: "6px" },
+            class: "btn sm primary", type: "button", style: { marginTop: "7px" },
             onclick: () => navigateSettings(ctx, "assistant"),
-          }, icon("settings", "sm"), t("settings.personal_assistant")))));
+          }, icon("key", "sm"), t("chat.configure_api_cta")))));
     }
+    composerUI.setModel(assistantModelLabel(st), { unconfigured });
   }
 
   function renderTools() {
@@ -255,19 +288,7 @@ export function renderChat(host, ctx) {
   }
 
   function messageEl(message) {
-    const assistant = message.role === "assistant";
-    if (assistant) {
-      return h("div", { class: "chat-msg assistant" },
-        h("div", { class: "chat-prose" }, createAssistantResponse(message, { ctx }).el),
-        h("div", { class: "chat-meta" },
-          h("b", null, message.meta?.harness || t("chat.assistant")),
-          message.at ? h("time", null, relativeTime(message.at)) : null));
-    }
-    return h("div", { class: "chat-msg user" },
-      h("div", { class: "chat-bubble" },
-        h("div", { class: "chat-user-text" }, assistantRichText(message.content || ""))),
-      h("div", { class: "chat-meta" },
-        message.at ? h("time", null, relativeTime(message.at)) : null));
+    return renderAssistantMessage(message, { ctx });
   }
 
   function historyMoreEl(hiddenCount) {
@@ -279,6 +300,7 @@ export function renderChat(host, ctx) {
   }
 
   function loadOlder() {
+    const messages = getAssistantState().messages;
     if (loadingOlder || !messages.length) return false;
     const before = sliceVisibleHistory(messages, visibleCount);
     if (before.hiddenCount <= 0) return false;
@@ -327,9 +349,37 @@ export function renderChat(host, ctx) {
     loadOlder();
   });
 
+  function mountLiveBubble(replayEvents = []) {
+    const st = getAssistantState();
+    const pending = { role: "assistant", content: "", meta: {} };
+    const response = createAssistantResponse(pending, { live: true, onPaint: follow, ctx });
+    const el = h("div", { class: "chat-msg assistant streaming" },
+      h("div", { class: "chat-prose" }, response.el),
+      h("div", { class: "chat-meta" },
+        h("b", null, st.harness?.label || t("chat.assistant")),
+        h("span", { class: "chat-stream-badge" }, t("chat.streaming"))));
+    column.querySelector(".chat-empty")?.remove();
+    column.appendChild(el);
+    live = { el, response };
+    for (const ev of replayEvents) {
+      response.push(ev);
+    }
+    follow(true);
+    return live;
+  }
+
   function renderThread({ toBottom = false } = {}) {
+    const st = getAssistantState();
+    const messages = st.messages;
     clear(column);
-    if (!messages.length) {
+    live = null;
+    const setupBanner = renderSetupBanner();
+    if (setupBanner) column.appendChild(setupBanner);
+    if (!messages.length && !st.busy) {
+      if (st.error) {
+        column.appendChild(h("div", { class: "chat-error" }, icon("alert", "sm"), st.error));
+        return;
+      }
       column.append(h("div", { class: "chat-empty" },
         h("div", { class: "chat-empty-icon" }, icon("sparkles")),
         h("h2", null, t("chat.empty_title")),
@@ -347,99 +397,158 @@ export function renderChat(host, ctx) {
     const { visible, hiddenCount } = sliceVisibleHistory(messages, visibleCount);
     if (hiddenCount > 0) column.appendChild(historyMoreEl(hiddenCount));
     column.append(...visible.map(messageEl));
+    if (st.busy) {
+      mountLiveBubble(st.liveEvents);
+    }
     if (toBottom) follow.toBottom();
     else follow(true);
   }
 
-  function liveAssistant(message) {
-    const response = createAssistantResponse(message, { live: true, onPaint: follow, ctx });
-    const el = h("div", { class: "chat-msg assistant streaming" },
-      h("div", { class: "chat-prose" }, response.el),
-      h("div", { class: "chat-meta" },
-        h("b", null, harness?.label || t("chat.assistant")),
-        h("span", { class: "chat-stream-badge" }, t("chat.streaming"))));
-    column.appendChild(el);
-    follow(true);
-    return { el, response };
+  function syncComposerState() {
+    const st = getAssistantState();
+    composerUI.setBusy(st.busy);
+    composerUI.setStopping(st.stopping);
+  }
+
+  async function stopStream() {
+    await stopAssistantRun();
+  }
+
+  async function steer(overrideText = null) {
+    const content = String(overrideText ?? composer.value).trim();
+    const rawAtts = overrideText === null ? composerUI.takeAttachments() : [];
+    const st = getAssistantState();
+    if ((!content && !rawAtts.length) || !st.busy || st.stopping) return;
+    if (overrideText === null) {
+      composer.value = "";
+      composerUI.resize();
+    }
+    try {
+      await steerAssistantRun(ctx, { content, rawAtts });
+    } catch (err) {
+      ctx.toast(err.message, "err");
+      if (overrideText === null) {
+        if (!composer.value && content) composer.value = content;
+        if (rawAtts.length) composerUI.setAttachments(rawAtts);
+        composerUI.resize();
+      }
+    }
   }
 
   async function send(text = null) {
     const content = String(text ?? composer.value).trim();
-    if (!content || busy) return;
-    composer.value = "";
-    composerUI.resize();
-    setBusy(true);
-    const user = { role: "user", content, at: new Date().toISOString() };
-    column.querySelector(".chat-empty")?.remove();
-    const userEl = messageEl(user);
-    column.appendChild(userEl);
-    const pending = { role: "assistant", content: "", meta: {} };
-    const live = liveAssistant(pending);
-    try {
-      await api.chatStream(content, (event) => {
-        if (event.type === "done") {
-          messages.push(event.user || user, event.assistant);
-          visibleCount += 2;
-          harness = event.harness || harness;
-          live.response.finish(event.assistant);
-          live.el.classList.remove("streaming");
-          live.el.querySelector(".chat-stream-badge")?.remove();
-          renderHarness();
-          if (event.refresh) {
-            api.bootstrap().then((boot) => ctx.applyBootstrap(boot)).catch(() => {});
-          }
-        } else if (event.type === "error") {
-          throw new Error(serverErrorText(event, event.message) || "Chat stream failed");
-        } else live.response.push(event);
-      }, ctx.infoHubChatContext?.());
-    } catch (err) {
-      live.response.fail(err.message);
-      live.el.classList.remove("streaming");
-      live.el.querySelector(".chat-stream-badge")?.remove();
-      messages.push(user, pending);
-      visibleCount += 2;
-    } finally {
-      setBusy(false);
+    const rawAtts = text === null ? composerUI.takeAttachments() : [];
+    if (!content && !rawAtts.length) return;
+    if (getAssistantState().busy) {
+      if (text === null) {
+        composer.value = "";
+        composerUI.resize();
+      }
+      try {
+        await steerAssistantRun(ctx, { content, rawAtts });
+      } catch (err) {
+        ctx.toast(err.message, "err");
+        if (text === null) {
+          if (!composer.value && content) composer.value = content;
+          if (rawAtts.length) composerUI.setAttachments(rawAtts);
+          composerUI.resize();
+        }
+      }
+      return;
     }
+    if (text === null) {
+      composer.value = "";
+      composerUI.resize();
+    }
+    await sendAssistantMessage(ctx, { content, rawAtts });
   }
 
   async function clearThread() {
-    if (!messages.length) return;
-    const { confirmDialog } = await import("../components.js");
-    if (!(await confirmDialog(t("chat.clear_confirm"), { title: t("chat.clear_history"), danger: true, confirmLabel: t("chat.clear_history") }))) return;
-    try {
-      await api.clearChat();
-      messages = [];
-      visibleCount = ASSISTANT_INITIAL_VISIBLE;
-      renderThread();
-      ctx.toast(t("chat.cleared"), "ok");
-    } catch (err) { ctx.toast(err.message, "err"); }
+    if (!getAssistantState().messages.length) return;
+    await clearAssistantSession(ctx);
   }
 
-  function navigateSettings(context) {
+  function navigateSettings(context, section = "assistant") {
+    if (typeof context?.openSettingsAt === "function") {
+      context.openSettingsAt(section);
+      return;
+    }
     context.navigate("settings");
   }
+
+  const unsub = subscribeAssistantStore((change, st) => {
+    if (!page.isConnected) {
+      unsub();
+      return;
+    }
+    syncComposerState();
+    if (change.type === "loaded") {
+      visibleCount = ASSISTANT_INITIAL_VISIBLE;
+      renderHarness();
+      renderThread({ toBottom: true });
+    } else if (change.type === "cleared") {
+      visibleCount = ASSISTANT_INITIAL_VISIBLE;
+      renderThread();
+    } else if (change.type === "error") {
+      renderThread();
+    } else if (change.type === "meta") {
+      renderHarness();
+    } else if (change.type === "sync") {
+      renderHarness();
+      if (!st.busy) renderThread();
+    } else if (change.type === "live_start") {
+      if (change.userMessage) {
+        column.querySelector(".chat-empty")?.remove();
+        column.appendChild(messageEl(change.userMessage));
+        visibleCount += 1;
+      }
+      if (!live) mountLiveBubble(st.liveEvents);
+    } else if (change.type === "append_message" && change.message) {
+      column.querySelector(".chat-empty")?.remove();
+      visibleCount += 1;
+      if (live?.el && live.el.parentNode === column) {
+        column.insertBefore(messageEl(change.message), live.el);
+      } else {
+        column.appendChild(messageEl(change.message));
+      }
+      follow(true);
+    } else if (change.type === "live_event") {
+      if (!live) mountLiveBubble(st.liveEvents);
+      else live.response.push(change.event);
+    } else if (change.type === "done") {
+      if (live) {
+        live.response.finish(change.message);
+        live.el.classList.remove("streaming");
+        live.el.querySelector(".chat-stream-badge")?.remove();
+        live = null;
+        visibleCount += 1;
+      } else {
+        renderThread({ toBottom: false });
+      }
+      renderHarness();
+    } else if (change.type === "live_error") {
+      if (live) {
+        live.response.fail(change.error);
+        live.el.classList.remove("streaming");
+        live.el.querySelector(".chat-stream-badge")?.remove();
+        live = null;
+      } else {
+        renderThread();
+      }
+    }
+  });
 
   renderHarness();
   renderTools();
   renderSuggestions();
-  renderThread();
+  syncComposerState();
+  renderThread({ toBottom: true });
   setTimeout(() => composer.focus(), 30);
 
-  (async () => {
-    try {
-      const data = await api.chat();
-      messages = data.messages || [];
-      visibleCount = ASSISTANT_INITIAL_VISIBLE;
-      harness = data.harness || harness;
-      assistantState = data.assistant || null;
-      renderThread({ toBottom: true });
-      renderHarness();
-    } catch (err) {
-      clear(column);
-      column.appendChild(h("div", { class: "chat-error" }, icon("alert", "sm"), err.message));
-    }
-  })();
+  loadAssistantSession(ctx, { force: !getAssistantState().busy }).catch(() => {});
 
-  return () => { host.classList.remove("chat-page"); };
+  return () => {
+    unsub();
+    host.classList.remove("chat-page");
+  };
 }

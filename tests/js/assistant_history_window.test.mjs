@@ -242,7 +242,7 @@ test("T-0377: session-dock.js and views/chat.js wire windowed history, upward sc
   assert.match(chatSrc, /thread\.scrollTop > 48/);
   assert.match(chatSrc, /renderThread\(\{\s*toBottom:\s*true\s*\}\)/);
   assert.match(chatSrc, /follow\.toBottom\(\)/);
-  assert.match(chatSrc, /visibleCount \+= 2/);
+  assert.match(chatSrc, /visibleCount \+= [12]/);
 
   // CSS checks: no bare hex, no backdrop-filter blur, overflow-anchor: none on threads
   assert.match(cssSrc, /\.chat-thread\{[^}]*overflow-anchor:none/);

@@ -10,6 +10,7 @@ import androidx.core.content.ContextCompat;
 
 import com.masteryip.arkstudio.model.BoardWidgetModel;
 import com.masteryip.arkstudio.model.HomePulseModel;
+import com.masteryip.arkstudio.ui.Ui;
 
 import java.util.List;
 import java.util.Locale;
@@ -22,6 +23,7 @@ import java.util.Locale;
 public class BoardWidgetListService extends RemoteViewsService {
     public static final String EXTRA_LIST_KIND = "list_kind";
     public static final String KIND_GPU_SERVERS = "gpu_servers";
+    public static final String KIND_GPU_BARS = "gpu_bars";
     public static final String KIND_AGENTS = "agents";
     public static final String KIND_SWIMLANES = "swimlanes";
     public static final String KIND_DEVICES = "devices";
@@ -69,6 +71,8 @@ public class BoardWidgetListService extends RemoteViewsService {
             switch (kind) {
                 case KIND_GPU_SERVERS:
                     return snap.gpuServers.size();
+                case KIND_GPU_BARS:
+                    return BoardWidgetModel.occupiedGpuServers(snap.gpuServers).size();
                 case KIND_AGENTS:
                     return snap.topAgents.size();
                 case KIND_SWIMLANES:
@@ -89,6 +93,8 @@ public class BoardWidgetListService extends RemoteViewsService {
             switch (kind) {
                 case KIND_GPU_SERVERS:
                     return bindGpuServerItem(c, position);
+                case KIND_GPU_BARS:
+                    return bindGpuBarItem(c, position);
                 case KIND_AGENTS:
                     return bindAgentItem(c, position);
                 case KIND_SWIMLANES:
@@ -133,6 +139,22 @@ public class BoardWidgetListService extends RemoteViewsService {
                 rv.setViewVisibility(R.id.widget_srv_row2, View.GONE);
             }
 
+            rv.setOnClickFillInIntent(R.id.widget_item_root, fillInTabIntent(ShellActivity.SIMPLE_TAB_ME));
+            return rv;
+        }
+
+        private RemoteViews bindGpuBarItem(Context c, int position) {
+            RemoteViews rv = new RemoteViews(appCtx.getPackageName(), R.layout.widget_item_gpu_bar);
+            List<BoardWidgetModel.GpuServerRow> list = BoardWidgetModel.occupiedGpuServers(snap.gpuServers);
+            if (position >= list.size()) return rv;
+            BoardWidgetModel.GpuServerRow srv = list.get(position);
+            rv.setTextViewText(R.id.widget_gbar_name, srv.name);
+            rv.setTextViewText(R.id.widget_gbar_stat,
+                    String.format(Locale.US, "U %d%% · M %d%%", srv.utilPct, srv.memPct));
+            rv.setImageViewBitmap(R.id.widget_gbar_util_img,
+                    BoardWidgetRenderer.renderOwnedProgressBar(c, srv.utilPct, srv.ownUtilPct, Ui.ok(c), 120, 5));
+            rv.setImageViewBitmap(R.id.widget_gbar_mem_img,
+                    BoardWidgetRenderer.renderOwnedProgressBar(c, srv.memPct, srv.ownMemPct, Ui.warn(c), 120, 5));
             rv.setOnClickFillInIntent(R.id.widget_item_root, fillInTabIntent(ShellActivity.SIMPLE_TAB_ME));
             return rv;
         }

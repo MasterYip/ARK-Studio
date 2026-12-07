@@ -1042,9 +1042,9 @@ func (m *Manager) agyACPUpdate(s *Session, params *pyjson.Object) []string {
 				}
 				var minCreatedAt time.Time
 				if startedAt, ok := agyParseTime(strOr(startedMap.Value(callID))); ok {
-					minCreatedAt = startedAt.Add(-15 * time.Second)
+					minCreatedAt = startedAt.Add(-agySubagentResolveSlack)
 				} else {
-					minCreatedAt = time.Now().UTC().Add(-15 * time.Second)
+					minCreatedAt = time.Now().UTC().Add(-agySubagentResolveSlack)
 				}
 				if entry, ok := agyResolveParentSubagentSince(sid, agyGeminiDir(), args, usedMap, minCreatedAt); ok {
 					if entry.ConversationID != "" {

@@ -81,7 +81,7 @@ var (
 	pathMapFields = []string{"from", "to", "servers"}
 	serverFields  = []string{"name", "host", "port", "user", "tags", "note", "enabled", "timeout_seconds",
 		"backend", "gpu", "backend_config"}
-	validBackends = []string{"ssh_gpu", "ssh_exec", "local_exec", "slurm", "external_script"}
+	validBackends = []string{"ssh_gpu", "ssh_exec", "local_exec", "slurm", "external_script", "worker_tunnel"}
 	slurmTokenRE  = mustPattern(`^[A-Za-z0-9._:,/=-]{1,128}$`)
 
 	nameRE      = mustPattern(`^[A-Za-z0-9._-]{1,60}$`)
@@ -974,7 +974,7 @@ func Validate(data any) (*pyjson.Object, error) {
 		} else if backend == "external_script" {
 			return nil, cfgErr("%s.backend_config.script is required for external_script backend", label)
 		}
-		isLocal := backend == "local_exec" || backend == "external_script" ||
+		isLocal := backend == "local_exec" || backend == "external_script" || backend == "worker_tunnel" ||
 			(backend == "slurm" && bcObj != nil && pyjson.Truthy(bcObj.Value("local")))
 		var h string
 		if isLocal && (!item.Has("host") || item.Value("host") == nil || item.Value("host") == "") {
@@ -1376,6 +1376,28 @@ func cfgBackendConfig(backend string, raw any, label string) (*pyjson.Object, er
 				out.Set(key, b)
 			}
 		}
+	case "worker_tunnel":
+		allowed := []string{"worker_id", "state_dir"}
+		if err := cfgCheckFields(m, allowed, label); err != nil {
+			return nil, err
+		}
+		if v, ok := m.Get("worker_id"); ok && v != nil {
+			wid, err := cfgText(v, label+".worker_id", 120, false)
+			if err != nil {
+				return nil, err
+			}
+			out.Set("worker_id", wid)
+		}
+		if v, ok := m.Get("state_dir"); ok && v != nil {
+			sd, err := cfgText(v, label+".state_dir", 240, false)
+			if err != nil {
+				return nil, err
+			}
+			if !cfgAbsNoDotDot(sd) {
+				return nil, cfgErr("%s.state_dir must be an absolute POSIX path without '..'", label)
+			}
+			out.Set("state_dir", sd)
+		}
 	default:
 		allowed := []string{"state_dir"}
 		if err := cfgCheckFields(m, allowed, label); err != nil {
@@ -1432,7 +1454,7 @@ func ServerBackendConfig(server *pyjson.Object) *pyjson.Object {
 // ServerIsLocal reports whether the server executes locally rather than over SSH.
 func ServerIsLocal(server *pyjson.Object) bool {
 	b := ServerBackend(server)
-	if b == "local_exec" || b == "external_script" {
+	if b == "local_exec" || b == "external_script" || b == "worker_tunnel" {
 		return true
 	}
 	if b == "slurm" && pyjson.Truthy(ServerBackendConfig(server).Value("local")) {

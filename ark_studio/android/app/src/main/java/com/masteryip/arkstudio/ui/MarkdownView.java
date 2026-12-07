@@ -145,7 +145,7 @@ public final class MarkdownView {
                     final String href = span.href;
                     String kind = Markdown.linkKind(href);
                     boolean pillKind = "unit".equals(kind) || "media".equals(kind)
-                            || "anchor".equals(kind) || "file".equals(kind);
+                            || "anchor".equals(kind) || "session".equals(kind) || "file".equals(kind);
                     // Guard against very long link labels clipping off-screen inside non-wrapping ReplacementSpan
                     boolean pill = pillKind && (span.end - span.start) <= 26;
                     if (links != null) {
@@ -179,7 +179,7 @@ public final class MarkdownView {
                             fg = Ui.color(c, R.color.ark_btn_text);
                             stroke = androidx.core.graphics.ColorUtils.setAlphaComponent(Ui.accent(c), 50);
                             boldPill = true;
-                        } else if ("media".equals(kind) || "anchor".equals(kind)) {
+                        } else if ("media".equals(kind) || "anchor".equals(kind) || "session".equals(kind)) {
                             fill = Ui.accentSoft(c);
                             fg = Ui.color(c, R.color.ark_link);
                             stroke = androidx.core.graphics.ColorUtils.setAlphaComponent(Ui.accent(c), 42);
@@ -190,7 +190,11 @@ public final class MarkdownView {
                             stroke = Ui.border(c);
                             boldPill = false;
                         }
-                        text.setSpan(new PillSpan(c, fill, stroke, fg, boldPill, "file".equals(kind)),
+                        String pillLabel = inline.text.substring(span.start, span.end);
+                        if ("unit".equals(kind) && pillLabel.startsWith("unit:") && pillLabel.length() > 5) {
+                            pillLabel = pillLabel.substring(5);
+                        }
+                        text.setSpan(new PillSpan(c, pillLabel, fill, stroke, fg, boldPill, "file".equals(kind)),
                                 span.start, span.end, flags);
                     }
                     break;
@@ -210,6 +214,14 @@ public final class MarkdownView {
     public static CharSequence spannedPreview(Context c, String source) {
         if (source == null || source.trim().isEmpty()) return "";
         String normalized = normalizePreviewMarkdown(source);
+        if (normalized.isEmpty()) return "";
+        return spanned(c, Markdown.inline(normalized), null);
+    }
+
+    /** Single-line inline Markdown preview (collapses newlines to spaces for compact banners). */
+    public static CharSequence spannedSingleLinePreview(Context c, String source) {
+        if (source == null || source.trim().isEmpty()) return "";
+        String normalized = normalizePreviewMarkdown(source).replace('\n', ' ').replaceAll("\\s{2,}", " ").trim();
         if (normalized.isEmpty()) return "";
         return spanned(c, Markdown.inline(normalized), null);
     }
@@ -238,8 +250,14 @@ public final class MarkdownView {
         return out.toString().trim();
     }
 
-    /** Desktop-style rounded pill bubble for inline unit/media/anchor/file references. */
+    /**
+     * Desktop-style rounded pill bubble for inline unit/media/anchor/file references.
+     * Stores its own {@link #label} so Android's {@code SingleLineTransformationMethod} /
+     * {@code TextUtils.ellipsize()} replacing spanned buffer chars with {@code \uFFFC} ([OBJ])
+     * never corrupts the rendered pill text.
+     */
     private static final class PillSpan extends ReplacementSpan {
+        private final String label;
         private final int fill;
         private final int stroke;
         private final int textColor;
@@ -251,7 +269,8 @@ public final class MarkdownView {
         private final Typeface typeface;
         private final float scale;
 
-        PillSpan(Context c, int fill, int stroke, int textColor, boolean bold, boolean mono) {
+        PillSpan(Context c, String label, int fill, int stroke, int textColor, boolean bold, boolean mono) {
+            this.label = label == null ? "" : label;
             this.fill = fill;
             this.stroke = stroke;
             this.textColor = textColor;
@@ -273,10 +292,17 @@ public final class MarkdownView {
             return p;
         }
 
+        private String drawLabel(CharSequence text, int start, int end) {
+            if (!label.isEmpty()) return label;
+            if (text == null || start < 0 || end > text.length() || start >= end) return "";
+            return text.subSequence(start, end).toString().replace("\uFFFC", "");
+        }
+
         @Override
         public int getSize(Paint paint, CharSequence text, int start, int end, Paint.FontMetricsInt fm) {
             Paint p = configure(paint);
-            return Math.round(p.measureText(text, start, end) + padHPx * 2 + marginHPx * 2);
+            String s = drawLabel(text, start, end);
+            return Math.round(p.measureText(s) + padHPx * 2 + marginHPx * 2);
         }
 
         @Override
@@ -284,7 +310,8 @@ public final class MarkdownView {
                          float x, int top, int y, int bottom, Paint paint) {
             Paint tp = configure(paint);
             Paint.FontMetrics fm = tp.getFontMetrics();
-            float textWidth = tp.measureText(text, start, end);
+            String s = drawLabel(text, start, end);
+            float textWidth = tp.measureText(s);
             float left = x + marginHPx;
             float right = left + textWidth + padHPx * 2;
             float rectTop = Math.max(top, y + fm.ascent - padVPx);
@@ -306,7 +333,7 @@ public final class MarkdownView {
             }
 
             tp.setColor(textColor);
-            canvas.drawText(text, start, end, left + padHPx, y, tp);
+            canvas.drawText(s, left + padHPx, y, tp);
         }
     }
 

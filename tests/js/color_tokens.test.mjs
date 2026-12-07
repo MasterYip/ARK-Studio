@@ -93,7 +93,8 @@ test("WCAG contrast holds for every semantic role across Light, Dark, Dark-Soft,
 });
 
 test("onColor selects contrast-safe white or dark foreground automatically", () => {
-  assert.equal(onColor("#c2410c"), "#ffffff");
+  assert.equal(onColor("#c25400"), "#ffffff");
+  assert.equal(onColor("#bc5100"), "#ffffff");
   assert.equal(onColor("#dc2626"), "#ffffff");
   assert.equal(onColor("#15803d"), "#ffffff");
   assert.equal(onColor("#0369a1"), "#ffffff");
@@ -149,7 +150,8 @@ test("deriveSemanticTokens & paletteTokens emit all semantic vars and respect su
     assert.match(tokens[`--sem-${role}-border`], HEX);
     assert.ok(contrast(tokens[`--sem-${role}-solid`], tokens[`--sem-on-${role}`]) >= 4.5, role);
   }
-  assert.equal(tokens["--sem-unread"], "#c2410c");
+  assert.equal(tokens["--sem-unread"], "#bc5100");
+  assert.equal(tokens["--sem-unread-solid"], "#c25400");
   assert.equal(tokens["--sem-on-unread"], "#ffffff");
 
   // Sunset preset uses rose unread to avoid colliding with orange accent.

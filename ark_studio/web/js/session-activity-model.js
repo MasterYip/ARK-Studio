@@ -61,7 +61,7 @@ function textOf(value) {
 }
 
 export function lastLine(value, limit = 200) {
-  const lines = textOf(value).replace(/<\/?[a-z_-]+>/g, "\n").split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  const lines = textOf(value).replace(/<\/?[a-z_-]+>/gi, "\n").split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
   const line = lines[lines.length - 1] || "";
   return line.length > limit ? `${line.slice(0, limit - 1)}…` : line;
 }
@@ -145,6 +145,24 @@ function extractJsonArray(value) {
     } catch {}
   }
   return [];
+}
+
+function extractSubagentListSnapshot(value) {
+  const text = textOf(value).trim();
+  const rows = extractJsonArray(text);
+  if (!text || text.includes("<truncated") || text.includes("The tool's output was truncated")) {
+    return { rows, complete: false };
+  }
+  const m = text.match(/You have (\d+) active subagent/i);
+  if (m) return { rows, complete: rows.length === Number(m[1]) };
+  if (text.startsWith("[") && text.endsWith("]")) return { rows, complete: true };
+  return { rows, complete: false };
+}
+
+function extractKilledRoles(value) {
+  const m = textOf(value).match(/(?:^|\n)Killed roles:\s*([^\n]+)/i);
+  if (!m) return [];
+  return m[1].split(",").map((s) => s.trim()).filter(Boolean);
 }
 
 function mapSubagentListState(value) {
@@ -348,6 +366,15 @@ export function sessionActivity(items = [], { session = null, sessions = [], now
             const id = String(rawId || "").trim();
             if (id) finish(byTask.get(id), "stopped", item.completed_at || item.at);
           }
+          const killedRoles = extractKilledRoles(item.output).map((r) => lower(r));
+          if (killedRoles.length) {
+            const roleSet = new Set(killedRoles);
+            for (const entry of entries) {
+              if (entry.toolName === "invoke_subagent" && entry.status === "running" && roleSet.has(lower(entry.label))) {
+                finish(entry, "stopped", item.completed_at || item.at);
+              }
+            }
+          }
         } else if (action === "kill_all") {
           for (const entry of entries) {
             if (entry.kind === "subagent" && entry.status === "running") {
@@ -355,10 +382,13 @@ export function sessionActivity(items = [], { session = null, sessions = [], now
             }
           }
         } else if (action === "list" || !action) {
-          for (const row of extractJsonArray(item.output)) {
+          const { rows, complete } = extractSubagentListSnapshot(item.output);
+          const presentIds = new Set();
+          for (const row of rows) {
             if (!row || typeof row !== "object") continue;
             const id = String(row.conversationId || row.conversation_id || row.id || "").trim();
             if (!id) continue;
+            presentIds.add(id);
             const mappedStatus = mapSubagentListState(row.state ?? row.status);
             const target = byTask.get(id);
             if (mappedStatus && target && (mappedStatus !== "running" || target.status === "running")) {
@@ -368,6 +398,14 @@ export function sessionActivity(items = [], { session = null, sessions = [], now
                 item.completed_at || item.at || row.lastStepTime || row.last_step_time,
                 row.stateDetail || row.state_detail || "",
               );
+            }
+          }
+          if (complete) {
+            for (const entry of entries) {
+              if (entry.toolName !== "invoke_subagent" || entry.status !== "running") continue;
+              if (presentIds.size === 0 || (entry.id && !presentIds.has(entry.id))) {
+                finish(entry, "stopped", item.completed_at || item.at);
+              }
             }
           }
         }
@@ -398,7 +436,7 @@ export function sessionActivity(items = [], { session = null, sessions = [], now
     if (!normalizeTaskStatus(task.status) && !background) status = toolStatus;
     const command = String(input.command || input.CommandLine || "");
     const entry = {
-      key: `tool:${item.id}`, id: backgroundId(item), kind, source: "tool", background,
+      key: `tool:${item.id}`, id: backgroundId(item), kind, source: "tool", toolName: name, background,
       label: kind === "subagent"
         ? firstLine(input.description || input.Description || task.description || input.Role || input.role || input.name || input.Name || input.brief || input.Brief || input.objective || input.query || input.prompt || input.Prompt || input.TypeName || input.type_name || input.agent_name || input.ScriptPath || item.name)
         : firstLine(input.description || input.Description || input.toolSummary || task.description || command || input.Prompt || input.prompt || item.name),
@@ -456,6 +494,35 @@ export function activityList(activity, kind = "all") {
   const list = (activity?.entries || []).filter((entry) => kind === "all" || entry.kind === kind);
   return list.slice().sort((a, b) => (STATUS_ORDER[a.status] ?? 9) - (STATUS_ORDER[b.status] ?? 9)
     || String(b.startedAt || "").localeCompare(String(a.startedAt || "")));
+}
+
+/**
+ * Splits sorted activity rows into immediately visible entries and foldable
+ * settled (stopped/completed/failed) entries (T-0409).
+ * - When any item is still running, all settled items fold behind a toggle by default.
+ * - When nothing is running and there are many settled items, show the newest
+ *   `previewSettled` rows and fold the rest so the popover stays compact.
+ */
+export function partitionActivityRows(rows = [], { previewSettled = 3 } = {}) {
+  const list = Array.isArray(rows) ? rows : [];
+  const active = [];
+  const settled = [];
+  for (const entry of list) {
+    if (entry?.status === "running") active.push(entry);
+    else settled.push(entry);
+  }
+  if (active.length > 0) {
+    return { active, settled, visible: active, folded: settled };
+  }
+  if (settled.length > previewSettled + 1) {
+    return {
+      active,
+      settled,
+      visible: settled.slice(0, previewSettled),
+      folded: settled.slice(previewSettled),
+    };
+  }
+  return { active, settled, visible: settled, folded: [] };
 }
 
 /** Cheap change detector for repainting chips and lists. */

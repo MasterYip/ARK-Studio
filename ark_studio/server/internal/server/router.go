@@ -257,6 +257,8 @@ func init() {
 		sub((*reqCtx).providersGet,
 			PortedRoute{"exact:/api/providers", "GET,HEAD"},
 			PortedRoute{"exact:/api/worktrees", "GET,HEAD"}),
+		// Go only (routes_chat.go, T-0415: attach to live detached Assistant stream).
+		exact(chatapi.ChatAttachPath, (*reqCtx).chatAttach),
 		// Go only (session_notices.go; ids in GoOnlyRoutes).
 		exact(sessionNoticesPath, (*reqCtx).getSessionNotices),
 		prefix("/api/agent-sessions", (*reqCtx).sessionsGet, sessionsPorted...),
@@ -285,6 +287,9 @@ func init() {
 		exact(mobile.DesktopProjectsPath, func(c *reqCtx) error { return c.desktopProjectsPost(c.body) }),
 		// Go only (routes_chat.go, D-0003: the ai:chat permission of view plugins).
 		exact(chatapi.PluginChatPath, func(c *reqCtx) error { return c.chatHandlers().PluginChat(c, c.body, c.writer) }),
+		// Go only (routes_chat.go, T-0397: stop & mid-turn steer for live Assistant streams).
+		exact(chatapi.ChatStopPath, func(c *reqCtx) error { return c.chatHandlers().Stop(c, c.body) }),
+		exact(chatapi.ChatSteerPath, func(c *reqCtx) error { return c.chatHandlers().Steer(c, c.body) }),
 		// Go only (routes_presence.go, T-0043: an agent announces what it works on).
 		exact(presenceAnnouncePath, func(c *reqCtx) error { return c.presenceAnnounce(c.body) }),
 		// Go only (routes_workers.go, T-0247 remote workstation bridge).
