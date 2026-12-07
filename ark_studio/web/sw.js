@@ -5,7 +5,7 @@
 // The shell list is intentionally explicit.  A Python test compares it with the
 // files under web/js so a new module cannot silently be missing from offline
 // mode.  Bump CACHE_VERSION whenever the shell changes.
-const CACHE_VERSION = "ark-shell-v626";
+const CACHE_VERSION = "ark-shell-v630";
 const SHELL_ASSETS = [
   "./vendor/dompurify/purify.es.js",
   "./vendor/marked/marked.esm.js",
@@ -147,6 +147,7 @@ const SHELL_ASSETS = [
   "./js/graph.js",
   "./js/guidance.js",
   "./js/guidance-model.js",
+  "./js/onboarding-flow-model.js",
   "./js/home-model.js",
   "./js/home-filter-model.js",
   "./js/home-filter-ui.js",
@@ -346,6 +347,7 @@ const SHELL_ASSETS = [
   "./js/views/map.js",
   "./js/views/node-editor.js",
   "./js/views/onboarding.js",
+  "./js/views/onboarding-walkthrough.js",
   "./js/views/prompt-library.js",
   "./js/views/overview.js",
   "./js/views/simple-home.js",

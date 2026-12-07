@@ -171,10 +171,48 @@ function handleStreamEvent(event, { optimisticUser = null, attDisplay = [] } = {
     return;
   }
   if (event.type === "error") {
-    throw new Error(serverErrorText(event, event.message) || "Chat stream failed");
+    const err = new Error(serverErrorText(event, event.message) || "Chat stream failed");
+    err.isServerStreamError = true;
+    throw err;
   }
   recordLiveEvent(event);
   notify({ type: "live_event", event });
+}
+
+const REATTACH_BACKOFF_MS = [500, 1200, 2200];
+
+function waitMs(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * Recovers from a transient network/proxy stream drop while a detached server
+ * run is still executing (or just finished before reconnect).
+ */
+async function reattachDetachedStream(streamId, { optimisticUser = null, attDisplay = [] } = {}) {
+  let lastErr = null;
+  for (let attempt = 0; attempt < REATTACH_BACKOFF_MS.length; attempt += 1) {
+    if (attempt > 0) await waitMs(REATTACH_BACKOFF_MS[attempt - 1]);
+    else await waitMs(REATTACH_BACKOFF_MS[0]);
+    let gotDone = false;
+    let gotIdle = false;
+    state.liveEvents = [];
+    notify({ type: "live_reattach" });
+    try {
+      await api.chatAttachStream(streamId, (event) => {
+        if (event?.type === "done") gotDone = true;
+        if (event?.type === "idle") gotIdle = true;
+        handleStreamEvent(event, { optimisticUser, attDisplay });
+      });
+      if (gotDone) return "done";
+      if (gotIdle) return "idle";
+      lastErr = new Error(t("chat.interrupted"));
+    } catch (err) {
+      if (err?.isServerStreamError) throw err;
+      lastErr = err;
+    }
+  }
+  throw lastErr || new Error(t("chat.interrupted"));
 }
 
 function finalizeRunEnd() {
@@ -205,13 +243,28 @@ export async function attachAssistantRun(ctx, streamId = "", { stopping = false 
   state.livePending = { role: "assistant", content: "", meta: {} };
   notify({ type: "live_start" });
   let gotDone = false;
+  let gotIdle = false;
   try {
     await api.chatAttachStream(streamId, (event) => {
       if (event?.type === "done") gotDone = true;
+      if (event?.type === "idle") gotIdle = true;
       handleStreamEvent(event);
     });
+    if (!gotDone && !gotIdle && !state.stopping && state.activeStreamId) {
+      const outcome = await reattachDetachedStream(state.activeStreamId);
+      if (outcome === "done") gotDone = true;
+    }
   } catch (err) {
-    if (state.livePending) {
+    if (!err?.isServerStreamError && !state.stopping && state.activeStreamId) {
+      try {
+        const outcome = await reattachDetachedStream(state.activeStreamId);
+        if (outcome === "done") gotDone = true;
+      } catch (retryErr) {
+        if (state.livePending) {
+          notify({ type: "live_error", error: retryErr?.message || "Stream interrupted" });
+        }
+      }
+    } else if (state.livePending) {
       notify({ type: "live_error", error: err?.message || "Stream interrupted" });
     }
   } finally {
@@ -285,22 +338,45 @@ export async function sendAssistantMessage(ctx, { content = "", rawAtts = [] } =
   state.messages.push(optimisticUser);
   notify({ type: "live_start", userMessage: optimisticUser });
 
+  let gotDone = false;
+  let shouldReloadHistory = false;
   try {
     const extra = { ...(ctx?.infoHubChatContext?.() || {}) };
     if (attPayload.length) extra.attachments = attPayload;
     await api.chatStream(text, (event) => {
+      if (event?.type === "done") gotDone = true;
       handleStreamEvent(event, { optimisticUser, attDisplay });
     }, extra);
   } catch (err) {
-    const failed = { role: "assistant", content: "", meta: state.stopping ? { interrupted: true } : {} };
-    if (state.stopping) {
-      notify({ type: "done", message: failed, interrupted: true });
-    } else {
-      notify({ type: "live_error", error: err?.message || "Chat stream failed" });
+    let recovered = false;
+    if (!gotDone && !err?.isServerStreamError && !state.stopping && state.activeStreamId) {
+      try {
+        const outcome = await reattachDetachedStream(state.activeStreamId, { optimisticUser, attDisplay });
+        if (outcome === "done") {
+          gotDone = true;
+          recovered = true;
+        } else if (outcome === "idle") {
+          shouldReloadHistory = true;
+          recovered = true;
+        }
+      } catch (retryErr) {
+        err = retryErr;
+      }
     }
-    state.messages.push(failed);
+    if (!recovered) {
+      const failed = { role: "assistant", content: "", meta: state.stopping ? { interrupted: true } : {} };
+      if (state.stopping) {
+        notify({ type: "done", message: failed, interrupted: true });
+      } else {
+        notify({ type: "live_error", error: err?.message || "Chat stream failed" });
+      }
+      state.messages.push(failed);
+    }
   } finally {
     finalizeRunEnd();
+    if (shouldReloadHistory) {
+      loadAssistantSession(ctx, { force: true }).catch(() => {});
+    }
   }
   return true;
 }

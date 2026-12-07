@@ -20,8 +20,6 @@ const (
 	ChatAttachPath = "/api/chat/stream"
 )
 
-const maxDetachedRunDuration = 30 * time.Minute
-
 // ActiveRun represents one live detached /api/chat/stream turn owned by Actor.
 // It keeps executing when HTTP clients disconnect so leaving the Assistant panel
 // or switching tabs never interrupts the model turn; only explicit Stop or
@@ -197,8 +195,10 @@ func newStreamID() string {
 
 // StartDetached registers a detached streaming run owned by actor (independent
 // of HTTP request cancellation) and returns its cancellable context.
+// Runs have no artificial wall-clock duration cap; only explicit Stop or server
+// shutdown cancels them.
 func (reg *RunRegistry) StartDetached(projectID, actor string) (*ActiveRun, context.Context) {
-	ctx, cancel := context.WithTimeout(context.Background(), maxDetachedRunDuration)
+	ctx, cancel := context.WithCancel(context.Background())
 	run := &ActiveRun{
 		ID:        newStreamID(),
 		ProjectID: projectID,

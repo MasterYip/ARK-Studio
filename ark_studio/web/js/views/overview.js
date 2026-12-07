@@ -41,6 +41,12 @@ import { getCurveWindow, runtimeCommandPanel } from "../home-widgets.js";
 import { normalizeCurveWindow } from "../home-widgets-model.js";
 import { homeFilterQuery } from "../profile.js";
 import { isSimpleMode } from "../ui-mode.js";
+import {
+  currentOnboardingFlow,
+  renderOnboardingWalkthrough,
+  setOnboardingLockAttr,
+} from "./onboarding-walkthrough.js";
+import { saveOnboardingRecord } from "../onboarding-flow-model.js";
 import { renderSimpleHome, hasMountedReadingOrWaterfallFeed } from "./simple-home.js";
 import { pluginMainSlots, cleanupPluginSlots } from "../plugin-host.js";
 
@@ -60,79 +66,6 @@ function withHomeSlot(target, nodes, ctx) {
 const OPEN = ["inbox", "open", "active", "review", "blocked"];
 const STAGE_ICONS = { capture: "bulb", plan: "route", evidence: "target", execute: "tasks", make: "palette", share: "send" };
 
-function simpleHomePage(ctx, ov) {
-  const S = ctx.S;
-  const project = S.project || {};
-  const stats = S.stats || {};
-  const kpis = ov?.kpis || {};
-  const needsCount = (S.needsYou || []).length;
-  const activeCount = kpis.active?.now ?? 0;
-  const done14 = (ov?.days || []).reduce((acc, d) => acc + (Number(d.completed) || 0), 0);
-  const page = h("div", { class: "page home-page ov-page", "data-ui-target": "view.home" });
-  page.appendChild(desktopUpdateBanner());
-  if (project.id === TUTORIAL_ID) page.appendChild(tutorialBanner(ctx));
-
-  // Uses the exact same .ov-top > .hero + .stat-grid.ov-pulse design system as Full Mode
-  // (opaque var(--lane) gradient card, subtle graph backdrop, identical KPI & trend surfaces).
-  const simpleHero = h("section", { class: "hero ov-head" },
-    heroGraph(ctx, ov?.graph),
-    h("div", { class: "hero-content" },
-      h("div", { class: "hero-kicker" },
-        h("span", { class: "dot" }),
-        t("ui_mode.simple.kicker"),
-        project.demo ? h("span", { class: "demo-badge" }, t("common.demo")) : null),
-      h("h1", { class: "ov-title" }, project.name || t("overview.project_fallback")),
-      project.description ? h("p", { class: "hero-desc", title: project.description }, project.description) : null,
-      h("div", { class: "hero-meta" },
-        h("span", { class: "pill" }, `${count(stats.total)} ${t("overview.stats.total")}`),
-        h("span", { class: "pill" }, `${count(stats.by_type?.task)} ${typeLabel("task")}`),
-        h("span", { class: "dot-sep" }, "·"),
-        h("span", { class: "muted" }, `${t("overview.updated")} ${relativeTime(project.updated || new Date().toISOString())}`),
-        checklistRestorable({ project, record: loadChecklistRecord(ctx) })
-          ? h("button", { class: "link hero-start-link", type: "button", "data-show-checklist": "", onclick: () => showChecklist(ctx) },
-            t("home.start.show"))
-          : null),
-      h("div", { class: "hero-actions ov-actions" },
-        h("button", { class: "primary-btn", type: "button", onclick: () => (ctx.openAssistantSidebar ? ctx.openAssistantSidebar() : ctx.navigate?.("chat")) },
-          icon("spark", "sm"), t("ui_mode.simple.ask_assistant")),
-        h("button", { class: "ghost-btn hero-secondary", type: "button", onclick: () => ctx.openCreate?.({ type: "idea" }) },
-          icon("bulb", "sm"), t("ideas.capture")))));
-
-  const simplePulse = h("div", { class: "stat-grid ov-pulse", "aria-label": t("ui_mode.simple.progress_aria") },
-    kpiTile({
-      key: "active",
-      ic: "play",
-      value: activeCount,
-      label: t("ui_mode.simple.tile_active"),
-      onclick: () => ctx.navigateWorkspace?.("execute", "sessions"),
-    }),
-    kpiTile({
-      key: "review",
-      ic: "check",
-      value: needsCount,
-      tone: needsCount ? "warn" : "",
-      label: t("ui_mode.simple.tile_needs"),
-      onclick: () => focusNeedsSection(ctx, "all"),
-    }),
-    kpiTile({
-      key: "done",
-      ic: "spark",
-      value: done14,
-      tone: "ok",
-      label: t("ui_mode.simple.tile_done"),
-      onclick: () => ctx.navigateWorkspace?.("execute", "board"),
-    }),
-    ov?.days?.length ? trend(ctx, ov) : null);
-
-  page.append(...[
-    h("div", { class: "ov-top" }, simpleHero, simplePulse),
-    startPanel(ctx),
-    checklistPanel(ctx, ov),
-    needsPanel(ctx),
-  ].filter(Boolean));
-  return page;
-}
-
 export function renderOverview(host, ctx) {
   const S = ctx.S;
   resetPanelOrder(needsProjectKey(ctx));
@@ -140,6 +73,26 @@ export function renderOverview(host, ctx) {
   clear(host);
   const ov = S.overview || null;
   if (isSimpleMode(S.session?.user)) {
+    const flow = currentOnboardingFlow(ctx);
+    const launchPendingTour = () => {
+      try {
+        saveOnboardingRecord(localStorage, S.session?.user || "local", { tourPending: false });
+      } catch { /* ignore */ }
+      setTimeout(() => { ctx.guidance?.start?.({ restart: true }); }, 160);
+    };
+    if (flow.locked) {
+      setOnboardingLockAttr(true);
+      host.appendChild(renderOnboardingWalkthrough(ctx, {
+        onUnlock: ({ startTour = true } = {}) => {
+          setOnboardingLockAttr(false);
+          ctx.renderTopbar?.();
+          renderOverview(host, ctx);
+          if (startTour) launchPendingTour();
+        },
+      }));
+      return;
+    }
+    setOnboardingLockAttr(false);
     const project = S.project || {};
     let syncStarterBtn = null;
     const starter = startPanel(ctx, { externalToggle: true, onToggle: (collapsed) => syncStarterBtn?.(collapsed) });
@@ -153,11 +106,12 @@ export function renderOverview(host, ctx) {
       ...withHomeSlot("home.top", [], ctx),
       ...withHomeSlot("home.hero", [h("div", { class: "ov-top" }, heroEl, pulsePanel(ctx, ov))], ctx),
       starter,
-      checklistPanel(ctx, ov),
     ].filter(Boolean);
     host.appendChild(renderSimpleHome(ctx, ov, { banners, renderLinesView: () => needsPanel(ctx) }));
+    if (flow.tourPending) launchPendingTour();
     return;
   }
+  setOnboardingLockAttr(false);
   const project = S.project || {};
   const page = h("div", { class: "page home-page ov-page", "data-ui-target": "view.home" });
   // ARK Studio desktop app, local Home: a newer version (desktop-update.js).

@@ -127,9 +127,10 @@ type assistantSessionBridge struct {
 }
 
 // assistantSessionBridge builds the interactive Assistant's SessionBridge for
-// request c. Uses the same project permission checks as assistantScope, plus
-// Desktop-Link forcedProject, task-read-token, and archived-project checks.
-func (c *reqCtx) assistantSessionBridge(cur *project.Project) chat.SessionBridge {
+// request c, bound to runCtx (detached from HTTP request cancellation). Uses
+// the same project permission checks as assistantScope, plus Desktop-Link
+// forcedProject, task-read-token, and archived-project checks.
+func (c *reqCtx) assistantSessionBridge(runCtx context.Context, cur *project.Project) chat.SessionBridge {
 	if c.app == nil || c.app.Sessions == nil || cur == nil {
 		return nil
 	}
@@ -142,26 +143,32 @@ func (c *reqCtx) assistantSessionBridge(cur *project.Project) chat.SessionBridge
 	if c.r != nil {
 		host = c.r.Host
 	}
+	// Evaluate task-read-token guard synchronously while c.r is still valid so
+	// detached background calls never touch the completed *http.Request.
+	taskReadErr := c.rejectTaskReadToken("steer agent sessions")
+	base := c.detached(runCtx)
 	return &assistantSessionBridge{
 		app:        c.app,
 		owner:      owner,
 		actorLabel: actor,
 		hostHeader: host,
 		perRunMax:  assistantMsgMaxPerRun,
-		resolve: func(_ context.Context, projectID, level string) (*project.Project, string, error) {
+		resolve: func(ctx context.Context, projectID, level string) (*project.Project, string, error) {
+			rc := base
+			if ctx != nil {
+				rc = base.detached(ctx)
+			}
 			pid := strings.TrimSpace(projectID)
 			if pid == "" {
 				pid = cur.ID()
 			}
-			if c.forcedProject != "" && pid != c.forcedProject {
+			if rc.forcedProject != "" && pid != rc.forcedProject {
 				return nil, "", &pyerr.ValueError{Message: "This session is scoped to its linked project; cross-project agent session access is not allowed."}
 			}
-			if level == "write" {
-				if err := c.rejectTaskReadToken("steer agent sessions"); err != nil {
-					return nil, "", &pyerr.ValueError{Message: errText(err)}
-				}
+			if level == "write" && taskReadErr != nil {
+				return nil, "", &pyerr.ValueError{Message: errText(taskReadErr)}
 			}
-			role, err := c.assistantRole(pid)
+			role, err := rc.assistantRole(pid)
 			if err != nil {
 				return nil, "", err
 			}
@@ -173,7 +180,7 @@ func (c *reqCtx) assistantSessionBridge(cur *project.Project) chat.SessionBridge
 			}
 			p := cur
 			if pid != cur.ID() {
-				if p, err = c.projectByID(pid); err != nil {
+				if p, err = rc.projectByID(pid); err != nil {
 					return nil, "", err
 				}
 				if p == nil || p.ID() != pid {

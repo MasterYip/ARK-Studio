@@ -1444,6 +1444,30 @@ export function createSessionSidebar(ctx) {
       options.append(h("span", { class: "ssb-muted" }, t("session.composer.loading")));
       return;
     }
+    const onModalLaunched = (created) => {
+      if (!created?.id) return;
+      workerPanelOpen = false;
+      releaseImages(sessionImages.get("") || []);
+      sessionImages.delete("");
+      newContext = [];
+      drafts.delete(NEW_SESSION);
+      if (selectedId === NEW_SESSION) {
+        input.value = "";
+        autoGrow();
+      }
+      const enriched = targetPid && !created.project_id
+        ? { ...created, project_id: targetPid, project_name: projectMap().get(targetPid)?.name || targetPid }
+        : created;
+      const createdPid = sessionProjectId(enriched) || targetPid || "";
+      if (createdPid) rememberSessionProject(enriched.id, createdPid);
+      if (projectFilter && createdPid && createdPid !== projectFilter) projectFilter = "";
+      sessions = [enriched, ...sessions.filter((item) => item.id !== enriched.id)];
+      selected(enriched.id);
+      headSignature = "";
+      paintHead();
+      paintComposer(true);
+      activeStream().refreshSessions().catch(() => {});
+    };
     const presetList = activePresets || [];
     const { providers } = composerProviders(presetList);
     const offNote = switchedOffNote(presetList);
@@ -1451,7 +1475,15 @@ export function createSessionSidebar(ctx) {
     if (!preset) {
       if (targetProjectSelect) options.append(targetProjectSelect);
       options.append(h("span", { class: "ssb-muted", title: offNote || null }, t("session.sidebar.no_provider")),
-        h("button", { class: "link", type: "button", onclick: () => ctx.openSessionLaunch?.(targetPid ? { project: targetPid } : {}) }, t("session.sidebar.more")));
+        h("button", {
+          class: "link",
+          type: "button",
+          onclick: () => ctx.openSessionLaunch?.({
+            ...(targetPid ? { project: targetPid } : {}),
+            reveal: "sidebar",
+            onLaunched: onModalLaunched,
+          }),
+        }, t("session.sidebar.more")));
       return;
     }
     choice.platform = preset.id;
@@ -1526,6 +1558,8 @@ export function createSessionSidebar(ctx) {
         model_account: choice.model_account || "",
         model: choice.model || "",
         ...(selectedWorkerId ? { worker_id: selectedWorkerId, session_type: "remote_worker" } : {}),
+        reveal: "sidebar",
+        onLaunched: onModalLaunched,
       }),
     }, icon("settings", "sm")));
 

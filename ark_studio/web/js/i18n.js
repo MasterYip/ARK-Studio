@@ -26,6 +26,22 @@ if (!LOADERS[LANG]) LANG = "en";
 // Every module imports this one, so the app starts once the strings are here.
 await ensureLang(LANG);
 export function getLang() { return LANG; }
+/** Whether the user has explicitly selected a UI language (via storage or ?lang=). */
+export function hasChosenLang(
+  storage = typeof localStorage !== "undefined" ? localStorage : null,
+  search = typeof location !== "undefined" ? location.search : "",
+) {
+  try {
+    const q = new URLSearchParams(search || "").get("lang");
+    if (q === "en" || q === "zh") return true;
+  } catch { /* ignore */ }
+  try {
+    const stored = storage?.getItem?.("ark.lang");
+    return stored === "en" || stored === "zh";
+  } catch {
+    return false;
+  }
+}
 /**
  * Switch the UI language.  A language not loaded yet keeps the current one
  * until its strings arrive, then fires "ark:lang-loaded" ({lang}) so the app

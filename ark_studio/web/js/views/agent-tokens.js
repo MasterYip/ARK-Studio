@@ -221,6 +221,52 @@ async function copyFromRequest(makeText) {
 // flow at a time: further Copy clicks while it is open are ignored.  Resolves to { reused, copied }.
 let tokenFlow = null;
 
+// Single shared onboarding starter token scope: reused across Step 1 (ARK
+// config), Step 3 (Setup project), and Step 4 (Start research team) so users
+// never mint duplicate tokens or click through repeated token dialogs during
+// the guided onboarding walkthrough.  Kept only in memory (never localStorage);
+// after a reload the server hands back the same sealed token for this scope.
+export const ONBOARDING_TOKEN_SCOPE = "ark-onboarding";
+const onboardingTokenCache = new Map();
+
+export function clearOnboardingTokenCache(user = null) {
+  if (user == null) onboardingTokenCache.clear();
+  else onboardingTokenCache.delete(String(user || "local"));
+}
+
+/**
+ * Copy a prompt during Phase 1 onboarding using one shared starter token for
+ * the entire walkthrough (Step 1 -> Step 3 -> Step 4).
+ * Resolves to { copied, reused, tokenCached }.
+ */
+export async function copyOnboardingPrompt(buildText, { user = "local", requestToken = null } = {}) {
+  const key = String(user || "local");
+  const cached = onboardingTokenCache.get(key) || "";
+  let reused = Boolean(cached);
+  const fetchToken = requestToken || (() => api.starterToken({ project: ONBOARDING_TOKEN_SCOPE, mode: "copy" }));
+  let copy;
+  try {
+    copy = await copyFromRequest(async () => {
+      if (cached) return buildText(cached);
+      const reply = await fetchToken();
+      const secret = String(reply?.token || "");
+      if (!secret) throw new Error(t("start.copy_failed"));
+      reused = Boolean(reply?.reused);
+      onboardingTokenCache.set(key, secret);
+      return buildText(secret);
+    });
+  } catch (err) {
+    toast(err?.message || String(err), "err");
+    return { copied: false, reused: false, tokenCached: Boolean(onboardingTokenCache.get(key)) };
+  }
+  if (copy.ok) {
+    toast(t(reused ? "onboard.token.reused_copied" : "onboard.token.shared_copied"), "ok");
+  } else {
+    manualCopy(copy.text);
+  }
+  return { copied: true, reused, tokenCached: Boolean(onboardingTokenCache.get(key)) };
+}
+
 export function copyPromptWithToken(buildText, { projectId = "" } = {}) {
   if (tokenFlow) return tokenFlow;
   tokenFlow = new Promise((resolve) => {

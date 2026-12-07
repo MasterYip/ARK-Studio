@@ -8,8 +8,8 @@ android {
         applicationId 'com.masteryip.arkstudio'
         minSdk 26
         targetSdk 33
-        versionCode 68
-        versionName '2.3.2'
+        versionCode 69
+        versionName '2.3.3'
         // The app ships English and Chinese; keep library strings to the same languages.
         resourceConfigurations += ['en', 'zh']
     }

@@ -26,6 +26,7 @@ const {
   runWorkerBridgeOp,
   broadcastWorkerBridge,
   subscribeWorkerBridge,
+  createLocalWorkerSettingsPanel,
 } = await import("../../ark_studio/web/js/remote-worker-card.js");
 const { hasNextTurnChanges } = await import("../../ark_studio/web/js/session-model.js");
 
@@ -193,4 +194,85 @@ test("T-0262 hasNextTurnChanges tracks explicit remote worker switches", () => {
   assert.equal(hasNextTurnChanges(rwSession, { worker_id: "pc-1", worker_explicit: true }), false);
   assert.equal(hasNextTurnChanges(rwSession, { worker_id: "", worker_explicit: true }), true);
   assert.equal(hasNextTurnChanges(rwSession, { worker_id: "pc-2", worker_explicit: true }), true);
+});
+
+test("T-0434 createLocalWorkerSettingsPanel renders in browser and desktop modes", async () => {
+  const prevNode = globalThis.Node;
+  const prevCreate = globalThis.document.createElement;
+  const prevCreateNS = globalThis.document.createElementNS;
+  const prevCreateText = globalThis.document.createTextNode;
+  class MockNode {
+    constructor(tag) {
+      this.tagName = String(tag || "").toUpperCase();
+      this.attrs = {};
+      this.children = [];
+      this.style = {};
+      this.className = "";
+      this.isConnected = true;
+      this.dataset = {};
+      this.listeners = {};
+      this.classList = { toggle() {}, add() {}, remove() {} };
+    }
+    setAttribute(k, v) { this.attrs[k] = String(v); }
+    getAttribute(k) { return this.attrs[k] ?? null; }
+    appendChild(c) { this.children.push(c); return c; }
+    append(...cs) { this.children.push(...cs); }
+    replaceChildren(...cs) { this.children = [...cs]; }
+    addEventListener(type, fn) { (this.listeners[type] ??= []).push(fn); }
+    removeEventListener() {}
+  }
+  const makeNode = (tag) => new MockNode(tag);
+  globalThis.Node = MockNode;
+  globalThis.document.createElement = makeNode;
+  globalThis.document.createElementNS = (_ns, tag) => makeNode(tag);
+  globalThis.document.createTextNode = (txt) => {
+    const n = new MockNode("#text");
+    n.nodeType = 3;
+    n.textContent = String(txt);
+    return n;
+  };
+  const collectText = (n) => {
+    if (!n) return "";
+    if (typeof n === "string") return n;
+    if (n.nodeType === 3) return n.textContent || "";
+    return (n.children || []).map(collectText).join(" ");
+  };
+  const findAttr = (n, attr) => {
+    if (!n || typeof n !== "object") return null;
+    if (n.attrs && Object.prototype.hasOwnProperty.call(n.attrs, attr)) return n;
+    for (const c of n.children || []) {
+      const hit = findAttr(c, attr);
+      if (hit) return hit;
+    }
+    return null;
+  };
+  try {
+    let minted = 0;
+    const panel = createLocalWorkerSettingsPanel({
+      bridge: null,
+      origin: "https://ark.example.com",
+      api: {
+        workers: async () => ({ workers: [{ id: "w1", name: "Workstation", os: "linux", root_name: "repo", online: true }] }),
+        workerToken: async () => { minted += 1; return { token: "wkt_demo_token" }; },
+      },
+      copyText: async () => true,
+      toast: () => {},
+    });
+    await new Promise((r) => setTimeout(r, 10));
+    assert.ok(panel.attrs["data-local-worker-settings"] !== undefined);
+    const txt = collectText(panel);
+    assert.ok(txt.includes("Workstation"), `expected online worker in panel: ${txt}`);
+    assert.ok(txt.includes("ark-server worker --server https://ark.example.com"), `expected CLI cmd in panel: ${txt}`);
+    const mintBtn = findAttr(panel, "data-worker-mint");
+    assert.ok(mintBtn, "expected mint token button");
+    await (mintBtn.onclick || mintBtn.listeners.click?.[0])();
+    assert.equal(minted, 1);
+    assert.ok(collectText(panel).includes("wkt_demo_token"), "expected minted token in command");
+  } finally {
+    if (prevNode === undefined) delete globalThis.Node;
+    else globalThis.Node = prevNode;
+    globalThis.document.createElement = prevCreate;
+    globalThis.document.createElementNS = prevCreateNS;
+    globalThis.document.createTextNode = prevCreateText;
+  }
 });

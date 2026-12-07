@@ -37,6 +37,9 @@ async function openFirstChapter(ctx) {
 
 /** Show the Welcome if this user has not seen it; returns whether it shows. */
 export function maybeShowWelcome(ctx) {
+  // Simple mode uses the unified zero-fork onboarding walkthrough (Phase 1),
+  // so the multi-fork Welcome modal never competes with it.
+  if (getUiMode(ctx.S.session?.user) === "simple") return false;
   const key = welcomeKey(ctx.S.session?.user);
   if (!shouldShowWelcome({ stored: seen(key), project: ctx.S.project, stats: ctx.S.stats })) return false;
   openWelcome(ctx, key);

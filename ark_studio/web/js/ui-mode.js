@@ -3,6 +3,7 @@
 import { isHostOnlyUserDraft } from "./setup-review-model.js";
 
 export const UI_MODES = ["simple", "full"];
+export const DEFAULT_UI_MODE = "simple";
 export const UI_MODE_CHANGED = "ark:ui-mode-changed";
 
 const SIMPLE_WORKSPACES = new Set(["home", "map", "execute"]);
@@ -12,14 +13,14 @@ export function uiModeKey(user = "local") {
 }
 
 export function normalizeUiMode(mode) {
-  return UI_MODES.includes(mode) ? mode : "full";
+  return UI_MODES.includes(mode) ? mode : DEFAULT_UI_MODE;
 }
 
 export function getUiMode(user = "local", storage = typeof localStorage !== "undefined" ? localStorage : null) {
   try {
     return normalizeUiMode(storage?.getItem?.(uiModeKey(user)));
   } catch {
-    return "full";
+    return DEFAULT_UI_MODE;
   }
 }
 

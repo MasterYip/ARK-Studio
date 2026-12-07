@@ -512,6 +512,12 @@ export function renderChat(host, ctx) {
         column.appendChild(messageEl(change.message));
       }
       follow(true);
+    } else if (change.type === "live_reattach") {
+      if (live) {
+        live.el.remove();
+        live = null;
+      }
+      mountLiveBubble(st.liveEvents);
     } else if (change.type === "live_event") {
       if (!live) mountLiveBubble(st.liveEvents);
       else live.response.push(change.event);

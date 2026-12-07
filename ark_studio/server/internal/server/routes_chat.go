@@ -12,6 +12,7 @@ import (
 	"arkstudio/go/internal/chat"
 	"arkstudio/go/internal/compat/pyjson"
 	"arkstudio/go/internal/project"
+	"arkstudio/go/internal/store"
 )
 
 // adoptLegacyChat gives a project's pre-v10 Assistant rows (empty user) to
@@ -80,14 +81,34 @@ func (c *reqCtx) effectiveAssistantPublic() (*pyjson.Object, error) {
 	return resolved, nil
 }
 
+// detached returns a request-independent shallow copy of c bound to ctx with
+// no reference to the live *http.Request or request-timeout canceler, safe for
+// detached background Assistant runs that outlive HTTP client connections.
+func (c *reqCtx) detached(ctx context.Context) *reqCtx {
+	if c == nil {
+		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	cp := *c
+	cp.ctx = ctx
+	cp.r = nil
+	cp.w = nil
+	cp.cancelTimeout = nil
+	cp.releaseAdmission = nil
+	return &cp
+}
+
 func (c *reqCtx) chatHandlers() *chatapi.Handlers {
 	return &chatapi.Handlers{
 		Effective:       func(api.Ctx) (*pyjson.Object, error) { return c.effectiveAssistant() },
 		EffectivePublic: func(api.Ctx) (*pyjson.Object, error) { return c.effectiveAssistantPublic() },
 		AgentToken:      c.app.AgentToken,
 		LocalMode:       c.app.Auth() == nil,
-		Scope:           func(_ api.Ctx, p *project.Project) *chat.Scope { return c.assistantScope(p) },
-		Sessions:        func(_ api.Ctx, p *project.Project) chat.SessionBridge { return c.assistantSessionBridge(p) },
+		Scope:           func(ctx context.Context, _ api.Ctx, p *project.Project) *chat.Scope { return c.detached(ctx).assistantScope(p) },
+		Sessions:        func(ctx context.Context, _ api.Ctx, p *project.Project) chat.SessionBridge { return c.assistantSessionBridge(ctx, p) },
+		Who:             func(ctx context.Context, _ api.Ctx, p *project.Project) store.Who { return c.detached(ctx).who(p) },
 		Runs:            c.app.ChatRuns,
 		UserChat:        c.app.Org,
 		Docs: func() *agentdocs.Set {

@@ -1,5 +1,5 @@
 import { h, clear } from "./dom.js";
-import { t, getLang } from "./i18n.js";
+import { t, hasKey, getLang } from "./i18n.js";
 import { icon } from "./icons.js";
 import { api } from "./api.js";
 import {
@@ -9,8 +9,10 @@ import { tutorialTopic } from "./home-model.js";
 import { getUiMode, UI_MODE_CHANGED } from "./ui-mode.js";
 import { remoteAccessOffered } from "./remote-access-model.js";
 
-// Mode-adaptive interactive guide: adapts its steps, spotlight targets, and copy
-// to Simple Mode (5 steps) or Full/Advanced Mode (6 steps), including Connect Phone.
+// Unified Phase 2 interactive guide: seamlessly follows Phase 1 setup
+// walkthrough (or launches on demand from Settings/Help) with a prominent
+// spotlight tag, step dots, and concrete detail tips for Simple (5 steps) or
+// Full/Advanced (6 steps) modes.
 export function mountGuidance(ctx) {
   const key = guidanceKey(ctx.S.session?.user);
   let storage;
@@ -18,11 +20,15 @@ export function mountGuidance(ctx) {
   const activeMode = () => getUiMode(ctx.S.session?.user);
   const currentSteps = () => guidanceStepsForMode(activeMode());
   let state = readGuidance(storage, key, activeMode());
-  let root = null, coach = null, spotlight = null, next = null, feedback = null;
+  let root = null, coach = null, spotlight = null, spotlightTag = null, next = null, feedback = null;
   let timer = null, step = 0;
   let previousFocus = null, invitation = null;
   let pending = false;
   let promptPanel = null, promptWasCollapsed = false, promptWasHidden = false, framed = null;
+
+  const isPhase1Locked = () => Boolean(
+    typeof document !== "undefined" && document.documentElement?.dataset?.onboardingLock === "1",
+  );
 
   const save = (status) => { state = saveGuidance(storage, key, { status, step }, activeMode()); };
   const button = (label, symbol, action, className = "btn") => h("button", {
@@ -62,8 +68,9 @@ export function mountGuidance(ctx) {
 
   function invite() {
     invitation?.remove();
-    // The first-run Welcome screen speaks first; the guide waits for it.
-    if (document.querySelector(".welcome-layer")) return;
+    // Unified guidance: while Phase 1 setup walkthrough is active (or Welcome
+    // modal is open in Full mode), never stack a second corner invitation.
+    if (isPhase1Locked() || document.querySelector(".welcome-layer, [data-onboarding-walkthrough]")) return;
     const mode = activeMode();
     const resume = state.status === "paused";
     const welcomeKey = mode === "simple" ? "tour.loop.welcome.simple" : "tour.loop.welcome";
@@ -142,14 +149,33 @@ export function mountGuidance(ctx) {
     next.disabled = !target;
     feedback.textContent = t(target ? "tour.explore" : "tour.return_hint");
     spotlight.hidden = !target;
+    if (spotlightTag) spotlightTag.hidden = !target;
     if (!target) return;
     const r = target.getBoundingClientRect();
     const top = Math.max(58, r.top), left = Math.max(6, r.left);
+    const width = Math.max(0, Math.min(innerWidth - 6, r.right) - left);
+    const height = Math.max(0, Math.min(innerHeight - 6, r.bottom) - top);
     Object.assign(spotlight.style, {
       left: `${left}px`, top: `${top}px`,
-      width: `${Math.max(0, Math.min(innerWidth - 6, r.right) - left)}px`,
-      height: `${Math.max(0, Math.min(innerHeight - 6, r.bottom) - top)}px`,
+      width: `${width}px`,
+      height: `${height}px`,
     });
+    if (spotlightTag) {
+      const tagTop = top >= 92 ? top - 34 : top + 8;
+      Object.assign(spotlightTag.style, {
+        left: `${Math.min(Math.max(10, left), Math.max(10, innerWidth - 260))}px`,
+        top: `${tagTop}px`,
+      });
+    }
+  }
+
+  function stepTips(id) {
+    const keyName = `tour.loop.${id}.tips`;
+    if (!hasKey(keyName)) return [];
+    return String(t(keyName) || "")
+      .split("|")
+      .map((s) => s.trim())
+      .filter(Boolean);
   }
 
   function renderStep() {
@@ -162,6 +188,16 @@ export function mountGuidance(ctx) {
     openStepTarget(item);
     root.dataset.step = item.id;
     root.dataset.uiMode = mode;
+    if (spotlightTag) {
+      const badgeKey = `tour.loop.${item.id}.badge`;
+      const badgeText = hasKey(badgeKey)
+        ? t(badgeKey)
+        : t(`tour.loop.${item.id}.title`, { n: step + 1 });
+      spotlightTag.replaceChildren(
+        h("span", { class: "guidance-spot-num" }, String(step + 1)),
+        h("span", null, badgeText),
+      );
+    }
     clear(coach);
     feedback = h("p", { class: "guidance-feedback", role: "status", "aria-live": "polite" }, t("tour.explore"));
     const last = step === steps.length - 1;
@@ -181,15 +217,26 @@ export function mountGuidance(ctx) {
     const bodyKey = item.id === "connect_phone"
       ? (isLocalMachine ? "tour.loop.connect_phone.body_local" : (mode === "simple" ? "tour.loop.connect_phone.body_simple" : "tour.loop.connect_phone.body"))
       : `tour.loop.${item.id}.body`;
+    const tips = stepTips(item.id);
+    const dots = h("div", { class: "guidance-dots", "aria-hidden": "true" },
+      ...steps.map((s, idx) => h("span", {
+        class: `guidance-dot ${idx < step ? "is-done" : idx === step ? "is-active" : ""}`.trim(),
+        dataset: { stepId: s.id },
+      })));
     coach.append(
       h("div", { class: "guidance-coach-head" },
         h("div", { class: "guidance-coach-meta" },
           h("span", { class: "guidance-mode-pill" }, t(`ui_mode.badge.${mode}`)),
-          h("span", null, t("tour.progress", { current: step + 1, total: steps.length }))),
+          h("span", { class: "guidance-step-count" }, t("tour.progress", { current: step + 1, total: steps.length }))),
         tool(t("tour.pause"), "x", () => close())),
+      dots,
       h("progress", { max: steps.length, value: step + 1, "aria-label": t("tour.title") }),
       h("h2", { id: "guidance-heading" }, t(`tour.loop.${item.id}.title`, { n: step + 1 })),
       h("p", { class: "guidance-task" }, t(bodyKey)),
+      tips.length
+        ? h("ul", { class: "guidance-tips" },
+          ...tips.map((tip) => h("li", null, icon("check", "xs"), h("span", null, tip))))
+        : null,
       feedback,
       h("div", { class: "guidance-actions" }, back,
         button(t("tour.open_tab"), "external", () => openStepTarget(item), "btn ghost"),
@@ -230,9 +277,10 @@ export function mountGuidance(ctx) {
       step = restart || state.status !== "paused" ? 0 : Math.min(state.step, steps.length - 1);
       previousFocus = document.activeElement;
       spotlight = h("div", { class: "guidance-spotlight", "aria-hidden": "true" });
+      spotlightTag = h("div", { class: "guidance-spot-tag", "aria-hidden": "true", hidden: true });
       coach = h("section", { class: "guidance-coach", tabindex: "-1", role: "region",
         "aria-labelledby": "guidance-heading" });
-      root = h("div", { class: "guidance-layer", "data-tour": "" }, spotlight, coach);
+      root = h("div", { class: "guidance-layer", "data-tour": "" }, spotlight, spotlightTag, coach);
       document.body.appendChild(root);
       document.addEventListener("keydown", onKey, true);
       renderStep();

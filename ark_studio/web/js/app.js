@@ -80,6 +80,13 @@ import { activitySettings, loadActivityData } from "./activity-data.js";
 import { activityAgeDays, activityScores, currentActivity } from "./graph-activity-model.js";
 import { mountGuidance } from "./guidance.js";
 import { maybeShowWelcome } from "./views/welcome.js";
+import { clearOnboardingTokenCache } from "./views/agent-tokens.js";
+import {
+  currentOnboardingFlow,
+  renderOnboardingWalkthrough,
+  setOnboardingLockAttr,
+} from "./views/onboarding-walkthrough.js";
+import { saveOnboardingRecord } from "./onboarding-flow-model.js";
 import { startReloadGuard, safeUrl, reopenTarget } from "./reload-guard.js";
 import { getShortcut, formatShortcut, shortcutMatches, shortcutLabel, SHORTCUTS_CHANGED } from "./shortcuts.js";
 import { applyLayoutPrefs, mountSessionDock, focusSessionDock, relocalizeSessionDock, toggleSessionDock, clearAssistantHistory } from "./session-dock.js";
@@ -1652,9 +1659,31 @@ function applyFilterTabQuery() {
 function renderNoProjectState() {
   cleanupPluginSlots(appRoot);
   clear(appRoot);
-  syncTopbar();
   const user = S.session?.user || "";
   const admin = Boolean(S.session?.is_admin);
+  // Fresh server initialized with no projects yet (e.g. `ark-server init`):
+  // show the unified Phase 1 Walkthrough for owners/admins in Simple mode so
+  // they follow the exact same zero-fork Step 0 -> 1 -> 2 -> 3 -> 4 path.
+  if ((admin || S.session?.local) && isSimpleMode(user || "local")) {
+    const flow = currentOnboardingFlow(ctx);
+    if (flow.locked) {
+      setOnboardingLockAttr(true);
+      syncTopbar();
+      appRoot.appendChild(renderOnboardingWalkthrough(ctx, {
+        onUnlock: ({ startTour = true } = {}) => {
+          setOnboardingLockAttr(false);
+          if (startTour) {
+            try { saveOnboardingRecord(localStorage, user || "local", { tourPending: true }); } catch { /* ignore */ }
+          }
+          renderTopbar();
+          renderRoute();
+        },
+      }));
+      return;
+    }
+  }
+  setOnboardingLockAttr(false);
+  syncTopbar();
   appRoot.appendChild(h("div", { class: "page" },
     h("div", { class: "panel settings-panel" },
       h("div", { class: "panel-head" },
@@ -1676,7 +1705,8 @@ function renderNoProjectState() {
           class: "ghost-btn", type: "button",
           onclick: async () => {
             try { await api.logout(); } catch { /* ignore */ }
-            // Another account must not inherit this one's open feed cards.
+            // Another account must not inherit this one's open feed cards or onboarding token.
+            clearOnboardingTokenCache();
             clearSimpleFeedViewStates();
             location.assign("./login");
           },
@@ -1739,6 +1769,7 @@ function applyBootstrap(raw, reset = false, { targetHash = "", keepPage = false,
   const previous = S.project?.id;
   if (previous && data?.summary?.id && previous !== data.summary.id) {
     snapshotCurrentProject();
+    S._onboardingSetupState = undefined;
   }
   bootstrapProject = data?.summary ? { at: Date.now(), data } : null;
   S.project = data.summary ? { ...data.summary } : null;
@@ -3634,6 +3665,7 @@ function renderTopbar() {
   topbar.appendChild(tabs);
   topbar.dataset.workspace = workspaceForTab(S.tab);
   topbar.dataset.tab = S.tab;
+  if (S.tab !== "overview") setOnboardingLockAttr(false);
 
   // Every control on the right is one `top-ctl`: same height, radius, idle,
   // hover and active look (app.css "Top-bar controls").
@@ -4030,7 +4062,7 @@ function openAgentConversationRoute(route) {
   if (route.to === "session" && route.id) {
     if (shellActive() && sessionSidebar && !sessionSidebar.listMode) {
       showView("sessions", true);
-      sessionSidebar.openSession(route.id, { unit: route.unit || "" });
+      sessionSidebar.openSession(route.id, { unit: route.unit || "", projectId: route.projectId || "" });
     } else {
       S.selectedSessionId = route.id;
       S.sessionThreadMode = "thread";

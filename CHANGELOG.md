@@ -6,6 +6,27 @@ Notable changes to ARK Studio are recorded here. The format follows
 
 ## [Unreleased]
 
+## [2.3.3] - 2026-12-07
+
+### Added
+
+- **Unified Two-Phase Simple Mode Onboarding & Upgraded Interactive Tour (`T-0427`)**:
+  - Defaulted first-time workspaces to Simple Mode with a single zero-fork Phase 1 setup walkthrough (**Language → Configure ARK → Create Project → Setup Project → Start Research Team**) backed by one shared onboarding token across steps, zero-project fresh-install support, and an upgraded Phase 2 interactive tour with pulse spotlight, floating target badge, step dots, and a Settings re-run entry.
+- **Clickable Decision Options in Simple Home Feed (`T-0431`)**:
+  - Parsed English (`## Options`) and Chinese (`## 选项` / `## 可选方案`) decision option lists into one-click buttons on Reading (expanded & collapsed) and Waterfall decision cards that fill the inline decision composer directly.
+- **Connect Local Computer in Settings (`T-0434`)**:
+  - Exposed the local computer worker bridge panel (Desktop "Allow agents to connect to this device" toggle + multi-directory management, online devices list, and browser CLI `ark-server worker` token/command generator) directly inside **Settings › Common**, **Settings › Project › Agents › Just me**, and **Settings › This device › Browser**.
+
+### Fixed
+
+- **Assistant Detached-Run Interruption (`已停止输出`), `tools_json` Persistence & Artificial Caps (`T-0432`)**:
+  - Isolated detached `/api/chat/stream` runs (`assistantScope`, `assistantSessionBridge`, `who`) from the HTTP request's `c.ctx` / `*http.Request` and detached request limits before launching the background goroutine, preventing HTTP disconnects, tab switches, or proxy resets from canceling `org.sqlite3` tool queries and falsely saving `meta.interrupted: true` (`已停止输出`).
+  - Removed artificial prose length-continuation (`maxLengthContinuations`) and 30-minute detached-run wall-clock caps, and tightened identical-tool loop detection to require identical outputs as well as identical calls.
+  - Fixed `org/assistant_chat.go:encodeChatJSON` to serialize `tools_json` with `pyjson.Dumps` instead of `encoding/json.Marshal`, preserving full tool call records instead of empty `{}` objects.
+  - Added automatic `GET /api/chat/stream` reattach recovery in `assistant-store.js` when a transient network or proxy drop interrupts an active detached stream.
+- **Session Sidebar Gear Launch Redirect (`T-0429`)**:
+  - Redirected the Sessions sidebar directly to the newly launched session (supporting cross-project prefills) after launching from the composer gear / more-options dialog instead of staying on the New Session form.
+
 ## [2.3.2] - 2026-12-07
 
 ### Added

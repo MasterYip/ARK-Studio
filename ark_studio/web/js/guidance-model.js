@@ -5,7 +5,7 @@
 // Pure and dependency-free so Node tests can import it directly.
 
 export const SIMPLE_GUIDANCE_STEPS = [
-  { id: "connect_agent", workspace: "home", target: ".start-panel, .ov-top" },
+  { id: "connect_agent", workspace: "home", target: ".start-panel, [data-hero-starter-toggle], .ov-top" },
   { id: "simple_feed", workspace: "home", target: ".sf-feed-shell" },
   { id: "simple_map", workspace: "map" },
   { id: "simple_sessions", workspace: "execute" },

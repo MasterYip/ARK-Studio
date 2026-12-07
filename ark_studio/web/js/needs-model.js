@@ -57,25 +57,55 @@ export function borrowedSources(media) {
   return out;
 }
 
+const OPTIONS_HEADING_RE = /^\s*(?:#{1,6}\s*(?:options?\b|选项|可选方案)(?:\s*[:：]?\s*$|\s+)|\*\*(?:options?|选项|可选方案)\*\*\s*[:：]?|(?:options?|选项|可选方案)\s*[:：])/i;
+const NEXT_HEADING_RE = /^\s*(#{1,6}\s|\*\*[^*]+\*\*\s*[:：]?\s*$)/;
+const OPTION_BULLET_RE = /^\s*(?:[-*+]|\d+[.)])\s+(.+?)\s*$/;
+
 /**
- * List items under an "Options" heading of a decision body, for quick picks.
- * Accepts `## Options`, `**Options**` or `Options:` headings and -, *, + or 1.
- * bullets; stops at the next heading.
+ * List items under an "Options" (or Chinese "选项"/"可选方案") heading of a
+ * decision body, for quick picks.  Accepts `## Options`, `**Options**` or
+ * `Options:` headings and -, *, + or 1. bullets; stops at the next heading.
  */
 export function decisionOptions(body) {
   const lines = String(body || "").replace(/\r\n/g, "\n").split("\n");
-  const heading = /^\s*(#{1,6}\s*options?\b|\*\*options?\*\*|options?\s*:)/i;
-  const nextHeading = /^\s*(#{1,6}\s|\*\*[^*]+\*\*\s*:?\s*$)/;
   const out = [];
   let inside = false;
   for (const line of lines) {
-    if (heading.test(line)) { inside = true; continue; }
+    if (OPTIONS_HEADING_RE.test(line)) { inside = true; continue; }
     if (!inside) continue;
-    if (nextHeading.test(line)) break;
-    const match = /^\s*(?:[-*+]|\d+[.)])\s+(.+?)\s*$/.exec(line);
+    if (NEXT_HEADING_RE.test(line)) break;
+    const match = OPTION_BULLET_RE.exec(line);
     if (match) out.push(match[1]);
   }
   return out.slice(0, 8);
+}
+
+/**
+ * Removes the matched Options heading and its bullet list from a decision body
+ * so expanded cards can render those exact options as interactive clickable
+ * buttons without showing a duplicate static bullet list above them.
+ */
+export function stripDecisionOptions(body) {
+  const src = String(body || "").replace(/\r\n/g, "\n");
+  if (!decisionOptions(src).length) return src;
+  const lines = src.split("\n");
+  const kept = [];
+  let inside = false;
+  for (const line of lines) {
+    if (!inside && OPTIONS_HEADING_RE.test(line)) {
+      inside = true;
+      continue;
+    }
+    if (inside) {
+      if (NEXT_HEADING_RE.test(line)) {
+        inside = false;
+        kept.push(line);
+      }
+      continue;
+    }
+    kept.push(line);
+  }
+  return kept.join("\n").replace(/\n{3,}/g, "\n\n").trim();
 }
 
 // ------------------------------------------------------------- filters

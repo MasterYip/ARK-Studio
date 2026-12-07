@@ -40,7 +40,7 @@ test("Simple mode walks 5 Simple-mode steps (never dead-ending on research or .n
   const steps = guidanceStepsForMode("simple");
   assert.deepEqual(steps.map((s) => s.id), ["connect_agent", "simple_feed", "simple_map", "simple_sessions", "connect_phone"]);
   assert.deepEqual(steps.map((s) => s.workspace), ["home", "home", "map", "execute", "settings"]);
-  assert.equal(steps[0].target, ".start-panel, .ov-top");
+  assert.equal(steps[0].target, ".start-panel, [data-hero-starter-toggle], .ov-top");
   assert.equal(steps[1].target, ".sf-feed-shell");
   assert.equal(steps[4].settingsTab, "mobile");
   assert.equal(steps[4].target, ".mobile-panel, [data-tunnel-section], .settings-content");

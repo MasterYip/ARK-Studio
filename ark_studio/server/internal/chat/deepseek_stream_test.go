@@ -143,3 +143,72 @@ func TestStreamUnlimitedHistoryNoMaxTokensAndAutoContinueOnLength(t *testing.T) 
 		t.Fatalf("unexpected streamed text: %q", streamed.String())
 	}
 }
+
+// TestDeepSeekStreamUnlimitedLengthContinuationsAndManyToolRounds verifies there
+// is no artificial 6-continuation prose cap and no false repeat-loop stop across
+// many sequential tool rounds (T-0432).
+func TestDeepSeekStreamUnlimitedLengthContinuationsAndManyToolRounds(t *testing.T) {
+	s, err := store.Open(t.TempDir(), store.NewManifest(pyjson.NewObject("id", "p1", "name", "Demo")), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var reqCount int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reqCount++
+		w.Header().Set("Content-Type", "text/event-stream")
+		// First 10 rounds: tool calls (including 4 consecutive get_context calls
+		// whose results change after create_unit) to verify no round cap and no
+		// false identical-call stop.
+		if reqCount <= 10 {
+			toolName := "get_context"
+			argsJSON := `{}`
+			if reqCount%2 == 1 {
+				toolName = "create_unit"
+				argsJSON = fmt.Sprintf(`{"type":"note","title":"Step %d"}`, reqCount)
+			}
+			callJSON, _ := json.Marshal(argsJSON)
+			fmt.Fprintf(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"tc_%d\",\"type\":\"function\",\"function\":{\"name\":%q,\"arguments\":%s}}]},\"finish_reason\":null}]}\n\n", reqCount, toolName, string(callJSON))
+			fmt.Fprint(w, "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n")
+			fmt.Fprint(w, "data: [DONE]\n\n")
+			return
+		}
+		// Next 8 rounds: finish_reason="length" continuations (exceeds old cap of 6).
+		contIdx := reqCount - 10
+		if contIdx <= 8 {
+			fmt.Fprintf(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"C%d \"},\"finish_reason\":null}]}\n\n", contIdx)
+			fmt.Fprint(w, "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"length\"}]}\n\n")
+			fmt.Fprint(w, "data: [DONE]\n\n")
+			return
+		}
+		fmt.Fprint(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"DONE\"},\"finish_reason\":null}]}\n\n")
+		fmt.Fprint(w, "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n")
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer srv.Close()
+
+	user := "alice"
+	cfg := pyjson.NewObject("base_url", srv.URL, "api_key", "k", "model", "m", "timeout", int64(10))
+	env := &Env{
+		Ctx:         context.Background(),
+		Store:       s,
+		Config:      cfg,
+		Actor:       "alice",
+		HistoryUser: &user,
+		ProjectName: "Demo",
+	}
+	res, err := env.Stream("long workflow", func(*pyjson.Object) {})
+	if err != nil {
+		t.Fatalf("Stream failed: %v", err)
+	}
+	if reqCount != 19 {
+		t.Fatalf("expected 19 model calls (10 tool rounds + 8 length continuations + 1 stop), got %d", reqCount)
+	}
+	wantMsg := "C1 C2 C3 C4 C5 C6 C7 C8 DONE"
+	if got := pyjson.Str(res.Value("message")); got != wantMsg {
+		t.Fatalf("unexpected final message: got %q, want %q", got, wantMsg)
+	}
+	if tools, _ := res.Value("tools").([]any); len(tools) != 10 {
+		t.Fatalf("expected 10 executed tools, got %d", len(tools))
+	}
+}

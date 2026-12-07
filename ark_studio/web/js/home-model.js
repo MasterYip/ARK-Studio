@@ -38,7 +38,9 @@ export function isStarterToken(item, projectId = "") {
   if (!label.startsWith(STARTER_TOKEN_LABEL)) return false;
   if (!projectId) return true;
   const rest = label.slice(STARTER_TOKEN_LABEL.length);
-  return !rest.startsWith(" (") || rest.startsWith(` (${projectId})`);
+  return !rest.startsWith(" (")
+    || rest.startsWith(` (${projectId})`)
+    || rest.startsWith(" (ark-onboarding)");
 }
 
 export function agentConnection({ agents = null, tokens = null, now = Date.now(), projectId = "" } = {}) {

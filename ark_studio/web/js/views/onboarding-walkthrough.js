@@ -1,0 +1,549 @@
+// Phase 1 of the Unified Guidance System (T-0427):
+// Zero-fork, VSCode-Walkthrough-style single-path setup panel for Simple Mode.
+// Linear sequence:
+//   Step 0: Language (ZH / EN)  -> only when not yet chosen
+//   Step 1: Configure ARK       -> direct highlighted Copy Prompt (shared token) + live status
+//   Step 2: Create project      -> new project or container for an existing third-party repo
+//   Step 3: Setup project       -> direct highlighted Copy Prompt (shared token) -> one-click Approve
+//   Step 4: Start research team -> direct highlighted Copy Prompt (shared token) -> unlock Simple Home + Phase 2 Tour
+import { h, clear } from "../dom.js";
+import { t, getLang, setLang, ensureLang, hasChosenLang } from "../i18n.js";
+import { icon } from "../icons.js";
+import { api } from "../api.js";
+import { toast } from "../components.js";
+import { BUILTIN_PROMPTS, arkConfigEntry } from "../starter-prompts.js";
+import { orderedRows } from "../setup-health-model.js";
+import { needsConfirm } from "../setup-review-model.js";
+import { openSetupReview } from "./setup-resources.js";
+import { copyOnboardingPrompt } from "./agent-tokens.js";
+import { entryPromptText, loadSetupState, loadComposedRules } from "./onboarding.js";
+import { newArkSessionId } from "../session-context-model.js";
+import {
+  PHASE1_STEPS,
+  computeOnboardingFlow,
+  readOnboardingRecord,
+  saveOnboardingRecord,
+} from "../onboarding-flow-model.js";
+import { getUiMode } from "../ui-mode.js";
+
+const POLL_MS = 5000;
+
+export function setOnboardingLockAttr(locked) {
+  if (typeof document !== "undefined" && document.documentElement) {
+    if (locked) document.documentElement.dataset.onboardingLock = "1";
+    else delete document.documentElement.dataset.onboardingLock;
+  }
+}
+
+function getStorage() {
+  try { return localStorage; } catch { return null; }
+}
+
+function findBuiltinPrompt(id) {
+  return BUILTIN_PROMPTS.find((p) => p.id === id) || null;
+}
+
+/**
+ * Computes whether Phase 1 walkthrough should lock Simple Home right now,
+ * using cached/known state on ctx.S.
+ */
+export function currentOnboardingFlow(ctx, { arkStatus = undefined, setupState = undefined } = {}) {
+  const S = ctx.S || {};
+  const user = S.session?.user || "local";
+  const storage = getStorage();
+  const resolvedArk = arkStatus !== undefined ? arkStatus : S._onboardingArkStatus;
+  const resolvedSetup = setupState !== undefined ? setupState : S._onboardingSetupState;
+  const agents = S.overview?.agents;
+  const agentConnected = Boolean(agents?.first_at || (Array.isArray(agents?.recent) && agents.recent.length > 0));
+  return computeOnboardingFlow({
+    uiMode: getUiMode(user, storage),
+    langChosen: hasChosenLang(storage),
+    arkStatus: resolvedArk,
+    project: S.project || null,
+    projects: S.projects || [],
+    stats: S.stats || null,
+    setupState: resolvedSetup || null,
+    needsSetupConfirm: Boolean(resolvedSetup && needsConfirm(resolvedSetup)),
+    agentConnected,
+    record: readOnboardingRecord(storage, user),
+  });
+}
+
+/**
+ * Renders the Phase 1 Unified Onboarding Walkthrough inside Simple Home.
+ * Calls `onUnlock({ startTour })` as soon as Phase 1 finishes so Overview
+ * renders the standard Simple Home and hands off seamlessly to Phase 2 Tour.
+ */
+export function renderOnboardingWalkthrough(ctx, { onUnlock = null } = {}) {
+  const S = ctx.S || {};
+  const user = S.session?.user || "local";
+  const storage = getStorage();
+  const root = h("section", {
+    class: "page onboard-wt-page",
+    "data-onboarding-walkthrough": "1",
+    "aria-label": t("onboard.wt.aria"),
+  });
+
+  let destroyed = false;
+  let pollTimer = 0;
+  let copiedSteps = new Set();
+  let busy = false;
+
+  const stopPolling = () => {
+    if (pollTimer) {
+      clearInterval(pollTimer);
+      pollTimer = 0;
+    }
+  };
+
+  const startPolling = (fn) => {
+    stopPolling();
+    pollTimer = setInterval(() => {
+      if (destroyed || !root.isConnected) { stopPolling(); return; }
+      if (typeof document !== "undefined" && document.hidden) return;
+      fn();
+    }, POLL_MS);
+  };
+
+  const applyLanguageChoice = async (lang) => {
+    await ensureLang(lang);
+    setLang(lang);
+    if (typeof ctx.changeLanguage === "function") {
+      await ctx.changeLanguage(lang);
+      return;
+    }
+    window.dispatchEvent(new CustomEvent("ark:lang-loaded", { detail: { lang } }));
+    render();
+  };
+
+  const fetchArkStatus = async () => {
+    try {
+      const st = await api.setupStatus();
+      S._onboardingArkStatus = st;
+    } catch {
+      // 403/404 for non-admin remote members -> machine config not required for this user.
+      S._onboardingArkStatus = null;
+    }
+    if (!destroyed && root.isConnected) render();
+  };
+
+  const fetchProjectSetup = async () => {
+    if (!S.project?.id || S.project.demo) return;
+    try {
+      const st = await loadSetupState();
+      S._onboardingSetupState = st;
+    } catch {
+      S._onboardingSetupState = null;
+    }
+    if (!destroyed && root.isConnected) render();
+  };
+
+  const finishOnboarding = ({ startTour = true } = {}) => {
+    stopPolling();
+    destroyed = true;
+    saveOnboardingRecord(storage, user, {
+      completedAt: new Date().toISOString(),
+      forceShow: false,
+      tourPending: Boolean(startTour),
+    });
+    setOnboardingLockAttr(false);
+    if (typeof onUnlock === "function") {
+      onUnlock({ startTour });
+    } else {
+      ctx.renderTopbar?.();
+      ctx.refresh?.();
+    }
+  };
+
+  const renderProgressBar = (flow) => {
+    const labels = {
+      ark_config: t("onboard.wt.step.ark_config"),
+      create_project: t("onboard.wt.step.create_project"),
+      setup_project: t("onboard.wt.step.setup_project"),
+      start_team: t("onboard.wt.step.start_team"),
+    };
+    return h("ol", { class: "onboard-wt-steps", "aria-label": t("onboard.wt.progress_aria") },
+      ...flow.steps.map((s, idx) => h("li", {
+        class: `onboard-wt-step ${s.done ? "is-done" : ""} ${s.active ? "is-active" : ""} ${s.waiting ? "is-waiting" : ""}`.trim(),
+        "data-wt-step": s.id,
+      },
+        h("span", { class: "onboard-wt-num" }, s.done ? icon("check", "xs") : String(idx + 1)),
+        h("span", { class: "onboard-wt-label" }, labels[s.id] || s.id))));
+  };
+
+  const langQuickToggle = () => {
+    const cur = getLang();
+    const next = cur === "zh" ? "en" : "zh";
+    return h("button", {
+      class: "btn ghost sm onboard-wt-lang-btn",
+      type: "button",
+      "data-wt-lang-toggle": next,
+      onclick: () => applyLanguageChoice(next),
+    }, cur === "zh" ? "English" : "中文");
+  };
+
+  const renderStep0Language = () => h("div", { class: "onboard-wt-card onboard-wt-lang-card", "data-wt-stage": "language" },
+    h("div", { class: "onboard-wt-badge" }, icon("spark", "xs"), "ARK Studio"),
+    h("h1", { class: "onboard-wt-title" }, "选择语言 / Choose your language"),
+    h("p", { class: "onboard-wt-lead" }, "先选择界面语言，随后按单一引导步骤完成配置并开始使用。 / Pick your display language to start the guided setup."),
+    h("div", { class: "onboard-wt-lang-grid" },
+      h("button", {
+        class: "onboard-wt-lang-choice primary",
+        type: "button",
+        "data-wt-choose-lang": "zh",
+        onclick: () => applyLanguageChoice("zh"),
+      },
+        h("strong", null, "简体中文"),
+        h("span", { class: "muted" }, "中文界面与中文智能体提示词")),
+      h("button", {
+        class: "onboard-wt-lang-choice",
+        type: "button",
+        "data-wt-choose-lang": "en",
+        onclick: () => applyLanguageChoice("en"),
+      },
+        h("strong", null, "English"),
+        h("span", { class: "muted" }, "English interface & English starter prompts"))));
+
+  const renderStep1ArkConfig = (flow) => {
+    const status = S._onboardingArkStatus;
+    const rows = status ? orderedRows(status).filter((r) => r.id !== "project_setup" && r.id !== "assistant_key") : [];
+    const entry = arkConfigEntry(status?.mode || "local");
+    const copied = copiedSteps.has("ark_config");
+
+    const copyBtn = h("button", {
+      class: "btn primary onboard-wt-primary-cta",
+      type: "button",
+      "data-wt-copy": "ark-config",
+      onclick: async () => {
+        const res = await copyOnboardingPrompt(
+          (token) => entryPromptText(entry, S.project || {}, { token, sessionId: newArkSessionId(), user }),
+          { user },
+        );
+        if (res?.copied) {
+          copiedSteps.add("ark_config");
+          startPolling(fetchArkStatus);
+          render();
+        }
+      },
+    }, icon("copy", "sm"), t(copied ? "onboard.wt.ark.copied_cta" : "onboard.wt.ark.copy_cta"));
+
+    const checkBtn = h("button", {
+      class: "btn ghost",
+      type: "button",
+      "data-wt-recheck": "ark-config",
+      onclick: async () => {
+        checkBtn.disabled = true;
+        await fetchArkStatus();
+        if (checkBtn.isConnected) checkBtn.disabled = false;
+      },
+    }, icon("refresh", "sm"), t("onboard.wt.recheck"));
+
+    const checksList = flow.arkLoading
+      ? h("div", { class: "onboard-wt-loading muted" }, t("onboard.wt.ark.checking"))
+      : rows.length
+        ? h("ul", { class: "onboard-wt-checks" },
+          ...rows.slice(0, 6).map((r) => h("li", { class: `onboard-wt-check ${r.ok ? "is-ok" : r.tone === "warn" ? "is-warn" : ""}`.trim() },
+            h("span", { class: "onboard-wt-check-ic" }, icon(r.ok ? "check" : "alert", "xs")),
+            h("span", { class: "onboard-wt-check-label" }, r.labelKey ? t(r.labelKey) : r.label),
+            r.detail ? h("span", { class: "muted onboard-wt-check-detail" }, r.detail) : null)))
+        : null;
+
+    return h("div", { class: "onboard-wt-card", "data-wt-stage": "ark_config" },
+      h("div", { class: "onboard-wt-head-row" },
+        h("span", { class: "onboard-wt-kicker" }, t("onboard.wt.kicker", { current: 1, total: PHASE1_STEPS.length })),
+        langQuickToggle()),
+      renderProgressBar(flow),
+      h("h1", { class: "onboard-wt-title" }, t("onboard.wt.ark.title")),
+      h("p", { class: "onboard-wt-lead" }, t("onboard.wt.ark.desc")),
+      h("div", { class: "onboard-wt-agent-hint" },
+        icon("spark", "sm"),
+        h("div", null,
+          h("strong", null, t("onboard.wt.any_agent_title")),
+          h("p", null, t("onboard.wt.any_agent_body")))),
+      checksList,
+      h("div", { class: "onboard-wt-actions" }, copyBtn, checkBtn),
+      copied ? h("p", { class: "onboard-wt-polling muted" }, t("onboard.wt.ark.waiting")) : null,
+      h("div", { class: "onboard-wt-foot" },
+        h("span", { class: "muted" }, t("onboard.wt.shared_token_note")),
+        h("button", {
+          class: "link muted",
+          type: "button",
+          "data-wt-skip-ark": "1",
+          onclick: () => {
+            saveOnboardingRecord(storage, user, { skippedArkAt: new Date().toISOString() });
+            stopPolling();
+            render();
+          },
+        }, t("onboard.wt.ark.skip"))));
+  };
+
+  const renderStep2CreateProject = (flow) => {
+    const nameInput = h("input", {
+      class: "input",
+      id: "wt-project-name",
+      maxlength: "80",
+      placeholder: t("onboard.wt.project.name_placeholder"),
+      "aria-label": t("onboard.wt.project.name_label"),
+    });
+    const goalInput = h("textarea", {
+      class: "textarea",
+      id: "wt-project-goal",
+      rows: "2",
+      maxlength: "300",
+      placeholder: t("onboard.wt.project.goal_placeholder"),
+      "aria-label": t("onboard.wt.project.goal_label"),
+    });
+    const createBtn = h("button", {
+      class: "btn primary onboard-wt-primary-cta",
+      type: "button",
+      "data-wt-create-project": "1",
+    }, icon("plus", "sm"), t("onboard.wt.project.create_cta"));
+
+    const submit = async () => {
+      if (busy) return;
+      const goal = goalInput.value.trim();
+      const title = nameInput.value.trim() || goal.split(/[?？.。\n]/)[0].trim().slice(0, 60);
+      if (!title) {
+        nameInput.focus();
+        toast(t("welcome.mine.required"), "err");
+        return;
+      }
+      busy = true;
+      createBtn.disabled = true;
+      try {
+        const data = await api.createProject({ name: title, description: goal, template: "blank" });
+        S._onboardingSetupState = null;
+        ctx.applyBootstrap?.(data);
+        if (goal) {
+          try {
+            await api.createUnit({ type: "question", title: goal.slice(0, 200), status: "open" });
+            ctx.applyBootstrap?.(await api.bootstrap({ fresh: true }));
+          } catch { /* non-fatal */ }
+        }
+        toast(t("project.toast.created", { name: title }), "ok");
+        ctx.renderTopbar?.();
+        await fetchProjectSetup();
+        render();
+      } catch (err) {
+        toast(err?.message || String(err), "err");
+      } finally {
+        busy = false;
+        if (createBtn.isConnected) createBtn.disabled = false;
+      }
+    };
+    createBtn.onclick = submit;
+    nameInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") { e.preventDefault(); submit(); }
+    });
+    goalInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); submit(); }
+    });
+
+    const existingList = flow.personalProjects.length
+      ? h("div", { class: "onboard-wt-existing" },
+        h("span", { class: "muted" }, t("onboard.wt.project.existing_hint")),
+        h("div", { class: "onboard-wt-existing-chips" },
+          ...flow.personalProjects.slice(0, 4).map((p) => h("button", {
+            class: "btn ghost sm",
+            type: "button",
+            "data-wt-switch-project": p.id,
+            onclick: async () => {
+              if (busy) return;
+              busy = true;
+              try {
+                S._onboardingSetupState = null;
+                await ctx.switchProject?.(p);
+              } finally {
+                busy = false;
+              }
+            },
+          }, p.name || p.id))))
+      : null;
+
+    setTimeout(() => { if (nameInput.isConnected) nameInput.focus({ preventScroll: true }); }, 0);
+
+    return h("div", { class: "onboard-wt-card", "data-wt-stage": "create_project" },
+      h("div", { class: "onboard-wt-head-row" },
+        h("span", { class: "onboard-wt-kicker" }, t("onboard.wt.kicker", { current: 2, total: PHASE1_STEPS.length })),
+        langQuickToggle()),
+      renderProgressBar(flow),
+      h("h1", { class: "onboard-wt-title" }, t("onboard.wt.project.title")),
+      h("p", { class: "onboard-wt-lead" }, t("onboard.wt.project.desc")),
+      h("div", { class: "onboard-wt-agent-hint" },
+        icon("layers", "sm"),
+        h("div", null,
+          h("strong", null, t("onboard.wt.project.third_party_title")),
+          h("p", null, t("onboard.wt.project.third_party_body")))),
+      h("div", { class: "onboard-wt-form" },
+        h("label", { class: "onboard-wt-field" },
+          h("span", null, t("onboard.wt.project.name_label")),
+          nameInput),
+        h("label", { class: "onboard-wt-field" },
+          h("span", null, t("onboard.wt.project.goal_label")),
+          goalInput)),
+      h("div", { class: "onboard-wt-actions" }, createBtn),
+      existingList);
+  };
+
+  const renderStep3SetupProject = (flow) => {
+    const project = S.project || {};
+    loadComposedRules(project.id || "");
+    const setupEntry = findBuiltinPrompt("setup");
+    const copied = copiedSteps.has("setup_project");
+    const waitingApproval = flow.waitingApproval;
+    const setupState = S._onboardingSetupState;
+
+    const copySetup = async () => {
+      if (!setupEntry) return;
+      const res = await copyOnboardingPrompt(
+        (token) => entryPromptText(setupEntry, project, { token, sessionId: newArkSessionId(), user }),
+        { user },
+      );
+      if (res?.copied) {
+        copiedSteps.add("setup_project");
+        startPolling(fetchProjectSetup);
+        render();
+      }
+    };
+
+    const primaryAction = waitingApproval
+      ? h("button", {
+        class: "btn primary onboard-wt-primary-cta is-ready",
+        type: "button",
+        "data-wt-approve-setup": "1",
+        onclick: () => openSetupReview(setupState, async () => {
+          await fetchProjectSetup();
+          render();
+        }),
+      }, icon("check", "sm"), t("onboard.wt.setup.approve_cta"))
+      : h("button", {
+        class: "btn primary onboard-wt-primary-cta",
+        type: "button",
+        "data-wt-copy": "setup",
+        onclick: copySetup,
+      }, icon("copy", "sm"), t(copied ? "onboard.wt.setup.copied_cta" : "onboard.wt.setup.copy_cta"));
+
+    const secondaryAction = waitingApproval
+      ? h("button", {
+        class: "btn ghost",
+        type: "button",
+        "data-wt-copy": "setup-again",
+        onclick: copySetup,
+      }, icon("copy", "sm"), t("onboard.wt.setup.recopy_cta"))
+      : h("button", {
+        class: "btn ghost",
+        type: "button",
+        "data-wt-recheck": "setup",
+        onclick: async () => {
+          secondaryAction.disabled = true;
+          await fetchProjectSetup();
+          if (secondaryAction.isConnected) secondaryAction.disabled = false;
+        },
+      }, icon("refresh", "sm"), t("onboard.wt.setup.check_cta"));
+
+    return h("div", { class: "onboard-wt-card", "data-wt-stage": "setup_project" },
+      h("div", { class: "onboard-wt-head-row" },
+        h("span", { class: "onboard-wt-kicker" }, t("onboard.wt.kicker", { current: 3, total: PHASE1_STEPS.length })),
+        langQuickToggle()),
+      renderProgressBar(flow),
+      h("h1", { class: "onboard-wt-title" }, t(waitingApproval ? "onboard.wt.setup.approve_title" : "onboard.wt.setup.title", { name: project.name || "" })),
+      h("p", { class: "onboard-wt-lead" }, t(waitingApproval ? "onboard.wt.setup.approve_desc" : "onboard.wt.setup.desc")),
+      h("div", { class: `onboard-wt-agent-hint ${waitingApproval ? "is-ready" : ""}`.trim() },
+        icon(waitingApproval ? "check" : "spark", "sm"),
+        h("div", null,
+          h("strong", null, t(waitingApproval ? "onboard.wt.setup.draft_ready_title" : "onboard.wt.any_agent_title")),
+          h("p", null, t(waitingApproval ? "onboard.wt.setup.draft_ready_body" : "onboard.wt.setup.third_party_hint")))),
+      h("div", { class: "onboard-wt-actions" }, primaryAction, secondaryAction),
+      copied && !waitingApproval ? h("p", { class: "onboard-wt-polling muted" }, t("onboard.wt.setup.waiting")) : null,
+      h("div", { class: "onboard-wt-foot" },
+        h("span", { class: "muted" }, t("onboard.wt.shared_token_note")),
+        h("button", {
+          class: "link muted",
+          type: "button",
+          "data-wt-skip-all": "1",
+          onclick: () => finishOnboarding({ startTour: true }),
+        }, t("onboard.wt.later_manual"))));
+  };
+
+  const renderStep4StartTeam = (flow) => {
+    const project = S.project || {};
+    loadComposedRules(project.id || "");
+    const teamEntry = findBuiltinPrompt("team");
+    const copied = copiedSteps.has("start_team");
+
+    const copyTeamBtn = h("button", {
+      class: `btn ${copied ? "ghost" : "primary"} onboard-wt-primary-cta`,
+      type: "button",
+      "data-wt-copy": "team",
+      onclick: async () => {
+        if (!teamEntry) return;
+        const res = await copyOnboardingPrompt(
+          (token) => entryPromptText(teamEntry, project, { token, sessionId: newArkSessionId(), user }),
+          { user },
+        );
+        if (res?.copied) {
+          copiedSteps.add("start_team");
+          render();
+        }
+      },
+    }, icon("copy", "sm"), t(copied ? "onboard.wt.team.copied_cta" : "onboard.wt.team.copy_cta"));
+
+    const enterBtn = h("button", {
+      class: `btn ${copied ? "primary onboard-wt-primary-cta" : "ghost"}`,
+      type: "button",
+      "data-wt-finish": "1",
+      onclick: () => finishOnboarding({ startTour: true }),
+    }, icon("arrowRight", "sm"), t("onboard.wt.team.enter_cta"));
+
+    return h("div", { class: "onboard-wt-card", "data-wt-stage": "start_team" },
+      h("div", { class: "onboard-wt-head-row" },
+        h("span", { class: "onboard-wt-kicker" }, t("onboard.wt.kicker", { current: 4, total: PHASE1_STEPS.length })),
+        langQuickToggle()),
+      renderProgressBar(flow),
+      h("h1", { class: "onboard-wt-title" }, t("onboard.wt.team.title", { name: project.name || "" })),
+      h("p", { class: "onboard-wt-lead" }, t("onboard.wt.team.desc")),
+      h("div", { class: "onboard-wt-agent-hint is-ready" },
+        icon("spark", "sm"),
+        h("div", null,
+          h("strong", null, t("onboard.wt.team.hint_title")),
+          h("p", null, t("onboard.wt.team.hint_body")))),
+      h("div", { class: "onboard-wt-actions" }, copyTeamBtn, enterBtn),
+      h("div", { class: "onboard-wt-foot" },
+        h("span", { class: "muted" }, t("onboard.wt.shared_token_note")),
+        h("span", { class: "muted" }, t("onboard.wt.team.tour_next_note"))));
+  };
+
+  const render = () => {
+    if (destroyed) return;
+    const flow = currentOnboardingFlow(ctx);
+    if (!flow.locked) {
+      stopPolling();
+      setOnboardingLockAttr(false);
+      onUnlock?.({ startTour: flow.tourPending });
+      return;
+    }
+    setOnboardingLockAttr(true);
+    clear(root);
+    if (flow.step === "language") {
+      stopPolling();
+      root.appendChild(renderStep0Language());
+    } else if (flow.step === "ark_config") {
+      root.appendChild(renderStep1ArkConfig(flow));
+    } else if (flow.step === "create_project") {
+      stopPolling();
+      root.appendChild(renderStep2CreateProject(flow));
+    } else if (flow.step === "setup_project") {
+      root.appendChild(renderStep3SetupProject(flow));
+    } else {
+      stopPolling();
+      root.appendChild(renderStep4StartTeam(flow));
+    }
+  };
+
+  // Prime backend signals in parallel when needed.
+  if (S._onboardingArkStatus === undefined) fetchArkStatus();
+  if (S.project?.id && !S.project.demo && S._onboardingSetupState === undefined) fetchProjectSetup();
+
+  render();
+  return root;
+}

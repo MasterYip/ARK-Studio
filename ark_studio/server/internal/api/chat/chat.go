@@ -47,12 +47,16 @@ type Handlers struct {
 	// holds the pre-v10 rows with an empty user (store.ChatHistory legacy).
 	LocalMode bool
 	// Scope is the viewer's other projects for the Assistant's tools, at
-	// their own access there (nil: the current project only).
-	Scope func(c api.Ctx, p *project.Project) *chat.Scope
+	// their own access there (nil: the current project only). ctx is the
+	// execution context (detached runCtx for streaming runs).
+	Scope func(ctx context.Context, c api.Ctx, p *project.Project) *chat.Scope
 	// Docs returns the server's loaded product documentation set (optional).
 	Docs func() *agentdocs.Set
 	// Sessions builds the authorized Agent Session bridge for one request (optional).
-	Sessions func(c api.Ctx, p *project.Project) chat.SessionBridge
+	// ctx is the execution context (detached runCtx for streaming runs).
+	Sessions func(ctx context.Context, c api.Ctx, p *project.Project) chat.SessionBridge
+	// Who builds the write-attribution resolver bound to ctx (optional; falls back to c.Who(p)).
+	Who func(ctx context.Context, c api.Ctx, p *project.Project) store.Who
 	// Runs tracks live /api/chat/stream executions for Detached execution, Stop & Steer (T-0397/T-0415).
 	Runs *RunRegistry
 	// UserChat stores each user's unified cross-project Assistant conversation (optional; falls back to p.Store).
@@ -200,14 +204,17 @@ func chatInput(body *pyjson.Object) (string, []chat.Attachment, error) {
 	return message, atts, nil
 }
 
-func (h *Handlers) chatEnv(c api.Ctx, p *project.Project, body *pyjson.Object, config *pyjson.Object, baseURL string, who string) *chat.Env {
+func (h *Handlers) chatEnv(runCtx context.Context, c api.Ctx, p *project.Project, body *pyjson.Object, config *pyjson.Object, baseURL string, who string) *chat.Env {
+	if runCtx == nil {
+		runCtx = c.RequestContext()
+	}
 	var hub *pyjson.Object
 	if o, ok := body.Value("infohub").(*pyjson.Object); ok {
 		hub = o
 	}
 	var scope *chat.Scope
 	if h.Scope != nil {
-		scope = h.Scope(c, p)
+		scope = h.Scope(runCtx, c, p)
 	}
 	var docs *agentdocs.Set
 	if h.Docs != nil {
@@ -215,14 +222,18 @@ func (h *Handlers) chatEnv(c api.Ctx, p *project.Project, body *pyjson.Object, c
 	}
 	var sess chat.SessionBridge
 	if h.Sessions != nil {
-		sess = h.Sessions(c, p)
+		sess = h.Sessions(runCtx, c, p)
 	}
-	return &chat.Env{Ctx: c.RequestContext(), Store: p.Store, ProjectID: p.ID(), ProjectName: p.Name(), ProjectPath: p.Path, Config: config,
+	whoResolver := c.Who(p)
+	if h.Who != nil {
+		whoResolver = h.Who(runCtx, c, p)
+	}
+	return &chat.Env{Ctx: runCtx, Store: p.Store, ProjectID: p.ID(), ProjectName: p.Name(), ProjectPath: p.Path, Config: config,
 		Infohub: hub, AgentToken: h.AgentToken(), BaseURL: baseURL, HistoryUser: &who, HistoryLegacy: h.LocalMode,
 		HistoryLoader: func(ctx context.Context, limit int) ([]*pyjson.Object, error) {
 			return h.loadChatHistory(ctx, p, who, limit)
 		},
-		Who: c.Who(p), Scope: scope, Docs: docs, Sessions: sess}
+		Who: whoResolver, Scope: scope, Docs: docs, Sessions: sess}
 }
 
 // assistantMeta is the meta of the stored assistant reply.
@@ -290,7 +301,7 @@ func (h *Handlers) chatSend(c api.Ctx, body *pyjson.Object) error {
 		host = "127.0.0.1"
 	}
 	c.DetachFromRequestLimits()
-	env := h.chatEnv(c, p, body, config, "http://"+host, who)
+	env := h.chatEnv(c.RequestContext(), c, p, body, config, "http://"+host, who)
 	env.Attachments = atts
 	env.Ephemeral = ephemeral
 	result, err := env.Run(message)
@@ -527,9 +538,12 @@ func (h *Handlers) Stream(c api.Ctx) error {
 		writeLine(pyjson.DumpsASCII(pyjson.NewObject("type", "error", "message", pyStr(err))))
 		return nil
 	}
+	// Detach request limits BEFORE spawning the detached goroutine so c.ctx
+	// is never mutated or canceled concurrently with background execution, and
+	// bind Scope/Sessions/Who strictly to runCtx (never c.r.Context()).
+	c.DetachFromRequestLimits()
 	run, runCtx := h.Runs.StartDetached(p.ID(), who)
-	env := h.chatEnv(c, p, body, config, baseURL, who)
-	env.Ctx = runCtx
+	env := h.chatEnv(runCtx, c, p, body, config, baseURL, who)
 	env.Attachments = atts
 	env.DrainSteer = run.DrainSteers
 	env.HasSteer = run.HasSteer
@@ -601,7 +615,7 @@ func (h *Handlers) chatEphemeralStream(c api.Ctx, body *pyjson.Object, baseURL s
 		return err
 	}
 	who := c.Actor()
-	env := h.chatEnv(c, p, body, config, baseURL, who)
+	env := h.chatEnv(c.RequestContext(), c, p, body, config, baseURL, who)
 	env.Attachments = atts
 	env.Ephemeral = true
 	result, err := env.Stream(message, emit)

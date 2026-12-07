@@ -41,7 +41,7 @@ import {
   stripWheel,
   noteBlock,
 } from "../needs-ui.js";
-import { cardKeys } from "../needs-model.js";
+import { cardKeys, decisionOptions, stripDecisionOptions } from "../needs-model.js";
 import { projectCtx } from "../board-ui.js";
 import { openSetupReview } from "./setup-resources.js";
 import { sessionNotices } from "../session-notices.js";
@@ -2759,10 +2759,20 @@ export function renderSimpleHome(ctx, ov, {
       }
     });
 
+    const fillText = (value) => {
+      const next = String(value ?? "");
+      input.value = next;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      syncComposerActive(true);
+      input.focus();
+      try { input.setSelectionRange(next.length, next.length); } catch { /* ignore */ }
+    };
+
     return {
       el,
       input,
       getText: () => input.value.trim(),
+      fillText,
       focus: () => input.focus(),
       submitAction,
       submitReply,
@@ -3263,10 +3273,80 @@ export function renderSimpleHome(ctx, ov, {
       onkeydown: (e) => { if ((e.key === "Enter" || e.key === " ") && e.target === card) { e.preventDefault(); openItem(item); } },
     }), item);
 
+    const composer = Boolean(item.unitUid) ? buildCardComposer(item) : null;
     const bodySlot = h("div", { class: "sf-card-content-slot" });
 
-    const renderFullMarkdown = (unit) => {
-      const content = richText(unit?.body || item.bodyText || "", {
+    const renderDecisionOptionsEl = (bodyText, { compact = false } = {}) => {
+      if (item.kind !== "decision" || !composer) return null;
+      const options = decisionOptions(bodyText || "");
+      if (!options.length) return null;
+      const buttons = [];
+      const syncSelected = () => {
+        const cur = composer.input.value.trim();
+        for (const btn of buttons) {
+          const on = cur === btn.dataset.sfOptionValue;
+          btn.classList.toggle("is-selected", on);
+          btn.setAttribute("aria-pressed", on ? "true" : "false");
+        }
+      };
+      const wrap = h("div", {
+        class: `sf-decision-options${compact ? " is-compact" : ""}`,
+        "data-sf-decision-options": "1",
+        onclick: (e) => e.stopPropagation(),
+      },
+        h("div", { class: "sf-decision-options-head" },
+          h("span", { class: "sf-decision-options-title" }, t("simple_feed.decision_options_title")),
+          h("span", { class: "sf-decision-options-hint muted" }, t("simple_feed.decision_options_hint"))),
+        h("div", { class: "sf-decision-options-list" },
+          ...options.map((opt) => {
+            const btn = h("button", {
+              class: "sf-decision-opt-btn",
+              type: "button",
+              "data-sf-option-value": opt,
+              "aria-pressed": "false",
+              onclick: (e) => {
+                e.stopPropagation();
+                composer.fillText(opt);
+                syncSelected();
+              },
+            },
+              h("span", { class: "sf-decision-opt-dot", "aria-hidden": "true" }),
+              h("span", { class: "sf-decision-opt-text" }, opt));
+            buttons.push(btn);
+            return btn;
+          })));
+      composer.input.addEventListener("input", syncSelected);
+      syncSelected();
+      return wrap;
+    };
+
+    const mountCollapsedDecisionOptions = (hostEl, { compact = false } = {}) => {
+      if (item.kind !== "decision" || !item.unitUid || !composer) return;
+      const cachedKey = `${item.projectId || currentProjectId}\n${item.unitUid}`;
+      const cached = unitDetailCache.get(cachedKey);
+      const initialBody = cached?.body || item.bodyText || "";
+      const initialEl = renderDecisionOptionsEl(initialBody, { compact });
+      if (initialEl) {
+        hostEl.appendChild(initialEl);
+        return;
+      }
+      if (cached) return;
+      const placeholderSlot = h("div", { class: "sf-decision-options-slot" });
+      hostEl.appendChild(placeholderSlot);
+      fetchFullUnit(item).then((unit) => {
+        if (!placeholderSlot.isConnected) return;
+        const optEl = renderDecisionOptionsEl(unit?.body || "", { compact });
+        if (optEl) placeholderSlot.replaceWith(optEl);
+        else placeholderSlot.remove();
+      }).catch(() => {
+        if (placeholderSlot.isConnected) placeholderSlot.remove();
+      });
+    };
+
+    const renderFullMarkdown = (unit, { stripOptions = false } = {}) => {
+      const rawBody = unit?.body || item.bodyText || "";
+      const mdText = stripOptions ? stripDecisionOptions(rawBody) : rawBody;
+      const content = richText(mdText, {
         mediaKinds: mediaKinds(unit?.media || []),
         ...(item.projectId && item.projectId !== currentProjectId ? { project: item.projectId } : {}),
       });
@@ -3300,7 +3380,10 @@ export function renderSimpleHome(ctx, ov, {
       const mergedMedia = fullMedia.length ? fullMedia : (item.media || []);
       const mediaEl = renderVisualMediaStrip(item, mergedMedia);
       if (mediaEl) bodySlot.appendChild(mediaEl);
-      bodySlot.appendChild(h("div", { class: "sf-full-body read-body" }, renderFullMarkdown(unit)));
+      const rawBody = unit?.body || item.bodyText || "";
+      const optEl = renderDecisionOptionsEl(rawBody);
+      bodySlot.appendChild(h("div", { class: "sf-full-body read-body" }, renderFullMarkdown(unit, { stripOptions: Boolean(optEl) })));
+      if (optEl) bodySlot.appendChild(optEl);
       if (isAutoGroup) {
         const membersEl = renderGroupMembers();
         if (membersEl) bodySlot.appendChild(membersEl);
@@ -3510,6 +3593,7 @@ export function renderSimpleHome(ctx, ov, {
       }
       const mediaEl = renderVisualMediaStrip(item, item.media || []);
       if (mediaEl) bodySlot.appendChild(mediaEl);
+      mountCollapsedDecisionOptions(bodySlot);
       if (isAutoGroup) {
         const membersEl = renderGroupMembers();
         if (membersEl) bodySlot.appendChild(membersEl);
@@ -3532,7 +3616,6 @@ export function renderSimpleHome(ctx, ov, {
       onclick: toggleExpand,
     }, h("span", { class: "sf-btn-lbl" }, t("simple_feed.collapse_full")), icon("chevron", "xs")) : null;
 
-    const composer = Boolean(item.unitUid) ? buildCardComposer(item) : null;
     const submitterEl = renderSubmitterEl(item);
     const assigneeEl = renderAssigneeEl(item);
     const updatedEl = item.updatedAt
@@ -3666,24 +3749,77 @@ export function renderSimpleHome(ctx, ov, {
           : null)
       : null;
 
-    card.append(
-      wfTop,
-      coverEl,
-      h("div", { class: "sf-wf-body" },
-        h("div", { class: "sf-card-badges" },
-          cover ? h("span", { class: `sf-kind-pill ${KIND_TONE[item.kind] || ""}${isSetup ? " is-setup" : ""}`.trim() },
-            isSetup ? icon("shield", "xs") : null,
-            kindLabel(item)) : null,
-          wfStatusChip,
-          ...setupLayerBadges(item),
-          importanceBadge(item),
-          item.unitUid ? h("code", { class: "sf-uid" }, item.unitUid) : null,
-          wfMembers.length > 1 ? h("span", { class: "sf-round-pill" }, t("simple_feed.group_members_n", { n: wfMembers.length })) : null,
-          !projectScoped && item.projectName ? h("span", { class: "sf-proj-tag" }, `#${item.projectName}`) : null),
-        h("h3", { class: "sf-wf-title" }, highlightSearchText(displayItemTitle(item), highlightQuery)),
-        wfMembersEl,
-        wfComposer?.el || null,
-        h("div", { class: "sf-wf-actions" }, ...wfActions, wfUtilsEl)));
+    const wfBody = h("div", { class: "sf-wf-body" },
+      h("div", { class: "sf-card-badges" },
+        cover ? h("span", { class: `sf-kind-pill ${KIND_TONE[item.kind] || ""}${isSetup ? " is-setup" : ""}`.trim() },
+          isSetup ? icon("shield", "xs") : null,
+          kindLabel(item)) : null,
+        wfStatusChip,
+        ...setupLayerBadges(item),
+        importanceBadge(item),
+        item.unitUid ? h("code", { class: "sf-uid" }, item.unitUid) : null,
+        wfMembers.length > 1 ? h("span", { class: "sf-round-pill" }, t("simple_feed.group_members_n", { n: wfMembers.length })) : null,
+        !projectScoped && item.projectName ? h("span", { class: "sf-proj-tag" }, `#${item.projectName}`) : null),
+      h("h3", { class: "sf-wf-title" }, highlightSearchText(displayItemTitle(item), highlightQuery)),
+      wfMembersEl);
+    if (item.kind === "decision" && item.unitUid && wfComposer) {
+      const wfOptHost = h("div", { class: "sf-decision-options-slot" });
+      wfBody.appendChild(wfOptHost);
+      const paintWfOpts = (bodyText) => {
+        const opts = decisionOptions(bodyText || "");
+        if (!opts.length) { wfOptHost.remove(); return; }
+        const btns = [];
+        const syncSel = () => {
+          const cur = wfComposer.input.value.trim();
+          for (const b of btns) {
+            const on = cur === b.dataset.sfOptionValue;
+            b.classList.toggle("is-selected", on);
+            b.setAttribute("aria-pressed", on ? "true" : "false");
+          }
+        };
+        const box = h("div", {
+          class: "sf-decision-options is-compact",
+          "data-sf-decision-options": "1",
+          onclick: (e) => e.stopPropagation(),
+        },
+          h("div", { class: "sf-decision-options-list" },
+            ...opts.slice(0, 4).map((opt) => {
+              const b = h("button", {
+                class: "sf-decision-opt-btn",
+                type: "button",
+                "data-sf-option-value": opt,
+                "aria-pressed": "false",
+                onclick: (e) => {
+                  e.stopPropagation();
+                  wfComposer.fillText(opt);
+                  syncSel();
+                },
+              },
+                h("span", { class: "sf-decision-opt-dot", "aria-hidden": "true" }),
+                h("span", { class: "sf-decision-opt-text" }, opt));
+              btns.push(b);
+              return b;
+            })));
+        wfComposer.input.addEventListener("input", syncSel);
+        syncSel();
+        wfOptHost.replaceWith(box);
+      };
+      const cachedWf = unitDetailCache.get(`${item.projectId || currentProjectId}\n${item.unitUid}`);
+      const initialWfBody = cachedWf?.body || item.bodyText || "";
+      if (decisionOptions(initialWfBody).length) {
+        paintWfOpts(initialWfBody);
+      } else if (cachedWf) {
+        wfOptHost.remove();
+      } else {
+        fetchFullUnit(item).then((u) => {
+          if (wfOptHost.isConnected) paintWfOpts(u?.body || "");
+        }).catch(() => { if (wfOptHost.isConnected) wfOptHost.remove(); });
+      }
+    }
+    wfBody.append(
+      wfComposer?.el || null,
+      h("div", { class: "sf-wf-actions" }, ...wfActions, wfUtilsEl));
+    card.append(wfTop, coverEl, wfBody);
     return card;
   };
 

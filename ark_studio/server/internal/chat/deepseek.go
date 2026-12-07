@@ -635,8 +635,9 @@ func toolMessage(id any, result *pyjson.Object) *pyjson.Object {
 }
 
 const (
-	maxLengthContinuations = 6
-	maxIdenticalToolRepeats = 3
+	// Guard only against true infinite stuck loops where the exact same tool
+	// call batch produces the exact same tool outputs repeatedly without progress.
+	maxIdenticalToolRepeats = 5
 	continueProsePrompt     = "Continue directly from where your previous response was cut off, without repeating prior text."
 )
 
@@ -683,8 +684,7 @@ func (e *Env) runDeepseek(text string, status *pyjson.Object) (*pyjson.Object, e
 	uiActions := []any{}
 	seenUI := map[string]bool{}
 	reasoning, answer, refresh := "", "", false
-	continuations := 0
-	lastSig, repeatCount := "", 0
+	lastSig, lastResultsSig, repeatCount := "", "", 0
 	visionRetried := false
 	for {
 		if err := e.Ctx.Err(); err != nil {
@@ -736,8 +736,7 @@ func (e *Env) runDeepseek(text string, status *pyjson.Object) (*pyjson.Object, e
 					answer = content
 				}
 			}
-			if finishReason == "length" && content != "" && continuations < maxLengthContinuations {
-				continuations++
+			if finishReason == "length" && content != "" {
 				messages = append(messages,
 					pyjson.NewObject("role", "assistant", "content", content),
 					pyjson.NewObject("role", "user", "content", continueProsePrompt))
@@ -755,28 +754,12 @@ func (e *Env) runDeepseek(text string, status *pyjson.Object) (*pyjson.Object, e
 			return out, nil
 		}
 		sig := toolCallsSignature(toolCalls)
-		if sig != "" && sig == lastSig {
-			repeatCount++
-			if repeatCount >= maxIdenticalToolRepeats {
-				msg := answer
-				if msg == "" {
-					msg = "Stopped because the assistant repeated the exact same tool call without progress."
-				}
-				out := pyjson.NewObject("message", msg, "tools", used, "refresh", refresh, "suggestions", suggestions(),
-					"harness", status.Value("label"), "reasoning", reasoning)
-				if len(uiActions) > 0 {
-					out.Set("ui_actions", uiActions)
-				}
-				return out, nil
-			}
-		} else {
-			lastSig, repeatCount = sig, 0
-		}
 		var storedCalls any = toolCalls
 		if pyjson.Truthy(callsV) && cut == 0 {
 			storedCalls = callsV
 		}
 		messages = append(messages, pyjson.NewObject("role", "assistant", "content", content, "tool_calls", storedCalls))
+		var roundResults strings.Builder
 		for _, call := range toolCalls {
 			fnV, err := get(call, "function")
 			if err != nil {
@@ -814,7 +797,27 @@ func (e *Env) runDeepseek(text string, status *pyjson.Object) (*pyjson.Object, e
 			if !pyjson.Truthy(id) {
 				id = nameV
 			}
+			roundResults.Write(pyjson.Dumps(result))
+			roundResults.WriteByte('\n')
 			messages = append(messages, toolMessage(id, result))
+		}
+		resSig := roundResults.String()
+		if sig != "" && sig == lastSig && resSig == lastResultsSig {
+			repeatCount++
+			if repeatCount >= maxIdenticalToolRepeats {
+				msg := answer
+				if msg == "" {
+					msg = "Stopped because the assistant repeated the exact same tool call without progress."
+				}
+				out := pyjson.NewObject("message", msg, "tools", used, "refresh", refresh, "suggestions", suggestions(),
+					"harness", status.Value("label"), "reasoning", reasoning)
+				if len(uiActions) > 0 {
+					out.Set("ui_actions", uiActions)
+				}
+				return out, nil
+			}
+		} else {
+			lastSig, lastResultsSig, repeatCount = sig, resSig, 0
 		}
 		if cut > 0 {
 			messages = append(messages, pyjson.NewObject("role", "user", "content", cutNotice(cut)))
@@ -902,8 +905,7 @@ func (e *Env) Stream(message string, emit func(*pyjson.Object)) (*pyjson.Object,
 	if e.Sessions != nil {
 		tools = append(tools, SessionToolSpecs(e.Scope != nil)...)
 	}
-	continuations := 0
-	lastSig, repeatCount := "", 0
+	lastSig, lastResultsSig, repeatCount := "", "", 0
 	continuingProse := false
 	buildInterrupted := func() *pyjson.Object {
 		out := pyjson.NewObject("message", answer, "reasoning", reasoning, "tools", used,
@@ -944,7 +946,7 @@ func (e *Env) Stream(message string, emit func(*pyjson.Object)) (*pyjson.Object,
 		lastUserText = joined
 		lastUserAtts = mergedAtts
 		roundHasPendingVision = !visionUnsupported && HasImageAttachment(mergedAtts)
-		lastSig, repeatCount = "", 0
+		lastSig, lastResultsSig, repeatCount = "", "", 0
 		emit(pyjson.NewObject("type", "steer_applied", "messages", list))
 	}
 	for round := 0; ; round++ {
@@ -1051,7 +1053,7 @@ func (e *Env) Stream(message string, emit func(*pyjson.Object)) (*pyjson.Object,
 			return nil
 		})
 		if err != nil {
-			if errors.Is(err, context.Canceled) || errors.Is(e.Ctx.Err(), context.Canceled) {
+			if errors.Is(e.Ctx.Err(), context.Canceled) {
 				return buildInterrupted(), nil
 			}
 			if !visionUnsupported && roundHasPendingVision && sent == "" && HasImageAttachment(lastUserAtts) && IsVisionUnsupportedErr(err) {
@@ -1098,8 +1100,7 @@ func (e *Env) Stream(message string, emit func(*pyjson.Object)) (*pyjson.Object,
 				applySteers(steers)
 				continue
 			}
-			if finishReason == "length" && pytext.Strip(clean) != "" && continuations < maxLengthContinuations {
-				continuations++
+			if finishReason == "length" && pytext.Strip(clean) != "" {
 				continuingProse = true
 				assistantMessage := pyjson.NewObject("role", "assistant", "content", clean)
 				if roundReasoning != "" {
@@ -1120,26 +1121,12 @@ func (e *Env) Stream(message string, emit func(*pyjson.Object)) (*pyjson.Object,
 			return out, nil
 		}
 		sig := toolCallsSignature(toolCalls)
-		if sig != "" && sig == lastSig {
-			repeatCount++
-			if repeatCount >= maxIdenticalToolRepeats {
-				ending := "Stopped because the assistant repeated the exact same tool call without progress."
-				emit(pyjson.NewObject("type", "content", "text", "\n\n"+ending))
-				out := pyjson.NewObject("message", answer+"\n\n"+ending, "reasoning", reasoning,
-					"tools", used, "refresh", refresh, "suggestions", suggestions(), "harness", status.Value("label"))
-				if len(uiActions) > 0 {
-					out.Set("ui_actions", uiActions)
-				}
-				return out, nil
-			}
-		} else {
-			lastSig, repeatCount = sig, 0
-		}
 		assistantMessage := pyjson.NewObject("role", "assistant", "content", clean, "tool_calls", toolCalls)
 		if roundReasoning != "" {
 			assistantMessage.Set("reasoning_content", strings.TrimLeft(roundReasoning, "\n"))
 		}
 		messages = append(messages, assistantMessage)
+		var roundResults strings.Builder
 		for index, call := range toolCalls {
 			if errors.Is(e.Ctx.Err(), context.Canceled) {
 				return buildInterrupted(), nil
@@ -1184,7 +1171,7 @@ func (e *Env) Stream(message string, emit func(*pyjson.Object)) (*pyjson.Object,
 			emit(pyjson.NewObject("type", "tool", "id", toolID, "name", name, "args", args, "state", "running"))
 			result, didWrite, err := e.executeTool(name, args)
 			if err != nil {
-				if errors.Is(err, context.Canceled) || errors.Is(e.Ctx.Err(), context.Canceled) {
+				if errors.Is(e.Ctx.Err(), context.Canceled) {
 					return buildInterrupted(), nil
 				}
 				return nil, err
@@ -1196,7 +1183,25 @@ func (e *Env) Stream(message string, emit func(*pyjson.Object)) (*pyjson.Object,
 			if action := collectUIAction(name, result, seenUI, &uiActions); action != nil {
 				emit(pyjson.NewObject("type", "ui_action", "action", action))
 			}
+			roundResults.Write(pyjson.Dumps(result))
+			roundResults.WriteByte('\n')
 			messages = append(messages, toolMessage(toolID, result))
+		}
+		resSig := roundResults.String()
+		if sig != "" && sig == lastSig && resSig == lastResultsSig {
+			repeatCount++
+			if repeatCount >= maxIdenticalToolRepeats {
+				ending := "Stopped because the assistant repeated the exact same tool call without progress."
+				emit(pyjson.NewObject("type", "content", "text", "\n\n"+ending))
+				out := pyjson.NewObject("message", answer+"\n\n"+ending, "reasoning", reasoning,
+					"tools", used, "refresh", refresh, "suggestions", suggestions(), "harness", status.Value("label"))
+				if len(uiActions) > 0 {
+					out.Set("ui_actions", uiActions)
+				}
+				return out, nil
+			}
+		} else {
+			lastSig, lastResultsSig, repeatCount = sig, resSig, 0
 		}
 		if cut > 0 {
 			messages = append(messages, pyjson.NewObject("role", "user", "content", cutNotice(cut)))

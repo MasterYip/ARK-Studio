@@ -20,18 +20,22 @@ function memStorage() {
   };
 }
 
-test("ui-mode defaults to full, persists simple/full per user, and filters workspaces in simple mode", () => {
+test("ui-mode defaults to simple, persists simple/full per user, and filters workspaces in simple mode", () => {
   const st = memStorage();
-  assert.equal(normalizeUiMode("invalid"), "full");
+  assert.equal(normalizeUiMode("invalid"), "simple");
   assert.equal(hasChosenUiMode("alice", st), false);
-  assert.equal(getUiMode("alice", st), "full");
-  assert.equal(isSimpleMode("alice", st), false);
-
-  setUiMode("simple", "alice", st);
-  assert.equal(hasChosenUiMode("alice", st), true);
   assert.equal(getUiMode("alice", st), "simple");
   assert.equal(isSimpleMode("alice", st), true);
-  assert.equal(getUiMode("bob", st), "full");
+
+  setUiMode("full", "alice", st);
+  assert.equal(hasChosenUiMode("alice", st), true);
+  assert.equal(getUiMode("alice", st), "full");
+  assert.equal(isSimpleMode("alice", st), false);
+  assert.equal(getUiMode("bob", st), "simple");
+
+  setUiMode("simple", "alice", st);
+  assert.equal(getUiMode("alice", st), "simple");
+  assert.equal(isSimpleMode("alice", st), true);
 
   const ws = [
     ["home", "nav.home"],

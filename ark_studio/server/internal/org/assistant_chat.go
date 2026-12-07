@@ -2,7 +2,6 @@ package org
 
 import (
 	"context"
-	"encoding/json"
 	"strings"
 
 	"arkstudio/go/internal/compat/pyjson"
@@ -58,11 +57,8 @@ func encodeChatJSON(v any, fallback string) string {
 	if v == nil {
 		return fallback
 	}
-	if o, ok := v.(*pyjson.Object); ok {
-		return string(pyjson.Dumps(o))
-	}
-	raw, err := json.Marshal(v)
-	if err != nil {
+	raw := pyjson.Dumps(v)
+	if len(raw) == 0 {
 		return fallback
 	}
 	return string(raw)

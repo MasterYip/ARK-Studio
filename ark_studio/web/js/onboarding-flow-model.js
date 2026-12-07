@@ -1,0 +1,171 @@
+// Pure state machine for the unified two-phase onboarding system (T-0427).
+// Phase 1 (Setup Walkthrough, zero forks, Simple Mode default):
+//   Step 0: language       (Choose Chinese / English — only when not yet chosen)
+//   Step 1: ark_config     (Configure ARK machine/environment — auto-skipped for non-admin remote members)
+//   Step 2: create_project (Create your project — or enter an existing personal project)
+//   Step 3: setup_project  (Set up this project — new or existing third-party repo — + one-click approve)
+//   Step 4: start_team     (Start your research team -> unlocks Simple Home & auto-starts Phase 2 Tour)
+// Pure and DOM-free so Node tests cover every transition.
+import { contentNodes } from "./home-model.js";
+import { offerArkConfig } from "./setup-health-model.js";
+import { isHostOnlyUserDraft } from "./setup-review-model.js";
+
+export const ONBOARDING_STORAGE_PREFIX = "ark.unifiedOnboarding.v1:";
+export const PHASE1_STEPS = ["ark_config", "create_project", "setup_project", "start_team"];
+export const ALL_PHASE1_STEPS = ["language", ...PHASE1_STEPS];
+
+export function onboardingKey(user = "local") {
+  return `${ONBOARDING_STORAGE_PREFIX}${encodeURIComponent(String(user || "local"))}`;
+}
+
+export function readOnboardingRecord(storage, user = "local") {
+  try {
+    const raw = storage?.getItem?.(onboardingKey(user));
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export function saveOnboardingRecord(storage, user = "local", patch = {}) {
+  const next = { ...readOnboardingRecord(storage, user), ...(patch || {}) };
+  try {
+    storage?.setItem?.(onboardingKey(user), JSON.stringify(next));
+  } catch { /* storage unavailable */ }
+  return next;
+}
+
+export function clearOnboardingRecord(storage, user = "local") {
+  try {
+    storage?.removeItem?.(onboardingKey(user));
+  } catch { /* storage unavailable */ }
+  return {};
+}
+
+export function isProjectSetupConfirmed(setupState) {
+  const projState = setupState?.layers?.project?.state || setupState?.state || "unset";
+  return projState === "confirmed" || projState === "verified";
+}
+
+export function isProjectSetupWaitingApproval(setupState, needsConfirmFlag = false) {
+  if (needsConfirmFlag) return true;
+  const projState = setupState?.layers?.project?.state || setupState?.state || "unset";
+  const mineState = setupState?.layers?.user?.state || "unset";
+  const pending = new Set(["draft", "proposed", "stale"]);
+  return Boolean(
+    (pending.has(projState) && setupState?.layers?.project?.valid !== false)
+    || (pending.has(mineState) && setupState?.layers?.user?.valid !== false && !isHostOnlyUserDraft(setupState)),
+  );
+}
+
+/**
+ * Existing mature personal projects bypass the Phase 1 lock so returning users
+ * with active work are never forced back into first-run onboarding.
+ */
+export function isMatureWorkspace({ project = null, stats = null, setupState = null, agentConnected = false } = {}) {
+  if (!project || project.demo) return false;
+  const nodes = contentNodes(stats);
+  if (nodes >= 5) return true;
+  if (agentConnected && nodes >= 1) return true;
+  if (isProjectSetupConfirmed(setupState) && (agentConnected || nodes >= 2)) return true;
+  return false;
+}
+
+/**
+ * Computes the unified Phase 1 onboarding flow state.
+ *
+ * Returns:
+ *   locked        whether Simple Home should lock to the single-path Walkthrough
+ *   step          "language" | "ark_config" | "create_project" | "setup_project" | "start_team" | "done"
+ *   stepIndex     0..3 for the 4 main setup steps (-1 on Step 0 language, 4 when done)
+ *   steps         progress descriptor array for the 4 main setup steps
+ *   arkReady      whether Step 1 (Configure ARK) is satisfied
+ *   projectReady  whether Step 2 (Create project) is satisfied
+ *   setupReady    whether Step 3 (Setup project) is confirmed
+ *   waitingApproval whether Step 3 has a pending proposal ready for one-click confirm
+ *   arkLoading    whether Step 1 is waiting for GET /api/setup/status to resolve
+ *   tourPending   whether Phase 2 Interactive Tour should auto-start immediately after unlocking
+ *   personalProjects non-demo projects already owned/visible to this user
+ */
+export function computeOnboardingFlow({
+  uiMode = "simple",
+  langChosen = true,
+  arkStatus = undefined,
+  project = null,
+  projects = [],
+  stats = null,
+  setupState = null,
+  needsSetupConfirm = false,
+  agentConnected = false,
+  record = null,
+} = {}) {
+  const rec = record && typeof record === "object" ? record : {};
+  const personalProjects = (Array.isArray(projects) ? projects : []).filter((p) => p && !p.demo && !p.archived);
+  const setupConfirmed = isProjectSetupConfirmed(setupState);
+  const waitingApproval = !setupConfirmed && isProjectSetupWaitingApproval(setupState, needsSetupConfirm);
+  const arkLoading = arkStatus === undefined && !rec.skippedArkAt;
+  const arkNeedsConfig = arkStatus !== undefined && offerArkConfig(arkStatus) && !rec.skippedArkAt;
+  const arkReady = !arkLoading && !arkNeedsConfig;
+  const projectReady = Boolean(project && !project.demo);
+  const mature = isMatureWorkspace({ project, stats, setupState, agentConnected });
+  const forced = Boolean(rec.forceShow);
+
+  // Full mode, completed onboarding, or mature personal project (unless
+  // explicitly re-triggered via Settings -> Restart walkthrough) -> unlocked.
+  if (uiMode !== "simple" || (!forced && (rec.completedAt || mature))) {
+    return {
+      locked: false,
+      phase: rec.tourPending ? "tour" : "completed",
+      step: "done",
+      stepIndex: PHASE1_STEPS.length,
+      steps: PHASE1_STEPS.map((id) => ({ id, done: true, active: false })),
+      arkReady: true,
+      projectReady: true,
+      setupReady: true,
+      waitingApproval: false,
+      arkLoading: false,
+      tourPending: Boolean(rec.tourPending && uiMode === "simple"),
+      personalProjects,
+    };
+  }
+
+  let step = "start_team";
+  if (!langChosen) step = "language";
+  else if (arkLoading || !arkReady) step = "ark_config";
+  else if (!projectReady) step = "create_project";
+  else if (!setupConfirmed) step = "setup_project";
+  else step = "start_team";
+
+  const stepIndex = PHASE1_STEPS.indexOf(step);
+  const steps = PHASE1_STEPS.map((id, idx) => {
+    let done = false;
+    if (id === "ark_config") done = arkReady;
+    else if (id === "create_project") done = projectReady;
+    else if (id === "setup_project") done = setupConfirmed;
+    else if (id === "start_team") done = Boolean(rec.completedAt);
+    return {
+      id,
+      index: idx,
+      done,
+      active: step === id,
+      waiting: id === "setup_project" && waitingApproval,
+    };
+  });
+
+  return {
+    locked: true,
+    phase: "setup",
+    step,
+    stepIndex,
+    steps,
+    arkReady,
+    projectReady,
+    setupReady: setupConfirmed,
+    waitingApproval,
+    arkLoading,
+    tourPending: false,
+    personalProjects,
+  };
+}

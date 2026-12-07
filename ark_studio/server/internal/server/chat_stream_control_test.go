@@ -22,6 +22,7 @@ import (
 	"time"
 
 	chatapi "arkstudio/go/internal/api/chat"
+	"arkstudio/go/internal/auth"
 )
 
 func sseWrite(w http.ResponseWriter, fl http.Flusher, payload any) {
@@ -725,5 +726,210 @@ func TestChatUnifiedUserSessionAcrossProjectsAndEphemeralExclusion(t *testing.T)
 	}
 	if sawEphemeral {
 		t.Fatalf("ephemeral AI search leaked into unified chat history: %v", msgs)
+	}
+}
+
+// TestChatStreamDetachedAuthMultiProjectToolsSurviveDisconnect reproduces the
+// T-0432 auth-mode bug: in auth mode with multiple projects, disconnecting the
+// original POST /api/chat/stream HTTP request MUST NOT cancel subsequent tool
+// calls (which check Org permissions via assistantScope / assistantSessionBridge)
+// or falsely persist meta.interrupted=true ("已停止输出"), and persisted tools_json
+// MUST preserve structured tool records instead of empty `{}` objects.
+func TestChatStreamDetachedAuthMultiProjectToolsSurviveDisconnect(t *testing.T) {
+	firstRoundHit := make(chan struct{})
+	clientDisconnected := make(chan struct{})
+	var round atomic.Int32
+
+	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := round.Add(1)
+		w.Header().Set("Content-Type", "text/event-stream")
+		fl, _ := w.(http.Flusher)
+		switch n {
+		case 1:
+			close(firstRoundHit)
+			select {
+			case <-clientDisconnected:
+			case <-time.After(5 * time.Second):
+				t.Error("timed out waiting for HTTP client disconnect")
+				return
+			}
+			// After the original HTTP request is canceled, invoke multiple
+			// Scope- and SessionBridge-backed tools that query org.sqlite3.
+			sseDelta(w, fl, map[string]any{
+				"tool_calls": []any{
+					map[string]any{
+						"index": 0, "id": "call_1", "type": "function",
+						"function": map[string]any{"name": "list_projects", "arguments": `{}`},
+					},
+					map[string]any{
+						"index": 1, "id": "call_2", "type": "function",
+						"function": map[string]any{"name": "get_context", "arguments": `{}`},
+					},
+					map[string]any{
+						"index": 2, "id": "call_3", "type": "function",
+						"function": map[string]any{"name": "list_agent_sessions", "arguments": `{}`},
+					},
+				},
+			}, "tool_calls")
+			_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
+		default:
+			sseDelta(w, fl, map[string]any{"content": "All post-disconnect tools succeeded!"}, "stop")
+			_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
+		}
+		if fl != nil {
+			fl.Flush()
+		}
+	}))
+	defer model.Close()
+
+	t.Setenv("ARK_PRIVATE_DIR", t.TempDir())
+	t.Setenv("ARK_CHAT_MODE", "")
+	t.Setenv("ARK_DSH_COMMAND", "")
+	t.Setenv("DEEPSEEK_API_KEY", "")
+	t.Setenv("ARK_DEEPSEEK_API_KEY", "")
+
+	root := t.TempDir()
+	hash, err := auth.HashPassword("secret-pass-1234", 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr, err := auth.NewManager("alice", hash, auth.SessionTTLDefault)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, err := NewApp(Config{
+		Root:         filepath.Join(root, "projects"),
+		NoDemo:       true,
+		SessionsRoot: filepath.Join(root, "sessions"),
+	}, mgr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(app.Close)
+	srv := startChatTestServer(t, app)
+
+	cookieHeader := sessionCookie(app, "alice")["Cookie"]
+	authDo := func(method, path, body string) *http.Response {
+		t.Helper()
+		req, err := http.NewRequest(method, srv.URL+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		req.Header.Set("Cookie", cookieHeader)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp
+	}
+
+	// Create two projects and configure Assistant API.
+	for _, name := range []string{"ProjA", "ProjB"} {
+		r := authDo("POST", "/api/projects", fmt.Sprintf(`{"name":%q}`, name))
+		raw, _ := io.ReadAll(r.Body)
+		r.Body.Close()
+		if r.StatusCode != 200 {
+			t.Fatalf("create %s: %d %s", name, r.StatusCode, raw)
+		}
+	}
+	cfgResp := authDo("POST", "/api/assistant/config", fmt.Sprintf(`{"base_url":%q,"api_key":"test-key","model":"deepseek-chat"}`, model.URL))
+	cfgRaw, _ := io.ReadAll(cfgResp.Body)
+	cfgResp.Body.Close()
+	if cfgResp.StatusCode != 200 {
+		t.Fatalf("assistant config: %d %s", cfgResp.StatusCode, cfgRaw)
+	}
+	app.Cfg.RequestTimeout = 2 * time.Second
+
+	// Start POST /api/chat/stream, read stream_start, then abruptly cancel the
+	// HTTP request while the model is about to invoke Org-backed tools.
+	reqCtx, cancelReq := context.WithCancel(context.Background())
+	req, err := http.NewRequestWithContext(reqCtx, "POST", srv.URL+"/api/chat/stream", strings.NewReader(`{"message":"Inspect both projects"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Cookie", cookieHeader)
+	streamResp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sc := bufio.NewScanner(streamResp.Body)
+	streamID := ""
+	for sc.Scan() {
+		var ev map[string]any
+		if json.Unmarshal([]byte(sc.Text()), &ev) == nil && ev["type"] == "stream_start" {
+			streamID, _ = ev["stream_id"].(string)
+			break
+		}
+	}
+	if streamID == "" {
+		t.Fatal("missing stream_id")
+	}
+	<-firstRoundHit
+	cancelReq()
+	streamResp.Body.Close()
+	// Give the server HTTP handler a moment to observe client disconnect.
+	time.Sleep(80 * time.Millisecond)
+	close(clientDisconnected)
+
+	// Reattach via GET /api/chat/stream and wait for completion.
+	attachResp := authDo("GET", "/api/chat/stream?stream_id="+streamID, "")
+	defer attachResp.Body.Close()
+	asc := bufio.NewScanner(attachResp.Body)
+	sawDone := false
+	for asc.Scan() {
+		var ev map[string]any
+		if json.Unmarshal([]byte(asc.Text()), &ev) == nil && ev["type"] == "done" {
+			sawDone = true
+			if ev["interrupted"] == true {
+				t.Fatalf("detached run was falsely interrupted after HTTP disconnect: %v", ev)
+			}
+		}
+	}
+	if !sawDone {
+		// In case the run finished just before attach, fall through to history check.
+	}
+
+	// Verify persisted unified chat history in org.sqlite3:
+	// 1) assistant message has full answer & interrupted != true
+	// 2) tools array has all 3 structured tool objects (NOT `{}`!)
+	deadline := time.Now().Add(4 * time.Second)
+	for {
+		hr := authDo("GET", "/api/chat?limit=20", "")
+		var body map[string]any
+		_ = json.NewDecoder(hr.Body).Decode(&body)
+		hr.Body.Close()
+		msgs, _ := body["messages"].([]any)
+		for _, raw := range msgs {
+			m, _ := raw.(map[string]any)
+			if m["role"] != "assistant" {
+				continue
+			}
+			meta, _ := m["meta"].(map[string]any)
+			if meta["interrupted"] == true {
+				t.Fatalf("persisted assistant message was falsely marked interrupted=true: %v", m)
+			}
+			if !strings.Contains(fmt.Sprint(m["content"]), "All post-disconnect tools succeeded!") {
+				t.Fatalf("unexpected assistant content: %q", m["content"])
+			}
+			tools, _ := m["tools"].([]any)
+			if len(tools) != 3 {
+				t.Fatalf("expected 3 persisted tools, got %d: %v", len(tools), tools)
+			}
+			for i, tr := range tools {
+				to, ok := tr.(map[string]any)
+				if !ok || fmt.Sprint(to["name"]) == "" || to["ok"] != true {
+					t.Fatalf("tool[%d] was not serialized properly (empty {} bug?): %v", i, tr)
+				}
+			}
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for detached assistant message; got %v", msgs)
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 }

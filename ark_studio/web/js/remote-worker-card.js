@@ -306,3 +306,261 @@ export function renderLocalWorkerCard({
         }))
       : h("div", { class: "ssb-worker-dir-empty muted" }, t("session.sidebar.worker_dirs_empty")));
 }
+
+/**
+ * Full Settings panel for connecting this computer (or any machine via CLI) as
+ * an ARK Agent worker. Works identically in ARK Desktop (one-click toggle +
+ * multi-directory bridge) and in a browser (online device status + one-click
+ * `ark-server worker` command mint & copy), staying synced with the Sessions
+ * sidebar and launch modal via broadcastWorkerBridge.
+ */
+export function createLocalWorkerSettingsPanel({
+  api,
+  copyText,
+  toast,
+  bridge = typeof window !== "undefined" ? window.__ARK_DESKTOP__?.worker || null : null,
+  origin = typeof window !== "undefined" && window.location?.origin ? window.location.origin : "https://ark.example.com",
+} = {}) {
+  let info = null;
+  let workers = [];
+  let busy = false;
+  let loading = false;
+  let manualCmdToken = "";
+
+  const notify = (msg, kind) => {
+    if (typeof toast === "function") toast(msg, kind);
+  };
+
+  const body = h("div", { class: "settings-list" });
+  const refreshBtn = h("button", {
+    class: "btn sm",
+    type: "button",
+    onclick: () => refresh({ toastErr: true }),
+  }, icon("refresh", "sm"), t("action.refresh"));
+
+  const section = h("section", { class: "panel settings-panel", "data-local-worker-settings": "" },
+    h("div", { class: "panel-head" },
+      h("h3", null, t("session.sidebar.worker_drawer_title")),
+      refreshBtn),
+    h("p", { class: "settings-lead" }, t("session.sidebar.worker_allow_hint")),
+    body);
+
+  async function refresh({ toastErr = false } = {}) {
+    if (loading) return;
+    loading = true;
+    refreshBtn.disabled = true;
+    try {
+      const [statusRes, listRes] = await Promise.all([
+        bridge?.status ? bridge.status().catch(() => info) : Promise.resolve(null),
+        api?.workers ? api.workers().catch((err) => {
+          if (toastErr) notify(err?.message || String(err), "err");
+          return null;
+        }) : Promise.resolve(null),
+      ]);
+      if (statusRes) info = statusRes;
+      if (listRes && Array.isArray(listRes.workers)) workers = listRes.workers;
+    } finally {
+      loading = false;
+      refreshBtn.disabled = false;
+      draw();
+    }
+  }
+
+  async function startWithDirs({ dirs = null, addDir = null, removeDir = null, allowAccess = true, toastKey = "" } = {}) {
+    if (!bridge?.start) {
+      notify(t("session.sidebar.worker_desktop_needed"), "err");
+      return;
+    }
+    await runWorkerBridgeOp(async () => {
+      busy = true;
+      draw();
+      try {
+        const cur = info || (await bridge.status?.().catch(() => null)) || {};
+        const curDirs = normalizeWorkerDirs(cur).dirs;
+        const targetDirs = Array.isArray(dirs) ? dirs : (curDirs.length ? curDirs : null);
+        if (Array.isArray(targetDirs) && targetDirs.length === 0) {
+          info = await bridge.start({
+            dirs: [],
+            ...(removeDir ? { removeDir } : {}),
+            allowAccess: false,
+          });
+          const data = await api?.workers?.().catch(() => null);
+          if (data && Array.isArray(data.workers)) workers = data.workers;
+          broadcastWorkerBridge({ localBridge: info, workers });
+          if (toastKey) notify(t(toastKey), "ok");
+          return;
+        }
+        const name = cur.name || cur.hostname || "";
+        const workerId = cur.workerId || "";
+        const tokRes = await api.workerToken({ name, worker_id: workerId, persistent: allowAccess });
+        const opts = {
+          dir: addDir || (Array.isArray(targetDirs) ? targetDirs[0] : "") || cur.dir || cur.defaultDir || "",
+          token: tokRes?.token || "",
+          name: tokRes?.name || name,
+          workerId: tokRes?.worker_id || workerId,
+          allowAccess,
+        };
+        if (Array.isArray(targetDirs)) opts.dirs = targetDirs;
+        if (addDir) opts.addDir = addDir;
+        if (removeDir) opts.removeDir = removeDir;
+        info = await bridge.start(opts);
+        const data = await api?.workers?.().catch(() => null);
+        if (data && Array.isArray(data.workers)) workers = data.workers;
+        broadcastWorkerBridge({ localBridge: info, workers });
+        if (toastKey) notify(t(toastKey), "ok");
+      } catch (err) {
+        notify(err?.message || String(err), "err");
+      } finally {
+        busy = false;
+        draw();
+      }
+    });
+  }
+
+  function draw() {
+    const onlineWorkers = workers.filter((w) => w && w.online);
+    const tokenArg = manualCmdToken ? `"${manualCmdToken}"` : '"$ARK_TOKEN"';
+    const cmdText = `ark-server worker --server ${origin} --dir . --token ${tokenArg} --name MyLaptop`;
+
+    const card = renderLocalWorkerCard({
+      bridge,
+      info,
+      busy,
+      onlineWorkers,
+      onToggleAllow: async (checked) => {
+        if (busy) return;
+        if (checked) {
+          const cur = info || (await bridge?.status?.().catch(() => null)) || {};
+          const { dirs } = normalizeWorkerDirs(cur);
+          await startWithDirs({
+            dirs: dirs.length ? dirs : null,
+            allowAccess: true,
+            toastKey: "session.sidebar.worker_allow_on_toast",
+          });
+        } else {
+          await runWorkerBridgeOp(async () => {
+            busy = true;
+            draw();
+            try {
+              info = await bridge.stop();
+              const data = await api?.workers?.().catch(() => null);
+              if (data && Array.isArray(data.workers)) workers = data.workers;
+              broadcastWorkerBridge({ localBridge: info, workers });
+              notify(t("session.sidebar.worker_allow_off_toast"), "ok");
+            } catch (err) {
+              notify(err?.message || String(err), "err");
+            } finally {
+              busy = false;
+              draw();
+            }
+          });
+        }
+      },
+      onAddDir: async () => {
+        if (busy || !bridge?.pickDir) return;
+        try {
+          const cur = info || (await bridge.status?.().catch(() => null)) || {};
+          const { dirs } = normalizeWorkerDirs(cur);
+          const picked = await bridge.pickDir(dirs[dirs.length - 1] || cur.defaultDir || "");
+          if (!picked) return;
+          const merged = mergeAddedDir(dirs, picked);
+          if (!merged.added) {
+            notify(t("session.sidebar.worker_dir_exists"));
+            return;
+          }
+          if (cur.running || cur.allowAccess) {
+            await startWithDirs({
+              dirs: merged.dirs,
+              addDir: picked,
+              allowAccess: Boolean(cur.allowAccess),
+              toastKey: "session.sidebar.worker_dir_added_toast",
+            });
+          } else {
+            info = patchBridgeDirs(cur, merged.dirs);
+            draw();
+          }
+        } catch (err) {
+          notify(err?.message || String(err), "err");
+        }
+      },
+      onRemoveDir: async (target) => {
+        if (busy) return;
+        try {
+          const cur = info || (await bridge?.status?.().catch(() => null)) || {};
+          const { dirs } = normalizeWorkerDirs(cur);
+          const nextDirs = removeDirAt(dirs, target);
+          if (cur.running || cur.allowAccess) {
+            await startWithDirs({
+              dirs: nextDirs,
+              removeDir: target,
+              allowAccess: nextDirs.length > 0 ? Boolean(cur.allowAccess) : false,
+              toastKey: "session.sidebar.worker_dir_removed_toast",
+            });
+          } else {
+            info = patchBridgeDirs(cur, nextDirs);
+            draw();
+          }
+        } catch (err) {
+          notify(err?.message || String(err), "err");
+        }
+      },
+    });
+
+    const onlineList = onlineWorkers.length
+      ? h("div", { class: "ssb-worker-dir-list", "data-local-worker-online": "" },
+        onlineWorkers.map((w) => h("div", { class: "ssb-worker-dir-item" },
+          h("span", { class: "ssb-worker-dir-dot is-on", title: t("tasks.launcher.worker_state_online") }),
+          h("span", { class: "ssb-worker-dir-path", title: w.root_name || w.name || w.id },
+            `${w.name || w.id} · ${w.os || "?"}${w.root_name ? ` · ${w.root_name}` : ""}`))))
+      : null;
+
+    const manualDisclosure = h("details", {
+      class: "ssb-worker-manual",
+      open: (!bridge || Boolean(manualCmdToken)) ? true : undefined,
+    },
+    h("summary", { class: "ssb-worker-manual-sum muted" }, t("session.sidebar.worker_manual_toggle")),
+    h("div", { class: "ssb-worker-cmd-box" },
+      h("div", { class: "ssb-worker-cmd-head" },
+        h("button", {
+          class: "link",
+          type: "button",
+          "data-worker-mint": "",
+          onclick: async () => {
+            try {
+              const res = await api.workerToken({ name: "cli" });
+              manualCmdToken = res?.token || "";
+              draw();
+              notify(t("session.sidebar.worker_token_ready"), "ok");
+            } catch (err) {
+              notify(err?.message || String(err), "err");
+            }
+          },
+        }, t("session.sidebar.worker_mint_cmd")),
+        h("button", {
+          class: "link",
+          type: "button",
+          "data-worker-copy": "",
+          onclick: async () => {
+            const ok = copyText ? await copyText(cmdText) : false;
+            notify(ok ? t("action.copied") : t("action.copy"), ok ? "ok" : "err");
+          },
+        }, t("action.copy"))),
+      h("pre", { class: "launch-worker-cmd" }, cmdText)));
+
+    body.replaceChildren(...[card, onlineList, manualDisclosure].filter(Boolean));
+  }
+
+  const unsub = subscribeWorkerBridge((detail) => {
+    if (!section.isConnected) {
+      unsub();
+      return;
+    }
+    if (detail?.localBridge) info = detail.localBridge;
+    if (Array.isArray(detail?.workers)) workers = detail.workers;
+    draw();
+  });
+
+  draw();
+  refresh().catch(() => {});
+  return section;
+}

@@ -89,9 +89,11 @@ import { cachePanel } from "../cache-panel.js";
 import { pluginsPanel } from "../plugins-panel.js";
 import { projectStoragePanel } from "../project-storage-panel.js";
 import { aboutOverviewCard, aboutUpdateBlock, appOverviewCard, appSettingsPanel, settingsScopeLine } from "../about.js";
+import { createLocalWorkerSettingsPanel } from "../remote-worker-card.js";
 import { setupHealthCard } from "./setup-health.js";
 import { inDesktopApp } from "../desktop-update-model.js";
 import { getUiMode, setUiMode } from "../ui-mode.js";
+import { saveOnboardingRecord } from "../onboarding-flow-model.js";
 import { usageTelemetryBlock } from "../usage-telemetry-panel.js";
 
 const FIELDS = [
@@ -3607,7 +3609,27 @@ export function renderSettings(host, ctx) {
       h("button", { class: "btn primary", type: "button", "data-restart-guidance": "",
         onclick: () => ctx.guidance?.start({ restart: true }) }, icon("refresh", "sm"), t("tour.restart")),
       h("button", { class: "btn", type: "button", "data-resume-guidance": "",
-        onclick: () => ctx.guidance?.start() }, icon("play", "sm"), t("tour.resume"))));
+        onclick: () => ctx.guidance?.start() }, icon("play", "sm"), t("tour.resume")),
+      h("button", {
+        class: "btn ghost",
+        type: "button",
+        "data-restart-onboarding": "",
+        onclick: () => {
+          const user = ctx.S.session?.user || "local";
+          setUiMode("simple", user);
+          try {
+            saveOnboardingRecord(localStorage, user, {
+              completedAt: null,
+              skippedArkAt: null,
+              tourPending: false,
+              forceShow: true,
+            });
+          } catch { /* ignore */ }
+          ctx.S._onboardingArkStatus = undefined;
+          ctx.S._onboardingSetupState = undefined;
+          ctx.navigateWorkspace?.("home");
+        },
+      }, icon("spark", "sm"), t("onboard.wt.restart_btn"))));
   // Section ids are the tab ids used before the regrouping; settings-tabs.js
   // maps them onto the tabs below so old deep links still land on the panel.
   // The profile card keeps its own save logic; Settings drives it from the bar.
@@ -3657,6 +3679,8 @@ export function renderSettings(host, ctx) {
       hasProject ? commonLink("assistant", "sparkles", t("settings.common.assistant"), t("settings.common.assistant_hint")) : null,
       hasProject ? commonLink("personalAgents", "shield", t("settings.session_defaults.title"),
         t(defaultSessionAccess() === "full_access" ? "tasks.launcher.access_full_access_title" : "tasks.launcher.access_read_only_title")) : null,
+      commonLink(hasProject ? "personalAgents" : (desktopApp ? "app" : "remote"), "link",
+        t("session.sidebar.worker_drawer_title"), t("session.sidebar.worker_allow_hint")),
       hasProject ? commonLink("resources", "folder", t("settings.tab.resources"), t("settings.tab.resources_hint")) : null,
       canInvite ? commonLink("members", "user", t("settings.common.invite"), t("settings.common.invite_hint")) : null,
       !simpleMode && isOrgAdmin ? commonLink("health", "activity", t("settings.tab.health"), t("settings.tab.health_hint")) : null,
@@ -3779,7 +3803,11 @@ export function renderSettings(host, ctx) {
     skills: projectOnly([skillsPanel]),
     worktrees: projectOnly([worktreesPanel]),
     assistant: projectOnly([assistantPanel]),
-    personalAgents: projectOnly([sessionDefaultsPanel(), personalAgentsPanel]),
+    personalAgents: projectOnly([
+      sessionDefaultsPanel(),
+      createLocalWorkerSettingsPanel({ api, copyText, toast: ctx.toast }),
+      personalAgentsPanel,
+    ]),
     personalAgentRules: projectOnly([agentRulesPanel(ctx, "personal")]),
     setupResources: projectOnly(setupResourcesPanels(ctx)),
     data: projectOnly([exportPanel, infoPanel]),
@@ -3820,7 +3848,7 @@ export function renderSettings(host, ctx) {
     app: desktopApp ? [appSettingsPanel()] : [],
     notifyPermission: [systemNotificationsPanel()],
     cache: [cachePanel()],
-    remote: [remotePanel],
+    remote: [createLocalWorkerSettingsPanel({ api, copyText, toast: ctx.toast }), remotePanel],
     about: [aboutPanel],
   };
   const tabMeta = {

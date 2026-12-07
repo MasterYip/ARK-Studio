@@ -9,7 +9,7 @@ import { shellActive } from "../workbench.js";
 import { sessionStream } from "../session-stream.js";
 import { rememberSessionChoice } from "../session-sidebar-model.js";
 import { sessionLibraryPanel } from "../session-library.js";
-import { api } from "../api.js";
+import { api, projectApi } from "../api.js";
 import { resourcesGraphPanel } from "../resources-view.js";
 import { modelOptions, modelEfforts, sessionLaunchBlock } from "../session-model.js";
 import {
@@ -350,8 +350,9 @@ async function startTaskSession(ctx, unit) {
 
 // A new session shown where the person is: the Sessions sidebar (app.js
 // takes the event; on a narrow window it opens Execute › Runs instead).
-function revealSession(ctx, id) {
-  const event = new CustomEvent(OPEN_AGENT_CONVERSATION, { detail: { to: "session", id }, cancelable: true });
+function revealSession(ctx, id, { projectId = "" } = {}) {
+  const detail = { to: "session", id, ...(projectId ? { projectId } : {}) };
+  const event = new CustomEvent(OPEN_AGENT_CONVERSATION, { detail, cancelable: true });
   if (!window.dispatchEvent(event)) return;
   ctx.S.selectedSessionId = id;
   ctx.S.taskView = "sessions";
@@ -360,7 +361,7 @@ function revealSession(ctx, id) {
 }
 
 export async function openLaunchSession(ctx, prefill = {}, history = null) {
-  if (ctx.S.project?.demo || ctx.S.project?.id === "ark-demo") {
+  if (!prefill?.project && (ctx.S.project?.demo || ctx.S.project?.id === "ark-demo")) {
     openModal({
       title: t("tasks.demo_disabled_title"),
       body: h("div", { class: "notice" }, icon("info", "sm"),
@@ -1103,7 +1104,12 @@ export async function openLaunchSession(ctx, prefill = {}, history = null) {
       const agent = agentField.classList.contains("hidden") ? "" : agentSelect.value;
       const account = accountField.classList.contains("hidden") ? "" : (accountSelect.value || ACCOUNT_SERVER);
       try {
-        const create = history?.submit || api.createSession;
+        const targetProjectId = String(prefill.project || "").trim() || projectId;
+        const create = history?.submit || (
+          targetProjectId && targetProjectId !== projectId
+            ? (body) => projectApi(targetProjectId).createSession(body)
+            : api.createSession
+        );
         const data = await create({
           platform,
           title: titleInput.value.trim() || autoTitle({ task: chosenTaskUnit(), prompt }) || (startOption.id === prefill.start ? startOption.title : ""),
@@ -1129,8 +1135,9 @@ export async function openLaunchSession(ctx, prefill = {}, history = null) {
           history.opened(data.session.id);
           return true;
         }
+        try { prefill.onLaunched?.(data.session); } catch { /* ignore */ }
         if (prefill.reveal === "sidebar") {
-          revealSession(ctx, data.session.id);
+          revealSession(ctx, data.session.id, { projectId: targetProjectId });
           return true;
         }
         ctx.S.selectedSessionId = data.session.id;
