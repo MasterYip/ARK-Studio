@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // "Rename this device" and "Rename session" from wherever a device or a
 // session is shown (Home, Board support deck, Resources graph, Settings ›
 // Project › Resources).  A device name lives in the person's own setup

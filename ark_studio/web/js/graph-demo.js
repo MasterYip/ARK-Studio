@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Graph walkthrough: a dialog with its own GraphView on a small sample graph
 // (graph-demo-script.js).  A script drives it with synthetic pointer, wheel
 // and key events while a drawn cursor moves and the corner shows each input.

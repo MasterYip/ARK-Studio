@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Recursive binary-tree split layout data model (T-0289 / P1.2).
 //
 // Pure & DOM-free so Node's test runner can import it directly.

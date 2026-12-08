@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // The Editor's side views for the open file: Outline (its headings or
 // functions, folded together with the Markdown preview) and Timeline (its
 // git history).  views/editor.js owns the documents and passes a host:

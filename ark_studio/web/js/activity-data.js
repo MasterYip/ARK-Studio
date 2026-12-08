@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // The project's activity data (GET /api/graph/activity?days=N) shared by the
 // graph's activity mode (graph-activity.js, project and topic graphs) and the
 // filter rail's Time > Activity mode (graph-filter.js through

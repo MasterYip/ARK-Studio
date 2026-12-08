@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Layered (Sugiyama-style) auto layout and smooth Bézier edge routing for
 // node-editor style graphs (GraphView layout "node", the Resources graph),
 // and the timeline graph layout (GraphView layout "timeline", see below).

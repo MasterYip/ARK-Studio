@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Command webgen copies the repository's web/ folder into
 // internal/webui/dist for go:embed and records the asset version (the
 // newest file mtime in hex, the same value the Python server computes).

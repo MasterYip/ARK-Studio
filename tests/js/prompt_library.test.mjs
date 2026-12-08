@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Run: node --experimental-vm-modules --test tests/js/prompt_library.test.mjs
 // Home → More prompts: the built-in library, pins and their defaults,
 // custom prompts with placeholders, export / import, and the UI strings.

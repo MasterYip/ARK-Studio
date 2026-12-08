@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Settings › Mobile: let phones reach this computer through a Cloudflare
 // Tunnel (local server only; server side in mobile_tunnel.go). Shows the
 // switch, the tunnel state and address, pairing requests waiting for the

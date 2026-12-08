@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Topic actions shared by every graph, the inspector and the filter rail:
 // create a topic, add nodes to one, save the current filters as one.
 import { h, clear, typeColor } from "./dom.js";

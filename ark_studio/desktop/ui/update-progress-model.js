@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Settings › About (no DOM): the download progress of "Update and restart"
 // as the app reports it (the update_progress command, then the shell's
 // "ark:desktop-update-progress" events, src-tauri/src/update_progress.rs).

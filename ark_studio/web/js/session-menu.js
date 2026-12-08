@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Close and Delete for a session, shared by the session menus (the list, the
 // header and main tab on Execute › Runs, the Sessions sidebar view).
 
@@ -48,6 +50,32 @@ export function closeDeleteItems(ctx, session, title, { onDeleted = null } = {})
         } catch (err) { ctx.toast?.(err.message, "err"); }
       },
     },
+  ].filter(Boolean);
+}
+
+/** Context menu items for a hovered/right-clicked session row in the list. */
+export function sessionRowMenuItems(ctx, session, {
+  title = "",
+  onRename = null,
+  storedContext = null,
+  onViewTranscript = null,
+  copyText = null,
+} = {}) {
+  if (!session) return [];
+  const label = title || session.title || session.id || "";
+  return [
+    label ? { heading: label } : null,
+    onRename ? { label: t("session.menu.rename"), icon: "edit", onClick: () => onRename(session) } : null,
+    storedContext && onViewTranscript ? { label: t("ctx.view"), icon: "file", onClick: () => onViewTranscript(storedContext) } : null,
+    copyText ? {
+      label: t("session.copy_id"),
+      icon: "copy",
+      onClick: async () => {
+        const ok = await copyText(session.id);
+        ctx.toast?.(ok ? `${t("action.copied")} ${session.id}` : t("action.copy"), ok ? "ok" : "err");
+      },
+    } : null,
+    ...closeDeleteItems(ctx, session, label),
   ].filter(Boolean);
 }
 

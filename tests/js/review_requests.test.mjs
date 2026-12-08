@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Review requests: anchors, card text (zh/en), headline numbers, the
 // fallback grouping of one delivery's units, and heading anchors.
 // Run: node --experimental-vm-modules --test tests/js/review_requests.test.mjs

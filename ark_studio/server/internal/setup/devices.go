@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package setup
 
 // Devices (T-0053, 2026-11-19): setup is repeatable per person and per

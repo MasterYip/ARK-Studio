@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Pure helpers for session context management (docs/agents/session-context.md).
 // No DOM; the Runs panel (session-library.js) and the Home prompts use them.
 

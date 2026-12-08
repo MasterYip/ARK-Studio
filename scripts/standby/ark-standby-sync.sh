@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Copyright (c) 2026 Raymon Yip (MasterYip).
+# SPDX-License-Identifier: AGPL-3.0-only
 # Replicate this ARK primary to its read-only standby (docs/operations/standby.md).
 # Runs every few minutes from ark-standby-sync.timer (systemd user unit).
 #   1. refuse when the standby reports that it was promoted (split-brain guard)

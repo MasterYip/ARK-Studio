@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package sessions
 
 import (
@@ -27,7 +29,7 @@ func (m *Manager) Close(id string) (*pyjson.Object, error) {
 	if err := m.endProcess(s); err != nil {
 		return nil, err
 	}
-	m.notify(s, "close")
+	m.notify(s, EventSessionClosed)
 	return m.Public(s, true), nil
 }
 
@@ -88,11 +90,42 @@ func (m *Manager) Reopen(s *Session) {
 	}
 }
 
-// NudgeExcluded reports a session ARK must not wake or resume on its own.
-func (m *Manager) NudgeExcluded(s *Session) bool {
+// isManuallyStoppedMeta reports whether a person explicitly stopped or closed
+// the session (closed || user_ended). Normal turn completions without manual
+// stop remain in standby/done state rather than "stopped".
+func isManuallyStoppedMeta(meta *pyjson.Object) bool {
+	if meta == nil {
+		return false
+	}
+	return pyjson.Truthy(meta.Value("closed")) || pyjson.Truthy(meta.Value("user_ended"))
+}
+
+// IsClosed reports whether a person explicitly closed this session.
+func (m *Manager) IsClosed(s *Session) bool {
+	if s == nil {
+		return false
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return pyjson.Truthy(s.Meta.Value("closed")) || pyjson.Truthy(s.Meta.Value("user_ended"))
+	return pyjson.Truthy(s.Meta.Value("closed"))
+}
+
+// IsManuallyStopped reports whether a person explicitly stopped or closed this
+// session (closed || user_ended). Manually stopped sessions are excluded from
+// assistant patrol, automatic turn inspection, and wake-ups until a person
+// resumes them.
+func (m *Manager) IsManuallyStopped(s *Session) bool {
+	if s == nil {
+		return false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return isManuallyStoppedMeta(s.Meta)
+}
+
+// NudgeExcluded reports a session ARK must not wake, patrol, or resume on its own.
+func (m *Manager) NudgeExcluded(s *Session) bool {
+	return m.IsManuallyStopped(s)
 }
 
 // EndAndArchive ends the session, then takes it off the list; its folder

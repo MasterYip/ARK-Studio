@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package store
 
 import (
@@ -14,6 +16,7 @@ import (
 
 // ActivityEvent is one logged activity row.
 type ActivityEvent struct {
+	ID     int64 // the activity row id, 0 when unknown
 	Actor  string
 	Action string
 	Unit   int64 // the unit's row id, 0 when the row names none
@@ -91,12 +94,12 @@ func withActivitySession(ctx context.Context, actor string, detail *pyjson.Objec
 	return out
 }
 
-func observeActivity(ctx context.Context, actor, action string, unitID any, detail *pyjson.Object) {
+func observeActivity(ctx context.Context, rowID int64, actor, action string, unitID any, detail *pyjson.Object) {
 	fn, _ := ctx.Value(activityObserverKey{}).(func(ActivityEvent))
 	if fn == nil {
 		return
 	}
-	ev := ActivityEvent{Actor: actor, Action: action}
+	ev := ActivityEvent{ID: rowID, Actor: actor, Action: action}
 	switch v := unitID.(type) {
 	case int64:
 		ev.Unit = v

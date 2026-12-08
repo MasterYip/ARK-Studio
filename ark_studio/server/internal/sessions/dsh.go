@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package sessions
 
 // DeepSeek Harness (DSH) headless CLI sessions (`@deepseek-ai/dsh-headless`).
@@ -223,16 +225,23 @@ func dshWritableDirs(cwd, workspace string, folder *sessionstart.Folder) []strin
 // ------------------------------------------------------------ turn end
 
 // dshTurn tracks how the running DSH headless turn ended, from its `--json`
-// stdout stream and `dsh:` stderr diagnostics.
+// stdout stream and `dsh:` stderr diagnostics, plus live stream bridge state.
 type dshTurn struct {
-	outcome string // "done" or "error" from final/error events
-	reason  string // failure reason from final.reason or error.message
-	lastErr string // last diagnostic error line from stderr
-	native  string // sessionId from session/final event
+	outcome       string // "done" or "error" from final/error events
+	reason        string // failure reason from final.reason or error.message
+	lastErr       string // last diagnostic error line from stderr
+	native        string // sessionId from session/final event
+	resumeFailed  bool   // --session-id adoption failed (not a bridge incompatibility)
+	streamReady   bool   // stream bridge emitted its opening `session` event
+	streamRetry   func() // fallback to one-shot `dsh headless` if bridge exits before ready
+	initialPrompt string // initial prompt buffered until `session` arrives
+	rulesReminder string // compact rules reminder for subsequent turns on the same process
+	rulesFrom     int64
+	promptsSent   int64
 }
 
 var (
-	dshJSONEventRe = regexp.MustCompile(`"type"\s*:\s*"(?:session|final|error)"`)
+	dshJSONEventRe = regexp.MustCompile(`"type"\s*:\s*"(?:session|final|error|status)"`)
 	// Adoption failures emitted by @deepseek-ai/dsh-headless when `--session-id`
 	// cannot be resumed (missing session, cwd mismatch, subagent/preset mismatch).
 	dshResumeFailedRe = regexp.MustCompile(`(?i)session\s+"[^"]*"\s+(?:does not exist|was recorded in|is a subagent session|runs under agent preset|recorded no working directory|records a malformed)`)
@@ -328,9 +337,12 @@ func (m *Manager) observeDSH(s *Session, stream, text string) {
 		} else if s.dsh.lastErr == "" {
 			s.dsh.lastErr = limit(trimmed, 2000)
 		}
-		if dshResumeFailedRe.MatchString(trimmed) && s.Meta.Has("native_session_id") {
-			s.Meta.Delete("native_session_id")
-			m.saveLocked(s)
+		if dshResumeFailedRe.MatchString(trimmed) {
+			s.dsh.resumeFailed = true
+			if s.Meta.Has("native_session_id") {
+				s.Meta.Delete("native_session_id")
+				m.saveLocked(s)
+			}
 		}
 		return
 	}
@@ -353,6 +365,18 @@ func (m *Manager) observeDSH(s *Session, stream, text string) {
 			}
 			m.mu.Unlock()
 		}
+		m.observeDSHStreamSession(s)
+	case "status":
+		if pytext.Lower(pytext.Strip(strOr(obj.Value("phase")))) == "turn_start" {
+			m.mu.Lock()
+			if isDSHStreamLocked(s) && s.Meta.Value("turn_state") == "waiting" {
+				s.dsh.outcome, s.dsh.reason = "", ""
+				s.Meta.Set("turn_state", "running")
+				clearBackgroundPendingLocked(s)
+				m.saveLocked(s)
+			}
+			m.mu.Unlock()
+		}
 	case "final":
 		outcome, reason := dshFinalOutcome(obj)
 		m.mu.Lock()
@@ -365,6 +389,7 @@ func (m *Manager) observeDSH(s *Session, stream, text string) {
 			}
 		}
 		m.mu.Unlock()
+		m.observeDSHStreamFinal(s, obj, outcome, reason)
 	case "error":
 		msg := pytext.Strip(strOr(obj.Value("message")))
 		if msg == "" {
@@ -373,9 +398,12 @@ func (m *Manager) observeDSH(s *Session, stream, text string) {
 		m.mu.Lock()
 		s.dsh.outcome = "error"
 		s.dsh.reason = limit(msg, 2000)
-		if dshResumeFailedRe.MatchString(msg) && s.Meta.Has("native_session_id") {
-			s.Meta.Delete("native_session_id")
-			m.saveLocked(s)
+		if dshResumeFailedRe.MatchString(msg) {
+			s.dsh.resumeFailed = true
+			if s.Meta.Has("native_session_id") {
+				s.Meta.Delete("native_session_id")
+				m.saveLocked(s)
+			}
 		}
 		m.mu.Unlock()
 	}

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Run: node --experimental-vm-modules --test tests/js/needs_assigned.test.mjs
 // Needs you › Assigned to me (needs-model.js, server: store/assignments.go).
 import assert from "node:assert/strict";

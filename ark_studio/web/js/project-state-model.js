@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Per-project workspace state (dependency-free; tests/js/project_state_model.test.mjs).
 //
 // When the person switches from project A to B and back, A comes back as

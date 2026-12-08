@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Copyright (c) 2026 Raymon Yip (MasterYip).
+# SPDX-License-Identifier: AGPL-3.0-only
 # ARK Studio one-command installer for Linux/macOS servers, containers, and remote worker nodes.
 #
 # Installs the single self-contained `ark-server` binary (which includes both

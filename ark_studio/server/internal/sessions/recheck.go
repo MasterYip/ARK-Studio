@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package sessions
 
 import (
@@ -8,17 +10,27 @@ import (
 
 // RecheckWaiting reads the last answer of sessions whose turn ended "done"
 // before the waiting check existed (meta.turn_end without "checked"), and
-// marks those that ask the person something as "waiting" (waiting.go). The
-// original turn time is kept. Sessions older than `within` are left alone.
-// Each session is checked once. Returns how many became "waiting".
+// marks those that ask the person something as "waiting" (waiting.go). When
+// Manager.TurnInspector is configured, recent finished sessions not yet
+// semantically verified by the Assistant API are also queued for inspection.
+// Sessions older than `within` are left alone. Returns how many became
+// "waiting" immediately via fallback (plus any scheduled async inspections).
 func (m *Manager) RecheckWaiting(within time.Duration, now time.Time) int {
-	return m.recheckWaiting(within, now, m.lastAssistantText)
+	changed := m.recheckWaiting(within, now, m.lastAssistantText)
+	if m.TurnInspector != nil {
+		m.PatrolTurnEnds(within, now)
+	}
+	return changed
 }
 
 func (m *Manager) recheckWaiting(within time.Duration, now time.Time, lastAnswer func(id string) string) int {
 	changed := 0
 	for _, s := range m.all() {
 		m.mu.Lock()
+		if isManuallyStoppedMeta(s.Meta) {
+			m.mu.Unlock()
+			continue
+		}
 		te, ok := s.Meta.Value("turn_end").(*pyjson.Object)
 		due := ok && strOr(te.Value("outcome")) == "done" && !pyjson.Truthy(te.Value("checked"))
 		at := ""
@@ -34,15 +46,17 @@ func (m *Manager) recheckWaiting(within time.Duration, now time.Time, lastAnswer
 		}
 		text := lastAnswer(s.ID)
 		m.mu.Lock()
-		te, ok = s.Meta.Value("turn_end").(*pyjson.Object)
-		if ok && strOr(te.Value("outcome")) == "done" && !pyjson.Truthy(te.Value("checked")) {
-			if w := WaitingOn(text); w != nil {
-				te.Set("outcome", "waiting").Set("reason", limit(w.Questions[0], turnEndReasonMax)).
-					Set("questions", strList(w.Questions)).Set("decisions", strList(w.Decisions))
-				changed++
+		if !isManuallyStoppedMeta(s.Meta) {
+			te, ok = s.Meta.Value("turn_end").(*pyjson.Object)
+			if ok && strOr(te.Value("outcome")) == "done" && !pyjson.Truthy(te.Value("checked")) {
+				if w := WaitingOn(text); w != nil {
+					te.Set("outcome", "waiting").Set("reason", limit(w.Questions[0], turnEndReasonMax)).
+						Set("questions", strList(w.Questions)).Set("decisions", strList(w.Decisions))
+					changed++
+				}
+				te.Set("checked", true)
+				m.saveLocked(s)
 			}
-			te.Set("checked", true)
-			m.saveLocked(s)
 		}
 		m.mu.Unlock()
 	}

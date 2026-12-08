@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Local persistence for 2D & 3D Force-directed graph node coordinates (Plan A).
 // Stores compact rounded coordinate arrays per (dim, scopeKey) in localStorage
 // with bounded LRU eviction so returning to a graph restores the exact settled

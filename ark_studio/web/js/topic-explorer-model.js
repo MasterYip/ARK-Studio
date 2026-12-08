@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // The Topics view (a workbench view; a drawer on the topic page without the
 // shell): stacked sections for Topics, Lines and the open topic's Outline,
 // like the Editor's Explorer.

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Local graph (Obsidian style): the neighbourhood of one node, computed from
 // the client graph snapshot ({ nodes, edges }).  Pure and DOM-free so
 // tests/js/local_graph_model.test.mjs can import it.

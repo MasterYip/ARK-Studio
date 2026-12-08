@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Run: node --experimental-vm-modules --test tests/js/tag_tree_model.test.mjs
 // Hierarchical tag toggles (tag-tree-model.js): the filter rail's line tags
 // and Needs you's line filter.

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package sessionstart
 
 // Where a session's files go (2026-11-25, T-0128; 2026-11-26, T-0132).

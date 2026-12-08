@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package auth
 
 // Signed-in accounts of one browser (Go only): a second HttpOnly cookie,

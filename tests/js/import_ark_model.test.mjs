@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Ideas › Import from another ARK project: the source picker, the mapping
 // of ARK's filter model onto the source graph request, the preview rows,
 // the [[prj_xxx/UID]] references and the strings in both languages.

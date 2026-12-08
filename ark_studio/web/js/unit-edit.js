@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Unit editing helpers shared by the inspector (side panel) and the Editor's
 // node tabs: saving through PATCH /api/units/{id}, attachment upload with the
 // same large-file prompts, opening attachments externally, and keeping every
@@ -114,10 +116,31 @@ export async function compressImage(file) {
   return new File([blob], file.name.replace(/\.[^.]+$/, "") + ".jpg", { type: "image/jpeg" });
 }
 
+// ARK's soft upload limit (T-0482): above it the person confirms, and the file
+// is streamed into ARK storage, never into the task-space git repo.
+const SOFT_UPLOAD_MB = 24;
+
+async function uploadStreamed(unitId, file, caption) {
+  let confirm = false;
+  if (file.size > SOFT_UPLOAD_MB * 1024 * 1024) {
+    const go = await confirmDialog(
+      t("unit_edit.ark_only", { name: file.name, size: (file.size / (1024 * 1024)).toFixed(1), limit: SOFT_UPLOAD_MB }),
+      { title: t("unit_edit.large_title"), confirmLabel: t("unit_edit.upload_anyway") });
+    if (!go) return null;
+    confirm = true;
+  }
+  const uploaded = await api.uploadMediaStream(unitId, file, caption || file.name, confirm);
+  return { ...uploaded, file };
+}
+
 /** Upload a file as an attachment of `unitId`.  Returns { id, ... } or null if cancelled. */
 export async function uploadUnitFile(unitId, source, caption = "") {
+  const isImage = /^image\/(jpeg|png|webp|gif|svg\+xml)$/i.test(source.type || "");
+  // Non-images (video, PPT, PDF, large images) go through the streaming path.
+  if (!isImage) return uploadStreamed(unitId, source, caption);
   const file = await compressImage(source);
   if (!file) return null;
+  if (file.size > 12 * 1024 * 1024) return uploadStreamed(unitId, file, caption);
   const data = await fileToBase64(file);
   const uploaded = await api.uploadMedia({
     unit: unitId, filename: file.name || "upload.bin",

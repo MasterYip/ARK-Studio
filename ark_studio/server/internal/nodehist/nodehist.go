@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Package nodehist ports arkstudio/node_history.py: immutable, text-only node
 // revisions in a project-local bare Git repository.
 //

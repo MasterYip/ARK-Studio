@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Package webui serves the unchanged web/ frontend, embedded or from disk.
 //
 // Release builds embed web/ through go:embed: run `go generate ./...` first

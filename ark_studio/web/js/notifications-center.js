@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Pure notification center store (ring buffer + pub/sub, zero DOM dependency).
 // Records toasts so desktop users can review, copy, and dismiss past alerts
 // from the bottom-right status bar notification drawer.

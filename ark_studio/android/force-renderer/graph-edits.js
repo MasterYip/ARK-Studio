@@ -1,3 +1,8 @@
+/*
+ * Copyright (c) 2026 Raymon Yip (MasterYip).
+ * SPDX-License-Identifier: AGPL-3.0-only
+ */
+
 // The browser graph owns optimistic nodes, selection, undo, rank and context menus.
 // Android executes its project-scoped API operations on the private document port.
 import { api } from "../../web/js/api.js";

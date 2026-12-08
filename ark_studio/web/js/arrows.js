@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Visio-style line ends for graph edges: the settings model and its
 // resolution.  Pure data, shared by the renderer, Settings and the personal
 // override layer; mirrors arkstudio/settings.py (normalize_arrows).

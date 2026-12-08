@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // The Sessions sidebar view: an agent session as a chat beside the work
 // (VS Code's Chat view).  It docks like any workbench view and stays open
 // while the main area moves between Map, Research, Board and node details.
@@ -740,7 +742,7 @@ export function createSessionSidebar(ctx) {
     const pMap = projectMap();
     const sessPid = session ? sessionProjectId(session) : "";
     const sessPname = session ? sessionProjectName(session, pMap) : "";
-    const signature = session ? [scope, session.id, sessPid, sessPname, session.status, JSON.stringify(session.busy || null),
+    const signature = session ? [scope, session.id, sessPid, sessPname, shownStatus(session, act), JSON.stringify(session.busy || null),
       act ? `${act.runningSubagents}:${act.busyBackground}` : "",
       session.platform, session.model, session.task_ref,
       session.remote_worker?.id || "", relativeTime(session.last_activity_at)].join("|") : `new|${scope}|${listLoaded}`;
@@ -1200,13 +1202,6 @@ export function createSessionSidebar(ctx) {
     clear(chips);
     const items = attached();
     const taken = new Set(items.map((item) => item.uid).filter(Boolean));
-    if (!isCrossProjectTarget()) {
-      chips.appendChild(h("button", {
-        class: `sw-chip ssb-add ${pickerOpen ? "on" : ""}`.trim(), type: "button", "data-ssb-add-context": "",
-        title: t("session.context.add"), "aria-label": t("session.context.add"),
-        onclick: () => { pickerOpen = !pickerOpen; paintComposer(true); },
-      }, icon("plus", "sm")));
-    }
     for (const item of items) {
       chips.appendChild(h("span", { class: "sw-chip ssb-ctx", title: item.label }, icon(item.kind === "unit" ? "target" : "file", "sm"),
         h("span", { class: "ssb-ctx-label" }, item.label),
@@ -1223,6 +1218,7 @@ export function createSessionSidebar(ctx) {
         onclick: () => attach(suggestion),
       }, icon("plus", "sm"), h("span", { class: "ssb-ctx-label" }, suggestion.title ? `${suggestion.uid} · ${suggestion.title}` : suggestion.uid)));
     }
+    chips.hidden = !chips.childElementCount;
   }
 
   // The shown project's providers (session-presets.js): the same list as
@@ -1279,6 +1275,11 @@ export function createSessionSidebar(ctx) {
     clear(options);
     clear(configHost);
     configHost.hidden = true;
+    if (!isCrossProjectTarget()) {
+      options.appendChild(h("button", { class: `sw-chip ssb-add ${pickerOpen ? "on" : ""}`.trim(), type: "button", "data-ssb-add-context": "",
+        title: t("session.context.add"), "aria-label": t("session.context.add"),
+        onclick: () => { pickerOpen = !pickerOpen; configOpen = false; paintComposer(true); } }, icon("plus", "sm")));
+    }
     const session = current();
     const targetPid = activeSessionProject(session);
     const activePresets = presetsFor(targetPid);
@@ -1960,7 +1961,7 @@ export function createSessionSidebar(ctx) {
         if (scope !== SCOPE_ALL) setScope(SCOPE_ALL, { persist: false });
       }
       if (projectFilter && pid && pid !== projectFilter) projectFilter = "";
-      if (!sessions.some((session) => session.id === id)) await activeStream().refreshSessions().catch(() => {});
+      if (!sessions.some((session) => session.id === id)) { await activeStream().refreshSessions().catch(() => {}); if (!sessions.some((session) => session.id === id) && scope !== SCOPE_ALL) { setScope(SCOPE_ALL, { persist: false }); await activeStream().refreshSessions().catch(() => {}); } }
       const targetSession = sessions.find((session) => session.id === id) || null;
       const resolvedPid = pid || sessionProjectId(targetSession);
       if (projectFilter && resolvedPid && resolvedPid !== projectFilter) projectFilter = "";

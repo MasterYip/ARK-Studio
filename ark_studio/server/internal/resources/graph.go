@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Package resources ports arkstudio/resources_graph.py: the read-only
 // resources graph (GET /api/resources/graph) and the personal-device
 // preferences (POST /api/resources/devices/<id>).

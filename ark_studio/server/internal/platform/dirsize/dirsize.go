@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Package dirsize measures how much a registered resource folder (or a
 // single file, such as a SQLite database) holds on this host: bytes, files,
 // and for a git checkout the share of its top-level .git folder.

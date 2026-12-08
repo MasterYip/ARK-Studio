@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // "Open in VS Code / Cursor", "Open SSH terminal", "Copy SSH command" and
 // "Copy path" for resource locations and devices (Resources graph context
 // menu, Settings > Resources ⋯ menus).  Decisions and strings come from

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Run: node --experimental-vm-modules --test tests/js/show_more.test.mjs
 // Boards, Home and the review page grow with the page and fold long lists
 // (show-more.js) instead of scrolling inside it (T-0165).

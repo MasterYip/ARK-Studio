@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Pure helpers for unit comments (dependency-free; see
 // tests/js/comments_model.test.mjs).  Comments are rows on a unit (server:
 // Store.comments): user kinds come from people, `agent_reply` from agents.

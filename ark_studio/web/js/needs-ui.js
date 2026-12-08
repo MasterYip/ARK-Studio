@@ -1,8 +1,10 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Shared pieces of "Needs you" (Home panel, views/overview.js) and the
 // Research › Review page (views/review.js): the item row, the category
 // filter bar, and the dialogs that accept, send back, decide or comment.
 // The pure parts live in needs-model.js.
-import { h, fmtDate, fmtDateTime, relativeTime, richText, inlineRichText, typesetMath, typeColor, autoGrowTextarea } from "./dom.js";
+import { h, fmtDate, fmtDateTime, relativeTime, richText, inlineRichText, typesetMath, typeColor, autoGrowTextarea } from "./dom.js"; import { isImeComposing } from "./ime-guard.js";
 import { t, typeLabel } from "./i18n.js";
 import { keepDraft, dropDraft } from "./drafts.js";
 import { attachImagePaste, textWithImages } from "./image-paste.js";
@@ -424,7 +426,7 @@ export function replyRow(ctx, reply) {
     };
     send.addEventListener("click", submit);
     area.addEventListener("keydown", (event) => {
-      if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); submit(); }
+      if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && !isImeComposing(event)) { event.preventDefault(); submit(); }
       if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); closeBox(); }
     });
     box = h("div", { class: "comment-reply-box" }, area,
@@ -768,7 +770,7 @@ export function inlineComposer(ctx, item, kind, open) {
     ? () => write("decided", "done", "needs.decided", { required: true })
     : () => write("accepted", reviewAcceptStatus(item), reviewAcceptedToastKey(item));
   note.addEventListener("keydown", (event) => {
-    if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); run(primary)(); }
+    if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && !isImeComposing(event)) { event.preventDefault(); run(primary)(); }
     if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); note.blur(); note.closest(".hc-item")?.focus(); }
   });
   const btn = (text, fn, { cls = "ghost", iconName = "", action = "" } = {}) => h("button", {

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Guardrail: keep ark_studio/web/js/ free of static ES module import cycles
 // and prevent large dynamic-import strongly connected components (SCCs) from
 // regrowing.  Phase 1 P0 eliminated the 4 static SCCs (max size 17) and broke

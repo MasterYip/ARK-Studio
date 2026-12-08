@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Shared multi-directory local computer bridge helpers and UI card (T-0260).
 // Used by Settings › App, Sessions sidebar, Runs config drawer, and Launch modal.
 import { h } from "./dom.js";

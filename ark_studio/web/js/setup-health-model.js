@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // The ARK health check (GET /api/setup/status) for Settings › Overview,
 // without DOM: which i18n keys name each check and its fix hint, its tone,
 // and the summary line.  The server's English label, detail and fix stay

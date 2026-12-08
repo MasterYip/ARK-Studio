@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Drafts: text typed into a reply, comment or review box stays when the box
 // is rebuilt (a refresh, another page, a reload). Kept in localStorage per
 // account, project and box; sent or older than two weeks, it is dropped.

@@ -1,12 +1,15 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package server
 
-// Agent tokens of sessions ARK launches (T-0053, 2026-11-20).  Account
-// mode: the agent API takes only personal tokens, and the shared server
-// token was refused (401), so each run gets a personal token of the person
-// who launched it: write scope for full access, read scope otherwise, valid
-// for up to 6 months (180 days) so long-running sessions do not expire
-// mid-work, and revoked when the run finishes or the session is deleted.
-// Local mode keeps the shared server token for full-access runs.
+// Agent tokens of sessions ARK launches (T-0053, 2026-11-20; T-0470).
+// Account mode: the agent API takes only personal tokens, so each launched
+// session gets a personal token of the person who launched it: write scope for
+// full access, read scope otherwise. Session tokens do not expire on a timer
+// and survive turns, background inspections, and server restarts; they are
+// revoked only when the session is explicitly closed or deleted (or when the
+// person manually revokes them). Local mode keeps the shared server token for
+// full-access runs.
 
 import (
 	"context"
@@ -15,7 +18,7 @@ import (
 	"arkstudio/go/internal/sessions"
 )
 
-const sessionTokenTTL = 180 * 24 * time.Hour
+const sessionTokenTTL time.Duration = 0
 
 func (a *App) sessionAgentToken(actor, sessionID, access string) (string, string, error) {
 	if a.Auth() == nil {
@@ -34,16 +37,16 @@ func (a *App) sessionAgentToken(actor, sessionID, access string) (string, string
 	return a.Org.CreateSessionToken(context.Background(), actor, sessionID, scope, sessionTokenTTL)
 }
 
-// revokeEndedSessionTokens revokes the agent tokens of every session that
-// is not running, at start (D-0043): runs that ended while ARK was down, or
-// before revocation on end existed, keep no live token.
+// revokeEndedSessionTokens revokes the agent tokens of sessions that were
+// explicitly closed (closed=true), at start: open/idle/stopped sessions keep
+// their live tokens across server restarts (T-0470).
 func (a *App) revokeEndedSessionTokens() int {
 	if a.Sessions == nil || a.Org == nil {
 		return 0
 	}
 	n := 0
 	for _, s := range a.Sessions.Sessions() {
-		if a.Sessions.IsActive(s) {
+		if !a.Sessions.IsClosed(s) {
 			continue
 		}
 		ids := a.Sessions.TakeAgentTokenIDs(s)

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Mode-adaptive interactive onboarding guide model.
 // - Simple mode (5 steps): Connect agent -> Home feed -> Map -> Sessions -> Connect phone.
 // - Full / Advanced mode (6 steps): Capture & connect -> Plan & topics -> Evidence & map ->

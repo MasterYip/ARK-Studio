@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // A live update never costs the reading feed its state (T-0322): Home reloads
 // the feed in place instead of rebuilding the page, so expanded cards stay open
 // and the card at the top keeps its place; MyBoard's remote sync keeps the

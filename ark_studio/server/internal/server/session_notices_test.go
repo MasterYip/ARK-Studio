@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package server
 
 // Go only: GET/POST /api/agent-sessions/notices (session_notices.go,
@@ -232,9 +234,20 @@ func TestSessionNoticesWaiting(t *testing.T) {
 	uid := r.body["unit"].(map[string]any)["uid"].(string)
 	root := filepath.Join(filepath.Dir(app.Root), "sessions")
 	at := clock.Format(now.Add(-time.Minute))
+	// 1. A regex-fallback waiting turn whose decision is already open on Home
+	// Needs you is suppressed so Home and phone feeds never duplicate it (T-0477).
+	writeSession(t, root, "s_covered1", map[string]any{"title": "Covered", "actor": "owner",
+		"project": map[string]any{"id": team, "name": "Team"}, "status": "stopped", "exit_code": 0, "ended_at": at,
+		"turn_end": map[string]any{"at": at, "outcome": "waiting", "inspected_by": "regex_fallback",
+			"reason": "should I release 2.1.10?", "questions": []any{"should I release 2.1.10?"},
+			"decisions": []any{uid}}})
+	// 2. A waiting turn with uncovered direct chat questions (confirmed by
+	// assistant, or with no open Home Needs-you card) is surfaced and respects
+	// the waiting notification switch.
 	writeSession(t, root, "s_ownerwait1", map[string]any{"title": "WM-HOI", "actor": "owner",
 		"project": map[string]any{"id": team, "name": "Team"}, "status": "stopped", "exit_code": 0, "ended_at": at,
-		"turn_end": map[string]any{"at": at, "outcome": "waiting", "reason": "should I release 2.1.10?",
+		"turn_end": map[string]any{"at": at, "outcome": "waiting", "inspected_by": "assistant",
+			"reason": "should I release 2.1.10?",
 			"questions": []any{"should I release 2.1.10?", "merge the duplicate folder?"},
 			"decisions": []any{uid, "D-9999"}}})
 	mgr, err := sessions.Open(root)

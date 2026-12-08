@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // One live stream per agent session, shared by every view that shows it
 // (the Sessions page and the Sessions sidebar view).  Dependency-free: the
 // fetchers and the timer are injected (session-stream.js wires api.js).

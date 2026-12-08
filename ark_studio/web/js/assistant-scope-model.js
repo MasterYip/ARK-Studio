@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Pure helpers for the Assistant's reach (assistant-response.js; server:
 // internal/chat/scope.go).  The Assistant reads the current project by
 // default and the person's other projects on request; a unit from another

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package chat
 
 // The Assistant's reach (Go only): the signed-in person's projects.  The

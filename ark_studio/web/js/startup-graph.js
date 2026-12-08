@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Theme and boot controls are ready before the shared Force module loads.
 (function () {
   "use strict";

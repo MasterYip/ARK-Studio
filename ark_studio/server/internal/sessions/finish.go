@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package sessions
 
 import (
@@ -31,14 +33,14 @@ const turnEndReasonMax = 160
 type Finish struct {
 	ID, Title, ProjectID, Owner string
 	// Outcome is "done", "waiting" or "error" (empty: nothing to report).
-	Outcome, At, Reason string
+	Outcome, At, Reason, InspectedBy string
 	// Questions and Decisions of a "waiting" finish (waiting.go).
 	Questions, Decisions []string
 	// Main: the person's own conversation (not a session an agent started).
 	Main bool
 	// Busy: a turn runs now (the last finish is no longer news).
 	Busy bool
-	// Closed: the person closed the session.
+	// Closed: the person explicitly stopped or closed the session (closed || user_ended).
 	Closed bool
 }
 
@@ -51,17 +53,30 @@ func setTurnEndLocked(s *Session, outcome, reason string) {
 	s.Meta.Set("turn_end", pyjson.NewObject("at", NowISO(), "outcome", outcome, "reason", limit(reason, turnEndReasonMax)))
 }
 
-// setTurnEndDoneLocked records a clean turn end: "waiting" when the last
-// assistant message asks the person something (waiting.go), else "done".
+// setTurnEndDoneLocked records a clean turn end using the fast WaitingOn regex
+// heuristic as immediate fallback, then schedules asynchronous ARK Assistant API
+// inspection (turn_inspect.go) when Manager.TurnInspector is wired.
 func setTurnEndDoneLocked(s *Session, lastText string) {
 	w := WaitingOn(lastText)
+	hash := turnTextHash(lastText)
 	if w == nil {
 		setTurnEndLocked(s, "done", "")
-		return
+	} else {
+		setTurnEndLocked(s, "waiting", w.Questions[0])
 	}
-	setTurnEndLocked(s, "waiting", w.Questions[0])
+	turnAt := ""
 	if te, ok := s.Meta.Value("turn_end").(*pyjson.Object); ok {
-		te.Set("questions", strList(w.Questions)).Set("decisions", strList(w.Decisions))
+		turnAt = strOr(te.Value("at"))
+		te.Set("inspected_by", "regex_fallback")
+		if hash != "" {
+			te.Set("text_hash", hash)
+		}
+		if w != nil {
+			te.Set("questions", strList(w.Questions)).Set("decisions", strList(w.Decisions))
+		}
+	}
+	if s.m != nil {
+		s.m.scheduleTurnInspectLocked(s, lastText, turnAt, w)
 	}
 }
 
@@ -85,12 +100,13 @@ func resultOutcome(obj *pyjson.Object) (string, string) {
 // finishOf derives a session's Finish from its meta and display status.
 func finishOf(id string, meta *pyjson.Object, status, raw string) Finish {
 	f := Finish{ID: id, Title: strOr(meta.Value("title")), ProjectID: strOr(objOr(meta.Value("project")).Value("id")),
-		Owner: strOr(meta.Value("actor")), Closed: pyjson.Truthy(meta.Value("closed"))}
+		Owner: strOr(meta.Value("actor")), Closed: isManuallyStoppedMeta(meta)}
 	f.Main = strOr(meta.Value("parent_id")) == "" || strOr(meta.Value("relation")) != ""
 	waiting := pyjson.Truthy(meta.Value("stream_input")) && meta.Value("turn_state") == "waiting"
 	f.Busy = activeStatuses[raw] && !waiting
 	if te, ok := meta.Value("turn_end").(*pyjson.Object); ok {
 		f.Outcome, f.At, f.Reason = strOr(te.Value("outcome")), strOr(te.Value("at")), strOr(te.Value("reason"))
+		f.InspectedBy = strOr(te.Value("inspected_by"))
 		switch f.Outcome {
 		case "done", "error":
 		case "waiting":

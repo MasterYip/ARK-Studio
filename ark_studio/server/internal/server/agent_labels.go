@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package server
 
 // Agent names by session (Go only, 2026-11-30).  Every agent of a person
@@ -40,10 +42,11 @@ const workedByLimit = 8
 // sessionBrief is what labels need of an ARK session.  title is "" when
 // the viewer may not see the session (its short id names it then).
 type sessionBrief struct {
-	found  bool
-	title  string
-	owner  string
-	active bool
+	found     bool
+	title     string
+	owner     string
+	projectID string
+	active    bool
 }
 
 // sessionBriefOf reads a session's title, owner and state once per request.
@@ -63,8 +66,10 @@ func (c *reqCtx) sessionBriefOf(id string, titles bool) sessionBrief {
 			var shared bool
 			b.owner, shared = c.app.Sessions.Owner(s)
 			b.active = c.app.Sessions.IsActive(s)
-			if titles && c.maySeeSession(c.app.Sessions.ProjectID(s), b.owner, shared) {
+			pid := c.app.Sessions.ProjectID(s)
+			if titles && c.maySeeSession(pid, b.owner, shared) {
 				b.title = strOr(c.app.Sessions.MetaValue(s, "title"))
+				b.projectID = pid
 			}
 		}
 	}
@@ -413,9 +418,99 @@ func (c *reqCtx) workedBy(p *project.Project, unitID int64, writes []store.Agent
 	return out
 }
 
-// labelUnit labels the agent rows of a unit payload (activity, comments)
-// and, for agents (worked=true), adds "worked_by".  Errors leave the
-// payload as it was.
+// unitSubmitter resolves the primary submitter/author of a unit for Web/Desktop
+// cards and the Inspector (T-0486): latest review-submitting agent write, else
+// latest primary agent write (create/update), else latest agent write, else the
+// human creator from activity.
+func (c *reqCtx) unitSubmitter(p *project.Project, unit *pyjson.Object, writes []store.AgentWrite) *pyjson.Object {
+	isReviewWrite := func(w store.AgentWrite) bool {
+		if w.Action == "unit.needs" || w.Action == "review.create" {
+			return true
+		}
+		if w.Action == "unit.update" && w.Detail != nil {
+			if st, ok := w.Detail.Value("status").(*pyjson.Object); ok && strOr(st.Value("to")) == "review" {
+				return true
+			}
+			if w.Detail.Has("review_note") {
+				return true
+			}
+		}
+		return false
+	}
+	var picked *store.AgentWrite
+	for i := range writes {
+		if isReviewWrite(writes[i]) {
+			picked = &writes[i]
+			break
+		}
+	}
+	if picked == nil {
+		for i := range writes {
+			if writes[i].Action == "unit.update" || writes[i].Action == "unit.create" {
+				picked = &writes[i]
+				break
+			}
+		}
+	}
+	if picked == nil && len(writes) > 0 {
+		picked = &writes[0]
+	}
+	if picked != nil {
+		who := c.agentWho(p.ID(), picked.Actor, picked.Writer)
+		sessProj := ""
+		if who.Session != "" {
+			sessProj = c.sessionBriefOf(who.Session, true).projectID
+		}
+		return pyjson.NewObject(
+			"actor", picked.Actor,
+			"label", who.Label,
+			"person", who.Person,
+			"session", orNone(who.Session),
+			"session_project", orNone(sessProj),
+			"agent_session", orNone(who.AgentSession),
+			"is_agent", true,
+		)
+	}
+	items, _ := unit.Value("activity").([]any)
+	fallbackActor := ""
+	for _, x := range items {
+		o, _ := x.(*pyjson.Object)
+		if o == nil {
+			continue
+		}
+		actor := strOr(o.Value("actor"))
+		if actor == "" || strings.HasPrefix(strings.ToLower(actor), "system") {
+			continue
+		}
+		if strOr(o.Value("action")) == "unit.create" {
+			fallbackActor = actor
+			break
+		}
+		if fallbackActor == "" {
+			fallbackActor = actor
+		}
+	}
+	if fallbackActor == "" {
+		return nil
+	}
+	label := strings.TrimPrefix(fallbackActor, "human:")
+	if label == "ui" {
+		label = fallbackActor
+	}
+	return pyjson.NewObject(
+		"actor", fallbackActor,
+		"label", label,
+		"person", strings.TrimPrefix(fallbackActor, "human:"),
+		"session", nil,
+		"session_project", nil,
+		"agent_session", nil,
+		"is_agent", false,
+	)
+}
+
+// labelUnit labels the agent rows of a unit payload (activity, comments),
+// resolves "submitter", and, for agents (worked=true), adds "worked_by".
+// Errors leave the payload as it was.
 func (c *reqCtx) labelUnit(p *project.Project, unit *pyjson.Object, worked bool) {
 	if unit == nil || p == nil {
 		return
@@ -430,6 +525,9 @@ func (c *reqCtx) labelUnit(p *project.Project, unit *pyjson.Object, worked bool)
 	}
 	if items, ok := unit.Value("comments").([]any); ok {
 		c.labelComments(p.ID(), items, writes)
+	}
+	if sub := c.unitSubmitter(p, unit, writes); sub != nil {
+		unit.Set("submitter", sub)
 	}
 	if worked {
 		unit.Set("worked_by", c.workedBy(p, id, writes))

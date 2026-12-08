@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Pure helpers for the experimental "Message agent" dialog (agent-messages.js;
 // tests/js/agent_messages_model.test.mjs).  The switch (Settings > Advanced)
 // is on by default; it follows the account (prefs.experiments.agent_messages,

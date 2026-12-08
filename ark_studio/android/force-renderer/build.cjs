@@ -1,3 +1,8 @@
+/*
+ * Copyright (c) 2026 Raymon Yip (MasterYip).
+ * SPDX-License-Identifier: AGPL-3.0-only
+ */
+
 // Rebuild with npm esbuild@0.25.12 available to Node (NODE_PATH works for a separate toolchain).
 const fs = require("node:fs");
 const path = require("node:path");

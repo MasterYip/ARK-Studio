@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Home → More prompts: the prompt library dialog (built-in and custom
 // prompts, Copy, Preview, pins and their order) and the custom prompt
 // editor.  Text building is in ../starter-prompts.js, list and pin logic in

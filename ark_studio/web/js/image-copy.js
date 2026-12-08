@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Right-click menu for image previews (attachment thumbnails, the lightbox,
 // session images, graph images): Copy image, Copy image link, Open in new
 // tab; Ctrl+C (Cmd+C) on a focused preview copies the image.

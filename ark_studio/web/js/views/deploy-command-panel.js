@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Settings → Project → Resources: Interactive one-line deployment & remote
 // computer onboarding command generator (`install.sh` + `ark-server` / `worker`).
 import { h, clear, copyText } from "../dom.js";

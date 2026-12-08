@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Package plugins validates user plugin manifests and permission declarations
 // for ARK Studio's Plugin Platform v2 (P0: T-0288, D-0116; P1: T-0289, D-0121).
 //

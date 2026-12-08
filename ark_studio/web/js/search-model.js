@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Workbench Search (VS Code style): pure helpers for the query options,
 // result grouping, highlighting and keyboard/F4 navigation.  DOM-free so
 // tests/js/search_model.test.mjs can import it.

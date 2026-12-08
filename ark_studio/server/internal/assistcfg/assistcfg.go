@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Package assistcfg ports assistant_config.py: the private assistant/LLM
 // configuration ($ARK_PRIVATE_DIR/assistant.json, environment fallbacks).
 package assistcfg

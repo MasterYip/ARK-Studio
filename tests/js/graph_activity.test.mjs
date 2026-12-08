@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Activity mode of the Force graph: the opacity model (graph-activity-model.js)
 // and its wiring into graph.js / graph3d.js.
 // Run: node --test tests/js/graph_activity.test.mjs

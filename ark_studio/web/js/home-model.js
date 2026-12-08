@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Pure rules behind Home's first-run surfaces (views/overview.js,
 // views/onboarding.js, views/welcome.js): the agent connection state, the
 // getting-started checklist and when the Welcome screen shows.  No DOM here,

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // The graph's 3D view: the nodes and links of a GraphView (graph.js) laid
 // out by a 3D force simulation (graph3d-force.js) and drawn with three.js
 // in perspective.  Nodes are camera-facing billboards (one instanced draw:

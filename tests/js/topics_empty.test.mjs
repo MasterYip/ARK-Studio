@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Topics page: "no topics yet" only when the project has none.
 import test from "node:test";
 import assert from "node:assert/strict";

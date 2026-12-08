@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package sessions
 
 import (
@@ -30,7 +32,7 @@ func (m *Manager) Rename(id, title string) (*pyjson.Object, error) {
 	}
 	s.Meta.Set("last_activity_at", NowISO())
 	m.saveLocked(s)
-	go m.notify(s, "rename")
+	go m.notify(s, EventSessionRenamed)
 	return m.publicLocked(s, true), nil
 }
 

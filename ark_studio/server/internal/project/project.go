@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Package project ports arkstudio/projects.py: discovery of <name>.ark
 // folders under the project root, project.json manifests, the agent token
 // file and Project.summary().

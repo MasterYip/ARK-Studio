@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package gpu
 
 // backend.go defines the compute Backend abstraction and the built-in process

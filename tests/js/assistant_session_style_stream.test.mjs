@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Run: NODE_OPTIONS=--experimental-vm-modules node --test tests/js/assistant_session_style_stream.test.mjs
 // Unit tests for T-0442: Session-style Assistant streaming helpers, live tool
 // header shimmer, reasoning preview, elapsed timer formatting, and CSS wiring.

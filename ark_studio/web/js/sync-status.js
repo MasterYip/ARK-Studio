@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Sync state of cached data (docs/development/client-cache.md).
 //
 // Desktop (workbench shell, body.wb-on): one status-bar item, always shown —

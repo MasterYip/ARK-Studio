@@ -1,3 +1,8 @@
+/*
+ * Copyright (c) 2026 Raymon Yip (MasterYip).
+ * SPDX-License-Identifier: AGPL-3.0-only
+ */
+
 package com.masteryip.arkstudio;
 
 import android.annotation.SuppressLint;
@@ -108,9 +113,12 @@ final class RichDocumentView extends WebView {
         getSettings().setAllowFileAccess(false);
         getSettings().setAllowContentAccess(false);
         getSettings().setJavaScriptEnabled(true);
+        // Never reuse Chromium's HTTP cache for synthetic /inline/{id} URLs across projects.
+        getSettings().setCacheMode(android.webkit.WebSettings.LOAD_NO_CACHE);
 
         final String palette = paletteCss(c, true);
         final BaseActivity activity = c instanceof BaseActivity ? (BaseActivity) c : null;
+        final String mediaProjectId = activity != null ? activity.activeMediaProjectId() : "";
 
         setWebViewClient(new WebViewClient() {
             @Override
@@ -128,9 +136,9 @@ final class RichDocumentView extends WebView {
                 }
                 if (path.matches("/inline/[0-9]{1,18}") && activity != null) {
                     String asset = "/api/media/" + uri.getLastPathSegment() + "/raw";
+                    String proj = !mediaProjectId.isEmpty() ? mediaProjectId : activity.activeMediaProjectId();
                     try {
-                        WebResourceResponse preview = Images.raster(
-                                activity.api, asset, 1024, activity.session.projectId);
+                        WebResourceResponse preview = Images.raster(activity.api, asset, 1024, proj);
                         return preview == null ? missing() : preview;
                     } catch (Exception unavailable) {
                         return missing();
@@ -217,9 +225,11 @@ final class RichDocumentView extends WebView {
             v.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
             final String openUrl = targetUrl;
             final String openRef = ref;
+            final String proj = !mediaProjectId.isEmpty() ? mediaProjectId : activity.activeMediaProjectId();
             MediaMenu.show(activity, new MediaMenu.Item(
                     openUrl, openRef, "image", openRef, true,
-                    () -> activity.startActivity(MediaActivity.intent(activity, openUrl, openRef, "image")), null));
+                    () -> activity.startActivity(MediaActivity.intent(activity, openUrl, openRef, "image", proj)),
+                    null, proj));
             return true;
         });
 

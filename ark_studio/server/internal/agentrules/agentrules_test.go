@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package agentrules
 
 import (
@@ -101,8 +103,10 @@ func TestDefaultsCompose(t *testing.T) {
 		"P3. Write progress lines, results and replies in the language I write to you in.",
 		"P4. Task files go in the task's folder YYYYMMDD_<task ID>-<name> inside the task space from GET /api/agent/v1/setup/paths (\"task_folder\" there names it; ask per unit with ?unit=<UID>); for a node with no task above it, the node's own folder",
 		"\"YYYY-MM-DD HH:MM UTC · what ran",
+		"P5. One delivery, one review",
+		"P6. Parallelize independent work",
 		"SELF-CHECK before every reply to me",
-		"P1-P5?",
+		"P1-P6?",
 	} {
 		if !strings.Contains(en, want) {
 			t.Fatalf("missing %q in\n%s", want, en)

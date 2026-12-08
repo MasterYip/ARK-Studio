@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Cloudflare Tunnel pairing: pure helpers shared by Settings › Mobile and the
 // phone's claim flow (no DOM, no imports; tests/js/mobile_tunnel_model.test.mjs).
 

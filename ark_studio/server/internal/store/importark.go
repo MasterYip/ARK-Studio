@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package store
 
 // Importing units from another ARK project (Go only; T-0070): a copy, the

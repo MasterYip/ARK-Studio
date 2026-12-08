@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Local graph clicks (card vs re-centre) and the centre-history rings.
 // Run: node --experimental-vm-modules --test tests/js/local_graph_interaction.test.mjs
 import assert from "node:assert/strict";

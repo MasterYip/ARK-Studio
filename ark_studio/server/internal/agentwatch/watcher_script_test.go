@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package agentwatch
 
 // watcher.sh safety (T-0053, 2026-11-20): an inherited CODEX_THREAD_ID must

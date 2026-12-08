@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Settings › About: the current one-line description and the affiliation logos.
 import test from "node:test";
 import assert from "node:assert/strict";

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package chat
 
 // POST /api/plugins/ai/chat (Go only, decision D-0003): the ai:chat

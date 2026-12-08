@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package modelaccounts
 
 // Antigravity CLI accounts (agy 1.5.20).  agy keeps everything in a "gemini

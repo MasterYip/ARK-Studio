@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package server
 
 // Assistant -> Agent Session bridge (T-0363):
@@ -18,6 +20,7 @@ import (
 
 	"arkstudio/go/internal/chat"
 	"arkstudio/go/internal/compat/pyjson"
+	"arkstudio/go/internal/mobile"
 	"arkstudio/go/internal/platform/clock"
 	"arkstudio/go/internal/platform/pyerr"
 	"arkstudio/go/internal/project"
@@ -115,15 +118,16 @@ func removeLastTime(list []time.Time, target time.Time) []time.Time {
 }
 
 type assistantSessionBridge struct {
-	app         *App
-	owner       string // signed-in user or schedule task owner ("" allowed only in local no-auth mode)
-	actorLabel  string // e.g. "assistant:MasterYip" or "assistant:schedule:sch_..."
-	hostHeader  string
-	perRunMax   int
-	sharedOnly  bool // true for scheduled tasks in auth mode: never leak private sessions into project-readable logs
-	resolve     func(ctx context.Context, projectID, level string) (*project.Project, string, error)
-	mu          sync.Mutex
-	sentInRun   int
+	app           *App
+	owner         string // signed-in user or schedule task owner ("" allowed only in local no-auth mode)
+	actorLabel    string // e.g. "assistant:MasterYip" or "assistant:schedule:sch_..."
+	hostHeader    string
+	perRunMax     int
+	sharedOnly    bool   // true for scheduled tasks in auth mode: never leak private sessions into project-readable logs
+	lockedProject string // non-empty when locked to a single project (Desktop Link, task token, scheduled task)
+	resolve       func(ctx context.Context, projectID, level string) (*project.Project, string, error)
+	mu            sync.Mutex
+	sentInRun     int
 }
 
 // assistantSessionBridge builds the interactive Assistant's SessionBridge for
@@ -143,16 +147,34 @@ func (c *reqCtx) assistantSessionBridge(runCtx context.Context, cur *project.Pro
 	if c.r != nil {
 		host = c.r.Host
 	}
-	// Evaluate task-read-token guard synchronously while c.r is still valid so
-	// detached background calls never touch the completed *http.Request.
+	// Evaluate task-read-token guard and single-project lock synchronously while
+	// c.r is still valid so detached background calls never touch the completed
+	// *http.Request. Match routes_providers.go: QR-paired phones cover all
+	// projects their account can access; only Desktop Link (SourceDesktop) and
+	// non-mobile forcedProject tokens stay locked to one project.
 	taskReadErr := c.rejectTaskReadToken("steer agent sessions")
+	lockedProject := ""
+	if s := c.mobileSession; s != nil {
+		source := "qr"
+		if c.app != nil && c.app.Mobile != nil {
+			if r := c.app.Mobile.PairingFor(s); r != nil {
+				source = r.Source
+			}
+		}
+		if source == mobile.SourceDesktop {
+			lockedProject = s.ProjectID
+		}
+	} else if c.forcedProject != "" {
+		lockedProject = c.forcedProject
+	}
 	base := c.detached(runCtx)
 	return &assistantSessionBridge{
-		app:        c.app,
-		owner:      owner,
-		actorLabel: actor,
-		hostHeader: host,
-		perRunMax:  assistantMsgMaxPerRun,
+		app:           c.app,
+		owner:         owner,
+		actorLabel:    actor,
+		hostHeader:    host,
+		perRunMax:     assistantMsgMaxPerRun,
+		lockedProject: lockedProject,
 		resolve: func(ctx context.Context, projectID, level string) (*project.Project, string, error) {
 			rc := base
 			if ctx != nil {
@@ -162,7 +184,7 @@ func (c *reqCtx) assistantSessionBridge(runCtx context.Context, cur *project.Pro
 			if pid == "" {
 				pid = cur.ID()
 			}
-			if rc.forcedProject != "" && pid != rc.forcedProject {
+			if lockedProject != "" && pid != lockedProject {
 				return nil, "", &pyerr.ValueError{Message: "This session is scoped to its linked project; cross-project agent session access is not allowed."}
 			}
 			if level == "write" && taskReadErr != nil {
@@ -211,12 +233,13 @@ func (a *App) scheduleSessionBridge(p *project.Project, t schedules.Task, actor 
 	}
 	owner := strings.TrimSpace(t.Owner)
 	return &assistantSessionBridge{
-		app:        a,
-		owner:      owner,
-		actorLabel: actor,
-		hostHeader: "",
-		perRunMax:  maxSend,
-		sharedOnly: a.Auth() != nil,
+		app:           a,
+		owner:         owner,
+		actorLabel:    actor,
+		hostHeader:    "",
+		perRunMax:     maxSend,
+		sharedOnly:    a.Auth() != nil,
+		lockedProject: p.ID(),
 		resolve: func(ctx context.Context, projectID, level string) (*project.Project, string, error) {
 			pid := strings.TrimSpace(projectID)
 			if pid != "" && pid != p.ID() {
@@ -299,7 +322,57 @@ func (b *assistantSessionBridge) ListSessions(ctx context.Context, projectID str
 	if err := b.ensureOwnerAllowed(); err != nil {
 		return nil, err
 	}
-	p, role, err := b.resolve(ctx, projectID, "read")
+	trimmed := strings.TrimSpace(projectID)
+	if strings.EqualFold(trimmed, "all") || trimmed == "*" {
+		if b.lockedProject != "" {
+			return b.ListSessions(ctx, b.lockedProject, includeStopped)
+		}
+		now := clock.Now().UTC()
+		out := []any{}
+		type projCache struct {
+			proj *project.Project
+			role string
+			ok   bool
+		}
+		seen := map[string]projCache{}
+		for _, brief := range b.app.Sessions.Brief() {
+			sid := pyjson.Str(brief.Value("id"))
+			s, err := b.app.Sessions.Get(sid)
+			if err != nil {
+				continue
+			}
+			spid := strings.TrimSpace(b.app.Sessions.ProjectID(s))
+			if spid == "" {
+				continue
+			}
+			pc, cached := seen[spid]
+			if !cached {
+				p, role, rerr := b.resolve(ctx, spid, "read")
+				pc = projCache{proj: p, role: role, ok: rerr == nil && p != nil}
+				seen[spid] = pc
+			}
+			if !pc.ok || !b.canAccessSession(s, pc.role) {
+				continue
+			}
+			if b.app.Sessions.NudgeExcluded(s) {
+				continue
+			}
+			active := b.app.Sessions.IsActive(s)
+			wakeable := b.app.sessionWakeable(sid)
+			if !active && !wakeable && !includeStopped {
+				continue
+			}
+			item := b.sessionSummaryObj(pc.proj.ID(), s, brief, active, wakeable, now)
+			item.Set("project_name", pc.proj.Name())
+			out = append(out, item)
+		}
+		return pyjson.NewObject(
+			"scope", "all",
+			"sessions", out,
+			"total", int64(len(out)),
+		), nil
+	}
+	p, role, err := b.resolve(ctx, trimmed, "read")
 	if err != nil {
 		return nil, err
 	}
@@ -322,7 +395,9 @@ func (b *assistantSessionBridge) ListSessions(ctx context.Context, projectID str
 		if !active && !wakeable && !includeStopped {
 			continue
 		}
-		out = append(out, b.sessionSummaryObj(p.ID(), s, brief, active, wakeable, now))
+		item := b.sessionSummaryObj(p.ID(), s, brief, active, wakeable, now)
+		item.Set("project_name", p.Name())
+		out = append(out, item)
 	}
 	return pyjson.NewObject(
 		"project_id", p.ID(),
@@ -337,11 +412,12 @@ func (b *assistantSessionBridge) sessionSummaryObj(projectID string, s *sessions
 	turnState := strOrEmptyAny(brief.Value("turn_state"))
 	lastAt := strOrEmptyAny(brief.Value("last_activity_at"))
 	owner, shared := b.app.Sessions.Owner(s)
-	nudgeExcluded := b.app.Sessions.NudgeExcluded(s)
+	manuallyStopped := b.app.Sessions.IsManuallyStopped(s)
+	resumable := b.app.Sessions.Resumable(s)
+	standby := !active && !manuallyStopped && status != "errored"
 	var subN, bgN int64
 	if busy, ok := brief.Value("busy").(*pyjson.Object); ok && busy != nil {
-		subN = int64Of(busy.Value("subagents"))
-		bgN = int64Of(busy.Value("bg_tasks"))
+		subN, bgN = int64Of(busy.Value("subagents")), int64Of(busy.Value("bg_tasks"))
 	}
 	stalled := false
 	if (status == "running" || status == "starting") && subN == 0 && bgN == 0 && lastAt != "" {
@@ -350,25 +426,15 @@ func (b *assistantSessionBridge) sessionSummaryObj(projectID string, s *sessions
 		}
 	}
 	return pyjson.NewObject(
-		"id", s.ID,
-		"session_id", s.ID,
-		"project_id", projectID,
+		"id", s.ID, "session_id", s.ID, "project_id", projectID,
 		"title", b.redactForLLM(strOrEmptyAny(brief.Value("title"))),
-		"owner", owner,
-		"shared", shared,
-		"platform", strOrEmptyAny(brief.Value("platform")),
-		"model", strOrEmptyAny(brief.Value("model")),
-		"status", status,
-		"turn_state", turnState,
-		"active", active,
-		"wakeable", wakeable,
-		"resumable", b.app.Sessions.Resumable(s),
-		"nudge_excluded", nudgeExcluded,
-		"task_ref", strOrEmptyAny(brief.Value("task_ref")),
-		"last_activity_at", lastAt,
-		"subagents_running", subN,
-		"bg_tasks_running", bgN,
-		"stalled", stalled,
+		"owner", owner, "shared", shared,
+		"platform", strOrEmptyAny(brief.Value("platform")), "model", strOrEmptyAny(brief.Value("model")),
+		"status", status, "turn_state", turnState, "active", active, "standby", standby,
+		"wakeable", wakeable, "resumable", resumable,
+		"manually_stopped", manuallyStopped, "nudge_excluded", manuallyStopped,
+		"task_ref", strOrEmptyAny(brief.Value("task_ref")), "last_activity_at", lastAt,
+		"subagents_running", subN, "bg_tasks_running", bgN, "stalled", stalled,
 		"parent_session", strOrEmptyAny(brief.Value("parent_session")),
 	)
 }
@@ -377,13 +443,17 @@ func (b *assistantSessionBridge) ReadSessionStatus(ctx context.Context, projectI
 	if err := b.ensureOwnerAllowed(); err != nil {
 		return nil, err
 	}
-	p, role, err := b.resolve(ctx, projectID, "read")
-	if err != nil {
-		return nil, err
-	}
 	target, err := b.app.Sessions.Get(sessionID)
 	if err != nil {
 		return nil, &pyerr.ValueError{Message: "Session not found: " + sessionID}
+	}
+	resolvedPID := strings.TrimSpace(projectID)
+	if resolvedPID == "" {
+		resolvedPID = strings.TrimSpace(b.app.Sessions.ProjectID(target))
+	}
+	p, role, err := b.resolve(ctx, resolvedPID, "read")
+	if err != nil {
+		return nil, err
 	}
 	if b.app.Sessions.ProjectID(target) != p.ID() {
 		return nil, &pyerr.ValueError{Message: "Session " + sessionID + " does not belong to project " + p.Name() + "."}
@@ -484,13 +554,21 @@ func (b *assistantSessionBridge) SendSessionMessage(ctx context.Context, req cha
 	if err := b.ensureOwnerAllowed(); err != nil {
 		return nil, err
 	}
-	p, role, err := b.resolve(ctx, req.ProjectID, "write")
-	if err != nil {
-		return nil, err
-	}
 	targetID := strings.TrimSpace(req.SessionID)
 	if targetID == "" {
 		return nil, &pyerr.ValueError{Message: "session_id is required."}
+	}
+	target, err := b.app.Sessions.Get(targetID)
+	if err != nil {
+		return nil, &pyerr.ValueError{Message: "Target session not found: " + targetID}
+	}
+	resolvedPID := strings.TrimSpace(req.ProjectID)
+	if resolvedPID == "" {
+		resolvedPID = strings.TrimSpace(b.app.Sessions.ProjectID(target))
+	}
+	p, role, err := b.resolve(ctx, resolvedPID, "write")
+	if err != nil {
+		return nil, err
 	}
 	text := strings.TrimSpace(req.Body)
 	if text == "" {
@@ -523,18 +601,14 @@ func (b *assistantSessionBridge) SendSessionMessage(ctx context.Context, req cha
 		unitID = u.Value("id")
 	}
 
-	target, err := b.app.Sessions.Get(targetID)
-	if err != nil {
-		return nil, &pyerr.ValueError{Message: "Target session not found: " + targetID}
-	}
 	if b.app.Sessions.ProjectID(target) != p.ID() {
 		return nil, &pyerr.ValueError{Message: "Target session does not belong to project " + p.Name() + "."}
 	}
 	if !b.canAccessSession(target, role) {
 		return nil, &pyerr.ValueError{Message: "Cannot message another account's private session (admins may message shared sessions in the same project)."}
 	}
-	if b.app.Sessions.NudgeExcluded(target) {
-		return nil, &pyerr.ValueError{Message: "Target session is closed or excluded from wake-ups."}
+	if b.app.Sessions.IsManuallyStopped(target) {
+		return nil, &pyerr.ValueError{Message: "Target session was manually stopped or closed; it is excluded from assistant patrol and wake-ups."}
 	}
 	active := b.app.Sessions.IsActive(target)
 	if !active {

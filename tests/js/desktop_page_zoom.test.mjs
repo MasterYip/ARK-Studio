@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Page zoom in the desktop app (ark_studio/desktop/src-tauri/src/shell.js,
 // page_zoom in lib.rs): the webviews have no zoom keys of their own.
 import assert from "node:assert/strict";
@@ -7,6 +9,7 @@ import test from "node:test";
 const read = (p) => readFileSync(new URL(`../../ark_studio/desktop/src-tauri/${p}`, import.meta.url), "utf8");
 const shell = read("src/shell.js");
 const lib = read("src/lib.rs");
+const windowNav = read("src/window_nav.rs");
 const build = read("build.rs");
 const settings = read("src/settings.rs");
 const bundled = JSON.parse(read("capabilities/bundled.json"));
@@ -67,6 +70,6 @@ test("page_zoom is registered, granted and remembered per window", () => {
   assert.match(lib, /generate_handler!\[[\s\S]*page_zoom,/);
   assert.match(lib, /const WINDOW_PERMISSIONS[^;]*"allow-page-zoom"/);
   assert.ok(bundled.permissions.includes("allow-page-zoom"));
-  assert.match(lib, /fn page_zoom\([\s\S]*?webview\.set_zoom\(level\)/);
+  assert.match(windowNav, /fn page_zoom\([\s\S]*?webview\.set_zoom\(level\)/);
   assert.match(settings, /pub page_zoom: std::collections::BTreeMap<String, f64>/);
 });

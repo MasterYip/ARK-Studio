@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Run: node --experimental-vm-modules --test tests/js/login_assets.test.mjs
 // The login page is served before sign-in, and only the paths in
 // LOGIN_ASSETS (static_gen.go) are public. Every module the login page

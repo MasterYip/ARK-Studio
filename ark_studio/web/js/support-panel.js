@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // The Board's "Workspace support" deck and the Home "Agents and hosts"
 // card over one read, GET /api/project/support (support-model.js has the
 // merging rules).  Both views share the loaded reply for 15 s per project,

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Read / Edit for every graph layout and the Node details panel: one choice
 // per person in this browser (not per node, not per layout).
 //

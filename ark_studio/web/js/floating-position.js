@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 export function activationPoint(event) {
   if (event.detail > 0 || event.type.startsWith("pointer")) return { x: event.clientX, y: event.clientY };
   const rect = event.target?.getBoundingClientRect?.();

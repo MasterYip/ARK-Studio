@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Run: node --test tests/js/android_lang_default.test.mjs
 // The Android app's WebView follows the phone's language until the user picks one.
 import assert from "node:assert/strict";

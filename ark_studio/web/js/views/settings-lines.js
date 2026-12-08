@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Settings › Lines (project): the line tag namespace (settings.branches,
 // default "branch") and "Suggest line tags" (GET /api/project/branches/suggest,
 // read only; rows are applied with POST /api/units/batch only when the

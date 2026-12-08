@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Pure helpers for splitting and merging projects (project-move.js; server:
 // store/move.go, store/clusters.go).  No DOM here so the rules are testable
 // in Node.

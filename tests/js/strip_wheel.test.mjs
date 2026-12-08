@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // The wheel scrolls a preview strip sideways until its end, then the page.
 import test from "node:test";
 import assert from "node:assert/strict";

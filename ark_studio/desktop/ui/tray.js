@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // ARK Studio desktop: the tray window (Windows; src/tray_popup.rs). Renders
 // the entries from get_state, reports the card's size so the app can place
 // the window at the tray, and runs the chosen entry. Escape or clicking

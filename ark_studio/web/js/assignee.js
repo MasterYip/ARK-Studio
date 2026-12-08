@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Account ownership of a unit: `assignee` (the ARK username that owns or
 // maintains the node) and the server-resolved `assignee_effective` /
 // `assignee_from` (inherited from the nearest part_of ancestor).

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // A classic script can report failures before app.js/i18n evaluate.
 (function () {
   document.documentElement.dataset.boot = "booted";
@@ -33,10 +35,23 @@
           return Promise.all(keys.filter(function (k) { return k.indexOf("ark-shell-") === 0; }).map(function (k) { return caches.delete(k); }));
         }));
       }
+      if (navigator.serviceWorker && navigator.serviceWorker.getRegistrations) {
+        cleanup.push(Promise.race([
+          navigator.serviceWorker.getRegistrations().then(function (regs) {
+            return Promise.all(regs.map(function (reg) { return reg.update().catch(function () {}); }));
+          }),
+          new Promise(function (resolve) { setTimeout(resolve, 1000); }),
+        ]));
+      }
     } catch (_) {}
     return Promise.all(cleanup).catch(function () {});
   }
   function clearShellCacheAndReload() {
+    try {
+      sessionStorage.removeItem("ark.boot.retriedAt");
+      sessionStorage.removeItem("ark.boot.retryCount");
+      sessionStorage.setItem("ark.boot.skipPreload", "1");
+    } catch (_) {}
     clearShellCache().then(function () { location.reload(); });
   }
   retry.addEventListener("click", function () {
@@ -122,15 +137,24 @@
   } catch (_) { /* the import still loads it */ }
   // The first-screen module graph (listed by the server in #ark-modules):
   // fetch all of it in parallel instead of one import level per round trip.
+  // Skip after an automated boot recovery reload so a burst of 140+ preloads
+  // cannot compound a transient network/proxy hiccup.
   try {
-    var listed = document.getElementById("ark-modules");
-    var version = document.querySelector('meta[name="ark-build"]');
-    JSON.parse(listed ? listed.textContent : "[]").forEach(function (path) {
-      var link = document.createElement("link");
-      link.rel = "modulepreload";
-      link.href = "./" + path + (version ? "?v=" + version.content : "");
-      document.head.appendChild(link);
-    });
+    var skipPreload = false;
+    try {
+      skipPreload = sessionStorage.getItem("ark.boot.skipPreload") === "1";
+      if (skipPreload) sessionStorage.removeItem("ark.boot.skipPreload");
+    } catch (_) {}
+    if (!skipPreload) {
+      var listed = document.getElementById("ark-modules");
+      var version = document.querySelector('meta[name="ark-build"]');
+      JSON.parse(listed ? listed.textContent : "[]").forEach(function (path) {
+        var link = document.createElement("link");
+        link.rel = "modulepreload";
+        link.href = "./" + path + (version ? "?v=" + version.content : "");
+        document.head.appendChild(link);
+      });
+    }
   } catch (_) { /* modules still load through their imports */ }
   // Start preloads in head, promote them without blocking the first paint.
   var styles = Promise.all(Array.from(document.querySelectorAll("link[data-ark-style]"), function (preload) {
@@ -155,7 +179,11 @@
   }
   function finish() {
     if (ready) return;
-    try { sessionStorage.removeItem("ark.boot.retriedAt"); } catch (_) { /* storage disabled */ }
+    try {
+      sessionStorage.removeItem("ark.boot.retriedAt");
+      sessionStorage.removeItem("ark.boot.retryCount");
+      sessionStorage.removeItem("ark.boot.skipPreload");
+    } catch (_) { /* storage disabled */ }
     progress(4); ready = true; clearTimeout(slowTimer);
     performance.mark("ark-ready");
     // Cached loads have no artificial minimum animation duration.
@@ -167,38 +195,72 @@
     });
   }
   // A file that failed to load is usually transient (a burst limit, a
-  // deploy swapping files): reload once by itself before showing the error.
+  // deploy swapping files): auto-recover with bounded backoff before showing
+  // the error, checking auth expiry first so signed-out users go to /login.
   var RETRY_KEY = "ark.boot.retriedAt";
-  function retriedRecently() {
-    try { return Date.now() - Number(sessionStorage.getItem(RETRY_KEY) || 0) < 30000; } catch (_) { return true; }
+  var RETRY_COUNT_KEY = "ark.boot.retryCount";
+  var MAX_AUTO_RETRIES = 2;
+  var RETRY_BACKOFF_MS = [400, 1500];
+  var recovering = false;
+  function recentRetryCount() {
+    try {
+      var at = Number(sessionStorage.getItem(RETRY_KEY) || 0);
+      if (!at || Date.now() - at >= 30000) return 0;
+      var count = Number(sessionStorage.getItem(RETRY_COUNT_KEY) || 1);
+      return count > 0 ? count : 1;
+    } catch (_) { return MAX_AUTO_RETRIES; }
   }
-  function fail(message) {
-    if (ready) return;
-    // When a stale SW cached index.html after sign-out, module scripts 302 to
-    // /login (HTML) and WebKit reports "Importing a module script failed".
-    // Probe /api/auth/session so we redirect cleanly to /login instead of
-    // stranding the user on a module error screen.
-    if (window.fetch && /module script|Failed to fetch dynamically imported|MIME type|resource could not be loaded/i.test(String(message || ""))) {
-      fetch("./api/auth/session", { credentials: "same-origin", cache: "no-store" })
-        .then(function (r) { return r.ok ? r.json() : null; })
-        .then(function (d) {
-          if (ready) return;
-          if (d && d.auth_required && !d.authenticated) {
-            ready = true;
-            var next = location.pathname + location.search + location.hash;
-            location.assign("./login?next=" + encodeURIComponent(next));
-          }
-        })
-        .catch(function () {});
-    }
-    if (!retriedRecently()) {
-      var marked = false;
-      try { sessionStorage.setItem(RETRY_KEY, String(Date.now())); marked = true; } catch (_) { /* no storage: show the error */ }
-      if (marked) { ready = true; setTimeout(function () { clearShellCache().then(function () { location.reload(); }); }, 400); return; }
-    }
+  function isModuleFailure(message) {
+    return /module script|Failed to fetch dynamically imported|MIME type|resource could not be loaded/i.test(String(message || ""));
+  }
+  function showFail(message) {
     clearTimeout(slowTimer);
     host.classList.add("has-error"); stage.textContent = message;
     track.removeAttribute("aria-valuenow");
+  }
+  function probeAuthExpired() {
+    if (!window.fetch) return Promise.resolve(false);
+    return Promise.race([
+      fetch("./api/auth/session", { credentials: "same-origin", cache: "no-store" })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (d) { return Boolean(d && d.auth_required && !d.authenticated); })
+        .catch(function () { return false; }),
+      new Promise(function (resolve) { setTimeout(function () { resolve(false); }, 1500); }),
+    ]);
+  }
+  function fail(message) {
+    if (ready || recovering) return;
+    recovering = true;
+    var checkAuth = isModuleFailure(message) ? probeAuthExpired() : Promise.resolve(false);
+    checkAuth.then(function (expired) {
+      if (ready) return;
+      if (expired) {
+        ready = true;
+        clearShellCache().then(function () {
+          var next = location.pathname + location.search + location.hash;
+          location.assign("./login?next=" + encodeURIComponent(next));
+        });
+        return;
+      }
+      var count = recentRetryCount();
+      if (count < MAX_AUTO_RETRIES) {
+        var marked = false;
+        try {
+          sessionStorage.setItem(RETRY_KEY, String(Date.now()));
+          sessionStorage.setItem(RETRY_COUNT_KEY, String(count + 1));
+          sessionStorage.setItem("ark.boot.skipPreload", "1");
+          marked = true;
+        } catch (_) { /* no storage: show the error */ }
+        if (marked) {
+          ready = true;
+          var delay = RETRY_BACKOFF_MS[Math.min(count, RETRY_BACKOFF_MS.length - 1)];
+          setTimeout(function () { clearShellCache().then(function () { location.reload(); }); }, delay);
+          return;
+        }
+      }
+      recovering = false;
+      showFail(message);
+    });
   }
   function onError(event) {
     if (event.message) fail(event.message);

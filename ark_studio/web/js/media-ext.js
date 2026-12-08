@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Leaf helper for non-media attachment file extension badges.
 // Kept dependency-free so UI modules (needs-ui, image-viewer, inspector)
 // and data models (simple-feed-model) share it without cross-layer coupling.

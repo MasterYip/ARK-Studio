@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 import { Marked, Lexer } from "../vendor/marked/marked.esm.js";
 import { CJK_STOP, bareUrlEnd, bareWebLinks, normalizeBareWebUrl, standaloneWebUrl } from "./rich-model.js";
 export { bareUrlEnd, bareWebLinks, standaloneWebUrl };

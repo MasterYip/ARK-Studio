@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright (c) 2026 Raymon Yip (MasterYip).
+# SPDX-License-Identifier: AGPL-3.0-only
 """The same ARK pages in WebKitGTK (the Linux desktop app's engine), Firefox and Chromium.
 
 Usage (Linux, under xvfb-run; Firefox/Chromium through Playwright for Python):

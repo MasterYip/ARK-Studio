@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Settings › Profile & account: the Linux account your terminals sign in
 // to (terminal_account.go). Only the account name is saved; each new
 // terminal asks for its password, and the server's operating system checks

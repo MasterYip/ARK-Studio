@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Pure helpers for Settings › Lines and Settings › Scheduled tasks
 // (views/settings-lines.js; server: store/branches.go, internal/schedules).
 // Dependency-free; see tests/js/schedules_model.test.mjs.

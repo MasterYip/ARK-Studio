@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package sessions
 
 // Port of arkstudio/session_transcript.py: structured views over a task
@@ -1340,7 +1342,7 @@ func (b *transcriptBuilder) feed(combined []transcriptRow) {
 					continue
 				}
 			}
-			b.addError(line, at, "stderr")
+			b.genericStderr(line, at)
 			continue
 		}
 		reasoningStream = false

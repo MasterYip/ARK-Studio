@@ -1,3 +1,8 @@
+/*
+ * Copyright (c) 2026 Raymon Yip (MasterYip).
+ * SPDX-License-Identifier: AGPL-3.0-only
+ */
+
 package com.masteryip.arkstudio;
 
 import android.content.Context;
@@ -676,10 +681,10 @@ public class SimpleMessageCategoryActivity extends BaseActivity {
             return;
         }
 
-        // Standard unit comment replies & @mentions open SimpleFeedDetailActivity at comments
+        // Standard unit comment replies & @mentions open SimpleFeedDetailActivity at exact comment
         markItemSeen(item);
         String action = isReplyButton ? SimpleFeedDetailActivity.ACTION_REPLY : "";
-        startActivity(SimpleFeedDetailActivity.intentWithAction(this, item.toFeedItem(), action, true));
+        startActivity(SimpleFeedDetailActivity.intentWithAction(this, item.toFeedItem(), action, true, item.commentId()));
     }
 
     private void markItemSeen(SimpleFeedModel.MessageItem item) {

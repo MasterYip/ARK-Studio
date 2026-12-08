@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Package pydiff ports difflib.SequenceMatcher (isjunk=None, autojunk=True)
 // over sequences of comparable items, as store.flush_node_versions uses it on
 // Python strings (sequences of code points).

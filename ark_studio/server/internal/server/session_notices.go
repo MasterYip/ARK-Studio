@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package server
 
 // Go only: finished sessions the person has not looked at yet, for the
@@ -159,7 +161,9 @@ func (c *reqCtx) sessionNotices(projectID string, st *store.Store) (*pyjson.Obje
 	if c.app.Sessions != nil {
 		all = c.app.Sessions.Finishes()
 	}
-	return sessionNoticesPayload(filterFinishesByPrefs(unseenFinishes(all, projectID, user, c.app.Auth() != nil, seen), prefs), prefs, c.decisionLookup(st)), nil
+	visible := filterFinishesByPrefs(unseenFinishes(all, projectID, user, c.app.Auth() != nil, seen), prefs)
+	visible = filterWaitingCoveredByStore(c.ctx, st, projectID, visible)
+	return sessionNoticesPayload(visible, prefs, c.decisionLookup(st)), nil
 }
 
 // noticesProject is the project whose finishes the notices list.  Without

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Source control / review (formerly Execute › Files › Review): the project's
 // git changes against a base ref (HEAD, HEAD~1, a branch …) with +/− stats.
 // Clicking a file opens its diff as an Editor tab.  It is the workbench

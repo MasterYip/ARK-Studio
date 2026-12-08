@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // web/js/media-fallback.js: a <video> the engine cannot decode (H.264 in
 // WebKitGTK without the GStreamer decoders) is replaced by a note and an
 // "Open in system player" button; Linux WebKit also gets the install hint.

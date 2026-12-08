@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Package limits holds the bounded pools that keep one ARK server from
 // exhausting its host under hundreds of concurrent users.
 //

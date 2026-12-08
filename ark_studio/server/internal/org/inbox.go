@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package org
 
 // The personal Inbox (Go only, 2026-11-28): things pushed to ARK from

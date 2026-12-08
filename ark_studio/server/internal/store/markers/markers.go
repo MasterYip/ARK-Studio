@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Package markers holds the node marker groups (Go only): the small icons
 // (stars, flags, priority, progress, symbols) drawn next to a node.
 //

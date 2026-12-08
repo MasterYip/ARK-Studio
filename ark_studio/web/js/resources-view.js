@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Execute › Resources: a node graph of devices (ARK server, GPU servers,
 // members' machines, phones, git hosts), the resources on each device and
 // how devices connect.  Data: GET /api/resources/graph (read-only, never

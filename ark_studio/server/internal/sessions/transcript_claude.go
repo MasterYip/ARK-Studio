@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package sessions
 
 import (
@@ -41,8 +43,19 @@ var (
 	streamLineRe       = regexp.MustCompile(`^\{\s*"(type|parent_tool_use_id|session_id|uuid)"\s*:`)
 	brokenTypeRe       = regexp.MustCompile(`^\{\s*"type"\s*:\s*"([a-z_]+)"`)
 	brokenToolUseRe    = regexp.MustCompile(`"tool_use_id"\s*:\s*"([A-Za-z0-9_-]+)"`)
-	brokenContentRe    = regexp.MustCompile(`"content":"((?:[^"\\]|\\.)*)`)
+	brokenContentRe           = regexp.MustCompile(`"content":"((?:[^"\\]|\\.)*)`)
+	claudeUnrecognizedModelRe = regexp.MustCompile(`^\s*\[claude-code:unrecognized_model\](?:\s|$)`)
 )
+
+// genericStderr filters benign Claude Code SDK telemetry (e.g. non-fatal
+// unrecognized_model warnings emitted for custom/relay model IDs) before
+// surfacing remaining stderr lines as error cards.
+func (b *transcriptBuilder) genericStderr(line string, at any) {
+	if claudeUnrecognizedModelRe.MatchString(line) {
+		return
+	}
+	b.addError(line, at, "stderr")
+}
 
 const (
 	maxToolOutputChars = 16000 // per tool item in the transcript; the raw log keeps everything

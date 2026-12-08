@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Raymon Yip (MasterYip).
+# SPDX-License-Identifier: AGPL-3.0-only
 """CPython vectors for pyval.go / iso.go / probe.go helpers (float(), round(x, 1),
 the queue's since filter, probe.parse_nvidia_smi / parse_system)."""
 import json

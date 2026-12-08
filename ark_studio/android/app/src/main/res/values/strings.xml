@@ -1004,4 +1004,8 @@
     <string name="simple_sync_new_items">↻ %1$d new update(s) · Tap to refresh</string>
     <string name="simple_sync_list_updated">↻ Feed updated · Tap to refresh</string>
     <string name="simple_card_status_handled">Handled</string>
+    <string name="simple_unit_not_found">Unit %1$s was not found in accessible projects</string>
+    <string name="simple_unit_pick_project">Choose project for %1$s</string>
+    <string name="run_standby">Standby</string>
+    <string name="run_waiting">Waiting on you</string>
 </resources>

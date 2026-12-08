@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Run: node --experimental-vm-modules --test tests/js/graph_demo.test.mjs
 // The graph walkthrough: its scripts only press keys the graph handles and
 // the help lists, its captions exist in both languages, and the sandbox never

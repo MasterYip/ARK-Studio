@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // A conversation with an agent ARK did not start, inside the Sessions
 // sidebar (session-sidebar.js): the person's messages to one target ("any
 // of my agents", a token, an agent of the Agents card, a host) and what came
@@ -10,6 +12,7 @@
 // the last version, so an unchanged thread costs a tiny reply.
 
 import { h, clear, relativeTime, fmtDateTime, unitReference } from "./dom.js";
+import { isImeComposing, trackImeComposition } from "./ime-guard.js";
 import { t } from "./i18n.js";
 import { icon } from "./icons.js";
 import { api } from "./api.js";
@@ -353,9 +356,10 @@ export function createAgentConversation(ctx, { candidates = () => [], visible = 
     input.style.height = `${Math.min(input.scrollHeight || 0, 220)}px`;
   }
 
+  const imeState = trackImeComposition(input);
   input.addEventListener("input", () => { autoGrow(); paintSend(); drafts.set(target, input.value); });
   input.addEventListener("keydown", (event) => {
-    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); send(); }
+    if (event.key === "Enter" && !event.shiftKey && !isImeComposing(event, imeState)) { event.preventDefault(); send(); }
   });
   sendButton.addEventListener("click", () => send());
 

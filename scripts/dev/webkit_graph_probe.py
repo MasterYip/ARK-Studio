@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright (c) 2026 Raymon Yip (MasterYip).
+# SPDX-License-Identifier: AGPL-3.0-only
 """Force graph frame times in WebKitGTK 4.1 (the engine of the Linux desktop app).
 
 Usage: webkit_graph_probe.py WEB_ROOT [NODES ...]   (under xvfb-run)

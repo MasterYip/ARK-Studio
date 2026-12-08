@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Pure state helpers for the Editor workspace (VS Code style file tabs).
 import { SYNCED_SWITCHES, switchOn, writeSwitch } from "./synced-switches.js";
 //

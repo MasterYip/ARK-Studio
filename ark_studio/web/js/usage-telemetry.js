@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Opt-in client-side usage trajectory collector & localStorage store (T-0272).
 // Records strictly sanitized navigation & UI interaction metadata locally.
 // Never sends data over the network; never reads document content, titles, or form values.

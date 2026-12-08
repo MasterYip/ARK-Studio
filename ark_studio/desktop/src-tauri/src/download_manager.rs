@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The download manager (2.1.12): every file the app downloads, in one list
 //! owned by the app instead of the page that started it.
 //!

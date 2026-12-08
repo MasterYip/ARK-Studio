@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Package hostopen ports the open half of arkstudio/platform_support.py:
 // scoped path resolution (safe_path, ensure_within, resolve_media_path,
 // path_from_file_url) and opening a file, folder or URL in the operating

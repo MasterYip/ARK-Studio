@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Package chat is the HTTP side of the Assistant: chat (GET/POST /api/chat,
 // /api/chat/status, the NDJSON /api/chat/stream), assistant dispatch, apply
 // and extract, and the InfoHub browse/graph/unit/preview/import routes (the

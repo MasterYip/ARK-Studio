@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // "Sync now" button in the top bar (state and tooltip in sync-now-model.js).
 // Clicking it, Alt+R, or the status bar's sync item reads the project from
 // the server again (app.js syncNow) and repaints the page in place.  The

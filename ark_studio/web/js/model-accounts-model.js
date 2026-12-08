@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Model accounts (D-0064): pure helpers for the account lists under the
 // harness cards of Settings › Agent providers (model-accounts-panel.js), the Run
 // dialog's account choice and the usage-limit prompt of a session.  The

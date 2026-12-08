@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // The pure parts of the view plugin API (D-0003): parameter checks of the
 // newer bridge methods, the node:write plan (validation, the confirmation
 // summary, the once / session grant, applying the batch), the per-plugin

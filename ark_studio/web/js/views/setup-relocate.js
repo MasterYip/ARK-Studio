@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Settings > Setup > Devices: move recorded paths (server: routes_taskspace.go).
 // "Move paths" rewrites an old folder prefix to a new one in unit bodies,
 // attachment links and setup locations; "Use task: paths" turns absolute

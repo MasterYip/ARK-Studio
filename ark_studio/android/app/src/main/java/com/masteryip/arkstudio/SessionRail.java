@@ -1,3 +1,8 @@
+/*
+ * Copyright (c) 2026 Raymon Yip (MasterYip).
+ * SPDX-License-Identifier: AGPL-3.0-only
+ */
+
 package com.masteryip.arkstudio;
 
 import android.text.Editable;
@@ -220,7 +225,8 @@ final class SessionRail {
                     || filter == 2 && active
                     || filter == 3 && value(run, "parent_id").isEmpty()) continue;
             String title = SessionDialogs.title(run);
-            String status = RunActivity.statusLabel(a, value(run, "status"));
+            String shown = Transcript.shownStatus(run);
+            String status = RunActivity.statusLabel(a, shown);
             String worktree = fields(run.optJSONObject("worktree"), "branch", "path");
             String searchable =
                     (title
@@ -262,7 +268,7 @@ final class SessionRail {
                             a.getString(
                                     active
                                             ? R.string.status_active
-                                            : "errored".equals(value(run, "status"))
+                                            : "errored".equals(shown)
                                                     ? R.string.run_errored
                                                     : R.string.label_completed);
             }
@@ -287,7 +293,7 @@ final class SessionRail {
                     item(
                             live,
                             run,
-                            RunActivity.statusLabel(a, value(run, "status"))
+                            RunActivity.statusLabel(a, Transcript.shownStatus(run))
                                     + " · "
                                     + fields(run, "platform_label", "task_ref"),
                             () -> dialogs.open(run));

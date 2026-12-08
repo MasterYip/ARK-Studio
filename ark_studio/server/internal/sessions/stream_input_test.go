@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package sessions
 
 import (
@@ -41,6 +43,10 @@ func TestMain(m *testing.M) {
 	}
 	if os.Getenv("ARK_FAKE_AGY") == "1" { // a headless Antigravity CLI (antigravity_test.go)
 		fakeAgy()
+		return
+	}
+	if os.Getenv("ARK_FAKE_DSH_STREAM") == "1" { // a DSH stream bridge / headless CLI (dsh_stream_test.go)
+		fakeDSHStream()
 		return
 	}
 	if os.Getenv("ARK_FAKE_TURN") == "1" { // one process per turn, like Codex (queue_drain_test.go)

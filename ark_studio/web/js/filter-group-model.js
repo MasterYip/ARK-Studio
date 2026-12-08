@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Filter chip groups (filter rail: Types, Status, Importance, Assignee and
 // each tag namespace; Needs you's filter bar): a chip's menu offers "Only
 // this", "Select all" and "Invert"; Alt+click is "Only this".  Pure: the

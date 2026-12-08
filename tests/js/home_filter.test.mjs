@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Run: node --experimental-vm-modules --test tests/js/home_filter.test.mjs
 // "Home shows" (perf/home-large-projects): the per-person, per-project
 // filter of the Home header graph, its persistence on the account, the

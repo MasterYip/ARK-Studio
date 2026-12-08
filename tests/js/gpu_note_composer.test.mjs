@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Run: node --experimental-vm-modules --test tests/js/gpu_note_composer.test.mjs
 // T-0026: the GPU "not registered" note links to Setup (no one-click
 // registration, no server names), and the assistant composer keeps a

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Research › Review in the board's look: kind chips, shared Home pieces, styles.
 // Run: node --experimental-vm-modules --test tests/js/review_board.test.mjs
 import assert from "node:assert/strict";

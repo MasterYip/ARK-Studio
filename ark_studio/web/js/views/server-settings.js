@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Settings › Server: what the machine ARK runs on provides
 // (GET /api/server/settings, PATCH /api/server/settings/assistant,
 // POST /api/server/settings/assistant/test, routes_serversettings.go):

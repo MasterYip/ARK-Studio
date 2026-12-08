@@ -1,3 +1,8 @@
+/*
+ * Copyright (c) 2026 Raymon Yip (MasterYip).
+ * SPDX-License-Identifier: AGPL-3.0-only
+ */
+
 package com.masteryip.arkstudio;
 
 import android.content.Intent;
@@ -637,7 +642,7 @@ final class SimpleMessagesPage extends ShellActivity.Page {
             JSONObject s = visibleSessions.get(i);
             String sid = s.optString("id", "");
             sb.append(sid).append(',')
-                    .append(s.optString("status", "")).append(',')
+                    .append(Transcript.shownStatus(s)).append(',')
                     .append(s.optString("title", "")).append(',')
                     .append(s.optString("last_activity_at", "")).append(',')
                     .append(s.optString("_project_id", "")).append(',')
@@ -1027,6 +1032,9 @@ final class SimpleMessagesPage extends ShellActivity.Page {
         if (item == null) return;
         if (item.isSessionTarget()) {
             SimpleFeedPage.openSessionDirectly(a, item.projectId, item.projectName, item.sessionId, item.title);
+        } else if (SimpleFeedModel.MSG_CATEGORY_REPLY.equals(item.category)
+                || SimpleFeedModel.MSG_CATEGORY_MENTION.equals(item.category)) {
+            a.startActivity(SimpleFeedDetailActivity.intentWithAction(a, item.toFeedItem(), "", true, item.commentId()));
         } else {
             a.startActivity(SimpleFeedDetailActivity.intent(a, item.toFeedItem()));
         }
@@ -1171,7 +1179,7 @@ final class SimpleMessagesPage extends ShellActivity.Page {
         String sessionId = s.optString("id", "");
         String rawTitle = s.optString("title", "");
         String title = rawTitle.isEmpty() ? sessionId : rawTitle;
-        String status = s.optString("status", "");
+        String status = Transcript.shownStatus(s);
         JSONObject approvals = s.optJSONObject("approvals");
         int pendingApprovals = approvals != null ? approvals.optInt("pending", 0) : 0;
         String error = s.optString("error", "");
@@ -1188,8 +1196,9 @@ final class SimpleMessagesPage extends ShellActivity.Page {
         boolean isError = "errored".equals(status) || "failed".equals(status)
                 || "error".equals(unseen) || "error".equals(boardState);
         boolean isWaiting = !isError && (pendingApprovals > 0
-                || "waiting".equals(unseen) || "waiting".equals(boardState));
-        boolean isActive = !isError && !isWaiting && Transcript.isActive(s);
+                || "waiting".equals(status) || "waiting".equals(unseen) || "waiting".equals(boardState));
+        boolean isDoneOrStandby = !isError && !isWaiting && ("done".equals(status) || "standby".equals(status));
+        boolean isActive = !isError && !isWaiting && !isDoneOrStandby && Transcript.isActiveStatus(status);
 
         JSONObject busy = s.optJSONObject("busy");
         int subagents = busy != null ? Math.max(0, busy.optInt("subagents", 0)) : 0;
@@ -1226,12 +1235,9 @@ final class SimpleMessagesPage extends ShellActivity.Page {
             statusText = a.getString(R.string.simple_msg_badge_error);
         } else if (isWaiting) {
             dotColor = Ui.semWarn(a);
-            statusText = a.getString(R.string.simple_msg_badge_waiting);
-        } else if (isActive) {
-            dotColor = Ui.semRunning(a);
-            statusText = RunActivity.statusLabel(a, status);
+            statusText = a.getString(R.string.run_waiting);
         } else {
-            dotColor = Ui.semSeen(a);
+            dotColor = Ui.statusColor(a, status);
             statusText = RunActivity.statusLabel(a, status);
         }
 
@@ -1244,7 +1250,7 @@ final class SimpleMessagesPage extends ShellActivity.Page {
         line2.addView(statusDot, Ui.margins(a, dotSize, dotSize, 0, 0, 6, 0));
 
         TextView statusView = Ui.oneLine(Ui.mediumLabel(a, statusText, 12.5f,
-                (isError || isWaiting || isActive || pendingApprovals > 0)
+                (isError || isWaiting || isActive || isDoneOrStandby || pendingApprovals > 0)
                         ? dotColor : ZhihuReviewCardView.zhihuMuted(a)));
         line2.addView(statusView, Ui.lp(Ui.WRAP, Ui.WRAP));
 

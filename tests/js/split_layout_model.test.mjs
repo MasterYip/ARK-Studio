@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Run: node --experimental-vm-modules --test tests/js/split_layout_model.test.mjs
 // ARK Plugin Platform P1.2 (T-0289): Recursive Binary-Tree Split Layout Model tests.
 import assert from "node:assert/strict";

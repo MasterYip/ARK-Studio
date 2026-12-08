@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Settings › Admin › Remote access: turn this computer's ARK into a small
 // server (an owner account, then members and invite links) and reach it
 // from the internet through a Cloudflare Tunnel. Server side:

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Run: node --experimental-vm-modules --test tests/js/agent_rules_panel.test.mjs
 // The agent rules panel renders with the real dom.js helpers on a small fake
 // DOM whose Element.append behaves like the browser's: it turns null into the

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // "Assign to ▸" submenu for unit right-click menus (graph/map/mind map and
 // the shared row/card menu).  Writes the same single-field PATCH as the
 // inspector picker (assignee.js), then refreshes the route and announces the

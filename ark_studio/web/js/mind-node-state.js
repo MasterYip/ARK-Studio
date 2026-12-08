@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Per-node Mind state: the card widths a person dragged and the images they
 // pinned beside a card.  It is layout, not a display preference, so it is
 // kept per project for the person: on the account profile

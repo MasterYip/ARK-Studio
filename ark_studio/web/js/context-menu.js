@@ -1,15 +1,21 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 import { h, clear } from "./dom-core.js";
 import { icon } from "./icons.js";
 
 let active = null;
 let returnTo = null;
+let targetEl = null;
 let openedAt = 0;
 
 export function closeContextMenu() {
   if (!active) return;
   // A menu that had the keyboard focus gives it back to what opened it.
   const back = returnTo;
+  const marked = targetEl;
   returnTo = null;
+  targetEl = null;
+  marked?.classList?.remove("ctx-target");
   const hadFocus = active.contains(document.activeElement);
   active.remove();
   active = null;
@@ -67,8 +73,11 @@ function itemButton(item, close) {
     onclick: (event) => {
       event.stopPropagation();
       if (hasChildren) return;
-      close();
-      item.onClick?.();
+      try {
+        item.onClick?.();
+      } finally {
+        close();
+      }
     },
     onmouseenter: (event) => {
       const menu = event.currentTarget.closest(".graph-menu");
@@ -110,9 +119,11 @@ function buildMenu(items, onDone) {
   return menu;
 }
 
-export function openContextMenu({ x, y, items, className = "", returnFocus = null }) {
+export function openContextMenu({ x, y, items, className = "", returnFocus = null, target = null }) {
   closeContextMenu();
   returnTo = returnFocus;
+  targetEl = target || null;
+  targetEl?.classList?.add("ctx-target");
   openedAt = performance.now();
   const menu = buildMenu(items, closeContextMenu);
   if (className) menu.classList.add(...className.split(/\s+/).filter(Boolean));

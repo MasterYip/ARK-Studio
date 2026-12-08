@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Package store is the Go port of arkstudio/store.py (read path, comments)
 // and arkstudio/db.py (schema, migrations).  Every function keeps the name
 // of its Python original in its comment; key order of every object follows

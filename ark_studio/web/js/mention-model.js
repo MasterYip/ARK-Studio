@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Pure parts of the @ mention picker (mention-picker.js), dependency-free
 // (tests/js/mention_model.test.mjs).  The server reads "@username" for people
 // (store/mentions.go ParseMentions) and "@agent" / "@s_<id>" / "@<agent>" for

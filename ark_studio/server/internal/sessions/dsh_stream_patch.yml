@@ -1,0 +1,18 @@
+# Copyright (c) 2026 Raymon Yip (MasterYip).
+# SPDX-License-Identifier: AGPL-3.0-only
+# Cordis overlay for ARK Studio's long-lived DSH headless stream mode (T-0493).
+# Keeps headless-startup (CLI flags, sandbox-policy --add-dir) and replaces the
+# one-shot headless-runner with ark-dsh-stream for multi-turn + mid-turn steer.
+
+- id: headless-runner
+  disabled: true
+
+- insert:
+    - id: ark-dsh-stream
+      name: ./dsh_stream_bridge.mjs
+      inject:
+        - headlessStartup
+      config:
+        sessionId: !!js ctx.headlessStartup.sessionId
+        permissionMode: !!js ctx.headlessStartup.permissionMode
+        approvalPolicy: !!js ctx.headlessStartup.approvalPolicy

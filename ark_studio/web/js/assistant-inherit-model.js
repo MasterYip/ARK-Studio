@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Pure inheritance model for Settings › Assistant layers (Global -> Project -> Personal).
 // Keeps unset lower-layer inputs empty so gray placeholders always mirror live
 // parent values, and saving never freezes an inherited parent value into a

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Settings › Window: hardware acceleration Automatic / On / Off (webkit.rs)
 // and the main window's rendering watchdog (shell.js heartbeat).
 import { test } from "node:test";
@@ -37,15 +39,17 @@ test("the hardware acceleration choice has its markup and both translations", ()
   // The patch field matches the Rust setting (serde camelCase of webkit_accel).
   assert.match(settings, /patch: \{ webkitAccel: e\.target\.value \}/);
   assert.match(read("src-tauri/src/settings.rs"), /pub webkit_accel: String/);
-  assert.match(read("src-tauri/src/lib.rs"), /patch\.get\("webkitAccel"\)/);
+  assert.match(read("src-tauri/src/commands_settings.rs"), /patch\.get\("webkitAccel"\)/);
 });
 
 test("the watchdog's heartbeat is a declared command every page may call", () => {
   const shell = read("src-tauri/src/shell.js");
   const lib = read("src-tauri/src/lib.rs");
+  const windowNav = read("src-tauri/src/window_nav.rs");
+  const settingsCmds = read("src-tauri/src/commands_settings.rs");
   assert.match(shell, /CFG\.heartbeat/);
   assert.match(shell, /invoke\("webview_heartbeat", \{ pause: !!pause \}\)/);
-  assert.match(lib, /"heartbeat": label == MAIN && webkit::watching\(\)/);
+  assert.match(windowNav, /"heartbeat": label == MAIN && webkit::watching\(\)/);
   assert.match(read("src-tauri/build.rs"), /"webview_heartbeat"/);
   assert.match(read("src-tauri/capabilities/bundled.json"), /"allow-webview-heartbeat"/);
   const windowPerms = lib.slice(lib.indexOf("const WINDOW_PERMISSIONS"), lib.indexOf("];", lib.indexOf("const WINDOW_PERMISSIONS")));
@@ -54,7 +58,7 @@ test("the watchdog's heartbeat is a declared command every page may call", () =>
   // The software-GL check: once per origin, reported to webview_renderer.
   assert.match(shell, /CFG\.glProbe/);
   assert.match(shell, /invoke\("webview_renderer", \{ renderer: renderer, glMs: ms \}\)/);
-  assert.match(lib, /fn webview_renderer\(app: AppHandle, webview: tauri::Webview, renderer: String, gl_ms: Option<f64>\)/);
+  assert.match(settingsCmds, /fn webview_renderer\(app: AppHandle, webview: tauri::Webview, renderer: String, gl_ms: Option<f64>\)/);
   assert.match(windowPerms, /"allow-webview-renderer"/);
   assert.match(read("src-tauri/build.rs"), /"webview_renderer"/);
   assert.match(read("src-tauri/capabilities/bundled.json"), /"allow-webview-renderer"/);

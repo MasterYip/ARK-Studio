@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package org
 
 // Agent tokens for sessions ARK launches (T-0053, 2026-11-20).  In account
@@ -35,9 +37,13 @@ func (m *Manager) CreateSessionToken(ctx context.Context, username, sessionID, s
 	if len(label) > maxTokenLabel {
 		label = label[:maxTokenLabel]
 	}
+	var expiresAt any
+	if ttl != 0 {
+		expiresAt = isoAt(now + ttl.Seconds())
+	}
 	if err := m.exec(ctx, "INSERT INTO agent_tokens(id,user_id,label,token_hash,prefix,scope,created_at,expires_at,last_used_at,revoked_at) "+
 		"VALUES(?,?,?,?,?,?,?,?,NULL,NULL)", id, user.Str("id"), label, tokenHashOf(secret), secret[:len(tokenPrefix)+4], scope,
-		isoAt(now), isoAt(now+ttl.Seconds())); err != nil {
+		isoAt(now), expiresAt); err != nil {
 		return "", "", err
 	}
 	if err := m.Log(ctx, user.Str("id"), "session.agent_token.create", "", pyjson.NewObject("token", id, "scope", scope,

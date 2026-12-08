@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Package secretredact ports arkstudio/secret_redact.py: credential shapes
 // and caller-supplied literals in text become "[REDACTED:<kind>]".
 //

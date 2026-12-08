@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Package qr ports arkstudio/qr.py: a dependency-free QR Code encoder (byte
 // mode, versions 1-10, ECC level M) that renders an SVG string.
 package qr

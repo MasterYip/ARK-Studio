@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package providers
 
 // Sign-ins of Gemini CLI and OpenCode folders (D-0064, every harness with

@@ -1,3 +1,8 @@
+/*
+ * Copyright (c) 2026 Raymon Yip (MasterYip).
+ * SPDX-License-Identifier: AGPL-3.0-only
+ */
+
 package com.masteryip.arkstudio;
 
 import android.app.AlertDialog;
@@ -45,6 +50,7 @@ public class RunActivity extends BaseActivity {
     private static final int MAX_OUTPUT = 6000;
 
     private String id;
+    private String scopedProjectId = "";
     private JSONObject run;
     private String signature = "";
     private JSONObject lastTranscript;
@@ -124,6 +130,11 @@ public class RunActivity extends BaseActivity {
     }
 
     @Override
+    protected String activeMediaProjectId() {
+        return scopedProjectId.isEmpty() ? super.activeMediaProjectId() : scopedProjectId;
+    }
+
+    @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         if (savedInstanceState != null) pendingDownload = savedInstanceState.getString("pendingDownload");
@@ -131,12 +142,9 @@ public class RunActivity extends BaseActivity {
         id = getIntent().getStringExtra(EXTRA_ID);
         String title = getIntent().getStringExtra(EXTRA_TITLE);
         String runProjectId = getIntent().getStringExtra("project_id");
-        if (runProjectId != null && !runProjectId.trim().isEmpty()
-                && !runProjectId.trim().equals(session.projectId)) {
-            api = api.forProject(runProjectId.trim());
-        }
-        String effectiveProjectId = (runProjectId != null && !runProjectId.trim().isEmpty())
-                ? runProjectId.trim() : session.projectId;
+        scopedProjectId = (runProjectId != null && !runProjectId.trim().isEmpty()) ? runProjectId.trim() : session.projectId;
+        if (!scopedProjectId.equals(session.projectId)) api = api.forProject(scopedProjectId);
+        String effectiveProjectId = scopedProjectId;
         controls = new SessionControls(this, id);
         options = new SessionOptions(this);
         options.prefetch();
@@ -566,7 +574,7 @@ public class RunActivity extends BaseActivity {
             pendingButton.setContentDescription(getString(R.string.approvals_pending, pendingCount));
             pendingButton.setTextColor(Ui.warn(this));
             renderQueue(primary ? run.optJSONArray("steer_queue") : null);
-            String status = run.optString("status");
+            String status = Transcript.shownStatus(run);
             statusDot.setTextColor(Ui.statusColor(this,status));
             statusDot.setContentDescription(statusLabel(this,status));
             updateHeaderDotPulse("running".equals(status) || "starting".equals(status));
@@ -881,7 +889,7 @@ public class RunActivity extends BaseActivity {
             } else {
                 TextView body = Ui.label(this,
                         MarkdownView.spanned(this, com.masteryip.arkstudio.model.Markdown.inline(text),
-                                href -> Links.open(this, href)),
+                                href -> Links.openWithContext(this, href, text)),
                         13.5f, Ui.text(this), false);
                 body.setTextIsSelectable(true);
                 body.setMovementMethod(android.text.method.LinkMovementMethod.getInstance());

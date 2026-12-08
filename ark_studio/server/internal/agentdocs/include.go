@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Package agentdocs serves ARK's Markdown documentation to agents
 // (GET /api/agent/v1/docs and /api/agent/v1/docs/{path}, Go only).
 //

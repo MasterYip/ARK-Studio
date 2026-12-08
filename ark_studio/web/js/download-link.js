@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Every download a page starts goes through saveDownload() (tests/js/
 // download_link.test.mjs checks the callers).
 //

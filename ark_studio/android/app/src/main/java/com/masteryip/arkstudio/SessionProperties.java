@@ -1,3 +1,8 @@
+/*
+ * Copyright (c) 2026 Raymon Yip (MasterYip).
+ * SPDX-License-Identifier: AGPL-3.0-only
+ */
+
 package com.masteryip.arkstudio;
 
 import android.app.Dialog;
@@ -52,7 +57,7 @@ final class SessionProperties {
         horizontal.addView(tabs);
         LinearLayout identity=Ui.row(a);
         identity.addView(Ui.oneLine(Ui.label(a,SessionDialogs.title(run),16,Ui.text(a),true)),Ui.lp(0,Ui.WRAP,1));
-        String status=run.optString("status");
+        String status=com.masteryip.arkstudio.model.Transcript.shownStatus(run);
         identity.addView(Ui.chip(a,RunActivity.statusLabel(a,status),Ui.statusColor(a,status),Ui.statusSoft(a,status)));
         panel.addView(identity);
         panel.addView(horizontal);
@@ -153,11 +158,12 @@ final class SessionProperties {
         field(R.string.run_started,valueOrDash(run,"started_at"));
         field(R.string.run_ended,valueOrDash(run,"ended_at"));
         heading(R.string.run_status);
-        field(R.string.run_status,RunActivity.statusLabel(a,run.optString("status")));
+        String shownStatus=com.masteryip.arkstudio.model.Transcript.shownStatus(run);
+        field(R.string.run_status,RunActivity.statusLabel(a,shownStatus));
         JSONObject busy=run.optJSONObject("busy");
         String activity=busy==null?"":SessionJobs.text(busy,"reason","summary","label");
-        if(activity.isEmpty()) activity=RunActivity.statusLabel(a,run.optString("status"));
-        if("errored".equals(run.optString("status")) && !SessionJobs.text(run,"error").isEmpty()) activity=run.optString("error");
+        if(activity.isEmpty()) activity=RunActivity.statusLabel(a,shownStatus);
+        if("errored".equals(shownStatus) && !SessionJobs.text(run,"error").isEmpty()) activity=run.optString("error");
         field(R.string.sp_activity,activity);
         long start=com.masteryip.arkstudio.ui.Fmt.parseIso(SessionJobs.text(run,"started_at","created_at"));
         long end=com.masteryip.arkstudio.ui.Fmt.parseIso(SessionJobs.text(run,"ended_at"));

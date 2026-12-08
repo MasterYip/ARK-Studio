@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // web/js/download-link.js: every download goes through saveDownload.
 // Browsers keep their own download; ARK Studio 2.1.7+ saves through the
 // app ("Save as" dialog, streamed, progress, Show in folder); older apps

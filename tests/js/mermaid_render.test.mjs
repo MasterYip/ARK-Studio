@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Run: node --experimental-vm-modules --test tests/js/mermaid_render.test.mjs
 // Mermaid blocks in dom.js: placeholder, lazy load only when a block exists,
 // rendering through a stubbed Mermaid, the SVG cache, one initialize per

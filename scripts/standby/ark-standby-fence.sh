@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Copyright (c) 2026 Raymon Yip (MasterYip).
+# SPDX-License-Identifier: AGPL-3.0-only
 # ExecStartPre of the primary's ark-server unit (docs/operations/standby.md):
 # refuse to start when the standby reports that it was promoted, so a primary
 # that comes back after a failover does not accept writes next to it.

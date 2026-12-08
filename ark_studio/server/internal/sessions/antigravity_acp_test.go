@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package sessions
 
 import (
@@ -636,8 +638,8 @@ func TestAntigravityACPSteerWaitingDeliveredBeforeOnChange(t *testing.T) {
 		seenStatuses []string
 		seenChannels []string
 	)
-	m.OnChange = func(sess *Session, event string) {
-		if !watchSteer.Load() || event != "update" {
+	m.OnChange = func(sess *Session, event SessionEvent) {
+		if !watchSteer.Load() || event != EventSessionUpdated {
 			return
 		}
 		m.mu.Lock()

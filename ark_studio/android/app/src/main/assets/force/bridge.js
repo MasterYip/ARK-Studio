@@ -1,3 +1,8 @@
+/*
+ * Copyright (c) 2026 Raymon Yip (MasterYip).
+ * SPDX-License-Identifier: AGPL-3.0-only
+ */
+
 // The host transfers a private message port to this local document. No Java object is exposed.
 (() => {
     // Cap backing-store DPR at 2x inside the embedded Android graph WebView so 2.75x–4x

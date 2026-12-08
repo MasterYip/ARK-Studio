@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Package cftunnel runs cloudflared so that a phone can reach a loopback ARK
 // server through a Cloudflare Tunnel: a free "quick tunnel" on
 // *.trycloudflare.com (no account) or the user's own named tunnel (token).

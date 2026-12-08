@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Run: node --experimental-vm-modules --test tests/js/plugin_platform_p0.test.mjs
 // ARK Plugin Platform v2 — Phase P0 (T-0286: T-0287 + T-0288, D-0115 & D-0116):
 //   1. Native Body | Comments split view persistence & activation helpers

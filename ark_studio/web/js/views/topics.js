@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Research > Topics: nodes that hold a curated subgraph.  A topic shows the
 // members it lists or that match its rule, minus the ones it excludes, in a
 // narrative order on its own graph; it chooses which of their links to show.

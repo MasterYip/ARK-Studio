@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Embedded HTML visualisations (```html blocks and .html attachments).
 //
 // Security model (see docs/development/design.md, "Embedded HTML visualisations"):

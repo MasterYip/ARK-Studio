@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Package linuxacct ports arkstudio/linux_account.py: optional POSIX account
 // selection for task-agent processes (validation, the sudo wrapper and the
 // preflight check).

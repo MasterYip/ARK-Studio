@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // T-0344: graph position/view memory toggle, one-click memory clear,
 // coordinate/camera sanitization, and EN/ZH i18n parity.
 // Run: NODE_OPTIONS=--experimental-vm-modules node --test tests/js/graph_memory_hardening.test.mjs

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Pure, dependency-free models for seamless project switching (T-0237 / T-0241 / T-0242):
 //   - ProjectLRUPool: bounded in-memory project snapshot cache (cap 3)
 //   - createPrefetchScheduler: 150ms hover debounce, 30s cooldown, Top-3 idle prefetch

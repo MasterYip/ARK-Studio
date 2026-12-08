@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Run: node --experimental-vm-modules --test tests/js/home_center_model.test.mjs
 // Home as the message center (home-center-model.js).
 import assert from "node:assert/strict";

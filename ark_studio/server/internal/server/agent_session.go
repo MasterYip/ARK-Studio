@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package server
 
 // Which ARK session an agent API request comes from (Go only, 2026-11-24).
@@ -5,8 +7,9 @@ package server
 // label "ARK session <id>"), so a request with that token is the session's
 // for certain.  A request with another token of the same person is tied to
 // a session only by an X-ARK-Session header naming a session of that person
-// in this project (the CLI helpers and watcher scripts send it from
-// ARK_SESSION_ID).  Agent writes record the result in their activity detail
+// (the CLI helpers and watcher scripts send it from ARK_SESSION_ID; cross-
+// project writes keep session attribution as long as the owner matches,
+// T-0481).  Agent writes record the result in their activity detail
 // (store.WithActivitySession), and the support panel lists such an agent as
 // part of its session instead of a second "agent token" row.
 
@@ -58,13 +61,6 @@ func (c *reqCtx) resolveAgentSession() (string, string) {
 		if actor, _ := c.app.Sessions.Owner(s); actor == "" || actor != c.actor() {
 			return "", ""
 		}
-	}
-	p := c.routeProject
-	if p == nil {
-		p = c.project
-	}
-	if p != nil && c.app.Sessions.ProjectID(s) != p.ID() {
-		return "", ""
 	}
 	return id, "header"
 }

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Chinese (and reference English) for server-originated text shown in the UI.
 // The server keeps sending English; i18n.js maps it here in one place:
 //   server.error.<CODE>   error messages: matched by the server's explicit error

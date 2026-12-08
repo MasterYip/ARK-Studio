@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package server
 
 import (
@@ -225,9 +227,13 @@ func (c *reqCtx) static() error {
 	}
 	version := c.app.Assets.Version()
 	origRel := strings.TrimLeft(posixNormpath(p), "/")
+	reqVer := c.query.First("v", "")
 	cache := "no-store"
-	if c.query.First("v", "") == version && suffix != ".html" && origRel != "sw.js" {
+	staleBuild := false
+	if reqVer == version && suffix != ".html" && origRel != "sw.js" {
 		cache = "private, max-age=31536000, immutable"
+	} else if reqVer != "" && reqVer != version && suffix != ".html" && origRel != "sw.js" {
+		staleBuild = true
 	}
 	var transform func(string, string) string
 	cacheVersion := version
@@ -249,6 +255,9 @@ func (c *reqCtx) static() error {
 		return apiErr(404, "Not found", "")
 	}
 	headers := headerList{{"Cache-Control", cache}, {"Vary", "Accept-Encoding"}}
+	if staleBuild {
+		headers = append(headers, [2]string{"X-ARK-Stale-Build", "1"}, [2]string{"X-ARK-Build", version})
+	}
 	if gz {
 		headers = append(headers, [2]string{"Content-Encoding", "gzip"})
 	}

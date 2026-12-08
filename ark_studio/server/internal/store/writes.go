@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package store
 
 import (
@@ -40,11 +42,12 @@ func cleanText(value any, field string, maxLen int) (string, error) {
 func logActivity(ctx context.Context, q sqlitedb.Querier, actor, action string, unitID any, detail *pyjson.Object) (logLine, error) {
 	at := clock.UTCNow()
 	detail = withActivitySession(ctx, actor, detail) // activityobs.go (Go only)
-	_, err := q.ExecContext(ctx, "INSERT INTO activity(at,actor,action,unit_id,detail_json) VALUES(?,?,?,?,?)",
+	res, err := q.ExecContext(ctx, "INSERT INTO activity(at,actor,action,unit_id,detail_json) VALUES(?,?,?,?,?)",
 		at, actor, action, unitID, string(pyjson.Dumps(detail)))
 	line := pyjson.Dumps(pyjson.NewObject("at", at, "actor", actor, "action", action, "unit_id", unitID, "detail", detail))
 	if err == nil {
-		observeActivity(ctx, actor, action, unitID, detail) // activityobs.go (Go only)
+		rowID, _ := res.LastInsertId()
+		observeActivity(ctx, rowID, actor, action, unitID, detail) // activityobs.go (Go only)
 	}
 	return logLine(line), err
 }

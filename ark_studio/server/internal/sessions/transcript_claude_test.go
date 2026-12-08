@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package sessions
 
 import (
@@ -214,5 +216,23 @@ func TestClaudeSubagentCacheTokensStreamingDedupAndTaskNotificationUsage(t *test
 	// Deduplicated subagent_tokens across toolu_A (max(82908, 85000)=85000) + toolu_B (21400) = 106400.
 	if usage.Value("subagent_tokens") != int64(106400) {
 		t.Fatalf("expected subagent_tokens=106400, got %v", usage.Value("subagent_tokens"))
+	}
+}
+
+func TestClaudeStderrIgnoresUnrecognizedModelTelemetry(t *testing.T) {
+	stderr := []*pyjson.Object{
+		pyjson.NewObject("t", "2026-12-08T08:45:02+00:00", "line", `[claude-code:unrecognized_model] {"model":"gemini-4-neon","query_source":"sdk"}`),
+		pyjson.NewObject("t", "2026-12-08T08:45:05+00:00", "line", "fatal: real stderr failure"),
+	}
+	tr := BuildTranscript(TranscriptInput{SessionID: "s_claude_stderr", Status: "running", Platform: "claude", Stderr: stderr})
+	var errors []string
+	for _, raw := range tr.Value("items").([]any) {
+		it := raw.(*pyjson.Object)
+		if strOr(it.Value("type")) == "error" {
+			errors = append(errors, strOr(it.Value("text")))
+		}
+	}
+	if len(errors) != 1 || errors[0] != "fatal: real stderr failure" {
+		t.Fatalf("expected only real stderr error, got %v", errors)
 	}
 }

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // On/off preferences that follow a savable account (prefs.editor and
 // prefs.experiments, settings/syncprefs.go) and are cached in this browser
 // under their old localStorage keys.  The getters keep reading this cache

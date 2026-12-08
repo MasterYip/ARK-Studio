@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // The Home prompt library without DOM (Home → More prompts): the built-in
 // prompts (starter-prompts.js) and a person's and the project's custom
 // prompts (GET /api/prompts), which of them are pinned on Home and in what

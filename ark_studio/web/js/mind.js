@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 import { topicMenuItems } from "./topic-actions.js";
 import { api } from "./api.js";
 import { t, relLabel } from "./i18n.js";

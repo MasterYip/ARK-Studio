@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package chat
 
 // Scheduled assistant tasks (Go only, Q-0003 follow-up, 2026-11-26): one

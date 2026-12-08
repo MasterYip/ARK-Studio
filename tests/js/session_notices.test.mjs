@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Run: node --experimental-vm-modules --test tests/js/session_notices.test.mjs
 // Finished sessions: the list dots (session-model.js shownStatus), the
 // bubbles of Execute and Runs and what to notify (session-notices-model.js).
@@ -44,7 +46,9 @@ test("dots: running (accent, pulsing), done (green), errored (red), ended (grey)
     "sub-agents still run: not finished");
   // One-shot turns (Codex) end with the process.
   assert.equal(model.shownStatus({ id: "c", status: "stopped", exit_code: 0, turn_end: done }), "done");
+  assert.equal(model.shownStatus({ id: "c", status: "stopped", exit_code: 0 }), "standby", "clean exit without turn_end is standby");
   assert.equal(model.shownStatus({ id: "c", status: "stopped", exit_code: null }), "stopped", "stopped by the person");
+  assert.equal(model.shownStatus({ id: "c", status: "stopped", user_ended: true, exit_code: 0, turn_end: done }), "stopped", "manually stopped overrides done");
   assert.equal(model.shownStatus({ id: "c", status: "stopped", closed: true, turn_end: done }), "stopped", "closed");
   assert.equal(model.shownStatus({ id: "c", status: "errored", turn_end: failed }), "errored");
   assert.equal(model.shownStatus({ id: "c", status: "stopped", turn_end: { ...failed, reason: "ARK restarted" } }), "errored");
@@ -52,6 +56,7 @@ test("dots: running (accent, pulsing), done (green), errored (red), ended (grey)
   // The header label follows the dot.
   assert.equal(model.sessionHeaderModel(stream("idle", { turn_end: done })).state, "done");
   assert.equal(model.headerStateKey("done"), "tasks.status.done");
+  assert.equal(model.headerStateKey("standby"), "tasks.status.standby");
 });
 
 test("the CSS gives each state its colour", async () => {
@@ -63,7 +68,7 @@ test("the CSS gives each state its colour", async () => {
   assert.match(css, /\.tab-badge\.session-badge\.error\{background:var\(--sem-error-solid\)/);
   for (const lang of ["en", "zh"]) {
     const text = await read(`ark_studio/web/js/i18n-${lang}.js`);
-    for (const key of ["tasks.status.done", "session.notice.done", "session.notice.error", "session.notice.bubble",
+    for (const key of ["tasks.status.done", "tasks.status.standby", "session.notice.done", "session.notice.error", "session.notice.bubble",
       "settings.notify.done", "settings.notify.error", "settings.notify.done_unread", "settings.notify.show_done_unread"]) {
       assert.ok(text.includes(`"${key}"`), `${lang} ${key}`);
     }
@@ -135,7 +140,7 @@ test("waiting on you: amber dot, counted in the bubble, kept when viewed, own sw
   assert.equal(noticeText({ id: "s_x", outcome: "waiting", reason: "ok?" }, t).line, "s_x 等你回复：ok?");
 });
 
-test("Home item model: agent questions, linked decisions instead of repeated questions", () => {
+test("Home item model: omits sessions already covered by open Home decisions, keeps direct chat questions", () => {
   const items = noticeItems({ items: [
     { id: "s_a", title: "WM-HOI", outcome: "waiting", at: "3", reason: "r", questions: ["q1?", "q2?", "q3?", "q4?", "q5?", "q6?"] },
     { id: "s_b", title: "", outcome: "waiting", at: "2", reason: "only the reason?" },
@@ -146,14 +151,12 @@ test("Home item model: agent questions, linked decisions instead of repeated que
     { id: "s_e", title: "Done", outcome: "done", at: "1" },
   ] });
   const entries = agentQuestionEntries(items);
-  assert.deepEqual(entries.map((e) => e.id), ["s_a", "s_b", "s_c", "s_d"], "only waiting sessions");
+  assert.deepEqual(entries.map((e) => e.id), ["s_a", "s_b", "s_d"], "open Home decisions suppress duplicate waiting cards");
   assert.deepEqual(entries[0].questions, ["q1?", "q2?", "q3?", "q4?", "q5?"], "up to five lines");
   assert.equal(entries[1].title, "s_b");
   assert.deepEqual(entries[1].questions, ["only the reason?"]);
-  assert.deepEqual(entries[2].questions, [], "open decisions are listed as cards: not repeated");
-  assert.deepEqual(entries[2].decisions.map((d) => d.uid), ["D-0001"]);
-  assert.deepEqual(entries[3].questions, ["still asks?"], "decisions already answered: the questions show");
-  assert.deepEqual(entries[3].decisions, []);
+  assert.deepEqual(entries[2].questions, ["still asks?"], "decisions already answered: direct questions still show");
+  assert.deepEqual(entries[2].decisions, []);
 });
 
 test("only new finishes notify; the first reply of a project only records", () => {

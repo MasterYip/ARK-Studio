@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // #/myboard: the person's board across projects (board-ui.js globalBoard).
 // Reached from the project picker and the top bar; it does not depend on
 // the open project, and its actions never switch it.
@@ -61,7 +63,7 @@ export function renderMyBoard(host, ctx) {
       scope: "all",
       externalBoard: true,
       embedded: true,
-      defaultLayout: "lines",
+      defaultLayout: "reading",
       layoutStorageKey: "ark.fullFeed.layout.v1",
       showAskAssistant: false,
       renderLinesView,

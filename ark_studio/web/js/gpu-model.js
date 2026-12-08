@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // How much of one GPU belongs to this project's running ARK jobs.
 //
 // Attribution comes from the probe: every GPU process carries the

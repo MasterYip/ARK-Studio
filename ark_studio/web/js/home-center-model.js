@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Pure parts of Home as the message center (home-center.js): everything that
 // waits for the person in the open project as one list of entries, by
 // research line or by kind.  Dependency-free (tests/js/home_center_model.test.mjs).

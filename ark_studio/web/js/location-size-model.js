@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Size of a resource location (code repository, workspace, storage,
 // database): the `stats` / `size` object of GET /api/skills/setup/state and
 // GET /api/resources/graph (internal/setup/locstats.go).  Each device

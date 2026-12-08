@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package store
 
 // Dual-stage review (T-0228 / T-0229): distinguish plan approval

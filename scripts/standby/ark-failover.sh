@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Copyright (c) 2026 Raymon Yip (MasterYip).
+# SPDX-License-Identifier: AGPL-3.0-only
 # Promote or demote the ARK standby (docs/operations/standby.md).  Run on the standby.
 #
 #   ark-failover.sh status

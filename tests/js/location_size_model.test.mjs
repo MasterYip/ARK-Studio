@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Run: node --experimental-vm-modules --test tests/js/location_size_model.test.mjs
 // Resource location sizes (web/js/location-size-model.js): formatting in
 // both languages, stale and capped markers, git split, desktop reports and

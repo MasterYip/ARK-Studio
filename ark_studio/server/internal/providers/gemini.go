@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package providers
 
 // Gemini CLI detection (2026-11-27): its folder, sign-in methods other than

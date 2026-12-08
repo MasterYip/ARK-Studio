@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Run: node --experimental-vm-modules --test tests/js/graph_line_drag.test.mjs
 // A dragged line (Alt-drag link, node-graph route handle) must end whenever the
 // button is released, wherever that happens, and never keep following the mouse.

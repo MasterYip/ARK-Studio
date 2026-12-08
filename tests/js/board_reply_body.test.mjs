@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // The Home card's reply to an agent sends the answer only: a running session
 // refuses provider or access changes, and the reply must not change them.
 import test from "node:test";

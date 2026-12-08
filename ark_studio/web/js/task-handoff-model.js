@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // "Run with agent" on a task: hand it to one of the person's open sessions
 // or start a new one (pure helpers for views/tasks.js; tests in
 // tests/js/task_handoff_model.test.mjs).  The sessions come from

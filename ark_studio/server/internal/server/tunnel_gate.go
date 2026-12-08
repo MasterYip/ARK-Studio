@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package server
 
 // The Cloudflare Tunnel gate (Go only, mobile_tunnel.go starts it).

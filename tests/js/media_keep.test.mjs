@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Node details: players survive the panel's rebuild on live updates.
 import test from "node:test";
 import assert from "node:assert/strict";

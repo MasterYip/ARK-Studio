@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Settings > Project storage location (admin scope): where new projects are
 // created.  Existing projects are never moved; the folders used before stay
 // listed.  In the desktop app a native folder picker fills the path; in a

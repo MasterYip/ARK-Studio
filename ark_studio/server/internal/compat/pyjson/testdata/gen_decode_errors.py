@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Raymon Yip (MasterYip).
+# SPDX-License-Identifier: AGPL-3.0-only
 """CPython json.loads error texts for DecodeErrorMessage (decodeerr_test.go).
 
     python -B go/internal/compat/pyjson/testdata/gen_decode_errors.py

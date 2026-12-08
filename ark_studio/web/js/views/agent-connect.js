@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Home: is the user's agent connected to this project?  One status line for
 // the agent card (onboarding.js).
 //
@@ -35,9 +37,13 @@ function onVisible(callback) {
   return () => document.removeEventListener("visibilitychange", listener);
 }
 
-export function connectionText(c) {
+export function connectionText(c, { compact = false } = {}) {
   const when = c.at ? relativeTime(c.at) : "";
   if (c.state === "connected") {
+    if (compact) {
+      const n = Math.max(1, Number(c.agents) || 1);
+      return when ? t("home.connect.compact_connected", { n, when }) : t("home.connect.compact_connected_no_time", { n });
+    }
     return t(c.agents > 1 ? "home.connect.connected_more" : "home.connect.connected",
       { agent: actorLabel(c.actor, c.label), n: c.writes, when, more: c.agents - 1 });
   }
@@ -48,13 +54,13 @@ export function connectionText(c) {
  * The status line.  Returns {el, refresh}; refresh() re-reads the tokens
  * (after Copy minted one).
  */
-export function connectionStatus(ctx) {
+export function connectionStatus(ctx, { compact = false } = {}) {
   const el = h("span", { class: "agent-conn", role: "status", "aria-live": "polite" });
   const agents = ctx.S.overview?.agents || null;
   let shown = "";
   const paint = (tokens) => {
     const c = agentConnection({ agents, tokens, projectId: ctx.S.project?.id || "" });
-    const text = connectionText(c);
+    const text = connectionText(c, { compact });
     const title = c.at ? new Date(c.at).toLocaleString() : "";
     // Rebuild only on a change: an unchanged line keeps its nodes (and the
     // dot's short pulse does not start over on every look).

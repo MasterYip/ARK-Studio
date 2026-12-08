@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Pure, dependency-free widget registry and chart geometry helpers for Home
 // and Global MyBoard live runtime panels (T-0237 / T-0239 / T-0240 / D-0099).
 

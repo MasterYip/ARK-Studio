@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Installed user plugins, per user, in this browser (IndexedDB "ark-plugins").
 // Records: { key, user, id, manifest, html, enabled, granted, source,
 // installedAt }.  Plugin code never goes to the server or the account.

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Hardware- & runtime-adaptive muted autoplay for video previews.
 // - Computes a safe ceiling from CPU cores, memory, viewport, and HTTP transport
 //   (HTTP/2+3 & loopback scale up to 4 streams; HTTP/1.1 remote caps at 2 so

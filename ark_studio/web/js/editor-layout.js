@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Editor groups (VS Code style split editor): pure, DOM-free layout model.
 //
 // Each group is an editor-model tab state ({ tabs, active, mru }) plus an id.

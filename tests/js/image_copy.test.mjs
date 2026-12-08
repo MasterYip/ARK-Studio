@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Run: node --experimental-vm-modules --test tests/js/image_copy.test.mjs
 // Image copy menu: the pure model (image-copy-model.js) and the copy path of
 // image-copy.js with fetch, canvas, clipboard and the desktop bridge mocked.

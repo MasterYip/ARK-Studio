@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Run: node --test tests/js/inspector_pin.test.mjs
 // Inspector Pin button on a floating drawer auto-opens a closed right sidebar
 // and brings the Details view forward even when another view was active.

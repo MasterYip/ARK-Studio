@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 import { getLang, setLang } from "./i18n.js";
 import { createFilterStore, normalizeAssigneeValues } from "./filter-store.js";
 import { applyAppearance, readThemePref, resolveTheme } from "./appearance.js";

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Pure usage trajectory & behavior analytics model (T-0272).
 // DOM-free so unit tests run directly in Node.
 // Privacy contract: strictly metadata-only (sanitized route slugs, action slugs,

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Package pyre is Python 3.10's “re“ for str patterns: sre_parse.py ported
 // line by line (same parse tree, same error messages and positions) plus a
 // backtracking matcher with sre's semantics (Unicode \w \d \s \b, IGNORECASE

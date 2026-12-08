@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Linux (WebKitGTK): how the app windows render.
 //!
 //! Settings › Window › Hardware acceleration: Auto (default), On or Off.

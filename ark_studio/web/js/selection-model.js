@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Multi-selection: shared attributes for the inspector, batch-edit payloads
 // and their undo, and the "same parent" test behind grouping siblings in the
 // mind map (Ctrl+Enter).  Pure (no DOM, no API).

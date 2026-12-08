@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // The desktop shell's link rule (ark_studio/desktop/src-tauri/src/shell.js):
 // which plain link clicks leave the ARK window for the system browser.
 import assert from "node:assert/strict";

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // The project's live agent presence in this tab (T-0043).  live-sync.js
 // receives "event: presence" frames (GET /api/events?presence=1) and hands
 // them here; GET /api/presence loads the state when a project opens.  The

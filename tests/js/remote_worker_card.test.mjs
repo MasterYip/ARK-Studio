@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Run: node --test tests/js/remote_worker_card.test.mjs
 // Unit tests for multi-directory local computer bridge helpers (T-0260).
 import assert from "node:assert/strict";

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // The @ mention picker: typing "@" in a comment, reply or note box opens a
 // list of the project's members and mentionable agents (GET /api/project/mentions,
 // falling back to /api/project/assignees on older servers), filtered as you type;

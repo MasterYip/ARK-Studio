@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 const STORAGE_KEY = "ark.shortcuts.v1";
 const TAG_STORAGE_KEY = "ark.tagShortcuts.v1";
 export const DEFAULT_SHORTCUTS = {

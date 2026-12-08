@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Workbench layout presets: the top-bar Layout menu and palette commands.
 // Built-ins (Default, Focus/Zen, Research, Writing, Review) plus layouts the
 // user saves.  Saved presets follow the account (PATCH /api/me

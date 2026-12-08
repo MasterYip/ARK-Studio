@@ -6,6 +6,33 @@ Notable changes to ARK Studio are recorded here. The format follows
 
 ## [Unreleased]
 
+## [2.3.5] - 2026-12-08
+
+### Added
+
+- **DSH Long-Lived Stream Bridge & Native Mid-Turn Steering (`T-0493`)**:
+  - Replaced one-shot `dsh headless` spawns with a persistent Node stream bridge (`dsh headless --patch`) that inherits the host `~/.dsh/profiles/headless/cordis.patch.yml`, keeps workspace `--add-dir` and `--session-id` continuity, and enables native `agent.steer()`, `agent.followup()`, and `agent.cancel()` (`capabilities.live_steer = true`) with automatic fallback to one-shot mode.
+- **Parallel Subagent Dispatch Rule (`T-0492`)**:
+  - Added default-on preference rule `P6` (`parallel-subagents`) across `agentrules/catalog.json`, starter prompts, and provider prompts so multi-item research/coding tasks fan out to parallel subagents cleanly.
+- **Large File Streaming Uploads with Soft-Limit Confirmation (`T-0482`) & Task-Space Guide (`T-0459`, `T-0465`)**:
+  - Added `/api/media/upload/stream` and `/api/agent/v1/media/upload/stream` with 24 MB soft-limit confirmation (`413 UPLOAD_CONFIRM_REQUIRED` / `X-ARK-Confirm-Large`), 2 GB hard cap, and Web inspector confirmation dialog, plus task-space documentation.
+- **Settings Project Info, Agents & AI Hierarchy, Simple Mode Simplification & About Open-Source Link (`T-0487`, `T-0488`, `T-0489`, `T-0494`)**:
+  - Added a unified **Project Info** settings page (name/description editing + archive/delete) available in both Simple and Full modes.
+  - Aligned **Agents & AI** section ordering between Project and Personal ("Just me") views, unified typography, tightened personal API Key rows, added an Open Source repository link in **About**, and hid advanced sections (`agentRules`, `skills`, `worktrees`, `homeFilter`, topbar/menu Inbox, default-collapsed Home Pulse) in Simple Mode.
+  - Moved the Session sidebar `+` context-attach button to the bottom-left composer toolbar while keeping context chips above the input.
+- **Cross-Project Review/Comment Wake, Agent Session Lifecycle & Consistency Gates (`T-0453`, `T-0455`, `T-0466`–`T-0481`, `T-0486`)**:
+  - Added cross-project review/comment/decision wake cursors, Assistant turn-completion detection, automatic GPU queue brief injection, full-lifecycle session token keepalive, distinct `done`/`standby`/`waiting` vs manual `stopped` session status semantics, submitter click-to-session navigation, architecture ratchet checks, and a 6-gate consistency & headless Chromium boot/hot-deploy smoke suite (`scripts/dev/smoke_browser_boot.py`).
+- **Android Native App (`versionCode 78` · `2.3.5` · Cross-Project Isolation, Reply Scroll/Highlight & Status Parity)**:
+  - Isolated cross-project media previews, WebView caches, and `X-ARK-Project-Id` checks (`T-0451`), fixed history notice timestamps and cross-project review history limits (`T-0452`), added exact scroll/expand/highlight for reply & `@mention` jumps (`T-0476`), added cross-project capsule 404 auto-resolution (`T-0478`), aligned session status semantics with Web `shownStatus` (`T-0480`), and completed Android modular architecture refactors & QA guards (`T-0454`).
+
+### Fixed
+
+- **Hot-Deploy ESM Module Recovery & Stale Cache Eviction (`T-0491`)**:
+  - Hardened static asset version mismatch headers (`Cache-Control: no-store`, `X-ARK-Stale-Build: 1`), added Service Worker transient fetch retries and cross-cache stale index eviction, and fixed the `boot.js` recovery race so refreshing right after a hot deploy no longer fails with `Importing a module script failed`.
+- **Settings Project-Switch Freshness & Layout Polish**:
+  - Changed `/api/settings/effective` client cache scope from `account` to `project`, cached per-project `session` permissions in `projectLRU`, and ensured mounted Settings repaints promptly on project switches.
+  - Fixed literal `"null"` rendering in `settingsScopeLine`, left-aligned Skills catalog cards, filtered benign Claude Code `[claude-code:unrecognized_model]` stderr telemetry, and aligned Full Mode onboarding starter cards.
+
 ## [2.3.4] - 2026-12-07
 
 ### Added

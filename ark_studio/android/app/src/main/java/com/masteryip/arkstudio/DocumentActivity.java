@@ -1,3 +1,8 @@
+/*
+ * Copyright (c) 2026 Raymon Yip (MasterYip).
+ * SPDX-License-Identifier: AGPL-3.0-only
+ */
+
 package com.masteryip.arkstudio;
 
 import android.content.Context;
@@ -68,6 +73,7 @@ public final class DocumentActivity extends BaseActivity {
         page.getSettings().setAllowFileAccess(false);
         page.getSettings().setAllowContentAccess(false);
         page.getSettings().setJavaScriptEnabled(true);
+        page.getSettings().setCacheMode(WebSettings.LOAD_NO_CACHE);
         page.setWebViewClient(
                 new WebViewClient() {
                     @Override
@@ -87,7 +93,7 @@ public final class DocumentActivity extends BaseActivity {
                         if (path.matches("/inline/[0-9]{1,18}")) {
                             String asset = "/api/media/" + uri.getLastPathSegment() + "/raw";
                             try {
-                                WebResourceResponse preview = Images.raster(api, asset, 1024, session.projectId);
+                                WebResourceResponse preview = Images.raster(api, asset, 1024, activeMediaProjectId());
                                 return preview == null ? missing() : preview;
                             } catch (Exception unavailable) {
                                 return missing();

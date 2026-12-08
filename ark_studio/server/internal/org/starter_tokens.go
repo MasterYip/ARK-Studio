@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package org
 
 // Home starter-prompt tokens (Go-only, UX-18; one per user and project since

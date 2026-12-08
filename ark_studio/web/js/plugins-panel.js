@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Settings > Personal > Plugins: the built-in views (first-party plugins)
 // and the user's own view plugins: opt in, import (zip / html / js / URL),
 // confirm permissions, enable/disable, remove.  User plugins are stored in

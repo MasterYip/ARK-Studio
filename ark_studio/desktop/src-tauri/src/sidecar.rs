@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The bundled `ark-server` as a private loopback sidecar.
 //!
 //! * Bound to 127.0.0.1 on the preferred port, or on a free port when that

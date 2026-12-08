@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Command ark-worker is the lightweight, zero-AI-CLI standalone workstation
 // bridge for ARK Studio (T-0247 / D-0104, Architecture 2):
 //

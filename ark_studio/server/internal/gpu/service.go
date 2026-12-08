@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package gpu
 
 // service.go is arkstudio/gpu_probe.py: GpuService, the adapter between the

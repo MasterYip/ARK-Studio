@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // User plugin bundles: turn what the user imports (a .zip, a single .html or
 // .js file, or the text fetched from a URL) into { manifest, html }, the one
 // self-contained HTML document the sandbox frame runs.

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Long lists fold instead of scrolling inside the page: the first rows,
 // then a "Show more (N)" button.  An inner scroll area under the page's own
 // scroll catches the wheel as soon as the pointer lands on it (T-0165), so

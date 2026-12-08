@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // The message for a server that did not answer the connect check, from the
 // reason the desktop shell reports (probe.rs): certificate, dns, refused,
 // proxy, timeout, network.

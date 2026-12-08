@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Every feature is always shown: the "Show advanced features" switch is gone.
 import test from "node:test";
 import assert from "node:assert/strict";

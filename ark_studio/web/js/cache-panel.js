@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Settings › Personal › Account: size of the browser's project cache and a
 // "Clear cached data" button (docs/development/client-cache.md).
 import { h } from "./dom.js";

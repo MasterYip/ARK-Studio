@@ -1,3 +1,8 @@
+/*
+ * Copyright (c) 2026 Raymon Yip (MasterYip).
+ * SPDX-License-Identifier: AGPL-3.0-only
+ */
+
 plugins { id 'com.android.application' }
 
 android {
@@ -8,8 +13,8 @@ android {
         applicationId 'com.masteryip.arkstudio'
         minSdk 26
         targetSdk 33
-        versionCode 71
-        versionName '2.3.4'
+        versionCode 78
+        versionName '2.3.5'
         // The app ships English and Chinese; keep library strings to the same languages.
         resourceConfigurations += ['en', 'zh']
     }

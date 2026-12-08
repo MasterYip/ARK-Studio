@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // dispatch.go ports vendor/gpu_server_probe/dispatch.py: build_request and
 // its validators (_gpus, _work_dir, _command, _env), JOB_RE, plus Python's
 // shlex.quote / shlex.join.

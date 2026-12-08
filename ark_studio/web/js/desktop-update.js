@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Notices at the top of Home:
 // * "ARK Studio was updated to 2.x.y" with the key changes, after the
 //   desktop app's first start of a new version (local page of the app).

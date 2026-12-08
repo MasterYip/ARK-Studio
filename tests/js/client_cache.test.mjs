@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
@@ -19,6 +21,11 @@ test("keys separate servers, accounts, schema and projects; never carry credenti
   const b = entryKey({ identity: alice, project: "p2" }, "/api/graph/snapshot?bodies=0");
   assert.notEqual(a, b);
   assert.equal(entryKey({ identity: alice, project: "" }, "/api/bootstrap"), "", "project data needs a project");
+  assert.notEqual(
+    entryKey({ identity: alice, project: "p1" }, "/api/settings/effective"),
+    entryKey({ identity: alice, project: "p2" }, "/api/settings/effective"),
+    "effective settings depend on the active project",
+  );
   assert.ok(entryKey({ identity: alice, project: "" }, "/api/me"), "account data does not");
   assert.equal(normalizeRoute("/api/units?types=a&limit=5&mobile_token=SECRET&ark_project=p1"),
     "/api/units?limit=5&types=a");

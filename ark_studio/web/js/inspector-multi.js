@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // The inspector for several selected nodes: the attributes they share (a
 // field shows the common value, or "Mixed"), tags and topics on all / some
 // of them, and the selected nodes as quick links.  An edit applies to every

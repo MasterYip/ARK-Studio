@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // The desktop download manager (2.1.12): the Downloads window's rows
 // (ark_studio/desktop/ui/downloads-model.js) and how the app wires it up
 // (download_tasks.rs commands, capabilities, the tray, Settings). The list
@@ -106,6 +108,8 @@ test("the strings exist in both languages", () => {
 
 test("the app wires the manager: commands, capabilities, window, tray", () => {
   const lib = read("src-tauri/src/lib.rs");
+  const windowNav = read("src-tauri/src/window_nav.rs");
+  const trayRs = read("src-tauri/src/tray_wiring.rs");
   const tasks = read("src-tauri/src/download_tasks.rs");
   const build = read("src-tauri/build.rs");
   const bundled = JSON.parse(read("src-tauri/capabilities/bundled.json"));
@@ -130,9 +134,9 @@ test("the app wires the manager: commands, capabilities, window, tray", () => {
   assert.ok(bundled.windows.includes("downloads"));
   assert.match(tasks, /fn queue_download\([\s\S]*?same_origin\(&page, &target\)/, "only files of the page's own server");
   // the window only hides; the tray opens it; the shell gives it minimize and close
-  assert.match(lib, /if label == download_tasks::LABEL \{[\s\S]*?w\.hide\(\);[\s\S]*?return;/);
-  assert.match(lib, /"downloads" => off_main\(app, download_tasks::show\)/);
-  assert.match(lib, /label == SETTINGS \|\| label == download_tasks::LABEL/);
+  assert.match(windowNav, /if label == download_tasks::LABEL \{[\s\S]*?w\.hide\(\);[\s\S]*?return;/);
+  assert.match(trayRs, /"downloads" => off_main\(app, download_tasks::show\)/);
+  assert.match(windowNav, /label == SETTINGS \|\| label == download_tasks::LABEL/);
   assert.match(shell, /downloadManager: Object\.freeze\(\{/);
   assert.match(shell, /invoke\("queue_download", \{/);
   // the list file and the jobs survive the page: the app's async runtime, not the page
@@ -148,7 +152,7 @@ test("Settings › Downloads: folder, ask each time, open the window", () => {
   const settings = read("ui/settings.js");
   assert.match(settings, /invoke\("choose_download_dir", \{ reset: false \}\)/);
   assert.match(settings, /downloadAsk: e\.target\.checked/);
-  const lib = read("src-tauri/src/lib.rs");
-  assert.match(lib, /patch\.get\("downloadDir"\)/);
-  assert.match(lib, /patch\.get\("downloadAsk"\)/);
+  const settingsCmds = read("src-tauri/src/commands_settings.rs");
+  assert.match(settingsCmds, /patch\.get\("downloadDir"\)/);
+  assert.match(settingsCmds, /patch\.get\("downloadAsk"\)/);
 });

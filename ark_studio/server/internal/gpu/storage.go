@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package gpu
 
 // storage.go (Go-only, tests/python/contract/go_only.py AUGMENTED

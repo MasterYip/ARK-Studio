@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Sub-agents and background tasks of one agent session, derived from its
 // transcript alone (no extra requests; a resumed session rebuilds the same
 // list).  Two kinds, kept apart everywhere:

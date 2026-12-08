@@ -1,3 +1,8 @@
+/*
+ * Copyright (c) 2026 Raymon Yip (MasterYip).
+ * SPDX-License-Identifier: AGPL-3.0-only
+ */
+
 package com.masteryip.arkstudio;
 
 import android.content.Context;
@@ -55,9 +60,9 @@ public class SimpleReviewHistoryActivity extends BaseActivity {
     private static final String FILTER_REPLY = "reply";
 
     private static final String UNITS_HISTORY_SINGLE_PATH =
-            "/api/units?tags=needs:accepted,needs:sent-back,needs:decided,needs:dismissed&limit=100&slim=1&sort=updated";
+            "/api/units?tags=needs:accepted,needs:sent-back,needs:decided,needs:dismissed&limit=150&slim=1&sort=updated";
     private static final String UNITS_HISTORY_MULTI_PATH =
-            "/api/units?tags=needs:accepted,needs:sent-back,needs:decided,needs:dismissed&limit=20&slim=1&sort=updated";
+            "/api/units?tags=needs:accepted,needs:sent-back,needs:decided,needs:dismissed&limit=60&slim=1&sort=updated";
     private static final String NEEDS_HISTORY_PATH = "/api/needs/history";
     private static final int MAX_ALL_PROJECTS = 12;
     static final int MAX_HISTORY_ITEMS = 100;
@@ -520,15 +525,7 @@ public class SimpleReviewHistoryActivity extends BaseActivity {
     }
 
     private static String extractNeedsOutcome(JSONArray tags) {
-        if (tags == null) return "";
-        for (int i = 0; i < tags.length(); i++) {
-            String t = tags.optString(i, "").trim().toLowerCase(Locale.ROOT);
-            if ("needs:decided".equals(t)) return "decided";
-            if ("needs:accepted".equals(t)) return "accepted";
-            if ("needs:sent-back".equals(t)) return "sent-back";
-            if ("needs:dismissed".equals(t)) return "dismissed";
-        }
-        return "";
+        return SimpleFeedModel.extractNeedsOutcomeTag(tags);
     }
 
     private static void parseNeedsHistory(String pid, String pname, JSONObject resp, List<HistoryEntry> out) {
@@ -556,7 +553,8 @@ public class SimpleReviewHistoryActivity extends BaseActivity {
                     item.optString("who_name"),
                     item.optString("who"));
             String state = item.optString("state", "").trim().toLowerCase(Locale.ROOT);
-            String at = firstNonEmpty(
+            String at = SimpleFeedModel.resolveHistoryNoticeTimestamp(
+                    state,
                     item.optString("at"),
                     item.optString("since"),
                     item.optString("updated_at"));
@@ -968,7 +966,9 @@ public class SimpleReviewHistoryActivity extends BaseActivity {
                 0,
                 entry.rawJson,
                 null);
-        startActivity(SimpleFeedDetailActivity.intent(this, feedItem));
+        boolean jumpComment = FILTER_REPLY.equals(entry.kind) || "mention".equals(entry.kind);
+        long cid = jumpComment ? com.masteryip.arkstudio.model.SimpleCommentModel.extractCommentId(entry.rawJson, "") : -1L;
+        startActivity(jumpComment ? SimpleFeedDetailActivity.intentWithAction(this, feedItem, "", true, cid) : SimpleFeedDetailActivity.intent(this, feedItem));
     }
 
     private static String firstNonEmpty(String... values) {

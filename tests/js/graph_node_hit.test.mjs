@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Run: node --experimental-vm-modules --test tests/js/graph_node_hit.test.mjs
 // Node-graph edge hit testing only samples bezier segments near the pointer;
 // it must pick exactly the edge a full scan of every route's polyline picks.

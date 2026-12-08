@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 import { h, clear, typeColor, statusColor, clamp, copyText } from "./dom.js";
 import { openTopicMenuItem } from "./topic-menu.js";
 import { t, typeLabel, statusLabel, relLabel } from "./i18n.js";

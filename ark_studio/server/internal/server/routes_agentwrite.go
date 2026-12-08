@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package server
 
 import (
@@ -261,8 +263,12 @@ func embeddedImage(body *pyjson.Object) (raw []byte, filename, suffix string, er
 	if len(raw) == 0 {
 		return nil, "", "", apiErr(400, "media upload is empty", "")
 	}
-	if len(raw) > 12*1024*1024 {
-		return nil, "", "", apiErr(413, "embedded media must be 12 MB or smaller", "")
+	soft, hard := uploadLimits()
+	if int64(len(raw)) > soft && !pyjson.Truthy(body.Value("confirm_large")) {
+		return nil, "", "", uploadTooBig(int64(len(raw)), soft, hard)
+	}
+	if len(raw) > 64*1024*1024 {
+		return nil, "", "", apiErr(413, "embedded media above 64 MB must use /api/media/upload/stream", "UPLOAD_TOO_LARGE")
 	}
 	suffix = pytext.Lower(suffixOf(filename))
 	switch suffix {
@@ -324,8 +330,12 @@ func (c *reqCtx) uploadAsset(body *pyjson.Object, actor string) (*pyjson.Object,
 	if len(raw) == 0 {
 		return nil, apiErr(400, "asset upload is empty", "")
 	}
+	soft, hard := uploadLimits()
+	if int64(len(raw)) > soft && !pyjson.Truthy(body.Value("confirm_large")) {
+		return nil, uploadTooBig(int64(len(raw)), soft, hard)
+	}
 	if len(raw) > 64*1024*1024 {
-		return nil, apiErr(413, "asset must be 64 MB or smaller", "")
+		return nil, apiErr(413, "assets above 64 MB must use the streaming upload endpoint", "UPLOAD_TOO_LARGE")
 	}
 	suffix := pytext.Prefix(pytext.Lower(suffixOf(original)), 24)
 	safe := safeAssetRe.ReplaceAllString(original, "_")

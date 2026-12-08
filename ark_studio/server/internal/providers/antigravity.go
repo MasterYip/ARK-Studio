@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package providers
 
 // Antigravity CLI detection (2026-11-30, agy 1.5.20).  Antigravity CLI is

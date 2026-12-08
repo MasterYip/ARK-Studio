@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // The tray window's entries from get_state (ids are the native tray menu's,
 // handled by on_tray_menu in src/lib.rs). Pure: tests/js/desktop_tray.test.mjs.
 

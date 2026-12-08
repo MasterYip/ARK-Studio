@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package gpu
 
 // Job-finished wake-ups (Go only, 2026-11-23): an agent that queued a job

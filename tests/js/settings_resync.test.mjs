@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Settings repaints only for changes to the data it shows, never over
 // unsaved edits (settings-sync-model.js; the 2 s repaint loop of 2026-11-22).
 import assert from "node:assert/strict";
@@ -73,4 +75,14 @@ test("Settings creates a pairing code only while the Mobile section is shown", (
   assert.ok(guard > 0, "auto pairing checks the visible tab");
   assert.ok(guard < body.indexOf("performPairing("), "before it creates a code");
   assert.match(body, /autoPairings\.get\(/, "a repaint reuses the code made before");
+});
+
+test("project switch repaints mounted Settings and caches session permission per project", () => {
+  const app = readFileSync(new URL("../../ark_studio/web/js/app.js", import.meta.url), "utf8");
+  assert.match(app, /if \(S\.tab === "settings" && previous && previous !== S\.project\?\.id\) renderRoute\(/);
+  assert.match(app, /session: S\.session \? \{ \.\.\.S\.session \} : null/);
+  assert.match(app, /const settingsChanged = Boolean\(prevSettingsKey && settingsViewKey\(S\) !== prevSettingsKey\)/);
+  const settings = readFileSync(new URL("../../ark_studio/web/js/views/settings.js", import.meta.url), "utf8");
+  assert.match(settings, /envInputs\.length > 1 \? item\.name : "API Key"/);
+  assert.match(settings, /t\("about\.open_source"\)/);
 });

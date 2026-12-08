@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Push channel for project changes (docs/development/client-cache.md).
 //
 // GET /api/events (server-sent events) announces every committed change with

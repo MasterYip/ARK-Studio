@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // ARK Studio desktop: the Settings page (bundled; tray "Settings…", the
 // local ARK page's "Connect to a server…" and the status page open it).
 import { t, applyI18n } from "./i18n.js";

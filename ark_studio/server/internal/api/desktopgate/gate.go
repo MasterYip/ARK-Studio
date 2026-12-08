@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Package desktopgate restricts a loopback ark-server to the ARK Studio
 // desktop app that started it (Go-only; there is no Python counterpart).
 //

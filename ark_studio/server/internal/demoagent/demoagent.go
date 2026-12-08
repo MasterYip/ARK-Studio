@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Package demoagent ports arkstudio/demo_agent.py, the line-oriented local
 // agent of the built-in "Echo (local demo)" platform (`ark-server
 // demo-agent --prompt ...`).  It is not a model and makes no network calls.

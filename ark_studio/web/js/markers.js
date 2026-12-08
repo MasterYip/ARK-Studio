@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 import { t, hasKey } from "./i18n.js";
 
 // Node markers: the small icons drawn next to a node.  A marker on a node is

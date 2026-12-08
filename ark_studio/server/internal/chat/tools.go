@@ -1,8 +1,11 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package chat
 
 import (
 	"errors"
 	"sort"
+	"strings"
 
 	"arkstudio/go/internal/platform/pyerr"
 
@@ -368,11 +371,22 @@ func (e *Env) executeTool(nameV any, argsV any) (*pyjson.Object, bool, error) {
 func (e *Env) tool(name string, args *pyjson.Object) (*pyjson.Object, error) {
 	level := ""
 	switch name {
-	case "get_context", "search_units", "list_units", "get_unit", "get_neighbors",
-		"list_agent_sessions", "get_agent_session_status":
+	case "get_context", "search_units", "list_units", "get_unit", "get_neighbors":
 		level = "read"
-	case "create_unit", "update_unit", "link_units", "message_agent_session":
+	case "create_unit", "update_unit", "link_units":
 		level = "write"
+	case "list_agent_sessions":
+		if !pyjson.Truthy(args.Value("all_projects")) && !strings.EqualFold(projectArg(args), "all") && projectArg(args) != "*" {
+			level = "read"
+		}
+	case "get_agent_session_status":
+		if projectArg(args) != "" || e.Scope == nil {
+			level = "read"
+		}
+	case "message_agent_session":
+		if projectArg(args) != "" || e.Scope == nil {
+			level = "write"
+		}
 	}
 	var t *Target
 	if level != "" {

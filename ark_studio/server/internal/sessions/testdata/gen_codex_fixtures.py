@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Raymon Yip (MasterYip).
+# SPDX-License-Identifier: AGPL-3.0-only
 """Writes the Codex `exec --json` fixtures of transcript_codex_test.go.
 
 codex_exec_read.jsonl and codex_exec_write.jsonl are real runs of codex-cli

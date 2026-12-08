@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // The Editor (views/editor.js and its node, layout and file modules) loads on
 // demand, so a first visit that starts elsewhere does not download it.  The
 // rest of the app talks to it through these functions; until the module has

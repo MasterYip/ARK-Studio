@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Shared zoom/pan image viewer, used embedded (Editor image tab, inspector
 // preview) and as a floating lightbox (node gallery, sessions, reports).
 //

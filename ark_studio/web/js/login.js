@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Login page helper: carry the pre-login hash route/pairing fragment through
 // the form.  The fragment never reaches the server, so JavaScript is the only
 // place that can preserve `#pair=…` (and `#/overview`) across sign-in.  If this

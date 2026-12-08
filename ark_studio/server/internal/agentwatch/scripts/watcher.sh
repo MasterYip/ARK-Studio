@@ -1,4 +1,6 @@
 #!/bin/sh
+# Copyright (c) 2026 Raymon Yip (MasterYip).
+# SPDX-License-Identifier: AGPL-3.0-only
 # ARK watcher (GET /api/agent/v1/watcher.sh; downloading it needs no token).
 # Prefer `ark-server agent watch --until-update`, which does the same.  To
 # use this script, save it once with your file-writing tool as ark-watch.sh

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Run: node --experimental-vm-modules --test tests/js/plugin_platform_t0354_fixes.test.mjs
 // Regression tests for T-0354 code review fixes:
 //   [P1 #1] ark-plugin-escape spoofing, typingTarget/isTrusted/isComposing, background iframe gating,

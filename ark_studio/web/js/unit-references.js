@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 import { api, projectApi } from "./api.js";
 import { h } from "./dom-core.js";
 import { t } from "./i18n.js";

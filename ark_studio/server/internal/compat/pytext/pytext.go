@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Package pytext reproduces the Python str and re behavior ARK depends on.
 //
 // Traps it covers: len()/slicing count code points, not bytes; str.isspace()

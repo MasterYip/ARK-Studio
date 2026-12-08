@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Card sizing shared by the Mind map and the node graph ("node" layout).
 //
 // Both layouts draw the same card: a coloured bar, a wrapped title, a footer

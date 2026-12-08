@@ -1,3 +1,8 @@
+/*
+ * Copyright (c) 2026 Raymon Yip (MasterYip).
+ * SPDX-License-Identifier: AGPL-3.0-only
+ */
+
 package com.masteryip.arkstudio.model;
 
 import static org.junit.Assert.*;
@@ -1785,6 +1790,31 @@ public class SimpleFeedModelTest {
                 null, null, listRowWithExplicitHumanAuthor, "", "", false);
         assertFalse(previewExplicitHuman.isAgent);
         assertEquals("MasterYip", previewExplicitHuman.label);
+    }
+
+    @Test
+    public void historyNoticeTimestampUsesOriginalSinceForReadAndClearedStates() throws Exception {
+        // Bulk "Mark all read" sets `at` to now on weeks-old replies; History must keep original `since`.
+        assertEquals("2026-11-10T08:00:00Z", SimpleFeedModel.resolveHistoryNoticeTimestamp(
+                "read", "2026-12-08T07:50:00Z", "2026-11-10T08:00:00Z", "2026-11-10T08:00:00Z"));
+        assertEquals("2026-11-15T12:00:00Z", SimpleFeedModel.resolveHistoryNoticeTimestamp(
+                "cleared", "2026-12-08T07:50:00Z", "2026-11-15T12:00:00Z", ""));
+        // Active handling (resolved / answered / done) keeps handling timestamp `at`.
+        assertEquals("2026-12-08T07:50:00Z", SimpleFeedModel.resolveHistoryNoticeTimestamp(
+                "resolved", "2026-12-08T07:50:00Z", "2026-12-07T10:00:00Z", ""));
+        assertEquals("2026-12-08T07:45:00Z", SimpleFeedModel.resolveHistoryNoticeTimestamp(
+                "answered", "2026-12-08T07:45:00Z", "2026-12-07T10:00:00Z", ""));
+        assertEquals("2026-12-08T07:40:00Z", SimpleFeedModel.resolveHistoryNoticeTimestamp(
+                "done", "2026-12-08T07:40:00Z", "2026-12-07T10:00:00Z", ""));
+        // Fallback when `since` is absent on read notices.
+        assertEquals("2026-12-08T07:50:00Z", SimpleFeedModel.resolveHistoryNoticeTimestamp(
+                "read", "2026-12-08T07:50:00Z", "", ""));
+
+        // Lifecycle outcome precedence: accepted > sent-back regardless of tag order.
+        JSONArray tags = new JSONArray().put("needs:sent-back").put("needs:accepted");
+        assertEquals("accepted", SimpleFeedModel.extractNeedsOutcomeTag(tags));
+        JSONArray decidedTags = new JSONArray().put("needs:dismissed").put("needs:decided");
+        assertEquals("decided", SimpleFeedModel.extractNeedsOutcomeTag(decidedTags));
     }
 
     private static SimpleFeedModel.FeedItem makeUnit(String uid, String projectId, String kind, boolean unread) {

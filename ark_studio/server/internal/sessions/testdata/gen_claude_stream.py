@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Raymon Yip (MasterYip).
+# SPDX-License-Identifier: AGPL-3.0-only
 """Writes claude_stream_subagents.jsonl: a Claude Code stream-json run with the
 event shapes seen in real sessions (sub-agents with nested messages, Bash
 tasks in the foreground and background, task progress and notifications,

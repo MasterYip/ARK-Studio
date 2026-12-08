@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // The Inbox: things pushed to ARK from outside (InfoHub, chat, scripts) wait
 // here, outside any project, until the person files them.  The Assistant
 // proposes a project, parent node, line and agent session for each; the

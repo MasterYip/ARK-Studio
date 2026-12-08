@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package server
 
 // gpu_worker_bridge.go connects App.Workers (remoteworker.Hub) to internal/gpu

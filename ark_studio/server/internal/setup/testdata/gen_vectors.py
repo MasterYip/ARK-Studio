@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Raymon Yip (MasterYip).
+# SPDX-License-Identifier: AGPL-3.0-only
 """Regenerate vectors.json from CPython: python -B gen_vectors.py
 
 Random setup profiles and layers built from trap pieces; every vector stores

@@ -1,3 +1,8 @@
+/*
+ * Copyright (c) 2026 Raymon Yip (MasterYip).
+ * SPDX-License-Identifier: AGPL-3.0-only
+ */
+
 package com.masteryip.arkstudio;
 
 import android.view.View;
@@ -133,7 +138,8 @@ public final class SessionMenu {
         String id = run.optString("id", "");
         if (id.isEmpty()) return;
         String title = SessionDialogs.title(run);
-        String status = run.optString("status", run.optString("state", ""));
+        String status = run.has("status")
+                ? Transcript.shownStatus(run) : run.optString("state", "");
         String taskRef = taskRefOf(run);
         String path = "/api/agent-sessions/" + ArkClient.enc(id);
         boolean readOnly = a.session.isReadOnly();
@@ -388,7 +394,8 @@ public final class SessionMenu {
         String projectName = project == null ? "" : project.optString("name", projectId);
         String title = SessionDialogs.title(run);
         String taskRef = taskRefOf(run);
-        String state = run.optString("status", run.optString("state", ""));
+        String state = run.has("status")
+                ? Transcript.shownStatus(run) : run.optString("state", "");
 
         ActionSheet.Builder builder = ActionSheet.with(a);
         if (!projectName.isEmpty()) {

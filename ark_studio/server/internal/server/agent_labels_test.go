@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package server
 
 // Agent names by session (agent_labels.go): "Person/SessionShortName" in
@@ -105,5 +107,41 @@ func TestAgentSessionLabelsAcrossPayloads(t *testing.T) {
 				t.Fatalf("plain write labelled: %v", o)
 			}
 		}
+	}
+}
+
+func TestUnitSubmitterPayloadCrossProjectAndHuman(t *testing.T) {
+	app, projA := authDesktopApp(t)
+	projB := createAuthProject(t, app, "owner", "PredActorV2")
+	sess := startAuthFakeSession(t, app, projB, "owner", "PredActor worker", false)
+	tok, _, err := app.Org.CreateSessionToken(t.Context(), "owner", sess.ID, "write", 3600e9)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agentH := map[string]string{"Authorization": "Bearer " + tok, "X-ARK-Project": projA}
+	res := mustOK(t, gpuCall(t, app, "POST", "/api/agent/v1/units", map[string]any{
+		"type":        "artifact",
+		"title":       "Cross-project report",
+		"body":        "## Summary\nok",
+		"status":      "review",
+		"review_note": "See [Summary](#summary).",
+	}, agentH), "create cross-project unit")
+	uid := res.body["unit"].(map[string]any)["uid"].(string)
+
+	got := mustOK(t, gpuCall(t, app, "GET", "/api/units/"+uid, nil, asIn(app, "owner", projA)), "get unit")
+	sub, _ := got.body["unit"].(map[string]any)["submitter"].(map[string]any)
+	if sub == nil || sub["session"] != sess.ID || sub["session_project"] != projB || sub["is_agent"] != true {
+		t.Fatalf("unexpected cross-project submitter payload: %#v", sub)
+	}
+
+	// Pure human unit returns is_agent=false and nil session.
+	hRes := mustOK(t, gpuCall(t, app, "POST", "/api/units", map[string]any{
+		"type": "task", "title": "Human task",
+	}, asIn(app, "owner", projA)), "create human unit")
+	hUID := hRes.body["unit"].(map[string]any)["uid"].(string)
+	hGot := mustOK(t, gpuCall(t, app, "GET", "/api/units/"+hUID, nil, asIn(app, "owner", projA)), "get human unit")
+	hSub, _ := hGot.body["unit"].(map[string]any)["submitter"].(map[string]any)
+	if hSub == nil || hSub["is_agent"] != false || hSub["session"] != nil {
+		t.Fatalf("unexpected human submitter payload: %#v", hSub)
 	}
 }

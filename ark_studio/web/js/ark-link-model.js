@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Links in rich text that point at this ARK server open inside the app
 // (ark-links.js); only links to other sites open a new tab or, in the
 // desktop app, the system browser.  DOM-free so Node's test runner can import

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 import { h, clear, fmtDateTime, richText } from "./dom.js";
 import { api } from "./api.js";
 import { t } from "./i18n.js";

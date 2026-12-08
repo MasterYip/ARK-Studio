@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // The Downloads window's rows (src/download_tasks.rs downloads_list).
 // Pure: tests/js/desktop_downloads.test.mjs.
 

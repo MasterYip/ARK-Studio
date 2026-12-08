@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Node attachments as Editor sources.  Kept apart from views/editor.js so the
 // inspector and the graph can use them without loading the Editor.
 import { baseName, viewerFor } from "./editor-model.js";

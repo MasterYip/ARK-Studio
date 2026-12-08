@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Direct UI locator, spotlight highlight & Assistant action chips (T-0336).
 // Kept free of heavy UI imports so assistant-response, chat and session-dock
 // can import it without cycles.

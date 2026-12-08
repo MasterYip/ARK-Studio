@@ -990,4 +990,8 @@
     <string name="simple_sync_new_items">↻ 有 %1$d 条新动态 · 点击刷新</string>
     <string name="simple_sync_list_updated">↻ 列表状态已更新 · 点击重排</string>
     <string name="simple_card_status_handled">已处理</string>
+    <string name="simple_unit_not_found">未找到节点 %1$s（当前及可访问工程中均无此节点）</string>
+    <string name="simple_unit_pick_project">选择 %1$s 所属工程</string>
+    <string name="run_standby">待命</string>
+    <string name="run_waiting">等你回复</string>
 </resources>

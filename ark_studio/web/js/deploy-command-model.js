@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Pure, dependency-free model for generating one-line `install.sh` deployment
 // commands for remote ARK servers and worker nodes (Settings → Project → Resources).
 

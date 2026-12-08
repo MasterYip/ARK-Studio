@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package resources
 
 // Machines (Go only, 2026-11-24): one shared connection record per machine,

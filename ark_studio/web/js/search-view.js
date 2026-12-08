@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Workbench "Search" view (VS Code style): one query over node text
 // (/api/search/nodes) and project files (/api/workspace/grep) with match
 // case / whole word / regex toggles and files-to-include/exclude, results

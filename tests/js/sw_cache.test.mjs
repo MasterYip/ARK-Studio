@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
@@ -54,7 +56,7 @@ test("versioned modules reuse exact cached releases and never mix offline versio
   assert.equal(await (await w.request("./js/app.js?v=a")).text(), "release-a");
   assert.equal(w.calls, 1);
   assert.equal((await w.request("./js/app.js?v=b")).type, "error");
-  assert.equal(w.calls, 2);
+  assert.equal(w.calls, 4); // 1 for v=a + 1 initial + 2 transient retries for v=b
 });
 
 test("a mismatched release URL is never retained under the old version", async () => {
@@ -168,5 +170,58 @@ test("install still calls skipWaiting when precache fails during sign-out or rol
   w.handlers.install({ waitUntil(value) { installed = value; } });
   await installed;
   assert.equal(skipped, true);
+});
+
+test("versioned static module retries transient network errors and 503 during hot-deploy", async () => {
+  const w = worker();
+  let attempts = 0;
+  w.fetch = async () => {
+    attempts += 1;
+    if (attempts === 1) throw new Error("connection reset during restart");
+    if (attempts === 2) return new Response("restarting", { status: 503 });
+    return javascript("release-v2");
+  };
+  const res = await w.request("./js/app.js?v=v2");
+  assert.equal(attempts, 3);
+  assert.equal(res.status, 200);
+  assert.equal(await res.text(), "release-v2");
+  assert.ok(await w.caches.match("https://ark.test/prefix/js/app.js?v=v2"));
+});
+
+test("stale-build response (X-ARK-Stale-Build: 1) evicts cached INDEX across all shell caches and is never stored under old ?v=", async () => {
+  const w = worker();
+  const prevCache = await w.caches.open("ark-shell-v648");
+  await prevCache.put("https://ark.test/prefix/index.html", new Response('<meta name="ark-build" content="old">', { headers: { "Content-Type": "text/html" } }));
+  const curCache = await w.caches.open("ark-shell-v649");
+  await curCache.put("https://ark.test/prefix/index.html", new Response('<meta name="ark-build" content="old">', { headers: { "Content-Type": "text/html" } }));
+
+  w.fetch = async () => new Response("export const fresh = 1;", {
+    status: 200,
+    headers: {
+      "Content-Type": "text/javascript",
+      "Cache-Control": "no-store",
+      "X-ARK-Stale-Build": "1",
+      "X-ARK-Build": "new",
+    },
+  });
+  const res = await w.request("./js/views/settings.js?v=old");
+  assert.equal(res.status, 200);
+  assert.equal(await w.caches.match("https://ark.test/prefix/js/views/settings.js?v=old"), undefined);
+  assert.equal(await prevCache.match("https://ark.test/prefix/index.html"), undefined);
+  assert.equal(await curCache.match("https://ark.test/prefix/index.html"), undefined);
+});
+
+test("login redirect on static or navigation clears INDEX across all older ark-shell caches", async () => {
+  const w = worker();
+  const prevCache = await w.caches.open("ark-shell-v648");
+  await prevCache.put("https://ark.test/prefix/index.html", new Response('<meta name="ark-build" content="old">', { headers: { "Content-Type": "text/html" } }));
+  const loginRes = new Response("<form class='login-form'></form>", { headers: { "Content-Type": "text/html" } });
+  Object.defineProperty(loginRes, "redirected", { value: true });
+  Object.defineProperty(loginRes, "url", { value: "https://ark.test/prefix/login?next=%2F" });
+  w.fetch = async () => loginRes;
+
+  const res = await w.request("./js/app.js?v=old");
+  assert.equal(res.status, 401);
+  assert.equal(await prevCache.match("https://ark.test/prefix/index.html"), undefined);
 });
 

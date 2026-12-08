@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Package promptlib keeps the custom prompts of the Home prompt library
 // (2026-11-22): prompts a person writes for their coding agents, in their
 // own scope or, written by a project admin, the project's.  The built-in

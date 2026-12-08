@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Finished sessions the person has not opened yet (GET/POST
 // /api/agent-sessions/notices): keeps ctx.S.sessionNotices fresh, paints the
 // bubbles on Execute and Runs (app.js syncSessionBubbles), marks the session

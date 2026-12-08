@@ -1,3 +1,8 @@
+/*
+ * Copyright (c) 2026 Raymon Yip (MasterYip).
+ * SPDX-License-Identifier: AGPL-3.0-only
+ */
+
 package com.masteryip.arkstudio;
 
 import android.app.Activity;
@@ -9,6 +14,7 @@ import android.widget.Toast;
 import com.masteryip.arkstudio.api.ApiException;
 import com.masteryip.arkstudio.data.AccountSession;
 import com.masteryip.arkstudio.model.NotifyFeed;
+import com.masteryip.arkstudio.model.SimpleCommentModel;
 import com.masteryip.arkstudio.platform.Accounts;
 
 import org.json.JSONObject;
@@ -29,13 +35,20 @@ public final class NotifyOpenActivity extends Activity {
     static final String EXTRA_UNIT_TYPE = "notify_unit_type";
     static final String EXTRA_TITLE = "notify_title";
     static final String EXTRA_SCROLL_TO_COMMENTS = "notify_scroll_comments";
+    static final String EXTRA_TARGET_COMMENT_ID = "notify_target_comment_id";
 
     public static Intent intent(Context c, String server, NotifyFeed.Item item) {
-        return new Intent(c, NotifyOpenActivity.class)
+        Intent in = new Intent(c, NotifyOpenActivity.class)
                 .putExtra(EXTRA_SERVER, server).putExtra(EXTRA_PROJECT, item.projectId)
                 .putExtra(EXTRA_TYPE, item.linkType).putExtra(EXTRA_REF, item.linkRef)
                 .putExtra(EXTRA_UNIT_TYPE, item.unitType).putExtra(EXTRA_TITLE, item.title)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        if (NotifyFeed.KIND_REPLY.equals(item.kind) && "unit".equals(item.linkType)) {
+            in.putExtra(EXTRA_SCROLL_TO_COMMENTS, true);
+            long cid = SimpleCommentModel.parseCommentIdFromKey(item.id);
+            if (cid > 0) in.putExtra(EXTRA_TARGET_COMMENT_ID, cid);
+        }
+        return in;
     }
 
     /** A project summary: Home of that project. */
@@ -112,6 +125,7 @@ public final class NotifyOpenActivity extends Activity {
                         ? active.projectName
                         : effectiveProj);
         boolean scrollToComments = in.getBooleanExtra(EXTRA_SCROLL_TO_COMMENTS, false);
+        long targetCommentId = in.getLongExtra(EXTRA_TARGET_COMMENT_ID, -1L);
         boolean simple = UiModeStore.isSimpleMode(this, active);
         Intent home = ShellActivity.intent(this, simple ? ShellActivity.SIMPLE_TAB_FEED : ShellActivity.TAB_HOME)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -133,8 +147,11 @@ public final class NotifyOpenActivity extends Activity {
                         ref,
                         in.getStringExtra(EXTRA_TITLE),
                         in.getStringExtra(EXTRA_UNIT_TYPE));
-                if (scrollToComments) {
+                if (scrollToComments || targetCommentId > 0) {
                     target.putExtra(SimpleFeedDetailActivity.EXTRA_SCROLL_TO_COMMENTS, true);
+                }
+                if (targetCommentId > 0) {
+                    target.putExtra(SimpleFeedDetailActivity.EXTRA_TARGET_COMMENT_ID, targetCommentId);
                 }
             } else {
                 target = SimpleFeedDetailActivity.isReviewGroupRef(ref)

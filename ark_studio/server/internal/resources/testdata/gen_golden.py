@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Raymon Yip (MasterYip).
+# SPDX-License-Identifier: AGPL-3.0-only
 """Regenerate golden.json and setup/ for go/internal/resources (Python reference).
 
     python -B go/internal/resources/testdata/gen_golden.py      (from the repo root)

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // What the camera does after the shown node set changed (a filter change,
 // a refresh): keep it while the view still shows nodes, fit when it shows
 // none.  Used by the 2D graph (graph.js) and the 3D view (graph3d.js).

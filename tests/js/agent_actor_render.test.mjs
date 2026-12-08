@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Agents are shown as "Person/SessionShortName" wherever an actor is named
 // (agent_labels.go, agent-names.js).  A view that prints an agent actor by
 // hand ("agent:" stripped, or actorLabel without the row's label) shows the

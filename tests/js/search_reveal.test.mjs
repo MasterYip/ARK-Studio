@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Search: a node hit opens the node details at the comment or body text it is in.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";

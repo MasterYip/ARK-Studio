@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Run: node --experimental-vm-modules --test tests/js/filter_group_model.test.mjs
 // Filter chip groups: Only this / Select all / Invert (a chip's menu, Alt+click)
 // for the filter rail's groups and Needs you's filter bar.

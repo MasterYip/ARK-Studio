@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package providers
 
 // Usage limits an agent CLI reports (D-0064): how much of a plan's window

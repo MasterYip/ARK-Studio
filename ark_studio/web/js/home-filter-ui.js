@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // "Home shows" controls (home-filter-model.js): the line under the Home title
 // that says how many nodes the header graph draws, the dialog it opens, and
 // the same fields in Settings › Display.

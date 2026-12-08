@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package server
 
 // Standby mode (Go only, docs/deploy/standby.md): ARK_READ_ONLY=1 serves a

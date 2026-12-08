@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Node markers (web/js/markers.js): groups, one marker per exclusive group,
 // toggle semantics of the marker menu, removal and the settings check.
 import assert from "node:assert/strict";

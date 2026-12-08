@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Tasks → Sessions workspace: session rail, real conversation thread, details rail.
 //
 // The transport is line-buffered stdout/stderr, so the thread renders complete
@@ -51,7 +53,7 @@ import {
 } from "./remote-worker-card.js";
 import { handoffMenuItems, messageForkButton } from "./session-handoff.js";
 import { openContextMenu, contextMenuOpen } from "./context-menu.js";
-import { closeDeleteItems, stopBackgroundItems } from "./session-menu.js";
+import { closeDeleteItems, sessionRowMenuItems, stopBackgroundItems } from "./session-menu.js";
 import { longPressMenu, swipeDownToClose, watchKeyboard } from "./session-touch.js";
 import { loadBlocks, toggleBlock } from "./session-sidebar-model.js";
 import { openTranscript } from "./session-library.js";
@@ -250,14 +252,15 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
 
   const listCount = h("span", { class: "sw-count" });
   const groupBar = h("div", { class: "sw-group-summary hidden" });
-  const listBody = h("div", { class: "sw-list" });
+  let hoveringList = false;
+  const listBody = h("div", { class: "sw-list", onpointerenter: () => { hoveringList = true; }, onpointerleave: () => { hoveringList = false; } });
   const searchInput = h("input", {
     class: "input sw-search", type: "search", value: query,
     placeholder: t("session.rail.search_placeholder"), "aria-label": t("session.rail.search_label"),
     oninput: (event) => {
       query = event.target.value;
       S.sessionQuery = query;
-      paintList();
+      paintList({ force: true });
     },
   });
   const filterButtons = {};
@@ -269,7 +272,7 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
         filter = id;
         S.sessionFilter = id;
         for (const [key, item] of Object.entries(filterButtons)) item.classList.toggle("on", key === id);
-        paintList();
+        paintList({ force: true });
       },
     }, t(labelKey));
     filterButtons[id] = button;
@@ -277,7 +280,7 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
   }
   const groupSelect = h("select", {
     class: "select sw-group-select", "aria-label": t("session.rail.group_label"),
-    onchange: (event) => { groupBy = event.target.value; S.sessionGroupBy = groupBy; paintList(); },
+    onchange: (event) => { groupBy = event.target.value; S.sessionGroupBy = groupBy; paintList({ force: true }); },
   }, GROUPS.map(([id, labelKey]) => h("option", { value: id, selected: groupBy === id },
     t("session.rail.group_option", { label: t(labelKey) }))));
 
@@ -539,7 +542,7 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
     mainData = null;
     pageLimit = PAGE_BLOCKS;
     activityChips.update([], { session: null });
-    paintList();
+    paintList({ force: true });
     paintMain();
     paintSide();
     ctx.updateTopbar?.();
@@ -641,7 +644,7 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
 
   function sessionSignature(items) {
     return items.map((session) => [
-      session.id, session.status, session.title || "", session.last_activity_at,
+      session.id, session.status, session.closed ? 1 : 0, session.user_ended ? 1 : 0, session.title || "", session.last_activity_at,
       session.exit_code, session.error, session.counts?.stdout || 0, session.counts?.stderr || 0,
       session.turn_end?.at || "", JSON.stringify(session.busy || null),
     ].join(":")).join("|");
@@ -792,12 +795,12 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
   // open on them (the repaint would close or drop it).
   let renaming = false;
   let heldPaint = false;
-  function held() {
-    if (!renaming && !contextMenuOpen()) return false;
+  function held(includeHover = false) {
+    if (!renaming && !contextMenuOpen() && !(includeHover && hoveringList)) return false;
     if (!heldPaint) {
       heldPaint = true;
       const retry = setInterval(() => {
-        if (renaming || contextMenuOpen()) return;
+        if (renaming || contextMenuOpen() || hoveringList) return;
         clearInterval(retry);
         heldPaint = false;
         paintList();
@@ -807,8 +810,8 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
     return true;
   }
 
-  function paintList() {
-    if (held()) return;
+  function paintList({ force = false } = {}) {
+    if (!force && held(true)) return;
     clear(listBody);
     const visible = filterSessions(sessions, { query, filter });
     const convs = external.conversations();
@@ -846,7 +849,7 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
             event.stopPropagation();
             if (expandedFamilies.has(root.id)) expandedFamilies.delete(root.id);
             else expandedFamilies.add(root.id);
-            paintList();
+            paintList({ force: true });
           },
         },
           icon("chevron", "sm"),
@@ -864,7 +867,7 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
           onclick: () => {
             if (collapsed) collapsedGroups.delete(group.id);
             else collapsedGroups.add(group.id);
-            paintList();
+            paintList({ force: true });
           },
         },
           icon("chevron", "sm"),
@@ -965,12 +968,8 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
       onclick: () => select(session.id),
       oncontextmenu: (event) => {
         event.preventDefault();
-        openContextMenu({ x: event.clientX, y: event.clientY, returnFocus: event.currentTarget, items: [
-          { label: t("session.menu.rename"), icon: "edit", onClick: () => renameRow(session) },
-          storedContexts[session.id] ? { label: t("ctx.view"), icon: "file", onClick: () => openTranscript(storedContexts[session.id]) } : null,
-          { label: t("session.copy_id"), icon: "copy", onClick: () => copyText(session.id) },
-          ...closeDeleteItems(ctx, session, sessionTitle(session)),
-        ].filter(Boolean) });
+        event.stopPropagation();
+        openContextMenu({ x: event.clientX, y: event.clientY, returnFocus: event.currentTarget, target: event.currentTarget, items: sessionRowMenuItems(ctx, session, { title: sessionTitle(session), onRename: () => renameRow(session), storedContext: storedContexts[session.id], onViewTranscript: () => openTranscript(storedContexts[session.id]), copyText }) });
       },
       onkeydown: (event) => {
         if (event.key === "F2") { event.preventDefault(); renameRow(session); }
@@ -1010,7 +1009,7 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
           : null,
         session.task_ref ? h("span", { class: "sw-mini-tag task" }, session.task_ref) : h("span", { class: "sw-cwd" }, sessionCwd(session)),
         h("span", { class: "spacer" }),
-        active ? h("span", { class: "sw-stream-hint" }, h("i"), t("session.tag.live")) : h("span", { class: "sw-ended" }, statusText(session.status))));
+        active ? h("span", { class: "sw-stream-hint" }, h("i"), t("session.tag.live")) : h("span", { class: "sw-ended" }, statusText(shownStatus(session, activityOf(session))))));
   }
 
   // ------------------------------------------------------------------- main
@@ -1188,10 +1187,10 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
     ].filter(Boolean);
   }
 
-  function openSessionMenu(x, y, returnFocus = null) {
-    const session = current();
+  function openSessionMenu(x, y, returnFocus = null, targetSession = null) {
+    const session = targetSession || current();
     if (!session) return;
-    openContextMenu({ x, y, items: sessionMenuItems(session), returnFocus });
+    openContextMenu({ x, y, items: sessionMenuItems(session), returnFocus, target: targetSession ? returnFocus : null });
   }
 
   mainHeader.tabIndex = -1;
@@ -1433,8 +1432,8 @@ export function renderSessionWorkspace(ctx, { onLaunch, tasks = [], related: rel
         },
         oncontextmenu: item?.kind === "agent" ? null : (event) => {
           event.preventDefault();
-          if (item?.kind === "session" && selectedId !== id) { event.currentTarget.click(); return; }
-          openSessionMenu(event.clientX, event.clientY, event.currentTarget);
+          event.stopPropagation();
+          openSessionMenu(event.clientX, event.clientY, event.currentTarget, item?.kind === "session" ? sessions.find((s) => s.id === id) || null : null);
         },
       },
         status ? h("i", { class: `sa-dot ${status}` }) : icon(item?.kind === "session" ? "git" : "message", "sm"),

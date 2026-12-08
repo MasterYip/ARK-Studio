@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Phase 1 of the Unified Guidance System (T-0427):
 // Zero-fork, VSCode-Walkthrough-style single-path setup panel for Simple Mode.
 // Linear sequence:
@@ -166,7 +168,7 @@ export function renderOnboardingWalkthrough(ctx, { onUnlock = null } = {}) {
     if (!destroyed && root.isConnected) render();
   };
 
-  const finishOnboarding = ({ startTour = true } = {}) => {
+  const finishOnboarding = ({ startTour = true, openSession = false } = {}) => {
     stopPolling();
     destroyed = true;
     saveOnboardingRecord(storage, user, {
@@ -180,6 +182,12 @@ export function renderOnboardingWalkthrough(ctx, { onUnlock = null } = {}) {
     } else {
       ctx.renderTopbar?.();
       ctx.refresh?.();
+    }
+    if (openSession) {
+      setTimeout(() => {
+        if (typeof ctx.openSessionSidebar === "function") ctx.openSessionSidebar();
+        else ctx.navigateWorkspace?.("execute", "sessions");
+      }, 120);
     }
   };
 
@@ -253,7 +261,7 @@ export function renderOnboardingWalkthrough(ctx, { onUnlock = null } = {}) {
 
   const renderStep1ArkConfig = (flow) => {
     const status = S._onboardingArkStatus;
-    const rows = status ? orderedRows(status).filter((r) => r.id !== "project_setup" && r.id !== "assistant_key") : [];
+    const rows = status ? orderedRows(status).filter((r) => r.id !== "project_setup") : [];
     const entry = arkConfigEntry(status?.mode || "local");
     const copied = copiedSteps.has("ark_config");
 
@@ -370,7 +378,7 @@ export function renderOnboardingWalkthrough(ctx, { onUnlock = null } = {}) {
             ctx.applyBootstrap?.(await api.bootstrap({ fresh: true }));
           } catch { /* non-fatal */ }
         }
-        toast(t("project.toast.created", { name: title }), "ok");
+        toast(t("onboard.wt.project.created_ready", { name: title }), "ok");
         viewingStep = null;
         ctx.renderTopbar?.();
         await fetchProjectSetup();
@@ -545,6 +553,13 @@ export function renderOnboardingWalkthrough(ctx, { onUnlock = null } = {}) {
       },
     }, icon("copy", "sm"), t(copied ? "onboard.wt.team.copied_cta" : "onboard.wt.team.copy_cta"));
 
+    const openSessionBtn = h("button", {
+      class: "btn ghost",
+      type: "button",
+      "data-wt-open-session": "1",
+      onclick: () => finishOnboarding({ startTour: false, openSession: true }),
+    }, icon("terminal", "sm"), t("onboard.wt.team.open_session_cta"));
+
     const enterBtn = h("button", {
       class: `btn ${copied ? "primary onboard-wt-primary-cta" : "ghost"}`,
       type: "button",
@@ -566,7 +581,7 @@ export function renderOnboardingWalkthrough(ctx, { onUnlock = null } = {}) {
         h("div", null,
           h("strong", null, t("onboard.wt.team.hint_title")),
           h("p", null, t("onboard.wt.team.hint_body")))),
-      h("div", { class: "onboard-wt-actions" }, copyTeamBtn, enterBtn),
+      h("div", { class: "onboard-wt-actions" }, copyTeamBtn, openSessionBtn, enterBtn),
       h("div", { class: "onboard-wt-foot" },
         h("span", { class: "muted" }, t("onboard.wt.shared_token_note")),
         h("span", { class: "muted" }, t("onboard.wt.team.tour_next_note"))));

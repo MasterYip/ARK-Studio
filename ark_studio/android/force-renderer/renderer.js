@@ -1,3 +1,8 @@
+/*
+ * Copyright (c) 2026 Raymon Yip (MasterYip).
+ * SPDX-License-Identifier: AGPL-3.0-only
+ */
+
 import "../document-renderer/compat.js";
 import { GraphView, graphLayoutOf } from "../../web/js/graph.js";
 import { h, clear } from "../../web/js/dom.js";

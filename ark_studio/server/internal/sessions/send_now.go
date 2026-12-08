@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package sessions
 
 import (
@@ -156,6 +158,18 @@ func (m *Manager) SendSteerNow(h *Hooks, id, steerID, actor string) (*pyjson.Obj
 		// An Antigravity ACP server: non-destructive mid-turn session/prompt
 		// steer, or starts the next turn when waiting (antigravity_acp.go).
 		got, err := m.antigravityACPSend(s, text, entries, display, item)
+		if err != nil {
+			return nil, serr("could not send the message: "+err.Error(), 409, "")
+		}
+		m.mu.Lock()
+		out := m.publicLocked(s, true)
+		m.mu.Unlock()
+		return pyjson.NewObject("session", out, "steer", steerPublic(item), "mode", got), nil
+	}
+	if m.IsActive(s) && m.isDSHStream(s) {
+		// A long-lived DSH stream process: non-destructive mid-turn steer,
+		// or starts the next turn when waiting (dsh_stream.go).
+		got, err := m.dshStreamSend(s, text, entries, display, item)
 		if err != nil {
 			return nil, serr("could not send the message: "+err.Error(), 409, "")
 		}

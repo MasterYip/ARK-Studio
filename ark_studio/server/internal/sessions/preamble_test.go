@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package sessions
 
 import (
@@ -102,6 +104,11 @@ func TestProviderProfileGuidanceAutoCompose(t *testing.T) {
 			model:    "gpt-5-codex",
 			wants:    []string{"Provider workflow (Codex)", "spawn_agent"},
 		},
+		{
+			platform: "dsh",
+			model:    "deepseek-reasoner",
+			wants:    []string{"Provider workflow (DeepSeek Harness)", "subagent", "POST /api/agent-sessions"},
+		},
 	}
 	for _, tc := range cases {
 		s := &Session{ID: "s_prov1", Meta: pyjson.NewObject("access_mode", "full_access", "platform", tc.platform, "model", tc.model)}
@@ -125,8 +132,11 @@ func TestProviderProfileGuidanceAutoCompose(t *testing.T) {
 	if strings.Contains(outClaudeAgy, "Gemini on Antigravity") {
 		t.Errorf("non-Gemini Antigravity session should not include Gemini model note:\n%s", outClaudeAgy)
 	}
-	// Unknown platform adds no provider guidance lines.
-	if got := providerProfileGuidance("custom-cli", "", "read_only"); len(got) != 0 {
-		t.Errorf("unknown platform got %v, want empty", got)
+	// Unknown non-empty platform receives generic parallelization guidance; empty platform adds none.
+	if got := providerProfileGuidance("custom-cli", "", "read_only"); len(got) == 0 || !strings.Contains(strings.Join(got, "\n"), "Provider workflow:") {
+		t.Errorf("unknown platform got %v, want generic fallback guidance", got)
+	}
+	if got := providerProfileGuidance("", "", "read_only"); len(got) != 0 {
+		t.Errorf("empty platform got %v, want empty", got)
 	}
 }

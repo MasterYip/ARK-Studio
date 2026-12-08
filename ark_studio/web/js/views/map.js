@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 import { h, clear, emptyState, typeColor, statusColor } from "../dom.js";
 import { t, typeLabel, statusLabel, impLabel, locale } from "../i18n.js";
 import { icon } from "../icons.js";

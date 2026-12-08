@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Settings › Proxy (no DOM): the three modes, checking a custom proxy and
 // the direct-connection list as typed, and whether a saved setting still
 // waits for a restart. The app checks the same again (src-tauri/src/proxy.rs).

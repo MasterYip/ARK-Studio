@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Splitting and merging projects.  Agents propose plans through the agent
 // API; a person opens a plan from its decision node ("?move_plan=<id>"
 // link), checks the summary and approves, approves and moves, or rejects.

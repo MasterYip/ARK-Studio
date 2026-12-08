@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // The Editor's Explorer is one panel with stacked, collapsible sections
 // (VS Code style): Files, Outline, Timeline and Search.  This module keeps
 // their state (collapsed, sizes, the maximized one) and the resize math;

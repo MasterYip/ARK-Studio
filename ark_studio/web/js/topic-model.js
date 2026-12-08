@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Pure helpers for topic units (a node that holds a curated subgraph).
 // DOM-free (tests/js/topic_model.test.mjs).
 import { GraphFilterIndex, nodeTimeSpan } from "./graph-filter.js";

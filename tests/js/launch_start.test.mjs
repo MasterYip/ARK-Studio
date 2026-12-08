@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Run: node --experimental-vm-modules --test tests/js/launch_start.test.mjs
 // The Run dialog's "Start" option (T-0121): the options are the Home prompt
 // library (pins first, built-ins, custom prompts) plus "free"; the default

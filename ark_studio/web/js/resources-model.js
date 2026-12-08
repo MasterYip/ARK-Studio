@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Resources graph model: turns GET /api/resources/graph into device cards
 // (with resource rows), links between devices and utilisation figures.
 // Pure (no DOM) so tests can check grouping, filters and maths.

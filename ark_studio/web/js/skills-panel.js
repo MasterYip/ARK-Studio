@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Settings > Skills: discover the ARK-native protocol layer and render its
 // templates.  Read-only except for an explicit "create task" action; all skill
 // state lives in arkstudio/skills and the project, never in this browser.
@@ -96,7 +98,7 @@ export function renderSkillsPanel(ctx) {
 
   const renderSkillCard = (skill) => {
     const source = skill.source || {};
-    const actions = h("div", { class: "row tight", style: { flexWrap: "wrap", justifyContent: "flex-end" } });
+    const actions = h("div", { class: "skill-card-actions" });
     for (const template of skill.templates || []) {
       actions.appendChild(h("button", {
         class: "ghost-btn sm", type: "button",
@@ -114,22 +116,21 @@ export function renderSkillsPanel(ctx) {
         onclick: () => createTask(skill),
       }, icon("plus", "sm"), t("skills.create_task")));
     }
-    const details = h("details", { class: "settings-lead" },
-      h("summary", { style: { cursor: "pointer" } }, t("skills.source_mapping")),
-      h("div", { style: { marginTop: "6px" } },
+    const details = h("details", { class: "skill-card-details" },
+      h("summary", null, t("skills.source_mapping")),
+      h("div", { class: "skill-card-meta" },
         h("div", null, `${source.upstream || "?"} · ${source.license || "?"} · ${source.upstream_ref || ""}`),
         h("div", null, t("skills.adapted_list", { items: (source.adapted || []).join("; ") || "—" })),
         h("div", null, t("skills.referenced_only", { items: (source.referenced_only || []).join("; ") || "—" })),
         h("div", null, `API: ${(skill.endpoints || []).join(" · ")}`)));
-    return h("div", { class: "shortcut-row", style: { alignItems: "flex-start" } },
-      h("div", { style: { minWidth: "0" } },
-        h("div", { class: "row tight" },
-          h("div", { class: "physics-name" }, skillName(skill)),
-          h("span", { class: "pill ok" }, t("skills.adapted")),
-          h("span", { class: "pill" }, skill.version)),
-        h("div", { class: "physics-hint" }, skillText(skill, "summary", skill.summary)),
-        details),
-      actions);
+    return h("div", { class: "skill-card" },
+      h("div", { class: "skill-card-head" },
+        h("span", { class: "skill-card-title" }, skillName(skill)),
+        h("span", { class: "pill ok" }, t("skills.adapted")),
+        h("span", { class: "pill" }, skill.version)),
+      h("div", { class: "skill-card-desc" }, skillText(skill, "summary", skill.summary)),
+      actions,
+      details);
   };
 
   const renderCatalog = (data) => {

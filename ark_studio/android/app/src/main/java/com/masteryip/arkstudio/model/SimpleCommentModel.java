@@ -1,3 +1,8 @@
+/*
+ * Copyright (c) 2026 Raymon Yip (MasterYip).
+ * SPDX-License-Identifier: AGPL-3.0-only
+ */
+
 package com.masteryip.arkstudio.model;
 
 import org.json.JSONArray;
@@ -248,12 +253,110 @@ public final class SimpleCommentModel {
         return commentId;
     }
 
-    private static boolean matchesThread(CommentThread thread, long commentId) {
-        if (thread.root.id == commentId) return true;
-        for (CommentNode r : thread.replies) {
-            if (r.id == commentId) return true;
+    /** Finds the {@link CommentNode} with the given {@code commentId} across active and resolved threads. */
+    public static CommentNode findCommentNode(GroupedComments grouped, long commentId) {
+        if (grouped == null || commentId <= 0) return null;
+        for (CommentThread t : grouped.activeThreads) {
+            CommentNode found = findInThread(t, commentId);
+            if (found != null) return found;
         }
-        return false;
+        for (CommentThread t : grouped.resolvedThreads) {
+            CommentNode found = findInThread(t, commentId);
+            if (found != null) return found;
+        }
+        return null;
+    }
+
+    private static CommentNode findInThread(CommentThread thread, long commentId) {
+        if (thread == null) return null;
+        if (thread.root.id == commentId) return thread.root;
+        for (CommentNode r : thread.replies) {
+            if (r.id == commentId) return r;
+        }
+        return null;
+    }
+
+    private static boolean matchesThread(CommentThread thread, long commentId) {
+        return findInThread(thread, commentId) != null;
+    }
+
+    /**
+     * Extracts a positive numeric unit comment ID from a board/history/notification payload or key
+     * (supporting {@code comment_id}, numeric {@code id}, {@code c:<id>}, {@code m:<id>},
+     * {@code reply:<projectId>:<id>}, {@code <projectId>:reply:<id>}, etc.). Returns {@code -1L}
+     * if unavailable or if the item represents an agent conversation reply.
+     */
+    public static long extractCommentId(JSONObject rawItem, String key) {
+        if (rawItem != null) {
+            String kind = cleanStr(rawItem, "kind").trim().toLowerCase(java.util.Locale.ROOT);
+            if ("agent_reply".equals(kind) || rawItem.optBoolean("agent", false)) {
+                return -1L;
+            }
+            long cid = parsePositiveLongField(rawItem, "comment_id");
+            if (cid > 0) return cid;
+            cid = parsePositiveLongField(rawItem, "id");
+            if (cid > 0) return cid;
+            cid = parseCommentIdFromKey(cleanStr(rawItem, "key"));
+            if (cid > 0) return cid;
+        }
+        return parseCommentIdFromKey(key);
+    }
+
+    /** Parses a positive numeric comment ID from structured notice/notification keys. */
+    public static long parseCommentIdFromKey(String key) {
+        if (key == null) return -1L;
+        String s = key.trim();
+        if (s.isEmpty()) return -1L;
+        String lower = s.toLowerCase(java.util.Locale.ROOT);
+        if (lower.startsWith("agentreply:") || lower.startsWith("agent_reply:") || lower.startsWith("a:")) {
+            return -1L;
+        }
+        String[] parts = s.split(":");
+        if (parts.length == 2) {
+            String prefix = parts[0].trim().toLowerCase(java.util.Locale.ROOT);
+            if ("c".equals(prefix) || "m".equals(prefix) || "r".equals(prefix)
+                    || "comment".equals(prefix) || "reply".equals(prefix)
+                    || "mention".equals(prefix) || "msg".equals(prefix)) {
+                return parseStrictPositiveLong(parts[1]);
+            }
+        } else if (parts.length == 3) {
+            String p0 = parts[0].trim().toLowerCase(java.util.Locale.ROOT);
+            String p1 = parts[1].trim().toLowerCase(java.util.Locale.ROOT);
+            if ("reply".equals(p0) || "mention".equals(p0) || "comment".equals(p0)
+                    || "reply".equals(p1) || "mention".equals(p1) || "comment".equals(p1)) {
+                return parseStrictPositiveLong(parts[2]);
+            }
+        }
+        return -1L;
+    }
+
+    private static long parsePositiveLongField(JSONObject o, String field) {
+        if (o == null || o.isNull(field)) return -1L;
+        Object raw = o.opt(field);
+        if (raw instanceof Number) {
+            long val = ((Number) raw).longValue();
+            return val > 0 ? val : -1L;
+        }
+        if (raw instanceof String) {
+            return parseStrictPositiveLong((String) raw);
+        }
+        return -1L;
+    }
+
+    private static long parseStrictPositiveLong(String s) {
+        if (s == null) return -1L;
+        String t = s.trim();
+        if (t.isEmpty() || t.length() > 18) return -1L;
+        for (int i = 0; i < t.length(); i++) {
+            char ch = t.charAt(i);
+            if (ch < '0' || ch > '9') return -1L;
+        }
+        try {
+            long val = Long.parseLong(t);
+            return val > 0 ? val : -1L;
+        } catch (NumberFormatException ignored) {
+            return -1L;
+        }
     }
 
     /**

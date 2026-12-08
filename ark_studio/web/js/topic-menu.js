@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // "Open topic…" in a node's right-click menu (map and other canvas graphs):
 // one picker with the node's own topic graph, the topics that list it and its
 // research lines; a single candidate opens directly.

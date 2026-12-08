@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Tasks by status wraps instead of scrolling sideways; the overall board folds
 // projects and research lines like Needs you; Execute's tab is "Tasks".
 import test from "node:test";

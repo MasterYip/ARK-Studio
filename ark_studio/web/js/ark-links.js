@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Links in rich text (unit bodies, comments, review notes) that point at
 // this ARK server open in ARK itself, the way the place would be opened from
 // ARK's own views, instead of a browser tab (or, in the desktop app, the

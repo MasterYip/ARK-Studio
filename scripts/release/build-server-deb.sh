@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Copyright (c) 2026 Raymon Yip (MasterYip).
+# SPDX-License-Identifier: AGPL-3.0-only
 # Package a built linux ark-server as a .deb (Debian/Ubuntu, needs dpkg-deb).
 #
 #   scripts/release/build-server-deb.sh <ark-server binary> <amd64|arm64> [out dir]

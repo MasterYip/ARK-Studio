@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Settings → Personal → Agent access: Inbox push tokens.  A push token can
 // only add items to the person's Inbox (and read the status of the items it
 // added): give it to InfoHub, a chat bot or a script.  The server stores a

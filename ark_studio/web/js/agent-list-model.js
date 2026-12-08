@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Settings › Agents & AI: coding agents as an "add to enable" list.  Pure
 // helpers so tests can check the mapping without a DOM.
 //

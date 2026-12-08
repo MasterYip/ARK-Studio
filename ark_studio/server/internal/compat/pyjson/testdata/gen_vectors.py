@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Raymon Yip (MasterYip).
+# SPDX-License-Identifier: AGPL-3.0-only
 """Regenerate vectors.json from CPython (the reference): python -B gen_vectors.py"""
 import json
 import math

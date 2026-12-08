@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Official Showcase Plugin: VS Code Multi-Pane Review Studio (T-0289 / P1.3).
 //
 // DISABLED by default (Decision D-0121: zero default layout impact).

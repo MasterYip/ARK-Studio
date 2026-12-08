@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package modelaccounts
 
 // Gemini CLI account folders.  Gemini CLI 0.71 reads its auth type from

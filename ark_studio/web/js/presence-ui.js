@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Agent presence in the UI around the graphs (T-0043): the overlay store
 // adapter for GraphView, the "Agents active" chip of the Map and the
 // "Being worked on by" line of the node details.

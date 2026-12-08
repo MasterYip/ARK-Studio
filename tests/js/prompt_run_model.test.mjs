@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Home "Run in an ARK session": the Run dialog opens with the card's prompt
 // as its start option (no pasted prompt), for people who may start sessions.
 import { test } from "node:test";

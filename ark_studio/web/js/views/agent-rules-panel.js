@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Settings > Agents (project) and Settings > Personal AI (personal): the
 // rules an external coding agent follows in this project (T-0053).  ARK's
 // required protocol is listed read-only; preference rules of this scope are

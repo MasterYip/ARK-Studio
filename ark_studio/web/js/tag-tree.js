@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // A tree of tag toggles (line tags "a/b/c"; model: tag-tree-model.js).
 // One row per tag: fold chevron, checkbox, the last part of the path (the
 // whole path as tooltip) and the count.  A parent row switches its subtree

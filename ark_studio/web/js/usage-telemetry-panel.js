@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Personal Settings › Input & Onboarding › Debug Usage Trajectory panel (T-0272).
 import { h, clear, copyText, download } from "./dom.js";
 import { t, getLang, hasKey } from "./i18n.js";

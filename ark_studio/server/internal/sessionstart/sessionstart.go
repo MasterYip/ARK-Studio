@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Package sessionstart decides what an agent ARK launches does first
 // (2026-11-24, T-0121): run setup, register this device, continue a task,
 // resume an interrupted session, follow the first message or wait for it.

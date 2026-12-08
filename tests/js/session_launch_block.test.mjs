@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // D-0043 / D-0044: the Run button and the composer are disabled up front for
 // viewers and for members the server will not run sessions for.
 import { test } from "node:test";

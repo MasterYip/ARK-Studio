@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // ARK Studio desktop: the Downloads window (src/download_tasks.rs). The
 // app pushes the list while the window is shown (window.__arkDownloads);
 // rows are updated in place so buttons keep focus and hover.

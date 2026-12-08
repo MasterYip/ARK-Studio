@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Own writes vs. changes from elsewhere (web/js/live-sync-model.js).
 import test from "node:test";
 import assert from "node:assert/strict";

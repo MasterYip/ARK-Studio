@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Ideas › Import from another ARK project.  The Import pane works as it does
 // for InfoHub: the source graph on the left (read only), drag nodes onto
 // this project's graph to import them (a copy), drop on a node to put them

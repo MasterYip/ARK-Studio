@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package server
 
 // Unified @ mention candidates (Go only, T-0327): returns both project
@@ -309,14 +311,12 @@ func (a *App) canUserSeeSession(ctx context.Context, projectID, author, sessionI
 	if err != nil {
 		return false
 	}
-	if projectID != "" && a.Sessions.ProjectID(s) != projectID {
-		return false
-	}
+	sameProject := projectID == "" || a.Sessions.ProjectID(s) == projectID
 	if a.Auth() == nil {
 		return true
 	}
 	owner, shared := a.Sessions.Owner(s)
-	if shared {
+	if sameProject && shared {
 		return true
 	}
 	user := strings.TrimPrefix(strings.TrimSpace(author), "human:")
@@ -326,7 +326,7 @@ func (a *App) canUserSeeSession(ctx context.Context, projectID, author, sessionI
 	if owner != "" && strings.EqualFold(owner, user) {
 		return true
 	}
-	if a.Org == nil || projectID == "" {
+	if !sameProject || a.Org == nil || projectID == "" {
 		return false
 	}
 	perm, err := a.Org.ProjectPermission(ctx, user, projectID)

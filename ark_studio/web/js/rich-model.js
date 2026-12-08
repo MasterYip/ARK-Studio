@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Pure helpers behind the rich Markdown renderer (dom.js richText) and the
 // sandboxed HTML visualisation frames.  DOM-free and dependency-free so
 // Node's test runner can import it (tests/js/rich_model.test.mjs).

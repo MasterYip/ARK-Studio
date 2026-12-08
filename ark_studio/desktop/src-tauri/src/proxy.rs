@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Settings › Proxy: how the app's own connections reach the network.
 //!
 //! Three modes, stored in `desktop.json` (`proxy`):

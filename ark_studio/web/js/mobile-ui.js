@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // DOM-side mobile/PWA helpers: service worker registration, install prompt and
 // the pairing gate shown when a phone opens ARK without a live session token.
 

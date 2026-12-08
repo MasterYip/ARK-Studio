@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package sessions
 
 // Codex sessions through `codex app-server` (D-0066, 2026-11-30).  `codex
@@ -411,7 +413,7 @@ func (m *Manager) codexAppSend(s *Session, text string, entries []*pyjson.Object
 		}
 		m.saveLocked(s)
 		m.mu.Unlock()
-		m.notify(s, "update")
+		m.notify(s, EventSessionUpdated)
 		return "queued", nil
 	}
 	m.mu.Lock()
@@ -638,7 +640,7 @@ func (m *Manager) codexAppResponse(s *Session, obj *pyjson.Object) ([]string, fu
 				}
 			}
 		}
-		return lines, func() { m.codexDrain(s); m.notify(s, "turn") }
+		return lines, func() { m.codexDrain(s); m.notify(s, EventTurnEnded) }
 	case "turn/start":
 		if failure != "" {
 			m.mu.Lock()
@@ -646,7 +648,7 @@ func (m *Manager) codexAppResponse(s *Session, obj *pyjson.Object) ([]string, fu
 			setTurnEndLocked(s, "error", failure)
 			m.saveLocked(s)
 			m.mu.Unlock()
-			return []string{codexLine("type", "turn.failed", "error", pyjson.NewObject("message", failure))}, func() { m.notify(s, "turn") }
+			return []string{codexLine("type", "turn.failed", "error", pyjson.NewObject("message", failure))}, func() { m.notify(s, EventTurnEnded) }
 		}
 		turn := strOr(objOr(result.Value("turn")).Value("id"))
 		m.mu.Lock()
@@ -682,12 +684,12 @@ func (m *Manager) codexAppResponse(s *Session, obj *pyjson.Object) ([]string, fu
 			if media, ok := note.Value("media").([]any); ok && len(media) > 0 {
 				m.appendEvent(s, "stdout", string(pyjson.Dumps(media)), "media")
 			}
-			return nil, func() { m.notify(s, "update") }
+			return nil, func() { m.notify(s, EventSessionUpdated) }
 		}
 		if waiting {
 			return nil, func() { m.codexDrain(s) }
 		}
-		return nil, func() { m.notify(s, "update") }
+		return nil, func() { m.notify(s, EventSessionUpdated) }
 	case "turn/interrupt":
 		if failure != "" {
 			m.mu.Lock()
@@ -762,7 +764,7 @@ func (m *Manager) codexDrain(s *Session) {
 	} else {
 		m.recordMedia(s, entries)
 	}
-	m.notify(s, "turn")
+	m.notify(s, EventTurnEnded)
 }
 
 func (m *Manager) codexAppNotification(s *Session, method string, p *pyjson.Object) ([]string, func()) {
@@ -938,7 +940,7 @@ func (m *Manager) codexTurnCompleted(s *Session, turn *pyjson.Object) ([]string,
 		if drain {
 			m.codexDrain(s)
 		}
-		m.notify(s, "turn")
+		m.notify(s, EventTurnEnded)
 	}
 }
 

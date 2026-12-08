@@ -1,3 +1,8 @@
+/*
+ * Copyright (c) 2026 Raymon Yip (MasterYip).
+ * SPDX-License-Identifier: AGPL-3.0-only
+ */
+
 package com.masteryip.arkstudio.model;
 
 import org.json.JSONArray;
@@ -48,17 +53,95 @@ public final class Transcript {
         return ACTIVE.contains(status);
     }
 
-    /** running &lt; idle &lt; starting &lt; stopping &lt; errored &lt; stopped &lt; archived. */
+    /**
+     * Port of {@code sessionPhase()} in {@code web/js/session-model.js} (T-0475):
+     * distinguishes a running turn ({@code "turn"}) from a long-lived stream session between
+     * turns ({@code "waiting"}), {@code "starting"}, {@code "stopping"}, or non-live status.
+     */
+    public static String sessionPhase(JSONObject session) {
+        if (session == null) return "stopped";
+        String raw = session.optString("status", "");
+        if (!isActive(session)) return raw.isEmpty() ? "stopped" : raw;
+        if ("starting".equals(raw) || "stopping".equals(raw)) return raw;
+        JSONObject cap = session.optJSONObject("capabilities");
+        if (cap != null && cap.optBoolean("stream_input", false) && "idle".equals(raw)) {
+            return "waiting";
+        }
+        return "turn";
+    }
+
+    /** Reports whether a person explicitly stopped or closed this session (T-0475). */
+    public static boolean isManuallyStopped(JSONObject session) {
+        if (session == null) return false;
+        return session.optBoolean("closed", false)
+                || session.optBoolean("user_ended", false)
+                || session.optBoolean("manually_stopped", false);
+    }
+
+    /** Extracts {@code turn_end.outcome} ({@code "done"}, {@code "waiting"}, {@code "error"}, or {@code ""}). */
+    public static String finishOutcome(JSONObject session) {
+        if (session == null) return "";
+        JSONObject turnEnd = session.optJSONObject("turn_end");
+        if (turnEnd == null) return "";
+        String outcome = turnEnd.optString("outcome", "");
+        return ("done".equals(outcome) || "error".equals(outcome) || "waiting".equals(outcome))
+                ? outcome : "";
+    }
+
+    private static String finishedStatus(String outcome) {
+        if ("error".equals(outcome)) return "errored";
+        if ("waiting".equals(outcome)) return "waiting";
+        return "done";
+    }
+
+    /**
+     * Port of {@code shownStatus()} in {@code web/js/session-model.js} (T-0475):
+     * {@code "running"} while a turn or background work runs; {@code "done"}/{@code "waiting"}/
+     * {@code "standby"} when a turn ended cleanly without manual stop; {@code "errored"} on failure;
+     * {@code "stopped"} only when manually stopped/closed (or legacy non-zero/null exit).
+     */
+    public static String shownStatus(JSONObject session) {
+        if (session == null) return "stopped";
+        JSONObject busy = session.optJSONObject("busy");
+        int subagents = busy == null ? 0 : Math.max(0, busy.optInt("subagents", 0));
+        int background = busy == null ? 0 : Math.max(0, busy.optInt("background", 0));
+        return shownStatus(session, subagents, background);
+    }
+
+    /** Overload accepting fresher live subagent/background task counts. */
+    public static String shownStatus(JSONObject session, int liveSubagents, int liveBackground) {
+        if (session == null) return "stopped";
+        String phase = sessionPhase(session);
+        if ("turn".equals(phase)) return "running";
+        String outcome = finishOutcome(session);
+        if ("waiting".equals(phase)) {
+            return (Math.max(0, liveSubagents) + Math.max(0, liveBackground) > 0)
+                    ? "running" : finishedStatus(outcome);
+        }
+        String raw = session.optString("status", "");
+        if ("stopped".equals(raw) && !isManuallyStopped(session)) {
+            if (!outcome.isEmpty()) return finishedStatus(outcome);
+            if (!session.isNull("exit_code") && session.optInt("exit_code", -1) == 0) {
+                return "standby";
+            }
+        }
+        return raw.isEmpty() ? "stopped" : raw;
+    }
+
+    /** running &lt; starting &lt; stopping &lt; idle &lt; waiting &lt; errored &lt; done &lt; standby &lt; stopped &lt; archived. */
     public static int sortRank(String status) {
         switch (status == null ? "" : status) {
             case "running": return 0;
-            case "idle": return 1;
-            case "starting": return 2;
-            case "stopping": return 3;
-            case "errored": return 4;
-            case "stopped": return 5;
-            case "archived": return 6;
-            default: return 9;
+            case "starting": return 1;
+            case "stopping": return 2;
+            case "idle": return 3;
+            case "waiting": return 4;
+            case "errored": return 5;
+            case "done": return 6;
+            case "standby": return 7;
+            case "stopped": return 8;
+            case "archived": return 9;
+            default: return 10;
         }
     }
 
@@ -69,7 +152,7 @@ public final class Transcript {
             if (s != null) out.add(s);
         }
         out.sort((a, b) -> {
-            int rank = sortRank(a.optString("status")) - sortRank(b.optString("status"));
+            int rank = sortRank(shownStatus(a)) - sortRank(shownStatus(b));
             if (rank != 0) return rank;
             return b.optString("last_activity_at", "").compareTo(a.optString("last_activity_at", ""));
         });

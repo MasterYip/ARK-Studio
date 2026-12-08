@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Package pyjson reproduces Python's json module byte for byte.
 //
 // ARK's Python server answers with json.dumps(obj, ensure_ascii=False): ", "

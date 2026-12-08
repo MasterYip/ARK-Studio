@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // View plugins: the manifest format, the registry and the permission gate of
 // the postMessage bridge.  Built-in workbench views are first-party plugins
 // registered through the same registry (plugin-host.js wires them to the

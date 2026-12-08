@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package server
 
 // Agent presence (Go only, T-0043): which agent is on which node, live.
@@ -132,6 +134,10 @@ func (c *reqCtx) observeActivity(ev store.ActivityEvent) {
 	}
 	// Go only: the project picker's "updated by" (project_people.go).
 	c.app.noteWriter(p.ID(), c.actor(), ev.Actor, c.agentSelf())
+	if c.app.Sessions != nil {
+		sid, _ := c.agentSessionLink()
+		c.observed = append(c.observed, observedActivity{project: p, event: ev, session: sid})
+	}
 	if c.app.Presence == nil || ev.Unit == 0 || !strings.HasPrefix(ev.Actor, "agent:") {
 		return
 	}

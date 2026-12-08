@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Managed `ark-server worker` bridge for zero-command remote PC attachment
 //! (T-0247 / D-0104, multi-directory support T-0260).
 //!

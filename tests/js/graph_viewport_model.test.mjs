@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Run: node --experimental-vm-modules --test tests/js/graph_viewport_model.test.mjs
 // The camera decision after a filter change (graph-viewport-model.js).
 import assert from "node:assert/strict";

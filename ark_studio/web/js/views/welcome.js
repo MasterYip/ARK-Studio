@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // First-run Welcome (UI line A, UX-04): once per user, three ways in instead
 // of landing in the PredActor example with its dashboard:
 //   1. my research: a new project; the question becomes its first Question

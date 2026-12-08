@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The app's own local server never goes through a proxy.
 //!
 //! With a proxy on (Clash and similar tools set `http_proxy` / `all_proxy`,

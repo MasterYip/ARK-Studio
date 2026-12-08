@@ -1,4 +1,7 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 import { h, clear } from "./dom.js";
+import { isImeComposing, trackImeComposition } from "./ime-guard.js";
 import { icon } from "./icons.js";
 import { t } from "./i18n.js";
 
@@ -287,9 +290,10 @@ export function createAssistantComposer({
     }
   });
 
+  const imeState = trackImeComposition(input);
   input.addEventListener("input", resize);
   input.addEventListener("keydown", (event) => {
-    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+    if (event.key === "Enter" && !event.shiftKey && !isImeComposing(event, imeState)) {
       const hasInput = Boolean(String(input.value || "").trim()) || attachments.length > 0;
       if (busy && !(typeof onSteer === "function" && hasInput && !stopping)) return;
       event.preventDefault();

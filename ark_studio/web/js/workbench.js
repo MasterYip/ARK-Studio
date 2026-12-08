@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // App-wide workbench shell (VS Code style) around the current workspace:
 // activity bar + left sidebar, right sidebar, bottom panel and status bar.
 //

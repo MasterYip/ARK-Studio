@@ -182,7 +182,7 @@ links, setup locations of the caller's layer and, for an admin, the project
 layer) from an old prefix to a new one, or (optional, not recommended by
 default, since task spaces are not necessarily synced between devices)
 absolute task-space paths to `task:` paths; it is a dry run unless `apply` is set, keeps a record under
-`setup/relocations/` and can be undone. It never moves or deletes files.
+`setup/relocations/` and can be undone. It never moves or deletes files. The step-by-step migration recipes (a new folder, splitting a mixed folder, moving tasks between devices) are in [Task spaces](../guide/task-spaces.md#migration).
 
 `propose: true` on a write, or `propose {}` without a layer, sends every layer
 with changes since its last confirmation (the project layer and the caller's

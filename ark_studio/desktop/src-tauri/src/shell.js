@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // ARK Studio desktop shell: injected into every page of the app's windows
 // (bundled pages and ARK server pages, local or remote, any ARK version).
 //

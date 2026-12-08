@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Run: node --experimental-vm-modules --test tests/js/view_plugins.test.mjs
 // View plugins (T-0025): manifest validation, the registry, the postMessage
 // permission gate, bundle parsing and plugin slots in the workbench layout.

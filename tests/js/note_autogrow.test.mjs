@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Answer and review note boxes fit their text: no growth on focus, no resize handle.
 import test from "node:test";
 import assert from "node:assert/strict";

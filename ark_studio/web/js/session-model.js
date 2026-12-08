@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Pure helpers for the Tasks → Sessions workspace.
 // Kept DOM-free so the grouping/filtering rules can be tested with Node.
 
@@ -802,12 +804,9 @@ export function finishOutcome(session) {
 const finishedStatus = (outcome) => (outcome === "error" ? "errored" : outcome === "waiting" ? "waiting" : "done");
 
 /**
- * The status a badge shows: running while a turn runs or, between turns,
- * while sub-agents or background tasks run; done (green) when the main
- * turn ended cleanly and the agent waits for the person; waiting (amber,
- * "Waiting on you") when it ended cleanly but asks the person something;
- * errored when it failed; a session that has ended otherwise shows how
- * (stopped, closed).
+ * Status shown on a badge/row: running while a turn or background work runs;
+ * done/waiting/standby when a turn ended cleanly without manual stop; errored
+ * on failure; stopped only when manually stopped/closed (or legacy exit null).
  */
 export function shownStatus(session, activity = null) {
   const phase = sessionPhase(session);
@@ -815,10 +814,13 @@ export function shownStatus(session, activity = null) {
   const outcome = finishOutcome(session);
   if (phase === "waiting") {
     const busy = busyWork(session, activity);
-    if (busy.subagents + busy.background) return "running";
-    return finishedStatus(outcome);
+    return busy.subagents + busy.background ? "running" : finishedStatus(outcome);
   }
-  if (session?.status === "stopped" && !session.closed && outcome) return finishedStatus(outcome);
+  const manualStop = Boolean(session?.closed || session?.user_ended || session?.manually_stopped);
+  if (session?.status === "stopped" && !manualStop) {
+    if (outcome) return finishedStatus(outcome);
+    if (session.exit_code === 0) return "standby";
+  }
   return session?.status || "stopped";
 }
 

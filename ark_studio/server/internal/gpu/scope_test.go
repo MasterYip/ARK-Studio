@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package gpu
 
 // T-0018: per-project GPU server scope and the member view (scope.go).

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Settings › Appearance › Graphs: the small per-graph-type tab strip and
 // the rows of the graph display settings (graph-display.js).  Used twice:
 // the project defaults (Project › Appearance) and the person's overrides

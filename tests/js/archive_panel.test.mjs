@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Run: node --experimental-vm-modules --test tests/js/archive_panel.test.mjs
 // Settings › Project › Data › Archive project (views/archive-panel.js): who
 // sees the panel, what it says in each state, and what a click does (confirm

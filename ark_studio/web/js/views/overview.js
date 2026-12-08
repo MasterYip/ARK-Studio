@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 import { h, clear, fmtDate, fmtDateTime, relativeTime, percent } from "../dom.js";
 import { appendFolded } from "../show-more.js";
 import { t, getLang, logLabel, statusLabel, typeLabel } from "../i18n.js";
@@ -95,18 +97,14 @@ export function renderOverview(host, ctx) {
     setOnboardingLockAttr(false);
     const project = S.project || {};
     let syncStarterBtn = null;
-    const starter = startPanel(ctx, { externalToggle: true, onToggle: (collapsed) => syncStarterBtn?.(collapsed) });
-    const heroEl = heroCard(ctx, ov, {
-      starterPanel: starter,
-      onBindStarterSync: (fn) => { syncStarterBtn = fn; },
-    });
-    const banners = [
-      desktopUpdateBanner(),
-      project.id === TUTORIAL_ID ? tutorialBanner(ctx) : null,
-      ...withHomeSlot("home.top", [], ctx),
-      ...withHomeSlot("home.hero", [h("div", { class: "ov-top" }, heroEl, pulsePanel(ctx, ov))], ctx),
-      starter,
-    ].filter(Boolean);
+    const starter = startPanel(ctx, { externalToggle: true, simpleMode: true, onToggle: (collapsed) => syncStarterBtn?.(collapsed) });
+    const pulseKey = `ark.simplePulseOpen.v1:${project.id || "local"}`;
+    let pulseOpen = false; try { pulseOpen = localStorage.getItem(pulseKey) === "1"; } catch { /* ignore */ }
+    const pulseEl = pulsePanel(ctx, ov); pulseEl.hidden = !pulseOpen;
+    let topRow = null;
+    const heroEl = heroCard(ctx, ov, { starterPanel: starter, simpleMode: true, pulseOpen, onBindStarterSync: (fn) => { syncStarterBtn = fn; }, onTogglePulse: (next) => { pulseOpen = Boolean(next); const livePulse = topRow?.querySelector(":scope > .ov-cmd.is-summary") || pulseEl; livePulse.hidden = !pulseOpen; topRow?.classList.toggle("is-single", !pulseOpen); try { localStorage.setItem(pulseKey, pulseOpen ? "1" : "0"); } catch { /* ignore */ } } });
+    topRow = h("div", { class: `ov-top${pulseOpen ? "" : " is-single"}` }, heroEl, pulseEl);
+    const banners = [desktopUpdateBanner(), project.id === TUTORIAL_ID ? tutorialBanner(ctx) : null, ...withHomeSlot("home.top", [], ctx), ...withHomeSlot("home.hero", [topRow], ctx), starter].filter(Boolean);
     host.appendChild(renderSimpleHome(ctx, ov, { banners, renderLinesView: () => needsPanel(ctx) }));
     if (flow.tourPending) launchPendingTour();
     return;
@@ -129,7 +127,7 @@ export function renderOverview(host, ctx) {
     scope: "project",
     embedded: true,
     topBarSlot,
-    defaultLayout: "lines",
+    defaultLayout: "reading",
     layoutStorageKey: "ark.fullFeed.layout.v1",
     showAskAssistant: false,
     renderLinesView: () => needsPanel(ctx),
@@ -334,11 +332,10 @@ function unavailable() {
 }
 
 // --------------------------------------------------------------------- hero
-function heroCard(ctx, ov, { starterPanel = null, onBindStarterSync = null } = {}) {
-  const S = ctx.S;
-  const project = S.project || {};
-  const stats = S.stats || {};
-  let starterBtn = null;
+function heroCard(ctx, ov, { starterPanel = null, simpleMode = false, pulseOpen = false, onBindStarterSync = null, onTogglePulse = null } = {}) {
+  const S = ctx.S; const project = S.project || {}; const stats = S.stats || {};
+  let starterBtn = null; let pulseBtn = null;
+  if (simpleMode && onTogglePulse) { let open = Boolean(pulseOpen); const syncPulse = () => { pulseBtn.classList.toggle("is-open", open); pulseBtn.setAttribute("aria-expanded", open ? "true" : "false"); const lbl = t(open ? "overview.pulse_hide" : "overview.pulse_show"); pulseBtn.title = lbl; pulseBtn.setAttribute("aria-label", lbl); }; pulseBtn = h("button", { class: "ghost-btn hero-pulse-btn icon-only", type: "button", "data-hero-pulse-toggle": "1", onclick: () => { open = !open; syncPulse(); onTogglePulse(open); } }, icon("activity", "sm")); syncPulse(); }
   if (starterPanel) {
     const labelSpan = h("span", { class: "hero-starter-label" });
     const syncBtn = (collapsed) => {
@@ -374,20 +371,20 @@ function heroCard(ctx, ov, { starterPanel = null, onBindStarterSync = null } = {
           h("span", { class: "pill" }, `${count(stats.by_type?.task)} ${typeLabel("task")}`)),
         h("div", { class: "hero-meta-sub" },
           h("span", { class: "muted" }, `${t("overview.updated")} ${relativeTime(project.updated || new Date().toISOString())}`),
-          ov?.graph ? h("span", { class: "dot-sep" }, "·") : null,
-          ov?.graph ? homeFilterLine(ctx, ov.graph) : null,
-          checklistRestorable({ project, record: loadChecklistRecord(ctx) })
+          !simpleMode && ov?.graph ? h("span", { class: "dot-sep" }, "·") : null,
+          !simpleMode && ov?.graph ? homeFilterLine(ctx, ov.graph) : null,
+          !simpleMode && checklistRestorable({ project, record: loadChecklistRecord(ctx) })
             ? h("button", { class: "link hero-start-link", type: "button", "data-show-checklist": "", onclick: () => showChecklist(ctx) },
               t("home.start.show"))
             : null)),
       h("div", { class: "hero-actions ov-actions" },
-        h("button", { class: "primary-btn hero-primary", type: "button", title: t("overview.open_map"), onclick: () => ctx.navigate("map") },
+        simpleMode ? null : h("button", { class: "primary-btn hero-primary", type: "button", title: t("overview.open_map"), onclick: () => ctx.navigate("map") },
           icon("map", "sm"), h("span", null, t("overview.map_short"))),
         starterBtn,
-        h("button", { class: "ghost-btn hero-secondary", type: "button", title: t("overview.edit"), "aria-label": t("overview.edit"), onclick: () => editProject(ctx) },
+        simpleMode ? null : h("button", { class: "ghost-btn hero-secondary", type: "button", title: t("overview.edit"), "aria-label": t("overview.edit"), onclick: () => editProject(ctx) },
           icon("edit", "sm"), h("span", { class: "hero-btn-label" }, t("overview.edit"))),
-        h("button", { class: "ghost-btn hero-secondary", type: "button", title: t("ideas.capture"), "aria-label": t("ideas.capture"), onclick: () => ctx.openCreate({ type: "idea" }) },
-          icon("bulb", "sm"), h("span", { class: "hero-btn-label" }, t("ideas.capture"))))));
+        h("button", { class: "ghost-btn hero-secondary", type: "button", title: t("ideas.capture"), "aria-label": t("ideas.capture"), onclick: () => ctx.openCreate({ type: "idea" }) }, icon("bulb", "sm"), h("span", { class: "hero-btn-label" }, t("ideas.capture"))),
+        pulseBtn)));
 }
 
 // The header graph is built once per project and kept across Home renders:
@@ -1249,7 +1246,9 @@ export function refreshHomeSummary(ctx) {
   if (!ctx || ctx.base || !ctx.S?.overview) return;
   const host = document.querySelector(".ov-top > .ov-cmd.is-summary");
   if (!host) return;
-  host.replaceWith(pulsePanel(ctx, ctx.S.overview));
+  const next = pulsePanel(ctx, ctx.S.overview);
+  if (host.hidden || host.parentElement?.classList.contains("is-single")) next.hidden = true;
+  host.replaceWith(next);
 }
 
 // After an accept / send back / comment: redraw only this panel, keeping the

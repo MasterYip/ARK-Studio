@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Terminals are off until the server switch is on (terminal_settings.go):
 // the panel offers the switch to those who may flip it, Settings › Admin
 // shows it, and the strings exist in both languages.

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Run: node --experimental-vm-modules --test tests/js/setup_health.test.mjs
 // Settings › Server: the ARK health check (GET /api/setup/status) rows,
 // their i18n keys in both languages, the summary, and the Copy of the

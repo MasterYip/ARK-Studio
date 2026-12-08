@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Run: node --experimental-vm-modules --test tests/js/needs_model.test.mjs
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";

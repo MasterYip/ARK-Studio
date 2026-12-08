@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package sessions
 
 // Codex sandbox for sessions ARK launches (T-0053, 2026-11-20).  `codex

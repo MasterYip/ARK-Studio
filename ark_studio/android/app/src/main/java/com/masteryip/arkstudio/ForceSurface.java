@@ -1,3 +1,8 @@
+/*
+ * Copyright (c) 2026 Raymon Yip (MasterYip).
+ * SPDX-License-Identifier: AGPL-3.0-only
+ */
+
 package com.masteryip.arkstudio;
 
 import android.annotation.SuppressLint;
@@ -97,6 +102,7 @@ final class ForceSurface extends WebView {
         config.setAllowContentAccess(false);
         config.setJavaScriptEnabled(true);
         config.setDomStorageEnabled(true);
+        config.setCacheMode(WebSettings.LOAD_NO_CACHE);
         setHorizontalScrollBarEnabled(false);
         setVerticalScrollBarEnabled(false);
         setWebChromeClient(new WebChromeClient());
@@ -112,7 +118,7 @@ final class ForceSurface extends WebView {
                     String id = uri.getLastPathSegment();
                     String source = "/api/media/" + (path.contains("/inline/project/") ? "project/" : "") + id + "/raw";
                     try {
-                        WebResourceResponse image = Images.raster(owner.api, source, 768, owner.session.projectId);
+                        WebResourceResponse image = Images.raster(owner.api, source, 768, owner.activeMediaProjectId());
                         return image == null ? missing() : image;
                     } catch (Exception unavailable) { return missing(); }
                 }

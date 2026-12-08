@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Outline and folding for the Editor (pure, DOM-free; tests/js/outline_model.test.mjs).
 //
 // An outline item is { level, text, line, kind }: Markdown headings (level =

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Project invite links: pure helpers for Settings › Project › Members and
 // the Join dialog (invites.js).  Labels are returned as i18n keys with
 // parameters, so the model needs no DOM and no loaded dictionary.

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Run: node --test --experimental-vm-modules tests/js/topbar_order.test.mjs
 // Top-bar right group order, one shared control style, and Settings plus the
 // account avatar at the bottom of the workbench activity bar.

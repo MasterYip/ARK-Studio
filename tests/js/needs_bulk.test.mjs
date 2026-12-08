@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Home "Needs you": Accept several (bulk accept of reviews).
 // Run: node tests/js/needs_bulk.test.mjs
 import assert from "node:assert/strict";

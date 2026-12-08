@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Command ark-server is the Go port of `python -m arkstudio`.
 //
 //	ark-server serve --root runtime/projects --host 127.0.0.1 --port 8890

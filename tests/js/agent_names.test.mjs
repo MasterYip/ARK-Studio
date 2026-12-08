@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Agent names by session: "Person/SessionShortName" with the session id
 // beside it (agent-names.js), carried through presence, comments and the
 // support rows.

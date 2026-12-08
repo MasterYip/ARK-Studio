@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Run: node --experimental-vm-modules --test tests/js/launch_dialog_model.test.mjs
 // The "Run an agent in ARK" dialog: providers offered, model / reasoning /
 // access choices from provider data, the choice remembered per person and

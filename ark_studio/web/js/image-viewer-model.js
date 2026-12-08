@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Pure maths for the shared zoom/pan image viewer (web/js/image-viewer.js).
 // No DOM access, so `node --test tests/js/image_viewer_model.test.mjs` covers it.
 //

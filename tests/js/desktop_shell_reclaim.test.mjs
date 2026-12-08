@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // The desktop shell's one automatic retry on the local gate's "not the app"
 // page (ark_studio/desktop/src-tauri/src/shell.js, reclaimTarget).
 import assert from "node:assert/strict";

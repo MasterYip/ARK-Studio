@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // When a <video> or <audio> cannot be decoded here (no decoder for the
 // codec, e.g. H.264 in WebKitGTK without the GStreamer decoders on Linux),
 // the player is replaced by a short note and a button that opens the file

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package chat
 
 // Assistant Agent Session patrol & messaging tools (T-0363):
@@ -50,19 +52,23 @@ func SessionToolSpecs(scoped bool) []any {
 	}
 	read, write := "", ""
 	if scoped {
-		read = " Uses the current project unless project names another one you can read."
-		write = " Uses the current project unless project names another one you can write."
+		read = " Uses the current project unless project names another one you can read (or omit project on get_agent_session_status to resolve by session_id across accessible projects)."
+		write = " Uses the current project unless project names another one you can write (or omit project to auto-resolve the session's project across accessible projects)."
 	}
 	kinds := enum([]any{"patrol", "message", "handoff", "fyi"})
+	listProps := props("include_stopped", boolean())
+	listDesc := "List visible ARK agent sessions in this project (your own sessions, plus teammates' shared=true sessions when you are a project admin; returns id, title, owner, shared, platform, model, status, turn_state, active, standby, wakeable, manually_stopped, task_ref, last_activity_at, subagents_running, bg_tasks_running, stalled). Manually stopped or closed sessions (manually_stopped=true) are automatically excluded from patrol; normal finished turns remain in standby. Call this first before patrolling or messaging agents."
+	if scoped {
+		listProps.Set("all_projects", boolean())
+		listDesc += " Pass all_projects=true (or project=\"all\") to list sessions across all accessible projects, or pass project to inspect a specific project."
+	}
 	return []any{
-		fnSpec("list_agent_sessions",
-			"List visible ARK agent sessions in this project (your own sessions, plus teammates' shared=true sessions when you are a project admin; returns id, title, owner, shared, platform, model, status, turn_state, wakeable, task_ref, last_activity_at, subagents_running, bg_tasks_running, stalled). Call this first before patrolling or messaging agents."+read,
-			params(props("include_stopped", boolean()))),
+		fnSpec("list_agent_sessions", listDesc, params(listProps)),
 		fnSpec("get_agent_session_status",
 			"Read a compact status summary and recent tail items for one ARK agent session (busy subagents/bg tasks, pending approvals, errors, recent replies/tools) so you can inspect progress before deciding whether to message it."+read,
 			params(props("session_id", str(), "tail_items", integer(1, 20)), "session_id")),
 		fnSpec("message_agent_session",
-			"Send a controlled message or patrol check-in to an authorized ARK agent session (your own session, or a teammate's shared=true session in the same project if you are a project admin; private sessions of other users are never allowed). Active sessions receive it via steer (runs now if idle, queues if busy); stopped sessions are NOT woken unless wake_stopped=true and resumable. Never include secrets."+write,
+			"Send a controlled message or patrol check-in to an authorized ARK agent session (your own session, or a teammate's shared=true session in the target project if you are a project admin; private sessions of other users are never allowed). Manually stopped or closed sessions (manually_stopped=true) are never patrolled or woken. Active sessions receive it via steer (runs now if idle, queues if busy); standby sessions whose process exited cleanly are NOT woken unless wake_stopped=true and resumable. Never include secrets."+write,
 			params(props(
 				"session_id", str(),
 				"body", str(),
@@ -78,6 +84,12 @@ func (e *Env) listAgentSessions(t *Target, args *pyjson.Object) (*pyjson.Object,
 		return nil, valueErr("Agent sessions are not available in this Assistant context.")
 	}
 	includeStopped := pyjson.Truthy(args.Value("include_stopped"))
+	if t == nil {
+		if e.Scope == nil {
+			return nil, valueErr("Only the current project is available here.")
+		}
+		return e.Sessions.ListSessions(e.Ctx, "all", includeStopped)
+	}
 	out, err := e.Sessions.ListSessions(e.Ctx, t.Ref.ID, includeStopped)
 	if err != nil {
 		return nil, err
@@ -97,11 +109,18 @@ func (e *Env) getAgentSessionStatus(t *Target, args *pyjson.Object) (*pyjson.Obj
 	if err != nil {
 		return nil, err
 	}
-	out, err := e.Sessions.ReadSessionStatus(e.Ctx, t.Ref.ID, sid, int(clampInt(tailN, 1, 20)))
+	pid := ""
+	if t != nil {
+		pid = t.Ref.ID
+	}
+	out, err := e.Sessions.ReadSessionStatus(e.Ctx, pid, sid, int(clampInt(tailN, 1, 20)))
 	if err != nil {
 		return nil, err
 	}
-	return e.withProject(t, out), nil
+	if t != nil {
+		return e.withProject(t, out), nil
+	}
+	return out, nil
 }
 
 func (e *Env) messageAgentSession(t *Target, args *pyjson.Object) (*pyjson.Object, error) {
@@ -116,8 +135,12 @@ func (e *Env) messageAgentSession(t *Target, args *pyjson.Object) (*pyjson.Objec
 	if body == "" {
 		return nil, valueErr("body is required")
 	}
+	pid := ""
+	if t != nil {
+		pid = t.Ref.ID
+	}
 	req := SessionMessageReq{
-		ProjectID:   t.Ref.ID,
+		ProjectID:   pid,
 		SessionID:   sid,
 		Body:        body,
 		Kind:        pytext.Strip(orEmpty(args.Value("kind"))),
@@ -128,5 +151,8 @@ func (e *Env) messageAgentSession(t *Target, args *pyjson.Object) (*pyjson.Objec
 	if err != nil {
 		return nil, err
 	}
-	return e.withProject(t, out), nil
+	if t != nil {
+		return e.withProject(t, out), nil
+	}
+	return out, nil
 }

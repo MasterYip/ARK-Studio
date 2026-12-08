@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Run: node --experimental-vm-modules --test tests/js/board_model.test.mjs
 // Message board and task board helpers (board-model.js, server: myboard.go).
 import assert from "node:assert/strict";

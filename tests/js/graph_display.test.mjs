@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // T-0036: graph display settings by graph type (classification, migration
 // from browser storage, project default + personal override resolution) and
 // the per-project Mind node state.

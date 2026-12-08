@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // app.css uses no backdrop-filter blur: every layer that had one sat over a
 // scrolling page or a graph canvas that redraws each frame, and the blur cost
 // 3-4x the frame time without a GPU, most in WebKitGTK (the Linux desktop app).

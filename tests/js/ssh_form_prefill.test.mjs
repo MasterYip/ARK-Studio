@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Run: node --test tests/js/ssh_form_prefill.test.mjs
 // The device SSH dialog (web/js/resource-open-model.js sshFormPrefill /
 // sshFormBody): it opens with what ARK already knows about the machine

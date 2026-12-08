@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Run: node --experimental-vm-modules --test tests/js/model_accounts_model.test.mjs
 // Model accounts (D-0064): login lines without secrets, the Run dialog's
 // account choice, the usage-limit prompt, the add/edit request body and the

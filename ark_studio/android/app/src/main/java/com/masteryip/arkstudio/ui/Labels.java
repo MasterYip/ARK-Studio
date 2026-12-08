@@ -1,3 +1,8 @@
+/*
+ * Copyright (c) 2026 Raymon Yip (MasterYip).
+ * SPDX-License-Identifier: AGPL-3.0-only
+ */
+
 package com.masteryip.arkstudio.ui;
 
 import android.content.Context;
@@ -59,6 +64,8 @@ public final class Labels {
         put("stopping", R.string.run_stopping);
         put("errored", R.string.run_errored);
         put("stopped", R.string.run_stopped);
+        put("standby", R.string.run_standby);
+        put("waiting", R.string.run_waiting);
         put("queued", R.string.label_queued);
         put("completed", R.string.label_completed);
         put("canceled", R.string.label_canceled);

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Package worktrees ports arkstudio/worktrees.py: linked Git worktrees for
 // agent sessions under a safe root next to the project's repository.
 // Every git call shares the server-wide git process pool (nodehist.Slots).

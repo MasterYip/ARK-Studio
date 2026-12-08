@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Package wsock is a small server-side WebSocket (RFC 6455) for the
 // interactive terminal: text and binary messages, ping/pong and close,
 // fragmented client messages, masked client frames only, a message size

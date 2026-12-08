@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // "Move to another project": request bodies, preview rows, targets, the
 // [[prj_xxx/UID]] reference syntax and its strings in both languages.
 import assert from "node:assert/strict";

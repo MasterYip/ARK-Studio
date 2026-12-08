@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Package pyurl reproduces the urllib.parse behavior of Python 3.10 that the
 // ARK request handler relies on: urlparse() of the raw request target
 // (including ";params" splitting and "//netloc" detection), unquote() with

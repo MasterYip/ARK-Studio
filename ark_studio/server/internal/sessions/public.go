@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package sessions
 
 import (
@@ -292,6 +294,12 @@ func (m *Manager) publicLocked(s *Session, detail bool) *pyjson.Object {
 	if pyjson.Truthy(meta.Value("closed")) {
 		payload.Set("closed", true)
 	}
+	if pyjson.Truthy(meta.Value("user_ended")) {
+		payload.Set("user_ended", true)
+	}
+	if isManuallyStoppedMeta(meta) {
+		payload.Set("manually_stopped", true)
+	}
 	// The model account (model_account.go) and whether the last error says
 	// it ran out of usage (the page then offers the other accounts).
 	payload.Set("model_account", or(meta.Value("model_account"), "")).
@@ -320,6 +328,10 @@ func (m *Manager) publicLocked(s *Session, detail bool) *pyjson.Object {
 		}
 		if _, ok := meta.Value("antigravity_acp").(*pyjson.Object); ok {
 			// An Antigravity ACP server: a message during a turn steers it (antigravity_acp.go).
+			payload.Value("capabilities").(*pyjson.Object).Set("live_steer", true)
+		}
+		if pyjson.Truthy(meta.Value("dsh_stream")) {
+			// A long-lived DSH stream bridge: a message during a turn steers it (dsh_stream.go).
 			payload.Value("capabilities").(*pyjson.Object).Set("live_steer", true)
 		}
 	}

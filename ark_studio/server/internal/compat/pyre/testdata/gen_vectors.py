@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Raymon Yip (MasterYip).
+# SPDX-License-Identifier: AGPL-3.0-only
 """Regenerate vectors.json from CPython re: python -B gen_vectors.py
 
 Each case: pattern, flags (0 or re.IGNORECASE), subject -> finditer spans,

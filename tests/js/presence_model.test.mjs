@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // T-0043: agent presence model (merge, expire, stack, colours) and the
 // overlay: a presence update draws the overlay only and never touches the
 // graph (no relayout, refit, reheat, redraw; positions and camera unchanged).

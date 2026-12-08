@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // The message board: everything that waits for the person, in one place
 // (Execute › Board for the current project, #/myboard across projects).
 // Kinds: decisions, reviews (and units assigned to the person), replies to

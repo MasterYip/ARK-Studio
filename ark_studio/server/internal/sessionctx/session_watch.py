@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Raymon Yip (MasterYip).
+# SPDX-License-Identifier: AGPL-3.0-only
 """Upload an agent's session JSONL to ARK at an interval (opt-in watcher).
 
 Run it only when you want ARK to keep a copy of an external agent session::

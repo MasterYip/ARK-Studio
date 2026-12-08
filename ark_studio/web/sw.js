@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // ARK Studio service worker: cache the app shell, plus project images for the
 // signed-in account (see MEDIA below).  Other API responses are never cached
 // here; the page keeps project data in IndexedDB (web/js/client-cache.js).
@@ -5,7 +7,7 @@
 // The shell list is intentionally explicit.  A Python test compares it with the
 // files under web/js so a new module cannot silently be missing from offline
 // mode.  Bump CACHE_VERSION whenever the shell changes.
-const CACHE_VERSION = "ark-shell-v636";
+const CACHE_VERSION = "ark-shell-v656";
 const SHELL_ASSETS = [
   "./vendor/dompurify/purify.es.js",
   "./vendor/marked/marked.esm.js",
@@ -110,6 +112,18 @@ const SHELL_ASSETS = [
   "./js/ui-mode.js",
   "./js/ui-locator.js",
   "./js/simple-feed-model.js",
+  "./js/submitter-model.js",
+  "./js/submitter-session.js",
+  "./js/feed/feed-storage.js",
+  "./js/feed/feed-media.js",
+  "./js/feed/feed-parse.js",
+  "./js/feed/feed-search.js",
+  "./js/feed/feed-view-state.js",
+  "./js/widgets/widget-shared.js",
+  "./js/widgets/widget-menus.js",
+  "./js/widgets/widget-curves.js",
+  "./js/widgets/widget-agents.js",
+  "./js/widgets/widget-gpu-devices.js",
   "./js/usage-telemetry-model.js",
   "./js/usage-telemetry.js",
   "./js/usage-telemetry-panel.js",
@@ -132,6 +146,7 @@ const SHELL_ASSETS = [
   "./js/update-state.js",
   "./js/about.js",
   "./js/dom-core.js",
+  "./js/ime-guard.js",
   "./js/dom.js",
   "./js/drafts.js",
   "./js/editor-model.js",
@@ -334,6 +349,7 @@ const SHELL_ASSETS = [
   "./js/views/agent-rules-panel.js",
   "./js/views/projects-list-panel.js",
   "./js/views/archive-panel.js",
+  "./js/views/project-info-panel.js",
   "./js/agent-list-model.js",
   "./js/projects-list-model.js",
   "./js/views/trash-panel.js",
@@ -551,12 +567,45 @@ self.addEventListener("message", (event) => {
   }
 });
 
+async function clearAllShellIndex() {
+  try {
+    const keys = await caches.keys();
+    await Promise.all(keys.filter((k) => k.startsWith("ark-shell-")).map(async (k) => {
+      const c = await caches.open(k);
+      await c.delete(INDEX).catch(() => {});
+    }));
+  } catch { /* ignore */ }
+}
+
+const STATIC_RETRY_DELAYS = [150, 450];
+const RETRYABLE_STATIC_STATUS = new Set([429, 502, 503, 504]);
+
+async function fetchStaticWithRetry(request, init) {
+  let lastResponse = null;
+  let lastError = null;
+  for (let attempt = 0; attempt <= STATIC_RETRY_DELAYS.length; attempt++) {
+    try {
+      const response = await fetch(request, init);
+      if (!RETRYABLE_STATIC_STATUS.has(response?.status) || attempt === STATIC_RETRY_DELAYS.length) {
+        return response;
+      }
+      lastResponse = response;
+    } catch (err) {
+      lastError = err;
+      if (attempt === STATIC_RETRY_DELAYS.length) throw err;
+    }
+    await new Promise((resolve) => setTimeout(resolve, STATIC_RETRY_DELAYS[attempt]));
+  }
+  if (lastResponse) return lastResponse;
+  throw lastError || new Error("Static fetch failed");
+}
+
 async function networkFirstNavigation(request, event) {
   const cache = await caches.open(CACHE_VERSION);
   const network = (async () => {
     const response = await fetch(request, { cache: "no-store" });
     if (response.redirected && response.url) {
-      if (/\/login(\?|$)/.test(response.url)) await cache.delete(INDEX).catch(() => {});
+      if (/\/login(\?|$)/.test(response.url)) await clearAllShellIndex();
       return Response.redirect(response.url, 302);
     }
     if (response.ok && !response.redirected && response.headers.get("Content-Type")?.includes("text/html")) {
@@ -593,10 +642,15 @@ async function cachedStatic(request) {
     if (cached) return cached;
   }
   try {
-    const response = await fetch(request, { cache: versioned ? "default" : "no-cache" });
+    const response = await fetchStaticWithRetry(request, { cache: versioned ? "default" : "no-cache" });
     if (response?.redirected && /\/login(\?|$)/.test(response.url || "")) {
-      await cache.delete(INDEX).catch(() => {});
+      await clearAllShellIndex();
       return new Response("", { status: 401, statusText: "Authentication required" });
+    }
+    const stale = response?.headers?.get?.("X-ARK-Stale-Build") === "1";
+    if (stale) {
+      await clearAllShellIndex();
+      return response;
     }
     if (response?.ok && !response.redirected && (!versioned || response.headers.get("Cache-Control")?.includes("immutable")) && !response.headers.get("Content-Type")?.includes("text/html")) {
       cache.put(request, response.clone()).catch(() => {});

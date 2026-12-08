@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package main
 
 // `ark-server agent watch --until-update`: whose watcher it is and how it

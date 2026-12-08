@@ -1,3 +1,8 @@
+/*
+ * Copyright (c) 2026 Raymon Yip (MasterYip).
+ * SPDX-License-Identifier: AGPL-3.0-only
+ */
+
 /* ARK Studio desktop: the tray window (Windows). Tokens come from desktop.css. The window is
    transparent; the card sits in an 8 px margin that holds its shadow. */
 html, body.tray-body { height: auto; overflow: hidden; background: transparent; }

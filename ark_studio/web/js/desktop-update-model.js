@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // The local Home's update banner (no DOM): when the ARK Studio desktop app
 // found a newer version, Home offers it until the person installs it or
 // dismisses that version.  Rendering is in desktop-update.js; the app side

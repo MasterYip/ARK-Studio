@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // App-wide workbench layout (VS Code style): an activity bar, a left
 // sidebar, a right (secondary) sidebar and a bottom panel around the current
 // workspace.  Sidebars and the panel are *positions*; registered views
@@ -671,8 +673,8 @@ const BUILTIN_SPECS = {
   // in the left bar with the Local graph open, Details on the right, the
   // Terminal in a hidden bottom panel.
   default: {
-    left: { sections: [["filters", "explorer", "search", "changes", "assistant", "localgraph", "sessions", "topics"]], active: "localgraph", visible: true, size: 269 },
-    right: { sections: [["details", "sessionprops"]], active: "details", visible: true, size: 354 },
+    left: { sections: [["filters", "explorer", "search", "changes", "assistant", "localgraph", "sessions", "topics"]], active: "localgraph", visible: false, size: 269 },
+    right: { sections: [["details", "sessionprops"]], active: "details", visible: false, size: 354 },
     bottom: { sections: [["terminal"]], active: "terminal", visible: false, size: 260 },
   },
   // Arrangements kept for stacked-section layouts and tests; not offered in

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Remembers the last visited sub-tab for each primary workspace tab
 // ("research", "execute", "output") in localStorage so clicking a primary
 // workspace tab returns to where the person left off instead of resetting

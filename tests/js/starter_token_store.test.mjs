@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Run: node --experimental-vm-modules --test tests/js/starter_token_store.test.mjs
 // The server keeps the Home starter token (sealed) and Copy prompt asks it
 // for the project's token; values older builds left in localStorage are

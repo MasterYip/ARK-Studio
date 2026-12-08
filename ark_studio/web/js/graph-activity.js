@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Activity mode of the Force graph (2D and 3D): the toolbar's Activity menu
 // and the per-node opacities the GraphView draws with.  Loaded on demand by
 // graph.js (_loadActivity) for graphs of project units; the opacity model is

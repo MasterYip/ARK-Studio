@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package org
 
 // Personal settings (read path), SecretBox.open and resolve_assistant (org.py).

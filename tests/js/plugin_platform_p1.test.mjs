@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Run: node --experimental-vm-modules --test tests/js/plugin_platform_p1.test.mjs
 // ARK Plugin Platform v2 — Phase P1 (T-0289, Decision D-0121):
 //   1. Safe pure `evaluateWhen` expression evaluator (no eval / new Function)

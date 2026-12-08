@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Package pyerr is the part of Python's exception model that decides error
 // replies: the exception class picks the HTTP status and str(exc) the text.
 package pyerr

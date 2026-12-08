@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package auth
 
 // Session bookkeeping for a personal server (Go only): Settings shows how

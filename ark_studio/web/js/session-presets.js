@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Session providers (GET /api/agent-sessions/presets) shared by the session
 // composer (session-workspace.js) and the Sessions sidebar: one copy per
 // project in S, replaced when the cached reply is revalidated and dropped

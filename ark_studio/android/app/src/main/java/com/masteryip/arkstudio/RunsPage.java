@@ -1,3 +1,8 @@
+/*
+ * Copyright (c) 2026 Raymon Yip (MasterYip).
+ * SPDX-License-Identifier: AGPL-3.0-only
+ */
+
 package com.masteryip.arkstudio;
 
 import android.view.View;
@@ -156,7 +161,7 @@ final class RunsPage extends ShellActivity.Page {
     private View card(JSONObject s) {
         LinearLayout card = Ui.card(a);
         card.setPadding(Ui.dp(a, 11), Ui.dp(a, 8), Ui.dp(a, 8), Ui.dp(a, 9));
-        String status = s.optString("status");
+        String status = Transcript.shownStatus(s);
         String sessionId = s.optString("id");
         LinearLayout row = Ui.row(a);
         String unseenOutcome = BadgeStore.get().sessionUnseen(sessionId);

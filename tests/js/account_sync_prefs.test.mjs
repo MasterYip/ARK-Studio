@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Run: node --experimental-vm-modules --test tests/js/account_sync_prefs.test.mjs
 // D-0055: keyboard shortcuts and the guided tour's progress follow the
 // account (prefs.shortcuts / prefs.guidance) with this browser's storage as

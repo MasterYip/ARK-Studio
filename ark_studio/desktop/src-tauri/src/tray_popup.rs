@@ -1,4 +1,6 @@
 #![cfg_attr(not(windows), allow(dead_code))]
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Windows: the tray icon's right-click menu as a small ARK-styled window
 //! (ui/tray.html) instead of the native Win32 menu. Other systems keep the
 //! native menu (`build_menu`); so does Windows when the window cannot be built.

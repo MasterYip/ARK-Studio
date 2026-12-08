@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Run: node --experimental-vm-modules --test tests/js/needs_branches.test.mjs
 // Lines of work in Needs you and the Topics bar (needs-model.js; server:
 // store/branches.go).

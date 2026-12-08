@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Package sessionctx ports arkstudio/session_context.py.  This file has the
 // internal transcript mirrors the session manager keeps in step:
 // <project>/sessions/internal/<s_id>/{meta.json,stdout.jsonl,stderr.jsonl},

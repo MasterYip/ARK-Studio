@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package sessions
 
 // Codex sub-agents (T-0205, 2026-11-30).  `codex exec --json` does not put

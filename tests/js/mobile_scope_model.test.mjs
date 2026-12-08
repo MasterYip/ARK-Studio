@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // What a paired phone may call (mobile-scope-model.js) matches the server's
 // guard (routes_mobile.go).  Run with: node --test tests/js/mobile_scope_model.test.mjs
 import test from "node:test";
@@ -9,7 +11,7 @@ import { fileURLToPath } from "node:url";
 import { PHONE_GETS, PHONE_PREFIXES, phoneMayCall } from "../../ark_studio/web/js/mobile-scope-model.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
-const GO = fs.readFileSync(path.join(ROOT, "ark_studio/server/internal/server/routes_mobile.go"), "utf8");
+const GO = fs.readFileSync(path.join(ROOT, "ark_studio/server/internal/server/routes_mobile_guards.go"), "utf8");
 const strings = (text) => [...text.matchAll(/"(\/api\/[^"]*)"/g)].map((m) => m[1]);
 
 test("the phone lists equal the server's", () => {

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Package agentwatch turns the project activity log into the update feed of
 // GET /api/agent/v1/updates (Go only, T-0044): what people did since a
 // cursor that an agent should act on (comments and replies, Accept / Send

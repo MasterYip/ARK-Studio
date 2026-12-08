@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Package mediarefs finds the images a comment or message refers to
 // (D-0062): people paste images into ARK's text boxes, which upload them and
 // insert a Markdown reference.  The agent update feed and message objects

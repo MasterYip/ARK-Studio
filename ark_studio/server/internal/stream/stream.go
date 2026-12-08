@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Package stream is the pattern every streaming endpoint (SSE terminal
 // output, NDJSON chat) uses in the Go server.
 //

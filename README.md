@@ -275,6 +275,21 @@ Created and maintained by **[Raymon Yip (MasterYip)](https://github.com/MasterYi
 [Source repository](https://github.com/MasterYip/ARK-Studio) |
 [Issues](https://github.com/MasterYip/ARK-Studio/issues)
 
+## Acknowledgements
+
+ARK Studio builds on and adapts ideas, protocols, and libraries from the open-source research and developer community:
+
+- **Adapted Research Workflows & Skills** (full provenance and license notices in [docs/agents/skills-attribution.md](docs/agents/skills-attribution.md)):
+  - **[RRSI](https://arxiv.org/abs/2609.24972)** (`google-research/rrsi`, Apache-2.0) — *Regularized Recursive Self-Improvement of Agent Harnesses* (Xia et al., 2026), adapted for ARK's regularized harness-search skill.
+  - **agent-team-workflow** (MIT) — goal manifests, worktree isolation, and independent reviewer gates adapted for ARK task units.
+  - **academic-design-workflow** (MIT) — semantic theme tokens and figure/artifact quality gates adapted for ARK's design workflow.
+- **Coding Agent Harnesses & CLI Ecosystems**:
+  - Inspired by and integrated with **Claude Code**, **Codex CLI**, **Gemini CLI**, **DeepSeek Harness (DSH)**, **OpenCode**, **Cursor Agent**, and **Antigravity CLI**.
+- **Core Frameworks & Libraries**:
+  - **Server & Desktop**: [Go](https://go.dev/), [modernc.org/sqlite](https://gitlab.com/cznic/sqlite), [Tauri](https://tauri.app/), and optional [cloudflared](https://github.com/cloudflare/cloudflared) tunneling.
+  - **Web & Visualization** (vendored locally in `ark_studio/web/vendor/`): [Marked](https://github.com/markedjs/marked), [DOMPurify](https://github.com/cure53/DOMPurify), [KaTeX](https://katex.org/), [Mermaid](https://github.com/mermaid-js/mermaid), [Three.js](https://github.com/mrdoob/three.js), [xterm.js](https://github.com/xtermjs/xterm.js), [d3-quadtree](https://github.com/d3/d3-quadtree), and [jsdiff](https://github.com/kpdecker/jsdiff).
+  - **Android**: [AndroidX](https://developer.android.com/jetpack/androidx) and [zxing-android-embedded](https://github.com/journeyapps/zxing-android-embedded).
+
 ## License
 
 ARK Studio is released under the **[GNU Affero General Public License v3.0](LICENSE)**

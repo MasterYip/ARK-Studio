@@ -1,3 +1,8 @@
+/*
+ * Copyright (c) 2026 Raymon Yip (MasterYip).
+ * SPDX-License-Identifier: AGPL-3.0-only
+ */
+
 package com.masteryip.arkstudio;
 
 import android.os.Handler;
@@ -5,6 +10,7 @@ import android.os.Looper;
 
 import com.masteryip.arkstudio.api.ApiException;
 import com.masteryip.arkstudio.api.ArkClient;
+import com.masteryip.arkstudio.api.ChatStreamRecovery;
 import com.masteryip.arkstudio.data.AccountSession;
 import com.masteryip.arkstudio.model.AssistantAttachments;
 import com.masteryip.arkstudio.model.UnreadBadges;
@@ -20,6 +26,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Process-scoped unified ARK Assistant conversation store scoped by {@code (serverUrl, user)},
@@ -411,6 +418,7 @@ public final class AssistantThread {
         notifyScreen.run();
 
         streamPool.execute(() -> {
+            final AtomicBoolean serverAccepted = new AtomicBoolean(false);
             try {
                 List<AssistantAttachments.Draft> prepared = prepareAttachments(client, drafts);
                 JSONArray metaAtts = AssistantAttachments.toMetaArray(prepared);
@@ -418,16 +426,38 @@ public final class AssistantThread {
                 if (!prepared.isEmpty()) {
                     payload.put("attachments", AssistantAttachments.toPayloadArray(prepared));
                 }
-                JSONObject terminal = client.withTimeouts(CONNECT_TIMEOUT_MS, STREAM_READ_TIMEOUT_UNLIMITED)
-                        .chatStream(payload, ev -> main.post(() -> {
+                ArkClient streamClient = client.withTimeouts(CONNECT_TIMEOUT_MS, STREAM_READ_TIMEOUT_UNLIMITED);
+                ChatStreamRecovery.Result result = ChatStreamRecovery.runWithReattach(
+                        "",
+                        false,
+                        onEv -> streamClient.chatStream(payload, onEv),
+                        (sid, onEv) -> streamClient.chatAttachStream(sid, onEv),
+                        ev -> {
+                            serverAccepted.set(true);
+                            main.post(() -> {
+                                if (epoch != scopeEpoch) return;
+                                applyLiveEvent(ev, optimisticUser, metaAtts);
+                            });
+                        },
+                        () -> main.post(() -> {
                             if (epoch != scopeEpoch) return;
-                            applyLiveEvent(ev, optimisticUser, metaAtts);
-                        }));
+                            resetLive();
+                            revision++;
+                            notifyScreen.run();
+                        }),
+                        () -> epoch != scopeEpoch || stopping,
+                        ChatStreamRecovery.DEFAULT_BACKOFF_MS,
+                        Thread::sleep);
                 main.post(() -> {
                     if (epoch != scopeEpoch) return;
-                    JSONObject finalAssistant = handleTerminal(terminal, optimisticUser, metaAtts);
-                    notifyTerminalBadge(snapSession, finalAssistant);
-                    finalizeRunEnd(client);
+                    if (result.needsHistorySync) {
+                        finalizeRunEnd(client);
+                        load(client, true, false);
+                    } else {
+                        JSONObject finalAssistant = handleTerminal(result.terminal, optimisticUser, metaAtts);
+                        notifyTerminalBadge(snapSession, finalAssistant);
+                        finalizeRunEnd(client);
+                    }
                 });
             } catch (Exception e) {
                 main.post(() -> {
@@ -437,9 +467,17 @@ public final class AssistantThread {
                         if (partial != null) appendOrUpdateMessage(partial);
                     } else {
                         ApiException ex = toApiException(e);
-                        JSONObject partialErr = buildErroredAssistantFallback(ex);
-                        if (partialErr != null) appendOrUpdateMessage(partialErr);
-                        turnError = ErrorNotice.forSend(ex, text, drafts, fallbackLabel);
+                        boolean detachedNetDrop = serverAccepted.get()
+                                && ChatStreamRecovery.isRecoverableStreamDrop(ex);
+                        if (detachedNetDrop) {
+                            // Server accepted the detached run; do not stamp a false red API error
+                            // card onto the partial stream or encourage duplicate re-sending.
+                            turnError = ErrorNotice.forReload(ex);
+                        } else {
+                            JSONObject partialErr = buildErroredAssistantFallback(ex);
+                            if (partialErr != null) appendOrUpdateMessage(partialErr);
+                            turnError = ErrorNotice.forSend(ex, text, drafts, fallbackLabel);
+                        }
                         if (!screenActive && snapSession != null) {
                             BadgeStore.get().recordAssistantError(
                                     snapSession, latestAssistantKey(), turnError.summary());
@@ -555,16 +593,32 @@ public final class AssistantThread {
         final String sid = activeStreamId;
         streamPool.execute(() -> {
             try {
-                JSONObject terminal = client.withTimeouts(CONNECT_TIMEOUT_MS, STREAM_READ_TIMEOUT_UNLIMITED)
-                        .chatAttachStream(sid, ev -> main.post(() -> {
+                ArkClient streamClient = client.withTimeouts(CONNECT_TIMEOUT_MS, STREAM_READ_TIMEOUT_UNLIMITED);
+                ChatStreamRecovery.Result result = ChatStreamRecovery.runWithReattach(
+                        sid,
+                        true,
+                        onEv -> streamClient.chatAttachStream(sid, onEv),
+                        (retrySid, onEv) -> streamClient.chatAttachStream(retrySid, onEv),
+                        ev -> main.post(() -> {
                             if (epoch != scopeEpoch) return;
                             applyLiveEvent(ev, null, null);
-                        }));
+                        }),
+                        () -> main.post(() -> {
+                            if (epoch != scopeEpoch) return;
+                            resetLive();
+                            revision++;
+                            notifyScreen.run();
+                        }),
+                        () -> epoch != scopeEpoch || stopping,
+                        ChatStreamRecovery.DEFAULT_BACKOFF_MS,
+                        Thread::sleep);
                 main.post(() -> {
                     if (epoch != scopeEpoch) return;
-                    boolean gotDone = terminal != null && "done".equals(terminal.optString("type"));
+                    boolean gotDone = !result.needsHistorySync
+                            && result.terminal != null
+                            && "done".equals(result.terminal.optString("type"));
                     if (gotDone) {
-                        JSONObject finalAssistant = handleTerminal(terminal, null, null);
+                        JSONObject finalAssistant = handleTerminal(result.terminal, null, null);
                         notifyTerminalBadge(snapSession, finalAssistant);
                     }
                     finalizeRunEnd(client);
@@ -582,8 +636,10 @@ public final class AssistantThread {
                         load(client, true, false);
                     } else {
                         ApiException ex = toApiException(e);
-                        JSONObject partialErr = buildErroredAssistantFallback(ex);
-                        if (partialErr != null) appendOrUpdateMessage(partialErr);
+                        if (!ChatStreamRecovery.isRecoverableStreamDrop(ex)) {
+                            JSONObject partialErr = buildErroredAssistantFallback(ex);
+                            if (partialErr != null) appendOrUpdateMessage(partialErr);
+                        }
                         turnError = ErrorNotice.forReload(ex);
                         if (!screenActive && snapSession != null) {
                             BadgeStore.get().recordAssistantError(

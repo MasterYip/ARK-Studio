@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Package agentrules composes the rules an external coding agent follows in
 // an ARK project (T-0053).  The catalog (catalog.json) holds ARK's required
 // protocol, always in the prompt, and preference rules that a project and a

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Editor workspace: VS Code style tabs for project files and node attachments.
 //
 // Tab bookkeeping (open/preview/close/persist/type mapping) lives in the pure

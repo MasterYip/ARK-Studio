@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Merging one person's devices (Settings → Mobile and the resources graph).
 // A phone that signed in several times (an app reinstall, an older app that
 // sends no device id) shows as several devices.  The server previews the

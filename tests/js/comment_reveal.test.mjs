@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Run: node --experimental-vm-modules --test tests/js/comment_reveal.test.mjs
 // "Open" on a reply notice and the review anchors scroll the node details to
 // the target and keep it there while the layout settles (comment-reveal.js).

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Shared right-click menu for ARK units shown as DOM rows/cards (lists,
 // boards, outlines, Gantt rows, dashboards).  Any element carrying
 // data-unit-ref="<uid>" gets the menu through one delegated listener; the

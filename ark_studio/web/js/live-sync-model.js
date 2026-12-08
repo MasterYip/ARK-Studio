@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Which pushed changes are this tab's own (live-sync.js, app.js).
 //
 // After a write the view already shows the result, so the delta that

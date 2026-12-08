@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Desktop links: one revocable device token per saved server.
 //!
 //! "Link this desktop" on a server's page (signed in there) makes a one-time

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Personal appearance overrides layered over the project's shared values.
 //
 // Resolution is project -> person, per setting group: when the signed-in

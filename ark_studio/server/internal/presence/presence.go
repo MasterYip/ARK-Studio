@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Package presence tracks which agent is on which node of a project, live
 // and in memory only (T-0043, Go only).  Nothing is persisted: a restart
 // forgets every entry.

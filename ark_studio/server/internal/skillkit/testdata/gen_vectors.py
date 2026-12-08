@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Raymon Yip (MasterYip).
+# SPDX-License-Identifier: AGPL-3.0-only
 """CPython vectors for go/internal/skillkit.
 
     python -B go/internal/skillkit/testdata/gen_vectors.py   # writes vectors.json.gz

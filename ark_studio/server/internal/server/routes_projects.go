@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package server
 
 import (
@@ -12,7 +14,6 @@ import (
 	"arkstudio/go/internal/compat/pytext"
 	"arkstudio/go/internal/org"
 	"arkstudio/go/internal/project"
-	"arkstudio/go/internal/settings"
 	"arkstudio/go/internal/store"
 )
 
@@ -137,19 +138,17 @@ func (c *reqCtx) createProjectRecord(body *pyjson.Object) (*project.Project, err
 	if err != nil {
 		return nil, err
 	}
-	providers := pyjson.NewObject()
-	for _, pid := range settings.PresetIDs() {
-		if pid != "echo" && pid != "shell" {
-			providers.Set(pid, pyjson.NewObject("enabled", false))
-		}
-	}
+	// Leave project-level agent provider overrides empty so new projects
+	// naturally inherit installed/ready CLIs and personal settings out of the
+	// box (T-0479 / D-0275); users can still disable individual providers in
+	// Project Settings › Providers at any time.
 	encoded, err := p.Manifest.Mutate(func(m *pyjson.Object) error {
 		s, ok := m.Value("settings").(*pyjson.Object)
 		if !ok {
 			s = pyjson.NewObject()
 			m.Set("settings", s)
 		}
-		s.Set("agents", pyjson.NewObject("providers", providers))
+		s.Set("agents", pyjson.NewObject("providers", pyjson.NewObject()))
 		m.Set("updated", clock.UTCNow())
 		return nil
 	})

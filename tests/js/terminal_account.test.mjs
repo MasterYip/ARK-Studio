@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // A member's own Linux account for terminals (terminal_account.go): linked
 // in Settings › Profile & account, approved by admins when another member
 // already uses it; terminals sign in with the account's password.

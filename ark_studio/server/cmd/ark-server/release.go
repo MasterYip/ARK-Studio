@@ -1,10 +1,12 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package main
 
 import "regexp"
 
 // release is the repository's VERSION file; scripts/release/version.mjs
 // --write keeps this copy in step.
-const release = "2.3.4"
+const release = "2.3.5"
 
 var semver = regexp.MustCompile(`^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$`)
 

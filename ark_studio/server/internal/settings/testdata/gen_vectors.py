@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Raymon Yip (MasterYip).
+# SPDX-License-Identifier: AGPL-3.0-only
 """Regenerate vectors.json from arkstudio.settings: python -B gen_vectors.py
 
 Each case is a JSON input text; the outputs are json.dumps of the Python

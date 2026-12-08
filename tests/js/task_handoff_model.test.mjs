@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // "Run with agent": hand a task to an open session or start a new one (web/js/task-handoff-model.js).
 import test from "node:test";
 import assert from "node:assert/strict";

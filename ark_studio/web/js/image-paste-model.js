@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Pure parts of image-paste.js (D-0062): the Markdown a pasted image
 // becomes, the placeholder shown while it uploads, and the split of a text
 // into words and images for the plain-text message bubbles.

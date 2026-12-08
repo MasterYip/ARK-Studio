@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Run: node --experimental-vm-modules --test tests/js/session_sidebar_workers_loop.test.mjs
 // 2.1.14 froze paired phones: the Sessions sidebar composer read the remote-PC
 // list (GET /api/workers) from its paint while the list was "not loaded".  A

@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Copyright (c) 2026 Raymon Yip (MasterYip).
+# SPDX-License-Identifier: AGPL-3.0-only
 # Backend gate (deploy gate): the Go server's own checks, no Python server.
 #
 #   scripts/dev/check-backend.sh            # gofmt, vet, go test, docs-check, build,

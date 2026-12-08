@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-webview-renderer"
+description = "Enables the webview_renderer command without any pre-configured scope."
+commands.allow = ["webview_renderer"]
+
+[[permission]]
+identifier = "deny-webview-renderer"
+description = "Denies the webview_renderer command without any pre-configured scope."
+commands.deny = ["webview_renderer"]

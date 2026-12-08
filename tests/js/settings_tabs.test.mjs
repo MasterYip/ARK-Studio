@@ -1,9 +1,11 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
   SETTINGS_SCOPES, SETTINGS_TABS, DEFAULT_SETTINGS_TAB, GRAPH_SECTION, SECTION_PERMISSION, OVERRIDE_GROUPS,
-  SIMPLE_SETTINGS_TAB_IDS, isTabVisibleInMode,
+  SIMPLE_SETTINGS_TAB_IDS, SIMPLE_HIDDEN_SECTION_IDS, isTabVisibleInMode, isSectionVisibleInMode,
   resolveSettingsTab, settingsTabScope, settingsTarget, normalizeSettingsScope, sectionScope, settingsLink,
   visibleScopes, sectionPermission, visibleSections, tabSections, tabHasViews, sectionView, defaultView,
   overriddenGroups, searchTerms, matchesSearch,
@@ -18,7 +20,7 @@ test("settings are grouped into four scopes", () => {
   assert.deepEqual(SETTINGS_SCOPES, ["personal", "project", "admin", "device"]);
   assert.deepEqual(ids("home"), ["common"]);
   assert.deepEqual(ids("personal"), ["profile", "display", "graphs", "notifications", "input", "plugins", "projects", "tokens", "mobile"]);
-  assert.deepEqual(ids("project"), ["lines", "schedules", "agents", "data", "trash", "members", "resources"]);
+  assert.deepEqual(ids("project"), ["projectInfo", "lines", "schedules", "agents", "data", "trash", "members", "resources"]);
   assert.deepEqual(ids("admin"), ["admin", "storage", "health", "providers", "gpu", "remoteAccess", "tunnel"]);
   assert.deepEqual(ids("device"), ["app", "browser"]);
   assert.deepEqual(ids("about"), ["about"]);
@@ -29,7 +31,8 @@ test("settings are grouped into four scopes", () => {
   const sections = allSections();
   assert.equal(new Set(sections).size, sections.length, "each setting is defined in exactly one place");
   assert.equal(SETTINGS_TABS.find((tab) => tab.sections.includes(GRAPH_SECTION)).id, "graphs");
-  assert.equal(SETTINGS_TABS.find((tab) => tab.id === "data").sections.at(-1), "deleteProject");
+  assert.equal(SETTINGS_TABS.find((tab) => tab.id === "projectInfo").sections.at(-1), "deleteProject");
+  assert.deepEqual(SETTINGS_TABS.find((tab) => tab.id === "projectInfo").sections, ["projectInfo", "archiveProject", "deleteProject"]);
 });
 
 test("each setting sits in the scope it applies to", () => {
@@ -42,8 +45,8 @@ test("each setting sits in the scope it applies to", () => {
     // Project, including the "Just me" view of shared settings.
     markers: "project", lines: "project", schedules: "project", projectAgents: "project", projectModelAccounts: "project",
     agentRules: "project", projectAssistant: "project", skills: "project", worktrees: "project",
-    assistant: "project", personalAgents: "project", personalAgentRules: "project",
-    data: "project", sessionUploads: "project", blackbox: "project", archiveProject: "project", deleteProject: "project",
+    assistant: "project", personalAgents: "project", sessionDefaults: "project", localWorker: "project", personalAgentRules: "project",
+    projectInfo: "project", data: "project", sessionUploads: "project", blackbox: "project", archiveProject: "project", deleteProject: "project",
     trash: "project", members: "project", setupResources: "project",
     // Admin: organization and server.
     admin: "admin", inviteSignup: "admin", projectStorage: "admin", allProjects: "admin", health: "admin", serverEnv: "admin",
@@ -62,9 +65,10 @@ test("only Agents & AI has a Just me view, and it is shown on the project page",
   assert.ok(!tabHasViews("display"));
   assert.ok(!tabHasViews("nope"));
   assert.deepEqual(tabSections("agents"),
-    ["projectAgents", "projectModelAccounts", "agentRules", "projectAssistant", "skills", "worktrees", "assistant", "personalAgents", "personalAgentRules"]);
+    ["projectAgents", "projectModelAccounts", "projectAssistant", "agentRules", "skills", "worktrees",
+      "personalAgents", "sessionDefaults", "localWorker", "assistant", "personalAgentRules"]);
   assert.deepEqual(tabSections("nope"), []);
-  for (const id of ["assistant", "personalAgents", "personalAgentRules"]) assert.equal(sectionView(id), "mine", id);
+  for (const id of ["personalAgents", "sessionDefaults", "localWorker", "assistant", "personalAgentRules"]) assert.equal(sectionView(id), "mine", id);
   for (const id of ["uiTheme", "graph", "projectAgents", "display", "appearanceOverride", "nope", ""]) {
     assert.equal(sectionView(id), "project", id);
   }
@@ -106,13 +110,15 @@ test("old settings links and remembered tabs open the new places", () => {
     projectAgents: ["agents", "", "", "project"], agentRules: ["agents", "agentRules", "", "project"],
     projectAssistant: ["agents", "projectAssistant", "", "project"], skills: ["agents", "skills", "", "project"],
     data: ["data", "", "", "project"], blackbox: ["data", "blackbox", "", "project"],
-    deleteProject: ["data", "deleteProject", "", "project"], trash: ["trash", "", "", "project"],
+    deleteProject: ["projectInfo", "deleteProject", "", "project"], archiveProject: ["projectInfo", "archiveProject", "", "project"], trash: ["trash", "", "", "project"],
     members: ["members", "", "", "project"], resources: ["resources", "", "", "project"],
     setupResources: ["resources", "", "", "project"], sessionUploads: ["data", "sessionUploads", "", "project"],
     appearanceOverride: ["display", "uiTheme", "", "personal"],
     graphOverride: ["graphs", "", "", "personal"], myOverrides: ["display", "", "", "personal"],
-    personalAI: ["agents", "", "mine", "project"], assistant: ["agents", "", "mine", "project"],
-    personalAgents: ["agents", "personalAgents", "mine", "project"],
+    personalAI: ["agents", "assistant", "mine", "project"], assistant: ["agents", "assistant", "mine", "project"],
+    personalAgents: ["agents", "", "mine", "project"],
+    sessionDefaults: ["agents", "sessionDefaults", "mine", "project"],
+    localWorker: ["agents", "localWorker", "mine", "project"],
     personalAgentRules: ["agents", "personalAgentRules", "mine", "project"],
     // Personal.
     access: ["mobile", "", "", "personal"], mobile: ["mobile", "", "", "personal"],
@@ -164,7 +170,7 @@ test("settings links: ?settings=, ?scope= and #/settings/<id>", () => {
   assert.deepEqual(settingsLink("", "#/home"), { id: "", scope: "" });
   assert.deepEqual(settingsLink(undefined, undefined), { id: "", scope: "" });
   assert.deepEqual(settingsTarget(settingsLink("", "#/settings/personalAgents").id),
-    { tab: "agents", section: "personalAgents", view: "mine", scope: "project" });
+    { tab: "agents", section: "", view: "mine", scope: "project" });
 });
 
 test("which scopes a session sees", () => {
@@ -178,9 +184,31 @@ test("which scopes a session sees", () => {
   assert.deepEqual(visibleScopes({ hasProject: true, orgAdmin: true, simpleMode: true, local: true }), ["personal", "project", "device"]);
   assert.equal(SIMPLE_SETTINGS_TAB_IDS.has("tunnel"), false);
   assert.equal(SIMPLE_SETTINGS_TAB_IDS.has("mobile"), true);
+  assert.equal(SIMPLE_SETTINGS_TAB_IDS.has("projectInfo"), true);
   assert.equal(isTabVisibleInMode("tunnel", true), false);
   assert.equal(isTabVisibleInMode("tunnel", false), true);
   assert.equal(isTabVisibleInMode("mobile", true), true);
+  assert.equal(isTabVisibleInMode("projectInfo", true), true);
+  assert.equal(isTabVisibleInMode("projectInfo", false), true);
+  for (const hiddenId of ["agentRules", "personalAgentRules", "skills", "worktrees", "homeFilter"]) {
+    assert.ok(SIMPLE_HIDDEN_SECTION_IDS.has(hiddenId), hiddenId);
+    assert.equal(isSectionVisibleInMode(hiddenId, true), false, hiddenId);
+    assert.equal(isSectionVisibleInMode(hiddenId, false), true, hiddenId);
+  }
+  const agentsTab = SETTINGS_TABS.find((t) => t.id === "agents");
+  assert.deepEqual(
+    visibleSections(agentsTab.sections, { local: true }, { simpleMode: true }),
+    ["projectAgents", "projectModelAccounts", "projectAssistant"],
+  );
+  assert.deepEqual(
+    agentsTab.mine.filter((id) => isSectionVisibleInMode(id, true)),
+    ["personalAgents", "sessionDefaults", "localWorker", "assistant"],
+  );
+  const displayTab = SETTINGS_TABS.find((t) => t.id === "display");
+  assert.deepEqual(
+    visibleSections(displayTab.sections, { local: true }, { simpleMode: true }),
+    ["display", "uiTheme"],
+  );
 });
 
 test("project settings a person cannot change are hidden", () => {

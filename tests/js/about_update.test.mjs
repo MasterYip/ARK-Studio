@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Settings › About: version and update data, the shared update state (Home
 // banner, About page, activity bar dot), the overview card and the activity
 // bar's About button.
@@ -124,7 +126,7 @@ test("activity bar: an About button (info icon, update dot) above Settings and t
 test("Settings: Common carries the About card; About holds the update block", async () => {
   const settings = await readFile(new URL("js/views/settings.js", web), "utf8");
   const common = settings.slice(settings.indexOf("const commonPanel = h("));
-  assert.match(common.slice(0, 2600), /aboutOverviewCard\(\(\) => jump\("about"\)\)/);
+  assert.match(common.slice(0, 3200), /aboutOverviewCard\(\(\) => jump\("about"\)\)/);
   const about = settings.slice(settings.indexOf("const aboutPanel = h("), settings.indexOf("// Stored agent session transcripts"));
   assert.match(about, /aboutUpdateBlock\(\)/);
   assert.match(about, /AGPL-3\.0/);

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Hierarchical tag toggles (tag-tree.js): line tags are paths
 // ("sandbox/infra"), shown as a tree whose rows each switch on and off.
 // A parent row switches its whole subtree; it is "mixed" while only part of

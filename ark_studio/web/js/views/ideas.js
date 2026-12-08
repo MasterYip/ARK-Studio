@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 import { h, clear, emptyState, typeColor, fmtDate, relativeTime, dueState, percent } from "../dom.js";
 import { api } from "../api.js";
 import { t, typeLabel } from "../i18n.js";

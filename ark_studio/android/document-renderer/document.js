@@ -1,3 +1,8 @@
+/*
+ * Copyright (c) 2026 Raymon Yip (MasterYip).
+ * SPDX-License-Identifier: AGPL-3.0-only
+ */
+
 import "./compat.js";
 import {marked} from "../../web/vendor/marked/marked.esm.js";
 import DOMPurify from "../../web/vendor/dompurify/purify.es.js";

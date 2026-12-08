@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package modelaccounts
 
 // Harnesses with accounts (every agent CLI that signs in or takes a key;

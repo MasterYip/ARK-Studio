@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Pure helpers for the "Run an agent in ARK" dialog (views/tasks.js
 // openLaunchSession) and the one-click "Run with agent" entries: which
 // providers to offer, the model / reasoning / access choices, the choice

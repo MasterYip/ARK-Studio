@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // T-0325: Self-contained local phone pairing flow in Personal › Mobile.
 // Run: node --experimental-vm-modules --test tests/js/mobile_pairing_flow.test.mjs
 import assert from "node:assert/strict";

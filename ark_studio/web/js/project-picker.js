@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Project picker cards (T-0034), shared by the project menu (app.js) and the
 // "Open another project…" dialog (components.js openProjectModal).
 //

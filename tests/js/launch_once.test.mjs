@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Run: node --experimental-vm-modules --test tests/js/launch_once.test.mjs
 // One click, one session (2026-11-30): modal actions run once at a time
 // (single-flight.js, used by components.js openModal), and the launch

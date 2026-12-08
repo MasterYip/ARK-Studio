@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Force-layout tick time with and without "cluster by type" (headless).
 //
 //   node scripts/bench/benchmark_force.mjs [sizes=200,1000,5000] [ticks=150]

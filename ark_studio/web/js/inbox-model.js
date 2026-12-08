@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // The Inbox (pure helpers for inbox.js; tests in tests/js/inbox_model.test.mjs).
 // Items come from GET /api/inbox: things pushed to ARK from outside (InfoHub,
 // chat, scripts) that wait until the person files them into a project.

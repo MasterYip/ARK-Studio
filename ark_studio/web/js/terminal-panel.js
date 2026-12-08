@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // The Terminal panel: interactive shells in the project folder, like VS
 // Code's integrated terminal. Each tab is a shell on a pseudo-terminal on
 // the server (/api/workspace/terminals/shells, routes_shells.go) drawn by

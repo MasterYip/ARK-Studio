@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 fn main() {
     // Declaring the app's commands turns on ACL checks for them: a page may
     // only call what a capability grants it (capabilities/bundled.json for

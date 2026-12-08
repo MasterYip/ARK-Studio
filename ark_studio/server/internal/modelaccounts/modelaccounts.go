@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Package modelaccounts holds the model accounts of a server (D-0064): more
 // than one account per agent CLI on one machine, chosen per session.
 //

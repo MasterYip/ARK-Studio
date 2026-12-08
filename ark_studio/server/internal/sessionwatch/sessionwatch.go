@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Package sessionwatch is a port of arkstudio/session_watch.py: upload an
 // agent's session JSONL to ARK at an interval (opt-in watcher).
 //

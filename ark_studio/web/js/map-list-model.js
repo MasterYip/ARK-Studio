@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 export const MAP_LIST_SORTS = [
   ["updated", "common.updated", "desc"], ["created", "common.created", "desc"],
   ["start", "common.start", "asc"], ["end", "common.due", "asc"],

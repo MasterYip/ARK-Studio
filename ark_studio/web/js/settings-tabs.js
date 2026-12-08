@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Settings navigation model: the four scopes (where a setting applies and who
 // may change it), the categories of each and their sections, which settings
 // have a "Just me" layer, and how ids used before (deep links
@@ -35,11 +37,12 @@ export const SETTINGS_TABS = [
   { id: "tokens", scope: "personal", sections: ["agentAccess"] },
   { id: "mobile", scope: "personal", sections: ["mobile"] },
   // Project
+  { id: "projectInfo", scope: "project", sections: ["projectInfo", "archiveProject", "deleteProject"] },
   { id: "lines", scope: "project", sections: ["lines", "markers"] },
   { id: "schedules", scope: "project", sections: ["schedules"] },
-  { id: "agents", scope: "project", sections: ["projectAgents", "projectModelAccounts", "agentRules", "projectAssistant", "skills", "worktrees"],
-    mine: ["assistant", "personalAgents", "personalAgentRules"] },
-  { id: "data", scope: "project", sections: ["data", "sessionUploads", "blackbox", "archiveProject", "deleteProject"] },
+  { id: "agents", scope: "project", sections: ["projectAgents", "projectModelAccounts", "projectAssistant", "agentRules", "skills", "worktrees"],
+    mine: ["personalAgents", "sessionDefaults", "localWorker", "assistant", "personalAgentRules"] },
+  { id: "data", scope: "project", sections: ["data", "sessionUploads", "blackbox"] },
   { id: "trash", scope: "project", sections: ["trash"] },
   { id: "members", scope: "project", sections: ["members"] },
   { id: "resources", scope: "project", sections: ["setupResources"] },
@@ -75,6 +78,7 @@ export const SIMPLE_SETTINGS_TAB_IDS = new Set([
   "notifications",
   "projects",
   "mobile",
+  "projectInfo",
   "resources",
   "agents",
   "members",
@@ -82,8 +86,20 @@ export const SIMPLE_SETTINGS_TAB_IDS = new Set([
   "about",
 ]);
 
+export const SIMPLE_HIDDEN_SECTION_IDS = new Set([
+  "agentRules",
+  "personalAgentRules",
+  "skills",
+  "worktrees",
+  "homeFilter",
+]);
+
 export function isTabVisibleInMode(tabId, simpleMode = false) {
   return !simpleMode || SIMPLE_SETTINGS_TAB_IDS.has(String(tabId || ""));
+}
+
+export function isSectionVisibleInMode(sectionId, simpleMode = false) {
+  return !simpleMode || !SIMPLE_HIDDEN_SECTION_IDS.has(String(sectionId || ""));
 }
 
 // The section that owns the graph Save/Discard/Reset controls.
@@ -244,8 +260,9 @@ export function sectionPermission(section, session) {
  * cannot change are not shown at all (no read-only view, no permission
  * note); the server still rejects such writes.
  */
-export function visibleSections(sections, session) {
+export function visibleSections(sections, session, { simpleMode = false } = {}) {
   return (sections || []).filter((section) => {
+    if (!isSectionVisibleInMode(section, simpleMode)) return false;
     const need = sectionPermission(section, session);
     return !need || need.ok;
   });

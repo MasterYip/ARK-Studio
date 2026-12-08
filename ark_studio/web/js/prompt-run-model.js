@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // "Run in an ARK session" on Home's prompt cards (views/onboarding.js): the
 // Run dialog opens with the card's prompt as its start option (the same
 // options launch-dialog-model.js startOptions offers), so the session gets

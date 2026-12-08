@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Command ark-load simulates many signed-in ARK users against one server.
 //
 //	ark-load --url http://127.0.0.1:8890 --users users.txt --password P \

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Home › Needs you › "Agent questions": the person's sessions whose last
 // turn ended cleanly but asks them something (server: sessions/waiting.go,
 // GET /api/agent-sessions/notices items with outcome "waiting").  One row per

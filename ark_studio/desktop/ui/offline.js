@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // The main window's status page: the local server is starting, failed or
 // was stopped ("local"), or a saved server did not answer ("remote").
 import { t, applyI18n } from "./i18n.js";

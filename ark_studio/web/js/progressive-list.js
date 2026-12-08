@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Long lists built as they are scrolled to: the first rows at once, then a
 // chunk more whenever the end of the list comes near the viewport.  Research
 // › Review rebuilt every waiting item (each with a strip of image and video

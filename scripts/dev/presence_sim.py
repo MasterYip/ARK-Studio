@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright (c) 2026 Raymon Yip (MasterYip).
+# SPDX-License-Identifier: AGPL-3.0-only
 """Simulate a few agents working on a project, to see agent presence (T-0043).
 
 Each simulated agent uses the agent API with its own ``X-Agent-Name``: it

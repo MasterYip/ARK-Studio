@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Shared client-side Assistant session store & unified message renderer (T-0415).
 // Keeps the full Assistant page (views/chat.js) and the Assistant sidebar/bottom
 // dock (session-dock.js) 100% synchronized in both content and visual style, and

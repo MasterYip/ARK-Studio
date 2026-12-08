@@ -1,3 +1,8 @@
+/*
+ * Copyright (c) 2026 Raymon Yip (MasterYip).
+ * SPDX-License-Identifier: AGPL-3.0-only
+ */
+
 /* ==========================================================================
    VSCode-style desktop bottom-right notifications & status bar center
    Loaded after app.css and before mobile.css so phone toast rules stay intact.

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Recycle bin model (Settings > Project > Recycle bin, views/trash-panel.js).
 // Deleting a node moves it to the bin (GET /api/trash lists it); restoring
 // brings it back with its links, deleting permanently removes it.  Pure

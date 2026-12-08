@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 import { drawStatusIcon } from "./icons.js";
 import { displayColor, darkSoftActive } from "./dark-soft.js";
 

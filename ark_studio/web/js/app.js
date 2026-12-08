@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 import {
   api, projectApi, exportUrl, getMobileToken, setMobileToken, clearMobileToken, setTabProject, tabProjectId, setPairedDevice,
   configureClientCache, clearClientData, clientCache, prefetchUnits, prefetchRoute, qs,
@@ -1738,7 +1740,7 @@ function snapshotCurrentProject() {
     updated_at: S.updatedAt,
     dueTasks: S.dueTasks,
     overview: S.overview,
-    global_unchanged: true,
+    session: S.session ? { ...S.session } : null, global_unchanged: true,
   };
   projectLRU.set(S.project.id, snap);
   return snap;
@@ -1802,7 +1804,7 @@ function applyBootstrap(raw, reset = false, { targetHash = "", keepPage = false,
       updated_at: S.updatedAt,
       dueTasks: S.dueTasks,
       overview: data.overview || (previous === S.project.id ? S.overview : null),
-      global_unchanged: true,
+      session: S.session ? { ...S.session } : null, global_unchanged: true,
     });
     prefetchScheduler.markFresh(S.project.id);
   }
@@ -1828,6 +1830,7 @@ function applyBootstrap(raw, reset = false, { targetHash = "", keepPage = false,
     S.selectedSessionId = null;
     if (keepPage) {
       syncTopbar();
+      if (S.tab === "settings" && previous && previous !== S.project?.id) renderRoute({ keepScroll: true });
       if (typeof afterReset === "function") afterReset();
       return;
     }
@@ -1890,10 +1893,12 @@ async function switchProject(project, { beforeOpen = null, afterOpen = null, tar
       const data = await api.openProject(openBody);
       if (seq !== switchSeq || S.project?.id !== project.id) return;
       clearPickerBusy();
+      const prevSettingsKey = S.tab === "settings" ? settingsViewKey(S) : "";
       const changed = (data.updated_at && data.updated_at !== S.updatedAt)
         || (Array.isArray(data.needs_you) && data.needs_you.length !== (S.needsYou || []).length);
       applyBootstrap(data, false, { keepPage });
-      if (changed && !keepPage) renderRoute({ keepScroll: true });
+      const settingsChanged = Boolean(prevSettingsKey && settingsViewKey(S) !== prevSettingsKey);
+      if ((changed && !keepPage) || (settingsChanged && S.tab === "settings")) renderRoute({ keepScroll: true });
     } catch (err) {
       if (seq !== switchSeq) return;
       dropProjectPrefetch(project.id);
@@ -2690,8 +2695,8 @@ async function lazyView(host, load, name) {
   } catch (error) {
     if (!host.isConnected) return;
     clear(host);
-    host.appendChild(h("div", { class: "empty" }, error.message,
-      h("button", { class: "btn", onclick: () => lazyView(host, load, name) }, t("action.retry"))));
+    const retry = () => (/module script|dynamically imported|MIME type/i.test(String(error?.message || "")) ? (window.caches?.keys?.().then((ks) => Promise.all(ks.filter((k) => k.startsWith("ark-shell-")).map((k) => caches.delete(k)))).finally(() => location.reload()) ?? location.reload()) : lazyView(host, load, name));
+    host.appendChild(h("div", { class: "empty" }, error.message, h("button", { class: "btn", onclick: retry }, t("action.retry"))));
   }
 }
 
@@ -3331,10 +3336,7 @@ function projectMenuSheet(act, close) {
         class: "btn ghost", type: "button", "data-menu-action": "open-project",
         onclick: act(() => { closeInspector(ctx); openProjectModal(ctx, "open"); }),
       }, icon("folder", "sm"), t("project.open_other")),
-      h("button", {
-        class: "btn ghost", type: "button", "data-menu-action": "inbox",
-        onclick: act(() => openInbox(ctx)),
-      }, icon("inbox", "sm"), t("inbox.title"))));
+      getUiMode(S.session?.user) === "simple" ? null : h("button", { class: "btn ghost", type: "button", "data-menu-action": "inbox", onclick: act(() => openInbox(ctx)) }, icon("inbox", "sm"), t("inbox.title"))));
 }
 
 function mobileMenuSheet(act) {
@@ -3353,7 +3355,7 @@ function mobileMenuSheet(act) {
       h("button", { class: "btn ghost", "data-menu-action": "search", onclick: act(() => openPalette()) }, icon("search", "sm"), t("action.search")),
       h("button", { class: "btn ghost", onclick: act(() => openCreateUnit(ctx, {})) }, icon("plus", "sm"), t("action.new_node")),
       h("button", { class: "btn ghost", onclick: act(() => openProjectModal(ctx)) }, icon("folder", "sm"), t("app.mobile.project")),
-      h("button", { class: "btn ghost", onclick: act(() => openInbox(ctx)) }, icon("inbox", "sm"), t("inbox.title")),
+      getUiMode(S.session?.user) === "simple" ? null : h("button", { class: "btn ghost", onclick: act(() => openInbox(ctx)) }, icon("inbox", "sm"), t("inbox.title")),
       h("button", {
         class: "btn ghost",
         onclick: act(() => {
@@ -3706,7 +3708,7 @@ function renderTopbar() {
       icon("search"), h("span", null, t("action.search")),
       h("span", { class: "kbd palette-kbd", hidden: !getShortcut("palette") }, shortcutLabel(getShortcut("palette")))),
     sync,
-    inboxButton(ctx),
+    uiMode === "simple" ? null : inboxButton(ctx),
     S.session?.local ? null : syncBoardButton(boardButton()),
     h("button", {
       class: `icon-btn top-ctl mobile-filter-btn ${["ideas", "plan", "map"].includes(S.tab) ? "" : "hidden"}`.trim(),
@@ -4099,7 +4101,7 @@ window.addEventListener(OPEN_AGENT_CONVERSATION, (event) => {
   if (!isSession && !isConv) return;
   event.preventDefault();
   if (route.projectId && route.projectId !== S.project?.id) {
-    if (isSession && S.tab === "myboard" && shellActive() && sessionSidebar && !sessionSidebar.listMode) {
+    if (isSession && shellActive() && sessionSidebar && !sessionSidebar.listMode) {
       openSessionInSidebar(route.id, { projectId: route.projectId, unit: route.unit || "" });
       return;
     }

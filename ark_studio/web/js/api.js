@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 import {
   MOBILE_TOKEN_STORAGE_KEY, MOBILE_PERMISSION_STORAGE_KEY,
   MOBILE_EXPIRES_STORAGE_KEY, ensureDeviceId,
@@ -418,7 +420,7 @@ async function request(path, options = {}) {
   // the next reads skip the cache as if this tab had just written.
   const writes = method !== "GET" && options.write !== false;
   opts.headers = authHeaders(opts.headers);
-  if (opts.body && typeof opts.body !== "string") {
+  if (opts.body && typeof opts.body !== "string" && !(typeof FormData !== "undefined" && opts.body instanceof FormData)) {
     opts.headers["Content-Type"] = "application/json";
     opts.body = JSON.stringify(opts.body);
   }
@@ -1156,11 +1158,7 @@ export const api = {
 
   createLink: (body) => request("/api/links", { method: "POST", body }),
   topics: ({ fresh = false } = {}) => request("/api/topics", { fresh }),
-  // A ref "branch:<name>" (unit ids never hold ":") is a line without a stored topic.
-  // exact: a line's own units only (default: with the lines below it).
-  // A line's tag opens the line view; several tags joined by spaces (a
-  // multi-selection of lines) open their combined view in one request.
-  // fresh: read from the server (a change from elsewhere), not the cache.
+  // Ref "branch:<name>" (unit ids never hold ":"); exact = own units only; fresh skips cache.
   topic: (id, { full = false, exact = false, fresh = false } = {}) => (/^[^:\s]+:\S/.test(String(id))
     ? api.branchTopic(String(id).trim().split(/\s+/).map((tag) => tag.slice(tag.indexOf(":") + 1)), { full, exact, fresh })
     : request(`/api/units/${encodeURIComponent(id)}/members${full ? "?full=1" : ""}`, { fresh })),
@@ -1170,6 +1168,11 @@ export const api = {
   deleteLink: (id) => request(`/api/links/${id}`, { method: "DELETE" }),
   addMedia: (body) => request("/api/media", { method: "POST", body }),
   uploadMedia: (body) => request("/api/media/upload", { method: "POST", body }),
+  uploadMediaStream: (unit, file, caption = "", confirm = false) => {
+    const form = new FormData(); if (unit) form.append("unit", unit);
+    form.append("caption", caption || file.name || "upload"); form.append("confirm", confirm ? "1" : "0"); form.append("file", file, file.name || "upload.bin");
+    return request("/api/media/upload/stream", { method: "POST", body: form });
+  },
   // An image of the project, not of a unit (D-0062; Go only): {filename, data, caption?}.
   uploadProjectMedia: (body) => request("/api/media/project/upload", { method: "POST", body }),
   deleteMedia: (id) => request(`/api/media/${id}`, { method: "DELETE" }),
@@ -1189,10 +1192,7 @@ export const api = {
   chatStream: (message, onEvent, extra = {}, options = {}) => chatStreamRequest(message, onEvent, extra, options),
   chatAttachStream: (streamId, onEvent, options = {}) => chatAttachStreamRequest(streamId, onEvent, options),
   chatStop: (streamId = "") => request("/api/chat/stop", { method: "POST", body: streamId ? { stream_id: streamId } : {} }),
-  chatSteer: (message, streamId = "", extra = {}) => request("/api/chat/steer", {
-    method: "POST",
-    body: { message, ...(streamId ? { stream_id: streamId } : {}), ...(extra && typeof extra === "object" ? extra : {}) },
-  }),
+  chatSteer: (message, streamId = "", extra = {}) => request("/api/chat/steer", { method: "POST", body: { message, ...(streamId ? { stream_id: streamId } : {}), ...(extra && typeof extra === "object" ? extra : {}) } }),
   clearChat: () => request("/api/chat", { method: "DELETE" }),
   dispatch: (task) => request(`/api/assistant/dispatch${qs({ task })}`),
   importSources: () => request("/api/import/infohub/sources"),

@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright (c) 2026 Raymon Yip (MasterYip).
+# SPDX-License-Identifier: AGPL-3.0-only
 """Audit ARK Studio's web UI for user-visible English that bypasses i18n.
 
 Stdlib only. Scans ark_studio/web/js/**/*.js and ark_studio/web/*.html and reports:

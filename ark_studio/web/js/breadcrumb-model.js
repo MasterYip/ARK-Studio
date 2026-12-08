@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Editor breadcrumbs (VS Code style): pure helpers for the path segments and
 // the dropdown's folder listing (inline tree, type-to-filter).  DOM-free so
 // tests/js/breadcrumb_model.test.mjs can import it.

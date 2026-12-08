@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Pure helpers for the Sessions sidebar view (session-sidebar.js): the
 // remembered session and provider/model choice, the session switcher list,
 // the "add context" candidates, transcript windowing and paint throttling.
@@ -249,8 +251,10 @@ export function createPaintScheduler({ paint, visible = () => true, interval = P
  * send.  Shift+Enter is a new line; IME composition is left alone.
  * Returns "newline" | "queue" | "now" | "send" | null.
  */
-export function composerKeyAction(event = {}, { running = false } = {}) {
-  if (event.key !== "Enter" || event.isComposing || event.keyCode === 229) return null;
+export function composerKeyAction(event = {}, { running = false, imeState = null, now = null } = {}) {
+  const ts = typeof now === "function" ? now() : (typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now());
+  const ime = Boolean(event.isComposing || event.keyCode === 229 || event.which === 229 || imeState?.composing || (imeState?.endedAt > 0 && ts - imeState.endedAt < 60));
+  if (event.key !== "Enter" || ime) return null;
   if (event.shiftKey) return "newline";
   const mod = Boolean(event.ctrlKey || event.metaKey);
   if (!running) return "send";

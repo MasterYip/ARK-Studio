@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { CONNECTION_POLL, connectionPollDelay, createConnectionPoller } from "../../ark_studio/web/js/home-model.js";

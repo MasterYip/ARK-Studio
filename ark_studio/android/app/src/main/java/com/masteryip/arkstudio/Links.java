@@ -1,8 +1,21 @@
+/*
+ * Copyright (c) 2026 Raymon Yip (MasterYip).
+ * SPDX-License-Identifier: AGPL-3.0-only
+ */
+
 package com.masteryip.arkstudio;
+
+import android.content.Intent;
 
 import com.masteryip.arkstudio.data.LinkPolicy;
 import com.masteryip.arkstudio.model.ReviewNote;
+import com.masteryip.arkstudio.model.UnitLinkHint;
 
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -26,25 +39,39 @@ final class Links {
     }
 
     static void open(BaseActivity a, String href) {
+        open(a, href, "", Collections.emptyList());
+    }
+
+    /** Opens a link while extracting nearby {@code prj_...} hints from surrounding message text (T-0478). */
+    static void openWithContext(BaseActivity a, String href, String contextText) {
+        UnitLinkHint.Extraction ext = UnitLinkHint.analyze(contextText, href);
+        open(a, href, ext.preferredProjectId, ext.fallbackProjectIds);
+    }
+
+    static void open(BaseActivity a, String href, String preferredProjectId, List<String> fallbackProjectIds) {
         if (href == null || href.trim().isEmpty()) return;
         String value = href.trim();
+        String scopedPid = a.activeMediaProjectId();
+        if (scopedPid == null || scopedPid.trim().isEmpty()) scopedPid = a.session.projectId;
+        String scopedPname = scopedPid.equals(a.session.projectId) ? a.session.projectName : scopedPid;
+
         if (value.matches("media:[0-9]{1,18}(?:@[0-9:.]+(?:-[0-9:.]+)?)?")) {
             ReviewNote.Anchor media = ReviewNote.parse(value);
             if (media == null) return;
             String path = "/api/media/" + media.media + "/raw";
             if (media.start >= 0) {
-                a.startActivity(MediaActivity.intent(a, a.api.url(path), value, "video")
+                a.startActivity(MediaActivity.intent(a, a.api.url(path), value, "video", scopedPid)
                         .putExtra(MediaActivity.EXTRA_START_MS, (int) Math.round(media.start * 1000))
                         .putExtra(MediaActivity.EXTRA_END_MS, media.end < 0 ? 0 : (int) Math.round(media.end * 1000)));
             } else {
-                a.startActivity(AttachmentActivity.intent(a, path, "media-" + media.media));
+                a.startActivity(AttachmentActivity.intent(a, path, "media-" + media.media, scopedPid));
             }
             return;
         }
         Matcher sessionMatch = SESSION_REF.matcher(value);
         if (sessionMatch.matches()) {
             String sid = sessionMatch.group(1);
-            SimpleFeedPage.openAuthorDialog(a, a.session.projectId, a.session.projectName, sid, "", sid);
+            SimpleFeedPage.openAuthorDialog(a, scopedPid, scopedPname, sid, "", sid);
             return;
         }
         if (value.toLowerCase(java.util.Locale.ROOT).startsWith("task:")) {
@@ -59,14 +86,26 @@ final class Links {
         if (unit.matches()) {
             String crossProject = unit.group(1) == null ? "" : unit.group(1).trim();
             String ref = unit.group(2);
-            String destPid = crossProject.isEmpty() ? a.session.projectId : crossProject;
-            String destPname = crossProject.isEmpty() ? a.session.projectName : crossProject;
+            String pref = preferredProjectId == null ? "" : preferredProjectId.trim();
+            String destPid = !crossProject.isEmpty() ? crossProject
+                    : (!pref.isEmpty() ? pref : scopedPid);
+            String destPname = destPid.equals(a.session.projectId) ? a.session.projectName : destPid;
+            List<String> hints = mergeHints(destPid, scopedPid, fallbackProjectIds);
             if (SimpleFeedDetailActivity.isReviewGroupRef(ref)) {
-                a.startActivity(SimpleFeedDetailActivity.intentForReviewGroup(
-                        a, destPid, destPname, ref, ref, ""));
+                Intent rgIn = SimpleFeedDetailActivity.intentForReviewGroup(
+                        a, destPid, destPname, ref, ref, "");
+                CrossProjectUnitResolver.attachNavigationExtras(rgIn, anchor, hints);
+                a.startActivity(rgIn);
                 return;
             }
-            if (!crossProject.isEmpty() && !crossProject.equals(a.session.projectId)) {
+            if (UiModeStore.isSimpleMode(a, a.session)) {
+                Intent simpleIn = SimpleFeedDetailActivity.intentForUnit(
+                        a, destPid, destPname, ref, ref, "");
+                CrossProjectUnitResolver.attachNavigationExtras(simpleIn, anchor, hints);
+                a.startActivity(simpleIn);
+                return;
+            }
+            if (!destPid.isEmpty() && !destPid.equals(a.session.projectId)) {
                 a.openProjectDestination(destPid, destPname, anchor != null
                         ? NodeActivity.intent(a, ref, anchor)
                         : NodeActivity.intent(a, ref));
@@ -109,29 +148,40 @@ final class Links {
                 if(path.startsWith(prefix+"/")) path=path.substring(prefix.length());
             }
             String project=uri.getQueryParameter("project");
-            if(project==null||project.isEmpty()) project=a.session.projectId;
+            if(project==null||project.isEmpty()) project=scopedPid;
+            String projectName = project.equals(a.session.projectId) ? a.session.projectName : project;
             Matcher media=MEDIA_RAW.matcher(path);
             if(media.matches()) {
                 String id=media.group(1);
-                a.openProjectDestination(project,project,AttachmentActivity.intent(a,"/api/media/"+id+"/raw","media-"+id));
+                a.startActivity(AttachmentActivity.intent(a,"/api/media/"+id+"/raw","media-"+id,project));
                 return;
             }
             Matcher reviewPath = Pattern.compile("^/api/(?:agent/v1/)?reviews/([^/]+)/?$").matcher(path);
             if (reviewPath.matches()) {
                 String rgRef = android.net.Uri.decode(reviewPath.group(1));
-                a.openProjectDestination(project, project,
-                        SimpleFeedDetailActivity.intentForReviewGroup(a, project, project, rgRef, rgRef, ""));
+                Intent rgIn = SimpleFeedDetailActivity.intentForReviewGroup(a, project, projectName, rgRef, rgRef, "");
+                CrossProjectUnitResolver.attachNavigationExtras(rgIn, uri.getFragment(),
+                        mergeHints(project, scopedPid, fallbackProjectIds));
+                a.startActivity(rgIn);
                 return;
             }
             Matcher item=Pattern.compile("^/api/(?:agent/v1/)?units/([^/]+)/?$").matcher(path);
             String ref=item.matches()?android.net.Uri.decode(item.group(1)):uri.getQueryParameter("unit");
             if(ref!=null && UNIT_REF.matcher(ref).matches()) {
+                List<String> hints = mergeHints(project, scopedPid, fallbackProjectIds);
                 if (SimpleFeedDetailActivity.isReviewGroupRef(ref)) {
-                    a.openProjectDestination(project, project,
-                            SimpleFeedDetailActivity.intentForReviewGroup(a, project, project, ref, ref, ""));
+                    Intent rgIn = SimpleFeedDetailActivity.intentForReviewGroup(a, project, projectName, ref, ref, "");
+                    CrossProjectUnitResolver.attachNavigationExtras(rgIn, uri.getFragment(), hints);
+                    a.startActivity(rgIn);
                     return;
                 }
-                a.openProjectDestination(project,project,NodeActivity.intent(a,ref,uri.getFragment()));return;
+                if (UiModeStore.isSimpleMode(a, a.session)) {
+                    Intent simpleIn = SimpleFeedDetailActivity.intentForUnit(a, project, projectName, ref, ref, "");
+                    CrossProjectUnitResolver.attachNavigationExtras(simpleIn, uri.getFragment(), hints);
+                    a.startActivity(simpleIn);
+                    return;
+                }
+                a.openProjectDestination(project,projectName,NodeActivity.intent(a,ref,uri.getFragment()));return;
             }
             String target=uri.getQueryParameter("path");
             if(path.startsWith("/api/workspace/") && target!=null) {
@@ -155,5 +205,20 @@ final class Links {
     /** Other origins always go to the system browser, never into the signed-in WebView. */
     static void external(BaseActivity a, String url) {
         ExternalLinks.browser(a, url);
+    }
+
+    private static List<String> mergeHints(String destPid, String scopedPid, List<String> extras) {
+        Set<String> set = new LinkedHashSet<>();
+        if (scopedPid != null && !scopedPid.trim().isEmpty() && !scopedPid.trim().equals(destPid)) {
+            set.add(scopedPid.trim());
+        }
+        if (extras != null) {
+            for (String p : extras) {
+                if (p != null && !p.trim().isEmpty() && !p.trim().equals(destPid)) {
+                    set.add(p.trim());
+                }
+            }
+        }
+        return set.isEmpty() ? Collections.emptyList() : new ArrayList<>(set);
     }
 }

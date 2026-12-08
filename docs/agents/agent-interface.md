@@ -573,6 +573,38 @@ The browser UI's `/api/media/upload` route is the image-only compatibility
 endpoint. Agents should use `/api/agent/v1/media/upload` for images and
 `/api/agent/v1/assets/upload` for everything else.
 
+### Large final-delivery files (soft limit)
+
+Final deliveries (video, PPT/Visio decks, large images) can be stored in ARK as
+acceptance evidence even though they must not go into the task-space git repo.
+Uploads have two limits:
+
+- a **soft limit** (default 24 MB): above it the call is refused with
+  `413 UPLOAD_CONFIRM_REQUIRED` until the caller confirms;
+- a **hard cap** (default 2 GB): above it the file is always refused.
+  Override with `ARK_UPLOAD_SOFT_MB` / `ARK_UPLOAD_HARD_MB` on the server.
+
+Stream the file instead of base64-in-JSON:
+
+```bash
+curl -X POST "$ARK/api/agent/v1/media/upload/stream" \
+  -H "Authorization: Bearer $ARKT" -H "X-ARK-Project: $ARK_PROJECT" \
+  -H "X-ARK-Filename: demo.mp4" -H "X-ARK-Unit: T-0042" \
+  -H "X-ARK-Caption: final demo" -H "X-ARK-Confirm-Large: 1" \
+  --data-binary @demo.mp4
+```
+
+The body is the file; `X-ARK-Confirm-Large: 1` is required only above the soft
+limit. The server streams to a temp file, checks the hard cap, then stores it
+under `assets/files/` and returns the media row. The browser uses
+`POST /api/media/upload/stream` (`multipart/form-data`: `file`, `unit`,
+`caption`, `confirm`) through the same path; the GUI asks before an over-soft
+upload and says that the file is stored in ARK, not git.
+
+The JSON endpoints remain for small files: images up to 12 MB, assets up to
+64 MB (subject to the 24 MB request body). Above the soft limit they also
+return `UPLOAD_CONFIRM_REQUIRED`; use the streaming endpoint for large files.
+
 ---
 
 ## 8. Model policy and cost

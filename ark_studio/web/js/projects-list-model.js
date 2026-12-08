@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Settings › Personal › My projects and Admin › Project storage: the
 // projects a person can see, with their state, the person's permission and
 // last activity, and only the actions they may take.  Pure so tests can

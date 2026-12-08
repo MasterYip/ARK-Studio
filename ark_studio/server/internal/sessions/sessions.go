@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Package sessions ports arkstudio/sessions.py (SessionManager and
 // ManagedSession: task-agent subprocesses with an HTTP-managed lifecycle)
 // and arkstudio/session_transcript.py (transcript.go).
@@ -13,6 +15,7 @@ package sessions
 
 import (
 	"arkstudio/go/internal/sessionstart"
+	"context"
 	"crypto/subtle"
 	"os"
 	"path/filepath"
@@ -234,7 +237,7 @@ type Manager struct {
 	StripEnvValues []string
 	WriteToken     string
 	Catalog        *providers.Catalog
-	OnChange       func(s *Session, event string)
+	OnChange       func(s *Session, event SessionEvent)
 	// ReferencedFiles is the subset of paths (session-workspace files) that
 	// units of the project updated since name (fileguard.go); nil = none.
 	ReferencedFiles func(projectID string, since time.Time, paths []string) []string
@@ -243,20 +246,26 @@ type Manager struct {
 	// outlive the server (relay.go); on by default on Linux.
 	Relay     bool
 	detaching atomic.Bool
-	// codexAppOff: an app server did not start; Codex runs with exec
-	// (codex_app.go).
-	codexAppOff atomic.Bool
-	// antigravityACPOff: an ACP server did not start; Antigravity runs with
-	// `agy -p` (antigravity_acp.go).
-	antigravityACPOff atomic.Bool
+	// Fallback switches when long-lived protocol servers fail to start.
+	codexAppOff       atomic.Bool // codex_app.go
+	antigravityACPOff atomic.Bool // antigravity_acp.go
+	dshStreamOff      atomic.Bool // dsh_stream.go
 	// TurnHooks are the hooks of a turn ARK starts on its own: the next
 	// turn from the queue (queue_drain.go); nil = none.
 	TurnHooks func(s *Session) *Hooks
+	// TurnInspector semantically inspects a finished main conversation turn
+	// via the configured ARK Assistant API (turn_inspect.go). When nil or when
+	// it returns (nil, nil)/error, WaitingOn regex matching remains the fallback.
+	TurnInspector        func(ctx context.Context, in TurnInspectInput) (*TurnInspectResult, error)
+	GPUServersForProject func(projectID string) []GPUServerBrief
 
-	mu       sync.Mutex
-	sessions map[string]*Session
-	order    []string
-	draining map[string]bool // sessions whose queued next turn is starting
+	mu              sync.Mutex
+	sessions        map[string]*Session
+	order           []string
+	draining        map[string]bool // sessions whose queued next turn is starting
+	inspectSem      chan struct{}
+	inspecting      map[string]string
+	inspectCooldown map[string]time.Time
 }
 
 func readJSON(path string) (*pyjson.Object, bool) {
@@ -379,7 +388,7 @@ func (m *Manager) Save(s *Session) {
 	m.saveLocked(s)
 }
 
-func (m *Manager) notify(s *Session, event string) {
+func (m *Manager) notify(s *Session, event SessionEvent) {
 	if m.OnChange != nil {
 		func() {
 			defer func() { _ = recover() }()

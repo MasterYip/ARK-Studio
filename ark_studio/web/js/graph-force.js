@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 import { quadtree } from "../vendor/d3-quadtree/d3-quadtree.js";
 import { applyExactRepulsion } from "./graph-core.js";
 

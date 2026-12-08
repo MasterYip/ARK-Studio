@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 const NS = "http://www.w3.org/2000/svg";
 
 // A small, consistent stroke set (Lucide-compatible geometry).

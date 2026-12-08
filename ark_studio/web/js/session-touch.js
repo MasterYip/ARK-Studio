@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Touch helpers for the session views on phones: long-press raises the
 // element's context menu, a sheet closes when its handle is swiped down,
 // and the composer stays above the on-screen keyboard.

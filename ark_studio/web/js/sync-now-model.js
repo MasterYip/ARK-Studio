@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // "Sync now" in the top bar (no DOM; sync-now.js renders it): the live-sync
 // connection as one state, what the button shows for it, and the gate that
 // keeps a double click or a held shortcut from starting a second sync.

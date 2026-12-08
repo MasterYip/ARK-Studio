@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Command docsgen copies the docs/ Markdown that agents may read (the list
 // is agentdocs.Included) into internal/agentdocs/dist for go:embed, with a
 // manifest of each file's last-change time: the last commit touching it

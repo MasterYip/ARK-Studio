@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package server
 
 // Session nudges (Go only, T-0053): wiring of internal/sessionnudge.  A
@@ -69,8 +71,16 @@ func (a *App) NudgeDeps() sessionnudge.Deps {
 				for _, id := range a.Sessions.AgentTokenIDs(s) {
 					watching = watching || a.tokenLongPolling(id)
 				}
-				out = append(out, sessionnudge.Session{ID: s.ID, ProjectID: a.Sessions.ProjectID(s), User: owner,
-					Idle: status == "idle", Accepts: true, Stopped: stopped, Watching: watching})
+				out = append(out, sessionnudge.Session{
+					ID:            s.ID,
+					ProjectID:     a.Sessions.ProjectID(s),
+					ExtraProjects: a.sessionExtraNudgeProjects(context.Background(), s, owner),
+					User:          owner,
+					Idle:          status == "idle",
+					Accepts:       true,
+					Stopped:       stopped,
+					Watching:      watching,
+				})
 			}
 			return out
 		},
@@ -88,36 +98,10 @@ func (a *App) NudgeDeps() sessionnudge.Deps {
 			return p.Store.ActivityHead(ctx)
 		},
 		Since: func(ctx context.Context, s sessionnudge.Session, after int64) (sessionnudge.Batch, error) {
-			p := a.nudgeProject(ctx, s.ProjectID)
-			if p == nil {
-				return sessionnudge.Batch{}, context.Canceled
-			}
-			batch, err := p.Store.UpdatesSince(ctx, after, 200)
-			if err != nil {
-				return sessionnudge.Batch{}, err
-			}
-			// Only what is meant for this session (agentwatch routing): answers on
-			// units it wrote or is bound to; in multi-session projects never
-			// broadcast unowned/dead-owner items to unrelated sibling sessions.
-			v := agentwatch.Viewer{
-				User:                  s.User,
-				AnyAgent:              a.Auth() == nil || s.User == "",
-				Mine:                  true,
-				Session:               s.ID,
-				Self:                  store.Writer{Session: s.ID},
-				SessionAlive:          a.sessionWakeable,
-				TaskSessions:          func(uid string) []string { return a.taskBoundSessions(s.ProjectID, s.User, uid) },
-				MultiSession:          a.projectHasMultiSessions(s.ProjectID, s.User),
-				CanMentionSession:     func(author, sid string) bool { return a.canUserSeeSession(ctx, s.ProjectID, author, sid) },
-				IsExternalAgentHandle: a.externalAgentHandleMatcher(ctx, p, batch.Rows),
-				ForYou:                true,
-			}
-			items := agentwatch.Items(batch.Rows, v, nil)
-			a.addGPULogTails(items)
-			if err := withAttachments(ctx, p.Store, items); err != nil { // projectmedia.go (D-0062)
-				return sessionnudge.Batch{}, err
-			}
-			return sessionnudge.Batch{Items: items, Epoch: batch.Epoch, Top: batch.Top}, nil
+			return a.nudgeSinceProject(ctx, s, s.ProjectID, after)
+		},
+		SinceProject: func(ctx context.Context, s sessionnudge.Session, projectID string, after int64) (sessionnudge.Batch, error) {
+			return a.nudgeSinceProject(ctx, s, projectID, after)
 		},
 		Background: func(s sessionnudge.Session) ([]sessionnudge.Notice, func()) {
 			ss, err := a.Sessions.Get(s.ID)
@@ -136,22 +120,16 @@ func (a *App) NudgeDeps() sessionnudge.Deps {
 			return notices, func() { a.Sessions.MarkBackgroundTold(ss, ids) }
 		},
 		Load: func(id string) (string, int64, bool) {
-			s, err := a.Sessions.Get(id)
-			if err != nil {
-				return "", 0, false
-			}
-			c, _ := a.Sessions.MetaValue(s, nudgeCursorKey).(*pyjson.Object)
-			if c == nil {
-				return "", 0, false
-			}
-			after, ok := c.Value("after").(int64)
-			epoch := pyjson.Str(c.Value("epoch"))
-			return epoch, after, ok && epoch != ""
+			return a.loadNudgeProjectCursor(id, "")
 		},
 		Save: func(id, epoch string, after int64) {
-			if s, err := a.Sessions.Get(id); err == nil {
-				a.Sessions.SetMeta(s, nudgeCursorKey, pyjson.NewObject("epoch", epoch, "after", after))
-			}
+			a.saveNudgeProjectCursor(id, "", epoch, after)
+		},
+		LoadProject: func(id, projectID string) (string, int64, bool) {
+			return a.loadNudgeProjectCursor(id, projectID)
+		},
+		SaveProject: func(id, projectID, epoch string, after int64) {
+			a.saveNudgeProjectCursor(id, projectID, epoch, after)
 		},
 		Send: func(s sessionnudge.Session, text string) error {
 			if s.Stopped {
@@ -175,6 +153,60 @@ func (a *App) NudgeDeps() sessionnudge.Deps {
 			return err
 		},
 	}
+}
+
+// nudgeSinceProject reads updates in projectID after cursor `after` for session s.
+// For cross-project polls (projectID != s.ProjectID), archive status and real-time
+// read permissions are re-checked and only audience=="session" items are kept.
+func (a *App) nudgeSinceProject(ctx context.Context, s sessionnudge.Session, projectID string, after int64) (sessionnudge.Batch, error) {
+	if projectID == "" {
+		projectID = s.ProjectID
+	}
+	crossProject := projectID != "" && s.ProjectID != "" && projectID != s.ProjectID
+	if crossProject {
+		if a.projectArchivedID(ctx, projectID) || !a.userCanReadProject(ctx, s.User, projectID) {
+			return sessionnudge.Batch{}, context.Canceled
+		}
+	}
+	p := a.nudgeProject(ctx, projectID)
+	if p == nil {
+		return sessionnudge.Batch{}, context.Canceled
+	}
+	batch, err := p.Store.UpdatesSince(ctx, after, 200)
+	if err != nil {
+		return sessionnudge.Batch{}, err
+	}
+	// Only what is meant for this session (agentwatch routing): answers on
+	// units it wrote or is bound to; in multi-session projects (and always
+	// on cross-project polls) never broadcast unowned/dead-owner items.
+	v := agentwatch.Viewer{
+		User:                  s.User,
+		AnyAgent:              a.Auth() == nil || s.User == "",
+		Mine:                  true,
+		Session:               s.ID,
+		Self:                  store.Writer{Session: s.ID},
+		SessionAlive:          a.sessionWakeable,
+		TaskSessions:          func(uid string) []string { return a.taskBoundSessions(projectID, s.User, uid) },
+		MultiSession:          crossProject || a.projectHasMultiSessions(projectID, s.User),
+		CanMentionSession:     func(author, sid string) bool { return a.canUserSeeSession(ctx, projectID, author, sid) },
+		IsExternalAgentHandle: a.externalAgentHandleMatcher(ctx, p, batch.Rows),
+		ForYou:                true,
+	}
+	items := agentwatch.Items(batch.Rows, v, nil)
+	if crossProject && len(items) > 0 {
+		filtered := items[:0]
+		for _, it := range items {
+			if pyjson.Str(it.Value("audience")) == agentwatch.AudienceSession {
+				filtered = append(filtered, it)
+			}
+		}
+		items = filtered
+	}
+	a.addGPULogTails(items)
+	if err := withAttachments(ctx, p.Store, items); err != nil { // projectmedia.go (D-0062)
+		return sessionnudge.Batch{}, err
+	}
+	return sessionnudge.Batch{Items: items, Epoch: batch.Epoch, Top: batch.Top}, nil
 }
 
 // bgNoticeGrace: a background task that finished while its session rests

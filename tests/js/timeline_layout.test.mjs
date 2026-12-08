@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Run: node --experimental-vm-modules --test tests/js/timeline_layout.test.mjs
 import assert from "node:assert/strict";
 import { test } from "node:test";

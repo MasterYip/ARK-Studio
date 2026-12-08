@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Thread pieces shared by the Sessions page (session-workspace.js) and the
 // Sessions sidebar view (session-sidebar.js): tool activity rows and their
 // one-line summaries.

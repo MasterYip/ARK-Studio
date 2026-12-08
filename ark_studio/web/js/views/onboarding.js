@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Home "Start with an agent" panel: environment-setup status plus copy-ready
 // prompts a new user pastes into DSH, Codex or Claude Code, or runs in an
 // ARK session (the Run dialog with the prompt as its start option).  ARK
@@ -17,7 +19,6 @@ import { canRunInArk, runPrefill } from "../prompt-run-model.js";
 import { openPromptLibrary } from "./prompt-library.js";
 import { needsReview, needsConfirm, confirmPlan } from "../setup-review-model.js";
 import { connectionStatus } from "./agent-connect.js";
-import { agentMessageButton } from "../agent-messages.js";
 
 const HIDE_KEY = "ark.onboarding.hidden";
 
@@ -141,7 +142,7 @@ export function openPromptPreview(idOrEntry, project, { onCopy, unit = "", user 
   return handle;
 }
 
-export function startPanel(ctx, { externalToggle = false, onToggle = null } = {}) {
+export function startPanel(ctx, { externalToggle = false, simpleMode = false, onToggle = null } = {}) {
   const project = ctx.S.project || {};
   loadComposedRules(project.id || "");
   // "Connect your agent" / Starter prompts: expanded by default so users can
@@ -153,32 +154,30 @@ export function startPanel(ctx, { externalToggle = false, onToggle = null } = {}
   const panel = h("section", { class: `panel start-panel ${hidden ? "collapsed" : ""}`.trim() });
   if (externalToggle && hidden) panel.hidden = true;
   const status = h("div", { class: "start-status" });
-  const connection = connectionStatus(ctx);
+  const connection = connectionStatus(ctx, { compact: true });
   let setupState = null;
 
   const setCollapsed = (now) => {
     panel.classList.toggle("collapsed", now);
     if (externalToggle) panel.hidden = now;
     try { localStorage.setItem(hideKey, now ? "1" : "0"); } catch { /* storage unavailable */ }
-    toggleBtn.textContent = now ? t("start.show") : t("start.hide");
     onToggle?.(now);
   };
   const toggle = () => setCollapsed(!panel.classList.contains("collapsed"));
   panel.isCollapsed = () => panel.classList.contains("collapsed");
   panel.toggleStarter = toggle;
   panel.setStarterCollapsed = setCollapsed;
-  const toggleBtn = h("button", { class: "link", "data-start-toggle": "", onclick: toggle }, hidden ? t("start.show") : t("start.hide"));
+  const moreHeadSlot = h("span", { class: "start-more-head" });
 
-  // One level: a title with one line of context, one setup element, and two
-  // cards (title, one line, Copy, Preview).  Details live in the preview.
+  // Streamlined header shared by Simple and Full modes (D-0292): compact
+  // connection status on the left, optional confirm chip + "More prompts" in
+  // the top-right slot; Full mode only adds back each card's Preview button.
   panel.append(
     h("div", { class: "panel-head" },
       h("div", { class: "start-title" },
         h("h3", null, t(project.demo ? "home.connect.demo_title" : "home.connect.title")),
-        connection.el,
-        h("span", { class: "muted start-sub" }, t(project.id === "ark-demo" ? "home.connect.tutorial_sub"
-          : project.demo ? "home.connect.demo_sub" : "start.subtitle"))),
-      h("div", { class: "row start-head-actions" }, status, agentMessageButton(ctx), toggleBtn)),
+        connection.el),
+      h("div", { class: "row start-head-actions" }, status, moreHeadSlot)),
   );
 
   // A stored starter token copies inside the click (agent-tokens.js); the
@@ -246,7 +245,7 @@ export function startPanel(ctx, { externalToggle = false, onToggle = null } = {}
         h("button", { class: "btn sm primary", type: "button", "data-copy-token": item.id, onclick: () => copyEntry(item) },
           icon("copy", "sm"), t("start.copy")),
         run,
-        h("button", { class: "btn sm ghost start-preview-btn", type: "button", "data-start-preview": item.id, onclick: () => previewEntry(item) },
+        simpleMode ? null : h("button", { class: "btn sm ghost start-preview-btn", type: "button", "data-start-preview": item.id, onclick: () => previewEntry(item) },
           t("start.preview"))));
   };
   // The ARK config card comes first, only for the people who run ARK (the
@@ -262,10 +261,10 @@ export function startPanel(ctx, { externalToggle = false, onToggle = null } = {}
   };
   renderCards();
 
-  const more = h("div", { class: "start-more" },
-    h("button", { class: "btn sm ghost", type: "button", "data-more-prompts": "", onclick: () => openPromptLibrary(lib) },
-      icon("book", "sm"), t("prompts.more")));
-  panel.append(cards, more);
+  const moreBtn = h("button", { class: "link start-more-link", type: "button", "data-more-prompts": "", onclick: () => openPromptLibrary(lib) },
+    icon("book", "sm"), t("prompts.more"));
+  moreHeadSlot.appendChild(moreBtn);
+  panel.append(cards);
   api.prompts().then((reply) => {
     lib.state = reply;
     lib.pins = reply?.pins ?? null;
@@ -287,6 +286,7 @@ export function startPanel(ctx, { externalToggle = false, onToggle = null } = {}
     const chip = setupChip(setupState);
     const confirm = needsConfirm(setupState);
     const review = needsReview(setupState);
+    if (!confirm) return;
     status.appendChild(h("button", {
       class: confirm ? "btn sm primary start-setup" : `start-chip start-setup ${chip.tone}`.trim(),
       type: "button", "data-setup-chip": chip.id, ...(review ? { "data-setup-review": "" } : {}),

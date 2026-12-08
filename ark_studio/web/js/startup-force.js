@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 import { GRAPH_DEFAULTS, stepForce, typeColor, forceNodeRadius, drawForceNode } from "./graph-core.js";
 
 export function createEntryForce(host, initialProgress) {

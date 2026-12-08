@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Run: node --experimental-vm-modules --test tests/js/graph_change.test.mjs
 // T-0037: a change that does not alter what a graph holds (assignee, dates,
 // body, ...) or only alters how one node/edge is drawn (title, type,

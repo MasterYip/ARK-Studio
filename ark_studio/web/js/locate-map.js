@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // "Locate in research map" for any node: one menu entry (unit-menu.js for
 // DOM rows and cards, graph.js for canvas graphs, the inspector's ⋯ menu),
 // one shortcut (Alt+M by default) and one action, ctx.locateInMap (app.js):

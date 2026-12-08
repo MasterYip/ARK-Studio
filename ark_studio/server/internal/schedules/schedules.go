@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Package schedules holds a project's scheduled Assistant tasks (Go only,
 // 2026-11-26): a fixed prompt the built-in Assistant runs on a schedule as
 // the project admin who created it, either applying its changes or, in

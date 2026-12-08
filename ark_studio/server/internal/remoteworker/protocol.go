@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Package remoteworker implements ARK Studio's ToS-compliant Architecture 2
 // remote workspace bridge (T-0247 / D-0104):
 //

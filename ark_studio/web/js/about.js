@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // About ARK Studio and the app's own settings inside the web Settings:
 // Settings › About (version, updates), Settings › App (the desktop app's
 // settings: updates, servers, start-up, data; only inside the app), their
@@ -439,15 +441,13 @@ export function appOverviewCard(onOpen) {
  * The line under the Settings title: whose settings these are.  In the app
  * it also leads to the app's own settings (Settings › App).
  */
-export function settingsScopeLine(onOpenApp) {
+export function settingsScopeLine() {
   const line = h("div", { class: "settings-where", "data-settings-where": "" });
   const render = (local) => {
     const where = local ? t("app.this_computer") : (globalThis.location?.host || "");
-    line.replaceChildren(
-      h("span", { class: "settings-where-label" }, icon("database", "sm"), t("app.server_settings", { server: where })),
-      inDesktopApp() ? h("button", { class: "settings-where-app", type: "button", "data-settings-where-app": "", onclick: () => onOpenApp?.() },
-        icon("monitor", "sm"), t("app.app_settings_link"), icon("chevronRight", "sm"))
-        : h("span", { class: "settings-where-note" }, t("app.browser_note")));
+    const parts = [h("span", { class: "settings-where-label" }, icon("database", "sm"), t("app.server_settings", { server: where }))];
+    if (!inDesktopApp()) parts.push(h("span", { class: "settings-where-note" }, t("app.browser_note")));
+    line.replaceChildren(...parts);
   };
   render(false);
   appUpdateHub().then((found) => { if (found?.role === "local") render(true); }).catch(() => {});

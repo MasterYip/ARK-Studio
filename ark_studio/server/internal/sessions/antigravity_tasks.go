@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package sessions
 
 // Antigravity CLI background tasks (T-0221 / C-0005, checked against agy 1.5.21).

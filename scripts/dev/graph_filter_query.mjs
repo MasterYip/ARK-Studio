@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Node harness for SQL parity and repeatable filter-engine benchmarks.
 import { readFile } from "node:fs/promises";
 import { performance } from "node:perf_hooks";

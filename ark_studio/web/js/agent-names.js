@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Agent names by session (pure, DOM-free; tests/js/agent_names.test.mjs).
 // The server names an agent "Person/SessionShortName"
 // (ark_studio/server/internal/server/agent_labels.go) and sends the session

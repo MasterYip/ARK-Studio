@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Settings › Personal › My projects (everyone) and Admin › Project storage
 // (organization admins: every project, with its folder).  One row per
 // project: name, state, the person's permission, last activity, members;

@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright (c) 2026 Raymon Yip (MasterYip).
+# SPDX-License-Identifier: AGPL-3.0-only
 """Capture the README/doc screenshots and the demo images from a fresh demo.
 
     cd ark_studio/server && go generate ./... && go build -o ark-server ./cmd/ark-server && cd ../..

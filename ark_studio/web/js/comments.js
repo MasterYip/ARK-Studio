@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // "Comments" section for one unit: the inspector (read and edit views) and
 // Editor node tabs.  Comments are their own rows on the unit (server:
 // Store.comments), so an agent rewriting the body cannot lose them.  People
@@ -9,6 +11,7 @@
 // Nothing is deleted: a comment is resolved or reopened.
 
 import { h, clear, fmtDateTime, relativeTime, richText, autoGrowTextarea } from "./dom.js";
+import { isImeComposing, trackImeComposition } from "./ime-guard.js";
 import { t } from "./i18n.js";
 import { keepDraft, dropDraft } from "./drafts.js";
 import { attachImagePaste } from "./image-paste.js";
@@ -74,9 +77,10 @@ export function commentsSection(unit, {
       addBtn.disabled = false;
     }
   };
+  const inputIme = trackImeComposition(input);
   addBtn.addEventListener("click", submit);
   input.addEventListener("keydown", (event) => {
-    if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); submit(); }
+    if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && !isImeComposing(event, inputIme)) { event.preventDefault(); submit(); }
   });
 
   // One reply box at a time, under the thread it answers.
@@ -110,9 +114,10 @@ export function commentsSection(unit, {
         send.disabled = false;
       }
     };
+    const areaIme = trackImeComposition(area);
     send.addEventListener("click", submitReply);
     area.addEventListener("keydown", (event) => {
-      if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); submitReply(); }
+      if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && !isImeComposing(event, areaIme)) { event.preventDefault(); submitReply(); }
       if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); closeReply(); }
     });
     const box = h("div", { class: "comment-reply-box", dataset: { replyTo: String(comment.id) } },

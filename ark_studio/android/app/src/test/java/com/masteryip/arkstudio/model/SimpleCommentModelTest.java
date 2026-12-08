@@ -1,3 +1,8 @@
+/*
+ * Copyright (c) 2026 Raymon Yip (MasterYip).
+ * SPDX-License-Identifier: AGPL-3.0-only
+ */
+
 package com.masteryip.arkstudio.model;
 
 import static org.junit.Assert.*;
@@ -194,5 +199,117 @@ public class SimpleCommentModelTest {
         SimpleCommentModel.CommentNode node = grouped.activeThreads.get(0).root;
         assertTrue(node.hasMedia());
         assertEquals(4, node.media.size());
+    }
+
+    @Test
+    public void extractCommentIdHandlesBoardHistoryNotificationAndRejectsAgentReplies() throws Exception {
+        // Explicit comment_id takes precedence
+        assertEquals(501L, SimpleCommentModel.extractCommentId(
+                new JSONObject().put("comment_id", 501).put("id", 999), "c:777"));
+        // Numeric id on board /api/me/board groups.reply[] or /api/needs/history
+        assertEquals(42L, SimpleCommentModel.extractCommentId(
+                new JSONObject().put("id", 42).put("uid", "T-0476").put("kind", "reply"), ""));
+        assertEquals(88L, SimpleCommentModel.extractCommentId(
+                new JSONObject().put("id", "88").put("uid", "T-0476").put("kind", "mention"), ""));
+        // Non-numeric unit UID or session ID falls back to key
+        assertEquals(123L, SimpleCommentModel.extractCommentId(
+                new JSONObject().put("id", "T-0476").put("key", "c:123"), ""));
+        assertEquals(456L, SimpleCommentModel.extractCommentId(
+                new JSONObject().put("id", "T-0476"), "m:456"));
+        // Notification keys (notifications.go) & synthetic MessageQueueParser keys
+        assertEquals(789L, SimpleCommentModel.parseCommentIdFromKey("reply:prj_4ff3b6973d:789"));
+        assertEquals(321L, SimpleCommentModel.parseCommentIdFromKey("prj_4ff3b6973d:mention:321"));
+        assertEquals(654L, SimpleCommentModel.parseCommentIdFromKey("comment:654"));
+        // Agent replies & invalid keys must NEVER map to a unit comment ID
+        assertEquals(-1L, SimpleCommentModel.extractCommentId(
+                new JSONObject().put("id", 99).put("kind", "agent_reply"), "a:99"));
+        assertEquals(-1L, SimpleCommentModel.extractCommentId(
+                new JSONObject().put("id", 99).put("agent", true), "c:99"));
+        assertEquals(-1L, SimpleCommentModel.parseCommentIdFromKey("agentreply:prj_1:99:2026-12-08T00:00:00Z"));
+        assertEquals(-1L, SimpleCommentModel.parseCommentIdFromKey("T-0476"));
+        assertEquals(-1L, SimpleCommentModel.extractCommentId(null, ""));
+    }
+
+    @Test
+    public void findCommentNodeLocatesActiveNestedAndCollapsedResolvedTargets() throws Exception {
+        JSONArray comments = new JSONArray()
+                .put(new JSONObject().put("id", 10).put("author", "alice").put("body", "Root")
+                        .put("resolved", false).put("created_at", "2026-12-08T10:00:00Z"))
+                .put(new JSONObject().put("id", 11).put("reply_to", 10).put("author", "bob").put("body", "Nested 1")
+                        .put("created_at", "2026-12-08T10:01:00Z"))
+                .put(new JSONObject().put("id", 12).put("reply_to", 11).put("author", "alice").put("body", "Deep reply")
+                        .put("created_at", "2026-12-08T10:02:00Z"))
+                // Collapsed resolved thread (>= 4 replies)
+                .put(new JSONObject().put("id", 30).put("author", "carol").put("body", "Resolved root")
+                        .put("resolved", true).put("created_at", "2026-12-08T09:00:00Z"))
+                .put(new JSONObject().put("id", 31).put("reply_to", 30).put("author", "a").put("body", "r1").put("created_at", "2026-12-08T09:01:00Z"))
+                .put(new JSONObject().put("id", 32).put("reply_to", 30).put("author", "b").put("body", "r2").put("created_at", "2026-12-08T09:02:00Z"))
+                .put(new JSONObject().put("id", 33).put("reply_to", 30).put("author", "c").put("body", "r3").put("created_at", "2026-12-08T09:03:00Z"))
+                .put(new JSONObject().put("id", 34).put("reply_to", 33).put("author", "dave").put("body", "Target inside collapsed thread").put("created_at", "2026-12-08T09:04:00Z"));
+
+        SimpleCommentModel.GroupedComments grouped = SimpleCommentModel.group(comments);
+
+        SimpleCommentModel.CommentNode deep = SimpleCommentModel.findCommentNode(grouped, 12L);
+        assertNotNull(deep);
+        assertEquals("Deep reply", deep.body);
+        assertEquals(10L, SimpleCommentModel.findRootThreadId(grouped, 12L));
+
+        SimpleCommentModel.CommentNode collapsedTarget = SimpleCommentModel.findCommentNode(grouped, 34L);
+        assertNotNull(collapsedTarget);
+        assertEquals("Target inside collapsed thread", collapsedTarget.body);
+        assertEquals(30L, SimpleCommentModel.findRootThreadId(grouped, 34L));
+        assertTrue(grouped.resolvedThreads.get(0).shouldCollapseRepliesByDefault());
+        assertEquals(4, grouped.resolvedThreads.get(0).visibleReplies(true).size());
+
+        assertNull(SimpleCommentModel.findCommentNode(grouped, 999L));
+        assertNull(SimpleCommentModel.findCommentNode(grouped, -1L));
+    }
+
+    @Test
+    public void messageItemCommentIdExtractsFromBoardQueues() throws Exception {
+        JSONObject board = new JSONObject().put("projects", new JSONArray().put(
+                new JSONObject()
+                        .put("id", "prj_test")
+                        .put("name", "ARK_Develop")
+                        .put("groups", new JSONObject().put("reply", new JSONArray()
+                                .put(new JSONObject()
+                                        .put("id", 701)
+                                        .put("key", "c:701")
+                                        .put("kind", "reply")
+                                        .put("uid", "T-0476")
+                                        .put("title", "Exact jump")
+                                        .put("author", "alice")
+                                        .put("body", "Please check this reply")
+                                        .put("new", true))
+                                .put(new JSONObject()
+                                        .put("key", "m:702")
+                                        .put("kind", "mention")
+                                        .put("uid", "T-0476")
+                                        .put("title", "Exact jump")
+                                        .put("author", "bob")
+                                        .put("body", "@masteryip ping")
+                                        .put("new", true))
+                                .put(new JSONObject()
+                                        .put("id", 703)
+                                        .put("key", "a:703")
+                                        .put("kind", "agent_reply")
+                                        .put("target", "s_demo")
+                                        .put("author", "agent:codex")
+                                        .put("body", "Agent direct reply")
+                                        .put("new", true))))));
+
+        SimpleFeedModel.MessageQueues queues = SimpleFeedModel.parseMessageQueues(board);
+        assertEquals(2, queues.replies.size());
+        assertEquals(1, queues.mentions.size());
+
+        long unitReplyId = -1L;
+        long agentReplyId = -99L;
+        for (SimpleFeedModel.MessageItem m : queues.replies) {
+            if (m.isAgentReply()) agentReplyId = m.commentId();
+            else unitReplyId = m.commentId();
+        }
+        assertEquals(701L, unitReplyId);
+        assertEquals(-1L, agentReplyId);
+        assertEquals(702L, queues.mentions.get(0).commentId());
     }
 }

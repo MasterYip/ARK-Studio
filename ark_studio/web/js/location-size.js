@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Size badge and refresh for a resource location (Settings > Resources and
 // the Resources graph).  A path is measured on the device that holds it:
 // the ARK server measures its own host (setup action "measure"), the ARK

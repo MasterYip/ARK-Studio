@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Settings > Project > Recycle bin: the nodes deleted in this project.
 // Restore puts a node back with its links to nodes that still exist; Delete
 // permanently and Empty recycle bin remove nodes for good (after a confirm).

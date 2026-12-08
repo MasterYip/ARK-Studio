@@ -1,3 +1,8 @@
+/*
+ * Copyright (c) 2026 Raymon Yip (MasterYip).
+ * SPDX-License-Identifier: AGPL-3.0-only
+ */
+
 package com.masteryip.arkstudio.api;
 
 import static org.junit.Assert.assertArrayEquals;
@@ -190,8 +195,9 @@ public class ArkClientTest {
             assertEquals("HTTP_500", expected.getCode());
         }
         server.stop();
+        ArkClient.clearReadCache();
         try {
-            new ArkClient(base, "").withTimeouts(500, 500).get("/api/health");
+            new ArkClient(base, "").withTimeouts(500, 500).getFresh("/api/health");
             fail();
         } catch (ApiException expected) {
             assertTrue(expected.isNetwork());
@@ -333,6 +339,50 @@ public class ArkClientTest {
             assertTrue(reqs.get(3).contains("\"message\":\"pivot\""));
         } finally {
             chatServer.stop();
+        }
+    }
+
+    @Test
+    public void imagesEnforceProjectIsolationForThumbCacheAndMediaResponses() throws Exception {
+        Images.clearThumbUnavailable();
+        String url = "https://ark.example/api/media/42/thumb";
+        Images.markThumbUnavailable("prj_a", url);
+        assertTrue(Images.isThumbUnavailable("prj_a", url));
+        assertFalse("404 in prj_a must not poison prj_b", Images.isThumbUnavailable("prj_b", url));
+
+        assertTrue(Images.isProjectMismatch("https://ark.example/api/media/42/raw", "prj_b", "prj_a"));
+        assertFalse(Images.isProjectMismatch("https://ark.example/api/media/42/raw", "prj_b", "prj_b"));
+        assertFalse(Images.isProjectMismatch("https://ark.example/api/media/42/raw", "prj_b", ""));
+        assertFalse(Images.isProjectMismatch("https://ark.example/api/users/u1/avatar", "prj_b", "prj_a"));
+
+        MiniHttpServer mediaServer = new MiniHttpServer(exchange -> {
+            String reqProj = exchange.header("x-ark-project");
+            MiniHttpServer.Response r = json(200, "img-" + reqProj);
+            if ("/api/media/99/raw".equals(exchange.path())) {
+                // Simulate a misrouted response serving prj_a when prj_b was requested.
+                r.header("X-ARK-Project-Id", "prj_a");
+            } else {
+                r.header("X-ARK-Project-Id", reqProj);
+            }
+            return r;
+        });
+        try {
+            String mBase = "http://127.0.0.1:" + mediaServer.port() + "/";
+            ArkClient client = new ArkClient(mBase, "arkm_media", "prj_a");
+            // Matching project header succeeds even when targeting a cross-project id (prj_b != session prj_a).
+            byte[] ok = Images.bytes(client, mBase + "api/media/42/raw", "prj_b");
+            assertArrayEquals("img-prj_b".getBytes(StandardCharsets.UTF_8), ok);
+
+            // Mismatched X-ARK-Project-Id must be rejected with 409 PROJECT_MISMATCH.
+            try {
+                Images.bytes(client, mBase + "api/media/99/raw", "prj_b");
+                fail("expected PROJECT_MISMATCH");
+            } catch (ApiException expected) {
+                assertEquals(409, expected.getStatus());
+                assertEquals("PROJECT_MISMATCH", expected.getCode());
+            }
+        } finally {
+            mediaServer.stop();
         }
     }
 }

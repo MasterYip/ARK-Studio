@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Pure helpers for conversations with agents (agent-conversation.js, the
 // Sessions sidebar; tests/js/agent_conversation_model.test.mjs).
 //

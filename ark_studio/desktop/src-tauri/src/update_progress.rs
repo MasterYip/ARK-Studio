@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Download progress of "Update and restart" (`check_update` in lib.rs).
 //!
 //! The updater reports every chunk it receives; this keeps the running

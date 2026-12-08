@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Package pyargparse is a port of the parse loop of Python 3.10's argparse,
 // enough for the `python -m arkstudio` command tree: long options with
 // unique-prefix abbreviations and `--opt=value`, the -h/--help action,

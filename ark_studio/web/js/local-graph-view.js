@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Workbench "Local graph" view (Obsidian style): the selected / open node
 // and its neighbours up to N levels, drawn with the shared GraphView in a
 // compact read-only mode (arrows, palette and personal overrides apply).

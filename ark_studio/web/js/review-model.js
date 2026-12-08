@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Pure helpers for review requests (dependency-free; see
 // tests/js/review_model.test.mjs): the anchors of a review note, the parts
 // of a note to render, headline numbers of a result, and the labels of the

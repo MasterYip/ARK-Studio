@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Model accounts (D-0064): the login methods listed under each harness card
 // of Settings › Agent providers for organization admins (GET/POST
 // /api/server/model-accounts, routes_modelaccounts.go), and the project's

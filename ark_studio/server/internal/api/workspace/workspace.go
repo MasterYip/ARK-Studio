@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Package workspace is the HTTP side of the Editor workspace: files,
 // changes and terminals (Handler._workspace_get / _workspace_post /
 // _stream_terminal and the DELETE /api/workspace/terminals/{id} branch of

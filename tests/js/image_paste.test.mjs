@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // D-0062: images pasted into comments, notes and messages upload and become
 // Markdown references (image-paste.js); the pure parts and the wiring.
 import test from "node:test";

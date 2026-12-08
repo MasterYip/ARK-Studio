@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Package skillkit ports arkstudio/skills/protocol.py (template
 // substitution and the task vocabulary), agent_team.py, rrsi.py, design.py
 // and the render/validate dispatch of catalog.py, with Python's value

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Pure helpers of the graph's 3D view (graph3d.js): remembered choices,
 // which labels to show, node highlight states and screen-space picking.
 // No DOM, no three.js: unit-tested in tests/js/graph3d.test.mjs.

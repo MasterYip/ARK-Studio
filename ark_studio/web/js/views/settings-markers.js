@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Settings › Appearance › Node markers (project, admins): the marker groups
 // every collaborator's marker menus use.  Each group has a name, an
 // "one per node" switch (exclusive) and its markers (glyph, colour, label).

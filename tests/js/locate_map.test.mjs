@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Run: node --experimental-vm-modules --test tests/js/locate_map.test.mjs
 // "Locate in research map": which nodes may be located, the menu entry in the
 // shared node menu (enabled for units, disabled for a review group or a node in

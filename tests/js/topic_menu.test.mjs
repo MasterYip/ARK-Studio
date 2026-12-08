@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Node right-click "Open topic…": one picker with own topic, containing topics and lines.
 import test from "node:test";
 import assert from "node:assert/strict";

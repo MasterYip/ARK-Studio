@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package agentwatch
 
 // Routing (Go only, 2026-11-26): who an update is meant for.  Every item of

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Pure hardware-ceiling, closed-loop adaptive governor, and viewport-priority
 // model for muted video preview autoplay.
 // DOM-free and dependency-free so Node tests can import it directly.

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package sessions
 
 // Session read tokens (ARK_READ_TOKEN; D-0043, 2026-11-28).  A session's

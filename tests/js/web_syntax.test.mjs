@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Run: node --experimental-vm-modules --test tests/js/web_syntax.test.mjs
 // WebKit-only failures of the web app (macOS desktop app, Safari, WebKitGTK).
 //

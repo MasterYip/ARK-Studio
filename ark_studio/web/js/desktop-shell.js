@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Desktop shell mode: ARK running inside the ARK Studio desktop app, whose
 // windows have no native title bar. The app injects window.__ARK_DESKTOP__
 // and draws the window controls (minimize / maximize / close) at the top

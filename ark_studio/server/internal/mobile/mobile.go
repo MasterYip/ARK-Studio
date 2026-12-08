@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Package mobile ports the pairing and device-session store of
 // arkstudio/mobile.py (PairingManager) plus its URL helpers.
 package mobile

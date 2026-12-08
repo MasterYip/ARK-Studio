@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
@@ -100,12 +102,13 @@ test("Switch to local server is localized and wired in both tray UI and Rust", (
   const trayJs = readDesktop("ui/tray.js");
   assert.match(trayJs, /\bhome:\s*'<path /);
 
-  const lib = readDesktop("src-tauri/src/lib.rs");
-  assert.match(lib, /"local"\s*=>\s*if zh \{ "回到本地服务器" \} else \{ "Switch to local server" \}/);
-  assert.match(lib, /let local = MenuItem::with_id\(app, "local", tray_text\("local"\), true, None::<&str>\)\?;/);
-  assert.match(lib, /&open,\s*&local,\s*&downloads_item,/);
-  assert.match(lib, /menu\.insert\(item, 5 \+ i\)\?;/);
-  assert.match(lib, /menu\.insert\(&item, 4\)\?;/);
-  assert.match(lib, /"local"\s*=>\s*off_main\(app, go_local\),/);
-  assert.match(lib, /"current":\s*current,/);
+  const trayRs = readDesktop("src-tauri/src/tray_wiring.rs");
+  const settingsCmds = readDesktop("src-tauri/src/commands_settings.rs");
+  assert.match(trayRs, /"local"\s*=>\s*if zh \{ "回到本地服务器" \} else \{ "Switch to local server" \}/);
+  assert.match(trayRs, /let local = MenuItem::with_id\(app, "local", tray_text\("local"\), true, None::<&str>\)\?;/);
+  assert.match(trayRs, /&open,\s*&local,\s*&downloads_item,/);
+  assert.match(trayRs, /menu\.insert\(item, 5 \+ i\)\?;/);
+  assert.match(trayRs, /menu\.insert\(&item, 4\)\?;/);
+  assert.match(trayRs, /"local"\s*=>\s*off_main\(app, go_local\),/);
+  assert.match(settingsCmds, /"current":\s*current,/);
 });

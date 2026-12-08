@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Copyright (c) 2026 Raymon Yip (MasterYip).
+# SPDX-License-Identifier: AGPL-3.0-only
 # Build ark-server (Go, no cgo) for release.
 #
 #   scripts/release/build-server.sh [--out DIR] [--sidecar DIR] [--no-archive] [TARGET...]

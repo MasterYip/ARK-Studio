@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Package apkinfo reads the package name and version of an Android APK from
 // its binary AndroidManifest.xml (Go only; the update manifest of
 // server/app_manifest.go).  It understands the compiled XML that aapt and

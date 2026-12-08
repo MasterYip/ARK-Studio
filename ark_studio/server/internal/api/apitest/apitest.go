@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Package apitest provides a fake api.Ctx for the handler packages' tests.
 package apitest
 

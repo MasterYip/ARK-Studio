@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Home as the message center: everything that waits for the person in the
 // open project, in one panel, by research line (default) or by kind.
 // Five kinds, each with its chip and its actions in place:

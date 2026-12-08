@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Settings > Project storage location: the panel model (project-storage-model.js).
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";

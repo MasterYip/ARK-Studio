@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Project picker model (T-0034): personal pins and hidden projects, the
 // order of the cards and the grid's keyboard moves.  Dependency-free so the
 // node tests load it as is.

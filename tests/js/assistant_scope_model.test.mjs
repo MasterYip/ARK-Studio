@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // The Assistant's reach: a unit from another project is labelled with the
 // project's name and links to [[prj/uid]]; tool steps name the project they
 // ran in; the scope strings exist in both languages.

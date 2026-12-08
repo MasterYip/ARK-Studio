@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Core DOM element builders, badges, date/time formatters and pure utilities.
 // Kept free of rich-text / viz / lightbox dependencies so low-level UI modules
 // (viz, context-menu, image-viewer, components) can import here without cycles.

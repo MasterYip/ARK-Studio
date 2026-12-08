@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Run: node --experimental-vm-modules --test tests/js/project_picker_model.test.mjs
 // T-0034: project picker order (pins, hidden, personal activity), the pins
 // and hidden projects store, and the grid's keyboard moves.

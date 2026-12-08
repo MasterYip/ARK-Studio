@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package schedules
 
 // Template is a built-in starting point; the person edits name, prompt and
@@ -43,11 +45,12 @@ var Templates = []Template{
 	{
 		ID: "agent-patrol", Name: "Agent 会话轮巡", NameEN: "Agent session patrol", Mode: "suggest",
 		Spec: Spec{Kind: "hours", Every: 2, TZOffset: 480},
-		Prompt: "轮巡本项目中可见的活跃 Agent 会话（含本人会话；若当前任务保存者为项目管理员，也包含同工程已共享 shared=true 的他人会话），检查进度并按需跟进。\n" +
-			"1. 调用 list_agent_sessions 列出当前活跃或可唤醒的 Agent 会话（默认不唤醒已停止会话）。\n" +
+		Prompt: "轮巡本项目中可见的活跃或待命 Agent 会话（含本人会话；若当前任务保存者为项目管理员，也包含同工程已共享 shared=true 的他人会话），检查进度并按需跟进。\n" +
+			"规则：只有人为手工停止或关闭的会话才属于「已停止」（manually_stopped=true），已停止/已关闭会话一律跳过，无需巡检也严禁唤醒；正常回合结束且未手工停止的会话处于「已完成/待命」状态（standby=true），无异常时不无故打扰。\n" +
+			"1. 调用 list_agent_sessions 列出当前活跃或待命的 Agent 会话（已手工停止/关闭的会话已自动排除）。\n" +
 			"2. 对正在运行、长时间无更新（stalled）或状态不明的会话，调用 get_agent_session_status 查看近况、待审批项与报错。\n" +
-			"3. 仅对确实需要汇报进展、解除卡顿或补齐 ARK 记录的会话调用 message_agent_session（kind=\"patrol\"，说明具体要核对什么），不要打扰正常推进中的会话。\n" +
-			"4. 最后按会话汇总巡检结果：哪些正常、哪些已发跟进消息（或建议发送）、哪些需要人工介入。",
+			"3. 仅对确实需要汇报进展、解除卡顿或补齐 ARK 记录的会话调用 message_agent_session（kind=\"patrol\"，说明具体要核对什么），不要打扰正常推进中或已正常完成待命的会话。\n" +
+			"4. 最后按会话汇总巡检结果：哪些正常/待命、哪些已发跟进消息（或建议发送）、哪些需要人工介入。",
 	},
 }
 

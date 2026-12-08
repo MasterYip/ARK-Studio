@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Package setup ports arkstudio/skills/setup.py (the 1.0 environment
 // profile: normalisation, digest, questions, readiness, read-only discovery
 // and verification, the confirmation summary) and setup_layers.py (the 2.0

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Node tabs ("unit:<uid>") in the Editor workspace: a wide, document-like
 // editor for one ARK unit.  Same data, rules and APIs as the inspector side
 // panel (node-model.js / unit-edit.js), laid out as a page:

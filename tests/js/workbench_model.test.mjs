@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Run: node --experimental-vm-modules --test tests/js/workbench_model.test.mjs
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -130,6 +132,8 @@ test("built-in presets: default, focus keeps placement, research/writing/review"
   assert.equal(def.containers.left.active, "localgraph");
   assert.deepEqual(def.containers.right.views, ["details"]);
   assert.deepEqual(def.containers.bottom.views, ["terminal"]);
+  assert.equal(def.containers.left.visible, false);
+  assert.equal(def.containers.right.visible, false);
   assert.equal(def.containers.bottom.visible, false);
   assert.deepEqual([def.containers.left.size, def.containers.right.size], [269, 354]);
   const focus = m.builtinPresetLayout("focus", m.toggleMaximized(moved, "bottom"));

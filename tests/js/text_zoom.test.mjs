@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Text size of the editor and Markdown displays (Ctrl+wheel over them) and
 // the page zoom keys staying free for the browser / desktop shell.
 import assert from "node:assert/strict";

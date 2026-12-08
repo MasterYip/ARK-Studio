@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Raymon Yip (MasterYip).
+# SPDX-License-Identifier: AGPL-3.0-only
 """Rebuild the checked-in offline reader with esbuild 0.25.12 (ESBUILD or PATH)."""
 import gzip
 import os

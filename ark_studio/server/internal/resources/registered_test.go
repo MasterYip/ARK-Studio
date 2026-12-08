@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package resources
 
 // T-0018: a project's GPU server scope is read from its setup layers.

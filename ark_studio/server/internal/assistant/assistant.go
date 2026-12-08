@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Package assistant ports the write and prompt half of arkstudio/assistant.py
 // (insights live in the store package): apply, extract_ideas and
 // dispatch_prompt.

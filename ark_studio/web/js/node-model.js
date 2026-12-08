@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Pure helpers shared by the inspector and the Editor's node tabs: the
 // editable draft of a unit, validation and the PATCH /api/units/{id} body.
 // DOM-free and dependency-free (tests/js/node_model.test.mjs).

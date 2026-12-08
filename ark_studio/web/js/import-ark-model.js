@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Pure helpers for importing into Ideas from another source (import-ark.js;
 // server: routes_importark.go, store/importark.go).  No DOM here, so the
 // rules are testable in Node.

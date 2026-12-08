@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package sessions
 
 import (
@@ -112,14 +114,22 @@ func WaitingOn(text string) *Waiting {
 		}
 		w.Questions = append(w.Questions, limit(it, waitItemMax))
 	}
+	w.Decisions = ExtractDecisionUIDs(text)
+	return w
+}
+
+// ExtractDecisionUIDs returns unique decision UIDs (D-xxxx) mentioned in text,
+// capped at waitDecisionMax.
+func ExtractDecisionUIDs(text string) []string {
 	seen := map[string]bool{}
+	var out []string
 	for _, uid := range decisionUIDRe.FindAllString(text, -1) {
-		if !seen[uid] && len(w.Decisions) < waitDecisionMax {
+		if !seen[uid] && len(out) < waitDecisionMax {
 			seen[uid] = true
-			w.Decisions = append(w.Decisions, uid)
+			out = append(out, uid)
 		}
 	}
-	return w
+	return out
 }
 
 // stripFences drops fenced code blocks (``` or ~~~), an unclosed one to the end.

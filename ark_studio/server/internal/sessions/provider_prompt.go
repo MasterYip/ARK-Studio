@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package sessions
 
 import (
@@ -16,7 +18,7 @@ func providerProfileGuidance(platform, model, access string) []string {
 	switch p {
 	case PlatformAntigravity:
 		lines := []string{
-			"- Provider workflow (Antigravity): Delegate independent subtasks via invoke_subagent (avoid ad-hoc detached shells as makeshift sub-agents).",
+			"- Provider workflow (Antigravity): Proactively parallelize independent subtasks or backlogged tasks by spawning multiple invoke_subagent calls concurrently (avoid working serially in one thread or using ad-hoc detached shells as makeshift sub-agents); wait for all in-turn sub-agents to report back before ending your turn.",
 			"- Use run_command (IsDaemon / WaitMsBeforeAsync) for background commands, schedule for timers (never shell sleep polling), and manage_task / manage_subagents to inspect or clean them up.",
 		}
 		if strings.Contains(m, "gemini") {
@@ -25,18 +27,26 @@ func providerProfileGuidance(platform, model, access string) []string {
 		return lines
 	case "gemini":
 		return []string{
-			"- Provider workflow (Gemini CLI): Delegate isolated research or multi-step subtasks via native sub-agent tools (e.g. codebase_investigator, generalist) rather than hidden subshells.",
+			"- Provider workflow (Gemini CLI): Proactively parallelize independent research or multi-step subtasks via native sub-agent tools (e.g. codebase_investigator, generalist) instead of serial single-threaded work or hidden subshells, and collect all results before finishing the turn.",
 			"- Use run_shell_command with is_background: true for background processes instead of untrackable detached `&` daemons; keep replies concise and verify edits with tools.",
 		}
 	case "claude":
 		return []string{
-			"- Provider workflow (Claude Code): Delegate independent subtasks via Agent/Task and run long-lived background commands with Bash (run_in_background: true) or Monitor instead of raw detached `nohup ... &` subshells so ARK tracks their status accurately.",
+			"- Provider workflow (Claude Code): Proactively parallelize independent subtasks or backlogged items by issuing concurrent Agent/Task tool calls instead of working serially, and wait for in-turn sub-agents to finish before ending your turn. Run long-lived background commands with Bash (run_in_background: true) or Monitor instead of raw detached `nohup ... &` subshells so ARK tracks their status accurately.",
 		}
 	case "codex":
 		return []string{
-			"- Provider workflow (Codex): Use spawn_agent for parallelizable subtasks when available, avoid orphaned background daemons, and summarize verification results concisely.",
+			"- Provider workflow (Codex): Proactively spawn parallel sub-agents via spawn_agent whenever multiple independent subtasks or backlogged items can run concurrently instead of working serially; collect and verify their results before ending your turn, avoid orphaned background daemons, and summarize verification results concisely.",
 		}
-	default:
+	case "dsh":
+		return []string{
+			"- Provider workflow (DeepSeek Harness): Proactively parallelize independent subtasks or backlogged work by launching concurrent native subagent calls (or ARK child sessions via POST /api/agent-sessions for long independent tasks) instead of working serially in a single thread; collect all subagent results before ending your turn and avoid untracked detached background shells.",
+		}
+	case "":
 		return nil
+	default:
+		return []string{
+			"- Provider workflow: Proactively parallelize independent subtasks or backlogged work by spawning native sub-agents concurrently (or ARK child sessions via POST /api/agent-sessions for long independent workstreams) instead of working serially; wait for and verify all in-turn results before ending your turn.",
+		}
 	}
 }

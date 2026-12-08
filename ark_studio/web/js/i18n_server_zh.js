@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Chinese translations of server-originated text (templates: i18n_server.js).
 export const SERVER_ZH = {
   "server.error.SETUP_RESOURCES_FULL": "登记的资源过多，请先移除不再使用的条目",

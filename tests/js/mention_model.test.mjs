@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Run: node --experimental-vm-modules --test tests/js/mention_model.test.mjs
 // The @ mention picker (mention-model.js; server: store/mentions.go, agentwatch).
 import assert from "node:assert/strict";

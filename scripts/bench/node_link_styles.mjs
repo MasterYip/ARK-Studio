@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // node scripts/bench/node_link_styles.mjs [demo-graph.json] [--out file.json]
 // Compares link curve models (forward tangents from Blender, xyflow, Rete,
 // LiteGraph and ARK's previous rule; backward: previous loop, compact

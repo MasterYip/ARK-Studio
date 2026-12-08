@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Pure logic for the setup "Review & confirm" dialog
 // (views/setup-resources.js openSetupReview).  Page 1 is an overview of the
 // project layer and the caller's own layer, page 2 the changes since each

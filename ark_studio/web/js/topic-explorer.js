@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // The Topics view: a workbench view (left sidebar by default, movable like
 // the others) with stacked sections like the Editor's Explorer: Topics
 // (nested by part_of), Lines (branch: tags as a tree) and the open topic's

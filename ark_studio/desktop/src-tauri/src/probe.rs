@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Whether a remote server answers, checked before it is opened.
 //!
 //! The main window (WebView2, WKWebView, WebKitGTK) follows the current system

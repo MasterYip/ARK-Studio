@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Downloads in the app's windows (`on_download` in lib.rs).
 //!
 //! Without a download handler WebView2 saved a page download silently to

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Package pyos ports the small os/shutil/shlex/subprocess helpers whose
 // exact behaviour shows up in API payloads: shutil.which (3.10),
 // shlex.split (posix and non-posix), subprocess.list2cmdline,

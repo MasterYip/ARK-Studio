@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // The view plugin host: registers plugins with the workbench, runs their
 // lifecycle (mount / update / unmount) and, for user plugins, the sandboxed
 // iframe and its postMessage bridge.

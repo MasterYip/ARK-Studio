@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 import { assigneeMatches } from "./filter-store.js";
 import { activityFilterValue, activityScores, currentActivity } from "./graph-activity-model.js";
 

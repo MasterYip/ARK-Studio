@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Conversations with agents (web/js/agent-conversation-model.js): where
 // "Message agent" goes, the thread model and the composer payload.
 import test from "node:test";

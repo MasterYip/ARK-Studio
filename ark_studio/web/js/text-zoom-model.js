@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Text size of reading and editing surfaces (Ctrl+wheel over them, like an
 // editor's zoom): Markdown displays (.rich), the Editor's code/Markdown
 // editor and preview, the node body and the comment boxes.  It is a factor

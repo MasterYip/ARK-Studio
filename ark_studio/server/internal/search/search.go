@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Package search ports arkstudio/search.py: Workbench Search over nodes and
 // project files with one matcher (plain text, match case, whole word or a
 // Python regular expression), bounded by result, per-item and time limits.

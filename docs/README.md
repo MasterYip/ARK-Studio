@@ -16,6 +16,7 @@ overview. The guides below cover configuration, integrations and development.
 | [Server operations](operations/server-operations.md) | Native persistent configuration, systemd, restart, backup and restore |
 | [Standby server](operations/standby.md) | Read-only replica on a second machine, daily snapshots, promotion and return |
 | [Shared project setup](operations/multi-user-setup.md) | Register repositories, environments, servers and storage locations |
+| [Task spaces](guide/task-spaces.md) | One git repo per project for task folders, large-file manifest, `task:` paths, migrating between folders and devices |
 | [Home workspace](guide/home-overview.md) | Research pipeline, activity and decision workflow |
 | [View plugins](guide/plugins.md) | Built-in views as plugins; import, permissions and the sandbox of user plugins |
 | [Appearance and text](guide/appearance.md) | Paired light/dark palettes, high contrast and text scaling |

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Per-tab filter memory and user defaults for the Filters rail.
 // Dependency-free (state.js injects emptyFilters / normalizeFilters /
 // FILTER_MODEL_VERSION), so `node --test tests/js/filter_store.test.mjs` covers it.

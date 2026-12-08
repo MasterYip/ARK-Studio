@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Settings panels for local provider discovery and project worktrees.
 //
 // The provider cards render what the server reports: this module never

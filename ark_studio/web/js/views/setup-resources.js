@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Settings → Project → Setup / Resources (docs/operations/multi-user-setup.md).
 // One project may be maintained by several people: each registers their own
 // resources and machine paths. Every project member sees the full register.

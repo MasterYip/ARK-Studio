@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Desktop hub: ARK inside the ARK Studio desktop app, which always runs a
 // local ARK and keeps a list of saved remote servers.  The app's shell
 // injects window.__ARK_DESKTOP__.hub; what a page may call is decided by the

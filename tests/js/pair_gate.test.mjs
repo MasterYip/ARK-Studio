@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Which gate the web app shows, and the gate's styling on wide screens.
 //   node --test tests/js/pair_gate.test.mjs
 import test from "node:test";

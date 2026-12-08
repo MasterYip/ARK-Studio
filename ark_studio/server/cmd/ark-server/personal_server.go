@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package main
 
 // Server mode of a personal ARK (internal/server/remote_access.go): a local

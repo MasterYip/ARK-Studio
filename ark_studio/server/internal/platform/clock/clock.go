@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Package clock is the server's time source: the wall clock, or the time a
 // differential replay pins per request (ARK_REPLAY_CLOCK=1 and the header
 // X-Replay-Clock; see tests/python/contract/replayclock.py).

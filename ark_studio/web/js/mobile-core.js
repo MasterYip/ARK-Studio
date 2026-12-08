@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Pure mobile/PWA helpers shared by the app, the service worker tests and
 // Node's built-in test runner.  Deliberately DOM-free so it can be imported in
 // isolation.

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Reachability of the ARK server (docs/development/client-cache.md).
 //
 // "online": requests work.  "offline": a request failed without any response

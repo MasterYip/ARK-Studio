@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // node scripts/bench/node_graph_layout_metrics.mjs [graph.json ...] [--out metrics.json] [--reverse rel,rel] [--skip-synthetic]
 //
 // Compares the previous node-graph layout/routing (breadth-first columns,

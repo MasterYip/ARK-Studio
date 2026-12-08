@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Scripts for the graph walkthrough (graph-demo.js): a small sample graph per
 // layout, the steps that drive it, and the sandbox callbacks that stand in for
 // the server.  Pure data and functions, no imports: the sandbox never reaches

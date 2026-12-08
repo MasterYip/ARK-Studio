@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // What a paired phone may call: the same rules as the server's guard
 // (server/internal/server/routes_mobile.go, mobileDevicePathAllowed and
 // guardMobile).  The page skips other calls on a phone instead of asking the

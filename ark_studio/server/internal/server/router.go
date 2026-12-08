@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package server
 
 import (
@@ -276,6 +278,9 @@ func init() {
 	postBeforeBody = []route{
 		profile,
 		exact("/api/chat/stream", (*reqCtx).chatStream),
+		// Go only (uploads_stream.go, T-0482): stream large deliveries before the JSON body read.
+		exact(mediaUploadStreamPath, (*reqCtx).uploadMediaStream),
+		exact(agentMediaUploadStream, (*reqCtx).agentUploadMediaStream),
 	}
 	postRoutes = []route{
 		// Go only (routes_inbox.go: the person's Inbox and push tokens).

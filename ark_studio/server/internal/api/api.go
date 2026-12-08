@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Package api is the core of the HTTP layer that domain handler packages
 // (internal/api/<domain>) build on: the request context they see (Ctx), the
 // error type the pipeline maps to Python's ApiError replies, and the small

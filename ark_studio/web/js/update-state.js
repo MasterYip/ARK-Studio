@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // What the ARK Studio desktop app knows about updates, shared by the local
 // Home's notices (desktop-update.js), Settings › About and App and the
 // activity bar's About dot (about.js).  Every ARK page in the app window may

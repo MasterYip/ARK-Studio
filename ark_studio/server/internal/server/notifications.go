@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package server
 
 // Go only: the person's notification feed for the Android app.
@@ -424,12 +426,14 @@ func (c *reqCtx) getNotifications() error {
 		byID[p.id] = p
 	}
 	var items []notifyItem
+	cardsByProject := map[string][]store.NeedsCard{}
 	if c.app.Org != nil {
 		seen, err := c.app.Org.ReviewSeen(c.ctx, user)
 		if err != nil {
 			return err
 		}
 		lists := make([][]notifyItem, len(projects))
+		projCards := make([][]store.NeedsCard, len(projects))
 		jobs := make(chan int)
 		var wg sync.WaitGroup
 		for w := 0; w < min(activityWorkers, len(projects)); w++ {
@@ -442,6 +446,7 @@ func (c *reqCtx) getNotifications() error {
 					if !ok {
 						continue
 					}
+					projCards[i] = e.cards
 					if p.review {
 						lists[i] = cardItems(p, e.cards, seen[p.id], user, auth)
 					}
@@ -457,8 +462,11 @@ func (c *reqCtx) getNotifications() error {
 		}
 		close(jobs)
 		wg.Wait()
-		for _, l := range lists {
+		for i, l := range lists {
 			items = append(items, l...)
+			if len(projCards[i]) > 0 {
+				cardsByProject[projects[i].id] = projCards[i]
+			}
 		}
 	}
 	if c.app.Sessions != nil {
@@ -474,7 +482,7 @@ func (c *reqCtx) getNotifications() error {
 			finished[f.ID] = f.Outcome != ""
 		}
 		unseen := map[string]sessions.Finish{}
-		for _, f := range unseenFinishes(all, "", user, auth, seen) {
+		for _, f := range filterWaitingCoveredByCards(unseenFinishes(all, "", user, auth, seen), cardsByProject) {
 			unseen[f.ID] = f
 		}
 		items = append(items, sessionItems(c.app.Sessions.Alerts(), unseen, finished, prefs, byID, user, auth, now)...)

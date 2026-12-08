@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Older builds kept the Home starter token value in localStorage
 // ("ark.starterToken:<user>:<project>").  The server now keeps it sealed and
 // hands it out on Copy prompt (views/agent-tokens.js), so values found here

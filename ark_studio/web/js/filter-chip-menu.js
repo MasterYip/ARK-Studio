@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // A filter chip's menu (right click, long press on touch): Only this,
 // Select all, Invert; Alt+click on the chip is Only this.  The group rules
 // are in filter-group-model.js; `can(action)` and `run(action)` come from

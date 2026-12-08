@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Run: node --experimental-vm-modules --test tests/js/home_hero_idle.test.mjs
 // Copy prompt hang (fix/copy-prompt-hang): every live-sync change re-renders
 // Home.  Each render built a new header GraphView whose force layout and

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Cordis-style reversible plugin microkernel (T-0289 / P1.1, Decision D-0121).
 //
 // Every extension point a plugin registers (commands, menus, keybindings,

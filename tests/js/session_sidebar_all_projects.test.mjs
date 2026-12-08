@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Run: NODE_OPTIONS=--experimental-vm-modules node --test tests/js/session_sidebar_all_projects.test.mjs
 // T-0341: MyBoard sessions sidebar trigger, immersiveBypass handling,
 // all-projects vs current-project sidebar scope, and cross-project routing.
@@ -182,7 +184,7 @@ test("review regressions: switchProject helper, cross-project context guard, sta
   // P1: Cross-project unit context guard in paintPicker and paintChips
   assert.match(sidebarSrc, /const isCrossProjectTarget = \(session = current\(\)\) =>/);
   assert.match(sidebarSrc, /function paintPicker\(\) \{\s*clear\(picker\);\s*const cross = isCrossProjectTarget\(\);/);
-  assert.match(sidebarSrc, /if \(!isCrossProjectTarget\(\)\) \{\s*chips\.appendChild\(h\("button", \{[\s\S]*?"data-ssb-add-context": ""/);
+  assert.match(sidebarSrc, /if \(!isCrossProjectTarget\(\)\) \{\s*options\.appendChild\(h\("button", \{[\s\S]*?"data-ssb-add-context": ""/);
 
   // P1: Stale-cache reset when switching scope to "project" with mismatched cached project + visible() guard
   assert.match(sidebarSrc, /const usableCache = cached && \(scope === SCOPE_ALL \|\| !cached\.project \|\| cached\.project === curPid\);/);

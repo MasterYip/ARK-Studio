@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Agent presence overlay for a GraphView (Force, Tree, Mind, Node and the
 // Local graph; T-0043).  A second canvas over the graph's own canvas draws a
 // coloured badge per agent next to the node it is on, a pulsing ring while

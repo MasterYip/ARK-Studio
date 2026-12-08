@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Pure windowed-history model shared by the Assistant sidebar dock and full Assistant page.
 // Keeps initial rendering fast and focused on recent turns, expanding older messages on
 // upward scroll without scroll jumping.

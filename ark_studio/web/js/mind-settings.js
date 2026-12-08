@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // The effective graph display settings, in the camelCase shape graph.js and
 // the Local graph read.  The values come from Settings › Appearance › Graphs
 // (project default with this person's override on top, graph-display.js);

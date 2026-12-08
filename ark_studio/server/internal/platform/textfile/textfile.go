@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Package textfile reproduces how Python reads and writes text files:
 // open("w") turns "\n" into os.linesep, and read_text() applies universal
 // newlines (CRLF and lone CR become LF).

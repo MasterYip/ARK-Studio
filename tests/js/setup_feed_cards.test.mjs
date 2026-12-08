@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Run: node --experimental-vm-modules --test tests/js/setup_feed_cards.test.mjs
 // Covers T-0330: setup confirmation cards in Reading & Waterfall feeds,
 // cross-project openSetupReview targeting, simplified draft -> confirm UX,

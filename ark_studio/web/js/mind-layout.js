@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Mind map layout: hierarchy, tidy left-to-right trees and the orphan area.
 //
 // Pure (no DOM): card sizes come from node-card.js, so layout, drawing and

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Pure state machine for the unified two-phase onboarding system (T-0427).
 // Phase 1 (Setup Walkthrough, zero forks, Simple Mode default):
 //   Step 0: language       (Choose Chinese / English — only when not yet chosen)

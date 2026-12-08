@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // In-page measurements for scripts/dev/browser_compare_probe.py: the same code
 // runs in WebKitGTK (the Linux desktop app's engine), Firefox and Chromium.
 // An expression: evaluates to async (scenario, opts) => result.

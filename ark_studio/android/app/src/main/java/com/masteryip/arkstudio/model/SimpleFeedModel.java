@@ -1,13 +1,20 @@
+/*
+ * Copyright (c) 2026 Raymon Yip (MasterYip).
+ * SPDX-License-Identifier: AGPL-3.0-only
+ */
+
 package com.masteryip.arkstudio.model;
+
+import com.masteryip.arkstudio.model.feed.FeedAuthorResolver;
+import com.masteryip.arkstudio.model.feed.FeedExcerptParser;
+import com.masteryip.arkstudio.model.feed.FeedMediaExtractor;
+import com.masteryip.arkstudio.model.history.ReviewHistoryModel;
+import com.masteryip.arkstudio.model.messages.MessageQueueParser;
+import com.masteryip.arkstudio.model.search.FeedRankingAndSearch;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-import java.time.Instant;
-import java.time.LocalDateTime;
-import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
-import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -17,7 +24,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -84,38 +90,6 @@ public final class SimpleFeedModel {
     public static final String IMPORTANCE_NORMAL = "normal";
     public static final String IMPORTANCE_LOW = "low";
 
-    private static final String[] MEDIA_ARRAY_KEYS = {
-            "media", "attachments", "images", "preview_media", "previews", "files"
-    };
-
-    private static final Pattern MD_IMAGE =
-            Pattern.compile("!\\[([^\\]\\n]*)\\]\\(\\s*([^)\\s]+)\\s*\\)");
-    private static final Pattern MD_LINK =
-            Pattern.compile("\\[([^\\]\\n]+)\\]\\(([^)\\s]+)\\)");
-    private static final Pattern CODE_FENCE =
-            Pattern.compile("(?s)```[^\\n]*\\n?(.*?)```");
-    private static final Pattern UNCLOSED_CODE_FENCE =
-            Pattern.compile("(?s)```[^\\n]*\\n?.*$");
-    private static final Pattern HTML_TAG =
-            Pattern.compile("</?[A-Za-z][A-Za-z0-9-]*(?:\\s[^<>]{0,200})?/?>");
-    private static final Pattern LATEX_BLOCK =
-            Pattern.compile("(?s)\\$\\$.*?\\$\\$|\\\\\\[.*?\\\\\\]");
-    private static final Pattern FILE_URI_OR_ABS_PATH =
-            Pattern.compile("(?:file://)?/(?:data|home|usr|var|tmp|etc|opt)/[^\\s)\\]\"'<>]+");
-    private static final Pattern HEX_HASH =
-            Pattern.compile("\\b[0-9a-fA-F]{24,64}\\b");
-    private static final Pattern EXPLICIT_ANCHOR_ID =
-            Pattern.compile("\\s*\\{#[A-Za-z0-9_-]+\\}");
-    private static final Pattern REVIEW_ANCHOR =
-            Pattern.compile("\\b(?:unit:[A-Z]{1,6}-\\d+|media:\\d+(?:@[0-9:.-]+)?)");
-    private static final Pattern STANDALONE_VIDEO_ANCHOR =
-            Pattern.compile("(?<![A-Za-z0-9_])media:([0-9]{1,18})(@[0-9:.]+(?:-[0-9:.]+)?)");
-    private static final Pattern RAW_MEDIA_API_URL =
-            Pattern.compile("/api/(?:agent/v1/)?media/(?:project/)?[0-9]{1,18}/raw(?:\\?[^\\s)\\]\"'<>]*)?");
-    private static final Pattern NON_MEDIA_EXT =
-            Pattern.compile(".*\\.(?:apk|pdf|zip|tar|gz|tgz|bz2|xz|7z|rar|json|jsonl|xml|yaml|yml|toml|ini|cfg|conf|log|txt|md|csv|tsv|py|java|kt|go|rs|js|jsx|ts|tsx|css|html|sh|bash|c|cpp|h|hpp|sql|db|sqlite|bin|exe|dmg|whl|jar|aar)$");
-    private static final Pattern UNIT_UID_PATTERN =
-            Pattern.compile("^[A-Za-z]{1,8}-\\d{1,10}$");
     private static final Pattern PURE_DIGITS =
             Pattern.compile("^\\d+$");
 
@@ -499,9 +473,6 @@ public final class SimpleFeedModel {
     }
 
     /** Single message entry for Simple Mode Tab 3 (Messages: replies, mentions, waiting, errors). */
-    private static final Pattern REVIEW_GROUP_TAG_RE =
-            Pattern.compile("(?i)\\[review\\s+group\\s+(RG-\\d+)");
-
     public static final class MessageItem {
         public final String key;
         public final String category;
@@ -634,6 +605,18 @@ public final class SimpleFeedModel {
 
         public boolean isAgentReply() {
             return "agent_reply".equals(rawKind) && !agentTarget.isEmpty();
+        }
+
+        /** Extracts the underlying numeric unit comment ID for replies and {@code @mentions}, or {@code -1L}. */
+        public long commentId() {
+            if (isSessionTarget() || isAgentReply()) return -1L;
+            long id = SimpleCommentModel.extractCommentId(rawItem, key);
+            if (id > 0) return id;
+            for (String mk : mergedKeys) {
+                id = SimpleCommentModel.extractCommentId(null, mk);
+                if (id > 0) return id;
+            }
+            return -1L;
         }
 
         public FeedItem toFeedItem() {
@@ -962,60 +945,12 @@ public final class SimpleFeedModel {
         }
     }
 
-    /**
-     * Resolves the authoring identity (display label, raw actor, session ID, and Agent flag) for
-     * a unit or review group, matching Desktop's {@code agent_labels.go} semantics:
-     * <ol>
-     *   <li>{@code owner_session} + matching {@code worked_by[]} writer (ignoring passive {@code writes=0} readers)</li>
-     *   <li>{@code activity[]} Agent write rows (always present on {@code GET /api/units/{uid}}, prioritizing
-     *       {@code unit.needs}/{@code unit.update}/{@code unit.create} before comment/link actions)</li>
-     *   <li>Explicit top-level Agent labels &amp; session keys ({@code author_label}/{@code by_label}/{@code session})</li>
-     *   <li>Agent {@code comments[]} (newest Agent comment carrying {@code author_label}/{@code session})</li>
-     *   <li>Review-group / AutoGroup {@code members[]}</li>
-     *   <li>Human fallback (only when no Agent author exists)</li>
-     * </ol>
-     */
-    /**
-     * Returns {@code true} when {@code label} is only a generic Agent fallback (e.g. {@code "Agent"},
-     * {@code "MasterYip/Agent"}, or short session id {@code "MasterYip/s_…658bb8"}) rather than a
-     * real session title like {@code "MasterYip/ARK_Android_A…"}.
-     */
     public static boolean isGenericAgentLabel(String label) {
-        String s = label == null ? "" : label.trim();
-        if (s.isEmpty()) return true;
-        String lower = s.toLowerCase(Locale.ROOT);
-        if ("agent".equals(lower) || lower.endsWith("/agent")) return true;
-        int slash = lower.indexOf('/');
-        if (slash >= 0 && slash + 1 < lower.length()) {
-            String tail = lower.substring(slash + 1).trim();
-            if (tail.startsWith("s_…") || tail.startsWith("s_...")) return true;
-        }
-        return false;
+        return FeedAuthorResolver.isGenericAgentLabel(label);
     }
 
-    /**
-     * Extracts genuine author metadata from a {@code GET /api/units} summary row without ever
-     * misinterpreting {@code assignee} / {@code assignee_effective} as the submitting author.
-     */
     public static String extractListRowAuthor(JSONObject unit) {
-        if (unit == null) return "";
-        AuthorInfo agent = extractAgentAuthorFromObject(unit);
-        if (agent != null && !agent.label.isEmpty() && !isGenericAgentLabel(agent.label)) {
-            return agent.label;
-        }
-        String lbl = firstNonEmpty(
-                str(unit, "author_label"),
-                str(unit, "by_label"),
-                str(unit, "updated_by_label"),
-                str(unit, "created_by_label"),
-                str(unit, "author_name"),
-                str(unit, "by_name"),
-                str(unit, "author"),
-                str(unit, "by"),
-                str(unit, "created_by"));
-        if (lbl.isEmpty()) return "";
-        String cleaned = cleanAuthorLabel(lbl);
-        return isGenericAgentLabel(cleaned) ? "" : cleaned;
+        return FeedAuthorResolver.extractListRowAuthor(unit);
     }
 
     public static AuthorInfo resolveUnitAuthor(
@@ -1024,7 +959,8 @@ public final class SimpleFeedModel {
             JSONObject fallbackRaw,
             String fallbackAuthor,
             String fallbackSessionId) {
-        return resolveUnitAuthor(unit, reviewGroup, fallbackRaw, fallbackAuthor, fallbackSessionId, true);
+        return FeedAuthorResolver.resolveUnitAuthor(
+                unit, reviewGroup, fallbackRaw, fallbackAuthor, fallbackSessionId, true);
     }
 
     public static AuthorInfo resolveUnitAuthor(
@@ -1034,355 +970,24 @@ public final class SimpleFeedModel {
             String fallbackAuthor,
             String fallbackSessionId,
             boolean allowAssigneeFallback) {
-        JSONObject[] sources = {unit, reviewGroup, fallbackRaw};
-        String bestSession = "";
-        String bestLabel = "";
-        String bestRawActor = "";
-
-        // Pass 1: Authoritative Agent identity across sources — never let a generic fallback label
-        // like "MasterYip/Agent" (from GET /api/reviews/{id} created_by) shadow a real session label
-        // like "MasterYip/ARK_Android_A…" from /api/me/board or a member unit's activity[].
-        for (JSONObject src : sources) {
-            if (src == null) continue;
-            AuthorInfo fromSrc = extractAgentAuthorFromObject(src);
-            if (fromSrc != null) {
-                if (bestSession.isEmpty() && !fromSrc.sessionId.isEmpty()) bestSession = fromSrc.sessionId;
-                if (!fromSrc.label.isEmpty()
-                        && (bestLabel.isEmpty()
-                        || (isGenericAgentLabel(bestLabel) && !isGenericAgentLabel(fromSrc.label)))) {
-                    bestLabel = fromSrc.label;
-                }
-                if (bestRawActor.isEmpty() && !fromSrc.rawActor.isEmpty()) bestRawActor = fromSrc.rawActor;
-                if (!isGenericAgentLabel(bestLabel) && !bestSession.isEmpty()) {
-                    return new AuthorInfo(bestLabel, bestRawActor, bestSession, true);
-                }
-            }
-        }
-        String fbAuthor = fallbackAuthor == null ? "" : fallbackAuthor.trim();
-        String fbSid = fallbackSessionId == null ? "" : fallbackSessionId.trim();
-        if (bestSession.isEmpty() && !fbSid.isEmpty()) bestSession = fbSid;
-        if (!fbAuthor.isEmpty() && fbAuthor.contains("/") && isGenericAgentLabel(bestLabel) && !isGenericAgentLabel(fbAuthor)) {
-            bestLabel = fbAuthor;
-        }
-        if (!bestLabel.isEmpty() || !bestSession.isEmpty() || bestRawActor.startsWith("agent:")) {
-            String label = bestLabel;
-            if (label.isEmpty() || (isGenericAgentLabel(label) && !bestSession.isEmpty())) {
-                String formatted = AvatarFormat.formatAgentLabel(bestRawActor, isGenericAgentLabel(label) ? "" : label, bestSession);
-                if (!formatted.isEmpty()) label = formatted;
-            }
-            if (!label.contains("/") && (!bestSession.isEmpty() || bestRawActor.startsWith("agent:"))) {
-                label = AvatarFormat.formatAgentLabel(
-                        bestRawActor.isEmpty() ? label : bestRawActor, label, bestSession);
-            }
-            return new AuthorInfo(label, bestRawActor, bestSession, true);
-        }
-
-        // Pass 2: Genuine human author fallback (never confuses assignee with an Agent writer;
-        // during preview frames before GET /api/units/{uid} returns, allowAssigneeFallback=false
-        // suppresses assignee fallback so History/Bookmarks never flash the reviewer's human photo).
-        for (JSONObject src : sources) {
-            if (src == null) continue;
-            JSONArray activity = src.optJSONArray("activity");
-            if (activity != null) {
-                for (int i = 0; i < activity.length(); i++) {
-                    JSONObject row = activity.optJSONObject(i);
-                    if (row == null) continue;
-                    String actor = str(row, "actor");
-                    if (actor.isEmpty() || actor.startsWith("agent:") || "human:ui".equalsIgnoreCase(actor)
-                            || actor.startsWith("system")) {
-                        continue;
-                    }
-                    String humanName = AvatarFormat.humanUsername(actor, str(row, "actor_label"));
-                    if (!humanName.isEmpty()) {
-                        return new AuthorInfo(humanName, actor, "", false);
-                    }
-                }
-            }
-            String raw = allowAssigneeFallback
-                    ? firstNonEmpty(
-                            str(src, "author"), str(src, "by"), str(src, "updated_by"),
-                            str(src, "created_by"), str(src, "assignee_effective"), str(src, "assignee"))
-                    : firstNonEmpty(
-                            str(src, "author"), str(src, "by"), str(src, "updated_by"),
-                            str(src, "created_by"));
-            String lbl = firstNonEmpty(
-                    str(src, "author_label"), str(src, "by_label"),
-                    str(src, "updated_by_label"), str(src, "created_by_label"),
-                    str(src, "author_name"), str(src, "by_name"), raw);
-            if (!lbl.isEmpty()) {
-                boolean isAg = AvatarFormat.isAgentAuthor(raw, str(src, "author_kind"), "", lbl, "");
-                return new AuthorInfo(cleanAuthorLabel(lbl), raw, "", isAg);
-            }
-        }
-        String fb = fallbackAuthor == null ? "" : fallbackAuthor.trim();
-        boolean fbAg = AvatarFormat.isAgentAuthor(fb, "", "", fb, "");
-        return new AuthorInfo(fb, fb, "", fbAg);
+        return FeedAuthorResolver.resolveUnitAuthor(
+                unit, reviewGroup, fallbackRaw, fallbackAuthor, fallbackSessionId, allowAssigneeFallback);
     }
 
-    private static AuthorInfo extractAgentAuthorFromObject(JSONObject src) {
-        if (src == null) return null;
-        String ownerSid = firstNonEmpty(
-                str(src, "owner_session"), str(src, "session"),
-                str(src, "session_id"), str(src, "run_id"), str(src, "writer_session"));
-
-        // 1. worked_by[] — prefer entry matching owner_session, else entry with writes > 0 (skip passive readers)
-        JSONArray worked = src.optJSONArray("worked_by");
-        if (worked != null && worked.length() > 0) {
-            JSONObject bestW = pickBestWorkedByEntry(worked, ownerSid);
-            if (bestW != null) {
-                String wSid = firstNonEmpty(str(bestW, "session"), str(bestW, "session_id"), ownerSid);
-                String wActor = str(bestW, "actor");
-                String wLabel = str(bestW, "label");
-                if (wLabel.isEmpty() && (!wSid.isEmpty() || wActor.startsWith("agent:"))) {
-                    wLabel = AvatarFormat.formatAgentLabel(wActor, "", wSid);
-                }
-                if (!wLabel.isEmpty() || !wSid.isEmpty()) {
-                    return new AuthorInfo(wLabel, wActor, wSid, true);
-                }
-            }
-        }
-
-        // 2. activity[] — ALWAYS populated by GET /api/units/{uid} via labelActivity()!
-        //    Prioritize primary unit-authoring actions (unit.needs / unit.update / unit.create)
-        //    before secondary actions (comment.create / link.create / comment.resolve).
-        JSONArray activity = src.optJSONArray("activity");
-        if (activity != null && activity.length() > 0) {
-            AuthorInfo primary = null;
-            AuthorInfo secondary = null;
-            for (int i = 0; i < activity.length(); i++) {
-                JSONObject row = activity.optJSONObject(i);
-                if (row == null) continue;
-                String actor = str(row, "actor");
-                String actorLabel = str(row, "actor_label");
-                String rowSid = extractSessionFromActivityRow(row);
-                boolean isAgentRow = actor.startsWith("agent:")
-                        || !rowSid.isEmpty()
-                        || (!actorLabel.isEmpty() && actorLabel.contains("/"));
-                if (!isAgentRow) continue;
-                String label = !actorLabel.isEmpty()
-                        ? actorLabel
-                        : AvatarFormat.formatAgentLabel(actor, "", rowSid);
-                AuthorInfo cand = new AuthorInfo(label, actor, rowSid, true);
-                String action = str(row, "action").toLowerCase(Locale.ROOT);
-                boolean isPrimaryAction = "unit.needs".equals(action)
-                        || "unit.update".equals(action)
-                        || "unit.create".equals(action)
-                        || "review.create".equals(action);
-                if (isPrimaryAction) {
-                    if (primary == null || (primary.sessionId.isEmpty() && !cand.sessionId.isEmpty())) {
-                        primary = cand;
-                    }
-                    if (!primary.label.isEmpty() && !primary.sessionId.isEmpty()) break;
-                } else if (secondary == null || (secondary.sessionId.isEmpty() && !cand.sessionId.isEmpty())) {
-                    secondary = cand;
-                }
-            }
-            if (primary != null) {
-                if (primary.sessionId.isEmpty() && !ownerSid.isEmpty()) {
-                    return new AuthorInfo(primary.label, primary.rawActor, ownerSid, true);
-                }
-                return primary;
-            }
-            if (secondary != null) {
-                if (secondary.sessionId.isEmpty() && !ownerSid.isEmpty()) {
-                    return new AuthorInfo(secondary.label, secondary.rawActor, ownerSid, true);
-                }
-                return secondary;
-            }
-        }
-
-        // 3. Explicit top-level Agent fields (e.g. /api/me/board items carrying by/by_label/session)
-        String topActor = firstNonEmpty(
-                str(src, "author"), str(src, "by"), str(src, "actor"),
-                str(src, "updated_by"), str(src, "created_by"));
-        String topLabel = firstNonEmpty(
-                str(src, "author_label"), str(src, "by_label"),
-                str(src, "updated_by_label"), str(src, "created_by_label"));
-        String topSid = !ownerSid.isEmpty() ? ownerSid : extractHashSession(topActor);
-        boolean topIsAgent = topActor.startsWith("agent:")
-                || !topSid.isEmpty()
-                || "agent".equalsIgnoreCase(str(src, "author_kind"))
-                || (!topLabel.isEmpty() && topLabel.contains("/"));
-        if (topIsAgent) {
-            String lbl = !topLabel.isEmpty()
-                    ? topLabel
-                    : AvatarFormat.formatAgentLabel(topActor, "", topSid);
-            return new AuthorInfo(lbl, topActor, topSid, true);
-        }
-
-        // 4. Agent comments[] (newest first)
-        JSONArray comments = src.optJSONArray("comments");
-        if (comments != null && comments.length() > 0) {
-            for (int i = comments.length() - 1; i >= 0; i--) {
-                JSONObject c = comments.optJSONObject(i);
-                if (c == null) continue;
-                String cActor = str(c, "author");
-                String cLabel = str(c, "author_label");
-                String cSid = firstNonEmpty(str(c, "session"), str(c, "session_id"));
-                boolean cIsAgent = "agent".equalsIgnoreCase(str(c, "author_kind"))
-                        || "agent_reply".equalsIgnoreCase(str(c, "kind"))
-                        || cActor.startsWith("agent:")
-                        || !cSid.isEmpty();
-                if (!cIsAgent) continue;
-                String lbl = !cLabel.isEmpty() ? cLabel : AvatarFormat.formatAgentLabel(cActor, "", cSid);
-                return new AuthorInfo(lbl, cActor, cSid, true);
-            }
-        }
-
-        // 5. Review-group / AutoGroup members[]
-        JSONArray members = src.optJSONArray("members");
-        if (members != null && members.length() > 0) {
-            for (int i = 0; i < members.length(); i++) {
-                JSONObject m = members.optJSONObject(i);
-                if (m == null) continue;
-                AuthorInfo sub = extractAgentAuthorFromObject(m);
-                if (sub != null) return sub;
-            }
-        }
-        return null;
-    }
-
-    private static JSONObject pickBestWorkedByEntry(JSONArray worked, String ownerSession) {
-        if (worked == null || worked.length() == 0) return null;
-        JSONObject ownerMatch = null;
-        JSONObject bestWriter = null;
-        int bestWrites = 0;
-        JSONObject firstAny = null;
-        for (int i = 0; i < worked.length(); i++) {
-            JSONObject w = worked.optJSONObject(i);
-            if (w == null) continue;
-            if (firstAny == null) firstAny = w;
-            String wSid = firstNonEmpty(str(w, "session"), str(w, "session_id"));
-            if (ownerSession != null && !ownerSession.isEmpty() && ownerSession.equals(wSid)) {
-                ownerMatch = w;
-            }
-            int writes = w.optInt("writes", 0);
-            String present = str(w, "present").toLowerCase(Locale.ROOT);
-            boolean passiveReader = writes <= 0 && "reading".equals(present);
-            if (!passiveReader && (writes > bestWrites || (bestWriter == null && writes > 0))) {
-                bestWriter = w;
-                bestWrites = writes;
-            }
-        }
-        if (ownerMatch != null) return ownerMatch;
-        if (bestWriter != null) return bestWriter;
-        return firstAny;
-    }
-
-    private static String extractSessionFromActivityRow(JSONObject row) {
-        if (row == null) return "";
-        String direct = firstNonEmpty(str(row, "session"), str(row, "session_id"));
-        if (!direct.isEmpty()) return direct;
-        JSONObject detail = row.optJSONObject("detail");
-        if (detail != null) {
-            String dSid = firstNonEmpty(str(detail, "session"), str(detail, "session_id"));
-            if (!dSid.isEmpty()) return dSid;
-        }
-        return extractHashSession(str(row, "actor"));
-    }
-
-    private static String extractHashSession(String actor) {
-        if (actor == null || actor.isEmpty()) return "";
-        int hash = actor.indexOf('#');
-        if (hash >= 0 && hash + 1 < actor.length()) {
-            return actor.substring(hash + 1).trim();
-        }
-        return "";
-    }
-
-    /** Extracts the primary writing Agent display label ({@code MasterYip/xxx}) from {@code worked_by[]} or {@code activity[]}. */
     public static String extractWorkedByLabel(JSONObject item) {
-        if (item == null) return "";
-        String ownerSid = str(item, "owner_session");
-        JSONObject best = pickBestWorkedByEntry(item.optJSONArray("worked_by"), ownerSid);
-        if (best != null) {
-            String lbl = str(best, "label");
-            if (!lbl.isEmpty()) return lbl;
-        }
-        AuthorInfo fromObj = extractAgentAuthorFromObject(item);
-        return fromObj != null ? fromObj.label : "";
+        return FeedAuthorResolver.extractWorkedByLabel(item);
     }
 
-    /**
-     * Extracts the authoring/submitting AI session ID (e.g. {@code s_2026...}) from board, unit,
-     * review-group, or comment JSON (T-0386): checks {@code owner_session}, direct session keys,
-     * {@code worked_by[]} writers (skipping passive readers), {@code activity[]} Agent write rows,
-     * Agent {@code comments[]}, actor {@code #<sid>} suffix, and {@code members[]}.
-     */
     public static String extractAuthorSessionId(JSONObject item) {
-        if (item == null) return "";
-        String[] directKeys = {"owner_session", "session", "session_id", "run_id", "writer_session"};
-        for (String k : directKeys) {
-            String v = str(item, k);
-            if (!v.isEmpty()) return v;
-        }
-        JSONObject bestW = pickBestWorkedByEntry(item.optJSONArray("worked_by"), "");
-        if (bestW != null) {
-            String s = firstNonEmpty(str(bestW, "session"), str(bestW, "session_id"));
-            if (!s.isEmpty()) return s;
-        }
-        JSONArray activity = item.optJSONArray("activity");
-        if (activity != null && activity.length() > 0) {
-            String fallbackSid = "";
-            for (int i = 0; i < activity.length(); i++) {
-                JSONObject row = activity.optJSONObject(i);
-                if (row == null) continue;
-                String s = extractSessionFromActivityRow(row);
-                if (s.isEmpty()) continue;
-                String action = str(row, "action").toLowerCase(Locale.ROOT);
-                if ("unit.needs".equals(action) || "unit.update".equals(action)
-                        || "unit.create".equals(action) || "review.create".equals(action)) {
-                    return s;
-                }
-                if (fallbackSid.isEmpty()) fallbackSid = s;
-            }
-            if (!fallbackSid.isEmpty()) return fallbackSid;
-        }
-        JSONArray comments = item.optJSONArray("comments");
-        if (comments != null && comments.length() > 0) {
-            for (int i = comments.length() - 1; i >= 0; i--) {
-                JSONObject c = comments.optJSONObject(i);
-                if (c == null) continue;
-                String s = firstNonEmpty(str(c, "session"), str(c, "session_id"));
-                if (!s.isEmpty()) return s;
-            }
-        }
-        String[] actorKeys = {"actor", "by", "author", "writer"};
-        for (String k : actorKeys) {
-            String tail = extractHashSession(str(item, k));
-            if (!tail.isEmpty()) return tail;
-        }
-        JSONArray members = item.optJSONArray("members");
-        if (members != null && members.length() > 0) {
-            for (int i = 0; i < members.length(); i++) {
-                JSONObject m = members.optJSONObject(i);
-                if (m == null) continue;
-                String s = extractAuthorSessionId(m);
-                if (!s.isEmpty()) return s;
-            }
-        }
-        return "";
+        return FeedAuthorResolver.extractAuthorSessionId(item);
     }
 
     public static String extractUnitUid(JSONObject item) {
-        if (item == null) return "";
-        String[] explicitFields = {"uid", "unit_uid", "unit_id", "unit", "target_uid"};
-        for (String field : explicitFields) {
-            String candidate = str(item, field);
-            if (!candidate.isEmpty() && !PURE_DIGITS.matcher(candidate).matches()) {
-                return candidate;
-            }
-        }
-        String fallbackId = str(item, "id");
-        if (!fallbackId.isEmpty() && isLikelyUnitUid(fallbackId)) {
-            return fallbackId;
-        }
-        return "";
+        return FeedAuthorResolver.extractUnitUid(item);
     }
 
     public static boolean isLikelyUnitUid(String value) {
-        if (value == null || value.trim().isEmpty()) return false;
-        return UNIT_UID_PATTERN.matcher(value.trim()).matches();
+        return FeedAuthorResolver.isLikelyUnitUid(value);
     }
 
     /**
@@ -1674,266 +1279,15 @@ public final class SimpleFeedModel {
      * absent on pre-v581 servers).
      */
     public static boolean isBoardDoneUnreadEnabled(JSONObject boardJson) {
-        if (boardJson == null) return true;
-        JSONObject sp = boardJson.optJSONObject("session_prefs");
-        if (sp == null || !sp.has("done_unread")) return true;
-        return sp.optBoolean("done_unread", false);
+        return MessageQueueParser.isBoardDoneUnreadEnabled(boardJson);
     }
 
-    /**
-     * Parses {@code /api/me/board} directly into partitioned Message queues ({@code replies},
-     * {@code mentions}, {@code waiting}, {@code errors}) plus unseen done session IDs and session
-     * board states, without being shadowed by Home Feed unit-UID deduplication.
-     */
     public static MessageQueues parseMessageQueues(JSONObject boardJson) {
-        if (boardJson == null) return MessageQueues.EMPTY;
-        JSONArray projects = boardJson.optJSONArray("projects");
-        if (projects == null || projects.length() == 0) return MessageQueues.EMPTY;
-        boolean allowDoneUnread = isBoardDoneUnreadEnabled(boardJson);
-
-        List<MessageItem> replies = new ArrayList<>();
-        List<MessageItem> mentions = new ArrayList<>();
-        List<MessageItem> waiting = new ArrayList<>();
-        List<MessageItem> errors = new ArrayList<>();
-        Set<String> unseenDoneSessionIds = new LinkedHashSet<>();
-        Map<String, String> sessionBoardState = new LinkedHashMap<>();
-
-        for (int i = 0; i < projects.length(); i++) {
-            JSONObject proj = projects.optJSONObject(i);
-            if (proj == null) continue;
-            String projectId = firstNonEmpty(str(proj, "id"), str(proj, "project_id"));
-            String projectName = str(proj, "name");
-            if (projectName.isEmpty()) projectName = projectId;
-            JSONObject groups = proj.optJSONObject("groups");
-            if (groups == null) continue;
-
-            // 1. groups.reply -> replies & mentions
-            JSONArray replyArr = groups.optJSONArray("reply");
-            if (replyArr != null) {
-                for (int j = 0; j < replyArr.length(); j++) {
-                    JSONObject item = replyArr.optJSONObject(j);
-                    if (item == null) continue;
-                    String itemKind = str(item, "kind").toLowerCase(Locale.ROOT);
-                    boolean isMention = "mention".equals(itemKind);
-                    String category = isMention ? MSG_CATEGORY_MENTION : MSG_CATEGORY_REPLY;
-                    JSONObject parentObj = item.optJSONObject("parent");
-                    String parentBody = parentObj != null
-                            ? foldExcerpt(extractTextField(parentObj, "body"), 160) : "";
-                    String body = firstNonEmpty(
-                            extractTextField(item, "body"),
-                            extractTextField(item, "excerpt"),
-                            extractTextField(item, "preview"));
-                    String rawReplyActor = firstNonEmpty(str(item, "author"), str(item, "actor"), str(item, "by"));
-                    String explicitReplyLabel = firstNonEmpty(
-                            str(item, "author_label"), str(item, "by_label"), extractWorkedByLabel(item));
-                    String replySid = extractAuthorSessionId(item);
-                    boolean replyIsAgent = AvatarFormat.isAgentAuthor(
-                            rawReplyActor, str(item, "author_kind"), itemKind, explicitReplyLabel, replySid);
-                    String author = replyIsAgent
-                            ? AvatarFormat.formatAgentLabel(rawReplyActor, explicitReplyLabel, replySid)
-                            : cleanAuthorLabel(firstNonEmpty(
-                                    explicitReplyLabel,
-                                    str(item, "author_name"), str(item, "by_name"),
-                                    rawReplyActor));
-                    String unitUid = extractUnitUid(item);
-                    String agentTarget = str(item, "target");
-                    String title = cleanTitle(firstNonEmpty(str(item, "title"), unitUid, author));
-                    String at = firstNonEmpty(
-                            str(item, "at"), str(item, "updated_at"),
-                            str(item, "since"), str(item, "created_at"));
-                    boolean unread = item.optBoolean("new", false) || item.optBoolean("unread", false);
-                    List<MediaRef> media = extractMedia(item, body);
-                    String key = firstNonEmpty(
-                            str(item, "key"),
-                            projectId + ":" + category + ":"
-                                    + firstNonEmpty(str(item, "id"), unitUid, agentTarget, String.valueOf(j)));
-                    MessageItem msg = new MessageItem(
-                            key, category, itemKind, projectId, projectName,
-                            unitUid, "", agentTarget, title, author, body, parentBody,
-                            at, unread, media, item, proj);
-                    if (isMention) {
-                        mentions.add(msg);
-                    } else {
-                        replies.add(msg);
-                    }
-                }
-            }
-
-            // 2. groups.question -> waiting
-            JSONArray questionArr = groups.optJSONArray("question");
-            if (questionArr != null) {
-                for (int j = 0; j < questionArr.length(); j++) {
-                    JSONObject item = questionArr.optJSONObject(j);
-                    if (item == null) continue;
-                    String sid = firstNonEmpty(str(item, "session_id"), str(item, "run_id"));
-                    String unitUid = sid.isEmpty() ? extractUnitUid(item) : "";
-                    String body = firstNonEmpty(
-                            joinQuestionLines(item.optJSONArray("questions")),
-                            extractTextField(item, "body"),
-                            extractTextField(item, "reason"),
-                            extractTextField(item, "excerpt"),
-                            extractTextField(item, "preview"));
-                    String qActor = firstNonEmpty(str(item, "author"), str(item, "actor"), str(item, "by"));
-                    String qLabel = firstNonEmpty(str(item, "author_label"), str(item, "by_label"), extractWorkedByLabel(item));
-                    String author = !qLabel.isEmpty() || qActor.startsWith("agent:")
-                            ? AvatarFormat.formatAgentLabel(qActor, qLabel, firstNonEmpty(sid, extractAuthorSessionId(item)))
-                            : cleanAuthorLabel(firstNonEmpty(
-                                    str(item, "author_name"), qActor,
-                                    str(item, "agent"), str(item, "platform_label"), str(item, "platform")));
-                    String title = cleanTitle(firstNonEmpty(str(item, "title"), unitUid, sid, author));
-                    String at = firstNonEmpty(
-                            str(item, "at"), str(item, "updated_at"),
-                            str(item, "since"), str(item, "last_activity_at"), str(item, "created_at"));
-                    boolean unread = item.optBoolean("new", true) || item.optBoolean("unread", false);
-                    List<MediaRef> media = extractMedia(item, body);
-                    String rawKind = firstNonEmpty(str(item, "kind").toLowerCase(Locale.ROOT), "question");
-                    String key = firstNonEmpty(
-                            str(item, "key"),
-                            projectId + ":waiting:"
-                                    + firstNonEmpty(sid, unitUid, str(item, "id"), String.valueOf(j)));
-                    waiting.add(new MessageItem(
-                            key, MSG_CATEGORY_WAITING, rawKind, projectId, projectName,
-                            unitUid, sid, "", title, author, body, "",
-                            at, unread, media, item, proj));
-                }
-            }
-
-            // 3. groups.session -> waiting, errors, unseenDoneSessionIds, sessionBoardState
-            JSONArray sessionArr = groups.optJSONArray("session");
-            if (sessionArr != null) {
-                for (int j = 0; j < sessionArr.length(); j++) {
-                    JSONObject item = sessionArr.optJSONObject(j);
-                    if (item == null) continue;
-                    String sid = firstNonEmpty(str(item, "id"), str(item, "session_id"), str(item, "run_id"));
-                    String state = firstNonEmpty(str(item, "state"), str(item, "status")).toLowerCase(Locale.ROOT);
-                    if (!sid.isEmpty() && !state.isEmpty()) {
-                        sessionBoardState.put(sid, state);
-                    }
-                    String author = cleanAuthorLabel(firstNonEmpty(
-                            str(item, "author_label"), str(item, "author_name"),
-                            str(item, "author"), str(item, "actor"),
-                            str(item, "agent"), str(item, "platform_label"), str(item, "platform")));
-                    String title = cleanTitle(firstNonEmpty(str(item, "title"), sid, author));
-                    String at = firstNonEmpty(
-                            str(item, "since"), str(item, "last_activity_at"),
-                            str(item, "updated_at"), str(item, "at"), str(item, "created_at"));
-
-                    if ("waiting".equals(state) || "waiting_user".equals(state)) {
-                        String body = firstNonEmpty(
-                                joinQuestionLines(item.optJSONArray("questions")),
-                                extractTextField(item, "reason"),
-                                extractTextField(item, "preview"),
-                                title);
-                        boolean unread = item.optBoolean("new", true);
-                        List<MediaRef> media = extractMedia(item, body);
-                        String key = firstNonEmpty(
-                                str(item, "key"),
-                                projectId + ":waiting:" + firstNonEmpty(sid, String.valueOf(j)));
-                        waiting.add(new MessageItem(
-                                key, MSG_CATEGORY_WAITING, "waiting", projectId, projectName,
-                                "", sid, "", title, author, body, "",
-                                at, unread, media, item, proj));
-                    } else if ("error".equals(state) || "failed".equals(state)) {
-                        String body = firstNonEmpty(
-                                extractTextField(item, "reason"),
-                                extractTextField(item, "error"),
-                                extractTextField(item, "preview"));
-                        boolean unread = item.optBoolean("new", true);
-                        List<MediaRef> media = extractMedia(item, body);
-                        String key = firstNonEmpty(
-                                str(item, "key"),
-                                projectId + ":error:" + firstNonEmpty(sid, String.valueOf(j)));
-                        errors.add(new MessageItem(
-                                key, MSG_CATEGORY_ERROR, "error", projectId, projectName,
-                                "", sid, "", title, author, body, "",
-                                at, unread, media, item, proj));
-                    } else if ("done".equals(state)) {
-                        if (allowDoneUnread && !sid.isEmpty() && item.optBoolean("new", true)) {
-                            unseenDoneSessionIds.add(sid);
-                        }
-                    }
-                }
-            }
-        }
-
-        replies = collapseReviewGroupReplies(replies);
-        mentions = collapseReviewGroupReplies(mentions);
-
-        sortMessagesUnreadFirst(replies);
-        sortMessagesUnreadFirst(mentions);
-        sortMessagesByTimeDesc(waiting);
-        sortMessagesByTimeDesc(errors);
-
-        return new MessageQueues(replies, mentions, waiting, errors, unseenDoneSessionIds, sessionBoardState);
+        return MessageQueueParser.parseMessageQueues(boardJson);
     }
 
-    private static String extractReviewGroupId(String parentText) {
-        if (parentText == null || parentText.isEmpty()) return "";
-        Matcher m = REVIEW_GROUP_TAG_RE.matcher(parentText);
-        return m.find() ? m.group(1).toUpperCase(Locale.ROOT) : "";
-    }
-
-    private static String normalizeBatchBody(String body) {
-        if (body == null || body.isEmpty()) return "";
-        String trimmed = body.trim();
-        if (trimmed.length() > 280) trimmed = trimmed.substring(0, 280);
-        return trimmed.replaceAll("\\s+", " ").toLowerCase(Locale.ROOT);
-    }
-
-    private static String reviewGroupReplyDedupKey(
-            String projectId, String category, String author, String body, String parentText) {
-        String rgId = extractReviewGroupId(parentText);
-        if (rgId.isEmpty()) return "";
-        String normBody = normalizeBatchBody(body);
-        if (normBody.isEmpty()) return "";
-        String normAuthor = author == null ? "" : author.trim().toLowerCase(Locale.ROOT);
-        return (projectId == null ? "" : projectId.trim())
-                + "|" + (category == null ? "" : category.trim())
-                + "|" + rgId
-                + "|" + normAuthor
-                + "|" + normBody;
-    }
-
-    private static String extractReviewGroupIdFromItem(JSONObject item) {
-        if (item == null) return "";
-        JSONObject parentObj = item.optJSONObject("parent");
-        String parentText = parentObj != null ? parentObj.optString("body", "") : "";
-        String fromParent = extractReviewGroupId(parentText);
-        if (!fromParent.isEmpty()) return fromParent;
-        String direct = firstNonEmpty(str(item, "review_group"), str(item, "group_uid"), str(item, "rg_uid"));
-        if (!direct.isEmpty()) {
-            String upper = direct.trim().toUpperCase(Locale.ROOT);
-            if (upper.startsWith("RG-")) return upper;
-            return extractReviewGroupId(upper);
-        }
-        return "";
-    }
-
-    /**
-     * Computes the shared Review Group batch-reply deduplication key for a raw {@code groups.reply}
-     * JSON object, or {@code ""} if the item is not a review-group batch reply. Shared by Simple
-     * Mode and Full Mode ({@link UnreadBadges.BoardBadge}, {@link NeedsInbox}, {@code GlobalBoardView}).
-     */
     public static String reviewGroupReplyDedupKeyForJson(String projectId, JSONObject item) {
-        if (item == null) return "";
-        String rgId = extractReviewGroupIdFromItem(item);
-        if (rgId.isEmpty()) return "";
-        String kind = str(item, "kind").toLowerCase(Locale.ROOT);
-        String cat = "mention".equals(kind) ? MSG_CATEGORY_MENTION : MSG_CATEGORY_REPLY;
-        String author = cleanAuthorLabel(firstNonEmpty(
-                str(item, "author_name"), str(item, "author"), str(item, "actor")));
-        String bodyText = firstNonEmpty(
-                extractTextField(item, "body"),
-                extractTextField(item, "excerpt"),
-                extractTextField(item, "preview"));
-        String normBody = normalizeBatchBody(bodyText);
-        if (normBody.isEmpty()) return "";
-        String normAuthor = author == null ? "" : author.trim().toLowerCase(Locale.ROOT);
-        return (projectId == null ? "" : projectId.trim())
-                + "|" + cat
-                + "|" + rgId
-                + "|" + normAuthor
-                + "|" + normBody;
+        return MessageQueueParser.reviewGroupReplyDedupKeyForJson(projectId, item);
     }
 
     /**
@@ -1973,208 +1327,14 @@ public final class SimpleFeedModel {
         return "";
     }
 
-    /**
-     * Collapses identical batch replies posted to multiple member units of the same Review Group
-     * (e.g. an agent replying once per member of {@code RG-23} with identical text) into one card
-     * while preserving all underlying server comment keys and member unit UIDs for batch mark-read.
-     */
-    private static List<MessageItem> collapseReviewGroupReplies(List<MessageItem> input) {
-        if (input == null || input.size() <= 1) return input;
-        List<MessageItem> out = new ArrayList<>(input.size());
-        Map<String, Integer> indexByDedupKey = new HashMap<>();
-        for (MessageItem cur : input) {
-            if (cur == null) continue;
-            String rawParent = cur.parentBody;
-            if ((rawParent == null || rawParent.isEmpty()) && cur.rawItem != null) {
-                JSONObject pObj = cur.rawItem.optJSONObject("parent");
-                if (pObj != null) rawParent = pObj.optString("body", "");
-            }
-            String rgId = extractReviewGroupId(rawParent);
-            String dedupKey = reviewGroupReplyDedupKey(
-                    cur.projectId, cur.category, cur.authorName, cur.body, rawParent);
-            if (dedupKey.isEmpty()) {
-                out.add(cur);
-                continue;
-            }
-            Integer existingIdx = indexByDedupKey.get(dedupKey);
-            if (existingIdx == null) {
-                MessageItem tagged = rgId.equals(cur.reviewGroupId) ? cur : new MessageItem(
-                        cur.key, cur.category, cur.rawKind, cur.projectId, cur.projectName,
-                        cur.unitUid, cur.sessionId, cur.agentTarget, cur.title, cur.authorName,
-                        cur.body, cur.parentBody, cur.updatedAt, cur.unread, cur.mediaUrls,
-                        cur.rawItem, cur.rawProject, rgId, cur.mergedKeys, cur.mergedUnitUids);
-                indexByDedupKey.put(dedupKey, out.size());
-                out.add(tagged);
-            } else {
-                MessageItem prev = out.get(existingIdx);
-                boolean curNewer = parseTimestampMs(cur.updatedAt) > parseTimestampMs(prev.updatedAt);
-                MessageItem primary = curNewer ? cur : prev;
-                List<String> keys = new ArrayList<>(prev.mergedKeys.size() + cur.mergedKeys.size());
-                keys.addAll(prev.mergedKeys);
-                keys.addAll(cur.mergedKeys);
-                List<String> uids = new ArrayList<>(prev.mergedUnitUids.size() + cur.mergedUnitUids.size());
-                uids.addAll(prev.mergedUnitUids);
-                uids.addAll(cur.mergedUnitUids);
-                MessageItem merged = new MessageItem(
-                        primary.key, primary.category, primary.rawKind, primary.projectId, primary.projectName,
-                        primary.unitUid, primary.sessionId, primary.agentTarget, primary.title, primary.authorName,
-                        primary.body, primary.parentBody, primary.updatedAt,
-                        prev.unread || cur.unread,
-                        primary.mediaUrls, primary.rawItem, primary.rawProject,
-                        rgId, keys, uids);
-                out.set(existingIdx, merged);
-            }
-        }
-        return out;
-    }
-
-    /**
-     * Lightweight O(N) unread badge counter for Simple Mode bottom Messages tab.
-     * Avoids allocating {@link MessageItem}s, Markdown excerpt folding, media regex extraction, and
-     * list sorting so {@code applyBadges()} runs in &lt;0.2ms on the UI thread.
-     */
     public static UnreadBadges.SessionBadge computeMessagesBadgeFast(
             JSONObject boardJson,
             String activeProjectId,
             boolean allProjects,
             UnreadBadges.SessionBadge fallback,
             java.util.function.Predicate<String> isOptimisticallyReadSession) {
-        if (boardJson == null) return fallback != null ? fallback : UnreadBadges.SessionBadge.EMPTY;
-        JSONArray projects = boardJson.optJSONArray("projects");
-        if (projects == null || projects.length() == 0) {
-            return fallback != null ? fallback : UnreadBadges.SessionBadge.EMPTY;
-        }
-        int repliesAndMentionsUnread = 0;
-        int waitingCount = 0;
-        boolean hasErr = fallback != null && fallback.errors > 0;
-        boolean allowDoneUnread = isBoardDoneUnreadEnabled(boardJson);
-        Set<String> waitingSessionIds = new LinkedHashSet<>();
-        Set<String> extraUnreadSessions = new LinkedHashSet<>();
-        Set<String> seenUnreadRgReplies = new LinkedHashSet<>();
-
-        for (int i = 0; i < projects.length(); i++) {
-            JSONObject proj = projects.optJSONObject(i);
-            if (proj == null) continue;
-            String pid = firstNonEmpty(str(proj, "id"), str(proj, "project_id"));
-            JSONObject groups = proj.optJSONObject("groups");
-            if (groups == null) continue;
-
-            JSONArray replyArr = groups.optJSONArray("reply");
-            for (int j = 0; replyArr != null && j < replyArr.length(); j++) {
-                JSONObject item = replyArr.optJSONObject(j);
-                if (item != null && (item.optBoolean("new", false) || item.optBoolean("unread", false))) {
-                    JSONObject parentObj = item.optJSONObject("parent");
-                    String parentText = parentObj != null ? parentObj.optString("body", "") : "";
-                    String rgId = extractReviewGroupId(parentText);
-                    if (!rgId.isEmpty()) {
-                        String kind = str(item, "kind").toLowerCase(Locale.ROOT);
-                        String cat = "mention".equals(kind) ? MSG_CATEGORY_MENTION : MSG_CATEGORY_REPLY;
-                        String author = cleanAuthorLabel(firstNonEmpty(
-                                str(item, "author_name"), str(item, "author"), str(item, "actor")));
-                        String bodyText = firstNonEmpty(
-                                extractTextField(item, "body"),
-                                extractTextField(item, "excerpt"),
-                                extractTextField(item, "preview"));
-                        String dedupKey = reviewGroupReplyDedupKey(pid, cat, author, bodyText, parentText);
-                        if (!dedupKey.isEmpty() && !seenUnreadRgReplies.add(dedupKey)) {
-                            continue;
-                        }
-                    }
-                    repliesAndMentionsUnread++;
-                }
-            }
-
-            JSONArray questionArr = groups.optJSONArray("question");
-            if (questionArr != null) {
-                for (int j = 0; j < questionArr.length(); j++) {
-                    JSONObject item = questionArr.optJSONObject(j);
-                    if (item == null) continue;
-                    waitingCount++;
-                    String sid = firstNonEmpty(str(item, "session_id"), str(item, "run_id"));
-                    if (!sid.isEmpty()) waitingSessionIds.add(sid);
-                }
-            }
-
-            boolean sessionInScope = allProjects || pid.isEmpty()
-                    || (activeProjectId != null && activeProjectId.equals(pid));
-            JSONArray sessionArr = groups.optJSONArray("session");
-            for (int j = 0; sessionArr != null && j < sessionArr.length(); j++) {
-                JSONObject item = sessionArr.optJSONObject(j);
-                if (item == null) continue;
-                String sid = firstNonEmpty(str(item, "id"), str(item, "session_id"), str(item, "run_id"));
-                String st = firstNonEmpty(str(item, "state"), str(item, "status")).toLowerCase(Locale.ROOT);
-                if ("waiting".equals(st) || "waiting_user".equals(st)) {
-                    waitingCount++;
-                    if (!sid.isEmpty()) waitingSessionIds.add(sid);
-                    continue;
-                }
-                boolean isErr = "error".equals(st) || "failed".equals(st) || "errored".equals(st);
-                if (isErr) hasErr = true;
-                if (!sessionInScope || sid.isEmpty() || waitingSessionIds.contains(sid)) continue;
-                if (isOptimisticallyReadSession != null && isOptimisticallyReadSession.test(sid)) continue;
-                boolean isDone = "done".equals(st);
-                if (isDone && !allowDoneUnread) continue;
-                boolean isDoneUnread = isDone && item.optBoolean("new", true);
-                boolean isExplicitNew = !isDone && (item.optBoolean("new", false) || item.optBoolean("unread", false));
-                if (isDoneUnread || isErr || isExplicitNew) {
-                    extraUnreadSessions.add(sid);
-                }
-            }
-        }
-        if (fallback != null && fallback.unseenById != null) {
-            for (Map.Entry<String, String> entry : fallback.unseenById.entrySet()) {
-                String sid = entry.getKey();
-                String outcome = entry.getValue();
-                if (!allowDoneUnread && "done".equals(outcome)) continue;
-                if (sid != null && !sid.isEmpty()
-                        && !waitingSessionIds.contains(sid)
-                        && (isOptimisticallyReadSession == null || !isOptimisticallyReadSession.test(sid))) {
-                    extraUnreadSessions.add(sid);
-                }
-            }
-        }
-        int total = repliesAndMentionsUnread + waitingCount + extraUnreadSessions.size();
-        return UnreadBadges.SessionBadge.ofCount(total, hasErr);
-    }
-
-    private static String joinQuestionLines(JSONArray arr) {
-        if (arr == null || arr.length() == 0) return "";
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < arr.length(); i++) {
-            Object el = arr.opt(i);
-            String line;
-            if (el instanceof JSONObject) {
-                line = extractFromTextObject((JSONObject) el);
-            } else if (el != null && el != JSONObject.NULL) {
-                line = unwrapStructuredText(el.toString());
-            } else {
-                line = "";
-            }
-            if (line != null && !line.trim().isEmpty()) {
-                if (sb.length() > 0) sb.append('\n');
-                sb.append(line.trim());
-            }
-        }
-        return sb.toString();
-    }
-
-    private static void sortMessagesUnreadFirst(List<MessageItem> list) {
-        if (list == null || list.size() <= 1) return;
-        list.sort((a, b) -> {
-            if (a.unread != b.unread) return a.unread ? -1 : 1;
-            return compareMessageTimeDesc(a, b);
-        });
-    }
-
-    private static void sortMessagesByTimeDesc(List<MessageItem> list) {
-        if (list == null || list.size() <= 1) return;
-        list.sort(SimpleFeedModel::compareMessageTimeDesc);
-    }
-
-    private static int compareMessageTimeDesc(MessageItem a, MessageItem b) {
-        int cmpTs = Long.compare(parseTimestampMs(b.updatedAt), parseTimestampMs(a.updatedAt));
-        if (cmpTs != 0) return cmpTs;
-        return b.updatedAt.compareTo(a.updatedAt);
+        return MessageQueueParser.computeMessagesBadgeFast(
+                boardJson, activeProjectId, allProjects, fallback, isOptimisticallyReadSession);
     }
 
     // ------------------------------------------------------ Classification
@@ -2264,7 +1424,7 @@ public final class SimpleFeedModel {
         }
     }
 
-    private static int priority(String kind) {
+    public static int priority(String kind) {
         switch (normalizeKind(kind)) {
             case KIND_DECISION: return 6;
             case KIND_APPROVAL: return 5;
@@ -2280,196 +1440,34 @@ public final class SimpleFeedModel {
         }
     }
 
-    // --------------------------------------------------- Excerpt & Markdown
+    // --------------------------------------------------- Excerpt & Markdown (delegated to FeedExcerptParser)
 
-    /**
-     * Strips markdown headers, code fences, raw JSON objects, HTML tags, shell/code lines, image
-     * tags, links, and formatting into crisp readable prose for Feed cards, capped cleanly at
-     * {@code maxChars}.
-     */
     public static String foldExcerpt(String text, int maxChars) {
-        if (text == null || text.trim().isEmpty()) return "";
-        if (maxChars <= 0) return "";
-        String unwrapped = unwrapStructuredText(text);
-        String cleaned = stripMarkdownLines(unwrapped)
-                .replaceAll("\\((?:gpu|s|prj|job)_[0-9a-fA-F]{8,}\\)", "")
-                .replaceAll("\\b(?:gpu|s|prj|job)_[0-9a-fA-F]{10,}\\b", "")
-                .replace('\r', ' ')
-                .replace('\n', ' ')
-                .replaceAll("\\s+", " ")
-                .trim();
-        if (cleaned.length() <= maxChars) return cleaned;
-        if (maxChars <= 1) return "…";
-        int cut = maxChars - 1;
-        int lastSpace = cleaned.lastIndexOf(' ', cut);
-        if (lastSpace > cut - 14 && lastSpace > maxChars / 2) {
-            cut = lastSpace;
-        }
-        return cleaned.substring(0, cut).trim() + "…";
+        return FeedExcerptParser.foldExcerpt(text, maxChars);
     }
 
-    /** Extracts human prose from a JSON field that may be a String or nested JSONObject (e.g. {@code preview: {"text":...}}). */
     public static String extractTextField(JSONObject item, String key) {
-        if (item == null || key == null || !item.has(key) || item.isNull(key)) return "";
-        Object raw = item.opt(key);
-        if (raw == null || raw == JSONObject.NULL) return "";
-        if (raw instanceof JSONObject) {
-            return extractFromTextObject((JSONObject) raw);
-        }
-        if (raw instanceof JSONArray) {
-            JSONArray arr = (JSONArray) raw;
-            StringBuilder sb = new StringBuilder();
-            for (int i = 0; i < arr.length() && sb.length() < 400; i++) {
-                Object el = arr.opt(i);
-                String part = (el instanceof JSONObject)
-                        ? extractFromTextObject((JSONObject) el)
-                        : (el == null ? "" : unwrapStructuredText(el.toString()));
-                if (!part.isEmpty()) {
-                    if (sb.length() > 0) sb.append('\n');
-                    sb.append(part);
-                }
-            }
-            return sb.toString().trim();
-        }
-        String s = raw.toString().trim();
-        if ("null".equals(s)) return "";
-        return unwrapStructuredText(s);
+        return FeedExcerptParser.extractTextField(item, key);
     }
 
-    private static String extractFromTextObject(JSONObject obj) {
-        if (obj == null) return "";
-        String[] keys = {"text", "summary", "excerpt", "body", "message", "content", "reason", "prompt", "title"};
-        for (String k : keys) {
-            if (!obj.has(k) || obj.isNull(k)) continue;
-            Object v = obj.opt(k);
-            if (v instanceof JSONObject) {
-                String nested = extractFromTextObject((JSONObject) v);
-                if (!nested.isEmpty()) return nested;
-            } else if (v != null) {
-                String s = unwrapStructuredText(v.toString());
-                if (!s.isEmpty()) return s;
-            }
-        }
-        return "";
-    }
-
-    /** If a string is a serialized JSON payload (e.g. {@code {"text":"..."}}), unwraps its human prose. */
     public static String unwrapStructuredText(String raw) {
-        if (raw == null) return "";
-        String s = raw.trim();
-        if (s.isEmpty() || "null".equals(s)) return "";
-        if (s.startsWith("{") && s.contains("\"")) {
-            try {
-                JSONObject parsed = new JSONObject(s);
-                String extracted = extractFromTextObject(parsed);
-                if (!extracted.isEmpty()) return extracted;
-                return "";
-            } catch (Exception ignored) {
-                // Truncated JSON blob like {"text":"T-0203 ...
-                Matcher m = Pattern.compile("\"(?:text|summary|message|content|title|reason|prompt)\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)").matcher(s);
-                if (m.find()) {
-                    return m.group(1)
-                            .replace("\\n", "\n")
-                            .replace("\\r", " ")
-                            .replace("\\t", " ")
-                            .replace("\\\"", "\"")
-                            .replace("\\\\", "\\")
-                            .trim();
-                }
-                if (s.matches("^\\{\\s*\"[A-Za-z0-9_.-]+\"\\s*:.*")) return "";
-            }
-        }
-        return s;
+        return FeedExcerptParser.unwrapStructuredText(raw);
     }
 
     static String cleanTitle(String raw) {
-        String s = unwrapStructuredText(raw);
-        if (s.isEmpty()) return "";
-        s = EXPLICIT_ANCHOR_ID.matcher(s).replaceAll("");
-        s = HTML_TAG.matcher(s).replaceAll("");
-        s = s.replaceAll("\\s+", " ").trim();
-        return s;
+        return FeedExcerptParser.cleanTitle(raw);
     }
 
     static String cleanAuthorLabel(String raw) {
-        if (raw == null) return "";
-        String s = raw.trim();
-        if (s.isEmpty()) return "";
-        int hash = s.indexOf('#');
-        if (hash > 0) s = s.substring(0, hash);
-        if (s.startsWith("agent:") && s.length() > 6) s = s.substring(6);
-        else if (s.startsWith("human:") && s.length() > 6) s = s.substring(6);
-        if ("ui".equalsIgnoreCase(s)) return "ARK";
-        if ("antigravity".equalsIgnoreCase(s)) return "Antigravity";
-        if ("codex".equalsIgnoreCase(s)) return "Codex";
-        if ("claude".equalsIgnoreCase(s)) return "Claude";
-        return s.trim();
+        return FeedExcerptParser.cleanAuthorLabel(raw);
     }
 
     static String stripMarkdownLines(String raw) {
-        if (raw == null || raw.trim().isEmpty()) return "";
-        String s = CODE_FENCE.matcher(raw).replaceAll(" ");
-        s = UNCLOSED_CODE_FENCE.matcher(s).replaceAll(" ");
-        s = LATEX_BLOCK.matcher(s).replaceAll(" ");
-        s = MD_IMAGE.matcher(s).replaceAll("");
-        s = MD_LINK.matcher(s).replaceAll("$1");
-        s = HTML_TAG.matcher(s).replaceAll(" ");
-        s = EXPLICIT_ANCHOR_ID.matcher(s).replaceAll("");
-        s = REVIEW_ANCHOR.matcher(s).replaceAll("");
-        s = FILE_URI_OR_ABS_PATH.matcher(s).replaceAll(" ");
-        s = HEX_HASH.matcher(s).replaceAll("");
-
-        StringBuilder out = new StringBuilder();
-        for (String rawLine : s.split("\\r?\\n")) {
-            String line = rawLine.trim();
-            if (line.isEmpty()) continue;
-            if (line.matches("^[-*_]{3,}$") || line.matches("^\\|?[\\s:-]+\\|?[\\s|:-]*$")) continue;
-            if (looksLikeCodeOrJsonLine(line)) continue;
-            line = line.replaceFirst("^#{1,6}\\s+", "");
-            line = line.replaceFirst("^>+\\s*", "");
-            line = line.replaceFirst("^(?:[-*+]|\\d+[.)])\\s+", "");
-            line = line.replaceAll("\\*\\*([^*]+)\\*\\*", "$1")
-                    .replaceAll("__([^_]+)__", "$1")
-                    .replaceAll("\\*([^*]+)\\*", "$1")
-                    .replaceAll("_([^_]+)_", "$1")
-                    .replaceAll("~~([^~]+)~~", "$1")
-                    .replaceAll("`([^`]+)`", "$1")
-                    .replace('|', ' ')
-                    .replaceAll("\\s+", " ")
-                    .trim();
-            if (line.isEmpty() || looksLikeCodeOrJsonLine(line)) continue;
-            if (out.length() > 0) out.append('\n');
-            out.append(line);
-        }
-        return out.toString();
+        return FeedExcerptParser.stripMarkdownLines(raw);
     }
 
-    /** Returns true for lines that are raw code, JSON, shell commands, stack traces, or logs. */
     static boolean looksLikeCodeOrJsonLine(String line) {
-        if (line == null || line.isEmpty()) return true;
-        String t = line.trim();
-        if ((t.startsWith("{") && t.contains("\":")) || (t.startsWith("[{") && t.contains("\":"))) return true;
-        if (t.startsWith("```") || t.startsWith("~~~")) return true;
-        if (t.matches("^(?:import|package|public|private|protected|class|interface|enum|func|def|const|let|var|return|from|export|typedef|struct|async|await)\\s+.*")) {
-            return true;
-        }
-        if (t.matches("^(?:\\$\\s+|git\\s+|cd\\s+|python3?\\s+|bash\\s+|sh\\s+|adb\\s+|curl\\s+|npm\\s+|gradle\\s+|./gradlew\\s+|go\\s+test\\s+|pytest\\s+).*")) {
-            return true;
-        }
-        if (t.startsWith("at ") && t.contains("(") && t.endsWith(")")) return true;
-        if (t.startsWith("Traceback (most recent call last)")) return true;
-        if (t.endsWith(";") && (t.contains("(") || t.contains("="))) return true;
-        // High code-punctuation density on non-CJK lines (e.g. "foo.bar(baz, qux) => { ... }")
-        boolean hasCjk = false;
-        int codePunct = 0;
-        for (int i = 0; i < t.length(); i++) {
-            char ch = t.charAt(i);
-            if (ch >= 0x4E00 && ch <= 0x9FFF) { hasCjk = true; break; }
-            if (ch == '{' || ch == '}' || ch == ';' || ch == '<' || ch == '>' || ch == '=' || ch == '[' || ch == ']') {
-                codePunct++;
-            }
-        }
-        return !hasCjk && t.length() >= 12 && codePunct >= 4 && (codePunct * 100 / t.length()) >= 18;
+        return FeedExcerptParser.looksLikeCodeOrJsonLine(line);
     }
 
     // --------------------------------------------------- Waterfall & Filtering
@@ -3040,778 +2038,90 @@ public final class SimpleFeedModel {
         return out;
     }
 
-    // ----------------------------------------- Smart 推荐 & Authentic 热榜 Ranking
+    // ----------------------------------------- Ranking, Search, Media & History (delegated)
 
-    /**
-     * Smart Zhihu 「推荐」 score ("重要的和新的排前面"): combines importance ({@code P0/P1/critical/high},
-     * {@code overdue/blocked}, actionable kind), unread boost, recency freshness curve, and
-     * discussion/media tie-bonus.
-     */
     public static int recommendScore(FeedItem item, long nowMs) {
-        if (item == null) return 0;
-        int score = 0;
-
-        // 1. Importance score
-        if (IMPORTANCE_P0.equals(item.importance) || IMPORTANCE_CRITICAL.equals(item.importance)) {
-            score += 50;
-        } else if (IMPORTANCE_P1.equals(item.importance) || IMPORTANCE_HIGH.equals(item.importance)) {
-            score += 30;
-        }
-        if (item.overdue || item.blocked) {
-            score += 25;
-        }
-        switch (item.kind) {
-            case KIND_DECISION:
-                score += 35;
-                break;
-            case KIND_APPROVAL:
-                score += 30;
-                break;
-            case KIND_ACCEPTANCE:
-                score += 28;
-                break;
-            case KIND_ASSIGNED:
-                score += 26;
-                break;
-            case KIND_QUESTION:
-                score += 26;
-                break;
-            case KIND_SESSION: {
-                String st = item.status.toLowerCase(Locale.ROOT);
-                if ("running".equals(st) || "waiting".equals(st) || "active".equals(st)
-                        || "waiting_user".equals(st)) {
-                    score += 22;
-                }
-                break;
-            }
-            case KIND_DELIVERY:
-                score += 12;
-                break;
-            default:
-                break;
-        }
-
-        // 2. Unread boost
-        if (item.unread) {
-            score += 32;
-        }
-
-        // 3. Freshness recency curve
-        long ts = parseTimestampMs(item.updatedAt);
-        if (ts > 0L) {
-            long ageMs = Math.max(0L, nowMs - ts);
-            if (ageMs < 3_600_000L) {
-                score += 35;
-            } else if (ageMs < 6L * 3_600_000L) {
-                score += 25;
-            } else if (ageMs < 24L * 3_600_000L) {
-                score += 16;
-            } else if (ageMs < 72L * 3_600_000L) {
-                score += 8;
-            } else if (ageMs < 7L * 24L * 3_600_000L) {
-                score += 3;
-            }
-        }
-
-        // 4. Richness / engagement tie-bonus
-        score += Math.min(item.commentCount * 2, 10);
-        if (item.hasMedia()) {
-            score += 4;
-        }
-        return score;
+        return FeedRankingAndSearch.recommendScore(item, nowMs);
     }
 
-    /** Sorts feed items in-place for the Zhihu 「推荐」 tab (important & newest first). */
     public static void sortForRecommend(List<FeedItem> items) {
-        sortForRecommend(items, System.currentTimeMillis());
+        FeedRankingAndSearch.sortForRecommend(items, System.currentTimeMillis());
     }
 
-    /** Deterministic in-place sort for the Zhihu 「推荐」 tab using {@code nowMs}: unread pinned first, then smart score. */
     public static void sortForRecommend(List<FeedItem> items, long nowMs) {
-        if (items == null || items.size() <= 1) return;
-        items.sort((a, b) -> {
-            int cmpUnread = Boolean.compare(b.unread, a.unread);
-            if (cmpUnread != 0) return cmpUnread;
-            int cmpScore = Integer.compare(recommendScore(b, nowMs), recommendScore(a, nowMs));
-            if (cmpScore != 0) return cmpScore;
-            int cmpTs = Long.compare(parseTimestampMs(b.updatedAt), parseTimestampMs(a.updatedAt));
-            if (cmpTs != 0) return cmpTs;
-            int cmpStr = b.updatedAt.compareTo(a.updatedAt);
-            if (cmpStr != 0) return cmpStr;
-            int cmpKind = Integer.compare(priority(b.kind), priority(a.kind));
-            if (cmpKind != 0) return cmpKind;
-            return a.uid.compareTo(b.uid);
-        });
+        FeedRankingAndSearch.sortForRecommend(items, nowMs);
     }
 
-    /**
-     * Authentic Zhihu 「热榜」 ranking score weighing discussion activity, review iteration rounds,
-     * actionable urgency, unread freshness, and visual media attachments.
-     */
     public static int hotScore(FeedItem item, long nowMs) {
-        if (item == null) return 0;
-        int score = 0;
-
-        // Active discussion & review iteration intensity
-        score += item.commentCount * 14;
-        score += item.round * 10;
-
-        // Actionable urgency & importance
-        if (item.isReviewable()) {
-            score += 30;
-        }
-        if (item.isHighImportance()) {
-            score += 25;
-            if (item.isCriticalImportance()) score += 10;
-        }
-
-        // Unread freshness + time-decay
-        if (item.unread) {
-            score += 24;
-        }
-        long ts = parseTimestampMs(item.updatedAt);
-        if (ts > 0L) {
-            long ageMs = Math.max(0L, nowMs - ts);
-            if (ageMs < 3_600_000L) {
-                score += 24;
-            } else if (ageMs < 6L * 3_600_000L) {
-                score += 18;
-            } else if (ageMs < 24L * 3_600_000L) {
-                score += 12;
-            } else if (ageMs < 72L * 3_600_000L) {
-                score += 6;
-            } else if (ageMs < 7L * 24L * 3_600_000L) {
-                score += 2;
-            }
-        }
-
-        // Visual / media attachments
-        if (item.hasMedia()) {
-            score += 10;
-        }
-        if (item.pendingCount > 1) {
-            score += Math.min(item.pendingCount * 3, 12);
-        }
-        return score;
+        return FeedRankingAndSearch.hotScore(item, nowMs);
     }
 
-    /** Human-readable positive heat value for Zhihu Hot-List metric display (e.g. {@code 96 热度}). */
     public static int hotHeatValue(FeedItem item, long nowMs) {
-        return Math.max(12, hotScore(item, nowMs));
+        return FeedRankingAndSearch.hotHeatValue(item, nowMs);
     }
 
-    /** Sorts feed items in-place for the Zhihu 「热榜」 tab. */
     public static void sortForHotList(List<FeedItem> items) {
-        sortForHotList(items, System.currentTimeMillis());
+        FeedRankingAndSearch.sortForHotList(items, System.currentTimeMillis());
     }
 
-    /** Deterministic in-place sort for the Zhihu 「热榜」 tab using {@code nowMs}. */
     public static void sortForHotList(List<FeedItem> items, long nowMs) {
-        if (items == null || items.size() <= 1) return;
-        items.sort((a, b) -> {
-            int cmpHot = Integer.compare(hotScore(b, nowMs), hotScore(a, nowMs));
-            if (cmpHot != 0) return cmpHot;
-            int cmpTs = Long.compare(parseTimestampMs(b.updatedAt), parseTimestampMs(a.updatedAt));
-            if (cmpTs != 0) return cmpTs;
-            int cmpStr = b.updatedAt.compareTo(a.updatedAt);
-            if (cmpStr != 0) return cmpStr;
-            int cmpComments = Integer.compare(b.commentCount, a.commentCount);
-            if (cmpComments != 0) return cmpComments;
-            return Integer.compare(priority(b.kind), priority(a.kind));
-        });
+        FeedRankingAndSearch.sortForHotList(items, nowMs);
     }
 
-    /** Parses ISO-8601 timestamps to epoch millis in pure Java (0 if unparseable). */
     public static long parseTimestampMs(String iso) {
-        if (iso == null || iso.trim().isEmpty()) return 0L;
-        String clean = iso.trim();
-        try {
-            return OffsetDateTime.parse(clean).toInstant().toEpochMilli();
-        } catch (DateTimeParseException ignored) {}
-        try {
-            return Instant.parse(clean).toEpochMilli();
-        } catch (DateTimeParseException ignored) {}
-        try {
-            return LocalDateTime.parse(clean).toInstant(ZoneOffset.UTC).toEpochMilli();
-        } catch (DateTimeParseException ignored) {}
-        if (clean.length() >= 19 && clean.charAt(10) == ' ') {
-            try {
-                return LocalDateTime.parse(clean.substring(0, 19).replace(' ', 'T'))
-                        .toInstant(ZoneOffset.UTC).toEpochMilli();
-            } catch (DateTimeParseException ignored) {}
-        }
-        return 0L;
+        return FeedRankingAndSearch.parseTimestampMs(iso);
     }
 
     static String parseImportance(JSONObject item) {
-        if (item == null) return "";
-        String[] stringKeys = {"importance", "priority", "severity", "urgency", "level"};
-        for (String key : stringKeys) {
-            if (!item.has(key) || item.isNull(key)) continue;
-            Object raw = item.opt(key);
-            if (raw instanceof Number) {
-                int num = ((Number) raw).intValue();
-                if ("priority".equals(key) || "level".equals(key)) {
-                    if (num <= 0) return IMPORTANCE_P0;
-                    if (num == 1) return IMPORTANCE_P1;
-                    if (num == 2) return IMPORTANCE_P2;
-                    return IMPORTANCE_LOW;
-                }
-                if (num >= 80) return IMPORTANCE_CRITICAL;
-                if (num >= 50) return IMPORTANCE_HIGH;
-                if (num >= 20) return IMPORTANCE_NORMAL;
-                return IMPORTANCE_LOW;
-            }
-            String norm = normalizeImportance(str(item, key));
-            if (!norm.isEmpty()) return norm;
-        }
-        return "";
+        return FeedRankingAndSearch.parseImportance(item);
     }
 
     static String normalizeImportance(String raw) {
-        if (raw == null || raw.trim().isEmpty()) return "";
-        String v = raw.trim().toLowerCase(Locale.ROOT);
-        switch (v) {
-            case "p0":
-            case "0":
-            case "sev0":
-            case "blocker":
-                return IMPORTANCE_P0;
-            case "critical":
-            case "urgent":
-            case "highest":
-                return IMPORTANCE_CRITICAL;
-            case "p1":
-            case "1":
-            case "sev1":
-                return IMPORTANCE_P1;
-            case "high":
-            case "important":
-                return IMPORTANCE_HIGH;
-            case "p2":
-            case "2":
-            case "sev2":
-                return IMPORTANCE_P2;
-            case "normal":
-            case "medium":
-            case "default":
-                return IMPORTANCE_NORMAL;
-            case "p3":
-            case "p4":
-            case "low":
-            case "minor":
-                return IMPORTANCE_LOW;
-            default:
-                return "";
-        }
+        return FeedRankingAndSearch.normalizeImportance(raw);
     }
 
-    /**
-     * Smart fuzzy + multi-token search matcher (non-rigid): supports multi-word out-of-order
-     * queries, separator-insensitive UID matching ({@code t273} -> {@code T-0273}), non-contiguous
-     * CJK matching ({@code 评论折叠} -> {@code 评论区的折叠}), kind aliases ({@code 验收/审批/决策/分配}),
-     * ordered subsequence matching, and 1-edit-distance Latin typo tolerance.
-     */
     public static boolean matchesQuery(FeedItem item, String query) {
-        if (item == null || query == null || query.trim().isEmpty()) return true;
-        return smartQueryScore(item, query) > 0;
+        return FeedRankingAndSearch.matchesQuery(item, query);
     }
 
-    /** Returns a positive relevance score when {@code item} smartly matches {@code query}, else 0. */
     public static int smartQueryScore(FeedItem item, String query) {
-        if (item == null || query == null) return 0;
-        String trimmed = query.trim().toLowerCase(Locale.ROOT);
-        if (trimmed.isEmpty()) return 1;
-
-        String title = safeLower(item.title);
-        String uid = safeLower(item.uid);
-        StringBuilder memberUidBuf = new StringBuilder(safeLower(item.unitUid));
-        for (String mUid : item.groupMemberUids) {
-            if (mUid != null && !mUid.isEmpty()) {
-                if (memberUidBuf.length() > 0) memberUidBuf.append(' ');
-                memberUidBuf.append(mUid.toLowerCase(Locale.ROOT));
-            }
-        }
-        String unitUid = memberUidBuf.toString();
-        String project = safeLower(item.projectName);
-        String author = safeLower(item.authorLabel);
-        String kindAliases = kindSearchAliases(item.kind);
-        String secondary = safeLower(item.excerpt) + " " + safeLower(item.reviewNote) + " " + safeLower(item.bodyText);
-        String primaryCombined = title + " " + uid + " " + unitUid + " " + project + " " + author + " " + kindAliases;
-        String allCombined = primaryCombined + " " + secondary;
-
-        // Direct full-phrase boost
-        int phraseBonus = 0;
-        if (uid.equals(trimmed) || unitUid.equals(trimmed) || title.equals(trimmed)) {
-            phraseBonus = 180;
-        } else if (matchesLooseUid(compactAlnum(trimmed), uid) || matchesLooseUid(compactAlnum(trimmed), unitUid)) {
-            phraseBonus = 150;
-        } else if (title.contains(trimmed) || uid.contains(trimmed) || unitUid.contains(trimmed)) {
-            phraseBonus = 95;
-        } else if (project.contains(trimmed) || author.contains(trimmed) || matchesKindAliasWord(trimmed, kindAliases)) {
-            phraseBonus = 55;
-        } else if (secondary.contains(trimmed)) {
-            phraseBonus = 25;
-        }
-
-        // Tokenize on whitespace & common punctuation; every token must match precisely
-        String[] rawTokens = trimmed.split("[\\s,，、/;:：]+");
-        List<String> tokens = new ArrayList<>();
-        for (String tok : rawTokens) {
-            if (!tok.isEmpty()) tokens.add(tok);
-        }
-        if (tokens.isEmpty()) return phraseBonus > 0 ? phraseBonus : 1;
-
-        String compactUid = compactAlnum(uid + " " + unitUid);
-        String compactTitle = compactAlnum(title);
-        String[] titleWords = splitAsciiWords(title);
-
-        int total = phraseBonus;
-        for (String tok : tokens) {
-            int tokScore = scoreToken(
-                    tok, title, uid, unitUid, project, author, kindAliases, secondary,
-                    compactUid, compactTitle, titleWords);
-            if (tokScore <= 0) {
-                return 0;
-            }
-            total += tokScore;
-        }
-        return total;
-    }
-
-    private static int scoreToken(
-            String tok,
-            String title,
-            String uid,
-            String unitUid,
-            String project,
-            String author,
-            String kindAliases,
-            String secondary,
-            String compactUid,
-            String compactTitle,
-            String[] titleWords) {
-        // 1. Exact & direct substring match with strong UID / title priority
-        if (uid.equals(tok) || unitUid.equals(tok)) return 150;
-        String compactTok = compactAlnum(tok);
-        if (compactTok.length() >= 2
-                && (matchesLooseUid(compactTok, uid) || matchesLooseUid(compactTok, unitUid))) {
-            return 130;
-        }
-        if (title.startsWith(tok) || uid.startsWith(tok) || unitUid.startsWith(tok)) return 110;
-        if (title.contains(tok)) return 95;
-        if (uid.contains(tok) || unitUid.contains(tok)) return 90;
-        if (project.contains(tok) || author.contains(tok)) return 65;
-        if (matchesKindAliasWord(tok, kindAliases)) return 55;
-        if (secondary.contains(tok)) return 35;
-
-        // 2. Separator-insensitive match ONLY against UID or title (never across long body text)
-        if (compactTok.length() >= 3) {
-            if (compactUid.contains(compactTok)) return 75;
-            if (compactTitle.contains(compactTok)) return 55;
-        }
-
-        // 3. Controlled CJK ordered subsequence ONLY inside title with tight proximity span
-        //    (e.g. "评论折叠" -> "评论区的折叠", never scattered single chars across body text)
-        if (containsCjk(tok) && tok.length() >= 2) {
-            if (isTightOrderedSubsequence(tok, title)) return 48;
-            return 0;
-        }
-
-        // 4. 1-edit-distance typo tolerance ONLY on title words of length >= 5 (e.g. "andriod" -> "android")
-        if (compactTok.length() >= 5 && isAsciiAlnum(compactTok)) {
-            for (String w : titleWords) {
-                if (w.length() >= 4 && withinEditDistanceOne(compactTok, w)) return 40;
-            }
-        }
-        return 0;
-    }
-
-    private static boolean matchesKindAliasWord(String tok, String kindAliases) {
-        if (tok == null || tok.isEmpty() || kindAliases == null || kindAliases.isEmpty()) return false;
-        for (String alias : kindAliases.split(" ")) {
-            if (alias.equals(tok)) return true;
-        }
-        return false;
-    }
-
-    /**
-     * Ordered subsequence matcher restricted to a compact character window inside {@code title},
-     * preventing scattered characters from producing false positives.
-     */
-    private static boolean isTightOrderedSubsequence(String needle, String title) {
-        if (needle == null || needle.isEmpty() || title == null || title.isEmpty()) return false;
-        int n = needle.length();
-        int maxSpan = n * 3 + 4;
-        char first = needle.charAt(0);
-        for (int start = title.indexOf(first); start >= 0; start = title.indexOf(first, start + 1)) {
-            int j = 1;
-            int limit = Math.min(title.length(), start + maxSpan);
-            for (int i = start + 1; i < limit && j < n; i++) {
-                if (title.charAt(i) == needle.charAt(j)) j++;
-            }
-            if (j == n) return true;
-        }
-        return false;
-    }
-
-    private static String safeLower(String s) {
-        return s == null ? "" : s.toLowerCase(Locale.ROOT);
-    }
-
-    private static String kindSearchAliases(String kind) {
-        if (kind == null) return "";
-        switch (kind) {
-            case KIND_ACCEPTANCE: return "验收 待验收 acceptance review";
-            case KIND_DELIVERY: return "交付 交付包 验收 同批 同批提交 批量 autogroup delivery acceptance";
-            case KIND_APPROVAL: return "审批 待审批 approval";
-            case KIND_DECISION: return "决策 待决策 拍板 decision";
-            case KIND_ASSIGNED: return "分配 分配给你 指派 assigned";
-            case KIND_QUESTION: return "提问 等待回答 问题 question waiting";
-            case KIND_REPLY: return "评论 回复 评论回复 reply comment";
-            case KIND_MENTION: return "@ @我的 提及 mention";
-            default: return kind;
-        }
-    }
-
-    private static String compactAlnum(String s) {
-        if (s == null || s.isEmpty()) return "";
-        StringBuilder sb = new StringBuilder(s.length());
-        for (int i = 0; i < s.length(); i++) {
-            char ch = s.charAt(i);
-            if (Character.isLetterOrDigit(ch)) sb.append(ch);
-        }
-        return sb.toString();
-    }
-
-    private static boolean matchesLooseUid(String compactTok, String rawUid) {
-        if (compactTok.length() < 2 || rawUid == null || rawUid.isEmpty()) return false;
-        String normUid = compactAlnum(rawUid);
-        if (normUid.equals(compactTok)) return true;
-        // Strip leading zeros between prefix letters and digits: "t0273" -> "t273"
-        String strippedUid = normUid.replaceFirst("^([a-z]+)0+(\\d+)$", "$1$2");
-        String strippedTok = compactTok.replaceFirst("^([a-z]+)0+(\\d+)$", "$1$2");
-        return !strippedUid.isEmpty() && strippedUid.equals(strippedTok);
-    }
-
-    private static boolean containsCjk(String s) {
-        for (int i = 0; i < s.length(); i++) {
-            char ch = s.charAt(i);
-            if (ch >= 0x4E00 && ch <= 0x9FFF) return true;
-        }
-        return false;
-    }
-
-    private static int cjkFuzzyScore(String tok, String haystack) {
-        if (tok.isEmpty() || haystack.isEmpty()) return 0;
-        if (isSubsequence(tok, haystack)) return 14;
-        int matched = 0;
-        int significant = 0;
-        for (int i = 0; i < tok.length(); i++) {
-            char ch = tok.charAt(i);
-            if (Character.isWhitespace(ch)) continue;
-            significant++;
-            if (haystack.indexOf(ch) >= 0) matched++;
-        }
-        if (significant == 0) return 0;
-        if (matched == significant) return 10;
-        if (significant >= 4 && matched * 4 >= significant * 3) return 6;
-        return 0;
-    }
-
-    private static boolean isSubsequence(String needle, String haystack) {
-        if (needle.isEmpty()) return true;
-        int j = 0;
-        for (int i = 0; i < haystack.length() && j < needle.length(); i++) {
-            if (haystack.charAt(i) == needle.charAt(j)) j++;
-        }
-        return j == needle.length();
-    }
-
-    private static boolean isAsciiAlnum(String s) {
-        for (int i = 0; i < s.length(); i++) {
-            char c = s.charAt(i);
-            if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'))) return false;
-        }
-        return true;
-    }
-
-    private static String[] splitAsciiWords(String s) {
-        if (s == null || s.isEmpty()) return new String[0];
-        return s.split("[^a-z0-9]+");
-    }
-
-    private static boolean withinEditDistanceOne(String a, String b) {
-        if (a == null || b == null) return false;
-        int la = a.length();
-        int lb = b.length();
-        if (lb < 3 || Math.abs(la - lb) > 1) return false;
-        if (a.equals(b)) return true;
-        int i = 0;
-        int j = 0;
-        int edits = 0;
-        while (i < la && j < lb) {
-            if (a.charAt(i) == b.charAt(j)) {
-                i++;
-                j++;
-            } else {
-                // Allow adjacent transposition (e.g. "andriod" <-> "android") as 1 typo
-                if (edits == 0 && i + 1 < la && j + 1 < lb
-                        && a.charAt(i) == b.charAt(j + 1)
-                        && a.charAt(i + 1) == b.charAt(j)) {
-                    edits++;
-                    i += 2;
-                    j += 2;
-                    continue;
-                }
-                if (++edits > 1) return false;
-                if (la > lb) i++;
-                else if (lb > la) j++;
-                else {
-                    i++;
-                    j++;
-                }
-            }
-        }
-        if (i < la || j < lb) edits++;
-        return edits <= 1;
+        return FeedRankingAndSearch.smartQueryScore(item, query);
     }
 
     public static boolean matchesStatusPill(FeedItem item, String pill) {
-        if (item == null) return false;
-        if (pill == null || pill.isEmpty() || FILTER_ALL.equals(pill)) {
-            return isHomeFeedKind(item.kind);
-        }
-        if (FILTER_ACCEPTANCE.equals(pill)) {
-            return KIND_ACCEPTANCE.equals(item.kind) || KIND_DELIVERY.equals(item.kind);
-        }
-        return pill.equals(item.kind);
+        return FeedRankingAndSearch.matchesStatusPill(item, pill);
     }
 
-    /** Filters items to the focused Review ("审阅") queue requiring human action. */
     public static List<FeedItem> filterReviewQueue(List<FeedItem> items, Set<String> selectedProjectIds) {
-        if (items == null || items.isEmpty()) return Collections.emptyList();
-        boolean filterProjects = selectedProjectIds != null && !selectedProjectIds.isEmpty();
-        List<FeedItem> out = new ArrayList<>();
-        for (FeedItem it : items) {
-            if (it == null) continue;
-            if (filterProjects && !selectedProjectIds.contains(it.projectId)) continue;
-            if (it.isReviewable()) out.add(it);
-        }
-        return out;
+        return FeedRankingAndSearch.filterReviewQueue(items, selectedProjectIds);
     }
 
-    // -------------------------------------------------------- Media helpers
-
-    /**
-     * Extracts all image & video references from a JSON board/unit/comment object across all known
-     * media array fields ({@code media}, {@code attachments}, {@code images}, {@code preview_media},
-     * {@code previews}, {@code files}) plus any inline Markdown {@code ![alt](url)} /
-     * {@code media:<id>} references in {@code markdownTexts}, deduplicated by URL.
-     */
     public static List<MediaRef> extractMedia(JSONObject item, String... markdownTexts) {
-        List<MediaRef> out = new ArrayList<>();
-        extractMediaInto(item, out);
-        if (markdownTexts != null) {
-            for (String md : markdownTexts) {
-                extractMarkdownMedia(md, out);
-            }
-        }
-        return out;
+        return FeedMediaExtractor.extractMedia(item, markdownTexts);
     }
 
     public static boolean isVideoUrl(String kind, String url) {
-        return isVideoMedia(kind, "", "", url);
+        return FeedMediaExtractor.isVideoUrl(kind, url);
     }
 
     public static boolean isVideoMedia(String kind, String previewKind, String mime, String url) {
-        String k = kind == null ? "" : kind.trim().toLowerCase(Locale.ROOT);
-        if ("video".equals(k)) return true;
-        String pk = previewKind == null ? "" : previewKind.trim().toLowerCase(Locale.ROOT);
-        if ("video".equals(pk)) return true;
-        String m = mime == null ? "" : mime.trim().toLowerCase(Locale.ROOT);
-        if (m.startsWith("video/")) return true;
-        String u = stripUrlQueryAndFragment(url);
-        return u.endsWith(".mp4") || u.endsWith(".webm") || u.endsWith(".mov")
-                || u.endsWith(".m4v") || u.endsWith(".mkv");
+        return FeedMediaExtractor.isVideoMedia(kind, previewKind, mime, url);
     }
 
     public static boolean isImageMedia(String kind, String previewKind, String mime, String url) {
-        String k = kind == null ? "" : kind.trim().toLowerCase(Locale.ROOT);
-        if ("image".equals(k)) return true;
-        String pk = previewKind == null ? "" : previewKind.trim().toLowerCase(Locale.ROOT);
-        if ("image".equals(pk)) return true;
-        String m = mime == null ? "" : mime.trim().toLowerCase(Locale.ROOT);
-        if (m.startsWith("image/")) return true;
-        String u = stripUrlQueryAndFragment(url);
-        return u.endsWith(".png") || u.endsWith(".jpg") || u.endsWith(".jpeg")
-                || u.endsWith(".gif") || u.endsWith(".webp") || u.endsWith(".svg")
-                || u.endsWith(".bmp") || u.endsWith(".avif");
-    }
-
-    private static String stripUrlQueryAndFragment(String url) {
-        if (url == null) return "";
-        String u = url.trim().toLowerCase(Locale.ROOT);
-        int q = u.indexOf('?');
-        if (q >= 0) u = u.substring(0, q);
-        int h = u.indexOf('#');
-        if (h >= 0) u = u.substring(0, h);
-        return u;
-    }
-
-    private static void extractMediaInto(JSONObject item, List<MediaRef> out) {
-        if (item == null) return;
-        Set<String> seen = new LinkedHashSet<>();
-        for (MediaRef existing : out) seen.add(existing.url);
-
-        for (String arrayKey : MEDIA_ARRAY_KEYS) {
-            JSONArray arr = item.optJSONArray(arrayKey);
-            if (arr == null || arr.length() == 0) continue;
-            boolean strictImageArray = "images".equals(arrayKey);
-            for (int i = 0; i < arr.length(); i++) {
-                Object entry = arr.opt(i);
-                if (entry instanceof String) {
-                    String resolved = normalizeMediaHref((String) entry);
-                    if (resolved.isEmpty() || !seen.add(resolved)) continue;
-                    boolean isVideo = isVideoMedia("", "", "", resolved);
-                    boolean isImage = !isVideo && (strictImageArray
-                            || isImageMedia("", "", "", resolved)
-                            || RAW_MEDIA_API_URL.matcher(resolved).matches());
-                    if (!isImage && !isVideo) continue;
-                    out.add(new MediaRef(resolved, "", isVideo));
-                    continue;
-                }
-                if (!(entry instanceof JSONObject)) continue;
-                JSONObject m = (JSONObject) entry;
-                String resolved = resolveMediaObjectUrl(m);
-                if (resolved.isEmpty() || !seen.add(resolved)) continue;
-
-                String previewKind = str(m, "preview_kind");
-                String kind = str(m, "kind");
-                String mime = firstNonEmpty(str(m, "mime"), str(m, "mime_type"), str(m, "content_type"));
-                String caption = firstNonEmpty(str(m, "caption"), str(m, "title"),
-                        str(m, "filename"), str(m, "name"));
-                String poster = firstNonEmpty(
-                        str(m, "poster_url"),
-                        str(m, "thumbnail_url"),
-                        str(m, "thumb_url"),
-                        str(m, "cover_url"));
-
-                boolean isVideo = isVideoMedia(kind, previewKind, mime, resolved)
-                        || isVideoMedia("", "", "", caption);
-                boolean unlabelledMediaApi = previewKind.isEmpty() && kind.isEmpty() && mime.isEmpty()
-                        && RAW_MEDIA_API_URL.matcher(resolved).matches();
-                boolean isImage = !isVideo && (m.optBoolean("is_image", false)
-                        || strictImageArray
-                        || unlabelledMediaApi
-                        || isImageMedia(kind, previewKind, mime, resolved)
-                        || isImageMedia("", "", "", caption));
-                if (!isImage && !isVideo) continue;
-                out.add(new MediaRef(resolved, caption, isVideo, poster));
-            }
-        }
-    }
-
-    private static String resolveMediaObjectUrl(JSONObject m) {
-        if (m == null) return "";
-        String candidate = firstNonEmpty(
-                str(m, "raw_url"),
-                str(m, "url"),
-                str(m, "src"),
-                str(m, "href"),
-                str(m, "preview_url"),
-                str(m, "download_url"),
-                str(m, "path"));
-        if (!candidate.isEmpty()) {
-            return normalizeMediaHref(candidate);
-        }
-        long id = m.optLong("media_id", m.optLong("id", -1L));
-        if (id > 0L) {
-            return "/api/media/" + id + "/raw";
-        }
-        return "";
+        return FeedMediaExtractor.isImageMedia(kind, previewKind, mime, url);
     }
 
     static String normalizeMediaHref(String rawHref) {
-        if (rawHref == null) return "";
-        String href = rawHref.trim();
-        if (href.isEmpty()) return "";
-        if (href.matches("media:[0-9]{1,18}(?:@[0-9:.]+(?:-[0-9:.]+)?)?")) {
-            int at = href.indexOf('@');
-            String id = at > 0 ? href.substring(6, at) : href.substring(6);
-            return "/api/media/" + id + "/raw";
-        }
-        if (href.startsWith("/") || href.startsWith("http://") || href.startsWith("https://")) {
-            return href;
-        }
-        return "";
+        return FeedMediaExtractor.normalizeMediaHref(rawHref);
     }
 
     public static void extractMarkdownMedia(String markdown, List<MediaRef> out) {
-        if (markdown == null || markdown.isEmpty()) return;
-        Set<String> seen = new LinkedHashSet<>();
-        for (MediaRef existing : out) seen.add(existing.url);
-
-        // 1. Markdown image tags: ![caption](url)
-        Matcher m = MD_IMAGE.matcher(markdown);
-        while (m.find()) {
-            String caption = m.group(1) == null ? "" : m.group(1).trim();
-            String href = m.group(2) == null ? "" : m.group(2).trim();
-            if (href.isEmpty()) continue;
-            if (isNonVisualFile(href) || isNonVisualFile(caption)) continue;
-            boolean timestampedAnchor = href.startsWith("media:") && href.contains("@");
-            String resolved = normalizeMediaHref(href);
-            if (resolved.isEmpty() || !seen.add(resolved)) continue;
-            boolean isVideo = timestampedAnchor
-                    || isVideoMedia("", "", "", resolved)
-                    || isVideoMedia("", "", "", caption);
-            out.add(new MediaRef(resolved, caption, isVideo));
-        }
-
-        // 2. Markdown links pointing directly to image/video files or video anchors: [caption](url)
-        Matcher linkM = MD_LINK.matcher(markdown);
-        while (linkM.find()) {
-            String caption = linkM.group(1) == null ? "" : linkM.group(1).trim();
-            String href = linkM.group(2) == null ? "" : linkM.group(2).trim();
-            if (href.isEmpty()) continue;
-            if (isNonVisualFile(href) || isNonVisualFile(caption)) continue;
-            boolean timestampedAnchor = href.startsWith("media:") && href.contains("@");
-            String resolved = normalizeMediaHref(href);
-            if (resolved.isEmpty()) continue;
-            boolean isVideo = timestampedAnchor
-                    || isVideoMedia("", "", "", resolved)
-                    || isVideoMedia("", "", "", caption);
-            boolean isImage = !isVideo && (isImageMedia("", "", "", resolved)
-                    || isImageMedia("", "", "", caption));
-            if (!isImage && !isVideo) continue;
-            if (!seen.add(resolved)) continue;
-            out.add(new MediaRef(resolved, caption, isVideo));
-        }
-
-        // 3. Standalone timestamped video anchors in prose: media:<id>@0:08-0:12
-        // (Bare media:<id> without timestamp may be an .apk/.pdf/.zip document and must NOT become a blank grey cover!)
-        Matcher refM = STANDALONE_VIDEO_ANCHOR.matcher(markdown);
-        while (refM.find()) {
-            String id = refM.group(1);
-            String resolved = "/api/media/" + id + "/raw";
-            if (!seen.add(resolved)) continue;
-            out.add(new MediaRef(resolved, "media:" + id, true));
-        }
-
-        // 4. Bare /api/media/project/{id}/raw references (always uploaded project images)
-        Matcher rawM = RAW_MEDIA_API_URL.matcher(markdown);
-        while (rawM.find()) {
-            String resolved = rawM.group();
-            if (!resolved.contains("/project/")) continue;
-            if (!seen.add(resolved)) continue;
-            out.add(new MediaRef(resolved, "", isVideoMedia("", "", "", resolved)));
-        }
+        FeedMediaExtractor.extractMarkdownMedia(markdown, out);
     }
 
-    private static boolean isNonVisualFile(String nameOrUrl) {
-        if (nameOrUrl == null || nameOrUrl.trim().isEmpty()) return false;
-        String clean = stripUrlQueryAndFragment(nameOrUrl);
-        return NON_MEDIA_EXT.matcher(clean).matches();
+    private static void extractMediaInto(JSONObject item, List<MediaRef> out) {
+        FeedMediaExtractor.extractMediaInto(item, out);
     }
 
     private static void sortFeed(List<FeedItem> items) {
@@ -3824,36 +2134,15 @@ public final class SimpleFeedModel {
     }
 
     private static String str(JSONObject o, String key) {
-        if (o == null || o.isNull(key)) return "";
-        String v = o.optString(key, "");
-        return "null".equals(v) ? "" : v.trim();
+        return FeedExcerptParser.str(o, key);
     }
 
     private static String firstNonEmpty(String... values) {
-        for (String v : values) {
-            if (v != null && !v.trim().isEmpty()) return v.trim();
-        }
-        return "";
+        return FeedExcerptParser.firstNonEmpty(values);
     }
 
-    /** Returns the candidate with the newest parsed timestamp (falling back to first non-empty). */
     public static String pickNewestTimestamp(String... values) {
-        String best = "";
-        long bestMs = 0L;
-        for (String v : values) {
-            if (v == null) continue;
-            String clean = v.trim();
-            if (clean.isEmpty() || "null".equalsIgnoreCase(clean)) continue;
-            long ms = parseTimestampMs(clean);
-            if (best.isEmpty()) {
-                best = clean;
-                bestMs = ms;
-            } else if (ms > bestMs) {
-                best = clean;
-                bestMs = ms;
-            }
-        }
-        return best;
+        return ReviewHistoryModel.pickNewestTimestamp(values);
     }
 
     /** Complete article header metadata (review round, outcome, edit count, timestamps). */
@@ -3873,122 +2162,21 @@ public final class SimpleFeedModel {
         }
     }
 
-    /**
-     * Extracts unified article header metadata across unit JSON, {@code /api/units/{uid}/review},
-     * review-group JSON, and fallback card JSON so review rounds, revision counts, and latest
-     * modification timestamps are always surfaced even after send-back or acceptance.
-     */
     public static ArticleMeta extractArticleMeta(
             JSONObject unit,
             JSONObject review,
             JSONObject reviewGroup,
             JSONObject fallbackRaw,
             String initialUpdatedAt) {
-        int round = 0;
-        String outcome = "";
-        String reviewLatestAt = "";
+        return ReviewHistoryModel.extractArticleMeta(unit, review, reviewGroup, fallbackRaw, initialUpdatedAt);
+    }
 
-        if (review != null) {
-            round = Math.max(round, review.optInt("round", 0));
-            JSONObject current = review.optJSONObject("current");
-            if (current != null) {
-                round = Math.max(round, current.optInt("round", 0));
-                reviewLatestAt = pickNewestTimestamp(reviewLatestAt,
-                        str(current, "closed_at"), str(current, "opened_at"));
-                String curOut = str(current, "outcome");
-                if (!curOut.isEmpty()) outcome = curOut;
-            }
-            JSONArray rounds = review.optJSONArray("rounds");
-            if (rounds != null && rounds.length() > 0) {
-                round = Math.max(round, rounds.length());
-                JSONObject last = null;
-                int maxRound = 0;
-                for (int i = 0; i < rounds.length(); i++) {
-                    JSONObject r = rounds.optJSONObject(i);
-                    if (r == null) continue;
-                    int rn = r.optInt("round", i + 1);
-                    if (rn >= maxRound) {
-                        maxRound = rn;
-                        last = r;
-                    }
-                    reviewLatestAt = pickNewestTimestamp(reviewLatestAt,
-                            str(r, "closed_at"), str(r, "opened_at"));
-                }
-                round = Math.max(round, maxRound);
-                if (last != null && outcome.isEmpty()) {
-                    outcome = str(last, "outcome");
-                }
-            }
-        }
-        if (reviewGroup != null) {
-            round = Math.max(round, reviewGroup.optInt("round", 0));
-            if (outcome.isEmpty()) {
-                String rgStatus = str(reviewGroup, "status");
-                if ("sent-back".equals(rgStatus) || "sent_back".equals(rgStatus)
-                        || "accepted".equals(rgStatus) || "closed".equals(rgStatus)) {
-                    outcome = rgStatus;
-                }
-            }
-        }
-        if (unit != null) {
-            round = Math.max(round, Math.max(unit.optInt("review_round", 0), unit.optInt("round", 0)));
-            if (outcome.isEmpty()) {
-                JSONArray tags = unit.optJSONArray("tags");
-                for (int i = 0; tags != null && i < tags.length(); i++) {
-                    String t = tags.optString(i, "").trim().toLowerCase(Locale.ROOT);
-                    if ("needs:sent-back".equals(t)) { outcome = "sent-back"; break; }
-                    if ("needs:accepted".equals(t)) { outcome = "accepted"; break; }
-                    if ("needs:decided".equals(t)) { outcome = "decided"; break; }
-                }
-            }
-        }
-        if (fallbackRaw != null) {
-            round = Math.max(round, Math.max(fallbackRaw.optInt("round", 0), fallbackRaw.optInt("review_round", 0)));
-        }
+    public static String resolveHistoryNoticeTimestamp(
+            String state, String at, String since, String updatedAt) {
+        return ReviewHistoryModel.resolveHistoryNoticeTimestamp(state, at, since, updatedAt);
+    }
 
-        int editCount = 0;
-        if (unit != null) {
-            editCount = Math.max(unit.optInt("revision", 0), unit.optInt("revisions_count", 0));
-            JSONArray activity = unit.optJSONArray("activity");
-            if (activity != null && activity.length() > 0) {
-                int contentEdits = 0;
-                int totalUpdates = 0;
-                for (int i = 0; i < activity.length(); i++) {
-                    JSONObject ev = activity.optJSONObject(i);
-                    if (ev == null) continue;
-                    String action = str(ev, "action");
-                    if ("unit.update".equals(action)) {
-                        totalUpdates++;
-                        JSONObject detail = ev.optJSONObject("detail");
-                        JSONArray fields = detail == null ? null : detail.optJSONArray("fields");
-                        boolean touchedContent = false;
-                        for (int f = 0; fields != null && f < fields.length(); f++) {
-                            String fn = fields.optString(f, "");
-                            if ("body".equals(fn) || "title".equals(fn)) {
-                                touchedContent = true;
-                                break;
-                            }
-                        }
-                        if (touchedContent) contentEdits++;
-                    }
-                }
-                editCount = Math.max(editCount, contentEdits > 0 ? contentEdits : totalUpdates);
-            }
-        }
-
-        String updatedAt = pickNewestTimestamp(
-                unit == null ? "" : str(unit, "updated_at"),
-                unit == null ? "" : str(unit, "review_since"),
-                reviewLatestAt,
-                reviewGroup == null ? "" : str(reviewGroup, "updated_at"),
-                reviewGroup == null ? "" : str(reviewGroup, "opened_at"),
-                unit == null ? "" : str(unit, "created_at"),
-                fallbackRaw == null ? "" : str(fallbackRaw, "updated_at"),
-                initialUpdatedAt);
-        String createdAt = firstNonEmpty(
-                unit == null ? "" : str(unit, "created_at"),
-                reviewGroup == null ? "" : str(reviewGroup, "opened_at"),
-                fallbackRaw == null ? "" : str(fallbackRaw, "created_at"));
-        return new ArticleMeta(round, outcome, editCount, updatedAt, createdAt);
+    public static String extractNeedsOutcomeTag(JSONArray tags) {
+        return ReviewHistoryModel.extractNeedsOutcomeTag(tags);
     }
 }

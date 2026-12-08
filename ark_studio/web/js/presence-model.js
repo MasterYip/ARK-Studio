@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Agent presence on the graphs (T-0043): which agent is on which node.
 // Pure and DOM-free so tests/js/presence_model.test.mjs can import it.
 //

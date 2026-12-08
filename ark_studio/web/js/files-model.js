@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Pure helpers for the Tasks → Files workspace.
 // Kept DOM-free (like session-model.js) so tabs, diff rows and small labels can
 // be tested with Node.

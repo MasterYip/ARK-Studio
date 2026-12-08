@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Source <-> preview scroll sync (VS Code Markdown style): pure mapping
 // between a 1-based (fractional) source line and a scroll position, by
 // linear interpolation between anchors { line, top }.  On the preview side

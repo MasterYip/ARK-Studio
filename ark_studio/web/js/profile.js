@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Self-service account profile: Settings -> Personal -> Profile, the top-bar
 // account menu, and per-account language/theme preferences.
 //

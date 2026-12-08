@@ -1,3 +1,8 @@
+/*
+ * Copyright (c) 2026 Raymon Yip (MasterYip).
+ * SPDX-License-Identifier: AGPL-3.0-only
+ */
+
 package com.masteryip.arkstudio;
 
 import android.app.AlertDialog;
@@ -114,6 +119,7 @@ public class SimpleFeedDetailActivity extends BaseActivity {
     static final String EXTRA_RAW_ITEM_JSON = "raw_item_json";
     static final String EXTRA_MEMBER_UIDS = "member_uids";
     static final String EXTRA_SCROLL_TO_COMMENTS = "scroll_to_comments";
+    static final String EXTRA_TARGET_COMMENT_ID = "target_comment_id";
     static final String EXTRA_AUTO_ACTION = "auto_action";
     static final String ACTION_APPROVE = "approve";
     static final String ACTION_ACCEPT = "accept";
@@ -121,21 +127,16 @@ public class SimpleFeedDetailActivity extends BaseActivity {
     static final String ACTION_DECIDE = "decide";
     static final String ACTION_REPLY = "reply";
 
-    private static final Pattern UNIT_REF = Pattern.compile(
-            "^(?:unit:)?(?:(prj_[A-Za-z0-9]+)/)?([A-Za-z]{1,8}-\\d{1,10})$");
-    private static final Pattern SESSION_LINK_REF = Pattern.compile(
-            "^(?:session:)?(s_\\d{14}[0-9a-f]{6})$");
-
     /** Bumped after any mutation so feed/review pages refresh on resume. */
     static volatile long mutationVersion = 0L;
 
-    private SimpleFeedModel.TargetKind targetKind = SimpleFeedModel.TargetKind.PREVIEW_ONLY;
-    private String targetProjectId = "";
-    private String targetProjectName = "";
+    SimpleFeedModel.TargetKind targetKind = SimpleFeedModel.TargetKind.PREVIEW_ONLY;
+    String targetProjectId = "";
+    String targetProjectName = "";
     private String displayUid = "";
-    private String unitUid = "";
-    private String reviewGroupId = "";
-    private String initialTitle = "";
+    String unitUid = "";
+    String reviewGroupId = "";
+    String initialTitle = "";
     private String initialKind = SimpleFeedModel.KIND_OTHER;
     private String initialUnitType = "";
     private String initialStatus = "";
@@ -147,27 +148,42 @@ public class SimpleFeedDetailActivity extends BaseActivity {
     private String initialAuthor = "";
     private String initialAuthorSessionId = "";
     private boolean pendingScrollToComments = false;
+    private long pendingTargetCommentId = -1L;
+    private String pendingAnchor = "";
     private String pendingAutoAction = "";
     private final List<SimpleFeedModel.MediaRef> initialMedia = new ArrayList<>();
-    private final List<String> autoGroupMemberUids = new ArrayList<>();
-    private JSONObject initialRawItem;
+    final List<String> autoGroupMemberUids = new ArrayList<>();
+    JSONObject initialRawItem;
 
-    private JSONObject loadedUnit;
-    private JSONObject loadedReview;
-    private JSONObject loadedReviewGroup;
+    JSONObject loadedUnit;
+    JSONObject loadedReview;
+    JSONObject loadedReviewGroup;
     private JSONObject loadedReviewGroupMemberUnit;
-    private final List<JSONObject> loadedAutoGroupMembers = new ArrayList<>();
+    final List<JSONObject> loadedAutoGroupMembers = new ArrayList<>();
     private NeedsCards.Card loadedAutoGroupCard;
     private boolean autoGroupLoaded = false;
-    private boolean detailLoadAttempted = false;
-    private long seenMutationVersion = 0L;
+    boolean detailLoadAttempted = false;
+    long seenMutationVersion = 0L;
     private int loadGeneration;
+
+    int getLoadGeneration() {
+        return loadGeneration;
+    }
+
+    void onUnitResolved(JSONObject unit, JSONObject review) {
+        loadedUnit = unit;
+        loadedReview = review;
+        BadgeStore.get().markUnitOpenedForProject(session, api, effectiveProjectId(), "u:" + unitUid);
+        renderLoadedUnit();
+        if (!pendingAnchor.isEmpty()) {
+            final String anchor = pendingAnchor;
+            pendingAnchor = "";
+            postActionIfAlive(() -> SimpleDetailLinkNavigator.scrollToAnchor(this, anchor), 180);
+        }
+    }
 
     private static final int DRAWER_TAB_COMMENTS = 0;
     private static final int DRAWER_TAB_ATTACHMENTS = 1;
-    private static final int REQ_PICK_COMMENT_IMAGES = 4108;
-    private static final int MAX_COMPOSER_IMAGES = 6;
-    private static final long MAX_RAW_IMAGE_BYTES = 3L * 1024 * 1024;
 
     private TextView scrollJumpBtn;
     private boolean nearBottom;
@@ -176,26 +192,21 @@ public class SimpleFeedDetailActivity extends BaseActivity {
     private View commentsSectionAnchor;
     private LinearLayout commentsHostContainer;
     private LinearLayout attachmentsHostContainer;
-    private JSONArray latestComments;
-    private final Set<Long> expandedReplyThreads = new HashSet<>();
-    private final Set<Long> expandedLongComments = new HashSet<>();
+    JSONArray latestComments;
+    final Set<Long> expandedReplyThreads = new HashSet<>();
+    final Set<Long> expandedLongComments = new HashSet<>();
+    long highlightedCommentId = -1L;
     private boolean showResolvedComments = false;
-    private SimpleCommentModel.SortMode commentSortMode = SimpleCommentModel.SortMode.DEFAULT;
+    SimpleCommentModel.SortMode commentSortMode = SimpleCommentModel.SortMode.DEFAULT;
 
-    // Zhihu bottom-docked reply & comment composer with multi-image attachments
-    private final List<Uri> pendingComposerImages = new ArrayList<>();
-    private AppCompatDialog activeComposerDialog;
-    private HorizontalScrollView composerImageStripScroll;
-    private LinearLayout composerImageStripRow;
-    private ImageView composerImageBtn;
-    private Runnable composerStateUpdater;
-    private boolean composerSending = false;
+    private final SimpleDetailCommentComposer commentComposer = new SimpleDetailCommentComposer(this);
 
     // Zhihu Fig 3/4 draggable half-expanded -> full bottom-sheet drawer for Comments & Attachments
     private View drawerScrim;
     private LinearLayout drawerSheet;
     private LinearLayout drawerHeaderTabs;
-    private LinearLayout drawerBody;
+    android.widget.ScrollView drawerScroll;
+    LinearLayout drawerBody;
     private LinearLayout drawerFooter;
     private boolean drawerOpen = false;
     private boolean drawerFullExpanded = false;
@@ -251,9 +262,16 @@ public class SimpleFeedDetailActivity extends BaseActivity {
     /** Launches detail view optionally scrolled to comments or triggering an inline Zhihu action. */
     public static Intent intentWithAction(Context c, SimpleFeedModel.FeedItem item,
                                           String autoAction, boolean scrollToComments) {
+        return intentWithAction(c, item, autoAction, scrollToComments, -1L);
+    }
+
+    /** Launches detail view targeting an exact comment ID for auto-expand, scroll &amp; focus highlight. */
+    public static Intent intentWithAction(Context c, SimpleFeedModel.FeedItem item,
+                                          String autoAction, boolean scrollToComments, long targetCommentId) {
         Intent in = intent(c, item);
         if (autoAction != null && !autoAction.isEmpty()) in.putExtra(EXTRA_AUTO_ACTION, autoAction);
-        if (scrollToComments) in.putExtra(EXTRA_SCROLL_TO_COMMENTS, true);
+        if (scrollToComments || targetCommentId > 0) in.putExtra(EXTRA_SCROLL_TO_COMMENTS, true);
+        if (targetCommentId > 0) in.putExtra(EXTRA_TARGET_COMMENT_ID, targetCommentId);
         return in;
     }
 
@@ -375,6 +393,8 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         initialAuthor = safe(in.getStringExtra(EXTRA_AUTHOR));
         initialAuthorSessionId = safe(in.getStringExtra(EXTRA_AUTHOR_SESSION_ID));
         pendingScrollToComments = in.getBooleanExtra(EXTRA_SCROLL_TO_COMMENTS, false);
+        pendingTargetCommentId = in.getLongExtra(EXTRA_TARGET_COMMENT_ID, -1L);
+        pendingAnchor = safe(in.getStringExtra(CrossProjectUnitResolver.EXTRA_ANCHOR));
         pendingAutoAction = safe(in.getStringExtra(EXTRA_AUTO_ACTION));
 
         // Guard against any legacy caller that only passed EXTRA_UID
@@ -405,6 +425,10 @@ public class SimpleFeedDetailActivity extends BaseActivity {
                 initialRawItem = new JSONObject(rawJson);
             } catch (JSONException ignored) {}
         }
+        if (pendingTargetCommentId <= 0 && pendingScrollToComments && initialRawItem != null) {
+            pendingTargetCommentId = SimpleCommentModel.extractCommentId(initialRawItem, "");
+        }
+        if (pendingTargetCommentId > 0) pendingScrollToComments = true;
         ArrayList<String> extraMembers = in.getStringArrayListExtra(EXTRA_MEMBER_UIDS);
         LinkedHashSet<String> memberSet = new LinkedHashSet<>();
         if (extraMembers != null) {
@@ -484,6 +508,8 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         JSONObject unit;
         JSONObject review;
         JSONObject reviewGroup;
+        String reboundProjectId = "";
+        String reboundProjectName = "";
         NeedsCards.Card autoGroupCard;
         List<JSONObject> autoGroupMembers;
     }
@@ -504,65 +530,7 @@ public class SimpleFeedDetailActivity extends BaseActivity {
             renderPreviewOrReviewGroup();
             return;
         }
-        final int ticket = ++loadGeneration;
-        final String requestedUid = unitUid;
-        Async.run(this, () -> {
-            DetailBundle bundle = new DetailBundle();
-            final ArkClient finalClient = !targetProjectId.isEmpty()
-                    ? api.forProject(targetProjectId) : api;
-            // Always fetch /review in parallel (best-effort) so round history & revision status
-            // are available even after send-back or acceptance.
-            java.util.concurrent.Future<JSONObject> reviewFut = SimpleFeedCache.submit(() -> {
-                try {
-                    return finalClient.get("/api/units/" + ArkClient.enc(requestedUid) + "/review");
-                } catch (ApiException ignored) {
-                    return null;
-                }
-            });
-            JSONObject res = finalClient.get("/api/units/" + ArkClient.enc(requestedUid));
-            JSONObject unit = res.optJSONObject("unit");
-            // Strict identity guard: never render an unrelated unit
-            if (unit != null) {
-                String returnedUid = ReviewUi.str(unit, "uid");
-                if (returnedUid.isEmpty() || returnedUid.equalsIgnoreCase(requestedUid)) {
-                    bundle.unit = unit;
-                    List<String> loadedUnitTags = com.masteryip.arkstudio.model.NodeMarkers.tagsFromJson(unit);
-                    MarkerPickerSheet.rememberTags(effectiveProjectId(), requestedUid, loadedUnitTags);
-                    MarkerPickerSheet.discoverFoldersFromTags(this, loadedUnitTags);
-                }
-            }
-            if (bundle.unit != null) {
-                try {
-                    bundle.review = reviewFut.get(5, java.util.concurrent.TimeUnit.SECONDS);
-                } catch (java.util.concurrent.TimeoutException ignored) {
-                    reviewFut.cancel(true);
-                } catch (Exception ignored) {}
-            } else {
-                reviewFut.cancel(true);
-            }
-            return bundle;
-        }, bundle -> {
-            if (ticket != loadGeneration) return;
-            doneRefreshing();
-            detailLoadAttempted = true;
-            if (bundle.unit == null) {
-                renderPreviewOrReviewGroup();
-                return;
-            }
-            loadedUnit = bundle.unit;
-            loadedReview = bundle.review;
-            BadgeStore.get().markUnitOpenedForProject(session, api, effectiveProjectId(), "u:" + requestedUid);
-            renderLoadedUnit();
-        }, error -> {
-            if (ticket != loadGeneration) return;
-            doneRefreshing();
-            detailLoadAttempted = true;
-            if (error.isSignedOut()) {
-                signedOut();
-                return;
-            }
-            renderPreviewOrReviewGroup();
-        });
+        CrossProjectUnitResolver.loadUnitWithFallback(this, ++loadGeneration, unitUid);
     }
 
     /** Loads a Review Group ({@code RG-n}) natively via {@code GET /api/reviews/{id}}. */
@@ -573,10 +541,23 @@ public class SimpleFeedDetailActivity extends BaseActivity {
             DetailBundle bundle = new DetailBundle();
             ArkClient client = !targetProjectId.isEmpty()
                     ? api.forProject(targetProjectId) : api;
-            JSONObject res = client.get("/api/reviews/" + ArkClient.enc(requestedRgId));
-            JSONObject rg = res.optJSONObject("review");
-            if (rg == null && (res.has("members") || res.has("id"))) {
-                rg = res;
+            JSONObject rg = null;
+            try {
+                JSONObject res = client.get("/api/reviews/" + ArkClient.enc(requestedRgId));
+                rg = res.optJSONObject("review");
+                if (rg == null && (res.has("members") || res.has("id"))) rg = res;
+            } catch (ApiException e) {
+                if (e.getStatus() != 404) throw e;
+                CrossProjectUnitResolver.CandidateMatch hit =
+                        CrossProjectUnitResolver.resolveReviewGroupOn404(this, effectiveProjectId(), requestedRgId);
+                if (hit != null) {
+                    rg = hit.unit;
+                    bundle.reboundProjectId = hit.projectId;
+                    bundle.reboundProjectName = hit.projectName;
+                    client = api.forProject(hit.projectId);
+                } else {
+                    throw e;
+                }
             }
             bundle.reviewGroup = rg;
             // GET /api/reviews/{id} omits created_by_label/session; backfill the real Agent session
@@ -613,6 +594,9 @@ public class SimpleFeedDetailActivity extends BaseActivity {
             if (bundle.reviewGroup == null) {
                 renderPreviewOrReviewGroup();
                 return;
+            }
+            if (!bundle.reboundProjectId.isEmpty()) {
+                CrossProjectUnitResolver.rebindHostProject(this, bundle.reboundProjectId, bundle.reboundProjectName);
             }
             loadedReviewGroup = bundle.reviewGroup;
             loadedReviewGroupMemberUnit = bundle.unit;
@@ -906,7 +890,7 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         consumePendingIntentActions(null);
     }
 
-    private List<JSONObject> pendingAutoGroupMembers() {
+    List<JSONObject> pendingAutoGroupMembers() {
         List<JSONObject> pending = new ArrayList<>();
         List<JSONObject> source = !loadedAutoGroupMembers.isEmpty()
                 ? loadedAutoGroupMembers
@@ -922,7 +906,7 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         return pending;
     }
 
-    private List<JSONObject> initialAutoGroupMembersFallback() {
+    List<JSONObject> initialAutoGroupMembersFallback() {
         List<JSONObject> out = new ArrayList<>();
         JSONArray rawMembers = initialRawItem == null ? null : initialRawItem.optJSONArray("members");
         if (rawMembers != null && rawMembers.length() > 0) {
@@ -1014,16 +998,25 @@ public class SimpleFeedDetailActivity extends BaseActivity {
     }
 
     private void consumePendingIntentActions(JSONObject unit) {
+        boolean commentsLoaded = unit != null || loadedReviewGroup != null
+                || (latestComments != null && latestComments.length() > 0);
+        if (!commentsLoaded && pendingTargetCommentId > 0) return;
+        long targetCid = pendingTargetCommentId;
         if (pendingScrollToComments) {
             pendingScrollToComments = false;
-            postActionIfAlive(() -> openDrawer(DRAWER_TAB_COMMENTS), 120);
+            pendingTargetCommentId = -1L;
+            SimpleDetailCommentsSection.prepareTargetCommentReveal(this, targetCid);
+            postActionIfAlive(() -> {
+                openDrawer(DRAWER_TAB_COMMENTS);
+                SimpleDetailCommentsSection.scrollDrawerToComment(this, targetCid);
+            }, 120);
         }
         if (pendingAutoAction.isEmpty() || session.isReadOnly()) return;
         String action = pendingAutoAction;
         pendingAutoAction = "";
         if (ACTION_REPLY.equals(action)) {
-            boolean isGroup = targetKind == SimpleFeedModel.TargetKind.REVIEW_GROUP && unitUid.isEmpty();
-            postActionIfAlive(() -> openCommentComposer(isGroup, -1L, -1L, "", ""), 140);
+            pendingTargetCommentId = -1L;
+            postActionIfAlive(() -> SimpleDetailCommentsSection.openTargetedReplyComposer(this, targetCid), 160);
             return;
         }
         if (targetKind == SimpleFeedModel.TargetKind.REVIEW_GROUP && !reviewGroupId.isEmpty()) {
@@ -1074,10 +1067,7 @@ public class SimpleFeedDetailActivity extends BaseActivity {
 
     @Override
     protected void onDestroy() {
-        if (activeComposerDialog != null) {
-            try { activeComposerDialog.dismiss(); } catch (Exception ignored) {}
-            activeComposerDialog = null;
-        }
+        commentComposer.dismissIfShowing();
         destroyRichWebViews(content);
         super.onDestroy();
     }
@@ -1105,7 +1095,7 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         }
     }
 
-    private void renderPreviewOrReviewGroup() {
+    void renderPreviewOrReviewGroup() {
         String projDisplay = targetProjectName.isEmpty() ? session.projectName : targetProjectName;
         String titleStr = initialTitle.isEmpty() ? displayUid : initialTitle;
         JSONArray members = initialRawItem == null ? null : initialRawItem.optJSONArray("members");
@@ -1442,7 +1432,7 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         }
 
         // Full Attachments section (view + download for images, videos, APKs, PDFs, documents)
-        List<AttachmentInfo> attachments = collectAttachmentItems();
+        List<SimpleDetailAttachmentsSection.AttachmentInfo> attachments = collectAttachmentItems();
         if (!attachments.isEmpty()) {
             attachmentsHostContainer = Ui.column(this);
             paintAttachmentsSection();
@@ -1583,225 +1573,7 @@ public class SimpleFeedDetailActivity extends BaseActivity {
     }
 
     private View buildMediaGallery(List<SimpleFeedModel.MediaRef> media, String fallbackTitle) {
-        LinearLayout wrap = Ui.column(this);
-        int slideW = Math.max(Ui.dp(this, 240), getResources().getDisplayMetrics().widthPixels - Ui.dp(this, 36));
-        int slideH = Math.min(Ui.dp(this, 280), Math.round(slideW * 0.66f));
-        String projScope = effectiveProjectId();
-
-        FrameLayout frame = new FrameLayout(this);
-        frame.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuPillBg(this), 0, this, 10));
-        frame.setClipToOutline(true);
-
-        HorizontalStripScrollView pager = new HorizontalStripScrollView(this);
-        LinearLayout track = Ui.row(this);
-        final ImageView[] slideImages = new ImageView[media.size()];
-        final boolean[] loadedSlides = new boolean[media.size()];
-        for (int i = 0; i < media.size(); i++) {
-            final int slideIdx = i;
-            final SimpleFeedModel.MediaRef ref = media.get(i);
-            final String cap = ref.caption.isEmpty() ? fallbackTitle : ref.caption;
-            FrameLayout slide = new FrameLayout(this);
-            slide.setBackgroundColor(ZhihuReviewCardView.zhihuPillBg(this));
-
-            ImageView img = new ImageView(this);
-            img.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            img.setContentDescription(cap);
-            slideImages[i] = img;
-            slide.addView(img, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
-            if (ref.isVideo) {
-                img.setBackground(ZhihuReviewCardView.videoTileGradient(this));
-                TextView vTag = Ui.label(this, getString(R.string.simple_video_tag), 10f, Color.WHITE, true);
-                vTag.setBackground(Ui.rounded(0xB30F172A, 0, this, 5));
-                vTag.setPadding(Ui.dp(this, 7), Ui.dp(this, 2.5f), Ui.dp(this, 7), Ui.dp(this, 2.5f));
-                FrameLayout.LayoutParams vLp = new FrameLayout.LayoutParams(
-                        Ui.WRAP, Ui.WRAP, Gravity.TOP | Gravity.START);
-                vLp.setMargins(Ui.dp(this, 10), Ui.dp(this, 10), 0, 0);
-                slide.addView(vTag, vLp);
-
-                TextView play = Ui.label(this, getString(R.string.simple_play_video), 14.5f, Color.WHITE, true);
-                play.setGravity(Gravity.CENTER);
-                play.setBackground(Ui.rounded(0xB80F172A, 0xCCFFFFFF, this, 999));
-                play.setPadding(Ui.dp(this, 18), Ui.dp(this, 10), Ui.dp(this, 18), Ui.dp(this, 10));
-                slide.addView(play, new FrameLayout.LayoutParams(Ui.WRAP, Ui.WRAP, Gravity.CENTER));
-            }
-            Ui.clickable(slide, v -> ZhihuReviewCardView.openMediaPreview(
-                    this, media, slideIdx, fallbackTitle, projScope));
-            track.addView(slide, new LinearLayout.LayoutParams(slideW, slideH));
-        }
-        java.util.function.IntConsumer loadOneSlide = idx -> {
-            if (idx < 0 || idx >= media.size() || loadedSlides[idx]) return;
-            loadedSlides[idx] = true;
-            SimpleFeedModel.MediaRef ref = media.get(idx);
-            ImageView img = slideImages[idx];
-            if (img == null) return;
-            if (ref.isVideo) {
-                String poster = !ref.posterUrl.isEmpty() ? ref.posterUrl : Images.videoThumbUrl(ref.url);
-                if (!poster.isEmpty()) {
-                    Images.loadForProject(this, api, session, projScope,
-                            Links.absolute(this, poster), 1080, img);
-                }
-            } else if (!ref.url.isEmpty()) {
-                String absUrl = Links.absolute(this, ref.url);
-                if (!absUrl.isEmpty()) {
-                    Images.loadForProject(this, api, session, projScope, absUrl, 1080, img);
-                }
-            }
-        };
-        java.util.function.IntConsumer ensureSlideWindow = center -> {
-            loadOneSlide.accept(center);
-            loadOneSlide.accept(center - 1);
-            loadOneSlide.accept(center + 1);
-        };
-        // Lazy-load only slides 0 and 1 initially to avoid flooding the network on large galleries
-        loadOneSlide.accept(0);
-        if (media.size() > 1) loadOneSlide.accept(1);
-
-        pager.addView(track);
-        frame.addView(pager, new FrameLayout.LayoutParams(Ui.MATCH, slideH));
-
-        final TextView counter = Ui.label(this, "1 / " + media.size(), 11.5f, Color.WHITE, true);
-        counter.setBackground(Ui.rounded(0xA60F172A, 0, this, 999));
-        counter.setPadding(Ui.dp(this, 10), Ui.dp(this, 3.5f), Ui.dp(this, 10), Ui.dp(this, 3.5f));
-        if (media.size() > 1) {
-            FrameLayout.LayoutParams cLp = new FrameLayout.LayoutParams(
-                    Ui.WRAP, Ui.WRAP, Gravity.TOP | Gravity.END);
-            cLp.setMargins(0, Ui.dp(this, 10), Ui.dp(this, 10), 0);
-            frame.addView(counter, cLp);
-        }
-        wrap.addView(frame, Ui.lp(Ui.MATCH, slideH));
-
-        // Dynamic caption below the active gallery slide
-        final TextView captionView = Ui.label(this, "", 12.5f, ZhihuReviewCardView.zhihuMuted(this), false);
-        captionView.setMaxLines(2);
-        captionView.setEllipsize(TextUtils.TruncateAt.END);
-        String firstCap = media.get(0).caption;
-        if (!firstCap.isEmpty()) {
-            captionView.setText(firstCap);
-            captionView.setVisibility(View.VISIBLE);
-        } else {
-            captionView.setVisibility(View.GONE);
-        }
-        wrap.addView(captionView, Ui.margins(this, Ui.MATCH, Ui.WRAP, 2, 6, 2, 0));
-
-        if (media.size() > 1) {
-            // Interactive thumbnail strip selector + indicator dots (lazy-loaded thumbs)
-            HorizontalStripScrollView thumbScroll = new HorizontalStripScrollView(this);
-            LinearLayout thumbRow = Ui.row(this);
-            List<FrameLayout> thumbCards = new ArrayList<>();
-            final ImageView[] thumbImages = new ImageView[media.size()];
-            final boolean[] loadedThumbs = new boolean[media.size()];
-            final int thumbSlotPx = Ui.dp(this, 62);
-            java.util.function.IntConsumer loadOneThumb = idx -> {
-                if (idx < 0 || idx >= media.size() || loadedThumbs[idx]) return;
-                loadedThumbs[idx] = true;
-                SimpleFeedModel.MediaRef ref = media.get(idx);
-                ImageView iv = thumbImages[idx];
-                if (iv == null) return;
-                if (ref.isVideo) {
-                    String poster = !ref.posterUrl.isEmpty() ? ref.posterUrl : Images.videoThumbUrl(ref.url);
-                    if (!poster.isEmpty()) {
-                        Images.loadForProject(this, api, session, projScope,
-                                Links.absolute(this, poster), 220, iv);
-                    }
-                } else if (!ref.url.isEmpty()) {
-                    Images.loadForProject(this, api, session, projScope,
-                            Links.absolute(this, ref.url), 220, iv);
-                }
-            };
-            java.util.function.IntConsumer ensureThumbWindow = center -> {
-                for (int j = Math.max(0, center - 3); j <= Math.min(media.size() - 1, center + 5); j++) {
-                    loadOneThumb.accept(j);
-                }
-            };
-            for (int i = 0; i < media.size(); i++) {
-                final int idx = i;
-                SimpleFeedModel.MediaRef ref = media.get(i);
-                FrameLayout thumbWrap = new FrameLayout(this);
-                thumbWrap.setPadding(Ui.dp(this, 2), Ui.dp(this, 2), Ui.dp(this, 2), Ui.dp(this, 2));
-                thumbWrap.setBackground(Ui.rounded(Color.TRANSPARENT,
-                        i == 0 ? ZhihuReviewCardView.zhihuBlue(this) : Color.TRANSPARENT, this, 7));
-
-                FrameLayout inner = new FrameLayout(this);
-                inner.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuPillBg(this), 0, this, 5));
-                inner.setClipToOutline(true);
-                ImageView iv = new ImageView(this);
-                iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
-                thumbImages[i] = iv;
-                inner.addView(iv, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
-                if (ref.isVideo) {
-                    iv.setBackground(ZhihuReviewCardView.videoTileGradient(this));
-                    TextView miniPlay = Ui.label(this, "▶", 10f, Color.WHITE, true);
-                    miniPlay.setGravity(Gravity.CENTER);
-                    inner.addView(miniPlay, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
-                }
-                thumbWrap.addView(inner, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
-                Ui.clickable(thumbWrap, v -> {
-                    ensureSlideWindow.accept(idx);
-                    ensureThumbWindow.accept(idx);
-                    pager.snapToPage(idx, true);
-                });
-                thumbRow.addView(thumbWrap, Ui.margins(this, Ui.dp(this, 56), Ui.dp(this, 42), 0, 0, 6, 0));
-                thumbCards.add(thumbWrap);
-            }
-            for (int i = 0; i < Math.min(media.size(), 8); i++) {
-                loadOneThumb.accept(i);
-            }
-            thumbScroll.addView(thumbRow, new FrameLayout.LayoutParams(Ui.WRAP, Ui.WRAP));
-            thumbScroll.setOnScrollChangeListener((v, sx, sy, osx, osy) -> {
-                int first = Math.max(0, sx / Math.max(1, thumbSlotPx));
-                ensureThumbWindow.accept(first + 2);
-            });
-            wrap.addView(thumbScroll, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 8, 0, 0));
-
-            LinearLayout dots = Ui.row(this);
-            dots.setGravity(Gravity.CENTER);
-            dots.setPadding(0, Ui.dp(this, 6), 0, 0);
-            List<View> dotViews = new ArrayList<>();
-            for (int i = 0; i < media.size(); i++) {
-                View d = new View(this);
-                d.setBackground(Ui.rounded(i == 0 ? ZhihuReviewCardView.zhihuBlue(this) : Ui.border(this), 0, this, 999));
-                dots.addView(d, Ui.margins(this, Ui.dp(this, i == 0 ? 14 : 6), Ui.dp(this, 6), 3, 0, 3, 0));
-                dotViews.add(d);
-            }
-            wrap.addView(dots, Ui.lp(Ui.MATCH, Ui.WRAP));
-
-            final int[] lastIdx = {0};
-            java.util.function.IntConsumer syncSlideUi = idx -> {
-                ensureSlideWindow.accept(idx);
-                ensureThumbWindow.accept(idx);
-                if (idx == lastIdx[0]) return;
-                lastIdx[0] = idx;
-                counter.setText((idx + 1) + " / " + media.size());
-                String cap = media.get(idx).caption;
-                if (!cap.isEmpty()) {
-                    captionView.setText(cap);
-                    captionView.setVisibility(View.VISIBLE);
-                } else {
-                    captionView.setVisibility(View.GONE);
-                }
-                for (int i = 0; i < dotViews.size(); i++) {
-                    View d = dotViews.get(i);
-                    boolean active = i == idx;
-                    d.setBackground(Ui.rounded(active ? ZhihuReviewCardView.zhihuBlue(this) : Ui.border(this), 0, this, 999));
-                    LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) d.getLayoutParams();
-                    int w = Ui.dp(this, active ? 14 : 6);
-                    if (lp.width != w) {
-                        lp.width = w;
-                        d.setLayoutParams(lp);
-                    }
-                    if (i < thumbCards.size()) {
-                        thumbCards.get(i).setBackground(Ui.rounded(Color.TRANSPARENT,
-                                active ? ZhihuReviewCardView.zhihuBlue(this) : Color.TRANSPARENT, this, 7));
-                    }
-                }
-            };
-            pager.enablePageSnapping(slideW, media.size(), syncSlideUi);
-            pager.setOnScrollChangeListener((v, sx, sy, osx, osy) -> {
-                int idx = Math.max(0, Math.min(media.size() - 1, Math.round(sx / (float) slideW)));
-                syncSlideUi.accept(idx);
-            });
-        }
-        return wrap;
+        return SimpleDetailMediaGallery.build(this, media, fallbackTitle);
     }
 
     private View buildReviewGroupMembers(JSONArray members) {
@@ -1923,7 +1695,7 @@ public class SimpleFeedDetailActivity extends BaseActivity {
             // Member media thumbnails
             List<SimpleFeedModel.MediaRef> memberMedia = SimpleFeedModel.extractMedia(m);
             if (!memberMedia.isEmpty()) {
-                card.addView(buildCommentMediaStrip(memberMedia, mTitle),
+                card.addView(SimpleDetailCommentsSection.buildCommentMediaStrip(this, memberMedia, mTitle),
                         Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 8, 0, 0));
             }
 
@@ -1939,431 +1711,25 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         return box;
     }
 
-    private static final class AttachmentInfo {
-        final long id;
-        final String absUrl;
-        final String cleanFileName;
-        final String displayTitle;
-        final String downloadCaption;
-        final String mediaRef;
-        final String resolvedKind;
-        final String ext;
-        final String posterUrl;
-        final boolean isImage;
-        final boolean isVideo;
-        final long createdAtMs;
-        final int order;
-
-        AttachmentInfo(long id, String absUrl, String cleanFileName,
-                       String displayTitle, String downloadCaption, String mediaRef,
-                       String resolvedKind, String ext, String posterUrl,
-                       boolean isImage, boolean isVideo, long createdAtMs, int order) {
-            this.id = id;
-            this.absUrl = absUrl;
-            this.cleanFileName = cleanFileName;
-            this.displayTitle = displayTitle;
-            this.downloadCaption = downloadCaption;
-            this.mediaRef = mediaRef;
-            this.resolvedKind = resolvedKind;
-            this.ext = ext;
-            this.posterUrl = posterUrl;
-            this.isImage = isImage;
-            this.isVideo = isVideo;
-            this.createdAtMs = createdAtMs;
-            this.order = order;
-        }
-
-        String subtitle(Context c) {
-            String typeLabel = !ext.isEmpty()
-                    ? ext
-                    : Labels.of(c, resolvedKind.isEmpty() ? "file" : resolvedKind);
-            StringBuilder sb = new StringBuilder();
-            if (!mediaRef.isEmpty()) sb.append(mediaRef);
-            if (!typeLabel.isEmpty()) {
-                if (sb.length() > 0) sb.append(" · ");
-                sb.append(typeLabel);
-            }
-            if (!cleanFileName.isEmpty() && !cleanFileName.equals(displayTitle)) {
-                if (sb.length() > 0) sb.append(" · ");
-                sb.append(cleanFileName);
-            }
-            String ago = Fmt.ago(c, createdAtMs);
-            if (!ago.isEmpty()) {
-                if (sb.length() > 0) sb.append(" · ");
-                sb.append(ago);
-            }
-            return sb.toString();
-        }
-    }
-
-    private List<AttachmentInfo> collectAttachmentItems() {
-        JSONArray raw = loadedUnit != null ? loadedUnit.optJSONArray("media") : null;
-        if (raw == null && loadedReviewGroup != null) {
-            JSONArray combined = new JSONArray();
-            java.util.Set<String> seenIds = new java.util.LinkedHashSet<>();
-            JSONArray members = loadedReviewGroup.optJSONArray("members");
-            for (int i = 0; members != null && i < members.length(); i++) {
-                JSONObject m = members.optJSONObject(i);
-                if (m == null) continue;
-                for (String key : new String[]{"media", "attachments"}) {
-                    JSONArray mm = m.optJSONArray(key);
-                    for (int j = 0; mm != null && j < mm.length(); j++) {
-                        JSONObject item = mm.optJSONObject(j);
-                        if (item == null) continue;
-                        long id = item.optLong("id", 0L);
-                        String dedup = id > 0 ? ("id:" + id) : item.optString("raw_url", item.optString("url", ""));
-                        if (dedup.isEmpty() || seenIds.add(dedup)) {
-                            combined.put(item);
-                        }
-                    }
-                }
-            }
-            if (combined.length() > 0) raw = combined;
-        }
-        if ((raw == null || raw.length() == 0) && !loadedAutoGroupMembers.isEmpty()) {
-            JSONArray combined = new JSONArray();
-            java.util.Set<String> seenIds = new java.util.LinkedHashSet<>();
-            for (JSONObject m : loadedAutoGroupMembers) {
-                if (m == null) continue;
-                for (String key : new String[]{"media", "attachments"}) {
-                    JSONArray mm = m.optJSONArray(key);
-                    for (int j = 0; mm != null && j < mm.length(); j++) {
-                        JSONObject item = mm.optJSONObject(j);
-                        if (item == null) continue;
-                        long id = item.optLong("id", 0L);
-                        String dedup = id > 0 ? ("id:" + id) : item.optString("raw_url", item.optString("url", ""));
-                        if (dedup.isEmpty() || seenIds.add(dedup)) {
-                            combined.put(item);
-                        }
-                    }
-                }
-            }
-            if (combined.length() > 0) raw = combined;
-        }
-        if ((raw == null || raw.length() == 0) && loadedReview != null) {
-            raw = loadedReview.optJSONArray("media");
-            if (raw == null || raw.length() == 0) {
-                raw = loadedReview.optJSONArray("attachments");
-            }
-        }
-        if ((raw == null || raw.length() == 0) && loadedUnit == null && initialRawItem != null) {
-            raw = initialRawItem.optJSONArray("media");
-            if (raw == null || raw.length() == 0) {
-                raw = initialRawItem.optJSONArray("attachments");
-            }
-        }
-        List<AttachmentInfo> out = new ArrayList<>();
-        if (raw == null || raw.length() == 0) return out;
-        for (int i = 0; i < raw.length(); i++) {
-            JSONObject item = raw.optJSONObject(i);
-            AttachmentInfo info = parseAttachmentItem(item, i);
-            if (info != null) out.add(info);
-        }
-        if (commentSortMode == SimpleCommentModel.SortMode.LATEST && out.size() > 1) {
-            out.sort((a, b) -> {
-                if (a.createdAtMs != b.createdAtMs && (a.createdAtMs > 0L || b.createdAtMs > 0L)) {
-                    return Long.compare(b.createdAtMs, a.createdAtMs);
-                }
-                if (a.id != b.id && (a.id > 0L || b.id > 0L)) {
-                    return Long.compare(b.id, a.id);
-                }
-                return Integer.compare(b.order, a.order);
-            });
-        }
-        return out;
-    }
-
-    private AttachmentInfo parseAttachmentItem(JSONObject item, int order) {
-        if (item == null) return null;
-        long id = item.optLong("id", 0L);
-        String rawField = safe(item.optString("raw_url", ""));
-        String urlField = safe(item.optString("url", ""));
-        if (urlField.isEmpty()) urlField = safe(item.optString("src", ""));
-        if (urlField.isEmpty()) urlField = safe(item.optString("href", ""));
-        String candidateUrl = !rawField.isEmpty() ? rawField
-                : (!urlField.isEmpty() ? urlField : (id > 0 ? "/api/media/" + id + "/raw" : ""));
-        if (candidateUrl.isEmpty()) return null;
-        String absUrl = Links.absolute(this, candidateUrl);
-        if (absUrl.isEmpty()) return null;
-
-        String kind = safe(item.optString("kind", ""));
-        String previewKind = safe(item.optString("preview_kind", ""));
-        String mime = safe(item.optString("mime", ""));
-        if (mime.isEmpty()) mime = safe(item.optString("mime_type", ""));
-        if (mime.isEmpty()) mime = safe(item.optString("content_type", ""));
-        String caption = safe(item.optString("caption", ""));
-        if (caption.isEmpty()) caption = safe(item.optString("title", ""));
-        String cleanFileName = extractCleanAttachmentFileName(item, urlField, rawField);
-        String nameHint = !cleanFileName.isEmpty() ? cleanFileName : (!urlField.isEmpty() ? urlField : caption);
-
-        String mimeLower = mime.toLowerCase(Locale.ROOT);
-        boolean isImage = item.optBoolean("is_image", false)
-                || "image".equalsIgnoreCase(kind)
-                || mimeLower.startsWith("image/")
-                || SimpleFeedModel.isImageMedia(kind, previewKind, mime, nameHint);
-        boolean isVideo = !isImage && (MediaActivity.isVideo(kind, absUrl)
-                || MediaActivity.isVideo(kind, nameHint)
-                || mimeLower.startsWith("video/")
-                || SimpleFeedModel.isVideoMedia(kind, previewKind, mime, caption));
-
-        String mediaRef = id > 0 ? "media:" + id : MediaDownload.extractMediaRef(absUrl);
-        if (mediaRef.isEmpty()) mediaRef = MediaDownload.extractMediaRef(rawField);
-        if (mediaRef.isEmpty()) mediaRef = MediaDownload.extractMediaRef(urlField);
-
-        String resolvedKind = isImage ? "image" : (isVideo ? "video" : (kind.isEmpty() ? "file" : kind));
-        String displayTitle = !caption.isEmpty() ? caption
-                : (!cleanFileName.isEmpty() ? cleanFileName
-                : (!mediaRef.isEmpty() ? mediaRef : Labels.of(this, resolvedKind)));
-        String downloadCaption = !cleanFileName.isEmpty() ? cleanFileName : displayTitle;
-        String ext = extractAttachmentExtension(cleanFileName, caption, urlField, mime);
-        String posterUrl = safe(item.optString("poster_url", ""));
-        if (posterUrl.isEmpty()) posterUrl = safe(item.optString("thumbnail_url", ""));
-        if (posterUrl.isEmpty()) posterUrl = safe(item.optString("thumb_url", ""));
-
-        String createdRaw = safe(item.optString("created_at", ""));
-        if (createdRaw.isEmpty()) createdRaw = safe(item.optString("uploaded_at", ""));
-        if (createdRaw.isEmpty()) createdRaw = safe(item.optString("updated_at", ""));
-        if (createdRaw.isEmpty()) createdRaw = safe(item.optString("at", ""));
-        long createdAtMs = SimpleFeedModel.parseTimestampMs(createdRaw);
-
-        return new AttachmentInfo(id, absUrl, cleanFileName, displayTitle, downloadCaption,
-                mediaRef, resolvedKind, ext, posterUrl, isImage, isVideo, createdAtMs, order);
-    }
-
-    private static String extractCleanAttachmentFileName(JSONObject item, String urlField, String rawField) {
-        String direct = safe(item.optString("filename", ""));
-        if (direct.isEmpty()) direct = safe(item.optString("name", ""));
-        if (!direct.isEmpty()) return MediaDownload.stripUuidPrefix(direct);
-        String tail = decodedUrlTail(urlField);
-        if (tail.isEmpty()) tail = decodedUrlTail(rawField);
-        return tail.isEmpty() ? "" : MediaDownload.stripUuidPrefix(tail);
-    }
-
-    private static String decodedUrlTail(String url) {
-        if (url == null || url.trim().isEmpty()) return "";
-        String clean = url.trim();
-        int q = clean.indexOf('?');
-        if (q >= 0) clean = clean.substring(0, q);
-        int h = clean.indexOf('#');
-        if (h >= 0) clean = clean.substring(0, h);
-        int slash = clean.lastIndexOf('/');
-        String tail = slash >= 0 && slash + 1 < clean.length() ? clean.substring(slash + 1) : clean;
-        if (tail.isEmpty() || "raw".equalsIgnoreCase(tail) || "download".equalsIgnoreCase(tail)) return "";
-        try {
-            tail = URLDecoder.decode(tail, "UTF-8");
-        } catch (Exception ignored) {}
-        return tail.trim();
-    }
-
-    private static String extractAttachmentExtension(String fileName, String caption, String urlField, String mime) {
-        String[] candidates = {fileName, caption, decodedUrlTail(urlField)};
-        for (String c : candidates) {
-            if (c == null || c.isEmpty()) continue;
-            int dot = c.lastIndexOf('.');
-            if (dot > 0 && dot < c.length() - 1) {
-                String ext = c.substring(dot + 1).trim();
-                if (ext.length() >= 1 && ext.length() <= 6 && ext.matches("[A-Za-z0-9]+")) {
-                    return ext.toUpperCase(Locale.ROOT);
-                }
-            }
-        }
-        String cleanMime = MediaDownload.cleanMime(mime);
-        switch (cleanMime) {
-            case "application/vnd.android.package-archive": return "APK";
-            case "application/pdf": return "PDF";
-            case "application/zip": return "ZIP";
-            case "application/json": return "JSON";
-            case "text/markdown": return "MD";
-            case "text/plain": return "TXT";
-            case "text/csv": return "CSV";
-            case "image/svg+xml": return "SVG";
-            default: return "";
-        }
-    }
-
-    private AttachmentInfo findAttachmentById(long mediaId) {
-        if (mediaId <= 0) return null;
-        for (AttachmentInfo info : collectAttachmentItems()) {
-            if (info.id == mediaId || ("media:" + mediaId).equals(info.mediaRef)) {
-                return info;
-            }
-        }
-        return null;
+    private List<SimpleDetailAttachmentsSection.AttachmentInfo> collectAttachmentItems() {
+        return SimpleDetailAttachmentsSection.collect(this);
     }
 
     private void paintAttachmentsSection() {
         if (attachmentsHostContainer == null) return;
         attachmentsHostContainer.removeAllViews();
-        List<AttachmentInfo> attachments = collectAttachmentItems();
+        List<SimpleDetailAttachmentsSection.AttachmentInfo> attachments = collectAttachmentItems();
         if (attachments.isEmpty()) return;
-        attachmentsHostContainer.addView(buildAttachmentsSection(attachments), Ui.lp(Ui.MATCH, Ui.WRAP));
+        attachmentsHostContainer.addView(
+                SimpleDetailAttachmentsSection.buildSection(this, attachments), Ui.lp(Ui.MATCH, Ui.WRAP));
     }
 
-    private View buildAttachmentsSection(List<AttachmentInfo> attachments) {
-        LinearLayout section = Ui.column(this);
-
-        LinearLayout header = Ui.row(this);
-        header.setGravity(Gravity.CENTER_VERTICAL);
-        header.addView(Ui.label(this, getString(R.string.simple_detail_attachments),
-                14.5f, ZhihuReviewCardView.zhihuTitle(this), true), Ui.lp(Ui.WRAP, Ui.WRAP));
-        TextView countBadge = Ui.oneLine(Ui.mediumLabel(this, String.valueOf(attachments.size()),
-                11.5f, ZhihuReviewCardView.zhihuBlue(this)));
-        countBadge.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuBlueSoft(this), 0, this, 999));
-        countBadge.setPadding(Ui.dp(this, 7), Ui.dp(this, 1.5f), Ui.dp(this, 7), Ui.dp(this, 1.5f));
-        header.addView(countBadge, Ui.margins(this, Ui.WRAP, Ui.WRAP, 6, 0, 0, 0));
-        header.addView(new View(this), Ui.lp(0, 1, 1f));
-        if (attachments.size() > 1) {
-            header.addView(buildCommentSortToggle(), Ui.lp(Ui.WRAP, Ui.WRAP));
-        }
-        section.addView(header, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, 10));
-
-        appendAttachmentRows(section, attachments);
-        return section;
+    private void appendAttachmentRows(
+            LinearLayout section, List<SimpleDetailAttachmentsSection.AttachmentInfo> attachments) {
+        SimpleDetailAttachmentsSection.appendRows(this, section, attachments);
     }
 
-    private void appendAttachmentRows(LinearLayout section, List<AttachmentInfo> attachments) {
-        String projScope = effectiveProjectId();
-        for (int i = 0; i < attachments.size(); i++) {
-            final AttachmentInfo info = attachments.get(i);
-            LinearLayout row = Ui.row(this);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuNestedReplyBg(this), Ui.border(this), this, 10));
-            row.setPadding(Ui.dp(this, 8), Ui.dp(this, 8), Ui.dp(this, 4), Ui.dp(this, 8));
-
-            // Left 48x36dp rounded thumbnail / video poster / extension pill badge
-            FrameLayout thumbBox = new FrameLayout(this);
-            thumbBox.setClipToOutline(true);
-            if (info.isImage && !"SVG".equals(info.ext)) {
-                thumbBox.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuPillBg(this), 0, this, 6));
-                ImageView thumb = new ImageView(this);
-                thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
-                thumb.setContentDescription(info.displayTitle);
-                thumbBox.addView(thumb, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
-                Images.loadForProject(this, api, session, projScope, info.absUrl, 240, thumb);
-            } else if (info.isVideo) {
-                thumbBox.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuPillBg(this), 0, this, 6));
-                ImageView thumb = new ImageView(this);
-                thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
-                thumb.setBackground(ZhihuReviewCardView.videoTileGradient(this));
-                thumb.setContentDescription(info.displayTitle);
-                thumbBox.addView(thumb, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
-                String poster = !info.posterUrl.isEmpty() ? info.posterUrl : Images.videoThumbUrl(info.absUrl);
-                if (!poster.isEmpty()) {
-                    Images.loadForProject(this, api, session, projScope,
-                            Links.absolute(this, poster), 240, thumb);
-                }
-                FrameLayout playCircle = new FrameLayout(this);
-                GradientDrawable circle = new GradientDrawable();
-                circle.setShape(GradientDrawable.OVAL);
-                circle.setColor(0xA60F172A);
-                playCircle.setBackground(circle);
-                ImageView playIcon = new ImageView(this);
-                playIcon.setImageResource(R.drawable.ic_web_play);
-                playIcon.setColorFilter(Color.WHITE);
-                playIcon.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-                int pPad = Ui.dp(this, 4);
-                playIcon.setPadding(pPad, pPad, pPad, pPad);
-                playCircle.addView(playIcon, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
-                thumbBox.addView(playCircle, new FrameLayout.LayoutParams(
-                        Ui.dp(this, 20), Ui.dp(this, 20), Gravity.CENTER));
-            } else if (!info.ext.isEmpty()) {
-                int badgeFg;
-                int badgeBg;
-                if ("APK".equals(info.ext)) {
-                    badgeFg = Ui.ok(this);
-                    badgeBg = Ui.okSoft(this);
-                } else if ("PDF".equals(info.ext)) {
-                    badgeFg = Ui.warn(this);
-                    badgeBg = Ui.warnSoft(this);
-                } else {
-                    badgeFg = ZhihuReviewCardView.zhihuBlue(this);
-                    badgeBg = ZhihuReviewCardView.zhihuBlueSoft(this);
-                }
-                thumbBox.setBackground(Ui.rounded(badgeBg, 0, this, 6));
-                String badgeText = info.ext.length() > 4 ? info.ext.substring(0, 4) : info.ext;
-                TextView extBadge = Ui.oneLine(Ui.label(this, badgeText, 10.5f, badgeFg, true));
-                extBadge.setGravity(Gravity.CENTER);
-                extBadge.setLetterSpacing(0.03f);
-                thumbBox.addView(extBadge, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
-            } else {
-                thumbBox.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuPillBg(this), 0, this, 6));
-                ImageView fileIcon = new ImageView(this);
-                fileIcon.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-                fileIcon.setImageResource(R.drawable.ic_web_overview);
-                fileIcon.setColorFilter(ZhihuReviewCardView.zhihuMuted(this));
-                int fPad = Ui.dp(this, 8);
-                fileIcon.setPadding(fPad, fPad, fPad, fPad);
-                fileIcon.setContentDescription(info.displayTitle);
-                thumbBox.addView(fileIcon, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
-            }
-            row.addView(thumbBox, Ui.margins(this, Ui.dp(this, 48), Ui.dp(this, 36), 0, 0, 10, 0));
-
-            // Middle column: filename/caption + muted subtitle
-            LinearLayout textCol = Ui.column(this);
-            TextView titleTv = Ui.oneLine(Ui.mediumLabel(this, info.displayTitle, 13.5f,
-                    ZhihuReviewCardView.zhihuTitle(this)));
-            titleTv.setEllipsize(TextUtils.TruncateAt.END);
-            textCol.addView(titleTv, Ui.lp(Ui.MATCH, Ui.WRAP));
-
-            String subText = info.subtitle(this);
-            if (!subText.isEmpty()) {
-                TextView subTv = Ui.oneLine(Ui.label(this, subText, 11.5f,
-                        ZhihuReviewCardView.zhihuMuted(this), false));
-                subTv.setEllipsize(TextUtils.TruncateAt.END);
-                textCol.addView(subTv, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 2, 0, 0));
-            }
-            row.addView(textCol, Ui.lp(0, Ui.WRAP, 1));
-
-            Runnable openRunnable = () -> {
-                if (info.isImage || info.isVideo) {
-                    startActivity(MediaActivity.intent(
-                            this, info.absUrl, info.displayTitle,
-                            info.isImage ? "image" : "video", projScope));
-                } else {
-                    MediaDownload.openWith(this, info.absUrl, info.downloadCaption, info.resolvedKind, projScope);
-                }
-            };
-
-            Ui.clickable(row, v -> openRunnable.run());
-            MediaMenu.attach(this, row, info.absUrl, info.downloadCaption, info.resolvedKind,
-                    info.mediaRef, true, openRunnable, null, projScope);
-
-            // Right actions: Download + More
-            ImageView downloadBtn = attachmentActionIcon(
-                    R.drawable.ic_web_download,
-                    ZhihuReviewCardView.zhihuBlue(this),
-                    getString(R.string.media_action_download),
-                    v -> MediaDownload.download(
-                            this, info.absUrl, info.downloadCaption, info.resolvedKind, projScope));
-            row.addView(downloadBtn, Ui.lp(Ui.dp(this, 36), Ui.dp(this, 36)));
-
-            ImageView moreBtn = attachmentActionIcon(
-                    R.drawable.ic_web_more,
-                    ZhihuReviewCardView.zhihuMuted(this),
-                    getString(R.string.media_action_more),
-                    v -> MediaMenu.show(this, new MediaMenu.Item(
-                            info.absUrl, info.downloadCaption, info.resolvedKind, info.mediaRef,
-                            true, openRunnable, null, projScope)));
-            row.addView(moreBtn, Ui.lp(Ui.dp(this, 36), Ui.dp(this, 36)));
-
-            section.addView(row, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, i < attachments.size() - 1 ? 7 : 0));
-        }
-    }
-
-    private ImageView attachmentActionIcon(int iconRes, int tint, String desc, View.OnClickListener click) {
-        ImageView view = new ImageView(this);
-        view.setImageResource(iconRes);
-        view.setColorFilter(tint);
-        view.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-        int pad = Ui.dp(this, 9);
-        view.setPadding(pad, pad, pad, pad);
-        view.setContentDescription(desc);
-        view.setTooltipText(desc);
-        Ui.clickable(view, click);
-        return view;
-    }
-
-    private void paintZhihuComments() {
+    void paintZhihuComments() {
         if (commentsHostContainer != null) {
             paintZhihuCommentsInto(commentsHostContainer, true);
         }
@@ -2373,68 +1739,14 @@ public class SimpleFeedDetailActivity extends BaseActivity {
     }
 
     private void paintZhihuCommentsInto(LinearLayout container, boolean showHeader) {
-        if (container == null) return;
-        container.removeAllViews();
-        container.setBackgroundColor(ZhihuReviewCardView.zhihuSurface(this));
-        if (showHeader) {
-            container.setPadding(Ui.dp(this, 18), Ui.dp(this, 16), Ui.dp(this, 18), Ui.dp(this, 18));
-        } else {
-            container.setPadding(Ui.dp(this, 16), Ui.dp(this, 10), Ui.dp(this, 16), Ui.dp(this, 20));
-        }
-
-        SimpleCommentModel.GroupedComments grouped = SimpleCommentModel.group(latestComments, commentSortMode);
-
-        if (showHeader) {
-            LinearLayout head = Ui.row(this);
-            head.setGravity(Gravity.CENTER_VERTICAL);
-            head.addView(Ui.label(this, getString(R.string.simple_comments_title) + "  " + grouped.totalCount,
-                    15.5f, ZhihuReviewCardView.zhihuTitle(this), true), Ui.lp(0, Ui.WRAP, 1));
-            if (grouped.totalCount > 1) {
-                head.addView(buildCommentSortToggle(), Ui.lp(Ui.WRAP, Ui.WRAP));
-            }
-            container.addView(head, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, 12));
-        }
-
-        if (grouped.isEmpty()) {
-            container.addView(Ui.label(this, getString(R.string.ni_comment_empty),
-                    13.5f, ZhihuReviewCardView.zhihuMuted(this), false));
-            return;
-        }
-
-        // Render all top-level threads directly (active first, then resolved) so tapping from a
-        // new-comment notification never lands on a collapsed/empty view. Resolved threads fold
-        // only their child replies by default.
-        List<SimpleCommentModel.CommentThread> allThreads = new ArrayList<>(
-                grouped.activeThreads.size() + grouped.resolvedThreads.size());
-        allThreads.addAll(grouped.activeThreads);
-        allThreads.addAll(grouped.resolvedThreads);
-        for (int i = 0; i < allThreads.size(); i++) {
-            SimpleCommentModel.CommentThread thread = allThreads.get(i);
-            View tv = buildZhihuThread(thread);
-            if (thread.isResolvedThread()) tv.setAlpha(0.86f);
-            container.addView(tv);
-            if (i < allThreads.size() - 1) {
-                container.addView(Ui.divider(this),
-                        Ui.margins(this, Ui.MATCH, Ui.hairline(this), 38, 10, 0, 10));
-            }
-        }
+        SimpleDetailCommentsSection.paintInto(this, container, showHeader);
     }
 
-    /** Zhihu classic {@code 默认 | 最新} global sort toggle pill shared across comments &amp; attachments. */
-    private View buildCommentSortToggle() {
-        LinearLayout box = Ui.row(this);
-        box.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuPillBg(this), 0, this, 999));
-        box.setPadding(Ui.dp(this, 2.5f), Ui.dp(this, 2.5f), Ui.dp(this, 2.5f), Ui.dp(this, 2.5f));
-        box.addView(commentSortOption(R.string.simple_comment_sort_default,
-                commentSortMode == SimpleCommentModel.SortMode.DEFAULT,
-                () -> applyGlobalSortMode(SimpleCommentModel.SortMode.DEFAULT)));
-        box.addView(commentSortOption(R.string.simple_comment_sort_latest,
-                commentSortMode == SimpleCommentModel.SortMode.LATEST,
-                () -> applyGlobalSortMode(SimpleCommentModel.SortMode.LATEST)));
-        return box;
+    View buildCommentSortToggle() {
+        return SimpleDetailCommentsSection.buildSortToggle(this);
     }
 
-    private void applyGlobalSortMode(SimpleCommentModel.SortMode nextMode) {
+    void applyGlobalSortMode(SimpleCommentModel.SortMode nextMode) {
         if (commentSortMode == nextMode) return;
         commentSortMode = nextMode;
         UiModeStore.setContentSortMode(this, nextMode);
@@ -2445,835 +1757,27 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         }
     }
 
-    private View commentSortOption(int labelRes, boolean active, Runnable onTap) {
-        TextView btn = Ui.oneLine(Ui.label(this, getString(labelRes), 11.5f,
-                active ? ZhihuReviewCardView.zhihuTitle(this) : ZhihuReviewCardView.zhihuMuted(this),
-                active));
-        btn.setGravity(Gravity.CENTER);
-        btn.setPadding(Ui.dp(this, 10), Ui.dp(this, 3.5f), Ui.dp(this, 10), Ui.dp(this, 3.5f));
-        btn.setBackground(active ? Ui.rounded(ZhihuReviewCardView.zhihuSurface(this), 0, this, 999) : null);
-        Ui.clickable(btn, v -> onTap.run());
-        return btn;
-    }
-
-    private View buildZhihuThread(SimpleCommentModel.CommentThread thread) {
-        LinearLayout container = Ui.column(this);
-        SimpleCommentModel.CommentNode root = thread.root;
-        container.addView(buildZhihuCommentRow(root, false, root.id));
-
-        if (!thread.replies.isEmpty()) {
-            boolean collapseByDefault = thread.shouldCollapseRepliesByDefault();
-            boolean expanded = expandedReplyThreads.contains(root.id);
-            List<SimpleCommentModel.CommentNode> shown = thread.visibleReplies(expanded);
-
-            LinearLayout nestedBox = Ui.column(this);
-            nestedBox.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuNestedReplyBg(this), 0, this, 8));
-            nestedBox.setPadding(Ui.dp(this, 11), Ui.dp(this, 8), Ui.dp(this, 11), Ui.dp(this, 8));
-
-            for (int i = 0; i < shown.size(); i++) {
-                nestedBox.addView(buildZhihuCommentRow(shown.get(i), true, root.id));
-                if (i < shown.size() - 1) {
-                    nestedBox.addView(Ui.divider(this),
-                            Ui.margins(this, Ui.MATCH, Ui.hairline(this), 0, 6, 0, 6));
-                }
-            }
-
-            int hidden = thread.hiddenReplyCount();
-            if (collapseByDefault && hidden > 0) {
-                String toggleText = expanded
-                        ? getString(R.string.simple_comment_collapse_replies)
-                        : getString(R.string.simple_comment_expand_resolved_replies, hidden);
-                TextView toggleReplies = Ui.mediumLabel(this, toggleText,
-                        12.5f, ZhihuReviewCardView.zhihuBlue(this));
-                toggleReplies.setPadding(0, shown.isEmpty() ? Ui.dp(this, 2) : Ui.dp(this, 8),
-                        Ui.dp(this, 8), Ui.dp(this, 2));
-                Ui.clickable(toggleReplies, v -> {
-                    if (expanded) expandedReplyThreads.remove(root.id);
-                    else expandedReplyThreads.add(root.id);
-                    paintZhihuComments();
-                });
-                nestedBox.addView(toggleReplies);
-            }
-            container.addView(nestedBox, Ui.margins(this, Ui.MATCH, Ui.WRAP, 36, 6, 0, 2));
-        }
-        return container;
-    }
-
-    private View buildZhihuCommentRow(SimpleCommentModel.CommentNode node, boolean isNested, long rootThreadId) {
-        LinearLayout row = Ui.row(this);
-        row.setGravity(Gravity.TOP);
-
-        String author = node.authorName.isEmpty()
-                ? getString(node.isAgent ? R.string.ni_comment_agent : R.string.oe_unassigned)
-                : node.authorName;
-        boolean canMutateUnit = ((targetKind == SimpleFeedModel.TargetKind.UNIT && !unitUid.isEmpty())
-                || (targetKind == SimpleFeedModel.TargetKind.REVIEW_GROUP && !reviewGroupId.isEmpty()))
-                && !session.isReadOnly() && node.id > 0;
-        Runnable openReply = canMutateUnit
-                ? () -> {
-                    if (targetKind == SimpleFeedModel.TargetKind.REVIEW_GROUP) {
-                        openCommentComposer(true, -1L, -1L, "", "");
-                    } else {
-                        showReplyDialog(node.id, rootThreadId, author, node.body);
-                    }
-                } : null;
-        Runnable openActionSheet = () -> showCommentActionSheet(node, isNested, rootThreadId, author, canMutateUnit);
-
-        if (!isNested) {
-            row.addView(AvatarViews.create(this, author, node.rawAuthor, node.isAgent, 28),
-                    Ui.margins(this, Ui.dp(this, 28), Ui.dp(this, 28), 0, 2, 10, 0));
-        }
-
-        LinearLayout col = Ui.column(this);
-        // Header: author (or "AuthorA 回复 AuthorB") + AI badge + outcome badge + resolved badge
-        LinearLayout meta = Ui.row(this);
-        meta.setGravity(Gravity.CENTER_VERTICAL);
-        String headerLabel = (isNested && !node.replyToAuthor.isEmpty())
-                ? getString(R.string.simple_comment_reply_inline, author, node.replyToAuthor)
-                : author;
-        TextView headerTv = Ui.oneLine(Ui.label(this, headerLabel, isNested ? 12.5f : 13.5f,
-                node.isAgent ? ZhihuReviewCardView.zhihuBlue(this) : ZhihuReviewCardView.zhihuTitle(this),
-                true));
-        if (node.isAgent) {
-            meta.addView(headerTv, Ui.lp(Ui.WRAP, Ui.WRAP));
-            meta.addView(AvatarViews.aiBadge(this), Ui.margins(this, Ui.WRAP, Ui.WRAP, 5, 0, 0, 0));
-            meta.addView(new View(this), Ui.lp(0, 1, 1));
-        } else {
-            meta.addView(headerTv, Ui.lp(0, Ui.WRAP, 1));
-        }
-
-        if (!isNested && node.resolved) {
-            meta.addView(Ui.chip(this, getString(R.string.simple_comment_resolved_badge),
-                    ZhihuReviewCardView.zhihuMuted(this), ZhihuReviewCardView.zhihuPillBg(this)));
-        }
-        if ("accepted".equals(node.kind) || "sent_back".equals(node.kind) || "decided".equals(node.kind)) {
-            int fg = "sent_back".equals(node.kind) ? Ui.warn(this)
-                    : "accepted".equals(node.kind) ? Ui.ok(this) : ZhihuReviewCardView.zhihuBlue(this);
-            int soft = "sent_back".equals(node.kind) ? Ui.warnSoft(this)
-                    : "accepted".equals(node.kind) ? Ui.okSoft(this) : ZhihuReviewCardView.zhihuBlueSoft(this);
-            meta.addView(Ui.chip(this, ReviewUi.outcome(this, node.kind), fg, soft));
-        }
-        col.addView(meta);
-
-        // Comment body with long-comment folding (>500 chars or >10 lines)
-        if (!node.body.isEmpty()) {
-            boolean bodyExpanded = expandedLongComments.contains(node.id);
-            if (node.isLong && !bodyExpanded) {
-                TextView folded = Ui.label(this, MarkdownView.spannedPreview(this, node.body),
-                        isNested ? 13.5f : 14.5f, ZhihuReviewCardView.zhihuBody(this), false);
-                folded.setMaxLines(8);
-                folded.setEllipsize(TextUtils.TruncateAt.END);
-                folded.setLineSpacing(Ui.dp(this, 3), 1f);
-                if (openReply != null) Ui.clickable(folded, v -> openReply.run());
-                ActionSheet.bindLongPress(folded, openActionSheet);
-                col.addView(folded, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 4, 0, 2));
-
-                TextView expand = Ui.mediumLabel(this, getString(R.string.simple_comment_expand_body),
-                        12.5f, ZhihuReviewCardView.zhihuBlue(this));
-                expand.setPadding(0, Ui.dp(this, 2), Ui.dp(this, 10), Ui.dp(this, 2));
-                Ui.clickable(expand, v -> {
-                    expandedLongComments.add(node.id);
-                    paintZhihuComments();
-                });
-                col.addView(expand, Ui.lp(Ui.WRAP, Ui.WRAP));
-            } else {
-                // If node has extracted media, render our crisp rounded media strip right below instead of oversized inline figures
-                LinearLayout md = MarkdownView.render(this, node.body, this::handleSimpleLink,
-                        node.hasMedia() ? null : this::loadSimpleMarkdownImage);
-                prepareCommentMarkdownInteractions(md, openReply, openActionSheet);
-                col.addView(md, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 4, 0, 2));
-                if (node.isLong) {
-                    TextView collapse = Ui.mediumLabel(this, getString(R.string.simple_comment_collapse_body),
-                            12.5f, ZhihuReviewCardView.zhihuBlue(this));
-                    collapse.setPadding(0, Ui.dp(this, 2), Ui.dp(this, 10), Ui.dp(this, 2));
-                    Ui.clickable(collapse, v -> {
-                        expandedLongComments.remove(node.id);
-                        paintZhihuComments();
-                    });
-                    col.addView(collapse, Ui.lp(Ui.WRAP, Ui.WRAP));
-                }
-            }
-        }
-
-        // Inline comment media previews (tap opens full-screen MediaActivity)
-        if (node.hasMedia()) {
-            col.addView(buildCommentMediaStrip(node.media, author),
-                    Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 6, 0, 4));
-        }
-
-        // Bottom action strip: timestamp · 回复 · 解决/重开
-        LinearLayout actions = Ui.row(this);
-        actions.setGravity(Gravity.CENTER_VERTICAL);
-        String ago = Fmt.ago(this, node.createdAt);
-        if (!ago.isEmpty()) {
-            actions.addView(Ui.label(this, ago, 11.5f, ZhihuReviewCardView.zhihuMuted(this), false),
-                    Ui.margins(this, Ui.WRAP, Ui.WRAP, 0, 0, 14, 0));
-        }
-        if (canMutateUnit) {
-            TextView replyBtn = Ui.mediumLabel(this, getString(R.string.simple_comment_reply),
-                    12f, ZhihuReviewCardView.zhihuMuted(this));
-            replyBtn.setPadding(Ui.dp(this, 2), Ui.dp(this, 3), Ui.dp(this, 12), Ui.dp(this, 3));
-            Ui.clickable(replyBtn, v -> openReply.run());
-            actions.addView(replyBtn);
-
-            if (!isNested && !node.isAgent) {
-                TextView resolveBtn = Ui.mediumLabel(this,
-                        getString(node.resolved ? R.string.simple_comment_reopen : R.string.simple_comment_resolve),
-                        12f, node.resolved ? ZhihuReviewCardView.zhihuMuted(this) : Ui.ok(this));
-                resolveBtn.setPadding(Ui.dp(this, 2), Ui.dp(this, 3), Ui.dp(this, 10), Ui.dp(this, 3));
-                Ui.clickable(resolveBtn, v -> toggleResolveComment(node.id, !node.resolved));
-                actions.addView(resolveBtn);
-            }
-        }
-        col.addView(actions, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 4, 0, 0));
-
-        row.addView(col, Ui.lp(0, Ui.WRAP, 1));
-        if (openReply != null) Ui.clickable(row, v -> openReply.run());
-        ActionSheet.bindLongPress(row, openActionSheet);
-        return row;
-    }
-
-    /** Ensures comment Markdown views forward taps to reply & long-presses to the Zhihu ActionSheet. */
-    private void prepareCommentMarkdownInteractions(View view, Runnable onTap, Runnable onLongPress) {
-        if (view instanceof TextView) {
-            TextView tv = (TextView) view;
-            tv.setTextIsSelectable(false);
-            CharSequence cs = tv.getText();
-            boolean hasClickableLinks = cs instanceof Spanned
-                    && ((Spanned) cs).getSpans(0, cs.length(), ClickableSpan.class).length > 0;
-            if (!hasClickableLinks) {
-                tv.setMovementMethod(null);
-                if (onTap != null) Ui.clickable(tv, v -> onTap.run());
-            } else {
-                tv.setMovementMethod(android.text.method.LinkMovementMethod.getInstance());
-                tv.setLinksClickable(true);
-            }
-            ActionSheet.bindLongPress(tv, onLongPress);
-        } else if (view instanceof ViewGroup) {
-            ViewGroup vg = (ViewGroup) view;
-            for (int i = 0; i < vg.getChildCount(); i++) {
-                prepareCommentMarkdownInteractions(vg.getChildAt(i), onTap, onLongPress);
-            }
-        }
-    }
-
-    /** Compact rounded thumbnail strip for comment images/videos; tap opens {@link MediaActivity}. */
-    private View buildCommentMediaStrip(List<SimpleFeedModel.MediaRef> media, String fallbackCaption) {
-        HorizontalScrollView scroller = new HorizontalScrollView(this);
-        scroller.setHorizontalScrollBarEnabled(false);
-        LinearLayout row = Ui.row(this);
-        String projScope = effectiveProjectId();
-        boolean single = media.size() == 1;
-        int w = Ui.dp(this, single ? 104 : 76);
-        int h = Ui.dp(this, single ? 74 : 58);
-
-        for (int i = 0; i < media.size(); i++) {
-            final int idx = i;
-            SimpleFeedModel.MediaRef ref = media.get(i);
-            FrameLayout tile = new FrameLayout(this);
-            tile.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuPillBg(this), 0, this, 6));
-            tile.setClipToOutline(true);
-
-            ImageView iv = new ImageView(this);
-            iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            iv.setContentDescription(ref.caption.isEmpty() ? fallbackCaption : ref.caption);
-            tile.addView(iv, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
-
-            if (ref.isVideo) {
-                if (!ref.posterUrl.isEmpty()) {
-                    Images.loadForProject(this, api, session, projScope,
-                            Links.absolute(this, ref.posterUrl), 320, iv);
-                } else {
-                    iv.setBackground(ZhihuReviewCardView.videoTileGradient(this));
-                }
-                TextView play = Ui.label(this, "▶", 12f, Color.WHITE, true);
-                play.setGravity(Gravity.CENTER);
-                GradientDrawable circle = new GradientDrawable();
-                circle.setShape(GradientDrawable.OVAL);
-                circle.setColor(0xA60F172A);
-                play.setBackground(circle);
-                tile.addView(play, new FrameLayout.LayoutParams(
-                        Ui.dp(this, 26), Ui.dp(this, 26), Gravity.CENTER));
-            } else if (!ref.url.isEmpty()) {
-                Images.loadForProject(this, api, session, projScope,
-                        Links.absolute(this, ref.url), 320, iv);
-            }
-
-            Ui.clickable(tile, v -> ZhihuReviewCardView.openMediaPreview(
-                    this, media, idx, fallbackCaption, projScope));
-            row.addView(tile, Ui.margins(this, w, h, 0, 0, 6, 0));
-        }
-        scroller.addView(row);
-        return scroller;
-    }
-
-    /** Long-press Zhihu native ActionSheet on comments: Reply / Copy / Resolve or Reopen. */
-    private void showCommentActionSheet(
-            SimpleCommentModel.CommentNode node,
-            boolean isNested,
-            long rootThreadId,
-            String author,
-            boolean canMutateUnit) {
-        ActionSheet.Builder sheet = ActionSheet.with(this)
-                .title(author);
-        String preview = SimpleFeedModel.foldExcerpt(node.body, 80);
-        if (!preview.isEmpty()) sheet.subtitle(preview);
-
-        if (canMutateUnit) {
-            sheet.add(ActionSheet.Item.of(
-                    "reply",
-                    getString(R.string.simple_comment_reply_to, author),
-                    R.drawable.ic_web_reply,
-                    1,
-                    () -> showReplyDialog(node.id, rootThreadId, author, node.body)));
-        }
-        if (!node.body.isEmpty()) {
-            sheet.add(ActionSheet.Item.of(
-                    "copy",
-                    getString(R.string.simple_comment_copy),
-                    R.drawable.ic_web_copy,
-                    1,
-                    () -> {
-                        if (ActionSheet.copyToClipboard(this, "comment", node.body)) {
-                            toast(getString(R.string.simple_comment_copied));
-                        }
-                    }));
-        }
-        if (canMutateUnit && !isNested && !node.isAgent) {
-            sheet.add(ActionSheet.Item.of(
-                    "resolve",
-                    getString(node.resolved
-                            ? R.string.simple_comment_mark_reopen
-                            : R.string.simple_comment_mark_resolved),
-                    node.resolved ? R.drawable.ic_web_undo : R.drawable.ic_web_decision,
-                    2,
-                    () -> toggleResolveComment(node.id, !node.resolved)));
-        }
-        sheet.show();
-    }
-
-    private void showReplyDialog(long replyToId, long rootThreadId, String targetAuthor, String targetBody) {
+    void showReplyDialog(long replyToId, long rootThreadId, String targetAuthor, String targetBody) {
         openCommentComposer(false, replyToId, rootThreadId, targetAuthor, targetBody);
     }
 
-    /**
-     * Zhihu-style bottom-docked reply & comment composer floating right above the soft keyboard
-     * with user avatar, expandable multiline box, {@code @} mention trigger, multi-image local
-     * gallery picker + live removable thumbnail strip, and capsule {@code 发布} submit button.
-     */
-    private void openCommentComposer(
+    void openCommentComposer(
             boolean isReviewGroup,
             long replyToId,
             long rootThreadId,
             String targetAuthor,
             String targetBody) {
-        if (session == null || session.isReadOnly()) return;
-        if (isReviewGroup && reviewGroupId.isEmpty()) return;
-        if (!isReviewGroup && unitUid.isEmpty()) return;
-
-        if (activeComposerDialog != null) {
-            try { activeComposerDialog.dismiss(); } catch (Exception ignored) {}
-            activeComposerDialog = null;
-        }
-        pendingComposerImages.clear();
-        composerSending = false;
-
-        final AppCompatDialog dialog = new AppCompatDialog(this);
-        dialog.supportRequestWindowFeature(Window.FEATURE_NO_TITLE);
-        dialog.setCanceledOnTouchOutside(true);
-        activeComposerDialog = dialog;
-
-        LinearLayout sheet = Ui.column(this);
-        GradientDrawable fill = new GradientDrawable();
-        fill.setColor(ZhihuReviewCardView.zhihuSurface(this));
-        float r = Ui.dp(this, 16);
-        fill.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
-        fill.setStroke(Ui.hairline(this), Ui.border(this));
-        sheet.setBackground(fill);
-        sheet.setPadding(Ui.dp(this, 14), Ui.dp(this, 12), Ui.dp(this, 14), Ui.dp(this, 12));
-
-        // Optional 1-line muted quoted parent pill when replying to a comment
-        String cleanAuthor = safe(targetAuthor);
-        if (replyToId > 0 && !cleanAuthor.isEmpty()) {
-            String quoted = SimpleFeedModel.foldExcerpt(targetBody, 72);
-            String quoteLabel = quoted.isEmpty()
-                    ? getString(R.string.simple_comment_reply_to, cleanAuthor)
-                    : getString(R.string.simple_composer_reply_quote, cleanAuthor, quoted);
-            TextView quotePill = Ui.oneLine(Ui.label(this, quoteLabel, 12f,
-                    ZhihuReviewCardView.zhihuMuted(this), false));
-            quotePill.setEllipsize(TextUtils.TruncateAt.END);
-            quotePill.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuNestedReplyBg(this), 0, this, 8));
-            quotePill.setPadding(Ui.dp(this, 10), Ui.dp(this, 5), Ui.dp(this, 10), Ui.dp(this, 5));
-            sheet.addView(quotePill, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, 8));
-        }
-
-        // Inline @ mention member suggestion host (appears directly above inputCard when typing @)
-        LinearLayout mentionHost = Ui.column(this);
-        mentionHost.setVisibility(View.GONE);
-        sheet.addView(mentionHost, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, 8));
-
-        // Main rounded input card (24dp avatar + multiline EditText + top-right expand toggle)
-        int inputBoxBg = Ui.isDark(this)
-                ? Ui.color(this, R.color.ark_input)
-                : ZhihuReviewCardView.zhihuPillBg(this);
-        LinearLayout inputCard = Ui.row(this);
-        inputCard.setGravity(Gravity.TOP);
-        inputCard.setBackground(Ui.rounded(inputBoxBg, 0, this, 12));
-        inputCard.setPadding(Ui.dp(this, 10), Ui.dp(this, 10), Ui.dp(this, 8), Ui.dp(this, 10));
-
-        String meDisplay = MainActivity.displayUser(session);
-        View avatar = ZhihuReviewCardView.monogramAvatar(this, meDisplay, 24);
-        inputCard.addView(avatar, Ui.margins(this, Ui.dp(this, 24), Ui.dp(this, 24), 0, 2, 8, 0));
-
-        final EditText input = new EditText(this);
-        input.setBackground(null);
-        input.setTextSize(15f);
-        input.setTextColor(ZhihuReviewCardView.zhihuTitle(this));
-        input.setHintTextColor(ZhihuReviewCardView.zhihuMuted(this));
-        input.setGravity(Gravity.TOP | Gravity.START);
-        input.setInputType(InputType.TYPE_CLASS_TEXT
-                | InputType.TYPE_TEXT_FLAG_MULTI_LINE
-                | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
-        input.setMinLines(3);
-        input.setMaxLines(3);
-        input.setMinHeight(Ui.dp(this, 68));
-        input.setPadding(0, Ui.dp(this, 1), Ui.dp(this, 4), Ui.dp(this, 2));
-        input.setLineSpacing(0f, 1.25f);
-        String hintText = (replyToId > 0 && !cleanAuthor.isEmpty())
-                ? getString(R.string.simple_composer_reply_hint, meDisplay, cleanAuthor)
-                : getString(R.string.simple_action_comment_hint);
-        input.setHint(hintText);
-        inputCard.addView(input, Ui.lp(0, Ui.WRAP, 1f));
-
-        final boolean[] expanded = {false};
-        final ImageView expandBtn = new ImageView(this);
-        expandBtn.setImageResource(R.drawable.ic_zhihu_expand);
-        expandBtn.setColorFilter(ZhihuReviewCardView.zhihuMuted(this));
-        expandBtn.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-        int expPad = Ui.dp(this, 5);
-        expandBtn.setPadding(expPad, expPad, expPad, expPad);
-        expandBtn.setContentDescription(getString(R.string.simple_composer_expand_desc));
-        Ui.clickable(expandBtn, v -> {
-            expanded[0] = !expanded[0];
-            if (expanded[0]) {
-                input.setMinLines(7);
-                input.setMaxLines(7);
-                input.setMinHeight(Ui.dp(this, 160));
-                expandBtn.setColorFilter(ZhihuReviewCardView.zhihuBlue(this));
-            } else {
-                input.setMinLines(3);
-                input.setMaxLines(3);
-                input.setMinHeight(Ui.dp(this, 68));
-                expandBtn.setColorFilter(ZhihuReviewCardView.zhihuMuted(this));
-            }
-            input.requestLayout();
-        });
-        inputCard.addView(expandBtn, Ui.lp(Ui.dp(this, 28), Ui.dp(this, 28)));
-        sheet.addView(inputCard, Ui.lp(Ui.MATCH, Ui.WRAP));
-
-        // Attached image preview strip (visible when >= 1 local image is attached)
-        composerImageStripScroll = new HorizontalScrollView(this);
-        composerImageStripScroll.setHorizontalScrollBarEnabled(false);
-        composerImageStripScroll.setVisibility(View.GONE);
-        composerImageStripRow = Ui.row(this);
-        composerImageStripScroll.addView(composerImageStripRow,
-                new FrameLayout.LayoutParams(Ui.WRAP, Ui.WRAP));
-        sheet.addView(composerImageStripScroll, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 10, 0, 0));
-
-        // Bottom toolbar row: [@] [Image] ... [发布]
-        LinearLayout toolbar = Ui.row(this);
-        toolbar.setGravity(Gravity.CENTER_VERTICAL);
-
-        final MentionPicker mentionPicker =
-                MentionPicker.attach(this, input, effectiveProjectId(), mentionHost);
-
-        TextView mentionBtn = Ui.mediumLabel(this, "@", 20f, ZhihuReviewCardView.zhihuMuted(this));
-        mentionBtn.setGravity(Gravity.CENTER);
-        mentionBtn.setContentDescription(getString(R.string.simple_composer_mention_desc));
-        Ui.clickable(mentionBtn, v -> {
-            if (composerSending) return;
-            MentionPicker.insertTriggerAtCursor(input);
-            if (mentionPicker != null) mentionPicker.refreshNow();
-        });
-        toolbar.addView(mentionBtn, Ui.lp(Ui.dp(this, 36), Ui.dp(this, 36)));
-
-        composerImageBtn = new ImageView(this);
-        composerImageBtn.setImageResource(R.drawable.ic_zhihu_image);
-        composerImageBtn.setColorFilter(ZhihuReviewCardView.zhihuMuted(this));
-        composerImageBtn.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-        int imgPad = Ui.dp(this, 7);
-        composerImageBtn.setPadding(imgPad, imgPad, imgPad, imgPad);
-        composerImageBtn.setContentDescription(getString(R.string.simple_composer_image_desc));
-        Ui.clickable(composerImageBtn, v -> {
-            if (composerSending) return;
-            if (pendingComposerImages.size() >= MAX_COMPOSER_IMAGES) {
-                toast(getString(R.string.simple_composer_max_images, MAX_COMPOSER_IMAGES));
-                return;
-            }
-            Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT)
-                    .addCategory(Intent.CATEGORY_OPENABLE)
-                    .setType("image/*")
-                    .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
-            startActivityForResult(pick, REQ_PICK_COMMENT_IMAGES);
-        });
-        toolbar.addView(composerImageBtn, Ui.margins(this, Ui.dp(this, 36), Ui.dp(this, 36), 8, 0, 0, 0));
-
-        toolbar.addView(new View(this), Ui.lp(0, 1, 1f));
-
-        final TextView publishBtn = Ui.oneLine(Ui.label(this,
-                getString(R.string.simple_comment_publish), 14f, Color.WHITE, true));
-        publishBtn.setGravity(Gravity.CENTER);
-        publishBtn.setMinWidth(Ui.dp(this, 68));
-        publishBtn.setPadding(Ui.dp(this, 18), 0, Ui.dp(this, 18), 0);
-        toolbar.addView(publishBtn, Ui.lp(Ui.WRAP, Ui.dp(this, 34)));
-        sheet.addView(toolbar, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 10, 0, 0));
-
-        composerStateUpdater = () -> {
-            boolean hasText = !input.getText().toString().trim().isEmpty();
-            boolean hasImages = !pendingComposerImages.isEmpty();
-            boolean canSend = !composerSending && (hasText || hasImages);
-            publishBtn.setEnabled(canSend);
-            int blue = Ui.primaryBtn(this);
-            if (composerSending) {
-                publishBtn.setText(R.string.simple_comment_sending);
-                publishBtn.setBackground(Ui.rounded(ColorUtils.setAlphaComponent(blue, 145), 0, this, 999));
-                publishBtn.setTextColor(Color.WHITE);
-            } else {
-                publishBtn.setText(R.string.simple_comment_publish);
-                if (canSend) {
-                    publishBtn.setBackground(Ui.rounded(blue, 0, this, 999));
-                    publishBtn.setTextColor(Color.WHITE);
-                } else {
-                    publishBtn.setBackground(Ui.rounded(
-                            ColorUtils.setAlphaComponent(blue, Ui.isDark(this) ? 84 : 96), 0, this, 999));
-                    publishBtn.setTextColor(ColorUtils.setAlphaComponent(Color.WHITE, 185));
-                }
-            }
-        };
-        composerStateUpdater.run();
-
-        input.addTextChangedListener(new TextWatcher() {
-            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
-            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
-            @Override public void afterTextChanged(Editable s) {
-                if (composerStateUpdater != null) composerStateUpdater.run();
-            }
-        });
-
-        publishBtn.setOnClickListener(v -> {
-            if (composerSending) return;
-            final String text = input.getText().toString().trim();
-            final List<Uri> pickedUris = new ArrayList<>(pendingComposerImages);
-            if (text.isEmpty() && pickedUris.isEmpty()) return;
-
-            composerSending = true;
-            input.setEnabled(false);
-            if (composerStateUpdater != null) composerStateUpdater.run();
-
-            final String targetUnit = isReviewGroup ? null : (unitUid.isEmpty() ? null : unitUid);
-            Async.run(this, () -> {
-                StringBuilder bodyBuilder = new StringBuilder(text);
-                for (Uri uri : pickedUris) {
-                    String mdImage = uploadCommentImage(targetUnit, uri);
-                    if (!mdImage.isEmpty()) {
-                        if (bodyBuilder.length() > 0) bodyBuilder.append('\n');
-                        bodyBuilder.append(mdImage);
-                    }
-                }
-                String finalBody = bodyBuilder.toString().trim();
-                if (finalBody.isEmpty()) {
-                    throw new IOException(getString(R.string.needs_reason_required));
-                }
-                if (isReviewGroup) {
-                    return api.forProject(effectiveProjectId()).post(
-                            "/api/reviews/" + ArkClient.enc(reviewGroupId) + "/comments",
-                            new JSONObject().put("body", finalBody));
-                }
-                JSONObject payload = replyToId > 0
-                        ? SimpleCommentModel.buildReplyPayload(replyToId, finalBody)
-                        : new JSONObject().put("body", finalBody).put("kind", "comment");
-                if (payload == null) {
-                    throw new IOException(getString(R.string.needs_reason_required));
-                }
-                return api.post("/api/units/" + ArkClient.enc(unitUid) + "/comments", payload);
-            }, ok -> {
-                composerSending = false;
-                pendingComposerImages.clear();
-                if (activeComposerDialog == dialog) {
-                    dialog.dismiss();
-                }
-                if (!isReviewGroup && replyToId > 0) {
-                    long expandId = rootThreadId > 0 ? rootThreadId : replyToId;
-                    if (expandId > 0) expandedReplyThreads.add(expandId);
-                }
-                ArkClient.clearReadCache();
-                SimpleFeedCache.markStale();
-                BadgeStore.get().invalidate();
-                mutationVersion++;
-                if (replyToId > 0) {
-                    toast(getString(R.string.home_reply_sent));
-                } else {
-                    toast(getString(R.string.needs_commented, isReviewGroup ? reviewGroupId : unitUid));
-                }
-                reload();
-            }, err -> {
-                composerSending = false;
-                input.setEnabled(true);
-                if (composerStateUpdater != null) composerStateUpdater.run();
-                toastError(err);
-            });
-        });
-
-        dialog.setContentView(sheet);
-        Window win = dialog.getWindow();
-        if (win != null) {
-            win.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-            win.setGravity(Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-            int maxW = Ui.dp(this, 560);
-            int screenW = getResources().getDisplayMetrics().widthPixels;
-            win.setLayout(screenW > maxW ? maxW : ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT);
-            win.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
-                    | WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
-        }
-        dialog.setOnShowListener(d -> {
-            input.requestFocus();
-            input.post(() -> {
-                InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
-                if (imm != null) imm.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT);
-            });
-        });
-        dialog.setOnDismissListener(d -> {
-            if (activeComposerDialog == dialog) {
-                activeComposerDialog = null;
-                composerImageStripScroll = null;
-                composerImageStripRow = null;
-                composerImageBtn = null;
-                composerStateUpdater = null;
-                pendingComposerImages.clear();
-                composerSending = false;
-            }
-        });
-        dialog.show();
+        commentComposer.open(isReviewGroup, replyToId, rootThreadId, targetAuthor, targetBody);
     }
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode != REQ_PICK_COMMENT_IMAGES || resultCode != RESULT_OK || data == null) return;
-        if (activeComposerDialog == null || !activeComposerDialog.isShowing()) return;
-
-        List<Uri> incoming = new ArrayList<>();
-        ClipData clip = data.getClipData();
-        if (clip != null && clip.getItemCount() > 0) {
-            for (int i = 0; i < clip.getItemCount(); i++) {
-                Uri u = clip.getItemAt(i).getUri();
-                if (u != null) incoming.add(u);
-            }
-        } else if (data.getData() != null) {
-            incoming.add(data.getData());
-        }
-        boolean hitCap = false;
-        for (Uri uri : incoming) {
-            if (pendingComposerImages.contains(uri)) continue;
-            if (pendingComposerImages.size() >= MAX_COMPOSER_IMAGES) {
-                hitCap = true;
-                break;
-            }
-            pendingComposerImages.add(uri);
-        }
-        if (hitCap) {
-            toast(getString(R.string.simple_composer_max_images, MAX_COMPOSER_IMAGES));
-        }
-        refreshComposerImageStrip();
+        commentComposer.handleActivityResult(requestCode, resultCode, data);
     }
 
-    private void refreshComposerImageStrip() {
-        if (composerImageStripRow == null || composerImageStripScroll == null) return;
-        composerImageStripRow.removeAllViews();
-        if (pendingComposerImages.isEmpty()) {
-            composerImageStripScroll.setVisibility(View.GONE);
-            if (composerImageBtn != null) {
-                composerImageBtn.setColorFilter(ZhihuReviewCardView.zhihuMuted(this));
-            }
-            if (composerStateUpdater != null) composerStateUpdater.run();
-            return;
-        }
-        composerImageStripScroll.setVisibility(View.VISIBLE);
-        if (composerImageBtn != null) {
-            composerImageBtn.setColorFilter(ZhihuReviewCardView.zhihuBlue(this));
-        }
-        int tilePx = Ui.dp(this, 64);
-        for (int i = 0; i < pendingComposerImages.size(); i++) {
-            final Uri uri = pendingComposerImages.get(i);
-            FrameLayout tile = new FrameLayout(this);
-            tile.setBackground(Ui.rounded(ZhihuReviewCardView.zhihuPillBg(this), Ui.border(this), this, 8));
-            tile.setClipToOutline(true);
-
-            final ImageView thumb = new ImageView(this);
-            thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            tile.addView(thumb, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
-            Async.run(this, () -> decodeComposerThumbnail(uri, tilePx * 2), bmp -> {
-                if (bmp != null) thumb.setImageBitmap(bmp);
-            }, err -> {});
-
-            TextView removeBtn = Ui.label(this, "×", 12f, Color.WHITE, true);
-            removeBtn.setGravity(Gravity.CENTER);
-            GradientDrawable badgeBg = new GradientDrawable();
-            badgeBg.setShape(GradientDrawable.OVAL);
-            badgeBg.setColor(0xB80F172A);
-            removeBtn.setBackground(badgeBg);
-            removeBtn.setContentDescription(getString(R.string.simple_composer_remove_image));
-            Ui.clickable(removeBtn, v -> {
-                if (composerSending) return;
-                pendingComposerImages.remove(uri);
-                refreshComposerImageStrip();
-            });
-            FrameLayout.LayoutParams rLp = new FrameLayout.LayoutParams(
-                    Ui.dp(this, 20), Ui.dp(this, 20), Gravity.TOP | Gravity.END);
-            rLp.setMargins(0, Ui.dp(this, 3), Ui.dp(this, 3), 0);
-            tile.addView(removeBtn, rLp);
-
-            composerImageStripRow.addView(tile, Ui.margins(this, tilePx, tilePx, 0, 0, 8, 0));
-        }
-        if (composerStateUpdater != null) composerStateUpdater.run();
-    }
-
-    private Bitmap decodeComposerThumbnail(Uri uri, int targetPx) {
-        try {
-            BitmapFactory.Options bounds = new BitmapFactory.Options();
-            bounds.inJustDecodeBounds = true;
-            try (InputStream in = getContentResolver().openInputStream(uri)) {
-                if (in == null) return null;
-                BitmapFactory.decodeStream(in, null, bounds);
-            }
-            int longest = Math.max(bounds.outWidth, bounds.outHeight);
-            if (longest <= 0) return null;
-            BitmapFactory.Options opts = new BitmapFactory.Options();
-            opts.inSampleSize = 1;
-            while (longest / (opts.inSampleSize * 2) >= Math.max(64, targetPx)) {
-                opts.inSampleSize *= 2;
-            }
-            try (InputStream in = getContentResolver().openInputStream(uri)) {
-                return in == null ? null : BitmapFactory.decodeStream(in, null, opts);
-            }
-        } catch (Exception ignored) {
-            return null;
-        }
-    }
-
-    private String uploadCommentImage(String targetUnit, Uri uri) throws Exception {
-        String rawMime = getContentResolver().getType(uri);
-        String mime = (rawMime == null || rawMime.trim().isEmpty())
-                ? "image/jpeg" : rawMime.trim().toLowerCase(Locale.ROOT);
-        String fileName = UnitImageUpload.fileName(this, uri, mime);
-        long fileSize = queryUriSize(uri);
-        boolean compressible = mime.matches("image/(png|jpe?g|webp)");
-
-        JSONObject res = (fileSize > MAX_RAW_IMAGE_BYTES && compressible)
-                ? uploadCompressedJpeg(targetUnit, uri, fileName)
-                : UnitImageUpload.upload(this, targetUnit, uri, mime, fileName);
-        int mediaId = res.optInt("id",
-                res.optJSONObject("media") != null ? res.optJSONObject("media").optInt("id", 0) : 0);
-        if (mediaId <= 0) {
-            throw new IOException(getString(R.string.session_attach_invalid));
-        }
-        String alt = ProjectMessageImages.alt(fileName);
-        return targetUnit != null
-                ? "![" + alt + "](/api/media/" + mediaId + "/raw)"
-                : "![" + alt + "](/api/media/project/" + mediaId + "/raw)";
-    }
-
-    private long queryUriSize(Uri uri) {
-        try (Cursor c = getContentResolver().query(uri, new String[]{OpenableColumns.SIZE}, null, null, null)) {
-            if (c != null && c.moveToFirst() && !c.isNull(0)) return c.getLong(0);
-        } catch (Exception ignored) {}
-        return 0L;
-    }
-
-    private JSONObject uploadCompressedJpeg(String targetUnit, Uri uri, String name) throws Exception {
-        BitmapFactory.Options bounds = new BitmapFactory.Options();
-        bounds.inJustDecodeBounds = true;
-        try (InputStream in = getContentResolver().openInputStream(uri)) {
-            if (in == null) throw new IOException(getString(R.string.share_image_unreadable));
-            BitmapFactory.decodeStream(in, null, bounds);
-        }
-        int longest = Math.max(bounds.outWidth, bounds.outHeight);
-        if (longest <= 0) throw new IOException(getString(R.string.share_image_unreadable));
-        BitmapFactory.Options decode = new BitmapFactory.Options();
-        decode.inSampleSize = 1;
-        while (longest / decode.inSampleSize > 4800) decode.inSampleSize *= 2;
-        Bitmap source;
-        try (InputStream in = getContentResolver().openInputStream(uri)) {
-            source = in == null ? null : BitmapFactory.decodeStream(in, null, decode);
-        }
-        if (source == null) throw new IOException(getString(R.string.share_image_unreadable));
-        float scale = Math.min(1f, 2400f / Math.max(source.getWidth(), source.getHeight()));
-        Bitmap outBmp = Bitmap.createBitmap(
-                Math.max(1, Math.round(source.getWidth() * scale)),
-                Math.max(1, Math.round(source.getHeight() * scale)),
-                Bitmap.Config.ARGB_8888);
-        try {
-            Canvas canvas = new Canvas(outBmp);
-            canvas.drawColor(Color.WHITE);
-            canvas.drawBitmap(source, null, new Rect(0, 0, outBmp.getWidth(), outBmp.getHeight()),
-                    new Paint(Paint.FILTER_BITMAP_FLAG));
-            ByteArrayOutputStream out = new ByteArrayOutputStream();
-            if (!outBmp.compress(Bitmap.CompressFormat.JPEG, 82, out)) {
-                throw new IOException(getString(R.string.share_image_unreadable));
-            }
-            if (out.size() > 12 * 1024 * 1024) {
-                throw new IOException(getString(R.string.share_image_too_large));
-            }
-            JSONObject payload = new JSONObject()
-                    .put("filename", name.replaceFirst("\\.[^.]+$", "") + ".jpg")
-                    .put("mime", "image/jpeg")
-                    .put("caption", name)
-                    .put("data", Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP));
-            if (targetUnit != null) payload.put("unit", targetUnit);
-            return api.post(targetUnit == null ? "/api/media/project/upload" : "/api/media/upload", payload);
-        } finally {
-            outBmp.recycle();
-            source.recycle();
-        }
-    }
-
-    private void toggleResolveComment(long commentId, boolean resolved) {
-        // Optimistic instant local UI update, synced asynchronously to server
-        mutateLocalCommentResolved(commentId, resolved);
-        paintZhihuComments();
-        mutationVersion++;
-        final boolean isGroup = targetKind == SimpleFeedModel.TargetKind.REVIEW_GROUP && !reviewGroupId.isEmpty();
-        Async.run(this,
-                () -> api.forProject(effectiveProjectId()).post(
-                        isGroup
-                                ? ("/api/reviews/" + ArkClient.enc(reviewGroupId) + "/comments/" + commentId + "/resolve")
-                                : ("/api/units/" + ArkClient.enc(unitUid) + "/comments/" + commentId + "/resolve"),
-                        new JSONObject().put("resolved", resolved)),
-                ok -> {
-                    ArkClient.clearReadCache();
-                    BadgeStore.get().invalidate();
-                },
-                err -> {
-                    mutateLocalCommentResolved(commentId, !resolved);
-                    paintZhihuComments();
-                    toastError(err);
-                });
-    }
-
-    private void mutateLocalCommentResolved(long commentId, boolean resolved) {
-        JSONArray arr = loadedUnit != null ? loadedUnit.optJSONArray("comments")
-                : (initialRawItem != null ? initialRawItem.optJSONArray("comments") : null);
-        if (arr == null) return;
-        for (int i = 0; i < arr.length(); i++) {
-            JSONObject c = arr.optJSONObject(i);
-            if (c != null && c.optLong("id", -1L) == commentId) {
-                try {
-                    c.put("resolved", resolved);
-                } catch (org.json.JSONException ignored) {}
-                break;
-            }
-        }
+    void toggleResolveComment(long commentId, boolean resolved) {
+        commentComposer.toggleResolveComment(commentId, resolved);
     }
 
     private void scrollToCommentsSection() {
@@ -3565,11 +2069,11 @@ public class SimpleFeedDetailActivity extends BaseActivity {
         drawerSheet.addView(dragHead, Ui.lp(Ui.MATCH, Ui.WRAP));
         drawerSheet.addView(Ui.divider(this));
 
-        android.widget.ScrollView sheetScroll = new android.widget.ScrollView(this);
-        sheetScroll.setFillViewport(true);
+        drawerScroll = new android.widget.ScrollView(this);
+        drawerScroll.setFillViewport(true);
         drawerBody = Ui.column(this);
-        sheetScroll.addView(drawerBody, new FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP));
-        drawerSheet.addView(sheetScroll, Ui.lp(Ui.MATCH, 0, 1f));
+        drawerScroll.addView(drawerBody, new FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP));
+        drawerSheet.addView(drawerScroll, Ui.lp(Ui.MATCH, 0, 1f));
 
         drawerFooter = Ui.column(this);
         drawerSheet.addView(drawerFooter, Ui.lp(Ui.MATCH, Ui.WRAP));
@@ -3685,7 +2189,7 @@ public class SimpleFeedDetailActivity extends BaseActivity {
     private void paintDrawerContents() {
         if (drawerHeaderTabs == null || drawerBody == null || drawerFooter == null) return;
         SimpleCommentModel.GroupedComments grouped = SimpleCommentModel.group(latestComments, commentSortMode);
-        List<AttachmentInfo> attachments = collectAttachmentItems();
+        List<SimpleDetailAttachmentsSection.AttachmentInfo> attachments = collectAttachmentItems();
 
         drawerHeaderTabs.removeAllViews();
         drawerHeaderTabs.addView(drawerTabLabel(
@@ -3811,20 +2315,7 @@ public class SimpleFeedDetailActivity extends BaseActivity {
     }
 
     private View zhihuCapsule(int iconRes, String label, int fg, int bg, boolean bold, Runnable onClick) {
-        LinearLayout pill = Ui.row(this);
-        pill.setGravity(Gravity.CENTER);
-        pill.setBackground(Ui.rounded(bg, 0, this, 999));
-        pill.setPadding(Ui.dp(this, 10), 0, Ui.dp(this, 11), 0);
-        if (iconRes != 0) {
-            ImageView iv = new ImageView(this);
-            iv.setImageResource(iconRes);
-            iv.setColorFilter(fg);
-            pill.addView(iv, Ui.margins(this, Ui.dp(this, 17), Ui.dp(this, 17), 0, 0, 5, 0));
-        }
-        TextView tv = Ui.oneLine(Ui.label(this, label, 13.5f, fg, bold));
-        pill.addView(tv, Ui.lp(Ui.WRAP, Ui.WRAP));
-        Ui.clickable(pill, v -> onClick.run());
-        return pill;
+        return SimpleDetailReviewActions.zhihuCapsule(this, iconRes, label, fg, bg, bold, onClick);
     }
 
     private void showUnitActionDialog(
@@ -3845,654 +2336,44 @@ public class SimpleFeedDetailActivity extends BaseActivity {
             String nextStatus,
             List<String> quickOptions,
             String prefillText) {
-        LinearLayout body = Ui.column(this);
-        body.setPadding(Ui.dp(this, 20), Ui.dp(this, 10), Ui.dp(this, 20), 0);
-        EditText input = Ui.multiline(this, getString(hintRes));
-        if (prefillText != null && !prefillText.isEmpty()) {
-            input.setText(prefillText);
-            input.setSelection(prefillText.length());
-        }
-
-        if (quickOptions != null && !quickOptions.isEmpty()) {
-            for (String opt : quickOptions) {
-                Button pick = Ui.segment(this, opt, false);
-                pick.setSingleLine(false);
-                pick.setMaxLines(2);
-                pick.setEllipsize(TextUtils.TruncateAt.END);
-                pick.setOnClickListener(v -> {
-                    input.setText(opt);
-                    input.setSelection(opt.length());
-                });
-                body.addView(pick, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, 6));
-            }
-        }
-        body.addView(input);
-        LinearLayout mentionHost = Ui.column(this);
-        mentionHost.setVisibility(View.GONE);
-        body.addView(mentionHost, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 6, 0, 0));
-        MentionPicker.attach(this, input, effectiveProjectId(), mentionHost);
-
-        AlertDialog dialog = new ArkDialogs.Platform(this)
-                .setTitle(titleRes)
-                .setView(body)
-                .setNegativeButton(R.string.cancel, null)
-                .setPositiveButton(titleRes, null)
-                .create();
-        dialog.setOnShowListener(d -> {
-            Button positive = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
-            positive.setOnClickListener(v -> {
-                String text = input.getText().toString().trim();
-                if (text.isEmpty() && !optional) {
-                    input.setError(getString(R.string.needs_reason_required));
-                    input.requestFocus();
-                    return;
-                }
-                positive.setEnabled(false);
-                input.setEnabled(false);
-                Async.run(this, () -> {
-                    ArkClient scoped = api.forProject(effectiveProjectId());
-                    String path = "/api/units/" + ArkClient.enc(unitUid);
-                    if (!text.isEmpty()) {
-                        scoped.post(path + "/comments", new JSONObject()
-                                .put("body", text)
-                                .put("kind", commentKind));
-                    }
-                    if (nextStatus != null) {
-                        scoped.patch(path, new JSONObject().put("status", nextStatus));
-                    }
-                    return Boolean.TRUE;
-                }, ok -> {
-                    dialog.dismiss();
-                    ArkClient.clearReadCache();
-                    if (nextStatus != null) {
-                        SimpleFeedCache.removeFeedItem(session, effectiveProjectId(), unitUid, "");
-                    } else {
-                        SimpleFeedCache.markStale();
-                    }
-                    BadgeStore.get().invalidate();
-                    mutationVersion++;
-                    int toastRes = "accepted".equals(commentKind)
-                            ? ("active".equals(nextStatus) ? R.string.simple_approved_toast : R.string.needs_accepted)
-                            : "sent_back".equals(commentKind) ? R.string.needs_sent_back
-                            : "decided".equals(commentKind) ? R.string.needs_decided
-                            : R.string.needs_commented;
-                    toast(getString(toastRes, unitUid));
-                    reload();
-                }, error -> {
-                    positive.setEnabled(true);
-                    input.setEnabled(true);
-                    toastError(error);
-                });
-            });
-        });
-        dialog.show();
+        SimpleDetailReviewActions.showUnitActionDialog(
+                this, titleRes, hintRes, optional, commentKind, nextStatus, quickOptions, prefillText);
     }
 
     private void showReviewGroupDialog(boolean accept, boolean approval) {
-        int titleRes = accept
-                ? (approval ? R.string.simple_action_approve : R.string.simple_action_accept)
-                : R.string.simple_action_send_back;
-        int hintRes = accept ? R.string.needs_accept_note : R.string.needs_send_back_reason;
-
-        List<JSONObject> pendingMembers = new ArrayList<>();
-        JSONArray ms = loadedReviewGroup != null
-                ? loadedReviewGroup.optJSONArray("members")
-                : (initialRawItem != null ? initialRawItem.optJSONArray("members") : null);
-        for (int i = 0; ms != null && i < ms.length(); i++) {
-            JSONObject m = ms.optJSONObject(i);
-            if (m != null && ReviewUi.str(m, "outcome").isEmpty()) pendingMembers.add(m);
-        }
-
-        LinearLayout body = Ui.column(this);
-        body.setPadding(Ui.dp(this, 20), Ui.dp(this, 10), Ui.dp(this, 20), 0);
-
-        final List<android.widget.CheckBox> boxes = new ArrayList<>();
-        if (accept && pendingMembers.size() > 1) {
-            TextView hint = Ui.label(this, getString(R.string.review_group_accept_hint),
-                    12.5f, ZhihuReviewCardView.zhihuMuted(this), false);
-            body.addView(hint, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, 8));
-            for (JSONObject m : pendingMembers) {
-                android.widget.CheckBox cb = new android.widget.CheckBox(this);
-                String mUid = SimpleFeedModel.extractUnitUid(m);
-                String mTitle = ReviewUi.str(m, "title");
-                cb.setText(mTitle.isEmpty() ? mUid : (mUid + " · " + mTitle));
-                cb.setTextSize(13.5f);
-                cb.setTextColor(ZhihuReviewCardView.zhihuTitle(this));
-                cb.setChecked(true);
-                boxes.add(cb);
-                body.addView(cb, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, 4));
-            }
-        }
-
-        EditText input = Ui.multiline(this, getString(hintRes));
-        body.addView(input, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, boxes.isEmpty() ? 0 : 8, 0, 0));
-        LinearLayout mentionHost = Ui.column(this);
-        mentionHost.setVisibility(View.GONE);
-        body.addView(mentionHost, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 6, 0, 0));
-        MentionPicker.attach(this, input, effectiveProjectId(), mentionHost);
-
-        android.widget.ScrollView scroller = new android.widget.ScrollView(this);
-        scroller.addView(body);
-
-        AlertDialog dialog = new ArkDialogs.Platform(this)
-                .setTitle(titleRes)
-                .setView(scroller)
-                .setNegativeButton(R.string.cancel, null)
-                .setPositiveButton(titleRes, null)
-                .create();
-        dialog.setOnShowListener(d -> {
-            Button pos = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
-            pos.setOnClickListener(v -> {
-                String text = input.getText().toString().trim();
-                JSONObject memberDecisions = new JSONObject();
-                boolean hasSendBack = !accept;
-                if (!boxes.isEmpty()) {
-                    for (int i = 0; i < pendingMembers.size() && i < boxes.size(); i++) {
-                        if (!boxes.get(i).isChecked()) {
-                            String mUid = SimpleFeedModel.extractUnitUid(pendingMembers.get(i));
-                            if (!mUid.isEmpty()) {
-                                try { memberDecisions.put(mUid, "send_back"); } catch (JSONException ignored) {}
-                                hasSendBack = true;
-                            }
-                        }
-                    }
-                }
-                if (hasSendBack && text.isEmpty()) {
-                    input.setError(getString(R.string.needs_reason_required));
-                    input.requestFocus();
-                    return;
-                }
-                pos.setEnabled(false);
-                input.setEnabled(false);
-                Async.run(this, () -> {
-                    ArkClient scoped = api.forProject(effectiveProjectId());
-                    return scoped.post("/api/reviews/" + ArkClient.enc(reviewGroupId) + "/decide",
-                            new JSONObject()
-                                    .put("action", accept ? "accept" : "send_back")
-                                    .put("note", text)
-                                    .put("members", memberDecisions));
-                }, ok -> {
-                    dialog.dismiss();
-                    ArkClient.clearReadCache();
-                    SimpleFeedCache.removeFeedItem(session, effectiveProjectId(), unitUid, reviewGroupId);
-                    BadgeStore.get().invalidate();
-                    mutationVersion++;
-                    String title = loadedReviewGroup != null && !ReviewUi.str(loadedReviewGroup, "title").isEmpty()
-                            ? ReviewUi.str(loadedReviewGroup, "title")
-                            : (initialTitle.isEmpty() ? reviewGroupId : initialTitle);
-                    boolean closed = ok != null && ok.optBoolean("closed", false);
-                    toast(getString(closed ? R.string.review_group_closed : R.string.review_group_decided, title));
-                    finish();
-                }, err -> {
-                    pos.setEnabled(true);
-                    input.setEnabled(true);
-                    toastError(err);
-                });
-            });
-        });
-        dialog.show();
+        SimpleDetailReviewActions.showReviewGroupDialog(this, accept, approval);
     }
 
     private void showReviewGroupCommentDialog() {
         openCommentComposer(true, -1L, -1L, "", "");
     }
 
-    /**
-     * Batch accept / approve / send-back checklist dialog for an AutoGroup (同批提交), mirroring
-     * Desktop {@code needs-ui.js} delivery bulk review.
-     */
     private void showAutoGroupBatchDialog(boolean accept, boolean approval) {
-        final List<JSONObject> pending = pendingAutoGroupMembers();
-        if (pending.isEmpty()) {
-            toast(getString(R.string.simple_autogroup_all_resolved));
-            return;
-        }
-        int titleRes = accept
-                ? (approval ? R.string.simple_action_approve_all : R.string.review_accept_all)
-                : R.string.simple_action_send_back;
-        int hintTopRes = accept
-                ? (approval ? R.string.simple_action_approve_all_hint : R.string.review_accept_all_hint)
-                : R.string.review_send_back_hint;
-        int inputHintRes = accept ? R.string.needs_bulk_note : R.string.needs_send_back_reason;
-
-        LinearLayout body = Ui.column(this);
-        body.setPadding(Ui.dp(this, 20), Ui.dp(this, 10), Ui.dp(this, 20), 0);
-        TextView hint = Ui.label(this, getString(hintTopRes),
-                12.5f, ZhihuReviewCardView.zhihuMuted(this), false);
-        body.addView(hint, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, 8));
-
-        final List<android.widget.CheckBox> boxes = new ArrayList<>(pending.size());
-        for (JSONObject m : pending) {
-            android.widget.CheckBox cb = new android.widget.CheckBox(this);
-            String mUid = SimpleFeedModel.extractUnitUid(m);
-            String mTitle = ReviewUi.str(m, "title");
-            cb.setText(mTitle.isEmpty() ? mUid : (mUid + " · " + mTitle));
-            cb.setTextSize(13.5f);
-            cb.setTextColor(ZhihuReviewCardView.zhihuTitle(this));
-            cb.setMaxLines(2);
-            cb.setChecked(true);
-            boxes.add(cb);
-            body.addView(cb, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, 4));
-        }
-
-        EditText input = Ui.multiline(this, getString(inputHintRes));
-        body.addView(input, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 8, 0, 0));
-        LinearLayout mentionHost = Ui.column(this);
-        mentionHost.setVisibility(View.GONE);
-        body.addView(mentionHost, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 6, 0, 0));
-        MentionPicker.attach(this, input, effectiveProjectId(), mentionHost);
-
-        android.widget.ScrollView scroller = new android.widget.ScrollView(this);
-        scroller.addView(body);
-
-        AlertDialog dialog = new ArkDialogs.Platform(this)
-                .setTitle(titleRes)
-                .setView(scroller)
-                .setNegativeButton(R.string.cancel, null)
-                .setPositiveButton(titleRes, null)
-                .create();
-        dialog.setOnShowListener(d -> {
-            Button pos = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
-            pos.setOnClickListener(v -> {
-                List<JSONObject> checked = new ArrayList<>();
-                for (int i = 0; i < pending.size() && i < boxes.size(); i++) {
-                    if (boxes.get(i).isChecked()) checked.add(pending.get(i));
-                }
-                if (checked.isEmpty()) {
-                    toast(getString(R.string.needs_none_selected));
-                    return;
-                }
-                String text = input.getText().toString().trim();
-                if (!accept && text.isEmpty()) {
-                    input.setError(getString(R.string.needs_reason_required));
-                    input.requestFocus();
-                    return;
-                }
-                pos.setEnabled(false);
-                input.setEnabled(false);
-                for (android.widget.CheckBox cb : boxes) cb.setEnabled(false);
-                final boolean allResolved = checked.size() >= pending.size();
-                Async.run(this, () -> {
-                    ArkClient scoped = api.forProject(effectiveProjectId());
-                    List<String> handledUids = new ArrayList<>(checked.size());
-                    for (JSONObject m : checked) {
-                        String mUid = SimpleFeedModel.extractUnitUid(m);
-                        if (mUid.isEmpty()) continue;
-                        boolean mApproval = "approval".equalsIgnoreCase(ReviewUi.str(m, "review_kind")) || approval;
-                        String nextStatus = accept
-                                ? (mApproval ? "active" : "done")
-                                : (mApproval ? "open" : "active");
-                        String path = "/api/units/" + ArkClient.enc(mUid);
-                        if (!text.isEmpty()) {
-                            scoped.post(path + "/comments", new JSONObject()
-                                    .put("body", text)
-                                    .put("kind", accept ? "accepted" : "sent_back"));
-                        }
-                        scoped.patch(path, new JSONObject().put("status", nextStatus));
-                        handledUids.add(mUid);
-                    }
-                    return handledUids;
-                }, handledUids -> {
-                    dialog.dismiss();
-                    ArkClient.clearReadCache();
-                    BadgeStore.get().invalidate();
-                    mutationVersion++;
-                    seenMutationVersion = mutationVersion;
-                    int toastRes = accept
-                            ? (approval ? R.string.simple_autogroup_approved_n : R.string.needs_accepted_n)
-                            : R.string.needs_sent_back_n;
-                    toast(getString(toastRes, handledUids.size()));
-                    if (allResolved) {
-                        List<String> toRemove = new ArrayList<>(autoGroupMemberUids);
-                        toRemove.addAll(handledUids);
-                        if (!unitUid.isEmpty()) toRemove.add(unitUid);
-                        SimpleFeedCache.removeFeedItems(session, effectiveProjectId(), toRemove);
-                        finish();
-                    } else {
-                        SimpleFeedCache.markStale();
-                        reload();
-                    }
-                }, err -> {
-                    pos.setEnabled(true);
-                    input.setEnabled(true);
-                    for (android.widget.CheckBox cb : boxes) cb.setEnabled(true);
-                    toastError(err);
-                });
-            });
-        });
-        dialog.show();
+        SimpleDetailReviewActions.showAutoGroupBatchDialog(this, accept, approval);
     }
 
-    /** Posts the same comment to all checked members of an AutoGroup batch. */
     private void showAutoGroupBatchCommentDialog() {
-        final List<JSONObject> members = !loadedAutoGroupMembers.isEmpty()
-                ? loadedAutoGroupMembers : initialAutoGroupMembersFallback();
-        if (members.isEmpty()) return;
-
-        LinearLayout body = Ui.column(this);
-        body.setPadding(Ui.dp(this, 20), Ui.dp(this, 10), Ui.dp(this, 20), 0);
-        TextView hint = Ui.label(this, getString(R.string.simple_autogroup_batch_comment_hint),
-                12.5f, ZhihuReviewCardView.zhihuMuted(this), false);
-        body.addView(hint, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, 8));
-
-        final List<android.widget.CheckBox> boxes = new ArrayList<>(members.size());
-        for (JSONObject m : members) {
-            android.widget.CheckBox cb = new android.widget.CheckBox(this);
-            String mUid = SimpleFeedModel.extractUnitUid(m);
-            String mTitle = ReviewUi.str(m, "title");
-            cb.setText(mTitle.isEmpty() ? mUid : (mUid + " · " + mTitle));
-            cb.setTextSize(13.5f);
-            cb.setTextColor(ZhihuReviewCardView.zhihuTitle(this));
-            cb.setMaxLines(2);
-            cb.setChecked(true);
-            boxes.add(cb);
-            body.addView(cb, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, 4));
-        }
-
-        EditText input = Ui.multiline(this, getString(R.string.needs_comment_label));
-        body.addView(input, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 8, 0, 0));
-        LinearLayout mentionHost = Ui.column(this);
-        mentionHost.setVisibility(View.GONE);
-        body.addView(mentionHost, Ui.margins(this, Ui.MATCH, Ui.WRAP, 0, 6, 0, 0));
-        MentionPicker.attach(this, input, effectiveProjectId(), mentionHost);
-
-        android.widget.ScrollView scroller = new android.widget.ScrollView(this);
-        scroller.addView(body);
-
-        AlertDialog dialog = new ArkDialogs.Platform(this)
-                .setTitle(R.string.simple_autogroup_batch_comment)
-                .setView(scroller)
-                .setNegativeButton(R.string.cancel, null)
-                .setPositiveButton(R.string.needs_add_comment, null)
-                .create();
-        dialog.setOnShowListener(d -> {
-            Button pos = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
-            pos.setOnClickListener(v -> {
-                List<String> targetUids = new ArrayList<>();
-                for (int i = 0; i < members.size() && i < boxes.size(); i++) {
-                    if (boxes.get(i).isChecked()) {
-                        String mUid = SimpleFeedModel.extractUnitUid(members.get(i));
-                        if (!mUid.isEmpty()) targetUids.add(mUid);
-                    }
-                }
-                if (targetUids.isEmpty()) {
-                    toast(getString(R.string.needs_none_selected));
-                    return;
-                }
-                String text = input.getText().toString().trim();
-                if (text.isEmpty()) {
-                    input.setError(getString(R.string.needs_reason_required));
-                    input.requestFocus();
-                    return;
-                }
-                pos.setEnabled(false);
-                input.setEnabled(false);
-                for (android.widget.CheckBox cb : boxes) cb.setEnabled(false);
-                Async.run(this, () -> {
-                    ArkClient scoped = api.forProject(effectiveProjectId());
-                    for (String mUid : targetUids) {
-                        scoped.post("/api/units/" + ArkClient.enc(mUid) + "/comments", new JSONObject()
-                                .put("body", text)
-                                .put("kind", "comment"));
-                    }
-                    return targetUids.size();
-                }, count -> {
-                    dialog.dismiss();
-                    ArkClient.clearReadCache();
-                    SimpleFeedCache.markStale();
-                    BadgeStore.get().invalidate();
-                    mutationVersion++;
-                    seenMutationVersion = mutationVersion;
-                    toast(getString(R.string.simple_autogroup_commented_n, count));
-                    reload();
-                }, err -> {
-                    pos.setEnabled(true);
-                    input.setEnabled(true);
-                    for (android.widget.CheckBox cb : boxes) cb.setEnabled(true);
-                    toastError(err);
-                });
-            });
-        });
-        dialog.show();
+        SimpleDetailReviewActions.showAutoGroupBatchCommentDialog(this);
     }
 
     // --------------------------------------------------- Safe Simple Mode Links
 
-    private void loadSimpleMarkdownImage(String href, String caption, ImageView target) {
-        if (href == null || href.trim().isEmpty()) return;
-        String value = href.trim();
-        String url;
-        if (value.matches("media:[0-9]{1,18}(?:@[0-9:.]+(?:-[0-9:.]+)?)?")) {
-            ReviewNote.Anchor anchor = ReviewNote.parse(value);
-            if (anchor == null) return;
-            url = Links.absolute(this, "/api/media/" + anchor.media + "/raw");
-        } else if (value.startsWith("/") || value.startsWith("http://") || value.startsWith("https://")) {
-            url = Links.absolute(this, value);
-        } else {
-            return;
-        }
-        String projScope = effectiveProjectId();
-        boolean isVid = SimpleFeedModel.isVideoUrl("", url) || SimpleFeedModel.isVideoUrl("", caption);
-        if (!isVid) {
-            Images.loadForProject(this, api, session, projScope, url, 1024, target);
-        }
-        String kind = isVid ? "video" : "image";
-        String ref = value.matches("media:[0-9]{1,18}") ? value : MediaDownload.extractMediaRef(url);
-        View host = target.getParent() instanceof View ? (View) target.getParent() : target;
-        Runnable openPreview = () -> startActivity(MediaActivity.intent(this, url, caption, kind, projScope));
-        Ui.clickable(host, v -> openPreview.run());
-        MediaMenu.attach(this, host, url, caption, kind, ref, true, openPreview, null, projScope);
+    void loadSimpleMarkdownImage(String href, String caption, ImageView target) {
+        SimpleDetailLinkNavigator.loadMarkdownImage(this, href, caption, target);
     }
 
-    /**
-     * Handles inline Markdown links strictly within Simple Mode so tapping links never bounces out
-     * into Full Mode {@link NodeActivity}, {@link ResearchActivity}, or {@link WorkspaceMenu}.
-     */
-    private void handleSimpleLink(String href) {
-        if (href == null || href.trim().isEmpty()) return;
-        String value = href.trim();
-        String projScope = effectiveProjectId();
-        if (value.matches("media:[0-9]{1,18}(?:@[0-9:.]+(?:-[0-9:.]+)?)?")) {
-            ReviewNote.Anchor media = ReviewNote.parse(value);
-            if (media == null) return;
-            AttachmentInfo matched = findAttachmentById(media.media);
-            if (matched != null) {
-                if (media.start < 0 && !matched.isImage && !matched.isVideo) {
-                    MediaDownload.openWith(this, matched.absUrl, matched.downloadCaption,
-                            matched.resolvedKind, projScope);
-                    return;
-                }
-                Intent in = MediaActivity.intent(this, matched.absUrl, matched.displayTitle,
-                        (media.start >= 0 || matched.isVideo) ? "video" : "image", projScope);
-                if (media.start >= 0) {
-                    in.putExtra(MediaActivity.EXTRA_START_MS, (int) Math.round(media.start * 1000));
-                    in.putExtra(MediaActivity.EXTRA_END_MS, media.end < 0 ? 0 : (int) Math.round(media.end * 1000));
-                }
-                startActivity(in);
-                return;
-            }
-            String path = "/api/media/" + media.media + "/raw";
-            if (media.start >= 0) {
-                Intent in = MediaActivity.intent(this, api.url(path), value, "video", projScope);
-                in.putExtra(MediaActivity.EXTRA_START_MS, (int) Math.round(media.start * 1000));
-                in.putExtra(MediaActivity.EXTRA_END_MS, media.end < 0 ? 0 : (int) Math.round(media.end * 1000));
-                startActivity(in);
-            } else {
-                startActivity(AttachmentActivity.intent(this, path, "media-" + media.media, projScope));
-            }
-            return;
-        }
-        if (value.startsWith("/api/") && value.contains("/media/")) {
-            String absUrl = Links.absolute(this, value);
-            String ref = MediaDownload.extractMediaRef(value);
-            if (ref.startsWith("media:")) {
-                try {
-                    AttachmentInfo matched = findAttachmentById(Long.parseLong(ref.substring(6)));
-                    if (matched != null && !matched.isImage && !matched.isVideo) {
-                        MediaDownload.openWith(this, matched.absUrl, matched.downloadCaption,
-                                matched.resolvedKind, projScope);
-                        return;
-                    }
-                } catch (NumberFormatException ignored) {}
-            }
-            String kind = SimpleFeedModel.isVideoUrl("", absUrl) ? "video" : "image";
-            startActivity(MediaActivity.intent(this, absUrl, initialTitle, kind, projScope));
-            return;
-        }
-        if (SimpleFeedModel.isImageMedia("", "", "", value) || SimpleFeedModel.isVideoMedia("", "", "", value)) {
-            String absUrl = Links.absolute(this, value);
-            String kind = SimpleFeedModel.isVideoMedia("", "", "", absUrl) ? "video" : "image";
-            startActivity(MediaActivity.intent(this, absUrl, initialTitle, kind, projScope));
-            return;
-        }
-        Matcher sessionMatch = SESSION_LINK_REF.matcher(value);
-        if (sessionMatch.matches()) {
-            String sid = sessionMatch.group(1);
-            String projDisplay = targetProjectName.isEmpty() ? session.projectName : targetProjectName;
-            SimpleFeedPage.openAuthorDialog(this, effectiveProjectId(), projDisplay, sid, "", sid);
-            return;
-        }
-        String lowerVal = value.toLowerCase(java.util.Locale.ROOT);
-        if (lowerVal.startsWith("file:") || lowerVal.startsWith("task:")) {
-            ExternalLinks.filePath(this, value);
-            return;
-        }
-        String stripped = value.startsWith("unit:") ? value.substring(5) : value;
-        int hash = stripped.indexOf('#');
-        String baseRef = hash > 0 ? stripped.substring(0, hash) : stripped;
-        Matcher unit = UNIT_REF.matcher(baseRef);
-        if (unit.matches()) {
-            String crossProject = unit.group(1) == null ? "" : unit.group(1).trim();
-            String linkedUid = unit.group(2);
-            String destProjId = crossProject.isEmpty() ? targetProjectId : crossProject;
-            String destProjName = crossProject.isEmpty() ? targetProjectName : crossProject;
-            boolean sameProject = crossProject.isEmpty() || crossProject.equals(effectiveProjectId());
-            if (isReviewGroupRef(linkedUid)) {
-                if (!sameProject || !linkedUid.equalsIgnoreCase(reviewGroupId)) {
-                    startActivity(intentForReviewGroup(this, destProjId, destProjName,
-                            linkedUid, linkedUid, ""));
-                }
-                return;
-            }
-            if (sameProject && linkedUid.equalsIgnoreCase(unitUid)) {
-                if (hash > 0) scrollToAnchor(stripped.substring(hash + 1));
-                return;
-            }
-            startActivity(intentForUnit(this, destProjId, destProjName, linkedUid, linkedUid, ""));
-            return;
-        }
-        if (value.startsWith("#") && !value.startsWith("#/")) {
-            scrollToAnchor(value.substring(1));
-            return;
-        }
-        if (value.toLowerCase(java.util.Locale.ROOT).startsWith("mailto:")) {
-            ExternalLinks.mail(this, value);
-            return;
-        }
-        if (!value.startsWith("http://") && !value.startsWith("https://")
-                && !value.startsWith("/") && !value.startsWith("#") && !value.startsWith("?")) {
-            String bareWeb = com.masteryip.arkstudio.model.Markdown.standaloneWebUrl(value);
-            if (!bareWeb.isEmpty()) value = bareWeb;
-        }
-        if (value.startsWith("http://") || value.startsWith("https://")) {
-            ExternalLinks.browser(this, value);
-        }
-    }
-
-    private void scrollToAnchor(String id) {
-        if (id == null || id.trim().isEmpty()) return;
-        String cleanId = id.trim();
-        View target = content.findViewWithTag(MarkdownView.ANCHOR_TAG + cleanId);
-        if (target == null) {
-            String slugged = ReviewNote.slug(cleanId);
-            if (!slugged.isEmpty()) {
-                target = content.findViewWithTag(MarkdownView.ANCHOR_TAG + slugged);
-            }
-        }
-        if (target == null) {
-            target = findAnchorViewIgnoreCase(content, cleanId);
-        }
-        if (target != null) {
-            final View found = target;
-            scroll.post(() -> {
-                int y = 0;
-                for (View v = found; v != null && v != content; v = (View) v.getParent()) y += v.getTop();
-                scroll.smoothScrollTo(0, Math.max(0, y - Ui.dp(this, 20)));
-            });
-            return;
-        }
-        // Fallback: if the article body is rendered in RichDocumentView (KaTeX/Mermaid WebView), query DOM anchor offset
-        RichDocumentView richDoc = findRichDocumentView(content);
-        if (richDoc != null) {
-            richDoc.findAnchorOffsetPx(cleanId, offsetPx -> {
-                if (offsetPx >= 0 && !isFinishing() && !isDestroyed()) {
-                    scroll.post(() -> {
-                        int base = 0;
-                        for (View v = richDoc; v != null && v != content; v = (View) v.getParent()) base += v.getTop();
-                        scroll.smoothScrollTo(0, Math.max(0, base + offsetPx - Ui.dp(this, 20)));
-                    });
-                } else {
-                    openReviewGroupMemberForAnchor(cleanId);
-                }
-            });
-            return;
-        }
-        openReviewGroupMemberForAnchor(cleanId);
-    }
-
-    /** In a Review Group, a bare {@code #slug} anchor in the group's review note can point to a member unit's heading. */
-    private void openReviewGroupMemberForAnchor(String slug) {
-        if (loadedReviewGroup == null || slug == null || slug.isEmpty()) return;
-        JSONArray anchors = loadedReviewGroup.optJSONArray("anchors");
-        if (anchors == null) return;
-        for (int i = 0; i < anchors.length(); i++) {
-            JSONObject a = anchors.optJSONObject(i);
-            if (a == null) continue;
-            String aSlug = ReviewUi.str(a, "slug");
-            String aUnit = ReviewUi.str(a, "unit");
-            if (!aUnit.isEmpty() && (aSlug.equalsIgnoreCase(slug)
-                    || ReviewNote.slug(aSlug).equalsIgnoreCase(ReviewNote.slug(slug)))) {
-                startActivity(intentForUnit(this, targetProjectId, targetProjectName, aUnit, aUnit, ""));
-                return;
-            }
-        }
-    }
-
-    private static View findAnchorViewIgnoreCase(View root, String id) {
-        if (root == null || id == null) return null;
-        Object tag = root.getTag();
-        if (tag instanceof String) {
-            String s = (String) tag;
-            if (s.startsWith(MarkdownView.ANCHOR_TAG)
-                    && s.substring(MarkdownView.ANCHOR_TAG.length()).equalsIgnoreCase(id)) {
-                return root;
-            }
-        }
-        if (root instanceof ViewGroup) {
-            ViewGroup vg = (ViewGroup) root;
-            for (int i = 0; i < vg.getChildCount(); i++) {
-                View hit = findAnchorViewIgnoreCase(vg.getChildAt(i), id);
-                if (hit != null) return hit;
-            }
-        }
-        return null;
-    }
-
-    private static RichDocumentView findRichDocumentView(View root) {
-        if (root instanceof RichDocumentView) return (RichDocumentView) root;
-        if (root instanceof ViewGroup) {
-            ViewGroup vg = (ViewGroup) root;
-            for (int i = 0; i < vg.getChildCount(); i++) {
-                RichDocumentView hit = findRichDocumentView(vg.getChildAt(i));
-                if (hit != null) return hit;
-            }
-        }
-        return null;
+    void handleSimpleLink(String href) {
+        SimpleDetailLinkNavigator.handleLink(this, href);
     }
 
     // -------------------------------------------------------- Helpers
 
-    private String effectiveProjectId() {
+    @Override
+    protected String activeMediaProjectId() {
+        return effectiveProjectId();
+    }
+
+    String effectiveProjectId() {
         if (targetProjectId != null && !targetProjectId.isEmpty()) return targetProjectId;
         return session == null ? "" : session.projectId;
     }

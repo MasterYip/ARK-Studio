@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Docked inspector width: one model shared by the selected-unit pane and the
 // "No node selected" placeholder so both resize the same --inspector-w.
 export const INSPECTOR_MIN_W = 320;

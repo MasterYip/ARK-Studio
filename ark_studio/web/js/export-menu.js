@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // "Export as Markdown bundle" entry shared by the unit menus (DOM rows and the
 // canvas graph).  The server builds a ZIP of one note per node plus copied
 // media (arkstudio/markdown_bundle.py); the browser just downloads it.

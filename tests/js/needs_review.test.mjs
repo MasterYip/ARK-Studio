@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Research › Review: selection helpers, routes, Home header links and strings.
 // Run: node --experimental-vm-modules tests/js/needs_review.test.mjs
 import assert from "node:assert/strict";

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Execute > Runs > Session context: internal and uploaded external agent
 // sessions of this project, with transcript view, Continue and housekeeping.
 // See docs/agents/session-context.md and docs/guide/session-context.md.

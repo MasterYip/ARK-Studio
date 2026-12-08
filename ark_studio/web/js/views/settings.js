@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 import { sessionNoticesPanel, systemNotificationsPanel } from "../session-notices-panel.js";
 import { h, clear, fmtDate, relativeTime, copyText } from "../dom.js";
 import { t, hasKey, localizeServer } from "../i18n.js";
@@ -45,7 +47,7 @@ import { inboxTokensPanel } from "./inbox-tokens.js";
 import { terminalAccountPanel } from "./terminal-account-panel.js";
 import { trashPanel } from "./trash-panel.js";
 import { agentRulesPanel } from "./agent-rules-panel.js";
-import { archivePanel } from "./archive-panel.js";
+import { archivePanel } from "./archive-panel.js"; import { projectInfoPanel } from "./project-info-panel.js";
 import { projectsListPanel } from "./projects-list-panel.js";
 import {
   AGENT_ENV_DEFAULT, projectListed, projectPayload, personalListed, addable,
@@ -67,7 +69,7 @@ import { appearanceOverrides, APPEARANCE_CHANGED } from "../appearance-overrides
 import { homeFilterPanel } from "../home-filter-ui.js";
 import {
   SETTINGS_TABS, DEFAULT_SETTINGS_TAB, GRAPH_SECTION, resolveSettingsTab, settingsLink, settingsTabScope,
-  visibleScopes, visibleSections, isTabVisibleInMode, defaultView, searchTerms, matchesSearch,
+  visibleScopes, visibleSections, isTabVisibleInMode, isSectionVisibleInMode, defaultView, searchTerms, matchesSearch,
   SECTION_POLICY,
 } from "../settings-tabs.js";
 import { serverAssistantPanel, serverEnvironmentPanel } from "./server-settings.js";
@@ -1835,18 +1837,6 @@ export function renderSettings(host, ctx) {
         }, icon("refresh", "sm"), t("settings.relayout")))),
     h("div", { class: "settings-preview-note" }, t("settings.preview_hint")),
     previewHost);
-  const infoPanel = h("section", { class: "panel settings-project" },
-    h("div", { class: "panel-head" },
-      h("h3", null, t("settings.project")),
-      h("span", { class: "pill" }, t("settings.travels"))),
-    h("div", { class: "settings-kv" },
-      h("span", { class: "settings-kv-k" }, t("settings.project")),
-      h("span", { class: "settings-kv-v" }, h("b", null, project.name || t("common.untitled"))),
-      h("span", { class: "settings-kv-k" }, t("setupres.path_or_ref")),
-      h("span", { class: "settings-kv-v mono", title: project.path || "" }, project.path || "—"),
-      h("span", { class: "settings-kv-k" }, t("common.updated")),
-      h("span", { class: "settings-kv-v" }, relativeTime(project.updated))),
-    h("div", { class: "settings-footnote" }, icon("info", "sm"), h("span", null, t("settings.travels_hint"))));
 
   // ------------------------------------------------------------ assistant API
   let globalAssistant = null;
@@ -2809,14 +2799,15 @@ export function renderSettings(host, ctx) {
       });
       const envInputs = kept?.envInputs || envNames.map((name) => ({ name, input: h("input", {
         class: "input sm", type: "password", autocomplete: "new-password", "data-agent-secret": name,
-        "aria-label": name, placeholder: `${name} · ${personal.env_hints?.[name] || t("settings.credential")}`,
+        "aria-label": `${agentLabel(id)} · API Key (${name})`, placeholder: personal.env_hints?.[name] || name,
         disabled: demoProject }) }));
       next.set(id, { command, envInputs, envNames, enabled: personal.enabled !== false });
       const savedHere = personalListed({ [id]: personal }, [id]).length > 0;
       personalAgentsList.appendChild(h("div", { class: "agent-row personal", "data-agent-row": id },
         h("span", { class: "agent-name" }, agentLabel(id), sourcePill(meta.command_source)),
         h("label", { class: "agent-field" }, h("span", null, t("settings.command")), command),
-        ...envInputs.map((item) => h("label", { class: "agent-field" }, h("span", null, item.name), item.input)),
+        ...envInputs.map((item) => h("label", { class: "agent-field agent-field-key", title: item.name },
+          h("span", null, envInputs.length > 1 ? item.name : "API Key"), item.input)),
         removeButton(id, async () => {
           if (!savedHere) { personalRows.delete(id); renderPersonalAgents(listed.filter((item) => item !== id)); return; }
           const ok = await confirmDialog(t("settings.agent_override.clear_confirm", { name: agentLabel(id) }),
@@ -2857,8 +2848,9 @@ export function renderSettings(host, ctx) {
       effectiveSettings = await api.effectiveSettings();
     } catch (err) {
       effectiveSettings = null;
-      ctx.toast(t("settings.effective_unavailable", { error: err.message }), "err");
+      if (page.isConnected) ctx.toast(t("settings.effective_unavailable", { error: err.message }), "err");
     }
+    if (!page.isConnected) return;
     renderAgentEditors();
     syncProjectAssistantInherited();
     syncPersonalAssistantInherited({ updateValues: false });
@@ -3575,6 +3567,8 @@ export function renderSettings(host, ctx) {
     h("dl", { class: "settings-about-details" },
       h("dt", null, t("about.website")),
       h("dd", null, websiteLink("masteryip.github.io/ark-studio-site")),
+      h("dt", null, t("about.open_source")),
+      h("dd", null, aboutLink("github.com/MasterYip/ARK-Studio", "/ARK-Studio", "git")),
       h("dt", null, t("about.author")),
       h("dd", null, aboutLink("MasterYip", "", "user")),
       h("dt", null, t("about.license")),
@@ -3922,10 +3916,11 @@ export function renderSettings(host, ctx) {
       commonLink("display", "sun", t("settings.overview.language_theme"),
         `${getLang() === "zh" ? "中文" : "English"} · ${themeName()} · ${uiModeName()}`), // i18n-ignore: language names shown in their own language
       hasProject ? commonLink("assistant", "sparkles", t("settings.common.assistant"), t("settings.common.assistant_hint")) : null,
-      hasProject ? commonLink("personalAgents", "shield", t("settings.session_defaults.title"),
+      hasProject ? commonLink("sessionDefaults", "shield", t("settings.session_defaults.title"),
         t(defaultSessionAccess() === "full_access" ? "tasks.launcher.access_full_access_title" : "tasks.launcher.access_read_only_title")) : null,
-      commonLink(hasProject ? "personalAgents" : (desktopApp ? "app" : "remote"), "link",
+      commonLink(hasProject ? "localWorker" : (desktopApp ? "app" : "remote"), "link",
         t("session.sidebar.worker_drawer_title"), t("session.sidebar.worker_allow_hint")),
+      hasProject ? commonLink("projectInfo", "info", t("settings.tab.project_info"), project.name || t("common.untitled")) : null,
       hasProject ? commonLink("resources", "folder", t("settings.tab.resources"), t("settings.tab.resources_hint")) : null,
       canInvite ? commonLink("members", "user", t("settings.common.invite"), t("settings.common.invite_hint")) : null,
       !simpleMode && isOrgAdmin ? commonLink("health", "activity", t("settings.tab.health"), t("settings.tab.health_hint")) : null,
@@ -4048,14 +4043,13 @@ export function renderSettings(host, ctx) {
     skills: projectOnly([skillsPanel]),
     worktrees: projectOnly([worktreesPanel]),
     assistant: projectOnly([assistantPanel]),
-    personalAgents: projectOnly([
-      sessionDefaultsPanel(),
-      createLocalWorkerSettingsPanel({ api, copyText, toast: ctx.toast }),
-      personalAgentsPanel,
-    ]),
+    personalAgents: projectOnly([personalAgentsPanel]),
+    sessionDefaults: projectOnly([sessionDefaultsPanel()]),
+    localWorker: projectOnly([createLocalWorkerSettingsPanel({ api, copyText, toast: ctx.toast })]),
     personalAgentRules: projectOnly([agentRulesPanel(ctx, "personal")]),
     setupResources: projectOnly(setupResourcesPanels(ctx)),
-    data: projectOnly([exportPanel, infoPanel]),
+    projectInfo: projectOnly([projectInfoPanel(ctx)]),
+    data: projectOnly([exportPanel]),
     sessionUploads: projectOnly([sessionUploadsPanel]),
     blackbox: projectOnly([blackboxPanel]),
     archiveProject: !demoProject && ctx.S.session?.project_permission === "admin" ? projectOnly([archivePanel(ctx)].filter(Boolean)) : [],
@@ -4108,6 +4102,7 @@ export function renderSettings(host, ctx) {
     lines: { label: t("settings.tab.lines"), icon: "route", hint: t("lines.tab_hint") },
     schedules: { label: t("schedule.title"), icon: "clock", hint: t("schedule.tab_hint") },
     agents: { label: t("settings.tab.agents"), icon: "cpu", hint: t("settings.tab.agents_hint") },
+    projectInfo: { label: t("settings.tab.project_info"), icon: "info", hint: t("settings.tab.project_info_hint") },
     data: { label: t("settings.tab.data"), icon: "database", hint: t("settings.tab.data_group_hint") },
     trash: { label: t("trash.title"), icon: "trash", hint: t("trash.hint") },
     members: { label: t("settings.tab.members"), icon: "user", hint: t("settings.tab.members_hint") },
@@ -4131,8 +4126,8 @@ export function renderSettings(host, ctx) {
     .filter((tab) => tab.scope === "home" || tab.scope === "about" || scopes.includes(tab.scope))
     .map((tab) => ({ ...tab, ...tabMeta[tab.id],
       // Only what this person may change (and what has panels here).
-      sections: visibleSections(tab.sections, ctx.S.session).filter((id) => sectionPanels[id]?.length),
-      mine: (tab.mine || []).filter((id) => sectionPanels[id]?.length) }))
+      sections: visibleSections(tab.sections, ctx.S.session, { simpleMode }).filter((id) => sectionPanels[id]?.length),
+      mine: (tab.mine || []).filter((id) => isSectionVisibleInMode(id, simpleMode) && sectionPanels[id]?.length) }))
     // Categories without panels are dropped, so a browser never lists App.
     .filter((tab) => tab.sections.length || tab.mine.length);
   const graphTab = tabs.find((tab) => tab.sections.includes(GRAPH_SECTION))?.id;
@@ -4218,16 +4213,16 @@ export function renderSettings(host, ctx) {
     if (atTop || atBottom) event.preventDefault();
   }, { passive: false });
   const navFoot = h("div", { class: "settings-nav-foot" });
+  for (const tab of tabs.filter((item) => item.scope === "about")) navFoot.appendChild(navItem(tab, { withIcon: true }));
   if (simpleMode) {
     navFoot.appendChild(h("div", { class: "settings-simple-hint", "data-settings-simple-hint": "1" },
-      h("span", { class: "muted small" }, t("settings.simple_hidden_hint")),
+      h("span", { class: "muted" }, t("settings.simple_hidden_hint")),
       h("button", {
         class: "link settings-simple-switch",
         type: "button",
         onclick: () => setUiMode("full", ctx.S.session?.user || "local"),
       }, t("settings.simple_switch_full"))));
   }
-  for (const tab of tabs.filter((item) => item.scope === "about")) navFoot.appendChild(navItem(tab, { withIcon: true }));
   navFoot.appendChild(settingsScopeLine(() => jump("app")));
   nav.appendChild(navFoot);
 

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Package infohub ports arkstudio/importer.py: the read-only InfoHub source
 // (browse, graph, unit detail, summary) and the imports into an ARK store.
 package infohub

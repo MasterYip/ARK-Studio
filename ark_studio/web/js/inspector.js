@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 import { h, clear, fmtDate, fmtDateTime, relativeTime, typeColor, statusColor, richText, copyText, isImageUrl } from "./dom.js";
 import { crossProjectSection } from "./project-move.js";
 import { t, typeLabel, statusLabel, impLabel, relLabel, originLabel, logLabel, nsLabel } from "./i18n.js";
@@ -11,7 +13,7 @@ import { api, mediaUrl } from "./api.js";
 import { confirmDialog, openLinkModal, openDispatchModal, openModal, toast, actorEl, canRunWithAgent } from "./components.js";
 import { mediaSource, mediaPreviewable } from "./editor-media.js";
 import { draftFromUnit, mediaKinds } from "./node-model.js";
-import { assigneePicker, assigneeLabel } from "./assignee.js";
+import { assigneePicker, assigneeLabel } from "./assignee.js"; import { renderInspectorSubmitter } from "./submitter-session.js";
 import { commentsSection } from "./comments.js";
 import { revealComment, revealElement } from "./comment-reveal.js";
 import { NEEDS_CHANGED, acceptUnit, reviewPanel, sendBackUnit, markNeedsSeen, markOpened, stripWheel } from "./needs-ui.js";
@@ -31,7 +33,7 @@ import {
   loadSplitComments, saveSplitComments, isSplitCommentsActive,
 } from "./inspector-width.js";
 import {
-  UNIT_SAVED_EVENT, UNIT_RESTORE_CHECK_EVENT, saveUnitDraft, compressImage, fileToBase64, openMediaExternal,
+  UNIT_SAVED_EVENT, UNIT_RESTORE_CHECK_EVENT, saveUnitDraft, uploadUnitFile, openMediaExternal,
 } from "./unit-edit.js";
 import { shellActive, viewHost, revealView, showView, ensureViewContainerMinWidth, render as renderWorkbench } from "./workbench.js";
 import {
@@ -705,13 +707,8 @@ function renderInspector(ctx, unit, {
   });
 
   const embedFile = async (source) => {
-    const file = await compressImage(source);
-    if (!file) return;
-    const data = await fileToBase64(file);
-    await api.uploadMedia({
-      unit: unit.id, filename: file.name, mime: file.type || "application/octet-stream",
-      data, caption: mediaCaption.value.trim() || file.name,
-    });
+    const done = await uploadUnitFile(unit.id, source, mediaCaption.value.trim() || source.name);
+    if (!done) return;
     const fresh = await api.unit(unit.id);
     unit = fresh.unit;
     ctx.S.detail = unit;
@@ -719,7 +716,7 @@ function renderInspector(ctx, unit, {
     renderMedia();
     clearPendingFile();
     mediaCaption.value = "";
-    toast(t("inspector.embedded_file", { name: file.name, size: (file.size / 1024).toFixed(0) }), "ok");
+    toast(t("inspector.embedded_file", { name: done.file?.name || source.name, size: ((done.file?.size || source.size) / 1024).toFixed(0) }), "ok");
   };
 
   const addMedia = async () => {
@@ -753,20 +750,14 @@ function renderInspector(ctx, unit, {
   addMediaBtn.addEventListener("click", addMedia);
 
   const uploadPastedImage = async (file) => {
-    const compressed = await compressImage(file);
-    if (!compressed) return null;
-    const data = await fileToBase64(compressed);
-    const uploaded = await api.uploadMedia({
-      unit: unit.id, filename: compressed.name || "pasted.png",
-      mime: compressed.type || "image/png", data,
-      caption: compressed.name || "Pasted image", // i18n-ignore: stored data
-    });
+    const done = await uploadUnitFile(unit.id, file, file.name || "Pasted image"); // i18n-ignore: stored data
+    if (!done) return null;
     const fresh = await api.unit(unit.id);
     unit = fresh.unit;
     ctx.S.detail = unit;
     media = fresh.unit.media || [];
     renderMedia();
-    return `/api/media/${uploaded.id}/raw`;
+    return `/api/media/${done.id}/raw`;
   };
   body.addEventListener("paste", async (event) => {
     if (readOnly) return;
@@ -1071,10 +1062,9 @@ function renderInspector(ctx, unit, {
     }, unit.title),
     hideReview ? null : reviewPanel(ctx, unit),
     hideMetadata ? null : h("div", { class: "read-facts" },
-      readFact(t("common.type"), typeLabel(unit.type)),
-      readFact(t("common.status"), statusLabel(unit.status)),
-      readFact(t("common.importance"), impLabel(unit.importance)),
-      readFact(t("assignee.label"), assigneeLabel(unit)),
+      readFact(t("common.type"), typeLabel(unit.type)), readFact(t("common.status"), statusLabel(unit.status)),
+      readFact(t("common.importance"), impLabel(unit.importance)), readFact(t("assignee.label"), assigneeLabel(unit)),
+      readFact(t("inspector.submitter"), renderInspectorSubmitter(ctx, unit)),
       unit.start_at ? readFact(t("common.start"), fmtDate(unit.start_at)) : null,
       unit.end_at ? readFact(t("common.end"), fmtDate(unit.end_at)) : null),
     readOnly && !hideMedia ? mediaCarouselHost : null,

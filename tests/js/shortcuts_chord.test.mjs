@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Run: node --experimental-vm-modules --test tests/js/shortcuts_chord.test.mjs
 // Two-key shortcuts (Ctrl+K Ctrl+0 …) and keys matched by their physical
 // key (Ctrl+Shift+[ arrives as "{"), used by the Editor's folding commands.

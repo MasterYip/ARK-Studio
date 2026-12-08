@@ -1,4 +1,6 @@
-import { h, clear, typeColor, fmtDate, fmtDateTime, relativeTime, dueState, typeBadge, statusPill, impDot, tagChip, avatarFor, copyText, linksLabel } from "./dom-core.js";
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
+import { h, clear, typeColor, fmtDate, fmtDateTime, relativeTime, dueState, typeBadge, statusPill, impDot, tagChip, avatarFor, copyText, linksLabel } from "./dom-core.js"; import { isImeComposing, trackImeComposition } from "./ime-guard.js";
 import { t, getLang, typeLabel, statusLabel, impLabel, relLabel, nsLabel } from "./i18n.js";
 import { icon } from "./icons.js";
 import { api } from "./api.js";
@@ -227,7 +229,7 @@ export function openModal({ title, body, actions = [], wide = false, onClose = n
     }
     modal.appendChild(foot);
   }
-  root.appendChild(backdrop);
+  root.appendChild(backdrop); const modalIme = trackImeComposition(modal);
   const key = (e) => {
     if (e.key === "Escape" && dismissable) {
       e.preventDefault();
@@ -235,7 +237,7 @@ export function openModal({ title, body, actions = [], wide = false, onClose = n
       close(false);
       return;
     }
-    if (enterConfirm && e.key === "Enter" && !e.shiftKey) {
+    if (enterConfirm && e.key === "Enter" && !e.shiftKey && !isImeComposing(e, modalIme)) {
       const target = actions.find((a) => a.primary && a.onClick)
         || actions.find((a) => a.danger && a.onClick);
       if (target) {
@@ -243,7 +245,7 @@ export function openModal({ title, body, actions = [], wide = false, onClose = n
         target._btn?.click();
       }
     }
-    if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+    if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && !isImeComposing(e, modalIme)) {
       const primary = actions.find((a) => a.primary && a.onClick);
       primary?._btn?.click();
     }
@@ -448,9 +450,9 @@ export function openCreateUnit(ctx, defaults = {}) {
   });
   const heading = modal.modal.querySelector(".modal-head h3");
   typeSel.addEventListener("change", () => { if (heading) heading.textContent = newTypeLabel(typeSel.value); });
-  // Enter in the title creates (Shift+Enter is not a newline in an input anyway).
+  const titleIme = trackImeComposition(title); // Enter creates (IME guarded).
   title.addEventListener("keydown", (event) => {
-    if (event.key === "Enter" && !event.isComposing) {
+    if (event.key === "Enter" && !isImeComposing(event, titleIme)) {
       event.preventDefault();
       modal.actions.find((action) => action.primary)?._btn?.click();
     }

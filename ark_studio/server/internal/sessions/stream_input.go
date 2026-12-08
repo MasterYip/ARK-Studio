@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package sessions
 
 import (
@@ -169,6 +171,10 @@ func (m *Manager) sendUserMessage(s *Session, text string, entries []*pyjson.Obj
 		_, err := m.antigravityACPSend(s, text, entries, display, nil)
 		return err
 	}
+	if m.isDSHStream(s) { // prompt or mid-turn steer (dsh_stream.go)
+		_, err := m.dshStreamSend(s, text, entries, display, nil)
+		return err
+	}
 	m.autoTitle(s, text)
 	m.mu.Lock()
 	stream := isStream(s)
@@ -283,7 +289,7 @@ func (m *Manager) observeStreamLine(s *Session, line string) {
 			m.mu.Unlock()
 		}
 	}
-	m.notify(s, "turn")
+	m.notify(s, EventTurnEnded)
 }
 
 // stopStream stops a stream session: interrupt a running turn, or end a
@@ -308,6 +314,14 @@ func (m *Manager) stopStream(s *Session) (handled bool) {
 	if isAntigravityACPLocked(s) {
 		m.mu.Unlock()
 		if m.antigravityACPStop(s, p) { // session/cancel (antigravity_acp.go)
+			return true
+		}
+		m.mu.Lock()
+		state = "waiting" // ends the process below
+	}
+	if isDSHStreamLocked(s) {
+		m.mu.Unlock()
+		if m.dshStreamStop(s, p) { // cancel running turn (dsh_stream.go)
 			return true
 		}
 		m.mu.Lock()

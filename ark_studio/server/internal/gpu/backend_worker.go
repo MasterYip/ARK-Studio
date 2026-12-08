@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package gpu
 
 // backend_worker.go implements the `worker_tunnel` compute Backend (F-0055 / D-0202),

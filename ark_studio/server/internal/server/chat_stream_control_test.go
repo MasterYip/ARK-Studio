@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package server
 
 // T-0397: Unlimited Assistant stream duration (no 30s RequestTimeout leak on

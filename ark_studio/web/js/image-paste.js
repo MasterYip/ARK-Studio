@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Images in text boxes (D-0062): paste or drop an image into a comment,
 // reply, review note or message box and it uploads (large ones are offered
 // a JPEG re-encode, unit-edit.js compressImage) and becomes a Markdown image

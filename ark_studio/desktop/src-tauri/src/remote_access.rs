@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 //! "Remote access is on" in the tray. Settings › Admin › Remote access of
 //! the local server turns this computer's ARK into a small server reachable
 //! through a Cloudflare tunnel (cloudflared runs as a child of ark-server, so

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Pure helpers for the "Assign to" menu (no DOM, no imports), so
 // `node --test tests/js/assign_model.test.mjs` covers them.
 

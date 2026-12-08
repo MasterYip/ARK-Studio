@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // drafts.js: an answer box keeps its text until it is sent.
 import test from "node:test";
 import assert from "node:assert/strict";

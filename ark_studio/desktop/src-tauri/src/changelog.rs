@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 //! "ARK Studio was updated to 2.x.y": the key changes of a version, taken
 //! from the repository's CHANGELOG.md (bundled at build time).
 

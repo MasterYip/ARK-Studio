@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Package gpu is the HTTP side of the GPU service: /api/gpu/*, the agent and
 // task-agent GPU job routes (a port of the matching branches of
 // arkstudio/server.py over internal/gpu, the port of gpu_probe.py and

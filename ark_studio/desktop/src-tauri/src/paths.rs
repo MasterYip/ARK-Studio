@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Where the desktop app keeps projects, keys, logs and settings.
 //!
 //! Two layouts:

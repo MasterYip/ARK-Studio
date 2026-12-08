@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Browser-module syntax check without a bundler.
 // Run: node --experimental-vm-modules --test tests/js/module_parse.test.mjs
 import assert from "node:assert/strict";

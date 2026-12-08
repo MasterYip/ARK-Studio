@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Folder sizes of this computer's resource locations (2026-11-20).
 //!
 //! A registered path (code repository, workspace, storage, database) lives on

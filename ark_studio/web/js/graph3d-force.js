@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // 3D force layout for the graph's 3D view (graph3d.js).  The same forces as
 // the 2D Force map (graph-core.js stepForce), in three dimensions:
 //   many-body   inverse-square repulsion, 64 px² floor; exact pairs up to

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Package org ports the parts of arkstudio/org.py the Go server needs now:
 // the organization database (schema, profile-column migration, agent token
 // table), bootstrap at startup, account lookup for sign-in and the

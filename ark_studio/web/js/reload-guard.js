@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Reload after a hang.  While a script blocks the page's main thread, the
 // browser cannot commit a reload of the same tab (the new document uses the
 // same renderer process); F5 takes effect only once the blocking task ends.

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // "Locate in research map" (locate-map.js): the rules that need no DOM.
 
 /** Settings › Shortcuts id of the action (default Alt+M, shortcuts.js). */

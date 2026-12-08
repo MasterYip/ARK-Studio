@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Pure helpers for the agent rules settings (views/agent-rules-panel.js).
 // The server owns the catalog and the composition (internal/agentrules);
 // this module only edits one scope's draft settings:

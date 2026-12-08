@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Standby server notice (docs/operations/standby.md).  A read-only replica
 // marks its pages with <meta name="ark-standby" data-last-sync="...">.  The
 // notice is a one-line banner above the top bar; hiding it (for this browser

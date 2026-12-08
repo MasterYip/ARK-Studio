@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Node details: a video attachment shows its first frame, not a file icon.
 import test from "node:test";
 import assert from "node:assert/strict";

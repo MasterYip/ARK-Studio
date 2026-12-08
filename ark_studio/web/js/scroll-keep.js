@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Keep a panel's scroll position and keyboard focus across a full re-render.
 //
 // The filter rail is rebuilt on every chip click.  Which element scrolls

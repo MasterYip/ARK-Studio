@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // The Time slider on a topic page spans the topic's own members, never the
 // project, with dates compared as ms (not strings).
 import assert from "node:assert/strict";

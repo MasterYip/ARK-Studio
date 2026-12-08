@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // One token source for native themes, project palettes and reading preferences.
 import { darkSoftPref, setDarkSoftActive, setDarkSoftPref, softTokens } from "./dark-soft.js";
 

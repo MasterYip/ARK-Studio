@@ -1,3 +1,8 @@
+/*
+ * Copyright (c) 2026 Raymon Yip (MasterYip).
+ * SPDX-License-Identifier: AGPL-3.0-only
+ */
+
 package com.masteryip.arkstudio;
 
 import android.widget.Button;
@@ -35,7 +40,7 @@ final class LinkedRuns {
                         JSONObject s = matches.get(i);
                         String id = s.optString("id");
                         String title = s.optString("title", id);
-                        String sub = RunActivity.statusLabel(a, s.optString("status")) + " · " + id;
+                        String sub = RunActivity.statusLabel(a, Transcript.shownStatus(s)) + " · " + id;
                         sheet.add(ActionSheet.Item.of(
                                         "session_" + i,
                                         title,

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Run: NODE_OPTIONS=--experimental-vm-modules node --test tests/js/assistant_error_display.test.mjs
 // Verifies T-0439: Assistant API errors stay visible in the chat window (both live
 // and persisted across re-renders/reloads) and .chat-error respects [hidden].

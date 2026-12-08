@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright (c) 2026 Raymon Yip (MasterYip).
+# SPDX-License-Identifier: AGPL-3.0-only
 """External research-agent demo: close the ARK read -> dispatch -> write loop.
 
 This script is deliberately outside the ARK server. It uses the public agent

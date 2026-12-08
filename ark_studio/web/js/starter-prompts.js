@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // i18n-ignore-file: instructions for the user's coding agent, written in both
 // languages here rather than in the UI dictionaries.
 //
@@ -68,13 +70,13 @@ export const START_SHARED = {
       zh: "文档：本提示词有意保持简短。先 GET {{url}}/api/agent/v1/docs（使用相同的 Authorization 和 X-ARK-Project 请求头）：它列出 ARK 的全部文档，并给出“从这里开始”的阅读顺序。需要时再用 GET /api/agent/v1/docs/<path> 读取相关文档（加上 ?section=<heading-slug> 只读一节）；文档比本提示词更详细的地方，以文档为准。如果 /api/agent/v1/docs 返回 404（旧版 ARK），改用 GET /api/agent/v1/interface 和 GET /api/agent/v1/skills。",
     },
   ],
-  // ARK defaults as composed by the server (internal/agentrules, rules r-e0b51399).
+  // ARK defaults as composed by the server (internal/agentrules, rules r-17195cb6).
   // Used when the server cannot compose them (older ARK); agentrules_test.go
   // checks that these lines are the catalog's default composition.
   rules: [
     {
-      en: "CORE RULES (rules r-e0b51399): they hold for this whole conversation, for every task. ARK is the record: work that is not in ARK did not happen. GET /api/agent/v1/rules returns the current rules; when you check updates and its version is not r-e0b51399, follow the new rules. Details and examples: GET /api/agent/v1/docs/agents/working-mode.md.",
-      zh: "核心规则（规则 r-e0b51399）：在整段对话中、对每个任务都有效。ARK 就是记录：没有写进 ARK 的工作等于没有发生。GET /api/agent/v1/rules 返回当前规则；查看 updates 时如果它的版本不是 r-e0b51399，按新规则执行。细节和示例见 GET /api/agent/v1/docs/agents/working-mode.md。",
+      en: "CORE RULES (rules r-17195cb6): they hold for this whole conversation, for every task. ARK is the record: work that is not in ARK did not happen. GET /api/agent/v1/rules returns the current rules; when you check updates and its version is not r-17195cb6, follow the new rules. Details and examples: GET /api/agent/v1/docs/agents/working-mode.md.",
+      zh: "核心规则（规则 r-17195cb6）：在整段对话中、对每个任务都有效。ARK 就是记录：没有写进 ARK 的工作等于没有发生。GET /api/agent/v1/rules 返回当前规则；查看 updates 时如果它的版本不是 r-17195cb6，按新规则执行。细节和示例见 GET /api/agent/v1/docs/agents/working-mode.md。",
     },
     {
       en: "C1. Read before your first write: GET /api/agent/v1/context, GET /api/agent/v1/setup and the whole of working-mode.md (about 27 KB: read all of it, in parts if you must; do not cut it off with head or a byte limit).",
@@ -93,7 +95,7 @@ export const START_SHARED = {
       zh: "C4. 每个结果单独成一个节点（测量或分析用 type \"experiment\"，文档或审查用 \"artifact\"），part_of 并 derived_from 该任务；把文件附到它上面（图片用 POST /api/agent/v1/media/upload，其他文件用 POST /api/agent/v1/assets/upload，JSON {\"unit\", \"filename\", \"data\": \"<base64>\", \"caption\"}），图以 ![caption](media:<id>) 嵌入。计划如何拆成节点见 G1。除非我要求，不要使用 relates_to 关联。",
     },
     {
-      en: "C5. Needs you: whenever you hand me something (a plan to approve, a result to accept, versions to choose from), set that unit's status to review so it appears in Needs you; a question for me is a decision unit left open. Distinguish the two review stages with `review_kind`: use `\"review_kind\": \"approval\"` for plan/design approval before work starts (approving moves the unit to `active`; sending back returns it to `open`), and `\"review_kind\": \"acceptance\"` (the default) for finished deliverables and results (accepting marks it `done`; sending back returns it to `active`). Every hand-off to review carries a review_note in the same request: one to three sentences on what I should check and what changed, with at least one anchor into the unit body or its media (`[heading](#slug)`, `T-0042#slug`, `media:<id>@0:08-0:12`); after a send-back, say what you fixed for each comment. The server refuses review without it (422 REVIEW_NOTE_REQUIRED). Never leave it only in chat, a comment or a body, and never set a review unit to done yourself: I Approve, Accept or Send back in ARK.",
+      en: "C5. Needs you: whenever you hand me something (a plan to approve, a result to accept, versions to choose from), set that unit's status to review so it appears in Needs you; a question for me is a decision unit left open. Distinguish the two review stages with `review_kind`: use `\"review_kind\": \"approval\"` for plan or design approval before work starts (approving moves the unit to `active`; sending back returns it to `open`), and `\"review_kind\": \"acceptance\"` (the default) for finished deliverables and results (accepting marks it `done`; sending back returns it to `active`). Every hand-off to review carries a review_note in the same request: one to three sentences on what I should check and what changed, with at least one anchor into the unit body or its media (`[heading](#slug)`, `T-0042#slug`, `media:<id>@0:08-0:12`); after a send-back, say what you fixed for each comment. The server refuses review without it (422 REVIEW_NOTE_REQUIRED). Never leave it only in chat, a comment or a body, and never set a review unit to done yourself: I Approve, Accept or Send back in ARK.",
       zh: "C5. 待你处理：每当你交给我东西（待审批的计划、待验收的结果、待选择的版本），把那个节点的状态设为 review，让它出现在“待你处理”中；需要我回答的问题是一个保持未完成的决定节点。用 `review_kind` 区分同一 review 队列下的两个阶段：开工前的方案审批传 `\"review_kind\": \"approval\"`（批准后转为 `active`，退回后回到 `open`）；交付物和结果的最终验收传 `\"review_kind\": \"acceptance\"`（默认值；接受后标记 `done`，退回后回到 `active`）。每次交付审阅都在同一请求里附上 review_note（本次请看）：1–3 句，说明我该看什么、改了什么，并至少有一个锚点指到节点正文或附件（`[heading](#slug)`、`T-0042#slug`、`media:<id>@0:08-0:12`）；退回后重新提交时，逐条说明每条意见改了什么。没有它服务器会拒绝设为 review（422 REVIEW_NOTE_REQUIRED）。不要只写在对话、评论或正文里，也绝不要自己把 review 节点设为 done：由我在 ARK 中批准、接受或退回。",
     },
     {
@@ -153,8 +155,12 @@ export const START_SHARED = {
       zh: "P5. 一次交付，一次审阅：一次交付让两个或更多不同节点需要审阅时，提交一个审阅组（POST /api/agent/v1/reviews {title, summary, review_note, review_kind?, members}），附带有锚点的 review_note（`review_kind` 默认为交付验收 \"acceptance\"，多节点方案审批传 \"approval\"），不要再把各成员设为 review。只有一个节点时把它设为 review 并附 review_note；绝不要建只有一个成员的组。",
     },
     {
-      en: "SELF-CHECK before every reply to me: is everything I must look at in review or an open decision (every question you wait on included, with its uid in your last message), and does every hand-off to review carry an anchored review_note? Is progress in the task body? Is every new unit linked to its task? Is no finished work left active? Is every task-related file in the folder of its task (or of its node, with no task above) or in the repo, with its absolute path and device written in ARK, and is nothing a task needs left only in the session workspace or the OS temp dir? Did you check updates? Did you follow the preference rules P1-P5?",
-      zh: "回复我之前自检：需要我看的东西是否都在 review 或未完成的决定节点里（包括你在等我回答的每个问题，并在最后一条消息里列出其 uid），每次交付审阅是否都附了带锚点的 review_note？进展是否写在任务正文里？每个新节点是否都关联到了它的任务？是否没有已完成的工作停留在 active？与任务相关的每个文件是否都在它所属任务的文件夹（上面没有任务时是节点自己的文件夹）或代码仓库里，并在 ARK 里写了绝对路径并注明设备？任务之后要用的东西是否没有只留在会话工作区或系统临时目录里？是否查看过 updates？是否遵守了偏好规则 P1-P5？",
+      en: "P6. Parallelize independent work: whenever a request or backlog has two or more independent, parallelizable subtasks (such as inspecting separate files, auditing distinct modules, or running independent experiments), spawn native sub-agents in parallel to execute them concurrently instead of working serially in a single thread (for long-running independent workstreams, launch ARK child sessions via POST /api/agent-sessions when available). Always collect and verify every in-turn sub-agent's result before ending your turn (C13).",
+      zh: "P6. 并行处理独立任务：当请求或待办列表中存在两个或以上彼此独立、可并行的子任务（如检查不同文件、审查不同模块或运行独立实验）时，优先并行启动原生子代理并发执行，避免单线程串行逐个处理（对于长时独立工作流，可用时通过 POST /api/agent-sessions 启动 ARK 子会话）。结束本轮前务必汇总并验证所有轮内子代理的结果（C13）。",
+    },
+    {
+      en: "SELF-CHECK before every reply to me: is everything I must look at in review or an open decision (every question you wait on included, with its uid in your last message), and does every hand-off to review carry an anchored review_note? Is progress in the task body? Is every new unit linked to its task? Is no finished work left active? Is every task-related file in the folder of its task (or of its node, with no task above) or in the repo, with its absolute path and device written in ARK, and is nothing a task needs left only in the session workspace or the OS temp dir? Did you check updates? Did you follow the preference rules P1-P6?",
+      zh: "回复我之前自检：需要我看的东西是否都在 review 或未完成的决定节点里（包括你在等我回答的每个问题，并在最后一条消息里列出其 uid），每次交付审阅是否都附了带锚点的 review_note？进展是否写在任务正文里？每个新节点是否都关联到了它的任务？是否没有已完成的工作停留在 active？与任务相关的每个文件是否都在它所属任务的文件夹（上面没有任务时是节点自己的文件夹）或代码仓库里，并在 ARK 里写了绝对路径并注明设备？任务之后要用的东西是否没有只留在会话工作区或系统临时目录里？是否查看过 updates？是否遵守了偏好规则 P1-P6？",
     },
   ],
 };
@@ -301,7 +307,7 @@ export const STARTER_PROMPTS = [
         },
         {
           en: "- \"Import my existing task folder <path>\": inspect the existing non-ARK project or task folder read-only, register it as a repo/task_space resource, and propose a mapping to turn its milestones, docs or tasks into initial ARK units; show me the mapping for approval before writing.",
-          zh: "- “导入我现有的任务目录 <路径>”：只读扫描现有非 ARK 第三方工程或任务目录，登记为 repo / task_space 资源，并整理其中里程碑、文档或待办的导入映射；写入节点之前先把对应关系发给我审批确认。",
+          zh: "- “导入我现有的任务目录 <路径>”：只读扫描现有非 ARK 第三方工程或任务目录，登记为 repo/task_space 资源，并整理其中里程碑、文档或待办的导入映射；写入节点之前先把对应关系发给我审批确认。",
         },
       ],
     },
@@ -345,8 +351,8 @@ export const STARTER_PROMPTS = [
           zh: "然后：告诉我现在可以做什么，每个选项附上我可以说的示例请求，并等我选择：",
         },
         {
-          en: "- \"Start a research team on <objective>\": bounded tasks, each with an owner, an independent reviewer and a measurable outcome; validate the manifests with POST /api/skills/agent-team/tasks using create: false, then create: true for the agreed tasks (same Authorization and X-ARK-Project headers); work in .worktrees/<TASK-ID>; run the gates cheapest-first.",
-          zh: "- “就 <研究目标> 启动研究团队”：边界明确的任务，各有负责人、独立评审者和可衡量的结果；先用 POST /api/skills/agent-team/tasks 并设 create: false 校验任务清单，再对商定的任务使用 create: true（使用相同的 Authorization 和 X-ARK-Project 请求头）；在 .worktrees/<TASK-ID> 中工作；关卡按成本从低到高运行。",
+          en: "- \"Start a research team on <objective>\": bounded tasks, each with an owner, an independent reviewer and a measurable outcome; spawn parallel sub-agents (or ARK child sessions via POST /api/agent-sessions for long workstreams) across independent or backlogged tasks instead of working serially; validate the manifests with POST /api/skills/agent-team/tasks using create: false, then create: true for the agreed tasks (same Authorization and X-ARK-Project headers); work in .worktrees/<TASK-ID>; run the gates cheapest-first.",
+          zh: "- “就 <研究目标> 启动研究团队”：边界明确的任务，各有负责人、独立评审者和可衡量的结果；对彼此独立或积压的任务并行启动子代理（长时工作流可用 POST /api/agent-sessions 启动 ARK 子会话），避免单线程串行执行；先用 POST /api/skills/agent-team/tasks 并设 create: false 校验任务清单，再对商定的任务使用 create: true（使用相同的 Authorization 和 X-ARK-Project 请求头）；在 .worktrees/<TASK-ID> 中工作；关卡按成本从低到高运行。",
         },
         {
           en: "- \"Continue <task ID>\": read the task, its comments and evidence, then resume from its last recorded next step.",
@@ -365,8 +371,8 @@ export const STARTER_PROMPTS = [
           zh: "- “评审 <任务 ID> 的结果”：以独立评审者的身份，对照可衡量的结果检查它的证据，并把结论记录为评论。",
         },
         {
-          en: "If I choose \"Start a research team\", act as the coordinator and follow the agent-team skill; if team execution is unavailable here, say so instead of pretending workers are running. For the other options, do the work yourself under the core rules, without agent-team manifests or briefs.",
-          zh: "如果我选择“启动研究团队”，由你担任协调者，按 agent-team 技能执行；如果这里无法以团队方式执行，直接说明，不要假装 worker 正在运行。其他选项由你按核心规则亲自完成，不使用 agent-team 任务清单或 brief。",
+          en: "If I choose \"Start a research team\", act as the coordinator, follow the agent-team skill, and dispatch parallel sub-agents across independent or backlogged tasks instead of working serially in a single thread; if team execution is unavailable here, say so instead of pretending workers are running. For the other options, work under the core rules without agent-team manifests or briefs, and still spawn native sub-agents in parallel whenever multiple independent subtasks can run concurrently (waiting for their results before ending the turn, C13).",
+          zh: "如果我选择“启动研究团队”，由你担任协调者，按 agent-team 技能执行，并对独立或积压的任务并行派发子代理，避免单线程串行处理；如果这里无法以团队方式执行，直接说明，不要假装 worker 正在运行。其他选项按核心规则执行，不使用 agent-team 任务清单或 brief；当存在多个可并发执行的独立子任务时，依然优先并行启动原生子代理（结束本轮前等待它们的结果，C13）。",
         },
       ],
     },

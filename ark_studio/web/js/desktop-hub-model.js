@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Desktop hub model (no DOM): the ARK Studio desktop app's hub API as the
 // web app uses it.  Rendering is in desktop-hub.js.
 

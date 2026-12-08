@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Pure UI density mode (Simple vs Full/Advanced) and 3-step copy-prompt ->
 // approve onboarding loop state (T-0271).  Pure logic so tests run in Node.
 import { isHostOnlyUserDraft } from "./setup-review-model.js";

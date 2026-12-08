@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Raymon Yip (MasterYip).
+# SPDX-License-Identifier: AGPL-3.0-only
 """Regenerate vectors.json from CPython: python -B gen_vectors.py
 
 Runs the real vendor/gpu_server_probe config.py and dispatch.py over many

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package server
 
 import (
@@ -40,5 +42,47 @@ func TestServiceWorkerIsPublicWhenSignedOut(t *testing.T) {
 		if !strings.Contains(r.Body.String(), "CACHE_VERSION") {
 			t.Fatalf("signed-out %s: unexpected body prefix", target)
 		}
+	}
+}
+
+func TestStaticAssetMarksStaleBuildVersion(t *testing.T) {
+	app, _ := authDesktopApp(t)
+	hdrs := sessionCookie(app, "owner")
+	call := func(target string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("GET", target, nil)
+		req.Host = "127.0.0.1:8765"
+		req.RemoteAddr = "127.0.0.1:50000"
+		for k, v := range hdrs {
+			req.Header.Set(k, v)
+		}
+		rec := httptest.NewRecorder()
+		app.ServeHTTP(rec, req)
+		return rec
+	}
+
+	curVer := app.Assets.Version()
+	fresh := call("/js/boot.js?v=" + curVer)
+	if fresh.Code != 200 {
+		t.Fatalf("fresh boot.js: code=%d", fresh.Code)
+	}
+	if !strings.Contains(fresh.Header().Get("Cache-Control"), "immutable") {
+		t.Fatalf("fresh boot.js: Cache-Control=%q, want immutable", fresh.Header().Get("Cache-Control"))
+	}
+	if got := fresh.Header().Get("X-ARK-Stale-Build"); got != "" {
+		t.Fatalf("fresh boot.js: unexpected X-ARK-Stale-Build=%q", got)
+	}
+
+	stale := call("/js/boot.js?v=stale-prev-build")
+	if stale.Code != 200 {
+		t.Fatalf("stale boot.js: code=%d", stale.Code)
+	}
+	if cc := stale.Header().Get("Cache-Control"); cc != "no-store" {
+		t.Fatalf("stale boot.js: Cache-Control=%q, want no-store", cc)
+	}
+	if got := stale.Header().Get("X-ARK-Stale-Build"); got != "1" {
+		t.Fatalf("stale boot.js: X-ARK-Stale-Build=%q, want 1", got)
+	}
+	if got := stale.Header().Get("X-ARK-Build"); got != curVer {
+		t.Fatalf("stale boot.js: X-ARK-Build=%q, want %q", got, curVer)
 	}
 }

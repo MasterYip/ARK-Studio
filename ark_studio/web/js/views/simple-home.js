@@ -1,8 +1,10 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Desktop Simple Mode Feed ("首页" for current project, "总看板" for all projects):
 // Combines Zhihu-style Reading Feed (with inline "阅读全文/收起" + floating Comments/Attachments
 // modal + visual media strip), Hot List, and Xiaohongshu Multi-Column Waterfall,
 // with full NeedsYou interactive actions and Property Inspector Drawer via ctx.openUnit.
-import { h, clear, relativeTime, fmtDateTime, richText, typesetMath } from "../dom.js";
+import { h, clear, relativeTime, fmtDateTime, richText, typesetMath } from "../dom.js"; import { isImeComposing, trackImeComposition } from "../ime-guard.js";
 import { t, hasKey, getLang } from "../i18n.js";
 import { icon } from "../icons.js";
 import { api, apiFor, projectApi, projectRequest, authenticatedUrl, syncState } from "../api.js";
@@ -22,7 +24,7 @@ import { replyPayload } from "../comments-model.js";
 import { commentsSection } from "../comments.js";
 import { mediaKinds } from "../node-model.js";
 import { reviewAcceptLabelKey, reviewAcceptStatus, reviewSendBackStatus, reviewAcceptedToastKey } from "../review-model.js";
-import { createMarkerStarButton } from "../marker-actions.js";
+import { createMarkerStarButton } from "../marker-actions.js"; import { openSubmitterSession, extractSubmitterSessionId, extractSubmitterSessionProject } from "../submitter-session.js";
 import {
   NEEDS_CHANGED,
   REVIEW_SEEN,
@@ -546,10 +548,9 @@ export function renderSimpleHome(ctx, ov, {
         || rawLbl.startsWith("agent:")
         || (!it.authorIsAgent && cachedAuthor?.authorIsAgent);
       if (cachedAuthor && needsRichAuthor) {
-        it.authorLabel = cachedAuthor.authorLabel;
-        it.authorUser = cachedAuthor.authorUser;
-        it.authorIsAgent = cachedAuthor.authorIsAgent;
-      }
+        it.authorLabel = cachedAuthor.authorLabel; it.authorUser = cachedAuthor.authorUser;
+        it.authorIsAgent = cachedAuthor.authorIsAgent; if (!it.authorSessionId && cachedAuthor.authorSessionId) it.authorSessionId = cachedAuthor.authorSessionId;
+      } else if (!it.authorSessionId && cachedAuthor?.authorSessionId) { it.authorSessionId = cachedAuthor.authorSessionId; }
     }
     allItems = fallback;
     projectOptions = projectScoped ? [] : extractProjectOptions(null, fallback);
@@ -1118,7 +1119,7 @@ export function renderSimpleHome(ctx, ov, {
       handleSearchChange({ immediate: false });
     },
     onkeydown: (e) => {
-      if (e.key === "Enter" && !e.isComposing) {
+      if (e.key === "Enter" && !isImeComposing(e)) {
         if (layout === "lines" && renderLinesView) return;
         e.preventDefault();
         handleSearchChange({ immediate: true });
@@ -1611,11 +1612,9 @@ export function renderSimpleHome(ctx, ov, {
 
     if (item.targetKind === "session" && item.sessionId) {
       if (isCommentChannelItem(item)) markCommentCardRead(item);
+      if (ctx.openSessionInSidebar?.(item.sessionId, { projectId: item.projectId || currentProjectId, unit: item.unitUid || "" })) return;
       if (item.projectId && item.projectId !== currentProjectId && ctx.switchProject) {
-        await ctx.switchProject({ id: item.projectId, name: item.projectName }, {
-          targetHash: "#/execute/sessions",
-          afterOpen: () => ctx.openAgentSession?.(item.sessionId),
-        });
+        await ctx.switchProject({ id: item.projectId, name: item.projectName }, { targetHash: "#/execute/sessions", afterOpen: () => ctx.openAgentSession?.(item.sessionId) });
         return;
       }
       if (ctx.openAgentSession) ctx.openAgentSession(item.sessionId);
@@ -1723,7 +1722,7 @@ export function renderSimpleHome(ctx, ov, {
     };
     sendBtn.addEventListener("click", (e) => { e.stopPropagation(); submit(); });
     area.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); e.stopPropagation(); submit(); }
+      if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !isImeComposing(e)) { e.preventDefault(); e.stopPropagation(); submit(); }
       if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeBox(); }
     });
     const box = h("div", { class: "comment-reply-box sf-reply-box", onclick: (e) => e.stopPropagation() },
@@ -2713,9 +2712,9 @@ export function renderSimpleHome(ctx, ov, {
       dropItemLocal(item);
       setTimeout(() => loadFeed(true), 250);
     };
-
+    const imeState = trackImeComposition(input);
     input.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+      if (e.key === "Enter" && !e.shiftKey && !isImeComposing(e, imeState)) {
         e.preventDefault();
         e.stopPropagation();
         if (isComment) {
@@ -3097,9 +3096,10 @@ export function renderSimpleHome(ctx, ov, {
       : (user
         ? userAvatar(user, { size: "xs", cls: "sf-submitter-avatar", title: false })
         : h("span", { class: "sf-submitter-avatar sf-submitter-agent-ico", "aria-hidden": "true" }, icon("user", "xs")));
-    return h("span", { class: `sf-submitter${isAgent ? " is-agent" : ""}`, title: rawLabel || shownName },
-      avatarEl,
-      h("span", { class: "sf-submitter-name" }, shownName));
+    const sid = item.authorSessionId || extractSubmitterSessionId(item);
+    const canOpen = Boolean(sid || (isAgent && item.unitUid));
+    if (!canOpen) return h("span", { class: `sf-submitter${isAgent ? " is-agent" : ""}`, title: rawLabel || shownName }, avatarEl, h("span", { class: "sf-submitter-name" }, shownName));
+    return h("button", { class: `sf-submitter is-clickable${isAgent ? " is-agent" : ""}`, type: "button", "data-sf-submitter-open": "1", ...(sid ? { "data-sf-submitter-session": sid } : {}), title: `${rawLabel || shownName} · ${t("simple_feed.open_submitter_session")}`, onclick: (e) => { e.stopPropagation(); openSubmitterSession(ctx, { sessionId: sid, sessionProjectId: extractSubmitterSessionProject(item), projectId: item.projectId || currentProjectId, unitUid: item.unitUid || "", isAgent }); } }, avatarEl, h("span", { class: "sf-submitter-name" }, shownName));
   };
 
   const renderAssigneeEl = (item) => {
@@ -4208,9 +4208,8 @@ export function renderSimpleHome(ctx, ov, {
       for (const it of parsed) {
         if (it?.stableKey && it.authorLabel) {
           authorByKey.set(it.stableKey, {
-            authorLabel: it.authorLabel,
-            authorUser: it.authorUser || "",
-            authorIsAgent: Boolean(it.authorIsAgent),
+            authorLabel: it.authorLabel, authorUser: it.authorUser || "",
+            authorIsAgent: Boolean(it.authorIsAgent), authorSessionId: it.authorSessionId || "",
           });
         }
       }

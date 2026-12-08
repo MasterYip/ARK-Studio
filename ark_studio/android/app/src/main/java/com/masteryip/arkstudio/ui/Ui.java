@@ -1,3 +1,8 @@
+/*
+ * Copyright (c) 2026 Raymon Yip (MasterYip).
+ * SPDX-License-Identifier: AGPL-3.0-only
+ */
+
 package com.masteryip.arkstudio.ui;
 
 import android.content.Context;
@@ -622,9 +627,9 @@ public final class Ui {
         switch (status == null ? "" : status.toLowerCase(java.util.Locale.ROOT)) {
             case "running": case "active": case "starting": case "in_progress": return semRunning(c);
             case "open": return semInfo(c);
-            case "idle": case "review": case "queued": case "pending": case "stopping": return semWarn(c);
+            case "idle": case "waiting": case "review": case "queued": case "pending": case "stopping": return semWarn(c);
             case "errored": case "blocked": case "failed": case "error": case "timeout": return semError(c);
-            case "done": case "completed": case "succeeded": case "finished": return semOk(c);
+            case "done": case "standby": case "completed": case "succeeded": case "finished": return semOk(c);
             case "stopped": case "cancelled": case "canceled": case "killed": case "aborted":
             default: return semSeen(c);
         }
@@ -634,9 +639,9 @@ public final class Ui {
         switch (status == null ? "" : status.toLowerCase(java.util.Locale.ROOT)) {
             case "running": case "active": case "starting": case "in_progress": return semRunningBg(c);
             case "open": return semInfoBg(c);
-            case "idle": case "review": case "queued": case "pending": case "stopping": return semWarnBg(c);
+            case "idle": case "waiting": case "review": case "queued": case "pending": case "stopping": return semWarnBg(c);
             case "errored": case "blocked": case "failed": case "error": case "timeout": return semErrorBg(c);
-            case "done": case "completed": case "succeeded": case "finished": return semOkBg(c);
+            case "done": case "standby": case "completed": case "succeeded": case "finished": return semOkBg(c);
             case "stopped": case "cancelled": case "canceled": case "killed": case "aborted":
             default: return semSeenBg(c);
         }

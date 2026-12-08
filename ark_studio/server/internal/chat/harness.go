@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Package chat ports chat.py: the project Assistant chat harness (local
 // deterministic commands, the DeepSeek/OpenAI-compatible tool loop with
 // streaming, and the optional DeepSeek Harness subprocess).

@@ -1,3 +1,8 @@
+/*
+ * Copyright (c) 2026 Raymon Yip (MasterYip).
+ * SPDX-License-Identifier: AGPL-3.0-only
+ */
+
 package com.masteryip.arkstudio.ui;
 
 import android.app.Activity;
@@ -107,9 +112,38 @@ public final class Images {
         return videoThumbUrl(url);
     }
 
-    /** Returns whether {@code thumbUrl} previously returned 404/415/501 and should be skipped. */
+    /** Returns whether {@code thumbUrl} previously returned 404/415/501 for {@code projectId}. */
+    public static boolean isThumbUnavailable(String projectId, String thumbUrl) {
+        if (thumbUrl == null || thumbUrl.isEmpty()) return false;
+        return THUMB_UNAVAILABLE.containsKey(thumbUnavailableKey(projectId, thumbUrl));
+    }
+
+    /** Backward-compatible overload when no project scope is provided. */
     public static boolean isThumbUnavailable(String thumbUrl) {
-        return thumbUrl != null && !thumbUrl.isEmpty() && THUMB_UNAVAILABLE.containsKey(thumbUrl);
+        return isThumbUnavailable("", thumbUrl);
+    }
+
+    /** Records that {@code thumbUrl} is unavailable strictly within {@code projectId}. */
+    public static void markThumbUnavailable(String projectId, String thumbUrl) {
+        if (thumbUrl == null || thumbUrl.isEmpty()) return;
+        THUMB_UNAVAILABLE.put(thumbUnavailableKey(projectId, thumbUrl), Boolean.TRUE);
+    }
+
+    private static String thumbUnavailableKey(String projectId, String thumbUrl) {
+        String p = projectId == null ? "" : projectId.trim();
+        return p + "\n" + thumbUrl;
+    }
+
+    /**
+     * Guards against cross-project media crosstalk on {@code /api/media/*}: if the caller requested
+     * {@code expectedProject} and the server replied with a different {@code X-ARK-Project-Id},
+     * reject the bytes so another project's image can never enter memory/disk cache or render.
+     */
+    public static boolean isProjectMismatch(String url, String expectedProject, String servedProject) {
+        if (url == null || !url.contains("/api/media/")) return false;
+        String exp = expectedProject == null ? "" : expectedProject.trim();
+        String got = servedProject == null ? "" : servedProject.trim();
+        return !exp.isEmpty() && !got.isEmpty() && !exp.equals(got);
     }
 
     /** Clears remembered unavailable thumbnail URLs (used in unit tests). */
@@ -140,8 +174,8 @@ public final class Images {
                                       String projectId, String url, int maxPx, ImageView target,
                                       Runnable onLoaded) {
         if (session == null || api == null || url == null || url.isEmpty() || target == null) return;
-        if (isDirectThumbUrl(url) && isThumbUnavailable(url)) return;
         String scopeProject = (projectId == null || projectId.isEmpty()) ? session.projectId : projectId;
+        if (isDirectThumbUrl(url) && isThumbUnavailable(scopeProject, url)) return;
         String key = cacheKey(session, scopeProject, url, maxPx);
         target.setTag(key);
         Bitmap cached = MemoryCache.INSTANCE.get(key);
@@ -167,8 +201,8 @@ public final class Images {
     public static void prefetchForProject(Activity owner, ArkClient api, AccountSession session,
                                           String projectId, String url, int maxPx) {
         if (session == null || api == null || url == null || url.isEmpty()) return;
-        if (isDirectThumbUrl(url) && isThumbUnavailable(url)) return;
         String scopeProject = (projectId == null || projectId.isEmpty()) ? session.projectId : projectId;
+        if (isDirectThumbUrl(url) && isThumbUnavailable(scopeProject, url)) return;
         String key = cacheKey(session, scopeProject, url, maxPx);
         if (MemoryCache.INSTANCE.get(key) != null || IN_FLIGHT.containsKey(key)) return;
         if (!PREFETCHING.add(key)) return;
@@ -198,7 +232,12 @@ public final class Images {
         } finally {
             bitmap.recycle();
         }
-        return new WebResourceResponse("image/png", null, new ByteArrayInputStream(bytes.toByteArray()));
+        Map<String, String> headers = new LinkedHashMap<>();
+        headers.put("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0");
+        headers.put("Pragma", "no-cache");
+        headers.put("Vary", "X-ARK-Project");
+        return new WebResourceResponse("image/png", null, 200, "OK", headers,
+                new ByteArrayInputStream(bytes.toByteArray()));
     }
 
     public static Bitmap fetch(ArkClient api, String url, int maxPx, String expectedProject) throws Exception {
@@ -254,7 +293,7 @@ public final class Images {
             }
         }
         String thumbUrl = thumbCandidateUrl(url, maxPx);
-        if (!thumbUrl.isEmpty() && !THUMB_UNAVAILABLE.containsKey(thumbUrl)) {
+        if (!thumbUrl.isEmpty() && !isThumbUnavailable(expectedProject, thumbUrl)) {
             try {
                 byte[] thumbData = bytes(api, thumbUrl, expectedProject,
                         THUMB_CONNECT_TIMEOUT_MS, THUMB_READ_TIMEOUT_MS);
@@ -267,16 +306,16 @@ public final class Images {
                 }
             } catch (ApiException e) {
                 int st = e.getStatus();
-                if (st == 401 || st == 403) throw e;
+                if (st == 401 || st == 403 || st == 409) throw e;
                 if (st == 404 || st == 415 || st == 501) {
-                    THUMB_UNAVAILABLE.put(thumbUrl, Boolean.TRUE);
+                    markThumbUnavailable(expectedProject, thumbUrl);
                 }
             } catch (Exception ignored) {
                 // Fail fast and transparently fall back to the original URL.
             }
         }
         boolean directThumb = isDirectThumbUrl(url);
-        if (directThumb && THUMB_UNAVAILABLE.containsKey(url)) {
+        if (directThumb && isThumbUnavailable(expectedProject, url)) {
             return null;
         }
         byte[] data;
@@ -286,7 +325,7 @@ public final class Images {
                     : bytes(api, url, expectedProject, RAW_CONNECT_TIMEOUT_MS, RAW_READ_TIMEOUT_MS);
         } catch (ApiException e) {
             if (directThumb && (e.getStatus() == 404 || e.getStatus() == 415 || e.getStatus() == 501)) {
-                THUMB_UNAVAILABLE.put(url, Boolean.TRUE);
+                markThumbUnavailable(expectedProject, url);
             }
             throw e;
         }
@@ -357,6 +396,12 @@ public final class Images {
             if (status < 200 || status >= 300) {
                 drainQuietly(connection.getErrorStream());
                 throw new ApiException(status, "HTTP_" + status, "HTTP " + status);
+            }
+            String servedProject = connection.getHeaderField("X-ARK-Project-Id");
+            if (isProjectMismatch(url, expectedProject, servedProject)) {
+                drainQuietly(connection.getInputStream());
+                throw new ApiException(409, "PROJECT_MISMATCH",
+                        "Media project mismatch (expected " + expectedProject + ", got " + servedProject + ")");
             }
             byte[] data;
             try (InputStream in = connection.getInputStream()) {

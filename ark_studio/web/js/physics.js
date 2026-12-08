@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Graph physics shared by the workbench and the Settings tab.
 //
 // These values intentionally mirror Info Hub's current graph defaults and its

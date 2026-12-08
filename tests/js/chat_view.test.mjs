@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -187,8 +189,9 @@ test("Assistant composer imports clear and morphs send/stop/steer without Refere
     this.setExport("t", (key) => key);
   }, { context });
 
+  const imeGuard = new vm.SourceTextModule(fs.readFileSync(path.join(WEB, "js/ime-guard.js"), "utf8"), { context });
   const mod = new vm.SourceTextModule(fs.readFileSync(path.join(WEB, "js/assistant-composer.js"), "utf8"), { context });
-  const mods = { "./dom.js": dom, "./icons.js": icons, "./i18n.js": i18n };
+  const mods = { "./dom.js": dom, "./icons.js": icons, "./i18n.js": i18n, "./ime-guard.js": imeGuard };
   await mod.link((spec) => mods[spec]);
   await mod.evaluate();
 

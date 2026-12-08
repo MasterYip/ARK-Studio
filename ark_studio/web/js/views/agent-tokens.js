@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Settings → Personal → Agent access: per-account agent tokens.
 // A personal token lets the user's own coding agent call /api/agent/v1/* as
 // that user.  The server stores only a hash; the value is shown once here.

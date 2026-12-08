@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Recursive Split-Pane DOM Renderer & Native Widget Bridge (T-0289 / P1.2).
 //
 // Renders any `split-layout-model.js` binary tree into a responsive flex layout

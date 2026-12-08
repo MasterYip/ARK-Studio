@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Sub-agent and background-task chips above a session composer (shared by
 // the Sessions page and the Sessions sidebar view): "3 sub-agents running",
 // "2 background tasks", each hidden at zero.  A chip opens a list with two

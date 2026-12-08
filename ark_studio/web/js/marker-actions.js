@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Saving marker changes: one POST /api/units/batch with tags_add /
 // tags_remove for every target unit (one activity entry per unit, one batch
 // id), and the undo that puts each unit's own tags back.  Used by the graph

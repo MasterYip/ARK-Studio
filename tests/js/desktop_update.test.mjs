@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 import assert from "node:assert/strict";
 import test from "node:test";
 import { DISMISS_KEY, loadDismissed, saveDismissed, shouldRecheck, updateBanner } from "../../ark_studio/web/js/desktop-update-model.js";

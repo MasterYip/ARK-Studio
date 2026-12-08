@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // The updater's second endpoint: a fixed GitHub release with the tag
 // `updater` whose only asset is a copy of the newest published latest.json.
 // Installed apps ask `releases/latest/download/latest.json` first and this

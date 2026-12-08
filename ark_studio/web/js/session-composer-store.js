@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Single source of truth for session composer settings shared between the
 // Sessions sidebar (`session-sidebar.js`) and the Runs view (`session-workspace.js`).
 // Both surfaces bind to the exact same per-session choices object and notify

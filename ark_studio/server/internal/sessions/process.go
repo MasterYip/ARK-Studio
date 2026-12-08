@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package sessions
 
 import (
@@ -472,6 +474,12 @@ func (m *Manager) finish(s *Session, code *int) {
 		if active {
 			m.appendEvent(s, "stdout", codexLine("type", "session.ended"), "")
 		}
+	} else if m.isDSHStream(s) {
+		// A DSH stream bridge that exited before emitting `session`: retry with one-shot `dsh headless`.
+		if retry := m.dshStreamFallback(s); retry != nil {
+			go retry()
+			return
+		}
 	} else {
 		// Codex sub-agents of `codex exec` are only in its rollout files (codex_rollout.go),
 		// and Antigravity sub-agents / background tasks are in its brain logs (antigravity_subagents.go).
@@ -498,6 +506,7 @@ func (m *Manager) finish(s *Session, code *int) {
 	}
 	s.codexWait, s.codexRetry = nil, nil
 	s.agyACPWait, s.agyACPRetry = nil, nil
+	s.dsh.streamRetry, s.dsh.initialPrompt = nil, ""
 	m.expirePendingLocked(s, "the process ended before a decision")
 	turnWas := strOr(s.Meta.Value("turn_state"))
 	stalled := s.codexStalled // the watchdog ended it (codex_stall.go)
@@ -552,7 +561,7 @@ func (m *Manager) finish(s *Session, code *int) {
 	if !stopped && stderrCount > 0 && !transcript && !pyjson.Truthy(s.Meta.Value("error")) {
 		s.Meta.Set("error", "process exited with errors")
 	}
-	if !stopped && rejected && isStream(s) {
+	if platform == "claude" && !stopped && rejected && isStream(s) {
 		m.disableStream()
 		s.Meta.Set("error", "This Claude Code version does not take stream input; send the message again to run it as a one-shot turn.")
 	}
@@ -577,7 +586,7 @@ func (m *Manager) finish(s *Session, code *int) {
 	m.saveLocked(s)
 	m.mu.Unlock()
 	m.guardAfterTurn(s)
-	m.notify(s, "finish")
+	m.notify(s, EventProcessExited)
 	m.afterQuotaTurn(s)
 	if next {
 		go m.runQueuedTurn(s)

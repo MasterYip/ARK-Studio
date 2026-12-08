@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // When a change from elsewhere repaints Settings (app.js refreshFromRemote).
 // Settings is one large form: rebuilding it resets drafts, focus, folds and
 // scroll, and re-runs every panel's reads.  It repaints only when the data it

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Package hostopen is the HTTP side of opening things on the server's host:
 // POST /api/open (App.open_external) and the loopback-only local-folder
 // bridge POST/OPTIONS /api/local/open (Handler._handle_local_open), over

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package sessions
 
 import (
@@ -552,7 +554,7 @@ func (m *Manager) failSpawn(s *Session, message string) {
 	revokeReadTokenLocked(s)
 	m.saveLocked(s)
 	m.mu.Unlock()
-	m.notify(s, "finish") // revokes the run's agent token if one was issued
+	m.notify(s, EventProcessExited)
 }
 
 // spawn is SessionManager._spawn.
@@ -732,12 +734,9 @@ func (m *Manager) spawn(h *Hooks, s *Session, preset *pyjson.Object, prompt, cwd
 			argv = antigravityArgv(argv, model, effort, access, dirs, agyAcct)
 		}
 	}
+	dshStream := false
 	if presetID == "dsh" {
-		m.mu.Lock()
-		access := pyjson.Str(or(meta.Value("access_mode"), "read_only"))
-		s.dsh = dshTurn{}
-		m.mu.Unlock()
-		argv = dshArgv(argv, access, dshWritableDirs(cwdDir, workspace, taskFolder), resumeID)
+		argv, dshStream = m.prepareDSHArgv(s, argv, resumeID, forkID, cwdDir, workspace, taskFolder)
 	}
 	argv = withAccountArgs(argv, presetID, modelAccount)
 	agentFlag := m.accountAgentFlag(h, presetID, agent, modelAccount)
@@ -764,10 +763,9 @@ func (m *Manager) spawn(h *Hooks, s *Session, preset *pyjson.Object, prompt, cwd
 			argv = append(argv, systemPromptArgs(preamble, workspace)...)
 		}
 	}
-	// A long-lived Claude Code process takes every message on stdin; so
-	// do a Codex app server and an Antigravity ACP server (as JSON-RPC).
-	stream := codexApp || agyACP
-	if codexApp || agyACP {
+	// Long-lived sessions (Claude stream-json, Codex app-server, Antigravity ACP, DSH stream).
+	stream := codexApp || agyACP || dshStream
+	if codexApp || agyACP || dshStream {
 		m.makeRoom(actor, s) // closes waiting processes beyond the limits
 	}
 	if presetID == "claude" && len(argv) > 1 && m.streamEnabled() {
@@ -867,6 +865,13 @@ func (m *Manager) spawn(h *Hooks, s *Session, preset *pyjson.Object, prompt, cwd
 	if !agyACP {
 		meta.Delete("antigravity_acp")
 	}
+	if dshStream {
+		meta.Set("dsh_stream", true)
+		meta.Delete("dsh_stream_ready")
+	} else {
+		meta.Delete("dsh_stream")
+		meta.Delete("dsh_stream_ready")
+	}
 	if stream {
 		meta.Set("stream_input", true).Set("followup", true).Set("turn_state", "running")
 	} else if meta.Has("stream_input") {
@@ -880,35 +885,7 @@ func (m *Manager) spawn(h *Hooks, s *Session, preset *pyjson.Object, prompt, cwd
 	if presetID == "codex" {
 		m.startStreamReaper() // the Codex stall watchdog runs with it (codex_stall.go)
 	}
-	if codexApp {
-		m.startStreamReaper()
-		// The turn again with codex exec if the app server does not start.
-		retry := func() {
-			m.mu.Lock()
-			if resumeID != "" {
-				meta.Set("resume_native_id", resumeID)
-			}
-			s.pendingEntries, s.start, s.stopRequested = pending, start, false
-			m.mu.Unlock()
-			// Use fresh background hooks when available: the HTTP request that
-			// launched ACP has usually returned (canceling its ctx) by the time
-			// ACP fallback runs.
-			retryHooks := h
-			if m.TurnHooks != nil {
-				if fresh := m.TurnHooks(s); fresh != nil {
-					retryHooks = fresh
-				}
-			}
-			_ = m.spawn(retryHooks, s, preset, origPrompt, cwdDir, workspace, artifacts, projectRef, apiBase, readToken, recordPrompt, actor)
-		}
-		m.codexAppBegin(s, prompt, m.codexImagePaths(s, pending), resumeID, codexThread, codexTurn, retry)
-		if recordPrompt && (prompt != "" || len(pending) > 0) {
-			m.appendEvent(s, "stdout", "› "+strings.TrimRight(prompt, "\r\n"), "input")
-			m.recordMedia(s, pending)
-		}
-		return nil
-	}
-	if agyACP {
+	if codexApp || agyACP || dshStream {
 		m.startStreamReaper()
 		retry := func() {
 			m.mu.Lock()
@@ -917,9 +894,7 @@ func (m *Manager) spawn(h *Hooks, s *Session, preset *pyjson.Object, prompt, cwd
 			}
 			s.pendingEntries, s.start, s.stopRequested = pending, start, false
 			m.mu.Unlock()
-			// Use fresh background hooks when available: the HTTP request that
-			// launched ACP has usually returned (canceling its ctx) by the time
-			// ACP fallback runs.
+			// Use fresh background hooks when available (HTTP launch ctx may be canceled).
 			retryHooks := h
 			if m.TurnHooks != nil {
 				if fresh := m.TurnHooks(s); fresh != nil {
@@ -928,8 +903,15 @@ func (m *Manager) spawn(h *Hooks, s *Session, preset *pyjson.Object, prompt, cwd
 			}
 			_ = m.spawn(retryHooks, s, preset, origPrompt, cwdDir, workspace, artifacts, projectRef, apiBase, readToken, recordPrompt, actor)
 		}
-		m.antigravityACPBegin(s, prompt, pending, resumeID, cwdDir, agyACPDirs, model, effort, agyACPAccess,
-			m.rulesReminder(h, s, preset, projectRef, actor), retry)
+		switch {
+		case codexApp:
+			m.codexAppBegin(s, prompt, m.codexImagePaths(s, pending), resumeID, codexThread, codexTurn, retry)
+		case agyACP:
+			m.antigravityACPBegin(s, prompt, pending, resumeID, cwdDir, agyACPDirs, model, effort, agyACPAccess,
+				m.rulesReminder(h, s, preset, projectRef, actor), retry)
+		case dshStream:
+			m.dshStreamBegin(s, prompt, pending, m.rulesReminder(h, s, preset, projectRef, actor), retry)
+		}
 		if recordPrompt && (prompt != "" || len(pending) > 0) {
 			m.appendEvent(s, "stdout", "› "+strings.TrimRight(prompt, "\r\n"), "input")
 			m.recordMedia(s, pending)
@@ -1342,22 +1324,8 @@ func (m *Manager) contract(sessionID string, preset, project *pyjson.Object, tas
 			"## Full access\n",
 			"- Project: **"+name+"** (`"+ppath+"`)",
 			"- ARK's write token is provided as `ARK_AGENT_TOKEN` (also `ARK_TOKEN`) for `$ARK_URL/api/agent/v1/...`, with `X-ARK-Project: $ARK_PROJECT`.",
-			"- Writes are logged as activity; use them deliberately and only for this project.",
-			"### GPU queue",
-			"Do not choose a GPU with `nvidia-smi` and do not SSH to a GPU host yourself.",
-			"Describe the job and let the queue allocate it:",
-			"```http",
-			"POST $ARK_URL/api/agent/v1/gpu/jobs",
-			"Authorization: Bearer $ARK_AGENT_TOKEN",
-			"X-ARK-Project: $ARK_PROJECT",
-			"Content-Type: application/json",
-			"```",
-			"The read token cannot submit or cancel GPU jobs; use the write token above.",
-			"Example body: `{\"job\":\"train\",\"session\":\"$ARK_SESSION_ID\",\"gpu_count\":1,`",
-			"`\"min_free_memory_mb\":12000,\"command\":\"python train.py\",`",
-			"`\"work_dir\":\"/absolute/path/on/the/gpu/host\"}`.",
-			"Poll `GET /api/agent/v1/gpu/jobs/<id>` (or `/api/task-agent/v1/gpu/jobs/<id>` with the read token) and read its logs.",
-			"The queue handles GPU selection, path mapping, environment setup and SSH launch.\n")
+			"- Writes are logged as activity; use them deliberately and only for this project.")
+		lines = append(lines, m.gpuQueueContractLines(project)...)
 	}
 	if hasWorktree {
 		edit := "- Editing this worktree is expected."

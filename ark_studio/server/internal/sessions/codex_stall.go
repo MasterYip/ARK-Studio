@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package sessions
 
 // Stalled Codex turns (D-0067, 2026-11-30).  T-0205 saw Codex turns where
@@ -143,7 +145,7 @@ func (m *Manager) codexStall(s *Session) {
 		_, _, _ = m.codexRPC(s, "turn/interrupt", pyjson.NewObject("threadId", thread, "turnId", turn), nil)
 	}
 	m.guardAfterTurn(s)
-	m.notify(s, "turn")
+	m.notify(s, EventTurnEnded)
 	m.codexDrain(s)
 }
 

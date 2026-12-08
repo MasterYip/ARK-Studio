@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Run: node --experimental-vm-modules --test tests/js/resources_view.test.mjs
 // Renders the Resources graph panel (resources-view.js) against a recording
 // canvas and a tiny DOM: per-GPU detail rows, storage usage bars and the

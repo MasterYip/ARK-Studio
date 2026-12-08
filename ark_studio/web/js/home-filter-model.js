@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // "Home shows": which nodes the Home header graph draws, one personal
 // setting for every project (account prefs.home_filter, settings/homefilter.go;
 // a type or status a project does not have matches nothing there).  It used

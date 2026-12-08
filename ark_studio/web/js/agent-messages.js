@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Send a message to your agent from ARK (T-0044).  Behind the Settings >
 // Advanced switch "Experimental: message agents" (default on; follows the
 // account, synced-switches.js).  Every entry (Home, the node menu, the

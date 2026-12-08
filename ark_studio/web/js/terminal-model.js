@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Pure helpers of the Terminal panel (terminal-panel.js): the xterm.js
 // theme from ARK's palette, the WebSocket address, reconnect timing,
 // keyboard shortcuts that the panel keeps for itself, and the tab list.

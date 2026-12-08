@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Generates ark_studio/web/css/color-tokens.css from design/color-tokens.json.
 // Usage: node scripts/gen_color_tokens.mjs [--check]
 

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Package rnd is Python's “secrets“ module for identifiers and tokens.
 //
 // Normally every call reads crypto/rand.  Under ARK_REPLAY_CLOCK=1 (the

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Source <-> preview scroll sync between editor views of the same document
 // (a node or a Markdown file open in Source in one group and Preview in
 // another, or a node tab's Split mode).  Scrolling one side moves the

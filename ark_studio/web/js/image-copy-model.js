@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Pure parts of the image copy menu (web/js/image-copy.js): which items the
 // right-click menu of an image preview shows, the link it copies and whether
 // a fetched image has to be re-encoded as PNG before it goes to the clipboard

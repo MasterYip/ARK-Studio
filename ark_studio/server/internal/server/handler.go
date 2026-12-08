@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package server
 
 import (
@@ -70,6 +72,7 @@ type reqCtx struct {
 
 	releaseAdmission func()             // gives the admission slot back early (streams)
 	cancelTimeout    context.CancelFunc // cancels the per-request RequestTimeout timer when detached
+	observed         []observedActivity // activity rows logged by this write request (session_nudge_projects.go)
 }
 
 // detachedCtx removes the per-request timeout deadline (switching cancellation
@@ -163,6 +166,8 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		c.handleError(err)
+	} else if len(c.observed) > 0 {
+		c.flushCrossProjectNudge()
 	}
 }
 

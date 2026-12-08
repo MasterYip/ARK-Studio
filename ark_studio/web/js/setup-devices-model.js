@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // The person's devices in Settings > Resources (GET /api/skills/setup/state
 // `devices`, internal/setup/devices.go): setup is repeatable per person and
 // per device; each device has its own paths.  Pure, no DOM.

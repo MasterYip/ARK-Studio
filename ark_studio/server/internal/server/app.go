@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package server
 
 import (
@@ -130,6 +132,8 @@ type App struct {
 	inbox inboxState
 	// One session per launch request (launch_once.go).
 	launches launchOnce
+	// Cross-project nudge cursor/watch registry serialization (session_nudge_projects.go).
+	nudgeProjMu sync.Mutex
 
 	// Model accounts (routes_modelaccounts.go), created on first use.
 	modelAccounts     *modelaccounts.Store
@@ -197,9 +201,6 @@ func NewApp(cfg Config, authMgr *auth.Manager) (*App, error) {
 	}
 	a.Workers = remoteworker.NewHub(filepath.Join(sessionsRoot, "remote-mirrors"))
 	a.Sessions.Relay = a.Sessions.Relay && cfg.SessionRelay
-	// Sessions whose last turn ended before the waiting check: read once in
-	// the background, so an older "Still open" answer also reaches the person.
-	go a.Sessions.RecheckWaiting(14*24*time.Hour, time.Now())
 	presets, err := providers.DefaultPresets()
 	if err != nil {
 		return nil, fmt.Errorf("task presets: %w", err)
@@ -213,6 +214,13 @@ func NewApp(cfg Config, authMgr *auth.Manager) (*App, error) {
 	if authMgr != nil {
 		authMgr.SetAccounts(orgAccounts{a.Org})
 	}
+	a.Sessions.TurnInspector = a.inspectSessionTurn
+	a.Sessions.GPUServersForProject = a.sessionGPUServers
+	// Sessions whose last turn ended before the waiting check or before
+	// Assistant API inspection: run once after Org & TurnInspector are wired,
+	// then patrol periodically for any un-inspected recent finishes.
+	go a.Sessions.RecheckWaiting(14*24*time.Hour, time.Now())
+	a.startTurnInspectPatrol()
 	a.loadProjectStorage(context.Background()) // routes_storage.go
 	ctx := context.Background()
 	if os.Getenv("ARK_REPLAY_CLOCK") == "1" {

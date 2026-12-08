@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Open a resource location over SSH (2026-11-22): the Resources graph's
 //! "Open SSH terminal" and "Open in VS Code / Cursor" (web/js/resource-open-model.js).
 //!

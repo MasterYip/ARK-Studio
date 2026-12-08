@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Run: node --experimental-vm-modules --test tests/js/starter_prompts.test.mjs
 // The two Home starter prompts ("setup", "team") exist in English and
 // Chinese; both languages must carry the same steps, core rules and
@@ -122,7 +124,7 @@ test("steps, rules and options line up between the languages", () => {
       assert.deepEqual(markers("zh"), markers("en"), `${prefix}.${part}`);
     }
   }
-  assert.deepEqual(P.rules.map((line) => marker(line.en)).filter(Boolean), ["C1.", "C2.", "C3.", "C4.", "C5.", "C6.", "G1.", "C7.", "C8.", "C9.", "C10.", "C11.", "C12.", "C13.", "P1.", "P2.", "P3.", "P4.", "P5."]);
+  assert.deepEqual(P.rules.map((line) => marker(line.en)).filter(Boolean), ["C1.", "C2.", "C3.", "C4.", "C5.", "C6.", "G1.", "C7.", "C8.", "C9.", "C10.", "C11.", "C12.", "C13.", "P1.", "P2.", "P3.", "P4.", "P5.", "P6."]);
   assert.deepEqual(P.setup.map((line) => marker(line.en)).filter(Boolean), ["1.", "2.", "3.", "4.", "5."]);
   assert.equal(P.next.filter((line) => marker(line.en) === "-").length, 5);
   assert.deepEqual(TEAM.context.map((line) => marker(line.en)).filter(Boolean), ["1.", "2.", "3.", "4.", "5."]);
@@ -218,7 +220,7 @@ test("core rules cover reading, planning, progress, results, Needs you, decision
     "my request verbatim",
     "part_of the line, topic or parent task",
     "POST /api/agent/v1/links",
-    "open → active → review or blocked → done",
+    "open → review (approval, optional when plan approval is on) → active (or blocked) → review (acceptance) → done",
     // Progress in the body, never in comments.
     "dated line in the task body",
     "re-read the body just before each write",
@@ -260,6 +262,8 @@ test("core rules cover reading, planning, progress, results, Needs you, decision
     // Preference defaults (internal/agentrules catalog).
     "Plans need my approval",
     "in the language I write to you in",
+    "P6. Parallelize independent work",
+    "POST /api/agent-sessions",
     "GET /api/agent/v1/rules returns the current rules",
     "SELF-CHECK before every reply to me",
   ]) assert.ok(rules.includes(needed), needed);

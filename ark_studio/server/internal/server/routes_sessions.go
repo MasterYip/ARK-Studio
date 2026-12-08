@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package server
 
 // /api/agent-sessions/* and GET /api/task-agent/v1/session (Handler.
@@ -169,8 +171,8 @@ func (a *App) scheduleSessionMirror(projectPath, folder string) {
 }
 
 // onSessionChange is App._on_session_change: keep the redacted mirror in step.
-func (a *App) onSessionChange(s *sessions.Session, event string) {
-	if event == "finish" || event == "delete" {
+func (a *App) onSessionChange(s *sessions.Session, event sessions.SessionEvent) {
+	if event == sessions.EventSessionClosed || event == sessions.EventSessionDeleted {
 		a.revokeSessionTokens(s)
 	}
 	c := &reqCtx{app: a, ctx: context.Background()}
@@ -178,7 +180,7 @@ func (a *App) onSessionChange(s *sessions.Session, event string) {
 	if err != nil || p == nil {
 		return
 	}
-	if event == "delete" {
+	if event == sessions.EventSessionDeleted {
 		if a.Org != nil {
 			_ = a.Org.ForgetSession(context.Background(), s.ID) // session_notices.go
 		}
@@ -187,7 +189,7 @@ func (a *App) onSessionChange(s *sessions.Session, event string) {
 	} else if !a.Sessions.IsActive(s) {
 		a.mirrors.cancelAndWait(s.Folder)
 		_, _ = sessionctx.MirrorInternal(p.Path, s.Folder, []string{a.AgentToken()})
-	} else if event == "update" {
+	} else if event == sessions.EventSessionUpdated {
 		a.scheduleSessionMirror(p.Path, s.Folder)
 	}
 }

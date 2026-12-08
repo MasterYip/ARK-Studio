@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Settings › Personal › Session alerts: the person's switches for "a session
 // finished", "a session stopped with an error" and "a session waits on your
 // answer" (saved on the server per

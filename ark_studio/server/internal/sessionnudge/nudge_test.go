@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package sessionnudge
 
 import (
@@ -226,5 +228,133 @@ func TestComposeGPUJob(t *testing.T) {
 	}
 	if strings.Contains(s, "ignore this message") {
 		t.Fatal("the session's own job is not someone else's project")
+	}
+}
+
+// T-0481: ExtraProjects keeps independent per-project cursors, persists them
+// across restarts, emits cross-project X-ARK-Project instructions, and delivers
+// at most one project wake-up per session per tick without dropping others.
+func TestNudgeCrossProjectCursorsAndRestart(t *testing.T) {
+	ctx := context.Background()
+	homeRows := []int64{1}
+	extraRows := []int64{10}
+	var sentMsgs []string
+	savedHome := map[string]cursor{}
+	savedExtra := map[cursorKey]cursor{
+		{sessionID: "s1", projectID: "prj_a"}: {epoch: "ea", after: 10},
+	}
+
+	sess := []Session{{
+		ID:            "s1",
+		ProjectID:     "prj_b",
+		ExtraProjects: []string{"prj_a"},
+		Idle:          true,
+		Accepts:       true,
+	}}
+
+	makeDeps := func() Deps {
+		return Deps{
+			Sessions: func() []Session { return sess },
+			ProjectName: func(id string) string {
+				if id == "prj_a" {
+					return "ARK_Develop"
+				}
+				return "PredActorV2"
+			},
+			Top: func(_ context.Context, pid string) (string, int64, error) {
+				if pid == "prj_a" {
+					return "ea", extraRows[len(extraRows)-1], nil
+				}
+				return "eb", homeRows[len(homeRows)-1], nil
+			},
+			Since: func(_ context.Context, _ Session, after int64) (Batch, error) {
+				b := Batch{Epoch: "eb", Top: after}
+				for _, r := range homeRows {
+					if r > after {
+						b.Items = append(b.Items, pyjson.NewObject("summary", "home update", "audience", "session"))
+						b.Top = max(b.Top, r)
+					}
+				}
+				return b, nil
+			},
+			SinceProject: func(_ context.Context, _ Session, pid string, after int64) (Batch, error) {
+				if pid != "prj_a" {
+					t.Fatalf("unexpected project %s", pid)
+				}
+				b := Batch{Epoch: "ea", Top: after}
+				for _, r := range extraRows {
+					if r > after {
+						b.Items = append(b.Items, pyjson.NewObject("summary", "MasterYip sent back F-0084", "audience", "session", "reason", "you submitted F-0084"))
+						b.Top = max(b.Top, r)
+					}
+				}
+				return b, nil
+			},
+			Load: func(id string) (string, int64, bool) {
+				c, ok := savedHome[id]
+				return c.epoch, c.after, ok
+			},
+			Save: func(id, epoch string, after int64) {
+				savedHome[id] = cursor{epoch, after}
+			},
+			LoadProject: func(id, pid string) (string, int64, bool) {
+				c, ok := savedExtra[cursorKey{id, pid}]
+				return c.epoch, c.after, ok
+			},
+			SaveProject: func(id, pid, epoch string, after int64) {
+				savedExtra[cursorKey{id, pid}] = cursor{epoch, after}
+			},
+			Send: func(_ Session, text string) error {
+				sentMsgs = append(sentMsgs, text)
+				return nil
+			},
+		}
+	}
+
+	n := &Nudger{D: makeDeps()}
+	if got := n.Tick(ctx); len(got) != 0 {
+		t.Fatalf("prime tick should send nothing: %v", got)
+	}
+
+	// Cross-project update arrives while home project is quiet.
+	extraRows = append(extraRows, 11)
+	if got := n.Tick(ctx); len(got) != 1 || got[0] != "s1" {
+		t.Fatalf("cross-project wake failed: %v", got)
+	}
+	if len(sentMsgs) != 1 {
+		t.Fatalf("expected 1 message, got %d", len(sentMsgs))
+	}
+	for _, want := range []string{
+		"ARK UPDATE for ARK session s1 (home project PredActorV2 (prj_b)), cross-project ARK project ARK_Develop (prj_a)",
+		"MasterYip sent back F-0084 (you submitted F-0084)",
+		"X-ARK-Project: prj_a",
+	} {
+		if !strings.Contains(sentMsgs[0], want) {
+			t.Fatalf("missing %q in:\n%s", want, sentMsgs[0])
+		}
+	}
+	if got := n.Tick(ctx); len(got) != 0 {
+		t.Fatalf("duplicate wake without new events: %v", got)
+	}
+
+	// Simulate restart: both home and extra updates arrive; delivered across two ticks with 0 loss & 0 dupes.
+	homeRows = append(homeRows, 2)
+	extraRows = append(extraRows, 12)
+	restarted := &Nudger{D: makeDeps()}
+	if got := restarted.Tick(ctx); len(got) != 1 || len(sentMsgs) != 2 || !strings.Contains(sentMsgs[1], "home update") {
+		t.Fatalf("first post-restart tick should deliver home update: got=%v msgs=%v", got, sentMsgs)
+	}
+	if got := restarted.Tick(ctx); len(got) != 1 || len(sentMsgs) != 3 || !strings.Contains(sentMsgs[2], "F-0084") {
+		t.Fatalf("second post-restart tick should deliver queued cross-project update: got=%v msgs=%v", got, sentMsgs)
+	}
+	if got := restarted.Tick(ctx); len(got) != 0 {
+		t.Fatalf("unexpected repeat after restart: %v", got)
+	}
+
+	// Removing prj_a from ExtraProjects drops its in-memory cursor.
+	sess[0].ExtraProjects = nil
+	restarted.Tick(ctx)
+	if len(restarted.extraCursor) != 0 {
+		t.Fatalf("stale extraCursor not pruned: %+v", restarted.extraCursor)
 	}
 }

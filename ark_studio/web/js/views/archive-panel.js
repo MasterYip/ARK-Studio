@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Settings › Project › Data: archive or unarchive the open project (project
 // admins; server routes_projectarchive.go).  An archived project is
 // read-only, leaves the project picker's main grid for its "Archived"

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Run: node --test --experimental-vm-modules tests/js/desktop_hub.test.mjs
 // The ARK Studio desktop hub as the web app sees it (desktop-hub-model.js):
 // detection, the page's role, the saved-server list, the new-project

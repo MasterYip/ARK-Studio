@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // The app's settings and the server's settings told apart (Settings › App
 // only inside the desktop app), "ARK Studio was updated to ..." and "This
 // server was updated to ..." once per version, and the app window's own
@@ -27,7 +29,9 @@ test("Settings › App and the app pointers only inside the desktop app", async 
   // Tabs without panels are dropped, so a browser never lists App.
   assert.match(settings, /\.filter\(\(tab\) => tab\.sections\.length \|\| tab\.mine\.length\)/);
   const about = await read("ark_studio/web/js/about.js");
-  assert.match(about, /inDesktopApp\(\) \? h\("button", \{ class: "settings-where-app"/);
+  assert.doesNotMatch(about, /data-settings-where-app/);
+  assert.match(about, /if \(!inDesktopApp\(\)\) parts\.push\(h\("span", \{ class: "settings-where-note"/);
+  assert.match(about, /line\.replaceChildren\(\.\.\.parts\)/);
 });
 
 test("app pages: local and remote pages read the update state; only the local page controls it", async () => {

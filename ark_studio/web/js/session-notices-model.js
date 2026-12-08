@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Finished sessions the person has not opened yet (server: GET/POST
 // /api/agent-sessions/notices, session_notices.go): the bubbles on Execute
 // and Runs, the unseen marks of the session list and what to notify.  Pure
@@ -121,17 +123,18 @@ export function noticeText(item, t) {
 
 /**
  * A waiting session as a Home "Needs you" item (kind "agent question"):
- * {id, title, at, questions (up to 5 lines), decisions: the open decision
- * units it names, which Needs you already lists, so the item only counts
- * them instead of repeating the questions}.
+ * captures direct chat questions or unpushed approvals. Sessions whose
+ * questions are already represented by open decision cards on Home are omitted
+ * so Home never repeats the same todo twice (T-0477).
  */
 export function agentQuestionEntries(items = []) {
-  return items.filter((item) => item?.outcome === "waiting").map((item) => {
+  const out = [];
+  for (const item of items) {
+    if (item?.outcome !== "waiting") continue;
     const open = (item.decisions || []).filter((d) => d.open);
-    return {
-      id: item.id, title: item.title || item.id, at: item.at,
-      questions: open.length ? [] : (item.questions?.length ? item.questions : [item.reason].filter(Boolean)).slice(0, 5),
-      decisions: open,
-    };
-  });
+    if (open.length) continue;
+    const questions = (item.questions?.length ? item.questions : [item.reason].filter(Boolean)).slice(0, 5);
+    out.push({ id: item.id, title: item.title || item.id, at: item.at, questions, decisions: [] });
+  }
+  return out;
 }

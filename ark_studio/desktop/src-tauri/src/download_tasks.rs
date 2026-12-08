@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The download manager in the app (download_manager.rs has the list and
 //! the streaming): the jobs that fetch files, the commands of pages and of
 //! the Downloads window (ui/downloads.html), the tray (tooltip, badge,

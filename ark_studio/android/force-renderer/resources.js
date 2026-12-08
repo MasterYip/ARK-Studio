@@ -1,3 +1,8 @@
+/*
+ * Copyright (c) 2026 Raymon Yip (MasterYip).
+ * SPDX-License-Identifier: AGPL-3.0-only
+ */
+
 import "./flex-gap.js";
 import { resolveAppearance } from "../../web/js/appearance-overrides.js";
 import { applyProjectPalette, setDisplayPrefs } from "../../web/js/appearance.js";

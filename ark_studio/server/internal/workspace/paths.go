@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Package workspace ports arkstudio/workspace.py: the Editor's project files,
 // Changes (git diff) and Terminal views.  Everything stays inside the active
 // project folder: absolute paths, “..“, NUL bytes, symlinks/junctions and

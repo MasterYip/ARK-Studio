@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Release check: no real server address in what we ship.
 //
 //   node scripts/release/check-hosts.mjs [path ...]

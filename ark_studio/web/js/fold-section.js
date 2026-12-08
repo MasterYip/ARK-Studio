@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Collapsible block for long read-only content inside Settings (status
 // lists, queues, logs, history, reference tables).  Real setting controls
 // stay outside it.  Built on <details>/<summary>, so it is keyboard

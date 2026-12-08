@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Pure helpers for the message board (Execute › Board) and the personal
 // board across projects (#/myboard), dependency-free (tests/js/board_model.test.mjs).
 // Data: GET /api/me/board (server: internal/server/myboard.go).

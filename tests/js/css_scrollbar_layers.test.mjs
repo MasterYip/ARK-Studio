@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Scrollbars stay inside their pane's layer.  In Chromium, scrollbar-width or
 // scrollbar-color on an element replaces the ::-webkit-scrollbar styles with
 // native scrollbars; in overlay mode (Edge and WebView2 on Windows, macOS)

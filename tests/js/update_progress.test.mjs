@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // "Update and restart": the download progress as the app reports it
 // (src-tauri/src/update_progress.rs), for the web About page
 // (web/js/desktop-update-model.js) and the app's settings window
@@ -97,8 +99,8 @@ test("both models share the same code apart from their strings", async () => {
 
 test("the app, its shell and the pages are wired together", async () => {
   const read = (path) => readFile(new URL(`../../ark_studio/${path}`, import.meta.url), "utf8");
-  const [lib, build, bundled, shell, about, update, settings, html, uiI18n, en, zh] = await Promise.all([
-    read("desktop/src-tauri/src/lib.rs"), read("desktop/src-tauri/build.rs"),
+  const [lib, updaterCmds, build, bundled, shell, about, update, settings, html, uiI18n, en, zh] = await Promise.all([
+    read("desktop/src-tauri/src/lib.rs"), read("desktop/src-tauri/src/commands_updater.rs"), read("desktop/src-tauri/build.rs"),
     read("desktop/src-tauri/capabilities/bundled.json"), read("desktop/src-tauri/src/shell.js"),
     read("web/js/about.js"), read("web/js/desktop-update.js"), read("desktop/ui/settings.js"),
     read("desktop/ui/index.html"), read("desktop/ui/i18n.js"), read("web/js/i18n-en.js"), read("web/js/i18n-zh.js"),
@@ -106,8 +108,8 @@ test("the app, its shell and the pages are wired together", async () => {
   assert.match(build, /"update_progress"/);
   assert.match(bundled, /"allow-update-progress"/);
   assert.match(lib, /"allow-update-progress"/);
-  assert.match(lib, /update\.download\(on_chunk, on_finish\)/);
-  assert.match(lib, /__ARK_UPDATE_PROGRESS__/);
+  assert.match(updaterCmds, /update\.download\(on_chunk, on_finish\)/);
+  assert.match(updaterCmds, /__ARK_UPDATE_PROGRESS__/);
   assert.match(shell, /"__ARK_UPDATE_PROGRESS__"/);
   assert.match(shell, /ark:desktop-update-progress/);
   assert.match(shell, /updateProgress: function \(\) \{ return invoke\("update_progress"\); \}/);

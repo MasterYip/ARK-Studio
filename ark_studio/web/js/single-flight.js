@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // One run at a time for a button whose action is async (the modal actions
 // in components.js): a second click, Enter or Ctrl+Enter while the first
 // run is pending is ignored.  A slow 启动会话 used to start two sessions.

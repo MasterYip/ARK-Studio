@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // How a data update touches a drawn graph (Force, Mind, Node and the Local
 // graph).  No DOM here, so it can be tested in Node (tests/js).
 //

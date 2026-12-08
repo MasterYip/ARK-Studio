@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Package hostid is the stable id of the device an agent or ARK itself runs
 // on (the X-ARK-Host header, setup locations).  User decision 2026-11-19:
 // sha256("ark|" + the OS machine id), first 12 hex characters; the MAC of

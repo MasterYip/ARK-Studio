@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Run: node --experimental-vm-modules --test tests/js/session_view_teardown.test.mjs
 // T-0191 (memory): every visit to Execute › Runs built a new session
 // workspace that was never destroyed.  Its window/document listeners

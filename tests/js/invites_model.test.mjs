@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Project invite links: the Members panel model, the Join dialog states and
 // the login page's invite texts, in English and Chinese.
 import assert from "node:assert/strict";

@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Copyright (c) 2026 Raymon Yip (MasterYip).
+# SPDX-License-Identifier: AGPL-3.0-only
 # On the standby: install the snapshot the primary just sent
 # (docs/operations/standby.md).  Called by ark-standby-sync.sh over SSH.
 set -euo pipefail

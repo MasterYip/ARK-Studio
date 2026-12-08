@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Package sessionnudge reminds an agent that ARK launched (Run panel,
 // session sidebar) of people's replies in ARK while the agent sits idle
 // (T-0053, 2026-11-19).  An external agent watches the update feed itself
@@ -25,13 +27,14 @@ import (
 
 // Session is one ARK-launched session as the nudger sees it.
 type Session struct {
-	ID        string
-	ProjectID string
-	User      string // the account it acts for
-	Idle      bool   // running and quiet for a while (between turns, even while its sub-agents or background tasks run)
-	Accepts   bool   // takes follow-up input
-	Stopped   bool   // finished recently and can be resumed with a new turn
-	Watching  bool   // a watcher of its own is waiting on the update feed
+	ID            string
+	ProjectID     string
+	ExtraProjects []string // non-home projects this session wrote to (T-0481)
+	User          string   // the account it acts for
+	Idle          bool     // running and quiet for a while (between turns, even while its sub-agents or background tasks run)
+	Accepts       bool     // takes follow-up input
+	Stopped       bool     // finished recently and can be resumed with a new turn
+	Watching      bool     // a watcher of its own is waiting on the update feed
 }
 
 // Batch is the people's updates after a cursor.
@@ -46,13 +49,20 @@ type Deps struct {
 	Sessions func() []Session
 	Top      func(ctx context.Context, projectID string) (epoch string, top int64, err error)
 	Since    func(ctx context.Context, s Session, after int64) (Batch, error)
-	Send     func(s Session, text string) error
+	// SinceProject reads updates for an explicit target projectID (optional;
+	// used for ExtraProjects cross-project watches).
+	SinceProject func(ctx context.Context, s Session, projectID string, after int64) (Batch, error)
+	Send         func(s Session, text string) error
 	// ProjectName names the project in the message (optional).
 	ProjectName func(projectID string) string
 	// Load and Save keep a session's cursor across server restarts
 	// (optional): updates held back before a restart are still delivered.
 	Load func(sessionID string) (epoch string, after int64, ok bool)
 	Save func(sessionID, epoch string, after int64)
+	// LoadProject and SaveProject persist per-project cursors for ExtraProjects
+	// (optional).
+	LoadProject func(sessionID, projectID string) (epoch string, after int64, ok bool)
+	SaveProject func(sessionID, projectID, epoch string, after int64)
 	// Background is the session's own background work (background shell
 	// commands, sub-agents) that finished while it rested and that the CLI
 	// did not take up itself (optional).  ack marks them told; it is called
@@ -74,12 +84,19 @@ type cursor struct {
 	after int64
 }
 
-// Nudger keeps one feed cursor per session.
+type cursorKey struct {
+	sessionID string
+	projectID string
+}
+
+// Nudger keeps one feed cursor per session (plus per-project cursors for
+// cross-project watches in Session.ExtraProjects).
 type Nudger struct {
-	D      Deps
-	mu     sync.Mutex
-	cursor map[string]cursor
-	lastBg map[string]time.Time
+	D           Deps
+	mu          sync.Mutex
+	cursor      map[string]cursor
+	extraCursor map[cursorKey]cursor
+	lastBg      map[string]time.Time
 }
 
 // Tick looks once at every session; it returns the sessions nudged.
@@ -89,16 +106,26 @@ func (n *Nudger) Tick(ctx context.Context) []string {
 	if n.cursor == nil {
 		n.cursor = map[string]cursor{}
 	}
+	if n.extraCursor == nil {
+		n.extraCursor = map[cursorKey]cursor{}
+	}
 	if n.lastBg == nil {
 		n.lastBg = map[string]time.Time{}
 	}
 	var sent []string
 	live := map[string]bool{}
+	liveExtra := map[cursorKey]bool{}
 	for _, s := range n.D.Sessions() {
 		live[s.ID] = true
+		for _, pid := range s.ExtraProjects {
+			if pid != "" && pid != s.ProjectID {
+				liveExtra[cursorKey{sessionID: s.ID, projectID: pid}] = true
+			}
+		}
 		if s.ProjectID == "" {
 			continue
 		}
+		resting := (s.Idle && s.Accepts) || s.Stopped
 		c, ok := n.cursor[s.ID]
 		if !ok && n.D.Load != nil { // seen before a restart: go on from there
 			if epoch, after, saved := n.D.Load(s.ID); saved {
@@ -106,68 +133,82 @@ func (n *Nudger) Tick(ctx context.Context) []string {
 				n.cursor[s.ID] = c
 			}
 		}
+		homeSent := false
+		homeSendFailed := false
 		if !ok { // first sight: the feed starts now
 			if epoch, top, err := n.D.Top(ctx, s.ProjectID); err == nil {
 				n.set(s.ID, cursor{epoch, top})
 			}
+		} else {
+			// Between turns a session takes input even while its sub-agents or
+			// background tasks run (they can run for hours): people's answers
+			// reach it then, as a person's message would.
+			next, fetched := c, false
+			var items []*pyjson.Object
+			switch {
+			case s.Watching: // its own watcher wakes it: one wake-up per update
+				if epoch, top, err := n.D.Top(ctx, s.ProjectID); err == nil {
+					n.set(s.ID, cursor{epoch, top})
+				}
+			case resting:
+				b, err := n.D.Since(ctx, s, c.after)
+				if err != nil {
+					break
+				}
+				if b.Epoch != c.epoch { // history replaced: start again at now
+					n.set(s.ID, cursor{b.Epoch, b.Top})
+					break
+				}
+				items, next, fetched = b.Items, cursor{c.epoch, b.Top}, true
+			}
+			// Background work of the session that finished while it rests
+			// (the CLI did not wake itself): one message, at most every bgEvery.
+			var notices []Notice
+			var ack func()
+			if s.Idle && s.Accepts && n.D.Background != nil && time.Since(n.lastBg[s.ID]) >= bgEvery {
+				notices, ack = n.D.Background(s)
+			}
+			if len(items) == 0 && len(notices) == 0 {
+				if fetched {
+					n.set(s.ID, next)
+				}
+			} else {
+				name := ""
+				if n.D.ProjectName != nil {
+					name = n.D.ProjectName(s.ProjectID)
+				}
+				if err := n.D.Send(s, Compose(s, name, items, notices)); err != nil {
+					homeSendFailed = true // try again next tick
+				} else {
+					if fetched {
+						n.set(s.ID, next)
+					}
+					if len(notices) > 0 {
+						n.lastBg[s.ID] = time.Now()
+						if ack != nil {
+							ack()
+						}
+					}
+					sent = append(sent, s.ID)
+					homeSent = true
+				}
+			}
+		}
+		if homeSent || homeSendFailed || len(s.ExtraProjects) == 0 || n.D.SinceProject == nil {
 			continue
 		}
-		// Between turns a session takes input even while its sub-agents or
-		// background tasks run (they can run for hours): people's answers
-		// reach it then, as a person's message would.
-		resting := (s.Idle && s.Accepts) || s.Stopped
-		next, fetched := c, false
-		var items []*pyjson.Object
-		switch {
-		case s.Watching: // its own watcher wakes it: one wake-up per update
-			if epoch, top, err := n.D.Top(ctx, s.ProjectID); err == nil {
-				n.set(s.ID, cursor{epoch, top})
-			}
-		case resting:
-			b, err := n.D.Since(ctx, s, c.after)
-			if err != nil {
-				break
-			}
-			if b.Epoch != c.epoch { // history replaced: start again at now
-				n.set(s.ID, cursor{b.Epoch, b.Top})
-				break
-			}
-			items, next, fetched = b.Items, cursor{c.epoch, b.Top}, true
+		if n.tickExtraProjects(ctx, s, resting) {
+			sent = append(sent, s.ID)
 		}
-		// Background work of the session that finished while it rests
-		// (the CLI did not wake itself): one message, at most every bgEvery.
-		var notices []Notice
-		var ack func()
-		if s.Idle && s.Accepts && n.D.Background != nil && time.Since(n.lastBg[s.ID]) >= bgEvery {
-			notices, ack = n.D.Background(s)
-		}
-		if len(items) == 0 && len(notices) == 0 {
-			if fetched {
-				n.set(s.ID, next)
-			}
-			continue // a turn runs or nothing new: keep the cursor
-		}
-		name := ""
-		if n.D.ProjectName != nil {
-			name = n.D.ProjectName(s.ProjectID)
-		}
-		if err := n.D.Send(s, Compose(s, name, items, notices)); err != nil {
-			continue // try again next tick
-		}
-		if fetched {
-			n.set(s.ID, next)
-		}
-		if len(notices) > 0 {
-			n.lastBg[s.ID] = time.Now()
-			if ack != nil {
-				ack()
-			}
-		}
-		sent = append(sent, s.ID)
 	}
 	for id := range n.cursor {
 		if !live[id] {
 			delete(n.cursor, id)
+		}
+	}
+	for k := range n.extraCursor {
+		if !live[k.sessionID] || !liveExtra[k] {
+			delete(n.extraCursor, k)
 		}
 	}
 	for id := range n.lastBg {
@@ -178,6 +219,55 @@ func (n *Nudger) Tick(ctx context.Context) []string {
 	return sent
 }
 
+func (n *Nudger) tickExtraProjects(ctx context.Context, s Session, resting bool) bool {
+	for _, pid := range s.ExtraProjects {
+		if pid == "" || pid == s.ProjectID {
+			continue
+		}
+		key := cursorKey{sessionID: s.ID, projectID: pid}
+		ec, ok := n.extraCursor[key]
+		if !ok && n.D.LoadProject != nil {
+			if epoch, after, saved := n.D.LoadProject(s.ID, pid); saved {
+				ec, ok = cursor{epoch, after}, true
+				n.extraCursor[key] = ec
+			}
+		}
+		if !ok {
+			if epoch, top, err := n.D.Top(ctx, pid); err == nil {
+				n.setExtra(key, cursor{epoch, top})
+			}
+			continue
+		}
+		if s.Watching || !resting {
+			continue
+		}
+		b, err := n.D.SinceProject(ctx, s, pid, ec.after)
+		if err != nil {
+			continue
+		}
+		if b.Epoch != ec.epoch {
+			n.setExtra(key, cursor{b.Epoch, b.Top})
+			continue
+		}
+		next := cursor{ec.epoch, b.Top}
+		if len(b.Items) == 0 {
+			n.setExtra(key, next)
+			continue
+		}
+		targetName, homeName := "", ""
+		if n.D.ProjectName != nil {
+			targetName = n.D.ProjectName(pid)
+			homeName = n.D.ProjectName(s.ProjectID)
+		}
+		if err := n.D.Send(s, ComposeProject(s, pid, targetName, homeName, b.Items, nil)); err != nil {
+			return false // retry next tick without advancing cursor
+		}
+		n.setExtra(key, next)
+		return true // at most one wake-up turn per session per tick
+	}
+	return false
+}
+
 // set moves a session's cursor and saves it when it changed (caller holds n.mu).
 func (n *Nudger) set(id string, c cursor) {
 	if old, ok := n.cursor[id]; ok && old == c {
@@ -186,6 +276,16 @@ func (n *Nudger) set(id string, c cursor) {
 	n.cursor[id] = c
 	if n.D.Save != nil {
 		n.D.Save(id, c.epoch, c.after)
+	}
+}
+
+func (n *Nudger) setExtra(k cursorKey, c cursor) {
+	if old, ok := n.extraCursor[k]; ok && old == c {
+		return
+	}
+	n.extraCursor[k] = c
+	if n.D.SaveProject != nil {
+		n.D.SaveProject(k.sessionID, k.projectID, c.epoch, c.after)
 	}
 }
 
@@ -218,6 +318,18 @@ func Text(s Session, projectName string, items []*pyjson.Object) string {
 // Feed items of kind gpu_job_done (a GPU job the session queued ended) and
 // background notices are listed apart from people's updates.
 func Compose(s Session, projectName string, items []*pyjson.Object, notices []Notice) string {
+	return ComposeProject(s, s.ProjectID, projectName, projectName, items, notices)
+}
+
+// ComposeProject builds the wake-up message for updates coming from
+// targetProjectID. When targetProjectID differs from s.ProjectID, the message
+// names both projects and instructs the session to pass X-ARK-Project so it
+// reads and responds against the target project rather than its default project.
+func ComposeProject(s Session, targetProjectID, targetProjectName, homeProjectName string, items []*pyjson.Object, notices []Notice) string {
+	if targetProjectID == "" {
+		targetProjectID = s.ProjectID
+	}
+	crossProject := targetProjectID != "" && s.ProjectID != "" && targetProjectID != s.ProjectID
 	var people, jobs []*pyjson.Object
 	for _, it := range items {
 		if pyjson.Str(it.Value("kind")) == "gpu_job_done" {
@@ -227,9 +339,13 @@ func Compose(s Session, projectName string, items []*pyjson.Object, notices []No
 		}
 	}
 	var b strings.Builder
-	project := s.ProjectID
-	if projectName != "" {
-		project = projectName + " (" + s.ProjectID + ")"
+	project := targetProjectID
+	if targetProjectName != "" {
+		project = targetProjectName + " (" + targetProjectID + ")"
+	}
+	homeProject := s.ProjectID
+	if homeProjectName != "" {
+		homeProject = homeProjectName + " (" + s.ProjectID + ")"
 	}
 	// exact: every update was routed to this session (agentwatch routing:
 	// it wrote the unit or the comment); otherwise some went to the whole
@@ -251,7 +367,12 @@ func Compose(s Session, projectName string, items []*pyjson.Object, notices []No
 	if len(notices) > 0 {
 		parts = append(parts, fmt.Sprintf("%d background task(s) of this session finished", len(notices)))
 	}
-	fmt.Fprintf(&b, "ARK UPDATE for ARK session %s, ARK project %s: %s:\n", s.ID, project, strings.Join(parts, "; "))
+	if crossProject {
+		fmt.Fprintf(&b, "ARK UPDATE for ARK session %s (home project %s), cross-project ARK project %s: %s:\n",
+			s.ID, homeProject, project, strings.Join(parts, "; "))
+	} else {
+		fmt.Fprintf(&b, "ARK UPDATE for ARK session %s, ARK project %s: %s:\n", s.ID, project, strings.Join(parts, "; "))
+	}
 	for i, it := range people {
 		if i == maxListed {
 			fmt.Fprintf(&b, "- and %d more\n", len(people)-maxListed)
@@ -286,10 +407,17 @@ func Compose(s Session, projectName string, items []*pyjson.Object, notices []No
 		writeTail(&b, nt.Tail)
 	}
 	if len(people) > 0 {
-		b.WriteString("Read GET /api/agent/v1/updates, act on the items with for_you under the core rules (reply with reply_to, resolve, " +
-			"record decisions, set review for what I must look at), then go on. If you already handled them, say so in one line.")
-		if !exact {
-			b.WriteString(" If you are not working on ARK project " + project + " in this session, ignore this message.")
+		if crossProject {
+			fmt.Fprintf(&b, "This update is for your session %s on units you worked on in ARK project %s (your session's default project is %s). "+
+				"Read GET /api/agent/v1/updates with header X-ARK-Project: %s, act on the items with for_you under the core rules (reply with reply_to, resolve, "+
+				"record decisions, set review for what I must look at) using X-ARK-Project: %s, then go on. If you already handled them, say so in one line.",
+				s.ID, project, homeProject, targetProjectID, targetProjectID)
+		} else {
+			b.WriteString("Read GET /api/agent/v1/updates, act on the items with for_you under the core rules (reply with reply_to, resolve, " +
+				"record decisions, set review for what I must look at), then go on. If you already handled them, say so in one line.")
+			if !exact {
+				b.WriteString(" If you are not working on ARK project " + project + " in this session, ignore this message.")
+			}
 		}
 	}
 	if len(jobs)+len(notices) > 0 {

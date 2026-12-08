@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Research › Review (#/research/review): everything that needs you on one
 // page, Home's message center panel (every kind) with a checkbox per
 // decision and review and actions on the selection; History (#/research/review/history) lists the nodes that needed

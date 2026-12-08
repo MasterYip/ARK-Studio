@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Copyright (c) 2026 Raymon Yip (MasterYip).
+# SPDX-License-Identifier: AGPL-3.0-only
 # On the standby: one verified full snapshot per day, DAILY_KEEP kept
 # (docs/operations/standby.md).  Runs from ark-standby-daily.timer.
 set -euo pipefail

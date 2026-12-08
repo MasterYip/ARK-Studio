@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // A comment in the details panel refreshes the Needs you counts without
 // redrawing the page under the panel.
 import test from "node:test";

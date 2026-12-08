@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Settings › Admin › Remote access: pure helpers (no DOM, no imports;
 // tests/js/remote_access_model.test.mjs). The server side is
 // ark_studio/server/internal/server/remote_access.go; the password rules

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package server
 
 // T-0030 (UI line A, Home and onboarding), Go-only behaviour:
@@ -231,3 +233,61 @@ func TestSeedDatesFollowToday(t *testing.T) {
 }
 
 func seedShift(key string, now time.Time) int { return project.SeedShiftDays(key, now) }
+
+// T-0479 / D-0275: a newly created project must NOT pre-disable all real agent
+// providers in project settings; installed/ready providers are enabled out of
+// the box, while explicit project-level or personal disables still work.
+func TestNewProjectInheritsReadyAgentProvidersAndRespectsExplicitDisable(t *testing.T) {
+	app := homeApp(t)
+	homeCreate(t, app, "Ready Out Of The Box", "blank")
+
+	// 1. Project agent settings should start with all real presets enabled
+	// (no forced disabled_by="project").
+	r := gpuCall(t, app, "GET", "/api/settings/effective", nil, nil)
+	if r.code != 200 {
+		t.Fatalf("GET /api/settings/effective: %d %s", r.code, r.raw)
+	}
+	agentsObj, _ := r.body["agents"].(map[string]any)
+	providers, _ := agentsObj["providers"].([]any)
+	if len(providers) == 0 {
+		t.Fatalf("expected non-empty providers list, got %v", r.body["agents"])
+	}
+	checked := 0
+	for _, raw := range providers {
+		m, _ := raw.(map[string]any)
+		id, _ := m["id"].(string)
+		if id == "claude" || id == "codex" || id == "gemini" || id == "antigravity" || id == "dsh" {
+			checked++
+			if m["enabled"] != true {
+				t.Fatalf("new project must enable provider %s by default, got %v", id, m)
+			}
+		}
+	}
+	if checked == 0 {
+		t.Fatalf("expected standard coding agent presets in %v", providers)
+	}
+
+	// 2. Explicit project-level disable still turns off that provider cleanly.
+	save := gpuCall(t, app, "PATCH", "/api/project/settings", map[string]any{
+		"agents": map[string]any{
+			"providers": map[string]any{"codex": map[string]any{"enabled": false}},
+		},
+	}, nil)
+	if save.code != 200 {
+		t.Fatalf("PATCH /api/project/settings: %d %s", save.code, save.raw)
+	}
+	r2 := gpuCall(t, app, "GET", "/api/settings/effective", nil, nil)
+	if r2.code != 200 {
+		t.Fatalf("GET /api/settings/effective after disable: %d %s", r2.code, r2.raw)
+	}
+	agentsObj2, _ := r2.body["agents"].(map[string]any)
+	for _, raw := range agentsObj2["providers"].([]any) {
+		m, _ := raw.(map[string]any)
+		if m["id"] == "codex" && m["enabled"] != false {
+			t.Fatalf("explicit project disable on codex must still work, got %v", m)
+		}
+		if m["id"] == "claude" && m["enabled"] != true {
+			t.Fatalf("unrelated provider claude should remain enabled, got %v", m)
+		}
+	}
+}

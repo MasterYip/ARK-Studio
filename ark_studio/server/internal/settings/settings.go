@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Package settings ports the read path of arkstudio/settings.py:
 // project_settings(manifest) and the normalize_* helpers it calls with
 // strict=False.

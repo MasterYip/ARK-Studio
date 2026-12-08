@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 import { SERVER_EN } from "./i18n_server.js";
 // Bilingual UI strings. Data stays in whatever language the author wrote.
 // Only the active language's strings are downloaded (half of the text): the

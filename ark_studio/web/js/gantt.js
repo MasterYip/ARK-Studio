@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 import { h, clear, typeColor, statusColor, fmtDate, todayISO, daysBetween, typeBadge, statusPill, dueState } from "./dom.js";
 import { t, typeLabel, statusLabel } from "./i18n.js";
 import { icon } from "./icons.js";

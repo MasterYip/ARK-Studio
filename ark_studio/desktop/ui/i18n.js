@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Strings of the bundled desktop pages (English, Simplified Chinese).
 const EN = {
   "settings.window_title": "ARK Studio · App settings",

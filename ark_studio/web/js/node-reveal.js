@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Where a node tab should open: a field (title, body, tags, comment) and,
 // for the body, a 1-based line.  Set by whoever opens the tab (Search
 // results), taken once by the node editor when the tab is ready.

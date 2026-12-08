@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Package search is the HTTP side of Workbench Search: GET /api/search/nodes
 // and GET /api/workspace/grep, as a plain JSON reply or (stream=1) NDJSON
 // lines (the matching branches of arkstudio/server.py over internal/search).

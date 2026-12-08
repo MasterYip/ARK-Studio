@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Package resources is the HTTP side of the Resources graph (main db0be95):
 // GET /api/resources/graph and POST /api/resources/devices/<id>, ports of
 // App.resources_graph and App.update_device_privacy over internal/resources.

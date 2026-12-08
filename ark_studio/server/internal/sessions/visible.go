@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package sessions
 
 import (
@@ -38,7 +40,7 @@ func (m *Manager) Visible(projectID, user string, admin bool) []IDStatus {
 			continue
 		}
 		out = append(out, IDStatus{ID: pyjson.Str(meta.Value("id")), Status: displayOnly(m.displayStatus(meta)),
-			Title: strOr(meta.Value("title")), Closed: pyjson.Truthy(meta.Value("closed")),
+			Title: strOr(meta.Value("title")), Closed: isManuallyStoppedMeta(meta),
 			Shared: pyjson.Truthy(meta.Value("shared"))})
 	}
 	return out
@@ -74,7 +76,7 @@ func (m *Manager) Candidates(projectID string) []Candidate {
 		c := Candidate{ID: pyjson.Str(or(meta.Value("id"), id)), Title: strOr(meta.Value("title")),
 			Platform: strOr(meta.Value("platform")), Status: status, Owner: strOr(meta.Value("actor")),
 			TaskRef: strOr(meta.Value("task_ref")), Shared: pyjson.Truthy(meta.Value("shared")),
-			Closed: pyjson.Truthy(meta.Value("closed")), Active: m.isActiveLocked(s), Stream: isStream(s)}
+			Closed: isManuallyStoppedMeta(meta), Active: m.isActiveLocked(s), Stream: isStream(s)}
 		c.PlatformLabel = labels[c.Platform]
 		if t, ok := parseISO(meta.Value("last_activity_at")); ok {
 			c.LastActivity = t

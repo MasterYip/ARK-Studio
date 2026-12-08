@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Writes the updater's latest.json for a tagged release, once, after every
 // desktop job finished (release.yml, job "checksums"). Each job signs its
 // update bundles (`<bundle>.sig` next to the bundle in the merged artifacts);

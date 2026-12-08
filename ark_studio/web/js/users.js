@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Shared user directory: display names and avatars for ARK accounts.
 //
 // The username stays the stable ID everywhere (assignees, grants, activity

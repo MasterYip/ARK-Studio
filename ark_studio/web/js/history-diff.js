@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 import { diffChars } from "../vendor/jsdiff/character.js";
 import { diffArrays } from "../vendor/jsdiff/array.js";
 

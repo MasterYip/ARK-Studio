@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package server
 
 // D-0062 (Go only, projectmedia.go): images of the project without a unit,
@@ -52,7 +54,7 @@ func TestProjectMediaLimits(t *testing.T) {
 		{map[string]any{"filename": "a.bmp", "data": dotPNG}, 400},
 		{map[string]any{"filename": "a.png", "data": "!!"}, 400},
 		{map[string]any{"filename": "a.png", "data": ""}, 400},
-		{map[string]any{"filename": "a.png", "data": big}, 413},
+		{map[string]any{"filename": "a.png", "data": big}, 200}, // 12 MB+1 is below the 24 MB soft limit (T-0482)
 	} {
 		if r := gpuCall(t, app, "POST", projectMediaUploadPath, c.body, nil); r.code != c.code {
 			t.Fatalf("%v: %d %s", c.body["filename"], r.code, r.raw)

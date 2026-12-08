@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Run: node --test --experimental-vm-modules tests/js/sync_now.test.mjs
 // Sync now in the top bar: the connection state, what the button shows, the
 // double-click gate, the cache bypass after a click, the shortcut and the

@@ -1,12 +1,16 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package server
 
 import (
 	"context"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"arkstudio/go/internal/chat"
 	"arkstudio/go/internal/compat/pyjson"
+	"arkstudio/go/internal/mobile"
 	"arkstudio/go/internal/project"
 	"arkstudio/go/internal/schedules"
 )
@@ -171,8 +175,8 @@ func TestAssistantAgentSessionStoppedAndOwnershipGuards(t *testing.T) {
 		Body:        "Are you there?",
 		WakeStopped: true,
 	})
-	if err == nil || !strings.Contains(err.Error(), "closed or excluded") {
-		t.Fatalf("expected closed/excluded error for user-stopped session, got %v", err)
+	if err == nil || !strings.Contains(err.Error(), "manually stopped or closed") {
+		t.Fatalf("expected manually stopped/closed error for user-stopped session, got %v", err)
 	}
 
 	// Naturally exited (non-excluded) stopped session MUST refuse default wake_stopped=false.
@@ -364,5 +368,159 @@ func TestAssistantAgentSessionSharedPolicyD0174(t *testing.T) {
 	}
 	if _, _, err := schedOwner.resolve(context.Background(), p.ID(), "write"); err == nil || !strings.Contains(err.Error(), "archived") {
 		t.Fatalf("archived project must refuse scheduled session messaging, got %v", err)
+	}
+}
+
+func TestAssistantAgentSessionMobileCrossProjectAndDesktopLock(t *testing.T) {
+	app, teamID, anaID := peopleApp(t) // owner: admin on Team, admin on AnaProj (org owner)
+	pTeam := openTestProject(t, app, teamID)
+	pAna := openTestProject(t, app, anaID)
+
+	w := newJobWakeApp(t)
+	sTeam := w.startSession(t, "team live")
+	sAna := w.startSession(t, "ana live")
+	w.app.Sessions.SetMeta(sTeam, "actor", "owner", "shared", true, "project", pyjson.NewObject("id", pTeam.ID(), "name", pTeam.Name()))
+	w.app.Sessions.SetMeta(sAna, "actor", "owner", "shared", true, "project", pyjson.NewObject("id", pAna.ID(), "name", pAna.Name()))
+
+	origSess := app.Sessions
+	app.Sessions = w.app.Sessions
+	t.Cleanup(func() { app.Sessions = origSess })
+
+	pair := func(perm, source, label string) *mobile.Session {
+		t.Helper()
+		created, err := app.Mobile.Create(pTeam.ID(), pTeam.Name(), perm, nil, nil, "127.0.0.1", "owner", source)
+		if err != nil {
+			t.Fatalf("Mobile.Create(%s,%s): %v", perm, source, err)
+		}
+		claimed, err := app.Mobile.Claim(pyjson.Str(created.Value("token")), pTeam.ID(), "127.0.0.1", label)
+		if err != nil {
+			t.Fatalf("Mobile.Claim(%s,%s): %v", perm, source, err)
+		}
+		sess := app.Mobile.SessionForToken(pyjson.Str(claimed.Value("mobile_token")))
+		if sess == nil {
+			t.Fatalf("SessionForToken nil for %s", label)
+		}
+		return sess
+	}
+
+	// 1. QR-paired phone (mobileSession source="qr", forcedProject=teamID):
+	//    cross-project list_agent_sessions ("all" and explicit anaID), auto-resolved
+	//    ReadSessionStatus ("", sAna.ID), and cross-project SendSessionMessage MUST succeed.
+	qrSess := pair("full", "qr", "TestPhone")
+	qrRC := &reqCtx{app: app, ctx: context.Background(), r: httptest.NewRequest("POST", "/api/chat/stream", nil)}
+	qrRC.bindMobile(qrSess.User, qrSess)
+	qrBridge := qrRC.assistantSessionBridge(context.Background(), pTeam)
+
+	allOut, err := qrBridge.ListSessions(context.Background(), "all", true)
+	if err != nil {
+		t.Fatalf("QR ListSessions(all) failed: %v", err)
+	}
+	if allOut.Value("total") != int64(2) {
+		t.Fatalf("QR ListSessions(all) expected 2 sessions across both projects, got %v", allOut)
+	}
+	anaOut, err := qrBridge.ListSessions(context.Background(), pAna.ID(), true)
+	if err != nil || anaOut.Value("total") != int64(1) {
+		t.Fatalf("QR ListSessions(anaID) failed: out=%v err=%v", anaOut, err)
+	}
+	stOut, err := qrBridge.ReadSessionStatus(context.Background(), "", sAna.ID, 4)
+	if err != nil || pyjson.Str(stOut.Value("project_id")) != pAna.ID() {
+		t.Fatalf("QR ReadSessionStatus auto-resolve failed: out=%v err=%v", stOut, err)
+	}
+	msgOut, err := qrBridge.SendSessionMessage(context.Background(), chat.SessionMessageReq{
+		SessionID: sAna.ID,
+		Body:      "Cross-project mobile handoff!",
+		Kind:      "handoff",
+	})
+	if err != nil || !pyjson.Truthy(msgOut.Value("ok")) {
+		t.Fatalf("QR cross-project SendSessionMessage failed: out=%v err=%v", msgOut, err)
+	}
+
+	// 2. Read-only QR phone can list/read cross-project, MUST NOT send messages.
+	roSess := pair("read_only", "qr", "ROPhone")
+	roRC := &reqCtx{app: app, ctx: context.Background(), r: httptest.NewRequest("POST", "/api/chat/stream", nil)}
+	roRC.bindMobile(roSess.User, roSess)
+	roBridge := roRC.assistantSessionBridge(context.Background(), pTeam)
+	if _, err := roBridge.ReadSessionStatus(context.Background(), "", sAna.ID, 4); err != nil {
+		t.Fatalf("read_only QR phone should still read cross-project session status: %v", err)
+	}
+	if _, err := roBridge.SendSessionMessage(context.Background(), chat.SessionMessageReq{
+		SessionID: sAna.ID,
+		Body:      "Should fail",
+	}); err == nil || !strings.Contains(err.Error(), "write access") {
+		t.Fatalf("read_only QR phone MUST be refused write, got %v", err)
+	}
+
+	// 3. Desktop Link (SourceDesktop) stays strictly locked to its paired project.
+	dlSess := pair("full", mobile.SourceDesktop, "LinkedDesk")
+	dlRC := &reqCtx{app: app, ctx: context.Background(), r: httptest.NewRequest("POST", "/api/chat/stream", nil)}
+	dlRC.bindMobile(dlSess.User, dlSess)
+	dlBridge := dlRC.assistantSessionBridge(context.Background(), pTeam)
+	dlAll, err := dlBridge.ListSessions(context.Background(), "all", true)
+	if err != nil || dlAll.Value("total") != int64(1) {
+		t.Fatalf("Desktop Link ListSessions(all) must narrow to paired project only, got out=%v err=%v", dlAll, err)
+	}
+	if _, err := dlBridge.SendSessionMessage(context.Background(), chat.SessionMessageReq{
+		SessionID: sAna.ID,
+		Body:      "Desktop escape attempt",
+	}); err == nil || !strings.Contains(err.Error(), "cross-project") {
+		t.Fatalf("Desktop Link MUST reject cross-project session messaging, got %v", err)
+	}
+}
+
+func TestAssistantSessionBridgeDistinguishesStandbyAndManuallyStopped(t *testing.T) {
+	w := newJobWakeApp(t)
+	sStandby := w.startSession(t, "standby turn")
+	sStopped := w.startSession(t, "manual stop turn")
+
+	// Simulate normal clean completion (exit_code=0, not manually stopped) on sStandby,
+	// and explicit human StopByUser on sStopped.
+	if _, err := w.app.Sessions.RequestStop(sStandby.ID); err != nil {
+		t.Fatal(err)
+	}
+	waitEnded(t, w.app, sStandby.ID)
+	w.app.Sessions.SetMeta(sStandby, "exit_code", int64(0))
+	w.app.Sessions.SetMeta(sStandby, "native_session_id", "nat_standby")
+
+	if _, err := w.app.Sessions.StopByUser(sStopped.ID); err != nil {
+		t.Fatal(err)
+	}
+	waitEnded(t, w.app, sStopped.ID)
+	w.app.Sessions.SetMeta(sStopped, "native_session_id", "nat_stopped")
+
+	rc := &reqCtx{app: w.app, ctx: context.Background(), r: httptest.NewRequest("POST", "/api/chat/stream", nil)}
+	p, err := rc.projectByID(w.pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bridge := rc.assistantSessionBridge(context.Background(), p)
+
+	listed, err := bridge.ListSessions(context.Background(), p.ID(), false)
+	if err != nil {
+		t.Fatalf("ListSessions failed: %v", err)
+	}
+	items, _ := listed.Value("sessions").([]any)
+	if len(items) != 1 {
+		t.Fatalf("expected only standby session in default patrol list, got %d (%v)", len(items), items)
+	}
+	first := items[0].(*pyjson.Object)
+	if pyjson.Str(first.Value("id")) != sStandby.ID || !pyjson.Truthy(first.Value("standby")) || pyjson.Truthy(first.Value("manually_stopped")) {
+		t.Fatalf("unexpected standby summary: %v", first)
+	}
+
+	stStopped, err := bridge.ReadSessionStatus(context.Background(), p.ID(), sStopped.ID, 4)
+	if err != nil {
+		t.Fatalf("ReadSessionStatus on manually stopped failed: %v", err)
+	}
+	if !pyjson.Truthy(stStopped.Value("manually_stopped")) || pyjson.Truthy(stStopped.Value("standby")) {
+		t.Fatalf("expected manually_stopped=true and standby=false, got %v", stStopped)
+	}
+
+	if _, err := bridge.SendSessionMessage(context.Background(), chat.SessionMessageReq{
+		SessionID:   sStopped.ID,
+		Body:        "Ping stopped session",
+		Kind:        "patrol",
+		WakeStopped: true,
+	}); err == nil || !strings.Contains(err.Error(), "manually stopped") {
+		t.Fatalf("expected manually stopped session to reject SendSessionMessage even with WakeStopped=true, got %v", err)
 	}
 }

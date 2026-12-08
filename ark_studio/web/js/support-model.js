@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // What supports the work of a project, for the Board's "Workspace support"
 // panel and the Home "Agents and hosts" card (support-panel.js).  The data
 // is GET /api/project/support (routes_support.go): the project's ARK

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Images and files in a session composer (Sessions page and sidebar): paste,
 // drop or pick multiple images or files; thumbnails/chips with a remove button
 // before sending. Images are sent as {kind: "image_data"} and other files as

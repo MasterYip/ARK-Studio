@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package store
 
 // Path rewrites across a project (Go only, 2026-11-24; server/routes_taskspace.go):

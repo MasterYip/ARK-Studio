@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package sessions
 
 import (
@@ -479,6 +481,7 @@ func TestDSHMockCLIEndToEndWakeAndResume(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("shell mock script test runs on POSIX")
 	}
+	t.Setenv("ARK_DSH_STREAM", "0")
 	recordDir := t.TempDir()
 	script := writeMockDSHScript(t, recordDir)
 
@@ -612,6 +615,7 @@ func TestDSHSteerQueueAndPastedMedia(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("shell mock script test runs on POSIX")
 	}
+	t.Setenv("ARK_DSH_STREAM", "0")
 	recordDir := t.TempDir()
 	script := writeMockDSHScript(t, recordDir)
 

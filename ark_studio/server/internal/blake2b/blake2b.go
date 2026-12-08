@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Package blake2b is hashlib.blake2b(data, digest_size=n) (unkeyed, RFC 7693);
 // golang.org/x/crypto is not a dependency of this module.
 package blake2b

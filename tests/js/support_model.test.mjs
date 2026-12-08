@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Run: node --experimental-vm-modules --test tests/js/support_model.test.mjs
 // The Board / Home support panel's merging rules (support-model.js) over
 // GET /api/project/support replies.

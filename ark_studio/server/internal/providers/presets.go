@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Package providers ports arkstudio/providers.py (the read-only provider
 // catalog: which agent CLIs are installed, their version, credential
 // sources and model lists) and the task-agent preset table of

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Links that leave the ARK window.
 //!
 //! target=_blank links, window.open() and (through shell.js) plain links to

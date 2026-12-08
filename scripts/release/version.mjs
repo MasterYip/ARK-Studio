@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Single source of the release version: the repository's VERSION file.
 //
 //   node scripts/release/version.mjs            print the version

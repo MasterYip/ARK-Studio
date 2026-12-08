@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Run: node --experimental-vm-modules --test tests/js/resource_open_model.test.mjs
 // Open a resource location in VS Code / Cursor or over SSH
 // (web/js/resource-open-model.js): which menu entries each kind of device

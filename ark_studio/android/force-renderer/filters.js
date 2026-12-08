@@ -1,3 +1,8 @@
+/*
+ * Copyright (c) 2026 Raymon Yip (MasterYip).
+ * SPDX-License-Identifier: AGPL-3.0-only
+ */
+
 // The APK hosts the browser's filter rail and index in the local map document.
 // Only body search, assignment choices and activity need the native project API.
 import { api } from "../../web/js/api.js";

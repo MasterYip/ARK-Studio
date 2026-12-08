@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Softer colours for dark mode ("深色模式降低亮度").
 //
 // One transform, applied in one place, to every colour that is painted on a

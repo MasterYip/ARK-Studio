@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // "Propose again" in the Inbox takes an optional note that steers the new
 // suggestion (web/js/inbox.js againForm, web/js/inbox-model.js).
 import test from "node:test";

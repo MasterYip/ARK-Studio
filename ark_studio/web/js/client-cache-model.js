@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Pure rules of the browser's project cache (docs/development/client-cache.md).
 // No DOM or IndexedDB here, so Node tests cover keying, freshness, eviction and
 // snapshot delta merging; client-cache.js does the storage.
@@ -56,7 +58,7 @@ const ROUTES = [
   { re: /^\/api\/workspace\/changes$/, scope: "project", kind: "changes", volatile: true },
   { re: /^\/api\/workspace\/tree$/, scope: "project", kind: "tree", volatile: true },
   { re: /^\/api\/me$/, scope: "account", kind: "me", aggregate: true },
-  { re: /^\/api\/settings\/effective$/, scope: "account", kind: "settings", aggregate: true },
+  { re: /^\/api\/settings\/effective$/, scope: "project", kind: "settings", aggregate: true },
 ];
 
 /** Route rule for a request path (with or without query), or null. */

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Pure helpers for the Home "Needs you" panel (dependency-free; see
 // tests/js/needs_model.test.mjs).  The server decides what is in the list
 // (`needs_you` in the project payload); this module only shapes it for the UI.

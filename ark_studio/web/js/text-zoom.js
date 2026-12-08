@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Ctrl+wheel (trackpad pinch) over the editor and Markdown displays changes
 // their text size; Ctrl+0 there, or Reset in the small indicator, brings it
 // back to 100 %.  Elsewhere Ctrl+wheel stays the page zoom (the browser's,

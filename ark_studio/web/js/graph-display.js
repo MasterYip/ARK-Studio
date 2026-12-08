@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Graph display settings, grouped by graph type (Settings › Appearance ›
 // Graphs).  Pure and DOM-free so tests/js/graph_display.test.mjs can import it.
 //

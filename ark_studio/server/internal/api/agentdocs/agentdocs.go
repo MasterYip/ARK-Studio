@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Package agentdocs is the HTTP side of the agent documentation API
 // (Go only, added after the switch to ark-server): GET/HEAD
 // /api/agent/v1/docs[/{path}] over internal/agentdocs, plus the docs

@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Raymon Yip (MasterYip).
+# SPDX-License-Identifier: AGPL-3.0-only
 """Regenerate names.txt.gz from CPython's unicodedata (Unicode 13.0 in 3.10):
 python -B gen_names.py.  CJK unified ideographs are algorithmic (names.go)."""
 import gzip

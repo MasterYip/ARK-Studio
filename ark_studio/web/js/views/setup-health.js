@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Settings › Server: the ARK health check (GET /api/setup/status) as a
 // compact list, Check again, and Copy of the "ARK & dependency config"
 // prompt that an external agent runs to fix what is not ready (shown only

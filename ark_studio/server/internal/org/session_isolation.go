@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package org
 
 // Linux account isolation of agent sessions (D-0043, D-0044, 2026-11-28).

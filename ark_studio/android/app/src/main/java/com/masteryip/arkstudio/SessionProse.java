@@ -1,3 +1,8 @@
+/*
+ * Copyright (c) 2026 Raymon Yip (MasterYip).
+ * SPDX-License-Identifier: AGPL-3.0-only
+ */
+
 package com.masteryip.arkstudio;
 
 import android.graphics.Typeface;
@@ -24,6 +29,7 @@ final class SessionProse {
     private final RunActivity a;
     private final float baseSizeSp;
     private final int baseColor;
+    private String currentMessageText = "";
 
     SessionProse(RunActivity activity) {
         this(activity, 13.5f, Ui.text(activity));
@@ -43,7 +49,7 @@ final class SessionProse {
         TextView v =
                 Ui.label(
                         a,
-                        MarkdownView.spanned(a, text, href -> Links.open(a, href)),
+                        MarkdownView.spanned(a, text, href -> Links.openWithContext(a, href, currentMessageText)),
                         size,
                         color,
                         bold);
@@ -55,9 +61,10 @@ final class SessionProse {
     }
 
     LinearLayout render(String text, boolean streaming) {
+        currentMessageText = text == null ? "" : text;
         LinearLayout column = Ui.column(a);
         if (!streaming) {
-            View rich = MarkdownView.renderRich(a, text, href -> Links.open(a, href));
+            View rich = MarkdownView.renderRich(a, text, href -> Links.openWithContext(a, href, currentMessageText));
             if (rich != null) {
                 column.addView(rich, Ui.lp(Ui.MATCH, Ui.WRAP));
                 return column;
@@ -254,11 +261,12 @@ final class SessionProse {
             cap.setPadding(dp(2), dp(4), dp(2), 0);
             figure.addView(cap);
         }
-        com.masteryip.arkstudio.ui.Images.load(a, a.api, a.session, url, 1024, preview);
-        Ui.clickable(figure, v -> a.startActivity(MediaActivity.intent(a, url, caption, "image")));
+        String projScope = a.activeMediaProjectId();
+        com.masteryip.arkstudio.ui.Images.loadForProject(a, a.api, a.session, projScope, url, 1024, preview);
+        Ui.clickable(figure, v -> a.startActivity(MediaActivity.intent(a, url, caption, "image", projScope)));
         String ref = href.matches("media:[0-9]{1,18}") ? href : MediaDownload.extractMediaRef(url);
         MediaMenu.attach(a, figure, url, caption, "image", ref, true,
-                () -> a.startActivity(MediaActivity.intent(a, url, caption, "image")), null);
+                () -> a.startActivity(MediaActivity.intent(a, url, caption, "image", projScope)), null, projScope);
         return figure;
     }
 
@@ -277,7 +285,7 @@ final class SessionProse {
         return MarkdownTables.build(
                 a,
                 raw,
-                cell -> MarkdownView.spanned(a, Markdown.inline(cell), href -> Links.open(a, href)),
+                cell -> MarkdownView.spanned(a, Markdown.inline(cell), href -> Links.openWithContext(a, href, currentMessageText)),
                 tv -> {
                     tv.setMovementMethod(LinkMovementMethod.getInstance());
                     tv.setLinksClickable(true);

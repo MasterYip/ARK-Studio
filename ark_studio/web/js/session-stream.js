@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // The app's shared session streams (session-stream-model.js wired to api.js)
 // and the session actions both the Sessions page and the Sessions sidebar
 // view use: attach context, send a message, stop, start a new session.

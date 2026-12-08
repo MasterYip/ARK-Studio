@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package sessions
 
 // Antigravity CLI sessions through `agy acp --stdio` (T-0223, 2026-12-02,
@@ -445,7 +447,7 @@ func (m *Manager) antigravityACPSend(s *Session, text string, entries []*pyjson.
 		}
 		m.saveLocked(s)
 		m.mu.Unlock()
-		m.notify(s, "update")
+		m.notify(s, EventSessionUpdated)
 		return "queued", nil
 	}
 	m.mu.Lock()
@@ -478,7 +480,7 @@ func (m *Manager) antigravityACPSend(s *Session, text string, entries []*pyjson.
 		m.saveLocked(s)
 		m.mu.Unlock()
 	}
-	m.notify(s, "update")
+	m.notify(s, EventSessionUpdated)
 	if steering {
 		return "steer", nil
 	}
@@ -552,7 +554,7 @@ func (m *Manager) antigravityACPDrain(s *Session) {
 	} else {
 		m.recordMedia(s, entries)
 	}
-	m.notify(s, "turn")
+	m.notify(s, EventTurnEnded)
 }
 
 // ---------------------------------------------------------------- output
@@ -744,12 +746,12 @@ func (m *Manager) agyACPResponse(s *Session, obj *pyjson.Object) ([]string, func
 					setTurnEndLocked(s, "error", err.Error())
 					m.saveLocked(s)
 					m.mu.Unlock()
-					m.notify(s, "turn")
+					m.notify(s, EventTurnEnded)
 				}
 				return
 			}
 			m.antigravityACPDrain(s)
-			m.notify(s, "turn")
+			m.notify(s, EventTurnEnded)
 		}
 	case "session/prompt":
 		m.mu.Lock()
@@ -814,7 +816,7 @@ func (m *Manager) agyACPResponse(s *Session, obj *pyjson.Object) ([]string, func
 			if drain {
 				m.antigravityACPDrain(s)
 			}
-			m.notify(s, "turn")
+			m.notify(s, EventTurnEnded)
 		}
 	}
 	return nil, nil

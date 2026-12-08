@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Activity mode of the Force graph (2D and 3D): recently active nodes stay
 // opaque, quiet ones fade towards a minimum opacity.  Pure and DOM-free so
 // tests/js/graph_activity.test.mjs can import it.

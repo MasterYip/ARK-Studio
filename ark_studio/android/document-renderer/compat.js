@@ -1,3 +1,8 @@
+/*
+ * Copyright (c) 2026 Raymon Yip (MasterYip).
+ * SPDX-License-Identifier: AGPL-3.0-only
+ */
+
 // These APIs postdate Chromium 83. ARK's bundled diagram renderers use them
 // on strings, array indices and structured graph/configuration data.
 for (const prototype of [Array.prototype, String.prototype]) {

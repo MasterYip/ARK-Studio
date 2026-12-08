@@ -1,3 +1,8 @@
+/*
+ * Copyright (c) 2026 Raymon Yip (MasterYip).
+ * SPDX-License-Identifier: AGPL-3.0-only
+ */
+
 package com.masteryip.arkstudio;
 
 import android.content.Intent;
@@ -94,6 +99,15 @@ public abstract class BaseActivity extends AppCompatActivity {
             return;
         }
         api = Accounts.client(session);
+    }
+
+    /**
+     * Project scope for media/image fetches rendered inside this Activity. Subclasses viewing
+     * cross-project items (e.g. {@link SimpleFeedDetailActivity}) override this so inline
+     * {@link RichDocumentView} images and previews never leak the active session's project.
+     */
+    protected String activeMediaProjectId() {
+        return session == null ? "" : session.projectId;
     }
 
     /** Restores this Activity's night mask immediately if Chromium WebView mutated Resources. */

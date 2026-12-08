@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Open a resource location in VS Code / Cursor or over SSH (Resources graph
 // and Settings > Resources).  Pure, no DOM: which actions a location has,
 // and the URLs and commands they use.  The desktop app builds the terminal

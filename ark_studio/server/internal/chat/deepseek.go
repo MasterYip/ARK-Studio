@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 package chat
 
 import (
@@ -565,7 +567,7 @@ func (e *Env) systemPrompt() (string, error) {
 	)
 	if e.Sessions != nil {
 		lines = append(lines,
-			"When asked to patrol, check in on, or message running agents: call list_agent_sessions first; inspect get_agent_session_status when needed to avoid interrupting active work unnecessarily; call message_agent_session only for sessions that actually need a check-in or instruction (leave wake_stopped=false unless the user explicitly asks to resume stopped sessions); finish with a clear per-session status summary.",
+			"When asked to patrol, check in on, or message running agents (including across other accessible projects): call list_agent_sessions first (pass project or all_projects=true for cross-project discovery). Rule: a session is only 'stopped' when manually stopped or closed by a human (manually_stopped=true) — NEVER patrol, check in on, or wake manually stopped/closed sessions; sessions whose turn ended cleanly without manual stop are in standby/done state (standby=true). Inspect get_agent_session_status when needed to avoid interrupting active work or healthy done standby sessions unnecessarily; call message_agent_session only for sessions that actually need a check-in or instruction (leave wake_stopped=false unless the user explicitly asks to resume standby sessions); finish with a clear per-session status summary.",
 		)
 	}
 	return strings.Join(lines, "\n"), nil

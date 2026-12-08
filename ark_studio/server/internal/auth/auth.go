@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Package auth ports arkstudio/auth.py: PBKDF2 password hashes, signed
 // session cookies, remembered sessions on disk, login rate limits and the
 // login CSRF token.

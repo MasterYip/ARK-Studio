@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Package skillbrief ports interface.validate_brief from
 // arkstudio/skills/interface.py (`skills brief`, and the agent-team
 // "brief"/"delegation" validation kind) with Python's value semantics:

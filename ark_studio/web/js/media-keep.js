@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // The node details panel is rebuilt whenever newer data for the open node
 // arrives (live sync, cache revalidation, an edit elsewhere).  A rebuilt
 // <video> starts over: a playing video stops, one that was still loading

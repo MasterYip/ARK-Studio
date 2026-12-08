@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
 // Scrolls the node details to one comment (or a heading) and flashes it:
 // "Open" on a reply notice in Needs you and on the message boards, and the
 // "Review this" anchors.  Comments carry data-comment-id (comments.js); a
