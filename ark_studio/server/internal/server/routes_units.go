@@ -123,6 +123,9 @@ func (c *reqCtx) storePost(path string, body *pyjson.Object, actor string) (bool
 	if err != nil {
 		return true, err
 	}
+	if err := c.requireCap(org.CapEditGraph); err != nil {
+		return true, err
+	}
 	s := p.Store
 	var out *pyjson.Object
 	switch route {
@@ -187,6 +190,9 @@ func (c *reqCtx) storePatch(p *project.Project, path string, body *pyjson.Object
 	var out *pyjson.Object
 	switch {
 	case reMediaID.MatchString(path):
+		if err := c.requireCap(org.CapEditGraph); err != nil {
+			return true, err
+		}
 		id, err := intArg(reMediaID.FindStringSubmatch(path)[1])
 		if err != nil {
 			return true, err
@@ -197,6 +203,9 @@ func (c *reqCtx) storePatch(p *project.Project, path string, body *pyjson.Object
 		}
 		out = pyjson.NewObject("media", media)
 	case reLink.MatchString(path):
+		if err := c.requireCap(org.CapEditGraph); err != nil {
+			return true, err
+		}
 		id, err := intArg(reLink.FindStringSubmatch(path)[1])
 		if err != nil {
 			return true, err
@@ -205,8 +214,14 @@ func (c *reqCtx) storePatch(p *project.Project, path string, body *pyjson.Object
 			return true, err
 		}
 	case reMembers.MatchString(path):
+		if err := c.requireCap(org.CapEditGraph); err != nil {
+			return true, err
+		}
 		return true, c.designReply(s, reMembers.FindStringSubmatch(path)[1], body, actor)
 	case reUnit.MatchString(path):
+		if err := c.requireCap(org.CapEditGraph); err != nil {
+			return true, err
+		}
 		ref := reUnit.FindStringSubmatch(path)[1]
 		ownerWarn := c.ownershipWarningForWrite(p, ref)
 		unit, err := s.UpdateUnit(c.ctx, ref, body, actor, c.who(p))
@@ -232,21 +247,33 @@ func (c *reqCtx) storeDelete(p *project.Project, path string, actor string) (boo
 	var err error
 	switch {
 	case reLink.MatchString(path):
+		if err := c.requireCap(org.CapEditGraph); err != nil {
+			return true, err
+		}
 		id, ierr := intArg(reLink.FindStringSubmatch(path)[1])
 		if ierr != nil {
 			return true, ierr
 		}
 		out, err = s.DeleteLink(c.ctx, id, actor)
 	case reMediaID.MatchString(path):
+		if err := c.requireCap(org.CapEditGraph); err != nil {
+			return true, err
+		}
 		id, ierr := intArg(reMediaID.FindStringSubmatch(path)[1])
 		if ierr != nil {
 			return true, ierr
 		}
 		out, err = s.DeleteMedia(c.ctx, id, actor)
 	case reMemberDel.MatchString(path):
+		if err := c.requireCap(org.CapEditGraph); err != nil {
+			return true, err
+		}
 		m := reMemberDel.FindStringSubmatch(path)
 		out, err = s.RemoveTopicMember(c.ctx, m[1], pyurl.Unquote(m[2]), actor)
 	case reUnit.MatchString(path):
+		if err := c.requireCap(org.CapEditGraph); err != nil {
+			return true, err
+		}
 		out, err = s.ArchiveUnit(c.ctx, reUnit.FindStringSubmatch(path)[1], actor)
 	default:
 		return false, nil

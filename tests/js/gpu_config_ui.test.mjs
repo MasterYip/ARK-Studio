@@ -59,11 +59,15 @@ test("api.js wires GPU admin config endpoints and settings/setup views reference
   assert.match(apiSrc, /gpuServerToggle:\s*\(body\)\s*=>\s*request\("\/api\/gpu\/servers\/toggle"/);
 
   const settingsSrc = fs.readFileSync(path.join(root, "ark_studio/web/js/views/settings.js"), "utf8");
+  const gpuModalSrc = fs.readFileSync(path.join(root, "ark_studio/web/js/views/gpu-admin-modal.js"), "utf8");
   assert.match(settingsSrc, /api\.gpuAdminServers\(\)/);
-  assert.match(settingsSrc, /api\.gpuServerUpsert\(payload\)/);
+  assert.match(gpuModalSrc, /api\.gpuServerUpsert\(payload\)/);
   assert.match(settingsSrc, /api\.gpuServerToggle\(/);
 
   const setupSrc = fs.readFileSync(path.join(root, "ark_studio/web/js/views/setup-resources.js"), "utf8");
-  assert.match(setupSrc, /data-setup-auto-compute/);
+  const computeCardSrc = fs.readFileSync(path.join(root, "ark_studio/web/js/views/setup-compute-card.js"), "utf8");
+  assert.match(setupSrc, /splitComputeServersByScope/);
+  assert.match(setupSrc, /renderAutoComputeCard/);
+  assert.match(computeCardSrc, /data-setup-auto-compute/);
   assert.match(setupSrc, /openGpuAdminSettings\(ctx\)/);
 });

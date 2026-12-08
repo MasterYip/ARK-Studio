@@ -40,6 +40,7 @@ const inviteSchema = `CREATE TABLE IF NOT EXISTS project_invites(
   token_hash TEXT NOT NULL UNIQUE,
   hint TEXT NOT NULL DEFAULT '',
   permission TEXT NOT NULL,
+  capabilities_json TEXT NOT NULL DEFAULT '{}',
   allow_signup INTEGER NOT NULL DEFAULT 1,
   label TEXT NOT NULL DEFAULT '',
   max_uses INTEGER NOT NULL DEFAULT 1,
@@ -234,7 +235,9 @@ func (m *Manager) invitePublic(r sqlitedb.Row, now time.Time) *pyjson.Object {
 		creator.Set("display_name", r.Get("creator_username"))
 	}
 	return pyjson.NewObject("id", r.Get("id"), "project_id", r.Get("project_id"), "label", r.Str("label"),
-		"hint", r.Str("hint"), "permission", r.Get("permission"), "allow_signup", pyjson.Truthy(r.Get("allow_signup")),
+		"hint", r.Str("hint"), "permission", r.Get("permission"),
+		"capabilities", EffectiveGrantCapabilities(r.Str("permission"), r.Str("capabilities_json")).Object(),
+		"allow_signup", pyjson.Truthy(r.Get("allow_signup")),
 		"max_uses", r.Int("max_uses"), "uses", r.Int("uses"), "created_at", r.Get("created_at"),
 		"expires_at", r.Get("expires_at"), "revoked_at", r.Get("revoked_at"), "last_used_at", r.Get("last_used_at"),
 		"created_by", creator, "state", inviteState(r, now))
@@ -246,7 +249,7 @@ const inviteSelect = "SELECT i.*, COALESCE(u.username,'') creator_username, COAL
 // ListInvites lists a project's invite links, newest first: the active
 // ones and those that ended within the last 30 days (project admin only).
 func (m *Manager) ListInvites(ctx context.Context, actor, projectID string) ([]any, error) {
-	if _, err := m.RequireProjectPermission(ctx, actor, projectID, "admin"); err != nil {
+	if _, err := m.grantGuard(ctx, actor, projectID); err != nil {
 		return nil, err
 	}
 	rows, err := m.rows(ctx, inviteSelect+"WHERE i.project_id=? ORDER BY i.created_at DESC, i.id", projectID)
@@ -277,7 +280,7 @@ func (m *Manager) ListInvites(ctx context.Context, actor, projectID string) ([]a
 // CreateInvite makes a new invite link for a project.  It returns the
 // public row, the token (shown once) and the activity row to record.
 func (m *Manager) CreateInvite(ctx context.Context, actor, projectID string, body *pyjson.Object) (*pyjson.Object, string, *InviteActivity, error) {
-	actorPerm, err := m.RequireProjectPermission(ctx, actor, projectID, "admin")
+	guard, err := m.grantGuard(ctx, actor, projectID)
 	if err != nil {
 		return nil, "", nil, err
 	}
@@ -289,8 +292,15 @@ func (m *Manager) CreateInvite(ctx context.Context, actor, projectID string, bod
 	if err != nil {
 		return nil, "", nil, err
 	}
-	if PermissionRank[permission] > PermissionRank[actorPerm] {
-		return nil, "", nil, orgErr(403, "You cannot grant more access than you have ("+actorPerm+").", "INVITE_PERMISSION_TOO_HIGH")
+	if !guard.orgAdmin && PermissionRank[permission] > PermissionRank[guard.perm] {
+		return nil, "", nil, orgErr(403, "You cannot grant more access than you have ("+guard.perm+").", "INVITE_PERMISSION_TOO_HIGH")
+	}
+	_, capsJSON, err := ValidateCapabilitiesInput(body.Value("capabilities"))
+	if err != nil {
+		return nil, "", nil, err
+	}
+	if err := guard.checkCapabilities(permission, capsJSON); err != nil {
+		return nil, "", nil, orgErr(403, err.Error(), "INVITE_PERMISSION_TOO_HIGH")
 	}
 	days, ok := intArg(body.Value("expires_days"), InviteDefaultDays)
 	valid := false
@@ -328,9 +338,9 @@ func (m *Manager) CreateInvite(ctx context.Context, actor, projectID string, bod
 	id := "inv_" + rnd.Hex("invites", 8)
 	createdAt := clock.Format(now)
 	expires := clock.Format(now.Add(time.Duration(days) * 24 * time.Hour))
-	if err := m.exec(ctx, "INSERT INTO project_invites(id,project_id,token_hash,hint,permission,allow_signup,label,max_uses,uses,"+
-		"created_by,created_at,expires_at) VALUES(?,?,?,?,?,?,?,?,0,?,?,?)",
-		id, projectID, InviteHash(token), token[:4], permission, map[bool]int{true: 1, false: 0}[allowSignup], label, maxUses,
+	if err := m.exec(ctx, "INSERT INTO project_invites(id,project_id,token_hash,hint,permission,capabilities_json,allow_signup,label,max_uses,uses,"+
+		"created_by,created_at,expires_at) VALUES(?,?,?,?,?,?,?,?,?,0,?,?,?)",
+		id, projectID, InviteHash(token), token[:4], permission, capsJSON, map[bool]int{true: 1, false: 0}[allowSignup], label, maxUses,
 		actorID, createdAt, expires); err != nil {
 		return nil, "", nil, err
 	}
@@ -348,7 +358,7 @@ func (m *Manager) CreateInvite(ctx context.Context, actor, projectID string, bod
 
 // RevokeInvite ends an invite link (project admin only).
 func (m *Manager) RevokeInvite(ctx context.Context, actor, projectID, inviteID string) (*InviteActivity, error) {
-	if _, err := m.RequireProjectPermission(ctx, actor, projectID, "admin"); err != nil {
+	if _, err := m.grantGuard(ctx, actor, projectID); err != nil {
 		return nil, err
 	}
 	r, ok, err := m.row(ctx, "SELECT * FROM project_invites WHERE id=? AND project_id=?", inviteID, projectID)
@@ -420,7 +430,9 @@ func (m *Manager) lookupInvite(ctx context.Context, token string) (*inviteLookup
 			l.state = inviteStateRevoked
 		} else if perm, err := m.ProjectPermission(ctx, creator.Str("username"), l.projectID()); err != nil {
 			return nil, err
-		} else if PermissionRank[perm] < PermissionRank["admin"] || PermissionRank[perm] < PermissionRank[r.Str("permission")] {
+		} else if caps, err := m.ProjectCapabilities(ctx, creator.Str("username"), l.projectID()); err != nil {
+			return nil, err
+		} else if !caps.ManageMembers || PermissionRank[perm] < PermissionRank[r.Str("permission")] {
 			l.state = inviteStateRevoked
 		}
 	}
@@ -467,6 +479,7 @@ func (m *Manager) PreviewInvite(ctx context.Context, token, viewer string) (*pyj
 	out.Set("project", pyjson.NewObject("id", l.projectID(), "name", l.projectName)).
 		Set("inviter", pyjson.NewObject("username", l.creator.Str("username"), "display_name", inviter)).
 		Set("permission", l.row.Str("permission")).
+		Set("capabilities", EffectiveGrantCapabilities(l.row.Str("permission"), l.row.Str("capabilities_json")).Object()).
 		Set("expires_at", l.row.Get("expires_at")).
 		Set("signup", signupOrg && pyjson.Truthy(l.row.Get("allow_signup"))).
 		Set("password_min", int64(SignupPasswordMin))
@@ -501,7 +514,10 @@ func consumeInvite(ctx context.Context, q sqlitedb.Querier, id, now string) erro
 // joinTx gives userID the invite's access inside the write transaction:
 // organization membership (member) when the account has none, and the
 // project grant unless the account already has at least as much.
-func joinTx(ctx context.Context, q sqlitedb.Querier, orgID, userID, projectID, permission, grantedBy, now string) error {
+func joinTx(ctx context.Context, q sqlitedb.Querier, orgID, userID, projectID, permission, capsJSON, grantedBy, now string) error {
+	if strings.TrimSpace(capsJSON) == "" {
+		capsJSON = "{}"
+	}
 	if _, ok, err := sqlitedb.QueryOne(ctx, q, "SELECT 1 FROM memberships WHERE org_id=? AND user_id=?", orgID, userID); err != nil {
 		return err
 	} else if !ok {
@@ -517,9 +533,9 @@ func joinTx(ctx context.Context, q sqlitedb.Querier, orgID, userID, projectID, p
 	if ok && PermissionRank[g.Str("permission")] >= PermissionRank[permission] {
 		return nil
 	}
-	_, err = q.ExecContext(ctx, "INSERT INTO project_grants(project_id,user_id,permission,granted_by,created_at) VALUES(?,?,?,?,?) "+
-		"ON CONFLICT(project_id,user_id) DO UPDATE SET permission=excluded.permission, granted_by=excluded.granted_by",
-		projectID, userID, permission, grantedBy, now)
+	_, err = q.ExecContext(ctx, "INSERT INTO project_grants(project_id,user_id,permission,capabilities_json,granted_by,created_at) VALUES(?,?,?,?,?,?) "+
+		"ON CONFLICT(project_id,user_id) DO UPDATE SET permission=excluded.permission, capabilities_json=excluded.capabilities_json, granted_by=excluded.granted_by",
+		projectID, userID, permission, capsJSON, grantedBy, now)
 	return err
 }
 
@@ -581,11 +597,12 @@ func (m *Manager) AcceptInvite(ctx context.Context, token, username string) (*Jo
 		return res, nil
 	}
 	orgID, now := m.OrgID(ctx), clock.UTCNow()
+	capsJSON := l.row.Str("capabilities_json")
 	err = m.DB.Write(ctx, func(q sqlitedb.Querier) error {
 		if err := consumeInvite(ctx, q, l.row.Str("id"), now); err != nil {
 			return err
 		}
-		return joinTx(ctx, q, orgID, user.Str("id"), l.projectID(), res.Permission, l.row.Str("created_by"), now)
+		return joinTx(ctx, q, orgID, user.Str("id"), l.projectID(), res.Permission, capsJSON, l.row.Str("created_by"), now)
 	}, nil)
 	if err != nil {
 		return nil, err
@@ -654,7 +671,7 @@ func (m *Manager) SignupWithInvite(ctx context.Context, l *inviteLookup, usernam
 			}
 			return err
 		}
-		if err := joinTx(ctx, q, orgID, userID, l.projectID(), l.row.Str("permission"), l.row.Str("created_by"), now); err != nil {
+		if err := joinTx(ctx, q, orgID, userID, l.projectID(), l.row.Str("permission"), l.row.Str("capabilities_json"), l.row.Str("created_by"), now); err != nil {
 			return err
 		}
 		_, err := q.ExecContext(ctx, "UPDATE users SET last_project_id=? WHERE id=?", l.projectID(), userID)

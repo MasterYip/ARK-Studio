@@ -210,3 +210,90 @@ export function needsKeysForFeedItem(item, { cardKeysFn = null } = {}) {
   if (uid) push(uid.startsWith("u:") ? uid : `u:${uid}`);
   return out;
 }
+
+const AI_PHASE_KEY_MAP = {
+  thinking: "simple_feed.search.ai_phase_thinking",
+  think: "simple_feed.search.ai_phase_thinking",
+  reasoning: "simple_feed.search.ai_phase_thinking",
+  searching: "simple_feed.search.ai_phase_searching",
+  search: "simple_feed.search.ai_phase_searching",
+  retrieving: "simple_feed.search.ai_phase_searching",
+  lookup: "simple_feed.search.ai_phase_searching",
+  indexing: "simple_feed.search.ai_phase_searching",
+  answering: "simple_feed.search.ai_phase_answering",
+  answer: "simple_feed.search.ai_phase_answering",
+  streaming: "simple_feed.search.ai_phase_answering",
+  writing: "simple_feed.search.ai_phase_answering",
+  generating: "simple_feed.search.ai_phase_answering",
+  responding: "simple_feed.search.ai_phase_answering",
+  working: "simple_feed.search.ai_phase_working",
+  running: "simple_feed.search.ai_phase_working",
+  processing: "simple_feed.search.ai_phase_working",
+  tool: "simple_feed.search.ai_phase_working",
+  tools: "simple_feed.search.ai_phase_working",
+};
+
+/** Maps raw backend AI stream phases (e.g. "thinking", "searching", "answering", "working") to localized strings. */
+export function localizeAiSearchPhase(rawPhase, translate) {
+  const tr = typeof translate === "function" ? translate : (k) => k;
+  const raw = String(rawPhase || "").trim();
+  if (!raw) return tr("simple_feed.search.ai_thinking");
+  const norm = raw.toLowerCase().replace(/[.…\s]+$/g, "");
+  const key = AI_PHASE_KEY_MAP[norm];
+  return key ? tr(key) : raw;
+}
+
+/** Formats AI search elapsed time subtly (e.g. `1400` -> `"1.4s"`). */
+export function formatAiElapsed(elapsedMs) {
+  const ms = Number(elapsedMs);
+  if (!Number.isFinite(ms) || ms < 100) return "";
+  return `${(ms / 1000).toFixed(1)}s`;
+}
+
+/** Builds a concise AI search prompt compatible with both upgraded (`mode: "search"`) and older servers. */
+export function buildAiSearchPrompt(query, lang = "en") {
+  const q = String(query || "").trim();
+  return lang === "zh"
+    ? `请作为 AI 搜索助手，结合 ARK 工作台中的相关节点与进展，简明分点回答：「${q}」，引用节点请标注编号（如 T-xxxx）。`
+    : `Act as an AI search assistant. Based on relevant ARK workspace nodes and progress, give a concise bulleted answer for "${q}" and cite node IDs (e.g. T-xxxx).`;
+}
+
+/**
+ * Aggregates AI tool calls into a compact 1-line summary bar model so streamed
+ * answers appear immediately right below the header without multi-line pill clutter.
+ */
+export function summarizeAiTools(tools, labelFn, translate) {
+  const list = tools instanceof Map ? [...tools.values()] : (Array.isArray(tools) ? tools : []);
+  const tr = typeof translate === "function" ? translate : (k) => k;
+  const labelOf = typeof labelFn === "function" ? labelFn : (n) => String(n || "tool");
+  const total = list.length;
+  if (!total) {
+    return { total: 0, runningCount: 0, errorCount: 0, hasRunning: false, hasError: false, activeLabel: "", summaryText: "" };
+  }
+  let runningCount = 0;
+  let errorCount = 0;
+  let latestRunning = null;
+  for (const item of list) {
+    if (!item) continue;
+    if (item.state === "running") {
+      runningCount += 1;
+      latestRunning = item;
+    } else if (item.ok === false) {
+      errorCount += 1;
+    }
+  }
+  const active = latestRunning || list[total - 1];
+  const activeLabel = active ? labelOf(active.name) : "";
+  const summaryText = runningCount > 0 && activeLabel
+    ? tr("simple_feed.search.ai_tools_running", { tool: activeLabel, n: total })
+    : tr("simple_feed.search.ai_tools_summary", { n: total });
+  return {
+    total,
+    runningCount,
+    errorCount,
+    hasRunning: runningCount > 0,
+    hasError: errorCount > 0,
+    activeLabel,
+    summaryText,
+  };
+}

@@ -227,18 +227,29 @@ export function checklistRestorable({ project = null, record = null } = {}) {
  *   team: whether accounts are on (the invite item is shown only then)
  *   members: overview members
  */
-export function checklistItems({ stats = null, connection = null, team = false, members = [] } = {}) {
+export function checklistItems({
+  stats = null,
+  connection = null,
+  milestones = null,
+  sessionsCount = 0,
+  assistantReady = false,
+} = {}) {
   const byType = stats?.by_type || {};
   const byStatus = stats?.by_status || {};
   const n = (key) => Number(byType[key]) || 0;
-  const items = [
-    { id: "question", done: n("question") + n("idea") > 0 },
-    { id: "agent", done: ["connected", "quiet"].includes(connection?.state) },
-    { id: "plan", done: n("task") + n("claim") > 0 },
+  const m = milestones && typeof milestones === "object" ? milestones : {};
+  const connected = ["connected", "quiet"].includes(connection?.state);
+  const hasIdea = n("question") + n("idea") > 0;
+  const hasPlan = n("task") + n("claim") > 0;
+  const approvedPlan = hasPlan && ((Number(byStatus.active) || 0) + (Number(byStatus.done) || 0) > 0);
+  return [
+    { id: "idea_team", done: (hasIdea && connected) || hasPlan },
+    { id: "plan", done: approvedPlan },
     { id: "accept", done: (Number(byStatus.done) || 0) > 0 },
+    { id: "tutorial", done: Boolean(m.tutorial) },
+    { id: "assistant", done: Boolean(m.assistant || assistantReady) },
+    { id: "session", done: Boolean(m.session || Number(sessionsCount) > 0) },
   ];
-  if (team) items.push({ id: "invite", done: (members || []).filter((m) => m?.member).length > 1, optional: true });
-  return items;
 }
 
 /**

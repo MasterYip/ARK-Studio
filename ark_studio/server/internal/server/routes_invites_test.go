@@ -203,18 +203,18 @@ func TestInviteAcceptExistingAccount(t *testing.T) {
 	if r := invitePost(t, app, inviteAcceptPath, map[string]any{"token": token}, nil); r.code != 401 {
 		t.Errorf("anonymous accept: %d %s", r.code, r.raw)
 	}
-	// vic (read) is upgraded to write.
-	p := invitePost(t, app, invitePreviewPath, map[string]any{"token": token}, sessionCookie(app, "vic"))
+	// ana (org member with read grant) is upgraded to write.
+	p := invitePost(t, app, invitePreviewPath, map[string]any{"token": token}, sessionCookie(app, "ana"))
 	viewer, _ := p.body["viewer"].(map[string]any)
 	if p.body["signed_in"] != true || viewer["permission"] != "read" || viewer["member"] != false {
-		t.Errorf("preview as vic: %s", p.raw)
+		t.Errorf("preview as ana: %s", p.raw)
 	}
-	r := invitePost(t, app, inviteAcceptPath, map[string]any{"token": token}, sessionCookie(app, "vic"))
+	r := invitePost(t, app, inviteAcceptPath, map[string]any{"token": token}, sessionCookie(app, "ana"))
 	if r.code != 200 || r.body["already_member"] != false || r.body["permission"] != "write" {
 		t.Fatalf("accept: %d %s", r.code, r.raw)
 	}
-	if perm, _ := app.Org.ProjectPermission(ctx, "vic", projectID); perm != "write" {
-		t.Errorf("vic now: %q", perm)
+	if perm, _ := app.Org.ProjectPermission(ctx, "ana", projectID); perm != "write" {
+		t.Errorf("ana now: %q", perm)
 	}
 	// The owner already has more: nothing changes, no use is spent.
 	r = invitePost(t, app, inviteAcceptPath, map[string]any{"token": token}, sessionCookie(app, "owner"))
@@ -232,7 +232,7 @@ func TestInviteAcceptExistingAccount(t *testing.T) {
 	if r := invitePost(t, app, inviteAcceptPath, map[string]any{"token": token}, sessionCookie(app, "zed")); r.code != 200 {
 		t.Errorf("zed: %d %s", r.code, r.raw)
 	}
-	if r := invitePost(t, app, inviteAcceptPath, map[string]any{"token": token}, sessionCookie(app, "ana")); r.code != 410 ||
+	if r := invitePost(t, app, inviteAcceptPath, map[string]any{"token": token}, sessionCookie(app, "vic")); r.code != 410 ||
 		r.errCode() != "INVITE_USED_UP" {
 		t.Errorf("third use: %d %s", r.code, r.raw)
 	}

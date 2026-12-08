@@ -1,0 +1,256 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: AGPL-3.0-only
+// APK-aligned History View (`SimpleReviewHistoryActivity` & Web `views/review.js` parity):
+// merges ALL handled units (`GET /api/units?tags=needs:accepted,needs:sent-back,needs:decided,needs:dismissed`)
+// with `GET /api/needs/history` across the active project or ALL active projects (`/api/projects`),
+// filterable by All / Review / Decision / Assigned / Reply.
+
+import { h, clear, relativeTime } from "../dom.js";
+import { icon } from "../icons.js";
+import { t, hasKey } from "../i18n.js";
+import { api, projectApi } from "../api.js";
+import { mergeHistory, needsOutcomeTags } from "../needs-model.js";
+import { extractUnitsArray } from "./feed-bookmarks-view.js";
+
+const HISTORY_FILTERS = ["all", "review", "decision", "assigned", "reply"];
+const MAX_ALL_PROJECTS = 12;
+const SINGLE_PROJECT_LIMIT = 200;
+const MULTI_PROJECT_LIMIT = 60;
+
+function outcomeLabel(entry) {
+  const key = entry?.outcome || entry?.state || "";
+  if (!key) return "";
+  const candidates = [
+    `history.outcome.${key}`,
+    `needs.outcome.${key}`,
+    `review.state.${key}`,
+  ];
+  for (const k of candidates) {
+    if (hasKey(k)) return t(k);
+  }
+  return key;
+}
+
+function outcomeTone(entry) {
+  const key = entry?.outcome || entry?.state || "";
+  if (key === "accepted" || key === "decided" || key === "done" || key === "resolved" || key === "answered") return "ok";
+  if (key === "sent-back" || key === "sent_back") return "warn";
+  return "";
+}
+
+function kindLabel(entry) {
+  if (entry?.sub === "mention") return t("mb.badge.mention");
+  const k = `mb.kind.${entry?.kind || "review"}`;
+  return hasKey(k) ? t(k) : String(entry?.kind || "");
+}
+
+/**
+ * Stateful controller for the History channel panel inside Simple Home (Simple & Full modes).
+ */
+export function createHistoryPanelController({
+  projectScoped = false,
+  getCurrentProjectId = () => "",
+  getProjectOptions = () => [],
+  getSelectedProjects = () => new Set(),
+  onOpenUnit,
+} = {}) {
+  const root = h("div", { class: "bm-panel hist-panel", "data-hist-panel": "1" });
+  let selectedKind = "all";
+  let entries = [];
+  let loading = false;
+  let loadedOnce = false;
+  let lastScopeKey = "";
+  let errorText = "";
+  let loadSeq = 0;
+
+  const projectNameMap = () => {
+    const map = new Map();
+    for (const p of getProjectOptions() || []) {
+      const id = String(p?.id || p?.projectId || "").trim();
+      if (id) map.set(id, String(p?.name || p?.label || id));
+    }
+    return map;
+  };
+
+  const currentScopeKey = () => {
+    if (projectScoped) return `p:${String(getCurrentProjectId() || "")}`;
+    const sel = [...(getSelectedProjects() || [])].sort().join(",");
+    return `all:${sel}`;
+  };
+
+  const resolveProjectList = async () => {
+    const names = projectNameMap();
+    if (projectScoped) {
+      const pid = String(getCurrentProjectId() || "").trim();
+      return pid ? [{ id: pid, name: names.get(pid) || pid }] : [{ id: "", name: "" }];
+    }
+    const sel = getSelectedProjects();
+    if (sel && sel.size) {
+      return [...sel].slice(0, MAX_ALL_PROJECTS).map((id) => ({ id, name: names.get(id) || id }));
+    }
+    // Mirror APK SimpleReviewHistoryActivity: query ALL active projects via /api/projects
+    // (not just projects with pending Needs-you items).
+    try {
+      const res = await api.projects();
+      const raw = Array.isArray(res?.projects) ? res.projects : (Array.isArray(res?.items) ? res.items : (Array.isArray(res) ? res : []));
+      const active = raw
+        .filter((p) => p && p.id && p.archived !== true && p.missing !== true)
+        .map((p) => ({ id: String(p.id), name: String(p.name || p.title || p.id) }));
+      if (active.length) return active.slice(0, MAX_ALL_PROJECTS);
+    } catch { /* fall back to known options */ }
+    const fallback = [...names.entries()].map(([id, name]) => ({ id, name }));
+    if (fallback.length) return fallback.slice(0, MAX_ALL_PROJECTS);
+    const pid = String(getCurrentProjectId() || "").trim();
+    return pid ? [{ id: pid, name: names.get(pid) || pid }] : [{ id: "", name: "" }];
+  };
+
+  const load = async ({ silent = false } = {}) => {
+    const seq = ++loadSeq;
+    const scopeKey = currentScopeKey();
+    if (!silent) {
+      loading = true;
+      errorText = "";
+      render();
+    }
+    try {
+      const projects = await resolveProjectList();
+      const outcomeTags = needsOutcomeTags();
+      const unitLimit = projects.length <= 1 ? SINGLE_PROJECT_LIMIT : MULTI_PROJECT_LIMIT;
+      const settled = await Promise.allSettled(projects.map(async (proj) => {
+        const client = proj.id ? projectApi(proj.id) : api;
+        const [unitRes, noticeRes] = await Promise.all([
+          client.units({ tags: outcomeTags, limit: unitLimit, slim: 1, sort: "updated" }).catch(() => ({ items: [] })),
+          client.needsHistory().catch(() => ({ items: [] })),
+        ]);
+        const unitList = extractUnitsArray(unitRes);
+        const unitByUid = new Map(unitList.map((u) => [String(u?.uid || ""), u]));
+        const noticeList = Array.isArray(noticeRes?.items) ? noticeRes.items : [];
+        const merged = mergeHistory(unitList, noticeList) || [];
+        return merged.map((entry) => {
+          const rawUnit = entry?.uid ? unitByUid.get(String(entry.uid)) : null;
+          const unitBody = rawUnit
+            ? String(rawUnit.review_note || rawUnit.excerpt_plain || rawUnit.excerpt || rawUnit.body || "")
+            : "";
+          return {
+            ...entry,
+            body: entry.body || unitBody,
+            projectId: proj.id || String(getCurrentProjectId() || ""),
+            projectName: proj.name || proj.id || "",
+          };
+        });
+      }));
+      if (seq !== loadSeq) return;
+      const all = [];
+      for (const r of settled) {
+        if (r.status === "fulfilled") all.push(...r.value);
+      }
+      all.sort((a, b) => String(b.at || b.updated_at || "").localeCompare(String(a.at || a.updated_at || "")));
+      entries = all;
+      loadedOnce = true;
+      lastScopeKey = scopeKey;
+      loading = false;
+      render();
+    } catch (err) {
+      if (seq !== loadSeq) return;
+      loading = false;
+      errorText = err?.message || t("simple_feed.error");
+      render();
+    }
+  };
+
+  const render = () => {
+    clear(root);
+    const counts = { all: entries.length, review: 0, decision: 0, assigned: 0, reply: 0 };
+    for (const e of entries) {
+      if (e?.kind && e.kind in counts) counts[e.kind] += 1;
+    }
+
+    const chipBar = h("div", { class: "bm-chip-bar", role: "tablist", "aria-label": t("history.tab_title") });
+    for (const k of HISTORY_FILTERS) {
+      const active = selectedKind === k;
+      chipBar.appendChild(h("button", {
+        type: "button",
+        role: "tab",
+        class: `bm-view-chip${active ? " is-active" : ""}`,
+        "aria-selected": String(active),
+        "data-hist-kind": k,
+        onclick: () => { selectedKind = k; render(); },
+      }, t(`history.filter.${k}`), h("span", { class: "bm-chip-cnt" }, String(counts[k] || 0))));
+    }
+    chipBar.appendChild(h("button", {
+      type: "button",
+      class: "bm-refresh-btn",
+      title: t("action.refresh"),
+      "aria-label": t("action.refresh"),
+      onclick: () => load({ silent: false }),
+    }, icon("refresh", "xs")));
+    root.appendChild(chipBar);
+
+    if (loading && !loadedOnce) {
+      root.appendChild(h("div", { class: "sf-empty" }, icon("refresh", "md"), h("b", null, t("history.loading"))));
+      return;
+    }
+    if (errorText) {
+      root.appendChild(h("div", { class: "sf-empty" }, icon("alert", "md"), h("b", null, errorText)));
+      return;
+    }
+
+    const shown = selectedKind === "all" ? entries : entries.filter((e) => e.kind === selectedKind);
+    if (!shown.length) {
+      root.appendChild(h("div", { class: "sf-empty" },
+        icon("clock", "md"),
+        h("b", null, t("history.empty_title")),
+        h("p", { class: "muted" }, t("history.empty_hint"))));
+      return;
+    }
+
+    const list = h("div", { class: "bm-card-list" });
+    for (const e of shown) {
+      const uid = String(e.uid || e.unit?.uid || "");
+      const title = String(e.title || e.unit?.title || uid);
+      const excerpt = String(e.body || e.excerpt || e.unit?.excerpt || "").replace(/\s+/g, " ").trim().slice(0, 180);
+      const who = String(e.whoName || e.who_label || e.who_name || e.who || "").trim();
+      const out = outcomeLabel(e);
+      const tone = outcomeTone(e);
+      const ts = e.at || e.updated_at || e.unit?.updated_at || "";
+
+      list.appendChild(h("article", {
+        class: "bm-card hist-card",
+        "data-hist-uid": uid,
+        onclick: () => {
+          if (!uid) return;
+          onOpenUnit?.({
+            kind: "node",
+            targetKind: "unit",
+            uid,
+            unitUid: uid,
+            projectId: e.projectId,
+            title,
+          });
+        },
+      },
+        h("div", { class: "bm-card-head" },
+          h("div", { class: "bm-card-meta" },
+            !projectScoped && e.projectName ? h("span", { class: "bm-pill is-proj" }, e.projectName) : null,
+            h("span", { class: `bm-pill is-kind kind-${e.kind || "review"}` }, kindLabel(e)),
+            out ? h("span", { class: `bm-pill ${tone ? `is-${tone}` : ""}`.trim() }, out) : null,
+            uid ? h("span", { class: "bm-uid" }, uid) : null,
+            who ? h("span", { class: "bm-who" }, who) : null,
+            ts ? h("span", { class: "bm-time" }, relativeTime(ts)) : null)),
+        h("div", { class: "bm-card-title" }, title),
+        excerpt ? h("div", { class: "bm-card-excerpt" }, excerpt) : null));
+    }
+    root.appendChild(list);
+  };
+
+  return {
+    element: root,
+    ensureLoaded: () => {
+      const scopeKey = currentScopeKey();
+      if ((!loadedOnce || scopeKey !== lastScopeKey) && !loading) load({ silent: false });
+      else render();
+    },
+    refresh: ({ silent = true } = {}) => load({ silent }),
+    render,
+  };
+}

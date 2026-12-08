@@ -45,7 +45,7 @@ export const SETTINGS_TABS = [
   { id: "data", scope: "project", sections: ["data", "sessionUploads", "blackbox"] },
   { id: "trash", scope: "project", sections: ["trash"] },
   { id: "members", scope: "project", sections: ["members"] },
-  { id: "resources", scope: "project", sections: ["setupResources"] },
+  { id: "resources", scope: "project", sections: ["setupResources"], mine: ["personalResources"] },
   // Admin: organization, then server
   { id: "admin", scope: "admin", sections: ["admin", "inviteSignup"] },
   { id: "storage", scope: "admin", sections: ["projectStorage", "allProjects"] },
@@ -129,10 +129,18 @@ const LEGACY_SCOPES = { org: "admin", server: "admin", overview: "personal" };
 // listed can be used by everyone who can open the project.  "mine" sections
 // never need a project permission.
 export const SECTION_PERMISSION = {
-  markers: "admin", lines: "write", schedules: "admin",
-  projectAgents: "admin", agentRules: "admin", projectAssistant: "admin", worktrees: "admin",
+  projectInfo: "admin", markers: "admin", lines: "write", schedules: "admin",
+  projectAgents: "admin", projectModelAccounts: "admin", agentRules: "admin", projectAssistant: "admin", worktrees: "admin",
   sessionUploads: "admin", blackbox: "admin", archiveProject: "admin", deleteProject: "admin",
   trash: "write", members: "admin",
+};
+
+const SECTION_CAPABILITY = {
+  projectInfo: "manage_project", markers: "manage_project", schedules: "manage_project",
+  projectAgents: "manage_project", projectModelAccounts: "manage_project", agentRules: "manage_project",
+  projectAssistant: "manage_project", worktrees: "manage_project", sessionUploads: "manage_project",
+  blackbox: "manage_project", archiveProject: "manage_project", deleteProject: "manage_project",
+  lines: "edit_graph", trash: "edit_graph", members: "manage_members",
 };
 
 // Sections an admin policy sets for everyone (D-0053: no policies yet; the
@@ -251,6 +259,11 @@ export function visibleScopes({ hasProject = true, orgAdmin = false, simpleMode 
 export function sectionPermission(section, session) {
   const need = SECTION_PERMISSION[section];
   if (!need || !session || session.local) return null;
+  const cap = SECTION_CAPABILITY[section];
+  const caps = session.project_capabilities;
+  if (cap && caps && typeof caps[cap] === "boolean") {
+    return { need, ok: caps[cap] };
+  }
   const rank = { read: 1, write: 2, admin: 3 };
   return { need, ok: (rank[session.project_permission] || 0) >= rank[need] };
 }

@@ -186,30 +186,38 @@ func cfgScope(v any, label string) (string, error) {
 }
 
 func cfgProjects(v any, label string) ([]any, error) {
+	return cfgIdentifierList(v, label, "project ids")
+}
+
+func cfgIdentifierList(v any, label, noun string) ([]any, error) {
 	if v == nil {
 		return []any{}, nil
 	}
 	list, ok := v.([]any)
 	if !ok {
-		return nil, cfgErr("%s must be a list of project ids", label)
+		return nil, cfgErr("%s must be a list of %s", label, noun)
 	}
 	if len(list) > 64 {
-		return nil, cfgErr("%s can have at most 64 projects", label)
+		return nil, cfgErr("%s can have at most 64 items", label)
 	}
 	out := []any{}
 	seen := map[string]bool{}
 	for _, item := range list {
-		pid, err := cfgText(item, label, 120, false)
+		val, err := cfgText(item, label, 120, false)
 		if err != nil {
 			return nil, err
 		}
-		k := pytext.Lower(pid)
+		k := pytext.Lower(val)
 		if !seen[k] {
 			seen[k] = true
-			out = append(out, pid)
+			out = append(out, val)
 		}
 	}
 	return out, nil
+}
+
+func cfgOwner(v any, label string) (string, error) {
+	return cfgText(v, label, 64, true)
 }
 
 func cfgAbsNoDotDot(p string) bool {
@@ -530,6 +538,34 @@ func Validate(data any) (*pyjson.Object, error) {
 			projectsVal = pv
 			hasProjects = true
 		}
+		var ownerVal string
+		if rawOwner, ok := item.Get("owner"); ok && rawOwner != nil {
+			ov, err := cfgOwner(rawOwner, label+".owner")
+			if err != nil {
+				return nil, err
+			}
+			ownerVal = ov
+		}
+		var allowedUsersVal []any
+		hasAllowedUsers := false
+		if rawUsers, ok := item.Get("allowed_users"); ok && rawUsers != nil {
+			uv, err := cfgIdentifierList(rawUsers, label+".allowed_users", "usernames")
+			if err != nil {
+				return nil, err
+			}
+			allowedUsersVal = uv
+			hasAllowedUsers = true
+		}
+		var allowedTeamsVal []any
+		hasAllowedTeams := false
+		if rawTeams, ok := item.Get("allowed_teams"); ok && rawTeams != nil {
+			tv, err := cfgIdentifierList(rawTeams, label+".allowed_teams", "team names or ids")
+			if err != nil {
+				return nil, err
+			}
+			allowedTeamsVal = tv
+			hasAllowedTeams = true
+		}
 		srvObj := pyjson.NewObject(
 			"name", n, "host", h, "port", port, "user", u, "tags", tg, "note", note,
 			"enabled", en, "timeout_seconds", timeout)
@@ -547,6 +583,15 @@ func Validate(data any) (*pyjson.Object, error) {
 		}
 		if hasProjects {
 			srvObj.Set("projects", projectsVal)
+		}
+		if ownerVal != "" {
+			srvObj.Set("owner", ownerVal)
+		}
+		if hasAllowedUsers {
+			srvObj.Set("allowed_users", allowedUsersVal)
+		}
+		if hasAllowedTeams {
+			srvObj.Set("allowed_teams", allowedTeamsVal)
 		}
 		servers = append(servers, srvObj)
 	}

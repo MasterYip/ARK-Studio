@@ -29,7 +29,17 @@ function memoryStorage(entries = {}) {
   };
 }
 
+let sharedGraphModule = null;
+
 async function loadGraphModule({ localStorage = null } = {}) {
+  if (sharedGraphModule) {
+    sharedGraphModule.context.localStorage = localStorage;
+    sharedGraphModule.settings.rememberPositions = true;
+    sharedGraphModule.settings.mindMarkerScale = 0.7;
+    sharedGraphModule.settings.showMindImages = false;
+    sharedGraphModule.ns.seedGraphCameras({});
+    return sharedGraphModule;
+  }
   const settings = { rememberPositions: true, mindMarkerScale: 0.7, showMindImages: false };
   const context = vm.createContext({
     window: {},
@@ -114,7 +124,8 @@ async function loadGraphModule({ localStorage = null } = {}) {
                       }, { context })
   ));
   await graphModule.evaluate();
-  return { ns: graphModule.namespace, settings, context };
+  sharedGraphModule = { ns: graphModule.namespace, settings, context };
+  return sharedGraphModule;
 }
 
 test("clearSavedGraphMemory removes graph storage keys and clears projectState cameras while keeping non-graph state", async () => {

@@ -288,7 +288,7 @@ func (m *Manager) ListTeams(ctx context.Context) ([]any, error) {
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, store.RowObject(t).Set("members", members).Set("grants", objects(grants)))
+		out = append(out, store.RowObject(t).Set("members", members).Set("grants", grantRowObjects(grants)))
 	}
 	return out, nil
 }
@@ -363,16 +363,16 @@ func (m *Manager) RequireOrgAdmin(ctx context.Context, username string) error {
 }
 
 func (m *Manager) projectGrants(ctx context.Context, projectID string) ([]any, error) {
-	rows, err := m.rows(ctx, "SELECT g.user_id, u.username, u.display_name, g.permission, g.created_at "+
+	rows, err := m.rows(ctx, "SELECT g.user_id, u.username, u.display_name, g.permission, g.capabilities_json, g.created_at "+
 		"FROM project_grants g JOIN users u ON u.id=g.user_id "+
 		"WHERE g.project_id=? ORDER BY u.username COLLATE NOCASE", projectID)
-	return objects(rows), err
+	return grantRowObjects(rows), err
 }
 
 func (m *Manager) teamGrants(ctx context.Context, projectID string) ([]any, error) {
-	rows, err := m.rows(ctx, "SELECT g.team_id, t.name, g.permission, g.created_at FROM team_grants g "+
+	rows, err := m.rows(ctx, "SELECT g.team_id, t.name, g.permission, g.capabilities_json, g.created_at FROM team_grants g "+
 		"JOIN teams t ON t.id=g.team_id WHERE g.project_id=? ORDER BY t.name", projectID)
-	return objects(rows), err
+	return grantRowObjects(rows), err
 }
 
 // ListProjects is OrgStore.list_projects.
@@ -402,6 +402,10 @@ func (m *Manager) ProjectsFor(ctx context.Context, username string) ([]*pyjson.O
 		if perm == "" {
 			continue
 		}
+		caps, err := m.ProjectCapabilities(ctx, username, p.Str("id"))
+		if err != nil {
+			return nil, err
+		}
 		grants, err := m.projectGrants(ctx, p.Str("id"))
 		if err != nil {
 			return nil, err
@@ -410,7 +414,7 @@ func (m *Manager) ProjectsFor(ctx context.Context, username string) ([]*pyjson.O
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, store.RowObject(p).Set("permission", perm).Set("grants", grants).Set("team_grants", teams))
+		out = append(out, store.RowObject(p).Set("permission", perm).Set("capabilities", caps.Object()).Set("grants", grants).Set("team_grants", teams))
 	}
 	return out, nil
 }
@@ -437,7 +441,7 @@ func (m *Manager) OrgOverview(ctx context.Context, username string) (*pyjson.Obj
 	if err != nil {
 		return nil, err
 	}
-	teams, err := m.ListTeams(ctx)
+	teams, err := m.ListTeamsFor(ctx, username)
 	if err != nil {
 		return nil, err
 	}
@@ -489,7 +493,27 @@ func (m *Manager) ProjectDetail(ctx context.Context, username, projectID string)
 	if err != nil {
 		return nil, err
 	}
-	project := store.RowObject(row)
+	caps, err := m.ProjectCapabilities(ctx, username, projectID)
+	if err != nil {
+		return nil, err
+	}
+	roleText, hasRole, err := m.RoleFor(ctx, username)
+	if err != nil {
+		return nil, err
+	}
+	canManage := (hasRole && RoleRank[roleText] >= RoleRank["admin"]) || perm == "admin" || caps.ManageMembers
+	project := store.RowObject(row).Set("permission", perm).Set("capabilities", caps.Object())
+	if !canManage {
+		grants, tgrants, teams, err := m.userOwnProjectGrants(ctx, username, projectID)
+		if err != nil {
+			return nil, err
+		}
+		members, err := m.projectMemberUsers(ctx, projectID)
+		if err != nil {
+			return nil, err
+		}
+		return project.Set("grants", grants).Set("team_grants", tgrants).Set("teams", teams).Set("members", members), nil
+	}
 	grants, err := m.projectGrants(ctx, projectID)
 	if err != nil {
 		return nil, err
@@ -514,8 +538,7 @@ func (m *Manager) ProjectDetail(ctx context.Context, username, projectID string)
 	if err != nil {
 		return nil, err
 	}
-	return project.Set("permission", perm).Set("grants", grants).Set("team_grants", tgrants).
-		Set("teams", teams).Set("members", members), nil
+	return project.Set("grants", grants).Set("team_grants", tgrants).Set("teams", teams).Set("members", members), nil
 }
 
 // ProjectMemberNames is OrgManager.project_member_names.
@@ -523,7 +546,8 @@ func (m *Manager) ProjectMemberNames(ctx context.Context, projectID string) ([]*
 	rows, err := m.rows(ctx, `SELECT u.username, u.display_name FROM users u
                JOIN memberships m ON m.user_id=u.id AND m.org_id=?
               WHERE u.disabled=0 AND (
-                    EXISTS(SELECT 1 FROM project_grants g WHERE g.project_id=? AND g.user_id=u.id)
+                    m.role IN ('owner', 'admin')
+                 OR EXISTS(SELECT 1 FROM project_grants g WHERE g.project_id=? AND g.user_id=u.id)
                  OR EXISTS(SELECT 1 FROM team_grants tg JOIN team_members tm ON tm.team_id=tg.team_id
                            WHERE tg.project_id=? AND tm.user_id=u.id))
               ORDER BY u.username COLLATE NOCASE`, m.OrgID(ctx), projectID, projectID)
@@ -648,15 +672,19 @@ func (m *Manager) AuthenticateToken(ctx context.Context, secret string) (sqlited
 	return row, user, true, nil
 }
 
-// ProjectMember is OrgService.project_member: an enabled org member with a
-// user or team grant on the project.
+// ProjectMember is OrgService.project_member: an enabled org member with org
+// owner/admin role or a user/team grant on the project.
 func (m *Manager) ProjectMember(ctx context.Context, username, projectID string) (bool, error) {
 	user, ok, err := m.UserByName(ctx, username)
 	if err != nil || !ok || pyjson.Truthy(user.Get("disabled")) {
 		return false, err
 	}
-	if _, ok, err := m.Membership(ctx, user.Str("id"), m.OrgID(ctx)); err != nil || !ok {
+	mem, ok, err := m.Membership(ctx, user.Str("id"), m.OrgID(ctx))
+	if err != nil || !ok {
 		return false, err
+	}
+	if role := mem.Str("role"); role == "owner" || role == "admin" {
+		return true, nil
 	}
 	rows, err := m.rows(ctx, "SELECT permission FROM project_grants WHERE project_id=? AND user_id=?", projectID, user.Str("id"))
 	if err != nil || len(rows) > 0 {

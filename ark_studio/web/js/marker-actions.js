@@ -10,8 +10,9 @@ import { h, clear } from "./dom.js";
 import { icon } from "./icons.js";
 import { t } from "./i18n.js";
 import { toast } from "./components.js";
-import { openContextMenu } from "./context-menu.js";
-import { markersFor, markerMenuChildren, applyMarkerChange } from "./markers.js";
+import { openBookmarkPicker } from "./bookmark-picker.js";
+import { markersFor, markerGroups, applyMarkerChange } from "./markers.js";
+import { activeBookmarksForTags } from "./bookmarks-model.js";
 import { batchTagsPayload, undoPayload, changedBefore } from "./selection-model.js";
 import { syncUnitLocally, announceUnitSaved } from "./unit-edit.js";
 
@@ -75,7 +76,10 @@ export function createMarkerStarButton({
 
   const syncVisual = (tags = liveTags) => {
     liveTags = Array.isArray(tags) ? tags.filter((x) => typeof x === "string") : [];
-    const active = markersFor({ tags: liveTags });
+    const active = activeBookmarksForTags(liveTags, {
+      builtinMarkers: markersFor({ tags: liveTags }),
+      groups: markerGroups(),
+    });
     clear(btn);
     if (!active.length) {
       btn.classList.remove("is-starred");
@@ -92,7 +96,7 @@ export function createMarkerStarButton({
     btn.setAttribute("aria-pressed", "true");
     btn.title = active.map((m) => m.label).join(" · ");
     btn.appendChild(icon("starFilled", iconSize));
-    if (active.length > 1) {
+    if (active.length > 0) {
       btn.appendChild(h("span", { class: "sf-util-cnt" }, String(active.length)));
     }
   };
@@ -129,7 +133,6 @@ export function createMarkerStarButton({
   btn.addEventListener("click", async (event) => {
     event.stopPropagation();
     if (!unitUid || busy) return;
-    const rect = btn.getBoundingClientRect();
     // Always hydrate authoritative server tags before first write so non-marker tags are preserved.
     if (!hydrated) {
       try {
@@ -150,11 +153,17 @@ export function createMarkerStarButton({
         // Proceed with local tags if fetch fails
       }
     }
-    openContextMenu({
-      x: rect.left,
-      y: rect.bottom + 4,
-      returnFocus: btn,
-      items: markerMenuChildren([{ tags: liveTags }], applyChange),
+    openBookmarkPicker({
+      anchor: btn,
+      ctx,
+      unitUid,
+      getTags: () => liveTags,
+      applyChange,
+      onCatalogChanged: () => {
+        if (typeof window !== "undefined") {
+          try { window.dispatchEvent(new CustomEvent("ark:bookmarks-changed")); } catch { /* ignore */ }
+        }
+      },
     });
   });
 

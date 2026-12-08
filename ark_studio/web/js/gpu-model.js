@@ -172,3 +172,14 @@ export function saveOccupiedOnly(storage, user, projectId, on) {
     else storage?.removeItem(occupiedKey(user, projectId));
   } catch { /* storage full or disabled */ }
 }
+
+/** Effective GPU server scope, honoring multi-user default-private ("owner"). */
+export function resolveGpuServerScope(server, { defaultScope = "", authRequired = false } = {}) {
+  if (server?.effective_scope) return server.effective_scope;
+  if (server?.scope) return server.scope;
+  if (Array.isArray(server?.projects) && server.projects.length) return "projects";
+  if ((Array.isArray(server?.allowed_users) && server.allowed_users.length)
+    || (Array.isArray(server?.allowed_teams) && server.allowed_teams.length)) return "users";
+  if (defaultScope) return defaultScope;
+  return authRequired ? "owner" : "all";
+}

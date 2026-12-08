@@ -136,6 +136,15 @@ func FormatConfigYAML(cfg *pyjson.Object) string {
 			if sc, ok := srv.Value("scope").(string); ok && sc != "" {
 				b.WriteString("    scope: " + yamlQuote(sc) + "\n")
 			}
+			if ow, ok := srv.Value("owner").(string); ok && ow != "" {
+				b.WriteString("    owner: " + yamlQuote(ow) + "\n")
+			}
+			if au, ok := srv.Value("allowed_users").([]any); ok && len(au) > 0 {
+				writeYAMLStringList(&b, "    ", "allowed_users", au)
+			}
+			if at, ok := srv.Value("allowed_teams").([]any); ok && len(at) > 0 {
+				writeYAMLStringList(&b, "    ", "allowed_teams", at)
+			}
 			if projs, ok := srv.Value("projects").([]any); ok && len(projs) > 0 {
 				writeYAMLStringList(&b, "    ", "projects", projs)
 			}
@@ -263,17 +272,23 @@ func (s *Service) writeValidatedConfigLocked(cfg *pyjson.Object) (*pyjson.Object
 	return validated, path, nil
 }
 
-func adminServerView(srv, cfg *pyjson.Object) *pyjson.Object {
+func adminServerView(srv, cfg *pyjson.Object, authRequired bool) *pyjson.Object {
 	out := srv.Copy()
-	out.Set("effective_scope", ServerEffectiveScope(srv, cfg))
+	vis := ServerEffectiveScopeFor(srv, cfg, authRequired)
+	out.Set("effective_scope", vis)
+	out.Set("visibility", vis)
 	out.Set("backend", ServerBackend(srv))
 	out.Set("gpu", ServerHasGPU(srv))
 	return out
 }
 
 // AdminServers returns the full editable server list from gpu_servers.yaml for
-// org admins (including disabled servers, scope/projects, and backend_config).
-func (s *Service) AdminServers() (*pyjson.Object, error) {
+// org admins (local/default mode).
+func (s *Service) AdminServers() (*pyjson.Object, error) { return s.AdminServersFor(false) }
+
+// AdminServersFor returns the full editable server list from gpu_servers.yaml
+// for org admins, computing effective_scope and visibility for authRequired.
+func (s *Service) AdminServersFor(authRequired bool) (*pyjson.Object, error) {
 	path := s.ConfigPath()
 	present := pyos.IsFile(path)
 	var cfg *pyjson.Object
@@ -293,14 +308,19 @@ func (s *Service) AdminServers() (*pyjson.Object, error) {
 	var defaults any
 	enabled := false
 	defaultScope := "all"
+	if authRequired {
+		defaultScope = "owner"
+	}
 	if cfg != nil {
 		enabled = s.enabled(cfg)
 		defaults = cfg.Value("defaults")
-		defaultScope = ConfigDefaultScope(cfg)
+		if ds := ConfigExplicitDefaultScope(cfg); ds != "" {
+			defaultScope = ds
+		}
 		rawServers, _ := cfg.Value("servers").([]any)
 		for _, item := range rawServers {
 			if srv, ok := item.(*pyjson.Object); ok && srv != nil {
-				outServers = append(outServers, adminServerView(srv, cfg))
+				outServers = append(outServers, adminServerView(srv, cfg, authRequired))
 			}
 		}
 	}
@@ -316,6 +336,21 @@ func (s *Service) AdminServers() (*pyjson.Object, error) {
 		"count", int64(len(outServers)),
 		"checked_at", clock.UTCNow(),
 	), nil
+}
+
+func parseStringListArg(v any) []any {
+	var out []any
+	switch x := v.(type) {
+	case string:
+		for _, p := range strings.Split(x, ",") {
+			if s := strings.TrimSpace(p); s != "" {
+				out = append(out, s)
+			}
+		}
+	case []any:
+		out = x
+	}
+	return out
 }
 
 func normalizeJSONInt(v any) any {
@@ -470,46 +505,71 @@ func (s *Service) UpsertServer(body *pyjson.Object) (*pyjson.Object, error) {
 			next.Set("tags", x)
 		}
 	}
-	// Visibility scope handling: "all", "project", or "projects".
+	// Optional personal owner / user & team allowlists.
+	if v, ok := body.Get("owner"); ok {
+		ow := strings.TrimSpace(pyjson.Str(orEmpty(v)))
+		if ow == "" {
+			next.Delete("owner")
+		} else {
+			next.Set("owner", ow)
+		}
+	}
+	if v, ok := body.Get("allowed_users"); ok {
+		if v == nil {
+			next.Delete("allowed_users")
+		} else if list := parseStringListArg(v); len(list) == 0 {
+			next.Delete("allowed_users")
+		} else {
+			next.Set("allowed_users", list)
+		}
+	}
+	if v, ok := body.Get("allowed_teams"); ok {
+		if v == nil {
+			next.Delete("allowed_teams")
+		} else if list := parseStringListArg(v); len(list) == 0 {
+			next.Delete("allowed_teams")
+		} else {
+			next.Set("allowed_teams", list)
+		}
+	}
+	// Visibility scope handling: "owner", "users", "projects", "project", or "all".
 	if v, ok := body.Get("scope"); ok && v != nil {
 		scMode := strings.ToLower(strings.TrimSpace(pyjson.Str(v)))
 		switch scMode {
 		case "", "all":
-			if ConfigDefaultScope(cfg) == "project" {
-				next.Set("scope", "all")
-			} else {
-				next.Delete("scope")
-			}
+			next.Set("scope", "all")
+			next.Delete("projects")
+		case "owner":
+			next.Set("scope", "owner")
+			next.Delete("projects")
+			next.Delete("allowed_users")
+			next.Delete("allowed_teams")
+		case "users":
+			next.Set("scope", "users")
 			next.Delete("projects")
 		case "project":
 			next.Set("scope", "project")
 			next.Delete("projects")
+			next.Delete("allowed_users")
+			next.Delete("allowed_teams")
 		case "projects":
-			next.Delete("scope")
+			next.Set("scope", "projects")
+			next.Delete("allowed_users")
+			next.Delete("allowed_teams")
 			projsRaw, _ := body.Get("projects")
-			var projs []any
-			switch x := projsRaw.(type) {
-			case string:
-				for _, p := range strings.Split(x, ",") {
-					if pid := strings.TrimSpace(p); pid != "" {
-						projs = append(projs, pid)
-					}
-				}
-			case []any:
-				projs = x
-			}
+			projs := parseStringListArg(projsRaw)
 			if len(projs) == 0 {
 				return nil, &Error{400, "projects list is required when scope is 'projects'", "invalid_request"}
 			}
 			next.Set("projects", projs)
 		default:
-			return nil, &Error{400, fmt.Sprintf("invalid scope %q (expected all, project or projects)", scMode), "invalid_request"}
+			return nil, &Error{400, fmt.Sprintf("invalid scope %q (expected owner, users, projects, project or all)", scMode), "invalid_request"}
 		}
 	} else if v, ok := body.Get("projects"); ok {
 		if v == nil {
 			next.Delete("projects")
 		} else {
-			next.Set("projects", v)
+			next.Set("projects", parseStringListArg(v))
 		}
 	}
 	if v, ok := body.Get("backend_config"); ok {
@@ -569,7 +629,7 @@ func (s *Service) UpsertServer(body *pyjson.Object) (*pyjson.Object, error) {
 	outServers := make([]any, 0, len(valServers))
 	for _, item := range valServers {
 		srv := item.(*pyjson.Object)
-		view := adminServerView(srv, validated)
+		view := adminServerView(srv, validated, false)
 		outServers = append(outServers, view)
 		if pyjson.Str(srv.Value("name")) == name {
 			saved = srv
@@ -584,7 +644,7 @@ func (s *Service) UpsertServer(body *pyjson.Object) (*pyjson.Object, error) {
 	}
 	var savedView any
 	if saved != nil {
-		savedView = adminServerView(saved, validated)
+		savedView = adminServerView(saved, validated, false)
 	}
 	return pyjson.NewObject(
 		"ok", true,
@@ -655,7 +715,7 @@ func (s *Service) ToggleServer(body *pyjson.Object) (*pyjson.Object, error) {
 	outServers := make([]any, 0, len(valServers))
 	for _, item := range valServers {
 		sv := item.(*pyjson.Object)
-		view := adminServerView(sv, validated)
+		view := adminServerView(sv, validated, false)
 		outServers = append(outServers, view)
 		if pyjson.Str(sv.Value("name")) == name {
 			savedView = view

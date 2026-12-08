@@ -4,6 +4,9 @@ import { assigneeMatches } from "./filter-store.js";
 import { activityFilterValue, activityScores, currentActivity } from "./graph-activity-model.js";
 
 const asciiFold = (text) => String(text || "").replace(/[A-Z]/g, (c) => c.toLowerCase());
+const CJK_RE = /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af]/;
+const CJK_TO_ASCII_RE = /([\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af])([a-z0-9])/g;
+const ASCII_TO_CJK_RE = /([a-z0-9])([\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af])/g;
 const values = (value) => Array.isArray(value) ? value : String(value || "").split(",").filter(Boolean);
 const enabled = (value) => [true, 1, "1", "true", "yes"].includes(value);
 const compare = (a, b) => a === b ? 0 : a == null ? -1 : b == null ? 1 : a < b ? -1 : 1;
@@ -11,6 +14,35 @@ const compare = (a, b) => a === b ? 0 : a == null ? -1 : b == null ? 1 : a < b ?
 function likePattern(query) {
   return new RegExp([...asciiFold(query)].map((c) => c === "%" ? "[\\s\\S]*"
     : c === "_" ? "[\\s\\S]" : c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(""), "u");
+}
+
+function tokenizeGraphQuery(raw) {
+  const folded = asciiFold(String(raw || "")
+    .replace(/[！-～]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0))
+    .replace(/　/g, " "))
+    .trim();
+  if (!folded) return [];
+  if (folded.includes("%")) return [folded];
+  const separated = folded
+    .replace(CJK_TO_ASCII_RE, "$1 $2")
+    .replace(ASCII_TO_CJK_RE, "$1 $2")
+    .replace(/[^\p{L}\p{N}_.:-]+/gu, " ")
+    .replace(/[-_:.]{2,}/g, " ")
+    .replace(/(^|[^a-z0-9])[-_:.]+/g, "$1 ")
+    .replace(/[-_:.]+($|[^a-z0-9])/g, " $1")
+    .trim();
+  if (!separated) return [folded];
+  return [...new Set(separated.split(/\s+/).filter(Boolean))];
+}
+
+function cleanFallbackPattern(tok) {
+  if (!tok) return null;
+  if (CJK_RE.test(tok)) return tok.length >= 2 ? likePattern(tok) : null;
+  if (tok.length < 2) return null;
+  if (tok.length <= 3 && /^[a-z0-9]+$/.test(tok)) {
+    return new RegExp(`(?:^|[^a-z0-9])${tok.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:$|[^a-z0-9])`, "u");
+  }
+  return likePattern(tok);
 }
 
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
@@ -70,7 +102,7 @@ export class GraphFilterIndex {
     this.rows = (snapshot.nodes || []).map((node) => ({
       node, tags: new Set(node.tags || []),
       namespaces: new Set((node.tags || []).map((tag) => tag.includes(":") ? tag.split(":", 1)[0] : "tag")),
-      search: [node.title, node.uid, node.search_body ?? node.body ?? node.excerpt].map(asciiFold),
+      search: [node.title, node.uid, node.search_body ?? node.body ?? node.excerpt, (node.tags || []).join(" ")].map(asciiFold),
     }));
     this.byId = new Map(this.rows.map((row) => [row.node.id, row]));
     this.neighbors = new Map();
@@ -101,6 +133,7 @@ export class GraphFilterIndex {
     row.namespaces = new Set((row.node.tags || []).map((tag) => tag.includes(":") ? tag.split(":", 1)[0] : "tag"));
     row.search[0] = asciiFold(row.node.title);
     if (typeof unit.body === "string" && row.search[2] != null) row.search[2] = asciiFold(unit.body);
+    row.search[3] = asciiFold((row.node.tags || []).join(" "));
     this.orders.clear();
     this._activityGen = (this._activityGen || 0) + 1;
     return true;
@@ -237,7 +270,11 @@ export class GraphFilterIndex {
     }
     const unset = new Set(values(query.tags_unset));
     const namespaces = [...new Set([...groups.keys(), ...unset])];
-    const pattern = query.q?.trim() ? likePattern(query.q.trim()) : null;
+    const qTrim = query.q?.trim() || "";
+    const qTokens = qTrim ? tokenizeGraphQuery(qTrim) : [];
+    const pattern = qTrim && qTokens.length <= 1 ? likePattern(qTrim) : null;
+    const tokenPatterns = qTokens.length > 1 ? qTokens.map(likePattern) : null;
+    const fallbackPatterns = qTokens.length > 1 ? qTokens.map(cleanFallbackPattern).filter(Boolean) : null;
     const from = query.from, to = query.to, today = new Date().toISOString().slice(0, 10);
     // Bounds and node times compare as ms, so date-only values and timestamps mix.
     const fromMs = from ? timeMs(from) : -Infinity, toMs = to ? timeMs(to, true) : Infinity;
@@ -248,12 +285,11 @@ export class GraphFilterIndex {
     // Time > Activity (browser only, like Min. links): score >= threshold.
     const activityMin = activityFilterValue(query.activity_min);
     const scores = activityMin ? this.activityScores() : null;
-    const matches = ({ node: n, tags, namespaces: ownNamespaces, search }) => {
+    const matchesBase = ({ node: n, tags, namespaces: ownNamespaces }) => {
       if (enabled(query.types_none)) return false;
       if ((types.size || origins.size) && !types.has(n.type) && !origins.has(n.origin)) return false;
       if (statuses.size && !statuses.has(n.status)) return false;
       if (importance.size && !importance.has(n.importance)) return false;
-      if (pattern && !search.some((text) => pattern.test(text))) return false;
       if (enabled(query.roots) && n.parents?.length) return false;
       if (!assigneeMatches(n, assignees, me)) return false;
       if (from || to) {
@@ -272,7 +308,17 @@ export class GraphFilterIndex {
       }
       return true;
     };
-    const matched = this.ordered(query.sort).filter(matches);
+    const orderedRows = this.ordered(query.sort);
+    const baseRows = orderedRows.filter(matchesBase);
+    let matched = baseRows;
+    if (pattern) {
+      matched = baseRows.filter(({ search }) => search.some((text) => pattern.test(text)));
+    } else if (tokenPatterns) {
+      matched = baseRows.filter(({ search }) => tokenPatterns.every((re) => search.some((text) => re.test(text))));
+      if (!matched.length && fallbackPatterns?.length) {
+        matched = baseRows.filter(({ search }) => fallbackPatterns.some((re) => search.some((text) => re.test(text))));
+      }
+    }
     const limit = all ? matched.length : Math.max(1, Math.min(Number(query.limit) || 700, 10000));
     const selected = matched.slice(0, limit).map((row) => row.node);
     const ids = new Set(selected.map((n) => n.id));

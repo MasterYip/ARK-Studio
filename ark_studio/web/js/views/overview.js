@@ -104,7 +104,7 @@ export function renderOverview(host, ctx) {
     let topRow = null;
     const heroEl = heroCard(ctx, ov, { starterPanel: starter, simpleMode: true, pulseOpen, onBindStarterSync: (fn) => { syncStarterBtn = fn; }, onTogglePulse: (next) => { pulseOpen = Boolean(next); const livePulse = topRow?.querySelector(":scope > .ov-cmd.is-summary") || pulseEl; livePulse.hidden = !pulseOpen; topRow?.classList.toggle("is-single", !pulseOpen); try { localStorage.setItem(pulseKey, pulseOpen ? "1" : "0"); } catch { /* ignore */ } } });
     topRow = h("div", { class: `ov-top${pulseOpen ? "" : " is-single"}` }, heroEl, pulseEl);
-    const banners = [desktopUpdateBanner(), project.id === TUTORIAL_ID ? tutorialBanner(ctx) : null, ...withHomeSlot("home.top", [], ctx), ...withHomeSlot("home.hero", [topRow], ctx), starter].filter(Boolean);
+    const banners = [desktopUpdateBanner(), project.id === TUTORIAL_ID ? tutorialBanner(ctx) : null, ...withHomeSlot("home.top", [], ctx), ...withHomeSlot("home.hero", [topRow], ctx), starter, checklistPanel(ctx, ov)].filter(Boolean);
     host.appendChild(renderSimpleHome(ctx, ov, { banners, renderLinesView: () => needsPanel(ctx) }));
     if (flow.tourPending) launchPendingTour();
     return;
@@ -201,76 +201,66 @@ function showChecklist(ctx) {
 // has (home-model.js checklistItems).  Shown on new projects until closed, or
 // for three days once every step is done (checklistCard).
 function checklistPanel(ctx, ov) {
+  const user = ctx.S.session?.user || "local";
+  const mKey = `ark.home.checklistMilestones:${user}`;
+  const loadMilestones = () => { try { return JSON.parse(localStorage.getItem(mKey) || "{}"); } catch { return {}; } };
+  const markMilestone = (k) => { const m = { ...loadMilestones(), [k]: true }; try { localStorage.setItem(mKey, JSON.stringify(m)); } catch { /* ignore */ } };
+  if (ctx.S.project?.demo) markMilestone("tutorial");
   const connection = agentConnection({ agents: ov?.agents });
-  const items = checklistItems({ stats: ctx.S.stats, connection, team: !ctx.S.session?.local, members: ov?.members || [] });
+  const sessionsCount = Number(ov?.sessions?.total ?? ctx.S.sessions?.length ?? 0) || 0;
+  const items = checklistItems({ stats: ctx.S.stats, connection, milestones: loadMilestones(), sessionsCount, assistantReady: Boolean(ov?.assistant?.ready) });
   const card = checklistCard({ project: ctx.S.project, stats: ctx.S.stats, items, record: loadChecklistRecord(ctx) });
-  // Without the overview the agent step is unknown: show, but store nothing.
   if (card.record && ov) saveChecklistRecord(ctx, card.record);
   if (!card.show) return null;
   const required = items.filter((item) => !item.optional);
   const done = required.filter((item) => item.done).length;
-  const focus = (selector) => {
-    const el = document.querySelector(selector);
-    if (!el) return;
-    el.classList.remove("collapsed");
+  const focus = (selector, ch = "") => {
+    const el = document.querySelector(selector); if (!el) return;
+    el.hidden = false; el.classList.remove("collapsed");
     el.scrollIntoView({ block: "start", behavior: "smooth" });
-    el.querySelector("button.primary")?.focus({ preventScroll: true });
+    if (ch) document.querySelector(`[data-sf-channel="${ch}"]`)?.click();
+    el.querySelector("button.primary, button.primary-btn")?.focus({ preventScroll: true });
   };
+  const hasIdea = (Number(ctx.S.stats?.by_type?.question) || 0) + (Number(ctx.S.stats?.by_type?.idea) || 0) > 0;
+  const demoProj = (ctx.S.projects || []).find((p) => p?.demo) || null;
   const actions = {
-    question: () => h("button", { class: "btn sm", type: "button", onclick: () => ctx.openCreate({ type: "question" }) },
-      icon("plus", "sm"), t("home.start.question.action")),
-    agent: () => h("button", { class: "btn sm", type: "button", onclick: () => focus(".start-panel") },
-      icon("copy", "sm"), t("home.start.agent.action")),
-    accept: () => ((ctx.S.needsYou || []).length
-      ? h("button", { class: "btn sm", type: "button", onclick: () => focus(".needs-panel") }, t("home.start.accept.action"))
-      : null),
-    invite: () => h("button", { class: "btn sm ghost", type: "button", onclick: () => ctx.navigate("settings") },
-      t("home.start.invite.action")),
+    idea_team: () => h("button", { class: "btn sm", type: "button", onclick: () => (hasIdea ? focus(".start-panel") : ctx.openCreate({ type: "idea" })) }, icon(hasIdea ? "copy" : "plus", "sm"), t(hasIdea ? "home.start.idea_team.start_action" : "home.start.idea_team.action")),
+    plan: () => h("button", { class: "btn sm", type: "button", onclick: () => focus(".needs-panel, .sf-feed-shell", "approval") }, t("home.start.plan.action")),
+    accept: () => h("button", { class: "btn sm", type: "button", onclick: () => focus(".needs-panel, .sf-feed-shell", "acceptance") }, t("home.start.accept.action")),
+    tutorial: () => h("button", { class: "btn sm ghost", type: "button", onclick: () => { markMilestone("tutorial"); if (demoProj && ctx.switchProject) ctx.switchProject(demoProj); else ctx.refresh?.(); } }, t("home.start.tutorial.action")),
+    assistant: () => h("button", { class: "btn sm ghost", type: "button", onclick: () => { markMilestone("assistant"); if (ctx.openAssistantSidebar) ctx.openAssistantSidebar(); else ctx.navigate("chat"); } }, t("home.start.assistant.action")),
+    session: () => h("button", { class: "btn sm ghost", type: "button", onclick: () => { markMilestone("session"); if (ctx.openSessionSidebar) ctx.openSessionSidebar(); else ctx.navigateWorkspace?.("execute", "sessions"); } }, t("home.start.session.action")),
   };
   const next = items.find((item) => !item.done && !item.optional);
-  const panel = h("section", {
-    class: `panel ov-checklist ${card.done ? "all-done" : ""}`.trim(), "aria-label": t("home.start.title"),
-    dataset: { done: card.done ? "1" : "0" },
-  });
-  // Closing asks nothing but can be undone: an Undo toast, and Show getting
-  // started at the top of Home afterwards.
+  const foldKey = `${checklistKey(ctx)}:collapsed`;
+  let collapsed = false; try { collapsed = localStorage.getItem(foldKey) === "1"; } catch { /* ignore */ }
+  const panel = h("section", { class: `panel ov-checklist ${card.done ? "all-done" : ""} ${collapsed ? "is-collapsed" : ""}`.trim(), "aria-label": t("home.start.title"), dataset: { done: card.done ? "1" : "0" } });
+  const toggleBtn = h("button", {
+    class: "icon-btn ov-checklist-toggle", type: "button", "data-checklist-toggle": "1",
+    "aria-expanded": collapsed ? "false" : "true", title: t(collapsed ? "settings.nav.expand" : "settings.nav.collapse"), "aria-label": t(collapsed ? "settings.nav.expand" : "settings.nav.collapse"),
+    onclick: () => {
+      collapsed = !collapsed; panel.classList.toggle("is-collapsed", collapsed);
+      const lbl = t(collapsed ? "settings.nav.expand" : "settings.nav.collapse");
+      toggleBtn.setAttribute("aria-expanded", collapsed ? "false" : "true"); toggleBtn.title = lbl; toggleBtn.setAttribute("aria-label", lbl);
+      try { localStorage.setItem(foldKey, collapsed ? "1" : "0"); } catch { /* ignore */ }
+    },
+  }, icon("chevron", "sm"));
   const close = h("button", {
     class: "icon-btn ov-checklist-close", type: "button", title: t("home.start.hide"), "aria-label": t("home.start.hide"),
-    onclick: () => {
-      saveChecklistRecord(ctx, dismissChecklist(loadChecklistRecord(ctx)));
-      ctx.refresh();
-      ctx.toast(t("home.start.hidden_toast"), "", {
-        duration: 8000,
-        action: { label: t("home.start.undo"), onClick: () => showChecklist(ctx) },
-      });
-    },
+    onclick: () => { saveChecklistRecord(ctx, dismissChecklist(loadChecklistRecord(ctx))); ctx.refresh(); ctx.toast(t("home.start.hidden_toast"), "", { duration: 8000, action: { label: t("home.start.undo"), onClick: () => showChecklist(ctx) } }); },
   }, icon("x", "sm"));
+  const pct = required.length ? Math.round((done / required.length) * 100) : 0;
   panel.append(
-    panelHead(t("home.start.title"),
-      h("span", { class: "ov-checklist-count", dataset: { done: String(done), total: String(required.length) } },
-        card.done ? t("home.start.all_done") : t("home.start.count", { done, total: required.length })),
-      close),
-    h("ol", { class: "ov-steps" }, items.map((item, index) => h("li", {
-      class: `ov-step ${item.done ? "done" : ""} ${item === next ? "next" : ""}`.trim(),
-      dataset: { step: item.id, done: item.done ? "1" : "0" },
-    },
+    panelHead(t("home.start.title"), h("span", { class: "ov-checklist-bar", "aria-hidden": "true" }, h("i", { style: `width:${pct}%` })), h("span", { class: "ov-checklist-count", dataset: { done: String(done), total: String(required.length) } }, card.done ? t("home.start.all_done") : t("home.start.count", { done, total: required.length })), toggleBtn, close),
+    h("ol", { class: "ov-steps" }, items.map((item, index) => h("li", { class: `ov-step ${item.done ? "done" : ""} ${item === next ? "next" : ""}`.trim(), dataset: { step: item.id, done: item.done ? "1" : "0" } },
       h("span", { class: "ov-step-mark", "aria-hidden": "true" }, item.done ? icon("check", "sm") : String(index + 1)),
-      h("span", { class: "ov-step-text" },
-        h("b", null, t(`home.start.${item.id}.title`), item.optional ? h("small", null, ` · ${t("home.start.optional")}`) : null),
-        h("span", { class: "muted" }, t(`home.start.${item.id}.hint`))),
+      h("span", { class: "ov-step-text" }, h("b", null, t(`home.start.${item.id}.title`), item.optional ? h("small", null, ` · ${t("home.start.optional")}`) : null), h("span", { class: "muted" }, t(`home.start.${item.id}.hint`))),
       item.done ? h("span", { class: "ov-step-done" }, t("home.start.done")) : (actions[item.id]?.() || null)))));
-  // If an agent already proposed a setup draft waiting for approval, surface a 1-click
-  // "Approve" button right on the Connect your agent step inside the dismissible checklist.
   loadSetupState().then((state) => {
-    if (!panel.isConnected || !state || !needsConfirm(state)) return;
-    const agentLi = panel.querySelector('.ov-step[data-step="agent"]');
-    if (!agentLi) return;
-    agentLi.querySelector("button")?.remove();
-    agentLi.querySelector(".ov-step-done")?.remove();
-    agentLi.appendChild(h("button", {
-      class: "btn sm primary", type: "button", dataset: { setupReview: "" },
-      onclick: () => openSetupReview(state, () => ctx.refresh?.()),
-    }, icon("check", "sm"), t("start.loop.approve_btn")));
+    const li = panel.isConnected && state && needsConfirm(state) ? panel.querySelector('.ov-step[data-step="idea_team"]') : null;
+    if (!li) return;
+    li.querySelector("button")?.remove(); li.querySelector(".ov-step-done")?.remove();
+    li.appendChild(h("button", { class: "btn sm primary", type: "button", dataset: { setupReview: "" }, onclick: () => openSetupReview(state, () => ctx.refresh?.()) }, icon("check", "sm"), t("start.loop.approve_btn")));
   }).catch(() => {});
   return panel;
 }
@@ -373,7 +363,7 @@ function heroCard(ctx, ov, { starterPanel = null, simpleMode = false, pulseOpen 
           h("span", { class: "muted" }, `${t("overview.updated")} ${relativeTime(project.updated || new Date().toISOString())}`),
           !simpleMode && ov?.graph ? h("span", { class: "dot-sep" }, "·") : null,
           !simpleMode && ov?.graph ? homeFilterLine(ctx, ov.graph) : null,
-          !simpleMode && checklistRestorable({ project, record: loadChecklistRecord(ctx) })
+          checklistRestorable({ project, record: loadChecklistRecord(ctx) })
             ? h("button", { class: "link hero-start-link", type: "button", "data-show-checklist": "", onclick: () => showChecklist(ctx) },
               t("home.start.show"))
             : null)),

@@ -575,7 +575,7 @@ func (e *Env) systemPrompt() (string, error) {
 
 // history is the prompt history of both DeepSeek loops (full thread, no artificial cap).
 func (e *Env) history(text string, strip bool) ([]any, error) {
-	prompt, err := e.systemPrompt()
+	prompt, err := e.buildSystemPrompt(text)
 	if err != nil {
 		return nil, err
 	}
@@ -678,10 +678,7 @@ func (e *Env) runDeepseek(text string, status *pyjson.Object) (*pyjson.Object, e
 	if err != nil {
 		return nil, err
 	}
-	tools := toolSpecs(e.Scope != nil, true)
-	if e.Sessions != nil {
-		tools = append(tools, SessionToolSpecs(e.Scope != nil)...)
-	}
+	tools := e.streamTools()
 	used := []any{}
 	uiActions := []any{}
 	seenUI := map[string]bool{}
@@ -880,6 +877,12 @@ func (e *Env) Stream(message string, emit func(*pyjson.Object)) (*pyjson.Object,
 		return nil, err
 	}
 	emit(pyjson.NewObject("type", "status", "phase", "thinking", "harness", status.Value("label")))
+	if e.SearchMode {
+		if status.Value("mode") != "deepseek" {
+			return e.streamSearchLocal(message, status, emit)
+		}
+		return e.streamSearch(message, config, status, emit)
+	}
 	if status.Value("mode") != "deepseek" {
 		result, err := e.Run(message)
 		if err != nil {
@@ -903,10 +906,7 @@ func (e *Env) Stream(message string, emit func(*pyjson.Object)) (*pyjson.Object,
 	uiActions := []any{}
 	seenUI := map[string]bool{}
 	reasoning, answer, refresh := "", "", false
-	tools := toolSpecs(e.Scope != nil, true)
-	if e.Sessions != nil {
-		tools = append(tools, SessionToolSpecs(e.Scope != nil)...)
-	}
+	tools := e.streamTools()
 	lastSig, lastResultsSig, repeatCount := "", "", 0
 	continuingProse := false
 	buildPartial := func() *pyjson.Object {

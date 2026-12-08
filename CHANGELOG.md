@@ -6,6 +6,46 @@ Notable changes to ARK Studio are recorded here. The format follows
 
 ## [Unreleased]
 
+## [2.3.6] - 2026-12-08
+
+### Added
+
+- **Fine-Grained Project Capabilities RBAC & 5-Scope Personal/Shared GPU Isolation (`T-0495`, `F-0092`)**:
+  - Added hard GPU access policy scopes (`owner`, `users`, `projects`, `project`, `all`) enforced as an upper bound across `/api/gpu/*`, Setup discovery, and `ARK-TASK.md` session briefs (scoped per invoking actor), closing Setup user-layer bypasses and guarding GPU job cancellation & log ownership.
+  - Added fine-grained project member capabilities RBAC alongside legacy `read`/`write`/`admin` presets, closed organization visibility/escalation boundary leaks, added Web management UI, and published the living policy doc `docs/operations/permissions-and-gpu-access.md`.
+- **Multi-Term Fuzzy Search & 0-Round Fast AI Search Streaming (`T-0497`)**:
+  - Upgraded Rule-Based search with exact-first LIKE patterns, CJK/ASCII multi-term fuzzy scoring, and adaptive highlight budgets.
+  - Added a true 0-round single-pass AI Search streaming fast path with query-centered pre-retrieval snippets (avg TTFT ~1.35s, total ~4.65s).
+- **Web Bookmarks Folders, History View & Dedicated Marker Filter (`T-0502`)**:
+  - Aligned Web with Android APK custom bookmark folders (`marker:<name>`), unified dual-layer Bookmarks & Markers hover submenu/popover across Graph right-click, Inspector, and Feed cards, added cross-project Bookmarks (`★`) and History (`⏱`) views with full `/api/units` pagination, and added a dedicated Marker group in Full Mode Filter Rail.
+- **Unified `24×24` SVG Marker & UI Icon System (`T-0505`, `F-0096`) & Living Metadata Spec (`F-0094`)**:
+  - Replaced mismatched Unicode marker characters (`○◔◑◕●`, `①②③`, `★⚑`, `📁`) with a uniform `24×24` geometric SVG marker set (`markerStar`, `markerFlag` classic waving silhouette, `markerP1..3`, `markerProgress0..100`, bold `markerCheck`/`markerQuestion`/`markerExclaim`) with unit tests (`tests/js/marker_icons.test.mjs`) and published `docs/design/icon-system.md` & `docs/operations/unit-metadata-and-lifecycle.md`.
+- **Rich Text & Onboarding Enhancements (`T-0499`, `T-0501`, `T-0503`)**:
+  - Split **Settings › Project › Resources** into **Project / Just me** views with scope-partitioned GPU compute cards.
+  - Rendered inline Markdown inside clickable Decision Options controls and rendered backtick-quoted standalone unit references (e.g. `` `T-0497` ``) as clickable hover capsules.
+  - Simplified Onboarding Step 1 to two clear actions with optional zero-cost skip framing and inline recheck link.
+- **Patch-Tag Release CI Auto-Trigger (`D-0306`)**:
+  - Updated `.github/workflows/release.yml` so semantic patch tags (`v*.*.*`) automatically trigger full Desktop, Go Server, and Android APK release builds.
+- **Android Native App (`versionCode 79` · `2.3.6`)**:
+  - Synced Android release and preview version metadata to `2.3.6` (`versionCode 79`) for unified `v2.3.6` distribution.
+
+### Fixed
+
+- **Onboarding Walkthrough, Home Immersion & Interactive Tour Flow (`T-0510`, `T-0512`, `T-0514`)**:
+  - Unified button sizing and styling across all 5 Phase 1 onboarding walkthrough steps, simplified Step 4 actions onto a single row, and fixed the missing `sparkles` icon fallback.
+  - Defaulted left and right sidebars to collapsed on Home entry for a clean immersive landing experience, while restoring the 6-item 3×2 Getting Started checklist (`上手清单`) with collapse, inline progress bar, close/restore, and milestone persistence.
+  - Automatically returned users to **Home** (`#/home`) upon completing the final step of the Phase 2 interactive guide.
+- **Agent CLI Session Availability Under Systemd `PATH` (`T-0514`)**:
+  - Updated `providers.Available()` and `sessions.lookProgram()` to resolve user-installed CLIs (such as `~/.local/bin/codex` and `~/.npm-global/bin/*`) via `providers.ResolveProgram` even under minimal `systemd --user` `PATH` environments.
+- **Complete Bookmark Folder Discovery, Accurate Feed Card Counts & Wide Table Scroll (`T-0514`)**:
+  - Added cached server-side custom bookmark folder discovery to `bookmark-picker.js` so clicking Star on an unmarked node always shows previously created custom folders across projects/devices.
+  - Added bounded background full-unit hydration (`feed-hydrator.js`) for Reading, Hot, and Waterfall cards so Star/Bookmark, Comment, and Attachment counts accurately match unit detail state immediately after render.
+  - Wrapped rendered Markdown tables in `.md-table-wrap` with smooth horizontal scrolling (`overflow-x: auto`) so wide tables stay readable inside narrow unit detail drawers.
+- **Web `@` Mention Picker, Channel Bar & Visual Polish (`T-0505`, `T-0506`)**:
+  - Restored `@` mention autocomplete in quick-comment inputs and raised `.mention-pop` z-index above drawers/modals, aligning CJK trigger boundaries with server `store/mentions.go`.
+  - Unified My Board hero buttons to rounded-square controls, kept the channel tab bar single-row with hidden-scrollbar horizontal mouse-wheel scroll and `ResizeObserver`-driven 52px eased edge text fade-out, unified the Graph hover Bookmarks submenu surface with `.graph-menu`, and kept filter/folder chrome icons monochrome ARK gray.
+  - Added `./js/inline-md.js` and `./js/feed/feed-hydrator.js` to the Service Worker precache manifest.
+
 ## [2.3.5] - 2026-12-08
 
 ### Added

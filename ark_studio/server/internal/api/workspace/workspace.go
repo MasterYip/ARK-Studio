@@ -26,6 +26,9 @@ type Handlers struct {
 	Done func() <-chan struct{}
 	// GuessType is the host's mimetypes.guess_type (raw file replies).
 	GuessType func(name string) string
+	// RequireCap optionally enforces fine-grained project member capabilities
+	// (e.g. "edit_files" for file mutations).
+	RequireCap func(c api.Ctx, cap string) error
 }
 
 var (
@@ -234,6 +237,14 @@ func (h *Handlers) Post(c api.Ctx, path string, body *pyjson.Object) error {
 		}
 		c.OK(out)
 		return nil
+	}
+	switch path {
+	case "/api/workspace/file", "/api/workspace/create", "/api/workspace/rename", "/api/workspace/delete", "/api/workspace/replace":
+		if h.RequireCap != nil {
+			if err := h.RequireCap(c, "edit_files"); err != nil {
+				return err
+			}
+		}
 	}
 	switch path {
 	case "/api/workspace/file":

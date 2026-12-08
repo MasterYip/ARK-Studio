@@ -47,7 +47,7 @@ test("each setting sits in the scope it applies to", () => {
     agentRules: "project", projectAssistant: "project", skills: "project", worktrees: "project",
     assistant: "project", personalAgents: "project", sessionDefaults: "project", localWorker: "project", personalAgentRules: "project",
     projectInfo: "project", data: "project", sessionUploads: "project", blackbox: "project", archiveProject: "project", deleteProject: "project",
-    trash: "project", members: "project", setupResources: "project",
+    trash: "project", members: "project", setupResources: "project", personalResources: "project",
     // Admin: organization and server.
     admin: "admin", inviteSignup: "admin", projectStorage: "admin", allProjects: "admin", health: "admin", serverEnv: "admin",
     globalAssistant: "admin", providers: "admin", gpu: "admin", remoteAccess: "admin", tunnel: "admin",
@@ -58,18 +58,20 @@ test("each setting sits in the scope it applies to", () => {
   assert.deepEqual(Object.keys(where).sort(), allSections().sort());
 });
 
-test("only Agents & AI has a Just me view, and it is shown on the project page", () => {
-  assert.deepEqual(SETTINGS_TABS.filter((tab) => tab.mine).map((tab) => tab.id), ["agents"]);
+test("Agents & AI and Resources have a Just me view on their project pages", () => {
+  assert.deepEqual(SETTINGS_TABS.filter((tab) => tab.mine).map((tab) => tab.id), ["agents", "resources"]);
   assert.ok(tabHasViews("agents"));
+  assert.ok(tabHasViews("resources"));
   assert.ok(!tabHasViews("graphs"));
   assert.ok(!tabHasViews("display"));
   assert.ok(!tabHasViews("nope"));
   assert.deepEqual(tabSections("agents"),
     ["projectAgents", "projectModelAccounts", "projectAssistant", "agentRules", "skills", "worktrees",
       "personalAgents", "sessionDefaults", "localWorker", "assistant", "personalAgentRules"]);
+  assert.deepEqual(tabSections("resources"), ["setupResources", "personalResources"]);
   assert.deepEqual(tabSections("nope"), []);
-  for (const id of ["personalAgents", "sessionDefaults", "localWorker", "assistant", "personalAgentRules"]) assert.equal(sectionView(id), "mine", id);
-  for (const id of ["uiTheme", "graph", "projectAgents", "display", "appearanceOverride", "nope", ""]) {
+  for (const id of ["personalAgents", "sessionDefaults", "localWorker", "assistant", "personalAgentRules", "personalResources"]) assert.equal(sectionView(id), "mine", id);
+  for (const id of ["uiTheme", "graph", "projectAgents", "setupResources", "display", "appearanceOverride", "nope", ""]) {
     assert.equal(sectionView(id), "project", id);
   }
   // No personal page repeats a project setting.
@@ -112,7 +114,8 @@ test("old settings links and remembered tabs open the new places", () => {
     data: ["data", "", "", "project"], blackbox: ["data", "blackbox", "", "project"],
     deleteProject: ["projectInfo", "deleteProject", "", "project"], archiveProject: ["projectInfo", "archiveProject", "", "project"], trash: ["trash", "", "", "project"],
     members: ["members", "", "", "project"], resources: ["resources", "", "", "project"],
-    setupResources: ["resources", "", "", "project"], sessionUploads: ["data", "sessionUploads", "", "project"],
+    setupResources: ["resources", "", "", "project"], personalResources: ["resources", "", "mine", "project"],
+    sessionUploads: ["data", "sessionUploads", "", "project"],
     appearanceOverride: ["display", "uiTheme", "", "personal"],
     graphOverride: ["graphs", "", "", "personal"], myOverrides: ["display", "", "", "personal"],
     personalAI: ["agents", "assistant", "mine", "project"], assistant: ["agents", "assistant", "mine", "project"],

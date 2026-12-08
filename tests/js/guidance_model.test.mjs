@@ -65,3 +65,9 @@ test("the last step opens the tutorial graph in the tutorial project only", () =
   assert.equal(guidanceFinish({ id: "prj_456" }), "done");
   assert.equal(guidanceFinish(null), "done");
 });
+
+test("finishing the final guidance step navigates back to Home on regular projects", async () => {
+  const { readFileSync } = await import("node:fs");
+  const src = readFileSync(new URL("../../ark_studio/web/js/guidance.js", import.meta.url), "utf8");
+  assert.match(src, /close\("completed"\)[\s\S]*?navigateWorkspace\("home"\)/);
+});

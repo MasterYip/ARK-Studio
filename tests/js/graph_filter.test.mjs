@@ -91,3 +91,22 @@ test("min links counts in + out edges over the whole snapshot and combines with 
   assert.equal(minLinksOf(-1), 0);
   assert.equal(minLinksOf("x"), 0);
 });
+
+test("T-0497: multi-token q matches across uid/title/tags/search_body with CJK/ASCII splitting and clean fallback", () => {
+  const index = new GraphFilterIndex({
+    nodes: [
+      node(1, { title: "控制台配置", tags: ["deepseek"], search_body: "网关密钥管理" }),
+      node(2, { title: "DeepSeek 推理参数", tags: ["llm"], search_body: "温度与采样设置" }),
+      node(3, { title: "常规日志", tags: ["ops"], search_body: "日常巡检" }),
+    ],
+  });
+  const ids = (q) => Array.from(index.filter({ q }).nodes, (n) => n.id).sort((a, b) => a - b);
+  // Both whitespace-separated and CJK/ASCII-adjacent queries match node 1 across title + tags.
+  assert.deepEqual(ids("控制台 deepseek"), [1]);
+  assert.deepEqual(ids("DeepSeek控制台"), [1]);
+  // When strict all-token returns 0, clean partial-token fallback still surfaces relevant hits.
+  assert.deepEqual(ids("deepseek 不存在的词"), [1, 2]);
+  assert.deepEqual(ids("推理参数 不存在的词"), [2]);
+  // Unrelated multi-token queries still return 0.
+  assert.deepEqual(ids("完全无关 another_miss"), []);
+});

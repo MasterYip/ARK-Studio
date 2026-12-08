@@ -22,6 +22,7 @@ import (
 	"arkstudio/go/internal/assistcfg"
 	"arkstudio/go/internal/compat/pyjson"
 	"arkstudio/go/internal/compat/pytext"
+	"arkstudio/go/internal/org"
 	"arkstudio/go/internal/project"
 )
 
@@ -74,9 +75,9 @@ func (c *reqCtx) agentRulesPayload(p *project.Project) (*pyjson.Object, error) {
 	if err != nil {
 		return nil, err
 	}
-	_, adminErr := c.require("admin")
+	_, writeErr := c.require("write")
 	return toObject(agentRulesReply{Catalog: cat, Project: proj, Personal: pers,
-		CanEditProject: adminErr == nil, Effective: cat.Compose(proj, pers)})
+		CanEditProject: writeErr == nil && c.hasCap(org.CapManageProject), Effective: cat.Compose(proj, pers)})
 }
 
 // agentRules answers GET and POST /api/agent-rules (people in the project).
@@ -99,7 +100,7 @@ func (c *reqCtx) agentRules() error {
 	level := "read"
 	switch scope {
 	case "project":
-		level = "admin"
+		level = "write"
 	case "personal":
 	default:
 		return apiErr(400, "scope must be project or personal", "AGENT_RULES_SCOPE")
@@ -107,6 +108,11 @@ func (c *reqCtx) agentRules() error {
 	p, err := c.require(level)
 	if err != nil {
 		return err
+	}
+	if scope == "project" {
+		if err := c.requireCap(org.CapManageProject); err != nil {
+			return err
+		}
 	}
 	if c.actor() == "" {
 		return apiErr(401, "Sign in with an ARK account to continue.", "AUTH_REQUIRED")

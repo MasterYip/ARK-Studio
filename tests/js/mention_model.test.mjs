@@ -18,6 +18,8 @@ test("mentionQuery opens on @ at a word start, supports CJK and :/- handles, exc
   assert.deepEqual(plain(m.mentionQuery("@")), { start: 0, query: "" });
   assert.deepEqual(plain(m.mentionQuery("hi @al")), { start: 3, query: "al" });
   assert.deepEqual(plain(m.mentionQuery("请（@bo")), { start: 2, query: "bo" });
+  assert.deepEqual(plain(m.mentionQuery("请@agent")), { start: 1, query: "agent" });
+  assert.deepEqual(plain(m.mentionQuery("看一下@al")), { start: 3, query: "al" });
   assert.deepEqual(plain(m.mentionQuery("hi @al and more", 6)), { start: 3, query: "al" });
   assert.deepEqual(plain(m.mentionQuery("请 @视频字体")), { start: 2, query: "视频字体" });
   assert.deepEqual(plain(m.mentionQuery("ping @agent:alice/claude-lab")), { start: 5, query: "agent:alice/claude-lab" });

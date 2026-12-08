@@ -4,7 +4,7 @@
 // Combines Zhihu-style Reading Feed (with inline "阅读全文/收起" + floating Comments/Attachments
 // modal + visual media strip), Hot List, and Xiaohongshu Multi-Column Waterfall,
 // with full NeedsYou interactive actions and Property Inspector Drawer via ctx.openUnit.
-import { h, clear, relativeTime, fmtDateTime, richText, typesetMath } from "../dom.js"; import { isImeComposing, trackImeComposition } from "../ime-guard.js";
+import { h, clear, relativeTime, fmtDateTime, richText, typesetMath } from "../dom.js"; import { isImeComposing, trackImeComposition } from "../ime-guard.js"; import { optionMarkdownNodes } from "../inline-md.js";
 import { t, hasKey, getLang } from "../i18n.js";
 import { icon } from "../icons.js";
 import { api, apiFor, projectApi, projectRequest, authenticatedUrl, syncState } from "../api.js";
@@ -26,23 +26,13 @@ import { mediaKinds } from "../node-model.js";
 import { reviewAcceptLabelKey, reviewAcceptStatus, reviewSendBackStatus, reviewAcceptedToastKey } from "../review-model.js";
 import { createMarkerStarButton } from "../marker-actions.js"; import { openSubmitterSession, extractSubmitterSessionId, extractSubmitterSessionProject } from "../submitter-session.js";
 import {
-  NEEDS_CHANGED,
-  REVIEW_SEEN,
-  acceptUnit,
-  sendBackUnit,
-  decideUnit,
-  commentUnit,
-  reviewGroupDialog,
-  reviewGroupComment,
-  revealAnchor,
-  markOpened,
-  setOpened,
-  needsNewKeys,
-  refreshNeedsNew,
-  refreshNeeds,
-  stripWheel,
-  noteBlock,
+  NEEDS_CHANGED, REVIEW_SEEN, acceptUnit, sendBackUnit, decideUnit, commentUnit,
+  reviewGroupDialog, reviewGroupComment, revealAnchor, markOpened, setOpened,
+  needsNewKeys, refreshNeedsNew, refreshNeeds, stripWheel, noteBlock,
 } from "../needs-ui.js";
+import { createBookmarksPanelController } from "../feed/feed-bookmarks-view.js"; import { createVisibleUnitHydrator } from "../feed/feed-hydrator.js";
+import { createHistoryPanelController } from "../feed/feed-history-view.js";
+import { renderUtilityChannelTabs } from "../feed/feed-marker-filter.js";
 import { cardKeys, decisionOptions, stripDecisionOptions } from "../needs-model.js";
 import { projectCtx } from "../board-ui.js";
 import { openSetupReview } from "./setup-resources.js";
@@ -64,8 +54,10 @@ import {
   parseProjectFallbackFeed,
   mergeFeedWithAllNodes,
   filterSearchAllNodes,
+  tokenizeSearchQuery,
   normalizeAiSearchMarkdown,
   clampAiMarkdown,
+  localizeAiSearchPhase, formatAiElapsed, summarizeAiTools, buildAiSearchPrompt,
   extractProjectOptions,
   extractBranchOptions,
   extractBranchTree,
@@ -196,9 +188,8 @@ function highlightSearchText(text, query) {
   const raw = String(text ?? "");
   const q = String(query ?? "").trim();
   if (!raw || !q) return raw;
-  const tokens = [...new Set(q.split(/\s+/).filter(Boolean))]
-    .sort((a, b) => b.length - a.length)
-    .slice(0, 8);
+  const rawTokens = tokenizeSearchQuery(q);
+  const tokens = (rawTokens.length ? rawTokens : [q]).sort((a, b) => b.length - a.length).slice(0, 8);
   if (!tokens.length) return raw;
   const re = new RegExp(`(${tokens.map(escapeRegExp).join("|")})`, "gi");
   const frag = document.createDocumentFragment();
@@ -470,42 +461,35 @@ export function renderSimpleHome(ctx, ov, {
 
   const syncItemFromFullUnit = (item, unit, { syncDom = true } = {}) => {
     if (!item || !unit) return;
-    const richMedia = extractMediaRefs(unit, unit.body || "", unit.review_note || "", {
-      projectId: item.projectId,
-      currentProjectId,
-    });
-    if (richMedia.length) {
-      item.media = richMedia;
-      item.mediaCount = richMedia.length;
-    } else {
-      item.mediaCount = (item.media || []).length;
-    }
-    if (Array.isArray(unit.comments)) {
-      item.commentCount = unit.comments.length;
-    }
+    const richMedia = extractMediaRefs(unit, unit.body || "", unit.review_note || "", { projectId: item.projectId, currentProjectId });
+    if (richMedia.length) { item.media = richMedia; item.mediaCount = richMedia.length; }
+    else { item.mediaCount = (item.media || []).length; }
+    if (Array.isArray(unit.comments)) item.commentCount = unit.comments.length;
+    if (Array.isArray(unit.tags)) item.tags = unit.tags.filter((x) => typeof x === "string");
     if (syncDom) {
       updateCardAttachButton(item, item.mediaCount);
       updateCardCommentButton(item, item.commentCount);
+      if (Array.isArray(unit.tags)) syncCardTags(item, item.tags);
     }
   };
 
   const fetchFullUnit = async (item) => {
     if (!item?.unitUid) return null;
     const key = `${item.projectId || currentProjectId}\n${item.unitUid}`;
-    if (unitDetailCache.has(key)) {
-      const cached = unitDetailCache.get(key);
-      syncItemFromFullUnit(item, cached);
-      return cached;
-    }
-    const pCtx = targetCtxFor(item);
-    const res = await apiFor(pCtx).unit(item.unitUid);
+    if (unitDetailCache.has(key)) { const cached = unitDetailCache.get(key); syncItemFromFullUnit(item, cached); return cached; }
+    const res = await apiFor(targetCtxFor(item)).unit(item.unitUid);
     const unit = res?.unit || null;
-    if (unit) {
-      unitDetailCache.set(key, unit);
-      syncItemFromFullUnit(item, unit);
-    }
+    if (unit) { unitDetailCache.set(key, unit); syncItemFromFullUnit(item, unit); }
     return unit;
   };
+
+  const hydrateVisibleCards = createVisibleUnitHydrator({
+    maxItems: 24, concurrency: 4,
+    keyOf: (it) => `${it?.projectId || currentProjectId}\n${it?.unitUid || ""}`,
+    isCached: (k, it) => { const c = unitDetailCache.get(k); if (c) { syncItemFromFullUnit(it, c); return true; } return false; },
+    isAlive: () => feedHost.isConnected,
+    fetchOne: (it) => fetchFullUnit(it),
+  });
 
   const showDoneUnreadSessions = () => {
     const sp = lastBoardData?.session_prefs;
@@ -603,19 +587,10 @@ export function renderSimpleHome(ctx, ov, {
   let localUnitsCacheProj = "";
   let localUnitsCacheNodes = [];
 
-  let aiSearchEnabled = loadAiSearchEnabled();
-  let aiSearchGen = 0;
-  let aiSearchTimer = 0;
-  let aiSearchAbort = null;
-  let aiRepaintTimer = 0;
-  let aiSearchQuery = "";
-  let aiStarted = false;
-  let aiStreaming = false;
-  let aiAnswer = "";
-  let aiPhase = "";
-  let aiError = "";
-  let aiStopped = false;
-  let aiExpanded = false;
+  let aiSearchEnabled = loadAiSearchEnabled(), aiSearchGen = 0, aiSearchTimer = 0, aiSearchAbort = null, aiRepaintTimer = 0;
+  let aiSearchQuery = "", aiStarted = false, aiStreaming = false, aiAnswer = "", aiPhase = "", aiError = "";
+  let aiStopped = false, aiExpanded = false, aiToolsExpanded = false;
+  let aiStartedAt = 0, aiElapsedMs = 0, aiElapsedTimer = 0, aiElapsedEl = null;
   const aiTools = new Map();
   const aiCardHost = h("div", { class: "sf-ai-card-slot", "data-sf-ai-card-slot": "1" });
 
@@ -654,20 +629,17 @@ export function renderSimpleHome(ctx, ov, {
     }
   };
 
+  const stopAiElapsedTimer = () => {
+    if (aiElapsedTimer) { clearInterval(aiElapsedTimer); aiElapsedTimer = 0; }
+    if (aiStartedAt) aiElapsedMs = Math.max(aiElapsedMs, Date.now() - aiStartedAt);
+  };
+
   const cancelAiSearch = ({ reset = true } = {}) => {
     aiSearchGen += 1;
-    if (aiSearchTimer) {
-      clearTimeout(aiSearchTimer);
-      aiSearchTimer = 0;
-    }
-    if (aiRepaintTimer) {
-      clearTimeout(aiRepaintTimer);
-      aiRepaintTimer = 0;
-    }
-    if (aiSearchAbort) {
-      aiSearchAbort.abort();
-      aiSearchAbort = null;
-    }
+    if (aiSearchTimer) { clearTimeout(aiSearchTimer); aiSearchTimer = 0; }
+    if (aiRepaintTimer) { clearTimeout(aiRepaintTimer); aiRepaintTimer = 0; }
+    stopAiElapsedTimer();
+    if (aiSearchAbort) { aiSearchAbort.abort(); aiSearchAbort = null; }
     aiStreaming = false;
     aiPhase = "";
     if (reset) {
@@ -677,6 +649,10 @@ export function renderSimpleHome(ctx, ov, {
       aiError = "";
       aiStopped = false;
       aiExpanded = false;
+      aiToolsExpanded = false;
+      aiStartedAt = 0;
+      aiElapsedMs = 0;
+      aiElapsedEl = null;
       aiTools.clear();
       clear(aiCardHost);
     }
@@ -749,6 +725,7 @@ export function renderSimpleHome(ctx, ov, {
       const seen = new Set();
       const pushUnits = (pid, pname, arr) => {
         const stubProj = { id: pid, name: pname || pid };
+        let rank = 0;
         for (const u of arr || []) {
           if (!u) continue;
           const item = fromBoardItem(stubProj, u, "unit", { currentProjectId });
@@ -758,6 +735,7 @@ export function renderSimpleHome(ctx, ov, {
           seen.add(key);
           item.remoteMatchedQuery = query;
           item.serverMatch = true;
+          item.serverRank = rank++;
           found.push(item);
         }
       };
@@ -834,14 +812,20 @@ export function renderSimpleHome(ctx, ov, {
 
   const renderAiCard = () => {
     clear(aiCardHost);
+    aiElapsedEl = null;
     const trimmed = String(searchQuery || "").trim();
     if (!aiSearchEnabled || !aiStarted || !trimmed || aiSearchQuery !== trimmed) return;
 
+    const phaseLabel = localizeAiSearchPhase(aiPhase, t);
+    const elapsedText = formatAiElapsed(aiStreaming && aiStartedAt ? (Date.now() - aiStartedAt) : aiElapsedMs);
+    const elapsedNode = h("span", { class: "sf-ai-elapsed", "data-sf-ai-elapsed": "1" }, elapsedText);
+    if (aiStreaming) aiElapsedEl = elapsedNode;
     const headerStatus = aiStreaming
       ? h("span", { class: "sf-ai-status" },
         h("span", { class: "sf-ai-pulse", "aria-hidden": "true" }, h("i"), h("i"), h("i")),
-        h("span", { class: "sf-ai-phase" }, aiPhase || t("simple_feed.search.ai_thinking")))
-      : null;
+        h("span", { class: "sf-ai-phase" }, phaseLabel),
+        elapsedNode)
+      : (elapsedText ? elapsedNode : null);
 
     const actionBtn = aiStreaming
       ? h("button", {
@@ -866,25 +850,34 @@ export function renderSimpleHome(ctx, ov, {
         h("span", { class: "sf-ai-head-ico", "aria-hidden": "true" }, icon("sparkles", "sm")),
         h("span", { class: "sf-ai-title" }, t("simple_feed.search.ai_header")),
         h("span", { class: "sf-ai-query-badge", title: aiSearchQuery }, aiSearchQuery)),
-      h("div", { class: "sf-ai-head-right" },
-        headerStatus,
-        actionBtn));
+      h("div", { class: "sf-ai-head-right" }, headerStatus, actionBtn));
 
-    const toolsRow = aiTools.size > 0
-      ? h("div", { class: "sf-ai-tools" },
-        ...[...aiTools.values()].map((tool) => {
-          const running = tool.state === "running";
-          const failed = tool.ok === false;
-          const label = aiToolLabel(tool.name);
-          const arg = tool.args?.ref || tool.args?.query || tool.args?.q || tool.args?.title || "";
-          return h("span", {
-            class: `sf-ai-tool-chip${running ? " is-running" : ""}${failed ? " is-err" : ""}`,
-            title: arg ? `${label}: ${arg}` : label,
-          },
-          icon(running ? "clock" : failed ? "alert" : "check", "xs"),
-          h("span", null, label),
-          arg ? h("span", { class: "sf-ai-tool-arg" }, String(arg).slice(0, 32)) : null);
-        }))
+    const toolSummary = summarizeAiTools(aiTools, aiToolLabel, t);
+    const toolsBar = toolSummary.total > 0
+      ? h("div", { class: "sf-ai-tools-bar", "data-sf-ai-tools-bar": "1" },
+        h("button", {
+          type: "button",
+          class: `sf-ai-tools-toggle${toolSummary.hasRunning ? " is-running" : ""}`,
+          "data-sf-ai-tools-toggle": "1",
+          "aria-expanded": aiToolsExpanded ? "true" : "false",
+          onclick: () => { aiToolsExpanded = !aiToolsExpanded; renderAiCard(); },
+        },
+        icon(toolSummary.hasRunning ? "clock" : toolSummary.hasError ? "alert" : "check", "xs"),
+        h("span", null, toolSummary.summaryText),
+        h("span", { class: "sf-ai-tools-toggle-act" },
+          `· ${t(aiToolsExpanded ? "simple_feed.search.ai_tools_collapse" : "simple_feed.search.ai_tools_expand")}`)),
+        aiToolsExpanded
+          ? h("div", { class: "sf-ai-tools" },
+            ...[...aiTools.values()].map((tool) => {
+              const running = tool.state === "running", failed = tool.ok === false, label = aiToolLabel(tool.name);
+              const arg = tool.args?.ref || tool.args?.query || tool.args?.q || tool.args?.title || "";
+              return h("span", {
+                class: `sf-ai-tool-chip${running ? " is-running" : ""}${failed ? " is-err" : ""}`,
+                title: arg ? `${label}: ${arg}` : label,
+              }, icon(running ? "clock" : failed ? "alert" : "check", "xs"), h("span", null, label),
+              arg ? h("span", { class: "sf-ai-tool-arg" }, String(arg).slice(0, 32)) : null);
+            }))
+          : null)
       : null;
 
     const body = h("div", { class: "sf-ai-body" });
@@ -903,22 +896,17 @@ export function renderSimpleHome(ctx, ov, {
             type: "button",
             class: `sf-ai-expand-btn${aiExpanded ? " is-expanded" : ""}`,
             "data-sf-ai-expand": "1",
-            onclick: () => {
-              aiExpanded = !aiExpanded;
-              renderAiCard();
-            },
+            onclick: () => { aiExpanded = !aiExpanded; renderAiCard(); },
           },
           h("span", null, aiExpanded ? t("simple_feed.search.ai_collapse") : t("simple_feed.search.ai_expand")),
           icon("chevron", "xs"))));
       }
     } else if (aiError) {
-      body.appendChild(h("div", { class: "sf-ai-error", role: "alert" },
-        icon("alert", "sm"),
-        h("span", null, aiError)));
+      body.appendChild(h("div", { class: "sf-ai-error", role: "alert" }, icon("alert", "sm"), h("span", null, aiError)));
     } else if (aiStopped) {
       body.appendChild(h("p", { class: "sf-ai-muted muted" }, t("simple_feed.search.ai_stopped")));
     } else if (aiStreaming) {
-      body.appendChild(h("p", { class: "sf-ai-muted muted" }, aiPhase || t("simple_feed.search.ai_thinking")));
+      body.appendChild(h("p", { class: "sf-ai-muted muted" }, phaseLabel));
     }
 
     const foot = h("div", { class: "sf-ai-foot" },
@@ -933,7 +921,7 @@ export function renderSimpleHome(ctx, ov, {
       class: `sf-ai-card${aiStreaming ? " is-streaming" : ""}${aiError ? " is-error" : ""}`,
       "data-sf-ai-card": "1",
       "aria-live": "polite",
-    }, head, toolsRow, body, foot));
+    }, head, body, toolsBar, foot));
   };
 
   const queueAiRepaint = () => {
@@ -942,7 +930,7 @@ export function renderSimpleHome(ctx, ov, {
       aiRepaintTimer = 0;
       if (!page.isConnected) return;
       renderAiCard();
-    }, 120);
+    }, 40);
   };
 
   const triggerAiSearch = async (rawQuery, { force = false } = {}) => {
@@ -960,17 +948,30 @@ export function renderSimpleHome(ctx, ov, {
     aiStarted = true;
     aiStreaming = true;
     aiAnswer = "";
-    aiPhase = t("simple_feed.search.ai_thinking");
+    aiPhase = localizeAiSearchPhase("thinking", t);
     aiError = "";
     aiStopped = false;
     aiExpanded = false;
+    aiToolsExpanded = false;
+    aiStartedAt = Date.now();
+    aiElapsedMs = 0;
     aiTools.clear();
+    aiElapsedTimer = setInterval(() => {
+      if (!page.isConnected || !aiStreaming || gen !== aiSearchGen) { stopAiElapsedTimer(); return; }
+      if (aiElapsedEl?.isConnected) aiElapsedEl.textContent = formatAiElapsed(Date.now() - aiStartedAt);
+    }, 200);
     renderAiCard();
     if (!aiCardHost.isConnected) renderBody({ keepAnchor: false });
 
-    const prompt = getLang() === "zh"
-      ? `请作为 AI 搜索助手，结合 ARK 工作台中的相关节点、决策与进展，简明扼要、分点回答用户搜索的主题：「${query}」。如引用到具体节点请标注其编号（如 T-xxxx）。`
-      : `Act as an AI search assistant. Based on relevant nodes, decisions, and progress in the ARK workspace, provide a concise bulleted answer for the user's search query: "${query}". Cite specific node IDs (e.g. T-xxxx) when referencing them.`;
+    const prompt = buildAiSearchPrompt(query, getLang());
+    const finishStream = (errMsg = "") => {
+      stopAiElapsedTimer();
+      aiStreaming = false;
+      aiPhase = "";
+      if (errMsg) aiError = errMsg;
+      if (aiRepaintTimer) { clearTimeout(aiRepaintTimer); aiRepaintTimer = 0; }
+      renderAiCard();
+    };
 
     try {
       await api.chatStream(
@@ -984,52 +985,33 @@ export function renderSimpleHome(ctx, ov, {
           if (!ev || typeof ev !== "object") return;
           if (ev.type === "content") {
             aiAnswer += String(ev.text || "");
+            aiPhase = localizeAiSearchPhase("answering", t);
             queueAiRepaint();
           } else if (ev.type === "status") {
-            const ph = String(ev.text || ev.phase || "").trim();
-            if (ph) {
-              aiPhase = ph;
-              queueAiRepaint();
-            }
+            const ph = localizeAiSearchPhase(ev.text || ev.phase, t);
+            if (ph) { aiPhase = ph; queueAiRepaint(); }
           } else if (ev.type === "tool") {
             const id = String(ev.id || ev.name || `tool_${aiTools.size}`);
             aiTools.set(id, { ...(aiTools.get(id) || {}), ...ev });
             if (ev.state === "running" && ev.name) aiPhase = aiToolLabel(ev.name);
             queueAiRepaint();
           } else if (ev.type === "done") {
-            if (!aiAnswer.trim() && ev.assistant?.content) {
-              aiAnswer = String(ev.assistant.content);
-            }
-            aiStreaming = false;
-            aiPhase = "";
-            if (aiRepaintTimer) { clearTimeout(aiRepaintTimer); aiRepaintTimer = 0; }
-            renderAiCard();
+            if (!aiAnswer.trim() && ev.assistant?.content) aiAnswer = String(ev.assistant.content);
+            finishStream();
           } else if (ev.type === "error") {
-            aiStreaming = false;
-            aiPhase = "";
-            aiError = String(ev.message || t("simple_feed.search.ai_error"));
-            if (aiRepaintTimer) { clearTimeout(aiRepaintTimer); aiRepaintTimer = 0; }
-            renderAiCard();
+            finishStream(String(ev.message || t("simple_feed.search.ai_error")));
           }
         },
-        { ephemeral: true },
+        { ephemeral: true, mode: "search", query },
         signal ? { signal } : {},
       );
       if (gen !== aiSearchGen || !page.isConnected || signal?.aborted) return;
-      if (aiStreaming) {
-        aiStreaming = false;
-        aiPhase = "";
-        if (aiRepaintTimer) { clearTimeout(aiRepaintTimer); aiRepaintTimer = 0; }
-        renderAiCard();
-      }
+      if (aiStreaming) finishStream();
     } catch (err) {
       if (err?.name === "AbortError" || gen !== aiSearchGen || !page.isConnected || signal?.aborted) return;
-      aiStreaming = false;
-      aiPhase = "";
-      aiError = err?.message || t("simple_feed.search.ai_error");
-      if (aiRepaintTimer) { clearTimeout(aiRepaintTimer); aiRepaintTimer = 0; }
-      renderAiCard();
+      finishStream(err?.message || t("simple_feed.search.ai_error"));
     } finally {
+      if (gen === aiSearchGen) stopAiElapsedTimer();
       if (aiSearchAbort === controller) aiSearchAbort = null;
     }
   };
@@ -1080,7 +1062,7 @@ export function renderSimpleHome(ctx, ov, {
           aiSearchTimer = 0;
           if (!page.isConnected || !aiSearchEnabled || String(searchQuery || "").trim() !== trimmed) return;
           triggerAiSearch(trimmed);
-        }, 900);
+        }, 550);
       }
     }
   };
@@ -1187,6 +1169,10 @@ export function renderSimpleHome(ctx, ov, {
   const channelBar = h("div", { class: "sf-channels-bar" });
   const channelTabs = h("div", { class: "sf-channels", role: "tablist" });
   const channelTools = h("div", { class: "sf-channel-tools" });
+  const syncTabsFade = () => { const max = channelTabs.scrollWidth - channelTabs.clientWidth; channelTabs.classList.toggle("has-fade-left", max > 2 && channelTabs.scrollLeft > 2); channelTabs.classList.toggle("has-fade-right", max > 2 && channelTabs.scrollLeft < max - 2); };
+  const tabsFadeRo = typeof ResizeObserver === "function" ? new ResizeObserver(syncTabsFade) : null; tabsFadeRo?.observe(channelTabs); tabsFadeRo?.observe(channelBar);
+  channelTabs.addEventListener("wheel", (event) => stripWheel(channelTabs, event), { passive: false });
+  channelTabs.addEventListener("scroll", syncTabsFade, { passive: true });
   channelBar.append(channelTabs, channelTools);
   const commentSubBar = h("div", { class: "sf-comment-subbar", role: "tablist", hidden: true, "data-sf-comment-subs": "1" });
 
@@ -1743,8 +1729,9 @@ export function renderSimpleHome(ctx, ov, {
     const cached = unitDetailCache.get(cachedKey);
     if (cached) cached.tags = clean;
     if (feedHost.isConnected && item.unitUid) {
-      const btns = feedHost.querySelectorAll(`[data-sf-action="toggle-marker"][data-marker-uid="${CSS.escape(item.unitUid)}"]`);
-      for (const b of btns) b.syncTags?.(clean);
+      const sel = `[data-sf-action="toggle-marker"][data-marker-uid="${CSS.escape(item.unitUid)}"]`;
+      const scoped = matchingCardsFor(item).flatMap((el) => [...el.querySelectorAll(sel)]);
+      for (const b of (scoped.length ? scoped : feedHost.querySelectorAll(sel))) b.syncTags?.(clean);
     }
   };
 
@@ -2263,9 +2250,14 @@ export function renderSimpleHome(ctx, ov, {
     });
   };
 
+  const utilPanelOpts = { ctx, projectScoped, getCurrentProjectId: () => currentProjectId, getProjectOptions: () => projectOptions, getSelectedProjects: () => selectedProjects, targetCtxFor, onOpenUnit: (u) => openItem(u) };
+  const bookmarksPanel = createBookmarksPanelController(utilPanelOpts);
+  const historyPanel = createHistoryPanelController(utilPanelOpts);
+
   const renderChannels = () => {
     const inLines = layout === "lines" && Boolean(renderLinesView);
     channelBar.hidden = inLines;
+    const prevTabsScroll = channelTabs.scrollLeft;
     clear(channelTabs);
     clear(channelTools);
     clear(commentSubBar);
@@ -2275,12 +2267,7 @@ export function renderSimpleHome(ctx, ov, {
       const branchTree = extractBranchTree(allItems, { projectIds: selectedProjects, assignee: selectedAssignee });
       const assigneeInfo = extractAssigneeOptions(allItems, { projectIds: selectedProjects, branch: selectedBranch });
 
-      const filterArgs = {
-        projectIds: selectedProjects,
-        branch: selectedBranch,
-        assignee: selectedAssignee,
-        query: searchQuery,
-      };
+      const filterArgs = { projectIds: selectedProjects, branch: selectedBranch, assignee: selectedAssignee, query: searchQuery };
       const counts = channelCounts(allItems, filterArgs);
       const unreadCounts = channelUnreadCounts(allItems, filterArgs);
       for (const ch of SIMPLE_FEED_CHANNELS) {
@@ -2315,6 +2302,15 @@ export function renderSimpleHome(ctx, ov, {
           title: unread > 0 ? t("needs.unseen_hint", { n: unread }) : t("needs.all_seen_hint"),
         }, String(n)) : null));
       }
+      channelTabs.append(...renderUtilityChannelTabs({
+        selectedChannel,
+        onSelect: (ch) => {
+          if (selectedChannel === ch) return;
+          markInteracted(); pruneReadCommentItems(); selectedChannel = ch; openToolPop = "";
+          renderStatus(); renderChannels(); renderBody({ keepAnchor: false });
+        },
+      }));
+      channelTabs.scrollLeft = prevTabsScroll;
       if (selectedChannel === "comment") {
         const subCounts = commentSubCounts(allItems, filterArgs);
         const subUnread = commentSubUnreadCounts(allItems, filterArgs);
@@ -2347,26 +2343,18 @@ export function renderSimpleHome(ctx, ov, {
           }, String(cnt)) : null));
         }
       }
-      if (branchTree.roots.length || selectedBranch) {
-        channelTools.appendChild(renderBranchTreeFilter(branchTree));
+      const inUtilityTab = selectedChannel === "bookmarks" || selectedChannel === "history";
+      if (!inUtilityTab) {
+        if (branchTree.roots.length || selectedBranch) channelTools.appendChild(renderBranchTreeFilter(branchTree));
+        if (assigneeInfo.assignees.length || selectedAssignee) channelTools.appendChild(renderAssigneeFilter(assigneeInfo));
+        if (selectedBranch || selectedAssignee) {
+          channelTools.appendChild(h("button", {
+            type: "button", class: "link sf-filter-clear",
+            onclick: () => { selectedBranch = ""; selectedAssignee = ""; persistSimpleFilters(); openToolPop = ""; renderChannels(); renderBody({ keepAnchor: false }); },
+          }, t("filters.clear")));
+        }
       }
-      if (assigneeInfo.assignees.length || selectedAssignee) {
-        channelTools.appendChild(renderAssigneeFilter(assigneeInfo));
-      }
-      if (selectedBranch || selectedAssignee) {
-        channelTools.appendChild(h("button", {
-          type: "button",
-          class: "link sf-filter-clear",
-          onclick: () => {
-            selectedBranch = "";
-            selectedAssignee = "";
-            persistSimpleFilters();
-            openToolPop = "";
-            renderChannels();
-            renderBody({ keepAnchor: false });
-          },
-        }, t("filters.clear")));
-      }
+      requestAnimationFrame(syncTabsFade);
     }
 
     clear(layoutToggle);
@@ -2390,7 +2378,7 @@ export function renderSimpleHome(ctx, ov, {
           renderProjects();
           renderChannels();
           renderBody({ keepAnchor: false });
-          syncStickyObserver();
+          syncStickyObserver(); syncTabsFade();
           const trimmed = String(searchQuery || "").trim();
           if (layout === "lines") {
             cancelNodeSearch({ clearResults: false });
@@ -2519,6 +2507,7 @@ export function renderSimpleHome(ctx, ov, {
       class: "sf-quick-comment-input",
       placeholder,
       "aria-label": isComment ? t("comments.reply_to", { name: who }) : placeholder,
+      "data-project": item.projectId || currentProjectId || "",
     });
     const draftKey = isComment
       ? `sf:reply:${item.unitUid || ""}:${item.replyId ?? item.replyKey ?? ""}`
@@ -2714,6 +2703,7 @@ export function renderSimpleHome(ctx, ov, {
     };
     const imeState = trackImeComposition(input);
     input.addEventListener("keydown", (e) => {
+      if (e.defaultPrevented) return;
       if (e.key === "Enter" && !e.shiftKey && !isImeComposing(e, imeState)) {
         e.preventDefault();
         e.stopPropagation();
@@ -3311,7 +3301,7 @@ export function renderSimpleHome(ctx, ov, {
               },
             },
               h("span", { class: "sf-decision-opt-dot", "aria-hidden": "true" }),
-              h("span", { class: "sf-decision-opt-text" }, opt));
+              h("span", { class: "sf-decision-opt-text" }, optionMarkdownNodes(opt)));
             buttons.push(btn);
             return btn;
           })));
@@ -3796,7 +3786,7 @@ export function renderSimpleHome(ctx, ov, {
                 },
               },
                 h("span", { class: "sf-decision-opt-dot", "aria-hidden": "true" }),
-                h("span", { class: "sf-decision-opt-text" }, opt));
+                h("span", { class: "sf-decision-opt-text" }, optionMarkdownNodes(opt)));
               btns.push(b);
               return b;
             })));
@@ -3995,6 +3985,14 @@ export function renderSimpleHome(ctx, ov, {
       feedHost.style.minHeight = "";
     }
     const pinKey = selectedChannel === "comment" ? `comment:${selectedCommentSub}` : selectedChannel;
+    if (!isSearching && (selectedChannel === "bookmarks" || selectedChannel === "history")) {
+      stopMasonryObserver();
+      lastRenderedSig = `util:${selectedChannel}`;
+      const ctrl = selectedChannel === "bookmarks" ? bookmarksPanel : historyPanel;
+      if (feedHost.firstElementChild !== ctrl.element) feedHost.replaceChildren(ctrl.element);
+      ctrl.ensureLoaded();
+      return restoreScroll();
+    }
     let filtered;
     if (isSearching) {
       // All-nodes search: merge actionable feed items with local S.units + remote /api/units hits,
@@ -4009,12 +4007,8 @@ export function renderSimpleHome(ctx, ov, {
       });
     } else {
       const rawFiltered = filterFeedItems(allItems, {
-        projectIds: selectedProjects,
-        channel: selectedChannel,
-        commentSub: selectedCommentSub,
-        branch: selectedBranch,
-        assignee: selectedAssignee,
-        query: "",
+        projectIds: selectedProjects, channel: selectedChannel, commentSub: selectedCommentSub,
+        branch: selectedBranch, assignee: selectedAssignee, query: "",
       });
       filtered = stabilizeChannelOrder(pinKey, rawFiltered);
     }
@@ -4054,15 +4048,11 @@ export function renderSimpleHome(ctx, ov, {
         return restoreScroll();
       }
       if (layout === "waterfall") {
-        return mountWaterfallMasonry(filtered, {
-          scrollParent, savedScrollTop, anchor, pinKey, prefixEls, highlightQuery: trimmedQuery,
-        });
+        const res = mountWaterfallMasonry(filtered, { scrollParent, savedScrollTop, anchor, pinKey, prefixEls, highlightQuery: trimmedQuery });
+        hydrateVisibleCards(filtered); return res;
       }
-      feedHost.replaceChildren(
-        ...prefixEls,
-        h("div", { class: "sf-reading-list" }, ...filtered.map((item) => renderReadingCard(item, { highlightQuery: trimmedQuery }))),
-      );
-      return restoreScroll();
+      feedHost.replaceChildren(...prefixEls, h("div", { class: "sf-reading-list" }, ...filtered.map((item) => renderReadingCard(item, { highlightQuery: trimmedQuery }))));
+      hydrateVisibleCards(filtered); return restoreScroll();
     }
 
     if (!filtered.length) {
@@ -4074,13 +4064,14 @@ export function renderSimpleHome(ctx, ov, {
     }
     if (selectedChannel === "hot" && layout === "reading") {
       feedHost.replaceChildren(h("div", { class: "sf-hot-list" }, ...filtered.map(renderHotRow)));
-      return restoreScroll();
+      hydrateVisibleCards(filtered); return restoreScroll();
     }
     if (layout === "waterfall") {
-      return mountWaterfallMasonry(filtered, { scrollParent, savedScrollTop, anchor, pinKey });
+      const res = mountWaterfallMasonry(filtered, { scrollParent, savedScrollTop, anchor, pinKey });
+      hydrateVisibleCards(filtered); return res;
     }
     feedHost.replaceChildren(h("div", { class: "sf-reading-list" }, ...filtered.map((item) => renderReadingCard(item))));
-    return restoreScroll();
+    hydrateVisibleCards(filtered); return restoreScroll();
   };
 
   let stickyObserver = null;
@@ -4109,7 +4100,7 @@ export function renderSimpleHome(ctx, ov, {
   let stickyResizeBound = false;
   let stickyHashBound = false;
   const teardownSticky = () => {
-    stopStickyObserver();
+    stopStickyObserver(); tabsFadeRo?.disconnect();
     teardownSearch();
     if (typeof window !== "undefined") {
       if (stickyResizeBound) {
@@ -4181,7 +4172,7 @@ export function renderSimpleHome(ctx, ov, {
     renderProjects();
     renderChannels();
     renderBody({ background });
-    syncStickyObserver();
+    syncStickyObserver(); syncTabsFade();
   };
 
   const applyBoardData = (data) => {
@@ -4358,6 +4349,12 @@ export function renderSimpleHome(ctx, ov, {
     openToolPop = "";
     renderChannels();
   };
+  const onBookmarksChanged = () => {
+    if (!page.isConnected) { window.removeEventListener("ark:bookmarks-changed", onBookmarksChanged); return; }
+    if (selectedChannel === "bookmarks") bookmarksPanel.refresh({ silent: true });
+    renderChannels();
+  };
+  window.addEventListener("ark:bookmarks-changed", onBookmarksChanged);
   document.addEventListener("pointerdown", onDocPointerDown);
   document.addEventListener("keydown", onDocKeyDown, true);
 
@@ -4366,7 +4363,7 @@ export function renderSimpleHome(ctx, ov, {
       teardownSticky();
       return;
     }
-    syncStickyObserver();
+    syncStickyObserver(); syncTabsFade();
   }
   function onStickyHashChange() {
     queueMicrotask(() => {
@@ -4422,13 +4419,7 @@ export function renderSimpleHome(ctx, ov, {
   page.refreshInPlace = reloadInPlace;
   page.focusChannel = (kind) => {
     if (layout === "lines") return false;
-    const map = {
-      approval: "approval",
-      acceptance: "acceptance",
-      decision: "decision",
-      replies: "comment",
-      assigned: "assigned",
-    };
+    const map = { approval: "approval", acceptance: "acceptance", decision: "decision", replies: "comment", assigned: "assigned", bookmarks: "bookmarks", history: "history" };
     const targetCh = map[kind];
     if (!targetCh) return false;
     selectedChannel = targetCh;

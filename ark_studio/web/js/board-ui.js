@@ -12,7 +12,7 @@
 
 import { keepDraft, dropDraft } from "./drafts.js";
 import { attachImagePaste } from "./image-paste.js";
-import { h, clear, fmtDate, fmtDateTime, relativeTime, autoGrowTextarea } from "./dom.js";
+import { h, clear, fmtDate, fmtDateTime, relativeTime, autoGrowTextarea } from "./dom.js"; import { optionMarkdownNodes } from "./inline-md.js";
 import { t, getLang, typeLabel } from "./i18n.js";
 import { icon } from "./icons.js";
 import { api, getMobileToken, projectApi, projectRequest } from "./api.js";
@@ -472,7 +472,7 @@ export function messageCard(ctx, m, { onDone = () => {}, onOpenProject = null, s
     if (options.length) {
       card.appendChild(h("div", { class: "mb-options" }, options.map((o) => h("button", {
         class: "mb-option", type: "button", onclick: () => { answer.value = o; answer.dispatchEvent(new Event("input")); answer.focus(); },
-      }, o))));
+      }, optionMarkdownNodes(o)))));
     }
     ctrlEnter(answer, () => decide().catch((err) => toast(err.message, "err")));
     card.append(answer, row(btn(t("mb.decide"), decide, { primary: true, iconName: "check", data: "decide" }),

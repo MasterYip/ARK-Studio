@@ -35,7 +35,7 @@ export function commentsSection(unit, {
   const openBadge = h("span", { class: "comments-open-badge" });
   const list = h("div", { class: "comments-list" });
   const input = h("textarea", {
-    class: "textarea comments-input", rows: "2",
+    class: "textarea comments-input", rows: "2", "data-project": ctx?.projectId || unit?.project_id || "",
     placeholder: t("comments.placeholder"), "aria-label": t("comments.add"),
   });
   keepDraft(input, `comment:${unit.id}`);
@@ -91,7 +91,7 @@ export function commentsSection(unit, {
     closeReply();
     const who = commentAuthorLabel(comment);
     const area = h("textarea", {
-      class: "textarea comments-input comment-reply-input", rows: "2",
+      class: "textarea comments-input comment-reply-input", rows: "2", "data-project": ctx?.projectId || unit?.project_id || "",
       placeholder: t("comments.reply_placeholder", { name: who }), "aria-label": t("comments.reply_to", { name: who }),
     });
     keepDraft(area, `reply:${unit.id}:${comment.id}`);

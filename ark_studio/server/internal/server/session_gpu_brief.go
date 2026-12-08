@@ -8,13 +8,14 @@ import (
 )
 
 // sessionGPUServers returns non-secret queue server summaries visible to
-// projectID (strictly respecting per-project GPU scope and excluding disabled
-// entries and connection credentials).
-func (a *App) sessionGPUServers(projectID string) []sessions.GPUServerBrief {
+// (projectID, actor), strictly respecting gpu_servers.yaml access policy,
+// per-project GPU scope, and personal compute workers while excluding disabled
+// entries and connection credentials.
+func (a *App) sessionGPUServers(projectID, actor string) []sessions.GPUServerBrief {
 	if a == nil || projectID == "" {
 		return nil
 	}
-	sc := a.gpuQueueScope(projectID, "")
+	sc := a.gpuQueueScope(projectID, actor)
 	payload, err := a.gpu().ServersFor(sc, projectID)
 	if err != nil || payload == nil {
 		return nil

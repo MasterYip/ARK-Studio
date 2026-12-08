@@ -8,6 +8,7 @@ import {
   parseTimestampMs, str,
 } from "./feed-storage.js";
 import { extractBranches, matchesAssignee, matchesBranch } from "./feed-media.js";
+import { matchesMarkerFilter } from "../bookmarks-model.js";
 
 export function recommendScore(item, nowMs = Date.now()) {
   if (!item) return 0;
@@ -95,7 +96,7 @@ export function matchesChannel(item, channel) {
 }
 
 /** Count unread matching items per sub-tab inside the Comment channel. */
-export function commentSubUnreadCounts(items, { projectIds = null, branch = "", assignee = "", query = "" } = {}) {
+export function commentSubUnreadCounts(items, { projectIds = null, branch = "", assignee = "", marker = "", query = "" } = {}) {
   const counts = { all: 0, reply: 0, mention: 0, waiting: 0 };
   if (!Array.isArray(items) || !items.length) return counts;
   const projSet = projectIds && projectIds.size ? projectIds : null;
@@ -107,6 +108,7 @@ export function commentSubUnreadCounts(items, { projectIds = null, branch = "", 
     if (projSet && !projSet.has(it.projectId)) continue;
     if (!matchesBranch(it, branch)) continue;
     if (!matchesAssignee(it, assignee)) continue;
+    if (marker && !matchesMarkerFilter(it.tags, marker)) continue;
     if (hasQuery && searchMatchScore(it, query) <= 0) continue;
     counts.all += 1;
     counts[sub] = (counts[sub] || 0) + 1;
@@ -115,7 +117,7 @@ export function commentSubUnreadCounts(items, { projectIds = null, branch = "", 
 }
 
 /** Count matching items per sub-tab inside the Comment channel. */
-export function commentSubCounts(items, { projectIds = null, branch = "", assignee = "", query = "" } = {}) {
+export function commentSubCounts(items, { projectIds = null, branch = "", assignee = "", marker = "", query = "" } = {}) {
   const counts = { all: 0, reply: 0, mention: 0, waiting: 0 };
   if (!Array.isArray(items) || !items.length) return counts;
   const projSet = projectIds && projectIds.size ? projectIds : null;
@@ -127,6 +129,7 @@ export function commentSubCounts(items, { projectIds = null, branch = "", assign
     if (projSet && !projSet.has(it.projectId)) continue;
     if (!matchesBranch(it, branch)) continue;
     if (!matchesAssignee(it, assignee)) continue;
+    if (marker && !matchesMarkerFilter(it.tags, marker)) continue;
     if (hasQuery && searchMatchScore(it, query) <= 0) continue;
     counts.all += 1;
     counts[sub] = (counts[sub] || 0) + 1;
@@ -141,6 +144,7 @@ export function unreadItemsInChannel(items, {
   commentSub = "all",
   branch = "",
   assignee = "",
+  marker = "",
   query = "",
 } = {}) {
   if (!Array.isArray(items) || !items.length) return [];
@@ -153,6 +157,7 @@ export function unreadItemsInChannel(items, {
     if (projSet && !projSet.has(it.projectId)) return false;
     if (!matchesBranch(it, branch)) return false;
     if (!matchesAssignee(it, assignee)) return false;
+    if (marker && !matchesMarkerFilter(it.tags, marker)) return false;
     if (!matchesChannel(it, ch)) return false;
     if (ch === "comment" && sub !== "all" && commentSubKind(it) !== sub) return false;
     if (hasQuery && searchMatchScore(it, query) <= 0) return false;
@@ -161,7 +166,7 @@ export function unreadItemsInChannel(items, {
 }
 
 /** Count unread matching items per channel for orange vs grey tab bubbles. */
-export function channelUnreadCounts(items, { projectIds = null, branch = "", assignee = "", query = "" } = {}) {
+export function channelUnreadCounts(items, { projectIds = null, branch = "", assignee = "", marker = "", query = "" } = {}) {
   const counts = {};
   for (const ch of SIMPLE_FEED_CHANNELS) counts[ch] = 0;
   if (!Array.isArray(items) || !items.length) return counts;
@@ -172,6 +177,7 @@ export function channelUnreadCounts(items, { projectIds = null, branch = "", ass
     if (projSet && !projSet.has(it.projectId)) continue;
     if (!matchesBranch(it, branch)) continue;
     if (!matchesAssignee(it, assignee)) continue;
+    if (marker && !matchesMarkerFilter(it.tags, marker)) continue;
     if (hasQuery && searchMatchScore(it, query) <= 0) continue;
     for (const ch of SIMPLE_FEED_CHANNELS) {
       if (matchesChannel(it, ch)) counts[ch] += 1;
@@ -181,7 +187,7 @@ export function channelUnreadCounts(items, { projectIds = null, branch = "", ass
 }
 
 /** Count matching items per channel for tab badges. */
-export function channelCounts(items, { projectIds = null, branch = "", assignee = "", query = "" } = {}) {
+export function channelCounts(items, { projectIds = null, branch = "", assignee = "", marker = "", query = "" } = {}) {
   const counts = {};
   for (const ch of SIMPLE_FEED_CHANNELS) counts[ch] = 0;
   if (!Array.isArray(items) || !items.length) return counts;
@@ -192,6 +198,7 @@ export function channelCounts(items, { projectIds = null, branch = "", assignee 
     if (projSet && !projSet.has(it.projectId)) continue;
     if (!matchesBranch(it, branch)) continue;
     if (!matchesAssignee(it, assignee)) continue;
+    if (marker && !matchesMarkerFilter(it.tags, marker)) continue;
     if (hasQuery && searchMatchScore(it, query) <= 0) continue;
     for (const ch of SIMPLE_FEED_CHANNELS) {
       if (matchesChannel(it, ch)) counts[ch] += 1;
@@ -202,6 +209,9 @@ export function channelCounts(items, { projectIds = null, branch = "", assignee 
 
 // ------------------------------------------------ Smart Fuzzy Search & Ranking
 const WORD_BOUNDARY_RE = /[\s/_\-.:,，。、（）()【】[\]·#]/;
+const CJK_CHAR_RE = /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af]/;
+const CJK_TO_ASCII_RE = /([\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af])([a-z0-9])/g;
+const ASCII_TO_CJK_RE = /([a-z0-9])([\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af])/g;
 
 function foldSearchText(raw) {
   return String(raw || "")
@@ -210,6 +220,33 @@ function foldSearchText(raw) {
     .toLowerCase()
     .replace(/\s+/g, " ")
     .trim();
+}
+
+/**
+ * Splits a user query into deduplicated search terms across whitespace,
+ * separator punctuation, and CJK/ASCII script boundaries while preserving
+ * single ASCII identifier connectors (e.g. `T-0341`, `branch:search`, `kv_v4`).
+ */
+export function tokenizeSearchQuery(raw) {
+  const folded = foldSearchText(raw);
+  if (!folded) return [];
+  const separated = folded
+    .replace(CJK_TO_ASCII_RE, "$1 $2")
+    .replace(ASCII_TO_CJK_RE, "$1 $2")
+    .replace(/[^\p{L}\p{N}_.:-]+/gu, " ")
+    .replace(/[-_:.]{2,}/g, " ")
+    .replace(/(^|[^a-z0-9])[-_:.]+/g, "$1 ")
+    .replace(/[-_:.]+($|[^a-z0-9])/g, " $1")
+    .trim();
+  if (!separated) return [];
+  const seen = new Set();
+  const out = [];
+  for (const tok of separated.split(/\s+/)) {
+    if (!tok || seen.has(tok)) continue;
+    seen.add(tok);
+    out.push(tok);
+  }
+  return out;
 }
 
 function compactSearchText(folded) {
@@ -410,9 +447,9 @@ export function searchMatchScore(item, query) {
     return best;
   };
 
-  // Full-phrase bonus first.
+  // Full-phrase score first, then multi-term scoring with all-terms priority and partial-term fallback.
   const phraseScore = scoreSingleTerm(qFold);
-  const terms = qFold.split(/\s+/).filter(Boolean);
+  const terms = tokenizeSearchQuery(qFold);
   if (terms.length <= 1) {
     // Also allow pure numeric UID lookup like "0003" -> "F-0003"
     if (phraseScore <= 0 && /^\d{1,6}$/.test(qCompact) && qUidNorm) {
@@ -424,19 +461,29 @@ export function searchMatchScore(item, query) {
 
   let matchedCount = 0;
   let sumScores = 0;
+  let hasCleanPartial = false;
   for (const term of terms) {
     const s = scoreSingleTerm(term);
     if (s > 0) {
       matchedCount += 1;
       sumScores += s;
+      if (s >= 140 && (term.length >= 2 || CJK_CHAR_RE.test(term))) hasCleanPartial = true;
     }
   }
-  const required = terms.length === 2 ? 2 : Math.ceil(terms.length * 0.65);
-  if (matchedCount < required && phraseScore <= 0) return 0;
+  if (matchedCount === 0 && phraseScore <= 0) return 0;
 
   const avg = matchedCount ? (sumScores / terms.length) : 0;
-  const coverageBonus = matchedCount === terms.length ? 120 : 0;
-  return Math.max(phraseScore, avg + coverageBonus);
+  if (matchedCount === terms.length) {
+    const phraseBonus = phraseScore > 0 ? Math.min(120, phraseScore * 0.15) : 0;
+    return Math.max(phraseScore + 120, avg + 380 + phraseBonus);
+  }
+
+  const majority = Math.ceil(terms.length * 0.65);
+  if (matchedCount < majority && !hasCleanPartial && phraseScore <= 0) return 0;
+  const coverage = matchedCount / terms.length;
+  // Cap partial-term fallback strictly below all-terms-matched items even after max activity boost.
+  const partialScore = Math.min(280, avg * (0.4 + 0.4 * coverage));
+  return Math.max(phraseScore, partialScore);
 }
 
 /**
@@ -448,17 +495,26 @@ export function searchRankScore(item, query, nowMs = Date.now()) {
   const trimmed = String(query || "").trim();
   if (!item || !trimmed) return 0;
   let relevance = searchMatchScore(item, trimmed);
-  if (relevance <= 0) {
-    const remoteQuery = String(item.remoteMatchedQuery || "").trim();
-    const isRemoteMatch = remoteQuery
-      ? remoteQuery.toLowerCase() === trimmed.toLowerCase()
-      : item.serverMatch === true;
-    if (!isRemoteMatch) return 0;
-    relevance = 120;
-  }
+  const remoteQuery = String(item.remoteMatchedQuery || "").trim();
+  const isRemoteMatch = remoteQuery
+    ? remoteQuery.toLowerCase() === trimmed.toLowerCase()
+    : item.serverMatch === true;
   const heat = hotScore(item, nowMs);
   const rec = recommendScore(item, nowMs);
   const activityBoost = Math.min(140, heat * 0.45 + rec * 0.28);
+
+  // Preserve server relevance order for upgraded /api/units?q= hits whose full body is omitted from slim excerpts.
+  if (isRemoteMatch && Number.isFinite(item.serverRank) && item.serverRank >= 0) {
+    const serverFloor = 120 + (140 / (1 + item.serverRank * 0.15));
+    if (relevance < serverFloor) {
+      return serverFloor + Math.min(0.25, (relevance * 0.0004) + (activityBoost * 0.001));
+    }
+  }
+
+  if (relevance <= 0) {
+    if (!isRemoteMatch) return 0;
+    relevance = 120;
+  }
   const relevanceGate = Math.min(1, relevance / 180);
   return relevance + activityBoost * relevanceGate;
 }
@@ -469,6 +525,7 @@ export function filterFeedItems(items, {
   commentSub = "all",
   branch = "",
   assignee = "",
+  marker = "",
   query = "",
   nowMs = Date.now(),
 } = {}) {
@@ -483,6 +540,7 @@ export function filterFeedItems(items, {
     if (projSet && !projSet.has(it.projectId)) return false;
     if (!matchesBranch(it, branch)) return false;
     if (!matchesAssignee(it, assignee)) return false;
+    if (marker && !matchesMarkerFilter(it.tags, marker)) return false;
     if (!matchesChannel(it, ch)) return false;
     if (ch === "comment" && sub !== "all" && commentSubKind(it) !== sub) return false;
     if (hasQuery && searchMatchScore(it, query) <= 0) return false;
@@ -544,6 +602,9 @@ export function mergeFeedWithAllNodes(feedItems = [], extraNodes = []) {
       }
       if (existing.serverMatch !== true && node.serverMatch === true) {
         patch = { ...(patch || {}), serverMatch: true };
+      }
+      if (existing.serverRank == null && Number.isFinite(node.serverRank)) {
+        patch = { ...(patch || {}), serverRank: node.serverRank };
       }
       if (patch) out[idx] = { ...existing, ...patch };
     }

@@ -202,12 +202,19 @@ func jsonBody(s string) string {
 	return string(b[1 : len(b)-1])
 }
 
-// setupGPUServers is Handler._setup_gpu_servers (None on any error), names
-// only (T-0018): discovery offers every configured server so a member can
-// choose which to register, and verify checks names; neither needs the
-// address, tags or note of a server the project may not have registered.
-func (c *reqCtx) setupGPUServers() *pyjson.Object {
-	s, err := c.app.gpu().Servers()
+// setupGPUServers returns the caller-scoped discoverable GPU server names
+// (names only, never host/port/user/tags, and never enumerating hidden
+// owner-only, other-project, or unconfirmed servers to non-admin members).
+func (c *reqCtx) setupGPUServers(p *project.Project) *pyjson.Object {
+	sc, err := c.gpuDiscoverScope(p)
+	if err != nil {
+		return nil
+	}
+	projectID := ""
+	if p != nil {
+		projectID = p.ID()
+	}
+	s, err := c.app.gpu().ServersFor(sc, projectID)
 	if err != nil {
 		return nil
 	}
@@ -297,7 +304,7 @@ func (c *reqCtx) setupAction(action string, body *pyjson.Object, actor string) e
 			if l, ok := body.Value("paths").([]any); ok {
 				paths = l
 			}
-			found := setup.Discover(paths, c.setupGPUServers(), c.installedProviders(), p.Path)
+			found := setup.Discover(paths, c.setupGPUServers(p), c.installedProviders(), p.Path)
 			items := setup.LegacyResources(found.Value("draft").(*pyjson.Object))
 			for _, x := range items {
 				vis := "private"
@@ -491,7 +498,7 @@ func (c *reqCtx) setupAction(action string, body *pyjson.Object, actor string) e
 			}
 			return done(result)
 		case "verify":
-			checked, err := env.VerifyView(v, actor, c.setupGPUServers())
+			checked, err := env.VerifyView(v, actor, c.setupGPUServers(p))
 			if err != nil {
 				return err
 			}

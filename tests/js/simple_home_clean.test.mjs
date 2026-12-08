@@ -54,3 +54,12 @@ test("T-0488 / D-0292: startPanel uses streamlined header in both Simple and Ful
   const appCssSrc = fs.readFileSync(path.join(ROOT, "ark_studio/web/css/app.css"), "utf8");
   assert.match(appCssSrc, /\.ov-cmd\[hidden\],\.ov-top\.is-single>\.ov-cmd\.is-summary\{display:none\}/);
 });
+
+test("T-0512: Home defaults to collapsed left/right sidebars (immersive) and keeps collapsible/closable checklist in Simple Mode", () => {
+  const appSrc = fs.readFileSync(path.join(ROOT, "ark_studio/web/js/app.js"), "utf8");
+  const overviewSrc = fs.readFileSync(path.join(ROOT, "ark_studio/web/js/views/overview.js"), "utf8");
+  assert.match(appSrc, /setImmersiveMode\(S\.tab === "myboard" \|\| S\.tab === "home" \|\| onboardingLocked\)/);
+  assert.match(overviewSrc, /starter,\s*checklistPanel\(ctx,\s*ov\)/);
+  assert.match(overviewSrc, /data-checklist-toggle/);
+  assert.match(overviewSrc, /ov-checklist-close/);
+});

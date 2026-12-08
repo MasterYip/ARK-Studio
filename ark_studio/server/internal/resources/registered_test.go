@@ -61,6 +61,60 @@ func TestRegisteredGPUServers(t *testing.T) {
 	}
 }
 
+func TestRegisteredGPUServersForAndConfirmedProject(t *testing.T) {
+	dir := t.TempDir()
+	// Draft project layer + two different user layers.
+	writeLayer(t, filepath.Join(dir, "setup", "project.json"), `{
+		"state": "draft",
+		"profile": {"compute": [{"id": "p1", "kind": "ssh", "gpu_server": "proj-gpu"}]}
+	}`)
+	writeLayer(t, filepath.Join(dir, "setup", "users", userSlug("alice")+".json"), `{
+		"owner": "alice", "state": "confirmed",
+		"profile": {"compute": [{"id": "a1", "kind": "ssh", "gpu_server": "alice-gpu"}]}
+	}`)
+	writeLayer(t, filepath.Join(dir, "setup", "users", userSlug("bob")+".json"), `{
+		"owner": "bob", "state": "draft",
+		"profile": {"compute": [{"id": "b1", "kind": "ssh", "gpu_server": "bob-gpu"}]}
+	}`)
+
+	// RegisteredGPUServersFor isolates each actor's user layer (never leaking another user's layer).
+	projReg, aliceReg := RegisteredGPUServersFor(dir, "alice")
+	if strings.Join(projReg, ",") != "proj-gpu" || strings.Join(aliceReg, ",") != "alice-gpu" {
+		t.Fatalf("alice layers: proj=%v actor=%v", projReg, aliceReg)
+	}
+	projReg, bobReg := RegisteredGPUServersFor(dir, "bob")
+	if strings.Join(projReg, ",") != "proj-gpu" || strings.Join(bobReg, ",") != "bob-gpu" {
+		t.Fatalf("bob layers: proj=%v actor=%v", projReg, bobReg)
+	}
+	_, carolReg := RegisteredGPUServersFor(dir, "carol")
+	if len(carolReg) != 0 {
+		t.Fatalf("carol should see zero actor user-layer servers, got %v", carolReg)
+	}
+
+	// Unconfirmed (draft) project.json MUST return empty from ConfirmedProjectGPUServers.
+	if got := ConfirmedProjectGPUServers(dir); len(got) != 0 {
+		t.Fatalf("draft project.json must not count as confirmed: %v", got)
+	}
+
+	// Proposed project.json MUST also return empty.
+	writeLayer(t, filepath.Join(dir, "setup", "project.json"), `{
+		"state": "proposed",
+		"profile": {"compute": [{"id": "p1", "kind": "ssh", "gpu_server": "proj-gpu"}]}
+	}`)
+	if got := ConfirmedProjectGPUServers(dir); len(got) != 0 {
+		t.Fatalf("proposed project.json must not count as confirmed: %v", got)
+	}
+
+	// Confirmed project.json returns proj-gpu (and still never any user layer).
+	writeLayer(t, filepath.Join(dir, "setup", "project.json"), `{
+		"state": "confirmed",
+		"profile": {"compute": [{"id": "p1", "kind": "ssh", "gpu_server": "proj-gpu"}]}
+	}`)
+	if got := strings.Join(ConfirmedProjectGPUServers(dir), ","); got != "proj-gpu" {
+		t.Fatalf("confirmed project.json = %q, want proj-gpu", got)
+	}
+}
+
 // fakeGPU is a GPUSource with fixed replies.
 type fakeGPU struct{ servers *pyjson.Object }
 

@@ -97,6 +97,7 @@ import { inDesktopApp } from "../desktop-update-model.js";
 import { getUiMode, setUiMode } from "../ui-mode.js";
 import { saveOnboardingRecord } from "../onboarding-flow-model.js";
 import { usageTelemetryBlock } from "../usage-telemetry-panel.js";
+import { gpuScopeBadge, openGpuServerModal } from "./gpu-admin-modal.js";
 
 const FIELDS = [
   {
@@ -2184,193 +2185,12 @@ export function renderSettings(host, ctx) {
     gpuDispatchBtn.disabled = !status.enabled;
   }
 
-  function gpuScopeBadge(server) {
-    const eff = server.effective_scope || (Array.isArray(server.projects) && server.projects.length ? "projects" : (server.scope || gpuState.defaultScope || "all"));
-    if (eff === "projects") {
-      return gpuPill(t("settings.gpu.scope_projects", { n: (server.projects || []).length }), "warn");
-    }
-    if (eff === "project") {
-      return gpuPill(t("settings.gpu.scope_project"));
-    }
-    return gpuPill(t("settings.gpu.scope_all"), "ok");
-  }
-
-  function openGpuServerModal(existing = null) {
-    const isEdit = Boolean(existing?.name);
-    const initBackend = existing?.backend || "ssh_gpu";
-    const initScope = existing?.effective_scope
-      || (Array.isArray(existing?.projects) && existing.projects.length ? "projects" : (existing?.scope || gpuState.defaultScope || "all"));
-    const bc = existing?.backend_config || {};
-
-    const nameIn = h("input", { class: "input", value: existing?.name || "", placeholder: t("settings.gpu.field_name_placeholder"), "data-gpu-field": "name" });
-    const backendSel = h("select", { class: "select", "data-gpu-field": "backend" },
-      h("option", { value: "ssh_gpu" }, t("settings.gpu.backend_ssh_gpu")),
-      h("option", { value: "ssh_exec" }, t("settings.gpu.backend_ssh_exec")),
-      h("option", { value: "slurm" }, t("settings.gpu.backend_slurm")),
-      h("option", { value: "local_exec" }, t("settings.gpu.backend_local_exec")),
-      h("option", { value: "external_script" }, t("settings.gpu.backend_external_script")));
-    backendSel.value = initBackend;
-
-    const scopeSel = h("select", { class: "select", "data-gpu-field": "scope" },
-      h("option", { value: "all" }, t("settings.gpu.scope_opt_all")),
-      h("option", { value: "projects" }, t("settings.gpu.scope_opt_projects")),
-      h("option", { value: "project" }, t("settings.gpu.scope_opt_project")));
-    scopeSel.value = initScope;
-
-    const projectsIn = h("input", {
-      class: "input",
-      value: Array.isArray(existing?.projects) ? existing.projects.join(", ") : (ctx.S.project?.id || ""),
-      placeholder: ctx.S.project?.id || "prj_...", // i18n-ignore: project id sample
-      "data-gpu-field": "projects",
-    });
-    const projectsField = h("div", { class: "field full" },
-      h("label", null, t("settings.gpu.field_projects")),
-      projectsIn,
-      ctx.S.project?.id ? h("div", { class: "physics-hint" }, t("settings.gpu.field_projects_hint", { id: ctx.S.project.id })) : null);
-
-    const hostIn = h("input", { class: "input", value: existing?.host && existing.host !== "localhost" ? existing.host : "", placeholder: "10.0.0.10", "data-gpu-field": "host" });
-    const portIn = h("input", { class: "input", type: "number", min: "1", max: "65535", value: existing?.port ? String(existing.port) : "", placeholder: String(gpuState.status?.defaults?.port || 22), "data-gpu-field": "port" });
-    const userIn = h("input", { class: "input", value: existing?.user || "", placeholder: gpuState.status?.defaults?.user || "", "data-gpu-field": "user" });
-    const hostField = h("div", { class: "field" }, h("label", null, t("settings.gpu.field_host")), hostIn);
-    const portField = h("div", { class: "field" }, h("label", null, t("settings.gpu.field_port")), portIn);
-    const userField = h("div", { class: "field" }, h("label", null, t("settings.gpu.field_user")), userIn);
-
-    const scriptIn = h("input", { class: "input", value: bc.script || "", placeholder: t("settings.gpu.field_script_placeholder"), "data-gpu-field": "script" });
-    const scriptTimeoutIn = h("input", { class: "input", type: "number", min: "1", max: "300", value: bc.timeout_seconds ? String(bc.timeout_seconds) : "30", "data-gpu-field": "script_timeout" });
-    const injectEnvIn = h("input", { type: "checkbox", checked: bc.inject_ark_env !== false, "data-gpu-field": "inject_ark_env" });
-    injectEnvIn.checked = bc.inject_ark_env !== false;
-    const scriptField = h("div", { class: "field full" }, h("label", null, t("settings.gpu.field_script")), scriptIn);
-    const scriptTimeoutField = h("div", { class: "field" }, h("label", null, t("settings.gpu.field_script_timeout")), scriptTimeoutIn);
-    const injectEnvField = h("div", { class: "field full" },
-      h("label", { class: "gpu-form-check" }, injectEnvIn, h("span", null, t("settings.gpu.field_inject_env"))));
-
-    const slurmPartIn = h("input", { class: "input", value: bc.partition || "", placeholder: "gpu" }); // i18n-ignore: slurm partition sample
-    const slurmAcctIn = h("input", { class: "input", value: bc.account || "" });
-    const slurmQosIn = h("input", { class: "input", value: bc.qos || "" });
-    const slurmLocalIn = h("input", { type: "checkbox", checked: Boolean(bc.local) });
-    slurmLocalIn.checked = Boolean(bc.local);
-    const slurmPartField = h("div", { class: "field" }, h("label", null, t("settings.gpu.field_slurm_partition")), slurmPartIn);
-    const slurmAcctField = h("div", { class: "field" }, h("label", null, t("settings.gpu.field_slurm_account")), slurmAcctIn);
-    const slurmQosField = h("div", { class: "field" }, h("label", null, t("settings.gpu.field_slurm_qos")), slurmQosIn);
-    const slurmLocalField = h("div", { class: "field full" },
-      h("label", { class: "gpu-form-check" }, slurmLocalIn, h("span", null, t("settings.gpu.field_slurm_local"))));
-
-    const tagsIn = h("input", { class: "input", value: (existing?.tags || []).join(", "), placeholder: t("settings.gpu.field_tags_placeholder"), "data-gpu-field": "tags" });
-    const noteIn = h("input", { class: "input", value: existing?.note || "", "data-gpu-field": "note" });
-    const enabledIn = h("input", { type: "checkbox", checked: existing ? existing.enabled !== false : true, "data-gpu-field": "enabled" });
-    enabledIn.checked = existing ? existing.enabled !== false : true;
-
-    const errBox = h("div", { class: "settings-note warn", hidden: true });
-    const syncVisibility = () => {
-      const bk = backendSel.value;
-      const isExt = bk === "external_script";
-      const isLocal = bk === "local_exec";
-      const isSlurm = bk === "slurm";
-      const needsSSH = bk === "ssh_gpu" || bk === "ssh_exec" || (isSlurm && !slurmLocalIn.checked);
-      hostField.hidden = !needsSSH;
-      portField.hidden = !needsSSH;
-      userField.hidden = !needsSSH;
-      scriptField.hidden = !isExt;
-      scriptTimeoutField.hidden = !isExt;
-      injectEnvField.hidden = !isExt;
-      slurmPartField.hidden = !isSlurm;
-      slurmAcctField.hidden = !isSlurm;
-      slurmQosField.hidden = !isSlurm;
-      slurmLocalField.hidden = !isSlurm;
-      projectsField.hidden = scopeSel.value !== "projects";
-    };
-    backendSel.addEventListener("change", syncVisibility);
-    scopeSel.addEventListener("change", syncVisibility);
-    slurmLocalIn.addEventListener("change", syncVisibility);
-    syncVisibility();
-
-    const saveBtn = h("button", { class: "primary-btn", type: "button", "data-gpu-save": "" },
-      icon("check", "sm"), t("settings.gpu.save_server"));
-    const cancelBtn = h("button", { class: "ghost-btn", type: "button" }, t("action.cancel"));
-    const modal = openModal({
-      title: t(isEdit ? "settings.gpu.edit_server" : "settings.gpu.add_server"),
-      wide: true,
-      body: h("div", { class: "stack" },
-        h("div", { class: "assistant-api-grid" },
-          h("div", { class: "field" }, h("label", null, t("settings.gpu.field_name")), nameIn),
-          h("div", { class: "field" }, h("label", null, t("settings.gpu.field_backend")), backendSel),
-          h("div", { class: "field full" }, h("label", null, t("settings.gpu.field_scope")), scopeSel),
-          projectsField,
-          hostField, portField, userField,
-          scriptField, scriptTimeoutField, injectEnvField,
-          slurmPartField, slurmAcctField, slurmQosField, slurmLocalField,
-          h("div", { class: "field" }, h("label", null, t("settings.gpu.field_tags")), tagsIn),
-          h("div", { class: "field" }, h("label", null, t("settings.gpu.field_note")), noteIn),
-          h("div", { class: "field full" },
-            h("label", { class: "gpu-form-check" }, enabledIn, h("span", null, t("settings.gpu.field_enabled"))))),
-        errBox,
-        h("div", { class: "assistant-api-actions" }, saveBtn, cancelBtn)),
-    });
-    cancelBtn.addEventListener("click", () => modal.close(false));
-    saveBtn.addEventListener("click", async () => {
-      errBox.hidden = true;
-      const name = nameIn.value.trim();
-      const bk = backendSel.value;
-      const needsSSH = bk === "ssh_gpu" || bk === "ssh_exec" || (bk === "slurm" && !slurmLocalIn.checked);
-      if (!name) {
-        errBox.hidden = false;
-        errBox.textContent = t("settings.gpu.name_required");
-        return;
-      }
-      if (bk === "external_script" && !scriptIn.value.trim().startsWith("/")) {
-        errBox.hidden = false;
-        errBox.textContent = t("settings.gpu.script_required");
-        return;
-      }
-      if (needsSSH && !hostIn.value.trim()) {
-        errBox.hidden = false;
-        errBox.textContent = t("settings.gpu.host_required");
-        return;
-      }
-      const payload = {
-        name,
-        backend: bk,
-        scope: scopeSel.value,
-        tags: tagsIn.value.split(",").map((s) => s.trim()).filter(Boolean),
-        note: noteIn.value.trim(),
-        enabled: enabledIn.checked,
-      };
-      if (isEdit && existing.name !== name) payload.original_name = existing.name;
-      if (scopeSel.value === "projects") {
-        payload.projects = projectsIn.value.split(",").map((s) => s.trim()).filter(Boolean);
-      }
-      if (needsSSH) {
-        payload.host = hostIn.value.trim();
-        if (portIn.value.trim()) payload.port = Number(portIn.value.trim());
-        payload.user = userIn.value.trim();
-      }
-      if (bk === "external_script") {
-        const cfg = { script: scriptIn.value.trim(), inject_ark_env: injectEnvIn.checked };
-        if (scriptTimeoutIn.value.trim()) cfg.timeout_seconds = Number(scriptTimeoutIn.value.trim());
-        payload.backend_config = cfg;
-      } else if (bk === "slurm") {
-        const cfg = {};
-        if (slurmPartIn.value.trim()) cfg.partition = slurmPartIn.value.trim();
-        if (slurmAcctIn.value.trim()) cfg.account = slurmAcctIn.value.trim();
-        if (slurmQosIn.value.trim()) cfg.qos = slurmQosIn.value.trim();
-        if (slurmLocalIn.checked) cfg.local = true;
-        payload.backend_config = Object.keys(cfg).length ? cfg : null;
-      }
-      saveBtn.disabled = true;
-      try {
-        await api.gpuServerUpsert(payload);
-        ctx.toast(t("settings.gpu.saved_toast", { name }), "ok");
-        modal.close(true);
-        await loadGpu();
-      } catch (err) {
-        errBox.hidden = false;
-        errBox.textContent = err.message;
-      } finally {
-        saveBtn.disabled = false;
-      }
-    });
-  }
-  gpuAddBtn.addEventListener("click", () => openGpuServerModal(null));
+  const gpuBadge = (server) => gpuScopeBadge(server, {
+    defaultScope: gpuState.defaultScope,
+    authRequired: Boolean(ctx.S.session && !ctx.S.session.local),
+  });
+  const openGpuModal = (existing = null) => openGpuServerModal(ctx, gpuState, existing, { onSaved: loadGpu });
+  gpuAddBtn.addEventListener("click", () => openGpuModal(null));
 
   function renderGpuServers() {
     clear(gpuServerList);
@@ -2420,14 +2240,14 @@ export function renderSettings(host, ctx) {
         class: "ghost-btn sm",
         type: "button",
         "data-gpu-edit": server.name,
-        onclick: () => openGpuServerModal(server),
+        onclick: () => openGpuModal(server),
       }, icon("edit", "sm"), t("settings.gpu.edit_btn")) : null;
       gpuServerList.append(h("div", { class: `gpu-row ${server.enabled === false ? "is-disabled" : ""}`.trim(), "data-gpu-server": server.name },
         h("div", null,
           h("div", { class: "gpu-server-head" },
             h("div", { class: "gpu-server-name" }, server.name),
             gpuPill(bk),
-            gpuScopeBadge(server)),
+            gpuBadge(server)),
           server.note ? h("div", { class: "physics-hint" }, server.note) : null),
         h("div", { class: "gpu-server-host" }, targetText),
         h("div", { class: "gpu-server-actions" },
@@ -4011,6 +3831,7 @@ export function renderSettings(host, ctx) {
     return panel.el;
   }
   const operator = (panels) => (isOrgAdmin ? panels : []);
+  const setupResPanels = hasProject ? setupResourcesPanels(ctx) : null;
   const sectionPanels = {
     common: [commonPanel],
     // Personal
@@ -4047,7 +3868,8 @@ export function renderSettings(host, ctx) {
     sessionDefaults: projectOnly([sessionDefaultsPanel()]),
     localWorker: projectOnly([createLocalWorkerSettingsPanel({ api, copyText, toast: ctx.toast })]),
     personalAgentRules: projectOnly([agentRulesPanel(ctx, "personal")]),
-    setupResources: projectOnly(setupResourcesPanels(ctx)),
+    setupResources: projectOnly(setupResPanels ? setupResPanels.project : []),
+    personalResources: projectOnly(setupResPanels ? setupResPanels.mine : []),
     projectInfo: projectOnly([projectInfoPanel(ctx)]),
     data: projectOnly([exportPanel]),
     sessionUploads: projectOnly([sessionUploadsPanel]),
@@ -4239,10 +4061,13 @@ export function renderSettings(host, ctx) {
       class: "settings-view-btn", type: "button", role: "tab", "data-settings-view": view, title: hint,
       onclick: () => setView(tab.id, view),
     }, h("b", null, label), h("small", null, hint));
-    const projectBtn = button("project", t("settings.view.project"), t("settings.view.project_hint"));
-    const mineBtn = button("mine", t("settings.view.mine"), t("settings.view.mine_hint"));
+    const projectHint = hasKey(`settings.view.${tab.id}_project_hint`) ? t(`settings.view.${tab.id}_project_hint`) : t("settings.view.project_hint");
+    const mineHint = hasKey(`settings.view.${tab.id}_mine_hint`) ? t(`settings.view.${tab.id}_mine_hint`) : t("settings.view.mine_hint");
+    const orderText = hasKey(`settings.view.${tab.id}_order`) ? t(`settings.view.${tab.id}_order`) : t("settings.view.order");
+    const projectBtn = button("project", t("settings.view.project"), projectHint);
+    const mineBtn = button("mine", t("settings.view.mine"), mineHint);
     // Which value wins, said once for both views.
-    const note = h("p", { class: "settings-view-note", "data-settings-order": "" }, icon("layers", "sm"), t("settings.view.order"));
+    const note = h("p", { class: "settings-view-note", "data-settings-order": "" }, icon("layers", "sm"), orderText);
     const el = h("div", { class: "settings-views" },
       h("div", { class: "settings-view-tabs", role: "tablist", "aria-label": t("settings.view.label") }, projectBtn, mineBtn),
       note);

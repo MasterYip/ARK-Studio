@@ -13,7 +13,7 @@ import { loadAssignees } from "./assignee.js";
 import { currentUsername, userAvatar } from "./users.js";
 import { filterMentionCandidates, insertMention, mentionQuery, moveIndex } from "./mention-model.js";
 
-export const MENTION_BOXES = ".comments-input, .comment-reply-input, .needs-inline-input, .mb-input, textarea[data-mentions]";
+export const MENTION_BOXES = ".comments-input, .comment-reply-input, .needs-inline-input, .mb-input, .sf-quick-comment-input, [data-mentions]";
 
 const CACHE_TTL_MS = 15_000;
 const FALLBACK_AGENTS = [{ handle: "agent", label: "Agent", kind: "generic", online: true }];

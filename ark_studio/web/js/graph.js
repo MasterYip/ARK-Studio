@@ -2042,8 +2042,7 @@ export class GraphView {
    * another replaces it), then Remove marker and Clear markers.
    */
   _markerMenuItem(nodes, edit) {
-    const children = markerMenuChildren(nodes, (change) => edit(() => this._applyMarkers(change, nodes))());
-    return { label: t("graph.menu.markers"), icon: "sparkles", children };
+    return { label: t("graph.menu.markers"), icon: "star", renderSubPanel: ({ close }) => { const el = document.createElement("div"); el.className = "bm-picker-pop bm-picker-sub"; el.addEventListener("click", (e) => e.stopPropagation()); el.addEventListener("mousedown", (e) => e.stopPropagation()); import("./bookmark-picker.js").then(({ mountBookmarkPicker }) => { if (el.isConnected) mountBookmarkPicker(el, { unitUid: nodes.length === 1 ? (nodes[0]?.uid || "") : "", getNodes: () => nodes, knownUnits: this.nodes || [], applyChange: (change) => edit(() => this._applyMarkers(change, nodes))(), onClose: close, showCloseButton: false }); }); return el; } };
   }
 
   /**

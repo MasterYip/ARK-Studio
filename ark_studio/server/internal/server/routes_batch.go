@@ -21,6 +21,7 @@ package server
 
 import (
 	"arkstudio/go/internal/compat/pyjson"
+	"arkstudio/go/internal/org"
 	"arkstudio/go/internal/store"
 )
 
@@ -120,6 +121,9 @@ func batchItems(body *pyjson.Object) ([]store.BatchItem, error) {
 func (c *reqCtx) batchPost(path string) error {
 	p, err := c.require("write")
 	if err != nil {
+		return err
+	}
+	if err := c.requireCap(org.CapEditGraph); err != nil {
 		return err
 	}
 	s := p.Store

@@ -257,7 +257,7 @@ type Manager struct {
 	// via the configured ARK Assistant API (turn_inspect.go). When nil or when
 	// it returns (nil, nil)/error, WaitingOn regex matching remains the fallback.
 	TurnInspector        func(ctx context.Context, in TurnInspectInput) (*TurnInspectResult, error)
-	GPUServersForProject func(projectID string) []GPUServerBrief
+	GPUServersForProject func(projectID, actor string) []GPUServerBrief
 
 	mu              sync.Mutex
 	sessions        map[string]*Session

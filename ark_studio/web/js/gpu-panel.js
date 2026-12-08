@@ -117,9 +117,11 @@ export function gpuResourcesPanel(ctx, S, tasks) {
     const active = activeJobs(jobs);
     const queued = jobs.filter((job) => job.status === "queued");
     if (!reports.length) {
-      // T-0018: no GPU server registered in this project's setup.
-      body.appendChild(gpuRegistrationNote(data.registration, () => openSetupResources(ctx))
-        || h("div", { class: "settings-note" }, icon("alert", "sm"), h("div", null, t("tasks.gpu.no_server"))));
+      const noGpuCap = !S.session?.local && S.session?.project_capabilities?.use_gpu === false;
+      body.appendChild(noGpuCap
+        ? h("div", { class: "settings-note" }, icon("shield", "sm"), h("div", null, t("tasks.gpu.cap_disabled")))
+        : (gpuRegistrationNote(data.registration, () => openSetupResources(ctx))
+          || h("div", { class: "settings-note" }, icon("alert", "sm"), h("div", null, t("tasks.gpu.no_server")))));
     }
     if (!occupiedOnly) for (const server of reports.filter(item => item && !item.ok)) {
       const name = server.server || server.name || server.host || "";
@@ -166,10 +168,16 @@ export function gpuResourcesPanel(ctx, S, tasks) {
       const conn = isLocalOrExt ? null : (connections.gpuConnection(server.server)
         || (server.host ? { host: server.host, user: server.user, port: server.port } : null));
       const shown = !isLocalOrExt && (conn?.host ? conn : (server.host ? server : null));
+      const scopeKey = server.effective_scope || server.scope || "";
+      const scopeTag = scopeKey === "owner" ? t("tasks.gpu.scope_owner")
+        : scopeKey === "users" ? t("tasks.gpu.scope_users")
+        : scopeKey === "projects" || scopeKey === "project" ? t("tasks.gpu.scope_project")
+        : scopeKey === "all" ? t("tasks.gpu.scope_all") : "";
       const headMeta = h("div", null,
         h("div", { class: "row tight" },
           h("b", null, server.server),
-          badgeText ? h("span", { class: "pill task-gpu-backend-pill" }, badgeText) : null),
+          badgeText ? h("span", { class: "pill task-gpu-backend-pill" }, badgeText) : null,
+          scopeTag ? h("span", { class: `pill ${scopeKey === "owner" ? "accent" : ""}`.trim() }, scopeTag) : null),
         shown ? h("div", { class: "physics-hint" },
           `${shown.user ? shown.user + "@" : ""}${shown.host}:${shown.port || 22}`) : null);
       const meters = (mode === "external" || mode === "none") ? [] : [
@@ -299,7 +307,13 @@ export function gpuResourcesPanel(ctx, S, tasks) {
             h("div", { class: "row tight" },
               h("span", { class: `pill ${job.status === "running" ? "ok" : "warn"}` }, gpuJobStatus(job.status)),
               done ? h("span", { class: "pill warn" }, t("tasks.gpu.task_done")) : null,
-              ctx.S.session?.authenticated && ["queued", "starting", "running"].includes(job.status) // i18n-ignore: API values
+              (() => {
+                const sess = ctx.S.session || {};
+                const me = String(sess.user || "").toLowerCase();
+                const owner = String(job.owner || "").toLowerCase();
+                const canCancel = Boolean(sess.local || sess.is_admin || sess.role === "owner" || sess.project_permission === "admin" || (me && owner && me === owner));
+                return sess.authenticated && canCancel && ["queued", "starting", "running"].includes(job.status); // i18n-ignore: API values
+              })()
                 ? h("button", {
                   class: "ghost-btn sm danger", type: "button",
                   onclick: async () => {

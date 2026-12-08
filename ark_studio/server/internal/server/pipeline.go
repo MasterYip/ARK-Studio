@@ -131,7 +131,7 @@ func (c *reqCtx) guardProjectScope() error {
 	if !strings.HasPrefix(path, "/api/") || strings.HasPrefix(path, "/api/task-agent/") {
 		return nil
 	}
-	if globalAPIPaths[path] {
+	if globalAPIPaths[path] || isGlobalGPUAdminPath(path) {
 		return nil
 	}
 	// Go-only desktop-link routes check their own access (routes_desktop.go).
@@ -171,6 +171,10 @@ func (c *reqCtx) guardProjectScope() error {
 		return err
 	}
 	if path == needsSeenPath && c.r.Method == "POST" {
+		_, err := c.require("read")
+		return err
+	}
+	if c.r.Method == "POST" && isReadScopedPost(path) {
 		_, err := c.require("read")
 		return err
 	}

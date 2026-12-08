@@ -238,7 +238,8 @@ func LoadConfig(path string) (*pyjson.Object, error) {
 	return Validate(parsed)
 }
 
-var publicServerFields = []string{"name", "host", "port", "user", "tags", "note", "enabled", "timeout_seconds", "backend", "gpu", "scope", "projects"}
+var publicServerFields = []string{"name", "host", "port", "user", "tags", "note", "enabled", "timeout_seconds",
+	"backend", "gpu", "scope", "projects", "owner", "allowed_users", "allowed_teams"}
 
 // PublicServer is public_server(server): only the documented fields.
 // backend_config is intentionally excluded so admin script paths are never leaked.
@@ -467,23 +468,34 @@ func ServerStateDir(server, queue *pyjson.Object) string {
 	return "/tmp/ark-gpu-queue"
 }
 
-// ConfigDefaultScope returns the top-level visibility default ("all" unless
-// explicitly set to "project").
-func ConfigDefaultScope(cfg *pyjson.Object) string {
+// ConfigExplicitDefaultScope returns the top-level default_scope if explicitly
+// configured in gpu_servers.yaml, or "" when omitted.
+func ConfigExplicitDefaultScope(cfg *pyjson.Object) string {
 	if cfg != nil {
-		if s, ok := cfg.Value("default_scope").(string); ok && strings.EqualFold(strings.TrimSpace(s), "project") {
-			return "project"
+		if s, ok := cfg.Value("default_scope").(string); ok {
+			s = strings.ToLower(strings.TrimSpace(s))
+			if cfgContains(validScopes, s) {
+				return s
+			}
 		}
+	}
+	return ""
+}
+
+// ConfigDefaultScope returns the top-level visibility default ("all" unless
+// explicitly set in gpu_servers.yaml).
+func ConfigDefaultScope(cfg *pyjson.Object) string {
+	if s := ConfigExplicitDefaultScope(cfg); s != "" {
+		return s
 	}
 	return "all"
 }
 
-// ServerProjects returns the explicit project ID allowlist for a server, if any.
-func ServerProjects(server *pyjson.Object) []string {
+func serverStringList(server *pyjson.Object, key string) []string {
 	if server == nil {
 		return nil
 	}
-	list, ok := server.Value("projects").([]any)
+	list, ok := server.Value(key).([]any)
 	if !ok || len(list) == 0 {
 		return nil
 	}
@@ -496,22 +508,76 @@ func ServerProjects(server *pyjson.Object) []string {
 	return out
 }
 
-// ServerEffectiveScope returns a server's effective visibility mode:
-// "all" (auto-visible to all projects), "projects" (restricted to explicit
-// project IDs), or "project" (strict T-0018 Setup registration only).
-func ServerEffectiveScope(server, cfg *pyjson.Object) string {
+// ServerProjects returns the explicit project ID allowlist for a server, if any.
+func ServerProjects(server *pyjson.Object) []string {
+	return serverStringList(server, "projects")
+}
+
+// ServerOwner returns the configured personal owner username for a server, if any.
+func ServerOwner(server *pyjson.Object) string {
+	if server == nil {
+		return ""
+	}
+	if s, ok := server.Value("owner").(string); ok {
+		return strings.TrimSpace(s)
+	}
+	return ""
+}
+
+// ServerAllowedUsers returns the explicit username allowlist for a server, if any.
+func ServerAllowedUsers(server *pyjson.Object) []string {
+	return serverStringList(server, "allowed_users")
+}
+
+// ServerAllowedTeams returns the explicit team allowlist for a server, if any.
+func ServerAllowedTeams(server *pyjson.Object) []string {
+	return serverStringList(server, "allowed_teams")
+}
+
+// ServerEffectiveScopeFor returns a server's effective visibility mode:
+// "owner", "users", "projects", "project", or "all".
+//
+// In multi-user auth mode (authRequired == true), servers without an explicit
+// scope, projects, allowed_users, allowed_teams, or top-level default_scope
+// default to "owner" so personal host GPUs never leak to project members.
+// In local no-auth mode (authRequired == false), the legacy "all" default is preserved.
+func ServerEffectiveScopeFor(server, cfg *pyjson.Object, authRequired bool) string {
 	if server != nil {
-		if len(ServerProjects(server)) > 0 {
-			return "projects"
-		}
 		if raw, ok := server.Value("scope").(string); ok {
 			s := strings.ToLower(strings.TrimSpace(raw))
-			if s == "all" || s == "project" {
+			switch s {
+			case "owner", "users", "projects":
+				return s
+			case "project", "all":
+				if len(ServerProjects(server)) > 0 {
+					return "projects"
+				}
 				return s
 			}
 		}
+		if len(ServerProjects(server)) > 0 {
+			return "projects"
+		}
+		if len(ServerAllowedUsers(server)) > 0 || len(ServerAllowedTeams(server)) > 0 {
+			return "users"
+		}
+		if ServerOwner(server) != "" {
+			return "owner"
+		}
 	}
-	return ConfigDefaultScope(cfg)
+	if ds := ConfigExplicitDefaultScope(cfg); ds != "" {
+		return ds
+	}
+	if authRequired {
+		return "owner"
+	}
+	return "all"
+}
+
+// ServerEffectiveScope returns a server's effective visibility mode in local
+// (no-auth) mode: "owner", "users", "projects", "project", or "all".
+func ServerEffectiveScope(server, cfg *pyjson.Object) string {
+	return ServerEffectiveScopeFor(server, cfg, false)
 }
 
 // ServerAutoVisibleForProject reports whether an enabled configured server is

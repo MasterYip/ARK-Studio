@@ -305,10 +305,7 @@ func (s *Service) ServersFor(sc Scope, projectID string) (*pyjson.Object, error)
 		scoped := sc.filter(servers)
 		out := make([]any, len(scoped))
 		for i, item := range scoped {
-			out[i] = PublicServer(item.(*pyjson.Object))
-			if !sc.Admin {
-				out[i] = memberServer(out[i].(*pyjson.Object))
-			}
+			out[i] = serverListItem(item.(*pyjson.Object), st.config, sc)
 		}
 		payload.Set("servers", out).Set("count", int64(len(out))).Set("defaults", st.config.Value("defaults"))
 	case !st.present:
@@ -1132,10 +1129,8 @@ func (s *Service) QueueSubmitFor(sc Scope, body *pyjson.Object, owner, project, 
 // QueueSubmitWake is QueueSubmitFor that records whom the job's end wakes
 // (wake.go).
 func (s *Service) QueueSubmitWake(sc Scope, body *pyjson.Object, owner, project, session, task string, wake Wake) (*pyjson.Object, error) {
-	if body != nil && !sc.All {
-		if name := pytext.Strip(strField(body, "server")); name != "" && !sc.Allows(name) {
-			return nil, errNotRegistered(name)
-		}
+	if err := sc.checkSubmitBody(body); err != nil {
+		return nil, err
 	}
 	payload := pyjson.NewObject()
 	if body != nil {
@@ -1180,19 +1175,8 @@ func (s *Service) QueueSubmitWorkflowWake(sc Scope, body *pyjson.Object, owner, 
 	if body != nil {
 		payload = body.Copy()
 	}
-	if !sc.All {
-		if name := pytext.Strip(strField(payload, "server")); name != "" && !sc.Allows(name) {
-			return nil, errNotRegistered(name)
-		}
-		if steps, ok := payload.Value("steps").([]any); ok {
-			for _, item := range steps {
-				if step, isObj := item.(*pyjson.Object); isObj && step != nil {
-					if name := pytext.Strip(strField(step, "server")); name != "" && !sc.Allows(name) {
-						return nil, errNotRegistered(name)
-					}
-				}
-			}
-		}
+	if err := sc.checkSubmitWorkflow(payload); err != nil {
+		return nil, err
 	}
 	payload.Set("owner", owner).Set("project", project).Set("session", session)
 	if task != "" {

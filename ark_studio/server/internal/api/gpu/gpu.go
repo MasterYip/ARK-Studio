@@ -37,6 +37,112 @@ type Handlers struct {
 	// IsAdmin reports whether the viewer is an org admin or local single-user
 	// owner (required for admin GPU config read/write endpoints).
 	IsAdmin func() (bool, error)
+	// IsProjectAdmin reports whether the viewer is an org owner/admin, local
+	// single-user owner, or explicit admin of project p (allowed to manage
+	// other members' GPU jobs and view their logs).
+	IsProjectAdmin func(p *project.Project) (bool, error)
+	// AuthRequired reports whether multi-user auth mode is enabled.
+	AuthRequired func() bool
+}
+
+func (h Handlers) authRequired() bool {
+	return h.AuthRequired != nil && h.AuthRequired()
+}
+
+func (h Handlers) isJobManager(c api.Ctx, p *project.Project) (bool, error) {
+	if h.IsAdmin != nil {
+		ok, err := h.IsAdmin()
+		if err != nil || ok {
+			return ok, err
+		}
+	}
+	if h.IsProjectAdmin != nil {
+		ok, err := h.IsProjectAdmin(p)
+		if err != nil || ok {
+			return ok, err
+		}
+	}
+	if h.IsAdmin == nil && h.IsProjectAdmin == nil {
+		if _, err := c.Require("admin"); err == nil {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func jobOwnedBy(job *pyjson.Object, actor string) bool {
+	if job == nil {
+		return false
+	}
+	a := strings.ToLower(strings.TrimSpace(actor))
+	o := strings.ToLower(strings.TrimSpace(api.StrOr(job.Value("owner"))))
+	return a != "" && o != "" && a == o
+}
+
+func (h Handlers) requireJobOwnerOrAdmin(c api.Ctx, p *project.Project, job *pyjson.Object, action string) error {
+	mgr, err := h.isJobManager(c, p)
+	if err != nil {
+		return err
+	}
+	if mgr || jobOwnedBy(job, c.Actor()) {
+		return nil
+	}
+	return api.Err(403, "Only the job owner or a project/organization admin can "+action+".", "FORBIDDEN")
+}
+
+func redactForeignJob(job *pyjson.Object) *pyjson.Object {
+	if job == nil {
+		return nil
+	}
+	out := job.Copy()
+	out.Set("command", "")
+	out.Set("work_dir", "")
+	out.Set("env", pyjson.NewObject())
+	out.Set("log", "")
+	out.Set("log_tail", "")
+	out.Set("log_path", "")
+	out.Set("redacted", true)
+	return out
+}
+
+func (h Handlers) redactJobForViewer(c api.Ctx, p *project.Project, job *pyjson.Object) (*pyjson.Object, error) {
+	mgr, err := h.isJobManager(c, p)
+	if err != nil {
+		return nil, err
+	}
+	if mgr || jobOwnedBy(job, c.Actor()) {
+		return job, nil
+	}
+	return redactForeignJob(job), nil
+}
+
+func (h Handlers) redactJobsPayload(c api.Ctx, p *project.Project, payload *pyjson.Object) (*pyjson.Object, error) {
+	if payload == nil {
+		return nil, nil
+	}
+	mgr, err := h.isJobManager(c, p)
+	if err != nil {
+		return nil, err
+	}
+	if mgr {
+		return payload, nil
+	}
+	raw, ok := payload.Value("jobs").([]any)
+	if !ok || len(raw) == 0 {
+		return payload, nil
+	}
+	actor := c.Actor()
+	redacted := make([]any, len(raw))
+	for i, item := range raw {
+		if job, isObj := item.(*pyjson.Object); isObj && !jobOwnedBy(job, actor) {
+			redacted[i] = redactForeignJob(job)
+		} else {
+			redacted[i] = item
+		}
+	}
+	out := payload.Copy()
+	out.Set("jobs", redacted)
+	return out, nil
 }
 
 func (h Handlers) requireAdmin() error {
@@ -214,7 +320,7 @@ func (h Handlers) Get(c api.Ctx, path string) (bool, error) {
 		if err := h.requireAdmin(); err != nil {
 			return true, err
 		}
-		return true, reply(c)(svc.AdminServers())
+		return true, reply(c)(svc.AdminServersFor(h.authRequired()))
 	case "/api/gpu/status", "/api/gpu/servers", "/api/gpu/queue", "/api/gpu/dashboard":
 		p, sc, err := h.scope(c, "read")
 		if err != nil {
@@ -228,11 +334,17 @@ func (h Handlers) Get(c api.Ctx, path string) (bool, error) {
 		case "/api/gpu/queue":
 			return true, reply(c)(svc.QueueStatusFor(sc))
 		}
-		return true, reply(c)(svc.DashboardFor(sc, p.ID()))
-	case "/api/gpu/jobs":
-		if _, err := c.Require("read"); err != nil {
+		out, err := svc.DashboardFor(sc, p.ID())
+		if err != nil {
+			return true, Err(err)
+		}
+		out, err = h.redactJobsPayload(c, p, out)
+		if err != nil {
 			return true, err
 		}
+		c.OK(out)
+		return true, nil
+	case "/api/gpu/jobs":
 		p, err := c.Require("read")
 		if err != nil {
 			return true, err
@@ -242,10 +354,23 @@ func (h Handlers) Get(c api.Ctx, path string) (bool, error) {
 			return true, err
 		}
 		f.Project = p.ID()
-		return true, reply(c)(svc.QueueList(f))
+		out, err := svc.QueueList(f)
+		if err != nil {
+			return true, Err(err)
+		}
+		out, err = h.redactJobsPayload(c, p, out)
+		if err != nil {
+			return true, err
+		}
+		c.OK(out)
+		return true, nil
 	}
 	if m := reJob.FindStringSubmatch(path); m != nil {
-		job, err := h.projectJob(c, m[1], "read")
+		p, job, err := h.projectJobWithProject(c, m[1], "read")
+		if err != nil {
+			return true, err
+		}
+		job, err = h.redactJobForViewer(c, p, job)
 		if err != nil {
 			return true, err
 		}
@@ -253,7 +378,11 @@ func (h Handlers) Get(c api.Ctx, path string) (bool, error) {
 		return true, nil
 	}
 	if m := reLogs.FindStringSubmatch(path); m != nil {
-		if _, err := h.projectJob(c, m[1], "read"); err != nil {
+		p, job, err := h.projectJobWithProject(c, m[1], "read")
+		if err != nil {
+			return true, err
+		}
+		if err := h.requireJobOwnerOrAdmin(c, p, job, "view logs for another member's GPU job"); err != nil {
 			return true, err
 		}
 		tail, err := queryInt(c, "tail", 200, 1, 500)
@@ -265,20 +394,20 @@ func (h Handlers) Get(c api.Ctx, path string) (bool, error) {
 	return false, nil
 }
 
-// projectGPUJob is Handler._project_gpu_job.
-func (h Handlers) projectJob(c api.Ctx, id, permission string) (*pyjson.Object, error) {
+// projectJobWithProject is Handler._project_gpu_job returning both project and job.
+func (h Handlers) projectJobWithProject(c api.Ctx, id, permission string) (*project.Project, *pyjson.Object, error) {
 	p, err := c.Require(permission)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	job, err := h.Svc().QueueGet(id)
 	if err != nil {
-		return nil, Err(err)
+		return nil, nil, Err(err)
 	}
 	if pyjson.Str(orStrAny(job.Value("project"))) != p.ID() {
-		return nil, api.Err(404, "GPU job not found", "GPU_JOB_NOT_FOUND")
+		return nil, nil, api.Err(404, "GPU job not found", "GPU_JOB_NOT_FOUND")
 	}
-	return job, nil
+	return p, job, nil
 }
 
 func orStrAny(v any) any {
@@ -296,6 +425,9 @@ func (h Handlers) submitProjectJob(c api.Ctx, body *pyjson.Object) error {
 	p, sc, err := h.scope(c, "write")
 	if err != nil {
 		return err
+	}
+	if !sc.MaySubmit() {
+		return api.Err(403, "GPU job submission is not permitted for your account.", gpudom.CodeForbidden)
 	}
 	task := api.StrOr(body.Value("task"))
 	if task == "" {
@@ -319,6 +451,9 @@ func (h Handlers) submitProjectWorkflow(c api.Ctx, body *pyjson.Object) error {
 	if err != nil {
 		return err
 	}
+	if !sc.MaySubmit() {
+		return api.Err(403, "GPU job submission is not permitted for your account.", gpudom.CodeForbidden)
+	}
 	task := api.StrOr(body.Value("task"))
 	if task == "" {
 		task = api.StrOr(body.Value("task_ref"))
@@ -336,14 +471,18 @@ func (h Handlers) submitProjectWorkflow(c api.Ctx, body *pyjson.Object) error {
 }
 
 func (h Handlers) cancelProjectJob(c api.Ctx, id string) error {
-	if _, err := h.projectJob(c, id, "write"); err != nil {
+	p, job, err := h.projectJobWithProject(c, id, "write")
+	if err != nil {
 		return err
 	}
-	job, err := h.Svc().QueueCancel(id)
+	if err := h.requireJobOwnerOrAdmin(c, p, job, "cancel another member's GPU job"); err != nil {
+		return err
+	}
+	canceled, err := h.Svc().QueueCancel(id)
 	if err != nil {
 		return Err(err)
 	}
-	c.OK(pyjson.NewObject("job", job))
+	c.OK(pyjson.NewObject("job", canceled))
 	return nil
 }
 
@@ -383,21 +522,41 @@ func (h Handlers) Post(c api.Ctx, path string, body *pyjson.Object) (bool, error
 // agentGPUGet answers GET /api/agent/v1/gpu/jobs[/<id>[/logs]].
 func (h Handlers) AgentGet(c api.Ctx, path string, projectID string) error {
 	if path == "/api/agent/v1/gpu/jobs" {
+		p, err := c.Require("read")
+		if err != nil {
+			return err
+		}
 		f, err := listQuery(c)
 		if err != nil {
 			return err
 		}
 		f.Project = projectID
-		return reply(c)(h.Svc().QueueList(f))
+		out, err := h.Svc().QueueList(f)
+		if err != nil {
+			return Err(err)
+		}
+		out, err = h.redactJobsPayload(c, p, out)
+		if err != nil {
+			return err
+		}
+		c.OK(out)
+		return nil
 	}
 	m := reAgentJob.FindStringSubmatch(path)
-	job, err := h.projectJob(c, m[1], "read")
+	p, job, err := h.projectJobWithProject(c, m[1], "read")
 	if err != nil {
 		return err
 	}
 	if m[2] == "" {
+		job, err = h.redactJobForViewer(c, p, job)
+		if err != nil {
+			return err
+		}
 		c.OK(pyjson.NewObject("job", job))
 		return nil
+	}
+	if err := h.requireJobOwnerOrAdmin(c, p, job, "view logs for another member's GPU job"); err != nil {
+		return err
 	}
 	tail, err := queryInt(c, "tail", 200, 1, 500)
 	if err != nil {

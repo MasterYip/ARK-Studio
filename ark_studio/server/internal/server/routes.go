@@ -10,6 +10,7 @@ import (
 	"arkstudio/go/internal/compat/pyjson"
 	"arkstudio/go/internal/compat/pytext"
 	"arkstudio/go/internal/compat/pyurl"
+	"arkstudio/go/internal/org"
 	"arkstudio/go/internal/store"
 )
 
@@ -437,6 +438,9 @@ func (c *reqCtx) postComment(m []string) error {
 	if err != nil {
 		return err
 	}
+	if err := c.requireCap(org.CapEditGraph); err != nil {
+		return err
+	}
 	kind := c.body.Value("kind")
 	if !pyjson.Truthy(kind) {
 		kind = "comment"
@@ -458,6 +462,9 @@ func (c *reqCtx) postComment(m []string) error {
 func (c *reqCtx) postResolve(m []string) error {
 	p, err := c.require("write")
 	if err != nil {
+		return err
+	}
+	if err := c.requireCap(org.CapEditGraph); err != nil {
 		return err
 	}
 	resolved := true

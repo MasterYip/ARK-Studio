@@ -169,8 +169,8 @@ func TestServersForScopeAndView(t *testing.T) {
 		} else {
 			noAddress(t, tc.name, out, svc.ConfigPath())
 			for _, item := range out.Value("servers").([]any) {
-				if keys := strings.Join(item.(*pyjson.Object).Keys(), ","); keys != "name,tags,enabled" &&
-					keys != "name,tags" {
+				if keys := strings.Join(item.(*pyjson.Object).Keys(), ","); keys != "name,tags,enabled,visibility" &&
+					keys != "name,tags,visibility" {
 					t.Errorf("%s: member server keys %s", tc.name, keys)
 				}
 			}

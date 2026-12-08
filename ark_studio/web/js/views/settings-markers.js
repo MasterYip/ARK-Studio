@@ -9,7 +9,7 @@
 
 import { h, clear } from "../dom.js";
 import { t } from "../i18n.js";
-import { icon } from "../icons.js";
+import { icon, markerIconEl } from "../icons.js";
 import { api } from "../api.js";
 import {
   effectiveMarkerGroups, cleanMarkerGroups, groupName, markerLabel, freeMarkerId, MARKER_LIMITS,
@@ -39,14 +39,14 @@ export function markerSettingsPanel(ctx, { registerSave, setDirty, readOnly = fa
   }, icon(name, "sm"));
 
   function markerRow(group, marker, index) {
-    const preview = h("span", { class: "marker-preview", style: { color: marker.color } }, marker.glyph);
+    const preview = h("span", { class: "marker-preview", style: { color: marker.color } }, markerIconEl(marker, "sm"));
     const color = h("input", { type: "color", value: marker.color, title: t("settings.markers.color"),
       "aria-label": t("settings.markers.color"), disabled: readOnly ? true : undefined });
     color.addEventListener("input", () => { marker.color = color.value; preview.style.color = color.value; setDirty(MARKERS_SECTION); });
     return h("div", { class: "marker-row", "data-marker-row": marker.id },
       preview,
       input(marker.glyph, { maxlength: "6", "aria-label": t("settings.markers.glyph"), title: t("settings.markers.glyph") },
-        (value) => { marker.glyph = value.trim(); preview.textContent = marker.glyph; }),
+        (value) => { marker.glyph = value.trim(); clear(preview); preview.appendChild(markerIconEl(marker, "sm")); }),
       color,
       input(marker.label, { placeholder: markerLabel({ id: marker.id }), "aria-label": t("settings.markers.label"),
         title: `${t("settings.markers.label")} · marker:${marker.id}` }, (value) => { marker.label = value.trim(); }), // i18n-ignore: tag name

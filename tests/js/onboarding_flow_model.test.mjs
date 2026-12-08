@@ -241,10 +241,15 @@ test("T-0446: onboarding lock hides actual workbench sidebars, avoids spurious s
 
   const appJs = fs.readFileSync(path.join(root, "ark_studio/web/js/app.js"), "utf8");
   assert.match(appJs, /addEventListener\("ark:onboarding-lock"/);
-  assert.match(appJs, /setImmersiveMode\(S\.tab === "myboard" \|\| onboardingLocked\)/);
+  assert.match(appJs, /setImmersiveMode\(S\.tab === "myboard" \|\| S\.tab === "home" \|\| onboardingLocked\)/);
 
-  for (const k of ["onboard.wt.back", "onboard.wt.next", "onboard.wt.step.jump_title"]) {
+  for (const k of ["onboard.wt.back", "onboard.wt.next", "onboard.wt.step.jump_title", "onboard.wt.ark.skip", "onboard.wt.ark.skip_note"]) {
     assert.ok(typeof ZH[k] === "string" && ZH[k].length > 0, `missing ZH ${k}`);
     assert.ok(typeof EN[k] === "string" && EN[k].length > 0, `missing EN ${k}`);
   }
+  const wtJs = fs.readFileSync(path.join(root, "ark_studio/web/js/views/onboarding-walkthrough.js"), "utf8");
+  assert.match(wtJs, /class:\s*"btn onboard-wt-skip-btn"/);
+  assert.match(wtJs, /"data-wt-skip-ark":\s*"1"/);
+  const onboardJs = fs.readFileSync(path.join(root, "ark_studio/web/js/views/onboarding.js"), "utf8");
+  assert.match(onboardJs, /if \(offerArkConfig\(arkStatus\)\) cards\.appendChild\(card\(arkConfigEntry\(arkStatus\.mode\)/);
 });

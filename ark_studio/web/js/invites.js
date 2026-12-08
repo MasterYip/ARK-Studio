@@ -8,6 +8,7 @@ import { confirmDialog, openModal } from "./components.js";
 import { userBadge } from "./users.js";
 import {
   INVITE_PERMISSIONS, INVITE_EXPIRY_DAYS, INVITE_MAX_USES, INVITE_DEFAULTS,
+  CAPABILITY_KEYS, resolvePresetCapabilities, diffCapabilitiesFromPreset, capabilityBadges,
   permissionKey, maxUsesKey, expiryKey, inviteSummaryParts, sortInvites, joinModel,
   grantRowRules, grantablePermissions, grantCandidates,
 } from "./invites-model.js";
@@ -63,6 +64,68 @@ export function renderMembersPanel(ctx) {
   const createButton = h("button", { class: "primary-btn", type: "button", "data-invite-create": "" },
     icon("plus", "sm"), t("invite.create"));
 
+  function renderCapBadges(perm, caps) {
+    const list = capabilityBadges(perm, caps);
+    if (!list.length) return null;
+    return h("span", { class: "cap-badges" }, ...list.map(([key, params, kind]) => pill(t(key, params), kind)));
+  }
+
+  function buildCapEditor({ initialPerm, initialCaps = null, disabled = false, summaryKey = "cap.customize", onSave = null }) {
+    let currentPerm = initialPerm;
+    const boxes = new Map();
+    const serversIn = h("input", {
+      class: "input sm",
+      disabled,
+      placeholder: t("cap.allowed_gpu_placeholder"),
+      "data-cap-gpu-servers": "",
+    });
+    const serversField = h("div", { class: "field cap-gpu-field" },
+      h("label", null, t("cap.allowed_gpu_label")),
+      serversIn,
+      h("div", { class: "physics-hint" }, t("cap.allowed_gpu_hint")));
+    const syncGpuVisibility = () => {
+      const useGpu = Boolean(boxes.get("use_gpu")?.checked);
+      serversField.hidden = !useGpu;
+    };
+    const grid = h("div", { class: "cap-grid" }, ...CAPABILITY_KEYS.map((key) => {
+      const cb = h("input", { type: "checkbox", disabled, "data-cap-key": key });
+      if (key === "use_gpu") cb.addEventListener("change", syncGpuVisibility);
+      boxes.set(key, cb);
+      return h("label", { class: "gpu-form-check", title: t(`cap.${key}_hint`) }, cb, h("span", null, t(`cap.${key}`)));
+    }));
+    const applyState = (perm, caps = null) => {
+      currentPerm = perm;
+      const eff = resolvePresetCapabilities(perm, caps);
+      for (const key of CAPABILITY_KEYS) {
+        const cb = boxes.get(key);
+        if (cb) cb.checked = Boolean(eff[key]);
+      }
+      serversIn.value = (eff.allowed_gpu_servers || []).join(", ");
+      syncGpuVisibility();
+    };
+    applyState(initialPerm, initialCaps);
+    const readCaps = () => {
+      const stateObj = {};
+      for (const key of CAPABILITY_KEYS) stateObj[key] = Boolean(boxes.get(key)?.checked);
+      stateObj.allowed_gpu_servers = serversIn.value.split(",").map((s) => s.trim()).filter(Boolean);
+      return stateObj;
+    };
+    const readOverrides = () => diffCapabilitiesFromPreset(currentPerm, readCaps());
+    const saveBtn = onSave ? h("button", {
+      class: "primary-btn sm", type: "button", disabled, "data-cap-save": "",
+      onclick: () => onSave(readCaps()),
+    }, icon("check", "sm"), t("action.save")) : null;
+    const details = h("details", { class: "cap-editor" },
+      h("summary", null, t(summaryKey)),
+      grid,
+      serversField,
+      saveBtn ? h("div", { class: "assistant-api-actions" }, saveBtn) : null);
+    return { el: details, applyPreset: (perm) => applyState(perm, null), readCaps, readOverrides };
+  }
+
+  const inviteCaps = buildCapEditor({ initialPerm: INVITE_DEFAULTS.permission, summaryKey: "cap.invite_customize" });
+  permission.addEventListener("change", () => inviteCaps.applyPreset(permission.value));
+
   const field = (text, control) => h("div", { class: "field" }, h("label", null, text), control);
 
   function showCreated(url) {
@@ -96,7 +159,8 @@ export function renderMembersPanel(ctx) {
         h("div", { class: "invite-row-main" },
           h("div", { class: "invite-row-title" },
             invite.label || t("invite.hint_label", { hint: invite.hint || "" })),
-          h("div", { class: "physics-hint" }, inviteSummary(invite))),
+          h("div", { class: "physics-hint" }, inviteSummary(invite)),
+          renderCapBadges(invite.permission, invite.capabilities)),
         pill(t(`invite.state.${invite.state}`), usable ? "ok" : "warn"),
         usable ? h("button", {
           class: "ghost-btn sm", type: "button", "data-invite-revoke": invite.id,
@@ -172,25 +236,43 @@ export function renderMembersPanel(ctx) {
             { title: t("admin.revoke"), confirmLabel: t("admin.revoke"), danger: true })) return;
           change({ user: grant.username }, true);
         } }, icon("trash", "sm"), t("admin.revoke"));
-      grantList.append(row(
-        h("span", { class: "members-grant-who" }, userBadge(grant.username, { size: "xs", showUsername: true })),
-        role === "owner" || role === "admin" ? pill(t(`admin.role.${role}`)) : null,
-        h("span", { "data-grant-user": grant.username },
-          permSelect(grant.permission, (permission) => change({ user: grant.username, permission }), !rules.editable)),
-        revoke,
-        rules.reason ? h("span", { class: "physics-hint", style: { margin: 0 } }, t(`members.grant.locked_${rules.reason}`)) : null));
+      const isViewer = role === "viewer";
+      const capEd = !isViewer && rules.editable ? buildCapEditor({
+        initialPerm: grant.permission,
+        initialCaps: grant.capabilities,
+        onSave: (caps) => change({ user: grant.username, permission: grant.permission, capabilities: caps }),
+      }) : null;
+      grantList.append(h("div", { class: "members-grant-item" },
+        row(
+          h("span", { class: "members-grant-who" }, userBadge(grant.username, { size: "xs", showUsername: true })),
+          role === "owner" || role === "admin" ? pill(t(`admin.role.${role}`)) : null,
+          isViewer ? pill(t("cap.viewer_ceiling_badge"), "warn") : null,
+          renderCapBadges(isViewer ? "read" : grant.permission, isViewer ? null : grant.capabilities),
+          h("span", { "data-grant-user": grant.username },
+            permSelect(grant.permission, (permission) => change({ user: grant.username, permission }), !rules.editable)),
+          revoke,
+          rules.reason ? h("span", { class: "physics-hint", style: { margin: 0 } }, t(`members.grant.locked_${rules.reason}`)) : null),
+        capEd ? capEd.el : null));
     }
     for (const grant of teams) {
-      grantList.append(row(
-        h("span", { class: "members-grant-who" }, icon("user", "sm"), h("span", null, grant.name)),
-        h("span", { "data-grant-team": grant.team_id },
-          permSelect(grant.permission, (permission) => change({ team: grant.team_id, permission }), false)),
-        h("button", { class: "ghost-btn sm", type: "button", "data-grant-revoke-team": grant.team_id,
-          onclick: async () => {
-            if (!await confirmDialog(t("members.grant.revoke_confirm", { name: grant.name }),
-              { title: t("admin.revoke"), confirmLabel: t("admin.revoke"), danger: true })) return;
-            change({ team: grant.team_id }, true);
-          } }, icon("trash", "sm"), t("admin.revoke"))));
+      const capEd = buildCapEditor({
+        initialPerm: grant.permission,
+        initialCaps: grant.capabilities,
+        onSave: (caps) => change({ team: grant.team_id, permission: grant.permission, capabilities: caps }),
+      });
+      grantList.append(h("div", { class: "members-grant-item" },
+        row(
+          h("span", { class: "members-grant-who" }, icon("user", "sm"), h("span", null, grant.name)),
+          renderCapBadges(grant.permission, grant.capabilities),
+          h("span", { "data-grant-team": grant.team_id },
+            permSelect(grant.permission, (permission) => change({ team: grant.team_id, permission }), false)),
+          h("button", { class: "ghost-btn sm", type: "button", "data-grant-revoke-team": grant.team_id,
+            onclick: async () => {
+              if (!await confirmDialog(t("members.grant.revoke_confirm", { name: grant.name }),
+                { title: t("admin.revoke"), confirmLabel: t("admin.revoke"), danger: true })) return;
+              change({ team: grant.team_id }, true);
+            } }, icon("trash", "sm"), t("admin.revoke"))),
+        capEd.el));
     }
     if (grants.length || teams.length) membersHost.append(grantList);
     // Add a person or a team.
@@ -204,15 +286,20 @@ export function renderMembersPanel(ctx) {
         ...teamChoices.map((team) => h("option", { value: `team:${team.id}` }, t("members.grant.team_option", { name: team.name }))));
       const permission = selectOf(allowed, allowed.includes("write") ? "write" : allowed[0], permissionLabel);
       permission.dataset.grantPermission = "";
-      membersHost.append(h("div", { class: "members-grant-add" },
-        h("div", { class: "field" }, h("label", null, t("members.grant.who")), target),
-        h("div", { class: "field" }, h("label", null, t("invite.access")), permission),
-        h("button", { class: "primary-btn", type: "button", "data-grant-add": "",
-          onclick: () => {
-            const value = target.value || "";
-            const body = value.startsWith("team:") ? { team: value.slice(5) } : { user: value.slice(5) };
-            change({ ...body, permission: permission.value });
-          } }, icon("plus", "sm"), t("admin.grant"))));
+      const addCaps = buildCapEditor({ initialPerm: permission.value, summaryKey: "cap.add_customize" });
+      permission.addEventListener("change", () => addCaps.applyPreset(permission.value));
+      membersHost.append(h("div", { class: "stack" },
+        h("div", { class: "members-grant-add" },
+          h("div", { class: "field" }, h("label", null, t("members.grant.who")), target),
+          h("div", { class: "field" }, h("label", null, t("invite.access")), permission),
+          h("button", { class: "primary-btn", type: "button", "data-grant-add": "",
+            onclick: () => {
+              const value = target.value || "";
+              const body = value.startsWith("team:") ? { team: value.slice(5) } : { user: value.slice(5) };
+              const caps = addCaps.readOverrides();
+              change({ ...body, permission: permission.value, ...(caps ? { capabilities: caps } : {}) });
+            } }, icon("plus", "sm"), t("admin.grant"))),
+        addCaps.el));
     }
     membersHost.append(h("div", { class: "settings-footnote" }, icon("info", "sm"), h("span", null, t("members.grant.org_note"))));
   }
@@ -239,12 +326,14 @@ export function renderMembersPanel(ctx) {
   createButton.addEventListener("click", async () => {
     createButton.disabled = true;
     try {
+      const caps = inviteCaps.readOverrides();
       const data = await api.createProjectInvite(projectId, {
         permission: permission.value,
         expires_days: Number(expires.value),
         max_uses: Number(maxUses.value),
         allow_signup: allowSignup.checked && !allowSignup.disabled,
         label: label.value.trim(),
+        ...(caps ? { capabilities: caps } : {}),
       });
       apply(data);
       showCreated(data.url);
@@ -269,6 +358,7 @@ export function renderMembersPanel(ctx) {
         field(t("invite.expires"), expires),
         field(t("invite.max_uses"), maxUses)),
       h("div", { class: "field", style: { marginTop: "8px" } }, h("label", null, t("invite.label")), label),
+      inviteCaps.el,
       h("label", { class: "settings-toggle-row", style: { padding: "6px 0" } },
         allowSignup,
         h("div", { class: "settings-toggle-copy" },

@@ -13,6 +13,7 @@ overview. The guides below cover configuration, integrations and development.
 | [Desktop links](guide/desktop-link.md) | A server's projects in ARK Studio: Link this desktop, token scope, revoking |
 | [Mobile and remote access](guide/mobile.md) | Android builds, APKs, PWA, pairing, HTTPS and tunnels |
 | [Accounts and access](operations/accounts-and-access.md) | Organization roles, project permissions and personal configuration |
+| [Permissions & GPU access policy](operations/permissions-and-gpu-access.md) | Fine-grained project member capabilities, personal/shared GPU isolation and policy revision history |
 | [Server operations](operations/server-operations.md) | Native persistent configuration, systemd, restart, backup and restore |
 | [Standby server](operations/standby.md) | Read-only replica on a second machine, daily snapshots, promotion and return |
 | [Shared project setup](operations/multi-user-setup.md) | Register repositories, environments, servers and storage locations |
@@ -20,6 +21,7 @@ overview. The guides below cover configuration, integrations and development.
 | [Home workspace](guide/home-overview.md) | Research pipeline, activity and decision workflow |
 | [View plugins](guide/plugins.md) | Built-in views as plugins; import, permissions and the sandbox of user plugins |
 | [Appearance and text](guide/appearance.md) | Paired light/dark palettes, high contrast and text scaling |
+| [Icon system & registry](design/icon-system.md) | Unified `24×24` SVG icon contract, UI catalog and built-in node marker SVGs |
 | [Topics](guide/topics.md) | Nodes that hold a curated subgraph: rules, narrative order, chosen links and API |
 | [Markdown bundles](guide/markdown-bundles.md) | Export selected nodes with media as linked Markdown for VS Code and Obsidian |
 | [Session context](guide/session-context.md) | Read, continue and manage internal and uploaded agent sessions in Runs |

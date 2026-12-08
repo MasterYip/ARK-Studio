@@ -167,3 +167,15 @@ func TestAssistantMetaPersistsUIActions(t *testing.T) {
 		t.Errorf("expected no ui_actions key when empty, got %s", pyjson.Dumps(plainMeta))
 	}
 }
+
+func TestIsSearchMode(t *testing.T) {
+	if !isSearchMode(pyjson.NewObject("mode", "search")) {
+		t.Fatal("expected mode=search to be true")
+	}
+	if !isSearchMode(pyjson.NewObject("mode", " SEARCH ")) {
+		t.Fatal("expected case-insensitive mode=search to be true")
+	}
+	if isSearchMode(pyjson.NewObject("mode", "chat")) || isSearchMode(pyjson.NewObject()) || isSearchMode(nil) {
+		t.Fatal("expected non-search modes to be false")
+	}
+}

@@ -46,7 +46,12 @@ func (c *reqCtx) rejectTaskAgentReadToken(message string) error {
 }
 
 func (c *reqCtx) workspaceHandlers() *wsapi.Handlers {
-	return &wsapi.Handlers{Terminals: c.app.Terminals, Done: c.app.Streams.Done, GuessType: guessType}
+	return &wsapi.Handlers{
+		Terminals:  c.app.Terminals,
+		Done:       c.app.Streams.Done,
+		GuessType:  guessType,
+		RequireCap: func(_ api.Ctx, cap string) error { return c.requireCap(cap) },
+	}
 }
 
 func (c *reqCtx) workspaceGet(path string) error {

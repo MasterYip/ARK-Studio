@@ -24,12 +24,8 @@ import { liveProjectPicker } from "./project-picker.js";
 import { fallbackNotice } from "./project-storage-model.js";
 import { keepView, scrollParent } from "./scroll-keep.js";
 import { singleFlight } from "./single-flight.js";
-import {
-  pushNotification,
-  isDrawerOpen,
-  normalizeNotificationKind,
-  defaultToastDuration,
-} from "./notifications-center.js";
+import { renderFullModeMarkerFilterGroup, formatSelectedMarkerTag } from "./feed/feed-marker-filter.js";
+import { pushNotification, isDrawerOpen, normalizeNotificationKind, defaultToastDuration } from "./notifications-center.js";
 
 const KIND_COLORS = {topic: "#3b82f6", todo: "#ef4444", event: "#a855f7", decision: "#f59e0b",
   question: "#eab308", announcement: "#14b8a6", resource: "#10b981", digest: "#64748b", note: "#94a3b8"};
@@ -1051,7 +1047,7 @@ function buildFilterRail(host, ctx, { embedded = false } = {}) {
   const namespaces = facets.namespaces || {};
   const groupNames = Object.keys(namespaces).sort((a, b) => {
     // "needs" (Needs you, set by ARK) leads; then the usual research namespaces.
-    const priority = ["needs", "topic", "stage", "role", "component", "protocol", "outcome", "channel", "venue", "quality", "risk", "gate", "system"];
+    const priority = ["needs", "marker", "topic", "stage", "role", "component", "protocol", "outcome", "channel", "venue", "quality", "risk", "gate", "system"];
     const ai = priority.indexOf(a), bi = priority.indexOf(b);
     return (ai < 0 ? 50 : ai) - (bi < 0 ? 50 : bi) || a.localeCompare(b);
   });
@@ -1063,11 +1059,15 @@ function buildFilterRail(host, ctx, { embedded = false } = {}) {
     if (!values.length) continue;
     const selectedInNs = values.some((value) => state.filters.tags.includes(value.tag));
     const unsetOn = (state.filters.tagsUnset || []).includes(ns);
-    // Small groups stay expanded. Namespaces with more than 10 values start
-    // collapsed so the filter rail remains usable; a selected value or the
-    // unset option keeps that group open.
-    // A group the user opened or closed keeps that state across rebuilds.
     const expanded = railGroupOpen.has(ns) ? railGroupOpen.get(ns) : (values.length <= 10 || selectedInNs || unsetOn);
+    if (ns === "marker") {
+      host.appendChild(renderFullModeMarkerFilterGroup({
+        values, unsetCount: facets.unset?.marker ?? 0, selectedTags: state.filters.tags, tagsUnset: state.filters.tagsUnset || [],
+        onToggleTag: (tag, el) => ctx.toggleFilterValue("tags", tag, el), onToggleUnset: (n) => ctx.toggleFilterValue("tagsUnset", n),
+        attachRailChip: (chip, grp, base, val) => railChip(ctx, chip, grp, base, val), openDefault: expanded, onToggleOpen: (open) => railGroupOpen.set(ns, open),
+      }));
+      continue;
+    }
     const details = h("details", { class: "tag-filter-wrap", open: expanded ? true : undefined });
     if (isNeeds) details.dataset.ns = "needs";
     details.appendChild(h("summary", {
@@ -1105,18 +1105,17 @@ function buildFilterRail(host, ctx, { embedded = false } = {}) {
   // that appears above the groups would shift what the user is clicking.
   if (state.filters.tags.length || state.filters.tagsUnset?.length) {
     const chips = h("div", { class: "chips", style: { marginBottom: "4px" } },
-      state.filters.tags.map((tag) => h("span", {
-        class: "chip on", title: t("action.remove"), onclick: () => ctx.toggleFilterValue("tags", tag),
-      }, tag.startsWith("needs:") ? `${t("needs.group")}: ${t(`needs.value.${tag.slice(6)}`)}` : tag, h("span", { style: { opacity: ".8" } }, "×"))),
+      state.filters.tags.map((tag) => {
+        const mk = formatSelectedMarkerTag(tag);
+        const label = mk ? [h("span", { class: "bm-rail-glyph", style: { color: mk.color } }, mk.iconEl), " ", mk.label]
+          : [tag.startsWith("needs:") ? `${t("needs.group")}: ${t(`needs.value.${tag.slice(6)}`)}` : tag];
+        return h("span", { class: "chip on", title: t("action.remove"), onclick: () => ctx.toggleFilterValue("tags", tag) }, ...label, h("span", { style: { opacity: ".8" } }, "×"));
+      }),
       (state.filters.tagsUnset || []).map((ns) => h("span", {
-        class: "chip on unset-chip", title: t("action.remove"),
-        onclick: () => ctx.toggleFilterValue("tagsUnset", ns),
-      }, ns === "needs" ? `∅ ${t("needs.group")}` : `∅ ${ns}`, h("span", { style: { opacity: ".8" } }, "×"))));
+        class: "chip on unset-chip", title: t("action.remove"), onclick: () => ctx.toggleFilterValue("tagsUnset", ns),
+      }, ns === "needs" ? `∅ ${t("needs.group")}` : ns === "marker" ? `∅ ${t("bookmarks.rail_title")}` : `∅ ${ns}`, h("span", { style: { opacity: ".8" } }, "×"))));
     host.appendChild(section(t("filters.tags"), chips));
   }
-
-
-
 }
 
 // The line tags of the rail as a tree: a parent row selects its own tag and

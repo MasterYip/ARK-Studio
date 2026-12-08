@@ -90,7 +90,8 @@ func (c *reqCtx) sendAuthSession(session *auth.Session) error {
 		expires = time.Unix(session.ExpiresAt, 0).UTC().Format("2006-01-02T15:04:05") + "+00:00"
 	}
 	c.ok(pyjson.NewObject("auth_required", enabled, "authenticated", session != nil || !enabled,
-		"user", user, "expires_at", expires, "role", role, "is_admin", isAdmin, "local", !enabled, "org", orgObj))
+		"user", user, "expires_at", expires, "role", role, "is_admin", isAdmin, "local", !enabled, "org", orgObj,
+		"project_capabilities", c.projectCapsForSession(session)))
 	return nil
 }
 

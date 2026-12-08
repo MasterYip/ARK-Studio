@@ -148,3 +148,28 @@ func TestTerminalsListAndUnknownTerminal(t *testing.T) {
 		t.Fatal("unknown terminal must fail")
 	}
 }
+
+func TestPostRequireCapEditFiles(t *testing.T) {
+	p := newProject(t.TempDir())
+	h := handlers()
+	var checked []string
+	h.RequireCap = func(_ api.Ctx, cap string) error {
+		checked = append(checked, cap)
+		return api.Err(403, "denied", "CAPABILITY_FORBIDDEN")
+	}
+	for _, path := range []string{"/api/workspace/file", "/api/workspace/create", "/api/workspace/rename", "/api/workspace/delete", "/api/workspace/replace"} {
+		c := &apitest.Ctx{Project: p}
+		err := h.Post(c, path, pyjson.NewObject())
+		if st, _ := apiStatus(err); st != 403 {
+			t.Errorf("%s: got %v, want 403", path, err)
+		}
+	}
+	if len(checked) != 5 {
+		t.Fatalf("expected 5 edit_files capability checks, got %v", checked)
+	}
+	for _, cap := range checked {
+		if cap != "edit_files" {
+			t.Fatalf("unexpected capability name %q", cap)
+		}
+	}
+}

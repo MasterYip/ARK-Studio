@@ -50,10 +50,9 @@ node scripts/release/version.mjs --check       # CI runs this
 `workflow_dispatch` (Actions > Release > Run workflow) builds the same files
 as workflow artifacts without creating a release, for testing a branch.
 
-**Which versions are built.** Only minor versions get release builds: tags
-`v<major>.<minor>.0` and their pre-releases (`v2.1.0`, `v2.1.0-rc.1`). Patch
-versions (`v2.0.1`) are tagged but not built; their fixes ship in the next
-minor release, or run the workflow by hand if a patch must ship packages.
+**Which versions are built.** Every semantic version tag triggers a release
+build: `v<major>.<minor>.<patch>` (including patch releases like `v2.3.5`)
+and their pre-releases (`v2.3.6-rc.1`).
 To check a desktop (Tauri) change without the full matrix, run **Desktop check**
 (`desktop-check.yml`, one Linux runner: sidecar build and `cargo test --lib`).
 

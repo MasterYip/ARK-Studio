@@ -187,7 +187,7 @@ func (c *reqCtx) apiGetViews() (bool, error) {
 		}
 		return true, err
 	case "/api/org/teams":
-		teams, err := c.app.Org.ListTeams(c.ctx)
+		teams, err := c.app.Org.ListTeamsFor(c.ctx, c.actor())
 		if err == nil {
 			c.ok(pyjson.NewObject("teams", teams))
 		}

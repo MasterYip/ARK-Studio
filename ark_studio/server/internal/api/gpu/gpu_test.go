@@ -5,6 +5,8 @@ package gpu
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"arkstudio/go/internal/api"
@@ -15,6 +17,7 @@ import (
 	"arkstudio/go/internal/platform/pyerr"
 	"arkstudio/go/internal/project"
 	"arkstudio/go/internal/sessions"
+	"arkstudio/go/internal/store"
 )
 
 // fakeCtx is an api.Ctx with a query string and a captured reply.
@@ -175,5 +178,164 @@ func TestWorkflowRoutesAndGroupIDFilter(t *testing.T) {
 	var ae *api.Error
 	if !ok || !errors.As(err, &ae) || ae.Status != 403 {
 		t.Fatalf("AgentPost(/api/agent/v1/gpu/workflows): ok=%v err=%v", ok, err)
+	}
+}
+
+type actorCtx struct {
+	fakeCtx
+	actor string
+	proj  *project.Project
+}
+
+func (a *actorCtx) Actor() string { return a.actor }
+func (a *actorCtx) Require(string) (*project.Project, error) {
+	if a.proj == nil {
+		return nil, api.Err(403, "no", "")
+	}
+	return a.proj, nil
+}
+
+func testGPUServiceWithJob(t *testing.T, projectID, owner string) (*gpudom.Service, string) {
+	t.Helper()
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "gpu_servers.yaml")
+	cfg := "enabled: true\nservers:\n  - name: box1\n    host: 10.0.0.1\n    scope: all\nqueue:\n  enabled: true\n"
+	if err := os.WriteFile(cfgPath, []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ARK_GPU_QUEUE_DB", filepath.Join(dir, "queue.sqlite3"))
+	svc := &gpudom.Service{ConfigPathOverride: cfgPath, Replay: true}
+	t.Cleanup(svc.Close)
+	job, err := svc.QueueSubmitFor(gpudom.Unscoped(), pyjson.NewObject(
+		"server", "box1",
+		"command", "python secret_train.py --api-key=xyz",
+		"work_dir", "/home/alice/private",
+		"env", pyjson.NewObject("SECRET_VAR", "topsecret"),
+	), owner, projectID, "", "")
+	if err != nil {
+		t.Fatalf("QueueSubmitFor: %v", err)
+	}
+	return svc, pyjson.Str(job.Value("id"))
+}
+
+func TestGPUJobOwnershipCancelLogsRedactionAndSubmitForbidden(t *testing.T) {
+	p := &project.Project{
+		Path:     t.TempDir(),
+		Manifest: store.NewManifest(pyjson.NewObject("id", "prj_gpu_auth")),
+	}
+	svc, jobID := testGPUServiceWithJob(t, p.ID(), "alice")
+
+	makeHandlers := func(orgAdmin, projAdmin, canSubmit bool) Handlers {
+		return Handlers{
+			Svc: func() *gpudom.Service { return svc },
+			Scope: func(*project.Project) (gpudom.Scope, error) {
+				return gpudom.Scope{
+					Registered:   []string{"box1"},
+					Admin:        orgAdmin,
+					AuthRequired: true,
+					CanSubmit:    canSubmit,
+					CanSubmitSet: true,
+				}, nil
+			},
+			IsAdmin:        func() (bool, error) { return orgAdmin, nil },
+			IsProjectAdmin: func(*project.Project) (bool, error) { return projAdmin, nil },
+			AuthRequired:   func() bool { return true },
+		}
+	}
+
+	// 1. Submit denied when CanSubmit=false -> 403 GPU_FORBIDDEN.
+	hNoSubmit := makeHandlers(false, false, false)
+	bobCtx := &actorCtx{actor: "bob", proj: p}
+	if _, err := hNoSubmit.Post(bobCtx, "/api/gpu/jobs", pyjson.NewObject("command", "echo hi")); err == nil {
+		t.Fatal("expected 403 GPU_FORBIDDEN on POST /api/gpu/jobs")
+	} else {
+		var ae *api.Error
+		if !errors.As(err, &ae) || ae.Status != 403 || ae.Code != gpudom.CodeForbidden {
+			t.Fatalf("POST /api/gpu/jobs err = %v, want 403 %s", err, gpudom.CodeForbidden)
+		}
+	}
+	if _, err := hNoSubmit.Post(bobCtx, "/api/gpu/workflows", pyjson.NewObject("steps", []any{
+		pyjson.NewObject("step_id", "s1", "command", "echo hi"),
+	})); err == nil {
+		t.Fatal("expected 403 GPU_FORBIDDEN on POST /api/gpu/workflows")
+	} else {
+		var ae *api.Error
+		if !errors.As(err, &ae) || ae.Status != 403 || ae.Code != gpudom.CodeForbidden {
+			t.Fatalf("POST /api/gpu/workflows err = %v, want 403 %s", err, gpudom.CodeForbidden)
+		}
+	}
+
+	// 2. Non-owner regular member bob CANNOT view logs or cancel alice's job (403 FORBIDDEN).
+	hMember := makeHandlers(false, false, true)
+	for _, logPath := range []string{"/api/gpu/jobs/" + jobID + "/logs"} {
+		_, err := hMember.Get(&actorCtx{actor: "bob", proj: p}, logPath)
+		var ae *api.Error
+		if !errors.As(err, &ae) || ae.Status != 403 || ae.Code != "FORBIDDEN" {
+			t.Fatalf("bob GET %s: got %v, want 403 FORBIDDEN", logPath, err)
+		}
+	}
+	if err := hMember.AgentGet(&actorCtx{actor: "bob", proj: p}, "/api/agent/v1/gpu/jobs/"+jobID+"/logs", p.ID()); err == nil {
+		t.Fatal("bob agent logs should be 403")
+	} else {
+		var ae *api.Error
+		if !errors.As(err, &ae) || ae.Status != 403 || ae.Code != "FORBIDDEN" {
+			t.Fatalf("bob agent logs: got %v, want 403 FORBIDDEN", err)
+		}
+	}
+	if _, err := hMember.Post(&actorCtx{actor: "bob", proj: p}, "/api/gpu/jobs/"+jobID+"/cancel", pyjson.NewObject()); err == nil {
+		t.Fatal("bob cancel should be 403")
+	} else {
+		var ae *api.Error
+		if !errors.As(err, &ae) || ae.Status != 403 || ae.Code != "FORBIDDEN" {
+			t.Fatalf("bob cancel: got %v, want 403 FORBIDDEN", err)
+		}
+	}
+	if _, err := hMember.AgentPost(&actorCtx{actor: "bob", proj: p}, "/api/agent/v1/gpu/jobs/"+jobID+"/cancel", pyjson.NewObject()); err == nil {
+		t.Fatal("bob agent cancel should be 403")
+	} else {
+		var ae *api.Error
+		if !errors.As(err, &ae) || ae.Status != 403 || ae.Code != "FORBIDDEN" {
+			t.Fatalf("bob agent cancel: got %v, want 403 FORBIDDEN", err)
+		}
+	}
+
+	// 3. Non-owner regular member bob CAN list queue metadata, with private command/env/logs redacted.
+	listCtx := &actorCtx{actor: "bob", proj: p}
+	if ok, err := hMember.Get(listCtx, "/api/gpu/jobs"); !ok || err != nil {
+		t.Fatalf("bob GET /api/gpu/jobs: ok=%v err=%v", ok, err)
+	}
+	jobs := listCtx.sent.Value("jobs").([]any)
+	if len(jobs) != 1 {
+		t.Fatalf("expected 1 job, got %d", len(jobs))
+	}
+	j := jobs[0].(*pyjson.Object)
+	if j.Value("id") != jobID || j.Value("owner") != "alice" || j.Value("redacted") != true {
+		t.Fatalf("unexpected redacted metadata: %s", pyjson.Dumps(j))
+	}
+	if j.Value("command") != "" || j.Value("work_dir") != "" || j.Value("log") != "" {
+		t.Fatalf("foreign job leaked private fields: %s", pyjson.Dumps(j))
+	}
+
+	// 4. Job owner alice CAN view logs and sees full unredacted job metadata.
+	aliceCtx := &actorCtx{actor: "alice", proj: p}
+	if ok, err := hMember.Get(aliceCtx, "/api/gpu/jobs/"+jobID+"/logs"); !ok || err != nil {
+		t.Fatalf("alice logs: ok=%v err=%v", ok, err)
+	}
+	aliceJobCtx := &actorCtx{actor: "alice", proj: p}
+	if ok, err := hMember.Get(aliceJobCtx, "/api/gpu/jobs/"+jobID); !ok || err != nil {
+		t.Fatalf("alice job get: ok=%v err=%v", ok, err)
+	}
+	if aliceJobCtx.sent.Value("job").(*pyjson.Object).Value("command") != "python secret_train.py --api-key=xyz" {
+		t.Fatalf("owner command was redacted unexpectedly: %s", pyjson.Dumps(aliceJobCtx.sent))
+	}
+
+	// 5. Project admin CAN view logs and cancel alice's job.
+	hProjAdmin := makeHandlers(false, true, true)
+	projAdminCtx := &actorCtx{actor: "padmin", proj: p}
+	if ok, err := hProjAdmin.Get(projAdminCtx, "/api/gpu/jobs/"+jobID+"/logs"); !ok || err != nil {
+		t.Fatalf("project admin logs: ok=%v err=%v", ok, err)
+	}
+	if ok, err := hProjAdmin.Post(projAdminCtx, "/api/gpu/jobs/"+jobID+"/cancel", pyjson.NewObject()); !ok || err != nil {
+		t.Fatalf("project admin cancel: ok=%v err=%v", ok, err)
 	}
 }

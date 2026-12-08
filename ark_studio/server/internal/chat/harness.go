@@ -69,7 +69,14 @@ type Env struct {
 	HistoryLoader func(ctx context.Context, limit int) ([]*pyjson.Object, error)
 	// Ephemeral skips loading conversation history (used by AI Search and one-shot calls, T-0415).
 	Ephemeral bool
-	Who       store.Who
+	// SearchMode enables fast read-only AI Search streaming (T-0497):
+	// pre-injected retrieval context, compact prompt, read-only tool subset,
+	// max 1 tool round (max 3 calls), reasoning_effort="low" and max_tokens cap.
+	SearchMode bool
+	// SearchQuery carries the raw search box query when SearchMode is enabled,
+	// so server-side pre-retrieval tokenizes the clean query rather than a wrapped prompt.
+	SearchQuery string
+	Who        store.Who
 	// Scope is the person's other projects (nil: the current project only).
 	Scope *Scope
 	// Docs is the loaded embedded/disk product documentation set (optional).

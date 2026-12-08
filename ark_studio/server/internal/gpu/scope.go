@@ -25,17 +25,38 @@ import (
 type Scope struct {
 	// All lifts the project filter (the unscoped methods, unit tests).
 	All bool
-	// Registered are the gpu_server names of the project's setup layers;
+	// Registered are the gpu_server names allowed for this request/viewer;
 	// matched case-insensitively after stripping.
 	Registered []string
 	// Admin sees connection details: org owner/admin, or local mode.
 	Admin bool
+	// AuthRequired indicates multi-user auth mode (affects default visibility
+	// badge when a server omits explicit scope).
+	AuthRequired bool
+	// CanSubmit / CanSubmitSet gate job submission when explicitly set in
+	// multi-user auth mode; zero value (CanSubmitSet == false) preserves
+	// backward-compatible behavior in unit tests.
+	CanSubmit    bool
+	CanSubmitSet bool
+}
+
+// MaySubmit reports whether this scope permits submitting GPU/compute jobs.
+func (sc Scope) MaySubmit() bool {
+	if sc.All || sc.Admin {
+		return true
+	}
+	if sc.CanSubmitSet {
+		return sc.CanSubmit
+	}
+	return true
 }
 
 // Unscoped is the pre-T-0018 behaviour: every server, every detail.
-func Unscoped() Scope { return Scope{All: true, Admin: true} }
+func Unscoped() Scope { return Scope{All: true, Admin: true, CanSubmit: true, CanSubmitSet: true} }
 
 const (
+	// CodeForbidden: caller is not allowed to submit GPU jobs.
+	CodeForbidden = "GPU_FORBIDDEN"
 	// CodeNotRegistered: a named server is not registered in this project
 	// (also used for names the server list does not know, so a member
 	// cannot tell the two apart).

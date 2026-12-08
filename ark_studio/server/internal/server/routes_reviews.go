@@ -21,6 +21,7 @@ import (
 	"strconv"
 
 	"arkstudio/go/internal/compat/pyjson"
+	"arkstudio/go/internal/org"
 	"arkstudio/go/internal/project"
 	"arkstudio/go/internal/store"
 )
@@ -111,6 +112,9 @@ func isReviewsPostPath(path string) bool {
 func (c *reqCtx) reviewsPost(path string) error {
 	p, err := c.require("write")
 	if err != nil {
+		return err
+	}
+	if err := c.requireCap(org.CapEditGraph); err != nil {
 		return err
 	}
 	s := p.Store

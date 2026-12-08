@@ -21,6 +21,7 @@ import (
 	"arkstudio/go/internal/org"
 	"arkstudio/go/internal/project"
 	"arkstudio/go/internal/resources"
+	"arkstudio/go/internal/sqlitedb"
 )
 
 var gpuPorted = []PortedRoute{
@@ -55,8 +56,27 @@ var gpuAdminGoOnly = []PortedRoute{
 func init() { GoOnlyRoutes = append(GoOnlyRoutes, gpuAdminGoOnly...) }
 
 var (
-	gpuServices sync.Map // *App -> *gpu.Service (App.gpu)
+	gpuServices      sync.Map // *App -> *gpu.Service (App.gpu)
+	gpuAccessLookups sync.Map // *App -> func(context.Context, string) (GPUAccessPolicy, bool, error)
 )
+
+// GPUAccessPolicy holds optional per-user GPU capability overrides (e.g. from
+// org capabilities) evaluated inside gpuAccessContext.
+type GPUAccessPolicy struct {
+	CanUseGPU         bool
+	AllowedGPUServers []string
+}
+
+// SetGPUAccessLookup installs an optional per-user GPU capability lookup hook
+// on App (pass nil to clear). Used to connect org-level user capabilities or
+// test overrides without coupling internal/gpu to internal/org.
+func (a *App) SetGPUAccessLookup(fn func(ctx context.Context, actor string) (GPUAccessPolicy, bool, error)) {
+	if fn == nil {
+		gpuAccessLookups.Delete(a)
+		return
+	}
+	gpuAccessLookups.Store(a, fn)
+}
 
 // gpu is App.gpu (GpuService), created with the App.
 func (a *App) gpu() *gpu.Service {
@@ -118,14 +138,18 @@ func mergeUniqueServerNames(groups ...[]string) []string {
 // single-user mode without auth, or an organization owner/admin (the role
 // org.requireOrgAdmin accepts).
 func (c *reqCtx) gpuAdmin() (bool, error) {
-	if c.app.Auth() == nil {
+	return c.app.isGPUOrgAdmin(c.ctx, c.actor())
+}
+
+func (a *App) isGPUOrgAdmin(ctx context.Context, actor string) (bool, error) {
+	if a.Auth() == nil {
 		return true, nil
 	}
-	actor := c.actor()
-	if actor == "" {
+	actor = strings.TrimSpace(actor)
+	if actor == "" || a.Org == nil {
 		return false, nil
 	}
-	role, ok, err := c.app.Org.RoleFor(c.ctx, actor)
+	role, ok, err := a.Org.RoleFor(ctx, actor)
 	if err != nil || !ok {
 		return false, err
 	}
@@ -133,24 +157,168 @@ func (c *reqCtx) gpuAdmin() (bool, error) {
 	return known && rank >= org.RoleRank["admin"], nil
 }
 
-// gpuScope is the GPU scope of project p for this request's viewer.
-func (c *reqCtx) gpuScope(p *project.Project) (gpu.Scope, error) {
-	admin, err := c.gpuAdmin()
+// gpuProjectAdmin reports whether the viewer is an org owner/admin, local mode
+// owner, or explicit admin of project p (used for GPU job cancel/logs auth).
+func (c *reqCtx) gpuProjectAdmin(p *project.Project) (bool, error) {
+	if c.app.Auth() == nil {
+		return true, nil
+	}
+	if admin, err := c.gpuAdmin(); err != nil || admin {
+		return admin, err
+	}
+	if p == nil || p.ID() == demoID || c.app.Org == nil {
+		return false, nil
+	}
+	actor := strings.TrimSpace(c.actor())
+	if actor == "" {
+		return false, nil
+	}
+	perm, err := c.app.Org.ProjectPermission(c.ctx, actor, p.ID())
+	if err != nil {
+		return false, err
+	}
+	rank, known := org.PermissionRank[perm]
+	return known && rank >= org.PermissionRank["admin"], nil
+}
+
+func (a *App) userTeams(ctx context.Context, actor string) []string {
+	actor = strings.TrimSpace(actor)
+	if actor == "" || a.Org == nil || a.Org.DB == nil {
+		return nil
+	}
+	var out []string
+	seen := map[string]bool{}
+	_ = a.Org.DB.Read(ctx, func(tx sqlitedb.Querier) error {
+		rows, err := sqlitedb.Query(ctx, tx,
+			"SELECT t.id, t.name FROM teams t JOIN team_members tm ON tm.team_id=t.id JOIN users u ON u.id=tm.user_id WHERE LOWER(u.username)=LOWER(?)",
+			actor)
+		if err != nil {
+			return err
+		}
+		for _, r := range rows {
+			for _, val := range []string{strings.TrimSpace(r.Str("id")), strings.TrimSpace(r.Str("name"))} {
+				if k := strings.ToLower(val); k != "" && !seen[k] {
+					seen[k] = true
+					out = append(out, val)
+				}
+			}
+		}
+		return nil
+	})
+	return out
+}
+
+// gpuAccessContext builds the authoritative GPU server policy context for
+// (projectID, actor). In local mode, access is open; in multi-user auth mode,
+// non-admin members default to CanUseGPU=false unless granted by the optional
+// capability lookup hook (or matched by explicit owner/users server policy).
+func (a *App) gpuAccessContext(ctx context.Context, projectID, actor string) (gpu.AccessContext, error) {
+	authRequired := a.Auth() != nil
+	isAdmin, err := a.isGPUOrgAdmin(ctx, actor)
+	if err != nil {
+		return gpu.AccessContext{}, err
+	}
+	var teams []string
+	if authRequired && strings.TrimSpace(actor) != "" {
+		teams = a.userTeams(ctx, actor)
+	}
+	canUseGPU := !authRequired || isAdmin
+	var allowedServers []string
+	if authRequired && !isAdmin && strings.TrimSpace(actor) != "" {
+		if raw, ok := gpuAccessLookups.Load(a); ok {
+			if fn, ok := raw.(func(context.Context, string) (GPUAccessPolicy, bool, error)); ok && fn != nil {
+				pol, found, err := fn(ctx, actor)
+				if err != nil {
+					return gpu.AccessContext{}, err
+				}
+				if found {
+					canUseGPU = pol.CanUseGPU
+					allowedServers = pol.AllowedGPUServers
+				}
+			}
+		} else if a.Org != nil && strings.TrimSpace(projectID) != "" {
+			caps, err := a.Org.ProjectCapabilities(ctx, actor, projectID)
+			if err != nil {
+				return gpu.AccessContext{}, err
+			}
+			canUseGPU = caps.UseGPU
+			allowedServers = caps.AllowedGPUServers
+		}
+	}
+	return gpu.AccessContext{
+		Actor:             strings.TrimSpace(actor),
+		IsOrgAdmin:        isAdmin,
+		UserTeams:         teams,
+		ProjectID:         projectID,
+		AuthRequired:      authRequired,
+		CanUseGPU:         canUseGPU,
+		AllowedGPUServers: allowedServers,
+	}, nil
+}
+
+func (a *App) eligibleSetupGPUServers(projectPath, actor string, ac gpu.AccessContext) []string {
+	if projectPath == "" {
+		return nil
+	}
+	if !ac.AuthRequired || ac.IsOrgAdmin {
+		projReg, actorReg := resources.RegisteredGPUServersFor(projectPath, actor)
+		return mergeUniqueServerNames(projReg, actorReg)
+	}
+	return resources.ConfirmedProjectGPUServers(projectPath)
+}
+
+// gpuScopeFor enforces gpu_servers.yaml policy as a HARD UPPER BOUND over
+// Setup registrations: Setup can only activate "project"-scoped servers (and
+// for non-admins only when project.json is admin-confirmed), never bypassing
+// "owner", "users", or "projects" restrictions.
+func (a *App) gpuScopeFor(ctx context.Context, projectID, projectPath, actor string) (gpu.Scope, error) {
+	ac, err := a.gpuAccessContext(ctx, projectID, actor)
 	if err != nil {
 		return gpu.Scope{}, err
 	}
-	var setupRegistered []string
-	var projectID string
+	eligibleSetup := a.eligibleSetupGPUServers(projectPath, actor, ac)
+	configured := a.gpu().AllowedConfiguredServers(ac, eligibleSetup)
+	allowOrgWorkers := !ac.AuthRequired || ac.IsOrgAdmin || ac.CanUseGPU
+	workers := a.visibleComputeWorkerNamesFor(actor, allowOrgWorkers)
+	registered := mergeUniqueServerNames(configured, workers)
+	canSubmit := !ac.AuthRequired || ac.IsOrgAdmin || ac.CanUseGPU || len(registered) > 0
+	return gpu.Scope{
+		Registered:   registered,
+		Admin:        ac.IsOrgAdmin,
+		AuthRequired: ac.AuthRequired,
+		CanSubmit:    canSubmit,
+		CanSubmitSet: true,
+	}, nil
+}
+
+// gpuScope is the GPU scope of project p for this request's viewer.
+func (c *reqCtx) gpuScope(p *project.Project) (gpu.Scope, error) {
+	projectID, projectPath := "", ""
 	if p != nil {
-		setupRegistered = resources.RegisteredGPUServers(p.Path)
-		projectID = p.ID()
+		projectID, projectPath = p.ID(), p.Path
 	}
-	registered := mergeUniqueServerNames(
-		setupRegistered,
-		c.app.gpu().AutoVisibleServers(projectID),
-		c.app.visibleComputeWorkerNames(c.workerOwner()),
-	)
-	return gpu.Scope{Registered: registered, Admin: admin}, nil
+	return c.app.gpuScopeFor(c.ctx, projectID, projectPath, c.actor())
+}
+
+// gpuDiscoverScope is the Setup discovery/verify scope of project p for this
+// request's viewer: non-admins never enumerate hidden owner-only, other-project,
+// or unconfirmed project-scoped servers.
+func (c *reqCtx) gpuDiscoverScope(p *project.Project) (gpu.Scope, error) {
+	projectID, projectPath := "", ""
+	if p != nil {
+		projectID, projectPath = p.ID(), p.Path
+	}
+	ac, err := c.app.gpuAccessContext(c.ctx, projectID, c.actor())
+	if err != nil {
+		return gpu.Scope{}, err
+	}
+	eligibleSetup := c.app.eligibleSetupGPUServers(projectPath, c.actor(), ac)
+	discoverable := c.app.gpu().DiscoverableServers(ac, eligibleSetup)
+	return gpu.Scope{
+		Registered:   discoverable,
+		Admin:        ac.IsOrgAdmin,
+		AuthRequired: ac.AuthRequired,
+	}, nil
 }
 
 // gpuScopeByID is gpuScope for a project id (an unknown id registers nothing).
@@ -162,21 +330,15 @@ func (c *reqCtx) gpuScopeByID(id string) (gpu.Scope, error) {
 	return c.gpuScope(p)
 }
 
-// gpuQueueScope is the queue worker's scope for a job (no request): the
-// servers registered by the job's project; nothing when the project cannot
-// be found (the job then stays queued).
+// gpuQueueScope is the queue worker's and session brief's scope for (projectID, owner):
+// enforces the exact same gpu_servers.yaml policy and personal worker scoping as HTTP.
 func (a *App) gpuQueueScope(projectID, owner string) gpu.Scope {
 	path := a.projectPathByID(context.Background(), projectID, owner)
-	var setupRegistered []string
-	if path != "" {
-		setupRegistered = resources.RegisteredGPUServers(path)
+	sc, err := a.gpuScopeFor(context.Background(), projectID, path, owner)
+	if err != nil {
+		return gpu.Scope{AuthRequired: a.Auth() != nil, CanSubmit: false, CanSubmitSet: true}
 	}
-	registered := mergeUniqueServerNames(
-		setupRegistered,
-		a.gpu().AutoVisibleServers(projectID),
-		a.visibleComputeWorkerNames(owner),
-	)
-	return gpu.Scope{Registered: registered}
+	return sc
 }
 
 // projectPathByID is projectByID without a request: the org registry, then
@@ -226,10 +388,12 @@ func (a *App) replayGPUTick() {
 // gpuHandlers is the GPU handler package bound to this server.
 func (c *reqCtx) gpuHandlers() gpuapi.Handlers {
 	return gpuapi.Handlers{
-		Svc:       c.app.gpu,
-		Scope:     c.gpuScope,
-		ScopeByID: c.gpuScopeByID,
-		IsAdmin:   c.gpuAdmin,
-		Wake:      func(_ api.Ctx, projectID, session string) gpu.Wake { return c.gpuWake(projectID, session) },
+		Svc:            c.app.gpu,
+		Scope:          c.gpuScope,
+		ScopeByID:      c.gpuScopeByID,
+		IsAdmin:        c.gpuAdmin,
+		IsProjectAdmin: c.gpuProjectAdmin,
+		AuthRequired:   func() bool { return c.app.Auth() != nil },
+		Wake:           func(_ api.Ctx, projectID, session string) gpu.Wake { return c.gpuWake(projectID, session) },
 	}
 }

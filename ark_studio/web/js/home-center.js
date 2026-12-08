@@ -40,6 +40,10 @@ import {
   CENTER_KINDS, centerEntries, entryCounts, filterByNeedsFilter, filterEntries, groupEntriesByKind, normalizeKind, normalizeMode, sortEntries,
   stepIndex, unitLinesIndex,
 } from "./home-center-model.js";
+import { createBookmarksPanelController } from "./feed/feed-bookmarks-view.js";
+import { createHistoryPanelController } from "./feed/feed-history-view.js";
+
+const panelUtilityTab = new Map(); // panelKey -> "" | "bookmarks" | "history"
 
 const KIND_ICON = { decision: "target", review: "check", assigned: "user", reply: "reply", session: "cpu" };
 const PREFS = "ark.homeCenter";
@@ -265,7 +269,21 @@ export function homeCenterPanel(ctx, opts = {}) {
   const unreadNotices = shown.filter((e) => (e.kind === "reply" || e.kind === "assigned") && e.new).map((e) => e.key);
 
   // Head: title + bubble, kind filter, layout switch, links.
-  const chip = (kind) => kindChip(kind, counts, prefs.kind, (next) => set({ kind: next }));
+  const activeUtil = panelUtilityTab.get(panelKey) || "";
+  const chip = (kind) => kindChip(kind, counts, activeUtil ? "" : prefs.kind, (next) => { panelUtilityTab.delete(panelKey); set({ kind: next }); });
+  const utilBtn = (tab, ic, titleKey) => h("button", {
+    type: "button",
+    class: `hc-chip hc-chip-icon${activeUtil === tab ? " on" : ""}`,
+    "aria-pressed": String(activeUtil === tab),
+    dataset: { kind: tab },
+    title: t(titleKey),
+    "aria-label": t(titleKey),
+    onclick: () => {
+      if (activeUtil === tab) panelUtilityTab.delete(panelKey);
+      else panelUtilityTab.set(panelKey, tab);
+      rerender();
+    },
+  }, icon(activeUtil === tab && ic === "star" ? "starFilled" : ic, "xs"));
   const reviewable = (S.needsYou || []).filter((item) => item.status === "review" && item.kind !== "review_group" && item.type !== "decision");
   const panel = h("section", { class: `panel needs-panel hc-panel${opts.inReview ? " review-board" : ""}`, "aria-label": t("needs.title"), tabindex: "-1", dataset: { mode: prefs.mode, kind: prefs.kind, hcProject: panelKey } },
     h("div", { class: "panel-head hc-head" },
@@ -280,7 +298,10 @@ export function homeCenterPanel(ctx, opts = {}) {
     // icon and count when very narrow).
     h("div", { class: "hc-bar" },
       opts.barLead ? opts.barLead([...needsShown, ...noticesShown]) : null,
-      h("div", { class: "hc-chips", role: "toolbar", "aria-label": t("mb.filter") }, ["all", ...CENTER_KINDS].map(chip)))); // i18n-ignore: kind ids, labels from t()
+      h("div", { class: "hc-chips", role: "toolbar", "aria-label": t("mb.filter") },
+        ...["all", ...CENTER_KINDS].map(chip),
+        utilBtn("bookmarks", "star", "bookmarks.tab_title"),
+        utilBtn("history", "clock", "history.tab_title")))); // i18n-ignore: kind ids, labels from t()
   // Row 2: Needs you's filters, then the layout switch (its tooltip names
   // the keys: j / k, Enter, Ctrl+Enter) and, by line, the fold buttons.
   const tools = h("div", { class: "hc-tools" });
@@ -296,6 +317,22 @@ export function homeCenterPanel(ctx, opts = {}) {
   const after = opts.afterTools ? opts.afterTools([...needsShown, ...noticesShown]) : null;
   if (after) panel.appendChild(after);
   for (const row of opts.lead || []) if (row) panel.appendChild(row);
+
+  if (activeUtil === "bookmarks" || activeUtil === "history") {
+    const pid = String(ctx.projectId || ctx.S?.project?.id || "");
+    const ctrl = activeUtil === "bookmarks"
+      ? createBookmarksPanelController({
+        ctx, projectScoped: true, getCurrentProjectId: () => pid,
+        targetCtxFor: () => ctx, onOpenUnit: (u) => u?.uid && ctx.openUnit?.(u.uid),
+      })
+      : createHistoryPanelController({
+        projectScoped: true, getCurrentProjectId: () => pid,
+        onOpenUnit: (u) => u?.uid && ctx.openUnit?.(u.uid),
+      });
+    panel.appendChild(ctrl.element);
+    ctrl.ensureLoaded();
+    return panel;
+  }
 
   // Seen marks for the decisions and reviews on screen (the badge; replies
   // are read only with their own notice).

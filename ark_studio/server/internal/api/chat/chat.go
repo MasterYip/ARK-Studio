@@ -498,7 +498,7 @@ func (h *Handlers) Stream(c api.Ctx) error {
 	if host != "" {
 		baseURL = "http://" + host
 	}
-	if pyjson.Truthy(body.Value("ephemeral")) {
+	if pyjson.Truthy(body.Value("ephemeral")) || isSearchMode(body) {
 		writeLine, stopPing := startNDJSONWriter(c)
 		defer stopPing()
 		emit := func(event *pyjson.Object) { writeLine(pyjson.Dumps(event)) }
@@ -641,6 +641,10 @@ func (h *Handlers) chatEphemeralStream(c api.Ctx, body *pyjson.Object, baseURL s
 	env := h.chatEnv(c.RequestContext(), c, p, body, config, baseURL, who)
 	env.Attachments = atts
 	env.Ephemeral = true
+	env.SearchMode = isSearchMode(body)
+	if env.SearchMode {
+		env.SearchQuery = searchQueryFromBody(body)
+	}
 	result, err := env.Stream(message, emit)
 	if err != nil {
 		if mapped := chatErr(err); isValueOrStore(mapped) {
@@ -654,6 +658,9 @@ func (h *Handlers) chatEphemeralStream(c api.Ctx, body *pyjson.Object, baseURL s
 		return err
 	}
 	meta.Set("stream", true).Set("ephemeral", true).Set("reasoning", orEmptyStr(result.Value("reasoning")))
+	if env.SearchMode {
+		meta.Set("mode", "search")
+	}
 	answer := ""
 	if v := result.Value("message"); pyjson.Truthy(v) {
 		answer = pyjson.Str(v)
@@ -718,19 +725,6 @@ func (h *Handlers) Steer(c api.Ctx, body *pyjson.Object) error {
 	run.Publish(pyjson.NewObject("type", "steer_queued", "user", userMsg, "message", message, "stream_id", run.ID))
 	c.OK(pyjson.NewObject("ok", true, "steered", true, "stream_id", run.ID, "user", userMsg))
 	return nil
-}
-
-func orEmptyStr(v any) string {
-	if pyjson.Truthy(v) {
-		return pyjson.Str(v)
-	}
-	return ""
-}
-
-func isValueOrStore(err error) bool {
-	var ve *pyerr.ValueError
-	var se *store.Error
-	return errors.As(err, &ve) || errors.As(err, &se)
 }
 
 func infohubErr(err error, post bool) error {

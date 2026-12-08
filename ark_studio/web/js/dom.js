@@ -339,7 +339,7 @@ function htmlNodes(source, opts, slots = []) {
     }
     if (resolved.kind === "media") link.dataset.mediaId = resolved.mediaId;
   }
-  for (const table of fragment.querySelectorAll("table")) table.classList.add("md-table");
+  for (const table of [...fragment.querySelectorAll("table")]) { table.classList.add("md-table"); if (!table.parentElement?.classList?.contains("md-table-wrap")) { const wrap = h("div", { class: "md-table-wrap" }); table.replaceWith(wrap); wrap.appendChild(table); } }
   return fragment;
 }
 
@@ -358,11 +358,11 @@ function inlineTokenNodes(token, opts) {
   if (token.type === "del") return [h("del", null, children())];
   if (token.type === "br") return [h("br")];
   if (token.type === "codespan") {
-    // `task:...` in code is still a task-space link (agents often quote paths).
+    // Backtick-quoted task: paths, standalone unit refs (`F-0094`), and web URLs stay clickable.
     const task = /^task:\S+$/i.test(token.text) ? richUrl(token.text, opts) : null;
     if (task?.kind === "task") return [taskLink(task, [h("code", null, token.text)])];
-    // Backtick-quoted web URLs (`https://...`, `www....`, `host:port`, `github.com/a/b`)
-    // are clickable external links too (agents and people frequently quote URLs in code spans).
+    const uidParts = bareUnitRefs(String(token.text || "").trim());
+    if (uidParts.length === 1 && typeof uidParts[0] !== "string") return [unitReference(uidParts[0].ref)];
     const webHref = standaloneWebUrl(token.text);
     if (webHref) {
       return [h("a", {

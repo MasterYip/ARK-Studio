@@ -125,15 +125,32 @@ func repeatMarks(n int) string { return sqlitedb.Marks(n) }
 
 // where is Store._where.
 func (s *Store) where(ctx context.Context, q sqlitedb.Querier, f Filters) (string, []any, error) {
+	return s.whereWithSearch(ctx, q, f, nil)
+}
+
+func (s *Store) whereWithSearch(ctx context.Context, q sqlitedb.Querier, f Filters, precomputedSearchIDs *[]int64) (string, []any, error) {
 	clauses := []string{"u.archived=0"}
 	var args []any
 	if f.TypesNone {
 		clauses = append(clauses, "0")
 	}
-	if text := pytext.Strip(strOrEmpty(f.Q)); text != "" {
-		like := "%" + text + "%"
-		clauses = append(clauses, "(u.title LIKE ? OR u.body LIKE ? OR u.uid LIKE ?)")
-		args = append(args, like, like, like)
+	if sq := ParseSearchQuery(strOrEmpty(f.Q)); !sq.Empty() {
+		var ids []int64
+		if precomputedSearchIDs != nil {
+			ids = *precomputedSearchIDs
+		} else {
+			var err error
+			ids, _, err = s.searchScoredUnits(ctx, q, sq)
+			if err != nil {
+				return "", nil, err
+			}
+		}
+		if len(ids) == 0 {
+			clauses = append(clauses, "0")
+		} else {
+			clauses = append(clauses, "u.id IN (SELECT value FROM json_each(?))")
+			args = append(args, string(pyjson.Dumps(ids)))
+		}
 	}
 	types, origins := truthyItems(f.Types), truthyItems(f.Origins)
 	switch {
@@ -374,11 +391,18 @@ func (s *Store) ListUnits(ctx context.Context, f Filters, includeFacets bool) (*
 }
 
 func (s *Store) listUnits(ctx context.Context, q sqlitedb.Querier, f Filters, includeFacets bool) (*pyjson.Object, error) {
-	where, args, err := s.where(ctx, q, f)
-	if err != nil {
-		return nil, err
+	sq := ParseSearchQuery(strOrEmpty(f.Q))
+	var preSearchIDs *[]int64
+	var scoreMap map[int64]float64
+	if !sq.Empty() {
+		ids, scores, err := s.searchScoredUnits(ctx, q, sq)
+		if err != nil {
+			return nil, err
+		}
+		preSearchIDs = &ids
+		scoreMap = scores
 	}
-	totalRow, _, err := sqlitedb.QueryOne(ctx, q, "SELECT COUNT(*) n FROM units u WHERE "+where, args...)
+	where, args, err := s.whereWithSearch(ctx, q, f, preSearchIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -388,10 +412,70 @@ func (s *Store) listUnits(ctx context.Context, q sqlitedb.Querier, f Filters, in
 	}
 	limit = clamp(limit, 1, 1000)
 	offset := max(0, f.Offset)
-	rows, err := sqlitedb.Query(ctx, q, "SELECT u.* FROM units u WHERE "+where+" ORDER BY "+order(f.Sort)+" LIMIT ? OFFSET ?",
-		append(append([]any{}, args...), limit, offset)...)
-	if err != nil {
-		return nil, err
+
+	var totalVal any
+	var rows []sqlitedb.Row
+	rankByRelevance := !sq.Empty() && (f.Sort == "" || f.Sort == "updated" || f.Sort == "relevance")
+	if rankByRelevance {
+		idRows, err := sqlitedb.Query(ctx, q, "SELECT u.id, u.updated_at FROM units u WHERE "+where, args...)
+		if err != nil {
+			return nil, err
+		}
+		type rankedRow struct {
+			id        int64
+			score     float64
+			updatedAt string
+		}
+		ranked := make([]rankedRow, len(idRows))
+		for i, r := range idRows {
+			id := r.Int("id")
+			ranked[i] = rankedRow{id: id, score: scoreMap[id], updatedAt: r.Str("updated_at")}
+		}
+		sort.Slice(ranked, func(i, j int) bool {
+			if ranked[i].score != ranked[j].score {
+				return ranked[i].score > ranked[j].score
+			}
+			if ranked[i].updatedAt != ranked[j].updatedAt {
+				return ranked[i].updatedAt > ranked[j].updatedAt
+			}
+			return ranked[i].id > ranked[j].id
+		})
+		totalVal = int64(len(ranked))
+		start := int(offset)
+		if start < len(ranked) {
+			end := min(len(ranked), start+int(limit))
+			pageIDs := make([]int64, end-start)
+			for i, r := range ranked[start:end] {
+				pageIDs[i] = r.id
+			}
+			fetched, err := sqlitedb.Query(ctx, q,
+				"SELECT u.* FROM units u WHERE u.id IN (SELECT value FROM json_each(?))",
+				string(pyjson.Dumps(pageIDs)))
+			if err != nil {
+				return nil, err
+			}
+			byID := make(map[int64]sqlitedb.Row, len(fetched))
+			for _, r := range fetched {
+				byID[r.Int("id")] = r
+			}
+			rows = make([]sqlitedb.Row, 0, len(pageIDs))
+			for _, id := range pageIDs {
+				if r, ok := byID[id]; ok {
+					rows = append(rows, r)
+				}
+			}
+		}
+	} else {
+		totalRow, _, err := sqlitedb.QueryOne(ctx, q, "SELECT COUNT(*) n FROM units u WHERE "+where, args...)
+		if err != nil {
+			return nil, err
+		}
+		totalVal = totalRow.Get("n")
+		rows, err = sqlitedb.Query(ctx, q, "SELECT u.* FROM units u WHERE "+where+" ORDER BY "+order(f.Sort)+" LIMIT ? OFFSET ?",
+			append(append([]any{}, args...), limit, offset)...)
+		if err != nil {
+			return nil, err
+		}
 	}
 	items, err := s.hydrate(ctx, q, rows, true)
 	if err != nil {
@@ -404,9 +488,9 @@ func (s *Store) listUnits(ctx context.Context, q sqlitedb.Querier, f Filters, in
 			item.Set("body_truncated", pytext.Len(body) > 240)
 		}
 	}
-	out := pyjson.NewObject("items", items, "total", totalRow.Get("n"), "limit", limit, "offset", offset)
+	out := pyjson.NewObject("items", items, "total", totalVal, "limit", limit, "offset", offset)
 	if includeFacets {
-		facets, err := s.facets(ctx, q, f)
+		facets, err := s.facetsWithSearch(ctx, q, f, preSearchIDs)
 		if err != nil {
 			return nil, err
 		}
@@ -419,6 +503,10 @@ var reservedNS = map[string]bool{"type": true, "status": true, "importance": tru
 
 // facets is Store.facets.
 func (s *Store) facets(ctx context.Context, q sqlitedb.Querier, base Filters) (*pyjson.Object, error) {
+	return s.facetsWithSearch(ctx, q, base, nil)
+}
+
+func (s *Store) facetsWithSearch(ctx context.Context, q sqlitedb.Querier, base Filters, preSearchIDs *[]int64) (*pyjson.Object, error) {
 	countMap := func(query string, args []any, key string) (*pyjson.Object, error) {
 		rows, err := sqlitedb.Query(ctx, q, query, args...)
 		o := pyjson.NewObject()
@@ -429,25 +517,25 @@ func (s *Store) facets(ctx context.Context, q sqlitedb.Querier, base Filters) (*
 	}
 	ft := base
 	ft.Types, ft.TypesNone = nil, false
-	typeWhere, typeArgs, err := s.where(ctx, q, ft)
+	typeWhere, typeArgs, err := s.whereWithSearch(ctx, q, ft, preSearchIDs)
 	if err != nil {
 		return nil, err
 	}
 	fs := base
 	fs.Statuses = nil
-	statusWhere, statusArgs, err := s.where(ctx, q, fs)
+	statusWhere, statusArgs, err := s.whereWithSearch(ctx, q, fs, preSearchIDs)
 	if err != nil {
 		return nil, err
 	}
 	fi := base
 	fi.Importance = nil
-	impWhere, impArgs, err := s.where(ctx, q, fi)
+	impWhere, impArgs, err := s.whereWithSearch(ctx, q, fi, preSearchIDs)
 	if err != nil {
 		return nil, err
 	}
 	fg := base
 	fg.Tags, fg.TagsUnset = nil, nil
-	tagWhere, tagArgs, err := s.where(ctx, q, fg)
+	tagWhere, tagArgs, err := s.whereWithSearch(ctx, q, fg, preSearchIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -547,7 +635,7 @@ func (s *Store) facets(ctx context.Context, q sqlitedb.Querier, base Filters) (*
 	}
 	fa := base
 	fa.Assignees = nil
-	whereA, argsA, err := s.where(ctx, q, fa)
+	whereA, argsA, err := s.whereWithSearch(ctx, q, fa, preSearchIDs)
 	if err != nil {
 		return nil, err
 	}

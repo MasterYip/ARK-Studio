@@ -133,18 +133,26 @@ test("getting-started card: done state, then gone 3 days after the last step", (
 
 test("checklist items tick from existing data", () => {
   const empty = checklistItems({ stats: { total: 1, by_type: { note: 1 } } });
-  assert.deepEqual(empty.map((i) => [i.id, i.done]), [["question", false], ["agent", false], ["plan", false], ["accept", false]]);
+  assert.deepEqual(empty.map((i) => [i.id, i.done]), [
+    ["idea_team", false], ["plan", false], ["accept", false],
+    ["tutorial", false], ["assistant", false], ["session", false],
+  ]);
   const busy = checklistItems({
-    stats: { by_type: { question: 1, task: 2 }, by_status: { done: 1 } },
-    connection: { state: "connected" }, team: true,
-    members: [{ username: "a", member: true }, { username: "b", member: true }],
+    stats: { by_type: { question: 1, task: 2 }, by_status: { active: 1, done: 1 } },
+    connection: { state: "connected" },
+    milestones: { tutorial: true, assistant: true },
+    sessionsCount: 1,
   });
-  assert.deepEqual(busy.map((i) => [i.id, i.done]), [["question", true], ["agent", true], ["plan", true], ["accept", true], ["invite", true]]);
-  assert.equal(busy.at(-1).optional, true);
-  // A token that was only used ("signed in") is not a connected agent yet.
-  assert.equal(checklistItems({ connection: { state: "signed_in" } })[1].done, false);
-  // An idea counts as the written-down question too.
-  assert.equal(checklistItems({ stats: { by_type: { idea: 1 } } })[0].done, true);
+  assert.deepEqual(busy.map((i) => [i.id, i.done]), [
+    ["idea_team", true], ["plan", true], ["accept", true],
+    ["tutorial", true], ["assistant", true], ["session", true],
+  ]);
+  // Idea alone without connected agent or plan does not complete idea_team yet.
+  assert.equal(checklistItems({ stats: { by_type: { idea: 1 } }, connection: { state: "signed_in" } })[0].done, false);
+  // Idea + connected agent completes idea_team.
+  assert.equal(checklistItems({ stats: { by_type: { idea: 1 } }, connection: { state: "connected" } })[0].done, true);
+  // Assistant ready ticks assistant even without manual milestone.
+  assert.equal(checklistItems({ assistantReady: true })[4].done, true);
 });
 
 test("the Welcome shows once, only on an example or an empty project", () => {

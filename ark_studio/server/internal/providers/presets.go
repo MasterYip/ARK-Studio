@@ -273,10 +273,7 @@ func Available(preset *pyjson.Object) bool {
 		return false
 	}
 	program := cmd[0]
-	if pyos.HasDirPart(program) {
-		return pyos.IsFile(program)
-	}
-	return pyos.Which(program, "", false) != ""
+	return ResolveProgram(program) != ""
 }
 
 // ShellCommand is platform_support.shell_command() (interactive mode).

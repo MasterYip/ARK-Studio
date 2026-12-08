@@ -1204,7 +1204,7 @@ func providerPath() string {
 	}
 	home := pyos.Home()
 	var parts []string
-	for _, p := range []string{filepath.Join(home, ".local", "bin"), filepath.Join(home, "bin"), "/snap/bin", "/usr/local/bin"} {
+	for _, p := range []string{filepath.Join(home, ".local", "bin"), filepath.Join(home, "bin"), filepath.Join(home, ".npm-global", "bin"), "/snap/bin", "/usr/local/bin"} {
 		if pyos.IsDir(p) {
 			parts = append(parts, p)
 		}

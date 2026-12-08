@@ -21,8 +21,10 @@ type nodeField struct {
 }
 
 type nodeRow struct {
-	head   *pyjson.Object
-	fields []nodeField
+	uid         string
+	visibleTags []string
+	head        *pyjson.Object
+	fields      []nodeField
 }
 
 // nodeRows is _node_rows: non-archived nodes, most recently updated first,
@@ -112,7 +114,7 @@ func nodeRows(ctx context.Context, db *sqlitedb.DB) ([]nodeRow, error) {
 		}
 		head := pyjson.NewObject("id", u.id, "uid", nullable(u.uid), "type", nullable(u.typ),
 			"title", nullable(u.title), "status", u.status)
-		out = append(out, nodeRow{head, fields})
+		out = append(out, nodeRow{u.uid.String, visible, head, fields})
 	}
 	return out, nil
 }
@@ -123,6 +125,9 @@ func IterNodes(ctx context.Context, db *sqlitedb.DB, query string, o Options, ca
 	re, err := BuildMatcher(query, o)
 	if err != nil {
 		return nil, err
+	}
+	if !o.Regex && !o.Word {
+		return iterNodesFuzzy(ctx, db, query, o.Case, cancelled, emit)
 	}
 	started := time.Now()
 	rows, err := nodeRows(ctx, db)
@@ -198,6 +203,9 @@ func Nodes(ctx context.Context, db *sqlitedb.DB, query string, o Options) (*pyjs
 	out := pyjson.NewObject("query", summary.Value("query"), "nodes", nodes)
 	for _, k := range []string{"total", "truncated", "timed_out", "elapsed_ms"} {
 		out.Set(k, summary.Value(k))
+	}
+	if summary.Has("total_nodes") {
+		out.Set("total_nodes", summary.Value("total_nodes"))
 	}
 	return out, nil
 }

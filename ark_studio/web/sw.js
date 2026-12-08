@@ -7,12 +7,20 @@
 // The shell list is intentionally explicit.  A Python test compares it with the
 // files under web/js so a new module cannot silently be missing from offline
 // mode.  Bump CACHE_VERSION whenever the shell changes.
-const CACHE_VERSION = "ark-shell-v656";
+const CACHE_VERSION = "ark-shell-v680";
 const SHELL_ASSETS = [
   "./vendor/dompurify/purify.es.js",
   "./vendor/marked/marked.esm.js",
   "./js/rich-html.js",
   "./js/markdown.js",
+  "./js/inline-md.js",
+  "./js/bookmarks-model.js",
+  "./js/bookmark-picker.js",
+  "./js/feed/feed-bookmarks-view.js",
+  "./js/feed/feed-hydrator.js",
+  "./js/feed/feed-history-view.js",
+  "./js/feed/feed-marker-filter.js",
+  "./js/views/setup-compute-card.js",
   "./js/node-history.js",
   "./js/history-diff.js",
   "./js/history-diff-view.js",
@@ -39,6 +47,7 @@ const SHELL_ASSETS = [
   "./brand/icon-maskable-512.png",
   "./css/color-tokens.css",
   "./css/app.css",
+  "./css/bookmarks.css",
   "./css/notifications.css",
   "./css/login.css",
   "./css/startup.css",
@@ -259,6 +268,7 @@ const SHELL_ASSETS = [
   "./js/agent-questions-ui.js",
   "./js/gpu-model.js",
   "./js/gpu-panel.js",
+  "./js/views/gpu-admin-modal.js",
   "./js/session-workspace.js",
   "./js/session-handoff.js",
   "./js/session-sidebar.js",

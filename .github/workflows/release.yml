@@ -17,10 +17,9 @@ name: Release
 
 on:
   push:
-    # Release builds for minor versions only (v2.1.0, v2.2.0, and their
-    # pre-releases like v2.1.0-rc.1). Patch versions (v2.0.1) don't build;
-    # run this workflow by hand if one ever needs packages.
-    tags: ["v*.*.0", "v*.*.0-*"]
+    # Release builds for all semantic versions (major, minor, and patch, e.g.
+    # v2.3.5, v2.4.0) and their pre-releases (e.g. v2.3.6-rc.1).
+    tags: ["v*.*.*", "v*.*.*-*"]
   workflow_dispatch:
 
 permissions:

@@ -186,6 +186,9 @@ func (c *reqCtx) projectInvitesGet(m []string) error {
 	if err != nil {
 		return err
 	}
+	if err := c.requireProjectCap(m[1], org.CapManageMembers); err != nil {
+		return err
+	}
 	return c.invitesReply(actor, m[1])
 }
 
@@ -196,6 +199,9 @@ func (c *reqCtx) projectInvitesPost(m []string) error {
 		return err
 	}
 	projectID := m[1]
+	if err := c.requireProjectCap(projectID, org.CapManageMembers); err != nil {
+		return err
+	}
 	invite, token, activity, err := c.app.Org.CreateInvite(c.ctx, actor, projectID, c.body)
 	if err != nil {
 		return orgErr(err)
@@ -211,6 +217,9 @@ func (c *reqCtx) projectInviteRevoke(m []string) error {
 		return err
 	}
 	projectID := m[1]
+	if err := c.requireProjectCap(projectID, org.CapManageMembers); err != nil {
+		return err
+	}
 	activity, err := c.app.Org.RevokeInvite(c.ctx, actor, projectID, m[2])
 	if err != nil {
 		return orgErr(err)

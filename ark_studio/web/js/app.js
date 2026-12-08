@@ -2461,7 +2461,7 @@ function paintFiltersNow() {
 
 function syncImmersiveMode() {
   const onboardingLocked = document.documentElement?.dataset?.onboardingLock === "1";
-  setImmersiveMode(S.tab === "myboard" || onboardingLocked);
+  setImmersiveMode(S.tab === "myboard" || S.tab === "home" || onboardingLocked);
 }
 window.addEventListener("ark:onboarding-lock", () => syncImmersiveMode());
 

@@ -152,11 +152,12 @@ func (c *reqCtx) sessionPayload() (*pyjson.Object, error) {
 		return pyjson.NewObject("required", false, "authenticated", true, "local", true, "user", org.LocalUsername,
 			"role", "owner", "is_admin", true, "is_owner", true,
 			"org", pyjson.NewObject("id", c.app.Org.OrgID(c.ctx), "name", orgRow.Get("name")),
-			"project_permission", "admin", "cache_id", c.cacheIdentity()), nil
+			"project_permission", "admin", "project_capabilities", org.AllCapabilities().Object(),
+			"cache_id", c.cacheIdentity()), nil
 	}
 	if c.session == nil {
 		return pyjson.NewObject("required", true, "authenticated", false, "local", false, "user", nil, "role", nil,
-			"is_admin", false, "is_owner", false, "org", nil, "project_permission", nil), nil
+			"is_admin", false, "is_owner", false, "org", nil, "project_permission", nil, "project_capabilities", nil), nil
 	}
 	roleText, ok, err := c.app.Org.RoleFor(c.ctx, c.session.Username)
 	if err != nil {
@@ -170,10 +171,14 @@ func (c *reqCtx) sessionPayload() (*pyjson.Object, error) {
 	if err != nil {
 		return nil, err
 	}
+	var caps any
+	if perm != nil {
+		caps = c.projectCaps().Object()
+	}
 	return pyjson.NewObject("required", true, "authenticated", true, "local", false, "user", c.session.Username,
 		"role", role, "is_admin", ok && org.RoleRank[roleText] >= org.RoleRank["admin"], "is_owner", ok && roleText == "owner",
 		"org", pyjson.NewObject("id", orgRow.Get("id"), "name", orgRow.Get("name")), "project_permission", perm,
-		"cache_id", c.cacheIdentity()), nil
+		"project_capabilities", caps, "cache_id", c.cacheIdentity()), nil
 }
 
 // profilePayload is App.profile_payload.
@@ -239,6 +244,11 @@ func (c *reqCtx) bootstrap() (*pyjson.Object, error) {
 		return nil, err
 	}
 	payload.Set("projects", projects).Set("session", session)
+	if p != nil {
+		payload.Set("project_capabilities", c.projectCapsFor(p.ID()).Object())
+	} else {
+		payload.Set("project_capabilities", nil)
+	}
 	if actor := c.actor(); actor != "" {
 		overview, err := c.app.Org.OrgOverview(c.ctx, actor)
 		if err != nil {

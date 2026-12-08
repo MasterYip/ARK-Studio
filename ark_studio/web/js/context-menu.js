@@ -52,7 +52,8 @@ function onKey(event) {
     closeContextMenu();
     return;
   }
-  // Arrow keys walk the menu's own items (keyboard-opened menus).
+  // Arrow keys walk the menu's own items (keyboard-opened menus); leave inputs alone.
+  if (document.activeElement?.tagName === "INPUT") return;
   if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key) || !active?.contains(document.activeElement)) return;
   const items = [...active.querySelectorAll(":scope > button:not([disabled])")];
   if (!items.length) return;
@@ -65,6 +66,8 @@ function onKey(event) {
 
 function itemButton(item, close) {
   const hasChildren = Array.isArray(item.children) && item.children.length;
+  const hasSubPanel = typeof item.renderSubPanel === "function";
+  const hasSub = hasChildren || hasSubPanel;
   const button = h("button", {
     class: `graph-menu-item ${item.danger ? "danger" : ""}`.trim(),
     type: "button", role: item.checked !== undefined ? "menuitemradio" : "menuitem", disabled: item.disabled,
@@ -72,7 +75,7 @@ function itemButton(item, close) {
     "aria-checked": item.checked !== undefined ? String(Boolean(item.checked)) : undefined,
     onclick: (event) => {
       event.stopPropagation();
-      if (hasChildren) return;
+      if (hasSub) return;
       try {
         item.onClick?.();
       } finally {
@@ -82,11 +85,27 @@ function itemButton(item, close) {
     onmouseenter: (event) => {
       const menu = event.currentTarget.closest(".graph-menu");
       menu?.querySelectorAll(".graph-menu-sub").forEach((sub) => sub.remove());
-      if (!hasChildren) return;
-      const sub = buildMenu(item.children, closeContextMenu);
+      if (!hasSub) return;
+      const sub = hasSubPanel ? item.renderSubPanel({ close: closeContextMenu }) : buildMenu(item.children, closeContextMenu);
       sub.classList.add("graph-menu-sub");
-      event.currentTarget.appendChild(sub);
       const rect = event.currentTarget.getBoundingClientRect();
+      if (hasSubPanel && menu) {
+        menu.appendChild(sub);
+        sub.style.top = `${event.currentTarget.offsetTop - 4}px`;
+        sub.style.left = "calc(100% + 2px)";
+        sub.style.right = "";
+        const subRect = sub.getBoundingClientRect();
+        if (rect.right + subRect.width > window.innerWidth - 4) {
+          sub.style.left = "";
+          sub.style.right = "calc(100% + 2px)";
+        }
+        if (subRect.bottom > window.innerHeight - 4) {
+          const overflow = subRect.bottom - (window.innerHeight - 8);
+          sub.style.top = `${Math.max(-menu.getBoundingClientRect().top + 8, event.currentTarget.offsetTop - 4 - overflow)}px`;
+        }
+        return;
+      }
+      event.currentTarget.appendChild(sub);
       const subRect = sub.getBoundingClientRect();
       if (rect.right + subRect.width > window.innerWidth - 4) sub.style.right = "100%";
       if (rect.top + subRect.height > window.innerHeight - 4) sub.style.top = "auto";
@@ -98,7 +117,7 @@ function itemButton(item, close) {
     h("span", { class: "graph-menu-label" }, item.label,
       item.hint ? h("span", { class: "graph-menu-hint" }, ` · ${item.hint}`) : null),
     item.shortcut ? h("kbd", null, item.shortcut) : null,
-    hasChildren ? h("span", { class: "graph-menu-arrow" }, "›") : null);
+    hasSub ? h("span", { class: "graph-menu-arrow" }, "›") : null);
   return button;
 }
 

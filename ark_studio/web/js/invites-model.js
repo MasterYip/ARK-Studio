@@ -5,6 +5,60 @@
 // parameters, so the model needs no DOM and no loaded dictionary.
 
 export const INVITE_PERMISSIONS = ["read", "write", "admin"];
+export const CAPABILITY_KEYS = ["edit_graph", "edit_files", "run_agents", "use_gpu", "manage_project", "manage_members"];
+export const DEFAULT_CAPABILITIES = {
+  read: { edit_graph: false, edit_files: false, run_agents: false, use_gpu: false, manage_project: false, manage_members: false, allowed_gpu_servers: [] },
+  write: { edit_graph: true, edit_files: true, run_agents: true, use_gpu: false, manage_project: false, manage_members: false, allowed_gpu_servers: [] },
+  admin: { edit_graph: true, edit_files: true, run_agents: true, use_gpu: true, manage_project: true, manage_members: true, allowed_gpu_servers: [] },
+};
+
+/** Resolve effective capabilities from a preset permission plus optional overrides. */
+export function resolvePresetCapabilities(permission, overrides = null) {
+  const base = { ...(DEFAULT_CAPABILITIES[permission] || DEFAULT_CAPABILITIES.read), allowed_gpu_servers: [] };
+  if (!overrides || typeof overrides !== "object") return base;
+  for (const key of CAPABILITY_KEYS) {
+    if (typeof overrides[key] === "boolean") base[key] = overrides[key];
+  }
+  if (Array.isArray(overrides.allowed_gpu_servers)) {
+    base.allowed_gpu_servers = overrides.allowed_gpu_servers.map((s) => String(s || "").trim()).filter(Boolean);
+  }
+  return base;
+}
+
+/** Compute minimal capability overrides relative to preset defaults (null if default). */
+export function diffCapabilitiesFromPreset(permission, caps) {
+  const defaults = DEFAULT_CAPABILITIES[permission] || DEFAULT_CAPABILITIES.read;
+  const out = {};
+  for (const key of CAPABILITY_KEYS) {
+    if (typeof caps?.[key] === "boolean" && caps[key] !== defaults[key]) out[key] = caps[key];
+  }
+  const servers = Array.isArray(caps?.allowed_gpu_servers)
+    ? caps.allowed_gpu_servers.map((s) => String(s || "").trim()).filter(Boolean)
+    : [];
+  if (servers.length) out.allowed_gpu_servers = servers;
+  return Object.keys(out).length ? out : null;
+}
+
+/** Compact summary badges describing non-default or notable capabilities. */
+export function capabilityBadges(permission, caps) {
+  const eff = resolvePresetCapabilities(permission, caps);
+  const badges = [];
+  if (eff.use_gpu) {
+    badges.push(eff.allowed_gpu_servers.length
+      ? ["cap.badge.gpu_subset", { servers: eff.allowed_gpu_servers.join(", ") }, "ok"]
+      : ["cap.badge.gpu_on", {}, "ok"]);
+  } else if (permission === "write") {
+    badges.push(["cap.badge.gpu_off", {}, ""]);
+  }
+  if (permission !== "read") {
+    if (!eff.edit_graph) badges.push(["cap.badge.no_graph", {}, "warn"]);
+    if (!eff.edit_files) badges.push(["cap.badge.no_files", {}, "warn"]);
+    if (!eff.run_agents) badges.push(["cap.badge.no_agents", {}, "warn"]);
+  }
+  if (permission === "write" && eff.manage_project) badges.push(["cap.badge.manage_project", {}, "accent"]);
+  if (permission === "write" && eff.manage_members) badges.push(["cap.badge.manage_members", {}, "accent"]);
+  return badges;
+}
 export const INVITE_EXPIRY_DAYS = [1, 7, 30, 90];
 export const INVITE_MAX_USES = [1, 5, 10, 25, 0]; // 0 = no limit
 export const INVITE_DEFAULTS = { permission: "write", expires_days: 7, max_uses: 1, allow_signup: true };
@@ -81,6 +135,9 @@ export function joinModel(preview) {
 export function canManageInvites(session, project) {
   if (!session || session.local) return false;
   if (project?.demo || project?.id === "ark-demo") return false;
+  if (session.project_capabilities && typeof session.project_capabilities.manage_members === "boolean") {
+    return session.project_capabilities.manage_members;
+  }
   return session.project_permission === "admin";
 }
 

@@ -382,7 +382,7 @@ func (m *Manager) startWithHistory(h *Hooks, body *pyjson.Object, baseURL, actor
 	if err := writeJSON(filepath.Join(workspace, "ark-context.json"), context); err != nil {
 		return nil, err
 	}
-	contract := m.contract(sessionID, preset, projectRef, taskRef, cwdLabel, apiBase, access, worktree, workspace, folder)
+	contract := m.contract(sessionID, preset, projectRef, taskRef, cwdLabel, apiBase, access, worktree, workspace, folder, actor)
 	if err := os.WriteFile(filepath.Join(workspace, "ARK-TASK.md"), textfile.Encode(contract), 0o644); err != nil {
 		return nil, err
 	}
@@ -1254,7 +1254,7 @@ func (m *Manager) buildEnv(h *Hooks, s *Session, projectRef *pyjson.Object, apiB
 
 // contract is SessionManager._contract (ARK-TASK.md).
 func (m *Manager) contract(sessionID string, preset, project *pyjson.Object, taskRef, cwd, apiBase, access string,
-	worktree *pyjson.Object, workspace string, folder *sessionstart.Folder) string {
+	worktree *pyjson.Object, workspace string, folder *sessionstart.Folder, actor string) string {
 	label := permissionLabels[access]
 	artifactsHint := "`./artifacts/`"
 	if workspace != "" {
@@ -1325,7 +1325,7 @@ func (m *Manager) contract(sessionID string, preset, project *pyjson.Object, tas
 			"- Project: **"+name+"** (`"+ppath+"`)",
 			"- ARK's write token is provided as `ARK_AGENT_TOKEN` (also `ARK_TOKEN`) for `$ARK_URL/api/agent/v1/...`, with `X-ARK-Project: $ARK_PROJECT`.",
 			"- Writes are logged as activity; use them deliberately and only for this project.")
-		lines = append(lines, m.gpuQueueContractLines(project)...)
+		lines = append(lines, m.gpuQueueContractLines(project, actor)...)
 	}
 	if hasWorktree {
 		edit := "- Editing this worktree is expected."
@@ -1372,6 +1372,7 @@ func (m *Manager) refreshWorkspacePermission(s *Session, preset *pyjson.Object, 
 	meta := s.Meta
 	access := pyjson.Str(or(meta.Value("access_mode"), "read_only"))
 	taskRef := strOr(meta.Value("task_ref"))
+	actor := strOr(meta.Value("actor"))
 	taskFolder := folderFromMeta(meta.Value("task_folder"))
 	info := pyjson.NewObject("id", s.ID, "platform", preset.Value("id"), "task_ref", taskRef,
 		"model", or(meta.Value("model"), ""), "agent", or(meta.Value("agent"), ""), "effort", or(meta.Value("effort"), ""),
@@ -1407,7 +1408,7 @@ func (m *Manager) refreshWorkspacePermission(s *Session, preset *pyjson.Object, 
 	}
 	_ = writeJSON(filepath.Join(workspace, "ark-context.json"), context)
 	_ = os.WriteFile(filepath.Join(workspace, "ARK-TASK.md"),
-		textfile.Encode(m.contract(s.ID, preset, projectRef, taskRef, cwd, apiBase, access, worktree, workspace, taskFolder)), 0o644)
+		textfile.Encode(m.contract(s.ID, preset, projectRef, taskRef, cwd, apiBase, access, worktree, workspace, taskFolder, actor)), 0o644)
 }
 
 // startContextEntries renders the context attached to a new session's first

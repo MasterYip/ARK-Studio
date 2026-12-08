@@ -148,12 +148,12 @@ export function logLabel(action) { return t(`log.${action}`) === `log.${action}`
 export function nsLabel(ns) {
   const map = { topic: "topic", stage: "stage", role: "role", channel: "channel", model: "model", host: "host",
     venue: "venue", year: "year", protocol: "protocol", outcome: "outcome", quality: "quality", risk: "risk",
-    gate: "gate", kind: "kind", color: "color", font: "font", system: "system", access: "access",
+    gate: "gate", kind: "kind", color: "color", font: "font", system: "system", access: "access", marker: "bookmarks & markers",
     audience: "audience", component: "component", version: "version", task: "task", origin: "origin" };
   if (LANG === "zh") {
     const zh = { topic: "主题", stage: "阶段", role: "角色", channel: "渠道", model: "模型", host: "主机",
       venue: "会议", year: "年份", protocol: "协议", outcome: "结果", quality: "质量", risk: "风险",
-      gate: "门", kind: "类别", color: "颜色", font: "字体", system: "系统", access: "访问",
+      gate: "门", kind: "类别", color: "颜色", font: "字体", system: "系统", access: "访问", marker: "收藏与标记",
       audience: "受众", component: "组件", version: "版本", task: "任务", origin: "来源" };
     if (zh[ns]) return zh[ns];
   }

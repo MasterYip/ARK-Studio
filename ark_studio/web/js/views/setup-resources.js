@@ -19,6 +19,7 @@ import { connectionStore, openMenuItems } from "../resource-open.js";
 import { openRelocateDialog, openLogicalDialog } from "./setup-relocate.js";
 import { openDeployCommandModal } from "./deploy-command-panel.js";
 import { openGpuAdminSettings } from "../gpu-note.js";
+import { splitComputeServersByScope, renderAutoComputeCard } from "./setup-compute-card.js";
 import { reviewPages, visiblePages, stepLabel, reviewOutcome, plainSummary, confirmPlan, confirmLabelKey,
   changeGroups, isHostOnlyUserDraft } from "../setup-review-model.js";
 
@@ -542,8 +543,8 @@ export function setupResourcesPanels(ctx) {
       viewer = state.layers?.user?.can_edit ? String(state.layers.user.owner || "") : "";
     }
     catch (err) {
-      for (const panel of [projectPanel, minePanel, othersPanel]) clear(panel);
-      projectPanel.appendChild(h("div", { class: "notice" }, icon("alert"), h("div", null, err.message)));
+      for (const panel of [projectPanel, minePanel, othersPanel, devicesPanel]) clear(panel);
+      for (const panel of [projectPanel, minePanel]) panel.appendChild(h("div", { class: "notice" }, icon("alert"), h("div", null, err.message)));
       return;
     }
     try {
@@ -644,17 +645,13 @@ export function setupResourcesPanels(ctx) {
           info.can_confirm && item.details ? btn(t("setupres.edit"), "edit", () => openResourceForm(state, { layer: "project", item, reload })) : null,
         ].filter(Boolean),
       })) : [h("div", { class: "empty sm" }, t("setupres.project_empty"))]));
-    const autoComputeCard = autoComputeServers.length ? h("div", { class: "setupres-auto-compute", "data-setup-auto-compute": "" },
-      h("div", { class: "setupres-auto-compute-head" },
-        h("b", null, t("setupres.auto_compute_title")),
-        isOrgAdmin ? btn(t("setupres.auto_compute_manage"), "cpu", () => openGpuAdminSettings(ctx)) : null),
-      h("div", { class: "physics-hint" }, t("setupres.auto_compute_hint")),
-      h("div", { class: "setupres-auto-compute-chips" },
-        ...autoComputeServers.map((srv) => h("span", { class: "setupres-auto-chip" },
-          icon("cpu", "sm"),
-          h("b", null, srv.name),
-          srv.backend ? h("span", { class: "pill" }, srv.backend) : null,
-          ...(srv.tags || []).slice(0, 3).map((tag) => h("span", { class: "pill" }, tag)))))) : null;
+    const { project: projectCompute } = splitComputeServersByScope(autoComputeServers);
+    const autoComputeCard = renderAutoComputeCard({
+      servers: projectCompute,
+      mode: "project",
+      isOrgAdmin,
+      onManage: () => openGpuAdminSettings(ctx),
+    });
     projectPanel.append(...[head,
       h("p", { class: "settings-lead" }, t(info.can_confirm ? "setupres.project_lead_admin" : "setupres.project_lead")),
       info.needs_reconfirmation ? h("div", { class: "notice" }, icon("alert"), h("div", null, t("setupres.reconfirm"))) : null,
@@ -726,10 +723,13 @@ export function setupResourcesPanels(ctx) {
           }, "ghost-btn danger sm"),
         ].filter(Boolean),
       })) : [h("div", { class: "empty sm" }, t("setupres.mine_empty"))]));
-    minePanel.append(head,
+    const { personal: personalCompute } = splitComputeServersByScope(autoComputeServers);
+    const personalComputeCard = renderAutoComputeCard({
+      servers: personalCompute, mode: "personal", isOrgAdmin, onManage: () => openGpuAdminSettings(ctx),
+    });
+    minePanel.append(...[head,
       h("p", { class: "settings-lead" }, t("setupres.mine_lead")),
-      hostRow,
-      list);
+      hostRow, personalComputeCard, list].filter(Boolean));
     if (!info.can_edit) minePanel.querySelectorAll("button, input, select, textarea")
       .forEach((el) => { el.disabled = true; });
   }
@@ -827,5 +827,5 @@ export function setupResourcesPanels(ctx) {
   };
   window.addEventListener(DEVICE_RENAMED, onRenamed);
   reload();
-  return [projectPanel, minePanel, devicesPanel, othersPanel];
+  return Object.assign([projectPanel, minePanel, devicesPanel, othersPanel], { project: [projectPanel, othersPanel], mine: [minePanel, devicesPanel] });
 }

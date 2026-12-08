@@ -368,11 +368,33 @@ func RecentHistory(projectPath string, limit int) ([]any, error) {
 	return out, nil
 }
 
+func appendGPUServersFromRecord(out []string, seen map[string]bool, rec any) []string {
+	r, _ := rec.(*pyjson.Object)
+	if r == nil {
+		return out
+	}
+	profile, _ := r.Value("profile").(*pyjson.Object)
+	items, _ := profile.Value("resources").([]any)
+	for _, item := range items {
+		res, _ := item.(*pyjson.Object)
+		if res == nil || res.Value("kind") != "compute" {
+			continue
+		}
+		details, _ := res.Value("details").(*pyjson.Object)
+		name := pytext.Strip(pyjson.Str(or(details.Value("gpu_server"), "")))
+		if key := pytext.Lower(name); name != "" && !seen[key] {
+			seen[key] = true
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
 // RegisteredGPUServers are the gpu_server names of the compute resources in
 // the project's setup layers (project layer and every user layer, any
-// state), deduplicated case-insensitively in layer order.  This is the
-// project's GPU server scope (T-0018, gpu.Scope); an unreadable setup
-// registers nothing.
+// state), deduplicated case-insensitively in layer order. Kept for backward
+// compatibility; multi-user GPU access control uses RegisteredGPUServersFor
+// and ConfirmedProjectGPUServers so other members' user layers never widen scope.
 func RegisteredGPUServers(projectPath string) []string {
 	layers, err := ReadLayers(projectPath)
 	if err != nil {
@@ -385,21 +407,57 @@ func RegisteredGPUServers(projectPath string) []string {
 	var out []string
 	seen := map[string]bool{}
 	for _, rec := range records {
-		r, _ := rec.(*pyjson.Object)
-		profile, _ := r.Value("profile").(*pyjson.Object)
-		items, _ := profile.Value("resources").([]any)
-		for _, item := range items {
-			res, _ := item.(*pyjson.Object)
-			if res == nil || res.Value("kind") != "compute" {
-				continue
-			}
-			details, _ := res.Value("details").(*pyjson.Object)
-			name := pytext.Strip(pyjson.Str(or(details.Value("gpu_server"), "")))
-			if key := pytext.Lower(name); name != "" && !seen[key] {
-				seen[key] = true
-				out = append(out, name)
-			}
-		}
+		out = appendGPUServersFromRecord(out, seen, rec)
 	}
 	return out
+}
+
+// RegisteredGPUServersFor separates project-layer GPU registrations from the
+// calling actor's own user-layer registrations, never including other members'
+// user layers.
+func RegisteredGPUServersFor(projectPath, actor string) (projectRegistered []string, actorRegistered []string) {
+	layers, err := ReadLayers(projectPath)
+	if err != nil {
+		return nil, nil
+	}
+	projectRegistered = appendGPUServersFromRecord(nil, map[string]bool{}, layers.Value("project"))
+	wantActor := pytext.Lower(pytext.Strip(actor))
+	if wantActor == "" {
+		return projectRegistered, nil
+	}
+	if users, ok := layers.Value("users").([]any); ok {
+		seen := map[string]bool{}
+		for _, rec := range users {
+			r, _ := rec.(*pyjson.Object)
+			if r == nil {
+				continue
+			}
+			owner := pytext.Lower(pytext.Strip(pyjson.Str(or(r.Value("owner"), ""))))
+			if owner != wantActor {
+				continue
+			}
+			actorRegistered = appendGPUServersFromRecord(actorRegistered, seen, r)
+		}
+	}
+	return projectRegistered, actorRegistered
+}
+
+// ConfirmedProjectGPUServers returns gpu_server names from setup/project.json
+// ONLY when the project layer is admin-confirmed ("confirmed" or "verified").
+// Unconfirmed draft/proposed project setups return nil so non-admin write
+// members cannot self-register restricted servers by editing project drafts.
+func ConfirmedProjectGPUServers(projectPath string) []string {
+	data := readJSON(filepath.Join(setupDir(projectPath), "project.json"))
+	if data == nil {
+		return nil
+	}
+	state := pytext.Lower(text(data.Value("state"), 40))
+	if state != "confirmed" && state != "verified" {
+		return nil
+	}
+	rec, err := finish(data, "project", "")
+	if err != nil {
+		return nil
+	}
+	return appendGPUServersFromRecord(nil, map[string]bool{}, rec)
 }

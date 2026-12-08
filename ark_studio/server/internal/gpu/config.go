@@ -74,8 +74,8 @@ var (
 		"allow_colocation", "setup", "path_map", "env"}
 	pathMapFields = []string{"from", "to", "servers"}
 	serverFields  = []string{"name", "host", "port", "user", "tags", "note", "enabled", "timeout_seconds",
-		"backend", "gpu", "backend_config", "scope", "projects"}
-	validScopes   = []string{"all", "project"}
+		"backend", "gpu", "backend_config", "scope", "projects", "owner", "allowed_users", "allowed_teams"}
+	validScopes   = []string{"all", "project", "projects", "owner", "users"}
 	validBackends = []string{"ssh_gpu", "ssh_exec", "local_exec", "slurm", "external_script", "worker_tunnel"}
 	slurmTokenRE  = mustPattern(`^[A-Za-z0-9._:,/=-]{1,128}$`)
 

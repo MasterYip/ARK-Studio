@@ -254,7 +254,11 @@ export function mountGuidance(ctx) {
     else {
       close("completed");
       ctx.toast(t("tour.finished"), "ok");
-      if (guidanceFinish(ctx.S.project) === "tutorial-topic") await openTutorialTopic();
+      const openedTutorial = guidanceFinish(ctx.S.project) === "tutorial-topic" && await openTutorialTopic();
+      if (!openedTutorial) {
+        if (typeof ctx.navigateWorkspace === "function") ctx.navigateWorkspace("home");
+        else if (typeof ctx.navigate === "function") ctx.navigate("home");
+      }
     }
   }
 
@@ -263,8 +267,12 @@ export function mountGuidance(ctx) {
     try {
       const data = await api.units({ tags: "tutorial:topic", limit: 10, slim: 1 });
       const topic = tutorialTopic(data?.items || data?.units || [], getLang());
-      if (topic) ctx.openTopic(topic.uid);
+      if (topic) {
+        ctx.openTopic(topic.uid);
+        return true;
+      }
     } catch { /* the guide is complete either way */ }
+    return false;
   }
 
   async function start({ restart = false } = {}) {

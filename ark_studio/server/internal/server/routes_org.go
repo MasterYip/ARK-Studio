@@ -12,6 +12,7 @@ import (
 	"arkstudio/go/internal/compat/pyjson"
 	"arkstudio/go/internal/compat/pytext"
 	"arkstudio/go/internal/compat/pyurl"
+	"arkstudio/go/internal/org"
 )
 
 // orgPorted are the contract routes this file answers (router.go registers them).
@@ -54,6 +55,11 @@ func (c *reqCtx) withList(key string, item any, listKey string, list []any, err 
 
 // orgPost handles the org/personal POST branches of do_POST.
 func (c *reqCtx) orgPost(path string, body *pyjson.Object) (bool, error) {
+	if strings.HasPrefix(path, "/api/org/") {
+		if err := c.orgWriteGuard(); err != nil {
+			return true, err
+		}
+	}
 	o, actor := c.app.Org, c.actor()
 	switch {
 	case path == "/api/org/users":
@@ -125,13 +131,19 @@ func (c *reqCtx) orgPost(path string, body *pyjson.Object) (bool, error) {
 	case reOrgGrants.MatchString(path), reOrgGrantsRevoke.MatchString(path):
 		revoke := reOrgGrantsRevoke.MatchString(path)
 		var projectID string
+		if revoke {
+			projectID = reOrgGrantsRevoke.FindStringSubmatch(path)[1]
+		} else {
+			projectID = reOrgGrants.FindStringSubmatch(path)[1]
+		}
+		if err := c.requireProjectCap(projectID, org.CapManageMembers); err != nil {
+			return true, err
+		}
 		var result *pyjson.Object
 		var err error
 		if revoke {
-			projectID = reOrgGrantsRevoke.FindStringSubmatch(path)[1]
 			result, err = o.RevokeProject(c.ctx, actor, projectID, body)
 		} else {
-			projectID = reOrgGrants.FindStringSubmatch(path)[1]
 			result, err = o.GrantProject(c.ctx, actor, projectID, body)
 		}
 		if err != nil {
@@ -193,6 +205,11 @@ func (c *reqCtx) personalTokensGet() error {
 
 // orgPatch handles PATCH /api/org/users/<id> and /api/org/teams/<id>.
 func (c *reqCtx) orgPatch(path string, body *pyjson.Object) (bool, error) {
+	if strings.HasPrefix(path, "/api/org/") {
+		if err := c.orgWriteGuard(); err != nil {
+			return true, err
+		}
+	}
 	o, actor := c.app.Org, c.actor()
 	if m := reOrgUser.FindStringSubmatch(path); m != nil {
 		user, err := o.UpdateUser(c.ctx, actor, m[1], body)
@@ -218,6 +235,11 @@ func (c *reqCtx) orgPatch(path string, body *pyjson.Object) (bool, error) {
 
 // orgDelete handles the personal-token and org DELETE branches.
 func (c *reqCtx) orgDelete(path string) (bool, error) {
+	if strings.HasPrefix(path, "/api/org/") {
+		if err := c.orgWriteGuard(); err != nil {
+			return true, err
+		}
+	}
 	o, actor := c.app.Org, c.actor()
 	var result *pyjson.Object
 	var err error

@@ -29,7 +29,7 @@ func cleanBriefText(s string, maxLen int) string {
 }
 
 // gpuQueueContractLines renders the generic ### GPU queue section of ARK-TASK.md.
-func (m *Manager) gpuQueueContractLines(projectRef *pyjson.Object) []string {
+func (m *Manager) gpuQueueContractLines(projectRef *pyjson.Object, actor string) []string {
 	lines := []string{
 		"### GPU queue",
 		"Do not choose a GPU with `nvidia-smi` and do not SSH to a GPU host yourself.",
@@ -53,7 +53,7 @@ func (m *Manager) gpuQueueContractLines(projectRef *pyjson.Object) []string {
 		projectID = strings.TrimSpace(pyjson.Str(or(projectRef.Value("id"), "")))
 	}
 	if m.GPUServersForProject != nil && projectID != "" {
-		servers := m.GPUServersForProject(projectID)
+		servers := m.GPUServersForProject(projectID, actor)
 		if len(servers) > 0 {
 			lines = append(lines, "", "Available queue servers for this project:")
 			limit := len(servers)

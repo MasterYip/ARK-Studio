@@ -108,7 +108,22 @@ const PATHS = {
   bell: ["M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9", "M10.3 21a1.94 1.94 0 0 0 3.4 0"],
   star: ["m12 2 3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2Z"],
   starFilled: [{ d: "m12 2 3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2Z", fill: true }],
+  flag: ["M5 21V4", "M5 14.5c2.2-1.2 4.8-1.2 7 0s4.8 1.2 7 0V4.5c-2.2 1.2-4.8 1.2-7 0s-4.8-1.2-7 0"],
   paperclip: ["m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"],
+  // Unified 24x24 geometric Node Marker SVGs (replacing mismatched Unicode glyphs).
+  markerStar: [{ d: "m12 2.5 2.9 5.9 6.5.95-4.7 4.58 1.11 6.47L12 17.34l-5.81 3.06 1.11-6.47-4.7-4.58 6.5-.95L12 2.5Z", fill: true }],
+  markerFlag: [{ d: "M5.5 3.5v17.5", sw: 2.2 }, { d: "M5.5 4.5c2.2-1.2 4.8-1.2 7 0s4.8 1.2 7 0v9.5c-2.2 1.2-4.8 1.2-7 0s-4.8-1.2-7 0V4.5Z", fill: true }],
+  markerP1: ["M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z", "M10.5 9.8 12.2 8.2v7.6", "M10.2 15.8h4"],
+  markerP2: ["M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z", "M9.6 10.2a2.4 2.4 0 0 1 4.8 0c0 1.6-2.4 2.8-4.8 5.4h4.9"],
+  markerP3: ["M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z", "M9.8 9.6a2.3 2.3 0 0 1 4.3 1c0 1-.9 1.4-2.1 1.4 1.3 0 2.3.7 2.3 1.9a2.4 2.4 0 0 1-4.6 1"],
+  markerProgress0: ["M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z"],
+  markerProgress25: ["M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z", { d: "M12 12V3a9 9 0 0 1 9 9H12Z", fill: true }],
+  markerProgress50: ["M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z", { d: "M12 12V3a9 9 0 0 1 0 18V12Z", fill: true }],
+  markerProgress75: ["M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z", { d: "M12 12V3a9 9 0 1 1-9 9h9Z", fill: true }],
+  markerProgress100: [{ d: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z", fill: true }],
+  markerCheck: [{ d: "m4.5 12.5 5 5L19.5 6.8", sw: 2.9 }],
+  markerQuestion: [{ d: "M8.8 8.6a3.4 3.4 0 0 1 6.4 1.3c0 2-3.2 2.4-3.2 4.3", sw: 2.8 }, { d: "M12 20a1.6 1.6 0 1 0 0-3.2 1.6 1.6 0 0 0 0 3.2Z", fill: true }],
+  markerExclaim: [{ d: "M12 4.8v9.4", sw: 3.0 }, { d: "M12 20a1.6 1.6 0 1 0 0-3.2 1.6 1.6 0 0 0 0 3.2Z", fill: true }],
 };
 
 export function icon(name, cls = "") {
@@ -119,15 +134,55 @@ export function icon(name, cls = "") {
   const paths = PATHS[name] || PATHS.info;
   for (const item of paths) {
     const p = document.createElementNS(NS, "path");
-    // A path may be { d, fill: true }: filled instead of stroked.
+    // A path may be { d, fill: true, sw }: filled instead of stroked, or custom bold stroke-width.
     p.setAttribute("d", typeof item === "string" ? item : item.d);
     if (typeof item === "object" && item.fill) p.setAttribute("class", "icon-fill");
+    if (typeof item === "object" && item.sw) p.setAttribute("stroke-width", String(item.sw));
     svg.appendChild(p);
   }
   return svg;
 }
 
 export function hasIcon(name) { return Boolean(PATHS[name]); }
+
+const MARKER_ICON_BY_ID = Object.freeze({
+  "star-yellow": "markerStar", "star-red": "markerStar", "star-blue": "markerStar", "star-green": "markerStar",
+  "flag-red": "markerFlag", "flag-orange": "markerFlag", "flag-blue": "markerFlag", "flag-green": "markerFlag",
+  "priority-1": "markerP1", "priority-2": "markerP2", "priority-3": "markerP3",
+  "progress-0": "markerProgress0", "progress-25": "markerProgress25", "progress-50": "markerProgress50",
+  "progress-75": "markerProgress75", "progress-100": "markerProgress100",
+  "check-green": "markerCheck", question: "markerQuestion", priority: "markerExclaim",
+});
+const MARKER_GROUP_ICONS = Object.freeze({
+  star: "star", flag: "flag", priority: "markerP1", progress: "markerProgress50", symbol: "check", custom: "folder",
+});
+
+/** Resolves a built-in marker or custom folder to its unified SVG icon name, or "" for custom text glyphs. */
+export function markerIconName(marker) {
+  if (!marker) return "";
+  if (marker.custom || marker.group?.id === "custom") return "folder";
+  const id = String(marker.id || "").trim();
+  if (Object.hasOwn(MARKER_ICON_BY_ID, id)) return MARKER_ICON_BY_ID[id];
+  if (id.startsWith("star-")) return "markerStar";
+  if (id.startsWith("flag-")) return "markerFlag";
+  return "";
+}
+
+/** Resolves a marker group id (`star`, `flag`, `priority`, `progress`, `symbol`, `custom`) to its monochrome SVG icon. */
+export function markerGroupIconName(groupId) {
+  return Object.hasOwn(MARKER_GROUP_ICONS, groupId) ? MARKER_GROUP_ICONS[groupId] : "star";
+}
+
+/** Renders a marker's unified 24x24 SVG icon (falling back to text span for user-customized glyphs). */
+export function markerIconEl(marker, cls = "sm") {
+  const name = markerIconName(marker);
+  if (name) return icon(name, cls);
+  const span = document.createElement("span");
+  span.className = "marker-custom-glyph";
+  span.setAttribute("aria-hidden", "true");
+  span.textContent = String(marker?.glyph || "");
+  return span;
+}
 
 const STATUS_ICONS = Object.freeze({
   inbox: "inbox", open: "circle", active: "play", review: "eye",

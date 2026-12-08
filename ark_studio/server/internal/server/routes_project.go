@@ -9,6 +9,7 @@ import (
 
 	"arkstudio/go/internal/compat/pyjson"
 	"arkstudio/go/internal/compat/pytext"
+	"arkstudio/go/internal/org"
 	"arkstudio/go/internal/project"
 	"arkstudio/go/internal/settings"
 	"arkstudio/go/internal/store"
@@ -35,8 +36,11 @@ func (c *reqCtx) writeManifest(p *project.Project, encoded []byte) error {
 
 // updateProject is App.update_project.
 func (c *reqCtx) updateProject(body *pyjson.Object) error {
-	p, err := c.require("admin")
+	p, err := c.require("write")
 	if err != nil {
+		return err
+	}
+	if err := c.requireCap(org.CapManageProject); err != nil {
 		return err
 	}
 	changed := false
@@ -98,8 +102,11 @@ func sortedKeys(o *pyjson.Object) []any {
 
 // updateProjectSettings is App.update_project_settings.
 func (c *reqCtx) updateProjectSettings(body *pyjson.Object) error {
-	p, err := c.require("admin")
+	p, err := c.require("write")
 	if err != nil {
+		return err
+	}
+	if err := c.requireCap(org.CapManageProject); err != nil {
 		return err
 	}
 	var next *pyjson.Object

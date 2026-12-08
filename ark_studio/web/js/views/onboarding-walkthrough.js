@@ -112,7 +112,7 @@ export function renderOnboardingWalkthrough(ctx, { onUnlock = null } = {}) {
   }, icon("arrowLeft", "sm"), t("onboard.wt.back")) : null);
 
   const forwardButton = (flow) => (flow.canGoForward ? h("button", {
-    class: "btn ghost onboard-wt-next-btn",
+    class: "btn ghost sm onboard-wt-next-btn",
     type: "button",
     "data-wt-next": flow.nextStep,
     onclick: () => goToStep(flow.nextStep, flow.autoStep),
@@ -237,7 +237,7 @@ export function renderOnboardingWalkthrough(ctx, { onUnlock = null } = {}) {
 
   const renderStep0Language = (flow) => h("div", { class: "onboard-wt-card onboard-wt-lang-card", "data-wt-stage": "language" },
     h("div", { class: "onboard-wt-head-row" },
-      h("div", { class: "onboard-wt-badge" }, icon("spark", "xs"), "ARK Studio"),
+      h("div", { class: "onboard-wt-badge" }, icon("sparkles", "xs"), "ARK Studio"),
       flow?.canGoForward ? forwardButton(flow) : null),
     h("h1", { class: "onboard-wt-title" }, "选择语言 / Choose your language"),
     h("p", { class: "onboard-wt-lead" }, "先选择界面语言，随后按单一引导步骤完成配置并开始使用。 / Pick your display language to start the guided setup."),
@@ -283,7 +283,7 @@ export function renderOnboardingWalkthrough(ctx, { onUnlock = null } = {}) {
     }, icon("copy", "sm"), t(copied ? "onboard.wt.ark.copied_cta" : "onboard.wt.ark.copy_cta"));
 
     const checkBtn = h("button", {
-      class: "btn ghost",
+      class: "onboard-wt-recheck-link",
       type: "button",
       "data-wt-recheck": "ark-config",
       onclick: async () => {
@@ -291,17 +291,40 @@ export function renderOnboardingWalkthrough(ctx, { onUnlock = null } = {}) {
         await fetchArkStatus();
         if (checkBtn.isConnected) checkBtn.disabled = false;
       },
-    }, icon("refresh", "sm"), t("onboard.wt.recheck"));
+    }, icon("refresh", "xs"), t("onboard.wt.recheck"));
+
+    const secondaryBtn = flow.canGoForward
+      ? h("button", {
+        class: "btn onboard-wt-skip-btn onboard-wt-next-btn",
+        type: "button",
+        "data-wt-next": flow.nextStep,
+        onclick: () => goToStep(flow.nextStep, flow.autoStep),
+      }, t("onboard.wt.next"), icon("arrowRight", "sm"))
+      : h("button", {
+        class: "btn onboard-wt-skip-btn",
+        type: "button",
+        "data-wt-skip-ark": "1",
+        title: t("onboard.wt.ark.skip_note"),
+        onclick: () => {
+          saveOnboardingRecord(storage, user, { skippedArkAt: new Date().toISOString() });
+          viewingStep = null;
+          stopPolling();
+          render();
+        },
+      }, t("onboard.wt.ark.skip"));
 
     const checksList = flow.arkLoading
-      ? h("div", { class: "onboard-wt-loading muted" }, t("onboard.wt.ark.checking"))
-      : rows.length
-        ? h("ul", { class: "onboard-wt-checks" },
-          ...rows.slice(0, 6).map((r) => h("li", { class: `onboard-wt-check ${r.ok ? "is-ok" : r.tone === "warn" ? "is-warn" : ""}`.trim() },
-            h("span", { class: "onboard-wt-check-ic" }, icon(r.ok ? "check" : "alert", "xs")),
-            h("span", { class: "onboard-wt-check-label" }, r.labelKey ? t(r.labelKey) : r.label),
-            r.detail ? h("span", { class: "muted onboard-wt-check-detail" }, r.detail) : null)))
-        : null;
+      ? h("div", { class: "onboard-wt-checks" },
+        h("div", { class: "onboard-wt-loading muted" }, t("onboard.wt.ark.checking")))
+      : h("div", { class: "onboard-wt-checks" },
+        rows.length
+          ? h("ul", { class: "onboard-wt-checks-list" },
+            ...rows.slice(0, 6).map((r) => h("li", { class: `onboard-wt-check ${r.ok ? "is-ok" : r.tone === "warn" ? "is-warn" : ""}`.trim() },
+              h("span", { class: "onboard-wt-check-ic" }, icon(r.ok ? "check" : "alert", "xs")),
+              h("span", { class: "onboard-wt-check-label" }, r.labelKey ? t(r.labelKey) : r.label),
+              r.detail ? h("span", { class: "muted onboard-wt-check-detail" }, r.detail) : null)))
+          : null,
+        h("div", { class: "onboard-wt-checks-foot" }, checkBtn));
 
     return h("div", { class: "onboard-wt-card", "data-wt-stage": "ark_config" },
       h("div", { class: "onboard-wt-head-row" },
@@ -313,26 +336,16 @@ export function renderOnboardingWalkthrough(ctx, { onUnlock = null } = {}) {
       h("h1", { class: "onboard-wt-title" }, t("onboard.wt.ark.title")),
       h("p", { class: "onboard-wt-lead" }, t("onboard.wt.ark.desc")),
       h("div", { class: "onboard-wt-agent-hint" },
-        icon("spark", "sm"),
+        icon("sparkles", "sm"),
         h("div", null,
           h("strong", null, t("onboard.wt.any_agent_title")),
           h("p", null, t("onboard.wt.any_agent_body")))),
       checksList,
-      h("div", { class: "onboard-wt-actions" }, copyBtn, checkBtn, forwardButton(flow)),
+      h("div", { class: "onboard-wt-actions" }, copyBtn, secondaryBtn),
       copied ? h("p", { class: "onboard-wt-polling muted" }, t("onboard.wt.ark.waiting")) : null,
       h("div", { class: "onboard-wt-foot" },
-        h("span", { class: "muted" }, t("onboard.wt.shared_token_note")),
-        h("button", {
-          class: "link muted",
-          type: "button",
-          "data-wt-skip-ark": "1",
-          onclick: () => {
-            saveOnboardingRecord(storage, user, { skippedArkAt: new Date().toISOString() });
-            viewingStep = null;
-            stopPolling();
-            render();
-          },
-        }, t("onboard.wt.ark.skip"))));
+        h("span", { class: "muted" }, t("onboard.wt.ark.skip_note")),
+        h("span", { class: "muted" }, t("onboard.wt.shared_token_note"))));
   };
 
   const renderStep2CreateProject = (flow) => {
@@ -514,7 +527,7 @@ export function renderOnboardingWalkthrough(ctx, { onUnlock = null } = {}) {
       h("h1", { class: "onboard-wt-title" }, t(waitingApproval ? "onboard.wt.setup.approve_title" : "onboard.wt.setup.title", { name: project.name || "" })),
       h("p", { class: "onboard-wt-lead" }, t(waitingApproval ? "onboard.wt.setup.approve_desc" : "onboard.wt.setup.desc")),
       h("div", { class: `onboard-wt-agent-hint ${waitingApproval ? "is-ready" : ""}`.trim() },
-        icon(waitingApproval ? "check" : "spark", "sm"),
+        icon(waitingApproval ? "check" : "sparkles", "sm"),
         h("div", null,
           h("strong", null, t(waitingApproval ? "onboard.wt.setup.draft_ready_title" : "onboard.wt.any_agent_title")),
           h("p", null, t(waitingApproval ? "onboard.wt.setup.draft_ready_body" : "onboard.wt.setup.third_party_hint")))),
@@ -537,7 +550,7 @@ export function renderOnboardingWalkthrough(ctx, { onUnlock = null } = {}) {
     const copied = copiedSteps.has("start_team");
 
     const copyTeamBtn = h("button", {
-      class: `btn ${copied ? "ghost" : "primary"} onboard-wt-primary-cta`,
+      class: `btn ${copied ? "ghost" : "primary onboard-wt-primary-cta"}`,
       type: "button",
       "data-wt-copy": "team",
       onclick: async () => {
@@ -577,7 +590,7 @@ export function renderOnboardingWalkthrough(ctx, { onUnlock = null } = {}) {
       h("h1", { class: "onboard-wt-title" }, t("onboard.wt.team.title", { name: project.name || "" })),
       h("p", { class: "onboard-wt-lead" }, t("onboard.wt.team.desc")),
       h("div", { class: "onboard-wt-agent-hint is-ready" },
-        icon("spark", "sm"),
+        icon("sparkles", "sm"),
         h("div", null,
           h("strong", null, t("onboard.wt.team.hint_title")),
           h("p", null, t("onboard.wt.team.hint_body")))),

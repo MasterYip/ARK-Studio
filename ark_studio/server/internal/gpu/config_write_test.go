@@ -227,3 +227,70 @@ func TestExternalScriptInjectsAdapterEnv(t *testing.T) {
 		t.Fatalf("expected empty env when inject_ark_env=false, got: %v", seenEnv)
 	}
 }
+
+func TestFormatAndUpsertAccessPolicyFieldsRoundTrip(t *testing.T) {
+	raw := `enabled: true
+servers:
+  - name: personal-box
+    host: 10.0.1.1
+    scope: owner
+    owner: alice
+  - name: team-box
+    host: 10.0.1.2
+    scope: users
+    owner: alice
+    allowed_users: [bob, carol]
+    allowed_teams: [ml-core]
+  - name: proj-box
+    host: 10.0.1.3
+    scope: projects
+    projects: [prj_one]
+`
+	parsed, err := ParseYAML(raw)
+	if err != nil {
+		t.Fatalf("ParseYAML: %v", err)
+	}
+	v1, err := Validate(parsed)
+	if err != nil {
+		t.Fatalf("Validate: %v", err)
+	}
+	yamlOut := FormatConfigYAML(v1)
+	parsed2, err := ParseYAML(yamlOut)
+	if err != nil {
+		t.Fatalf("round-trip ParseYAML: %v\n%s", err, yamlOut)
+	}
+	v2, err := Validate(parsed2)
+	if err != nil {
+		t.Fatalf("round-trip Validate: %v\n%s", err, yamlOut)
+	}
+	if string(pyjson.Dumps(v1)) != string(pyjson.Dumps(v2)) {
+		t.Fatalf("round-trip mismatch:\nwant: %s\ngot:  %s", pyjson.Dumps(v1), pyjson.Dumps(v2))
+	}
+
+	dir := t.TempDir()
+	svc := &Service{ConfigPathOverride: filepath.Join(dir, "gpu_servers.yaml"), Replay: true}
+	t.Cleanup(svc.Close)
+
+	if _, err := svc.UpsertServer(pyjson.NewObject(
+		"name", "u-box",
+		"host", "10.0.2.1",
+		"scope", "users",
+		"owner", "alice",
+		"allowed_users", "bob, carol",
+		"allowed_teams", []any{"vision"},
+	)); err != nil {
+		t.Fatalf("UpsertServer users: %v", err)
+	}
+	adm, err := svc.AdminServersFor(true)
+	if err != nil {
+		t.Fatalf("AdminServersFor: %v", err)
+	}
+	srvs := adm.Value("servers").([]any)
+	if len(srvs) != 1 {
+		t.Fatalf("expected 1 server, got %d", len(srvs))
+	}
+	srv := srvs[0].(*pyjson.Object)
+	if srv.Value("owner") != "alice" || srv.Value("visibility") != "users" || srv.Value("effective_scope") != "users" {
+		t.Fatalf("unexpected admin view: %s", pyjson.Dumps(srv))
+	}
+}

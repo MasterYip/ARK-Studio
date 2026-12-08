@@ -82,29 +82,29 @@ func TestSessionViewerCannotLaunchOrFeed(t *testing.T) {
 	app, team := permApp(t)
 	setIsolation(t, app, map[string]any{"enforced": false}) // write access alone is tested here
 	ctx := context.Background()
-	owner, vic := as(app, "owner", team), as(app, "vic", team)
+	owner, reader := as(app, "owner", team), as(app, "ana", team)
 
-	// vic's own session from when vic could write; then vic becomes a viewer.
+	// ana's own session from when ana could write; then ana is downgraded to read.
 	ownerID, _ := app.Org.UserIDFor(ctx, "owner")
-	vicID, _ := app.Org.UserIDFor(ctx, "vic")
-	if err := app.Org.SetProjectGrant(ctx, team, vicID, "write", ownerID); err != nil {
+	anaID, _ := app.Org.UserIDFor(ctx, "ana")
+	if err := app.Org.SetProjectGrant(ctx, team, anaID, "write", ownerID); err != nil {
 		t.Fatal(err)
 	}
-	own := startEcho(t, app, vic, nil)["id"].(string)
-	if err := app.Org.SetProjectGrant(ctx, team, vicID, "read", ownerID); err != nil {
+	own := startEcho(t, app, reader, nil)["id"].(string)
+	if err := app.Org.SetProjectGrant(ctx, team, anaID, "read", ownerID); err != nil {
 		t.Fatal(err)
 	}
-	// A shared session of the owner that vic can see.
+	// A shared session of the owner that reader can see.
 	shared := startEcho(t, app, owner, nil)["id"].(string)
 	s, _ := app.Sessions.Get(shared)
 	app.Sessions.SetMeta(s, "shared", true)
 
-	if r := gpuCall(t, app, "POST", "/api/agent-sessions", map[string]any{"platform": "echo", "prompt": "x"}, vic); r.code != 403 ||
+	if r := gpuCall(t, app, "POST", "/api/agent-sessions", map[string]any{"platform": "echo", "prompt": "x"}, reader); r.code != 403 ||
 		r.errCode() != codeSessionWrite {
 		t.Fatalf("viewer starts: %d %s", r.code, r.raw)
 	}
 	// The presets reply tells the UI up front.
-	if r := gpuCall(t, app, "GET", "/api/agent-sessions/presets", nil, vic); r.code != 200 ||
+	if r := gpuCall(t, app, "GET", "/api/agent-sessions/presets", nil, reader); r.code != 200 ||
 		r.body["launch"].(map[string]any)["allowed"] != false || r.body["launch"].(map[string]any)["code"] != codeSessionWrite {
 		t.Fatalf("presets launch for a viewer: %d %s", r.code, r.raw)
 	}
@@ -121,24 +121,24 @@ func TestSessionViewerCannotLaunchOrFeed(t *testing.T) {
 			{"/relaunch", map[string]any{}},
 			{"/approvals/ap_x", map[string]any{"decision": "allow"}},
 		} {
-			r := gpuCall(t, app, "POST", "/api/agent-sessions/"+id+c.path, c.body, vic)
+			r := gpuCall(t, app, "POST", "/api/agent-sessions/"+id+c.path, c.body, reader)
 			if r.code != 403 || r.errCode() != codeSessionWrite {
 				t.Errorf("viewer %s on %s: %d %s", c.path, id, r.code, r.raw)
 			}
 		}
-		if r := gpuCall(t, app, "POST", "/api/session-contexts/"+id+"/continue", map[string]any{"text": "go"}, vic); r.code != 403 ||
+		if r := gpuCall(t, app, "POST", "/api/session-contexts/"+id+"/continue", map[string]any{"text": "go"}, reader); r.code != 403 ||
 			r.errCode() != codeSessionWrite {
 			t.Errorf("viewer session-context continue %s: %d %s", id, r.code, r.raw)
 		}
 		// Read-only views stay.
 		for _, p := range []string{"", "/logs", "/transcript", "/approvals", "/artifacts"} {
-			if r := gpuCall(t, app, "GET", "/api/agent-sessions/"+id+p, nil, vic); r.code != 200 {
+			if r := gpuCall(t, app, "GET", "/api/agent-sessions/"+id+p, nil, reader); r.code != 200 {
 				t.Errorf("viewer GET %s%s: %d %s", id, p, r.code, r.raw)
 			}
 		}
 	}
 	// The shared session's read token is not shown to another viewer.
-	if r := gpuCall(t, app, "GET", "/api/agent-sessions/"+shared, nil, vic); r.body["session"].(map[string]any)["read_token"] != nil {
+	if r := gpuCall(t, app, "GET", "/api/agent-sessions/"+shared, nil, reader); r.body["session"].(map[string]any)["read_token"] != nil {
 		t.Errorf("viewer sees the read token: %s", r.raw)
 	}
 	if r := gpuCall(t, app, "GET", "/api/agent-sessions/"+shared, nil, owner); r.body["session"].(map[string]any)["read_token"] == "" {
@@ -146,6 +146,9 @@ func TestSessionViewerCannotLaunchOrFeed(t *testing.T) {
 	}
 
 	// A member with write access launches; a read-scope token of that member does not.
+	if err := app.Org.SetProjectGrant(ctx, team, anaID, "write", ownerID); err != nil {
+		t.Fatal(err)
+	}
 	ana := as(app, "ana", team)
 	startEcho(t, app, ana, nil)
 	tok, err := app.Org.CreateAgentToken(ctx, "ana", pyjson.NewObject("scope", "read"))

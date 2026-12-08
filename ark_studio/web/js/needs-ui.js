@@ -4,7 +4,7 @@
 // Research › Review page (views/review.js): the item row, the category
 // filter bar, and the dialogs that accept, send back, decide or comment.
 // The pure parts live in needs-model.js.
-import { h, fmtDate, fmtDateTime, relativeTime, richText, inlineRichText, typesetMath, typeColor, autoGrowTextarea } from "./dom.js"; import { isImeComposing } from "./ime-guard.js";
+import { h, fmtDate, fmtDateTime, relativeTime, richText, inlineRichText, typesetMath, typeColor, autoGrowTextarea } from "./dom.js"; import { isImeComposing } from "./ime-guard.js"; import { optionMarkdownNodes } from "./inline-md.js";
 import { t, typeLabel } from "./i18n.js";
 import { keepDraft, dropDraft } from "./drafts.js";
 import { attachImagePaste, textWithImages } from "./image-paste.js";
@@ -740,7 +740,7 @@ export function inlineComposer(ctx, item, kind, open) {
       picks.replaceChildren(...options.slice(0, 6).map((o) => h("button", {
         class: "needs-inline-option", type: "button", title: o,
         onclick: () => { note.value = o; note.dispatchEvent(new Event("input")); note.focus(); },
-      }, o)));
+      }, optionMarkdownNodes(o))));
       picks.hidden = !options.length;
     };
     if (decisionBodies.has(key)) show(decisionBodies.get(key));
@@ -993,7 +993,7 @@ export function noteDialog(ctx, item, {
   const picks = options.length ? h("div", { class: "needs-options" }, options.map((option) => h("button", {
     class: "btn sm ghost", type: "button",
     onclick: () => { input.value = option; input.focus(); },
-  }, option))) : null;
+  }, optionMarkdownNodes(option)))) : null;
   openModal({
     title,
     body: h("div", null,

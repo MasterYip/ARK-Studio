@@ -5,10 +5,10 @@
 // (store/mentions.go ParseMentions) and "@agent" / "@s_<id>" / "@<agent>" for
 // agents (agentwatch/agentwatch.go); the picker helps type a handle that exists.
 
-// "@" at the start or after a space or an opening bracket / punctuation, then
-// the query typed so far (supports Unicode/CJK session titles and :/- handles,
-// while rejecting email addresses like a@b).
-const QUERY_RE = /(^|[\s([{,;:'"，。、；：（【「])@([\p{L}\p{N}_.:/+-]{0,64})$/u;
+// "@" at the start or after any non-email-local char (matching server store/mentions.go),
+// then the query typed so far (supports Unicode/CJK session titles and :/- handles,
+// while rejecting email addresses like a@b or a.b@ex).
+const QUERY_RE = /(^|[^A-Za-z0-9_.+@-])@([\p{L}\p{N}_.:/+-]{0,64})$/u;
 
 // Trailing handle chars after the caret to replace when inserting a mention
 // (does not consume trailing sentence punctuation like ", " or ". ").

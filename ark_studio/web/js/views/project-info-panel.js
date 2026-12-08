@@ -14,8 +14,9 @@ export function canEditProjectInfo(S) {
   const project = S?.project;
   if (!project?.id || project.demo || project.id === "ark-demo" || project.archived) return false;
   if (S?.session?.local) return true;
-  const perm = S?.session?.project_permission;
-  return perm === "admin" || perm === "write";
+  const caps = S?.session?.project_capabilities;
+  if (caps && typeof caps.manage_project === "boolean") return caps.manage_project;
+  return S?.session?.project_permission === "admin";
 }
 
 /** section.panel.settings-panel.settings-project for Project › Project Info. */

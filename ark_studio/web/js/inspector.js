@@ -3,7 +3,7 @@
 import { h, clear, fmtDate, fmtDateTime, relativeTime, typeColor, statusColor, richText, copyText, isImageUrl } from "./dom.js";
 import { crossProjectSection } from "./project-move.js";
 import { t, typeLabel, statusLabel, impLabel, relLabel, originLabel, logLabel, nsLabel } from "./i18n.js";
-import { icon } from "./icons.js";
+import { icon, markerIconEl } from "./icons.js";
 import { createImageViewer, mediaFilename, openImageLightbox, openMediaLightbox } from "./image-viewer.js";
 import { isSameOriginDownloadUrl, saveDownloadAs } from "./download-link.js";
 import { attachImageContextMenu } from "./image-copy.js";
@@ -42,7 +42,9 @@ import {
 } from "./plugin-host.js";
 import { presenceDetailsLine } from "./presence-ui.js";
 import { inspectorReadOnly, savedMode } from "./read-edit-mode.js";
-import { markersFor, markerMenuChildren, removeMarkersChange, isMarkerTag } from "./markers.js";
+import { markersFor, markerGroups, removeMarkersChange, isMarkerTag } from "./markers.js";
+import { activeBookmarksForTags } from "./bookmarks-model.js";
+import { openBookmarkPicker } from "./bookmark-picker.js";
 import { saveMarkerChange } from "./marker-actions.js";
 
 // With the workbench shell the docked inspector is the "Details" view and
@@ -425,23 +427,22 @@ function renderInspector(ctx, unit, {
       toast(err.message, "err");
     }
   };
-  const markerChips = (editable) => markersFor({ tags }).map((marker) => h(editable ? "button" : "span", {
+  const allUnitMarks = () => activeBookmarksForTags(tags, { builtinMarkers: markersFor({ tags }), groups: markerGroups() });
+  const markerChips = (editable) => allUnitMarks().map((marker) => h(editable ? "button" : "span", {
     class: "marker-chip", type: editable ? "button" : undefined, "data-marker": marker.tag,
     style: { "--marker-color": marker.color },
     title: editable ? t("inspector.remove_marker", { label: marker.label }) : marker.label,
     onclick: editable ? () => changeMarkers(removeMarkersChange([{ tags }], marker.tag)) : undefined,
-  }, h("b", null, marker.glyph), marker.label,
+  }, h("span", { class: "marker-chip-ic" }, markerIconEl(marker, "xs")), marker.label,
   editable ? h("span", { class: "marker-chip-x", "aria-hidden": "true" }, "×") : null));
   function renderMarkers() {
     clear(markerWrap);
     markerWrap.append(...markerChips(true));
     markerWrap.appendChild(h("button", {
       class: "btn sm ghost", type: "button", "data-marker-add": "",
-      onclick: (event) => {
-        const rect = event.currentTarget.getBoundingClientRect();
-        openContextMenu({ x: rect.left, y: rect.bottom + 4, returnFocus: event.currentTarget,
-          items: markerMenuChildren([{ tags }], changeMarkers) });
-      },
+      onclick: (event) => openBookmarkPicker({
+        anchor: event.currentTarget, ctx, unitUid: unit.uid || "", getTags: () => tags, applyChange: changeMarkers,
+      }),
     }, icon("plus", "sm"), t("inspector.add_marker")));
   }
   renderMarkers();
@@ -1087,7 +1088,7 @@ function renderInspector(ctx, unit, {
   };
   const readMediaSection = readSection(t("inspector.media"), mediaList, "media");
   const readAfterBeforeMedia = [
-    markersFor({ tags }).length ? readSection(t("inspector.markers"),
+    allUnitMarks().length ? readSection(t("inspector.markers"),
       h("div", { class: "marker-editor read-markers" }, markerChips(false))) : null,
     tags.some((tag) => !isMarkerTag(tag)) ? readSection(t("inspector.tags"),
       h("div", { class: "read-tags" }, tags.filter((tag) => !isMarkerTag(tag)).map((tag) => h("span", { class: "tag static" }, tag)))) : null,

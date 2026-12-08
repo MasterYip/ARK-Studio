@@ -68,7 +68,7 @@ func TestContractNamesTaskFolder(t *testing.T) {
 	project := pyjson.NewObject("id", "prj_1", "name", "P", "path", "/p")
 	f := &sessionstart.Folder{HostID: "h1", TaskSpace: "/srv/tasks", Path: "/srv/tasks/20261125_T-0003-x", Task: "T-0003", Kind: sessionstart.FolderTask,
 		Unit: "X-0001", UnitType: "experiment", Writable: []string{"/srv/tasks", "/srv/code"}}
-	text := m.contract("s_1", preset, project, "X-0001", ".", "http://x/api/task-agent/v1", "full_access", nil, "/w", f)
+	text := m.contract("s_1", preset, project, "X-0001", ".", "http://x/api/task-agent/v1", "full_access", nil, "/w", f, "")
 	for _, w := range []string{"The folder for X-0001 (device h1): `/srv/tasks/20261125_T-0003-x` (task T-0003, which X-0001 belongs to)",
 		"ark-server agent folder <UID>", "for your own scratch and temporary downloads", "`/srv/tasks`, `/srv/code`"} {
 		if !strings.Contains(text, w) {
@@ -80,11 +80,11 @@ func TestContractNamesTaskFolder(t *testing.T) {
 	}
 	own := &sessionstart.Folder{HostID: "h1", TaskSpace: "/srv/tasks", Path: "/srv/tasks/20261126_I-0003-idea", Kind: sessionstart.FolderUnit,
 		Unit: "I-0003", UnitType: "idea", Owner: "I-0003", Writable: []string{"/srv/tasks"}}
-	if text := m.contract("s_1", preset, project, "I-0003", ".", "http://x", "full_access", nil, "/w", own); !strings.Contains(text,
+	if text := m.contract("s_1", preset, project, "I-0003", ".", "http://x", "full_access", nil, "/w", own, ""); !strings.Contains(text,
 		"The folder for I-0003 (device h1): `/srv/tasks/20261126_I-0003-idea` — its own folder (no task above it)") {
 		t.Fatalf("own folder contract:\n%s", text)
 	}
-	if old := m.contract("s_1", preset, project, "", ".", "http://x", "full_access", nil, "/w", nil); !strings.Contains(old, "Session workspace artifacts") {
+	if old := m.contract("s_1", preset, project, "", ".", "http://x", "full_access", nil, "/w", nil, ""); !strings.Contains(old, "Session workspace artifacts") {
 		t.Fatalf("no folder facts: %s", old)
 	}
 }

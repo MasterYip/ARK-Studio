@@ -208,6 +208,12 @@ func (b *workerHubBridge) ComputeJobLogs(ctx context.Context, workerID, jobID st
 // compute tunnel workers visible to owner (their own personal workers + org-scoped
 // workers, or all compute workers in local no-auth mode).
 func (a *App) visibleComputeWorkerNames(owner string) []string {
+	return a.visibleComputeWorkerNamesFor(owner, true)
+}
+
+// visibleComputeWorkerNamesFor returns connected compute worker names visible to
+// owner, including org-scoped workers only when allowOrgWorkers is true.
+func (a *App) visibleComputeWorkerNamesFor(owner string, allowOrgWorkers bool) []string {
 	if a == nil || a.Workers == nil {
 		return nil
 	}
@@ -219,8 +225,9 @@ func (a *App) visibleComputeWorkerNames(owner string) []string {
 	ownerLow := strings.ToLower(strings.TrimSpace(owner))
 	var out []string
 	for _, s := range snaps {
-		if noAuth || s.Info.Scope == remoteworker.ScopeOrg ||
-			(ownerLow != "" && strings.ToLower(strings.TrimSpace(s.Info.Owner)) == ownerLow) {
+		isPersonalOwner := ownerLow != "" && strings.ToLower(strings.TrimSpace(s.Info.Owner)) == ownerLow
+		isAllowedOrg := allowOrgWorkers && s.Info.Scope == remoteworker.ScopeOrg
+		if noAuth || isAllowedOrg || isPersonalOwner {
 			out = append(out, gpu.WorkerServerName(toGPUWorkerNode(s)))
 		}
 	}

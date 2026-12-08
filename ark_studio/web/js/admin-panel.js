@@ -84,6 +84,7 @@ export function renderAdminPanel(ctx) {
     usersHost.append(h("section", { class: "panel settings-panel" },
       h("div", { class: "panel-head" }, h("h3", null, t("admin.users"))),
       h("p", { class: "settings-lead" }, t("admin.users_hint")),
+      h("div", { class: "settings-footnote", style: { marginBottom: "8px" } }, icon("shield", "sm"), h("span", null, t("cap.viewer_ceiling_note"))),
       row(createName, createPassword, createRole,
         h("button", {
           class: "primary-btn", type: "button",

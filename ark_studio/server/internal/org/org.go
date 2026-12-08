@@ -62,6 +62,7 @@ type memoEntry struct {
 	row  sqlitedb.Row
 	ok   bool
 	text string
+	caps Capabilities
 }
 
 // stamp identifies the organization database state: this process's write
@@ -175,6 +176,9 @@ func Open(path string, readers int) (*Manager, error) {
 	}
 	if err == nil {
 		err = db.Exec(inviteSchema) // Go only (invites.go)
+	}
+	if err == nil {
+		err = ensureCapabilitiesColumns(ctx, db) // T-0495 (capabilities.go)
 	}
 	if err == nil {
 		err = db.Exec(starterSecretSchema) // Go only (starter_tokens.go)
@@ -320,10 +324,12 @@ func (m *Manager) projectPermission(ctx context.Context, username, projectID str
 			result = "admin"
 			return nil
 		}
-		best, bestRank := "", 0
 		if role == "viewer" {
-			best, bestRank = "read", 1
+			// Hard ceiling (D-0297): org viewer is always capped at "read".
+			result = "read"
+			return nil
 		}
+		best, bestRank := "", 0
 		grants, err := sqlitedb.Query(ctx, q, "SELECT permission FROM project_grants WHERE project_id=? AND user_id=?", projectID, user.Str("id"))
 		if err != nil {
 			return err

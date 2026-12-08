@@ -191,6 +191,9 @@ func (c *reqCtx) requireSessionLaunch() (*project.Project, error) {
 	if err != nil {
 		return nil, asWriteRequired(err)
 	}
+	if err := c.requireCap(org.CapRunAgents); err != nil {
+		return nil, err
+	}
 	if _, err := c.app.sessionLinuxFor(c.ctx, c.actor()); err != nil {
 		return nil, err
 	}
@@ -232,6 +235,9 @@ func (c *reqCtx) sessionLaunchState() *pyjson.Object {
 	}
 	if c.app.Auth() != nil && c.checkProjectAccess(p, "write") != nil {
 		return deny(codeSessionWrite, msgSessionWrite)
+	}
+	if !c.hasCap(org.CapRunAgents) {
+		return deny(codeCapabilityForbidden, capabilityDeniedMessage(org.CapRunAgents))
 	}
 	if p.Store.Archived() { // routes_projectarchive.go
 		return deny(store.ArchivedCode, projectArchivedMessage)

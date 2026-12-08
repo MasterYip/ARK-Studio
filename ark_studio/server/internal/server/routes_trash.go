@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 package server
 
+import "arkstudio/go/internal/org"
+
 // Recycle bin (Go only; store/trash.go).
 //
 //   GET    /api/trash         the deleted units (read access)
@@ -42,6 +44,9 @@ func (c *reqCtx) trashEmpty() error {
 	if err != nil {
 		return err
 	}
+	if err := c.requireCap(org.CapEditFiles); err != nil {
+		return err
+	}
 	out, err := p.Store.EmptyTrash(c.ctx, c.writer)
 	if err != nil {
 		return err
@@ -54,6 +59,9 @@ func (c *reqCtx) trashEmpty() error {
 func (c *reqCtx) trashPurge(m []string) error {
 	p, err := c.require("write")
 	if err != nil {
+		return err
+	}
+	if err := c.requireCap(org.CapEditGraph); err != nil {
 		return err
 	}
 	out, err := p.Store.PurgeUnit(c.ctx, m[1], c.writer)

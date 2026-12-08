@@ -710,44 +710,7 @@ func (m *Manager) grantTeam(ctx context.Context, body *pyjson.Object) (sqlitedb.
 	return m.teamByName(ctx, strArg(body.Value("team")))
 }
 
-// grantActor is who changes a project's grants and through which door:
-// an organization admin or owner (Settings › Organization, any grant) or a
-// project admin of that project (Settings › Project › Members, D-0048).
-type grantActor struct {
-	perm     string // the actor's own permission on the project
-	orgAdmin bool
-}
-
-func (g grantActor) via() string {
-	if g.orgAdmin {
-		return "org_admin"
-	}
-	return "project_admin"
-}
-
-// grantGuard admits project admins of projectID; org admins and owners
-// have admin on every project.
-func (m *Manager) grantGuard(ctx context.Context, actor, projectID string) (grantActor, error) {
-	perm, err := m.RequireProjectPermission(ctx, actor, projectID, "admin")
-	if err != nil {
-		return grantActor{}, err
-	}
-	role, ok, err := m.RoleFor(ctx, actor)
-	if err != nil {
-		return grantActor{}, err
-	}
-	rank, known := RoleRank[role]
-	return grantActor{perm: perm, orgAdmin: ok && known && rank >= RoleRank["admin"]}, nil
-}
-
-// checkPermission: a project admin who is not an org admin grants at most
-// their own permission.
-func (g grantActor) checkPermission(permission string) error {
-	if g.orgAdmin || PermissionRank[permission] <= PermissionRank[g.perm] {
-		return nil
-	}
-	return orgErr(403, "you can grant at most your own access ("+g.perm+")", "GRANT_ABOVE_OWN")
-}
+// grantActor, grantGuard, checkPermission and checkCapabilities live in capabilities.go.
 
 // checkGrantUser: a project admin who is not an org admin leaves their own grant
 // and the grants of org admins and owners to an org admin.
@@ -785,13 +748,21 @@ func (m *Manager) GrantProject(ctx context.Context, actor, projectID string, bod
 	if err := guard.checkPermission(permission); err != nil {
 		return nil, err
 	}
+	_, capsJSON, err := ValidateCapabilitiesInput(body.Value("capabilities"))
+	if err != nil {
+		return nil, err
+	}
+	if err := guard.checkCapabilities(permission, capsJSON); err != nil {
+		return nil, err
+	}
+	effCaps := EffectiveGrantCapabilities(permission, capsJSON).Object()
 	actorID := m.userIDFor(ctx, actor)
 	if pyjson.Truthy(body.Value("team")) || pyjson.Truthy(body.Value("team_id")) {
 		team, ok, err := m.grantTeam(ctx, body)
-		if err != nil {
-			return nil, err
-		}
-		if !ok {
+		if err != nil || !ok {
+			if err != nil {
+				return nil, err
+			}
 			return nil, orgErr(404, "team not found", "TEAM_NOT_FOUND")
 		}
 		if _, has, err := m.membershipRole(ctx, actorID); err != nil {
@@ -799,22 +770,19 @@ func (m *Manager) GrantProject(ctx context.Context, actor, projectID string, bod
 		} else if !has {
 			return nil, orgErr(403, "not an organization member", "ORG_FORBIDDEN")
 		}
-		if err := m.exec(ctx, "INSERT INTO team_grants(project_id,team_id,permission,granted_by,created_at)"+
-			" VALUES(?,?,?,?,?) ON CONFLICT(project_id,team_id) DO UPDATE SET "+
-			"permission=excluded.permission, granted_by=excluded.granted_by",
-			projectID, team.Str("id"), permission, actorID, clock.UTCNow()); err != nil {
+		if err := m.SetTeamGrantWithCapabilities(ctx, projectID, team.Str("id"), permission, capsJSON, actorID); err != nil {
 			return nil, err
 		}
 		if err := m.Log(ctx, actorID, "project.grant.team", projectID, pyjson.NewObject("team", team.Get("name"), "permission", permission, "via", guard.via())); err != nil {
 			return nil, err
 		}
-		return pyjson.NewObject("project_id", projectID, "team_id", team.Get("id"), "permission", permission, "team", team.Get("name")), nil
+		return pyjson.NewObject("project_id", projectID, "team_id", team.Get("id"), "permission", permission, "team", team.Get("name"), "capabilities", effCaps), nil
 	}
 	user, ok, err := m.grantTarget(ctx, body)
-	if err != nil {
-		return nil, err
-	}
-	if !ok {
+	if err != nil || !ok {
+		if err != nil {
+			return nil, err
+		}
 		return nil, orgErr(404, "user not found", "USER_NOT_FOUND")
 	}
 	if _, has, err := m.membershipRole(ctx, user.Str("id")); err != nil {
@@ -825,13 +793,13 @@ func (m *Manager) GrantProject(ctx context.Context, actor, projectID string, bod
 	if err := m.checkGrantUser(ctx, guard, actor, user); err != nil {
 		return nil, err
 	}
-	if err := m.SetProjectGrant(ctx, projectID, user.Str("id"), permission, actorID); err != nil {
+	if err := m.SetProjectGrantWithCapabilities(ctx, projectID, user.Str("id"), permission, capsJSON, actorID); err != nil {
 		return nil, err
 	}
 	if err := m.Log(ctx, actorID, "project.grant.user", projectID, pyjson.NewObject("user", user.Get("username"), "permission", permission, "via", guard.via())); err != nil {
 		return nil, err
 	}
-	return pyjson.NewObject("project_id", projectID, "user_id", user.Get("id"), "permission", permission, "user", user.Get("username")), nil
+	return pyjson.NewObject("project_id", projectID, "user_id", user.Get("id"), "permission", permission, "user", user.Get("username"), "capabilities", effCaps), nil
 }
 
 // RevokeProject is OrgManager.revoke_project.

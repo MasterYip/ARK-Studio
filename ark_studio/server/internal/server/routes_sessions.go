@@ -576,10 +576,8 @@ func (c *reqCtx) guardSessionAccess(id, level string) error {
 	if p == nil || current == nil || p.ID() != current.ID() {
 		return errNotAccessible
 	}
-	if c.app.Auth() != nil {
-		if err := c.checkProjectAccess(p, level); err != nil {
-			return err
-		}
+	if err := c.checkSessionProjectAccess(p, level); err != nil {
+		return err
 	}
 	s, err := c.app.Sessions.Get(id)
 	if err != nil {

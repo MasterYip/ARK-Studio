@@ -10,7 +10,7 @@
 
 import { h, clear, typeColor, statusColor } from "./dom.js";
 import { t, typeLabel, statusLabel } from "./i18n.js";
-import { icon } from "./icons.js";
+import { icon, markerIconEl } from "./icons.js";
 import { api } from "./api.js";
 import { toast } from "./components.js";
 import { syncUnitLocally, announceUnitSaved } from "./unit-edit.js";
@@ -27,8 +27,9 @@ import {
   sharedAttributes, tagPresence, topicPresence, batchFieldPayload, batchTagsPayload, undoPayload, changedBefore,
 } from "./selection-model.js";
 import { inspectorReadOnly, savedMode } from "./read-edit-mode.js";
-import { markerMenuChildren, markerState, presentMarkers, removeMarkersChange, isMarkerTag } from "./markers.js";
-import { openContextMenu } from "./context-menu.js";
+import { markerGroups, markerState, presentMarkers, removeMarkersChange, isMarkerTag } from "./markers.js";
+import { openBookmarkPicker } from "./bookmark-picker.js";
+import { CUSTOM_FOLDER_GLYPH, CUSTOM_FOLDER_COLOR, collectCustomFoldersFromUnits } from "./bookmarks-model.js";
 
 const isPhone = () => typeof window.matchMedia === "function" && window.matchMedia("(max-width: 760px)").matches;
 
@@ -257,26 +258,29 @@ function renderMultiInspector(ctx, initial, { docked, anchor, graph, mobileSheet
   // + opens the marker menu (same rules as the graph menu).
   const markersBlock = () => {
     const wrap = h("div", { class: "marker-editor", "data-multi-markers": "" });
-    for (const marker of presentMarkers(units)) {
-      const state = markerState(units, marker.tag);
-      const count = units.filter((unit) => markerState([unit], marker.tag) === "all").length;
+    const customPresent = collectCustomFoldersFromUnits(units, markerGroups()).map((name) => ({
+      tag: `marker:${name}`, glyph: CUSTOM_FOLDER_GLYPH, color: CUSTOM_FOLDER_COLOR, label: name, custom: true,
+    }));
+    for (const marker of [...customPresent, ...presentMarkers(units)]) {
+      const count = units.filter((unit) => (marker.custom
+        ? (unit.tags || []).includes(marker.tag)
+        : markerState([unit], marker.tag) === "all")).length;
+      const state = count === units.length ? "all" : "some";
       wrap.appendChild(h(readOnly ? "span" : "button", {
         class: `marker-chip ${state === "some" ? "partial" : ""}`.trim(), type: readOnly ? undefined : "button",
         "data-marker": marker.tag, style: { "--marker-color": marker.color },
         title: readOnly ? marker.label : t("multi.remove_marker_all", { label: marker.label }),
         onclick: readOnly ? undefined : () => setTags(removeMarkersChange(units, marker.tag)),
-      }, h("b", null, marker.glyph), marker.label,
+      }, h("span", { class: "marker-chip-ic" }, markerIconEl(marker, "xs")), marker.label,
       state === "some" ? h("small", null, ` ${count}/${units.length}`) : null,
       readOnly ? null : h("span", { class: "marker-chip-x", "aria-hidden": "true" }, "×")));
     }
     if (!readOnly) {
       wrap.appendChild(h("button", {
         class: "btn sm ghost", type: "button", "data-marker-add": "",
-        onclick: (event) => {
-          const rect = event.currentTarget.getBoundingClientRect();
-          openContextMenu({ x: rect.left, y: rect.bottom + 4, returnFocus: event.currentTarget,
-            items: markerMenuChildren(units, (change) => setTags(change)) });
-        },
+        onclick: (event) => openBookmarkPicker({
+          anchor: event.currentTarget, ctx, getNodes: () => units, applyChange: (change) => setTags(change),
+        }),
       }, icon("plus", "sm"), t("inspector.add_marker")));
     } else if (!wrap.children.length) {
       wrap.appendChild(h("span", { class: "muted" }, t("inspector.no_markers")));
