@@ -134,25 +134,30 @@ test("getting-started card: done state, then gone 3 days after the last step", (
 test("checklist items tick from existing data", () => {
   const empty = checklistItems({ stats: { total: 1, by_type: { note: 1 } } });
   assert.deepEqual(empty.map((i) => [i.id, i.done]), [
-    ["idea_team", false], ["plan", false], ["accept", false],
-    ["tutorial", false], ["assistant", false], ["session", false],
+    ["idea_team", false], ["review_first", false], ["tutorial", false],
+    ["assistant", false], ["session", false], ["mobile", false],
   ]);
   const busy = checklistItems({
     stats: { by_type: { question: 1, task: 2 }, by_status: { active: 1, done: 1 } },
     connection: { state: "connected" },
-    milestones: { tutorial: true, assistant: true },
+    milestones: { tutorial: true, assistant: true, mobile: true },
     sessionsCount: 1,
   });
   assert.deepEqual(busy.map((i) => [i.id, i.done]), [
-    ["idea_team", true], ["plan", true], ["accept", true],
-    ["tutorial", true], ["assistant", true], ["session", true],
+    ["idea_team", true], ["review_first", true], ["tutorial", true],
+    ["assistant", true], ["session", true], ["mobile", true],
   ]);
   // Idea alone without connected agent or plan does not complete idea_team yet.
   assert.equal(checklistItems({ stats: { by_type: { idea: 1 } }, connection: { state: "signed_in" } })[0].done, false);
   // Idea + connected agent completes idea_team.
   assert.equal(checklistItems({ stats: { by_type: { idea: 1 } }, connection: { state: "connected" } })[0].done, true);
+  // Either approving a plan (active task) OR accepting any result (done) completes review_first.
+  assert.equal(checklistItems({ stats: { by_type: { task: 1 }, by_status: { active: 1 } } })[1].done, true);
+  assert.equal(checklistItems({ stats: { by_status: { done: 1 } } })[1].done, true);
   // Assistant ready ticks assistant even without manual milestone.
-  assert.equal(checklistItems({ assistantReady: true })[4].done, true);
+  assert.equal(checklistItems({ assistantReady: true })[3].done, true);
+  // Mobile paired ticks mobile even without manual milestone.
+  assert.equal(checklistItems({ mobilePaired: true })[5].done, true);
 });
 
 test("the Welcome shows once, only on an example or an empty project", () => {

@@ -225,11 +225,11 @@ function checklistPanel(ctx, ov) {
   const demoProj = (ctx.S.projects || []).find((p) => p?.demo) || null;
   const actions = {
     idea_team: () => h("button", { class: "btn sm", type: "button", onclick: () => (hasIdea ? focus(".start-panel") : ctx.openCreate({ type: "idea" })) }, icon(hasIdea ? "copy" : "plus", "sm"), t(hasIdea ? "home.start.idea_team.start_action" : "home.start.idea_team.action")),
-    plan: () => h("button", { class: "btn sm", type: "button", onclick: () => focus(".needs-panel, .sf-feed-shell", "approval") }, t("home.start.plan.action")),
-    accept: () => h("button", { class: "btn sm", type: "button", onclick: () => focus(".needs-panel, .sf-feed-shell", "acceptance") }, t("home.start.accept.action")),
+    review_first: () => h("button", { class: "btn sm", type: "button", onclick: () => focus(".needs-panel, .sf-feed-shell") }, t("home.start.review_first.action")),
     tutorial: () => h("button", { class: "btn sm ghost", type: "button", onclick: () => { markMilestone("tutorial"); if (demoProj && ctx.switchProject) ctx.switchProject(demoProj); else ctx.refresh?.(); } }, t("home.start.tutorial.action")),
     assistant: () => h("button", { class: "btn sm ghost", type: "button", onclick: () => { markMilestone("assistant"); if (ctx.openAssistantSidebar) ctx.openAssistantSidebar(); else ctx.navigate("chat"); } }, t("home.start.assistant.action")),
     session: () => h("button", { class: "btn sm ghost", type: "button", onclick: () => { markMilestone("session"); if (ctx.openSessionSidebar) ctx.openSessionSidebar(); else ctx.navigateWorkspace?.("execute", "sessions"); } }, t("home.start.session.action")),
+    mobile: () => h("button", { class: "btn sm ghost", type: "button", onclick: () => { markMilestone("mobile"); if (ctx.openSettingsAt) ctx.openSettingsAt("mobile"); else ctx.navigate?.("settings"); } }, t("home.start.mobile.action")),
   };
   const next = items.find((item) => !item.done && !item.optional);
   const foldKey = `${checklistKey(ctx)}:collapsed`;

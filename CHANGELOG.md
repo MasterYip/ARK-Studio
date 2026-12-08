@@ -6,6 +6,15 @@ Notable changes to ARK Studio are recorded here. The format follows
 
 ## [Unreleased]
 
+## [2.3.7] - 2026-12-08
+
+### Changed
+
+- **Refined 6-Item 3×2 Getting Started Checklist (`T-0507`)**:
+  - Merged "Approve your 1st plan" and "Accept your 1st result" into a single unified milestone (`批准第 1 个计划或验收第 1 个结果` / `Approve 1st plan or accept 1st result`), and added **Connect ARK Mobile to review & chat** (`连接 ARK 手机版并在手机审批和对话`) as Step 6 with direct jump to Mobile QR pairing.
+- **Android Native App (`versionCode 80` · `2.3.7`)**:
+  - Synced Android release and preview version metadata to `2.3.7` (`versionCode 80`) for unified `v2.3.7` distribution.
+
 ## [2.3.6] - 2026-12-08
 
 ### Added

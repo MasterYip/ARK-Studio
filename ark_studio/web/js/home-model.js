@@ -233,6 +233,7 @@ export function checklistItems({
   milestones = null,
   sessionsCount = 0,
   assistantReady = false,
+  mobilePaired = false,
 } = {}) {
   const byType = stats?.by_type || {};
   const byStatus = stats?.by_status || {};
@@ -244,11 +245,11 @@ export function checklistItems({
   const approvedPlan = hasPlan && ((Number(byStatus.active) || 0) + (Number(byStatus.done) || 0) > 0);
   return [
     { id: "idea_team", done: (hasIdea && connected) || hasPlan },
-    { id: "plan", done: approvedPlan },
-    { id: "accept", done: (Number(byStatus.done) || 0) > 0 },
+    { id: "review_first", done: approvedPlan || (Number(byStatus.done) || 0) > 0 },
     { id: "tutorial", done: Boolean(m.tutorial) },
     { id: "assistant", done: Boolean(m.assistant || assistantReady) },
     { id: "session", done: Boolean(m.session || Number(sessionsCount) > 0) },
+    { id: "mobile", done: Boolean(m.mobile || mobilePaired) },
   ];
 }
 
